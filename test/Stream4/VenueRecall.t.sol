@@ -6,6 +6,8 @@ import {HonestVenue} from "./Stream4Fixture.t.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {MembraneToken} from "../../contracts/lib/Tokenfactory.sol";
 import {LiquidationEngine} from "../../contracts/LiquidationEngine.sol";
+// PROPOSAL D1: `statAt()` is gone; `debtRepaid` comes from the StatsAppended log.
+import {StatsAppendedProbe} from "../StatsAppendedProbe.sol";
 
 /// @notice REMEDIATION (Stream 4 / DV-3): happy-path venue recall.
 contract VenueRecallTest is Stream4LEFixture {
@@ -143,14 +145,15 @@ contract VenueRecallTest is Stream4LEFixture {
         view_.pushVenue(1, address(venue), 1000e18);
         _stageInsolventCollateral(100e18); // collateral value 100 << debt 1000
 
+        vm.recordLogs();
         vm.prank(address(view_));
         engine.liquidate(1, POS_OWNER, LIQUIDATOR);
 
+        StatsAppendedProbe.Stat memory e = StatsAppendedProbe.at(vm.getRecordedLogs(), address(engine), 0);
         assertEq(view_.recallHistoryLength(), 1, "one full recall");
         (, , uint256 amt) = view_.recallHistory(0);
         assertEq(amt, 1000e18, "recall covers the FULL debt, beyond collateral value");
         assertEq(cdt.balanceOf(address(view_)), 1000e18, "all recalled CDT forwarded to the CDP");
-        LiquidationEngine.LiquidationEvent memory e = engine.statAt(0);
         assertEq(e.debtRepaid, 1000e18, "entire debt repaid via recall - nothing stranded");
         assertEq(view_.failHistoryLength(), 0, "no venue failures");
     }
@@ -171,12 +174,51 @@ contract VenueRecallTest is Stream4LEFixture {
         _stageInsolventCollateral(100e18);
         view_.setSellWall(type(uint128).max); // notional absorb — engine must cap at remainder
 
+        vm.recordLogs();
         vm.prank(address(view_));
         engine.liquidate(1, POS_OWNER, LIQUIDATOR);
 
+        StatsAppendedProbe.Stat memory e = StatsAppendedProbe.at(vm.getRecordedLogs(), address(engine), 0);
         (, , uint256 amt) = view_.recallHistory(0);
         assertEq(amt, 700e18, "recall drained the venue");
-        LiquidationEngine.LiquidationEvent memory e = engine.statAt(0);
         assertEq(e.debtRepaid, 1000e18, "sell wall covered the post-recall remainder up to FULL debt");
+    }
+
+    // ---------------------------------------------------------------
+    // PROPOSAL N4 (gas, NEUTRAL) — the removed CALL frame.
+    //
+    // Step 1's `accrueAndReadDebt` now hands back the position's venue COUNT,
+    // so step 1.5 no longer pays a `getDeployedTo` external call purely to
+    // discover an empty list. These two tests are the frame-level proof: zero
+    // calls when the position has no venue, exactly one when it has.
+    // ---------------------------------------------------------------
+
+    function test_N4_NoVenue_GetDeployedToIsNeverCalled() public {
+        view_.setDebt(500e18, 1e18, 0);
+        // deliberately NO pushVenue
+        _stageSolventCollateral();
+
+        vm.expectCall(address(view_), abi.encodeWithSignature("getDeployedTo(uint256)", uint256(1)), 0);
+        // N12 (master): the engine is Cdp-only; prank as the wired positionView
+        // and forward the keeper as `caller_`.
+        vm.prank(address(view_));
+        engine.liquidate(1, POS_OWNER, LIQUIDATOR);
+
+        assertEq(view_.recallHistoryLength(), 0, "nothing recalled");
+        assertEq(view_.failHistoryLength(), 0, "nothing banned");
+    }
+
+    function test_N4_WithVenue_GetDeployedToStillCalledExactlyOnce() public {
+        view_.setDebt(500e18, 1e18, 0);
+        view_.pushVenue(1, address(venue), 1000e18);
+        _stageSolventCollateral();
+
+        vm.expectCall(address(view_), abi.encodeWithSignature("getDeployedTo(uint256)", uint256(1)), 1);
+        // N12 (master): the engine is Cdp-only; prank as the wired positionView
+        // and forward the keeper as `caller_`.
+        vm.prank(address(view_));
+        engine.liquidate(1, POS_OWNER, LIQUIDATOR);
+
+        assertEq(view_.recallHistoryLength(), 1, "the recall still runs in full");
     }
 }

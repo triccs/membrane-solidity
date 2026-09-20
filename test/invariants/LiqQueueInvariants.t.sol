@@ -380,15 +380,27 @@ contract LiqQueueInvariantsTest is Test {
     ///      pops). Under the OR the masked `_totalBidSupply` still equals the
     ///      naive sum — which is what
     ///      `invariant_escrowed_supply_matches_naive_sum` below enforces.
+    /// @dev PROPOSAL D15: the bid half of the OR is the tier's LIVE set
+    ///      (`liveBidCount`), not `getSlot`'s 6th return. They were the same
+    ///      number before D15; afterwards `getSlot` reports the RAW `bids[]`
+    ///      length, which ALSO counts the dead old-epoch records a deferred drain
+    ///      leaves in place. The mask, `_consumeSlotLegs` and
+    ///      `_syncTierBitAfterPop` are all stated on the live set, so the
+    ///      predicate's MEANING is unchanged — a drained tier's bit clears in
+    ///      `_recordDraw` exactly where `_drainSlot` used to clear it. The raw
+    ///      length is additionally asserted to cover the live set, so a bug that
+    ///      let `liveBids` drift ABOVE the array would still fail here.
     function invariant_active_mask_matches_bids() public view {
         (uint256 activeMask,) = q.tierMasks(ATOM);
         uint256 maxP = q.MAX_PREMIUM();
         for (uint256 p = 0; p <= maxP; ++p) {
             (uint256 total,,,,, uint256 nb,) = q.getSlot(ATOM, p);
+            uint256 live = q.liveBidCount(ATOM, p);
+            assertGe(nb, live, "raw bids[] length must cover the live set");
             assertEq(
                 (activeMask >> p) & 1,
-                (nb > 0 || total > 0) ? 1 : 0,
-                "active tier bit != (bids non-empty || totalBidAmount > 0)"
+                (live > 0 || total > 0) ? 1 : 0,
+                "active tier bit != (live bids non-empty || totalBidAmount > 0)"
             );
         }
     }

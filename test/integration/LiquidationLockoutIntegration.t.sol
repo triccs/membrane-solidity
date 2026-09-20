@@ -14,6 +14,9 @@ import {ILiquidationEngineLastLiq} from "../../contracts/interfaces/IPhaseD.sol"
 // sit OUTSIDE the contract pair under test — the engine and Disco themselves
 // are the REAL production contracts.
 import {MockPositionView, MockLiqQueue, MockBadDebtSink, MockDebtAuction} from "../LiquidationEngine.t.sol";
+// PROPOSAL D1: `statAt()`/`statsLength()` are gone; the outcome comes from the
+// StatsAppended log.
+import {StatsAppendedProbe} from "../StatsAppendedProbe.sol";
 
 /// @title  LiquidationLockoutIntegrationTest — SC-5 / LTVP-M-02 regression
 /// @notice Wires a REAL `LiquidationEngine` to a REAL `LtvDisco` and proves the
@@ -288,11 +291,12 @@ contract LiquidationLockoutIntegrationTest is Test {
 
         // Pass 2 — currentLtv <= avgMaxLtv with a live timer ⇒ SavedByDelay.
         vm.warp(T0 + 1 days + 1 hours);
+        vm.recordLogs();
         _liquidateTimerOnly(STARS, 43);
 
-        LiquidationEngine.LiquidationEvent memory e = engine.statAt(engine.statsLength() - 1);
+        StatsAppendedProbe.Stat memory e = StatsAppendedProbe.last(vm.getRecordedLogs(), address(engine));
         assertEq(
-            uint256(e.outcome),
+            e.outcome,
             uint256(LiquidationEngine.LiquidationOutcome.SavedByDelay),
             "pass 2 must classify as SavedByDelay"
         );

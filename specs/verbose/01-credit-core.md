@@ -173,7 +173,7 @@ BORROWING position is always custody-isolated. Consumed only by
 | `userPositionIds` | `mapping(address ⇒ uint256[])` | empty | Cdp.sol:178. Per-user position id list. |
 | `_positions` | `mapping(uint256 ⇒ StoredPosition)` | empty | Cdp.sol:202. Position storage. |
 | `_affiliations` | `mapping(uint256 ⇒ AffiliateData[])` | empty | Cdp.sol:205, struct at :246-251 (`affiliate`, `fee`, `label`, `timeAffiliated`). Per-position affiliate list; PAID + POINTED per interest-forward (owner ruling 2026-08-20 — see §2.A.4/§2.A.8), not dead bookkeeping. |
-| `repayPropagation` | `LiquidationPropagation` | zero | Cdp.sol:209. Snapshot set by `liquidate`; cleared post-cascade. |
+| ~~`repayPropagation`~~ | ~~`LiquidationPropagation`~~ | — | **REMOVED by PROPOSAL D2** (owner-ruled 2026-09-20, MERGED on `merge/gas-behavioral`). It was a WRITE-ONLY snapshot: set at the top of `liquidate` and cleared at the end, 5 storage slots per liquidation, and no contract, lens, script or test ever read the auto-getter. The public getter `repayPropagation()` therefore disappears from the ABI (the membrane-app ABI file lists it, with no functional use). The cascade is synchronous on EVM (Translation Rule 4), so `active` was never observable as `true` from outside the call frame; the target owner / position id / caller are already carried by the `liquidationEngine.liquidate(positionId, positionOwner, msg.sender)` arguments and the `PositionLiquidated` event. **PORT DIVERGENCE (ruling landed 2026-09-20; two-repo Quint follow-up open):** `cdp.qnt:144-156` still models `liquidation_propagation`. |
 | `collateralRateAssurance` | `mapping(bytes32 ⇒ uint256)` | empty | Cdp.sol:213. Per-asset accounting used by rate-assurance invariants. |
 | `affiliateFeeMax` | `uint256` | constructor | Cdp.sol:217. ≤ `MAX_AFFILIATE_FEE`. |
 | `liqFee` | `uint256` | constructor | Cdp.sol:220. ≤ `MAX_LIQ_FEE`. |
@@ -257,7 +257,7 @@ Participates in invariants: `inv_debt_under_cap`,
 ### 1.3 `LiquidationEngine`
 
 Constants: `DEFAULT_LIQUIDATION_DELAY_S = 28800` (LiquidationEngine.sol:248),
-`LIQUIDATION_STATS_CAP = 500` (l.249), `MAX_LIQ_FEE_LE = 5e16` (l.256,
+`MAX_LIQ_FEE_LE = 5e16` (l.256,
 stricter than the protocol-wide cap), `ONE_PERCENT_RAW = 1e16` (l.259),
 `MAX_SELL_WALL_SPREAD = 9e17` (l.262).
 
@@ -271,29 +271,50 @@ Rust analogue.
 
 | Field | Type | Initial | Meaning |
 |---|---|---|---|
-| `liqQueue` | `ILiqQueueLiquidate` | `0` | Settable; default no-op. |
+| `liqQueue` | `ILiqQueueLiquidate` | `0` | Settable; default no-op.  **PROPOSAL D14** (owner-ruled 2026-09-20, MERGED on `merge/gas-behavioral`): the backing store now shares this slot with `_residualDustValue` (`uint96`). |
 | `debtAuction` | `IDebtAuctionStarter` | `0` | Optional MBRN-sale starter. |
 | `badDebtSink` | `ICdpBadDebtSink` | `0` | CDP's `recordPendingBadDebt`. |
 | `transmuterAssign` | `ITransmuterAssignBadDebt` | `0` | Legacy direct-slash hook. |
-| `positionView` | `ILiquidationPositionView` | `0` | Settable; supplies position data each call. |
+| `positionView` | `ILiquidationPositionView` | `0` | Settable; supplies position data each call.  **PROPOSAL D14** (owner-ruled 2026-09-20, MERGED on `merge/gas-behavioral`): shares this slot with `_liqDebtMinimum` (`uint96`). |
 | `collateralToken` | `mapping(bytes32 ⇒ IERC20)` | empty | Per-asset ERC20. Create-once via `setCollateralToken` (`CollateralTokenAlreadyWired`, AAW-R3). |
 | `ltvDiscoContract` | `address` | `0` | PORT-ONLY (autonomous adapter-wiring, AAW-R3; `LiquidationEngine.sol:412`). The wired LtvDisco identity — the ONLY non-owner allowed to `setCollateralToken` (STEP BA-7 self-wire). Owner-set via `setLtvDiscoContract` (`onlyOwner`, launch-window only — dies at renounce). See `specs/AUTONOMOUS_COLLATERAL.md` §12. |
 | `feeExtractor` | `ICollateralFeeExtractor` | `0` | LE-D-01: pulls fee tokens from lockbox. |
-| `protocolFeeRecipient` | `address` | `0` | LE-D-01; falls back to `this` then admin sweeps. |
+| `protocolFeeRecipient` | `address` | `0` | LE-D-01; falls back to `this` then admin sweeps.  **PROPOSAL D14** (owner-ruled 2026-09-20, MERGED on `merge/gas-behavioral`): shares this slot with `_liquidationDelay` (`uint64`). |
 | `liqFee` | `uint256` | constructor | DECIMAL_FRACTIONAL; ≤ `MAX_LIQ_FEE_LE`. |
-| `liqDebtMinimum` | `uint256` | `DEBT_MINIMUM = 100e18` | F1: engine mirror of `Cdp.debtMinimum` (credit-value units) flooring the partial repay target in `_getRepayQuantities`. 0 = no floor. Constructor seeds `MembraneDeploymentDefaults.DEBT_MINIMUM = 100e18` (LiquidationEngine.sol:574, unchanged for test compatibility); `DeployFullSystem` overrides to `2000e18` post-deploy (`setLiqDebtMinimum`, script:347). The effective chunk floor is `max(liqDebtMinimum, CHUNK_GAS_MULT × gasStipend)` (see `_getRepayQuantities`). PORT-ONLY gas-indexing (rulings 2026-08-12..14). `setLiqDebtMinimum`. |
-| `residualDustValue` | `uint256` | `0` | F1: post-cascade dust threshold; a position whose remaining collateral value ≤ this is treated as fully liquidated (closed + uncovered debt → bad debt). Wires LE-D-12's "$1 residual". `setResidualDustValue`. |
-| `_lastResult` | `LiquidationResult` | empty | F1: per-call settlement result (remaining per-asset collateral, `debtRepaid`, `fullyLiquidated`, `valid`) read by CDP after `liquidate()` returns via `lastLiquidationResult()`. `valid=false` on early-exit. |
+| `liqDebtMinimum` | `uint256` | `DEBT_MINIMUM = 100e18` | F1: engine mirror of `Cdp.debtMinimum` (credit-value units) flooring the partial repay target in `_getRepayQuantities`. 0 = no floor. Constructor seeds `MembraneDeploymentDefaults.DEBT_MINIMUM = 100e18` (LiquidationEngine.sol:574, unchanged for test compatibility); `DeployFullSystem` overrides to `2000e18` post-deploy (`setLiqDebtMinimum`, script:347). The effective chunk floor is `max(liqDebtMinimum, CHUNK_GAS_MULT × gasStipend)` (see `_getRepayQuantities`). PORT-ONLY gas-indexing (rulings 2026-08-12..14). `setLiqDebtMinimum`.  **PROPOSAL D14** (owner-ruled 2026-09-20, MERGED on `merge/gas-behavioral`): stored as `uint96 _liqDebtMinimum` packed beside `positionView`, behind an ABI-identical `liqDebtMinimum()` getter. `setLiqDebtMinimum` gains a NEW upper bound at `type(uint96).max` (~7.9e28) and reverts `ConfigValueAboveCap(value, cap)` above it — before D14 the setter accepted any `uint256`. |
+| `residualDustValue` | `uint256` | `0` | F1: post-cascade dust threshold; a position whose remaining collateral value ≤ this is treated as fully liquidated (closed + uncovered debt → bad debt). Wires LE-D-12's "$1 residual". `setResidualDustValue`.  **PROPOSAL D14** (owner-ruled 2026-09-20, MERGED on `merge/gas-behavioral`): stored as `uint96 _residualDustValue` packed beside `liqQueue`, behind an ABI-identical `residualDustValue()` getter. `setResidualDustValue` gains the same NEW `type(uint96).max` bound and `ConfigValueAboveCap` revert. |
+| `_lastResult` | `LiquidationResult` | empty | F1: per-call settlement result (remaining per-asset collateral, `debtRepaid`, `fullyLiquidated`, `valid`) read by CDP after `liquidate()` returns via `lastLiquidationResult()`. `valid=false` on early-exit.  **PROPOSAL D3** (owner-ruled 2026-09-20, MERGED on `merge/gas-behavioral`): the struct is gone; the record lives in EIP-1153 TRANSIENT storage as `_lrPositionId / _lrOwner / _lrDebtRepaid / _lrFullyLiquidated / _lrValid / _lrTimerOnly / _lrRemLen` plus the two element arrays at the keccak-derived bases `_LR_DENOM_BASE` / `_LR_AMOUNT_BASE`. `lastLiquidationResult()`'s 8-tuple signature and its in-transaction values are UNCHANGED, and the CDP readback (`Cdp.sol:2122`, same transaction) is unaffected. Observable change: read in a LATER transaction the getter now returns the empty tuple (`valid == false`) instead of the last liquidation's record. Removing the 6 persistent slots shifts every engine storage variable declared after it down by six (`liqQueue` 10→4 … `lastLiquidationTimestampForAsset` 23→17); no proxy or upgrade path exists. |
 | `creditDenom` | `bytes32` | constructor | CDT denom; `bytes32(0)` is the "default `\"cdt\"`" sentinel. |
-| `liquidationDelay` | `uint256` | constructor | Per-position delay-window seconds; > 0. |
+| `liquidationDelay` | `uint256` | constructor | Per-position delay-window seconds; > 0.  **PROPOSAL D14** (owner-ruled 2026-09-20, MERGED on `merge/gas-behavioral`): stored as `uint64 _liquidationDelay` packed beside `protocolFeeRecipient`, behind an ABI-identical `liquidationDelay()` getter. BOTH write paths — the constructor and `_applyConfigChange("le.liquidation_delay")` — gain a NEW upper bound at `type(uint64).max` (~5.8e11 years) on top of the existing `> 0` floor, reverting `ConfigValueAboveCap`. Packing removes 3 cold config SLOADs per liquidation (measured below). |
 | `_timers` | `mapping(bytes32 ⇒ LiquidationTimer)` | empty | Key = `keccak256(owner, positionId)`. Tracks Step-2 delay-window timer. |
 | `_instantMode` | `mapping(bytes32 ⇒ bool)` | empty | PORT-ONLY (liquidation fee + modes rework, rulings 2026-08-12..14). Key = `_timerKey(owner, positionId)`. Per-position instant-liquidation opt-out: when set, Step 2 uses `threshold = avgMaxLtv` (no delay window, no timer ever arms) and the caller-fee ramp references `avgMaxLtv`. Set only by the position owner via `setInstantLiquidationMode(positionId, bool)` (self-keyed to `msg.sender`, LiquidationEngine.sol:675-686), which reverts `ModeChangeWhileAtRisk` while a timer is armed or `currentLtv > avgMaxLtv`. Read via `instantLiquidationMode(owner, positionId)`. No Cdp surface change, no Rust analogue. **Owner-ruled 2026-09-17 (PORT-ONLY, SCI-A3), cap model 2026-09-19:** Step 2's actual instant-mode flag is now `p.instantMode = _instantMode[key] \|\| (address(v) != address(0) && p.avgMaxThresholdToDelay == 0)` (`LiquidationEngine.sol:1358`, logic UNCHANGED by the 09-19 edit) — a no-delay-only position (every asset whose immutable `max_ltv_cap` is above the 90% default registers with `max_threshold_to_delay == 0`, and `Collateral.requireSameCollateralClass` forbids mixing it with delayed collateral, so the value-weighted average is exactly 0, never a blend) rides this SAME branch without ever touching `_instantMode` storage. `instantLiquidationMode(owner, positionId)` still reports only the borrower opt-in flag — it does NOT reflect a zero-window-derived instant mode; callers who need "is this position in instant mode right now" must derive it from `avgMaxThresholdToDelay == 0 \|\| instantLiquidationMode(...)`, not the view alone. |
-| `_stats` | `LiquidationEvent[]` | empty | Ring buffer capped at `LIQUIDATION_STATS_CAP`. |
-| `_statsHead` | `uint256` | `0` | Wrap pointer once buffer is full. |
+**PROPOSAL D1 (owner-ruled 2026-09-20, MERGED on `merge/gas-behavioral`).** The engine's liquidation-stat RING BUFFER is
+removed: `_stats` (`LiquidationEvent[]`, qnt:110 `liquidation_stats`),
+`_statsHead` (qnt:39), the `LIQUIDATION_STATS_CAP = 500` bound and the
+`statsLength()` / `statAt(uint256)` views are all gone, together with the
+`StatOutOfBounds(uint256,uint256)` error that only `statAt` threw. Nothing
+on-chain read any of them (`contracts/`, `contracts/lens/`, `script/` sweep
+clean); `_appendStat` still emits `StatsAppended(positionId, owner, outcome,
+debtRepaid)` with the identical arguments at the identical point in the
+cascade, so history lives in logs and is now UNBOUNDED rather than capped at
+500. `LiquidationEvent.blockTime` and `.timerStartedAt` are not part of the
+event and are therefore no longer observable on-chain (the log's own block
+timestamp replaces the former). Measured: −96,556 gas per steady liquidation
+while the ring is below cap (≈−26,000 once it would have wrapped),
+LiquidationEngine 22,251 → 21,538 B.
+**PORT DIVERGENCE (ruling landed 2026-09-20; two-repo Quint follow-up open):** `specs/quint` still models
+`liquidation_stats` (qnt:110) and `inv_stats_capped` (qnt:805); the Quint
+model must drop the ring if this proposal is accepted. On the Solidity side the
+lifted predicate is already gone — `LiquidationEngineInvariants.inv_stats_capped`
+and `Config.stats_cap` were deleted with the ring, because the only thing left
+that could feed them was a literal written by a test.
+`Cdp.liquidationStatsLength` / `liquidationStatLimit` are a SEPARATE counter
+and are untouched, as is `lastLiquidationTimestampForAsset` (read on-chain by
+`LtvDisco.completeUnstake`).
 
 Participates in invariants: `inv_only_one_in_flight`,
 `inv_outcome_well_formed`, `inv_timer_window_wellformed`,
-`inv_stats_capped`, `inv_liq_fee_capped`,
+`inv_liq_fee_capped`,
 `inv_liquidation_delay_positive`, `inv_owner_governance_distinct`,
 `inv_fee_cap_safety`, `inv_chain_complete_structural`,
 `inv_no_unilateral_capital_loss_path_LE`.
@@ -308,11 +329,11 @@ Constants: `MIN_PREMIUM = 1`, `MAX_PREMIUM = 50` (LiqQueue.sol:84),
 | `config` | `Config` (positionsContract, osmosisProxyContract, waitingPeriod, bidAsset, minimumBid, maximumWaitingBids) | constructor | CDT ERC20 (immutable in practice — `updateConfig` preserves `bidAsset`). |
 | `queues` | `mapping(bytes32 ⇒ Queue)` | empty | Per-asset queue (max_premium, current_bid_id, bid_threshold, exists). |
 | `slots` | `mapping(bytes32 ⇒ mapping(uint256 ⇒ PremiumSlot))` | empty | Per-(asset, premium) Liquity-style bid pool. |
-| `epochScaleSum` | `mapping(bytes32 ⇒ uint256)` | empty | Key = `keccak256(asset, premium, epoch, scale)`. Written by `_partialDraw` (Rust `store_epoch_scale_sum`, bid.rs:651-658) AND `_drainSlot` on every consumption. Read by `_calculateLiquidatedCollateral` (two-portion math) and indirectly by `_calculateRemainingBid` for compute-on-read. Closes CL-5 / LQ-D-12. |
+| `epochScaleSum` | `mapping(bytes32 ⇒ uint256)` | empty | Key = `keccak256(asset, premium, epoch, scale)`. Written by `_partialDraw` (Rust `store_epoch_scale_sum`, bid.rs:651-658) AND `_drainSlot` on every consumption. Read by `_calculateLiquidatedCollateral` (two-portion math) and indirectly by `_calculateRemainingBid` for compute-on-read. Closes CL-5 / LQ-D-12. **PROPOSAL D15:** written by `_foldPending` instead, once per fold rather than once per draw, and always at the PRE-fold `(epoch, scale)` — the single entry a fold can move, which is why `_slotView` carries exactly one override key. |
 | `bidIndex` | `mapping(bytes32 ⇒ mapping(uint256 ⇒ BidLoc))` | empty | O(1) `bidId → (premium, idx, waiting)` lookup. Cleared by `_drainSlot` when a bid is fully consumed (REMEDIATION M1-LQ-1). |
 | `collateralToken` | `mapping(bytes32 ⇒ IERC20)` | empty | Per-asset ERC20 paid out on retract/claim. Set at `addQueue`; already create-once (`DuplicateQueue`). |
 | `ltvDiscoContract` | `address` | `0` | PORT-ONLY (autonomous adapter-wiring, AAW-R3; `LiqQueue.sol:452`). Third `addQueue` authoriser alongside owner/positions — the LtvDisco identity performing the STEP BA-7 self-wire. Owner-set via `setLtvDiscoContract` (`onlyOwner`, launch-window only — dies at renounce). See `specs/AUTONOMOUS_COLLATERAL.md` §12. |
-| `claimableCollateral` | `mapping(bytes32 ⇒ mapping(address ⇒ uint256))` | empty | Per-asset, per-bidder aggregate of liquidation collateral that has been moved out of `bids[]` storage by `_drainSlot` (REMEDIATION M1-LQ-1). Drained by `claimLiquidations` for `msg.sender`. |
+| `claimableCollateral` | `mapping(bytes32 ⇒ mapping(address ⇒ uint256))` | empty | Per-asset, per-bidder aggregate of liquidation collateral that has been moved out of `bids[]` storage by `_drainSlot` (REMEDIATION M1-LQ-1). Drained by `claimLiquidations` for `msg.sender`. **PROPOSAL D15: WRITE-NEVER.** The drain no longer walks the tier, so the collateral stays on the bid's own `pendingLiquidatedCollateral`. Mapping + getter kept for ABI stability. |
 | `activeTierMask` | `mapping(bytes32 ⇒ uint256)` | empty | PORT-ONLY tier-occupancy index (R1). Bit `p` set ⇔ `slots[asset][p].bids.length > 0 ‖ slots[asset][p].totalBidAmount > 0` (an OR — see “tier-occupancy index” below). |
 | `waitingTierMask` | `mapping(bytes32 ⇒ uint256)` | empty | PORT-ONLY tier-occupancy index (R1). Bit `p` set ⇔ `slots[asset][p].waitingBids` is non-empty. See “tier-occupancy index” below. |
 
@@ -347,7 +368,10 @@ pushed into the tier inherits it); nothing in R1 zeroes it. Defining the bit
 as the OR is what makes the masked `_totalBidSupply` equal the naive Σ in
 every reachable state, and keeps the STEP-4 skip exact — a dust-only tier
 keeps its bit, is visited, and `_consumeSlotLegs` zeroes its `slotTotal`
-(`s.bids.length == 0 ? 0 : s.totalBidAmount`) exactly as before.
+exactly as before. (PROPOSAL D15 restates both the bit's predicate and that
+`slotTotal` gate on `PremiumSlot.liveBids` rather than `bids.length`, because
+the deferred drain no longer pops the array; the two numbers are the same
+except for the dead records it leaves behind, so the behaviour is unchanged.)
 
 The invariant is bit-set ⇔ that predicate for EVERY `p ∈ [0, MAX_PREMIUM]` —
 the masks track real storage and are deliberately independent of the queue's
@@ -376,8 +400,21 @@ by `test_TierMask_*`, `test_TierMask_DustAfterLastRetract_KeepsBitAndSupply`
 and `test_TierMask_WalkEquivalence` in `test/LiqQueue.t.sol`. Exposed
 read-only via `tierMasks(asset)`.
 
+**PROPOSAL D15 note on the bitmap.** The active bit's predicate is unchanged in
+MEANING but restated on `PremiumSlot.liveBids` — the count of bids in `bids[]`
+that are still members of the tier's live set, which is exactly what
+`bids.length` meant before D15. The deferred drain no longer pops the array, so
+`bids.length` additionally counts dead old-epoch records; `liveBids` does not.
+`_recordDraw` retires the live set on a full drain and clears the bit right
+there, at the point `_drainSlot` used to clear it, so `tierMasks()` is bit-equal
+to the eager path. The same counter gates `_consumeSlotLegs` — without it a
+DUST-ONLY tier (F3) would become consumable the moment a dead record sat in its
+array, and the pro-rata split would allocate a wei-scale "fill" the whole
+`sentAmount`. The live count is exposed as `liveBidCount(asset, premium)`;
+`getSlot(...).activeBids` is the raw array length.
+
 **Compute-on-read model (Rust-parity; CL-5 / LQ-D-12 closure).**
-Per the Rust reference (bid.rs:591-680, 862-913), `_partialDraw` is
+Per the Rust reference (bid.rs:591-684 `execute_pool_liquidation`, 862-891 `calculate_remaining_bid`), `_partialDraw` is
 O(1) — it updates the slot's `(productSnapshot, sumSnapshot,
 totalBidAmount)` and writes `epochScaleSum[(epoch, scale)] =
 sumSnapshot`, but does NOT iterate or mutate `bids[i].amount`. After a
@@ -781,8 +818,8 @@ Participates in invariants: `inv_max_premium_within_bounds`,
     (else `InsolventAfterAction()`).
   - For each position asset: `_requirePriceSafe(denom)` (Parity C-5).
 - **State writes (B-1 fix; Track 1.C):**
-  1. `repayPropagation = LiquidationPropagation(positionOwner,
-     positionId, msg.sender, 0, true)`.
+  1. ~~`repayPropagation = LiquidationPropagation(positionOwner,
+     positionId, msg.sender, 0, true)`~~ — REMOVED by PROPOSAL D2.
   2. `liquidationEngine.liquidate(positionId, positionOwner, msg.sender)`
      runs the 9-step cascade. The Cdp is the ONLY address the engine accepts
      (§2.C.1, N12) — this function is the user-facing liquidation surface and
@@ -801,7 +838,7 @@ Participates in invariants: `inv_max_premium_within_bounds`,
        `p.exists = false`.
   4. `liquidationStatsLength = (liquidationStatsLength + 1) %
      (liquidationStatLimit + 1)` (ring-buffer; M-9).
-  5. `repayPropagation.active = false`.
+  5. ~~`repayPropagation.active = false`~~ — REMOVED by PROPOSAL D2.
   - **STEP 4.4 (mid-cascade freeze re-read, 2026-08-27):** immediately after
     the engine call returns, `if (!frozen) (frozen,) = _frozenCollateralIdx(positionId)`.
     The STEP 2.5 snapshot cannot see a freeze the engine only discovers AT the
@@ -1219,7 +1256,20 @@ See BAD_DEBT_WATERFALL §2.5.
 #### 2.B.4a `decreaseOutstanding(uint256 amount)`  — T3 sole decrementer
 
 (Debt.sol.) `onlyCdp`. `basket.cdt_minted = satSub(basket.cdt_minted, amount)`;
-emits `DebtRetired(amount, cdt_minted)`; invariant guard at end. The ONLY
+emits `DebtRetired(amount, cdt_minted)`. ~~invariant guard at end~~ —
+**PROPOSAL D10** (owner-ruled 2026-09-20, MERGED on `merge/gas-behavioral`) removes the `_checkInvariants()` call from this
+decrease-only path, the same treatment `recordAccruedInterest` and
+`settleRevenue` already have. The function mutates exactly one field,
+`cdt_minted`, and only downwards, so: `inv_debt_under_cap` moves towards
+satisfaction; `inv_interest_rate_capped` and `inv_borrow_limit_pct_capped` are
+config-only; `inv_minted_in_window_under_quota` reads `minted_in_window` and
+`_windowQuota()` (`minted_at_window_start`, `borrow_limit_pct`, and `debt_cap`
+on the zero-start carve-out) — `cdt_minted` is not an input to either side;
+`inv_window_wellformed` depends only on `window_start`; and
+`inv_no_unilateral_capital_loss_path_DBT` is the conjunction of the first
+three. What is lost is a defence-in-depth tripwire on a path that cannot trip
+it: measured −11,741 gas per steady liquidation (the check snapshotted 8 config
+slots on every call). Mint-side checks are untouched. The ONLY
 decrementer of the debt counter — Cdp calls it (via `_retireDebt`) for every
 debt reduction it orchestrates: `repay`, `closePosition`, `applyVenueRecall`,
 `extractFrozenCollateral`, liquidation settlement (`_applyPartialLiquidation` /
@@ -1357,6 +1407,31 @@ pending collateral. Rejects partial retract leaving residue
 `0 < r < config.minimumBid` (LQ-D-04). On full retract, removes
 bid via swap-and-pop and clears `bidIndex` entry.
 
+**PROPOSAL D15 — dead records and LAZY COMPACTION (owner ruling
+2026-09-17: "Do the lazy compaction on claim/retract").** A deferred
+drain no longer walks the tier, so the record of a fully-consumed bid
+SURVIVES the liquidation as a dead old-epoch entry (`epochSnapshot`
+behind `slot.currentEpoch`). Retracting such a record:
+
+- folds the tier, then `_accrueBid` pays out its
+  `pendingLiquidatedCollateral` IN FULL and sets `b.amount = 0`;
+- therefore returns `retracted == 0` and moves NO CDT — where the eager
+  path reverted `BidNotFound(bidId)`. RULED: returning 0 rather than
+  reverting, because compaction is now the point of the call (a revert
+  would strand the record in `bids[]` forever) and because
+  `BidNotFound` is a false statement about a record that demonstrably
+  exists. Nothing is lost: the collateral is paid in the same call;
+- swap-pops the record and deletes its `bidIndex` entry, re-keying the
+  moved tail, WITHOUT decrementing `slot.liveBids` (`_recordDraw`
+  already counted a retired record out of the live set at drain time);
+- leaves live records untouched — the same compaction runs in
+  `claimLiquidations`, so after a drain cycle in which every owner
+  settles, `bids.length == liveBids` again. That restores the bounded-
+  array property REMEDIATION M1-LQ-1 gave, which D15's first cut traded
+  away. Tests: `test_LiqQueue_D15_Compaction_*` and
+  `test_LiqQueue_DrainCyclesDoNotAccumulateStaleBids` in
+  `test/LiqQueue.t.sol`.
+
 #### 2.D.5 `liquidate(bytes32 asset, uint256 maxAmount, uint256 sentAmount, address /* owner_ */) → (amountSold, amountReceived)`
 
 (LiqQueue.sol:577-693.) `nonReentrant`. Auth: `msg.sender ==
@@ -1371,13 +1446,64 @@ Algorithm:
 2. Walk slots ascending. For each non-empty slot:
    - `cdtToConsume = min(slotTotal, cdtBudget)`.
    - `slotCollateral = mulDiv(sentAmount, cdtToConsume, wantTotal)` (floor).
-   - If `cdtToConsume == slotTotal`: `_drainSlot` (REMEDIATION
-     (M1-LQ-1) supersedes LQ-D-01: pre-accrues each bid, migrates its
-     pending collateral into `claimableCollateral[asset][bidder]`,
+   - **PROPOSAL D15 (deferred settlement, on `proposal/liquidation-gas-behavioral`,
+     owner ruling pending).** `_drainSlot` and `_partialDraw` are replaced by
+     `_recordDraw`, which does exactly two things: debit the tier's live
+     `totalBidAmount` and add `(cdtToConsume, slotCollateral)` to the tier's
+     cumulative `{cumCdt, cumColl}` counters. No index write, no
+     `epochScaleSum` write and — the big one — **no walk over the tier's
+     `bids[]` on a full drain**. The Liquity indexes are folded in ONCE by
+     `_foldPending`, before the tier's next bid-set change (`submitBid`,
+     `retractBid`, `claimLiquidations`, waiting-bid promotion inside
+     `liquidate`); views fold on read through `_slotView`.
+
+     A tier is fully consumed exactly when `totalBidAmount == 0` with pending
+     > 0. Its fold resets `P = 1e18`, `S = 0`, `epoch += 1`, `scale = 0` and
+     writes `epochScaleSum[(closing epoch, closing scale)]`, but LEAVES the bid
+     records in place as dead old-epoch entries:
+     `_calculateRemainingBid` already returns 0 on an epoch mismatch and
+     `_calculateLiquidatedCollateral` already reconstructs a cross-epoch share
+     from that one map entry, so a dead bid reads back as worth zero principal
+     and exactly the collateral the eager drain would have credited. It is
+     popped when its owner next acts. Consequently `claimableCollateral` and
+     `DrainedClaimAccrued` are never written / emitted on a fresh deploy, and a
+     drained bidder claims with their bid ids rather than an empty array.
+
+     EXACTNESS: within a tier consumption is pro-rata, so while the bid set is
+     fixed sequential draws compose into their aggregate — `S + ΣK·P/T`,
+     `P·(T−ΣC)/T`, `T−ΣC` — and the differences are wei-level only (the fold
+     floors once where the eager path floored per draw; `mulDiv`'s floor is
+     superadditive, so for a run with a FIXED bid set the deferred side is
+     never below the eager side for a bidder and never above what the tier
+     received). A RETRACT mid-run breaks the fixed-bid-set premise (it debits
+     the FLOORED live principal), so the direction is a MEASURED BOUND, not a
+     guarantee, once that happens: worst case 486 wei on retractable CDT / 30
+     wei on collateral received-or-owed, either direction, gated by a
+     5,000-wei regression tripwire (`BIDDER_SHORTFALL_TRIPWIRE` in
+     `test/LiqQueueDeferredDifferential.t.sol`); the missing wei is stranded
+     as escrow dust, not lost. `_recordDraw` carries a guard that forces a
+     settle whenever an aggregated fold would cross a `SCALE_FACTOR` bump, so
+     scale bumps land on exactly the draw the eager chain bumped on.
+
+     **PORT-ONLY divergence pending the ruling:** the Rust reference
+     (`bid.rs:591-684` `execute_pool_liquidation`, `bid.rs:687-752`
+     `set_slot_total`) settles EAGERLY inside the walk, so accepting D15 is a
+     two-repo change on the RUST side. The Quint model
+     (`organs/liq_queue.qnt`) is NOT a second site to change: it declares
+     `epoch_scale_sum` (`liq_queue.qnt:96`), initialises it empty
+     (`liq_queue.qnt:102`) and then only ever carries it forward unchanged as a
+     frame condition (`:294, :339, :352, :447, :480, :525, :543, :676`) — it
+     never WRITES the map, so it does not model the Liquity index at all and
+     has nothing to defer. (VERIFIED 2026-09-17; the earlier note here named
+     Quint as an eager settler, which it is not.)
+
+   - *(pre-D15, for reference)* If `cdtToConsume == slotTotal`: `_drainSlot`
+     (REMEDIATION (M1-LQ-1) supersedes LQ-D-01: pre-accrues each bid, migrates
+     its pending collateral into `claimableCollateral[asset][bidder]`,
      swap-and-pop deletes the bid from `s.bids[]` + `bidIndex`, bumps
      epoch; leaves `s.bids[]` empty so subsequent drain cycles cannot
      accumulate stale records).
-   - Else: `_partialDraw` — O(1) Rust-parity path (Stream5 / CL-5 /
+   - *(pre-D15)* Else: `_partialDraw` — O(1) Rust-parity path (Stream5 / CL-5 /
      LQ-D-12 closure). Updates only the slot's
      `(productSnapshot, sumSnapshot, totalBidAmount)` and writes
      `epochScaleSum[(epoch, scale)] = sumSnapshot`. Implements the
@@ -1399,6 +1525,16 @@ REMEDIATION (M1-LQ-1): `bidIds` may be empty when the caller's only
 outstanding payout is the per-bidder aggregate
 `claimableCollateral[asset][msg.sender]` populated by `_drainSlot`.
 Otherwise empty `bidIds` reverts `ZeroAmount`.
+
+**PROPOSAL D15:** with deferred settlement nothing ever writes
+`claimableCollateral` on a fresh deploy, because the drain no longer walks the
+tier's bids. A drained bidder's collateral stays on their own bid record, so
+they claim with `claimLiquidations(asset, [bidId, ...])`; the empty-`bidIds`
+form now reverts `ZeroAmount` for them (it still serves the HP-50 leg
+aggregate, which `lqRegistry.legClaim` supplies). The mapping and its public
+getter are retained for ABI stability. `claimLiquidations` also folds each
+touched tier's pending draws before `_accrueBid` (idempotent, so several bids
+in one tier fold once).
 
 For each active bid in `bidIds`: `_accrueBid`, then zero
 `pendingLiquidatedCollateral`. At the end of the loop, the
@@ -1429,7 +1565,7 @@ caller ─keeper──▶ Cdp.liquidate(positionId, owner)
        │  [STEP 2.5] frozen = _frozenCollateralIdx(pid)   // PRE-cascade snapshot
        │  [STEP 2]   insolvency check (frozen-aware prices)
        │  [STEP 3]   _requirePriceSafe per asset
-       │  [STEP 4]   repayPropagation = (owner, pid, caller, 0, true)
+       │  [STEP 4]   (PROPOSAL D2: the repayPropagation stage is removed)
        │
        └────────▶ LiquidationEngine.liquidate(pid, owner, caller)
                         │
@@ -1458,7 +1594,7 @@ caller ─keeper──▶ Cdp.liquidate(positionId, owner)
        │           && auctionContract is a contract, try/catch
        │           IBlacklistAuctionStarter.startBlacklistAuction(pid) — never
        │           reverts the liquidation on failure.
-       │  repayPropagation.active = false
+       │  (PROPOSAL D2: repayPropagation.active = false is removed)
        ▼
    PositionLiquidated event.
 ```
@@ -1927,7 +2063,7 @@ the integrated interest that was booked.
 | `inv_only_one_in_flight` | `¬(f1.active ∧ f2.active ∧ f1.pid ≠ f2.pid)` | cheap | revert |
 | `inv_outcome_well_formed` | `finalized ⇒ totalDebt > 0 ∨ totalCollateral > 0` (stub `|| true` in current code) | cheap | revert (effectively log) |
 | `inv_timer_window_wellformed` | `windowStart ≤ windowEnd` | cheap | revert |
-| `inv_stats_capped` | `_stats.length ≤ LIQUIDATION_STATS_CAP (500)` | cheap | log |
+| ~~`inv_stats_capped`~~ | ~~`_stats.length ≤ LIQUIDATION_STATS_CAP (500)`~~ | — | — | *(PROPOSAL D1: DELETED. `_stats` is gone, so there was no live length to feed the predicate; the Foundry `invariant_stats_capped`, the library function `LiquidationEngineInvariants.inv_stats_capped` and its `Config.stats_cap` field are all removed. Quint still models it — PORT-ONLY divergence pending the D1 ruling.)* |
 | `inv_liq_fee_capped` | `liqFee ≤ MAX_LIQ_FEE_LE (5e16)` | cheap | revert |
 | `inv_liquidation_delay_positive` | `liquidationDelay > 0` | cheap | revert |
 | `inv_owner_governance_distinct` | `owner ≠ governance` | cheap | revert |
@@ -2049,7 +2185,7 @@ markers visible in the four source files. Tests under `test/`.)
 | F1 (engine) | engine liquidated the FULL debt and reported nothing back to CDP | Ported `get_repay_quantities` (`_getRepayQuantities`); threaded `repayTarget` through the cascade (capped each source); post-cascade `collateralExhausted` bad-debt; `_stashLiquidationResult` exposes remaining collateral + debtRepaid + fullyLiquidated to CDP. At LTV ≥ 100% the target is the FULL debt, not collateral value — intentional divergence from Rust rs:472-473 (venue recall recovers deployed capital beyond collateral value; a collateral-value cap stranded it as bad debt). See SOLIDITY_PORT_GUIDE §CDP/LE Phase B | `PartialLiquidation.t.sol`, `VenueRecall.t.sol` (`test_Insolvent_*`) |
 | Min-2 (engine) | caller fee bound to `msg.sender` (= the CDP) | 3-arg `liquidate(positionId, owner, caller)` overload sets `p.caller = caller` (the forwarded liquidator) | `test_LE_Min2_CallerFeeRoutesToPassedCaller` |
 | LE-D-14 / Finding #4 | reentrancy via collateral hooks | `nonReentrant` on `liquidate` | covered by Phase N-0 |
-| Finding #12 | `statAt` used `require("...")` | Typed `StatOutOfBounds(idx, len)` | `test_StatAt_OutOfBoundsReverts` |
+| Finding #12 | `statAt` used `require("...")` | Typed `StatOutOfBounds(idx, len)` | ~~`test_StatAt_OutOfBoundsReverts`~~ — MOOT under PROPOSAL D1: `statAt` and `StatOutOfBounds` are removed, so the finding has no surface left and the test is deleted |
 | M1-LE-1 (Track 1) | LE Step 3 + LiqQueue.liquidate double-pulled collateral | LiqQueue removes its `pull`, adds balance-check instead | `test_LE_LqQueueTransfer_PrefundsQueue` (asserts queue balance delta == post-fee collateral; `vm.expectCall` proves the pre-funded Step-3 transfer) |
 | M1-LE-2 (Track 1) | Step 9 → Step 3 ordering inverted | Step 9 debits the in-memory `collateralAmounts[i]` by the fee, Step 3 reads post-fee | `test_LE_LqQueueTransfer_PrefundsQueue` (prefund amount asserted equal to `collateralAmount - (callerFee + protoFee)`) |
 | Fee-base cap (owner ruling 2026-08-27) | `baa080a` made `p.repayTarget` the FULL debt at insolvency; `fe7c4908`'s Euler-v1 caller-fee ramp (rulings 2026-08-12..14) then billed its percentage against that full-debt `repayValue`, and once the ramp rate fell below `collateralValue/repayValue` the pre-existing `_applyFeeCap` (which used to fire unconditionally at insolvency) silently stopped compensating — insolvency caller fee reached 20% of debt = 50% of collateral. On the pinned `PartialLiquidation.t.sol` fixture (debt 1000, collateral 400, LTV 1.1) recovery silently fell 390 → 150 | `_step9_feeTransfer` clamps the FEE BASE only: `if (repayValue > collateralValue) repayValue = collateralValue` (LiquidationEngine.sol:1487); `p.repayTarget` stays untouched at full debt, so venue recall and the cascade still chase the whole hole | `test_SeizeAll_TargetsFullDebt_MaximizesRecovery` (retuned, 390→300), `test_InsolvencyFees_NeverExceedSeizableCollateral` (new N1 class detector) — both `PartialLiquidation.t.sol` |
@@ -2068,7 +2204,7 @@ markers visible in the four source files. Tests under `test/`.)
 | LQ-D-14 (Track 1 / M1-LE-1) | inbound double-pull | balance-check-only path | `test_LiqQueue_DoesNotDoublePull` |
 | Finding #3, #4 | non-reentrant external surface | `ReentrancyGuard` on every external | N-0 |
 | Finding #5 | duplicate-id grief in `claimLiquidations` | strictly-increasing `bidIds` | `test_ClaimLiquidations_RejectsDuplicates` (CL-4) |
-| CL-5 / Phase O backlog | `_partialDraw` walks `s.bids[]` O(num_active_bids) | CLOSED (Stream5 Rust-parity pass): `_partialDraw` is now O(1) — ports Rust `execute_pool_liquidation` (bid.rs:591-680). The slot snapshots are the source of truth; per-bid live principal is computed on read via `_calculateRemainingBid` (bid.rs:862-913) and settled at claim/retract time by `_accrueBid`. | `test_PartialDraw_O1_NoIterationCost`, `test_PartialDraw_LiveAmountsMatchEagerScaling`, `test_PartialDraw_EpochAdvanceOnFullEmpty` |
+| CL-5 / Phase O backlog | `_partialDraw` walks `s.bids[]` O(num_active_bids) | CLOSED (Stream5 Rust-parity pass): `_partialDraw` is now O(1) — ports Rust `execute_pool_liquidation` (bid.rs:591-684). The slot snapshots are the source of truth; per-bid live principal is computed on read via `_calculateRemainingBid` (bid.rs:862-913) and settled at claim/retract time by `_accrueBid`. | `test_PartialDraw_O1_NoIterationCost`, `test_PartialDraw_LiveAmountsMatchEagerScaling`, `test_PartialDraw_EpochAdvanceOnFullEmpty` |
 
 ---
 
@@ -2224,8 +2360,9 @@ Gas-griefing bound: at most
      the position is not yet liquidatable and there is no window to open).
   9. If `TimerStarted` (delayed mode), write the timer and short-circuit
      (return `earlyExit = true`); else clear any existing timer.
-- **State writes:** writes to `_timers`, appends to `_stats` on
-  `TimerStarted` / `SavedByDelay`.
+- **State writes:** writes to `_timers`; emits a `StatsAppended` record on
+  `TimerStarted` / `SavedByDelay` (pre-PROPOSAL-D1 this also appended to the
+  `_stats` ring).
 - **Output:** `(p, earlyExit)`.
 
 ### Step 9 — FeeTransfer (run before Step 3, per Quint dispatch order)
@@ -2352,7 +2489,9 @@ This supersedes LE-D-06's Rust-parity formula (`currentLtv − avgMaxLtv`, Rust
   2. `cd = creditDenom == 0 ? bytes32("cdt") : creditDenom` — retained ONLY as
      the degraded-graph fallback (see 5).
   3. `_appendStat(LiquidationEvent{blockTime, pid, owner, outcome,
-     debtRepaid = totalRepaid, timerStartedAt})`.
+     debtRepaid = totalRepaid, timerStartedAt})` — under PROPOSAL D1 this
+     emits `StatsAppended(pid, owner, outcome, totalRepaid)` and stores
+     nothing.
   4. Emit `LiquidationOutcomeFinalized`.
   5. If `badDebt > 0`, split it across the position's OWN collateral denoms via
      `_badDebtAttribution(p, badDebt, cd)` — weighted by `p.cAssetRatios`, with
@@ -2880,18 +3019,21 @@ Apalache) must prove. ID `V-ORG-N` where `ORG` ∈ {C, D, LE, LQ, X} and
 | V-LQ-06 | `liquidate` requires `msg.sender == config.positionsContract` | `liquidate` | trivial |
 | V-LQ-07 | `liquidate` requires `collToken.balanceOf(this) >= sentAmount` (M1-LE-1) | `liquidate` | trivial |
 | V-LQ-08 | `liquidate` walks slots ascending (`p` from 0 to `q.maxPremium`), never higher-premium before lower | `liquidate` | structural |
-| V-LQ-09 | `_drainSlot` pre-accrues each bid's pending collateral via `_calculateLiquidatedCollateral` BEFORE bumping `currentEpoch`, then migrates the pending into `claimableCollateral[asset][bidder]` and pops the bid out of `bids[]` + `bidIndex` | `_drainSlot` | structural |
-| V-LQ-10 | `_drainSlot` sets `s.productSnapshot = 1e18` and `s.sumSnapshot = 0` after epoch bump | `_drainSlot` | trivial |
-| V-LQ-11 | `_partialDraw` is O(1) — does NOT iterate `s.bids[]`. Updates only `(productSnapshot, sumSnapshot, totalBidAmount)` and writes `epochScaleSum[(epoch, scale)]`. Per-bid live values are computed on read | `_partialDraw` | structural |
+| V-LQ-09 (**superseded by PROPOSAL D15**: no drain-time walk; the bid records survive as dead old-epoch entries and settle on their owner's next action) | `_drainSlot` pre-accrues each bid's pending collateral via `_calculateLiquidatedCollateral` BEFORE bumping `currentEpoch`, then migrates the pending into `claimableCollateral[asset][bidder]` and pops the bid out of `bids[]` + `bidIndex` | `_drainSlot` | structural |
+| V-LQ-10 (**D15**: same reset, performed by `_foldPending`) | `_drainSlot` sets `s.productSnapshot = 1e18` and `s.sumSnapshot = 0` after epoch bump | `_drainSlot` | trivial |
+| V-LQ-11 (**D15**: `_recordDraw` is O(1) too, and additionally writes NO index and NO `epochScaleSum` entry) | `_partialDraw` is O(1) — does NOT iterate `s.bids[]`. Updates only `(productSnapshot, sumSnapshot, totalBidAmount)` and writes `epochScaleSum[(epoch, scale)]`. Per-bid live values are computed on read | `_partialDraw` | structural |
 | V-LQ-12 | `_processWaitingBids` promotes a waiting bid iff `b.waitEnd <= now ∨ s.totalBidAmount <= q.bidThreshold` | `_processWaitingBids` | trivial |
 | V-LQ-13 | `claimLiquidations(bidIds)` reverts if `bidIds` is not strictly increasing | `claimLiquidations` | trivial |
 | V-LQ-14 | For every active bid b after any liquidate, `_calculateRemainingBid(b, s).remaining + b.pendingLiquidatedCollateral + _calculateLiquidatedCollateral(...).liquidated` is bounded by the pre-liquidate sum (pro-rata floor rounding is pro-protocol) | `_drainSlot`, `_partialDraw`, `_calculateRemainingBid`, `_calculateLiquidatedCollateral` | arithmetic |
-| V-LQ-19 | `_partialDraw` bumps `s.currentScale` and re-scales the product by `SCALE_FACTOR (1e9)` iff the post-draw product would have truncated below `SCALE_FACTOR` (Rust bid.rs:672-680) | `_partialDraw` | arithmetic |
+| V-LQ-19 (**D15**: identical rule, applied inside `_slotView`; `_recordDraw`'s guard keeps the bump on the same draw the eager chain bumped on) | `_partialDraw` bumps `s.currentScale` and re-scales the product by `SCALE_FACTOR (1e9)` iff the post-draw product would have truncated below `SCALE_FACTOR` (Rust bid.rs:672-680) | `_partialDraw` | arithmetic |
 | V-LQ-26 | `updateQueue`'s grow loop initialises a tier in `(oldMax, newMax]` IFF that tier is virgin (`s.productSnapshot == 0`); a tier left occupied + drawn above a previously shrunk window keeps its `productSnapshot`, so `Σ live bids ≤ s.totalBidAmount` survives a shrink→grow round-trip | `updateQueue` | structural |
 | V-LQ-20 | `_calculateRemainingBid` returns 0 when `epoch_diff > 0` or `scale_diff >= 2`; same-scale branch returns `b.amount * P_now / P_snap`; `scale_diff == 1` divides that by `SCALE_FACTOR` (Rust bid.rs:862-913) | `_calculateRemainingBid` | arithmetic |
 | V-LQ-21 | `_calculateLiquidatedCollateral` returns 0 when `epochScaleSum[(asset, premium, bid.epoch, bid.scale)] == 0` or `< bid.sumSnapshot` (Rust bid.rs:794-796) | `_calculateLiquidatedCollateral` | trivial |
 | V-LQ-22 | Over any (submitBid → liquidate) iteration regime, the aggregate recovered collateral satisfies `0 < (totalLiquidated - totalClaimed) × 1e18 / totalLiquidated < 1e13` (drift under 0.001%), where `totalClaimed = Σ pendingCollateral(asset, bidId) + claimableCollateral[asset][bidder]`. Mirrors Rust `product_stress_tests.rs:259-266` TOLERANCE = 0.00001. | composite: `_partialDraw`, `_drainSlot`, `_calculateLiquidatedCollateral`, `_calculateRemainingBid` | arithmetic (stress) |
 | V-LQ-23 | For every `liquidate(...)` call, per-call gas is bounded by an O(1) constant in active bid count (≤ 600k in the stress harness at bid counts up to 10 000). `_partialDraw` and `_processWaitingBids` carry no per-bid loop term wrt the slot's `bids[]` length. | `_partialDraw`, `_processWaitingBids`, `liquidate` | structural (stress) |
+| V-LQ-27 (**PROPOSAL D15**) | A FULL DRAIN carries no per-bid loop term either. Pre-D15 `_drainSlot` was O(bids in tier) with no cap on active bids per tier; `_recordDraw` is O(1) on every path. | `_recordDraw`, `liquidate` | structural (stress) |
+| V-LQ-28 (**PROPOSAL D15**) | Deferred settlement is EXACT up to flooring: for any op sequence, every bidder's retractable principal and claimable collateral on the deferred contract are ≥ the eager reference's and differ by at most one floored wei of the tier's `sumSnapshot` / `productSnapshot` per absorbed draw, amplified by `d / P_snapshot`. `liquidate`'s return values, every tier's effective capacity, `totalBidSupply`, `escrowedBidSupply` and the waiting tier mask are BIT-equal. | `_recordDraw`, `_foldPending`, `_slotView` | differential (`test/LiqQueueDeferredDifferential.t.sol` vs `contracts/test-harness/LiqQueueEagerReference.sol`) |
+| V-LQ-29 (**PROPOSAL D15**) | The pending set of a tier never contains a combination whose aggregated fold crosses a `SCALE_FACTOR` bump — `_recordDraw` settles first when a draw would take it across — so scale bumps land on exactly the draws the eager chain bumped on. | `_recordDraw` | structural |
 | V-LQ-24 | `totalClaimed ≤ totalLiquidated` across any regime — floor-only mulDiv math guarantees no over-allocation of collateral via the compute-on-read views. | `_calculateLiquidatedCollateral`, `pendingCollateral` | arithmetic (stress) |
 | V-LQ-15 | `q.maxPremium ∈ [MIN_PREMIUM, MAX_PREMIUM]` at every state | `addQueue`, `updateQueue` | trivial |
 | V-LQ-16 | `q.bidThreshold ∈ [MIN_BID_THRESHOLD, MAX_BID_THRESHOLD]` at every state | `addQueue`, `updateQueue` | trivial |

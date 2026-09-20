@@ -7,7 +7,6 @@ pragma solidity ^0.8.24;
 ///         - inv_only_one_in_flight              : cheap     | revert
 ///         - inv_outcome_well_formed             : cheap     | revert
 ///         - inv_timer_window_wellformed         : cheap     | revert
-///         - inv_stats_capped                    : cheap     | log
 ///         - inv_liq_fee_capped                  : cheap     | revert
 ///         - inv_liquidation_delay_positive      : cheap     | revert
 ///         - inv_owner_governance_distinct       : cheap     | revert
@@ -37,7 +36,12 @@ library LiquidationEngineInvariants {
         address governance;
         uint256 liq_fee;
         uint256 liquidation_delay_seconds;
-        uint256 stats_cap;
+        // PROPOSAL D1 (fixup): `stats_cap` was removed together with
+        // `inv_stats_capped`. The engine's `_stats` ring is gone, so the only
+        // thing that could ever be compared against this bound was a literal
+        // supplied by a test. Quint still carries `inv_stats_capped`
+        // (`specs/quint/organs/liquidation_engine.qnt:805`) — that divergence is
+        // part of the D1 ruling, not an independent change.
     }
 
     uint256 internal constant MAX_LIQ_FEE = 5e16;
@@ -58,11 +62,6 @@ library LiquidationEngineInvariants {
     /// COST: cheap (≤2 SLOAD) | FAIL-MODE: revert
     function inv_timer_window_wellformed(Timer memory t) internal pure returns (bool) {
         return t.windowStart <= t.windowEnd;
-    }
-
-    /// COST: cheap (≤2 SLOAD) | FAIL-MODE: log
-    function inv_stats_capped(uint256 statsLength, Config memory c) internal pure returns (bool) {
-        return statsLength <= c.stats_cap;
     }
 
     /// COST: cheap (≤2 SLOAD) | FAIL-MODE: revert

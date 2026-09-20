@@ -432,11 +432,39 @@ contract Debt is MembraneAccessControl {
     ///         Does NOT touch the daily mint window (that quota is an
     ///         intentionally-gross anti-mint-exploit bound).
     // REENTRANCY: intra-protocol callback gated by onlyCdp; nonReentrant would deadlock the cascade.
+    /// @dev PROPOSAL D10 (gas): NO `_checkInvariants()` here — the same
+    ///      reasoning `recordAccruedInterest` and `settleRevenue` already use,
+    ///      applied to the decrease-only path. This function mutates exactly
+    ///      ONE field, `_basket.cdt_minted`, and only ever downwards
+    ///      (`satSub`). Predicate by predicate, against
+    ///      `contracts/invariants/DebtInvariants.sol`:
+    ///        * `inv_debt_under_cap` (`cdt_minted <= debt_cap`) — `debt_cap` is
+    ///          untouched and `cdt_minted` only falls, so a decrease moves the
+    ///          predicate TOWARDS satisfaction and can never newly break it.
+    ///        * `inv_interest_rate_capped` (`base_interest_rate <= 1e18`) and
+    ///          `inv_borrow_limit_pct_capped` (`borrow_limit_pct <= 1e18`) —
+    ///          config-only; neither field is read or written here.
+    ///        * `inv_minted_in_window_under_quota`
+    ///          (`minted_in_window <= _windowQuota()`) — `minted_in_window` is
+    ///          untouched (this path deliberately does NOT move the daily mint
+    ///          window) and `_windowQuota()` reads only
+    ///          `borrowWindow.minted_at_window_start`, `_basket.borrow_limit_pct`
+    ///          and, on the zero-start carve-out, `_basket.debt_cap` — none of
+    ///          which this function writes. `cdt_minted` is NOT an input to the
+    ///          quota, so shrinking it cannot shrink the bound.
+    ///        * `inv_window_wellformed`
+    ///          (`window_start <= window_start + DAILY_WINDOW_S`) — depends on
+    ///          `borrowWindow.window_start` only.
+    ///        * `inv_no_unilateral_capital_loss_path_DBT` — the conjunction of
+    ///          the first three, so it inherits their argument.
+    ///      Every predicate is therefore either monotone-safe or independent of
+    ///      the only field written. NONE is kept. Mint-side checks
+    ///      (`mintBorrow`, `_applyConfigChange`, the admin setters) are
+    ///      untouched.
     function decreaseOutstanding(uint256 amount) external onlyCdp {
         if (amount == 0) return;
         _basket.cdt_minted = CdpInternal.satSub(_basket.cdt_minted, amount);
         emit DebtRetired(amount, _basket.cdt_minted);
-        _checkInvariants();
     }
 
     /// @notice T3: POSITION-ONLY outstanding debt = `cdt_minted − genesis`.

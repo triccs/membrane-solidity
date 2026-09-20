@@ -199,7 +199,10 @@ the canonical list extracted from `specs/quint/organs/*.qnt`.
 - `inv_only_one_in_flight`
 - `inv_outcome_well_formed`
 - `inv_timer_window_wellformed`
-- `inv_stats_capped`
+- `inv_stats_capped` — **PROPOSAL D1 divergence:** the Solidity lifting
+  (`LiquidationEngineInvariants.inv_stats_capped` + `Config.stats_cap`) was
+  deleted with the engine's `_stats` ring. Quint still carries it
+  (`liquidation_engine.qnt:805`); the two re-converge whichever way D1 is ruled.
 - `inv_liq_fee_capped`
 - `inv_liquidation_delay_positive`
 - `inv_owner_governance_distinct`

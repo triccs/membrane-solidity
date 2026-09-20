@@ -193,6 +193,9 @@
     "ILiqQueueView": [
       "LiqQueue"
     ],
+    "ILiquidationEngineArm": [
+      "LiquidationEngine"
+    ],
     "ILiquidationEngine": [
       "LiquidationEngine"
     ],
@@ -411,6 +414,15 @@
     ],
     "ISacrificeLedger": [
       "SacrificeLedger"
+    ],
+    "ILiquidationEscrowRef": [
+      "LiquidationEscrow"
+    ],
+    "ILqTransmuterDrawRef": [
+      "Transmuter"
+    ],
+    "ILqVirtualDepthRef": [
+      "LqProfileRegistry"
     ]
   },
   "external": {
