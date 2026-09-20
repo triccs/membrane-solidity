@@ -434,14 +434,15 @@ contract StableCollateralIsolationTest is RealWiringFixture {
         _assertSingleClass(spid, ALICE);
     }
 
-    /// @dev Custodied-denom routing (per-position clone) shares the same push
-    ///      site. Covers BOTH pull branches: pooled pull (no clone yet) and the
-    ///      clone `pullIn` branch (position already isolated).
+    /// @dev Custody routing (per-position clone; default-on for every wired
+    ///      denom since b8cb9c8e) shares the same push site. Covers BOTH pull
+    ///      branches: pooled pull (no clone yet) and the clone `pullIn` branch
+    ///      (position already isolated).
     function test_Mix_CustodiedStableDenom_Reverts_BothPullBranches() public {
         PositionCustody impl = new PositionCustody();
         vm.startPrank(OWNER);
         cdp.setUsdcCustodyImpl(address(impl));
-        cdp.setCustodiedDenom(USDS, true);
+        // custody is default-on for every wired denom (2026-09-19, b8cb9c8e) — no opt-in call
         vm.stopPrank();
 
         // (a) volatile position, custodied stable arrives via the POOLED pull.
