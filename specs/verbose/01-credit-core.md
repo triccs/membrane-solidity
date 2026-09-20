@@ -191,6 +191,8 @@ BORROWING position is always custody-isolated. Consumed only by
 | `auctionContract` | `address` | `address(0)` | Cdp.sol:244. Auctioneer; only `handleAuctionShortfall` caller. |
 | `oracle` | `IOracleMin` | constructor | Cdp.sol:252. Trusted price feed. |
 | `assetToken` | `mapping(bytes32 ⇒ IERC20)` | empty | Cdp.sol:259. Per-denom ERC20. |
+| `denomOfSegment` | `mapping(bytes32 ⇒ bytes32)` | empty | Cdp.sol:479 (2026-09-17; re-keyed by SEGMENT 2026-09-19). Reverse of `assetToken`, keyed by `segmentKey(token, ltvCap)` (Cdp.sol:1093-1095) — the ONE denom listed for that `(token, ltvCap)` pair. Written only by `setAssetToken`: for every wired denom `d`, `denomOfSegment[segmentOf(d)]==d` (Cdp.sol:1122-1124) — the injectivity guard behind `TokenAlreadyWired`. `ltvCap` is read TOLERANT via `_ltvCapOf` (Cdp.sol:1126-1136, staticcall `collateral.ltvCap(bytes32)`, folds to 0 on revert/no-code/unregistered denom). |
+| `firstDenomOfToken` | `mapping(address ⇒ bytes32)` | empty | Cdp.sol:489 (2026-09-19). The FIRST denom ever wired for a token, set once on that token's first wire and never cleared or overwritten. Read only by `setAssetToken` and gates the AUTONOMOUS caller (`msg.sender==ltvDisco`) alone: if already non-zero, the call reverts `AutonomousSegmentNotAllowed(token, existingDenom)` (Cdp.sol:817, checked Cdp.sol:1089-1092) BEFORE the segment check — BA-7 may list a token only while it has NO segment at all; adding a segment to an already-listed token is OWNER-only (or, once built, a Disco cap vote; see `specs/AUTONOMOUS_COLLATERAL.md` §12.1). |
 | `ratesConfig` | `CdpInternal.RatesConfig` | constructor | Cdp.sol:263. Rate engine config: `baseInterestRate`, `maxAdaptiveRate`, `minAdaptiveRate`, `adjustmentSpeed`. (`cpcMultiplier` / `cpcMarginOfError` removed 2026-07-21; `acquisitionBumpRate` removed 2026-07-21 — HP-22.) |
 | `avoidanceRateSource` | `address` | `address(0)` | Cdp.sol. SET-ONCE seam feeding the adaptive-rate destination (avoidance rate, HP-35). Unwired ⇒ destination falls back to `baseInterestRate`. |
 | `currentAdaptiveRate` | `mapping(bytes32 ⇒ uint256)` | empty | Cdp.sol:275. Live per-asset adaptive rate, written by `_refreshAdaptiveRate`. |
@@ -905,15 +907,49 @@ step 3 (junior → senior → haircut) — BAD_DEBT_WATERFALL §2.3.
 #### 2.A.11 Owner-only setters (post Phase O Stream 3.D)
 
 `setAssetToken`, `setCreditPrice`, `setCdtDenom`, `registerSupplyCap`.
-Constraints: `onlyOwner` — **EXCEPT `setAssetToken`** (`Cdp.sol:959`),
+Constraints: `onlyOwner` — **EXCEPT `setAssetToken`** (`Cdp.sol:1083`),
 which is PORT-ONLY autonomous adapter-wiring (AAW-R3): auth is *owner OR the
-wired `ltvDisco` identity* (`else revert NotOwner`), and it is now **create-once**
+wired `ltvDisco` identity* (`else revert NotOwner`, `Cdp.sol:1084`), and it is now **create-once**
 — a second write for a denom reverts `AssetTokenAlreadyWired(denom)`
-(`Cdp.sol:717`), losing the prior overwrite-ability. It reuses the existing
+(`Cdp.sol:806`, reverted `:1085`), losing the prior overwrite-ability (a zero
+`token` reverts `ZeroAddress` first, `Cdp.sol:1088`, so it can never claim a
+segment key). Since 2026-09-19 the AUTONOMOUS caller (`msg.sender==ltvDisco`)
+is additionally gated by an ANCHOR check, evaluated BEFORE the segment check:
+`setAssetToken` reads `firstDenomOfToken[token]` (`Cdp.sol:489`, read
+`:1089`) — the FIRST denom ever wired for `token`, set once and never
+cleared — and reverts `AutonomousSegmentNotAllowed(token, existingDenom)`
+(`Cdp.sol:817`, checked `:1090-1092`) if it is already non-zero, so BA-7's
+self-wire may only list a token that has NO segment yet AT ALL, at any
+`ltvCap`; adding a segment to an already-listed token is OWNER-only (or, once
+built, a Disco cap VOTE — see `specs/AUTONOMOUS_COLLATERAL.md` §12.1), never
+available to the autonomous caller. Since 2026-09-17 (re-keyed by SEGMENT per
+owner ruling 2026-09-19: a listing IS a `(token, ltvCap)` pair) it is
+additionally **INJECTIVE PER SEGMENT**: `setAssetToken` computes
+`segmentKey(token, _ltvCapOf(denom))` (`Cdp.sol:1093`, `segmentKey` defined
+`:1113-1115`) and checks the reverse map `denomOfSegment[seg]` (`Cdp.sol:479`,
+read `:1094`), reverting `TokenAlreadyWired(token, existingDenom)`
+(`Cdp.sol:814`, reverted `:1095`) if the ERC20 is already wired under a
+different denom AT THE SAME `(token, ltvCap)` segment, writing
+`denomOfSegment[seg] = denom` (`Cdp.sol:1096`) and, on the token's
+first-ever wire, `firstDenomOfToken[token] = denom` (`Cdp.sol:1097`) — so
+`denomOfSegment[segmentOf(d)] == d` (`segmentOf` at `Cdp.sol:1122-1124`)
+holds for every wired denom `d`, and no token can be double-listed AT THE
+SAME CAP (e.g. once under an owner string denom and again under BA-7's
+autonomous address-cast alias at that cap). A DIFFERENT-cap segment of the
+same token is allowed ONLY for the owner — segment evolution, owner ruling
+2026-09-19; the autonomous caller never reaches this check because the
+anchor check above already blocked it. `ltvCap` is read
+TOLERANT via `_ltvCapOf` (`Cdp.sol:1126-1136`; staticcall
+`collateral.ltvCap(bytes32)`, folds to 0 on revert/no-code/unregistered denom),
+so `denom` must be registered on `collateral` BEFORE its token is wired here —
+else the cap reads 0 at wire time (deploy script and LtvDisco STEP BA-5→BA-7
+both register-then-wire; the deploy conformance leg
+`cdp.denomOfSegment(cdp.segmentOf(d))==d` at `DeployFullSystem.s.sol:1475-1478`
+catches a violation). It reuses the existing
 `ltvDisco` field (§1.1) as the non-owner authoriser; the disco calls it as one
 leg of the STEP BA-7 self-wire (see `specs/AUTONOMOUS_COLLATERAL.md` §12 and
 `specs/verbose/02-tranche-disco-revenue.md`). The event now always emits
-`AssetTokenUpdated(denom, address(0), token)` (`Cdp.sol:973`).
+`AssetTokenUpdated(denom, address(0), token)` (`Cdp.sol:1109`).
 `setAssetToken` additionally captures the
 token's native decimals into `assetDecimals[denom]` (duck-typed
 `decimals()` try/catch, default 18) for supply-cap unit normalization.
@@ -1752,6 +1788,8 @@ clone recycling".
 | `inv_venue_recall_credit_minted_lockstep` (Stream 4 / DV-3) | After every successful `applyVenueRecall(p, v, a)`: outstanding decremented by exactly `min(a, debtPre(p))` (via `Debt.decreaseOutstanding`) AND the matching CDT burn either succeeds OR the residual sits on the CDP awaiting admin sweep — supply never inflates. | `applyVenueRecall` retires via `_retireDebt` and burns from its own balance | structural | revert / log |
 | `inv_venue_recall_no_double_retire` (T3) | On a venue-recall + PARTIAL liquidation, the recalled principal is retired EXACTLY ONCE: the engine's `debtRepaid` (which includes the recall) is netted by `_recalledDebtThisLiq` before `_applyPartialLiquidation` drains/retires, so `cdt_minted` falls by `recall + cascade`, never `2·recall + cascade`. | `liquidate` resets the accumulator; `applyVenueRecall` accumulates the engine's `applied`; the partial branch subtracts it. Regression: `test_F1_VenueRecall_PartialLiq_RetiresRecallOnce` (fail-on-bug verified). | structural | revert |
 | `inv_venue_global_ban_monotone` (Stream 4 / DV-2) | `globalVenueBannedUntil[v]` is only written by `markVenueLiquidationFailed` to `block.timestamp + VENUE_BAN_DURATION`; the value only goes up before the natural-time expiry. | only-engine modifier on the sole mutator | cheap | log |
+| `inv_asset_token_segment_injective` (2026-09-17; re-keyed by SEGMENT 2026-09-19) | `forall d1, d2: assetToken[d1] == assetToken[d2] ∧ ltvCap(d1) == ltvCap(d2) ⟹ d1 == d2` — equivalently `denomOfSegment[segmentOf(d)] == d` for every wired denom `d`, where `ltvCap(d)` is `_ltvCapOf(d)`, a TOLERANT read of `collateral.ltvCap(denom)` that folds to 0 on revert/no-code/unregistered denom | `setAssetToken` reads `denomOfSegment[segmentKey(token, _ltvCapOf(denom))]` before writing either map and reverts `TokenAlreadyWired(token, existingDenom)` if non-zero, so no wiring transaction can ever create a second denom for an already-wired `(token, ltvCap)` segment; a second denom for the SAME token at a DIFFERENT cap is allowed (segment evolution, owner ruling 2026-09-19) | structural | revert |
+| `inv_autonomous_segment_anchor` (2026-09-19) | A denom wired by `ltvDisco` (the autonomous BA-7 caller) is ALWAYS the token's FIRST-ever denom: `forall t: (ltvDisco wired denom d for token t) ⟹ firstDenomOfToken[t] == d` — equivalently, once any denom exists for `t` (owner- or autonomous-wired), no FURTHER autonomous wire for `t` can ever succeed, at any `ltvCap` | `setAssetToken` reads `firstDenomOfToken[token]` and, when `msg.sender==ltvDisco` and it is already non-zero, reverts `AutonomousSegmentNotAllowed(token, existingDenom)` BEFORE the segment check runs, so the autonomous path can only ever write a token's FIRST denom; only the owner path (or, once built, a Disco cap vote) may add a later segment (refuter F1, 2026-09-19) | structural | revert |
 
 #### 4.A.2 `Debt` (DebtInvariants.sol)
 

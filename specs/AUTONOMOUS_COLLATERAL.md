@@ -963,7 +963,7 @@ authorisers:
 
 | Target | New auth | Create-once guard | Wired by (owner launch setter) |
 |---|---|---|---|
-| `Cdp.setAssetToken` (`Cdp.sol:950`) | owner **OR** `ltvDisco` (`else revert NotOwner`) | `AssetTokenAlreadyWired(denom)` (`Cdp.sol:705`) | `cdp.initialize`'s disco arg |
+| `Cdp.setAssetToken` (`Cdp.sol:1083`) | owner **OR** `ltvDisco` (`else revert NotOwner`, `Cdp.sol:1084`) | `AssetTokenAlreadyWired(denom)` (`Cdp.sol:806`, reverted `:1085`) | `cdp.initialize`'s disco arg |
 | `LiquidationEngine.setCollateralToken` (`LiquidationEngine.sol:660`) | owner **OR** `ltvDiscoContract` | `CollateralTokenAlreadyWired(asset)` (`LiquidationEngine.sol:495`) | `LiquidationEngine.setLtvDiscoContract` (`:670`) |
 | `LiqQueue.addQueue` (`LiqQueue.sol:1057`) | owner **OR** `positionsContract` **OR** `ltvDiscoContract` | `DuplicateQueue(asset)` (already existed, `LiqQueue.sol:682`) | `LiqQueue.setLtvDiscoContract` (`:802`) |
 
@@ -984,7 +984,48 @@ round-trip through `bytes32(uint256(uint160(token)))`, so they **skip** BA-7 and
 stay owner-launch-wired — the round-trip gate (`LtvDisco.sol:3286`) is what
 separates the two populations. The self-wire uses NO `try/catch`: any organ
 revert — e.g. a create-once collision with a denom the owner already
-launch-wired — aborts the WHOLE bootstrap atomically (memo R5). `addQueue` is
+launch-wired — aborts the WHOLE bootstrap atomically (memo R5). Since
+2026-09-17, `Cdp.setAssetToken` is also INJECTIVE PER SEGMENT — owner ruling
+2026-09-19, a listing IS a `(token, ltvCap)` pair, and an asset evolves by
+adding a NEW denom at a NEW cap, never a second denom at the same cap:
+`denomOfSegment` (`Cdp.sol:479`), keyed by `segmentKey(token, ltvCap)`
+(`Cdp.sol:1093-1095`) with `ltvCap` read TOLERANT from `collateral`
+(`_ltvCapOf`, `Cdp.sol:1126-1136` — folds to 0 without a cap-reporting
+Collateral wired, i.e. plain one-denom-per-token). Ordering precondition:
+`denom` must already be registered on `collateral` when this leg runs, or
+`_ltvCapOf` reads cap 0 at wire time; STEP BA-5 (`LtvDisco.sol:3103-3109`,
+`collateral.maybeOnboard`) runs BEFORE this STEP BA-7 leg in
+`_bootstrapAsset`, so the ordering holds by construction for the autonomous
+path, and `DeployFullSystem.s.sol`'s launch-listing conformance leg
+(`cdp.denomOfSegment(cdp.segmentOf(d))==d`, `:1475-1478`) is the deploy-side
+proof the owner-wired path respects it too. If `token` is already
+wired under a *different* denom AT THE SAME CAP, BA-7's
+`Cdp.setAssetToken(denom, token)` leg reverts `TokenAlreadyWired(token,
+existingDenom)` (`Cdp.sol:814`, reverted `:1095`) and aborts the whole
+bootstrap the same way, so an owner-listed token can never additionally
+acquire BA-7's autonomous address-cast alias AT THAT CAP.
+
+**ANCHOR: the autonomous caller may not open a second segment at ANY cap
+(2026-09-19, refuter F1).** The per-segment injectivity guard above still let
+a permissionless `bootstrapAssetIfNeeded` add a *different-cap* segment to a
+token the owner had already listed — e.g. launch assets listed at cap 96%
+would gain a free, autonomous, default-cap (90%, `Collateral.maybeOnboard`'s
+stamped default) segment with no supply-cap row and no custody flag: the
+original split-registry defect reopened through the segment door instead of
+the token door. Closed by a new anchor map, `firstDenomOfToken` (`Cdp.sol:489`)
+— the FIRST denom ever wired for a token, set on first wire and never
+cleared. `setAssetToken` reads it (`Cdp.sol:1089`) BEFORE the segment check
+and, ONLY when `msg.sender == ltvDisco`, reverts
+`AutonomousSegmentNotAllowed(token, existingDenom)` (`Cdp.sol:817`, checked
+`:1090-1092`) if it is already non-zero — so BA-7 may list a token
+autonomously only while that token has NO segment yet AT ALL, at any cap; a
+*different-cap* autonomous segment of an already-listed token is now
+REJECTED, not just a same-cap alias. The OWNER path is exempt from the
+anchor check and may still add a new segment to an already-listed token at a
+new cap — that is the intended segment-evolution mechanism the 2026-09-19
+ruling describes, deliberately narrowed to the owner (or, once built, a Disco
+cap VOTE that would relax this check for a governed subset of assets — not
+yet built). `addQueue` is
 called with the launch-default band `LQ_DEFAULT_MAX_PREMIUM = 30` /
 `LQ_DEFAULT_BID_THRESHOLD = 1e24` (`LtvDisco.sol:2285-2286`), matching every
 genesis collateral's `DeployFullSystem.s.sol` configuration.
@@ -1003,11 +1044,21 @@ constraints.
 `setRouteOracle` failure in a catch-all and left an asset `assetBootstrapped =
 true`, registered on `Collateral`, with NO price route and NO retry path — is
 fixed by making the oracle push atomic. In a **production** bootstrap — route
-enumeration active (`v3Factory != 0`) AND an oracle wired (`oracleContract !=
-0`) — a selectable route MUST be found and MUST push successfully, else the
-whole onboard reverts `BootstrapOracleRouteFailed(asset)` (`LtvDisco.sol:2494`,
+enumeration active (`v3Factory != 0`, STEP BA-3, `LtvDisco.sol:3069-3094`) AND
+an oracle wired (`oracleContract != 0`) — a selectable route MUST be found and
+MUST push successfully (STEP BA-6, `LtvDisco.sol:3111-3139`), else the whole
+onboard reverts `BootstrapOracleRouteFailed(asset)` (`LtvDisco.sol:2494`,
 raised at `:3256-3273`). The asset then retries via the permissionless entry
-once a pool exists.
+once a pool exists. Since a zero `v3Factory` both skips STEP BA-3/BA-6 route
+enumeration AND closes `proposeRoute`'s fallback (`routeIsCanonical(v3Factory,
+...)` is false for a zero factory, so no route can ever reach the Oracle and
+an autonomously listed asset would be depositable but never priceable —
+found 2026-09-17), `DeployFullSystem.s.sol` now wires `v3Factory`/`weth`/the
+quote-token set to mainnet canonical defaults on `chainid == 1`
+(`UNIV3_FACTORY_MAINNET` etc., env-overridable via `V3_FACTORY`/`V3_WETH`/
+`V3_QUOTE_TOKENS`, `:256-271,1075-1086`) and gates it with a chainid-1
+conformance leg (`require(s.disco.v3Factory() != address(0), "DEPLOY:
+disco.v3Factory unset...")`, `:1435-1443`).
 
 **The voting-path exemption.** When `v3Factory == 0`, routes are supplied
 **out-of-band by stake-weighted route voting**, not by in-bootstrap enumeration.
