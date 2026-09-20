@@ -345,3 +345,33 @@ UNRESOLVED COORDINATION: this segment model (one token, multiple denoms, one
 per cap) conflicts with the in-flight branch `fix/asset-token-denom-injectivity`,
 which moves toward one denom per token. Not reconciled here — the intended
 invariant is "one denom per (token, cap)," but no code enforces it yet.
+
+## GB. Gas-behavioral merge surfaces (PROPOSAL D-items, merged 2026-09-20)
+
+Owner rulings 2026-09-20 (`AGENT_BOARD.md` §"OWNER RULINGS: gas-behavioral"):
+**B9** accepts the P1 batch (D1 stats ring → event, D2 `repayPropagation`
+deletion, D10, D14); **B5** keeps D3 (transient result handoff) and **REJECTS
+D4 / D4-narrow**; **B6** accepts D15; **D13** accepted. Rows below cover the
+items that move — or deliberately do not move — user capital. D1/D2/D3 move no
+value (observability and calldata plumbing only) and carry no row.
+
+| # | Organ / Contract | Action / Param | Loss mechanism | Required mitigation | Spec reference |
+|---|---|---|---|---|---|
+| GB-D10 | Debt | `_checkInvariants()` SKIPPED on decrease-only paths | A monotone decrease of `outstanding` cannot cross a ceiling the pre-state satisfied, so the skipped assert could only ever pass. The residual is a FUTURE edit making one of those paths non-monotone with nothing left to re-check. | **CAP** — the skip is structural, not conditional: every INCREASING path still asserts (`contracts/Debt.sol`, `_checkInvariants()` retained at the increase/config sites). Two-sided direction (N10): the attacker wants an increase disguised as a decrease; there is no such path because the decrease helpers take an unsigned delta and saturate at zero. | `specs/verbose/01-credit-core.md` §Debt |
+| GB-D13 | LiqQueue | `updateQueue` grow loop no longer re-initialises `productSnapshot` on a live tier | Before the fix a shrink→grow round trip reset a DRAWN tier's `productSnapshot` to `1e18`, inflating every live bidder's claim in that tier against `s.totalBidAmount` — depositor-funds overdraw reachable by an owner-only queue resize. | **GOV** (`updateQueue` is owner-gated) + **CAP** (the virginity test `productSnapshot == 0` is the bound; a live tier is never re-inited) | `V-LQ-26`, `specs/verbose/01-credit-core.md` |
+| GB-D14 | LiquidationEngine | `setLiqDebtMinimum`, `setResidualDustValue` (`uint96` bound), `liquidationDelay` (both write paths, `uint64` bound) | D14 packs these three into the address slots. Without an explicit bound an out-of-range value TRUNCATES silently on the cast: a wrapped `liqDebtMinimum` makes ordinary positions partially liquidatable, a wrapped `residualDustValue` makes a fully-collateralised position report "collateral exhausted" and close. | **CAP** — `ConfigValueAboveCap(value, cap)` reverts in BOTH setters AND the constructor, so a future change to `MembraneDeploymentDefaults` reverts the deploy instead of storing a truncated default. **TL** unchanged (both setters stay timelocked config fields). | `specs/verbose/01-credit-core.md` §LiquidationEngine config |
+| GB-D15 | LiqQueue | Deferred settlement — a liquidation RECORDS a draw, the next bidder action FOLDS it | A bidder's payout can differ from the eager path by wei-level rounding in EITHER direction (measured worst case 9,859 wei against a 378e18 bid, at the join-time snapshot); the difference strands as escrow dust rather than being claimable. Owner-accepted (B6, 2026-09-20). | **CAP** — the deviation is bounded per operation and asserted against a byte-faithful eager oracle (`contracts/test-harness/LiqQueueEagerReference.sol`, differential suite `test/LiqQueueDeferredDifferential.t.sol`). Two-sided (N10): NOT steerable in either direction — a 200-round attacker test drives join/retract/claim ordering and cannot force the sign. | `V-LQ-19` (D15 form), `specs/verbose/01-credit-core.md` |
+
+**REJECTED — no row because there is no code: D4 / D4-narrow (owner ruling B5,
+2026-09-20).** The per-liquidation oracle PRICE memo is NOT merged in any form.
+Reason on record: it blinds the `AssetFrozen` breaker mid-cascade, weakens the
+post-op assert, and its ceiling is −7,342 gas by construction. Every price read
+on the liquidation path goes back to the live oracle exactly as master has it.
+Do not re-propose a price memo without a new owner ruling.
+
+**NOT MERGED — G4a / G4b (ruling B7, still OPEN).** The arm-only entrypoints
+and the armer fee share were built on `proposal/liquidation-gas-behavioral` but
+were never ruled, and the branch's own measurement says engine + G4 +
+stable-collateral is ≈510 B OVER EIP-170. They were reverted out of this merge;
+their capital-loss row (`armer_fee_share` at 10_000 starving the closer) must be
+written BEFORE they land, per the row-before-handler rule.
