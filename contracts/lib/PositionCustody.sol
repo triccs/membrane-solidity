@@ -154,8 +154,20 @@ contract PositionCustody is IPositionCustody {
 
     /// @notice Pull `amount` of `token` from `from` into this clone. Returns the
     ///         balance-delta actually received (not the nominal `amount`).
-    /// @dev    The user must approve THIS clone, not the CDP. A frozen `from`
-    ///         or clone makes the transfer revert and bubble up.
+    /// @dev    The caller of this function must have approved THIS clone, not
+    ///         the CDP.
+    ///
+    ///         NO LONGER CALLED BY `Cdp` (owner ruling 2026-09-19). `deposit`
+    ///         used to route an already-isolated position's funds through here,
+    ///         which forced depositors to approve a PER-POSITION address they
+    ///         could only discover after the position existed. Deposits now
+    ///         always pull to the CDP under the ordinary `approve(cdp)` flow
+    ///         and reach this clone via {syncIn}. Kept as part of the clone's
+    ///         published surface, but DO NOT re-wire `Cdp.deposit` to it — the
+    ///         approval break is the reason custody registration was deferred
+    ///         in the first place (commit 74b0c183).
+    ///
+    ///         A frozen `from` or clone makes the transfer revert and bubble up.
     function pullIn(address token, address from, uint256 amount) external onlyCdp returns (uint256 credited) {
         if (token == address(0)) revert ZeroAddress();
         if (amount == 0) return 0;

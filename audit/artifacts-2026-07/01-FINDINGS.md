@@ -225,10 +225,35 @@ Passed semantics.
 `unchecked` mod-2^96 space.
 
 ### M5 [Medium] CDP admin-key concentration on collateral wiring — CONFIRMED
-`Cdp.sol` `setAssetToken`/`setSellWallRouter`/`setUsdcCustodyImpl`/`setCustodiedDenom` are plain
+`Cdp.sol` `setAssetToken`/`setSellWallRouter`/`setUsdcCustodyImpl` are plain
 `onlyOwner`, no timelock (unlike the 14-day `_applyConfigChange` fields). Pre-renounce, a
 compromised owner can repoint an active denom's ERC20 mid-flight, corrupting balance-delta
 accounting. Centralization risk; lock per-asset token wiring like cross-organ wiring.
+
+> **Updated 2026-09-18 (default-on custody, then the removal of the custody lever entirely).**
+> The custody setter is NO LONGER IN THIS LIST, and not because it was overlooked. It was first
+> inverted (`setCustodiedDenom` → the opt-out `setCustodyExempt`) and then DELETED the same day on
+> an owner ruling that exemptions are unnecessary. `isCustodiedDenom` is now the derived single
+> conjunct `assetToken[denom] != address(0)`, so there is no custody admin param for this finding
+> to cover. That narrows M5's surface by one setter.
+>
+> `setAssetToken` gained weight instead: it is now the activation for custody as well as for
+> balance accounting. Note, in M5's own terms, that it is the ONE setter here that already has the
+> hardening M5 asks for — it is create-once, reverting `AssetTokenAlreadyWired` (`Cdp.sol:1068`),
+> so the "repoint an active denom's ERC20 mid-flight" scenario does NOT apply to it; the
+> mid-flight-repoint concern is live for `setSellWallRouter` / `setUsdcCustodyImpl` only. That
+> same create-once guard is what makes `isCustodiedDenom` monotonic — see N2 row CU-1, which
+> closed a withdraw/close payout-routing loss path as a result.
+>
+> **Amended 2026-09-19.** `setUsdcCustodyImpl` now rejects `address(0)` (`ZeroAddress`). That does
+> NOT make it create-once and does NOT retire M5's concern for it — a compromised pre-renounce
+> owner can still REPOINT it to another live address, and CU-2 remains the row for that. What the
+> guard removes is the distinct UNSET hazard that default-on custody created: with no
+> implementation wired, `_custodyMintable()` is false and `_reconcileCustody`'s promote branch
+> silently early-returns, leaving above-floor positions POOLED. That early-return exists to keep a
+> never-wired system from bricking its capital path, not to absorb a running system being un-wired,
+> and with zero rejected the un-mintable state is unreachable after a correct deploy
+> (`_assertConformance`, `script/DeployFullSystem.s.sol:1363`).
 
 ### M6 [Medium] LtvDisco stale vote weight after unstake — CONFIRMED
 `LtvDisco.sol:2387-2402` (`voteRoute`) vs `:824-978` (unstake paths). Nothing decrements

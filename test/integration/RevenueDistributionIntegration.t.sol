@@ -756,7 +756,8 @@ contract RevenueDistributionIntegrationTest is Test {
         cdp.registerSupplyCap(USDC, type(uint128).max);
         cdp.setAssetToken(USDC, address(usdcToken));
         cdp.setUsdcCustodyImpl(address(usdcCustodyImpl));
-        cdp.setCustodiedDenom(USDC, true);
+        // CUSTODY IS DEFAULT-ON (owner ruling 2026-09-18) — the USDC wire
+        // above is all it takes; no registration call exists any more.
         vm.stopPrank();
 
         usdcToken.mint(ALICE, USDC_COLLATERAL_AMT);

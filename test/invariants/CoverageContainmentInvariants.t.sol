@@ -23,6 +23,15 @@ interface IVaultLike {
     function balanceOf(address owner) external view returns (uint256);
 }
 
+/// @dev Minimal surface of `CuratorAllocator` (contracts/CuratorAllocator.sol)
+///      the handler needs: `CuratorVault._deposit` accepts deposits ONLY from
+///      the registry's wired allocator (`DepositMustUseCuratorAllocator`,
+///      CuratorVault.sol:671), so every counted CuratorVault deposit must be
+///      routed through `allocate`, never called on the vault directly.
+interface ICuratorAllocatorMin {
+    function allocate(address vault, uint256 amount) external returns (uint256 shares);
+}
+
 /// @notice Stateful handler for the CS-3 containment invariants (board item O7,
 ///         docs/CS3-CONTAINMENT-DESIGN.md §8). Random interleavings of:
 ///         borrowers opening positions and parking principal in one of four
@@ -53,6 +62,7 @@ contract CS3Handler is Test {
         MembraneToken paired;
         MembraneToken atom;
         address owner;
+        address curatorAllocator;
     }
 
     struct Stamp {
@@ -68,6 +78,7 @@ contract CS3Handler is Test {
     MembraneToken public paired;
     MembraneToken public atom;
     address public owner;
+    address public curatorAllocator;
 
     bytes32 internal constant ATOM_DENOM = bytes32("ATOM");
     uint256 internal constant COLLAT = 2000e18;
@@ -93,6 +104,7 @@ contract CS3Handler is Test {
         paired = w.paired;
         atom = w.atom;
         owner = w.owner;
+        curatorAllocator = w.curatorAllocator;
         venues = venues_;
     }
 
@@ -113,11 +125,21 @@ contract CS3Handler is Test {
         address asset_ = IVaultLike(v).asset();
         MembraneToken(asset_).mint(u, amount);
         vm.startPrank(u);
-        MembraneToken(asset_).approve(v, amount);
-        try IVaultLike(v).deposit(amount, u) {}
+        // `cvA`/`cvB`/`cvCdt` are `CuratorVault`s, which accept deposits ONLY
+        // from the wired `CuratorAllocator` (CS-1 cost-basis routing); `dv` is
+        // a bare `DeploymentVault4626` with no such gate and takes a direct
+        // ERC-4626 deposit. Try the allocator route first (it also legitimately
+        // reverts pre-listing, e.g. `cvB` before `listVenue`/`toggleAllowlist`
+        // run) and fall back to the direct path for the ungated venue kind.
+        MembraneToken(asset_).approve(curatorAllocator, amount);
+        try ICuratorAllocatorMin(curatorAllocator).allocate(v, amount) {}
         catch {
-            vm.stopPrank();
-            return;
+            MembraneToken(asset_).approve(v, amount);
+            try IVaultLike(v).deposit(amount, u) {}
+            catch {
+                vm.stopPrank();
+                return;
+            }
         }
         vm.stopPrank();
 
@@ -276,7 +298,8 @@ contract CoverageContainmentInvariantTest is CS3Fixture {
             cdt: cdt,
             paired: pairedTok,
             atom: atomToken,
-            owner: OWNER
+            owner: OWNER,
+            curatorAllocator: address(curatorAllocator)
         });
         address[4] memory vs = [address(cvA), address(cvB), address(cvCdt), address(dv)];
         handler = new CS3Handler(w, vs);

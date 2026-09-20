@@ -22,8 +22,10 @@ contract VenueRecall_GasLimitTest is Stream4LEFixture {
         view_.pushVenue(1, address(good), 1000e18);
         _stageSolventCollateral();
 
-        vm.prank(LIQUIDATOR);
-        engine.liquidate(1, POS_OWNER);
+        // N12: LiquidationEngine.liquidate is Cdp-only; prank as the wired
+        // positionView and forward the original caller as the keeper.
+        vm.prank(address(view_));
+        engine.liquidate(1, POS_OWNER, LIQUIDATOR);
 
         // Griefer marked failed; good venue paid 500.
         assertEq(view_.failHistoryLength(), 1, "griefer banned");
@@ -47,8 +49,8 @@ contract VenueRecall_GasLimitTest is Stream4LEFixture {
         view_.pushVenue(1, address(good), 1000e18);
         _stageSolventCollateral();
 
-        vm.prank(LIQUIDATOR);
-        engine.liquidate(1, POS_OWNER);
+        vm.prank(address(view_));
+        engine.liquidate(1, POS_OWNER, LIQUIDATOR);
 
         assertEq(view_.failHistoryLength(), 1);
         (, address banned) = view_.failHistory(0);

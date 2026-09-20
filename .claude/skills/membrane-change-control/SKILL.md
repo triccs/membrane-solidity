@@ -620,7 +620,8 @@ fail; "N/A" = not triggered.
 - [ ] New mock standing in for a contracts/ type: a test drives the REAL contract on that path.
 - [ ] Value-moving function touched: a test asserts a BALANCE/STATE DELTA, not a return value or emit.
 - [ ] New/split `external` mutator on an organ: caller set == who could reach that code BEFORE
-      the split (N12); an arbitrary-caller-reverts test exists; permissionless ⇒ register entry.
+      the split (N12); an arbitrary-caller-reverts test exists; permissionless ⇒ register entry
+      in `scripts/unguarded-mutators.json` (gate: `scripts/check-unguarded-mutators.py`).
 - [ ] Audit pass: read 03-KNOWN-BY-DESIGN.md first (N3); no known-by-design item flagged.
 - [ ] .qnt edit: does not diverge from membrane-core baseline except under solidity_lift/.
 ```

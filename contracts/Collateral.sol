@@ -137,6 +137,25 @@ contract Collateral is MembraneAccessControl, ReentrancyGuard {
     ///         (handed to an auction winner) are NEVER pushed here.
     address[] private _custodyFreeList;
 
+    /// @notice Max recycled candidates {acquireClone} will inspect before it
+    ///         gives up and mints a fresh clone.
+    /// @dev    DoS BOUND (2026-09-19, added with default-on custody). Each
+    ///         candidate costs three external staticcalls, and `isEmpty()`
+    ///         itself walks the clone's token list — so an unbounded scan lets
+    ///         anyone who can get clones released (close a position) and then
+    ///         donate 1 wei to them build a prefix of never-acceptable entries
+    ///         that runs `acquireClone` out of gas. The pops would then roll
+    ///         back with the reverting tx, making the prefix PERMANENT and
+    ///         bricking every promote — i.e. every deposit into an
+    ///         above-floor position.
+    ///         Unreachable before default-on custody: nothing was custodied, so
+    ///         no clone was ever minted or released and this list was provably
+    ///         always empty. Default-on makes clones ordinary, so this bound is
+    ///         part of that change rather than a pre-existing issue we inherited.
+    ///         Bounded scanning still POPS what it inspects, so a poisoned
+    ///         prefix drains a few entries per call instead of blocking forever.
+    uint256 internal constant MAX_FREE_LIST_SCAN = 5;
+
     // -----------------------------------------------------------------
     // Errors
     // -----------------------------------------------------------------
@@ -611,7 +630,9 @@ contract Collateral is MembraneAccessControl, ReentrancyGuard {
     ///         `onlyCustodyCdp`.
     function acquireClone(uint256 positionId) external onlyCustodyCdp returns (address clone) {
         if (custodyImpl == address(0)) revert CustodyNotWired();
-        while (_custodyFreeList.length > 0) {
+        uint256 scanned = 0;
+        while (_custodyFreeList.length > 0 && scanned < MAX_FREE_LIST_SCAN) {
+            ++scanned;
             address candidate = _custodyFreeList[_custodyFreeList.length - 1];
             _custodyFreeList.pop();
             if (candidate == address(0)) continue;

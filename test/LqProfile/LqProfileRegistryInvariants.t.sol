@@ -13,10 +13,20 @@ import {MockFiatToken} from "../mocks/MockFiatToken.sol";
 /// @dev    WHY THIS EXISTS. `LqProfileRegistry` holds no token: it imports no
 ///         `IERC20`, its constructor takes `(owner, governance)` and nothing
 ///         else, and `registerProfile` / `deposit` / `seedNative` / `fundPot`
-///         are `external` with NO access control and credit `physIn` /
-///         `potFunded` / `pot` straight from a caller-supplied `amount`. Those
-///         counters are therefore PURE LEDGER WRITES from caller-controlled
-///         input — nothing arrives, and any address can make them say anything.
+///         credit `physIn` / `potFunded` / `pot` straight from a
+///         caller-supplied `amount`. Those counters are therefore PURE LEDGER
+///         WRITES from caller-controlled input — nothing arrives, and the
+///         authorized caller can make them say anything.
+///
+///         SCA-L11 (2026-09-19) gated those four (and `reelect`) to
+///         `onlyLiquidator`. That closes the AVAILABILITY defect — an
+///         arbitrary address could evict the production seed leg from the
+///         shared `slotRegistry` — but it does NOT make this escrow
+///         unnecessary, and the distinction matters: a gate says WHO may
+///         write the ledger, not that anything was paid. The handler below is
+///         wired as the registry's `liquidator` precisely so the fuzz keeps
+///         full reach over the action set; every predicate here still has to
+///         terminate in real tokens.
 ///
 ///         The old form of these invariants read
 ///             `cdtFilled <= physIn + potFunded`   and
@@ -86,6 +96,14 @@ contract CdtEscrow {
 ///         actually stressed at the C-cap.
 /// @dev    C is 32 in production; to make DISPLACEMENT bite inside the fuzz
 ///         budget the handler concentrates registrations on a handful of slots.
+/// @dev    SCA-L11: every action below is now behind `onlyLiquidator`, and the
+///         fixture wires THIS CONTRACT as the registry's `liquidator`
+///         (`setUp`). So the handler calls the registry directly and
+///         unpranked, exactly as before, and the action set is unchanged — no
+///         invariant here became vacuous. If that wire is ever removed, every
+///         `try` below would silently catch `NotLiquidator` and the whole
+///         suite WOULD go vacuous; `test_everyGatedActionIsReachableByTheHandler`
+///         is the tripwire for that.
 contract LqProfileHandler is Test {
     LqProfileRegistry public reg;
 
@@ -274,7 +292,12 @@ contract LqProfileRegistryInvariantsTest is StdInvariant, Test {
 
         handler = new LqProfileHandler(reg, escrow, FUNDER);
         vm.prank(OWNER);
-        reg.setLiquidator(address(handler)); // G10: the fuzz handler drives liquidation
+        // G10: the fuzz handler drives liquidation. Since SCA-L11 this wire
+        // ALSO authorizes `registerProfile` / `deposit` / `seedNative` /
+        // `fundPot` / `reelect`, so the handler's action set is unchanged and
+        // no invariant became vacuous — pinned by
+        // `test_everyGatedActionIsReachableByTheHandler`.
+        reg.setLiquidator(address(handler));
         targetContract(address(handler));
     }
 
@@ -425,44 +448,122 @@ contract LqProfileRegistryInvariantsTest is StdInvariant, Test {
     // THE INVARIANTS BITE — demonstration + documented attack surface.
     // -----------------------------------------------------------------
 
-    /// @notice DOCUMENTED SURFACE: `registerProfile`, `deposit`, `seedNative`
-    ///         and `fundPot` are `external` with NO access control, and the
-    ///         registry holds no token (it imports no `IERC20` and its
-    ///         constructor wires none), so each is a pure ledger write from
-    ///         caller-supplied input. Any address can inflate `physIn` /
-    ///         `potFunded` / `pot` without a single CDT existing.
+    /// @notice DOCUMENTED SURFACE, CORRECTED 2026-09-19 (SCA-L11).
     ///
-    ///         This is currently HARMLESS in production: none of the four has
-    ///         a caller anywhere in `contracts/` or `script/`. The deployed
-    ///         wiring (`script/DeployFullSystem.s.sol:641`) reaches the
-    ///         registry only through `ILqVirtualDepth` (`LiqQueue.sol:24`) —
-    ///         `legElect` / `legRetract` / `legPrincipalMove` / `legSupply` /
-    ///         `legDepthAt` / `legConsume` / `legCredit` / `legClaim`, plus
-    ///         `seedVirtual` from the Transmuter — and none of those touch
-    ///         `physIn` / `potFunded`. This test PINS that fact: if one of the
-    ///         four ever stops being freely callable (gating) or starts moving
-    ///         a token, it fails and the reader is sent back here.
-    function test_ledgerCreditsAreUnauthenticated() public {
+    ///         THIS NOTE USED TO SAY that `registerProfile` / `deposit` /
+    ///         `seedNative` / `fundPot` were `external` with NO access control,
+    ///         and that this was "currently HARMLESS in production" because
+    ///         none of them had a caller in `contracts/` or `script/`. THAT
+    ///         REASONING WAS WRONG, and the error is worth keeping on the
+    ///         record: it reasoned only about `physIn` / `potFunded` — the
+    ///         ledgers this file's invariants watch — and concluded that an
+    ///         unauthenticated write to them could not hurt because nothing
+    ///         production reads them. It never asked what ELSE those functions
+    ///         write. `registerProfile` and `reelect` also write
+    ///         `slotRegistry` / `slotProfileTotal` / `legActive`, which the
+    ///         PRODUCTION Transmuter seed leg shares via `_placeSeedLeg`, under
+    ///         the same `C = 32` cap and the same displacement-by-size rule. So
+    ///         an unfunded address could evict the protocol's own liquidation
+    ///         backstop from a slot of its choosing, permanently. See
+    ///         `docs/SPLIT-CONTRACT-AUTHORIZATION-SWEEP-2026-09-17.md` SCA-L11
+    ///         and `test/regression/N12LqProfileSeedEviction.t.sol`.
+    ///
+    ///         The lesson generalises: "no production caller" bounds who DOES
+    ///         call a function, never what an arbitrary caller COULD write, and
+    ///         a harmlessness argument scoped to one ledger says nothing about
+    ///         shared structural state.
+    ///
+    ///         All five are now `onlyLiquidator`. What this test pins today:
+    ///         the gate refuses an arbitrary address on every one of them, and
+    ///         the ledger writes still happen — unbacked — for the authorized
+    ///         caller. Both halves matter. The first is the fix; the second is
+    ///         why `CdtEscrow` is still load-bearing.
+    function test_ledgerCreditsAreGatedButStillUnbacked() public {
         address anyone = address(0xBADBAD);
         bytes32[] memory a = new bytes32[](1);
         uint256[] memory t = new uint256[](1);
         a[0] = bytes32("BTC");
         t[0] = 1;
 
-        vm.startPrank(anyone);
+        // (1) THE GATE. Every one of the five refuses an arbitrary address.
+        //     `deposit` / `reelect` are called on a non-existent id on purpose:
+        //     a modifier runs before the body, so `NotLiquidator` rather than
+        //     `UnknownProfile` proves the GATE refused, not a precondition.
+        vm.prank(anyone);
+        vm.expectRevert(LqProfileRegistry.NotLiquidator.selector);
+        reg.registerProfile(a, t, 0, 100e18);
+        vm.prank(anyone);
+        vm.expectRevert(LqProfileRegistry.NotLiquidator.selector);
+        reg.deposit(0, 50e18);
+        vm.prank(anyone);
+        vm.expectRevert(LqProfileRegistry.NotLiquidator.selector);
+        reg.seedNative(bytes32("ETH"), 2, 25e18);
+        vm.prank(anyone);
+        vm.expectRevert(LqProfileRegistry.NotLiquidator.selector);
+        reg.fundPot(10e18);
+        vm.prank(anyone);
+        vm.expectRevert(LqProfileRegistry.NotLiquidator.selector);
+        reg.reelect(0, bytes32("BTC"));
+
+        // Nothing moved.
+        assertEq(reg.physIn(), 0, "the refused calls credited nothing");
+        assertEq(reg.potFunded(), 0);
+        assertEq(reg.profileCount(), 0);
+        assertEq(reg.slotRegistryLength(bytes32("BTC"), 1), 0, "and took no slot seat");
+
+        // (2) THE LEDGERS ARE STILL UNBACKED for the caller who IS authorized.
+        //     `handler` is the wired `liquidator`. The SAME four calls, the
+        //     SAME resulting numbers as the pre-fix form of this test.
+        vm.startPrank(address(handler));
         uint256 id = reg.registerProfile(a, t, 0, 100e18);
         reg.deposit(id, 50e18);
         reg.seedNative(bytes32("ETH"), 2, 25e18);
         reg.fundPot(10e18);
         vm.stopPrank();
 
-        // All four succeeded from an arbitrary address, and the ledgers moved.
         assertEq(reg.physIn(), 175e18);
         assertEq(reg.potFunded(), 10e18);
         assertEq(reg.pot(), 10e18);
         // Yet not one token exists anywhere in the system.
         assertEq(cdt.balanceOf(address(reg)), 0);
         assertEq(escrow.received(), 0);
+    }
+
+    /// @notice ANTI-VACUITY TRIPWIRE for the gate. Every invariant above is
+    ///         driven through `LqProfileHandler`, whose actions `try`/`catch`
+    ///         so a guard revert is a no-op rather than a failure. That is
+    ///         correct for dedupe / cap / nothing-to-consume reverts — but it
+    ///         means a handler that could no longer PASS the new
+    ///         `onlyLiquidator` gate would swallow `NotLiquidator` on every
+    ///         call and the whole suite would go green while exercising
+    ///         nothing. This test asserts the handler really does reach each
+    ///         gated action and really does move state.
+    function test_everyGatedActionIsReachableByTheHandler() public {
+        assertEq(reg.liquidator(), address(handler), "the fuzz handler IS the wired liquidator");
+
+        handler.register(0, 0, 0, 100e18, false); // PHY, slot (BTC, 1)
+        assertEq(reg.profileCount(), 1, "register reached registerProfile");
+        assertEq(reg.slotRegistryLength(bytes32("BTC"), 1), 1, "and took the slot seat");
+        assertEq(reg.physIn(), 100e18, "and credited physIn");
+
+        handler.deposit(0, 50e18);
+        assertEq(reg.physIn(), 150e18, "deposit reached deposit");
+
+        handler.seedNative(1, 1, 25e18); // (ETH, 2)
+        assertEq(reg.nativeTotalOf(bytes32("ETH"), 2), 25e18, "seedNative reached seedNative");
+
+        handler.fundPot(10e18);
+        assertEq(reg.potFunded(), 10e18, "fundPot reached fundPot");
+
+        // `reelect` on an ACTIVE leg reverts `LegNotPaused` inside the
+        // handler's catch — the point is that it is not `NotLiquidator`.
+        vm.prank(address(handler));
+        vm.expectRevert(LqProfileRegistry.LegNotPaused.selector);
+        reg.reelect(0, bytes32("BTC"));
+
+        // And the backing rule held throughout: the handler paid for what it
+        // credited, so the anchored invariants are being exercised, not dodged.
+        assertEq(escrow.received(), reg.physIn() + reg.potFunded(), "handler backed every credit");
     }
 
     /// @notice THE DEMONSTRATION the invariants above are no longer vacuous.
@@ -474,9 +575,15 @@ contract LqProfileRegistryInvariantsTest is StdInvariant, Test {
     ///         the vacuity is on the record. Against the token anchor the same
     ///         sequence breaks every solvency predicate.
     function test_unbackedLedgerInflation_breaksSolvency() public {
-        // (1) An arbitrary address credits 1,000 CDT of "physical" in-flow.
-        //     No token moves — the registry cannot receive one.
-        vm.prank(address(0xBADBAD));
+        // (1) The AUTHORIZED caller credits 1,000 CDT of "physical" in-flow.
+        //     No token moves — the registry cannot receive one. (Pre-SCA-L11
+        //     this was `vm.prank(address(0xBADBAD))`; the gate changed WHO can
+        //     write the ledger, not whether the write is backed, which is the
+        //     whole point of the anchor. `handler` is the wired `liquidator`,
+        //     and calling `reg` DIRECTLY rather than through the handler's
+        //     wrapper is what keeps the credit UNBACKED — the wrapper would
+        //     have paid for it.)
+        vm.prank(address(handler));
         reg.seedNative(bytes32("BTC"), 1, 1_000e18);
 
         assertEq(reg.physIn(), 1_000e18, "ledger inflated");

@@ -236,8 +236,9 @@ contract LiquidationWiringTest is Test {
         adapter.setSwapConfig(address(atomToken), ATOM, abi.encodePacked(address(atomToken), uint24(3000), address(cdt)));
         // USDC blacklist-isolation wiring.
         cdp.setUsdcCustodyImpl(address(custodyImpl));
-        cdp.setCustodiedDenom(USDC, true);
-        cdp.setCustodiedDenom(GHOST, true);
+        // No per-denom registration: CUSTODY IS DEFAULT-ON (owner ruling
+        // 2026-09-18). ATOM, USDC and GHOST all have their ERC20 wired above,
+        // so all three are custodied with no owner call.
         cdp.setProtocolTreasury(TREASURY);
 
         // Wire the engine to use the CDP as BOTH position view and fee extractor.
@@ -285,7 +286,17 @@ contract LiquidationWiringTest is Test {
         swapRouter.setRate(6e17); // V3 pool pays $0.60 of CDT per ATOM
 
         uint256 debtBefore = cdp.positionDebt(pid);
-        uint256 atomInCdpBefore = atomToken.balanceOf(address(cdp));
+        // FIXTURE UPDATE (default-on custody): 100 ATOM @ $1 is above
+        // CUSTODY_VALUE_FLOOR, so this position was promoted into its own
+        // clone on deposit and its ATOM never sat on `address(cdp)` at all.
+        // Measuring the CDP here reads 0 both before and after, which would
+        // make the `assertLt` vacuously false. The holder to measure is the
+        // clone — the assertion itself ("collateral left the position's
+        // custody") is unchanged.
+        address custody = cdp.usdcCustodyOf(pid);
+        assertTrue(custody != address(0), "fixture: the position is isolated");
+        uint256 atomInCustodyBefore = atomToken.balanceOf(custody);
+        assertGt(atomInCustodyBefore, 0, "fixture: the clone holds the collateral");
         uint256 cdtSupplyBefore = cdt.totalSupply();
 
         vm.prank(LIQ);
@@ -294,8 +305,8 @@ contract LiquidationWiringTest is Test {
         // Debt was repaid (engine ran the real cascade: positionCollateral +
         // sell wall via the CDP).
         assertLt(cdp.positionDebt(pid), debtBefore, "debt reduced by liquidation");
-        // ATOM left the CDP (sold to the router + caller fee).
-        assertLt(atomToken.balanceOf(address(cdp)), atomInCdpBefore, "collateral seized from CDP");
+        // ATOM left the position's custody (sold to the router + caller fee).
+        assertLt(atomToken.balanceOf(custody), atomInCustodyBefore, "collateral seized from custody");
         // The V3 swap router pulled the ATOM from the adapter and minted CDT that
         // the CDP burned; net CDT supply change reflects the burn of proceeds.
         assertGt(atomToken.balanceOf(address(swapRouter)), 0, "collateral routed through the V3 swap");
@@ -320,7 +331,16 @@ contract LiquidationWiringTest is Test {
         usdc.blacklist(clone);
 
         uint256 debtBefore = cdp.positionDebt(pid);
-        uint256 cdpAtomBefore = atomToken.balanceOf(address(cdp));
+        // FIXTURE UPDATE (default-on custody): ATOM is a wired denom too, so
+        // `_reconcileCustody`'s PROMOTE branch migrated EVERY custodied denom
+        // the position holds into the clone on deposit (50 ATOM @ $1 is above
+        // CUSTODY_VALUE_FLOOR). The ATOM therefore never sat on `address(cdp)`
+        // at all: measuring the CDP here reads 0 both before and after, which
+        // makes the `assertLt` vacuously false. The holder to measure is the
+        // clone — the assertion itself ("the engine seized the NON-frozen
+        // collateral") is unchanged.
+        uint256 atomInCloneBefore = atomToken.balanceOf(clone);
+        assertGt(atomInCloneBefore, 0, "fixture: the clone holds the non-frozen ATOM");
 
         vm.prank(LIQ);
         cdp.liquidate(pid, ALICE);
@@ -331,7 +351,7 @@ contract LiquidationWiringTest is Test {
         assertEq(cdp.usdcCustodyOf(pid), clone, "clone still attached to the position");
         (,,,, uint256 clen,) = cdp.position(pid);
         assertEq(clen, 1, "position open, holding only the frozen USDC");
-        assertLt(atomToken.balanceOf(address(cdp)), cdpAtomBefore, "non-frozen ATOM seized by the engine");
+        assertLt(atomToken.balanceOf(clone), atomInCloneBefore, "non-frozen ATOM seized by the engine");
         assertLt(cdp.positionDebt(pid), debtBefore, "debt reduced by the liquidation");
         // The preserved frozen USDC is now resolvable by the blacklist auction.
         assertTrue(cdp.isUsdcCloneBlacklisted(pid), "still frozen, pending the auction");
@@ -371,7 +391,7 @@ contract LiquidationWiringTest is Test {
         // Position stays open holding the frozen GHOST entry.
         (,,,, uint256 clen,) = cdp.position(pid);
         assertGe(clen, 1, "position open with the frozen entry preserved");
-        (address qClone, uint256 face,) = cdp.quoteFrozenAuction(pid);
+        (address qClone, uint256 face,,) = cdp.quoteFrozenAuction(pid);
         assertEq(qClone, clone);
         assertEq(face, 100e18, "lot quoted at oracle value ($1 x 100)");
     }
@@ -424,13 +444,13 @@ contract LiquidationWiringTest is Test {
 
         // Oracle-valued: $2 x 100 USDC = 200 CDT face (was raw units before).
         oracle.setPrice(USDC, 2e18);
-        (, uint256 face,) = cdp.quoteFrozenAuction(pid);
+        (, uint256 face,,) = cdp.quoteFrozenAuction(pid);
         assertEq(face, 200e18, "lot priced at oracle value, not raw units");
 
         // Issuer destroys the frozen balance outright (destroyBlackFunds):
         // the quote must collapse to the DELIVERABLE amount — zero.
         deal(address(usdc), clone, 0);
-        (, face,) = cdp.quoteFrozenAuction(pid);
+        (, face,,) = cdp.quoteFrozenAuction(pid);
         assertEq(face, 0, "destroyed clone balance quotes nothing to auction");
     }
 

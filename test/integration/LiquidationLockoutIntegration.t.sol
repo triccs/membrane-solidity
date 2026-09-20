@@ -331,8 +331,10 @@ contract LiquidationLockoutIntegrationTest is Test {
         );
         lq.setReturn(denom, 60e18, 60e18);
 
-        vm.prank(LIQUIDATOR);
-        engine.liquidate(positionId, POS_OWNER);
+        // N12: LiquidationEngine.liquidate is Cdp-only; prank as the wired
+        // positionView and forward the original caller as the keeper.
+        vm.prank(address(view_));
+        engine.liquidate(positionId, POS_OWNER, LIQUIDATOR);
     }
 
     /// @dev currentLtv 0.4 <= threshold 0.55 ⇒ TimerStarted on the first call
@@ -344,8 +346,8 @@ contract LiquidationLockoutIntegrationTest is Test {
             _b1(denom), _u1(100e18), _u1(1e18), _u1(1e18), 5e17, 5e17, 1e17, 4e17, false
         );
 
-        vm.prank(LIQUIDATOR);
-        engine.liquidate(positionId, POS_OWNER);
+        vm.prank(address(view_));
+        engine.liquidate(positionId, POS_OWNER, LIQUIDATOR);
     }
 
     function _seedAndRequest(address who, bytes32 asset, uint256 amount, uint256 vt)

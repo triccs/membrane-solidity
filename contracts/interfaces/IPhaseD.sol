@@ -232,12 +232,16 @@ interface ILiqQueueLiquidate {
     function totalBidSupply(bytes32 asset) external view returns (uint256);
 }
 
-/// @notice Called by CDP. Single external entrypoint for the 9-step
+/// @notice Called by CDP — and ONLY by the CDP (change-control N12, owner
+///         ruling 2026-09-17: a split-off contract inherits the original's
+///         authorization). Single external entrypoint for the 9-step
 ///         liquidation reply chain. Internal callees are private.
 interface ILiquidationEngine {
-    function liquidate(uint256 positionId, address owner) external;
-    /// @notice Min-2: liquidate routing the caller fee to `caller` (the CDP
-    ///         forwards the real liquidator so the keeper fee reaches them).
+    /// @notice Run the liquidation chain for `(positionId, owner)`, routing the
+    ///         caller fee to `caller` (Min-2: the CDP forwards the real
+    ///         liquidator). Reverts unless `msg.sender` is the wired Cdp. The
+    ///         2-arg form was deleted with the gate: it bound the fee to
+    ///         `msg.sender`, which can now only be the CDP.
     function liquidate(uint256 positionId, address owner, address caller) external;
     /// @notice PORT-ONLY (SavedByDelay reachability, owner session 2026-08-14):
     ///         whether a delay timer is currently armed for (owner, position).

@@ -647,7 +647,28 @@ contract DeployFullSystem is Script {
 
         vm.stopBroadcast();
 
+        _assertEngineAcceptsCdp(s);
         _log(s);
+    }
+
+    /// @dev N12 two-sided probe (change-control N10: never assert only the
+    ///      safe direction). `_assertConformance` proves a NON-Cdp caller is
+    ///      refused with `NotCdp`; this proves the Cdp itself is NOT refused
+    ///      by that gate — a gate mutated to the wrong principal would pass
+    ///      the refusal probe and the `positionView == cdp` equality alike.
+    ///      Pranked, so it must run outside the broadcast window. Under
+    ///      STATICCALL the accepted call dies later on the reentrancy guard's
+    ///      state write with EMPTY revert data, which is exactly what is
+    ///      required here: anything but `NotCdp`.
+    function _assertEngineAcceptsCdp(Sys memory s) internal {
+        vm.prank(address(s.cdp));
+        (bool ok, bytes memory ret) = address(s.engine).staticcall(
+            abi.encodeWithSignature("liquidate(uint256,address,address)", uint256(1), address(1), address(1))
+        );
+        require(
+            !ok && !(ret.length == 4 && bytes4(ret) == LiquidationEngine.NotCdp.selector),
+            "DEPLOY: engine.liquidate must ACCEPT the Cdp caller (N12 two-sided)"
+        );
     }
 
     function _wire(address owner, Sys memory s) internal {
@@ -1014,22 +1035,56 @@ contract DeployFullSystem is Script {
         // frozen position would have no write-off path at all.
         s.auction.setCdpBlacklistExtraction(address(s.cdp));
 
-        // NOTE — no `setCustodiedDenom` call here, deliberately. Registering a
-        // denom is what ACTIVATES isolation for it; until then the subsystem is
-        // wired and inert rather than wired and broken.
+        // NOTE — no per-denom custody call here, and none is needed any more.
+        // CUSTODY IS DEFAULT-ON (owner ruling 2026-09-18): "we cannot trust
+        // depositors or curators to flag an asset as blacklistable, and they
+        // may not even know — so detection stays abstract and we custody
+        // everything." `Cdp.isCustodiedDenom(denom)` is a DERIVED predicate,
+        // `assetToken[denom] != 0`, so every denom this script wires an ERC20
+        // for (`setAssetToken`, above and in `_onboardAsset`) is custodied the
+        // moment it becomes depositable.
         //
-        // The CUSTODY_VALUE_FLOOR work has since landed, so the old blocker is
-        // gone: a first deposit of a custodied denom now pulls into the shared
-        // pool under the ordinary "approve the CDP" flow and the CDP migrates
-        // the funds itself on promote (Cdp `_reconcileCustody`). The
-        // approve-the-CLONE path only applies to a position that is ALREADY
-        // isolated. `ensureUsdcCustody` respects the same $5 floor.
+        // THIS SUPERSEDES the old deferred-registration note. That note argued
+        // isolation should stay inert until a risk judgement was made per
+        // denom. The ruling rejects the premise: which assets carry an issuer
+        // freeze is NOT knowable ex ante, which is exactly why the default
+        // must be protective. The old note also relied on the registration
+        // being "one `setCustodiedDenom` call away" — but that call was
+        // `onlyOwner` with no timelock field, so after `renounceOwnership` it
+        // was zero calls away from nobody: an autonomously onboarded asset
+        // could never be custodied at all.
         //
-        // Registration still stays out of this script: which assets carry an
-        // issuer freeze is a risk judgement, not deploy wiring, and flipping a
-        // denom on is a governance action with an app-integration story
-        // attached. It is a `setCustodiedDenom` call away whenever that call is
-        // made.
+        // The subsystem is not "wired and broken" by being on: the
+        // CUSTODY_VALUE_FLOOR work means a first deposit still pulls into the
+        // shared pool under the ordinary "approve the CDP" flow and the CDP
+        // migrates the funds itself on promote (Cdp `_reconcileCustody`); the
+        // approve-the-CLONE path only ever applies to a position that is
+        // ALREADY isolated, and `ensureUsdcCustody` respects the same $5
+        // floor. `_wireCustody` above is what makes default-on safe, and
+        // `_assertConformance` makes an unset `cdp.usdcCustodyImpl()`
+        // deploy-fatal, so the clone source can never be missing in
+        // production.
+        //
+        // THERE IS NO REMAINING LEVER, and that is the headline for this
+        // deploy: NOTHING about custody has to be done before
+        // `renounceOwnership`, and nothing about it can be done after. The
+        // opt-OUT (`setCustodyExempt`) that briefly stood here was removed the
+        // same day by a follow-on owner ruling — "there is no need for
+        // exemptions" — so custody is a code property, not configuration, and
+        // there is no launch-window checklist item for it and no way to
+        // mis-configure it.
+        //
+        // That removal also CLOSED a capital-loss path rather than merely
+        // retiring an unused knob. `withdraw` and `closePosition` pick their
+        // payout source from `isCustodiedDenom(d)` (STEP 3 / STEP 6) BEFORE
+        // reconciling custody (STEP 3.5 / STEP 6.5), so any flip of that
+        // predicate from true to FALSE while positions still held the denom in
+        // clones would have paid the withdrawer from the SHARED POOL while the
+        // funds sat in the clone. `setCustodyExempt` was the only thing that
+        // could produce such a flip; `Cdp.setAssetToken` is create-once
+        // (`AssetTokenAlreadyWired`), so the predicate is now MONOTONIC and
+        // the flip is unreachable. See `specs/CAPITAL_LOSS_SURFACE.md` rows
+        // CU-1 / CU-6.
     }
 
     /// @dev W6 Stage 3 (PORT-ONLY N4, docs/W6-TRANSMUTER-LIQUIDATOR-DESIGN.md):
@@ -1400,6 +1455,24 @@ contract DeployFullSystem is Script {
         require(address(s.engine.positionView()) == address(s.cdp), "DEPLOY: engine.positionView==CDP");
         require(address(s.engine.feeExtractor()) == address(s.cdp), "DEPLOY: engine.feeExtractor==CDP");
         require(address(s.engine.badDebtSink()) == address(s.cdp), "DEPLOY: engine.badDebtSink==CDP");
+        // change-control N12 (owner ruling 2026-09-17): the engine entry is
+        // Cdp-only. BEHAVIOURAL probe, not just the wiring equality above: a
+        // static call from this script (a non-Cdp address) must die on the
+        // caller gate with `NotCdp`. The gate is applied ahead of
+        // `nonReentrant`, so under STATICCALL a missing or reordered gate
+        // surfaces as a DIFFERENT revert (the guard's state write) and fails
+        // this require.
+        {
+            (bool ok, bytes memory ret) = address(s.engine).staticcall(
+                abi.encodeWithSignature(
+                    "liquidate(uint256,address,address)", uint256(1), address(1), address(2)
+                )
+            );
+            require(
+                !ok && ret.length == 4 && bytes4(ret) == LiquidationEngine.NotCdp.selector,
+                "DEPLOY: engine.liquidate must reject a non-Cdp caller (N12)"
+            );
+        }
 
         // Per-position custody + blacklist auction (PORT-ONLY N4). Both of
         // these shipped UNWIRED — the failure mode is silent on every unit

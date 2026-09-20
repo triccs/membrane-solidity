@@ -688,8 +688,16 @@ contract Hp50SharedPrincipalTest is Test {
     // 6. REGISTRY BEHAVIOURS PRESERVED
     // =================================================================
 
-    /// @notice Combo dedupe and displacement-by-size on the permissionless
-    ///         registry surface are untouched by the HP-50 rework.
+    /// @notice Combo dedupe and displacement-by-size on the registry surface
+    ///         are untouched by the HP-50 rework.
+    /// @dev    SCA-L11 (2026-09-19): `registerProfile` is now `onlyLiquidator`,
+    ///         so this test pranks as the wired liquidator (`q`) rather than
+    ///         calling from the test contract. NOTHING ELSE CHANGED — same
+    ///         combos, same principals, same assertions. The gate is about WHO
+    ///         may write `slotRegistry`, not about what the dedupe and
+    ///         displacement rules do once written, and those rules must keep
+    ///         behaving exactly as before for the invariant suite (which drives
+    ///         them through its own liquidator-wired handler) to mean anything.
     function test_Registry_ComboDedupeAndDisplacementStillBehave() public {
         bytes32[] memory assets = new bytes32[](1);
         uint256[] memory tiers = new uint256[](1);
@@ -697,6 +705,7 @@ contract Hp50SharedPrincipalTest is Test {
         assets[0] = X;
         tiers[0] = 1;
 
+        vm.startPrank(address(q)); // the registry's wired `liquidator`
         registry.registerProfile(assets, tiers, 0, 10e18);
         vm.expectRevert(LqProfileRegistry.DuplicateCombo.selector);
         registry.registerProfile(assets, tiers, 0, 20e18);
@@ -717,6 +726,7 @@ contract Hp50SharedPrincipalTest is Test {
 
         a2[1] = bytes32(uint256(0x9999));
         registry.registerProfile(a2, t2, 0, 1_000e18);
+        vm.stopPrank();
         assertEq(registry.slotRegistryLength(X, 1), C, "still capped at C");
         assertGt(registry.beliefOf(X, 1), beliefBefore, "the bigger newcomer displaced the smallest");
         assertLe(
@@ -724,6 +734,15 @@ contract Hp50SharedPrincipalTest is Test {
             registry.trueContribOf(X, 1),
             "never-overstate still holds after displacement"
         );
+
+        // SCA-L11: the same call from anybody else never reaches the body. The
+        // combo is already used, so a pre-gate tree would have answered
+        // `DuplicateCombo`; the modifier runs first, so the selector is
+        // `NotLiquidator` — which is the proof that AUTH, not an incidental
+        // precondition, is what refused.
+        vm.prank(ALICE);
+        vm.expectRevert(LqProfileRegistry.NotLiquidator.selector);
+        registry.registerProfile(a2, t2, 0, 1_000_000e18);
     }
 
     /// @notice Only the Transmuter may write VIRT legs; only the queue may adjust
