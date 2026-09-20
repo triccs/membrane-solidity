@@ -24,7 +24,7 @@ CuratorRegistryInvariants	57
 CuratorVault	21913
 CuratorVaultFactory	1495
 CuratorVaultInitCodeStore	57
-Debt	7076
+Debt	7199
 DebtInvariants	57
 DecimalNormalizer	57
 DenomResolver	57
@@ -43,11 +43,11 @@ FrontendLens	7382
 Governance	12846
 GovernanceInvariants	57
 Invariants	57
-LiqQueue	21163
+LiqQueue	21881
 LiqQueueInvariants	57
 LiquidationEngine	21122
 LiquidationEngineInvariants	57
-LiquidationEscrow	3070
+LiquidationEscrow	3057
 LowLevelCall	57
 LqBidderDeployer	21486
 LqBidderVault	17302

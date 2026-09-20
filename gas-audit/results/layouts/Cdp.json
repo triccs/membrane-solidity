@@ -1,0 +1,1149 @@
+{
+  "storage": [
+    {
+      "astId": 18877,
+      "contract": "contracts/Cdp.sol:Cdp",
+      "label": "owner",
+      "offset": 0,
+      "slot": "0",
+      "type": "t_address"
+    },
+    {
+      "astId": 18879,
+      "contract": "contracts/Cdp.sol:Cdp",
+      "label": "governance",
+      "offset": 0,
+      "slot": "1",
+      "type": "t_address"
+    },
+    {
+      "astId": 18882,
+      "contract": "contracts/Cdp.sol:Cdp",
+      "label": "pendingOwner",
+      "offset": 0,
+      "slot": "2",
+      "type": "t_address"
+    },
+    {
+      "astId": 18885,
+      "contract": "contracts/Cdp.sol:Cdp",
+      "label": "_initialized",
+      "offset": 20,
+      "slot": "2",
+      "type": "t_bool"
+    },
+    {
+      "astId": 18905,
+      "contract": "contracts/Cdp.sol:Cdp",
+      "label": "pendingChanges",
+      "offset": 0,
+      "slot": "3",
+      "type": "t_mapping(t_bytes32,t_struct(ConfigChangeRequest)18899_storage)"
+    },
+    {
+      "astId": 228,
+      "contract": "contracts/Cdp.sol:Cdp",
+      "label": "freezeTimer",
+      "offset": 0,
+      "slot": "4",
+      "type": "t_struct(FreezeTimer)224_storage"
+    },
+    {
+      "astId": 231,
+      "contract": "contracts/Cdp.sol:Cdp",
+      "label": "pendingBadDebt",
+      "offset": 0,
+      "slot": "5",
+      "type": "t_uint256"
+    },
+    {
+      "astId": 234,
+      "contract": "contracts/Cdp.sol:Cdp",
+      "label": "_recalledDebtThisLiq",
+      "offset": 0,
+      "slot": "6",
+      "type": "t_uint256"
+    },
+    {
+      "astId": 239,
+      "contract": "contracts/Cdp.sol:Cdp",
+      "label": "totalBorrowedAgainstAsset",
+      "offset": 0,
+      "slot": "7",
+      "type": "t_mapping(t_bytes32,t_uint256)"
+    },
+    {
+      "astId": 244,
+      "contract": "contracts/Cdp.sol:Cdp",
+      "label": "supplyCaps",
+      "offset": 0,
+      "slot": "8",
+      "type": "t_array(t_struct(SupplyCap)196_storage)dyn_storage"
+    },
+    {
+      "astId": 248,
+      "contract": "contracts/Cdp.sol:Cdp",
+      "label": "supplyCapIndex",
+      "offset": 0,
+      "slot": "9",
+      "type": "t_mapping(t_bytes32,t_uint256)"
+    },
+    {
+      "astId": 251,
+      "contract": "contracts/Cdp.sol:Cdp",
+      "label": "currentPositionId",
+      "offset": 0,
+      "slot": "10",
+      "type": "t_uint256"
+    },
+    {
+      "astId": 257,
+      "contract": "contracts/Cdp.sol:Cdp",
+      "label": "userPositionIds",
+      "offset": 0,
+      "slot": "11",
+      "type": "t_mapping(t_address,t_array(t_uint256)dyn_storage)"
+    },
+    {
+      "astId": 302,
+      "contract": "contracts/Cdp.sol:Cdp",
+      "label": "_positions",
+      "offset": 0,
+      "slot": "12",
+      "type": "t_mapping(t_uint256,t_struct(StoredPosition)297_storage)"
+    },
+    {
+      "astId": 309,
+      "contract": "contracts/Cdp.sol:Cdp",
+      "label": "_affiliations",
+      "offset": 0,
+      "slot": "13",
+      "type": "t_mapping(t_uint256,t_array(t_struct(AffiliateData)206_storage)dyn_storage)"
+    },
+    {
+      "astId": 313,
+      "contract": "contracts/Cdp.sol:Cdp",
+      "label": "repayPropagation",
+      "offset": 0,
+      "slot": "14",
+      "type": "t_struct(LiquidationPropagation)218_storage"
+    },
+    {
+      "astId": 318,
+      "contract": "contracts/Cdp.sol:Cdp",
+      "label": "collateralRateAssurance",
+      "offset": 0,
+      "slot": "19",
+      "type": "t_mapping(t_bytes32,t_uint256)"
+    },
+    {
+      "astId": 321,
+      "contract": "contracts/Cdp.sol:Cdp",
+      "label": "affiliateFeeMax",
+      "offset": 0,
+      "slot": "20",
+      "type": "t_uint256"
+    },
+    {
+      "astId": 324,
+      "contract": "contracts/Cdp.sol:Cdp",
+      "label": "liqFee",
+      "offset": 0,
+      "slot": "21",
+      "type": "t_uint256"
+    },
+    {
+      "astId": 327,
+      "contract": "contracts/Cdp.sol:Cdp",
+      "label": "liquidationStatLimit",
+      "offset": 0,
+      "slot": "22",
+      "type": "t_uint256"
+    },
+    {
+      "astId": 330,
+      "contract": "contracts/Cdp.sol:Cdp",
+      "label": "liquidationStatsLength",
+      "offset": 0,
+      "slot": "23",
+      "type": "t_uint256"
+    },
+    {
+      "astId": 333,
+      "contract": "contracts/Cdp.sol:Cdp",
+      "label": "debtMinimum",
+      "offset": 0,
+      "slot": "24",
+      "type": "t_uint256"
+    },
+    {
+      "astId": 336,
+      "contract": "contracts/Cdp.sol:Cdp",
+      "label": "collateral",
+      "offset": 0,
+      "slot": "25",
+      "type": "t_contract(Collateral)14907"
+    },
+    {
+      "astId": 339,
+      "contract": "contracts/Cdp.sol:Cdp",
+      "label": "debtContract",
+      "offset": 0,
+      "slot": "26",
+      "type": "t_contract(Debt)15933"
+    },
+    {
+      "astId": 342,
+      "contract": "contracts/Cdp.sol:Cdp",
+      "label": "systemDiscounts",
+      "offset": 0,
+      "slot": "27",
+      "type": "t_contract(SystemDiscounts)17960"
+    },
+    {
+      "astId": 345,
+      "contract": "contracts/Cdp.sol:Cdp",
+      "label": "revenueDistributor",
+      "offset": 0,
+      "slot": "28",
+      "type": "t_contract(IRevDistReserveAbsorber)18244"
+    },
+    {
+      "astId": 348,
+      "contract": "contracts/Cdp.sol:Cdp",
+      "label": "ltvDisco",
+      "offset": 0,
+      "slot": "29",
+      "type": "t_contract(ILtvDiscoQueueAuction)18081"
+    },
+    {
+      "astId": 351,
+      "contract": "contracts/Cdp.sol:Cdp",
+      "label": "transmuterJunior",
+      "offset": 0,
+      "slot": "30",
+      "type": "t_contract(ITransmuterJuniorAbsorber)18137"
+    },
+    {
+      "astId": 354,
+      "contract": "contracts/Cdp.sol:Cdp",
+      "label": "transmuterSenior",
+      "offset": 0,
+      "slot": "31",
+      "type": "t_contract(ITransmuterSeniorAbsorber)18150"
+    },
+    {
+      "astId": 357,
+      "contract": "contracts/Cdp.sol:Cdp",
+      "label": "liquidationEngine",
+      "offset": 0,
+      "slot": "32",
+      "type": "t_contract(ILiquidationEngine)18315"
+    },
+    {
+      "astId": 359,
+      "contract": "contracts/Cdp.sol:Cdp",
+      "label": "auctionContract",
+      "offset": 0,
+      "slot": "33",
+      "type": "t_address"
+    },
+    {
+      "astId": 363,
+      "contract": "contracts/Cdp.sol:Cdp",
+      "label": "oracle",
+      "offset": 0,
+      "slot": "34",
+      "type": "t_contract(IOracleMin)84"
+    },
+    {
+      "astId": 366,
+      "contract": "contracts/Cdp.sol:Cdp",
+      "label": "pointsSystem",
+      "offset": 0,
+      "slot": "35",
+      "type": "t_address"
+    },
+    {
+      "astId": 372,
+      "contract": "contracts/Cdp.sol:Cdp",
+      "label": "assetToken",
+      "offset": 0,
+      "slot": "36",
+      "type": "t_mapping(t_bytes32,t_contract(IERC20)27009)"
+    },
+    {
+      "astId": 377,
+      "contract": "contracts/Cdp.sol:Cdp",
+      "label": "assetDecimals",
+      "offset": 0,
+      "slot": "37",
+      "type": "t_mapping(t_bytes32,t_uint8)"
+    },
+    {
+      "astId": 380,
+      "contract": "contracts/Cdp.sol:Cdp",
+      "label": "usdcCustodyImpl",
+      "offset": 0,
+      "slot": "38",
+      "type": "t_address"
+    },
+    {
+      "astId": 385,
+      "contract": "contracts/Cdp.sol:Cdp",
+      "label": "isCustodiedDenom",
+      "offset": 0,
+      "slot": "39",
+      "type": "t_mapping(t_bytes32,t_bool)"
+    },
+    {
+      "astId": 389,
+      "contract": "contracts/Cdp.sol:Cdp",
+      "label": "custodiedDenoms",
+      "offset": 0,
+      "slot": "40",
+      "type": "t_array(t_bytes32)dyn_storage"
+    },
+    {
+      "astId": 394,
+      "contract": "contracts/Cdp.sol:Cdp",
+      "label": "_custodiedDenomIdx",
+      "offset": 0,
+      "slot": "41",
+      "type": "t_mapping(t_bytes32,t_uint256)"
+    },
+    {
+      "astId": 399,
+      "contract": "contracts/Cdp.sol:Cdp",
+      "label": "custodyOf",
+      "offset": 0,
+      "slot": "42",
+      "type": "t_mapping(t_uint256,t_address)"
+    },
+    {
+      "astId": 406,
+      "contract": "contracts/Cdp.sol:Cdp",
+      "label": "observedFrozen",
+      "offset": 0,
+      "slot": "43",
+      "type": "t_mapping(t_uint256,t_mapping(t_bytes32,t_bool))"
+    },
+    {
+      "astId": 409,
+      "contract": "contracts/Cdp.sol:Cdp",
+      "label": "protocolTreasury",
+      "offset": 0,
+      "slot": "44",
+      "type": "t_address"
+    },
+    {
+      "astId": 412,
+      "contract": "contracts/Cdp.sol:Cdp",
+      "label": "sellWallRouter",
+      "offset": 0,
+      "slot": "45",
+      "type": "t_address"
+    },
+    {
+      "astId": 416,
+      "contract": "contracts/Cdp.sol:Cdp",
+      "label": "ratesConfig",
+      "offset": 0,
+      "slot": "46",
+      "type": "t_struct(RatesConfig)20515_storage"
+    },
+    {
+      "astId": 421,
+      "contract": "contracts/Cdp.sol:Cdp",
+      "label": "currentAdaptiveRate",
+      "offset": 0,
+      "slot": "50",
+      "type": "t_mapping(t_bytes32,t_uint256)"
+    },
+    {
+      "astId": 424,
+      "contract": "contracts/Cdp.sol:Cdp",
+      "label": "creditPriceSnapshot",
+      "offset": 0,
+      "slot": "51",
+      "type": "t_uint256"
+    },
+    {
+      "astId": 427,
+      "contract": "contracts/Cdp.sol:Cdp",
+      "label": "cdtDenom",
+      "offset": 0,
+      "slot": "52",
+      "type": "t_bytes32"
+    },
+    {
+      "astId": 436,
+      "contract": "contracts/Cdp.sol:Cdp",
+      "label": "transmuterForPeg",
+      "offset": 0,
+      "slot": "53",
+      "type": "t_contract(ITransmuterPegSwap)99"
+    },
+    {
+      "astId": 441,
+      "contract": "contracts/Cdp.sol:Cdp",
+      "label": "rateLastAccruedAt",
+      "offset": 0,
+      "slot": "54",
+      "type": "t_mapping(t_bytes32,t_uint64)"
+    },
+    {
+      "astId": 444,
+      "contract": "contracts/Cdp.sol:Cdp",
+      "label": "avoidanceRateSource",
+      "offset": 0,
+      "slot": "55",
+      "type": "t_address"
+    },
+    {
+      "astId": 447,
+      "contract": "contracts/Cdp.sol:Cdp",
+      "label": "supplyCapVoter",
+      "offset": 0,
+      "slot": "56",
+      "type": "t_address"
+    },
+    {
+      "astId": 451,
+      "contract": "contracts/Cdp.sol:Cdp",
+      "label": "deploymentVaultFactory",
+      "offset": 0,
+      "slot": "57",
+      "type": "t_contract(ICanonicalVenueSource)18008"
+    },
+    {
+      "astId": 458,
+      "contract": "contracts/Cdp.sol:Cdp",
+      "label": "venueCoverageClaimedBy",
+      "offset": 0,
+      "slot": "58",
+      "type": "t_mapping(t_address,t_mapping(t_address,t_uint256))"
+    },
+    {
+      "astId": 463,
+      "contract": "contracts/Cdp.sol:Cdp",
+      "label": "globalVenueBannedUntil",
+      "offset": 0,
+      "slot": "59",
+      "type": "t_mapping(t_address,t_uint64)"
+    },
+    {
+      "astId": 470,
+      "contract": "contracts/Cdp.sol:Cdp",
+      "label": "positionOperator",
+      "offset": 0,
+      "slot": "60",
+      "type": "t_mapping(t_address,t_mapping(t_address,t_bool))"
+    }
+  ],
+  "types": {
+    "t_address": {
+      "encoding": "inplace",
+      "label": "address",
+      "numberOfBytes": "20"
+    },
+    "t_array(t_bytes32)dyn_storage": {
+      "encoding": "dynamic_array",
+      "label": "bytes32[]",
+      "numberOfBytes": "32",
+      "base": "t_bytes32"
+    },
+    "t_array(t_struct(AffiliateData)206_storage)dyn_storage": {
+      "encoding": "dynamic_array",
+      "label": "struct Cdp.AffiliateData[]",
+      "numberOfBytes": "32",
+      "base": "t_struct(AffiliateData)206_storage"
+    },
+    "t_array(t_struct(CAsset)19622_storage)dyn_storage": {
+      "encoding": "dynamic_array",
+      "label": "struct CdpInternal.CAsset[]",
+      "numberOfBytes": "32",
+      "base": "t_struct(CAsset)19622_storage"
+    },
+    "t_array(t_struct(DeploymentVenue)263_storage)dyn_storage": {
+      "encoding": "dynamic_array",
+      "label": "struct Cdp.DeploymentVenue[]",
+      "numberOfBytes": "32",
+      "base": "t_struct(DeploymentVenue)263_storage"
+    },
+    "t_array(t_struct(RateSegment)19628_storage)dyn_storage": {
+      "encoding": "dynamic_array",
+      "label": "struct CdpInternal.RateSegment[]",
+      "numberOfBytes": "32",
+      "base": "t_struct(RateSegment)19628_storage"
+    },
+    "t_array(t_struct(SupplyCap)196_storage)dyn_storage": {
+      "encoding": "dynamic_array",
+      "label": "struct Cdp.SupplyCap[]",
+      "numberOfBytes": "32",
+      "base": "t_struct(SupplyCap)196_storage"
+    },
+    "t_array(t_uint256)dyn_storage": {
+      "encoding": "dynamic_array",
+      "label": "uint256[]",
+      "numberOfBytes": "32",
+      "base": "t_uint256"
+    },
+    "t_bool": {
+      "encoding": "inplace",
+      "label": "bool",
+      "numberOfBytes": "1"
+    },
+    "t_bytes32": {
+      "encoding": "inplace",
+      "label": "bytes32",
+      "numberOfBytes": "32"
+    },
+    "t_bytes_storage": {
+      "encoding": "bytes",
+      "label": "bytes",
+      "numberOfBytes": "32"
+    },
+    "t_contract(Collateral)14907": {
+      "encoding": "inplace",
+      "label": "contract Collateral",
+      "numberOfBytes": "20"
+    },
+    "t_contract(Debt)15933": {
+      "encoding": "inplace",
+      "label": "contract Debt",
+      "numberOfBytes": "20"
+    },
+    "t_contract(ICanonicalVenueSource)18008": {
+      "encoding": "inplace",
+      "label": "contract ICanonicalVenueSource",
+      "numberOfBytes": "20"
+    },
+    "t_contract(IERC20)27009": {
+      "encoding": "inplace",
+      "label": "contract IERC20",
+      "numberOfBytes": "20"
+    },
+    "t_contract(ILiquidationEngine)18315": {
+      "encoding": "inplace",
+      "label": "contract ILiquidationEngine",
+      "numberOfBytes": "20"
+    },
+    "t_contract(ILtvDiscoQueueAuction)18081": {
+      "encoding": "inplace",
+      "label": "contract ILtvDiscoQueueAuction",
+      "numberOfBytes": "20"
+    },
+    "t_contract(IOracleMin)84": {
+      "encoding": "inplace",
+      "label": "contract IOracleMin",
+      "numberOfBytes": "20"
+    },
+    "t_contract(IRevDistReserveAbsorber)18244": {
+      "encoding": "inplace",
+      "label": "contract IRevDistReserveAbsorber",
+      "numberOfBytes": "20"
+    },
+    "t_contract(ITransmuterJuniorAbsorber)18137": {
+      "encoding": "inplace",
+      "label": "contract ITransmuterJuniorAbsorber",
+      "numberOfBytes": "20"
+    },
+    "t_contract(ITransmuterPegSwap)99": {
+      "encoding": "inplace",
+      "label": "contract ITransmuterPegSwap",
+      "numberOfBytes": "20"
+    },
+    "t_contract(ITransmuterSeniorAbsorber)18150": {
+      "encoding": "inplace",
+      "label": "contract ITransmuterSeniorAbsorber",
+      "numberOfBytes": "20"
+    },
+    "t_contract(SystemDiscounts)17960": {
+      "encoding": "inplace",
+      "label": "contract SystemDiscounts",
+      "numberOfBytes": "20"
+    },
+    "t_mapping(t_address,t_array(t_uint256)dyn_storage)": {
+      "encoding": "mapping",
+      "key": "t_address",
+      "label": "mapping(address => uint256[])",
+      "numberOfBytes": "32",
+      "value": "t_array(t_uint256)dyn_storage"
+    },
+    "t_mapping(t_address,t_bool)": {
+      "encoding": "mapping",
+      "key": "t_address",
+      "label": "mapping(address => bool)",
+      "numberOfBytes": "32",
+      "value": "t_bool"
+    },
+    "t_mapping(t_address,t_mapping(t_address,t_bool))": {
+      "encoding": "mapping",
+      "key": "t_address",
+      "label": "mapping(address => mapping(address => bool))",
+      "numberOfBytes": "32",
+      "value": "t_mapping(t_address,t_bool)"
+    },
+    "t_mapping(t_address,t_mapping(t_address,t_uint256))": {
+      "encoding": "mapping",
+      "key": "t_address",
+      "label": "mapping(address => mapping(address => uint256))",
+      "numberOfBytes": "32",
+      "value": "t_mapping(t_address,t_uint256)"
+    },
+    "t_mapping(t_address,t_uint256)": {
+      "encoding": "mapping",
+      "key": "t_address",
+      "label": "mapping(address => uint256)",
+      "numberOfBytes": "32",
+      "value": "t_uint256"
+    },
+    "t_mapping(t_address,t_uint64)": {
+      "encoding": "mapping",
+      "key": "t_address",
+      "label": "mapping(address => uint64)",
+      "numberOfBytes": "32",
+      "value": "t_uint64"
+    },
+    "t_mapping(t_bytes32,t_bool)": {
+      "encoding": "mapping",
+      "key": "t_bytes32",
+      "label": "mapping(bytes32 => bool)",
+      "numberOfBytes": "32",
+      "value": "t_bool"
+    },
+    "t_mapping(t_bytes32,t_contract(IERC20)27009)": {
+      "encoding": "mapping",
+      "key": "t_bytes32",
+      "label": "mapping(bytes32 => contract IERC20)",
+      "numberOfBytes": "32",
+      "value": "t_contract(IERC20)27009"
+    },
+    "t_mapping(t_bytes32,t_struct(ConfigChangeRequest)18899_storage)": {
+      "encoding": "mapping",
+      "key": "t_bytes32",
+      "label": "mapping(bytes32 => struct MembraneAccessControl.ConfigChangeRequest)",
+      "numberOfBytes": "32",
+      "value": "t_struct(ConfigChangeRequest)18899_storage"
+    },
+    "t_mapping(t_bytes32,t_uint256)": {
+      "encoding": "mapping",
+      "key": "t_bytes32",
+      "label": "mapping(bytes32 => uint256)",
+      "numberOfBytes": "32",
+      "value": "t_uint256"
+    },
+    "t_mapping(t_bytes32,t_uint64)": {
+      "encoding": "mapping",
+      "key": "t_bytes32",
+      "label": "mapping(bytes32 => uint64)",
+      "numberOfBytes": "32",
+      "value": "t_uint64"
+    },
+    "t_mapping(t_bytes32,t_uint8)": {
+      "encoding": "mapping",
+      "key": "t_bytes32",
+      "label": "mapping(bytes32 => uint8)",
+      "numberOfBytes": "32",
+      "value": "t_uint8"
+    },
+    "t_mapping(t_uint256,t_address)": {
+      "encoding": "mapping",
+      "key": "t_uint256",
+      "label": "mapping(uint256 => address)",
+      "numberOfBytes": "32",
+      "value": "t_address"
+    },
+    "t_mapping(t_uint256,t_array(t_struct(AffiliateData)206_storage)dyn_storage)": {
+      "encoding": "mapping",
+      "key": "t_uint256",
+      "label": "mapping(uint256 => struct Cdp.AffiliateData[])",
+      "numberOfBytes": "32",
+      "value": "t_array(t_struct(AffiliateData)206_storage)dyn_storage"
+    },
+    "t_mapping(t_uint256,t_mapping(t_bytes32,t_bool))": {
+      "encoding": "mapping",
+      "key": "t_uint256",
+      "label": "mapping(uint256 => mapping(bytes32 => bool))",
+      "numberOfBytes": "32",
+      "value": "t_mapping(t_bytes32,t_bool)"
+    },
+    "t_mapping(t_uint256,t_struct(StoredPosition)297_storage)": {
+      "encoding": "mapping",
+      "key": "t_uint256",
+      "label": "mapping(uint256 => struct Cdp.StoredPosition)",
+      "numberOfBytes": "32",
+      "value": "t_struct(StoredPosition)297_storage"
+    },
+    "t_struct(AffiliateData)206_storage": {
+      "encoding": "inplace",
+      "label": "struct Cdp.AffiliateData",
+      "numberOfBytes": "128",
+      "members": [
+        {
+          "astId": 199,
+          "contract": "contracts/Cdp.sol:Cdp",
+          "label": "affiliate",
+          "offset": 0,
+          "slot": "0",
+          "type": "t_address"
+        },
+        {
+          "astId": 201,
+          "contract": "contracts/Cdp.sol:Cdp",
+          "label": "fee",
+          "offset": 0,
+          "slot": "1",
+          "type": "t_uint256"
+        },
+        {
+          "astId": 203,
+          "contract": "contracts/Cdp.sol:Cdp",
+          "label": "label",
+          "offset": 0,
+          "slot": "2",
+          "type": "t_bytes32"
+        },
+        {
+          "astId": 205,
+          "contract": "contracts/Cdp.sol:Cdp",
+          "label": "timeAffiliated",
+          "offset": 0,
+          "slot": "3",
+          "type": "t_uint64"
+        }
+      ]
+    },
+    "t_struct(CAsset)19622_storage": {
+      "encoding": "inplace",
+      "label": "struct CdpInternal.CAsset",
+      "numberOfBytes": "224",
+      "members": [
+        {
+          "astId": 19609,
+          "contract": "contracts/Cdp.sol:Cdp",
+          "label": "asset_denom",
+          "offset": 0,
+          "slot": "0",
+          "type": "t_bytes32"
+        },
+        {
+          "astId": 19611,
+          "contract": "contracts/Cdp.sol:Cdp",
+          "label": "asset_amount",
+          "offset": 0,
+          "slot": "1",
+          "type": "t_uint256"
+        },
+        {
+          "astId": 19613,
+          "contract": "contracts/Cdp.sol:Cdp",
+          "label": "max_borrow_LTV",
+          "offset": 0,
+          "slot": "2",
+          "type": "t_uint256"
+        },
+        {
+          "astId": 19615,
+          "contract": "contracts/Cdp.sol:Cdp",
+          "label": "max_LTV",
+          "offset": 0,
+          "slot": "3",
+          "type": "t_uint256"
+        },
+        {
+          "astId": 19617,
+          "contract": "contracts/Cdp.sol:Cdp",
+          "label": "rate_index",
+          "offset": 0,
+          "slot": "4",
+          "type": "t_uint256"
+        },
+        {
+          "astId": 19619,
+          "contract": "contracts/Cdp.sol:Cdp",
+          "label": "peg_rate_index",
+          "offset": 0,
+          "slot": "5",
+          "type": "t_uint256"
+        },
+        {
+          "astId": 19621,
+          "contract": "contracts/Cdp.sol:Cdp",
+          "label": "max_threshold_to_delay",
+          "offset": 0,
+          "slot": "6",
+          "type": "t_uint256"
+        }
+      ]
+    },
+    "t_struct(ConfigChangeRequest)18899_storage": {
+      "encoding": "inplace",
+      "label": "struct MembraneAccessControl.ConfigChangeRequest",
+      "numberOfBytes": "128",
+      "members": [
+        {
+          "astId": 18888,
+          "contract": "contracts/Cdp.sol:Cdp",
+          "label": "fieldId",
+          "offset": 0,
+          "slot": "0",
+          "type": "t_bytes32"
+        },
+        {
+          "astId": 18890,
+          "contract": "contracts/Cdp.sol:Cdp",
+          "label": "newValue",
+          "offset": 0,
+          "slot": "1",
+          "type": "t_bytes_storage"
+        },
+        {
+          "astId": 18892,
+          "contract": "contracts/Cdp.sol:Cdp",
+          "label": "proposer",
+          "offset": 0,
+          "slot": "2",
+          "type": "t_address"
+        },
+        {
+          "astId": 18894,
+          "contract": "contracts/Cdp.sol:Cdp",
+          "label": "createdAt",
+          "offset": 20,
+          "slot": "2",
+          "type": "t_uint64"
+        },
+        {
+          "astId": 18896,
+          "contract": "contracts/Cdp.sol:Cdp",
+          "label": "unlockTime",
+          "offset": 0,
+          "slot": "3",
+          "type": "t_uint64"
+        },
+        {
+          "astId": 18898,
+          "contract": "contracts/Cdp.sol:Cdp",
+          "label": "expireTime",
+          "offset": 8,
+          "slot": "3",
+          "type": "t_uint64"
+        }
+      ]
+    },
+    "t_struct(DeploymentVenue)263_storage": {
+      "encoding": "inplace",
+      "label": "struct Cdp.DeploymentVenue",
+      "numberOfBytes": "64",
+      "members": [
+        {
+          "astId": 260,
+          "contract": "contracts/Cdp.sol:Cdp",
+          "label": "venue",
+          "offset": 0,
+          "slot": "0",
+          "type": "t_address"
+        },
+        {
+          "astId": 262,
+          "contract": "contracts/Cdp.sol:Cdp",
+          "label": "deployedAmount",
+          "offset": 0,
+          "slot": "1",
+          "type": "t_uint256"
+        }
+      ]
+    },
+    "t_struct(FreezeTimer)224_storage": {
+      "encoding": "inplace",
+      "label": "struct Cdp.FreezeTimer",
+      "numberOfBytes": "32",
+      "members": [
+        {
+          "astId": 221,
+          "contract": "contracts/Cdp.sol:Cdp",
+          "label": "startTime",
+          "offset": 0,
+          "slot": "0",
+          "type": "t_uint64"
+        },
+        {
+          "astId": 223,
+          "contract": "contracts/Cdp.sol:Cdp",
+          "label": "endTime",
+          "offset": 8,
+          "slot": "0",
+          "type": "t_uint64"
+        }
+      ]
+    },
+    "t_struct(LiquidationPropagation)218_storage": {
+      "encoding": "inplace",
+      "label": "struct Cdp.LiquidationPropagation",
+      "numberOfBytes": "160",
+      "members": [
+        {
+          "astId": 209,
+          "contract": "contracts/Cdp.sol:Cdp",
+          "label": "targetOwner",
+          "offset": 0,
+          "slot": "0",
+          "type": "t_address"
+        },
+        {
+          "astId": 211,
+          "contract": "contracts/Cdp.sol:Cdp",
+          "label": "targetPositionId",
+          "offset": 0,
+          "slot": "1",
+          "type": "t_uint256"
+        },
+        {
+          "astId": 213,
+          "contract": "contracts/Cdp.sol:Cdp",
+          "label": "caller",
+          "offset": 0,
+          "slot": "2",
+          "type": "t_address"
+        },
+        {
+          "astId": 215,
+          "contract": "contracts/Cdp.sol:Cdp",
+          "label": "totalRepaid",
+          "offset": 0,
+          "slot": "3",
+          "type": "t_uint256"
+        },
+        {
+          "astId": 217,
+          "contract": "contracts/Cdp.sol:Cdp",
+          "label": "active",
+          "offset": 0,
+          "slot": "4",
+          "type": "t_bool"
+        }
+      ]
+    },
+    "t_struct(RateSegment)19628_storage": {
+      "encoding": "inplace",
+      "label": "struct CdpInternal.RateSegment",
+      "numberOfBytes": "64",
+      "members": [
+        {
+          "astId": 19625,
+          "contract": "contracts/Cdp.sol:Cdp",
+          "label": "amount",
+          "offset": 0,
+          "slot": "0",
+          "type": "t_uint256"
+        },
+        {
+          "astId": 19627,
+          "contract": "contracts/Cdp.sol:Cdp",
+          "label": "rate",
+          "offset": 0,
+          "slot": "1",
+          "type": "t_uint256"
+        }
+      ]
+    },
+    "t_struct(RatesConfig)20515_storage": {
+      "encoding": "inplace",
+      "label": "struct CdpInternal.RatesConfig",
+      "numberOfBytes": "128",
+      "members": [
+        {
+          "astId": 20508,
+          "contract": "contracts/Cdp.sol:Cdp",
+          "label": "baseInterestRate",
+          "offset": 0,
+          "slot": "0",
+          "type": "t_uint256"
+        },
+        {
+          "astId": 20510,
+          "contract": "contracts/Cdp.sol:Cdp",
+          "label": "maxAdaptiveRate",
+          "offset": 0,
+          "slot": "1",
+          "type": "t_uint256"
+        },
+        {
+          "astId": 20512,
+          "contract": "contracts/Cdp.sol:Cdp",
+          "label": "minAdaptiveRate",
+          "offset": 0,
+          "slot": "2",
+          "type": "t_uint256"
+        },
+        {
+          "astId": 20514,
+          "contract": "contracts/Cdp.sol:Cdp",
+          "label": "adjustmentSpeed",
+          "offset": 0,
+          "slot": "3",
+          "type": "t_uint256"
+        }
+      ]
+    },
+    "t_struct(StoredPosition)297_storage": {
+      "encoding": "inplace",
+      "label": "struct Cdp.StoredPosition",
+      "numberOfBytes": "384",
+      "members": [
+        {
+          "astId": 266,
+          "contract": "contracts/Cdp.sol:Cdp",
+          "label": "position_id",
+          "offset": 0,
+          "slot": "0",
+          "type": "t_uint256"
+        },
+        {
+          "astId": 268,
+          "contract": "contracts/Cdp.sol:Cdp",
+          "label": "owner",
+          "offset": 0,
+          "slot": "1",
+          "type": "t_address"
+        },
+        {
+          "astId": 272,
+          "contract": "contracts/Cdp.sol:Cdp",
+          "label": "collateral_assets",
+          "offset": 0,
+          "slot": "2",
+          "type": "t_array(t_struct(CAsset)19622_storage)dyn_storage"
+        },
+        {
+          "astId": 276,
+          "contract": "contracts/Cdp.sol:Cdp",
+          "label": "rate_segments",
+          "offset": 0,
+          "slot": "3",
+          "type": "t_array(t_struct(RateSegment)19628_storage)dyn_storage"
+        },
+        {
+          "astId": 280,
+          "contract": "contracts/Cdp.sol:Cdp",
+          "label": "peg_rate_segments",
+          "offset": 0,
+          "slot": "4",
+          "type": "t_array(t_struct(RateSegment)19628_storage)dyn_storage"
+        },
+        {
+          "astId": 282,
+          "contract": "contracts/Cdp.sol:Cdp",
+          "label": "pending_interest",
+          "offset": 0,
+          "slot": "5",
+          "type": "t_uint256"
+        },
+        {
+          "astId": 284,
+          "contract": "contracts/Cdp.sol:Cdp",
+          "label": "total_interest_accrued",
+          "offset": 0,
+          "slot": "6",
+          "type": "t_uint256"
+        },
+        {
+          "astId": 286,
+          "contract": "contracts/Cdp.sol:Cdp",
+          "label": "exists",
+          "offset": 0,
+          "slot": "7",
+          "type": "t_bool"
+        },
+        {
+          "astId": 288,
+          "contract": "contracts/Cdp.sol:Cdp",
+          "label": "borrowAsset",
+          "offset": 0,
+          "slot": "8",
+          "type": "t_bytes32"
+        },
+        {
+          "astId": 290,
+          "contract": "contracts/Cdp.sol:Cdp",
+          "label": "lastAccrued",
+          "offset": 0,
+          "slot": "9",
+          "type": "t_uint64"
+        },
+        {
+          "astId": 294,
+          "contract": "contracts/Cdp.sol:Cdp",
+          "label": "deployedTo",
+          "offset": 0,
+          "slot": "10",
+          "type": "t_array(t_struct(DeploymentVenue)263_storage)dyn_storage"
+        },
+        {
+          "astId": 296,
+          "contract": "contracts/Cdp.sol:Cdp",
+          "label": "coveredAtLastAccrual",
+          "offset": 0,
+          "slot": "11",
+          "type": "t_uint256"
+        }
+      ]
+    },
+    "t_struct(SupplyCap)196_storage": {
+      "encoding": "inplace",
+      "label": "struct Cdp.SupplyCap",
+      "numberOfBytes": "128",
+      "members": [
+        {
+          "astId": 189,
+          "contract": "contracts/Cdp.sol:Cdp",
+          "label": "asset_denom",
+          "offset": 0,
+          "slot": "0",
+          "type": "t_bytes32"
+        },
+        {
+          "astId": 191,
+          "contract": "contracts/Cdp.sol:Cdp",
+          "label": "cap",
+          "offset": 0,
+          "slot": "1",
+          "type": "t_uint256"
+        },
+        {
+          "astId": 193,
+          "contract": "contracts/Cdp.sol:Cdp",
+          "label": "current",
+          "offset": 0,
+          "slot": "2",
+          "type": "t_uint256"
+        },
+        {
+          "astId": 195,
+          "contract": "contracts/Cdp.sol:Cdp",
+          "label": "debt_total",
+          "offset": 0,
+          "slot": "3",
+          "type": "t_uint256"
+        }
+      ]
+    },
+    "t_uint256": {
+      "encoding": "inplace",
+      "label": "uint256",
+      "numberOfBytes": "32"
+    },
+    "t_uint64": {
+      "encoding": "inplace",
+      "label": "uint64",
+      "numberOfBytes": "8"
+    },
+    "t_uint8": {
+      "encoding": "inplace",
+      "label": "uint8",
+      "numberOfBytes": "1"
+    }
+  }
+}

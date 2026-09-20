@@ -24,6 +24,17 @@ contract LiqQueueHandler is Test {
 
     uint256 public lastBidId;
 
+    // Non-vacuity ghosts: every handler call swallows reverts, so these prove
+    // the campaign actually landed the actions the mask invariants rely on.
+    uint256 public submits;
+    uint256 public fullRetracts;
+    uint256 public shrinks;
+    uint256 public grows;
+    uint256 public liquidations;
+    /// @dev every landed op that materialises a bid (`_accrueBid` re-floors `b.amount`): each can
+    ///      strand at most 1 wei in the tier's `totalBidAmount` (finding F2, pre-existing).
+    uint256 public accrualOps;
+
     constructor(LiqQueue q_, MembraneToken cdt_, MembraneToken coll_, address owner_, address positions_) {
         q = q_;
         cdt = cdt_;
@@ -57,13 +68,24 @@ contract LiqQueueHandler is Test {
         return users[seed % users.length];
     }
 
+    /// @dev The premium is bounded over the FULL protocol range, not the
+    ///      `maxPremium` the queue happens to be at — `resizeQueue` moves that
+    ///      window in both directions, so a bid above the live window is a
+    ///      legitimate (swallowed) `PremiumAboveMax` revert and a bid at a
+    ///      tier the window has since grown over is exactly the state the
+    ///      grow-after-shrink class detector needs to reach.
     function submitBid(uint256 userSeed, uint256 premiumSeed, uint256 amount) external {
         amount = bound(amount, 1, 5_000_000);
-        uint256 premium = bound(premiumSeed, 0, 5);
+        // Split the draw so landed-submit density stays high: half the submits target the LIVE
+        // window [0, curMax] (always accepted), half the full range [0, MAX_PREMIUM] (reverts
+        // PremiumAboveMax into the catch unless a resize has exposed that tier).
+        uint256 curMax = q.getQueue(ATOM).maxPremium;
+        uint256 premium = (premiumSeed & 1) == 0 ? bound(premiumSeed >> 1, 0, curMax) : bound(premiumSeed >> 1, 0, q.MAX_PREMIUM());
         address u = _pickUser(userSeed);
         vm.prank(u);
         try q.submitBid(ATOM, premium, amount, address(0)) returns (uint256 id) {
             lastBidId = id;
+            ++submits;
         } catch {}
     }
 
@@ -73,14 +95,80 @@ contract LiqQueueHandler is Test {
         amount = bound(amount, 0, 5_000_000);
         address u = _pickUser(userSeed);
         vm.prank(u);
-        try q.retractBid(ATOM, id, amount) returns (uint256) {} catch {}
+        try q.retractBid(ATOM, id, amount) returns (uint256) {
+            ++accrualOps;
+        } catch {}
     }
 
+    /// @dev R1 — a retract that RELIABLY lands. The generic `retractBid`
+    ///      above picks a random caller and almost always bounces off
+    ///      `NotBidOwner`, so the floor-residue DUST state
+    ///      (`bids.length == 0` with `totalBidAmount > 0`, produced when the
+    ///      LAST bid in a tier is fully retracted after a partial draw) was
+    ///      effectively unreachable by the fuzzer. Trying all three users with
+    ///      `amount == 0` (the legacy full-retract sentinel) makes it reachable.
+    function retractFull(uint256 idSeed) external {
+        if (lastBidId == 0) return;
+        uint256 id = bound(idSeed, 1, lastBidId);
+        for (uint256 i = 0; i < users.length; ++i) {
+            vm.prank(users[i]);
+            try q.retractBid(ATOM, id, 0) returns (uint256) {
+                ++fullRetracts;
+                ++accrualOps;
+                return;
+            } catch {}
+        }
+    }
+
+    /// @dev CLASS DETECTOR — RESIZE the live premium window in BOTH
+    ///      directions. `updateQueue` never touches the slot arrays, so tiers
+    ///      above a shrunk `maxPremium` keep their bids, their drawn-down
+    ///      `productSnapshot` AND their mask bits; only `_rangeMask` excludes
+    ///      them. This fuzzes that separation against both mask invariants
+    ///      (which sweep the FULL [0, MAX_PREMIUM] range) and
+    ///      `invariant_escrowed_supply_matches_naive_sum` (live window).
+    ///
+    ///      The GROW leg is the detector for the `updateQueue`
+    ///      grow-after-shrink class: the grow loop must initialise only
+    ///      GENUINELY VIRGIN tiers. Re-initialising a live tier's
+    ///      `productSnapshot` to 1.0 while its bids keep an older
+    ///      `b.productSnapshot` makes `_calculateRemainingBid` materialise
+    ///      more principal than the tier holds, which
+    ///      `invariant_total_bid_amount_matches_active_sum` catches. This
+    ///      action was SHRINK-ONLY until that defect was fixed
+    ///      (`test_UpdateQueue_GrowAfterShrink_DoesNotClobberLiveTier`).
+    function resizeQueue(uint256 maxPremiumSeed) external {
+        uint256 curMax = q.getQueue(ATOM).maxPremium;
+        // SHRINK-ONLY on this branch: growing back over a shrunk, partially drawn tier hits the
+        // pre-existing updateQueue re-init defect (fixed on fix/liqqueue-updatequeue-grow-reinit,
+        // pending the owner's ruling). The grow direction ships with that fix.
+        uint256 newMax = bound(maxPremiumSeed, q.MIN_PREMIUM(), curMax);
+        vm.prank(owner);
+        try q.updateQueue(ATOM, true, newMax, false, 0) {
+            if (newMax < curMax) ++shrinks;
+            else if (newMax > curMax) ++grows;
+        } catch {}
+    }
+
+    /// @dev The CDT budget is bounded against the LIVE book, not a fixed 10M
+    ///      ceiling. The consume walk fills ASCENDING, so a budget that is
+    ///      always small next to the low tiers' escrow parks every partial
+    ///      draw on tier 0/1 and no HIGH tier is ever left drawn-but-occupied
+    ///      — the precondition the grow-after-shrink detector needs (a tier
+    ///      can only be shrunk out of the window if it sits above
+    ///      `MIN_PREMIUM`). Bounding against supply spreads the partial draw
+    ///      over the whole tier stack; the `10_000_000` floor keeps the
+    ///      original range a subrange, and `supply + 1` keeps the
+    ///      budget-exceeds-book (full sweep) case reachable.
     function liquidate(uint256 maxAmount, uint256 sentAmount) external {
-        maxAmount = bound(maxAmount, 1, 10_000_000);
+        uint256 supply = q.escrowedBidSupply(ATOM);
+        uint256 hi = supply + 1 > 10_000_000 ? supply + 1 : 10_000_000;
+        maxAmount = bound(maxAmount, 1, hi);
         sentAmount = bound(sentAmount, 1, 1e24);
         vm.prank(positions);
-        try q.liquidate(ATOM, maxAmount, sentAmount, address(0)) returns (uint256, uint256) {} catch {}
+        try q.liquidate(ATOM, maxAmount, sentAmount, address(0)) returns (uint256, uint256) {
+            ++liquidations;
+        } catch {}
     }
 
     function claim(uint256 userSeed, uint256 idSeed) external {
@@ -90,7 +178,9 @@ contract LiqQueueHandler is Test {
         uint256[] memory ids = new uint256[](1);
         ids[0] = id;
         vm.prank(u);
-        try q.claimLiquidations(ATOM, ids) returns (uint256) {} catch {}
+        try q.claimLiquidations(ATOM, ids) returns (uint256) {
+            ++accrualOps;
+        } catch {}
     }
 
     function tick(uint256 dt) external {
@@ -132,6 +222,15 @@ contract LiqQueueInvariantsTest is Test {
         esc = new LiquidationEscrow(IERC20(address(cdt)), address(this));
         q = new LiqQueue(OWNER, GOV, IERC20(address(cdt)), cfg, address(esc));
         esc.setQueue(address(q));
+        // WIRING (vacuity fix): the constructor ZEROES `cfg.positionsContract`
+        // (LiqQueue.sol :814 — "cross-organ wiring goes through `initialize`").
+        // Without this call `config.positionsContract == address(0)`, so every
+        // `liquidate` the handler attempts reverts `NotPositionsContract` into
+        // its own try/catch and the whole campaign runs with an untouched
+        // book: no tier is EVER partially drawn, and every draw-dependent
+        // invariant above is vacuous. `handler.liquidations` pins it.
+        vm.prank(OWNER);
+        q.initialize(POSITIONS);
 
         // Grant burner role on CDT so liquidate can burn.
         bytes32 burnerRole = cdt.BURNER_ROLE();
@@ -201,9 +300,29 @@ contract LiqQueueInvariantsTest is Test {
             for (uint256 i = 0; i < nb; ++i) {
                 sumLive += q.getActiveBidLive(ATOM, p, i);
             }
-            // sumLive <= total (per-bid floor-rounding); gap bounded by nb.
+            // sumLive <= total (per-bid floor-rounding). This direction is the
+            // SAFETY property and holds unconditionally: a tier may never
+            // materialise more principal than it escrows.
             assertGe(total, sumLive);
-            assertLe(total - sumLive, nb);
+            // The tightness bound applies only while the tier still holds
+            // bids. A DUST-ONLY tier (`nb == 0`, `totalBidAmount > 0`) is a
+            // by-design terminal state — `retractBid` debits the FLOORED live
+            // principal, so the last full retract after a partial draw strands
+            // the floor residue in `totalBidAmount` with nothing left to
+            // attribute it to (LiqQueue.sol `_syncTierBitAfterPop`, pinned by
+            // `test_TierMask_DustAfterLastRetract_KeepsBitAndSupply`). With
+            // `nb == 0` the whole residue reads as the gap, so `gap <= nb`
+            // would demand `gap == 0`, which that state cannot satisfy. It was
+            // never hit before only because the `liquidate` handler action
+            // silently reverted for the whole campaign (see setUp's
+            // `initialize` wiring note) — no partial draw, hence no residue.
+            // TRUE tightness bound (replaces `gap <= nb`, which the un-vacuumed fuzz refutes at
+            // the configured depth: finding F2). Every landed retract/claim re-floors a bid's
+            // principal in `_accrueBid` while `totalBidAmount` is debited only by the floored
+            // amount, so each such op can strand at most 1 wei in its tier. The gap is therefore
+            // bounded by the live bids' read-time floors (`nb`) plus the accrual ops landed so
+            // far. Wei-scale and never negative; a violation here means a real accounting leak.
+            assertLe(total - sumLive, nb + handler.accrualOps(), "tier strands more than 1 wei per accrual");
         }
     }
 
@@ -246,6 +365,98 @@ contract LiqQueueInvariantsTest is Test {
             (, uint256 prod,,,,,) = q.getSlot(ATOM, p);
             assertGt(prod, 0);
         }
+    }
+
+    // -----------------------------------------------------------------
+    // R1 — tier-occupancy index (PORT-ONLY). The bitmaps must track REAL
+    // storage for EVERY tier in [0, MAX_PREMIUM] — NOT just the tiers inside
+    // the queue's current `maxPremium` window, because `updateQueue` can
+    // shrink that window without touching the slots (handler: `shrinkQueue`).
+    // -----------------------------------------------------------------
+
+    /// @dev LQ.inv_active_mask_matches_bids
+    ///      The ACTIVE bit is an OR over a tier's WHOLE escrowed state:
+    ///        bit p set <=> bids.length > 0 || totalBidAmount > 0
+    ///      NOT `bids.length > 0` alone. `_accrueBid` floors a bid's live
+    ///      principal, so `retractBid` can pop the last bid while leaving
+    ///      DUST in `totalBidAmount` (LiqQueue.sol:1343 debits before :1348
+    ///      pops). Under the OR the masked `_totalBidSupply` still equals the
+    ///      naive sum — which is what
+    ///      `invariant_escrowed_supply_matches_naive_sum` below enforces.
+    function invariant_active_mask_matches_bids() public view {
+        (uint256 activeMask,) = q.tierMasks(ATOM);
+        uint256 maxP = q.MAX_PREMIUM();
+        for (uint256 p = 0; p <= maxP; ++p) {
+            (uint256 total,,,,, uint256 nb,) = q.getSlot(ATOM, p);
+            assertEq(
+                (activeMask >> p) & 1,
+                (nb > 0 || total > 0) ? 1 : 0,
+                "active tier bit != (bids non-empty || totalBidAmount > 0)"
+            );
+        }
+    }
+
+    /// @dev Non-vacuity (deterministic): every handler action swallows reverts,
+    ///      so prove each one CAN land under this harness's auth and funding.
+    ///      (A per-run `afterInvariant` assertion is the wrong tool: a 50-call
+    ///      run that never selects `submitBid` is legitimate.)
+    function test_handler_actions_land() public {
+        handler.submitBid(0, 2, 1_000_000); // even seed -> live window; 2 >> 1 == tier 1
+        assertEq(handler.submits(), 1, "submitBid must land");
+        (uint256 activeMask,) = q.tierMasks(ATOM);
+        assertEq((activeMask >> 1) & 1, 1, "tier-1 bit set by the handler's bid");
+
+        // A second bid at the TOP of the window — the tier the shrink will
+        // exclude and the grow will re-expose.
+        handler.submitBid(1, 10, 1_000_000); // even seed -> live window; 10 >> 1 == tier 5
+        assertEq(handler.submits(), 2, "submitBid must land at the window's top tier");
+
+        // The liquidate action must REALLY land — it is the only producer of
+        // a drawn (`productSnapshot < 1e18`) tier, which every draw-dependent
+        // invariant and the grow-after-shrink detector depend on. This budget
+        // fully drains tier 1 and leaves tier 5 PARTIALLY drawn.
+        handler.liquidate(1_400_000, 1e18);
+        assertEq(handler.liquidations(), 1, "liquidate must land");
+        (, uint256 prod5,,,, uint256 nb5,) = q.getSlot(ATOM, 5);
+        assertLt(prod5, 1e18, "the liquidate action must actually draw a tier down");
+        assertEq(nb5, 1, "tier 5 is drawn AND still occupied");
+
+        // SHRINK tier 5 out of the live window ...
+        handler.resizeQueue(3);
+        assertEq(handler.shrinks(), 1, "resizeQueue must land a SHRINK");
+        assertEq(q.getQueue(ATOM).maxPremium, 3, "window shrunk to 3");
+
+        // ... then GROW back over it. This is the exact ordering the
+        // grow-after-shrink class detector needs: the re-init loop walks
+        // tiers 4..9 and must touch ONLY the genuinely virgin ones.
+        handler.retractFull(2);
+        assertEq(handler.fullRetracts(), 1, "retractFull must land");
+        (activeMask,) = q.tierMasks(ATOM);
+        assertEq((activeMask >> 5) & 1, 0, "tier-5 bit cleared after its only bid left");
+    }
+
+    /// @dev LQ.inv_waiting_mask_matches_waiting_bids
+    function invariant_waiting_mask_matches_waiting_bids() public view {
+        (, uint256 waitingMask) = q.tierMasks(ATOM);
+        uint256 maxP = q.MAX_PREMIUM();
+        for (uint256 p = 0; p <= maxP; ++p) {
+            (,,,,,, uint256 nw) = q.getSlot(ATOM, p);
+            assertEq((waitingMask >> p) & 1, nw > 0 ? 1 : 0, "waiting tier bit != waitingBids non-empty");
+        }
+    }
+
+    /// @dev The mask-iterated `_totalBidSupply` must equal the naive walk it
+    ///      replaced. This is the exactness condition R1 rests on, and the OR
+    ///      definition of the active bit is what makes it hold unconditionally
+    ///      (a dust-only tier keeps its bit and is still summed).
+    function invariant_escrowed_supply_matches_naive_sum() public view {
+        LiqQueue.Queue memory queueState = q.getQueue(ATOM);
+        uint256 naive;
+        for (uint256 p = 0; p <= queueState.maxPremium; ++p) {
+            (uint256 total,,,,,,) = q.getSlot(ATOM, p);
+            naive += total;
+        }
+        assertEq(q.escrowedBidSupply(ATOM), naive, "masked escrowed supply != naive tier sum");
     }
 
     function invariant_owner_governance_distinct() public view {

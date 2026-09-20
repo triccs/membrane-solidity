@@ -20,6 +20,14 @@ dynamic_test_linking = true
 # within the prior default and unaffected.
 block_gas_limit = 9999999999999
 
+# Gas-audit attribution harness (gas-audit/lib/GasAttribution.sol) writes one
+# JSON per scenario; `vm.snapshotGasLastCall` / `vm.snapshotValue` write
+# ./snapshots/<group>.json.
+fs_permissions = [
+    { access = "read-write", path = "./gas-audit/results" },
+    { access = "read-write", path = "./snapshots" },
+]
+
 # Invariant testing defaults — tuned for the Quint-mirrored handler suite.
 [invariant]
 runs = 256
@@ -40,3 +48,27 @@ bracket_spacing = false
 int_types = "long"
 quote_style = "double"
 number_underscore = "thousands"
+
+# Gas-measurement profile for vendored Morpho Blue v1.0.0 (lib/morpho-blue,
+# pragma 0.8.19). Kept fully separate from [profile.default] (solc 0.8.28,
+# contracts/, test/) so the default profile never compiles a 0.8.19 source
+# tree: src/test/script all point at lib/morpho-blue or gas-audit/morpho,
+# never at contracts/ or test/. Settings mirror lib/morpho-blue/foundry.toml
+# ([profile.default]: via-ir = true, optimizer_runs = 999999) so measured gas
+# matches Morpho's own deployed bytecode shape.
+[profile.morpho]
+src = "lib/morpho-blue/src"
+test = "gas-audit/morpho"
+script = "gas-audit/morpho"
+out = "out-morpho"
+cache_path = "cache-morpho"
+libs = ["lib"]
+solc_version = "0.8.19"
+via_ir = true
+optimizer = true
+optimizer_runs = 999999
+dynamic_test_linking = false
+# Solidity 0.8.19's own default EVM target (set to Paris in 0.8.18, unchanged
+# through 0.8.19; Shanghai/PUSH0 only became default starting 0.8.20) — pinned
+# explicitly rather than relying on forge's per-solc-version default.
+evm_version = "paris"

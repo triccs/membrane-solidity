@@ -61,7 +61,9 @@ contract ACW_Oracle is IOracleMin {
 ///                     consults;
 ///           (delta 2) a real LiqQueue + LiquidationEscrow are deployed and
 ///                     mutually wired (RealWiringFixture omits them).
-contract AutonomousCollateralWiringTest is Test {
+/// Real-organ fixture shared with test/AssetTokenDenomInjectivity.t.sol —
+/// `setUp` is virtual so a derived suite can sequence its own listings.
+abstract contract AutonomousCollateralWiringFixture is Test {
     // ---- real in-repo organs ----
     MembraneToken internal cdt;
     MembraneToken internal mbrn;
@@ -105,7 +107,7 @@ contract AutonomousCollateralWiringTest is Test {
     MembraneToken internal newAsset;
     bytes32 internal newDenom;
 
-    function setUp() public {
+    function setUp() public virtual {
         _deployRealSystem();
 
         // ---------------- the autonomous asset ----------------
@@ -372,6 +374,9 @@ contract AutonomousCollateralWiringTest is Test {
         vm.stopPrank();
     }
 
+}
+
+contract AutonomousCollateralWiringTest is AutonomousCollateralWiringFixture {
     // =================================================================
     // Test 1 — the bootstrap self-wires all three organs, permissionless
     //          + post-renounce.

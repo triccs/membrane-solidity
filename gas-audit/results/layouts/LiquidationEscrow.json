@@ -1,0 +1,55 @@
+{
+  "storage": [
+    {
+      "astId": 24,
+      "contract": "contracts/LiquidationEscrow.sol:LiquidationEscrow",
+      "label": "queue",
+      "offset": 0,
+      "slot": "0",
+      "type": "t_address"
+    },
+    {
+      "astId": 27,
+      "contract": "contracts/LiquidationEscrow.sol:LiquidationEscrow",
+      "label": "ordinaryEscrowTotal",
+      "offset": 0,
+      "slot": "1",
+      "type": "t_uint256"
+    },
+    {
+      "astId": 30,
+      "contract": "contracts/LiquidationEscrow.sol:LiquidationEscrow",
+      "label": "biddingEscrowTotal",
+      "offset": 0,
+      "slot": "2",
+      "type": "t_uint256"
+    },
+    {
+      "astId": 35,
+      "contract": "contracts/LiquidationEscrow.sol:LiquidationEscrow",
+      "label": "collateralHeld",
+      "offset": 0,
+      "slot": "3",
+      "type": "t_mapping(t_address,t_uint256)"
+    }
+  ],
+  "types": {
+    "t_address": {
+      "encoding": "inplace",
+      "label": "address",
+      "numberOfBytes": "20"
+    },
+    "t_mapping(t_address,t_uint256)": {
+      "encoding": "mapping",
+      "key": "t_address",
+      "label": "mapping(address => uint256)",
+      "numberOfBytes": "32",
+      "value": "t_uint256"
+    },
+    "t_uint256": {
+      "encoding": "inplace",
+      "label": "uint256",
+      "numberOfBytes": "32"
+    }
+  }
+}

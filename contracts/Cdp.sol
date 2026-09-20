@@ -465,6 +465,29 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
     ///         and `closePosition` use this to move actual tokens.
     mapping(bytes32 => IERC20) public assetToken;
 
+    /// @notice Reverse of {assetToken}, keyed by SEGMENT: `segmentKey(token,
+    ///         ltvCap)` → the ONE denom listed for that (token, cap) pair
+    ///         (`bytes32(0)` = none). Owner ruling 2026-09-19: a listing IS a
+    ///         (token, cap) pair; an asset evolves by adding a segment at a
+    ///         NEW cap (new denom), never by a second denom at the same cap.
+    ///         Written only by `setAssetToken`, so for every wired denom `d`
+    ///         with token `t`: `denomOfSegment[segmentOf(d)] == d` — the
+    ///         injectivity guard behind `TokenAlreadyWired`. The cap is read
+    ///         from `collateral` (see {_ltvCapOf}); until a Collateral that
+    ///         reports caps is wired every denom shares the cap-0 segment,
+    ///         i.e. plain one-denom-per-token.
+    mapping(bytes32 => bytes32) public denomOfSegment;
+
+    /// @notice The FIRST denom ever wired for a token (`bytes32(0)` = none).
+    ///         The autonomous self-wire (BA-7, caller == `ltvDisco`) may only
+    ///         list a token that has NO segment yet: adding a segment to a
+    ///         listed token is an OWNER act (or, once built, a Disco cap VOTE
+    ///         — that lane relaxes this check when it lands). Without it every
+    ///         launch asset listed above the default cap would get a free,
+    ///         permissionless default-cap segment with no cap row and no
+    ///         custody flag (refuter F1, 2026-09-19).
+    mapping(address => bytes32) public firstDenomOfToken;
+
     /// @notice Native ERC20 decimals per denom, captured in `setAssetToken`
     ///         (default 18 when the token doesn't answer `decimals()`).
     ///         `0` = never captured ⇒ treated as 18 (identity normalization),
@@ -783,6 +806,17 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
     ///         (create-once — the autonomous self-wire keys on the token-address
     ///         trust anchor, so first-wire-wins is safe). AAW-R3.
     error AssetTokenAlreadyWired(bytes32 denom);
+    /// @notice `setAssetToken` called with an ERC20 already wired under
+    ///         `existingDenom` at the SAME LTV cap. denom→(token, cap) is
+    ///         INJECTIVE: one segment, one denom — otherwise a duplicate
+    ///         listing (e.g. the autonomous address-cast alias of an
+    ///         owner-labelled token at the same cap) splits the supply cap,
+    ///         custody isolation and delay window across two keys the caller
+    ///         picks between per action.
+    error TokenAlreadyWired(address token, bytes32 existingDenom);
+    /// @notice The autonomous self-wire tried to add a segment to a token
+    ///         that already has one (`existingDenom`). See {firstDenomOfToken}.
+    error AutonomousSegmentNotAllowed(address token, bytes32 existingDenom);
     /// @notice `setVotedSupplyCap` called by a non-`supplyCapVoter` (HP-41).
     error NotSupplyCapVoter(address caller);
     /// @notice A cap write exceeded the overflow-sanity bound (HP-41 (c)). Not
@@ -1037,10 +1071,32 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
     ///         not cross-organ wiring (Stream 1 territory).
     /// @dev AUTH: owner OR the wired LtvDisco identity (autonomous STEP BA-7
     ///      self-wire, AAW-R3). CREATE-ONCE: a denom's ERC20 is wired exactly
-    ///      once — re-wire reverts `AssetTokenAlreadyWired`.
+    ///      once — re-wire reverts `AssetTokenAlreadyWired`. INJECTIVE PER
+    ///      SEGMENT: an ERC20 is wired under exactly one denom per LTV cap —
+    ///      a second denom for the same (token, cap) reverts
+    ///      `TokenAlreadyWired`, and the AUTONOMOUS caller may not add ANY
+    ///      segment to an already-listed token (`AutonomousSegmentNotAllowed`;
+    ///      this is the chokepoint BA-7 hits first, with no try/catch, so an
+    ///      alias bootstrap of an owner-listed token aborts atomically before
+    ///      LiqQueue/engine). The cap is the
+    ///      one Collateral already holds for `denom`, so register the denom
+    ///      on Collateral BEFORE wiring its token (deploy script and BA-5→BA-7
+    ///      both do).
     function setAssetToken(bytes32 denom, address token) external {
         if (msg.sender != owner && msg.sender != address(ltvDisco)) revert NotOwner();
         if (address(assetToken[denom]) != address(0)) revert AssetTokenAlreadyWired(denom);
+        // A zero token never wired anything, and must not claim a segment
+        // key against every later zero-token call.
+        if (token == address(0)) revert ZeroAddress();
+        bytes32 first = firstDenomOfToken[token];
+        if (first != bytes32(0) && msg.sender == address(ltvDisco)) {
+            revert AutonomousSegmentNotAllowed(token, first);
+        }
+        bytes32 seg = segmentKey(token, _ltvCapOf(denom));
+        bytes32 existing = denomOfSegment[seg];
+        if (existing != bytes32(0)) revert TokenAlreadyWired(token, existing);
+        denomOfSegment[seg] = denom;
+        if (first == bytes32(0)) firstDenomOfToken[token] = denom;
         assetToken[denom] = IERC20(token);
         // Capture native decimals for supply-cap unit normalization (mirrors
         // LtvDisco STEP BA-1). Try/catch: `decimals()` is OPTIONAL in ERC20;
@@ -1053,6 +1109,39 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
         }
         assetDecimals[denom] = dec;
         emit AssetTokenUpdated(denom, address(0), token);
+    }
+
+    /// @notice The segment key `(token, ltvCap)` the injectivity guard uses.
+    function segmentKey(address token, uint256 ltvCap) public pure returns (bytes32) {
+        return keccak256(abi.encode(token, ltvCap));
+    }
+
+    /// @notice `denom`'s segment key as the guard sees it NOW (its wired token
+    ///         and the cap Collateral currently reports). Deploy conformance
+    ///         asserts `denomOfSegment[segmentOf(d)] == d` for every listing,
+    ///         (a denom wired before its Collateral registration reads the
+    ///         default cap, the same segment a default listing lands in).
+    function segmentOf(bytes32 denom) external view returns (bytes32) {
+        return segmentKey(address(assetToken[denom]), _ltvCapOf(denom));
+    }
+
+    /// @dev The listing's LTV cap as `collateral.ltvCap(denom)` reports it.
+    ///      TOLERANT staticcall: no Collateral wired, no code, a Collateral
+    ///      that predates the cap field, or an unregistered denom (the real
+    ///      one reverts `AssetNotRegistered`) all read as the DEFAULT cap
+    ///      (`MAX_LTV_HARD_CAP`, which is also what Collateral normalises a
+    ///      `0` listing to) — so a denom wired before it is registered, and a
+    ///      registered default listing, share ONE segment. Without this
+    ///      normalisation a label wired before registration read as cap 0
+    ///      and slipped past a registered listing of the same token at the
+    ///      default cap (integration defect, 2026-09-20).
+    function _ltvCapOf(bytes32 denom) internal view returns (uint256 cap) {
+        address c = address(collateral);
+        if (c.code.length != 0) {
+            (bool ok, bytes memory ret) = c.staticcall(abi.encodeWithSignature("ltvCap(bytes32)", denom));
+            if (ok && ret.length >= 32) cap = abi.decode(ret, (uint256));
+        }
+        if (cap == 0) cap = MembraneConstants.MAX_LTV_HARD_CAP;
     }
 
     // -----------------------------------------------------------------

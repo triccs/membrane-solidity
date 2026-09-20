@@ -1,0 +1,3126 @@
+{
+  "generated": "2026-09-15",
+  "missing_attr": [
+    "S3b_bandBreach_walk30_virgin"
+  ],
+  "missing_trace": [],
+  "cross_scenario_summary": [
+    {
+      "scenario": "S2_bandBreach_steady",
+      "snapshot_net": 929960,
+      "refund": 104800,
+      "cold_sload": 186,
+      "warm_sload": 297,
+      "sstore_0_to_x": 16,
+      "sstore_x_to_y": 40,
+      "sstore_x_to_0": 9,
+      "ext_calls": 52,
+      "transfers": 5,
+      "logs": 22,
+      "reverted_calls": 6
+    },
+    {
+      "scenario": "S2_bandBreach_virgin",
+      "snapshot_net": 1251244,
+      "refund": 93600,
+      "cold_sload": 187,
+      "warm_sload": 296,
+      "sstore_0_to_x": 29,
+      "sstore_x_to_y": 28,
+      "sstore_x_to_0": 4,
+      "ext_calls": 52,
+      "transfers": 5,
+      "logs": 22,
+      "reverted_calls": 6
+    },
+    {
+      "scenario": "S1_timerExpiry_steady",
+      "snapshot_net": 1020662,
+      "refund": 98400,
+      "cold_sload": 187,
+      "warm_sload": 294,
+      "sstore_0_to_x": 17,
+      "sstore_x_to_y": 35,
+      "sstore_x_to_0": 5,
+      "ext_calls": 48,
+      "transfers": 4,
+      "logs": 21,
+      "reverted_calls": 6
+    },
+    {
+      "scenario": "S3_bandBreach_3slots_virgin",
+      "snapshot_net": 1462091,
+      "refund": 232200,
+      "cold_sload": 223,
+      "warm_sload": 333,
+      "sstore_0_to_x": 37,
+      "sstore_x_to_y": 33,
+      "sstore_x_to_0": 26,
+      "ext_calls": 55,
+      "transfers": 6,
+      "logs": 30,
+      "reverted_calls": 6
+    },
+    {
+      "scenario": "S3b_bandBreach_walk30_virgin",
+      "snapshot_net": 1337243,
+      "refund": 93600,
+      "cold_sload": null,
+      "warm_sload": null,
+      "sstore_0_to_x": null,
+      "sstore_x_to_y": null,
+      "sstore_x_to_0": null,
+      "ext_calls": 52,
+      "transfers": 5,
+      "logs": 22,
+      "reverted_calls": null
+    },
+    {
+      "scenario": "S5_smallPosition_debtZeroed_steady",
+      "snapshot_net": 898628,
+      "refund": 133600,
+      "cold_sload": 186,
+      "warm_sload": 272,
+      "sstore_0_to_x": 16,
+      "sstore_x_to_y": 36,
+      "sstore_x_to_0": 15,
+      "ext_calls": 47,
+      "transfers": 5,
+      "logs": 22,
+      "reverted_calls": 6
+    },
+    {
+      "scenario": "S6_batch_N5_steady",
+      "snapshot_net": 2713716,
+      "refund": 524000,
+      "cold_sload": 298,
+      "warm_sload": 2117,
+      "sstore_0_to_x": 73,
+      "sstore_x_to_y": 196,
+      "sstore_x_to_0": 45,
+      "ext_calls": 265,
+      "transfers": 25,
+      "logs": 110,
+      "reverted_calls": 30
+    },
+    {
+      "scenario": "S1r_bandBreach_registryWired_steady",
+      "snapshot_net": 1007211,
+      "refund": 104800,
+      "cold_sload": 195,
+      "warm_sload": 310,
+      "sstore_0_to_x": 17,
+      "sstore_x_to_y": 40,
+      "sstore_x_to_0": 9,
+      "ext_calls": 66,
+      "transfers": 5,
+      "logs": 22,
+      "reverted_calls": 6
+    },
+    {
+      "scenario": "S7b_oracleChainlinkShape_steady",
+      "snapshot_net": 938500,
+      "refund": 104800,
+      "cold_sload": 186,
+      "warm_sload": 295,
+      "sstore_0_to_x": 16,
+      "sstore_x_to_y": 40,
+      "sstore_x_to_0": 9,
+      "ext_calls": 58,
+      "transfers": 5,
+      "logs": 22,
+      "reverted_calls": 6
+    },
+    {
+      "scenario": "S7c_oracleTwapShape_steady",
+      "snapshot_net": 951047,
+      "refund": 104800,
+      "cold_sload": 189,
+      "warm_sload": 301,
+      "sstore_0_to_x": 16,
+      "sstore_x_to_y": 40,
+      "sstore_x_to_0": 9,
+      "ext_calls": 61,
+      "transfers": 5,
+      "logs": 22,
+      "reverted_calls": 6
+    },
+    {
+      "scenario": "S7d_oracleRealChainlinkAdapter_steady",
+      "snapshot_net": 989982,
+      "refund": 104800,
+      "cold_sload": 194,
+      "warm_sload": 344,
+      "sstore_0_to_x": 16,
+      "sstore_x_to_y": 40,
+      "sstore_x_to_0": 9,
+      "ext_calls": 74,
+      "transfers": 5,
+      "logs": 22,
+      "reverted_calls": 6
+    }
+  ],
+  "deltas": {
+    "S3_bandBreach_3slots_virgin \u2212 S2_bandBreach_virgin": 210847,
+    "S3b_bandBreach_walk30_virgin \u2212 S2_bandBreach_virgin": 85999,
+    "S1r_bandBreach_registryWired_steady \u2212 S2_bandBreach_steady": 77251,
+    "S7b_oracleChainlinkShape_steady \u2212 S2_bandBreach_steady": 8540,
+    "S7c_oracleTwapShape_steady \u2212 S2_bandBreach_steady": 21087,
+    "S7d_oracleRealChainlinkAdapter_steady \u2212 S2_bandBreach_steady": 60022,
+    "S2_bandBreach_virgin \u2212 S2_bandBreach_steady": 321284,
+    "batch marginal (N5\u2212N1)/4": 439811.0,
+    "batch marginal (N20\u2212N5)/15": 439807.2
+  },
+  "batch_snapshot": {
+    "N1": 954472,
+    "N5": 2713716,
+    "N20": 9310824
+  },
+  "scenarios": {
+    "S2_bandBreach_steady": {
+      "root_pattern": "Cdp::liquidate",
+      "root_gas": 929960,
+      "snapshot_net": 929960,
+      "snapshot_refund": 104800,
+      "attr_present": true,
+      "frame_count": 53,
+      "distinct_callee_contracts": 10,
+      "events_by_name": {
+        "InterestAccrued": 2,
+        "PositionLiquidated": 1,
+        "CollateralRateAlignmentChecked": 1,
+        "LiquidationStarted": 1,
+        "CallerFeePaid": 1,
+        "ProtocolFeePaid": 1,
+        "LiqQueueWalk": 1,
+        "StatsAppended": 1,
+        "LiquidationOutcomeFinalized": 1,
+        "AssetLiquidationStamped": 1,
+        "Transfer": 5,
+        "SlotConsumed": 1,
+        "Liquidated": 1,
+        "CollateralReceived": 1,
+        "ConsumedBurned": 1,
+        "RevenueSettled": 1,
+        "DebtRetired": 1
+      },
+      "per_contract": [
+        {
+          "label": "cdp",
+          "account": "0xD16d567549A2a2a2005aEACf7fB193851603dd70",
+          "callsIn": 6,
+          "coldSloads": 52,
+          "warmSloads": 155,
+          "sstoreZeroToNonzero": 3,
+          "sstoreNonzeroToNonzero": 12,
+          "sstoreNonzeroToZero": 2,
+          "sstoreNoop": 4,
+          "storage_est": 261400,
+          "trace_contract_names": [
+            "Cdp"
+          ],
+          "trace_calls": 7,
+          "trace_gas": 1034856,
+          "trace_self_gas": 228162
+        },
+        {
+          "label": "engine",
+          "account": "0x13aa49bAc059d709dd0a18D6bb63290076a702D7",
+          "callsIn": 2,
+          "coldSloads": 20,
+          "warmSloads": 24,
+          "sstoreZeroToNonzero": 9,
+          "sstoreNonzeroToNonzero": 8,
+          "sstoreNonzeroToZero": 5,
+          "sstoreNoop": 1,
+          "storage_est": 308400,
+          "trace_contract_names": [
+            "LiquidationEngine"
+          ],
+          "trace_calls": 2,
+          "trace_gas": 658739,
+          "trace_self_gas": 227285
+        },
+        {
+          "label": "liqQueue",
+          "account": "0x27cc01A4676C73fe8b6d0933Ac991BfF1D77C4da",
+          "callsIn": 2,
+          "coldSloads": 78,
+          "warmSloads": 78,
+          "sstoreZeroToNonzero": 2,
+          "sstoreNonzeroToNonzero": 4,
+          "sstoreNonzeroToZero": 0,
+          "sstoreNoop": 0,
+          "storage_est": 235800,
+          "trace_contract_names": [
+            "LiqQueue"
+          ],
+          "trace_calls": 2,
+          "trace_gas": 326558,
+          "trace_self_gas": 270924
+        },
+        {
+          "label": "escrow",
+          "account": "0x3Cff5E7eBecb676c3Cb602D0ef2d46710b88854E",
+          "callsIn": 2,
+          "coldSloads": 5,
+          "warmSloads": 5,
+          "sstoreZeroToNonzero": 0,
+          "sstoreNonzeroToNonzero": 6,
+          "sstoreNonzeroToZero": 0,
+          "sstoreNoop": 1,
+          "storage_est": 41100,
+          "trace_contract_names": [
+            "LiquidationEscrow"
+          ],
+          "trace_calls": 2,
+          "trace_gas": 47662,
+          "trace_self_gas": 31546
+        },
+        {
+          "label": "oracle",
+          "account": "0xc7183455a4C133Ae270771860664b6B7ec320bB1",
+          "callsIn": 11,
+          "coldSloads": 3,
+          "warmSloads": 8,
+          "sstoreZeroToNonzero": 0,
+          "sstoreNonzeroToNonzero": 0,
+          "sstoreNonzeroToZero": 0,
+          "sstoreNoop": 0,
+          "storage_est": 7100,
+          "trace_contract_names": [
+            "RW_Oracle"
+          ],
+          "trace_calls": 11,
+          "trace_gas": 9873,
+          "trace_self_gas": 9873
+        },
+        {
+          "label": "cdt",
+          "account": "0x5615dEB798BB3E4dFa0139dFa1b3D433Cc23b72f",
+          "callsIn": 2,
+          "coldSloads": 3,
+          "warmSloads": 1,
+          "sstoreZeroToNonzero": 0,
+          "sstoreNonzeroToNonzero": 2,
+          "sstoreNonzeroToZero": 0,
+          "sstoreNoop": 0,
+          "storage_est": 16400,
+          "trace_contract_names": [
+            "MembraneToken"
+          ],
+          "trace_calls": 19,
+          "trace_gas": 77470,
+          "trace_self_gas": 77470
+        },
+        {
+          "label": "weth",
+          "account": "0xF62849F9A0B5Bf2913b396098F7c7019b51A820a",
+          "callsIn": 11,
+          "coldSloads": 5,
+          "warmSloads": 10,
+          "sstoreZeroToNonzero": 1,
+          "sstoreNonzeroToNonzero": 6,
+          "sstoreNonzeroToZero": 1,
+          "sstoreNoop": 0,
+          "storage_est": 68600,
+          "trace_contract_names": [
+            "MembraneToken"
+          ],
+          "trace_calls": 19,
+          "trace_gas": 77470,
+          "trace_self_gas": 77470
+        },
+        {
+          "label": "debt",
+          "account": "0x3D7Ebc40AF7092E3F1C81F2e996cbA5Cae2090d7",
+          "callsIn": 5,
+          "coldSloads": 11,
+          "warmSloads": 9,
+          "sstoreZeroToNonzero": 1,
+          "sstoreNonzeroToNonzero": 2,
+          "sstoreNonzeroToZero": 1,
+          "sstoreNoop": 0,
+          "storage_est": 61100,
+          "trace_contract_names": [
+            "Debt"
+          ],
+          "trace_calls": 5,
+          "trace_gas": 58195,
+          "trace_self_gas": 58195
+        },
+        {
+          "label": "collateral",
+          "account": "0xD6BbDE9174b1CdAa358d2Cf4D57D1a9F7178FBfF",
+          "callsIn": 2,
+          "coldSloads": 6,
+          "warmSloads": 6,
+          "sstoreZeroToNonzero": 0,
+          "sstoreNonzeroToNonzero": 0,
+          "sstoreNonzeroToZero": 0,
+          "sstoreNoop": 0,
+          "storage_est": 13200,
+          "trace_contract_names": [
+            "Collateral"
+          ],
+          "trace_calls": 2,
+          "trace_gas": 21724,
+          "trace_self_gas": 18656
+        },
+        {
+          "label": "systemDiscounts",
+          "account": "0x2a07706473244BC757E10F2a9E86fB532828afe3",
+          "callsIn": 1,
+          "coldSloads": 2,
+          "warmSloads": 0,
+          "sstoreZeroToNonzero": 0,
+          "sstoreNonzeroToNonzero": 0,
+          "sstoreNonzeroToZero": 0,
+          "sstoreNoop": 0,
+          "storage_est": 4200,
+          "trace_contract_names": [
+            "SystemDiscounts"
+          ],
+          "trace_calls": 1,
+          "trace_gas": 4781,
+          "trace_self_gas": 4781
+        },
+        {
+          "label": "transmuter",
+          "account": "0x3381cD18e2Fb4dB236BF0525938AB6E43Db0440f",
+          "callsIn": 0,
+          "coldSloads": 0,
+          "warmSloads": 0,
+          "sstoreZeroToNonzero": 0,
+          "sstoreNonzeroToNonzero": 0,
+          "sstoreNonzeroToZero": 0,
+          "sstoreNoop": 0,
+          "storage_est": 0,
+          "trace_contract_names": [
+            "Transmuter"
+          ],
+          "trace_calls": 0,
+          "trace_gas": 0,
+          "trace_self_gas": 0
+        },
+        {
+          "label": "disco",
+          "account": "0xDB25A7b768311dE128BBDa7B8426c3f9C74f3240",
+          "callsIn": 2,
+          "coldSloads": 1,
+          "warmSloads": 1,
+          "sstoreZeroToNonzero": 0,
+          "sstoreNonzeroToNonzero": 0,
+          "sstoreNonzeroToZero": 0,
+          "sstoreNoop": 0,
+          "storage_est": 2200,
+          "trace_contract_names": [
+            "LtvDisco"
+          ],
+          "trace_calls": 2,
+          "trace_gas": 3068,
+          "trace_self_gas": 3068
+        }
+      ],
+      "storage_est_total": 1019500,
+      "log_est": 37579,
+      "call_overhead": 30300,
+      "calldata_est": 1088,
+      "components_sum": 1109467,
+      "residual": -284307,
+      "transfer_counts": {
+        "weth": 4,
+        "cdt": 1
+      },
+      "totals": {
+        "accessEntries": 82,
+        "topLevelExcluded": 1,
+        "internalCalls": 46,
+        "revertedCalls": 6,
+        "gasRefunded": 104800,
+        "logs": 22,
+        "logTopics": 55,
+        "logDataBytes": 1088,
+        "erc20TransferLogs": 5
+      }
+    },
+    "S2_bandBreach_virgin": {
+      "root_pattern": "Cdp::liquidate",
+      "root_gas": 1251244,
+      "snapshot_net": 1251244,
+      "snapshot_refund": 93600,
+      "attr_present": true,
+      "frame_count": 53,
+      "distinct_callee_contracts": 10,
+      "events_by_name": {
+        "InterestAccrued": 2,
+        "PositionLiquidated": 1,
+        "CollateralRateAlignmentChecked": 1,
+        "LiquidationStarted": 1,
+        "CallerFeePaid": 1,
+        "ProtocolFeePaid": 1,
+        "LiqQueueWalk": 1,
+        "StatsAppended": 1,
+        "LiquidationOutcomeFinalized": 1,
+        "AssetLiquidationStamped": 1,
+        "Transfer": 5,
+        "SlotConsumed": 1,
+        "Liquidated": 1,
+        "CollateralReceived": 1,
+        "ConsumedBurned": 1,
+        "RevenueSettled": 1,
+        "DebtRetired": 1
+      },
+      "per_contract": [
+        {
+          "label": "cdp",
+          "account": "0xD16d567549A2a2a2005aEACf7fB193851603dd70",
+          "callsIn": 6,
+          "coldSloads": 52,
+          "warmSloads": 155,
+          "sstoreZeroToNonzero": 7,
+          "sstoreNonzeroToNonzero": 9,
+          "sstoreNonzeroToZero": 2,
+          "sstoreNoop": 3,
+          "storage_est": 334700,
+          "trace_contract_names": [
+            "Cdp"
+          ],
+          "trace_calls": 7,
+          "trace_gas": 1390340,
+          "trace_self_gas": 310562
+        },
+        {
+          "label": "engine",
+          "account": "0x13aa49bAc059d709dd0a18D6bb63290076a702D7",
+          "callsIn": 2,
+          "coldSloads": 21,
+          "warmSloads": 23,
+          "sstoreZeroToNonzero": 14,
+          "sstoreNonzeroToNonzero": 3,
+          "sstoreNonzeroToZero": 0,
+          "sstoreNoop": 4,
+          "storage_est": 371200,
+          "trace_contract_names": [
+            "LiquidationEngine"
+          ],
+          "trace_calls": 2,
+          "trace_gas": 897623,
+          "trace_self_gas": 397769
+        },
+        {
+          "label": "liqQueue",
+          "account": "0x27cc01A4676C73fe8b6d0933Ac991BfF1D77C4da",
+          "callsIn": 2,
+          "coldSloads": 78,
+          "warmSloads": 78,
+          "sstoreZeroToNonzero": 2,
+          "sstoreNonzeroToNonzero": 4,
+          "sstoreNonzeroToZero": 0,
+          "sstoreNoop": 0,
+          "storage_est": 235800,
+          "trace_contract_names": [
+            "LiqQueue"
+          ],
+          "trace_calls": 2,
+          "trace_gas": 360758,
+          "trace_self_gas": 270924
+        },
+        {
+          "label": "escrow",
+          "account": "0x3Cff5E7eBecb676c3Cb602D0ef2d46710b88854E",
+          "callsIn": 2,
+          "coldSloads": 5,
+          "warmSloads": 5,
+          "sstoreZeroToNonzero": 1,
+          "sstoreNonzeroToNonzero": 5,
+          "sstoreNonzeroToZero": 0,
+          "sstoreNoop": 1,
+          "storage_est": 58200,
+          "trace_contract_names": [
+            "LiquidationEscrow"
+          ],
+          "trace_calls": 2,
+          "trace_gas": 64762,
+          "trace_self_gas": 48646
+        },
+        {
+          "label": "oracle",
+          "account": "0xc7183455a4C133Ae270771860664b6B7ec320bB1",
+          "callsIn": 11,
+          "coldSloads": 3,
+          "warmSloads": 8,
+          "sstoreZeroToNonzero": 0,
+          "sstoreNonzeroToNonzero": 0,
+          "sstoreNonzeroToZero": 0,
+          "sstoreNoop": 0,
+          "storage_est": 7100,
+          "trace_contract_names": [
+            "RW_Oracle"
+          ],
+          "trace_calls": 11,
+          "trace_gas": 9873,
+          "trace_self_gas": 9873
+        },
+        {
+          "label": "cdt",
+          "account": "0x5615dEB798BB3E4dFa0139dFa1b3D433Cc23b72f",
+          "callsIn": 2,
+          "coldSloads": 3,
+          "warmSloads": 1,
+          "sstoreZeroToNonzero": 0,
+          "sstoreNonzeroToNonzero": 2,
+          "sstoreNonzeroToZero": 0,
+          "sstoreNoop": 0,
+          "storage_est": 16400,
+          "trace_contract_names": [
+            "MembraneToken"
+          ],
+          "trace_calls": 19,
+          "trace_gas": 128770,
+          "trace_self_gas": 128770
+        },
+        {
+          "label": "weth",
+          "account": "0xF62849F9A0B5Bf2913b396098F7c7019b51A820a",
+          "callsIn": 11,
+          "coldSloads": 5,
+          "warmSloads": 10,
+          "sstoreZeroToNonzero": 4,
+          "sstoreNonzeroToNonzero": 3,
+          "sstoreNonzeroToZero": 1,
+          "sstoreNoop": 0,
+          "storage_est": 119900,
+          "trace_contract_names": [
+            "MembraneToken"
+          ],
+          "trace_calls": 19,
+          "trace_gas": 128770,
+          "trace_self_gas": 128770
+        },
+        {
+          "label": "debt",
+          "account": "0x3D7Ebc40AF7092E3F1C81F2e996cbA5Cae2090d7",
+          "callsIn": 5,
+          "coldSloads": 11,
+          "warmSloads": 9,
+          "sstoreZeroToNonzero": 1,
+          "sstoreNonzeroToNonzero": 2,
+          "sstoreNonzeroToZero": 1,
+          "sstoreNoop": 0,
+          "storage_est": 61100,
+          "trace_contract_names": [
+            "Debt"
+          ],
+          "trace_calls": 5,
+          "trace_gas": 58195,
+          "trace_self_gas": 58195
+        },
+        {
+          "label": "collateral",
+          "account": "0xD6BbDE9174b1CdAa358d2Cf4D57D1a9F7178FBfF",
+          "callsIn": 2,
+          "coldSloads": 6,
+          "warmSloads": 6,
+          "sstoreZeroToNonzero": 0,
+          "sstoreNonzeroToNonzero": 0,
+          "sstoreNonzeroToZero": 0,
+          "sstoreNoop": 0,
+          "storage_est": 13200,
+          "trace_contract_names": [
+            "Collateral"
+          ],
+          "trace_calls": 2,
+          "trace_gas": 21724,
+          "trace_self_gas": 18656
+        },
+        {
+          "label": "systemDiscounts",
+          "account": "0x2a07706473244BC757E10F2a9E86fB532828afe3",
+          "callsIn": 1,
+          "coldSloads": 2,
+          "warmSloads": 0,
+          "sstoreZeroToNonzero": 0,
+          "sstoreNonzeroToNonzero": 0,
+          "sstoreNonzeroToZero": 0,
+          "sstoreNoop": 0,
+          "storage_est": 4200,
+          "trace_contract_names": [
+            "SystemDiscounts"
+          ],
+          "trace_calls": 1,
+          "trace_gas": 4781,
+          "trace_self_gas": 4781
+        },
+        {
+          "label": "transmuter",
+          "account": "0x3381cD18e2Fb4dB236BF0525938AB6E43Db0440f",
+          "callsIn": 0,
+          "coldSloads": 0,
+          "warmSloads": 0,
+          "sstoreZeroToNonzero": 0,
+          "sstoreNonzeroToNonzero": 0,
+          "sstoreNonzeroToZero": 0,
+          "sstoreNoop": 0,
+          "storage_est": 0,
+          "trace_contract_names": [
+            "Transmuter"
+          ],
+          "trace_calls": 0,
+          "trace_gas": 0,
+          "trace_self_gas": 0
+        },
+        {
+          "label": "disco",
+          "account": "0xDB25A7b768311dE128BBDa7B8426c3f9C74f3240",
+          "callsIn": 2,
+          "coldSloads": 1,
+          "warmSloads": 1,
+          "sstoreZeroToNonzero": 0,
+          "sstoreNonzeroToNonzero": 0,
+          "sstoreNonzeroToZero": 0,
+          "sstoreNoop": 0,
+          "storage_est": 2200,
+          "trace_contract_names": [
+            "LtvDisco"
+          ],
+          "trace_calls": 2,
+          "trace_gas": 3068,
+          "trace_self_gas": 3068
+        }
+      ],
+      "storage_est_total": 1224000,
+      "log_est": 37579,
+      "call_overhead": 30300,
+      "calldata_est": 1088,
+      "components_sum": 1313967,
+      "residual": -156323,
+      "transfer_counts": {
+        "weth": 4,
+        "cdt": 1
+      },
+      "totals": {
+        "accessEntries": 82,
+        "topLevelExcluded": 1,
+        "internalCalls": 46,
+        "revertedCalls": 6,
+        "gasRefunded": 93600,
+        "logs": 22,
+        "logTopics": 55,
+        "logDataBytes": 1088,
+        "erc20TransferLogs": 5
+      }
+    },
+    "S1_timerExpiry_steady": {
+      "root_pattern": "Cdp::liquidate",
+      "root_gas": 1020662,
+      "snapshot_net": 1020662,
+      "snapshot_refund": 98400,
+      "attr_present": true,
+      "frame_count": 49,
+      "distinct_callee_contracts": 10,
+      "events_by_name": {
+        "InterestAccrued": 2,
+        "PositionLiquidated": 1,
+        "CollateralRateAlignmentChecked": 1,
+        "LiquidationStarted": 1,
+        "LiquidationTimerCleared": 1,
+        "ProtocolFeePaid": 1,
+        "LiqQueueWalk": 1,
+        "StatsAppended": 1,
+        "LiquidationOutcomeFinalized": 1,
+        "AssetLiquidationStamped": 1,
+        "Transfer": 4,
+        "SlotConsumed": 1,
+        "Liquidated": 1,
+        "CollateralReceived": 1,
+        "ConsumedBurned": 1,
+        "RevenueSettled": 1,
+        "DebtRetired": 1
+      },
+      "per_contract": [
+        {
+          "label": "cdp",
+          "account": "0xD16d567549A2a2a2005aEACf7fB193851603dd70",
+          "callsIn": 5,
+          "coldSloads": 52,
+          "warmSloads": 151,
+          "sstoreZeroToNonzero": 3,
+          "sstoreNonzeroToNonzero": 10,
+          "sstoreNonzeroToZero": 2,
+          "sstoreNoop": 6,
+          "storage_est": 251200,
+          "trace_contract_names": [
+            "Cdp"
+          ],
+          "trace_calls": 6,
+          "trace_gas": 1112608,
+          "trace_self_gas": 225322
+        },
+        {
+          "label": "engine",
+          "account": "0x13aa49bAc059d709dd0a18D6bb63290076a702D7",
+          "callsIn": 2,
+          "coldSloads": 22,
+          "warmSloads": 28,
+          "sstoreZeroToNonzero": 10,
+          "sstoreNonzeroToNonzero": 7,
+          "sstoreNonzeroToZero": 1,
+          "sstoreNoop": 4,
+          "storage_est": 310400,
+          "trace_contract_names": [
+            "LiquidationEngine"
+          ],
+          "trace_calls": 2,
+          "trace_gas": 748641,
+          "trace_self_gas": 330137
+        },
+        {
+          "label": "liqQueue",
+          "account": "0x27cc01A4676C73fe8b6d0933Ac991BfF1D77C4da",
+          "callsIn": 2,
+          "coldSloads": 78,
+          "warmSloads": 78,
+          "sstoreZeroToNonzero": 2,
+          "sstoreNonzeroToNonzero": 4,
+          "sstoreNonzeroToZero": 0,
+          "sstoreNoop": 0,
+          "storage_est": 235800,
+          "trace_contract_names": [
+            "LiqQueue"
+          ],
+          "trace_calls": 2,
+          "trace_gas": 326558,
+          "trace_self_gas": 270924
+        },
+        {
+          "label": "escrow",
+          "account": "0x3Cff5E7eBecb676c3Cb602D0ef2d46710b88854E",
+          "callsIn": 2,
+          "coldSloads": 5,
+          "warmSloads": 5,
+          "sstoreZeroToNonzero": 0,
+          "sstoreNonzeroToNonzero": 6,
+          "sstoreNonzeroToZero": 0,
+          "sstoreNoop": 1,
+          "storage_est": 41100,
+          "trace_contract_names": [
+            "LiquidationEscrow"
+          ],
+          "trace_calls": 2,
+          "trace_gas": 47662,
+          "trace_self_gas": 31546
+        },
+        {
+          "label": "oracle",
+          "account": "0xc7183455a4C133Ae270771860664b6B7ec320bB1",
+          "callsIn": 11,
+          "coldSloads": 3,
+          "warmSloads": 8,
+          "sstoreZeroToNonzero": 0,
+          "sstoreNonzeroToNonzero": 0,
+          "sstoreNonzeroToZero": 0,
+          "sstoreNoop": 0,
+          "storage_est": 7100,
+          "trace_contract_names": [
+            "RW_Oracle"
+          ],
+          "trace_calls": 11,
+          "trace_gas": 9873,
+          "trace_self_gas": 9873
+        },
+        {
+          "label": "cdt",
+          "account": "0x5615dEB798BB3E4dFa0139dFa1b3D433Cc23b72f",
+          "callsIn": 2,
+          "coldSloads": 3,
+          "warmSloads": 1,
+          "sstoreZeroToNonzero": 0,
+          "sstoreNonzeroToNonzero": 2,
+          "sstoreNonzeroToZero": 0,
+          "sstoreNoop": 0,
+          "storage_est": 16400,
+          "trace_contract_names": [
+            "MembraneToken"
+          ],
+          "trace_calls": 16,
+          "trace_gas": 68160,
+          "trace_self_gas": 68160
+        },
+        {
+          "label": "weth",
+          "account": "0xF62849F9A0B5Bf2913b396098F7c7019b51A820a",
+          "callsIn": 8,
+          "coldSloads": 4,
+          "warmSloads": 7,
+          "sstoreZeroToNonzero": 1,
+          "sstoreNonzeroToNonzero": 4,
+          "sstoreNonzeroToZero": 1,
+          "sstoreNoop": 0,
+          "storage_est": 56200,
+          "trace_contract_names": [
+            "MembraneToken"
+          ],
+          "trace_calls": 16,
+          "trace_gas": 68160,
+          "trace_self_gas": 68160
+        },
+        {
+          "label": "debt",
+          "account": "0x3D7Ebc40AF7092E3F1C81F2e996cbA5Cae2090d7",
+          "callsIn": 5,
+          "coldSloads": 11,
+          "warmSloads": 9,
+          "sstoreZeroToNonzero": 1,
+          "sstoreNonzeroToNonzero": 2,
+          "sstoreNonzeroToZero": 1,
+          "sstoreNoop": 0,
+          "storage_est": 61100,
+          "trace_contract_names": [
+            "Debt"
+          ],
+          "trace_calls": 5,
+          "trace_gas": 58195,
+          "trace_self_gas": 58195
+        },
+        {
+          "label": "collateral",
+          "account": "0xD6BbDE9174b1CdAa358d2Cf4D57D1a9F7178FBfF",
+          "callsIn": 2,
+          "coldSloads": 6,
+          "warmSloads": 6,
+          "sstoreZeroToNonzero": 0,
+          "sstoreNonzeroToNonzero": 0,
+          "sstoreNonzeroToZero": 0,
+          "sstoreNoop": 0,
+          "storage_est": 13200,
+          "trace_contract_names": [
+            "Collateral"
+          ],
+          "trace_calls": 2,
+          "trace_gas": 21724,
+          "trace_self_gas": 18656
+        },
+        {
+          "label": "systemDiscounts",
+          "account": "0x2a07706473244BC757E10F2a9E86fB532828afe3",
+          "callsIn": 1,
+          "coldSloads": 2,
+          "warmSloads": 0,
+          "sstoreZeroToNonzero": 0,
+          "sstoreNonzeroToNonzero": 0,
+          "sstoreNonzeroToZero": 0,
+          "sstoreNoop": 0,
+          "storage_est": 4200,
+          "trace_contract_names": [
+            "SystemDiscounts"
+          ],
+          "trace_calls": 1,
+          "trace_gas": 4781,
+          "trace_self_gas": 4781
+        },
+        {
+          "label": "transmuter",
+          "account": "0x3381cD18e2Fb4dB236BF0525938AB6E43Db0440f",
+          "callsIn": 0,
+          "coldSloads": 0,
+          "warmSloads": 0,
+          "sstoreZeroToNonzero": 0,
+          "sstoreNonzeroToNonzero": 0,
+          "sstoreNonzeroToZero": 0,
+          "sstoreNoop": 0,
+          "storage_est": 0,
+          "trace_contract_names": [
+            "Transmuter"
+          ],
+          "trace_calls": 0,
+          "trace_gas": 0,
+          "trace_self_gas": 0
+        },
+        {
+          "label": "disco",
+          "account": "0xDB25A7b768311dE128BBDa7B8426c3f9C74f3240",
+          "callsIn": 2,
+          "coldSloads": 1,
+          "warmSloads": 1,
+          "sstoreZeroToNonzero": 0,
+          "sstoreNonzeroToNonzero": 0,
+          "sstoreNonzeroToZero": 0,
+          "sstoreNoop": 0,
+          "storage_est": 2200,
+          "trace_contract_names": [
+            "LtvDisco"
+          ],
+          "trace_calls": 2,
+          "trace_gas": 3068,
+          "trace_self_gas": 3068
+        }
+      ],
+      "storage_est_total": 998900,
+      "log_est": 35192,
+      "call_overhead": 29900,
+      "calldata_est": 1088,
+      "components_sum": 1086080,
+      "residual": -163818,
+      "transfer_counts": {
+        "weth": 3,
+        "cdt": 1
+      },
+      "totals": {
+        "accessEntries": 77,
+        "topLevelExcluded": 1,
+        "internalCalls": 42,
+        "revertedCalls": 6,
+        "gasRefunded": 98400,
+        "logs": 21,
+        "logTopics": 51,
+        "logDataBytes": 1024,
+        "erc20TransferLogs": 4
+      }
+    },
+    "S3_bandBreach_3slots_virgin": {
+      "root_pattern": "Cdp::liquidate",
+      "root_gas": 1462091,
+      "snapshot_net": 1462091,
+      "snapshot_refund": 232200,
+      "attr_present": true,
+      "frame_count": 56,
+      "distinct_callee_contracts": 10,
+      "events_by_name": {
+        "InterestAccrued": 2,
+        "PositionLiquidated": 1,
+        "CollateralRateAlignmentChecked": 1,
+        "LiquidationStarted": 1,
+        "CallerFeePaid": 1,
+        "ProtocolFeePaid": 1,
+        "LiqQueueWalk": 1,
+        "StatsAppended": 1,
+        "LiquidationOutcomeFinalized": 1,
+        "AssetLiquidationStamped": 1,
+        "Transfer": 6,
+        "DrainedClaimAccrued": 2,
+        "SlotDrained": 2,
+        "SlotConsumed": 3,
+        "Liquidated": 1,
+        "CollateralReceived": 1,
+        "ConsumedBurned": 1,
+        "CollateralPaid": 1,
+        "RevenueSettled": 1,
+        "DebtRetired": 1
+      },
+      "per_contract": [
+        {
+          "label": "cdp",
+          "account": "0xD16d567549A2a2a2005aEACf7fB193851603dd70",
+          "callsIn": 6,
+          "coldSloads": 52,
+          "warmSloads": 155,
+          "sstoreZeroToNonzero": 7,
+          "sstoreNonzeroToNonzero": 9,
+          "sstoreNonzeroToZero": 2,
+          "sstoreNoop": 3,
+          "storage_est": 334700,
+          "trace_contract_names": [
+            "Cdp"
+          ],
+          "trace_calls": 7,
+          "trace_gas": 1601187,
+          "trace_self_gas": 171962
+        },
+        {
+          "label": "engine",
+          "account": "0x13aa49bAc059d709dd0a18D6bb63290076a702D7",
+          "callsIn": 2,
+          "coldSloads": 21,
+          "warmSloads": 23,
+          "sstoreZeroToNonzero": 14,
+          "sstoreNonzeroToNonzero": 3,
+          "sstoreNonzeroToZero": 0,
+          "sstoreNoop": 4,
+          "storage_est": 371200,
+          "trace_contract_names": [
+            "LiquidationEngine"
+          ],
+          "trace_calls": 2,
+          "trace_gas": 1247070,
+          "trace_self_gas": 397769
+        },
+        {
+          "label": "liqQueue",
+          "account": "0x27cc01A4676C73fe8b6d0933Ac991BfF1D77C4da",
+          "callsIn": 2,
+          "coldSloads": 113,
+          "warmSloads": 109,
+          "sstoreZeroToNonzero": 9,
+          "sstoreNonzeroToNonzero": 5,
+          "sstoreNonzeroToZero": 22,
+          "sstoreNoop": 16,
+          "storage_est": 583700,
+          "trace_contract_names": [
+            "LiqQueue"
+          ],
+          "trace_calls": 2,
+          "trace_gas": 710205,
+          "trace_self_gas": 587596
+        },
+        {
+          "label": "escrow",
+          "account": "0x3Cff5E7eBecb676c3Cb602D0ef2d46710b88854E",
+          "callsIn": 3,
+          "coldSloads": 5,
+          "warmSloads": 9,
+          "sstoreZeroToNonzero": 1,
+          "sstoreNonzeroToNonzero": 8,
+          "sstoreNonzeroToZero": 0,
+          "sstoreNoop": 1,
+          "storage_est": 73600,
+          "trace_contract_names": [
+            "LiquidationEscrow"
+          ],
+          "trace_calls": 3,
+          "trace_gas": 97537,
+          "trace_self_gas": 55680
+        },
+        {
+          "label": "oracle",
+          "account": "0xc7183455a4C133Ae270771860664b6B7ec320bB1",
+          "callsIn": 11,
+          "coldSloads": 3,
+          "warmSloads": 8,
+          "sstoreZeroToNonzero": 0,
+          "sstoreNonzeroToNonzero": 0,
+          "sstoreNonzeroToZero": 0,
+          "sstoreNoop": 0,
+          "storage_est": 7100,
+          "trace_contract_names": [
+            "RW_Oracle"
+          ],
+          "trace_calls": 11,
+          "trace_gas": 9873,
+          "trace_self_gas": 9873
+        },
+        {
+          "label": "cdt",
+          "account": "0x5615dEB798BB3E4dFa0139dFa1b3D433Cc23b72f",
+          "callsIn": 2,
+          "coldSloads": 3,
+          "warmSloads": 1,
+          "sstoreZeroToNonzero": 0,
+          "sstoreNonzeroToNonzero": 2,
+          "sstoreNonzeroToZero": 0,
+          "sstoreNoop": 0,
+          "storage_est": 16400,
+          "trace_contract_names": [
+            "MembraneToken"
+          ],
+          "trace_calls": 21,
+          "trace_gas": 154511,
+          "trace_self_gas": 154511
+        },
+        {
+          "label": "weth",
+          "account": "0xF62849F9A0B5Bf2913b396098F7c7019b51A820a",
+          "callsIn": 13,
+          "coldSloads": 6,
+          "warmSloads": 12,
+          "sstoreZeroToNonzero": 5,
+          "sstoreNonzeroToNonzero": 4,
+          "sstoreNonzeroToZero": 1,
+          "sstoreNoop": 0,
+          "storage_est": 149300,
+          "trace_contract_names": [
+            "MembraneToken"
+          ],
+          "trace_calls": 21,
+          "trace_gas": 154511,
+          "trace_self_gas": 154511
+        },
+        {
+          "label": "debt",
+          "account": "0x3D7Ebc40AF7092E3F1C81F2e996cbA5Cae2090d7",
+          "callsIn": 5,
+          "coldSloads": 11,
+          "warmSloads": 9,
+          "sstoreZeroToNonzero": 1,
+          "sstoreNonzeroToNonzero": 2,
+          "sstoreNonzeroToZero": 1,
+          "sstoreNoop": 0,
+          "storage_est": 61100,
+          "trace_contract_names": [
+            "Debt"
+          ],
+          "trace_calls": 5,
+          "trace_gas": 58195,
+          "trace_self_gas": 58195
+        },
+        {
+          "label": "collateral",
+          "account": "0xD6BbDE9174b1CdAa358d2Cf4D57D1a9F7178FBfF",
+          "callsIn": 2,
+          "coldSloads": 6,
+          "warmSloads": 6,
+          "sstoreZeroToNonzero": 0,
+          "sstoreNonzeroToNonzero": 0,
+          "sstoreNonzeroToZero": 0,
+          "sstoreNoop": 0,
+          "storage_est": 13200,
+          "trace_contract_names": [
+            "Collateral"
+          ],
+          "trace_calls": 2,
+          "trace_gas": 21724,
+          "trace_self_gas": 18656
+        },
+        {
+          "label": "systemDiscounts",
+          "account": "0x2a07706473244BC757E10F2a9E86fB532828afe3",
+          "callsIn": 1,
+          "coldSloads": 2,
+          "warmSloads": 0,
+          "sstoreZeroToNonzero": 0,
+          "sstoreNonzeroToNonzero": 0,
+          "sstoreNonzeroToZero": 0,
+          "sstoreNoop": 0,
+          "storage_est": 4200,
+          "trace_contract_names": [
+            "SystemDiscounts"
+          ],
+          "trace_calls": 1,
+          "trace_gas": 4781,
+          "trace_self_gas": 4781
+        },
+        {
+          "label": "transmuter",
+          "account": "0x3381cD18e2Fb4dB236BF0525938AB6E43Db0440f",
+          "callsIn": 0,
+          "coldSloads": 0,
+          "warmSloads": 0,
+          "sstoreZeroToNonzero": 0,
+          "sstoreNonzeroToNonzero": 0,
+          "sstoreNonzeroToZero": 0,
+          "sstoreNoop": 0,
+          "storage_est": 0,
+          "trace_contract_names": [
+            "Transmuter"
+          ],
+          "trace_calls": 0,
+          "trace_gas": 0,
+          "trace_self_gas": 0
+        },
+        {
+          "label": "disco",
+          "account": "0xDB25A7b768311dE128BBDa7B8426c3f9C74f3240",
+          "callsIn": 2,
+          "coldSloads": 1,
+          "warmSloads": 1,
+          "sstoreZeroToNonzero": 0,
+          "sstoreNonzeroToNonzero": 0,
+          "sstoreNonzeroToZero": 0,
+          "sstoreNoop": 0,
+          "storage_est": 2200,
+          "trace_contract_names": [
+            "LtvDisco"
+          ],
+          "trace_calls": 2,
+          "trace_gas": 3068,
+          "trace_self_gas": 3068
+        }
+      ],
+      "storage_est_total": 1616700,
+      "log_est": 53145,
+      "call_overhead": 30600,
+      "calldata_est": 1088,
+      "components_sum": 1722533,
+      "residual": -492642,
+      "transfer_counts": {
+        "weth": 5,
+        "cdt": 1
+      },
+      "totals": {
+        "accessEntries": 87,
+        "topLevelExcluded": 1,
+        "internalCalls": 49,
+        "revertedCalls": 6,
+        "gasRefunded": 232200,
+        "logs": 30,
+        "logTopics": 81,
+        "logDataBytes": 1440,
+        "erc20TransferLogs": 6
+      }
+    },
+    "S3b_bandBreach_walk30_virgin": {
+      "root_pattern": "Cdp::liquidate",
+      "root_gas": 1337243,
+      "snapshot_net": 1337243,
+      "snapshot_refund": 93600,
+      "attr_present": false,
+      "frame_count": 53,
+      "distinct_callee_contracts": 10,
+      "events_by_name": {
+        "InterestAccrued": 2,
+        "PositionLiquidated": 1,
+        "CollateralRateAlignmentChecked": 1,
+        "LiquidationStarted": 1,
+        "CallerFeePaid": 1,
+        "ProtocolFeePaid": 1,
+        "LiqQueueWalk": 1,
+        "StatsAppended": 1,
+        "LiquidationOutcomeFinalized": 1,
+        "AssetLiquidationStamped": 1,
+        "Transfer": 5,
+        "SlotConsumed": 1,
+        "Liquidated": 1,
+        "CollateralReceived": 1,
+        "ConsumedBurned": 1,
+        "RevenueSettled": 1,
+        "DebtRetired": 1
+      }
+    },
+    "S5_smallPosition_debtZeroed_steady": {
+      "root_pattern": "Cdp::liquidate",
+      "root_gas": 898628,
+      "snapshot_net": 898628,
+      "snapshot_refund": 133600,
+      "attr_present": true,
+      "frame_count": 48,
+      "distinct_callee_contracts": 10,
+      "events_by_name": {
+        "InterestAccrued": 2,
+        "PositionLiquidated": 1,
+        "CollateralRateAlignmentChecked": 1,
+        "LiquidationStarted": 1,
+        "CallerFeePaid": 1,
+        "ProtocolFeePaid": 1,
+        "LiqQueueWalk": 1,
+        "StatsAppended": 1,
+        "LiquidationOutcomeFinalized": 1,
+        "AssetLiquidationStamped": 1,
+        "Transfer": 5,
+        "SlotConsumed": 1,
+        "Liquidated": 1,
+        "CollateralReceived": 1,
+        "ConsumedBurned": 1,
+        "RevenueSettled": 1,
+        "DebtRetired": 1
+      },
+      "per_contract": [
+        {
+          "label": "cdp",
+          "account": "0xD16d567549A2a2a2005aEACf7fB193851603dd70",
+          "callsIn": 6,
+          "coldSloads": 52,
+          "warmSloads": 140,
+          "sstoreZeroToNonzero": 3,
+          "sstoreNonzeroToNonzero": 9,
+          "sstoreNonzeroToZero": 7,
+          "sstoreNoop": 5,
+          "storage_est": 270000,
+          "trace_contract_names": [
+            "Cdp"
+          ],
+          "trace_calls": 7,
+          "trace_gas": 1003524,
+          "trace_self_gas": 200486
+        },
+        {
+          "label": "engine",
+          "account": "0x13aa49bAc059d709dd0a18D6bb63290076a702D7",
+          "callsIn": 2,
+          "coldSloads": 20,
+          "warmSloads": 24,
+          "sstoreZeroToNonzero": 9,
+          "sstoreNonzeroToNonzero": 8,
+          "sstoreNonzeroToZero": 5,
+          "sstoreNoop": 1,
+          "storage_est": 308400,
+          "trace_contract_names": [
+            "LiquidationEngine"
+          ],
+          "trace_calls": 2,
+          "trace_gas": 658798,
+          "trace_self_gas": 227344
+        },
+        {
+          "label": "liqQueue",
+          "account": "0x27cc01A4676C73fe8b6d0933Ac991BfF1D77C4da",
+          "callsIn": 2,
+          "coldSloads": 78,
+          "warmSloads": 78,
+          "sstoreZeroToNonzero": 2,
+          "sstoreNonzeroToNonzero": 4,
+          "sstoreNonzeroToZero": 0,
+          "sstoreNoop": 0,
+          "storage_est": 235800,
+          "trace_contract_names": [
+            "LiqQueue"
+          ],
+          "trace_calls": 2,
+          "trace_gas": 326558,
+          "trace_self_gas": 270924
+        },
+        {
+          "label": "escrow",
+          "account": "0x3Cff5E7eBecb676c3Cb602D0ef2d46710b88854E",
+          "callsIn": 2,
+          "coldSloads": 5,
+          "warmSloads": 5,
+          "sstoreZeroToNonzero": 0,
+          "sstoreNonzeroToNonzero": 6,
+          "sstoreNonzeroToZero": 0,
+          "sstoreNoop": 1,
+          "storage_est": 41100,
+          "trace_contract_names": [
+            "LiquidationEscrow"
+          ],
+          "trace_calls": 2,
+          "trace_gas": 47662,
+          "trace_self_gas": 31546
+        },
+        {
+          "label": "oracle",
+          "account": "0xc7183455a4C133Ae270771860664b6B7ec320bB1",
+          "callsIn": 8,
+          "coldSloads": 3,
+          "warmSloads": 5,
+          "sstoreZeroToNonzero": 0,
+          "sstoreNonzeroToNonzero": 0,
+          "sstoreNonzeroToZero": 0,
+          "sstoreNoop": 0,
+          "storage_est": 6800,
+          "trace_contract_names": [
+            "RW_Oracle"
+          ],
+          "trace_calls": 8,
+          "trace_gas": 8800,
+          "trace_self_gas": 8800
+        },
+        {
+          "label": "cdt",
+          "account": "0x5615dEB798BB3E4dFa0139dFa1b3D433Cc23b72f",
+          "callsIn": 2,
+          "coldSloads": 3,
+          "warmSloads": 1,
+          "sstoreZeroToNonzero": 0,
+          "sstoreNonzeroToNonzero": 2,
+          "sstoreNonzeroToZero": 0,
+          "sstoreNoop": 0,
+          "storage_est": 16400,
+          "trace_contract_names": [
+            "MembraneToken"
+          ],
+          "trace_calls": 19,
+          "trace_gas": 77470,
+          "trace_self_gas": 77470
+        },
+        {
+          "label": "weth",
+          "account": "0xF62849F9A0B5Bf2913b396098F7c7019b51A820a",
+          "callsIn": 11,
+          "coldSloads": 5,
+          "warmSloads": 10,
+          "sstoreZeroToNonzero": 1,
+          "sstoreNonzeroToNonzero": 6,
+          "sstoreNonzeroToZero": 1,
+          "sstoreNoop": 0,
+          "storage_est": 68600,
+          "trace_contract_names": [
+            "MembraneToken"
+          ],
+          "trace_calls": 19,
+          "trace_gas": 77470,
+          "trace_self_gas": 77470
+        },
+        {
+          "label": "debt",
+          "account": "0x3D7Ebc40AF7092E3F1C81F2e996cbA5Cae2090d7",
+          "callsIn": 5,
+          "coldSloads": 11,
+          "warmSloads": 9,
+          "sstoreZeroToNonzero": 1,
+          "sstoreNonzeroToNonzero": 1,
+          "sstoreNonzeroToZero": 2,
+          "sstoreNoop": 0,
+          "storage_est": 61100,
+          "trace_contract_names": [
+            "Debt"
+          ],
+          "trace_calls": 5,
+          "trace_gas": 58165,
+          "trace_self_gas": 58165
+        },
+        {
+          "label": "collateral",
+          "account": "0xD6BbDE9174b1CdAa358d2Cf4D57D1a9F7178FBfF",
+          "callsIn": 1,
+          "coldSloads": 6,
+          "warmSloads": 0,
+          "sstoreZeroToNonzero": 0,
+          "sstoreNonzeroToNonzero": 0,
+          "sstoreNonzeroToZero": 0,
+          "sstoreNoop": 0,
+          "storage_est": 12600,
+          "trace_contract_names": [
+            "Collateral"
+          ],
+          "trace_calls": 1,
+          "trace_gas": 19112,
+          "trace_self_gas": 16578
+        },
+        {
+          "label": "systemDiscounts",
+          "account": "0x2a07706473244BC757E10F2a9E86fB532828afe3",
+          "callsIn": 1,
+          "coldSloads": 2,
+          "warmSloads": 0,
+          "sstoreZeroToNonzero": 0,
+          "sstoreNonzeroToNonzero": 0,
+          "sstoreNonzeroToZero": 0,
+          "sstoreNoop": 0,
+          "storage_est": 4200,
+          "trace_contract_names": [
+            "SystemDiscounts"
+          ],
+          "trace_calls": 1,
+          "trace_gas": 4781,
+          "trace_self_gas": 4781
+        },
+        {
+          "label": "transmuter",
+          "account": "0x3381cD18e2Fb4dB236BF0525938AB6E43Db0440f",
+          "callsIn": 0,
+          "coldSloads": 0,
+          "warmSloads": 0,
+          "sstoreZeroToNonzero": 0,
+          "sstoreNonzeroToNonzero": 0,
+          "sstoreNonzeroToZero": 0,
+          "sstoreNoop": 0,
+          "storage_est": 0,
+          "trace_contract_names": [
+            "Transmuter"
+          ],
+          "trace_calls": 0,
+          "trace_gas": 0,
+          "trace_self_gas": 0
+        },
+        {
+          "label": "disco",
+          "account": "0xDB25A7b768311dE128BBDa7B8426c3f9C74f3240",
+          "callsIn": 1,
+          "coldSloads": 1,
+          "warmSloads": 0,
+          "sstoreZeroToNonzero": 0,
+          "sstoreNonzeroToNonzero": 0,
+          "sstoreNonzeroToZero": 0,
+          "sstoreNoop": 0,
+          "storage_est": 2100,
+          "trace_contract_names": [
+            "LtvDisco"
+          ],
+          "trace_calls": 1,
+          "trace_gas": 2534,
+          "trace_self_gas": 2534
+        }
+      ],
+      "storage_est_total": 1027100,
+      "log_est": 37579,
+      "call_overhead": 29800,
+      "calldata_est": 1088,
+      "components_sum": 1116567,
+      "residual": -351539,
+      "transfer_counts": {
+        "weth": 4,
+        "cdt": 1
+      },
+      "totals": {
+        "accessEntries": 75,
+        "topLevelExcluded": 1,
+        "internalCalls": 41,
+        "revertedCalls": 6,
+        "gasRefunded": 125425,
+        "logs": 22,
+        "logTopics": 55,
+        "logDataBytes": 1088,
+        "erc20TransferLogs": 5
+      }
+    },
+    "S6_batch_N5_steady": {
+      "root_pattern": "MembraneBatchLiquidator::liquidateMany",
+      "root_gas": 2713716,
+      "snapshot_net": 2713716,
+      "snapshot_refund": 524000,
+      "attr_present": true,
+      "frame_count": 266,
+      "distinct_callee_contracts": 11,
+      "events_by_name": {
+        "InterestAccrued": 10,
+        "PositionLiquidated": 5,
+        "CollateralRateAlignmentChecked": 5,
+        "LiquidationStarted": 5,
+        "CallerFeePaid": 5,
+        "ProtocolFeePaid": 5,
+        "LiqQueueWalk": 5,
+        "StatsAppended": 5,
+        "LiquidationOutcomeFinalized": 5,
+        "AssetLiquidationStamped": 5,
+        "Transfer": 25,
+        "SlotConsumed": 5,
+        "Liquidated": 5,
+        "CollateralReceived": 5,
+        "ConsumedBurned": 5,
+        "RevenueSettled": 5,
+        "DebtRetired": 5
+      },
+      "per_contract": [
+        {
+          "label": "cdp",
+          "account": "0xD16d567549A2a2a2005aEACf7fB193851603dd70",
+          "callsIn": 35,
+          "coldSloads": 144,
+          "warmSloads": 891,
+          "sstoreZeroToNonzero": 15,
+          "sstoreNonzeroToNonzero": 61,
+          "sstoreNonzeroToZero": 10,
+          "sstoreNoop": 19,
+          "storage_est": 1079900,
+          "trace_contract_names": [
+            "Cdp"
+          ],
+          "trace_calls": 35,
+          "trace_gas": 3668100,
+          "trace_self_gas": 1165230
+        },
+        {
+          "label": "engine",
+          "account": "0x13aa49bAc059d709dd0a18D6bb63290076a702D7",
+          "callsIn": 10,
+          "coldSloads": 40,
+          "warmSloads": 180,
+          "sstoreZeroToNonzero": 45,
+          "sstoreNonzeroToNonzero": 32,
+          "sstoreNonzeroToZero": 25,
+          "sstoreNoop": 13,
+          "storage_est": 1382800,
+          "trace_contract_names": [
+            "LiquidationEngine"
+          ],
+          "trace_calls": 10,
+          "trace_gas": 2027995,
+          "trace_self_gas": 897225
+        },
+        {
+          "label": "liqQueue",
+          "account": "0x27cc01A4676C73fe8b6d0933Ac991BfF1D77C4da",
+          "callsIn": 10,
+          "coldSloads": 78,
+          "warmSloads": 702,
+          "sstoreZeroToNonzero": 2,
+          "sstoreNonzeroToNonzero": 28,
+          "sstoreNonzeroToZero": 0,
+          "sstoreNoop": 0,
+          "storage_est": 418200,
+          "trace_contract_names": [
+            "LiqQueue"
+          ],
+          "trace_calls": 10,
+          "trace_gas": 670790,
+          "trace_self_gas": 530620
+        },
+        {
+          "label": "escrow",
+          "account": "0x3Cff5E7eBecb676c3Cb602D0ef2d46710b88854E",
+          "callsIn": 10,
+          "coldSloads": 5,
+          "warmSloads": 45,
+          "sstoreZeroToNonzero": 0,
+          "sstoreNonzeroToNonzero": 30,
+          "sstoreNonzeroToZero": 0,
+          "sstoreNoop": 5,
+          "storage_est": 165500,
+          "trace_contract_names": [
+            "LiquidationEscrow"
+          ],
+          "trace_calls": 10,
+          "trace_gas": 119510,
+          "trace_self_gas": 85330
+        },
+        {
+          "label": "oracle",
+          "account": "0xc7183455a4C133Ae270771860664b6B7ec320bB1",
+          "callsIn": 55,
+          "coldSloads": 3,
+          "warmSloads": 52,
+          "sstoreZeroToNonzero": 0,
+          "sstoreNonzeroToNonzero": 0,
+          "sstoreNonzeroToZero": 0,
+          "sstoreNoop": 0,
+          "storage_est": 11500,
+          "trace_contract_names": [
+            "RW_Oracle"
+          ],
+          "trace_calls": 55,
+          "trace_gas": 25365,
+          "trace_self_gas": 25365
+        },
+        {
+          "label": "cdt",
+          "account": "0x5615dEB798BB3E4dFa0139dFa1b3D433Cc23b72f",
+          "callsIn": 10,
+          "coldSloads": 3,
+          "warmSloads": 17,
+          "sstoreZeroToNonzero": 0,
+          "sstoreNonzeroToNonzero": 10,
+          "sstoreNonzeroToZero": 0,
+          "sstoreNoop": 0,
+          "storage_est": 58000,
+          "trace_contract_names": [
+            "MembraneToken"
+          ],
+          "trace_calls": 95,
+          "trace_gas": 273250,
+          "trace_self_gas": 273250
+        },
+        {
+          "label": "weth",
+          "account": "0xF62849F9A0B5Bf2913b396098F7c7019b51A820a",
+          "callsIn": 55,
+          "coldSloads": 5,
+          "warmSloads": 70,
+          "sstoreZeroToNonzero": 6,
+          "sstoreNonzeroToNonzero": 29,
+          "sstoreNonzeroToZero": 5,
+          "sstoreNoop": 0,
+          "storage_est": 320100,
+          "trace_contract_names": [
+            "MembraneToken"
+          ],
+          "trace_calls": 95,
+          "trace_gas": 273250,
+          "trace_self_gas": 273250
+        },
+        {
+          "label": "debt",
+          "account": "0x3D7Ebc40AF7092E3F1C81F2e996cbA5Cae2090d7",
+          "callsIn": 25,
+          "coldSloads": 11,
+          "warmSloads": 89,
+          "sstoreZeroToNonzero": 5,
+          "sstoreNonzeroToNonzero": 6,
+          "sstoreNonzeroToZero": 5,
+          "sstoreNoop": 4,
+          "storage_est": 197900,
+          "trace_contract_names": [
+            "Debt"
+          ],
+          "trace_calls": 25,
+          "trace_gas": 180575,
+          "trace_self_gas": 180575
+        },
+        {
+          "label": "collateral",
+          "account": "0xD6BbDE9174b1CdAa358d2Cf4D57D1a9F7178FBfF",
+          "callsIn": 10,
+          "coldSloads": 6,
+          "warmSloads": 54,
+          "sstoreZeroToNonzero": 0,
+          "sstoreNonzeroToNonzero": 0,
+          "sstoreNonzeroToZero": 0,
+          "sstoreNoop": 0,
+          "storage_est": 18000,
+          "trace_contract_names": [
+            "Collateral"
+          ],
+          "trace_calls": 10,
+          "trace_gas": 42620,
+          "trace_self_gas": 35280
+        },
+        {
+          "label": "systemDiscounts",
+          "account": "0x2a07706473244BC757E10F2a9E86fB532828afe3",
+          "callsIn": 5,
+          "coldSloads": 2,
+          "warmSloads": 8,
+          "sstoreZeroToNonzero": 0,
+          "sstoreNonzeroToNonzero": 0,
+          "sstoreNonzeroToZero": 0,
+          "sstoreNoop": 0,
+          "storage_est": 5000,
+          "trace_contract_names": [
+            "SystemDiscounts"
+          ],
+          "trace_calls": 5,
+          "trace_gas": 7905,
+          "trace_self_gas": 7905
+        },
+        {
+          "label": "transmuter",
+          "account": "0x3381cD18e2Fb4dB236BF0525938AB6E43Db0440f",
+          "callsIn": 0,
+          "coldSloads": 0,
+          "warmSloads": 0,
+          "sstoreZeroToNonzero": 0,
+          "sstoreNonzeroToNonzero": 0,
+          "sstoreNonzeroToZero": 0,
+          "sstoreNoop": 0,
+          "storage_est": 0,
+          "trace_contract_names": [
+            "Transmuter"
+          ],
+          "trace_calls": 0,
+          "trace_gas": 0,
+          "trace_self_gas": 0
+        },
+        {
+          "label": "disco",
+          "account": "0xDB25A7b768311dE128BBDa7B8426c3f9C74f3240",
+          "callsIn": 10,
+          "coldSloads": 1,
+          "warmSloads": 9,
+          "sstoreZeroToNonzero": 0,
+          "sstoreNonzeroToNonzero": 0,
+          "sstoreNonzeroToZero": 0,
+          "sstoreNoop": 0,
+          "storage_est": 3000,
+          "trace_contract_names": [
+            "LtvDisco"
+          ],
+          "trace_calls": 10,
+          "trace_gas": 7340,
+          "trace_self_gas": 7340
+        }
+      ],
+      "storage_est_total": 3659900,
+      "log_est": 187895,
+      "call_overhead": 54100,
+      "calldata_est": 7744,
+      "components_sum": 3930639,
+      "residual": -1740923,
+      "transfer_counts": {
+        "weth": 20,
+        "cdt": 5
+      },
+      "totals": {
+        "accessEntries": 412,
+        "topLevelExcluded": 1,
+        "internalCalls": 235,
+        "revertedCalls": 30,
+        "gasRefunded": 517863,
+        "logs": 110,
+        "logTopics": 275,
+        "logDataBytes": 5440,
+        "erc20TransferLogs": 25
+      }
+    },
+    "S1r_bandBreach_registryWired_steady": {
+      "root_pattern": "Cdp::liquidate",
+      "root_gas": 1007211,
+      "snapshot_net": 1007211,
+      "snapshot_refund": 104800,
+      "attr_present": true,
+      "frame_count": 67,
+      "distinct_callee_contracts": 13,
+      "events_by_name": {
+        "InterestAccrued": 2,
+        "PositionLiquidated": 1,
+        "CollateralRateAlignmentChecked": 1,
+        "LiquidationStarted": 1,
+        "CallerFeePaid": 1,
+        "ProtocolFeePaid": 1,
+        "LiqQueueWalk": 1,
+        "StatsAppended": 1,
+        "LiquidationOutcomeFinalized": 1,
+        "AssetLiquidationStamped": 1,
+        "Transfer": 5,
+        "SlotConsumed": 1,
+        "Liquidated": 1,
+        "CollateralReceived": 1,
+        "ConsumedBurned": 1,
+        "RevenueSettled": 1,
+        "DebtRetired": 1
+      },
+      "per_contract": [
+        {
+          "label": "cdp",
+          "account": "0xD16d567549A2a2a2005aEACf7fB193851603dd70",
+          "callsIn": 6,
+          "coldSloads": 52,
+          "warmSloads": 155,
+          "sstoreZeroToNonzero": 3,
+          "sstoreNonzeroToNonzero": 12,
+          "sstoreNonzeroToZero": 2,
+          "sstoreNoop": 4,
+          "storage_est": 261400,
+          "trace_contract_names": [
+            "Cdp"
+          ],
+          "trace_calls": 7,
+          "trace_gas": 1112107,
+          "trace_self_gas": 228162
+        },
+        {
+          "label": "engine",
+          "account": "0x13aa49bAc059d709dd0a18D6bb63290076a702D7",
+          "callsIn": 2,
+          "coldSloads": 20,
+          "warmSloads": 24,
+          "sstoreZeroToNonzero": 9,
+          "sstoreNonzeroToNonzero": 8,
+          "sstoreNonzeroToZero": 5,
+          "sstoreNoop": 1,
+          "storage_est": 308400,
+          "trace_contract_names": [
+            "LiquidationEngine"
+          ],
+          "trace_calls": 2,
+          "trace_gas": 735990,
+          "trace_self_gas": 227285
+        },
+        {
+          "label": "liqQueue",
+          "account": "0x27cc01A4676C73fe8b6d0933Ac991BfF1D77C4da",
+          "callsIn": 2,
+          "coldSloads": 79,
+          "warmSloads": 83,
+          "sstoreZeroToNonzero": 2,
+          "sstoreNonzeroToNonzero": 4,
+          "sstoreNonzeroToZero": 0,
+          "sstoreNoop": 0,
+          "storage_est": 238400,
+          "trace_contract_names": [
+            "LiqQueue"
+          ],
+          "trace_calls": 2,
+          "trace_gas": 403809,
+          "trace_self_gas": 280944
+        },
+        {
+          "label": "escrow",
+          "account": "0x3Cff5E7eBecb676c3Cb602D0ef2d46710b88854E",
+          "callsIn": 2,
+          "coldSloads": 5,
+          "warmSloads": 5,
+          "sstoreZeroToNonzero": 0,
+          "sstoreNonzeroToNonzero": 6,
+          "sstoreNonzeroToZero": 0,
+          "sstoreNoop": 1,
+          "storage_est": 41100,
+          "trace_contract_names": [
+            "LiquidationEscrow"
+          ],
+          "trace_calls": 2,
+          "trace_gas": 45162,
+          "trace_self_gas": 29046
+        },
+        {
+          "label": "oracle",
+          "account": "0xc7183455a4C133Ae270771860664b6B7ec320bB1",
+          "callsIn": 11,
+          "coldSloads": 3,
+          "warmSloads": 8,
+          "sstoreZeroToNonzero": 0,
+          "sstoreNonzeroToNonzero": 0,
+          "sstoreNonzeroToZero": 0,
+          "sstoreNoop": 0,
+          "storage_est": 7100,
+          "trace_contract_names": [
+            "RW_Oracle"
+          ],
+          "trace_calls": 11,
+          "trace_gas": 9873,
+          "trace_self_gas": 9873
+        },
+        {
+          "label": "cdt",
+          "account": "0x5615dEB798BB3E4dFa0139dFa1b3D433Cc23b72f",
+          "callsIn": 4,
+          "coldSloads": 4,
+          "warmSloads": 2,
+          "sstoreZeroToNonzero": 0,
+          "sstoreNonzeroToNonzero": 2,
+          "sstoreNonzeroToZero": 0,
+          "sstoreNoop": 0,
+          "storage_est": 18600,
+          "trace_contract_names": [
+            "MembraneToken"
+          ],
+          "trace_calls": 21,
+          "trace_gas": 80808,
+          "trace_self_gas": 80808
+        },
+        {
+          "label": "weth",
+          "account": "0xF62849F9A0B5Bf2913b396098F7c7019b51A820a",
+          "callsIn": 11,
+          "coldSloads": 5,
+          "warmSloads": 10,
+          "sstoreZeroToNonzero": 1,
+          "sstoreNonzeroToNonzero": 6,
+          "sstoreNonzeroToZero": 1,
+          "sstoreNoop": 0,
+          "storage_est": 68600,
+          "trace_contract_names": [
+            "MembraneToken"
+          ],
+          "trace_calls": 21,
+          "trace_gas": 80808,
+          "trace_self_gas": 80808
+        },
+        {
+          "label": "debt",
+          "account": "0x3D7Ebc40AF7092E3F1C81F2e996cbA5Cae2090d7",
+          "callsIn": 5,
+          "coldSloads": 11,
+          "warmSloads": 9,
+          "sstoreZeroToNonzero": 1,
+          "sstoreNonzeroToNonzero": 2,
+          "sstoreNonzeroToZero": 1,
+          "sstoreNoop": 0,
+          "storage_est": 61100,
+          "trace_contract_names": [
+            "Debt"
+          ],
+          "trace_calls": 5,
+          "trace_gas": 58195,
+          "trace_self_gas": 58195
+        },
+        {
+          "label": "collateral",
+          "account": "0xD6BbDE9174b1CdAa358d2Cf4D57D1a9F7178FBfF",
+          "callsIn": 2,
+          "coldSloads": 6,
+          "warmSloads": 6,
+          "sstoreZeroToNonzero": 0,
+          "sstoreNonzeroToNonzero": 0,
+          "sstoreNonzeroToZero": 0,
+          "sstoreNoop": 0,
+          "storage_est": 13200,
+          "trace_contract_names": [
+            "Collateral"
+          ],
+          "trace_calls": 2,
+          "trace_gas": 21724,
+          "trace_self_gas": 18656
+        },
+        {
+          "label": "systemDiscounts",
+          "account": "0x2a07706473244BC757E10F2a9E86fB532828afe3",
+          "callsIn": 1,
+          "coldSloads": 2,
+          "warmSloads": 0,
+          "sstoreZeroToNonzero": 0,
+          "sstoreNonzeroToNonzero": 0,
+          "sstoreNonzeroToZero": 0,
+          "sstoreNoop": 0,
+          "storage_est": 4200,
+          "trace_contract_names": [
+            "SystemDiscounts"
+          ],
+          "trace_calls": 1,
+          "trace_gas": 4781,
+          "trace_self_gas": 4781
+        },
+        {
+          "label": "transmuter",
+          "account": "0x3381cD18e2Fb4dB236BF0525938AB6E43Db0440f",
+          "callsIn": 2,
+          "coldSloads": 1,
+          "warmSloads": 1,
+          "sstoreZeroToNonzero": 0,
+          "sstoreNonzeroToNonzero": 0,
+          "sstoreNonzeroToZero": 0,
+          "sstoreNoop": 0,
+          "storage_est": 2200,
+          "trace_contract_names": [
+            "Transmuter"
+          ],
+          "trace_calls": 2,
+          "trace_gas": 7224,
+          "trace_self_gas": 7224
+        },
+        {
+          "label": "disco",
+          "account": "0xDB25A7b768311dE128BBDa7B8426c3f9C74f3240",
+          "callsIn": 2,
+          "coldSloads": 1,
+          "warmSloads": 1,
+          "sstoreZeroToNonzero": 0,
+          "sstoreNonzeroToNonzero": 0,
+          "sstoreNonzeroToZero": 0,
+          "sstoreNoop": 0,
+          "storage_est": 2200,
+          "trace_contract_names": [
+            "LtvDisco"
+          ],
+          "trace_calls": 2,
+          "trace_gas": 3068,
+          "trace_self_gas": 3068
+        },
+        {
+          "label": "lqRegistry",
+          "account": "0xDA5A5ADC64C8013d334A0DA9e711B364Af7A4C2d",
+          "callsIn": 8,
+          "coldSloads": 6,
+          "warmSloads": 6,
+          "sstoreZeroToNonzero": 1,
+          "sstoreNonzeroToNonzero": 0,
+          "sstoreNonzeroToZero": 0,
+          "sstoreNoop": 9,
+          "storage_est": 36200,
+          "trace_contract_names": [
+            "LqProfileRegistry"
+          ],
+          "trace_calls": 8,
+          "trace_gas": 69731,
+          "trace_self_gas": 52135
+        },
+        {
+          "label": "tranchePotAdapter",
+          "account": "0x92a6649Fdcc044DA968d94202465578a9371C7b1",
+          "callsIn": 2,
+          "coldSloads": 0,
+          "warmSloads": 0,
+          "sstoreZeroToNonzero": 0,
+          "sstoreNonzeroToNonzero": 0,
+          "sstoreNonzeroToZero": 0,
+          "sstoreNoop": 0,
+          "storage_est": 0,
+          "trace_contract_names": [
+            "TranchePotAdapter"
+          ],
+          "trace_calls": 2,
+          "trace_gas": 17596,
+          "trace_self_gas": 7034
+        }
+      ],
+      "storage_est_total": 1062700,
+      "log_est": 37579,
+      "call_overhead": 39200,
+      "calldata_est": 1088,
+      "components_sum": 1161567,
+      "residual": -259156,
+      "transfer_counts": {
+        "weth": 4,
+        "cdt": 1
+      },
+      "totals": {
+        "accessEntries": 103,
+        "topLevelExcluded": 1,
+        "internalCalls": 60,
+        "revertedCalls": 6,
+        "gasRefunded": 104800,
+        "logs": 22,
+        "logTopics": 55,
+        "logDataBytes": 1088,
+        "erc20TransferLogs": 5
+      }
+    },
+    "S7b_oracleChainlinkShape_steady": {
+      "root_pattern": "Cdp::liquidate",
+      "root_gas": 938500,
+      "snapshot_net": 938500,
+      "snapshot_refund": 104800,
+      "attr_present": true,
+      "frame_count": 59,
+      "distinct_callee_contracts": 12,
+      "events_by_name": {
+        "InterestAccrued": 2,
+        "PositionLiquidated": 1,
+        "CollateralRateAlignmentChecked": 1,
+        "LiquidationStarted": 1,
+        "CallerFeePaid": 1,
+        "ProtocolFeePaid": 1,
+        "LiqQueueWalk": 1,
+        "StatsAppended": 1,
+        "LiquidationOutcomeFinalized": 1,
+        "AssetLiquidationStamped": 1,
+        "Transfer": 5,
+        "SlotConsumed": 1,
+        "Liquidated": 1,
+        "CollateralReceived": 1,
+        "ConsumedBurned": 1,
+        "RevenueSettled": 1,
+        "DebtRetired": 1
+      },
+      "per_contract": [
+        {
+          "label": "cdp",
+          "account": "0xD16d567549A2a2a2005aEACf7fB193851603dd70",
+          "callsIn": 6,
+          "coldSloads": 52,
+          "warmSloads": 155,
+          "sstoreZeroToNonzero": 3,
+          "sstoreNonzeroToNonzero": 12,
+          "sstoreNonzeroToZero": 2,
+          "sstoreNoop": 4,
+          "storage_est": 261400,
+          "trace_contract_names": [
+            "Cdp"
+          ],
+          "trace_calls": 7,
+          "trace_gas": 1044372,
+          "trace_self_gas": 228162
+        },
+        {
+          "label": "engine",
+          "account": "0x13aa49bAc059d709dd0a18D6bb63290076a702D7",
+          "callsIn": 2,
+          "coldSloads": 20,
+          "warmSloads": 24,
+          "sstoreZeroToNonzero": 9,
+          "sstoreNonzeroToNonzero": 8,
+          "sstoreNonzeroToZero": 5,
+          "sstoreNoop": 1,
+          "storage_est": 308400,
+          "trace_contract_names": [
+            "LiquidationEngine"
+          ],
+          "trace_calls": 2,
+          "trace_gas": 659715,
+          "trace_self_gas": 227285
+        },
+        {
+          "label": "liqQueue",
+          "account": "0x3C4293F66941ECa00f4950C10d4255d5c271bAeF",
+          "callsIn": 2,
+          "coldSloads": 78,
+          "warmSloads": 78,
+          "sstoreZeroToNonzero": 2,
+          "sstoreNonzeroToNonzero": 4,
+          "sstoreNonzeroToZero": 0,
+          "sstoreNoop": 0,
+          "storage_est": 235800,
+          "trace_contract_names": [
+            "LiqQueue"
+          ],
+          "trace_calls": 2,
+          "trace_gas": 326558,
+          "trace_self_gas": 270924
+        },
+        {
+          "label": "escrow",
+          "account": "0x886D6d1eB8D415b00052828CD6d5B321f072073d",
+          "callsIn": 2,
+          "coldSloads": 5,
+          "warmSloads": 5,
+          "sstoreZeroToNonzero": 0,
+          "sstoreNonzeroToNonzero": 6,
+          "sstoreNonzeroToZero": 0,
+          "sstoreNoop": 1,
+          "storage_est": 41100,
+          "trace_contract_names": [
+            "LiquidationEscrow"
+          ],
+          "trace_calls": 2,
+          "trace_gas": 47662,
+          "trace_self_gas": 31546
+        },
+        {
+          "label": "oracle",
+          "account": "0x796f2974e3C1af763252512dd6d521E9E984726C",
+          "callsIn": 11,
+          "coldSloads": 1,
+          "warmSloads": 2,
+          "sstoreZeroToNonzero": 0,
+          "sstoreNonzeroToNonzero": 0,
+          "sstoreNonzeroToZero": 0,
+          "sstoreNoop": 0,
+          "storage_est": 2300,
+          "trace_contract_names": [
+            "ChainlinkShapedOracle"
+          ],
+          "trace_calls": 3,
+          "trace_gas": 10118,
+          "trace_self_gas": 7020
+        },
+        {
+          "label": "cdt",
+          "account": "0x5615dEB798BB3E4dFa0139dFa1b3D433Cc23b72f",
+          "callsIn": 2,
+          "coldSloads": 3,
+          "warmSloads": 1,
+          "sstoreZeroToNonzero": 0,
+          "sstoreNonzeroToNonzero": 2,
+          "sstoreNonzeroToZero": 0,
+          "sstoreNoop": 0,
+          "storage_est": 16400,
+          "trace_contract_names": [
+            "MembraneToken"
+          ],
+          "trace_calls": 19,
+          "trace_gas": 77470,
+          "trace_self_gas": 77470
+        },
+        {
+          "label": "weth",
+          "account": "0xF62849F9A0B5Bf2913b396098F7c7019b51A820a",
+          "callsIn": 11,
+          "coldSloads": 5,
+          "warmSloads": 10,
+          "sstoreZeroToNonzero": 1,
+          "sstoreNonzeroToNonzero": 6,
+          "sstoreNonzeroToZero": 1,
+          "sstoreNoop": 0,
+          "storage_est": 68600,
+          "trace_contract_names": [
+            "MembraneToken"
+          ],
+          "trace_calls": 19,
+          "trace_gas": 77470,
+          "trace_self_gas": 77470
+        },
+        {
+          "label": "debt",
+          "account": "0x3D7Ebc40AF7092E3F1C81F2e996cbA5Cae2090d7",
+          "callsIn": 5,
+          "coldSloads": 11,
+          "warmSloads": 9,
+          "sstoreZeroToNonzero": 1,
+          "sstoreNonzeroToNonzero": 2,
+          "sstoreNonzeroToZero": 1,
+          "sstoreNoop": 0,
+          "storage_est": 61100,
+          "trace_contract_names": [
+            "Debt"
+          ],
+          "trace_calls": 5,
+          "trace_gas": 58195,
+          "trace_self_gas": 58195
+        },
+        {
+          "label": "collateral",
+          "account": "0xD6BbDE9174b1CdAa358d2Cf4D57D1a9F7178FBfF",
+          "callsIn": 2,
+          "coldSloads": 6,
+          "warmSloads": 6,
+          "sstoreZeroToNonzero": 0,
+          "sstoreNonzeroToNonzero": 0,
+          "sstoreNonzeroToZero": 0,
+          "sstoreNoop": 0,
+          "storage_est": 13200,
+          "trace_contract_names": [
+            "Collateral"
+          ],
+          "trace_calls": 2,
+          "trace_gas": 21724,
+          "trace_self_gas": 18656
+        },
+        {
+          "label": "systemDiscounts",
+          "account": "0x2a07706473244BC757E10F2a9E86fB532828afe3",
+          "callsIn": 1,
+          "coldSloads": 2,
+          "warmSloads": 0,
+          "sstoreZeroToNonzero": 0,
+          "sstoreNonzeroToNonzero": 0,
+          "sstoreNonzeroToZero": 0,
+          "sstoreNoop": 0,
+          "storage_est": 4200,
+          "trace_contract_names": [
+            "SystemDiscounts"
+          ],
+          "trace_calls": 1,
+          "trace_gas": 4781,
+          "trace_self_gas": 4781
+        },
+        {
+          "label": "transmuter",
+          "account": "0x3381cD18e2Fb4dB236BF0525938AB6E43Db0440f",
+          "callsIn": 0,
+          "coldSloads": 0,
+          "warmSloads": 0,
+          "sstoreZeroToNonzero": 0,
+          "sstoreNonzeroToNonzero": 0,
+          "sstoreNonzeroToZero": 0,
+          "sstoreNoop": 0,
+          "storage_est": 0,
+          "trace_contract_names": [
+            "Transmuter"
+          ],
+          "trace_calls": 0,
+          "trace_gas": 0,
+          "trace_self_gas": 0
+        },
+        {
+          "label": "disco",
+          "account": "0xDB25A7b768311dE128BBDa7B8426c3f9C74f3240",
+          "callsIn": 2,
+          "coldSloads": 1,
+          "warmSloads": 1,
+          "sstoreZeroToNonzero": 0,
+          "sstoreNonzeroToNonzero": 0,
+          "sstoreNonzeroToZero": 0,
+          "sstoreNoop": 0,
+          "storage_est": 2200,
+          "trace_contract_names": [
+            "LtvDisco"
+          ],
+          "trace_calls": 2,
+          "trace_gas": 3068,
+          "trace_self_gas": 3068
+        },
+        {
+          "label": "oracleAdapter",
+          "account": "0x27cc01A4676C73fe8b6d0933Ac991BfF1D77C4da",
+          "callsIn": 3,
+          "coldSloads": 1,
+          "warmSloads": 2,
+          "sstoreZeroToNonzero": 0,
+          "sstoreNonzeroToNonzero": 0,
+          "sstoreNonzeroToZero": 0,
+          "sstoreNoop": 0,
+          "storage_est": 2300,
+          "trace_contract_names": [
+            "OracleMinShapeAdapter"
+          ],
+          "trace_calls": 11,
+          "trace_gas": 18413,
+          "trace_self_gas": 8295
+        },
+        {
+          "label": "feed",
+          "account": "0x3Cff5E7eBecb676c3Cb602D0ef2d46710b88854E",
+          "callsIn": 3,
+          "coldSloads": 1,
+          "warmSloads": 2,
+          "sstoreZeroToNonzero": 0,
+          "sstoreNonzeroToNonzero": 0,
+          "sstoreNonzeroToZero": 0,
+          "sstoreNoop": 0,
+          "storage_est": 2300,
+          "trace_contract_names": [
+            "AggregatorV3Mock"
+          ],
+          "trace_calls": 3,
+          "trace_gas": 3098,
+          "trace_self_gas": 3098
+        },
+        {
+          "label": "ptOracle",
+          "account": "0x0000000000000000000000000000000000000000",
+          "callsIn": 0,
+          "coldSloads": 0,
+          "warmSloads": 0,
+          "sstoreZeroToNonzero": 0,
+          "sstoreNonzeroToNonzero": 0,
+          "sstoreNonzeroToZero": 0,
+          "sstoreNoop": 0,
+          "storage_est": 0,
+          "trace_contract_names": [],
+          "trace_calls": 0,
+          "trace_gas": 0,
+          "trace_self_gas": 0
+        },
+        {
+          "label": "cdtFeed",
+          "account": "0x0000000000000000000000000000000000000000",
+          "callsIn": 0,
+          "coldSloads": 0,
+          "warmSloads": 0,
+          "sstoreZeroToNonzero": 0,
+          "sstoreNonzeroToNonzero": 0,
+          "sstoreNonzeroToZero": 0,
+          "sstoreNoop": 0,
+          "storage_est": 0,
+          "trace_contract_names": [],
+          "trace_calls": 0,
+          "trace_gas": 0,
+          "trace_self_gas": 0
+        }
+      ],
+      "storage_est_total": 1019300,
+      "log_est": 37579,
+      "call_overhead": 35900,
+      "calldata_est": 1088,
+      "components_sum": 1114867,
+      "residual": -281167,
+      "transfer_counts": {
+        "weth": 4,
+        "cdt": 1
+      },
+      "totals": {
+        "accessEntries": 89,
+        "topLevelExcluded": 1,
+        "internalCalls": 52,
+        "revertedCalls": 6,
+        "gasRefunded": 104800,
+        "logs": 22,
+        "logTopics": 55,
+        "logDataBytes": 1088,
+        "erc20TransferLogs": 5
+      }
+    },
+    "S7c_oracleTwapShape_steady": {
+      "root_pattern": "Cdp::liquidate",
+      "root_gas": 951047,
+      "snapshot_net": 951047,
+      "snapshot_refund": 104800,
+      "attr_present": true,
+      "frame_count": 62,
+      "distinct_callee_contracts": 13,
+      "events_by_name": {
+        "InterestAccrued": 2,
+        "PositionLiquidated": 1,
+        "CollateralRateAlignmentChecked": 1,
+        "LiquidationStarted": 1,
+        "CallerFeePaid": 1,
+        "ProtocolFeePaid": 1,
+        "LiqQueueWalk": 1,
+        "StatsAppended": 1,
+        "LiquidationOutcomeFinalized": 1,
+        "AssetLiquidationStamped": 1,
+        "Transfer": 5,
+        "SlotConsumed": 1,
+        "Liquidated": 1,
+        "CollateralReceived": 1,
+        "ConsumedBurned": 1,
+        "RevenueSettled": 1,
+        "DebtRetired": 1
+      },
+      "per_contract": [
+        {
+          "label": "cdp",
+          "account": "0xD16d567549A2a2a2005aEACf7fB193851603dd70",
+          "callsIn": 6,
+          "coldSloads": 52,
+          "warmSloads": 155,
+          "sstoreZeroToNonzero": 3,
+          "sstoreNonzeroToNonzero": 12,
+          "sstoreNonzeroToZero": 2,
+          "sstoreNoop": 4,
+          "storage_est": 261400,
+          "trace_contract_names": [
+            "Cdp"
+          ],
+          "trace_calls": 7,
+          "trace_gas": 1058268,
+          "trace_self_gas": 228162
+        },
+        {
+          "label": "engine",
+          "account": "0x13aa49bAc059d709dd0a18D6bb63290076a702D7",
+          "callsIn": 2,
+          "coldSloads": 20,
+          "warmSloads": 24,
+          "sstoreZeroToNonzero": 9,
+          "sstoreNonzeroToNonzero": 8,
+          "sstoreNonzeroToZero": 5,
+          "sstoreNoop": 1,
+          "storage_est": 308400,
+          "trace_contract_names": [
+            "LiquidationEngine"
+          ],
+          "trace_calls": 2,
+          "trace_gas": 661064,
+          "trace_self_gas": 227285
+        },
+        {
+          "label": "liqQueue",
+          "account": "0x89CA9F4f77B267778EB2eA0Ba1bEAdEe8523af36",
+          "callsIn": 2,
+          "coldSloads": 78,
+          "warmSloads": 78,
+          "sstoreZeroToNonzero": 2,
+          "sstoreNonzeroToNonzero": 4,
+          "sstoreNonzeroToZero": 0,
+          "sstoreNoop": 0,
+          "storage_est": 235800,
+          "trace_contract_names": [
+            "LiqQueue"
+          ],
+          "trace_calls": 2,
+          "trace_gas": 326558,
+          "trace_self_gas": 270924
+        },
+        {
+          "label": "escrow",
+          "account": "0x3C4293F66941ECa00f4950C10d4255d5c271bAeF",
+          "callsIn": 2,
+          "coldSloads": 5,
+          "warmSloads": 5,
+          "sstoreZeroToNonzero": 0,
+          "sstoreNonzeroToNonzero": 6,
+          "sstoreNonzeroToZero": 0,
+          "sstoreNoop": 1,
+          "storage_est": 41100,
+          "trace_contract_names": [
+            "LiquidationEscrow"
+          ],
+          "trace_calls": 2,
+          "trace_gas": 47662,
+          "trace_self_gas": 31546
+        },
+        {
+          "label": "oracle",
+          "account": "0x92a6649Fdcc044DA968d94202465578a9371C7b1",
+          "callsIn": 11,
+          "coldSloads": 1,
+          "warmSloads": 2,
+          "sstoreZeroToNonzero": 0,
+          "sstoreNonzeroToNonzero": 0,
+          "sstoreNonzeroToZero": 0,
+          "sstoreNoop": 0,
+          "storage_est": 2300,
+          "trace_contract_names": [
+            "TwapShapedOracle"
+          ],
+          "trace_calls": 3,
+          "trace_gas": 22665,
+          "trace_self_gas": 8927
+        },
+        {
+          "label": "cdt",
+          "account": "0x5615dEB798BB3E4dFa0139dFa1b3D433Cc23b72f",
+          "callsIn": 2,
+          "coldSloads": 3,
+          "warmSloads": 1,
+          "sstoreZeroToNonzero": 0,
+          "sstoreNonzeroToNonzero": 2,
+          "sstoreNonzeroToZero": 0,
+          "sstoreNoop": 0,
+          "storage_est": 16400,
+          "trace_contract_names": [
+            "MembraneToken"
+          ],
+          "trace_calls": 19,
+          "trace_gas": 77470,
+          "trace_self_gas": 77470
+        },
+        {
+          "label": "weth",
+          "account": "0xF62849F9A0B5Bf2913b396098F7c7019b51A820a",
+          "callsIn": 11,
+          "coldSloads": 5,
+          "warmSloads": 10,
+          "sstoreZeroToNonzero": 1,
+          "sstoreNonzeroToNonzero": 6,
+          "sstoreNonzeroToZero": 1,
+          "sstoreNoop": 0,
+          "storage_est": 68600,
+          "trace_contract_names": [
+            "MembraneToken"
+          ],
+          "trace_calls": 19,
+          "trace_gas": 77470,
+          "trace_self_gas": 77470
+        },
+        {
+          "label": "debt",
+          "account": "0x3D7Ebc40AF7092E3F1C81F2e996cbA5Cae2090d7",
+          "callsIn": 5,
+          "coldSloads": 11,
+          "warmSloads": 9,
+          "sstoreZeroToNonzero": 1,
+          "sstoreNonzeroToNonzero": 2,
+          "sstoreNonzeroToZero": 1,
+          "sstoreNoop": 0,
+          "storage_est": 61100,
+          "trace_contract_names": [
+            "Debt"
+          ],
+          "trace_calls": 5,
+          "trace_gas": 58195,
+          "trace_self_gas": 58195
+        },
+        {
+          "label": "collateral",
+          "account": "0xD6BbDE9174b1CdAa358d2Cf4D57D1a9F7178FBfF",
+          "callsIn": 2,
+          "coldSloads": 6,
+          "warmSloads": 6,
+          "sstoreZeroToNonzero": 0,
+          "sstoreNonzeroToNonzero": 0,
+          "sstoreNonzeroToZero": 0,
+          "sstoreNoop": 0,
+          "storage_est": 13200,
+          "trace_contract_names": [
+            "Collateral"
+          ],
+          "trace_calls": 2,
+          "trace_gas": 21724,
+          "trace_self_gas": 18656
+        },
+        {
+          "label": "systemDiscounts",
+          "account": "0x2a07706473244BC757E10F2a9E86fB532828afe3",
+          "callsIn": 1,
+          "coldSloads": 2,
+          "warmSloads": 0,
+          "sstoreZeroToNonzero": 0,
+          "sstoreNonzeroToNonzero": 0,
+          "sstoreNonzeroToZero": 0,
+          "sstoreNoop": 0,
+          "storage_est": 4200,
+          "trace_contract_names": [
+            "SystemDiscounts"
+          ],
+          "trace_calls": 1,
+          "trace_gas": 4781,
+          "trace_self_gas": 4781
+        },
+        {
+          "label": "transmuter",
+          "account": "0x3381cD18e2Fb4dB236BF0525938AB6E43Db0440f",
+          "callsIn": 0,
+          "coldSloads": 0,
+          "warmSloads": 0,
+          "sstoreZeroToNonzero": 0,
+          "sstoreNonzeroToNonzero": 0,
+          "sstoreNonzeroToZero": 0,
+          "sstoreNoop": 0,
+          "storage_est": 0,
+          "trace_contract_names": [
+            "Transmuter"
+          ],
+          "trace_calls": 0,
+          "trace_gas": 0,
+          "trace_self_gas": 0
+        },
+        {
+          "label": "disco",
+          "account": "0xDB25A7b768311dE128BBDa7B8426c3f9C74f3240",
+          "callsIn": 2,
+          "coldSloads": 1,
+          "warmSloads": 1,
+          "sstoreZeroToNonzero": 0,
+          "sstoreNonzeroToNonzero": 0,
+          "sstoreNonzeroToZero": 0,
+          "sstoreNoop": 0,
+          "storage_est": 2200,
+          "trace_contract_names": [
+            "LtvDisco"
+          ],
+          "trace_calls": 2,
+          "trace_gas": 3068,
+          "trace_self_gas": 3068
+        },
+        {
+          "label": "oracleAdapter",
+          "account": "0x796f2974e3C1af763252512dd6d521E9E984726C",
+          "callsIn": 3,
+          "coldSloads": 0,
+          "warmSloads": 0,
+          "sstoreZeroToNonzero": 0,
+          "sstoreNonzeroToNonzero": 0,
+          "sstoreNonzeroToZero": 0,
+          "sstoreNoop": 0,
+          "storage_est": 0,
+          "trace_contract_names": [
+            "OracleMinShapeAdapter"
+          ],
+          "trace_calls": 11,
+          "trace_gas": 30960,
+          "trace_self_gas": 8295
+        },
+        {
+          "label": "feed",
+          "account": "0x3Cff5E7eBecb676c3Cb602D0ef2d46710b88854E",
+          "callsIn": 3,
+          "coldSloads": 1,
+          "warmSloads": 2,
+          "sstoreZeroToNonzero": 0,
+          "sstoreNonzeroToNonzero": 0,
+          "sstoreNonzeroToZero": 0,
+          "sstoreNoop": 0,
+          "storage_est": 2300,
+          "trace_contract_names": [
+            "AggregatorV3Mock"
+          ],
+          "trace_calls": 3,
+          "trace_gas": 3098,
+          "trace_self_gas": 3098
+        },
+        {
+          "label": "ptOracle",
+          "account": "0x27cc01A4676C73fe8b6d0933Ac991BfF1D77C4da",
+          "callsIn": 3,
+          "coldSloads": 4,
+          "warmSloads": 8,
+          "sstoreZeroToNonzero": 0,
+          "sstoreNonzeroToNonzero": 0,
+          "sstoreNonzeroToZero": 0,
+          "sstoreNoop": 0,
+          "storage_est": 9200,
+          "trace_contract_names": [
+            "PtOracleMock"
+          ],
+          "trace_calls": 3,
+          "trace_gas": 10640,
+          "trace_self_gas": 10640
+        },
+        {
+          "label": "cdtFeed",
+          "account": "0x0000000000000000000000000000000000000000",
+          "callsIn": 0,
+          "coldSloads": 0,
+          "warmSloads": 0,
+          "sstoreZeroToNonzero": 0,
+          "sstoreNonzeroToNonzero": 0,
+          "sstoreNonzeroToZero": 0,
+          "sstoreNoop": 0,
+          "storage_est": 0,
+          "trace_contract_names": [],
+          "trace_calls": 0,
+          "trace_gas": 0,
+          "trace_self_gas": 0
+        }
+      ],
+      "storage_est_total": 1026200,
+      "log_est": 37579,
+      "call_overhead": 38700,
+      "calldata_est": 1088,
+      "components_sum": 1124567,
+      "residual": -278320,
+      "transfer_counts": {
+        "weth": 4,
+        "cdt": 1
+      },
+      "totals": {
+        "accessEntries": 91,
+        "topLevelExcluded": 1,
+        "internalCalls": 55,
+        "revertedCalls": 6,
+        "gasRefunded": 104800,
+        "logs": 22,
+        "logTopics": 55,
+        "logDataBytes": 1088,
+        "erc20TransferLogs": 5
+      }
+    },
+    "S7d_oracleRealChainlinkAdapter_steady": {
+      "root_pattern": "Cdp::liquidate",
+      "root_gas": 989982,
+      "snapshot_net": 989982,
+      "snapshot_refund": 104800,
+      "attr_present": true,
+      "frame_count": 75,
+      "distinct_callee_contracts": 12,
+      "events_by_name": {
+        "InterestAccrued": 2,
+        "PositionLiquidated": 1,
+        "CollateralRateAlignmentChecked": 1,
+        "LiquidationStarted": 1,
+        "CallerFeePaid": 1,
+        "ProtocolFeePaid": 1,
+        "LiqQueueWalk": 1,
+        "StatsAppended": 1,
+        "LiquidationOutcomeFinalized": 1,
+        "AssetLiquidationStamped": 1,
+        "Transfer": 5,
+        "SlotConsumed": 1,
+        "Liquidated": 1,
+        "CollateralReceived": 1,
+        "ConsumedBurned": 1,
+        "RevenueSettled": 1,
+        "DebtRetired": 1
+      },
+      "per_contract": [
+        {
+          "label": "cdp",
+          "account": "0xD16d567549A2a2a2005aEACf7fB193851603dd70",
+          "callsIn": 6,
+          "coldSloads": 52,
+          "warmSloads": 155,
+          "sstoreZeroToNonzero": 3,
+          "sstoreNonzeroToNonzero": 12,
+          "sstoreNonzeroToZero": 2,
+          "sstoreNoop": 4,
+          "storage_est": 261400,
+          "trace_contract_names": [
+            "Cdp"
+          ],
+          "trace_calls": 7,
+          "trace_gas": 1125322,
+          "trace_self_gas": 228162
+        },
+        {
+          "label": "engine",
+          "account": "0x13aa49bAc059d709dd0a18D6bb63290076a702D7",
+          "callsIn": 2,
+          "coldSloads": 20,
+          "warmSloads": 24,
+          "sstoreZeroToNonzero": 9,
+          "sstoreNonzeroToNonzero": 8,
+          "sstoreNonzeroToZero": 5,
+          "sstoreNoop": 1,
+          "storage_est": 308400,
+          "trace_contract_names": [
+            "LiquidationEngine"
+          ],
+          "trace_calls": 2,
+          "trace_gas": 689183,
+          "trace_self_gas": 227285
+        },
+        {
+          "label": "liqQueue",
+          "account": "0x883816205341a6ba3C32AE8dAdCEbDD9d59BC2C4",
+          "callsIn": 2,
+          "coldSloads": 78,
+          "warmSloads": 78,
+          "sstoreZeroToNonzero": 2,
+          "sstoreNonzeroToNonzero": 4,
+          "sstoreNonzeroToZero": 0,
+          "sstoreNoop": 0,
+          "storage_est": 235800,
+          "trace_contract_names": [
+            "LiqQueue"
+          ],
+          "trace_calls": 2,
+          "trace_gas": 326558,
+          "trace_self_gas": 270924
+        },
+        {
+          "label": "escrow",
+          "account": "0x8227724C33C1748A42d1C1cD06e21AB8Deb6eB0A",
+          "callsIn": 2,
+          "coldSloads": 5,
+          "warmSloads": 5,
+          "sstoreZeroToNonzero": 0,
+          "sstoreNonzeroToNonzero": 6,
+          "sstoreNonzeroToZero": 0,
+          "sstoreNoop": 1,
+          "storage_est": 41100,
+          "trace_contract_names": [
+            "LiquidationEscrow"
+          ],
+          "trace_calls": 2,
+          "trace_gas": 47662,
+          "trace_self_gas": 31546
+        },
+        {
+          "label": "oracle",
+          "account": "0x94771550282853f6E0124c302F7dE1Cf50aa45CA",
+          "callsIn": 11,
+          "coldSloads": 4,
+          "warmSloads": 18,
+          "sstoreZeroToNonzero": 0,
+          "sstoreNonzeroToNonzero": 0,
+          "sstoreNonzeroToZero": 0,
+          "sstoreNoop": 0,
+          "storage_est": 10200,
+          "trace_contract_names": [
+            "Oracle"
+          ],
+          "trace_calls": 11,
+          "trace_gas": 69895,
+          "trace_self_gas": 24869
+        },
+        {
+          "label": "cdt",
+          "account": "0x5615dEB798BB3E4dFa0139dFa1b3D433Cc23b72f",
+          "callsIn": 2,
+          "coldSloads": 3,
+          "warmSloads": 1,
+          "sstoreZeroToNonzero": 0,
+          "sstoreNonzeroToNonzero": 2,
+          "sstoreNonzeroToZero": 0,
+          "sstoreNoop": 0,
+          "storage_est": 16400,
+          "trace_contract_names": [
+            "MembraneToken"
+          ],
+          "trace_calls": 19,
+          "trace_gas": 77470,
+          "trace_self_gas": 77470
+        },
+        {
+          "label": "weth",
+          "account": "0xF62849F9A0B5Bf2913b396098F7c7019b51A820a",
+          "callsIn": 11,
+          "coldSloads": 5,
+          "warmSloads": 10,
+          "sstoreZeroToNonzero": 1,
+          "sstoreNonzeroToNonzero": 6,
+          "sstoreNonzeroToZero": 1,
+          "sstoreNoop": 0,
+          "storage_est": 68600,
+          "trace_contract_names": [
+            "MembraneToken"
+          ],
+          "trace_calls": 19,
+          "trace_gas": 77470,
+          "trace_self_gas": 77470
+        },
+        {
+          "label": "debt",
+          "account": "0x3D7Ebc40AF7092E3F1C81F2e996cbA5Cae2090d7",
+          "callsIn": 5,
+          "coldSloads": 11,
+          "warmSloads": 9,
+          "sstoreZeroToNonzero": 1,
+          "sstoreNonzeroToNonzero": 2,
+          "sstoreNonzeroToZero": 1,
+          "sstoreNoop": 0,
+          "storage_est": 61100,
+          "trace_contract_names": [
+            "Debt"
+          ],
+          "trace_calls": 5,
+          "trace_gas": 58195,
+          "trace_self_gas": 58195
+        },
+        {
+          "label": "collateral",
+          "account": "0xD6BbDE9174b1CdAa358d2Cf4D57D1a9F7178FBfF",
+          "callsIn": 2,
+          "coldSloads": 6,
+          "warmSloads": 6,
+          "sstoreZeroToNonzero": 0,
+          "sstoreNonzeroToNonzero": 0,
+          "sstoreNonzeroToZero": 0,
+          "sstoreNoop": 0,
+          "storage_est": 13200,
+          "trace_contract_names": [
+            "Collateral"
+          ],
+          "trace_calls": 2,
+          "trace_gas": 21724,
+          "trace_self_gas": 18656
+        },
+        {
+          "label": "systemDiscounts",
+          "account": "0x2a07706473244BC757E10F2a9E86fB532828afe3",
+          "callsIn": 1,
+          "coldSloads": 2,
+          "warmSloads": 0,
+          "sstoreZeroToNonzero": 0,
+          "sstoreNonzeroToNonzero": 0,
+          "sstoreNonzeroToZero": 0,
+          "sstoreNoop": 0,
+          "storage_est": 4200,
+          "trace_contract_names": [
+            "SystemDiscounts"
+          ],
+          "trace_calls": 1,
+          "trace_gas": 4781,
+          "trace_self_gas": 4781
+        },
+        {
+          "label": "transmuter",
+          "account": "0x3381cD18e2Fb4dB236BF0525938AB6E43Db0440f",
+          "callsIn": 0,
+          "coldSloads": 0,
+          "warmSloads": 0,
+          "sstoreZeroToNonzero": 0,
+          "sstoreNonzeroToNonzero": 0,
+          "sstoreNonzeroToZero": 0,
+          "sstoreNoop": 0,
+          "storage_est": 0,
+          "trace_contract_names": [
+            "Transmuter"
+          ],
+          "trace_calls": 0,
+          "trace_gas": 0,
+          "trace_self_gas": 0
+        },
+        {
+          "label": "disco",
+          "account": "0xDB25A7b768311dE128BBDa7B8426c3f9C74f3240",
+          "callsIn": 2,
+          "coldSloads": 1,
+          "warmSloads": 1,
+          "sstoreZeroToNonzero": 0,
+          "sstoreNonzeroToNonzero": 0,
+          "sstoreNonzeroToZero": 0,
+          "sstoreNoop": 0,
+          "storage_est": 2200,
+          "trace_contract_names": [
+            "LtvDisco"
+          ],
+          "trace_calls": 2,
+          "trace_gas": 3068,
+          "trace_self_gas": 3068
+        },
+        {
+          "label": "oracleAdapter",
+          "account": "0xDA5A5ADC64C8013d334A0DA9e711B364Af7A4C2d",
+          "callsIn": 11,
+          "coldSloads": 3,
+          "warmSloads": 19,
+          "sstoreZeroToNonzero": 0,
+          "sstoreNonzeroToNonzero": 0,
+          "sstoreNonzeroToZero": 0,
+          "sstoreNoop": 0,
+          "storage_est": 8200,
+          "trace_contract_names": [
+            "ChainlinkAdapter"
+          ],
+          "trace_calls": 11,
+          "trace_gas": 45026,
+          "trace_self_gas": 31141
+        },
+        {
+          "label": "feed",
+          "account": "0x3Cff5E7eBecb676c3Cb602D0ef2d46710b88854E",
+          "callsIn": 5,
+          "coldSloads": 2,
+          "warmSloads": 8,
+          "sstoreZeroToNonzero": 0,
+          "sstoreNonzeroToNonzero": 0,
+          "sstoreNonzeroToZero": 0,
+          "sstoreNoop": 0,
+          "storage_est": 5000,
+          "trace_contract_names": [
+            "GasAuditAggregator"
+          ],
+          "trace_calls": 11,
+          "trace_gas": 13885,
+          "trace_self_gas": 13885
+        },
+        {
+          "label": "ptOracle",
+          "account": "0x0000000000000000000000000000000000000000",
+          "callsIn": 0,
+          "coldSloads": 0,
+          "warmSloads": 0,
+          "sstoreZeroToNonzero": 0,
+          "sstoreNonzeroToNonzero": 0,
+          "sstoreNonzeroToZero": 0,
+          "sstoreNoop": 0,
+          "storage_est": 0,
+          "trace_contract_names": [],
+          "trace_calls": 0,
+          "trace_gas": 0,
+          "trace_self_gas": 0
+        },
+        {
+          "label": "cdtFeed",
+          "account": "0x27cc01A4676C73fe8b6d0933Ac991BfF1D77C4da",
+          "callsIn": 6,
+          "coldSloads": 2,
+          "warmSloads": 10,
+          "sstoreZeroToNonzero": 0,
+          "sstoreNonzeroToNonzero": 0,
+          "sstoreNonzeroToZero": 0,
+          "sstoreNoop": 0,
+          "storage_est": 5200,
+          "trace_contract_names": [
+            "GasAuditAggregator"
+          ],
+          "trace_calls": 11,
+          "trace_gas": 13885,
+          "trace_self_gas": 13885
+        }
+      ],
+      "storage_est_total": 1041000,
+      "log_est": 37579,
+      "call_overhead": 37500,
+      "calldata_est": 1088,
+      "components_sum": 1138167,
+      "residual": -252985,
+      "transfer_counts": {
+        "weth": 4,
+        "cdt": 1
+      },
+      "totals": {
+        "accessEntries": 104,
+        "topLevelExcluded": 1,
+        "internalCalls": 68,
+        "revertedCalls": 6,
+        "gasRefunded": 104800,
+        "logs": 22,
+        "logTopics": 55,
+        "logDataBytes": 1088,
+        "erc20TransferLogs": 5
+      }
+    }
+  }
+}

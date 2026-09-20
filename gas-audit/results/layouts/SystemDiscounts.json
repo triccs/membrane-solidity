@@ -1,0 +1,177 @@
+{
+  "storage": [
+    {
+      "astId": 18877,
+      "contract": "contracts/SystemDiscounts.sol:SystemDiscounts",
+      "label": "owner",
+      "offset": 0,
+      "slot": "0",
+      "type": "t_address"
+    },
+    {
+      "astId": 18879,
+      "contract": "contracts/SystemDiscounts.sol:SystemDiscounts",
+      "label": "governance",
+      "offset": 0,
+      "slot": "1",
+      "type": "t_address"
+    },
+    {
+      "astId": 18882,
+      "contract": "contracts/SystemDiscounts.sol:SystemDiscounts",
+      "label": "pendingOwner",
+      "offset": 0,
+      "slot": "2",
+      "type": "t_address"
+    },
+    {
+      "astId": 18885,
+      "contract": "contracts/SystemDiscounts.sol:SystemDiscounts",
+      "label": "_initialized",
+      "offset": 20,
+      "slot": "2",
+      "type": "t_bool"
+    },
+    {
+      "astId": 18905,
+      "contract": "contracts/SystemDiscounts.sol:SystemDiscounts",
+      "label": "pendingChanges",
+      "offset": 0,
+      "slot": "3",
+      "type": "t_mapping(t_bytes32,t_struct(ConfigChangeRequest)18899_storage)"
+    },
+    {
+      "astId": 17741,
+      "contract": "contracts/SystemDiscounts.sol:SystemDiscounts",
+      "label": "timedPeriod",
+      "offset": 0,
+      "slot": "4",
+      "type": "t_struct(TimedDiscountPeriod)17738_storage"
+    }
+  ],
+  "types": {
+    "t_address": {
+      "encoding": "inplace",
+      "label": "address",
+      "numberOfBytes": "20"
+    },
+    "t_bool": {
+      "encoding": "inplace",
+      "label": "bool",
+      "numberOfBytes": "1"
+    },
+    "t_bytes32": {
+      "encoding": "inplace",
+      "label": "bytes32",
+      "numberOfBytes": "32"
+    },
+    "t_bytes_storage": {
+      "encoding": "bytes",
+      "label": "bytes",
+      "numberOfBytes": "32"
+    },
+    "t_mapping(t_bytes32,t_struct(ConfigChangeRequest)18899_storage)": {
+      "encoding": "mapping",
+      "key": "t_bytes32",
+      "label": "mapping(bytes32 => struct MembraneAccessControl.ConfigChangeRequest)",
+      "numberOfBytes": "32",
+      "value": "t_struct(ConfigChangeRequest)18899_storage"
+    },
+    "t_struct(ConfigChangeRequest)18899_storage": {
+      "encoding": "inplace",
+      "label": "struct MembraneAccessControl.ConfigChangeRequest",
+      "numberOfBytes": "128",
+      "members": [
+        {
+          "astId": 18888,
+          "contract": "contracts/SystemDiscounts.sol:SystemDiscounts",
+          "label": "fieldId",
+          "offset": 0,
+          "slot": "0",
+          "type": "t_bytes32"
+        },
+        {
+          "astId": 18890,
+          "contract": "contracts/SystemDiscounts.sol:SystemDiscounts",
+          "label": "newValue",
+          "offset": 0,
+          "slot": "1",
+          "type": "t_bytes_storage"
+        },
+        {
+          "astId": 18892,
+          "contract": "contracts/SystemDiscounts.sol:SystemDiscounts",
+          "label": "proposer",
+          "offset": 0,
+          "slot": "2",
+          "type": "t_address"
+        },
+        {
+          "astId": 18894,
+          "contract": "contracts/SystemDiscounts.sol:SystemDiscounts",
+          "label": "createdAt",
+          "offset": 20,
+          "slot": "2",
+          "type": "t_uint64"
+        },
+        {
+          "astId": 18896,
+          "contract": "contracts/SystemDiscounts.sol:SystemDiscounts",
+          "label": "unlockTime",
+          "offset": 0,
+          "slot": "3",
+          "type": "t_uint64"
+        },
+        {
+          "astId": 18898,
+          "contract": "contracts/SystemDiscounts.sol:SystemDiscounts",
+          "label": "expireTime",
+          "offset": 8,
+          "slot": "3",
+          "type": "t_uint64"
+        }
+      ]
+    },
+    "t_struct(TimedDiscountPeriod)17738_storage": {
+      "encoding": "inplace",
+      "label": "struct SystemDiscounts.TimedDiscountPeriod",
+      "numberOfBytes": "64",
+      "members": [
+        {
+          "astId": 17733,
+          "contract": "contracts/SystemDiscounts.sol:SystemDiscounts",
+          "label": "startTime",
+          "offset": 0,
+          "slot": "0",
+          "type": "t_uint64"
+        },
+        {
+          "astId": 17735,
+          "contract": "contracts/SystemDiscounts.sol:SystemDiscounts",
+          "label": "endTime",
+          "offset": 8,
+          "slot": "0",
+          "type": "t_uint64"
+        },
+        {
+          "astId": 17737,
+          "contract": "contracts/SystemDiscounts.sol:SystemDiscounts",
+          "label": "discount",
+          "offset": 0,
+          "slot": "1",
+          "type": "t_uint256"
+        }
+      ]
+    },
+    "t_uint256": {
+      "encoding": "inplace",
+      "label": "uint256",
+      "numberOfBytes": "32"
+    },
+    "t_uint64": {
+      "encoding": "inplace",
+      "label": "uint64",
+      "numberOfBytes": "8"
+    }
+  }
+}

@@ -1,0 +1,293 @@
+No files changed, compilation skipped
+
+Ran 1 test for test/gas-audit/MembraneLiquidateGas.t.sol:MembraneLiquidateGasTest
+[PASS] test_S3b_bandBreach_walk30_virgin() (gas: 5659287)
+Traces:
+  [5776487] MembraneLiquidateGasTest::test_S3b_bandBreach_walk30_virgin()
+    ├─ [0] VM::deployCode("contracts/LiquidationEscrow.sol:LiquidationEscrow", 0x0000000000000000000000005615deb798bb3e4dfa0139dfa1b3d433cc23b72f0000000000000000000000007fa9385be102ac3eac297483dd6233d62b3e1496)
+    │   ├─ [637258] → new LiquidationEscrow@0x3Cff5E7eBecb676c3Cb602D0ef2d46710b88854E
+    │   │   └─ ← [Return] 3070 bytes of code
+    │   └─ ← [Return] LiquidationEscrow: [0x3Cff5E7eBecb676c3Cb602D0ef2d46710b88854E]
+    ├─ [0] VM::deployCode("contracts/LiqQueue.sol:LiqQueue", 0x00000000000000000000000000000000000000000000000000000000000a11ce0000000000000000000000000000000000000000000000000000000000000b0b0000000000000000000000005615deb798bb3e4dfa0139dfa1b3d433cc23b72f000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000015180000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000003e800000000000000000000000000000000000000000000000000000000000000040000000000000000000000003cff5e7ebecb676c3cb602d0ef2d46710b88854e)
+    │   ├─ [4446445] → new LiqQueue@0x27cc01A4676C73fe8b6d0933Ac991BfF1D77C4da
+    │   │   ├─ emit OwnerTransferAccepted(previous: 0x0000000000000000000000000000000000000000, current: 0x00000000000000000000000000000000000A11cE)
+    │   │   ├─ emit GovernanceUpdated(previous: 0x0000000000000000000000000000000000000000, current: 0x0000000000000000000000000000000000000B0b)
+    │   │   └─ ← [Return] 21399 bytes of code
+    │   └─ ← [Return] LiqQueue: [0x27cc01A4676C73fe8b6d0933Ac991BfF1D77C4da]
+    ├─ [45277] LiquidationEscrow::setQueue(LiqQueue: [0x27cc01A4676C73fe8b6d0933Ac991BfF1D77C4da])
+    │   ├─ emit QueueWired(queue: LiqQueue: [0x27cc01A4676C73fe8b6d0933Ac991BfF1D77C4da])
+    │   └─ ← [Stop]
+    ├─ [0] VM::startPrank(0x00000000000000000000000000000000000A11cE)
+    │   └─ ← [Return]
+    ├─ [76322] LiqQueue::initialize(LiquidationEngine: [0x13aa49bAc059d709dd0a18D6bb63290076a702D7])
+    │   ├─ emit PositionsContractUpdated(previous: 0x0000000000000000000000000000000000000000, current: LiquidationEngine: [0x13aa49bAc059d709dd0a18D6bb63290076a702D7])
+    │   ├─ emit Initialized(by: 0x00000000000000000000000000000000000A11cE)
+    │   └─ ← [Return]
+    ├─ [2214835] LiqQueue::addQueue(0x5745544800000000000000000000000000000000000000000000000000000000, 30, 1000000000000000000000000 [1e24], MembraneToken: [0xF62849F9A0B5Bf2913b396098F7c7019b51A820a])
+    │   ├─ emit QueueAdded(asset: 0x5745544800000000000000000000000000000000000000000000000000000000, maxPremium: 30, bidThreshold: 1000000000000000000000000 [1e24])
+    │   └─ ← [Return]
+    ├─ [175084] LiquidationEngine::initialize(Cdp: [0xD16d567549A2a2a2005aEACf7fB193851603dd70], 0x0000000000000000000000000000000000000000, Cdp: [0xD16d567549A2a2a2005aEACf7fB193851603dd70], LiqQueue: [0x27cc01A4676C73fe8b6d0933Ac991BfF1D77C4da], Cdp: [0xD16d567549A2a2a2005aEACf7fB193851603dd70], 0x00000000000000000000000000000000000A11cE, 0x0000000000000000000000000000000000000000)
+    │   ├─ emit LiqQueueUpdated(previous: 0x0000000000000000000000000000000000000000, current: LiqQueue: [0x27cc01A4676C73fe8b6d0933Ac991BfF1D77C4da])
+    │   ├─ emit DebtAuctionUpdated(previous: 0x0000000000000000000000000000000000000000, current: 0x0000000000000000000000000000000000000000)
+    │   ├─ emit BadDebtSinkUpdated(previous: 0x0000000000000000000000000000000000000000, current: Cdp: [0xD16d567549A2a2a2005aEACf7fB193851603dd70])
+    │   ├─ emit TransmuterAssignUpdated(previous: 0x0000000000000000000000000000000000000000, current: 0x0000000000000000000000000000000000000000)
+    │   ├─ emit PositionViewUpdated(previous: 0x0000000000000000000000000000000000000000, current: Cdp: [0xD16d567549A2a2a2005aEACf7fB193851603dd70])
+    │   ├─ emit FeeExtractorUpdated(previous: 0x0000000000000000000000000000000000000000, current: Cdp: [0xD16d567549A2a2a2005aEACf7fB193851603dd70])
+    │   ├─ emit ProtocolFeeRecipientUpdated(previous: 0x0000000000000000000000000000000000000000, current: 0x00000000000000000000000000000000000A11cE)
+    │   ├─ emit Initialized(by: 0x00000000000000000000000000000000000A11cE)
+    │   └─ ← [Stop]
+    ├─ [48501] LiquidationEngine::setCdtToken(MembraneToken: [0x5615dEB798BB3E4dFa0139dFa1b3D433Cc23b72f])
+    │   ├─ emit CdtTokenUpdated(previous: 0x0000000000000000000000000000000000000000, current: MembraneToken: [0x5615dEB798BB3E4dFa0139dFa1b3D433Cc23b72f])
+    │   └─ ← [Stop]
+    ├─ [49055] LiquidationEngine::setCollateralToken(0x5745544800000000000000000000000000000000000000000000000000000000, MembraneToken: [0xF62849F9A0B5Bf2913b396098F7c7019b51A820a])
+    │   ├─ emit CollateralTokenUpdated(asset: 0x5745544800000000000000000000000000000000000000000000000000000000, previous: 0x0000000000000000000000000000000000000000, current: MembraneToken: [0xF62849F9A0B5Bf2913b396098F7c7019b51A820a])
+    │   └─ ← [Stop]
+    ├─ [30649] LiquidationEngine::setLiqDebtMinimum(2000000000000000000000 [2e21])
+    │   ├─ emit LiqDebtMinimumUpdated(previous: 100000000000000000000 [1e20], current: 2000000000000000000000 [2e21])
+    │   └─ ← [Stop]
+    ├─ [285] MembraneToken::BURNER_ROLE() [staticcall]
+    │   └─ ← [Return] 0x3c11d16cbaffd01df69ce1c404f6340ee057498f5f00246190ea54220576a848
+    ├─ [51263] MembraneToken::grantRole(0x3c11d16cbaffd01df69ce1c404f6340ee057498f5f00246190ea54220576a848, LiqQueue: [0x27cc01A4676C73fe8b6d0933Ac991BfF1D77C4da])
+    │   ├─ emit RoleGranted(role: 0x3c11d16cbaffd01df69ce1c404f6340ee057498f5f00246190ea54220576a848, account: LiqQueue: [0x27cc01A4676C73fe8b6d0933Ac991BfF1D77C4da], sender: 0x00000000000000000000000000000000000A11cE)
+    │   └─ ← [Stop]
+    ├─ [285] MembraneToken::BURNER_ROLE() [staticcall]
+    │   └─ ← [Return] 0x3c11d16cbaffd01df69ce1c404f6340ee057498f5f00246190ea54220576a848
+    ├─ [51263] MembraneToken::grantRole(0x3c11d16cbaffd01df69ce1c404f6340ee057498f5f00246190ea54220576a848, LiquidationEscrow: [0x3Cff5E7eBecb676c3Cb602D0ef2d46710b88854E])
+    │   ├─ emit RoleGranted(role: 0x3c11d16cbaffd01df69ce1c404f6340ee057498f5f00246190ea54220576a848, account: LiquidationEscrow: [0x3Cff5E7eBecb676c3Cb602D0ef2d46710b88854E], sender: 0x00000000000000000000000000000000000A11cE)
+    │   └─ ← [Stop]
+    ├─ [0] VM::stopPrank()
+    │   └─ ← [Return]
+    ├─ [0] VM::prank(0x00000000000000000000000000000000000A11cE)
+    │   └─ ← [Return]
+    ├─ [53138] MembraneToken::mint(0x0000000000000000000000000000000000005555, 10000000000000000000000 [1e22])
+    │   ├─ emit Transfer(from: 0x0000000000000000000000000000000000000000, to: 0x0000000000000000000000000000000000005555, value: 10000000000000000000000 [1e22])
+    │   └─ ← [Stop]
+    ├─ [0] VM::startPrank(0x0000000000000000000000000000000000005555)
+    │   └─ ← [Return]
+    ├─ [46050] MembraneToken::approve(LiquidationEscrow: [0x3Cff5E7eBecb676c3Cb602D0ef2d46710b88854E], 10000000000000000000000 [1e22])
+    │   ├─ emit Approval(owner: 0x0000000000000000000000000000000000005555, spender: LiquidationEscrow: [0x3Cff5E7eBecb676c3Cb602D0ef2d46710b88854E], value: 10000000000000000000000 [1e22])
+    │   └─ ← [Return] true
+    ├─ [357652] LiqQueue::submitBid(0x5745544800000000000000000000000000000000000000000000000000000000, 30, 10000000000000000000000 [1e22], 0x0000000000000000000000000000000000000000)
+    │   ├─ [72750] LiquidationEscrow::move(0, 21845 [2.184e4], 0, 10000000000000000000000 [1e22])
+    │   │   ├─ [35045] MembraneToken::transferFrom(0x0000000000000000000000000000000000005555, LiquidationEscrow: [0x3Cff5E7eBecb676c3Cb602D0ef2d46710b88854E], 10000000000000000000000 [1e22])
+    │   │   │   ├─ emit Transfer(from: 0x0000000000000000000000000000000000005555, to: LiquidationEscrow: [0x3Cff5E7eBecb676c3Cb602D0ef2d46710b88854E], value: 10000000000000000000000 [1e22])
+    │   │   │   └─ ← [Return] true
+    │   │   ├─ emit OrdinaryEscrowed(from: 0x0000000000000000000000000000000000005555, amount: 10000000000000000000000 [1e22], total: 10000000000000000000000 [1e22])
+    │   │   ├─ [669] MembraneToken::balanceOf(LiquidationEscrow: [0x3Cff5E7eBecb676c3Cb602D0ef2d46710b88854E]) [staticcall]
+    │   │   │   └─ ← [Return] 10000000000000000000000 [1e22]
+    │   │   └─ ← [Stop]
+    │   ├─ emit BidSubmitted(asset: 0x5745544800000000000000000000000000000000000000000000000000000000, bidId: 1, user: 0x0000000000000000000000000000000000005555, premium: 30, amount: 10000000000000000000000 [1e22], waiting: false)
+    │   └─ ← [Return] 1
+    ├─ [0] VM::stopPrank()
+    │   └─ ← [Return]
+    ├─ [0] VM::startPrank(0x0000000000000000000000000000000000001111)
+    │   └─ ← [Return]
+    ├─ [519763] Cdp::deposit(0, 0x0000000000000000000000000000000000001111, [Fund({ denom: 0x5745544800000000000000000000000000000000000000000000000000000000, amount: 10000000000000000000 [1e19] })])
+    │   ├─ [2669] MembraneToken::balanceOf(Cdp: [0xD16d567549A2a2a2005aEACf7fB193851603dd70]) [staticcall]
+    │   │   └─ ← [Return] 0
+    │   ├─ [29914] MembraneToken::transferFrom(0x0000000000000000000000000000000000001111, Cdp: [0xD16d567549A2a2a2005aEACf7fB193851603dd70], 10000000000000000000 [1e19])
+    │   │   ├─ emit Transfer(from: 0x0000000000000000000000000000000000001111, to: Cdp: [0xD16d567549A2a2a2005aEACf7fB193851603dd70], value: 10000000000000000000 [1e19])
+    │   │   └─ ← [Return] true
+    │   ├─ [669] MembraneToken::balanceOf(Cdp: [0xD16d567549A2a2a2005aEACf7fB193851603dd70]) [staticcall]
+    │   │   └─ ← [Return] 10000000000000000000 [1e19]
+    │   ├─ [19112] Collateral::currentMaxLTV(0x5745544800000000000000000000000000000000000000000000000000000000) [staticcall]
+    │   │   ├─ [2534] LtvDisco::queryAverageLTV(0x5745544800000000000000000000000000000000000000000000000000000000) [staticcall]
+    │   │   │   └─ ← [Return] 0
+    │   │   └─ ← [Return] 800000000000000000 [8e17]
+    │   ├─ [615] Collateral::currentThresholdToDelay(0x5745544800000000000000000000000000000000000000000000000000000000) [staticcall]
+    │   │   └─ ← [Return] 40000000000000000 [4e16]
+    │   ├─ emit Deposit(owner: 0x0000000000000000000000000000000000001111, positionId: 1, asset: 0x5745544800000000000000000000000000000000000000000000000000000000, amount: 10000000000000000000 [1e19])
+    │   ├─ [2300] Debt::positionDebtOutstanding() [staticcall]
+    │   │   └─ ← [Return] 0
+    │   ├─ [9456] Debt::basket() [staticcall]
+    │   │   └─ ← [Return] 0, 0, 1000000000000000000000000000 [1e27], 100000000000000000 [1e17], 1, false, true
+    │   ├─ [2612] Collateral::currentMaxLTV(0x5745544800000000000000000000000000000000000000000000000000000000) [staticcall]
+    │   │   ├─ [534] LtvDisco::queryAverageLTV(0x5745544800000000000000000000000000000000000000000000000000000000) [staticcall]
+    │   │   │   └─ ← [Return] 0
+    │   │   └─ ← [Return] 800000000000000000 [8e17]
+    │   ├─ emit CollateralRateAlignmentChecked(asset: 0x0000000000000000000000000000000000000000000000000000000000000000)
+    │   └─ ← [Return] 1
+    ├─ [430875] Cdp::increaseDebt(1, 0x5745544800000000000000000000000000000000000000000000000000000000, 15000000000000000000000 [1.5e22])
+    │   ├─ [4958] Transmuter::trancheTotalStaked(0x5745544800000000000000000000000000000000000000000000000000000000) [staticcall]
+    │   │   └─ ← [Return] 0
+    │   ├─ [11950] Collateral::requireBorrowAllowed(0x5745544800000000000000000000000000000000000000000000000000000000, 0, 15000000000000000000000 [1.5e22], 0) [staticcall]
+    │   │   └─ ← [Stop]
+    │   ├─ [2327] RW_Oracle::isPriceSafe(0x5745544800000000000000000000000000000000000000000000000000000000) [staticcall]
+    │   │   └─ ← [Return] true
+    │   ├─ [2373] RW_Oracle::getPrice(0x5745544800000000000000000000000000000000000000000000000000000000) [staticcall]
+    │   │   └─ ← [Return] 2000000000000000000000 [2e21], 1
+    │   ├─ [373] RW_Oracle::getPrice(0x5745544800000000000000000000000000000000000000000000000000000000) [staticcall]
+    │   │   └─ ← [Return] 2000000000000000000000 [2e21], 1
+    │   ├─ [82839] Debt::mintBorrow(0x0000000000000000000000000000000000001111, 15000000000000000000000 [1.5e22])
+    │   │   ├─ [14598] MembraneToken::mint(0x0000000000000000000000000000000000001111, 15000000000000000000000 [1.5e22])
+    │   │   │   ├─ emit Transfer(from: 0x0000000000000000000000000000000000000000, to: 0x0000000000000000000000000000000000001111, value: 15000000000000000000000 [1.5e22])
+    │   │   │   └─ ← [Stop]
+    │   │   ├─ emit BorrowMinted(recipient: 0x0000000000000000000000000000000000001111, amount: 15000000000000000000000 [1.5e22])
+    │   │   └─ ← [Return]
+    │   ├─ emit DebtIncreased(owner: 0x0000000000000000000000000000000000001111, positionId: 1, asset: 0x5745544800000000000000000000000000000000000000000000000000000000, amount: 15000000000000000000000 [1.5e22])
+    │   ├─ [327] RW_Oracle::isPriceSafe(0x4344540000000000000000000000000000000000000000000000000000000000) [staticcall]
+    │   │   └─ ← [Return] true
+    │   ├─ [2373] RW_Oracle::getPrice(0x4344540000000000000000000000000000000000000000000000000000000000) [staticcall]
+    │   │   └─ ← [Return] 1000000000000000000 [1e18], 1
+    │   ├─ [373] RW_Oracle::getPrice(0x5745544800000000000000000000000000000000000000000000000000000000) [staticcall]
+    │   │   └─ ← [Return] 2000000000000000000000 [2e21], 1
+    │   ├─ [9112] Collateral::currentMaxLTV(0x5745544800000000000000000000000000000000000000000000000000000000) [staticcall]
+    │   │   ├─ [2534] LtvDisco::queryAverageLTV(0x5745544800000000000000000000000000000000000000000000000000000000) [staticcall]
+    │   │   │   └─ ← [Return] 0
+    │   │   └─ ← [Return] 800000000000000000 [8e17]
+    │   └─ ← [Return]
+    ├─ [0] VM::stopPrank()
+    │   └─ ← [Return]
+    ├─ [26651] RW_Oracle::setPrice(0x5745544800000000000000000000000000000000000000000000000000000000, 1780000000000000000000 [1.78e21])
+    │   └─ ← [Return]
+    ├─ [0] VM::getBlockTimestamp() [staticcall]
+    │   └─ ← [Return] 1
+    ├─ [0] VM::warp(86401 [8.64e4])
+    │   └─ ← [Return]
+    ├─ [37737] Cdp::positionDebt(1) [staticcall]
+    │   └─ ← [Return] 15000000000000000000000 [1.5e22]
+    ├─ [0] VM::prank(0x0000000000000000000000000000000000004444)
+    │   └─ ← [Return]
+    ├─ [1337243] Cdp::liquidate(1, 0x0000000000000000000000000000000000001111)
+    │   ├─ [4781] SystemDiscounts::getDiscountFor(0x0000000000000000000000000000000000001111) [staticcall]
+    │   │   └─ ← [Return] 0
+    │   ├─ [29223] Debt::recordAccruedInterest(4109589041095890410 [4.109e18])
+    │   │   ├─ emit InterestAccrued(amount: 4109589041095890410 [4.109e18], pendingRevenue: 4109589041095890410 [4.109e18])
+    │   │   └─ ← [Stop]
+    │   ├─ emit InterestAccrued(positionId: 1, elapsed: 86400 [8.64e4], grossInterest: 4109589041095890410 [4.109e18], discountedInterest: 4109589041095890410 [4.109e18])
+    │   ├─ [592] MembraneToken::isBlacklisted(Cdp: [0xD16d567549A2a2a2005aEACf7fB193851603dd70]) [staticcall]
+    │   │   └─ ← [Revert] unrecognized function selector 0xfe575a87 for contract 0xF62849F9A0B5Bf2913b396098F7c7019b51A820a, which has no fallback function.
+    │   ├─ [592] MembraneToken::isBlackListed(Cdp: [0xD16d567549A2a2a2005aEACf7fB193851603dd70]) [staticcall]
+    │   │   └─ ← [Revert] unrecognized function selector 0xe47d6060 for contract 0xF62849F9A0B5Bf2913b396098F7c7019b51A820a, which has no fallback function.
+    │   ├─ [2373] RW_Oracle::getPrice(0x5745544800000000000000000000000000000000000000000000000000000000) [staticcall]
+    │   │   └─ ← [Return] 1780000000000000000000 [1.78e21], 86401 [8.64e4]
+    │   ├─ [2327] RW_Oracle::isPriceSafe(0x5745544800000000000000000000000000000000000000000000000000000000) [staticcall]
+    │   │   └─ ← [Return] true
+    │   ├─ [980800] LiquidationEngine::liquidate(1, 0x0000000000000000000000000000000000001111, 0x0000000000000000000000000000000000004444)
+    │   │   ├─ emit LiquidationStarted(positionId: 1, owner: 0x0000000000000000000000000000000000001111, caller: 0x0000000000000000000000000000000000004444)
+    │   │   ├─ [16875] Cdp::accrueAndReadDebt(1, 0x0000000000000000000000000000000000001111)
+    │   │   │   ├─ [327] RW_Oracle::isPriceSafe(0x4344540000000000000000000000000000000000000000000000000000000000) [staticcall]
+    │   │   │   │   └─ ← [Return] true
+    │   │   │   ├─ [2373] RW_Oracle::getPrice(0x4344540000000000000000000000000000000000000000000000000000000000) [staticcall]
+    │   │   │   │   └─ ← [Return] 1000000000000000000 [1e18], 86401 [8.64e4]
+    │   │   │   └─ ← [Return] 15004109589041095890410 [1.5e22], 1000000000000000000 [1e18], 0
+    │   │   ├─ [2949] Cdp::getDeployedTo(1) [staticcall]
+    │   │   │   └─ ← [Return] []
+    │   │   ├─ [22322] Cdp::positionCollateral(1, 0x0000000000000000000000000000000000001111) [staticcall]
+    │   │   │   ├─ [373] RW_Oracle::getPrice(0x5745544800000000000000000000000000000000000000000000000000000000) [staticcall]
+    │   │   │   │   └─ ← [Return] 1780000000000000000000 [1.78e21], 86401 [8.64e4]
+    │   │   │   ├─ [592] MembraneToken::isBlacklisted(Cdp: [0xD16d567549A2a2a2005aEACf7fB193851603dd70]) [staticcall]
+    │   │   │   │   └─ ← [Revert] unrecognized function selector 0xfe575a87 for contract 0xF62849F9A0B5Bf2913b396098F7c7019b51A820a, which has no fallback function.
+    │   │   │   ├─ [592] MembraneToken::isBlackListed(Cdp: [0xD16d567549A2a2a2005aEACf7fB193851603dd70]) [staticcall]
+    │   │   │   │   └─ ← [Revert] unrecognized function selector 0xe47d6060 for contract 0xF62849F9A0B5Bf2913b396098F7c7019b51A820a, which has no fallback function.
+    │   │   │   ├─ [327] RW_Oracle::isPriceSafe(0x5745544800000000000000000000000000000000000000000000000000000000) [staticcall]
+    │   │   │   │   └─ ← [Return] true
+    │   │   │   ├─ [327] RW_Oracle::isPriceSafe(0x4344540000000000000000000000000000000000000000000000000000000000) [staticcall]
+    │   │   │   │   └─ ← [Return] true
+    │   │   │   ├─ [373] RW_Oracle::getPrice(0x4344540000000000000000000000000000000000000000000000000000000000) [staticcall]
+    │   │   │   │   └─ ← [Return] 1000000000000000000 [1e18], 86401 [8.64e4]
+    │   │   │   └─ ← [Return] [0x5745544800000000000000000000000000000000000000000000000000000000], [10000000000000000000 [1e19]], [1000000000000000000 [1e18]], [1780000000000000000000 [1.78e21]], 800000000000000000 [8e17], 770000000000000000 [7.7e17], 40000000000000000 [4e16], 842927505002308757 [8.429e17], false
+    │   │   ├─ [36850] Cdp::pullFee(1, 0x0000000000000000000000000000000000001111, 0x5745544800000000000000000000000000000000000000000000000000000000, 41104967431149787 [4.11e16], 0x0000000000000000000000000000000000004444)
+    │   │   │   ├─ [2669] MembraneToken::balanceOf(Cdp: [0xD16d567549A2a2a2005aEACf7fB193851603dd70]) [staticcall]
+    │   │   │   │   └─ ← [Return] 10000000000000000000 [1e19]
+    │   │   │   ├─ [27872] MembraneToken::transfer(0x0000000000000000000000000000000000004444, 41104967431149787 [4.11e16])
+    │   │   │   │   ├─ emit Transfer(from: Cdp: [0xD16d567549A2a2a2005aEACf7fB193851603dd70], to: 0x0000000000000000000000000000000000004444, value: 41104967431149787 [4.11e16])
+    │   │   │   │   └─ ← [Return] true
+    │   │   │   ├─ [669] MembraneToken::balanceOf(Cdp: [0xD16d567549A2a2a2005aEACf7fB193851603dd70]) [staticcall]
+    │   │   │   │   └─ ← [Return] 9958895032568850213 [9.958e18]
+    │   │   │   └─ ← [Return] false
+    │   │   ├─ emit CallerFeePaid(positionId: 1, caller: 0x0000000000000000000000000000000000004444, asset: 0x5745544800000000000000000000000000000000000000000000000000000000, amount: 41104967431149787 [4.11e16])
+    │   │   ├─ [30050] Cdp::pullFee(1, 0x0000000000000000000000000000000000001111, 0x5745544800000000000000000000000000000000000000000000000000000000, 31707610870569024 [3.17e16], 0x00000000000000000000000000000000000A11cE)
+    │   │   │   ├─ [669] MembraneToken::balanceOf(Cdp: [0xD16d567549A2a2a2005aEACf7fB193851603dd70]) [staticcall]
+    │   │   │   │   └─ ← [Return] 9958895032568850213 [9.958e18]
+    │   │   │   ├─ [25072] MembraneToken::transfer(0x00000000000000000000000000000000000A11cE, 31707610870569024 [3.17e16])
+    │   │   │   │   ├─ emit Transfer(from: Cdp: [0xD16d567549A2a2a2005aEACf7fB193851603dd70], to: 0x00000000000000000000000000000000000A11cE, value: 31707610870569024 [3.17e16])
+    │   │   │   │   └─ ← [Return] true
+    │   │   │   ├─ [669] MembraneToken::balanceOf(Cdp: [0xD16d567549A2a2a2005aEACf7fB193851603dd70]) [staticcall]
+    │   │   │   │   └─ ← [Return] 9927187421698281189 [9.927e18]
+    │   │   │   └─ ← [Return] false
+    │   │   ├─ emit ProtocolFeePaid(positionId: 1, recipient: 0x00000000000000000000000000000000000A11cE, asset: 0x5745544800000000000000000000000000000000000000000000000000000000, amount: 31707610870569024 [3.17e16])
+    │   │   ├─ [82806] LiqQueue::totalBidSupply(0x5745544800000000000000000000000000000000000000000000000000000000) [staticcall]
+    │   │   │   └─ ← [Return] 10000000000000000000000 [1e22]
+    │   │   ├─ [30050] Cdp::pullFee(1, 0x0000000000000000000000000000000000001111, 0x5745544800000000000000000000000000000000000000000000000000000000, 3170761087056902456 [3.17e18], LiqQueue: [0x27cc01A4676C73fe8b6d0933Ac991BfF1D77C4da])
+    │   │   │   ├─ [669] MembraneToken::balanceOf(Cdp: [0xD16d567549A2a2a2005aEACf7fB193851603dd70]) [staticcall]
+    │   │   │   │   └─ ← [Return] 9927187421698281189 [9.927e18]
+    │   │   │   ├─ [25072] MembraneToken::transfer(LiqQueue: [0x27cc01A4676C73fe8b6d0933Ac991BfF1D77C4da], 3170761087056902456 [3.17e18])
+    │   │   │   │   ├─ emit Transfer(from: Cdp: [0xD16d567549A2a2a2005aEACf7fB193851603dd70], to: LiqQueue: [0x27cc01A4676C73fe8b6d0933Ac991BfF1D77C4da], value: 3170761087056902456 [3.17e18])
+    │   │   │   │   └─ ← [Return] true
+    │   │   │   ├─ [669] MembraneToken::balanceOf(Cdp: [0xD16d567549A2a2a2005aEACf7fB193851603dd70]) [staticcall]
+    │   │   │   │   └─ ← [Return] 6756426334641378733 [6.756e18]
+    │   │   │   └─ ← [Return] false
+    │   │   ├─ [363951] LiqQueue::liquidate(0x5745544800000000000000000000000000000000000000000000000000000000, 5643954734961286372376 [5.643e21], 3170761087056902456 [3.17e18], 0x0000000000000000000000000000000000001111)
+    │   │   │   ├─ [25072] MembraneToken::transfer(LiquidationEscrow: [0x3Cff5E7eBecb676c3Cb602D0ef2d46710b88854E], 3170761087056902456 [3.17e18])
+    │   │   │   │   ├─ emit Transfer(from: LiqQueue: [0x27cc01A4676C73fe8b6d0933Ac991BfF1D77C4da], to: LiquidationEscrow: [0x3Cff5E7eBecb676c3Cb602D0ef2d46710b88854E], value: 3170761087056902456 [3.17e18])
+    │   │   │   │   └─ ← [Return] true
+    │   │   │   ├─ [32921] LiquidationEscrow::move(4, 1405310203571408291950365054053061012934685786634 [1.405e48], 0, 3170761087056902456 [3.17e18])
+    │   │   │   │   ├─ [669] MembraneToken::balanceOf(LiquidationEscrow: [0x3Cff5E7eBecb676c3Cb602D0ef2d46710b88854E]) [staticcall]
+    │   │   │   │   │   └─ ← [Return] 3170761087056902456 [3.17e18]
+    │   │   │   │   ├─ emit CollateralReceived(token: MembraneToken: [0xF62849F9A0B5Bf2913b396098F7c7019b51A820a], amount: 3170761087056902456 [3.17e18], held: 3170761087056902456 [3.17e18])
+    │   │   │   │   └─ ← [Stop]
+    │   │   │   ├─ emit SlotConsumed(asset: 0x5745544800000000000000000000000000000000000000000000000000000000, premium: 30, cdtConsumed: 5643954734961286372376 [5.643e21], collateralAllocated: 3170761087056902456 [3.17e18])
+    │   │   │   ├─ [31841] LiquidationEscrow::move(6, 5643954734961286372376 [5.643e21], 0, 0)
+    │   │   │   │   ├─ [14778] MembraneToken::burn(LiquidationEscrow: [0x3Cff5E7eBecb676c3Cb602D0ef2d46710b88854E], 5643954734961286372376 [5.643e21])
+    │   │   │   │   │   ├─ emit Transfer(from: LiquidationEscrow: [0x3Cff5E7eBecb676c3Cb602D0ef2d46710b88854E], to: 0x0000000000000000000000000000000000000000, value: 5643954734961286372376 [5.643e21])
+    │   │   │   │   │   └─ ← [Stop]
+    │   │   │   │   ├─ emit ConsumedBurned(ordinary: 5643954734961286372376 [5.643e21], bidding: 0, virtual_: 0)
+    │   │   │   │   ├─ [669] MembraneToken::balanceOf(LiquidationEscrow: [0x3Cff5E7eBecb676c3Cb602D0ef2d46710b88854E]) [staticcall]
+    │   │   │   │   │   └─ ← [Return] 4356045265038713627624 [4.356e21]
+    │   │   │   │   └─ ← [Stop]
+    │   │   │   ├─ emit Liquidated(asset: 0x5745544800000000000000000000000000000000000000000000000000000000, cdtConsumed: 5643954734961286372376 [5.643e21], collateralSold: 3170761087056902456 [3.17e18])
+    │   │   │   └─ ← [Return] 3170761087056902456 [3.17e18], 5643954734961286372376 [5.643e21]
+    │   │   ├─ emit LiqQueueWalk(positionId: 1, asset: 0x5745544800000000000000000000000000000000000000000000000000000000, amountSold: 3170761087056902456 [3.17e18], amountReceived: 5643954734961286372376 [5.643e21])
+    │   │   ├─ emit StatsAppended(positionId: 1, owner: 0x0000000000000000000000000000000000001111, outcome: 1, debtRepaid: 5643954734961286372376 [5.643e21])
+    │   │   ├─ emit LiquidationOutcomeFinalized(positionId: 1, owner: 0x0000000000000000000000000000000000001111, outcome: 1, debtRepaid: 5643954734961286372376 [5.643e21])
+    │   │   ├─ emit AssetLiquidationStamped(positionId: 1, timestamp: 86401 [8.64e4])
+    │   │   └─ ← [Stop]
+    │   ├─ [592] MembraneToken::isBlacklisted(Cdp: [0xD16d567549A2a2a2005aEACf7fB193851603dd70]) [staticcall]
+    │   │   └─ ← [Revert] unrecognized function selector 0xfe575a87 for contract 0xF62849F9A0B5Bf2913b396098F7c7019b51A820a, which has no fallback function.
+    │   ├─ [592] MembraneToken::isBlackListed(Cdp: [0xD16d567549A2a2a2005aEACf7fB193851603dd70]) [staticcall]
+    │   │   └─ ← [Revert] unrecognized function selector 0xe47d6060 for contract 0xF62849F9A0B5Bf2913b396098F7c7019b51A820a, which has no fallback function.
+    │   ├─ [2822] LiquidationEngine::lastLiquidationResult() [staticcall]
+    │   │   └─ ← [Return] 1, 0x0000000000000000000000000000000000001111, 5643954734961286372376 [5.643e21], false, true, false, [0x5745544800000000000000000000000000000000000000000000000000000000], [6756426334641378733 [6.756e18]]
+    │   ├─ [2726] Debt::settleRevenue(4109589041095890410 [4.109e18])
+    │   │   ├─ emit RevenueSettled(requested: 4109589041095890410 [4.109e18], settled: 4109589041095890410 [4.109e18], pendingRevenue: 0)
+    │   │   └─ ← [Return] 4109589041095890410 [4.109e18]
+    │   ├─ [24445] Debt::decreaseOutstanding(5639845145920190481966 [5.639e21])
+    │   │   ├─ emit DebtRetired(amount: 5639845145920190481966 [5.639e21], newOutstanding: 9360154854079809518034 [9.36e21])
+    │   │   └─ ← [Stop]
+    │   ├─ emit PositionLiquidated(owner: 0x0000000000000000000000000000000000001111, positionId: 1)
+    │   ├─ [345] Debt::positionDebtOutstanding() [staticcall]
+    │   │   └─ ← [Return] 9360154854079809518034 [9.36e21]
+    │   ├─ [1456] Debt::basket() [staticcall]
+    │   │   └─ ← [Return] 9360154854079809518034 [9.36e21], 0, 1000000000000000000000000000 [1e27], 100000000000000000 [1e17], 86401 [8.64e4], false, true
+    │   ├─ [19112] Collateral::currentMaxLTV(0x5745544800000000000000000000000000000000000000000000000000000000) [staticcall]
+    │   │   ├─ [2534] LtvDisco::queryAverageLTV(0x5745544800000000000000000000000000000000000000000000000000000000) [staticcall]
+    │   │   │   └─ ← [Return] 0
+    │   │   └─ ← [Return] 800000000000000000 [8e17]
+    │   ├─ emit CollateralRateAlignmentChecked(asset: 0x0000000000000000000000000000000000000000000000000000000000000000)
+    │   ├─ [327] RW_Oracle::isPriceSafe(0x4344540000000000000000000000000000000000000000000000000000000000) [staticcall]
+    │   │   └─ ← [Return] true
+    │   ├─ [373] RW_Oracle::getPrice(0x4344540000000000000000000000000000000000000000000000000000000000) [staticcall]
+    │   │   └─ ← [Return] 1000000000000000000 [1e18], 86401 [8.64e4]
+    │   ├─ [373] RW_Oracle::getPrice(0x5745544800000000000000000000000000000000000000000000000000000000) [staticcall]
+    │   │   └─ ← [Return] 1780000000000000000000 [1.78e21], 86401 [8.64e4]
+    │   ├─ [2612] Collateral::currentMaxLTV(0x5745544800000000000000000000000000000000000000000000000000000000) [staticcall]
+    │   │   ├─ [534] LtvDisco::queryAverageLTV(0x5745544800000000000000000000000000000000000000000000000000000000) [staticcall]
+    │   │   │   └─ ← [Return] 0
+    │   │   └─ ← [Return] 800000000000000000 [8e17]
+    │   └─ ← [Return]
+    ├─ [0] VM::snapshotGasLastCall("membrane", "S3b_bandBreach_walk30_virgin")
+    │   └─ ← [Return] 1337243 [1.337e6]
+    ├─ [0] VM::lastCallGas() [staticcall]
+    │   └─ ← [Return] (9843745670814 [9.843e12], 1337243 [1.337e6], 0, 93600 [9.36e4], 9843744333571 [9.843e12])
+    ├─ [0] VM::snapshotValue("membrane", "S3b_bandBreach_walk30_virgin__refund", 93600 [9.36e4])
+    │   └─ ← [Return]
+    ├─ [37737] Cdp::positionDebt(1) [staticcall]
+    │   └─ ← [Return] 9360154854079809518034 [9.36e21]
+    ├─ [15606] LiqQueue::getSlot(0x5745544800000000000000000000000000000000000000000000000000000000, 30) [staticcall]
+    │   └─ ← [Return] 4356045265038713627624 [4.356e21], 435604526503871362 [4.356e17], 317076108705690 [3.17e14], 0, 0, 1, 0
+    └─ ← [Return]
+
+Suite result: ok. 1 passed; 0 failed; 0 skipped; finished in 6.77ms (1.89ms CPU time)
+
+Ran 1 test suite in 155.98ms (6.77ms CPU time): 1 tests passed, 0 failed, 0 skipped (1 total tests)
