@@ -1046,7 +1046,12 @@ contract LiquidationEngineTest is Test {
         }
         assertFalse(engine.isTimerActive(12, POS_OWNER), "unauthorized callers armed nothing");
 
-        // Default MockPositionView shape: currentLtv = 0 ⇒ TimerStarted.
+        // Stage a DELAYED position (4% window, in-band LTV) so the authorized
+        // call arms a timer. The mock's default shape has a ZERO window, which
+        // since the LTV-cap model is the instant lane: a solvent-side call
+        // there reverts `InstantModeNotLiquidatable` instead of arming.
+        view_.setDebt(50e18, 1e18, 0);
+        view_.setCollateral(_arrB(ATOM), _arrU(100e18), _arrU(1e18), _arrU(1e18), 5e17, 5e17, 1e17, 4e17, false);
         vm.prank(address(view_));
         engine.liquidate(12, POS_OWNER, LIQUIDATOR);
         assertTrue(engine.isTimerActive(12, POS_OWNER), "the wired view (Cdp stand-in) still drives the chain");
