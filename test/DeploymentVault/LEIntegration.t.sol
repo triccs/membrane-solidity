@@ -71,8 +71,10 @@ contract DeploymentVaultLEIntegrationTest is Stream4LEFixture {
         view_.pushVenue(1, address(vault), 1_000e18);
         _stageSolventCollateral();
 
-        vm.prank(LIQUIDATOR);
-        engine.liquidate(1, POS_OWNER);
+        // N12: LiquidationEngine.liquidate is Cdp-only; prank as the wired
+        // positionView and forward the original caller as the keeper.
+        vm.prank(address(view_));
+        engine.liquidate(1, POS_OWNER, LIQUIDATOR);
 
         assertEq(view_.recallHistoryLength(), 1, "recall did not fire");
         (uint256 pid, address v, uint256 amt) = view_.recallHistory(0);
@@ -96,8 +98,8 @@ contract DeploymentVaultLEIntegrationTest is Stream4LEFixture {
         view_.pushVenue(1, address(vault), 100_000e18);
         _stageSolventCollateral();
 
-        vm.prank(LIQUIDATOR);
-        engine.liquidate(1, POS_OWNER);
+        vm.prank(address(view_));
+        engine.liquidate(1, POS_OWNER, LIQUIDATOR);
 
         // Vault promised only its liquid buffer and delivered it: partial
         // recall, NO ban (honest venues under-deliver honestly).
@@ -114,8 +116,8 @@ contract DeploymentVaultLEIntegrationTest is Stream4LEFixture {
         view_.pushVenue(1, address(vault), 1_000e18);
         _stageSolventCollateral();
 
-        vm.prank(LIQUIDATOR);
-        engine.liquidate(1, POS_OWNER);
+        vm.prank(address(view_));
+        engine.liquidate(1, POS_OWNER, LIQUIDATOR);
 
         assertEq(view_.recallHistoryLength(), 0);
         assertEq(view_.failHistoryLength(), 0, "zero-retrievable must not ban");
@@ -131,8 +133,8 @@ contract DeploymentVaultLEIntegrationTest is Stream4LEFixture {
         view_.pushVenue(1, address(vault), 100_000e18);
         _stageSolventCollateral();
 
-        vm.prank(LIQUIDATOR);
-        engine.liquidate(1, POS_OWNER);
+        vm.prank(address(view_));
+        engine.liquidate(1, POS_OWNER, LIQUIDATOR);
 
         assertEq(view_.failHistoryLength(), 0, "gas-griefing venue got the VAULT banned");
         assertEq(view_.recallHistoryLength(), 1, "buffer-only recall should still fire");
@@ -147,8 +149,8 @@ contract DeploymentVaultLEIntegrationTest is Stream4LEFixture {
         view_.pushVenue(1, address(vault), 10_000e18);
         _stageSolventCollateral();
 
-        vm.prank(LIQUIDATOR);
-        engine.liquidate(1, POS_OWNER);
+        vm.prank(address(view_));
+        engine.liquidate(1, POS_OWNER, LIQUIDATOR);
 
         // Recall delivered what survived; the cascade continues to
         // collateral for the rest (engine completes without revert).

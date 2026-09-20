@@ -2,6 +2,7 @@
 pragma solidity ^0.8.24;
 
 import {Test} from "forge-std/Test.sol";
+import {Vm} from "forge-std/Vm.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 
 import {Cdp, IOracleMin} from "../contracts/Cdp.sol";
@@ -168,7 +169,9 @@ contract CustodyFloorRecyclingTest is Test {
         cdp.setAssetToken(ATOM, address(atomToken));
         cdp.setAssetToken(USDC, address(usdc));
         cdp.setUsdcCustodyImpl(address(custodyImpl));
-        cdp.setCustodiedDenom(USDC, true);
+        // No custody registration: CUSTODY IS DEFAULT-ON (owner ruling
+        // 2026-09-18). Both ATOM and USDC have their ERC20 wired above, so
+        // `isCustodiedDenom` is true for both with no owner call.
         cdp.setProtocolTreasury(TREASURY);
 
         // Activate the recycler: with Collateral wired as the clone factory,
@@ -248,6 +251,208 @@ contract CustodyFloorRecyclingTest is Test {
         assertEq(cloneB, cloneA, "B recycled A's released clone");
         assertEq(collateral.custodyFreeListLength(), 0, "free-list drained by recycle");
         assertEq(usdc.balanceOf(cloneB), 10e18, "B's USDC now in the recycled clone");
+    }
+
+    // ============================================================
+    // Free-list scan bound (2026-09-19) — the promote-path DoS
+    // ============================================================
+    //
+    // `acquireClone` used to scan the WHOLE free-list. Every candidate costs
+    // three external staticcalls (`detached()`, `cdp()`, `isEmpty()`) and
+    // `isEmpty()` itself walks the candidate's `_tokens` list, so a long enough
+    // prefix of never-acceptable entries runs the caller out of gas. The revert
+    // rolls the `pop()`s back, which makes the prefix PERMANENT and bricks every
+    // promote — i.e. every deposit into a position above `CUSTODY_VALUE_FLOOR`.
+    //
+    // NOT INHERITED — it belongs to the 2026-09-18 default-on custody change.
+    // Before default-on nothing was custodied, so no clone was ever minted or
+    // released and `_custodyFreeList` was provably always empty. Default-on is
+    // what makes released clones ordinary, and therefore what makes a poisoned
+    // free-list reachable at all.
+
+    /// @dev Mirrors `Collateral.MAX_FREE_LIST_SCAN`, which is `internal` with no
+    ///      view. Hard-coded on purpose: these tests are what pins the bound, so
+    ///      changing it in the contract must be a deliberate edit here too.
+    uint256 internal constant SCAN_CAP = 5;
+
+    /// @dev EXPLICIT ceiling on a single `acquireClone`, applied at the call
+    ///      site. `foundry.toml` sets `block_gas_limit` to 1e13, which turns an
+    ///      unbounded loop into a multi-GB OOM rather than a failure, so a test
+    ///      that inherits the block budget cannot fail for the reason it claims.
+    ///      Sizing: a candidate costs ~19k gas (cold element SLOAD, the `pop()`
+    ///      SSTORE, cold account access, two cold SLOADs in `detached()`/`cdp()`,
+    ///      and `isEmpty()`'s cold `balanceOf`). The BOUNDED path is therefore
+    ///      ~5 * 19k plus a fresh `Clones.clone` + `initialize` (~85k) — call it
+    ///      ~190k, so 400k leaves roughly 2x headroom. The UNBOUNDED path over
+    ///      the 45-entry list below is ~870k, comfortably past the ceiling even
+    ///      if the per-candidate estimate is half of what it should be. Keep any
+    ///      future adjustment BETWEEN those two numbers; raising it above the
+    ///      unbounded cost would silently retire the regression.
+    uint256 internal constant ACQUIRE_GAS_BUDGET = 400_000;
+
+    /// @dev Local mirror of `Collateral.CustodyCloneAcquired` so `expectEmit` can
+    ///      match on the recycled-vs-minted flag. `expectEmit` compares topics
+    ///      and data, never the declaring type.
+    event CustodyCloneAcquired(uint256 indexed positionId, address indexed clone, bool recycled);
+
+    /// @dev Mint `n` DISTINCT clones and release every one onto the free-list,
+    ///      returned in push order (index 0 is the BOTTOM; `acquireClone` pops
+    ///      from the tail). The positions must be live SIMULTANEOUSLY or each
+    ///      promote would recycle the previous clone instead of minting a fresh
+    ///      one — hence synthetic owners, since `MAX_POSITIONS_AMOUNT` caps
+    ///      concurrent positions at 9 per OWNER. ALICE funds them all; `deposit`
+    ///      pulls from `msg.sender` and credits `positionOwner`.
+    function _releaseDistinctClones(uint256 n) internal returns (address[] memory clones) {
+        clones = new address[](n);
+        uint256[] memory pids = new uint256[](n);
+        address[] memory owners = new address[](n);
+        vm.prank(ALICE);
+        usdc.approve(address(cdp), type(uint256).max);
+        for (uint256 i = 0; i < n; ++i) {
+            owners[i] = address(uint160(0xC0DE0000 + (i / 9)));
+            vm.prank(ALICE);
+            pids[i] = cdp.deposit(0, owners[i], _funds(USDC, 10e18));
+            clones[i] = cdp.custodyOf(pids[i]);
+            assertTrue(clones[i] != address(0), "helper: position promoted");
+        }
+        for (uint256 i = 0; i < n; ++i) {
+            vm.prank(owners[i]);
+            cdp.withdraw(pids[i], _funds(USDC, 10e18)); // fully out -> demote + release
+        }
+        assertEq(collateral.custodyFreeListLength(), n, "helper: every clone released");
+    }
+
+    /// @dev 1 wei of USDC donated to a RELEASED clone makes `isEmpty()` false
+    ///      forever: `_tokens` is never pruned, `isEmpty()` reads live
+    ///      `balanceOf`, and only the CDP can move a clone's funds — and it
+    ///      never will, because the clone is bound to no position.
+    function _poison(address clone) internal {
+        vm.prank(ALICE);
+        usdc.transfer(clone, 1);
+    }
+
+    /// @notice THE DoS IS CLOSED: a free-list whose whole visible head is
+    ///         poisoned still yields a working clone, inside a bounded gas
+    ///         budget, and the position that asked for it gets a FRESHLY MINTED
+    ///         one rather than any of the poisoned entries.
+    /// @dev    TWO-SIDED INVARIANT. The number is "candidates inspected per
+    ///         `acquireClone`". THE ATTACKER WANTS IT UP — every extra candidate
+    ///         adds ~19k gas to every promote in the system, and unbounded it
+    ///         reaches the block limit and bricks the capital path permanently.
+    ///         WHAT IT COSTS HIM: one full promote/demote cycle per entry (an
+    ///         above-floor deposit plus a full withdraw, at real gas) and 1 wei
+    ///         donated per clone. THE PROTOCOL WANTS IT BOUNDED, not zero —
+    ///         zero would stop recycling and let the un-reclaimable (EIP-6780)
+    ///         clone population ratchet with CUMULATIVE positions; that side is
+    ///         pinned by `test_Custody_ScanCap_StillRecyclesHeadClone`.
+    function test_Custody_FreeListScanIsBounded_PoisonedHeadCannotBrickPromote() public {
+        address[] memory poisoned = _releaseDistinctClones(45);
+        for (uint256 i = 0; i < poisoned.length; ++i) _poison(poisoned[i]);
+
+        // Pre-fix, ALL 45 are walked in one call. Post-fix, exactly SCAN_CAP.
+        uint256 lenBefore = collateral.custodyFreeListLength();
+        vm.prank(address(cdp));
+        uint256 gasBefore = gasleft();
+        address got = collateral.acquireClone{gas: ACQUIRE_GAS_BUDGET}(12345);
+        uint256 gasUsed = gasBefore - gasleft();
+
+        // DOES NOT REVERT and DOES NOT RUN OUT OF GAS: reaching this line at all
+        // is the first half of the claim, the budget is the second.
+        assertTrue(got != address(0), "acquire returned a clone");
+        assertLt(gasUsed, ACQUIRE_GAS_BUDGET, "bounded scan fits the explicit budget");
+        // The bound itself, independent of any gas estimate.
+        assertEq(lenBefore - collateral.custodyFreeListLength(), SCAN_CAP, "exactly MAX_FREE_LIST_SCAN inspected");
+
+        // FRESHLY MINTED, and working: a poisoned entry holds 1 wei, this holds
+        // nothing, is attached, and is bound to this CDP.
+        assertEq(usdc.balanceOf(got), 0, "fresh clone holds nothing");
+        assertTrue(PositionCustody(got).isEmpty(), "fresh clone is empty");
+        assertFalse(PositionCustody(got).detached(), "fresh clone is attached");
+        assertEq(PositionCustody(got).cdp(), address(cdp), "fresh clone is bound to this CDP");
+
+        // The REAL caller path, not just the pranked one: an ordinary
+        // above-floor deposit still promotes with 40 poisoned entries left.
+        vm.startPrank(BOB);
+        usdc.approve(address(cdp), type(uint256).max);
+        uint256 pid = cdp.deposit(0, BOB, _funds(USDC, 10e18));
+        vm.stopPrank();
+        address bobClone = cdp.custodyOf(pid);
+        assertTrue(bobClone != address(0), "promote still works against a poisoned free-list");
+        assertEq(usdc.balanceOf(bobClone), 10e18, "BOB's collateral isolated in his own clone");
+        assertEq(collateral.custodyFreeListLength(), 35, "the deposit drained SCAN_CAP more entries");
+    }
+
+    /// @notice SELF-DRAINING: the bounded scan still POPS what it inspects, so a
+    ///         poisoned prefix is consumed SCAN_CAP entries per acquisition and a
+    ///         genuinely recyclable clone underneath it is eventually reached.
+    /// @dev    TWO-SIDED INVARIANT. The number is the free-list length. THE
+    ///         ATTACKER WANTS IT FLAT — a prefix that survives every acquisition
+    ///         taxes every future promote forever. THE PROTOCOL WANTS IT STRICTLY
+    ///         FALLING, which is what makes the attack a rent rather than a
+    ///         brick. WHAT IT COSTS HIM: SCAN_CAP promote/demote cycles + 5 wei
+    ///         to tax ONE victim promote by ~95k gas, and he pays that again for
+    ///         the next one. The ratio is the point — the defender pays gas, the
+    ///         attacker pays gas AND capital AND does it 5x per victim call.
+    function test_Custody_PoisonedPrefixSelfDrains_DeepCloneEventuallyReached() public {
+        address[] memory all = _releaseDistinctClones(13);
+        address deepClean = all[0]; // BOTTOM of the LIFO: untouched, recyclable.
+        for (uint256 i = 1; i < all.length; ++i) _poison(all[i]);
+
+        // 12 poisoned above 1 clean == 3 acquisitions to reach the clean one.
+        vm.prank(address(cdp));
+        address fresh1 = collateral.acquireClone{gas: ACQUIRE_GAS_BUDGET}(1);
+        assertEq(collateral.custodyFreeListLength(), 8, "first acquire drained SCAN_CAP");
+        vm.prank(address(cdp));
+        address fresh2 = collateral.acquireClone{gas: ACQUIRE_GAS_BUDGET}(2);
+        assertEq(collateral.custodyFreeListLength(), 3, "second acquire drained SCAN_CAP more");
+        assertTrue(fresh1 != deepClean && fresh2 != deepClean, "clean clone not reached yet");
+
+        // Third call pops the last 3 poisoned entries and lands on the clean one
+        // within the same budget - the prefix drained itself.
+        vm.prank(address(cdp));
+        address recycled = collateral.acquireClone{gas: ACQUIRE_GAS_BUDGET}(3);
+        assertEq(recycled, deepClean, "deep recyclable clone reached once the prefix drained");
+        assertEq(collateral.custodyFreeListLength(), 0, "free-list fully consumed");
+    }
+
+    /// @notice THE CAP DID NOT BREAK RECYCLING: an ordinary released, empty clone
+    ///         at the head of the list is still REUSED, not freshly minted.
+    /// @dev    The other side of the bound. `CustodyCloneAcquired`'s `recycled`
+    ///         flag is the discriminator, so this fails if a future "fix" ever
+    ///         reaches the fresh-mint fallthrough while a valid candidate sits on
+    ///         the list. TWO-SIDED INVARIANT: the number is clones in existence.
+    ///         NOBODY wants it up — EIP-6780 means a clone can never be
+    ///         reclaimed, so a broken recycler makes the population ratchet with
+    ///         cumulative rather than concurrent positions, an unbounded state
+    ///         cost the PROTOCOL pays and no attacker has to fund.
+    function test_Custody_ScanCap_StillRecyclesHeadClone() public {
+        address[] memory one = _releaseDistinctClones(1);
+
+        // Search the logs rather than using `expectEmit`: the deposit pulls USDC
+        // first, so `Approval`/`Transfer` land before `CustodyCloneAcquired` and
+        // an order-sensitive matcher fails on an unrelated event. What is being
+        // pinned is that the clone was RECYCLED (recycled == true), not where in
+        // the log stream that fact appears.
+        vm.recordLogs();
+        vm.startPrank(BOB);
+        usdc.approve(address(cdp), type(uint256).max);
+        uint256 pid = cdp.deposit(0, BOB, _funds(USDC, 10e18));
+        vm.stopPrank();
+
+        Vm.Log[] memory logs = vm.getRecordedLogs();
+        bytes32 sig = keccak256("CustodyCloneAcquired(uint256,address,bool)");
+        bool sawRecycle;
+        for (uint256 i = 0; i < logs.length; ++i) {
+            if (logs[i].emitter != address(collateral) || logs[i].topics[0] != sig) continue;
+            assertEq(address(uint160(uint256(logs[i].topics[2]))), one[0], "event names the head clone");
+            assertTrue(abi.decode(logs[i].data, (bool)), "event says RECYCLED, not freshly minted");
+            sawRecycle = true;
+        }
+        assertTrue(sawRecycle, "CustodyCloneAcquired was emitted by Collateral");
+
+        assertEq(cdp.custodyOf(pid), one[0], "head clone recycled, not freshly minted");
+        assertEq(collateral.custodyFreeListLength(), 0, "recycle consumed the entry");
+        assertEq(usdc.balanceOf(one[0]), 10e18, "recycled clone holds the new position's funds");
     }
 
     /// @notice Sub-floor dust stays pooled, mints no clone, and blacklisting the

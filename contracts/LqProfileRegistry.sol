@@ -176,9 +176,15 @@ contract LqProfileRegistry is MembraneAccessControl {
 
     /// @notice W6 Stage 2a — the sole authorized seeder of the transmuter's
     ///         AGGREGATE virtual-bid depth (`seedVirtual`). SET-ONCE, owner-set;
-    ///         in production the wired `Transmuter`. Registration/deposit stay
-    ///         permissionless — only the protocol-owned aggregate seed is gated
-    ///         (so the combo-dedupe surface can't be griefed out from under it).
+    ///         in production the wired `Transmuter`.
+    /// @dev    SCA-L11 (2026-09-19) corrected this NatSpec. It used to read
+    ///         "Registration/deposit stay permissionless — only the
+    ///         protocol-owned aggregate seed is gated"; that was the defect,
+    ///         not the design. The permissionless registration surface shares
+    ///         `slotRegistry` with the seed leg, so leaving it open left an
+    ///         arbitrary writer of the seed's seat. All five standalone
+    ///         entrypoints are now `onlyLiquidator` — see the SCA-L11 GATE
+    ///         block above `registerProfile`.
     address public virtualSeeder;
 
     /// @notice slot -> (aggregate VIRT profile id + 1). The single per-(asset,tier)
@@ -194,9 +200,18 @@ contract LqProfileRegistry is MembraneAccessControl {
     uint256 public extPotDrawn;
 
     /// @notice The sole caller authorized to drive liquidation events (G10) —
-    ///         the LQ/transmuter consumer wired in W6. Registration and deposits
-    ///         stay permissionless (users self-serve); only the value-moving
-    ///         liquidation paths are gated. Zero until W6 ⇒ liquidation reverts.
+    ///         the LQ/transmuter consumer wired in W6. Zero until W6 ⇒ every
+    ///         gated path reverts (fail-closed).
+    /// @dev    SCA-L11 (2026-09-19) widened this principal from "the
+    ///         value-moving liquidation paths" to EVERY mutator on this
+    ///         contract that is not `seedVirtual`: the five standalone
+    ///         registry entrypoints are now `onlyLiquidator` too. In the
+    ///         deployed wiring `liquidator` is the `LiqQueue`, whose
+    ///         `ILqVirtualDepth` view of this contract does not declare those
+    ///         five selectors — so the surface is unreachable in production and
+    ///         `_placeSeedLeg` is the only writer of `slotRegistry`. The
+    ///         standalone/invariant fixtures point `liquidator` at their own
+    ///         handler, which is how the never-overstate fuzz keeps full reach.
     address public liquidator;
 
     // --- conservation counters (the CDT seam) ---
@@ -295,6 +310,43 @@ contract LqProfileRegistry is MembraneAccessControl {
 
     // =================================================================
     // Registration — RegisterProfile (lq_profiles.qnt:164-216)
+    //
+    // SCA-L11 GATE (2026-09-19, change-control N12). Everything in this
+    // section and in "Native pool + pot funding" below is the STANDALONE
+    // registry surface this contract was born with (`82905694`): it pulls no
+    // token, `amount` is a self-declared number and `Profile`/`Member` carry
+    // no owner field. When the PRODUCTION leg book (`legElect` …,
+    // `onlyLiquidator`) was merged into the SAME contract (`ed6b06a6`) the two
+    // surfaces began sharing `slotRegistry` / `slotProfileTotal` /
+    // `legActive` — and with them the `C = 32` cap and the displacement-by-
+    // size rule. An unfunded address could therefore fill a slot with 32 fake
+    // profiles and EVICT (or pre-empt) the Transmuter-owned aggregate seed
+    // leg that `_placeSeedLeg` puts on that same registry, zeroing
+    // `_seedDepthOf` → `_legDepth`(VIRT) → `legDepthAt`/`legSupply`, i.e. the
+    // virtual liquidation depth `LiqQueue` reads during a real fill.
+    // Permanently: `slotRegistry` is never popped and `reelect` refuses while
+    // the slot is full. Proven by `test/regression/N12LqProfileSeedEviction.t.sol`.
+    //
+    // THE FIX is to delete the ungated write path into `slotRegistry` rather
+    // than to give the seed a reserved seat: production NEVER calls any of
+    // these five — `LiqQueue` reaches this contract only through the leg-book
+    // side (`legElect`/`legRetract`/`legPrincipalMove`/`legSupply`/
+    // `legDepthAt`/`legConsume`/`legCredit`/`legClaim`/`legClaimBid`/
+    // `biddingPrincipalOf`/`biddingEscrowTotalOf`/`potUsable`) and the
+    // Transmuter only through `seedVirtual`. Behind `onlyLiquidator` the
+    // surface is dead from block 0 (the wired liquidator is the queue, whose
+    // `ILqVirtualDepth` interface does not even declare these selectors), and
+    // `_placeSeedLeg` becomes the ONLY writer of `slotRegistry` in a deployed
+    // system — one entry per slot (`seedIdPlus1` is per-slot and the lazy
+    // create runs once), so `reg.length` is 0 or 1, never `C`, and the seed
+    // can no longer be displaced or born paused by anybody.
+    //
+    // `onlyLiquidator` and NOT `onlyVirtualSeeder`: the seeder wire is
+    // SET-ONCE to the Transmuter, which provably never calls these; and NOT
+    // `onlyOwner`: owner is renounced after the launch window, which would
+    // leave the surface live for exactly the period the protocol is most
+    // fragile. `onlyLiquidator` also fails closed while unwired
+    // (`liquidator == address(0)` reverts).
     // =================================================================
 
     /// @notice Register a profile electing `assets[i] -> tiers[i]` with an
@@ -304,8 +356,20 @@ contract LqProfileRegistry is MembraneAccessControl {
     ///         leg on that slot starts paused. DEDUPE: one profile per combo.
     /// @dev    `assets` MUST be strictly ascending (canonical combo form; also
     ///         forbids a duplicate asset in one combo). `escrow` 0=PHY, 1=VIRT.
+    /// @dev    SCA-L11: `onlyLiquidator`. THIS is the function that created the
+    ///         defect — its per-leg branch below (`reg.length < C` / displace
+    ///         `_smallest`) is byte-for-byte the rule `_placeSeedLeg` uses, on
+    ///         the same `slotRegistry[slot]`, so an arbitrary caller here was
+    ///         an arbitrary writer of the production seed's seat. Kept (not
+    ///         deleted) because it is the Solidity image of
+    ///         `lq_profiles.qnt` RegisterProfile and the invariant suite's
+    ///         never-overstate fuzz drives displacement through it; deleting it
+    ///         would strand `usedCombo` / `_smallest` / `members` and make
+    ///         `test/LqProfile/LqProfileRegistryInvariants.t.sol` fuzz a
+    ///         structure production no longer contains.
     function registerProfile(bytes32[] calldata assets, uint256[] calldata tiers, uint8 escrow, uint256 amount)
         external
+        onlyLiquidator
         returns (uint256 id)
     {
         uint256 n = assets.length;
@@ -313,6 +377,9 @@ contract LqProfileRegistry is MembraneAccessControl {
         // (a spammer cannot register duplicate strategies) and displacement-by-
         // size evicts the smallest incumbent, so dust cannot hold a slot against
         // any real profile. A nominal non-zero deposit is all that is required.
+        // SCA-L11 note: that containment argument was about DUST, and it does
+        // NOT extend to size-eviction by a self-declared large `amount` — which
+        // is why this function is now gated rather than left permissionless.
         if (n == 0 || n != tiers.length || amount == 0 || escrow > 1) revert BadInput();
 
         bytes32 comboHash = keccak256(abi.encode(assets, tiers));
@@ -375,7 +442,15 @@ contract LqProfileRegistry is MembraneAccessControl {
     /// @notice Top up a profile's shared principal (lq_profiles.qnt:219-243);
     ///         patches belief on every active leg. The top-up joins the cohort
     ///         at the CURRENT product (so it is not diluted by prior losses).
-    function deposit(uint256 id, uint256 amount) external {
+    /// @dev    SCA-L11: `onlyLiquidator`. `Profile` carries NO owner field, so
+    ///         this topped up ANY id from ANY address; the top-up raises
+    ///         `slotProfileTotal` on every active leg and therefore raises the
+    ///         principal `_smallest` compares against, which is the lever that
+    ///         decides who holds a slot seat. Gated rather than deleted: it is
+    ///         `lq_profiles.qnt` Deposit and is the only way the invariant
+    ///         suite grows a cohort after registration (the `members` /
+    ///         product-snapshot path).
+    function deposit(uint256 id, uint256 amount) external onlyLiquidator {
         Profile storage p = profiles[id];
         if (!p.exists) revert UnknownProfile();
         if (amount == 0) revert BadInput();
@@ -408,7 +483,17 @@ contract LqProfileRegistry is MembraneAccessControl {
 
     /// @notice Native single-leg bid (HP-53), physical CDT into one slot's
     ///         aggregate (lq_profiles.qnt:246-263).
-    function seedNative(bytes32 asset, uint256 tier, uint256 amount) external {
+    /// @dev    SCA-L11: `onlyLiquidator`. It does not touch `slotRegistry`, so
+    ///         it is not part of the eviction chain — but it credits `physIn`
+    ///         and `native[slot].totalBidAmount` from a self-declared `amount`
+    ///         with no token arriving, i.e. it writes UNBACKED physical depth
+    ///         that `liquidationEvent` will then "consume" and count into
+    ///         `cdtFilled`. Gated with the rest so the contract has no
+    ///         unauthenticated ledger write left at all; kept rather than
+    ///         deleted because `liquidateNative` / `nativeTotalOf` /
+    ///         `inv_native_counted` are otherwise unreachable and the native
+    ///         pool is a modelled HP-53 structure.
+    function seedNative(bytes32 asset, uint256 tier, uint256 amount) external onlyLiquidator {
         if (amount == 0) revert BadInput();
         bytes32 slot = _slot(asset, tier);
         NativePool storage np = native[slot];
@@ -421,7 +506,17 @@ contract LqProfileRegistry is MembraneAccessControl {
     /// @notice Fund the internal escrow pot that backs virtual legs
     ///         (lq_profiles.qnt:266-281). Standalone only — W6 wires the real
     ///         pot via `initialize`.
-    function fundPot(uint256 amount) external {
+    /// @dev    SCA-L11: `onlyLiquidator`. Inert in the DEPLOYED system either
+    ///         way — `initialize(tranchePotAdapter)` puts the registry in F1
+    ///         external-pot mode and `_potUsable` then reads the adapter, not
+    ///         `pot` — so gating it changes no production number. It is gated
+    ///         for the same reason as `seedNative` (no unauthenticated ledger
+    ///         write should survive this fix) and kept rather than deleted
+    ///         because `_consumeProfile`'s internal-pot branch (`pot -= c`,
+    ///         taken only while `lqPot == address(0)`) and the
+    ///         `invariant_pot_solvent` / `invariant_conservation` predicates
+    ///         have no other funding source.
+    function fundPot(uint256 amount) external onlyLiquidator {
         if (amount == 0) revert BadInput();
         pot += amount;
         potFunded += amount;
@@ -438,9 +533,11 @@ contract LqProfileRegistry is MembraneAccessControl {
     ///         LQ elections — F2: the transmuter's position is aggregate
     ///         (pot/share-rate), NOT per-user profiles. Positive on
     ///         `Transmuter.toggleLqBid`, negative on `untoggleLqBid`.
-    /// @dev    Authorized (`onlyVirtualSeeder`). Bypasses the permissionless
+    /// @dev    Authorized (`onlyVirtualSeeder`). Bypasses the standalone
     ///         `registerProfile`/`deposit` path (and its combo-dedupe griefing
-    ///         surface) because the seed is protocol-owned. Depth is advertised
+    ///         surface) because the seed is protocol-owned. Since SCA-L11 that
+    ///         path is `onlyLiquidator` too, so `_placeSeedLeg` below is the
+    ///         only writer of `slotRegistry` in a deployed system. Depth is advertised
     ///         conservatively: every fill re-clamps to `usableCdt × 80%` (HP-51,
     ///         `_potUsable`), so the never-overstate seam holds for ANY `delta`.
     ///         A negative `delta` larger than the live principal (e.g. after a
@@ -647,9 +744,12 @@ contract LqProfileRegistry is MembraneAccessControl {
     ///         slot walk when it fills the transmuter's virtual bid at the
     ///         depositor's elected premium.
     /// @dev    Deliberately NOT `liquidationEvent`: that batched sweep also
-    ///         consumes the registry's permissionless `seedNative` pool and every
-    ///         permissionlessly-`registerProfile`'d cohort, none of which is
-    ///         backed by CDT the LQ can actually draw. Consuming only the seed
+    ///         consumes the registry's standalone `seedNative` pool and every
+    ///         `registerProfile`'d cohort, none of which is
+    ///         backed by CDT the LQ can actually draw (SCA-L11 gated both to
+    ///         `onlyLiquidator`, which removes the ARBITRARY writer but not the
+    ///         unbacked-ledger property that makes this distinction necessary).
+    ///         Consuming only the seed
     ///         profile keeps `consumed` == "CDT the transmuter pot will honour".
     ///         The HP-51 never-overstate clamp (`_potUsable`, pot × 80%) is
     ///         re-queried HERE, at fill time, so a pot drained between
@@ -688,7 +788,19 @@ contract LqProfileRegistry is MembraneAccessControl {
     ///         lq_profiles.qnt:349-372) once room reopens on the slot. The
     ///         principal was frozen intact, so its FULL current depth is
     ///         restored.
-    function reelect(uint256 id, bytes32 asset) external {
+    /// @dev    SCA-L11: `onlyLiquidator`. This is the second ungated WRITER of
+    ///         `slotRegistry` (`reg.push(id)` below) and it also flips
+    ///         `legActive`, so an arbitrary caller could consume the last free
+    ///         seat on a slot with a profile of its choice and raise
+    ///         `slotProfileTotal` by that profile's whole principal.
+    ///         DEAD IN PRODUCTION once the other four are gated: `_placeSeedLeg`
+    ///         is then the only remaining writer, it runs once per slot, so
+    ///         `reg.length ∈ {0,1}`, the seed always takes the free branch and
+    ///         no leg is ever paused — there is nothing to re-elect. Kept
+    ///         rather than deleted only because it is `lq_profiles.qnt`
+    ///         Reelect and the invariant handler drives the displacement /
+    ///         re-entry cycle through it.
+    function reelect(uint256 id, bytes32 asset) external onlyLiquidator {
         Profile storage p = profiles[id];
         if (!p.exists) revert UnknownProfile();
         if (!legElected[id][asset]) revert LegNotElected();

@@ -220,7 +220,11 @@ contract PartialLiquidationCascadeTest is Test {
     function test_PartialLiquidation_RepaysOnlyTarget() public {
         _setPosition(1000e18, 2000e18, 65e16, 6e17, 8e17);
 
-        engine.liquidate(1, address(0x2222));
+        // N12: LiquidationEngine.liquidate is Cdp-only; prank as the wired
+        // positionView, forwarding the original caller (this test contract)
+        // as the keeper-fee recipient.
+        vm.prank(address(view_));
+        engine.liquidate(1, address(0x2222), address(this));
 
         assertEq(queue.lastMaxAmount(), 625e18, "queue request capped at partial target");
         LiquidationEngine.LiquidationEvent memory e = engine.statAt(0);
@@ -233,7 +237,8 @@ contract PartialLiquidationCascadeTest is Test {
     function test_SeizeAll_RoutesUncoveredAsBadDebt() public {
         _setPosition(1000e18, 400e18, 5e17, 5e17, 11e17);
 
-        engine.liquidate(2, address(0x2222));
+        vm.prank(address(view_));
+        engine.liquidate(2, address(0x2222), address(this));
 
         // Fee-independent: seize-all fully closes, so any uncovered debt
         // (totalDebt - repaid) is bad debt. Exact split depends on liq fees
@@ -268,7 +273,8 @@ contract PartialLiquidationCascadeTest is Test {
     function test_SeizeAll_TargetsFullDebt_MaximizesRecovery() public {
         _setPosition(1000e18, 400e18, 5e17, 5e17, 11e17);
 
-        engine.liquidate(2, address(0x2222));
+        vm.prank(address(view_));
+        engine.liquidate(2, address(0x2222), address(this));
 
         assertEq(queue.lastMaxAmount(), 300e18, "queue asked for holdings-bounded remainder, not collateral-value target");
         LiquidationEngine.LiquidationEvent memory e = engine.statAt(0);
@@ -287,7 +293,8 @@ contract PartialLiquidationCascadeTest is Test {
         uint256[4] memory ltvs = [uint256(11e17), 15e17, 25e17, 105e16];
         for (uint256 i = 0; i < collats.length; ++i) {
             _setPosition(1000e18, collats[i], 5e17, 5e17, ltvs[i]);
-            engine.liquidate(2, address(0x2222));
+            vm.prank(address(view_));
+            engine.liquidate(2, address(0x2222), address(this));
             // statAt(i), not statAt(0): each `liquidate` APPENDS a stat, so the
             // zero index would re-assert iteration 1 forever.
             LiquidationEngine.LiquidationEvent memory e = engine.statAt(i);
@@ -315,7 +322,8 @@ contract PartialLiquidationCascadeTest is Test {
         // only 10 credit (deep slippage) → collateral drained, target missed.
         queue.setBadPrice(ATOM, 1_000_000e18, 10e18);
 
-        engine.liquidate(4, address(0x2222));
+        vm.prank(address(view_));
+        engine.liquidate(4, address(0x2222), address(this));
 
         LiquidationEngine.LiquidationEvent memory e = engine.statAt(0);
         assertLt(e.debtRepaid, 250e18, "fell short of the partial target");

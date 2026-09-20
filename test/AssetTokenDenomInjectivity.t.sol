@@ -63,7 +63,7 @@ contract AssetTokenDenomInjectivityTest is AutonomousCollateralWiringFixture {
         cdp.setAssetToken(LABEL, address(newAsset));
         cdp.registerSupplyCap(LABEL, OWNER_CAP);
         cdp.setUsdcCustodyImpl(address(custodyImpl));
-        cdp.setCustodiedDenom(LABEL, true);
+        // custody is default-on for every wired denom (2026-09-19, b8cb9c8e) — no opt-in call
         liqQueue.addQueue(LABEL, 30, 1e24, IERC20(address(newAsset)));
         engine.setCollateralToken(LABEL, IERC20(address(newAsset)));
         vm.stopPrank();

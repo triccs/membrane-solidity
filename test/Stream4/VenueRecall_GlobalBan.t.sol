@@ -22,8 +22,10 @@ contract VenueRecall_GlobalBanTest is Stream4LEFixture {
         view_.pushVenue(1, address(bad), 1000e18);
         _stageSolventCollateral();
 
-        vm.prank(LIQUIDATOR);
-        engine.liquidate(1, POS_OWNER);
+        // N12: LiquidationEngine.liquidate is Cdp-only; prank as the wired
+        // positionView and forward the original caller as the keeper.
+        vm.prank(address(view_));
+        engine.liquidate(1, POS_OWNER, LIQUIDATOR);
         assertEq(view_.failHistoryLength(), 1);
         uint64 banUntil = view_.globalVenueBannedUntil(address(bad));
         assertEq(banUntil, uint64(block.timestamp + 1 days));
@@ -34,8 +36,8 @@ contract VenueRecall_GlobalBanTest is Stream4LEFixture {
         view_.pushVenue(2, address(good), 1000e18);
 
         uint256 failCountBefore = view_.failHistoryLength();
-        vm.prank(LIQUIDATOR);
-        engine.liquidate(2, POS_OWNER);
+        vm.prank(address(view_));
+        engine.liquidate(2, POS_OWNER, LIQUIDATOR);
 
         // The banned venue was NOT re-attempted; only the good one was.
         // No new failure was recorded (the skip-on-banned path emits
@@ -55,8 +57,8 @@ contract VenueRecall_GlobalBanTest is Stream4LEFixture {
         view_.pushVenue(1, address(bad), 1000e18);
         _stageSolventCollateral();
 
-        vm.prank(LIQUIDATOR);
-        engine.liquidate(1, POS_OWNER);
+        vm.prank(address(view_));
+        engine.liquidate(1, POS_OWNER, LIQUIDATOR);
         assertEq(view_.failHistoryLength(), 1);
 
         // Warp past ban window.

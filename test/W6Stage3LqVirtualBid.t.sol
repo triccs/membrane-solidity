@@ -573,8 +573,10 @@ contract W6Stage3LqVirtualBidTest is Test {
         uint256 supplyBefore = cdt.totalSupply();
 
         vm.recordLogs();
-        vm.prank(LIQUIDATOR);
-        engine.liquidate(1, POS_OWNER);
+        // N12: LiquidationEngine.liquidate is Cdp-only; prank as the wired
+        // positionView and forward the original caller as the keeper.
+        vm.prank(address(view_));
+        engine.liquidate(1, POS_OWNER, LIQUIDATOR);
         (VFill memory f,) = _readVirtualFill();
 
         // 8-tuple (timer-only seam fix, 2026-08-14): `timerOnly` slot after `valid`.

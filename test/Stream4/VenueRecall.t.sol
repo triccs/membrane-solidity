@@ -9,6 +9,22 @@ import {LiquidationEngine} from "../../contracts/LiquidationEngine.sol";
 
 /// @notice REMEDIATION (Stream 4 / DV-3): happy-path venue recall.
 contract VenueRecallTest is Stream4LEFixture {
+    /// @notice change-control N12: these recall tests deliberately stage a
+    ///         SOLVENT position (`_stageSolventCollateral`, currentLtv = 0) —
+    ///         reachable only by pranking as the wired positionView (the Cdp
+    ///         stand-in). From any other address the recall must not run: a
+    ///         keeper calling the engine directly used to force-unwind a
+    ///         healthy borrower's venue position.
+    function test_VenueRecall_ArbitraryCallerReverts_NothingRecalled() public {
+        _stageSolventCollateral();
+        uint256 engineCdtBefore = cdt.balanceOf(address(engine));
+        vm.prank(LIQUIDATOR);
+        vm.expectRevert(LiquidationEngine.NotCdp.selector);
+        engine.liquidate(1, POS_OWNER, LIQUIDATOR);
+        assertEq(cdt.balanceOf(address(engine)), engineCdtBefore, "no CDT recalled");
+        assertFalse(engine.isTimerActive(1, POS_OWNER), "no timer armed");
+    }
+
     HonestVenue internal venue;
 
     function setUp() public override {
@@ -26,8 +42,11 @@ contract VenueRecallTest is Stream4LEFixture {
         view_.pushVenue(1, address(venue), 1000e18);
         _stageSolventCollateral();
 
-        vm.prank(LIQUIDATOR);
-        engine.liquidate(1, POS_OWNER);
+        // N12: LiquidationEngine.liquidate is Cdp-only; prank as the wired
+        // positionView (Cdp stand-in) and forward the original caller as the
+        // keeper-fee recipient.
+        vm.prank(address(view_));
+        engine.liquidate(1, POS_OWNER, LIQUIDATOR);
 
         assertEq(view_.recallHistoryLength(), 1, "exactly one applyVenueRecall");
         (uint256 pid, address v, uint256 amt) = view_.recallHistory(0);
@@ -46,8 +65,8 @@ contract VenueRecallTest is Stream4LEFixture {
         view_.pushVenue(1, address(venue), 1000e18);
         _stageSolventCollateral();
 
-        vm.prank(LIQUIDATOR);
-        engine.liquidate(1, POS_OWNER);
+        vm.prank(address(view_));
+        engine.liquidate(1, POS_OWNER, LIQUIDATOR);
 
         assertEq(view_.recallHistoryLength(), 1);
         (, , uint256 amt) = view_.recallHistory(0);
@@ -65,8 +84,8 @@ contract VenueRecallTest is Stream4LEFixture {
         view_.pushVenue(1, address(v2), 500e18);
         _stageSolventCollateral();
 
-        vm.prank(LIQUIDATOR);
-        engine.liquidate(1, POS_OWNER);
+        vm.prank(address(view_));
+        engine.liquidate(1, POS_OWNER, LIQUIDATOR);
 
         assertEq(view_.recallHistoryLength(), 2);
         // venue first → recalls 1000; v2 second → recalls 500.
@@ -91,8 +110,8 @@ contract VenueRecallTest is Stream4LEFixture {
         view_.pushVenue(1, address(v2), 500e18);
         _stageSolventCollateral();
 
-        vm.prank(LIQUIDATOR);
-        engine.liquidate(1, POS_OWNER);
+        vm.prank(address(view_));
+        engine.liquidate(1, POS_OWNER, LIQUIDATOR);
 
         assertEq(view_.recallHistoryLength(), 1, "second venue skipped after debt covered");
     }
@@ -105,8 +124,8 @@ contract VenueRecallTest is Stream4LEFixture {
         view_.pushVenue(1, address(venue), 1000e18);
         _stageSolventCollateral();
 
-        vm.prank(LIQUIDATOR);
-        engine.liquidate(1, POS_OWNER);
+        vm.prank(address(view_));
+        engine.liquidate(1, POS_OWNER, LIQUIDATOR);
 
         assertEq(view_.recallHistoryLength(), 0, "no recall without CDT wired");
         assertEq(view_.failHistoryLength(), 0, "no failure either");
@@ -124,8 +143,8 @@ contract VenueRecallTest is Stream4LEFixture {
         view_.pushVenue(1, address(venue), 1000e18);
         _stageInsolventCollateral(100e18); // collateral value 100 << debt 1000
 
-        vm.prank(LIQUIDATOR);
-        engine.liquidate(1, POS_OWNER);
+        vm.prank(address(view_));
+        engine.liquidate(1, POS_OWNER, LIQUIDATOR);
 
         assertEq(view_.recallHistoryLength(), 1, "one full recall");
         (, , uint256 amt) = view_.recallHistory(0);
@@ -152,8 +171,8 @@ contract VenueRecallTest is Stream4LEFixture {
         _stageInsolventCollateral(100e18);
         view_.setSellWall(type(uint128).max); // notional absorb — engine must cap at remainder
 
-        vm.prank(LIQUIDATOR);
-        engine.liquidate(1, POS_OWNER);
+        vm.prank(address(view_));
+        engine.liquidate(1, POS_OWNER, LIQUIDATOR);
 
         (, , uint256 amt) = view_.recallHistory(0);
         assertEq(amt, 700e18, "recall drained the venue");

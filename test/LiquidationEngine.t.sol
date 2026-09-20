@@ -628,8 +628,13 @@ contract LiquidationEngineTest is Test {
     // -----------------------------------------------------------------
 
     function test_Liquidate_RejectsZeroOwner() public {
+        // N12: LiquidationEngine.liquidate is Cdp-only; every 2-arg call in
+        // this file is rewritten to the 3-arg form pranked as the wired
+        // positionView (`view_`, or that instance's own view — see each
+        // test), forwarding the original caller as the keeper-fee recipient.
         vm.expectRevert(MembraneAccessControl.ZeroAddress.selector);
-        engine.liquidate(1, address(0));
+        vm.prank(address(view_));
+        engine.liquidate(1, address(0), address(this));
     }
 
     // -----------------------------------------------------------------
@@ -646,8 +651,8 @@ contract LiquidationEngineTest is Test {
         view_.setDebt(50e18, 1e18, 0);
         view_.setCollateral(a, n, r, pr, 5e17, 5e17, 1e17, 4e17, false);
 
-        vm.prank(LIQUIDATOR);
-        engine.liquidate(7, POS_OWNER);
+        vm.prank(address(view_));
+        engine.liquidate(7, POS_OWNER, LIQUIDATOR);
 
         assertTrue(engine.isTimerActive(7, POS_OWNER));
         assertEq(engine.statsLength(), 1);
@@ -676,8 +681,8 @@ contract LiquidationEngineTest is Test {
         // LiqQueue covers the entire debt.
         lq.setReturn(ATOM, 60e18, 60e18);
 
-        vm.prank(LIQUIDATOR);
-        engine.liquidate(1, POS_OWNER);
+        vm.prank(address(view_));
+        engine.liquidate(1, POS_OWNER, LIQUIDATOR);
 
         assertEq(engine.statsLength(), 1);
         LiquidationEngine.LiquidationEvent memory e = engine.statAt(0);
@@ -703,8 +708,8 @@ contract LiquidationEngineTest is Test {
         lq.setReturn(ATOM, 60e18, 60e18);
         view_.setSellWall(40e18);
 
-        vm.prank(LIQUIDATOR);
-        engine.liquidate(2, POS_OWNER);
+        vm.prank(address(view_));
+        engine.liquidate(2, POS_OWNER, LIQUIDATOR);
 
         LiquidationEngine.LiquidationEvent memory e = engine.statAt(0);
         assertEq(uint256(e.outcome), uint256(LiquidationEngine.LiquidationOutcome.Immediate));
@@ -729,8 +734,8 @@ contract LiquidationEngineTest is Test {
         lq.setReturn(ATOM, 1000e18, 50e18);
         view_.setSellWall(20e18);
 
-        vm.prank(LIQUIDATOR);
-        engine.liquidate(3, POS_OWNER);
+        vm.prank(address(view_));
+        engine.liquidate(3, POS_OWNER, LIQUIDATOR);
 
         // M2: with the primary sink wired, the shortfall routes ONLY to the
         // sink; the last-resort debt auction must NOT also fire (no double-book).
@@ -779,8 +784,8 @@ contract LiquidationEngineTest is Test {
         view_.setDebt(100e18, 1e18, 0);
         view_.setCollateral(a, n, r, pr, 5e17, 5e17, 1e17, 15e17, false);
 
-        vm.prank(LIQUIDATOR);
-        engine.liquidate(3, POS_OWNER);
+        vm.prank(address(view_));
+        engine.liquidate(3, POS_OWNER, LIQUIDATOR);
 
         // 100e18 shortfall, split 60/40 — and NEVER under the credit denom.
         assertEq(sink.seenCount(), 2, "one sink call per collateral denom");
@@ -804,8 +809,8 @@ contract LiquidationEngineTest is Test {
         view_.setDebt(100e18, 1e18, 0);
         view_.setCollateral(a, n, r, pr, 5e17, 5e17, 1e17, 15e17, false);
 
-        vm.prank(LIQUIDATOR);
-        engine.liquidate(3, POS_OWNER);
+        vm.prank(address(view_));
+        engine.liquidate(3, POS_OWNER, LIQUIDATOR);
 
         assertEq(sink.seenCount(), 1, "single fallback leg");
         assertEq(sink.lastAsset(), CDT, "no collateral snapshot -> credit denom fallback");
@@ -837,8 +842,8 @@ contract LiquidationEngineTest is Test {
         view_.setCollateral(a, n, r, pr, 5e17, 5e17, 1e17, 15e17, false);
         lq.setReturn(ATOM, 1000e18, 50e18);
 
-        vm.prank(LIQUIDATOR);
-        engine.liquidate(4, POS_OWNER);
+        vm.prank(address(view_));
+        engine.liquidate(4, POS_OWNER, LIQUIDATOR);
 
         // transmuterAssign handles the bad debt; the auction does NOT also fire.
         assertEq(tm.callCount(), 1);
@@ -868,8 +873,8 @@ contract LiquidationEngineTest is Test {
         view_.setCollateral(a, n, r, pr, 5e17, 5e17, 1e17, 15e17, false);
         lq.setReturn(ATOM, 1000e18, 30e18);
 
-        vm.prank(LIQUIDATOR);
-        engine.liquidate(5, POS_OWNER);
+        vm.prank(address(view_));
+        engine.liquidate(5, POS_OWNER, LIQUIDATOR);
 
         assertEq(sink.callCount(), 1);
         assertEq(da.callCount(), 0);
@@ -889,7 +894,8 @@ contract LiquidationEngineTest is Test {
         view_.setCollateral(a, n, r, pr, 5e17, 5e17, 1e17, 7e17, /*frozen=*/ true);
 
         vm.expectRevert(LiquidationEngine.AssetFrozen.selector);
-        engine.liquidate(6, POS_OWNER);
+        vm.prank(address(view_));
+        engine.liquidate(6, POS_OWNER, address(this));
     }
 
     // -----------------------------------------------------------------
@@ -906,7 +912,8 @@ contract LiquidationEngineTest is Test {
         view_.setCollateral(a, n, r, pr, 5e17, 5e17, 1e17, 4e17, false);
 
         // Start the timer.
-        engine.liquidate(8, POS_OWNER);
+        vm.prank(address(view_));
+        engine.liquidate(8, POS_OWNER, address(this));
         assertTrue(engine.isTimerActive(8, POS_OWNER));
 
         // PHASE-G: bump currentLtv into (avgMaxLtv, threshold] so the
@@ -922,7 +929,8 @@ contract LiquidationEngineTest is Test {
         // Inside the window — still at-or-below threshold → revert.
         vm.warp(block.timestamp + 100);
         vm.expectRevert(LiquidationEngine.TimerActive.selector);
-        engine.liquidate(8, POS_OWNER);
+        vm.prank(address(view_));
+        engine.liquidate(8, POS_OWNER, address(this));
     }
 
     // -----------------------------------------------------------------
@@ -937,12 +945,14 @@ contract LiquidationEngineTest is Test {
 
         view_.setDebt(50e18, 1e18, 0);
         view_.setCollateral(a, n, r, pr, 5e17, 5e17, 1e17, 4e17, false);
-        engine.liquidate(9, POS_OWNER);
+        vm.prank(address(view_));
+        engine.liquidate(9, POS_OWNER, address(this));
 
         // LTV jumps above threshold; same window.
         view_.setCollateral(a, n, r, pr, 5e17, 5e17, 1e17, 8e17, false);
         lq.setReturn(ATOM, 50e18, 50e18);
-        engine.liquidate(9, POS_OWNER);
+        vm.prank(address(view_));
+        engine.liquidate(9, POS_OWNER, address(this));
 
         // After re-entry, timer is cleared, the stat is finalized.
         assertFalse(engine.isTimerActive(9, POS_OWNER));
@@ -969,7 +979,8 @@ contract LiquidationEngineTest is Test {
         view_.setDebt(50e18, 1e18, 0);
         view_.setCollateral(a, n, r, pr, 5e17, 5e17, 1e17, 4e17, false);
 
-        engine.liquidate(10, POS_OWNER);
+        vm.prank(address(view_));
+        engine.liquidate(10, POS_OWNER, address(this));
         assertTrue(engine.isTimerActive(10, POS_OWNER));
 
         // PHASE-G: bump currentLtv into the "above avgMaxLtv but at-or-below
@@ -986,7 +997,8 @@ contract LiquidationEngineTest is Test {
         // Advance past the delay.
         vm.warp(block.timestamp + DELAY + 1);
         lq.setReturn(ATOM, 50e18, 50e18);
-        engine.liquidate(10, POS_OWNER);
+        vm.prank(address(view_));
+        engine.liquidate(10, POS_OWNER, address(this));
 
         assertFalse(engine.isTimerActive(10, POS_OWNER));
         // PHASE-G: LE-D-07 remediation preserves the Step-2 classification
@@ -997,23 +1009,52 @@ contract LiquidationEngineTest is Test {
     }
 
     // -----------------------------------------------------------------
-    // liquidate — unset positionView ⇒ no-op chain (graceful)
+    // liquidate — caller gate (change-control N12, owner ruling 2026-09-17)
     // -----------------------------------------------------------------
 
-    function test_Liquidate_UnsetPositionView_RunsNoop() public {
-        // Phase O Stream 3.A — fresh engine without a position view.
+    /// @notice Unset positionView ⇒ the entry FAILS CLOSED. Before N12 this
+    ///         test (`..._RunsNoop`) asserted the opposite: an unwired engine
+    ///         armed a timer for any caller. `msg.sender` is never
+    ///         `address(0)`, so an unwired engine accepts nobody.
+    function test_Liquidate_UnsetPositionView_FailsClosed() public {
         LiquidationEngine engineNoView = new LiquidationEngine(OWNER, GOV, FIVE_PCT, DELAY, CDT);
         vm.prank(OWNER);
         engineNoView.initialize(
             address(sink), address(da), address(0), address(lq), address(0), address(0), address(0)
         );
-        engine = engineNoView;
 
-        // currentLtv = 0, threshold = 0 → !aboveThreshold && !timerExpired
-        // → outcome = TimerStarted. The chain short-circuits.
-        engine.liquidate(11, POS_OWNER);
-        // A timer was opened.
-        assertTrue(engine.isTimerActive(11, POS_OWNER));
+        vm.expectRevert(LiquidationEngine.NotCdp.selector);
+        engineNoView.liquidate(11, POS_OWNER, address(this));
+        vm.prank(OWNER);
+        vm.expectRevert(LiquidationEngine.NotCdp.selector);
+        engineNoView.liquidate(11, POS_OWNER, OWNER);
+        assertFalse(engineNoView.isTimerActive(11, POS_OWNER), "nothing armed");
+    }
+
+    /// @notice Only the wired positionView (the Cdp) may drive the engine.
+    ///         A keeper, the position owner, the engine owner and governance
+    ///         all revert `NotCdp` and arm nothing; the wired view succeeds.
+    ///         N10 direction: the attacker wants the timer ARMED (on a healthy
+    ///         position) — so the reverting callers must leave it unarmed, and
+    ///         the authorized caller must still be able to arm it.
+    function test_Liquidate_OnlyWiredPositionView() public {
+        address[4] memory callers = [LIQUIDATOR, POS_OWNER, OWNER, GOV];
+        for (uint256 i = 0; i < callers.length; ++i) {
+            vm.prank(callers[i]);
+            vm.expectRevert(LiquidationEngine.NotCdp.selector);
+            engine.liquidate(12, POS_OWNER, callers[i]);
+        }
+        assertFalse(engine.isTimerActive(12, POS_OWNER), "unauthorized callers armed nothing");
+
+        // Stage a DELAYED position (4% window, in-band LTV) so the authorized
+        // call arms a timer. The mock's default shape has a ZERO window, which
+        // since the LTV-cap model is the instant lane: a solvent-side call
+        // there reverts `InstantModeNotLiquidatable` instead of arming.
+        view_.setDebt(50e18, 1e18, 0);
+        view_.setCollateral(_arrB(ATOM), _arrU(100e18), _arrU(1e18), _arrU(1e18), 5e17, 5e17, 1e17, 4e17, false);
+        vm.prank(address(view_));
+        engine.liquidate(12, POS_OWNER, LIQUIDATOR);
+        assertTrue(engine.isTimerActive(12, POS_OWNER), "the wired view (Cdp stand-in) still drives the chain");
     }
 
     // -----------------------------------------------------------------
@@ -1038,7 +1079,8 @@ contract LiquidationEngineTest is Test {
         view_.setCollateral(a, n, r, pr, 5e17, 5e17, 1e17, 15e17, false);
         lq.setReturn(ATOM, 1000e18, 30e18);
 
-        engine.liquidate(12, POS_OWNER);
+        vm.prank(address(view_));
+        engine.liquidate(12, POS_OWNER, address(this));
 
         // Bad debt = 70e18, auction still fires.
         assertEq(da.callCount(), 1);
@@ -1069,7 +1111,8 @@ contract LiquidationEngineTest is Test {
         lq.setReturn(ATOM, 30e18, 30e18);
         lq.setReturn(OSMO, 70e18, 70e18);
 
-        engine.liquidate(13, POS_OWNER);
+        vm.prank(address(view_));
+        engine.liquidate(13, POS_OWNER, address(this));
 
         // LqQueue called twice (one per asset, until totalRepaid >= totalDebt).
         // After ATOM → 30/100. Still need to walk OSMO → 100/100.
@@ -1101,7 +1144,8 @@ contract LiquidationEngineTest is Test {
 
         lq.setReturn(ATOM, 100e18, 100e18); // covers all 50 debt by itself
 
-        engine.liquidate(14, POS_OWNER);
+        vm.prank(address(view_));
+        engine.liquidate(14, POS_OWNER, address(this));
 
         assertEq(lq.callCount(), 1);
     }
@@ -1129,7 +1173,8 @@ contract LiquidationEngineTest is Test {
 
         lq.setReturn(OSMO, 100e18, 100e18);
 
-        engine.liquidate(15, POS_OWNER);
+        vm.prank(address(view_));
+        engine.liquidate(15, POS_OWNER, address(this));
         assertEq(lq.callCount(), 1);
     }
 
@@ -1164,7 +1209,8 @@ contract LiquidationEngineTest is Test {
         // overwrite slots 0 and 1.
         for (uint256 i = 0; i < 502; i++) {
             address pOwner = address(uint160(0x1000 + i));
-            engine.liquidate(i, pOwner);
+            vm.prank(address(view_));
+            engine.liquidate(i, pOwner, address(this));
         }
 
         // Length saturates at the cap.
@@ -1213,8 +1259,8 @@ contract LiquidationEngineTest is Test {
         assertEq(view_.accrueCallCount(), 0, "pre: no accrue calls");
         assertFalse(view_.mutated(), "pre: mutated flag clear");
 
-        vm.prank(LIQUIDATOR);
-        engine.liquidate(101, POS_OWNER);
+        vm.prank(address(view_));
+        engine.liquidate(101, POS_OWNER, LIQUIDATOR);
 
         // Post-conditions: exactly one non-view accrual fired, side-effect
         // observed. If the engine ever regresses to calling the `view`
@@ -1231,9 +1277,9 @@ contract LiquidationEngineTest is Test {
         // totalDebt > 0, creditPrice == 0 → must revert at Step 1.
         view_.setDebt(60e18, 0, 0);
 
-        vm.prank(LIQUIDATOR);
+        vm.prank(address(view_));
         vm.expectRevert(LiquidationEngine.CreditPriceZero.selector);
-        engine.liquidate(102, POS_OWNER);
+        engine.liquidate(102, POS_OWNER, LIQUIDATOR);
     }
 
     // -----------------------------------------------------------------
@@ -1254,7 +1300,8 @@ contract LiquidationEngineTest is Test {
         view_.setDebt(50e18, 1e18, 0);
         // Pass 1: drive the position above-LTV → arm the timer.
         view_.setCollateral(a, n, r, pr, 5e17, 5e17, 1e17, 4e17, false);
-        engine.liquidate(103, POS_OWNER);
+        vm.prank(address(view_));
+        engine.liquidate(103, POS_OWNER, address(this));
         assertTrue(engine.isTimerActive(103, POS_OWNER), "timer armed");
 
         uint256 statsBefore = engine.statsLength();
@@ -1266,7 +1313,8 @@ contract LiquidationEngineTest is Test {
         view_.setCollateral(a, n, r, pr, 5e17, 5e17, 1e17, 4e17, false);
         vm.expectEmit(true, true, false, false, address(engine));
         emit LiquidationEngine.LiquidationSavedByDelay(103, POS_OWNER);
-        engine.liquidate(103, POS_OWNER);
+        vm.prank(address(view_));
+        engine.liquidate(103, POS_OWNER, address(this));
 
         // Timer must be cleared.
         assertFalse(engine.isTimerActive(103, POS_OWNER), "timer cleared by SavedByDelay");
@@ -1293,8 +1341,10 @@ contract LiquidationEngineTest is Test {
     ///         delivered to the right recipients with non-zero amounts.
     /// @notice Min-2 fix: the 3-arg `liquidate(id, owner, caller)` routes the
     ///         CALLER fee to the passed `caller` (the real liquidator the CDP
-    ///         forwards), NOT to `msg.sender`. Here msg.sender is a relayer and
-    ///         the keeper fee must land on KEEPER.
+    ///         forwards), NOT to `msg.sender`. N12: `msg.sender` must now be
+    ///         the wired positionView (the Cdp stand-in) — pranked here as
+    ///         `view_` — and the keeper fee must still land on the forwarded
+    ///         KEEPER, not on that Cdp-stand-in caller.
     function test_LE_Min2_CallerFeeRoutesToPassedCaller() public {
         MockFeeExtractor ext = new MockFeeExtractor();
         LiquidationEngine e = new LiquidationEngine(OWNER, GOV, FIVE_PCT, DELAY, CDT);
@@ -1312,14 +1362,14 @@ contract LiquidationEngineTest is Test {
         lq.setReturn(ATOM, 60e18, 60e18);
 
         address KEEPER = address(0x7777);
-        address RELAYER = address(0x8888);
 
-        // CallerFeePaid must name KEEPER, even though RELAYER sends the tx.
-        // (amount not checked — checkData=false.)
+        // CallerFeePaid must name KEEPER, even though the Cdp stand-in
+        // (view_) is msg.sender. (amount not checked — checkData=false.)
         vm.expectEmit(true, true, true, false, address(e));
         emit LiquidationEngine.CallerFeePaid(201, KEEPER, ATOM, 0);
 
-        vm.prank(RELAYER);
+        // N12: engine entry is Cdp-only; prank as the wired positionView.
+        vm.prank(address(view_));
         e.liquidate(201, POS_OWNER, KEEPER);
 
         // First pullFee leg is the caller fee → recipient must be KEEPER.
@@ -1378,8 +1428,8 @@ contract LiquidationEngineTest is Test {
         vm.expectEmit(true, true, true, true, address(e));
         emit LiquidationEngine.ProtocolFeePaid(104, protoRecipient, ATOM, expProto);
 
-        vm.prank(LIQUIDATOR);
-        e.liquidate(104, POS_OWNER);
+        vm.prank(address(view_));
+        e.liquidate(104, POS_OWNER, LIQUIDATOR);
 
         // Step 9 makes 2 pullFee calls (caller + proto), Step 4 makes 1
         // more (seize the CDT-budget-worth of collateral into the queue).
@@ -1441,8 +1491,8 @@ contract LiquidationEngineTest is Test {
         // debits 15e18 of fees → collAmount becomes 85e18 → maxAmount = 170e18.
         lq.setReturn(ATOM, 60e18, 60e18);
 
-        vm.prank(LIQUIDATOR);
-        e.liquidate(105, POS_OWNER);
+        vm.prank(address(view_));
+        e.liquidate(105, POS_OWNER, LIQUIDATOR);
 
         // Math walk-through with price=2e18 (rebased ramp, see previous test):
         //   callerRate    = (1e18 - 88e16) / 1e18 = 12e16
@@ -1540,8 +1590,8 @@ contract LiquidationEngineTest is Test {
             )
         );
 
-        vm.prank(LIQUIDATOR);
-        e.liquidate(106, POS_OWNER);
+        vm.prank(address(view_));
+        e.liquidate(106, POS_OWNER, LIQUIDATOR);
 
         uint256 postQueue = atomToken.balanceOf(address(lq));
         // The queue receives exactly the CDT-budget-worth of collateral, funded
@@ -1593,8 +1643,8 @@ contract LiquidationEngineTest is Test {
         view_.setCollateral(a, n, r, pr, 8e17, 8e17, 1e17, 1e18, false);
         lqTracker.setReturn(ATOM, 60e18, 60e18);
 
-        vm.prank(LIQUIDATOR);
-        e.liquidate(107, POS_OWNER);
+        vm.prank(address(view_));
+        e.liquidate(107, POS_OWNER, LIQUIDATOR);
 
         // Math walk-through with price=2e18, creditPrice=1e18. The caller fee
         // now uses the rebased ramp callerRate = min((L−refLtv)/L, 2e17) with
@@ -1657,8 +1707,8 @@ contract LiquidationEngineTest is Test {
         lqTracker.setSupply(ATOM, 1_000_000e18); // ample ⇒ budget binds, not supply
         lqTracker.setReturn(ATOM, 8e18, 21e18); // received >= target ⇒ sell-wall skipped
 
-        vm.prank(LIQUIDATOR);
-        e.liquidate(207, POS_OWNER);
+        vm.prank(address(view_));
+        e.liquidate(207, POS_OWNER, LIQUIDATOR);
 
         assertEq(lqTracker.liqArgsLength(), 1, "one queue.liquidate call");
         (, uint256 maxAmount, uint256 sentAmount,) = lqTracker.liqArgs(0);
@@ -1737,8 +1787,8 @@ contract LiquidationEngineTest is Test {
         view_.setCollateral(a, n, r, pr, 5e17, 5e17, 1e17, 9e17, false);
         lq.setReturn(ATOM, 60e18, 60e18);
 
-        vm.prank(LIQUIDATOR);
-        e.liquidate(301, POS_OWNER);
+        vm.prank(address(view_));
+        e.liquidate(301, POS_OWNER, LIQUIDATOR);
 
         uint256 repayValue = 60e18; // creditPrice 1 × repayTarget 60 (repay-all floor)
         uint256 expected = _mr(FEE_RAMP_CAP, repayValue, ONE);
@@ -1773,10 +1823,10 @@ contract LiquidationEngineTest is Test {
         view_.setCollateral(a, n, r, pr, 5e17, 5e17, 1e17, 6e17, false);
         lq.setReturn(ATOM, 60e18, 60e18);
 
-        vm.prank(LIQUIDATOR);
-        eDelayed.liquidate(302, POS_OWNER);
-        vm.prank(LIQUIDATOR);
-        eInstant.liquidate(302, POS_OWNER);
+        vm.prank(address(view_));
+        eDelayed.liquidate(302, POS_OWNER, LIQUIDATOR);
+        vm.prank(address(view_));
+        eInstant.liquidate(302, POS_OWNER, LIQUIDATOR);
 
         uint256 repayValue = 60e18;
         uint256 delayedRate = _mr(6e17 - 55e16, ONE, 6e17); // (L − immediate threshold)/L
@@ -1809,8 +1859,8 @@ contract LiquidationEngineTest is Test {
         (LiquidationEngine eDelayed,) = _engineWithExtractor();
         vm.expectEmit(true, true, false, false, address(eDelayed));
         emit LiquidationEngine.LiquidationTimerStarted(303, POS_OWNER, 0);
-        vm.prank(LIQUIDATOR);
-        eDelayed.liquidate(303, POS_OWNER);
+        vm.prank(address(view_));
+        eDelayed.liquidate(303, POS_OWNER, LIQUIDATOR);
         assertTrue(eDelayed.isTimerActive(303, POS_OWNER), "delayed arms a timer");
 
         // Instant: flag while solvent, then a solvent-side liquidate() has no
@@ -1818,9 +1868,9 @@ contract LiquidationEngineTest is Test {
         (LiquidationEngine eInstant,) = _engineWithExtractor();
         vm.prank(POS_OWNER);
         eInstant.setInstantLiquidationMode(303, true);
-        vm.prank(LIQUIDATOR);
+        vm.prank(address(view_));
         vm.expectRevert(LiquidationEngine.InstantModeNotLiquidatable.selector);
-        eInstant.liquidate(303, POS_OWNER);
+        eInstant.liquidate(303, POS_OWNER, LIQUIDATOR);
         assertFalse(eInstant.isTimerActive(303, POS_OWNER), "instant armed no timer");
     }
 
@@ -1843,7 +1893,8 @@ contract LiquidationEngineTest is Test {
         // (b) armed timer ⇒ ModeChangeWhileAtRisk. Arm one via a TimerStarted
         //     liquidate (currentLtv ≤ threshold), then attempt the mode change.
         view_.setCollateral(a, n, r, pr, 5e17, 5e17, 1e17, 4e17, false);
-        engine.liquidate(401, POS_OWNER);
+        vm.prank(address(view_));
+        engine.liquidate(401, POS_OWNER, address(this));
         assertTrue(engine.isTimerActive(401, POS_OWNER), "timer armed");
         vm.prank(POS_OWNER);
         vm.expectRevert(LiquidationEngine.ModeChangeWhileAtRisk.selector);
@@ -1875,13 +1926,13 @@ contract LiquidationEngineTest is Test {
         (LiquidationEngine e1, MockFeeExtractor ext1) = _engineWithExtractor();
 
         vm.fee(0);
-        vm.prank(LIQUIDATOR);
-        e0.liquidate(501, POS_OWNER);
+        vm.prank(address(view_));
+        e0.liquidate(501, POS_OWNER, LIQUIDATOR);
         uint256 fee0 = _sumCallerFee(ext0, LIQUIDATOR);
 
         vm.fee(10 gwei);
-        vm.prank(LIQUIDATOR);
-        e1.liquidate(501, POS_OWNER);
+        vm.prank(address(view_));
+        e1.liquidate(501, POS_OWNER, LIQUIDATOR);
         uint256 fee1 = _sumCallerFee(ext1, LIQUIDATOR);
 
         assertEq(fee1 - fee0, 40e18, "stipend adds 40e18 (=20e18 * 10gwei/5gwei) of fee value");
@@ -1908,8 +1959,8 @@ contract LiquidationEngineTest is Test {
         lq.setReturn(ATOM, 2000e18, 2000e18);
 
         vm.fee(10 gwei);
-        vm.prank(LIQUIDATOR);
-        engine.liquidate(502, POS_OWNER);
+        vm.prank(address(view_));
+        engine.liquidate(502, POS_OWNER, LIQUIDATOR);
 
         LiquidationEngine.LiquidationEvent memory e = engine.statAt(engine.statsLength() - 1);
         assertEq(e.debtRepaid, 2000e18, "repay target floored to 50 * 40e18 stipend = 2000e18");
@@ -1934,8 +1985,8 @@ contract LiquidationEngineTest is Test {
         uint256 expectedOld = 94117647058823529000; //  loan×(L−B)/L (must NOT match)
         lq.setReturn(ATOM, expectedNew, expectedNew);
 
-        vm.prank(LIQUIDATOR);
-        engine.liquidate(601, POS_OWNER);
+        vm.prank(address(view_));
+        engine.liquidate(601, POS_OWNER, LIQUIDATOR);
 
         LiquidationEngine.LiquidationEvent memory e = engine.statAt(engine.statsLength() - 1);
         assertEq(e.debtRepaid, expectedNew, "repay target uses the D2 restore factor");
