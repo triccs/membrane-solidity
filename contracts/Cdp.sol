@@ -1507,6 +1507,17 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
         StoredPosition storage p = _positions[finalPositionId];
         // [/STEP 1]
 
+        // [STEP 1.5: pin the LTV line, then take the PRE-op solvency reading.]
+        // Owner approval 2026-09-22: Invariant B is now a NO-WORSE rule, so
+        // the pre reading must be taken before any mutation AND after the
+        // glide is pinned for the tx. A deposit can only improve the ratio, so
+        // in practice this makes the assert unconditionally passable here —
+        // which is the point: depositing collateral is a CURE for an
+        // underwater position and must never be blocked by it.
+        _pokeLtvGlides(p);
+        (uint256 preDebt, uint256 preColl) = _solvencyPair(p);
+        // [/STEP 1.5]
+
         // [STEP 2: pull collateral and merge per-asset]
         // Per Translation Rule 1, the Quint Msg_BankSend abstraction
         // becomes a synchronous safeTransferFrom on EVM. Audit C-2:
@@ -1691,8 +1702,8 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
         _assertCollateralRateAlignment();
         // [/STEP 3]
 
-        // [STEP 4: Invariant B — post-op per-position solvency.]
-        _assertPositionSolventPostOp(p);
+        // [STEP 4: Invariant B — post-op per-position solvency (no-worse).]
+        _assertPositionSolventPostOp(p, preDebt, preColl);
     }
 
     // -----------------------------------------------------------------
@@ -1717,6 +1728,16 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
         // below (never the operator). No Rust counterpart; excluded from
         // parity audits. Owner-approved 2026-07-06.
         if (!p.exists || !_authorizedFor(p.owner)) revert PositionNotFound(positionId);
+
+        // [STEP 0.5: pin the LTV line, then take the PRE-op reading.]
+        // Owner approval 2026-09-22 (Invariant B no-worse rule). A withdraw
+        // worsens the ratio by construction, so this caller's behaviour is
+        // UNCHANGED — it reverts on an under-collateralized result exactly as
+        // it did before. It routes through the same helper so there is one
+        // rule, not two.
+        _pokeLtvGlides(p);
+        (uint256 preDebt, uint256 preColl) = _solvencyPair(p);
+        // [/STEP 0.5]
 
         // [STEP 1: per-asset gates]
         // (a) onboarding-window lock per AUTONOMOUS_COLLATERAL §2/§3.
@@ -1835,8 +1856,8 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
 
         _assertCollateralRateAlignment();
 
-        // [STEP 6: Invariant B — post-op per-position solvency.]
-        _assertPositionSolventPostOp(p);
+        // [STEP 6: Invariant B — post-op per-position solvency (no-worse).]
+        _assertPositionSolventPostOp(p, preDebt, preColl);
     }
 
     // -----------------------------------------------------------------
@@ -1889,6 +1910,16 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
         // path) is routed to the OWNER below (never the operator). No Rust
         // counterpart; excluded from parity audits. Owner-approved 2026-07-06.
         if (!p.exists || !_authorizedFor(p.owner)) revert PositionNotFound(positionId);
+
+        // [STEP 0.5: pin the LTV line, then take the PRE-op reading.]
+        // Owner approval 2026-09-22 (Invariant B no-worse rule). Minting debt
+        // worsens the ratio by construction, so this caller's behaviour is
+        // UNCHANGED — the assert still refuses any under-collateralized
+        // result. This is the caller Invariant B was written for; the no-worse
+        // rule does not loosen it.
+        _pokeLtvGlides(p);
+        (uint256 preDebt, uint256 preColl) = _solvencyPair(p);
+        // [/STEP 0.5]
 
         // [STEP 1: peg path requires a wired Transmuter (Rust:1438-1442).]
         if (pegDebt && address(transmuterForPeg) == address(0)) revert TransmuterNotWired();
@@ -2008,8 +2039,8 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
 
         emit DebtIncreased(p.owner, positionId, borrowAsset, amount);
 
-        // [STEP 10: Invariant B — post-op per-position solvency.]
-        _assertPositionSolventPostOp(p);
+        // [STEP 10: Invariant B — post-op per-position solvency (no-worse).]
+        _assertPositionSolventPostOp(p, preDebt, preColl);
     }
 
     // -----------------------------------------------------------------
@@ -2041,6 +2072,23 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
 
         // [STEP 1: accrue then snapshot]
         _accruePosition(p);
+
+        // [STEP 1.1: pin the LTV line, then take the PRE-op reading.]
+        // Owner approval 2026-09-22, closing parity-audit §3 row 5b: this is
+        // THE call the old absolute assert bricked. After a live LTV drop a
+        // position above the new line could not partial-repay — the one action
+        // that cures it — because the assert refused any result above the
+        // line, regardless of direction. A repay strictly lowers the ratio, so
+        // under the no-worse rule it now always passes. (A 100% repay already
+        // short-circuits: `debtValueUSD == 0` returns early.)
+        // ORDER IS LOAD-BEARING: the reading is taken AFTER `_accruePosition`.
+        // Interest that accrued before the user showed up is not something
+        // their repayment did; charging it to them here would re-create the
+        // brick for any position whose accrued interest exceeds the repayment.
+        _pokeLtvGlides(p);
+        (uint256 preDebt, uint256 preColl) = _solvencyPair(p);
+        // [/STEP 1.1]
+
         uint256 currentDebt = CdpInternal.totalPositionDebt(_loadMemPosition(p));
         // Points hook — Rust `check_volatile_window_and_update` at
         // `positions.rs:701`: after accrue, BEFORE this repay's own debt
@@ -2172,8 +2220,8 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
 
         emit Repaid(positionOwner, positionId, effectiveAmount);
 
-        // [STEP 6: Invariant B — post-op per-position solvency.]
-        _assertPositionSolventPostOp(p);
+        // [STEP 6: Invariant B — post-op per-position solvency (no-worse).]
+        _assertPositionSolventPostOp(p, preDebt, preColl);
     }
 
     // -----------------------------------------------------------------
@@ -2672,6 +2720,15 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
 
         // [STEP 1: accrue + compute close amount]
         _accruePosition(p);
+
+        // [STEP 1.1: pin the LTV line, then take the PRE-op reading.]
+        // Owner approval 2026-09-22 (Invariant B no-worse rule). Taken AFTER
+        // accrual for the same reason as `repay`: interest that predates the
+        // caller is not something their close did.
+        _pokeLtvGlides(p);
+        (uint256 preDebt, uint256 preColl) = _solvencyPair(p);
+        // [/STEP 1.1]
+
         uint256 totalDebt = CdpInternal.totalPositionDebt(_loadMemPosition(p));
         uint256 closeAmount = MembraneMath.mulRatio(clamped, totalDebt, MembraneConstants.DECIMAL_FRACTIONAL);
         // [/STEP 1]
@@ -2830,11 +2887,14 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
 
         _assertCollateralRateAlignment();
 
-        // [STEP 7: Invariant B — post-op per-position solvency.] Skip on a
-        //         100% close — the position has no residual debt and we'd
-        //         just be doing a trivial-zero check.
+        // [STEP 7: Invariant B — post-op per-position solvency (no-worse).]
+        //         Skip on a 100% close — the position has no residual debt and
+        //         we'd just be doing a trivial-zero check.
+        //         Owner approval 2026-09-22: a partial close is repay-shaped,
+        //         so the no-worse rule lets it through whenever it improves
+        //         the ratio — the same cure path repay now has.
         if (clamped != MembraneConstants.DECIMAL_FRACTIONAL) {
-            _assertPositionSolventPostOp(p);
+            _assertPositionSolventPostOp(p, preDebt, preColl);
         }
     }
 
@@ -2862,9 +2922,16 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
             StoredPosition storage p = _positions[positionIds[i]];
             if (!p.exists || p.owner != positionOwner) revert PositionNotFound(positionIds[i]);
             _accruePosition(p);
-            // Invariant B — every position whose state we just touched
-            // must remain solvent under live oracle reads.
-            _assertPositionSolventPostOp(p);
+            // INVARIANT B REMOVED HERE — owner approval 2026-09-22, closing
+            // parity-audit §3 row 5b. Accrual is not an operation the position
+            // chose and it moves no collateral; interest pushing a position
+            // past its line is the EXPECTED pre-liquidation state, not an
+            // invariant breach. Asserting solvency here made `accrue` revert
+            // on exactly the positions that most needed accruing, which — with
+            // `liquidate` gating on the stored snapshot — left them unable to
+            // accrue, unable to partially repay, and unable to be liquidated.
+            // Solvency is enforced where it belongs: at `liquidate`, which now
+            // refreshes the line before its gate (STEP 2.3).
         }
         // [/STEP 1]
 
@@ -5419,9 +5486,82 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
     ///         change since the cap was checked). If anything has drifted
     ///         in a way that produces under-collateralization, this catches it.
     ///
-    /// @dev    Cost: O(numCollateralAssets) per call. Positions typically
-    ///         have 1-3 collateral types; not a performance concern.
-    function _assertPositionSolventPostOp(StoredPosition storage p) internal view {
+    ///         OWNER APPROVAL 2026-09-22 ("yes") — NO-WORSE RULE. This assert
+    ///         used to be absolute: any position above the LIVE line reverted,
+    ///         whatever the operation did. Combined with master's liquidation
+    ///         gate reading the STORED snapshot, that BRICKED a position after
+    ///         a live LTV drop (`docs/LTV-CHANGE-PARITY-AUDIT.md` §3 row 5b):
+    ///         partial repay reverted here, `accrue` reverted here, and
+    ///         `liquidate` still saw the stale snapshot and called it solvent —
+    ///         so the borrower could neither cure nor be cured. `withdraw`
+    ///         reverted too, removing the last escape.
+    ///
+    ///         The fix is to gate on the DIRECTION of the change, not on the
+    ///         level: revert only when the position is under-collateralized
+    ///         AND this operation made the ratio WORSE. An operation that
+    ///         improves an already-bad position — a partial repay, a deposit —
+    ///         is the cure path and must always be allowed. `increaseDebt` and
+    ///         `withdraw` worsen by construction, so their behaviour is
+    ///         unchanged; they revert exactly as before.
+    ///
+    ///         `accrue` drops the assert entirely (see {accrue}): interest on
+    ///         an underwater position is the EXPECTED pre-liquidation state,
+    ///         not an invariant breach, and liquidation is what enforces
+    ///         solvency there.
+    ///
+    /// @dev    Cost: O(numCollateralAssets) per call, now paid twice (pre and
+    ///         post). Positions typically have 1-3 collateral types.
+    ///         The caller MUST capture `preDebt`/`preColl` via
+    ///         {_solvencyPair} BEFORE mutating, and MUST have called
+    ///         {_pokeLtvGlides} first so both readings see the same line.
+    function _assertPositionSolventPostOp(StoredPosition storage p, uint256 preDebt, uint256 preColl)
+        internal
+        view
+    {
+        (uint256 debtValueUSD, uint256 collateralBackedUSD) = _solvencyPair(p);
+        if (debtValueUSD == 0) return; // no debt → trivially solvent
+        if (debtValueUSD <= collateralBackedUSD) return; // solvent → nothing to say
+        if (!_ratioWorsened(preDebt, preColl, debtValueUSD, collateralBackedUSD)) return;
+        revert PositionUnsolventPostOp(p.position_id, debtValueUSD, collateralBackedUSD);
+    }
+
+    /// @dev Is `postDebt/postColl > preDebt/preColl`? Compared by
+    ///      cross-multiplication so no division rounds the answer.
+    ///      Overflow: both operands are USD WAD values bounded by
+    ///      (token amount × price), realistically < 2^160 each, so the
+    ///      products stay far inside 256 bits.
+    ///      Zero-denominator cases are explicit rather than implicit because
+    ///      "no collateral" is a real state here (a fully-withdrawn position
+    ///      carrying residual debt), and treating it as 0/0 would silently
+    ///      let debt grow against nothing.
+    function _ratioWorsened(uint256 preDebt, uint256 preColl, uint256 postDebt, uint256 postColl)
+        private
+        pure
+        returns (bool)
+    {
+        if (postColl == 0) {
+            // Post ratio is infinite: worse than any finite pre ratio, and
+            // worse than an infinite pre ratio only if the debt grew.
+            return preColl != 0 || postDebt > preDebt;
+        }
+        if (preColl == 0) {
+            // Pre ratio was infinite (had debt, no backing) ⇒ a finite post
+            // ratio is an improvement. Pre had NO debt either ⇒ this op
+            // created debt against nothing, which is a worsening.
+            return preDebt == 0;
+        }
+        return postDebt * preColl > preDebt * postColl;
+    }
+
+    /// @notice The Invariant-B measurement, split out so a caller can take the
+    ///         PRE-op reading with exactly the same arithmetic the post-op
+    ///         assert uses. Live oracle + live `currentMaxLTV` reads,
+    ///         deliberately independent of any cached `max_borrow_LTV`.
+    function _solvencyPair(StoredPosition storage p)
+        internal
+        view
+        returns (uint256 debtValueUSD, uint256 collateralBackedUSD)
+    {
         // [STEP 1] Sum the post-state debt from the in-storage segments.
         uint256 debtCdt = p.pending_interest;
         for (uint256 i = 0; i < p.rate_segments.length; ++i) {
@@ -5430,22 +5570,21 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
         for (uint256 i = 0; i < p.peg_rate_segments.length; ++i) {
             debtCdt += p.peg_rate_segments[i].amount;
         }
-        if (debtCdt == 0) return; // no debt → trivially solvent
+        // No debt → both legs stay 0, which `_assertPositionSolventPostOp`
+        // reads as "trivially solvent" and `_ratioWorsened` never sees.
+        if (debtCdt == 0) return (0, 0);
 
         // [STEP 2] Convert debt to USD via the live credit-price reader.
         // The reader has a 3-tier fallback (oracle → snapshot → peg) so it
         // cannot DoS; worst case it returns the peg (1e18) and the check
         // proceeds against a 1:1 valuation.
         uint256 creditPrice = _creditPriceForController();
-        uint256 debtValueUSD = MembraneMath.mulRatio(
-            debtCdt, creditPrice, MembraneConstants.DECIMAL_FRACTIONAL
-        );
+        debtValueUSD = MembraneMath.mulRatio(debtCdt, creditPrice, MembraneConstants.DECIMAL_FRACTIONAL);
 
         // [STEP 3] Re-derive the collateral-backed USD from scratch using
         // LIVE oracle + LIVE currentMaxLTV reads. Deliberately INDEPENDENT
         // of any cached `max_borrow_LTV` on the position so cap-formula
         // bugs in `increaseDebt` cannot mask under-collateralization.
-        uint256 collateralBackedUSD = 0;
         for (uint256 i = 0; i < p.collateral_assets.length; ++i) {
             CdpInternal.CAsset memory c = p.collateral_assets[i];
             uint256 price = 0;
@@ -5466,10 +5605,6 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
                 MembraneConstants.DECIMAL_FRACTIONAL
             );
             collateralBackedUSD += collateralValueAtMaxLtv;
-        }
-
-        if (debtValueUSD > collateralBackedUSD) {
-            revert PositionUnsolventPostOp(p.position_id, debtValueUSD, collateralBackedUSD);
         }
     }
 
@@ -5527,12 +5662,25 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
         mp.total_interest_accrued = p.total_interest_accrued;
     }
 
+    /// @dev OWNER RULING 2026-09-22 (LTV change cap): poke the registry's glide
+    ///      BEFORE reading it. `Collateral.currentMaxLTV` is a pure view that
+    ///      never advances its own window, so without the poke a position
+    ///      would settle against a line that stopped moving whenever the asset
+    ///      was last touched — reintroducing, one window at a time, exactly the
+    ///      stale-snapshot drift this refresh exists to remove.
+    ///      `pokeLtv` is idempotent and writes ONLY on a real state change, so
+    ///      the steady-state cost here is a call + two SLOADs per denom.
     /// @notice Advance every one of this position's denoms' LTV glides.
-    /// @dev    OWNER RULING 2026-09-22. `Collateral.currentMaxLTV` is a pure
-    ///         view that never advances its own window, so without a poke the
-    ///         line would freeze between touches — the stale-snapshot drift
-    ///         again. After ONE poke the glide is idempotent for the rest of
-    ///         the block, which fixes the live line for the whole transaction.
+    /// @dev    OWNER RULING 2026-09-22. TWO jobs, both load-bearing:
+    ///         (1) `Collateral.currentMaxLTV` is a pure view that never
+    ///             advances its own window, so without a poke the line would
+    ///             freeze between touches — the stale-snapshot drift again.
+    ///         (2) After ONE poke the glide is idempotent for the rest of the
+    ///             block, which FIXES the live line for the whole transaction.
+    ///             The Invariant-B no-worse rule depends on that: pre- and
+    ///             post-op solvency must be measured against the same line, or
+    ///             a line that moved mid-tx gets blamed on the operation.
+    ///             Callers that capture a pre-op reading MUST call this first.
     ///         `pokeLtv` writes nothing when the asset is stable, so the
     ///         steady-state cost is a call plus two SLOADs per denom.
     function _pokeLtvGlides(StoredPosition storage p) internal {
