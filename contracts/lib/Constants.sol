@@ -181,6 +181,65 @@ library MembraneConstants {
     ///         the global `MAX_LTV_HARD_CAP`.
     uint256 internal constant MAX_STARTING_LTV = 4e17;
 
+    // -----------------------------------------------------------------
+    // LTV change cap — the per-asset max-LTV glide
+    // (OWNER RULING 2026-09-22; PORT-ONLY, N4. Register:
+    //  audit/artifacts-2026-07/03-KNOWN-BY-DESIGN.md "Collateral LTV glide";
+    //  memo docs/LTV-CHANGE-PARITY-AUDIT.md §7.)
+    // -----------------------------------------------------------------
+
+    /// @notice 5 percentage points (5e16 WAD, ABSOLUTE — not a fraction of the
+    ///         live value) — the most an asset's effective max LTV may move
+    ///         per `LTV_GLIDE_PERIOD_S`, SYMMETRIC in both directions.
+    ///
+    ///         OWNER RULING 2026-09-22: "It should be a 5% change cap" +
+    ///         "I want defaults", replacing the 2026-09-20 bare 14-day
+    ///         decrease delay. Symmetry follows the 2026-07-25 supply-cap
+    ///         precedent (`DiscoCapVoting.MAX_CAP_MOVE_PER_PERIOD_WAD`):
+    ///         nothing jumps, in either direction.
+    ///
+    ///         ABSOLUTE, not relative, because the quantity being limited is
+    ///         itself a ratio in [0, 96%] — a 5% RELATIVE move would be
+    ///         4.8 pp at the cap and 1 pp at a 20% bootstrap LTV, i.e. the
+    ///         assets with the least Disco coverage would be the ones allowed
+    ///         to move slowest out of a bad listing. A flat 5 pp gives every
+    ///         asset the same, legible, borrower-facing guarantee.
+    ///
+    ///         WHAT IT BOUNDS (see specs/CAPITAL_LOSS_SURFACE.md row COL-G1):
+    ///         the day-90 onboarding expiry, the 1000-MBRN Disco supply-floor
+    ///         cliff (both directions) and an auction slash all used to move
+    ///         `currentMaxLTV` by an unbounded step in ONE block. Each now
+    ///         ramps at ≤ 5 pp / 14 d, so a borrower's liquidation line can
+    ///         never be pulled out from under them faster than that.
+    uint256 internal constant MAX_LTV_MOVE_PER_PERIOD = 5e16;
+
+    /// @notice 14 days — the window over which one full
+    ///         `MAX_LTV_MOVE_PER_PERIOD` allowance is delivered, linearly.
+    ///
+    ///         It is a WINDOW, not a cadence and not an accrual rate: a move
+    ///         is COMMITTED at the start of a window and glides in over the
+    ///         14 days. Idle time banks nothing — an asset left un-poked for a
+    ///         year cannot then jump 26 windows' worth (contrast
+    ///         `DiscoCapVoting.MAX_ACCRUAL_S`, which solves the same problem
+    ///         for a rate-shaped glide).
+    ///
+    ///         OWNER RULING 2026-09-22, in-window DIRECTION LOCK, verbatim:
+    ///         "the LTV can move within the update window but it can't move
+    ///         lower if it's moving down and it can't move higher if it's
+    ///         moving up; it can pull back but it can't push harder in either
+    ///         direction." So inside an open window the committed offset may
+    ///         only shrink toward zero (a recovery applies immediately) and
+    ///         never grow; a direction flip zeroes it and the reverse move
+    ///         waits for the next window.
+    ///
+    ///         14 d matches the Quint `ltv_switching_period` and the
+    ///         `DiscoCapVoting.COMMITMENT_PERIOD_S` deposit-age bar. NOTE it
+    ///         is NOT the Disco unstaking period, which deploys at 7 d
+    ///         (`script/DeployFullSystem.s.sol`) — that rationale, asserted on
+    ///         the board 2026-09-20, was corrected by the 2026-09-21 parity
+    ///         audit and must not be repeated.
+    uint256 internal constant LTV_GLIDE_PERIOD_S = 14 days;
+
     /// @notice 1,000 MBRN (raw 18-dec) — the minimum trusted Disco backing
     ///         supply below which `LtvDisco.queryAverageLTV` returns 0 so
     ///         `Collateral.currentMaxLTV` falls back to the conservative

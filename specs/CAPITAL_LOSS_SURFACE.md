@@ -375,3 +375,33 @@ were never ruled, and the branch's own measurement says engine + G4 +
 stable-collateral is ≈510 B OVER EIP-170. They were reverted out of this merge;
 their capital-loss row (`armer_fee_share` at 10_000 starving the closer) must be
 written BEFORE they land, per the row-before-handler rule.
+
+## COL-G. The LTV change cap — per-asset max-LTV glide (owner ruling 2026-09-22)
+
+OWNER RULING 2026-09-22 (`AGENT_BOARD.md`, entry "LTV changes get a 5% CHANGE
+CAP"): an asset's effective max LTV (`Collateral.currentMaxLTV`) is rate-limited
+to **5 percentage points per 14-day window, absolute and SYMMETRIC**, replacing
+the 2026-09-20 bare 14-day decrease delay. In-window direction lock, verbatim:
+*"the LTV can move within the update window but it can't move lower if it's
+moving down and it can't move higher if it's moving up; it can pull back but it
+can't push harder in either direction."*
+
+PORT-ONLY (N4): matches neither the Quint per-deposit switching intent nor any
+committed Rust. Register: `audit/artifacts-2026-07/03-KNOWN-BY-DESIGN.md`
+("Collateral LTV glide"); memo `docs/LTV-CHANGE-PARITY-AUDIT.md` §7.
+
+Rows written BEFORE the handler, per N2. This is a MITIGATION of an existing
+uncapped surface, not a new lever — but it is two-sided (N10/N11), so the value
+it can BLOCK is rowed alongside the value it protects.
+
+| # | Organ / Contract | Action / Param | Loss mechanism | Required mitigation | Design anchor |
+|---|---|---|---|---|---|
+| COL-G1 | Collateral | `MAX_LTV_MOVE_PER_PERIOD` (5e16) / `LTV_GLIDE_PERIOD_S` (14 d) — `Constants.sol`, code-immutable, not a config field | TWO-SIDED (N10). **(a) What the glide PREVENTS (the pre-existing loss):** before this ruling `currentMaxLTV` could fall by an unbounded step in ONE block — the 1000-MBRN Disco supply-floor cliff drops 90% → `temp_ltv` (≤40%) instantly (`LtvDisco.queryAverageLTV`), an auction slash lowers the MBRN/VT ratio with no smoothing, and `setAssetLtvSupplyFloor` is an untimelocked owner lever until renounce. Any of those made every borrower above the new line instantly liquidatable with **zero** cure time, paying a liquidation fee on value they had no opportunity to defend. The glide bounds that to 5 pp per 14 d, so a borrower always has ≥14 d of notice per 5 pp of line. **(b) What the glide can COST:** it is symmetric, so a RISE is also rate-limited — an asset whose Disco backing recovers stays at a lower line for up to `ceil(Δ/5pp)` windows, during which borrowers have less capacity than the risk model says they have earned. That is a capacity cost, never a principal loss, and it is the price of (a). **(c) In-window pull-back revokes an unearned partial rise:** when an up-glide is in flight and the target crashes past `applied`, `committed` snaps to 0, which drops `currentMaxLTV` back to `applied` in one block — up to 5 pp, instantly. It can never go BELOW `applied` (the last settled line), so the durable line still moves at most 5 pp per window; but the instantaneous drop from an in-flight peak can reach ~10 pp within one period. This is the ruling's explicit intent ("it can pull back"), and it only ever revokes an increase that had not yet settled. | **CAP** (code-immutable constants — no owner, governance or timelock path writes either one; `updateAsset` has no field for them and `Collateral._applyConfigChange` reverts `UnknownConfigField` for every field). **CAP** again on magnitude: `_clampMove` bounds `\|committed\|` ≤ 5e16 at every write, and `applied` only moves at a window close, so the settled line is bounded by construction, not by caller discipline. **WIN** (the 14-day window IS the exit window the top-level invariant asks for — it is permissionlessly observable via `LtvGlideUpdated` / `ltvGlideOf` / `pendingLtvMove` before it takes effect). NOT **TL**/**GOV**: there is deliberately no admin in this path at all — `pokeLtv` is permissionless and the only thing any caller can do is move `currentMaxLTV` CLOSER to `targetMaxLTV`, never past it and never faster. | owner ruling 2026-09-22; `Collateral.pokeLtv`, `Collateral.currentMaxLTV`, `Collateral._seedGlide`; `Constants.MAX_LTV_MOVE_PER_PERIOD`, `Constants.LTV_GLIDE_PERIOD_S` |
+| COL-G2 | Cdp | Liquidation now reads the GLIDED line: `liquidate` calls `_refreshLtvFromCollateral` (which pokes) BEFORE `CdpInternal.insolvent` | TWO-SIDED (N10), and it moves value in BOTH directions relative to master. **(a)** Master liquidated off a STORED `CAsset.max_LTV` snapshot refreshed only at deposit/withdraw (parity audit row 5, `docs/LTV-CHANGE-PARITY-AUDIT.md`). A stale HIGH line let an insolvent position escape liquidation until it was touched — bad debt the protocol eats. **(b)** A stale LOW line (after the real LTV rose) let a SOLVENT borrower be liquidated on a line the protocol no longer applies — a direct, wrongful principal loss to that borrower, paid as a liquidation fee. Refreshing before the gate closes both. **(c)** The residual cost: liquidation is now sensitive to the glide, so the exact block at which a position becomes liquidatable is determined by a permissionless `pokeLtv` that a liquidator may front-run. That buys the liquidator at most the difference between the un-poked and poked line — bounded by the same 5 pp, and the poke moves the line only toward a target the liquidator cannot influence. | **CAP** (the 5 pp / 14 d bound of COL-G1 is what makes the refresh safe to put on the hot path: an un-poked position can never be surprised by more than one window's worth of line movement). **N/A** for admin mitigation — no admin is involved. Residual (c) is accepted: a liquidator poking to make a position liquidatable is doing the protocol's work, and cannot poke past `targetMaxLTV`. | owner ruling 2026-09-22; `Cdp.liquidate`, `Cdp._refreshLtvFromCollateral` |
+
+**Explicitly NOT closed by this ruling (chips stand):** the `repay`/`accrue`
+post-op brick (parity-audit row 5b — `_assertPositionSolventPostOp` reads the
+LIVE line while master's `liquidate` read the stored snapshot). The glide does
+not remove that shape; it BOUNDS its exposure to one window's 5 pp, because the
+live line can no longer sprint away from the stored one. A repro test and a fix
+remain owed.
