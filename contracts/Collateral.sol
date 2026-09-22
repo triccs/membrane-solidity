@@ -89,42 +89,6 @@ contract Collateral is MembraneAccessControl, ReentrancyGuard {
     ///         distinguish "no record" from "record with zero values".
     mapping(bytes32 => bool) public assetExists;
 
-    // -----------------------------------------------------------------
-    // LTV CHANGE CAP — the per-asset max-LTV glide
-    // OWNER RULING 2026-09-22. PORT-ONLY (N4): matches neither the Quint
-    // per-deposit switching intent nor any committed Rust — see
-    // audit/artifacts-2026-07/03-KNOWN-BY-DESIGN.md and
-    // docs/LTV-CHANGE-PARITY-AUDIT.md §7.
-    // -----------------------------------------------------------------
-
-    /// @notice Per-asset glide state. `targetMaxLTV` is where the asset's LTV
-    ///         WANTS to be (onboarding window / Disco / cap clamp);
-    ///         `currentMaxLTV` is where it is ALLOWED to be right now.
-    /// @dev    Packs into two slots: {applied, committed} then
-    ///         {windowStart, seeded}.
-    struct LtvGlide {
-        /// @dev The settled LTV at the start of the open window (WAD).
-        ///      Bounded by the asset's `max_ltv_cap`, so uint128 is ample.
-        uint128 applied;
-        /// @dev The SIGNED WAD offset committed for this window.
-        ///      `|committed| <= MAX_LTV_MOVE_PER_PERIOD` at every write.
-        ///      Positive = the line is gliding up, negative = down, zero =
-        ///      no move in flight.
-        int128 committed;
-        /// @dev When the open window started. The window ends at
-        ///      `windowStart + LTV_GLIDE_PERIOD_S`.
-        uint64 windowStart;
-        /// @dev False only for an asset registered before this mechanism
-        ///      existed (none on any live deployment — `_registerAsset`
-        ///      seeds every path). `currentMaxLTV` degrades to
-        ///      `targetMaxLTV` when false, so the fallback is the old
-        ///      behaviour rather than a revert or a zero LTV.
-        bool seeded;
-    }
-
-    /// @notice asset ⇒ glide state. Read through {ltvGlideOf}.
-    mapping(bytes32 => LtvGlide) internal _ltvGlide;
-
     /// @notice Ordered list of every registered asset. Append-only — used by
     ///         `peersForOnboarding` to enumerate the eligible peer set
     ///         (onboarded AND out-of-window) for Phase O.1.A's
@@ -191,6 +155,52 @@ contract Collateral is MembraneAccessControl, ReentrancyGuard {
     ///         Bounded scanning still POPS what it inspects, so a poisoned
     ///         prefix drains a few entries per call instead of blocking forever.
     uint256 internal constant MAX_FREE_LIST_SCAN = 5;
+
+    // NOTE ON PLACEMENT: this block is declared LAST, after every
+    // pre-existing state variable, so adding it moved NO existing
+    // storage slot. `Collateral` is deployed with a direct `new`
+    // (no proxy), so layout is not upgrade-critical — but
+    // `test/gas-audit/MembraneLiquidateGas.t.sol` pokes
+    // `discoOracle` through a HARD-CODED slot index with `vm.store`,
+    // and inserting these two slots next to the asset registry (where
+    // they logically belong) silently broke that fixture's setUp.
+    // Append here; keep the reading order by following the section
+    // comments, not the declaration order.
+    // -----------------------------------------------------------------
+    // LTV CHANGE CAP — the per-asset max-LTV glide
+    // OWNER RULING 2026-09-22. PORT-ONLY (N4): matches neither the Quint
+    // per-deposit switching intent nor any committed Rust — see
+    // audit/artifacts-2026-07/03-KNOWN-BY-DESIGN.md and
+    // docs/LTV-CHANGE-PARITY-AUDIT.md §7.
+    // -----------------------------------------------------------------
+
+    /// @notice Per-asset glide state. `targetMaxLTV` is where the asset's LTV
+    ///         WANTS to be (onboarding window / Disco / cap clamp);
+    ///         `currentMaxLTV` is where it is ALLOWED to be right now.
+    /// @dev    Packs into two slots: {applied, committed} then
+    ///         {windowStart, seeded}.
+    struct LtvGlide {
+        /// @dev The settled LTV at the start of the open window (WAD).
+        ///      Bounded by the asset's `max_ltv_cap`, so uint128 is ample.
+        uint128 applied;
+        /// @dev The SIGNED WAD offset committed for this window.
+        ///      `|committed| <= MAX_LTV_MOVE_PER_PERIOD` at every write.
+        ///      Positive = the line is gliding up, negative = down, zero =
+        ///      no move in flight.
+        int128 committed;
+        /// @dev When the open window started. The window ends at
+        ///      `windowStart + LTV_GLIDE_PERIOD_S`.
+        uint64 windowStart;
+        /// @dev False only for an asset registered before this mechanism
+        ///      existed (none on any live deployment — `_registerAsset`
+        ///      seeds every path). `currentMaxLTV` degrades to
+        ///      `targetMaxLTV` when false, so the fallback is the old
+        ///      behaviour rather than a revert or a zero LTV.
+        bool seeded;
+    }
+
+    /// @notice asset ⇒ glide state. Read through {ltvGlideOf}.
+    mapping(bytes32 => LtvGlide) internal _ltvGlide;
 
     // -----------------------------------------------------------------
     // Errors
