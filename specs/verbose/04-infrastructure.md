@@ -814,13 +814,16 @@ Proof obligation (**COL-11**, PORT-ONLY, owner-ruled 2026-09-17/19):
 (`Collateral.sol:333`) and `updateAsset` (`Collateral.sol:315`)). No Rust
 analogue — see §3.2.
 
-### 3.5 `currentMaxLTV(asset)` — the dynamic LTV view
+### 3.5 `targetMaxLTV(asset)` / `currentMaxLTV(asset)` — the dynamic LTV views
 
-`Collateral.sol:435-452`. The protocol's max-LTV is **computed**, not
-stored:
+`Collateral.sol:511-541` / `:544-556`. The protocol's max-LTV is **computed**,
+not stored — and since the 2026-09-22 ruling it is computed in TWO layers:
+`targetMaxLTV` is where the asset's LTV wants to be, `currentMaxLTV` is where
+it is allowed to be right now. **Every solvency, borrowing and liquidation
+path reads `currentMaxLTV`.** `targetMaxLTV` is a goal, never a gate.
 
 ```
-currentMaxLTV(asset) =
+targetMaxLTV(asset) =
     require assetExists[asset]                       ── else AssetNotRegistered
     let p := assets[asset]
     if now < p.onboarding_window_end                  then p.temp_ltv
@@ -830,7 +833,89 @@ currentMaxLTV(asset) =
         if ltv == 0                                   then p.temp_ltv
         if ltv > p.max_ltv_cap                        then p.max_ltv_cap
         else                                              ltv
+
+currentMaxLTV(asset) =
+    let g := ltvGlide[asset]
+    if !g.seeded                                      then targetMaxLTV(asset)
+    else clamp(
+        g.applied + g.committed * min(1, (now - g.windowStart) / P),
+        0, assets[asset].max_ltv_cap)
 ```
+
+#### 3.5bis The LTV change cap (OWNER RULING 2026-09-22) — PORT-ONLY
+
+`P = LTV_GLIDE_PERIOD_S = 14 days`; `STEP = MAX_LTV_MOVE_PER_PERIOD = 5e16`
+(5 percentage points, ABSOLUTE), both code constants in `Constants.sol` with
+no owner, governance or timelock write path. Per-asset state
+`LtvGlide {uint128 applied, int128 committed, uint64 windowStart, bool seeded}`
+(`Collateral.sol:100-140`).
+
+Owner, verbatim, on what may happen inside an open window: *"the LTV can move
+within the update window but it can't move lower if it's moving down and it
+can't move higher if it's moving up; it can pull back but it can't push harder
+in either direction."*
+
+`pokeLtv(asset)` (`Collateral.sol:592-663`) — PERMISSIONLESS, idempotent, and
+it writes ONLY on a real state change (it sits on the liquidation hot path):
+
+```
+pokeLtv(asset):
+    target := targetMaxLTV(asset)              ── reverts if unregistered
+    g      := ltvGlide[asset]
+    if !g.seeded:                              applied := target; committed := 0
+                                               windowStart := now; seeded := true
+    elif now >= g.windowStart + P:             ── SETTLE, then arm the next
+        applied := g.applied + g.committed     ── the ONLY write to `applied`
+        committed := clamp(target - applied, ±STEP)
+        windowStart := now
+    elif g.committed == 0:                     ── open window, nothing in flight
+        desired := clamp(target - g.applied, ±STEP)
+        if desired != 0: committed := desired; windowStart := now
+    else:                                      ── REVISE TOWARD ZERO ONLY
+        desired := clamp(target - g.applied, ±STEP)
+        committed := g.committed > 0 ? max(0, min(g.committed, desired))
+                                     : min(0, max(g.committed, desired))
+        ── windowStart UNCHANGED: a pull-back must not buy a longer runway
+```
+
+Every write emits `LtvGlideUpdated(denom, applied, committed, windowStart)`, so
+the event stream is the exact history of the asset's liquidation line.
+`ltvGlideOf(asset)` and `pendingLtvMove(asset)` are PORT-ONLY lens/app reads.
+
+**Seeding (load-bearing).** `_registerAsset` (`Collateral.sol:383-412`) seeds
+`applied = temp_ltv` on EVERY path — genesis constructor,
+`addAssetAtInstantiate`, autonomous `maybeOnboard`. Consequence, and the point
+of the ruling: the **day-90 onboarding expiry**, the **1000-MBRN Disco
+supply-floor cliff in both directions**, and an **auction slash** all RAMP
+instead of stepping. An asset whose glide is NOT seeded silently degrades to
+the old instant-jump behaviour, which is why an unseeded registration path is
+a defect, not a fallback.
+
+**What is bounded, exactly.** `applied` moves only at a window close, so the
+SETTLED line provably moves ≤ 5 pp per 14 d in both directions. The LIVE line
+sits within one STEP of `applied` and can drop back to `applied` in a single
+block when an in-flight, not-yet-settled RISE is revoked by a pull-back — so
+across a direction flip the live line can fall by up to ~2 × STEP inside one
+window. It can NEVER fall below `applied`. That asymmetry is the ruling's "it
+can pull back", is rowed as `CAPITAL_LOSS_SURFACE` COL-G1(c), and is tested as
+stated rather than against a bound the code does not meet
+(`test/Collateral.ltvGlide.t.sol`).
+
+**Consumers must crank.** `currentMaxLTV` is a pure view and never advances its
+own window; an un-poked asset holds its last glided value indefinitely (banking
+elapsed windows would reintroduce the jump). `Cdp._pokeLtvGlides` runs on every
+line-reading path — `deposit` STEP 2.4, `withdraw`, `liquidate` STEP 2.3, and
+the Invariant-B pre-readings — so ordinary protocol activity is the crank. One
+poke fixes the line for the rest of the transaction.
+
+**PORT-ONLY (N4), all three sources disagree** (`docs/LTV-CHANGE-PARITY-AUDIT.md`):
+committed Rust has no delay and no step (the CDP reads a static owner-set
+`max_LTV`, `cdp/src/query.rs:795-797`); Quint models a per-DEPOSIT 14-day
+lower-slot intent, a different object (`ltv_disco.qnt:17-21`); the untracked
+Rust `ltv_updater.rs` lets a staged decrease DEEPEN, which this forbids. The
+Quint tree is NOT edited to match. Register:
+`audit/artifacts-2026-07/03-KNOWN-BY-DESIGN.md`; `SPEC_MAP` row
+`COL.port.ltv_glide`.
 
 **Owner-ruled 2026-09-19, PORT-ONLY:** the clamp is now against THIS asset's
 own `max_ltv_cap` (`Collateral.sol:449-451`), not a single global ceiling —
@@ -2093,7 +2178,10 @@ execution OR an invariant lemma).
 | COL-3 | `_registerAsset` defaults `max_ltv_cap == 0 ⇒ MAX_LTV_HARD_CAP` (90%), rejects `max_ltv_cap > NO_DELAY_LTV_HARD_CAP` (96%, `LtvCapOutOfRange`), and rejects `temp_ltv > max_ltv_cap` (owner-ruled 2026-09-19: bound moved from the flat 90% to the ASSET's own cap) | `_registerAsset` | T |
 | COL-4 | `addAssetAtInstantiate` rejects non-zero `onboarding_window_end` | entry | T |
 | COL-5 | `addAssetAutonomous` stamps `window_end = now + 90 days` regardless of input | entry | E |
-| COL-6 | `currentMaxLTV` returns `temp_ltv` during window, else Disco-driven value, capped at the ASSET's own `max_ltv_cap` (owner-ruled 2026-09-19; was the flat `MAX_LTV_HARD_CAP`) | `currentMaxLTV` | M |
+| COL-6 | `targetMaxLTV` returns `temp_ltv` during window, else Disco-driven value, capped at the ASSET's own `max_ltv_cap` (owner-ruled 2026-09-19; was the flat `MAX_LTV_HARD_CAP`). Renamed from `currentMaxLTV` by the 2026-09-22 ruling — semantics unchanged. | `targetMaxLTV` | M |
+| COL-7 | `currentMaxLTV` = `applied + committed x min(1, elapsed/14d)`, clamped to `[0, max_ltv_cap]`; the SETTLED line `applied` moves at most 5e16 per 14 d in BOTH directions, and `|committed| <= 5e16` at every write (owner ruling 2026-09-22; PORT-ONLY). §3.5bis | `currentMaxLTV`, `pokeLtv` | M |
+| COL-8 | `pokeLtv` is permissionless, idempotent, and may only move `currentMaxLTV` TOWARD `targetMaxLTV`; inside an open window `committed` may only shrink toward 0 and `windowStart` is not reset (the direction lock). §3.5bis | `pokeLtv` | M |
+| COL-9 | Every registration path seeds the glide with `applied = temp_ltv` — an unseeded asset degrades to the old instant-jump behaviour, so this is a correctness requirement, not a default. §3.5bis | `_registerAsset` -> `_seedGlide` | M |
 | COL-7 | `requireWithdrawAllowed` reverts iff in window | entry | T |
 | COL-8 | `requireBorrowAllowed` reverts iff in window AND `totalAfter > lentIntoTranche` | entry | T |
 | COL-9 | `isValidCollateral(0)` returns false | entry | T (vacuous) |

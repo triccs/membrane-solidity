@@ -571,7 +571,17 @@ Participates in invariants: `inv_max_premium_within_bounds`,
   - `Tokenfactory.send(token, clone, credited)` + `IPositionCustody(clone)
     .syncIn(token)` iff the denom is custodied AND the position is already
     isolated (2026-09-19 routing above). Never `pullIn`.
+  - `Collateral.pokeLtv(denom)` for every denom already on the position, at
+    STEP 1.5 (before the pre-op Invariant-B reading) and again for every
+    position denom at STEP 2.4 via `_refreshLtvFromCollateral`. Permissionless
+    and idempotent; one poke fixes the line for the whole transaction
+    (owner ruling 2026-09-22, `04-infrastructure.md` §3.5bis).
   - `Collateral.currentMaxLTV(f.denom)` iff `collateral != address(0)`.
+  - `_refreshLtvFromCollateral(p)` at STEP 2.4 — refreshes `max_LTV`,
+    `max_borrow_LTV` and `max_threshold_to_delay` for ALL of the position's
+    denoms, not only the deposited ones. Before 2026-09-22 a mixed-collateral
+    position carried a stale line on every entry it did not deposit into
+    (`docs/LTV-CHANGE-PARITY-AUDIT.md` §3 row 5c).
   - `Collateral.requireSameCollateralClass(existingDenom0, f.denom)` iff the
     fund is a new-denom push AND the position already has ≥1 entry AND
     `collateral != address(0)` (owner-ruled 2026-09-17/19, PORT-ONLY).
@@ -811,7 +821,21 @@ Participates in invariants: `inv_max_premium_within_bounds`,
   - Position exists; owner matches.
   - Post-unfreeze grace: if `freezeTimer.endTime != 0` and `now <
     freezeTimer.endTime + 1h`, revert `LiquidationGraceActive`.
-  - `_accruePosition(p)`; `(bool frozen,) = _frozenCollateralIdx(positionId)`
+  - `_accruePosition(p)`.
+  - **STEP 2.3 (LTV refresh before the gate — owner ruling 2026-09-22):**
+    `_refreshLtvFromCollateral(p)` pokes every denom's glide and rewrites the
+    position's `max_LTV` / `max_borrow_LTV` / `max_threshold_to_delay`.
+    Before this, `liquidate` gated on a STORED snapshot refreshed only by
+    `deposit`/`withdraw`, and the staleness moved real value in BOTH
+    directions (`CAPITAL_LOSS_SURFACE` COL-G2): a stale HIGH line let an
+    insolvent position dodge liquidation until someone touched it — bad debt
+    the protocol eats — and a stale LOW line liquidated a SOLVENT borrower on
+    a line the protocol no longer applied. The gate below, the engine's
+    `avgMaxLtv` (read from these same stored fields) and the post-op asserts
+    now all see ONE line. Safe on this hot path because the glide bounds the
+    refresh to at most one window's 5 pp, and `pokeLtv` writes nothing when
+    the asset is stable (`04-infrastructure.md` §3.5bis).
+  - `(bool frozen,) = _frozenCollateralIdx(positionId)`
     (STEP 2.5) snapshots the freeze verdict BEFORE the engine runs — used to
     pick `_liquidationPrices` (frozen entries priced 0) vs `_resolvePrices`,
     and threaded through the whole call as the `frozen` local. `CdpInternal.insolvent(mp(p), prices)`
@@ -2017,7 +2041,8 @@ clone recycling".
 | Name | Predicate | Proof obligation | Cost | Runtime |
 |---|---|---|---|---|
 | `inv_position_solvent_before_mint` | Pre-condition: for every position `p` after `increaseDebt`, `¬insolvent(p)` | `increaseDebt` STEP 6 reverts if `insolvent(mp(p), prices)` | structural | no-op |
-| **Invariant B** — `inv_position_solvent_post_op` | For every position `p` at the END of every state-mutating position-touching external (`deposit`, `withdraw`, `increaseDebt`, `repay`, `closePosition`, `liquidate`, `accrue`): `debt(p) × creditPrice ≤ ∑_i collateral_amount_i × oracle.getPrice(asset_i) × collateral.currentMaxLTV(asset_i)`. Re-derived from scratch with LIVE oracle + LIVE max-LTV reads (independent of cached `max_borrow_LTV` on the position). | `_assertPositionSolventPostOp(p)` reverts with `PositionUnsolventPostOp(positionId, debtUsd, backedUsd)`. Cost: O(`p.collateral_assets.length`), typically 1–3. | structural | revert |
+| **Invariant B** — `inv_position_solvent_post_op` | **NO-WORSE FORM (owner approval 2026-09-22).** For every position `p` at the END of `deposit`, `withdraw`, `increaseDebt`, `repay` and a partial `closePosition` (NOT `liquidate` — see V-CDP-B2; NOT `accrue` — assert removed 2026-09-22): the transaction reverts iff `debtValueUSD > collateralBackedUSD` **AND** the operation RAISED the ratio `debtValueUSD / collateralBackedUSD` versus the pre-op reading. Both readings use the same helper `_solvencyPair` — LIVE oracle + LIVE `currentMaxLTV`, independent of cached `max_borrow_LTV` — and the pre reading is taken after `_pokeLtvGlides` so both see the SAME line, and after `_accruePosition` on `repay`/`closePosition` so pre-existing interest is not charged to the repayer. Comparison is by cross-multiplication (`postDebt × preColl > preDebt × postColl`), no division. | `_assertPositionSolventPostOp(p, preDebt, preColl)` reverts with `PositionUnsolventPostOp(positionId, debtUsd, backedUsd)`; `_ratioWorsened` handles the zero-collateral cases explicitly. Cost: O(`p.collateral_assets.length`) paid TWICE (pre and post), typically 1–3 each. | structural | revert |
+| **Invariant B — why it is no longer absolute** | The ABSOLUTE form reverted on any under-collateralized result whatever the operation did. Combined with master's `liquidate` gating on the STORED `CAsset.max_LTV` snapshot, a live LTV drop BRICKED the position: partial repay reverted, `accrue` reverted, `withdraw` reverted, and `liquidate` still called it solvent — neither curable nor liquidatable. Only a 100% repay passed, via the `debtValueUSD == 0` early return. `increaseDebt`/`withdraw` worsen by construction so their behaviour is UNCHANGED; `deposit`/`repay`/partial `closePosition` improve the ratio and are the CURE path, now always open. `accrue` drops the assert outright: interest accruing past the line is the expected pre-liquidation state, and solvency is enforced at `liquidate`, which since 2026-09-22 refreshes the line (STEP 2.3) before its gate. Provenance: `docs/LTV-CHANGE-PARITY-AUDIT.md` §3 row 5b + §7; `audit/artifacts-2026-07/03-KNOWN-BY-DESIGN.md`. | — | structural | — |
 | `inv_credit_minted_nonneg` | `creditMinted ≥ 0` | All decrements (`repay`, `closePosition`, `liquidate`) use `satSub` | cheap | revert |
 | `inv_pending_revenue_nonneg` | `Debt.basket.pending_revenue ≥ 0` | mutators are `recordAccruedInterest` (additive) and `settleRevenue` (saturating draw-down) | cheap | revert |
 | `inv_pending_bad_debt_nonneg` | `pendingBadDebt ≥ 0` | `recordPendingBadDebt` adds then zeroes; cascade is residual-non-negative by construction | cheap | revert |
@@ -2988,7 +3013,7 @@ Apalache) must prove. ID `V-ORG-N` where `ORG` ∈ {C, D, LE, LQ, X} and
 | V-D-12 | `settleRevenue(amount)` returns `settled == min(amount, pending_revenue_pre)` (saturating), sets `pending_revenue -= settled`, mints/burns NOTHING, and never reverts for `amount ≥ 0` | `settleRevenue` | trivial |
 | V-D-13 | `basket.distribute_revenue` is TRUE at construction; only `_applyConfigChange("debt.distribute_revenue")` mutates it. It gates ONLY the CDP-side forward-vs-burn choice for a collected interest slice — it never changes `pending_revenue` or `cdt_minted` accounting | `_applyConfigChange`, `Cdp` interest-forward path | structural |
 | V-CDP-B2 | [new 2026-09-17 — owner ruling] **`liquidate` post-check is MONOTONE, not full-solvency**: when the position still exists, is not frozen and the call was not timer-only, `debtPost × cvPre ≤ debtPre × cvPost` (LTV did not increase) or the call reverts `LiquidationRaisedLtv`. `liquidate` is therefore REMOVED from Invariant B's op list below. | `Cdp.liquidate` STEP 6 | structural |
-| V-CDP-B | **Invariant B / `_assertPositionSolventPostOp`**: at the END of every state-mutating position-touching external (`deposit`, `withdraw`, `increaseDebt`, `repay`, `closePosition`, `accrue` — NOT `liquidate` since 2026-09-17, see V-CDP-B2), every touched position satisfies `debt × creditPrice ≤ ∑ collateral × oracle.getPrice × currentMaxLTV` measured AGAINST POST-STATE with LIVE oracle + LIVE max-LTV reads (independent of cached `max_borrow_LTV` on the position). Reverts `PositionUnsolventPostOp` otherwise. Complements the pre-mint cap formula by re-deriving solvency from a different path; catches cap-formula bugs in `increaseDebt`. | `_assertPositionSolventPostOp(p)` | structural |
+| V-CDP-B | **Invariant B / `_assertPositionSolventPostOp`, NO-WORSE FORM since 2026-09-22**: at the END of `deposit`, `withdraw`, `increaseDebt`, `repay` and a partial `closePosition` (NOT `liquidate` since 2026-09-17, see V-CDP-B2; NOT `accrue` since 2026-09-22), a touched position reverts `PositionUnsolventPostOp` iff it is under-collateralized under LIVE oracle + LIVE `currentMaxLTV` reads AND the operation raised `debt/backing` versus the pre-op reading taken by `_solvencyPair`. Still complements the pre-mint cap formula by re-deriving solvency from a different path, and still catches cap-formula bugs in `increaseDebt` — that caller worsens by construction, so its behaviour is unchanged. | `_assertPositionSolventPostOp(p, preDebt, preColl)`, `_ratioWorsened`, `_solvencyPair` | structural |
 | V-CDP-RA | `_assertCollateralRateAlignment()` reverts the current transaction on rate-assurance breach. REMEDIATION (Stream 3.D revert): no persistent freeze flag; the assertion bubbles up directly to the caller and the next call is clean. | `_assertCollateralRateAlignment` | structural |
 | V-LE-01 | `liquidate(pid, owner)` always reaches Step 8 (terminal) or reverts | `liquidate` | structural |
 | V-LE-02 | If Step 2 returns `earlyExit = true`, only Step 8 runs after (no fee transfer, no queue, no debt update) | `liquidate` | structural |
