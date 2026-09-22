@@ -1667,6 +1667,19 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
         }
         // [/STEP 2]
 
+        // [STEP 2.4: LTV refresh for EVERY denom, not just the deposited one.]
+        // OWNER RULING 2026-09-22 (LTV change cap) + parity-audit row 5c: STEP 2
+        // above writes `max_LTV`/`max_borrow_LTV`/`max_threshold_to_delay` only
+        // for the denoms in THIS deposit, so a mixed-collateral position kept a
+        // stale line on every other entry until it happened to be deposited into
+        // or withdrawn from. That is the same stale-snapshot class the glide is
+        // meant to close, and it is worse in both directions once the line
+        // moves gradually. `_refreshLtvFromCollateral` also pokes each denom's
+        // glide, so a deposit is a valid crank for the whole position.
+        // The BORROW_LTV_GAP derivation is unchanged — it lives in the helper.
+        _refreshLtvFromCollateral(p);
+        // [/STEP 2.4]
+
         // [STEP 2.5: custody reconciliation — promote across the floor.]
         // Physical-only (see {_reconcileCustody}): moves tokens between the
         // shared pool and the position's clone without touching any accounting,
@@ -2197,6 +2210,23 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
 
         // [STEP 2: accrue]
         _accruePosition(p);
+
+        // [STEP 2.3: refresh the liquidation line BEFORE gating on it.]
+        // OWNER RULING 2026-09-22 (LTV change cap) + parity-audit row 5, which
+        // this closes: master gated `liquidate` on the STORED `CAsset.max_LTV`
+        // snapshot, refreshed only by `deposit`/`withdraw`. Both directions of
+        // that staleness move real value (CAPITAL_LOSS_SURFACE COL-G2) — a
+        // stale HIGH line let an insolvent position dodge liquidation until
+        // someone touched it (bad debt the protocol eats), and a stale LOW line
+        // liquidated a SOLVENT borrower on a line the protocol no longer
+        // applied. Refreshing here means the gate below, the engine's
+        // `avgMaxLtv` (read from these same stored fields) and the post-op
+        // asserts all see ONE line.
+        // Safe on the hot path because of the glide itself: the refresh can
+        // only move the line by at most one window's 5 pp, and `pokeLtv` writes
+        // nothing when the asset is stable.
+        _refreshLtvFromCollateral(p);
+        // [/STEP 2.3]
 
         // [STEP 2.5: USDC-isolation freeze awareness (net-new)]
         // A blacklisted USDC custody clone cannot be seized. We value it at 0 for
@@ -5497,8 +5527,24 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
         mp.total_interest_accrued = p.total_interest_accrued;
     }
 
+    /// @notice Advance every one of this position's denoms' LTV glides.
+    /// @dev    OWNER RULING 2026-09-22. `Collateral.currentMaxLTV` is a pure
+    ///         view that never advances its own window, so without a poke the
+    ///         line would freeze between touches — the stale-snapshot drift
+    ///         again. After ONE poke the glide is idempotent for the rest of
+    ///         the block, which fixes the live line for the whole transaction.
+    ///         `pokeLtv` writes nothing when the asset is stable, so the
+    ///         steady-state cost is a call plus two SLOADs per denom.
+    function _pokeLtvGlides(StoredPosition storage p) internal {
+        if (address(collateral) == address(0)) return;
+        for (uint256 i = 0; i < p.collateral_assets.length; ++i) {
+            collateral.pokeLtv(p.collateral_assets[i].asset_denom);
+        }
+    }
+
     function _refreshLtvFromCollateral(StoredPosition storage p) internal {
         if (address(collateral) == address(0)) return;
+        _pokeLtvGlides(p);
         for (uint256 i = 0; i < p.collateral_assets.length; ++i) {
             uint256 ltv = collateral.currentMaxLTV(p.collateral_assets[i].asset_denom);
             p.collateral_assets[i].max_LTV = ltv;
