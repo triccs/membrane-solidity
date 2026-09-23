@@ -165,11 +165,7 @@ contract CdpLtvGlideTest is CdpTest {
         cdp.deposit(pid, ALICE, _funds(ATOM, 1e18));
 
         assertEq(_storedMaxLtv(pid), 6e17, "deposit refreshed the line");
-        assertEq(
-            _storedBorrowLtv(pid),
-            6e17 - MembraneConstants.BORROW_LTV_GAP,
-            "BORROW_LTV_GAP derivation unchanged"
-        );
+        assertEq(_storedBorrowLtv(pid), 6e17 - MembraneConstants.BORROW_LTV_GAP, "BORROW_LTV_GAP derivation unchanged");
     }
 
     // -----------------------------------------------------------------

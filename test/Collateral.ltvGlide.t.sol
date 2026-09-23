@@ -426,10 +426,9 @@ contract CollateralLtvGlideTest is Test {
     ///         magnitude, and `applied` — the SETTLED line — never moves by
     ///         more than one step per window, under any target sequence and
     ///         any poke timing.
-    function testFuzz_Bound_AppliedMovesAtMostOneStepPerWindow(
-        uint256[8] memory targets,
-        uint32[8] memory gaps
-    ) public {
+    function testFuzz_Bound_AppliedMovesAtMostOneStepPerWindow(uint256[8] memory targets, uint32[8] memory gaps)
+        public
+    {
         uint256 lastApplied = uint256(_glide(ATOM).applied);
         uint256 lastSettleAt = _glide(ATOM).windowStart;
 
@@ -484,10 +483,9 @@ contract CollateralLtvGlideTest is Test {
     /// @notice The borrower-facing guarantee, stated as the thing that must
     ///         never happen: between any two observations the SETTLED line
     ///         cannot have fallen by more than 5 pp per elapsed window.
-    function testFuzz_SettledLine_FallsNoFasterThanOneStepPerWindow(
-        uint256[6] memory targets,
-        uint32[6] memory gaps
-    ) public {
+    function testFuzz_SettledLine_FallsNoFasterThanOneStepPerWindow(uint256[6] memory targets, uint32[6] memory gaps)
+        public
+    {
         uint256 t0 = vm.getBlockTimestamp();
         uint256 applied0 = uint256(_glide(ATOM).applied);
 

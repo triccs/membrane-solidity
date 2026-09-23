@@ -1169,15 +1169,9 @@ contract DeployFullSystem is Script {
         // registration path was added without one.
         Collateral.LtvGlide memory g = s.collateral.ltvGlideOf(denom);
         require(g.seeded, "DEPLOY: asset LTV glide unseeded -- max LTV would jump instead of gliding");
-        require(
-            uint256(g.applied) == _tempLtvOf(s, denom),
-            "DEPLOY: asset LTV glide did not seed at temp_ltv"
-        );
+        require(uint256(g.applied) == _tempLtvOf(s, denom), "DEPLOY: asset LTV glide did not seed at temp_ltv");
         require(g.committed == 0, "DEPLOY: asset LTV glide armed at deploy -- nothing should be in flight");
-        require(
-            s.collateral.currentMaxLTV(denom) <= expectedCap,
-            "DEPLOY: glided max LTV above the listing cap"
-        );
+        require(s.collateral.currentMaxLTV(denom) <= expectedCap, "DEPLOY: glided max LTV above the listing cap");
     }
 
     /// @dev The registered `temp_ltv` for `denom`. Pulled out so the glide
