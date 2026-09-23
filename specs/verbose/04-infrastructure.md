@@ -816,7 +816,7 @@ analogue — see §3.2.
 
 ### 3.5 `targetMaxLTV(asset)` / `currentMaxLTV(asset)` — the dynamic LTV views
 
-`Collateral.sol:511-541` / `:544-556`. The protocol's max-LTV is **computed**,
+`Collateral.sol:521-539` / `:554-561`. The protocol's max-LTV is **computed**,
 not stored — and since the 2026-09-22 ruling it is computed in TWO layers:
 `targetMaxLTV` is where the asset's LTV wants to be, `currentMaxLTV` is where
 it is allowed to be right now. **Every solvency, borrowing and liquidation
@@ -848,14 +848,14 @@ currentMaxLTV(asset) =
 (5 percentage points, ABSOLUTE), both code constants in `Constants.sol` with
 no owner, governance or timelock write path. Per-asset state
 `LtvGlide {uint128 applied, int128 committed, uint64 windowStart, bool seeded}`
-(`Collateral.sol:100-140`).
+(`Collateral.sol:170-203`).
 
 Owner, verbatim, on what may happen inside an open window: *"the LTV can move
 within the update window but it can't move lower if it's moving down and it
 can't move higher if it's moving up; it can pull back but it can't push harder
 in either direction."*
 
-`pokeLtv(asset)` (`Collateral.sol:592-663`) — PERMISSIONLESS, idempotent, and
+`pokeLtv(asset)` (`Collateral.sol:602-660`) — PERMISSIONLESS, idempotent, and
 it writes ONLY on a real state change (it sits on the liquidation hot path):
 
 ```
@@ -882,7 +882,7 @@ Every write emits `LtvGlideUpdated(denom, applied, committed, windowStart)`, so
 the event stream is the exact history of the asset's liquidation line.
 `ltvGlideOf(asset)` and `pendingLtvMove(asset)` are PORT-ONLY lens/app reads.
 
-**Seeding (load-bearing).** `_registerAsset` (`Collateral.sol:383-412`) seeds
+**Seeding (load-bearing).** `_registerAsset` (`Collateral.sol:393-418`) seeds
 `applied = temp_ltv` on EVERY path — genesis constructor,
 `addAssetAtInstantiate`, autonomous `maybeOnboard`. Consequence, and the point
 of the ruling: the **day-90 onboarding expiry**, the **1000-MBRN Disco
