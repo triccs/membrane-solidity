@@ -1161,6 +1161,30 @@ contract DeployFullSystem is Script {
             !s.collateral.noDelay(denom) || s.disco.assetLtvSupplyFloor(denom) != 0,
             "DEPLOY: no-delay listing has no Disco supply floor -- dust could peg it to its cap"
         );
+        // OWNER RULING 2026-09-22 (LTV change cap): every listed asset MUST
+        // have its glide seeded. An UNSEEDED asset is not merely un-glided —
+        // `currentMaxLTV` degrades to `targetMaxLTV`, i.e. back to the
+        // instant-jump behaviour this ruling removes, and it does so SILENTLY.
+        // `_registerAsset` seeds on every path, so a failure here means a new
+        // registration path was added without one.
+        Collateral.LtvGlide memory g = s.collateral.ltvGlideOf(denom);
+        require(g.seeded, "DEPLOY: asset LTV glide unseeded -- max LTV would jump instead of gliding");
+        require(
+            uint256(g.applied) == _tempLtvOf(s, denom),
+            "DEPLOY: asset LTV glide did not seed at temp_ltv"
+        );
+        require(g.committed == 0, "DEPLOY: asset LTV glide armed at deploy -- nothing should be in flight");
+        require(
+            s.collateral.currentMaxLTV(denom) <= expectedCap,
+            "DEPLOY: glided max LTV above the listing cap"
+        );
+    }
+
+    /// @dev The registered `temp_ltv` for `denom`. Pulled out so the glide
+    ///      conformance check above reads the same field `_registerAsset`
+    ///      seeds from.
+    function _tempLtvOf(Sys memory s, bytes32 denom) internal view returns (uint256 tempLtv) {
+        (, tempLtv,,,,,) = s.collateral.assets(denom);
     }
 
     /// @notice Record one CDP asset listing for the injectivity conformance leg.
