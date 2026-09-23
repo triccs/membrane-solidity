@@ -102,6 +102,18 @@ contract CollateralLtvGlideTest is Test {
         return col.currentMaxLTV(ATOM);
     }
 
+    /// @dev Arm the FIRST move on a freshly seeded asset.
+    ///      Since the PL-4 removal a move can only ever be armed at a window
+    ///      BOUNDARY, so the earliest possible arm is P after registration —
+    ///      a poke at t0 lands inside the seed window with nothing in flight
+    ///      and does nothing at all. Every climb/fall test therefore pays this
+    ///      one extra window before the line starts to move.
+    function _armFirstWindow() internal {
+        skip(P);
+        col.pokeLtv(ATOM);
+        assertEq(col.currentMaxLTV(ATOM), uint256(_glide(ATOM).applied), "arming is not delivery");
+    }
+
     function _glide(bytes32 a) internal view returns (Collateral.LtvGlide memory) {
         return col.ltvGlideOf(a);
     }
@@ -170,7 +182,7 @@ contract CollateralLtvGlideTest is Test {
         uint256 gap = 9e17 - START_LTV; // 70 pp
         uint256 expectedWindows = gap / STEP; // 14
 
-        col.pokeLtv(ATOM); // arm window 1
+        _armFirstWindow();
         for (uint256 i = 1; i <= expectedWindows; ++i) {
             uint256 v = _advanceWindow();
             assertEq(v, START_LTV + i * STEP, "5 pp per window, no more no less");
@@ -189,7 +201,7 @@ contract CollateralLtvGlideTest is Test {
 
     function test_Climb_IsLinearWithinTheWindow() public {
         disco.setLtv(ATOM, 9e17);
-        col.pokeLtv(ATOM);
+        _armFirstWindow();
 
         skip(P / 4);
         assertEq(col.currentMaxLTV(ATOM), START_LTV + STEP / 4, "quarter window = quarter step");
@@ -212,7 +224,7 @@ contract CollateralLtvGlideTest is Test {
     function test_DiscoFloorCliff_RampsDownFivePointsPerWindow() public {
         // Climb to the cap first so there is something to fall from.
         disco.setLtv(ATOM, 9e17);
-        col.pokeLtv(ATOM);
+        _armFirstWindow();
         for (uint256 i = 0; i < 14; ++i) {
             _advanceWindow();
         }
@@ -224,6 +236,9 @@ contract CollateralLtvGlideTest is Test {
         assertEq(col.targetMaxLTV(ATOM), START_LTV, "target cliffs to temp_ltv");
         assertEq(col.currentMaxLTV(ATOM), 9e17, "line does not cliff");
 
+        // The window that carried the last +5 pp has to elapse first; only
+        // then can the reverse arm (PL-4 removal).
+        skip(P);
         col.pokeLtv(ATOM);
         assertEq(int256(_glide(ATOM).committed), -int256(STEP), "one step DOWN armed");
         for (uint256 i = 1; i <= 14; ++i) {
@@ -235,12 +250,13 @@ contract CollateralLtvGlideTest is Test {
 
     function test_Slash_ThirtyPoints_TakesSixWindows() public {
         disco.setLtv(ATOM, 9e17);
-        col.pokeLtv(ATOM);
+        _armFirstWindow();
         for (uint256 i = 0; i < 14; ++i) {
             _advanceWindow();
         }
         // An auction slash lowers the MBRN/VT ratio: 90% -> 60%.
         disco.setLtv(ATOM, 6e17);
+        skip(P);
         col.pokeLtv(ATOM);
         for (uint256 i = 1; i <= 6; ++i) {
             uint256 v = _advanceWindow();
@@ -257,7 +273,7 @@ contract CollateralLtvGlideTest is Test {
     ///         and the view drops back IMMEDIATELY.
     function test_PullBack_ShrinksCommitted_AndAppliesImmediately() public {
         disco.setLtv(ATOM, 9e17);
-        col.pokeLtv(ATOM); // committed = +5 pp
+        _armFirstWindow(); // committed = +5 pp
         skip(P / 2);
         assertEq(col.currentMaxLTV(ATOM), START_LTV + STEP / 2, "half delivered");
 
@@ -274,7 +290,7 @@ contract CollateralLtvGlideTest is Test {
     /// @notice A PARTIAL pull-back: target retreats but not all the way.
     function test_PullBack_Partial_ShrinksToTheNewGap() public {
         disco.setLtv(ATOM, 9e17);
-        col.pokeLtv(ATOM); // committed = +5 pp
+        _armFirstWindow(); // committed = +5 pp
         skip(P / 2);
 
         // Target now only 2 pp above `applied`.
@@ -290,7 +306,7 @@ contract CollateralLtvGlideTest is Test {
     ///         already gliding up changes nothing until the window closes.
     function test_PushHarder_Ignored_UntilTheWindowCloses() public {
         disco.setLtv(ATOM, START_LTV + 2e16); // small up-move: +2 pp
-        col.pokeLtv(ATOM);
+        _armFirstWindow();
         assertEq(int256(_glide(ATOM).committed), int256(2e16));
         uint256 startBefore = _glide(ATOM).windowStart;
 
@@ -312,11 +328,12 @@ contract CollateralLtvGlideTest is Test {
     /// @notice Same lock on the way DOWN: a deeper crash mid-fall is ignored.
     function test_PushHarder_Downward_Ignored_UntilTheWindowCloses() public {
         disco.setLtv(ATOM, 9e17);
-        col.pokeLtv(ATOM);
+        _armFirstWindow();
         for (uint256 i = 0; i < 14; ++i) {
             _advanceWindow();
         }
         disco.setLtv(ATOM, 8.8e17); // -2 pp
+        skip(P);
         col.pokeLtv(ATOM);
         assertEq(int256(_glide(ATOM).committed), -int256(2e16));
 
@@ -329,9 +346,16 @@ contract CollateralLtvGlideTest is Test {
 
     /// @notice A direction FLIP zeroes `committed`; the reverse move waits for
     ///         the next window.
+    /// @notice REFUTER L-1 REGRESSION. A direction flip zeroes `committed`,
+    ///         and the reverse move must then wait for the OPEN WINDOW TO
+    ///         ELAPSE — not for the next poke. Before the PL-4 removal the
+    ///         very next poke saw `committed == 0`, took the "open a fresh
+    ///         window" branch and armed the reverse one second after the flip,
+    ///         silently defeating the rule this test is named for.
     function test_DirectionFlip_ZeroesCommitted_ReverseWaitsForNextWindow() public {
         disco.setLtv(ATOM, 9e17);
-        col.pokeLtv(ATOM); // +5 pp in flight
+        _armFirstWindow(); // +5 pp in flight
+        uint64 windowStart = _glide(ATOM).windowStart;
         skip(P / 2);
         assertEq(col.currentMaxLTV(ATOM), START_LTV + STEP / 2);
 
@@ -340,14 +364,148 @@ contract CollateralLtvGlideTest is Test {
         col.pokeLtv(ATOM);
         assertEq(int256(_glide(ATOM).committed), int256(0), "flip stops, never reverses");
         assertEq(col.currentMaxLTV(ATOM), START_LTV, "back to the settled line, not below");
+        assertEq(uint256(_glide(ATOM).windowStart), uint256(windowStart), "flip must not restart the window");
 
-        // The reverse move can only start on a later poke, and it is still
-        // capped at one step.
-        skip(P);
+        // ONE SECOND LATER: a poke must write NOTHING. This is the exact
+        // assertion the L-1 defect failed.
+        skip(1);
+        vm.record();
         col.pokeLtv(ATOM);
-        assertEq(int256(_glide(ATOM).committed), -int256(4e16), "reverse armed next window");
+        (, bytes32[] memory writes) = vm.accesses(address(col));
+        assertEq(writes.length, 0, "a poke 1s after the flip must not arm the reverse");
+        assertEq(int256(_glide(ATOM).committed), int256(0), "still nothing in flight");
+        assertEq(uint256(_glide(ATOM).windowStart), uint256(windowStart), "window still the original one");
+
+        // Still nothing one second BEFORE the boundary.
+        skip(P / 2 - 2);
+        assertEq(uint256(vm.getBlockTimestamp()), uint256(windowStart) + P - 1, "one second short");
+        col.pokeLtv(ATOM);
+        assertEq(int256(_glide(ATOM).committed), int256(0), "not until the window actually elapses");
+
+        // AT the boundary the reverse finally arms, still capped at one step.
+        skip(1);
+        col.pokeLtv(ATOM);
+        assertEq(int256(_glide(ATOM).committed), -int256(4e16), "reverse arms only at the boundary");
+        assertEq(uint256(_glide(ATOM).windowStart), uint256(windowStart) + P, "new window starts at the boundary");
         skip(P);
         assertEq(col.currentMaxLTV(ATOM), START_LTV - 4e16);
+    }
+
+    /// @notice The accepted cost of the PL-4 removal, stated as a test so it
+    ///         cannot regress silently: a freshly registered asset's FIRST
+    ///         move cannot arm until a full period after registration.
+    function test_FirstMove_CannotArmBeforeTheSeedWindowElapses() public {
+        disco.setLtv(ATOM, 9e17);
+        uint64 seedStart = _glide(ATOM).windowStart;
+
+        // Poke as often as you like inside the seed window: nothing happens.
+        col.pokeLtv(ATOM);
+        skip(P / 3);
+        col.pokeLtv(ATOM);
+        skip(P / 3);
+        col.pokeLtv(ATOM);
+        assertEq(int256(_glide(ATOM).committed), int256(0), "no arming inside the seed window");
+        assertEq(col.currentMaxLTV(ATOM), START_LTV, "line has not moved");
+        assertEq(uint256(_glide(ATOM).windowStart), uint256(seedStart), "and the window was never restarted");
+
+        // Only once the seed window has elapsed.
+        skip(P);
+        col.pokeLtv(ATOM);
+        assertEq(int256(_glide(ATOM).committed), int256(STEP), "armed at the first boundary");
+    }
+
+    /// @notice OSCILLATING TARGET (refuter item 4c): a target that leaves and
+    ///         returns within a single window leaves NO trace — the live line
+    ///         snaps back to `applied` and `applied` itself never moved.
+    ///         This is the Disco supply-floor case: unstake below the
+    ///         1000-MBRN floor, then restake before the window closes.
+    function test_OscillatingTarget_LeavesNoTrace() public {
+        // Get to a settled 25% so there is room to fall.
+        disco.setLtv(ATOM, 9e17);
+        _armFirstWindow();
+        skip(P);
+        col.pokeLtv(ATOM); // applied = 25%, armed +5 pp again
+        uint256 appliedBefore = uint256(_glide(ATOM).applied);
+        assertEq(appliedBefore, START_LTV + STEP);
+
+        // Unstake below the Disco floor: queryAverageLTV returns 0 ⇒ the
+        // target cliffs back to temp_ltv, BELOW `applied`.
+        disco.setLtv(ATOM, 0);
+        skip(P);
+        col.pokeLtv(ATOM); // settles to 30%, arms -5 pp
+        uint256 appliedAfterSettle = uint256(_glide(ATOM).applied);
+        assertEq(int256(_glide(ATOM).committed), -int256(STEP), "falling");
+        uint64 wStart = _glide(ATOM).windowStart;
+
+        // Ride the fall almost to the boundary, then RESTAKE.
+        skip(P - 1);
+        assertEq(col.currentMaxLTV(ATOM), appliedAfterSettle - (STEP * (P - 1)) / P, "nearly a full step down");
+        disco.setLtv(ATOM, 9e17);
+        col.pokeLtv(ATOM);
+
+        // The whole excursion is erased, instantly, and `applied` never moved.
+        assertEq(int256(_glide(ATOM).committed), int256(0), "pulled back to zero");
+        assertEq(col.currentMaxLTV(ATOM), appliedAfterSettle, "line snaps back to the settled value");
+        assertEq(uint256(_glide(ATOM).applied), appliedAfterSettle, "applied never moved during the excursion");
+        assertEq(uint256(_glide(ATOM).windowStart), uint256(wStart), "and the window was not restarted");
+    }
+
+    /// @notice CAPITAL_LOSS_SURFACE COL-G1(c), pinned as a test: the worst
+    ///         LIVE-line fall inside a span shorter than one period is TWO
+    ///         steps, not one — a near-fully-glided rise revoked just before
+    ///         the boundary, immediately followed by a full down-window. The
+    ///         SETTLED line still moves at most one step per window, and the
+    ///         live line never dips below the `applied` of its own window.
+    function test_WorstCaseLiveDrop_IsTwoStepsAcrossAWindowBoundary() public {
+        // Climb to a SETTLED 30% first. The scenario needs the crash target
+        // (temp_ltv = 20%) to sit strictly BELOW `applied`, otherwise the
+        // pull-back lands exactly on the target and there is no second step —
+        // that mistake made the first draft of this test assert the wrong
+        // thing and pass for the wrong reason.
+        disco.setLtv(ATOM, 9e17);
+        _armFirstWindow();
+        _advanceWindow(); // applied = 25%
+        _advanceWindow(); // applied = 30%, +5 pp armed
+        uint256 applied = uint256(_glide(ATOM).applied);
+        assertEq(applied, START_LTV + 2 * STEP);
+        uint64 wStart = _glide(ATOM).windowStart;
+
+        // Ride the rise to one second before the boundary.
+        skip(P - 1);
+        uint256 peak = col.currentMaxLTV(ATOM);
+        assertEq(peak, applied + (STEP * (P - 1)) / P, "rise almost fully delivered");
+
+        // Backing collapses below the Disco supply floor: target = temp_ltv,
+        // which is now TWO steps under `applied`. The unsettled rise is
+        // revoked in ONE block.
+        disco.setLtv(ATOM, 0);
+        assertEq(col.targetMaxLTV(ATOM), START_LTV, "target is temp_ltv, below applied");
+        col.pokeLtv(ATOM);
+        assertEq(col.currentMaxLTV(ATOM), applied, "first step: the revoked rise");
+        assertEq(uint256(_glide(ATOM).applied), applied, "settled line did NOT move");
+
+        // One second later the window elapses and a full down-step arms.
+        skip(1);
+        col.pokeLtv(ATOM);
+        assertEq(uint256(_glide(ATOM).windowStart), uint256(wStart) + P);
+        assertEq(int256(_glide(ATOM).committed), -int256(STEP));
+        skip(P);
+        uint256 trough = col.currentMaxLTV(ATOM);
+
+        // Total LIVE fall over P+1 seconds: ~2 steps. This is the number
+        // CAPITAL_LOSS_SURFACE COL-G1(c) discloses.
+        uint256 fall = peak - trough;
+        assertGt(fall, STEP, "more than one step - this is the COL-G1(c) case");
+        assertLe(fall, 2 * STEP, "and never more than two");
+        assertEq(trough, applied - STEP, "the down-window delivered exactly one step");
+        // The live line never went below its own window's `applied`.
+        assertGe(trough + STEP, applied);
+        // Meanwhile the SETTLED line obeyed the bound exactly: ONE step per
+        // window. Note `applied` is still the pre-fall value until someone
+        // pokes at the boundary - the settle is a write, not a view.
+        assertEq(uint256(_glide(ATOM).applied), applied, "not settled until poked");
+        col.pokeLtv(ATOM);
+        assertEq(uint256(_glide(ATOM).applied), applied - STEP, "settled line moved exactly one step");
     }
 
     // -----------------------------------------------------------------
@@ -356,6 +514,7 @@ contract CollateralLtvGlideTest is Test {
 
     function test_Poke_IsPermissionless() public {
         disco.setLtv(ATOM, 9e17);
+        skip(P);
         vm.prank(RANDO);
         col.pokeLtv(ATOM);
         assertEq(int256(_glide(ATOM).committed), int256(STEP), "anyone may crank");
@@ -382,7 +541,7 @@ contract CollateralLtvGlideTest is Test {
     ///         which is what makes the line stable for a whole transaction.
     function test_Poke_IsIdempotentWithinABlock() public {
         disco.setLtv(ATOM, 9e17);
-        col.pokeLtv(ATOM);
+        _armFirstWindow();
         Collateral.LtvGlide memory a = _glide(ATOM);
 
         vm.record();
@@ -403,8 +562,11 @@ contract CollateralLtvGlideTest is Test {
 
     function test_PendingLtvMove_MirrorsWhatAPokeWouldDo() public {
         disco.setLtv(ATOM, 9e17);
-        assertEq(int256(col.pendingLtvMove(ATOM)), int256(STEP));
-        col.pokeLtv(ATOM);
+        // Inside the seed window with nothing in flight a poke does nothing,
+        // and `pendingLtvMove` must say so (PL-4 removal).
+        assertEq(int256(col.pendingLtvMove(ATOM)), int256(0), "mid-window with nothing in flight: no-op");
+
+        _armFirstWindow();
         // `pendingLtvMove` is what `committed` WOULD BE after a poke, not the
         // delta — so once the step is armed it keeps reporting that step.
         assertEq(int256(col.pendingLtvMove(ATOM)), int256(STEP), "already armed, a poke would not change it");
@@ -471,8 +633,11 @@ contract CollateralLtvGlideTest is Test {
         uint256 gap = _absDiff(target, START_LTV);
         uint256 needed = (gap + STEP - 1) / STEP; // ceil
 
-        col.pokeLtv(ATOM);
-        for (uint256 i = 0; i < needed; ++i) {
+        // ONE window to arm the first move, then `needed` windows to settle
+        // the steps. The extra window is the accepted cost of the PL-4
+        // removal: a move can only be armed at a boundary, so a cold asset
+        // spends its seed window doing nothing.
+        for (uint256 i = 0; i <= needed; ++i) {
             skip(P);
             col.pokeLtv(ATOM);
         }

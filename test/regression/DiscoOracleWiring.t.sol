@@ -99,6 +99,9 @@ contract DiscoOracleWiringTest is Test {
         // And the live line actually follows the target when cranked, which is
         // the other half of "wired": a dead oracle would never move it.
         d.setLtv(WETH, 9e17);
+        // A move can only ARM at a window boundary, so the first poke has to
+        // land after the seed window; the second window then delivers it.
+        skip(MembraneConstants.LTV_GLIDE_PERIOD_S);
         col.pokeLtv(WETH);
         skip(MembraneConstants.LTV_GLIDE_PERIOD_S);
         assertGt(col.currentMaxLTV(WETH), TEMP_LTV, "live line follows a wired oracle");

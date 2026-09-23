@@ -855,7 +855,7 @@ within the update window but it can't move lower if it's moving down and it
 can't move higher if it's moving up; it can pull back but it can't push harder
 in either direction."*
 
-`pokeLtv(asset)` (`Collateral.sol:602-660`) — PERMISSIONLESS, idempotent, and
+`pokeLtv(asset)` (`Collateral.sol:606-680`) — PERMISSIONLESS, idempotent, and
 it writes ONLY on a real state change (it sits on the liquidation hot path):
 
 ```
@@ -869,14 +869,25 @@ pokeLtv(asset):
         committed := clamp(target - applied, ±STEP)
         windowStart := now
     elif g.committed == 0:                     ── open window, nothing in flight
-        desired := clamp(target - g.applied, ±STEP)
-        if desired != 0: committed := desired; windowStart := now
+        return                                 ── NOTHING HAPPENS (see below)
     else:                                      ── REVISE TOWARD ZERO ONLY
         desired := clamp(target - g.applied, ±STEP)
         committed := g.committed > 0 ? max(0, min(g.committed, desired))
                                      : min(0, max(g.committed, desired))
         ── windowStart UNCHANGED: a pull-back must not buy a longer runway
 ```
+
+**A move can ONLY be armed at a window boundary** (the `elif` above returning
+without a write). An earlier draft opened a fresh window mid-flight whenever
+`committed == 0`, which the refuter found to defeat the direction-flip rule:
+PL-5 zeroes `committed` on a flip, so the very next poke armed the REVERSE move
+one second later instead of waiting out the window. Removing that branch makes
+windows strictly non-overlapping and at least `P` apart, which is precisely what
+lets `applied` carry the 5 pp-per-period guarantee. Two accepted consequences: a
+freshly registered asset's first move cannot arm until `P` after registration,
+and a stable asset whose target moves waits out the remainder of its current
+window (≤ `P`). Neither loses ground — the target is re-read at every poke, so
+the wait costs latency, never accuracy.
 
 Every write emits `LtvGlideUpdated(denom, applied, committed, windowStart)`, so
 the event stream is the exact history of the asset's liquidation line.
@@ -891,22 +902,33 @@ instead of stepping. An asset whose glide is NOT seeded silently degrades to
 the old instant-jump behaviour, which is why an unseeded registration path is
 a defect, not a fallback.
 
-**What is bounded, exactly.** `applied` moves only at a window close, so the
-SETTLED line provably moves ≤ 5 pp per 14 d in both directions. The LIVE line
-sits within one STEP of `applied` and can drop back to `applied` in a single
-block when an in-flight, not-yet-settled RISE is revoked by a pull-back — so
-across a direction flip the live line can fall by up to ~2 × STEP inside one
-window. It can NEVER fall below `applied`. That asymmetry is the ruling's "it
-can pull back", is rowed as `CAPITAL_LOSS_SURFACE` COL-G1(c), and is tested as
-stated rather than against a bound the code does not meet
-(`test/Collateral.ltvGlide.t.sol`).
+**What is bounded, exactly.** `applied` moves only at a window close, and
+window closes are at least `P` apart, so the SETTLED line provably moves ≤ 5 pp
+per 14 d in both directions. The LIVE line sits within one STEP of the `applied`
+of its own window and can drop back to `applied` in a single block when an
+in-flight, not-yet-settled RISE is revoked by a pull-back — so across a window
+boundary the live line can fall by up to ~2 × STEP in a little over one period.
+It can NEVER fall below its own window's `applied`. That asymmetry is the
+ruling's "it can pull back", is rowed as `CAPITAL_LOSS_SURFACE` COL-G1(c), and
+is tested as stated rather than against a bound the code does not meet
+(`test/Collateral.ltvGlide.t.sol`,
+`test_WorstCaseLiveDrop_IsTwoStepsAcrossAWindowBoundary`).
 
 **Consumers must crank.** `currentMaxLTV` is a pure view and never advances its
 own window; an un-poked asset holds its last glided value indefinitely (banking
-elapsed windows would reintroduce the jump). `Cdp._pokeLtvGlides` runs on every
-line-reading path — `deposit` STEP 2.4, `withdraw`, `liquidate` STEP 2.3, and
-the Invariant-B pre-readings — so ordinary protocol activity is the crank. One
-poke fixes the line for the rest of the transaction.
+elapsed windows would reintroduce the jump). `Cdp._refreshLtvFromCollateral`
+cranks and then writes the result onto the position; it runs on `deposit`
+(STEP 2.4, all denoms), `withdraw`, `liquidate` (STEP 2.3, before the solvency
+gate) and `increaseDebt` (STEP 0.5) — i.e. on every path that GATES on the line.
+`repay` and `closePosition` deliberately do NOT crank: nothing between their
+pre- and post-op readings pokes the glide, so both readings see the same line
+regardless, and `pokeLtv` is permissionless so cranking is not their job.
+One crank fixes the line for the rest of the transaction.
+
+The crank is wrapped in `try/catch` on the `Cdp` side. `targetMaxLTV`
+cross-calls `LtvDisco.queryAverageLTV`, and a revert there would otherwise
+propagate into `liquidate` — the revert-free liquidation tail. A FAILED CRANK IS
+SAFE: the glide stays where it was and callers read the last good line.
 
 **PORT-ONLY (N4), all three sources disagree** (`docs/LTV-CHANGE-PARITY-AUDIT.md`):
 committed Rust has no delay and no step (the CDP reads a static owner-set

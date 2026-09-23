@@ -581,10 +581,14 @@ contract Collateral is MembraneAccessControl, ReentrancyGuard {
         return u > cap ? cap : u;
     }
 
-    /// @notice PERMISSIONLESS. Advance `asset`'s glide: close an elapsed
-    ///         window, open a new one, or pull an in-flight move back toward
-    ///         zero. Idempotent, and writes ONLY when state actually changes —
-    ///         it sits on the liquidation hot path via
+    /// @notice PERMISSIONLESS. Advance `asset`'s glide. Exactly TWO things can
+    ///         happen: an ELAPSED window is settled and the next move armed
+    ///         (PL-3), or an in-flight move inside an OPEN window is pulled
+    ///         back toward zero (PL-5). Nothing else — in particular a new
+    ///         move can NEVER be armed mid-window, so windows are strictly
+    ///         non-overlapping and at least `LTV_GLIDE_PERIOD_S` apart.
+    ///         Idempotent, and writes ONLY when state actually changes — it
+    ///         sits on the liquidation hot path via
     ///         `Cdp._refreshLtvFromCollateral`, where a no-op must stay cold.
     ///
     /// @dev    OWNER RULING 2026-09-22, in-window direction lock, verbatim:
@@ -627,24 +631,40 @@ contract Collateral is MembraneAccessControl, ReentrancyGuard {
         // [/STEP PL-3]
 
         int128 cur = g.committed;
-        int128 desired = _clampMove(target, g.applied);
 
-        // [STEP PL-4: window open, nothing in flight ⇒ a fresh window may
-        //              start NOW. No write (and no window restart) when the
-        //              asset is already at its target.]
-        if (cur == 0) {
-            if (desired == 0) return;
-            _writeGlide(asset, g, g.applied, desired, uint64(block.timestamp));
-            return;
-        }
+        // [STEP PL-4: window open, nothing in flight ⇒ NOTHING HAPPENS.
+        //              A new move can only ever be armed by PL-3, i.e. once
+        //              the open window has actually elapsed.
+        //
+        //              This branch used to open a FRESH window here and reset
+        //              `windowStart` to now. That was a deviation from the
+        //              ruling, found by the refuter: after a direction flip
+        //              PL-5 sets `committed = 0`, so the very next poke landed
+        //              here and armed the REVERSE move one second later —
+        //              defeating exactly the "wait for the next window" the
+        //              flip rule exists to impose. Removing the branch is what
+        //              makes windows strictly non-overlapping and at least
+        //              LTV_GLIDE_PERIOD_S apart, which in turn is what lets
+        //              `applied` carry the 5 pp-per-period guarantee.
+        //
+        //              Two consequences, both accepted and tested: a freshly
+        //              registered asset's FIRST move cannot arm until P after
+        //              registration, and a stable asset whose target moves
+        //              waits out the remainder of its current window (≤ P)
+        //              before the move arms. Neither loses ground — the target
+        //              is re-read at every poke, so the wait costs latency,
+        //              never accuracy.]
+        if (cur == 0) return;
         // [/STEP PL-4]
 
         // [STEP PL-5: window open with a move in flight ⇒ REVISE TOWARD ZERO
         //              ONLY. `committed` may shrink (a pull-back, which the
         //              view applies immediately) or hit 0 on a direction flip;
         //              it may never grow in magnitude, and the reverse move
-        //              waits for the next window. `windowStart` is NOT reset —
-        //              a pull-back must not buy the asset a longer runway.]
+        //              waits for the next window — PL-4 above is what makes
+        //              that wait real. `windowStart` is NOT reset: a pull-back
+        //              must not buy the asset a longer runway.]
+        int128 desired = _clampMove(target, g.applied);
         int128 next;
         if (cur > 0) {
             next = desired < cur ? desired : cur; // min
@@ -716,8 +736,10 @@ contract Collateral is MembraneAccessControl, ReentrancyGuard {
             return _clampMove(target, settled);
         }
         int128 cur = g.committed;
+        // Mirrors PL-4: inside an open window with nothing in flight a poke
+        // does nothing at all — the next move waits for the window to elapse.
+        if (cur == 0) return int128(0);
         int128 desired = _clampMove(target, g.applied);
-        if (cur == 0) return desired;
         if (cur > 0) {
             int128 next = desired < cur ? desired : cur;
             return next < 0 ? int128(0) : next;
