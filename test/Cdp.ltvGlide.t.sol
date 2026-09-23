@@ -3,7 +3,32 @@ pragma solidity ^0.8.24;
 
 import {CdpTest} from "./Cdp.t.sol";
 import {Cdp} from "../contracts/Cdp.sol";
+import {Collateral, IDiscoOracle} from "../contracts/Collateral.sol";
 import {MembraneConstants} from "../contracts/lib/Constants.sol";
+
+/// @dev A Disco oracle that REVERTS. `Collateral.targetMaxLTV` cross-calls
+///      `queryAverageLTV`, so pointing a live `Collateral` at this makes
+///      `pokeLtv` revert — which is exactly the failure mode `Cdp`'s
+///      try/catch around the crank has to absorb (refuter M-2).
+contract RevertingDiscoStub is IDiscoOracle {
+    function queryAverageLTV(bytes32) external pure returns (uint256) {
+        revert("disco down");
+    }
+}
+
+/// @dev Exposes `Cdp._ratioWorsened` for direct fuzzing. Inherits the real
+///      contract so the function under test IS the shipped one.
+contract RatioHarness is Cdp {
+    constructor(Cdp.ConstructorParams memory p) Cdp(p) {}
+
+    function ratioWorsened(uint256 preDebt, uint256 preColl, uint256 postDebt, uint256 postColl)
+        external
+        pure
+        returns (bool)
+    {
+        return _ratioWorsened(preDebt, preColl, postDebt, postColl);
+    }
+}
 
 /// @title  Cdp × the LTV change cap
 /// @notice Owner ruling 2026-09-22 (glide) + owner approval 2026-09-22
@@ -35,9 +60,10 @@ contract CdpLtvGlideTest is CdpTest {
     ///      exactly the situation in which a stored snapshot goes stale.
     function _glideLineTo(uint256 targetLtv) internal {
         discoStub.setLtv(ATOM, targetLtv);
-        collateral.pokeLtv(ATOM);
-        // At most 96%/5% = 20 windows covers any legal move.
-        for (uint256 i = 0; i < 20 && collateral.currentMaxLTV(ATOM) != targetLtv; ++i) {
+        // A move arms only at a window boundary and is delivered over the
+        // window after that, so each 5 pp step costs one iteration plus one
+        // for the initial arm. 96%/5% = 20 steps, +2 slack.
+        for (uint256 i = 0; i < 22 && collateral.currentMaxLTV(ATOM) != targetLtv; ++i) {
             skip(P);
             collateral.pokeLtv(ATOM);
         }
@@ -257,5 +283,122 @@ contract CdpLtvGlideTest is CdpTest {
         vm.prank(ALICE);
         vm.expectRevert();
         cdp.increaseDebt(pid, ATOM, 80e18); // 80 > 70 USD of backing
+    }
+
+    // -----------------------------------------------------------------
+    // 6. Refuter follow-ups
+    // -----------------------------------------------------------------
+
+    /// @notice M-2: a reverting Disco must not brick the liquidation tail.
+    ///         `targetMaxLTV` cross-calls `LtvDisco.queryAverageLTV`; before
+    ///         the try/catch, any revert there propagated through
+    ///         `_pokeLtvGlides` and took `liquidate`, `repay`,
+    ///         `closePosition` and `increaseDebt` down with it. Master only
+    ///         exposed `deposit`/`withdraw` to that.
+    function test_RevertingDisco_DoesNotBrickLiquidateOrRepay() public {
+        uint256 pid = _openBorrowedPosition();
+
+        // Point the live Collateral at a reverting oracle. `initialize` is
+        // one-shot, so write the slot directly - the same slot index the
+        // gas-audit fixture pins, asserted in the test below.
+        RevertingDiscoStub bad = new RevertingDiscoStub();
+        vm.store(address(collateral), bytes32(uint256(7)), bytes32(uint256(uint160(address(bad)))));
+        assertEq(address(collateral.discoOracle()), address(bad), "reverting oracle wired");
+
+        // The crank itself is now impossible...
+        vm.expectRevert();
+        collateral.pokeLtv(ATOM);
+        vm.expectRevert();
+        collateral.targetMaxLTV(ATOM);
+
+        // ...but the LINE is still readable, because a seeded asset's
+        // `currentMaxLTV` never touches the target.
+        assertEq(collateral.currentMaxLTV(ATOM), 7e17, "glided line survives a dead oracle");
+
+        // And the position paths still work. A failed crank is the SAFE
+        // direction: the line simply stays where it was.
+        vm.prank(ALICE);
+        cdp.repay(pid, ALICE, 5e18, ATOM);
+
+        mockOracle.setPrice(ATOM, 4e17); // make it genuinely insolvent
+        _armEngineAndSinks();
+        vm.prank(LIQ);
+        cdp.liquidate(pid, ALICE);
+    }
+
+    /// @notice The gas-audit fixture pins `Collateral.discoOracle` at a
+    ///         HARD-CODED slot index and writes it with `vm.store`. The glide
+    ///         storage was appended at the end of the contract precisely so
+    ///         that index still resolves; this asserts it directly rather
+    ///         than relying on that fixture's own setUp to notice.
+    function test_CollateralDiscoOracleSlotIndex_IsStillSeven() public view {
+        bytes32 raw = vm.load(address(collateral), bytes32(uint256(7)));
+        assertEq(
+            address(uint160(uint256(raw))),
+            address(collateral.discoOracle()),
+            "slot 7 must still hold discoOracle - gas-audit fixture depends on it"
+        );
+        assertEq(address(collateral.discoOracle()), address(discoStub));
+    }
+
+    /// @notice A partial `closePosition` on a position ABOVE the live line now
+    ///         succeeds. INTENDED under the no-worse rule: a partial close is
+    ///         repay-shaped - it burns debt and releases collateral in the
+    ///         same proportion - so it cannot raise debt/backing, and it is a
+    ///         cure path exactly like `repay`. Before the rule it reverted
+    ///         `PositionUnsolventPostOp` with the rest of the brick.
+    function test_ClosePosition_PartialSucceeds_OnAPositionAboveTheLine() public {
+        uint256 pid = _underwaterByLine();
+        uint256 before = cdp.positionDebt(pid);
+
+        vm.prank(ALICE);
+        cdp.closePosition(pid, 1e17, ATOM); // 10%
+
+        assertLt(cdp.positionDebt(pid), before, "partial close must go through");
+    }
+
+    /// @notice `_ratioWorsened`'s zero-collateral branches, fuzzed on the real
+    ///         function. These encode states that are awkward to drive
+    ///         end-to-end (residual debt with collateral valued at zero) and a
+    ///         cross-multiplication is exactly what silently survives
+    ///         integration tests with its operands transposed.
+    function testFuzz_RatioWorsened_ZeroCollateralBranches(
+        uint128 preDebt,
+        uint128 preColl,
+        uint128 postDebt,
+        uint128 postColl
+    ) public {
+        RatioHarness h = new RatioHarness(cp);
+
+        bool worse = h.ratioWorsened(preDebt, preColl, postDebt, postColl);
+
+        if (postColl == 0) {
+            // Post ratio is infinite: worse than any finite pre ratio, and
+            // worse than an infinite one only if the debt grew.
+            assertEq(worse, preColl != 0 || postDebt > preDebt, "postColl == 0");
+        } else if (preColl == 0) {
+            // Pre was infinite (debt, no backing) => finite post is better;
+            // pre had NO debt either => this op created debt against nothing.
+            assertEq(worse, preDebt == 0, "preColl == 0");
+        } else {
+            assertEq(
+                worse,
+                uint256(postDebt) * uint256(preColl) > uint256(preDebt) * uint256(postColl),
+                "both finite: cross-multiplied"
+            );
+        }
+
+        // Direction sanity, independent of the branch structure: repaying
+        // without touching collateral can never be "worse", and borrowing
+        // without adding collateral can never be "better".
+        if (preColl != 0) {
+            assertFalse(h.ratioWorsened(preDebt, preColl, preDebt, preColl), "a no-op is not worse");
+            if (postDebt < preDebt) {
+                assertFalse(h.ratioWorsened(preDebt, preColl, postDebt, preColl), "pure repay is never worse");
+            }
+            if (postDebt > preDebt) {
+                assertTrue(h.ratioWorsened(preDebt, preColl, postDebt, preColl), "pure borrow is always worse");
+            }
+        }
     }
 }

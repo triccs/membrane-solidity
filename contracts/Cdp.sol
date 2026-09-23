@@ -1911,13 +1911,22 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
         // counterpart; excluded from parity audits. Owner-approved 2026-07-06.
         if (!p.exists || !_authorizedFor(p.owner)) revert PositionNotFound(positionId);
 
-        // [STEP 0.5: pin the LTV line, then take the PRE-op reading.]
+        // [STEP 0.5: REFRESH the stored line, then take the PRE-op reading.]
         // Owner approval 2026-09-22 (Invariant B no-worse rule). Minting debt
         // worsens the ratio by construction, so this caller's behaviour is
         // UNCHANGED — the assert still refuses any under-collateralized
         // result. This is the caller Invariant B was written for; the no-worse
         // rule does not loosen it.
-        _pokeLtvGlides(p);
+        //
+        // REFUTER M-1: this used to be a bare `_pokeLtvGlides`, which cranked
+        // the registry but left the position's STORED `max_LTV` alone. The
+        // STEP 7 `CdpInternal.insolvent` gate reads that stored line while the
+        // post-op assert re-derives from the LIVE one — so a borrow could be
+        // admitted against a stale-high stored line and then rejected (or, in
+        // the other direction, refused against a stale-low one) by an assert
+        // reading a different number. `_refreshLtvFromCollateral` pokes AND
+        // writes, so every gate in this function sees one line.
+        _refreshLtvFromCollateral(p);
         (uint256 preDebt, uint256 preColl) = _solvencyPair(p);
         // [/STEP 0.5]
 
@@ -2085,7 +2094,14 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
         // Interest that accrued before the user showed up is not something
         // their repayment did; charging it to them here would re-create the
         // brick for any position whose accrued interest exceeds the repayment.
-        _pokeLtvGlides(p);
+        //
+        // NO POKE HERE (refuter M-1). `currentMaxLTV` is a pure function of
+        // storage and `block.timestamp`, and NOTHING between this reading and
+        // the STEP 6 assert pokes the glide — `repay` never refreshes the
+        // stored line. So both readings see the same line whether or not the
+        // registry is cranked, and the poke was pure crank duty paid on the
+        // repay path for no correctness gain. `pokeLtv` is permissionless;
+        // cranking is somebody else's job.
         (uint256 preDebt, uint256 preColl) = _solvencyPair(p);
         // [/STEP 1.1]
 
@@ -2721,11 +2737,13 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
         // [STEP 1: accrue + compute close amount]
         _accruePosition(p);
 
-        // [STEP 1.1: pin the LTV line, then take the PRE-op reading.]
+        // [STEP 1.1: take the PRE-op reading.]
         // Owner approval 2026-09-22 (Invariant B no-worse rule). Taken AFTER
         // accrual for the same reason as `repay`: interest that predates the
         // caller is not something their close did.
-        _pokeLtvGlides(p);
+        // NO POKE HERE (refuter M-1) — see `repay` STEP 1.1: nothing between
+        // this reading and the STEP 7 assert pokes the glide, so both see the
+        // same line regardless, and the crank is not this path's job.
         (uint256 preDebt, uint256 preColl) = _solvencyPair(p);
         // [/STEP 1.1]
 
@@ -5534,8 +5552,15 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
     ///      "no collateral" is a real state here (a fully-withdrawn position
     ///      carrying residual debt), and treating it as 0/0 would silently
     ///      let debt grow against nothing.
+    ///      `internal` rather than `private` ONLY so a test harness can fuzz
+    ///      it directly: the `preColl == 0` / `postColl == 0` branches encode
+    ///      real states (a position carrying residual debt with its collateral
+    ///      valued at zero) that are awkward to drive end-to-end, and a
+    ///      cross-multiplication is exactly the kind of thing that passes
+    ///      integration tests with its operands transposed. No production
+    ///      caller outside this contract exists, and `pure` costs no bytecode.
     function _ratioWorsened(uint256 preDebt, uint256 preColl, uint256 postDebt, uint256 postColl)
-        private
+        internal
         pure
         returns (bool)
     {
@@ -5662,14 +5687,6 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
         mp.total_interest_accrued = p.total_interest_accrued;
     }
 
-    /// @dev OWNER RULING 2026-09-22 (LTV change cap): poke the registry's glide
-    ///      BEFORE reading it. `Collateral.currentMaxLTV` is a pure view that
-    ///      never advances its own window, so without the poke a position
-    ///      would settle against a line that stopped moving whenever the asset
-    ///      was last touched — reintroducing, one window at a time, exactly the
-    ///      stale-snapshot drift this refresh exists to remove.
-    ///      `pokeLtv` is idempotent and writes ONLY on a real state change, so
-    ///      the steady-state cost here is a call + two SLOADs per denom.
     /// @notice Advance every one of this position's denoms' LTV glides.
     /// @dev    OWNER RULING 2026-09-22. TWO jobs, both load-bearing:
     ///         (1) `Collateral.currentMaxLTV` is a pure view that never
@@ -5681,15 +5698,43 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
     ///             post-op solvency must be measured against the same line, or
     ///             a line that moved mid-tx gets blamed on the operation.
     ///             Callers that capture a pre-op reading MUST call this first.
-    ///         `pokeLtv` writes nothing when the asset is stable, so the
-    ///         steady-state cost is a call plus two SLOADs per denom.
+    ///
+    ///         COST, honestly (an earlier version of this comment claimed "a
+    ///         call plus two SLOADs per denom" — that was wrong and the
+    ///         refuter caught it): `pokeLtv` calls `targetMaxLTV`
+    ///         UNCONDITIONALLY before it can decide whether to write, and
+    ///         `targetMaxLTV` reads the whole `AssetParams` record and then
+    ///         cross-calls `LtvDisco.queryAverageLTV`. So a steady-state,
+    ///         write-free poke still costs roughly ELEVEN cold SLOADs and TWO
+    ///         external calls per denom. Cheap relative to a liquidation
+    ///         cascade, not free, and not two SLOADs.
+    ///
+    ///         WHY try/catch (refuter M-2): before this, a revert anywhere in
+    ///         `targetMaxLTV` — most plausibly inside
+    ///         `LtvDisco.queryAverageLTV` — propagated and bricked every
+    ///         caller. Master only exposed `deposit`/`withdraw` to that; this
+    ///         branch put the poke on `liquidate`, `repay`, `closePosition`
+    ///         and `increaseDebt` too, i.e. on the revert-free liquidation
+    ///         tail. A FAILED CRANK IS SAFE: the glide simply stays where it
+    ///         was, callers read the last good line, and the next poke retries.
+    ///         Bricking liquidation to force a line refresh is not a trade
+    ///         worth making. The empty catch is deliberate — there is no
+    ///         partial state to unwind, because `pokeLtv` either writes its
+    ///         whole triple or writes nothing.
     function _pokeLtvGlides(StoredPosition storage p) internal {
         if (address(collateral) == address(0)) return;
         for (uint256 i = 0; i < p.collateral_assets.length; ++i) {
-            collateral.pokeLtv(p.collateral_assets[i].asset_denom);
+            try collateral.pokeLtv(p.collateral_assets[i].asset_denom) {} catch {}
         }
     }
 
+    /// @dev OWNER RULING 2026-09-22 (LTV change cap): crank the registry's
+    ///      glide BEFORE reading it, then write the result onto the position.
+    ///      `Collateral.currentMaxLTV` is a pure view that never advances its
+    ///      own window, so without the poke a position would settle against a
+    ///      line that stopped moving whenever the asset was last touched —
+    ///      reintroducing, one window at a time, exactly the stale-snapshot
+    ///      drift this refresh exists to remove.
     function _refreshLtvFromCollateral(StoredPosition storage p) internal {
         if (address(collateral) == address(0)) return;
         _pokeLtvGlides(p);
