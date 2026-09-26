@@ -80,14 +80,30 @@ contract DiscoOracleWiringTest is Test {
         vm.prank(OWNER);
         col.initialize(address(d), address(d)); // <-- corrected wiring
 
+        // OWNER RULING 2026-09-22 (LTV change cap): what "tracks Disco on every
+        // read" now means is `targetMaxLTV` — the wiring property this
+        // regression exists to pin. The LIVE `currentMaxLTV` deliberately does
+        // NOT jump; it glides toward the target at 5 pp / 14 d. A mis-wired
+        // oracle would still show up here, because the target would be stuck
+        // at `temp_ltv` regardless of what Disco reports.
         d.setLtv(WETH, 9e17);
-        assertEq(col.currentMaxLTV(WETH), 9e17, "fixed: currentMaxLTV tracks Disco (90%)");
+        assertEq(col.targetMaxLTV(WETH), 9e17, "fixed: targetMaxLTV tracks Disco (90%)");
 
         d.setLtv(WETH, 3e17);
-        assertEq(col.currentMaxLTV(WETH), 3e17, "fixed: currentMaxLTV tracks Disco (30%)");
+        assertEq(col.targetMaxLTV(WETH), 3e17, "fixed: targetMaxLTV tracks Disco (30%)");
 
         // Disco unavailable (0) → conservative fallback to temp_ltv.
         d.setLtv(WETH, 0);
-        assertEq(col.currentMaxLTV(WETH), TEMP_LTV, "fixed: 0 read falls back to temp_ltv");
+        assertEq(col.targetMaxLTV(WETH), TEMP_LTV, "fixed: 0 read falls back to temp_ltv");
+
+        // And the live line actually follows the target when cranked, which is
+        // the other half of "wired": a dead oracle would never move it.
+        d.setLtv(WETH, 9e17);
+        // A move can only ARM at a window boundary, so the first poke has to
+        // land after the seed window; the second window then delivers it.
+        skip(MembraneConstants.LTV_GLIDE_PERIOD_S);
+        col.pokeLtv(WETH);
+        skip(MembraneConstants.LTV_GLIDE_PERIOD_S);
+        assertGt(col.currentMaxLTV(WETH), TEMP_LTV, "live line follows a wired oracle");
     }
 }

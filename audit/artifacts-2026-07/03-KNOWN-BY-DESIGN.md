@@ -1527,3 +1527,65 @@ N4); `specs/SPEC_MAP.md` carries `LEP.port.stats_event_only`, `LEP.port.transien
   re-land them without (a) an owner ruling on the armer share and the +918 gas it costs every
   fee-paying liquidation even at share 0, (b) a `specs/CAPITAL_LOSS_SURFACE.md` row for
   `armer_fee_share` written BEFORE the handler, and (c) a size pass.
+
+- **`Collateral.currentMaxLTV` moves at most 5 pp per 14 days, in BOTH directions, and an asset's
+  line can lag its `targetMaxLTV` for months.** → By design. OWNER RULING 2026-09-22 (board entry
+  "LTV changes get a 5% CHANGE CAP"): *"It should be a 5% change cap"* + *"I want defaults"*, and
+  the in-window direction lock verbatim: *"the LTV can move within the update window but it can't
+  move lower if it's moving down and it can't move higher if it's moving up; it can pull back but
+  it can't push harder in either direction."* It REPLACES the 2026-09-20 ruling's bare 14-day
+  decrease delay. Mechanism: per-asset `{applied, committed, windowStart}`;
+  `currentMaxLTV = applied + committed × min(1, elapsed/14d)`; permissionless `pokeLtv` settles an
+  elapsed window and arms `clamp(target − applied, ±5e16)`; inside an open window `committed` may
+  only shrink toward 0. `_registerAsset` seeds `applied = temp_ltv` on every path, so the day-90
+  onboarding expiry, the 1000-MBRN Disco supply-floor cliff (both directions) and an auction slash
+  all RAMP rather than step.
+  **PORT-ONLY (N4), and the parity picture matters here because all three sources disagree**
+  (`docs/LTV-CHANGE-PARITY-AUDIT.md`, 2026-09-21): committed Rust `new-age-cdp` has NO delay and NO
+  step — the CDP reads a static owner-set basket `max_LTV` and never queries the Disco average at
+  all (`cdp/src/query.rs:795-797` "static, governance-only"); the QUINT spec has a per-deposit
+  14-day switching intent on LOWER-slot moves only (`ltv_disco.qnt:17-21`), which is a different
+  object (per deposit, not per asset); and the UNTRACKED Rust `contracts/collateral/` state machine
+  does the OPPOSITE downward — its WAITING state tracks Disco exactly, so a staged decrease can
+  DEEPEN mid-stage (`LTV_STATE_MACHINE.md:70-73`), which this rule explicitly forbids. A parity
+  audit must NOT flag the glide as drift against any of the three, and must not "fix" it toward the
+  untracked Rust.
+  **Do flag**, as genuine regressions: any protocol path that gates solvency, borrowing or
+  liquidation on `targetMaxLTV` instead of `currentMaxLTV`; any write that leaves
+  `|committed| > 5e16`; any path that lets `committed` GROW inside an open window or reverse sign
+  without a window close; any registration path that does not seed the glide (an unseeded asset
+  silently degrades to the old instant-jump behaviour); and any caller of `currentMaxLTV` on a
+  state-changing path that does not `pokeLtv` first.
+  **Known and accepted asymmetry** (`specs/CAPITAL_LOSS_SURFACE.md` COL-G1(c)): the SETTLED line
+  (`applied`) provably moves ≤ 5 pp per window, but the LIVE line can drop by up to a further step
+  in one block when an in-flight, not-yet-settled RISE is revoked by a pull-back. It can never fall
+  below `applied`. That is the ruling's "it can pull back", not a bug — do not re-report it as a
+  5 pp bound violation.
+  Canonical: owner ruling 2026-09-22; `contracts/Collateral.sol` (`targetMaxLTV`, `currentMaxLTV`,
+  `pokeLtv`, `_seedGlide`); `contracts/lib/Constants.sol` (`MAX_LTV_MOVE_PER_PERIOD`,
+  `LTV_GLIDE_PERIOD_S`); `specs/CAPITAL_LOSS_SURFACE.md` §COL-G; `docs/LTV-CHANGE-PARITY-AUDIT.md`
+  §7.
+
+- **`Cdp.accrue` no longer asserts per-position solvency, and `repay` / `deposit` succeed on a
+  position that is ALREADY above its liquidation line.** → By design. OWNER APPROVAL 2026-09-22
+  ("yes"), closing `docs/LTV-CHANGE-PARITY-AUDIT.md` §3 row 5b. Invariant B
+  (`_assertPositionSolventPostOp`) was ABSOLUTE: it re-derived solvency from the LIVE
+  `currentMaxLTV` and reverted on any under-collateralized result, whatever the operation did.
+  Combined with master's `liquidate` gating on the STORED snapshot, a live LTV drop BRICKED the
+  position — partial repay reverted, `accrue` reverted, `withdraw` reverted, and `liquidate` still
+  called it solvent, so it could be neither cured nor liquidated. Only a 100% repay passed, via the
+  `debtValueUSD == 0` early return.
+  The assert is now a NO-WORSE rule: it reverts only when the position is under-collateralized AND
+  the operation RAISED the debt/backing ratio (compared by cross-multiplication, no division).
+  `increaseDebt` and `withdraw` worsen by construction, so their behaviour is UNCHANGED — this does
+  not loosen the check that Invariant B was written for. `deposit`, `repay` and a partial
+  `closePosition` improve the ratio, so they are now always passable: they are the CURE path.
+  `accrue` drops the assert outright — interest accruing past the line is the expected
+  pre-liquidation state, not an invariant breach, and solvency is enforced at `liquidate`, which
+  now refreshes the line before its gate.
+  **Do flag** any caller that passes a pre-op reading taken BEFORE `_pokeLtvGlides` (the two
+  readings must see the same line or a mid-tx line move gets blamed on the operation), or taken
+  before `_accruePosition` on `repay`/`closePosition` (charging pre-existing interest to the
+  repayer re-creates the brick).
+  Canonical: owner approval 2026-09-22; `Cdp._assertPositionSolventPostOp`, `Cdp._ratioWorsened`,
+  `Cdp._solvencyPair`, `Cdp.accrue`; `specs/CAPITAL_LOSS_SURFACE.md` §COL-G.

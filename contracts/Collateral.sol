@@ -156,6 +156,52 @@ contract Collateral is MembraneAccessControl, ReentrancyGuard {
     ///         prefix drains a few entries per call instead of blocking forever.
     uint256 internal constant MAX_FREE_LIST_SCAN = 5;
 
+    // NOTE ON PLACEMENT: this block is declared LAST, after every
+    // pre-existing state variable, so adding it moved NO existing
+    // storage slot. `Collateral` is deployed with a direct `new`
+    // (no proxy), so layout is not upgrade-critical — but
+    // `test/gas-audit/MembraneLiquidateGas.t.sol` pokes
+    // `discoOracle` through a HARD-CODED slot index with `vm.store`,
+    // and inserting these two slots next to the asset registry (where
+    // they logically belong) silently broke that fixture's setUp.
+    // Append here; keep the reading order by following the section
+    // comments, not the declaration order.
+    // -----------------------------------------------------------------
+    // LTV CHANGE CAP — the per-asset max-LTV glide
+    // OWNER RULING 2026-09-22. PORT-ONLY (N4): matches neither the Quint
+    // per-deposit switching intent nor any committed Rust — see
+    // audit/artifacts-2026-07/03-KNOWN-BY-DESIGN.md and
+    // docs/LTV-CHANGE-PARITY-AUDIT.md §7.
+    // -----------------------------------------------------------------
+
+    /// @notice Per-asset glide state. `targetMaxLTV` is where the asset's LTV
+    ///         WANTS to be (onboarding window / Disco / cap clamp);
+    ///         `currentMaxLTV` is where it is ALLOWED to be right now.
+    /// @dev    Packs into two slots: {applied, committed} then
+    ///         {windowStart, seeded}.
+    struct LtvGlide {
+        /// @dev The settled LTV at the start of the open window (WAD).
+        ///      Bounded by the asset's `max_ltv_cap`, so uint128 is ample.
+        uint128 applied;
+        /// @dev The SIGNED WAD offset committed for this window.
+        ///      `|committed| <= MAX_LTV_MOVE_PER_PERIOD` at every write.
+        ///      Positive = the line is gliding up, negative = down, zero =
+        ///      no move in flight.
+        int128 committed;
+        /// @dev When the open window started. The window ends at
+        ///      `windowStart + LTV_GLIDE_PERIOD_S`.
+        uint64 windowStart;
+        /// @dev False only for an asset registered before this mechanism
+        ///      existed (none on any live deployment — `_registerAsset`
+        ///      seeds every path). `currentMaxLTV` degrades to
+        ///      `targetMaxLTV` when false, so the fallback is the old
+        ///      behaviour rather than a revert or a zero LTV.
+        bool seeded;
+    }
+
+    /// @notice asset ⇒ glide state. Read through {ltvGlideOf}.
+    mapping(bytes32 => LtvGlide) internal _ltvGlide;
+
     // -----------------------------------------------------------------
     // Errors
     // -----------------------------------------------------------------
@@ -194,6 +240,12 @@ contract Collateral is MembraneAccessControl, ReentrancyGuard {
     /// @notice Emitted once, at registration, with the asset's immutable LTV
     ///         cap and the delay class it derives (owner-ruled 2026-09-19).
     event AssetLtvCapSet(bytes32 indexed denom, uint256 cap, bool noDelay);
+    /// @notice Emitted on EVERY write to an asset's glide state — seeding at
+    ///         registration, a window close/open, a fresh window, and an
+    ///         in-window pull-back. A poke that changes nothing emits
+    ///         nothing, so the event stream is the exact history of the
+    ///         asset's liquidation line (owner ruling 2026-09-22).
+    event LtvGlideUpdated(bytes32 indexed denom, uint128 applied, int128 committed, uint64 windowStart);
     event DiscoOracleUpdated(address previous, address current);
     event LtvDiscoContractUpdated(address previous, address current);
     // Phase B — custody clone factory:
@@ -353,6 +405,13 @@ contract Collateral is MembraneAccessControl, ReentrancyGuard {
         assets[p.denom] = p;
         assetExists[p.denom] = true;
         emit AssetLtvCapSet(p.denom, p.max_ltv_cap, _noDelay(p.max_ltv_cap));
+        // OWNER RULING 2026-09-22: seed the glide on EVERY registration path
+        // (genesis constructor, `addAssetAtInstantiate`, autonomous
+        // `maybeOnboard`) so the asset's line starts at `temp_ltv` and every
+        // subsequent move — day-90 onboarding expiry, the 1000-MBRN Disco
+        // floor cliff in BOTH directions, an auction slash — has to ramp at
+        // ≤ MAX_LTV_MOVE_PER_PERIOD per LTV_GLIDE_PERIOD_S.
+        _seedGlide(p.denom, p.temp_ltv);
         // REMEDIATION (Phase O.1.A): index the asset so the peer-ranked
         // starting-LTV view can enumerate the eligible peer set.
         _assetList.push(p.denom);
@@ -448,10 +507,18 @@ contract Collateral is MembraneAccessControl, ReentrancyGuard {
     // §1 — Dynamic LTV (Disco-driven outside onboarding window)
     // -----------------------------------------------------------------
 
-    /// @notice Current max-LTV for `asset`. During the onboarding window
-    ///         returns `temp_ltv`; afterward returns the Disco-averaged value
-    ///         (or `temp_ltv` as a fallback when the oracle is unset).
-    function currentMaxLTV(bytes32 asset) public view returns (uint256 ltv) {
+    /// @notice Where `asset`'s max LTV WANTS to be, ignoring the change cap.
+    ///         During the onboarding window returns `temp_ltv`; afterward the
+    ///         Disco-averaged value (or `temp_ltv` as a fallback when the
+    ///         oracle is unset or Disco reports 0), clamped to the asset's
+    ///         immutable cap.
+    /// @dev    This is verbatim the pre-2026-09-22 `currentMaxLTV` body,
+    ///         renamed. It is the GOAL the glide walks toward; NOTHING in the
+    ///         protocol should gate solvency on it — use {currentMaxLTV}.
+    ///         Exposed because the glide is only legible next to its target
+    ///         (lens/app show "90% → gliding to 75%"), and because
+    ///         {pokeLtv} needs it.
+    function targetMaxLTV(bytes32 asset) public view returns (uint256 ltv) {
         if (!assetExists[asset]) revert AssetNotRegistered(asset);
         AssetParams memory p = assets[asset];
         if (block.timestamp < p.onboarding_window_end) {
@@ -469,6 +536,216 @@ contract Collateral is MembraneAccessControl, ReentrancyGuard {
         if (ltv > p.max_ltv_cap) {
             ltv = p.max_ltv_cap;
         }
+    }
+
+    /// @notice Current max-LTV for `asset` — the value EVERY solvency,
+    ///         liquidation and borrow path must read. Signature unchanged
+    ///         across the 2026-09-22 ruling: callers keep working, they just
+    ///         stop seeing instant jumps.
+    /// @dev    `applied + committed × min(1, elapsed/LTV_GLIDE_PERIOD_S)`,
+    ///         clamped to [0, max_ltv_cap]. Pure view — it never advances the
+    ///         window; {pokeLtv} does that, and every protocol path that gates
+    ///         on this value pokes first (`Cdp._refreshLtvFromCollateral`).
+    ///
+    ///         An UN-POKED asset therefore holds its last glided value: an
+    ///         elapsed window does not auto-commit the next move. That is
+    ///         deliberate — un-cranked time is not conviction, and banking it
+    ///         would reintroduce exactly the jump this mechanism prevents.
+    function currentMaxLTV(bytes32 asset) public view returns (uint256) {
+        LtvGlide memory g = _ltvGlide[asset];
+        // Un-seeded ⇒ either unregistered (targetMaxLTV reverts
+        // `AssetNotRegistered`, preserving the old revert) or a pre-glide
+        // asset, which degrades to the old behaviour rather than to 0.
+        if (!g.seeded) return targetMaxLTV(asset);
+        return _glidedValue(assets[asset].max_ltv_cap, g);
+    }
+
+    /// @dev The view formula. `committed × elapsed / P` truncates TOWARD ZERO
+    ///      (Solidity signed division), so a partial move is always delivered
+    ///      slightly short of schedule in both directions — an increase
+    ///      arrives no faster than linear, and a decrease bites no harder.
+    ///      The ≤1-wei asymmetry is immaterial against a 5e16 step.
+    function _glidedValue(uint256 cap, LtvGlide memory g) private view returns (uint256) {
+        uint256 elapsed = block.timestamp - uint256(g.windowStart);
+        uint256 period = MembraneConstants.LTV_GLIDE_PERIOD_S;
+        int256 moved = int256(g.committed);
+        if (elapsed < period) {
+            moved = (moved * int256(elapsed)) / int256(period);
+        }
+        int256 v = int256(uint256(g.applied)) + moved;
+        // Both clamps are belt-and-braces: `applied` is proven to stay in
+        // [0, cap] and `applied + committed` never leaves it either (see
+        // {pokeLtv}). They cost 2 comparisons and make the invariant local.
+        if (v <= 0) return 0;
+        uint256 u = uint256(v);
+        return u > cap ? cap : u;
+    }
+
+    /// @notice PERMISSIONLESS. Advance `asset`'s glide. Exactly TWO things can
+    ///         happen: an ELAPSED window is settled and the next move armed
+    ///         (PL-3), or an in-flight move inside an OPEN window is pulled
+    ///         back toward zero (PL-5). Nothing else — in particular a new
+    ///         move can NEVER be armed mid-window, so windows are strictly
+    ///         non-overlapping and at least `LTV_GLIDE_PERIOD_S` apart.
+    ///         Idempotent, and writes ONLY when state actually changes — it
+    ///         sits on the liquidation hot path via
+    ///         `Cdp._refreshLtvFromCollateral`, where a no-op must stay cold.
+    ///
+    /// @dev    OWNER RULING 2026-09-22, in-window direction lock, verbatim:
+    ///         "the LTV can move within the update window but it can't move
+    ///         lower if it's moving down and it can't move higher if it's
+    ///         moving up; it can pull back but it can't push harder in either
+    ///         direction."
+    ///
+    ///         Permissionless because the alternative is worse: if only the
+    ///         CDP could crank, an asset with no position activity would
+    ///         freeze its line indefinitely and then move in one step the
+    ///         moment someone touched it. Anyone may poke; nobody can steer.
+    ///         The only thing a poke can do is move `currentMaxLTV` closer to
+    ///         `targetMaxLTV`, at a rate the caller does not control.
+    function pokeLtv(bytes32 asset) public {
+        // [STEP PL-1: read the goal. Reverts `AssetNotRegistered` for an
+        //              unknown asset, so a poke can never seed garbage.]
+        uint256 target = targetMaxLTV(asset);
+        LtvGlide storage g = _ltvGlide[asset];
+        // [/STEP PL-1]
+
+        // [STEP PL-2: seed. Only reachable for an asset registered before
+        //              this mechanism existed — `_registerAsset` seeds.]
+        if (!g.seeded) {
+            _writeGlide(asset, g, uint128(target), int128(0), uint64(block.timestamp));
+            g.seeded = true;
+            return;
+        }
+        // [/STEP PL-2]
+
+        // [STEP PL-3: window elapsed ⇒ SETTLE the committed move into
+        //              `applied`, then open the next window. This is the only
+        //              place `applied` ever moves, which is what bounds the
+        //              durable line to 5 pp per period.]
+        if (block.timestamp >= uint256(g.windowStart) + MembraneConstants.LTV_GLIDE_PERIOD_S) {
+            uint128 settled = uint128(uint256(int256(uint256(g.applied)) + int256(g.committed)));
+            _writeGlide(asset, g, settled, _clampMove(target, settled), uint64(block.timestamp));
+            return;
+        }
+        // [/STEP PL-3]
+
+        int128 cur = g.committed;
+
+        // [STEP PL-4: window open, nothing in flight ⇒ NOTHING HAPPENS.
+        //              A new move can only ever be armed by PL-3, i.e. once
+        //              the open window has actually elapsed.
+        //
+        //              This branch used to open a FRESH window here and reset
+        //              `windowStart` to now. That was a deviation from the
+        //              ruling, found by the refuter: after a direction flip
+        //              PL-5 sets `committed = 0`, so the very next poke landed
+        //              here and armed the REVERSE move one second later —
+        //              defeating exactly the "wait for the next window" the
+        //              flip rule exists to impose. Removing the branch is what
+        //              makes windows strictly non-overlapping and at least
+        //              LTV_GLIDE_PERIOD_S apart, which in turn is what lets
+        //              `applied` carry the 5 pp-per-period guarantee.
+        //
+        //              Two consequences, both accepted and tested: a freshly
+        //              registered asset's FIRST move cannot arm until P after
+        //              registration, and a stable asset whose target moves
+        //              waits out the remainder of its current window (≤ P)
+        //              before the move arms. Neither loses ground — the target
+        //              is re-read at every poke, so the wait costs latency,
+        //              never accuracy.]
+        if (cur == 0) return;
+        // [/STEP PL-4]
+
+        // [STEP PL-5: window open with a move in flight ⇒ REVISE TOWARD ZERO
+        //              ONLY. `committed` may shrink (a pull-back, which the
+        //              view applies immediately) or hit 0 on a direction flip;
+        //              it may never grow in magnitude, and the reverse move
+        //              waits for the next window — PL-4 above is what makes
+        //              that wait real. `windowStart` is NOT reset: a pull-back
+        //              must not buy the asset a longer runway.]
+        int128 desired = _clampMove(target, g.applied);
+        int128 next;
+        if (cur > 0) {
+            next = desired < cur ? desired : cur; // min
+            if (next < 0) next = 0; // flip ⇒ stop, do not reverse
+        } else {
+            next = desired > cur ? desired : cur; // max
+            if (next > 0) next = 0; // flip ⇒ stop, do not reverse
+        }
+        if (next == cur) return; // idempotent: no storage write
+        g.committed = next;
+        emit LtvGlideUpdated(asset, g.applied, next, g.windowStart);
+        // [/STEP PL-5]
+    }
+
+    /// @dev Single write point for the glide triple, so every mutation emits.
+    function _writeGlide(bytes32 asset, LtvGlide storage g, uint128 applied_, int128 committed_, uint64 start_)
+        private
+    {
+        g.applied = applied_;
+        g.committed = committed_;
+        g.windowStart = start_;
+        emit LtvGlideUpdated(asset, applied_, committed_, start_);
+    }
+
+    /// @dev `clamp(target - applied, ±MAX_LTV_MOVE_PER_PERIOD)`. Both inputs
+    ///      are ≤ `NO_DELAY_LTV_HARD_CAP` (96e16), so the subtraction and the
+    ///      int128 narrowing are far inside range.
+    function _clampMove(uint256 target, uint128 applied_) private pure returns (int128) {
+        int256 gap = int256(target) - int256(uint256(applied_));
+        int256 step = int256(MembraneConstants.MAX_LTV_MOVE_PER_PERIOD);
+        if (gap > step) return int128(step);
+        if (gap < -step) return int128(-step);
+        return int128(gap);
+    }
+
+    /// @dev Seed the glide at registration so the asset's FIRST reading is its
+    ///      `temp_ltv` and every later move — including the day-90 onboarding
+    ///      expiry, the 1000-MBRN Disco floor cliff in either direction, and
+    ///      an auction slash — has to ramp. Without this, `seeded == false`
+    ///      would let the first poke adopt whatever the target had already
+    ///      jumped to, which is the jump we are removing.
+    function _seedGlide(bytes32 denom, uint256 tempLtv) private {
+        LtvGlide storage g = _ltvGlide[denom];
+        g.seeded = true;
+        _writeGlide(denom, g, uint128(tempLtv), int128(0), uint64(block.timestamp));
+    }
+
+    // -----------------------------------------------------------------
+    // Glide read surface (PORT-ONLY — lens / app)
+    // -----------------------------------------------------------------
+
+    /// @notice The raw glide state for `asset`.
+    /// @dev    PORT-ONLY frontend/lens read surface — no Rust counterpart.
+    function ltvGlideOf(bytes32 asset) external view returns (LtvGlide memory) {
+        return _ltvGlide[asset];
+    }
+
+    /// @notice What `committed` WOULD become if {pokeLtv} were called now —
+    ///         i.e. how much of a move the next crank can put in flight.
+    ///         Zero means a poke would change nothing about the offset.
+    /// @dev    PORT-ONLY read surface. Mirrors {pokeLtv}'s branch structure
+    ///         exactly; if one changes, change both.
+    function pendingLtvMove(bytes32 asset) external view returns (int128) {
+        uint256 target = targetMaxLTV(asset);
+        LtvGlide memory g = _ltvGlide[asset];
+        if (!g.seeded) return int128(0);
+        if (block.timestamp >= uint256(g.windowStart) + MembraneConstants.LTV_GLIDE_PERIOD_S) {
+            uint128 settled = uint128(uint256(int256(uint256(g.applied)) + int256(g.committed)));
+            return _clampMove(target, settled);
+        }
+        int128 cur = g.committed;
+        // Mirrors PL-4: inside an open window with nothing in flight a poke
+        // does nothing at all — the next move waits for the window to elapse.
+        if (cur == 0) return int128(0);
+        int128 desired = _clampMove(target, g.applied);
+        if (cur > 0) {
+            int128 next = desired < cur ? desired : cur;
+            return next < 0 ? int128(0) : next;
+        }
+        int128 n = desired > cur ? desired : cur;
+        return n > 0 ? int128(0) : n;
     }
 
     /// @notice The asset's liquidation-delay threshold band (fraction above

@@ -259,8 +259,20 @@ contract CollateralTest is Test {
         disco.setLtv(OSMO, 6e17);
 
         // Warp past window.
-        vm.warp(block.timestamp + col.ONBOARDING_WINDOW_DURATION() + 1);
-        assertEq(col.currentMaxLTV(OSMO), 6e17);
+        skip(col.ONBOARDING_WINDOW_DURATION() + 1);
+
+        // OWNER RULING 2026-09-22 (LTV change cap): the oracle-driven value is
+        // now the TARGET, reached immediately; the LINE glides to it at 5 pp
+        // per 14 d. 40% -> 60% is 20 pp = 4 windows.
+        assertEq(col.targetMaxLTV(OSMO), 6e17, "target is oracle-driven at once");
+        assertEq(col.currentMaxLTV(OSMO), 4e17, "line has not moved yet");
+
+        col.pokeLtv(OSMO);
+        for (uint256 i = 0; i < 4; ++i) {
+            skip(MembraneConstants.LTV_GLIDE_PERIOD_S);
+            col.pokeLtv(OSMO);
+        }
+        assertEq(col.currentMaxLTV(OSMO), 6e17, "converges in 4 windows");
     }
 
     function test_CurrentMaxLTV_PostWindow_NoOracleFallsBack() public {
@@ -285,7 +297,19 @@ contract CollateralTest is Test {
         _onboardAutonomous(OSMO, 4e17);
         // disco oracle wired in setUp (Phase O Stream 3.A).
         disco.setLtv(OSMO, MembraneConstants.MAX_LTV_HARD_CAP + 1e17);
-        vm.warp(block.timestamp + col.ONBOARDING_WINDOW_DURATION() + 1);
+        skip(col.ONBOARDING_WINDOW_DURATION() + 1);
+
+        // The clamp lives in `targetMaxLTV` and still binds immediately.
+        assertEq(col.targetMaxLTV(OSMO), MembraneConstants.MAX_LTV_HARD_CAP);
+
+        // The LINE climbs to it at 5 pp per 14 d (40% -> 90% = 10 windows) and
+        // never overshoots on the way — the glide is clamped to the cap too.
+        col.pokeLtv(OSMO);
+        for (uint256 i = 0; i < 10; ++i) {
+            skip(MembraneConstants.LTV_GLIDE_PERIOD_S);
+            col.pokeLtv(OSMO);
+            assertLe(col.currentMaxLTV(OSMO), MembraneConstants.MAX_LTV_HARD_CAP, "never above the cap");
+        }
         assertEq(col.currentMaxLTV(OSMO), MembraneConstants.MAX_LTV_HARD_CAP);
     }
 

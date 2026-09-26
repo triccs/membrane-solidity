@@ -232,8 +232,14 @@ contract StableCollateralIsolationTest is RealWiringFixture {
         // A below-default cap clamps the Disco vote lower than the default would.
         discoLtv.setLtv(low, 85e16);
         discoLtv.setLtv(at90, 85e16);
-        assertEq(c.currentMaxLTV(low), 60e16, "clamped to the 60% cap");
-        assertEq(c.currentMaxLTV(at90), 85e16, "under the 90% cap the vote rules");
+        // OWNER RULING 2026-09-22 (LTV change cap): the per-asset cap clamp
+        // lives in `targetMaxLTV` and still binds on every read; the LIVE
+        // `currentMaxLTV` glides toward it at 5 pp / 14 d, so it is the
+        // TARGET that carries this test's semantics.
+        assertEq(c.targetMaxLTV(low), 60e16, "clamped to the 60% cap");
+        assertEq(c.targetMaxLTV(at90), 85e16, "under the 90% cap the vote rules");
+        // And the clamp holds on the glided value too — it never overshoots.
+        assertLe(c.currentMaxLTV(low), 60e16, "glided value stays under the cap");
     }
 
     /// @dev `currentMaxLTV` clamps the Disco-voted LTV to the ASSET's cap: a
@@ -247,10 +253,15 @@ contract StableCollateralIsolationTest is RealWiringFixture {
         vm.stopPrank();
         discoLtv.setLtv(USDS, 99e16);
         discoLtv.setLtv(WBTC, 99e16);
-        assertEq(c.currentMaxLTV(USDS), NO_DELAY_CAP, "no-delay segment clamps to ITS 96% cap");
-        assertEq(c.currentMaxLTV(WBTC), MembraneConstants.MAX_LTV_HARD_CAP, "default listing clamps to 90%");
+        // OWNER RULING 2026-09-22 (LTV change cap): the per-asset cap clamp
+        // lives in `targetMaxLTV` and still binds on every read; the LIVE
+        // `currentMaxLTV` glides toward it at 5 pp / 14 d, so it is the
+        // TARGET that carries this test's semantics.
+        assertEq(c.targetMaxLTV(USDS), NO_DELAY_CAP, "no-delay segment clamps to ITS 96% cap");
+        assertEq(c.targetMaxLTV(WBTC), MembraneConstants.MAX_LTV_HARD_CAP, "default listing clamps to 90%");
         discoLtv.setLtv(USDS, 93e16);
-        assertEq(c.currentMaxLTV(USDS), 93e16, "below the cap the vote rules");
+        assertEq(c.targetMaxLTV(USDS), 93e16, "below the cap the vote rules");
+        assertLe(c.currentMaxLTV(USDS), NO_DELAY_CAP, "glided value stays under the cap");
     }
 
     /// @dev Attacker/owner direction (SCI-A1 c): flipping a LIVE label would

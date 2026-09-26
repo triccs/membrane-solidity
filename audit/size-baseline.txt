@@ -11,13 +11,13 @@ Bytes	57
 CS3MockTransmuter	1545
 CapController	2247
 CapControllerInvariants	57
-Cdp	56099
+Cdp	57070
 CdpInternal	57
 CdpInvariants	57
 CdpRouter	3940
 ChainlinkAdapter	1604
 Clones	57
-Collateral	9030
+Collateral	10804
 CollateralInvariants	57
 Create2	57
 CuratorAllocator	4231
@@ -67,7 +67,7 @@ LqBidderDeployer	21523
 LqBidderVault	17339
 LqProfileRegistry	20665
 LqProfileRegistryHarness	2491
-LtvDisco	46869
+LtvDisco	46897
 LtvDiscoInvariants	57
 LyingVenue	675
 Math	57

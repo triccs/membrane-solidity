@@ -96,6 +96,37 @@ produce a stable LTV. The `temp_ltv` provides a stakeholder-set bootstrap
 value. After the window ends, the dynamic Disco-derived value takes over
 permanently and `temp_ltv` becomes inert.
 
+**Window expiry is NO LONGER A STEP (owner ruling 2026-09-22 — the LTV change
+cap).** Before that ruling, day 90 flipped `currentMaxLTV` from `temp_ltv`
+(≤ 40%) to the Disco value (up to the asset's cap) in a single block, and the
+1000-MBRN supply floor below flipped it back just as abruptly. Both now RAMP.
+`currentMaxLTV` is rate-limited to **5 percentage points per 14-day window,
+absolute and symmetric**, so the old instant value is what `targetMaxLTV`
+returns and `currentMaxLTV` walks toward it:
+
+```
+day 90:   targetMaxLTV  40% -> 90%   (one block, as before)
+          currentMaxLTV 40%          (unchanged — the line does not step)
++14 d:    currentMaxLTV 45%
++28 d:    currentMaxLTV 50%
+ ...
++196 d:   currentMaxLTV 90%          (70 pp / 5 pp = 14 windows)
+```
+
+`targetMaxLTV(asset)` is the old `currentMaxLTV` body verbatim — the value the
+asset WANTS. `currentMaxLTV(asset)` keeps its signature and is what every
+solvency, borrowing and liquidation path reads. The glide is advanced by the
+permissionless `pokeLtv(asset)`; `Cdp` pokes on every line-reading path, so
+ordinary protocol activity cranks it. Inside an open window the committed move
+may only shrink toward zero — *"it can pull back but it can't push harder in
+either direction"* — so a target that recovers mid-ramp takes effect at once,
+while a target that runs further away waits for the next window.
+
+Full mechanism and the PORT-ONLY parity note: `specs/SPEC_MAP.md`
+`COL.port.ltv_glide`; `audit/artifacts-2026-07/03-KNOWN-BY-DESIGN.md`;
+`specs/CAPITAL_LOSS_SURFACE.md` §COL-G; memo `docs/LTV-CHANGE-PARITY-AUDIT.md`
+§7.
+
 **Wiring (load-bearing):** the dynamic path is live only if
 `Collateral.discoOracle` is the deployed `LtvDisco` (it implements
 `IDiscoOracle.queryAverageLTV`). If `discoOracle == address(0)`,
@@ -117,7 +148,10 @@ supply is below `max(assetLtvSupplyFloor[asset], MIN_DISCO_LTV_SUPPLY)`. The
 renounce-proof floor: the per-asset `assetLtvSupplyFloor` setter is onlyOwner
 and dies at renounce, so it can only RAISE the constant, never lower it. Being
 below the floor only forces the SAFE `temp_ltv` fallback, so the floor is
-fail-safe.
+fail-safe. Since 2026-09-22 the floor cliff is also RATE-LIMITED in both
+directions: crossing it moves `targetMaxLTV`, and `currentMaxLTV` glides there
+at 5 pp per 14 days. The fallback is still fail-safe (it lowers the line), but
+it is no longer instant — a borrower gets ≥ 14 days of notice per 5 pp.
 
 ---
 
