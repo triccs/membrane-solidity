@@ -240,6 +240,21 @@
   .tool { background: var(--card2); color: var(--ink-dim); border: 1px solid var(--line); border-radius: 9px;
     padding: 7px 11px; cursor: pointer; font-weight: 800; font-size: 12px; font-family: inherit; }
   .tool.on { color: #0b1020; background: var(--mint); border-color: var(--mint); }
+  /* reserved tile classes: "coming soon" chips (builder palette + race legend) */
+  .soonRow { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; margin: -4px 0 10px; }
+  .soonTag { font-size: 9.5px; letter-spacing: 1.4px; font-weight: 800; color: #0b1020; background: var(--amber);
+    border-radius: 5px; padding: 2px 6px; }
+  .soonChip { border: 1px dashed var(--c, var(--line)); color: var(--c, var(--ink-dim)); background: transparent;
+    border-radius: 9px; padding: 3px 8px; font-size: 11.5px; font-weight: 700; opacity: .75; }
+  .tool.soonChip, .tool.soonChip:disabled { cursor: help; padding: 5px 9px; }
+  .soonNote { font-size: 11px; color: var(--ink-dim); }
+  .tileLegend, .policyLegend { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; font-size: 11.5px;
+    color: var(--ink-dim); margin-top: 8px; line-height: 1.5; }
+  .policyLegend .plArrow { color: var(--mint); font-weight: 800; }
+  .policyLegend .plRamp { display: inline-flex; align-items: center; gap: 5px; }
+  .policyLegend .plRamp i { font-style: normal; font-size: 10.5px; }
+  .policyLegend .plBar { width: 70px; height: 8px; border-radius: 4px;
+    background: linear-gradient(90deg, rgb(124,92,230), rgb(78,240,178), rgb(255,208,90)); }
   .verdict { padding: 12px 14px; font-size: 13px; line-height: 1.5; }
   .verdict .ok { color: var(--mint); font-weight: 800; }
   .verdict .bad { color: var(--coral); font-weight: 800; }
@@ -360,13 +375,13 @@
   </div>
 </div>
 <div id="modalOverlay"><div class="card" id="modalBox"></div></div>
-<script src="engine.js?v=1788391432"></script>
-<script src="rivals.js?v=1788391432"></script>
-<script src="net-local.js?v=1788391432"></script>
+<script src="engine.js?v=1790600000"></script>
+<script src="rivals.js?v=1790600000"></script>
+<script src="net-local.js?v=1790600000"></script>
 <script>window.NET_LABEL = '\u{1F3AE} <b>DEMO</b> \u00b7 local, no wallet';</script>
-<script src="../ui/render3d.js?v=1790537103"></script>
-<script src="../ui/app.js?v=1790537103"></script>
-<script src="demo-tools.js?v=1788391432"></script>
+<script src="../ui/render3d.js?v=1790600000"></script>
+<script src="../ui/app.js?v=1790600000"></script>
+<script src="demo-tools.js?v=1790600000"></script>
 <div id="demoBar">
   <span class="lbl">Demo tools</span>
   <button id="dWarp">⏩ +30 min (get hungry)</button>

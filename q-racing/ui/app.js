@@ -28,6 +28,10 @@ const SEL = {
   getProgress: 'e11efa06', getTier: 'ca636054',
   tierCount: '96b55f7d', bytesBal: '90dc4870',
   getLastRace: 'fe9d2621', getBrain: '87693e38', brainStats: 'f13d059e',
+  // QRaceEngine NN brain read path (policy heatmap): getNNBrain(uint256) returns
+  // (uint8 kind, uint256[] words); nnQRow(uint256,uint32) is the on-chain probe
+  // the JS forward pass below mirrors (kept for tooling/parity checks).
+  getNNBrain: 'a0f413f6', brainKind: 'acbcc6f0', nnQRow: 'ac4a9611',
   getTrack: '629058ca', clearHead: 'd16a9d67', trainBatch: '060ec31f',
   wsPublish: '0ec4e242', wsRace: '41281b12', wsPage: 'ebb9e69c', wsCheck: 'c6068b6b',
   wsCount: '06661abd', getRpsBrain: '8c852da8',
@@ -218,6 +222,28 @@ async function chGetBrain() {
   return brain;
 }
 
+/// NN brain for the selected pet: getNNBrain(carId) -> (uint8 kind, uint256[] words).
+/// Returns null for a tabular pet (kind 0). Words are decoded as BigInt (the
+/// flat RPC decoder Number()s uint arrays, which would shred packed lanes).
+async function chGetNNBrain() {
+  if (!SELECTED) return null;
+  const raw = await RPC.call(ENGINE_A(), SEL.getNNBrain, ['uint256'], [BigInt(SELECTED)]);
+  let kind, words;
+  if (!RPC.decode) { [kind, words] = raw; }            // demo backend: already decoded
+  else {
+    const hex = raw.startsWith('0x') ? raw.slice(2) : raw;
+    const word = (i) => BigInt('0x' + (hex.slice(i * 64, i * 64 + 64) || '0'));
+    kind = word(0);
+    const off = Number(word(1)) / 32, len = Number(word(off));
+    words = [];
+    for (let k = 0; k < len; k++) words.push(word(off + 1 + k));
+  }
+  kind = Number(kind);
+  const L = NN_LAYOUT[kind];
+  if (!L || !words || words.length !== L.nWords) return null;
+  return { kind, m: nnLoadModel(words, kind), cache: new Map() };
+}
+
 async function chGhostInfo() {
   const [races] = await RPC.call(GAME(), SEL.ghostRaces, [], [], ['uint']);
   const [wins] = await RPC.call(GAME(), SEL.ghostWins, ['address'], [RPC.from], ['uint']);
@@ -305,13 +331,21 @@ function alongHeading(dx, dy, heading) {
 // so they are intentionally absent here. Each is a launch-enabled class whose engine
 // behavior is not built yet; the tint just keeps authored future content legible.
 const RESERVED_TINT = {
-  0x50: { c: '#8a93a8', label: '◆' },  // BOULDER — stone grey
-  0x60: { c: '#59d5ff', label: '⌁' },  // CONDUCTIVE — electric cyan
-  0x70: { c: '#ff8a3a', label: '≈' },  // BURNING — ember orange
-  0x80: { c: '#ff5a5a', label: '△' },  // FLAMMABLE — red
-  0xB0: { c: '#b98a4d', label: '⛏' },  // DIGGABLE — dirt brown
-  0xC0: { c: '#ffd23a', label: '⚠' },  // HAZARD — warning yellow
+  0x50: { c: '#8a93a8', label: '◆', name: 'Boulder',    blurb: 'pushable rock' },      // BOULDER — stone grey
+  0x60: { c: '#59d5ff', label: '⌁', name: 'Conductive', blurb: 'carries a charge' },   // CONDUCTIVE — electric cyan
+  0x70: { c: '#ff8a3a', label: '≈', name: 'Burning',    blurb: 'live flames' },        // BURNING — ember orange
+  0x80: { c: '#ff5a5a', label: '△', name: 'Flammable',  blurb: 'catches fire' },       // FLAMMABLE — red
+  0xB0: { c: '#b98a4d', label: '⛏', name: 'Diggable',   blurb: 'soft ground' },        // DIGGABLE — dirt brown
+  0xC0: { c: '#ffd23a', label: '⚠', name: 'Hazard',     blurb: 'danger zone' },        // HAZARD — warning yellow
 };
+/// Runbook L2 step 4 item 4: reserved classes read as "coming soon" tiles. They
+/// are registration-enabled (a creator may author them today) but their engine
+/// behavior rows are unbuilt, so TileTable inert-degrades them to plain road.
+const RESERVED_SOON_NOTE = 'Coming soon: this tile class is reserved for a future rule. Today it plays as plain road: normal speed, not a wall, no special effect.';
+function reservedTip(b) {
+  const rt = RESERVED_TINT[b];
+  return rt ? `${rt.label} ${rt.name} (${rt.blurb}) · ${RESERVED_SOON_NOTE}` : '';
+}
 function stateHashJS(track, x, y, speed) {
   let key = 0;
   for (let i = 0; i < 4; i++) {
@@ -321,6 +355,28 @@ function stateHashJS(track, x, y, speed) {
     else {
       const p = track.grid[ty][tx];
       flag = p.wall ? 0 : p.sticky ? 1 : (p.speed > 3) ? 2 : p.finish ? 3 : 4;
+    }
+    key |= flag << (i * 4);
+  }
+  return key >>> 0;
+}
+/// The engine's REAL speed-1 observation (QRaceEngine.stateHash): crate/hurdle
+/// observe as wall (0), sticky 1, boost (TileTable.speed >= 3) 2, finish 3,
+/// paint (raw speed nibble 0) 6, else road 4. The display stateHashJS above
+/// reads boosts as `> 3` and has no paint flag (kept as-is: it feeds the IQ
+/// coverage metric), so the 🧠 overlay keys brain rows through this instead.
+/// Needs the raw tile byte (`rbyte`, set by chGetTrack); falls back otherwise.
+function obsHashJS(track, x, y) {
+  let key = 0;
+  for (let i = 0; i < 4; i++) {
+    const tx = x + DIRS[i][0], ty = y + DIRS[i][1];
+    let flag;
+    if (tx < 0 || ty < 0 || ty >= track.h || tx >= track.w) flag = 0;
+    else {
+      const p = track.grid[ty][tx];
+      if (p.rbyte === undefined) return stateHashJS(track, x, y, 1);
+      flag = (p.crate || p.hurdle || p.wall) ? 0 : p.sticky ? 1 : p.speed >= 3 ? 2
+        : p.finish ? 3 : (p.rbyte >> 4) === 0 ? 6 : 4;
     }
     key |= flag << (i * 4);
   }
@@ -336,6 +392,79 @@ function brainSummary(brain) {
   }
   const n = brain.size;
   return { statesSeen: n, mappedPct: Math.min(100, Math.round(n * 100 / 625)), avgConfidence: n ? Math.round(confSum / n) : 0, wallStates };
+}
+
+// ------------------------------------------------------------ NN brain viewer
+// QBrainLib forward-pass MIRROR (src/QBrainLib.sol; byte-exact twin lives in
+// demo/engine.js ENGINE.chain.nn, verified by test/demo-parity.js). The chain
+// exposes getNNBrain(carId) -> (kind, packed words) as the policy-heatmap read
+// path; the client unpacks once and runs the forward pass per cell instead of
+// one nnQRow eth_call per tile. Integer semantics match Solidity: int8/int16
+// two's-complement lanes, `>>` on int256 = arithmetic (floor) shift, `/` on
+// int = truncation toward zero. Values stay < 2^53 so Number math is exact.
+// This is the REPRESENTATION view (activeFromHash, no in-race ext features),
+// exactly what nnQRow / nnQRow9 / nnQRow10 return.
+const NN_LAYOUT = {
+  1: { nParams: 292,  nWords: 10, lanes: 32, out: 4 },
+  2: { nParams: 1236, nWords: 78, lanes: 16, out: 4,  b1: 1152, w2: 1168, b2: 1232 },
+  3: { nParams: 1321, nWords: 83, lanes: 16, out: 9,  b1: 1152, w2: 1168, b2: 1312 },
+  4: { nParams: 1338, nWords: 84, lanes: 16, out: 10, b1: 1152, w2: 1168, b2: 1328 },
+};
+const NN_OFF_LB = 288, NN_HID = 16;
+function nnLoadModel(words, kind) {
+  const L = NN_LAYOUT[kind];
+  const bits = 256 / L.lanes, m = new Array(L.nParams);
+  let p = 0;
+  for (let i = 0; i < L.nWords && p < L.nParams; i++) {
+    let w = BigInt(words[i]);
+    for (let k = 0; k < L.lanes && p < L.nParams; k++) { m[p++] = Number(BigInt.asIntN(bits, w)); w >>= BigInt(bits); }
+  }
+  return m;
+}
+/// Raw (unquantized) Q vector for one observation hash — QBrainLib.forwardLinear
+/// (kind 1) / forwardMLP / forwardMLP9 / forwardMLP10 (kinds 2-4).
+function nnForward(m, kind, hash) {
+  const active = [hash & 0xF, 7 + ((hash >>> 4) & 0xF), 14 + ((hash >>> 8) & 0xF), 21 + ((hash >>> 12) & 0xF)];
+  if (kind === 1) {
+    const q = [m[NN_OFF_LB], m[NN_OFF_LB + 1], m[NN_OFF_LB + 2], m[NN_OFF_LB + 3]];
+    for (const c of active) for (let a = 0; a < 4; a++) q[a] += m[c * 4 + a];
+    return q;
+  }
+  const L = NN_LAYOUT[kind], h = new Array(NN_HID);
+  for (let j = 0; j < NN_HID; j++) h[j] = m[L.b1 + j];
+  for (const c of active) for (let j = 0; j < NN_HID; j++) h[j] += m[c * NN_HID + j];
+  for (let j = 0; j < NN_HID; j++) if (h[j] < 0) h[j] = Math.trunc(h[j] / 8);   // leaky ReLU, int div
+  const q = new Array(L.out);
+  for (let a = 0; a < L.out; a++) {
+    let acc = 0;
+    for (let j = 0; j < NN_HID; j++) acc += m[L.w2 + j * L.out + a] * h[j];
+    q[a] = Math.floor(acc / 32768) + m[L.b2 + a];                                // int256 >> 15
+  }
+  return q;
+}
+/// QBrainLib.toQRow*: adaptive relative int8 quantization over the legal cols.
+function nnToQRow(qu, legal) {
+  let mx = -Infinity, mn = Infinity;
+  for (let a = 0; a < qu.length; a++) if (legal & (1 << a)) { if (qu[a] > mx) mx = qu[a]; if (qu[a] < mn) mn = qu[a]; }
+  const span = mx - mn, step = span > 255 ? Math.floor((span + 254) / 255) : 1;
+  return qu.map((v, a) => (legal & (1 << a)) ? 127 - Math.min(255, Math.floor((mx - v) / step)) : -128);
+}
+/// Per-hash policy cell: quantized row (what nnQRow* returns), movement argmax,
+/// raw max-Q over the 4 movement columns (heatmap value) and, for kinds 3/4,
+/// the overall best action when it is a verb (strafe-fire 4-7 / JUMP 8 / DODGE 9).
+function nnCell(nn, hash) {
+  let c = nn.cache.get(hash);
+  if (c) return c;
+  const qu = nnForward(nn.m, nn.kind, hash);
+  const q = nnToQRow(qu, nn.kind <= 2 ? 0xF : nn.kind === 3 ? 0x1FF : 0x3FF);
+  let best = 0, all = 0;
+  for (let k = 1; k < 4; k++) if (q[k] > q[best]) best = k;
+  for (let k = 1; k < q.length; k++) if (q[k] > q[all]) all = k;
+  let second = -Infinity;
+  for (let k = 0; k < 4; k++) if (k !== best && q[k] > second) second = q[k];
+  c = { q, best, verb: all >= 4 ? all : -1, value: Math.max(qu[0], qu[1], qu[2], qu[3]), margin: q[best] - second };
+  nn.cache.set(hash, c);
+  return c;
 }
 
 // ------------------------------------------------------------ client content
@@ -371,6 +500,9 @@ const MOOD_INFO = {
 
 // ------------------------------------------------------------ state
 let PET = null, PROG = null, BRAIN = new Map(), TIERS = [], TRACKS = [];
+// Selected pet's NN brain ({ kind, m, cache }) or null for a tabular pet —
+// loaded once per refreshBrain via getNNBrain; drives the policy heatmap.
+let NNBRAIN = null;
 let GHOST = null, BOARDS = [], GHOST_MULT = null, PACK_INFO = null;
 // Live ghost commit (commit-reveal seeding). While pending the brain is frozen
 // on-chain (train/trainBatch/clearHead revert GhostPending) — the UI mirrors
@@ -550,7 +682,10 @@ async function refreshPet() {
     try { const l = await RPC.call(BREEDING(), SEL.lineage, ['uint256'], [SELECTED], ['uint256big', 'uint256big', 'uint']); PET.generation = l[2]; } catch (e) {}
   }
 }
-async function refreshBrain() { BRAIN = await chGetBrain(); }
+async function refreshBrain() {
+  BRAIN = await chGetBrain();
+  try { NNBRAIN = await chGetNNBrain(); } catch (e) { NNBRAIN = null; }   // pre-NN deploys: tabular only
+}
 
 // ------------------------------------------------------------ pet card
 // Scanned livery wins over stock paint; both feed the pet panel AND the race
@@ -562,6 +697,94 @@ function shade(hex, amt) {
   const f = (v) => Math.max(0, Math.min(255, v + amt));
   return `rgb(${f(n >> 16)},${f((n >> 8) & 255)},${f(n & 255)})`;
 }
+// ---- Birth (budding) animation (DEV-NOTES UI queue, owner 2026-09-04): a
+// droplet drips from a glowing sphere of energy (the parent's frozen weights —
+// every droplet the same water), hits the ground as a puddle, and the puddle
+// forms into the pet. ~2.5s on the petCanvas, driven by drawPet's 33ms tick;
+// tap/click skips; prefers-reduced-motion = instant (no animation at all).
+let BIRTH = null;   // { t0, dur } while playing
+const BIRTH_MS = 2500;
+function prefersReducedMotion() {
+  try { return !!(window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches); } catch (e) { return false; }
+}
+function playBirthAnim() {
+  const cv = $('petCanvas');
+  if (!cv || prefersReducedMotion() || !cv.offsetParent) { BIRTH = null; return false; }
+  if (!cv.dataset.birthSkip) {
+    cv.dataset.birthSkip = '1';
+    cv.addEventListener('pointerdown', (e) => { if (BIRTH) { BIRTH = null; e.stopImmediatePropagation(); } }, true);
+  }
+  BIRTH = { t0: performance.now(), dur: BIRTH_MS };
+  return true;
+}
+const easeOutBack = (t) => { const c = 1.9; return 1 + (c + 1) * Math.pow(t - 1, 3) + c * Math.pow(t - 1, 2); };
+/// Draws the birth scene under the pet and returns the pet's formation factor
+/// k in [0,1] (0 = not yet formed, 1 = fully formed / animation over).
+function drawBirth(ctx, W, H) {
+  const el = performance.now() - BIRTH.t0;
+  if (el >= BIRTH.dur) { BIRTH = null; return 1; }
+  const T = el / 1000, col = petColor();
+  const sx = W / 2, sy = H * 0.17, sr = 30, gy = H * 0.82;
+  const seg = (a, b) => Math.max(0, Math.min(1, (T - a) / (b - a)));
+  // 1) the sphere of energy: fades in, breathes, fades out as the pet forms
+  const sa = seg(0, 0.25) * (1 - seg(1.75, 2.35));
+  if (sa > 0) {
+    const pr = sr * (1 + 0.06 * Math.sin(T * 9));
+    ctx.save(); ctx.globalAlpha = sa;
+    const glow = ctx.createRadialGradient(sx, sy, pr * 0.2, sx, sy, pr * 2.6);
+    glow.addColorStop(0, 'rgba(200,245,255,.55)'); glow.addColorStop(1, 'rgba(89,213,255,0)');
+    ctx.fillStyle = glow; ctx.beginPath(); ctx.arc(sx, sy, pr * 2.6, 0, 7); ctx.fill();
+    const core = ctx.createRadialGradient(sx - pr * 0.3, sy - pr * 0.3, 2, sx, sy, pr);
+    core.addColorStop(0, '#ffffff'); core.addColorStop(0.45, '#bff4ff'); core.addColorStop(1, 'rgba(89,213,255,.85)');
+    ctx.fillStyle = core; ctx.beginPath(); ctx.arc(sx, sy, pr, 0, 7); ctx.fill();
+    ctx.strokeStyle = 'rgba(255,255,255,.35)'; ctx.lineWidth = 1.5;
+    for (let i = 0; i < 3; i++) { ctx.beginPath(); ctx.ellipse(sx, sy, pr * 0.95, pr * (0.25 + 0.3 * i), T * (0.8 + i * 0.4), 0, 7); ctx.stroke(); }
+    ctx.restore();
+  }
+  const drop = (x, y, r, stretch) => {   // teardrop: round bottom, pointed top
+    ctx.beginPath();
+    ctx.moveTo(x, y - r * stretch);
+    ctx.bezierCurveTo(x + r * 0.9, y - r * 0.4, x + r, y + r * 0.9, x, y + r);
+    ctx.bezierCurveTo(x - r, y + r * 0.9, x - r * 0.9, y - r * 0.4, x, y - r * stretch);
+    const g = ctx.createLinearGradient(x, y - r * stretch, x, y + r);
+    g.addColorStop(0, '#dff8ff'); g.addColorStop(1, col);
+    ctx.fillStyle = g; ctx.fill();
+    ctx.fillStyle = 'rgba(255,255,255,.7)'; ctx.beginPath(); ctx.arc(x - r * 0.3, y + r * 0.1, r * 0.2, 0, 7); ctx.fill();
+  };
+  // 2) a droplet swells at the sphere's underside, then 3) falls
+  if (T >= 0.3 && T < 0.9) {
+    const g = seg(0.3, 0.9);
+    drop(sx, sy + sr + g * 14, 4 + g * 7, 1.6 + g * 0.8);
+  } else if (T >= 0.9 && T < 1.35) {
+    const f = seg(0.9, 1.35), y = sy + sr + 14 + (gy - 11 - sy - sr - 14) * f * f;
+    drop(sx, y, 11, 2.4 + f * 1.2);
+  }
+  // 4) splash: puddle spreads, a crown of droplets arcs out
+  if (T >= 1.35) {
+    const p = seg(1.35, 1.7), shrink = seg(1.9, 2.5);
+    const pw = (12 + 118 * (1 - Math.pow(1 - p, 3))) * (1 - 0.35 * shrink), ph = 8 + 8 * p;
+    ctx.save(); ctx.globalAlpha = 1 - shrink;
+    const pg = ctx.createRadialGradient(sx, gy, 2, sx, gy, pw);
+    pg.addColorStop(0, '#dff8ff'); pg.addColorStop(0.35, col); pg.addColorStop(1, shade(col, -40));
+    ctx.fillStyle = pg; ctx.beginPath(); ctx.ellipse(sx, gy, pw, ph, 0, 0, 7); ctx.fill();
+    ctx.strokeStyle = 'rgba(223,248,255,.6)'; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.ellipse(sx, gy, pw * (0.6 + 0.5 * p), ph * (0.6 + 0.5 * p), 0, 0, 7); ctx.globalAlpha = (1 - p) * 0.8; ctx.stroke();
+    ctx.globalAlpha = 1;
+    const cT = T - 1.35;
+    if (cT < 0.6) for (let i = 0; i < 9; i++) {
+      const a = Math.PI * (0.12 + 0.76 * i / 8), v = 150 + (i % 3) * 40;
+      const x = sx + Math.cos(a) * v * cT * (i % 2 ? 1 : -1), y = gy - Math.sin(a) * v * cT + 520 * cT * cT;
+      if (y > gy) continue;
+      ctx.fillStyle = col; ctx.beginPath(); ctx.arc(x, y, 3.5 - cT * 4, 0, 7); ctx.fill();
+    }
+    ctx.restore();
+  }
+  // skip hint
+  ctx.save(); ctx.globalAlpha = 0.55 * (1 - seg(2.1, 2.5)); ctx.fillStyle = '#9aa7d6';
+  ctx.font = '600 13px sans-serif'; ctx.textAlign = 'right'; ctx.fillText('tap to skip', W - 12, H - 10); ctx.restore();
+  // 5) the puddle rises and forms into the pet
+  return T < 1.7 ? 0 : easeOutBack(seg(1.7, 2.5));
+}
 function drawPet() {
   const cv = $('petCanvas'); if (!cv || !PET) return;
   const ctx = cv.getContext('2d');
@@ -570,6 +793,18 @@ function drawPet() {
   const m = moodNow();
   const bob = Math.sin(petAnimT * (m === 4 ? 6 : m === 1 ? 1.4 : 3)) * (m === 1 ? 2.5 : 5);
   ctx.clearRect(0, 0, W, H);
+  let birthK = 1;
+  if (BIRTH) {
+    birthK = drawBirth(ctx, W, H);
+    if (birthK <= 0) return;
+    if (birthK < 1) {   // grow up out of the puddle: squash-and-stretch from the ground line
+      ctx.save();
+      ctx.globalAlpha = Math.min(1, birthK * 1.4);
+      ctx.translate(W / 2, H * 0.82);
+      ctx.scale(0.55 + 0.45 * birthK, Math.max(0.02, birthK));
+      ctx.translate(-W / 2, -H * 0.82);
+    }
+  }
   ctx.fillStyle = 'rgba(0,0,0,.35)';
   ctx.beginPath(); ctx.ellipse(W / 2, H * 0.82, 130, 18, 0, 0, 7); ctx.fill();
   const cx = W / 2, cy = H * 0.55 + bob;
@@ -632,7 +867,7 @@ function drawPet() {
     ctx.fillText('🍩', cx - 12, cy - 105 - (1 - feedBurst) * 30);
     ctx.globalAlpha = 1;
   }
-
+  if (birthK < 1) ctx.restore();
 }
 
 // ---- Maze-IQ visuals: brain-fill gauge + per-session line chart.
@@ -1382,6 +1617,12 @@ function renderBuild() {
             <span style="display:inline-block;width:10px;height:10px;border-radius:3px;background:${t.c};margin-right:6px"></span>${t.name}</button>`).join('')}
           <button class="tool" id="bClear">Clear</button>
           <button class="tool" id="bFill">Fill walls</button>
+        </div>
+        <div class="soonRow" title="${esc(RESERVED_SOON_NOTE)}">
+          <span class="soonTag">COMING SOON</span>
+          ${Object.keys(RESERVED_TINT).map(k => { const rt = RESERVED_TINT[k];
+            return `<button class="tool soonChip" disabled aria-disabled="true" title="${esc(reservedTip(+k))}" style="--c:${rt.c}">${rt.label} ${rt.name}</button>`; }).join('')}
+          <span class="soonNote">reserved tile classes · not placeable yet · they play as plain road</span>
         </div>
         <canvas id="buildCanvas"></canvas>
       </div>
@@ -2945,6 +3186,8 @@ function renderRacePanel() {
           </div>
         </div>
         <canvas id="raceCanvas"></canvas>
+        <div class="policyLegend" id="policyLegend" style="display:none"></div>
+        <div class="tileLegend" id="tileLegend" style="display:none"></div>
       </div>
       <div style="display:grid;gap:14px;align-content:start">
         <div class="card" id="posTower"></div>
@@ -2962,8 +3205,11 @@ function renderRacePanel() {
     // Tutorial: the coach mark says "the green arrows are what it just learned" —
     // pulse them on reveal so the eye lands on the right thing.
     if (R.overlay && window.TUT && TUT.active) R.overlayPulse = performance.now();
+    renderPolicyLegend();
     SND.click();
   };
+  renderPolicyLegend();
+  renderTileLegend();
   const meta = TIER_META[R.tierIdx];
   $('raceTitle').textContent = R.community ? '🔧 Community Circuit' : R.daily ? '📅 Daily Maze'
     : R.pvp ? '⚔️ PvP Duel'
@@ -3536,12 +3782,15 @@ function drawPolicyOverlay(ctx, ts) {
     if (t >= 1) R.overlayPulse = 0;
     else pulse = Math.abs(Math.sin(t * Math.PI * 3)) * (1 - t);
   }
+  const lk = NNBRAIN ? NNBRAIN.kind : 0;   // brain swapped mid-replay (refreshBrain) -> re-key the legend
+  if (R.legendKind !== lk) { R.legendKind = lk; renderPolicyLegend(); }
+  if (NNBRAIN) return drawNNPolicyOverlay(ctx, ts, pulse);
   ctx.font = `700 ${Math.round(ts * (0.42 + pulse * 0.16))}px sans-serif`;
   ctx.textAlign = 'center';
   if (pulse) { ctx.shadowColor = 'rgba(78,240,178,0.9)'; ctx.shadowBlur = Math.round(12 * pulse); }
   for (let y = 0; y < R.track.h; y++) for (let x = 0; x < R.track.w; x++) {
     if (R.track.grid[y][x].wall) continue;
-    const q = BRAIN.get(stateHashJS(R.track, x, y, 1));
+    const q = BRAIN.get(obsHashJS(R.track, x, y));
     if (!q) continue;
     let best = 0;
     for (let k = 1; k < 4; k++) if (q[k] > q[best]) best = k;
@@ -3551,6 +3800,90 @@ function drawPolicyOverlay(ctx, ts) {
   }
   ctx.shadowBlur = 0;
   ctx.textAlign = 'left';
+}
+/// NN pets: per-cell policy HEATMAP (value = the forward pass's raw max-Q over
+/// the 4 movement columns, normalized across this track's cells; arrow = the
+/// movement argmax, opacity = its quantized margin over the runner-up). Kinds
+/// 3/4 also badge cells whose overall best action is a verb. The cell grid is
+/// computed once per (track, brain) and reused every frame; drawn with the same
+/// (ctx, ts) contract so render3d's floor texture picks it up unchanged.
+const NN_VERB_GLYPH = { 4: '✦', 5: '✦', 6: '✦', 7: '✦', 8: '⤒', 9: '↯' };
+function nnHeatGrid() {
+  if (R.nnHeat && R.nnHeat.track === R.track && R.nnHeat.nn === NNBRAIN) return R.nnHeat;
+  const cells = [];
+  let lo = Infinity, hi = -Infinity;
+  for (let y = 0; y < R.track.h; y++) for (let x = 0; x < R.track.w; x++) {
+    if (R.track.grid[y][x].wall) continue;
+    const c = nnCell(NNBRAIN, obsHashJS(R.track, x, y));
+    cells.push({ x, y, c });
+    if (c.value < lo) lo = c.value;
+    if (c.value > hi) hi = c.value;
+  }
+  R.nnHeat = { track: R.track, nn: NNBRAIN, cells, lo, hi };
+  return R.nnHeat;
+}
+function nnHeatColor(t) {   // violet -> mint -> warm amber (sequential, dark-bg legible)
+  const stops = [[124, 92, 230], [78, 240, 178], [255, 208, 90]];
+  const s = t < 0.5 ? 0 : 1, f = t < 0.5 ? t * 2 : (t - 0.5) * 2;
+  const a = stops[s], b = stops[s + 1];
+  return `${Math.round(a[0] + (b[0] - a[0]) * f)},${Math.round(a[1] + (b[1] - a[1]) * f)},${Math.round(a[2] + (b[2] - a[2]) * f)}`;
+}
+function drawNNPolicyOverlay(ctx, ts, pulse) {
+  const arrows = ['↑', '↓', '←', '→'];
+  const g = nnHeatGrid(), span = g.hi - g.lo;
+  ctx.textAlign = 'center';
+  for (const { x, y, c } of g.cells) {
+    const t = span > 0 ? (c.value - g.lo) / span : 0.5;
+    ctx.fillStyle = `rgba(${nnHeatColor(t)},${0.42 + pulse * 0.25})`;
+    ctx.fillRect(x * ts + 1, y * ts + 1, ts - 2, ts - 2);
+    const conf = Math.max(0, Math.min(1, c.margin / 64));
+    ctx.font = `800 ${Math.round(ts * (0.42 + pulse * 0.16))}px sans-serif`;
+    ctx.fillStyle = `rgba(245,248,255,${Math.min(1, 0.45 + conf * 0.55 + pulse * 0.4)})`;
+    ctx.fillText(arrows[c.best], (x + 0.5) * ts, (y + 0.68) * ts);
+    if (c.verb >= 0) {
+      ctx.font = `700 ${Math.round(ts * 0.26)}px sans-serif`;
+      ctx.fillStyle = 'rgba(255,224,102,.95)';
+      ctx.fillText(NN_VERB_GLYPH[c.verb] || '•', (x + 0.8) * ts, (y + 0.32) * ts);
+    }
+  }
+  ctx.textAlign = 'left';
+}
+/// Race-view legend under the canvas for the 🧠 overlay. Tabular pets keep the
+/// original arrows-only reading; NN pets get the heatmap key.
+function renderPolicyLegend() {
+  const el = $('policyLegend'); if (!el || !R) return;
+  if (!R.overlay) { el.style.display = 'none'; return; }
+  el.style.display = '';
+  if (!NNBRAIN) {
+    el.innerHTML = `<span class="plArrow">↑</span> what the brain would do on each tile · brighter = more sure`;
+    return;
+  }
+  const kindName = ['', 'linear', 'neural', 'neural + verbs', 'neural + verbs + dodge'][NNBRAIN.kind] || 'neural';
+  el.innerHTML = `<b>🧠 ${kindName} brain</b> · arrow = best move · color = how good it thinks that tile is
+    <span class="plRamp" title="Raw max-Q from the forward pass, scaled across this track"><i>low</i><span class="plBar"></span><i>high</i></span>
+    ${NNBRAIN.kind >= 3 ? '<span title="Cells where a verb beats every move: ✦ strafe-fire, ⤒ jump, ↯ dodge">✦ ⤒ ↯ = verb wins</span>' : ''}`;
+}
+/// "Coming soon" key for reserved tile classes present on this track (and a
+/// hover tooltip on the canvas cells themselves).
+function renderTileLegend() {
+  const el = $('tileLegend'); if (!el || !R || !R.track) return;
+  const seen = new Set();
+  for (const row of R.track.grid) for (const t of row) if (t.reserved && RESERVED_TINT[t.rbyte]) seen.add(t.rbyte);
+  if (!seen.size) { el.style.display = 'none'; }
+  else {
+    el.style.display = '';
+    el.innerHTML = `<span class="soonTag">COMING SOON</span> ${[...seen].sort((a, b) => a - b).map(b => {
+      const rt = RESERVED_TINT[b];
+      return `<span class="soonChip" title="${esc(reservedTip(b))}" style="--c:${rt.c}">${rt.label} ${rt.name}</span>`;
+    }).join('')} <span class="soonNote">plays as plain road today</span>`;
+  }
+  const cv = $('raceCanvas');
+  if (cv && seen.size) cv.onmousemove = (ev) => {
+    const r = cv.getBoundingClientRect();
+    const x = Math.floor((ev.clientX - r.left) / r.width * R.track.w), y = Math.floor((ev.clientY - r.top) / r.height * R.track.h);
+    const t = R.track.grid[y] && R.track.grid[y][x];
+    cv.title = t && t.reserved && RESERVED_TINT[t.rbyte] ? reservedTip(t.rbyte) : '';
+  };
 }
 function spawnConfetti() {
   const cv = $('raceCanvas');
@@ -4034,6 +4367,7 @@ function promptNameNewborn(childId) {
     const n = ($('nameInput').value.trim() || suggested).slice(0, 14);
     try { await sendTx('rename', SEL.rename, ['uint256', 'string'], [childId, n]); await refreshPet(); } catch (e) {}
     SND.chime(); closeModal(); renderAll();
+    playBirthAnim();   // no-op when the pet canvas isn't on screen (e.g. still in the parlor)
     toast(`${esc(n)} joins your stable: trained gently, born knowing. 🧬`);
   };
 }
@@ -4151,6 +4485,7 @@ function showOnboarding() {
       await selectNewestOwned();   // play the fresh hatchling immediately
       await refreshPet(); await refreshBrain();
       SND.chime(); closeModal(); renderAll();
+      playBirthAnim();                              // droplet -> puddle -> pet (skippable)
       toast(`${esc(n)} is on-chain. Try a training session! 🧠`);
       tutEvent('hatched');                          // start the on-rails tour (T0 → T1)
     } catch (e) { $('mStart').disabled = false; }

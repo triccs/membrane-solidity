@@ -44,6 +44,8 @@ const RPC = (() => {
     getProgress: 'e11efa06', getTier: 'ca636054',
     tierCount: '96b55f7d', bytesBal: '90dc4870',
     getLastRace: 'fe9d2621', getBrain: '87693e38', brainStats: 'f13d059e',
+    // QRaceEngine NN brain read path, served from ENGINE.chain (byte-exact).
+    getNNBrain: 'a0f413f6', brainKind: 'acbcc6f0', nnQRow: 'ac4a9611',
     getTrack: '629058ca',
     clearHead: 'd16a9d67',
     leaderboard: '06daa8ca', challengeGhost: 'b3fb308d', runDaily: '673f47cc',
@@ -1237,6 +1239,13 @@ const RPC = (() => {
         }
         return [hashes, packed];
       }
+      // ---- NN brains (QRaceEngine.getNNBrain / brainKind / nnQRow) ----
+      // Demo pets race on the legacy tabular twin, so every pet is kind 0 unless a
+      // dev hook (_demo.nnBrain) switches its ENGINE.chain brain. Served from
+      // CHAIN so the words + forward pass are the byte-exact on-chain ones.
+      case SEL.getNNBrain: { const r = CHAIN.getNNBrain(BigInt(args[0])); return [r.kind, r.words]; }
+      case SEL.brainKind: return [CHAIN.getNNBrain(BigInt(args[0])).kind];
+      case SEL.nnQRow: return [CHAIN.nnQRow(BigInt(args[0]), Number(args[1]) >>> 0)];
       case SEL.brainStats: {
         const b = brainForId(args && args[0]);
         if (!b) return [0, 0, 0];
@@ -1829,6 +1838,14 @@ const RPC = (() => {
       // Mark the pending ghost commit's seed as aged-out so the NEXT settle
       // re-arms (with its GhostRearmed receipt log) instead of racing — the
       // only way to exercise the re-arm UX on a backend with no blocks.
+      // Dev hook: give the ACTIVE pet an NN brain view (kind 1-4) on ENGINE.chain
+      // so the NN policy heatmap can be exercised without a chain. View-only:
+      // demo tier/training races still run the legacy tabular twin.
+      nnBrain(kind = 2, seed = 0xB0D) {
+        const id = BigInt(S.activeToken || PLAYER_ID);
+        CHAIN.setBrainKind(id, kind, seed >>> 0);
+        return CHAIN.getNNBrain(id).kind;
+      },
       expireGhostSeed() {
         if (S.ghostCommit && S.ghostCommit.pending) { S.ghostCommit.seedExpired = true; save(); }
       },

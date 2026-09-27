@@ -7,11 +7,18 @@ spec — a queue. Graduate items into real specs/issues when they get built.
 
 ## UI / UX queue
 
-- **Birth (budding) animation** (owner 2026-09-04): a water droplet
+- **~~Birth (budding) animation~~ SHIPPED 2026-09-27 (ui/app.js
+  `playBirthAnim`/`drawBirth`)** (owner 2026-09-04): a water droplet
   drips down from a universal sphere of energy, hits the ground as a
   puddle, and forms into the pet. Literalism available to the artist:
   the sphere IS the parent's frozen weights — every droplet the same
   water; the mutation is the splash. (evolution-tree.md)
+  Shipped as a ~2.5s petCanvas scene driven by drawPet's 33ms tick
+  (sphere -> droplet swells/falls -> splash crown + puddle -> pet grows
+  out of the puddle with squash-and-stretch). Tap skips; prefers-reduced-
+  motion = instant. Hooked on hatch (createPet, incl. the demo onboarding
+  step) and on naming a bred foal (no-op if the pet canvas is off screen,
+  e.g. still in the parlor). Pure presentation, no state.
 - **Lever readouts as first-class UI** (training-levers.md, owner:
   training must be experiments with levers, not grind):
   - Rung-speed meter: races-to-gate on the current rung — the signal
@@ -24,6 +31,14 @@ spec — a queue. Graduate items into real specs/issues when they get built.
     scores/styles so choosing which to keep is a real comparison.
   - Teaching-style PRESETS (calm/bold/etc. bundling alpha+eps+cadence)
     as starter UX before exposing full manual levers.
+    **BLOCKED on the contract surface (checked 2026-09-27):** PocketGP
+    `train(id, tierIdx)` / `trainBatch(id, tierIdx, count)` take no
+    alpha/eps — alpha is TABULAR_/NN_ALPHA_PPM by brain kind and eps is
+    derived from the pet's Focus/Tutor upgrades — so a preset selector
+    would have nothing to send. Needs a WorldCampaign-side (or new
+    PocketGP) train entry that accepts lever params. The existing per-
+    session "Maze IQ" line chart (renderIqVisuals, iqHist) is the only
+    session readout the current data supports; no new sparkline shipped.
 - **Slot board**: 9 slots per world, delete-and-rebirth affordance
   ("the sphere never runs dry" — budding unlimited, SAVING is the
   scarce act). Rebirth should feel cheap and fast; save should feel
@@ -35,9 +50,29 @@ spec — a queue. Graduate items into real specs/issues when they get built.
 - **"Ghost" in fiction, "Trial" in code**: the world's certification
   boss is presented as the Ghost in UI/story; contracts say Trial
   (name double-booked by PocketGP GHOST_ID + GhostPack).
-- **NN policy heatmap**: `nnQRow`/`getNNBrain` are the read paths for
+- **~~NN policy heatmap~~ SHIPPED 2026-09-27 (ui/app.js)**: `nnQRow`/`getNNBrain` are the read paths for
   rendering a bud's policy as a per-cell heatmap (client runs the
   forward pass per cell). Replaces the tabular Q-table viewer.
+  Shipped: `refreshBrain` also reads `getNNBrain(selected)` once
+  (`NNBRAIN = {kind, m, cache}`, null for kind 0 / pre-NN deploys); the
+  🧠 instincts overlay (`drawPolicyOverlay`) branches to
+  `drawNNPolicyOverlay` for NN pets: cell color = raw max-Q over the 4
+  movement columns (normalized across the track), arrow = movement argmax
+  of the quantized row, opacity = margin over the runner-up; kinds 3/4
+  badge cells where a verb (✦ fire / ⤒ jump / ↯ dodge) beats every move.
+  The forward pass (`nnLoadModel`/`nnForward`/`nnToQRow`) mirrors
+  QBrainLib for kinds 1-4 and is checked == ENGINE.chain nnQRow/9/10 over
+  all 2401 observation hashes (init + full-range random weights, 0
+  mismatches). Same (ctx, ts) contract, so render3d's floor texture shows
+  it in 3D unchanged. A DOM legend under the canvas keys it. The demo
+  serves getNNBrain/brainKind/nnQRow from ENGINE.chain; demo pets are
+  tabular, so `RPC._demo.nnBrain(kind, seed)` is a dev hook to view one.
+  Also fixed: the overlay now keys rows by `obsHashJS` (the engine's
+  exact stateHash — boost `>= 3`, paint flag 6, crate/hurdle = wall);
+  the old display hash read boost-adjacent cells differently (2-5 cells
+  per tier track), so the TABULAR overlay was also missing those rows.
+  Gap: the brain meters (states seen / confidence / Maze IQ) are still
+  tabular-only and read 0 for an NN pet.
 - **L2 replay renderer SHIPPED (2026-09-06, ui/app.js)**: the replay
   renderer now draws the L2 tile set on top of the existing P2/P3
   (crate/hurdle/heading/fire) draws. All additive, all keyed on the
@@ -69,6 +104,13 @@ spec — a queue. Graduate items into real specs/issues when they get built.
     launch-enabled-but-unbuilt creator content is legible instead of
     invisible black. Speed road-clamped in the tile decode to match
     `TileTable.speed` (else their high nibble would read as a boost pad).
+    **"Coming soon" reading SHIPPED 2026-09-27** (runbook L2 step 4
+    item 4): race view shows a COMING SOON legend chip row for every
+    reserved class present on the track + a per-cell hover tooltip
+    ("reserved for a future rule; plays as plain road today"); the BUILD
+    palette shows the six classes as disabled "coming soon" chips with the
+    same tooltip (not placeable from the builder — the client rules
+    engine/alias gate would read their high nibble as a boost).
   - **~~QUEUE — replay format gaps~~ SHIPPED 2026-09-27**: the RaceReplay
     event now ends `..., bytes rps, uint8 modeFlags, uint8 ripenTicks)`
     (modeFlags bit0 carry / bit1 ram / bit2 draft, bits 3-7 reserved 0 —
