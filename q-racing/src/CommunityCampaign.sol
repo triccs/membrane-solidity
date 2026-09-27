@@ -41,8 +41,21 @@ interface ICampaignBuds {
 interface IInvertedGhostHook {
     function ghostOf(uint32 openWorldId) external view returns (bool posted, uint8 kind, uint256 ghostCarId);
     function onBud(uint32 entryWorldId, address player) external returns (bool handled);
-    function onCertified(uint32 entryWorldId, address player, uint8 slot, uint32 budRaces, uint32 attempt, bool fromPet)
-        external;
+    function onCertified(
+        uint32 entryWorldId,
+        address player,
+        uint8 slot,
+        uint32 budRaces,
+        uint32 entryRaces,
+        uint32 attempt,
+        bool fromPet
+    ) external;
+}
+
+/// The fee-funded community DAILY layer (src/CommunityLoops.sol): charges a
+/// normal world's owner-set bud fee (no-op when the world has none).
+interface ICommunityLoopsHook {
+    function onBud(uint32 worldId, address player) external;
 }
 
 /// @title CommunityCampaign — the play surface for permissionless WorldRegistry worlds
@@ -72,9 +85,15 @@ interface IInvertedGhostHook {
 ///     >>> IF a BYTES-minting (or otherwise value-emitting) surface is EVER
 ///     wired to community worlds (e.g. a registry-aware WorldLoops daily), that
 ///     surface MUST bring its own sybil gate — free buds here are unlimited. <<<
-///     The one exception is an Inverted-Ghost pot world: a bud into an ENROLLED
-///     entry of a LIVE challenge pays the poster-chosen bud fee (pot + owner
-///     share; InvertedGhost.onBud).
+///     Two OWNER-OPTED exceptions, both paid in CDT or BYTES, both NON-minting
+///     (they only move budders' own fees around):
+///       - an Inverted-Ghost pot world: a bud into an ENROLLED entry of a LIVE
+///         challenge pays the poster's bud fee (pot + owner share;
+///         InvertedGhost.onBud);
+///       - a NORMAL world whose owner switched on fee-funded DAILIES
+///         (src/CommunityLoops.sol): a bud pays the owner's bud fee (owner share
+///         + the world's daily reward pool; CommunityLoops.onBud). Community
+///         dailies pay ONLY from that pool — never minted BYTES.
 ///
 /// BUD carIds live in their OWN keccak domain ("CC.bud") — disjoint by
 /// construction (2^-224) from WorldCampaign "WC.bud", GhostChallenge "GC.bud",
@@ -88,7 +107,7 @@ interface IInvertedGhostHook {
 ///   - entry world (parentWorld != 0): the entrant's rungs + the parent's trial.
 ///     Its Trial is the GHOST TRIAL, defined per GhostSpec kind (CampaignLib):
 ///     TIME_BAR (live) = the solo 8-race Trial vs the inherited bar; BRAIN
-///     (disabled pending owner) = head-to-head vs the frozen ghost clone;
+///     (live) = head-to-head vs the frozen ghost clone;
 ///     SCRIPTED = seam only. Always two-phase (commit, then settle on a future
 ///     blockhash) because a prize pot may ride on it. The bud is frozen (no
 ///     train / delete / rebirth) while a ghost trial is pending, so the seed is
@@ -104,7 +123,7 @@ contract CommunityCampaign {
     uint256 public constant SLOTS = 9;
     uint256 public constant TRIAL_RACES = 8;
     uint32 public constant TRAIN_CAP_PER_TX = 16;
-    /// BRAIN-kind ghost trial (disabled pending owner): the bud must WIN at least
+    /// BRAIN-kind ghost trial: the bud must WIN at least
     /// this many of the TRIAL_RACES head-to-head races (rank 0 vs the ghost) AND
     /// meet the world's bar. TIME_BAR ghost trials use the bar alone.
     /// 6/8 (75%) — UNMEASURED; flagged for owner calibration (a bud exactly as
@@ -121,6 +140,7 @@ contract CommunityCampaign {
     ICampaignBuds public immutable worldCampaign; // may be address(0): no WC-bud sources
     address public immutable deployer;
     IInvertedGhostHook public invertedGhost; // SET-ONCE by the deployer
+    ICommunityLoopsHook public loops;        // SET-ONCE by the deployer (community dailies)
 
     // --- buds ---------------------------------------------------------------
     struct Bud {
@@ -139,6 +159,11 @@ contract CommunityCampaign {
     /// Per-slot budding generation (bumped on every _bud, never cleared) — the
     /// WorldCampaign idiom for companion trainers keyed on a slot.
     mapping(address => mapping(uint32 => uint32[SLOTS])) public budGeneration;
+
+    /// CUMULATIVE training races per world across every bud and player, never
+    /// reset (rebirth/delete keep it) — the curriculum's population cost, used
+    /// by the Inverted-Ghost "fewest entry races" leaderboard filter.
+    mapping(uint32 => uint32) public worldTrainingRaces;
 
     uint256 private _lock = 1;
 
@@ -173,6 +198,7 @@ contract CommunityCampaign {
 
     // --- events -------------------------------------------------------------
     event InvertedGhostSet(address ig);
+    event LoopsSet(address loops);
     event Budded(
         address indexed player, uint32 indexed worldId, uint8 slot, uint256 carId, uint256 parentCarId, bool rebirth, bool fromPet
     );
@@ -206,6 +232,15 @@ contract CommunityCampaign {
         if (address(invertedGhost) != address(0)) revert AlreadySet();
         invertedGhost = ig;
         emit InvertedGhostSet(address(ig));
+    }
+
+    /// Wire the community-dailies layer (set-once, deployer). Until set, every
+    /// normal community world buds free.
+    function setLoops(ICommunityLoopsHook l) external {
+        if (msg.sender != deployer) revert NotDeployer();
+        if (address(loops) != address(0)) revert AlreadySet();
+        loops = l;
+        emit LoopsSet(address(l));
     }
 
     // ------------------------------------------------------------ world reads
@@ -274,8 +309,12 @@ contract CommunityCampaign {
         // world pays that challenge's bud fee (InvertedGhost.onBud charges it, or
         // no-ops for un-enrolled / copied entries and won challenges). Slot/pending
         // checks run BEFORE it so they never depend on the player's allowance.
-        if (parentWorld != 0 && address(invertedGhost) != address(0)) {
-            invertedGhost.onBud(worldId, msg.sender);
+        // A NORMAL world whose owner switched on fee-funded dailies charges its
+        // owner-set bud fee (CommunityLoops.onBud; no-op otherwise).
+        if (parentWorld != 0) {
+            if (address(invertedGhost) != address(0)) invertedGhost.onBud(worldId, msg.sender);
+        } else if (address(loops) != address(0)) {
+            loops.onBud(worldId, msg.sender);
         }
         budGeneration[msg.sender][worldId][slot]++;
         uint256 childId = budCarId(msg.sender, worldId, slot);
@@ -326,6 +365,7 @@ contract CommunityCampaign {
             engine.runRace(msg.sender, ids, trk, CampaignLib.trainCfg(b.races + s, b.walk, kind, m));
         }
         b.races += n;
+        worldTrainingRaces[worldId] += n;
         emit Trained(msg.sender, worldId, slot, trk, n, b.races);
     }
 
@@ -416,7 +456,9 @@ contract CommunityCampaign {
         if (headToHead) certified = certified && wins >= GHOST_WINS_NEEDED;
         if (certified) b.certified = true;
         emit GhostTrial(player, worldId, slot, b.trials, wins, meanX10, certified);
-        if (certified) invertedGhost.onCertified(worldId, player, slot, b.races, b.trials, b.fromPet);
+        if (certified) {
+            invertedGhost.onCertified(worldId, player, slot, b.races, worldTrainingRaces[worldId], b.trials, b.fromPet);
+        }
     }
 
     /// Per-trial context, held in memory (keeps the via_ir stack shallow).

@@ -15,6 +15,8 @@ import {CampaignLib} from "../src/CampaignLib.sol";
 import {
     CommunityCampaign, IWorldRegistryRead, ICCPetNFT, ICampaignBuds, IInvertedGhostHook
 } from "../src/CommunityCampaign.sol";
+import {CommunityLoops} from "../src/CommunityLoops.sol";
+import {ICommunityLoopsHook} from "../src/CommunityCampaign.sol";
 import {InvertedGhost, IIGRegistry, IIGPublisher, IIGTracks, IIGPetNFT, IIGBuds} from "../src/InvertedGhost.sol";
 import {TrackData} from "../script/TrackData.sol";
 
@@ -33,6 +35,7 @@ abstract contract CommunityBase is Test {
     WorldRegistry reg;
     CommunityCampaign cc;
     InvertedGhost ig;
+    CommunityLoops loops;
 
     address alice = address(0xA11CE); // world / entry author
     address bob = address(0xB0B);     // player
@@ -69,6 +72,11 @@ abstract contract CommunityBase is Test {
             _brainEnabled()
         );
         cc.setInvertedGhost(IInvertedGhostHook(address(ig)));
+        loops = new CommunityLoops(
+            engine, IWorldRegistryRead(address(reg)), ICampaignBuds(address(cc)), IERC20(address(cdt)), IERC20(address(bytesTok))
+        );
+        cc.setLoops(ICommunityLoopsHook(address(loops)));
+        engine.setCaller(address(loops), true);
         engine.setCaller(address(cc), true);
         engine.setCaller(address(ig), true);
         engine.setCaller(address(this), true); // to give test pets a pre-trained brain
@@ -82,13 +90,16 @@ abstract contract CommunityBase is Test {
             vm.startPrank(ps[i]);
             cdt.approve(address(ig), type(uint256).max);
             bytesTok.approve(address(ig), type(uint256).max);
+            cdt.approve(address(loops), type(uint256).max);
+            bytesTok.approve(address(loops), type(uint256).max);
             vm.stopPrank();
         }
     }
 
-    /// BRAIN-kind ghosts are disabled pending owner; the brain suite overrides.
+    /// BRAIN-kind ghosts are ENABLED at deploy (owner ruling); the flag stays
+    /// as a kill-switch (tested with a second instance).
     function _brainEnabled() internal pure virtual returns (bool) {
-        return false;
+        return true;
     }
 
     // ------------------------------------------------------------- helpers

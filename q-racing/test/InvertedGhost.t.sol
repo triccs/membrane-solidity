@@ -4,7 +4,7 @@ pragma solidity ^0.8.26;
 import {CommunityBase} from "./CommunityCampaign.t.sol";
 import {WorldRegistry} from "../src/WorldRegistry.sol";
 import {CommunityCampaign} from "../src/CommunityCampaign.sol";
-import {InvertedGhost} from "../src/InvertedGhost.sol";
+import {InvertedGhost, IIGRegistry, IIGPublisher, IIGTracks, IIGPetNFT, IIGBuds} from "../src/InvertedGhost.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 
 abstract contract IGBase is CommunityBase {
@@ -32,9 +32,16 @@ abstract contract IGBase is CommunityBase {
         s.kind = kind;
     }
 
+    function _terms(uint8 asset, uint256 fee, uint16 ownerBps) internal pure returns (InvertedGhost.Terms memory t) {
+        t.feeAsset = asset;
+        t.feeAmount = fee;
+        t.ownerFeeBps = ownerBps;
+        t.scoredAttempts = 3; // DEFAULT_SCORED_ATTEMPTS
+    }
+
     function _post(uint8 asset, uint256 fee, uint16 ownerBps) internal {
         vm.prank(carol);
-        ig.postChallenge(open, _spec(TIME_BAR), asset, fee, ownerBps);
+        ig.postChallenge(open, _spec(TIME_BAR), _terms(asset, fee, ownerBps));
     }
 
     function _entry(address who, uint256 flipIdx) internal returns (uint32 entry) {
@@ -75,16 +82,7 @@ contract InvertedGhostTest is IGBase {
     /// free ordinary worlds.
     function test_ig_end_to_end() public {
         _post(FEE_CDT, FEE, OWNER_BPS);
-        (bool posted, address poster, uint8 kind, uint16 par, address ft, uint256 fa, uint16 ob,,,,,) =
-            ig.challengeInfo(open);
-        assertTrue(posted);
-        assertEq(poster, carol);
-        assertEq(kind, TIME_BAR);
-        assertGt(par, 0, "trial BFS par recorded as the TIME_BAR reference");
-        assertEq(ft, address(cdt));
-        assertEq(fa, FEE);
-        assertEq(ob, OWNER_BPS);
-        assertTrue(ig.isLive(open));
+        _checkTerms();
 
         uint32 entryA = _entry(alice, 0);  // QMGOO verbatim
         uint32 entryB = _entry(dave, 21);  // a different variant
@@ -97,25 +95,56 @@ contract InvertedGhostTest is IGBase {
         vm.prank(bob);
         cc.budFromPet(entryA, 0, pet, 4242);
         assertEq(bob0 - cdt.balanceOf(bob), FEE, "bud fee pulled");
-        uint256 pet2 = _pet(dave, _publish(dave, 23), 64);
-        vm.prank(dave);
-        cc.budFromPet(entryB, 0, pet2, 77);
-
+        {
+            uint256 pet2 = _pet(dave, _publish(dave, 23), 64);
+            vm.prank(dave);
+            cc.budFromPet(entryB, 0, pet2, 77);
+        }
         uint256 ownerCut = FEE * OWNER_BPS / 10_000;
         assertEq(_pot(), 2 * (FEE - ownerCut), "pot = fees net of the owner fee");
         assertEq(ig.owed(open, carol), 2 * ownerCut, "owner fee accrues (pull)");
         assertEq(cdt.balanceOf(address(ig)), 2 * FEE);
 
         _train(bob, entryA, 0, 96);
-        (uint32 wins, bool cert) = _ghostTrial(bob, entryA, 0);
-        emit log_named_uint("entry A races under the bar /8", wins);
-        assertTrue(cert, "raised bud beats the TIME_BAR ghost");
+        {
+            (uint32 wins, bool cert) = _ghostTrial(bob, entryA, 0);
+            emit log_named_uint("entry A races under the bar /8", wins);
+            assertTrue(cert, "raised bud beats the TIME_BAR ghost");
+            (uint32 we, address wp) = _winner();
+            assertEq(we, entryA, "first lineage to certify wins");
+            assertEq(wp, bob);
+            assertFalse(ig.isLive(open), "a won challenge is closed");
+        }
+        _checkPayout(FEE - ownerCut, ownerCut);
 
-        (uint32 we, address wp) = _winner();
-        assertEq(we, entryA, "first lineage to certify wins");
-        assertEq(wp, bob);
-        assertFalse(ig.isLive(open), "a won challenge is closed");
-        uint256 half = (FEE - ownerCut); // pot = 2*(FEE-ownerCut), half each
+        // closed challenge: entries are ordinary FREE community worlds
+        {
+            uint256 pet3 = petNFT.mint(alice);
+            uint256 a0 = cdt.balanceOf(alice);
+            vm.prank(alice);
+            cc.budFromPet(entryA, 4, pet3, 5);
+            assertEq(cdt.balanceOf(alice), a0, "no fee after the win");
+        }
+        _checkLeaderboards(entryA, entryB);
+
+        // THE SAFETY INVARIANT: the parent pet brain was never written
+        assertEq(_brainHash(pet), petBefore, "parent pet brain unchanged");
+    }
+
+    function _checkTerms() internal view {
+        (bool posted, address poster, uint8 kind, uint16 par, address ft, uint256 fa, uint16 ob,,,,,) =
+            ig.challengeInfo(open);
+        assertTrue(posted);
+        assertEq(poster, carol);
+        assertEq(kind, TIME_BAR);
+        assertGt(par, 0, "trial BFS par recorded as the TIME_BAR reference");
+        assertEq(ft, address(cdt));
+        assertEq(fa, FEE);
+        assertEq(ob, OWNER_BPS);
+        assertTrue(ig.isLive(open));
+    }
+
+    function _checkPayout(uint256 half, uint256 ownerCut) internal {
         assertEq(ig.owed(open, alice), half, "curriculum author half");
         assertEq(ig.owed(open, bob), half, "certifying player half");
         uint256 a0 = cdt.balanceOf(alice);
@@ -132,15 +161,16 @@ contract InvertedGhostTest is IGBase {
         vm.prank(bob);
         vm.expectRevert(InvertedGhost.NothingToClaim.selector);
         ig.claim(open);
+    }
 
-        // closed challenge: entries are ordinary FREE community worlds
-        uint256 pet3 = petNFT.mint(alice);
-        a0 = cdt.balanceOf(alice);
-        vm.prank(alice);
-        cc.budFromPet(entryA, 4, pet3, 5);
-        assertEq(cdt.balanceOf(alice), a0, "no fee after the win");
-
-        // a second entry certifies later with FEWER races: leaderboard moves, pot does not
+    /// A second entry certifies later with FEWER races on its certifying bud —
+    /// but a second (abandoned) bud in entry B burned 32 more races, so the two
+    /// leaderboard filters disagree (they measure different skills).
+    function _checkLeaderboards(uint32 entryA, uint32 entryB) internal {
+        uint256 pet4 = petNFT.mint(dave);
+        vm.prank(dave);
+        cc.budFromPet(entryB, 1, pet4, 78);
+        _train(dave, entryB, 1, 32);
         _train(dave, entryB, 0, 80);
         (, bool cert2) = _ghostTrial(dave, entryB, 0);
         assertTrue(cert2, "entry B certifies too");
@@ -149,13 +179,15 @@ contract InvertedGhostTest is IGBase {
         assertTrue(found);
         assertEq(fe, entryB);
         assertEq(fp, dave);
-        assertEq(fr, 80);
-        (we,) = _winner();
+        assertEq(fr, 80, "filter A (per certifying bud): entry B's 80");
+        (found, fe, fp, fr) = ig.fewestEntryRaces(open);
+        assertTrue(found);
+        assertEq(fe, entryA, "filter B (cumulative per entry): entry A's 96 beats B's 112");
+        assertEq(fr, 96);
+        assertEq(cc.worldTrainingRaces(entryB), 112);
+        (uint32 we,) = _winner();
         assertEq(we, entryA, "winner is irreversible");
         assertEq(ig.owed(open, dave), 0);
-
-        // THE SAFETY INVARIANT: the parent pet brain was never written
-        assertEq(_brainHash(pet), petBefore, "parent pet brain unchanged");
     }
 
     /// BYTES is the other allowed fee asset (same pull/escrow path: Bytes.sol has
@@ -173,7 +205,7 @@ contract InvertedGhostTest is IGBase {
         assertEq(_pot(), 50);
         assertEq(ig.owed(open, carol), 50, "max owner fee = 50%");
         vm.prank(address(cc));
-        ig.onCertified(entryA, bob, 0, 10, 1, true);
+        ig.onCertified(entryA, bob, 0, 10, 10, 1, true);
         assertEq(ig.owed(open, alice), 25);
         assertEq(ig.owed(open, bob), 25);
         vm.prank(bob);
@@ -194,7 +226,7 @@ contract InvertedGhostTest is IGBase {
         cc.budFromPet(entryA, 0, p2, 2);
         assertEq(_pot(), 2 * FEE);
         vm.prank(address(cc));
-        ig.onCertified(entryA, alice, 0, 10, 1, true);
+        ig.onCertified(entryA, alice, 0, 10, 10, 1, true);
         assertEq(ig.owed(open, alice), 2 * FEE, "author + player halves to one address");
         uint256 a0 = cdt.balanceOf(alice);
         vm.prank(alice);
@@ -212,7 +244,7 @@ contract InvertedGhostTest is IGBase {
         vm.prank(bob);
         cc.budFromPet(own, 0, p, 1);
         vm.prank(address(cc));
-        ig.onCertified(own, carol, 0, 5, 1, true);
+        ig.onCertified(own, carol, 0, 5, 5, 1, true);
         (uint32 we, address wp) = _winner();
         assertEq(we, own);
         assertEq(wp, carol);
@@ -236,10 +268,24 @@ contract InvertedGhostTest is IGBase {
         cc.budFromPet(entryA, 1, p, 2);
         assertEq(_pot(), 2 * FEE);
         vm.prank(address(cc));
-        ig.onCertified(lateEntry, dave, 0, 7, 1, true);
+        ig.onCertified(lateEntry, dave, 0, 7, 7, 1, true);
         (uint32 we,) = _winner();
         assertEq(we, lateEntry);
         assertEq(ig.owed(open, dave), 2 * FEE, "author+player dave takes the pot");
+    }
+
+    /// The scored-attempt cap is a PER-IG term: 0 = unlimited.
+    function test_scored_attempts_per_ig() public {
+        InvertedGhost.Terms memory t = _terms(FEE_CDT, 0, 0);
+        t.scoredAttempts = 0;
+        vm.prank(carol);
+        ig.postChallenge(open, _spec(TIME_BAR), t);
+        assertEq(ig.scoredAttemptsOf(open), 0);
+        uint32 entryA = _entry(alice, 0);
+        ig.enroll(entryA);
+        vm.prank(address(cc));
+        ig.onCertified(entryA, bob, 0, 5, 5, 50, true); // 50th attempt still scores
+        assertEq(ig.certCount(open), 1);
     }
 
     /// Free IG (amount 0): budding into its enrolled entries costs nothing.
@@ -259,25 +305,22 @@ contract InvertedGhostTest is IGBase {
     function test_post_guards() public {
         vm.prank(bob);
         vm.expectRevert(InvertedGhost.NotCreator.selector);
-        ig.postChallenge(open, _spec(TIME_BAR), FEE_CDT, 0, 0);
+        ig.postChallenge(open, _spec(TIME_BAR), _terms(FEE_CDT, 0, 0));
         // fee asset: CDT or BYTES only — any other choice is rejected
         vm.prank(carol);
         vm.expectRevert(abi.encodeWithSelector(InvertedGhost.BadFeeAsset.selector, uint8(2)));
-        ig.postChallenge(open, _spec(TIME_BAR), 2, FEE, 0);
-        // owner fee capped at 50%
+        ig.postChallenge(open, _spec(TIME_BAR), _terms(2, FEE, 0));
+        // owner fee: no cap below 100% (owner ruling) — only > 100% reverts
         vm.prank(carol);
-        vm.expectRevert(abi.encodeWithSelector(InvertedGhost.OwnerFeeTooHigh.selector, uint256(5_001)));
-        ig.postChallenge(open, _spec(TIME_BAR), FEE_CDT, FEE, 5_001);
-        // ghost-source seams: SCRIPTED awaiting engine support, BRAIN disabled
+        vm.expectRevert(abi.encodeWithSelector(InvertedGhost.OwnerFeeTooHigh.selector, uint256(10_001)));
+        ig.postChallenge(open, _spec(TIME_BAR), _terms(FEE_CDT, FEE, 10_001));
+        // SCRIPTED awaits engine support
         vm.prank(carol);
         vm.expectRevert(abi.encodeWithSelector(InvertedGhost.GhostKindDisabled.selector, SCRIPTED));
-        ig.postChallenge(open, _spec(SCRIPTED), FEE_CDT, 0, 0);
-        vm.prank(carol);
-        vm.expectRevert(abi.encodeWithSelector(InvertedGhost.GhostKindDisabled.selector, BRAIN));
-        ig.postChallenge(open, _spec(BRAIN), FEE_CDT, 0, 0);
+        ig.postChallenge(open, _spec(SCRIPTED), _terms(FEE_CDT, 0, 0));
         vm.prank(carol);
         vm.expectRevert(abi.encodeWithSelector(InvertedGhost.GhostKindDisabled.selector, uint8(7)));
-        ig.postChallenge(open, _spec(7), FEE_CDT, 0, 0);
+        ig.postChallenge(open, _spec(7), _terms(FEE_CDT, 0, 0));
 
         // a normal world cannot carry a challenge
         uint256 r = _publish(carol, 21);
@@ -286,13 +329,43 @@ contract InvertedGhostTest is IGBase {
         uint32 normal = reg.registerWorld(_one(r), t2, 400, 100, 60, "normal");
         vm.prank(carol);
         vm.expectRevert(InvertedGhost.NotOpenWorld.selector);
-        ig.postChallenge(normal, _spec(TIME_BAR), FEE_CDT, 0, 0);
+        ig.postChallenge(normal, _spec(TIME_BAR), _terms(FEE_CDT, 0, 0));
+
+        // on-chain SANITY BAND for the bar (QMGOO: par 10, vmax 1, so bar in [100, dnf*10))
+        vm.warp(1_800_000_000 + 1 days); // fresh Workshop daily publish cap (5/day)
+        uint256 t3 = _publish(carol, 23);
+        uint256 t4 = _publish(carol, 97);
+        uint256 t5 = _publish(carol, 110);
+        vm.startPrank(carol);
+        uint32 tooEasy = reg.registerOpenWorld(t3, 1000, 100, 60, "all-DNF passes");
+        uint32 impossible = reg.registerOpenWorld(t4, 99, 100, 60, "faster than physics");
+        uint32 badDnf = reg.registerOpenWorld(t5, 100, 10, 60, "finish worse than DNF");
+        vm.expectRevert(abi.encodeWithSelector(InvertedGhost.InsaneBar.selector, uint32(1000), uint16(100), uint16(10)));
+        ig.postChallenge(tooEasy, _spec(TIME_BAR), _terms(FEE_CDT, 0, 0));
+        vm.expectRevert(abi.encodeWithSelector(InvertedGhost.InsaneBar.selector, uint32(99), uint16(100), uint16(10)));
+        ig.postChallenge(impossible, _spec(TIME_BAR), _terms(FEE_CDT, 0, 0));
+        vm.expectRevert(abi.encodeWithSelector(InvertedGhost.InsaneBar.selector, uint32(100), uint16(10), uint16(10)));
+        ig.postChallenge(badDnf, _spec(TIME_BAR), _terms(FEE_CDT, 0, 0));
+        vm.stopPrank();
+        // boundary: bar == par*10/vmax is legal (the hardest physically possible)
+        uint256 t6 = _publish(carol, 123);
+        vm.prank(carol);
+        uint32 edge = reg.registerOpenWorld(t6, 100, 100, 60, "par-perfect");
+        vm.prank(carol);
+        ig.postChallenge(edge, _spec(TIME_BAR), _terms(FEE_CDT, 0, 0));
+
+        // owner fee of exactly 100% is legal
+        uint256 t7 = _publish(carol, 136);
+        vm.prank(carol);
+        uint32 greedy = reg.registerOpenWorld(t7, 400, 100, 60, "100% owner");
+        vm.prank(carol);
+        ig.postChallenge(greedy, _spec(TIME_BAR), _terms(FEE_CDT, FEE, 10_000));
 
         // terms are immutable: no re-post (and no setter exists)
         _post(FEE_CDT, FEE, OWNER_BPS);
         vm.prank(carol);
         vm.expectRevert(InvertedGhost.AlreadyPosted.selector);
-        ig.postChallenge(open, _spec(TIME_BAR), FEE_CDT, 0, 0);
+        ig.postChallenge(open, _spec(TIME_BAR), _terms(FEE_CDT, 0, 0));
     }
 
     /// The documented exploit guards.
@@ -335,7 +408,7 @@ contract InvertedGhostTest is IGBase {
         ig.enroll(orig);
         assertTrue(ig.copied(copier), "copier disqualified");
         vm.prank(address(cc));
-        ig.onCertified(copier, bob, 0, 5, 1, true);
+        ig.onCertified(copier, bob, 0, 5, 5, 1, true);
         assertEq(ig.certCount(open), 0, "copied entry never scores");
         uint256 p = petNFT.mint(bob);
         uint256 pot0 = _pot();
@@ -351,22 +424,22 @@ contract InvertedGhostTest is IGBase {
         cc.budFromPet(loose, 0, p, 1);
         assertEq(cdt.balanceOf(bob), c0);
         vm.prank(address(cc));
-        ig.onCertified(loose, bob, 0, 5, 1, true);
+        ig.onCertified(loose, bob, 0, 5, 5, 1, true);
         assertEq(ig.certCount(open), 0);
 
         // (5) eligibility: not rooted from a pet / past the scored-attempt window
         vm.startPrank(address(cc));
-        ig.onCertified(entryA, bob, 0, 5, 1, false);
-        ig.onCertified(entryA, bob, 0, 5, 4, true); // SCORED_ATTEMPTS == 3
+        ig.onCertified(entryA, bob, 0, 5, 5, 1, false);
+        ig.onCertified(entryA, bob, 0, 5, 5, 4, true); // this IG's scoredAttempts == 3
         assertEq(ig.certCount(open), 0);
-        ig.onCertified(entryA, bob, 0, 5, 3, true);
+        ig.onCertified(entryA, bob, 0, 5, 5, 3, true);
         vm.stopPrank();
         assertEq(ig.certCount(open), 1);
 
         // (6) only CommunityCampaign may report certifications / charge bud fees
         vm.startPrank(bob);
         vm.expectRevert(InvertedGhost.NotCampaign.selector);
-        ig.onCertified(entryA, bob, 0, 0, 1, true);
+        ig.onCertified(entryA, bob, 0, 0, 0, 1, true);
         vm.expectRevert(InvertedGhost.NotCampaign.selector);
         ig.onBud(entryA, alice); // cannot pull a victim's approved fee
         vm.stopPrank();
@@ -424,11 +497,26 @@ contract InvertedGhostTest is IGBase {
     }
 }
 
-/// BRAIN-kind ghosts (built, disabled pending owner): exercised with the deploy
-/// flag ON so the head-to-head path and the frozen-clone invariant stay tested.
+/// BRAIN-kind ghosts: LIVE at deploy (owner ruling), flag kept as a kill-switch.
 contract InvertedGhostBrainTest is IGBase {
-    function _brainEnabled() internal pure override returns (bool) {
-        return true;
+    /// The kill-switch: an instance deployed with the flag off refuses BRAIN.
+    function test_brain_kill_switch() public {
+        InvertedGhost off = new InvertedGhost(
+            engine,
+            IIGRegistry(address(reg)),
+            IIGPublisher(address(shop)),
+            IIGTracks(address(tm)),
+            IIGPetNFT(address(petNFT)),
+            IIGBuds(address(cc)),
+            IIGBuds(address(0)),
+            IERC20(address(cdt)),
+            IERC20(address(bytesTok)),
+            false
+        );
+        vm.prank(carol);
+        vm.expectRevert(abi.encodeWithSelector(InvertedGhost.GhostKindDisabled.selector, BRAIN));
+        off.postChallenge(open, _spec(BRAIN), _terms(FEE_CDT, 0, 0));
+        assertTrue(ig.brainGhostEnabled(), "production default is ON");
     }
 
     function test_brain_ghost_head_to_head() public {
@@ -437,7 +525,7 @@ contract InvertedGhostBrainTest is IGBase {
         s.sourceKind = 0; // SRC_PET
         s.petId = carolPet;
         vm.prank(carol);
-        ig.postChallenge(open, s, FEE_CDT, 0, 0);
+        ig.postChallenge(open, s, _terms(FEE_CDT, 0, 0));
         uint256 ghost = ig.ghostCarIdOf(open);
         (bool posted, uint8 kind, uint256 gid) = ig.ghostOf(open);
         assertTrue(posted);
@@ -469,11 +557,11 @@ contract InvertedGhostBrainTest is IGBase {
         s.petId = bobPet;
         vm.prank(carol);
         vm.expectRevert(InvertedGhost.NotYourBrain.selector);
-        ig.postChallenge(open, s, FEE_CDT, 0, 0);
+        ig.postChallenge(open, s, _terms(FEE_CDT, 0, 0));
         s.sourceKind = 2; // WorldCampaign bud: not wired here
         vm.prank(carol);
         vm.expectRevert(InvertedGhost.BadSource.selector);
-        ig.postChallenge(open, s, FEE_CDT, 0, 0);
+        ig.postChallenge(open, s, _terms(FEE_CDT, 0, 0));
 
         // a community bud the poster owns (provenance kind 1), exact frozen clone
         uint256 r = _publish(carol, 21);
@@ -487,7 +575,7 @@ contract InvertedGhostBrainTest is IGBase {
         s.srcWorldId = normal;
         s.srcSlot = 0;
         vm.prank(carol);
-        ig.postChallenge(open, s, FEE_CDT, 0, 0);
+        ig.postChallenge(open, s, _terms(FEE_CDT, 0, 0));
         (uint8 sk, uint32 sw,, uint256 sc,) = ig.ghostProvenance(open);
         assertEq(sk, 1);
         assertEq(sw, normal);

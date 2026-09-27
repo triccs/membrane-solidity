@@ -3,6 +3,7 @@ pragma solidity ^0.8.26;
 
 import {QRaceEngine} from "./QRaceEngine.sol";
 import {WorldRegistry, ModeCfgLib, MS_WIN_EVENT_COUNT, MS_EV_DELIVER} from "./WorldRegistry.sol";
+import {TileTable} from "./TileTable.sol";
 
 /// @title CampaignLib — the evolution-tree mechanics shared by every campaign runner
 /// @notice The bud / train / trial mechanics WorldCampaign implements inline
@@ -34,11 +35,11 @@ library CampaignLib {
     //   TIME_BAR  — live: the ghost is a target time on the trial track (the
     //               world's Trial bar/DNF/tick budget, read against the track's
     //               BFS par); solo eval races, no brain needed.
-    //   SCRIPTED  — SEAM, not built: a poster-submitted move sequence validated
-    //               once by simulation and raced head-to-head as a scripted car
-    //               (needs engine / rules-module scripted-car support).
-    //   BRAIN     — built but DISABLED pending owner (deploy flag): a frozen
-    //               clone of a poster-controlled brain, raced head-to-head.
+    //   SCRIPTED  — APPROVED, seam until the engine side lands: a poster move
+    //               sequence validated once by simulation and raced head-to-head
+    //               as a scripted car (a rules-module brain kind).
+    //   BRAIN     — live (deploy flag on; kill-switch): a frozen clone of a
+    //               poster-controlled brain, raced head-to-head.
     uint8 internal constant GHOST_TIME_BAR = 0;
     uint8 internal constant GHOST_SCRIPTED = 1;
     uint8 internal constant GHOST_BRAIN = 2;
@@ -140,6 +141,41 @@ library CampaignLib {
     /// time mean <= bar. Identical to WorldCampaign.trial.
     function passesBar(WorldRegistry.ModeSpec memory m, uint32 meanX10, uint32 barX10) internal pure returns (bool) {
         return m.winCondition == MS_WIN_EVENT_COUNT ? meanX10 >= barX10 : meanX10 <= barX10;
+    }
+
+    /// ON-CHAIN SANITY BAND for a Trial bar (the cheap, computable part of the
+    /// difficulty range — the real bands come from the off-chain calibration
+    /// sim, test/CalibrateTrialSim.t.sol). Racing worlds (score = finish ticks,
+    /// lower is better) must satisfy, with par = the trial's speed-1 BFS
+    /// distance and vmax = the fastest tile speed on the track:
+    ///   (a) dnf > par            — finishing must never score worse than a DNF;
+    ///   (b) barX10 < dnf * 10    — else an all-DNF (blind, stuck) car passes;
+    ///   (c) barX10 * vmax >= par * 10 — else no car can physically meet the bar
+    ///       (a car covers at most vmax cells per tick, so every finish takes
+    ///       >= par / vmax ticks). With no pot deadline, an impossible bar would
+    ///       lock the pot forever; this rejects the provably impossible only.
+    /// EVENT_COUNT worlds (more is better) only need barX10 > 0 (a zero-event car
+    /// scores 0), which WorldRegistry already enforces.
+    function barSane(
+        WorldRegistry.ModeSpec memory m,
+        uint32 barX10,
+        uint16 dnf,
+        uint16 par,
+        bytes memory tiles
+    ) internal pure returns (bool) {
+        if (m.winCondition == MS_WIN_EVENT_COUNT) return barX10 > 0;
+        if (dnf <= par) return false;
+        if (barX10 >= uint32(dnf) * 10) return false;
+        return uint256(barX10) * maxTileSpeed(tiles) >= uint256(par) * 10;
+    }
+
+    /// Fastest movement speed any tile on the track grants (>= 1).
+    function maxTileSpeed(bytes memory tiles) internal pure returns (uint256 v) {
+        v = 1;
+        for (uint256 i; i < tiles.length; i++) {
+            uint8 sp = TileTable.speed(uint8(tiles[i]));
+            if (sp > v) v = sp;
+        }
     }
 
     /// Car 0's tally of an EVENT_COUNT class for `runner`'s last race — a copy of

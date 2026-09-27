@@ -19,6 +19,11 @@ Sources:
 - Revised rulings (same day): community worlds charge NO bud fee; IG pots
   have NO deadline; the poster sets an immutable, capped owner fee; the fee
   asset is CDT or BYTES only; the SCRIPTED ghost is approved.
+- Follow-up rulings (same day): the owner fee is uncapped (up to 100%); the
+  leaderboard exposes both metrics as filters; BRAIN is enabled; TIME_BAR
+  bars get a difficulty-range calibration tool plus an on-chain sanity
+  band; the scored-attempt cap becomes a per-IG term; normal community
+  worlds may switch on fee-funded dailies (§9).
 
 ## 1. The model: a world is curriculum + trial
 
@@ -95,8 +100,12 @@ It runs the WorldCampaign loop against any registry world:
   own sybil gate. Free community buds are unlimited.
 - Trials are free forever. There are no world fees, and training and
   delete are free.
-- The only fee: a bud into an enrolled entry of a live (unwon) IG pot
-  world pays that challenge's bud fee (§4).
+- Two owner-opted exceptions, both paid in CDT or BYTES and neither
+  minting anything:
+  - a bud into an enrolled entry of a live (unwon) IG pot world pays that
+    challenge's bud fee (§4);
+  - a bud into a normal world whose owner switched on fee-funded dailies
+    pays that world's bud fee (§9).
 
 **Safety invariant: a pet enters a world only as a bud.**
 - `CampaignLib.bud` calls `breedBrains(parent, parent, child, …)`, which
@@ -139,7 +148,7 @@ the trial race is defined per kind:
 |---|---|---|
 | `TIME_BAR` (0) | **LIVE** | The ghost is a target time on the trial track: the open world's registered Trial spec (bar / DNF / tick budget), which is the existing Trial mechanism. The track's BFS par is recorded at posting (`trialPar`) as the reference the bar is read against. It runs as solo eval races, and no brain is needed. |
 | `SCRIPTED` (1) | **APPROVED; SEAM until the engine side lands** (reverts `GhostKindDisabled`) | The poster submits a move sequence, which is validated once by simulation. The challenger races head-to-head against the scripted car. The engine-split lane is building the scripted car as a brain kind in a rules module; the interface needed is below. |
-| `BRAIN` (2) | **BUILT, DISABLED** (constructor flag `brainGhostEnabled`; false for production pending owner) | A frozen exact clone (mutate 0, inherit 100) of a brain the poster controls: an owned pet, their community bud, or their WorldCampaign bud. Provenance is recorded. It races head-to-head with `noLearnMask` 3. The bud must win ≥ `GHOST_WINS_NEEDED` (6/8) races AND meet the bar. Tests run with the flag on. |
+| `BRAIN` (2) | **LIVE** (owner ruling: "see what people do with it"; constructor flag `brainGhostEnabled` = true at deploy, kept as a kill-switch) | A frozen exact clone (mutate 0, inherit 100) of a brain the poster controls: an owned pet, their community bud, or their WorldCampaign bud. Provenance is recorded. It races head-to-head with `noLearnMask` 3. The bud must win ≥ `GHOST_WINS_NEEDED` (6/8) races AND meet the bar. Tests run with the flag on. |
 
 **SCRIPTED: the interface needed from the engine / rules module.** The IG
 side is ready: `GhostSpec.script` carries the bytes, the `postChallenge`
@@ -209,8 +218,15 @@ entrants):
   - So the pot is REAL escrowed balance, moved by SafeERC20 pull/push. No
     burn/mint ledger is needed.
 - **Fee amount:** chosen by the poster; 0 means a free IG.
-- **Owner fee:** `ownerFeeBps`, the poster's share of each bud fee, capped
-  in code at `MAX_OWNER_FEE_BPS` = 5000 (50%). **Owner flag.**
+- **Owner fee:** `ownerFeeBps`, the poster's share of each bud fee. There
+  is NO cap below 100% (owner ruling); only > 10_000 reverts. Budders see
+  the fee before paying.
+- **Scored attempts:** `scoredAttempts` per bud; 0 means unlimited. See §5.
+- All four are passed as one `Terms` struct:
+  `postChallenge(openWorldId, spec, Terms{feeAsset, feeAmount,
+  ownerFeeBps, scoredAttempts})`.
+- **Bar sanity:** the posted world's bar must pass the on-chain sanity
+  band (§5a), or the post reverts `InsaneBar`.
 
 **Collection.**
 - On every bud into an entry world, CommunityCampaign calls
@@ -237,8 +253,8 @@ entrants):
   creator) and 50% to the certifying player. If they are the same address,
   it receives 100%.
 - Winners and the poster pull through one ledger: `claim(openWorld)`.
-- There is no protocol rake. The poster's declared, capped owner fee is
-  the only cut.
+- There is no protocol rake. The poster's declared owner fee is the only
+  cut.
 
 **No deadline** (owner ruling): the pot runs until someone wins.
 - Enrolment never closes, and certifications always score (if eligible).
@@ -253,20 +269,119 @@ entrants):
 **Winner.** The first lineage (entry) to certify, among eligible
 certifications, wins.
 
-**Leaderboard.** `fewestRaces(openWorld)` ranks by fewest training races:
-the minimum, over scored certifications, of the certifying bud's own
-training races in its entry.
+**Leaderboard: two filters over the same scored certifications.** They
+measure different skills, so both are exposed (`certAt` returns both
+numbers for every certification):
+
+| View | Metric | Measures | Blind spot |
+|---|---|---|---|
+| `fewestRaces` (filter A) | the certifying bud's OWN training races | the trainer's skill: reading the pet, choosing rungs and timing | parallel buds (keep only the lucky one) |
+| `fewestEntryRaces` (filter B) | CUMULATIVE training races across the whole entry (every bud, every player) at certification (`CommunityCampaign.worldTrainingRaces`) | the curriculum's efficiency as a population experience | popular entries accrue more races |
+
 - Ties go to the earlier certification.
 - Entries later disqualified as copies are skipped.
-- Every scored certification is listed (`certCount` / `certAt`).
+- The cumulative counter never resets (rebirth and delete keep it).
 
 **Eligibility.** A certification scores only if all of these hold:
 - the entry is enrolled and not copied;
 - the bud was rooted DIRECTLY from a PetNFT pet (`fromPet`);
-- the attempt number is ≤ `SCORED_ATTEMPTS` (3) for that bud.
+- the attempt number is ≤ the IG's `scoredAttempts` for that bud (0 means
+  unlimited).
+
+**Why the scored-attempt cap exists, and when it goes away** (owner asked;
+it is now a per-IG term):
+- It is a luck-tail guard for HAND-PICKED bars: free retries let a
+  borderline brain grind a lucky 8-race draw (finding #32).
+- Once a poster takes the bar from the calibration tool's grind-proof
+  band (§5a), no grinder passes by construction, and the cap is
+  unnecessary. A poster can then set it to 0.
+- Suggested default: 3 (`DEFAULT_SCORED_ATTEMPTS`), pending owner
+  confirmation.
 
 **The poster.** The poster MAY enter, both as an entry author and as the
 certifying player (owner ruling).
+
+## 5a. Difficulty range for TIME_BAR bars
+
+**Off-chain: the calibration tool.** `test/CalibrateTrialSim.t.sol` runs
+in the sims profile:
+
+```
+FOUNDRY_PROFILE=sims forge test --match-path test/CalibrateTrialSim.t.sol -vv
+```
+
+It is parameterized by env: `CAL_TRIAL_HEX`/`CAL_W`/`CAL_H`,
+`CAL_RUNGS_HEX`, `CAL_DNF`, `CAL_MAXTICKS`, `CAL_KIND`, `CAL_ATTEMPTS`,
+and the race budgets. For a mode world, edit `_mode()`.
+
+It runs the finding-#32 GRIND protocol for four arms. Each arm takes N
+full Trials (the exact `CampaignLib.trialCfg`, with rotating seeds):
+
+| Arm | What it is |
+|---|---|
+| BLIND | an untrained brain |
+| MEMORIZER | trained hard on one non-trial track |
+| INTENDED | the reference curriculum, trained round-robin |
+| ORACLE | trained on the trial itself: the practical best |
+
+It prints each arm's best and worst mean, then the difficulty bands:
+
+| Band | Bar range | Meaning |
+|---|---|---|
+| TRIVIAL | ≥ blind best | reject |
+| EASY | [memorizer best, blind best) | a memorizer can grind through |
+| MEDIUM | [reference worst, memorizer best) | grind-proof |
+| HARD | [reference best, …) | the reference curriculum passes only sometimes |
+| BRUTAL | [oracle best, reference best) | beyond the reference curriculum |
+
+It also prints a PASS-RATE GRID: for 11 bars spanning the sanity band, the
+pass count of each arm out of N. A band that doesn't exist for this track
+is reported EMPTY rather than invented.
+
+**Measured, default QMGOO family** (tabular, 320 races per arm, 16
+attempts):
+
+| Arm | best meanX10 | worst meanX10 |
+|---|---|---|
+| BLIND | 1000 | 1000 |
+| MEMORIZER | 126 | 588 |
+| INTENDED | 132 | 477 |
+| ORACLE | 100 | 115 |
+
+- MEDIUM and HARD come out EMPTY. The default rungs are one-tile variants
+  of the trial, so a single-track memorizer is as good as the reference
+  learner.
+- That is the tool doing its job: on near-copy content, NO bar separates
+  memorizers from learners, and the poster should pick a structurally
+  different trial.
+- Pass-rate grid excerpt:
+  - bar 189: memorizer 2/16, intended 1/16, oracle 16/16;
+  - bar 459: 12/16, 15/16, 16/16;
+  - bar ≥ 639: every trained arm passes 16/16;
+  - blind passes 0/16 everywhere.
+
+**On-chain: the cheap SANITY BAND** (`CampaignLib.barSane`, checked at
+`postChallenge`, reverting `InsaneBar`). For racing worlds, with par = the
+trial's speed-1 BFS distance and vmax = the fastest tile speed on the
+track:
+
+| Rule | Reason |
+|---|---|
+| (a) `dnf > par` | finishing must never score worse than a DNF |
+| (b) `bar < dnf × 10` | otherwise an all-DNF (stuck or blind) car passes: the trivial bar |
+| (c) `bar × vmax ≥ par × 10` | a car covers at most vmax cells per tick, so a lower bar is physically impossible |
+
+- EVENT_COUNT worlds need only bar > 0, which the registry already
+  enforces.
+- Why these and not a simulated floor:
+  - (b) and (c) are the only floors that are exact, deterministic and
+    O(cells) on-chain.
+  - A blind car's "deterministic best" would cost 8+ on-chain races at
+    post time, and it is still seed-dependent.
+  - With no pot deadline, (c) matters most: an impossible bar would lock
+    the pot forever.
+- Everything between the two edges is the poster's choice, informed by
+  the tool.
 
 ## 6. Exploits and guards
 
@@ -279,36 +394,34 @@ certifying player (owner ruling).
 | Grinding the luck tail with free retries | Trials stay free and unlimited for CERTIFICATION, but only a bud's first 3 ghost attempts SCORE. A re-bud for fresh scored attempts pays the IG fee, INTO THE POT, so grinding funds the prize. | The poster must still set a grind-proof bar. The #32 protocol measured 650 on W1-family tracks; other tracks are unmeasured. |
 | Pre-simulating trial seeds | Two-phase trial; the bud is frozen before `blockhash(targetBlock)` is known. | A block proposer's influence over one blockhash. |
 | Pulling fees from approved players | `onBud` is callable only by CommunityCampaign, with a reentrancy lock on both contracts. The fee asset is CDT or BYTES only. | — |
-| Poster rugs entrants (raises the fee or owner cut after entries join) | Fee asset, amount and owner fee are immutable once posted. The owner fee is capped at 50% in code. | A poster can still pick a high but capped owner fee up front; it is visible before anyone buds. |
-| Posting an unbeatable world to farm owner fees | Budders see the terms and the trial before paying. | **Owner flag:** with no deadline, a poster earns owner fees from every bud into an unwinnable world. Worth watching; the 50% cap bounds it. |
+| Poster rugs entrants (raises the fee or owner cut after entries join) | Fee asset, amount, owner fee and scored attempts are immutable once posted. | The owner fee may be anything up to 100% (ruling), but it is visible before anyone buds. |
+| Posting an unbeatable world to farm owner fees | The sanity band rejects PROVABLY impossible bars. Budders see the terms, the trial and (off-chain) its calibration before paying. | **Owner flag:** a hard-but-possible world with a high owner fee still farms fees. There is no deadline and no cap. |
 | Selection bias in "fewest races" (many parallel buds, only the lucky one counts) | The IG fee per bud. | **Owner flag:** the alternative metric is cumulative entry races. |
-| Unbeatable ghost / bar | None needed: it is a challenge. | No deadline (ruling), so its pot is locked forever. |
+| Unbeatable ghost / bar | The on-chain sanity band rejects physically impossible TIME_BAR bars. | A merely brutal bar, or an unbeatable BRAIN ghost, locks its pot forever (no deadline, by ruling). |
+| Sybil-farming community dailies | Community dailies never mint; they pay only from the world's own bud-fee pool, at most one bud fee per claim and 10% of the pool per day (§9). | A sybil moves value from past budders to itself, bounded per day. It creates no new tokens. |
 
 ## 7. Owner decisions flagged
 
-1. **Owner-fee cap**: `MAX_OWNER_FEE_BPS` = 5000 (50%). Note the pairing:
-   no deadline + an owner fee lets a poster farm fees from an unwinnable
-   world, bounded only by the cap and budders' judgment.
-2. **Locked pots**: with no deadline, an unbeatable world's pot never
-   pays out. Accepted per ruling; recorded here.
-3. **Scored-attempt cap**: 3 per bud. Certification stays free and
-   unlimited, so the "Trials free forever" ruling is intact. Confirm that
-   limiting what SCORES is acceptable.
-4. **TIME_BAR bar calibration**: the poster sets the bar freely. Consider a
-   registry-side minimum relative to BFS par, or a measured grind-proof
-   default.
-5. **Fewest-races metric**: per certifying bud (as built), or cumulative
-   per entry.
-6. **BRAIN kind**: stays disabled (the constructor flag). If ever enabled,
-   the pass rule (`GHOST_WINS_NEEDED` 6/8 + bar) and the nerves are
+1. **No owner-fee cap + no deadline** (both ruled): a poster can farm fees
+   from a hard-but-possible world. The sanity band only removes the
+   provably impossible.
+2. **Locked pots**: an unbeatable world's pot never pays out (accepted per
+   ruling).
+3. **`scoredAttempts` default** (per-IG; suggested 3). It becomes
+   unnecessary once bars come from the calibration bands.
+4. **Community-dailies payout formula** (§9): 1% of the pool per achiever,
+   capped at one bud fee and at 10% of the pool per world per day,
+   first-come.
+5. **Community-dailies terms are one-shot**: the owner's "toggle" switches
+   only fee collection. Claims keep paying from the pool while off, so
+   switching off can never strand budders' fees.
+6. **BRAIN ghost pass rule** (6/8 wins + bar) and ghost nerves (eps 4):
    unmeasured.
-7. **SCRIPTED kind**: approved; waiting on the engine-side interface (§3).
-   Once the ghost is head-to-head, the pass rule (reuse 6/8 wins + bar?)
+7. **SCRIPTED kind**: waiting on the engine interface (§3). Its pass rule
    needs calibration.
-8. **Mode worlds**: ELIMINATION / EVENT_COUNT open worlds are allowed.
-9. **GhostChallenge.sol** (owner-posted, TRACK-as-ghost): superseded in
-   design by this toggle. Retire it or keep it as a platform-run variant;
-   it is not touched here.
+8. **Mode worlds**: allowed. The calibration tool supports them via
+   `_mode()`.
+9. **GhostChallenge.sol**: superseded in design; retire or keep.
 
 ## 8. Follow-ups (files owned by other lanes)
 
@@ -323,27 +436,68 @@ certifying player (owner ruling).
 1. Deploy `CommunityCampaign(engine, worldRegistry, petNFT,
    worldCampaign)`. It takes no fee arguments.
 2. Deploy `InvertedGhost(engine, worldRegistry, workshop, trackManager,
-   petNFT, communityCampaign, worldCampaign, cdt, bytes, false /* BRAIN
-   disabled */)`.
-3. Call `communityCampaign.setInvertedGhost(ig)`. It is set-once and
+   petNFT, communityCampaign, worldCampaign, cdt, bytes, true /* BRAIN on
+   */)`.
+3. Deploy `CommunityLoops(engine, worldRegistry, communityCampaign, cdt,
+   bytes)`.
+4. Call `communityCampaign.setInvertedGhost(ig)` and
+   `communityCampaign.setLoops(loops)`. Both are set-once and
    deployer-only.
-4. Call `engine.setCaller(communityCampaign, true)`.
-5. Call `engine.setCaller(ig, true)`. This is only needed if BRAIN is
-   enabled, because TIME_BAR never writes the engine from IG.
+5. Call `engine.setCaller(...)` for communityCampaign, ig (BRAIN clones)
+   and loops (the daily race).
 
 **Rules modules.**
 - Forward the world's pinned rules version at `CommunityCampaign._mode`.
 - SCRIPTED: implement the §3 interface, then fill the stubbed branch in
   `InvertedGhost.postChallenge` (≈10 lines) and enable the kind.
 
-**WorldLoops.**
-- A daily or wagered ghost for community worlds is possible:
-  `CommunityCampaign.budInfo` has the same shape as WorldCampaign's.
-- It needs a registry-aware worldInfo adapter.
-- It also needs its OWN sybil gate, because community budding is free
-  (§2).
+**WorldLoops.** Community dailies now live in `src/CommunityLoops.sol`
+(§9). WorldLoops is untouched. Any future BYTES-minting surface for
+community worlds still needs its own sybil gate (§2).
 
 **WorldRegistry header.**
 - It still says "has NO consumer yet", but WagerEscrow and now
   CommunityCampaign consume it.
 - Doc fix only; left alone to keep this edit additive.
+
+## 9. Community dailies: owner-toggled, fee-funded (`src/CommunityLoops.sol`)
+
+**The owner ruling.** A NORMAL community world's owner may switch on
+DAILIES together with an owner-set BUD FEE (CDT or BYTES). Community
+worlds must never mint BYTES: free, unlimited buds would make any faucet a
+sybil farm. So:
+
+```
+bud fee (measured receipt) -> ownerFeeBps (0..100%) to the world owner (pull: claimOwnerFee)
+                           -> the rest into the world's DAILY POOL
+daily achiever             <- a bounded slice of the pool (paid in claimDaily)
+```
+
+**Configuration.**
+- `configureDailies(world, asset, budFee, ownerFeeBps)` is ONE-SHOT:
+  - only the world's registry creator may call it;
+  - normal worlds only (IG open and entry worlds use the IG fee);
+  - the terms are immutable afterwards.
+- `setDailiesOn(world, on)` toggles FEE COLLECTION only. Claims keep
+  paying from the existing pool, and the owner has no withdrawal path, so
+  toggling can never strand budders' money.
+- CommunityCampaign calls `loops.onBud` on every bud into a normal world
+  (set-once hook). It is a no-op unless the world's dailies are on with a
+  nonzero fee.
+
+**The daily** (the WorldLoops `claimDaily` shape):
+- One eval race of YOUR bud, on a rung rotated by the day index, with the
+  world's ModeSpec.
+- Achieved means a finish (racing) or ≥ 1 tallied event (EVENT_COUNT).
+- The seed is a pure function of (world, day, track).
+- The first achievement per wallet per world per day is paid.
+
+**Payout formula (FLAGGED for owner review):**
+- The day's budget is set at the first achieving claim:
+  `pool × 10%`.
+- Each achiever is paid `min(pool × 1%, budFee, budget remaining)`
+  (`payoutFor` is a public pure function).
+- The pool decays geometrically and never empties in a day.
+- The one-bud-fee cap means a sybil wallet (which paid a bud fee to get
+  here) recovers at most one fee per day.
+- Tests assert BYTES `totalSupply` is unchanged across the whole flow.
