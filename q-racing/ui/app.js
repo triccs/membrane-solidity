@@ -172,8 +172,10 @@ async function chGetTrack(id) {
   }
   return { w, h, fastest, grid };
 }
-// keccak256("RaceReplay(address,uint16,uint8,bytes,bytes)") — verified with cast
-const RACE_REPLAY_TOPIC = '0xea4d1c3ab79df1d4a24087b4dbd141dfb3e8ff944e9abc3115bf08d597d24a91';
+// keccak256("RaceReplay(address,uint16,uint8,bytes,bytes,uint8,uint8)") — verified
+// with cast (2026-09-27: + modeFlags [bit0 carry, bit1 ram, bit2 draft] and the
+// effective ripenTicks; the old 5-field topic 0xea4d1c3a... is retired).
+const RACE_REPLAY_TOPIC = '0x0dd803f4fd9ef31a6d189e284121a67cc427482d077f9475f74604cfbd8680bd';
 
 /// Replay bytes moved out of storage (2026-09-01): getLastRace carries only a
 /// keccak commitment (replayHash); the tick-by-tick pbp/rps arrive per race via
@@ -181,7 +183,7 @@ const RACE_REPLAY_TOPIC = '0xea4d1c3ab79df1d4a24087b4dbd141dfb3e8ff944e9abc3115b
 /// synthesizes the same log shape with the bytes already decoded (no RPC.decode
 /// there, same convention as chStudInfo).
 async function chGetReplayBytes(player) {
-  const none = { pbp: new Uint8Array(0), rps: new Uint8Array(0) };
+  const none = { pbp: new Uint8Array(0), rps: new Uint8Array(0), modeFlags: 0, ripenTicks: DEFAULT_RIPEN_TICKS };
   let logs;
   try {
     logs = await RPC.rpc('eth_getLogs', [{ address: ENGINE_A(), fromBlock: '0x0', toBlock: 'latest',
@@ -189,17 +191,20 @@ async function chGetReplayBytes(player) {
   } catch (e) { return none; }
   if (!logs || !logs.length) return none;
   const last = logs[logs.length - 1];
-  if (!RPC.decode) return { pbp: Uint8Array.from(last.pbp), rps: Uint8Array.from(last.rps) };
-  const d = RPC.decode(['uint', 'uint', 'bytes', 'bytes'], last.data);
-  return { pbp: d[2], rps: d[3] };
+  // modeFlags/ripenTicks: the event's render-mode tail. Demo logs carry them
+  // pre-decoded (absent on an older demo backend -> legacy 0 / engine default).
+  if (!RPC.decode) return { pbp: Uint8Array.from(last.pbp), rps: Uint8Array.from(last.rps),
+    modeFlags: Number(last.modeFlags || 0), ripenTicks: Number(last.ripenTicks || DEFAULT_RIPEN_TICKS) };
+  const d = RPC.decode(['uint', 'uint', 'bytes', 'bytes', 'uint', 'uint'], last.data);
+  return { pbp: d[2], rps: d[3], modeFlags: Number(d[4]), ripenTicks: Number(d[5]) || DEFAULT_RIPEN_TICKS };
 }
 async function chGetLastRace(who) {
   const player = who || RPC.from;
   const r = await RPC.call(ENGINE_A(), SEL.getLastRace, ['address'], [player],
     ['uint', 'bool', 'uint', 'uint', 'uint', 'uint256big', 'bytes', 'uint16[]', 'bytes']);
-  const { pbp, rps } = await chGetReplayBytes(player);
+  const { pbp, rps, modeFlags, ripenTicks } = await chGetReplayBytes(player);
   return { tierTag: r[0], training: r[1], ticks: r[2], numCars: r[3], subjectRank: r[4],
-           replayHash: r[5], pbp, rps, rankIdx: r[6], steps: r[7], finishedFlags: r[8] };
+           replayHash: r[5], pbp, rps, modeFlags, ripenTicks, rankIdx: r[6], steps: r[7], finishedFlags: r[8] };
 }
 async function chGetBrain() {
   const carId = BigInt(SELECTED || 0);   // brains are keyed by pet tokenId
@@ -2828,10 +2833,9 @@ function buildCrateAliveSet(track) {
   return s;
 }
 
-// L2 step 4 default ripen TIMER (QRaceEngine.DEFAULT_RIPEN_TICKS). cfg.ripenTicks
-// is NOT carried in the replay/getLastRace surface, so the client cannot know a
-// per-race override; every shipped plot track uses the default. See DEV-NOTES.md
-// "L2 replay renderer" for the queued replay-format field.
+// L2 step 4 default ripen TIMER (QRaceEngine.DEFAULT_RIPEN_TICKS). Since
+// 2026-09-27 the RaceReplay event carries the race's EFFECTIVE ripenTicks, so
+// this is only the FALLBACK for legacy (5-field) logs / older demo backends.
 const DEFAULT_RIPEN_TICKS = 3;
 
 // L2 CARRY item overlay (QRaceEngine.Sim.itemPresent mirror): every PICKUP_ITEM
@@ -2880,11 +2884,19 @@ function playReplay(lr, tierIdx, opts = {}) {
     crateAlive: buildCrateAliveSet(track),
     // L2 race-local overlays (all empty / all-false on legacy tracks -> byte-exact
     // legacy render). itemAlive + carrying drive CARRY; plotState drives the harvest
-    // PLOT state machine; ripenTicks is the (replay-unavailable) TIMER default.
+    // PLOT state machine; ripenTicks is the race's EFFECTIVE TIMER from the
+    // RaceReplay event (DEFAULT_RIPEN_TICKS fallback for pre-2026-09-27 logs).
+    // modeFlags (bit0 carry, bit1 ram, bit2 draft): explicit when nonzero, so
+    // carryMode/ramMode are true/false; 0 = legacy log or a plain race -> null,
+    // meaning "no explicit flag, fall back to the tile/shove-signature inference".
     itemAlive: buildItemAliveSet(track),
     plotState: buildPlotState(track),
     carrying: new Array(lr.numCars).fill(false),
-    ripenTicks: DEFAULT_RIPEN_TICKS,
+    ripenTicks: lr.ripenTicks || DEFAULT_RIPEN_TICKS,
+    modeFlags: lr.modeFlags || 0,
+    carryMode: lr.modeFlags ? !!(lr.modeFlags & 1) : null,
+    ramMode: lr.modeFlags ? !!(lr.modeFlags & 2) : null,
+    draftMode: lr.modeFlags ? !!(lr.modeFlags & 4) : null,
     t: -2.2, tickMs: SPEEDS[0][1], speedIdx: 0, playing: true, done: false,
     processed: 0, overlay: false, confetti: [], fx: [], trail: [], countdown: 3, lastFrame: performance.now(),
     finishAnnounced: new Set(), resultShown: false,
@@ -2960,6 +2972,8 @@ function renderRacePanel() {
   const cv = $('raceCanvas');
   const ts = Math.max(24, Math.min(Math.floor(760 / R.track.w), Math.floor(560 / R.track.h), 56));
   cv.width = R.track.w * ts; cv.height = R.track.h * ts; cv.dataset.ts = ts;
+  // optional 3D view (ui/render3d.js): adds the 2D/3D toggle; pure view of R
+  if (window.Render3D) window.Render3D.mount(R);
 }
 
 function rankOrder(snap) {
@@ -3133,6 +3147,8 @@ function updateTower() {
 
 function drawRace() {
   const cv = $('raceCanvas'); if (!cv || !R) return;
+  // 3D view active + rendered this frame → skip the 2D paint (false = draw 2D as usual)
+  if (window.Render3D && window.Render3D.frame(R)) return;
   const ctx = cv.getContext('2d');
   const ts = +cv.dataset.ts;
   ctx.clearRect(0, 0, cv.width, cv.height);
@@ -3546,6 +3562,7 @@ function spawnConfetti() {
   }
 }
 function onReplayDone() {
+  if (window.Render3D) window.Render3D.raceEnd(R);
   if (R.snapshots[R.lr.ticks].some(c => !c.finished)) feedLine('Time! Marshals wave the checkers on the stragglers. ⏱');
   // Demo exhibition has no stakes and no player — hand the newcomer back to the
   // hatch step once the show is over (unless they hatched in the meantime).

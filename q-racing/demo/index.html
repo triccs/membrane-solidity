@@ -127,6 +127,20 @@
   .speedBtns button, .overlayToggle { background: var(--card2); color: var(--ink-dim); border: 1px solid var(--line);
     border-radius: 8px; padding: 6px 11px; cursor: pointer; font-weight: 800; font-size: 12px; font-family: inherit; }
   .speedBtns button.on, .overlayToggle.on { color: #0b1020; background: var(--cyan); border-color: var(--cyan); }
+  /* 2D / 3D race-view toggle (ui/render3d.js injects the markup) */
+  .viewSeg { display: inline-flex; align-items: center; gap: 6px; }
+  .viewSeg button { background: var(--card2); color: var(--ink-dim); border: 1px solid var(--line); padding: 6px 10px;
+    cursor: pointer; font-weight: 800; font-size: 12px; font-family: inherit; border-radius: 8px; }
+  .viewSeg button[data-v3="2d"] { border-radius: 8px 0 0 8px; margin-right: -6px; }
+  .viewSeg button[data-v3="3d"] { border-radius: 0 8px 8px 0; }
+  .viewSeg button.on { color: #0b1020; background: var(--violet); border-color: var(--violet); }
+  .viewSeg button.pending { color: var(--violet); border-color: var(--violet); }
+  .viewSeg .r3dNote { font-size: 11px; color: var(--amber); }
+  .r3dStage { position: relative; }
+  #raceCanvas3d { width: 100%; display: block; border-radius: 10px; background: #070b18; }
+  .r3dCount { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; pointer-events: none;
+    font-weight: 800; font-size: clamp(48px, 9vw, 96px); line-height: 1; border-radius: 10px; text-shadow: 0 4px 24px rgba(0,0,0,.6); }
+  .r3dCount.veil { background: rgba(5,8,20,.45); }
   #posTower { padding: 12px 14px; display: grid; gap: 8px; align-content: start; }
   .posRow { display: grid; grid-template-columns: 24px 14px 1fr auto; gap: 8px; align-items: center; font-size: 13.5px; font-weight: 700; }
   .posRow .rank { color: var(--ink-dim); font-variant-numeric: tabular-nums; }
@@ -350,7 +364,8 @@
 <script src="rivals.js?v=1788391432"></script>
 <script src="net-local.js?v=1788391432"></script>
 <script>window.NET_LABEL = '\u{1F3AE} <b>DEMO</b> \u00b7 local, no wallet';</script>
-<script src="../ui/app.js?v=1788391432"></script>
+<script src="../ui/render3d.js?v=1790537103"></script>
+<script src="../ui/app.js?v=1790537103"></script>
 <script src="demo-tools.js?v=1788391432"></script>
 <div id="demoBar">
   <span class="lbl">Demo tools</span>
