@@ -1,21 +1,50 @@
 'use strict';
 /* ============================================================================
-   SCOPE NOTE (2026-09-05): this twin does NOT model the P2/P3 engine additions
-   — CRATE tiles (0xF0, contact/fire-smashable, race-local intact overlay),
-   HURDLE tiles (0xE0, jumpable barrier), kind-3 brains (9-action MLP:
-   move 0-3 / strafe-fire 4-7 / jump 8), heading, cone auto-aim, legalMask9,
-   or the crateSmash replay bit (net-local.js encodes only bits 0-2 +
-   lastAction&3). That is SAFE today because the demo generates its own
-   content: Tile{} has no crate/hurdle constructor and generateMaze never
-   emits 0xF0/0xE0, so no demo race can produce P2/P3 replay data. Runtime
-   status: LIVE for the local demo only (demo/index.html loads it as the
-   no-wallet backend behind net-local.js; ui/index.html does not) — it is the
-   demo physics, not a dead dev artifact. TECH DEBT: a full P2/P3 physics port
-   is deliberately deferred; do NOT hand this engine a track containing 0xF0
-   or 0xE0 bytes without porting QRaceEngine.sol's crate/hurdle/kind-3
-   semantics first (see src/QRaceEngine.sol CRATE/HURDLE constants,
-   coneTarget, legalMask9, and the simulateTick jump/fire/contact-smash
-   paths).
+   SCOPE NOTE (updated 2026-09-27): this file holds TWO engines.
+
+   1) ENGINE.chain (bottom of file) — a BYTE-EXACT port of the on-chain engine:
+      src/QRaceEngine.sol runRace + every mode it runs, src/TrackManager.sol
+      (addTrack/addRealmTrack BFS incl. hurdle jump edges + fireable
+      passability), src/TileTable.sol, src/QBrainLib.sol, and
+      WorldRegistry.ModeCfgLib.applyMode. PORTED + VERIFIED byte-exact by the
+      differential harness (test/DemoParity.t.sol dumps op-logs from the real
+      contracts; test/demo-parity.js replays them here and compares replay
+      bytes pbp/rps, RaceReplay modeFlags/ripenTicks, replayHash, ranks/steps,
+      every per-mode readout, tabular Q rows, packed NN words, duel brains):
+        - tabular brains, D5 nerves, D10 start shuffle, D12 opponentSense,
+          D13 training-start rotation, D14 merit contention, D15 no-contact,
+          D16 bo3 RPS, D17 Lane Blotto (duel bandits + records), meritTrace,
+          noLearnMask, duelOnce, breedBrains (tabular + NN), resetBrain
+        - NN kinds 1 (linear) / 2 (MLP Q8.8) / 3 (9-action strafe-fire+JUMP)
+          / 4 (10-action +DODGE): keccak initModel (incl. the tail lanes),
+          load/flush, activeFrom (Tier A/C + realm world channels + cone/
+          hurdle/dodge senses), forward passes, TD training (full + masked
+          nnTrainMask, masked alpha x8 / clamp x4, aligned kind-3 credit),
+          legalMask9/10, PROMOTE 2->3 and 3->4, nnQRow/9/10 views
+        - P2/P3: crates 0xF0 + nova 0xF1 (race-local intact overlay, contact +
+          cone-fire smash, bit3), hurdles 0xE0 (bounce + JUMP), crateReward
+          individual/team, deathmatch (dmHp, seed-rotated fire resolution,
+          dodge/stun, hitReward/hitPenalty, dmStunNoHist)
+        - L2: TileTable rows, PLOT 0xD0 state machine + ripen TIMER + flag-7
+          sense + EV_HARVEST, CARRY item 0x90 / deposit 0xA0 + holding bit +
+          EV_DELIVER, RAM shoves, DRAFT slipstream, reserved classes
+          0x50..0xC0 road-clamped, ModeSpec/buildMode, EVENT_COUNT ranking
+          (harvest + deliver), per-mode LastRace readouts (sticky per player,
+          exactly like the storage slot)
+      NOT ported: src/QBrainNet.sol (the frozen Stage-0 spike; the engine does
+      not link it). Rerun: `forge test --offline --match-path
+      test/DemoParity.t.sol && node test/demo-parity.js` (from q-racing/).
+
+   2) ENGINE (legacy, below) — the Rust-port demo physics the demo's tier /
+      daily / ghost / arena flows still race on: the shipped rival roster
+      (rivals.js) was tuned on it. It is NOT chain-exact (D-list below: e.g.
+      its RPS duel is a seeded best-of-3 coin, not the on-chain bandit/Blotto;
+      no D13 rotation) and it is P2/P3/L2-FREE: Tile{} has no crate/hurdle/
+      plot/item constructor and generateMaze never emits 0xF0/0xE0/0xD0/0x90/
+      0xA0/0x50..0xC0. Do NOT hand the legacy ENGINE a creator track — route
+      creator content to ENGINE.chain (demo/net-local.js does this for the
+      Workshop: wsCheck/wsPublish/wsRace/getTrack(800+i)). Tabular brains are
+      the same Map<hash,int8[4]> in both engines, so a pet races in either.
    ============================================================================
    Q-RACING ENGINE (DEMO MIRROR of QRaceEngine.sol — no chain) — faithful JS port of membrane-core race-engine (Rust/CosmWasm)
    Source of truth: membrane-core/contracts/race-engine/src/contract.rs
@@ -792,4 +821,1727 @@ const ENGINE = (() => {
     generateMaze,
   };
 })();
+
+/* ============================================================================
+   ENGINE.chain — BYTE-EXACT PORT of the on-chain engine (added 2026-09-27)
+   ----------------------------------------------------------------------------
+   A line-by-line JS twin of src/QRaceEngine.sol (runRace + every mode it can
+   run), src/TrackManager.sol (addTrack/addRealmTrack BFS incl. hurdle jump
+   edges), src/TileTable.sol (the default tile-class rows), src/QBrainLib.sol
+   (NN kinds 1-4: init/load/flush/forward/TD/breed/promote) and
+   WorldRegistry.ModeCfgLib.applyMode. Unlike the legacy ENGINE above (the
+   Rust-port demo physics the shipped rival roster was tuned on), this core is
+   held to BYTE-EXACT parity with Solidity by a differential harness:
+       test/DemoParity.t.sol  (Solidity side: dumps op-logs + outputs to JSON)
+       test/demo-parity.js    (node side: replays each op-log here, compares)
+   Integer semantics mirror the EVM: uint32 seeds wrap (Math.imul/>>>0),
+   int256 products/quotients run in BigInt where they can exceed 2^53,
+   division truncates toward zero, >> on int256 is floor (SAR), and keccak256
+   (initModel / NN breeding / replayHash / event topics) is a real Keccak-f.
+   Storage is an in-memory object per createEngine() — the same mappings the
+   contract keeps (qTable rows in first-sight order == qStates, rpsQ/blotQ,
+   duel counters, brainKind/nnW/nnSeed, lastRace).
+   ========================================================================== */
+const QRACE_CHAIN = (() => {
+  // ------------------------------------------------------------ keccak256
+  const M64 = (1n << 64n) - 1n;
+  const KRC = [
+    0x0000000000000001n, 0x0000000000008082n, 0x800000000000808An, 0x8000000080008000n,
+    0x000000000000808Bn, 0x0000000080000001n, 0x8000000080008081n, 0x8000000000008009n,
+    0x000000000000008An, 0x0000000000000088n, 0x0000000080008009n, 0x000000008000000An,
+    0x000000008000808Bn, 0x800000000000008Bn, 0x8000000000008089n, 0x8000000000008003n,
+    0x8000000000008002n, 0x8000000000000080n, 0x000000000000800An, 0x800000008000000An,
+    0x8000000080008081n, 0x8000000000008080n, 0x0000000080000001n, 0x8000000080008008n,
+  ];
+  const KROT = [0, 1, 62, 28, 27, 36, 44, 6, 55, 20, 3, 10, 43, 25, 39, 41, 45, 15, 21, 8, 18, 2, 61, 56, 14];
+  const KROTB = KROT.map(BigInt), KROTI = KROT.map(n => BigInt(64 - n));
+  function keccakF(A) {
+    const C = new Array(5), B = new Array(25);
+    for (let r = 0; r < 24; r++) {
+      for (let x = 0; x < 5; x++) C[x] = A[x] ^ A[x + 5] ^ A[x + 10] ^ A[x + 15] ^ A[x + 20];
+      for (let x = 0; x < 5; x++) {
+        const c1 = C[(x + 1) % 5];
+        const d = C[(x + 4) % 5] ^ (((c1 << 1n) | (c1 >> 63n)) & M64);
+        for (let y = 0; y < 25; y += 5) A[x + y] ^= d;
+      }
+      for (let x = 0; x < 5; x++) for (let y = 0; y < 5; y++) {
+        const i = x + 5 * y, v = A[i];
+        B[y + 5 * ((2 * x + 3 * y) % 5)] = KROT[i] === 0 ? v : (((v << KROTB[i]) | (v >> KROTI[i])) & M64);
+      }
+      for (let y = 0; y < 25; y += 5) for (let x = 0; x < 5; x++) {
+        A[x + y] = B[x + y] ^ ((~B[((x + 1) % 5) + y] & M64) & B[((x + 2) % 5) + y]);
+      }
+      A[0] ^= KRC[r];
+    }
+  }
+  function keccak256(bytes) {
+    const rate = 136, len = bytes.length;
+    const padded = new Uint8Array((Math.floor(len / rate) + 1) * rate);
+    padded.set(bytes);
+    padded[len] ^= 0x01;
+    padded[padded.length - 1] ^= 0x80;
+    const A = new Array(25).fill(0n);
+    for (let off = 0; off < padded.length; off += rate) {
+      for (let i = 0; i < rate / 8; i++) {
+        let v = 0n;
+        for (let b = 7; b >= 0; b--) v = (v << 8n) | BigInt(padded[off + i * 8 + b]);
+        A[i] ^= v;
+      }
+      keccakF(A);
+    }
+    const out = new Uint8Array(32);
+    for (let i = 0; i < 4; i++) {
+      let v = A[i];
+      for (let b = 0; b < 8; b++) { out[i * 8 + b] = Number(v & 0xFFn); v >>= 8n; }
+    }
+    return out;
+  }
+  const utf8 = (s) => (typeof TextEncoder !== 'undefined' ? new TextEncoder().encode(s)
+    : Uint8Array.from(Buffer.from(s, 'utf8')));
+  const toHex = (b) => '0x' + Array.from(b, x => x.toString(16).padStart(2, '0')).join('');
+  const bytesToBig = (b) => { let v = 0n; for (const x of b) v = (v << 8n) | BigInt(x); return v; };
+  const be32 = (v) => [(v >>> 24) & 0xFF, (v >>> 16) & 0xFF, (v >>> 8) & 0xFF, v & 0xFF];
+  const be256 = (v) => { v = BigInt(v); const o = new Array(32); for (let i = 31; i >= 0; i--) { o[i] = Number(v & 0xFFn); v >>= 8n; } return o; };
+  const keccakU256 = (arr) => bytesToBig(keccak256(Uint8Array.from(arr)));
+  /** keccak256(abi.encode(bytes a, bytes b)) — LastRace.replayHash */
+  function replayHash(pbp, rps) {
+    const pad = (n) => Math.ceil(n / 32) * 32;
+    const out = [];
+    const push256 = (v) => { for (const x of be256(v)) out.push(x); };
+    push256(64);
+    push256(64 + 32 + pad(pbp.length));
+    push256(pbp.length);
+    for (let i = 0; i < pad(pbp.length); i++) out.push(i < pbp.length ? pbp[i] : 0);
+    push256(rps.length);
+    for (let i = 0; i < pad(rps.length); i++) out.push(i < rps.length ? rps[i] : 0);
+    return toHex(keccak256(Uint8Array.from(out)));
+  }
+
+  // ------------------------------------------------ EVM integer helpers
+  const u32 = (x) => x >>> 0;
+  const idKey = (id) => BigInt(id).toString();
+  /** Solidity signed division: truncates toward zero (BigInt already does). */
+  const bdiv = (a, b) => a / b;
+  /** exact trunc(a/b) for Number integers (|a| < 2^53, b > 0) */
+  function idiv(a, b) {
+    let q = Math.trunc(a / b);
+    const r = a - q * b;
+    if (a >= 0) { if (r < 0) q -= 1; else if (r >= b) q += 1; }
+    else { if (r > 0) q += 1; else if (r <= -b) q -= 1; }
+    return q;
+  }
+  const sar = (a, n) => Math.floor(a / Math.pow(2, n)); // int256 >> n, |a| < 2^53
+
+  // RNG (QRaceEngine.pseudoRandom / mixSeed — exact u32 wrapping)
+  function pseudoRandom(seed, modulus) {
+    modulus = modulus >>> 0;
+    if (modulus === 0) throw new Error('panic 0x12 (division by zero)');
+    return ((Math.imul(1103515245, seed >>> 0) + 12345) >>> 0) % modulus;
+  }
+  function mixSeed(a, b) {
+    let x = ((a >>> 0) ^ (b >>> 0)) >>> 0;
+    x = (x ^ (x >>> 16)) >>> 0;
+    x = Math.imul(x, 0x7feb352d) >>> 0;
+    x = (x ^ (x >>> 15)) >>> 0;
+    x = Math.imul(x, 0x846ca68b) >>> 0;
+    x = (x ^ (x >>> 16)) >>> 0;
+    return x;
+  }
+
+  // -------------------------------------------------- TileTable (rows)
+  const CRATE = 0xF0, NOVA_CRATE = 0xF1, HURDLE = 0xE0, PLOT = 0xD0;
+  const PICKUP_ITEM = 0x90, BELT = 0xA0, BOULDER = 0x50, HAZARD = 0xC0;
+  const TT = {
+    fireable: (b) => b === CRATE || b === NOVA_CRATE,
+    traversable: (b) => b === HURDLE,
+    isPlot: (b) => b === PLOT,
+    isPickupItem: (b) => b === PICKUP_ITEM,
+    isDeposit: (b) => b === BELT,
+    reservedClass: (b) => (b & 0x0F) === 0 && b >= BOULDER && b <= HAZARD,
+    registerableClass: (b) => TT.fireable(b) || TT.traversable(b) || TT.isPlot(b) || TT.reservedClass(b),
+    movementBlocking: (b) => ((b & 1) !== 0 && !TT.fireable(b)) || TT.traversable(b),
+    isWall: (b) => (b & 1) !== 0,
+    isSticky: (b) => (b & 2) !== 0,
+    isFinish: (b) => (b & 4) !== 0,
+    isStart: (b) => (b & 8) !== 0,
+    speed: (b) => {
+      if (TT.isPlot(b)) return 1;
+      if (TT.reservedClass(b)) return 1;
+      const s = b >> 4;
+      return s === 0 ? 1 : s;
+    },
+    isPaint: (b) => (b >> 4) === 0,
+  };
+  const isCrate = TT.fireable, isHurdle = TT.traversable;
+
+  // ---------------------------------------------- TrackManager.addTrack
+  const MAX_TRACK_CELLS = 4096;
+  function buildTrackBytes(w, h, tilesIn) {
+    const tiles = Uint8Array.from(tilesIn);
+    const n = w * h;
+    if (w < 3 || h < 3 || tiles.length !== n) throw new Error('BadTrack: dims');
+    if (n > MAX_TRACK_CELLS) throw new Error('BadTrack: track too large');
+    const INF = 0xFFFF;
+    const dist = new Uint16Array(n), queue = new Uint16Array(n);
+    let head = 0, tail = 0;
+    for (let i = 0; i < n; i++) {
+      dist[i] = INF;
+      if (TT.isFinish(tiles[i])) { dist[i] = 0; queue[tail++] = i; }
+    }
+    if (tail === 0) throw new Error('BadTrack: no finish');
+    while (head < tail) {
+      const cur = queue[head++];
+      const cx = cur % w, cy = Math.floor(cur / w);
+      const nd = (dist[cur] + 1) & 0xFFFF;
+      for (let k = 0; k < 4; k++) {
+        let dx = 0, dy = 0;
+        if (k === 0) dy = -1; else if (k === 1) dy = 1; else if (k === 2) dx = -1; else dx = 1;
+        const nx = cx + dx, ny = cy + dy;
+        if (nx < 0 || ny < 0 || nx >= w || ny >= h) continue;
+        const ni = ny * w + nx;
+        const nb = tiles[ni];
+        if (isHurdle(nb)) {
+          const jx = cx + dx * 2, jy = cy + dy * 2;
+          if (jx < 0 || jy < 0 || jx >= w || jy >= h) continue;
+          const ji = jy * w + jx;
+          if (TT.movementBlocking(tiles[ji]) || dist[ji] !== INF) continue;
+          dist[ji] = nd; queue[tail++] = ji;
+          continue;
+        }
+        if (TT.movementBlocking(nb) || dist[ni] !== INF) continue;
+        dist[ni] = nd; queue[tail++] = ni;
+      }
+    }
+    const starts = [];
+    let minStart = INF, maxStart = 0;
+    for (let i = 0; i < n; i++) {
+      if (!TT.isStart(tiles[i])) continue;
+      if (dist[i] === INF) throw new Error('BadTrack: start unreachable');
+      if (dist[i] < minStart) minStart = dist[i];
+      if (dist[i] > maxStart) maxStart = dist[i];
+      starts.push(i % w, Math.floor(i / w));
+    }
+    if (!starts.length) throw new Error('BadTrack: no start');
+    const progress = new Uint8Array(n);
+    for (let i = 0; i < n; i++) {
+      const p = (dist[i] === INF || dist[i] > minStart) ? 0 : minStart - dist[i];
+      progress[i] = p > 255 ? 255 : p;
+    }
+    return { w, h, fastest: minStart, tiles, progress, starts: Uint8Array.from(starts),
+             equidistantStarts: maxStart === minStart, ext: new Uint8Array(0), isRealm: false };
+  }
+
+  // ---------------------------------------------------------- QBrainLib
+  const N_IN = 72, HID = 16;
+  const LAYOUT = {
+    1: { nParams: 292, nWords: 10, lanes: 32 },
+    2: { nParams: 1236, nWords: 78, lanes: 16, out: 4, b1: 1152, w2: 1168, b2: 1232 },
+    3: { nParams: 1321, nWords: 83, lanes: 16, out: 9, b1: 1152, w2: 1168, b2: 1312 },
+    4: { nParams: 1338, nWords: 84, lanes: 16, out: 10, b1: 1152, w2: 1168, b2: 1328 },
+  };
+  const OFF_LB = 288, SUB = 256, STEP_CLAMP = 4, QSCALE_MLP = 16;
+  const W1_VERB_LO = 28, W1_VERB_HI = 32, W1_DODGE_COL = 56;
+  const EXT_TIERA = 1 << 26, EXT_TIERC = 1 << 27, EXT_DMTHREAT = 1 << 28;
+  function paramsOf(kind) { const L = LAYOUT[kind]; if (!L) throw new Error('kind'); return L; }
+
+  // word-lane helpers (packed brains are BigInt words, exactly as stored)
+  function laneSet(words, p, bits, v) {
+    const per = 256 / bits, wi = Math.floor(p / per), sh = BigInt((p % per) * bits);
+    const mask = (1n << BigInt(bits)) - 1n;
+    words[wi] = (words[wi] & ~(mask << sh)) | ((BigInt.asUintN(bits, BigInt(v))) << sh);
+  }
+  function initModel(words, kind, seed) {
+    const L = paramsOf(kind);
+    seed = seed >>> 0;
+    while (words.length > L.nWords) words.pop();
+    while (words.length < L.nWords) words.push(0n);
+    for (let i = 0; i < L.nWords; i++) {
+      const r = keccakU256([...be32(seed), kind & 0xFF, ...be256(i)]);
+      let word = 0n;
+      if (kind === 1) {
+        for (let k = 0; k < 32; k++) {
+          const v = Number((r >> BigInt(k * 8)) & 0x0Fn) - 8;
+          word |= BigInt(v & 0xFF) << BigInt(k * 8);
+        }
+      } else {
+        for (let k = 0; k < 16; k++) {
+          const v = (Number((r >> BigInt(k * 8)) & 0x0Fn) - 8) * SUB;
+          word |= BigInt(v & 0xFFFF) << BigInt(k * 16);
+        }
+      }
+      words[i] = word;
+    }
+    if (kind === 1) {
+      for (let p = OFF_LB; p < 292; p++) laneSet(words, p, 8, 0);
+    } else {
+      for (let p = L.b1; p < L.w2; p++) laneSet(words, p, 16, 0);
+      for (let p = L.b2; p < L.nParams; p++) laneSet(words, p, 16, 0);
+      for (let j = 0; j < HID; j++) {
+        const dir = j % 4;
+        const rr = keccakU256([...be32(seed), kind & 0xFF, 0xD1, ...be256(j)]);
+        for (let f = 0; f < 7; f++) {
+          const p = (dir * 7 + f) * HID + j;
+          const v = ((Number((rr >> BigInt(f * 8)) & 0xFFn) % 32) - 16) * SUB;
+          laneSet(words, p, 16, v);
+        }
+      }
+      if (kind >= 3) {
+        for (let j = 0; j < HID; j++) for (let a = 4; a < L.out; a++) laneSet(words, L.w2 + j * L.out + a, 16, 0);
+      }
+    }
+    return words;
+  }
+  function loadModel(words, kind) {
+    const L = paramsOf(kind);
+    if (!words || words.length !== L.nWords) throw new Error('brain uninit');
+    const bits = 256 / L.lanes;
+    const m = new Array(L.nParams);
+    let p = 0;
+    for (let i = 0; i < L.nWords && p < L.nParams; i++) {
+      let w = words[i];
+      for (let k = 0; k < L.lanes && p < L.nParams; k++) {
+        m[p++] = Number(BigInt.asIntN(bits, w));
+        w >>= BigInt(bits);
+      }
+    }
+    return m;
+  }
+  function flushModel(words, m, kind) {
+    const L = paramsOf(kind);
+    if (!words || words.length !== L.nWords) throw new Error('brain uninit');
+    const bits = 256 / L.lanes, hi = 2 ** (bits - 1) - 1, lo = -(2 ** (bits - 1));
+    let p = 0;
+    for (let i = 0; i < L.nWords; i++) {
+      let word = 0n;
+      for (let k = 0; k < L.lanes && p < L.nParams; k++) {
+        let v = m[p++];
+        if (v > hi) v = hi;
+        if (v < lo) v = lo;
+        word |= BigInt.asUintN(bits, BigInt(v)) << BigInt(k * bits);
+      }
+      words[i] = word;
+    }
+  }
+  function activeFromHash(hash) {
+    return [hash & 0xF, 7 + ((hash >>> 4) & 0xF), 14 + ((hash >>> 8) & 0xF), 21 + ((hash >>> 12) & 0xF)];
+  }
+  function activeFrom(hash, ext) {
+    ext = ext >>> 0;
+    if (ext === 0) return activeFromHash(hash);
+    const a = [];
+    for (let d = 0; d < 4; d++) {
+      const flag = (hash >>> (d * 4)) & 0xF;
+      a.push(d * 7 + flag);
+      if ((ext & EXT_TIERA) !== 0 && flag !== 0) a.push(36 + d * 4 + ((ext >>> (d * 2)) & 3));
+      if ((ext & (1 << (10 + d * 2))) !== 0) a.push(28 + d * 2);
+      if ((ext & (1 << (11 + d * 2))) !== 0) a.push(28 + d * 2 + 1);
+      if ((ext & EXT_TIERC) !== 0 && flag === 5) a.push(56 + d * 4 + ((ext >>> (18 + d * 2)) & 3));
+    }
+    if ((ext & EXT_TIERA) !== 0) a.push(52 + ((ext >>> 8) & 3));
+    if ((ext & EXT_DMTHREAT) !== 0) a.push(W1_DODGE_COL);
+    return a;
+  }
+  function forwardLinear(m, active) {
+    const q = [m[OFF_LB], m[OFF_LB + 1], m[OFF_LB + 2], m[OFF_LB + 3]];
+    for (const c of active) { const r = c * 4; q[0] += m[r]; q[1] += m[r + 1]; q[2] += m[r + 2]; q[3] += m[r + 3]; }
+    return q;
+  }
+  /** forwardMLP / forwardMLP9 / forwardMLP10 (identical Q8.8 math, kind layout) */
+  function forwardMLPk(m, active, kind) {
+    const L = LAYOUT[kind];
+    const h = new Array(HID);
+    for (let j = 0; j < HID; j++) h[j] = m[L.b1 + j];
+    for (const c of active) { const r = c * HID; for (let j = 0; j < HID; j++) h[j] += m[r + j]; }
+    for (let j = 0; j < HID; j++) if (h[j] < 0) h[j] = Math.trunc(h[j] / 8);
+    const q = new Array(L.out);
+    for (let a = 0; a < L.out; a++) {
+      let acc = 0;
+      for (let j = 0; j < HID; j++) acc += m[L.w2 + j * L.out + a] * h[j];
+      q[a] = sar(acc, 15) + m[L.b2 + a];
+    }
+    return { q, h };
+  }
+  /** toQRow / toQRow9 / toQRow10: adaptive relative quantization over legal cols */
+  function toQRow(qu, legal) {
+    const n = qu.length;
+    let mx = -Infinity, mn = Infinity;
+    for (let a = 0; a < n; a++) {
+      if ((legal & (1 << a)) === 0) continue;
+      if (qu[a] > mx) mx = qu[a];
+      if (qu[a] < mn) mn = qu[a];
+    }
+    const span = mx - mn;
+    const step = span > 255 ? idiv(span + 254, 255) : 1;
+    const q = new Array(n);
+    for (let a = 0; a < n; a++) {
+      if ((legal & (1 << a)) === 0) { q[a] = -128; continue; }
+      const d = idiv(mx - qu[a], step);
+      q[a] = 127 - (d > 255 ? 255 : d);
+    }
+    return q;
+  }
+  function bump(m, idx, step) {               // linear int8 lanes
+    if (step > 4n) step = 4n; else if (step < -4n) step = -4n;
+    let v = m[idx] + Number(step);
+    if (v > 127) v = 127; else if (v < -128) v = -128;
+    m[idx] = v;
+  }
+  function bump16c(m, idx, step, clampQ) {    // Q8.8 lanes (clampQ BigInt)
+    if (step > clampQ) step = clampQ; else if (step < -clampQ) step = -clampQ;
+    let v = m[idx] + Number(step);
+    if (v > 32767) v = 32767; else if (v < -32768) v = -32768;
+    m[idx] = v;
+  }
+  const GAMMA = 900000n, PPM = 1000000n;
+  function trainStepLinear(m, active, action, reward, terminal, nextActive, alphaPpm) {
+    let target = BigInt(reward);
+    if (!terminal) {
+      const qn = forwardLinear(m, nextActive);
+      let mx = qn[0];
+      for (let a = 1; a < 4; a++) if (qn[a] > mx) mx = qn[a];
+      target += bdiv(GAMMA * BigInt(mx), PPM);
+    }
+    const q = forwardLinear(m, active);
+    const upd = bdiv(BigInt(alphaPpm) * (target - BigInt(q[action])), PPM);
+    for (const c of active) bump(m, c * 4 + action, upd);
+  }
+  /** trainStepMLP (kind 2) / trainStepMLP9 (kind 3) / trainStepMLP10 (kind 4) */
+  function trainStepMLPk(m, active, action, reward, terminal, nextActive, alphaPpm, mask, kind) {
+    const L = LAYOUT[kind];
+    let target = BigInt(reward) * BigInt(QSCALE_MLP * SUB);
+    if (!terminal) {
+      const { q } = forwardMLPk(m, nextActive, kind);
+      let mx = q[0];
+      for (let a = 1; a < L.out; a++) if (q[a] > mx) mx = q[a];
+      target += bdiv(GAMMA * BigInt(mx), PPM);
+    }
+    const { q, h } = forwardMLPk(m, active, kind);
+    if (mask !== 0 && (mask & (1 << action)) === 0) return;
+    const frozen = mask !== 0;
+    const alpha = BigInt(alphaPpm);
+    const delta = target - BigInt(q[action]);
+    let upd = bdiv(alpha * delta, PPM);
+    const legacyClamp = BigInt(STEP_CLAMP * SUB);
+    let clampQ = legacyClamp;
+    if (kind >= 3) {
+      if (frozen) upd *= 8n;
+      clampQ = frozen ? BigInt(4 * STEP_CLAMP * SUB) : legacyClamp;
+    }
+    for (let j = 0; j < HID; j++) {
+      const w2Idx = L.w2 + j * L.out + action;
+      const w2 = BigInt(m[w2Idx]);
+      const hj = BigInt(h[j]);
+      bump16c(m, w2Idx, (upd * hj) >> 15n, clampQ);
+      if (frozen) {
+        if (kind === 2) continue;
+        let vupd = bdiv(8n * (alpha * ((delta * w2) >> 11n)), PPM);
+        if (h[j] <= 0) vupd = bdiv(vupd, 8n);
+        if (vupd === 0n) continue;
+        for (const c of active) {
+          if ((c >= W1_VERB_LO && c <= W1_VERB_HI) || (kind === 4 && c === W1_DODGE_COL)) {
+            bump16c(m, c * HID + j, vupd, clampQ);
+          }
+        }
+        continue;
+      }
+      let hupd = bdiv(alpha * ((delta * w2) >> 11n), PPM);
+      if (h[j] <= 0) hupd = bdiv(hupd, 8n);
+      if (hupd === 0n) continue;
+      for (const c of active) bump16c(m, c * HID + j, hupd, legacyClamp);
+    }
+  }
+  function kRoll(seed, salt, n) {
+    const r = keccakU256([...be32(seed >>> 0), ...be32(salt >>> 0)]);
+    return Number(r & 0xFFFFFFFFn) % n;
+  }
+  function kMutate(m, base, span, seed, salt, mutatePct, sub) {
+    if (mutatePct === 0) return;
+    const ms = Number(keccakU256([...be32((seed ^ 0xBEEF) >>> 0), ...be32(salt >>> 0)]) & 0xFFFFFFFFn);
+    if (ms % 100 >= mutatePct) return;
+    const idx = base + ((ms >>> 8) % span);
+    let v = m[idx] + (((ms >>> 16) % 21) - 10) * sub;
+    const hi = sub === 1 ? 127 : 32767, lo = sub === 1 ? -128 : -32768;
+    if (v > hi) v = hi; else if (v < lo) v = lo;
+    m[idx] = v;
+  }
+  function nnBreed(a, b, kind, seed, mutatePct) {
+    seed = seed >>> 0;
+    if (kind === 1) {
+      const child = new Array(292).fill(0);
+      for (let i = 0; i < N_IN; i++) {
+        const src = kRoll(seed, i, 2) === 0 ? a : b;
+        for (let k = 0; k < 4; k++) child[i * 4 + k] = src[i * 4 + k];
+        kMutate(child, i * 4, 4, seed, i, mutatePct, 1);
+      }
+      for (let k = 0; k < 4; k++) child[OFF_LB + k] = (kRoll(seed, 1000 + k, 2) === 0 ? a : b)[OFF_LB + k];
+      return child;
+    }
+    const L = LAYOUT[kind];
+    const child = new Array(L.nParams).fill(0);
+    for (let j = 0; j < HID; j++) {
+      const src = kRoll(seed, j, 2) === 0 ? a : b;
+      for (let i = 0; i < N_IN; i++) child[i * HID + j] = src[i * HID + j];
+      child[L.b1 + j] = src[L.b1 + j];
+      for (let k = 0; k < L.out; k++) child[L.w2 + j * L.out + k] = src[L.w2 + j * L.out + k];
+      kMutate(child, L.w2 + j * L.out, L.out, seed, 100 + j, mutatePct, SUB);
+    }
+    for (let k = 0; k < L.out; k++) child[L.b2 + k] = (kRoll(seed, 2000 + k, 2) === 0 ? a : b)[L.b2 + k];
+    return child;
+  }
+  function promoteModel(src, fromKind) {
+    const S = LAYOUT[fromKind], D = LAYOUT[fromKind + 1];
+    const dst = new Array(D.nParams).fill(0);
+    for (let i = 0; i < S.b1; i++) dst[i] = src[i];
+    for (let j = 0; j < HID; j++) for (let a = 0; a < S.out; a++) dst[D.w2 + j * D.out + a] = src[S.w2 + j * S.out + a];
+    return dst;
+  }
+
+  // ------------------------------------------------ ModeSpec / RaceCfg
+  const WIN_FINISH_ORDER = 0, WIN_ELIMINATION = 1, WIN_EVENT_COUNT = 2;
+  const EV_SMASH = 0, EV_HIT = 1, EV_HARVEST = 2, EV_DELIVER = 3;
+  const PAYEE_ACTOR = 0, PAYEE_TEAM = 1;
+  const DEFAULT_RIPEN_TICKS = 3, MAX_TICKS = 100, MAX_RACE_TICKS_BOUND = 100, DEFAULT_ALPHA_PPM = 100000;
+  const SHOOT_RANGE = 3;
+  const CARRY_HOLD_BIT = 1 << 16;
+  const P_UNTENDED = 0, P_TENDED = 1, P_RIPE = 2, P_HARVESTED = 3;
+  const CFG_DEFAULTS = {
+    training: false, epsPct: 0, decay: false, raceEps: [], maxTicks: 0, seed: 0, alphaPpm: 0,
+    tierTag: 0, opponentSense: false, contentionMode: 0, noContactTiles: 0, bo3Duels: false,
+    duelGame: 0, meritTrace: false, noLearnMask: 0, nnExtInputs: false, nnTrainMask: 0,
+    crateReward: 0, crateRewardTeam: false, dmHp: 0, hitReward: 0, hitPenalty: 0, dmStunNoHist: false,
+    harvestReward: 0, harvestRewardTeam: false, ripenTicks: 0, winCond: 0, winEventClass: 0,
+    winEventTeam: false, ramEnabled: false, carryEnabled: false, deliverReward: 0,
+    deliverRewardTeam: false, draftEnabled: false,
+  };
+  function normCfg(c) {
+    const o = Object.assign({}, CFG_DEFAULTS, c || {});
+    o.raceEps = Array.from(o.raceEps || []);
+    o.seed = o.seed >>> 0;
+    return o;
+  }
+  /** WorldRegistry ModeCfgLib.applyMode — a creator ModeSpec onto a RaceCfg */
+  function applyMode(cfg, m) {
+    cfg = normCfg(cfg);
+    m = m || {};
+    if ((m.winCondition | 0) === 1) cfg.dmHp = m.carHp | 0;
+    else if ((m.winCondition | 0) === 2) {
+      cfg.winCond = 2; cfg.winEventClass = m.winEventClass | 0; cfg.winEventTeam = !!m.winEventTeam;
+    }
+    cfg.crateReward = m.smashReward | 0; cfg.crateRewardTeam = !!m.smashTeam;
+    cfg.hitReward = m.hitReward | 0; cfg.hitPenalty = m.hitPenalty | 0;
+    cfg.harvestReward = m.harvestReward | 0; cfg.harvestRewardTeam = !!m.harvestTeam;
+    cfg.ripenTicks = m.ripenTicks | 0;
+    cfg.carryEnabled = !!m.carryEnabled; cfg.deliverReward = m.deliverReward | 0;
+    cfg.deliverRewardTeam = !!m.deliverTeam;
+    return cfg;
+  }
+  function buildMode(cfg) {
+    const dm = cfg.dmHp > 0;
+    const m = { winCondition: 0, winEventClass: 0, winTeamSum: false };
+    if (cfg.winCond === WIN_EVENT_COUNT) {
+      m.winCondition = WIN_EVENT_COUNT; m.winEventClass = cfg.winEventClass; m.winTeamSum = !!cfg.winEventTeam;
+    } else m.winCondition = dm ? WIN_ELIMINATION : WIN_FINISH_ORDER;
+    m.carHp = cfg.dmHp;
+    m.entityFireRow = dm;
+    m.smashReward = cfg.crateReward; m.smashPayee = cfg.crateRewardTeam ? PAYEE_TEAM : PAYEE_ACTOR;
+    m.hitReward = cfg.hitReward; m.hitPayee = PAYEE_ACTOR; m.hitPenalty = cfg.hitPenalty;
+    m.ripenTicks = cfg.ripenTicks === 0 ? DEFAULT_RIPEN_TICKS : cfg.ripenTicks;
+    m.harvestReward = cfg.harvestReward; m.harvestPayee = cfg.harvestRewardTeam ? PAYEE_TEAM : PAYEE_ACTOR;
+    m.ramEnabled = !!cfg.ramEnabled;
+    m.carryEnabled = !!cfg.carryEnabled; m.deliverReward = cfg.deliverReward;
+    m.deliverPayee = cfg.deliverRewardTeam ? PAYEE_TEAM : PAYEE_ACTOR;
+    m.draftEnabled = !!cfg.draftEnabled;
+    return m;
+  }
+  const replayModeFlags = (m) => (m.carryEnabled ? 1 : 0) | (m.ramEnabled ? 2 : 0) | (m.draftEnabled ? 4 : 0);
+
+  // ------------------------------------------------------ track helpers
+  function dirDelta(k) {
+    if (k === 0) return [0, -1];
+    if (k === 1) return [0, 1];
+    if (k === 2) return [-1, 0];
+    if (k === 3) return [1, 0];
+    return [0, 0];
+  }
+  const inBounds = (t, x, y) => x >= 0 && y >= 0 && x < t.w && y < t.h;
+  const tileByte = (t, x, y) => t.tiles[y * t.w + x];
+  const progressAt = (t, x, y) => t.progress[y * t.w + x];
+  const leftOf = (hd) => (hd === 0 ? 2 : hd === 1 ? 3 : hd === 2 ? 1 : 0);
+  const rightOf = (hd) => (hd === 0 ? 3 : hd === 1 ? 2 : hd === 2 ? 0 : 1);
+
+  /** QRaceEngine.stateHash — the position-only canonical observation */
+  function stateHash(t, x, y, speed) {
+    let key = 0;
+    for (let i = 0; i < 4; i++) {
+      const [dx, dy] = dirDelta(i);
+      const tx = x + dx * speed, ty = y + dy * speed;
+      let flag;
+      if (!inBounds(t, tx, ty)) flag = 0;
+      else {
+        const b = tileByte(t, tx, ty);
+        if (isCrate(b)) flag = 0;
+        else if (isHurdle(b)) flag = 0;
+        else if (TT.isWall(b)) flag = 0;
+        else if (TT.isSticky(b)) flag = 1;
+        else if (TT.speed(b) >= 3) flag = 2;
+        else if (TT.isFinish(b)) flag = 3;
+        else if (TT.isPaint(b)) flag = 6;
+        else flag = 4;
+      }
+      key |= flag << (i * 4);
+    }
+    return key >>> 0;
+  }
+  const setNib = (key, i, v) => ((key & ~(0xF << (i * 4))) | (v << (i * 4))) >>> 0;
+
+  // --------------------------------------------------------- the engine
+  function createEngine() {
+    const E = {
+      tracks: [],
+      qTables: new Map(),   // idKey -> Map(hash -> int8[4]); insertion order == qStates
+      rpsQ: new Map(), blotQ: new Map(),
+      rpsWins: new Map(), rpsLosses: new Map(), rpsDraws: new Map(),
+      brainKind: new Map(), nnW: new Map(), nnSeed: new Map(),
+      lastRace: new Map(),
+      events: [],           // RaceReplay logs, newest last
+    };
+    const qTableOf = (id) => {
+      const k = idKey(id);
+      let t = E.qTables.get(k);
+      if (!t) { t = new Map(); E.qTables.set(k, t); }
+      return t;
+    };
+    const kindOf = (id) => E.brainKind.get(idKey(id)) || 0;
+    const cnt = (map, id) => { const k = idKey(id); map.set(k, (map.get(k) || 0) + 1); };
+    function rpsRow(id, state) {
+      const k = idKey(id);
+      let t = E.rpsQ.get(k);
+      if (!t) { t = new Map(); E.rpsQ.set(k, t); }
+      if (!t.has(state)) t.set(state, [0, 0, 0]);
+      return t.get(state);
+    }
+    function blotRow(id, state) {
+      const k = idKey(id);
+      let t = E.blotQ.get(k);
+      if (!t) { t = new Map(); E.blotQ.set(k, t); }
+      if (!t.has(state)) t.set(state, [0, 0, 0, 0, 0, 0, 0, 0]);
+      return t.get(state);
+    }
+
+    // ---------------- tracks
+    E.addTrack = (w, h, tiles) => { const t = buildTrackBytes(w, h, tiles); E.tracks.push(t); return E.tracks.length - 1; };
+    E.addRealmTrack = (w, h, tiles, extPlane) => {
+      if (extPlane.length !== w * h * 2) throw new Error('BadTrack: ext plane dims');
+      const id = E.addTrack(w, h, tiles);
+      E.tracks[id].ext = Uint8Array.from(extPlane);
+      E.tracks[id].isRealm = true;
+      return id;
+    };
+    E.getTrack = (id) => { const t = E.tracks[id]; if (!t) throw new Error('no track'); return t; };
+
+    // ---------------- observation
+    function raceStateHash(s, ci) {
+      const car = s.cars[ci];
+      let key = stateHash(s.trk, car.x, car.y, car.speed);
+      if (s.crateIntact.length !== 0) {
+        for (let i = 0; i < 4; i++) {
+          const [dx, dy] = dirDelta(i);
+          const tx = car.x + dx * car.speed, ty = car.y + dy * car.speed;
+          if (!inBounds(s.trk, tx, ty)) continue;
+          const cell = ty * s.trk.w + tx;
+          if (isCrate(s.trk.tiles[cell]) && s.crateIntact[cell] === 0) key = setNib(key, i, 4);
+        }
+      }
+      if (s.plotState.length !== 0) {
+        for (let i = 0; i < 4; i++) {
+          const [dx, dy] = dirDelta(i);
+          const tx = car.x + dx * car.speed, ty = car.y + dy * car.speed;
+          if (!inBounds(s.trk, tx, ty)) continue;
+          const cell = ty * s.trk.w + tx;
+          if (TT.isPlot(s.trk.tiles[cell])) {
+            const st = plotStateAt(s, cell);
+            if (st === P_UNTENDED || st === P_RIPE) key = setNib(key, i, 7);
+          }
+        }
+      }
+      if (s.mode.carryEnabled) {
+        const holding = car.carrying;
+        for (let i = 0; i < 4; i++) {
+          const [dx, dy] = dirDelta(i);
+          const tx = car.x + dx * car.speed, ty = car.y + dy * car.speed;
+          if (!inBounds(s.trk, tx, ty)) continue;
+          const cell = ty * s.trk.w + tx;
+          const cb = s.trk.tiles[cell];
+          const target = holding ? TT.isDeposit(cb)
+            : (TT.isPickupItem(cb) && s.itemPresent.length !== 0 && s.itemPresent[cell] !== 0);
+          if (target) key = setNib(key, i, 7);
+        }
+        if (holding) key = (key | CARRY_HOLD_BIT) >>> 0;
+      }
+      if (!s.cfg.opponentSense) return key;
+      for (let i = 0; i < 4; i++) {
+        if (((key >>> (i * 4)) & 0xF) === 0) continue;
+        const [dx, dy] = dirDelta(i);
+        const tx = car.x + dx * car.speed, ty = car.y + dy * car.speed;
+        for (let j = 0; j < s.cars.length; j++) {
+          if (j === ci || s.cars[j].finished) continue;
+          if (s.cars[j].x === tx && s.cars[j].y === ty) { key = setNib(key, i, 5); break; }
+        }
+      }
+      return key >>> 0;
+    }
+    function plotStateAt(s, cell) {
+      const raw = s.plotState[cell];
+      if (raw === P_TENDED && s.tick >= s.plotTendTick[cell] + s.mode.ripenTicks) return P_RIPE;
+      return raw;
+    }
+    function nnObserve(s, ci) {
+      const car = s.cars[ci];
+      const tierA = s.cfg.nnExtInputs, tierC = s.cfg.nnExtInputs && s.cfg.opponentSense;
+      const world = s.trk.ext.length !== 0;
+      if (!tierA && !tierC && !world) return 0;
+      let ext = 0;
+      for (let i = 0; i < 4; i++) {
+        const [dx, dy] = dirDelta(i);
+        const sx = car.x + dx * car.speed, sy = car.y + dy * car.speed;
+        if (!inBounds(s.trk, sx, sy)) continue;
+        const cell = sy * s.trk.w + sx;
+        if (tierA) {
+          const b = s.trk.tiles[cell];
+          if (!isCrate(b) && !isHurdle(b) && !TT.isPlot(b) && !TT.isWall(b)) {
+            const sp = TT.speed(b);
+            ext |= (sp >= 4 ? 3 : sp - 1) << (i * 2);
+          }
+        }
+        if (world) {
+          if (s.trk.ext[cell * 2] !== 0) ext |= 1 << (10 + i * 2);
+          if (s.trk.ext[cell * 2 + 1] !== 0) ext |= 1 << (11 + i * 2);
+        }
+        if (tierC) {
+          for (let j = 0; j < s.cars.length; j++) {
+            if (j === ci || s.cars[j].finished) continue;
+            if (s.cars[j].x === sx && s.cars[j].y === sy) {
+              const osp = s.cars[j].speed;
+              ext |= (osp >= 4 ? 3 : osp - 1) << (18 + i * 2);
+              break;
+            }
+          }
+        }
+      }
+      if (tierA) {
+        const mysp = car.speed;
+        ext |= (mysp >= 4 ? 3 : mysp - 1) << 8;
+        ext |= EXT_TIERA;
+      }
+      if (tierC) ext |= EXT_TIERC;
+      if (tierA && !world && (car.kind === 3 || car.kind === 4)) {
+        if (car.kind === 4 && s.mode.entityFireRow && threatened(s, ci)) ext |= EXT_DMTHREAT;
+        if (s.mode.entityFireRow) {
+          const cd = coneTargetDm(s, ci);
+          if (cd.found) ext |= 1 << (9 + cd.range);
+          else if (s.crateIntact.length !== 0) {
+            const ct = coneTarget(s, car.x, car.y, car.heading);
+            if (ct.found) ext |= 1 << (9 + ct.range);
+          }
+        } else if (s.crateIntact.length !== 0) {
+          const ct = coneTarget(s, car.x, car.y, car.heading);
+          if (ct.found) ext |= 1 << (9 + ct.range);
+        }
+        const [hdx, hdy] = dirDelta(car.heading);
+        const h1x = car.x + hdx, h1y = car.y + hdy;
+        if (inBounds(s.trk, h1x, h1y) && isHurdle(s.trk.tiles[h1y * s.trk.w + h1x])) ext |= 1 << 13;
+        const h2x = car.x + hdx * 2, h2y = car.y + hdy * 2;
+        if (inBounds(s.trk, h2x, h2y) && isHurdle(s.trk.tiles[h2y * s.trk.w + h2x])) ext |= 1 << 14;
+      }
+      return ext >>> 0;
+    }
+
+    // ---------------- action choice
+    function cacheFind(car, hash) {
+      for (let i = 0; i < car.cacheLen; i++) if (car.cacheHash[i] === hash) return i;
+      return -1;
+    }
+    function cacheFindNN(car, hash, ext) {
+      for (let i = 0; i < car.cacheLen; i++) if (car.cacheHash[i] === hash && car.cacheExt[i] === ext) return i;
+      return -1;
+    }
+    function cachePush(car, hash, q, ext) {
+      if (car.cacheLen >= car.cacheCap) throw new Error('panic 0x32 (cache overflow)');
+      car.cacheHash[car.cacheLen] = hash;
+      car.cacheQ[car.cacheLen] = q;
+      if (ext !== undefined) car.cacheExt[car.cacheLen] = ext;
+      car.cacheLen++;
+    }
+    function bestTie(q, seed) {
+      const ties = [0, 0, 0, 0];
+      let count = 1, best = q[0];
+      for (let i = 1; i < 4; i++) {
+        if (q[i] > best) { best = q[i]; ties[0] = i; count = 1; }
+        else if (q[i] === best) ties[count++] = i;
+      }
+      if (count === 1) return ties[0];
+      return ties[pseudoRandom(seed, count)];
+    }
+    function epsPick(q, seed, threshold, tieOff) {
+      if (pseudoRandom(seed, 100) < threshold) return pseudoRandom(u32(seed + 1), 4);
+      return bestTie(q, u32(seed + tieOff));
+    }
+    function bestTieN(q, seed, legal, n) {
+      const ties = new Array(n).fill(0);
+      let count = 0, best = 0;
+      for (let i = 0; i < n; i++) {
+        if ((legal & (1 << i)) === 0) continue;
+        if (count === 0 || q[i] > best) { best = q[i]; ties[0] = i; count = 1; }
+        else if (q[i] === best) ties[count++] = i;
+      }
+      if (count === 1) return ties[0];
+      return ties[pseudoRandom(seed, count)];
+    }
+    function epsPickN(q, seed, threshold, tieOff, legal, focus, n) {
+      if (pseudoRandom(seed, 100) < threshold) {
+        let pool = legal, drawSeed = u32(seed + 1);
+        if (focus !== 0) { pool = focus; drawSeed = u32(seed + 5); }
+        let cntp = 0;
+        for (let i = 0; i < n; i++) if ((pool & (1 << i)) !== 0) cntp++;
+        let r = pseudoRandom(drawSeed, cntp);
+        for (let i = 0; i < n; i++) {
+          if ((pool & (1 << i)) === 0) continue;
+          if (r === 0) return i;
+          r--;
+        }
+      }
+      return bestTieN(q, u32(seed + tieOff), legal, n);
+    }
+    function decayThreshold(s) {
+      return s.cfg.epsPct - Math.floor(((s.cfg.epsPct - 1) * s.tick) / s.cfg.maxTicks);
+    }
+    function chooseAction(s, ci) {
+      const car = s.cars[ci];
+      const carIdU32 = Number(car.id % 0xFFFFFFFFn);
+      const baseSeed = Math.imul(s.cfg.seed, u32(carIdU32 + s.tick)) >>> 0;
+      const hash = raceStateHash(s, ci);
+      const seed = mixSeed(baseSeed, hash);
+      if (car.kind === 3 || car.kind === 4) {
+        const n = car.kind === 3 ? 9 : 10;
+        const legal = car.kind === 3 ? legalMask9(s, ci) : legalMask10(s, ci);
+        const extN = nnObserve(s, ci);
+        const { q: qu } = forwardMLPk(car.model, activeFrom(hash, extN), car.kind);
+        const q = toQRow(qu, legal);
+        if (s.cfg.training) {
+          const focus = s.cfg.nnTrainMask & legal;
+          if (s.cfg.epsPct === 0) return bestTieN(q, seed, legal, n);
+          if (s.cfg.decay && s.tick > 0 && s.cfg.maxTicks > 0) return epsPickN(q, seed, decayThreshold(s), 3, legal, focus, n);
+          return epsPickN(q, seed, s.cfg.epsPct, 2, legal, focus, n);
+        }
+        const e = ci < s.cfg.raceEps.length ? s.cfg.raceEps[ci] : 0;
+        if (e > 0) return epsPickN(q, seed, e, 2, legal, 0, n);
+        return bestTieN(q, seed, legal, n);
+      }
+      let q;
+      const ext = car.kind !== 0 ? nnObserve(s, ci) : 0;
+      const idx = car.kind !== 0 ? cacheFindNN(car, hash, ext) : cacheFind(car, hash);
+      if (idx !== -1) q = car.cacheQ[idx];
+      else {
+        if (car.kind !== 0) {
+          const active = activeFrom(hash, ext);
+          const qu = car.kind === 1 ? forwardLinear(car.model, active) : forwardMLPk(car.model, active, 2).q;
+          q = toQRow(qu, 0xF);
+          cachePush(car, hash, q, ext);
+        } else {
+          const stored = qTableOf(car.id).get(hash);
+          if (stored) q = stored.slice();
+          else q = [pseudoRandom(seed, 5), pseudoRandom(u32(seed + 1), 5), pseudoRandom(u32(seed + 2), 5), pseudoRandom(u32(seed + 3), 5)];
+          cachePush(car, hash, q);
+        }
+      }
+      if (s.cfg.training) {
+        if (s.cfg.epsPct === 0) return bestTie(q, seed);
+        if (s.cfg.decay && s.tick > 0 && s.cfg.maxTicks > 0) return epsPick(q, seed, decayThreshold(s), 3);
+        return epsPick(q, seed, s.cfg.epsPct, 2);
+      }
+      const e = ci < s.cfg.raceEps.length ? s.cfg.raceEps[ci] : 0;
+      if (e > 0) return epsPick(q, seed, e, 2);
+      return bestTie(q, seed);
+    }
+
+    // ---------------- fire / jump geometry
+    function coneTarget(s, x, y, heading) {
+      if (s.crateIntact.length === 0) return { found: false, cell: 0, range: 0 };
+      const axes = [heading, leftOf(heading), rightOf(heading)];
+      let bestRng = Infinity, found = false, cell = 0;
+      for (let a = 0; a < 3; a++) {
+        const [dx, dy] = dirDelta(axes[a]);
+        for (let rng = 1; rng <= SHOOT_RANGE && rng < bestRng; rng++) {
+          const tx = x + dx * rng, ty = y + dy * rng;
+          if (!inBounds(s.trk, tx, ty)) break;
+          const c = ty * s.trk.w + tx;
+          const b = s.trk.tiles[c];
+          if (isCrate(b)) {
+            if (s.crateIntact[c] !== 0) { found = true; cell = c; bestRng = rng; break; }
+          } else if (TT.movementBlocking(b)) break;
+        }
+      }
+      return { found, cell, range: found ? bestRng : 0 };
+    }
+    function coneTargetDm(s, shooter) {
+      const sc = s.cars[shooter];
+      const axes = [sc.heading, leftOf(sc.heading), rightOf(sc.heading)];
+      let bestRng = Infinity, found = false, targetIdx = 0;
+      for (let a = 0; a < 3; a++) {
+        const [dx, dy] = dirDelta(axes[a]);
+        for (let rng = 1; rng <= SHOOT_RANGE && rng < bestRng; rng++) {
+          const tx = sc.x + dx * rng, ty = sc.y + dy * rng;
+          if (!inBounds(s.trk, tx, ty)) break;
+          let carHere = false, ti = 0;
+          for (let j = 0; j < s.cars.length; j++) {
+            if (j === shooter) continue;
+            const oc = s.cars[j];
+            if (oc.finished || oc.dmOut) continue;
+            if (oc.x === tx && oc.y === ty) { carHere = true; ti = j; break; }
+          }
+          if (carHere) { found = true; targetIdx = ti; bestRng = rng; break; }
+          const c = ty * s.trk.w + tx;
+          const b = s.trk.tiles[c];
+          if (isCrate(b)) {
+            if (s.crateIntact.length !== 0 && s.crateIntact[c] !== 0) break;
+          } else if (TT.movementBlocking(b)) break;
+        }
+      }
+      return { found, targetIdx, range: found ? bestRng : 0 };
+    }
+    function legalMask9(s, ci) {
+      const car = s.cars[ci];
+      let mask = 0x000F;
+      let fireable;
+      if (s.mode.entityFireRow) {
+        if (coneTargetDm(s, ci).found) fireable = true;
+        else fireable = coneTarget(s, car.x, car.y, car.heading).found;
+      } else fireable = coneTarget(s, car.x, car.y, car.heading).found;
+      if (fireable) mask |= 0x00F0;
+      const [dx, dy] = dirDelta(car.heading);
+      const jx = car.x + dx * 2, jy = car.y + dy * 2;
+      if (inBounds(s.trk, jx, jy)) {
+        const icell = (car.y + dy) * s.trk.w + (car.x + dx);
+        if (isHurdle(s.trk.tiles[icell])) {
+          const jcell = jy * s.trk.w + jx;
+          const jb = s.trk.tiles[jcell];
+          const intactCrate = isCrate(jb) && s.crateIntact.length !== 0 && s.crateIntact[jcell] !== 0;
+          if (!TT.movementBlocking(jb) && !intactCrate) mask |= 0x0100;
+        }
+      }
+      return mask;
+    }
+    function threatened(s, i) {
+      const c = s.cars[i];
+      if (c.finished || c.dmOut) return false;
+      for (let j = 0; j < s.cars.length; j++) {
+        if (j === i) continue;
+        const oc = s.cars[j];
+        if (oc.finished || oc.dmOut) continue;
+        const r = coneTargetDm(s, j);
+        if (r.found && r.targetIdx === i) return true;
+      }
+      return false;
+    }
+    function legalMask10(s, ci) {
+      let mask = legalMask9(s, ci);
+      if (s.mode.entityFireRow && threatened(s, ci)) mask |= 0x0200;
+      return mask;
+    }
+
+    // ---------------- movement
+    function calcNewPos(t, x, y, action, moved) {
+      const [dx, dy] = dirDelta(action);
+      let nx = x + dx * moved, ny = y + dy * moved, hitWall = false;
+      if (!inBounds(t, nx, ny)) {
+        hitWall = true;
+        if (action === 0) ny = 0;
+        else if (action === 1) ny = t.h - 1;
+        else if (action === 2) nx = 0;
+        else if (action === 3) nx = t.w - 1;
+        if (nx < 0) nx = 0; if (ny < 0) ny = 0;
+        if (nx >= t.w) nx = t.w - 1; if (ny >= t.h) ny = t.h - 1;
+        if (TT.movementBlocking(tileByte(t, nx, ny))) { nx = x; ny = y; }
+      } else if (TT.movementBlocking(tileByte(t, nx, ny))) { hitWall = true; nx = x; ny = y; }
+      return [nx, ny, hitWall];
+    }
+    function applyTileEffects(car, t, nx, ny, noFinish) {
+      const b = tileByte(t, nx, ny);
+      car.x = nx; car.y = ny;
+      car.steps = (car.steps + 1) & 0xFFFF;
+      car.speed = isCrate(b) ? 1 : TT.speed(b);
+      if (!noFinish && TT.isFinish(b)) car.finished = true;
+      if (TT.isSticky(b)) car.stuck = true;
+    }
+    function cellFreeForShove(s, bx, by, nxA, nyA) {
+      if (!inBounds(s.trk, bx, by)) return false;
+      const cell = by * s.trk.w + bx;
+      const b = s.trk.tiles[cell];
+      if (TT.movementBlocking(b)) return false;
+      if (isCrate(b) && s.crateIntact.length !== 0 && s.crateIntact[cell] !== 0) return false;
+      for (let c = 0; c < s.cars.length; c++) {
+        const cc = s.cars[c];
+        if (cc.finished || cc.dmOut) continue;
+        if (cc.x === bx && cc.y === by) return false;
+        if (nxA[c] === bx && nyA[c] === by) return false;
+      }
+      return true;
+    }
+
+    // ---------------- duels (RPS bandit / Lane Blotto)
+    const learns = (s, idx) => s.duelForce[idx] === 0
+      && (((s.duelRandomMask | s.duelFreezeMask | s.duelNoLearnMask) >> idx) & 1) === 0;
+    function rpsBest(id, state, seed) {
+      const q = rpsRow(id, state);
+      let best = 0;
+      for (let i = 1; i < 3; i++) if (q[i] > q[best]) best = i;
+      const ties = []; for (let i = 0; i < 3; i++) if (q[i] === q[best]) ties.push(i);
+      return ties.length === 1 ? best : ties[pseudoRandom(u32(seed + 2), ties.length)];
+    }
+    function rpsPick(s, idx, id, state, seed) {
+      if (s.duelForce[idx] !== 0) return s.duelForce[idx] - 1;
+      if (((s.duelRandomMask >> idx) & 1) === 1) return pseudoRandom(u32(seed + 1), 3);
+      if (((s.duelFreezeMask >> idx) & 1) === 1) return rpsBest(id, state, seed);
+      if (pseudoRandom(seed, 100) < 20) return pseudoRandom(u32(seed + 1), 3);
+      return rpsBest(id, state, seed);
+    }
+    function tdRow(q, action, reward) {
+      const old = q[action];
+      let v = old + idiv(250000 * (reward * 100 - old), 1000000);
+      if (v > 127) v = 127; if (v < -128) v = -128;
+      q[action] = v;
+    }
+    function rpsRound(s, i, j, seed) {
+      const A = s.cars[i], B = s.cars[j];
+      const ta = rpsPick(s, i, A.id, A.rpsLastOpp, seed);
+      const tb = rpsPick(s, j, B.id, B.rpsLastOpp, mixSeed(seed, 0x9e37));
+      let ra, rb, outcome = 0;
+      if (ta === tb) { ra = 0; rb = 0; cnt(E.rpsDraws, A.id); cnt(E.rpsDraws, B.id); }
+      else if ((ta + 3 - tb) % 3 === 1) { ra = 1; rb = -1; outcome = 1; cnt(E.rpsWins, A.id); cnt(E.rpsLosses, B.id); }
+      else { ra = -1; rb = 1; outcome = 2; cnt(E.rpsWins, B.id); cnt(E.rpsLosses, A.id); }
+      if (learns(s, i)) tdRow(rpsRow(A.id, A.rpsLastOpp), ta, ra);
+      if (learns(s, j)) tdRow(rpsRow(B.id, B.rpsLastOpp), tb, rb);
+      s.cars[i].rpsLastOpp = tb;
+      s.cars[j].rpsLastOpp = ta;
+      return outcome;
+    }
+    const BLOT = [[0, 6, 0], [1, 4, 1], [1, 5, 0], [2, 0, 4], [2, 4, 0], [3, 1, 2], [4, 2, 0], [6, 0, 0]];
+    function blotBest(id, state, seed) {
+      const q = blotRow(id, state);
+      let best = 0;
+      for (let i = 1; i < 8; i++) if (q[i] > q[best]) best = i;
+      const ties = []; for (let i = 0; i < 8; i++) if (q[i] === q[best]) ties.push(i);
+      return ties.length === 1 ? best : ties[pseudoRandom(u32(seed + 2), ties.length)];
+    }
+    function blotPick(s, idx, id, state, seed) {
+      if (s.duelForce[idx] !== 0) return s.duelForce[idx] - 1;
+      if (((s.duelRandomMask >> idx) & 1) === 1) return pseudoRandom(u32(seed + 1), 8);
+      if (((s.duelFreezeMask >> idx) & 1) === 1) return blotBest(id, state, seed);
+      if (pseudoRandom(seed, 100) < 15) return pseudoRandom(u32(seed + 1), 8);
+      return blotBest(id, state, seed);
+    }
+    function blotRound(s, i, j, seed) {
+      const A = s.cars[i], B = s.cars[j];
+      const ta = blotPick(s, i, A.id, A.rpsLastOpp, seed);
+      const tb = blotPick(s, j, B.id, B.rpsLastOpp, mixSeed(seed, 0x9e37));
+      let wa = 0, wb = 0;
+      for (let l = 0; l < 3; l++) {
+        const la = BLOT[ta][l], lb = BLOT[tb][l];
+        if (la > lb) wa++; else if (lb > la) wb++;
+      }
+      let ra = 0, outcome = 0;
+      if (wa > wb) { ra = 1; outcome = 1; cnt(E.rpsWins, A.id); cnt(E.rpsLosses, B.id); }
+      else if (wb > wa) { ra = -1; outcome = 2; cnt(E.rpsWins, B.id); cnt(E.rpsLosses, A.id); }
+      else { cnt(E.rpsDraws, A.id); cnt(E.rpsDraws, B.id); }
+      if (learns(s, i)) tdRow(blotRow(A.id, A.rpsLastOpp), ta, ra);
+      if (learns(s, j)) tdRow(blotRow(B.id, B.rpsLastOpp), tb, -ra);
+      s.cars[i].rpsLastOpp = tb;
+      s.cars[j].rpsLastOpp = ta;
+      return outcome;
+    }
+    function rpsDuel(s, i, j, seed) {
+      if (s.cfg.duelGame === 1) {
+        let wa = 0, wb = 0;
+        for (let rnd = 0; rnd < 15 && wa < 3 && wb < 3; rnd++) {
+          const o = blotRound(s, i, j, mixSeed(seed, u32(rnd * 0x51ed + 1)));
+          if (o === 1) wa++; else if (o === 2) wb++;
+        }
+        return wa === wb ? pseudoRandom(seed, 2) === 0 : wa > wb;
+      }
+      if (!s.cfg.bo3Duels) {
+        const o = rpsRound(s, i, j, seed);
+        return o === 0 ? pseudoRandom(seed, 2) === 0 : o === 1;
+      }
+      let wa = 0, wb = 0;
+      for (let rnd = 0; rnd < 7 && wa < 2 && wb < 2; rnd++) {
+        const o = rpsRound(s, i, j, mixSeed(seed, u32(rnd * 0x51ed + 1)));
+        if (o === 1) wa++; else if (o === 2) wb++;
+      }
+      return wa === wb ? pseudoRandom(seed, 2) === 0 : wa > wb;
+    }
+
+    // ---------------- one tick
+    function rpsPush(s, b) {
+      if (s.rpsLen >= s.rps.length) throw new Error('panic 0x32 (rps buffer)');
+      s.rps[s.rpsLen++] = b & 0xFF;
+    }
+    function simulateTick(s) {
+      const n = s.cars.length;
+      const wasStuck = new Array(n).fill(false), actions = new Array(n).fill(0);
+      const nxA = new Array(n).fill(0), nyA = new Array(n).fill(0), hwA = new Array(n).fill(false);
+      const obsA = new Array(n).fill(0), extA = new Array(n).fill(0);
+      const smashCells = [];
+      const firedDm = new Array(n).fill(false), fireTarget = new Array(n).fill(0), stunnedTick = new Array(n).fill(false);
+      for (let i = 0; i < n; i++) {
+        const car = s.cars[i];
+        car.hitWall = false; car.crateSmash = false; car.harvested = false; car.delivered = false;
+        car.hitDealt = false; car.dmDodge = false; car.defTick = 0;
+        wasStuck[i] = car.stuck;
+        if (car.finished || car.dmOut) { nxA[i] = car.x; nyA[i] = car.y; continue; }
+        obsA[i] = raceStateHash(s, i);
+        if (car.kind !== 0) extA[i] = nnObserve(s, i);
+        if (car.stuck) { nxA[i] = car.x; nyA[i] = car.y; continue; }
+        if (s.mode.entityFireRow && car.dmStun) {
+          nxA[i] = car.x; nyA[i] = car.y; car.dmStun = false; stunnedTick[i] = true; continue;
+        }
+        const act = chooseAction(s, i);
+        actions[i] = act;
+        car.lastAction = act;
+        if (act === 8) {
+          nxA[i] = car.x; nyA[i] = car.y;
+          const [hdx, hdy] = dirDelta(car.heading);
+          const jx = car.x + hdx * 2, jy = car.y + hdy * 2;
+          let ok = inBounds(s.trk, jx, jy);
+          if (ok) {
+            const icell = (car.y + hdy) * s.trk.w + (car.x + hdx);
+            if (!isHurdle(s.trk.tiles[icell])) ok = false;
+          }
+          if (ok) {
+            const cell = jy * s.trk.w + jx;
+            const b = s.trk.tiles[cell];
+            const intactCrate = isCrate(b) && s.crateIntact.length !== 0 && s.crateIntact[cell] !== 0;
+            if (TT.movementBlocking(b) || intactCrate) ok = false;
+          }
+          if (ok) { nxA[i] = jx; nyA[i] = jy; } else hwA[i] = true;
+        } else if (act === 9) {
+          nxA[i] = car.x; nyA[i] = car.y;
+          car.dmDodge = true; car.dmStun = true;
+        } else {
+          if (act >= 4) {
+            let deferredDm = false;
+            if (s.mode.entityFireRow) {
+              const r = coneTargetDm(s, i);
+              if (r.found) { firedDm[i] = true; fireTarget[i] = r.targetIdx; deferredDm = true; }
+            }
+            if (!deferredDm) {
+              const r = coneTarget(s, car.x, car.y, car.heading);
+              if (r.found) { car.crateSmash = true; smashCells.push(r.cell); }
+            }
+          }
+          const d = act < 4 ? act : act - 4;
+          car.heading = d;
+          [nxA[i], nyA[i], hwA[i]] = calcNewPos(s.trk, car.x, car.y, d, car.speed);
+          if (s.crateIntact.length !== 0 && (nxA[i] !== car.x || nyA[i] !== car.y)) {
+            const dcell = nyA[i] * s.trk.w + nxA[i];
+            if (isCrate(s.trk.tiles[dcell]) && s.crateIntact[dcell] !== 0) {
+              nxA[i] = car.x; nyA[i] = car.y; hwA[i] = false;
+              car.crateSmash = true; smashCells.push(dcell);
+            }
+          }
+        }
+      }
+      for (const c of smashCells) s.crateIntact[c] = 0;
+      if (s.smashPerTick.length !== 0) s.smashPerTick[s.tick] = smashCells.length & 0xFFFF;
+
+      if (s.mode.entityFireRow && n > 0) {
+        const off = mixSeed(s.cfg.seed, s.tick) % n;
+        for (let kk = 0; kk < n; kk++) {
+          const si = (kk + off) % n;
+          if (!firedDm[si]) continue;
+          const sh = s.cars[si];
+          if (sh.dmOut || sh.finished) continue;
+          const ti = fireTarget[si];
+          const tg = s.cars[ti];
+          if (tg.dmOut || tg.finished) continue;
+          if (tg.dmDodge) { tg.defTick = 2; continue; }
+          sh.crateSmash = true; sh.hitDealt = true; sh.hits = (sh.hits + 1) & 0xFFFF;
+          tg.defTick = 1;
+          if (tg.hp > 0) {
+            tg.hp--;
+            if (tg.hp === 0) { tg.dmOut = true; tg.outTick = (s.tick + 1) & 0xFFFF; nxA[ti] = tg.x; nyA[ti] = tg.y; }
+          }
+        }
+      }
+
+      if (s.mode.ramEnabled) {
+        const rammed = new Array(n).fill(false);
+        for (let a = 0; a < n; a++) {
+          const mover = s.cars[a];
+          if (mover.finished || mover.dmOut) continue;
+          if (actions[a] > 7) continue;
+          if (nxA[a] === mover.x && nyA[a] === mover.y) continue;
+          for (let b = 0; b < n; b++) {
+            if (b === a || rammed[b]) continue;
+            const tgt = s.cars[b];
+            if (tgt.finished || tgt.dmOut) continue;
+            if (tgt.x !== nxA[a] || tgt.y !== nyA[a]) continue;
+            if (nxA[b] !== tgt.x || nyA[b] !== tgt.y) break;
+            const [hdx, hdy] = dirDelta(mover.heading);
+            const bx = tgt.x + hdx, by = tgt.y + hdy;
+            if (cellFreeForShove(s, bx, by, nxA, nyA)) {
+              nxA[b] = bx; nyA[b] = by; rammed[b] = true;
+              s.cars[a].rams = (s.cars[a].rams + 1) & 0xFFFF;
+            } else { nxA[a] = mover.x; nyA[a] = mover.y; }
+            break;
+          }
+        }
+      }
+
+      if (s.mode.draftEnabled) {
+        for (let a = 0; a < n; a++) {
+          const mover = s.cars[a];
+          if (mover.finished || mover.dmOut) continue;
+          if (actions[a] > 7) continue;
+          if (nxA[a] === mover.x && nyA[a] === mover.y) continue;
+          const [hdx, hdy] = dirDelta(mover.heading);
+          const px = mover.x + hdx * mover.speed, py = mover.y + hdy * mover.speed;
+          let tucked = false;
+          for (let b = 0; b < n; b++) {
+            if (b === a) continue;
+            const rv = s.cars[b];
+            if (rv.finished || rv.dmOut) continue;
+            if (rv.x === px && rv.y === py) { tucked = true; break; }
+          }
+          if (!tucked) continue;
+          const ex = nxA[a] + hdx, ey = nyA[a] + hdy;
+          if (cellFreeForShove(s, ex, ey, nxA, nyA)) {
+            nxA[a] = ex; nyA[a] = ey;
+            s.cars[a].drafts = (s.cars[a].drafts + 1) & 0xFFFF;
+          }
+        }
+      }
+
+      const resolved = new Array(n).fill(false);
+      for (let i = 0; i < n; i++) {
+        if (s.cars[i].finished || s.cars[i].dmOut || resolved[i]) continue;
+        for (let j = i + 1; j < n; j++) {
+          if (s.cars[j].finished || s.cars[j].dmOut || resolved[j]) continue;
+          if (nxA[i] === nxA[j] && nyA[i] === nyA[j]) {
+            if (s.cfg.noContactTiles !== 0
+                && s.trk.fastest - progressAt(s.trk, nxA[i], nyA[i]) < s.cfg.noContactTiles) continue;
+            const pi = progressAt(s.trk, s.cars[i].x, s.cars[i].y);
+            const pj = progressAt(s.trk, s.cars[j].x, s.cars[j].y);
+            let firstWins;
+            if (s.cfg.contentionMode === 1 && pi !== pj) firstWins = pi > pj;
+            else {
+              const duelSeed = mixSeed(s.cfg.seed, u32(s.tick * 131 + i * 17 + j));
+              firstWins = rpsDuel(s, i, j, duelSeed);
+            }
+            const loser = firstWins ? j : i;
+            nxA[loser] = s.cars[loser].x; nyA[loser] = s.cars[loser].y;
+            resolved[i] = true; resolved[j] = true;
+            let wByte = firstWins ? i : j, lByte = loser;
+            if (s.cfg.meritTrace && pi !== pj) {
+              wByte |= 0x80;
+              if (firstWins === (pi > pj)) lByte |= 0x80;
+            }
+            rpsPush(s, s.tick); rpsPush(s, wByte); rpsPush(s, lByte);
+          }
+        }
+      }
+
+      for (let i = 0; i < n; i++) {
+        const car = s.cars[i];
+        if (car.finished || car.dmOut) continue;
+        const hitWall = !wasStuck[i] && hwA[i];
+        if (s.plotState.length !== 0 && (nxA[i] !== car.x || nyA[i] !== car.y)) {
+          const pcell = nyA[i] * s.trk.w + nxA[i];
+          if (TT.isPlot(s.trk.tiles[pcell])) {
+            const pst = plotStateAt(s, pcell);
+            if (pst === P_UNTENDED) { s.plotState[pcell] = P_TENDED; s.plotTendTick[pcell] = s.tick; }
+            else if (pst === P_RIPE) {
+              s.plotState[pcell] = P_HARVESTED;
+              car.harvested = true; car.harvests = (car.harvests + 1) & 0xFFFF;
+              if (s.crateIntact.length === 0) car.crateSmash = true;
+              if (s.harvestPerTick.length !== 0) s.harvestPerTick[s.tick]++;
+            }
+          }
+        }
+        if (s.mode.carryEnabled && (nxA[i] !== car.x || nyA[i] !== car.y)) {
+          const ccell = nyA[i] * s.trk.w + nxA[i];
+          const cb = s.trk.tiles[ccell];
+          if (!car.carrying && TT.isPickupItem(cb) && s.itemPresent.length !== 0 && s.itemPresent[ccell] !== 0) {
+            car.carrying = true; s.itemPresent[ccell] = 0; car.pickups = (car.pickups + 1) & 0xFFFF;
+          } else if (car.carrying && TT.isDeposit(cb)) {
+            car.carrying = false; car.delivered = true; car.delivers = (car.delivers + 1) & 0xFFFF;
+            if (s.crateIntact.length === 0 && s.plotState.length === 0) car.crateSmash = true;
+            if (s.deliverPerTick.length !== 0) s.deliverPerTick[s.tick]++;
+          }
+        }
+        if (s.cfg.training && !(s.cfg.dmStunNoHist && stunnedTick[i])) {
+          const L = car.histLen;
+          if (L >= s.cfg.maxTicks) throw new Error('panic 0x32 (history overflow)');
+          car.histHash[L] = obsA[i];
+          if (car.kind !== 0) car.histExt[L] = extA[i];
+          car.histAct[L] = car.kind >= 3 ? (car.lastAction | (hitWall ? 0x80 : 0)) : car.lastAction;
+          car.histTile[L] = car.y * s.trk.w + car.x;
+          if (car.histCrate) car.histCrate[L] = car.crateSmash ? 1 : 0;
+          if (car.histHit) car.histHit[L] = car.hitDealt ? 1 : 0;
+          if (car.histDef) car.histDef[L] = car.defTick;
+          if (car.histHarvest) car.histHarvest[L] = car.harvested ? 1 : 0;
+          if (car.histDeliver) car.histDeliver[L] = car.delivered ? 1 : 0;
+          car.histLen++;
+        }
+        car.hitWall = hitWall;
+        applyTileEffects(car, s.trk, nxA[i], nyA[i], s.mode.winCondition === WIN_EVENT_COUNT);
+        if (wasStuck[i]) car.stuck = false;
+      }
+    }
+
+    // ---------------- ranking
+    function rankCars(s) {
+      const n = s.cars.length;
+      const order = new Array(n).fill(0);
+      const tie = s.cars.map(c => pseudoRandom(mixSeed(s.cfg.seed, Number(BigInt.asUintN(32, c.id))), 1024));
+      if (s.mode.winCondition === WIN_EVENT_COUNT) {
+        const deliverWin = s.mode.winEventClass === EV_DELIVER;
+        const tally = s.cars.map(c => (deliverWin ? c.delivers : c.harvests));
+        let f = 0;
+        for (let i = 0; i < n; i++) {
+          let p = f;
+          while (p > 0) {
+            const q = order[p - 1];
+            const goesAfter = tally[q] < tally[i] || (tally[q] === tally[i] && tie[q] > tie[i]);
+            if (!goesAfter) break;
+            order[p] = order[p - 1]; p--;
+          }
+          order[p] = i; f++;
+        }
+        return order;
+      }
+      let filled = 0;
+      for (let i = 0; i < n; i++) {
+        if (!s.cars[i].finished) continue;
+        let p = filled;
+        while (p > 0) {
+          const q = order[p - 1];
+          const goesAfter = s.cars[q].steps > s.cars[i].steps
+            || (s.cars[q].steps === s.cars[i].steps && tie[q] > tie[i]);
+          if (!goesAfter) break;
+          order[p] = order[p - 1]; p--;
+        }
+        order[p] = i; filled++;
+      }
+      const finCount = filled;
+      for (let i = 0; i < n; i++) {
+        if (s.cars[i].finished) continue;
+        const pi = progressAt(s.trk, s.cars[i].x, s.cars[i].y);
+        let p = filled;
+        while (p > finCount) {
+          const q = order[p - 1];
+          const pq = progressAt(s.trk, s.cars[q].x, s.cars[q].y);
+          const goesAfter = pq < pi || (pq === pi && tie[q] > tie[i]);
+          if (!goesAfter) break;
+          order[p] = order[p - 1]; p--;
+        }
+        order[p] = i; filled++;
+      }
+      return order;
+    }
+
+    // ---------------- rewards + Q-update
+    function actionReward(s, car, rank, lastTileIdx, tileIdx, hitWall, actionIndex, totalActions) {
+      let reward = 0;
+      if (car.finished && actionIndex + 1 === totalActions) {
+        if (rank === 0) reward += 100; else if (rank === 1) reward += 50; else if (rank === 2) reward += 25;
+        reward += Math.floor((100 * s.trk.fastest) / totalActions);
+      }
+      if (hitWall) reward += -8;
+      if (TT.isSticky(s.trk.tiles[tileIdx])) reward += -5;
+      const delta = s.trk.progress[tileIdx] - s.trk.progress[lastTileIdx];
+      if (delta === 0) reward += -1;
+      else if (delta < 0) {
+        let p = s.trk.progress[lastTileIdx];
+        if (p < 1) p = 1;
+        reward += -1 * p;
+      } else reward += s.trk.progress[tileIdx];
+      return reward;
+    }
+    function eventReward(s, car, i, ev) {
+      let amt, payee, hist, team;
+      if (ev === EV_SMASH) { amt = s.mode.smashReward; payee = s.mode.smashPayee; hist = car.histCrate; team = s.smashPerTick; }
+      else if (ev === EV_HIT) { amt = s.mode.hitReward; payee = s.mode.hitPayee; hist = car.histHit; team = []; }
+      else if (ev === EV_HARVEST) { amt = s.mode.harvestReward; payee = s.mode.harvestPayee; hist = car.histHarvest; team = s.harvestPerTick; }
+      else { amt = s.mode.deliverReward; payee = s.mode.deliverPayee; hist = car.histDeliver; team = s.deliverPerTick; }
+      hist = hist || [];
+      if (amt === 0) return 0;
+      if (payee === PAYEE_TEAM) return i < team.length ? amt * team[i] : 0;
+      return (i < hist.length && hist[i] !== 0) ? amt : 0;
+    }
+    function defCredit(car, mode, i) {
+      const hd = car.histDef || [];
+      if (mode.hitPenalty === 0 || i >= hd.length) return 0;
+      const d = hd[i];
+      if (d === 1) return -mode.hitPenalty;
+      if (d === 2) return mode.hitPenalty;
+      return 0;
+    }
+    function applyQUpdates(s, order) {
+      const n = s.cars.length;
+      for (let c = 0; c < n; c++) {
+        const car = s.cars[c];
+        let rank = 0;
+        for (let r = 0; r < n; r++) if (order[r] === c) { rank = r; break; }
+        const len = car.histLen;
+        const finalTile = car.y * s.trk.w + car.x;
+        if (car.kind !== 0) {
+          for (let ii = len; ii > 0; ii--) {
+            const i = ii - 1;
+            const terminal = i + 1 >= len;
+            let reward;
+            if (car.kind >= 3) {
+              const toTile = terminal ? finalTile : car.histTile[i + 1];
+              reward = actionReward(s, car, rank, car.histTile[i], toTile, (car.histAct[i] & 0x80) !== 0, i, len);
+            } else {
+              const lastTileIdx = i === 0 ? finalTile : car.histTile[i - 1];
+              reward = actionReward(s, car, rank, lastTileIdx, car.histTile[i], car.hitWall, i, len);
+            }
+            reward += eventReward(s, car, i, EV_SMASH);
+            reward += eventReward(s, car, i, EV_HIT);
+            reward += eventReward(s, car, i, EV_HARVEST);
+            reward += eventReward(s, car, i, EV_DELIVER);
+            reward += defCredit(car, s.mode, i);
+            const active = activeFrom(car.histHash[i], car.histExt[i]);
+            const nextActive = terminal ? [] : activeFrom(car.histHash[i + 1], car.histExt[i + 1]);
+            if (car.kind === 1) trainStepLinear(car.model, active, car.histAct[i], reward, terminal, nextActive, s.cfg.alphaPpm);
+            else if (car.kind === 2) trainStepMLPk(car.model, active, car.histAct[i], reward, terminal, nextActive, s.cfg.alphaPpm, s.cfg.nnTrainMask, 2);
+            else trainStepMLPk(car.model, active, car.histAct[i] & 0x0F, reward, terminal, nextActive, s.cfg.alphaPpm, s.cfg.nnTrainMask, car.kind);
+          }
+          flushModel(E.nnW.get(idKey(car.id)), car.model, car.kind);
+          continue;
+        }
+        const table = qTableOf(car.id);
+        for (let ii = len; ii > 0; ii--) {
+          const i = ii - 1;
+          const hash = car.histHash[i];
+          const action = car.histAct[i];
+          const lastTileIdx = i === 0 ? finalTile : car.histTile[i - 1];
+          let reward = actionReward(s, car, rank, lastTileIdx, car.histTile[i], car.hitWall, i, len);
+          reward += eventReward(s, car, i, EV_SMASH);
+          reward += eventReward(s, car, i, EV_HIT);
+          reward += eventReward(s, car, i, EV_HARVEST);
+          reward += eventReward(s, car, i, EV_DELIVER);
+          const cur = table.get(hash);
+          const q = cur ? cur.slice() : [0, 0, 0, 0];
+          const oldValue = BigInt(q[action]);
+          let nextMax = 0;
+          if (i + 1 < len) {
+            const nh = car.histHash[i + 1];
+            let nq = [0, 0, 0, 0];
+            const wn = table.get(nh);
+            if (wn) nq = wn;
+            else { const ci = cacheFind(car, nh); if (ci !== -1) nq = car.cacheQ[ci]; }
+            nextMax = nq[0];
+            for (let k = 1; k < 4; k++) if (nq[k] > nextMax) nextMax = nq[k];
+          }
+          const alpha = BigInt(s.cfg.alphaPpm);
+          const new1e6 = oldValue * PPM
+            + bdiv(alpha * (BigInt(reward) * PPM + GAMMA * BigInt(nextMax) - oldValue * PPM), PPM);
+          let rounded = bdiv(new1e6 + (new1e6 >= 0n ? 500000n : -500000n), PPM);
+          if (rounded > 127n) rounded = 127n;
+          if (rounded < -128n) rounded = -128n;
+          q[action] = Number(rounded);
+          table.set(hash, q.slice());
+          const ci2 = cacheFind(car, hash);
+          if (ci2 !== -1) car.cacheQ[ci2] = q;
+          else cachePush(car, hash, q);
+        }
+      }
+    }
+
+    // ---------------- snapshot
+    function writeSnapshot(s) {
+      for (const car of s.cars) {
+        let f = car.finished ? 1 : 0;
+        if (car.stuck) f |= 2;
+        if (car.hitWall) f |= 4;
+        if (car.crateSmash) f |= 8;
+        f |= car.lastAction << 4;
+        s.pbp[s.pbpLen++] = car.x & 0xFF;
+        s.pbp[s.pbpLen++] = car.y & 0xFF;
+        s.pbp[s.pbpLen++] = f & 0xFF;
+      }
+    }
+
+    // ---------------- runRace
+    function runRace(player, carIds, trackId, cfgIn) {
+      const s = { tick: 0, duelRandomMask: 0, duelFreezeMask: 0, duelForce: [0, 0, 0, 0, 0, 0, 0, 0] };
+      s.cfg = normCfg(cfgIn);
+      s.duelNoLearnMask = s.cfg.noLearnMask;
+      if (s.cfg.maxTicks === 0) s.cfg.maxTicks = MAX_TICKS;
+      else if (s.cfg.maxTicks > MAX_RACE_TICKS_BOUND) s.cfg.maxTicks = MAX_RACE_TICKS_BOUND;
+      if (s.cfg.alphaPpm === 0) s.cfg.alphaPpm = DEFAULT_ALPHA_PPM;
+      s.mode = buildMode(s.cfg);
+      s.trk = E.getTrack(trackId);
+      const tiles = s.trk.tiles, tn = tiles.length;
+      let hasCrate = false, hasPlot = false, hasItem = false;
+      for (let i = 0; i < tn; i++) {
+        const b = tiles[i];
+        if (isCrate(b)) hasCrate = true;
+        else if (TT.isPlot(b)) hasPlot = true;
+        else if (s.mode.carryEnabled && TT.isPickupItem(b)) hasItem = true;
+      }
+      s.crateIntact = hasCrate ? Uint8Array.from(tiles, b => (isCrate(b) ? 1 : 0)) : new Uint8Array(0);
+      s.plotState = hasPlot ? new Uint8Array(tn) : new Uint8Array(0);
+      s.plotTendTick = hasPlot ? new Array(tn).fill(0) : [];
+      s.itemPresent = hasItem ? Uint8Array.from(tiles, b => (TT.isPickupItem(b) ? 1 : 0)) : new Uint8Array(0);
+
+      const n = carIds.length;
+      if (!(n >= 1 && n <= 8)) throw new Error('cars');
+      const numStarts = s.trk.starts.length / 2;
+      const perm = Array.from({ length: n }, (_, i) => i);
+      for (let i = n - 1; i > 0; i--) {
+        const j = pseudoRandom(mixSeed(s.cfg.seed, u32(0x51075 + i)), i + 1);
+        [perm[i], perm[j]] = [perm[j], perm[i]];
+      }
+      let startOff = 0;
+      if (s.cfg.training && numStarts > 1 && s.trk.equidistantStarts) startOff = s.cfg.seed % numStarts;
+      const mt = s.cfg.maxTicks;
+      s.cars = [];
+      for (let i = 0; i < n; i++) {
+        const id = BigInt(carIds[i]);
+        const si = (perm[i] + startOff) % numStarts;
+        const x = s.trk.starts[si * 2], y = s.trk.starts[si * 2 + 1];
+        const car = {
+          id, x, y, stuck: false, finished: false, hitWall: false, steps: 0, lastAction: 0,
+          speed: TT.speed(tileByte(s.trk, x, y)),
+          histLen: 0, histHash: new Array(mt).fill(0), histAct: new Array(mt).fill(0), histTile: new Array(mt).fill(0),
+          cacheLen: 0, cacheCap: mt * 2, cacheHash: [], cacheQ: [], cacheExt: [],
+          rpsLastOpp: s.cfg.duelGame === 1 ? 8 : 3, kind: 0, model: null, histExt: [],
+          crateSmash: false, heading: 1, histCrate: null,
+          hp: 0, dmOut: false, hitDealt: false, hits: 0, outTick: 0, histHit: null,
+          dmDodge: false, dmStun: false, defTick: 0, histDef: null,
+          harvested: false, harvests: 0, histHarvest: null, rams: 0,
+          carrying: false, delivered: false, pickups: 0, delivers: 0, histDeliver: null, drafts: 0,
+        };
+        if (s.mode.smashReward !== 0) car.histCrate = new Array(mt).fill(0);
+        if (s.mode.harvestReward !== 0) car.histHarvest = new Array(mt).fill(0);
+        if (s.mode.deliverReward !== 0) car.histDeliver = new Array(mt).fill(0);
+        if (s.mode.carHp > 0) {
+          car.hp = s.mode.carHp;
+          if (s.mode.hitReward !== 0) car.histHit = new Array(mt).fill(0);
+          if (s.mode.hitPenalty !== 0) car.histDef = new Array(mt).fill(0);
+        }
+        car.kind = kindOf(id);
+        if (car.kind !== 0) {
+          car.model = loadModel(E.nnW.get(idKey(id)), car.kind);
+          car.histExt = new Array(mt).fill(0);
+        }
+        s.cars.push(car);
+      }
+      s.pbp = new Uint8Array((mt + 1) * n * 3); s.pbpLen = 0;
+      s.rps = new Uint8Array(mt * 3 * (n < 2 ? 1 : n - 1)); s.rpsLen = 0;
+      s.smashPerTick = (s.mode.smashReward !== 0 && s.mode.smashPayee === PAYEE_TEAM) ? new Array(mt + 1).fill(0) : [];
+      s.harvestPerTick = (s.mode.harvestReward !== 0 && s.mode.harvestPayee === PAYEE_TEAM) ? new Array(mt + 1).fill(0) : [];
+      s.deliverPerTick = (s.mode.deliverReward !== 0 && s.mode.deliverPayee === PAYEE_TEAM) ? new Array(mt + 1).fill(0) : [];
+      writeSnapshot(s);
+      const elim = s.mode.winCondition === WIN_ELIMINATION;
+      const eventCount = s.mode.winCondition === WIN_EVENT_COUNT;
+      while (s.tick < s.cfg.maxTicks) {
+        let allDone = true;
+        for (let i = 0; i < n; i++) if (!s.cars[i].finished && !(elim && s.cars[i].dmOut)) { allDone = false; break; }
+        if (allDone && !eventCount) break;
+        simulateTick(s);
+        s.tick++;
+        writeSnapshot(s);
+      }
+      const order = rankCars(s);
+      if (s.cfg.training) applyQUpdates(s, order);
+      const pbp = s.pbp.slice(0, s.pbpLen), rps = s.rps.slice(0, s.rpsLen);
+      let subjectRank = 0;
+      for (let r = 0; r < n; r++) if (order[r] === 0) { subjectRank = r; break; }
+      // LastRace is a STORAGE slot per player: the per-mode readouts below are
+      // only (re)written when their mode ran, so a race that does not arm a mode
+      // leaves the PREVIOUS race's readout in place (getLastRaceRams etc. read
+      // stale data) — mirrored exactly, the harness compares those getters.
+      const prev = E.lastRace.get(String(player).toLowerCase());
+      const lr = {
+        tierTag: s.cfg.tierTag, training: s.cfg.training, ticks: s.tick, numCars: n, subjectRank,
+        replayHash: replayHash(pbp, rps),
+        rankIdx: order.slice(), steps: s.cars.map(c => c.steps), finishedFlags: s.cars.map(c => (c.finished ? 1 : 0)),
+        dmHits: [], dmAlive: [], dmOutTick: [], harvests: [], rams: [], pickups: [], delivers: [], drafts: [],
+      };
+      if (prev) for (const k of ['dmHits', 'dmAlive', 'dmOutTick', 'harvests', 'rams', 'pickups', 'delivers', 'drafts']) lr[k] = prev[k];
+      if (s.mode.winCondition === WIN_ELIMINATION) {
+        lr.dmHits = s.cars.map(c => c.hits); lr.dmAlive = s.cars.map(c => (c.dmOut ? 0 : 1)); lr.dmOutTick = s.cars.map(c => c.outTick);
+      }
+      if (s.mode.winCondition === WIN_EVENT_COUNT) lr.harvests = s.cars.map(c => c.harvests);
+      if (s.mode.ramEnabled) lr.rams = s.cars.map(c => c.rams);
+      if (s.mode.carryEnabled) { lr.pickups = s.cars.map(c => c.pickups); lr.delivers = s.cars.map(c => c.delivers); }
+      if (s.mode.draftEnabled) lr.drafts = s.cars.map(c => c.drafts);
+      const replay = {
+        player, ticks: s.tick, numCars: n, pbp, rps,
+        modeFlags: replayModeFlags(s.mode), ripenTicks: s.mode.ripenTicks,
+      };
+      E.lastRace.set(String(player).toLowerCase(), Object.assign({ replay }, lr));
+      E.events.push(replay);
+      return {
+        subjectRank, subjectFinished: s.cars[0].finished, subjectSteps: s.cars[0].steps,
+        replay, lastRace: lr, order,
+        cars: s.cars.map(c => ({ id: c.id, x: c.x, y: c.y, finished: c.finished, steps: c.steps, kind: c.kind })),
+      };
+    }
+    E.runRace = runRace;
+    E.getLastRace = (player) => E.lastRace.get(String(player).toLowerCase()) || null;
+
+    // ---------------- brain management (QRaceEngine external surface)
+    E.tabular = qTableOf;
+    E.setTabular = (id, map) => { E.qTables.set(idKey(id), map); };
+    E.getBrain = (id) => {
+      const t = E.qTables.get(idKey(id)) || new Map();
+      const hashes = [], packed = [];
+      for (const [h, q] of t) {
+        hashes.push(h >>> 0);
+        packed.push(((q[0] & 0xFF) | ((q[1] & 0xFF) << 8) | ((q[2] & 0xFF) << 16) | ((q[3] & 0xFF) << 24)) >>> 0);
+      }
+      return { hashes, packed };
+    };
+    E.brainStats = (id) => {
+      const t = E.qTables.get(idKey(id)) || new Map();
+      const statesSeen = t.size;
+      if (statesSeen === 0) return { statesSeen: 0, avgConfPct: 0, wallStates: 0 };
+      let confSum = 0, wallStates = 0;
+      for (const [h, q] of t) {
+        let best = 0, bv = q[0];
+        for (let k = 1; k < 4; k++) if (q[k] > bv) { bv = q[k]; best = k; }
+        if (bv > 0) confSum += Math.floor(bv * 100 / 127);
+        if (((h >>> (best * 4)) & 0xF) === 0) wallStates++;
+      }
+      return { statesSeen, avgConfPct: Math.floor(confSum / statesSeen), wallStates };
+    };
+    E.resetBrain = (id) => {
+      const k = idKey(id), kind = kindOf(id);
+      if (kind !== 0) { initModel(E.nnW.get(k), kind, E.nnSeed.get(k) || 0); return; }
+      E.qTables.delete(k);
+    };
+    E.setBrainKind = (id, kind, seed) => {
+      if (kind > 4) throw new Error('kind');
+      const k = idKey(id);
+      E.qTables.delete(k);
+      E.brainKind.set(k, kind);
+      if (kind === 0) { E.nnW.delete(k); E.nnSeed.delete(k); return; }
+      E.nnSeed.set(k, seed >>> 0);
+      const w = E.nnW.get(k) || [];
+      initModel(w, kind, seed);
+      E.nnW.set(k, w);
+    };
+    E.getNNBrain = (id) => ({ kind: kindOf(id), words: (E.nnW.get(idKey(id)) || []).slice() });
+    E.setNNBrainWeights = (id, words) => {
+      const kind = kindOf(id);
+      if (kind === 0) throw new Error('not nn');
+      if (words.length !== paramsOf(kind).nWords) throw new Error('len');
+      E.nnW.set(idKey(id), words.map(w => BigInt(w)));
+    };
+    function promoteGeneric(parentId, childId, seed, fromKind) {
+      if (kindOf(parentId) !== fromKind) throw new Error('parent kind');
+      const dst = promoteModel(loadModel(E.nnW.get(idKey(parentId)), fromKind), fromKind);
+      const k = idKey(childId), toKind = fromKind + 1;
+      E.qTables.delete(k);
+      E.brainKind.set(k, toKind);
+      E.nnSeed.set(k, seed >>> 0);
+      const w = E.nnW.get(k) || [];
+      initModel(w, toKind, seed);
+      flushModel(w, dst, toKind);
+      E.nnW.set(k, w);
+    }
+    E.promoteBrain = (p, c, seed) => promoteGeneric(p, c, seed, 2);
+    E.promoteToDodge = (p, c, seed) => promoteGeneric(p, c, seed, 3);
+    E.breedBrains = (parentA, parentB, childId, seed, mutatePct, inheritPct) => {
+      seed = seed >>> 0;
+      const ka = kindOf(parentA);
+      if (ka !== 0 || kindOf(parentB) !== 0) {
+        if (!(ka === kindOf(parentB) && ka === kindOf(childId))) throw new Error('brain kind mismatch');
+        const child = nnBreed(loadModel(E.nnW.get(idKey(parentA)), ka), loadModel(E.nnW.get(idKey(parentB)), ka), ka, seed, mutatePct);
+        flushModel(E.nnW.get(idKey(childId)), child, ka);
+        return;
+      }
+      if (kindOf(childId) !== 0) throw new Error('brain kind mismatch');
+      // wipe the child FIRST (as the contract does), then read the parents'
+      // tables LIVE: a parent that IS the child therefore reads the (growing)
+      // child table, exactly like qStates/qTable storage reads in Solidity.
+      E.qTables.delete(idKey(childId));
+      const child = qTableOf(childId);
+      const tbl = (id) => E.qTables.get(idKey(id)) || new Map();
+      const A = tbl(parentA), B = tbl(parentB);
+      const inherit = (from, other, flip) => {
+        for (const [h, qFrom] of from) {             // live iteration == live st.length
+          if (!flip && other.has(h)) continue;
+          if (inheritPct < 100 && pseudoRandom(mixSeed((seed ^ 0xA11CE) >>> 0, h), 100) >= inheritPct) continue;
+          let q;
+          if (flip && other.has(h)) q = (pseudoRandom(mixSeed(seed, h), 2) === 0 ? qFrom : other.get(h)).slice();
+          else q = qFrom.slice();
+          const ms = mixSeed((seed ^ 0xBEEF) >>> 0, h);
+          if (mutatePct > 0 && pseudoRandom(ms, 100) < mutatePct) {
+            const a = pseudoRandom(ms >>> 8, 4);
+            let v = q[a] + pseudoRandom(ms >>> 16, 21) - 10;
+            if (v > 127) v = 127; if (v < -128) v = -128;
+            q[a] = v;
+          }
+          child.set(h, q);
+        }
+      };
+      inherit(A, B, true);    // A's states (coin-flip vs B)
+      inherit(B, A, false);   // B-only states
+    };
+    E.getRpsBrain = (id) => {
+      const table = [0, 1, 2, 3].map(st => rpsRow(id, st).slice());
+      const k = idKey(id);
+      return { table, wins: E.rpsWins.get(k) || 0, losses: E.rpsLosses.get(k) || 0, draws: E.rpsDraws.get(k) || 0 };
+    };
+    E.getBlotBrain = (id) => {
+      const table = [0, 1, 2, 3, 4, 5, 6, 7, 8].map(st => blotRow(id, st).slice());
+      const k = idKey(id);
+      return { table, wins: E.rpsWins.get(k) || 0, losses: E.rpsLosses.get(k) || 0, draws: E.rpsDraws.get(k) || 0 };
+    };
+    E.nnQRow = (id, hash) => {
+      const kind = kindOf(id);
+      if (!(kind === 1 || kind === 2)) throw new Error('use nnQRow9');
+      const m = loadModel(E.nnW.get(idKey(id)), kind), active = activeFromHash(hash);
+      return toQRow(kind === 1 ? forwardLinear(m, active) : forwardMLPk(m, active, 2).q, 0xF);
+    };
+    E.nnQRow9 = (id, hash) => {
+      if (kindOf(id) !== 3) throw new Error('not kind3');
+      return toQRow(forwardMLPk(loadModel(E.nnW.get(idKey(id)), 3), activeFromHash(hash), 3).q, 0x1FF);
+    };
+    E.nnQRow10 = (id, hash) => {
+      if (kindOf(id) !== 4) throw new Error('not kind4');
+      return toQRow(forwardMLPk(loadModel(E.nnW.get(idKey(id)), 4), activeFromHash(hash), 4).q, 0x3FF);
+    };
+    E.duelOnce = (idA, idB, seed, duelGame, bo3, randomMask, freezeMask, noLearnMask, forceA, forceB) => {
+      const s = {
+        cfg: normCfg({ duelGame, bo3Duels: bo3 }), duelRandomMask: randomMask, duelFreezeMask: freezeMask,
+        duelNoLearnMask: noLearnMask, duelForce: [forceA, forceB, 0, 0, 0, 0, 0, 0],
+      };
+      const init = duelGame === 1 ? 8 : 3;
+      s.cars = [{ id: BigInt(idA), rpsLastOpp: init }, { id: BigInt(idB), rpsLastOpp: init }];
+      return rpsDuel(s, 0, 1, seed >>> 0);
+    };
+    E.stateHash = (trackId, x, y, speed) => stateHash(E.getTrack(trackId), x, y, speed);
+    return E;
+  }
+
+  const RACE_REPLAY_SIG = 'RaceReplay(address,uint16,uint8,bytes,bytes,uint8,uint8)';
+  const RACE_REPLAY_SIG_V1 = 'RaceReplay(address,uint16,uint8,bytes,bytes)';
+  return {
+    createEngine, buildTrackBytes, applyMode, buildMode, stateHash, TileTable: TT,
+    keccak256, toHex, replayHash, pseudoRandom, mixSeed,
+    topic: (sig) => toHex(keccak256(utf8(sig))),
+    RACE_REPLAY_SIG, RACE_REPLAY_SIG_V1,
+    nn: { initModel, loadModel, flushModel, activeFrom, activeFromHash, forwardLinear, forwardMLPk, toQRow,
+          trainStepLinear, trainStepMLPk, nnBreed, promoteModel, LAYOUT },
+    constants: { WIN_FINISH_ORDER, WIN_ELIMINATION, WIN_EVENT_COUNT, EV_SMASH, EV_HIT, EV_HARVEST, EV_DELIVER,
+                 DEFAULT_RIPEN_TICKS, MAX_TICKS, CRATE, NOVA_CRATE, HURDLE, PLOT, PICKUP_ITEM, BELT },
+  };
+})();
+ENGINE.chain = QRACE_CHAIN;
 if (typeof module !== 'undefined') module.exports = ENGINE;

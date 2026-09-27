@@ -488,15 +488,33 @@ const RPC = (() => {
       subjectRank: rankIdx.indexOf(0),
       pbp: Array.from(pbp), rps, rankIdx: Array.from(rankIdx), steps,
       finishedFlags: Array.from(finishedFlags),
+      // RaceReplay render-mode tail: a legacy-twin race arms no L2 mode, and the
+      // chain's buildMode reports the DEFAULT ripen timer for every such race.
+      modeFlags: 0, ripenTicks: ENGINE.chain.constants.DEFAULT_RIPEN_TICKS,
+      replayHash: ENGINE.chain.replayHash(pbp, rps),
+    };
+  }
+  /// ENGINE.chain result -> the same S.lastRace shape. The replay bytes, rank
+  /// order, modeFlags/ripenTicks and replayHash are exactly what QRaceEngine
+  /// would emit/store for this race (byte-exact core, see test/demo-parity.js).
+  function encodeChainRace(res) {
+    const lr = res.lastRace, rp = res.replay;
+    return {
+      tierTag: lr.tierTag, training: lr.training, ticks: lr.ticks, numCars: lr.numCars,
+      subjectRank: lr.subjectRank, pbp: Array.from(rp.pbp), rps: Array.from(rp.rps),
+      rankIdx: lr.rankIdx.slice(), steps: lr.steps.slice(), finishedFlags: lr.finishedFlags.slice(),
+      modeFlags: rp.modeFlags, ripenTicks: rp.ripenTicks, replayHash: lr.replayHash,
     };
   }
   // Mirrors the 2026-09-01 QRaceEngine surface: replay bytes moved out of the
-  // tuple into the RaceReplay event; slot 5 is now the replayHash commitment
-  // (the demo has no keccak — 0 stands in; the UI never verifies it locally).
+  // tuple into the RaceReplay event; slot 5 is now the replayHash commitment —
+  // keccak256(abi.encode(pbp, rps)), computed with ENGINE.chain's keccak (older
+  // saves without it are hashed lazily).
   function lastRaceTuple() {
     const lr = S.lastRace;
     if (!lr) return [0, false, 0, 0, 0, 0n, new Uint8Array(0), [], new Uint8Array(0)];
-    return [lr.tierTag, lr.training, lr.ticks, lr.numCars, lr.subjectRank, 0n,
+    if (!lr.replayHash) lr.replayHash = ENGINE.chain.replayHash(lr.pbp || [], lr.rps || []);
+    return [lr.tierTag, lr.training, lr.ticks, lr.numCars, lr.subjectRank, BigInt(lr.replayHash),
             Uint8Array.from(lr.rankIdx), lr.steps, Uint8Array.from(lr.finishedFlags)];
   }
 
@@ -702,6 +720,26 @@ const RPC = (() => {
     }
     return WS_TRACKS[idx];
   }
+
+  // ---- byte-exact chain core (ENGINE.chain) for creator content ------------
+  // Workshop tracks are CREATOR content: they may carry P2/P3/L2 bytes (crate
+  // 0xF0/0xF1, hurdle 0xE0, plot 0xD0, item 0x90 / deposit 0xA0, reserved
+  // 0x50..0xC0) that the legacy twin above cannot represent (tilesToGrid reads
+  // a hurdle as a speed-14 boost). They therefore validate and race on
+  // ENGINE.chain — the byte-exact QRaceEngine/TrackManager port verified by
+  // test/DemoParity.t.sol + test/demo-parity.js — so getTrack serves the RAW
+  // bytes the UI's L2 renderer expects and the race is the one the chain runs
+  // (Workshop.race: 2 cars, D17 Lane Blotto duels, eps [pet, 3]). Tier / daily /
+  // ghost / arena races stay on the legacy twin (the shipped rival roster was
+  // tuned there); tabular brains are the SAME Map<hash,int8[4]> in both cores.
+  const CHAIN = ENGINE.chain.createEngine();
+  const WS_CHAIN = {};       // tile-content key -> chain trackId in CHAIN (rebuilt on demand)
+  function wsChainTrack(idx) {
+    const e = S.workshop[idx];
+    const key = e.w + 'x' + e.h + ':' + e.tiles.join(',');   // content-keyed: survives a save reset
+    if (WS_CHAIN[key] === undefined) WS_CHAIN[key] = CHAIN.addTrack(e.w, e.h, e.tiles);
+    return WS_CHAIN[key];
+  }
   /// Mirrors src/MazeGen.sol Learnability.{stateHash,aliasCap,aliasPct} exactly
   /// (the paint-aware fix that HAS landed on-chain): paint byte 0x00 hashes as a
   /// distinct observation (flag 6), the cap is 40 when the track carries BOTH a
@@ -810,6 +848,23 @@ const RPC = (() => {
     ], { training: false, raceEpsilons: eps, seed: rnd32() });
     S.lastRace = encodeRace(res, tag, false, ids);
     return res;
+  }
+
+  /// Workshop.race on the byte-exact chain core: the caller's pet vs the Ghost
+  /// pack champion, eps [pet nerves, 3], D17 Lane Blotto duels, tierTag 201,
+  /// retired pets race with a frozen duel brain (noLearnMask bit 0). Tabular
+  /// brains are bound by reference (non-training: nothing is written back).
+  function wsChainRace(idx) {
+    const oppId = memberId(S.ghostPack.championIdx % PACK_SIZE);
+    const slot = memberSlotOf(oppId);
+    CHAIN.setTabular(PLAYER_ID, BRAIN);
+    CHAIN.setTabular(oppId, PACK[slot]);
+    const res = CHAIN.runRace(DEMO_ADDR, [PLAYER_ID, oppId], wsChainTrack(idx), {
+      training: false, raceEps: [raceEpsPct(), 3], seed: rnd32(), tierTag: 201, duelGame: 1,
+      noLearnMask: isActiveRetired() ? 1 : 0,
+    });
+    S.lastRace = encodeChainRace(res);
+    return { cars: res.cars.map(c => ({ id: Number(c.id), finished: c.finished, steps: c.steps })) };
   }
 
   /// Mirror of PocketGP._epsWithConditions: mood-nerves + today's weather, minus
@@ -1096,6 +1151,11 @@ const RPC = (() => {
                 [0xA000 + i * 16, 0xA001 + i * 16, 0xA002 + i * 16]];
       }
       case SEL.getTrack: {
+        if (args[0] >= 800 && args[0] < 900 && S.workshop[args[0] - 800]) {
+          // creator content: serve the RAW tile bytes + TrackManager-exact BFS
+          const ct = CHAIN.getTrack(wsChainTrack(args[0] - 800));
+          return [ct.w, ct.h, ct.fastest, Uint8Array.from(ct.tiles), Uint8Array.from(ct.progress), Uint8Array.from(ct.starts)];
+        }
         const t = args[0] >= 900 ? dailyTrack() : args[0] >= 800 ? wsTrack(args[0] - 800) : TRACKS[args[0]];
         const w = t.width, h = t.height;
         const tiles = new Uint8Array(w * h), prog = new Uint8Array(w * h);
@@ -1118,7 +1178,7 @@ const RPC = (() => {
       case SEL.wsCheck: {
         const w = args[0], h = args[1], tiles = toBytes(args[2]);
         try {
-          ENGINE.buildTrack(tilesToGrid(tiles, w, h), 'chk', 0);   // solvability
+          ENGINE.chain.buildTrackBytes(w, h, tiles);   // solvability (TrackManager.addTrack, byte-exact)
           const { pct, cap } = aliasBytes(tiles, w, h);
           return [pct, pct <= cap];
         } catch (e) { return [100, false]; }
@@ -1419,7 +1479,7 @@ const RPC = (() => {
         S.wsPublishedToday[d] = (S.wsPublishedToday[d] || 0);
         if (S.wsPublishedToday[d] >= 5) throw new Error('daily publish limit');
         let track;
-        try { track = ENGINE.buildTrack(tilesToGrid(tiles, w, h), 'ws', 0); }
+        try { track = ENGINE.chain.buildTrackBytes(w, h, tiles); }   // TrackManager.addTrack gates
         catch (e) { throw new Error('unsolvable: ' + e.message); }
         const { pct: a, cap } = aliasBytes(tiles, w, h);
         if (a > cap) throw new Error('too aliased (' + a + '% > ' + cap + '%)');
@@ -1427,7 +1487,7 @@ const RPC = (() => {
         S.workshop.push({
           author: 'you', name, tiles: Array.from(tiles), w, h,
           attempts: 0, finishes: 0, racers: [], bestSteps: 0,
-          aliasPct: a, par: track.fastestTickTime, createdAt: nowSec(), earned: 0,
+          aliasPct: a, par: track.fastest, createdAt: nowSec(), earned: 0,
         });
         break;
       }
@@ -1443,7 +1503,7 @@ const RPC = (() => {
         S.bytes -= RACE_FEE;
         if (e.author === 'you') S.bytes += AUTHOR_SHARE;
         e.earned = (e.earned || 0) + AUTHOR_SHARE;
-        const res = headToHead(wsTrack(idx), 201, 201);
+        const res = wsChainRace(idx);
         const me = res.cars.find(c => c.id === PLAYER_ID);
         e.attempts++;
         if (!e.racers.includes('you')) e.racers.push('you');
@@ -1691,19 +1751,28 @@ const RPC = (() => {
   const STUD_LISTED_TOPIC = '0x091a341c318fde8d329cc1912817f3011aed7b7395c6b3253514b322b822987c';
   // Bred(child, stud, dam, generation, studFeePaid): topics[1..3] = child/stud/dam.
   const BRED_TOPIC = '0x1d39e96174146c9fdae7bf16d5f218ec28e21c96490b720d88d0a26252e34877';
-  // RaceReplay(player, ticks, numCars, pbp, rps) — the demo log carries the
-  // replay bytes PRE-DECODED (pbp/rps fields, no ABI data hex); app.js takes
-  // that branch when RPC.decode is absent, same convention as the stud logs.
-  const RACE_REPLAY_TOPIC = '0xea4d1c3ab79df1d4a24087b4dbd141dfb3e8ff944e9abc3115bf08d597d24a91';
+  // RaceReplay(player, ticks, numCars, pbp, rps, modeFlags, ripenTicks) — the
+  // demo log carries every field PRE-DECODED (ticks/numCars/pbp/rps/modeFlags/
+  // ripenTicks, no ABI data hex); app.js takes that branch when RPC.decode is
+  // absent, same convention as the stud logs. Both the current topic
+  // (keccak "RaceReplay(address,uint16,uint8,bytes,bytes,uint8,uint8)") and the
+  // pre-2026-09-27 5-field topic are answered, so the demo keeps working whichever
+  // constant the UI carries.
+  const RACE_REPLAY_TOPIC = ENGINE.chain.topic(ENGINE.chain.RACE_REPLAY_SIG);
+  const RACE_REPLAY_TOPIC_V1 = '0xea4d1c3ab79df1d4a24087b4dbd141dfb3e8ff944e9abc3115bf08d597d24a91';
   async function rpc(method, params) {
     if (method === 'eth_getLogs') {
       const topic = (n) => '0x' + BigInt(n).toString(16).padStart(64, '0');
       const want = (params && params[0] && params[0].topics && params[0].topics[0]) || STUD_LISTED_TOPIC;
-      if (want === RACE_REPLAY_TOPIC) {
+      if (want === RACE_REPLAY_TOPIC || want === RACE_REPLAY_TOPIC_V1) {
         const lr = S.lastRace;
         if (!lr) return [];
-        return [{ topics: [RACE_REPLAY_TOPIC, topic(BigInt(DEMO_ADDR))],
-                  pbp: Array.from(lr.pbp), rps: Array.from(lr.rps) }];
+        return [{ topics: [want, topic(BigInt(DEMO_ADDR))],
+                  ticks: lr.ticks, numCars: lr.numCars,
+                  pbp: Array.from(lr.pbp), rps: Array.from(lr.rps),
+                  // older saves predate the tail: a legacy race arms no mode
+                  modeFlags: lr.modeFlags | 0,
+                  ripenTicks: lr.ripenTicks === undefined ? ENGINE.chain.constants.DEFAULT_RIPEN_TICKS : lr.ripenTicks }];
       }
       if (want === BRED_TOPIC) {
         // Synthesize a Bred log per lineage entry (player-bred children AND the

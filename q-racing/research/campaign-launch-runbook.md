@@ -60,8 +60,11 @@ campaign goes live.
   (finding #31) but not registered as venue content; PAIRMERGE
   requires venue maxTicks=60.
 - UI: DEV-NOTES.md queue (birth animation, lever readouts, slot
-  board, tree view, policy heatmap); demo/engine.js JS twin does not
-  mirror NN brains (and now kind 3).
+  board, tree view, policy heatmap). demo/engine.js now carries
+  ENGINE.chain — a byte-exact port of QRaceEngine (NN kinds 1-4,
+  kind 3/4 verbs, P2/P3, L2) verified 2026-09-27 by
+  test/DemoParity.t.sol + test/demo-parity.js (8 scenarios); the
+  tier/daily/ghost/arena demo races still run the legacy twin.
 - P3: S1 shipped (crates); S2 building (kind 3 + SHOOT/JUMP + mask +
   PROMOTE); S3 = W3/W4 content (w3-shooting-world.md drafted).
 - W5 Delivery: trialBarX10 is 12, MEASURED 2026-09-06 via the
