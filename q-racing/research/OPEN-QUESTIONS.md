@@ -10,6 +10,20 @@ deathmatch design). #14 jump-required venues: capability-flag, derived
 from CERTIFICATION (W-jump-certified = proven jumper; kind<3 = provably
 cannot jump). #2/#4/#12 = explanations owed, see conversation.
 
+RULINGS RECEIVED 2026-09-27: #3 genesis = the contract instantiator
+(owner) registers the three starter LINES; the lines are unowned brains,
+not pets — players mint their own bud of a line (Genesis.sol as built).
+Remaining work = wire Genesis pets into PocketGP + WorldCampaign. #4 M5
+flash-card = build it as its own quality-gated rung type (no decision
+needed). #5 Trials FREE FOREVER; world stake = NO cost beyond the 1 CDT
+bud fee. #7 8-pet paid races = BYTES entry, pooled prize to places
+(8 -> top 3) via WagerEscrow tournaments; free modes stay free. #8 8-pet
+GO, #10 co-op farming GO, #9 deathmatch GO pending the two semantics
+questions (duel preemption, target choice). #11 inverted Ghost: explained,
+awaiting go. OPEN: the 3% wager rake itself is being re-examined (owner
+questions its necessity) — rakeBps is owner-settable to 0 with no code
+change; protocol-share destination (BYTES vs RevenueDistributor) moot if 0.
+
 Everything that needs YOUR input, collected from all memos so the
 overnight run could proceed without it. Ordered roughly by how soon
 each blocks something.
