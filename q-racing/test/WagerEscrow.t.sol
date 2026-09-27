@@ -153,10 +153,10 @@ contract WagerEscrowTest is Test {
         assertEq(uint8(status), uint8(WagerEscrow.Status.Settled));
         assertFalse(tie);
         assertEq(widx, 0, "strong proposer (car A) wins FINISH_ORDER");
-        // pot 100, rake 3 (creatorless -> REV), payout 97 to alice
-        assertEq(token.balanceOf(alice), 950 + 97, "winner nets pot minus rake");
+        // pot 100, creatorless content -> rake 0 (owner ruling 2026-09-27)
+        assertEq(token.balanceOf(alice), 950 + 100, "winner takes the whole pot");
         assertEq(token.balanceOf(bob), 950, "loser down their stake");
-        assertEq(token.balanceOf(REV), 3, "creatorless rake routes to RevenueDistributor");
+        assertEq(token.balanceOf(REV), 0, "no protocol sink");
     }
 
     // ================================================== freeze invariant
@@ -269,6 +269,7 @@ contract WagerEscrowTest is Test {
         token.mint(bob, 1000);
         bytes32 sa = keccak256("fo1");
         bytes32 sb = keccak256("fo2");
+        pub.set(rung, TRACK_CREATOR); // a creator side, so the forfeit takes rake
         uint256 id = _propose(alice, strongCar, bob, 50, _finishOrder(0), sa);
         vm.prank(bob);
         escrow.accept(id, emptyCar, keccak256(abi.encodePacked(sb)));
@@ -284,8 +285,9 @@ contract WagerEscrowTest is Test {
         (,,,,WagerEscrow.Status st,, uint8 widx,,,) = escrow.getWager(id);
         assertEq(uint8(st), uint8(WagerEscrow.Status.Settled));
         assertEq(widx, 0, "the revealer (alice) wins by forfeit");
-        assertEq(token.balanceOf(alice), 950 + 97, "forfeit pays pot minus rake to the revealer");
-        assertEq(token.balanceOf(REV), 3, "rake still taken on a forfeit");
+        assertEq(token.balanceOf(alice), 950 + 98, "forfeit pays pot minus the track half to the revealer");
+        assertEq(token.balanceOf(TRACK_CREATOR), 2, "rake still taken on a forfeit (creator half only)");
+        assertEq(token.balanceOf(REV), 0, "no protocol sink");
     }
 
     function test_void_refund_when_neither_reveals() public {

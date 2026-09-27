@@ -12,6 +12,9 @@ import {Bytes} from "../src/Bytes.sol";
 import {MockCDT} from "../src/MockCDT.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {TrackData} from "../script/TrackData.sol";
+import {Treasury, ITreasurySink} from "../src/Treasury.sol";
+import {ITreasuryRecorder} from "../src/WorldLoops.sol";
+import {ContentBuilder} from "../script/ContentBuilder.sol";
 
 /// The UNIFICATION layer: per-world DAILY + wagerable GHOST (owner ruling
 /// 2026-09-05). Mirrors PocketGP's daily/ghost loops on the WorldCampaign world
@@ -432,5 +435,69 @@ contract WorldLoopsTest is Test {
         // a plain racing world still registers fine
         wl.registerWorldGhost(w1, 12345, true);
         assertTrue(wl.worldGhostLive(w1));
+    }
+
+    // ====================================================== TREASURY HOOK
+    // 2027-01-04 00:00 UTC is a Monday.
+    uint256 constant MONDAY = 20822 days;
+
+    function _treasury() internal returns (Treasury tr) {
+        tr = new Treasury(IERC20(address(cdt)));
+        tr.setRecorder(address(wl));
+        wl.setTreasury(ITreasuryRecorder(address(tr)));
+    }
+
+    function test_treasury_setOnce_ownerOnly() public {
+        Treasury tr = _treasury();
+        vm.expectRevert(WorldLoops.TreasuryAlreadySet.selector);
+        wl.setTreasury(ITreasuryRecorder(address(tr)));
+        vm.prank(address(0xBEEF));
+        vm.expectRevert(WorldLoops.NotOwner.selector);
+        wl.setTreasury(ITreasuryRecorder(address(0x1)));
+    }
+
+    function test_monday_daily_enters_pot_once_per_bud() public {
+        Treasury tr = _treasury();
+        _raise(0, 240);
+        vm.warp(MONDAY + 3 hours);
+        (bool ok,) = wl.claimDaily(w1, 0);
+        assertTrue(ok);
+        uint32 wk = tr.weekOf(block.timestamp);
+        (,,,, uint256 carId) = wc.budInfo(address(this), w1, 0);
+        assertEq(tr.entryOf(wk, carId), address(this), "Monday finisher entered");
+        wl.claimDaily(w1, 0); // same bud again: no double count
+        (uint32 n,,) = tr.weekInfo(wk);
+        assertEq(n, 1, "one entry per bud per week");
+    }
+
+    function test_nonMonday_or_dnf_daily_no_entry() public {
+        Treasury tr = _treasury();
+        _raise(0, 240);
+        _budOnly(3);
+        vm.warp(MONDAY + 1 days + 3 hours); // Tuesday
+        wl.claimDaily(w1, 0);
+        (uint32 n,,) = tr.weekInfo(tr.weekOf(block.timestamp));
+        assertEq(n, 0, "Tuesday: no pot entry");
+        vm.warp(MONDAY + 7 days + 3 hours); // next Monday, empty bud
+        (bool ok,) = wl.claimDaily(w1, 3);
+        if (!ok) {
+            (uint32 n2,,) = tr.weekInfo(tr.weekOf(block.timestamp));
+            assertEq(n2, 0, "a non-achieved daily never enters");
+        }
+    }
+
+    /// W6 Farm daily: scored on the world's OWN event class (EV_HARVEST).
+    function test_farm_daily_scores_harvests() public {
+        uint256 field = tm.addTrack(11, 8, ContentBuilder.farmFieldTiles());
+        uint256[] memory rungs = new uint256[](1);
+        rungs[0] = field;
+        uint32 farm = wc.registerWorldMode(rungs, _addRookieCopy(), true, 15, 100, 30, ContentBuilder.farmMode());
+        wl.registerDaily(farm, DAILY_REWARD, true);
+        wc.budFromPet(farm, 0, petId, 0xFA);
+        for (uint32 d; d < 400; d += 16) wc.train(farm, 0, 0, 16);
+        uint256 before = bytesTok.balanceOf(address(this));
+        (bool ok,) = wl.claimDaily(farm, 0);
+        assertTrue(ok, "a raised farm bud harvests on its daily");
+        assertEq(bytesTok.balanceOf(address(this)), before + DAILY_REWARD, "farm daily pays");
     }
 }

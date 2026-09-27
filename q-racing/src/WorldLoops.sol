@@ -4,6 +4,12 @@ pragma solidity ^0.8.26;
 import {QRaceEngine} from "./QRaceEngine.sol";
 import {Bytes} from "./Bytes.sol";
 import {WorldRegistry, ModeCfgLib, MS_WIN_FINISH_ORDER, MS_WIN_EVENT_COUNT} from "./WorldRegistry.sol";
+import {eventTally} from "./WorldCampaign.sol";
+
+/// The Treasury's Monday-pot entry hook (src/Treasury.sol).
+interface ITreasuryRecorder {
+    function recordDailyFinisher(uint256 carId, address payee) external returns (bool entered);
+}
 
 /// Read surface of WorldCampaign (src/WorldCampaign.sol) that WorldLoops needs:
 /// a bud's existence/carId (budInfo — keyed by player, so passing msg.sender
@@ -105,6 +111,13 @@ contract WorldLoops {
     Bytes public immutable token;
     address public owner;
 
+    /// SET-ONCE: the q-racing Treasury (owner ruling 2026-09-27). Every
+    /// ACHIEVED daily is reported; the Treasury enters the bud into that week's
+    /// yield pot iff it is Monday (UTC) and the bud has not entered yet this
+    /// week. Unset (0) => dailies run exactly as before.
+    ITreasuryRecorder public treasury;
+    error TreasuryAlreadySet();
+
     // --- DAILY per world ----------------------------------------------------
     mapping(uint32 => uint256) public dailyReward;   // worldId => BYTES on finish
     mapping(uint32 => bool) public dailyLive;
@@ -180,6 +193,11 @@ contract WorldLoops {
     }
 
     // ---------------------------------------------------------------- admin
+    function setTreasury(ITreasuryRecorder t) external onlyOwner {
+        if (address(treasury) != address(0)) revert TreasuryAlreadySet();
+        treasury = t;
+    }
+
     /// Register (or update) a world's DAILY. rewardBytes is the flat BYTES a
     /// finish pays, once per day per (player, world). live=false closes it.
     function registerDaily(uint32 worldId, uint256 rewardBytes, bool live) external onlyOwner {
@@ -253,18 +271,18 @@ contract WorldLoops {
         cfg = ModeCfgLib.applyMode(cfg, m);
         (, bool fin, uint16 st) = engine.runRace(msg.sender, ids, track, cfg);
         steps = st;
-        // The daily's objective: a finish for a racing world; >=1 delivery for
-        // an EVENT_COUNT world. Under EVENT_COUNT the engine disarms finish
-        // tiles (noFinish — QRaceEngine.applyTileEffects), so `fin` is
-        // structurally false there and the CARRY tally is the only meaningful
-        // signal — the same getLastRaceCarry readout WorldCampaign.trial()
-        // scores its EVENT_COUNT bar with.
+        // The daily's objective: a finish for a racing world; >=1 event of the
+        // world's OWN tallied class for an EVENT_COUNT world (a delivery for W5,
+        // a harvest for W6 Farm). Under EVENT_COUNT the engine disarms finish
+        // tiles (noFinish), so `fin` is structurally false there; eventTally is
+        // the same readout WorldCampaign.trial() scores its bar with.
         if (m.winCondition == MS_WIN_EVENT_COUNT) {
-            (, uint16[] memory dv) = engine.getLastRaceCarry(msg.sender);
-            achieved = dv.length != 0 && dv[0] != 0;
+            achieved = eventTally(engine, msg.sender, m.winEventClass) != 0;
         } else {
             achieved = fin;
         }
+        // Monday yield pot (the Treasury decides Monday + once-per-bud-per-week).
+        if (achieved && address(treasury) != address(0)) treasury.recordDailyFinisher(carId, msg.sender);
 
         bool paid;
         if (achieved && !dailyClaimed[d][worldId][msg.sender]) {

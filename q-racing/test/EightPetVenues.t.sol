@@ -195,6 +195,35 @@ contract EightPetVenuesTest is Test {
         }
     }
 
+    /// ALTERNATIVE WITHOUT ENGINE CHANGES (evaluated, not shipped): split the 8
+    /// into two 4-car HEATS (+ a 4-car final), one heat per tx. Measures the
+    /// worst-case per-tx gas of a 4-untrained-NN heat at each venue's cap.
+    function test_nnHeat4_settleGas_measured() public {
+        uint256[3] memory tr = [v.gooweave, v.boostglide, v.pairmerge];
+        for (uint256 k; k < 3; k++) {
+            address[4] memory es;
+            for (uint256 i; i < 4; i++) {
+                es[i] = address(uint160(0xC900 + k * 16 + i));
+                token.mint(es[i], 100);
+            }
+            WagerEscrow.Content memory c;
+            c.trackId = tr[k];
+            uint256 tid = escrow.createTournament(c, 10, 4);
+            for (uint256 i; i < 4; i++) {
+                uint256 car = uint256(keccak256(abi.encodePacked("nn-heat", k, i)));
+                engine.setBrainKind(car, 2, uint32(0xA00 + i));
+                vm.prank(es[i]);
+                escrow.enterTournament(tid, car, bytes32(i));
+            }
+            escrow.startTournament(tid);
+            (,,,,, uint64 tb,,) = escrow.getTournament(tid);
+            vm.roll(uint256(tb) + 1);
+            uint256 g0 = gasleft();
+            escrow.settleTournament(tid);
+            console2.log("NN 4-car heat settle gas, venue", k, g0 - gasleft());
+        }
+    }
+
     /// Worst case the measurement flagged: 8 untrained, nervous brains grind
     /// the full tick cap. PAIRMERGE must stay under the 15M bar ONLY because
     /// the preset caps it at 60 (the creator asked for 100 here).

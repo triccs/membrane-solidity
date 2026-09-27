@@ -90,7 +90,7 @@ pragma solidity ^0.8.26;
       - World 6 "Farm" (co-op farming, NOT rootable): rung = Farm2Sim field,
         trial = outer-lanes field, EVENT_COUNT on EV_HARVEST with TEAM
         scoring + individual credit, harvest 25 / ripen 2 / 30 ticks, trial
-        bar 15 MEASURED (test/FarmWorldSim.t.sol; higher is better).
+        bar 20 MEASURED (test/FarmWorldSim.t.sol v2; higher is better).
 
     World 1 and World 2 SHARE the 0x0A/0x0B venturi tracks: WorldBuilder
     builds each ONCE and both worlds' rung lists reference the same trackId.

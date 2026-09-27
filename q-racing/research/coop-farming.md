@@ -124,7 +124,7 @@ buds branch in from a certified movement bud):
   TRUE (team scoring: team-sum tally), harvestTeam = FALSE (individual
   credit — the 2026-09-06 post-#47 default; team credit free-rides on this
   open non-blocking geometry);
-- Trial bar 15 (harvests*10/8, higher is better) MEASURED by
+- Trial bar (v1 15, SUPERSEDED — see v2 below) MEASURED by
   test/FarmWorldSim.t.sol (#32 grind protocol, 40 rotating-seed Trials per
   arm on the registered geometry via wc.train/wc.trial): BLIND max 12 (mean
   2), INTENDED@400 min 18 (mean 37), INTENDED@1600 min 21 (mean 39) ->
@@ -138,3 +138,31 @@ buds branch in from a certified movement bud):
 - Co-op play surface: WorldCampaign/WorldLoops are SOLO; the only multi-pet
   surface is a paid WagerEscrow tournament. A FREE co-op race venue does not
   exist yet (owner decision: where free co-op farming is played).
+
+### W6 Trial bar v2 (2026-09-27, owner follow-up: v1 was one bud per arm)
+
+test/FarmWorldSim.t.sol v2, #32 grind protocol, 5 buds per arm/budget x 40
+rotating-seed Trials, registered geometry, shipped wc.train/wc.trial path
+(meanX10 = harvests*10/8, higher is better):
+
+| arm | budget | per-bud min | per-bud max | per-bud mean |
+|---|---|---|---|---|
+| BLIND | 0 | 0 x5 | 12, 8, 11, 7, 16 | 1-2 |
+| MEMORIZER (one-lane field) | 800 | 18, 18, 25, 21, 25 | 50 | 34-37 |
+| INTENDED | 200 | 23, 18, 25, 21, 17 | 43-50 | 35-40 |
+| INTENDED | 400 | 13, 12, 22, 21, 23 | 38-50 | 26-40 |
+| INTENDED | 800 | 23, 10, 25, 21, 17 | 40-50 | 29-40 |
+| INTENDED | 1600 | 20, 18, 0*, 0*, 17 | 2*/18*/50 | 34-37 (*collapsed: 0, 4) |
+
+- Window: blind worst attempt 16 (of 200) vs intended per-bud minima 10-25
+  -> NO zero-overlap window on single-attempt extremes; v1's bar 15 is NOT
+  grind-proof (a blind bud reached 16).
+- Because Trials are free retries, the grind-proof requirement is that NO
+  blind attempt passes; intended buds (means 26-40) pass most attempts.
+  RECOMMENDED + REGISTERED: bar 20 (blind max 16 + 4 margin).
+- The one-lane MEMORIZER is NOT discriminated (passes like intended): the
+  outer-lanes Trial measures the tend/come-back shuttle, not two-lane
+  coverage. If the owner wants the Trial to certify coverage, it needs a
+  geometry where one lane cannot reach the bar (e.g. 3 plots per lane with
+  the bar above one lane's ceiling) — a new measurement.
+- Overtraining: 2/5 buds collapsed at 1600 races (they fail — correct).

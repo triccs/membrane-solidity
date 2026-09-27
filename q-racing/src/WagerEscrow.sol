@@ -26,6 +26,33 @@ interface IWorldRegistryView {
     function worldSpec(uint32 worldId) external view returns (address creator);
 }
 
+/// RESUMABLE RACE — the engine interface chunked tournament settlement needs
+/// (owner ruling 2026-09-27: an 8-NN-car race on GOOWEAVE/BOOSTGLIDE costs
+/// 30-35M gas, above a block, so no single tx may run it all). NOT YET
+/// IMPLEMENTED by QRaceEngine (its Sim is a memory struct built and consumed
+/// inside one runRace call); this is the spec handed to the engine-split lane.
+/// Semantics the escrow relies on:
+///   - beginRace: caller-gated like runRace; snapshots EVERYTHING runRace
+///     would read at start (car brains are already frozen clones here, the
+///     track, the cfg incl. seed) and persists the Sim to storage. Returns a
+///     race handle. No ticks need run.
+///   - stepRace: advances that race by at most `maxTicks` ticks, persisting
+///     the Sim; returns true once the race is over (all finished / eliminated
+///     / cfg.maxTicks reached). Only the beginning caller may step it.
+///   - finishRace: only after stepRace returned true. Runs the post-race
+///     bookkeeping runRace does (rank, Q updates — none here since training
+///     is false and noLearnMask is full — and lastRace[player] incl. the
+///     mode tallies), frees the stored Sim, and returns runRace's tuple. The
+///     outcome MUST be bit-identical to runRace(player, carIds, trackId, cfg)
+///     for the same inputs (a replay-hash parity test is the acceptance bar).
+interface IResumableRace {
+    function beginRace(address player, uint256[] calldata carIds, uint256 trackId, QRaceEngine.RaceCfg calldata cfg)
+        external
+        returns (uint256 raceId);
+    function stepRace(uint256 raceId, uint16 maxTicks) external returns (bool done);
+    function finishRace(uint256 raceId) external returns (uint8 rank, bool finished, uint16 steps);
+}
+
 /// @title WagerEscrow — the P2P wager ESCROW: the creator-revenue spine.
 /// @notice Owner rulings 2026-09-06 (research/l2-rules-as-data.md, "OWNER
 ///         RULINGS" + the rake addendum): world-registration fees are DEAD;
@@ -142,6 +169,19 @@ contract WagerEscrow {
     }
     mapping(uint256 => Venue) public venues;
 
+    // --- chunked settlement + refund timeline (owner ruling 2026-09-27) ------
+    /// SET-ONCE: the resumable-race engine surface (see IResumableRace). Unset
+    /// => only the single-tx settleTournament path exists.
+    IResumableRace public resumable;
+    /// tournament id => engine race handle while Status.Racing.
+    mapping(uint256 => uint256) public tourRaceId;
+    /// tournament id => timestamp after which an UNSETTLED tournament (Open,
+    /// Locked or Racing) may be refunded by anyone (refundTournament).
+    mapping(uint256 => uint64) public tourRefundAt;
+    uint64 public constant DEFAULT_REFUND_AFTER = 7 days;
+    uint64 public constant MIN_REFUND_AFTER = 1 days;
+    uint64 public constant MAX_REFUND_AFTER = 90 days;
+
     // --- the immutable modeSpec + content reference (agreed at propose) ------
     struct Content {
         uint256 trackId;         // the race/track (creator via Workshop.publisherOf)
@@ -163,7 +203,7 @@ contract WagerEscrow {
     }
 
     // --- 1v1 wager ----------------------------------------------------------
-    enum Status { None, Open, Locked, Settled, Void }
+    enum Status { None, Open, Locked, Settled, Void, Racing }
 
     struct Wager {
         address proposer;
@@ -248,6 +288,10 @@ contract WagerEscrow {
     error TourNotEnough();
     error AlreadyEntered();
     error VenueSet();
+    error NoResumable();
+    error ResumableSet();
+    error BadRefundWindow();
+    error NotRefundable();
 
     // --- events -------------------------------------------------------------
     event RakeSet(uint16 rakeBps);
@@ -267,6 +311,9 @@ contract WagerEscrow {
     event TourSettled(uint256 indexed id, uint8 entrants, uint256 pot, uint256 rake);
     event TourRearmed(uint256 indexed id, uint64 targetBlock);
     event TourCancelled(uint256 indexed id);
+    event TourRaceBegun(uint256 indexed id, uint256 raceId);
+    event TourCranked(uint256 indexed id, uint16 maxTicks, bool done);
+    event TourRefunded(uint256 indexed id);
 
     constructor(
         QRaceEngine _engine,
@@ -294,6 +341,12 @@ contract WagerEscrow {
 
     /// Register a MEASURED venue's operating point for `trackId` — write-once
     /// (VenueSet on a second call), so a live pot's rules can never be moved.
+    /// Wire the resumable-race engine surface, once.
+    function setResumable(IResumableRace r) external onlyOwner {
+        if (address(resumable) != address(0)) revert ResumableSet();
+        resumable = r;
+    }
+
     function registerVenue(uint256 trackId, uint16 maxTicks, uint8 contentionMode, uint8 duelGame)
         external
         onlyOwner
@@ -495,6 +548,24 @@ contract WagerEscrow {
         external
         returns (uint256 id)
     {
+        return _createTournament(c, stake, maxEntrants, DEFAULT_REFUND_AFTER);
+    }
+
+    /// As createTournament, with the creator-chosen REFUND TIMELINE: if the
+    /// tournament is not settled within `refundAfter` seconds of creation,
+    /// anyone may refund every stake (refundTournament). Bounded [1d, 90d].
+    function createTournament(Content calldata c, uint256 stake, uint8 maxEntrants, uint64 refundAfter)
+        external
+        returns (uint256 id)
+    {
+        return _createTournament(c, stake, maxEntrants, refundAfter);
+    }
+
+    function _createTournament(Content calldata c, uint256 stake, uint8 maxEntrants, uint64 refundAfter)
+        internal
+        returns (uint256 id)
+    {
+        if (refundAfter < MIN_REFUND_AFTER || refundAfter > MAX_REFUND_AFTER) revert BadRefundWindow();
         if (stake < MIN_STAKE) revert BadStake();
         if (maxEntrants < MIN_ENTRANTS || maxEntrants > MAX_ENTRANTS) revert TourFull();
         _validateContent(c);
@@ -510,6 +581,7 @@ contract WagerEscrow {
         (t.worldCreator, t.trackCreator) = _resolveCreators(c.worldId, c.trackId);
         t.content = c;
         _applyVenue(t.content);
+        tourRefundAt[id] = uint64(block.timestamp) + refundAfter;
 
         emit TourCreated(id, msg.sender, stake, maxEntrants, c.trackId, c.worldId);
     }
@@ -568,7 +640,12 @@ contract WagerEscrow {
         uint32 seed = uint32(uint256(keccak256(abi.encodePacked(bh, id))));
 
         uint8[] memory order = _raceN(id, t, es, n, seed);
+        _payTournament(id, t, es, n, order);
+    }
 
+    function _payTournament(uint256 id, Tournament storage t, Entrant[] storage es, uint8 n, uint8[] memory order)
+        internal
+    {
         // CEI: flip terminal state before any mint.
         t.status = Status.Settled;
 
@@ -577,6 +654,57 @@ contract WagerEscrow {
         _payLadder(es, order, n, pot - rake);
 
         emit TourSettled(id, n, pot, rake);
+    }
+
+    /// CHUNKED SETTLEMENT (owner ruling 2026-09-27). Permissionless. Advances a
+    /// Locked/Racing tournament by one bounded step so no single tx runs the
+    /// whole N-car race:
+    ///   Locked  -> (seed block mined; re-arms if stale, like settle) begin the
+    ///              race on the resumable engine from the frozen clones; no
+    ///              ticks run in this call.  -> Racing
+    ///   Racing  -> step up to `maxTicks` ticks; on the step that ends the race,
+    ///              finish it, rank mode-aware and pay the ladder (-> Settled).
+    /// The race is fully determined at begin (frozen clones + blockhash seed),
+    /// so WHO cranks and in how many chunks cannot change the outcome.
+    function crankTournament(uint256 id, uint16 maxTicks) external nonReentrant returns (bool done) {
+        IResumableRace r = resumable;
+        if (address(r) == address(0)) revert NoResumable();
+        Tournament storage t = tournaments[id];
+        Entrant[] storage es = tourEntrants[id];
+        uint8 n = uint8(es.length);
+        if (t.status == Status.Locked) {
+            if (block.number <= t.targetBlock) revert SeedNotReady();
+            bytes32 bh = blockhash(t.targetBlock);
+            if (bh == bytes32(0)) {
+                t.targetBlock = uint64(block.number) + SETTLE_DELAY;
+                emit TourRearmed(id, t.targetBlock);
+                return false;
+            }
+            uint32 seed = uint32(uint256(keccak256(abi.encodePacked(bh, id))));
+            (uint256[] memory ids, QRaceEngine.RaceCfg memory cfg) = _fieldCfg(t, es, n, seed);
+            t.status = Status.Racing;
+            uint256 raceId = r.beginRace(address(this), ids, t.content.trackId, cfg);
+            tourRaceId[id] = raceId;
+            emit TourRaceBegun(id, raceId);
+            return false;
+        }
+        if (t.status != Status.Racing) revert BadState();
+        done = r.stepRace(tourRaceId[id], maxTicks);
+        emit TourCranked(id, maxTicks, done);
+        if (!done) return false;
+        r.finishRace(tourRaceId[id]);
+        _payTournament(id, t, es, n, _placement(t.content, n));
+    }
+
+    /// REFUND TIMELINE: once `tourRefundAt` passes, anyone may void an
+    /// UNSETTLED tournament (Open, Locked or mid-crank Racing) and refund every
+    /// entry stake in full (no rake). A settled/void tournament is final.
+    function refundTournament(uint256 id) external nonReentrant {
+        Tournament storage t = tournaments[id];
+        if (t.status != Status.Open && t.status != Status.Locked && t.status != Status.Racing) revert BadState();
+        if (block.timestamp < tourRefundAt[id]) revert NotRefundable();
+        _refundTournament(id, t);
+        emit TourRefunded(id);
     }
 
     /// Creator cancels an unstarted tournament; every entry stake is refunded.
@@ -748,15 +876,25 @@ contract WagerEscrow {
         internal
         returns (uint8[] memory order)
     {
-        uint256[] memory ids = new uint256[](n);
+        (uint256[] memory ids, QRaceEngine.RaceCfg memory cfg) = _fieldCfg(t, es, n, seed);
+        engine.runRace(address(this), ids, t.content.trackId, cfg);
+        return _placement(t.content, n);
+    }
+
+    /// The N frozen clones + the race cfg (shared by the single-tx and the
+    /// chunked settlement paths, so both run the identical race).
+    function _fieldCfg(Tournament storage t, Entrant[] storage es, uint8 n, uint32 seed)
+        internal
+        view
+        returns (uint256[] memory ids, QRaceEngine.RaceCfg memory cfg)
+    {
+        ids = new uint256[](n);
         bool anyNN;
         for (uint8 i; i < n; i++) {
             ids[i] = es[i].frozen;
             if (engine.brainKind(es[i].frozen) != 0) anyNN = true;
         }
-        QRaceEngine.RaceCfg memory cfg = _buildCfg(t.content, n, seed, anyNN);
-        engine.runRace(address(this), ids, t.content.trackId, cfg);
-        return _placement(t.content, n);
+        cfg = _buildCfg(t.content, n, seed, anyNN);
     }
 
     /// Mode-aware placement of the field, best first. FINISH_ORDER / EVENT_COUNT

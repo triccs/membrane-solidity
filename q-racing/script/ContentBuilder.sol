@@ -41,7 +41,7 @@ import {WorldRegistry, MS_WIN_EVENT_COUNT} from "../src/WorldRegistry.sol";
 ///      INDIVIDUAL credit (harvestTeam = false — owner ruling 2026-09-06
 ///      post-#47: individual is the default; team credit collapsed to free-
 ///      riding on open non-blocking fields like this one). Trial = the
-///      "outer lanes" field (fresh geometry, never a rung). Trial bar 15
+///      "outer lanes" field (fresh geometry, never a rung). Trial bar 20
 ///      MEASURED (FARM_TRIAL_BAR_X10).
 library ContentBuilder {
     // ------------------------------------------------------------ constants
@@ -57,15 +57,19 @@ library ContentBuilder {
     uint16 internal constant FARM_TICKS = 30;         // Farm2Sim TICKS
     uint16 internal constant FARM_DNF = 100;          // unused by EVENT_COUNT scoring; nonzero by contract
     /// Trial bar (harvests*10/8 over the 8 Trial races, HIGHER is better).
-    /// MEASURED 2026-09-27 by test/FarmWorldSim.t.sol (#32 grind protocol, 40
-    /// rotating-seed Trials per arm, on the REGISTERED geometry through the
-    /// shipped wc.train/wc.trial path): BLIND (untrained) max 12 (mean 2);
-    /// INTENDED raised 400 races min 18 (mean 37), 1600 races min 21 (mean
-    /// 39) -> perfect-separation window (12, 18], bar = mid-gap 15. NB one
-    /// raised bud (800 races) COLLAPSED (min 0, mean 3) — a failed raise fails
-    /// its Trial, as it should. Thin evidence: one bud per arm (the W5 protocol
-    /// shape) — see research/coop-farming.md "W6 FARM WORLD".
-    uint32 internal constant FARM_TRIAL_BAR_X10 = 15;
+    /// MEASURED 2026-09-27 v2 by test/FarmWorldSim.t.sol (#32 grind protocol,
+    /// 5 buds per arm/budget x 40 rotating-seed Trials, registered geometry via
+    /// the shipped wc.train/wc.trial path): BLIND per-bud max 7-16 (mean 1-2)
+    /// -> the worst blind attempt of 200 scored 16, so the v1 bar 15 was NOT
+    /// grind-proof. INTENDED (non-collapsed, 18 buds over budgets 200-1600)
+    /// per-bud min 10-25, means 26-40. No zero-overlap window exists on
+    /// single-attempt extremes; since Trials are free retries the grind-proof
+    /// requirement is "no blind attempt passes": bar 20 = blind max 16 + 4
+    /// margin, well under every intended bud's mean. FLAGS: 2/5 buds at 1600
+    /// races collapsed (overtraining; they fail, correctly); a ONE-LANE
+    /// memorizer passes like an intended bud (mins 18-25) — this Trial tests
+    /// the tend/come-back shuttle skill, not two-lane coverage.
+    uint32 internal constant FARM_TRIAL_BAR_X10 = 20;
 
     struct M5Result {
         uint256[4] pairsA; // [uno, mirror 0x01, mirror 0x02, EXAM uno']
