@@ -22,6 +22,7 @@ import {TrackManager} from "../src/TrackManager.sol";
 import {QRaceEngine} from "../src/QRaceEngine.sol";
 import {PetNFT} from "../src/PetNFT.sol";
 import {Genesis} from "../src/Genesis.sol";
+import {PocketGP} from "../src/PocketGP.sol";
 import {MockCDT} from "../src/MockCDT.sol";
 import {QBrainLib} from "../src/QBrainLib.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
@@ -31,6 +32,7 @@ contract RegisterStartersTest is Test {
     TrackManager tm;
     QRaceEngine engine;
     PetNFT petNFT;
+    PocketGP game;
     Genesis genesis;
     MockCDT cdt;
     address constant REV = address(0xD15); // revenue distributor sink
@@ -42,9 +44,14 @@ contract RegisterStartersTest is Test {
     function setUp() public {
         tm = new TrackManager();
         engine = new QRaceEngine(tm);
-        petNFT = new PetNFT(address(this)); // test is the PetNFT root `game`
         cdt = new MockCDT();
-        genesis = new Genesis(engine, petNFT, IERC20(address(cdt)), REV);
+        // Genesis hatches through PocketGP.initBredPet (one citizenship, owner
+        // ruling 2026-09-27): PocketGP is the PetNFT root and names Genesis.
+        game = new PocketGP(engine, tm, IERC20(address(cdt)));
+        petNFT = new PetNFT(address(game));
+        game.setPetNFT(petNFT);
+        genesis = new Genesis(engine, game, IERC20(address(cdt)), REV);
+        game.setGenesis(address(genesis));
 
         // Auth: the test contract deployed both QRaceEngine and Genesis, so
         // it is already engine.owner() and genesis.owner() — exactly the
@@ -57,7 +64,6 @@ contract RegisterStartersTest is Test {
         // note and Deploy.s.sol's identical wiring).
         engine.setCaller(address(this), true);
         engine.setCaller(address(genesis), true);
-        petNFT.setMinter(address(genesis), true);
 
         // The buyer (this contract) is funded + approved for the 3-CDT fee,
         // for the end-to-end mintStarter check below.

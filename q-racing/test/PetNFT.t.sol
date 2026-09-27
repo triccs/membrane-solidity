@@ -154,7 +154,7 @@ contract PetNFTTest is Test {
     // ---- CDT fee ---------------------------------------------------------
 
     function test_createPet_charges_cdt_fee() public {
-        address rev = game.revDistributor();
+        address rev = game.treasury();
         uint256 price = game.petPrice();
         assertGt(price, 0, "fee is set");
 

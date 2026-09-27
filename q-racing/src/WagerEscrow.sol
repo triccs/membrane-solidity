@@ -8,7 +8,7 @@ import {Bytes} from "./Bytes.sol";
 /// Provenance reader on Workshop (src/Workshop.sol:296) — resolves the
 /// race/track creator for the rake split. `found == false` for a base/protocol
 /// track (added straight through TrackManager, never Workshop-published), which
-/// is the "creatorless" case that routes to the RevenueDistributor.
+/// is the "creatorless" case: that half of the rake is simply not taken.
 interface IWorkshopPublisher {
     function publisherOf(uint256 trackId)
         external
@@ -37,15 +37,26 @@ interface IWorldRegistryView {
 ///         entry stakes ARE the pot); modes/worlds/dailies stay free.
 ///
 /// ── The rake (owner-tunable, hard-capped) ──────────────────────────────────
-///         rake = pot * rakeBps / 10_000 (default 3%, code cap 10%). It is taken
-///         OFF THE TOP before any payout and split EVENLY between the WORLD
-///         creator and the RACE/TRACK creator. If either side is creatorless
-///         (base track / no world = base/protocol content) that HALF routes to
-///         the protocol RevenueDistributor. So for pure base-game content the
-///         WHOLE rake leaves player circulation to the RevenueDistributor — the
-///         BYTES sink the legacy Wagers rake-burn preserved — and for creator
-///         content that same rake becomes the creators' revenue. There is no
-///         separate burn on top: the rake IS the sink/revenue, per the ruling.
+///         rake = pot * rakeBps / 10_000 (default 3%, code cap 10%), split
+///         EVENLY between the WORLD creator and the RACE/TRACK creator.
+///         OWNER RULING 2026-09-27: the rake goes ONLY to creators, NEVER the
+///         protocol. A creatorless side (base track / no world = base/protocol
+///         content) takes NO rake — that half simply stays in the pot for the
+///         winners; if BOTH sides are creatorless the rake is 0 and the whole
+///         pot pays out. (Supersedes the 2026-09-06 addendum that routed the
+///         creatorless half to the RevenueDistributor; the escrow no longer has
+///         a protocol sink at all.)
+///
+/// ── Venue presets (8-pet races, owner ruling 2026-09-27 #7/#8) ─────────────
+///         A MEASURED venue track (research finding #31: GOOWEAVE / BOOSTGLIDE /
+///         PAIRMERGE) carries operating parameters its measurement depends on —
+///         the tick cap (PAIRMERGE is only gas-safe at maxTicks 60), the D14
+///         contention mode and the duel game. The owner registers them ONCE per
+///         track (registerVenue, write-once); from then on every propose /
+///         createTournament on that track has those three Content fields
+///         OVERWRITTEN by the preset before the content is frozen, so no pot can
+///         run a venue outside its measured envelope. Unregistered tracks are
+///         untouched (creator-chosen Content, as before).
 ///
 /// ── What carries over from WorldLoops / PocketGP (LOAD-BEARING, money race) ──
 ///   1. FUTURE-BLOCKHASH SEED. A race is never run on the tx that creates or
@@ -95,7 +106,7 @@ interface IWorldRegistryView {
 ///         open and always settles once its blockhash exists. Settlement is
 ///         reentrancy-guarded and CEI-ordered (status flipped before any mint);
 ///         the owner can touch nothing but the bounded rake parameter and the
-///         RevenueDistributor address.
+///         write-once venue presets (never an escrowed stake).
 contract WagerEscrow {
     // --- constants ----------------------------------------------------------
     uint16 public constant MAX_RAKE_BPS = 1_000;   // 10% hard cap (code-immutable)
@@ -121,7 +132,15 @@ contract WagerEscrow {
 
     address public owner;
     uint16 public rakeBps;
-    address public revDistributor;   // creatorless rake share + protocol revenue
+
+    /// Measured venue operating point, write-once per trackId (see header).
+    struct Venue {
+        uint16 maxTicks;
+        uint8 contentionMode;
+        uint8 duelGame;
+        bool set;
+    }
+    mapping(uint256 => Venue) public venues;
 
     // --- the immutable modeSpec + content reference (agreed at propose) ------
     struct Content {
@@ -140,6 +159,7 @@ contract WagerEscrow {
         bool crateRewardTeam;
         bool harvestRewardTeam;
         bool winEventTeam;
+        uint8 contentionMode;    // D14: 0 legacy seeded RPS, 1 merit-priority (venue preset)
     }
 
     // --- 1v1 wager ----------------------------------------------------------
@@ -227,10 +247,11 @@ contract WagerEscrow {
     error TourFull();
     error TourNotEnough();
     error AlreadyEntered();
+    error VenueSet();
 
     // --- events -------------------------------------------------------------
     event RakeSet(uint16 rakeBps);
-    event RevDistributorSet(address revDistributor);
+    event VenueRegistered(uint256 indexed trackId, uint16 maxTicks, uint8 contentionMode, uint8 duelGame);
     event Proposed(uint256 indexed id, address indexed proposer, address indexed opponent, uint256 stake, uint256 trackId, uint32 worldId);
     event Accepted(uint256 indexed id, address indexed acceptor, uint64 targetBlock, uint256 frozenA, uint256 frozenB);
     event Revealed(uint256 indexed id, address indexed who);
@@ -251,14 +272,12 @@ contract WagerEscrow {
         QRaceEngine _engine,
         Bytes _token,
         IWorkshopPublisher _workshop,
-        IWorldRegistryView _registry,
-        address _revDistributor
+        IWorldRegistryView _registry
     ) {
         engine = _engine;
         token = _token;
         workshop = _workshop;
         registry = _registry;
-        revDistributor = _revDistributor;
         owner = msg.sender;
         rakeBps = DEFAULT_RAKE_BPS;
     }
@@ -273,9 +292,26 @@ contract WagerEscrow {
         emit RakeSet(bps);
     }
 
-    function setRevDistributor(address r) external onlyOwner {
-        revDistributor = r;
-        emit RevDistributorSet(r);
+    /// Register a MEASURED venue's operating point for `trackId` — write-once
+    /// (VenueSet on a second call), so a live pot's rules can never be moved.
+    function registerVenue(uint256 trackId, uint16 maxTicks, uint8 contentionMode, uint8 duelGame)
+        external
+        onlyOwner
+    {
+        if (venues[trackId].set) revert VenueSet();
+        if (trackId >= engine.trackManager().trackCount()) revert BadTrack();
+        venues[trackId] = Venue({maxTicks: maxTicks, contentionMode: contentionMode, duelGame: duelGame, set: true});
+        emit VenueRegistered(trackId, maxTicks, contentionMode, duelGame);
+    }
+
+    /// Overwrite a stored Content's venue fields with the track's preset (no-op
+    /// for an unregistered track).
+    function _applyVenue(Content storage c) internal {
+        Venue memory v = venues[c.trackId];
+        if (!v.set) return;
+        c.maxTicks = v.maxTicks;
+        c.contentionMode = v.contentionMode;
+        c.duelGame = v.duelGame;
     }
 
     function transferOwnership(address n) external onlyOwner {
@@ -312,6 +348,7 @@ contract WagerEscrow {
         w.commitA = commit;
         (w.worldCreator, w.trackCreator) = _resolveCreators(c.worldId, c.trackId);
         w.content = c;
+        _applyVenue(w.content);
 
         emit Proposed(id, msg.sender, opponent, stake, c.trackId, c.worldId);
     }
@@ -395,8 +432,7 @@ contract WagerEscrow {
             emit Settled(id, true, 0, 0, 0);
             return;
         }
-        uint256 rake = pot * rakeBps / 10_000;
-        _payRake(w.worldCreator, w.trackCreator, rake);
+        uint256 rake = _payRake(w.worldCreator, w.trackCreator, pot);
         uint256 payout = pot - rake;
         token.mint(widx == 0 ? w.proposer : w.acceptor, payout);
         emit Settled(id, false, widx, payout, rake);
@@ -424,8 +460,7 @@ contract WagerEscrow {
         w.status = Status.Settled;
         w.winnerIdx = widx;
         uint256 pot = w.stake * 2;
-        uint256 rake = pot * rakeBps / 10_000;
-        _payRake(w.worldCreator, w.trackCreator, rake);
+        uint256 rake = _payRake(w.worldCreator, w.trackCreator, pot);
         uint256 payout = pot - rake;
         token.mint(widx == 0 ? w.proposer : w.acceptor, payout);
         emit Settled(id, false, widx, payout, rake);
@@ -474,6 +509,7 @@ contract WagerEscrow {
         t.status = Status.Open;
         (t.worldCreator, t.trackCreator) = _resolveCreators(c.worldId, c.trackId);
         t.content = c;
+        _applyVenue(t.content);
 
         emit TourCreated(id, msg.sender, stake, maxEntrants, c.trackId, c.worldId);
     }
@@ -537,8 +573,7 @@ contract WagerEscrow {
         t.status = Status.Settled;
 
         uint256 pot = t.stake * uint256(n);
-        uint256 rake = pot * rakeBps / 10_000;
-        _payRake(t.worldCreator, t.trackCreator, rake);
+        uint256 rake = _payRake(t.worldCreator, t.trackCreator, pot);
         _payLadder(es, order, n, pot - rake);
 
         emit TourSettled(id, n, pot, rake);
@@ -601,9 +636,9 @@ contract WagerEscrow {
     }
 
     /// Resolve (and snapshot) the rake payees. worldId==0 => creatorless world;
-    /// a track never Workshop-published => creatorless track. Either creatorless
-    /// side is returned as address(0) and routed to the RevenueDistributor at
-    /// payout. A non-existent worldId reverts inside worldSpec (rejects the wager).
+    /// a track never Workshop-published => creatorless track. A creatorless side
+    /// is returned as address(0) and takes NO rake (owner ruling 2026-09-27). A
+    /// non-existent worldId reverts inside worldSpec (rejects the wager).
     function _resolveCreators(uint32 worldId, uint256 trackId)
         internal
         view
@@ -614,23 +649,25 @@ contract WagerEscrow {
         if (found) trackCreator = author;
     }
 
-    /// Split the rake EVENLY: world creator | track creator, each creatorless
-    /// half routed to the RevenueDistributor. When both payees coincide (e.g.
-    /// both creatorless -> revDistributor, the base-content sink) a single mint
-    /// carries the whole rake.
-    function _payRake(address worldCreator, address trackCreator, uint256 rake) internal {
-        if (rake == 0) return;
-        uint256 worldShare = rake / 2;
-        uint256 trackShare = rake - worldShare;   // track absorbs the odd unit
-        address wTo = worldCreator == address(0) ? revDistributor : worldCreator;
-        address tTo = trackCreator == address(0) ? revDistributor : trackCreator;
-        if (wTo == tTo) {
-            token.mint(wTo, rake);
+    /// Take and pay the rake on `pot`: rake = pot * rakeBps / 10_000 split
+    /// EVENLY world | track (track absorbs the odd unit). ONLY creator sides
+    /// are paid; a creatorless half is never taken (it stays in the pot), so
+    /// both-creatorless => 0. Returns the amount actually taken. When both
+    /// payees coincide a single mint carries both halves.
+    function _payRake(address worldCreator, address trackCreator, uint256 pot) internal returns (uint256 taken) {
+        uint256 rake = pot * rakeBps / 10_000;
+        if (rake == 0) return 0;
+        uint256 worldShare = worldCreator == address(0) ? 0 : rake / 2;
+        uint256 trackShare = trackCreator == address(0) ? 0 : rake - rake / 2;
+        taken = worldShare + trackShare;
+        if (taken == 0) return 0;
+        if (worldCreator == trackCreator) {
+            token.mint(worldCreator, taken);
         } else {
-            if (worldShare > 0) token.mint(wTo, worldShare);
-            if (trackShare > 0) token.mint(tTo, trackShare);
+            if (worldShare > 0) token.mint(worldCreator, worldShare);
+            if (trackShare > 0) token.mint(trackCreator, trackShare);
         }
-        emit RakePaid(wTo, worldShare, tTo, trackShare);
+        emit RakePaid(worldCreator, worldShare, trackCreator, trackShare);
     }
 
     /// Build the RaceCfg for the frozen clones. training=false, all clones'
@@ -648,6 +685,7 @@ contract WagerEscrow {
         cfg.seed = seed;
         cfg.tierTag = TIER_TAG;
         cfg.duelGame = c.duelGame;
+        cfg.contentionMode = c.contentionMode;
         cfg.noLearnMask = uint8((uint256(1) << n) - 1);
         cfg.nnExtInputs = anyNN;
         cfg.crateReward = c.crateReward;
@@ -800,6 +838,11 @@ contract WagerEscrow {
         Wager storage w = wagers[id];
         return (w.proposer, w.opponent, w.acceptor, w.stake, w.status, w.tie,
                 w.winnerIdx, w.targetBlock, w.revealedA, w.revealedB);
+    }
+
+    /// The tournament's frozen Content (venue preset already applied).
+    function getTournamentContent(uint256 id) external view returns (Content memory) {
+        return tournaments[id].content;
     }
 
     function getWagerContent(uint256 id) external view returns (Content memory) {

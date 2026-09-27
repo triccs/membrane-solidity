@@ -78,6 +78,20 @@ pragma solidity ^0.8.26;
                    0/40 — mid-gap of the perfect-separation window (7,16];
                    scoring is deliveries, HIGHER is better, ceiling 20)
 
+    2026-09-27 CONTENT (script/ContentBuilder.sol, owner rulings #4/#7/#8/#10):
+      - M5 "Signs & mirrors" CHAPTER on MirrorChapter, bound to World 1
+        (env MIRROR_CHAPTER; skipped if unset): deck = Gate3's 1J flash-card
+        pair + CurriculumM5Sim mirror salts 0x01/0x02 (true pairs), held-out
+        exam = fresh-id 1J pair, quality bar 115 MEASURED (1J only).
+      - 8-PET VENUES GOOWEAVE / BOOSTGLIDE / PAIRMERGE (env WAGER_ESCROW;
+        skipped if unset) + write-once WagerEscrow venue presets (maxTicks
+        100/100/60, merit-priority contention, Lane Blotto) — paid 8-pet
+        races are WagerEscrow tournaments on these tracks.
+      - World 6 "Farm" (co-op farming, NOT rootable): rung = Farm2Sim field,
+        trial = outer-lanes field, EVENT_COUNT on EV_HARVEST with TEAM
+        scoring + individual credit, harvest 25 / ripen 2 / 30 ticks, trial
+        bar 15 MEASURED (test/FarmWorldSim.t.sol; higher is better).
+
     World 1 and World 2 SHARE the 0x0A/0x0B venturi tracks: WorldBuilder
     builds each ONCE and both worlds' rung lists reference the same trackId.
     Worlds 3 and 4 introduce only NEW tracks (no sharing with W1/W2, and even
@@ -116,6 +130,9 @@ import {console} from "forge-std/console.sol";
 import {TrackManager} from "../src/TrackManager.sol";
 import {WorldCampaign} from "../src/WorldCampaign.sol";
 import {WorldBuilder} from "./WorldBuilder.sol";
+import {ContentBuilder} from "./ContentBuilder.sol";
+import {MirrorChapter} from "../src/MirrorChapter.sol";
+import {WagerEscrow} from "../src/WagerEscrow.sol";
 
 contract RegisterWorlds is Script {
     error TrackManagerUnset();
@@ -134,9 +151,30 @@ contract RegisterWorlds is Script {
         TrackManager tm = TrackManager(tmAddr);
         WorldCampaign wc = WorldCampaign(wcAddr);
 
+        // 2026-09-27 owner-ruled content (script/ContentBuilder.sol): the M5
+        // flash-card chapter (on MirrorChapter, bound to W1), the three measured
+        // 8-pet venues (+ their write-once WagerEscrow venue presets), and the
+        // co-op FARM world (W6). MIRROR_CHAPTER / WAGER_ESCROW are optional so
+        // the base worlds can still be registered alone; both contracts must be
+        // owned by this broadcaster.
+        address mcAddr = vm.envOr("MIRROR_CHAPTER", address(0));
+        address escAddr = vm.envOr("WAGER_ESCROW", address(0));
+
         vm.startBroadcast();
         WorldBuilder.BuildResult memory r = WorldBuilder.build(tm, wc);
+        ContentBuilder.M5Result memory m5;
+        ContentBuilder.VenueResult memory venues;
+        if (mcAddr != address(0)) m5 = ContentBuilder.buildM5(tm, MirrorChapter(mcAddr), r.world1Id);
+        if (escAddr != address(0)) venues = ContentBuilder.buildVenues(tm, WagerEscrow(escAddr));
+        ContentBuilder.FarmResult memory farm = ContentBuilder.buildFarm(tm, wc, ContentBuilder.FARM_TRIAL_BAR_X10);
         vm.stopBroadcast();
+
+        console.log("== 2026-09-27 content ==");
+        console.log("  M5 chapter id (0 = MIRROR_CHAPTER unset)", m5.chapterId);
+        console.log("  venue GOOWEAVE   ", venues.gooweave);
+        console.log("  venue BOOSTGLIDE ", venues.boostglide);
+        console.log("  venue PAIRMERGE  ", venues.pairmerge);
+        console.log("  world6 (Farm) id ", farm.worldId);
 
         console.log("== tracks built ==");
         console.log("  rookie          ", r.rookie);

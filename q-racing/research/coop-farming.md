@@ -110,3 +110,31 @@ did not survive open non-blocking fields (free-rider collapse), so
 the DEFAULT is INDIVIDUAL credit. Team credit remains available as
 mode config for blocking/contested geometries where #41 showed it
 shines. Creators pick; individual is the safe default.
+
+## W6 FARM WORLD — registered content (2026-09-27, owner ruling #10 GO)
+
+Registered by script/RegisterWorlds.s.sol via script/ContentBuilder.buildFarm
+(the W5 Delivery pattern: WorldCampaign.registerWorldMode, not rootable —
+buds branch in from a certified movement bud):
+- rung = Farm2Sim's field byte-for-byte (11x8, two 1-wide dead-end plot
+  lanes at x=2/x=8, 10 plots); trial = "outer lanes" (same idiom, lanes at
+  x=1/x=9 — fresh geometry, never a rung);
+- ModeSpec = Farm2Sim's measured operating point: PLOT 0xD0, harvestReward
+  25, ripenTicks 2, maxTicks 30, EVENT_COUNT on EV_HARVEST, winEventTeam =
+  TRUE (team scoring: team-sum tally), harvestTeam = FALSE (individual
+  credit — the 2026-09-06 post-#47 default; team credit free-rides on this
+  open non-blocking geometry);
+- Trial bar 15 (harvests*10/8, higher is better) MEASURED by
+  test/FarmWorldSim.t.sol (#32 grind protocol, 40 rotating-seed Trials per
+  arm on the registered geometry via wc.train/wc.trial): BLIND max 12 (mean
+  2), INTENDED@400 min 18 (mean 37), INTENDED@1600 min 21 (mean 39) ->
+  separation window (12,18], mid-gap 15. One raised bud (@800) collapsed to
+  mean 3 and fails — a failed raise fails its Trial. Thin: one bud per arm.
+- Engine-adjacent fix that made this world certifiable: WorldCampaign.trial
+  read the CARRY tally for every EVENT_COUNT world, so a harvest bud scored 0
+  forever; it now reads the world's own event class (WorldCampaign.eventTally).
+  WorldLoops.claimDaily still reads only CARRY (edit pending, see DEV-NOTES
+  2026-09-27) — do NOT registerDaily W6 until that lands.
+- Co-op play surface: WorldCampaign/WorldLoops are SOLO; the only multi-pet
+  surface is a paid WagerEscrow tournament. A FREE co-op race venue does not
+  exist yet (owner decision: where free co-op farming is played).

@@ -129,6 +129,32 @@ uint256 constant MS_MAX_CUSTOM_TILE_CLASSES = 4;
 ///         construction, which the wager lane relies on for pot integrity). A world
 ///         registered via plain registerWorld() has NO ModeSpec (hasMode false):
 ///         its ModeSpec reads all-zero = FINISH_ORDER racing, byte-exact legacy.
+///
+/// ── Open-curriculum worlds: the INVERTED GHOST toggle (2026-09-27) ─────────
+///         Owner framing: "IG challenges should just be a toggle for worlds — you
+///         either submit a ghost or tracks." So a world is ALWAYS (curriculum +
+///         trial), and the toggle is WHO supplies the curriculum:
+///           - a NORMAL world (registerWorld / registerModeWorld): the creator
+///             supplies both the rung tracks and the trial;
+///           - an OPEN world (registerOpenWorld / registerOpenModeWorld): the
+///             creator supplies ONLY the trial side (trial track + Trial spec +
+///             ModeSpec) and leaves the curriculum OPEN (zero rungs). The
+///             challenge (GhostSpec: what the trial races against — TIME_BAR
+///             live; SCRIPTED / BRAIN gated), its bud-fee-funded pot and its
+///             scoring are posted against the open worldId in
+///             src/InvertedGhost.sol;
+///           - an ENTRY world (registerEntryWorld): anyone supplies a curriculum
+///             (their OWN Workshop tracks, same publisherOf gate) against an open
+///             world. The entry INHERITS the parent's trial track, Trial spec and
+///             ModeSpec verbatim — it is an ordinary playable world whose trial is
+///             the parent's ghost, so winning curricula remain ordinary worlds
+///             after the challenge ends.
+///         ONE source of truth for "what is a world": every world kind lives in
+///         this registry (worldKind(worldId) reads the toggle); consumers
+///         (src/CommunityCampaign.sol) resolve an entry's trial via parentWorld.
+///         These are ADDITIVE surfaces: normal-world registration, storage layout
+///         of the existing fields, and every existing view are unchanged (an open
+///         world's worldSpec simply returns an empty rung array).
 contract WorldRegistry {
     using TileTable for uint8;
     // --- constants ----------------------------------------------------------
@@ -225,6 +251,11 @@ contract WorldRegistry {
         bool hasMode;           // L2 step 4: true iff registered via registerModeWorld
         ModeSpec mode;          // L2 step 4: the creator game mode (all-zero if !hasMode)
         string name;
+        // Inverted-Ghost toggle (appended; see header). openCurriculum: trial-only
+        // world, zero rungs, curriculum supplied by entry worlds. parentWorld: for
+        // an ENTRY world, the open world whose trial it inherits (0 otherwise).
+        bool openCurriculum;
+        uint32 parentWorld;
     }
 
     uint32 public worldCount;
@@ -246,6 +277,8 @@ contract WorldRegistry {
     error UnboundTileClass(uint8 b);           // declared class has no affordance binding
     error DuplicateTileClass(uint8 b);         // same class byte declared twice
     error CarryRequired();                     // EV_DELIVER win / deliverReward needs carryEnabled
+    // --- Inverted-Ghost toggle ----------------------------------------------
+    error NotOpenWorld();                      // registerEntryWorld parent is not an open world
 
     // --- events -------------------------------------------------------------
     event WorldRegistered(
@@ -258,6 +291,10 @@ contract WorldRegistry {
     /// L2 step 4: emitted alongside WorldRegistered when a world carries a
     /// creator ModeSpec, so indexers/the wager lane can filter mode worlds.
     event WorldModeRegistered(uint32 indexed worldId, uint8 winCondition, uint256 tileClasses);
+    /// Inverted-Ghost toggle: an open (trial-only) world was registered.
+    event OpenWorldRegistered(uint32 indexed worldId, address indexed creator, uint256 trialTrack);
+    /// An entry (curriculum) world was registered against open world `openWorldId`.
+    event EntryWorldRegistered(uint32 indexed worldId, uint32 indexed openWorldId, address indexed creator, uint256 rungs);
 
     constructor(Workshop _workshop, IERC20 _cdt, address _revDistributor) {
         workshop = _workshop;
@@ -360,6 +397,127 @@ contract WorldRegistry {
             emit WorldModeRegistered(worldId, spec.winCondition, spec.tileClasses.length);
         }
         emit WorldRegistered(worldId, msg.sender, name, rl, trialTrack);
+    }
+
+    // ------------------------------------------- open / entry worlds (IG toggle)
+    /// Register an OPEN world: the trial side only (trial track + Trial spec), no
+    /// ModeSpec (FINISH_ORDER racing). The curriculum is left open for entry
+    /// worlds. Same publisher gate on the trial track and same Trial-spec sanity
+    /// as _register; there are no rungs, so no rung-count or trial-in-rungs check
+    /// applies here (it is enforced per ENTRY, against the inherited trial).
+    function registerOpenWorld(uint256 trialTrack, uint32 barX10, uint16 dnf, uint16 maxTicks, string calldata name)
+        external
+        returns (uint32 worldId)
+    {
+        ModeSpec memory none;
+        return _registerOpen(trialTrack, barX10, dnf, maxTicks, name, none, false);
+    }
+
+    /// registerOpenWorld WITH a creator ModeSpec (validated by the same
+    /// ModeSpecLib gate as registerModeWorld). Entries inherit it verbatim.
+    function registerOpenModeWorld(
+        uint256 trialTrack,
+        uint32 barX10,
+        uint16 dnf,
+        uint16 maxTicks,
+        string calldata name,
+        ModeSpec calldata spec
+    ) external returns (uint32 worldId) {
+        ModeSpecLib.validate(spec, maxTicks);
+        return _registerOpen(trialTrack, barX10, dnf, maxTicks, name, spec, true);
+    }
+
+    function _registerOpen(
+        uint256 trialTrack,
+        uint32 barX10,
+        uint16 dnf,
+        uint16 maxTicks,
+        string calldata name,
+        ModeSpec memory spec,
+        bool hasMode
+    ) internal returns (uint32 worldId) {
+        if (barX10 == 0 || dnf == 0) revert BadTrialSpec();
+        (address trialAuthor, uint64 trialPublishedAt, bool trialFound) = workshop.publisherOf(trialTrack);
+        if (!trialFound || trialAuthor != msg.sender) revert NotPublisher(trialTrack);
+
+        worldId = ++worldCount;
+        World storage wl = worlds[worldId];
+        wl.creator = msg.sender;
+        wl.trialTrack = trialTrack;
+        wl.barX10 = barX10;
+        wl.dnf = dnf;
+        wl.maxTicks = maxTicks;
+        wl.trialPublishedAt = trialPublishedAt;
+        wl.registeredAt = uint64(block.timestamp);
+        wl.exists = true;
+        wl.name = name;
+        wl.openCurriculum = true;
+        if (hasMode) {
+            wl.hasMode = true;
+            wl.mode = spec;
+            emit WorldModeRegistered(worldId, spec.winCondition, spec.tileClasses.length);
+        }
+        emit WorldRegistered(worldId, msg.sender, name, 0, trialTrack);
+        emit OpenWorldRegistered(worldId, msg.sender, trialTrack);
+    }
+
+    /// Register an ENTRY world: msg.sender's curriculum against an open world.
+    /// Integrity gates (the normal-world gates, applied against the INHERITED
+    /// trial): rung count in [MIN_RUNGS, MAX_RUNGS]; the parent's trial track is
+    /// not a rung (TrialInRungs — the curriculum author cannot train on the exact
+    /// trial track id); every rung Workshop-published BY msg.sender (NotPublisher
+    /// — an entry cannot reuse another entrant's tracks by id). Byte-identical
+    /// COPIES of the trial or of another entry's tracks (a new id, same content)
+    /// are caught at challenge enrolment (InvertedGhost.enroll), which owns the
+    /// per-challenge content ledger. The entry inherits trial track, Trial spec,
+    /// ModeSpec and the trial publish time from the parent — verbatim, frozen.
+    function registerEntryWorld(uint32 openWorldId, uint256[] calldata rungTracks, string calldata name)
+        external
+        returns (uint32 worldId)
+    {
+        World storage p = worlds[openWorldId];
+        if (!p.exists) revert NoWorld();
+        if (!p.openCurriculum) revert NotOpenWorld();
+        uint256 rl = rungTracks.length;
+        if (rl < MIN_RUNGS || rl > MAX_RUNGS) revert BadRungCount(rl);
+        uint256 trialTrack = p.trialTrack;
+        for (uint256 i; i < rl; i++) {
+            if (rungTracks[i] == trialTrack) revert TrialInRungs();
+        }
+        for (uint256 i; i < rl; i++) {
+            (address a,, bool found) = workshop.publisherOf(rungTracks[i]);
+            if (!found || a != msg.sender) revert NotPublisher(rungTracks[i]);
+        }
+
+        worldId = ++worldCount;
+        World storage wl = worlds[worldId];
+        wl.creator = msg.sender;
+        wl.rungTracks = rungTracks;
+        wl.trialTrack = trialTrack;
+        wl.barX10 = p.barX10;
+        wl.dnf = p.dnf;
+        wl.maxTicks = p.maxTicks;
+        wl.trialPublishedAt = p.trialPublishedAt;
+        wl.registeredAt = uint64(block.timestamp);
+        wl.exists = true;
+        wl.name = name;
+        wl.parentWorld = openWorldId;
+        if (p.hasMode) {
+            wl.hasMode = true;
+            wl.mode = p.mode;
+            emit WorldModeRegistered(worldId, p.mode.winCondition, p.mode.tileClasses.length);
+        }
+        emit WorldRegistered(worldId, msg.sender, name, rl, trialTrack);
+        emit EntryWorldRegistered(worldId, openWorldId, msg.sender, rl);
+    }
+
+    /// The IG toggle for a world: `openCurriculum` (trial-only world whose ghost
+    /// lives in InvertedGhost) and `parentWorld` (for an entry world, the open
+    /// world whose trial it inherits; 0 for normal and open worlds).
+    function worldKind(uint32 worldId) external view returns (bool openCurriculum, uint32 parentWorld) {
+        World storage wl = worlds[worldId];
+        if (!wl.exists) revert NoWorld();
+        return (wl.openCurriculum, wl.parentWorld);
     }
 
     // ------------------------------------------------------- mode validation

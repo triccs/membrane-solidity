@@ -1,0 +1,579 @@
+// SPDX-License-Identifier: MIT
+pragma solidity ^0.8.26;
+
+import {QRaceEngine} from "./QRaceEngine.sol";
+import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
+import {SafeERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
+import {CampaignLib} from "./CampaignLib.sol";
+
+interface IIGRegistry {
+    function worldSpec(uint32 worldId)
+        external
+        view
+        returns (
+            address creator,
+            uint256[] memory rungTracks,
+            uint256 trialTrack,
+            uint32 barX10,
+            uint16 dnf,
+            uint16 maxTicks,
+            uint64 registeredAt,
+            string memory name
+        );
+    function worldKind(uint32 worldId) external view returns (bool openCurriculum, uint32 parentWorld);
+}
+
+interface IIGPublisher {
+    function publisherOf(uint256 trackId) external view returns (address author, uint64 publishedAt, bool found);
+}
+
+interface IIGTracks {
+    function getTrack(uint256 id)
+        external
+        view
+        returns (uint8 w, uint8 h, uint16 fastestTickTime, bytes memory tiles, bytes memory progress, bytes memory starts);
+}
+
+interface IIGPetNFT {
+    function ownerOf(uint256 tokenId) external view returns (address);
+}
+
+interface IIGBuds {
+    function budInfo(address player, uint32 worldId, uint8 slot)
+        external
+        view
+        returns (bool exists, bool certified, uint32 races, uint32 trials, uint256 carId);
+}
+
+/// @title InvertedGhost — the ghost side of an OPEN world: ghost spec, bud-fee pot, scoring
+/// @notice research/inverted-ghost.md. A world is always curriculum + trial; the
+///         Inverted-Ghost TOGGLE (WorldRegistry.registerOpenWorld) is a world
+///         whose creator supplies only the trial side and leaves the curriculum
+///         open. This contract holds what turns that trial into a challenge:
+///
+///   1. postChallenge — the open world's creator (permissionless: any creator)
+///      posts a GhostSpec (what the trial races against), a BUD-FEE asset (CDT
+///      or BYTES only — owner ruling) and amount, and an OWNER FEE (bps of each bud fee to the poster). All three
+///      are IMMUTABLE once posted (no setter — the poster cannot rug entrants).
+///      There is NO deadline (owner ruling 2026-09-27): the pot runs until
+///      someone wins — deadlines would reward posting unbeatable worlds.
+///        GhostSpec kinds (owner 2026-09-27: the ghost SOURCE is undecided, so it
+///        is abstracted and the trial race is defined per kind):
+///          TIME_BAR — LIVE. The ghost is a target time on the trial track: the
+///                     open world's registered Trial spec (bar / DNF / tick
+///                     budget), reported against the track's BFS par. No brain.
+///          SCRIPTED — APPROVED, SEAM ONLY until the engine side lands (reverts
+///                     GhostKindDisabled): a poster move-sequence validated once
+///                     by simulation and raced head-to-head as a scripted car (a
+///                     scripted brain kind in a rules module — engine-split lane;
+///                     required interface in research/inverted-ghost.md §3).
+///          BRAIN    — BUILT, DISABLED pending owner (constructor flag
+///                     brainGhostEnabled, false in production): a frozen exact
+///                     clone of a poster-controlled brain, raced head-to-head.
+///                     Owner objection on record: a poster who must bring a
+///                     trained brain needed a curriculum to make it.
+///   2. enroll — an ENTRY world (WorldRegistry.registerEntryWorld: someone's own
+///      Workshop tracks as rungs + the inherited trial) opts into the challenge.
+///      Byte-identical copies of the trial track, or of another entrant's rungs,
+///      are rejected (per-challenge content ledger).
+///   3. onBud — THE POT IS FUNDED BY BUD FEES (owner ruling 2026-09-27; no
+///      poster-funded pot): while the challenge is live (unwon), every bud into
+///      an ENROLLED entry pays the IG's fee (CDT or BYTES + poster-chosen amount;
+///      0 = free). SafeERC20 pull; the MEASURED balance delta (fee-on-transfer safe)
+///      is split: ownerFeeBps to the poster (pull-accrued in `owed`), the rest to
+///      the pot. Community budding is otherwise free (CommunityCampaign header).
+///   4. onCertified — CommunityCampaign reports every ghost-trial certification.
+///      The FIRST eligible certification wins the whole pot: 50% to the winning
+///      curriculum's author, 50% to the certifying player (same address -> 100%),
+///      pull-based. Every eligible certification lands on the leaderboard.
+///
+/// NO PROTOCOL RAKE: the pot goes 100% to the winners; the only cut of a bud fee
+/// is the poster's declared, capped, immutable owner fee (MAX_OWNER_FEE_BPS).
+///
+/// ELIGIBILITY (documented anti-grind rules, flagged for owner):
+///   - the certifying bud must be rooted DIRECTLY from a PetNFT pet (fromPet);
+///   - only a bud's first SCORED_ATTEMPTS ghost trials score (certification
+///     itself stays free and unlimited; a re-bud for fresh scored attempts pays
+///     the IG fee — into the pot).
+///   The poster MAY enter their own challenge (owner ruling 2026-09-27).
+contract InvertedGhost {
+    using SafeERC20 for IERC20;
+
+    uint256 public constant BPS = 10_000;
+    /// Share of the pot to the winning entry's curriculum author; the rest goes
+    /// to the certifying player. 50/50 (owner ruling 2026-09-27).
+    uint256 public constant AUTHOR_SHARE_BPS = 5_000;
+    /// A bud's ghost-trial attempts beyond this do not score (see header).
+    uint32 public constant SCORED_ATTEMPTS = 3;
+    /// Code cap on the poster's owner fee (share of each bud fee). 50% —
+    /// FLAGGED for owner.
+    uint256 public constant MAX_OWNER_FEE_BPS = 5_000;
+
+    uint8 public constant GHOST_TIME_BAR = CampaignLib.GHOST_TIME_BAR;
+    uint8 public constant GHOST_SCRIPTED = CampaignLib.GHOST_SCRIPTED;
+    uint8 public constant GHOST_BRAIN = CampaignLib.GHOST_BRAIN;
+
+    // BRAIN-kind source kinds (disabled path; kept for provenance)
+    uint8 public constant SRC_PET = 0;
+    uint8 public constant SRC_COMMUNITY_BUD = 1;
+    uint8 public constant SRC_CAMPAIGN_BUD = 2;
+
+    QRaceEngine public immutable engine;
+    IIGRegistry public immutable registry;
+    IIGPublisher public immutable workshop;
+    IIGTracks public immutable tracks;
+    IIGPetNFT public immutable petNFT;
+    IIGBuds public immutable campaign;       // CommunityCampaign (the only onBud/onCertified caller)
+    IIGBuds public immutable worldCampaign;  // may be address(0)
+    bool public immutable brainGhostEnabled; // BRAIN kind gate (false pending owner)
+    /// The ONLY bud-fee assets (owner ruling 2026-09-27): fixed at construction.
+    /// Both are plain ERC20s with standard approve/transferFrom — Bytes.sol
+    /// (q-racing BYTES) implements allowance-checked transferFrom for ANY
+    /// spender (not minter-only), and CDT (Membrane MembraneToken; MockCDT in
+    /// tests inherits Bytes) is a plain 18-decimal ERC20 — so the pot is REAL
+    /// escrowed balance via SafeERC20 pull/push, not a burn/mint ledger.
+    IERC20 public immutable cdt;
+    IERC20 public immutable bytesToken;
+    uint8 public constant FEE_CDT = 0;
+    uint8 public constant FEE_BYTES = 1;
+
+    /// What the trial races against. Only the fields of the chosen kind matter.
+    struct GhostSpec {
+        uint8 kind;        // GHOST_TIME_BAR | GHOST_SCRIPTED | GHOST_BRAIN
+        // BRAIN: the poster-controlled source brain
+        uint8 sourceKind;  // SRC_PET | SRC_COMMUNITY_BUD | SRC_CAMPAIGN_BUD
+        uint256 petId;
+        uint32 srcWorldId;
+        uint8 srcSlot;
+        // SCRIPTED (seam): the poster's move sequence (engine support pending)
+        bytes script;
+    }
+
+    struct Challenge {
+        bool posted;
+        uint8 kind;
+        address poster;
+        // ghost
+        uint16 trialPar;      // BFS par of the trial track at posting (TIME_BAR reference)
+        uint256 ghostCarId;   // BRAIN only (0 otherwise)
+        uint8 sourceKind;     // BRAIN provenance
+        uint32 sourceWorldId;
+        uint8 sourceSlot;
+        uint256 sourceCarId;
+        uint64 postedAt;
+        // pot (funded by bud fees)
+        IERC20 feeToken;
+        uint256 feeAmount;    // per bud; 0 = free IG
+        uint16 ownerFeeBps;   // poster's share of each bud fee (<= MAX_OWNER_FEE_BPS), immutable
+        uint256 pot;          // measured receipts net of the owner fee
+        uint256 ownerEarned;  // lifetime owner-fee accrual (informational)
+        bytes32 trialHash;    // content hash of the trial track (copy guard)
+        // winner (first eligible certification) — irreversible once set
+        uint32 winnerEntry;
+        address winnerPlayer;
+        uint32 winnerRaces;
+        uint64 wonAt;
+    }
+
+    struct Cert {
+        uint32 entry;
+        address player;
+        uint8 slot;
+        uint32 budRaces;
+        uint32 attempt;
+        uint64 at;
+    }
+
+    struct Claim {
+        address creator;
+        uint64 publishedAt;
+        uint32 entry;
+    }
+
+    mapping(uint32 => Challenge) internal challenges;       // open worldId => challenge
+    mapping(uint32 => Cert[]) internal certs;               // open worldId => scored certs, in order
+    mapping(uint32 => bool) public enrolled;                // entry worldId => enrolled
+    mapping(uint32 => bool) public copied;                  // entry worldId => disqualified (content copy)
+    mapping(uint32 => mapping(bytes32 => Claim)) internal contentClaim; // open world => rung content => owner
+    mapping(uint32 => mapping(address => uint256)) public owed; // open world => payee => fee-token owed (pull)
+
+    uint256 private _lock = 1;
+
+    error NotOpenWorld();
+    error NotCreator();
+    error AlreadyPosted();
+    error OwnerFeeTooHigh(uint256 bps);
+    error ZeroFeeToken();
+    error BadFeeAsset(uint8 asset);
+    error GhostKindDisabled(uint8 kind);
+    error BadSource();
+    error NotYourBrain();
+    error NotEntryWorld();
+    error NoChallenge();
+    error AlreadyEnrolled();
+    error TrialCopy(uint256 trackId);
+    error CopiedRung(uint256 trackId);
+    error NotCampaign();
+    error NothingToClaim();
+    error Reentrant();
+
+    event ChallengePosted(
+        uint32 indexed openWorldId,
+        address indexed poster,
+        uint8 kind,
+        address feeToken,
+        uint256 feeAmount,
+        uint16 ownerFeeBps,
+        uint16 trialPar
+    );
+    event BrainGhostCloned(uint32 indexed openWorldId, uint256 ghostCarId, uint8 sourceKind, uint256 sourceCarId);
+    event Enrolled(uint32 indexed openWorldId, uint32 indexed entryWorldId, address indexed author);
+    event EntryDisqualified(uint32 indexed openWorldId, uint32 indexed entryWorldId, uint32 byEntry, uint256 trackId);
+    event BudFeePaid(
+        uint32 indexed openWorldId, uint32 indexed entryWorldId, address indexed player, uint256 received, uint256 ownerCut
+    );
+    event Certified(
+        uint32 indexed openWorldId, uint32 indexed entryWorldId, address indexed player, uint32 budRaces, uint32 attempt, bool scored
+    );
+    event ChallengeWon(
+        uint32 indexed openWorldId, uint32 indexed entryWorldId, address author, address player, uint256 authorShare, uint256 playerShare
+    );
+    event Claimed(uint32 indexed openWorldId, address indexed who, uint256 amount);
+
+    modifier nonReentrant() {
+        if (_lock != 1) revert Reentrant();
+        _lock = 2;
+        _;
+        _lock = 1;
+    }
+
+    constructor(
+        QRaceEngine _engine,
+        IIGRegistry _registry,
+        IIGPublisher _workshop,
+        IIGTracks _tracks,
+        IIGPetNFT _petNFT,
+        IIGBuds _campaign,
+        IIGBuds _worldCampaign,
+        IERC20 _cdt,
+        IERC20 _bytes,
+        bool _brainGhostEnabled
+    ) {
+        if (address(_cdt) == address(0) || address(_bytes) == address(0)) revert ZeroFeeToken();
+        cdt = _cdt;
+        bytesToken = _bytes;
+        engine = _engine;
+        registry = _registry;
+        workshop = _workshop;
+        tracks = _tracks;
+        petNFT = _petNFT;
+        campaign = _campaign;
+        worldCampaign = _worldCampaign;
+        brainGhostEnabled = _brainGhostEnabled;
+    }
+
+    // ------------------------------------------------------------------ post
+    /// Post the challenge for YOUR open world (any open-world creator). `spec`
+    /// picks what the trial races against (TIME_BAR live; SCRIPTED/BRAIN gated,
+    /// see header). `feeAsset` (FEE_CDT | FEE_BYTES — no other token) and
+    /// `feeAmount`: the per-bud fee every bud into an enrolled entry pays while
+    /// the challenge is live (amount 0 = free IG). `ownerFeeBps`: the poster's share of each
+    /// received fee (<= MAX_OWNER_FEE_BPS); the rest funds the pot. All immutable.
+    function postChallenge(
+        uint32 openWorldId,
+        GhostSpec calldata spec,
+        uint8 feeAsset,
+        uint256 feeAmount,
+        uint16 ownerFeeBps
+    ) external nonReentrant {
+        IERC20 feeToken;
+        if (feeAsset == FEE_CDT) feeToken = cdt;
+        else if (feeAsset == FEE_BYTES) feeToken = bytesToken;
+        else revert BadFeeAsset(feeAsset);
+        (bool open,) = registry.worldKind(openWorldId);
+        if (!open) revert NotOpenWorld();
+        (address creator,, uint256 trialTrack,,,,,) = registry.worldSpec(openWorldId);
+        if (creator != msg.sender) revert NotCreator();
+        Challenge storage c = challenges[openWorldId];
+        if (c.posted) revert AlreadyPosted();
+        if (ownerFeeBps > MAX_OWNER_FEE_BPS) revert OwnerFeeTooHigh(ownerFeeBps);
+
+        if (spec.kind == CampaignLib.GHOST_BRAIN) {
+            if (!brainGhostEnabled) revert GhostKindDisabled(spec.kind);
+            uint256 src = _resolveSource(spec.sourceKind, spec.petId, spec.srcWorldId, spec.srcSlot);
+            uint256 ghostCarId = ghostCarIdOf(openWorldId);
+            CampaignLib.cloneFrozen(engine, src, ghostCarId, uint32(ghostCarId));
+            c.ghostCarId = ghostCarId;
+            c.sourceKind = spec.sourceKind;
+            c.sourceWorldId = spec.srcWorldId;
+            c.sourceSlot = spec.srcSlot;
+            c.sourceCarId = src;
+            emit BrainGhostCloned(openWorldId, ghostCarId, spec.sourceKind, src);
+        } else if (spec.kind != CampaignLib.GHOST_TIME_BAR) {
+            // SCRIPTED (approved) — SEAM until the engine's scripted-car brain kind
+            // lands. Intended body (research/inverted-ghost.md §3):
+            //   (ok, finishTicks) = scripts.validate(trialTrack, spec.script, mode);
+            //   require(ok); c.ghostCarId = scripts.register(spec.script) — a carId
+            //   runRace accepts as car 1; CommunityCampaign then races BRAIN-style
+            //   head-to-head. Unknown kinds revert here too.
+            revert GhostKindDisabled(spec.kind);
+        }
+
+        (uint8 w, uint8 h, uint16 par, bytes memory tiles,,) = tracks.getTrack(trialTrack);
+        c.posted = true;
+        c.kind = spec.kind;
+        c.poster = msg.sender;
+        c.trialPar = par;
+        c.postedAt = uint64(block.timestamp);
+        c.feeToken = feeToken;
+        c.feeAmount = feeAmount;
+        c.ownerFeeBps = ownerFeeBps;
+        c.trialHash = keccak256(abi.encodePacked(w, h, tiles));
+        emit ChallengePosted(openWorldId, msg.sender, spec.kind, address(feeToken), feeAmount, ownerFeeBps, par);
+    }
+
+    function _resolveSource(uint8 kind, uint256 petId, uint32 srcWorldId, uint8 srcSlot)
+        internal
+        view
+        returns (uint256 carId)
+    {
+        if (kind == SRC_PET) {
+            if (petNFT.ownerOf(petId) != msg.sender) revert NotYourBrain();
+            return petId;
+        }
+        IIGBuds b;
+        if (kind == SRC_COMMUNITY_BUD) b = campaign;
+        else if (kind == SRC_CAMPAIGN_BUD) b = worldCampaign;
+        else revert BadSource();
+        if (address(b) == address(0)) revert BadSource();
+        bool exists;
+        (exists,,,, carId) = b.budInfo(msg.sender, srcWorldId, srcSlot);
+        if (!exists) revert NotYourBrain();
+    }
+
+    // ---------------------------------------------------------------- enroll
+    /// Enroll an ENTRY world into its parent's challenge (permissionless; the
+    /// entry's author is its registry creator — the poster may enter too).
+    /// Rejects: an unposted challenge, any rung
+    /// whose CONTENT equals the trial track (TrialCopy — the id-level trial-not-
+    /// a-rung rule extended to republished copies), and any rung whose content
+    /// another author already claimed in this challenge (CopiedRung). Content
+    /// ownership goes to the EARLIER Workshop publisher: if this entry's author
+    /// published the content strictly earlier than the current claimant, the
+    /// claimant's entry is disqualified (copied) and the claim moves here.
+    function enroll(uint32 entryWorldId) external {
+        (, uint32 parent) = registry.worldKind(entryWorldId);
+        if (parent == 0) revert NotEntryWorld();
+        Challenge storage c = challenges[parent];
+        if (!c.posted) revert NoChallenge();
+        if (enrolled[entryWorldId]) revert AlreadyEnrolled();
+        (address author, uint256[] memory rungs,,,,,,) = registry.worldSpec(entryWorldId);
+
+        for (uint256 i; i < rungs.length; i++) {
+            bytes32 h = contentHash(rungs[i]);
+            if (h == c.trialHash) revert TrialCopy(rungs[i]);
+            (, uint64 publishedAt,) = workshop.publisherOf(rungs[i]);
+            Claim storage cl = contentClaim[parent][h];
+            if (cl.creator == address(0)) {
+                cl.creator = author;
+                cl.publishedAt = publishedAt;
+                cl.entry = entryWorldId;
+            } else if (cl.creator == author) {
+                // the author's own content reused across their entries: fine
+            } else if (publishedAt < cl.publishedAt) {
+                // this author is the ORIGINAL publisher: the claimant copied it
+                copied[cl.entry] = true;
+                emit EntryDisqualified(parent, cl.entry, entryWorldId, rungs[i]);
+                cl.creator = author;
+                cl.publishedAt = publishedAt;
+                cl.entry = entryWorldId;
+            } else {
+                revert CopiedRung(rungs[i]);
+            }
+        }
+        enrolled[entryWorldId] = true;
+        emit Enrolled(parent, entryWorldId, author);
+    }
+
+    // --------------------------------------------------------------- bud fee
+    /// Called by CommunityCampaign on EVERY bud into an entry world. Returns
+    /// handled == true when the IG fee applies (live = unwon challenge, enrolled
+    /// and not disqualified entry). Otherwise (no challenge, un-enrolled or copied
+    /// entry, won challenge) returns false and the bud is free: the entry is just
+    /// an ordinary community world. The fee is pulled from `player` (who approves
+    /// THIS contract for the IG's fee token); the MEASURED balance delta is split
+    /// owner fee (accrued to the poster, pull) / pot — never the nominal amount.
+    function onBud(uint32 entryWorldId, address player) external nonReentrant returns (bool handled) {
+        if (msg.sender != address(campaign)) revert NotCampaign();
+        (, uint32 parent) = registry.worldKind(entryWorldId);
+        Challenge storage c = challenges[parent];
+        if (!c.posted || !enrolled[entryWorldId] || copied[entryWorldId] || _closed(c)) return false;
+        uint256 amt = c.feeAmount;
+        if (amt == 0) return true; // free IG
+        IERC20 t = c.feeToken;
+        uint256 b0 = t.balanceOf(address(this));
+        t.safeTransferFrom(player, address(this), amt);
+        // Measured delta: CDT and BYTES are not fee-on-transfer, so this equals
+        // `amt` today; kept as cheap defense in depth (the pot can never
+        // over-promise what it holds) rather than trusting the nominal amount.
+        uint256 received = t.balanceOf(address(this)) - b0;
+        uint256 ownerCut = received * c.ownerFeeBps / BPS;
+        if (ownerCut != 0) {
+            owed[parent][c.poster] += ownerCut;
+            c.ownerEarned += ownerCut;
+        }
+        c.pot += received - ownerCut;
+        emit BudFeePaid(parent, entryWorldId, player, received, ownerCut);
+        return true;
+    }
+
+    // ------------------------------------------------------------- scoring
+    /// Called by CommunityCampaign after every ghost-trial certification in an
+    /// entry world. Never reverts for an ineligible certification (the bud stays
+    /// certified — it is an ordinary world); it just does not score.
+    function onCertified(uint32 entryWorldId, address player, uint8 slot, uint32 budRaces, uint32 attempt, bool fromPet)
+        external
+    {
+        if (msg.sender != address(campaign)) revert NotCampaign();
+        (, uint32 parent) = registry.worldKind(entryWorldId);
+        Challenge storage c = challenges[parent];
+        bool scored = c.posted && enrolled[entryWorldId] && !copied[entryWorldId] && fromPet
+            && attempt <= SCORED_ATTEMPTS;
+        emit Certified(parent, entryWorldId, player, budRaces, attempt, scored);
+        if (!scored) return;
+
+        certs[parent].push(
+            Cert({entry: entryWorldId, player: player, slot: slot, budRaces: budRaces, attempt: attempt, at: uint64(block.timestamp)})
+        );
+        if (c.winnerEntry == 0) {
+            c.winnerEntry = entryWorldId;
+            c.winnerPlayer = player;
+            c.winnerRaces = budRaces;
+            c.wonAt = uint64(block.timestamp);
+            (address author,,,,,,,) = registry.worldSpec(entryWorldId);
+            uint256 pot = c.pot;
+            uint256 authorShare = pot * AUTHOR_SHARE_BPS / BPS;
+            uint256 playerShare = pot - authorShare;
+            // author == player (they wrote the curriculum AND raised the bud):
+            // both halves accrue to the one address -> 100%.
+            owed[parent][author] += authorShare;
+            owed[parent][player] += playerShare;
+            emit ChallengeWon(parent, entryWorldId, author, player, authorShare, playerShare);
+        }
+    }
+
+    /// Pull what one challenge owes you, in its fee token: a winner's pot share
+    /// and/or the poster's accrued owner fee (one ledger, one claim).
+    function claim(uint32 openWorldId) external nonReentrant returns (uint256 amount) {
+        amount = owed[openWorldId][msg.sender];
+        if (amount == 0) revert NothingToClaim();
+        owed[openWorldId][msg.sender] = 0;
+        challenges[openWorldId].feeToken.safeTransfer(msg.sender, amount);
+        emit Claimed(openWorldId, msg.sender, amount);
+    }
+
+    function _closed(Challenge storage c) internal view returns (bool) {
+        return c.winnerEntry != 0;
+    }
+
+    // ----------------------------------------------------------------- views
+    /// "IG.ghost" keccak domain — disjoint from every other engine carId family.
+    function ghostCarIdOf(uint32 openWorldId) public pure returns (uint256) {
+        return uint256(keccak256(abi.encodePacked("IG.ghost", openWorldId)));
+    }
+
+    /// Read by CommunityCampaign to run the ghost trial for the posted kind.
+    function ghostOf(uint32 openWorldId) external view returns (bool posted, uint8 kind, uint256 ghostCarId) {
+        Challenge storage c = challenges[openWorldId];
+        return (c.posted, c.kind, c.ghostCarId);
+    }
+
+    /// Track CONTENT identity: keccak(w, h, tiles). Two Workshop publishes of the
+    /// same layout get distinct trackIds but the same hash.
+    function contentHash(uint256 trackId) public view returns (bytes32) {
+        (uint8 w, uint8 h,, bytes memory tiles,,) = tracks.getTrack(trackId);
+        return keccak256(abi.encodePacked(w, h, tiles));
+    }
+
+    function isLive(uint32 openWorldId) external view returns (bool) {
+        Challenge storage c = challenges[openWorldId];
+        return c.posted && !_closed(c);
+    }
+
+    function challengeInfo(uint32 openWorldId)
+        external
+        view
+        returns (
+            bool posted,
+            address poster,
+            uint8 kind,
+            uint16 trialPar,
+            address feeToken,
+            uint256 feeAmount,
+            uint16 ownerFeeBps,
+            uint256 pot,
+            uint32 winnerEntry,
+            address winnerPlayer,
+            uint32 winnerRaces,
+            uint64 wonAt
+        )
+    {
+        Challenge storage c = challenges[openWorldId];
+        return (
+            c.posted,
+            c.poster,
+            c.kind,
+            c.trialPar,
+            address(c.feeToken),
+            c.feeAmount,
+            c.ownerFeeBps,
+            c.pot,
+            c.winnerEntry,
+            c.winnerPlayer,
+            c.winnerRaces,
+            c.wonAt
+        );
+    }
+
+    /// BRAIN-kind ghost provenance (all zero for TIME_BAR).
+    function ghostProvenance(uint32 openWorldId)
+        external
+        view
+        returns (uint8 sourceKind, uint32 sourceWorldId, uint8 sourceSlot, uint256 sourceCarId, uint64 postedAt)
+    {
+        Challenge storage c = challenges[openWorldId];
+        return (c.sourceKind, c.sourceWorldId, c.sourceSlot, c.sourceCarId, c.postedAt);
+    }
+
+    function certCount(uint32 openWorldId) external view returns (uint256) {
+        return certs[openWorldId].length;
+    }
+
+    function certAt(uint32 openWorldId, uint256 i)
+        external
+        view
+        returns (uint32 entry, address player, uint8 slot, uint32 budRaces, uint32 attempt, uint64 at)
+    {
+        Cert storage x = certs[openWorldId][i];
+        return (x.entry, x.player, x.slot, x.budRaces, x.attempt, x.at);
+    }
+
+    /// Leaderboard #2: FEWEST training races among scored certifications (entries
+    /// later disqualified as copies are skipped). Ties break to the earlier cert.
+    function fewestRaces(uint32 openWorldId)
+        external
+        view
+        returns (bool found, uint32 entry, address player, uint32 budRaces)
+    {
+        Cert[] storage cs = certs[openWorldId];
+        for (uint256 i; i < cs.length; i++) {
+            if (copied[cs[i].entry]) continue;
+            if (!found || cs[i].budRaces < budRaces) {
+                found = true;
+                entry = cs[i].entry;
+                player = cs[i].player;
+                budRaces = cs[i].budRaces;
+            }
+        }
+    }
+}

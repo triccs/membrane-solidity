@@ -1,0 +1,156 @@
+// SPDX-License-Identifier: MIT
+pragma solidity ^0.8.26;
+
+import {QRaceEngine} from "./QRaceEngine.sol";
+import {WorldRegistry, ModeCfgLib, MS_WIN_EVENT_COUNT, MS_EV_DELIVER} from "./WorldRegistry.sol";
+
+/// @title CampaignLib — the evolution-tree mechanics shared by every campaign runner
+/// @notice The bud / train / trial mechanics WorldCampaign implements inline
+///         (src/WorldCampaign.sol), factored into ONE internal library so the
+///         community campaign (src/CommunityCampaign.sol) runs byte-identical
+///         RaceCfgs without copy-paste. WorldCampaign is NOT yet migrated onto
+///         this library (it is owned by another lane); the follow-up is a pure
+///         refactor — its train()/trial() cfg blocks are exactly trainCfg()/
+///         trialCfg() below, and its eventTally free function is eventTally()
+///         here. Until then the two copies must be kept in lockstep; the
+///         community tests pin the constants against WorldCampaign's.
+///
+/// EVERY CONSTANT IS MEASURED (research/neural-brain-v1.md #12, #19-#21, #32;
+/// see the WorldCampaign header for the citations): self-bud mutation 15 with
+/// full inheritance, 8-race Trial at production nerves eps 4, GRR cooling arc
+/// 90 -> 15 floor, NN alpha 6_250 / tabular 100_000, 16 races per tx, 9 slots.
+library CampaignLib {
+    uint8 internal constant MUTATE_PCT = 15;
+    uint256 internal constant TRIAL_RACES = 8;
+    uint8 internal constant TRIAL_EPS = 4;
+    uint256 internal constant SLOTS = 9;
+    uint32 internal constant NN_ALPHA_PPM = 6_250;
+    uint32 internal constant TABULAR_ALPHA_PPM = 100_000;
+    uint32 internal constant TRAIN_CAP_PER_TX = 16;
+
+    // Inverted-Ghost GhostSpec kinds (shared by InvertedGhost + CommunityCampaign;
+    // research/inverted-ghost.md). The ghost SOURCE is an open owner question, so
+    // the trial race is defined PER KIND:
+    //   TIME_BAR  — live: the ghost is a target time on the trial track (the
+    //               world's Trial bar/DNF/tick budget, read against the track's
+    //               BFS par); solo eval races, no brain needed.
+    //   SCRIPTED  — SEAM, not built: a poster-submitted move sequence validated
+    //               once by simulation and raced head-to-head as a scripted car
+    //               (needs engine / rules-module scripted-car support).
+    //   BRAIN     — built but DISABLED pending owner (deploy flag): a frozen
+    //               clone of a poster-controlled brain, raced head-to-head.
+    uint8 internal constant GHOST_TIME_BAR = 0;
+    uint8 internal constant GHOST_SCRIPTED = 1;
+    uint8 internal constant GHOST_BRAIN = 2;
+
+    /// Asexual bud: align the child's brain kind with the parent's, then self-
+    /// cross with 15% mutation and 100% inheritance. The PARENT IS ONLY READ —
+    /// breedBrains writes the child id alone (this is the safety invariant that
+    /// lets a pet enter any world, including one whose rules module is
+    /// permissionless: the pet enters as a bud, its own brain is never written).
+    function bud(QRaceEngine engine, uint256 parentCarId, uint256 childId, uint32 seed) internal {
+        uint8 kind = engine.brainKind(parentCarId);
+        engine.setBrainKind(childId, kind, seed);
+        engine.breedBrains(parentCarId, parentCarId, childId, seed, MUTATE_PCT, 100);
+    }
+
+    /// Exact frozen clone (mutatePct 0, inheritPct 100 — the GhostPack /
+    /// WorldLoops clone idiom). Source is only read.
+    function cloneFrozen(QRaceEngine engine, uint256 srcCarId, uint256 cloneId, uint32 seed) internal {
+        uint8 kind = engine.brainKind(srcCarId);
+        engine.setBrainKind(cloneId, kind, seed);
+        engine.breedBrains(srcCarId, srcCarId, cloneId, seed, 0, 100);
+    }
+
+    /// One training race's cfg: the measured GRR cooling arc from the bud's
+    /// lifetime race index, per-kind alpha, world-channel senses for NN kinds,
+    /// the per-bud walk seed, then the world's ModeSpec (zero spec == no-op).
+    /// Identical to WorldCampaign.train's inline cfg.
+    function trainCfg(uint32 lifetimeIdx, uint32 walk, uint8 kind, WorldRegistry.ModeSpec memory m)
+        internal
+        pure
+        returns (QRaceEngine.RaceCfg memory cfg)
+    {
+        cfg.training = true;
+        uint256 drop = uint256(lifetimeIdx) * 8 / 10;
+        cfg.epsPct = uint8(drop >= 75 ? 15 : 90 - drop);
+        cfg.decay = true;
+        cfg.raceEps = new uint8[](0);
+        cfg.alphaPpm = kind == 0 ? TABULAR_ALPHA_PPM : NN_ALPHA_PPM;
+        cfg.nnExtInputs = kind != 0;
+        unchecked {
+            cfg.seed = walk + lifetimeIdx * 137;
+        }
+        cfg = ModeCfgLib.applyMode(cfg, m);
+    }
+
+    /// One solo Trial race's cfg (eval only: training false, weights untouched).
+    /// Identical to WorldCampaign.trial's inline cfg.
+    function trialCfg(uint16 maxTicks, uint8 kind, uint32 seed, WorldRegistry.ModeSpec memory m)
+        internal
+        pure
+        returns (QRaceEngine.RaceCfg memory cfg)
+    {
+        cfg.raceEps = new uint8[](1);
+        cfg.raceEps[0] = TRIAL_EPS;
+        cfg.maxTicks = maxTicks;
+        cfg.nnExtInputs = kind != 0;
+        cfg.seed = seed;
+        cfg = ModeCfgLib.applyMode(cfg, m);
+    }
+
+    /// One HEAD-TO-HEAD ghost Trial race's cfg: bud (car 0) vs frozen ghost
+    /// (car 1), both at production nerves, eval only. noLearnMask 3 freezes BOTH
+    /// duel brains (the movement Q is already frozen by training == false), so a
+    /// ghost trial never writes the bud or the ghost. nnExtInputs is on if EITHER
+    /// car is NN (every NN brain in this codebase is raised with the world-channel
+    /// senses on; the flag has no effect on tabular cars).
+    function ghostTrialCfg(uint16 maxTicks, bool anyNN, uint32 seed, WorldRegistry.ModeSpec memory m)
+        internal
+        pure
+        returns (QRaceEngine.RaceCfg memory cfg)
+    {
+        cfg.raceEps = new uint8[](2);
+        cfg.raceEps[0] = TRIAL_EPS;
+        cfg.raceEps[1] = TRIAL_EPS;
+        cfg.maxTicks = maxTicks;
+        cfg.nnExtInputs = anyNN;
+        cfg.seed = seed;
+        cfg.duelGame = 1;    // D17 Lane Blotto (the WorldLoops/PocketGP settle duel)
+        cfg.noLearnMask = 3; // freeze both duel brains
+        cfg = ModeCfgLib.applyMode(cfg, m);
+    }
+
+    /// Per-race Trial score for car 0: EVENT_COUNT worlds tally the declared
+    /// event class (score-more-is-better); every other world scores finish steps
+    /// (DNF -> the world's sentinel; score-less-is-better).
+    function raceScore(
+        QRaceEngine engine,
+        address runner,
+        WorldRegistry.ModeSpec memory m,
+        bool fin,
+        uint16 steps,
+        uint16 dnf
+    ) internal view returns (uint32) {
+        if (m.winCondition == MS_WIN_EVENT_COUNT) return eventTally(engine, runner, m.winEventClass);
+        return fin ? steps : dnf;
+    }
+
+    /// The bar comparison: EVENT_COUNT deliveries/harvests >= bar; racing finish-
+    /// time mean <= bar. Identical to WorldCampaign.trial.
+    function passesBar(WorldRegistry.ModeSpec memory m, uint32 meanX10, uint32 barX10) internal pure returns (bool) {
+        return m.winCondition == MS_WIN_EVENT_COUNT ? meanX10 >= barX10 : meanX10 <= barX10;
+    }
+
+    /// Car 0's tally of an EVENT_COUNT class for `runner`'s last race — a copy of
+    /// WorldCampaign.sol's free `eventTally` (EV_DELIVER via the CARRY readout,
+    /// anything else via the harvest readout; empty -> 0).
+    function eventTally(QRaceEngine engine, address runner, uint8 eventClass) internal view returns (uint32) {
+        if (eventClass == MS_EV_DELIVER) {
+            (, uint16[] memory dv) = engine.getLastRaceCarry(runner);
+            return dv.length != 0 ? uint32(dv[0]) : 0;
+        }
+        uint16[] memory hv = engine.getLastRaceHarvest(runner);
+        return hv.length != 0 ? uint32(hv[0]) : 0;
+    }
+}

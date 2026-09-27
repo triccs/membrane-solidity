@@ -16,7 +16,7 @@ import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 ///         The economics in one paragraph: an owner lists a pet at stud for a
 ///         self-chosen BYTES fee paid TO the owner (strong brains earn
 ///         passively, same philosophy as the 70/30 fielding split), while the
-///         requester pays a flat CDT charge routed to the RevenueDistributor —
+///         requester pays a flat USDC charge routed to the q-racing Treasury —
 ///         anti-spam + protocol revenue in one act, exactly like the hatch fee
 ///         (PFL comparison: 20% rake on their stud market; breeding fees were a
 ///         top-3 sink there and grew 6x 2024->2025).
@@ -33,15 +33,15 @@ contract Breeding {
     PocketGP public immutable game;
     QRaceEngine public immutable engine;
     Bytes public immutable token;       // BYTES — stud fees move in this
-    IERC20 public immutable cdt;
-    address public immutable revDistributor;
+    IERC20 public immutable usdc;       // fee token (owner ruling 2026-09-27: USDC)
+    address public immutable treasury;  // q-racing Treasury (src/Treasury.sol)
 
     // ---- measured constants (docs/BREEDING-DESIGN.md) --------------------
-    /// Flat CDT charge per breeding, routed to the RevenueDistributor exactly
-    /// like PocketGP's hatch fee: an ANTI-SPAM cost that doubles as protocol
-    /// revenue, not a revenue play. Without it, self-stud breeding would mint
-    /// pet NFTs for free.
-    uint256 public constant BREED_CDT_FEE = 2e18;   // ~$2 at CDT's peg
+    /// Flat USDC charge per breeding, routed to the q-racing Treasury exactly
+    /// like PocketGP's hatch fee: an ANTI-SPAM cost, not a revenue play.
+    /// Without it, self-stud breeding would mint pet NFTs for free. USDC has
+    /// 6 decimals (owner ruling 2026-09-27: CDT fees -> same nominal USDC).
+    uint256 public constant BREED_FEE = 2e6;   // 2 USDC
     /// Young-brain discount: the child keeps each row of the parents'
     /// crossover with p = 40%. MEASURED (demo/analysis/younglings.js): at 40%
     /// => 0% of children are race-ready at birth (training still matters) and
@@ -92,8 +92,8 @@ contract Breeding {
     error NotListed();
     error SameToken();
 
-    constructor(PetNFT n, PocketGP g, QRaceEngine e, Bytes t, IERC20 c, address rd) {
-        petNFT = n; game = g; engine = e; token = t; cdt = c; revDistributor = rd;
+    constructor(PetNFT n, PocketGP g, QRaceEngine e, Bytes t, IERC20 u, address tr) {
+        petNFT = n; game = g; engine = e; token = t; usdc = u; treasury = tr;
     }
 
     // ---- stud market -----------------------------------------------------
@@ -117,7 +117,7 @@ contract Breeding {
     /// Breed a child from `studToken` x `damToken`. The caller must own the
     /// dam; the stud must be listed (fee paid to its owner in BYTES) OR also
     /// owned by the caller (self-stud: allowed, no fee, no listing needed).
-    /// Charges BREED_CDT_FEE in CDT to the RevenueDistributor, RETIRES both
+    /// Charges BREED_FEE in USDC to the Treasury, RETIRES both
     /// parents from racing on their first breeding, mints the child NFT to the
     /// caller via PocketGP.initBredPet (which flags it for the cooled training
     /// schedule), and runs the engine crossover at the measured 40%/15%.
@@ -130,7 +130,7 @@ contract Breeding {
     /// same trust model as createPet, NOT the commit-reveal money races. A
     /// breeder CAN pre-simulate and time the tx for a good roll, but the prize
     /// is bounded: every child is 0% race-ready at birth by design and still
-    /// needs its ~80-race training arc, and the CDT + stud fees are paid
+    /// needs its ~80-race training arc, and the USDC + stud fees are paid
     /// regardless. No counterparty money rides on this roll.
     function breed(uint256 studToken, uint256 damToken) external returns (uint256 childToken) {
         if (studToken == damToken) revert SameToken();
@@ -146,8 +146,8 @@ contract Breeding {
                 token.mint(studOwner, fee);
             }
         }
-        // anti-spam CDT charge, routed to protocol revenue like the hatch fee
-        require(cdt.transferFrom(msg.sender, revDistributor, BREED_CDT_FEE), "cdt");
+        // anti-spam USDC charge, routed to the Treasury like the hatch fee
+        require(usdc.transferFrom(msg.sender, treasury, BREED_FEE), "usdc");
 
         // retire-to-breed: first breeding only; parents keep breeding forever
         // (PFL pattern — retirement gates RACING, never breeding).

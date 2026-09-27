@@ -57,9 +57,10 @@ interface IWorldCampaignView {
 ///   - The Ghost track must NOT appear in the curriculum (the trial-is-not-a-rung
 ///     rule; certification must be TRANSFER to never-trained content, mirroring
 ///     WorldCampaign's rung/trial separation).
-///   - Budding still costs 1 CDT (BUD_CDT_FEE) — budding is budding; anti-spam +
-///     protocol revenue, routed to the RevenueDistributor exactly as
-///     WorldCampaign, PocketGP and Breeding do. Training and attempts stay free
+///   - Budding still costs 1 USDC (BUD_FEE, 6 decimals; owner ruling 2026-09-27
+///     moved every q-racing fee from CDT to USDC) — budding is budding; anti-
+///     spam, routed to the q-racing Treasury exactly as WorldCampaign, PocketGP
+///     and Breeding do. Training and attempts stay free
 ///     (beyond gas): attempts are eval-only and free-by-design so the posted bar
 ///     must itself be grind-proof.
 contract GhostChallenge {
@@ -70,7 +71,7 @@ contract GhostChallenge {
     uint32 public constant NN_ALPHA_PPM = 6_250;
     uint32 public constant TABULAR_ALPHA_PPM = 100_000;
     uint32 public constant TRAIN_CAP_PER_TX = 16;
-    uint256 public constant BUD_CDT_FEE = 1e18;
+    uint256 public constant BUD_FEE = 1e6; // 1 USDC (6 decimals)
     /// Curriculum length cap — a bloat/gas guard on the entry array. A world of
     /// more than 12 distinct rungs is not a curriculum, it's a firehose.
     uint256 public constant MAX_CURRICULUM = 12;
@@ -80,8 +81,8 @@ contract GhostChallenge {
     IPetNFTView public immutable petNFT;
     IWorldCampaignView public immutable campaign;
     ITrackCount public immutable tracks;
-    IERC20 public immutable cdt;
-    address public immutable revDistributor;
+    IERC20 public immutable usdc;
+    address public immutable treasury;
     address public owner;
 
     // --- challenges ----------------------------------------------------------
@@ -148,15 +149,15 @@ contract GhostChallenge {
         IPetNFTView _petNFT,
         IWorldCampaignView _campaign,
         ITrackCount _tracks,
-        IERC20 _cdt,
-        address _revDistributor
+        IERC20 _usdc,
+        address _treasury
     ) {
         engine = _engine;
         petNFT = _petNFT;
         campaign = _campaign;
         tracks = _tracks;
-        cdt = _cdt;
-        revDistributor = _revDistributor;
+        usdc = _usdc;
+        treasury = _treasury;
         owner = msg.sender;
     }
 
@@ -217,7 +218,7 @@ contract GhostChallenge {
 
         // Resolve + authenticate the parent (mirror of the two WorldCampaign
         // budding paths). Auth runs BEFORE the fee so a bad parent never depends
-        // on the caller's CDT allowance.
+        // on the caller's USDC allowance.
         uint256 parentCarId;
         if (fromBud) {
             (bool srcExists, bool certified,,, uint256 srcCarId) = campaign.budInfo(msg.sender, srcWorldId, srcSlot);
@@ -229,10 +230,10 @@ contract GhostChallenge {
             parentCarId = petId;
         }
 
-        // Every budding costs 1 CDT (BUD_CDT_FEE) — collected here, exactly as
-        // WorldCampaign._bud. CDT is a plain 18-decimal ERC20 (no fee-on-transfer)
-        // so a straight transferFrom is safe.
-        require(cdt.transferFrom(msg.sender, revDistributor, BUD_CDT_FEE), "cdt");
+        // Every budding costs 1 USDC (BUD_FEE) — collected here, exactly as
+        // WorldCampaign._bud. USDC is a plain ERC20 (no fee-on-transfer) so a
+        // straight transferFrom to the Treasury is safe.
+        require(usdc.transferFrom(msg.sender, treasury, BUD_FEE), "usdc");
 
         carId = entryCarId(challengeId, msg.sender);
         uint8 kind = engine.brainKind(parentCarId);

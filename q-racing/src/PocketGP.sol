@@ -30,18 +30,18 @@ contract PocketGP {
     // START_BYTES is GONE (owner ruling): a hatch-time BYTES grant turned the
     // CDT pet purchase into an arb vector. Users train with gas, so the game
     // is otherwise free to enter; every BYTES in supply is now race-earned.
-    /// A pet costs CDT to hatch — a SPAM DETERRENT, not a revenue play.
+    /// A pet costs USDC to hatch — a SPAM DETERRENT, not a revenue play.
     /// Without a cost, BYTES is farmable by script: spin up fresh addresses,
     /// take the first-win purses, repeat. Identity is free on-chain, so the
     /// mint has to cost something real.
-    /// The fee is forwarded to the protocol's RevenueDistributor — it joins
-    /// Membrane's ordinary revenue flow rather than accruing to the game.
-    /// CDT is a plain 18-decimal ERC20 (contracts/lib/Tokenfactory.sol
-    /// MembraneToken) with no fee-on-transfer or rebasing, so a straight
-    /// transferFrom is safe.
-    IERC20 public immutable cdt;
-    address public revDistributor;
-    uint256 public petPrice = 3e18;   // ~$3 at CDT's peg
+    /// OWNER RULING 2026-09-27: every q-racing fee is USDC (6 decimals — 3e6 is
+    /// $3, never an 18-decimal constant) paid to the q-racing Treasury
+    /// (src/Treasury.sol), which parks idle USDC as protocol-owned liquidity and
+    /// pays its yield to the Monday daily finishers. USDC is a plain ERC20 (no
+    /// fee-on-transfer / rebasing) so a straight transferFrom is safe.
+    IERC20 public immutable usdc;
+    address public treasury;
+    uint256 public petPrice = 3e6;   // 3 USDC (6 decimals)
     uint256 internal constant PAINT_PRICE = 25;
     uint8 internal constant NUM_PAINTS = 8;
 
@@ -376,15 +376,15 @@ contract PocketGP {
     /// daily" board/ticker (indexer request).
     event DailyRun(address indexed player, uint32 day, bool finished, uint8 rank, uint16 steps, uint256 petId);
 
-    constructor(QRaceEngine e, TrackManager tm, IERC20 cdt_) {
-        owner = msg.sender; engine = e; tracks = tm; cdt = cdt_; revDistributor = msg.sender; // replace via setRevDistributor at deploy
+    constructor(QRaceEngine e, TrackManager tm, IERC20 usdc_) {
+        owner = msg.sender; engine = e; tracks = tm; usdc = usdc_; treasury = msg.sender; // replace via setTreasury at deploy
     }
 
     function today() public view returns (uint32) { return uint32(block.timestamp / 1 days); }
 
     // ---- ADMIN -----------------------------------------------------------
     function setPetPrice(uint256 p) external onlyOwner { petPrice = p; }
-    function setRevDistributor(address to) external onlyOwner { revDistributor = to; }
+    function setTreasury(address to) external onlyOwner { treasury = to; }
     /// let another game contract (e.g. Wagers escrow) mint/burn BYTES
     function setTokenMinter(address m, bool ok) external onlyOwner { token.setMinter(m, ok); }
 
@@ -415,13 +415,13 @@ contract PocketGP {
     }
 
     // ---- PET -------------------------------------------------------------
-    /// Caller must approve `petPrice` of CDT to this contract first. Mints a
+    /// Caller must approve `petPrice` of USDC to this contract first. Mints a
     /// fresh pet NFT (tokenId from 1). A wallet may hold a whole stable —
     /// each createPet mints one more token, all playable directly by id.
     /// NO BYTES grant on hatch (owner ruling — see the START_BYTES note up
     /// top): the pet earns its first BYTES on the track.
     function createPet(string calldata name) external returns (uint256 id) {
-        if (petPrice > 0) require(cdt.transferFrom(msg.sender, revDistributor, petPrice), "cdt");
+        if (petPrice > 0) require(usdc.transferFrom(msg.sender, treasury, petPrice), "usdc");
         id = petNFT.mint(msg.sender);
         Pet storage p = pets[id];
         p.exists = true;
@@ -443,16 +443,29 @@ contract PocketGP {
         return breeding != address(0) && IBreedingReg(breeding).retired(id);
     }
 
-    /// Hatch a BRED child — Breeding.breed's mint hook. Mirrors createPet minus
-    /// the CDT fee (Breeding charges its own, routed to the revDistributor)
-    /// and minus the name (EIP-170 squeeze — the child is born unnamed; the
-    /// owner names it via rename()). PocketGP is the PetNFT's root minter, so
-    /// minting HERE spares a whole setPetMinter admin surface. The child is
-    /// flagged `bred`, which switches it to the cooled training schedule.
-    /// With gameplay token-keyed there is no "becomes active" concept anymore:
-    /// the child is simply owned, playable by its id like any other pet.
+    /// The Genesis starter ceremony (src/Genesis.sol) — the second caller of
+    /// initBredPet (owner ruling 2026-09-27: a Genesis starter is a first-class
+    /// PocketGP pet, "one citizenship").
+    address public genesis;
+    function setGenesis(address g) external onlyOwner { genesis = g; }
+
+    /// Hatch an INHERITED-brain pet — the mint hook for Breeding.breed AND for
+    /// Genesis.mintStarter (a starter is a mutated self-cross BUD of a certified
+    /// line: an inherited brain exactly like a bred child). Mirrors createPet
+    /// minus the fee (Breeding/Genesis charge their own, routed to the Treasury)
+    /// and minus the name (EIP-170 squeeze — born unnamed; rename()). PocketGP
+    /// is the PetNFT's root minter, so minting HERE spares a setPetMinter grant.
+    /// The pet is flagged `bred` -> the cooled training schedule (the 90% ramp
+    /// CORRUPTS an inherited brain, docs/BREEDING-DESIGN.md). A Genesis starter
+    /// is additionally born GRADUATED (frozen): it is a bud of CERTIFIED stock,
+    /// and every post-certification TD regime measured (finding #18/#19, seven
+    /// regimes incl. probe-freeze and gentle eps-15) destroys the certified
+    /// transfer — "training = SELECTION" for genesis brains. resumeTraining is
+    /// the informed opt-out, exactly as for a probe-graduated NN pet (the flag
+    /// only gates NN kinds; a tabular starter trains cooled).
     function initBredPet(address owner_) external returns (uint256 id) {
-        if (msg.sender != breeding) revert NotOwner();
+        bool starter = msg.sender == genesis;
+        if (msg.sender != breeding && !starter) revert NotOwner();
         id = petNFT.mint(owner_);
         Pet storage p = pets[id];
         p.exists = true;
@@ -460,6 +473,7 @@ contract PocketGP {
         p.fedTs = uint64(block.timestamp);
         p.seedBase = mix(uint32(id), 0xB4ED);
         p.bred = true;
+        if (starter) graduated[id] = true;
     }
 
     function rename(uint256 id, string calldata name) external { _own(id); pets[id].name = name; }

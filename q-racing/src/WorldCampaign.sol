@@ -2,7 +2,7 @@
 pragma solidity ^0.8.26;
 
 import {QRaceEngine} from "./QRaceEngine.sol";
-import {WorldRegistry, ModeSpecLib, ModeCfgLib, MS_WIN_EVENT_COUNT} from "./WorldRegistry.sol";
+import {WorldRegistry, ModeSpecLib, ModeCfgLib, MS_WIN_EVENT_COUNT, MS_EV_DELIVER} from "./WorldRegistry.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 
 interface IPetNFTView {
@@ -57,21 +57,21 @@ contract WorldCampaign {
     uint32 public constant TABULAR_ALPHA_PPM = 100_000;
     uint32 public constant TRAIN_CAP_PER_TX = 16;
 
-    /// Every BUDDING costs 1 CDT (owner ruling 2026-09-05): mirror of the
-    /// PocketGP hatch fee — a straight transferFrom of CDT to the protocol's
-    /// RevenueDistributor (PocketGP.createPet PocketGP.sol:418; Genesis 3 CDT;
-    /// Breeding 2 CDT Breeding.sol:150). Anti-spam + protocol revenue, collected
-    /// on EVERY _bud path: budFromPet, budFromBud, AND rebirth (rebirth IS a
-    /// budding — same mint-fee rationale). Trials stay FREE (eval only, never a
-    /// mint), and training / delete are free too. CDT is a plain 18-decimal
-    /// ERC20 (no fee-on-transfer / rebasing) so a straight transferFrom is safe.
-    uint256 public constant BUD_CDT_FEE = 1e18;
+    /// Every BUDDING costs 1 USDC (owner rulings 2026-09-05 + 2026-09-27: the
+    /// CDT fees became the same nominal USDC, 6 decimals) — a straight
+    /// transferFrom to the q-racing Treasury (src/Treasury.sol; PocketGP hatch
+    /// 3 USDC, Genesis 3 USDC, Breeding 2 USDC). Collected on EVERY _bud path:
+    /// budFromPet, budFromBud, AND rebirth (rebirth IS a budding). Trials stay
+    /// FREE FOREVER (owner ruling 2026-09-27 #5; eval only, never a mint), and
+    /// training / delete are free too — the world "stake" costs nothing beyond
+    /// this bud fee.
+    uint256 public constant BUD_FEE = 1e6;
 
     // --- wiring / auth ------------------------------------------------------
     QRaceEngine public immutable engine;
     IPetNFTView public immutable petNFT;
-    IERC20 public immutable cdt;
-    address public immutable revDistributor;
+    IERC20 public immutable usdc;
+    address public immutable treasury;
     address public owner;
 
     // --- worlds --------------------------------------------------------------
@@ -109,6 +109,13 @@ contract WorldCampaign {
     // player => worldId => slot => bud. Nested-by-bucket idiom per PocketGP.
     mapping(address => mapping(uint32 => Bud[SLOTS])) internal buds;
 
+    /// Per-slot BUDDING GENERATION: bumped on every _bud (first bud, rebirth,
+    /// re-bud after delete) and NEVER cleared, so companion trainers keyed on
+    /// the slot (MirrorChapter's M5 flash-card counters) can tell a reborn bud
+    /// from the one they trained — rebirth is the product's RE-IMPRINT
+    /// (movement-curriculum.md M5: "re-imprint on non-readers").
+    mapping(address => mapping(uint32 => uint32[SLOTS])) public budGeneration;
+
     error NotOwner();
     error BadWorld();
     error BadSlot();
@@ -129,11 +136,11 @@ contract WorldCampaign {
         _;
     }
 
-    constructor(QRaceEngine _engine, IPetNFTView _petNFT, IERC20 _cdt, address _revDistributor) {
+    constructor(QRaceEngine _engine, IPetNFTView _petNFT, IERC20 _usdc, address _treasury) {
         engine = _engine;
         petNFT = _petNFT;
-        cdt = _cdt;
-        revDistributor = _revDistributor;
+        usdc = _usdc;
+        treasury = _treasury;
         owner = msg.sender;
     }
 
@@ -246,11 +253,12 @@ contract WorldCampaign {
 
     function _bud(uint32 worldId, uint8 slot, uint256 parentCarId, uint32 seed) internal {
         if (slot >= SLOTS) revert BadSlot();
-        // Every budding costs 1 CDT (see BUD_CDT_FEE). Collected here so ALL
+        // Every budding costs 1 USDC (see BUD_FEE). Collected here so ALL
         // three paths pay it: budFromPet, budFromBud, and rebirth (a bud into an
         // occupied slot re-enters _bud). The slot-bounds check runs FIRST so a
-        // BadSlot revert never depends on the buyer's CDT allowance.
-        require(cdt.transferFrom(msg.sender, revDistributor, BUD_CDT_FEE), "cdt");
+        // BadSlot revert never depends on the buyer's USDC allowance.
+        require(usdc.transferFrom(msg.sender, treasury, BUD_FEE), "usdc");
+        budGeneration[msg.sender][worldId][slot]++;
         uint256 childId = budCarId(msg.sender, worldId, slot);
         uint8 kind = engine.brainKind(parentCarId);
         // align the child's kind with the parent (breedBrains requires it;
@@ -357,10 +365,7 @@ contract WorldCampaign {
             cfg = ModeCfgLib.applyMode(cfg, w.mode);
             (, bool fin, uint16 steps) = engine.runRace(msg.sender, ids, w.trialTrack, cfg);
             if (eventCount) {
-                // Delivery count for the bud car (ids[0]) via the CARRY readout the
-                // CarrySim harness uses; empty when the race did not arm carry.
-                (, uint16[] memory dv) = engine.getLastRaceCarry(msg.sender);
-                total += dv.length != 0 ? uint32(dv[0]) : 0;
+                total += eventTally(engine, msg.sender, w.mode.winEventClass);
             } else {
                 total += fin ? steps : w.trialDnf;
             }
@@ -409,4 +414,18 @@ contract WorldCampaign {
         Bud storage b = buds[player][worldId][slot];
         return (b.exists, b.certified, b.races, b.trials, budCarId(player, worldId, slot));
     }
+}
+
+/// The bud car's (ids[0]) tally of a world's EVENT_COUNT class for the caller's
+/// last race: EV_DELIVER via the CARRY readout (W5 Delivery), anything else
+/// (EV_HARVEST — the co-op farming world) via the harvest readout. Both return
+/// an empty array when the race did not arm that mechanic (-> 0). Shared by
+/// WorldCampaign.trial and WorldLoops.claimDaily so the two cannot drift.
+function eventTally(QRaceEngine engine, address runner, uint8 eventClass) view returns (uint32) {
+    if (eventClass == MS_EV_DELIVER) {
+        (, uint16[] memory dv) = engine.getLastRaceCarry(runner);
+        return dv.length != 0 ? uint32(dv[0]) : 0;
+    }
+    uint16[] memory hv = engine.getLastRaceHarvest(runner);
+    return hv.length != 0 ? uint32(hv[0]) : 0;
 }

@@ -595,6 +595,18 @@ between world creator and race/track creator. Creatorless content
 (base tracks, protocol worlds) routes its rake share to the
 protocol RevenueDistributor.
 
+RULING ADDENDUM (2026-09-27, SUPERSEDES the creatorless routing above):
+the rake goes ONLY to creators, never the protocol. A creatorless side's
+half is simply NOT TAKEN — it stays in the pot for the winners; if both
+sides are creatorless the rake is 0. SHIPPED in WagerEscrow._payRake
+(returns the amount actually taken; revDistributor + setRevDistributor
+and the constructor's 5th argument removed). The 3% itself is under
+owner re-examination (rakeBps is owner-settable to 0, no code change).
+Also 2026-09-27: 8-pet paid races = a WagerEscrow tournament on the
+measured venues, whose operating point (maxTicks, contentionMode, duel
+game) is a WRITE-ONCE per-track venue preset that overrides the pot's
+Content at propose/create (Content gained `contentionMode`).
+
 ## SHIPPED (2026-09-06, wager escrow): the creator-revenue spine —
 ## q-racing/src/WagerEscrow.sol + test/WagerEscrow.t.sol
 

@@ -30,12 +30,31 @@ import {WorldCampaign} from "./WorldCampaign.sol";
 ///         WorldCampaign's own guard. The chapter sits BEFORE the Ghost/Trial:
 ///         mask 0 (full TD), nnExtInputs on, cooled epsilon.
 ///
-///         MEASURED constants (Gate3FinalSim.t.sol, CurriculumM5Sim.t.sol,
-///         finding #14): flash cards ALTERNATE the two members of a true
-///         mirror pair race-by-race; the channel is the only cross-member
-///         predictor of the correct side. The pass bar is <=115 per mirror on
-///         the measured 1-junction family, but longer mirror families finish
-///         in more steps, so the bar is PER-CHAPTER config (qualityBarX10).
+///         MEASURED protocol (Gate3FinalSim.t.sol test_g3mirror_probe /
+///         nnAttempt, finding #14; CurriculumM5Sim finding #26), mirrored here:
+///           - flash cards ALTERNATE the two true mirrors in BLOCKS OF 8 races
+///             (Gate3 trainMirror: k % 16 < 8 ? L : R) — the channel is the
+///             only cross-member predictor of the correct side;
+///           - the epsilon arc CONTINUES the bud's youth arc (Gate3 runs the
+///             flash cards right after the rookie rung at the same race index
+///             r): arc index = the bud's WorldCampaign training races + its
+///             chapter races, GRR cooling drop = idx*8/10, floor 15;
+///           - QUALITY gate: BOTH mirrors' 8-race eps-4 mean*10 <= bar, with
+///             the measured bar 115 on the 1-junction mirror pair (readers
+///             score 102/102; a blind fixed-turn pet ~102 on its favored member
+///             and ~120 on the other). Longer mirror families finish in more
+///             steps, so the bar is PER-CHAPTER config (qualityBarX10) — only
+///             115 on the 1J family is MEASURED;
+///           - RE-IMPRINT ON NON-READERS: the research re-rolls weights + walk
+///             when the gate is not reached; the product re-imprint is REBIRTH
+///             (WorldCampaign budFromPet/budFromBud into the same slot — a
+///             fresh mutation draw of the parent, 1 USDC like every budding).
+///             Chapter state is keyed on WorldCampaign.budGeneration, so a
+///             reborn bud restarts the chapter from zero (fresh arc, fresh walk,
+///             not passed).
+///         A chapter is BOUND to one world (its rung of that world's arc — the
+///         M5 chapter is registered against W1 "Movement"); buds of other
+///         worlds cannot drill or sit it.
 contract MirrorChapter {
     // --- measured constants (mirror WorldCampaign's training cfg) -----------
     uint8 public constant SLOTS = 9; // mirrors WorldCampaign.SLOTS
@@ -61,23 +80,26 @@ contract MirrorChapter {
         uint256[] pairsA;
         uint256[] pairsB;
         uint32 qualityBarX10;
+        uint32 worldId; // the WorldCampaign world this chapter is a rung of
         bool live;
     }
+
+    /// Flash-card block length (Gate3FinalSim.trainMirror: 8 races per member).
+    uint32 public constant CARD_BLOCK = 8;
 
     uint32 public chapterCount;
     mapping(uint32 => Chapter) internal chapters;
 
-    /// player => chapterId => worldId => slot => chapter-local training races.
-    /// Separate from WorldCampaign's bud.races (this contract cannot write the
-    /// campaign's bud struct): it drives the flash-card cooling arc and the
-    /// A/B alternation independently of the base campaign's own training.
-    mapping(address => mapping(uint32 => mapping(uint32 => mapping(uint8 => uint32)))) public chapterRaces;
-
-    /// player => chapterId => worldId => slot => passed the held-out exam.
-    mapping(address => mapping(uint32 => mapping(uint32 => mapping(uint8 => bool)))) public chapterPassed;
-
+    /// Per-bud chapter progress, keyed on (player, chapterId, slot, bud
+    /// GENERATION): a reborn bud (re-imprint) gets a fresh record.
+    struct Progress {
+        uint32 races;  // chapter-local flash-card races
+        bool passed;   // passed the held-out quality exam
+    }
+    mapping(bytes32 => Progress) internal _progress;
     error NotOwner();
     error BadChapter();
+    error WrongWorld();   // bud's world is not the chapter's world
     error PairLenMismatch();
     error TooFewPairs();
     error ZeroBar();
@@ -87,7 +109,7 @@ contract MirrorChapter {
     error BudIsCertified(); // the plasticity law: certified = frozen
     error TooManyRaces();
 
-    event ChapterRegistered(uint32 indexed chapterId, uint256 pairs, uint256 evalPairIdx, uint32 qualityBarX10);
+    event ChapterRegistered(uint32 indexed chapterId, uint32 indexed worldId, uint256 pairs, uint256 evalPairIdx, uint32 qualityBarX10);
     event ChapterTrained(
         address indexed player, uint32 indexed chapterId, uint32 indexed worldId, uint8 slot, uint256 pairIdx, uint32 races, uint32 lifetime
     );
@@ -114,11 +136,14 @@ contract MirrorChapter {
     /// test builders / CurriculumM5Sim._buildMirror. The last pair is the
     /// held-out exam pair, so at least 2 pairs are required (>=1 to drill, 1
     /// to test transfer on).
-    function registerChapter(uint256[] calldata mirrorPairsA, uint256[] calldata mirrorPairsB, uint32 qualityBarX10)
-        external
-        onlyOwner
-        returns (uint32 chapterId)
-    {
+    function registerChapter(
+        uint32 worldId,
+        uint256[] calldata mirrorPairsA,
+        uint256[] calldata mirrorPairsB,
+        uint32 qualityBarX10
+    ) external onlyOwner returns (uint32 chapterId) {
+        (,,, bool wLive,,,) = wc.worldInfo(worldId);
+        if (!wLive) revert WrongWorld();
         if (mirrorPairsA.length != mirrorPairsB.length) revert PairLenMismatch();
         if (mirrorPairsA.length < 2) revert TooFewPairs();
         if (qualityBarX10 == 0) revert ZeroBar();
@@ -127,17 +152,24 @@ contract MirrorChapter {
         c.pairsA = mirrorPairsA;
         c.pairsB = mirrorPairsB;
         c.qualityBarX10 = qualityBarX10;
+        c.worldId = worldId;
         c.live = true;
-        emit ChapterRegistered(chapterId, mirrorPairsA.length, mirrorPairsA.length - 1, qualityBarX10);
+        emit ChapterRegistered(chapterId, worldId, mirrorPairsA.length, mirrorPairsA.length - 1, qualityBarX10);
     }
 
     // -------------------------------------------------------------- training
+    /// The progress key for the caller's CURRENT bud in `slot` (generation-
+    /// scoped: rebirth = re-imprint = a fresh record).
+    function _key(address player, uint32 chapterId, uint32 worldId, uint8 slot) internal view returns (bytes32) {
+        return keccak256(abi.encodePacked(player, chapterId, slot, wc.budGeneration(player, worldId, slot)));
+    }
+
     /// Flash-card training: raise the caller's WorldCampaign bud on ALTERNATING
-    /// mirrors of one TRAINABLE pair — the A member on even chapter-races, the
-    /// B member on odd, so the realm channel is the only consistent cross-race
-    /// predictor of the correct side (finding #14). Epsilon follows the same
-    /// measured GRR cooling arc as WorldCampaign.train, driven by the chapter-
-    /// local race counter; alpha is per-kind; mask 0 (youth full TD),
+    /// true mirrors of one TRAINABLE pair in blocks of CARD_BLOCK races (A for
+    /// 8, B for 8, ... — Gate3's measured flash card), so the realm channel is
+    /// the only consistent cross-race predictor of the correct side (finding
+    /// #14). Epsilon continues the bud's youth arc (campaign races + chapter
+    /// races, GRR cooling, floor 15); alpha per kind; mask 0 (youth full TD);
     /// nnExtInputs on (the pet must see the world channel). Certified buds can
     /// never train (finding #19), matching the campaign's own guard.
     function trainChapter(uint32 chapterId, uint32 worldId, uint8 slot, uint256 pairIdx, uint32 n) external {
@@ -145,30 +177,32 @@ contract MirrorChapter {
         if (slot >= SLOTS) revert BadSlot();
         Chapter storage c = chapters[chapterId];
         if (!c.live) revert BadChapter();
+        if (worldId != c.worldId) revert WrongWorld();
         // the held-out exam pair (last index) is never trainable
         if (pairIdx + 1 >= c.pairsA.length) revert BadPair();
 
-        (bool exists, bool certified,,, uint256 id) = wc.budInfo(msg.sender, worldId, slot);
+        (bool exists, bool certified, uint32 wcRaces,, uint256 id) = wc.budInfo(msg.sender, worldId, slot);
         if (!exists) revert NoBud();
         if (certified) revert BudIsCertified();
 
-        uint256 trkA = c.pairsA[pairIdx];
-        uint256 trkB = c.pairsB[pairIdx];
+        Progress storage pr = _progress[_key(msg.sender, chapterId, worldId, slot)];
+        uint32 base = pr.races;
+        uint256[2] memory trk = [c.pairsA[pairIdx], c.pairsB[pairIdx]];
         uint8 kind = engine.brainKind(id);
-        uint32 base = chapterRaces[msg.sender][chapterId][worldId][slot];
         uint32 walk;
         unchecked {
-            walk = uint32(uint256(keccak256(abi.encodePacked("MC.walk", msg.sender, chapterId, worldId, slot))));
+            walk = uint32(uint256(keccak256(abi.encodePacked("MC.walk", msg.sender, chapterId, worldId, slot, wc.budGeneration(msg.sender, worldId, slot)))));
         }
 
         uint256[] memory ids = new uint256[](1);
         ids[0] = id;
         for (uint32 s; s < n; s++) {
-            uint32 g = base + s; // chapter-local race index
+            uint32 g = base + s; // chapter-local race index (drives the cards)
+            uint32 arc = wcRaces + g; // youth-arc index (drives eps + seed)
             QRaceEngine.RaceCfg memory cfg;
             cfg.training = true;
             // GRR cooling: drop = races*8/10, floor 15 (the measured arc)
-            uint256 drop = uint256(g) * 8 / 10;
+            uint256 drop = uint256(arc) * 8 / 10;
             cfg.epsPct = uint8(drop >= 75 ? 15 : 90 - drop);
             cfg.decay = true;
             cfg.raceEps = new uint8[](0);
@@ -176,13 +210,13 @@ contract MirrorChapter {
             cfg.nnExtInputs = true; // read the world channel (the sign)
             // cfg.nnTrainMask stays 0: youth full TD, chapter is pre-Ghost.
             unchecked {
-                cfg.seed = walk + g * 137;
+                cfg.seed = walk + arc * 137;
             }
-            // ALTERNATE the true mirrors: even -> A, odd -> B (the flash card)
-            engine.runRace(msg.sender, ids, (g & 1) == 0 ? trkA : trkB, cfg);
+            // the flash card: CARD_BLOCK races on A, then CARD_BLOCK on B
+            engine.runRace(msg.sender, ids, trk[(g / CARD_BLOCK) & 1], cfg);
         }
         uint32 lifetime = base + n;
-        chapterRaces[msg.sender][chapterId][worldId][slot] = lifetime;
+        pr.races = lifetime;
         emit ChapterTrained(msg.sender, chapterId, worldId, slot, pairIdx, n, lifetime);
     }
 
@@ -201,6 +235,7 @@ contract MirrorChapter {
         if (slot >= SLOTS) revert BadSlot();
         Chapter storage c = chapters[chapterId];
         if (!c.live) revert BadChapter();
+        if (worldId != c.worldId) revert WrongWorld();
         (bool exists,,,, uint256 id) = wc.budInfo(msg.sender, worldId, slot);
         if (!exists) revert NoBud();
 
@@ -208,7 +243,7 @@ contract MirrorChapter {
         meanAX10 = _examMean(id, c.pairsA[evalIdx]);
         meanBX10 = _examMean(id, c.pairsB[evalIdx]);
         passed = meanAX10 <= c.qualityBarX10 && meanBX10 <= c.qualityBarX10;
-        if (passed) chapterPassed[msg.sender][chapterId][worldId][slot] = true;
+        if (passed) _progress[_key(msg.sender, chapterId, worldId, slot)].passed = true;
         emit ChapterPassed(msg.sender, chapterId, worldId, slot, meanAX10, meanBX10, passed);
     }
 
@@ -235,6 +270,21 @@ contract MirrorChapter {
     }
 
     // ----------------------------------------------------------------- views
+    /// Chapter-local flash-card races of the player's CURRENT bud in `slot`.
+    function chapterRaces(address player, uint32 chapterId, uint32 worldId, uint8 slot) external view returns (uint32) {
+        return _progress[_key(player, chapterId, worldId, slot)].races;
+    }
+
+    /// Whether the player's CURRENT bud in `slot` passed the chapter exam (a
+    /// reborn bud reads false until it passes again).
+    function chapterPassed(address player, uint32 chapterId, uint32 worldId, uint8 slot) external view returns (bool) {
+        return _progress[_key(player, chapterId, worldId, slot)].passed;
+    }
+
+    function chapterWorld(uint32 chapterId) external view returns (uint32) {
+        return chapters[chapterId].worldId;
+    }
+
     function chapterInfo(uint32 chapterId)
         external
         view

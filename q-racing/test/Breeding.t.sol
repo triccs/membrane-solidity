@@ -39,7 +39,7 @@ contract BreedingTest is Test {
         petNFT = new PetNFT(address(game));
         game.setPetNFT(petNFT);
         lens = new PetLens(game, petNFT);
-        game.setRevDistributor(rev);
+        game.setTreasury(rev);
         Standings st = new Standings();
         st.setWriter(address(game), true);
         game.setStandings(st);
@@ -144,8 +144,8 @@ contract BreedingTest is Test {
 
         assertEq(token.balanceOf(alice), aliceBytes + 25, "stud owner earns the BYTES fee");
         assertEq(token.balanceOf(bob), bobBytes - 25, "requester pays the BYTES fee");
-        assertEq(cdt.balanceOf(rev), revCdt + breeding.BREED_CDT_FEE(), "CDT fee routed to the revDistributor");
-        assertEq(cdt.balanceOf(bob), bobCdt - breeding.BREED_CDT_FEE(), "requester pays the CDT fee");
+        assertEq(cdt.balanceOf(rev), revCdt + breeding.BREED_FEE(), "CDT fee routed to the revDistributor");
+        assertEq(cdt.balanceOf(bob), bobCdt - breeding.BREED_FEE(), "requester pays the CDT fee");
         assertEq(petNFT.ownerOf(child), bob, "child minted to the requester");
     }
 

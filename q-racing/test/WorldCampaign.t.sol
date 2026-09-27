@@ -134,14 +134,14 @@ contract WorldCampaignTest is Test {
     function test_bud_collects_cdt() public {
         assertEq(cdt.balanceOf(REV), 0);
         wc.budFromPet(w1, 0, petId, 4242);
-        assertEq(cdt.balanceOf(REV), wc.BUD_CDT_FEE(), "one budding = 1 CDT");
+        assertEq(cdt.balanceOf(REV), wc.BUD_FEE(), "one budding = 1 CDT");
     }
 
     /// Rebirth IS a budding — it re-enters _bud, so it pays the fee AGAIN.
     function test_rebirth_collects_again() public {
         wc.budFromPet(w1, 0, petId, 4242);
         wc.budFromPet(w1, 0, petId, 4243); // rebirth into the occupied slot
-        assertEq(cdt.balanceOf(REV), 2 * wc.BUD_CDT_FEE(), "rebirth pays the fee too");
+        assertEq(cdt.balanceOf(REV), 2 * wc.BUD_FEE(), "rebirth pays the fee too");
     }
 
     /// budFromBud also pays — every _bud path is charged. Certify first, then
@@ -152,9 +152,9 @@ contract WorldCampaignTest is Test {
         wc.trial(w1, 0);                      // Trials are FREE — no fee
         (, bool certified,,,) = wc.budInfo(address(this), w1, 0);
         assertTrue(certified);
-        assertEq(cdt.balanceOf(REV), wc.BUD_CDT_FEE(), "trial charged nothing");
+        assertEq(cdt.balanceOf(REV), wc.BUD_FEE(), "trial charged nothing");
         wc.budFromBud(w2, 3, w1, 0, 9001);   // fee #2
-        assertEq(cdt.balanceOf(REV), 2 * wc.BUD_CDT_FEE(), "budFromBud pays the fee");
+        assertEq(cdt.balanceOf(REV), 2 * wc.BUD_FEE(), "budFromBud pays the fee");
     }
 
     /// Without CDT approval the budding reverts (no free buds).

@@ -49,7 +49,7 @@ contract RetiredInertTest is Test {
         petNFT = new PetNFT(address(game));
         game.setPetNFT(petNFT);
         lens = new PetLens(game, petNFT);
-        game.setRevDistributor(rev);
+        game.setTreasury(rev);
         Standings st = new Standings();
         st.setWriter(address(game), true);
         game.setStandings(st);

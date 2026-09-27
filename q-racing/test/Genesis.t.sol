@@ -15,6 +15,7 @@ import {TrackManager} from "../src/TrackManager.sol";
 import {QRaceEngine} from "../src/QRaceEngine.sol";
 import {PetNFT} from "../src/PetNFT.sol";
 import {Genesis} from "../src/Genesis.sol";
+import {PocketGP} from "../src/PocketGP.sol";
 import {MockCDT} from "../src/MockCDT.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 
@@ -22,6 +23,7 @@ contract GenesisTest is Test {
     TrackManager tm;
     QRaceEngine engine;
     PetNFT petNFT;
+    PocketGP game;
     Genesis genesis;
     MockCDT cdt;
     address constant REV = address(0xD15); // revenue distributor sink
@@ -35,16 +37,20 @@ contract GenesisTest is Test {
     function setUp() public {
         tm = new TrackManager();
         engine = new QRaceEngine(tm);
-        petNFT = new PetNFT(address(this)); // test is the PetNFT root `game`
         cdt = new MockCDT();
-        genesis = new Genesis(engine, petNFT, IERC20(address(cdt)), REV);
+        // Genesis hatches through PocketGP.initBredPet (one citizenship, owner
+        // ruling 2026-09-27): PocketGP is the PetNFT root and names Genesis.
+        game = new PocketGP(engine, tm, IERC20(address(cdt)));
+        petNFT = new PetNFT(address(game));
+        game.setPetNFT(petNFT);
+        genesis = new Genesis(engine, game, IERC20(address(cdt)), REV);
+        game.setGenesis(address(genesis));
 
         // Auth: Genesis needs engine-caller rights (setBrainKind/breedBrains)
         // and PetNFT-minter rights (mint). The test contract itself becomes an
         // engine caller so it can seed the star brains below.
         engine.setCaller(address(genesis), true);
         engine.setCaller(address(this), true);
-        petNFT.setMinter(address(genesis), true);
 
         // Seed the star brains at their DISTINCT kinds. STAR0 stays kind-0
         // (engine default). STAR1/STAR2 are NN — set the kind so breedBrains
@@ -94,7 +100,7 @@ contract GenesisTest is Test {
 
         // 3 CDT collected, routed to the RevenueDistributor
         assertEq(cdt.balanceOf(REV), genesis.MINT_FEE(), "3 CDT collected");
-        assertEq(genesis.MINT_FEE(), 3e18, "ruled mint fee");
+        assertEq(genesis.MINT_FEE(), 3e6, "ruled mint fee: 3 USDC (6 decimals)");
 
         // PetNFT minted to the caller
         assertEq(petNFT.ownerOf(id), address(this), "starter owned by minter");
@@ -122,7 +128,7 @@ contract GenesisTest is Test {
     }
 
     function test_mintStarter_unsetLine_reverts() public {
-        Genesis fresh = new Genesis(engine, petNFT, IERC20(address(cdt)), REV);
+        Genesis fresh = new Genesis(engine, game, IERC20(address(cdt)), REV);
         vm.expectRevert(Genesis.LineNotSet.selector);
         fresh.mintStarter(0);
     }

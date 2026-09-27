@@ -297,6 +297,73 @@ spec — a queue. Graduate items into real specs/issues when they get built.
   re-roll, ~50%/slot conquest at 4 lives — the mint fee prices the
   re-roll without touching free Trials.)
 
+## 2026-09-27 rulings — implementation notes
+
+- **Genesis = first-class PocketGP pet (ruling #3)**: starters hatch via
+  PocketGP.initBredPet (Genesis is PocketGP.genesis; no PetNFT minter
+  grant). Starter = `bred` (cooled eps-20 schedule) and NN starters are
+  born GRADUATED (finding #18/#19: every post-certification TD regime
+  destroys certified transfer; resumeTraining is the opt-out). Evidence:
+  test/GenesisWiring.t.sol (failing-first 3/6 before the wiring).
+- **M5 rung type = MirrorChapter (ruling #4)**, now bound to a world,
+  8-race flash-card blocks + youth-arc eps (Gate3's measured protocol),
+  re-imprint = REBIRTH (WorldCampaign.budGeneration keys the chapter
+  record). W1 content via script/ContentBuilder.buildM5; bar 115 measured
+  on the 1J pair only. Product-path reader emergence (test/MirrorChapterSim,
+  bud -> rookie rung -> flash cards -> exam, <=4 rebirth re-imprints):
+  3 readers / 27 draws (11%; 3/18 = 17% on the 0x61B0 seed family, 0/9 on
+  0x51A0) — inside finding #14's 8-25%/walk; 3 of 6 slots found a reader
+  within 4 imprints. Readers: L/R 113/115, 100/102, 101/100. Control:
+  Gate3 test_g3exam_reader reproduces 95_004 exactly on the split engine
+  (102/102, frozen tri 878, final 973). Regression pins a sim reader
+  (test/fixtures/m5-reader.json -> test/M5Chapter.t.sol).
+- **Fees are USDC -> Treasury (owner 2026-09-27)**: hatch 3e6, starter
+  3e6, bud 1e6 (WorldCampaign + GhostChallenge), breed 2e6 — 6 decimals.
+  src/Treasury.sol: permissionless crank() into a SET-ONCE sink
+  (src/TransmuterSenioritySink.sol: equal-split SENIOR on every listed
+  tranche asset — Transmuter has no untranched entry point), permissionless
+  harvestYield() into a weekly pot split by the Monday (UTC) daily
+  finishers (one entry per bud carId per week; pull-claim; dust + empty
+  weeks carry). NOT changed: contracts/qracing/MintClaim.sol (main-repo
+  bridge, still a CDT mint fee).
+- **Rake only to creators (owner 2026-09-27)**: creatorless half untaken;
+  WagerEscrow lost revDistributor.
+- **8-pet venues + co-op farm registered** (rulings #7/#8/#10) via
+  script/ContentBuilder.sol from RegisterWorlds.s.sol; venue presets are
+  write-once WagerEscrow.registerVenue (PAIRMERGE maxTicks 60).
+- **PENDING (edits refused by the session's permission classifier, need a
+  human/coordinator pass)**: (a) script/Deploy.s.sol + DeployMainnet.s.sol
+  wiring for the new constructors (Treasury/USDC, Genesis(engine, game,..)
+  + game.setGenesis, WagerEscrow 4-arg, Breeding/WorldCampaign/
+  GhostChallenge usdc+treasury, game.setTreasury, treasury.setRecorder(
+  worldLoops)); (b) src/WorldLoops.sol: the Treasury Monday hook
+  (setTreasury set-once + recordDailyFinisher on an achieved daily) and
+  harvest-aware EVENT_COUNT daily scoring (use WorldCampaign.eventTally);
+  (c) test/WagerEscrow.t.sol: two assertions still encode the old
+  creatorless->RevenueDistributor rake.
+
+- **Community campaign + Inverted Ghost as a world toggle (2026-09-27)**
+  (owner direction: "IG challenges should just be a toggle for worlds").
+  Design memo: research/inverted-ghost.md.
+  - WorldRegistry gained ADDITIVE open (trial-only) worlds and entry
+    (curriculum) worlds that inherit the open world's trial.
+  - src/CommunityCampaign.sol is the registry's play consumer. It reuses
+    the WorldCampaign mechanics through the new src/CampaignLib.sol.
+  - src/InvertedGhost.sol holds the GhostSpec. TIME_BAR is live, SCRIPTED
+    is approved but waits on the engine, and BRAIN is built but disabled.
+  - It also holds the pot, funded by CDT/BYTES bud fees net of the
+    poster's capped owner fee, with no deadline. First to certify wins;
+    the leaderboard ranks fewest races.
+  - Community budding is free (no faucet). Any faucet later wired to
+    community worlds must bring its own sybil gate.
+  - Pending (other lanes): migrate WorldCampaign onto CampaignLib, and add
+    deploy-script wiring (see the runbook section).
+  - UI queue:
+    - Show an entry world as "curriculum by X vs Y's ghost".
+    - Show the pot, the fee asset and amount, and the owner-fee %.
+    - Show the leaderboard (first to fell, fewest races).
+    - Show the copied-entry flag.
+
 ## Known flakes
 
 - ~~WorldLoops.t.sol showed 6 blockhash/seed-timing-shaped failures once

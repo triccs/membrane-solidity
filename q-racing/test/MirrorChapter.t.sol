@@ -181,27 +181,27 @@ contract MirrorChapterTest is Test {
         // owner-only
         vm.prank(address(0xBEEF));
         vm.expectRevert(MirrorChapter.NotOwner.selector);
-        mc.registerChapter(A, B, 200);
+        mc.registerChapter(w1, A, B, 200);
 
         // pair-length mismatch
         uint256[] memory shortB = new uint256[](1);
         shortB[0] = eR;
         vm.expectRevert(MirrorChapter.PairLenMismatch.selector);
-        mc.registerChapter(A, shortB, 200);
+        mc.registerChapter(w1, A, shortB, 200);
 
         // too few pairs (need >=2: a deck + a held-out)
         uint256[] memory oneA = new uint256[](1);
         uint256[] memory oneB = new uint256[](1);
         oneA[0] = tL; oneB[0] = tR;
         vm.expectRevert(MirrorChapter.TooFewPairs.selector);
-        mc.registerChapter(oneA, oneB, 200);
+        mc.registerChapter(w1, oneA, oneB, 200);
 
         // zero bar
         vm.expectRevert(MirrorChapter.ZeroBar.selector);
-        mc.registerChapter(A, B, 0);
+        mc.registerChapter(w1, A, B, 0);
 
         // happy path
-        uint32 cid = mc.registerChapter(A, B, 200);
+        uint32 cid = mc.registerChapter(w1, A, B, 200);
         assertEq(cid, 1);
         (uint256[] memory gA, , uint32 bar, bool live, uint256 evalIdx) = mc.chapterInfo(cid);
         assertEq(gA.length, 2);
@@ -216,7 +216,7 @@ contract MirrorChapterTest is Test {
         (uint256 tL, uint256 tR) = _mirrorPair(2);
         (uint256 eL, uint256 eR) = _mirrorPair(2);
         (uint256[] memory A, uint256[] memory B) = _twoPairs(tL, tR, eL, eR);
-        uint32 cid = mc.registerChapter(A, B, 200);
+        uint32 cid = mc.registerChapter(w1, A, B, 200);
 
         wc.budFromPet(w1, 0, petId, 4242); // tabular bud
         (,,,, uint256 carId) = wc.budInfo(address(this), w1, 0);
@@ -252,7 +252,7 @@ contract MirrorChapterTest is Test {
         (uint256 tL, uint256 tR) = _mirrorPair(2);
         (uint256 eL, uint256 eR) = _mirrorPair(2);
         (uint256[] memory A, uint256[] memory B) = _twoPairs(tL, tR, eL, eR);
-        uint32 cid = mc.registerChapter(A, B, 200);
+        uint32 cid = mc.registerChapter(w1, A, B, 200);
 
         // raise a bud on the easy world rung and certify it
         wc.budFromPet(w1, 0, petId, 4242);
@@ -291,7 +291,7 @@ contract MirrorChapterTest is Test {
 
         (uint256[] memory A, uint256[] memory B) = _twoPairs(tL, tR, eL, eR);
         // bar = the faster member's mean: the slower member is strictly over it
-        uint32 cid = mc.registerChapter(A, B, lo);
+        uint32 cid = mc.registerChapter(w1, A, B, lo);
 
         (uint32 ma, uint32 mb, bool ok) = mc.passChapter(cid, w1, 0);
         assertEq(ma, a, "exam re-measures member A identically (deterministic)");
@@ -323,7 +323,7 @@ contract MirrorChapterTest is Test {
         uint32 bar = mA == 0 ? 10 : mA; // both means clear this bar
 
         (uint256[] memory A, uint256[] memory B) = _twoPairs(tL, tR, eL, eR);
-        uint32 cid = mc.registerChapter(A, B, bar);
+        uint32 cid = mc.registerChapter(w1, A, B, bar);
 
         vm.expectEmit(true, true, true, true);
         emit MirrorChapter.ChapterPassed(address(this), cid, w1, 0, mA, mB, true);

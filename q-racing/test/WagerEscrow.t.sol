@@ -68,7 +68,7 @@ contract WagerEscrowTest is Test {
         token = new Bytes(address(this));
         pub = new MockPublisher();
         reg = new MockWorldReg();
-        escrow = new WagerEscrow(engine, token, IWorkshopPublisher(address(pub)), IWorldRegistryView(address(reg)), REV);
+        escrow = new WagerEscrow(engine, token, IWorkshopPublisher(address(pub)), IWorldRegistryView(address(reg)));
 
         engine.setCaller(address(wc), true);
         engine.setCaller(address(escrow), true);
@@ -395,11 +395,13 @@ contract WagerEscrowTest is Test {
         // pot 100, rake 3, split evenly: world 1, track 2 (track absorbs odd unit)
         assertEq(token.balanceOf(WORLD_CREATOR), 1, "world creator half");
         assertEq(token.balanceOf(TRACK_CREATOR), 2, "track creator half + odd unit");
-        assertEq(token.balanceOf(REV), 0, "no protocol fallback when both have creators");
+        assertEq(token.balanceOf(REV), 0, "no protocol share, ever (owner ruling 2026-09-27)");
         assertEq(token.balanceOf(alice), 950 + 97, "winner still gets pot minus rake");
     }
 
-    function test_rake_split_creatorless_world_routes_half_to_protocol() public {
+    /// Owner ruling 2026-09-27: the rake goes ONLY to creators. A creatorless
+    /// world's half is NOT taken — it stays in the pot for the winner.
+    function test_rake_split_creatorless_world_half_stays_in_pot() public {
         token.mint(alice, 1000);
         token.mint(bob, 1000);
         pub.set(rung, TRACK_CREATOR);         // track has a creator
@@ -412,11 +414,13 @@ contract WagerEscrowTest is Test {
         escrow.settle(id);
 
         assertEq(token.balanceOf(TRACK_CREATOR), 2, "track creator earns its half");
-        assertEq(token.balanceOf(REV), 1, "creatorless world half -> RevenueDistributor");
+        assertEq(token.balanceOf(REV), 0, "no protocol sink");
         assertEq(token.balanceOf(WORLD_CREATOR), 0);
+        assertEq(token.balanceOf(alice), 950 + 98, "winner keeps the untaken world half");
     }
 
-    function test_rake_split_both_creatorless_all_to_protocol() public {
+    /// Both sides creatorless (base content) => rake 0, the whole pot pays out.
+    function test_rake_split_both_creatorless_no_rake() public {
         token.mint(alice, 1000);
         token.mint(bob, 1000);
         WagerEscrow.Content memory c = _finishOrder(0); // no world, base track (unset in pub)
@@ -426,7 +430,8 @@ contract WagerEscrowTest is Test {
         uint64 tb = _acceptAndReveal(id, bob, emptyCar, sb, alice, sa);
         vm.roll(uint256(tb) + 1);
         escrow.settle(id);
-        assertEq(token.balanceOf(REV), 3, "base/protocol content: whole rake to RevenueDistributor (the sink)");
+        assertEq(token.balanceOf(REV), 0, "no protocol sink");
+        assertEq(token.balanceOf(alice), 950 + 100, "base content: rake 0, winner takes the whole pot");
     }
 
     // ================================================== rake bounds / admin
@@ -501,48 +506,47 @@ contract WagerEscrowTest is Test {
     }
 
     /// n=8 pays EXACTLY the top 3 (weights 3/2/1); 4th..8th get nothing.
-    /// pot 80, rake 2 (creatorless -> REV), distributable 78 -> 39 + 26 + 13.
+    /// pot 80, creatorless content -> rake 0 (owner ruling 2026-09-27),
+    /// distributable 80 -> 40 + 26 + 13 = 79, 1 unit dust unminted.
     function test_tournament_n8_pays_top3() public {
         (uint256 rake, uint256 totalPaid, uint256 paidCount) = _runTournament(8, 10);
-        assertEq(rake, 2, "tournament rake to protocol");
+        assertEq(rake, 0, "creatorless content takes no rake");
         assertEq(paidCount, 3, "n>=7 pays exactly top 3 (4th gets 0)");
-        assertEq(totalPaid, 78, "distributable fully paid, no dust (39+26+13)");
+        assertEq(totalPaid, 79, "40+26+13; 1 unit dust unminted");
     }
 
-    /// n=6 pays the top 2 (weights 2/1). pot 60, rake 1, distributable 59 ->
-    /// 39 + 19 = 58, 1 unit of dust stays unminted (floor rounding).
+    /// n=6 pays the top 2 (weights 2/1). pot 60, rake 0, distributable 60 ->
+    /// 40 + 20 = 60, no dust.
     function test_tournament_n6_pays_top2() public {
         (uint256 rake, uint256 totalPaid, uint256 paidCount) = _runTournament(6, 10);
-        assertEq(rake, 1, "tournament rake to protocol");
+        assertEq(rake, 0, "creatorless content takes no rake");
         assertEq(paidCount, 2, "n in 5..6 pays exactly top 2");
-        assertEq(totalPaid, 58, "top 2 paid 39+19; 1 unit dust unminted");
+        assertEq(totalPaid, 60, "top 2 paid 40+20");
     }
 
-    /// n=5 (odd) also pays the top 2. pot 50, rake 1, distributable 49 ->
-    /// 32 + 16 = 48, 1 unit of dust unminted.
+    /// n=5 (odd) also pays the top 2. pot 50, rake 0, distributable 50 ->
+    /// 33 + 16 = 49, 1 unit of dust unminted.
     function test_tournament_n5_pays_top2() public {
         (uint256 rake, uint256 totalPaid, uint256 paidCount) = _runTournament(5, 10);
-        assertEq(rake, 1, "tournament rake to protocol");
+        assertEq(rake, 0, "creatorless content takes no rake");
         assertEq(paidCount, 2, "n in 5..6 pays exactly top 2 (odd size)");
-        assertEq(totalPaid, 48, "top 2 paid 32+16; 1 unit dust unminted");
+        assertEq(totalPaid, 49, "top 2 paid 33+16; 1 unit dust unminted");
     }
 
-    /// n=4 is winner-take-all. pot 40, rake 1, distributable 39 -> winner 39,
-    /// no dust (single paid place divides exactly).
+    /// n=4 is winner-take-all. pot 40, rake 0 -> winner 40.
     function test_tournament_n4_winner_take_all() public {
         (uint256 rake, uint256 totalPaid, uint256 paidCount) = _runTournament(4, 10);
-        assertEq(rake, 1, "tournament rake to protocol");
+        assertEq(rake, 0, "creatorless content takes no rake");
         assertEq(paidCount, 1, "n in 2..4 is winner-take-all");
-        assertEq(totalPaid, 39, "winner takes the whole distributable, no dust");
+        assertEq(totalPaid, 40, "winner takes the whole pot");
     }
 
-    /// n=2 is winner-take-all. stake 20 -> pot 40, rake 1, distributable 39 ->
-    /// winner 39, no dust.
+    /// n=2 is winner-take-all. stake 20 -> pot 40, rake 0 -> winner 40.
     function test_tournament_n2_winner_take_all() public {
         (uint256 rake, uint256 totalPaid, uint256 paidCount) = _runTournament(2, 20);
-        assertEq(rake, 1, "tournament rake to protocol");
+        assertEq(rake, 0, "creatorless content takes no rake");
         assertEq(paidCount, 1, "n in 2..4 is winner-take-all");
-        assertEq(totalPaid, 39, "winner takes the whole distributable, no dust");
+        assertEq(totalPaid, 40, "winner takes the whole pot");
     }
 
     function test_tournament_cancel_refunds_all() public {

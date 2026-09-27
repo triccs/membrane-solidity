@@ -251,7 +251,7 @@ contract GhostChallengeTest is Test {
         uint256 id = _post();
         assertEq(cdt.balanceOf(REV), 0);
         gc.enterChallenge(id, _curriculum(), false, petId, 0, 0, 4242);
-        assertEq(cdt.balanceOf(REV), gc.BUD_CDT_FEE(), "entry = one budding = 1 CDT");
+        assertEq(cdt.balanceOf(REV), gc.BUD_FEE(), "entry = one budding = 1 CDT");
     }
 
     function test_one_entry_per_player() public {

@@ -34,7 +34,13 @@ campaign goes live.
    settle design is measured (the wager-lane ruling below, now enforced in
    code, not op discipline). Economics + ghost stock are owner judgment
    (ghost brains minted like starter lines).
-5. mintStarter opens (3 CDT; every budding 1 CDT; Trials free).
+5. mintStarter opens (3 USDC; every budding 1 USDC; Trials free forever).
+6. Treasury (2026-09-27): fees land in src/Treasury.sol (USDC). Post-deploy,
+   once the Membrane Transmuter is live: deploy TransmuterSenioritySink(
+   transmuter, usdc, treasury, onboardedTrancheAssets[]) and call
+   treasury.setSink(adapter) (SET-ONCE); crank()/harvestYield() are
+   permissionless. treasury.setRecorder(worldLoops) is SET-ONCE — see the
+   WorldLoops hook note under "Wager-escrow follow-ons".
 
 ## Hard invariants (enforced in code, verify in prod once)
 
@@ -46,19 +52,49 @@ campaign goes live.
 
 ## Known-open before go-live
 
-- PocketGP <-> WorldCampaign interplay: starter pets live in PocketGP
-  (tiers, dailies); WorldCampaign assumes pets exist. The genesis
-  ceremony + who calls budFromPet-eligible worlds needs a product
-  decision (owner).
-- W1 curriculum content in RegisterWorlds is the RESEARCH ladder
-  (M0-M3 + M4 tracks); the M5 flash-card stage (quality-gated) is not
-  yet registered content — it needs its own rung mechanics in the
-  product layer (finding #26).
-- Economy: mint fee on budding (owner ruling recorded), Trial stays
-  free; staking costs undecided.
-- 8-pet venues: GOOWEAVE/BOOSTGLIDE/PAIRMERGE authored + measured
-  (finding #31) but not registered as venue content; PAIRMERGE
-  requires venue maxTicks=60.
+- ~~PocketGP <-> WorldCampaign interplay~~ CLOSED 2026-09-27 (owner
+  ruling #3: lines are owner-registered unowned brains, Genesis as built).
+  Measured gap (test/GenesisWiring.t.sol, run failing-first 3/6): Genesis
+  minted the PetNFT directly, so PocketGP had NO Pet record for a starter —
+  healthOfToken UNRATED forever (never wager-eligible), PetLens "not a pet",
+  born starving (fedTs 0), seedBase 0 for every starter, and exposed to the
+  eps-90 ramp that destroys inherited certified brains (#18/#19).
+  WorldCampaign was fine (budFromPet only needs PetNFT.ownerOf). FIX: Genesis
+  now hatches THROUGH PocketGP.initBredPet (Genesis is PocketGP's `genesis`,
+  set via game.setGenesis — replaces the setPetMinter grant); the starter is
+  `bred` (cooled schedule) and, for NN kinds, born GRADUATED (resumeTraining
+  is the opt-out). Genesis constructor is now (engine, PocketGP, usdc,
+  treasury).
+- ~~M5 flash-card stage not registered~~ CLOSED 2026-09-27 (ruling #4): the
+  rung type is MirrorChapter (quality-gated, bound to a world; flash cards in
+  8-race alternating blocks, eps arc continues the bud's youth arc, re-imprint
+  = rebirth via WorldCampaign.budGeneration). Content registered for W1 by
+  RegisterWorlds (script/ContentBuilder.buildM5, env MIRROR_CHAPTER): deck =
+  Gate3 1J pair + CurriculumM5Sim mirror salts 0x01/0x02 (completed to true
+  pairs), held-out exam = fresh-id 1J pair, bar 115 (MEASURED, 1J only).
+  Product path reproduces readers at 11-17%/draw (test/MirrorChapterSim);
+  test/M5Chapter.t.sol pins reader-pass / blind-fail / memorizer-fail.
+- Economy: CLOSED 2026-09-27 — Trials FREE FOREVER; world stake costs
+  nothing beyond the bud fee. ALL fees now USDC (6 decimals) to the q-racing
+  Treasury: hatch 3, Genesis starter 3, bud 1 (WorldCampaign +
+  GhostChallenge), breed 2.
+- ~~8-pet venues not registered~~ CLOSED 2026-09-27 (rulings #7/#8):
+  GOOWEAVE/BOOSTGLIDE/PAIRMERGE registered by RegisterWorlds
+  (ContentBuilder.buildVenues, env WAGER_ESCROW) with write-once
+  WagerEscrow venue presets (maxTicks 100/100/60, contentionMode 1,
+  Lane Blotto) that OVERRIDE the creator's Content on every pot on those
+  tracks. Paid 8-pet races = a WagerEscrow tournament (BYTES entry, top 3
+  paid at n>=7) — verified on all three venues (test/EightPetVenues.t.sol:
+  settle 8.1-9.1M gas with 8 tabular entrants, PAIRMERGE 8-dud grind 12.3M at
+  the preset 60). LAUNCH FLAG (measured 2026-09-27, same test): 8 UNTRAINED
+  NN (kind-2) entrants grinding the cap cost 30.2M (GOOWEAVE @100), 34.7M
+  (BOOSTGLIDE @100), 19.4M (PAIRMERGE @60) to settle — the first two exceed
+  a 30M block, and a Locked tournament has NO refund path, so such a pot
+  could never settle. Before NN 8-pet pots go live: cap A/B at 60 too (needs
+  a re-measure of their skill bars at 60) and/or add a Locked-state expiry
+  refund to WagerEscrow (owner decision).
+- Co-op farming (ruling #10): W6 "Farm" registered by RegisterWorlds
+  (ContentBuilder.buildFarm) — see research/coop-farming.md "W6 FARM WORLD".
 - UI: DEV-NOTES.md queue (birth animation, lever readouts, slot
   board, tree view, policy heatmap). demo/engine.js now carries
   ENGINE.chain — a byte-exact port of QRaceEngine (NN kinds 1-4,
@@ -138,14 +174,11 @@ launch gates for the deploy pass:
    IWorldRegistryView, REV_DISTRIBUTOR). MIRROR THIS INTO
    DeployMainnet.s.sol before mainnet (not edited by this lane) —
    including the mainnet ownership assertion for the escrow's owner.
-2. REV_DISTRIBUTOR env var: the creatorless rake share (and the whole
-   rake for base/protocol content) is minted in BYTES to this address.
-   Point it at the protocol RevenueDistributor. LAUNCH GATE: the rake is
-   BYTES; a RevenueDistributor that expects CDT will simply accumulate
-   BYTES it does not process — decide before launch whether to (a) point
-   the escrow's revDistributor at a BYTES-aware sink/treasury, or (b)
-   ship a BYTES->protocol conversion. Until then the BYTES-to-rev routing
-   still achieves the SINK semantics (BYTES leave player circulation).
+2. ~~REV_DISTRIBUTOR env var / BYTES-aware sink~~ MOOT (owner ruling
+   2026-09-27): the rake goes ONLY to creators. A creatorless half is not
+   taken (stays in the pot); both-creatorless => rake 0. WagerEscrow has no
+   revDistributor / setRevDistributor any more and its constructor dropped
+   that argument (deploy scripts must follow — see DEV-NOTES 2026-09-27).
 3. Interface dependency: the escrow reads WorldRegistry.worldSpec
    (first return = creator) and Workshop.publisherOf(trackId).
    VERIFIED 2026-09-06 at the step-4 landing: the registerModeWorld
@@ -155,12 +188,54 @@ launch gates for the deploy pass:
    O(entries) scan; fine at propose/create frequency (Workshop already
    flags the O(1) mapping as its v2 optimization).
 4. rakeBps: DEFAULT 300 (3%), owner-tunable up to the code cap 1000
-   (10%). Owner sets the live value post-deploy (volume-tunable per the
-   ruling); no other escrow parameter is owner-controllable and the
-   owner can never touch escrowed stakes.
+   (10%) — under owner re-examination (settable to 0, no code change). The
+   only other owner surface is the WRITE-ONCE venue preset per track
+   (registerVenue); the owner can never touch escrowed stakes.
 5. v1 scope reminders (not blockers): no PetNFT ownership/health/
    scoutable gate on the fielded car (clone race is non-destructive;
    graft the Wagers consent gate later if wanted); tournament fields cap
    at 8 (engine car limit); mode wagers (deathmatch/harvest) work today
    but recommend racing-first at launch until mode measurement history
    accumulates (matches the WorldRegistry step-4 note 3).
+
+## Community campaign + Inverted Ghost toggle (2026-09-27)
+
+Design memo: research/inverted-ghost.md. Status: built and tested
+(test/CommunityCampaign.t.sol, test/InvertedGhost.t.sol). NOT yet in the
+deploy scripts.
+
+1. Deploy wiring (follow-up for the deploy-script lane). Run in this order:
+   1. `CommunityCampaign(engine, worldRegistry, petNFT, worldCampaign)`
+   2. `InvertedGhost(engine, worldRegistry, workshop, trackManager, petNFT,
+      communityCampaign, worldCampaign, cdt, bytes, false)`. The last
+      argument is the BRAIN ghost kind flag; it stays OFF pending owner.
+   3. `communityCampaign.setInvertedGhost(ig)`. SET-ONCE, deployer only.
+   4. `engine.setCaller(communityCampaign, true)`.
+   5. `engine.setCaller(ig, true)`, only if BRAIN is ever enabled.
+2. Hard invariants, enforced in code and by tests:
+   - A pet enters any community world ONLY as a bud. The parent brain is
+     byte-identical before and after bud, train, trial and branch
+     (tabular and NN).
+   - Community bud ids use their own keccak domain "CC.bud"; BRAIN ghosts
+     use "IG.ghost".
+   - Certified buds never train again.
+   - For an entry world, the trial is checked against the inherited trial
+     track, both by id and by content at enrolment.
+3. Fees:
+   - Community budding is FREE, because community worlds have no BYTES
+     faucet. Any faucet later wired to them must bring its own sybil gate.
+   - The only fee: a bud into an ENROLLED entry of a LIVE (unwon) IG pays
+     the IG's fee. The asset is CDT or BYTES; the amount is set by the
+     poster (0 means free).
+   - That fee is split into the poster's owner fee (immutable, at most
+     50%, pull-based) and the pot.
+   - The pot pays 50/50 to the curriculum author and the certifying
+     player. There is no protocol rake.
+   - There is NO deadline: the pot runs until someone wins.
+4. Live ghost kind at launch: TIME_BAR only (the target is the trial's
+   bar). SCRIPTED is approved and waits on the engine-side interface in
+   inverted-ghost.md §3. BRAIN is built but disabled.
+5. Owner flags to clear before opening IG challenges publicly: see
+   inverted-ghost.md §7 (the owner-fee cap and fee farming, locked pots,
+   the scored-attempt cap, the fewest-races metric, and TIME_BAR bar
+   calibration).
