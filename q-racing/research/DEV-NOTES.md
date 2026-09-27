@@ -69,7 +69,18 @@ spec — a queue. Graduate items into real specs/issues when they get built.
     launch-enabled-but-unbuilt creator content is legible instead of
     invisible black. Speed road-clamped in the tile decode to match
     `TileTable.speed` (else their high nibble would read as a boost pad).
-  - **QUEUE — replay format gaps found while building this:**
+  - **~~QUEUE — replay format gaps~~ SHIPPED 2026-09-27**: the RaceReplay
+    event now ends `..., bytes rps, uint8 modeFlags, uint8 ripenTicks)`
+    (modeFlags bit0 carry / bit1 ram / bit2 draft, bits 3-7 reserved 0 —
+    bit3 earmarked for a plot switch, but plots are track-driven with no
+    cfg switch; ripenTicks = the EFFECTIVE timer, default 3 when cfg is 0).
+    New topic0 `0x0dd803f4...80bd`; replayHash (keccak of (pbp, rps)) and
+    the getLastRace tuple are unchanged. ui/app.js reads both (ripen from
+    the replay, DEFAULT_RIPEN_TICKS only as legacy fallback; R.carryMode/
+    R.ramMode explicit when flags != 0, inference fallback when 0).
+    Pinned by test/ReplayMode.t.sol. The demo derives the same topic from
+    demo/engine.js RACE_REPLAY_SIG (ui/NOTE-replay-migration.md).
+    Original entry kept for context:
     1. `cfg.ripenTicks` is NOT carried in the RaceReplay event or
        `getLastRace`, so the client hard-codes `DEFAULT_RIPEN_TICKS = 3`.
        A plot track with a non-default ripen timer would render its
@@ -81,12 +92,30 @@ spec — a queue. Graduate items into real specs/issues when they get built.
        and ram from the shove signature — both safe today (those bytes
        are authored nowhere legacy; the shove signature is impossible
        legacy) but a mode-flags byte would make it explicit.
-  - **TECH DEBT (still open)**: `demo/engine.js` (the no-wallet demo
-    twin) remains P2/P3/L2-free — its SCOPE NOTE covers P2/P3; L2
-    (plot/carry/ram/reserved) is likewise NOT ported. Safe only because
-    the demo generates its own maze bytes and never emits 0xD0/0x90/
-    0xA0/0x50..0xC0. Do NOT feed engine.js an L2 track without porting
-    QRaceEngine's plot/carry/ram semantics first.
+  - **~~TECH DEBT~~ PORTED + VERIFIED 2026-09-27**: `demo/engine.js` now
+    carries `ENGINE.chain`, a byte-exact JS port of QRaceEngine.runRace
+    (every mode: tabular, NN kinds 1-4 inference AND training, kind-3
+    strafe-fire/JUMP + legalMask9, kind-4 DODGE/deathmatch, PROMOTE 2->3
+    and 3->4, crates/nova/hurdles, PLOT harvest + ripen timer, CARRY
+    0x90/0xA0 + holding bit, RAM, DRAFT, reserved 0x50..0xC0 road-clamp,
+    ModeSpec/buildMode + ModeCfgLib.applyMode, EVENT_COUNT scoring, D12-
+    D17 duel/contention knobs, breeding, sticky LastRace readouts) plus
+    TrackManager.addTrack/addRealmTrack, TileTable and a real keccak256.
+    Differential harness: `forge test --offline --match-path
+    test/DemoParity.t.sol` (writes test/parity/out/*.jsonl op-logs from
+    the real contracts) then `node test/demo-parity.js` — 8/8 scenarios
+    byte-exact (W1 tabular + all duel knobs, NN 1/2 + realm, kind 3/4 on
+    W3/W4 content + deathmatch, crates/hurdles tabular, W5 carry under
+    its ModeSpec, plot harvest, RAM+DRAFT, reserved classes); negative
+    controls (single-line engine mutants) fail it. demo/net-local.js
+    routes Workshop (creator) tracks through ENGINE.chain (validation,
+    race, raw-byte getTrack) and its RaceReplay log answers the new
+    topic with pre-decoded modeFlags/ripenTicks + a real replayHash.
+    STILL OPEN (by choice): tier/daily/ghost/arena demo races stay on
+    the LEGACY twin (rival roster tuned there; its duel is a seeded
+    best-of-3 coin, not the chain Blotto bandit) — switching them is a
+    product call, not a parity gap. QBrainNet.sol (frozen spike) is not
+    ported (the engine does not link it).
 
 ## Product notes
 
@@ -228,9 +257,26 @@ spec — a queue. Graduate items into real specs/issues when they get built.
 
 ## Known flakes
 
-- WorldLoops.t.sol showed 6 blockhash/seed-timing-shaped failures once
+- ~~WorldLoops.t.sol showed 6 blockhash/seed-timing-shaped failures once
   under a full parallel suite run (2026-09-05); passes standalone and
-  on re-run. If it recurs, deflake by pinning roll targets per test.
+  on re-run. If it recurs, deflake by pinning roll targets per test.~~
+  DEFLAKED 2026-09-27. No in-contract nondeterminism exists (WorldLoops/
+  WorldCampaign/engine read no gasleft/prevrandao/timestamp-seed; every
+  seed is explicit or commit-reveal), and the failure did not reproduce on
+  forge 1.5.1 (5x standalone + in parallel runs, all green), so the fix removes
+  every AMBIENT input the suite consumed rather than one proven trigger:
+  (1) setUp pinned block/time only at its END — registration ran at the
+  runner's default block/time; now pinned first (and re-pinned last);
+  (2) every ghost test's seed was blockhash(targetBlock) as SYNTHESIZED by
+  the executor backend for an unset hash (never a cheatcode-pinned value) —
+  the only settle input the test did not own, and exactly the
+  "blockhash/seed" shape of the failures; now `_mineSeed` rolls past the
+  target and pins it with vm.setBlockhash; (3) roll targets / expected
+  targetBlocks were computed from values read back off the moving block
+  (tb from ghostCommitOf, block.number, block.timestamp + 1 days — the
+  via_ir optimizer may CSE NUMBER/TIMESTAMP reads across vm.roll/vm.warp);
+  now every target is an absolute constant (GHOST_TB = T0_BLOCK + 4,
+  asserted against the commit). No assertion was removed or weakened.
 
 ## How to use this file
 

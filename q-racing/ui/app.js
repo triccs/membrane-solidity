@@ -3069,7 +3069,8 @@ function processTickEvents(i) {
     // deliver flash. Reconstructed purely from the position stream + the item
     // overlay, same "position changed" contact gate as the engine. No-op unless the
     // track authors carry tiles (item/deposit both false on legacy tiles).
-    if (nx.x !== p.x || nx.y !== p.y) {
+    // explicit modeFlags (RaceReplay tail) win; null = legacy log -> tile inference
+    if (R.carryMode !== false && (nx.x !== p.x || nx.y !== p.y)) {
       const cell = nx.y * R.track.w + nx.x;
       const tile = R.track.grid[nx.y][nx.x];
       if (!R.carrying[c] && tile.item && R.itemAlive.has(cell)) {
@@ -3093,7 +3094,7 @@ function processTickEvents(i) {
     // moves the rival along ITS OWN heading, so it never trips this. Self-gating:
     // no shove signature exists on a non-ram replay, so nothing new draws.
     const ddx = nx.x - p.x, ddy = nx.y - p.y;
-    if ((ddx || ddy) && !alongHeading(ddx, ddy, nx.heading)) {
+    if (R.ramMode !== false && (ddx || ddy) && !alongHeading(ddx, ddy, nx.heading)) {
       spawnRamImpact(nx.x, nx.y);
       // the rammer is whoever now sits on this car's old cell (c took B's spot; the
       // shover took c's — find it for the callout, but the FX fires regardless).

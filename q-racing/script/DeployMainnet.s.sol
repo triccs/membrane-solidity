@@ -21,9 +21,11 @@ pragma solidity ^0.8.26;
     OWNERSHIP NOTE (read docs/MAINNET_DEPLOY_RUNBOOK.md §Post-deploy): the stack
     contracts do NOT use OpenZeppelin Ownable / Ownable2Step. Each owned
     contract (TrackManager, QRaceEngine, PocketGP, GhostPack, Tournament,
-    Standings, Wagers) sets `owner = msg.sender` in its constructor and exposes
+    Standings, Wagers, ...) sets `owner = msg.sender` in its constructor and exposes
     NO transferOwnership / setOwner function — ownership is fixed at deploy time
-    and cannot be moved afterward. Therefore the ONLY way for `OWNER` to own the
+    and cannot be moved afterward. (Exception: WagerEscrow DOES expose a
+    single-step transferOwnership, but it is still deployed from — and asserted
+    owned by — OWNER here like the rest of the stack.) Therefore the ONLY way for `OWNER` to own the
     stack is for the broadcasting deployer key to BE `OWNER`. This script
     enforces that (msg.sender == OWNER) up front and re-verifies owner() == OWNER
     on every owned contract at the end. Broadcast this script from the OWNER key
@@ -59,6 +61,7 @@ import {MirrorChapter} from "../src/MirrorChapter.sol";
 import {GhostChallenge, IWorldCampaignView, ITrackCount} from "../src/GhostChallenge.sol";
 import {WorldLoops, IWorldCampaignView as IWorldLoopsCampaignView} from "../src/WorldLoops.sol";
 import {WorldRegistry} from "../src/WorldRegistry.sol";
+import {WagerEscrow, IWorkshopPublisher, IWorldRegistryView} from "../src/WagerEscrow.sol";
 import {TrackData} from "./TrackData.sol";
 
 /// Minimal decimals() probe — OZ IERC20 does not declare decimals(), so we use
@@ -189,6 +192,25 @@ contract DeployMainnet is Script {
         // (it has no owner-gated functions), so no ownership assertion below.
         WorldRegistry worldRegistry = new WorldRegistry(workshop, IERC20(cdtAddr), revDistributor);
         console.log("worldRegistry  ", address(worldRegistry));
+        // WagerEscrow: the P2P wager ESCROW — the creator-revenue spine (owner
+        // rulings 2026-09-06, research/l2-rules-as-data.md). Mirrors
+        // Deploy.s.sol exactly: deployed after WorldRegistry, needs the engine's
+        // caller rights (runRace + setBrainKind/breedBrains for the commit-scoped
+        // frozen clone) and a BYTES minter grant (burn stakes, mint payouts/
+        // refunds/rake). The creatorless rake share is minted in BYTES to the
+        // real RevenueDistributor — see the BYTES-vs-CDT LAUNCH GATE in
+        // research/campaign-launch-runbook.md §Wager-escrow follow-ons.
+        // Owned (owner = msg.sender; controls only the capped rakeBps and
+        // revDistributor) — asserted below with the rest of the stack.
+        WagerEscrow wagerEscrow = new WagerEscrow(
+            engine, token,
+            IWorkshopPublisher(address(workshop)),
+            IWorldRegistryView(address(worldRegistry)),
+            revDistributor
+        );
+        console.log("wagerEscrow    ", address(wagerEscrow));
+        engine.setCaller(address(wagerEscrow), true);
+        game.setTokenMinter(address(wagerEscrow), true);
         Wagers wagers = new Wagers(engine, token, IGame(address(game)), IPetLens(address(lens)));
         console.log("wagers         ", address(wagers));
         engine.setCaller(address(wagers), true);
@@ -297,6 +319,7 @@ contract DeployMainnet is Script {
         _assertOwner("tournament", cup.owner(), owner);
         _assertOwner("standings", standings.owner(), owner);
         _assertOwner("wagers", wagers.owner(), owner);
+        _assertOwner("wagerEscrow", wagerEscrow.owner(), owner);
         console.log("== ownership verified: all owned contracts owned by OWNER ==");
 
         // ---- Address manifest — same schema as ui/deployment.json -------------
@@ -311,6 +334,7 @@ contract DeployMainnet is Script {
         vm.serializeAddress(json, "ghostChallenge", address(ghostChallenge));
         vm.serializeAddress(json, "worldLoops", address(worldLoops));
         vm.serializeAddress(json, "worldRegistry", address(worldRegistry));
+        vm.serializeAddress(json, "wagerEscrow", address(wagerEscrow));
         vm.serializeAddress(json, "breeding", address(breeding));
         vm.serializeAddress(json, "genesis", address(genesis));
         vm.serializeAddress(json, "workshop", address(workshop));

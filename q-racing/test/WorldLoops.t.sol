@@ -34,7 +34,26 @@ contract WorldLoopsTest is Test {
 
     uint256 constant DAILY_REWARD = 40;
 
+    // DETERMINISM PINS (deflake 2026-09-27, DEV-NOTES "Known flakes"). Every
+    // block/time input a test consumes is an ABSOLUTE constant set by a
+    // cheatcode — never the runner's ambient env, never a value read back off
+    // the moving block:
+    //   - setUp pins block/time FIRST, so registration + every commit's
+    //     targetBlock derive from T0_BLOCK (was: pinned at the END of setUp,
+    //     after registration ran at the ambient default block/time).
+    //   - ghost commits land at exactly GHOST_TB = T0_BLOCK + GHOST_SETTLE_DELAY
+    //     (asserted), and every vm.roll target is an absolute function of it.
+    //   - the settle seed's blockhash(targetBlock) is PINNED via vm.setBlockhash
+    //     (_mineSeed) instead of trusting the backend's synthesized blockhash,
+    //     so the ghost race seed — hence win/loss — is a pure function of the
+    //     test, not of how the executor fills unset block hashes.
+    uint256 constant T0_BLOCK = 1000;
+    uint256 constant T0_TS = 1_800_000_000;
+    uint256 constant GHOST_TB = T0_BLOCK + 4; // T0_BLOCK + WorldLoops.GHOST_SETTLE_DELAY
+
     function setUp() public {
+        vm.warp(T0_TS);
+        vm.roll(T0_BLOCK);
         tm = new TrackManager();
         engine = new QRaceEngine(tm);
         petNFT = new PetNFT(address(this));
@@ -61,8 +80,25 @@ contract WorldLoopsTest is Test {
 
         wl.registerDaily(w1, DAILY_REWARD, true);
 
-        vm.warp(1_800_000_000);
-        vm.roll(1000);
+        // re-pin (setUp deploys/registers above; the env must enter every test
+        // at exactly these values) and sanity-check the ghost timing constant.
+        vm.warp(T0_TS);
+        vm.roll(T0_BLOCK);
+        assertEq(GHOST_TB, T0_BLOCK + wl.GHOST_SETTLE_DELAY(), "GHOST_TB pin matches the contract delay");
+    }
+
+    /// Pin blockhash(tb) to a fixed per-block value and mine past it (roll to
+    /// tb + 1), so a settle's seed never depends on the executor's ambient
+    /// blockhash synthesis.
+    function _mineSeed(uint256 tb) internal {
+        vm.roll(tb + 1); // setBlockhash only accepts a block <= the current one
+        vm.setBlockhash(tb, keccak256(abi.encodePacked("worldloops-seed", tb)));
+    }
+
+    /// The commit's targetBlock, asserted equal to the pinned expectation.
+    function _tb(uint256 expected) internal view returns (uint64 tb) {
+        (,,,,, tb) = wl.ghostCommitOf(address(this));
+        assertEq(uint256(tb), expected, "targetBlock pinned");
     }
 
     // Bud + raise a slot to (near-)certification (a reliable finisher).
@@ -98,7 +134,7 @@ contract WorldLoopsTest is Test {
         wl.claimDaily(w1, 0);
         assertEq(bytesTok.balanceOf(address(this)), before + DAILY_REWARD, "no second payout same day");
         // next day: pays again
-        vm.warp(block.timestamp + 1 days);
+        vm.warp(T0_TS + 1 days);
         wl.claimDaily(w1, 0);
         assertEq(bytesTok.balanceOf(address(this)), before + 2 * DAILY_REWARD, "new day, new reward");
     }
@@ -142,8 +178,7 @@ contract WorldLoopsTest is Test {
         wl.challengeWorldGhost(w1, 0, stake, _commit(secret));
         assertEq(bytesTok.balanceOf(address(this)), before - stake, "stake burned at commit");
 
-        (,,,,, uint64 tb) = wl.ghostCommitOf(address(this));
-        vm.roll(uint256(tb) + 1);
+        _mineSeed(_tb(GHOST_TB));
         (bool settled, bool won) = wl.settleWorldGhost(secret);
         assertTrue(settled);
         assertTrue(won, "strong bud beats the empty-brain ghost");
@@ -162,8 +197,7 @@ contract WorldLoopsTest is Test {
 
         bytes32 secret = _secret(2);
         wl.challengeWorldGhost(w1, 1, stake, _commit(secret));
-        (,,,,, uint64 tb) = wl.ghostCommitOf(address(this));
-        vm.roll(uint256(tb) + 1);
+        _mineSeed(_tb(GHOST_TB));
         (bool settled, bool won) = wl.settleWorldGhost(secret);
         assertTrue(settled);
         assertFalse(won, "empty-brain bud loses to the strong ghost");
@@ -181,21 +215,21 @@ contract WorldLoopsTest is Test {
 
         bytes32 secret = _secret(3);
         wl.challengeWorldGhost(w1, 0, 50, _commit(secret));
-        (,,,,, uint64 tb) = wl.ghostCommitOf(address(this));
+        uint64 tb = _tb(GHOST_TB);
 
         // unknowable at commit time (future block)
-        assertGt(uint256(tb), block.number, "seed block is in the future");
+        assertGt(uint256(tb), T0_BLOCK, "seed block is in the future");
         assertEq(blockhash(uint256(tb)), bytes32(0), "seed unknowable at commit");
 
         // cannot settle before the seed block is mined
         vm.expectRevert(WorldLoops.SeedNotReady.selector);
         wl.settleWorldGhost(secret);
-        vm.roll(uint256(tb));
+        vm.roll(GHOST_TB);
         vm.expectRevert(WorldLoops.SeedNotReady.selector);
         wl.settleWorldGhost(secret);
 
         // seed block mined: a WRONG reveal cannot settle
-        vm.roll(uint256(tb) + 1);
+        _mineSeed(GHOST_TB);
         vm.expectRevert(WorldLoops.BadReveal.selector);
         wl.settleWorldGhost(_secret(999));
 
@@ -216,17 +250,17 @@ contract WorldLoopsTest is Test {
 
         bytes32 secret = _secret(4);
         wl.challengeWorldGhost(w1, 0, 50, _commit(secret));
-        (,,,,, uint64 tb0) = wl.ghostCommitOf(address(this));
-        vm.roll(uint256(tb0) + 300);
+        uint64 tb0 = _tb(GHOST_TB);
+        vm.roll(GHOST_TB + 300);
         assertEq(blockhash(uint256(tb0)), bytes32(0), "hash aged out");
 
         (bool settled,) = wl.settleWorldGhost(secret);
         assertFalse(settled, "re-armed, not raced");
         (bool pending,,, uint64 tb1,,) = _commitTuple();
         assertTrue(pending, "commit still live");
-        assertEq(uint256(tb1), block.number + wl.GHOST_SETTLE_DELAY(), "fresh future seed block");
+        assertEq(uint256(tb1), GHOST_TB + 300 + wl.GHOST_SETTLE_DELAY(), "fresh future seed block");
 
-        vm.roll(uint256(tb1) + 1);
+        _mineSeed(GHOST_TB + 300 + wl.GHOST_SETTLE_DELAY());
         (settled,) = wl.settleWorldGhost(secret);
         assertTrue(settled, "settles normally on the re-armed block");
     }
@@ -281,15 +315,15 @@ contract WorldLoopsTest is Test {
         bytesTok.mint(address(this), 1000);
 
         wl.challengeWorldGhost(w1, 0, 10, _commit(_secret(9)));
-        (,,,,, uint64 tb) = wl.ghostCommitOf(address(this));
+        _tb(GHOST_TB);
 
         // not yet stale
-        vm.roll(uint256(tb) + 1);
+        vm.roll(GHOST_TB + 1);
         vm.expectRevert(WorldLoops.NotStale.selector);
         wl.cancelStaleCommit(address(this));
 
         // past targetBlock + COMMIT_TTL: permissionless cancel frees the slot
-        vm.roll(uint256(tb) + wl.COMMIT_TTL() + 1);
+        vm.roll(GHOST_TB + wl.COMMIT_TTL() + 1);
         wl.cancelStaleCommit(address(this));
         (bool pending,,,,,) = wl.ghostCommitOf(address(this));
         assertFalse(pending, "stale commit cleared");

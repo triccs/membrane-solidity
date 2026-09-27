@@ -352,7 +352,17 @@ contract QRaceEngine {
     /// decoding pbp/rps with the identical 3-byte layout as before:
     ///   pbp: (ticks+1) x numCars x 3 bytes {x, y, flags}
     ///   rps: 3-byte entries {tick, winnerCarIdx, loserCarIdx}
-    event RaceReplay(address indexed player, uint16 ticks, uint8 numCars, bytes pbp, bytes rps);
+    /// Render-relevant MODE info (2026-09-27, DEV-NOTES "replay format gaps"):
+    ///   modeFlags: bit0 = carryEnabled, bit1 = ramEnabled, bit2 = draftEnabled,
+    ///              bits 3-7 reserved = 0 (bit3 is earmarked for a plot/harvest
+    ///              switch; plots are TRACK-driven today — no cfg switch — so a
+    ///              renderer detects them from the 0xD0 tile bytes).
+    ///   ripenTicks: the EFFECTIVE plot ripen timer (cfg.ripenTicks, or
+    ///              DEFAULT_RIPEN_TICKS when cfg left it 0) — i.e. mode.ripenTicks.
+    /// Both are OFF the commitment: replayHash stays keccak256(abi.encode(pbp, rps)).
+    event RaceReplay(
+        address indexed player, uint16 ticks, uint8 numCars, bytes pbp, bytes rps, uint8 modeFlags, uint8 ripenTicks
+    );
 
     error NotAuthorized();
 
@@ -816,6 +826,13 @@ contract QRaceEngine {
         m.deliverPayee = cfg.deliverRewardTeam ? PAYEE_TEAM : PAYEE_ACTOR;
         // DRAFT v1: pass the toggle straight through (1:1, no derivation).
         m.draftEnabled = cfg.draftEnabled;
+    }
+
+    /// RaceReplay.modeFlags packing (bit0 carry, bit1 ram, bit2 draft; rest 0).
+    function replayModeFlags(ModeSpec memory m) internal pure returns (uint8 f) {
+        if (m.carryEnabled) f |= 1;
+        if (m.ramEnabled) f |= 2;
+        if (m.draftEnabled) f |= 4;
     }
 
     struct Sim {
@@ -2835,7 +2852,7 @@ contract QRaceEngine {
         lr.subjectRank = subjectRank;
         // Lever 1: commit to the replay on-chain, emit the bytes off-chain.
         lr.replayHash = keccak256(abi.encode(pbp, rps));
-        emit RaceReplay(player, s.tick, uint8(n), pbp, rps);
+        emit RaceReplay(player, s.tick, uint8(n), pbp, rps, replayModeFlags(s.mode), s.mode.ripenTicks);
         bytes memory rank = new bytes(n);
         bytes memory fin = new bytes(n);
         uint16[] memory stepsArr = new uint16[](n);
