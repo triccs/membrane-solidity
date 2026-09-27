@@ -1010,7 +1010,11 @@ isValidCollateral(asset) ≡ assetExists[asset]
 ```
 
 The zero-denom case is excluded by construction — `_registerAsset`
-rejects `bytes32(0)` (`Collateral.sol:149`).
+rejects `bytes32(0)` (`Collateral.sol:149`). It equally rejects
+`MembraneConstants.GLOBAL_SENIOR_KEY` (`bytes32(type(uint256).max)`, 2026-09-27):
+that key is the Transmuter's untranched global-senior tranche and must never
+alias a listing (so `isValidCollateral(GLOBAL_SENIOR_KEY)` is false and
+`isAssetInOnboarding(GLOBAL_SENIOR_KEY)` is false on every deployment).
 
 ### 3.7 Onboarding-window enforcement
 
@@ -1276,6 +1280,7 @@ Source of truth: `quint/lib/access_control.qnt:51-80`.
 | `MAX_AFFILIATE_FEE` | `5e16` (5%) | `access_control.qnt:69` |
 | `MAX_PRICE_DEVIATION_PCT` | `1e17` (10%) | `access_control.qnt:74` |
 | `MAX_DAILY_BORROW_PCT` | `1e17` (10%/day) | `access_control.qnt:79` (Amendment 5) |
+| `GLOBAL_SENIOR_KEY` | `bytes32(type(uint256).max)` — **PORT-ONLY, owner ruling 2026-09-27.** Tranche key of the Transmuter's untranched GLOBAL SENIOR position; rejected by `Collateral._registerAsset`. | `docs/GLOBAL-SENIOR-TRANCHE-DESIGN.md` §2 |
 | `MAX_STARTING_LTV` | `4e17` (40%) — **Phase O Stream 1.** Cap on the Disco-derived bootstrap LTV stamped on a newly autonomously-onboarded asset. Hard cap; cannot be raised by governance — `Collateral.maybeOnboard` validates against this AND `MAX_LTV_HARD_CAP`. (`Constants.sol:134`.) | `specs/AUTONOMOUS_COLLATERAL.md §7` |
 
 #### Time-period floors (admin cannot set below)
@@ -2196,7 +2201,7 @@ execution OR an invariant lemma).
 | ID | Statement | Affected functions | Difficulty |
 |---|---|---|---|
 | COL-1 | `temp_ltv` and `onboarding_window_end` are post-registration immutable | `updateAsset` | T |
-| COL-2 | `_registerAsset` rejects `denom == bytes32(0)` | `_registerAsset` | T |
+| COL-2 | `_registerAsset` rejects `denom == bytes32(0)` and `denom == GLOBAL_SENIOR_KEY` (2026-09-27) | `_registerAsset` | T |
 | COL-3 | `_registerAsset` defaults `max_ltv_cap == 0 ⇒ MAX_LTV_HARD_CAP` (90%), rejects `max_ltv_cap > NO_DELAY_LTV_HARD_CAP` (96%, `LtvCapOutOfRange`), and rejects `temp_ltv > max_ltv_cap` (owner-ruled 2026-09-19: bound moved from the flat 90% to the ASSET's own cap) | `_registerAsset` | T |
 | COL-4 | `addAssetAtInstantiate` rejects non-zero `onboarding_window_end` | entry | T |
 | COL-5 | `addAssetAutonomous` stamps `window_end = now + 90 days` regardless of input | entry | E |

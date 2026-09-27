@@ -1589,3 +1589,47 @@ N4); `specs/SPEC_MAP.md` carries `LEP.port.stats_event_only`, `LEP.port.transien
   repayer re-creates the brick).
   Canonical: owner approval 2026-09-22; `Cdp._assertPositionSolventPostOp`, `Cdp._ratioWorsened`,
   `Cdp._solvencyPair`, `Cdp.accrue`; `specs/CAPITAL_LOSS_SURFACE.md` §COL-G.
+
+## Global senior tranche (PORT-ONLY; owner ruling 2026-09-27)
+
+Memo: `docs/GLOBAL-SENIOR-TRANCHE-DESIGN.md`. CAPITAL_LOSS_SURFACE §GS.
+
+- **An `enterVault` with EMPTY tranche arrays succeeds** and credits the tranche key
+  `GLOBAL_SENIOR = bytes32(type(uint256).max)`. That is the untranched entry path, not a
+  validation bypass. The key is unregistrable in Collateral, so every asset-validated
+  entrypoint (`enterVault` arrays, `addRevenue`, `repayUserDebt`, `transferDepositOwnership`,
+  `requestTrancheUpdate`) rejects it — GS shares come only from the empty-array path, and GS
+  positions cannot be repaid-from / transferred / switched in v1 (OPEN O-GS-1).
+- **Allocation is by decaying RevDist senior revenue, not by asset count or debt.**
+  `E_a = G·w_a/W`, 30-day half-life on a global grid. A listed asset that has never paid
+  interest through the RevenueDistributor gets NO global-senior coverage; a donation via
+  `addRevenue` from any other caller buys no weight. Lag (weeks) behind debt is accepted.
+  Don't flag "new asset uncovered until its first revenue" or "equal assets weighted
+  unequally".
+- **GS never covers an onboarding asset and is not in `trancheTotalStaked`** (the onboarding
+  borrow cap). A GS exit is never intent-gated or onboarding-locked. (OPEN O-GS-3: owner to
+  confirm coverage starts at window end.)
+- **Explicit seniors can exit before a visible loss and leave GS first in line.** Senior
+  tranches are liquid by design; GS's loss per event is capped at `E_a` regardless. (OPEN
+  O-GS-4: optional post-graduation ramp.)
+- **A residual beyond the senior layer opens TWO claims** — `(asset, e)` and
+  `(GLOBAL_SENIOR, e')` — split by the capital each had at risk. GS holes heal only through
+  the global largest-first recap (`refillLargestFirst`); the per-asset FIFO
+  `refillSeniorClaim` is never called with the GS key. Don't flag "GS hole not in FIFO".
+- **GS inherits H8 and the tithe-ledger π model unchanged.** A full GS wipe is only possible
+  while a single asset carries all the weight; a tranche that is never wiped never resets π.
+- **Still OPEN, pre-existing, amplified by GS (DO flag if touched):** `distributeSwapFees`
+  partial lists re-split an omitted tranche's share (O-GS-5); the 64-epoch cursor caps in
+  `claimRefill` / `_materializeSeniorSnapshots` (O-GS-6).
+
+## Transmuter paired-asset decimals (owner ruling "whatever the pair asset is", implemented 2026-09-27)
+
+- **Tranche accounting is in CDT base units; the paired leg is scaled by the immutable
+  `pairedScale`.** `cumulativePairedDeposited`, `cumulativePairedSwappedIn`,
+  `deployedPairedAsset`, `pendingPairedRevenue`, `drawnOf`/`retiredOf` stay in PAIRED units on
+  purpose (single-denomination accumulators). Paired payouts floor to whole paired units (dust
+  stays in the pool). `cumulativeVolume` mixes raw units and is an unread analytics tape.
+- **Vault-family NAV is NOT converted** (`docs/PAIRED-ASSET-DECIMALS-DESIGN.md` O4 still OPEN)
+  — do flag any new wiring of a non-18-dec paired asset into CuratorVault / DeploymentVault /
+  RedemptionEngine / CuratorRegistry.
+
