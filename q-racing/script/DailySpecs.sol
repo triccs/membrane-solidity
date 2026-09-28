@@ -2,6 +2,7 @@
 pragma solidity ^0.8.26;
 
 import {DailyMazeSpec} from "../src/DailyMazeSpec.sol";
+import {WorldLoops} from "../src/WorldLoops.sol";
 
 /// @title DailySpecs — the campaign worlds' DAILY-MAZE specs (dailies v2)
 /// @notice One spec per campaign world, registered post-deploy with
@@ -45,5 +46,17 @@ library DailySpecs {
     /// W6 Farm (EVENT_COUNT / EV_HARVEST): a plot field beside the line.
     function farm() internal pure returns (DailyMazeSpec memory s) {
         s.w = 11; s.h = 11; s.openPct = 40; s.goo = 1; s.plots = 5; s.maxTicks = 40;
+    }
+
+    /// Register the six presets on the campaign worlds (W1..W6 ids, in order).
+    /// Content, not economics: registerDaily (the reward) and registerDailyGhost
+    /// stay owner judgment calls (RegisterWorlds.s.sol follow-on notes).
+    function registerAll(WorldLoops wl, uint32[6] memory ids) internal {
+        wl.registerDailyMaze(ids[0], movement());
+        wl.registerDailyMaze(ids[1], venturi());
+        wl.registerDailyMaze(ids[2], jumping());
+        wl.registerDailyMaze(ids[3], shooting());
+        wl.registerDailyMaze(ids[4], delivery());
+        wl.registerDailyMaze(ids[5], farm());
     }
 }

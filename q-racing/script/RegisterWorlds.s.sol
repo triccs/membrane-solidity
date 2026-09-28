@@ -133,6 +133,8 @@ import {WorldBuilder} from "./WorldBuilder.sol";
 import {ContentBuilder} from "./ContentBuilder.sol";
 import {MirrorChapter} from "../src/MirrorChapter.sol";
 import {WagerEscrow} from "../src/WagerEscrow.sol";
+import {WorldLoops} from "../src/WorldLoops.sol";
+import {DailySpecs} from "./DailySpecs.sol";
 
 contract RegisterWorlds is Script {
     error TrackManagerUnset();
@@ -159,6 +161,10 @@ contract RegisterWorlds is Script {
         // owned by this broadcaster.
         address mcAddr = vm.envOr("MIRROR_CHAPTER", address(0));
         address escAddr = vm.envOr("WAGER_ESCROW", address(0));
+        // Dailies v2: WORLD_LOOPS (optional, owner key) registers each world's
+        // DAILY-MAZE spec (script/DailySpecs.sol) — deterministic content like
+        // the tracks here. Rewards + daily ghosts stay the owner's follow-on.
+        address wlAddr = vm.envOr("WORLD_LOOPS", address(0));
 
         vm.startBroadcast();
         WorldBuilder.BuildResult memory r = WorldBuilder.build(tm, wc);
@@ -167,6 +173,11 @@ contract RegisterWorlds is Script {
         if (mcAddr != address(0)) m5 = ContentBuilder.buildM5(tm, MirrorChapter(mcAddr), r.world1Id);
         if (escAddr != address(0)) venues = ContentBuilder.buildVenues(tm, WagerEscrow(escAddr));
         ContentBuilder.FarmResult memory farm = ContentBuilder.buildFarm(tm, wc, ContentBuilder.FARM_TRIAL_BAR_X10);
+        if (wlAddr != address(0)) {
+            DailySpecs.registerAll(
+                WorldLoops(wlAddr), [r.world1Id, r.world2Id, r.world3Id, r.world4Id, r.world5Id, farm.worldId]
+            );
+        }
         vm.stopBroadcast();
 
         console.log("== 2026-09-27 content ==");
@@ -236,7 +247,11 @@ contract RegisterWorlds is Script {
 
         Per world (Movement / Venturi / Jumping / Shooting / Delivery), the
         owner would run, from the WorldLoops address (WORLD_LOOPS env var,
-        owner key):
+        owner key). (Dailies v2, 2026-09-28: with WORLD_LOOPS set THIS script
+        already registers each world's DAILY-MAZE spec — DailySpecs.registerAll.
+        The daily ghost is registerDailyGhost(worldId, carId, true) — any world,
+        mode worlds included; unset, the daily races the wager ghost below, and
+        with neither it runs solo, base tier only.)
 
             worldLoops.registerDaily(worldId, rewardBytes, true);
                 // rewardBytes: flat BYTES paid once/day/(player,world) on an

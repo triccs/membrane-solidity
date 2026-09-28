@@ -220,8 +220,11 @@ contract WorldDailyLoopsTest is Test {
         _raise(w, 1, 480); // this bud does not finish today's maze (measured)
         wc.budFromPet(w, 2, petId, 0x999);
         _ghost(w, wc.budCarId(address(this), w, 1));
+        wl.rollDaily(w);
         uint256 b0 = _bal();
+        uint256 g0 = gasleft();
         (bool a,) = wl.claimDaily(w, 2);
+        console.log("head-to-head daily claim gas, both DNF (100 ticks, worst case)", g0 - gasleft());
         (uint8 rank,,) = _last();
         assertFalse(a);
         assertEq(rank, 0, "ranked first on progress");
