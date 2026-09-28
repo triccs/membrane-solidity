@@ -391,7 +391,9 @@ contract Collateral is MembraneAccessControl, ReentrancyGuard {
     }
 
     function _registerAsset(AssetParams memory p) internal {
-        if (p.denom == bytes32(0)) revert InvalidParams();
+        // The Transmuter's global-senior tranche key can never be a listing
+        // (docs/GLOBAL-SENIOR-TRANCHE-DESIGN.md §2).
+        if (p.denom == bytes32(0) || p.denom == MembraneConstants.GLOBAL_SENIOR_KEY) revert InvalidParams();
         if (assetExists[p.denom]) revert AssetAlreadyRegistered(p.denom);
         // LTV cap: 0 ⇒ default; otherwise bounded by the absolute ceiling.
         if (p.max_ltv_cap == 0) p.max_ltv_cap = MembraneConstants.MAX_LTV_HARD_CAP;

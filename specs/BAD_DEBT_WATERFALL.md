@@ -380,6 +380,24 @@ residual passes to step 5 as a haircut claim.
 **not zero-summed** — it is recorded as a per-asset claim against future
 senior revenue.
 
+**Global senior tranche (PORT DIVERGENCE, owner ruling 2026-09-27;
+`docs/GLOBAL-SENIOR-TRANCHE-DESIGN.md`).** The senior layer of `asset` is the
+explicit senior tranche `s` PLUS the global senior tranche's notional exposure
+`E = G·w_asset/W` (`G` = global senior stake; `w` = the asset's decaying
+RevenueDistributor senior-revenue weight; `E = 0` while the asset is
+onboarding). `absorbFromSenior` and the legacy `assignBadDebt` share one
+absorber (`_absorbSeniorLayer`):
+
+```
+C = s + E
+amount ≥ C  →  explicit loses s, global loses E, residual = amount − C
+amount < C  →  global loses floor(amount·E/C), explicit loses the rest, residual = 0
+```
+
+`absorbed + residual == amount` exactly as before, and with `E == 0` the step
+is bit-identical to the pre-2026-09-27 absorber. Senior REVENUE on the asset
+(`addRevenue(asset, false, x)`) is split in the same `s : E` ratio.
+
 ---
 
 ## §5 — Revenue distribution (senior haircut refill)
@@ -410,6 +428,24 @@ map, depending on per-asset depositor count and gas analysis at port time).
 
 A new `epochId` is bumped against the asset; subsequent senior deposits enter
 `epochId + 1` and do not appear in `shareAtSnapshot`.
+
+### 5.1b Global-senior residual split
+
+When the global senior tranche had exposure `E > 0`, the residual is split
+`s : E` into TWO ordinary claims: `(asset, epoch)` snapshotting the explicit
+senior supply, and `(GLOBAL_SENIOR, epoch')` snapshotting the global senior
+supply. Both enter `totalOutstandingHole` and heal through the global
+largest-first recap below; `claimRefill(GLOBAL_SENIOR)` pays global-senior
+holders-of-record, with the §5.3 new-entrant exclusion applied through the
+same `seniorJoinedAtEpoch` stamp. Conservation holds per event:
+`juniorLoss + explicitSeniorLoss + globalSeniorLoss + residual == amount`.
+
+**Refill snapshot integrity (fixed 2026-09-27).** A holder's share of a
+haircut is pinned to their balance at the haircut. Snapshots are taken lazily,
+so every senior share MINT (`enterVault`, `requestTrancheUpdate` add leg) first
+materializes the holder's pending snapshots, and each epoch's total payout is
+clamped to what that epoch consumed. Before the fix a top-up after a haircut
+was counted in the refill.
 
 ### 5.2 Refill priority — GLOBAL largest-first recap (PORT DIVERGENCE)
 

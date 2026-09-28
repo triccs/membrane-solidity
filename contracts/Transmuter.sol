@@ -2,6 +2,7 @@
 pragma solidity ^0.8.24;
 
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
+import {IERC20Metadata} from "@openzeppelin/contracts/token/ERC20/extensions/IERC20Metadata.sol";
 import {SafeERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
 import {ReentrancyGuard} from "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
 import {MembraneAccessControl} from "./lib/AccessControl.sol";
@@ -276,6 +277,20 @@ contract Transmuter is
     /// @notice Per-user affiliate cap. Mirrors Rust `AFFILIATE_LIMIT = 10`.
     uint256 internal constant AFFILIATE_LIMIT = 10;
 
+    /// @notice Tranche key of the GLOBAL SENIOR position (= `bytes32(max)`,
+    ///         `MembraneConstants.GLOBAL_SENIOR_KEY`). Created only by an
+    ///         untranched `enterVault` (empty arrays); exited with
+    ///         `exitVault([GLOBAL_SENIOR], [false], …)`; refills claimed with
+    ///         `claimRefill(GLOBAL_SENIOR)`. Collateral refuses to register
+    ///         it, so every asset-validated entrypoint rejects it.
+    bytes32 internal constant GLOBAL_SENIOR = MembraneConstants.GLOBAL_SENIOR_KEY;
+
+    /// @notice Half-life of the global senior tranche's per-asset exposure
+    ///         weight (code constant, not a param). Weights halve on a global
+    ///         30-day grid, so every asset decays in lockstep and the RATIOS
+    ///         only move when new revenue lands.
+    uint256 internal constant GS_WEIGHT_HALF_LIFE = 30 days;
+
     /// @notice TransmuteHistory / VolumeHistory caps. Mirrors Rust default.
     uint256 internal constant TRANSMUTE_HISTORY_CAP = 200;
     uint256 internal constant VOLUME_HISTORY_CAP = 365;
@@ -391,6 +406,27 @@ contract Transmuter is
     ///         O(1) "is the protocol underwater?" signal for the distributor.
     uint256 public totalOutstandingHole;
 
+    /// @notice Global senior exposure weight: decaying sum of the senior
+    ///         revenue the RevenueDistributor credited per collateral asset
+    ///         (design memo §3). Only RevDist-sourced revenue counts — it is
+    ///         interest borrowers actually paid, so a junk listing or a
+    ///         self-dealt `addRevenue` donation cannot manufacture exposure.
+    ///         `(w, period)`: value as of `period = t / GS_WEIGHT_HALF_LIFE`.
+    struct GsWeight {
+        uint192 w;
+        uint64 period;
+    }
+
+    mapping(bytes32 => GsWeight) internal _gsWeight;
+    GsWeight internal _gsWeightTotal;
+
+    /// @notice Per-(epoch, asset) refill actually paid out, all users. Clamps
+    ///         `claimRefill` so one epoch can never pay more than it consumed
+    ///         — defence-in-depth for the lazy-snapshot class (a snapshot
+    ///         taken after a share top-up would otherwise over-claim and
+    ///         drain OTHER epochs' escrow).
+    mapping(uint256 => mapping(bytes32 => uint256)) internal _epochPaidTotal;
+
     /// @notice One open haircut claim, identified by (asset, epoch).
     struct OpenClaim {
         bytes32 asset;
@@ -439,6 +475,16 @@ contract Transmuter is
     ///         contract address used by the inline ERC20 transfers per
     ///         Translation Rule 1.
     IERC20 public immutable pairedAsset;
+
+    /// @notice CDT base units per paired base unit: `10**(dec(CDT) − dec(paired))`
+    ///         (1 for an 18-dec paired asset, 1e12 for USDC). EVERY tranche
+    ///         ledger is in CDT units; each CDT↔paired crossing converts
+    ///         (docs/GLOBAL-SENIOR-TRANCHE-DESIGN.md §6, option O2 of
+    ///         docs/PAIRED-ASSET-DECIMALS-DESIGN.md). Paired-only accumulators
+    ///         (`cumulativePaired*`, `deployedPairedAsset`, `pendingPairedRevenue`)
+    ///         stay in paired units. No silent 18-dec fallback: a token without
+    ///         `decimals()` reverts construction.
+    uint256 public immutable pairedScale;
 
     // -----------------------------------------------------------------
     // Swap + revenue accounting (Rust:937-1094, :724-767, :771-823)
@@ -825,6 +871,14 @@ contract Transmuter is
         config = initialCfg;
         cdt = cdt_;
         pairedAsset = paired_;
+        uint256 scale = 1;
+        if (address(paired_) != address(0)) {
+            uint8 cd = IERC20Metadata(address(cdt_)).decimals();
+            uint8 pd = IERC20Metadata(address(paired_)).decimals();
+            if (pd > cd) revert InvalidSwapFunds();
+            scale = 10 ** (cd - pd);
+        }
+        pairedScale = scale;
 
         // [STEP init: open the first volume window so `transmute` can roll it.]
         volumeWindow = VolumeWindow({
@@ -848,7 +902,7 @@ contract Transmuter is
     ///         degrade the conversion rate; the rate-assurance call after
     ///         the slash is vacuous-by-design (post-state == pre-state at
     ///         the time of snapshot) — see audit T-9 / `_assertRateNonDecreasing`
-    ///         doc-comment.
+    ///         doc-comment. The global senior tranche has no junior leg.
     function absorbFromJunior(bytes32 asset, uint256 amount)
         external
         onlyCdp
@@ -861,26 +915,7 @@ contract Transmuter is
         // [/STEP 1]
 
         // [STEP 2: apply slash; supply unchanged (only rate degrades).]
-        if (absorbed > 0) {
-            // Tithe-ledger loss hook (RULED pari passu, spec section 6):
-            // pi scales by (T-L)/T so tithe debts shrink with every claim.
-            if (sacrificeLedger != address(0)) {
-                ISacrificeLedger(sacrificeLedger).onLoss(
-                    asset, true, absorbed, j.total_staked
-                );
-            }
-            j.total_staked -= absorbed;
-            totalTrancheStaked -= absorbed;
-
-            // Reduce CDT/paired tallies proportionally to the slashed amount.
-            uint256 prevTotal = totalTrancheStaked + absorbed;
-            if (prevTotal > 0) {
-                uint256 cdtSlash = (absorbed * cdtSideTotal) / prevTotal;
-                cdtSideTotal    = cdtSideTotal    > cdtSlash ? cdtSideTotal    - cdtSlash : 0;
-                uint256 pairedSlash = absorbed > cdtSlash ? absorbed - cdtSlash : 0;
-                pairedSideTotal = pairedSideTotal > pairedSlash ? pairedSideTotal - pairedSlash : 0;
-            }
-        }
+        _slash(asset, true, j, absorbed);
         // [/STEP 2]
 
         // [STEP 3: structural rate-witness; intentionally vacuous post-slash.]
@@ -890,59 +925,22 @@ contract Transmuter is
         // [/STEP 3]
     }
 
-    /// @notice Absorb up to `amount` of bad debt by slashing the senior
-    ///         tranche's `total_staked`. If residual remains after the senior
-    ///         is fully drained, opens a haircut epoch with snapshot.
-    /// @dev    CDP-only. Per BAD_DEBT_WATERFALL §§4-5.
+    /// @notice Absorb up to `amount` of bad debt from the SENIOR LAYER of
+    ///         `asset`: its explicit senior tranche AND the global senior
+    ///         tranche's `1/N` exposure to it, pari passu. Residual beyond
+    ///         both opens haircut epoch(s) — see `_absorbSeniorLayer`.
+    /// @dev    CDP-only. Per BAD_DEBT_WATERFALL §§4-5 and
+    ///         docs/GLOBAL-SENIOR-TRANCHE-DESIGN.md §4.1. `absorbed + residual
+    ///         == amount` exactly as before; with no global-senior exposure the
+    ///         behaviour is bit-identical to the pre-2026-09-27 absorber.
     function absorbFromSenior(bytes32 asset, uint256 amount)
         external
         onlyCdp
         nonReentrant
         returns (uint256 absorbed, uint256 residual)
     {
-        TrancheState storage s = trancheStates[asset][false];
-        // [STEP 1: clamp absorb to current senior stake.]
-        absorbed = amount > s.total_staked ? s.total_staked : amount;
-        if (absorbed > 0) {
-            // Tithe-ledger loss hook (RULED pari passu, spec section 6).
-            if (sacrificeLedger != address(0)) {
-                ISacrificeLedger(sacrificeLedger).onLoss(
-                    asset, false, absorbed, s.total_staked
-                );
-            }
-            s.total_staked -= absorbed;
-            totalTrancheStaked -= absorbed;
-
-            // Reduce CDT/paired tallies proportionally to the slashed amount.
-            uint256 prevTotal = totalTrancheStaked + absorbed;
-            if (prevTotal > 0) {
-                uint256 cdtSlash = (absorbed * cdtSideTotal) / prevTotal;
-                cdtSideTotal    = cdtSideTotal    > cdtSlash ? cdtSideTotal    - cdtSlash : 0;
-                uint256 pairedSlash = absorbed > cdtSlash ? absorbed - cdtSlash : 0;
-                pairedSideTotal = pairedSideTotal > pairedSlash ? pairedSideTotal - pairedSlash : 0;
-            }
-        }
-        residual = amount - absorbed;
-        // [/STEP 1]
-
-        // [STEP 2: vacuous rate-witness; rate degrades by design here.]
-        _snapshotRateAssurance(asset, false, s);
-        // [/STEP 2]
-
-        // [STEP 3: if residual remains, open a new haircut epoch.]
-        if (residual > 0) {
-            // PORT NOTE: T-8 hardening — we capture the pre-slash supply by
-            // observing that `vault_token_supply` is NEVER mutated in the
-            // senior slash path (only `total_staked` was decremented above).
-            // We assert the invariant inline so a future maintainer who
-            // changes the slash to also burn supply trips a test.
-            uint256 vts = s.vault_token_supply;
-            _openHaircutEpoch(asset, residual, vts);
-        }
-        // [/STEP 3]
-
+        (absorbed, residual) = _absorbSeniorLayer(asset, amount);
         emit SeniorAbsorbed(asset, amount, absorbed, residual);
-        _assertRateNonDecreasing(asset, false);
     }
 
     /// @notice REMEDIATION (Phase O Stream 3.D): per-asset tranche-staked
@@ -955,7 +953,10 @@ contract Transmuter is
     ///         the asset's tranche, not from governance fiat. Reading both
     ///         tranches mirrors `BAD_DEBT_WATERFALL.md §2` (the senior
     ///         leg is what backs lender CDT; the junior leg is the
-    ///         first-loss buffer also under risk of slash).
+    ///         first-loss buffer also under risk of slash). The GLOBAL senior
+    ///         tranche is deliberately EXCLUDED: it is never exposed to an
+    ///         onboarding asset (design memo §5), so it must not raise the
+    ///         onboarding borrow cap.
     function trancheTotalStaked(bytes32 asset) external view returns (uint256 staked) {
         // [STEP 1] read junior tranche stake (first-loss buffer)
         staked = trancheStates[asset][true].total_staked;
@@ -963,65 +964,161 @@ contract Transmuter is
         staked += trancheStates[asset][false].total_staked;
     }
 
-    /// @notice Legacy combined slash: junior then senior, residual opens
-    ///         haircut. Mirrors Rust:827-894 — CDP-only per Solidity port
-    ///         (Rust allowed any caller; that was a Rust-side bug per P-8).
+    /// @notice Legacy combined slash: junior then the senior layer, residual
+    ///         opens haircut(s). Mirrors Rust:827-894 — CDP-only per Solidity
+    ///         port (Rust allowed any caller; that was a Rust-side bug per P-8).
+    ///         The senior leg is the SAME `_absorbSeniorLayer` as
+    ///         `absorbFromSenior`, so the LiquidationEngine's
+    ///         `transmuterAssign` sink and the Cdp cascade can never disagree
+    ///         about the global senior tranche's share.
     function assignBadDebt(bytes32 asset, uint256 amount) external onlyCdp nonReentrant {
         TrancheState storage j = trancheStates[asset][true];
-        TrancheState storage s = trancheStates[asset][false];
-
-        // [STEP 1: compute junior loss then senior loss then residual.]
+        // [STEP 1: junior first-loss; supply unchanged.]
         uint256 jLoss = amount > j.total_staked ? j.total_staked : amount;
-        uint256 jResidual = amount - jLoss;
-        uint256 sLoss = jResidual > s.total_staked ? s.total_staked : jResidual;
-        uint256 finalResidual = jResidual - sLoss;
+        _slash(asset, true, j, jLoss);
+        _snapshotRateAssurance(asset, true, j);
         // [/STEP 1]
 
-        // [STEP 2: apply slashes; supply unchanged on both tranches.]
-        uint256 totalLoss = jLoss + sLoss;
-        if (totalLoss > 0) {
-            if (jLoss > 0) {
-                // Tithe-ledger loss hooks (RULED pari passu, spec section 6).
-                if (sacrificeLedger != address(0)) {
-                    ISacrificeLedger(sacrificeLedger).onLoss(
-                        asset, true, jLoss, j.total_staked
-                    );
-                }
-                j.total_staked -= jLoss;
-            }
-            if (sLoss > 0) {
-                if (sacrificeLedger != address(0)) {
-                    ISacrificeLedger(sacrificeLedger).onLoss(
-                        asset, false, sLoss, s.total_staked
-                    );
-                }
-                s.total_staked -= sLoss;
-            }
-            totalTrancheStaked -= totalLoss;
-
-            // Reduce CDT/paired tallies proportionally to the combined slashed amount.
-            uint256 prevTotal = totalTrancheStaked + totalLoss;
-            if (prevTotal > 0) {
-                uint256 cdtSlash = (totalLoss * cdtSideTotal) / prevTotal;
-                cdtSideTotal    = cdtSideTotal    > cdtSlash ? cdtSideTotal    - cdtSlash : 0;
-                uint256 pairedSlash = totalLoss > cdtSlash ? totalLoss - cdtSlash : 0;
-                pairedSideTotal = pairedSideTotal > pairedSlash ? pairedSideTotal - pairedSlash : 0;
-            }
-        }
+        // [STEP 2: senior layer (explicit + global), residual → haircut(s).]
+        (uint256 sLoss, uint256 finalResidual) = _absorbSeniorLayer(asset, amount - jLoss);
         // [/STEP 2]
-
-        _snapshotRateAssurance(asset, true, j);
-        _snapshotRateAssurance(asset, false, s);
-
-        // [STEP 3: open haircut epoch if anything's still outstanding.]
-        if (finalResidual > 0) {
-            _openHaircutEpoch(asset, finalResidual, s.vault_token_supply);
-        }
-        // [/STEP 3]
 
         emit AssignedBadDebt(asset, jLoss, sLoss, finalResidual);
         _assertRateNonDecreasing(asset, true);
+    }
+
+    // -----------------------------------------------------------------
+    // Global senior tranche (owner ruling 2026-09-27, PORT-ONLY N4)
+    // docs/GLOBAL-SENIOR-TRANCHE-DESIGN.md
+    // -----------------------------------------------------------------
+
+    /// @notice Global senior tranche `G`'s notional exposure to `asset`:
+    ///         `G · w_a / W`, where `w_a` is the asset's decaying RevDist
+    ///         senior-revenue weight and `W` the same over all assets; 0 while
+    ///         `asset` is onboarding (design memo §3, §5). Used by BOTH the
+    ///         loss split and the revenue split, so the tranche earns exactly
+    ///         where it bears loss. `Σ_a E_a ≤ G`: no leverage.
+    /// @dev    MUST NOT revert — `absorbFromSenior` runs inside the Cdp's H5
+    ///         try/catch, where a revert turns the whole senior step into a
+    ///         haircut (and `handleAuctionShortfall` / the LE's `assignBadDebt`
+    ///         call it bare). A failing Collateral read is "no exposure" on
+    ///         both sides.
+    function _gsExposure(bytes32 asset) internal view returns (uint256 e) {
+        uint256 g = trancheStates[GLOBAL_SENIOR][false].total_staked;
+        if (g == 0 || asset == GLOBAL_SENIOR) return 0;
+        uint256 wTot = _decayed(_gsWeightTotal);
+        uint256 w = _decayed(_gsWeight[asset]);
+        if (w == 0 || wTot == 0) return 0;
+        address c = config.collateral_contract;
+        if (c != address(0)) {
+            // LOAD-BEARING: the extcodesize check of a high-level call runs in
+            // THIS frame and is not caught below (scripts/check-trycatch-codesize.py).
+            if (c.code.length == 0) return 0;
+            try ICollateral(c).isAssetInOnboarding(asset) returns (bool onboarding) {
+                if (onboarding) return 0;
+            } catch {
+                return 0;
+            }
+        }
+        e = (g * w) / wTot;
+        // Per-asset and total decay floor independently; never exceed G.
+        if (e > g) e = g;
+    }
+
+    /// @notice The global senior tranche's current notional exposure to
+    ///         `asset` (CDT units) — the `E` of the senior-layer split.
+    function globalSeniorExposure(bytes32 asset) external view returns (uint256) {
+        return _gsExposure(asset);
+    }
+
+    /// @notice A weight's value at the current half-life period.
+    function _decayed(GsWeight memory x) internal view returns (uint256) {
+        return uint256(x.w) >> (block.timestamp / GS_WEIGHT_HALF_LIFE - x.period);
+    }
+
+    /// @notice Record `amount` of RevDist senior revenue for `asset` in the
+    ///         exposure weights (decay to now, then add).
+    function _recordGsWeight(bytes32 asset, uint256 amount) internal {
+        uint64 p = uint64(block.timestamp / GS_WEIGHT_HALF_LIFE);
+        GsWeight storage a = _gsWeight[asset];
+        a.w = uint192(_decayed(a) + amount);
+        a.period = p;
+        _gsWeightTotal.w = uint192(_decayed(_gsWeightTotal) + amount);
+        _gsWeightTotal.period = p;
+    }
+
+    /// @notice The senior-layer absorber shared by `absorbFromSenior` and
+    ///         `assignBadDebt`. Capital at risk `C = s + E` (explicit senior
+    ///         stake + global-senior exposure). `amount >= C` drains both;
+    ///         otherwise the global tranche takes `floor(amount·E/C)` and the
+    ///         explicit tranche the rest.
+    /// @dev    Rounding (N10): a global-senior holder wants its share DOWN, an
+    ///         explicit senior wants it UP; the floor puts ≤ 1 wei per event
+    ///         on the explicit tranche (two-sided bound pinned by
+    ///         `test_gs_lossSplitTwoSided`). The residual is split `s : E`
+    ///         into two ordinary open claims so each tranche's holders-of-
+    ///         record are refilled for the capital they had at risk; both
+    ///         heal through the global largest-first recap. `vault_token_supply`
+    ///         is untouched on both tranches (T-8).
+    function _absorbSeniorLayer(bytes32 asset, uint256 amount)
+        internal
+        returns (uint256 absorbed, uint256 residual)
+    {
+        TrancheState storage s = trancheStates[asset][false];
+        TrancheState storage g = trancheStates[GLOBAL_SENIOR][false];
+        uint256 e = _gsExposure(asset);
+        uint256 c = s.total_staked + e;
+        uint256 gLoss;
+        if (amount >= c) {
+            gLoss = e;
+            absorbed = c;
+            residual = amount - c;
+        } else {
+            gLoss = (amount * e) / c;
+            absorbed = amount;
+        }
+        _slash(asset, false, s, absorbed - gLoss);
+        _slash(GLOBAL_SENIOR, false, g, gLoss);
+
+        // Vacuous rate witnesses; the rate degrades by design here.
+        _snapshotRateAssurance(asset, false, s);
+        _snapshotRateAssurance(GLOBAL_SENIOR, false, g);
+
+        if (residual > 0) {
+            uint256 rGs = c == 0 ? 0 : (residual * e) / c;
+            if (residual > rGs) _openHaircutEpoch(asset, residual - rGs, s.vault_token_supply);
+            if (rGs > 0) _openHaircutEpoch(GLOBAL_SENIOR, rGs, g.vault_token_supply);
+        }
+
         _assertRateNonDecreasing(asset, false);
+        _assertRateNonDecreasing(GLOBAL_SENIOR, false);
+    }
+
+    /// @notice Debit `loss` from one tranche's stake (supply unchanged) and
+    ///         shrink the LP-composition tallies pro-rata.
+    function _slash(bytes32 asset, bool junior, TrancheState storage ts, uint256 loss) internal {
+        if (loss == 0) return;
+        // Tithe-ledger loss hook (RULED pari passu, spec section 6):
+        // pi scales by (T-L)/T so tithe debts shrink with every claim.
+        if (sacrificeLedger != address(0)) {
+            ISacrificeLedger(sacrificeLedger).onLoss(asset, junior, loss, ts.total_staked);
+        }
+        ts.total_staked -= loss;
+        totalTrancheStaked -= loss;
+        _shrinkSideTotals(loss);
+    }
+
+    /// @notice Reduce the CDT/paired LP-composition tallies proportionally to
+    ///         `amount` of stake that just left `totalTrancheStaked` (callers
+    ///         decrement it first, so the pre-debit total is `+ amount`).
+    ///         Contract-wide ratio, not deposit-time ratio.
+    function _shrinkSideTotals(uint256 amount) internal {
+        uint256 prevTotal = totalTrancheStaked + amount;
+        if (prevTotal == 0) return;
+        uint256 cdtCut = (amount * cdtSideTotal) / prevTotal;
+        cdtSideTotal = cdtSideTotal > cdtCut ? cdtSideTotal - cdtCut : 0;
+        uint256 pairedCut = amount > cdtCut ? amount - cdtCut : 0;
+        pairedSideTotal = pairedSideTotal > pairedCut ? pairedSideTotal - pairedCut : 0;
     }
 
     /// @notice RevenueDistributor-only refill priority entry. Drains the
@@ -1188,7 +1285,12 @@ contract Transmuter is
             uint256 alreadyPaid = _epochClaimPaid[user][asset][e];
             if (entitlement > alreadyPaid) {
                 uint256 delta = entitlement - alreadyPaid;
-                _epochClaimPaid[user][asset][e] = entitlement;
+                // Epoch-level clamp: all holders together never take more
+                // than this epoch actually consumed (see `_epochPaidTotal`).
+                uint256 paidAll = _epochPaidTotal[e][asset];
+                if (paidAll + delta > consumedSoFar) delta = consumedSoFar - paidAll;
+                _epochPaidTotal[e][asset] = paidAll + delta;
+                _epochClaimPaid[user][asset][e] = alreadyPaid + delta;
                 owed += delta;
             }
             // [/STEP 2b]
@@ -1250,6 +1352,18 @@ contract Transmuter is
     ///         pending materializations than the cap, the leftover are
     ///         materialized lazily on subsequent calls or directly on
     ///         claimRefill.
+    /// @notice REMEDIATION (senior refill over-claim, found 2026-09-27 by the
+    ///         global-senior design review): `claimRefill` snapshots LAZILY
+    ///         from the CURRENT share balance. A pre-haircut holder who TOPS
+    ///         UP (enterVault / requestTrancheUpdate add-leg) before claiming
+    ///         would be snapshotted at the inflated balance and over-claim —
+    ///         draining other epochs' escrow. Pin the pre-mint balance first.
+    ///         A never-joined user needs nothing: their join epoch (stamped on
+    ///         this same mint) already excludes every past haircut.
+    function _materializeBeforeMint(address user, bytes32 asset) internal {
+        if (seniorJoinedAtEpoch[asset][user] != 0) _materializeSeniorSnapshots(user, asset);
+    }
+
     function _materializeSeniorSnapshots(address user, bytes32 asset) internal {
         uint256 latest = epochId[asset];
         uint256 start = lastMaterializedEpoch[user][asset] + 1;
@@ -1282,9 +1396,14 @@ contract Transmuter is
     /// @param  fundsCdt         CDT funds offered (ERC20 transferFrom).
     /// @param  fundsPaired      Paired-asset funds offered (ERC20 transferFrom).
     /// @param  trancheAssets    Per-(asset, junior) tranche entries to fund.
+    ///                          EMPTY (with the other two arrays) ⇒ the whole
+    ///                          deposit becomes a GLOBAL SENIOR position: senior
+    ///                          on every graduated collateral asset at `1/N`,
+    ///                          auto-extending as assets graduate (owner ruling
+    ///                          2026-09-27, docs/GLOBAL-SENIOR-TRANCHE-DESIGN.md).
     /// @param  trancheJunior    junior=true ⇒ junior tranche, false ⇒ senior.
-    /// @param  trancheAmounts   Stake amount per entry; sum must equal
-    ///                          fundsCdt + fundsPaired.
+    /// @param  trancheAmounts   Stake amount per entry, in CDT units; sum must
+    ///                          equal `fundsCdt + fundsPaired * pairedScale`.
     /// @param  affiliate        Optional affiliate (encoded as bytes32 of
     ///                          the affiliate address). Triggers an
     ///                          `add_affiliate_from_deposit`-style record.
@@ -1298,9 +1417,9 @@ contract Transmuter is
         bytes32 affiliate
     ) external nonReentrant {
         // [STEP 1: validate inputs and shape.]
-        uint256 funds = fundsCdt + fundsPaired;
+        // Tranche accounting is in CDT units: scale the paired leg (G1).
+        uint256 funds = fundsCdt + fundsPaired * pairedScale;
         if (funds == 0) revert ZeroAmount();
-        if (trancheAssets.length == 0) revert ZeroAmount();
         if (trancheAssets.length != trancheJunior.length) revert WindowMalformed();
         if (trancheAssets.length != trancheAmounts.length) revert WindowMalformed();
         // [/STEP 1]
@@ -1351,17 +1470,14 @@ contract Transmuter is
             config.acquisition_contract != address(0) && effRec == config.acquisition_contract;
         // [/STEP 2]
 
-        // [STEP 3: snapshot pre-rate on every touched tranche.]
-        for (uint256 i = 0; i < trancheAssets.length; i++) {
-            TrancheState storage ts = trancheStates[trancheAssets[i]][trancheJunior[i]];
-            _snapshotRateAssurance(trancheAssets[i], trancheJunior[i], ts);
-        }
-        // [/STEP 3]
+        // [STEP 3: per-tranche rate snapshot/assert is folded into
+        //          `_creditTranche` (snapshot → mint → assert per entry).]
 
         // [STEP 4: pre-check sum BEFORE pulling tokens (CEI hygiene; audit
         //          T-7). If the sum mismatches we revert without moving
         //          funds.]
-        {
+        //          Empty arrays = untranched (global senior): nothing to sum.
+        if (trancheAssets.length != 0) {
             uint256 sumCheck;
             for (uint256 i = 0; i < trancheAssets.length; i++) {
                 sumCheck += trancheAmounts[i];
@@ -1383,7 +1499,7 @@ contract Transmuter is
             // cap == 0: controller exists but not yet activated → free passage.
             if (cap > 0) {
                 uint256 cdtAfter    = cdtSideTotal + fundsCdt;
-                uint256 pairedAfter = pairedSideTotal + fundsPaired;
+                uint256 pairedAfter = pairedSideTotal + (funds - fundsCdt);
                 // Require: cdtAfter <= cap * pairedAfter
                 // Equivalent (no division): cdtAfter * 1e18 <= cap * pairedAfter
                 if (pairedAfter == 0 || cdtAfter * 1e18 > cap * pairedAfter) {
@@ -1432,55 +1548,12 @@ contract Transmuter is
         }
         // [/STEP 6]
 
-        // [STEP 7: credit shares per entry.]
-        for (uint256 i = 0; i < trancheAssets.length; i++) {
-            TrancheState storage ts = trancheStates[trancheAssets[i]][trancheJunior[i]];
-            // Tithe-ledger touch BEFORE the mint (materializes the
-            // depositor's pending tithe, flushes their points) and read the
-            // outstanding tithe D: the mint denominator is (T + D) so a new
-            // deposit cannot scoop the pending boost (identity 2,
-            // docs/SACRIFICE-TITHE-LEDGER.md). Unwired ledger => D = 0.
-            uint256 dPending;
-            {
-                address led = sacrificeLedger;
-                if (led != address(0)) {
-                    (uint256 fl,, uint256 dCur) = ISacrificeLedger(led).onTouch(
-                        effRec, trancheAssets[i], trancheJunior[i]
-                    );
-                    _flushPoints(effRec, fl);
-                    dPending = dCur;
-                }
-            }
-            uint256 newShares;
-            if (ts.vault_token_supply == 0 || ts.total_staked == 0) {
-                // First depositor: 1:1 share-stake. We branch here because
-                // any other formula would divide by zero or invent shares.
-                newShares = trancheAmounts[i];
-            } else {
-                newShares = (trancheAmounts[i] * ts.vault_token_supply)
-                    / (ts.total_staked + dPending);
-            }
-            ts.total_staked += trancheAmounts[i];
-            ts.vault_token_supply += newShares;
-            totalTrancheStaked += trancheAmounts[i];
-            userTranches[effRec][trancheAssets[i]][trancheJunior[i]] += newShares;
-            if (sacrificeLedger != address(0)) {
-                ISacrificeLedger(sacrificeLedger).onVtSet(
-                    effRec,
-                    trancheAssets[i],
-                    trancheJunior[i],
-                    userTranches[effRec][trancheAssets[i]][trancheJunior[i]]
-                );
-            }
-            // Cost basis grows by the value staked (appreciation-points §).
-            costBasis[effRec][trancheAssets[i]][trancheJunior[i]] += trancheAmounts[i];
-
-            // Track senior join-epoch for BAD_DEBT_WATERFALL §5.3.
-            if (!trancheJunior[i]) {
-                uint256 currentEpoch = epochId[trancheAssets[i]];
-                if (seniorJoinedAtEpoch[trancheAssets[i]][effRec] == 0) {
-                    seniorJoinedAtEpoch[trancheAssets[i]][effRec] = currentEpoch + 1;
-                }
+        // [STEP 7: credit shares per entry (untranched ⇒ one GLOBAL SENIOR entry).]
+        if (trancheAssets.length == 0) {
+            _creditTranche(effRec, GLOBAL_SENIOR, false, funds);
+        } else {
+            for (uint256 i = 0; i < trancheAssets.length; i++) {
+                _creditTranche(effRec, trancheAssets[i], trancheJunior[i], trancheAmounts[i]);
             }
         }
         // [/STEP 7]
@@ -1551,11 +1624,64 @@ contract Transmuter is
         }
         // [/STEP 8]
 
-        // [STEP 9: assert non-decreasing rate on each touched tranche.]
-        for (uint256 i = 0; i < trancheAssets.length; i++) {
-            _assertRateNonDecreasing(trancheAssets[i], trancheJunior[i]);
+        // [STEP 9: rate assurance ran per entry inside `_creditTranche`.]
+    }
+
+    /// @notice Mint `amount` (CDT units) of `(asset, junior)` tranche shares to
+    ///         `effRec`, with the per-tranche rate snapshot/assert around it.
+    ///         Shared by the tranched and the untranched (global senior) paths.
+    function _creditTranche(address effRec, bytes32 asset, bool junior, uint256 amount) internal {
+        TrancheState storage ts = trancheStates[asset][junior];
+        _snapshotRateAssurance(asset, junior, ts);
+        if (!junior) _materializeBeforeMint(effRec, asset);
+        // Tithe-ledger touch BEFORE the mint (materializes the
+        // depositor's pending tithe, flushes their points) and read the
+        // outstanding tithe D: the mint denominator is (T + D) so a new
+        // deposit cannot scoop the pending boost (identity 2,
+        // docs/SACRIFICE-TITHE-LEDGER.md). Unwired ledger => D = 0.
+        uint256 dPending;
+        {
+            address led = sacrificeLedger;
+            if (led != address(0)) {
+                (uint256 fl,, uint256 dCur) = ISacrificeLedger(led).onTouch(
+                    effRec, asset, junior
+                );
+                _flushPoints(effRec, fl);
+                dPending = dCur;
+            }
         }
-        // [/STEP 9]
+        uint256 newShares;
+        if (ts.vault_token_supply == 0 || ts.total_staked == 0) {
+            // First depositor: 1:1 share-stake. We branch here because
+            // any other formula would divide by zero or invent shares.
+            newShares = amount;
+        } else {
+            newShares = (amount * ts.vault_token_supply)
+                / (ts.total_staked + dPending);
+        }
+        ts.total_staked += amount;
+        ts.vault_token_supply += newShares;
+        totalTrancheStaked += amount;
+        userTranches[effRec][asset][junior] += newShares;
+        if (sacrificeLedger != address(0)) {
+            ISacrificeLedger(sacrificeLedger).onVtSet(
+                effRec,
+                asset,
+                junior,
+                userTranches[effRec][asset][junior]
+            );
+        }
+        // Cost basis grows by the value staked (appreciation-points §).
+        costBasis[effRec][asset][junior] += amount;
+
+        // Track senior join-epoch for BAD_DEBT_WATERFALL §5.3.
+        if (!junior) {
+            uint256 currentEpoch = epochId[asset];
+            if (seniorJoinedAtEpoch[asset][effRec] == 0) {
+                seniorJoinedAtEpoch[asset][effRec] = currentEpoch + 1;
+            }
+        }
+        _assertRateNonDecreasing(asset, junior);
     }
 
     // =================================================================
@@ -1672,15 +1798,7 @@ contract Transmuter is
             // CDT-side and paired-side LP reduction (proportional to stake redeemed).
             // Uses contract-wide ratio: cdtReduction = stake * cdtSideTotal / prevTotal.
             // (totalTrancheStaked already decremented by stake above, so prevTotal = +stake.)
-            if (!isAcquisition) {
-                uint256 prevTotal = totalTrancheStaked + stake;
-                if (prevTotal > 0) {
-                    uint256 cdtReduction = (stake * cdtSideTotal) / prevTotal;
-                    cdtSideTotal    = cdtSideTotal    > cdtReduction  ? cdtSideTotal    - cdtReduction  : 0;
-                    uint256 pairedReduction = stake > cdtReduction ? stake - cdtReduction : 0;
-                    pairedSideTotal = pairedSideTotal > pairedReduction ? pairedSideTotal - pairedReduction : 0;
-                }
-            }
+            if (!isAcquisition) _shrinkSideTotals(stake);
 
             // Audit T-10: reset `seniorJoinedAtEpoch` on full senior exit
             // so re-entry post-haircut gets a fresh post-haircut join-epoch.
@@ -1735,61 +1853,44 @@ contract Transmuter is
                 // zero-guard exactly like the four other paired reads in this
                 // file (:2919, :2949, :3021, :3048). Without it, EVERY exit
                 // branch reverts in the zero-paired deployment.
+                // All legs in CDT units (G1): `pairedVal` = paired balance
+                // × `pairedScale`; a paired payout of value `v` sends
+                // `v / pairedScale` base units (floor — the < 1-unit dust
+                // stays in the pool, against the exiting user).
                 uint256 pairedBal =
                     address(pairedAsset) == address(0) ? 0 : pairedAsset.balanceOf(address(this));
-                uint256 available = cdtFree + pairedBal;
+                uint256 sc = pairedScale;
+                uint256 pairedVal = pairedBal * sc;
+                uint256 available = cdtFree + pairedVal;
                 if (available < stake) revert ExitPayoutShortfall(stake, available);
 
+                uint256 cdtOut;
                 if (withdrawAs == WithdrawAs.PROPORTIONAL) {
                     // Split by actual contract balance ratio, but NEVER dip into
                     // the senior-refill escrow (C6): the CDT leg is sized from
-                    // the escrow-FREE balance, matching the WithdrawAs.CDT branch
-                    // below. The guard above gives `stake <= available`, hence
-                    // `cdtOut <= cdtFree` — the escrow stays whole.
-                    uint256 cdtOut = (stake * cdtFree) / available;
-                    uint256 pairedOut = stake - cdtOut;
-                    // Defensive: never send more paired than held (floor dust).
-                    if (pairedOut > pairedBal) pairedOut = pairedBal;
-                    if (cdtOut > 0) Tokenfactory.send(cdt, rcpt, cdtOut);
-                    if (pairedOut > 0) Tokenfactory.send(pairedAsset, rcpt, pairedOut);
+                    // the escrow-FREE balance. The guard above gives
+                    // `stake <= available`, hence `cdtOut <= cdtFree`.
+                    cdtOut = (stake * cdtFree) / available;
                 } else if (withdrawAs == WithdrawAs.CDT) {
                     // Prefer CDT; fallback to paired if insufficient.
                     // P-19 (2026-07-02): reserve escrow ONLY — stake is a
                     // denomination-blind value claim on pool balances, so
                     // other stakers' CDT is legitimately payable here; the
                     // deposit-alignment gate steers composition back.
-                    // (`totalTrancheStaked` was already decremented by this
-                    // exit's stake above.)
-                    if (cdtFree >= stake) {
-                        Tokenfactory.send(cdt, rcpt, stake);
-                    } else if (pairedBal >= stake) {
-                        // Fallback: send as paired
-                        Tokenfactory.send(pairedAsset, rcpt, stake);
-                    } else {
-                        // [F4 fix] Neither leg alone covers it, but the guard
-                        // proves the pair does. Previously this sent the full
-                        // `stake` in paired regardless and reverted inside the
-                        // ERC20 on insufficient balance — blocking an exit the
-                        // pool could actually honour.
-                        Tokenfactory.send(pairedAsset, rcpt, pairedBal);
-                        Tokenfactory.send(cdt, rcpt, stake - pairedBal);
-                    }
+                    // [F4 fix] if neither leg alone covers it, the guard proves
+                    // the pair does: all paired + the CDT remainder.
+                    if (cdtFree >= stake) cdtOut = stake;
+                    else if (pairedVal < stake) cdtOut = stake - pairedVal;
                 } else {
-                    // WithdrawAs.PAIRED: prefer paired; fallback to CDT if insufficient
-                    if (pairedBal >= stake) {
-                        Tokenfactory.send(pairedAsset, rcpt, stake);
-                    } else if (cdtFree >= stake) {
-                        // Fallback: send as CDT, but NEVER dip into the
-                        // senior-refill escrow (C6). Use escrow-free CDT.
-                        Tokenfactory.send(cdt, rcpt, stake);
-                    } else {
-                        // Combine. The guard proves `stake - pairedBal <=
-                        // cdtFree`, so the CDT leg is no longer silently
-                        // truncated to whatever happened to be free.
-                        if (pairedBal > 0) Tokenfactory.send(pairedAsset, rcpt, pairedBal);
-                        Tokenfactory.send(cdt, rcpt, stake - pairedBal);
-                    }
+                    // WithdrawAs.PAIRED: prefer paired; fallback to escrow-free
+                    // CDT (C6); else all paired + the CDT remainder (F4).
+                    if (pairedVal < stake) cdtOut = cdtFree >= stake ? stake : stake - pairedVal;
                 }
+                uint256 pairedOut = (stake - cdtOut) / sc;
+                // Defensive: never send more paired than held (floor dust).
+                if (pairedOut > pairedBal) pairedOut = pairedBal;
+                if (cdtOut > 0) Tokenfactory.send(cdt, rcpt, cdtOut);
+                if (pairedOut > 0) Tokenfactory.send(pairedAsset, rcpt, pairedOut);
             }
             // [/STEP 3b]
 
@@ -1934,8 +2035,12 @@ contract Transmuter is
         }
         // [/STEP 3]
 
-        // [STEP 4: 1:1 swap math. We branch on direction.]
-        received = effectiveOffered;
+        // [STEP 4: 1:1 swap math (1 CDT = 1 paired unit of account), converted
+        //          across decimals (G1): CDT→paired floors to whole paired base
+        //          units (the < pairedScale CDT dust stays in the pool);
+        //          paired→CDT scales up exactly. We branch on direction.]
+        received = cdtIn ? effectiveOffered / pairedScale : effectiveOffered * pairedScale;
+        if (received == 0) revert InvalidSwapFunds();
         if (cdtIn) {
             // Offer CDT, receive pairedAsset. We must have enough paired
             // balance on hand to honor the swap.
@@ -2240,7 +2345,7 @@ contract Transmuter is
         // cdtIn=true swap: vault transfers CDT in, receives USDC. gated=false
         // (registry-authorized), feeExempt=true, publicPath=false.
         (usdcOut,) = _transmuteCore(true, cdtIn, msg.sender, false, true, false);
-        drawnOf[msg.sender] += usdcOut; // 1:1, fee-exempt ⇒ usdcOut == CDT converted
+        drawnOf[msg.sender] += usdcOut; // paired units, fee-exempt ⇒ usdcOut == cdtIn / pairedScale
         emit VaultDrawn(msg.sender, cdtIn, usdcOut, drawnOf[msg.sender]);
     }
 
@@ -2560,14 +2665,8 @@ contract Transmuter is
         // survives the fill with no mirror to patch here.
 
         // LP-composition ledger: the drawn leg is CDT, priced like an exit.
+        _shrinkSideTotals(drawn);
         {
-            uint256 prevTotal = totalTrancheStaked + drawn;
-            if (prevTotal > 0) {
-                uint256 cdtReduction = (drawn * cdtSideTotal) / prevTotal;
-                cdtSideTotal = cdtSideTotal > cdtReduction ? cdtSideTotal - cdtReduction : 0;
-                uint256 pairedReduction = drawn > cdtReduction ? drawn - cdtReduction : 0;
-                pairedSideTotal = pairedSideTotal > pairedReduction ? pairedSideTotal - pairedReduction : 0;
-            }
             uint256 base = userPrincipalBase[user];
             userPrincipalBase[user] = drawn > base ? 0 : base - drawn;
         }
@@ -2590,7 +2689,9 @@ contract Transmuter is
     ///         remainder. PORT NOTE: Rust iterates ALL tranches via storage
     ///         range; EVM has no efficient iteration so we accept the
     ///         tuple-list as input. Caller must enumerate via the
-    ///         (off-chain) tranche registry.
+    ///         (off-chain) tranche registry — INCLUDING the global senior
+    ///         tranche `(GLOBAL_SENIOR, false)` whenever it holds stake, or the
+    ///         call is not full-coverage and the remainder stays undistributed.
     function distributeSwapFees(bytes32[] calldata assets, bool[] calldata juniors)
         external
         nonReentrant
@@ -2661,7 +2762,6 @@ contract Transmuter is
         for (uint256 i = 0; i < assets.length; i++) {
             TrancheState storage ts = trancheStates[assets[i]][juniors[i]];
             if (ts.total_staked == 0) continue;
-            _snapshotRateAssurance(assets[i], juniors[i], ts);
 
             uint256 share;
             if (fullCoverage && i == assets.length - 1) {
@@ -2675,18 +2775,9 @@ contract Transmuter is
             } else {
                 share = (undist * ts.total_staked) / totalStaked;
             }
-            if (share == 0) continue;
-
-            // Tithe-ledger yield hook (same semantics as addRevenue).
-            if (sacrificeLedger != address(0)) {
-                ISacrificeLedger(sacrificeLedger).onYield(
-                    assets[i], juniors[i], share, ts.vault_token_supply
-                );
-            }
-            ts.total_staked += share;
-            totalTrancheStaked += share;
+            // Same crediting (tithe hook, rate witness) as addRevenue.
+            _creditYield(assets[i], juniors[i], share);
             distributed += share;
-            emit RevenueAdded(assets[i], juniors[i], share);
         }
         // [/STEP 1]
 
@@ -2699,9 +2790,6 @@ contract Transmuter is
         uint256 remaining = undist - distributed;
         undistributedFees = remaining;
         emit SwapFeesDistributed(distributed, remaining);
-        for (uint256 i = 0; i < assets.length; i++) {
-            _assertRateNonDecreasing(assets[i], juniors[i]);
-        }
         // [/STEP 2]
     }
 
@@ -2717,22 +2805,42 @@ contract Transmuter is
         // collect via `exitVault` against the bogus tranche state. Rust ref:
         // contracts/transmuter/src/contract.rs:1652-1673.
         _requireValidCollateralAsset(asset);
+        Tokenfactory.pull(cdt, msg.sender, address(this), amount);
+
+        // Senior revenue is shared with the GLOBAL senior tranche in the same
+        // `s : E` ratio `_absorbSeniorLayer` uses for loss (design memo §4.2):
+        // a tranche earns exactly where it bears loss. Floor ⇒ ≤ 1 wei to the
+        // explicit tranche, the same side as the loss floor.
+        uint256 gsCut;
+        if (!junior) {
+            // Only the RevenueDistributor's credit is borrower-paid interest;
+            // a donation must not buy exposure (design memo §3). Recorded
+            // BEFORE the split so an asset's first revenue is already shared.
+            if (msg.sender == config.revenue_distributor) _recordGsWeight(asset, amount);
+            uint256 e = _gsExposure(asset);
+            if (e > 0) {
+                gsCut = (amount * e) / (trancheStates[asset][false].total_staked + e);
+                _creditYield(GLOBAL_SENIOR, false, gsCut);
+            }
+        }
+        _creditYield(asset, junior, amount - gsCut);
+    }
+
+    /// @notice Raise one tranche's `total_staked` by `amount` of yield (rate
+    ///         goes UP: more stake / same supply). Shared by `addRevenue` and
+    ///         `distributeSwapFees`.
+    function _creditYield(bytes32 asset, bool junior, uint256 amount) internal {
+        if (amount == 0) return;
         TrancheState storage ts = trancheStates[asset][junior];
         _snapshotRateAssurance(asset, junior, ts);
-
-        Tokenfactory.pull(cdt, msg.sender, address(this), amount);
         // Tithe-ledger yield hook BEFORE the stake bump (dY = R/S uses the
         // unchanged supply; T is read by the ledger only at touches).
         if (sacrificeLedger != address(0)) {
-            ISacrificeLedger(sacrificeLedger).onYield(
-                asset, junior, amount, ts.vault_token_supply
-            );
+            ISacrificeLedger(sacrificeLedger).onYield(asset, junior, amount, ts.vault_token_supply);
         }
         ts.total_staked += amount;
         totalTrancheStaked += amount;
         emit RevenueAdded(asset, junior, amount);
-
-        // Rate goes UP (more stake / same supply); assertion trivially holds.
         _assertRateNonDecreasing(asset, junior);
     }
 
@@ -3196,6 +3304,7 @@ contract Transmuter is
         for (uint256 i = 0; i < addAssets.length; i++) {
             added += addAmounts[i];
             TrancheState storage ts = trancheStates[addAssets[i]][addJunior[i]];
+            if (!addJunior[i]) _materializeBeforeMint(user, addAssets[i]);
             userTranches[user][addAssets[i]][addJunior[i]] += addAmounts[i];
             ts.vault_token_supply += addAmounts[i];
             // Redistribute the removed basis by share weight (net-zero
@@ -3428,7 +3537,7 @@ contract Transmuter is
         uint256 cdtBal = cdt.balanceOf(address(this));
         cdtBal = cdtBal > seniorRefillEscrow ? cdtBal - seniorRefillEscrow : 0;
         uint256 pairedBal = address(pairedAsset) == address(0) ? 0 : pairedAsset.balanceOf(address(this));
-        num = cdtBal + pairedBal;
+        num = cdtBal + pairedBal * pairedScale; // CDT units (G1)
 
         uint256 conversionRate;
         if (denom == 0) {
@@ -3456,8 +3565,9 @@ contract Transmuter is
         returns (uint256 totalDepositValue, uint256 pairedAssetBalance)
     {
         totalDepositValue = totalTrancheStaked;
+        // CDT units, commensurable with `totalDepositValue` (G1).
         pairedAssetBalance =
-            address(pairedAsset) == address(0) ? 0 : pairedAsset.balanceOf(address(this));
+            address(pairedAsset) == address(0) ? 0 : pairedAsset.balanceOf(address(this)) * pairedScale;
     }
 
     /// @notice Permissionless: roll the current volume window into history
@@ -3529,12 +3639,12 @@ contract Transmuter is
     function _effectiveCdtTargetRatio() internal view returns (uint256) {
         uint256 target = cdtTargetRatio;
         uint256 total = cdt.balanceOf(address(this))
-            + (address(pairedAsset) == address(0) ? 0 : pairedAsset.balanceOf(address(this)));
+            + (address(pairedAsset) == address(0) ? 0 : pairedAsset.balanceOf(address(this)) * pairedScale);
         uint256 acq = acquisitionDepositTotalValue;
         total = total > acq ? total - acq : 0;
         if (total == 0) return target;
         uint256 minTarget =
-            (deployedPairedAsset * MembraneConstants.DECIMAL_FRACTIONAL) / total;
+            (deployedPairedAsset * pairedScale * MembraneConstants.DECIMAL_FRACTIONAL) / total;
         if (minTarget > MembraneConstants.DECIMAL_FRACTIONAL) {
             minTarget = MembraneConstants.DECIMAL_FRACTIONAL;
         }
@@ -3555,10 +3665,11 @@ contract Transmuter is
         uint256 dFrac = MembraneConstants.DECIMAL_FRACTIONAL;
 
         uint256 preCdt = cdt.balanceOf(address(this));
+        // CDT units throughout (G1).
         uint256 prePaired =
-            address(pairedAsset) == address(0) ? 0 : pairedAsset.balanceOf(address(this));
+            address(pairedAsset) == address(0) ? 0 : pairedAsset.balanceOf(address(this)) * pairedScale;
         uint256 totalBefore = preCdt + prePaired;
-        uint256 depositValue = fundsCdt + fundsPaired; // nonzero per STEP 1
+        uint256 depositValue = fundsCdt + fundsPaired * pairedScale; // nonzero per STEP 1
 
         if (totalBefore == 0) {
             // First value into an empty pool: the deposit's own mix must

@@ -297,6 +297,23 @@ flows"):**
   the accounting was live the whole time, only the award was dark).
   **POINTS ONLY — this wiring never moves funds.**
 
+**Global senior tranche + paired decimals (PORT-ONLY, owner ruling 2026-09-27;
+`docs/GLOBAL-SENIOR-TRANCHE-DESIGN.md`):**
+
+- `bytes32 internal constant GLOBAL_SENIOR = MembraneConstants.GLOBAL_SENIOR_KEY`
+  (`bytes32(type(uint256).max)`) — tranche key of the untranched position; lives in
+  the ordinary `trancheStates[GLOBAL_SENIOR][false]` / `userTranches` /
+  `seniorJoinedAtEpoch` / haircut-epoch maps. Unregistrable in Collateral.
+- `uint256 internal constant GS_WEIGHT_HALF_LIFE = 30 days` — code constant.
+- `mapping(bytes32 => GsWeight) _gsWeight`, `GsWeight _gsWeightTotal`
+  (`struct GsWeight { uint192 w; uint64 period; }`) — decaying RevDist senior-revenue
+  weight per asset / total; read as `w >> (t/HALF_LIFE − period)`. Sole writer
+  `_recordGsWeight` (from `addRevenue` iff `msg.sender == config.revenue_distributor`).
+- `mapping(uint256 => mapping(bytes32 => uint256)) _epochPaidTotal` — per-(epoch, key)
+  refill paid out across all holders; clamps `claimRefill` (never > consumed).
+- `uint256 public immutable pairedScale` — `10**(dec(CDT) − dec(paired))`; 1 when
+  `paired == 0` or 18-dec. All tranche ledgers are in CDT units.
+
 **Hard caps (port-immutable)** (`:L177-L193`):
 
 ```
@@ -598,6 +615,15 @@ We enumerate every external function. Format per entry: **`name`** (file:line)
 #### 2.1.2 `absorbFromSenior(bytes32 asset, uint256 amount) → (absorbed, residual)` (`:L570`)
 
 - **Auth:** `onlyCdp`.
+- **Senior layer (2026-09-27):** delegates to `_absorbSeniorLayer(asset, amount)`,
+  shared with `assignBadDebt`. `E := _gsExposure(asset)` (global senior notional:
+  `min(G, G·w_a/W)`, 0 if onboarding / no weight / Collateral read fails),
+  `C := s.total_staked + E`. `amount ≥ C` ⇒ explicit loses `s`, GS loses `E`,
+  `residual = amount − C`; else GS loses `⌊amount·E/C⌋`, explicit the rest. Residual
+  split `rGs = ⌊residual·E/C⌋`: explicit part (if `> 0` or `E = 0`) opens
+  `(asset, epoch)`, `rGs > 0` opens `(GLOBAL_SENIOR, epoch')`. With `E = 0`
+  bit-identical to the legacy body below. MUST NOT revert (H5 try/catch caller;
+  `handleAuctionShortfall` and LE `assignBadDebt` call bare).
 - **State writes:** as junior; additionally on `residual > 0`:
   ```
   vts := trancheStates[asset][false].vault_token_supply     // captured before slash; vts is NEVER mutated in slash
@@ -619,7 +645,9 @@ We enumerate every external function. Format per entry: **`name`** (file:line)
 Legacy combined junior+senior cascade. Mirrors Rust `:827-894`. Per
 P-8 the Rust version permitted any caller; the port enforces
 `onlyCdp`. Internal logic identical to chained
-`absorbFromJunior(amount) ; absorbFromSenior(residual)`.
+`absorbFromJunior(amount) ; absorbFromSenior(residual)` — since 2026-09-27 the senior
+leg literally IS `_absorbSeniorLayer`, so the LE `transmuterAssign` sink and the Cdp
+cascade apply the same global-senior split.
 
 #### 2.1.4 `refillSeniorClaim(bytes32 asset, uint256 seniorPortion) → uint256 consumed` (`:L649`)
 
@@ -670,9 +698,17 @@ P-8 the Rust version permitted any caller; the port enforces
   entitlement    := consumedSoFar × userShare / totalShares
   alreadyPaid    := _epochClaimPaid[user][asset][e]
   if entitlement > alreadyPaid:
-      _epochClaimPaid[user][asset][e] := entitlement
-      owed += entitlement − alreadyPaid
+      delta := entitlement − alreadyPaid
+      delta := min(delta, consumedSoFar − _epochPaidTotal[e][asset])   // 2026-09-27 clamp
+      _epochPaidTotal[e][asset]        += delta
+      _epochClaimPaid[user][asset][e]  := alreadyPaid + delta
+      owed += delta
   ```
+  The lazy `userTranches` read is sound only because every senior share MINT
+  (`enterVault` via `_creditTranche`, `requestTrancheUpdate` add leg) first calls
+  `_materializeBeforeMint` (REMEDIATION 2026-09-27: a top-up after a haircut was
+  counted in the refill and drained other claims' escrow). Works unchanged for
+  `asset == GLOBAL_SENIOR`.
   Cursor advance: `lastClaimedEpoch[user][asset]` advances to `end` if we
   walked through the latest epoch with **no open** epochs in the range;
   otherwise to the most recent fully-closed epoch (so future calls revisit
@@ -691,13 +727,18 @@ Returns `acquisitionDepositTotalValue`. Consumed by Acquisition's
 - **Auth:** anyone.
 - **Preconditions:**
   ```
-  fundsCdt + fundsPaired > 0
-  trancheAssets.length > 0
+  funds := fundsCdt + fundsPaired × pairedScale      // CDT units (G1, 2026-09-27)
+  funds > 0
   arrays equal-length
   ∀i: ICollateral(config.collateral_contract).isValidCollateral(trancheAssets[i])    // P-20
-  Σ trancheAmounts[i] == fundsCdt + fundsPaired                                       // sum-match
+  trancheAssets.length > 0 ⇒ Σ trancheAmounts[i] == funds                             // sum-match
   fundsPaired > 0 ⇒ pairedAsset != address(0)
   ```
+- **Untranched (2026-09-27):** all three arrays EMPTY ⇒ one entry
+  `(GLOBAL_SENIOR, junior=false, funds)`; bootstrap/validity/sum loops are vacuous.
+  Cap (4b) and alignment (4c) gates apply unchanged. Per entry the body is
+  `_creditTranche` (rate snapshot → `_materializeBeforeMint` for senior → mint →
+  rate assert).
 - **State writes:** for each `i`:
   ```
   ts := trancheStates[trancheAssets[i]][trancheJunior[i]]
@@ -740,6 +781,13 @@ Returns `acquisitionDepositTotalValue`. Consumed by Acquisition's
   `DepositMisaligned(newRatio, target, leeway)`, `CapExceeded`.
 
 #### 2.1.8 `exitVault(effectiveUser, recipient, trancheAssets[], trancheJunior[], vtAmounts[])` (`:L984`)
+
+> **2026-09-27:** the payout is computed in CDT units — `pairedVal = pairedBal ×
+> pairedScale`, `available = cdtFree + pairedVal` (shortfall guard), and the paired
+> leg sends `⌊(stake − cdtOut)/pairedScale⌋` base units (dust stays in the pool).
+> A global-senior exit is `exitVault(u, r, [GLOBAL_SENIOR], [false], [vt], how)`:
+> never intent-gated or onboarding-locked (the key is unregistered, so
+> `isAssetInOnboarding` is false).
 
 - **Auth:** `msg.sender ∈ {effectiveUser, this, acquisition_contract, cdp_contract}`.
 - ~~**Manager-binding guard**~~ — **DELETED** (docs/CURATOR-INCENTIVE-ALIGNMENT.md
@@ -786,6 +834,11 @@ Returns `acquisitionDepositTotalValue`. Consumed by Acquisition's
   `IntentNotCovered`, `InsufficientShares`.
 
 #### 2.1.9 `transmute(bool cdtIn, uint256 amount, address recipient) → (received, fee)` (`:L1124`)
+
+> **2026-09-27 (G1):** STEP 4 converts across decimals —
+> `received = cdtIn ? effectiveOffered / pairedScale : effectiveOffered × pairedScale`,
+> reverting `InvalidSwapFunds` when `received == 0`. Fee, STEP 2b LP floor and
+> `deployedPairedAsset` stay in the offered / paired denomination.
 
 - **Auth:** anyone for `paired → CDT`; `cdtIn = true` restricted to
   `this`/`cdp_contract`.
@@ -849,7 +902,16 @@ Returns `acquisitionDepositTotalValue`. Consumed by Acquisition's
 
 Anyone-callable rate-rise mechanism. Pulls CDT, bumps `ts.total_staked`,
 which **raises** the per-share rate. Requires `_requireValidCollateralAsset`
-(P-20).
+(P-20) — so `GLOBAL_SENIOR` is rejected as a direct target.
+**Senior split (2026-09-27):** for `junior == false`, first
+`_recordGsWeight(asset, amount)` iff `msg.sender == config.revenue_distributor`, then
+`gsCut := ⌊amount·E/(s+E)⌋` with `E = _gsExposure(asset)` is credited to
+`(GLOBAL_SENIOR, false)` and the rest to `(asset, false)` (each via `_creditYield`:
+snapshot, tithe `onYield`, bump, `RevenueAdded`, rate assert).
+
+#### 2.1.11b `globalSeniorExposure(bytes32 asset) → uint256` (view, 2026-09-27)
+
+Returns `_gsExposure(asset)` — the global senior notional `E` used by both splits.
 
 #### 2.1.12 `repayUserDebt(uint256 positionId, bytes32 asset, bool junior, uint256 cdtAmount)` (`:L1365`)
 
@@ -2574,7 +2636,7 @@ Flat list — `ID | statement | affected | difficulty`.
 | ID    | Statement                                                                                            | Affected functions                                              | Difficulty |
 |-------|------------------------------------------------------------------------------------------------------|-----------------------------------------------------------------|------------|
 | VO-1  | `_assertRateNonDecreasing` holds post every Transmuter mutator (slash exempt; T-9)                   | `enterVault`, `exitVault`, `requestTrancheUpdate`, `addRevenue`, `distributeSwapFees`, `repayUserDebt`, `transferDepositOwnership` | medium |
-| VO-2  | `Σ ts.total_staked == totalTrancheStaked` across every state transition                              | all Transmuter mutators                                          | medium    |
+| VO-2  | `Σ ts.total_staked == totalTrancheStaked` across every state transition — the sum ranges over every `(asset, junior)` key INCLUDING `(GLOBAL_SENIOR, false)` | all Transmuter mutators                                          | medium    |
 | VO-3  | `epochId[a]` monotone non-decreasing                                                                  | `_openHaircutEpoch` (sole writer)                                 | trivial   |
 | VO-4  | `outstandingClaim[e][a] ≤ _initialResidualAt[e][a]` and decreases only via `refillSeniorClaim`         | `refillSeniorClaim`                                               | easy      |
 | VO-5  | `seniorRefillEscrow == Σ (consumed across refills) − Σ (paid via claimRefill)`                       | `refillSeniorClaim`, `claimRefill`                                | hard       |
@@ -2613,6 +2675,12 @@ Flat list — `ID | statement | affected | difficulty`.
 | VO-38 | `Auction.removeAuction` lifts every active freeze before wipe (try/catch tolerant)                    | `_clearMBRNSale`                                                        | medium    |
 | VO-39 | `Auction.fulfillBadDebt` burns applied CDT against `Debt.cdt_minted` (when `debtBurnSite` wired)      | `fulfillBadDebt` STEP 4 + `Debt.burnAgainstBadDebt`                     | medium    |
 | VO-40 | `Auction.startMBRNSale` accumulates `mbrnAllocated` + `cdtBadDebt` on repeat allocation               | `startMBRNSale`                                                          | trivial   |
+| VO-49 | [PORT-ONLY, GS] Senior-layer split conserves: `explicitLoss + gsLoss + residual == amount`, `gsLoss ≤ E`, and for `amount < C`: `gsLoss·C ≤ amount·E < (gsLoss+1)·C` | `_absorbSeniorLayer` (`absorbFromSenior`, `assignBadDebt`) | easy |
+| VO-50 | [PORT-ONLY, GS] `Σ_a _gsExposure(a) ≤ trancheStates[GLOBAL_SENIOR][false].total_staked` (no leverage) | `_gsExposure`, `_recordGsWeight` | medium |
+| VO-51 | [PORT-ONLY, GS] `_gsWeight` / `_gsWeightTotal` change only on `addRevenue(·, false, ·)` from `config.revenue_distributor` | `addRevenue`, `_recordGsWeight` | trivial |
+| VO-52 | [PORT-ONLY, GS] `_gsExposure` never reverts and returns 0 for an onboarding asset | `_gsExposure` | easy |
+| VO-53 | Refill paid per epoch never exceeds consumed: `_epochPaidTotal[e][a] ≤ _initialResidualAt[e][a] − outstandingClaim[e][a]`; a senior share mint never changes an existing holder's epoch entitlement | `claimRefill`, `_materializeBeforeMint`, `_creditTranche`, `requestTrancheUpdate` | medium |
+| VO-54 | [G1] Every CDT↔paired crossing is value-preserving under `pairedScale`: `enterVault` credits `fundsCdt + fundsPaired·scale`; exit pays `cdtOut + pairedOut·scale ∈ (stake − scale, stake]`; `transmute` `received = cdtIn ? off/scale : off·scale` | `enterVault`, `exitVault`, `_transmuteCore`, `_ensureDepositAlignment`, `_effectiveCdtTargetRatio` | medium |
 | VO-46 | [PORT-ONLY, AAW-R3/R4] A production `_bootstrapAsset` (`oracleContract != 0 ∧ v3Factory != 0`) either lands a price route atomically or reverts `BootstrapOracleRouteFailed(asset)` — it NEVER leaves an asset registered on Collateral with no route (no swallowed `setRouteOracle` catch) | `_bootstrapAsset` STEP BA-6 | medium |
 | VO-47 | [PORT-ONLY, AAW-R3] STEP BA-7 self-wire fires iff `bytes32(uint160(token)) == asset`; when it fires it calls `Cdp.setAssetToken`, `LiqQueue.addQueue`, `LiquidationEngine.setCollateralToken` (each gated on its wired address) with NO `try/catch`, so any organ revert aborts the whole bootstrap | `_bootstrapAsset` STEP BA-7 | medium |
 | VO-48 | [PORT-ONLY, AAW-R3] `setLiqQueueContract` is `onlyOwner` (launch-window); post-renounce `liqQueueContract` is frozen | `setLiqQueueContract` | trivial |

@@ -539,6 +539,34 @@ passes):
 Corollary from the same session: a read-only refuter's "no existing-test
 regressions" is a hypothesis; the suite is the evidence (it missed one).
 
+### N14 — A lazily-read snapshot is pinned on EVERY write to its source, not only the decreasing ones
+
+If a value is snapshotted lazily ("read the live balance the first time
+someone asks about epoch e"), then every code path that can CHANGE that live
+value between the event and the first read must materialize the snapshot
+first — increases as well as decreases. Grep for every writer of the source
+variable (`userTranches[..][..][false] +=` as well as `-=`), not just the exit
+path the original author was thinking about. Pair it with a ledger-equality
+invariant on the thing the snapshot pays out of (escrow == in − out), which is
+the class detector.
+
+Corollary (same session): a weight whose denominator is a COUNT of
+permissionless objects (assets, listings, vaults) is attacker-controlled —
+anyone who can mint the objects can move the weight. Weight by something that
+costs real value to produce.
+
+> **Incident (2026-09-27, global senior tranche).** `claimRefill` read
+> `userTranches` lazily; `exitVault`/`drawForLiquidation` materialized before
+> DECREASING it, but `enterVault` and `requestTrancheUpdate`'s add leg
+> increased it with no materialize. A pre-haircut holder who topped up before
+> claiming was paid on the inflated balance and drained other claims' escrow
+> until an honest claim underflowed. Found only because the new global-senior
+> tranche reused the machinery and its first integrator (the q-racing
+> Treasury sink) tops up on every crank — the adversarial review asked
+> "what else writes this". Fix: `_materializeBeforeMint` + `_epochPaidTotal`
+> clamp; negative control pasted in the commit. The same review killed the
+> memo's equal-`G/N` weighting (N inflatable by junk onboarding).
+
 ---
 
 ## 5. How a design decision gets made and recorded

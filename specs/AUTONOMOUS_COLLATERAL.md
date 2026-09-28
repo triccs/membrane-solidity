@@ -179,6 +179,18 @@ slash mechanism stabilizes — externalizing risk to remaining depositors.
 **Exit:** when `block.timestamp >= onboarding_window_end[asset]`, all
 withdrawal paths unlock simultaneously. No cliff, no vesting.
 
+**Global senior tranche (owner ruling 2026-09-27, PORT-ONLY;
+`docs/GLOBAL-SENIOR-TRANCHE-DESIGN.md` §5).** An untranched Transmuter deposit
+(the `GLOBAL_SENIOR` key) is NOT exposed to an asset while that asset is in its
+window — it neither earns the asset's senior revenue nor absorbs its senior
+loss — and is therefore never locked by it: a global-senior exit is outside
+this rule. Coverage of the asset begins automatically at
+`onboarding_window_end`, sized by the senior revenue the asset paid meanwhile.
+Rationale: onboarding is permissionless, so locking untranched capital during
+any asset's window would let anyone keep it locked forever; and only capital
+that opted into the asset backs it during the window (§3). RULED 2026-09-28
+(O-GS-3): owner confirmed.
+
 ---
 
 ## §3 — Borrow cap during onboarding (enhancement #4)

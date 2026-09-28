@@ -164,6 +164,13 @@ library MembraneConstants {
     /// @notice 1e18 — fixed-point scale matching DECIMAL_FRACTIONAL.
     uint256 internal constant DECIMAL_FRACTIONAL = 1e18;
 
+    /// @notice Tranche key of the Transmuter's GLOBAL SENIOR position (owner
+    ///         ruling 2026-09-27; `docs/GLOBAL-SENIOR-TRANCHE-DESIGN.md`).
+    ///         An untranched deposit is senior on every graduated collateral
+    ///         asset and lives under this sentinel. Collateral refuses to
+    ///         register it, so it can never alias a real collateral denom.
+    bytes32 internal constant GLOBAL_SENIOR_KEY = bytes32(type(uint256).max);
+
     // -----------------------------------------------------------------
     // Stream 1 / Phase O — Permissionless V3-pool oracle onboarding
     // (REMEDIATION: see specs/AUTONOMOUS_COLLATERAL.md §7-8 +
