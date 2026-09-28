@@ -12,8 +12,11 @@ import {IWorldRegistryRead, ICampaignBuds} from "./CommunityCampaign.sol";
 /// @notice Owner rulings 2026-09-27 / 2026-09-28: a community world's creator
 ///         chooses DAILIES at world CREATION (WorldRegistry.DailiesTerms —
 ///         immutable: fee asset CDT|BYTES, bud fee, owner share and the payout
-///         parameters), for ANY community world including Inverted-Ghost worlds
-///         (an entry world uses its open world's terms and pot). Community worlds
+///         parameters), for ANY community world including Inverted-Ghost ENTRY
+///         worlds — each entry's AUTHOR chooses its own terms and gets its own
+///         pot and owner-fee accrual (WorldRegistry.registerEntryWorldFull;
+///         owner ruling 2026-09-28 — entries no longer share their open
+///         world's; an open world has no dailies). Community worlds
 ///         must NEVER mint BYTES (unlimited free buds would make any faucet a
 ///         sybil farm — CommunityCampaign header), so the daily reward is paid
 ///         ONLY out of the world's own pot:
@@ -23,9 +26,11 @@ import {IWorldRegistryRead, ICampaignBuds} from "./CommunityCampaign.sol";
 ///             fund(world, amount)        -> anyone may top up the pot (no cut)
 ///             daily achiever             <- a bounded slice of the pot
 ///
-///         For an Inverted-Ghost world, bud fees go to the IG WINNER'S pot while
-///         the challenge is live (InvertedGhost.onBud) and switch to this pot once
-///         it is won; deposits always come here (never the winner's pot).
+///         For an ENROLLED entry of an Inverted-Ghost world, bud fees go to the
+///         IG WINNER'S pot while the challenge is live (InvertedGhost.onBud) and
+///         switch to the ENTRY's pot once it is won (nothing is charged after
+///         the win if the entry has no dailies); deposits always come here
+///         (never the winner's pot).
 ///
 ///         This is WorldLoops' daily (src/WorldLoops.sol claimDaily — one eval
 ///         race on a rung rotated by the day index, achieved = finish / >=1 event,
@@ -59,7 +64,8 @@ contract CommunityLoops {
     IERC20 public immutable cdt;
     IERC20 public immutable bytesToken;
 
-    /// Per DAILIES WORLD (registry.dailiesWorld: an entry's open world).
+    /// Per DAILIES WORLD (registry.dailiesWorld: every world, entries included,
+    /// is its own).
     mapping(uint32 => uint256) public pool;                                      // world => pot
     mapping(uint32 => uint256) public ownerOwed;                                 // world => owner share (pull)
     mapping(uint32 => uint256) public ownerEarned;                               // world => lifetime owner share
@@ -118,7 +124,8 @@ contract CommunityLoops {
     // ---------------------------------------------------------------- fees
     /// Called by CommunityCampaign on every bud the Inverted Ghost did not
     /// handle (normal worlds; entry worlds outside a live IG pot). Charges the
-    /// DAILIES WORLD's bud fee — no-op when it has no dailies or a zero fee.
+    /// world's (the ENTRY's) bud fee — no-op when it has no dailies or a zero
+    /// fee. The owner share accrues to that world's creator (entry author).
     function onBud(uint32 worldId, address player) external nonReentrant {
         if (msg.sender != address(campaign)) revert NotCampaign();
         uint32 dw = registry.dailiesWorld(worldId);
@@ -178,8 +185,8 @@ contract CommunityLoops {
         uint256 track;
         (achieved, track) = _runDaily(worldId, carId, day);
 
-        // one paid claim per wallet per DAILIES WORLD per day (an IG world's
-        // entries share one pot and one daily slot)
+        // one paid claim per wallet per DAILIES WORLD per day (each IG entry
+        // has its own pot and daily slot)
         if (achieved && !dailyClaimed[day][dw][msg.sender]) {
             dailyClaimed[day][dw][msg.sender] = true;
             paid = _payout(d, dw, day);

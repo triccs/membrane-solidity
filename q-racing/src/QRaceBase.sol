@@ -436,6 +436,41 @@ function imgReturn(uint256 len) pure {
     assembly ("memory-safe") { return(0x1000, len) }
 }
 
+// PERMISSIONLESS LEARNERS (research/rules-modules.md §4b): a registered
+// learner (BrainStore ILearner) is STATICCALLed with the image under this gas
+// cap and may return at most this many bytes (checked BEFORE the copy, so a
+// returndata bomb costs the caller nothing). Either failure — or a revert —
+// fails only the training races of the learner's own rules version.
+uint256 constant LEARNER_GAS_CAP = 30_000_000;
+uint256 constant MAX_LEARNER_RET = 256 * 1024;
+error LearnerFailed(address learner);
+// ILearner.learn(address,uint256,uint256) (asserted in test/BrainStorePlug.t.sol)
+uint256 constant LEARNER_LEARN_SEL = 0x34207683;
+
+// Runner side: STATICCALL learner.learn(store, simPtr, len) + image and decode
+// the DIFF it returns (flat uint256[]; see BrainStore ILearner). The image is
+// not copied back (a STATICCALLed learner cannot write anything).
+function imgLearn(address learner, address store, QRaceEngine.Sim memory s) view returns (uint256[] memory diff) {
+    bool ok;
+    uint256 n;
+    assembly ("memory-safe") {
+        let len := sub(mload(0x40), 0x1000)
+        let hdr := sub(0x1000, 0x64)
+        mstore(hdr, shl(224, LEARNER_LEARN_SEL))
+        mstore(add(hdr, 0x04), store)
+        mstore(add(hdr, 0x24), s)
+        mstore(add(hdr, 0x44), len)
+        let g := gas()
+        if lt(LEARNER_GAS_CAP, g) { g := LEARNER_GAS_CAP }
+        ok := staticcall(g, learner, hdr, add(len, 0x64), 0, 0)
+        n := returndatasize()
+    }
+    if (!ok || n > MAX_LEARNER_RET || n < 0x40) revert LearnerFailed(learner);
+    bytes memory ret = new bytes(n);
+    assembly ("memory-safe") { returndatacopy(add(ret, 0x20), 0, n) }
+    diff = abi.decode(ret, (uint256[]));
+}
+
 // ------------------------------------------------ BrainStore read surface
 // What the race path reads from the permanent BrainStore (all views).
 interface IBrainView {

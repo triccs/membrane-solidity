@@ -94,11 +94,12 @@ interface ICommunityLoopsHook {
 ///         ENROLLED entry pays the poster's IG fee (winner pot + owner share;
 ///         InvertedGhost.onBud);
 ///       - any world whose creator chose DAILIES at creation
-///         (WorldRegistry.DailiesTerms; for an IG world that includes every
-///         bud after the IG is won): the dailies bud fee (owner share + the
+///         (WorldRegistry.DailiesTerms; an IG ENTRY's own terms, chosen by its
+///         author — every bud into it after the IG is won, and any bud into
+///         an un-enrolled entry): the dailies bud fee (owner share + the
 ///         world's dailies pot; CommunityLoops.onBud). Dailies pay ONLY from
 ///         that pot (bud fees + permissionless deposits) — never minted BYTES;
-///       - a WON IG world without dailies: only the owner share of the IG fee.
+///       - a WON IG entry without dailies: nothing extra (free).
 ///
 /// BUD carIds live in their OWN keccak domain ("CC.bud") — disjoint by
 /// construction (2^-224) from WorldCampaign "WC.bud", the retired GhostChallenge "GC.bud",
@@ -313,9 +314,9 @@ contract CommunityCampaign {
         // Community budding is free unless the world's creator chose a fee (see
         // header). Slot/pending checks run BEFORE the hooks so they never depend
         // on the player's allowance.
-        // Entry worlds ask the Inverted Ghost first (pot fee while the IG is live;
-        // owner-share-only after a win when the world has no dailies); anything it
-        // does not handle falls to the world's dailies terms (CommunityLoops).
+        // Entry worlds ask the Inverted Ghost first (pot fee while the IG is live
+        // and the entry enrolled); anything it does not handle falls to the
+        // world's (the entry's own) dailies terms (CommunityLoops).
         bool handled;
         if (parentWorld != 0 && address(invertedGhost) != address(0)) {
             handled = invertedGhost.onBud(worldId, msg.sender);

@@ -5,13 +5,15 @@ import {IGBase} from "./InvertedGhost.t.sol";
 import {WorldRegistry} from "../src/WorldRegistry.sol";
 import {CommunityLoops} from "../src/CommunityLoops.sol";
 
-/// PHASE SWITCH (owner rulings 2026-09-28): while the IG is live, bud fees fund
-/// the WINNER'S pot; once won they go to the world's DAILIES pot (if the world
-/// chose dailies at creation — the full dailies bud fee) or, without dailies,
-/// only the owner share of the IG fee is charged. Deposits always go to the
-/// dailies pot, never the winner's pot.
+/// PHASE SWITCH (owner rulings 2026-09-28): while the IG is live, bud fees into
+/// an ENROLLED entry fund the WINNER'S pot (the poster's IG fee terms + poster
+/// owner fee). Once won, a bud into that entry follows the ENTRY's OWN dailies
+/// terms (chosen by the entry's author at registerEntryWorldFull: entry owner
+/// share + the entry's dailies pot) or, if the entry has no dailies, charges
+/// nothing extra. Deposits always go to the entry's dailies pot, never the
+/// winner's pot.
 contract InvertedGhostPhaseTest is IGBase {
-    uint256 constant DFEE = 100;       // dailies bud fee (BYTES)
+    uint256 constant DFEE = 100;       // entry dailies bud fee (BYTES)
     uint16 constant D_OWNER_BPS = 1_000;
 
     function _dailyTerms() internal pure returns (WorldRegistry.DailiesTerms memory d) {
@@ -23,17 +25,12 @@ contract InvertedGhostPhaseTest is IGBase {
         d.budgetBps = 1_000;
     }
 
-    function _openWithDailies() internal returns (uint32 w, uint32 entry) {
-        WorldRegistry.ModeSpec memory none;
-        uint256 t = _publish(carol, 21);
-        vm.prank(carol);
-        w = reg.registerOpenWorldFull(t, 400, 100, 60, "Boss+dailies", none, _dailyTerms());
-        vm.prank(carol);
-        ig.postChallenge(w, _spec(TIME_BAR), _terms(FEE_CDT, FEE, OWNER_BPS));
-        uint256 r = _publish(alice, 0);
-        vm.prank(alice);
-        entry = reg.registerEntryWorld(w, _one(r), "curriculum");
-        ig.enroll(entry);
+    /// IGBase's open world + posted TIME_BAR challenge; alice's entry WITH its
+    /// own dailies, enrolled.
+    function _entryWithDailies(address author, uint256 flip) internal returns (uint32 entry) {
+        uint256 r = _publish(author, flip);
+        vm.prank(author);
+        entry = reg.registerEntryWorldFull(open, _one(r), "curriculum", _dailyTerms());
     }
 
     function _bud(uint32 entry, uint8 slot) internal {
@@ -47,85 +44,104 @@ contract InvertedGhostPhaseTest is IGBase {
         ig.onCertified(entry, bob, 0, 5, 5, 1, true);
     }
 
-    function _igPot(uint32 w) internal view returns (uint256 pot) {
-        (,,,,,,, pot,,,,) = ig.challengeInfo(w);
-    }
-
     function _dPot(uint32 w) internal view returns (uint256 pot) {
         (,, pot,,) = loops.dailyInfo(w);
     }
 
-    function test_phase_switch_with_dailies() public {
-        (uint32 w, uint32 entry) = _openWithDailies();
-        vm.prank(bob);
-        bytesTok.approve(address(loops), type(uint256).max);
+    function test_phase_switch_with_entry_dailies() public {
+        _post(FEE_CDT, FEE, OWNER_BPS);
+        uint32 entry = _entryWithDailies(alice, 0);
+        ig.enroll(entry);
         uint256 igCut = FEE * OWNER_BPS / 10_000;
 
-        // LIVE: the IG fee (CDT) -> winner's pot + poster share; dailies untouched
+        // LIVE: the IG fee (CDT) -> winner's pot + poster share; entry dailies untouched
         uint256 c0 = cdt.balanceOf(bob);
         uint256 b0 = bytesTok.balanceOf(bob);
         _bud(entry, 0);
         assertEq(c0 - cdt.balanceOf(bob), FEE, "live: IG fee");
         assertEq(bytesTok.balanceOf(bob), b0, "live: no dailies fee");
-        assertEq(_igPot(w), FEE - igCut);
-        assertEq(_dPot(w), 0);
+        assertEq(_pot(), FEE - igCut);
+        assertEq(ig.owed(open, carol), igCut, "poster owner fee unchanged");
+        assertEq(_dPot(entry), 0);
 
-        // deposits go to the dailies pot in BOTH phases, never the winner's pot
-        vm.prank(dave);
-        bytesTok.approve(address(loops), type(uint256).max);
+        // deposits go to the ENTRY's dailies pot in both phases, never the winner's pot
         vm.prank(dave);
         loops.fund(entry, 500);
-        assertEq(_dPot(w), 500);
-        assertEq(_igPot(w), FEE - igCut, "a deposit never reaches the winner's pot");
+        assertEq(_dPot(entry), 500);
+        assertEq(_pot(), FEE - igCut, "a deposit never reaches the winner's pot");
 
-        // WON: every bud now pays the world's DAILIES fee into the dailies pot
+        // WON: every bud now pays the ENTRY's dailies fee into the entry's pot
         _win(entry);
-        assertFalse(ig.isLive(w));
+        assertFalse(ig.isLive(open));
         c0 = cdt.balanceOf(bob);
         b0 = bytesTok.balanceOf(bob);
         _bud(entry, 1);
         assertEq(cdt.balanceOf(bob), c0, "won: no IG fee");
-        assertEq(b0 - bytesTok.balanceOf(bob), DFEE, "won: the full dailies bud fee");
+        assertEq(b0 - bytesTok.balanceOf(bob), DFEE, "won: the entry's full dailies bud fee");
         uint256 dCut = DFEE * D_OWNER_BPS / 10_000;
-        assertEq(_dPot(w), 500 + DFEE - dCut, "won: fees switch to the dailies pot");
-        assertEq(loops.ownerOwed(w), dCut, "owner share applies after the switch");
-        assertEq(_igPot(w), FEE - igCut, "the winner's pot is final");
+        assertEq(_dPot(entry), 500 + DFEE - dCut, "won: fees switch to the entry's dailies pot");
+        assertEq(loops.ownerOwed(entry), dCut, "the entry AUTHOR's owner share");
+        assertEq(ig.owed(open, carol), igCut, "the poster earns nothing after the win");
+        assertEq(_pot(), FEE - igCut, "the winner's pot is final");
+        uint256 a0 = bytesTok.balanceOf(alice);
+        vm.prank(alice);
+        loops.claimOwnerFee(entry);
+        assertEq(bytesTok.balanceOf(alice) - a0, dCut, "entry author pulls the owner fee");
         vm.prank(dave);
-        loops.fund(w, 100);
-        assertEq(_dPot(w), 500 + DFEE - dCut + 100, "deposits still allowed after the win");
+        loops.fund(entry, 100);
+        assertEq(_dPot(entry), 500 + DFEE - dCut + 100, "deposits still allowed after the win");
     }
 
-    function test_phase_switch_without_dailies() public {
-        _post(FEE_CDT, FEE, OWNER_BPS); // IGBase's open world: no dailies
-        uint32 entry = _entry(alice, 0);
+    /// Won, entry WITHOUT dailies: nothing extra is charged (owner ruling
+    /// 2026-09-28 default; flagged alternative: the poster's owner share).
+    function test_phase_switch_without_entry_dailies() public {
+        _post(FEE_CDT, FEE, OWNER_BPS);
+        uint32 entry = _entry(alice, 0); // plain registerEntryWorld: no dailies
         ig.enroll(entry);
         _bud(entry, 0);
         uint256 pot0 = _pot();
         assertEq(pot0, FEE - FEE * OWNER_BPS / 10_000);
         _win(entry);
         uint256 c0 = cdt.balanceOf(bob);
+        uint256 b0 = bytesTok.balanceOf(bob);
         uint256 owed0 = ig.owed(open, carol);
         _bud(entry, 1);
-        uint256 share = FEE * OWNER_BPS / 10_000;
-        assertEq(c0 - cdt.balanceOf(bob), share, "won, no dailies: owner share only");
-        assertEq(ig.owed(open, carol) - owed0, share, "to the poster");
-        assertEq(_pot(), pot0, "the non-owner remainder is not charged");
+        assertEq(cdt.balanceOf(bob), c0, "won, no entry dailies: nothing charged");
+        assertEq(bytesTok.balanceOf(bob), b0);
+        assertEq(ig.owed(open, carol), owed0, "no poster share after the win");
+        assertEq(_pot(), pot0);
+        vm.expectRevert(CommunityLoops.NoDailies.selector);
+        loops.fund(entry, 10);
         vm.expectRevert(CommunityLoops.NoDailies.selector);
         loops.fund(open, 10);
     }
 
-    /// Pre-win, an UN-enrolled entry of a dailies world pays the dailies fee
-    /// (the IG fee applies only to enrolled entries).
-    function test_unenrolled_entry_pays_dailies_fee() public {
-        (uint32 w,) = _openWithDailies();
-        uint256 r = _publish(dave, 97);
-        vm.prank(dave);
-        uint32 loose = reg.registerEntryWorld(w, _one(r), "loose");
-        vm.prank(bob);
-        bytesTok.approve(address(loops), type(uint256).max);
+    /// Pre-win, an UN-enrolled entry with dailies pays ITS OWN dailies fee into
+    /// its own pot (the IG fee applies only to enrolled entries); an enrolled
+    /// sibling entry's pot is untouched — every entry has a separate pot.
+    function test_unenrolled_entry_pays_its_own_dailies_fee() public {
+        _post(FEE_CDT, FEE, OWNER_BPS);
+        uint32 enrolledE = _entryWithDailies(alice, 0);
+        ig.enroll(enrolledE);
+        uint32 loose = _entryWithDailies(dave, 97);
         uint256 c0 = cdt.balanceOf(bob);
         _bud(loose, 0);
         assertEq(cdt.balanceOf(bob), c0, "no IG fee: not enrolled");
-        assertEq(_dPot(w), DFEE - DFEE * D_OWNER_BPS / 10_000);
+        assertEq(_dPot(loose), DFEE - DFEE * D_OWNER_BPS / 10_000);
+        assertEq(loops.ownerOwed(loose), DFEE * D_OWNER_BPS / 10_000, "to the loose entry's author");
+        assertEq(_dPot(enrolledE), 0, "separate pots per entry");
+        assertEq(_pot(), 0, "nothing reaches the winner's pot");
+    }
+
+    /// No challenge posted: an entry is an ordinary community world with its
+    /// own dailies (or none).
+    function test_entry_dailies_without_a_challenge() public {
+        uint32 entry = _entryWithDailies(alice, 0);
+        uint256 b0 = bytesTok.balanceOf(bob);
+        _bud(entry, 0);
+        assertEq(b0 - bytesTok.balanceOf(bob), DFEE);
+        assertEq(_dPot(entry), DFEE - DFEE * D_OWNER_BPS / 10_000);
+        (uint32 dw,,,,) = loops.dailyInfo(entry);
+        assertEq(dw, entry);
     }
 }

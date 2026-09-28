@@ -106,6 +106,7 @@ contract RulesModulesTest is Test {
         uint16 v2 = engine.registerRules(v1);
         assertEq(v2, 2);
         assertEq(engine.rulesModule(2), v1);
+        assertEq(engine.rulesAuthor(2), address(0xABCD), "the registrant owns the version's learner slot");
         vm.expectRevert(abi.encodeWithSelector(QRaceEngine.NoCode.selector, address(0x1234)));
         engine.registerRules(address(0x1234));
         vm.expectRevert(abi.encodeWithSelector(QRaceEngine.UnknownRules.selector, uint16(3)));
@@ -209,9 +210,11 @@ contract RulesModulesTest is Test {
         // registered widths are immutable
         vm.expectRevert(abi.encodeWithSelector(BrainStore.KindTaken.selector, uint8(5)));
         store.registerKind(5, 13);
+        // registration is PERMISSIONLESS (owner ruling 2026-09-28): anyone may
+        // claim a free kind id and becomes its registrant (codec setter)
         vm.prank(address(0xBAD));
-        vm.expectRevert(BrainStore.NotOwner.selector);
         store.registerKind(6, 13);
+        assertEq(store.kindAuthor(6), address(0xBAD));
     }
 
     function _lane(uint256[] memory w, uint256 idx) internal pure returns (int256) {

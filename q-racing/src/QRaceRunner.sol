@@ -214,10 +214,15 @@ library QRaceRunner {
         uint8[] memory order = rankCars(s);
         if (s.cfg.training) {
             s.order = order;
-            // the TD pass runs inside the BrainStore, in place: the linked
-            // BrainLearner, or the learner the store owner registered for this
-            // rules version (BrainStore.setLearner)
-            imgSend(bs, BrainStore.learn.selector, version, s);
+            // v1 (and any version without a registered learner): the linked
+            // BrainLearner's TD pass runs inside the BrainStore, in place. A
+            // version whose author registered a learner (BrainStore.setLearner,
+            // permissionless): the learner is STATICCALLed with the image
+            // (gas-capped) and its DIFF is applied by the store, which writes
+            // only this race's cars bound to `version`.
+            address l = version == 1 ? address(0) : BrainStore(bs).learnerFor(version);
+            if (l == address(0)) imgSend(bs, BrainStore.learn.selector, version, s);
+            else _learnStatic(bs, l, s, carIds, version);
         }
         _commitDuels(bs, s, carIds);
 
@@ -677,6 +682,26 @@ library QRaceRunner {
     function _boundTo(QRaceEngine.EngineStore storage st, uint256 carId) internal view returns (uint16 v) {
         v = st.carRules[carId];
         if (v == 0) v = 1;
+    }
+
+    /// A registered (third-party) learner: STATICCALL it with the image, then
+    /// hand its diff + the race's WRITABLE ids (from the caller's carIds, never
+    /// the image) to BrainStore.applyLearned, which re-checks every car's
+    /// binding itself. A reverting / gas-bombing / oversized learner reverts
+    /// the race (LearnerFailed) — only its own version's training races.
+    function _learnStatic(address bs, address l, QRaceEngine.Sim memory s, uint256[] memory carIds, uint16 version)
+        internal
+    {
+        uint256 n = carIds.length;
+        uint256 k;
+        for (uint256 i; i < n; i++) if (s.writable[i]) k++;
+        if (k == 0) return;
+        // the image is [IMG_BASE, fmp): call before allocating anything else
+        uint256[] memory diff = imgLearn(l, bs, s);
+        uint256[] memory ids = new uint256[](k);
+        k = 0;
+        for (uint256 i; i < n; i++) if (s.writable[i]) ids[k++] = carIds[i];
+        BrainStore(bs).applyLearned(version, ids, diff);
     }
 
     /// Commit the race's duel overlay (in-race RPS / Blotto learning + record

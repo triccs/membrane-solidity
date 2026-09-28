@@ -166,6 +166,11 @@ contract QRaceEngine {
     TrackManager public immutable trackManager;
     /// The permanent brain store (created here; this engine is its writer).
     BrainStore public immutable brainStore;
+    /// Who registered rules version v (registerRules' msg.sender; v1 = the
+    /// deployer). The ONLY address that may register v's learner in the
+    /// BrainStore (BrainStore.setLearner) — so a permissionless learner slot
+    /// cannot be front-run by a third party.
+    mapping(uint16 => address) public rulesAuthor;
 
     /// Engine-side race state, grouped so the race libraries take ONE storage
     /// reference: the per-player LastRace record, the rules registry and the
@@ -737,6 +742,7 @@ contract QRaceEngine {
         st.rules.push(module);
         st.rulesCodehash.push(module.codehash);
         version = uint16(st.rules.length);
+        rulesAuthor[version] = msg.sender;
         emit RulesRegistered(version, module, msg.sender);
     }
 

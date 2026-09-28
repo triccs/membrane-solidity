@@ -27,15 +27,35 @@ Status: BUILT and WIRED into both deploy scripts (script/DeployStack.sol,
 >    including open/IG worlds (§9 rewritten below): `WorldRegistry.
 >    registerWorldFull` / `registerOpenWorldFull` take an immutable
 >    `DailiesTerms {enabled, feeAsset CDT|BYTES, budFee, ownerFeeBps,
->    claimBps, claimCap, budgetBps}`; entry worlds inherit their open world's
->    terms and pot. `configureDailies` / `setDailiesOn` are gone. The pot is
->    PERMISSIONLESSLY fundable (`CommunityLoops.fund`); nothing is minted.
+>    claimBps, claimCap, budgetBps}`. ~~entry worlds inherit their open
+>    world's terms and pot~~ SUPERSEDED 2026-09-28 (item 6): each entry's
+>    author chooses its own. `configureDailies` / `setDailiesOn` are gone. The
+>    pot is PERMISSIONLESSLY fundable (`CommunityLoops.fund`); nothing is
+>    minted.
 > 4. **IG PHASE SWITCH**: while the IG is live, enrolled-entry bud fees fund
 >    the WINNER'S pot; once won, bud fees go to the world's DAILIES pot if the
 >    world chose dailies (the full dailies bud fee: owner share + pot), else
 >    ONLY the owner share of the IG fee (`feeAmount * ownerFeeBps / 10_000`)
 >    is charged. Deposits always go to the dailies pot. (Supersedes "bud fees
->    stop once the challenge is won" in §4.)
+>    stop once the challenge is won" in §4.) REVISED by item 6.
+> 6. **ENTRY WORLDS GET THEIR OWN DAILIES** (owner ruling 2026-09-28, later
+>    the same day): `WorldRegistry.registerEntryWorldFull(openWorldId, rungs,
+>    name, DailiesTerms)` — the entry's AUTHOR chooses the terms (same
+>    validation as `registerWorldFull`); the entry has its own permissionlessly
+>    fundable pot and the entry author accrues the owner fee.
+>    `registry.dailiesWorld(w) == w` for every world. Plain
+>    `registerEntryWorld` = no dailies (no inheritance). An open world carries
+>    no dailies (`registerOpenWorldFull` with enabled terms reverts
+>    `BadDailies` — its pot would be unreachable). Fee phases for an entry:
+>    LIVE + enrolled (not copied) → the IG fee (winner pot + poster owner fee,
+>    unchanged); otherwise (WON, un-enrolled, copied, or no challenge) → the
+>    ENTRY's own dailies bud fee (entry owner share + entry pot), or NOTHING
+>    if the entry has no dailies. The post-win "owner share of the IG fee
+>    only" charge is gone. **Owner flag:** the alternative for a won entry
+>    without dailies is to keep charging the poster's owner share; the
+>    default picked is "nothing extra" (the IG is over).
+>    Tests: `test/IGPhase.t.sol`, `test/CommunityLoops.t.sol`
+>    (`test_entries_own_their_dailies`, `test_entry_dailies_validated`).
 > 5. **GhostChallenge.sol is RETIRED** (deleted, not deployed): InvertedGhost
 >    supersedes it. Its "GC.bud" id domain is dead; the disjointness notes
 >    keep mentioning it as retired.
@@ -140,8 +160,9 @@ It runs the WorldCampaign loop against any registry world:
   minting anything:
   - a bud into an enrolled entry of a live (unwon) IG pot world pays that
     challenge's bud fee (§4);
-  - a bud into a normal world whose owner switched on fee-funded dailies
-    pays that world's bud fee (§9).
+  - a bud into a world (normal, or an IG ENTRY outside a live enrolled
+    challenge) whose creator / entry author chose fee-funded dailies pays
+    that world's bud fee (§9).
 
 **Safety invariant: a pet enters a world only as a bud.**
 - `CampaignLib.bud` calls `breedBrains(parent, parent, child, …)`, which
@@ -277,7 +298,8 @@ entrants):
 - CDT and BYTES are not fee-on-transfer, so the delta equals the nominal
   amount today. Measuring it is kept as cheap defense in depth, so the pot
   can never promise more than it holds.
-- Otherwise the bud is free: the entry is an ordinary community world.
+- Otherwise the IG does not charge: the entry is an ordinary community
+  world and its OWN dailies terms apply (§9; free if it has none).
 - Only CommunityCampaign may call `onBud`, so no one can pull a victim's
   approved fee.
 - Both contracts carry reentrancy locks.
@@ -298,8 +320,9 @@ entrants):
 - Consequence, accepted: the pot of a truly unbeatable world is locked
   forever. The poster still keeps the owner fees they accrued.
 - ~~Bud fees stop once the challenge is won~~ SUPERSEDED 2026-09-28: after
-  the win bud fees go to the world's dailies pot (if chosen at creation),
-  else only the poster's owner share of the IG fee is charged.
+  the win a bud into an entry follows the ENTRY's own dailies terms (entry
+  owner share + entry pot), or charges nothing if the entry has none
+  (§0 item 6).
 
 ## 5. Scoring rules (on-chain)
 
@@ -447,10 +470,10 @@ track:
 4. ~~Community-dailies payout formula~~ RULED 2026-09-28: the creator sets
    the parameters at creation (claimBps / claimCap / budgetBps).
 5. ~~Community-dailies toggle~~ RULED 2026-09-28: terms fixed at creation,
-   no toggle. OPEN: after an IG is won, the post-win fee uses the DAILIES
-   terms (asset, budFee, ownerFeeBps) — not the IG's — when dailies exist;
-   and entry worlds inherit the open world's dailies (one pot per IG world)
-   rather than choosing their own. Confirm both.
+   no toggle. ~~OPEN: post-win fee terms; entries inherit the open world's
+   dailies~~ RULED 2026-09-28: each ENTRY chooses its own dailies; post-win
+   buds pay the entry's dailies terms. OPEN (flag): a won entry WITHOUT
+   dailies charges nothing extra (default) vs the poster's owner share.
 6. **BRAIN ghost pass rule** (6/8 wins + bar) and ghost nerves (eps 4):
    unmeasured.
 7. **SCRIPTED kind**: LIVE 2026-09-28. Its pass rule (6/8 head-to-head
@@ -499,7 +522,8 @@ community worlds still needs its own sybil gate (§2).
 ## 9. Community dailies: chosen at creation, fee- and deposit-funded (`src/CommunityLoops.sol`)
 
 **The owner rulings (2026-09-27, revised 2026-09-28).** ANY community
-world's creator (normal, open/IG) chooses DAILIES at creation, with
+world's creator (a normal world's creator, an IG ENTRY's author — an open
+world has none) chooses DAILIES at creation, with
 immutable `WorldRegistry.DailiesTerms`: fee asset (CDT or BYTES), bud fee,
 owner share, and the payout parameters. Community worlds must never mint
 BYTES: free, unlimited buds would make any faucet a sybil farm. So:
@@ -513,12 +537,15 @@ daily achiever             <- a bounded slice of the pot (paid in claimDaily)
 
 **Configuration.**
 - `registerWorldFull(..., ModeSpec, DailiesTerms)` /
-  `registerOpenWorldFull(..., ModeSpec, DailiesTerms)`; validated
-  (`BadDailies`): asset 0/1, ownerFeeBps <= 100%, 1 <= claimBps <=
-  budgetBps <= 100%. Disabled terms store all-zero.
-- Entry worlds inherit the open world's terms AND pot
-  (`registry.dailiesWorld(entry) == open`); the daily race runs on the
-  entry's own rungs; one paid claim per wallet per dailies world per day.
+  `registerEntryWorldFull(openWorldId, rungs, name, DailiesTerms)`;
+  validated (`BadDailies`): asset 0/1, ownerFeeBps <= 100%, 1 <= claimBps
+  <= budgetBps <= 100%. Disabled terms store all-zero.
+  `registerOpenWorldFull(..., ModeSpec, DailiesTerms)` accepts only
+  DISABLED terms (an open world has no curriculum, so no daily).
+- Each ENTRY world has its OWN terms, pot and owner-fee accrual (to the
+  entry author) — `registry.dailiesWorld(w) == w` for every world; the daily
+  race runs on the entry's rungs; one paid claim per wallet per world per
+  day. A plain `registerEntryWorld` entry has no dailies.
 - CommunityCampaign calls `invertedGhost.onBud` first for entry worlds (the
   IG phase logic, §4 update) and `loops.onBud` for everything the IG does not
   handle; `loops.onBud` is a no-op without dailies or with a zero fee.
