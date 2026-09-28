@@ -540,4 +540,75 @@ contract BrainStorePlugTest is Test {
         engine.setBrainKind(x, 2, 1); // the car itself is fine
         assertEq(engine.brainKind(x), 2);
     }
+
+    // ================================ duel brains are inherited (2026-09-28)
+    function _rows(uint256 id) internal view returns (uint256[13] memory r) {
+        (uint256 rps, uint256[3] memory blot) = store.duelBrain(id);
+        for (uint256 s; s < 4; s++) r[s] = (rps >> (s * 24)) & 0xFFFFFF;
+        for (uint256 s; s < 9; s++) r[4 + s] = (blot[s / 3] >> ((s % 3) * 64)) & type(uint64).max;
+    }
+
+    /// Owner ruling 2026-09-28 "buds and clones copy DUEL brains too":
+    /// an exact clone copies both duel brains byte-exact (tabular AND NN,
+    /// overwriting the child's old duel brain); a two-parent bud takes each of
+    /// the 13 duel rows whole from A or B (seeded coin; both parents
+    /// contribute); with mutation every row is its source row with at most one
+    /// action moved by <= 10. The win/loss/draw record is not inherited.
+    function test_breed_inherits_duel_brains() public {
+        uint256 pa = 31;
+        uint256 pb = 32;
+        for (uint32 i; i < 30; i++) {
+            engine.duelOnce(pa, 99, 100 + i, uint8(i % 2), true, 2, 0, 0, 0, 0);
+            engine.duelOnce(pb, 99, 900 + i, uint8(i % 2), true, 2, 0, 0, 0, 0);
+        }
+        uint256[13] memory ra = _rows(pa);
+        uint256[13] memory rb = _rows(pb);
+        // exact clone (tabular), onto a child that already had a duel brain
+        engine.duelOnce(40, 99, 5, 1, true, 2, 0, 0, 0, 0);
+        engine.breedBrains(pa, pa, 40, 7, 0, 100);
+        assertEq(keccak256(abi.encode(_rows(40))), keccak256(abi.encode(ra)), "exact clone == source (old brain overwritten)");
+        // exact clone of an NN car copies the duel brain too
+        engine.setBrainKind(pa + 100, 2, 3);
+        engine.setBrainKind(41, 2, 3);
+        for (uint32 i; i < 10; i++) engine.duelOnce(pa + 100, 99, 50 + i, 1, true, 2, 0, 0, 0, 0);
+        engine.breedBrains(pa + 100, pa + 100, 41, 9, 0, 100);
+        assertEq(keccak256(abi.encode(_rows(41))), keccak256(abi.encode(_rows(pa + 100))), "NN exact clone copies duel");
+        // two-parent bud, no mutation: every row whole from A or B, both used
+        engine.breedBrains(pa, pb, 42, 0xC0FFEE, 0, 40);
+        uint256[13] memory rc = _rows(42);
+        uint256 fromA;
+        uint256 fromB;
+        for (uint256 r; r < 13; r++) {
+            assertTrue(rc[r] == ra[r] || rc[r] == rb[r], "row from a parent");
+            if (rc[r] == ra[r] && ra[r] != rb[r]) fromA++;
+            if (rc[r] == rb[r] && ra[r] != rb[r]) fromB++;
+        }
+        assertGt(fromA, 0, "A contributes");
+        assertGt(fromB, 0, "B contributes");
+        (,, uint32 wins, uint32 losses, uint32 draws) = _rec(42);
+        (,, uint32 wa,,) = _rec(pa);
+        assertGt(wa, 0);
+        assertEq(uint256(wins) + losses + draws, 0, "the duel RECORD is not inherited");
+        // mutation 100%: each row = a parent row with ONE action nudged <= 10
+        engine.breedBrains(pa, pb, 43, 0xC0FFEE, 100, 100);
+        uint256[13] memory rm = _rows(43);
+        for (uint256 r; r < 13; r++) {
+            uint256 src = rc[r]; // same seed -> same coin as bud 42
+            uint256 diffBytes;
+            for (uint256 k; k < (r < 4 ? 3 : 8); k++) {
+                int256 x = int8(uint8(rm[r] >> (k * 8)));
+                int256 y = int8(uint8(src >> (k * 8)));
+                if (x != y) {
+                    diffBytes++;
+                    assertLe(x > y ? x - y : y - x, 10, "nudge <= 10");
+                }
+            }
+            assertLe(diffBytes, 1, "one action per row");
+        }
+    }
+
+    function _rec(uint256 id) internal view returns (uint256, uint256, uint32, uint32, uint32) {
+        (, uint32 w, uint32 l, uint32 d) = store.getRpsBrain(id);
+        return (0, 0, w, l, d);
+    }
 }

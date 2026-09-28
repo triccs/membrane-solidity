@@ -595,7 +595,9 @@ time-optimal (33 ticks), S1 SCRIPTED speed-1 path (54 ticks, par 52), S2 =
 S0's path + an adversarial duel stream (split 5 forever).
 
 **Read from code before running (not a prediction):** `BrainStore.
-breedBrains` copies only the movement brain, never `rpsQ`/`blotQ`. Every bud
+breedBrains` copied only the movement brain, never `rpsQ`/`blotQ` (changed
+after this measurement, owner ruling 2026-09-28 — flag (b) in §10.5; the
+sim's pets never duel, so their buds' duel brains are still blank). Every bud
 and every frozen clone therefore has a BLANK duel brain; community training
 is solo; the ghost trial sets noLearnMask 3. A bud's duel play is uniform
 random forever, and so is a BRAIN ghost's. The sim asserts the blank brain.
@@ -821,10 +823,20 @@ section 6. Under no contact it is at least visible up front, as a time.
 **Owner flags.**
 - (a) The W1 650 bar is not grind-proof for TABULAR single-rung memorizers
   on this trial (2 of 5 seeds pass solo).
-- (b) Duel brains are never copied by `breedBrains`, so every bud, ghost
-  clone and WagerEscrow frozen clone duels with a blank brain. In
-  WagerEscrow this also makes the new bracket tie-break duel skill-free in
-  practice: two blank brains, i.e. a seeded fair bo3.
+- (b) ~~Duel brains are never copied by `breedBrains`, so every bud, ghost
+  clone and WagerEscrow frozen clone duels with a blank brain~~ RULED +
+  APPLIED 2026-09-28 ("buds and clones copy duel brains too"):
+  `BrainStore._inheritDuel` — an exact clone copies both duel brains
+  byte-exact; a bud takes each of the 13 duel rows from parent A or B by a
+  seeded coin, with the movement brain's mutation; the young-brain discount
+  (`inheritPct`) is not applied to duel rows (FLAGGED) and the win/loss/draw
+  record is not inherited. The WagerEscrow bracket tie-break now reflects
+  trained duel skill (`test_tie_break_reflects_trained_duel_skill`: a
+  Blotto-trained clone wins 14/16 tie-breaks vs a blank one; blank vs blank
+  7/16). The ghost trial is unaffected: it is no-contact (no duel occurs),
+  which is exactly what keeps a BRAIN ghost's inherited trained duel brain
+  out of the trial. (The measurement above ran before the change; its buds'
+  parents never dueled, so their duel brains were blank either way.)
 - (c) An optimal script (S0) is unbeatable under no contact (as it was, up
   to duel luck, before). This is the "unbeatable ghost" residual; a poster
   can disclose or avoid it with the calibration.

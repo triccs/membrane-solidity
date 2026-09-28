@@ -2458,6 +2458,24 @@ const QRACE_CHAIN = (() => {
     E.promoteToDodge = (p, c, seed) => promoteGeneric(p, c, seed, 3);
     E.breedBrains = (parentA, parentB, childId, seed, mutatePct, inheritPct) => {
       seed = seed >>> 0;
+      // DUEL brains are inherited too (owner ruling 2026-09-28), before the
+      // movement brain — mirror of BrainStore._inheritDuel: per duel row r
+      // (RPS 0..3, Blotto 4..12) a seeded A/B coin, then the movement brain's
+      // mutation (one action nudged -10..+10); an exact clone copies exactly.
+      for (let r = 0; r < 13; r++) {
+        const src = pseudoRandom(mixSeed((seed ^ 0xD0E1) >>> 0, r), 2) === 0 ? parentA : parentB;
+        const ms = mixSeed((seed ^ 0xD0E2) >>> 0, r);
+        const n = r < 4 ? 3 : 8;
+        const q = (r < 4 ? rpsRow(src, r) : blotRow(src, r - 4)).slice();
+        if (mutatePct > 0 && pseudoRandom(ms, 100) < mutatePct) {
+          const a = pseudoRandom(ms >>> 8, n);
+          let v = q[a] + pseudoRandom(ms >>> 16, 21) - 10;
+          if (v > 127) v = 127; if (v < -128) v = -128;
+          q[a] = v;
+        }
+        const dst = r < 4 ? rpsRow(childId, r) : blotRow(childId, r - 4);
+        for (let k = 0; k < n; k++) dst[k] = q[k];
+      }
       const ka = kindOf(parentA);
       if (ka !== 0 || kindOf(parentB) !== 0) {
         if (!(ka === kindOf(parentB) && ka === kindOf(childId))) throw new Error('brain kind mismatch');

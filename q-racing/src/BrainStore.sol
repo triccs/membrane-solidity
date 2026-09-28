@@ -710,6 +710,9 @@ contract BrainStore {
         _notScripted(parentA);
         _notScripted(parentB);
         _notScripted(childId);
+        // DUEL brains are inherited too (owner ruling 2026-09-28), BEFORE the
+        // movement brain (whose NN branches return early) — see _inheritDuel.
+        _inheritDuel(parentA, parentB, childId, seed, mutatePct);
         {
             // NN brains breed unit-granular (whole hidden neurons / input
             // columns), never by Q-row — weight-space row crossover is
@@ -740,6 +743,62 @@ contract BrainStore {
 
         _inheritRows(parentA, parentB, childId, seed, true, mutatePct, inheritPct);   // A's states (coin-flip vs B)
         _inheritRows(parentB, parentA, childId, seed, false, mutatePct, inheritPct);  // B-only states
+    }
+
+    /// DUEL-brain inheritance (owner ruling 2026-09-28: "buds and clones copy
+    /// duel brains too"). Every one of the 13 duel rows — RPS states 0..3
+    /// (row r = s) and Lane Blotto states 0..8 (row r = 4 + s) — is ASSIGNED
+    /// to the child (so the child's previous duel brain is overwritten):
+    ///   crossover: row r from parentA or parentB by a seeded coin
+    ///              (pseudoRandom(mixSeed(seed ^ 0xD0E1, r), 2): 0 = A, 1 = B)
+    ///              — the movement brain's per-state rule, applied per duel
+    ///              state (both parents always "know" every duel state);
+    ///   mutation:  as the movement brain — with p = mutatePct%, one action of
+    ///              the row nudged by -10..+10, clamped to int8
+    ///              (ms = mixSeed(seed ^ 0xD0E2, r): roll ms % 100, action
+    ///              (ms >> 8) % n, delta (ms >> 16) % 21 - 10);
+    ///   inheritPct (the young-brain row discount) is NOT applied — a duel
+    ///              brain is 13 rows, all of which a bud keeps (FLAGGED).
+    /// So an exact clone (parentA == parentB, mutatePct 0) copies both duel
+    /// brains byte-exact. The win/loss/draw RECORD is not inherited (it is the
+    /// car's own history). Mirrored in demo/engine.js ENGINE.chain.breedBrains.
+    function _inheritDuel(uint256 pa, uint256 pb, uint256 child, uint32 seed, uint8 mutatePct) internal {
+        for (uint8 r; r < 13; r++) {
+            uint256 src = pseudoRandom(mixSeed(seed ^ 0xD0E1, r), 2) == 0 ? pa : pb;
+            uint32 ms = mixSeed(seed ^ 0xD0E2, r);
+            // a duel row is ONE storage word (int8[3] / int8[8], element k at
+            // byte k): copy it raw
+            uint256 ss;
+            uint256 cs;
+            uint32 n = 3;
+            if (r < 4) {
+                int8[3] storage x = b.rpsQ[src][r];
+                int8[3] storage y = b.rpsQ[child][r];
+                assembly ("memory-safe") { ss := x.slot cs := y.slot }
+            } else {
+                int8[8] storage x = b.blotQ[src][r - 4];
+                int8[8] storage y = b.blotQ[child][r - 4];
+                assembly ("memory-safe") { ss := x.slot cs := y.slot }
+                n = 8;
+            }
+            uint256 w;
+            assembly ("memory-safe") { w := sload(ss) }
+            if (mutatePct > 0 && pseudoRandom(ms, 100) < mutatePct) {
+                uint256 sh = uint256(pseudoRandom(ms >> 8, n)) * 8;
+                int8 v = _nudge(int8(uint8(w >> sh)), ms);
+                w = (w & ~(uint256(0xFF) << sh)) | (uint256(uint8(v)) << sh);
+            }
+            assembly ("memory-safe") { if iszero(eq(sload(cs), w)) { sstore(cs, w) } }
+        }
+    }
+
+    function _nudge(int8 v, uint32 ms) internal pure returns (int8) {
+        unchecked {
+            int256 x = int256(v) + int256(uint256(pseudoRandom(ms >> 16, 21))) - 10;
+            if (x > 127) x = 127;
+            if (x < -128) x = -128;
+            return int8(x);
+        }
     }
 
     /// pass 1 (flipVsOther=true): iterate `from`'s states, coin-flip against
