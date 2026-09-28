@@ -1,216 +1,229 @@
-# Factions World — a persistent multiplayer substrate (design memo v1, 2026-09-28)
+# Factions World — a persistent team-battle world (design memo v2, 2026-09-28)
 
 Owner idea (2026-09-28): "a separate multiplayer world as a substrate for
 factions etc, where farming gets you food and people battle etc, like
 Minecraft factions/skyblock."
 
-Why now: co-op farming is approved (OPEN-QUESTIONS.md ruling #10, 2026-09-27)
-and BUILT as a mode (PLOT 0xD0, EV_HARVEST, EVENT_COUNT — coop-farming.md
-"MEASURED 2026-09-06, L2 step 2b"), but it has no free multiplayer home:
-"WorldCampaign/WorldLoops are SOLO; the only multi-pet surface is a paid
-WagerEscrow tournament. A FREE co-op race venue does not exist yet"
-(coop-farming.md:137-140). Tournaments are 1v1/8-pet brackets; W6 only trains
-and certifies farmers. This memo proposes the home.
+v2 (same day) folds in the owner's answers to v1's D1-D9 and the direction
+that factions are a GENERAL primitive. The primitive — create/join/roles,
+and the map of where team play plugs into existing loops — now lives in
+**research/factions.md**. This memo is the battle world, ONE consumer of it.
 
-**Status: DESIGN ONLY. Nothing here is built or measured.** Claims are tagged
-MEASURED (with the source finding / test), CODE (read from source, file:line),
-or ASSUMED (reasoned, unmeasured — each needs a gate before it is relied on).
-Line numbers are as of 2026-09-28; another lane is editing contracts
-concurrently, so re-grep before quoting.
+Why this world exists: co-op farming is approved (OPEN-QUESTIONS.md ruling
+#10) and built as a mode (PLOT 0xD0, EV_HARVEST, EVENT_COUNT), but "A FREE
+co-op race venue does not exist yet" (coop-farming.md:137-140).
+
+**Status: DESIGN ONLY. Nothing here is built or measured.** Tags: MEASURED
+(finding/test), CODE (file:line as of 2026-09-28 — another lane is editing
+contracts; re-grep before quoting), ASSUMED (reasoned; each needs a gate).
 
 ---
 
 ## 0. TL;DR
 
-- The world is a **map of regions**. Each region is an ordinary TrackManager
-  track (<= 8 pets, the engine hard cap) plus a **persistent overlay** (plot
-  states, dug cells, claims) that survives between **epochs**. One epoch of
-  one region = one **resumable, non-training race** of frozen clones, cranked
-  permissionlessly in chunks.
-- **Pets act; players teach and command.** Players never steer; they breed
-  and certify specialists elsewhere (W6 farmers, deathmatch fighters, carry
-  runners), then issue **deployment orders** between epochs (which frozen
-  clone goes to which region). The world is an EVAL arena; learning happens
-  in curriculum worlds. This is exactly the "players are teachers" thesis
-  (evolution-tree.md "INVERTED GHOST"; training-levers.md principle 1).
-- **Food is an in-world, non-transferable ledger** earned only by EV_HARVEST
-  events; it pays region upkeep and pet "nerves" (race eps), never mints
-  BYTES, and is never buyable. That keeps it out of the sybil/pay-to-win
-  surface the owner has already fenced (inverted-ghost.md §9; DEV-NOTES.md:371).
-- **Three hard engine gaps** block anything beyond an MVP: (G1) there is no
-  first-class team — TEAM payee means "every car in the race" and the dm cone
-  targets ANY live car; (G2) overlays are race-local and cannot be seeded from
-  or read back to persistent state; (G3) the registry forbids harvest + HP in
-  one ModeSpec. All three are rules-module / runner work, not BrainStore work.
-- The single biggest science risk: **fighting strangers**. D12 sparring skill
-  measured WORSE than sense-off against never-met opponents (53.9% vs 65.7%,
-  scuffle-and-state-expansion.md §3b), and fire-at-CAR is rare without a
-  curriculum (deathmatch.md "Verdict"). Raid/defense brains may not transfer.
-  Phase 1 is gated on measuring exactly that.
-- Budget: a full 8-NN-car, 100-tick region epoch is ~31.9M one-shot / 5 chunks
-  of <= 11.2M (MEASURED, rules-modules.md §7 item 4). A 64-region world is
-  ~2-3.6B gas per epoch. Epochs must be slow (daily) or regions few.
+- **Map of regions.** Each region = a TrackManager track (<= 8 pets, engine
+  cap) + a persistent tile-state overlay (plots, dug cells) + a claim. One
+  epoch of one region = one resumable, non-training race of frozen clones.
+- **Pets act; players teach and command.** Players certify specialists in
+  campaign/community worlds and issue standing deployment orders. Deployment
+  costs gas only (D1).
+- **Food** is a non-transferable per-faction ledger earned only from harvest
+  events. It pays upkeep and rations, and — if PocketGP hunger survives —
+  feeds pets (D2, both branches in §3.2). Never tokens, never bought.
+- **Prize-less.** No crank bounty, no pot, no wagers (D4, D7). Cranking is
+  done by participants who want their region to advance; nothing is locked.
+- **Role pipeline is only 1/3 honest today:** FARMER has a registered world
+  (W6). RAIDER is partly covered (plot raiding = farming; hauling ≈ W5
+  Delivery with caveats). **GUARD has NO certification path** — no deathmatch
+  world is registered. A guard/arena world must be registered first (§1.3).
+- **Engine work approved (design):** final tile-state readout (D8), registry
+  harvest + HP (D9). Still needed: teams[] / friendly-fire mask in a v2
+  module (G1) — friendly fire stays ON in v1 (D6).
+- **Science risk:** combat vs strangers may not transfer (D12 stranger result
+  53.9% < sense-off 65.7%, scuffle-and-state-expansion.md §3b). Gated in
+  Phase 0.
 
 ---
 
-## 1. Core loop and fantasy
+## 1. Core loop, fantasy, and roles
 
-### 1.1 The fantasy in one paragraph
+### 1.1 Fantasy
 
-A shared, persistent map of small regions — fields, quarries, forts. Your
-faction's pets live there: farmers shuttle between plots, guards hold
-chokepoints behind hurdle cover, raiders dash in to harvest an enemy's ripe
-field and get out. You never touch the stick. What you control is WHO is
-there, what they were TAUGHT, and where you SEND them next. When your raid
-fails you do not click harder; you go build a curriculum that teaches a pet
-to beat that specific fort, certify a bud on it, and redeploy. The map is the
-exam; your breeding program is the answer.
+A shared, persistent map of small regions — fields, granaries, chokepoints.
+Your faction's pets live there: farmers shuttle between plots, guards hold
+chokepoints behind hurdle cover, raiders slip in to harvest an enemy's ripe
+field. You never touch the stick. You control WHO is there, what they were
+TAUGHT, and where you SEND them. When a raid fails you don't click harder —
+you build a curriculum that beats that fort (its track is public), certify a
+bud on it, and redeploy. The map is the exam; your breeding program is the
+answer — the "players are teachers" thesis (evolution-tree.md "INVERTED
+GHOST"; training-levers.md principle 1), now played as a team.
 
-### 1.2 What players actually DO (the verb list for humans)
+### 1.2 What players DO
 
-| Player action | When | On-chain? | Reuses |
+| Action | When | Reuses |
+|---|---|---|
+| Certify specialists (bud, train, trial) | any time, off-world | WorldCampaign / CommunityCampaign |
+| Mirror-train on an enemy region (tracks are public) | any time | Workshop publish + registerEntryWorld |
+| Deploy a frozen clone into the faction's roster | any time (takes effect at next epoch lock) | CampaignLib.cloneFrozen (CampaignLib.sol:92) |
+| Set STANDING orders: unit -> region, stance FARM / HOLD / RAID | any time; persist across epochs | new |
+| Spend food: upkeep, rations, planting (later: fortify) | any time | new |
+| Crank a region (or a batch) | whenever the region is crankable | WagerEscrow.crankTournament shape |
+| Divide labor in the faction: who breeds farmers, who teaches guards | social | Factions roles (factions.md) |
+
+Stance is not steering: it selects the region and how the WORLD scores the
+unit's events. The pet plays its frozen policy.
+
+### 1.3 Role pipeline — honest status (fact-checked 2026-09-28)
+
+Registered campaign worlds (script/RegisterWorlds.s.sol): W1 Movement, W2
+Venturi, W3 Jumping, W4 Shooting (fires at CRATES, not cars), W5 Delivery
+(CARRY), W6 Farm. **There is no deathmatch world.**
+
+| Role | Certified by | Fit | Needs a new world? |
 |---|---|---|---|
-| Breed/bud a specialist, train it on a curriculum, certify it | any time, off-world | yes | CommunityCampaign bud/train/trial; W6 Farm, deathmatch worlds; entry worlds |
-| **Mirror-train against enemy terrain**: publish a copy of a region's track (tracks are public) as a rung and train on it | any time | yes | Workshop publish + registerEntryWorld |
-| Deploy a frozen clone into a faction slot | between epochs | yes | CampaignLib.cloneFrozen (CampaignLib.sol:92) |
-| Issue orders: assign unit -> region, stance (FARM / HOLD / RAID) | before an epoch's order cutoff | yes | new FactionWorld contract |
-| Spend food/materials on region orders (upkeep, fortify, plant) | between epochs | yes | new |
-| Found/join a faction, set members, propose alliances | any time | membership yes, diplomacy social | new |
-| Crank an epoch | any time after cutoff | yes, permissionless | WagerEscrow.crankTournament pattern |
-| Watch replays, read tallies, diagnose, retrain | always | off-chain UI | RaceReplay events |
+| FARMER | **W6 Farm** (bar 20, coop-farming.md "Trial bar v2") | GOOD — the world's core harvest loop is exactly W6's verb | no |
+| RAIDER (plot raid) | **W6 Farm** — raiding a claimed field is harvesting someone else's plots; the verb is identical | GOOD for the verb; untested under guard pressure | no (a raid-curriculum ENTRY world is recommended, §5.4) |
+| RAIDER (haul) | **W5 Delivery** — pickup on PICKUP_ITEM 0x90, drop on BELT 0xA0 deposit (w5-delivery-world.md §b) | PARTIAL — see caveats below | a raid entry world under W5 |
+| GUARD | **none registered.** W4 certifies crate-fire; fire-at-CAR needs its own engagement curriculum (deathmatch.md Verdict; the M-DM1b TARGET bootcamp cleared the 50% propensity bar in sims, deathmatch.md:194-209) | NO PATH TODAY | **YES — "W7 Arena"** |
+| DIGGER (phase 3) | none; DIGGABLE 0xB0 has no engine row | NO PATH | yes, after the DIGGABLE row |
 
-Stance is not steering. It selects which region's race the unit enters and,
-at most, which mode row applies to it (ASSUMED design: a stance maps to a
-per-car reward row the brain ignores at eval — it only changes WORLD scoring,
-because eval races do not train). The pet plays its frozen policy.
+W5-as-raider caveats (CODE / w5-delivery-world.md):
+1. Harvest does not create an ITEM — it emits EV_HARVEST. For hauling to mean
+   stealing, stored food must be MATERIALIZED as item tiles: a region's
+   GRANARY cells render the holder's food stock as PICKUP_ITEM overlay; a
+   raider picking one up and delivering to its own deposit moves one food.
+   That is new overlay semantics (v2 module), not v1.
+2. Items do not respawn in v1 ("item consumed (v1 = no respawn)",
+   QRulesV1.sol:1196) — fine for a granary (it IS a finite stock).
+3. CARRY v1 is TABULAR-only: NN brains are blind to their holding bit (NN
+   carry sense DEFERRED, w5-delivery-world.md §e). Haulers are tabular pets.
+4. Carry worlds ship `opponentSense` OFF; the NN carry column would alias the
+   Tier-C opponent column (w5-delivery-world.md §e HAZARD). A W5-certified
+   hauler has never seen an opponent; contested hauling is untested.
+Verdict: W5 gives the haul VERB; contested stealing needs a raid curriculum
+and the granary mechanic. Plot raiding (W6) is the MVP raid.
 
-### 1.3 Roles are breeds, not emergent behavior
-
-Coop-farming measured that division of labor CAN emerge under team credit
-(#41) but is geometry-fragile: on open non-blocking fields team credit
-free-rides and individual credit is the robust arm (#47; owner ruling
-2026-09-06 "DEFAULT CREDIT = INDIVIDUAL", coop-farming.md). So the world does
-NOT rely on in-race role emergence. Roles are **certified specializations**
-(evolution-tree.md "evolution flows through Ghosts"; verb-frontier.md "The
-bloodline pattern"):
-
-| Role | Certified where | Verbs used | Kind |
-|---|---|---|---|
-| FARMER | W6 Farm (bar 20, coop-farming.md "Trial bar v2") | CONTACT on PLOT (tend/harvest), movement | 2+ |
-| GUARD | a deathmatch world (#45 config: box 5-7, hp 40-64, fairness ON) | move+FIRE at CAR, hurdle cover | 3/4 |
-| RAIDER | a carry/CTF world (EV_DELIVER, CARRY v1) + fire | CARRY pickup/deliver, move+FIRE, JUMP | 3/4 |
-| DIGGER (phase 3) | a DIGGABLE world (not yet built) | JUMP on DIGGABLE = burrow | 3/4 |
-
-A faction's "army composition" is its breeding strategy. This is the
-existing game, pointed at a map.
+**W7 Arena (guard world) — what registering it takes.** Deathmatch semantics
+are settled: nearest-car auto-aim (coneTargetDm, QRulesV1.sol:531-551);
+target choice is addable later as an action head via rules modules
+(`registerKind` + `promoteHeads`, rules-modules.md §4). The registry already
+accepts ELIMINATION specs (`WorldRegistry` validate, carHp 1..128). Missing:
+(a) authored rungs = the M-DM1b TARGET bootcamp -> #45 duel pen (box 5-7,
+hp 40-64, fairness ON, dodge OFF) -> a chokepoint rung; (b) a MEASURED Trial
+bar by the #32 blind/intended window protocol (the W5/W6 method); (c) a
+decision whether W7 roots from W4 (shooters branch in) — recommended.
 
 ---
 
 ## 2. Persistent world state on-chain
 
-### 2.1 Why a persistent map breaks the race-scoped model (CODE)
+### 2.1 Why persistence breaks the race-scoped model (CODE)
 
-- **Races are ephemeral memory sims.** `Sim` is memory-only; every overlay is
-  "Fresh per runRace call" and "the storage tile grid is NEVER mutated"
-  (QRaceEngine.sol:655, :677, :694). Crates respawn, plots reset to untended,
-  every race.
-- **Tracks are immutable.** TrackManager.addTrack is authoring-gated
-  (TrackManager.sol:101, :109) and stores tiles + BFS progress once; there is
-  no tile-write path. Max 4096 cells (TrackManager.sol:77, :114).
-- **No readout of end-of-race world state.** LastRace readouts are per-car
-  tallies only: getLastRaceDm / Harvest / Rams / Carry / Drafts
-  (QRaceEngine.sol:922-955). A world can learn "car 3 harvested 4" but not
-  "cell (5,2) is now harvested".
-- **A race is <= 100 ticks** (MAX_RACE_TICKS_BOUND, QRaceBase.sol:34) and
-  **<= 8 cars** (`require(n >= 1 && n <= 8, "cars")`, QRaceRunner.sol:385).
+- Race state is memory-only; overlays are "Fresh per runRace call" and "the
+  storage tile grid is NEVER mutated" (QRaceEngine.sol:655, :677, :694).
+- Tracks are immutable after `addTrack` (TrackManager.sol:101, :109); <= 4096
+  cells (:77).
+- LastRace readouts are per-car tallies only (QRaceEngine.sol:909-955).
+- <= 100 ticks (QRaceBase.sol:34); <= 8 cars (QRaceRunner.sol:385).
 
-So "persistent" must be built as: persistent overlay store + per-epoch race
-that seeds from it + a commit of the new overlay afterwards. There is a clean
-precedent inside the engine: the **duel overlay** is loaded from BrainStore on
-first use, mutated in-race, and committed after the race only for writable
-ids (rules-modules.md §2 "In-race duel learning without writes"). A world
-overlay is the same shape, keyed by (world, region) instead of carId.
+Precedent that fits: the DUEL OVERLAY — loaded from BrainStore on first use,
+mutated in-race, committed after the race (rules-modules.md §2). The world
+overlay is the same shape keyed by (world, region).
 
-### 2.2 Options
+### 2.2 Design (D8 approved: engine tile-state readout)
 
-| Option | Mechanism | Engine change | Cost / risk |
-|---|---|---|---|
-| **A. Track-per-epoch** | Bake region state into tile bytes; publish a NEW track each epoch (dug cell -> road, fort -> WALL/HURDLE) | none | addTrack of a region + BFS every epoch (UNMEASURED); plot sub-states (tended/ripe) are NOT tile-expressible today — plots always start untended |
-| **B. Module-seeded overlay** (recommended) | A v2 rules module, at tick 0, STATICCALL-reads a `WorldStateStore` view (modules may read any contract, rules-modules.md §3) and seeds its class overlays in-image; the runner already checkpoints class overlays between chunks (QRaceCkpt, rules-modules.md §7 item 4) | runner: one new LastRace readout of FINAL class overlays (<= 4096 B, SSTORE2) | module-only for the seed; the readout is a runner edit (owner-grade review — runner is not permissionless) |
-| C. Optimistic state commitment | Keeper posts new state root + blob; anyone can challenge by re-running the deterministic race on-chain | none in engine | the fraud proof IS a full race (31.9M); adds a dispute window + bond; overkill while races fit in chunks |
+- **Seed:** a v2 rules module, at tick 0, STATICCALL-reads the region's
+  overlay from a `WorldStateStore` (modules may read any contract,
+  rules-modules.md §3) and initializes its class overlays in-image. The
+  runner already checkpoints class overlays between chunks (QRaceCkpt,
+  rules-modules.md §7 item 4).
+- **Readout (D8):** `getLastRaceOverlay(caller)` — the final plot-state /
+  item / dug overlays of the caller's last race, one SSTORE2 blob (<= 4096
+  B). A runner/engine edit (not a permissionless module), owner-approved.
+- **Commit:** the world contract writes the blob back to WorldStateStore.
+- Rejected: track-per-epoch (plot sub-states are not tile-expressible;
+  addTrack+BFS every epoch unmeasured); optimistic state roots (the fraud
+  proof is a whole race; pointless while races fit in chunks).
 
-Recommend **B**, with A as the MVP fallback (no engine edits) for topology-only
-changes. C is only worth it if regions outgrow chunked settlement.
+### 2.3 Harvest + HP in one spec (D9 approved)
 
-### 2.3 Epochs, cranking, and orders
+CODE: the engine already arms both (`buildMode` sets `m.carHp = cfg.dmHp`
+independent of EVENT_COUNT, QRaceRunner.sol:38-51); only the registry rejects
+carHp outside ELIMINATION (WorldRegistry.sol:651-660). D9 design: allow
+`carHp > 0` with `winCondition == EVENT_COUNT` (knocked-out cars stop
+scoring; rank by tally). Gated by G-COMBO (§6) before the validator relaxes.
+
+### 2.4 Epochs, pacing, cranking — prize-less (D4, D5)
 
 ```
-epoch e:  [ORDERS open] --cutoff--> [LOCK: snapshot units, seed = f(world, e)]
-            --crank*--> per region: beginRaceRules -> stepRace(20)* -> finishRace
-            --> commit: tallies -> resource ledger; final overlay -> WorldStateStore
-            --> upkeep/decay applied lazily on first touch in epoch e+1
+region r:  [standing orders] --lock(e)--> snapshot roster, seed = f(world, r, e)
+           --crank*--> beginRaceRules -> stepRace(<=20)* -> finishRace
+           --> tallies -> food ledgers; readout -> WorldStateStore; claim update
+           --> region crankable again after MIN_EPOCH_INTERVAL (D-W1)
 ```
 
-- **Resumable races exist** (CODE: beginRace/beginRaceRules/stepRace/finishRace,
-  QRaceEngine.sol:790-825) and are bit-identical to runRace at any chunk size
-  (MEASURED, test/ResumableRace.t.sol, incl. a crate + plot EVENT_COUNT field).
-  Constraints that fit this design exactly: NON-training only
-  (`ResumableTraining`), and brains must not change while a race is open —
-  "holds for frozen clones" (rules-modules.md §7 item 4). Deployed units ARE
-  frozen clones, so both hold by construction.
-- **Only the beginning caller may step/finish** (QRaceEngine.sol:789), so the
-  FactionWorld contract is the engine caller and exposes a permissionless
-  `crankRegion(region, maxTicks)` wrapper — the WagerEscrow.crankTournament
-  shape (WagerEscrow.sol:686), whose docstring already argues "WHO cranks and
-  in how many chunks cannot change the outcome".
-- **Cranker tip: MISSING.** grep finds no tip/bounty anywhere in src/.
-  WagerEscrow relies on the interested party cranking. A shared world needs a
-  paid crank or it stalls: a per-epoch crank bounty funded from the world's
-  fee pool, paid per completed chunk. (OWNER DECISION D4.)
-- **Seed** is a pure function of (world, region, epoch) — the dailies idiom
-  (inverted-ghost.md §9 "The seed is a pure function of (world, day, track)").
-  No block-hash dependence, so no cranker can grind outcomes.
-- **Liveness:** if an epoch is not cranked by cutoff+T, the region's epoch is
-  VOID (no tallies, no upkeep charged) and the next epoch proceeds from the
-  last committed state. Never block the world on one region.
+- **Resumable races exist and fit** (QRaceEngine.sol:790-825; bit-identical
+  at any chunk size, test/ResumableRace.t.sol incl. a plot EVENT_COUNT field).
+  Non-training only and brains frozen while open — deployed units are frozen
+  clones, so both hold by construction.
+- **Only the beginning caller may step/finish**, so the world contract is the
+  engine caller and exposes permissionless `crank(region, maxTicks)` and
+  `crankMany(regions[], maxTicks)` (batching amortizes the tx overhead;
+  chunking keeps each tx <= ~11M).
+- **Who cranks with no bounty (D4):** the parties who want the region to move
+  — a raider with units parked there (its harvests only count when cranked),
+  a challenger that out-tallied the holder, a farmer whose rations are due.
+  Note: WagerEscrow now carries an in-flight per-match cranker tip
+  (`tipBps`, WagerEscrow.sol:150-160, :557) — pot-funded, so irrelevant to a
+  prize-less world; do not port it.
+- **Griefing by NOT cranking:** the holder benefits from a frozen region. Fix:
+  **claims decay by wall-clock, not by epochs** — a claim lapses if the
+  region has not completed an epoch within CLAIM_TTL (e.g. 3 x
+  MIN_EPOCH_INTERVAL). Anyone can crank; stalling a region only costs the
+  staller its claim. Nothing is locked (no money), so a dead region is inert.
+- **Seed** = pure f(world, region, epoch) (the dailies idiom, inverted-ghost.md
+  §9): the cranker cannot grind outcomes, and WHO cranks cannot change them.
+- **Pacing / fairness of "as often as cranked" (D5):**
+  - Risk: an always-online faction cranks constantly; orders take effect only
+    at lock, so the faction online at 3am reacts to a raid while the
+    defender sleeps (timezone asymmetry).
+  - Mitigations: (1) **standing orders** — every unit plays every epoch
+    whether its owner is online or not; being offline never removes you from
+    the board; (2) **per-region MIN_EPOCH_INTERVAL** (proposed 1 h) so a
+    region runs at most 24 epochs/day and redeployment has a reaction window;
+    (3) **order latency**: an order placed during epoch e applies at lock
+    e+2, so a crank-and-redeploy combo cannot hit a region twice before the
+    other side can respond. (D-W1: the owner said "as often as cranked"; the
+    interval is flagged, not assumed.)
+- **Liveness:** a region stuck mid-race (begun, not finished) can be finished
+  by anyone later — the checkpoint is stable and outcome is crank-independent.
 
-### 2.4 Gas budget (real numbers)
+### 2.5 Gas budget (real numbers)
 
-MEASURED inputs:
-- 8-NN-car GOOWEAVE (17x15 = 255 cells, neural-brain-v1.md:739), 100 ticks:
-  **31.9M one-shot**; 20-tick chunks -> 5 steps, largest **11.2M**; 25-tick
-  largest 12.6M; ~3M fixed overhead per step (rules-modules.md §7 item 4).
-- 8-car venue races 30.2 / 34.7 / 19.4M (GOOWEAVE / BOOSTGLIDE / PAIRMERGE);
-  4-NN-car heats 13.1 / 13.5 / 8.5M (DEV-NOTES.md "Chunked tournament
-  settlement").
-- Worst cold 4-car race on the largest admissible track (4096 cells) stays
-  under 24M at 100 ticks; cost ~linear in ticks (QRaceBase.sol:26-33,
-  test/GasCeiling.t.sol).
-- v>=2 modules run under a 30M STATICCALL cap (QRaceRunner.sol:671).
+MEASURED: 8-NN-car GOOWEAVE (17x15 = 255 cells), 100 ticks: **31.9M one-shot**;
+20-tick chunks -> 5 steps, largest **11.2M**; ~3M fixed per step
+(rules-modules.md §7 item 4). 8-car venues 30.2/34.7/19.4M; 4-NN-car heats
+13.1/13.5/8.5M (DEV-NOTES.md "Chunked tournament settlement"). Worst cold
+4-car on 4096 cells < 24M at 100 ticks (QRaceBase.sol:26-33). v>=2 modules
+capped at 30M per STATICCALL (QRaceRunner.sol:671).
 
-DERIVED (arithmetic on the above, not separately measured):
-- Marginal cost ~= 31.9M / (8 cars x 100 ticks) ~= **40k gas per NN car-tick**
-  (an upper bound — it includes setup); the 4-car heat gives ~33k.
-- One region epoch (8 NN units, 100 ticks) ~= 32M; chunked total is
-  <= 5 x 11.2M = 56M (the sum of chunks is not reported; bound it, then
-  measure).
-- **Max pets per region per epoch = 8** (hard cap). World capacity per epoch
-  = 8 x regions.
+DERIVED: ~40k gas per NN car-tick (31.9M / 800, upper bound incl. setup;
+heats give ~33k). One 8-unit region epoch ~32M; chunked total <= 5 x 11.2M =
+56M (sum unreported — measure). Max 8 units per region per epoch.
 
-| Regions | Units/epoch | Gas/epoch (one-shot .. chunked bound) |
+| Regions | Units/epoch | Gas per full-map epoch |
 |---:|---:|---|
-| 4 (MVP) | 32 | 128M .. 224M |
-| 16 | 128 | 0.5B .. 0.9B |
-| 64 | 512 | 2.0B .. 3.6B |
+| 4 x 4-unit (MVP) | 16 | ~52M (4 x 13M heat) |
+| 16 x 8-unit | 128 | 0.5B .. 0.9B |
+| 64 x 8-unit | 512 | 2.0B .. 3.6B |
 
-ASSUMED cost framing: the dollar cost is gasPrice x the above and belongs to
-whoever cranks. At a daily epoch this is a per-day world-level cost; at an
-hourly epoch it is 24x. **Epoch cadence is the main cost dial.** Region size
-beyond ~255 cells with 8 cars is UNMEASURED (the 4096-cell ceiling was
-measured for 4 cars); gate G-GAS in §7 measures it before any map is authored.
-
-A cheaper arm worth measuring: **4-unit regions** (2v2 or 4 farmers):
-~13M per epoch one-shot (the heat number) fits in one tx with no chunking.
+With D4 (no bounty) and D1 (gas only), every epoch is paid by a player
+cranker: a 4-unit region epoch (~13M, one tx) is the realistic unit of
+voluntary cranking. **Big maps are affordable only because each region is
+cranked independently by those who care about it** — dead regions cost
+nothing. MIN_EPOCH_INTERVAL bounds the maximum spend per region per day.
+8-car regions larger than ~255 cells are UNMEASURED (G-GAS).
 
 ---
 
@@ -218,454 +231,302 @@ A cheaper arm worth measuring: **4-unit regions** (2v2 or 4 farmers):
 
 ### 3.1 Resources
 
-| Resource | Faucet (earned only by events) | Sinks | Form |
+| Resource | Faucet (events only) | Sinks | Form |
 |---|---|---|---|
-| FOOD | EV_HARVEST tallies of the faction's units in a region epoch (CampaignLib.eventTally reads them, CampaignLib.sol:216) | region upkeep per epoch; per-unit rations (nerves); plant orders | in-world ledger, per faction, NON-transferable |
-| MATERIAL (phase 3) | a DIGGABLE (0xB0) burrow event — JUMP on DIGGABLE (l2-rules-as-data.md "The verb model"; verb-frontier.md Tier 2) | fortify orders (overlay WALL/HURDLE on claimed cells) | in-world ledger |
-| HAZARD/fire (phase 4) | none — BURNING 0x70 / FLAMMABLE 0x80 / HAZARD 0xC0 are map features and raid tools | destroys plots/fortifications in the overlay | overlay state |
+| FOOD | EV_HARVEST tallies of a faction's units (CampaignLib.eventTally, CampaignLib.sol:216) | region upkeep; unit rations; planting; pet feeding (branch H) | per-faction ledger, non-transferable |
+| MATERIAL (phase 3) | DIGGABLE burrow (JUMP on 0xB0, l2-rules-as-data.md verb model) | fortify orders (overlay WALL/HURDLE on held cells) | per-faction ledger |
+| HAZARD / fire (phase 4) | map features: HAZARD 0xC0, FLAMMABLE 0x80 / BURNING 0x70 | destroys plots / fortifications | overlay state |
 
-Reserved class bytes exist and are registerable today but play as road until
-their engine row ships ("INERT-DEGRADE", l2-rules-as-data.md ~:790-807:
-`speed()` clamps a reserved byte to 1). So a map can be authored with DIGGABLE
-and HAZARD cells NOW and gain behavior when the v2 module lands — no re-author.
+Reserved bytes are registerable today and play as road until their row ships
+("INERT-DEGRADE", `speed()` clamps to 1, l2-rules-as-data.md ~:790-807) — maps
+can be authored with them now.
 
-### 3.2 Food <-> pet hunger (the PocketGP link)
+### 3.2 Food and PocketGP hunger (D2 — both branches)
 
-CODE: PocketGP `feed` burns BYTES (`token.burn(player, SNACK_PRICE[...])`,
-PocketGP.sol:483-487); mood maps to race epsilon ("nerves", PocketGP.sol
-`_raceEpsPct`), and "Care = hunger/mood only, and it never gates play"
-(README.md:485; PocketGP.sol:23).
+CODE today: `feed` burns BYTES (PocketGP.sol:483-487); mood -> race eps
+(`_raceEpsPct`); "Care = hunger/mood only, and it never gates play"
+(README.md:485). The owner is unsure hunger survives.
 
-Design: **in-world hunger mirrors PocketGP exactly and stays in-world.** A
-unit's ration state (fed / peckish / starving from the faction's food
-ledger) sets that car's entry in `RaceCfg.raceEps` (the D5 per-car nerves
-array) for the epoch race. Starving units still deploy and play — just
-shakier, which matches the owner's no-energy-meter rule. Food never gates
-play; it tilts it.
+**Branch H — hunger stays.** Then hunger must be farmable, and this world is
+one farm:
+- `PocketGP.feedWithFood(petId)` (or a `FoodFeeder` writer PocketGP trusts)
+  refreshes satiation by spending RATION points a member claims from its
+  faction ledger (officers set a per-member ration allowance). A solo player
+  is a faction of one (factions.md §2.3), so no one is locked out.
+- It REPLACES a BYTES snack burn (SNACK_PRICE, PocketGP.sol:50) — a BYTES sink
+  bypass. Bound it: <= 1 food-feed per pet per satiation window, and food
+  feeds give base satiation only (no upgrade multiplier). BYTES feeding stays.
+- Hunger still never gates play.
 
-Cross-feeding PocketGP from world food (food -> satiation without burning
-BYTES) is tempting but creates a BYTES sink bypass and a cross-contract write
-into PocketGP. **OWNER DECISION D2.** Recommendation: keep world food
-world-local in v1.
+**Branch N — hunger removed.** Food is purely strategic, in-world:
+- upkeep (holds claims), rations (a unit's in-world nerves: fed / peckish /
+  starving -> that car's `RaceCfg.raceEps` entry, the D5 per-car nerves — the
+  exact PocketGP mood->eps mapping, relocated into the world), planting
+  (pre-tend plots via the overlay), and later fortification.
+- A starving unit still plays, just shakier — same philosophy.
 
-### 3.3 Where BYTES / CDT / USDC fit (rulings honored)
+Both branches share the same ledger; only the export hook differs. Build the
+ledger first; decide the hook when hunger's fate is ruled (D-W2).
 
-Rulings in force:
-- Protocol game fees are **USDC -> Treasury -> TransmuterSenioritySink**
-  (DEV-NOTES.md:320-329; Treasury.crank, Treasury.sol:142).
-- Community worlds charge **CDT or BYTES** fees and **never mint BYTES**
-  ("Community worlds must never mint BYTES: free, unlimited buds would make any
-  faucet a sybil farm", inverted-ghost.md §9; CommunityLoops.sol:15).
-- **No entry costs for modes/worlds**; entry costs exist only inside wagered
-  tournaments (l2-rules-as-data.md:587, owner ruling 4, 2026-09-06; deathmatch
-  go-live ruling repeats it).
-- Rake goes only to creators (l2-rules-as-data.md ruling addendum 2026-09-27).
+### 3.3 Tokens (rulings honored)
 
-Consequences for this world:
-1. **No BYTES faucet from food.** Food never converts to BYTES. The world
-   mints nothing. (If a season prize exists, it is a funded pot, the
-   CommunityLoops shape — measured receipt in, bounded slice out.)
-2. **Ruling 4 conflicts with any deployment fee.** A protocol faction world
-   that is free to enter has NO fee-based sybil gate. Options: (a) free, gated
-   by certification + per-wallet unit caps only; (b) a small USDC deploy fee
-   to Treasury (overrides ruling 4 for this world type); (c) a community
-   world type with a CDT/BYTES deploy fee into a season pot (the IG /
-   CommunityLoops pattern). **OWNER DECISION D1.**
-3. **Crank bounty funding** (§2.3) needs SOME pool. Under D1(a) it can only
-   come from Treasury yield or be absent. D4 depends on D1.
+- Deployment: gas only (D1). The world charges nothing and pays nothing.
+- No BYTES minting (community pots never mint, inverted-ghost.md §9;
+  CommunityLoops.sol:15); food never converts to any token.
+- Never wagered (D7). In-world economies are an L2 ANTI-GOAL as a grief
+  surface in wagered races (l2-rules-as-data.md:206) — kept unwagered, food
+  only buys in-world things.
+- Creator-registered faction worlds (D3) carry no fees either; a creator's
+  reward is players, like any community world without dailies.
 
-### 3.4 Anti-sybil
+### 3.4 Anti-sybil and pay-to-win (no fees available)
 
-- **Units are certified frozen clones.** A FARMER slot requires a W6-certified
-  lineage; a GUARD slot a deathmatch-certified one. Certification costs real
-  training races + the 1 USDC bud fee (DEV-NOTES.md:320) — the existing gate.
-- **Per-wallet and per-faction unit caps** (e.g. <= 3 units per wallet per
-  epoch, <= 8 per faction). Sybil wallets must each own certified lineages.
-- **Food is non-transferable and faction-scoped**, so a sybil farm cannot
-  funnel food; leaving a faction forfeits your contribution (no exit
-  liquidity to farm).
-- **Region entrant selection is deterministic**: when > 8 units order into a
-  region, admit by (claim holder first, then seeded lottery over factions,
-  one slot per faction before any second slot). Spamming units buys lottery
-  tickets, not guaranteed seats. (ASSUMED policy; tunable.)
-- Residual: a whale with many certified lineages can field more units. That
-  is skill-bought (training), not coin-bought — acceptable by the game's
-  thesis, and capped per faction.
-
-### 3.5 Avoiding pay-to-win
-
-Nothing sold for money affects an epoch race: no buyable food, no buyable
-HP, no stat upgrades (PocketGP's focus chip lowers eps, PocketGP.sol
-`_raceEpsPct` — **it must NOT apply to world units**; world nerves come only
-from world food). The only paid inputs are the ones every mode already has
-(hatch/bud fees). Wagers on world epochs are **out of scope**: the L2
-Minecraft audit lists in-world economies as an ANTI-GOAL precisely as a grief
-surface in wagered races (l2-rules-as-data.md:206). Keep the world unwagered.
+- Units must be CERTIFIED frozen clones of the role's world (W6 / W5 / W7);
+  certification costs real training races + the 1 USDC bud fee.
+- Per-wallet unit cap (e.g. 3) and per-faction per-region cap; `memberSince`
+  before lock (factions.md §2.4).
+- Admission when > 8 units order into a region: holder first, then one slot
+  per faction round-robin in seeded order, then seeded lottery.
+- Food non-transferable; leaving a faction forfeits contribution.
+- No paid input touches an epoch race: PocketGP's focus chip / tonics must
+  NOT apply to world units; world nerves come only from world rations.
 
 ---
 
-## 4. Factions
+## 4. Factions in the world
 
-### 4.1 On-chain vs social
+### 4.1 Enforced vs social
 
-| Thing | On-chain (enforced) | Social (off-chain / emergent) |
-|---|---|---|
-| Membership | faction id -> member set; founder; join/leave with a cooldown (>= 1 epoch) | recruiting, reputation |
-| Units | each unit = (owner wallet, faction, cloneId, role, region order) | which pets to breed |
-| Claims | region -> holder faction; claim rule below | borders, "spheres" |
-| Treasury | food/material ledgers; spend orders need a founder/officer | who gets rations |
-| Alliances | a mutual `ally(a,b)` flag used ONLY for entrant selection (allies do not take each other's seats) and scoring (allied units' events are not "raids") | treaties, betrayals |
-| Friendly fire | whatever the engine does (see G1) | — |
-| Raids | a RAID-stance unit in a region claimed by a non-ally; its harvests there score for its own faction | declaring war |
+Membership, roles, cooldowns come from Factions.sol (factions.md §2). The
+world adds: roster (units), standing orders, ledgers, claims, and an optional
+mutual `ally(a,b)` flag used only for admission (allies don't take each
+other's seats) and scoring (allied harvests in your region are not raids).
+Officers (Factions role) spend food and set rations. Diplomacy is social.
 
-Deliberate minimalism: diplomacy is social; the chain enforces only what the
-race and the ledgers need. No voting, no taxes, no on-chain treaties in v1.
+### 4.2 Claims, raids, defense
 
-### 4.2 Claims, raids, defense (the rules)
+- **Claim:** highest harvest tally in the region's last completed epoch AND
+  upkeep paid; lapses by CLAIM_TTL wall-clock (§2.4).
+- **Contest:** with harvest + HP (D9), a knocked-out unit stops scoring for
+  that epoch — battles matter without a new win condition; the world scores
+  from per-car tallies after `finishRace`, not the engine's rank.
+- **Raid:** a non-holder's harvests in a claimed region are credited to the
+  raider (stolen yield); later, granary hauls move stored food (§1.3).
+- **Defense:** persistent overlay (holder's plots carry tended/ripe state),
+  guards, later fortifications. Mirror-training cuts both ways by design.
 
-- **Claim:** a faction holds a region if it had the highest EV_HARVEST tally
-  there in the last committed epoch AND paid that epoch's upkeep in food.
-  (Farming = holding. Guards defend by killing/zoning raiders so they cannot
-  harvest.)
-- **Contest:** under ELIMINATION-capable rules, a unit knocked out (dmOut)
-  stops scoring for the rest of the epoch — its harvests stop. That is how
-  battles matter without a new win condition: the world scores on per-car
-  tallies read back after finishRace, not on the engine's rank order.
-- **Raid:** harvests by a non-holder in a claimed region are stolen yield —
-  credited to the raider's faction ledger (they were on the holder's plots).
-- **Defense:** the holder's advantage is the persistent overlay: its plots
-  are pre-tended/ripening (requires option B, §2.2), and phase-3 fortifications
-  shape the geometry its own guards were trained on (the mirror-training loop
-  cuts both ways: attackers can train on the same public track).
-- **Decay:** an unpaid-upkeep region reverts to unclaimed next epoch.
+### 4.3 Friendly fire and teams (D6 ON in v1; G1 for v2)
 
-### 4.3 Engine gap G1: there are no teams (CODE)
-
-- `PAYEE_TEAM` pays "EVERY car in the race" (QRaceEngine.sol:484-487); in a
-  mixed-faction region that pays enemies for your harvests.
-- `winTeamSum` is stored but "Team-sum is a scoring interpretation over these
-  per-car counts; a first-class teams[] split is the reserved CAR/ENTITY
-  PARAMS table, out of 2b scope" (QRaceRunner.sol:98-102).
-- The dm cone targets any live car (`if (j == shooter) continue;` then the
-  first car on the cell, QRulesV1.sol:543-551) — allies shoot allies.
-
-Mitigations:
-- v1 (no engine change): **ACTOR payee only** (already the owner default,
-  #47 ruling) and the world contract does faction attribution itself from
-  per-car tallies. Friendly fire stays ON and is a feature of mixed regions
-  (and a reason regions are small).
-- v2 (rules module): a `team` byte per car in the image (the reserved
-  CAR/ENTITY PARAMS `teams[]` row, l2-rules-as-data.md "The four tables" item
-  4); cone skips same-team cars; an ALLY/ENEMY distinction in the sense
-  encoder (§5). Needs a new runner input or a module-side lookup of carId ->
-  team from the world store (module STATICCALL, like §2.2 B).
+CODE: TEAM payee pays every car in the race (QRaceEngine.sol:484-487);
+teams[] is reserved-unbuilt (QRaceRunner.sol:98-102); the dm cone targets any
+live car (QRulesV1.sol:543-551). v1 accepts this: friendly fire ON, ACTOR
+payee, faction attribution in the world contract. v2 module: per-car team
+byte (looked up by the module from the world store by carId), cone skips
+same-team, ally/enemy sense.
 
 ---
 
 ## 5. Brains
 
-### 5.1 What a unit needs to sense and do
+### 5.1 Senses and actions
 
-| Need | Existing substrate | New? |
+| Need | Substrate | New? |
 |---|---|---|
-| Find/tend/harvest plots | PLOT on the route-flag alphabet, "PLOT = flag 7, zero new channels" (l2-rules-as-data.md ruling 1 note) | no |
-| Carry stolen crop home | CARRY holding bit (first internal-state sense, verb-frontier.md CARRY v1) | no |
-| Shoot enemies | move+FIRE cols 4..7, cone auto-aim (QBrainLib.sol kind 3/4) | no |
-| Take cover / flank | hurdles block fire + JUMP (deathmatch.md "What already exists") | no |
-| See rivals | D12 opponent flag 5 (scuffle-and-state-expansion.md §2) | no |
-| Tell ally from enemy | reserved "teammate-adjacent (1)" Tier-C channel (verb-frontier.md sense-bus sketch) | YES (1 ch) |
-| Know own territory / home plots | none | YES (1-2 ch, or bind to the flag alphabet like PLOT) |
-| Retreat when low HP | internal meter channel (reserved, 1 ch) | YES (1 ch) |
-| Dig | JUMP on DIGGABLE (burrow = JUMP's certified shape) | tile row only |
+| Plots | PLOT on the route-flag alphabet (flag 7, zero channels) | no |
+| Haul | CARRY holding bit (tabular-only) | no (NN sense deferred) |
+| Shoot | move+FIRE cols 4..7, nearest-car cone | no |
+| Cover / flank | hurdles block fire; JUMP | no |
+| See rivals | D12 opponent flag 5 | no |
+| Ally vs enemy | reserved "teammate-adjacent" Tier-C ch (verb-frontier.md sense-bus sketch) | 1 ch (v2) |
+| Own territory | none | 1-2 ch, or bind to the flag alphabet (v2) |
+| Low-HP retreat | reserved internal-meter ch | 1 ch (v2) |
 
-**No new action columns are needed.** RETREAT, DEFEND and PATROL are
-policies over MOVE, not verbs — the verb-frontier "free verb" argument
-(verb-frontier.md "The free-verb discovery"). Kinds 3/4 (OUT 9/10) cover the
-world. That preserves the ~3-6 remaining head slots (verb-frontier.md "THE
-CEILING") for verbs a later world genuinely needs. New sense channels: ~3-4
-of the 16 Tier-C columns (56-71), all already inside the ~10 "spoken for"
-reservations — **zero of the last ~6 unreserved channels.**
+**No new action columns.** Retreat/defend/patrol are policies over MOVE
+(verb-frontier.md "free-verb discovery"). Target choice for guards is the one
+candidate head, later (§1.3). Sense use stays inside the ~10 already-reserved
+Tier-C channels; none of the last ~6 unreserved.
 
-### 5.2 The random-weight trap for new senses (CODE + ASSUMED)
+### 5.2 New senses enter through buds only (CODE + ASSUMED)
 
-`initModel` initializes EVERY W1 row, including currently-inactive columns,
-to random [-8,7] (QBrainLib.sol:164-181); inactive columns are never trained.
-So lighting a new column under an already-certified brain injects untrained
-random weights into its hidden layer (ASSUMED harm; not measured). Rules:
-1. Prefer binding new affordances to EXISTING channels (the PLOT/flag-7 trick,
-   X-AFF showed affordance-shaped reuse is byte-identical, l2-rules-as-data.md
-   "MEASURED X-AFF").
-2. Where a new channel is unavoidable, units enter as **BUDS that train a
-   youth arc with the sense on** (the branch = fresh youth, evolution-tree.md
-   "Why raising a branch works"), never by switching the sense on for an
-   existing pet. Plasticity law #19: post-certification training destroys,
-   so there is no "retrain the adult" path anyway.
+`initModel` fills every W1 row, including inactive columns, with random
+[-8,7] (QBrainLib.sol:164-181). Lighting a new column under a certified brain
+injects untrained weights (ASSUMED harm). Rules: bind new affordances to
+existing channels where possible (X-AFF: affordance reuse was byte-identical,
+l2-rules-as-data.md); otherwise the sense is on only in v2 curriculum worlds,
+so buds learn it in a youth arc. The plasticity law (#19) forbids retraining
+adults anyway.
 
-### 5.3 Mapping onto rules modules (rules-modules.md)
+### 5.3 Rules modules
 
-- The world pins a rules version in its ModeSpec (`rulesVersion`,
-  WorldRegistry.sol ModeSpec; rules-modules.md §7.1). MVP: **v1** (no new
-  senses, no teams, ACTOR payee). Full: **v2 `QRulesFactions`** (teams, ally/
-  enemy sense, territory sense, seeded overlay, combined harvest + HP).
-- **Buds-only writes protect every existing pet.** A v2 world binds only fresh
-  buds/clones (`bindRules`, QRaceEngine.sol:755; `isFresh`, BrainStore.sol:243);
-  the write gate means a v2 race never writes a v1 pet
-  (`test_other_version_never_writes_a_v1_pet`). World epochs are non-training,
-  so they write nothing except the duel overlay — and only for bound ids.
-- **Training for a v2 faction role happens in v2 curriculum worlds**
-  (CommunityCampaign pins the world's version for bud/train/trial,
-  rules-modules.md §7.1). Resumable races refuse training, so the world
-  itself can never be a training venue — which is the right shape.
-- A v2 learner is only needed if v2 changes the reward model or image layout
-  (`setLearner`, BrainStore.sol:169; rules-modules.md §4a). If v2 only adds
-  senses + team masking on the v1 image layout, the linked BrainLearner may
-  suffice (ASSUMED; verify in the v2 build — the learner reads v1 reward rows,
-  rules-modules.md §4a item 2).
-- Promotion: if a later phase does add a verb (e.g. SWAP or BLOCK), the path
-  is `registerKind` + `setKindOps` + `promoteHeads` (BrainStore.sol:158, :178,
-  :335) — trunk and existing columns byte-exact, new column 0.
+- World ModeSpec pins `rulesVersion` (rules-modules.md §7.1). MVP: v1. Full:
+  v2 `QRulesFactions` (seeded overlay, granary items, teams, new senses).
+- Buds-only writes: a v2 world binds only fresh buds/clones (`bindRules`,
+  QRaceEngine.sol:755; `isFresh`, BrainStore.sol:243); a v2 race never writes
+  a v1 pet (`test_other_version_never_writes_a_v1_pet`). World epochs are
+  non-training, so they write nothing but bound duel overlays.
+- v2 roles are trained in v2-pinned curriculum worlds (CommunityCampaign pins
+  per world). If v2 keeps the v1 image layout and reward rows, the linked
+  BrainLearner may suffice; otherwise `setLearner` (BrainStore.sol:169).
 
-### 5.4 Role curricula (what players build)
+### 5.4 Role curricula
 
-| Role | Curriculum shape | Measured basis |
+| Role | Curriculum | Basis |
 |---|---|---|
-| FARMER | W6 rungs -> faction farm rungs with plots on the route (content law: "crops must sit on the route", coop-farming.md #41) | W6 bar 20, intended per-bud means 26-40 (coop-farming.md v2 table) |
-| FARMER-under-fire | farm rungs with a SCRIPTED harasser ghost (kind 255, rules-modules.md §6) crossing the field | UNMEASURED — gate P1-B |
-| GUARD | dm pen (box 5-7) -> crate-baited arena -> chokepoint rung | fire-at-CAR is the gate (deathmatch.md Verdict; M-DM1b) |
-| RAIDER | CTF/carry rungs (EV_DELIVER) with guards as scripted ghosts | CARRY v1 closes the pickup->deliver loop |
+| FARMER | W6 rungs -> faction farm rungs, plots on the route (#41 content law) | W6 bar 20; per-bud means 26-40 |
+| FARMER-under-fire | + SCRIPTED harasser ghost (kind 255, rules-modules.md §6) | UNMEASURED (P1-B) |
+| RAIDER (plot) | W6 bud -> raid entry world: enemy field + SCRIPTED guard patrol | UNMEASURED |
+| RAIDER (haul) | W5 bud -> granary entry world (needs v2 granary) | W5 bar 12 (uncontested) |
+| GUARD | W4 shooter -> **W7 Arena** (TARGET bootcamp -> #45 pen -> chokepoint) | M-DM1b propensity cleared in sims; no Trial bar |
 
-The SCRIPTED kind is the key tool: it gives curriculum authors a
-reproducible adversary without the D12 "mutual adaptation" trap (sparring
-partners learn EACH OTHER, §3b).
+SCRIPTED adversaries give reproducible opponents without D12 mutual
+adaptation (sparring partners learn each other, §3b).
 
 ---
 
-## 6. What exists vs what is missing
+## 6. Exists vs missing
 
-| Piece | Status | Where |
-|---|---|---|
-| Plots + harvest + EVENT_COUNT | EXISTS | QRaceBase.sol P_* / EV_HARVEST; coop-farming.md |
-| DM HP, car-target cone, elimination, dodge | EXISTS | deathmatch.md; QRulesV1.sol coneTargetDm |
-| RAM, CARRY, DRAFT | EXISTS | verb-frontier.md MEASURED sections |
-| Per-car tally readouts | EXISTS | QRaceEngine.sol:909-955 |
-| Resumable chunked races | EXISTS (non-training) | QRaceEngine.sol:790-825; test/ResumableRace.t.sol |
-| Permissionless rules modules + world pin | EXISTS | QRaceEngine.sol:731; WorldRegistry ModeSpec.rulesVersion |
-| Frozen clones, buds, bind-while-fresh | EXISTS | CampaignLib.sol:84-100; BrainStore.isFresh |
-| SCRIPTED adversaries | EXISTS | rules-modules.md §6 |
-| Reserved tile classes (inert) | EXISTS | TileTable reserved 0x50-0xC0 |
-| Fee pots (CDT/BYTES, no mint) | EXISTS | CommunityLoops.sol; InvertedGhost.sol |
-| **FactionWorld contract** (map, epochs, orders, ledgers, claims, factions) | MISSING | new, engine caller |
-| **WorldStateStore** (per-region overlay) | MISSING | new |
-| **Final-overlay readout** after finishRace | MISSING | runner/engine edit (G2) |
-| **Cranker bounty** | MISSING | FactionWorld (D4) |
-| **teams[] / friendly-fire mask / ally sense** | MISSING | v2 module (G1) |
-| **Harvest + HP in one ModeSpec** | FORBIDDEN by registry: non-ELIMINATION modes must have carHp 0 (WorldRegistry.sol:651-660) | registry extension or FactionWorld builds RaceCfg directly (G3) |
-| DIGGABLE / HAZARD / BURNING engine rows | MISSING (inert-degrade) | v2 module |
-| Region entrant admission policy | MISSING | FactionWorld |
-
-G3 detail (CODE): the engine's `buildMode` sets `m.carHp = cfg.dmHp` and
-`entityFireRow = dm` independently of `winCond == EVENT_COUNT`
-(QRaceRunner.sol:38-51), so a RaceCfg with both harvest and HP is
-expressible at the engine; only the registry validator rejects it. Whether
-the v1 rules behave sensibly with both armed is UNMEASURED. The FactionWorld
-can build its RaceCfg directly (it is an engine caller, like WagerEscrow)
-rather than via a registry ModeSpec — but then it bypasses registry
-validation and must carry its own bounds.
+| Piece | Status |
+|---|---|
+| Plots/harvest/EVENT_COUNT; DM HP + nearest-car cone; CARRY/RAM/DRAFT | EXISTS |
+| Per-car tally readouts; resumable chunked races; rules modules + pin | EXISTS |
+| Frozen clones; buds; bind-while-fresh; SCRIPTED kind | EXISTS |
+| Reserved tile classes (inert-degrade) | EXISTS |
+| W6 Farm, W5 Delivery worlds | REGISTERED |
+| **Factions.sol** | MISSING — factions.md |
+| **W7 Arena (guard) world** | MISSING — content + measured bar |
+| **FactionWorld** (map, roster, orders, ledgers, claims, cranks) | MISSING |
+| **WorldStateStore** | MISSING |
+| **Final-overlay readout** (D8) | MISSING, approved |
+| **Registry harvest + HP** (D9) | MISSING, approved; gated by G-COMBO |
+| **v2 module**: teams, granary items, senses, DIGGABLE/HAZARD rows | MISSING |
+| PocketGP food hook (branch H only) | MISSING, conditional |
 
 ---
 
-## 7. Phased plan (each phase has a falsifiable gate, stated BEFORE running)
+## 7. Phased plan (gates stated before running; sims = FOUNDRY_PROFILE=sims)
 
-Every gate below is a *Sim harness (FOUNDRY_PROFILE=sims), rotating seeds,
-the #32 grind protocol where a bar is set. Numbers in the gates are the
-pass/fail lines; if a gate fails, the phase stops and the memo records the
-retirement (membrane-research-methodology: retirement is a result).
+Prerequisites from factions.md: F0 (Factions.sol) and F2 (free co-op venue,
+whose race loop the battle world reuses).
 
-### Phase 0 — measurements only, no contracts (sims)
+### Phase 0 — measurements, no contracts
 
-- **G-GAS:** 8 frozen NN units, 100 ticks, on candidate region sizes 255 /
-  576 / 1024 cells, rules v1, plots + dm armed. PASS iff the largest 20-tick
-  chunk <= 15M and the one-shot <= 60M at 576 cells. Sets the max region size.
-- **G-COMBO (G3):** the engine's harvest + dmHp combination on v1. PASS iff
-  the replay is deterministic across chunk sizes 1/7/all (ResumableRace
-  referee) AND knocked-out cars stop harvesting (tally frozen at dmOut).
-- **G-STRANGER (the science gate):** GUARD buds (dm-certified) vs RAIDER buds
-  trained against SCRIPTED guards, then matched against NEVER-MET learned
-  opponents. PASS iff raider harvests under a stranger guard are >= 50% of
-  harvests under the scripted guard it trained against, over >= 8 buds x 40
-  seeds. FAIL means D12's generalization failure (§3b) extends to combat and
-  the world must use SCRIPTED/ghost defenders only (see Risks R1).
+- **G-GAS:** 8 frozen NN units, 100 ticks, plots + dm armed, on 255 / 576 /
+  1024 cells. PASS iff largest 20-tick chunk <= 15M and one-shot <= 60M at 576.
+- **G-COMBO (D9):** harvest + dmHp on v1. PASS iff bit-identical across chunk
+  sizes 1/7/all AND a knocked-out car's tally is frozen at dmOut.
+- **G-W7 (guard world bar):** W7 Arena content; #32 protocol, >= 5 buds/arm x
+  40 seeds. PASS iff blind worst < intended per-bud minima (a grind-proof bar
+  exists) AND fire-at-car propensity >= 50% of aligned ticks on the trial.
+- **G-STRANGER:** raiders trained vs SCRIPTED guards, then vs never-met W7
+  guards. PASS iff harvests vs strangers >= 50% of harvests vs the scripted
+  guard (>= 8 buds x 40 seeds). FAIL -> defenders are posted ghosts (R1).
 
-### Phase 1 — MVP: "Four Fields" (v1 rules, no engine edits)
+### Phase 1 — "Four Fields" MVP (v1 rules + D9 registry; no overlay yet)
 
-Scope: FactionWorld with 4 regions (GOOWEAVE-scale, <= 255 cells), 4 units per
-region (2 factions x 2, one tx per epoch, no chunking: ~13M per the heat
-number), daily epochs, ACTOR payee, food ledger, upkeep, claims, orders,
-permissionless crank. Region state via option A (track-per-epoch) only if
-topology must change; otherwise stateless plots (reset each epoch) — the
-persistence in MVP is the LEDGER and the CLAIM, not the map.
+4 regions (<= 255 cells), 4 units each (one tx/epoch ~13M), standing orders,
+MIN_EPOCH_INTERVAL, claim TTL, ACTOR payee, friendly fire ON, food ledger
+(branch-neutral). Persistence = ledgers + claims only; plots reset per epoch.
+- **P1-A farmer under raid:** PASS iff farmer harvests/epoch >= 60% of its
+  no-raider baseline AND raider mean >= 1 (40 seeded epochs). >= 95% = raids
+  cosmetic (redesign geometry); < 30% = farming unviable.
+- **P1-B curriculum pays:** harasser-trained farmers beat plain W6 farmers by
+  >= 20% per-bud mean under the same raider.
+- **P1-C guards matter:** FARMER+GUARD holds vs 2 raiders in >= 60% of
+  epochs; FARMER+FARMER in <= 40%.
+- **P1-D economy closes:** 30-epoch, 4-faction agent sim — no faction stock
+  > 10x upkeep; every active faction pays upkeep in >= 70% of epochs.
+- **P1-E pacing:** replay a 7-day epoch log with one faction cranking at
+  MIN_EPOCH_INTERVAL and one cranking once/day with standing orders only.
+  PASS iff the once/day faction's harvest share is >= 40% given equal rosters
+  (online-ness must not dominate).
 
-- **P1-A (farmer sustains under raid):** a W6-certified FARMER alone in its
-  region vs one learned RAIDER. PASS iff the farmer's mean harvests/epoch
-  >= 60% of its no-raider baseline over 40 seeded epochs AND the raider's
-  mean >= 1 (both roles matter). If the farmer is unaffected (>= 95%), raids
-  are cosmetic -> redesign region geometry; if < 30%, farming is unviable.
-- **P1-B (farmer-under-fire curriculum pays):** buds trained with the SCRIPTED
-  harasser curriculum vs plain W6 buds, same raider. PASS iff the
-  harasser-trained arm's per-bud mean harvests beat the plain arm by >= 20%
-  (the teacher thesis: a curriculum choice must be worth making).
-- **P1-C (guards matter):** holder fields FARMER + GUARD vs FARMER + FARMER
-  against 2 raiders. PASS iff the guard arm holds the claim (>= highest tally)
-  in >= 60% of epochs and the double-farmer arm in <= 40%. If double-farmer
-  wins, combat is irrelevant and the world is just farming.
-- **P1-D (economy closes):** a 30-epoch agent sim of 4 factions with the
-  proposed upkeep. PASS iff food supply is neither monotone-exploding (no
-  faction's stock > 10x upkeep by epoch 30) nor extinct (every active faction
-  can pay upkeep in >= 70% of epochs).
+### Phase 2 — persistence + teams (v2 module; D8 readout)
 
-### Phase 2 — persistence + teams (v2 rules module `QRulesFactions`)
+- **P2-A safety:** v1 worlds/pets byte-identical with v2 registered (DemoParity
+  8/8; RulesModules + RulesPinning green); seed -> race -> readout -> seed
+  round-trips bit-identical at chunk sizes 1/7/20/all.
+- **P2-B persistence matters:** carry-over holder out-harvests a reset holder
+  by >= 25%, else cut the overlay (keep ledgers).
+- **P2-C ally sense:** team-masked 4v4, ally channel on vs off (>= 5 buds/arm):
+  friendly-fire hits drop >= 50% and team harvests rise.
+- **P2-D granary haul:** a W5-rooted hauler on the raid entry world moves
+  >= 1 food/epoch against a SCRIPTED guard in >= 50% of epochs.
+- **P2-E gas:** 16-region epoch <= 16 x G-GAS budget x 1.1.
 
-Scope: option B seeded overlays + final-overlay readout (G2), team byte +
-friendly-fire mask + ally/enemy sense (G1), 8-unit regions, chunked cranking
-with bounty (D4), 16 regions.
+### Phase 3 — materials + fortification; creator-registered worlds (D3)
 
-- **P2-A (byte-exact safety):** v1 worlds and pets byte-identical with v2
-  registered (DemoParity 8/8; RulesModules + RulesPinning suites green);
-  overlay seed -> race -> readout -> seed round-trips bit-identical across
-  chunk sizes 1/7/20/all.
-- **P2-B (persistence matters):** a holder whose plots carry over tended/ripe
-  state vs one starting untended. PASS iff the carry-over holder's harvests
-  per epoch exceed the reset holder's by >= 25% (otherwise persistence is
-  cost without gameplay — cut it and keep ledgers only).
-- **P2-C (ally sense teaches coordination):** mixed 4v4 with team masking,
-  buds trained with the ally channel on vs off. PASS iff friendly-fire hits
-  drop >= 50% and team harvests rise, over >= 5 buds per arm.
-- **P2-D (gas):** 16-region epoch sum <= the G-GAS budget x 16 x 1.1.
-
-### Phase 3 — materials + fortification
-
-Scope: DIGGABLE burrow event -> MATERIAL; fortify orders place WALL/HURDLE in
-the overlay on held cells (movement-blocking from overlay = v2 module).
-
-- **P3-A:** a DIGGER bud certifies on a DIGGABLE world (bar set by the
-  blind/intended window protocol, coop-farming.md v2 method).
-- **P3-B (fortification is real):** a hurdle-fortified choke reduces raider
-  harvests by >= 30% vs the unfortified map against raiders trained on the
-  UNFORTIFIED copy, and by <= 15% against raiders mirror-trained on the
-  fortified copy (the counterplay loop exists — fortifying is not a win
-  button).
+- **P3-A:** a DIGGER bud certifies on a DIGGABLE world (blind/intended window).
+- **P3-B:** fortified choke cuts raiders trained on the UNFORTIFIED copy by
+  >= 30%, and mirror-trained raiders by <= 15% (counterplay exists).
+- **P3-C creator worlds:** `registerFactionWorld(regions[], spec)` reuses
+  Workshop publish gates (the anti-spam that replaced world fees,
+  l2-rules-as-data.md fee-removal note). PASS iff a creator map passes the
+  G-GAS region bound at registration (reject oversize regions on-chain).
 
 ### Phase 4 — hazards, fire, seasons
 
-Scope: HAZARD shove-into-hazard (which also unblocks RAM line-denial,
-verb-frontier.md "RAM x DM" laws), FLAMMABLE/BURNING plot destruction by
-FIRE, season resets + funded season pot (D1-dependent).
-
-- **P4-A:** re-measure RAM line-denial with HAZARD per verb-frontier.md's own
-  gate; adopt only if it moves claims (P1-C metric) by >= 10pp.
-- **P4-B:** a season of >= 30 epochs on testnet with >= 4 real factions:
-  PASS iff no single faction holds > 60% of regions for > 50% of the season
-  (the map does not snowball).
+- **P4-A:** RAM line-denial re-measured with HAZARD (verb-frontier.md "RAM x
+  DM" gate); adopt iff P1-C claim hold moves >= 10pp.
+- **P4-B:** testnet season (>= 30 epochs, >= 4 real factions): no faction holds
+  > 60% of regions for > 50% of the season.
 
 ---
 
-## 8. Risks and open questions
+## 8. Risks
 
-### Risks
-
-- **R1 Stranger combat does not transfer.** D12: sparring skill vs never-met
-  opponents 53.9% (< sense-off 65.7%) (scuffle-and-state-expansion.md §3b).
-  If G-STRANGER fails, learned-vs-learned combat is noise and factions reduce
-  to "who bred better farmers". Fallback: defenders are posted SCRIPTED/BRAIN
-  ghosts (the InvertedGhost GhostSpec idiom) and raiders train against them —
-  a PvE-shaped defense with PvP-shaped offense.
-- **R2 Fire-at-car is rare.** Bare-car hits are scarce without an engagement
-  curriculum (deathmatch.md Verdict); the #45 duel is a fire-trade staredown,
-  and contact verbs are no-ops against a ranged win condition
-  (verb-frontier.md :508-518). Battles may be boring in open fields —
-  geometry (chokepoints, plots on the line of fire) must force engagement.
-- **R3 Snowballing.** Held regions yield food, food pays upkeep, upkeep keeps
-  claims. Counter: upkeep scales with regions held; raids steal yield;
-  seasons reset (P4-B measures it).
-- **R4 Gas/liveness.** 64 regions ~2-3.6B gas per epoch (§2.4). Without a
-  bounty nobody cranks. Epoch cadence + region count must be chosen from
-  G-GAS, not from ambition.
-- **R5 Team credit free-riding.** #47: on open non-blocking geometry team
-  credit collapses to free-riders. Keep ACTOR payee; attribute to factions in
-  the world contract.
-- **R6 Random-weight injection** when a new sense column lights (§5.2).
-- **R7 Economy creep.** Every "let food buy X" request pulls toward the
-  in-world economy the L2 audit calls an ANTI-GOAL (l2-rules-as-data.md:206).
-  Food buys only upkeep, rations, plantings, fortifications. Never tokens.
-- **R8 Grief/collusion.** Alt-factions can "lose" to feed a main (throwing
-  epochs). Non-transferable food + per-region one-slot-per-faction-first
-  admission limit it; it is not eliminated.
-- **R9 Mirror-training asymmetry.** Region tracks are public, so attackers
-  can always train on the defender's terrain. That is intended (teacher
-  thesis) but means the defender's only edge is persistence + fortification
-  — P2-B / P3-B must show that edge is real.
-
-### OWNER DECISIONS
-
-- **D1 — Entry cost vs ruling 4.** Ruling 4 (2026-09-06): no entry costs for
-  modes/worlds. A faction world with deploy fees overrides it. Options: (a)
-  free, certification + unit caps as the only sybil gate; (b) USDC deploy fee
-  -> Treasury (protocol world); (c) community world type with CDT/BYTES
-  deploy fee -> season pot (CommunityLoops shape, never mints). *Recommend (a)
-  for MVP, (c) if creators may host faction worlds.*
-- **D2 — Does world food feed PocketGP hunger?** Cross-feeding bypasses the
-  BYTES snack sink (PocketGP.sol:483-487). *Recommend no: world-local nerves
-  only.*
-- **D3 — Protocol-run or creator-registrable world type?** A registrable type
-  puts creator rake / owner-fee questions back on the table (rake only to
-  creators, 2026-09-27; IG ownerFeeBps uncapped). *Recommend protocol-run MVP
-  with one map; open the type after P1 passes.*
-- **D4 — Crank bounty source.** None exists in src/. Treasury yield, a world
-  fee pool (needs D1 b/c), or no bounty (players who care crank). *Recommend a
-  small per-chunk bounty from whatever pool D1 creates; void epochs otherwise.*
-- **D5 — Epoch cadence.** Daily (aligns with dailies, cheapest) vs hourly
-  (livelier, 24x gas). *Recommend daily.*
-- **D6 — Friendly fire in v1.** Engine has no teams (G1). Accept friendly fire
-  in MVP (mixed regions small, factions separated by admission), or delay
-  combat until v2 teams. *Recommend accept; it is honest to the engine.*
-- **D7 — Wagering world epochs.** *Recommend never* (L2 anti-goal, R7).
-- **D8 — Engine edits.** G2 (final-overlay readout) is a runner/engine edit,
-  not a permissionless module. Approve the edit lane before Phase 2.
-- **D9 — Registry extension for harvest + HP (G3)**, or let FactionWorld
-  build RaceCfg directly with its own bounds. *Recommend the latter until a
-  second consumer wants the combo.*
-
-### Open questions (research, no owner input needed)
-
-1. Does a unit's reliability under raid pressure (P1-A) correlate with its
-   W6 Trial score? If yes, certification is a sufficient admission filter.
-2. Is there a stable mixed strategy (farmer:guard ratio) per region
-   geometry? If P1-C shows one, geometry is the design surface for balance.
-3. Can division of labor emerge WITHIN a faction's units in one region under
-   ACTOR credit on blocking geometry (#41 conditions)? Nice-to-have, not
-   load-bearing.
-4. Is the linked v1 BrainLearner sufficient for v2 curriculum training if v2
-   only adds senses + team masking (§5.3)?
-5. addTrack + BFS gas for a 255- and 1024-cell region (option A cost).
+- **R1 stranger combat** does not transfer (§3b) -> ghost defenders fallback.
+- **R2 fire-at-car rarity** outside a bootcamp curriculum (deathmatch.md
+  Verdict); contact verbs are no-ops vs ranged win conditions
+  (verb-frontier.md:508-518). Geometry must force engagement.
+- **R3 snowball** — upkeep scales with regions held; claim TTL; seasons.
+- **R4 voluntary cranking dies** on a quiet map. Acceptable: nothing is
+  locked; a dead region is inert. Watch the fraction of regions cranked/day.
+- **R5 team-credit free-riding** (#47) — keep ACTOR payee.
+- **R6 random-weight injection** from new senses (§5.2).
+- **R7 economy creep** toward the L2 anti-goal; food buys only in-world
+  things (+ base feeding in branch H).
+- **R8 throw-epochs collusion** — non-transferable food and round-robin
+  admission limit it; not eliminated.
+- **R9 timezone asymmetry** under crank-driven epochs (§2.4; P1-E).
+- **R10 W5 haulers are tabular and never saw opponents** (§1.3).
 
 ---
 
-## 9. References (read for this memo)
+## 9. Owner decisions
 
-README.md (architecture; "Game-design notes"; :485 care rule) ·
-research/coop-farming.md (#41, #47, W6 bar v2, :137-140 no free venue) ·
-research/deathmatch.md (Verdict; #45 config; go-live ruling) ·
-research/l2-rules-as-data.md (verb model; four tables; Minecraft audit :192-222;
-owner rulings :568-600; inert-degrade reserved classes) ·
-research/rules-modules.md (§2-§4a, §6 SCRIPTED, §7 resumable races, §7.1
-pinning) · research/verb-frontier.md (budget, free verbs, Tier 1/2, sense-bus
-sketch, RAM x DM laws) · research/scuffle-and-state-expansion.md (§2 D12,
-§3b stranger failure) · research/evolution-tree.md · research/training-levers.md ·
-research/economy-inputs-design.md (stake sense DEFERRED) ·
-research/inverted-ghost.md (§4 pot, §9 dailies, no-mint rule) ·
-research/DEV-NOTES.md (2026-09-27 rulings; gas numbers) ·
-research/OPEN-QUESTIONS.md (rulings #7-#11) ·
-src/QRaceEngine.sol, src/QRaceRunner.sol, src/QRaceBase.sol, src/QRulesV1.sol,
-src/QBrainLib.sol, src/BrainStore.sol, src/WorldRegistry.sol,
-src/CampaignLib.sol, src/CommunityCampaign.sol, src/CommunityLoops.sol,
-src/PocketGP.sol, src/TrackManager.sol, src/Bytes.sol, src/Treasury.sol.
+RULED (2026-09-28): D1 deploy = gas only · D2 food may feed hunger; hunger's
+survival undecided -> both branches designed (§3.2) · D3 both protocol-run and
+creator-registered faction worlds · D4 no crank funding · D5 epochs advance as
+cranked · D6 friendly fire ON in v1 · D7 never wagered · D8 tile-state
+readout approved · D9 registry harvest + HP approved.
+
+STILL OPEN:
+- **D-W1 MIN_EPOCH_INTERVAL** per region (proposed 1 h) + order latency
+  (proposed lock e+2) — refines D5; P1-E measures the need.
+- **D-W2 PocketGP hunger: keep (branch H) or remove (branch N).**
+- **D-W3 Register W7 Arena** as a protocol campaign world (rooted from W4)?
+  Required for any guard role.
+- **D-W4 Granary mechanic** (food as PICKUP_ITEM stock) — the only way W5
+  hauling means stealing.
+- **D-W5 Claim TTL** (proposed 3 x MIN_EPOCH_INTERVAL).
+- **D-W6 Per-wallet unit cap** (proposed 3) and admission order (§3.4).
+- **D-W7 Creator faction worlds' limits** — max regions, allowed ModeSpec
+  rows, whether creators may pin their own v2 modules.
+- Faction-primitive decisions D-F1..D-F5: see research/factions.md §6.
+
+---
+
+## 10. References
+
+README.md (:485 care rule) · research/factions.md · research/coop-farming.md
+(#41, #47, W6 v2 bar, :137-140) · research/w5-delivery-world.md (§b content,
+§e NN carry sense + opponent alias) · research/deathmatch.md (Verdict, M-DM1b,
+#45) · research/l2-rules-as-data.md (verb model, four tables, :206 anti-goal,
+:587 ruling 4, inert-degrade) · research/rules-modules.md (§2-§4a, §6, §7,
+§7.1) · research/verb-frontier.md · research/scuffle-and-state-expansion.md
+(§3b) · research/evolution-tree.md · research/training-levers.md ·
+research/inverted-ghost.md (§4, §9) · research/DEV-NOTES.md ·
+research/OPEN-QUESTIONS.md · script/RegisterWorlds.s.sol · src/QRaceEngine.sol,
+QRaceRunner.sol, QRaceBase.sol, QRulesV1.sol, QBrainLib.sol, BrainStore.sol,
+WorldRegistry.sol, CampaignLib.sol, CommunityCampaign.sol, CommunityLoops.sol,
+PocketGP.sol, TrackManager.sol, WagerEscrow.sol, Standings.sol.
