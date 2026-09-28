@@ -1,6 +1,6 @@
 # Global Senior Tranche — Design Memo
 
-**Date:** 2026-09-27 · **Branch:** `claude/blissful-mendel-6k25wq`
+**Date:** 2026-09-27 · **Branch:** `feat/global-senior-tranche` (merged to master via PR #6, `953c861d`)
 **Owner ruling this implements (2026-09-27):** *"A deposit with no tranche chosen
 should become a GLOBAL SENIOR tranche position that auto-grows as assets are
 added — senior exposure across every listed collateral asset; when a new asset is

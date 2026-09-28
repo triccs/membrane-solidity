@@ -1276,7 +1276,7 @@ Needs an ignore-or-restore decision — deliberately not improvised.
 
 ---
 
-### 🟢 GLOBAL SENIOR TRANCHE landed on `claude/blissful-mendel-6k25wq` (2026-09-27/28) — retro (N11)
+### 🟢 GLOBAL SENIOR TRANCHE landed on `feat/global-senior-tranche` → master via PR #6 (2026-09-27/28) — retro (N11)
 
 Ruling: untranched deposit ⇒ global senior position that auto-grows as assets
 are added. Memo `docs/GLOBAL-SENIOR-TRANCHE-DESIGN.md` (§11 = review ledger).
