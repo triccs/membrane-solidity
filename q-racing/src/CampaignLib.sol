@@ -132,12 +132,26 @@ library CampaignLib {
         cfg = ModeCfgLib.applyMode(cfg, m);
     }
 
+    /// NO-CONTACT ghost (research/inverted-ghost.md §10, MEASURED 2026-09-28):
+    /// the head-to-head ghost is a true non-colliding "ghost car". With contact,
+    /// a SCRIPTED ghost's race was decided by the start-cell duel (a lost duel
+    /// derails the script: the optimal script was a ~54% coin for EVERY
+    /// finishing arm, and an authored duel stream made it unbeatable, 0/800),
+    /// and BRAIN ghost duels were blank-vs-blank coin flips (duel brains are
+    /// never inherited). D15 no-contact over the whole track (every tile is
+    /// within 255 of the finish on par <= 254 tracks) removes contention, so
+    /// each car runs its own race and the ghost is a pure time/skill target.
+    uint8 internal constant GHOST_NO_CONTACT_TILES = 255;
+
     /// One HEAD-TO-HEAD ghost Trial race's cfg: bud (car 0) vs frozen ghost
-    /// (car 1), both at production nerves, eval only. noLearnMask 3 freezes BOTH
-    /// duel brains (the movement Q is already frozen by training == false), so a
-    /// ghost trial never writes the bud or the ghost. nnExtInputs is on if EITHER
-    /// car is NN (every NN brain in this codebase is raised with the world-channel
-    /// senses on; the flag has no effect on tabular cars).
+    /// (car 1), both at production nerves (eps 4 — measured: an eps-0 ghost is
+    /// a different, harder ghost than the one its poster calibrated), eval
+    /// only, NO CONTACT (GHOST_NO_CONTACT_TILES). noLearnMask 3 still freezes
+    /// both duel brains (defense in depth; no duel can occur). The movement Q
+    /// is frozen by training == false, so a ghost trial never writes the bud
+    /// or the ghost. nnExtInputs is on if EITHER car is NN (every NN brain in
+    /// this codebase is raised with the world-channel senses on; the flag has
+    /// no effect on tabular cars).
     function ghostTrialCfg(uint16 maxTicks, bool anyNN, uint32 seed, WorldRegistry.ModeSpec memory m)
         internal
         pure
@@ -149,8 +163,9 @@ library CampaignLib {
         cfg.maxTicks = maxTicks;
         cfg.nnExtInputs = anyNN;
         cfg.seed = seed;
-        cfg.duelGame = 1;    // D17 Lane Blotto (the WorldLoops/PocketGP settle duel)
+        cfg.duelGame = 1;    // D17 Lane Blotto (inert: no contact, see below)
         cfg.noLearnMask = 3; // freeze both duel brains
+        cfg.noContactTiles = GHOST_NO_CONTACT_TILES; // non-colliding ghost car
         cfg = ModeCfgLib.applyMode(cfg, m);
     }
 

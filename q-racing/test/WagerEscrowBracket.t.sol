@@ -14,6 +14,7 @@ import {QRaceEngine} from "../src/QRaceEngine.sol";
 import {Bytes} from "../src/Bytes.sol";
 import {WagerEscrow, IWorkshopPublisher, IWorldRegistryView} from "../src/WagerEscrow.sol";
 import {TrackData} from "../script/TrackData.sol";
+import {QRulesV1Duel} from "../src/QRulesV1Duel.sol";
 
 contract NoPub {
     function publisherOf(uint256) external pure returns (address, uint64, bool) { return (address(0), 0, false); }
@@ -228,5 +229,137 @@ contract WagerEscrowBracketTest is Test {
         vm.roll(uint256(tb2) + 1);
         escrow.settleMatch(tid, 0);
         assertEq(uint8(_status(tid)), uint8(WagerEscrow.Status.Settled));
+    }
+
+    // ============================================ tie-break: best-of-3 duel
+    // Owner ruling 2026-09-28: a TIED 1v1 bracket race is decided by a
+    // best-of-3 duel of the two frozen clones' duel brains (engine duelOnce,
+    // the content's duel game, bo3 on, noLearnMask 3), seeded from the match's
+    // committed seed — no longer a seeded coin. EVENT_COUNT on the plotless
+    // ROOKIE track: both tally 0 harvests, so EVERY race ties.
+
+    function _tieField(uint8 n, uint8 game, bytes32 salt) internal returns (uint256 tid) {
+        WagerEscrow.Content memory c;
+        c.trackId = track;
+        c.duelGame = game;
+        c.winCond = 2;        // EVENT_COUNT
+        c.winEventClass = 2;  // EV_HARVEST
+        c.harvestReward = 25; // armed, but no plots -> 0 : 0 -> tie
+        tid = escrow.createTournament(c, 10, n, 7 days, 0);
+        for (uint256 i; i < n; i++) {
+            address p = address(uint160(0xBB00 + i));
+            token.mint(p, 100);
+            vm.prank(p);
+            escrow.enterTournament(tid, uint256(keccak256(abi.encodePacked("tie-car", salt, i))), bytes32(i));
+        }
+        escrow.startTournament(tid);
+    }
+
+    /// The expected tie-break winner (0 = side a), replayed on the pure duel
+    /// library from the clones' stored duel brains, plus that duel's drawn-
+    /// round count (record deltas: draws at bits 64..95 of word 6).
+    function _expectTie(uint256 tid, uint8 k, uint8 game) internal view returns (uint8 widx, uint256 draws) {
+        (,,,,, uint64 tb,,) = escrow.getTournament(tid);
+        (uint8 round,,,,,) = escrow.getBracket(tid);
+        uint256 seed = uint256(keccak256(abi.encodePacked(blockhash(tb), tid, round, k)));
+        WagerEscrow.Match[] memory ms = escrow.getMatches(tid);
+        (,, uint256 fa) = escrow.getTourEntrant(tid, ms[k].a);
+        (,, uint256 fb) = escrow.getTourEntrant(tid, ms[k].b);
+        uint256[7] memory ea = _entry(fa);
+        uint256[7] memory eb = _entry(fb);
+        uint256 init = game == 1 ? 8 : 3;
+        uint256 opts = uint256(game) | (uint256(1) << 8) | (uint256(3) << 36) | (uint256(uint32(seed >> 32)) << 40)
+            | (init << 72) | (init << 80);
+        (uint256 res, uint256[7] memory ea2,) = QRulesV1Duel.duel(ea, eb, opts);
+        widx = res & 1 == 1 ? 0 : 1;
+        draws = (ea2[6] >> 64) & type(uint32).max;
+    }
+
+    function _entry(uint256 id) internal view returns (uint256[7] memory e) {
+        (uint256 rps, uint256[3] memory blot) = engine.brainStore().duelBrain(id);
+        e[0] = id;
+        e[2] = rps;
+        e[3] = blot[0];
+        e[4] = blot[1];
+        e[5] = blot[2];
+    }
+
+    function _winnerOf(uint256 tid, uint8 k) internal view returns (uint8) {
+        return escrow.getMatches(tid)[k].winner;
+    }
+
+    /// A tie is decided by the bo3 duel, deterministically: over 12 tied
+    /// finals (both duel games), the escrow's winner is exactly the duel's
+    /// replayed winner, never re-derived from the old coin (at least one final
+    /// differs from `(seed >> 32) & 1`), and the frozen clones' duel brains are
+    /// not written (noLearn): still blank afterwards.
+    function test_tie_decided_by_bo3_duel() public {
+        uint256 coinDiffers;
+        for (uint256 i; i < 12; i++) {
+            uint8 game = uint8(i % 2);
+            uint256 tid = _tieField(2, game, bytes32(i));
+            (,,,,, uint64 tb,,) = escrow.getTournament(tid);
+            vm.roll(uint256(tb) + 1);
+            (uint8 exp,) = _expectTie(tid, 0, game);
+            WagerEscrow.Match memory m = escrow.getMatches(tid)[0];
+            uint256 seed = uint256(keccak256(abi.encodePacked(blockhash(tb), tid, uint8(1), uint8(0))));
+            if (uint8((seed >> 32) & 1) != exp) coinDiffers++;
+            escrow.settleMatch(tid, 0);
+            (,,,,, uint8[3] memory places) = escrow.getBracket(tid);
+            assertEq(places[0], exp == 0 ? m.a : m.b, "tie winner = the bo3 duel's winner");
+            (,, uint256 fa) = escrow.getTourEntrant(tid, m.a);
+            (uint256 rps, uint256[3] memory blot) = engine.brainStore().duelBrain(fa);
+            assertEq(rps | blot[0] | blot[1] | blot[2], 0, "frozen clone's duel brain not written");
+        }
+        assertGt(coinDiffers, 0, "the tie-break is not the old seeded coin");
+    }
+
+    /// Drawn duel rounds re-throw (bo3 rules): an RPS tie-break whose duel
+    /// contains drawn rounds still produces a decisive winner — the replayed
+    /// duel's.
+    function test_tie_duel_draw_rethrows() public {
+        bool sawDraw;
+        for (uint256 i; i < 16 && !sawDraw; i++) {
+            uint256 tid = _tieField(2, 0, bytes32(0x100 + i));
+            (,,,,, uint64 tb,,) = escrow.getTournament(tid);
+            vm.roll(uint256(tb) + 1);
+            (uint8 exp, uint256 draws) = _expectTie(tid, 0, 0);
+            WagerEscrow.Match memory m = escrow.getMatches(tid)[0];
+            escrow.settleMatch(tid, 0);
+            (,,,,, uint8[3] memory places) = escrow.getBracket(tid);
+            assertEq(places[0], exp == 0 ? m.a : m.b);
+            if (draws > 0) sawDraw = true;
+        }
+        assertTrue(sawDraw, "no drawn duel round seen (re-throw path unexercised)");
+    }
+
+    /// Who settles, and in what order, cannot change a tie-break: a 4-entrant
+    /// all-tie round settled k=0,1 by CRANKER vs k=1,0 by two other addresses.
+    function test_tie_outcome_independent_of_settler() public {
+        uint256 tid = _tieField(4, 1, bytes32("order"));
+        (,,,,, uint64 tb,,) = escrow.getTournament(tid);
+        vm.roll(uint256(tb) + 1);
+        uint256 snap = vm.snapshotState();
+        vm.prank(CRANKER);
+        escrow.settleMatch(tid, 0);
+        vm.prank(CRANKER);
+        escrow.settleMatch(tid, 1);
+        uint8 w0 = _lastRoundWinner(tid, 0);
+        uint8 w1 = _lastRoundWinner(tid, 1);
+        vm.revertToState(snap);
+        vm.prank(address(0xA11CE));
+        escrow.settleMatch(tid, 1);
+        vm.prank(address(0xB0B));
+        escrow.settleMatch(tid, 0);
+        assertEq(_lastRoundWinner(tid, 0), w0, "match 0 winner independent of settler/order");
+        assertEq(_lastRoundWinner(tid, 1), w1, "match 1 winner independent of settler/order");
+    }
+
+    /// After a full round the bracket advances; the next round's match
+    /// entrants ARE the previous winners, in order.
+    function _lastRoundWinner(uint256 tid, uint8 k) internal view returns (uint8) {
+        WagerEscrow.Match[] memory ms = escrow.getMatches(tid);
+        // round 2 (the final) pairs round-1 winners in match order
+        return k == 0 ? ms[0].a : ms[0].b;
     }
 }

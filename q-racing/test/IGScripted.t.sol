@@ -201,11 +201,14 @@ contract IGScriptedTest is IGBase {
     }
 
     // ------------------------------------------------------------ duel stream
-    /// The ghost's authored DUEL stream (after 0xFF) is honoured: at the finish
-    /// cell the IG ghost meets a probe scripted car coming the other way; in
-    /// Lane Blotto split 5 (3,1,2) takes two lanes off split 7 (6,0,0) every
-    /// round, so the side streaming 5 wins EVERY contention — and swapping the
-    /// streams (a second challenge whose ghost streams 7) flips every one.
+    /// The ghost's authored DUEL stream (after 0xFF) is honoured by the ENGINE
+    /// wherever contact is on: at the finish cell the IG ghost meets a probe
+    /// scripted car coming the other way; in Lane Blotto split 5 (3,1,2) takes
+    /// two lanes off split 7 (6,0,0) every round, so the side streaming 5 wins
+    /// EVERY contention — and swapping the streams (a second challenge whose
+    /// ghost streams 7) flips every one. (The ghost TRIAL itself is no-contact
+    /// since 2026-09-28 — test_ghost_trial_is_no_contact — so there the stream
+    /// is inert; this pins the engine mechanism with contact explicitly on.)
     function test_duel_stream_honored() public {
         _postScript(openS, bytes.concat(fastGhost, hex"ff", _rep(5, 30)));
         vm.prank(carol);
@@ -231,7 +234,8 @@ contract IGScriptedTest is IGBase {
         ids[1] = probe;
         WorldRegistry.ModeSpec memory none;
         for (uint32 seed = 1; seed < 24; seed++) {
-            QRaceEngine.RaceCfg memory cfg = CampaignLib.ghostTrialCfg(20, false, seed, none); // the trial's cfg
+            QRaceEngine.RaceCfg memory cfg = CampaignLib.ghostTrialCfg(20, false, seed, none);
+            cfg.noContactTiles = 0; // contact ON (the ghost trial's own cfg has none)
             vm.recordLogs();
             engine.runRace(address(this), ids, twin, cfg);
             (,,, bytes memory rps) = ReplayLog.last(vm.getRecordedLogs());
@@ -240,5 +244,38 @@ contract IGScriptedTest is IGBase {
                 seen++;
             }
         }
+    }
+
+    /// The ghost trial is NO-CONTACT (research/inverted-ghost.md §10): the same
+    /// head-on pairing as test_duel_stream_honored under the ghost trial's own
+    /// cfg sees ZERO contentions, and a scripted ghost therefore finishes at
+    /// exactly its validated solo time whatever its duel stream — it cannot be
+    /// derailed by a lost duel, and its stream cannot block the challenger.
+    function test_ghost_trial_is_no_contact() public {
+        _postScript(openS, bytes.concat(fastGhost, hex"ff", _rep(5, 30)));
+        (uint16 gt,) = ig.scriptedGhostTicks(openS);
+        uint256 probe = uint256(keccak256("IGScripted.probeNC"));
+        engine.registerScriptedCar(probe, bytes.concat(otherSide, hex"ff", _rep(7, 30)));
+        uint256[] memory ids = new uint256[](2);
+        ids[0] = probe;
+        ids[1] = ig.ghostCarIdOf(openS);
+        WorldRegistry.ModeSpec memory none;
+        uint256 finishedAtValidated;
+        for (uint32 seed = 1; seed < 24; seed++) {
+            QRaceEngine.RaceCfg memory cfg = CampaignLib.ghostTrialCfg(60, false, seed, none);
+            assertEq(cfg.noContactTiles, CampaignLib.GHOST_NO_CONTACT_TILES);
+            vm.recordLogs();
+            engine.runRace(address(this), ids, twin, cfg);
+            (,,, bytes memory rps) = ReplayLog.last(vm.getRecordedLogs());
+            assertEq(rps.length, 0, "a ghost trial race had a contention");
+            // the ghost (idx 1) runs its script undisturbed from whichever start
+            // it drew: whenever it finishes, it finishes at its validated time
+            (,,,,,,, uint16[] memory st, bytes memory fin) = engine.getLastRace(address(this));
+            if (uint8(fin[1]) != 0) {
+                assertEq(st[1], gt, "scripted ghost disturbed");
+                finishedAtValidated++;
+            }
+        }
+        assertGt(finishedAtValidated, 0, "the ghost finished at its validated time");
     }
 }
