@@ -422,7 +422,15 @@ owned by `membrane-launch-campaign`; this change adds ~5% to that deficit.
 units, i.e. `amount × pairedScale`) and burns the excess shares once;
 `reinvestRefill` re-enters a CDT haircut refill without raising principal.
 Constructor `(transmuter, usdc, treasury)` — CDT is read from the Transmuter.
-LANDED on `claude/nice-fermat-qh18kf` as `d68d0832` (+ `a37fb61f`). Flags 1–3
+LANDED on `claude/nice-fermat-qh18kf` as `d68d0832` (+ `a37fb61f`).
+
+**Peg rotation (owner, 2026-09-28):** a peg-asset switch deploys a NEW
+Transmuter, and the post-debt-minting infrastructure (vaults, and sinks like
+this one) is re-deployed and re-connected to it — "the whole post debt minting
+infra is different". The sink binding one Transmuter immutably is therefore
+correct: a new peg gets a new sink. The global senior position is per
+Transmuter instance and does not migrate. Do not add "follow the active
+Transmuter" logic here. Flags 1–3
 in its header are resolved; flag 4 (points) is unchanged.
 
 ## 11. Adversarial review (2026-09-27) — findings and disposition

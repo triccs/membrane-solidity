@@ -1310,5 +1310,8 @@ start at window END (confirm); O-GS-4 post-graduation ramp; O-GS-5
 cursor stranding (pre-existing). Vault-family decimals (O4) still OPEN.
 q-racing sink rewrite LANDED on `claude/nice-fermat-qh18kf` (`d68d0832`, owner
 approved 2026-09-28); constructor is now `(transmuter, usdc, treasury)`.
-2026-09-28 rulings: O-GS-3 confirmed. O-GS-1/4/5/6 → one follow-up task;
+2026-09-28 rulings: O-GS-3 confirmed. Peg rotation = new Transmuter
+per peg asset with its own immutable `pairedAsset`/`pairedScale`, and the
+post-debt-minting infra (vaults, the q-racing sink) is re-deployed against
+it — the sink is one-per-peg by design. O-GS-1/4/5/6 → one follow-up task;
 all decimals work (vault families, paired > 18-dec, non-1:1 peg) → a separate task.
