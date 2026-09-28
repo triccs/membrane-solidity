@@ -100,10 +100,10 @@ What is reused unchanged: share mint/burn, `_snapshotRateAssurance` /
 `toggleLqBid`/`drawForLiquidation` (HP-50 already decouples the tranche asset
 from the queue asset, so a GS stake can back any leg).
 
-Deliberately NOT available to GS in v1 (blocked by the collateral-validity gate,
-not by new code): `repayUserDebt`, `transferDepositOwnership`,
-`requestTrancheUpdate`. **OPEN (O-GS-1):** whether GS positions should be
-transferable / usable for repay. Nothing in the ruling requires it.
+~~Deliberately NOT available to GS in v1: `repayUserDebt`,
+`transferDepositOwnership`, `requestTrancheUpdate`.~~ **FIXED O-GS-1
+(2026-09-28, §12.2):** GS may repay and transfer (senior side, VO-8 epoch
+inheritance kept); `requestTrancheUpdate` still refuses GS by decision.
 
 ---
 
@@ -433,14 +433,187 @@ against the base contracts. Every finding, and what happened to it:
 | # | Sev. | Finding | Disposition |
 |---|---|---|---|
 | 1 | High | Equal weight `G/N`: anyone can inflate `N` by onboarding junk listings — dilutes GS revenue share on real assets (explicit seniors profit) and parks GS exposure on junk. | **Fixed by redesign** — §3 revenue weighting; junk with no borrower interest has `w = 0`. The Collateral `graduatedPeerCount` view was dropped. |
-| 2 | Med-High | Explicit seniors can exit before a visible loss and push it onto GS (and do so at graduation, the instant GS coverage starts). | **Accepted, bounded, registered.** Senior tranches are liquid by design (only juniors are intent-gated); GS's loss per event is capped at `E_a` whatever explicit seniors do, and GS has the same exit option. Pre-GS the same flight pushed the loss into a hole healed by everyone's revenue. KBD entry. **OPEN (O-GS-4):** ramp `E_a` in after graduation if the owner wants the cliff smoothed. |
+| 2 | Med-High | Explicit seniors can exit before a visible loss and push it onto GS (and do so at graduation, the instant GS coverage starts). | **Accepted, bounded, registered** for the general case (senior tranches are liquid by design; GS's loss per event is capped at `E_a`). **FIXED O-GS-4 (2026-09-28, §12.3)** for the graduation cliff: `E_a` ramps linearly 0 → full over 30 d from the window end, on revenue and loss alike (`test_gs_exposureRampsAfterGraduation`). |
 | 3 | Critical (pre-existing) | Top-up after a haircut inflates the lazy refill snapshot → over-claim drains other claims' escrow. | **Fixed** (§4.3) with instance regressions, epoch clamp, and a two-sided escrow-ledger invariant (N1: 3 artifacts). |
 | 4 | Medium | New revert paths in the absorber (three callers, two without try/catch). | **Verified none:** snapshots are taken after the slash (vacuous), `C = 0` never divides, the Collateral read is `code.length`-guarded and `try`'d, fuzz + invariant drive both `absorbFromSenior` and `assignBadDebt`. |
-| 5 | Medium (pre-existing) | `distributeSwapFees` partial lists let callers repeatedly re-split the omitted tranche's share among covered tranches — GS, likely the largest, can be starved. | **Not fixed here — OPEN (O-GS-5).** Existing tests pin partial-list behaviour (`test_distributeSwapFees_repeatedPartialCallsConserveThePot`) as intended; the fix (require full coverage, or a global fee-per-stake index) changes that remediated surface and needs a ruling. Flagged prominently in the NatSpec. |
-| 6 | Medium (pre-existing) | `claimRefill`/`_materializeSeniorSnapshots` 64-epoch cursor caps can strand refills. | **Partially mitigated** (epoch clamp bounds over-payment); stranding needs > 64 haircut epochs on one key. **OPEN (O-GS-6)**, not GS-specific. |
+| 5 | Medium (pre-existing) | `distributeSwapFees` partial lists let callers repeatedly re-split the omitted tranche's share among covered tranches — GS, likely the largest, can be starved. | **FIXED O-GS-5 (2026-09-28, §12.1):** full coverage required (`FeeCoverageIncomplete`); regression `test_distributeSwapFees_omittedTrancheCannotBeStarved`, two-sided `invariant_gs_swapFeeConservation` + per-call pro-rata bounds. |
+| 6 | Medium (pre-existing) | `claimRefill`/`_materializeSeniorSnapshots` 64-epoch cursor caps can strand refills. | **FIXED O-GS-6 (2026-09-28, §12.4):** cursor stops at the first open epoch in both branches; materialization is complete-or-revert with a permissionless batch entrypoint. The redesign also closed a pre-existing **Critical** (transfer lowered the receiver's join stamp → lazy snapshot at the current balance) and a holder-loss (re-entry skipped old epochs). Class detector `invariant_gs_refillPaidMatchesTrueShares` (inside `invariant_gs_perEventSplitBounds`). |
+| 12 | Med-High (pre-existing, Cdp) | Found 2026-09-28 enabling O-GS-1: `Cdp.repay` decremented the per-asset borrow / supply-cap ledgers for the caller-supplied `borrowAsset`. | **FIXED (§12.2):** keyed by `p.borrowAsset`; regression `test_repay_booksAgainstPositionBorrowAsset`, class detector `Cdp.t.sol:testFuzz_repay_ledgerKeyedByPosition`. |
 | 7 | Low | Memo said both tranches are drained in the residual branch; GS is not. | **Corrected** (§4.1). |
 | 8 | Low | Excluding onboarding assets is a new decision, not the ruling's text. | **RULED 2026-09-28 (O-GS-3)** — exclusion confirmed; was marked OPEN (§5). |
 | 9 | Low | Tithe-ledger π never resets on a tranche that is never wiped; full GS wipe possible when one asset holds all weight (H8 resurrection). | **Registered** (KBD) — H8 is the deferred per-generation share-supply redesign; GS inherits it exactly as every tranche does. |
 | 10 | Low | Decimals crossings: STEP 4b `pairedAfter`, the exit shortfall guard, the PROPORTIONAL clamp; `cumulativeVolume` mixes units. | First three **converted** (tests pin them); `cumulativeVolume` is an unread analytics tape — **left, noted**. |
 | 11 | Nit | With `collateral_contract == 0` the validity gate fails open, so `(GLOBAL_SENIOR, …)` could be named directly. | **Accepted** — test-fixture configuration only; production wiring is asserted by the deploy conformance gate. |
 
+
+## 12. Follow-up: O-GS-1 / O-GS-4 / O-GS-5 / O-GS-6 (2026-09-28)
+
+**Branch:** `claude/cool-wozniak-gaay6w` (off `claude/blissful-mendel-6k25wq`
+at `a930ccdd`). Owner instruction 2026-09-28: fix all four in one follow-up;
+O-GS-3 (onboarding exclusion) stays as RULED. Written BEFORE the code; the
+"measured" numbers in §12.6 were filled in after.
+
+### 12.1 O-GS-5 — `distributeSwapFees` requires FULL coverage (Medium, pre-existing)
+
+**Defect.** A partial list paid each listed tranche `undist·ts/total` and left
+the omitted tranches' share in `undistributedFees`. The next partial call
+re-split that REMAINDER among the listed tranches again (`undist` is the whole
+remaining pot, `total` the whole stake), so `k` partial calls hand the listed
+tranches `1 − (1 − f)^k` of the pot (`f` = their stake fraction) — an omitted
+tranche (GS is likely the largest) is starved geometrically.
+
+**Fix: revert unless `coveredStaked >= totalTrancheStaked`** (new error
+`FeeCoverageIncomplete(covered, total)`). The partial branch disappears; a
+full-coverage call is bit-identical to today's.
+
+| Option | Verdict |
+|---|---|
+| **Require full coverage (chosen)** | Matches Rust (`Rust:771-823` iterates EVERY tranche; partial lists exist only because EVM has no range scan). Deletes code (bytes DOWN in an over-limit contract). No new ledger to keep consistent. Cost: a keeper must enumerate every staked tranche (≤ 2·assets + 1 keys, from events/`trancheStates`); a deposit into an unlisted tranche between simulation and inclusion makes the call revert — griefing only (the attacker must stake capital; fees wait, nothing is lost; the keeper resubmits). |
+| Global fee-per-stake index, credited lazily | Correct for partial calls, but EVERY stake-changing path (mint, exit, slash, yield, repay, transfer, LQ draw, update) must settle the index first — ~12 sites in a contract 27 KB over EIP-170, plus a new ledger whose own conservation needs invariants. Rejected: more surface to fix a problem a revert removes. |
+| Keep partial, cap re-splitting (e.g. only on fresh fees) | Needs per-tranche "already paid" bookkeeping = the index above in disguise. |
+
+Attacker direction (N10): a listed tranche wants its credit UP (at the omitted
+tranche's expense); an omitted tranche wants the pot to stay. Invariant (both
+sides): `Σ fees accrued == Σ credited + undistributedFees` (equality) and each
+tranche's credit per call ∈ `[floor(undist·ts/total), floor(...) + n]` (the
+last entry absorbs ≤ n wei of dust).
+
+### 12.2 O-GS-1 — GS on `repayUserDebt` and `transferDepositOwnership`
+
+- New internal `_requireTrancheKey(asset, junior)`: the sentinel passes iff
+  `junior == false`; every other key goes through `_requireValidCollateralAsset`
+  unchanged. Used ONLY by `repayUserDebt` and `transferDepositOwnership`.
+  `enterVault` arrays, `addRevenue` and `requestTrancheUpdate` keep the bare
+  collateral gate, so they still reject the key (tests pin all three).
+- **Transfer keeps VO-8.** The receiver inherits the OLDER of the two join
+  epochs exactly as for an explicit senior (same code, keyed by the sentinel).
+  Both parties are materialized first (§12.4 makes that complete), so the
+  inheritance can no longer re-open an epoch the receiver was absent for — see
+  the pre-existing Critical below.
+- **`requestTrancheUpdate` explicit↔GS: NOT allowed (decision).** The function
+  is net-zero in SHARES with `total_staked` untouched (`Transmuter.sol`
+  STEP 3): it is only value-neutral when both tranches have the same per-share
+  rate. GS's rate diverges from every explicit tranche from its first revenue
+  or loss event, so a GS leg would either trip `RateAssuranceFailed` on the add
+  side or, when the add tranche has zero supply, move value between holder
+  sets. `exitVault` + `enterVault` achieves the same switch at correct prices,
+  with no intent gate for seniors and none for GS; nothing is lost by refusing.
+  (Making the function value-based is a separate redesign of a remediated
+  surface — not in scope.)
+- **Pre-existing, fixed here because GS repay depends on it (Cdp, Medium-High):
+  `Cdp.repay` decrements `totalBorrowedAgainstAsset[borrowAsset]` and the
+  supply-cap `debt_total` for the CALLER-SUPPLIED `borrowAsset` without checking
+  it against `p.borrowAsset` (`closePosition` checks; `repay` did not).
+  `repayUserDebt` passes the TRANCHE key, so a GS repay would decrement the
+  sentinel's (empty) ledger and leave the real asset's principal counted
+  forever; worse, anyone repaying their own position can name an ONBOARDING
+  asset and free its onboarding borrow cap (AUTONOMOUS_COLLATERAL §3) or a voted
+  supply cap by the repaid principal. Fix: `repay` uses `p.borrowAsset`
+  whenever it is set (the argument is kept for ABI compatibility and only
+  matters for a position that never borrowed, which cannot repay). Override,
+  not revert: an explicit senior of asset A may legitimately repay a position
+  borrowed against B through `repayUserDebt`.
+
+### 12.3 O-GS-4 — linear exposure ramp after graduation
+
+`E_a(t) = E_a^full · min(1, (t − end_a) / GS_EXPOSURE_RAMP)` for `t ≥ end_a`,
+`0` before; `end_a = Collateral.onboardingWindowEnd(a)` (new view, returns the
+stored `onboarding_window_end`, `0` for genesis and unknown keys ⇒ no ramp).
+`GS_EXPOSURE_RAMP = 30 days` — a CODE CONSTANT (no setter), equal to the weight
+half-life: the window in which explicit seniors who unlocked at graduation have
+information GS lacks. The ramp does not stop explicit capital leaving; it
+bounds what GS can be left holding: at `t = end + d` GS's per-event loss on
+the graduated asset is ≤ `E^full·d/30d`.
+
+- ONE function (`_gsExposure`) still feeds both the loss split and the revenue
+  split, so GS earns on a ramping asset exactly in proportion to what it can
+  lose there.
+- Never reverts: the Collateral read becomes a low-level `staticcall` with a
+  return-length check (failure or short data ⇒ `E = 0` on both sides). This
+  also subsumes the `code.length` guard (a call to an EOA succeeds with empty
+  data ⇒ 0) and removes the ABI-decode revert a malformed return could cause
+  inside a `try`.
+- `onboarding` (`t < end`) is read from the same value, so the separate
+  `isAssetInOnboarding` call disappears from `_gsExposure`.
+
+### 12.4 O-GS-6 — refill cursor and snapshot completeness (pre-existing)
+
+**(a) `claimRefill` cursor.** Both branches now stop at the first epoch in the
+walked window with `outstandingClaim > 0` (cursor = that epoch − 1); only a
+window with no open epoch advances to its end. Before, the per-call-cap branch
+set the cursor to `end` regardless, so later refills to an open epoch inside
+the window were stranded in escrow for that user forever.
+*Residual (documented, KBD):* an open epoch pins the 64-epoch window, so
+epochs beyond `cursor + 64` are reachable only after it closes. That is a
+DELAY, not a loss: the RevenueDistributor routes 100% of revenue to recap while
+any hole is open (`BAD_DEBT_WATERFALL` §5.2), so every hole eventually closes.
+
+**(b) Snapshot completeness.** New rule: *every senior share-balance change
+(mint, exit, repay, transfer both parties, LQ draw, update) is preceded by a
+COMPLETE materialization of that user's pending epochs, or reverts
+`SnapshotBacklog(user, asset)`*. A permissionless
+`materializeSeniorSnapshots(user, asset)` processes ≤ 64 epochs per call so a
+backlog can always be cleared (a keeper can do it for a contract holder such
+as the q-racing sink). It is safe to be permissionless because, under the rule,
+the balance of an un-materialized user has not changed since the oldest
+pending epoch opened: it records the truth and nothing else.
+
+Consequences, all enforced in `_materializeSeniorSnapshots`:
+- Zero balance ⇒ nothing to write; the cursor jumps to `latest` in O(1). So a
+  fresh depositor / transfer receiver never hits a backlog, and the mint path
+  materializes UNCONDITIONALLY (`_materializeBeforeMint` is deleted).
+- Epochs before the join stamp are not written (true share 0).
+- `claimRefill` materializes first and then reads ONLY stored snapshots; an
+  un-snapshotted epoch at or below the cursor pays 0. The lazy
+  "snapshot-at-current-balance" branch is gone.
+
+**Pre-existing Critical found while designing (b) — fixed by the same rule.**
+`transferDepositOwnership` lowers the receiver's join stamp to the sender's.
+The receiver's materialization had SKIPPED the epochs it was absent for (join
+check) without recording anything; once the stamp was lowered, `claimRefill`
+lazily snapshotted those epochs at the receiver's CURRENT balance. Instance:
+ALICE, CAROL 100 senior shares each; haircut epoch 1; BOB enters 1,000 after
+(join 2); ALICE transfers 1 share to BOB (BOB's join → 1); BOB's claim for
+epoch 1 is `consumed·1001/200`, clamped by `_epochPaidTotal` to the whole
+epoch — ALICE and CAROL are paid nothing. Same shape: a holder who fully exits
+and re-enters had its OLD epochs skipped by the new stamp (loss to the holder).
+Under the new rule the stamp is only ever consulted while writing, so neither
+is reachable. Enabling GS transfers (§12.2) would have exposed GS to the same
+drain — the fix is a precondition of O-GS-1.
+
+Attacker direction (N10) for the class detector: a claimant wants its paid
+refill UP (at other holders-of-record's expense); a victim's goes DOWN. The
+handler records every actor's TRUE balance when each epoch opens and asserts,
+after every claim, `claimRefilled == Σ_e floor(consumed_e · true_e / snapshotShares_e)`
+— equality, so both an over-claim and a stranded payout fail.
+
+### 12.5 Registers touched
+
+CAPITAL_LOSS_SURFACE GS-A4 (ramp), GS-A5 (fee coverage), GS-A6 (GS repay /
+transfer + Cdp `borrowAsset`), GS-A7 (snapshot completeness + cursor) — all
+code constants / structural, no new governance parameter. KNOWN-BY-DESIGN: the
+GS section's OPEN items become FIXED; `requestTrancheUpdate` refusing GS and
+the pinned-window delay are recorded. `scripts/unguarded-mutators.json`:
+`materializeSeniorSnapshots` registered permissionless-by-design.
+
+### 12.6 Measured (after the code)
+
+`forge build --sizes`, solc 0.8.28, via_ir, runs = 200:
+
+| Contract | Runtime before (`a930ccdd`) | Runtime after | Δ |
+|---|---:|---:|---:|
+| Transmuter | 52,195 | 52,146 | **−49** (feature +51; offset: the retired `snapshotted` mapping lost its public getter, slot kept) |
+| Cdp | 57,070 | 57,090 | +20 (`repay` ledger key) |
+| Collateral | 10,825 | 10,893 | +68 (`onboardingWindowEnd` view; 13.6 KB under EIP-170) |
+
+`audit/size-baseline.txt` rows set to the measured values; `scripts/check-sizes.sh` OK.
+The claimRefill / distributeSwapFees / materializer rewrites were net-negative on their own;
+the ramp (staticcall + decode) and the new entrypoint/errors are the growth.
+
+Pre-fix (contracts at `a930ccdd`, the new tests in place) every regression failed with the
+predicted number — e.g. `test_transferCannotReopenAbsentEpochs`: "absent at the haircut:
+nothing: 100000000000000000000 != 0"; `test_distributeSwapFees_omittedTrancheCannotBeStarved`:
+"GS keeps its 3/4 of the pot: 300824097125464079844 != 330000000000000000000";
+`test_claimRefill_capBranchDoesNotStrandOpenEpoch`: "1000000000000000000 != 65000000000000000000";
+`test_repay_booksAgainstPositionBorrowAsset`: "the position's own ledger is retired:
+40000000000000000000 != 0". Full output in the commit body.
