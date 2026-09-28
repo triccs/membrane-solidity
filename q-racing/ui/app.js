@@ -85,7 +85,23 @@ const SEL = {
   // CDT (RPC.addr.cdt): anti-spam fee approvals for hatch + breed.
   cdtApprove: '095ea7b3', cdtAllowance: 'dd62ed3e', cdtBalanceOf: '70a08231',
   petPrice: 'bd42115f',
+  // ---- USDC fee flows (owner ruling 2026-09-27: every fee is USDC, 6 dec,
+  // straight transferFrom to the q-racing Treasury). ERC-20 selectors are the
+  // standard ones; mint(address,uint256) is MockUSDC's permissionless dev faucet
+  // (anvil only — a real USDC has no such function).
+  usdcBalanceOf: '70a08231', usdcAllowance: 'dd62ed3e', usdcApprove: '095ea7b3', usdcMint: '40c10f19',
+  breedFee: '1037c469',                                   // Breeding.BREED_FEE() = 2e6
+  budFee: '82138247',                                     // WorldCampaign.BUD_FEE() = 1e6
+  // Genesis (RPC.addr.genesis): the three certified starter lines, 3 USDC each.
+  genMintStarter: 'cef3368d', genStarterLines: 'a9db850e', genLinesSet: '1b0dc83b', genMintFee: 'd7bf81a3',
+  // Treasury (RPC.addr.treasury): the Monday pot (weekly yield split by the
+  // Monday daily finishers; entry per bud carId per week, pull-claim).
+  trUnassigned: '73afce6e', trReserved: 'fe60d12c', trWeekOf: 'b5c29887', trWeekInfo: '5e205ed5',
+  trEntryOf: 'ad9c5b83', trClaimed: 'a4c88260', trClaim: 'ea8dc2fd', trMondayEnd: '231a75a1',
+  trIsMonday: '4224e801', trSink: 'c74e820e', trCloseWeek: '61a7e1ca',
 };
+// MondayEntry(uint32 indexed week, uint256 indexed carId, address indexed payee)
+const MONDAY_ENTRY_TOPIC = '0x5397e3379a7242a977bf6cce931acb17c183254bc5a5dc2d34dd70248cd04000';
 const GAME = () => RPC.addr.game;
 const ENGINE_A = () => RPC.addr.engine;
 const TM = () => RPC.addr.trackManager;
@@ -98,6 +114,9 @@ const NFT = () => RPC.addr.petNFT;       // the ERC-721 keying the stable
 const BREEDING = () => RPC.addr.breeding;// stud market + lineage
 const CDT = () => RPC.addr.cdt;          // anti-spam fee token (hatch + breed)
 const TOKEN = () => RPC.addr.token;      // the Bytes ERC-20 (wallet BYTES balance)
+const USDC = () => RPC.addr.usdc;        // fee token (hatch 3 · starter 3 · bud 1 · breed 2 USDC)
+const GENESIS = () => RPC.addr.genesis;  // starter-line hatchery
+const TREASURY = () => RPC.addr.treasury;// USDC fees land here; weekly Monday pot
 // MIN_BET / stake amounts are plain whole BYTES, exactly like challengeGhost —
 // no wei/1e18 scaling anywhere in this game. encUint BigInts them on the way out.
 const MIN_BET = 1;
@@ -617,6 +636,23 @@ function closeModal() { $('modalOverlay').classList.remove('show'); if (window.T
 const esc = (s) => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const pick = (a) => a[Math.floor(Math.random() * a.length)];
 
+// Custom-error selector -> name for every contract the UI calls (generated from
+// the forge ABIs with `cast sig`, 2026-09-28). A reverted tx's receipt carries
+// no reason, so ui/rpc.js re-runs it as an eth_call and hands back the revert
+// data; revertName() turns "0x3a81d6fc…" into "NotEnoughUsdc"-style names.
+const ERR_NAMES = {'0329d54b': 'PetRetired', '08c379a0': 'Error', '0b96988a': 'BadFeeAsset', '10370eb3': 'BadSlot', '13be252b': 'InsufficientAllowance', '1690ae24': 'BadTrialSpec', '18e94886': 'BadStartCount', '1a124773': 'BadTip', '1b31cd43': 'NothingToCrank', '1bf15b6f': 'BadStake', '1e4e8002': 'SinkUnset', '1f88df9a': 'TrialCopy', '1fc5419c': 'TrackTooLarge', '1fc67efa': 'BadCount', '201b580a': 'SameToken', '21a9b143': 'BadTier', '233436ec': 'BadRefundWindow', '245ecf1b': 'NotWorldOwner', '2a5afd4d': 'PetGraduated', '2da573da': 'BadPair', '2db18732': 'BadSession', '2e0951af': 'NoBud', '2f059b33': 'VenueSet', '30cd7471': 'NotOwner', '31a4666d': 'BadRipenTicks', '33732379': 'StartsNotEquidistant', '3448109b': 'DuplicateTileClass', '3742d1f6': 'NotRefundable', '382ca1dc': 'GhostKindDisabled', '3df260ed': 'OpenWorld', '3f357dbd': 'BadReward', '40746f08': 'NoKindOps', '4182ac80': 'BadRake', '437a51b2': 'BadCarHp', '46593a5d': 'BadLine', '489bb47e': 'BadEventCount', '4a636d30': 'NotYours', '4d5e5fb3': 'NotMinted', '4da30fbd': 'CarryRequired', '4e487b71': 'Panic', '4ea981b6': 'BadFinishCount', '508dbf3d': 'BadTrack', '50cf3c74': 'NoWorld', '5274afe7': 'SafeERC20FailedOperation', '52fc6e76': 'NoDailies', '5a2f6278': 'NoGhostCommit', '5be06c52': 'BudPending', '5c86072c': 'SeedNotReady', '5e64dc4e': 'GhostPending', '62ca7531': 'OwnerFeeTooHigh', '646cf558': 'AlreadyClaimed', '665c1c57': 'NotListed', '674520b6': 'NoCode', '6d6d97d9': 'AlreadyEnrolled', '6e725855': 'BadChapter', '70d70610': 'TierLocked', '71154edd': 'NotYourPet', '717f0d68': 'PairLenMismatch', '738f6228': 'BadScript', '751a1cd0': 'NotWriter', '779a6f41': 'NotInvited', '78636683': 'AlreadyEntered', '787a22eb': 'NotRecorder', '7bbdd1c9': 'BadSource', '7fad5aea': 'NotEntryWorld', '82ce919e': 'WeekOpen', '8523b62a': 'BadState', '86e8da26': 'LineNotSet', '887bebe4': 'WrongWorld', '898acbe3': 'BadPar', '8b906c97': 'NotDeployer', '8ff14e0d': 'BadReveal', '9130404a': 'SelfPlay', '91d45a6a': 'KindOpsSet', '931eea18': 'NoCampaign', '93687c0b': 'NotCreator', '93983cd8': 'BadRungCount', '94e70fd6': 'ScriptedCar', '969bf728': 'NothingToClaim', '9cb89546': 'BadWinCondition', '9f852ee8': 'CopiedRung', '9fc77769': 'GhostWorld', '9fe46ccc': 'TrialInRungs', 'a0bfb276': 'NoGhost', 'a741a045': 'AlreadySet', 'ab6b5545': 'TooAliased', 'ac883d4f': 'NotOpenWorld', 'ae870d69': 'TooManyTileClasses', 'b06e552c': 'DailyPublishLimit', 'b2c9bc88': 'NotRevealed', 'b6362d1b': 'BadDailies', 'ba160f43': 'NotGame', 'bc7998fe': 'InsaneBar', 'bca35af6': 'NotEntered', 'bf571de4': 'KindTaken', 'bf8dddf6': 'ZeroBar', 'c1598e74': 'NoSuchTrack', 'c45abb28': 'RulesCodeChanged', 'c749b689': 'NotAParty', 'c95d6fc4': 'ModeGhostUnsupported', 'cb838638': 'NotPublisher', 'cbd95079': 'BrainNotFresh', 'd0404f85': 'NotExpired', 'd243750d': 'BadWorld', 'd34664d7': 'NotGhostWorld', 'd37db969': 'TooManyRaces', 'd5e744f8': 'SourceNotCertified', 'd8ac783b': 'NotYourBrain', 'd92e233d': 'ZeroAddress', 'da7557bc': 'NoPending', 'daaa9c4c': 'BadContent', 'db079630': 'BudIsCertified', 'dbd2ada3': 'TooFewPairs', 'dcc7d314': 'NotCampaign', 'de858d0c': 'UnboundTileClass', 'df31e03a': 'TreasuryAlreadySet', 'e4116f17': 'UnknownRules', 'e9f155db': 'AlreadyPosted', 'ea8e4eb5': 'NotAuthorized', 'eac82acc': 'IllegalScript', 'eae91a6d': 'DailyAlready', 'ed3ba6a6': 'Reentrant', 'ee72b06a': 'NotStale', 'ef108628': 'TourNotEnough', 'ef3de84a': 'DailyClosed', 'ef410eb0': 'AlreadyBound', 'f101972b': 'LearnerSet', 'f22ca9da': 'ZeroFeeToken', 'f4d678b8': 'InsufficientBalance', 'f75693b6': 'NoChallenge', 'f7ff588c': 'TourFull', 'f90368ad': 'ScriptNoFinish', 'fa062f42': 'BadTrack', 'fe000201': 'MatchDone'};
+function revertName(msg) {
+  msg = String(msg || '');
+  const ce = msg.match(/custom error (?:0x)?([0-9a-fA-F]{8})/i);
+  if (ce && ERR_NAMES[ce[1].toLowerCase()]) return ERR_NAMES[ce[1].toLowerCase()];
+  const rs = msg.match(/execution reverted: ([^,]+?)(?:,\s*data:|$)/i);
+  if (rs && !/^custom error/i.test(rs[1])) return rs[1].slice(0, 70);
+  const m = msg.match(/0x([0-9a-fA-F]{8})/);
+  if (m && ERR_NAMES[m[1].toLowerCase()]) return ERR_NAMES[m[1].toLowerCase()];
+  const r = msg.match(/reverted[:,]?\s*(.*)$/i);
+  return r && r[1] ? r[1].slice(0, 60) : '';
+}
+
 // tx wrapper: busy toast + refresh
 let txBusy = false;
 async function sendTx(label, selector, types = [], args = [], to = null) {
@@ -637,8 +673,10 @@ async function sendTx(label, selector, types = [], args = [], to = null) {
     // chain the disabled buttons pre-flight it, so this is the demo backstop.
     else if (/ghost.*pending|settle it first/i.test(e.message))
       toast('🕯 Ghost challenge in flight. Settle it first.');
-    else
-      toast('⚠️ ' + label + ' failed: ' + e.message.slice(0, 80));
+    else {
+      const nm = revertName(e.message);
+      toast('⚠️ ' + label + ' failed: ' + (nm || e.message.slice(0, 80)));
+    }
     throw e;
   } finally { txBusy = false; }
 }
@@ -653,6 +691,131 @@ async function ensureCdtAllowance(spender, amount) {
   catch (e) { return; }   // no CDT surface (old backend) — let the downstream tx decide
   if (cur >= amt) return;
   await RPC.send(CDT(), SEL.cdtApprove, ['address', 'uint256'], [spender, amt.toString()]);
+}
+
+// ------------------------------------------------------------ USDC fee flows
+// Every fee is USDC (6 decimals) moved by transferFrom straight into the
+// q-racing Treasury: hatch 3 (PocketGP), Genesis starter 3, bud 1
+// (WorldCampaign), breed 2 (Breeding). So every paid action is APPROVE THEN
+// CALL: payUsdc() checks the balance, approves exactly the shortfall-free
+// amount only when the spender's allowance is short, then runs the call. The
+// demo backend mirrors the same ERC-20 surface on a practice USDC balance.
+const USDC_DEC = 1_000_000n;
+function fmtUsdc(v) {
+  const n = typeof v === 'bigint' ? v : BigInt(v || 0);
+  const whole = n / USDC_DEC, frac = (n % USDC_DEC).toString().padStart(6, '0').slice(0, 2);
+  return `${whole.toLocaleString('en-US')}.${frac}`;
+}
+async function chUsdcBal(who) {
+  if (!USDC()) return 0n;
+  try { return (await RPC.call(USDC(), SEL.usdcBalanceOf, ['address'], [who || RPC.from], ['uint256big']))[0]; }
+  catch (e) { return 0n; }
+}
+async function chUsdcAllowance(spender) {
+  if (!USDC() || !spender) return 0n;
+  try { return (await RPC.call(USDC(), SEL.usdcAllowance, ['address', 'address'], [RPC.from, spender], ['uint256big']))[0]; }
+  catch (e) { return 0n; }
+}
+/// A fee read with a ruled fallback (the constant is code, not config).
+async function chFee(addr, sel, fallback) {
+  if (!addr) return fallback;
+  try { return (await RPC.call(addr, sel, [], [], ['uint256big']))[0]; } catch (e) { return fallback; }
+}
+/// Local dev chain (anvil 31337) or the demo: the MockUSDC faucet is usable.
+let DEV_CHAIN = null;
+async function isDevChain() {
+  if (window.NET_LABEL) return true;
+  if (DEV_CHAIN !== null) return DEV_CHAIN;
+  try { DEV_CHAIN = parseInt(await RPC.rpc('eth_chainId', []), 16) === 31337; } catch (e) { DEV_CHAIN = false; }
+  return DEV_CHAIN;
+}
+/// Dev helper: mint test USDC from the MockUSDC faucet (anvil / demo only).
+async function mintTestUsdc(whole = 100) {
+  await RPC.send(USDC(), SEL.usdcMint, ['address', 'uint256'], [RPC.from, (BigInt(whole) * USDC_DEC).toString()]);
+  SND.chime(); toast(`💵 +${whole} test USDC minted (MockUSDC faucet).`);
+  renderUsdcPill();
+}
+/// Cost line for a modal: "<label> 3.00 USDC · you have X · allowance Y".
+/// Fills `elId` asynchronously; resolves to { bal, allow }.
+async function fillUsdcCost(elId, spender, amount, label) {
+  const [bal, allow] = await Promise.all([chUsdcBal(), chUsdcAllowance(spender)]);
+  const e = $(elId); if (!e) return { bal, allow };
+  const short = bal < amount;
+  const needApprove = allow < amount;
+  e.innerHTML = `<div class="rewardLine"><span>${label}</span><b>${fmtUsdc(amount)} USDC</b></div>
+    <div class="rec usdcNote" style="font-size:12px;color:var(--ink-dim);margin-top:4px">
+      Wallet <b style="color:${short ? 'var(--coral)' : 'var(--ink)'}">${fmtUsdc(bal)} USDC</b> ·
+      ${needApprove ? `<span style="color:var(--amber)">needs approval first (2 steps: approve → pay)</span>`
+                    : `<span style="color:var(--mint)">already approved (1 step)</span>`}
+      ${short ? ` · <b style="color:var(--coral)">not enough USDC</b>${await isDevChain() ? ` <button class="btn ghost small" data-mintusdc="1" style="padding:3px 8px;margin-left:4px">+100 test USDC</button>` : ''}` : ''}
+      · paid to the q-racing Treasury</div>`;
+  const mb = e.querySelector('[data-mintusdc]');
+  if (mb) mb.onclick = async () => { mb.disabled = true; try { await mintTestUsdc(100); } catch (er) {} fillUsdcCost(elId, spender, amount, label); };
+  return { bal, allow };
+}
+/// Approve-then-call. Throws (after a toast) if the wallet cannot cover it.
+async function payUsdc(spender, amount, label, doCall) {
+  const amt = BigInt(amount);
+  if (amt > 0n && USDC()) {
+    const bal = await chUsdcBal();
+    if (bal < amt) {
+      toast(`💵 ${label} costs ${fmtUsdc(amt)} USDC. You have ${fmtUsdc(bal)}.${(await isDevChain()) ? ' Mint test USDC from the 💵 pill.' : ''}`, 3600);
+      throw new Error('insufficient USDC');
+    }
+    const allow = await chUsdcAllowance(spender);
+    if (allow < amt) {
+      toast(`🔏 Step 1/2: approving ${fmtUsdc(amt)} USDC for ${label}…`, 1800);
+      try { await RPC.send(USDC(), SEL.usdcApprove, ['address', 'uint256'], [spender, amt.toString()]); }
+      catch (e) { toast('⚠️ USDC approval failed: ' + String(e.message).slice(0, 60)); throw e; }
+      toast(`✅ Approved. Step 2/2: ${label}…`, 1600);
+    }
+  }
+  const r = await doCall();
+  renderUsdcPill();
+  return r;
+}
+async function renderUsdcPill() {
+  const v = $('usdcVal'); if (!v) return;
+  if (!USDC()) { v.parentElement.style.display = 'none'; return; }
+  v.textContent = fmtUsdc(await chUsdcBal());
+}
+/// Wallet sheet (the 💵 pill): balance, what each fee costs, live allowances,
+/// and the dev faucet on anvil / demo.
+async function openWalletModal() {
+  showModal(`<h2>💵 USDC wallet</h2><div class="sub">Reading balances…</div>`);
+  const dev = await isDevChain();
+  const bal = await chUsdcBal();
+  const rows = [
+    ['Hatch a wild egg', GAME(), await chFee(GAME(), SEL.petPrice, 3_000_000n)],
+    ['Genesis starter', GENESIS(), await chFee(GENESIS(), SEL.genMintFee, 3_000_000n)],
+    ['Bud into a world', RPC.addr.worldCampaign, await chFee(RPC.addr.worldCampaign, SEL.budFee, 1_000_000n)],
+    ['Breed a foal', BREEDING(), await chFee(BREEDING(), SEL.breedFee, 2_000_000n)],
+  ].filter(r => r[1]);
+  const allows = await Promise.all(rows.map(r => chUsdcAllowance(r[1])));
+  showModal(`
+    <h2>💵 USDC wallet</h2>
+    <div class="sub">Every fee in the game is USDC, paid straight to the q-racing <b>Treasury</b>
+      (protocol-owned liquidity; its yield funds the weekly Monday pot). Each paid action asks for an
+      <b>approval</b> first when the contract's allowance is short, then the call itself.</div>
+    <div class="rewardLine" style="margin-top:10px"><span>Balance</span><b>${fmtUsdc(bal)} USDC</b></div>
+    <div class="sectionTitle" style="margin:14px 0 6px">Fees &amp; allowances</div>
+    ${rows.map((r, i) => `<div class="rewardLine"><span>${r[0]} · <b>${fmtUsdc(r[2])}</b></span>
+      <b style="color:${allows[i] >= r[2] ? 'var(--mint)' : 'var(--ink-dim)'}">${allows[i] >= r[2] ? 'approved ' : 'allowance '}${fmtUsdc(allows[i])}</b></div>`).join('')}
+    ${CDT() ? `<div class="sectionTitle" style="margin:14px 0 6px">Other tokens</div>
+      <div class="rewardLine"><span title="Membrane's CDT: an asset community worlds and Inverted Ghosts can price their dailies / bud fees in">🔷 CDT</span><b id="wCdt">…</b></div>
+      <div class="rewardLine"><span>🪙 BYTES</span><b>${PET.bytes}</b></div>` : ''}
+    ${dev ? `<div class="sub" style="margin-top:12px;border-left:3px solid var(--amber);padding-left:10px">
+      <b>Dev faucet.</b> ${window.NET_LABEL ? 'Practice USDC for the demo.' : 'This local chain runs <b>MockUSDC</b> (anvil), whose <code>mint</code> is open to anyone.'}</div>` : ''}
+    <div class="modalBtns">
+      <button class="btn ghost" id="mCancel">Close</button>
+      ${dev && CDT() ? `<button class="btn ghost" id="mMintCdt">+100 test CDT</button>` : ''}
+      ${dev ? `<button class="btn mint" id="mMint">+100 test USDC</button>` : ''}
+    </div>`);
+  $('mCancel').onclick = closeModal;
+  if (CDT()) { try { const [c] = await RPC.call(CDT(), SEL.cdtBalanceOf, ['address'], [RPC.from], ['uint256big']); if ($('wCdt')) $('wCdt').textContent = (Number(c / 10n ** 16n) / 100).toFixed(2); } catch (e) {} }
+  // MockCDT (anvil) is a Bytes clone whose mint is the deployer's (= this dev account)
+  if ($('mMintCdt')) $('mMintCdt').onclick = async () => { try { await RPC.send(CDT(), SEL.usdcMint, ['address', 'uint256'], [RPC.from, (100n * 10n ** 18n).toString()]); SND.chime(); toast('🔷 +100 test CDT.'); } catch (e) { toast('⚠️ CDT faucet: ' + (revertName(e.message) || 'only the deployer can mint MockCDT')); } openWalletModal(); };
+  if (dev) $('mMint').onclick = async () => { $('mMint').disabled = true; try { await mintTestUsdc(100); } catch (e) {} openWalletModal(); };
 }
 async function refreshPet() {
   await ensureSelected();   // SELECTED = the pet this client is playing
@@ -3046,6 +3209,7 @@ function carMeta(tierIdx, training, opts = {}) {
     const rv = TIER_META[tierIdx].rivals;
     return { 0: { name: rv[0].name, color: rv[0].color }, 1: { name: rv[1].name, color: rv[1].color } };
   }
+  if (opts.meta) return opts.meta;   // campaign/community/IG/bracket replays name their own cars
   const meta = { 0: { name: PET.name, color: petColor() } };
   if (opts.pvp) { meta[1] = { name: 'Challenger', color: '#59d5ff' }; return meta; }
   if (opts.ghost || opts.daily) { meta[1] = { name: 'The Ghost', color: '#c9d1e6' }; return meta; }
@@ -3121,6 +3285,7 @@ function playReplay(lr, tierIdx, opts = {}) {
     lr, track, tierIdx, training: !!opts.training || lr.training, balBefore: opts.balBefore,
     ghost: !!opts.ghost, daily: !!opts.daily, community: !!opts.community, pvp: !!opts.pvp,
     exhibition: !!opts.exhibition,
+    world: opts.world || null,   // ui/campaign.js replays: { title, onDone(R) }
     snapshots, rpsByTick, meta: carMeta(tierIdx, !!opts.training || lr.training, opts),
     crateAlive: buildCrateAliveSet(track),
     // L2 race-local overlays (all empty / all-false on legacy tracks -> byte-exact
@@ -3151,6 +3316,11 @@ function playReplay(lr, tierIdx, opts = {}) {
   // green-arrow coach mark rides the FIRST real training replay (never the demo exhibition)
   if (opts.training && !opts.exhibition) tutTrainCallout();
   const meta = TIER_META[tierIdx];
+  if (R.world) {
+    feedLine(R.world.intro || `${esc(R.world.title)}: ${b(0)} on the course.`, 'hot');
+    scheduleRaceFrame();
+    return;
+  }
   if (R.exhibition) {
     feedLine(`🎬 <b>Exhibition</b>: ${b(0)} vs ${b(1)} on the ${meta.name}. No stakes, just two rookies figuring out the maze.`, 'hot');
     scheduleRaceFrame();
@@ -3211,7 +3381,7 @@ function renderRacePanel() {
   renderPolicyLegend();
   renderTileLegend();
   const meta = TIER_META[R.tierIdx];
-  $('raceTitle').textContent = R.community ? '🔧 Community Circuit' : R.daily ? '📅 Daily Maze'
+  $('raceTitle').textContent = R.world ? R.world.title : R.community ? '🔧 Community Circuit' : R.daily ? '📅 Daily Maze'
     : R.pvp ? '⚔️ PvP Duel'
     : R.ghost ? '👻 Ghost Challenge'
     : `${meta.icon} ${R.training ? 'Practice · ' : ''}${meta.name}`;
@@ -3905,6 +4075,11 @@ function onReplayDone() {
   setTimeout(showRaceResults, 1100);
 }
 function showRaceResults() {
+  if (R && R.world && !R.resultShown) {   // campaign-side replays own their result sheet
+    R.resultShown = true;
+    if (typeof R.world.onDone === 'function') R.world.onDone(R);
+    return;
+  }
   if (!R || R.training || R.resultShown) return;
   R.resultShown = true;
   if (R.ghost || R.daily || R.pvp) return showHeadToHeadResult();
@@ -4224,6 +4399,11 @@ async function renderParlor() {
       🐎 <b>Breeding Parlor.</b> Every pet is an NFT you own. Stand a strong runner at stud to earn BYTES,
       or breed a foal that inherits its parents' instincts. <b>The first breeding permanently retires
       both parents from racing</b>. Their bloodline races on instead.</div>
+    <div class="card" style="padding:12px 14px;margin-bottom:12px;display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+      <b style="font-size:13.5px;margin-right:auto">New pet</b>
+      <button class="btn ghost small" data-act="hatch">🥚 Hatch a wild egg · 3 USDC</button>
+      ${GENESIS() ? `<button class="btn mint small" data-act="starter">⭐ Adopt a Genesis starter · 3 USDC</button>` : ''}
+    </div>
     <div class="sectionTitle">Your stable</div>
     ${stableHtml}
     <div class="sectionTitle" style="margin-top:16px">Standing at stud</div>
@@ -4240,6 +4420,8 @@ async function renderParlor() {
       else if (act === 'breed') openBreedModal({ dam: id });
       else if (act === 'breedwith') openBreedModal({ stud: id });
       else if (act === 'scout') openTokenScout(id);
+      else if (act === 'hatch') showOnboarding();
+      else if (act === 'starter') openStarterPicker();
     };
   });
 }
@@ -4297,9 +4479,7 @@ async function openBreedModal(preset) {
   for (const sid of studLive.map(s => s.id)) if (!names[sid]) { try { names[sid] = (await chPetByToken(sid)).name; } catch (e) { names[sid] = ''; } }
   const damDefault = preset.dam || mine.find(id => id !== preset.stud) || mine[0];
   const studDefault = preset.stud || mine.find(id => id !== damDefault) || studIds.find(id => id !== damDefault) || studIds[0];
-  let breedCdt = 2n * (10n ** 18n);
-  try { [breedCdt] = await RPC.call(BREEDING(), SEL.breedCdtFee, [], [], ['uint256big']); } catch (e) {}
-  const cdtLabel = (Number(breedCdt / (10n ** 16n)) / 100).toFixed(0);
+  const breedUsdc = await chFee(BREEDING(), SEL.breedFee, 2_000_000n);   // Breeding.BREED_FEE (USDC)
   const damOpts = mine.map(id => `<option value="${id}" ${id === damDefault ? 'selected' : ''}>${esc(names[id] || 'Pet #' + id)} (#${id})</option>`).join('');
   const studOpts = studIds.map(id => {
     const isMine = mine.includes(id);
@@ -4318,27 +4498,41 @@ async function openBreedModal(preset) {
       <select id="studSel" style="width:100%;margin:4px 0 6px">${studOpts}</select>
     </div>
     <div class="rewardLine"><span>Stud fee</span><b id="feeLine">—</b></div>
-    <div class="rewardLine"><span title="Flat anti-spam charge routed to Membrane's revenue distributor, exactly like the hatch fee.">Breeding fee</span><b>${cdtLabel} CDT</b></div>
+    <div id="breedCost" title="Flat anti-spam charge, paid in USDC to the q-racing Treasury exactly like the hatch fee."></div>
+    <div id="kindWarn"></div>
     <div class="sub" style="margin-top:6px">The foal inherits its parents' instincts at 40% and is born <b>unnamed</b> on the cooled training schedule: 0% race-ready at birth, by design.</div>
     <div class="modalBtns">
       <button class="btn ghost" id="mCancel">Cancel</button>
       <button class="btn mint" id="mBreed">Breed</button>
     </div>`);
-  const updateFee = () => {
+  // Breeding.breed crosses brains with engine.breedBrains, which requires the
+  // parents AND the foal to share a brain kind — and the foal is always born
+  // tabular (kind 0). So only two TABULAR parents can breed today; a Genesis
+  // starter (NN) cannot (it reverts "brain kind mismatch"). Pre-flight it.
+  const kinds = {};
+  const kindOf = async (id) => {
+    if (kinds[id] === undefined) { try { kinds[id] = (await RPC.call(ENGINE_A(), SEL.brainKind, ['uint256'], [id], ['uint8']))[0]; } catch (e) { kinds[id] = 0; } }
+    return kinds[id];
+  };
+  const updateFee = async () => {
     const stud = Number($('studSel').value), dam = Number($('damSel').value);
     const isMine = mine.includes(stud);
     $('feeLine').textContent = stud === dam ? 'pick two different pets' : (isMine ? '0 (your own stud)' : `${fmtBytes(studFees[stud] || 0n)} 🪙`);
-    $('mBreed').disabled = stud === dam;
+    const [ks, kd] = [await kindOf(stud), await kindOf(dam)];
+    const nn = ks !== 0 || kd !== 0;
+    $('kindWarn').innerHTML = nn ? `<div class="sub" style="border-left:3px solid var(--coral);padding-left:10px;margin-top:8px"><b style="color:var(--coral)">Can't cross these brains.</b> ${ks !== 0 ? 'The stud' : 'The dam'} has a neural brain (a Genesis starter line). Breeding crosses tabular brains only today; raise an NN line by <b>budding it into worlds</b> instead.</div>` : '';
+    $('mBreed').disabled = stud === dam || nn;
   };
   $('damSel').onchange = updateFee; $('studSel').onchange = updateFee; updateFee();
+  fillUsdcCost('breedCost', BREEDING(), breedUsdc, 'Breeding fee');
   $('mCancel').onclick = closeModal;
   $('mBreed').onclick = async () => {
     const stud = Number($('studSel').value), dam = Number($('damSel').value);
     if (stud === dam) return;
     $('mBreed').disabled = true;
     try {
-      await ensureCdtAllowance(BREEDING(), breedCdt);   // BYTES stud fee needs no approval (burn+mint)
-      await sendTx('breed', SEL.breed, ['uint256', 'uint256'], [stud, dam], BREEDING());
+      // USDC breed fee: approve-then-call (the BYTES stud fee needs no approval: burn+mint)
+      await payUsdc(BREEDING(), breedUsdc, 'breeding', () => sendTx('breed', SEL.breed, ['uint256', 'uint256'], [stud, dam], BREEDING()));
       SND.chime();
       questEvent('bred');
       // the foal is simply the newest token you own — select it client-side
@@ -4349,15 +4543,20 @@ async function openBreedModal(preset) {
     } catch (e) { $('mBreed').disabled = false; }
   };
 }
-function promptNameNewborn(childId) {
+function promptNameNewborn(childId, opts = {}) {
   const suggested = NAME_IDEAS[Math.floor(Math.random() * NAME_IDEAS.length)];
-  showModal(`
+  const st = opts.starter;
+  showModal((st ? `
+    <h2>${st.icon} Your ${esc(st.name)} starter is here!</h2>
+    <div class="sub">Pet <b>#${childId}</b> is a fresh bud of the <b>${esc(st.name)}</b> line (${esc(st.tag)}) and is now selected in your stable.
+    It's born <b>unnamed</b> and <b title="A bud of CERTIFIED stock: every post-certification training regime measured destroys the certified transfer, so it is born frozen. Raise its line by budding it into worlds (Worlds tab).">frozen (certified stock)</b>.
+    Name it, then bud it into <b>World 1</b> from the Worlds tab.</div>` : `
     <h2>🍼 Your foal is born!</h2>
     <div class="sub">Pet <b>#${childId}</b> inherited its parents' instincts and is now selected in your stable.
     It's born <b>unnamed</b> and trains on the
     <b title="Inherited instincts: a bred foal trains gently, guessing on only 20% of its moves, since a full reset would corrupt what it was born knowing.">cooled schedule (guesses on only 20% of moves)</b>.
-    Name it, then start its training arc.</div>
-    <div style="margin-top:14px"><input type="text" id="nameInput" maxlength="14" placeholder="Name your foal…" value="${suggested}"></div>
+    Name it, then start its training arc.</div>`) + `
+    <div style="margin-top:14px"><input type="text" id="nameInput" maxlength="14" placeholder="${st ? 'Name your starter…' : 'Name your foal…'}" value="${suggested}"></div>
     <div class="modalBtns">
       <button class="btn ghost" id="mDice">🎲</button>
       <button class="btn mint" id="mOk" style="flex:3">Name &amp; raise it</button>
@@ -4368,7 +4567,8 @@ function promptNameNewborn(childId) {
     try { await sendTx('rename', SEL.rename, ['uint256', 'string'], [childId, n]); await refreshPet(); } catch (e) {}
     SND.chime(); closeModal(); renderAll();
     playBirthAnim();   // no-op when the pet canvas isn't on screen (e.g. still in the parlor)
-    toast(`${esc(n)} joins your stable: trained gently, born knowing. 🧬`);
+    toast(st ? `${esc(n)} joins your stable: ${esc(st.name)} bloodline, certified stock. ⭐` : `${esc(n)} joins your stable: trained gently, born knowing. 🧬`);
+    if (st && opts.fromOnboarding) tutEvent('hatched');
   };
 }
 
@@ -4424,10 +4624,15 @@ async function parentLabel(tokenBig) {
 
 // ------------------------------------------------------------ tabs & actions
 function switchTab(name) {
-  for (const t of ['league', 'garage', 'race', 'boards', 'build', 'arena', 'parlor']) {
+  for (const t of ['league', 'garage', 'race', 'boards', 'build', 'arena', 'parlor', 'worlds']) {
+    if (!$('tab-' + t)) continue;
     $('tab-' + t).style.display = t === name ? '' : 'none';
     $('tabBtn-' + t).classList.toggle('active', t === name);
   }
+  // Worlds (campaign / community / Inverted Ghost / lineage / Monday pot) live
+  // in ui/campaign.js; brackets render inside the Arena from the same file.
+  if (name === 'worlds' && window.CAMPAIGN) CAMPAIGN.render().catch(e => console.warn('worlds', e));
+  if (name === 'arena' && window.CAMPAIGN) CAMPAIGN.renderBrackets().catch(e => console.warn('brackets', e));
   // pull fresh arena state whenever the tab is opened; never let it throw
   if (name === 'arena') { refreshArena().then(renderArena).catch(() => {}); questEvent('arenaPeek'); }
   if (name === 'parlor') renderParlor().catch(() => {});
@@ -4466,22 +4671,26 @@ function showOnboarding() {
     <div style="margin-top:16px">
       <input type="text" id="nameInput" maxlength="14" placeholder="Name your runner…" value="${suggested}">
     </div>
+    <div id="hatchCost" style="margin-top:10px"></div>
     <div class="modalBtns">
       <button class="btn ghost" id="mDice">🎲</button>
-      <button class="btn mint" id="mStart" style="flex:3">${demo ? 'Hatch (free) &amp; start engines' : 'Hatch &amp; start engines'}</button>
+      <button class="btn mint" id="mStart" style="flex:3">Hatch &amp; start engines</button>
     </div>
-    ${canWatch ? `<div class="modalBtns" style="margin-top:10px"><button class="btn ghost" id="mWatchFirst" style="flex:1">${STORY.demoWatch}</button></div>` : ''}`, false);
+    ${GENESIS() ? `<div class="modalBtns" style="margin-top:10px"><button class="btn ghost" id="mStarter" style="flex:1" title="Skip the wild egg: adopt a bud of one of the three certified founder lines.">⭐ Or adopt a Genesis starter…</button></div>` : ''}
+    ${canWatch ? `<div class="modalBtns" style="margin-top:10px"><button class="btn ghost" id="mWatchFirst" style="flex:1">${STORY.demoWatch}</button></div>` : ''}
+    ${PET && PET.exists ? `<div class="modalBtns" style="margin-top:10px"><button class="btn ghost" id="mCancelHatch" style="flex:1">Cancel</button></div>` : ''}`, !!(PET && PET.exists));
+  if ($('mCancelHatch')) $('mCancelHatch').onclick = closeModal;
   if (canWatch) $('mWatchFirst').onclick = () => { SND.click(); tutWatchRace(); };
   $('mDice').onclick = () => { $('nameInput').value = NAME_IDEAS[Math.floor(Math.random() * NAME_IDEAS.length)]; SND.click(); };
+  if ($('mStarter')) $('mStarter').onclick = () => { SND.click(); openStarterPicker({ fromOnboarding: true }); };
+  chFee(GAME(), SEL.petPrice, 3_000_000n).then(p => fillUsdcCost('hatchCost', GAME(), p, 'Hatch fee')).catch(() => {});
   $('mStart').onclick = async () => {
     const n = ($('nameInput').value.trim() || suggested).slice(0, 14);
     $('mStart').disabled = true;
     try {
-      // Hatch charges petPrice in CDT (transferFrom) — approve the game first.
-      let price = 0n;
-      try { [price] = await RPC.call(GAME(), SEL.petPrice, [], [], ['uint256big']); } catch (e) {}
-      if (price > 0n) await ensureCdtAllowance(GAME(), price);
-      await sendTx('createPet', SEL.createPet, ['string'], [n]);
+      // Hatch charges petPrice in USDC (transferFrom -> Treasury): approve, then hatch.
+      const price = await chFee(GAME(), SEL.petPrice, 3_000_000n);
+      await payUsdc(GAME(), price, 'hatching', () => sendTx('createPet', SEL.createPet, ['string'], [n]));
       await selectNewestOwned();   // play the fresh hatchling immediately
       await refreshPet(); await refreshBrain();
       SND.chime(); closeModal(); renderAll();
@@ -4489,6 +4698,72 @@ function showOnboarding() {
       toast(`${esc(n)} is on-chain. Try a training session! 🧠`);
       tutEvent('hatched');                          // start the on-rails tour (T0 → T1)
     } catch (e) { $('mStart').disabled = false; }
+  };
+}
+// ---- Genesis starter picker (owner ruling 2026-09-05: three starter lines,
+// Pokemon-style — three MEASURED playstyles, each a certified star). A starter
+// is a mutated self-cross BUD of its line, hatched through PocketGP as a
+// first-class pet: born unnamed, bred (cooled schedule) and, for NN lines,
+// born GRADUATED (frozen: every post-certification TD regime measured destroys
+// certified transfer, so a starter is raised by BUDDING into worlds).
+const STARTER_LINES = [
+  { icon: '🪜', name: 'Ladder sprinter', tag: 'junction sprinter',
+    blurb: 'Fastest through ladder junctions. The measured ladder-major: sharp at every fork, 336–427 on unseen ladders.' },
+  { icon: '💫', name: 'Ring ace', tag: 'flow racer',
+    blurb: 'A true specialist: rides venturi rings like rails (205), but ladders are not its game (976+).' },
+  { icon: '⚖️', name: 'Balanced', tag: 'versatile line',
+    blurb: 'Moderate everywhere (813–896): versatility over mastery. The honest all-rounder.' },
+];
+async function openStarterPicker(opts = {}) {
+  if (!GENESIS()) { toast('Genesis is not wired on this deployment.'); return; }
+  showModal(`<h2>⭐ Genesis starters</h2><div class="sub">Reading the starter lines…</div>`);
+  let lines = [0, 0, 0], set = 0;
+  try { [lines] = await RPC.call(GENESIS(), SEL.genStarterLines, [], [], ['uint256[3]']); } catch (e) {}
+  try { [set] = await RPC.call(GENESIS(), SEL.genLinesSet, [], [], ['uint']); } catch (e) {}
+  const fee = await chFee(GENESIS(), SEL.genMintFee, 3_000_000n);
+  // a slot is live iff its registered carId is nonzero (linesSet is only the count)
+  const live = (i) => lines && lines[i] !== undefined && BigInt(lines[i]) !== 0n;
+  let pickIdx = [0, 1, 2].find(live);
+  showModal(`
+    <h2>⭐ Adopt a Genesis starter</h2>
+    <div class="sub">Three founder lines, each a <b>certified star</b> with a measurably different racing style.
+      Your starter is a fresh <b>bud of its line</b>: same bloodline, its own small mutation. It is born
+      <b>certified stock and frozen</b> (training = selection): raise its lineage by <b>budding into worlds</b>.
+      Lines configured: <b>${set}/3</b>.</div>
+    <div class="starterGrid" style="display:grid;gap:10px;margin-top:12px">
+      ${STARTER_LINES.map((l, i) => `<button class="starterCard ${live(i) ? '' : 'off'}" data-line="${i}" ${live(i) ? '' : 'disabled'}
+        style="text-align:left;display:grid;grid-template-columns:44px 1fr;gap:10px;align-items:center;padding:12px;border-radius:12px;
+        background:var(--card2);border:1px solid var(--line);color:var(--ink);cursor:${live(i) ? 'pointer' : 'not-allowed'};font-family:inherit;opacity:${live(i) ? 1 : .5}">
+        <span style="font-size:28px;text-align:center">${l.icon}</span>
+        <span><b style="font-size:14.5px">${l.name}</b> <span class="rec" style="color:var(--ink-dim);font-size:11.5px">· ${l.tag}${live(i) ? '' : ' · not registered yet'}</span>
+        <span style="display:block;font-size:12.5px;color:var(--ink-dim);line-height:1.45;margin-top:3px">${l.blurb}</span></span></button>`).join('')}
+    </div>
+    <div id="starterCost" style="margin-top:12px"></div>
+    <div class="modalBtns">
+      <button class="btn ghost" id="mCancel">${opts.fromOnboarding ? '← Back' : 'Cancel'}</button>
+      <button class="btn mint" id="mAdopt" style="flex:2" ${pickIdx === undefined ? 'disabled' : ''}>Adopt</button>
+    </div>`, !opts.fromOnboarding);
+  const paint = () => document.querySelectorAll('.starterCard').forEach(b => {
+    const on = Number(b.dataset.line) === pickIdx;
+    b.style.borderColor = on ? 'var(--mint)' : 'var(--line)';
+    b.style.boxShadow = on ? '0 0 0 1px var(--mint) inset' : 'none';
+  });
+  document.querySelectorAll('.starterCard').forEach(b => b.onclick = () => { if (b.disabled) return; SND.click(); pickIdx = Number(b.dataset.line); paint(); $('mAdopt').textContent = `Adopt the ${STARTER_LINES[pickIdx].name}`; });
+  paint();
+  if (pickIdx !== undefined) $('mAdopt').textContent = `Adopt the ${STARTER_LINES[pickIdx].name}`;
+  fillUsdcCost('starterCost', GENESIS(), fee, 'Starter fee');
+  $('mCancel').onclick = () => { if (opts.fromOnboarding) showOnboarding(); else closeModal(); };
+  $('mAdopt').onclick = async () => {
+    if (pickIdx === undefined) return;
+    $('mAdopt').disabled = true;
+    try {
+      await payUsdc(GENESIS(), fee, 'the starter', () => sendTx('mintStarter', SEL.genMintStarter, ['uint8'], [pickIdx], GENESIS()));
+      const child = await selectNewestOwned();
+      await refreshPet(); await refreshBrain(); renderAll();
+      SND.fanfare();
+      closeModal();
+      promptNameNewborn(Number(child || 0), { starter: STARTER_LINES[pickIdx], fromOnboarding: !!opts.fromOnboarding });
+    } catch (e) { $('mAdopt').disabled = false; }
   };
 }
 // Demo-only "Watch a race first" (§3): an instant rival-vs-rival exhibition on
@@ -4568,8 +4843,8 @@ const STORY = {
 
   // Demo-only bits
   demoWatch: `🎬 Watch a race first`,
-  feeOnChain: `Hatching costs <b>3 CDT</b> (Membrane's dollar token), a small spam deterrent. Wallets are free to make, so free hatching would let bots farm BYTES with throwaway pets. The fee goes to Membrane's <b>revenue distributor</b>, not the game.`,
-  feeDemo: `<b>Free here.</b> On-chain it costs 3 CDT (Membrane's dollar token), a spam deterrent paid to Membrane's revenue distributor, not the game.`,
+  feeOnChain: `Hatching costs <b>3 USDC</b>, a small spam deterrent. Wallets are free to make, so free hatching would let bots farm BYTES with throwaway pets. The fee goes to the q-racing <b>Treasury</b>, whose yield funds the weekly Monday pot.`,
+  feeDemo: `<b>Practice USDC here</b> (you start with 25; the 💵 pill mints more). On-chain it costs 3 USDC, a spam deterrent paid to the q-racing Treasury.`,
   exitCta: `🔗 <b>This is the sandbox.</b> The real circuit runs on-chain: same game, real wallet, BYTES with teeth.`,
   skip: `Skip tour`,
 };
@@ -5266,6 +5541,8 @@ async function boot() {
       if (TUT.active && btn.classList.contains('tutDim')) TUT.end();
       switchTab(btn.dataset.tab);
     });
+    $('usdcPill').onclick = () => { SND.click(); openWalletModal(); };
+    renderUsdcPill();
     $('feedBtn').onclick = feedPet;
     $('trainBtn').onclick = openTrainModal;
     $('renameBtn').onclick = showRename;

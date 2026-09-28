@@ -37,6 +37,7 @@ TOOLBAR_HTML = """<div id="demoBar">
   <button id="dWarp">⏩ +30 min (get hungry)</button>
   <button id="dTrain40">\U0001f9e0 Train ×40 (instant)</button>
   <button id="dGrant">\U0001fa99 +500 Bytes</button>
+  <button id="dYield" title="Stand-in for Treasury.harvestYield (the yield sink is not live yet)">\U0001f4b5 +5 USDC yield</button>
   <button id="dReset" class="warn">↺ Wipe save</button>
 </div>
 </body>"""
@@ -46,17 +47,26 @@ def main():
     h = SRC.read_text()
     v = str(int(time.time()))
 
-    scripts = '<script src="rpc.js"></script>\n<script src="app.js"></script>'
-    scripts = re.sub(r'<script src="rpc\.js(\?v=\d+)?"></script>\s*'
-                     r'<script src="app\.js(\?v=\d+)?"></script>',
-                     "@@SCRIPTS@@", h)
+    # ui/index.html loads rpc.js, render3d.js, app.js and campaign.js (2026-09-28:
+    # the WORLDS/brackets surfaces). The demo swaps rpc.js for the local engine +
+    # the two demo backends (net-local.js, and net-campaign.js with its content
+    # snapshot campaign-data.js) and serves the ui/ scripts from ../ui/.
+    pat = (r'<script src="rpc\.js(\?v=\d+)?"></script>\s*'
+           r'<script src="render3d\.js(\?v=\d+)?"></script>\s*'
+           r'<script src="app\.js(\?v=\d+)?"></script>\s*'
+           r'<script src="campaign\.js(\?v=\d+)?"></script>')
+    scripts = re.sub(pat, "@@SCRIPTS@@", h)
     if "@@SCRIPTS@@" not in scripts:
         raise SystemExit("could not find the ui script tags in ui/index.html")
     h = scripts.replace("@@SCRIPTS@@", f"""<script src="engine.js?v={v}"></script>
 <script src="rivals.js?v={v}"></script>
 <script src="net-local.js?v={v}"></script>
+<script src="campaign-data.js?v={v}"></script>
+<script src="net-campaign.js?v={v}"></script>
 <script>window.NET_LABEL = '\\u{{1F3AE}} <b>DEMO</b> \\u00b7 local, no wallet';</script>
+<script src="../ui/render3d.js?v={v}"></script>
 <script src="../ui/app.js?v={v}"></script>
+<script src="../ui/campaign.js?v={v}"></script>
 <script src="demo-tools.js?v={v}"></script>""")
 
     h = h.replace("<title>Maze Runners: Pocket GP</title>",

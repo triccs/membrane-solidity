@@ -17,6 +17,13 @@
   // tag, so the buttons don't exist yet at execute time — wire on DOM ready.
   function wire() {
 
+  if (byId('dYield')) byId('dYield').onclick = async () => {
+    // Treasury.harvestYield stand-in: the real pot fills from the Transmuter
+    // sink's yield (not live yet); here 5 practice USDC lands in `unassigned`.
+    DEMO_EXT.harvestYield(5);
+    toast('💵 +5 USDC of Treasury yield harvested into the Monday pot.');
+    if (window.CAMPAIGN && document.getElementById('tab-worlds').style.display !== 'none') CAMPAIGN.render();
+  };
   byId('dWarp').onclick = async () => {
     D.warp(30 * 60);
     await after('⏩ 30 minutes pass… check the mood.');

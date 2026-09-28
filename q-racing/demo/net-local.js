@@ -106,6 +106,8 @@ const RPC = (() => {
   const GHOST_MULT_START_PCT = 180, GHOST_MULT_STEP_PCT = 20, GHOST_MULT_FLOOR_PCT = 100;
   const GHOST_SETTLE_DELAY = 4;   // mirrors PocketGP.GHOST_SETTLE_DELAY (re-arm stride)
   const PET_PRICE_CDT = 3;
+  const PET_PRICE_USDC = 3_000_000;   // PocketGP.petPrice (6 dec) — charged from the practice USDC ledger
+  const BREED_FEE_USDC = 2_000_000;   // Breeding.BREED_FEE
   const DEMO_ADDR = '0xDEC0DE0000000000000000000000000000000001';
   const ZERO_ADDR = '0x' + '0'.repeat(40);
 
@@ -128,6 +130,14 @@ const RPC = (() => {
     // Stage 4: the token-native contracts. Dispatch is by selector, so these
     // are just non-colliding labels the parlor's accessors resolve to.
     petLens: 'demo', petNFT: 'demo-nft', breeding: 'demo-breed', cdt: 'demo-cdt',
+    // 2026-09-28 USDC fee flows + the campaign / community / IG / bracket
+    // surfaces. The ERC-20 selectors collide across tokens (balanceOf/allowance/
+    // approve), so these labels are what demo/net-campaign.js routes on — the
+    // same `to` the UI passes on chain.
+    usdc: 'demo-usdc', genesis: 'demo-genesis', treasury: 'demo-treasury',
+    worldCampaign: 'demo-wc', mirrorChapter: 'demo-mc', worldLoops: 'demo-wl',
+    worldRegistry: 'demo-wr', communityCampaign: 'demo-cc', communityLoops: 'demo-cl',
+    invertedGhost: 'demo-ig', wagerEscrow: 'demo-we', token: 'demo-bytes',
   };
   // Bot-owned studs standing in the demo parlor. Fixed veteran bloodlines at
   // varied BYTES fees; their brains are pulled from the rival roster so a bred
@@ -281,7 +291,7 @@ const RPC = (() => {
   // Wallet-level fields (bytes, cdt, boards, ghost, arena, stable) stay put.
   const PET_FIELDS = ['name', 'paint', 'paintsOwned', 'fedTs', 'streak', 'upgrades',
     'trainRaces', 'races', 'wins', 'tonics', 'treads', 'recentFinishBits', 'recentCount',
-    'trophies', 'bestSteps', 'seedBase', 'bred', 'lastRace', 'pursePaid', 'exists'];
+    'trophies', 'bestSteps', 'seedBase', 'bred', 'lastRace', 'pursePaid', 'exists', 'graduated'];
   function snapshotActive() {
     const snap = { brain: ENGINE.serializeBrain(BRAIN) };
     for (const k of PET_FIELDS) snap[k] = Array.isArray(S[k]) ? S[k].slice() : S[k];
@@ -546,6 +556,7 @@ const RPC = (() => {
 
   // --- race execution (mirrors PocketGP.train / PocketGP.race) ---
   function doTrain(tierIdx) {
+    if (S.graduated) throw new Error('PetGraduated: a Genesis starter is certified stock (frozen); bud it into a world instead');
     assertBrainNotCommitted();
     assertNotRetired();   // a frozen brain makes training a no-op — revert
     if (!tierUnlocked(tierIdx)) throw new Error('tier locked');
@@ -1114,6 +1125,8 @@ const RPC = (() => {
 
   // --- ABI-shaped dispatch (returns already-decoded values, like rpc.js does) ---
   function call(to, selector, types, args, retTypes) {
+    // campaign / community / IG / bracket / USDC surfaces (demo/net-campaign.js)
+    if (typeof DEMO_EXT !== 'undefined') { const r = DEMO_EXT.call(to, selector, types, args, retTypes); if (r !== undefined) return r; }
     switch (selector) {
       case SEL.tierCount: return [TIER_CFG.length];
       case SEL.bytesBal:  return [S.bytes];
@@ -1189,7 +1202,9 @@ const RPC = (() => {
         const from = args[0], n = args[1];
         const slice = S.workshop.slice(from, from + n);
         return [
-          slice.map(e => e.author), slice.map((_, i) => from + i), slice.map(e => e.name),
+          // author as an address + trackId in the demo's workshop id range (800+idx,
+          // what getTrack serves) so community-world registration can use them
+          slice.map(e => (e.author === 'you' ? DEMO_ADDR : e.author)), slice.map((_, i) => 800 + from + i), slice.map(e => e.name),
           slice.map(e => e.attempts), slice.map(e => e.finishes), slice.map(e => e.racers.length),
           slice.map(e => e.bestSteps), slice.map(e => e.par), slice.map(e => e.aliasPct),
           slice.map(e => e.createdAt), slice.map(e => e.earned || 0),   // 11th: cumulative royalties
@@ -1327,7 +1342,7 @@ const RPC = (() => {
         return [!!S.stable.studs[id] || !!S.stable.retired[id]];
       }
       case SEL.breedCdtFee: return [BigInt('2000000000000000000')];
-      case SEL.petPrice: return [0];   // demo hatch is mocked — skip the CDT approve path
+      case SEL.petPrice: return [BigInt(PET_PRICE_USDC)];   // 3 USDC (practice), approve-then-hatch like chain
       case SEL.cdtAllowance: return [BigInt('0xffffffffffffffffffffffffffffffff')];  // boundless: approve is a no-op on the demo
       default: throw new Error('demo: unknown call selector ' + selector);
     }
@@ -1346,18 +1361,23 @@ const RPC = (() => {
   }
 
   function send(to, selector, types, args) {
+    if (typeof DEMO_EXT !== 'undefined') {
+      const r = DEMO_EXT.send(to, selector, types, args);
+      if (r !== undefined) { save(); return r; }
+    }
     switch (selector) {
       case SEL.createPet:
+        // PocketGP.createPet: transferFrom(petPrice USDC) -> Treasury, first.
+        if (typeof DEMO_EXT !== 'undefined') DEMO_EXT.pullUsdc(ADDR.game, PET_PRICE_USDC);
         if (!S || !S.exists) {
           // first hatch = a fresh game world
           S = freshSave(); BRAIN = ENGINE.newBrain();
-          S.cdt -= PET_PRICE_CDT;   // hatching costs CDT — NO BYTES grant
+          // hatching costs 3 USDC (charged above) — NO BYTES grant, no CDT
           S.exists = true; S.name = args[0]; S.fedTs = nowSec();
           normalizeStable();   // re-seed the studs + mint this hatchling a token id
         } else {
           // ADDITIONAL pet: archive the current one, hatch a fresh sibling.
           // Multi-pet is token-keyed — both stay playable with no switch tx.
-          S.cdt -= PET_PRICE_CDT;
           S.stable.pets[S.activeToken] = snapshotActive();
           const nid = ++S.stable.nextId;
           BRAIN = ENGINE.newBrain();
@@ -1722,13 +1742,17 @@ const RPC = (() => {
         if (!isMyToken(dam)) throw new Error('not your dam');
         const studBrain = tokenBrain(stud), damBrain = tokenBrain(dam);
         if (!studBrain || !damBrain) throw new Error('missing parent');
+        // engine.breedBrains: parents + foal must share a kind; the foal is born
+        // tabular, so an NN parent (a Genesis starter) reverts on chain too.
+        if (CHAIN.getNNBrain(BigInt(stud)).kind !== 0 || CHAIN.getNNBrain(BigInt(dam)).kind !== 0) throw new Error('brain kind mismatch');
         // stud fee (BYTES) — only when the stud is someone else's (bot) pet
         if (!isMyToken(stud)) {
           const fee = S.stable.studs[stud] ? S.stable.studs[stud].feeBytes : (S.stable.fee[stud] || 0);
           if (S.bytes < fee) throw new Error('insufficient bytes');
           S.bytes -= fee;   // paid to the stud's owner — leaves your wallet
         }
-        S.cdt -= 2;   // flat anti-spam CDT fee (mirrors BREED_CDT_FEE)
+        // flat anti-spam fee: 2 USDC transferFrom -> Treasury (Breeding.BREED_FEE)
+        if (typeof DEMO_EXT !== 'undefined') DEMO_EXT.pullUsdc(ADDR.breeding, BREED_FEE_USDC);
         const gStud = S.stable.studs[stud] ? 0 : ((S.stable.lineage[stud] && S.stable.lineage[stud].generation) || 0);
         const gDam = (S.stable.lineage[dam] && S.stable.lineage[dam].generation) || 0;
         const childGen = Math.max(gStud, gDam) + 1;
@@ -1770,6 +1794,7 @@ const RPC = (() => {
   const RACE_REPLAY_TOPIC = ENGINE.chain.topic(ENGINE.chain.RACE_REPLAY_SIG);
   const RACE_REPLAY_TOPIC_V1 = '0xea4d1c3ab79df1d4a24087b4dbd141dfb3e8ff944e9abc3115bf08d597d24a91';
   async function rpc(method, params) {
+    if (typeof DEMO_EXT !== 'undefined') { const r = DEMO_EXT.rpc(method, params); if (r !== undefined) return r; }
     if (method === 'eth_getLogs') {
       const topic = (n) => '0x' + BigInt(n).toString(16).padStart(64, '0');
       const want = (params && params[0] && params[0].topics && params[0].topics[0]) || STUD_LISTED_TOPIC;
@@ -1809,17 +1834,65 @@ const RPC = (() => {
       TRACKS.push(ENGINE.buildTrack(grid, c.key, i));
       RIVALS.push(RIVAL_BRAINS[i].map(ENGINE.deserializeBrain));
     }
+    if (typeof DEMO_EXT !== 'undefined') DEMO_EXT.init(BRIDGE);
     return { addr: ADDR, from: DEMO_ADDR };
   }
 
+  // Hatch a fresh token into the stable exactly like createPet's paths (first
+  // pet = fresh world, else archive the active pet) — used by the Genesis mirror.
+  function hatchToken(name, opts = {}) {
+    if (!S || !S.exists) {
+      S = freshSave(); BRAIN = ENGINE.newBrain();
+      S.exists = true; S.name = name; S.fedTs = nowSec();
+      normalizeStable();
+    } else {
+      S.stable.pets[S.activeToken] = snapshotActive();
+      const nid = ++S.stable.nextId;
+      BRAIN = ENGINE.newBrain();
+      S.exists = true; S.name = name; S.paint = 0; S.paintsOwned = 1;
+      S.fedTs = nowSec(); S.streak = 0; S.upgrades = [0, 0, 0];
+      S.trainRaces = 0; S.races = 0; S.wins = 0; S.tonics = 0; S.treads = 0;
+      S.recentFinishBits = 0; S.recentCount = 0;
+      S.trophies = [0, 0, 0, 0, 0, 0, 0, 0]; S.bestSteps = [0, 0, 0, 0, 0, 0, 0, 0];
+      S.seedBase = rnd32(); S.lastRace = null; S.pursePaid = 0;
+      S.activeToken = nid;
+    }
+    S.bred = !!opts.bred; S.graduated = !!opts.graduated;
+    save();
+    return S.activeToken;
+  }
+  // Internal bridge for demo/net-campaign.js (NOT part of the RPC surface the UI
+  // uses — the UI only ever sees init/call/send/rpc/from/addr).
+  const BRIDGE = {
+    get S() { return S; }, CHAIN, DEMO_ADDR, ADDR, nowSec, dayIndex, save, rnd32,
+    isMyToken: (id) => isMyToken(id), tokenBrain: (id) => tokenBrain(id),
+    tokenName: (id) => { const p = tokenPet(id); return (p && p.name) || ''; },
+    hatchToken, activeToken: () => S.activeToken,
+    workshop: () => S.workshop, wsChainTrack: (idx) => wsChainTrack(idx),
+    setLastRaceFromChain(res) { S.lastRace = encodeChainRace(res); save(); },
+    get bytes() { return S.bytes; }, set bytes(v) { S.bytes = v; },
+    get cdt() { return S.cdt; }, set cdt(v) { S.cdt = v; },
+    ownedTokens() { const out = []; if (S.exists && S.activeToken) out.push(S.activeToken); for (const k in S.stable.pets) out.push(Number(k)); return out.sort((a, b) => a - b); },
+  };
   return {
-    init, call, send, rpc,
+    init, call, send, rpc, _bridge: BRIDGE,
+    // dev helper (mirrors ui/rpc.js sendFrom): a local "bot" account sends —
+    // only the bracket surface honors it (demo/net-campaign.js)
+    sendFrom(from, to, selector, types, args) {
+      const r = DEMO_EXT.sendFrom(from, to, selector, types, args);
+      if (r === undefined) throw new Error('demo: sendFrom unsupported for ' + selector);
+      save(); return r;
+    },
     get from() { return DEMO_ADDR; },
     get addr() { return ADDR; },
     // demo-only controls
     _demo: {
       warp(sec) { demoWarp += sec; save(); },
-      reset() { try { localStorage.removeItem(SAVE_KEY); } catch (e) {} location.reload(); },
+      reset() {
+        try { localStorage.removeItem(SAVE_KEY); } catch (e) {}
+        if (typeof DEMO_EXT !== 'undefined') DEMO_EXT.wipe();
+        location.reload();
+      },
       grant(n) { S.bytes += n; save(); },
       trainMany(tierIdx, n) { for (let i = 0; i < n; i++) doTrain(tierIdx); },
       // "Watch a race first" (onboarding §3): a spectator race between two shipped

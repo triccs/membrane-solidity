@@ -50,6 +50,21 @@ if [ "$NEED_DEPLOY" = "1" ]; then
     --unlocked --sender 0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266
   rm -f ui/.rivals-trained
 
+  # Campaign content for the WORLDS tab (runbook deploy steps 2-4): W1..W6 +
+  # the M5 chapter + 8-pet venues, the three Genesis starter lines, and local
+  # world dailies / world ghosts. Same deploying key (owner-gated).
+  J() { python3 -c "import json;print(json.load(open('ui/deployment.json'))['$1'])"; }
+  echo ">> registering worlds (W1..W6, M5 chapter, venues)"
+  TRACK_MANAGER=$(J trackManager) WORLD_CAMPAIGN=$(J worldCampaign) \
+  MIRROR_CHAPTER=$(J mirrorChapter) WAGER_ESCROW=$(J wagerEscrow) \
+    forge script script/RegisterWorlds.s.sol:RegisterWorlds --rpc-url "$RPC" --broadcast --slow \
+    --unlocked --sender 0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266 >/dev/null
+  echo ">> registering the Genesis starter lines"
+  ENGINE=$(J engine) GENESIS=$(J genesis) \
+    forge script script/RegisterStarters.s.sol:RegisterStarters --rpc-url "$RPC" --broadcast --slow \
+    --unlocked --sender 0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266 >/dev/null
+  scripts/register-local-loops.sh
+
   # ---- WRAP-VAULT LAUNCH GATES (printed on every fresh deploy on purpose) ----
   # The hosted wrap vault (membrane-app /api/game/wrap -> Neon pet_wraps) is
   # wired to a deployment's identifiers, so a fresh deploy is exactly when

@@ -457,6 +457,45 @@ spec — a queue. Graduate items into real specs/issues when they get built.
   helper call can tip it over. Fix = split the test contract (the IG suite is
   now 4 contracts + test/IGPhase.t.sol + test/IGScripted.t.sol).
 
+## 2026-09-28 WORLDS UI lane (ui/campaign.js, demo/net-campaign.js)
+
+- New WORLDS tab + Arena brackets, one UI in both builds. The demo mirrors
+  every surface on ENGINE.chain (demo/net-campaign.js, content snapshot
+  demo/campaign-data.js from scripts/dump-demo-campaign.js); nothing is
+  on-chain-only. Playwright-verified end to end in the demo and on a fresh
+  run.sh anvil deploy, zero console errors.
+  - Phase 1: USDC fees (hatch 3, Genesis starter 3 with a 3-line picker,
+    bud 1, breed 2): approve-then-call, cost + allowance lines, a MockUSDC
+    "+100 test USDC" dev faucet, and the Treasury Monday pot with claims.
+  - Phase 2: the campaign as a Super Mario Galaxy map. W1 to W6 are
+    planets around the Observatory hub. Rungs are a planet trail to the boss
+    (Trial) planet. Certification is a Power Star moment. Buds orbit their
+    world. The lineage is a constellation. M5 is a comet. Screenshots are in
+    docs/img/campaign-*.png.
+  - Phase 3: community worlds (normal or open, dailies terms at creation,
+    fund pot, bud/train/trial, claim daily, owner fee).
+  - Phase 4: Inverted Ghost. Post TIME_BAR / BRAIN / SCRIPTED, with a
+    move-script editor. The preview comes from engine.validateScript on
+    chain (ENGINE.chain in the demo) and shows the path overlay. Also: entry
+    curricula with their own dailies, the pot, both leaderboards and claims.
+  - Phase 5: WagerEscrow brackets (create 2 to 8 entrants with stake, tip
+    bps and refund window; enter; bracket view; permissionless settle that
+    earns the tip; refund; cancel). An anvil/demo dev helper fills seats with
+    bots on the other local accounts, fielding the Genesis founder brains.
+- Seams for in-flight contract lanes (swap in ONE place at merge):
+  - `submitEntryWorld`: the provisional
+    registerEntryWorldFull(uint32,uint256[],string,DailiesTerms) selector.
+    It falls back to registerEntryWorld and the open world's shared dailies
+    when that selector is not deployed.
+  - `postGhostChallenge` + `barFromDifficulty`: difficulty is entered as a
+    multiple of the trial's best time. Today it is folded into the world's
+    bar at registration.
+  - The ghost-trial win rule is READ from CommunityCampaign.GHOST_WINS_NEEDED
+    (8/8 since 3d52fc3a). The demo mirrors 8/8 + GHOST_NO_CONTACT_TILES 255.
+- Known gap: WagerEscrow.Content has no carry or tile-class fields, so
+  brackets can't race W5 (carry) or W6 (plots). The picker offers only
+  FINISH_ORDER content: W1 to W4 tracks and community worlds.
+
 ## Known flakes
 
 - ~~WorldLoops.t.sol showed 6 blockhash/seed-timing-shaped failures once

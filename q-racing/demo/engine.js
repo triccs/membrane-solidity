@@ -1395,6 +1395,8 @@ const QRACE_CHAIN = (() => {
   const setNib = (key, i, v) => ((key & ~(0xF << (i * 4))) | (v << (i * 4))) >>> 0;
 
   // --------------------------------------------------------- the engine
+  const SCRIPTED_KIND = 255;   // QRaceBase.SCRIPTED_KIND
+  const SCRIPT_SEP = 0xFF;     // script moves | 0xFF | per-round duel stream
   function createEngine() {
     const E = {
       tracks: [],
@@ -1404,6 +1406,7 @@ const QRACE_CHAIN = (() => {
       brainKind: new Map(), nnW: new Map(), nnSeed: new Map(),
       lastRace: new Map(),
       events: [],           // RaceReplay logs, newest last
+      scripts: new Map(),   // SCRIPTED cars (kind 255): idKey -> Uint8Array script
     };
     const qTableOf = (id) => {
       const k = idKey(id);
@@ -1617,6 +1620,14 @@ const QRACE_CHAIN = (() => {
     }
     function chooseAction(s, ci) {
       const car = s.cars[ci];
+      if (car.kind === SCRIPTED_KIND) {
+        // QRulesV1.chooseAction: action t is script[t] (no epsilon, no brain,
+        // no seed); the first action outside this tick's legal set is recorded
+        // for validateScript and still executes deterministically.
+        const a = car.script[s.tick];
+        if (s.scriptBad === 0 && (a > 9 || ((legalMask10(s, ci) >> a) & 1) === 0)) s.scriptBad = s.tick + 1;
+        return a;
+      }
       const carIdU32 = Number(car.id % 0xFFFFFFFFn);
       const baseSeed = Math.imul(s.cfg.seed, u32(carIdU32 + s.tick)) >>> 0;
       const hash = raceStateHash(s, ci);
@@ -1789,8 +1800,17 @@ const QRACE_CHAIN = (() => {
     }
 
     // ---------------- duels (RPS bandit / Lane Blotto)
-    const learns = (s, idx) => s.duelForce[idx] === 0
+    const learns = (s, idx) => s.duelForce[idx] === 0 && s.cars[idx].kind !== SCRIPTED_KIND
       && (((s.duelRandomMask | s.duelFreezeMask | s.duelNoLearnMask) >> idx) & 1) === 0;
+    /// QRulesV1._scriptDuel: a SCRIPTED car plays round k (k = rounds already
+    /// played this race + round in this duel) = its duel stream[k] (the bytes
+    /// after 0xFF) mod the action count; past the stream the default ROTATES.
+    function scriptPick(s, idx, a) {
+      const c = s.cars[idx];
+      const k = c.duelRounds + (s.duelRnd || 0);
+      const base = c.scriptMoves + 1, n = c.script.length > base ? c.script.length - base : 0;
+      return (k < n ? c.script[base + k] : k) % a;
+    }
     function rpsBest(id, state, seed) {
       const q = rpsRow(id, state);
       let best = 0;
@@ -1800,6 +1820,7 @@ const QRACE_CHAIN = (() => {
     }
     function rpsPick(s, idx, id, state, seed) {
       if (s.duelForce[idx] !== 0) return s.duelForce[idx] - 1;
+      if (s.cars[idx].kind === SCRIPTED_KIND) return scriptPick(s, idx, 3);
       if (((s.duelRandomMask >> idx) & 1) === 1) return pseudoRandom(u32(seed + 1), 3);
       if (((s.duelFreezeMask >> idx) & 1) === 1) return rpsBest(id, state, seed);
       if (pseudoRandom(seed, 100) < 20) return pseudoRandom(u32(seed + 1), 3);
@@ -1835,6 +1856,7 @@ const QRACE_CHAIN = (() => {
     }
     function blotPick(s, idx, id, state, seed) {
       if (s.duelForce[idx] !== 0) return s.duelForce[idx] - 1;
+      if (s.cars[idx].kind === SCRIPTED_KIND) return scriptPick(s, idx, 8);
       if (((s.duelRandomMask >> idx) & 1) === 1) return pseudoRandom(u32(seed + 1), 8);
       if (((s.duelFreezeMask >> idx) & 1) === 1) return blotBest(id, state, seed);
       if (pseudoRandom(seed, 100) < 15) return pseudoRandom(u32(seed + 1), 8);
@@ -1860,24 +1882,37 @@ const QRACE_CHAIN = (() => {
       return outcome;
     }
     function rpsDuel(s, i, j, seed) {
+      // rounds played this duel feed the scripted cars' round counters
+      // (QRulesV1._duel: duelRounds += res >> 24 for both sides)
+      let rounds = 0, res;
       if (s.cfg.duelGame === 1) {
         let wa = 0, wb = 0;
         for (let rnd = 0; rnd < 15 && wa < 3 && wb < 3; rnd++) {
+          s.duelRnd = rnd;
           const o = blotRound(s, i, j, mixSeed(seed, u32(rnd * 0x51ed + 1)));
+          rounds++;
           if (o === 1) wa++; else if (o === 2) wb++;
         }
-        return wa === wb ? pseudoRandom(seed, 2) === 0 : wa > wb;
-      }
-      if (!s.cfg.bo3Duels) {
+        res = wa === wb ? pseudoRandom(seed, 2) === 0 : wa > wb;
+      } else if (!s.cfg.bo3Duels) {
+        s.duelRnd = 0;
         const o = rpsRound(s, i, j, seed);
-        return o === 0 ? pseudoRandom(seed, 2) === 0 : o === 1;
+        rounds = 1;
+        res = o === 0 ? pseudoRandom(seed, 2) === 0 : o === 1;
+      } else {
+        let wa = 0, wb = 0;
+        for (let rnd = 0; rnd < 7 && wa < 2 && wb < 2; rnd++) {
+          s.duelRnd = rnd;
+          const o = rpsRound(s, i, j, mixSeed(seed, u32(rnd * 0x51ed + 1)));
+          rounds++;
+          if (o === 1) wa++; else if (o === 2) wb++;
+        }
+        res = wa === wb ? pseudoRandom(seed, 2) === 0 : wa > wb;
       }
-      let wa = 0, wb = 0;
-      for (let rnd = 0; rnd < 7 && wa < 2 && wb < 2; rnd++) {
-        const o = rpsRound(s, i, j, mixSeed(seed, u32(rnd * 0x51ed + 1)));
-        if (o === 1) wa++; else if (o === 2) wb++;
-      }
-      return wa === wb ? pseudoRandom(seed, 2) === 0 : wa > wb;
+      s.duelRnd = 0;
+      if (s.cars[i].duelRounds !== undefined) s.cars[i].duelRounds += rounds;
+      if (s.cars[j].duelRounds !== undefined) s.cars[j].duelRounds += rounds;
+      return res;
     }
 
     // ---------------- one tick
@@ -1904,6 +1939,8 @@ const QRACE_CHAIN = (() => {
         if (s.mode.entityFireRow && car.dmStun) {
           nxA[i] = car.x; nyA[i] = car.y; car.dmStun = false; stunnedTick[i] = true; continue;
         }
+        // SCRIPTED car past the end of its script: it HOLDS its cell
+        if (car.kind === SCRIPTED_KIND && s.tick >= car.scriptMoves) { nxA[i] = car.x; nyA[i] = car.y; continue; }
         const act = chooseAction(s, i);
         actions[i] = act;
         car.lastAction = act;
@@ -2194,6 +2231,7 @@ const QRACE_CHAIN = (() => {
         for (let r = 0; r < n; r++) if (order[r] === c) { rank = r; break; }
         const len = car.histLen;
         const finalTile = car.y * s.trk.w + car.x;
+        if (car.kind === SCRIPTED_KIND) continue;   // scripts never learn
         if (car.kind !== 0) {
           for (let ii = len; ii > 0; ii--) {
             const i = ii - 1;
@@ -2274,8 +2312,8 @@ const QRACE_CHAIN = (() => {
     }
 
     // ---------------- runRace
-    function runRace(player, carIds, trackId, cfgIn) {
-      const s = { tick: 0, duelRandomMask: 0, duelFreezeMask: 0, duelForce: [0, 0, 0, 0, 0, 0, 0, 0] };
+    function runRace(player, carIds, trackId, cfgIn, probe) {
+      const s = { tick: 0, duelRandomMask: 0, duelFreezeMask: 0, duelForce: [0, 0, 0, 0, 0, 0, 0, 0], scriptBad: 0 };
       s.cfg = normCfg(cfgIn);
       s.duelNoLearnMask = s.cfg.noLearnMask;
       if (s.cfg.maxTicks === 0) s.cfg.maxTicks = MAX_TICKS;
@@ -2332,8 +2370,13 @@ const QRACE_CHAIN = (() => {
           if (s.mode.hitReward !== 0) car.histHit = new Array(mt).fill(0);
           if (s.mode.hitPenalty !== 0) car.histDef = new Array(mt).fill(0);
         }
-        car.kind = kindOf(id);
-        if (car.kind !== 0) {
+        car.kind = (probe && i === 0) ? SCRIPTED_KIND : kindOf(id);
+        if (car.kind === SCRIPTED_KIND) {
+          car.script = (probe && i === 0) ? probe : (E.scripts.get(idKey(id)) || new Uint8Array(0));
+          let m = 0; while (m < car.script.length && car.script[m] !== SCRIPT_SEP) m++;
+          car.scriptMoves = m; car.duelRounds = 0;
+          car.histExt = new Array(mt).fill(0);
+        } else if (car.kind !== 0) {
           car.model = loadModel(E.nnW.get(idKey(id)), car.kind);
           car.histExt = new Array(mt).fill(0);
         }
@@ -2387,8 +2430,8 @@ const QRACE_CHAIN = (() => {
       E.events.push(replay);
       return {
         subjectRank, subjectFinished: s.cars[0].finished, subjectSteps: s.cars[0].steps,
-        replay, lastRace: lr, order,
-        cars: s.cars.map(c => ({ id: c.id, x: c.x, y: c.y, finished: c.finished, steps: c.steps, kind: c.kind })),
+        replay, lastRace: lr, order, scriptBad: s.scriptBad, maxTicks: s.cfg.maxTicks,
+        cars: s.cars.map(c => ({ id: c.id, x: c.x, y: c.y, finished: c.finished, steps: c.steps, kind: c.kind, scriptMoves: c.scriptMoves })),
       };
     }
     E.runRace = runRace;
@@ -2527,6 +2570,35 @@ const QRACE_CHAIN = (() => {
       return rpsDuel(s, 0, 1, seed >>> 0);
     };
     E.stateHash = (trackId, x, y, speed) => stateHash(E.getTrack(trackId), x, y, speed);
+    // ---------------- SCRIPTED brain kind (QRaceEngine.registerScriptedCar /
+    // scriptOf / validateScript; research/rules-modules.md §6)
+    E.registerScriptedCar = (id, script) => {
+      const k = idKey(id);
+      if (E.scripts.has(k)) throw new Error('AlreadyScripted');
+      const b = Uint8Array.from(script);
+      let m = 0; while (m < b.length && b[m] !== SCRIPT_SEP) m++;
+      if (m === 0 || m > 100 || b.length - m - 1 > 128) throw new Error('BadScript');
+      E.qTables.delete(k); E.nnW.delete(k);
+      E.brainKind.set(k, SCRIPTED_KIND);
+      E.scripts.set(k, b);
+    };
+    E.scriptOf = (id) => E.scripts.get(idKey(id)) || new Uint8Array(0);
+    /// QRaceRunner.validate: simulate `script` ALONE on `trackId` under the
+    /// mode cfg (training forced off). Writes nothing: the race's LastRace and
+    /// replay event are discarded (the replay is returned for the UI preview).
+    E.validateScript = (trackId, script, modeCfg) => {
+      const probe = Uint8Array.from(script);
+      const PLAYER = '0x00000000000000000000000000000000000000ff';
+      const prevLr = E.lastRace.get(PLAYER), nEv = E.events.length;
+      const res = runRace(PLAYER, [0n], trackId, Object.assign({}, modeCfg || {}, { training: false }), probe);
+      if (prevLr === undefined) E.lastRace.delete(PLAYER); else E.lastRace.set(PLAYER, prevLr);
+      E.events.length = nEv;
+      const moves = res.cars[0].scriptMoves;
+      const illegalAt = res.scriptBad;
+      const legal = illegalAt === 0 && moves !== 0 && moves <= res.maxTicks;
+      const finishes = res.cars[0].finished;
+      return { legal, finishes, finishTicks: finishes ? res.cars[0].steps : 0, illegalAt, replay: res.replay, lastRace: res.lastRace };
+    };
     return E;
   }
 
