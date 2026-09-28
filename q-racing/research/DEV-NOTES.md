@@ -430,8 +430,32 @@ spec — a queue. Graduate items into real specs/issues when they get built.
     (5 steps).
 - **Follow-ups** (see the runbook section "EIP-170 contract size + rules
   modules"):
-  - World pinning of rules versions in WorldCampaign/WorldRegistry.
-  - Learner width generalization before the mainnet BrainStore deploys.
+  - ~~World pinning of rules versions in WorldCampaign/WorldRegistry.~~
+    DONE 2026-09-28 (rules-modules.md §7.1).
+  - ~~Learner width generalization before the mainnet BrainStore
+    deploys.~~ DONE 2026-09-28 (rules-modules.md §4a).
+
+## 2026-09-28 deploy + rules-pin + rulings lane
+
+- Deploy scripts compile again and share ONE routine
+  (script/DeployStack.sol). DeployMainnet simulated AND broadcast to anvil
+  with EIP-170 enforced (default code-size limit, 30M blocks) using stub CDT
+  (18 dec) + stub USDC (6 dec); RegisterWorlds + RegisterStarters ran after
+  it. Deploy.s.sol via the run.sh flow (+ a hatch smoke: 3 USDC landed in
+  the Treasury). run.sh now passes `--slow` (one batched unlocked broadcast
+  dropped a tx once, leaving a nonce gap).
+- Rules pinned per world (ModeSpec.rulesVersion) through WorldRegistry,
+  WorldCampaign, MirrorChapter, WorldLoops, CommunityCampaign,
+  CommunityLoops, InvertedGhost, WagerEscrow; engine.beginRaceRules.
+- BrainStore: setLearner(version) / setKindOps(kind) / ext storage.
+- SCRIPTED IG ghosts live. Owner rulings A-E (scored-attempt cap removed,
+  GhostChallenge retired, bracket tournaments, cranker tips, dailies at
+  creation + IG phase switch) — see campaign-launch-runbook.md.
+- via_ir trap seen twice this lane: a large TEST contract (IG suite) fails
+  with "Yul exception: Could not create stack layout after 1000 iterations"
+  even when every function compiles in a smaller contract, and a trivial
+  helper call can tip it over. Fix = split the test contract (the IG suite is
+  now 4 contracts + test/IGPhase.t.sol + test/IGScripted.t.sol).
 
 ## Known flakes
 

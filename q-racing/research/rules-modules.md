@@ -113,11 +113,65 @@ Test: `test_generic_promote_matches_promote_and_extends` (generic 2->3 and
 new head width (`registerKind`); (2) ship a rules module whose forward pass +
 legal mask know the new column (a new `QRulesV2` library, registered
 permissionlessly); (3) worlds that want it pin v2; their buds are promoted into
-the new kind with `promoteHeads`. Brain storage is untouched. **Gap before
-mainnet**: the TD kernels in `BrainLearner` are per-width (4/9/10) and the
-learner is linked into the permanent store — generalize `trainStepMLP9/10` to a
-data-described width (keep 2/3/4 byte-exact via the parity harness) BEFORE the
-mainnet BrainStore deploys, or make the learner per-kind appendable.
+the new kind with `promoteHeads`. Brain storage is untouched. The former
+"gap before mainnet" (per-width learner kernels linked into the permanent
+store) is CLOSED by §4a.
+
+## 4a. Pluggable learner + kind codec (closes the mainnet blocker, 2026-09-28)
+
+**What was width/rules-specific inside the permanent BrainStore** (audit of
+`BrainStore` + linked `BrainLearner` + `QBrainLib` as linked into it):
+
+1. The TD kernels: `QBrainLib.trainStepMLP` / `trainStepMLP9` /
+   `trainStepMLP10` hard-code OUT (4/9/10), the W2/B2 offsets and the
+   legal-column handling; `BrainLearner.applyQUpdates` dispatches on kind
+   1/2/3/else(4). A kind-5 car would be run through the 10-wide kernel and then
+   `flush(kind 5)` reverts ("kind").
+2. The learning RULE itself, not just widths: `actionReward` / `eventReward`
+   / `defCredit` read the rules-v1 memory image (`QRaceEngine.Sim` layout,
+   `ModeSpec` reward table, per-step histories). A v2 module with a different
+   image layout or reward model could not be trained correctly by it at all.
+3. The brain CODEC for ops: `QBrainLib.paramsOf` / `initModel` / `load` /
+   `flush` / `breed` know kinds 1-4 only, and `setBrainKind` required
+   `kind <= 4`. So a registered kind could be reached only by `promoteHeads`
+   and could then never be reset, budded (`setBrainKind` + `breedBrains`),
+   frozen-cloned or weight-imported — i.e. a certified v2 bud could not branch.
+4. Views `nnQRow/9/10` are width-specific (harmless: read-only; a v2 UI reads
+   `getNNBrain` words and runs its own forward pass).
+
+**Fix (no redeploy needed for a new kind or rule set):**
+
+- `BrainStore.setLearner(version, learner)` — owner, SET-ONCE, version >= 2.
+  `learn` now receives the race's rules version (the runner passes it as the
+  image header word, `imgSend(..., version, s)`) and DELEGATECALLs
+  `ILearner(learner).learn(brainsSlot, simPtr, len)` instead of the linked
+  `BrainLearner.train` when one is registered. v1, and any version without a
+  learner, keep the linked `BrainLearner` — byte-exact (DemoParity 8/8,
+  ResumableRace, RulesModules unchanged).
+- `BrainStore.setKindOps(kind, ops)` — owner, SET-ONCE, registered kinds only
+  (`registerKind` first). `setBrainKind` / `resetBrain` (via
+  `IBrainKindOps.init`), `breedBrains` (via `IBrainKindOps.breed`) and
+  `setNNBrainWeights` (length = the codec-sized `nnW`) now work for kind >= 5.
+- `Brains.ext` (carId => key => word) + `extWord` view: extension storage for a
+  future kind whose state does not fit `nnW`, written only by a registered
+  learner/codec, readable by rules modules.
+- Trust: a learner/codec is DELEGATECALLed with the store's full write power,
+  so registration is owner-only. That adds no power the owner lacks — the
+  store owner can already `setWriter` any address. Rules modules stay
+  permissionless and write nothing; the write gate (`Sim.writable`, recomputed
+  by the runner from the binding) is what a learner must honour, exactly as
+  `BrainLearner.applyQUpdates` does. Review a learner like a writer.
+- Tests: `test/BrainStorePlug.t.sol` — guards; a registered v2 learner runs
+  for v2 races only, never touches a v1 car in a mixed v2 field, and a version
+  without one falls back to TD; a 12-wide kind 5 with a codec supports
+  set / reset / bud / exact clone / mutation / weight import.
+
+**How a v2 adds a brain kind now:** (1) `registerKind(k, out)`; (2) deploy the
+kind codec and the v2 learner, owner `setKindOps(k, codec)` +
+`setLearner(v2, learner)`; (3) register the v2 rules module (permissionless);
+(4) worlds pin v2 (§7.1); buds enter kind k via `promoteHeads` or
+`setBrainKind`. No BrainStore redeploy. Runtime sizes after the change:
+BrainStore 20,724 B (3,852 B headroom).
 
 ## 5. Gas (measured, forge test, same seeds)
 
@@ -192,12 +246,8 @@ the rules module, and exclusion from (or a rule for) learning.
 
 ## 7. What remains to fully open modding
 
-1. World pinning wiring (not done here — WorldCampaign/WorldRegistry/WagerEscrow
-   were being edited concurrently): add `rulesVersion` to the world's ModeSpec
-   at registration; at bud/clone creation call `engine.bindRules(child,
-   version)` BEFORE copying the brain in; race with `runRaceRules(...,
-   version)`. Version 1 worlds need no change.
-2. Learner generalization for new head widths (§4) before the mainnet store.
+1. ~~World pinning wiring~~ DONE 2026-09-28 — see §7.1 below.
+2. ~~Learner generalization for new head widths~~ DONE 2026-09-28 — §4a.
 3. Off-chain: each rules version needs its JS twin + a parity scenario (the
    DemoParity pattern) so replays render and can be audited.
 4. Resumable races are BUILT: `beginRace` / `stepRace(raceId, maxTicks)` /
@@ -228,3 +278,39 @@ the rules module, and exclusion from (or a rule for) learning.
      This holds for frozen clones; it is documented, not locked.
    - Training races revert with `ResumableTraining`: their histories are
      too large to checkpoint.
+
+
+## 7.1 World pinning (BUILT 2026-09-28)
+
+- `WorldRegistry.ModeSpec.rulesVersion` (uint16, appended LAST; 0 == 1).
+  Pinned at registration through `registerModeWorld` / `registerOpenModeWorld`
+  (validated: `engine.rulesModule(v)` must exist, else `UnknownRules`), frozen
+  with the spec; `registerEntryWorld` copies the parent spec, so entries
+  inherit the open world's version. `worldRules(worldId)` view. WorldCampaign:
+  the same field through `registerWorldMode`, `worldRules(worldId)` view.
+  (A plain racing world that wants v2 registers an all-zero mode + the pin.)
+- `CampaignLib.rulesOf / bindTo / race`: every car a world CREATES is bound to
+  its version while fresh (`bindRules`, skipped for v1 and on rebirth into the
+  same world-keyed id) and every race runs `runRaceRules(v)`; v1 keeps the
+  exact old calls (`runRace`, no bind) — every existing world is byte-exact.
+- Wired in: WorldCampaign (bud/train/trial), MirrorChapter (world's version),
+  WorldLoops (daily; ghost wager — a pinned world uses its own frozen-clone
+  slot `frozenCarIdFor(player, v)` because a binding is permanent per car),
+  CommunityCampaign (`_mode` seam: bud/train/trial/ghost trial),
+  CommunityLoops (daily), InvertedGhost (BRAIN clone bound; SCRIPTED validated
+  with `validateScriptRules(v)`), WagerEscrow (content `worldId` -> the world's
+  version snapshotted at propose/create; clones bound; every 1v1 and bracket
+  match via `runRaceRules`). The engine also gained `beginRaceRules`
+  (chunked race under a pinned version; each chunk re-checks the module
+  codehash and runs under the 30M cap). CAVEAT: the chunk loop's stop rule
+  (`QRaceRunner._allDone`) is v1's — a module with a different end condition
+  would need a runner change to be chunkable (WagerEscrow no longer chunks).
+- Scripted cars stay unbound (always v1-bound); in a v2 world the v2 module
+  runs them (it must implement the scripted policy or refuse them).
+- Tests: `test/RulesPinning.t.sol` (registry validation + inheritance; CC v2
+  world binds + trains/trials/daily under v2 while the same content unpinned
+  stays v1; IG BRAIN ghost + entry buds bound; WorldCampaign; a HOSTILE v2
+  module that forges every write flag and forces duel learning cannot change
+  the v1 world ghost or the pet through WorldCampaign + WorldLoops; WagerEscrow
+  1v1 + bracket match run the pinned version; beginRaceRules chunked ==
+  one-shot).

@@ -235,6 +235,15 @@ contract WorldRegistry {
         bool  carryEnabled;   // arms the pickup/drop CONTACT machinery (-> cfg.carryEnabled)
         int16 deliverReward;  // EV_DELIVER reward   (-> cfg.deliverReward; ±MAX_EVENT_REWARD)
         bool  deliverTeam;    // EV_DELIVER payee TEAM vs ACTOR (-> cfg.deliverRewardTeam)
+        // RULES PIN (research/rules-modules.md §7.1): the QRaceEngine rules-module
+        // version this world's races run under, frozen with the rest of the spec.
+        // 0 == version 1 (QRulesV1, today's rules) — every existing world, byte-
+        // exact. A pinned version must exist in the engine's registry at
+        // registration. Consumers bind the world's buds/clones to it
+        // (engine.bindRules) and race them with runRaceRules; entry worlds inherit
+        // it with the parent's spec. Appended LAST (layout of the fields above is
+        // untouched).
+        uint16 rulesVersion;
     }
 
     // --- worlds -------------------------------------------------------------
@@ -261,6 +270,31 @@ contract WorldRegistry {
     uint32 public worldCount;
     mapping(uint32 => World) internal worlds;
 
+    // --- community DAILIES terms (owner ruling 2026-09-28) -------------------
+    /// Chosen at world CREATION, immutable (registerWorldFull /
+    /// registerOpenWorldFull; an ENTRY world inherits its open world's — one
+    /// dailies pot per Inverted-Ghost world). Consumed by CommunityLoops (the
+    /// fee split, the permissionlessly fundable pot, the daily race payout) and
+    /// InvertedGhost (bud fees switch to this pot once the IG is won). The pot
+    /// is funded only by bud fees and deposits — nothing is ever minted.
+    ///   budFee      per bud, in the fee asset (0 = free buds; deposits only)
+    ///   ownerFeeBps the world creator's share of each bud fee (<= 100%)
+    ///   payout      per achiever = min(pool * claimBps / BPS, claimCap (0 = no
+    ///               absolute cap), day's budget left); the day's budget =
+    ///               pool * budgetBps / BPS, fixed at the day's first achiever
+    ///               (the 2026-09-27 formula is claimBps 100, claimCap = budFee,
+    ///               budgetBps 1_000)
+    struct DailiesTerms {
+        bool enabled;
+        uint8 feeAsset;     // 0 CDT | 1 BYTES
+        uint256 budFee;
+        uint16 ownerFeeBps;
+        uint16 claimBps;    // 1..budgetBps
+        uint256 claimCap;
+        uint16 budgetBps;   // 1..10_000
+    }
+    mapping(uint32 => DailiesTerms) internal dailies;
+
     // --- errors -------------------------------------------------------------
     error BadRungCount(uint256 got);          // outside [MIN_RUNGS, MAX_RUNGS]
     error TrialInRungs();                      // trial track appears among rungs
@@ -279,6 +313,8 @@ contract WorldRegistry {
     error CarryRequired();                     // EV_DELIVER win / deliverReward needs carryEnabled
     // --- Inverted-Ghost toggle ----------------------------------------------
     error NotOpenWorld();                      // registerEntryWorld parent is not an open world
+    // --- dailies terms --------------------------------------------------------
+    error BadDailies();                        // DailiesTerms out of range (see DailiesTerms)
 
     // --- events -------------------------------------------------------------
     event WorldRegistered(
@@ -293,6 +329,8 @@ contract WorldRegistry {
     event WorldModeRegistered(uint32 indexed worldId, uint8 winCondition, uint256 tileClasses);
     /// Inverted-Ghost toggle: an open (trial-only) world was registered.
     event OpenWorldRegistered(uint32 indexed worldId, address indexed creator, uint256 trialTrack);
+    /// Community dailies terms fixed at creation (see DailiesTerms).
+    event DailiesSet(uint32 indexed worldId, uint8 feeAsset, uint256 budFee, uint16 ownerFeeBps);
     /// An entry (curriculum) world was registered against open world `openWorldId`.
     event EntryWorldRegistered(uint32 indexed worldId, uint32 indexed openWorldId, address indexed creator, uint256 rungs);
 
@@ -343,6 +381,7 @@ contract WorldRegistry {
         ModeSpec calldata spec
     ) external returns (uint32 worldId) {
         ModeSpecLib.validate(spec, maxTicks);
+        _checkRules(spec.rulesVersion);
         return _register(rungTracks, trialTrack, barX10, dnf, maxTicks, name, spec, true);
     }
 
@@ -399,6 +438,64 @@ contract WorldRegistry {
         emit WorldRegistered(worldId, msg.sender, name, rl, trialTrack);
     }
 
+    /// A normal world with a ModeSpec (all-zero = FINISH_ORDER racing; carries
+    /// the rules pin) AND its community-dailies terms, both immutable.
+    function registerWorldFull(
+        uint256[] calldata rungTracks,
+        uint256 trialTrack,
+        uint32 barX10,
+        uint16 dnf,
+        uint16 maxTicks,
+        string calldata name,
+        ModeSpec calldata spec,
+        DailiesTerms calldata d
+    ) external returns (uint32 worldId) {
+        ModeSpecLib.validate(spec, maxTicks);
+        _checkRules(spec.rulesVersion);
+        worldId = _register(rungTracks, trialTrack, barX10, dnf, maxTicks, name, spec, true);
+        _setDailies(worldId, d);
+    }
+
+    /// An open (Inverted-Ghost) world with a ModeSpec and its dailies terms
+    /// (inherited by every entry world; one pot per challenge world).
+    function registerOpenWorldFull(
+        uint256 trialTrack,
+        uint32 barX10,
+        uint16 dnf,
+        uint16 maxTicks,
+        string calldata name,
+        ModeSpec calldata spec,
+        DailiesTerms calldata d
+    ) external returns (uint32 worldId) {
+        ModeSpecLib.validate(spec, maxTicks);
+        _checkRules(spec.rulesVersion);
+        worldId = _registerOpen(trialTrack, barX10, dnf, maxTicks, name, spec, true);
+        _setDailies(worldId, d);
+    }
+
+    function _setDailies(uint32 worldId, DailiesTerms calldata d) internal {
+        if (!d.enabled) return; // disabled terms are stored as all-zero
+        if (
+            d.feeAsset > 1 || d.ownerFeeBps > 10_000 || d.budgetBps == 0 || d.budgetBps > 10_000 || d.claimBps == 0
+                || d.claimBps > d.budgetBps
+        ) revert BadDailies();
+        dailies[worldId] = d;
+        emit DailiesSet(worldId, d.feeAsset, d.budFee, d.ownerFeeBps);
+    }
+
+    /// The world whose dailies terms + pot apply to `worldId` (an entry world's
+    /// open world; itself otherwise).
+    function dailiesWorld(uint32 worldId) public view returns (uint32) {
+        World storage wl = worlds[worldId];
+        if (!wl.exists) revert NoWorld();
+        return wl.parentWorld != 0 ? wl.parentWorld : worldId;
+    }
+
+    /// The dailies terms that apply to `worldId` (see dailiesWorld).
+    function dailiesOf(uint32 worldId) external view returns (DailiesTerms memory) {
+        return dailies[dailiesWorld(worldId)];
+    }
+
     // ------------------------------------------- open / entry worlds (IG toggle)
     /// Register an OPEN world: the trial side only (trial track + Trial spec), no
     /// ModeSpec (FINISH_ORDER racing). The curriculum is left open for entry
@@ -424,6 +521,7 @@ contract WorldRegistry {
         ModeSpec calldata spec
     ) external returns (uint32 worldId) {
         ModeSpecLib.validate(spec, maxTicks);
+        _checkRules(spec.rulesVersion);
         return _registerOpen(trialTrack, barX10, dnf, maxTicks, name, spec, true);
     }
 
@@ -509,6 +607,21 @@ contract WorldRegistry {
         }
         emit WorldRegistered(worldId, msg.sender, name, rl, trialTrack);
         emit EntryWorldRegistered(worldId, openWorldId, msg.sender, rl);
+    }
+
+    /// A pinned rules version must be registered in the engine (the registry is
+    /// append-only, so a version that exists now exists forever). 0/1 = v1.
+    function _checkRules(uint16 v) internal view {
+        if (v > 1) workshop.engine().rulesModule(v); // reverts UnknownRules
+    }
+
+    /// The rules-module version a world's races run under (its ModeSpec pin; 1
+    /// for every world that pinned nothing). Entry worlds report the parent's.
+    function worldRules(uint32 worldId) external view returns (uint16 v) {
+        World storage wl = worlds[worldId];
+        if (!wl.exists) revert NoWorld();
+        v = wl.mode.rulesVersion;
+        if (v == 0) v = 1;
     }
 
     /// The IG toggle for a world: `openCurriculum` (trial-only world whose ghost

@@ -3,91 +3,125 @@ pragma solidity ^0.8.26;
 
 import {CommunityBase} from "./CommunityCampaign.t.sol";
 import {CommunityLoops} from "../src/CommunityLoops.sol";
+import {WorldRegistry} from "../src/WorldRegistry.sol";
 
-/// Community DAILIES: owner-toggled, funded ONLY by the world's own bud fees
-/// (owner share + daily pool) — never minted BYTES.
-contract CommunityLoopsTest is CommunityBase {
+/// Shared: dailies terms + world builders.
+abstract contract LoopsBase is CommunityBase {
     uint256 constant FEE = 100; // BYTES per bud
     uint16 constant OWNER_BPS = 2_000;
     uint256 rung;
-    uint32 world;
+    uint256 trialT;
 
-    function setUp() public override {
+    function setUp() public virtual override {
         super.setUp();
         rung = _publish(alice, 0);
-        uint256 trialT = _publish(alice, 20);
-        vm.prank(alice);
-        world = reg.registerWorld(_one(rung), trialT, 400, 100, 60, "Alice World");
+        trialT = _publish(alice, 20);
     }
 
-    function _configure() internal {
-        vm.prank(alice);
-        loops.configureDailies(world, 1 /* BYTES */, FEE, OWNER_BPS);
+    /// the 2026-09-27 formula as creator-chosen terms: 1% of the pot per
+    /// achiever, capped at one bud fee, 10% of the pot per day
+    function _terms() internal pure returns (WorldRegistry.DailiesTerms memory d) {
+        d.enabled = true;
+        d.feeAsset = 1; // BYTES
+        d.budFee = FEE;
+        d.ownerFeeBps = OWNER_BPS;
+        d.claimBps = 100;
+        d.claimCap = FEE;
+        d.budgetBps = 1_000;
     }
 
-    function test_configure_guards() public {
+    function _world(WorldRegistry.DailiesTerms memory d) internal returns (uint32 w) {
+        WorldRegistry.ModeSpec memory none;
+        vm.prank(alice);
+        w = reg.registerWorldFull(_one(rung), trialT, 400, 100, 60, "Alice World", none, d);
+    }
+
+    function _pot(uint32 w) internal view returns (uint256 pot) {
+        (,, pot,,) = loops.dailyInfo(w);
+    }
+}
+
+/// Community DAILIES chosen at world CREATION (owner ruling 2026-09-28):
+/// immutable creator terms, funded ONLY by bud fees and permissionless
+/// deposits (owner share + dailies pot) — never minted BYTES.
+contract CommunityLoopsTest is LoopsBase {
+    function test_terms_validated_at_creation() public {
+        WorldRegistry.DailiesTerms memory d = _terms();
+        WorldRegistry.ModeSpec memory none;
+        d.claimBps = 0;
+        vm.prank(alice);
+        vm.expectRevert(WorldRegistry.BadDailies.selector);
+        reg.registerWorldFull(_one(rung), trialT, 400, 100, 60, "x", none, d);
+        d = _terms();
+        d.claimBps = 2_000; // > budgetBps
+        vm.prank(alice);
+        vm.expectRevert(WorldRegistry.BadDailies.selector);
+        reg.registerWorldFull(_one(rung), trialT, 400, 100, 60, "x", none, d);
+        d = _terms();
+        d.feeAsset = 2;
+        vm.prank(alice);
+        vm.expectRevert(WorldRegistry.BadDailies.selector);
+        reg.registerWorldFull(_one(rung), trialT, 400, 100, 60, "x", none, d);
+        d = _terms();
+        d.ownerFeeBps = 10_001;
+        vm.prank(alice);
+        vm.expectRevert(WorldRegistry.BadDailies.selector);
+        reg.registerWorldFull(_one(rung), trialT, 400, 100, 60, "x", none, d);
+        d = _terms();
+        d.budgetBps = 10_001;
+        vm.prank(alice);
+        vm.expectRevert(WorldRegistry.BadDailies.selector);
+        reg.registerWorldFull(_one(rung), trialT, 400, 100, 60, "x", none, d);
+
+        // a world without dailies: no daily, no deposits, free buds
+        vm.prank(alice);
+        uint32 plain = reg.registerWorld(_one(rung), trialT, 400, 100, 60, "plain");
+        assertFalse(reg.dailiesOf(plain).enabled);
+        vm.expectRevert(CommunityLoops.NoDailies.selector);
+        loops.fund(plain, 10);
+        uint256 p = petNFT.mint(bob);
+        uint256 b0 = bytesTok.balanceOf(bob);
         vm.prank(bob);
-        vm.expectRevert(CommunityLoops.NotWorldOwner.selector);
-        loops.configureDailies(world, 1, FEE, OWNER_BPS);
-        vm.prank(alice);
-        vm.expectRevert(abi.encodeWithSelector(CommunityLoops.BadFeeAsset.selector, uint8(2)));
-        loops.configureDailies(world, 2, FEE, OWNER_BPS);
-        vm.prank(alice);
-        vm.expectRevert(abi.encodeWithSelector(CommunityLoops.OwnerFeeTooHigh.selector, uint256(10_001)));
-        loops.configureDailies(world, 1, FEE, 10_001);
-        // open / entry worlds use the IG fee instead
-        uint256 t = _publish(carol, 21);
-        vm.prank(carol);
-        uint32 open = reg.registerOpenWorld(t, 400, 100, 60, "Boss");
-        vm.prank(carol);
-        vm.expectRevert(CommunityLoops.NotNormalWorld.selector);
-        loops.configureDailies(open, 1, FEE, 0);
-        // one-shot: terms immutable
-        _configure();
-        vm.prank(alice);
-        vm.expectRevert(CommunityLoops.AlreadyConfigured.selector);
-        loops.configureDailies(world, 0, 1, 0);
-        // unconfigured worlds have no daily
+        cc.budFromPet(plain, 0, p, 1);
+        assertEq(bytesTok.balanceOf(bob), b0, "free without dailies");
         vm.prank(bob);
-        vm.expectRevert(CommunityLoops.NotConfigured.selector);
-        loops.claimDaily(open, 0);
+        vm.expectRevert(CommunityLoops.NoDailies.selector);
+        loops.claimDaily(plain, 0);
+
+        // terms are exactly what the creator chose
+        uint32 w = _world(_terms());
+        WorldRegistry.DailiesTerms memory got = reg.dailiesOf(w);
+        assertTrue(got.enabled);
+        assertEq(got.budFee, FEE);
+        assertEq(got.claimCap, FEE);
+        assertEq(reg.dailiesWorld(w), w);
     }
 
-    /// Bud fees split owner/pool; achievers are paid a bounded slice of the
-    /// pool, once per wallet per world per day; nothing is ever minted.
+    /// Bud fees split owner/pot; achievers are paid a bounded slice of the pot,
+    /// once per wallet per world per day; nothing is ever minted.
     function test_fee_funded_daily() public {
+        uint32 world = _world(_terms());
         uint256 supply0 = bytesTok.totalSupply();
-        // unconfigured: budding is free
-        uint256 p0 = petNFT.mint(dave);
-        uint256 d0 = bytesTok.balanceOf(dave);
-        vm.prank(dave);
-        cc.budFromPet(world, 0, p0, 1);
-        assertEq(bytesTok.balanceOf(dave), d0, "free before dailies");
-
-        _configure();
-        // 10 buds fund the pool: 10 * 100 -> owner 200, pool 800
+        // 10 buds fund the pot: 10 * 100 -> owner 200, pot 800
         for (uint8 i; i < 10; i++) {
             uint256 p = petNFT.mint(dave);
             vm.prank(dave);
             cc.budFromPet(world, i % 9, p, 10 + i);
         }
-        (,,,,,, uint256 pool, uint256 ownerEarned) = loops.dailyInfo(world);
-        assertEq(pool, 800);
-        assertEq(ownerEarned, 200);
+        assertEq(_pot(world), 800);
+        assertEq(loops.ownerEarned(world), 200);
         assertEq(loops.ownerOwed(world), 200);
 
-        // bob's trained bud achieves the daily
         uint256 pet = _pet(bob, rung, 64);
         vm.prank(bob);
         cc.budFromPet(world, 0, pet, 7);
         _train(bob, world, 0, 64);
-        (,,,,,, pool,) = loops.dailyInfo(world);
-        assertEq(pool, 880);
+        assertEq(_pot(world), 880);
         uint256 b0 = bytesTok.balanceOf(bob);
         vm.prank(bob);
         (bool achieved, uint256 paid) = loops.claimDaily(world, 0);
         assertTrue(achieved, "trained bud finishes the daily");
-        assertEq(paid, loops.payoutFor(880, FEE, 88), "1% of the pool");
+        assertEq(paid, loops.payoutFor(880, 100, FEE, 88), "1% of the pot");
         assertEq(paid, 8);
         assertEq(bytesTok.balanceOf(bob) - b0, 8);
         assertEq(loops.dayBudgetLeft(loops.today(), world), 80, "10% day budget, minus the claim");
@@ -112,7 +146,7 @@ contract CommunityLoopsTest is CommunityBase {
         (, uint256 paid4) = loops.claimDaily(world, 0);
         assertGt(paid4, 0);
 
-        // owner pulls the owner fee
+        // the creator pulls the owner share
         uint256 a0 = bytesTok.balanceOf(alice);
         vm.prank(alice);
         loops.claimOwnerFee(world);
@@ -124,37 +158,67 @@ contract CommunityLoopsTest is CommunityBase {
         assertEq(bytesTok.totalSupply(), supply0, "community dailies never mint");
     }
 
-    /// Toggling OFF stops fee collection only — claims keep paying from the
-    /// pool, so the owner can never strand budders' money.
-    function test_toggle_off_keeps_paying() public {
-        _configure();
-        for (uint8 i; i < 5; i++) {
-            uint256 p = petNFT.mint(dave);
-            vm.prank(dave);
-            cc.budFromPet(world, i, p, 10 + i);
-        }
-        vm.prank(bob);
-        vm.expectRevert(CommunityLoops.NotWorldOwner.selector);
-        loops.setDailiesOn(world, false);
-        vm.prank(alice);
-        loops.setDailiesOn(world, false);
+    /// Anyone may top up a world's pot (no owner cut); creator-chosen payout
+    /// parameters (5% per achiever, no absolute cap, 20% per day) apply.
+    function test_permissionless_fund_and_creator_payout_params() public {
+        WorldRegistry.DailiesTerms memory d = _terms();
+        d.budFee = 0; // free buds: the pot is funded by deposits only
+        d.claimBps = 500;
+        d.claimCap = 0;
+        d.budgetBps = 2_000;
+        uint32 world = _world(d);
+        vm.prank(carol);
+        bytesTok.approve(address(loops), type(uint256).max);
+        vm.prank(carol);
+        loops.fund(world, 1_000);
+        assertEq(_pot(world), 1_000, "deposits go 100% to the pot");
+        assertEq(loops.ownerOwed(world), 0, "no owner cut on deposits");
+
         uint256 pet = _pet(bob, rung, 64);
         uint256 b0 = bytesTok.balanceOf(bob);
         vm.prank(bob);
         cc.budFromPet(world, 0, pet, 7);
-        assertEq(bytesTok.balanceOf(bob), b0, "off: budding is free");
+        assertEq(bytesTok.balanceOf(bob), b0, "budFee 0: free buds");
         _train(bob, world, 0, 64);
         vm.prank(bob);
         (bool achieved, uint256 paid) = loops.claimDaily(world, 0);
         assertTrue(achieved);
-        assertEq(paid, 4, "off: still pays 1% of the 400 pool");
+        assertEq(paid, 50, "5% of the pot, no absolute cap");
+        assertEq(loops.dayBudgetLeft(loops.today(), world), 150, "20% day budget, minus the claim");
     }
 
-    /// The payout formula's three caps.
+    /// The payout formula's caps.
     function test_payout_formula() public view {
-        assertEq(loops.payoutFor(10_000, 1_000, 1_000), 100, "1% of the pool");
-        assertEq(loops.payoutFor(1_000_000, 50, 100_000), 50, "never more than one bud fee");
-        assertEq(loops.payoutFor(10_000, 1_000, 30), 30, "never past the day's budget");
-        assertEq(loops.payoutFor(0, 1_000, 1_000), 0);
+        assertEq(loops.payoutFor(10_000, 100, 1_000, 1_000), 100, "claimBps of the pot");
+        assertEq(loops.payoutFor(1_000_000, 100, 50, 100_000), 50, "never more than claimCap");
+        assertEq(loops.payoutFor(1_000_000, 100, 0, 100_000), 10_000, "claimCap 0 = no absolute cap");
+        assertEq(loops.payoutFor(10_000, 100, 1_000, 30), 30, "never past the day's budget");
+        assertEq(loops.payoutFor(0, 100, 1_000, 1_000), 0);
+    }
+
+    /// An open (IG) world's dailies run in its ENTRY worlds, which share the
+    /// open world's terms and pot.
+    function test_entries_share_the_open_worlds_pot() public {
+        WorldRegistry.ModeSpec memory none;
+        uint256 t = _publish(carol, 21);
+        vm.prank(carol);
+        uint32 open = reg.registerOpenWorldFull(t, 400, 100, 60, "Boss", none, _terms());
+        uint256 r = _publish(dave, 22);
+        vm.prank(dave);
+        uint32 entry = reg.registerEntryWorld(open, _one(r), "entry");
+        assertEq(reg.dailiesWorld(entry), open);
+        assertTrue(reg.dailiesOf(entry).enabled, "entries inherit the open world's dailies");
+        // no challenge posted: an entry bud pays the dailies fee into the OPEN world's pot
+        uint256 p = petNFT.mint(bob);
+        vm.prank(bob);
+        cc.budFromPet(entry, 0, p, 1);
+        assertEq(_pot(open), FEE - FEE * OWNER_BPS / 10_000);
+        assertEq(loops.ownerOwed(open), FEE * OWNER_BPS / 10_000);
+        // the open world itself has no curriculum: its daily runs in entries
+        vm.prank(bob);
+        vm.expectRevert(CommunityLoops.OpenWorld.selector);
+        loops.claimDaily(open, 0);
+        vm.prank(bob);
+        loops.claimDaily(entry, 0); // runs (untrained: not achieved)
     }
 }

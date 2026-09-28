@@ -30,12 +30,57 @@ import {Q_SEEN_BIT, _packQ, _unpackQ, pseudoRandom, mixSeed, SCRIPTED_KIND, MAX_
 ///         2/3/4 are built in (out 4/9/10); registerKind appends new widths as
 ///         DATA (immutable once set) and promoteHeads grows any MLP brain into
 ///         a wider head — trunk and existing columns byte-exact, new columns 0.
+///
+///         FUTURE-PROOF LEARNING (research/rules-modules.md §4a): what is
+///         width/rules-specific is the LEARNING RULE (BrainLearner's reward
+///         table, image layout and per-width TD kernels trainStepMLP/9/10) and
+///         the per-kind brain CODEC (init / breed / weight length). Both are
+///         pluggable here without redeploying the store:
+///           - setLearner(version, learner): the TD pass of a race run under
+///             rules `version` DELEGATECALLs that learner (ILearner.learn) in
+///             this store's storage instead of the linked BrainLearner (which
+///             stays the learner of v1 and of any version without one);
+///           - setKindOps(kind, ops): a REGISTERED kind (>= 5) gets its codec
+///             (IBrainKindOps.init / breed, DELEGATECALLed), so setBrainKind /
+///             resetBrain / breedBrains / setNNBrainWeights work for it (buds,
+///             clones and rebirth of a v2 brain kind);
+///           - Brains.ext: an extension word store per car for kinds whose
+///             state does not fit nnW, readable by rules modules (extWord).
+///         Both registrations are OWNER-only and SET-ONCE: a learner/codec runs
+///         with this store's full write power (it is DELEGATECALLed), which is
+///         exactly the power the owner already holds via setWriter — so the
+///         trust surface does not grow. Rules modules themselves stay
+///         permissionless and write nothing.
+/// The learner of a rules version >= 2 (BrainStore.setLearner): DELEGATECALLed
+/// by BrainStore.learn with calldata = learn.selector | Brains slot | simPtr |
+/// len | race memory image (the QRaceBase image handoff; imgReceive/imgSim).
+/// It must train only the cars the image marks writable (Sim.writable, set by
+/// the engine from the rules binding) — BrainLearner.applyQUpdates' gate.
+interface ILearner {
+    function learn(uint256 brainsSlot, uint256 simPtr, uint256 len) external;
+}
+
+/// The codec of a registered brain kind (>= 5, BrainStore.setKindOps),
+/// DELEGATECALLed with the store's Brains slot: `init` sizes + initializes
+/// car's state deterministically from `seed` (setBrainKind / resetBrain);
+/// `breed` writes child from two same-kind parents (budding, frozen clones:
+/// mutatePct 0 must be an exact copy).
+interface IBrainKindOps {
+    function init(uint256 brainsSlot, uint256 carId, uint8 kind, uint32 seed) external;
+    function breed(uint256 brainsSlot, uint256 parentA, uint256 parentB, uint256 childId, uint8 kind, uint32 seed, uint8 mutatePct)
+        external;
+}
+
 contract BrainStore {
     error NotOwner();
     error NotWriter();
     error KindTaken(uint8 kind);
     error ScriptedCar(uint256 carId);
     error BadScript();
+    error LearnerSet(uint16 version);
+    error KindOpsSet(uint8 kind);
+    error NoKindOps(uint8 kind);
+    error NoCode(address impl);
 
     address public owner;
     mapping(address => bool) public writers;
@@ -63,6 +108,10 @@ contract BrainStore {
         /// SCRIPTED kind (brainKind == SCRIPTED_KIND): the immutable per-tick
         /// action script, one action byte per tick.
         mapping(uint256 => bytes) script;
+        /// EXTENSION store for future brain kinds (carId => key => word): state
+        /// a registered kind cannot keep in nnW. Written only by a registered
+        /// learner / kind codec (DELEGATECALL); read by anyone (extWord).
+        mapping(uint256 => mapping(uint256 => uint256)) ext;
     }
     Brains internal b;
 
@@ -73,9 +122,16 @@ contract BrainStore {
 
     /// Head width of a REGISTERED (kind >= 5) MLP kind; 0 = unregistered.
     mapping(uint8 => uint8) public kindOut;
+    /// The learner of races run under rules `version` (>= 2); 0 = the linked
+    /// BrainLearner (always v1's). Owner-registered, set-once.
+    mapping(uint16 => address) public learnerOf;
+    /// The brain codec of a REGISTERED kind (>= 5); owner-registered, set-once.
+    mapping(uint8 => address) public kindOps;
 
     event WriterSet(address indexed writer, bool ok);
     event KindRegistered(uint8 indexed kind, uint8 out);
+    event LearnerRegistered(uint16 indexed version, address learner);
+    event KindOpsRegistered(uint8 indexed kind, address ops);
 
     constructor(address owner_, address writer_) {
         owner = owner_;
@@ -105,6 +161,43 @@ contract BrainStore {
         require(out > 10, "out");
         kindOut[kind] = out;
         emit KindRegistered(kind, out);
+    }
+
+    /// Register the learner of rules `version` (>= 2). Set-once: a brain bound
+    /// to that version is only ever trained by it. See the header for why this
+    /// is owner-gated.
+    function setLearner(uint16 version, address learner) external {
+        if (msg.sender != owner) revert NotOwner();
+        if (version < 2 || learnerOf[version] != address(0)) revert LearnerSet(version);
+        if (learner.code.length == 0) revert NoCode(learner);
+        learnerOf[version] = learner;
+        emit LearnerRegistered(version, learner);
+    }
+
+    /// Register the codec of a registered kind (>= 5). Set-once.
+    function setKindOps(uint8 kind, address ops) external {
+        if (msg.sender != owner) revert NotOwner();
+        if (kindOut[kind] == 0 || kindOps[kind] != address(0)) revert KindOpsSet(kind);
+        if (ops.code.length == 0) revert NoCode(ops);
+        kindOps[kind] = ops;
+        emit KindOpsRegistered(kind, ops);
+    }
+
+    /// Extension word of a car (future brain kinds; 0 if unused).
+    function extWord(uint256 carId, uint256 key) external view returns (uint256) {
+        return b.ext[carId][key];
+    }
+
+    /// DELEGATECALL a registered kind's codec with this store's Brains slot.
+    function _kindOp(uint8 kind, bytes memory data) internal {
+        address ops = kindOps[kind];
+        if (ops == address(0)) revert NoKindOps(kind);
+        (bool ok, bytes memory ret) = ops.delegatecall(data);
+        if (!ok) assembly ("memory-safe") { revert(add(ret, 0x20), mload(ret)) }
+    }
+
+    function _slot() internal pure returns (uint256 slot) {
+        assembly ("memory-safe") { slot := b.slot }
     }
 
     // =================================================== SCRIPTED brain kind
@@ -207,19 +300,22 @@ contract BrainStore {
 
     /// The TD learning pass of a training race, run IN THIS CONTRACT'S CONTEXT
     /// (the old in-place applyQUpdates semantics: SLOAD/SSTORE on the rows,
-    /// qStates pushed at first sight). calldata = selector | (ignored) | simPtr
-    /// | len | race memory image (QRaceBase imgCall). The linked BrainLearner
-    /// library — the brains' learning rule, fixed with this store — is
-    /// DELEGATECALLed with the same bytes (selector and first word replaced by
-    /// its entry + this store's Brains slot). Only cars the engine marked
-    /// writable (Sim.writable: bound to the race's rules version) are trained.
-    function learn(uint256, uint256) external {
+    /// qStates pushed at first sight). calldata = selector | rules version |
+    /// simPtr | len | race memory image (QRaceBase imgSend). The race's
+    /// learner — the linked BrainLearner (v1, and any version without a
+    /// registered learner) or learnerOf[version] — is DELEGATECALLed with the
+    /// same bytes (selector and first word replaced by its entry + this
+    /// store's Brains slot). Only cars the engine marked writable
+    /// (Sim.writable: bound to the race's rules version) are trained.
+    function learn(uint256 version, uint256) external {
         if (!writers[msg.sender]) revert NotWriter();
         address lib = address(BrainLearner);
         bytes4 sel = BrainLearner.train.selector;
-        uint256 slot;
-        Brains storage bb = b;
-        assembly ("memory-safe") { slot := bb.slot }
+        if (version > 1 && version <= type(uint16).max) {
+            address l = learnerOf[uint16(version)];
+            if (l != address(0)) { lib = l; sel = ILearner.learn.selector; }
+        }
+        uint256 slot = _slot();
         assembly ("memory-safe") {
             let p := mload(0x40)
             calldatacopy(p, 0, calldatasize())
@@ -316,9 +412,11 @@ contract BrainStore {
     function resetBrain(uint256 carId) external {
         if (!writers[msg.sender]) revert NotWriter();
         _notScripted(carId);
-        if (b.brainKind[carId] != 0) {
+        uint8 k = b.brainKind[carId];
+        if (k != 0) {
             // NN brain: reset = deterministic re-init from the stored seed
-            QBrainLib.initModel(b.nnW[carId], b.brainKind[carId], b.nnSeed[carId]);
+            if (k > 4) _kindOp(k, abi.encodeCall(IBrainKindOps.init, (_slot(), carId, k, b.nnSeed[carId])));
+            else QBrainLib.initModel(b.nnW[carId], k, b.nnSeed[carId]);
             return;
         }
         uint32[] storage states = b.qStates[carId];
@@ -335,7 +433,7 @@ contract BrainStore {
     function setBrainKind(uint256 carId, uint8 kind, uint32 seed) external {
         if (!writers[msg.sender]) revert NotWriter();
         _notScripted(carId);
-        require(kind <= 4, "kind");
+        require(kind <= 4 || kindOps[kind] != address(0), "kind");
         uint32[] storage states = b.qStates[carId];
         for (uint256 i; i < states.length; i++) {
             delete b.qTable[carId][states[i]];
@@ -348,7 +446,8 @@ contract BrainStore {
             return;
         }
         b.nnSeed[carId] = seed;
-        QBrainLib.initModel(b.nnW[carId], kind, seed);
+        if (kind > 4) _kindOp(kind, abi.encodeCall(IBrainKindOps.init, (_slot(), carId, kind, seed)));
+        else QBrainLib.initModel(b.nnW[carId], kind, seed);
     }
 
     /// NN twin of getBrain: packed weight words for UI policy rendering
@@ -367,7 +466,9 @@ contract BrainStore {
         _notScripted(carId);
         uint8 kind = b.brainKind[carId];
         require(kind != 0, "not nn");
-        (, uint256 nWords) = QBrainLib.paramsOf(kind);
+        uint256 nWords;
+        if (kind > 4) nWords = b.nnW[carId].length; // sized by the kind's codec init
+        else (, nWords) = QBrainLib.paramsOf(kind);
         require(words.length == nWords, "len");
         uint256[] storage w = b.nnW[carId];
         while (w.length > nWords) w.pop();
@@ -497,6 +598,10 @@ contract BrainStore {
             uint8 ka = b.brainKind[parentA];
             if (ka != 0 || b.brainKind[parentB] != 0) {
                 require(ka == b.brainKind[parentB] && ka == b.brainKind[childId], "brain kind mismatch");
+                if (ka > 4) {
+                    _kindOp(ka, abi.encodeCall(IBrainKindOps.breed, (_slot(), parentA, parentB, childId, ka, seed, mutatePct)));
+                    return;
+                }
                 int256[] memory child = QBrainLib.breed(
                     QBrainLib.load(b.nnW[parentA], ka), QBrainLib.load(b.nnW[parentB], ka), ka, seed, mutatePct
                 );

@@ -23,6 +23,7 @@ interface IIGRegistry {
         );
     function worldKind(uint32 worldId) external view returns (bool openCurriculum, uint32 parentWorld);
     function worldModeSpec(uint32 worldId) external view returns (bool hasMode, WorldRegistry.ModeSpec memory mode);
+    function dailiesOf(uint32 worldId) external view returns (WorldRegistry.DailiesTerms memory);
 }
 
 interface IIGPublisher {
@@ -64,11 +65,15 @@ interface IIGBuds {
 ///          TIME_BAR — LIVE. The ghost is a target time on the trial track: the
 ///                     open world's registered Trial spec (bar / DNF / tick
 ///                     budget), reported against the track's BFS par. No brain.
-///          SCRIPTED — APPROVED, SEAM ONLY until the engine side lands (reverts
-///                     GhostKindDisabled): a poster move-sequence validated once
-///                     by simulation and raced head-to-head as a scripted car (a
-///                     scripted brain kind in a rules module — engine-split lane;
-///                     required interface in research/inverted-ghost.md §3).
+///          SCRIPTED — LIVE: a poster move-sequence (+ optional duel stream),
+///                     validated ONCE at posting by solo simulation on the trial
+///                     track under the world's ModeSpec and pinned rules version
+///                     (engine.validateScript[Rules]: every move legal AND the
+///                     car finishes — so EVENT_COUNT worlds, which disarm the
+///                     finish, cannot post one), registered as the engine's
+///                     scripted car (brain kind 255) at ghostCarIdOf(world) and
+///                     raced head-to-head; its solo finish time is recorded
+///                     (scriptedGhostTicks) next to the trial's BFS par.
 ///          BRAIN    — LIVE (owner ruling 2026-09-27: "see what people do with
 ///                     it"; constructor flag brainGhostEnabled = true at deploy,
 ///                     kept as a kill-switch): a frozen exact clone of a
@@ -80,10 +85,13 @@ interface IIGBuds {
 ///   3. onBud — THE POT IS FUNDED BY BUD FEES (owner ruling 2026-09-27; no
 ///      poster-funded pot): while the challenge is live (unwon), every bud into
 ///      an ENROLLED entry pays the IG's fee (CDT or BYTES + poster-chosen amount;
-///      0 = free). SafeERC20 pull; the MEASURED balance delta (fee-on-transfer safe)
-///      is split: ownerFeeBps (0..100%, uncapped by owner ruling) to the poster
-///      (pull-accrued in `owed`), the rest to
-///      the pot. Community budding is otherwise free (CommunityCampaign header).
+///      0 = free). SafeERC20 pull; the MEASURED balance delta is split:
+///      ownerFeeBps (0..100%, uncapped by owner ruling) to the poster (pull-
+///      accrued in `owed`), the rest to the pot. PHASE SWITCH (owner rulings
+///      2026-09-28): once the IG is WON, bud fees go to the world's DAILIES pot
+///      if the world chose dailies at creation (WorldRegistry.DailiesTerms,
+///      charged by CommunityLoops), else only the owner share of the IG fee is
+///      charged. Deposits to the dailies pot never reach the winner's pot.
 ///   4. onCertified — CommunityCampaign reports every ghost-trial certification.
 ///      The FIRST eligible certification wins the whole pot: 50% to the winning
 ///      curriculum's author, 50% to the certifying player (same address -> 100%),
@@ -95,10 +103,10 @@ interface IIGBuds {
 ///
 /// ELIGIBILITY (documented anti-grind rules, flagged for owner):
 ///   - the certifying bud must be rooted DIRECTLY from a PetNFT pet (fromPet);
-///   - only a bud's first `scoredAttempts` ghost trials score — a PER-IG term
-///     the poster sets at posting, 0 = unlimited (certification
-///     itself stays free and unlimited; a re-bud for fresh scored attempts pays
-///     the IG fee — into the pot).
+///   - every eligible certification scores: there is NO scored-attempt cap
+///     (owner ruling 2026-09-28 — luck-grinding is answered by picking the bar
+///     from the calibration sim's difficulty range, test/CalibrateTrialSim.t.sol;
+///     the on-chain sanity band still rejects provably impossible bars).
 ///   The poster MAY enter their own challenge (owner ruling 2026-09-27).
 contract InvertedGhost {
     using SafeERC20 for IERC20;
@@ -107,11 +115,6 @@ contract InvertedGhost {
     /// Share of the pot to the winning entry's curriculum author; the rest goes
     /// to the certifying player. 50/50 (owner ruling 2026-09-27).
     uint256 public constant AUTHOR_SHARE_BPS = 5_000;
-    /// A bud's ghost-trial attempts beyond this do not score (see header).
-    /// Suggested default for Terms.scoredAttempts (per-IG; 0 = unlimited). The
-    /// cap only matters while bars are hand-picked: a bar taken from the
-    /// calibration sim's grind-proof band makes it unnecessary.
-    uint32 public constant DEFAULT_SCORED_ATTEMPTS = 3;
     /// Owner fee bound: 100% (owner ruling 2026-09-27 — no cap below that).
     uint256 public constant MAX_OWNER_FEE_BPS = 10_000;
 
@@ -151,7 +154,8 @@ contract InvertedGhost {
         uint256 petId;
         uint32 srcWorldId;
         uint8 srcSlot;
-        // SCRIPTED (seam): the poster's move sequence (engine support pending)
+        // SCRIPTED: the poster's script (QRaceEngine scripted car: MOVES, one
+        // action byte per tick, optionally 0xFF + a per-duel-round choice stream)
         bytes script;
     }
 
@@ -171,7 +175,6 @@ contract InvertedGhost {
         IERC20 feeToken;
         uint256 feeAmount;    // per bud; 0 = free IG
         uint16 ownerFeeBps;   // poster's share of each bud fee (<= 100%), immutable
-        uint32 scoredAttempts; // per-bud ghost attempts that score; 0 = unlimited
         uint256 pot;          // measured receipts net of the owner fee
         uint256 ownerEarned;  // lifetime owner-fee accrual (informational)
         bytes32 trialHash;    // content hash of the trial track (copy guard)
@@ -180,6 +183,8 @@ contract InvertedGhost {
         address winnerPlayer;
         uint32 winnerRaces;
         uint64 wonAt;
+        // SCRIPTED: the ghost's own solo finish time on the trial (validateScript)
+        uint16 ghostTicks;
     }
 
     struct Cert {
@@ -215,6 +220,8 @@ contract InvertedGhost {
     error BadFeeAsset(uint8 asset);
     error InsaneBar(uint32 barX10, uint16 dnf, uint16 par);
     error GhostKindDisabled(uint8 kind);
+    error IllegalScript(uint16 illegalAt);
+    error ScriptNoFinish();
     error BadSource();
     error NotYourBrain();
     error NotEntryWorld();
@@ -287,7 +294,6 @@ contract InvertedGhost {
         uint8 feeAsset;        // FEE_CDT | FEE_BYTES
         uint256 feeAmount;     // per bud; 0 = free IG
         uint16 ownerFeeBps;    // poster's share of each bud fee, 0..10_000
-        uint32 scoredAttempts; // per-bud scored ghost attempts; 0 = unlimited
     }
 
     /// Post the challenge for YOUR open world (any open-world creator). `spec`
@@ -317,13 +323,9 @@ contract InvertedGhost {
         if (spec.kind == CampaignLib.GHOST_BRAIN) {
             if (!brainGhostEnabled) revert GhostKindDisabled(spec.kind);
             _postBrain(c, openWorldId, spec);
+        } else if (spec.kind == CampaignLib.GHOST_SCRIPTED) {
+            _postScripted(c, openWorldId, spec.script);
         } else if (spec.kind != CampaignLib.GHOST_TIME_BAR) {
-            // SCRIPTED (approved) — SEAM until the engine's scripted-car brain kind
-            // lands. Intended body (research/inverted-ghost.md §3):
-            //   (ok, finishTicks) = scripts.validate(trialTrack, spec.script, mode);
-            //   require(ok); c.ghostCarId = scripts.register(spec.script) — a carId
-            //   runRace accepts as car 1; CommunityCampaign then races BRAIN-style
-            //   head-to-head. Unknown kinds revert here too.
             revert GhostKindDisabled(spec.kind);
         }
 
@@ -335,7 +337,6 @@ contract InvertedGhost {
         c.feeToken = feeToken;
         c.feeAmount = terms.feeAmount;
         c.ownerFeeBps = terms.ownerFeeBps;
-        c.scoredAttempts = terms.scoredAttempts;
         c.trialHash = trialHash;
         emit ChallengePosted(openWorldId, msg.sender, spec.kind, address(feeToken), terms.feeAmount, terms.ownerFeeBps, par);
     }
@@ -353,9 +354,39 @@ contract InvertedGhost {
         return (p, keccak256(abi.encodePacked(w, h, tiles)));
     }
 
+    /// The open world's pinned rules version (entries inherit it).
+    function _rules(uint32 openWorldId) internal view returns (uint16) {
+        (, WorldRegistry.ModeSpec memory m) = registry.worldModeSpec(openWorldId);
+        return CampaignLib.rulesOf(m);
+    }
+
+    /// SCRIPTED ghost: validate the script ONCE by solo simulation on the trial
+    /// track (the world's tick budget + ModeSpec, its pinned rules version),
+    /// require every move legal AND a finish, record the finish time, and
+    /// register it as the engine's scripted car under the "IG.ghost" id. The
+    /// car is immutable, never learns, and refuses every brain op (no one can
+    /// bud or clone from it).
+    function _postScripted(Challenge storage c, uint32 openWorldId, bytes calldata script) internal {
+        (,, uint256 trialTrack,,, uint16 maxTicks,,) = registry.worldSpec(openWorldId);
+        (, WorldRegistry.ModeSpec memory m) = registry.worldModeSpec(openWorldId);
+        uint16 v = CampaignLib.rulesOf(m);
+        QRaceEngine.RaceCfg memory cfg = CampaignLib.trialCfg(maxTicks, 0, 0, m);
+        (bool legal, bool finishes, uint16 ticks, uint16 illegalAt) = v == 1
+            ? engine.validateScript(trialTrack, script, cfg)
+            : engine.validateScriptRules(trialTrack, script, cfg, v);
+        if (!legal) revert IllegalScript(illegalAt);
+        if (!finishes) revert ScriptNoFinish();
+        uint256 ghostCarId = ghostCarIdOf(openWorldId);
+        engine.registerScriptedCar(ghostCarId, script);
+        c.ghostCarId = ghostCarId;
+        c.ghostTicks = ticks;
+    }
+
     function _postBrain(Challenge storage c, uint32 openWorldId, GhostSpec calldata spec) internal {
         uint256 src = _resolveSource(spec.sourceKind, spec.petId, spec.srcWorldId, spec.srcSlot);
         uint256 ghostCarId = ghostCarIdOf(openWorldId);
+        // RULES PIN: the clone is bound to the world's version before it is written
+        CampaignLib.bindTo(engine, ghostCarId, _rules(openWorldId));
         CampaignLib.cloneFrozen(engine, src, ghostCarId, uint32(ghostCarId));
         c.ghostCarId = ghostCarId;
         c.sourceKind = spec.sourceKind;
@@ -429,35 +460,62 @@ contract InvertedGhost {
     }
 
     // --------------------------------------------------------------- bud fee
-    /// Called by CommunityCampaign on EVERY bud into an entry world. Returns
-    /// handled == true when the IG fee applies (live = unwon challenge, enrolled
-    /// and not disqualified entry). Otherwise (no challenge, un-enrolled or copied
-    /// entry, won challenge) returns false and the bud is free: the entry is just
-    /// an ordinary community world. The fee is pulled from `player` (who approves
-    /// THIS contract for the IG's fee token); the MEASURED balance delta is split
-    /// owner fee (accrued to the poster, pull) / pot — never the nominal amount.
+    /// Called by CommunityCampaign on EVERY bud into an entry world. The bud fee
+    /// follows the challenge's PHASE (owner rulings 2026-09-28):
+    ///   - LIVE (posted, unwon) and the entry is enrolled + not a copy: the IG
+    ///     fee -> ownerFeeBps to the poster (pull) + the rest to the WINNER'S POT.
+    ///   - otherwise, if the open world chose DAILIES at creation: not handled
+    ///     here (returns false) — CommunityCampaign charges the world's dailies
+    ///     bud fee into its dailies pot (CommunityLoops.onBud). After a win this
+    ///     is where every bud fee goes.
+    ///   - WON without dailies: ONLY the owner share of the IG fee
+    ///     (feeAmount * ownerFeeBps / BPS) is charged, to the poster; the
+    ///     non-owner remainder is simply not charged.
+    ///   - no challenge (or live but un-enrolled / copied entry) without
+    ///     dailies: free.
+    /// Pulled from `player` (who approves THIS contract for the IG's fee
+    /// token); splits use the MEASURED balance delta, never the nominal amount.
     function onBud(uint32 entryWorldId, address player) external nonReentrant returns (bool handled) {
         if (msg.sender != address(campaign)) revert NotCampaign();
         (, uint32 parent) = registry.worldKind(entryWorldId);
         Challenge storage c = challenges[parent];
-        if (!c.posted || !enrolled[entryWorldId] || copied[entryWorldId] || _closed(c)) return false;
-        uint256 amt = c.feeAmount;
-        if (amt == 0) return true; // free IG
+        bool live = c.posted && !_closed(c);
+        if (live && enrolled[entryWorldId] && !copied[entryWorldId]) {
+            if (c.feeAmount == 0) return true; // free IG
+            uint256 received = _pullFee(c, player, c.feeAmount);
+            uint256 ownerCut = _ownerCut(c, parent, received * c.ownerFeeBps / BPS);
+            c.pot += received - ownerCut;
+            emit BudFeePaid(parent, entryWorldId, player, received, ownerCut);
+            return true;
+        }
+        if (registry.dailiesOf(parent).enabled) return false; // the dailies pot
+        if (!c.posted || live) return false; // free
+        // WON, no dailies: the owner share only
+        uint256 share = c.feeAmount * c.ownerFeeBps / BPS;
+        if (share != 0) {
+            uint256 got = _pullFee(c, player, share);
+            _ownerCut(c, parent, got);
+            emit BudFeePaid(parent, entryWorldId, player, got, got);
+        }
+        return true;
+    }
+
+    function _pullFee(Challenge storage c, address player, uint256 amt) internal returns (uint256 received) {
         IERC20 t = c.feeToken;
         uint256 b0 = t.balanceOf(address(this));
         t.safeTransferFrom(player, address(this), amt);
         // Measured delta: CDT and BYTES are not fee-on-transfer, so this equals
         // `amt` today; kept as cheap defense in depth (the pot can never
         // over-promise what it holds) rather than trusting the nominal amount.
-        uint256 received = t.balanceOf(address(this)) - b0;
-        uint256 ownerCut = received * c.ownerFeeBps / BPS;
-        if (ownerCut != 0) {
-            owed[parent][c.poster] += ownerCut;
-            c.ownerEarned += ownerCut;
+        received = t.balanceOf(address(this)) - b0;
+    }
+
+    function _ownerCut(Challenge storage c, uint32 parent, uint256 cut) internal returns (uint256) {
+        if (cut != 0) {
+            owed[parent][c.poster] += cut;
+            c.ownerEarned += cut;
         }
-        c.pot += received - ownerCut;
-        emit BudFeePaid(parent, entryWorldId, player, received, ownerCut);
-        return true;
+        return cut;
     }
 
     // ------------------------------------------------------------- scoring
@@ -476,8 +534,7 @@ contract InvertedGhost {
         if (msg.sender != address(campaign)) revert NotCampaign();
         (, uint32 parent) = registry.worldKind(entryWorldId);
         Challenge storage c = challenges[parent];
-        bool scored = c.posted && enrolled[entryWorldId] && !copied[entryWorldId] && fromPet
-            && (c.scoredAttempts == 0 || attempt <= c.scoredAttempts);
+        bool scored = c.posted && enrolled[entryWorldId] && !copied[entryWorldId] && fromPet;
         emit Certified(parent, entryWorldId, player, budRaces, attempt, scored);
         if (!scored) return;
 
@@ -582,8 +639,11 @@ contract InvertedGhost {
         );
     }
 
-    function scoredAttemptsOf(uint32 openWorldId) external view returns (uint32) {
-        return challenges[openWorldId].scoredAttempts;
+    /// SCRIPTED ghost: its solo finish time on the trial (ticks, recorded at
+    /// posting by validateScript) and the trial's BFS par. 0 ticks otherwise.
+    function scriptedGhostTicks(uint32 openWorldId) external view returns (uint16 ticks, uint16 trialPar) {
+        Challenge storage c = challenges[openWorldId];
+        return (c.ghostTicks, c.trialPar);
     }
 
     /// BRAIN-kind ghost provenance (all zero for TIME_BAR).

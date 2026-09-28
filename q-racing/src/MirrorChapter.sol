@@ -3,6 +3,7 @@ pragma solidity ^0.8.26;
 
 import {QRaceEngine} from "./QRaceEngine.sol";
 import {WorldCampaign} from "./WorldCampaign.sol";
+import {CampaignLib} from "./CampaignLib.sol";
 
 /// @title MirrorChapter — the M5 "Signs & mirrors" quality-gated rung
 /// @notice A CHAPTER within the movement arc (owner ruling 2026-09-05,
@@ -196,6 +197,7 @@ contract MirrorChapter {
 
         uint256[] memory ids = new uint256[](1);
         ids[0] = id;
+        uint16 v = wc.worldRules(worldId); // the world's pinned rules version
         for (uint32 s; s < n; s++) {
             uint32 g = base + s; // chapter-local race index (drives the cards)
             uint32 arc = wcRaces + g; // youth-arc index (drives eps + seed)
@@ -213,7 +215,7 @@ contract MirrorChapter {
                 cfg.seed = walk + arc * 137;
             }
             // the flash card: CARD_BLOCK races on A, then CARD_BLOCK on B
-            engine.runRace(msg.sender, ids, trk[(g / CARD_BLOCK) & 1], cfg);
+            CampaignLib.race(engine, v, msg.sender, ids, trk[(g / CARD_BLOCK) & 1], cfg);
         }
         uint32 lifetime = base + n;
         pr.races = lifetime;
@@ -240,8 +242,9 @@ contract MirrorChapter {
         if (!exists) revert NoBud();
 
         uint256 evalIdx = c.pairsA.length - 1;
-        meanAX10 = _examMean(id, c.pairsA[evalIdx]);
-        meanBX10 = _examMean(id, c.pairsB[evalIdx]);
+        uint16 v = wc.worldRules(worldId);
+        meanAX10 = _examMean(id, c.pairsA[evalIdx], v);
+        meanBX10 = _examMean(id, c.pairsB[evalIdx], v);
         passed = meanAX10 <= c.qualityBarX10 && meanBX10 <= c.qualityBarX10;
         if (passed) _progress[_key(msg.sender, chapterId, worldId, slot)].passed = true;
         emit ChapterPassed(msg.sender, chapterId, worldId, slot, meanAX10, meanBX10, passed);
@@ -251,7 +254,7 @@ contract MirrorChapter {
     /// DNF sentinel. Read-only (never training) — the exam never mutates
     /// weights, so attempts are free beyond gas. Seeds are the fixed sims exam
     /// draw (the held-out pair is never trained, so there is nothing to grind).
-    function _examMean(uint256 id, uint256 trk) internal returns (uint32 mx10) {
+    function _examMean(uint256 id, uint256 trk, uint16 v) internal returns (uint32 mx10) {
         uint256[] memory ids = new uint256[](1);
         ids[0] = id;
         uint32 total;
@@ -263,7 +266,7 @@ contract MirrorChapter {
             unchecked {
                 cfg.seed = 70_000 + r * 977;
             }
-            (, bool fin, uint16 steps) = engine.runRace(msg.sender, ids, trk, cfg);
+            (, bool fin, uint16 steps) = CampaignLib.race(engine, v, msg.sender, ids, trk, cfg);
             total += fin ? steps : EXAM_DNF;
         }
         mx10 = total * 10 / uint32(EXAM_RACES);

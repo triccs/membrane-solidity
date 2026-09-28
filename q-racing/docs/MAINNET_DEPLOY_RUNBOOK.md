@@ -2,8 +2,15 @@
 
 Production deploy procedure for `script/DeployMainnet.s.sol` (Ethereum mainnet,
 chain-id 1). All gas numbers below come from a real `forge script` simulation
-against local anvil (chain 31337) — not estimates. ETH priced at **$2,430**
-throughout.
+AND broadcast against local anvil (chain 31337, **EIP-170 enforced** — default
+code-size limit, 30M-gas blocks) with stub CDT (18 dec) and stub USDC (6 dec)
+— not estimates. Re-measured 2026-09-28. ETH priced at **$2,430** throughout.
+
+> **2026-09-28:** DeployMainnet and Deploy.s.sol now run ONE shared routine,
+> `script/DeployStack.sol::_deployStack` (identical stack + wiring; only the
+> token sources, guard rails and test funding differ). GhostChallenge is
+> RETIRED (not deployed). New in the stack: Treasury (USDC), CommunityCampaign,
+> InvertedGhost, CommunityLoops. All fees are USDC (6 dec) into the Treasury.
 
 > **Simulation-only until the real deploy.** `DeployMainnet.s.sol` is designed to
 > be run WITHOUT `--broadcast` first (a dry-run against a fork/anvil). Only add
@@ -22,8 +29,9 @@ each owner is a plain `address public owner` set once in the constructor.)
 
 Consequence: the **only** way for `OWNER` to own the stack is to **broadcast this
 script from the `OWNER` key**. The script enforces `msg.sender == OWNER` up front
-and re-verifies `owner() == OWNER` on all seven owned contracts at the end
-(reverting otherwise). If `OWNER` is a multisig, broadcast via a signing flow that
+and re-verifies `owner() == OWNER` on all 16 owned contracts (incl. BrainStore,
+Treasury, WagerEscrow, CommunityCampaign.deployer) at the end, plus every hook /
+SET-ONCE link / engine-caller grant (`_assertWired`), reverting otherwise. If `OWNER` is a multisig, broadcast via a signing flow that
 lets the multisig be the transaction sender.
 
 ---
@@ -34,14 +42,26 @@ lets the multisig be the transaction sender.
 
 | Var | Meaning | Source |
 | --- | --- | --- |
-| `CDT` | Real 18-decimal CDT token address | **confirm with team** — the mainnet MembraneToken CDT deployment |
-| `REV_DISTRIBUTOR` | Fee recipient (hatch fee + breeding cut) | **confirm with team** — the mainnet RevenueDistributor |
+| `CDT` | Real 18-decimal CDT token address (InvertedGhost / CommunityLoops fee asset) | **confirm with team** — the mainnet MembraneToken CDT |
+| `USDC` | Real 6-decimal USDC address (every q-racing fee: hatch 3, Genesis 3, bud 1, breed 2 USDC) | **confirm with team** — canonical mainnet USDC |
 | `OWNER` | Final owner = the broadcasting key | **confirm with team** — the protocol multisig |
+| `REV_DISTRIBUTOR` | OPTIONAL. Only WorldRegistry's retained immutable, which nothing reads or pays any more (WagerEscrow's rake is creators-only). Unset => the q-racing Treasury | — |
+| `MANIFEST` | OPTIONAL manifest path, default `./ui/deployment.mainnet.json` (must be under the repo: fs_permissions) | — |
 
-Guard rails in `run()` revert early if any of the three is the zero address, if
-`msg.sender != OWNER`, or if `CDT.decimals()` is not 18 (probed via try/catch;
-reverts `CDTNoDecimals` if the token omits `decimals()`, `CDTDecimalsNot18` if it
-returns anything else).
+Guard rails in `run()` revert early if `CDT`, `USDC` or `OWNER` is zero
+(`CDTUnset` / `USDCUnset` / `OwnerUnset`), if `msg.sender != OWNER`, if
+`CDT.decimals() != 18` or `USDC.decimals() != 6` (`BadDecimals`), or if either
+token omits `decimals()` (`NoDecimals`). After the broadcast it asserts the
+library links, `rulesModule(1) == QRulesV1`, `brainStore.writers(engine)`,
+`_assertWired()` (Treasury recorder <-> WorldLoops, `treasury.sink` UNSET,
+`game.treasury`, `game.genesis`, both CommunityCampaign hooks, every engine
+caller) and the 16 owners.
+
+**Deliberately NOT set at deploy:** `treasury.setSink(...)` — the Membrane
+Transmuter is not live. Post-deploy (SET-ONCE, OWNER): deploy
+`TransmuterSenioritySink(transmuter, usdc, treasury, onboardedTrancheAssets[])`
+and call `treasury.setSink(adapter)`. Until then USDC fees simply accrue in the
+Treasury.
 
 ### Forge broadcast flags
 
@@ -49,8 +69,8 @@ The script uses `vm.startBroadcast()` with no key argument — the deployer key 
 injected by the CLI. Supply it one of the standard ways:
 
 ```bash
-export CDT=0x…              # confirm with team
-export REV_DISTRIBUTOR=0x…  # confirm with team
+export CDT=0x…              # confirm with team (18 dec)
+export USDC=0x…             # confirm with team (6 dec)
 export OWNER=0x…            # confirm with team — MUST equal the broadcasting key
 
 # Dry-run FIRST (no --broadcast):
@@ -69,35 +89,70 @@ the OWNER key the sender.)
 
 ### Deployer funding estimate
 
-**Total deploy gas (from simulation): 43,567,864.** Fund the deployer with at
-least this much headroom:
+**Total deploy gas (broadcast, 2026-09-28): 76,544,138** over 82 txs (5
+library CREATE2s + 24 contract CREATEs + 53 wiring/track/tier calls); the
+largest single tx is the engine CREATE at 7,194,451 (well under a 30M block).
+Fund the deployer with at least this much headroom:
 
 | Gas price | Arithmetic (`gas * gwei * 1e-9 * 2430`) | ETH | USD |
 | --- | --- | --- | --- |
-| 0.2 gwei | `43,567,864 * 0.2 * 1e-9 = 0.008714 ETH` | 0.008714 | **$21.17** |
-| 0.5 gwei | `43,567,864 * 0.5 * 1e-9 = 0.021784 ETH` | 0.021784 | **$52.93** |
-| 2 gwei | `43,567,864 * 2 * 1e-9 = 0.087136 ETH` | 0.087136 | **$211.74** |
+| 0.2 gwei | `76,544,138 * 0.2 * 1e-9 = 0.015309 ETH` | 0.015309 | **$37.20** |
+| 0.5 gwei | `76,544,138 * 0.5 * 1e-9 = 0.038272 ETH` | 0.038272 | **$93.00** |
+| 2 gwei | `76,544,138 * 2 * 1e-9 = 0.153088 ETH` | 0.153088 | **$372.00** |
 
-Per-contract deployment gas (CREATE txs; sim numbers):
+Per-contract deployment gas (broadcast receipts):
 
 | Contract | Gas |
 | --- | ---: |
-| trackManager | 1,231,516 |
-| engine | 6,679,085 |
-| game (PocketGP) | 6,742,751 |
-| token (Bytes) | 593,453 |
-| petNFT | 845,327 |
-| petLens | 1,323,693 |
-| standings | 661,176 |
-| dailyMaze | 2,171,807 |
-| workshop | 2,783,345 |
-| wagers | 2,721,529 |
-| ghostPack | 1,388,426 |
-| tournament | 2,062,569 |
-| breeding | 1,008,234 |
-| **CREATE subtotal** | **30,212,911** |
-| CALL subtotal (wiring + 11×addTrack + 5×setTier + setDuelTrack) | 13,354,953 |
-| **GRAND TOTAL** | **43,567,864** |
+| lib BrainLearner (CREATE2) | 2,154,132 |
+| lib QRulesV1Duel (CREATE2) | 973,444 |
+| lib QRulesV1 (CREATE2) | 5,150,098 |
+| lib QRaceCkpt (CREATE2) | 999,161 |
+| lib QRaceRunner (CREATE2) | 4,093,908 |
+| TrackManager | 1,673,154 |
+| QRaceEngine (+ creates BrainStore) | 7,194,451 |
+| Treasury | 867,652 |
+| PocketGP | 5,646,151 |
+| Bytes | 456,503 |
+| PetNFT | 650,252 |
+| WorldCampaign | 2,720,588 |
+| MirrorChapter | 1,531,691 |
+| WorldLoops | 2,526,838 |
+| PetLens | 1,018,226 |
+| Standings | 508,597 |
+| DailyMaze | 1,687,477 |
+| Workshop | 2,567,788 |
+| WorldRegistry | 3,443,834 |
+| WagerEscrow | 5,197,753 |
+| Wagers | 2,183,784 |
+| GhostPack | 1,156,175 |
+| Tournament | 1,586,580 |
+| Breeding | 773,463 |
+| Genesis | 562,523 |
+| CommunityCampaign | 3,192,351 |
+| InvertedGhost | 3,096,722 |
+| CommunityLoops | 1,993,163 |
+| **CREATE subtotal** | **65,606,459** |
+| CALL subtotal (wiring + 11×addTrack + 5×setTier + setDuelTrack) | 10,937,679 |
+| **GRAND TOTAL** | **76,544,138** |
+
+Runtime sizes (EIP-170 limit 24,576; `forge build --sizes src/`): PocketGP
+23,958 (618 B headroom — the tightest), WagerEscrow 23,607 (969), QRulesV1
+23,524 (1,052), BrainStore 20,724 (3,852), QRaceRunner 18,651, WorldRegistry
+15,678, CommunityCampaign 14,421, InvertedGhost 13,958, WorldCampaign 12,227,
+QRaceEngine 11,354 (initcode 32,965 < 49,152). Every src contract fits.
+
+### Local dry run (reproduce the numbers)
+
+```bash
+anvil --port 8561                                    # EIP-170 enforced (no --code-size-limit)
+# stub CDT (18 dec) + stub USDC (6 dec): any 18/6-decimal ERC20 with decimals()
+export CDT=<stub18> USDC=<stub6> OWNER=0xf39F…2266 MANIFEST=./cache/deploy-mainnet-sim.json
+forge script script/DeployMainnet.s.sol:DeployMainnet --rpc-url http://127.0.0.1:8561 --sender $OWNER            # simulate
+forge script script/DeployMainnet.s.sol:DeployMainnet --rpc-url http://127.0.0.1:8561 --private-key <anvil0> --broadcast --slow
+# then RegisterWorlds (TRACK_MANAGER, WORLD_CAMPAIGN, MIRROR_CHAPTER, WAGER_ESCROW)
+# and RegisterStarters (ENGINE, GENESIS) from the same key — both verified 2026-09-28.
+```
 
 ### Etherscan verification
 
@@ -120,14 +175,15 @@ per contract, substituting the deployed address and its constructor-arg ABI-enco
 > - The engine CREATES the BrainStore in its constructor, so there is no
 >   separate tx. Verify it at `engine.brainStore()` with constructor args
 >   `(address owner, address engine)`.
-> - The CREATE gas figures below predate the split; re-measure with a dry
->   run. The engine's runtime is 11,123 B and its initcode 31,382 B.
+> - Gas re-measured 2026-09-28 (table above). The engine's runtime is
+>   11,354 B and its initcode 32,965 B.
 
 ```bash
 # Constructors with args need --constructor-args $(cast abi-encode "constructor(...)" ...)
 forge verify-contract <TRACKMANAGER_ADDR> src/TrackManager.sol:TrackManager --chain-id 1 --etherscan-api-key $ETHERSCAN_API_KEY   # no args
 forge verify-contract <ENGINE_ADDR>       src/QRaceEngine.sol:QRaceEngine   --chain-id 1 --etherscan-api-key $ETHERSCAN_API_KEY --constructor-args $(cast abi-encode "constructor(address)" <TRACKMANAGER_ADDR>)
-forge verify-contract <GAME_ADDR>         src/PocketGP.sol:PocketGP         --chain-id 1 --etherscan-api-key $ETHERSCAN_API_KEY --constructor-args $(cast abi-encode "constructor(address,address,address)" <ENGINE_ADDR> <TRACKMANAGER_ADDR> $CDT)
+forge verify-contract <TREASURY_ADDR>     src/Treasury.sol:Treasury         --chain-id 1 --etherscan-api-key $ETHERSCAN_API_KEY --constructor-args $(cast abi-encode "constructor(address)" $USDC)
+forge verify-contract <GAME_ADDR>         src/PocketGP.sol:PocketGP         --chain-id 1 --etherscan-api-key $ETHERSCAN_API_KEY --constructor-args $(cast abi-encode "constructor(address,address,address)" <ENGINE_ADDR> <TRACKMANAGER_ADDR> $USDC)
 forge verify-contract <TOKEN_ADDR>        src/Bytes.sol:Bytes               --chain-id 1 --etherscan-api-key $ETHERSCAN_API_KEY --constructor-args $(cast abi-encode "constructor(address)" <GAME_ADDR>)
 forge verify-contract <PETNFT_ADDR>       src/PetNFT.sol:PetNFT             --chain-id 1 --etherscan-api-key $ETHERSCAN_API_KEY --constructor-args $(cast abi-encode "constructor(address)" <GAME_ADDR>)
 forge verify-contract <PETLENS_ADDR>      src/PetLens.sol:PetLens           --chain-id 1 --etherscan-api-key $ETHERSCAN_API_KEY --constructor-args $(cast abi-encode "constructor(address,address)" <GAME_ADDR> <PETNFT_ADDR>)
@@ -137,7 +193,14 @@ forge verify-contract <WORKSHOP_ADDR>     src/Workshop.sol:Workshop         --ch
 forge verify-contract <WAGERS_ADDR>       src/Wagers.sol:Wagers             --chain-id 1 --etherscan-api-key $ETHERSCAN_API_KEY --constructor-args $(cast abi-encode "constructor(address,address,address,address)" <ENGINE_ADDR> <TOKEN_ADDR> <GAME_ADDR> <PETLENS_ADDR>)
 forge verify-contract <GHOSTPACK_ADDR>    src/GhostPack.sol:GhostPack       --chain-id 1 --etherscan-api-key $ETHERSCAN_API_KEY --constructor-args $(cast abi-encode "constructor(address)" <ENGINE_ADDR>)
 forge verify-contract <TOURNAMENT_ADDR>   src/Tournament.sol:Tournament     --chain-id 1 --etherscan-api-key $ETHERSCAN_API_KEY --constructor-args $(cast abi-encode "constructor(address,address,address,address)" <TOKEN_ADDR> <WAGERS_ADDR> <GAME_ADDR> <PETLENS_ADDR>)
-forge verify-contract <BREEDING_ADDR>     src/Breeding.sol:Breeding         --chain-id 1 --etherscan-api-key $ETHERSCAN_API_KEY --constructor-args $(cast abi-encode "constructor(address,address,address,address,address,address)" <PETNFT_ADDR> <GAME_ADDR> <ENGINE_ADDR> <TOKEN_ADDR> $CDT $REV_DISTRIBUTOR)
+forge verify-contract <BREEDING_ADDR>     src/Breeding.sol:Breeding         --chain-id 1 --etherscan-api-key $ETHERSCAN_API_KEY --constructor-args $(cast abi-encode "constructor(address,address,address,address,address,address)" <PETNFT_ADDR> <GAME_ADDR> <ENGINE_ADDR> <TOKEN_ADDR> $USDC <TREASURY_ADDR>)
+# 2026-09-28 additions (constructor args exactly as script/DeployStack.sol passes them):
+#   WorldCampaign(engine, petNFT, usdc, treasury) · MirrorChapter(engine, worldCampaign)
+#   WorldLoops(engine, worldCampaign, bytes) · WorldRegistry(workshop, cdt, revDistributor|treasury)
+#   WagerEscrow(engine, bytes, workshop, worldRegistry) · Genesis(engine, game, usdc, treasury)
+#   CommunityCampaign(engine, worldRegistry, petNFT, worldCampaign)
+#   InvertedGhost(engine, worldRegistry, workshop, trackManager, petNFT, communityCampaign, worldCampaign, cdt, bytes, true)
+#   CommunityLoops(engine, worldRegistry, communityCampaign, cdt, bytes)
 ```
 
 ---
@@ -253,8 +316,30 @@ re-verify on-chain post-broadcast):
 - [ ] `Tournament.owner() == OWNER`
 - [ ] `Standings.owner() == OWNER`
 - [ ] `Wagers.owner() == OWNER`
+- [ ] `WorldCampaign / MirrorChapter / WorldLoops / Genesis / Treasury / WagerEscrow .owner() == OWNER`
+- [ ] `BrainStore.owner() == OWNER` and `BrainStore.writers(engine)`; `engine.rulesModule(1) == QRulesV1`
+- [ ] `CommunityCampaign.deployer() == OWNER`; `invertedGhost()` / `loops()` set
+- [ ] `PocketGP.treasury() == Treasury`, `PocketGP.genesis() == Genesis`
+- [ ] `Treasury.recorder() == WorldLoops`, `WorldLoops.treasury() == Treasury`, `Treasury.sink() == 0` (until the Transmuter)
+- [ ] `Treasury.usdc() == USDC` (6 decimals)
 
-Also confirm `PocketGP.revDistributor() == REV_DISTRIBUTOR`.
+~~Also confirm `PocketGP.revDistributor() == REV_DISTRIBUTOR`.~~ SUPERSEDED
+2026-09-27/28: PocketGP has no revDistributor; fees go to the Treasury.
+
+### Post-deploy steps (in order)
+
+1. `RegisterWorlds.s.sol` (env TRACK_MANAGER, WORLD_CAMPAIGN, MIRROR_CHAPTER,
+   WAGER_ESCROW) — W1-W6, the M5 chapter, the 8-pet venue presets.
+2. `RegisterStarters.s.sol` (env ENGINE, GENESIS) — the three Genesis lines.
+3. WorldLoops per-world `registerDaily` / `registerWorldGhost` (owner judgment;
+   RegisterWorlds.s.sol tail).
+4. `scripts/train-rivals.sh` (§2).
+5. `DailyMaze.rollDailyMaze()` once.
+6. Later, once the Transmuter is live: TransmuterSenioritySink +
+   `treasury.setSink` (SET-ONCE).
+7. Optional rules-module extensions (research/rules-modules.md §4a): a v2
+   learner / kind codec is registered by the BrainStore owner
+   (`setLearner` / `setKindOps`, SET-ONCE) — no redeploy.
 
 ### Rollback stance — none
 

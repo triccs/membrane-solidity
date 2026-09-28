@@ -2,9 +2,10 @@
 pragma solidity ^0.8.26;
 
 // 8-PET VENUES — registered content + paid 8-entrant tournaments (DEFAULT
-// profile). Owner rulings 2026-09-27 #7/#8: 8-pet races GO; paid 8-pet races =
-// BYTES entry, pooled prize to places (8 -> top 3) = a WagerEscrow tournament
-// with 8 entrants. The venues (GOOWEAVE / BOOSTGLIDE / PAIRMERGE, finding #31)
+// profile). Owner rulings 2026-09-27 #7/#8: paid 8-pet events = BYTES entry,
+// pooled prize to places (8 -> top 3) = a WagerEscrow tournament with 8
+// entrants — since 2026-09-28 a single-elimination BRACKET of 1v1 races; the
+// 8-car race itself is kept only as a gas BENCHMARK (engine-direct). The venues (GOOWEAVE / BOOSTGLIDE / PAIRMERGE, finding #31)
 // are registered through script/ContentBuilder.buildVenues — the same builder
 // RegisterWorlds.s.sol calls — which also writes each venue's MEASURED
 // operating point (maxTicks, merit-priority contention, Lane Blotto) as a
@@ -92,23 +93,37 @@ contract EightPetVenuesTest is Test {
         }
     }
 
-    /// One 8-entrant paid tournament on `track`: 8 wallets x 10 BYTES entry,
-    /// 4 venue-trained brains (100 races each, the measured learnability
-    /// budget) + 4 untrained. Creator content is base/protocol => rake 0
-    /// (owner ruling 2026-09-27: rake only to creators). Asserts the venue
-    /// preset froze into the content, the pot conserves, exactly 3 places paid.
-    function _tour(uint256 track, uint16 wantTicks) internal returns (uint256 gasSettle) {
+    /// Settle a bracket round by round; returns the largest single settleMatch gas.
+    function _settleBracket(uint256 tid) internal returns (uint256 maxGas, uint256 matches) {
+        for (uint256 guard; guard < 8; guard++) {
+            (,,,, WagerEscrow.Status st, uint64 tb,,) = escrow.getTournament(tid);
+            if (st != WagerEscrow.Status.Locked) return (maxGas, matches);
+            vm.roll(uint256(tb) + 1);
+            WagerEscrow.Match[] memory ms = escrow.getMatches(tid);
+            for (uint8 k; k < ms.length; k++) {
+                if (ms[k].done) continue;
+                uint256 g0 = gasleft();
+                escrow.settleMatch(tid, k);
+                uint256 g = g0 - gasleft();
+                if (g > maxGas) maxGas = g;
+                matches++;
+            }
+        }
+        revert("bracket did not finish");
+    }
+
+    /// One 8-entrant paid tournament on `track` — a single-elimination BRACKET
+    /// of 1v1 races (owner ruling 2026-09-28): 8 wallets x 10 BYTES entry, 4
+    /// venue-trained brains (100 races each) + 4 untrained; 7 elimination
+    /// matches + the 3rd-place match. Creator content is base/protocol =>
+    /// rake 0. Asserts the venue preset froze into the content, exactly 3
+    /// places paid, and every match ran inside the venue tick cap.
+    function _tour(uint256 track, uint16 wantTicks) internal returns (uint256 maxMatchGas) {
         address[8] memory es;
         for (uint256 i; i < 8; i++) {
             es[i] = address(uint160(0xE100 + i));
             token.mint(es[i], 100);
         }
-        uint256[8] memory cars;
-        for (uint256 i; i < 8; i++) {
-            cars[i] = uint256(keccak256(abi.encodePacked("venue-entrant", track, i)));
-            if (i < 4) _train(track, cars[i], 100, uint32(7_000 + i * 331));
-        }
-
         WagerEscrow.Content memory c;
         c.trackId = track;
         c.maxTicks = 0;        // creator "forgot" the cap: the preset must win
@@ -118,17 +133,16 @@ contract EightPetVenuesTest is Test {
         assertEq(frozen.maxTicks, wantTicks, "venue tick cap frozen into the pot");
         assertEq(frozen.contentionMode, 1, "measured contention frozen into the pot");
         assertEq(frozen.duelGame, 1, "Lane Blotto frozen into the pot");
-
         for (uint256 i; i < 8; i++) {
+            uint256 car = uint256(keccak256(abi.encodePacked("venue-entrant", track, i)));
+            if (i < 4) _train(track, car, 100, uint32(7_000 + i * 331));
             vm.prank(es[i]);
-            escrow.enterTournament(tid, cars[i], keccak256(abi.encodePacked("c", i)));
+            escrow.enterTournament(tid, car, keccak256(abi.encodePacked("c", i)));
         }
         escrow.startTournament(tid);
-        (,,,,, uint64 tb,,) = escrow.getTournament(tid);
-        vm.roll(uint256(tb) + 1);
-        uint256 g0 = gasleft();
-        escrow.settleTournament(tid);
-        gasSettle = g0 - gasleft();
+        uint256 matches;
+        (maxMatchGas, matches) = _settleBracket(tid);
+        assertEq(matches, 8, "7 elimination matches + the 3rd-place match");
 
         (,,,, WagerEscrow.Status st,,,) = escrow.getTournament(tid);
         assertEq(uint8(st), uint8(WagerEscrow.Status.Settled), "settled");
@@ -140,114 +154,91 @@ contract EightPetVenuesTest is Test {
             if (gain > 0) paidCount++;
         }
         assertEq(paidCount, 3, "8 entrants -> top 3 paid");
-        assertEq(paid, 79, "pot 80, rake 0: 40 + 26 + 13 (1 dust unminted)");
+        assertEq(paid, 79, "pot 80, rake 0, tips 0 at this pot size: 40 + 26 + 13 (1 dust unminted)");
         (,, uint16 ticks,,,,,,) = engine.getLastRace(address(escrow));
-        assertLe(ticks, wantTicks, "race ran inside the venue tick cap");
-        console2.log("settleTournament gas (8 tabular entrants)", gasSettle);
+        assertLe(ticks, wantTicks, "matches ran inside the venue tick cap");
+        console2.log("max settleMatch gas (8-entrant bracket)", maxMatchGas);
     }
 
     function test_tournament8_gooweave() public {
-        uint256 g = _tour(v.gooweave, 100);
-        assertLt(g, 15_000_000, "under the finding-#31 15M venue gas bar");
+        assertLt(_tour(v.gooweave, 100), 15_000_000, "every match under the 15M venue gas bar");
     }
 
     function test_tournament8_boostglide() public {
-        uint256 g = _tour(v.boostglide, 100);
-        assertLt(g, 15_000_000, "under the finding-#31 15M venue gas bar");
+        assertLt(_tour(v.boostglide, 100), 15_000_000, "every match under the 15M venue gas bar");
     }
 
     function test_tournament8_pairmerge() public {
-        uint256 g = _tour(v.pairmerge, 60);
-        assertLt(g, 15_000_000, "under the finding-#31 15M venue gas bar");
+        assertLt(_tour(v.pairmerge, 60), 15_000_000, "every match under the 15M venue gas bar");
     }
 
-    /// MEASUREMENT (not a bar): finding #31 measured TABULAR fields only. The
-    /// Genesis starters are NN (kind 2), so log the 8-NN-entrant settle gas on
-    /// each venue at its preset cap — the number the owner needs before NN
-    /// 8-pet pots go live (a settle above the chain's block gas limit could
-    /// never execute, and a Locked tournament has no refund path).
-    function test_nnField_settleGas_measured() public {
-        uint256[3] memory tr = [v.gooweave, v.boostglide, v.pairmerge];
-        for (uint256 k; k < 3; k++) {
-            address[8] memory es;
-            for (uint256 i; i < 8; i++) {
-                es[i] = address(uint160(0xC100 + k * 16 + i));
-                token.mint(es[i], 100);
-            }
-            WagerEscrow.Content memory c;
-            c.trackId = tr[k];
-            uint256 tid = escrow.createTournament(c, 10, 8);
-            for (uint256 i; i < 8; i++) {
-                uint256 car = uint256(keccak256(abi.encodePacked("nn-entrant", k, i)));
-                engine.setBrainKind(car, 2, uint32(0x900 + i));
-                vm.prank(es[i]);
-                escrow.enterTournament(tid, car, bytes32(i));
-            }
-            escrow.startTournament(tid);
-            (,,,,, uint64 tb,,) = escrow.getTournament(tid);
-            vm.roll(uint256(tb) + 1);
-            uint256 g0 = gasleft();
-            escrow.settleTournament(tid);
-            uint256 g = g0 - gasleft();
-            (,, uint16 ticks,,,,,,) = engine.getLastRace(address(escrow));
-            console2.log("NN 8-entrant settle gas, venue", k, g);
-            console2.log("  ticks", ticks);
+    // ------------------------------------------------ 8-car race BENCHMARKS
+    // Tournaments no longer run N-car races; the owner keeps the numbers. These
+    // drive the engine directly with the venue's preset operating point.
+
+    function _venueCfg(uint256 track, uint8 n) internal view returns (QRaceEngine.RaceCfg memory cfg) {
+        (uint16 mt, uint8 cm, uint8 dg,) = escrow.venues(track);
+        cfg.raceEps = new uint8[](n);
+        for (uint8 i; i < n; i++) cfg.raceEps[i] = 4;
+        cfg.maxTicks = mt;
+        cfg.contentionMode = cm;
+        cfg.duelGame = dg;
+        cfg.noLearnMask = uint8((uint256(1) << n) - 1);
+        cfg.seed = 0xBE7C;
+    }
+
+    function _nnField(uint256 salt, uint8 n) internal returns (uint256[] memory ids) {
+        ids = new uint256[](n);
+        for (uint256 i; i < n; i++) {
+            ids[i] = uint256(keccak256(abi.encodePacked("nn-entrant", salt, i)));
+            engine.setBrainKind(ids[i], 2, uint32(0x900 + i));
         }
     }
 
-    /// ALTERNATIVE WITHOUT ENGINE CHANGES (evaluated, not shipped): split the 8
-    /// into two 4-car HEATS (+ a 4-car final), one heat per tx. Measures the
-    /// worst-case per-tx gas of a 4-untrained-NN heat at each venue's cap.
-    function test_nnHeat4_settleGas_measured() public {
+    /// MEASUREMENT (not a bar): one 8-untrained-NN race per venue, one-shot and
+    /// resumable (20-tick chunks, the largest chunk logged), and one NN 1v1
+    /// bracket-style match for comparison.
+    function test_nnField_raceGas_benchmark() public {
         uint256[3] memory tr = [v.gooweave, v.boostglide, v.pairmerge];
         for (uint256 k; k < 3; k++) {
-            address[4] memory es;
-            for (uint256 i; i < 4; i++) {
-                es[i] = address(uint160(0xC900 + k * 16 + i));
-                token.mint(es[i], 100);
-            }
-            WagerEscrow.Content memory c;
-            c.trackId = tr[k];
-            uint256 tid = escrow.createTournament(c, 10, 4);
-            for (uint256 i; i < 4; i++) {
-                uint256 car = uint256(keccak256(abi.encodePacked("nn-heat", k, i)));
-                engine.setBrainKind(car, 2, uint32(0xA00 + i));
-                vm.prank(es[i]);
-                escrow.enterTournament(tid, car, bytes32(i));
-            }
-            escrow.startTournament(tid);
-            (,,,,, uint64 tb,,) = escrow.getTournament(tid);
-            vm.roll(uint256(tb) + 1);
+            uint256[] memory ids = _nnField(k, 8);
+            QRaceEngine.RaceCfg memory cfg = _venueCfg(tr[k], 8);
+            cfg.nnExtInputs = true;
             uint256 g0 = gasleft();
-            escrow.settleTournament(tid);
-            console2.log("NN 4-car heat settle gas, venue", k, g0 - gasleft());
+            engine.runRace(address(this), ids, tr[k], cfg);
+            console2.log("NN 8-car one-shot race gas, venue", k, g0 - gasleft());
+            uint256 raceId = engine.beginRace(address(this), ids, tr[k], cfg);
+            uint256 maxChunk;
+            bool done;
+            while (!done) {
+                g0 = gasleft();
+                done = engine.stepRace(raceId, 20);
+                if (g0 - gasleft() > maxChunk) maxChunk = g0 - gasleft();
+            }
+            engine.finishRace(raceId);
+            console2.log("  largest 20-tick chunk", maxChunk);
+            uint256[] memory two = new uint256[](2);
+            two[0] = ids[0];
+            two[1] = ids[1];
+            QRaceEngine.RaceCfg memory c2 = _venueCfg(tr[k], 2);
+            c2.nnExtInputs = true;
+            g0 = gasleft();
+            engine.runRace(address(this), two, tr[k], c2);
+            console2.log("  NN 1v1 match race gas", g0 - gasleft());
         }
     }
 
-    /// Worst case the measurement flagged: 8 untrained, nervous brains grind
-    /// the full tick cap. PAIRMERGE must stay under the 15M bar ONLY because
-    /// the preset caps it at 60 (the creator asked for 100 here).
+    /// Worst case the 2026-09-27 measurement flagged: 8 untrained, nervous
+    /// brains grind the full tick cap. PAIRMERGE stays under the 15M bar ONLY
+    /// because its preset caps it at 60.
     function test_pairmerge_dudGrind_capped() public {
-        address[8] memory es;
-        for (uint256 i; i < 8; i++) {
-            es[i] = address(uint160(0xD100 + i));
-            token.mint(es[i], 100);
-        }
-        WagerEscrow.Content memory c;
-        c.trackId = v.pairmerge;
-        c.maxTicks = 100;
-        uint256 tid = escrow.createTournament(c, 10, 8);
-        for (uint256 i; i < 8; i++) {
-            vm.prank(es[i]);
-            escrow.enterTournament(tid, uint256(keccak256(abi.encodePacked("dud", i))), bytes32(i));
-        }
-        escrow.startTournament(tid);
-        (,,,,, uint64 tb,,) = escrow.getTournament(tid);
-        vm.roll(uint256(tb) + 1);
+        uint256[] memory ids = new uint256[](8);
+        for (uint256 i; i < 8; i++) ids[i] = uint256(keccak256(abi.encodePacked("dud", i)));
+        QRaceEngine.RaceCfg memory cfg = _venueCfg(v.pairmerge, 8);
         uint256 g0 = gasleft();
-        escrow.settleTournament(tid);
+        engine.runRace(address(this), ids, v.pairmerge, cfg);
         uint256 g = g0 - gasleft();
-        console2.log("PAIRMERGE 8-dud settle gas at preset 60", g);
+        console2.log("PAIRMERGE 8-dud race gas at preset 60", g);
         assertLt(g, 15_000_000, "dud grind bounded by the preset tick cap");
     }
 }

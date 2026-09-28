@@ -241,7 +241,7 @@ contract CommunityCampaignTest is CommunityBase {
         uint256 id = cc.budCarId(bob, world, 0);
         // same (player, world, slot) under the other domains
         assertTrue(id != uint256(keccak256(abi.encodePacked("WC.bud", bob, world, uint8(0)))), "vs WorldCampaign");
-        assertTrue(id != uint256(keccak256(abi.encodePacked("GC.bud", uint256(world), bob))), "vs GhostChallenge");
+        assertTrue(id != uint256(keccak256(abi.encodePacked("GC.bud", uint256(world), bob))), "vs the retired GhostChallenge domain");
         assertTrue(id != uint256(keccak256(abi.encodePacked("WL.frozen", bob))), "vs WorldLoops");
         assertTrue(id != ig.ghostCarIdOf(world), "vs IG ghost");
         assertTrue(ig.ghostCarIdOf(world) != uint256(keccak256(abi.encodePacked("WC.bud", bob, world, uint8(0)))));

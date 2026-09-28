@@ -34,6 +34,11 @@ contract MockWorldReg is IWorldRegistryView {
         require(c[worldId] != address(0), "NoWorld");
         return c[worldId];
     }
+    /// WorldRegistry.worldRules: the world's pinned rules version (1 here).
+    function worldRules(uint32 worldId) external view returns (uint16) {
+        require(c[worldId] != address(0), "NoWorld");
+        return 1;
+    }
 }
 
 contract WagerEscrowTest is Test {
@@ -495,9 +500,7 @@ contract WagerEscrowTest is Test {
         }
 
         escrow.startTournament(tid);
-        (,,,,, uint64 tb,,) = escrow.getTournament(tid);
-        vm.roll(uint256(tb) + 1);
-        escrow.settleTournament(tid);
+        _settleBracket(tid);
 
         rakeToRev = token.balanceOf(REV) - revBefore;
         for (uint256 i; i < n; i++) {
@@ -505,6 +508,18 @@ contract WagerEscrowTest is Test {
             totalPaid += gain;
             if (gain > 0) paidCount++;
         }
+    }
+
+    /// Settle a bracket round by round (permissionless settleMatch per match).
+    function _settleBracket(uint256 tid) internal {
+        for (uint256 guard; guard < 8; guard++) {
+            (,,,, WagerEscrow.Status st, uint64 tb,,) = escrow.getTournament(tid);
+            if (st != WagerEscrow.Status.Locked) return;
+            vm.roll(uint256(tb) + 1);
+            WagerEscrow.Match[] memory ms = escrow.getMatches(tid);
+            for (uint8 k; k < ms.length; k++) if (!ms[k].done) escrow.settleMatch(tid, k);
+        }
+        revert("bracket did not finish");
     }
 
     /// n=8 pays EXACTLY the top 3 (weights 3/2/1); 4th..8th get nothing.

@@ -214,8 +214,10 @@ library QRaceRunner {
         uint8[] memory order = rankCars(s);
         if (s.cfg.training) {
             s.order = order;
-            // the TD pass runs inside the BrainStore (BrainLearner, in place)
-            imgSend(bs, BrainStore.learn.selector, s);
+            // the TD pass runs inside the BrainStore, in place: the linked
+            // BrainLearner, or the learner the store owner registered for this
+            // rules version (BrainStore.setLearner)
+            imgSend(bs, BrainStore.learn.selector, version, s);
         }
         _commitDuels(bs, s, carIds);
 
@@ -557,6 +559,7 @@ library QRaceRunner {
         QRaceEngine.EngineStore storage st,
         TrackManager trackManager,
         address bs,
+        uint16 version,
         address player,
         uint256[] calldata carIds,
         uint256 trackId,
@@ -571,6 +574,7 @@ library QRaceRunner {
         QRaceEngine.Resume storage r = st.resumes[raceId];
         r.caller = msg.sender;
         r.player = player;
+        r.version = version;
         r.inputs = QRaceCkpt.blob(inputs);
         _save(r, s);
     }
@@ -586,7 +590,12 @@ library QRaceRunner {
         uint16 full = s.cfg.maxTicks;
         uint256 lim = uint256(s.tick) + maxTicks;
         s.cfg.maxTicks = lim < full ? uint16(lim) : full;
-        imgCall(st.rules[0], QRulesV1.loop.selector, uint256(uint160(bs)), s, true, 0);
+        // the race's pinned rules version (1 = QRulesV1); a third-party
+        // version's code is re-checked every chunk and runs under the gas cap
+        uint16 v = r.version;
+        address module = st.rules[v - 1];
+        if (module.codehash != st.rulesCodehash[v - 1]) revert QRaceEngine.RulesCodeChanged(v);
+        imgCall(module, QRulesV1.loop.selector, uint256(uint160(bs)), s, true, v == 1 ? 0 : RULES_GAS_CAP);
         _checkIds(s, carIds);
         s.cfg.maxTicks = full;
         done = s.tick >= full || _allDone(s);
@@ -603,8 +612,9 @@ library QRaceRunner {
         imgClaim();
         (QRaceEngine.Sim memory s, uint256[] memory carIds) = _resume(trackManager, bs, r);
         address player = r.player;
+        uint16 v = r.version;
         delete st.resumes[raceId];
-        return _post(st, bs, s, carIds, player, 1);
+        return _post(st, bs, s, carIds, player, v);
     }
 
     /// the loop's own stop rule (QRulesV1.loop): every car done, except that

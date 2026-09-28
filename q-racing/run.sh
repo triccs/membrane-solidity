@@ -44,7 +44,9 @@ fi
 if [ "$NEED_DEPLOY" = "1" ]; then
   echo ">> deploying contracts"
   rm -f ui/deployment.json
-  forge script script/Deploy.s.sol --rpc-url "$RPC" --broadcast \
+  # --slow: wait for each receipt (a batched unlocked broadcast was seen to
+  # drop one tx on anvil, leaving a nonce gap and a half-deployed stack)
+  forge script script/Deploy.s.sol --rpc-url "$RPC" --broadcast --slow \
     --unlocked --sender 0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266
   rm -f ui/.rivals-trained
 

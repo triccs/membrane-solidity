@@ -36,7 +36,6 @@ abstract contract IGBase is CommunityBase {
         t.feeAsset = asset;
         t.feeAmount = fee;
         t.ownerFeeBps = ownerBps;
-        t.scoredAttempts = 3; // DEFAULT_SCORED_ATTEMPTS
     }
 
     function _post(uint8 asset, uint256 fee, uint16 ownerBps) internal {
@@ -78,8 +77,7 @@ abstract contract IGBase is CommunityBase {
 contract InvertedGhostTest is IGBase {
     /// TIME_BAR challenge, CDT bud-fee pot with a 20% owner fee -> two entrants
     /// submit curricula -> a fresh bud certifies via entry A -> A wins, pot paid
-    /// 50/50, poster pulls the owner fee; leaderboard; after the win entries are
-    /// free ordinary worlds.
+    /// 50/50, poster pulls the owner fee; leaderboard.
     function test_ig_end_to_end() public {
         _post(FEE_CDT, FEE, OWNER_BPS);
         _checkTerms();
@@ -117,14 +115,7 @@ contract InvertedGhostTest is IGBase {
         }
         _checkPayout(FEE - ownerCut, ownerCut);
 
-        // closed challenge: entries are ordinary FREE community worlds
-        {
-            uint256 pet3 = petNFT.mint(alice);
-            uint256 a0 = cdt.balanceOf(alice);
-            vm.prank(alice);
-            cc.budFromPet(entryA, 4, pet3, 5);
-            assertEq(cdt.balanceOf(alice), a0, "no fee after the win");
-        }
+        // (post-win bud fees — the phase switch — are covered by test/IGPhase.t.sol)
         _checkLeaderboards(entryA, entryB);
 
         // THE SAFETY INVARIANT: the parent pet brain was never written
@@ -190,6 +181,11 @@ contract InvertedGhostTest is IGBase {
         assertEq(ig.owed(open, dave), 0);
     }
 
+}
+
+/// Fee-asset / payout variants (split from the end-to-end suite: via_ir stack
+/// layout limits per contract).
+contract InvertedGhostFeesTest is IGBase {
     /// BYTES is the other allowed fee asset (same pull/escrow path: Bytes.sol has
     /// allowance-checked transferFrom for any spender).
     function test_bytes_fee_asset() public {
@@ -274,13 +270,16 @@ contract InvertedGhostTest is IGBase {
         assertEq(ig.owed(open, dave), 2 * FEE, "author+player dave takes the pot");
     }
 
-    /// The scored-attempt cap is a PER-IG term: 0 = unlimited.
-    function test_scored_attempts_per_ig() public {
-        InvertedGhost.Terms memory t = _terms(FEE_CDT, 0, 0);
-        t.scoredAttempts = 0;
+}
+
+/// Second half of the IG suite (split: one contract with every test tripped the
+/// via_ir stack scheduler — "Could not create stack layout").
+contract InvertedGhostGuardsTest is IGBase {
+    /// NO scored-attempt cap (owner ruling 2026-09-28): the bar comes from the
+    /// calibration range; every eligible certification scores.
+    function test_no_scored_attempt_cap() public {
         vm.prank(carol);
-        ig.postChallenge(open, _spec(TIME_BAR), t);
-        assertEq(ig.scoredAttemptsOf(open), 0);
+        ig.postChallenge(open, _spec(TIME_BAR), _terms(FEE_CDT, 0, 0));
         uint32 entryA = _entry(alice, 0);
         ig.enroll(entryA);
         vm.prank(address(cc));
@@ -302,6 +301,12 @@ contract InvertedGhostTest is IGBase {
         assertEq(ig.owed(open, carol), 0);
     }
 
+    function _emptyScriptRejected() internal {
+        vm.prank(carol);
+        vm.expectRevert(abi.encodeWithSelector(InvertedGhost.IllegalScript.selector, uint16(0)));
+        ig.postChallenge(open, _spec(SCRIPTED), _terms(FEE_CDT, 0, 0));
+    }
+
     function test_post_guards() public {
         vm.prank(bob);
         vm.expectRevert(InvertedGhost.NotCreator.selector);
@@ -314,10 +319,8 @@ contract InvertedGhostTest is IGBase {
         vm.prank(carol);
         vm.expectRevert(abi.encodeWithSelector(InvertedGhost.OwnerFeeTooHigh.selector, uint256(10_001)));
         ig.postChallenge(open, _spec(TIME_BAR), _terms(FEE_CDT, FEE, 10_001));
-        // SCRIPTED awaits engine support
-        vm.prank(carol);
-        vm.expectRevert(abi.encodeWithSelector(InvertedGhost.GhostKindDisabled.selector, SCRIPTED));
-        ig.postChallenge(open, _spec(SCRIPTED), _terms(FEE_CDT, 0, 0));
+        // SCRIPTED is live: an empty script is not a legal ghost (test/IGScripted.t.sol)
+        _emptyScriptRejected();
         vm.prank(carol);
         vm.expectRevert(abi.encodeWithSelector(InvertedGhost.GhostKindDisabled.selector, uint8(7)));
         ig.postChallenge(open, _spec(7), _terms(FEE_CDT, 0, 0));
@@ -427,12 +430,11 @@ contract InvertedGhostTest is IGBase {
         ig.onCertified(loose, bob, 0, 5, 5, 1, true);
         assertEq(ig.certCount(open), 0);
 
-        // (5) eligibility: not rooted from a pet / past the scored-attempt window
+        // (5) eligibility: not rooted from a pet never scores (any attempt does)
         vm.startPrank(address(cc));
         ig.onCertified(entryA, bob, 0, 5, 5, 1, false);
-        ig.onCertified(entryA, bob, 0, 5, 5, 4, true); // this IG's scoredAttempts == 3
         assertEq(ig.certCount(open), 0);
-        ig.onCertified(entryA, bob, 0, 5, 5, 3, true);
+        ig.onCertified(entryA, bob, 0, 5, 5, 9, true);
         vm.stopPrank();
         assertEq(ig.certCount(open), 1);
 

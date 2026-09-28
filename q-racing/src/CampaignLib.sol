@@ -44,6 +44,38 @@ library CampaignLib {
     uint8 internal constant GHOST_SCRIPTED = 1;
     uint8 internal constant GHOST_BRAIN = 2;
 
+    // ---------------------------------------------------------- RULES PIN
+    // research/rules-modules.md §7.1: a world pins a rules-module version in its
+    // ModeSpec (0 == 1 == QRulesV1). Every car a world CREATES (bud, frozen
+    // clone, BRAIN ghost) is bound to that version BEFORE its brain is written
+    // (bindRules needs a fresh car), and every race of the world runs under it.
+    // Version 1 keeps the exact pre-pin calls (no bind, plain runRace), so every
+    // existing world is byte-exact.
+
+    /// The world's pinned version, normalized (0 -> 1).
+    function rulesOf(WorldRegistry.ModeSpec memory m) internal pure returns (uint16) {
+        return m.rulesVersion == 0 ? 1 : m.rulesVersion;
+    }
+
+    /// Bind `carId` to version `v` unless it is v1 or already bound to `v` (a
+    /// rebirth into the same world-keyed id). Must run while the car is fresh.
+    function bindTo(QRaceEngine engine, uint256 carId, uint16 v) internal {
+        if (v != 1 && engine.carRules(carId) != v) engine.bindRules(carId, v);
+    }
+
+    /// runRace under the world's version (v1: the unchanged runRace call).
+    function race(
+        QRaceEngine engine,
+        uint16 v,
+        address player,
+        uint256[] memory ids,
+        uint256 trackId,
+        QRaceEngine.RaceCfg memory cfg
+    ) internal returns (uint8 rank, bool fin, uint16 steps) {
+        if (v == 1) return engine.runRace(player, ids, trackId, cfg);
+        return engine.runRaceRules(player, ids, trackId, cfg, v);
+    }
+
     /// Asexual bud: align the child's brain kind with the parent's, then self-
     /// cross with 15% mutation and 100% inheritance. The PARENT IS ONLY READ —
     /// breedBrains writes the child id alone (this is the safety invariant that

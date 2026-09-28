@@ -1,11 +1,47 @@
 # Inverted Ghost as a world toggle + the Community Campaign (design memo, 2026-09-27)
 
-Status: BUILT.
+Status: BUILT and WIRED into both deploy scripts (script/DeployStack.sol,
+2026-09-28).
 - Code: `src/CommunityCampaign.sol`, `src/InvertedGhost.sol`,
-  `src/CampaignLib.sol`, plus additive surfaces in `src/WorldRegistry.sol`.
-- Tests: `test/CommunityCampaign.t.sol`, `test/InvertedGhost.t.sol`.
-- Not yet wired into the deploy scripts. Another lane owns them; see
-  Follow-ups.
+  `src/CampaignLib.sol`, `src/CommunityLoops.sol`, plus surfaces in
+  `src/WorldRegistry.sol`.
+- Tests: `test/CommunityCampaign.t.sol`, `test/InvertedGhost.t.sol`,
+  `test/IGScripted.t.sol`, `test/CommunityLoops.t.sol`,
+  `test/RulesPinning.t.sol`.
+
+> **UPDATE 2026-09-28 (owner rulings; supersedes the text below where they
+> conflict):**
+> 1. **SCRIPTED ghosts are LIVE** (§3): `postChallenge` validates the script
+>    once (`engine.validateScript[Rules]` on the trial under the world's
+>    ModeSpec and pinned rules version; requires legal AND finishes, so
+>    EVENT_COUNT worlds cannot post one), records the solo finish time
+>    (`scriptedGhostTicks`), registers it as the engine's scripted car
+>    (kind 255) at `ghostCarIdOf(world)`; CommunityCampaign races it
+>    head-to-head like BRAIN (bud must win >= 6/8 and meet the bar). Its duel
+>    stream is honoured (test/IGScripted.t.sol).
+> 2. **The scored-attempt cap is REMOVED** (`Terms.scoredAttempts`,
+>    `DEFAULT_SCORED_ATTEMPTS`, `scoredAttemptsOf` are gone): every eligible
+>    certification scores; luck-grinding is answered by picking the bar from
+>    the calibration range. The on-chain sanity band (`InsaneBar`) stays.
+> 3. **Dailies are chosen at world CREATION** for ANY community world,
+>    including open/IG worlds (§9 rewritten below): `WorldRegistry.
+>    registerWorldFull` / `registerOpenWorldFull` take an immutable
+>    `DailiesTerms {enabled, feeAsset CDT|BYTES, budFee, ownerFeeBps,
+>    claimBps, claimCap, budgetBps}`; entry worlds inherit their open world's
+>    terms and pot. `configureDailies` / `setDailiesOn` are gone. The pot is
+>    PERMISSIONLESSLY fundable (`CommunityLoops.fund`); nothing is minted.
+> 4. **IG PHASE SWITCH**: while the IG is live, enrolled-entry bud fees fund
+>    the WINNER'S pot; once won, bud fees go to the world's DAILIES pot if the
+>    world chose dailies (the full dailies bud fee: owner share + pot), else
+>    ONLY the owner share of the IG fee (`feeAmount * ownerFeeBps / 10_000`)
+>    is charged. Deposits always go to the dailies pot. (Supersedes "bud fees
+>    stop once the challenge is won" in §4.)
+> 5. **GhostChallenge.sol is RETIRED** (deleted, not deployed): InvertedGhost
+>    supersedes it. Its "GC.bud" id domain is dead; the disjointness notes
+>    keep mentioning it as retired.
+> 6. **Rules pin**: an IG world pins a rules-module version in its ModeSpec;
+>    entries inherit it; ghost clones and buds are bound to it
+>    (research/rules-modules.md §7.1).
 
 Sources:
 - evolution-tree.md: "After the campaign: the open environment" and
@@ -221,10 +257,10 @@ entrants):
 - **Owner fee:** `ownerFeeBps`, the poster's share of each bud fee. There
   is NO cap below 100% (owner ruling); only > 10_000 reverts. Budders see
   the fee before paying.
-- **Scored attempts:** `scoredAttempts` per bud; 0 means unlimited. See §5.
-- All four are passed as one `Terms` struct:
+- ~~Scored attempts~~ REMOVED 2026-09-28 (see the update at the top).
+- All three are passed as one `Terms` struct:
   `postChallenge(openWorldId, spec, Terms{feeAsset, feeAmount,
-  ownerFeeBps, scoredAttempts})`.
+  ownerFeeBps})`.
 - **Bar sanity:** the posted world's bar must pass the on-chain sanity
   band (§5a), or the post reverts `InsaneBar`.
 
@@ -261,8 +297,9 @@ entrants):
 - Rationale: deadlines incentivize posting unbeatable worlds.
 - Consequence, accepted: the pot of a truly unbeatable world is locked
   forever. The poster still keeps the owner fees they accrued.
-- Bud fees stop once the challenge is won; entries are then free ordinary
-  worlds.
+- ~~Bud fees stop once the challenge is won~~ SUPERSEDED 2026-09-28: after
+  the win bud fees go to the world's dailies pot (if chosen at creation),
+  else only the poster's owner share of the IG fee is charged.
 
 ## 5. Scoring rules (on-chain)
 
@@ -284,12 +321,11 @@ numbers for every certification):
 
 **Eligibility.** A certification scores only if all of these hold:
 - the entry is enrolled and not copied;
-- the bud was rooted DIRECTLY from a PetNFT pet (`fromPet`);
-- the attempt number is ≤ the IG's `scoredAttempts` for that bud (0 means
-  unlimited).
+- the bud was rooted DIRECTLY from a PetNFT pet (`fromPet`).
+- (The scored-attempt cap was REMOVED 2026-09-28 — the paragraph below is
+  kept as history.)
 
-**Why the scored-attempt cap exists, and when it goes away** (owner asked;
-it is now a per-IG term):
+**Why the scored-attempt cap existed** (removed by ruling 2026-09-28):
 - It is a luck-tail guard for HAND-PICKED bars: free retries let a
   borderline brain grind a lucky 8-race draw (finding #32).
 - Once a poster takes the bar from the calibration tool's grind-proof
@@ -407,21 +443,21 @@ track:
    provably impossible.
 2. **Locked pots**: an unbeatable world's pot never pays out (accepted per
    ruling).
-3. **`scoredAttempts` default** (per-IG; suggested 3). It becomes
-   unnecessary once bars come from the calibration bands.
-4. **Community-dailies payout formula** (§9): 1% of the pool per achiever,
-   capped at one bud fee and at 10% of the pool per world per day,
-   first-come.
-5. **Community-dailies terms are one-shot**: the owner's "toggle" switches
-   only fee collection. Claims keep paying from the pool while off, so
-   switching off can never strand budders' fees.
+3. ~~`scoredAttempts` default~~ RULED 2026-09-28: removed.
+4. ~~Community-dailies payout formula~~ RULED 2026-09-28: the creator sets
+   the parameters at creation (claimBps / claimCap / budgetBps).
+5. ~~Community-dailies toggle~~ RULED 2026-09-28: terms fixed at creation,
+   no toggle. OPEN: after an IG is won, the post-win fee uses the DAILIES
+   terms (asset, budFee, ownerFeeBps) — not the IG's — when dailies exist;
+   and entry worlds inherit the open world's dailies (one pot per IG world)
+   rather than choosing their own. Confirm both.
 6. **BRAIN ghost pass rule** (6/8 wins + bar) and ghost nerves (eps 4):
    unmeasured.
-7. **SCRIPTED kind**: waiting on the engine interface (§3). Its pass rule
-   needs calibration.
+7. **SCRIPTED kind**: LIVE 2026-09-28. Its pass rule (6/8 head-to-head
+   wins + bar, like BRAIN) needs calibration.
 8. **Mode worlds**: allowed. The calibration tool supports them via
    `_mode()`.
-9. **GhostChallenge.sol**: superseded in design; retire or keep.
+9. ~~GhostChallenge.sol~~ RETIRED 2026-09-28 (deleted).
 
 ## 8. Follow-ups (files owned by other lanes)
 
@@ -432,7 +468,8 @@ track:
 - This is a pure refactor with byte-identical cfgs, and it removes the
   lockstep copy.
 
-**Deploy scripts** (Deploy.s.sol / DeployMainnet.s.sol):
+**Deploy scripts** — DONE 2026-09-28 (script/DeployStack.sol, shared by
+Deploy.s.sol and DeployMainnet.s.sol):
 1. Deploy `CommunityCampaign(engine, worldRegistry, petNFT,
    worldCampaign)`. It takes no fee arguments.
 2. Deploy `InvertedGhost(engine, worldRegistry, workshop, trackManager,
@@ -447,9 +484,8 @@ track:
    and loops (the daily race).
 
 **Rules modules.**
-- Forward the world's pinned rules version at `CommunityCampaign._mode`.
-- SCRIPTED: implement the §3 interface, then fill the stubbed branch in
-  `InvertedGhost.postChallenge` (≈10 lines) and enable the kind.
+- ~~Forward the world's pinned rules version~~ DONE 2026-09-28.
+- ~~SCRIPTED~~ DONE 2026-09-28.
 
 **WorldLoops.** Community dailies now live in `src/CommunityLoops.sol`
 (§9). WorldLoops is untouched. Any future BYTES-minting surface for
@@ -460,30 +496,32 @@ community worlds still needs its own sybil gate (§2).
   CommunityCampaign consume it.
 - Doc fix only; left alone to keep this edit additive.
 
-## 9. Community dailies: owner-toggled, fee-funded (`src/CommunityLoops.sol`)
+## 9. Community dailies: chosen at creation, fee- and deposit-funded (`src/CommunityLoops.sol`)
 
-**The owner ruling.** A NORMAL community world's owner may switch on
-DAILIES together with an owner-set BUD FEE (CDT or BYTES). Community
-worlds must never mint BYTES: free, unlimited buds would make any faucet a
-sybil farm. So:
+**The owner rulings (2026-09-27, revised 2026-09-28).** ANY community
+world's creator (normal, open/IG) chooses DAILIES at creation, with
+immutable `WorldRegistry.DailiesTerms`: fee asset (CDT or BYTES), bud fee,
+owner share, and the payout parameters. Community worlds must never mint
+BYTES: free, unlimited buds would make any faucet a sybil farm. So:
 
 ```
-bud fee (measured receipt) -> ownerFeeBps (0..100%) to the world owner (pull: claimOwnerFee)
-                           -> the rest into the world's DAILY POOL
-daily achiever             <- a bounded slice of the pool (paid in claimDaily)
+bud fee (measured receipt) -> ownerFeeBps (0..100%) to the world creator (pull: claimOwnerFee)
+                           -> the rest into the world's DAILIES POT
+fund(world, amount)        -> anyone may deposit into the pot (no cut)
+daily achiever             <- a bounded slice of the pot (paid in claimDaily)
 ```
 
 **Configuration.**
-- `configureDailies(world, asset, budFee, ownerFeeBps)` is ONE-SHOT:
-  - only the world's registry creator may call it;
-  - normal worlds only (IG open and entry worlds use the IG fee);
-  - the terms are immutable afterwards.
-- `setDailiesOn(world, on)` toggles FEE COLLECTION only. Claims keep
-  paying from the existing pool, and the owner has no withdrawal path, so
-  toggling can never strand budders' money.
-- CommunityCampaign calls `loops.onBud` on every bud into a normal world
-  (set-once hook). It is a no-op unless the world's dailies are on with a
-  nonzero fee.
+- `registerWorldFull(..., ModeSpec, DailiesTerms)` /
+  `registerOpenWorldFull(..., ModeSpec, DailiesTerms)`; validated
+  (`BadDailies`): asset 0/1, ownerFeeBps <= 100%, 1 <= claimBps <=
+  budgetBps <= 100%. Disabled terms store all-zero.
+- Entry worlds inherit the open world's terms AND pot
+  (`registry.dailiesWorld(entry) == open`); the daily race runs on the
+  entry's own rungs; one paid claim per wallet per dailies world per day.
+- CommunityCampaign calls `invertedGhost.onBud` first for entry worlds (the
+  IG phase logic, §4 update) and `loops.onBud` for everything the IG does not
+  handle; `loops.onBud` is a no-op without dailies or with a zero fee.
 
 **The daily** (the WorldLoops `claimDaily` shape):
 - One eval race of YOUR bud, on a rung rotated by the day index, with the
@@ -492,11 +530,13 @@ daily achiever             <- a bounded slice of the pool (paid in claimDaily)
 - The seed is a pure function of (world, day, track).
 - The first achievement per wallet per world per day is paid.
 
-**Payout formula (FLAGGED for owner review):**
+**Payout formula (creator-chosen at creation):**
 - The day's budget is set at the first achieving claim:
-  `pool × 10%`.
-- Each achiever is paid `min(pool × 1%, budFee, budget remaining)`
-  (`payoutFor` is a public pure function).
+  `pot × budgetBps / 10_000`.
+- Each achiever is paid `min(pot × claimBps / 10_000, claimCap (0 = none),
+  budget remaining)` (`payoutFor(pot, claimBps, claimCap, budgetLeft)` is
+  public pure). The 2026-09-27 formula = claimBps 100, claimCap = budFee,
+  budgetBps 1_000.
 - The pool decays geometrically and never empties in a day.
 - The one-bud-fee cap means a sybil wallet (which paid a bud fee to get
   here) recovers at most one fee per day.

@@ -4,13 +4,25 @@ Every gate recorded across the session's memos, in execution order.
 Update as items close; this is the one list to check before the
 campaign goes live.
 
-## Deploy sequence (operational, needs the live deploy key) — UPDATED 2026-09-05
+## Deploy sequence (operational, needs the live deploy key) — UPDATED 2026-09-28
 
-1. Deploy.s.sol / DeployMainnet.s.sol — deploys + wires ALL TEN
-   contracts (engine, TrackManager, PocketGP, PetNFT, WorldCampaign
-   [CDT fees], Genesis, MirrorChapter, GhostChallenge, WorldRegistry,
-   WorldLoops) with caller/minter registrations, manifest, mainnet
-   ownership assertions.
+1. Deploy.s.sol (local) / DeployMainnet.s.sol (chain 1) — BOTH run the one
+   shared routine `script/DeployStack.sol::_deployStack`, so they cannot
+   drift. Deploys + wires the whole stack (24 contracts + 5 linked
+   libraries; GhostChallenge RETIRED): TrackManager, QRaceEngine (+ permanent
+   BrainStore, rules v1 = QRulesV1), Treasury(USDC), PocketGP(usdc) +
+   setTreasury, Bytes, PetNFT, WorldCampaign(usdc, treasury), MirrorChapter,
+   WorldLoops (+ treasury.setRecorder / worldLoops.setTreasury), PetLens,
+   Standings, DailyMaze, Workshop, WorldRegistry, WagerEscrow, Wagers,
+   GhostPack, Tournament, Breeding(usdc, treasury), Genesis(engine, game,
+   usdc, treasury) + game.setGenesis (no PetNFT minter grant),
+   CommunityCampaign, InvertedGhost (BRAIN on), CommunityLoops (+ both CC
+   hooks, set-once), engine callers for every racing contract, tracks +
+   tiers. Mainnet env: CDT (18 dec), USDC (6 dec), OWNER (= broadcaster);
+   optional REV_DISTRIBUTOR (WorldRegistry's unused immutable; default the
+   Treasury) and MANIFEST. The script asserts library links, rules v1,
+   BrainStore writer, every hook/caller (`_assertWired`) and 16 owners.
+   Measured: docs/MAINNET_DEPLOY_RUNBOOK.md §1.
 2. RegisterWorlds.s.sol — registers W1 Movement (bar 650), W2 Venturi
    (600), W3 Jumping (600 MEASURED, ungrindable), W4 Shooting (700
    MEASURED), W5 Delivery (registered via
@@ -44,6 +56,11 @@ campaign goes live.
 
 ## EIP-170 contract size + rules modules (2026-09-27)
 
+- 2026-09-28: rules PINNING per world is built (ModeSpec.rulesVersion;
+  research/rules-modules.md §7.1) and BrainStore is future-proof for new
+  brain kinds / learning rules without a redeploy (owner-registered,
+  set-once `setLearner(version)` / `setKindOps(kind)`, §4a) — the
+  "generalize BrainLearner before the mainnet BrainStore" blocker is CLOSED.
 - ~~QRaceEngine exceeds EIP-170~~ CLOSED 2026-09-27. The engine was 59,742
   bytes of runtime code (limit 24,576), so DeployMainnet could not succeed on
   mainnet or any EIP-170 L2. It is now split by role (design memo:
@@ -66,14 +83,14 @@ campaign goes live.
   `brainStore.writers(engine)`, `brainStore.owner() == OWNER`.
 - Open before third-party modules and world pinning go live
   (research/rules-modules.md §7):
-  1. Add `rulesVersion` to the world ModeSpec.
-  2. At bud/clone creation, call `engine.bindRules(child, v)` BEFORE the
-     brain is copied in.
-  3. Race with `runRaceRules`.
-  4. Generalize BrainLearner's per-width TD kernels BEFORE the mainnet
-     BrainStore deploy. The learner is linked into the permanent store.
-- Chunked settle: `engine.beginRace/stepRace/finishRace` (IResumableRace)
-  is live and bit-identical to runRace (test/ResumableRace.t.sol). It runs
+  1-3. ~~World pinning~~ DONE 2026-09-28 (rules-modules.md §7.1).
+  4. ~~Generalize BrainLearner's per-width TD kernels~~ CLOSED 2026-09-28
+     (pluggable learner + kind codec, rules-modules.md §4a).
+- Chunked races: `engine.beginRace[Rules]/stepRace/finishRace` are live
+  and bit-identical to runRace (test/ResumableRace.t.sol). SUPERSEDED for
+  tournaments 2026-09-28: WagerEscrow tournaments are single-elimination
+  BRACKETS of 1v1 races (no N-car race, no crank); the 8-car race is kept as
+  a gas benchmark (test/EightPetVenues.t.sol). It runs
   NON-training races only, on rules v1. For an 8-NN-car GOOWEAVE race
   (31.9M one-shot), 20-tick chunks keep every call at or below 11.2M gas
   (5 steps). Wire it with `wagerEscrow.setResumable(engine)`.
@@ -145,16 +162,11 @@ campaign goes live.
   Trial bar RAISED 15 -> 20 (2026-09-27 v2 measurement, 5 buds/arm x 40:
   a blind bud reached 16, so 15 was not grind-proof; intended means 26-40).
   Flag: a one-lane memorizer passes like an intended bud.
-- DEPLOY WIRING still to apply after the engine split lands (both
-  Deploy*.s.sol): USDC (env / MockUSDC) + Treasury(usdc);
-  PocketGP(engine, tm, usdc) + game.setTreasury(treasury);
-  WorldCampaign / GhostChallenge / Breeding (.., usdc, treasury);
-  Genesis(engine, game, usdc, treasury) + game.setGenesis(genesis) (drop
-  setPetMinter); WagerEscrow 4-arg ctor (no REV_DISTRIBUTOR);
-  treasury.setRecorder(worldLoops) + worldLoops.setTreasury(treasury);
-  later: wagerEscrow.setResumable(engine) once IResumableRace exists and
-  treasury.setSink(TransmuterSenioritySink) once the Transmuter is live;
-  mainnet: assert usdc.decimals()==6 + owner assertions for Treasury.
+- ~~DEPLOY WIRING still to apply~~ DONE 2026-09-28 (script/DeployStack.sol;
+  simulated + broadcast to an EIP-170-enforcing anvil). Still post-deploy:
+  treasury.setSink(TransmuterSenioritySink) once the Transmuter is live
+  (SET-ONCE; the sink is deliberately unset at deploy and asserted unset).
+  `wagerEscrow.setResumable` no longer exists (tournaments are 1v1 brackets).
 - UI: DEV-NOTES.md queue (birth animation, lever readouts, slot
   board, tree view, policy heatmap). demo/engine.js now carries
   ENGINE.chain — a byte-exact port of QRaceEngine (NN kinds 1-4,
@@ -260,11 +272,10 @@ launch gates for the deploy pass:
 
 ## Community campaign + Inverted Ghost toggle (2026-09-27)
 
-Design memo: research/inverted-ghost.md. Status: built and tested
-(test/CommunityCampaign.t.sol, test/InvertedGhost.t.sol). NOT yet in the
-deploy scripts.
+Design memo: research/inverted-ghost.md. Status: built, tested and WIRED
+into both deploy scripts (2026-09-28, script/DeployStack.sol).
 
-1. Deploy wiring (follow-up for the deploy-script lane). Run in this order:
+1. Deploy wiring — DONE 2026-09-28, in this order:
    1. `CommunityCampaign(engine, worldRegistry, petNFT, worldCampaign)`
    2. `InvertedGhost(engine, worldRegistry, workshop, trackManager, petNFT,
       communityCampaign, worldCampaign, cdt, bytes, true)`. The last
@@ -291,19 +302,43 @@ deploy scripts.
      poster (0 means free).
    - That fee is split into the poster's owner fee (immutable, anything
      up to 100%, pull-based) and the pot.
-   - A NORMAL world's owner may switch on fee-funded DAILIES
-     (CommunityLoops). Its bud fee is split into the owner share and a
-     daily pool. The daily pays achievers from that pool only (never
-     minted), with the payout formula bounded per day.
+   - SUPERSEDED 2026-09-28: ANY world's creator (incl. IG worlds) chooses
+     DAILIES at creation (WorldRegistry.DailiesTerms: asset, bud fee,
+     owner share, payout params); the pot also takes permissionless
+     deposits; never minted. After an IG is won, bud fees go to its dailies
+     pot (or only the owner share is charged if it has none).
    - The pot pays 50/50 to the curriculum author and the certifying
      player. There is no protocol rake.
    - There is NO deadline: the pot runs until someone wins.
-4. Live ghost kinds at launch: TIME_BAR and BRAIN. SCRIPTED waits on the
-   engine-side interface in inverted-ghost.md §3.
+4. Live ghost kinds at launch: TIME_BAR, BRAIN and (2026-09-28) SCRIPTED.
    - A TIME_BAR bar must pass the on-chain sanity band: not trivially
      passable by an all-DNF car, and not physically impossible.
    - Posters pick bars from the calibration sim
      (`test/CalibrateTrialSim.t.sol`, run in the sims profile).
 5. Owner flags to clear before opening IG challenges publicly: see
    inverted-ghost.md §7 (fee farming with no cap and no deadline, locked
-   pots, the scoredAttempts default, and the dailies payout formula).
+   pots; the scoredAttempts cap is REMOVED and the dailies formula is
+   creator-set, both ruled 2026-09-28).
+
+
+## 2026-09-28 owner rulings (implemented)
+
+- **Tournaments = single-elimination brackets of 1v1 races** (WagerEscrow):
+  2..8 entrants, byes per Tournament.sol (odd one out leads the next round),
+  every match settled PERMISSIONLESSLY (`settleMatch(id, k)`) on the round's
+  future blockhash (re-arms if stale), 3rd-place match between the
+  semifinal losers when 3 places are paid (n >= 7). Payouts 8/7 -> top 3
+  (3/2/1), 6/5 -> top 2, 4..2 -> winner-take-all. Refund window (creator-set,
+  default 7 d) covers a stalled bracket. Tests: test/WagerEscrowBracket.t.sol,
+  test/WagerEscrow.t.sol, test/EightPetVenues.t.sol.
+- **Cranker tip**: whoever settles a match (or refunds) earns
+  `pot * tipBps / 10_000`, creator-set at creation (default 25 = 0.25%/match);
+  code cap tipBps * maxMatches <= 200 bps (2% of the pot across the whole
+  bracket). FLAG: 1v1 wager settles carry no tip (only tournaments); and a
+  refund pays one tip to the refunder, taken from what entrants get back.
+- **Dailies chosen at world creation** for any community world incl. IG
+  worlds (WorldRegistry.DailiesTerms; CommunityLoops.fund is permissionless);
+  **IG phase switch** (winner's pot while live, dailies pot after the win, or
+  owner share only if no dailies). research/inverted-ghost.md (top update).
+- **Scored-attempt cap removed** (InvertedGhost). **GhostChallenge retired.**
+- **SCRIPTED ghosts live** (research/inverted-ghost.md §3 / update).

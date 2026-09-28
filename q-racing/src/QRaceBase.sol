@@ -395,13 +395,15 @@ function imgStaticCall(address target, bytes4 sel, uint256 word1, QRaceEngine.Si
 }
 
 // Runner side: CALL `target` (the BrainStore) with the image and no copy-back
-// (the receiver only reads it). Reverts bubble.
-function imgSend(address target, bytes4 sel, QRaceEngine.Sim memory s) {
+// (the receiver only reads it). `word1` is the header's first argument (the
+// race's rules version: BrainStore.learn picks that version's learner).
+// Reverts bubble.
+function imgSend(address target, bytes4 sel, uint256 word1, QRaceEngine.Sim memory s) {
     assembly ("memory-safe") {
         let len := sub(mload(0x40), 0x1000)
         let hdr := sub(0x1000, 0x64)
         mstore(hdr, sel)
-        mstore(add(hdr, 0x04), 0)
+        mstore(add(hdr, 0x04), word1)
         mstore(add(hdr, 0x24), s)
         mstore(add(hdr, 0x44), len)
         if iszero(call(gas(), target, 0, hdr, add(len, 0x64), 0, 0)) {

@@ -1,0 +1,244 @@
+// SPDX-License-Identifier: MIT
+pragma solidity ^0.8.26;
+
+import {IGBase} from "./InvertedGhost.t.sol";
+import {InvertedGhost} from "../src/InvertedGhost.sol";
+import {QRaceEngine} from "../src/QRaceEngine.sol";
+import {WorldRegistry} from "../src/WorldRegistry.sol";
+import {CampaignLib} from "../src/CampaignLib.sol";
+import {TrackData} from "../script/TrackData.sol";
+import {SCRIPTED_KIND} from "../src/QRaceBase.sol";
+import {ReplayLog} from "./ReplayLog.sol";
+import {Workshop} from "../src/Workshop.sol";
+
+/// Builds postChallenge calldata outside the (stack-heavy) test contract.
+contract PostEncoder {
+    function post(uint32 world, bytes calldata script) external pure returns (bytes memory) {
+        InvertedGhost.GhostSpec memory s;
+        s.kind = 1; // SCRIPTED
+        s.script = script;
+        InvertedGhost.Terms memory t;
+        return abi.encodeCall(InvertedGhost.postChallenge, (world, s, t));
+    }
+
+    function twinfork() external pure returns (uint8, uint8, bytes memory) {
+        return TrackData.TWINFORK();
+    }
+}
+
+/// SCRIPTED ghosts (research/inverted-ghost.md §3, research/rules-modules.md §6):
+/// the poster's move script is validated ONCE at posting (legal AND finishes,
+/// solo, on the trial under the world's ModeSpec/rules), recorded with its
+/// finish time, registered as the engine's scripted car under the "IG.ghost"
+/// id, and raced head-to-head by CommunityCampaign's ghost trial.
+///
+/// Trial track: TWINFORK (2 starts, 13x13): a start corridor runs RIGHT to
+/// column 11, then 3 cells DOWN (top start) or UP (bottom start) to the finish
+/// at (11, 6). Actions: 0 up, 1 down, 2 left, 3 right; wall bumps are legal.
+contract IGScriptedTest is IGBase {
+    uint256 twin;     // TWINFORK published by carol (the scripted-ghost trial)
+    uint32 openS;     // carol's open world on it
+    bytes top;        // RIGHT x10, DOWN x3
+    bytes bottom;     // RIGHT x10, UP x3
+    bytes fastGhost;  // whichever of top/bottom finishes solo (the validated start)
+    bytes otherSide;  // the mirror path (the other start)
+    PostEncoder enc;
+
+    function setUp() public override {
+        super.setUp();
+        enc = new PostEncoder();
+        (uint8 w, uint8 h, bytes memory tiles) = enc.twinfork();
+        vm.prank(carol);
+        uint256 idx = shop.publish(w, h, tiles, bytes32("twin"));
+        (Workshop.Entry memory e,) = shop.get(idx);
+        twin = e.trackId;
+        vm.prank(carol);
+        openS = reg.registerOpenWorld(twin, 400, 100, 60, "Carol's script");
+        top = bytes.concat(_rep(3, 10), _rep(1, 3));
+        bottom = bytes.concat(_rep(3, 10), _rep(0, 3));
+        if (_finishes(top)) {
+            fastGhost = top;
+            otherSide = bottom;
+        } else {
+            fastGhost = bottom;
+            otherSide = top;
+        }
+    }
+
+    function _finishes(bytes memory script) internal view returns (bool fin) {
+        (, fin,,) = engine.validateScript(twin, script, _cfg());
+    }
+
+    function _rep(uint8 a, uint256 n) internal pure returns (bytes memory s) {
+        s = new bytes(n);
+        for (uint256 i; i < n; i++) s[i] = bytes1(a);
+    }
+
+    function _cfg() internal pure returns (QRaceEngine.RaceCfg memory) {
+        WorldRegistry.ModeSpec memory none;
+        return CampaignLib.trialCfg(60, 0, 0, none);
+    }
+
+    function _postScript(uint32 world, bytes memory script) internal {
+        _postRaw(enc.post(world, script));
+    }
+
+    /// Post pre-encoded calldata as carol (encode BEFORE vm.expectRevert, so
+    /// the expected revert applies to this call, not the encoder's).
+    function _postRaw(bytes memory data) internal {
+        vm.prank(carol);
+        (bool ok, bytes memory ret) = address(ig).call(data);
+        if (!ok) {
+            assembly ("memory-safe") { revert(add(ret, 0x20), mload(ret)) }
+        }
+    }
+
+    function _entryOn(uint32 world, address who, uint256 flipIdx) internal returns (uint32 entry) {
+        uint256 r = _publish(who, flipIdx);
+        vm.prank(who);
+        entry = reg.registerEntryWorld(world, _one(r), "curriculum");
+        ig.enroll(entry);
+    }
+
+    // ------------------------------------------------------------------ post
+    function test_post_scripted_ghost_validates_records_and_registers() public {
+        uint16 ticks = _checkFast();
+        bytes memory script = bytes.concat(fastGhost, hex"ff", _rep(5, 20)); // + a duel stream
+        _postScript(openS, script);
+        _checkPosted(script);
+        (uint16 gt, uint16 par) = ig.scriptedGhostTicks(openS);
+        assertEq(gt, ticks, "finish time recorded at posting");
+        assertGt(par, 0);
+        assertLe(par, gt);
+        // immutable: no re-post
+        bytes memory again = enc.post(openS, script);
+        vm.expectRevert(InvertedGhost.AlreadyPosted.selector);
+        _postRaw(again);
+    }
+
+    function _checkFast() internal view returns (uint16 ticks) {
+        bool legal;
+        bool fin;
+        (legal, fin, ticks,) = engine.validateScript(twin, fastGhost, _cfg());
+        assertTrue(legal && fin, "the fast path is a legal finishing script");
+    }
+
+    function _checkPosted(bytes memory script) internal view {
+        (bool posted, uint8 kind, uint256 gid) = ig.ghostOf(openS);
+        assertTrue(posted);
+        assertEq(kind, SCRIPTED);
+        assertEq(gid, ig.ghostCarIdOf(openS), "IG.ghost keccak id");
+        assertEq(engine.brainKind(gid), SCRIPTED_KIND, "engine scripted car (kind 255)");
+        assertEq(engine.scriptOf(gid), script, "script (incl. duel stream) stored verbatim");
+    }
+
+    function test_illegal_or_unfinished_script_rejected() public {
+        // tick 1 plays move+FIRE with no crate in the cone: outside the legal set
+        bytes memory d = enc.post(openS, bytes.concat(hex"07", fastGhost));
+        vm.expectRevert(abi.encodeWithSelector(InvertedGhost.IllegalScript.selector, uint16(1)));
+        _postRaw(d);
+        // legal but never reaches the finish
+        d = enc.post(openS, _rep(3, 5));
+        vm.expectRevert(InvertedGhost.ScriptNoFinish.selector);
+        _postRaw(d);
+        // longer than the world's tick budget (60) is not legal
+        d = enc.post(openS, bytes.concat(_rep(2, 58), fastGhost));
+        vm.expectRevert();
+        _postRaw(d);
+        // nothing was posted: the world still takes a valid script
+        _postScript(openS, fastGhost);
+        (bool posted,,) = ig.ghostOf(openS);
+        assertTrue(posted);
+    }
+
+    // ---------------------------------------------------------- head to head
+    /// An untrained bud against the fast scripted ghost: it cannot win the
+    /// head-to-head (nor meet the bar) — no certification, the pot stays live.
+    function test_bud_loses_to_fast_scripted_ghost() public {
+        _postScript(openS, fastGhost);
+        uint32 entry = _entryOn(openS, alice, 0);
+        uint256 pet = petNFT.mint(bob); // empty brain
+        vm.prank(bob);
+        cc.budFromPet(entry, 0, pet, 1);
+        (uint32 wins, bool cert) = _ghostTrial(bob, entry, 0);
+        emit log_named_uint("untrained bud wins vs fast script /8", wins);
+        assertFalse(cert, "a bud that cannot beat the script does not certify");
+        assertLt(wins, cc.GHOST_WINS_NEEDED());
+        assertTrue(ig.isLive(openS));
+    }
+
+    /// A bud raised on the trial geometry against a SLOW script (30 wall-bump
+    /// stalls, then a path that finishes from either start): it wins the
+    /// head-to-head and meets the bar -> certifies and wins the challenge.
+    function test_bud_beats_slow_scripted_ghost() public {
+        _postScript(openS, _slow());
+        (uint16 gt,) = ig.scriptedGhostTicks(openS);
+        emit log_named_uint("slow ghost finish ticks", gt);
+        uint32 entry = _entryOn(openS, alice, 0);
+        uint256 pet = _pet(bob, twin, 160); // raised on the trial geometry off-campaign
+        vm.prank(bob);
+        cc.budFromPet(entry, 0, pet, 9);
+        bytes32 g0 = _ghostHash(openS);
+        (uint32 wins, bool cert) = _ghostTrial(bob, entry, 0);
+        emit log_named_uint("raised bud wins vs slow script /8", wins);
+        assertTrue(cert, "the bud beats the scripted ghost");
+        assertGe(wins, cc.GHOST_WINS_NEEDED());
+        assertEq(_winnerOf(openS), entry, "the certifying entry wins the challenge");
+        assertEq(_ghostHash(openS), g0, "the script never changes");
+    }
+
+    function _ghostHash(uint32 world) internal view returns (bytes32) {
+        uint256 ghost = ig.ghostCarIdOf(world);
+        return keccak256(abi.encode(_brainHash(ghost), engine.scriptOf(ghost)));
+    }
+
+    function _slow() internal pure returns (bytes memory) {
+        return bytes.concat(_rep(2, 30), _rep(3, 10), _rep(1, 3), _rep(0, 3));
+    }
+
+    function _winnerOf(uint32 world) internal view returns (uint32 entry) {
+        (,,,,,,,, entry,,,) = ig.challengeInfo(world);
+    }
+
+    // ------------------------------------------------------------ duel stream
+    /// The ghost's authored DUEL stream (after 0xFF) is honoured: at the finish
+    /// cell the IG ghost meets a probe scripted car coming the other way; in
+    /// Lane Blotto split 5 (3,1,2) takes two lanes off split 7 (6,0,0) every
+    /// round, so the side streaming 5 wins EVERY contention — and swapping the
+    /// streams (a second challenge whose ghost streams 7) flips every one.
+    function test_duel_stream_honored() public {
+        _postScript(openS, bytes.concat(fastGhost, hex"ff", _rep(5, 30)));
+        vm.prank(carol);
+        uint32 open2 = reg.registerOpenWorld(twin, 400, 100, 60, "Carol's script 2");
+        _postScript(open2, bytes.concat(fastGhost, hex"ff", _rep(7, 30)));
+
+        uint256 probe7 = uint256(keccak256("IGScripted.probe7"));
+        uint256 probe5 = uint256(keccak256("IGScripted.probe5"));
+        engine.registerScriptedCar(probe7, bytes.concat(otherSide, hex"ff", _rep(7, 30)));
+        engine.registerScriptedCar(probe5, bytes.concat(otherSide, hex"ff", _rep(5, 30)));
+
+        uint256 seenA = _duels(ig.ghostCarIdOf(openS), probe7, 0); // ghost (idx 0) must win all
+        uint256 seenB = _duels(ig.ghostCarIdOf(open2), probe5, 1); // probe (idx 1) must win all
+        emit log_named_uint("contentions (ghost streams 5)", seenA);
+        emit log_named_uint("contentions (ghost streams 7)", seenB);
+        assertGt(seenA, 0, "no contention seen");
+        assertGt(seenB, 0, "no contention seen");
+    }
+
+    function _duels(uint256 ghost, uint256 probe, uint8 winner) internal returns (uint256 seen) {
+        uint256[] memory ids = new uint256[](2);
+        ids[0] = ghost;
+        ids[1] = probe;
+        WorldRegistry.ModeSpec memory none;
+        for (uint32 seed = 1; seed < 24; seed++) {
+            QRaceEngine.RaceCfg memory cfg = CampaignLib.ghostTrialCfg(20, false, seed, none); // the trial's cfg
+            vm.recordLogs();
+            engine.runRace(address(this), ids, twin, cfg);
+            (,,, bytes memory rps) = ReplayLog.last(vm.getRecordedLogs());
+            for (uint256 e; e + 3 <= rps.length; e += 3) {
+                assertEq(uint8(rps[e + 1]) & 0x7F, winner, "authored duel stream ignored");
+                seen++;
+            }
+        }
+    }
+}

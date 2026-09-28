@@ -4,6 +4,7 @@ pragma solidity ^0.8.26;
 import {QRaceEngine} from "./QRaceEngine.sol";
 import {WorldRegistry} from "./WorldRegistry.sol";
 import {CampaignLib} from "./CampaignLib.sol";
+import {SCRIPTED_KIND} from "./QRaceBase.sol";
 
 /// The WorldRegistry read surface a campaign runner needs (src/WorldRegistry.sol).
 interface IWorldRegistryRead {
@@ -22,6 +23,8 @@ interface IWorldRegistryRead {
         );
     function worldModeSpec(uint32 worldId) external view returns (bool hasMode, WorldRegistry.ModeSpec memory mode);
     function worldKind(uint32 worldId) external view returns (bool openCurriculum, uint32 parentWorld);
+    function dailiesOf(uint32 worldId) external view returns (WorldRegistry.DailiesTerms memory);
+    function dailiesWorld(uint32 worldId) external view returns (uint32);
 }
 
 interface ICCPetNFT {
@@ -29,7 +32,7 @@ interface ICCPetNFT {
 }
 
 /// WorldCampaign's bud reader (keyed by player: passing msg.sender both
-/// authenticates the caller and locates THEIR bud — the GhostChallenge idiom).
+/// authenticates the caller and locates THEIR bud — the retired GhostChallenge idiom).
 interface ICampaignBuds {
     function budInfo(address player, uint32 worldId, uint8 slot)
         external
@@ -85,18 +88,20 @@ interface ICommunityLoopsHook {
 ///     >>> IF a BYTES-minting (or otherwise value-emitting) surface is EVER
 ///     wired to community worlds (e.g. a registry-aware WorldLoops daily), that
 ///     surface MUST bring its own sybil gate — free buds here are unlimited. <<<
-///     Two OWNER-OPTED exceptions, both paid in CDT or BYTES, both NON-minting
-///     (they only move budders' own fees around):
-///       - an Inverted-Ghost pot world: a bud into an ENROLLED entry of a LIVE
-///         challenge pays the poster's bud fee (pot + owner share;
+///     CREATOR-CHOSEN exceptions, all paid in CDT or BYTES, all NON-minting
+///     (they only move budders' own fees around; owner rulings 2026-09-28):
+///       - an Inverted-Ghost world while its challenge is LIVE: a bud into an
+///         ENROLLED entry pays the poster's IG fee (winner pot + owner share;
 ///         InvertedGhost.onBud);
-///       - a NORMAL world whose owner switched on fee-funded DAILIES
-///         (src/CommunityLoops.sol): a bud pays the owner's bud fee (owner share
-///         + the world's daily reward pool; CommunityLoops.onBud). Community
-///         dailies pay ONLY from that pool — never minted BYTES.
+///       - any world whose creator chose DAILIES at creation
+///         (WorldRegistry.DailiesTerms; for an IG world that includes every
+///         bud after the IG is won): the dailies bud fee (owner share + the
+///         world's dailies pot; CommunityLoops.onBud). Dailies pay ONLY from
+///         that pot (bud fees + permissionless deposits) — never minted BYTES;
+///       - a WON IG world without dailies: only the owner share of the IG fee.
 ///
 /// BUD carIds live in their OWN keccak domain ("CC.bud") — disjoint by
-/// construction (2^-224) from WorldCampaign "WC.bud", GhostChallenge "GC.bud",
+/// construction (2^-224) from WorldCampaign "WC.bud", the retired GhostChallenge "GC.bud",
 /// WorldLoops "WL.frozen", InvertedGhost "IG.ghost", PetNFT's sequential ids,
 /// GhostPack.GHOST_BASE and tier rival ids (the engine brain space is global).
 ///
@@ -107,17 +112,18 @@ interface ICommunityLoopsHook {
 ///   - entry world (parentWorld != 0): the entrant's rungs + the parent's trial.
 ///     Its Trial is the GHOST TRIAL, defined per GhostSpec kind (CampaignLib):
 ///     TIME_BAR (live) = the solo 8-race Trial vs the inherited bar; BRAIN
-///     (live) = head-to-head vs the frozen ghost clone;
-///     SCRIPTED = seam only. Always two-phase (commit, then settle on a future
+///     (live) = head-to-head vs the frozen ghost clone; SCRIPTED (live) =
+///     head-to-head vs the poster's scripted car (engine brain kind 255). Always two-phase (commit, then settle on a future
 ///     blockhash) because a prize pot may ride on it. The bud is frozen (no
 ///     train / delete / rebirth) while a ghost trial is pending, so the seed is
 ///     unknowable when the brain is fixed.
 ///
-/// RULES-VERSION SEAM: worlds will pin a rules-module version in their ModeSpec
-/// (the engine BrainStore/RulesRegistry lane). This contract reads the ModeSpec
-/// as-is from the registry (_mode) and applies it with ModeCfgLib.applyMode
-/// inside CampaignLib; when the pin lands, _mode is the one place to forward the
-/// pinned version onto the RaceCfg / engine call. See research/inverted-ghost.md.
+/// RULES PIN: a world pins a rules-module version in its ModeSpec
+/// (ModeSpec.rulesVersion, 0 == v1; entry worlds inherit the open world's).
+/// _mode reads the spec; every bud is bound to the pinned version at budding
+/// (CampaignLib.bindTo, before its brain is written) and every race of the
+/// world runs under it (CampaignLib.race: v1 = the unchanged runRace). See
+/// research/rules-modules.md §7.1.
 contract CommunityCampaign {
     // --- constants ----------------------------------------------------------
     uint256 public constant SLOTS = 9;
@@ -127,8 +133,8 @@ contract CommunityCampaign {
     /// this many of the TRIAL_RACES head-to-head races (rank 0 vs the ghost) AND
     /// meet the world's bar. TIME_BAR ghost trials use the bar alone.
     /// 6/8 (75%) — UNMEASURED; flagged for owner calibration (a bud exactly as
-    /// strong as the ghost passes ~14% per attempt; InvertedGhost only scores a
-    /// bud's first few attempts, see SCORED_ATTEMPTS there).
+    /// strong as the ghost passes ~14% per attempt; there is no scored-attempt
+    /// cap — the bar is picked from the calibration sim's difficulty range).
     uint32 public constant GHOST_WINS_NEEDED = 6;
     /// Blocks between commitGhostTrial and the seed block (WorldLoops/PocketGP 4).
     uint64 public constant GHOST_TRIAL_DELAY = 4;
@@ -304,20 +310,20 @@ contract CommunityCampaign {
         if (slot >= SLOTS) revert BadSlot();
         Bud storage b = buds[msg.sender][worldId][slot];
         if (b.pending) revert BudPending();
-        // Community budding is FREE (see header: no BYTES faucet, no sybil gate
-        // needed). The only fee: a bud into an entry of a LIVE Inverted-Ghost pot
-        // world pays that challenge's bud fee (InvertedGhost.onBud charges it, or
-        // no-ops for un-enrolled / copied entries and won challenges). Slot/pending
-        // checks run BEFORE it so they never depend on the player's allowance.
-        // A NORMAL world whose owner switched on fee-funded dailies charges its
-        // owner-set bud fee (CommunityLoops.onBud; no-op otherwise).
-        if (parentWorld != 0) {
-            if (address(invertedGhost) != address(0)) invertedGhost.onBud(worldId, msg.sender);
-        } else if (address(loops) != address(0)) {
-            loops.onBud(worldId, msg.sender);
+        // Community budding is free unless the world's creator chose a fee (see
+        // header). Slot/pending checks run BEFORE the hooks so they never depend
+        // on the player's allowance.
+        // Entry worlds ask the Inverted Ghost first (pot fee while the IG is live;
+        // owner-share-only after a win when the world has no dailies); anything it
+        // does not handle falls to the world's dailies terms (CommunityLoops).
+        bool handled;
+        if (parentWorld != 0 && address(invertedGhost) != address(0)) {
+            handled = invertedGhost.onBud(worldId, msg.sender);
         }
+        if (!handled && address(loops) != address(0)) loops.onBud(worldId, msg.sender);
         budGeneration[msg.sender][worldId][slot]++;
         uint256 childId = budCarId(msg.sender, worldId, slot);
+        CampaignLib.bindTo(engine, childId, CampaignLib.rulesOf(_mode(worldId)));
         CampaignLib.bud(engine, parentCarId, childId, seed);
         bool rebirth = b.exists;
         b.exists = true;
@@ -359,10 +365,11 @@ contract CommunityCampaign {
 
         uint256 id = budCarId(msg.sender, worldId, slot);
         uint8 kind = engine.brainKind(id);
+        uint16 v = CampaignLib.rulesOf(m);
         uint256[] memory ids = new uint256[](1);
         ids[0] = id;
         for (uint32 s; s < n; s++) {
-            engine.runRace(msg.sender, ids, trk, CampaignLib.trainCfg(b.races + s, b.walk, kind, m));
+            CampaignLib.race(engine, v, msg.sender, ids, trk, CampaignLib.trainCfg(b.races + s, b.walk, kind, m));
         }
         b.races += n;
         worldTrainingRaces[worldId] += n;
@@ -394,8 +401,9 @@ contract CommunityCampaign {
             unchecked {
                 seed = seedBase + uint32(r * 977);
             }
-            (, bool fin, uint16 steps) =
-                engine.runRace(msg.sender, ids, trialTrack, CampaignLib.trialCfg(maxTicks, kind, seed, m));
+            (, bool fin, uint16 steps) = CampaignLib.race(
+                engine, CampaignLib.rulesOf(m), msg.sender, ids, trialTrack, CampaignLib.trialCfg(maxTicks, kind, seed, m)
+            );
             total += CampaignLib.raceScore(engine, msg.sender, m, fin, steps, dnf);
         }
         meanX10 = total * 10 / uint32(TRIAL_RACES);
@@ -474,8 +482,8 @@ contract CommunityCampaign {
 
     /// The ghost trial race, per GhostSpec kind. TIME_BAR: solo eval races (the
     /// ghost IS the bar) — `wins` counts races that individually beat the bar,
-    /// reported for UIs only. BRAIN: head-to-head vs the frozen clone, `wins` =
-    /// races the bud ranked first. (SCRIPTED is never posted — seam.)
+    /// reported for UIs only. BRAIN / SCRIPTED: head-to-head vs the ghost car
+    /// (frozen clone / scripted car), `wins` = races the bud ranked first.
     function _runGhostTrial(address player, uint32 worldId, uint8 slot, uint32 attempt, bytes32 bh)
         internal
         returns (uint32 wins, uint32 meanX10, bool headToHead)
@@ -485,14 +493,16 @@ contract CommunityCampaign {
         {
             (, uint32 parent) = registry.worldKind(worldId);
             (uint8 kind, uint256 ghostId) = _ghost(parent);
-            g.headToHead = kind == CampaignLib.GHOST_BRAIN;
+            g.headToHead = kind != CampaignLib.GHOST_TIME_BAR;
             (,, g.trialTrack, g.barX10, g.dnf, g.maxTicks,,) = registry.worldSpec(worldId);
             ids = new uint256[](g.headToHead ? 2 : 1);
             ids[0] = budCarId(player, worldId, slot);
             g.anyNN = engine.brainKind(ids[0]) != 0;
             if (g.headToHead) {
                 ids[1] = ghostId;
-                g.anyNN = g.anyNN || engine.brainKind(ghostId) != 0;
+                uint8 gk = engine.brainKind(ghostId);
+                // a scripted ghost (kind 255) has no brain: it never sets the flag
+                g.anyNN = g.anyNN || (gk != 0 && gk != SCRIPTED_KIND);
             }
             g.seedBase = uint32(uint256(keccak256(abi.encodePacked("CC.ghost", bh, player, worldId, slot, attempt))));
         }
@@ -523,7 +533,7 @@ contract CommunityCampaign {
         QRaceEngine.RaceCfg memory cfg = g.headToHead
             ? CampaignLib.ghostTrialCfg(g.maxTicks, g.anyNN, seed, m)
             : CampaignLib.trialCfg(g.maxTicks, g.anyNN ? 1 : 0, seed, m);
-        (uint8 rank, bool fin, uint16 steps) = engine.runRace(player, ids, g.trialTrack, cfg);
+        (uint8 rank, bool fin, uint16 steps) = CampaignLib.race(engine, CampaignLib.rulesOf(m), player, ids, g.trialTrack, cfg);
         sc = CampaignLib.raceScore(engine, player, m, fin, steps, g.dnf);
         won = g.headToHead ? rank == 0 : CampaignLib.passesBar(m, sc * 10, g.barX10);
     }

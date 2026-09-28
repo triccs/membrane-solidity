@@ -8,44 +8,47 @@ import {SafeERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol
 import {CampaignLib} from "./CampaignLib.sol";
 import {IWorldRegistryRead, ICampaignBuds} from "./CommunityCampaign.sol";
 
-/// @title CommunityLoops — owner-toggled, FEE-FUNDED dailies for community worlds
-/// @notice Owner ruling 2026-09-27: a community world's owner may switch on
-///         DAILIES for their world, together with an owner-set BUD FEE (CDT or
-///         BYTES). Community worlds must NEVER mint BYTES (unlimited free buds
-///         would make any faucet a sybil farm — CommunityCampaign header), so the
-///         daily reward is paid ONLY out of the world's own fee pool:
+/// @title CommunityLoops — creator-chosen, FEE/DEPOSIT-FUNDED dailies for community worlds
+/// @notice Owner rulings 2026-09-27 / 2026-09-28: a community world's creator
+///         chooses DAILIES at world CREATION (WorldRegistry.DailiesTerms —
+///         immutable: fee asset CDT|BYTES, bud fee, owner share and the payout
+///         parameters), for ANY community world including Inverted-Ghost worlds
+///         (an entry world uses its open world's terms and pot). Community worlds
+///         must NEVER mint BYTES (unlimited free buds would make any faucet a
+///         sybil farm — CommunityCampaign header), so the daily reward is paid
+///         ONLY out of the world's own pot:
 ///
-///             bud fee (measured receipt) -> ownerFeeBps to the world owner (pull)
-///                                        -> the rest into the world's DAILY POOL
-///             daily achiever             <- a bounded slice of the pool (pull)
+///             bud fee (measured receipt) -> ownerFeeBps to the world creator (pull)
+///                                        -> the rest into the world's DAILIES POT
+///             fund(world, amount)        -> anyone may top up the pot (no cut)
+///             daily achiever             <- a bounded slice of the pot
+///
+///         For an Inverted-Ghost world, bud fees go to the IG WINNER'S pot while
+///         the challenge is live (InvertedGhost.onBud) and switch to this pot once
+///         it is won; deposits always come here (never the winner's pot).
 ///
 ///         This is WorldLoops' daily (src/WorldLoops.sol claimDaily — one eval
 ///         race on a rung rotated by the day index, achieved = finish / >=1 event,
 ///         once per wallet per world per day) re-pointed at CommunityCampaign buds
-///         and a self-funded pool. WorldLoops itself is NOT touched.
+///         and a self-funded pot. WorldLoops itself is NOT touched.
 ///
-/// PAYOUT FORMULA (bounded, first-come; FLAGGED FOR OWNER REVIEW):
+/// PAYOUT FORMULA (creator-set at creation, bounded, first-come):
 ///   - the day's BUDGET is fixed at the day's first achieving claim:
-///       budget = pool * DAILY_BUDGET_BPS / BPS          (10% of the pool / day)
+///       budget = pot * budgetBps / BPS
 ///   - each achieving wallet (one per world per day) is paid
-///       pay = min(pool * CLAIM_BPS / BPS, budFee, budgetRemaining)
-///     (1% of the current pool, never more than ONE bud fee, never past the
-///     day's budget). The pool therefore decays geometrically and never
-///     empties in a day; the budFee cap means a sybil wallet (which had to pay
-///     a bud fee to own a bud here) earns back at most one bud fee per day.
+///       pay = min(pot * claimBps / BPS, claimCap (0 = none), budgetRemaining)
+///     The pot decays geometrically and never empties in a day; with claimCap =
+///     budFee a sybil wallet (which paid a bud fee) earns back at most one bud
+///     fee per day. (The 2026-09-27 constants were claimBps 100, claimCap =
+///     budFee, budgetBps 1_000.)
 ///   - achieved-but-unpaid (budget spent) still consumes the wallet's day.
 ///
-/// ANTI-RUG: the fee asset, bud fee and owner fee are IMMUTABLE once configured
-/// (configureDailies is one-shot). The owner may later toggle `on` off/on — that
-/// only stops/restarts FEE COLLECTION; claims keep paying from whatever pool
-/// exists, so switching off can never strand budders' money, and the owner has
-/// no withdrawal path for the pool.
+/// ANTI-RUG: all terms are fixed at world creation; there is no toggle and the
+/// creator has no withdrawal path for the pot (only their accrued owner share).
 contract CommunityLoops {
     using SafeERC20 for IERC20;
 
     uint256 public constant BPS = 10_000;
-    uint256 public constant DAILY_BUDGET_BPS = 1_000; // 10% of the pool per world per day
-    uint256 public constant CLAIM_BPS = 100;          // 1% of the pool per achiever
     uint8 public constant EVAL_EPS = 4;               // production nerves (WorldLoops.EVAL_EPS)
     uint8 public constant FEE_CDT = 0;
     uint8 public constant FEE_BYTES = 1;
@@ -56,19 +59,10 @@ contract CommunityLoops {
     IERC20 public immutable cdt;
     IERC20 public immutable bytesToken;
 
-    struct Daily {
-        bool configured;
-        bool on;           // fee collection active
-        address owner;     // the world's registry creator at configuration
-        IERC20 token;      // CDT or BYTES
-        uint256 budFee;    // per bud (nominal)
-        uint16 ownerFeeBps;
-        uint256 pool;      // daily reward pool (measured receipts net of owner fee)
-        uint256 ownerEarned;
-    }
-
-    mapping(uint32 => Daily) internal dailies;
-    mapping(uint32 => uint256) public ownerOwed;                                 // world => owner fee (pull)
+    /// Per DAILIES WORLD (registry.dailiesWorld: an entry's open world).
+    mapping(uint32 => uint256) public pool;                                      // world => pot
+    mapping(uint32 => uint256) public ownerOwed;                                 // world => owner share (pull)
+    mapping(uint32 => uint256) public ownerEarned;                               // world => lifetime owner share
     mapping(uint32 => mapping(uint32 => bool)) public dayOpened;                 // day => world
     mapping(uint32 => mapping(uint32 => uint256)) public dayBudgetLeft;          // day => world
     mapping(uint32 => mapping(uint32 => mapping(address => bool))) public dailyClaimed; // day => world => wallet
@@ -76,20 +70,16 @@ contract CommunityLoops {
     uint256 private _lock = 1;
 
     error NotWorldOwner();
-    error NotNormalWorld();
-    error AlreadyConfigured();
-    error NotConfigured();
-    error BadFeeAsset(uint8 asset);
-    error OwnerFeeTooHigh(uint256 bps);
+    error NoDailies();
+    error OpenWorld();
     error NotCampaign();
     error NoBud();
     error BadSlot();
     error NothingToClaim();
     error Reentrant();
 
-    event DailiesConfigured(uint32 indexed worldId, address indexed owner, address token, uint256 budFee, uint16 ownerFeeBps);
-    event DailiesToggled(uint32 indexed worldId, bool on);
     event BudFeePaid(uint32 indexed worldId, address indexed player, uint256 received, uint256 ownerCut);
+    event Funded(uint32 indexed worldId, address indexed from, uint256 received);
     event DailyRun(
         address indexed player, uint32 indexed worldId, uint8 slot, uint32 day, uint256 track, bool achieved, uint256 paid
     );
@@ -114,66 +104,56 @@ contract CommunityLoops {
         return uint32(block.timestamp / 1 days);
     }
 
-    // --------------------------------------------------------------- owner
-    /// ONE-SHOT: switch on fee-funded dailies for YOUR normal community world
-    /// (open/entry worlds use the Inverted-Ghost fee instead). Terms immutable.
-    function configureDailies(uint32 worldId, uint8 feeAsset, uint256 budFee, uint16 ownerFeeBps) external {
-        (address creator,,,,,,,) = registry.worldSpec(worldId);
-        if (creator != msg.sender) revert NotWorldOwner();
-        (bool open, uint32 parent) = registry.worldKind(worldId);
-        if (open || parent != 0) revert NotNormalWorld();
-        Daily storage d = dailies[worldId];
-        if (d.configured) revert AlreadyConfigured();
-        if (ownerFeeBps > BPS) revert OwnerFeeTooHigh(ownerFeeBps);
-        IERC20 t;
-        if (feeAsset == FEE_CDT) t = cdt;
-        else if (feeAsset == FEE_BYTES) t = bytesToken;
-        else revert BadFeeAsset(feeAsset);
-        d.configured = true;
-        d.on = true;
-        d.owner = msg.sender;
-        d.token = t;
-        d.budFee = budFee;
-        d.ownerFeeBps = ownerFeeBps;
-        emit DailiesConfigured(worldId, msg.sender, address(t), budFee, ownerFeeBps);
+    function _token(uint8 asset) internal view returns (IERC20) {
+        return asset == FEE_BYTES ? bytesToken : cdt;
     }
 
-    /// Toggle FEE COLLECTION (the dailies' funding). Claims keep paying from the
-    /// existing pool either way — toggling off can never strand budders' fees.
-    function setDailiesOn(uint32 worldId, bool on) external {
-        Daily storage d = dailies[worldId];
-        if (!d.configured) revert NotConfigured();
-        if (d.owner != msg.sender) revert NotWorldOwner();
-        d.on = on;
-        emit DailiesToggled(worldId, on);
+    /// Pull `amount` of `t` from `from`; returns the MEASURED receipt.
+    function _pull(IERC20 t, address from, uint256 amount) internal returns (uint256 received) {
+        uint256 b0 = t.balanceOf(address(this));
+        t.safeTransferFrom(from, address(this), amount);
+        received = t.balanceOf(address(this)) - b0; // measured (defense in depth)
     }
 
     // ---------------------------------------------------------------- fees
-    /// Called by CommunityCampaign on every bud into a NORMAL world. No-op
-    /// unless the world's dailies are configured, on, and the fee is nonzero.
+    /// Called by CommunityCampaign on every bud the Inverted Ghost did not
+    /// handle (normal worlds; entry worlds outside a live IG pot). Charges the
+    /// DAILIES WORLD's bud fee — no-op when it has no dailies or a zero fee.
     function onBud(uint32 worldId, address player) external nonReentrant {
         if (msg.sender != address(campaign)) revert NotCampaign();
-        Daily storage d = dailies[worldId];
-        if (!d.on || d.budFee == 0) return;
-        IERC20 t = d.token;
-        uint256 b0 = t.balanceOf(address(this));
-        t.safeTransferFrom(player, address(this), d.budFee);
-        uint256 received = t.balanceOf(address(this)) - b0; // measured (defense in depth)
+        uint32 dw = registry.dailiesWorld(worldId);
+        WorldRegistry.DailiesTerms memory d = registry.dailiesOf(dw);
+        if (!d.enabled || d.budFee == 0) return;
+        uint256 received = _pull(_token(d.feeAsset), player, d.budFee);
         uint256 ownerCut = received * d.ownerFeeBps / BPS;
-        ownerOwed[worldId] += ownerCut;
-        d.ownerEarned += ownerCut;
-        d.pool += received - ownerCut;
-        emit BudFeePaid(worldId, player, received, ownerCut);
+        ownerOwed[dw] += ownerCut;
+        ownerEarned[dw] += ownerCut;
+        pool[dw] += received - ownerCut;
+        emit BudFeePaid(dw, player, received, ownerCut);
     }
 
+    /// PERMISSIONLESS top-up of a world's dailies pot (in the world's asset;
+    /// no owner cut). For an IG world this is always the dailies pot, never the
+    /// winner's pot.
+    function fund(uint32 worldId, uint256 amount) external nonReentrant returns (uint256 received) {
+        uint32 dw = registry.dailiesWorld(worldId);
+        WorldRegistry.DailiesTerms memory d = registry.dailiesOf(dw);
+        if (!d.enabled) revert NoDailies();
+        received = _pull(_token(d.feeAsset), msg.sender, amount);
+        pool[dw] += received;
+        emit Funded(dw, msg.sender, received);
+    }
+
+    /// The world creator pulls their accrued owner share.
     function claimOwnerFee(uint32 worldId) external nonReentrant returns (uint256 amount) {
-        Daily storage d = dailies[worldId];
-        if (d.owner != msg.sender) revert NotWorldOwner();
-        amount = ownerOwed[worldId];
+        uint32 dw = registry.dailiesWorld(worldId);
+        (address creator,,,,,,,) = registry.worldSpec(dw);
+        if (creator != msg.sender) revert NotWorldOwner();
+        amount = ownerOwed[dw];
         if (amount == 0) revert NothingToClaim();
-        ownerOwed[worldId] = 0;
-        d.token.safeTransfer(msg.sender, amount);
-        emit OwnerFeeClaimed(worldId, msg.sender, amount);
+        ownerOwed[dw] = 0;
+        _token(registry.dailiesOf(dw).feeAsset).safeTransfer(msg.sender, amount);
+        emit OwnerFeeClaimed(dw, msg.sender, amount);
     }
 
     // --------------------------------------------------------------- daily
@@ -184,8 +164,13 @@ contract CommunityLoops {
     /// The seed is a pure function of (world, day, track) — re-running the same
     /// day reproduces the race; the bud's brain is the differentiator.
     function claimDaily(uint32 worldId, uint8 slot) external nonReentrant returns (bool achieved, uint256 paid) {
-        Daily storage d = dailies[worldId];
-        if (!d.configured) revert NotConfigured();
+        uint32 dw = registry.dailiesWorld(worldId);
+        WorldRegistry.DailiesTerms memory d = registry.dailiesOf(dw);
+        if (!d.enabled) revert NoDailies();
+        if (dw == worldId && worldId != 0) {
+            (bool open,) = registry.worldKind(worldId);
+            if (open) revert OpenWorld(); // an open world's dailies run in its entries
+        }
         if (slot >= 9) revert BadSlot();
         (bool exists,,,, uint256 carId) = campaign.budInfo(msg.sender, worldId, slot);
         if (!exists) revert NoBud();
@@ -193,10 +178,12 @@ contract CommunityLoops {
         uint256 track;
         (achieved, track) = _runDaily(worldId, carId, day);
 
-        if (achieved && !dailyClaimed[day][worldId][msg.sender]) {
-            dailyClaimed[day][worldId][msg.sender] = true;
-            paid = _payout(d, worldId, day);
-            if (paid != 0) d.token.safeTransfer(msg.sender, paid);
+        // one paid claim per wallet per DAILIES WORLD per day (an IG world's
+        // entries share one pot and one daily slot)
+        if (achieved && !dailyClaimed[day][dw][msg.sender]) {
+            dailyClaimed[day][dw][msg.sender] = true;
+            paid = _payout(d, dw, day);
+            if (paid != 0) _token(d.feeAsset).safeTransfer(msg.sender, paid);
         }
         emit DailyRun(msg.sender, worldId, slot, day, track, achieved, paid);
     }
@@ -209,51 +196,51 @@ contract CommunityLoops {
         uint256[] memory ids = new uint256[](1);
         ids[0] = carId;
         uint32 seed = uint32(uint256(keccak256(abi.encodePacked("CL.daily", worldId, day, track))));
-        (, bool fin,) =
-            engine.runRace(msg.sender, ids, track, CampaignLib.trialCfg(0, engine.brainKind(carId), seed, m));
+        // under the world's pinned rules version (v1: the unchanged runRace)
+        (, bool fin,) = CampaignLib.race(
+            engine, CampaignLib.rulesOf(m), msg.sender, ids, track, CampaignLib.trialCfg(0, engine.brainKind(carId), seed, m)
+        );
         achieved = m.winCondition == 2 /* EVENT_COUNT */
             ? CampaignLib.eventTally(engine, msg.sender, m.winEventClass) != 0
             : fin;
     }
 
-    /// The per-claim payout formula (pure, for UIs and tests): 1% of the current
-    /// pool, capped at one bud fee and at the day's remaining budget.
-    function payoutFor(uint256 pool, uint256 budFee, uint256 budgetLeft) public pure returns (uint256 pay) {
-        pay = pool * CLAIM_BPS / BPS;
-        if (pay > budFee) pay = budFee;
+    /// The per-claim payout formula (pure, for UIs and tests): claimBps of the
+    /// current pot, capped at claimCap (0 = no absolute cap) and at the day's
+    /// remaining budget.
+    function payoutFor(uint256 pot, uint16 claimBps, uint256 claimCap, uint256 budgetLeft)
+        public
+        pure
+        returns (uint256 pay)
+    {
+        pay = pot * claimBps / BPS;
+        if (claimCap != 0 && pay > claimCap) pay = claimCap;
         if (pay > budgetLeft) pay = budgetLeft;
     }
 
-    function _payout(Daily storage d, uint32 worldId, uint32 day) internal returns (uint256 pay) {
-        uint256 pool = d.pool;
-        if (!dayOpened[day][worldId]) {
-            dayOpened[day][worldId] = true;
-            dayBudgetLeft[day][worldId] = pool * DAILY_BUDGET_BPS / BPS;
+    function _payout(WorldRegistry.DailiesTerms memory d, uint32 dw, uint32 day) internal returns (uint256 pay) {
+        uint256 pot = pool[dw];
+        if (!dayOpened[day][dw]) {
+            dayOpened[day][dw] = true;
+            dayBudgetLeft[day][dw] = pot * d.budgetBps / BPS;
         }
-        uint256 left = dayBudgetLeft[day][worldId];
-        pay = payoutFor(pool, d.budFee, left);
+        uint256 left = dayBudgetLeft[day][dw];
+        pay = payoutFor(pot, d.claimBps, d.claimCap, left);
         if (pay != 0) {
-            dayBudgetLeft[day][worldId] = left - pay;
-            d.pool = pool - pay;
+            dayBudgetLeft[day][dw] = left - pay;
+            pool[dw] = pot - pay;
         }
     }
 
     // ---------------------------------------------------------------- views
+    /// The dailies state of `worldId` (resolved to its dailies world).
     function dailyInfo(uint32 worldId)
         external
         view
-        returns (
-            bool configured,
-            bool on,
-            address owner,
-            address token,
-            uint256 budFee,
-            uint16 ownerFeeBps,
-            uint256 pool,
-            uint256 ownerEarned
-        )
+        returns (uint32 dailiesWorld, WorldRegistry.DailiesTerms memory terms, uint256 pot, uint256 owed, uint256 earned)
     {
-        Daily storage d = dailies[worldId];
-        return (d.configured, d.on, d.owner, address(d.token), d.budFee, d.ownerFeeBps, d.pool, d.ownerEarned);
+        dailiesWorld = registry.dailiesWorld(worldId);
+        terms = registry.dailiesOf(dailiesWorld);
+        return (dailiesWorld, terms, pool[dailiesWorld], ownerOwed[dailiesWorld], ownerEarned[dailiesWorld]);
     }
 }

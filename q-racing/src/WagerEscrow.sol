@@ -26,31 +26,9 @@ interface IWorldRegistryView {
     function worldSpec(uint32 worldId) external view returns (address creator);
 }
 
-/// RESUMABLE RACE — the engine interface chunked tournament settlement needs
-/// (owner ruling 2026-09-27: an 8-NN-car race on GOOWEAVE/BOOSTGLIDE costs
-/// 30-35M gas, above a block, so no single tx may run it all). NOT YET
-/// IMPLEMENTED by QRaceEngine (its Sim is a memory struct built and consumed
-/// inside one runRace call); this is the spec handed to the engine-split lane.
-/// Semantics the escrow relies on:
-///   - beginRace: caller-gated like runRace; snapshots EVERYTHING runRace
-///     would read at start (car brains are already frozen clones here, the
-///     track, the cfg incl. seed) and persists the Sim to storage. Returns a
-///     race handle. No ticks need run.
-///   - stepRace: advances that race by at most `maxTicks` ticks, persisting
-///     the Sim; returns true once the race is over (all finished / eliminated
-///     / cfg.maxTicks reached). Only the beginning caller may step it.
-///   - finishRace: only after stepRace returned true. Runs the post-race
-///     bookkeeping runRace does (rank, Q updates — none here since training
-///     is false and noLearnMask is full — and lastRace[player] incl. the
-///     mode tallies), frees the stored Sim, and returns runRace's tuple. The
-///     outcome MUST be bit-identical to runRace(player, carIds, trackId, cfg)
-///     for the same inputs (a replay-hash parity test is the acceptance bar).
-interface IResumableRace {
-    function beginRace(address player, uint256[] calldata carIds, uint256 trackId, QRaceEngine.RaceCfg calldata cfg)
-        external
-        returns (uint256 raceId);
-    function stepRace(uint256 raceId, uint16 maxTicks) external returns (bool done);
-    function finishRace(uint256 raceId) external returns (uint8 rank, bool finished, uint16 steps);
+/// The world's pinned rules-module version (WorldRegistry.worldRules).
+interface IWorldRulesView {
+    function worldRules(uint32 worldId) external view returns (uint16);
 }
 
 /// @title WagerEscrow — the P2P wager ESCROW: the creator-revenue spine.
@@ -108,9 +86,9 @@ interface IResumableRace {
 ///      100) — the exact-copy idiom, WorldLoops.sol:288) and the CLONE races at
 ///      settle. The clone is a distinct carId no one trains, so once the seed is
 ///      public the raced brain can no longer be ground. The tournament uses the
-///      same freeze; its N-car single race is seeded by the future blockhash
-///      (nobody can steer it), so per-entrant secrets add no security there and
-///      are deliberately omitted.
+///      same freeze; its bracket matches are seeded by each round's future
+///      blockhash (nobody can steer them), so per-entrant secrets add no
+///      security there and are deliberately omitted.
 ///
 /// ── Mode-aware outcome ─────────────────────────────────────────────────────
 ///         The content committed at propose is a full ModeSpec (the L2 tables —
@@ -144,7 +122,7 @@ contract WagerEscrow {
     uint8 public constant EVAL_EPS = 4;            // race nerves (mirror WorldLoops.EVAL_EPS)
     uint256 public constant MIN_STAKE = 1;
     uint8 public constant MIN_ENTRANTS = 2;
-    uint8 public constant MAX_ENTRANTS = 8;        // QRaceEngine caps a field at 8 cars
+    uint8 public constant MAX_ENTRANTS = 8;        // bracket size cap (8 -> 7 matches + 3rd place)
     uint8 public constant TIER_TAG = 210;          // UI marker for escrow races
 
     // win-condition selectors, mirrored from QRaceEngine (buildMode, :635-637)
@@ -169,18 +147,30 @@ contract WagerEscrow {
     }
     mapping(uint256 => Venue) public venues;
 
-    // --- chunked settlement + refund timeline (owner ruling 2026-09-27) ------
-    /// SET-ONCE: the resumable-race engine surface (see IResumableRace). Unset
-    /// => only the single-tx settleTournament path exists.
-    IResumableRace public resumable;
-    /// tournament id => engine race handle while Status.Racing.
-    mapping(uint256 => uint256) public tourRaceId;
-    /// tournament id => timestamp after which an UNSETTLED tournament (Open,
-    /// Locked or Racing) may be refunded by anyone (refundTournament).
+    // --- bracket settlement + refund timeline + cranker tips -----------------
+    /// tournament id => timestamp after which an UNSETTLED tournament (Open or a
+    /// bracket in progress) may be refunded by anyone (refundTournament).
     mapping(uint256 => uint64) public tourRefundAt;
     uint64 public constant DEFAULT_REFUND_AFTER = 7 days;
     uint64 public constant MIN_REFUND_AFTER = 1 days;
     uint64 public constant MAX_REFUND_AFTER = 90 days;
+    /// CRANKER TIP (owner ruling 2026-09-28): whoever settles a bracket match
+    /// (or refunds a stalled tournament) is paid pot * tipBps / 10_000 from the
+    /// pot. Creator-set at creation; the code cap bounds the WHOLE bracket:
+    /// tipBps * maxMatches(maxEntrants) <= MAX_TIP_TOTAL_BPS (2%). Default
+    /// 0.25%/match (8 entrants: 7 matches + the 3rd-place match = 2%).
+    uint16 public constant DEFAULT_TIP_BPS = 25;
+    uint16 public constant MAX_TIP_TOTAL_BPS = 200;
+    /// One bracket match (entrant indexes; `third` = the 3rd-place match).
+    struct Match {
+        uint8 a;
+        uint8 b;
+        uint8 winner;
+        bool done;
+        bool third;
+    }
+    /// tournament id => the CURRENT round's matches
+    mapping(uint256 => Match[]) internal tourMatches;
 
     // --- the immutable modeSpec + content reference (agreed at propose) ------
     struct Content {
@@ -203,7 +193,7 @@ contract WagerEscrow {
     }
 
     // --- 1v1 wager ----------------------------------------------------------
-    enum Status { None, Open, Locked, Settled, Void, Racing }
+    enum Status { None, Open, Locked, Settled, Void }
 
     struct Wager {
         address proposer;
@@ -226,6 +216,7 @@ contract WagerEscrow {
         address worldCreator; // resolved at propose (0 = creatorless)
         address trackCreator; // resolved at propose (0 = creatorless)
         Content content;
+        uint16 rules;         // the content world's pinned rules version (1 = none)
     }
 
     Wager[] internal wagers;
@@ -248,6 +239,16 @@ contract WagerEscrow {
         address worldCreator;  // resolved at create
         address trackCreator;  // resolved at create
         Content content;
+        uint16 rules;          // the content world's pinned rules version (1 = none)
+        // single-elimination bracket (Locked = in progress)
+        uint16 tipBps;         // cranker tip per settled match (bps of the pot)
+        uint8 round;           // 1-based
+        uint8 matchesLeft;     // unsettled matches this round
+        uint8 bye;             // entrant idx + 1 advancing without a match this round (0 = none)
+        uint8 semiA;           // semifinal losers + 1 (the 3rd-place match), 0 = none
+        uint8 semiB;
+        uint256 tipsPaid;
+        uint8[3] places;       // final placement: champion, runner-up, 3rd (valid once Settled)
     }
 
     Tournament[] internal tournaments;
@@ -288,8 +289,8 @@ contract WagerEscrow {
     error TourNotEnough();
     error AlreadyEntered();
     error VenueSet();
-    error NoResumable();
-    error ResumableSet();
+    error BadTip();
+    error MatchDone();
     error BadRefundWindow();
     error NotRefundable();
 
@@ -311,8 +312,8 @@ contract WagerEscrow {
     event TourSettled(uint256 indexed id, uint8 entrants, uint256 pot, uint256 rake);
     event TourRearmed(uint256 indexed id, uint64 targetBlock);
     event TourCancelled(uint256 indexed id);
-    event TourRaceBegun(uint256 indexed id, uint256 raceId);
-    event TourCranked(uint256 indexed id, uint16 maxTicks, bool done);
+    event RoundScheduled(uint256 indexed id, uint8 round, uint8 matches, uint64 targetBlock);
+    event MatchSettled(uint256 indexed id, uint8 round, uint8 matchIdx, uint8 winner, uint8 loser, address cranker, uint256 tip);
     event TourRefunded(uint256 indexed id);
 
     constructor(
@@ -341,12 +342,6 @@ contract WagerEscrow {
 
     /// Register a MEASURED venue's operating point for `trackId` — write-once
     /// (VenueSet on a second call), so a live pot's rules can never be moved.
-    /// Wire the resumable-race engine surface, once.
-    function setResumable(IResumableRace r) external onlyOwner {
-        if (address(resumable) != address(0)) revert ResumableSet();
-        resumable = r;
-    }
-
     function registerVenue(uint256 trackId, uint16 maxTicks, uint8 contentionMode, uint8 duelGame)
         external
         onlyOwner
@@ -400,6 +395,7 @@ contract WagerEscrow {
         w.status = Status.Open;
         w.commitA = commit;
         (w.worldCreator, w.trackCreator) = _resolveCreators(c.worldId, c.trackId);
+        w.rules = _rulesOf(c.worldId);
         w.content = c;
         _applyVenue(w.content);
 
@@ -427,8 +423,8 @@ contract WagerEscrow {
         // mined, so freezing here fixes what races before the seed can be known.
         uint256 fA = frozenCarId(id, 0);
         uint256 fB = frozenCarId(id, 1);
-        _clone(w.carA, fA, commit);
-        _clone(w.carB, fB, bytes32(uint256(commit) ^ 1));
+        _clone(w.carA, fA, commit, w.rules);
+        _clone(w.carB, fB, bytes32(uint256(commit) ^ 1), w.rules);
 
         emit Accepted(id, msg.sender, w.targetBlock, fA, fB);
     }
@@ -541,14 +537,28 @@ contract WagerEscrow {
     }
 
     // ============================================================= tournament
-    /// Open an N-entrant wagered tournament: a single up-to-8-car race with a
-    /// payout ladder by placement. `stake` is the per-entry cost; the pot is the
-    /// sum of entries. Creatorless-aware rake is snapshotted here.
+    /// Open an N-entrant (2..8) wagered tournament: a SINGLE-ELIMINATION
+    /// BRACKET of 1v1 head-to-head races up to a final (owner ruling
+    /// 2026-09-28; the old single N-car race is gone — 8-car races stay only as
+    /// a gas benchmark). `stake` is the per-entry cost; the pot is the sum of
+    /// entries. Paid places by field size: n>=7 top 3 (a 3rd-place match
+    /// between the semifinal losers), n 5..6 top 2, n 2..4 winner-take-all.
+    /// Creatorless-aware rake is snapshotted here. Default refund window and
+    /// cranker tip (DEFAULT_REFUND_AFTER / DEFAULT_TIP_BPS).
     function createTournament(Content calldata c, uint256 stake, uint8 maxEntrants)
         external
         returns (uint256 id)
     {
-        return _createTournament(c, stake, maxEntrants, DEFAULT_REFUND_AFTER);
+        return _createTournament(c, stake, maxEntrants, DEFAULT_REFUND_AFTER, DEFAULT_TIP_BPS);
+    }
+
+    /// As createTournament, with a creator-chosen refund window AND cranker tip
+    /// (bps of the pot per settled match; tipBps * maxMatches <= 2%).
+    function createTournament(Content calldata c, uint256 stake, uint8 maxEntrants, uint64 refundAfter, uint16 tipBps)
+        external
+        returns (uint256 id)
+    {
+        return _createTournament(c, stake, maxEntrants, refundAfter, tipBps);
     }
 
     /// As createTournament, with the creator-chosen REFUND TIMELINE: if the
@@ -558,16 +568,17 @@ contract WagerEscrow {
         external
         returns (uint256 id)
     {
-        return _createTournament(c, stake, maxEntrants, refundAfter);
+        return _createTournament(c, stake, maxEntrants, refundAfter, DEFAULT_TIP_BPS);
     }
 
-    function _createTournament(Content calldata c, uint256 stake, uint8 maxEntrants, uint64 refundAfter)
+    function _createTournament(Content calldata c, uint256 stake, uint8 maxEntrants, uint64 refundAfter, uint16 tipBps)
         internal
         returns (uint256 id)
     {
         if (refundAfter < MIN_REFUND_AFTER || refundAfter > MAX_REFUND_AFTER) revert BadRefundWindow();
         if (stake < MIN_STAKE) revert BadStake();
         if (maxEntrants < MIN_ENTRANTS || maxEntrants > MAX_ENTRANTS) revert TourFull();
+        if (uint256(tipBps) * maxMatches(maxEntrants) > MAX_TIP_TOTAL_BPS) revert BadTip();
         _validateContent(c);
 
         id = tournaments.length;
@@ -579,6 +590,8 @@ contract WagerEscrow {
         t.openedAt = uint64(block.number);
         t.status = Status.Open;
         (t.worldCreator, t.trackCreator) = _resolveCreators(c.worldId, c.trackId);
+        t.rules = _rulesOf(c.worldId);
+        t.tipBps = tipBps;
         t.content = c;
         _applyVenue(t.content);
         tourRefundAt[id] = uint64(block.timestamp) + refundAfter;
@@ -600,110 +613,144 @@ contract WagerEscrow {
         tourEntered[id][msg.sender] = true;
 
         uint256 frozen = frozenTourCarId(id, es.length);
-        _clone(car, frozen, keccak256(abi.encodePacked(commit, id, es.length)));
+        _clone(car, frozen, keccak256(abi.encodePacked(commit, id, es.length)), t.rules);
         es.push(Entrant({player: msg.sender, car: car, frozen: frozen, commit: commit}));
 
         emit TourEntered(id, msg.sender, car, frozen);
     }
 
-    /// Lock the field and fix the future seed block. The creator starts once at
-    /// least MIN_ENTRANTS have entered.
+    /// Lock the field and schedule round 1 (seeded by a future block). The
+    /// creator starts once at least MIN_ENTRANTS have entered.
     function startTournament(uint256 id) external {
         Tournament storage t = tournaments[id];
         if (t.status != Status.Open) revert BadState();
         if (msg.sender != t.creator) revert NotAParty();
         uint8 n = uint8(tourEntrants[id].length);
         if (n < MIN_ENTRANTS) revert TourNotEnough();
-        t.targetBlock = uint64(block.number) + SETTLE_DELAY;
         t.status = Status.Locked;
+        uint8[] memory alive = new uint8[](n);
+        for (uint8 i; i < n; i++) alive[i] = i;
+        _schedule(id, t, alive);
         emit TourStarted(id, n, t.targetBlock);
     }
 
-    /// SETTLE the tournament: run the single N-car race off the frozen clones,
-    /// rank mode-aware, and pay a placement ladder (paid places by field size —
-    /// see _paidPlaces) from the pot minus rake. Re-arms if the seed block aged
-    /// out. Permissionless, CEI + reentrancy-guarded.
-    function settleTournament(uint256 id) external nonReentrant {
+    /// Bracket matches a field of `n` plays (n-1 eliminations + the 3rd-place
+    /// match for n >= 7) — what the tip cap is measured against.
+    function maxMatches(uint8 n) public pure returns (uint256) {
+        return uint256(n) - 1 + (n >= 7 ? 1 : 0);
+    }
+
+    /// Pair the round's field in order (the Tournament.sol bye rule: an odd
+    /// entrant out gets a BYE and leads the next round). A 2-entrant round is
+    /// the FINAL; for n >= 7 the two semifinal losers play the 3rd-place match
+    /// alongside it. Every match of a round is seeded by the SAME future block.
+    function _schedule(uint256 id, Tournament storage t, uint8[] memory alive) internal {
+        t.round++;
+        delete tourMatches[id];
+        Match[] storage ms = tourMatches[id];
+        uint256 k = alive.length;
+        uint256 i;
+        for (; i + 1 < k; i += 2) ms.push(Match({a: alive[i], b: alive[i + 1], winner: 0, done: false, third: false}));
+        t.bye = i < k ? alive[i] + 1 : 0;
+        if (k == 2 && t.semiA != 0) {
+            ms.push(Match({a: t.semiA - 1, b: t.semiB - 1, winner: 0, done: false, third: true}));
+        }
+        t.matchesLeft = uint8(ms.length);
+        t.targetBlock = uint64(block.number) + SETTLE_DELAY;
+        emit RoundScheduled(id, t.round, uint8(ms.length), t.targetBlock);
+    }
+
+    /// SETTLE one bracket match (PERMISSIONLESS): the two frozen clones race
+    /// 1v1 on the content (the 1v1 wager race; ties break by a seeded coin),
+    /// seeded by the round's future blockhash + the match index — fully fixed
+    /// before anyone could know it, so who settles and in what order cannot
+    /// change any outcome. Re-arms the round if its seed block aged out of the
+    /// 256-block window. The settler earns the cranker tip. When the round's
+    /// last match settles, winners advance (bye first); after the final the
+    /// ladder is paid. CEI + reentrancy-guarded.
+    function settleMatch(uint256 id, uint8 k) external nonReentrant {
         Tournament storage t = tournaments[id];
         if (t.status != Status.Locked) revert BadState();
+        Match storage m = tourMatches[id][k];
+        if (m.done) revert MatchDone();
         if (block.number <= t.targetBlock) revert SeedNotReady();
-
         bytes32 bh = blockhash(t.targetBlock);
         if (bh == bytes32(0)) {
             t.targetBlock = uint64(block.number) + SETTLE_DELAY;
             emit TourRearmed(id, t.targetBlock);
             return;
         }
-
+        uint256 seed = uint256(keccak256(abi.encodePacked(bh, id, t.round, k)));
         Entrant[] storage es = tourEntrants[id];
-        uint8 n = uint8(es.length);
-        uint32 seed = uint32(uint256(keccak256(abi.encodePacked(bh, id))));
-
-        uint8[] memory order = _raceN(id, t, es, n, seed);
-        _payTournament(id, t, es, n, order);
+        (uint8 widx, bool tie) = _race2ids(es[m.a].frozen, es[m.b].frozen, t.content, t.rules, uint32(seed));
+        if (tie) widx = uint8((seed >> 32) & 1);
+        m.winner = widx == 0 ? m.a : m.b;
+        m.done = true;
+        t.matchesLeft--;
+        uint256 tip = t.stake * es.length * t.tipBps / 10_000;
+        t.tipsPaid += tip;
+        emit MatchSettled(id, t.round, k, m.winner, widx == 0 ? m.b : m.a, msg.sender, tip);
+        if (t.matchesLeft == 0) _advance(id, t, es);
+        if (tip != 0) token.mint(msg.sender, tip);
     }
 
-    function _payTournament(uint256 id, Tournament storage t, Entrant[] storage es, uint8 n, uint8[] memory order)
-        internal
-    {
+    function _advance(uint256 id, Tournament storage t, Entrant[] storage es) internal {
+        Match[] storage ms = tourMatches[id];
+        uint256 w = ms.length;
+        bool hasThird = ms[w - 1].third;
+        if (hasThird) w--;
+        if (w == 1 && t.bye == 0) {
+            // the FINAL (2 in play) — and the 3rd-place match beside it
+            Match storage f = ms[0];
+            t.places[0] = f.winner;
+            t.places[1] = f.winner == f.a ? f.b : f.a;
+            if (hasThird) t.places[2] = ms[1].winner;
+            _payTournament(id, t, es);
+            return;
+        }
+        uint8[] memory next = new uint8[](w + (t.bye != 0 ? 1 : 0));
+        uint256 j;
+        if (t.bye != 0) next[j++] = t.bye - 1;
+        for (uint256 i; i < w; i++) next[j++] = ms[i].winner;
+        // the round with exactly 4 in play (two matches, no bye) is the
+        // semifinal: its losers meet for 3rd place when 3 places are paid
+        if (w == 2 && t.bye == 0 && es.length >= 7) {
+            t.semiA = (ms[0].winner == ms[0].a ? ms[0].b : ms[0].a) + 1;
+            t.semiB = (ms[1].winner == ms[1].a ? ms[1].b : ms[1].a) + 1;
+        }
+        _schedule(id, t, next);
+    }
+
+    function _payTournament(uint256 id, Tournament storage t, Entrant[] storage es) internal {
         // CEI: flip terminal state before any mint.
         t.status = Status.Settled;
-
+        uint8 n = uint8(es.length);
         uint256 pot = t.stake * uint256(n);
         uint256 rake = _payRake(t.worldCreator, t.trackCreator, pot);
-        _payLadder(es, order, n, pot - rake);
-
+        uint8 paid = _paidPlaces(n);
+        uint8[] memory order = new uint8[](paid);
+        for (uint8 k; k < paid; k++) order[k] = t.places[k];
+        _payLadder(es, order, n, pot - rake - t.tipsPaid);
         emit TourSettled(id, n, pot, rake);
     }
 
-    /// CHUNKED SETTLEMENT (owner ruling 2026-09-27). Permissionless. Advances a
-    /// Locked/Racing tournament by one bounded step so no single tx runs the
-    /// whole N-car race:
-    ///   Locked  -> (seed block mined; re-arms if stale, like settle) begin the
-    ///              race on the resumable engine from the frozen clones; no
-    ///              ticks run in this call.  -> Racing
-    ///   Racing  -> step up to `maxTicks` ticks; on the step that ends the race,
-    ///              finish it, rank mode-aware and pay the ladder (-> Settled).
-    /// The race is fully determined at begin (frozen clones + blockhash seed),
-    /// so WHO cranks and in how many chunks cannot change the outcome.
-    function crankTournament(uint256 id, uint16 maxTicks) external nonReentrant returns (bool done) {
-        IResumableRace r = resumable;
-        if (address(r) == address(0)) revert NoResumable();
-        Tournament storage t = tournaments[id];
-        Entrant[] storage es = tourEntrants[id];
-        uint8 n = uint8(es.length);
-        if (t.status == Status.Locked) {
-            if (block.number <= t.targetBlock) revert SeedNotReady();
-            bytes32 bh = blockhash(t.targetBlock);
-            if (bh == bytes32(0)) {
-                t.targetBlock = uint64(block.number) + SETTLE_DELAY;
-                emit TourRearmed(id, t.targetBlock);
-                return false;
-            }
-            uint32 seed = uint32(uint256(keccak256(abi.encodePacked(bh, id))));
-            (uint256[] memory ids, QRaceEngine.RaceCfg memory cfg) = _fieldCfg(t, es, n, seed);
-            t.status = Status.Racing;
-            uint256 raceId = r.beginRace(address(this), ids, t.content.trackId, cfg);
-            tourRaceId[id] = raceId;
-            emit TourRaceBegun(id, raceId);
-            return false;
-        }
-        if (t.status != Status.Racing) revert BadState();
-        done = r.stepRace(tourRaceId[id], maxTicks);
-        emit TourCranked(id, maxTicks, done);
-        if (!done) return false;
-        r.finishRace(tourRaceId[id]);
-        _payTournament(id, t, es, n, _placement(t.content, n));
-    }
-
     /// REFUND TIMELINE: once `tourRefundAt` passes, anyone may void an
-    /// UNSETTLED tournament (Open, Locked or mid-crank Racing) and refund every
-    /// entry stake in full (no rake). A settled/void tournament is final.
+    /// UNSETTLED tournament (Open, or a bracket in progress) and refund every
+    /// entrant an equal share of what is left of the pot (no rake; tips already
+    /// paid to match settlers stay paid). The refunder earns one cranker tip.
+    /// A settled/void tournament is final.
     function refundTournament(uint256 id) external nonReentrant {
         Tournament storage t = tournaments[id];
-        if (t.status != Status.Open && t.status != Status.Locked && t.status != Status.Racing) revert BadState();
+        if (t.status != Status.Open && t.status != Status.Locked) revert BadState();
         if (block.timestamp < tourRefundAt[id]) revert NotRefundable();
-        _refundTournament(id, t);
+        Entrant[] storage es = tourEntrants[id];
+        uint256 pot = t.stake * es.length;
+        uint256 tip = pot * t.tipBps / 10_000;
+        t.tipsPaid += tip;
+        t.status = Status.Void;
+        uint256 each = es.length == 0 ? 0 : (pot - t.tipsPaid) / es.length;
+        for (uint256 i; i < es.length; i++) if (each != 0) token.mint(es[i].player, each);
+        if (tip != 0) token.mint(msg.sender, tip);
         emit TourRefunded(id);
     }
 
@@ -749,11 +796,31 @@ contract WagerEscrow {
     }
 
     /// Exact-copy clone (mutatePct=0, inheritPct=100) — WorldLoops.sol:287-288.
-    function _clone(uint256 src, uint256 dst, bytes32 salt) internal {
+    /// RULES PIN: the (fresh, per-pot) clone is first bound to the content
+    /// world's rules version `v` (no-op for v1), so the race runs that version
+    /// and the clone is the only brain it could ever write.
+    function _clone(uint256 src, uint256 dst, bytes32 salt, uint16 v) internal {
+        if (v > 1) engine.bindRules(dst, v);
         uint8 kind = engine.brainKind(src);
         uint32 cloneSeed = uint32(uint256(salt));
         engine.setBrainKind(dst, kind, cloneSeed);
         engine.breedBrains(src, src, dst, cloneSeed, 0, 100);
+    }
+
+    /// The content world's pinned rules version (1 for no world / unpinned).
+    function _rulesOf(uint32 worldId) internal view returns (uint16 v) {
+        if (worldId != 0) v = IWorldRulesView(address(registry)).worldRules(worldId);
+        if (v == 0) v = 1;
+    }
+
+    /// run a pot race under the content world's rules version
+    function _run(uint16 v, uint256[] memory ids, uint256 trackId, QRaceEngine.RaceCfg memory cfg)
+        internal
+        returns (uint8 rank)
+    {
+        (rank,,) = v <= 1
+            ? engine.runRace(address(this), ids, trackId, cfg)
+            : engine.runRaceRules(address(this), ids, trackId, cfg, v);
     }
 
     function _validateContent(Content calldata c) internal view {
@@ -832,15 +899,22 @@ contract WagerEscrow {
     /// Run a 2-car escrow race off the frozen clones and read the winner
     /// mode-aware. Returns (winnerIdx, tie).
     function _race2(uint256 id, Wager storage w, uint32 seed) internal returns (uint8, bool) {
-        uint256 fA = frozenCarId(id, 0);
-        uint256 fB = frozenCarId(id, 1);
+        return _race2ids(frozenCarId(id, 0), frozenCarId(id, 1), w.content, w.rules, seed);
+    }
+
+    /// The 1v1 race of two frozen clones under the content's pinned rules
+    /// version — the 1v1 wager race, reused for every bracket match.
+    function _race2ids(uint256 fA, uint256 fB, Content storage c, uint16 rules, uint32 seed)
+        internal
+        returns (uint8, bool)
+    {
         uint256[] memory ids = new uint256[](2);
         ids[0] = fA;
         ids[1] = fB;
         bool anyNN = engine.brainKind(fA) != 0 || engine.brainKind(fB) != 0;
-        QRaceEngine.RaceCfg memory cfg = _buildCfg(w.content, 2, seed, anyNN);
-        (uint8 rank,,) = engine.runRace(address(this), ids, w.content.trackId, cfg);
-        return _winner2(w.content, rank);
+        QRaceEngine.RaceCfg memory cfg = _buildCfg(c, 2, seed, anyNN);
+        uint8 rank = _run(rules, ids, c.trackId, cfg);
+        return _winner2(c, rank);
     }
 
     /// Mode-aware 2-car winner. FINISH_ORDER trusts runRace's subject rank;
@@ -868,64 +942,6 @@ contract WagerEscrow {
         }
         // FINISH_ORDER (2 cars): rank 0 => car A won.
         return (rank == 0 ? 0 : 1, false);
-    }
-
-    /// Run the N-car tournament race and return placement (best -> worst car
-    /// index), mode-aware.
-    function _raceN(uint256, /*id*/ Tournament storage t, Entrant[] storage es, uint8 n, uint32 seed)
-        internal
-        returns (uint8[] memory order)
-    {
-        (uint256[] memory ids, QRaceEngine.RaceCfg memory cfg) = _fieldCfg(t, es, n, seed);
-        engine.runRace(address(this), ids, t.content.trackId, cfg);
-        return _placement(t.content, n);
-    }
-
-    /// The N frozen clones + the race cfg (shared by the single-tx and the
-    /// chunked settlement paths, so both run the identical race).
-    function _fieldCfg(Tournament storage t, Entrant[] storage es, uint8 n, uint32 seed)
-        internal
-        view
-        returns (uint256[] memory ids, QRaceEngine.RaceCfg memory cfg)
-    {
-        ids = new uint256[](n);
-        bool anyNN;
-        for (uint8 i; i < n; i++) {
-            ids[i] = es[i].frozen;
-            if (engine.brainKind(es[i].frozen) != 0) anyNN = true;
-        }
-        cfg = _buildCfg(t.content, n, seed, anyNN);
-    }
-
-    /// Mode-aware placement of the field, best first. FINISH_ORDER / EVENT_COUNT
-    /// use the engine's own deterministic rankIdx; ELIMINATION derives a survival
-    /// score (survivors by hits, then the dead by elimination tick) since rankIdx
-    /// is unreliable for it.
-    function _placement(Content storage c, uint8 n) internal view returns (uint8[] memory order) {
-        order = new uint8[](n);
-        if (c.dmHp > 0 && c.winCond != WIN_EVENT_COUNT) {
-            (uint16[] memory hits, bytes memory alive, uint16[] memory outTick) =
-                engine.getLastRaceDm(address(this));
-            // score: survivors dominate the dead; ties broken by hits / later out.
-            uint256[] memory score = new uint256[](n);
-            for (uint8 i; i < n; i++) {
-                score[i] = uint8(alive[i]) == 1
-                    ? (uint256(2) << 32) + hits[i]
-                    : (uint256(outTick[i]) << 16) + hits[i];
-                order[i] = i;
-            }
-            // selection sort desc, stable on index (n <= 8)
-            for (uint8 i; i < n; i++) {
-                uint8 best = i;
-                for (uint8 j = i + 1; j < n; j++) {
-                    if (score[order[j]] > score[order[best]]) best = j;
-                }
-                if (best != i) { uint8 tmp = order[i]; order[i] = order[best]; order[best] = tmp; }
-            }
-            return order;
-        }
-        (,,,,,, bytes memory rankIdx,,) = engine.getLastRace(address(this));
-        for (uint8 i; i < n; i++) order[i] = uint8(rankIdx[i]);
     }
 
     /// Paid places by field size (owner ruling 2026-09-06, research/
@@ -1018,6 +1034,23 @@ contract WagerEscrow {
         Tournament storage t = tournaments[id];
         return (t.creator, t.stake, t.maxEntrants, uint8(tourEntrants[id].length),
                 t.status, t.targetBlock, t.worldCreator, t.trackCreator);
+    }
+
+    /// Bracket progress: current round, unsettled matches in it, the round's
+    /// bye (entrant idx + 1, 0 = none), the tip terms and tips paid so far, and
+    /// the final placement (champion, runner-up, 3rd — valid once Settled).
+    function getBracket(uint256 id)
+        external
+        view
+        returns (uint8 round, uint8 matchesLeft, uint8 bye, uint16 tipBps, uint256 tipsPaid, uint8[3] memory places)
+    {
+        Tournament storage t = tournaments[id];
+        return (t.round, t.matchesLeft, t.bye, t.tipBps, t.tipsPaid, t.places);
+    }
+
+    /// The current round's matches (entrant indexes; `third` = 3rd-place match).
+    function getMatches(uint256 id) external view returns (Match[] memory) {
+        return tourMatches[id];
     }
 
     function tourEntrantCount(uint256 id) external view returns (uint256) {

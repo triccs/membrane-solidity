@@ -191,6 +191,7 @@ contract QRaceEngine {
         address caller;
         address player;
         bool done;
+        uint16 version; // the race's rules version (beginRaceRules; 1 = beginRace)
         address inputs;
         address[] ckpt;
     }
@@ -791,7 +792,19 @@ contract QRaceEngine {
         external returns (uint256 raceId)
     {
         if (!callers[msg.sender]) revert NotAuthorized();
-        return QRaceRunner.begin(st, trackManager, address(brainStore), player, carIds, trackId, cfg);
+        return QRaceRunner.begin(st, trackManager, address(brainStore), 1, player, carIds, trackId, cfg);
+    }
+
+    /// beginRace under an explicit rules version (a world's pinned version):
+    /// every chunk runs that version's module (codehash re-checked per chunk,
+    /// gas-capped for versions >= 2) and finishRace writes only cars bound to
+    /// it — exactly runRaceRules, chunked.
+    function beginRaceRules(
+        address player, uint256[] calldata carIds, uint256 trackId, RaceCfg calldata cfg, uint16 version
+    ) external returns (uint256 raceId) {
+        if (!callers[msg.sender]) revert NotAuthorized();
+        _checkRules(version);
+        return QRaceRunner.begin(st, trackManager, address(brainStore), version, player, carIds, trackId, cfg);
     }
 
     /// Advance an open race by at most `maxTicks` ticks; true when the race is

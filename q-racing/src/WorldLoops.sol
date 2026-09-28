@@ -5,6 +5,7 @@ import {QRaceEngine} from "./QRaceEngine.sol";
 import {Bytes} from "./Bytes.sol";
 import {WorldRegistry, ModeCfgLib, MS_WIN_FINISH_ORDER, MS_WIN_EVENT_COUNT} from "./WorldRegistry.sol";
 import {eventTally} from "./WorldCampaign.sol";
+import {CampaignLib} from "./CampaignLib.sol";
 
 /// The Treasury's Monday-pot entry hook (src/Treasury.sol).
 interface ITreasuryRecorder {
@@ -14,7 +15,7 @@ interface ITreasuryRecorder {
 /// Read surface of WorldCampaign (src/WorldCampaign.sol) that WorldLoops needs:
 /// a bud's existence/carId (budInfo — keyed by player, so passing msg.sender
 /// both authenticates the caller and locates THEIR bud, exactly the auth idiom
-/// GhostChallenge uses), a world's rungs + trial track (worldInfo), and the
+/// the retired GhostChallenge used), a world's rungs + trial track (worldInfo), and the
 /// world's frozen creator ModeSpec (worldMode — mode-aware daily + the
 /// racing-only wagered-ghost gate).
 interface IWorldCampaignView {
@@ -269,7 +270,8 @@ contract WorldLoops {
         // races with carry armed, exactly the environment its buds trained in.
         WorldRegistry.ModeSpec memory m = campaign.worldMode(worldId);
         cfg = ModeCfgLib.applyMode(cfg, m);
-        (, bool fin, uint16 st) = engine.runRace(msg.sender, ids, track, cfg);
+        // under the world's pinned rules version (v1: the unchanged runRace)
+        (, bool fin, uint16 st) = CampaignLib.race(engine, CampaignLib.rulesOf(m), msg.sender, ids, track, cfg);
         steps = st;
         // The daily's objective: a finish for a racing world; >=1 event of the
         // world's OWN tallied class for an EVENT_COUNT world (a delivery for W5,
@@ -312,9 +314,18 @@ contract WorldLoops {
     /// The frozen commit-scoped clone carId for a player. One commit at a time,
     /// so one clone slot suffices; each commit re-clones over it. keccak-derived,
     /// disjoint by construction (2^-224) from PetNFT ids, the GHOST_BASE family,
-    /// WorldCampaign "WC.bud" and GhostChallenge "GC.bud" namespaces.
+    /// WorldCampaign "WC.bud" (and the retired GhostChallenge "GC.bud") namespaces.
     function frozenCarId(address player) public pure returns (uint256) {
         return uint256(keccak256(abi.encodePacked("WL.frozen", player)));
+    }
+
+    /// The frozen clone slot for a world pinned to rules version `v`: v1 keeps
+    /// the legacy id; another version gets its own id ("WL.frozen", player, v),
+    /// bound once to `v` (a rules binding is per car and permanent, so a v1
+    /// clone slot can never be reused for a v2 world or vice versa).
+    function frozenCarIdFor(address player, uint16 v) public pure returns (uint256) {
+        if (v <= 1) return frozenCarId(player);
+        return uint256(keccak256(abi.encodePacked("WL.frozen", player, v)));
     }
 
     /// COMMIT phase. Burns the wager (at risk on every attempt), snapshots the
@@ -344,7 +355,9 @@ contract WorldLoops {
         // WorldCampaign never trains, so the brain cannot be re-rolled once the
         // seed is public. This is WorldLoops' port of PocketGP's brainCommitted
         // freeze (PocketGP.sol:785-797).
-        uint256 frozenId = frozenCarId(msg.sender);
+        uint16 v = CampaignLib.rulesOf(campaign.worldMode(worldId));
+        uint256 frozenId = frozenCarIdFor(msg.sender, v);
+        CampaignLib.bindTo(engine, frozenId, v);
         uint8 kind = engine.brainKind(budId);
         uint32 cloneSeed = uint32(uint256(commitHash));
         engine.setBrainKind(frozenId, kind, cloneSeed);
@@ -410,8 +423,9 @@ contract WorldLoops {
         // FINISH_ORDER worlds, so this can arm at most flavor mechanics, never
         // a different win condition — the mode is immutable post-registration,
         // so reading it at settle equals reading it at commit.
-        cfg = ModeCfgLib.applyMode(cfg, campaign.worldMode(c.worldId));
-        (uint8 rank,,) = engine.runRace(msg.sender, ids, c.trialTrack, cfg);
+        WorldRegistry.ModeSpec memory m = campaign.worldMode(c.worldId);
+        cfg = ModeCfgLib.applyMode(cfg, m);
+        (uint8 rank,,) = CampaignLib.race(engine, CampaignLib.rulesOf(m), msg.sender, ids, c.trialTrack, cfg);
         settled = true;
         won = rank == 0;
 

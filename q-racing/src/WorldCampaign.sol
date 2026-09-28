@@ -4,6 +4,7 @@ pragma solidity ^0.8.26;
 import {QRaceEngine} from "./QRaceEngine.sol";
 import {WorldRegistry, ModeSpecLib, ModeCfgLib, MS_WIN_EVENT_COUNT, MS_EV_DELIVER} from "./WorldRegistry.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
+import {CampaignLib} from "./CampaignLib.sol";
 
 interface IPetNFTView {
     function ownerOf(uint256 tokenId) external view returns (address);
@@ -189,8 +190,10 @@ contract WorldCampaign {
         WorldRegistry.ModeSpec calldata m
     ) external onlyOwner returns (uint32 worldId) {
         ModeSpecLib.validate(m, trialMaxTicks);
+        // RULES PIN: a pinned version must exist in the engine (0/1 = v1).
+        if (m.rulesVersion > 1) engine.rulesModule(m.rulesVersion);
         worldId = _register(rungTracks, trialTrack, rootable, trialBarX10, trialDnf, trialMaxTicks);
-        worlds[worldId].mode = m; // frozen creator mode
+        worlds[worldId].mode = m; // frozen creator mode (incl. the rules pin)
     }
 
     function _register(
@@ -260,6 +263,9 @@ contract WorldCampaign {
         require(usdc.transferFrom(msg.sender, treasury, BUD_FEE), "usdc");
         budGeneration[msg.sender][worldId][slot]++;
         uint256 childId = budCarId(msg.sender, worldId, slot);
+        // RULES PIN: bind the (fresh) bud to the world's rules version before
+        // its brain is written (no-op for v1 worlds and on rebirth).
+        CampaignLib.bindTo(engine, childId, CampaignLib.rulesOf(worlds[worldId].mode));
         uint8 kind = engine.brainKind(parentCarId);
         // align the child's kind with the parent (breedBrains requires it;
         // rebirth may flip kind if the new parent differs from the old one)
@@ -304,6 +310,7 @@ contract WorldCampaign {
 
         uint256 id = budCarId(msg.sender, worldId, slot);
         uint8 kind = engine.brainKind(id);
+        uint16 v = CampaignLib.rulesOf(w.mode);
         uint256[] memory ids = new uint256[](1);
         ids[0] = id;
         for (uint32 s; s < n; s++) {
@@ -322,7 +329,7 @@ contract WorldCampaign {
             // L2 step 4: apply the world's creator mode (zero spec == no-op, so a
             // plain FINISH_ORDER world trains byte-exact legacy).
             cfg = ModeCfgLib.applyMode(cfg, w.mode);
-            engine.runRace(msg.sender, ids, trk, cfg);
+            CampaignLib.race(engine, v, msg.sender, ids, trk, cfg);
         }
         b.races += n;
         emit Trained(msg.sender, worldId, slot, trk, n, b.races);
@@ -363,7 +370,8 @@ contract WorldCampaign {
                 cfg.seed = seedBase + uint32(r * 977);
             }
             cfg = ModeCfgLib.applyMode(cfg, w.mode);
-            (, bool fin, uint16 steps) = engine.runRace(msg.sender, ids, w.trialTrack, cfg);
+            (, bool fin, uint16 steps) =
+                CampaignLib.race(engine, CampaignLib.rulesOf(w.mode), msg.sender, ids, w.trialTrack, cfg);
             if (eventCount) {
                 total += eventTally(engine, msg.sender, w.mode.winEventClass);
             } else {
@@ -404,6 +412,13 @@ contract WorldCampaign {
     /// wagered ghosts at launch, campaign-launch-runbook.md).
     function worldMode(uint32 worldId) external view returns (WorldRegistry.ModeSpec memory) {
         return worlds[worldId].mode;
+    }
+
+    /// The rules-module version the world's races run under (1 unless pinned
+    /// via registerWorldMode's ModeSpec.rulesVersion). Read by MirrorChapter
+    /// and WorldLoops so every race of a world's buds runs its pinned version.
+    function worldRules(uint32 worldId) external view returns (uint16) {
+        return CampaignLib.rulesOf(worlds[worldId].mode);
     }
 
     function budInfo(address player, uint32 worldId, uint8 slot)

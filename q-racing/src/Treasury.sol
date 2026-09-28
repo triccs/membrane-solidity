@@ -18,7 +18,7 @@ interface ITreasurySink {
 
 /// @title Treasury — q-racing's USDC fee sink + Monday-daily yield pot
 /// @notice Owner rulings 2026-09-27: every q-racing fee (PocketGP hatch 3 USDC,
-///         Genesis starter 3 USDC, WorldCampaign/GhostChallenge budding 1 USDC,
+///         Genesis starter 3 USDC, WorldCampaign budding 1 USDC,
 ///         Breeding 2 USDC — all 6-decimal USDC) lands HERE instead of the CDT
 ///         RevenueDistributor. The Treasury:
 ///           1. crank()  — PERMISSIONLESS: moves idle USDC (balance minus what is
