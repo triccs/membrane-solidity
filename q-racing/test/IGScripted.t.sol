@@ -13,10 +13,11 @@ import {Workshop} from "../src/Workshop.sol";
 
 /// Builds postChallenge calldata outside the (stack-heavy) test contract.
 contract PostEncoder {
-    function post(uint32 world, bytes calldata script) external pure returns (bytes memory) {
+    function post(uint32 world, bytes calldata script, uint16 multipleBps) external pure returns (bytes memory) {
         InvertedGhost.GhostSpec memory s;
         s.kind = 1; // SCRIPTED
         s.script = script;
+        s.multipleBps = multipleBps;
         InvertedGhost.Terms memory t;
         return abi.encodeCall(InvertedGhost.postChallenge, (world, s, t));
     }
@@ -26,11 +27,14 @@ contract PostEncoder {
     }
 }
 
-/// SCRIPTED ghosts (research/inverted-ghost.md §3, research/rules-modules.md §6):
+/// SCRIPTED ghosts (research/inverted-ghost.md §3, §5b, research/rules-modules.md §6):
 /// the poster's move script is validated ONCE at posting (legal AND finishes,
 /// solo, on the trial under the world's ModeSpec/rules), recorded with its
-/// finish time, registered as the engine's scripted car under the "IG.ghost"
-/// id, and raced head-to-head by CommunityCampaign's ghost trial.
+/// finish time, and registered as the engine's scripted car under the
+/// "IG.ghost" id (replays/UIs). Owner ruling 2026-09-28: the ghost trial does
+/// NOT race it — the difficulty is the poster's MULTIPLE of the script's time,
+/// scored per race (every one of the 8 SOLO races within ceil(ticks * M)),
+/// which under no contact is exactly "beat the ghost 8/8" at M = 1.00x.
 ///
 /// Trial track: TWINFORK (2 starts, 13x13): a start corridor runs RIGHT to
 /// column 11, then 3 cells DOWN (top start) or UP (bottom start) to the finish
@@ -80,7 +84,7 @@ contract IGScriptedTest is IGBase {
     }
 
     function _postScript(uint32 world, bytes memory script) internal {
-        _postRaw(enc.post(world, script));
+        _postRaw(enc.post(world, script, 10_000)); // 1.00x: the script's own time
     }
 
     /// Post pre-encoded calldata as carol (encode BEFORE vm.expectRevert, so
@@ -110,8 +114,12 @@ contract IGScriptedTest is IGBase {
         assertEq(gt, ticks, "finish time recorded at posting");
         assertGt(par, 0);
         assertLe(par, gt);
+        (uint16 best, uint16 mult, uint16 bar) = ig.ghostDifficulty(openS);
+        assertEq(best, gt, "SCRIPTED best time = the validated script time");
+        assertEq(mult, 10_000);
+        assertEq(bar, gt, "1.00x: every race must match the script");
         // immutable: no re-post
-        bytes memory again = enc.post(openS, script);
+        bytes memory again = enc.post(openS, script, 10_000);
         vm.expectRevert(InvertedGhost.AlreadyPosted.selector);
         _postRaw(again);
     }
@@ -134,16 +142,26 @@ contract IGScriptedTest is IGBase {
 
     function test_illegal_or_unfinished_script_rejected() public {
         // tick 1 plays move+FIRE with no crate in the cone: outside the legal set
-        bytes memory d = enc.post(openS, bytes.concat(hex"07", fastGhost));
+        bytes memory d = enc.post(openS, bytes.concat(hex"07", fastGhost), 10_000);
         vm.expectRevert(abi.encodeWithSelector(InvertedGhost.IllegalScript.selector, uint16(1)));
         _postRaw(d);
         // legal but never reaches the finish
-        d = enc.post(openS, _rep(3, 5));
+        d = enc.post(openS, _rep(3, 5), 10_000);
         vm.expectRevert(InvertedGhost.ScriptNoFinish.selector);
         _postRaw(d);
         // longer than the world's tick budget (60) is not legal
-        d = enc.post(openS, bytes.concat(_rep(2, 58), fastGhost));
+        d = enc.post(openS, bytes.concat(_rep(2, 58), fastGhost), 10_000);
         vm.expectRevert();
+        _postRaw(d);
+        // the multiple: < 1.00x of the script is rejected, as is a bar at/over
+        // the 60-tick budget (13-tick script: 4.62x -> 61 ticks)
+        (,, uint16 t,) = engine.validateScript(twin, fastGhost, _cfg());
+        d = enc.post(openS, fastGhost, 9_999);
+        vm.expectRevert(abi.encodeWithSelector(InvertedGhost.InsaneMultiple.selector, uint16(9_999), t));
+        _postRaw(d);
+        uint16 over = uint16((uint256(60) * 10_000 + t - 1) / t);
+        d = enc.post(openS, fastGhost, over);
+        vm.expectRevert(abi.encodeWithSelector(InvertedGhost.InsaneMultiple.selector, over, t));
         _postRaw(d);
         // nothing was posted: the world still takes a valid script
         _postScript(openS, fastGhost);
@@ -151,9 +169,10 @@ contract IGScriptedTest is IGBase {
         assertTrue(posted);
     }
 
-    // ---------------------------------------------------------- head to head
-    /// An untrained bud against the fast scripted ghost: it cannot win the
-    /// head-to-head (nor meet the bar) — no certification, the pot stays live.
+    // ------------------------------------------------ multiple of script time
+    /// An untrained bud against the fast scripted ghost at 1.00x: it cannot
+    /// finish every race within the script's time — no certification, the pot
+    /// stays live.
     function test_bud_loses_to_fast_scripted_ghost() public {
         _postScript(openS, fastGhost);
         uint32 entry = _entryOn(openS, alice, 0);
@@ -161,15 +180,16 @@ contract IGScriptedTest is IGBase {
         vm.prank(bob);
         cc.budFromPet(entry, 0, pet, 1);
         (uint32 wins, bool cert) = _ghostTrial(bob, entry, 0);
-        emit log_named_uint("untrained bud wins vs fast script /8", wins);
+        emit log_named_uint("untrained bud races within the script time /8", wins);
         assertFalse(cert, "a bud that cannot beat the script does not certify");
-        assertLt(wins, cc.GHOST_WINS_NEEDED());
+        assertLt(wins, cc.TRIAL_RACES());
         assertTrue(ig.isLive(openS));
     }
 
     /// A bud raised on the trial geometry against a SLOW script (30 wall-bump
-    /// stalls, then a path that finishes from either start): it wins the
-    /// head-to-head and meets the bar -> certifies and wins the challenge.
+    /// stalls, then a path that finishes from either start) at 1.00x: every
+    /// race beats the script's time -> certifies and wins the challenge. The
+    /// trial is SOLO (the script car is never raced: 1 car in every race).
     function test_bud_beats_slow_scripted_ghost() public {
         _postScript(openS, _slow());
         (uint16 gt,) = ig.scriptedGhostTicks(openS);
@@ -180,11 +200,29 @@ contract IGScriptedTest is IGBase {
         cc.budFromPet(entry, 0, pet, 9);
         bytes32 g0 = _ghostHash(openS);
         (uint32 wins, bool cert) = _ghostTrial(bob, entry, 0);
-        emit log_named_uint("raised bud wins vs slow script /8", wins);
+        emit log_named_uint("raised bud races within the slow script time /8", wins);
         assertTrue(cert, "the bud beats the scripted ghost");
-        assertGe(wins, cc.GHOST_WINS_NEEDED());
+        assertEq(wins, cc.TRIAL_RACES());
+        (,,, uint8 numCars,,,,,) = engine.getLastRace(bob);
+        assertEq(numCars, 1, "solo: the scripted car is not raced");
         assertEq(_winnerOf(openS), entry, "the certifying entry wins the challenge");
         assertEq(_ghostHash(openS), g0, "the script never changes");
+    }
+
+    /// The KNOB: the same near-perfect (fast, 13-tick) script that no bud can
+    /// match at 1.00x becomes beatable at a looser multiple — 3.00x = a 39-tick
+    /// per-race bar — for a bud raised on the trial geometry.
+    function test_multiple_makes_fast_script_beatable() public {
+        _postRaw(enc.post(openS, fastGhost, 30_000));
+        (uint16 best,, uint16 bar) = ig.ghostDifficulty(openS);
+        assertEq(bar, best * 3, "3.00x of the script time");
+        uint32 entry = _entryOn(openS, alice, 0);
+        uint256 pet = _pet(bob, twin, 160);
+        vm.prank(bob);
+        cc.budFromPet(entry, 0, pet, 9);
+        (uint32 wins, bool cert) = _ghostTrial(bob, entry, 0);
+        emit log_named_uint("raised bud races within 3.00x of the fast script /8", wins);
+        assertTrue(cert, "a looser multiple of the same script certifies");
     }
 
     function _ghostHash(uint32 world) internal view returns (bytes32) {
@@ -202,7 +240,8 @@ contract IGScriptedTest is IGBase {
 
     // ------------------------------------------------------------ duel stream
     /// The ghost's authored DUEL stream (after 0xFF) is honoured by the ENGINE
-    /// wherever contact is on: at the finish cell the IG ghost meets a probe
+    /// wherever contact is on (engine mechanism; the IG trial no longer races
+    /// a script at all since 2026-09-28): at the finish cell the IG ghost meets a probe
     /// scripted car coming the other way; in Lane Blotto split 5 (3,1,2) takes
     /// two lanes off split 7 (6,0,0) every round, so the side streaming 5 wins
     /// EVERY contention — and swapping the streams (a second challenge whose

@@ -4,7 +4,6 @@ pragma solidity ^0.8.26;
 import {QRaceEngine} from "./QRaceEngine.sol";
 import {WorldRegistry} from "./WorldRegistry.sol";
 import {CampaignLib} from "./CampaignLib.sol";
-import {SCRIPTED_KIND} from "./QRaceBase.sol";
 
 /// The WorldRegistry read surface a campaign runner needs (src/WorldRegistry.sol).
 interface IWorldRegistryRead {
@@ -42,7 +41,10 @@ interface ICampaignBuds {
 
 /// The ghost side of an open world (src/InvertedGhost.sol).
 interface IInvertedGhostHook {
-    function ghostOf(uint32 openWorldId) external view returns (bool posted, uint8 kind, uint256 ghostCarId);
+    function ghostTrialOf(uint32 openWorldId)
+        external
+        view
+        returns (bool posted, uint8 kind, uint256 ghostCarId, uint16 barTicks);
     function onBud(uint32 entryWorldId, address player) external returns (bool handled);
     function onCertified(
         uint32 entryWorldId,
@@ -111,9 +113,13 @@ interface ICommunityLoopsHook {
 ///     curriculum to raise a bud on); played through its entry worlds.
 ///   - entry world (parentWorld != 0): the entrant's rungs + the parent's trial.
 ///     Its Trial is the GHOST TRIAL, defined per GhostSpec kind (CampaignLib):
-///     TIME_BAR (live) = the solo 8-race Trial vs the inherited bar; BRAIN
-///     (live) = head-to-head vs the frozen ghost clone; SCRIPTED (live) =
-///     head-to-head vs the poster's scripted car (engine brain kind 255). Always two-phase (commit, then settle on a future
+///     TIME_BAR / SCRIPTED (live, racing worlds) = 8 SOLO races, EVERY one
+///     finishing within the poster's multiple of the best time (the trial's
+///     optimal time / the script's validated time; owner ruling 2026-09-28,
+///     research/inverted-ghost.md §5b — no head-to-head vs the script car);
+///     TIME_BAR on an EVENT_COUNT world = the solo Trial vs the inherited
+///     bar; BRAIN (live) = head-to-head vs the frozen ghost clone (8/8, no
+///     contact) AND the bar. Always two-phase (commit, then settle on a future
 ///     blockhash) because a prize pot may ride on it. The bud is frozen (no
 ///     train / delete / rebirth) while a ghost trial is pending, so the seed is
 ///     unknowable when the brain is fixed.
@@ -129,9 +135,12 @@ contract CommunityCampaign {
     uint256 public constant SLOTS = 9;
     uint256 public constant TRIAL_RACES = 8;
     uint32 public constant TRAIN_CAP_PER_TX = 16;
-    /// BRAIN / SCRIPTED ghost trial: the bud must WIN at least this many of the
+    /// BRAIN ghost trial: the bud must WIN at least this many of the
     /// TRIAL_RACES head-to-head (no-contact) races (rank 0 vs the ghost) AND
-    /// meet the world's bar. TIME_BAR ghost trials use the bar alone.
+    /// meet the world's bar. TIMED ghosts (TIME_BAR / SCRIPTED on racing
+    /// worlds, owner ruling 2026-09-28) are solo: EVERY race within the
+    /// ghost's barTicks (a multiple of the best time) — the same "8 of 8"
+    /// against a no-contact ghost of that time, without racing it.
     /// 8/8 — MEASURED 2026-09-28 (research/inverted-ghost.md §10,
     /// test/GhostPassRuleSim.t.sol, #32 grind, 4 arms x 5 seeds x 40 attempts x
     /// 8 ghosts): the bar is what grind-proofs against luck arms (with it,
@@ -441,12 +450,14 @@ contract CommunityCampaign {
     /// SETTLE a committed ghost trial (permissionless — withholding a settle
     /// gains nothing: the attempt was counted at commit and the bud stays frozen
     /// until settled). TRIAL_RACES eval races on the inherited trial track, per
-    /// the posted GhostSpec kind (TIME_BAR: solo vs the bar; BRAIN: bud car 0 vs
-    /// the frozen ghost car 1). The seed is derived from blockhash(targetBlock),
-    /// unknowable when the bud was frozen. Certifies iff the mean meets the
-    /// world's bar (and, for BRAIN / SCRIPTED, the bud wins >= GHOST_WINS_NEEDED
-    /// no-contact head-to-head races). A
-    /// certification is reported to InvertedGhost for scoring.
+    /// the posted GhostSpec kind (TIMED TIME_BAR / SCRIPTED: solo, per race vs
+    /// the ghost's barTicks; EVENT_COUNT TIME_BAR: solo vs the bar; BRAIN: bud
+    /// car 0 vs the frozen ghost car 1). The seed is derived from
+    /// blockhash(targetBlock), unknowable when the bud was frozen. Certifies
+    /// iff EVERY race finishes within barTicks (TIMED), else iff the mean meets
+    /// the world's bar (and, for BRAIN, the bud wins >= GHOST_WINS_NEEDED
+    /// no-contact head-to-head races). A certification is reported to
+    /// InvertedGhost for scoring.
     /// If the seed block aged out of the 256-block window, re-arms instead.
     function settleGhostTrial(address player, uint32 worldId, uint8 slot)
         external
@@ -463,12 +474,18 @@ contract CommunityCampaign {
             return (false, 0, 0, false);
         }
         bool headToHead;
-        (wins, meanX10, headToHead) = _runGhostTrial(player, worldId, slot, b.trials, bh);
+        bool timed;
+        (wins, meanX10, headToHead, timed) = _runGhostTrial(player, worldId, slot, b.trials, bh);
         settled = true;
         b.pending = false;
-        (,,, uint32 barX10,,,,) = registry.worldSpec(worldId);
-        certified = CampaignLib.passesBar(_mode(worldId), meanX10, barX10);
-        if (headToHead) certified = certified && wins >= GHOST_WINS_NEEDED;
+        if (timed) {
+            // multiple of best time, PER RACE: every race within barTicks
+            certified = wins == TRIAL_RACES;
+        } else {
+            (,,, uint32 barX10,,,,) = registry.worldSpec(worldId);
+            certified = CampaignLib.passesBar(_mode(worldId), meanX10, barX10);
+            if (headToHead) certified = certified && wins >= GHOST_WINS_NEEDED;
+        }
         if (certified) b.certified = true;
         emit GhostTrial(player, worldId, slot, b.trials, wins, meanX10, certified);
         if (certified) {
@@ -485,31 +502,32 @@ contract CommunityCampaign {
         bool headToHead;
         bool anyNN;
         uint32 seedBase;
+        uint16 barTicks; // TIMED ghost: per-race time bar (0 = the registered bar)
     }
 
-    /// The ghost trial race, per GhostSpec kind. TIME_BAR: solo eval races (the
-    /// ghost IS the bar) — `wins` counts races that individually beat the bar,
-    /// reported for UIs only. BRAIN / SCRIPTED: head-to-head vs the ghost car
-    /// (frozen clone / scripted car), `wins` = races the bud ranked first.
+    /// The ghost trial race, per GhostSpec kind. TIMED (TIME_BAR / SCRIPTED on
+    /// a racing world): solo eval races, `wins` = races finished within the
+    /// ghost's barTicks (certifies at 8/8). TIME_BAR on EVENT_COUNT: solo,
+    /// `wins` = races whose score alone meets the bar (UIs only). BRAIN:
+    /// head-to-head vs the frozen clone, `wins` = races the bud ranked first.
     function _runGhostTrial(address player, uint32 worldId, uint8 slot, uint32 attempt, bytes32 bh)
         internal
-        returns (uint32 wins, uint32 meanX10, bool headToHead)
+        returns (uint32 wins, uint32 meanX10, bool headToHead, bool timed)
     {
         GhostRun memory g;
         uint256[] memory ids;
         {
             (, uint32 parent) = registry.worldKind(worldId);
-            (uint8 kind, uint256 ghostId) = _ghost(parent);
-            g.headToHead = kind != CampaignLib.GHOST_TIME_BAR;
+            (uint8 kind, uint256 ghostId, uint16 barTicks) = _ghost(parent);
+            g.headToHead = kind == CampaignLib.GHOST_BRAIN;
+            g.barTicks = barTicks;
             (,, g.trialTrack, g.barX10, g.dnf, g.maxTicks,,) = registry.worldSpec(worldId);
             ids = new uint256[](g.headToHead ? 2 : 1);
             ids[0] = budCarId(player, worldId, slot);
             g.anyNN = engine.brainKind(ids[0]) != 0;
             if (g.headToHead) {
                 ids[1] = ghostId;
-                uint8 gk = engine.brainKind(ghostId);
-                // a scripted ghost (kind 255) has no brain: it never sets the flag
-                g.anyNN = g.anyNN || (gk != 0 && gk != SCRIPTED_KIND);
+                g.anyNN = g.anyNN || engine.brainKind(ghostId) != 0; // BRAIN only (a script is never raced)
             }
             g.seedBase = uint32(uint256(keccak256(abi.encodePacked("CC.ghost", bh, player, worldId, slot, attempt))));
         }
@@ -522,10 +540,12 @@ contract CommunityCampaign {
         }
         meanX10 = total * 10 / uint32(TRIAL_RACES);
         headToHead = g.headToHead;
+        timed = g.barTicks != 0;
     }
 
-    /// One ghost-trial race. `won`: BRAIN = the bud ranked first; TIME_BAR = this
-    /// race's score alone meets the bar (informational — certification is on the mean).
+    /// One ghost-trial race. `won`: BRAIN = the bud ranked first; TIMED = it
+    /// finished within barTicks; EVENT_COUNT TIME_BAR = this race's score alone
+    /// meets the bar (informational — certification is on the mean).
     function _ghostRace(
         address player,
         uint256[] memory ids,
@@ -542,13 +562,15 @@ contract CommunityCampaign {
             : CampaignLib.trialCfg(g.maxTicks, g.anyNN ? 1 : 0, seed, m);
         (uint8 rank, bool fin, uint16 steps) = CampaignLib.race(engine, CampaignLib.rulesOf(m), player, ids, g.trialTrack, cfg);
         sc = CampaignLib.raceScore(engine, player, m, fin, steps, g.dnf);
-        won = g.headToHead ? rank == 0 : CampaignLib.passesBar(m, sc * 10, g.barX10);
+        if (g.headToHead) won = rank == 0;
+        else if (g.barTicks != 0) won = fin && steps <= g.barTicks;
+        else won = CampaignLib.passesBar(m, sc * 10, g.barX10);
     }
 
-    function _ghost(uint32 openWorldId) internal view returns (uint8 kind, uint256 ghostCarId) {
+    function _ghost(uint32 openWorldId) internal view returns (uint8 kind, uint256 ghostCarId, uint16 barTicks) {
         if (address(invertedGhost) == address(0)) revert NoGhost();
         bool posted;
-        (posted, kind, ghostCarId) = invertedGhost.ghostOf(openWorldId);
+        (posted, kind, ghostCarId, barTicks) = invertedGhost.ghostTrialOf(openWorldId);
         if (!posted) revert NoGhost();
     }
 

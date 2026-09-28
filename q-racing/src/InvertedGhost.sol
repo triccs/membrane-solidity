@@ -5,7 +5,7 @@ import {QRaceEngine} from "./QRaceEngine.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {SafeERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
 import {CampaignLib} from "./CampaignLib.sol";
-import {WorldRegistry} from "./WorldRegistry.sol";
+import {WorldRegistry, MS_WIN_EVENT_COUNT} from "./WorldRegistry.sol";
 
 interface IIGRegistry {
     function worldSpec(uint32 worldId)
@@ -62,22 +62,34 @@ interface IIGBuds {
 ///      someone wins — deadlines would reward posting unbeatable worlds.
 ///        GhostSpec kinds (owner 2026-09-27: the ghost SOURCE is undecided, so it
 ///        is abstracted and the trial race is defined per kind):
-///          TIME_BAR — LIVE. The ghost is a target time on the trial track: the
-///                     open world's registered Trial spec (bar / DNF / tick
-///                     budget), reported against the track's BFS par. No brain.
+///          TIME_BAR — LIVE. The ghost is a target time on the trial track:
+///                     the poster's MULTIPLE (GhostSpec.multipleBps) of the
+///                     trial's time-optimal finish (CampaignLib.optimalTicks,
+///                     computed at posting). No brain. (EVENT_COUNT worlds keep
+///                     the registered tally bar.)
 ///          SCRIPTED — LIVE: a poster move-sequence (+ optional duel stream),
 ///                     validated ONCE at posting by solo simulation on the trial
 ///                     track under the world's ModeSpec and pinned rules version
 ///                     (engine.validateScript[Rules]: every move legal AND the
 ///                     car finishes — so EVENT_COUNT worlds, which disarm the
 ///                     finish, cannot post one), registered as the engine's
-///                     scripted car (brain kind 255) at ghostCarIdOf(world) and
-///                     raced head-to-head; its solo finish time is recorded
-///                     (scriptedGhostTicks) next to the trial's BFS par.
+///                     scripted car (brain kind 255) at ghostCarIdOf(world)
+///                     (replays/UIs; never raced); its solo finish time
+///                     (scriptedGhostTicks) is the BEST time the poster's
+///                     MULTIPLE applies to. Owner ruling 2026-09-28: a near-
+///                     optimal script cannot be beaten head-to-head (§10) and
+///                     with no contact the race is purely time, so the trial
+///                     is solo, per race, against that time bar.
+///        MULTIPLE OF BEST TIME (TIME_BAR + SCRIPTED, research/inverted-
+///        ghost.md §5b): certified iff EVERY one of the 8 races finishes within
+///        barTicks = ceil(best * multipleBps / 10_000); multiples in
+///        >= 1.00x with the bar inside the tick budget — < 1.00x of the optimum
+///        is impossible (InsaneMultiple).
 ///          BRAIN    — LIVE (owner ruling 2026-09-27: "see what people do with
 ///                     it"; constructor flag brainGhostEnabled = true at deploy,
 ///                     kept as a kill-switch): a frozen exact clone of a
-///                     poster-controlled brain, raced head-to-head.
+///                     poster-controlled brain, raced head-to-head (8/8 wins,
+///                     no contact) AND the registered bar (sanity band).
 ///   2. enroll — an ENTRY world (WorldRegistry.registerEntryWorld: someone's own
 ///      Workshop tracks as rungs + the inherited trial) opts into the challenge.
 ///      Byte-identical copies of the trial track, or of another entrant's rungs,
@@ -104,9 +116,10 @@ interface IIGBuds {
 /// ELIGIBILITY (documented anti-grind rules, flagged for owner):
 ///   - the certifying bud must be rooted DIRECTLY from a PetNFT pet (fromPet);
 ///   - every eligible certification scores: there is NO scored-attempt cap
-///     (owner ruling 2026-09-28 — luck-grinding is answered by picking the bar
-///     from the calibration sim's difficulty range, test/CalibrateTrialSim.t.sol;
-///     the on-chain sanity band still rejects provably impossible bars).
+///     (owner ruling 2026-09-28 — luck-grinding is answered by picking the
+///     multiple (or BRAIN bar) from the calibration sim's difficulty bands,
+///     test/CalibrateTrialSim.t.sol; on-chain, < 1.00x of the optimum and
+///     insane BRAIN bars are rejected as provably impossible/trivial).
 ///   The poster MAY enter their own challenge (owner ruling 2026-09-27).
 contract InvertedGhost {
     using SafeERC20 for IERC20;
@@ -157,6 +170,11 @@ contract InvertedGhost {
         // SCRIPTED: the poster's script (QRaceEngine scripted car: MOVES, one
         // action byte per tick, optionally 0xFF + a per-duel-round choice stream)
         bytes script;
+        // TIME_BAR / SCRIPTED on racing worlds: the difficulty knob, a MULTIPLE
+        // of the best time in bps (10_000 = 1.00x; the bar must stay inside the
+        // tick budget). Must be
+        // 0 for BRAIN and for EVENT_COUNT worlds (they use the registered bar).
+        uint16 multipleBps;
     }
 
     struct Challenge {
@@ -185,6 +203,10 @@ contract InvertedGhost {
         uint64 wonAt;
         // SCRIPTED: the ghost's own solo finish time on the trial (validateScript)
         uint16 ghostTicks;
+        // MULTIPLE OF BEST TIME (TIME_BAR / SCRIPTED racing; 0 otherwise)
+        uint16 bestTicks;    // optimalTicks (TIME_BAR) | ghostTicks (SCRIPTED)
+        uint16 multipleBps;  // the poster's multiple, bps
+        uint16 barTicks;     // ceil(bestTicks * multipleBps / 10_000): every race must finish within it
     }
 
     struct Cert {
@@ -219,6 +241,7 @@ contract InvertedGhost {
     error ZeroFeeToken();
     error BadFeeAsset(uint8 asset);
     error InsaneBar(uint32 barX10, uint16 dnf, uint16 par);
+    error InsaneMultiple(uint16 multipleBps, uint16 bestTicks);
     error GhostKindDisabled(uint8 kind);
     error IllegalScript(uint16 illegalAt);
     error ScriptNoFinish();
@@ -302,11 +325,15 @@ contract InvertedGhost {
     /// `feeAmount`: the per-bud fee every bud into an enrolled entry pays while
     /// the challenge is live (amount 0 = free IG). `ownerFeeBps`: the poster's share of each
     /// received fee (<= MAX_OWNER_FEE_BPS); the rest funds the pot. All immutable.
-    /// The Trial bar must also pass the on-chain SANITY BAND
-    /// (CampaignLib.barSane: not trivially passable by an all-DNF car, not
-    /// physically impossible) — with no pot deadline an impossible bar would
-    /// lock the pot forever. Pick the actual bar from the calibration sim's
-    /// difficulty bands (test/CalibrateTrialSim.t.sol).
+    /// DIFFICULTY (owner ruling 2026-09-28: always a multiple of the best
+    /// time): TIME_BAR and SCRIPTED racing ghosts take `spec.multipleBps` of
+    /// the best time (the trial's optimalTicks / the script's validated
+    /// ticks), >= MIN_MULTIPLE_BPS (1.00x) with the bar strictly inside the
+    /// tick budget, else InsaneMultiple (< 1.00x of the optimum is impossible, and
+    /// with no pot deadline an impossible bar would lock the pot forever).
+    /// BRAIN ghosts and EVENT_COUNT worlds keep the registered bar, which must
+    /// pass the SANITY BAND (CampaignLib.barSane), else InsaneBar. Pick the
+    /// multiple from the calibration sim's bands (test/CalibrateTrialSim.t.sol).
     function postChallenge(uint32 openWorldId, GhostSpec calldata spec, Terms calldata terms)
         external
         nonReentrant
@@ -318,7 +345,7 @@ contract InvertedGhost {
         Challenge storage c = challenges[openWorldId];
         if (c.posted) revert AlreadyPosted();
         if (terms.ownerFeeBps > MAX_OWNER_FEE_BPS) revert OwnerFeeTooHigh(terms.ownerFeeBps);
-        (uint16 par, bytes32 trialHash) = _checkWorld(openWorldId);
+        (uint16 par, bytes32 trialHash, uint16 best, bool timed) = _checkWorld(openWorldId, spec);
 
         if (spec.kind == CampaignLib.GHOST_BRAIN) {
             if (!brainGhostEnabled) revert GhostKindDisabled(spec.kind);
@@ -338,20 +365,50 @@ contract InvertedGhost {
         c.feeAmount = terms.feeAmount;
         c.ownerFeeBps = terms.ownerFeeBps;
         c.trialHash = trialHash;
+        if (timed) _setMultiple(c, openWorldId, spec.kind == CampaignLib.GHOST_SCRIPTED ? c.ghostTicks : best, spec.multipleBps);
         emit ChallengePosted(openWorldId, msg.sender, spec.kind, address(feeToken), terms.feeAmount, terms.ownerFeeBps, par);
     }
 
-    /// Poster + world-kind + bar-sanity checks; returns the trial's BFS par and
-    /// content hash.
-    function _checkWorld(uint32 openWorldId) internal view returns (uint16 par, bytes32 trialHash) {
+    /// Poster + world-kind checks; returns the trial's BFS par, content hash,
+    /// and whether the ghost is TIMED (a multiple of the best time: TIME_BAR /
+    /// SCRIPTED on a racing world) with TIME_BAR's best (optimalTicks). An
+    /// untimed ghost (BRAIN, or an EVENT_COUNT world) keeps the registered bar
+    /// under the sanity band and must leave multipleBps 0.
+    function _checkWorld(uint32 openWorldId, GhostSpec calldata spec)
+        internal
+        view
+        returns (uint16 par, bytes32 trialHash, uint16 best, bool timed)
+    {
         (bool open,) = registry.worldKind(openWorldId);
         if (!open) revert NotOpenWorld();
         (address creator,, uint256 trialTrack, uint32 barX10, uint16 dnf,,,) = registry.worldSpec(openWorldId);
         if (creator != msg.sender) revert NotCreator();
-        (uint8 w, uint8 h, uint16 p, bytes memory tiles,,) = tracks.getTrack(trialTrack);
+        (uint8 w, uint8 h, uint16 p, bytes memory tiles,, bytes memory starts) = tracks.getTrack(trialTrack);
         (, WorldRegistry.ModeSpec memory m) = registry.worldModeSpec(openWorldId);
-        if (!CampaignLib.barSane(m, barX10, dnf, p, tiles)) revert InsaneBar(barX10, dnf, p);
-        return (p, keccak256(abi.encodePacked(w, h, tiles)));
+        timed = spec.kind != CampaignLib.GHOST_BRAIN && m.winCondition != MS_WIN_EVENT_COUNT;
+        if (!timed) {
+            if (spec.multipleBps != 0) revert InsaneMultiple(spec.multipleBps, 0);
+            if (!CampaignLib.barSane(m, barX10, dnf, p, tiles)) revert InsaneBar(barX10, dnf, p);
+        } else if (spec.kind == CampaignLib.GHOST_TIME_BAR) {
+            best = CampaignLib.optimalTicks(w, h, tiles, starts);
+        }
+        return (p, keccak256(abi.encodePacked(w, h, tiles)), best, timed);
+    }
+
+    /// The multiple-of-best-time difficulty: sane iff multiple >= 1.00x and the
+    /// per-race time bar lies strictly inside the tick budget (maxTicks 0 = the
+    /// engine default, 100; a bar at/over the budget is no time requirement).
+    /// optimalTicks is the time-optimal finish, so a multiple below 1.00x can
+    /// never be met (the pot would lock forever).
+    function _setMultiple(Challenge storage c, uint32 openWorldId, uint16 best, uint16 multipleBps) internal {
+        (,,,,, uint16 maxTicks,,) = registry.worldSpec(openWorldId);
+        uint16 bar = CampaignLib.barTicksOf(best, multipleBps);
+        if (multipleBps < CampaignLib.MIN_MULTIPLE_BPS || bar >= (maxTicks == 0 ? 100 : maxTicks)) {
+            revert InsaneMultiple(multipleBps, best);
+        }
+        c.bestTicks = best;
+        c.multipleBps = multipleBps;
+        c.barTicks = bar;
     }
 
     /// The open world's pinned rules version (entries inherit it).
@@ -586,10 +643,32 @@ contract InvertedGhost {
         return uint256(keccak256(abi.encodePacked("IG.ghost", openWorldId)));
     }
 
-    /// Read by CommunityCampaign to run the ghost trial for the posted kind.
+    /// The posted ghost (kind + engine car; UIs).
     function ghostOf(uint32 openWorldId) external view returns (bool posted, uint8 kind, uint256 ghostCarId) {
         Challenge storage c = challenges[openWorldId];
         return (c.posted, c.kind, c.ghostCarId);
+    }
+
+    /// Read by CommunityCampaign to run the ghost trial: `barTicks` != 0 means
+    /// the TIMED rule (every race within barTicks, solo); 0 means the
+    /// registered bar (BRAIN: + 8/8 head-to-head vs ghostCarId).
+    function ghostTrialOf(uint32 openWorldId)
+        external
+        view
+        returns (bool posted, uint8 kind, uint256 ghostCarId, uint16 barTicks)
+    {
+        Challenge storage c = challenges[openWorldId];
+        return (c.posted, c.kind, c.ghostCarId, c.barTicks);
+    }
+
+    /// The multiple-of-best-time difficulty (all zero for untimed ghosts).
+    function ghostDifficulty(uint32 openWorldId)
+        external
+        view
+        returns (uint16 bestTicks, uint16 multipleBps, uint16 barTicks)
+    {
+        Challenge storage c = challenges[openWorldId];
+        return (c.bestTicks, c.multipleBps, c.barTicks);
     }
 
     /// Track CONTENT identity: keccak(w, h, tiles). Two Workshop publishes of the

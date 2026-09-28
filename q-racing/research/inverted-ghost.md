@@ -43,6 +43,25 @@ Status: BUILT and WIRED into both deploy scripts (script/DeployStack.sol,
 > 6. **Rules pin**: an IG world pins a rules-module version in its ModeSpec;
 >    entries inherit it; ghost clones and buds are bound to it
 >    (research/rules-modules.md §7.1).
+>
+> **UPDATE 2026-09-28 (later rulings; supersede #1 and §3/§5a/§10 where they
+> conflict):**
+> 7. **Ghost difficulty is ALWAYS a MULTIPLE OF THE BEST TIME** (§5b) for
+>    TIME_BAR and SCRIPTED ghosts on racing worlds: `GhostSpec.multipleBps`
+>    (10_000 = 1.00x) of the best time — the trial's time-optimal finish
+>    (`CampaignLib.optimalTicks`, computed at posting) for TIME_BAR, the
+>    script's validated solo time for SCRIPTED. Scored PER RACE: certified
+>    iff EVERY one of the 8 SOLO races finishes within
+>    `barTicks = ceil(best * multiple)`. A SCRIPTED ghost is no longer raced
+>    head-to-head (the car is still registered for replays/UIs). Posting
+>    rejects < 1.00x (impossible) and a bar at/over the tick budget
+>    (`InsaneMultiple`). BRAIN ghosts keep 8/8 no-contact head-to-head + the
+>    registered bar (sanity band); EVENT_COUNT worlds keep the registered
+>    tally bar.
+> 8. **W1's Trial was luck-proofed by GEOMETRY** (§11): no bar separated
+>    single-rung memorizers from the curriculum on the old 7J ladder; the
+>    new W1 trial is that ladder behind a 4-cell lead-in corridor
+>    (`WorldBuilder.buildLeadLadder(7, 0x21, 4)`).
 
 Sources:
 - evolution-tree.md: "After the campaign: the open environment" and
@@ -183,8 +202,8 @@ the trial race is defined per kind:
 
 | kind | status | the trial race |
 |---|---|---|
-| `TIME_BAR` (0) | **LIVE** | The ghost is a target time on the trial track: the open world's registered Trial spec (bar / DNF / tick budget), which is the existing Trial mechanism. The track's BFS par is recorded at posting (`trialPar`) as the reference the bar is read against. It runs as solo eval races, and no brain is needed. |
-| `SCRIPTED` (1) | **APPROVED; SEAM until the engine side lands** (reverts `GhostKindDisabled`) | The poster submits a move sequence, which is validated once by simulation. The challenger races head-to-head against the scripted car. The engine-split lane is building the scripted car as a brain kind in a rules module; the interface needed is below. |
+| `TIME_BAR` (0) | **LIVE** | The ghost is a target time on the trial track: `multipleBps` of the trial's time-optimal finish (`CampaignLib.optimalTicks`, recorded as `ghostDifficulty().bestTicks`), scored per race (§5b). 8 solo eval races; no brain. (EVENT_COUNT worlds: the registered tally bar.) |
+| `SCRIPTED` (1) | **LIVE** (2026-09-28) | The poster submits a move sequence, validated once by simulation (legal + finishes); its solo finish time is the best time, and the ghost is `multipleBps` of it, scored per race over 8 SOLO races (§5b — superseded the head-to-head race). The script is registered as the engine's scripted car for replays only. |
 | `BRAIN` (2) | **LIVE** (owner ruling: "see what people do with it"; constructor flag `brainGhostEnabled` = true at deploy, kept as a kill-switch) | A frozen exact clone (mutate 0, inherit 100) of a brain the poster controls: an owned pet, their community bud, or their WorldCampaign bud. Provenance is recorded. It races head-to-head, no contact (§10), with `noLearnMask` 3. The bud must win ≥ `GHOST_WINS_NEEDED` (8/8, measured §10) races AND meet the bar. Tests run with the flag on. |
 
 **SCRIPTED: the interface needed from the engine / rules module.** The IG
@@ -420,6 +439,91 @@ track:
 - Everything between the two edges is the poster's choice, informed by
   the tool.
 
+## 5b. Multiple of best time (owner ruling 2026-09-28, MEASURED)
+
+**Ruling.** A near-optimal script cannot be beaten head-to-head without
+contact (§10: S0, 0 of 1600 races), and posters will post near-perfect
+scripts. So TIME_BAR and SCRIPTED ghosts share ONE difficulty knob: a
+multiple of the BEST time, `GhostSpec.multipleBps` (bps; 10_000 = 1.00x).
+
+| kind | best time | on-chain |
+|---|---|---|
+| TIME_BAR (racing world) | the trial's time-optimal finish, `CampaignLib.optimalTicks` (BFS over the engine's deterministic movement: speed(current tile) cells per move, only the destination checked, out-of-bounds clamp, wall bounce, sticky = +1 tick, finish on landing; MAX over the starts, because races shuffle starts and a per-race bar must be meetable from every start) | computed once at `postChallenge` |
+| SCRIPTED | the script's validated solo finish (`validateScript`) | recorded at posting |
+
+`barTicks = ceil(best * multipleBps / 10_000)`; views `ghostDifficulty`
+(best, multiple, bar) and `ghostTrialOf` (CommunityCampaign's read).
+`optimalTicks` is exact on plain movement tracks (W1 trial 0x21: 33 = the
+validated BFS script; the new W1 trial: 37); it is a lower bound on crate
+tracks (a crate counts as road) and an upper bound on hurdle tracks (no
+jump edges).
+
+**Sanity (replaces `barSane` for timed ghosts):** `multipleBps >= 10_000`
+(below the optimum is impossible — the pot would lock forever) and
+`barTicks < maxTicks` (a bar at the budget is no time requirement at all).
+Else `InsaneMultiple(multipleBps, best)`. `barSane` (`InsaneBar`) still
+guards the registered bar of BRAIN ghosts and EVENT_COUNT worlds, which
+must leave `multipleBps` 0.
+
+**Scoring decision: PER RACE (every race within barTicks), not the mean.**
+Evidence: the #32 grind arms, solo, per-race logs (W1 trial 0x21, tabular,
+5 seeds x 40 attempts, `GhostPassRuleSim` SOLO lines; best = 33). Passes of
+40 per seed at multiples 1.5x / 1.8x / 2.0x / 2.5x:
+
+| arm (seed) | MEAN of 8 <= M*best | PER RACE 8/8 <= M*best |
+|---|---|---|
+| MEMORIZER 2 (40% DNF, fast when it finishes) | 3 / 12 / 17 / 36 | 0 / 0 / 0 / 0 |
+| MEMORIZER 0 / 3 / 4 | 0 / 0 / 0 / 11, 0-2, 0 | 0 everywhere (<= 2 at 3.0x) |
+| MEMORIZER 1 (generalizes) | 33 / 40 / 40 / 40 | 2 / 40 / 40 / 40 |
+| INTENDED 0 (9% DNF) | 33 / 39 / 40 / 40 | 15 / 16 / 16 / 17 |
+| INTENDED 1-4 | 22-40 / 39-40 / 40 / 40 | 1-30 / 24-40 / 24-40 / 26-40 |
+| BLIND | 0 | 0 |
+
+- The mean lets a DNF-prone memorizer trade DNFs for fast finishes and
+  leaks at every multiple from 1.4x up; per race closes that tail (0/40
+  up to 2.5x) and a DNF never passes (no trivial all-DNF bar exists).
+- Every INTENDED seed still certifies within its 40 free attempts from
+  1.8x under both rules; the per-race rule costs attempts, not
+  certification, for DNF-prone learners.
+- On the NEW W1 trial (§11; 8 seeds x 40, best 37) the mean leaks the
+  3J / 8J memorizers at 2.5x (28 / 18 attempts); per race: 0 of 1920
+  memorizer attempts at every multiple up to 2.5x, INTENDED 198 / 227 /
+  231 of 320 at 1.6x / 1.8x / 2.0x (one INTENDED seed fails every rule).
+- Per race at 1.00x of a script's time is exactly the measured §10 rule
+  "beat a no-contact ghost 8/8" — the knob generalizes it without racing.
+- No rule separates a memorizer that GENERALIZES (MEMORIZER 1 above): that
+  is a content property, fixed by geometry (§11), not by scoring.
+
+**Calibration tool** (`test/CalibrateTrialSim.t.sol`) now prints the
+bands AS MULTIPLES for the OPT best (TIME_BAR) and for SCRIPT bests (a
+poster script `CAL_SCRIPT_HEX`, else the sim's near-perfect BFS script,
+plus the speed-1 boost-free script): each attempt's REQUIRED multiple (its
+slowest race / best; any DNF = never), each arm's best/worst, and
+IMPOSSIBLE (< 1.00x) / BRUTAL [oracle best, ref best) / HARD / MEDIUM
+[ref worst, memorizer best) grind-proof / EASY / TRIVIAL, plus a per-race
+pass grid from 1.00x to 3.00x. Default QMGOO family (16 attempts): best 10
+ticks; ORACLE 0.90x-1.40x (a sub-1.00x attempt drew only the faster
+start; posting < 1.00x stays rejected because a slow-start draw can never
+pass); INTENDED 1.90x-never; MEMORIZER 2.00x-never; so BRUTAL
+[0.90x, 1.90x), HARD [1.90x, 2.00x), MEDIUM EMPTY (near-copy rungs, as in
+§5a), EASY >= 2.00x. On the new W1 trial (§11 grind, best 37, 8 tabular
+seeds x 40): IMPOSSIBLE < 1.00x; INTENDED's best attempt needs 1.14x and
+it passes 14 / 43 / 198 / 227 / 231 of 320 attempts at 1.2 / 1.4 / 1.6 /
+1.8 / 2.0x (7 of 8 seeds certify from 1.6x); every memorizer and BLIND
+attempt has a DNF, so they pass at NO multiple — grind-proof up to the
+budget (bar < 100 ticks, i.e. < 2.70x). On the OLD W1 trial no multiple
+separates (memorizer attempts from 1.15x, INTENDED from 1.33x).
+
+**BRAIN ghosts (flag).** Kept: 8/8 no-contact head-to-head + the
+registered bar. A time multiple of the brain's measured time would be
+cheaper (solo races, half the gas) and legible, but a brain's time is a
+distribution at eps 4 (B2's solo means ranged widely, §10.2), so "its
+time" needs an on-chain measurement at posting (8+ races, seed-dependent
+— a lucky measurement makes a harder ghost) or a poster-declared time
+(then it is just a TIME_BAR). Recommendation: if BRAIN is ever
+simplified, turn it into TIME_BAR at a multiple of the brain's MEDIAN of
+>= 16 posting races, and publish that number; until measured, keep 8/8.
+
 ## 6. Exploits and guards
 
 | Exploit | Guard | Residual |
@@ -434,7 +538,7 @@ track:
 | Poster rugs entrants (raises the fee or owner cut after entries join) | Fee asset, amount, owner fee and scored attempts are immutable once posted. | The owner fee may be anything up to 100% (ruling), but it is visible before anyone buds. |
 | Posting an unbeatable world to farm owner fees | The sanity band rejects PROVABLY impossible bars. Budders see the terms, the trial and (off-chain) its calibration before paying. | **Owner flag:** a hard-but-possible world with a high owner fee still farms fees. There is no deadline and no cap. |
 | Selection bias in "fewest races" (many parallel buds, only the lucky one counts) | The IG fee per bud. | **Owner flag:** the alternative metric is cumulative entry races. |
-| Unbeatable ghost / bar | The on-chain sanity band rejects physically impossible TIME_BAR bars. | A merely brutal bar, or an unbeatable BRAIN ghost, locks its pot forever (no deadline, by ruling). |
+| Unbeatable ghost / bar | TIME_BAR / SCRIPTED: a multiple < 1.00x of the best time is rejected (`InsaneMultiple`); BRAIN: the sanity band rejects impossible bars. | A merely brutal bar, or an unbeatable BRAIN ghost, locks its pot forever (no deadline, by ruling). |
 | Sybil-farming community dailies | Community dailies never mint; they pay only from the world's own bud-fee pool, at most one bud fee per claim and 10% of the pool per day (§9). | A sybil moves value from past budders to itself, bounded per day. It creates no new tokens. |
 
 ## 7. Owner decisions flagged
@@ -455,12 +559,17 @@ track:
 6. ~~BRAIN ghost pass rule~~ MEASURED 2026-09-28 (§10): 8/8 NO-CONTACT
    head-to-head wins + bar, eps 4 both (was an unmeasured 6/8 with contact).
    Owner to confirm k = 8 vs the k = 7 compromise and "not poster-set".
-7. ~~SCRIPTED pass rule~~ MEASURED 2026-09-28 (§10): same rule; with contact
-   a script's race was the start-cell duel (and an authored duel stream made
-   it unbeatable), so the ghost trial is now no-contact.
+7. ~~SCRIPTED pass rule~~ MEASURED 2026-09-28 (§10), then SUPERSEDED the
+   same day (§5b): a script is a multiple of its time, per race, solo.
 8. **Mode worlds**: allowed. The calibration tool supports them via
    `_mode()`.
 9. ~~GhostChallenge.sol~~ RETIRED 2026-09-28 (deleted).
+10. **BRAIN time-multiple** (§5b flag): keep 8/8 head-to-head until a
+    posting-time measurement of the brain's time is designed and measured.
+11. **W2 single-rung memorizer hole** (§11.4): one-rung venturi memorizers
+    certify W2 40/40 on 9 of 10 seeds; a geometry fix is not yet designed.
+12. **Blank-NN luck tail on W1** (§11.3): only reachable if a blank NN pet
+    ever becomes obtainable.
 
 ## 8. Follow-ups (files owned by other lanes)
 
@@ -778,6 +887,11 @@ per-race time bar). A ghost that INTENDED cannot beat, like S0 here, locks
 the pot forever. That is already the accepted "unbeatable ghost" residual in
 section 6. Under no contact it is at least visible up front, as a time.
 
+> **SUPERSEDED for SCRIPTED (2026-09-28, §5b):** a scripted ghost is now a
+> multiple of its validated time, scored per race over 8 SOLO races — at
+> 1.00x the same "8/8 against a no-contact ghost of that time", without
+> racing the script. The rule below now applies to BRAIN ghosts only.
+
 **Deviation from the pre-registration (declared).**
 - Criterion (i) is satisfied by the BAR at every k once the two solo-bar
   generalizing memorizer seeds are excluded, and fails at every k with
@@ -809,3 +923,118 @@ Code (2026-09-28):
 - `test/IGScripted.t.sol`: `test_ghost_trial_is_no_contact`. The duel-stream
   test now pins the engine mechanism with contact explicitly on.
 - Contract sizes: CommunityCampaign 14,402 B, InvertedGhost 13,958 B.
+
+## 11. W1 Trial luck-proofing (owner ruling 2026-09-28, MEASURED)
+
+Ruling: "luck-proof W1's 650 bar" — §10 found 2 of 5 single-rung tabular
+memorizers passing the W1 Trial solo. Harness: `test/W1TrialGrindSim.t.sol`
+(sims profile), the #32 grind on the W1 world AS REGISTERED
+(`WorldBuilder.build`: 11 rungs incl. the two venturi M4 rungs; the exact
+WorldCampaign trial cfg — 8 races, eps 4, DNF 100, 100 ticks, seeds
+`base + r*977`), every arm raised once per seed and ground 40 times on
+every candidate trial.
+
+### 11.1 Pre-registration (written before the first grind)
+
+- Arms: BLIND; MEMORIZER on ONE rung, the adversary's choice (3J, pool 6J,
+  7J, 8J, venturi A, ROOKIE; 4800 races tabular / 2400 NN); INTENDED (the
+  registered curriculum: ROOKIE 360 / 1J 360 / 3J 1200 gated, then the 8
+  later rungs round-robin to an all-finish gate, <= 4800, <= 2 imprints);
+  GENESIS (5 buds — `CampaignLib.bud` — of each founder line in
+  `script/data/genesis-stars.json`). Tabular >= 5 seeds (ran 8), NN kind 2
+  (the Genesis kind) as many as affordable.
+- PASS for a (trial, bar): (i) BLIND and every MEMORIZER arm pass 0/40 on
+  every seed; (ii) INTENDED certifies reliably: every gate-passing seed
+  passes >= 1/40, aggregate >= 90%; (iii) desired: the ladder founder's
+  buds keep certifying (the Genesis product path).
+- Bar rule: the strict edge of the measured gap (2026-09-05 ruling), rounded
+  to a round number inside it.
+- Predictions: on the bare ladder some ladder memorizers pass 650 and no bar
+  separates; on a trial needing >= 2 rung families, ladder memorizers fail.
+
+### 11.2 Why the bare ladder cannot be luck-proofed by a bar
+
+A tabular state is 4 look-ahead flags. The old W1 trial (the 7J ladder
+0x21) uses 12 states and ANY single >= 3J ladder rung contains all 12
+(static vocabulary check), so memorization transfers by construction.
+Measured (tabular, 8 seeds x 40, bar 650; passes per seed):
+
+| arm | old trial T0 | seeds certifying |
+|---|---|---|
+| MEM 3J | 40 40 40 39 0 0 40 0 | 5/8 |
+| MEM 6J / 7J / 8J | 4/8, 3/8, 4/8 seeds (40/40 each, 8J one at 17) | |
+| MEM venturi / ROOKIE / BLIND | 0 | 0/8 |
+| INTENDED | 40 40 40 40 40 0 0 40 | 6/8 |
+
+Memorizer best mean 368 < INTENDED worst certifying mean 627: no bar
+separates them (pre-registered prediction confirmed).
+
+### 11.3 Geometry: candidates and measurement
+
+Round 1 (tabular, 4 seeds): horizontal JOGS between ladder segments (T1,
+T3, T5) and GOO junction rows (T2) killed the memorizers AND the
+curriculum (INTENDED 97-100% DNF): a jog junction is a local state that
+ladder-raised brains resolve inconsistently (they never use the junction
+centre), so it traps. Rejected.
+
+Round 2 was screened OFFLINE before any grind: `test_dump*` dumps every
+seen tabular Q row of 8 seeds x 8 arms; a Python emulator of the engine's
+movement + eps-4 choice replays each policy on candidate grids. It showed
+the only 8/8-consistent non-ladder states the curriculum teaches are the
+ROOKIE/venturi corridor states (walls above+below, road left+right ->
+RIGHT; goo behind -> RIGHT), which no ladder contains. Hence the LEAD-IN
+LADDER (`WorldBuilder.buildLeadLadder(7, 0x21, L)`): the start at the west
+end of an L-cell corridor on row 1 (goo behind the start), a drop into the
+unchanged 0x21 ladder. Measured on chain (8 tabular seeds x 40):
+
+| arm | T6 (L = 4) passes/40 at 700 | best / worst mean |
+|---|---|---|
+| INTENDED | 40 40 40 40 40 40 0 40 | 403 / 661 (certifying seeds) |
+| MEM 3J / 6J / 7J / 8J / venturi / ROOKIE (48 brains) | 0 everywhere (<= 800) | best 803; DNF 92-100% |
+| BLIND | 0 | 1000 |
+| GENESIS ladder founder, 5 buds | 39 40 40 40 40 (650: 39 40 39 39 36) | 511 / 715 |
+| GENESIS ring / balanced | 0 (as on the old trial) | |
+
+T7 (L = 7) separates too (memorizer best 867) but costs the curriculum
+more (INTENDED at 650: 39/40 on one more seed; founder 33-39/40), so T6.
+The one failing INTENDED seed (6) fails the OLD trial as well (DNF 61%) —
+the weak all-finish gate, not the geometry; on T6 seed 5 (which failed the
+old trial) certifies.
+
+**Decision (applied):** W1 Trial = `buildLeadLadder(tm, 7, 0x21, 4)`
+(9 x 54, time-optimal 37 ticks vs 33), bar **700** / DNF 100 / engine
+ticks (`WorldBuilder.W1_TRIAL_BAR_X10`, registered via `registerWorldFull`;
+`WorldCampaign.TRIAL_BAR_X10` 650 is unchanged for other callers). The gap
+is (661, 803); 700 is its strict edge rounded up so the Genesis ladder
+founder keeps 199/200 (at 650 it drops to 193/200). Criteria: (i) met
+(0/1920 memorizer attempts, BLIND 0); (ii) met for 7/8 seeds, aggregate
+280/320 = 87.5% — BELOW the pre-registered 90% because of seed 6, which
+fails the old trial too (declared deviation); (iii) met.
+
+**NN kind 2 (the Genesis kind; 5 seeds x 40).** Blank NN arms do not
+learn W1 under this protocol (INTENDED 67% DNF on the old trial, 94% on
+T6; 0-1 passes of 200 on either), so the NN measurement is a
+counterfactual: a BLANK NN pet is not obtainable on the product path
+(`createPet` hatches tabular; NN pets come only from Genesis / breeding,
+i.e. from certified stock — measured above as the GENESIS arm). The blank
+NN memorizers: 8J never certifies; 3J grinds a luck tail — at bar 700,
+8/200 attempts on the old trial (4 of 5 seeds) vs 1/200 on T6 (1 seed;
+median mean 1000, DNF 78% vs 50%); at 650, 2/200 vs 1/200. **Owner
+flag:** the geometry closes the TABULAR hole (the createPet path) and cuts
+the blank-NN tail 8x, but NN generalizes across the lead-in, so a blank-NN
+3J memorizer is not strictly 0 — no current product path produces one.
+
+### 11.4 W2-W6 spot-check
+
+- **W2 Venturi (bar 600): same hole, worse.** Tabular memorizers trained
+  only on ONE W2 rung (venturi 0x0A / 0x2D, 4800 races) grind the W2
+  trial (venturi 0x0C) at 40/40 on 4/5 and 5/5 seeds (means 200-238 — the
+  curriculum's own level; the Q-emulator agrees: the venturi family is one
+  ~18-state vocabulary). No bar can separate; a geometry fix needs the
+  §11.3 method on the venturi family. NOT fixed (not cheap) — owner flag.
+- W3 Jumping / W4 Shooting: measured against movement-only promoted pets
+  (ungrindable), never against a single-hurdle/-crate-rung memorizer
+  (kind-3 NN, expensive) — unmeasured.
+- W5 Delivery: measured, MEMORIZER (R0-only) max 7 vs bar 12, 0/40 — OK.
+- W6 Farm: known hole (coop-farming.md: "a one-lane memorizer passes like
+  an intended bud") — unchanged.

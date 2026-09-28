@@ -32,12 +32,12 @@ library CampaignLib {
     // Inverted-Ghost GhostSpec kinds (shared by InvertedGhost + CommunityCampaign;
     // research/inverted-ghost.md). The ghost SOURCE is an open owner question, so
     // the trial race is defined PER KIND:
-    //   TIME_BAR  — live: the ghost is a target time on the trial track (the
-    //               world's Trial bar/DNF/tick budget, read against the track's
-    //               BFS par); solo eval races, no brain needed.
-    //   SCRIPTED  — APPROVED, seam until the engine side lands: a poster move
-    //               sequence validated once by simulation and raced head-to-head
-    //               as a scripted car (a rules-module brain kind).
+    //   TIME_BAR  — live: the ghost is a target time on the trial track, a
+    //               MULTIPLE of its time-optimal finish (optimalTicks), scored
+    //               per race; solo eval races, no brain needed.
+    //   SCRIPTED  — live: a poster move sequence validated once by simulation;
+    //               the ghost is a MULTIPLE of its solo finish time, scored per
+    //               race, solo (the script car is not raced).
     //   BRAIN     — live (deploy flag on; kill-switch): a frozen clone of a
     //               poster-controlled brain, raced head-to-head.
     uint8 internal constant GHOST_TIME_BAR = 0;
@@ -214,6 +214,101 @@ library CampaignLib {
         if (dnf <= par) return false;
         if (barX10 >= uint32(dnf) * 10) return false;
         return uint256(barX10) * maxTileSpeed(tiles) >= uint256(par) * 10;
+    }
+
+    // ------------------------------------------------ MULTIPLE OF BEST TIME
+    // Owner ruling 2026-09-28 (research/inverted-ghost.md §5b): TIME_BAR and
+    // SCRIPTED ghost difficulty is ONE knob — a multiple (bps, 10_000 = 1.00x)
+    // of the trial's BEST time: the time-optimal finish (optimalTicks) for
+    // TIME_BAR, the script's validated solo finish for SCRIPTED. It is scored
+    // PER RACE: the bud certifies iff EVERY one of the 8 races finishes within
+    // ceil(best * multiple) ticks (MEASURED vs the mean rule on the #32 arms,
+    // §5b: same INTENDED certification, the DNF-prone memorizers' luck tail
+    // closed; and it is exactly "beat a no-contact ghost of that time 8/8").
+    // Sane multiples: >= 1.00x (below the optimum is impossible — the pot would
+    // lock forever) and a bar STRICTLY inside the tick budget (a bar >= the
+    // budget is no time requirement at all, only "finish").
+    uint16 internal constant MIN_MULTIPLE_BPS = 10_000;
+
+    /// Time bar in ticks for `multipleBps` of `bestTicks` (ceil).
+    function barTicksOf(uint16 bestTicks, uint16 multipleBps) internal pure returns (uint16) {
+        return uint16((uint256(bestTicks) * multipleBps + 9_999) / 10_000);
+    }
+
+    /// The trial's TIME-OPTIMAL finish in ticks from its SLOWEST start (races
+    /// shuffle starts, D10, and a per-race bar must be meetable from every
+    /// start): BFS over the engine's deterministic movement (QRulesV1.calcNewPos
+    /// + applyTileEffects): a move covers speed(current tile) cells, only the
+    /// destination is checked (boost teleports), out-of-bounds clamps to the
+    /// edge, a movement-blocking destination bounces (no progress), a sticky
+    /// landing skips one turn (+1 tick) unless it finishes, a finish tile ends
+    /// the race on landing. Intact crates count as enterable road and hurdles
+    /// as walls (no fire/jump verbs) — so on crate tracks this is a LOWER bound
+    /// and on hurdle tracks (jump shortcuts) an upper one. On plain movement
+    /// tracks it is exact (W1 trial 0x21: 33 = the validated BFS script).
+    /// O(starts * cells); returns type(uint16).max if a start cannot finish.
+    function optimalTicks(uint8 w, uint8 h, bytes memory tiles, bytes memory starts) internal pure returns (uint16 best) {
+        for (uint256 s; s + 1 < starts.length; s += 2) {
+            uint16 t = _bfsFrom(w, h, tiles, uint256(uint8(starts[s + 1])) * w + uint8(starts[s]));
+            if (t > best) best = t;
+        }
+    }
+
+    /// One start's time-optimal finish. Nodes: cell i (free to move) and
+    /// n + i (landed on sticky cell i: this tick is the skipped turn).
+    function _bfsFrom(uint8 w, uint8 h, bytes memory tiles, uint256 s0) private pure returns (uint16) {
+        uint256 n = uint256(w) * h;
+        uint16[] memory dist = new uint16[](2 * n);
+        uint256[] memory q = new uint256[](2 * n);
+        for (uint256 i; i < 2 * n; i++) dist[i] = type(uint16).max;
+        dist[s0] = 0;
+        q[0] = s0;
+        uint256 qh;
+        uint256 qt = 1;
+        while (qh < qt) {
+            uint256 c = q[qh++];
+            uint16 nd = dist[c] + 1;
+            if (c >= n) { // the skipped turn, then free at the same cell
+                if (dist[c - n] == type(uint16).max) {
+                    dist[c - n] = nd;
+                    q[qt++] = c - n;
+                }
+                continue;
+            }
+            uint8 b = uint8(tiles[c]);
+            uint256 sp = TileTable.fireable(b) ? 1 : TileTable.speed(b);
+            for (uint256 a; a < 4; a++) {
+                uint256 d = _dest(w, h, tiles, c, a, sp);
+                uint8 db = uint8(tiles[d]);
+                if (TileTable.isFinish(db)) return nd;
+                if (TileTable.isSticky(db)) d += n;
+                if (dist[d] == type(uint16).max) {
+                    dist[d] = nd;
+                    q[qt++] = d;
+                }
+            }
+        }
+        return type(uint16).max;
+    }
+
+    /// calcNewPos: destination cell of action a (U D L R) at speed sp.
+    function _dest(uint8 w, uint8 h, bytes memory tiles, uint256 c, uint256 a, uint256 sp)
+        private
+        pure
+        returns (uint256)
+    {
+        int256 x = int256(c % w);
+        int256 y = int256(c / w);
+        if (a == 0) y -= int256(sp);
+        else if (a == 1) y += int256(sp);
+        else if (a == 2) x -= int256(sp);
+        else x += int256(sp);
+        if (x < 0) x = 0;
+        if (y < 0) y = 0;
+        if (x >= int256(uint256(w))) x = int256(uint256(w)) - 1;
+        if (y >= int256(uint256(h))) y = int256(uint256(h)) - 1;
+        uint256 d = uint256(y) * w + uint256(x);
+        return TileTable.movementBlocking(uint8(tiles[d])) ? c : d;
     }
 
     /// Fastest movement speed any tile on the track grants (>= 1).

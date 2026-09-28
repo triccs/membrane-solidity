@@ -33,6 +33,11 @@ import {TrackData} from "./TrackData.sol";
 ///      owner) or the test contract itself (owner, since it deployed both
 ///      fresh in setUp). No ownership-transfer plumbing needed either way.
 library WorldBuilder {
+    /// World 1's Trial bar on the lead-in trial (research/inverted-ghost.md
+    /// §11, MEASURED 2026-09-28, test/W1TrialGrindSim.t.sol, #32 protocol,
+    /// 40 rotating-seed Trials per bud): see the W1 block in build().
+    uint32 internal constant W1_TRIAL_BAR_X10 = 700;
+
     struct BuildResult {
         uint256 rookie;
         uint256 t1j; // 1J ladder, salt 0xA1
@@ -42,7 +47,7 @@ library WorldBuilder {
         uint256 venturiB; // venturi salt 0x0B — SHARED between world 1 and world 2
         uint256 venturiE; // venturi salt 0x0E — world 2 only
         uint256 venturi2D; // venturi salt 0x2D — world 2 only (finding #25 "W2D")
-        uint256 trial1; // 7J ladder, salt 0x21 — world 1's Trial, never a rung
+        uint256 trial1; // lead-in 7J ladder, salt 0x21 (buildLeadLadder L=4) — world 1's Trial, never a rung
         uint256 trial2; // venturi salt 0x0C — world 2's Trial, never a rung
         uint32 world1Id; // "Movement" — rootable, default Trial protocol
         uint32 world2Id; // "Venturi" — not rootable, Trial bar 600/100/0
@@ -147,6 +152,61 @@ library WorldBuilder {
         }
         _set(t, w, 3, R, 0x14);
         id = tm.addTrack(w, h, t);
+    }
+
+    /// LEAD-IN LADDER (2026-09-28, research/inverted-ghost.md §11 — the W1
+    /// Trial luck-proofing, MEASURED by test/W1TrialGrindSim.t.sol). The
+    /// _buildLadder(nJ, salt) ladder (same keccak("track", salt) strides and
+    /// fast sides), shifted right, whose start is moved to the WEST end of an
+    /// `L`-cell horizontal corridor on row 1 that drops into the ladder's top:
+    ///   row 1:  # g S . . . . #      (g = goo behind the start, S = start)
+    ///   row 2:  # # # # # # . #      (the drop = the old start cell)
+    ///   row 3+: the ladder, centre column L + 1
+    /// Every cell of the lead-in is a state the W1 ROOKIE / venturi rungs teach
+    /// (walls above+below, road left+right -> RIGHT; the start sees goo behind
+    /// it) and NO ladder contains, so a single-rung ladder memorizer meets two
+    /// unseen tabular states before the ladder even starts; the drop and the
+    /// ladder are byte-for-byte ladder states.
+    function buildLeadLadder(TrackManager tm, uint8 nJ, uint8 salt, uint8 L) internal returns (uint256 id) {
+        uint256 rnd = uint256(keccak256(abi.encodePacked("track", salt)));
+        (uint8[] memory strides, uint256 hSum) = _leadStrides(nJ, rnd);
+        uint256 w = uint256(L) + 5; // centre column L + 1, 3 columns to its right
+        bytes memory t = new bytes(w * hSum);
+        for (uint256 i; i < t.length; i++) t[i] = bytes1(uint8(0x01));
+        _set(t, w, 1, 1, 0x12);
+        _set(t, w, 2, 1, 0x18);
+        for (uint256 x = 3; x <= uint256(L) + 1; x++) _set(t, w, x, 1, 0x10);
+        _set(t, w, uint256(L) + 1, 2, 0x10);
+        _paintLeadBody(t, w, uint256(L) + 1, strides, rnd);
+        id = tm.addTrack(uint8(w), uint8(hSum), t);
+    }
+
+    function _leadStrides(uint8 nJ, uint256 rnd) private pure returns (uint8[] memory strides, uint256 hSum) {
+        strides = new uint8[](nJ);
+        hSum = 5;
+        for (uint256 j; j < nJ; j++) {
+            strides[j] = uint8(5 + 2 * ((rnd >> (j * 4)) % 3));
+            hSum += strides[j];
+        }
+    }
+
+    /// The _paint ladder body from row 3, centre column c; finish below it.
+    function _paintLeadBody(bytes memory t, uint256 w, uint256 c, uint8[] memory strides, uint256 rnd) private pure {
+        uint256 R = 3;
+        for (uint256 j; j < strides.length; j++) {
+            uint256 S = strides[j];
+            _set(t, w, c, R, 0x10);
+            (uint256 fx, uint256 sx) = (rnd >> (100 + j)) & 1 == 1 ? (c - 1, c + 1) : (c + 1, c - 1);
+            for (uint256 y = R; y <= R + S - 2; y++) {
+                _set(t, w, fx, y, 0x20);
+                _set(t, w, sx, y, 0x10);
+            }
+            _set(t, w, c - 1, R + S - 1, 0x10);
+            _set(t, w, c + 1, R + S - 1, 0x10);
+            _set(t, w, c, R + S - 1, 0x10);
+            R += S;
+        }
+        _set(t, w, c, R, 0x14);
     }
 
     /// Salt-varied venturi ring (line-spread family). Port of
@@ -549,16 +609,25 @@ library WorldBuilder {
         r.venturiE = _buildVenturi(tm, 0x0E);
         r.venturi2D = _buildVenturi(tm, 0x2D);
         // Trial tracks — NEVER rungs (WorldCampaign._register enforces this)
-        r.trial1 = _buildLadder(tm, 7, 0x21);
+        // W1: the 0x21 7J ladder behind a 4-cell lead-in corridor (2026-09-28
+        // luck-proofing — the bare ladder let single-rung memorizers certify).
+        r.trial1 = buildLeadLadder(tm, 7, 0x21, 4);
         r.trial2 = _buildVenturi(tm, 0x0C);
 
         // ---- World 1 "Movement" -----------------------------------------
-        // rootable, DEFAULT Trial protocol (registerWorld's TRIAL_BAR_X10/
-        // 100/0 — currently 650 post finding #32's grind-hardening; this
-        // call tracks whatever WorldCampaign's live default is, it does not
-        // hardcode a bar): ROOKIE -> 1J -> 3J ->
-        // the 6-ladder GRR pool -> the 2 line-spread (venturi) M4 rungs.
-        // Trial = a 7J ladder that is never trained (finding #21 calibration).
+        // rootable: ROOKIE -> 1J -> 3J -> the 6-ladder GRR pool -> the 2
+        // line-spread (venturi) M4 rungs. Trial = the lead-in 7J ladder,
+        // never trained, bar W1_TRIAL_BAR_X10 / DNF 100 / engine ticks.
+        // LUCK-PROOFED 2026-09-28 (research/inverted-ghost.md §11,
+        // test/W1TrialGrindSim.t.sol, 8 seeds x 40 rotating-seed Trials):
+        // on the old bare 7J ladder (bar 650) single-rung TABULAR memorizers
+        // certified — 3J 5/8 seeds, 6J 4/8, 7J 3/8, 8J 4/8 — and no bar
+        // separated them (memorizer best mean 368 < curriculum worst 627).
+        // Every lead-in cell is a ROOKIE/venturi state no ladder contains:
+        // all 48 single-rung memorizers (3J/6J/7J/8J/ROOKIE/venturi x 8)
+        // pass 0 of 1920 attempts at any bar <= 800 (best mean 803), BLIND
+        // 0; the curriculum certifies 7 of 8 seeds 40/40 at 700 (worst
+        // 661; the 8th fails the old trial too).
         uint256[] memory rungs1 = new uint256[](11);
         rungs1[0] = r.rookie;
         rungs1[1] = r.t1j;
@@ -568,7 +637,7 @@ library WorldBuilder {
         }
         rungs1[9] = r.venturiA;
         rungs1[10] = r.venturiB;
-        r.world1Id = wc.registerWorld(rungs1, r.trial1, true);
+        r.world1Id = wc.registerWorldFull(rungs1, r.trial1, true, W1_TRIAL_BAR_X10, 100, 0);
 
         // ---- World 2 "Venturi" --------------------------------------------
         // NOT rootable (buds must branch in from a certified world-1 bud —

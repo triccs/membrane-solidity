@@ -29,7 +29,29 @@ import {TrackData} from "../script/TrackData.sol";
 ///   ORACLE    — trained directly ON the trial layout: the practical best any
 ///               curriculum can approach (bars beyond it are near-impossible).
 ///
-/// Bands (racing: lower meanX10 is better; EVENT_COUNT is mirrored):
+/// MULTIPLE-OF-BEST-TIME BANDS (owner ruling 2026-09-28; research/inverted-
+/// ghost.md §5b — the LIVE InvertedGhost difficulty for TIME_BAR and SCRIPTED
+/// ghosts on racing worlds). The knob is a multiple M (bps) of a BEST time;
+/// scoring is PER RACE: an attempt passes iff EVERY one of its 8 races
+/// finishes within ceil(best * M). Each attempt therefore has a REQUIRED
+/// multiple (its slowest race / best; any DNF = never), and the bands are read
+/// off each arm's best/worst required multiple, for two bests:
+///   OPT     the trial's time-optimal finish (CampaignLib.optimalTicks — what
+///           a TIME_BAR post uses on-chain; the "par-based" best)
+///   SCRIPT  a poster script's validated solo time (engine.validateScript —
+///           what a SCRIPTED post uses): CAL_SCRIPT_HEX, else the sim's own
+///           time-optimal BFS script (a "near-perfect posted script"); the
+///           speed-1 (boost-free) BFS script is printed as a mediocre script.
+///   IMPOSSIBLE  M < 1.00x of OPT (rejected on-chain: InsaneMultiple)
+///   BRUTAL    [oracle best, reference best)
+///   HARD      [reference best, min(reference worst, memorizer best))
+///   MEDIUM    [reference worst, memorizer best)   — GRIND-PROOF
+///   EASY      [memorizer best, blind best)        — a memorizer can grind
+///   TRIVIAL   >= blind best                        (usually none: a blind car
+///             never finishes 8 of 8)
+///
+/// Legacy MEAN bands (the registered-bar worlds: WorldCampaign / BRAIN /
+/// EVENT_COUNT; racing: lower meanX10 is better; EVENT_COUNT is mirrored):
 ///   TRIVIAL   bar >= blindBest         — an untrained car can pass by luck: reject
 ///   EASY      [memBest, blindBest)     — a memorizer can grind through
 ///   MEDIUM    [refWorst, memBest)      — GRIND-PROOF: memorizer 0/N, reference N/N
@@ -54,6 +76,7 @@ contract CalibrateTrialSim is Test {
     uint8 kind;
     uint32 attempts;
     uint256 nextCar = 0xCA11B000;
+    uint16 constant NEVER = type(uint16).max;
 
     function _mode() internal pure returns (WorldRegistry.ModeSpec memory m) {
         // all-zero = FINISH_ORDER racing. Set fields here to calibrate a mode world.
@@ -103,9 +126,12 @@ contract CalibrateTrialSim is Test {
         }
     }
 
-    /// One arm's grind distribution: `attempts` Trials, rotating seeds.
-    function _grind(uint256 car, uint32 salt) internal returns (uint32[] memory means) {
+    /// One arm's grind distribution: `attempts` Trials, rotating seeds. `req`
+    /// = each attempt's slowest finish (NEVER if any race DNFs): the per-race
+    /// multiple rule passes the attempt iff barTicks >= req.
+    function _grind(uint256 car, uint32 salt) internal returns (uint32[] memory means, uint16[] memory req) {
         means = new uint32[](attempts);
+        req = new uint16[](attempts);
         uint256[] memory ids = new uint256[](1);
         ids[0] = car;
         WorldRegistry.ModeSpec memory m = _mode();
@@ -120,6 +146,8 @@ contract CalibrateTrialSim is Test {
                 (, bool fin, uint16 steps) =
                     engine.runRace(address(this), ids, trial, CampaignLib.trialCfg(maxTicks, kind, seed, m));
                 total += CampaignLib.raceScore(engine, address(this), m, fin, steps, dnf);
+                if (!fin) req[a] = NEVER;
+                else if (req[a] != NEVER && steps > req[a]) req[a] = steps;
             }
             means[a] = total * 10 / 8;
         }
@@ -145,12 +173,15 @@ contract CalibrateTrialSim is Test {
         uint32 memRaces = uint32(vm.envOr("CAL_MEM_RACES", uint256(320)));
         uint32 refRaces = uint32(vm.envOr("CAL_REF_RACES", uint256(320)));
 
-        uint32[] memory blindXs = _grind(_newCar(), 1);
+        uint16[][4] memory req;
+        uint32[] memory blindXs;
+        (blindXs, req[0]) = _grind(_newCar(), 1);
         (uint32 blindBest,) = _log("BLIND    ", blindXs);
 
         uint256 mem = _newCar();
         _trainOn(mem, rungs[0], 0, memRaces);
-        uint32[] memory memXs = _grind(mem, 2);
+        uint32[] memory memXs;
+        (memXs, req[1]) = _grind(mem, 2);
         (uint32 memBest,) = _log("MEMORIZER", memXs);
 
         uint256 ref = _newCar();
@@ -160,12 +191,14 @@ contract CalibrateTrialSim is Test {
             _trainOn(ref, rungs[i], done, per);
             done += per;
         }
-        uint32[] memory refXs = _grind(ref, 3);
+        uint32[] memory refXs;
+        (refXs, req[2]) = _grind(ref, 3);
         (uint32 refBest, uint32 refWorst) = _log("INTENDED ", refXs);
 
         uint256 orc = _newCar();
         _trainOn(orc, trial, 0, refRaces);
-        uint32[] memory orcXs = _grind(orc, 4);
+        uint32[] memory orcXs;
+        (orcXs, req[3]) = _grind(orc, 4);
         (uint32 orcBest,) = _log("ORACLE   ", orcXs);
 
         (, , uint16 par, bytes memory tiles,,) = tm.getTrack(trial);
@@ -199,7 +232,125 @@ contract CalibrateTrialSim is Test {
                 )
             );
         }
+        if (_mode().winCondition != 2) _multipleBands(req);
         assertGt(uint256(1), 0, "apparatus");
+    }
+
+    // ------------------------------------------------ multiple-of-best bands
+    /// Smallest multiple (bps) at which an attempt with slowest finish `r`
+    /// passes: ceil(best * M / 1e4) >= r  <=>  M > (r - 1) * 1e4 / best.
+    function _minBps(uint16 r, uint256 best) internal pure returns (uint256) {
+        if (r == NEVER) return type(uint256).max;
+        return (uint256(r) - 1) * 10_000 / best + 1;
+    }
+
+    function _bpsStr(uint256 b) internal view returns (string memory) {
+        if (b == type(uint256).max) return "never";
+        return string.concat(vm.toString(b / 10_000), ".", b % 10_000 < 1000 ? "0" : "", vm.toString((b % 10_000) / 100), "x");
+    }
+
+    /// best (lowest) / worst (highest) required multiple of an arm.
+    function _reqRange(uint16[] memory r, uint256 best) internal pure returns (uint256 lo, uint256 hi) {
+        lo = type(uint256).max;
+        for (uint256 i; i < r.length; i++) {
+            uint256 b = _minBps(r[i], best);
+            if (b < lo) lo = b;
+            if (b > hi) hi = b;
+        }
+    }
+
+    function _bandsFor(string memory label, uint256 best, uint16[][4] memory req) internal view {
+        console2.log(string.concat("== MULTIPLE BANDS, best = ", label, " = ", vm.toString(best), " ticks (per race, 8/8)"));
+        string[4] memory arm = ["BLIND", "MEMORIZER", "INTENDED", "ORACLE"];
+        uint256[4] memory lo;
+        uint256[4] memory hi;
+        for (uint256 a; a < 4; a++) {
+            (lo[a], hi[a]) = _reqRange(req[a], best);
+            console2.log(string.concat("  ", arm[a], " required multiple best/worst ", _bpsStr(lo[a]), " / ", _bpsStr(hi[a])));
+        }
+        console2.log(string.concat("  IMPOSSIBLE  < 1.00x (on-chain InsaneMultiple; the optimum is ", vm.toString(best), ")"));
+        console2.log(string.concat("  BRUTAL      [", _bpsStr(lo[3]), ", ", _bpsStr(lo[2]), ")"));
+        uint256 hardTop = hi[2] < lo[1] ? hi[2] : lo[1];
+        if (lo[2] < hardTop) console2.log(string.concat("  HARD        [", _bpsStr(lo[2]), ", ", _bpsStr(hardTop), ")"));
+        else console2.log("  HARD        EMPTY");
+        if (hi[2] < lo[1]) console2.log(string.concat("  MEDIUM      [", _bpsStr(hi[2]), ", ", _bpsStr(lo[1]), ")  grind-proof"));
+        else console2.log("  MEDIUM      EMPTY (reference worst >= memorizer best: no grind-proof multiple)");
+        console2.log(string.concat("  EASY        [", _bpsStr(lo[1]), ", ", _bpsStr(lo[0]), ")"));
+        console2.log(string.concat("  TRIVIAL     >= ", _bpsStr(lo[0])));
+        console2.log("  PASS RATES (per race 8/8): multiple | blind | memorizer | intended | oracle");
+        for (uint256 mb = 10_000; mb <= 30_000; mb += 2_000) {
+            uint256 bar = (best * mb + 9_999) / 10_000;
+            string memory line = string.concat("  ", _bpsStr(mb));
+            for (uint256 a; a < 4; a++) {
+                uint256 n;
+                for (uint256 i; i < req[a].length; i++) if (req[a][i] != NEVER && req[a][i] <= bar) n++;
+                line = string.concat(line, " | ", vm.toString(n));
+            }
+            console2.log(line);
+        }
+    }
+
+    function _multipleBands(uint16[][4] memory req) internal {
+        (uint8 w, uint8 h, uint16 par, bytes memory tiles,, bytes memory starts) = tm.getTrack(trial);
+        uint256 opt = CampaignLib.optimalTicks(w, h, tiles, starts);
+        console2.log("trial speed-1 BFS par (TrackManager, informational)", par);
+        _bandsFor("OPT (TIME_BAR, CampaignLib.optimalTicks)", opt, req);
+        bytes memory script = vm.envOr("CAL_SCRIPT_HEX", _bfsScript(false));
+        _bandsFor("SCRIPT (poster script / near-perfect BFS script)", _validated(script), req);
+        _bandsFor("SCRIPT (speed-1 boost-free BFS script)", _validated(_bfsScript(true)), req);
+    }
+
+    function _validated(bytes memory script) internal view returns (uint256) {
+        (bool legal, bool fin, uint16 ticks,) = engine.validateScript(trial, script, CampaignLib.trialCfg(maxTicks, 0, 0, _mode()));
+        require(legal && fin, "script does not finish");
+        return ticks;
+    }
+
+    /// BFS path script over (cell) moving speed(current tile) per action (the
+    /// GhostPassRuleSim generator); avoidBoost treats speed >= 2 tiles as walls.
+    function _bfsScript(bool avoidBoost) internal view returns (bytes memory script) {
+        (uint8 w, uint8 h,, bytes memory t,, bytes memory starts) = tm.getTrack(trial);
+        uint256 n = uint256(w) * h;
+        int256[] memory prev = new int256[](n);
+        uint8[] memory act = new uint8[](n);
+        for (uint256 i; i < n; i++) prev[i] = -1;
+        uint256[] memory q = new uint256[](n);
+        uint256 s0 = uint256(uint8(starts[1])) * w + uint8(starts[0]);
+        prev[s0] = int256(s0);
+        uint256 qh;
+        uint256 qt;
+        q[qt++] = s0;
+        uint256 goal = type(uint256).max;
+        while (qh < qt && goal == type(uint256).max) {
+            uint256 c = q[qh++];
+            uint256 sp = uint8(t[c]) >> 4;
+            if (sp == 0) sp = 1;
+            for (uint8 d; d < 4; d++) {
+                int256 x = int256(c % w);
+                int256 y = int256(c / w);
+                if (d == 0) y -= int256(sp);
+                else if (d == 1) y += int256(sp);
+                else if (d == 2) x -= int256(sp);
+                else x += int256(sp);
+                if (x < 0 || y < 0 || x >= int256(uint256(w)) || y >= int256(uint256(h))) continue;
+                uint256 nc = uint256(y) * w + uint256(x);
+                uint8 b = uint8(t[nc]);
+                if (b & 1 != 0 || prev[nc] != -1) continue;
+                if (avoidBoost && (b >> 4) >= 2) continue;
+                prev[nc] = int256(c);
+                act[nc] = d;
+                q[qt++] = nc;
+                if (b & 4 != 0) {
+                    goal = nc;
+                    break;
+                }
+            }
+        }
+        require(goal != type(uint256).max, "no path");
+        uint256 len;
+        for (uint256 c = goal; c != s0; c = uint256(prev[c])) len++;
+        script = new bytes(len);
+        for (uint256 c = goal; c != s0; c = uint256(prev[c])) script[--len] = bytes1(act[c]);
     }
 
     function _passes(uint32[] memory xs, uint32 bar) internal pure returns (uint256 n) {

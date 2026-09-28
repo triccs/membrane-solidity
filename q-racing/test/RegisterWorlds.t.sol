@@ -7,7 +7,7 @@ pragma solidity ^0.8.26;
 // script/RegisterWorlds.s.sol calls, against a fresh TrackManager +
 // QRaceEngine + PetNFT + WorldCampaign stack, and asserts the resulting
 // world shape matches the spec: World 1 "Movement" (11 rungs, rootable,
-// Trial bar 750) and World 2 "Venturi" (4 rungs, not rootable, Trial bar
+// the lead-in Trial, bar 700 MEASURED 2026-09-28) and World 2 "Venturi" (4 rungs, not rootable, Trial bar
 // 600), sharing the 0x0A/0x0B venturi tracks, with neither world's Trial
 // track appearing in its own rung list. test_build_registers_verb_worlds
 // covers the two new-VERB worlds: World 3 "Jumping" (4 rungs, not rootable,
@@ -25,6 +25,7 @@ import {WorldBuilder} from "../script/WorldBuilder.sol";
 import {WorldRegistry, MS_WIN_EVENT_COUNT, MS_EV_DELIVER} from "../src/WorldRegistry.sol";
 import {WorldLoops, IWorldCampaignView} from "../src/WorldLoops.sol";
 import {Bytes} from "../src/Bytes.sol";
+import {CampaignLib} from "../src/CampaignLib.sol";
 
 contract RegisterWorldsTest is Test {
     TrackManager tm;
@@ -42,10 +43,43 @@ contract RegisterWorldsTest is Test {
         engine.setCaller(address(wc), true);
     }
 
+    /// W1's Trial is the 0x21 7J ladder behind the 4-cell lead-in corridor
+    /// (WorldBuilder.buildLeadLadder): goo | start | 4 road cells on row 1,
+    /// the drop, then the ladder byte-identical to _buildLadder(7, 0x21)
+    /// shifted 2 columns right; time-optimal finish 37 ticks (the bare
+    /// ladder: 33).
+    function test_w1_trial_is_the_lead_in_ladder() public {
+        uint256 trial = WorldBuilder.build(tm, wc).trial1;
+        _checkLeadIn(trial);
+        _checkLadderBody(trial, WorldBuilder._buildLadder(tm, 7, 0x21));
+    }
+
+    function _checkLeadIn(uint256 trial) internal view {
+        (uint8 w, uint8 h,, bytes memory t,, bytes memory starts) = tm.getTrack(trial);
+        assertEq(w, 9);
+        assertEq(h, 54);
+        assertEq(uint8(t[1 * 9 + 1]), 0x12, "goo behind the start");
+        assertEq(uint8(t[1 * 9 + 2]), 0x18, "start");
+        for (uint256 x = 3; x <= 5; x++) assertEq(uint8(t[1 * 9 + x]), 0x10, "lead-in corridor");
+        assertEq(uint8(t[2 * 9 + 5]), 0x10, "the drop");
+        assertEq(starts.length, 2, "one start");
+        assertEq(CampaignLib.optimalTicks(w, h, t, starts), 37, "time-optimal finish");
+    }
+
+    /// rows 2.. of the bare ladder == rows 3.. of the lead-in trial, 2 columns right
+    function _checkLadderBody(uint256 trial, uint256 bare) internal view {
+        (,, , bytes memory t,,) = tm.getTrack(trial);
+        (uint8 bw, uint8 bh,, bytes memory b,, bytes memory bs) = tm.getTrack(bare);
+        for (uint256 y = 2; y < bh; y++) {
+            for (uint256 x; x < bw; x++) assertEq(t[(y + 1) * 9 + x + 2], b[y * bw + x], "ladder body");
+        }
+        assertEq(CampaignLib.optimalTicks(bw, bh, b, bs), 33, "the bare ladder: 33 (= the BFS script)");
+    }
+
     function test_build_registers_both_worlds() public {
         WorldBuilder.BuildResult memory r = WorldBuilder.build(tm, wc);
 
-        // ---- World 1 "Movement": 11 rungs, rootable, bar 750 -------------
+        // ---- World 1 "Movement": 11 rungs, rootable, bar 700 -------------
         (
             uint256[] memory rungs1,
             uint256 trialTrack1,
@@ -58,10 +92,10 @@ contract RegisterWorldsTest is Test {
         assertEq(rungs1.length, 11, "world1 rung count");
         assertTrue(rootable1, "world1 rootable");
         assertTrue(live1, "world1 live");
-        // registerWorld's DEFAULT protocol tracks WorldCampaign's live
-        // TRIAL_BAR_X10 constant (700 as of finding #32's grind-hardening,
-        // not a value this script/test hardcodes) so it can never drift.
-        assertEq(trialBarX10_1, wc.TRIAL_BAR_X10(), "world1 trial bar (default, tracks the live constant)");
+        // W1 luck-proofing (2026-09-28, research/inverted-ghost.md §11): the
+        // lead-in trial carries its own MEASURED bar.
+        assertEq(trialBarX10_1, WorldBuilder.W1_TRIAL_BAR_X10, "world1 trial bar (lead-in trial, measured)");
+        assertEq(trialBarX10_1, 700);
         assertEq(trialDnf1, 100, "world1 trial dnf (default)");
         assertEq(trialMaxTicks1, 0, "world1 trial maxTicks (engine default)");
         assertEq(trialTrack1, r.trial1, "world1 trial track id");

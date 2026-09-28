@@ -23,7 +23,8 @@ campaign goes live.
    Treasury) and MANIFEST. The script asserts library links, rules v1,
    BrainStore writer, every hook/caller (`_assertWired`) and 16 owners.
    Measured: docs/MAINNET_DEPLOY_RUNBOOK.md §1.
-2. RegisterWorlds.s.sol — registers W1 Movement (bar 650), W2 Venturi
+2. RegisterWorlds.s.sol — registers W1 Movement (lead-in trial, bar 700
+   MEASURED 2026-09-28 — research/inverted-ghost.md §11), W2 Venturi
    (600), W3 Jumping (600 MEASURED, ungrindable), W4 Shooting (700
    MEASURED), W5 Delivery (registered via
    `wc.registerWorldMode(rungs5, w5Trial, false, 12, 100, 44, w5Mode)`
@@ -102,7 +103,17 @@ campaign goes live.
 
 - Certified buds can never train (PetGraduated/BudIsCertified guards).
 - Trial tracks are never rungs (registration revert).
-- Trial bar 650 (grind-proof, finding #32); venturi world 600.
+- W1 Trial = the lead-in 7J ladder (`WorldBuilder.buildLeadLadder(7, 0x21,
+  4)`), bar 700 (`WorldBuilder.W1_TRIAL_BAR_X10`), MEASURED 2026-09-28
+  (research/inverted-ghost.md §11, test/W1TrialGrindSim.t.sol, 8 tabular
+  seeds x 40 Trials): on the old bare ladder (bar 650) single-rung tabular
+  memorizers certified (3J 5/8 seeds, 6J 4/8, 7J 3/8, 8J 4/8) and no bar
+  separated them; on the lead-in trial all 48 memorizers pass 0/1920
+  (best mean 803), the curriculum certifies 7/8 seeds 40/40 (worst 661),
+  Genesis ladder-founder buds 199/200. WorldCampaign.TRIAL_BAR_X10 (650) is
+  the registerWorld() default for other callers. Venturi world 600 — FLAG:
+  W2 has the same single-rung memorizer hole (§11.4; one-rung venturi
+  memorizers 40/40 on 9/10 seeds), not yet fixed.
 - Bud carIds keccak-derived — disjoint from PetNFT ids, GHOST_BASE,
   rival ids (the engine id space is GLOBAL across caller contracts).
 

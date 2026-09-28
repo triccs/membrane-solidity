@@ -6,6 +6,7 @@ import {WorldRegistry} from "../src/WorldRegistry.sol";
 import {CommunityCampaign} from "../src/CommunityCampaign.sol";
 import {InvertedGhost, IIGRegistry, IIGPublisher, IIGTracks, IIGPetNFT, IIGBuds} from "../src/InvertedGhost.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
+import {CampaignLib} from "../src/CampaignLib.sol";
 
 abstract contract IGBase is CommunityBase {
     uint256 constant FEE = 5e18;        // 5 CDT per bud
@@ -15,6 +16,12 @@ abstract contract IGBase is CommunityBase {
     uint8 constant BRAIN = 2;
     uint8 constant FEE_CDT = 0;
     uint8 constant FEE_BYTES = 1;
+    /// TIME_BAR / SCRIPTED difficulty (owner ruling 2026-09-28): a MULTIPLE of
+    /// the best time, scored per race (every race within ceil(best * M)).
+    /// 5.00x of the QMGOO-variant trials' optimum (10 ticks -> a 50-tick
+    /// per-race bar, inside the 60-tick budget): a 96-race raised bud clears
+    /// it 8/8, an untrained bud DNFs.
+    uint16 constant MULT = 50_000;
     uint256 trialT;
     uint32 open;
 
@@ -22,14 +29,14 @@ abstract contract IGBase is CommunityBase {
         super.setUp();
         trialT = _publish(carol, 20);
         vm.prank(carol);
-        // TIME_BAR ghost = the world's Trial bar: mean finish steps*10 <= 400
-        // (a raised bud clears it — CommunityCampaignTest measured 361 — an
-        // untrained bud DNFs at the 100 sentinel -> 1000).
+        // The registered bar (400) serves BRAIN ghosts (+ the sanity band); a
+        // TIME_BAR ghost is MULT x the trial's optimal time, per race.
         open = reg.registerOpenWorld(trialT, 400, 100, 60, "Carol's Boss");
     }
 
     function _spec(uint8 kind) internal pure returns (InvertedGhost.GhostSpec memory s) {
         s.kind = kind;
+        if (kind != BRAIN) s.multipleBps = MULT;
     }
 
     function _terms(uint8 asset, uint256 fee, uint16 ownerBps) internal pure returns (InvertedGhost.Terms memory t) {
@@ -87,14 +94,17 @@ contract InvertedGhostTest is IGBase {
         ig.enroll(entryA);
         ig.enroll(entryB);
 
-        uint256 pet = _pet(bob, _publish(bob, 22), 64);
+        // the pet was raised on the trial layout off-campaign (bob's own copy;
+        // the documented pet-brain residual, §6): a per-race bar asks for a
+        // CONSISTENT bud — a flip-22 pet DNFs ~1 race in 8 here (means 23-25).
+        uint256 pet = _pet(bob, _publish(bob, 20), 64);
         bytes32 petBefore = _brainHash(pet);
         uint256 bob0 = cdt.balanceOf(bob);
         vm.prank(bob);
         cc.budFromPet(entryA, 0, pet, 4242);
         assertEq(bob0 - cdt.balanceOf(bob), FEE, "bud fee pulled");
         {
-            uint256 pet2 = _pet(dave, _publish(dave, 23), 64);
+            uint256 pet2 = _pet(dave, _publish(dave, 20), 64); // also raised on the trial layout
             vm.prank(dave);
             cc.budFromPet(entryB, 0, pet2, 77);
         }
@@ -105,9 +115,9 @@ contract InvertedGhostTest is IGBase {
 
         _train(bob, entryA, 0, 96);
         {
-            (uint32 wins, bool cert) = _ghostTrial(bob, entryA, 0);
-            emit log_named_uint("entry A races under the bar /8", wins);
-            assertTrue(cert, "raised bud beats the TIME_BAR ghost");
+            // per race (every race within the bar): an odd slow race fails an
+            // attempt, so the bud takes the free retries any player has
+            assertTrue(this.retryTrial(bob, entryA, 4), "raised bud beats the TIME_BAR ghost");
             (uint32 we, address wp) = _winner();
             assertEq(we, entryA, "first lineage to certify wins");
             assertEq(wp, bob);
@@ -122,13 +132,49 @@ contract InvertedGhostTest is IGBase {
         assertEq(_brainHash(pet), petBefore, "parent pet brain unchanged");
     }
 
+    /// Free ghost-trial retries until certified (external: keeps the e2e
+    /// test's via_ir stack layout); certified = every race within the bar.
+    function retryTrial(address who, uint32 world, uint256 tries) external returns (bool cert) {
+        uint32 wins;
+        (,, uint16 bar) = ig.ghostDifficulty(open);
+        emit log_named_uint("per-race time bar (ticks)", bar);
+        for (uint256 i; i < tries && !cert; i++) {
+            vm.prank(who);
+            cc.commitGhostTrial(world, 0);
+            (,, uint64 tb,,) = cc.budDetail(who, world, 0);
+            vm.roll(uint256(tb) + 1);
+            uint32 mean;
+            (, wins, mean, cert) = cc.settleGhostTrial(who, world, 0);
+            emit log_named_uint("races within the time bar /8", wins);
+            emit log_named_uint("  meanX10 (DNF = 100)", mean);
+        }
+        if (cert) assertEq(wins, 8, "certified = every race within the time bar");
+    }
+
     function _checkTerms() internal view {
         (bool posted, address poster, uint8 kind, uint16 par, address ft, uint256 fa, uint16 ob,,,,,) =
             ig.challengeInfo(open);
         assertTrue(posted);
         assertEq(poster, carol);
         assertEq(kind, TIME_BAR);
-        assertGt(par, 0, "trial BFS par recorded as the TIME_BAR reference");
+        assertGt(par, 0, "trial BFS par recorded");
+        _checkDifficulty(par);
+        _checkTermsTail(ft, fa, ob);
+    }
+
+    /// The difficulty: MULT x the trial's time-optimal finish, per race.
+    function _checkDifficulty(uint16 par) internal view {
+        (uint16 best, uint16 mult, uint16 bar) = ig.ghostDifficulty(open);
+        (uint8 w, uint8 h,, bytes memory tiles,, bytes memory starts) = tm.getTrack(trialT);
+        assertEq(best, CampaignLib.optimalTicks(w, h, tiles, starts), "best = optimalTicks");
+        assertGe(best, par, "no boost pads on QMGOO: the optimum is at least the speed-1 par");
+        assertEq(mult, MULT);
+        assertEq(bar, (uint256(best) * MULT + 9_999) / 10_000, "bar = ceil(best * multiple)");
+        (,,, uint16 gBar) = ig.ghostTrialOf(open);
+        assertEq(gBar, bar, "CommunityCampaign reads the same bar");
+    }
+
+    function _checkTermsTail(address ft, uint256 fa, uint16 ob) internal view {
         assertEq(ft, address(cdt));
         assertEq(fa, FEE);
         assertEq(ob, OWNER_BPS);
@@ -334,7 +380,9 @@ contract InvertedGhostGuardsTest is IGBase {
         vm.expectRevert(InvertedGhost.NotOpenWorld.selector);
         ig.postChallenge(normal, _spec(TIME_BAR), _terms(FEE_CDT, 0, 0));
 
-        // on-chain SANITY BAND for the bar (QMGOO: par 10, vmax 1, so bar in [100, dnf*10))
+        // on-chain SANITY BAND for the REGISTERED bar — BRAIN ghosts only now
+        // (QMGOO: par 10, vmax 1, so bar in [100, dnf*10)); it reverts before
+        // the source is resolved. TIME_BAR ignores the registered bar.
         vm.warp(1_800_000_000 + 1 days); // fresh Workshop daily publish cap (5/day)
         uint256 t3 = _publish(carol, 23);
         uint256 t4 = _publish(carol, 97);
@@ -344,18 +392,15 @@ contract InvertedGhostGuardsTest is IGBase {
         uint32 impossible = reg.registerOpenWorld(t4, 99, 100, 60, "faster than physics");
         uint32 badDnf = reg.registerOpenWorld(t5, 100, 10, 60, "finish worse than DNF");
         vm.expectRevert(abi.encodeWithSelector(InvertedGhost.InsaneBar.selector, uint32(1000), uint16(100), uint16(10)));
-        ig.postChallenge(tooEasy, _spec(TIME_BAR), _terms(FEE_CDT, 0, 0));
+        ig.postChallenge(tooEasy, _spec(BRAIN), _terms(FEE_CDT, 0, 0));
         vm.expectRevert(abi.encodeWithSelector(InvertedGhost.InsaneBar.selector, uint32(99), uint16(100), uint16(10)));
-        ig.postChallenge(impossible, _spec(TIME_BAR), _terms(FEE_CDT, 0, 0));
+        ig.postChallenge(impossible, _spec(BRAIN), _terms(FEE_CDT, 0, 0));
         vm.expectRevert(abi.encodeWithSelector(InvertedGhost.InsaneBar.selector, uint32(100), uint16(10), uint16(10)));
-        ig.postChallenge(badDnf, _spec(TIME_BAR), _terms(FEE_CDT, 0, 0));
+        ig.postChallenge(badDnf, _spec(BRAIN), _terms(FEE_CDT, 0, 0));
+        // ...while a TIME_BAR ghost on the same world is a multiple of the optimum
+        ig.postChallenge(tooEasy, _spec(TIME_BAR), _terms(FEE_CDT, 0, 0));
         vm.stopPrank();
-        // boundary: bar == par*10/vmax is legal (the hardest physically possible)
-        uint256 t6 = _publish(carol, 123);
-        vm.prank(carol);
-        uint32 edge = reg.registerOpenWorld(t6, 100, 100, 60, "par-perfect");
-        vm.prank(carol);
-        ig.postChallenge(edge, _spec(TIME_BAR), _terms(FEE_CDT, 0, 0));
+        _multipleGuards();
 
         // owner fee of exactly 100% is legal
         uint256 t7 = _publish(carol, 136);
@@ -369,6 +414,50 @@ contract InvertedGhostGuardsTest is IGBase {
         vm.prank(carol);
         vm.expectRevert(InvertedGhost.AlreadyPosted.selector);
         ig.postChallenge(open, _spec(TIME_BAR), _terms(FEE_CDT, 0, 0));
+    }
+
+    /// MULTIPLE-OF-BEST-TIME sanity (owner ruling 2026-09-28): < 1.00x of the
+    /// time-optimal finish is impossible; a bar at/over the tick budget is no
+    /// time requirement; BRAIN (registered bar) must leave the multiple 0.
+    function _multipleGuards() internal {
+        uint256 t6 = _publish(carol, 123); // (the Workshop cap is 5 publishes/day)
+        vm.startPrank(carol);
+        uint32 edge = reg.registerOpenWorld(t6, 400, 100, 60, "optimum-perfect");
+        uint32 slack = reg.registerOpenWorld(t6, 400, 100, 60, "budget");
+        uint16 best = _opt(t6);
+        InvertedGhost.GhostSpec memory s = _spec(TIME_BAR);
+        s.multipleBps = 9_999; // just under the optimum
+        vm.expectRevert(abi.encodeWithSelector(InvertedGhost.InsaneMultiple.selector, uint16(9_999), best));
+        ig.postChallenge(edge, s, _terms(FEE_CDT, 0, 0));
+        s.multipleBps = 0; // unset is not a multiple
+        vm.expectRevert(abi.encodeWithSelector(InvertedGhost.InsaneMultiple.selector, uint16(0), best));
+        ig.postChallenge(edge, s, _terms(FEE_CDT, 0, 0));
+        s = _spec(BRAIN);
+        s.multipleBps = 10_000; // BRAIN is untimed
+        vm.expectRevert(abi.encodeWithSelector(InvertedGhost.InsaneMultiple.selector, uint16(10_000), uint16(0)));
+        ig.postChallenge(edge, s, _terms(FEE_CDT, 0, 0));
+        // a bar at the 60-tick budget: no time requirement at all
+        s = _spec(TIME_BAR);
+        s.multipleBps = uint16((uint256(60) * 10_000 + best - 1) / best); // ceil -> bar >= 60
+        vm.expectRevert(abi.encodeWithSelector(InvertedGhost.InsaneMultiple.selector, s.multipleBps, best));
+        ig.postChallenge(slack, s, _terms(FEE_CDT, 0, 0));
+        // boundary: exactly 1.00x (a perfect run every race) is legal
+        s.multipleBps = 10_000;
+        ig.postChallenge(edge, s, _terms(FEE_CDT, 0, 0));
+        vm.stopPrank();
+        _checkPerfect(edge, best);
+    }
+
+    function _opt(uint256 trackId) internal view returns (uint16) {
+        (uint8 w, uint8 h,, bytes memory tiles,, bytes memory starts) = tm.getTrack(trackId);
+        return CampaignLib.optimalTicks(w, h, tiles, starts);
+    }
+
+    function _checkPerfect(uint32 world, uint16 best) internal view {
+        (uint16 b, uint16 m, uint16 bar) = ig.ghostDifficulty(world);
+        assertEq(b, best);
+        assertEq(m, 10_000);
+        assertEq(bar, best, "1.00x = the optimal time itself");
     }
 
     /// The documented exploit guards.

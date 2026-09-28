@@ -15,12 +15,14 @@ pragma solidity ^0.8.26;
         rungs  = ROOKIE, 1J(0xA1), 3J(0xB2), 6-ladder GRR pool
                  (salts 0x60+i*7, i=0..5), 2 line-spread/venturi rungs
                  (0x0A, 0x0B — the M4 rung, finding #24)
-        trial  = a 7J ladder (salt 0x21), never a rung
-        protocol = DEFAULT (WorldCampaign.TRIAL_BAR_X10 — currently 650
-                   post finding #32's grind-hardening, dnf 100, maxTicks
-                   engine-default; this script calls the convenience
-                   registerWorld() so it tracks the live constant instead
-                   of hardcoding a bar)
+        trial  = the 7J ladder (salt 0x21) behind a 4-cell lead-in
+                 corridor (WorldBuilder.buildLeadLadder), never a rung
+        protocol = bar 700 MEASURED (WorldBuilder.W1_TRIAL_BAR_X10,
+                   2026-09-28 luck-proofing, research/inverted-ghost.md §11:
+                   on the bare ladder single-rung memorizers certified at
+                   650; on the lead-in trial 0/1920 memorizer attempts pass,
+                   the curriculum certifies 7/8 seeds 40/40), dnf 100,
+                   maxTicks engine-default (registerWorldFull)
 
     World 2 "Venturi" (NOT rootable — buds must branch in from a certified
     World-1 bud, finding #25's "branch-and-raise" path):
@@ -187,7 +189,7 @@ contract RegisterWorlds is Script {
         console.log("  venturi 0x0B    ", r.venturiB);
         console.log("  venturi 0x0E    ", r.venturiE);
         console.log("  venturi 0x2D    ", r.venturi2D);
-        console.log("  trial1 7J 0x21  ", r.trial1);
+        console.log("  trial1 lead-in 7J 0x21", r.trial1);
         console.log("  trial2 venturi 0x0C", r.trial2);
 
         console.log("== world 3 (Jumping) tracks ==");
