@@ -6,9 +6,10 @@ import {ITreasurySink} from "./Treasury.sol";
 
 /// The slice of the Membrane Transmuter (contracts/Transmuter.sol) this adapter
 /// drives, declared locally so the q-racing build never pulls the protocol tree
-/// in. Signatures copied from Transmuter.sol (enterVault ~:1291, exitVault
-/// ~:1570, userStakeCdt ~:2414, WithdrawAs ~:624 — PROPORTIONAL=0, CDT=1,
-/// PAIRED=2). NOT a mock: any change there must be mirrored here.
+/// in. Signatures copied from Transmuter.sol (enterVault, exitVault,
+/// userTranches, userStakeCdt, claimRefill, pairedScale; WithdrawAs
+/// PROPORTIONAL=0, CDT=1, PAIRED=2). NOT a mock: any change there must be
+/// mirrored here.
 interface ITransmuterVault {
     function enterVault(
         address recipient,
@@ -31,107 +32,110 @@ interface ITransmuterVault {
 
     function userTranches(address user, bytes32 asset, bool junior) external view returns (uint256);
     function userStakeCdt(address user, bytes32 asset, bool junior) external view returns (uint256);
+    function claimRefill(bytes32 asset) external returns (uint256);
+    function pairedScale() external view returns (uint256);
+    function cdt() external view returns (address);
 }
 
 /// @title TransmuterSenioritySink — the Treasury's protocol-owned USDC position
 /// @notice Owner ruling 2026-09-27: the Treasury's idle USDC goes into the
-///         Membrane Transmuter "untranched" = FULLY SENIOR on EVERY listed
-///         tranche asset (junior=false for all entries). The Transmuter has no
-///         untranched deposit entry point (enterVault requires >= 1 tranche
-///         entry), so this adapter expresses "untranched" as an EQUAL SPLIT of
-///         each deposit across the owner-listed tranche assets, all senior
-///         (the last asset absorbs the rounding remainder). Pro-rata to live
-///         senior totals was the alternative; equal split needs no extra reads
-///         and cannot be steered by other depositors — FLAGGED for review.
+///         Membrane Transmuter UNTRANCHED — which the Transmuter now implements
+///         natively as a GLOBAL SENIOR position (`enterVault` with empty
+///         tranche arrays; membrane `docs/GLOBAL-SENIOR-TRANCHE-DESIGN.md`):
+///         senior on every collateral asset in proportion to the senior
+///         revenue it pays, extending to new assets automatically. No asset
+///         list, no split, and no onboarding asset can block a harvest.
 ///
 ///         Only the Treasury may deposit/claim. The position is held BY THIS
-///         CONTRACT (enterVault recipient = address(this)), which the Treasury
-///         deploys/lists and which has no withdrawal path other than yield —
+///         CONTRACT, which has no withdrawal path other than yield —
 ///         protocol-owned liquidity by construction.
 ///
-///         YIELD = share-price appreciation over principal, per asset:
-///         value = userStakeCdt(this, asset, false); excess = value - principal;
-///         claimYield exits exactly the shares worth `excess` (floor) as PAIRED
-///         (USDC) and forwards the received USDC to the Treasury.
+///         UNITS: the Transmuter keeps tranche value in CDT (18-dec) units and
+///         scales USDC by `pairedScale` (1e12). `principal` is therefore in
+///         CDT units: `usdc deposited × pairedScale`.
 ///
-/// FLAGS (the Transmuter side, NOT modified here):
-///   1. No untranched / "senior on everything" entry point exists; this
-///      adapter's equal-split is the stand-in.
-///   2. enterVault sums fundsCdt + fundsPaired RAW (Transmuter.sol STEP 1/4)
-///      and exitVault pays `stake` units — the USDC (6-dec) vs CDT (18-dec)
-///      unit convention inside tranche accounting must be confirmed before
-///      this adapter goes live (the adapter reads its own USDC balance delta
-///      on claim, so a unit mismatch cannot over-credit the Treasury, but it
-///      would mis-size `excess`).
-///   3. Senior exits revert AssetInOnboarding while an asset is onboarding
-///      (_requireExitPermitted); claimYield skips nothing — a single
-///      onboarding asset reverts the whole harvest. List only onboarded assets.
-///   4. The position also accrues Lender-class POINTS on exit
-///      (_realizeAppreciation) credited to this adapter — unclaimed/unused.
+///         YIELD = share-price appreciation over principal:
+///         excess = userStakeCdt(this, GLOBAL_SENIOR, false) − principal;
+///         claimYield burns exactly the shares worth `excess` (floor) as PAIRED
+///         (USDC) and forwards the USDC it actually received to the Treasury.
+///
+///         HAIRCUT REFILL: after a global-senior haircut the refill is paid in
+///         CDT; `reinvestRefill` (permissionless) claims it and re-enters it
+///         untranched WITHOUT raising principal — it restores lost value, so it
+///         surfaces as yield only once the position is back above principal.
+///
+/// FLAG (unchanged): the position accrues Lender-class POINTS on exit
+///         (_realizeAppreciation), credited to this adapter — unclaimed/unused.
 contract TransmuterSenioritySink is ITreasurySink {
+    /// Transmuter tranche key of the untranched position
+    /// (`MembraneConstants.GLOBAL_SENIOR_KEY`).
+    bytes32 public constant GLOBAL_SENIOR = bytes32(type(uint256).max);
     uint8 internal constant WITHDRAW_AS_PAIRED = 2;
 
     ITransmuterVault public immutable transmuter;
     IERC20 public immutable usdc;
+    IERC20 public immutable cdt;
     address public immutable treasury;
+    uint256 public immutable pairedScale;
 
-    bytes32[] internal _assets;             // listed tranche assets (all SENIOR)
-    mapping(bytes32 => uint256) public principal; // USDC principal per asset
+    uint256 public principal; // CDT units
 
     error NotTreasury();
-    error NoAssets();
 
-    constructor(ITransmuterVault _transmuter, IERC20 _usdc, address _treasury, bytes32[] memory assets_) {
-        if (assets_.length == 0) revert NoAssets();
+    /// Only USDC is deposited. CDT is read FROM the Transmuter (never passed
+    /// in) because the one CDT flow — the haircut refill `claimRefill` pays —
+    /// must be re-approved to that same Transmuter's CDT.
+    constructor(ITransmuterVault _transmuter, IERC20 _usdc, address _treasury) {
         transmuter = _transmuter;
         usdc = _usdc;
         treasury = _treasury;
-        _assets = assets_;
+        cdt = IERC20(_transmuter.cdt());
+        pairedScale = _transmuter.pairedScale();
     }
 
-    function assets() external view returns (bytes32[] memory) {
-        return _assets;
-    }
-
-    /// Pull `amount` USDC from the Treasury and enter it SENIOR on every listed
-    /// asset, equal split.
+    /// Pull `amount` USDC from the Treasury and enter it as a global senior
+    /// position.
     function deposit(uint256 amount) external {
         if (msg.sender != treasury) revert NotTreasury();
         require(usdc.transferFrom(msg.sender, address(this), amount), "usdc");
-        uint256 n = _assets.length;
-        bool[] memory junior = new bool[](n); // all false = SENIOR
-        uint256[] memory amts = new uint256[](n);
-        uint256 each = amount / n;
-        for (uint256 i; i < n; i++) {
-            amts[i] = i + 1 == n ? amount - each * (n - 1) : each;
-            principal[_assets[i]] += amts[i];
-        }
+        principal += amount * pairedScale;
         require(usdc.approve(address(transmuter), amount), "approve");
-        transmuter.enterVault(address(this), 0, amount, _assets, junior, amts, bytes32(0));
+        transmuter.enterVault(
+            address(this), 0, amount, new bytes32[](0), new bool[](0), new uint256[](0), bytes32(0)
+        );
     }
 
-    /// Exit the appreciation above principal on every asset as USDC and send it
-    /// to the Treasury. Returns the USDC forwarded.
+    /// Exit the appreciation above principal as USDC and send it to the
+    /// Treasury. Returns the USDC forwarded.
     function claimYield() external returns (uint256 sent) {
         if (msg.sender != treasury) revert NotTreasury();
-        uint256 n = _assets.length;
-        bytes32[] memory one = new bytes32[](1);
-        bool[] memory senior = new bool[](1);
-        uint256[] memory vt = new uint256[](1);
-        uint256 before = usdc.balanceOf(address(this));
-        for (uint256 i; i < n; i++) {
-            bytes32 a = _assets[i];
-            uint256 value = transmuter.userStakeCdt(address(this), a, false);
-            uint256 p = principal[a];
-            if (value <= p) continue;
-            uint256 shares = transmuter.userTranches(address(this), a, false);
+        uint256 value = transmuter.userStakeCdt(address(this), GLOBAL_SENIOR, false);
+        uint256 p = principal;
+        if (value > p) {
+            uint256 shares = transmuter.userTranches(address(this), GLOBAL_SENIOR, false);
             uint256 burn = (value - p) * shares / value; // floor: never dips principal
-            if (burn == 0) continue;
-            one[0] = a;
-            vt[0] = burn;
-            transmuter.exitVault(address(this), address(this), one, senior, vt, WITHDRAW_AS_PAIRED);
+            if (burn > 0) {
+                bytes32[] memory a = new bytes32[](1);
+                a[0] = GLOBAL_SENIOR;
+                uint256[] memory vt = new uint256[](1);
+                vt[0] = burn;
+                uint256 before = usdc.balanceOf(address(this));
+                transmuter.exitVault(address(this), address(this), a, new bool[](1), vt, WITHDRAW_AS_PAIRED);
+                sent = usdc.balanceOf(address(this)) - before;
+            }
         }
-        sent = usdc.balanceOf(address(this)) - before;
         if (sent > 0) require(usdc.transfer(treasury, sent), "usdc");
+    }
+
+    /// Permissionless: claim any global-senior haircut refill (paid in CDT)
+    /// and re-enter it untranched. Principal is NOT raised — the refill
+    /// replaces value the position lost.
+    function reinvestRefill() external returns (uint256 got) {
+        got = transmuter.claimRefill(GLOBAL_SENIOR);
+        if (got == 0) return 0;
+        require(cdt.approve(address(transmuter), got), "approve");
+        transmuter.enterVault(
+            address(this), got, 0, new bytes32[](0), new bool[](0), new uint256[](0), bytes32(0)
+        );
     }
 }
