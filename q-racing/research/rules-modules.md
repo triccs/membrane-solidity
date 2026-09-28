@@ -278,7 +278,8 @@ only its own kind (`KindOpsFailed`). `test/RulesModules.t.sol`: registerKind is
 permissionless; `rulesAuthor` recorded.
 
 **Sizes after the change** (runtime, EIP-170 24,576): BrainStore 22,765 B
-(1,811 B headroom; was 20,724), QRaceEngine 11,466 (initcode incl. the store
+(1,811 B headroom; was 20,724; 23,334 B / 1,242 headroom after duel-brain
+inheritance, `_inheritDuel`, owner ruling 2026-09-28), QRaceEngine 11,466 (initcode incl. the store
 35,220 < 49,152), QRaceRunner 19,305, TDLearner 10,719, BrainLearner 9,700
 (unchanged).
 
