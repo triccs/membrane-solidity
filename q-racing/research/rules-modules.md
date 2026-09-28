@@ -3,7 +3,9 @@
 Owner direction (2026-09-27): **moddability on a live game** — brains must
 outlive rule changes, and new actions/verbs must ship without redeploying brain
 storage. Owner ruling (same day): **rules-module registration is
-PERMISSIONLESS**. This memo records the architecture that shipped with the
+PERMISSIONLESS**. Owner ruling 2026-09-28: **learners and brain kinds are
+permissionless too** (§4b) — rules, learners and kinds are all open, and all
+are protected by the same thing: bud-binding. This memo records the architecture that shipped with the
 EIP-170 split of `QRaceEngine`, its trust model and invariant, the measured gas,
 and what a v2 (new action, new brain kind) looks like — with the SCRIPTED ghost
 as the worked example.
@@ -18,7 +20,8 @@ The code is now split by **role**, and the split doubles as the mod boundary:
 | --- | --- | ---: |
 | `QRaceEngine` | orchestrator: auth, rules registry + per-car binding, LastRace, every external entry point (brain views/ops forwarded verbatim) | 11,123 |
 | `BrainStore` | PERMANENT home of every brain (tabular Q, NN words + kind, duel brains + record, scripts). Non-upgradeable, no rules. Created by the engine (its writer); owner = engine deployer | 19,386 |
-| `BrainLearner` (lib, linked into BrainStore) | the brains' learning rule (TD(0) reverse pass, NN train steps, reward table) — runs in the store's own storage | 9,700 |
+| `BrainLearner` (lib, linked into BrainStore) | v1's learning rule (TD(0) reverse pass, NN train steps, reward table) — runs in the store's own storage (the protocol's trusted path) | 9,700 |
+| `TDLearner` (contract, §4b) | the same rule as a PURE/VIEW permissionless learner returning a diff — the reference/template third-party learners fork | see §4b |
 | `QRaceRunner` (lib) | race orchestration: setup, module call, ranking, learn/commit, LastRace + `RaceReplay`, resumable begin/step/finish, script validation | 22,849 |
 | `QRaceCkpt` (lib) | checkpoint codec of resumable races (SSTORE2 blobs) | 4,368 |
 | `QRulesV1` (lib) | **rules version 1** = today's exact tick rules (observe, choose incl. NN forward, fire/jump/dodge, L2 plot/carry/ram/draft, contention, tile effects) | 23,524 |
@@ -39,7 +42,9 @@ caller ──runRace──▶ QRaceEngine ──DELEGATECALL──▶ QRaceRunne
                                    │              qWord / duelBrain; writes NOTHING)
                                    ├─ rank; verify car set/ids; recompute write gate
                                    ├─CALL─▶ BrainStore.learn(image) ─DELEGATECALL─▶ BrainLearner.train
-                                   │        (training races only; in-place SLOAD/SSTORE, old semantics)
+                                   │        (training races, v1 / no learner; in-place SLOAD/SSTORE)
+                                   │   or ─STATICCALL─▶ learnerOf[v].learn(image) → diff (30M cap)
+                                   │        ─CALL─▶ BrainStore.applyLearned(v, writable ids, diff)
                                    ├─CALL─▶ BrainStore.commitDuels(overlay)   (in-race duel learning)
                                    └─ LastRace + emit RaceReplay (engine address)
 ```
@@ -88,6 +93,16 @@ Hence (owner rationale): a pet only ever runs under a new world's rules as a
 BUD (`budFromPet`/`budFromBud` copy the parent into a fresh keccak id) and
 wagers race frozen clones, so a bad module can at worst corrupt its own world's
 buds — never an existing pet.
+
+**The same argument now covers learners and brain kinds (§4b).** All three
+extension points are permissionless, append-only, codehash-pinned and
+gas-capped, and none of them ever gets write power: modules and learners are
+STATICCALLed; a learner's output is a DIFF that the BrainStore itself filters
+by the binding (`carRules(id) == version`, re-read from the engine — not
+trusted from the writer), and a kind codec's output only ever lands on the one
+car a world asked for, which must be bound to a version >= 2. So the worst an
+experimental rules module + learner + kind can do is corrupt the buds of the
+worlds that chose to pin that version.
 
 **Invariant tests** (`test/RulesModules.t.sol`):
 `test_other_version_never_writes_a_v1_pet` (v2 training/duel races leave a v1
@@ -155,23 +170,118 @@ store) is CLOSED by §4a.
 - `Brains.ext` (carId => key => word) + `extWord` view: extension storage for a
   future kind whose state does not fit `nnW`, written only by a registered
   learner/codec, readable by rules modules.
-- Trust: a learner/codec is DELEGATECALLed with the store's full write power,
-  so registration is owner-only. That adds no power the owner lacks — the
-  store owner can already `setWriter` any address. Rules modules stay
-  permissionless and write nothing; the write gate (`Sim.writable`, recomputed
-  by the runner from the binding) is what a learner must honour, exactly as
-  `BrainLearner.applyQUpdates` does. Review a learner like a writer.
+- ~~Trust: a learner/codec is DELEGATECALLed with the store's full write
+  power, so registration is owner-only.~~ SUPERSEDED 2026-09-28 by §4b:
+  learners and codecs are pure/view, registration is permissionless.
 - Tests: `test/BrainStorePlug.t.sol` — guards; a registered v2 learner runs
   for v2 races only, never touches a v1 car in a mixed v2 field, and a version
   without one falls back to TD; a 12-wide kind 5 with a codec supports
   set / reset / bud / exact clone / mutation / weight import.
 
-**How a v2 adds a brain kind now:** (1) `registerKind(k, out)`; (2) deploy the
-kind codec and the v2 learner, owner `setKindOps(k, codec)` +
-`setLearner(v2, learner)`; (3) register the v2 rules module (permissionless);
-(4) worlds pin v2 (§7.1); buds enter kind k via `promoteHeads` or
-`setBrainKind`. No BrainStore redeploy. Runtime sizes after the change:
-BrainStore 20,724 B (3,852 B headroom).
+**How a v2 adds a brain kind now:** (1) register the v2 rules module
+(`registerRules`, permissionless — you become `rulesAuthor(v2)`); (2)
+`registerKind(k, out)` (permissionless — you become `kindAuthor(k)`); (3)
+deploy the pure kind codec and the pure v2 learner, `setKindOps(k, codec)` +
+`setLearner(v2, learner)` (as the kind's / version's registrant); (4) worlds
+pin v2 (§7.1); buds (bound to v2 first) enter kind k via `promoteHeads` or
+`setBrainKind`. No BrainStore redeploy, no owner involvement.
+
+## 4b. Permissionless PURE learners + kind codecs (owner ruling 2026-09-28)
+
+Owner ruling: open `setLearner` / `setKindOps` (and `registerKind`) to
+anyone, for the same reason rules modules are permissionless — pets only enter
+a version's world as BUDS, so experimental learning logic cannot poison core
+brains. Made safe BY CONSTRUCTION:
+
+**Learners are PURE/VIEW.** `ILearner.learn(address store, uint256 simPtr,
+uint256 len) view returns (uint256[] diff)` is STATICCALLed by the race runner
+(`QRaceBase.imgLearn`) after every TRAINING race of its version, with the race
+memory image (history, rewards inputs, `Sim.order`, `Sim.writable`, NN models)
+as trailing calldata; it reads current brain words through the store's views
+(`qWord`, `getNNBrain`, `extWord`). It returns a flat DIFF of 3-word records
+`[carId, tag << 248 | key, value]`: tag 1 = tabular Q row (key = state hash;
+the store sets the seen bit and pushes `qStates` at first sight), tag 2 = NN
+word (key < the car's current `nnW` length), tag 3 = extension word.
+
+**The store filters every record** (`BrainStore.applyLearned(version, ids,
+diff)`, writers only): applied only if the car is in `ids` (the race's writable
+ids, taken by the runner from the caller's `carIds`, never from the image),
+is bound to `version` in the ENGINE's binding (`binder.carRules(id) ==
+version`, re-read by the store) and is not scripted; unknown tags and
+out-of-range keys are skipped. A v1/core brain, another version's brain, or a
+same-version bud outside the race can never be written — the attempt is a
+no-op.
+
+**Registration.**
+- `setLearner(version, learner)`: only `QRaceEngine.rulesAuthor(version)`
+  (whoever registered that rules module — so the slot is permissionless but
+  cannot be front-run/squatted by a third party); version >= 2; SET-ONCE
+  (a version's learning semantics can never be swapped after pets trained
+  under it); `learnerHash` pins the codehash, re-checked every race
+  (`learnerFor` reverts `CodeChanged`).
+- `registerKind(kind, out)`: anyone, free kind ids 5..254 (not 255 =
+  SCRIPTED), immutable; the caller becomes `kindAuthor(kind)`.
+- `setKindOps(kind, ops)`: only `kindAuthor(kind)`; SET-ONCE; codehash
+  pinned (`kindOpsHash`).
+- The store owner keeps ONLY `setWriter` (authorizing a future engine).
+
+**Kind codecs are PURE/VIEW** too: `IBrainKindOps.init(store, carId, kind,
+seed) view returns (words)` / `breed(store, a, b, child, kind, seed,
+mutatePct) view returns (words)`, STATICCALLed under `KIND_GAS_CAP` (10M),
+returndata bounded (`MAX_KIND_WORDS` 1024). The store writes the returned
+words to the ONE target car only, and only if that car is bound to a rules
+version >= 2 (`CoreBrain` otherwise) — so a third-party kind can never be put
+on a v1/core brain, even by a buggy world.
+
+**Gas caps.** A learner runs under `LEARNER_GAS_CAP` = 30M (the module cap)
+and may return at most `MAX_LEARNER_RET` = 256 KiB — checked BEFORE the
+returndata copy, so a returndata bomb costs the caller nothing. A reverting,
+gas-bombing or oversized learner reverts the race with
+`LearnerFailed(learner)`: only its own version's TRAINING races fail (its
+eval races, v1 and every other version are unaffected).
+
+**v1 stays on the trusted path — chosen by gas.** v1's learner is the
+protocol's own code (the linked `BrainLearner`, DELEGATECALLed in place,
+byte-exact: DemoParity 8/8). To measure the alternative, `src/TDLearner.sol`
+re-expresses BrainLearner as a pure learner (same reverse pass/rewards/F1
+math over a memory overlay of `qWord` reads, diff in first-write order) and
+trains BYTE-IDENTICALLY to the in-place learner on the same car id and races
+(`test_td_learner_parity_and_gas`, tabular solo + 2-car field + NN kind 2).
+Gas per training race, rookie track (same races, same car id):
+
+| field | in-place (v1 today) | pure learner path | delta |
+| --- | ---: | ---: | ---: |
+| tabular, solo (12 races) | 3,397,241 | 3,509,857 | +112,616 (+3.3%) |
+| tabular, 2-car (6 races) | 4,513,770 | 4,685,245 | +171,475 (+3.8%) |
+| NN kind 2, solo (6 races) | 12,591,478 | 12,881,499 | +290,021 (+2.3%) |
+
+(a v2 clone with NO learner — in-place fallback — costs 3,396,668/race: the
+v>=2 module overhead is noise, so the delta is the learner path itself: the
+view reads of the rows, the diff encode/decode and the second pass that
+applies it.) +2-4% per training race for no safety gain on the protocol's own
+code, so v1 (and any version without a registered learner) keeps the in-place
+path; only third-party learners take the pure path.
+
+**Tests** (`test/BrainStorePlug.t.sol`): registration is permissionless for
+the version author only / set-once / v1 never replaceable / codehash pinned;
+a third-party learner trains only its version's buds (a v1 pet in a mixed v2
+field untouched; eval races never call it; a version without a learner falls
+back to TD); a HOSTILE learner emitting writes for a v1 tabular pet, a v1 NN
+pet, another version's buds (in and out of the race), a same-version bud
+outside the race and garbage tags/keys changes none of them (and even the
+writer's own direct `applyLearned` cannot land a v2 diff on a v1 car); a
+gas-bomb and a returndata-bomb learner fail only their own version's training
+races; the TD parity + gas test above; a permissionless 12-wide kind with a
+pure codec supports set / reset / bud / exact clone / mutation / weight
+import on v2 buds and reverts `CoreBrain` on a v1 car; a gas-bomb codec fails
+only its own kind (`KindOpsFailed`). `test/RulesModules.t.sol`: registerKind is
+permissionless; `rulesAuthor` recorded.
+
+**Sizes after the change** (runtime, EIP-170 24,576): BrainStore 22,765 B
+(1,811 B headroom; was 20,724; 23,334 B / 1,242 headroom after duel-brain
+inheritance, `_inheritDuel`, owner ruling 2026-09-28), QRaceEngine 11,466 (initcode incl. the store
+35,220 < 49,152), QRaceRunner 19,305, TDLearner 10,719, BrainLearner 9,700
+(unchanged).
 
 ## 5. Gas (measured, forge test, same seeds)
 

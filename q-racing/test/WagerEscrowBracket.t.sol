@@ -8,7 +8,7 @@ pragma solidity ^0.8.26;
 // on the round's future blockhash, and whoever settles a match (or refunds a
 // stalled tournament) earns the creator-set tip from the pot.
 
-import {Test} from "forge-std/Test.sol";
+import {Test, console2} from "forge-std/Test.sol";
 import {TrackManager} from "../src/TrackManager.sol";
 import {QRaceEngine} from "../src/QRaceEngine.sol";
 import {Bytes} from "../src/Bytes.sol";
@@ -312,6 +312,75 @@ contract WagerEscrowBracketTest is Test {
             assertEq(rps | blot[0] | blot[1] | blot[2], 0, "frozen clone's duel brain not written");
         }
         assertGt(coinDiffers, 0, "the tie-break is not the old seeded coin");
+    }
+
+    /// Owner ruling 2026-09-28 ("buds and clones copy duel brains too"): the
+    /// frozen clone carries its source's TRAINED duel brain byte-exact, so the
+    /// bo3 tie-break reflects duel skill. S is trained in Lane Blotto (300 duels
+    /// vs a uniformly random opponent: Blotto's menu has dominated "trap"
+    /// splits, so a trained brain has a real edge over random/blank play); W
+    /// is untrained (blank). Over 16 all-tie Blotto finals (entry order
+    /// alternating) S's clone must win the tie-break at least 13 times, while
+    /// the same finals between two BLANK brains are not one-sided (negative
+    /// control); every clone's duel brain equals its source's.
+    function test_tie_break_reflects_trained_duel_skill() public {
+        uint256 sCar = uint256(keccak256("duel-skilled"));
+        uint256 wCar = uint256(keccak256("duel-blank"));
+        for (uint32 i; i < 300; i++) {
+            engine.duelOnce(sCar, uint256(keccak256("dummy")), 1000 + i * 7, 1, true, 2, 0, 0, 0, 0); // B uniform random
+        }
+        (, uint256[3] memory sBlot) = engine.brainStore().duelBrain(sCar);
+        assertTrue(sBlot[0] | sBlot[1] | sBlot[2] != 0, "S trained");
+        uint256 sWins;
+        uint256 blankAWins;
+        uint256 n = 16;
+        for (uint256 i; i < n; i++) {
+            uint256 tid = escrow.createTournament(_tieContent(1), 10, 2, 7 days, 0);
+            _enter(tid, address(uint160(0xCC00 + 2 * i)), i % 2 == 0 ? sCar : wCar);
+            _enter(tid, address(uint160(0xCC01 + 2 * i)), i % 2 == 0 ? wCar : sCar);
+            escrow.startTournament(tid);
+            (,,,,, uint64 tb,,) = escrow.getTournament(tid);
+            vm.roll(uint256(tb) + 1);
+            WagerEscrow.Match memory m = escrow.getMatches(tid)[0];
+            for (uint8 side; side < 2; side++) {
+                (, uint256 car, uint256 frozen) = escrow.getTourEntrant(tid, side == 0 ? m.a : m.b);
+                (uint256 r1, uint256[3] memory b1) = engine.brainStore().duelBrain(car);
+                (uint256 r2, uint256[3] memory b2) = engine.brainStore().duelBrain(frozen);
+                assertEq(r2, r1, "clone RPS brain == source");
+                assertEq(keccak256(abi.encode(b2)), keccak256(abi.encode(b1)), "clone Blotto brain == source");
+            }
+            escrow.settleMatch(tid, 0);
+            (,,,,, uint8[3] memory places) = escrow.getBracket(tid);
+            (, uint256 wonCar,) = escrow.getTourEntrant(tid, places[0]);
+            if (wonCar == sCar) sWins++;
+            // negative control: the same kind of final between two BLANK brains
+            uint256 t2 = _tieField(2, 1, bytes32(0x5000 + i));
+            (,,,,, uint64 tb2,,) = escrow.getTournament(t2);
+            vm.roll(uint256(tb2) + 1);
+            WagerEscrow.Match memory m2 = escrow.getMatches(t2)[0];
+            escrow.settleMatch(t2, 0);
+            (,,,,, uint8[3] memory p2) = escrow.getBracket(t2);
+            if (p2[0] == m2.a) blankAWins++;
+        }
+        console2.log("trained-vs-blank tie-breaks won by the trained clone", sWins, "of", n);
+        console2.log("blank-vs-blank tie-breaks won by side a", blankAWins, "of", n);
+        assertGe(sWins, 13, "trained duel skill decides the tie-break");
+        assertGt(blankAWins, 2, "blank-vs-blank tie-break is not one-sided (a)");
+        assertLt(blankAWins, 14, "blank-vs-blank tie-break is not one-sided (b)");
+    }
+
+    function _tieContent(uint8 game) internal view returns (WagerEscrow.Content memory c) {
+        c.trackId = track;
+        c.duelGame = game;
+        c.winCond = 2;
+        c.winEventClass = 2;
+        c.harvestReward = 25;
+    }
+
+    function _enter(uint256 tid, address p, uint256 car) internal {
+        token.mint(p, 100);
+        vm.prank(p);
+        escrow.enterTournament(tid, car, bytes32(uint256(uint160(p))));
     }
 
     /// Drawn duel rounds re-throw (bo3 rules): an RPS tie-break whose duel

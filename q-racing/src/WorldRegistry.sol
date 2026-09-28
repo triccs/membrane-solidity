@@ -143,7 +143,8 @@ uint256 constant MS_MAX_CUSTOM_TILE_CLASSES = 4;
 ///             live; SCRIPTED / BRAIN gated), its bud-fee-funded pot and its
 ///             scoring are posted against the open worldId in
 ///             src/InvertedGhost.sol;
-///           - an ENTRY world (registerEntryWorld): anyone supplies a curriculum
+///           - an ENTRY world (registerEntryWorld, or registerEntryWorldFull
+///             with the entry's OWN dailies terms): anyone supplies a curriculum
 ///             (their OWN Workshop tracks, same publisherOf gate) against an open
 ///             world. The entry INHERITS the parent's trial track, Trial spec and
 ///             ModeSpec verbatim — it is an ordinary playable world whose trial is
@@ -272,11 +273,16 @@ contract WorldRegistry {
 
     // --- community DAILIES terms (owner ruling 2026-09-28) -------------------
     /// Chosen at world CREATION, immutable (registerWorldFull /
-    /// registerOpenWorldFull; an ENTRY world inherits its open world's — one
-    /// dailies pot per Inverted-Ghost world). Consumed by CommunityLoops (the
-    /// fee split, the permissionlessly fundable pot, the daily race payout) and
-    /// InvertedGhost (bud fees switch to this pot once the IG is won). The pot
-    /// is funded only by bud fees and deposits — nothing is ever minted.
+    /// registerEntryWorldFull). ENTRY worlds have their OWN terms and pot,
+    /// chosen by the entry's author (owner ruling 2026-09-28 — entries no
+    /// longer share their open world's); an OPEN world has none (its dailies
+    /// run nowhere: it has no curriculum). Consumed by CommunityLoops (the fee
+    /// split, the permissionlessly fundable pot, the daily race payout) and
+    /// InvertedGhost (an enrolled entry's bud fees go to the IG winner pot
+    /// while the IG is live, to the entry's dailies pot once it is won). The
+    /// pot is funded only by bud fees and deposits — nothing is ever minted.
+    ///   ownerFeeBps accrues to the world's creator (the ENTRY author for an
+    ///               entry).
     ///   budFee      per bud, in the fee asset (0 = free buds; deposits only)
     ///   ownerFeeBps the world creator's share of each bud fee (<= 100%)
     ///   payout      per achiever = min(pool * claimBps / BPS, claimCap (0 = no
@@ -456,8 +462,10 @@ contract WorldRegistry {
         _setDailies(worldId, d);
     }
 
-    /// An open (Inverted-Ghost) world with a ModeSpec and its dailies terms
-    /// (inherited by every entry world; one pot per challenge world).
+    /// An open (Inverted-Ghost) world with a ModeSpec. Dailies belong to the
+    /// ENTRY worlds (each entry's author chooses its own at
+    /// registerEntryWorldFull), so `d` must be disabled (BadDailies otherwise
+    /// — an open world's pot would be unreachable). Kept for ABI stability.
     function registerOpenWorldFull(
         uint256 trialTrack,
         uint32 barX10,
@@ -469,8 +477,8 @@ contract WorldRegistry {
     ) external returns (uint32 worldId) {
         ModeSpecLib.validate(spec, maxTicks);
         _checkRules(spec.rulesVersion);
+        if (d.enabled) revert BadDailies();
         worldId = _registerOpen(trialTrack, barX10, dnf, maxTicks, name, spec, true);
-        _setDailies(worldId, d);
     }
 
     function _setDailies(uint32 worldId, DailiesTerms calldata d) internal {
@@ -483,15 +491,16 @@ contract WorldRegistry {
         emit DailiesSet(worldId, d.feeAsset, d.budFee, d.ownerFeeBps);
     }
 
-    /// The world whose dailies terms + pot apply to `worldId` (an entry world's
-    /// open world; itself otherwise).
+    /// The world whose dailies terms + pot apply to `worldId`: itself, for
+    /// every world kind — an ENTRY world owns its terms and pot (owner ruling
+    /// 2026-09-28; they were its open world's before). Kept as a view so
+    /// consumers resolve through one function.
     function dailiesWorld(uint32 worldId) public view returns (uint32) {
-        World storage wl = worlds[worldId];
-        if (!wl.exists) revert NoWorld();
-        return wl.parentWorld != 0 ? wl.parentWorld : worldId;
+        if (!worlds[worldId].exists) revert NoWorld();
+        return worldId;
     }
 
-    /// The dailies terms that apply to `worldId` (see dailiesWorld).
+    /// The dailies terms of `worldId` (all-zero / disabled if none).
     function dailiesOf(uint32 worldId) external view returns (DailiesTerms memory) {
         return dailies[dailiesWorld(worldId)];
     }
@@ -569,8 +578,33 @@ contract WorldRegistry {
     /// are caught at challenge enrolment (InvertedGhost.enroll), which owns the
     /// per-challenge content ledger. The entry inherits trial track, Trial spec,
     /// ModeSpec and the trial publish time from the parent — verbatim, frozen.
+    /// It has NO dailies (see registerEntryWorldFull).
     function registerEntryWorld(uint32 openWorldId, uint256[] calldata rungTracks, string calldata name)
         external
+        returns (uint32 worldId)
+    {
+        return _registerEntry(openWorldId, rungTracks, name);
+    }
+
+    /// registerEntryWorld WITH the entry's own DAILIES terms, chosen by the
+    /// entry's author (owner ruling 2026-09-28) — same validation as
+    /// registerWorldFull (asset CDT|BYTES, ownerFeeBps <= 100%, payout params;
+    /// disabled terms = no dailies). The entry gets its own permissionlessly
+    /// fundable pot (CommunityLoops) and its author accrues the owner fee. Bud
+    /// fees reach that pot only outside a live IG (InvertedGhost.onBud: while
+    /// the IG is live an ENROLLED entry's bud fees fund the winner pot).
+    function registerEntryWorldFull(
+        uint32 openWorldId,
+        uint256[] calldata rungTracks,
+        string calldata name,
+        DailiesTerms calldata d
+    ) external returns (uint32 worldId) {
+        worldId = _registerEntry(openWorldId, rungTracks, name);
+        _setDailies(worldId, d);
+    }
+
+    function _registerEntry(uint32 openWorldId, uint256[] calldata rungTracks, string calldata name)
+        internal
         returns (uint32 worldId)
     {
         World storage p = worlds[openWorldId];

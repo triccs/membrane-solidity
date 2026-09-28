@@ -137,8 +137,10 @@ library CampaignLib {
     /// a SCRIPTED ghost's race was decided by the start-cell duel (a lost duel
     /// derails the script: the optimal script was a ~54% coin for EVERY
     /// finishing arm, and an authored duel stream made it unbeatable, 0/800),
-    /// and BRAIN ghost duels were blank-vs-blank coin flips (duel brains are
-    /// never inherited). D15 no-contact over the whole track (every tile is
+    /// and BRAIN ghost duels were blank-vs-blank coin flips (duel brains were
+    /// not inherited then; since 2026-09-28 clones and buds DO inherit them —
+    /// BrainStore._inheritDuel — which no-contact also keeps out of the trial:
+    /// a BRAIN ghost cannot carry a trained duel brain against a bud). D15 no-contact over the whole track (every tile is
     /// within 255 of the finish on par <= 254 tracks) removes contention, so
     /// each car runs its own race and the ghost is a pure time/skill target.
     uint8 internal constant GHOST_NO_CONTACT_TILES = 255;

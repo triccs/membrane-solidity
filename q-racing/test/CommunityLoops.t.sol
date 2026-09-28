@@ -196,29 +196,92 @@ contract CommunityLoopsTest is LoopsBase {
         assertEq(loops.payoutFor(0, 100, 1_000, 1_000), 0);
     }
 
-    /// An open (IG) world's dailies run in its ENTRY worlds, which share the
-    /// open world's terms and pot.
-    function test_entries_share_the_open_worlds_pot() public {
+    /// ENTRY worlds own their dailies (owner ruling 2026-09-28): the entry's
+    /// AUTHOR picks the terms at registerEntryWorldFull, the entry has its own
+    /// pot and the author accrues the owner fee; an open world has no dailies;
+    /// an entry registered without terms has none (no inheritance).
+    function test_entries_own_their_dailies() public {
         WorldRegistry.ModeSpec memory none;
         uint256 t = _publish(carol, 21);
         vm.prank(carol);
-        uint32 open = reg.registerOpenWorldFull(t, 400, 100, 60, "Boss", none, _terms());
+        vm.expectRevert(WorldRegistry.BadDailies.selector);
+        reg.registerOpenWorldFull(t, 400, 100, 60, "Boss", none, _terms()); // open worlds carry no dailies
+        WorldRegistry.DailiesTerms memory off;
+        vm.prank(carol);
+        uint32 open = reg.registerOpenWorldFull(t, 400, 100, 60, "Boss", none, off);
+
         uint256 r = _publish(dave, 22);
         vm.prank(dave);
-        uint32 entry = reg.registerEntryWorld(open, _one(r), "entry");
-        assertEq(reg.dailiesWorld(entry), open);
-        assertTrue(reg.dailiesOf(entry).enabled, "entries inherit the open world's dailies");
-        // no challenge posted: an entry bud pays the dailies fee into the OPEN world's pot
+        uint32 entry = reg.registerEntryWorldFull(open, _one(r), "entry", _terms());
+        uint256 r2 = _publish(alice, 23);
+        vm.prank(alice);
+        uint32 bare = reg.registerEntryWorld(open, _one(r2), "no dailies");
+        assertEq(reg.dailiesWorld(entry), entry, "an entry is its own dailies world");
+        assertTrue(reg.dailiesOf(entry).enabled);
+        assertFalse(reg.dailiesOf(bare).enabled, "no inheritance from the open world");
+        assertFalse(reg.dailiesOf(open).enabled);
+
+        // no challenge posted: an entry bud pays the ENTRY's fee into the ENTRY's pot
         uint256 p = petNFT.mint(bob);
         vm.prank(bob);
         cc.budFromPet(entry, 0, p, 1);
-        assertEq(_pot(open), FEE - FEE * OWNER_BPS / 10_000);
-        assertEq(loops.ownerOwed(open), FEE * OWNER_BPS / 10_000);
-        // the open world itself has no curriculum: its daily runs in entries
+        assertEq(_pot(entry), FEE - FEE * OWNER_BPS / 10_000);
+        assertEq(loops.ownerOwed(entry), FEE * OWNER_BPS / 10_000, "owner fee accrues to the entry");
+        assertEq(_pot(open), 0);
+        vm.prank(carol);
+        vm.expectRevert(CommunityLoops.NotWorldOwner.selector);
+        loops.claimOwnerFee(entry); // the open world's creator has no claim
+        uint256 d0 = bytesTok.balanceOf(dave);
+        vm.prank(dave);
+        loops.claimOwnerFee(entry);
+        assertEq(bytesTok.balanceOf(dave) - d0, FEE * OWNER_BPS / 10_000, "paid to the entry AUTHOR");
+
+        // a bud into the dailies-less entry is free; its pot cannot be funded
+        uint256 b0 = bytesTok.balanceOf(bob);
+        uint256 p2 = petNFT.mint(bob);
         vm.prank(bob);
-        vm.expectRevert(CommunityLoops.OpenWorld.selector);
+        cc.budFromPet(bare, 0, p2, 2);
+        assertEq(bytesTok.balanceOf(bob), b0);
+        vm.expectRevert(CommunityLoops.NoDailies.selector);
+        loops.fund(bare, 10);
+        vm.expectRevert(CommunityLoops.NoDailies.selector);
+        loops.fund(open, 10);
+
+        // the daily runs per entry
+        vm.prank(bob);
+        vm.expectRevert(CommunityLoops.NoDailies.selector);
         loops.claimDaily(open, 0);
         vm.prank(bob);
         loops.claimDaily(entry, 0); // runs (untrained: not achieved)
+    }
+
+    /// registerEntryWorldFull validates the entry's terms exactly like
+    /// registerWorldFull.
+    function test_entry_dailies_validated() public {
+        WorldRegistry.ModeSpec memory none;
+        WorldRegistry.DailiesTerms memory off;
+        uint256 t = _publish(carol, 21);
+        vm.prank(carol);
+        uint32 open = reg.registerOpenWorldFull(t, 400, 100, 60, "Boss", none, off);
+        uint256 r = _publish(dave, 22);
+        WorldRegistry.DailiesTerms[5] memory bad;
+        for (uint256 i; i < 5; i++) bad[i] = _terms();
+        bad[0].feeAsset = 2;
+        bad[1].ownerFeeBps = 10_001;
+        bad[2].claimBps = 0;
+        bad[3].budgetBps = 0;
+        bad[4].claimBps = 2_000; // > budgetBps
+        for (uint256 i; i < 5; i++) {
+            vm.prank(dave);
+            vm.expectRevert(WorldRegistry.BadDailies.selector);
+            reg.registerEntryWorldFull(open, _one(r), "bad", bad[i]);
+        }
+        vm.prank(dave);
+        uint32 e = reg.registerEntryWorldFull(open, _one(r), "ok", _terms());
+        WorldRegistry.DailiesTerms memory got = reg.dailiesOf(e);
+        assertEq(got.budFee, FEE);
+        assertEq(got.ownerFeeBps, OWNER_BPS);
+        (, uint32 parent) = reg.worldKind(e);
+        assertEq(parent, open);
     }
 }

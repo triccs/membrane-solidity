@@ -100,10 +100,10 @@ interface IWorldRulesView {
 ///         elimination, not survival), EVENT_COUNT by highest tally
 ///         (getLastRaceHarvest). Ties return each party's stake (no winner => no
 ///         rake); a TIED bracket match is decided by a best-of-3 duel of the
-///         two frozen clones (owner ruling 2026-09-28; see settleMatch). NB
-///         breedBrains copies no duel brain, so frozen clones duel with blank
-///         brains today: the tie-break is deterministic and settler-proof but
-///         plays as a seeded fair bo3 until duel brains are cloned.
+///         two frozen clones (owner ruling 2026-09-28; see settleMatch). The
+///         exact clone copies the entry car's DUEL brains too (BrainStore
+///         breedBrains / _inheritDuel, owner ruling 2026-09-28), so the
+///         tie-break reflects the entrant's trained duel skill.
 ///
 /// ── Escrow safety ──────────────────────────────────────────────────────────
 ///         Stakes are escrowed by BURN at commit and re-MINTED on payout/refund

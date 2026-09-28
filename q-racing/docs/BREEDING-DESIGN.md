@@ -27,6 +27,11 @@ Owner decisions locked 2026-08-30. Every constant below is measured
    race-ready at birth (training still matters), 63% converged after 80
    training races vs fresh brains' 38% @80 and ~160-race budget — lineage
    halves the road, training finishes it.
+   DUEL brains (owner ruling 2026-09-28): the child also inherits the RPS +
+   Lane Blotto duel brains — each of the 13 duel rows from one parent by a
+   seeded coin, standard mutation, but WITHOUT the 40% row-drop (a duel
+   brain is 13 rows; flagged). The win/loss/draw record is not inherited.
+   `BrainStore._inheritDuel`.
 
 ## Critical implementation constraint (measured)
 

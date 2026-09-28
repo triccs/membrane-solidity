@@ -100,10 +100,11 @@ interface IIGBuds {
 ///      0 = free). SafeERC20 pull; the MEASURED balance delta is split:
 ///      ownerFeeBps (0..100%, uncapped by owner ruling) to the poster (pull-
 ///      accrued in `owed`), the rest to the pot. PHASE SWITCH (owner rulings
-///      2026-09-28): once the IG is WON, bud fees go to the world's DAILIES pot
-///      if the world chose dailies at creation (WorldRegistry.DailiesTerms,
-///      charged by CommunityLoops), else only the owner share of the IG fee is
-///      charged. Deposits to the dailies pot never reach the winner's pot.
+///      2026-09-28): once the IG is WON, a bud into an entry follows the
+///      ENTRY's own dailies terms (chosen by its author at
+///      registerEntryWorldFull; entry owner share + entry dailies pot, charged
+///      by CommunityLoops), or charges nothing if the entry has no dailies.
+///      Deposits to a dailies pot never reach the winner's pot.
 ///   4. onCertified — CommunityCampaign reports every ghost-trial certification.
 ///      The FIRST eligible certification wins the whole pot: 50% to the winning
 ///      curriculum's author, 50% to the certifying player (same address -> 100%),
@@ -521,15 +522,13 @@ contract InvertedGhost {
     /// follows the challenge's PHASE (owner rulings 2026-09-28):
     ///   - LIVE (posted, unwon) and the entry is enrolled + not a copy: the IG
     ///     fee -> ownerFeeBps to the poster (pull) + the rest to the WINNER'S POT.
-    ///   - otherwise, if the open world chose DAILIES at creation: not handled
-    ///     here (returns false) — CommunityCampaign charges the world's dailies
-    ///     bud fee into its dailies pot (CommunityLoops.onBud). After a win this
-    ///     is where every bud fee goes.
-    ///   - WON without dailies: ONLY the owner share of the IG fee
-    ///     (feeAmount * ownerFeeBps / BPS) is charged, to the poster; the
-    ///     non-owner remainder is simply not charged.
-    ///   - no challenge (or live but un-enrolled / copied entry) without
-    ///     dailies: free.
+    ///   - otherwise (WON, no challenge, or an un-enrolled / copied entry): not
+    ///     handled here (returns false) — CommunityCampaign charges the ENTRY's
+    ///     own dailies bud fee (WorldRegistry.registerEntryWorldFull: entry
+    ///     owner share + the entry's dailies pot; CommunityLoops.onBud), or
+    ///     nothing if the entry chose no dailies. After a win the IG charges
+    ///     nothing extra (owner ruling 2026-09-28; FLAGGED alternative: keep
+    ///     charging the poster's owner share on an entry without dailies).
     /// Pulled from `player` (who approves THIS contract for the IG's fee
     /// token); splits use the MEASURED balance delta, never the nominal amount.
     function onBud(uint32 entryWorldId, address player) external nonReentrant returns (bool handled) {
@@ -545,16 +544,7 @@ contract InvertedGhost {
             emit BudFeePaid(parent, entryWorldId, player, received, ownerCut);
             return true;
         }
-        if (registry.dailiesOf(parent).enabled) return false; // the dailies pot
-        if (!c.posted || live) return false; // free
-        // WON, no dailies: the owner share only
-        uint256 share = c.feeAmount * c.ownerFeeBps / BPS;
-        if (share != 0) {
-            uint256 got = _pullFee(c, player, share);
-            _ownerCut(c, parent, got);
-            emit BudFeePaid(parent, entryWorldId, player, got, got);
-        }
-        return true;
+        return false; // the entry's own dailies terms (or free)
     }
 
     function _pullFee(Challenge storage c, address player, uint256 amt) internal returns (uint256 received) {

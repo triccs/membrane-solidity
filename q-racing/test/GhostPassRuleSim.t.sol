@@ -39,8 +39,9 @@ pragma solidity ^0.8.26;
 //      the best response to uniform play (+0.625/round), which is exactly how a
 //      blank duel brain plays (see DUEL note)
 //
-// DUEL note (read from code, asserted below): BrainStore.breedBrains copies ONLY
-// the movement brain — never rpsQ / blotQ. Every bud and every frozen clone
+// DUEL note (read from code, asserted below): the pets here never duel, and
+// BrainStore.breedBrains copies the parents' duel brains (since 2026-09-28;
+// before, ONLY the movement brain) — so every bud and every frozen clone
 // starts with a BLANK duel brain, CommunityCampaign training is solo (no duels)
 // and the ghost trial freezes both duel brains (noLearnMask 3). So a bud's duel
 // play is uniform random forever. test_duel_exploit measures, on the pure duel
