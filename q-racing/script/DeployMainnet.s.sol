@@ -112,6 +112,7 @@ contract DeployMainnet is DeployStack {
         _assertOwner("worldCampaign", worldCampaign.owner(), owner);
         _assertOwner("mirrorChapter", mirrorChapter.owner(), owner);
         _assertOwner("worldLoops", worldLoops.owner(), owner);
+        _assertOwner("worldDailyMaze", worldDailyMaze.owner(), owner);
         _assertOwner("genesis", genesis.owner(), owner);
         _assertOwner("tournament", cup.owner(), owner);
         _assertOwner("standings", standings.owner(), owner);

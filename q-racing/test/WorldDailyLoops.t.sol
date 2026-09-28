@@ -281,8 +281,11 @@ contract WorldDailyLoopsTest is Test {
         _raise(w, 0, 160);
         wc.budFromPet(w, 2, petId, 0x999);
         _ghost(w, wc.budCarId(address(this), w, 2));
+        wl.rollDaily(w);
         uint256 b0 = _bal();
+        uint256 g0 = gasleft();
         (bool a,) = wl.claimDaily(w, 0);
+        console.log("delivery head-to-head daily claim gas (60 ticks, maze rolled)", g0 - gasleft());
         (, uint16[] memory dv) = engine.getLastRaceCarry(address(this));
         assertTrue(a);
         assertEq(dv.length, 2);

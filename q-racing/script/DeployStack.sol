@@ -17,6 +17,7 @@ import {Treasury} from "../src/Treasury.sol";
 import {WorldCampaign, IPetNFTView} from "../src/WorldCampaign.sol";
 import {Standings} from "../src/Standings.sol";
 import {DailyMaze} from "../src/DailyMaze.sol";
+import {WorldDailyMaze} from "../src/WorldDailyMaze.sol";
 import {Workshop, IPocketGP} from "../src/Workshop.sol";
 import {Wagers, IGame} from "../src/Wagers.sol";
 import {GhostPack} from "../src/GhostPack.sol";
@@ -95,6 +96,7 @@ abstract contract DeployStack is Script {
     CommunityCampaign internal communityCampaign;
     InvertedGhost internal invertedGhost;
     CommunityLoops internal communityLoops;
+    WorldDailyMaze internal worldDailyMaze;
     address internal usdcAddr;
     address internal cdtAddr;
 
@@ -225,6 +227,17 @@ abstract contract DeployStack is Script {
         engine.setCaller(address(invertedGhost), true);
         engine.setCaller(address(communityLoops), true);
 
+        // Dailies v2 (2026-09-28): ONE shared roller of every world's daily maze
+        // (campaign + community), a TrackManager author; both loops SET-ONCE.
+        // Campaign mazes/ghosts are then registered per world post-deploy
+        // (WorldLoops.registerDailyMaze / registerDailyGhost, script/DailySpecs.sol).
+        worldDailyMaze = new WorldDailyMaze(tm);
+        tm.setAuthor(address(worldDailyMaze), true);
+        worldDailyMaze.setRoller(address(worldLoops), true);
+        worldDailyMaze.setRoller(address(communityLoops), true);
+        worldLoops.setDailyMaze(worldDailyMaze);
+        communityLoops.setDailyMaze(worldDailyMaze);
+
         _tracksAndTiers();
     }
 
@@ -316,6 +329,12 @@ abstract contract DeployStack is Script {
             if (!engine.callers(callers[i])) revert NotWired("engine caller");
         }
         if (!engine.callers(address(communityLoops))) revert NotWired("engine caller: communityLoops");
+        if (address(worldLoops.dailyMaze()) != address(worldDailyMaze)) revert NotWired("worldLoops.dailyMaze");
+        if (address(communityLoops.dailyMaze()) != address(worldDailyMaze)) revert NotWired("communityLoops.dailyMaze");
+        if (!worldDailyMaze.rollers(address(worldLoops)) || !worldDailyMaze.rollers(address(communityLoops))) {
+            revert NotWired("worldDailyMaze rollers");
+        }
+        if (!tm.authors(address(worldDailyMaze))) revert NotWired("tm author: worldDailyMaze");
     }
 
     function _assertLinked(string memory name, address lib) internal view {
@@ -353,6 +372,7 @@ abstract contract DeployStack is Script {
         vm.serializeAddress(json, "wagers", address(wagers));
         vm.serializeAddress(json, "standings", address(standings));
         vm.serializeAddress(json, "dailyMaze", address(dailyMaze));
+        vm.serializeAddress(json, "worldDailyMaze", address(worldDailyMaze));
         vm.serializeAddress(json, "tournament", address(cup));
         vm.serializeAddress(json, "ghostPack", address(pack));
         string memory out = vm.serializeAddress(json, "game", address(game));
