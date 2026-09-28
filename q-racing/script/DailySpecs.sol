@@ -1,0 +1,49 @@
+// SPDX-License-Identifier: MIT
+pragma solidity ^0.8.26;
+
+import {DailyMazeSpec} from "../src/DailyMazeSpec.sol";
+
+/// @title DailySpecs — the campaign worlds' DAILY-MAZE specs (dailies v2)
+/// @notice One spec per campaign world, registered post-deploy with
+///         WorldLoops.registerDailyMaze(worldId, spec) (campaign-launch-
+///         runbook.md step 4). Each is the world's STYLE as data: the base is
+///         the PocketGP daily shape (11x11, MazeGen openness 40, 3 goo, 2 boost
+///         pads) and each world swaps in its own content. Every preset is
+///         rolled over 30 days in test/WorldDaily.t.sol (valid-roll rate,
+///         aliasing, gas) — the numbers are in research/DEV-NOTES.md
+///         "World + community dailies v2".
+library DailySpecs {
+    /// W1 Movement: exactly the PocketGP daily shape.
+    function movement() internal pure returns (DailyMazeSpec memory s) {
+        s.w = 11; s.h = 11; s.openPct = 40; s.goo = 3; s.boosts = 2;
+    }
+
+    /// W2 Venturi: a bigger, more corridor-y field; boost pads on the line and
+    /// goo only BESIDE it (the VENTURI stripe rule, line-spread-tracks.md).
+    function venturi() internal pure returns (DailyMazeSpec memory s) {
+        s.w = 13; s.h = 13; s.openPct = 35; s.goo = 4; s.gooOffLine = true; s.boosts = 4;
+    }
+
+    /// W3 Jumping: hurdle rows across 1-wide corridors of the line (the jump is
+    /// on the fastest route; a detour around may exist — the maze is braided).
+    function jumping() internal pure returns (DailyMazeSpec memory s) {
+        s.w = 11; s.h = 11; s.openPct = 30; s.goo = 2; s.boosts = 1; s.hurdles = 2;
+    }
+
+    /// W4 Shooting: crates on straight runs of the line (met head-on).
+    function shooting() internal pure returns (DailyMazeSpec memory s) {
+        s.w = 11; s.h = 11; s.openPct = 40; s.goo = 2; s.boosts = 1; s.crates = 3;
+    }
+
+    /// W5 Delivery (EVENT_COUNT / EV_DELIVER, carry armed): item -> deposit ->
+    /// item -> deposit along the line; 60 ticks (the maze is bigger than the
+    /// 44-tick W5 trial corridor).
+    function delivery() internal pure returns (DailyMazeSpec memory s) {
+        s.w = 11; s.h = 11; s.openPct = 40; s.goo = 1; s.items = 2; s.deposits = 2; s.maxTicks = 60;
+    }
+
+    /// W6 Farm (EVENT_COUNT / EV_HARVEST): a plot field beside the line.
+    function farm() internal pure returns (DailyMazeSpec memory s) {
+        s.w = 11; s.h = 11; s.openPct = 40; s.goo = 1; s.plots = 5; s.maxTicks = 40;
+    }
+}
