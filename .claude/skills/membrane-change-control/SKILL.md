@@ -567,6 +567,52 @@ costs real value to produce.
 > clamp; negative control pasted in the commit. The same review killed the
 > memo's equal-`G/N` weighting (N inflatable by junk onboarding).
 
+### N15 — A lazy read is not fixed until NO lazy branch is left; and a stamp that gates a snapshot is read only when the snapshot is WRITTEN
+
+N14 pinned the snapshot on every WRITE to the source. That was necessary and
+not sufficient: the lazy "read the live value on first touch" branch stayed,
+and the thing that decided WHETHER to read it — the join stamp — was itself
+mutable. Whenever a derived record is gated by a mutable eligibility field,
+either record the gated outcome (including "not eligible → 0") at the moment
+it is decided, or make the gate immutable. Then delete the lazy branch; a
+truncating loop cap (`MAX_EPOCHS_PER_CALL`) on the materializer is the same
+bug in slow motion — it must complete or REVERT, with a batch entrypoint to
+clear the backlog, and callers that must never revert (a liquidation walk)
+get a skip channel, not a revert (N13).
+
+Checklist before shipping any snapshot/cursor code:
+1. `grep` every writer of the SOURCE (N14) AND of every field the read is
+   gated on (stamps, cursors, flags) — a gate that moves after the fact
+   re-opens old records.
+2. A cursor may only advance past records that can never change again.
+3. The class detector is an EQUALITY against an independently recorded
+   ground truth (the handler ghosts each actor's balance at the event), not a
+   ledger identity the clamp already guarantees — `escrow == in − out` stayed
+   green through a claimant taking a whole epoch from its holders-of-record.
+
+> **Incident (2026-09-28, global senior follow-up O-GS-1/6).** Designing GS
+> transfers surfaced a pre-existing Critical on every senior tranche:
+> `transferDepositOwnership` materialized the receiver (skipping, without
+> recording, the epochs it was absent for) and THEN lowered its join stamp to
+> the sender's; `claimRefill` lazily snapshotted those epochs at the
+> receiver's current balance. Pre-fix output: a 1,000-share post-haircut
+> holder sent one share took `100e18` of a `100e18` epoch
+> (`test_transferCannotReopenAbsentEpochs`: "absent at the haircut: nothing:
+> 100000000000000000000 != 0"). The inverse (re-entry RAISES the stamp and
+> hides the holder's own old epochs) lost holders their refill. The N14 fix
+> had been declared the class closure one day earlier; the escrow-ledger
+> invariant could not see either (the per-epoch clamp keeps escrow exact
+> while redistributing it). Fix: snapshots written only by a complete-or-
+> revert materializer that records the stamp's verdict; `claimRefill` reads
+> stored snapshots only; detector `claimRefilled == Σ floor(consumed ·
+> ghostTrueShare / snapshotShares)` in `GlobalSeniorInvariants`.
+>
+> Same session, second lesson: both detectors I first wrote PASSED against the
+> buggy contracts — one harness could not create the state at all (no debt ⇒
+> `0 == 0`), the other rarely reached it by random walk. Run every new
+> detector against the reverted contracts and paste the RED; add targeted
+> handler actions (here `rejoin`) until it is red.
+
 ---
 
 ## 5. How a design decision gets made and recorded

@@ -1312,3 +1312,60 @@ q-racing sink rewrite LANDED on `claude/nice-fermat-qh18kf` (`d68d0832`, owner
 approved 2026-09-28); constructor is now `(transmuter, usdc, treasury)`.
 2026-09-28 rulings: O-GS-3 confirmed. O-GS-1/4/5/6 → one follow-up task;
 all decimals work (vault families, paired > 18-dec, non-1:1 peg) → a separate task.
+
+---
+
+### 🟢 GS FOLLOW-UP O-GS-1/4/5/6 on `claude/cool-wozniak-gaay6w` (2026-09-28) — retro (N11)
+
+Off `claude/blissful-mendel-6k25wq@a930ccdd`. Memo `docs/GLOBAL-SENIOR-TRANCHE-DESIGN.md`
+§12 (written before code); CAPITAL_LOSS_SURFACE GS-A4..A7; KBD GS section updated.
+
+Landed: O-GS-5 `distributeSwapFees` requires full coverage (`FeeCoverageIncomplete`);
+O-GS-1 GS repay + transfer (senior side; VO-8 inheritance kept), `requestTrancheUpdate`
+still refuses GS BY DECISION (share-neutral ≠ value-neutral); O-GS-4 30-day linear ramp
+of `E_a` from the window end (new `Collateral.onboardingWindowEnd`, low-level staticcall);
+O-GS-6 cursor stops at first open epoch + complete-or-revert materialization with a
+permissionless batch entrypoint; LQ draw skips (draws 0) on a backlog instead of reverting.
+Sizes: Transmuter −49 B net (51 B of feature, offset by dropping the retired
+`snapshotted` getter), Cdp +20 B, Collateral +68 B (baseline rows bumped explicitly).
+
+**I was wrong that yesterday's N14 fix closed the lazy-snapshot class.** It pinned the
+snapshot on mints, but the lazy branch stayed, and the join stamp that gated it moves:
+`transferDepositOwnership` LOWERS the receiver's stamp after materializing it. Pre-fix
+test output: a 1,000-share post-haircut holder sent 1 share took `100e18` of a `100e18`
+epoch ("absent at the haircut: nothing: 100000000000000000000 != 0"). Pre-existing
+Critical on every senior tranche; enabling GS transfers (O-GS-1) would have extended it
+to GS. The escrow-ledger invariant stayed green through it (the per-epoch clamp keeps
+escrow exact while redistributing it). New rule N15; detector = equality against
+handler-ghosted true balances.
+
+**I was wrong that O-GS-1 was a gate change in the Transmuter only.** `repayUserDebt`
+passes the TRANCHE key as `Cdp.repay`'s `borrowAsset`, and `repay` trusted it — a GS repay
+would have decremented the sentinel's ledger, and any borrower could name an onboarding
+asset to free its borrow cap. Pre-existing; fixed in Cdp (override from `p.borrowAsset`).
+
+**I was wrong that my first two class detectors could fail.** Negative control (contracts
+reverted to `a930ccdd`): (1) the `CdpInvariants` invariant I added PASSED on the bug — that
+harness never creates debt (no oracle), so `ledger == principal` was `0 == 0`; deleted and
+replaced by `Cdp.t.sol:testFuzz_repay_ledgerKeyedByPosition`, which fails on base
+("own ledger falls by the principal repaid: 40000000000000000000 != 39999999999998416820").
+(2) the GS refill-equality check PASSED on base with the fee flag muted — random actions
+almost never reached "full exit → haircut → re-enter → receive transfer → claim". Added a
+`rejoin` action + full-exit bias; it then fails on base ("refill paid != at-haircut
+entitlement") while `invariant_gs_escrowIsLedger` stays green on the same runs. Trigger:
+a new invariant is not a detector until its negative control is RED — run it, don't infer.
+
+**I was wrong about the ramp test's arithmetic** (assumed explicit stake 150; onboarding
+revenue had already landed in the explicit tranche → 250). Test fixed, contract right.
+
+Rejected: a global fee-per-stake index for O-GS-5 (≈12 settle sites in a contract 27 KB
+over EIP-170; a revert removes the problem); allowing GS in `requestTrancheUpdate`
+(would need a value-based rewrite of a remediated surface); a fresh join stamp on
+transfer (would have been correct after the materialization fix, but the owner asked to
+keep VO-8 — it is now inert retroactively, which is the point).
+
+Filed, NOT fixed: an open refill epoch pins the 64-epoch claim window (delay, not loss —
+KBD); `Collateral.pokeLtv` unclassified in the unguarded-mutator gate and the
+`VenueVaultFactory` selector-conformance artifact gap are PRE-EXISTING reds at base.
+Env: forge/solc were not installed; foundry.paradigm.xyz + binaries.soliditylang.org are
+proxy-blocked — installed from GitHub release assets instead.
