@@ -259,8 +259,15 @@ async function loadCampaign() {
         call1(WL(), CSEL.wlGhost, ['uint32'], [w], 'uint256big').catch(() => 0n),
         call1(WL(), CSEL.wlMult, ['uint32', 'address'], [w, me], 'uint16').catch(() => 100),
       ]);
+      // dailies v2: the world's maze style, its daily ghost, the ghost tier
+      const [spec, dg, gc, tm] = await Promise.all([
+        rcall(WL(), DSEL.wlMazeSpec, ['uint32'], [w], [DMSPEC_T]).then(r => mazeSpecObj(r[0])).catch(() => null),
+        call1(WL(), DSEL.dailyGhostOf, ['uint32'], [w], 'uint256big').catch(() => 0n),
+        call1(WL(), DSEL.ghostClaimed, ['uint32', 'uint32', 'address'], [today, w, me], 'bool').catch(() => false),
+        call1(WL(), DSEL.wlTierMult, [], [], 'uint256').catch(() => 2),
+      ]);
       wd.daily = { live: dl, reward: dr, claimed: dc, track: wd.rungs.length ? wd.rungs[today % wd.rungs.length] : 0,
-        rungIdx: wd.rungs.length ? today % wd.rungs.length : 0 };
+        rungIdx: wd.rungs.length ? today % wd.rungs.length : 0, spec, ghost: dg, ghostClaimed: gc, tierMult: Number(tm), day: today };
       wd.ghost = { live: gl, carId: gid, mult };
     }
     worlds[w - 1] = wd;
@@ -739,8 +746,9 @@ function renderSlotPanel(w, chapter) {
   }
   // world daily + ghost
   if (w.daily && w.daily.live) {
-    parts.push(`<div class="rewardLine" style="margin-top:10px"><span>📅 <b>World daily</b> · today's course R${w.daily.rungIdx + 1}${w.mode.winCondition === 2 ? ' (≥1 event pays)' : ''} · <span title="Finishing any world daily on a Monday (UTC) enters this bud in the Treasury's weekly Monday pot.">💵 Monday-pot entry</span></span>
-      <span>${w.daily.claimed ? '<span class="chipTag ok">✓ paid today</span> ' : `<b>+${w.daily.reward} 🪙</b> `}<button class="btn cyan small" id="runDaily">Run daily</button></span></div>`);
+    parts.push(`<div id="wlDailyCard"></div>
+      <div class="rewardLine" style="margin-top:6px"><span>📅 <b>World daily</b>${w.mode.winCondition === 2 ? ' (≥1 event pays the base tier)' : ''} · <span title="Finishing any world daily on a Monday (UTC) enters this bud in the Treasury's weekly Monday pot.">💵 Monday-pot entry</span></span>
+      <span>${w.daily.claimed && (!w.daily.ghost || w.daily.ghostClaimed) ? '<span class="chipTag ok">✓ paid today</span> ' : ''}<button class="btn cyan small" id="runDaily">Run daily</button></span></div>`);
   }
   if (w.ghost && w.ghost.live) {
     parts.push(`<div class="rewardLine"><span>👻 <b>World ghost</b> · head-to-head on the trial track · payout ×${(w.ghost.mult / 100).toFixed(2)} today (decays per try)</span>
@@ -754,6 +762,7 @@ function renderSlotPanel(w, chapter) {
   host.innerHTML = parts.join('');
   if ($('watchLast')) $('watchLast').onclick = () => replayLast(w, b, last);
   if ($('runDaily')) $('runDaily').onclick = () => runWorldDaily(w, b.slot);
+  if ($('wlDailyCard')) renderWorldDailyCard(w);
   if ($('ghostGo')) $('ghostGo').onclick = () => challengeWorldGhostFlow(w, b.slot, Number($('ghostStake').value));
   if ($('slotRebirth')) $('slotRebirth').onclick = () => quickRebirth(w.id, b.slot, $('slotRebirth'));
   $('slotRebud').onclick = () => openBudModal(w.id, b.slot);
@@ -928,7 +937,7 @@ async function replayLast(w, b, last) {
   const lr = await chGetLastRace();
   const track = await chGetTrack(last.track || lr.trackId || w.trial);
   const name = slotName(w.id, b.slot);
-  const meta = { 0: { name, color: b.certified ? '#ffc94d' : '#4ef0b2' }, 1: { name: last.ghost ? '👻 World Ghost' : 'Rival', color: '#c9d1e6' } };
+  const meta = { 0: { name, color: b.certified ? '#ffc94d' : '#4ef0b2' }, 1: { name: last.ghost ? (last.what === 'daily' ? '👻 Daily Ghost' : '👻 World Ghost') : 'Rival', color: '#c9d1e6' } };
   playReplay(lr, 0, { track, training: !!last.training, meta,
     world: { title: `${WORLD_META[w.id] ? WORLD_META[w.id].icon : '🌍'} ${wName(w.id)} · ${last.what === 'trial' ? 'Trial (last of 8)' : last.what === 'daily' ? 'World daily' : last.what === 'ghost' ? 'World ghost' : last.what === 'm5' ? 'M5 exam' : 'Training'}`,
       intro: `${esc(name)} on ${wName(w.id)}: ${last.text.replace(/<[^>]+>/g, '')}`,
@@ -974,7 +983,18 @@ async function renderM5(w, b, ch) {
   };
 }
 
-// ---- world daily (WorldLoops.claimDaily) ----
+// ---- world daily (WorldLoops.claimDaily, dailies v2) ----
+function renderWorldDailyCard(w) {
+  const d = w.daily, r = BigInt(d.reward || 0), mult = BigInt(d.tierMult || 2);
+  return renderDailyCard($('wlDailyCard'), {
+    loops: WL(), space: 1, dw: w.id, worldId: w.id, spec: d.spec, day: d.day, ghost: d.ghost, legacyIdx: d.rungIdx,
+    ghostLabel: `<b>${ghostName(d.ghost)}</b> (${w.ghost && d.ghost === w.ghost.carId ? 'the world\'s wager ghost' : 'the world\'s daily ghost'})`,
+    noGhostWhy: 'no ghost registered for this world\'s daily',
+    base: `+${r} 🪙`, baseWhat: w.mode.winCondition === 2 ? '≥ 1 event' : 'finish',
+    ghostTier: `+${r * mult} 🪙 total`, ghostWhat: w.mode.winCondition === 2 ? 'more events than the ghost' : 'finish ahead of the ghost',
+    claimedBase: d.claimed, claimedGhost: d.ghostClaimed, canRoll: true,
+  });
+}
 async function runWorldDaily(w, slot) {
   const btn = $('runDaily'); if (btn) btn.disabled = true;
   let rec;
@@ -982,11 +1002,12 @@ async function runWorldDaily(w, slot) {
   catch (e) { if (btn) btn.disabled = false; return; }
   const lg = receiptLogs(rec, TOPIC.dailyRun)[0];
   const a = lg ? logArgs(lg, ['uint8', 'uint32', 'uint256', 'bool', 'uint16', 'bool']) : [slot, 0, 0, false, 0, false];
-  const achieved = !!a[3], steps = Number(a[4]), paid = !!a[5];
+  const achieved = !!a[3], steps = Number(a[4]), paid = !!a[5], track = Number(a[2]) || w.daily.track;
+  const gr = dailyGhostResult(rec);
   const monday = TREASURY() ? await call1(TREASURY(), SEL.trIsMonday, ['uint256'], [nowChain()], 'bool').catch(() => false) : false;
   if (achieved) SND.fanfare(); else SND.sad();
-  CAMP.last[`${w.id}:${slot}`] = { what: 'daily', track: w.daily.track, replay: true,
-    text: `📅 Daily: ${achieved ? `<b style="color:var(--mint)">achieved</b>${w.mode.winCondition === 2 ? '' : ` in ${steps} steps`}` : '<b style="color:var(--coral)">DNF</b>'}${paid ? ` · +${w.daily.reward} 🪙` : achieved ? ' · already paid today' : ''}${achieved && monday ? ' · 💵 entered the Monday pot' : ''}` };
+  CAMP.last[`${w.id}:${slot}`] = { what: 'daily', track, replay: true, ghost: !!gr,
+    text: `📅 Daily: ${achieved ? `<b style="color:var(--mint)">achieved</b>${w.mode.winCondition === 2 ? '' : ` in ${steps} steps`}` : '<b style="color:var(--coral)">DNF</b>'}${gr ? ` · 👻 ${gr.beat ? '<b style="color:var(--amber)">beat the ghost</b>' : 'the ghost won'}` : ''}${gr ? (gr.paid ? ` · +${gr.paid} 🪙` : achieved ? ' · nothing new to pay today' : '') : paid ? ` · +${w.daily.reward} 🪙` : achieved ? ' · already paid today' : ''}${achieved && monday ? ' · 💵 entered the Monday pot' : ''}` };
   CAMP.slot = slot;
   await refreshPet().catch(() => {}); renderPetPanel();
   await renderWorlds();
@@ -1084,6 +1105,183 @@ async function renderLineageView(body) {
 window.renderCampaignView = renderCampaignView;
 window.renderLineageView = renderLineageView;
 
+// ============================================================ dailies v2
+// World + community dailies (2026-09-28, research/DEV-NOTES.md "World +
+// community dailies v2"): every day a fresh MAZE in the world's own style
+// (WorldDailyMaze rolls it from (space, world, day): campaign space 1 via
+// WorldLoops, community space 2 via CommunityLoops), raced HEAD-TO-HEAD against
+// the world's daily GHOST (contact on, Lane Blotto, bud eps 4 vs ghost eps 3)
+// with two paid tiers: BASE (finish / >= 1 event) and GHOST (beat it / strictly
+// more events), the ghost tier paying a multiple of the base IN TOTAL.
+const DSEL = {
+  rollDaily: 'd6e17588', dailyGhostOf: '498dae0a', dailyMaze: 'b62b6491', ghostClaimed: 'f724d6b2',
+  wlMazeSpec: '4dbcc552', wlTierMult: '0c33a710',
+  wdmDailyOf: 'ee4804c4', wdmAliasOf: 'a2a923e0',
+};
+const DTOPIC = {
+  ghostRun: '0x6ab391c8bcec10e4b69b95054a7703ce2e5515c52c04a543f2e8e6c7ddfc4609', // DailyGhostRun(address,uint32,uint32,uint256,bool,uint256)
+};
+const MAZE_FIELDS = ['w', 'h', 'openPct', 'goo', 'gooOffLine', 'boosts', 'crates', 'hurdles', 'items', 'deposits', 'plots', 'reservedClass', 'reservedCount', 'maxTicks'];
+function mazeSpecObj(t) { const o = {}; MAZE_FIELDS.forEach((f, i) => { o[f] = f === 'gooOffLine' ? !!t[i] : Number(t[i] || 0); }); return o; }
+const mazeSpecTuple = (o) => MAZE_FIELDS.map(f => (f === 'gooOffLine' ? !!(o && o[f]) : Number((o && o[f]) || 0)));
+/// The six campaign styles (script/DailySpecs.sol), offered as community presets.
+const MAZE_PRESETS = {
+  movement: { label: '🏁 Movement (11×11 maze, goo + boosts)', spec: { w: 11, h: 11, openPct: 40, goo: 3, boosts: 2 } },
+  venturi: { label: '💨 Venturi (13×13, boost runs, goo off the line)', spec: { w: 13, h: 13, openPct: 35, goo: 4, gooOffLine: true, boosts: 4 } },
+  jumping: { label: '🦘 Jumping (hurdles across corridors; needs 0xE0 declared)', spec: { w: 11, h: 11, openPct: 30, goo: 2, boosts: 1, hurdles: 2 } },
+  shooting: { label: '🎯 Shooting (crates on the line; needs 0xF0 declared)', spec: { w: 11, h: 11, openPct: 40, goo: 2, boosts: 1, crates: 3 } },
+  delivery: { label: '📦 Delivery (item → deposit; carry worlds)', spec: { w: 11, h: 11, openPct: 40, goo: 1, items: 2, deposits: 2, maxTicks: 60 } },
+  farm: { label: '🌾 Farm (plots beside the line; needs 0xD0 declared)', spec: { w: 11, h: 11, openPct: 40, goo: 1, plots: 5, maxTicks: 40 } },
+};
+const DG_NAMES = ['solo (no ghost)', 'the Inverted Ghost\'s BRAIN ghost', 'a frozen snapshot of the creator\'s bud'];
+/// DailyMazeLib.validate (the ONE spec gate) — client-side hint only; the
+/// registry enforces it (BadDailies).
+function mazeSpecValid(s, m, requireDeclared) {
+  if (!s.w) return true;
+  if (s.w < 7 || s.h < 7 || s.w > 13 || s.h > 13 || s.openPct < 25 || s.openPct > 60 || s.goo > 6 || s.boosts > 4) return false;
+  if (s.hurdles > 3 || s.plots > 8 || s.crates + s.hurdles + s.items + s.deposits > 6 || s.maxTicks > 100) return false;
+  if ((s.items === 0) !== (s.deposits === 0) || (s.items && !m.carryEnabled)) return false;
+  if (m.winCondition === 2 && ((m.winEventClass === 3 && !s.items) || (m.winEventClass === 2 && !s.plots) || (m.winEventClass === 0 && !s.crates))) return false;
+  if (requireDeclared) {
+    const has = (b) => Array.from(m.tileClasses || []).includes(b);
+    if ((s.crates && !has(0xF0)) || (s.hurdles && !has(0xE0)) || (s.items && !(has(0x90) && has(0xA0))) || (s.plots && !has(0xD0))) return false;
+  }
+  return true;
+}
+function mazeLine(s) {
+  if (!s || !s.w) return 'the rung rotation (no daily maze)';
+  const parts = [`${s.w}×${s.h} maze`, `${s.openPct}% open`];
+  if (s.goo) parts.push(`${s.goo} goo${s.gooOffLine ? ' (off the line)' : ''}`);
+  if (s.boosts) parts.push(`${s.boosts} boost`);
+  if (s.crates) parts.push(`${s.crates} crate`);
+  if (s.hurdles) parts.push(`${s.hurdles} hurdle`);
+  if (s.items) parts.push(`${s.items} item → ${s.deposits} deposit`);
+  if (s.plots) parts.push(`${s.plots} plot`);
+  if (s.maxTicks) parts.push(`${s.maxTicks} ticks`);
+  return parts.join(' · ');
+}
+/// CommunityLoops.tierPayoutFor (pure mirror): the tier's slice and cap scaled
+/// by multBps, minus what the wallet already took today, capped by the budget.
+function tierPayout(pot, claimBps, claimCap, multBps, already, left) {
+  pot = BigInt(pot || 0); claimCap = BigInt(claimCap || 0); already = BigInt(already || 0); left = BigInt(left || 0);
+  let want = pot * BigInt(claimBps) / 10000n * BigInt(multBps) / 10000n;
+  if (claimCap !== 0n) { const cap = claimCap * BigInt(multBps) / 10000n; if (want > cap) want = cap; }
+  let pay = want > already ? want - already : 0n;
+  if (pay > left) pay = left;
+  return pay;
+}
+const DMAZE_ADDR = {};
+async function dailyMazeOf(loops) {
+  if (DMAZE_ADDR[loops] === undefined) DMAZE_ADDR[loops] = await call1(loops, DSEL.dailyMaze, [], [], 'address').catch(() => null);
+  return DMAZE_ADDR[loops];
+}
+/// Today's maze for (loops, dailies world): rolled on chain -> the stored
+/// track; not rolled yet -> a deterministic PREVIEW (ENGINE.worldMaze, the
+/// byte-exact WorldMazeGen port) that the first claim / roll will store.
+async function loadDailyTrack(loops, space, dw, spec, day) {
+  const out = { spec, rolled: false, ok: false, trackId: 0, track: null, preview: null, alias: null };
+  if (!spec || !spec.w) return out;
+  const dm = await dailyMazeOf(loops);
+  if (dm && !/^0x0+$/.test(dm)) {
+    try {
+      const r = await rcall(dm, DSEL.wdmDailyOf, ['address', 'uint32', 'uint32'], [loops, dw, day], ['bool', 'bool', 'uint256']);
+      out.rolled = r[0]; out.ok = r[1]; out.trackId = Number(r[2]);
+      if (out.rolled && out.ok) {
+        out.track = await chGetTrack(out.trackId);
+        out.alias = await call1(dm, DSEL.wdmAliasOf, ['address', 'uint32', 'uint32'], [loops, dw, day], 'uint8').catch(() => null);
+      }
+    } catch (e) {}
+  }
+  if (!out.rolled && await ensureEngine() && ENGINE.worldMaze) {
+    const r = ENGINE.worldMaze.roll(space, dw, day, spec);
+    if (r.ok) out.preview = { w: r.w, h: r.h, tiles: Array.from(r.tiles), alias: r.aliasPct };
+  }
+  return out;
+}
+/// Tile colours shared by the maze canvases (raw TileTable bytes).
+function tileColor(b) {
+  if (b === 0xF0 || b === 0xF1) return '#c77b3a';        // crate
+  if (b === 0xE0) return '#b48bff';                       // hurdle
+  if (b === 0x90) return '#ffd166';                       // item
+  if (b === 0xA0) return '#59d5ff';                       // deposit
+  if (b === 0xD0) return '#4caf50';                       // plot
+  if ((b & 0x0F) === 0 && b >= 0x50 && b <= 0xC0) return '#3a4a7a'; // reserved inert class
+  if (b & 1) return '#0b1020';
+  if (b & 4) return '#4ef0b2';
+  if (b & 8) return '#8fb8ff';
+  if (b & 2) return '#7a5c2e';
+  if ((b >> 4) >= 3) return '#e0b030';                    // boost pad
+  return '#2a3768';
+}
+function drawTilesTo(cv, w, h, tiles, maxW, maxH) {
+  if (!cv) return;
+  const ts = Math.max(8, Math.min(Math.floor((maxW || 300) / w), Math.floor((maxH || 240) / h), 26));
+  cv.width = w * ts; cv.height = h * ts;
+  const cx = cv.getContext('2d');
+  cx.fillStyle = '#070b18'; cx.fillRect(0, 0, cv.width, cv.height);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const b = tiles[y * w + x];
+    cx.fillStyle = tileColor(b);
+    cx.fillRect(x * ts, y * ts, ts - 1, ts - 1);
+    const glyph = b === 0xF0 ? '▣' : b === 0xE0 ? '≡' : b === 0x90 ? '◆' : b === 0xA0 ? '▼' : b === 0xD0 ? '✿' : (b & 4) ? '⚑' : (b & 8) && !(b & 1) ? '▲' : '';
+    if (glyph && ts >= 12) { cx.fillStyle = '#0b1020'; cx.font = `${Math.floor(ts * 0.62)}px sans-serif`; cx.textAlign = 'center'; cx.textBaseline = 'middle'; cx.fillText(glyph, x * ts + ts / 2, y * ts + ts / 2 + 1); }
+  }
+}
+const rawTilesOf = (track) => { const b = []; for (let y = 0; y < track.h; y++) for (let x = 0; x < track.w; x++) b.push(track.grid[y][x].rbyte); return b; };
+const MAZE_LEGEND = `<div class="rec" style="font-size:11px;color:var(--ink-dim);margin-top:4px;line-height:1.6">
+  <span style="color:#8fb8ff">▲ start</span> · <span style="color:#4ef0b2">⚑ finish</span> · <span style="color:#e0b030">■ boost</span> · <span style="color:#a07a3e">■ goo</span> ·
+  <span style="color:#c77b3a">▣ crate</span> · <span style="color:#b48bff">≡ hurdle</span> · <span style="color:#ffd166">◆ item</span> · <span style="color:#59d5ff">▼ deposit</span> · <span style="color:#4caf50">✿ plot</span></div>`;
+/// Render the "today's daily" card into `host`. ctx: { loops, space, dw, worldId,
+/// spec, ghost (carId, 0 = solo), ghostLabel, base, ghostTier, claimedBase,
+/// claimedGhost, day, canRoll, legacyTrack, extra }.
+async function renderDailyCard(host, ctx) {
+  if (!host) return;
+  const cvId = `dm${ctx.space}_${ctx.worldId}`;
+  const dt = await loadDailyTrack(ctx.loops, ctx.space, ctx.dw, ctx.spec, ctx.day);
+  ctx.dt = dt;
+  const trackLine = !ctx.spec || !ctx.spec.w ? `today's course: rung R${(ctx.legacyIdx || 0) + 1} (no daily maze registered)`
+    : dt.rolled ? (dt.ok ? `today's maze: track #${dt.trackId}${dt.alias !== null ? ` · aliasing ${dt.alias}%` : ''} (rolled on chain, identical for everyone)`
+      : 'no valid maze could be rolled today: the rung rotation runs instead')
+    : `today's maze (preview${dt.preview ? `, aliasing ${dt.preview.alias}%` : ''}): the first claim or roll stores it on chain`;
+  const tiers = `<div class="kv" style="margin-top:8px">
+      <div class="stat"><span class="k">Base tier</span><span class="v">${ctx.base}</span><span class="rec" style="font-size:11px">${ctx.claimedBase ? '✓ claimed today' : ctx.baseWhat}</span></div>
+      <div class="stat"><span class="k">👻 Ghost tier</span><span class="v" style="color:${ctx.ghost ? 'var(--amber)' : 'var(--ink-dim)'}">${ctx.ghost ? ctx.ghostTier : '—'}</span><span class="rec" style="font-size:11px">${ctx.ghost ? (ctx.claimedGhost ? '✓ claimed today' : ctx.ghostWhat) : 'no ghost: solo daily'}</span></div>
+    </div>`;
+  host.innerHTML = `<div class="card dailyCard" style="padding:12px 14px;margin-top:12px;background:var(--card2)">
+    <div style="display:flex;gap:14px;flex-wrap:wrap;align-items:flex-start">
+      <div style="flex:0 0 auto">${dt.track || dt.preview ? `<canvas id="${cvId}" style="display:block;border-radius:8px"></canvas>${MAZE_LEGEND}` : ''}</div>
+      <div style="flex:1;min-width:220px">
+        <b>📅 Today's daily</b> <span class="rec" style="font-size:12px;color:var(--ink-dim)">· day ${ctx.day}</span>
+        <div class="rec" style="font-size:12.5px;margin-top:4px">${trackLine}</div>
+        <div class="rec" style="font-size:12px;color:var(--ink-dim)">style: ${mazeLine(ctx.spec)}</div>
+        <div class="rec" style="font-size:12.5px;margin-top:6px">${ctx.ghost ? `👻 <b>Head-to-head</b> vs ${ctx.ghostLabel} <span class="rec" style="font-size:11px;color:var(--ink-dim)">(contact on, Lane Blotto duels; the ghost's duel brains are inherited and frozen)</span>` : `🏁 <b>Solo</b> daily: ${ctx.noGhostWhy || 'no daily ghost'}`}</div>
+        ${tiers}
+        ${ctx.extra || ''}
+        ${!dt.rolled && ctx.spec && ctx.spec.w && ctx.canRoll ? `<button class="btn ghost small" id="${cvId}Roll" style="margin-top:8px" title="Permissionless: rolls today's maze on chain (the first claim does it too)">🎲 Roll today's maze on chain</button>` : ''}
+      </div></div></div>`;
+  const cv = $(cvId);
+  if (dt.track) drawTilesTo(cv, dt.track.w, dt.track.h, rawTilesOf(dt.track), 260, 260);
+  else if (dt.preview) drawTilesTo(cv, dt.preview.w, dt.preview.h, dt.preview.tiles, 260, 260);
+  if ($(cvId + 'Roll')) $(cvId + 'Roll').onclick = async () => {
+    $(cvId + 'Roll').disabled = true;
+    try { await sendTx('rollDaily', DSEL.rollDaily, ['uint32'], [ctx.worldId], ctx.loops); SND.chime(); toast('🎲 Today\'s maze is stored on chain.'); await renderDailyCard(host, ctx); }
+    catch (e) { $(cvId + 'Roll').disabled = false; }
+  };
+  return dt;
+}
+/// The paid tiers after a claimDaily (DailyGhostRun is emitted only with a ghost).
+function dailyGhostResult(rec) {
+  const lg = receiptLogs(rec, DTOPIC.ghostRun)[0];
+  if (!lg) return null;
+  const a = logArgs(lg, ['uint32', 'uint256', 'bool', 'uint256']);
+  return { ghost: BigInt(a[1]), beat: !!a[2], paid: BigInt(a[3]) };
+}
+const ghostName = (id) => {
+  const k = BigInt(id || 0).toString();
+  const star = { [0x57A00001]: '⭐ the Ladder founder', [0x57A00002]: '⭐ the Ring founder', [0x57A00003]: '⭐ the Balanced founder' }[Number(id)];
+  return star || (CAMP.budNames && CAMP.budNames.get(k)) || `car ${shortId(id)}`;
+};
+
 // ============================================================ community worlds
 // WorldRegistry (permissionless: a world is a bundle of YOUR Workshop tracks)
 // + CommunityCampaign (the same bud/train/Trial loop, free budding) +
@@ -1092,7 +1290,8 @@ const XSEL = {
   // WorldRegistry
   wrCount: '7bb66481', wrSpec: '24336b5a', wrKind: '412da568', wrMode: '755d5905', wrRules: 'a4958b4d',
   wrDailies: '7748b9b2', wrDailiesWorld: '149a72ad', wrAdvantage: 'd5bd28f0',
-  wrRegisterFull: 'af46b3ff', wrRegisterOpenFull: '6680614c', wrRegisterEntry: 'ca33f79b',
+  // dailies v2 (DailiesTerms += maze spec, ghost kind, ghost tier multiple)
+  wrRegisterFull: '0342bfc1', wrRegisterOpenFull: '7a158041', wrRegisterEntryFull: '65c186d7',
   // CommunityCampaign
   ccBudInfo: 'ee987db1', ccBudDetail: '5818455b', ccBudFromPet: 'd382f0c3', ccBudFromBud: '80b25727',
   ccBudFromCampaignBud: '88a089bd', ccDelete: '80012326', ccTrain: 'e540548b', ccTrial: '72b6c4e3',
@@ -1100,6 +1299,7 @@ const XSEL = {
   // CommunityLoops
   clInfo: '5aecf80c', clFund: '2db75d40', clClaimDaily: '0fa4de56', clClaimOwner: '414dcfdb',
   clDailyClaimed: '345f700d', clDayBudget: 'ee15804b', clDayOpened: '05faf844', clToday: 'b74e452b',
+  clGhostClaimed: 'f724d6b2', clDailyPaid: '331bfbcc', clSnapshot: '725e93b2',
   // Workshop
   wsPublisherOf: 'b3835ba0',
   // ERC-20 (CDT / BYTES)
@@ -1113,7 +1313,9 @@ const XTOPIC = {
   ghostTrial: '0x8efa75050650c4ae213ce97f86b6515ec8754c42d9ef8ed1553104a4f46c15f8',
   ghostTrialRearmed: '0x3d6087b61e3b1a8f170404845c30b148d13b1bac5ffce9acd6d8ad1440b5761a',
 };
-const DAILIES_T = 'tuple(bool,uint8,uint256,uint16,uint16,uint256,uint16)';
+// DailyMazeSpec (src/DailyMazeSpec.sol) and WorldRegistry.DailiesTerms (dailies v2)
+const DMSPEC_T = 'tuple(uint8,uint8,uint8,uint8,bool,uint8,uint8,uint8,uint8,uint8,uint8,uint8,uint8,uint16)';
+const DAILIES_T = `tuple(bool,uint8,uint256,uint16,uint16,uint256,uint16,${DMSPEC_T},uint8,uint16)`;
 const WR = () => RPC.addr.worldRegistry;
 const CC = () => RPC.addr.communityCampaign;
 const CL = () => RPC.addr.communityLoops;
@@ -1144,7 +1346,10 @@ async function payAsset(asset, spender, amount, label, doCall) {
   }
   return doCall();
 }
-function dailiesObj(t) { return { enabled: t[0], feeAsset: t[1], budFee: t[2], ownerFeeBps: t[3], claimBps: t[4], claimCap: t[5], budgetBps: t[6] }; }
+function dailiesObj(t) {
+  return { enabled: t[0], feeAsset: t[1], budFee: t[2], ownerFeeBps: t[3], claimBps: t[4], claimCap: t[5], budgetBps: t[6],
+    maze: mazeSpecObj(t[7] || []), ghostKind: Number(t[8] || 0), ghostMultBps: Number(t[9] || 0) };
+}
 
 async function loadCommunity() {
   if (!WR()) return null;
@@ -1167,6 +1372,11 @@ async function loadCommunity() {
         w.budgetLeft = opened ? await call1(CL(), XSEL.clDayBudget, ['uint32', 'uint32'], [today, w.dw], 'uint256big').catch(() => 0n)
           : (w.pot * BigInt(w.dailies.budgetBps || 0) / 10000n);
         w.claimedToday = await call1(CL(), XSEL.clDailyClaimed, ['uint32', 'uint32', 'address'], [today, w.dw, me], 'bool').catch(() => false);
+        if (w.dailies.enabled) {
+          w.dailyGhost = await call1(CL(), DSEL.dailyGhostOf, ['uint32'], [id], 'uint256big').catch(() => 0n);
+          w.ghostClaimedToday = await call1(CL(), XSEL.clGhostClaimed, ['uint32', 'uint32', 'address'], [today, w.dw, me], 'bool').catch(() => false);
+          w.paidToday = await call1(CL(), XSEL.clDailyPaid, ['uint32', 'uint32', 'address'], [today, w.dw, me], 'uint256big').catch(() => 0n);
+        }
       } catch (e) { w.dailies = null; }
     }
     if (!open && CC()) {
@@ -1198,14 +1408,14 @@ async function loadCommunity() {
 }
 /// Who pulls the bud fee (mirrors CommunityCampaign._bud -> InvertedGhost.onBud
 /// -> CommunityLoops.onBud): a live IG's fee for an enrolled entry, else the
-/// world's (or its parent's) dailies bud fee, else free.
+/// world's OWN dailies bud fee (an entry's author chose its own terms), else
+/// free. After the IG is won nothing extra is charged (owner ruling 2026-09-28).
 function commBudFee(w) {
   const ig = w.parent && CAMP.ig && CAMP.ig[w.parent];
   if (ig && ig.live && ig.enrolled[w.id] && !ig.copied[w.id]) {
     return ig.feeAmount > 0n ? { asset: ig.feeAsset, amount: ig.feeAmount, spender: IG(), why: `the Inverted Ghost's fee (${(ig.ownerFeeBps / 100).toFixed(0)}% to the poster, the rest to the pot)` } : null;
   }
   if (w.dailies && w.dailies.enabled && w.dailies.budFee > 0n) return { asset: w.dailies.feeAsset, amount: w.dailies.budFee, spender: CL(), why: `the dailies pot (${(w.dailies.ownerFeeBps / 100).toFixed(0)}% owner share)` };
-  if (ig && !ig.live && ig.posted && ig.feeAmount > 0n && ig.ownerFeeBps > 0) return { asset: ig.feeAsset, amount: ig.feeAmount * BigInt(ig.ownerFeeBps) / 10000n, spender: IG(), why: 'the IG poster\'s owner share (challenge won, no dailies pot)' };
   return null;
 }
 function kindLabel(w, all) {
@@ -1222,7 +1432,8 @@ function dailiesLine(w) {
   const d = w.dailies;
   return `📅 dailies in <b>${ASSETS[d.feeAsset].key}</b> · bud fee <b>${fmtAsset(d.feeAsset, d.budFee)}</b> · owner ${(d.ownerFeeBps / 100).toFixed(1)}% ·
     pot <b style="color:var(--mint)">${fmtAsset(d.feeAsset, w.pot)}</b> · today's budget ${fmtAsset(d.feeAsset, w.budgetLeft)} ·
-    per claim ${(d.claimBps / 100).toFixed(2)}% of pot${d.claimCap > 0n ? ` (cap ${fmtAsset(d.feeAsset, d.claimCap)})` : ''}${w.dw !== w.id ? ` <span class="rec">(shared with #${w.dw})</span>` : ''}`;
+    per claim ${(d.claimBps / 100).toFixed(2)}% of pot${d.claimCap > 0n ? ` (cap ${fmtAsset(d.feeAsset, d.claimCap)})` : ''}
+    · ${d.maze && d.maze.w ? `🌀 ${d.maze.w}×${d.maze.h} daily maze` : 'rung daily'}${d.ghostKind ? ` · 👻 ghost tier ×${(d.ghostMultBps / 10000).toFixed(2)}` : ''}`;
 }
 
 async function renderCommunityView(body) {
@@ -1267,7 +1478,7 @@ function renderCommunityDetail() {
   if (w.dailies && w.dailies.enabled) {
     const d = w.dailies;
     parts.push(`<div class="card" style="padding:12px 14px;margin-top:12px;background:var(--card2)">
-      <b>📅 Daily pot</b> <span class="rec" style="font-size:12px;color:var(--ink-dim)">· ${ASSETS[d.feeAsset].key}${w.dw !== w.id ? ` · shared with its open world #${w.dw}` : ''}</span>
+      <b>📅 Daily pot</b> <span class="rec" style="font-size:12px;color:var(--ink-dim)">· ${ASSETS[d.feeAsset].key}${w.parent ? ' · this entry\'s own pot (its author\'s terms)' : ''}</span>
       <div class="kv" style="margin-top:8px">
         <div class="stat"><span class="k">Pot</span><span class="v" style="color:var(--mint)">${fmtAsset(d.feeAsset, w.pot)}</span></div>
         <div class="stat"><span class="k">Today's budget</span><span class="v">${fmtAsset(d.feeAsset, w.budgetLeft)}</span></div>
@@ -1279,7 +1490,8 @@ function renderCommunityDetail() {
         <button class="btn cyan small" id="cwFund" title="CommunityLoops.fund: permissionless deposit into the pot">Fund the pot</button>
         ${me ? `<span style="margin-left:auto" class="rec">owner fees owed <b>${fmtAsset(d.feeAsset, w.owed)}</b> (lifetime ${fmtAsset(d.feeAsset, w.earned)})</span>
           <button class="btn amber small" id="cwClaimOwner" ${w.owed > 0n ? '' : 'disabled'}>Claim owner fee</button>` : ''}
-      </div></div>`);
+      </div></div>
+      <div id="cwDailyCard"></div>`);
   }
   if (w.open) {
     parts.push(`<div class="sub" style="margin-top:12px">This is an <b>open-curriculum</b> world (Inverted Ghost toggle): it has only a trial. Play it through its entry worlds, or open the 👻 Inverted Ghost view to post / enter the challenge.</div>`);
@@ -1322,6 +1534,7 @@ function renderCommunityDetail() {
   if ($('cwWatch')) $('cwWatch').onclick = () => commReplay(w, CAMP.clast);
 }
 function bindCommDaily(w) {
+  if ($('cwDailyCard') && w.dailies && w.dailies.enabled) renderCommDailyCard(w);
   if ($('cwFund')) $('cwFund').onclick = async () => {
     const d = w.dailies, amt = toUnits(d.feeAsset, $('cwFundAmt').value);
     if (amt <= 0n) return;
@@ -1387,16 +1600,47 @@ async function commTrial(w, slot, btn) {
   CAMP.clast = { text: `👻 Trial: mean <b>${(mean / 10).toFixed(1)}</b> vs bar ${(w.bar / 10).toFixed(1)} → ${cert ? '<b style="color:var(--amber)">⭐ CERTIFIED</b>' : '<b style="color:var(--coral)">not yet</b>'}`, replay: true, track: w.trial, slot };
   await renderCommunityView($('worldsBody'));
 }
+/// The community world's day: its rolled maze (space 2, the dailies world),
+/// the daily ghost (DG_WORLD: the IG's BRAIN ghost; DG_BRAIN: the creator's
+/// snapshot), and both tiers from the pot (CommunityLoops.tierPayoutFor).
+function renderCommDailyCard(w) {
+  const d = w.dailies, a = d.feeAsset, left = w.budgetLeft, paid = w.paidToday || 0n;
+  const base = tierPayout(w.pot, d.claimBps, d.claimCap, 10000, 0n, left);
+  const ghostT = d.ghostKind ? tierPayout(w.pot, d.claimBps, d.claimCap, d.ghostMultBps, 0n, left) : 0n;
+  const snap = d.ghostKind === 2 && !w.dailyGhost && isMe(w.creator);
+  const srcs = snap ? CAMP.comm.worlds.flatMap(x => x.buds.filter(b => b.exists).map(b => ({ world: x.id, slot: b.slot, label: `C${x.id}·S${b.slot + 1}${b.certified ? ' ⭐' : ''}` }))) : [];
+  const why = d.ghostKind === 1 ? 'the open world\'s ghost is not a BRAIN (a TIME_BAR / SCRIPTED ghost has no car to race: base tier only)'
+    : d.ghostKind === 2 ? 'the creator has not snapshotted a daily ghost yet (base tier only until then)' : 'the creator chose a solo daily';
+  return renderDailyCard($('cwDailyCard'), {
+    loops: CL(), space: 2, dw: w.dw, worldId: w.id, spec: d.maze, day: CAMP.comm.today, ghost: w.dailyGhost || 0n,
+    legacyIdx: w.rungs.length ? CAMP.comm.today % w.rungs.length : 0,
+    ghostLabel: `<b>${ghostName(w.dailyGhost)}</b> (${DG_NAMES[d.ghostKind]})`, noGhostWhy: why,
+    base: fmtAsset(a, base), baseWhat: `${(d.claimBps / 100).toFixed(2)}% of the pot · ${w.mode.winCondition === 2 ? '≥ 1 event' : 'finish'}`,
+    ghostTier: `${fmtAsset(a, ghostT)} total`, ghostWhat: `×${(d.ghostMultBps / 10000).toFixed(2)} of the base, in total${paid > 0n ? ` (you took ${fmtAsset(a, paid)} today)` : ''}`,
+    claimedBase: w.claimedToday, claimedGhost: w.ghostClaimedToday, canRoll: !w.open,
+    extra: snap ? `<div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-top:8px">
+        <span class="rec" style="font-size:12px">Snapshot one of your buds as the daily ghost (once, forever):</span>
+        <select id="cwSnapSrc" class="fld" style="width:auto">${srcs.map((o, i) => `<option value="${i}">${esc(o.label)}</option>`).join('')}</select>
+        <button class="btn amber small" id="cwSnap" ${srcs.length ? '' : 'disabled'}>📸 Snapshot ghost</button></div>` : '',
+  }).then(() => {
+    if ($('cwSnap')) $('cwSnap').onclick = async () => {
+      const o = srcs[Number($('cwSnapSrc').value)]; if (!o) return;
+      $('cwSnap').disabled = true;
+      try { await sendTx('snapshotDailyGhost', XSEL.clSnapshot, ['uint32', 'uint32', 'uint8'], [w.id, o.world, o.slot], CL()); SND.fanfare(); toast(`📸 ${o.label} is now this world's daily ghost (frozen forever).`); await renderCommunityView($('worldsBody')); }
+      catch (e) { $('cwSnap').disabled = false; }
+    };
+  });
+}
 async function commDaily(w, slot, btn) {
   btn.disabled = true;
   let rec;
   try { rec = await sendTx('claimDaily', XSEL.clClaimDaily, ['uint32', 'uint8'], [w.id, slot], CL()); } catch (e) { btn.disabled = false; return; }
   const lg = receiptLogs(rec, XTOPIC.clDailyRun)[0];
   const a = lg ? logArgs(lg, ['uint8', 'uint32', 'uint256', 'bool', 'uint256']) : [slot, 0, 0, false, 0n];
-  const achieved = !!a[3], paid = BigInt(a[4] || 0);
-  if (achieved) SND.fanfare(); else SND.sad();
-  CAMP.clast = { text: `📅 Community daily: ${achieved ? '<b style="color:var(--mint)">achieved</b>' : '<b style="color:var(--coral)">DNF</b>'}${paid > 0n ? ` · +${fmtAsset(w.dailies.feeAsset, paid)} from the pot` : achieved ? ' · nothing paid (already claimed today, or the budget is spent)' : ''}`,
-    replay: true, track: w.rungs[CAMP.comm.today % w.rungs.length], slot };
+  const achieved = !!a[3], paid = BigInt(a[4] || 0), gr = dailyGhostResult(rec);
+  if (achieved || (gr && gr.beat)) SND.fanfare(); else SND.sad();
+  CAMP.clast = { text: `📅 Community daily: ${achieved ? '<b style="color:var(--mint)">achieved</b>' : '<b style="color:var(--coral)">DNF</b>'}${gr ? ` · 👻 ${gr.beat ? '<b style="color:var(--amber)">beat the ghost</b>' : 'the ghost won'}` : ''}${paid > 0n ? ` · +${fmtAsset(w.dailies.feeAsset, paid)} from the pot` : achieved ? ' · nothing paid (already claimed today, or the budget is spent)' : ''}`,
+    replay: true, track: Number(a[2]) || w.rungs[CAMP.comm.today % w.rungs.length], slot, ghostName: gr ? '👻 Daily Ghost' : undefined };
   await refreshPet().catch(() => {}); renderPetPanel();
   await renderCommunityView($('worldsBody'));
 }
@@ -1409,27 +1653,68 @@ async function commReplay(w, last) {
 }
 
 // ---- register a world (normal or open-curriculum / IG) ----
-const DEFAULT_DAILIES = { enabled: true, feeAsset: 1, budFee: '2', ownerFeeBps: 1000, claimBps: 500, claimCap: '0', budgetBps: 2000 };
-function dailiesFormHtml(prefix) {
+const DEFAULT_DAILIES = { enabled: true, feeAsset: 1, budFee: '2', ownerFeeBps: 1000, claimBps: 500, claimCap: '0', budgetBps: 2000, maze: 'movement', ghostKind: 0, ghostMult: '2' };
+/// The dailies form (world creation + entry submission). v2 adds the daily
+/// RACE: a maze style (DailyMazeSpec, validated against the world's ModeSpec:
+/// every placed class must be declared), the daily ghost kind and the ghost
+/// tier multiple (1.0001-3.00x; 0 without a ghost). `opts.entry` offers the
+/// Inverted Ghost's BRAIN ghost (DG_WORLD is entry-only).
+function dailiesFormHtml(prefix, opts = {}) {
   const d = DEFAULT_DAILIES;
   return `<div class="sectionTitle" style="margin:14px 0 4px">Dailies <span style="font-weight:600;letter-spacing:0;text-transform:none">· chosen once, at creation (immutable)</span></div>
     <div class="formGrid">
-      <label class="full" style="display:flex;gap:8px;align-items:center;flex-direction:row"><input type="checkbox" id="${prefix}DOn" ${d.enabled ? 'checked' : ''} style="width:auto"> Run a daily pot for this world</label>
+      <label class="full" style="display:flex;gap:8px;align-items:center;flex-direction:row"><input type="checkbox" id="${prefix}DOn" ${d.enabled ? 'checked' : ''} style="width:auto"> Run a daily pot for this ${opts.entry ? 'entry' : 'world'}</label>
       <label>Asset<select id="${prefix}DAsset"><option value="1" selected>BYTES</option><option value="0">CDT</option></select></label>
       <label title="Charged on every bud into this world (funds the pot, minus your owner share)">Bud fee<input id="${prefix}DFee" value="${d.budFee}"></label>
       <label title="Your cut of every bud fee (pull-claimed), 0-100%">Owner share %<input id="${prefix}DOwner" value="${d.ownerFeeBps / 100}"></label>
-      <label title="Each achieved daily pays this % of the pot">Per-claim % of pot<input id="${prefix}DClaim" value="${d.claimBps / 100}"></label>
-      <label title="Max payout per claim (0 = no cap)">Per-claim cap<input id="${prefix}DCap" value="${d.claimCap}"></label>
+      <label title="Each achieved daily pays this % of the pot (the BASE tier)">Per-claim % of pot<input id="${prefix}DClaim" value="${d.claimBps / 100}"></label>
+      <label title="Max base payout per claim (0 = no cap; the ghost tier's cap scales with its multiple)">Per-claim cap<input id="${prefix}DCap" value="${d.claimCap}"></label>
       <label title="At most this % of the pot pays out per day (must be ≥ per-claim %)">Daily budget % of pot<input id="${prefix}DBudget" value="${d.budgetBps / 100}"></label>
-    </div>`;
+      <label class="full" title="A fresh maze every day in this style, generated on chain from (world, day): identical for everyone, never trained on">Today's track<select id="${prefix}DMaze">
+        <option value="">Rung rotation (no daily maze)</option>${Object.entries(MAZE_PRESETS).map(([k, v]) => `<option value="${k}" ${k === d.maze ? 'selected' : ''}>${v.label}</option>`).join('')}</select></label>
+      <label title="Who the daily races head-to-head (contact on). No SCRIPTED daily ghost: a script is track-specific and the track changes daily">Daily ghost<select id="${prefix}DGhost">
+        <option value="0">None (solo daily, base tier only)</option>${opts.entry ? '<option value="1">The Inverted Ghost (its BRAIN ghost)</option>' : ''}<option value="2">Snapshot of one of my buds (taken once, after creation)</option></select></label>
+      <label title="The GHOST tier pays the base formula × this, in total (1.0001-3.00)">Ghost tier ×<input id="${prefix}DMult" value="${d.ghostMult}"></label>
+    </div>
+    <div style="display:flex;gap:12px;align-items:flex-start;margin-top:6px"><canvas id="${prefix}DPrev" style="border-radius:8px"></canvas><div class="rec" id="${prefix}DHint" style="font-size:12px;color:var(--ink-dim);flex:1"></div></div>`;
+}
+/// Live preview of the chosen maze style (a sample day, via the byte-exact
+/// WorldMazeGen port) + DailyMazeLib.validate against the world's ModeSpec.
+async function bindDailiesForm(prefix, mode, requireDeclared) {
+  const upd = async () => {
+    const k = $(prefix + 'DMaze') ? $(prefix + 'DMaze').value : '';
+    const spec = mazeSpecObj(mazeSpecTuple(k ? MAZE_PRESETS[k].spec : {}));
+    const gk = Number($(prefix + 'DGhost').value), mult = Number($(prefix + 'DMult').value) || 0;
+    $(prefix + 'DMult').disabled = gk === 0;
+    const okSpec = mazeSpecValid(spec, mode || { winCondition: 0, tileClasses: [] }, requireDeclared);
+    const okMult = gk === 0 || (mult > 1 && mult <= 3);
+    let prev = null;
+    if (spec.w && okSpec && await ensureEngine() && ENGINE.worldMaze) {
+      const day = Math.floor(nowChain() / 86400);
+      const r = ENGINE.worldMaze.roll(2, 999, day, spec);
+      if (r.ok) prev = r;
+    }
+    const cv = $(prefix + 'DPrev');
+    if (cv) { if (prev) drawTilesTo(cv, prev.w, prev.h, Array.from(prev.tiles), 150, 150); else { cv.width = 0; cv.height = 0; } }
+    const h = $(prefix + 'DHint'); if (!h) return;
+    h.innerHTML = `${spec.w ? `🌀 <b>${mazeLine(spec)}</b>${prev ? ' · a sample day shown (each day rolls its own)' : ''}` : '📅 the daily races the world\'s rungs in rotation'}
+      ${okSpec ? '' : '<br><b style="color:var(--coral)">✗ this style places a tile class this world does not declare (or needs carry): BadDailies</b>'}
+      <br>👻 ${DG_NAMES[gk]}${gk ? ` · ghost tier ×${mult.toFixed(2)} of the base, in total${okMult ? '' : ' <b style="color:var(--coral)">(must be above 1.00 and at most 3.00)</b>'}` : ''}
+      ${gk === 2 ? '<br><span style="font-size:11.5px">After creating the world, snapshot one of your community buds from its 📅 daily card (set-once).</span>' : ''}`;
+  };
+  ['DMaze', 'DGhost', 'DMult', 'DOn'].forEach(f => { const el = $(prefix + f); if (el) el.onchange = el.oninput = upd; });
+  await upd();
 }
 function readDailies(prefix) {
-  const on = $(prefix + 'DOn').checked;
-  if (!on) return [false, 0, 0n, 0, 0, 0n, 0];
+  const on = $(prefix + 'DOn') && $(prefix + 'DOn').checked;
+  if (!on) return [false, 0, 0n, 0, 0, 0n, 0, mazeSpecTuple(null), 0, 0];
   const asset = Number($(prefix + 'DAsset').value);
+  const k = $(prefix + 'DMaze').value, gk = Number($(prefix + 'DGhost').value);
   return [true, asset, toUnits(asset, $(prefix + 'DFee').value), Math.round(Number($(prefix + 'DOwner').value) * 100),
-    Math.round(Number($(prefix + 'DClaim').value) * 100), toUnits(asset, $(prefix + 'DCap').value), Math.round(Number($(prefix + 'DBudget').value) * 100)];
+    Math.round(Number($(prefix + 'DClaim').value) * 100), toUnits(asset, $(prefix + 'DCap').value), Math.round(Number($(prefix + 'DBudget').value) * 100),
+    mazeSpecTuple(k ? MAZE_PRESETS[k].spec : null), gk, gk ? Math.round(Number($(prefix + 'DMult').value) * 10000) : 0];
 }
+const NO_DAILIES = () => [false, 0, 0n, 0, 0, 0n, 0, mazeSpecTuple(null), 0, 0];
 /// DIFFICULTY = a multiple of the trial's BEST TIME (owner direction
 /// 2026-09-28). Today the multiple is folded into the world's Trial bar at
 /// registration (bar = best time × mult, ×10 fixed point); if InvertedGhost
@@ -1466,7 +1751,7 @@ async function openRegisterWorld(opts = {}) {
         <label>Win condition<select id="rwWin"><option value="0">FINISH_ORDER (racing)</option></select></label>
       </div>
       <div class="rec" id="rwBarHint" style="font-size:12px;color:var(--ink-dim);margin-top:6px"></div>
-      ${dailiesFormHtml('rw')}
+      ${open ? '<div class="rec" style="font-size:12px;color:var(--ink-dim);margin-top:10px">📅 An open world has no dailies of its own: each ENTRY\'s author chooses its own dailies (maze, ghost, pot) when submitting a curriculum.</div>' : dailiesFormHtml('rw')}
       <div class="modalBtns"><button class="btn ghost" id="mCancel">Cancel</button><button class="btn mint" id="mReg" style="flex:2">Register world</button></div>`);
     $('mCancel').onclick = closeModal;
     $('rwOpen').onchange = () => { open = $('rwOpen').checked; draw(); };
@@ -1482,15 +1767,17 @@ async function openRegisterWorld(opts = {}) {
       const warn = dnf <= par ? 'DNF must exceed the best time' : bar >= dnf * 10 ? 'bar at/above DNF×10: an all-DNF car would pass' : mult < 1 ? 'faster than the best time: only boost pads could make it' : '';
       $('rwBarHint').innerHTML = `Best time (par) <b>${par}</b> ticks × <b>${mult.toFixed(2)}</b> → Trial bar <b>mean ≤ ${(bar / 10).toFixed(1)}</b> steps
         · ${difficultyBand(mult)}${warn ? ` · <b style="color:var(--coral)">${warn}</b>` : ''}.
-        Owner guidance: the strict edge (≈×1.2-1.4) is grind-proof under free retries; calibrate with <code>test/CalibrateTrialSim.t.sol</code> for real stakes.`;
+        Owner guidance: the strict edge (≈×1.2-1.4) is grind-proof under free retries; calibrate with <code>test/CalibrateTrialSim.t.sol</code> for real stakes.
+        ${open ? '<br>👻 On an open world this bar only binds a <b>BRAIN</b> ghost (and EVENT_COUNT worlds): a TIME_BAR or SCRIPTED ghost takes its own multiple of the best time when you post it.' : ''}`;
     };
     $('rwTrial').onchange = hint; $('rwMult').oninput = hint; $('rwDnf').oninput = hint;
     hint();
+    if (!open) bindDailiesForm('rw', { winCondition: 0, tileClasses: [] }, true);
     $('mReg').onclick = async () => {
       const trial = Number($('rwTrial').value), dnf = Number($('rwDnf').value), ticks = Number($('rwTicks').value);
       const bar = barFromDifficulty(Number($('rwTrial').selectedOptions[0].dataset.par), Number($('rwMult').value) || 0);
       const name = $('rwName').value.trim() || 'Untitled';
-      const dail = readDailies('rw');
+      const dail = open ? NO_DAILIES() : readDailies('rw');
       if (!open && (!order.length || order.includes(trial))) { toast(order.includes(trial) ? 'The trial track cannot also be a rung.' : 'Pick at least one rung.'); return; }
       $('mReg').disabled = true;
       try {
@@ -1514,7 +1801,9 @@ window.renderCommunityView = renderCommunityView;
 // enrolled entry pay the poster's fee (owner share + pot); the first
 // fresh-lineage bud to certify wins the pot (50/50 author / player).
 const IGSEL = {
-  post: '7a922d6e', enroll: '5d259ff0', info: '35e72917', ghostOf: '95858d62', live: '3b17b4ea',
+  // postChallenge(uint32,GhostSpec{..., uint16 multipleBps},Terms) — the
+  // multiple-of-best-time ABI (the only one deployed since the merge)
+  post: '6fa3bdf8', ghostTrialOf: '91db6867', difficulty: 'a27c2e75', enroll: '5d259ff0', info: '35e72917', ghostOf: '95858d62', live: '3b17b4ea',
   certCount: '8d6dfb60', certAt: '2c8279dc', fewestRaces: '9870ea4f', fewestEntry: '332d0c6c',
   owed: 'ef8b593c', claim: '04951891', enrolled: 'e59d65eb', copied: 'c1db525d', ticks: 'f42bc081',
   provenance: '14c566b6', brainOn: '4edb00b7',
@@ -1522,7 +1811,7 @@ const IGSEL = {
   validateScript: '819a2654',
 };
 const GHOST_KINDS = ['TIME_BAR', 'SCRIPTED', 'BRAIN'];
-const GHOST_T = 'tuple(uint8,uint8,uint256,uint32,uint8,bytes)';
+const GHOST_T = 'tuple(uint8,uint8,uint256,uint32,uint8,bytes,uint16)';
 const TERMS_T = 'tuple(uint8,uint256,uint16)';
 const RACECFG_T = 'tuple(bool,uint8,bool,uint8[],uint16,uint32,uint32,uint8,bool,uint8,uint8,bool,uint8,bool,uint8,bool,uint16,int16,bool,uint8,int16,int16,bool,int16,bool,uint8,uint8,uint8,bool,bool,bool,int16,bool,bool)';
 /// CampaignLib.trialCfg(maxTicks, 0, 0, mode) as the engine's RaceCfg tuple
@@ -1535,25 +1824,10 @@ function trialCfgTuple(maxTicks, m) {
     false, !!m.carryEnabled, m.deliverReward, !!m.deliverTeam, false];
 }
 /// Entry registration WITH its own dailies (owner ruling 2026-09-28: an IG
-/// entry's author chooses DailiesTerms at entry creation, like any world). The
-/// contract variant is being built in a separate lane; this is the ONE place
-/// that names it — swap the selector/signature here at merge. Falls back to
-/// the live registerEntryWorld(uint32,uint256[],string) when dailies are off or
-/// the Full variant is not deployed yet.
-const ENTRY_FULL = { sel: 'aed393bb', sig: 'registerEntryWorldFull(uint32,uint256[],string,(bool,uint8,uint256,uint16,uint16,uint256,uint16))' };
+/// entry's author chooses DailiesTerms at entry creation — maze, ghost, pot —
+/// like any world; disabled terms = no dailies).
 async function submitEntryWorld(openId, rungs, name, dailies) {
-  if (dailies && dailies[0]) {
-    try {
-      return await RPC.send(WR(), ENTRY_FULL.sel, ['uint32', 'uint256[]', 'string', DAILIES_T], [openId, rungs, name, dailies]);
-    } catch (e) {
-      // a named custom error is a real validation failure; an unnamed revert
-      // means the Full variant is not deployed on this chain yet -> fall back
-      const nm = revertName(e.revert || e.message);
-      if (nm && ERR_NAMES && Object.values(ERR_NAMES).includes(nm)) { toast('⚠️ entry failed: ' + nm); throw e; }
-      toast('ℹ️ Entry dailies need the registerEntryWorldFull contract update (pending merge): registering without its own dailies; the entry shares its open world\'s dailies.', 5200);
-    }
-  }
-  return sendTx('registerEntryWorld', XSEL.wrRegisterEntry, ['uint32', 'uint256[]', 'string'], [openId, rungs, name], WR());
+  return sendTx('registerEntryWorldFull', XSEL.wrRegisterEntryFull, ['uint32', 'uint256[]', 'string', DAILIES_T], [openId, rungs, name, dailies || NO_DAILIES()], WR());
 }
 async function loadIG() {
   if (!IG()) return null;
@@ -1575,7 +1849,11 @@ async function loadIG() {
       g.copied[e.id] = await call1(IG(), IGSEL.copied, ['uint32'], [e.id], 'bool').catch(() => false);
     }
     if (g.kind === 1) { try { const t = await rcall(IG(), IGSEL.ticks, ['uint32'], [w.id], ['uint16', 'uint16']); g.ghostTicks = t[0]; } catch (e) {} }
-    if (g.posted && await igTimedAbi()) { try { const d2 = await rcall(IG(), IG_POST_V2.difficulty, ['uint32'], [w.id], ['uint16', 'uint16', 'uint16']); if (d2[1]) g.diff = { best: d2[0], bps: d2[1], barTicks: d2[2] }; } catch (e) {} }
+    if (g.posted) {
+      // ghostTrialOf: barTicks != 0 = the TIMED rule (8 solo races, each within barTicks)
+      try { const gt = await rcall(IG(), IGSEL.ghostTrialOf, ['uint32'], [w.id], ['bool', 'uint8', 'uint256big', 'uint16']); g.ghostCarId = gt[2]; g.barTicks = gt[3]; } catch (e) {}
+      try { const d2 = await rcall(IG(), IGSEL.difficulty, ['uint32'], [w.id], ['uint16', 'uint16', 'uint16']); if (d2[1]) g.diff = { best: d2[0], bps: d2[1], barTicks: d2[2] }; } catch (e) {}
+    }
     if (g.kind === 2) { try { const pv = await rcall(IG(), IGSEL.provenance, ['uint32'], [w.id], ['uint8', 'uint32', 'uint8', 'uint256big', 'uint64']); g.prov = { sourceKind: pv[0], world: pv[1], slot: pv[2], carId: pv[3] }; } catch (e) {} }
     const n = await call1(IG(), IGSEL.certCount, ['uint32'], [w.id], 'uint256').catch(() => 0n);
     g.certs = [];
@@ -1592,9 +1870,9 @@ async function loadIG() {
 }
 function igGhostLine(g, w) {
   if (!g.posted) return '<span class="rec">no ghost posted yet</span>';
-  if (g.diff) return `${g.kind === 1 ? '📜 <b>SCRIPTED</b>' : '⏱ <b>TIME_BAR</b>'}: difficulty <b>×${(g.diff.bps / 10000).toFixed(2)}</b> of the best time (${g.diff.best} ticks): every Trial race must finish within <b>${g.diff.barTicks}</b> ticks`;
-  if (g.kind === 0) return `⏱ <b>TIME_BAR</b>: beat mean ${(w.bar / 10).toFixed(1)} (par ${g.par}) over 8 races`;
-  if (g.kind === 1) return `📜 <b>SCRIPTED</b> racer: a fixed move script finishing in <b>${g.ghostTicks || '?'}</b> ticks; win <b>${CAMP.ghostWins || 8}/8</b> no-contact head-to-head races AND meet the bar`;
+  if (g.diff) return `${g.kind === 1 ? `📜 <b>SCRIPTED</b> (the script's ${g.diff.best}-tick run)` : `⏱ <b>TIME_BAR</b> (the trial's optimal ${g.diff.best} ticks)`}: difficulty <b>×${(g.diff.bps / 10000).toFixed(2)}</b> of the best time: <b>8 solo races</b>, every one within <b>${g.diff.barTicks}</b> ticks`;
+  if (g.kind === 0) return `⏱ <b>TIME_BAR</b> (event-count world): meet the bar ${(w.bar / 10).toFixed(1)} over 8 solo races`;
+  if (g.kind === 1) return `📜 <b>SCRIPTED</b>: a fixed move script finishing in <b>${g.ghostTicks || '?'}</b> ticks`;
   return `🧠 <b>BRAIN</b> ghost: a frozen clone of the poster's ${g.prov ? ['pet #' + g.prov.carId, `community bud C${g.prov.world}·S${g.prov.slot + 1}`, `campaign bud ${slotName(g.prov.world, g.prov.slot)}`][g.prov.sourceKind] : 'brain'}; win <b>${CAMP.ghostWins || 8}/8</b> no-contact head-to-head races AND meet the bar`;
 }
 async function renderIGView(body) {
@@ -1628,7 +1906,7 @@ async function renderIGView(body) {
         <div class="stat" style="text-align:right"><span class="k">Pot</span><span class="v" style="color:var(--mint)">${g.posted ? fmtAsset(g.feeAsset, g.pot) : '—'}</span>
           <span class="rec" style="font-size:11px;color:var(--ink-dim)">${g.posted ? `bud fee ${fmtAsset(g.feeAsset, g.feeAmount)} · owner ${(g.ownerFeeBps / 100).toFixed(1)}%` : ''}</span></div>
       </div>
-      ${g.winnerEntry ? `<div class="sub" style="margin-top:8px">🏆 Won by entry <b>#${g.winnerEntry}</b> (${isMe(g.winnerPlayer) ? 'you' : shortAddr(g.winnerPlayer)}) in <b>${g.winnerRaces}</b> training races. The pot paid 50/50 to the curriculum author and the certifying player; later bud fees feed the dailies pot.</div>` : ''}
+      ${g.winnerEntry ? `<div class="sub" style="margin-top:8px">🏆 Won by entry <b>#${g.winnerEntry}</b> (${isMe(g.winnerPlayer) ? 'you' : shortAddr(g.winnerPlayer)}) in <b>${g.winnerRaces}</b> training races. The pot paid 50/50 to the curriculum author and the certifying player; from now on buds into an entry pay only that entry's own dailies terms.</div>` : ''}
       <div class="modalBtns" style="justify-content:flex-start;flex-wrap:wrap;gap:6px;margin-top:10px">
         ${mine && !g.posted ? `<button class="btn mint small" data-igpost="${w.id}">👻 Post the ghost…</button>` : ''}
         ${g.posted && g.live ? `<button class="btn cyan small" data-igentry="${w.id}">📜 Submit an entry curriculum…</button>` : ''}
@@ -1677,10 +1955,11 @@ async function openSubmitEntry(openId) {
       <label class="full">Rungs (in the order you tick them)<div style="display:grid;gap:4px;max-height:150px;overflow:auto;padding:6px;border:1px solid var(--line);border-radius:8px">
         ${tracks.map(t => `<label style="display:flex;gap:8px;align-items:center;flex-direction:row;font-weight:700;font-size:12.5px;color:var(--ink)"><input type="checkbox" data-se="${t.trackId}" style="width:auto"> #${t.trackId} · ${esc(t.name)} · par ${t.par}</label>`).join('')}</div></label>
     </div>
-    ${dailiesFormHtml('se')}
-    <div class="rec" style="font-size:11.5px;color:var(--ink-dim);margin-top:6px">Entry dailies are the entry author's choice (their own pot, fundable by anyone). If the contract update isn't deployed yet, the entry falls back to its open world's dailies.</div>
+    ${dailiesFormHtml('se', { entry: true })}
+    <div class="rec" style="font-size:11.5px;color:var(--ink-dim);margin-top:6px">Entry dailies are YOUR choice (registerEntryWorldFull): your own pot (fundable by anyone), your owner share, your maze style and daily ghost. While the ghost is live, buds into your enrolled entry pay the ghost's fee instead; after it is won they pay these dailies terms (nothing if you choose none).</div>
     <div class="modalBtns"><button class="btn ghost" id="mCancel">Cancel</button><button class="btn mint" id="mSub" style="flex:2">Submit &amp; enroll</button></div>`);
   $('mCancel').onclick = closeModal;
+  bindDailiesForm('se', w.mode, true);
   const order = [];
   document.querySelectorAll('[data-se]').forEach(cb => cb.onchange = () => { const id = Number(cb.dataset.se); if (cb.checked) order.push(id); else order.splice(order.indexOf(id), 1); });
   $('mSub').onclick = async () => {
@@ -1739,28 +2018,21 @@ function greedyScript(track) {
   }
   return out.map(a => 'UDLR'[a]).join('');
 }
-/// Post the ghost: the ONE place that names InvertedGhost.postChallenge's
-/// shape (GhostSpec + Terms today). `difficulty` ({mult, bestTime}) rides along
-/// for the in-flight "difficulty as a multiple of best time" posting terms; on
-/// the current ABI the multiple already lives in the world's bar.
-async function postGhostChallenge(openId, spec, terms, difficulty) {
-  if (await igTimedAbi()) {
-    // in-flight ABI: GhostSpec gains a trailing uint16 multipleBps (0 for BRAIN / EVENT_COUNT)
-    const bps = spec[0] !== 2 && difficulty && difficulty.mult ? Math.round(difficulty.mult * 10000) : 0;
-    return sendTx('postChallenge', IG_POST_V2.sel, ['uint32', IG_POST_V2.spec, TERMS_T], [openId, spec.concat([bps]), terms], IG());
-  }
-  return sendTx('postChallenge', IGSEL.post, ['uint32', GHOST_T, TERMS_T], [openId, spec, terms], IG());
+/// Post the ghost: InvertedGhost.postChallenge(openWorldId, GhostSpec, Terms).
+/// GhostSpec's trailing multipleBps is the difficulty of a TIMED ghost
+/// (TIME_BAR / SCRIPTED on a racing world: every race within ceil(best x
+/// multiple)); 0 for BRAIN and EVENT_COUNT worlds (they keep the registered bar).
+async function postGhostChallenge(openId, spec, terms, multipleBps) {
+  return sendTx('postChallenge', IGSEL.post, ['uint32', GHOST_T, TERMS_T], [openId, spec.concat([multipleBps || 0]), terms], IG());
 }
-/// The multiple-of-best-time InvertedGhost (GhostSpec.multipleBps + the
-/// ghostDifficulty view) is being built in another lane; detect it by probing
-/// the view once, so this UI runs against either deployment unchanged.
-const IG_POST_V2 = { sel: '6fa3bdf8', spec: 'tuple(uint8,uint8,uint256,uint32,uint8,bytes,uint16)', difficulty: 'a27c2e75' };
-let IG_V2 = null;
-async function igTimedAbi() {
-  if (IG_V2 !== null || !IG()) return !!IG_V2;
-  try { await RPC.call(IG(), IG_POST_V2.difficulty, ['uint32'], [0], ['uint16', 'uint16', 'uint16']); IG_V2 = true; }
-  catch (e) { IG_V2 = false; }
-  return IG_V2;
+/// CampaignLib.optimalTicks of a track (TIME_BAR's best time), via the
+/// byte-exact port in demo/engine.js (loaded lazily on the chain build).
+async function optimalTicksOf(track) {
+  if (!await ensureEngine() || !ENGINE.optimalTicks) return 0;
+  const st = [];
+  for (let y = 0; y < track.h; y++) for (let x = 0; x < track.w; x++) if (track.grid[y][x].start && !track.grid[y][x].wall) st.push(x, y);
+  const t = ENGINE.optimalTicks(track.w, track.h, rawTilesOf(track), st);
+  return t >= 0xFFFF ? 0 : t;
 }
 async function openPostChallenge(openId) {
   const c = CAMP.comm || await loadCommunity();
@@ -1773,18 +2045,21 @@ async function openPostChallenge(openId) {
   const sane = ev ? w.bar > 0 : (w.dnf > par && w.bar < w.dnf * 10 && w.bar * maxSpeed >= par * 10);
   const ratio = par ? w.bar / (par * 10) : 0;
   const band = ev ? 'event-count bar' : difficultyBand(ratio);
+  const best = ev ? 0 : await optimalTicksOf(track);   // TIME_BAR's best time (CampaignLib.optimalTicks)
+  const budget = w.maxTicks || 100;
+  let scriptTicks = 0;                                   // SCRIPTED's best time (its validated finish)
   const d = CAMP.data || { pets: [], petNames: {} };
   const sources = d.pets.map(id => ({ k: 0, id, label: `🐾 ${d.petNames[id] || 'Pet #' + id}` }))
     .concat((CAMP.comm.worlds || []).flatMap(x => x.buds.filter(b => b.exists).map(b => ({ k: 1, world: x.id, slot: b.slot, label: `🌱 community C${x.id}·S${b.slot + 1}${b.certified ? ' ⭐' : ''}` }))))
     .concat((CAMP.data ? CAMP.data.worlds : []).flatMap(x => x.buds.filter(b => b.exists).map(b => ({ k: 2, world: x.id, slot: b.slot, label: `🌳 campaign ${slotName(x.id, b.slot)}${b.certified ? ' ⭐' : ''}` }))));
   let kind = 0;
-  const v2 = await igTimedAbi();
   const draw = () => {
     showModal(`<h2>👻 Post the ghost of #${openId}</h2>
       <div class="sub">Trial track #${w.trial} · par <b>${par}</b> · bar ${(w.bar / 10).toFixed(1)} · DNF ${w.dnf}. The ghost is immutable once posted.</div>
       <div class="wNav" style="margin-top:10px">${GHOST_KINDS.map((k, i) => `<button class="tool ${i === kind ? 'on' : ''}" data-gk="${i}">${['⏱ TIME_BAR', '📜 SCRIPTED', '🧠 BRAIN'][i]}</button>`).join('')}</div>
       <div id="gkBody"></div>
-      ${v2 && !ev && kind !== 2 ? `<div class="formGrid"><label class="full" title="InvertedGhost multipleBps: every Trial race must finish within best time × this">Difficulty (× the ${kind === 1 ? "script's" : "track's"} best time)<input id="pcMult" value="${Math.max(1, ratio).toFixed(2)}"></label></div>` : ''}
+      ${!ev && kind !== 2 ? `<div class="formGrid"><label class="full" title="GhostSpec.multipleBps: every one of the 8 Trial races must finish within ceil(best time × this) ticks (≥ 1.00, bar inside the ${budget}-tick budget)">Difficulty (× the ${kind === 1 ? "script's" : "trial's optimal"} time)<input id="pcMult" value="1.35"></label></div>
+        <div class="card" style="padding:10px 12px;margin-top:6px;background:var(--card2)" id="pcTimed"></div>` : ''}
       <div class="sectionTitle" style="margin:14px 0 4px">Terms</div>
       <div class="formGrid">
         <label>Fee asset<select id="pcAsset"><option value="1">BYTES</option><option value="0">CDT</option></select></label>
@@ -1795,16 +2070,18 @@ async function openPostChallenge(openId) {
     document.querySelectorAll('[data-gk]').forEach(b => b.onclick = () => { kind = Number(b.dataset.gk); draw(); });
     $('mCancel').onclick = closeModal;
     const gb = $('gkBody');
-    if (kind === 0) {
-      gb.innerHTML = `<div class="card" style="padding:12px;margin-top:8px;background:var(--card2)">
-        <div class="rewardLine"><span>Difficulty (bar ÷ best time)</span><b>${(w.bar / 10).toFixed(1)} / ${par} = ×${ratio.toFixed(2)}</b></div>
+    // the registered bar + its sanity band bind only UNTIMED ghosts (BRAIN, or any kind on an EVENT_COUNT world)
+    const barPanel = `<div class="card" style="padding:12px;margin-top:8px;background:var(--card2)">
+        <div class="rewardLine"><span>Registered bar ÷ best time</span><b>${(w.bar / 10).toFixed(1)} / ${par} = ×${ratio.toFixed(2)}</b></div>
         <div class="rewardLine"><span>Difficulty band</span><b>${band}</b></div>
         <div class="rewardLine"><span title="CampaignLib.barSane: not trivially passable by an all-DNF car, not physically impossible">On-chain sanity band</span><b style="color:${sane ? 'var(--mint)' : 'var(--coral)'}">${sane ? '✓ passes' : '✗ InsaneBar: posting will revert'}</b></div>
         <div class="rec" style="font-size:12px;color:var(--ink-dim);margin-top:6px">Guidance (owner ruling): bars sit at the <b>strict edge</b> of the measured gap. Calibrate with <code>test/CalibrateTrialSim.t.sol</code>;
           a lenient bar is ground out by free retries. The bar was fixed when the world was registered.</div></div>`;
+    if (kind === 0) {
+      gb.innerHTML = ev ? barPanel : `<div class="rec" style="font-size:12px;color:var(--ink-dim);margin-top:8px">⏱ The ghost is a <b>time</b>: the trial's time-optimal finish from its slowest start (CampaignLib.optimalTicks = <b>${best || '?'}</b> ticks) × your multiple. A bud certifies iff <b>every one of 8 solo races</b> finishes within that bar: exactly "beat a no-contact ghost of that time 8/8".</div>`;
     } else if (kind === 2) {
       gb.innerHTML = `<div class="formGrid"><label class="full">Clone the brain of<select id="pcSrc">${sources.map((s2, i) => `<option value="${i}">${esc(s2.label)}</option>`).join('')}</select></label></div>
-        <div class="rec" style="font-size:12px;color:var(--ink-dim);margin-top:6px">A frozen exact copy is raced head-to-head (no contact: a true ghost car): a bud must win ${CAMP.ghostWins || 8} of 8 AND meet the bar. The source brain is never touched.</div>`;
+        <div class="rec" style="font-size:12px;color:var(--ink-dim);margin-top:6px">A frozen exact copy (with its inherited duel brains) is raced head-to-head with no contact: a bud must win <b>${CAMP.ghostWins || 8} of 8</b> AND meet the registered bar. The source brain is never touched.</div>${barPanel}`;
     } else {
       gb.innerHTML = `<div class="rec" style="font-size:12px;color:var(--ink-dim);margin:8px 0 4px">Moves, one per tick (≤100): <b>U D L R</b> or action digits 0-9 (4-7 strafe-fire, 8 jump, 9 dodge). Optional <b>| duel stream</b> (per-round choices).</div>
         <textarea id="pcScript" class="scriptBox">${greedyScript(track)}</textarea>
@@ -1821,6 +2098,19 @@ async function openPostChallenge(openId) {
       box.oninput = () => { clearTimeout(box._t); box._t = setTimeout(() => previewScript(w, track), 350); };
       previewScript(w, track, true);
     }
+    const timed = () => {
+      const host = $('pcTimed'); if (!host) return;
+      const mult = Number($('pcMult').value) || 0, bps = Math.round(mult * 10000);
+      const b0 = kind === 1 ? (previewScript.lastTicks || 0) : best;
+      const bar = b0 ? Math.floor((b0 * bps + 9999) / 10000) : 0;
+      const bad = bps < 10000 ? 'below 1.00× the best time can never be met' : bar >= budget ? `bar ≥ the ${budget}-tick budget is no time requirement` : '';
+      host.innerHTML = `<div class="rewardLine"><span>Best time</span><b>${b0 ? `${b0} ticks` : kind === 1 ? 'preview the script first' : '?'}${kind === 0 && b0 ? ` (BFS par ${par})` : ''}</b></div>
+        <div class="rewardLine"><span>Per-race time bar = ceil(best × ${mult.toFixed(2)})</span><b>${bar || '—'} ticks</b></div>
+        <div class="rewardLine"><span>Rule</span><b>8 solo races, every one ≤ ${bar || '?'} ticks</b></div>
+        <div class="rewardLine"><span title="InvertedGhost._setMultiple: multiple ≥ 1.00× and the bar strictly inside the tick budget">On-chain check</span><b style="color:${bad ? 'var(--coral)' : 'var(--mint)'}">${bad ? `✗ InsaneMultiple: ${bad}` : '✓ sane multiple'}</b></div>
+        <div class="rec" style="font-size:11.5px;color:var(--ink-dim)">${difficultyBand(mult)} · pick the multiple from the calibration sim's bands.</div>`;
+    };
+    if ($('pcMult')) { $('pcMult').oninput = timed; timed(); previewScript.onTicks = timed; }
     $('mPost').onclick = async () => {
       const asset = Number($('pcAsset').value);
       const terms = [asset, toUnits(asset, $('pcFee').value), Math.round(Number($('pcOwner').value) * 100)];
@@ -1830,7 +2120,7 @@ async function openPostChallenge(openId) {
       else spec = [1, 0, 0n, 0, 0, Uint8Array.from(parseScript($('pcScript').value))];
       $('mPost').disabled = true;
       try {
-        await postGhostChallenge(openId, spec, terms, { mult: $('pcMult') ? Number($('pcMult').value) : ratio, bestTime: par });
+        await postGhostChallenge(openId, spec, terms, kind !== 2 && !ev && $('pcMult') ? Math.round(Number($('pcMult').value) * 10000) : 0);
         SND.fanfare(); closeModal(); toast('👻 The ghost is posted. Curricula may now enter.');
         CAMP.view = 'ig'; await renderWorldsBody();
       } catch (e) { $('mPost').disabled = false; }
@@ -1864,10 +2154,12 @@ async function previewScript(w, track, force) {
   }
   const r = chainV ? { legal: chainV[0], finishes: chainV[1], finishTicks: chainV[2], illegalAt: chainV[3] } : js;
   if (!r) { v.innerHTML = '<span class="bad">Preview engine unavailable.</span>'; return; }
+  previewScript.lastTicks = r.legal && r.finishes ? r.finishTicks : 0;
+  if (previewScript.onTicks) previewScript.onTicks();
   const moves = bytes.indexOf(0xFF) < 0 ? bytes.length : bytes.indexOf(0xFF);
   v.innerHTML = `<div class="row"><span>validateScript ${chainV ? '(on-chain engine)' : '(ENGINE.chain)'}</span><span class="${r.legal ? 'ok' : 'bad'}">${r.legal ? '✓ legal' : `✗ illegal at tick ${r.illegalAt || '?'}${moves > 100 ? ' (over 100 moves)' : ''}`}</span></div>
     <div class="row"><span>Finishes</span><span class="${r.finishes ? 'ok' : 'bad'}">${r.finishes ? `✓ in ${r.finishTicks} ticks (par ${track.fastest})` : '✗ never reaches the finish (ScriptNoFinish)'}</span></div>
-    ${r.finishes && !(w.mode && w.mode.winCondition === 2) ? `<div class="row"><span>Bar vs this ghost's time</span><span>mean ≤ ${(w.bar / 10).toFixed(1)} = ×${(w.bar / 10 / r.finishTicks).toFixed(2)} of ${r.finishTicks} ticks</span></div>` : ''}
+    ${r.finishes ? `<div class="row"><span>Best time (the multiple applies to it)</span><span>${r.finishTicks} ticks</span></div>` : ''}
     <div class="row"><span>Moves</span><span>${moves}${bytes.length > moves + 1 ? ` + ${bytes.length - moves - 1} duel choices` : ''}</span></div>
     ${chainV && js && (js.legal !== chainV[0] || js.finishes !== chainV[1] || js.finishTicks !== chainV[2]) ? '<div class="row"><span class="bad">ENGINE.chain preview disagrees with the chain; trust the chain verdict.</span></div>' : ''}`;
   // draw the path
@@ -1916,10 +2208,10 @@ async function commSettleGhost(w, slot, btn) {
     const a = lg ? logArgs(lg, ['uint8', 'uint32', 'uint32', 'uint32', 'bool']) : [slot, 0, 0, 0, false];
     const wins = Number(a[2]), mean = Number(a[3]), cert = !!a[4];
     const g = CAMP.ig && CAMP.ig[w.parent];
-    const h2h = g && g.kind !== 0;
+    const h2h = g && g.kind === 2, timed = g && g.barTicks > 0;
     if (cert) SND.fanfare(); else SND.sad();
-    CAMP.clast = { replay: true, track: w.trial, slot, ghostName: g && g.kind === 1 ? '📜 Scripted ghost' : '👻 Brain ghost',
-      text: `👻 Ghost trial: ${h2h ? `<b>${wins}/8</b> head-to-head wins (need ${CAMP.ghostWins || 8}) · ` : ''}mean ${(mean / 10).toFixed(1)} vs bar ${(w.bar / 10).toFixed(1)} → ${cert ? '<b style="color:var(--amber)">⭐ CERTIFIED</b>' : '<b style="color:var(--coral)">not yet</b>'}` };
+    CAMP.clast = { replay: true, track: w.trial, slot, ghostName: h2h ? '👻 Brain ghost' : undefined,
+      text: `👻 Ghost trial: ${timed ? `<b>${wins}/8</b> races within ${g.barTicks} ticks (need all 8)` : `${h2h ? `<b>${wins}/8</b> head-to-head wins (need ${CAMP.ghostWins || 8}) · ` : ''}mean ${(mean / 10).toFixed(1)} vs bar ${(w.bar / 10).toFixed(1)}`} → ${cert ? '<b style="color:var(--amber)">⭐ CERTIFIED</b>' : '<b style="color:var(--coral)">not yet</b>'}` };
     if (cert) { try { await loadIG(); } catch (e) {} }
     await renderCommunityView($('worldsBody'));
     return;

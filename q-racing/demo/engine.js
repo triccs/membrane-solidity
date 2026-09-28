@@ -2633,5 +2633,394 @@ const QRACE_CHAIN = (() => {
                  DEFAULT_RIPEN_TICKS, MAX_TICKS, CRATE, NOVA_CRATE, HURDLE, PLOT, PICKUP_ITEM, BELT },
   };
 })();
+/* ---------------------------------------------------------------------------
+   WORLD DAILY MAZE (dailies v2, 2026-09-28) — byte-exact port of
+   src/MazeGen.sol (carve / braid / openUp / starts / finish passes),
+   src/WorldMazeGen.sol (the world's own classes on / beside the driving line),
+   ClassMaze.analyze (addTrack BFS solvability + class-aware aliasing) and
+   src/WorldDailyMaze.sol roll (seeds from (space, world, day, attempt), best
+   of MAX_ROLL_ATTEMPTS, early stop at MAX_ALIAS_PCT). Pinned against Solidity
+   by test/demo-parity.js (the "world daily maze" scenario dumps).
+   ------------------------------------------------------------------------- */
+const WORLD_MAZE = (() => {
+  const C = QRACE_CHAIN, TT = C.TileTable;
+  const F_WALL = 1, F_STICKY = 2, F_FINISH = 4, F_START = 8;
+  const BOOST = 0x30, NONE = 0xFFFF;
+  const C_ITEM = 1, C_DEPOSIT = 2, C_CRATE = 3, C_HURDLE = 4;
+  const MAX_ALIAS_PCT = 25, MAX_ROLL_ATTEMPTS = 6;
+
+  const rnd = (c, n) => { c.rng = (Math.imul(1103515245, c.rng) + 12345) >>> 0; return c.rng % n; };
+  const at = (c, x, y) => c.tiles[y * c.w + x];
+  const set = (c, x, y, v) => { c.tiles[y * c.w + x] = v; };
+  function step(c, x, y, d, k) {
+    let nx, ny;
+    if (d === 0) { if (y < k + 1) return [false, 0, 0]; ny = y - k; nx = x; }
+    else if (d === 1) { ny = y + k; nx = x; if (ny + 1 >= c.h) return [false, 0, 0]; }
+    else if (d === 2) { if (x < k + 1) return [false, 0, 0]; nx = x - k; ny = y; }
+    else { nx = x + k; ny = y; if (nx + 1 >= c.w) return [false, 0, 0]; }
+    return [true, nx, ny];
+  }
+  function carve(c) {
+    const stack = []; set(c, 1, c.h - 2, 0); stack.push((c.h - 2) * c.w + 1);
+    while (stack.length) {
+      const cur = stack[stack.length - 1], cx = cur % c.w, cy = Math.floor(cur / c.w);
+      const opts = [];
+      for (let d = 0; d < 4; d++) {
+        const [ok, nx, ny] = step(c, cx, cy, d, 2);
+        if (!ok || nx === 0 || ny === 0) continue;
+        if ((at(c, nx, ny) & F_WALL) === 0) continue;
+        opts.push(d);
+      }
+      if (!opts.length) { stack.pop(); continue; }
+      const dir = opts[rnd(c, opts.length)];
+      const [, wx, wy] = step(c, cx, cy, dir, 1), [, tx, ty] = step(c, cx, cy, dir, 2);
+      set(c, wx, wy, 0); set(c, tx, ty, 0);
+      stack.push(ty * c.w + tx);
+    }
+  }
+  function wallCount(c, x, y) {
+    let n = 0;
+    for (let d = 0; d < 4; d++) { const [ok, nx, ny] = step(c, x, y, d, 1); if (!ok || (at(c, nx, ny) & F_WALL)) n++; }
+    return n;
+  }
+  function braid(c) {
+    for (let y = 1; y + 1 < c.h; y++) for (let x = 1; x + 1 < c.w; x++) {
+      if (at(c, x, y) & F_WALL) continue;
+      if (wallCount(c, x, y) !== 3) continue;
+      for (let k = 0; k < 4; k++) {
+        const d = (rnd(c, 4) + k) % 4;
+        const [ok1, nx, ny] = step(c, x, y, d, 1), [ok2, fx, fy] = step(c, x, y, d, 2);
+        if (!ok1 || !ok2 || nx === 0 || ny === 0 || fx === 0 || fy === 0) continue;
+        if ((at(c, nx, ny) & F_WALL) === 0) continue;
+        if (at(c, fx, fy) & F_WALL) continue;
+        set(c, nx, ny, 0); break;
+      }
+    }
+  }
+  function openUp(c, pct) {
+    for (let y = 1; y + 1 < c.h; y++) for (let x = 1; x + 1 < c.w; x++) {
+      if ((at(c, x, y) & F_WALL) === 0) continue;
+      if (rnd(c, 100) < pct) set(c, x, y, 0);
+    }
+  }
+  function placeStarts(c) {
+    let placed = 0, y = c.h - 2;
+    while (placed < 4) {
+      for (let x = 1; x + 1 < c.w && placed < 4; x++) { if (at(c, x, y) !== 0) continue; set(c, x, y, F_START); placed++; }
+      if (y === 1) break; y--;
+    }
+    if (placed !== 4) throw new Error('starts');
+  }
+  function placeFinish(c) {
+    for (let y = 1; y + 1 < c.h; y++) {
+      for (let x = c.w - 2; x >= 1; x--) if (at(c, x, y) === 0) { set(c, x, y, F_FINISH); return; }
+    }
+    throw new Error('finish');
+  }
+  function bfs(c) {
+    const n = c.w * c.h, dist = new Array(n).fill(NONE), q = [];
+    for (let i = 0; i < n; i++) if (c.tiles[i] & F_FINISH) { dist[i] = 0; q.push(i); }
+    for (let h = 0; h < q.length; h++) {
+      const cur = q[h];
+      for (let d = 0; d < 4; d++) {
+        const [ok, nx, ny] = step(c, cur % c.w, Math.floor(cur / c.w), d, 1);
+        if (!ok) continue;
+        const ni = ny * c.w + nx;
+        if ((c.tiles[ni] & F_WALL) || dist[ni] !== NONE) continue;
+        dist[ni] = dist[cur] + 1; q.push(ni);
+      }
+    }
+    return dist;
+  }
+  function line(c) {
+    const n = c.w * c.h, dist = bfs(c);
+    let s0 = n, s1 = n;
+    for (let i = 0; i < n; i++) { if ((c.tiles[i] & F_START) === 0) continue; if (s0 === n) s0 = i; else { s1 = i; break; } }
+    const st = (s1 !== n && dist[s1] < dist[s0]) ? s1 : s0;
+    const L = { pos: new Array(n).fill(0), cells: new Array(n).fill(0), dirOut: new Array(n).fill(0), n: 0, startCell: st };
+    if (st === n || dist[st] === NONE) return L;
+    let cur = st, p = 0; L.cells[0] = st;
+    while (dist[cur] !== 0) {
+      const cx = cur % c.w, cy = Math.floor(cur / c.w);
+      for (let d = 0; d < 4; d++) {
+        const [ok, nx, ny] = step(c, cx, cy, d, 1);
+        if (!ok) continue;
+        const ni = ny * c.w + nx;
+        if (dist[ni] === dist[cur] - 1) { L.dirOut[p] = d; cur = ni; break; }
+      }
+      if (dist[cur] === 0) break;
+      p++; L.cells[p] = cur; L.pos[cur] = p;
+    }
+    L.n = p;
+    return L;
+  }
+  const straight = (L, p) => L.dirOut[p - 1] === L.dirOut[p];
+  const tileAt = (c, L, p) => c.tiles[L.cells[p]];
+  function corridor(c, L, p) {
+    const i = L.cells[p], x = i % c.w, y = Math.floor(i / c.w), d = L.dirOut[p];
+    const [a, b] = d < 2 ? [2, 3] : [0, 1];
+    const [oka, ax, ay] = step(c, x, y, a, 1), [okb, bx, by] = step(c, x, y, b, 1);
+    const wa = !oka || (c.tiles[ay * c.w + ax] & F_WALL) !== 0;
+    const wb = !okb || (c.tiles[by * c.w + bx] & F_WALL) !== 0;
+    return wa && wb;
+  }
+  function fits(c, L, p, cls) {
+    if (tileAt(c, L, p) !== 0) return false;
+    if (cls === C_CRATE) return straight(L, p);
+    if (cls === C_HURDLE) return straight(L, p) && corridor(c, L, p) && tileAt(c, L, p - 1) === 0 && tileAt(c, L, p + 1) === 0;
+    return true;
+  }
+  function placeOnLine(c, L, s) {
+    const k = s.items + s.deposits + s.crates + s.hurdles;
+    if (k === 0) return true;
+    const left = [s.items, s.deposits, s.crates, s.hurdles];
+    let last = 0, rr = 0;
+    for (let j = 0; j < k; j++) {
+      let cls = 0;
+      while (cls === 0) { if (left[rr % 4] !== 0) { left[rr % 4]--; cls = (rr % 4) + 1; } rr++; }
+      let p = Math.floor((j + 1) * L.n / (k + 1));
+      if (p < 2) p = 2;
+      if (last !== 0 && p < last + 3) p = last + 3;
+      let placed = false;
+      for (; p + 1 <= L.n; p++) {
+        if (!fits(c, L, p, cls)) continue;
+        c.tiles[L.cells[p]] = cls === C_ITEM ? 0x90 : cls === C_DEPOSIT ? 0xA0 : cls === C_CRATE ? 0xF0 : 0xE0;
+        last = p; placed = true; break;
+      }
+      if (!placed) return false;
+    }
+    return true;
+  }
+  function clearOfBarriers(c, L, p) {
+    const lo = p > 2 ? p - 2 : 1, hi = p + 2 > L.n ? L.n : p + 2;
+    for (let q = lo; q <= hi; q++) { const b = tileAt(c, L, q); if (b === 0xF0 || b === 0xE0) return false; }
+    return true;
+  }
+  function placeBoosts(c, L, want) {
+    let placed = 0, lastDir = 5, runLen = 0;
+    for (let p = 1; p <= L.n && placed < want; p++) {
+      const d = L.dirOut[p];
+      runLen = d === lastDir ? runLen + 1 : 0;
+      lastDir = d;
+      if (runLen === 2 && tileAt(c, L, p) === 0 && clearOfBarriers(c, L, p)) { c.tiles[L.cells[p]] = BOOST; placed++; runLen = 0; }
+    }
+  }
+  function beside(c, L, i) {
+    if (c.tiles[i] !== 0 || L.pos[i] !== 0) return false;
+    const x = i % c.w, y = Math.floor(i / c.w);
+    for (let d = 0; d < 4; d++) {
+      const [ok, nx, ny] = step(c, x, y, d, 1);
+      if (!ok) continue;
+      const ni = ny * c.w + nx;
+      if (L.pos[ni] !== 0 && c.tiles[ni] !== 0xE0) return true;
+    }
+    return false;
+  }
+  function placeBeside(c, L, want, b, mustPlace) {
+    if (want === 0) return true;
+    let placed = 0, guard = 0;
+    while (placed < want && guard++ < 200) {
+      const i = (1 + rnd(c, c.h - 2)) * c.w + 1 + rnd(c, c.w - 2);
+      if (!beside(c, L, i)) continue;
+      c.tiles[i] = b; placed++;
+    }
+    for (let i = 0; i < c.tiles.length && placed < want; i++) { if (!beside(c, L, i)) continue; c.tiles[i] = b; placed++; }
+    return !mustPlace || placed === want;
+  }
+  function placeGoo(c, L, want, offLine) {
+    let placed = 0, guard = 0;
+    while (placed < want && guard++ < 400) {
+      const i = (1 + rnd(c, c.h - 2)) * c.w + 1 + rnd(c, c.w - 2);
+      if (c.tiles[i] !== 0) continue;
+      const p = L.pos[i];
+      if (p !== 0 && (offLine || !clearOfBarriers(c, L, p))) continue;
+      c.tiles[i] = F_STICKY; placed++;
+    }
+  }
+  /// spec: {w,h,openPct,goo,gooOffLine,boosts,crates,hurdles,items,deposits,plots,reservedClass,reservedCount,maxTicks}
+  function generate(s, seed) {
+    const w = s.w % 2 === 0 ? s.w - 1 : s.w, h = s.h % 2 === 0 ? s.h - 1 : s.h;
+    const c = { w, h, rng: (seed >>> 0) === 0 ? 1 : seed >>> 0, tiles: new Uint8Array(w * h).fill(F_WALL) };
+    carve(c); braid(c); openUp(c, s.openPct); placeStarts(c); placeFinish(c);
+    const L = line(c);
+    const out = (ok) => ({ tiles: c.tiles, w, h, ok, line: L });
+    if (L.n < 3) return out(false);
+    if (!placeOnLine(c, L, s)) return out(false);
+    placeBoosts(c, L, s.boosts);
+    if (!placeBeside(c, L, s.plots, 0xD0, true)) return out(false);
+    placeBeside(c, L, s.reservedCount, s.reservedClass, false);
+    placeGoo(c, L, s.goo, !!s.gooOffLine);
+    return out(true);
+  }
+
+  // ---- ClassMaze
+  const blocking = (b) => TT.movementBlocking(b);
+  function nb(w, h, x, y, k, d) {
+    if (k === 0) { if (y < d) return [false, 0]; y -= d; }
+    else if (k === 1) { y += d; if (y >= h) return [false, 0]; }
+    else if (k === 2) { if (x < d) return [false, 0]; x -= d; }
+    else { x += d; if (x >= w) return [false, 0]; }
+    return [true, y * w + x];
+  }
+  function flag(b) {
+    if (TT.fireable(b) || TT.traversable(b) || TT.isWall(b)) return 0;
+    if (TT.isSticky(b)) return 1;
+    if (TT.speed(b) >= 3) return 2;
+    if (TT.isFinish(b)) return 3;
+    if (TT.isPaint(b)) return 6;
+    return 4;
+  }
+  function distances(tiles, w, h) {
+    const n = w * h, dist = new Array(n).fill(NONE), q = [];
+    for (let i = 0; i < n; i++) if (TT.isFinish(tiles[i])) { dist[i] = 0; q.push(i); }
+    for (let hd = 0; hd < q.length; hd++) {
+      const cur = q[hd], nd = dist[cur] + 1, cx = cur % w, cy = Math.floor(cur / w);
+      for (let k = 0; k < 4; k++) {
+        const [ok, ni] = nb(w, h, cx, cy, k, 1);
+        if (!ok) continue;
+        const b = tiles[ni];
+        if (TT.traversable(b)) {
+          const [okj, ji] = nb(w, h, cx, cy, k, 2);
+          if (!okj || blocking(tiles[ji]) || dist[ji] !== NONE) continue;
+          dist[ji] = nd; q.push(ji); continue;
+        }
+        if (blocking(b) || dist[ni] !== NONE) continue;
+        dist[ni] = nd; q.push(ni);
+      }
+    }
+    return dist;
+  }
+  function analyze(tiles, w, h) {
+    const n = w * h, dist = distances(tiles, w, h);
+    let anyStart = false, solvable = true;
+    for (let i = 0; i < n; i++) { if (!TT.isStart(tiles[i])) continue; anyStart = true; if (dist[i] === NONE) solvable = false; }
+    solvable = solvable && anyStart;
+    const hashes = [], masks = [];
+    for (let i = 0; i < n; i++) {
+      const b = tiles[i], di = dist[i];
+      if (di === NONE || blocking(b) || TT.isFinish(b)) continue;
+      const cx = i % w, cy = Math.floor(i / w), tgt = new Array(8).fill(NONE);
+      let key = 0, bd = di;
+      for (let k = 0; k < 4; k++) {
+        const [ok, ni] = nb(w, h, cx, cy, k, 1);
+        if (!ok) continue;
+        const b2 = tiles[ni];
+        key |= flag(b2) << (k * 4);
+        let t = NONE, slot = k;
+        if (TT.traversable(b2)) { const [okj, ji] = nb(w, h, cx, cy, k, 2); if (okj && !blocking(tiles[ji])) { t = dist[ji]; slot = 4 + k; } }
+        else if (!blocking(b2)) t = dist[ni];
+        if (t === NONE) continue;
+        tgt[slot] = t;
+        if (t < bd) bd = t;
+      }
+      if (bd >= di) continue;
+      let mask = 0;
+      for (let k = 0; k < 8; k++) if (tgt[k] === bd) mask |= 1 << k;
+      hashes.push(key >>> 0); masks.push(mask);
+    }
+    const m = hashes.length;
+    if (m === 0) return { solvable, aliasPct: 100 };
+    const groups = new Map();
+    for (let i = 0; i < m; i++) { const g = groups.get(hashes[i]) || new Set(); g.add(masks[i]); groups.set(hashes[i], g); }
+    let conflicted = 0;
+    for (let i = 0; i < m; i++) { for (const v of groups.get(hashes[i])) if ((v & masks[i]) === 0) { conflicted++; break; } }
+    return { solvable, aliasPct: Math.floor(conflicted * 100 / m) };
+  }
+
+  // ---- WorldDailyMaze
+  const enc = new TextEncoder();
+  function previewSeed(space, worldId, day, attempt) {
+    const pre = enc.encode('maze-runners-world-daily');
+    const b = [...pre, space & 0xFF, (worldId >>> 24) & 255, (worldId >>> 16) & 255, (worldId >>> 8) & 255, worldId & 255,
+      (day >>> 24) & 255, (day >>> 16) & 255, (day >>> 8) & 255, day & 255, ...new Array(31).fill(0), attempt & 255];
+    const hsh = C.keccak256(Uint8Array.from(b));
+    return ((hsh[28] << 24) | (hsh[29] << 16) | (hsh[30] << 8) | hsh[31]) >>> 0;
+  }
+  /// WorldDailyMaze.roll without storage: the day's kept candidate (or ok=false).
+  function roll(space, worldId, day, spec) {
+    let best = null, bestAlias = 101, bestAttempt = 0;
+    for (let a = 0; a < MAX_ROLL_ATTEMPTS; a++) {
+      const g = generate(spec, previewSeed(space, worldId, day, a));
+      if (!g.ok) continue;
+      const an = analyze(g.tiles, g.w, g.h);
+      if (!an.solvable) continue;
+      if (an.aliasPct < bestAlias) { bestAlias = an.aliasPct; best = g; bestAttempt = a; }
+      if (an.aliasPct <= MAX_ALIAS_PCT) break;
+    }
+    if (!best) return { ok: false };
+    return { ok: true, tiles: best.tiles, w: best.w, h: best.h, aliasPct: bestAlias, attempt: bestAttempt, maxTicks: spec.maxTicks || 0 };
+  }
+  /// CampaignLib.optimalTicks: the time-optimal finish from the SLOWEST start
+  /// (BFS over calcNewPos + applyTileEffects: a move covers speed(current) cells,
+  /// only the destination is checked, out-of-bounds clamps, a movement-blocking
+  /// destination bounces, a sticky landing costs +1 tick, finish ends on
+  /// landing; crates count as road, hurdles as walls). 0xFFFF = cannot finish.
+  /// `starts` = flat [x0, y0, x1, y1, ...] (TrackManager starts bytes).
+  function optimalTicks(w, h, tiles, starts) {
+    let best = 0;
+    for (let s = 0; s + 1 < starts.length; s += 2) {
+      const t = bfsFrom(w, h, tiles, starts[s + 1] * w + starts[s]);
+      if (t > best) best = t;
+    }
+    return best;
+  }
+  function bfsFrom(w, h, tiles, s0) {
+    const n = w * h, dist = new Array(2 * n).fill(NONE), q = [s0];
+    dist[s0] = 0;
+    for (let qh = 0; qh < q.length; qh++) {
+      const c = q[qh], nd = dist[c] + 1;
+      if (c >= n) { if (dist[c - n] === NONE) { dist[c - n] = nd; q.push(c - n); } continue; }
+      const b = tiles[c], sp = TT.fireable(b) ? 1 : TT.speed(b);
+      for (let a = 0; a < 4; a++) {
+        let x = c % w, y = Math.floor(c / w);
+        if (a === 0) y -= sp; else if (a === 1) y += sp; else if (a === 2) x -= sp; else x += sp;
+        if (x < 0) x = 0; if (y < 0) y = 0; if (x >= w) x = w - 1; if (y >= h) y = h - 1;
+        let d = y * w + x;
+        if (TT.movementBlocking(tiles[d])) d = c;
+        const db = tiles[d];
+        if (TT.isFinish(db)) return nd;
+        if (TT.isSticky(db)) d += n;
+        if (dist[d] === NONE) { dist[d] = nd; q.push(d); }
+      }
+    }
+    return NONE;
+  }
+  const barTicksOf = (best, multipleBps) => Math.floor((best * multipleBps + 9999) / 10000);
+  /// DailyMazeLib.validate (the ONE spec gate; `declared` = ModeSpec.tileClasses bytes)
+  function validate(s, winCondition, winEventClass, carryEnabled, declared, requireDeclared) {
+    if (s.w === 0) return s.h === 0 && s.openPct === 0 && s.goo === 0 && !s.gooOffLine && s.boosts === 0 && s.crates === 0
+      && s.hurdles === 0 && s.items === 0 && s.deposits === 0 && s.plots === 0 && s.reservedClass === 0 && s.reservedCount === 0 && s.maxTicks === 0;
+    if (s.w < 7 || s.h < 7 || s.w > 13 || s.h > 13) return false;
+    if (s.openPct < 25 || s.openPct > 60 || s.goo > 6 || s.boosts > 4) return false;
+    if (s.hurdles > 3 || s.plots > 8 || s.reservedCount > 6) return false;
+    if (s.crates + s.hurdles + s.items + s.deposits > 6) return false;
+    if (s.maxTicks > 100) return false;
+    if ((s.items === 0) !== (s.deposits === 0)) return false;
+    if (s.items !== 0 && !carryEnabled) return false;
+    if ((s.reservedClass === 0) !== (s.reservedCount === 0)) return false;
+    if (s.reservedClass !== 0) { const r = s.reservedClass; if (!TT.reservedClass(r) || r === 0x90 || r === 0xA0) return false; }
+    if (winCondition === 2) {
+      if (winEventClass === 3 && s.items === 0) return false;
+      if (winEventClass === 2 && s.plots === 0) return false;
+      if (winEventClass === 0 && s.crates === 0) return false;
+    }
+    if (requireDeclared) {
+      const has = (b) => Array.from(declared || []).includes(b);
+      if (s.crates !== 0 && !has(0xF0)) return false;
+      if (s.hurdles !== 0 && !has(0xE0)) return false;
+      if (s.items !== 0 && !(has(0x90) && has(0xA0))) return false;
+      if (s.plots !== 0 && !has(0xD0)) return false;
+      if (s.reservedClass !== 0 && !has(s.reservedClass)) return false;
+    }
+    return true;
+  }
+  /// DailyMazeSpec tuple (ABI positional order) <-> object
+  const FIELDS = ['w', 'h', 'openPct', 'goo', 'gooOffLine', 'boosts', 'crates', 'hurdles', 'items', 'deposits', 'plots', 'reservedClass', 'reservedCount', 'maxTicks'];
+  const specObj = (t) => { const o = {}; FIELDS.forEach((f, i) => { o[f] = f === 'gooOffLine' ? !!t[i] : Number(t[i] || 0); }); return o; };
+  const specTuple = (o) => FIELDS.map(f => f === 'gooOffLine' ? !!(o && o[f]) : Number((o && o[f]) || 0));
+  return { optimalTicks, barTicksOf, validate, generate, analyze, previewSeed, roll, specObj, specTuple, FIELDS, MAX_ALIAS_PCT, MAX_ROLL_ATTEMPTS };
+})();
 ENGINE.chain = QRACE_CHAIN;
+ENGINE.worldMaze = WORLD_MAZE;
+ENGINE.optimalTicks = WORLD_MAZE.optimalTicks;
 if (typeof module !== 'undefined') module.exports = ENGINE;

@@ -184,10 +184,6 @@ const DEMO_EXT = (() => {
   }
 
   // ------------------------------------------------------------ dispatchers
-  // Provisional selector for the owner-ruled entry-world-with-dailies variant
-  // (registerEntryWorldFull(uint32,uint256[],string,DailiesTerms)); the UI
-  // isolates it behind one function so the selector can be swapped at merge.
-  const ENTRY_FULL_SEL = 'aed393bb';   // cast sig of the provisional signature
   const EXT_ADDRS = () => [B.ADDR.usdc, B.ADDR.genesis, B.ADDR.treasury];
   function call(to, sel, types, args) {
     if (!B) return undefined;
@@ -297,7 +293,7 @@ const DEMO_EXT = (() => {
     if (num(onchainId) >= 800 && num(onchainId) < 900) return B.wsChainTrack(num(onchainId) - 800);   // Workshop (community) track
     const k = String(num(onchainId));
     if (TRK[k] === undefined) {
-      const t = CD().tracks[k]; if (!t) throw new Error('no track ' + k);
+      const t = CD().tracks[k] || (E.dm && E.dm.tracks[k]); if (!t) throw new Error('no track ' + k);
       const tiles = []; for (let i = 0; i < t.tiles.length; i += 2) tiles.push(parseInt(t.tiles.slice(i, i + 2), 16));
       TRK[k] = B.CHAIN.addTrack(t.w, t.h, tiles);
     }
@@ -443,25 +439,85 @@ const DEMO_EXT = (() => {
   const WL_GHOST = { 1: 0x57A00001, 2: 0x57A00002, 3: 0x57A00001, 4: 0x57A00001 };   // mirrors scripts/register-local-loops.sh
   function wl() { return E.wl || (E.wl = { claimed: {}, tries: {}, paid: {}, commit: null, wins: 0, losses: 0 }); }
   const today = () => Math.floor(B.nowSec() / 86400);
+  // ---- WorldDailyMaze (dailies v2): one roll per (roller, world, day) ----
+  // ENGINE.worldMaze is the byte-exact WorldMazeGen / ClassMaze / previewSeed
+  // port; rolled tracks get demo TrackManager ids from DM_TRACK_BASE.
+  const DM_TRACK_BASE = 600000;
+  const DSEL2 = {
+    rollDaily: 'd6e17588', dailyGhostOf: '498dae0a', dailyMaze: 'b62b6491', ghostClaimed: 'f724d6b2', dailyPaid: '331bfbcc',
+    snapshot: '725e93b2', ghostCar: '6063e005', tierPayoutFor: 'a8bc1b42', wlMazeSpec: '4dbcc552', wlTierMult: '0c33a710',
+    wdmDailyOf: 'ee4804c4', wdmAliasOf: 'a2a923e0', wdmPreviewSeed: 'ab2c1e24',
+  };
+  const DTOPIC2 = { ghostRun: '0x6ab391c8bcec10e4b69b95054a7703ce2e5515c52c04a543f2e8e6c7ddfc4609' };
+  const WL_GHOST_TIER_MULT = 2;
+  function dm() { return E.dm || (E.dm = { rolls: {}, tracks: {} }); }
+  const roller = (space) => (space === 1 ? B.ADDR.worldLoops : B.ADDR.communityLoops);
+  /// WorldDailyMaze.roll: best of 6 candidates, stored once per day.
+  function rollMaze(space, dw, spec) {
+    const d = today(), key = `${space}:${dw}:${d}`, D = dm();
+    if (D.rolls[key]) return D.rolls[key];
+    const r = ENGINE.worldMaze.roll(space, dw, d, spec);
+    let out = { ok: false, trackId: 0, alias: 0 };
+    if (r.ok) {
+      const id = DM_TRACK_BASE + Object.keys(D.tracks).length;
+      D.tracks[id] = { w: r.w, h: r.h, tiles: Array.from(r.tiles, x => x.toString(16).padStart(2, '0')).join('') };
+      out = { ok: true, trackId: id, alias: r.aliasPct };
+    }
+    D.rolls[key] = out;
+    return out;
+  }
+  const specOf = (t) => ENGINE.worldMaze.specObj(t || []);
+  /// Today's daily track: the rolled maze, else the legacy rung rotation.
+  function dailyTrackOf(space, dw, spec, rungs, d) {
+    if (spec && spec.w) { const r = rollMaze(space, dw, spec); if (r.ok) return { track: r.trackId, maxTicks: spec.maxTicks }; }
+    return { track: rungs[d % rungs.length], maxTicks: 0 };
+  }
+  /// DailyRaceLib: raceCfg + score (contact on, Lane Blotto, eps 4 vs 3, both duel brains frozen).
+  function dailyRace(ids, track, maxTicks, seed, m) {
+    const g = ids.length > 1;
+    const anyNN = ids.some(id => B.CHAIN.getNNBrain(big(id)).kind !== 0);
+    const cfg = g ? { raceEps: [4, 3], duelGame: 1, noLearnMask: 3, maxTicks, nnExtInputs: anyNN, seed }
+      : { raceEps: [4], maxTicks, nnExtInputs: anyNN, seed };
+    const res = race(ids, track, K().applyMode(cfg, m));
+    let achieved, beat = false;
+    if (m.winCondition === 2) { const mine = eventTallyOf(res, m.winEventClass, 0); achieved = mine !== 0; beat = g && mine > eventTallyOf(res, m.winEventClass, 1); }
+    else if (m.winCondition === 1) { achieved = res.subjectFinished; beat = g && res.subjectRank === 0; }
+    else { achieved = res.subjectFinished; beat = g && res.subjectFinished && res.subjectRank === 0; }
+    return { res, achieved, beat };
+  }
+  function eventTallyOf(res, cls, idx) {
+    const lr = res.lastRace, v = cls === 3 ? lr.delivers : lr.harvests;
+    return v && v.length > idx ? v[idx] : 0;
+  }
   const multOf = (tries) => { const dec = tries * GHOST_MULT_STEP; return dec + GHOST_MULT_FLOOR >= GHOST_MULT_START ? GHOST_MULT_FLOOR : GHOST_MULT_START - dec; };
+  const wlSpec = (w) => (world(w) && world(w).daily ? specOf(world(w).daily) : specOf([]));
+  const wlDailyGhostOf = (w) => big(WL_GHOST[num(w)] || 0);   // registerDailyGhost unset -> the wager ghost
   function wlDaily(w, slot) {
     w = num(w); slot = num(slot);
     if (!world(w)) throw new Error('DailyClosed');
     const b = bud(w, slot); if (!b || !b.exists) throw new Error('NoBud');
     const W = world(w), m = modeObj(W.mode), d = today();
-    const track = W.rungs[d % W.rungs.length];
-    const id = budCarId(B.DEMO_ADDR, w, slot), kind = B.CHAIN.getNNBrain(id).kind;
-    let cfg = { raceEps: [WL_EVAL_EPS], nnExtInputs: kind !== 0, seed: Number(kec([['str', 'WL.daily'], ['u32', w], ['u32', d], ['u256', track]]) & 0xFFFFFFFFn) };
-    cfg = K().applyMode(cfg, m);
-    const res = race([id], track, cfg);
-    const achieved = m.winCondition === 2 ? eventTally(res, m.winEventClass) !== 0 : res.subjectFinished;
+    const { track, maxTicks } = dailyTrackOf(1, w, wlSpec(w), W.rungs, d);
+    const ghost = wlDailyGhostOf(w);
+    const id = budCarId(B.DEMO_ADDR, w, slot);
+    const seed = Number(kec([['str', 'WL.daily'], ['u32', w], ['u32', d], ['u256', track]]) & 0xFFFFFFFFn);
+    const { res, achieved, beat } = dailyRace(ghost ? [id, ghost] : [id], track, maxTicks, seed, m);
     if (achieved) recordDailyFinisher(id, B.DEMO_ADDR);
-    let paid = false;
-    const ck = `${d}:${w}`;
-    if (achieved && !wl().claimed[ck]) { wl().claimed[ck] = true; paid = true; B.bytes = B.bytes + WL_DAILY_REWARD; }
-    const log = { address: B.ADDR.worldLoops, topics: [TOPICS.dailyRun, padAddr(B.DEMO_ADDR), pad32(w)], args: [slot, d, big(track), achieved, res.subjectSteps, paid] };
+    // _payDaily: tiered, once per day per tier; the ghost tier includes the base
+    const ck = `${d}:${w}`, L = wl(); L.ghostClaimed = L.ghostClaimed || {};
+    const baseDone = !!L.claimed[ck];
+    let pay = 0;
+    if (beat && !L.ghostClaimed[ck]) { L.ghostClaimed[ck] = true; L.claimed[ck] = true; pay = WL_DAILY_REWARD * WL_GHOST_TIER_MULT - (baseDone ? WL_DAILY_REWARD : 0); }
+    else if (achieved && !baseDone) { L.claimed[ck] = true; pay = WL_DAILY_REWARD; }
+    if (pay) B.bytes = B.bytes + pay;
+    const log = { address: B.ADDR.worldLoops, topics: [TOPICS.dailyRun, padAddr(B.DEMO_ADDR), pad32(w)], args: [slot, d, big(track), achieved, res.subjectSteps, pay !== 0] };
     emit(log.address, log.topics, { args: log.args });
-    return { status: '0x1', logs: [log] };
+    const logs = [log];
+    if (ghost) {
+      const g2 = { address: B.ADDR.worldLoops, topics: [DTOPIC2.ghostRun, padAddr(B.DEMO_ADDR), pad32(w)], args: [d, ghost, beat, big(pay)] };
+      emit(g2.address, g2.topics, { args: g2.args }); logs.push(g2);
+    }
+    return { status: '0x1', logs };
   }
   function wlChallenge(w, slot, stake, commitHash) {
     w = num(w); slot = num(slot); stake = num(stake);
@@ -502,9 +558,15 @@ const DEMO_EXT = (() => {
 
   CALL_HANDLERS.push((to, sel, types, args) => {
     const A = B.ADDR;
-    if (sel === WSEL.getTrack && (to === A.trackManager) && CD().tracks[String(num(args[0]))]) {
+    if (sel === WSEL.getTrack && (to === A.trackManager) && (CD().tracks[String(num(args[0]))] || dm().tracks[String(num(args[0]))])) {
       const ct = B.CHAIN.getTrack(trk(args[0]));
       return [ct.w, ct.h, ct.fastest, Uint8Array.from(ct.tiles), Uint8Array.from(ct.progress), Uint8Array.from(ct.starts)];
+    }
+    if (to === A.worldDailyMaze) {
+      const key = (r) => `${lc(r) === lc(A.worldLoops) ? 1 : 2}:${num(args[1])}:${num(args[2])}`;
+      if (sel === DSEL2.wdmDailyOf) { const r = dm().rolls[key(args[0])]; return r ? [true, r.ok, big(r.trackId)] : [false, false, 0n]; }
+      if (sel === DSEL2.wdmAliasOf) { const r = dm().rolls[key(args[0])]; return [r ? r.alias : 0]; }
+      return undefined;
     }
     if (to === A.engine && sel === WSEL.brainKind) {
       const k = B.CHAIN.getNNBrain(big(args[0])).kind;
@@ -544,6 +606,11 @@ const DEMO_EXT = (() => {
         case WSEL.wlGhost: return [big(WL_GHOST[num(args[0])] || 0)];
         case WSEL.wlMult: return [multOf(wl().tries[`${today()}:${num(args[0])}`] || 0)];
         case WSEL.wlCommitOf: { const c = wl().commit; return c ? [true, c.worldId, c.slot, big(c.stake), c.mult, big(c.targetBlock)] : [false, 0, 0, 0n, 0, 0n]; }
+        case DSEL2.wlMazeSpec: return [ENGINE.worldMaze.specTuple(wlSpec(args[0]))];
+        case DSEL2.dailyGhostOf: return [wlDailyGhostOf(args[0])];
+        case DSEL2.dailyMaze: return [A.worldDailyMaze];
+        case DSEL2.ghostClaimed: return [!!(wl().ghostClaimed || {})[`${num(args[0])}:${num(args[1])}`]];
+        case DSEL2.wlTierMult: return [big(WL_GHOST_TIER_MULT)];
       }
     }
     return undefined;
@@ -576,6 +643,7 @@ const DEMO_EXT = (() => {
     }
     if (to === A.worldLoops) {
       if (sel === WSEL.wlClaimDaily) return wlDaily(args[0], args[1]);
+      if (sel === DSEL2.rollDaily) { const sp = wlSpec(args[0]); if (!sp.w) throw new Error('NoDailyMaze'); rollMaze(1, num(args[0]), sp); return { status: '0x1' }; }
       if (sel === WSEL.wlChallenge) return wlChallenge(args[0], args[1], args[2], args[3]);
       if (sel === WSEL.wlSettle) return wlSettle(args[0]);
     }
@@ -590,7 +658,7 @@ const DEMO_EXT = (() => {
   const CSEL3 = {
     wrCount: '7bb66481', wrSpec: '24336b5a', wrKind: '412da568', wrMode: '755d5905', wrRules: 'a4958b4d',
     wrDailies: '7748b9b2', wrDailiesWorld: '149a72ad', wrAdvantage: 'd5bd28f0', wrTrialOf: '5d5f8088',
-    wrRegisterFull: 'af46b3ff', wrRegisterOpenFull: '6680614c', wrRegisterEntry: 'ca33f79b', wrRegisterEntryFull: ENTRY_FULL_SEL,
+    wrRegisterFull: '0342bfc1', wrRegisterOpenFull: '7a158041', wrRegisterEntry: 'ca33f79b', wrRegisterEntryFull: '65c186d7',
     ccBudInfo: 'ee987db1', ccBudDetail: '5818455b', ccBudFromPet: 'd382f0c3', ccBudFromBud: '80b25727',
     ccBudFromCampaignBud: '88a089bd', ccDelete: '80012326', ccTrain: 'e540548b', ccTrial: '72b6c4e3',
     ccCommitGhost: '70d4e704', ccSettleGhost: '3e221cee', ccWorldTrainingRaces: 'ba5fc7ce', ccBudCarId: '40d95903',
@@ -628,10 +696,17 @@ const DEMO_EXT = (() => {
     return [e.author === 'you' ? B.DEMO_ADDR : e.author, big(e.createdAt || 0), true];
   }
   function requirePublisher(t) { const [a,, f] = publisherOf(t); if (!f || lc(a) !== lc(B.DEMO_ADDR)) throw new Error('NotPublisher(' + t + ')'); }
+  /// WorldRegistry._setDailies + _checkDailyRace (dailies v2).
   function setDailies(id, d) {
     if (!d[0]) return;
     if (num(d[1]) > 1 || num(d[3]) > 10000 || num(d[6]) === 0 || num(d[6]) > 10000 || num(d[4]) === 0 || num(d[4]) > num(d[6])) throw new Error('BadDailies');
-    reg().dailies[id] = { enabled: true, feeAsset: num(d[1]), budFee: big(d[2]).toString(), ownerFeeBps: num(d[3]), claimBps: num(d[4]), claimCap: big(d[5]).toString(), budgetBps: num(d[6]) };
+    const W = rw(id), spec = specOf(d[7] || []), gk = num(d[8] || 0), mult = num(d[9] || 0), m = modeObj(W.mode);
+    if (gk > 2) throw new Error('BadDailies');
+    if (gk === 0 ? mult !== 0 : (mult <= 10000 || mult > 30000)) throw new Error('BadDailies');
+    if (gk === 1 && !W.parent) throw new Error('BadDailies');   // DG_WORLD: IG entry worlds only
+    if (!ENGINE.worldMaze.validate(spec, m.winCondition, m.winEventClass, !!m.carryEnabled, hexBytes(m.tileClasses || '0x'), true)) throw new Error('BadDailies');
+    reg().dailies[id] = { enabled: true, feeAsset: num(d[1]), budFee: big(d[2]).toString(), ownerFeeBps: num(d[3]), claimBps: num(d[4]), claimCap: big(d[5]).toString(), budgetBps: num(d[6]),
+      maze: ENGINE.worldMaze.specTuple(spec), ghostKind: gk, ghostMultBps: mult };
   }
   function modeArr(m) { const a = Array.from(m); a[11] = a[11] instanceof Uint8Array ? '0x' + Array.from(a[11], x => x.toString(16).padStart(2, '0')).join('') : (a[11] || '0x'); return a.map(v => (typeof v === 'bigint' ? Number(v) : v)); }
   function registerW(rungs, trial, bar, dnf, ticks, name, mode, dailies, open, parent) {
@@ -645,19 +720,22 @@ const DEMO_EXT = (() => {
     reg().worlds.push({ creator: B.DEMO_ADDR, rungs, trial: num(trial), bar: num(bar), dnf: num(dnf), maxTicks: num(ticks), name: String(name),
       registeredAt: B.nowSec(), trialPublishedAt: num(publisherOf(trial)[1]), hasMode: !!mode, mode: mode ? modeArr(mode) : [0, 0, 0, false, 0, 0, 0, false, 0, 0, false, '0x', false, 0, false, 0],
       open: !!open, parent: parent || 0 });
-    if (dailies) setDailies(id, dailies);
+    if (dailies && open && dailies[0]) { reg().worlds.pop(); throw new Error('BadDailies'); }   // an open world's pot would be unreachable
+    if (dailies && !open) { try { setDailies(id, dailies); } catch (e) { reg().worlds.pop(); throw e; } }
     return id;
   }
   function registerEntry(openId, rungs, name, dailies) {
     const p = rw(openId); if (!p) throw new Error('NoWorld'); if (!p.open) throw new Error('NotOpenWorld');
     const id = registerW(rungs, p.trial, p.bar, p.dnf, p.maxTicks, name, null, null, false, num(openId));
     const w = rw(id); w.hasMode = p.hasMode; w.mode = p.mode.slice(); w.trialPublishedAt = p.trialPublishedAt;
-    if (dailies) setDailies(id, dailies);
+    if (dailies) { try { setDailies(id, dailies); } catch (e) { reg().worlds.pop(); throw e; } }
     return id;
   }
-  const dailiesWorld = (id) => { const w = rw(id); if (!w) throw new Error('NoWorld'); return w.parent && !reg().dailies[num(id)] ? w.parent : num(id); };
+  // every world (entries included) owns its dailies (per-entry ruling 2026-09-28)
+  const dailiesWorld = (id) => { const w = rw(id); if (!w) throw new Error('NoWorld'); return num(id); };
   const dailiesOf = (id) => reg().dailies[dailiesWorld(id)] || null;
-  const dailiesTuple = (d) => d ? [true, d.feeAsset, big(d.budFee), d.ownerFeeBps, d.claimBps, big(d.claimCap), d.budgetBps] : [false, 0, 0n, 0, 0, 0n, 0];
+  const dailiesTuple = (d) => d ? [true, d.feeAsset, big(d.budFee), d.ownerFeeBps, d.claimBps, big(d.claimCap), d.budgetBps, (d.maze || ENGINE.worldMaze.specTuple(null)), d.ghostKind || 0, d.ghostMultBps || 0]
+    : [false, 0, 0n, 0, 0, 0n, 0, ENGINE.worldMaze.specTuple(null), 0, 0];
   // ---- CommunityCampaign ----
   const ccCarId = (player, w, slot) => kec([['str', 'CC.bud'], ['addr', player], ['u32', w], ['u8', slot]]);
   function cc() { return E.cc || (E.cc = { buds: {}, gen: {}, trainRaces: {} }); }
@@ -726,33 +804,71 @@ const DEMO_EXT = (() => {
     emit(log.address, log.topics, { args: log.args });
     return { status: '0x1', logs: [log] };
   }
+  /// CommunityLoops.dailyGhostOf: DG_BRAIN -> the creator's snapshot;
+  /// DG_WORLD -> the entry's open world's posted BRAIN ghost.
+  function clDailyGhostOf(w) {
+    const dw = dailiesWorld(w), d = reg().dailies[dw]; if (!d) return 0n;
+    if (d.ghostKind === 2) return big(cl().ghostCar ? cl().ghostCar[dw] || 0 : 0);
+    if (d.ghostKind === 1) { const c = igS().ch[rw(dw).parent]; return c && c.kind === 2 ? big(c.ghostCarId) : 0n; }
+    return 0n;
+  }
+  function clTierPay(pot, d, mult, already, left) {
+    let want = pot * big(d.claimBps) / 10000n * big(mult) / 10000n;
+    if (big(d.claimCap) !== 0n) { const cap = big(d.claimCap) * big(mult) / 10000n; if (want > cap) want = cap; }
+    let pay = want > already ? want - already : 0n;
+    if (pay > left) pay = left;
+    return pay;
+  }
   function clDaily(w, slot) {
     w = num(w); slot = num(slot);
     const dw = dailiesWorld(w), d = reg().dailies[dw];
     if (!d || !d.enabled) throw new Error('NoDailies');
     if (dw === w && rw(w).open) throw new Error('OpenWorld');
     const b = cbud(w, slot); if (!b || !b.exists) throw new Error('NoBud');
-    const W = rw(w), day = today(), track = W.rungs[day % W.rungs.length], m = modeObj(W.mode);
-    const id = ccCarId(B.DEMO_ADDR, w, slot), kind = B.CHAIN.getNNBrain(id).kind;
+    const W = rw(w), day = today(), m = modeObj(W.mode);
+    const { track, maxTicks } = dailyTrackOf(2, dw, specOf(d.maze), W.rungs, day);
+    const id = ccCarId(B.DEMO_ADDR, w, slot), ghost = clDailyGhostOf(w);
     const seed = Number(kec([['str', 'CL.daily'], ['u32', w], ['u32', day], ['u256', track]]) & 0xFFFFFFFFn);
-    const res = race([id], track, K().applyMode({ raceEps: [TRIAL_EPS], nnExtInputs: kind !== 0, seed }, m));
-    const achieved = m.winCondition === 2 ? eventTally(res, m.winEventClass) !== 0 : res.subjectFinished;
+    const { achieved, beat } = dailyRace(ghost ? [id, ghost] : [id], track, maxTicks, seed, m);
     const L = cl(), ck = `${day}:${dw}`;
-    let paid = 0n;
-    if (achieved && !L.claimed[ck]) {
-      L.claimed[ck] = true;
+    L.ghostClaimed = L.ghostClaimed || {}; L.paid = L.paid || {};
+    const payout = (mult, already) => {
       const pot = big(L.pool[dw] || 0);
       if (!L.dayOpened[ck]) { L.dayOpened[ck] = true; L.dayBudget[ck] = (pot * big(d.budgetBps) / 10000n).toString(); }
       const left = big(L.dayBudget[ck]);
-      let pay = pot * big(d.claimBps) / 10000n;
-      if (big(d.claimCap) !== 0n && pay > big(d.claimCap)) pay = big(d.claimCap);
-      if (pay > left) pay = left;
-      if (pay !== 0n) { L.dayBudget[ck] = (left - pay).toString(); L.pool[dw] = (pot - pay).toString(); addBal(d.feeAsset, pay); }
-      paid = pay;
-    }
+      const pay = clTierPay(pot, d, mult, already, left);
+      if (pay !== 0n) { L.dayBudget[ck] = (left - pay).toString(); L.pool[dw] = (pot - pay).toString(); }
+      return pay;
+    };
+    let paid = 0n;
+    if (beat && !L.ghostClaimed[ck]) { L.ghostClaimed[ck] = true; L.claimed[ck] = true; paid = payout(d.ghostMultBps, big(L.paid[ck] || 0)); }
+    else if (achieved && !L.claimed[ck]) { L.claimed[ck] = true; paid = payout(10000, 0n); }
+    if (paid !== 0n) { L.paid[ck] = (big(L.paid[ck] || 0) + paid).toString(); addBal(d.feeAsset, paid); }
     const log = { address: B.ADDR.communityLoops, topics: [T3.clDailyRun, padAddr(B.DEMO_ADDR), pad32(w)], args: [slot, day, big(track), achieved, paid] };
     emit(log.address, log.topics, { args: log.args });
-    return { status: '0x1', logs: [log] };
+    const logs = [log];
+    if (ghost) {
+      const g2 = { address: B.ADDR.communityLoops, topics: [DTOPIC2.ghostRun, padAddr(B.DEMO_ADDR), pad32(w)], args: [day, ghost, beat, paid] };
+      emit(g2.address, g2.topics, { args: g2.args }); logs.push(g2);
+    }
+    return { status: '0x1', logs };
+  }
+  /// CommunityLoops.snapshotDailyGhost: creator-only, set-once, DG_BRAIN only.
+  function clSnapshot(w, srcW, srcSlot) {
+    const dw = dailiesWorld(w), d = reg().dailies[dw];
+    if (lc(rw(dw).creator) !== lc(B.DEMO_ADDR)) throw new Error('NotWorldOwner');
+    if (!d || d.ghostKind !== 2) throw new Error('NotBrainGhost');
+    const L = cl(); L.ghostCar = L.ghostCar || {};
+    if (L.ghostCar[dw]) throw new Error('AlreadySet');
+    if (num(srcSlot) >= 9) throw new Error('BadSlot');
+    const b = cbud(num(srcW), num(srcSlot)); if (!b || !b.exists) throw new Error('NoBud');
+    const src = ccCarId(B.DEMO_ADDR, num(srcW), num(srcSlot)), g = kec([['str', 'CL.dghost'], ['u32', dw]]);
+    const s32 = Number(g & 0xFFFFFFFFn);
+    B.CHAIN.setBrainKind(g, B.CHAIN.getNNBrain(src).kind, s32);
+    B.CHAIN.breedBrains(src, src, g, s32, 0, 100);
+    persistBrain(g);
+    L.ghostCar[dw] = g.toString();
+    return { status: '0x1' };
   }
   const IG_HOOK = {};   // phase 4 fills onBud / onCertified / ghostOf
 
@@ -794,6 +910,11 @@ const DEMO_EXT = (() => {
         case CSEL3.clDayOpened: return [!!L.dayOpened[`${num(args[0])}:${num(args[1])}`]];
         case CSEL3.clDayBudget: return [big(L.dayBudget[`${num(args[0])}:${num(args[1])}`] || 0)];
         case CSEL3.clDailyClaimed: return [!!L.claimed[`${num(args[0])}:${num(args[1])}`]];
+        case DSEL2.ghostClaimed: return [!!(L.ghostClaimed || {})[`${num(args[0])}:${num(args[1])}`]];
+        case DSEL2.dailyPaid: return [big((L.paid || {})[`${num(args[0])}:${num(args[1])}`] || 0)];
+        case DSEL2.dailyGhostOf: return [clDailyGhostOf(args[0])];
+        case DSEL2.ghostCar: return [big((L.ghostCar || {})[num(args[0])] || 0)];
+        case DSEL2.dailyMaze: return [A.worldDailyMaze];
       }
     }
     return undefined;
@@ -828,6 +949,8 @@ const DEMO_EXT = (() => {
         case CSEL3.clFund: { const dw = dailiesWorld(args[0]), d = reg().dailies[dw]; if (!d) throw new Error('NoDailies'); const got = pullErc(d.feeAsset, A.communityLoops, args[1]); L.pool[dw] = (big(L.pool[dw] || 0) + got).toString(); return { status: '0x1' }; }
         case CSEL3.clClaimOwner: { const dw = dailiesWorld(args[0]); if (lc(rw(dw).creator) !== lc(B.DEMO_ADDR)) throw new Error('NotWorldOwner'); const amt = big(L.owed[dw] || 0); if (amt === 0n) throw new Error('NothingToClaim'); L.owed[dw] = '0'; addBal(reg().dailies[dw].feeAsset, amt); return { status: '0x1' }; }
         case CSEL3.clClaimDaily: return clDaily(args[0], args[1]);
+        case DSEL2.snapshot: return clSnapshot(args[0], args[1], args[2]);
+        case DSEL2.rollDaily: { const dw = dailiesWorld(args[0]), d = reg().dailies[dw]; const sp = specOf(d ? d.maze : []); if (!sp.w) throw new Error('NoDailyMaze'); rollMaze(2, dw, sp); return { status: '0x1' }; }
       }
     }
     return undefined;
@@ -836,12 +959,13 @@ const DEMO_EXT = (() => {
 
   // ================================================== phase 4: Inverted Ghost
   const IGS = {
-    post: '7a922d6e', enroll: '5d259ff0', info: '35e72917', ghostOf: '95858d62', live: '3b17b4ea',
+    post: '6fa3bdf8', ghostTrialOf: '91db6867', difficulty: 'a27c2e75', enroll: '5d259ff0', info: '35e72917', ghostOf: '95858d62', live: '3b17b4ea',
     certCount: '8d6dfb60', certAt: '2c8279dc', fewestRaces: '9870ea4f', fewestEntry: '332d0c6c',
     owed: 'ef8b593c', claim: '04951891', enrolled: 'e59d65eb', copied: 'c1db525d', ticks: 'f42bc081',
     provenance: '14c566b6', brainOn: '4edb00b7', ghostCarIdOf: '27fb20d0', validateScript: '819a2654',
   };
-  const GHOST_WINS_NEEDED = 8;          // CommunityCampaign.GHOST_WINS_NEEDED (measured 2026-09-28)
+  const GHOST_WINS_NEEDED = 8;          // CommunityCampaign.GHOST_WINS_NEEDED (measured 2026-09-28): BRAIN ghosts only
+  const MIN_MULTIPLE_BPS = 10000;       // CampaignLib.MIN_MULTIPLE_BPS (1.00x of the best time)
   const GHOST_NO_CONTACT_TILES = 255;   // CampaignLib.GHOST_NO_CONTACT_TILES: non-colliding ghost car
   function igS() { return E.ig || (E.ig = { ch: {}, certs: {}, enrolled: {}, copied: {}, claims: {}, owed: {} }); }
   const ghostCarIdOf = (w) => kec([['str', 'IG.ghost'], ['u32', w]]);
@@ -863,8 +987,15 @@ const DEMO_EXT = (() => {
     const W = rw(openId); if (!W || !W.open) throw new Error('NotOpenWorld');
     if (lc(W.creator) !== lc(B.DEMO_ADDR)) throw new Error('NotCreator');
     const t = trackInfo(W.trial), m = modeObj(W.mode);
-    if (!barSane(m, W.bar, W.dnf, t)) throw new Error('InsaneBar');
-    const kind = num(spec[0]);
+    const kind = num(spec[0]), multipleBps = num(spec[6] || 0);
+    // _checkWorld: TIMED = TIME_BAR / SCRIPTED on a racing world (a multiple of the
+    // best time); untimed (BRAIN, EVENT_COUNT) keeps the registered bar + sanity band
+    const timed = kind !== 2 && m.winCondition !== 2;
+    if (!timed) {
+      if (multipleBps !== 0) throw new Error('InsaneMultiple(' + multipleBps + ',0)');
+      if (!barSane(m, W.bar, W.dnf, t)) throw new Error('InsaneBar');
+    }
+    const best0 = timed && kind === 0 ? ENGINE.optimalTicks(t.w, t.h, t.tiles, t.starts) : 0;
     const c = { kind, poster: B.DEMO_ADDR, par: t.fastest, feeAsset: asset, feeAmount: big(terms[1]).toString(), ownerFeeBps: num(terms[2]),
       pot: '0', ownerEarned: '0', trialHash: contentHash(W.trial), winnerEntry: 0, winnerPlayer: ZERO, winnerRaces: 0, wonAt: 0, ghostTicks: 0,
       ghostCarId: '0', sourceKind: 0, sourceWorldId: 0, sourceSlot: 0, sourceCarId: '0', postedAt: B.nowSec() };
@@ -889,6 +1020,11 @@ const DEMO_EXT = (() => {
       E.scripts = E.scripts || {}; E.scripts[gid.toString()] = Array.from(script);
       Object.assign(c, { ghostCarId: gid.toString(), ghostTicks: v.finishTicks });
     } else if (kind !== 0) throw new Error('GhostKindDisabled');
+    if (timed) {   // _setMultiple
+      const best = kind === 1 ? c.ghostTicks : best0, bar = ENGINE.worldMaze.barTicksOf(best, multipleBps);
+      if (multipleBps < MIN_MULTIPLE_BPS || bar >= (W.maxTicks || 100)) throw new Error('InsaneMultiple(' + multipleBps + ',' + best + ')');
+      Object.assign(c, { bestTicks: best, multipleBps, barTicks: bar });
+    }
     S2.ch[openId] = c;
     return { status: '0x1' };
   }
@@ -923,11 +1059,7 @@ const DEMO_EXT = (() => {
       c.pot = (big(c.pot) + got - cut).toString();
       return true;
     }
-    if (reg().dailies[W.parent]) return false;
-    if (!c || live) return false;
-    const share = big(c.feeAmount) * big(c.ownerFeeBps) / 10000n;
-    if (share) { const got = pullErc(c.feeAsset, B.ADDR.invertedGhost, share); owedAdd(W.parent, c.poster, got); }
-    return true;
+    return false;   // the entry's own dailies terms (or free) — after a win the IG charges nothing
   };
   IG_HOOK.commit = (w, slot) => {   // CommunityCampaign.commitGhostTrial
     const b = cbud(w, slot); if (!b || !b.exists) throw new Error('NoBud');
@@ -940,10 +1072,10 @@ const DEMO_EXT = (() => {
   IG_HOOK.settle = (w, slot) => {   // CommunityCampaign.settleGhostTrial (the demo's seed block is always ready)
     const b = cbud(w, slot); if (!b || !b.pending) throw new Error('NoPending');
     const W = rw(w), c = igS().ch[W.parent], m = modeObj(W.mode);
-    const h2h = c.kind !== 0;
+    const h2h = c.kind === 2, barTicks = c.barTicks || 0;   // BRAIN races the clone; TIMED ghosts are solo vs barTicks
     const id = ccCarId(B.DEMO_ADDR, w, slot), gid = big(c.ghostCarId);
     let anyNN = B.CHAIN.getNNBrain(id).kind !== 0;
-    if (h2h) { const gk = B.CHAIN.getNNBrain(gid).kind; anyNN = anyNN || (gk !== 0 && gk !== 255); }
+    if (h2h) anyNN = anyNN || B.CHAIN.getNNBrain(gid).kind !== 0;
     const seedBase = Number(kec([['str', 'CC.ghost'], ['u256', B.rnd32()], ['addr', B.DEMO_ADDR], ['u32', w], ['u8', slot], ['u32', b.trials]]) & 0xFFFFFFFFn);
     let wins = 0, total = 0;
     for (let r = 0; r < TRIAL_RACES; r++) {
@@ -953,12 +1085,13 @@ const DEMO_EXT = (() => {
       const res = race(h2h ? [id, gid] : [id], W.trial, cfg);
       const sc = scoreOf(res, W, m);
       total += sc;
-      if (h2h ? res.subjectRank === 0 : passesBar(m, sc * 10, W.bar)) wins++;
+      if (h2h ? res.subjectRank === 0 : barTicks ? (res.subjectFinished && res.subjectSteps <= barTicks) : passesBar(m, sc * 10, W.bar)) wins++;
     }
     const mean = Math.floor(total * 10 / TRIAL_RACES);
     b.pending = false;
-    let cert = passesBar(m, mean, W.bar);
-    if (h2h) cert = cert && wins >= GHOST_WINS_NEEDED;
+    let cert;
+    if (barTicks) cert = wins === TRIAL_RACES;   // multiple of the best time, PER RACE
+    else { cert = passesBar(m, mean, W.bar); if (h2h) cert = cert && wins >= GHOST_WINS_NEEDED; }
     if (cert) b.certified = true;
     const log = { address: B.ADDR.communityCampaign, topics: [T3.ghostTrial, padAddr(B.DEMO_ADDR), pad32(w)], args: [slot, b.trials, wins, mean, cert] };
     emit(log.address, log.topics, { args: log.args });
@@ -993,6 +1126,8 @@ const DEMO_EXT = (() => {
       case IGS.info: return c ? [true, c.poster, c.kind, c.par, c.feeAsset === 1 ? A.token : A.cdt, big(c.feeAmount), c.ownerFeeBps, big(c.pot), c.winnerEntry, c.winnerPlayer, c.winnerRaces, big(c.wonAt)]
         : [false, ZERO, 0, 0, ZERO, 0n, 0, 0n, 0, ZERO, 0, 0n];
       case IGS.ghostOf: return c ? [true, c.kind, big(c.ghostCarId)] : [false, 0, 0n];
+      case IGS.ghostTrialOf: return c ? [true, c.kind, big(c.ghostCarId), c.barTicks || 0] : [false, 0, 0n, 0];
+      case IGS.difficulty: return c ? [c.bestTicks || 0, c.multipleBps || 0, c.barTicks || 0] : [0, 0, 0];
       case IGS.live: return [!!c && c.winnerEntry === 0];
       case IGS.enrolled: return [!!S2.enrolled[w]];
       case IGS.copied: return [!!S2.copied[w]];

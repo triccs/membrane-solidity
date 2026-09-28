@@ -168,6 +168,35 @@ function runScenario(file) {
   return { ok: true, stats };
 }
 
+/// World daily mazes (dailies v2): WorldMazeGen.generate + ClassMaze.analyze +
+/// WorldDailyMaze.previewSeed, candidate by candidate (world-maze.wmaze).
+function checkWorldMaze() {
+  const f = path.join(OUT, 'world-maze.wmaze');
+  if (!fs.existsSync(f)) { console.log('world maze: no dump (skipped)'); return 0; }
+  const WM = ENGINE.worldMaze;
+  const specs = [
+    { w: 11, h: 11, openPct: 40, goo: 3, boosts: 2 },
+    { w: 13, h: 13, openPct: 35, goo: 4, gooOffLine: true, boosts: 4 },
+    { w: 11, h: 11, openPct: 30, goo: 2, boosts: 1, hurdles: 2 },
+    { w: 11, h: 11, openPct: 40, goo: 2, boosts: 1, crates: 3 },
+    { w: 11, h: 11, openPct: 40, goo: 1, items: 2, deposits: 2, maxTicks: 60 },
+    { w: 11, h: 11, openPct: 40, goo: 1, plots: 5, maxTicks: 40 },
+  ].map(o => WM.specObj(WM.specTuple(o)));
+  const lines = fs.readFileSync(f, 'utf8').split('\n').filter(Boolean);
+  let bad = 0, okN = 0;
+  for (const ln of lines) {
+    const r = JSON.parse(ln);
+    const seed = WM.previewSeed(r.space, r.world, r.day, r.attempt);
+    const g = WM.generate(specs[r.preset], seed);
+    const a = WM.analyze(g.tiles, g.w, g.h);
+    const same = seed === r.seed && g.ok === r.ok && a.solvable === r.solvable && a.aliasPct === r.alias && hex(g.tiles) === r.tiles;
+    if (!same) { if (bad++ < 3) console.log(`FAIL world maze preset ${r.preset} day ${r.day} attempt ${r.attempt}: seed ${seed}/${r.seed} ok ${g.ok}/${r.ok} alias ${a.aliasPct}/${r.alias} tiles ${hex(g.tiles) === r.tiles}`); }
+    else if (r.ok) okN++;
+  }
+  console.log(bad ? `world maze: ${bad}/${lines.length} candidates FAILED` : `world maze: ${lines.length} candidates byte-exact (${okN} placed)`);
+  return bad;
+}
+
 function main() {
   if (!fs.existsSync(OUT)) { console.error('no dumps: run forge test --offline --match-path test/DemoParity.t.sol first'); process.exit(2); }
   const want = process.argv.slice(2);
@@ -187,6 +216,7 @@ function main() {
     else { bad++; console.log(`FAIL ${name} op #${r.at} (${r.op}): ${r.what}\n     ${feat}`); }
   }
   console.log(bad ? `\n${bad}/${files.length} scenario(s) FAILED` : `\nall ${files.length} scenarios byte-exact`);
-  process.exit(bad ? 1 : 0);
+  const mazeBad = !want.length ? checkWorldMaze() : 0;
+  process.exit(bad || mazeBad ? 1 : 0);
 }
 main();

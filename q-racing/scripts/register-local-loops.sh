@@ -8,6 +8,9 @@
 #     (the call reverts ModeGhostUnsupported for W5/W6). Ghost stock = the
 #     Genesis founder brains (owner judgment on mainnet; here the ladder star
 #     haunts W1/W3/W4 and the ring star haunts W2, the venturi world).
+# Dailies v2: RegisterWorlds (WORLD_LOOPS set by run.sh) already registered each
+# world's daily-maze style; with no registerDailyGhost pick the daily races the
+# world's WAGER ghost head-to-head (W1-W4), and W5/W6 run solo (base tier).
 # Economics are placeholders for local play, not a launch ruling.
 set -euo pipefail
 cd "$(dirname "$0")/.."

@@ -54,9 +54,9 @@ if [ "$NEED_DEPLOY" = "1" ]; then
   # the M5 chapter + 8-pet venues, the three Genesis starter lines, and local
   # world dailies / world ghosts. Same deploying key (owner-gated).
   J() { python3 -c "import json;print(json.load(open('ui/deployment.json'))['$1'])"; }
-  echo ">> registering worlds (W1..W6, M5 chapter, venues)"
+  echo ">> registering worlds (W1..W6, M5 chapter, venues, daily-maze styles)"
   TRACK_MANAGER=$(J trackManager) WORLD_CAMPAIGN=$(J worldCampaign) \
-  MIRROR_CHAPTER=$(J mirrorChapter) WAGER_ESCROW=$(J wagerEscrow) \
+  MIRROR_CHAPTER=$(J mirrorChapter) WAGER_ESCROW=$(J wagerEscrow) WORLD_LOOPS=$(J worldLoops) \
     forge script script/RegisterWorlds.s.sol:RegisterWorlds --rpc-url "$RPC" --broadcast --slow \
     --unlocked --sender 0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266 >/dev/null
   echo ">> registering the Genesis starter lines"

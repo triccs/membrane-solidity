@@ -29,6 +29,9 @@ import {WorldRegistry, ModeCfgLib} from "../src/WorldRegistry.sol";
 import {TrackData} from "../script/TrackData.sol";
 import {WorldBuilder} from "../script/WorldBuilder.sol";
 import {ReplayLog} from "./ReplayLog.sol";
+import {DailyMazeSpec} from "../src/DailyMazeSpec.sol";
+import {WorldMazeGen, ClassMaze} from "../src/WorldMazeGen.sol";
+import {DailySpecs} from "../script/DailySpecs.sol";
 
 contract DemoParityTest is Test {
     TrackManager tm;
@@ -789,5 +792,47 @@ contract DemoParityTest is Test {
         k.deliverReward = 10;
         _race(_two(10001, 10002), res, k);
         _dumpAll(_two(10001, 10002));
+    }
+}
+
+/// WORLD DAILY MAZE parity (dailies v2): the demo's JS port (demo/engine.js
+/// ENGINE.worldMaze) of WorldMazeGen.generate + ClassMaze.analyze +
+/// WorldDailyMaze.previewSeed, checked candidate-by-candidate by
+/// test/demo-parity.js against test/parity/out/world-maze.wmaze.
+contract WorldMazeParityTest is Test {
+    function _spec(uint256 i) internal pure returns (DailyMazeSpec memory) {
+        if (i == 0) return DailySpecs.movement();
+        if (i == 1) return DailySpecs.venturi();
+        if (i == 2) return DailySpecs.jumping();
+        if (i == 3) return DailySpecs.shooting();
+        if (i == 4) return DailySpecs.delivery();
+        return DailySpecs.farm();
+    }
+
+    function test_parity_world_maze() public {
+        string memory p = "test/parity/out/world-maze.wmaze";
+        vm.writeFile(p, "");
+        for (uint256 i; i < 6; i++) {
+            DailyMazeSpec memory s = _spec(i);
+            for (uint32 d = 20_700; d < 20_704; d++) {
+                for (uint256 a; a < 3; a++) {
+                    uint8 space = uint8(1 + (a & 1));
+                    uint32 wid = uint32(i + 1 + a * 7);
+                    uint32 seed = uint32(uint256(keccak256(abi.encodePacked("maze-runners-world-daily", space, wid, d, a))));
+                    (bytes memory t, uint8 w, uint8 h, bool ok) = WorldMazeGen.generate(s, seed);
+                    (bool solv, uint256 al) = ClassMaze.analyze(t, w, h);
+                    vm.writeLine(
+                        p,
+                        string.concat(
+                            "{\"preset\":", vm.toString(i), ",\"space\":", vm.toString(space), ",\"world\":", vm.toString(wid),
+                            ",\"day\":", vm.toString(d), ",\"attempt\":", vm.toString(a), ",\"seed\":", vm.toString(seed),
+                            ",\"ok\":", ok ? "true" : "false", ",\"solvable\":", solv ? "true" : "false", ",\"alias\":",
+                            vm.toString(al), ",\"w\":", vm.toString(w), ",\"h\":", vm.toString(h), ",\"tiles\":\"",
+                            vm.toString(t), "\"}"
+                        )
+                    );
+                }
+            }
+        }
     }
 }
