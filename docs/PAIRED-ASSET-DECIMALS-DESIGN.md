@@ -1,7 +1,7 @@
 # Paired-asset decimals — design memo
 
 **Date:** 2026-09-07
-**Superseded (2026-09-28):** option O4 was taken. See `docs/PEG-DECIMALS-O4-AND-ROTATION-DESIGN.md`. The line numbers in this memo are stale.
+**2026-09-28:** O4 is proposed (not yet ruled). See `docs/PEG-DECIMALS-O4-AND-ROTATION-DESIGN.md`. The line numbers in this memo are stale.
 **Branch:** `feat/coverage-containment-curatorvault`
 **Author:** investigation pass (no code written)
 **Owner ruling this responds to:** *"Whatever the pair asset is chosen as, the Transmuter needs to be able to handle it correctly."*

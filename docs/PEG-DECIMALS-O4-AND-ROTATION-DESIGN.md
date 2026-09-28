@@ -3,7 +3,7 @@
 **Date:** 2026-09-28
 **Branch:** `claude/cool-knuth-pwllme`, cut from `claude/blissful-mendel-6k25wq` @ `aa31a3a5` (contains `716853f2`)
 **Status:** ⚠️ **MEMO ONLY: AWAITING OWNER REVIEW.** No contract, test, or script was changed. The byte figures in §A6 come from a throwaway prototype that was built in a scratch worktree and then discarded.
-**Supersedes:** the open option choice in `docs/PAIRED-ASSET-DECIMALS-DESIGN.md` §4 (O4 is taken). It also refines `docs/DEPLOYMENT-VAULT-HONEYPOT-DESIGN.md` §A13–A14 (HP-60..69) under the 2026-09-28 rulings.
+**Supersedes:** the open option choice in `docs/PAIRED-ASSET-DECIMALS-DESIGN.md` §4 (this memo proposes O4; the choice is yours). It also refines `docs/DEPLOYMENT-VAULT-HONEYPOT-DESIGN.md` §A13–A14 (HP-60..69) under the 2026-09-28 rulings.
 
 **Owner rulings this memo builds on (2026-09-28):**
 - **R1.** The Transmuter is **always 1:1**: one CDT for one whole unit of its paired asset. The peg does not float.
