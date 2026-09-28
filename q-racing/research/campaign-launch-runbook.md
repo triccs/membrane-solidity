@@ -46,6 +46,12 @@ campaign goes live.
    settle design is measured (the wager-lane ruling below, now enforced in
    code, not op discipline). Economics + ghost stock are owner judgment
    (ghost brains minted like starter lines).
+   DAILIES v2 (2026-09-28; section below): run RegisterWorlds with
+   `WORLD_LOOPS=<worldLoops>` to register each world's DAILY-MAZE spec
+   (script/DailySpecs.sol). Then `registerDailyGhost(worldId, carId, true)`
+   per world, INCLUDING W5/W6, which have no wager ghost. Without a daily
+   ghost the daily races the wager ghost; with neither it runs solo, base
+   tier only.
 5. mintStarter opens (3 USDC; every budding 1 USDC; Trials free forever).
 6. Treasury (2026-09-27): fees land in src/Treasury.sol (USDC). Post-deploy,
    once the Membrane Transmuter is live: deploy TransmuterSenioritySink(
@@ -320,6 +326,53 @@ into both deploy scripts (2026-09-28, script/DeployStack.sol).
    pots; the scoredAttempts cap is REMOVED and the dailies formula is
    creator-set, both ruled 2026-09-28).
 
+
+## Dailies v2: world mazes + head-to-head ghost + tiers (2026-09-28)
+
+Design + numbers: research/DEV-NOTES.md "World + community dailies v2";
+community side: research/inverted-ghost.md §9.1.
+
+1. Deploy (DONE in `script/DeployStack.sol`, both scripts):
+   - `WorldDailyMaze(tm)` is deployed and made a TrackManager author.
+   - Its rollers are WorldLoops and CommunityLoops.
+   - `worldLoops.setDailyMaze` (owner, SET-ONCE) and
+     `communityLoops.setDailyMaze` (deployer, SET-ONCE) are called.
+   - `_assertWired` checks all of it. DeployMainnet asserts
+     `worldDailyMaze.owner() == OWNER`. The manifest key is
+     `worldDailyMaze`.
+2. Campaign worlds (owner):
+   - Register the maze spec: `registerDailyMaze(worldId, spec)` via
+     RegisterWorlds `WORLD_LOOPS`. It is validated by DailyMazeLib against
+     the world's ModeSpec. `w == 0` restores the legacy rung daily. A change
+     takes effect from the next unrolled day.
+   - Register the daily ghost: `registerDailyGhost(worldId, carId,
+     enabled)`. It must be certified stock the owner minted. Mode worlds
+     are allowed.
+   - Rewards: `dailyReward` for the base tier and 2x in total for the ghost
+     tier. Each tier is paid once per day per (player, world).
+3. Community worlds (creator, at creation, immutable): the dailies terms
+   carry `maze`, `ghostKind` (NONE | WORLD | BRAIN) and `ghostMultBps`
+   (10_001..30_000).
+   - For a BRAIN ghost, the creator calls
+     `communityLoops.snapshotDailyGhost(world, srcWorld, srcSlot)` ONCE.
+   - The ghost tier is paid from the pot. Nothing is minted.
+4. Hard invariants (tests):
+   - The PocketGP daily is byte-identical (golden digests).
+   - The maze is a pure function of (space, world, day).
+   - A roll is stored once, and a failed day falls back to the rung.
+   - Every roll is under 15M gas (worst case measured 13.35M at the 13x13
+     bound).
+   - The daily ghost is never mutated (noLearnMask 3), and retries replay
+     identically.
+5. Open before go-live (owner flags, DEV-NOTES list):
+   - (1) Calibrate daily difficulty with certified buds and set the rewards
+     from it.
+   - (2) Contact ON makes the duels blank-brain coins; no-contact is a
+     one-line switch.
+   - (3) Items and plots are shared between the cars.
+   - (4) Community same-day memorization via budFromBud.
+   - (5) Should the community maze spec be mandatory?
+   - (6) W5/W6 need a certified mode daily ghost.
 
 ## 2026-09-28 owner rulings (implemented)
 
