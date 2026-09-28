@@ -1018,6 +1018,14 @@ alias a listing (so `isValidCollateral(GLOBAL_SENIOR_KEY)` is false and
 
 ### 3.7 Onboarding-window enforcement
 
+#### `onboardingWindowEnd(asset) → uint256` (view, 2026-09-28)
+
+Returns the stored `onboarding_window_end` (0 for a genesis or unknown asset).
+Sole consumer: `Transmuter._gsExposure` (low-level `staticcall`), which ramps the
+global-senior exposure linearly over `GS_EXPOSURE_RAMP = 30 d` from this instant
+(GLOBAL-SENIOR memo §12.3). Interface `ICollateralWindow` (Transmuter.sol),
+classified `targets: Collateral` in `scripts/selector-conformance.json`.
+
 #### `requireWithdrawAllowed(asset)` — `Collateral.sol:214-220`
 
 Reverts `AssetInOnboardingWindow` while `now < onboarding_window_end`.

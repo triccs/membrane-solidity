@@ -241,8 +241,8 @@ credits `intentBudget[user][kind][asset][junior] += vt_amount`;
 |---------------------------------------------------------------------------------|-------------------------------------------------------|
 | `mapping(bytes32 => uint256) epochId`                                           | monotone per-asset epoch counter                       |
 | `mapping(uint256 => mapping(bytes32 => uint256)) snapshotShares`                | `vault_token_supply` at epoch open                     |
-| `mapping(uint256 => mapping(bytes32 => mapping(address => uint256))) shareAtSnapshot` | per-user share at snapshot (lazy)              |
-| `mapping(uint256 => mapping(bytes32 => mapping(address => bool))) snapshotted`  | finalization flag for above                            |
+| `mapping(uint256 => mapping(bytes32 => mapping(address => uint256))) shareAtSnapshot` | per-user share at snapshot; written only by `_materializeBatch` (O-GS-6), 0 = held nothing |
+| `mapping(uint256 => mapping(bytes32 => mapping(address => bool))) snapshotted`  | RETIRED 2026-09-28 (never written; kept for layout)    |
 | `mapping(uint256 => mapping(bytes32 => uint256)) outstandingClaim`              | FIFO residual per (epoch, asset)                       |
 | `mapping(bytes32 => uint256) oldestOpenEpoch`                                   | head pointer for the FIFO drain                        |
 | `mapping(address => mapping(bytes32 => uint256)) claimRefilled`                 | per-(user, asset) CDT refilled cumulative              |
@@ -305,6 +305,8 @@ flows"):**
   the ordinary `trancheStates[GLOBAL_SENIOR][false]` / `userTranches` /
   `seniorJoinedAtEpoch` / haircut-epoch maps. Unregistrable in Collateral.
 - `uint256 internal constant GS_WEIGHT_HALF_LIFE = 30 days` — code constant.
+- `uint256 internal constant GS_EXPOSURE_RAMP = 30 days` — code constant (O-GS-4,
+  2026-09-28): post-graduation linear ramp of `E_a`.
 - `mapping(bytes32 => GsWeight) _gsWeight`, `GsWeight _gsWeightTotal`
   (`struct GsWeight { uint192 w; uint64 period; }`) — decaying RevDist senior-revenue
   weight per asset / total; read as `w >> (t/HALF_LIFE − period)`. Sole writer
@@ -677,45 +679,53 @@ cascade apply the same global-senior split.
 - **Postconditions:** `consumed ≤ seniorPortion`; FIFO order
   `oldestOpenEpoch` monotone non-decreasing.
 
-#### 2.1.5 `claimRefill(bytes32 asset) → uint256 paid` (`:L697`)
+#### 2.1.5 `claimRefill(bytes32 asset) → uint256 paid` (O-GS-6 rewrite, 2026-09-28)
 
 - **Auth:** anyone (`msg.sender` is the claimant).
-- **Preconditions:** `start := lastClaimedEpoch[user][asset]+1 ≤ epochId[asset]`
-  (else returns 0).
+- **Step 0:** `matTo := _materializeBatch(user, asset, complete=false)` — pins up to
+  64 pending snapshots at the current (= at-haircut) balance; never reverts.
+- **Preconditions:** `start := lastClaimedEpoch[user][asset]+1 ≤ matTo` (else returns 0);
+  `end := min(matTo, start + 63)`.
 - **State writes (per visited epoch `e`):**
   ```
-  totalShares := snapshotShares[e][asset]
-  if totalShares == 0: continue
-  joined := seniorJoinedAtEpoch[asset][user]
-  if joined != 0 ∧ joined > e: continue       // §5.3 exclusion
-
-  userShare := snapshotted[e][asset][user] ? shareAtSnapshot[e][asset][user]
-                                            : userTranches[user][asset][false]
-  shareAtSnapshot[e][asset][user] := userShare
-  snapshotted[e][asset][user]     := true
-
+  if stop == 0 ∧ outstandingClaim[e][asset] != 0: stop := e   // first open epoch
+  totalShares := snapshotShares[e][asset];     if 0: continue
+  userShare   := shareAtSnapshot[e][asset][user]; if 0: continue   // STORED only
   consumedSoFar := _initialResidualAt[e][asset] − outstandingClaim[e][asset]
-  entitlement    := consumedSoFar × userShare / totalShares
-  alreadyPaid    := _epochClaimPaid[user][asset][e]
-  if entitlement > alreadyPaid:
-      delta := entitlement − alreadyPaid
-      delta := min(delta, consumedSoFar − _epochPaidTotal[e][asset])   // 2026-09-27 clamp
-      _epochPaidTotal[e][asset]        += delta
-      _epochClaimPaid[user][asset][e]  := alreadyPaid + delta
-      owed += delta
+  entitlement   := consumedSoFar × userShare / totalShares
+  delta := min(entitlement − _epochClaimPaid[user][asset][e],
+               consumedSoFar − _epochPaidTotal[e][asset])          // 2026-09-27 clamp
+  _epochPaidTotal[e][asset] += delta; _epochClaimPaid[user][asset][e] += delta; owed += delta
+  lastClaimedEpoch[user][asset] := stop == 0 ? end : stop − 1      // never past an open epoch
   ```
-  The lazy `userTranches` read is sound only because every senior share MINT
-  (`enterVault` via `_creditTranche`, `requestTrancheUpdate` add leg) first calls
-  `_materializeBeforeMint` (REMEDIATION 2026-09-27: a top-up after a haircut was
-  counted in the refill and drained other claims' escrow). Works unchanged for
+  No lazy snapshot and no join-stamp read: the join stamp is consulted only when
+  WRITING snapshots, so a stamp lowered by a transfer (VO-8) or raised by a re-entry
+  can neither re-open an absent epoch (pre-existing Critical) nor hide an old one.
+  An open epoch pins the 64-epoch window (delay, not loss). Works unchanged for
   `asset == GLOBAL_SENIOR`.
-  Cursor advance: `lastClaimedEpoch[user][asset]` advances to `end` if we
-  walked through the latest epoch with **no open** epochs in the range;
-  otherwise to the most recent fully-closed epoch (so future calls revisit
-  open epochs to harvest partial-refill deltas).
 - **External calls:** `cdt.safeTransfer(user, owed)` after state-update.
 - **Events:** `SeniorClaimDrained(user, asset, owed)`.
 - **Loop bound:** `MAX_EPOCHS_PER_CALL = 64` (T-2 fix).
+
+#### 2.1.5b `materializeSeniorSnapshots(address user, bytes32 asset)` (PORT-ONLY, O-GS-6)
+
+- **Auth:** anyone (permissionless-by-design, `scripts/unguarded-mutators.json`);
+  `nonReentrant`. Moves no value.
+- **Body:** `_materializeBatch(user, asset, complete=false)`:
+  ```
+  to := epochId[asset]; from := lastMaterializedEpoch[user][asset] + 1
+  if from > to: return
+  bal := userTranches[user][asset][false]
+  if bal != 0:
+      from := max(from, seniorJoinedAtEpoch[asset][user])
+      if to ≥ from + 64: (complete ? revert SnapshotBacklog(user, asset) : to := from + 63)
+      ∀e ∈ [from, to]: shareAtSnapshot[e][asset][user] := bal
+  lastMaterializedEpoch[user][asset] := to          // zero balance ⇒ O(1) jump
+  ```
+- **Soundness:** every senior balance change (mint, exit, repay, transfer ×2, update,
+  LQ draw) runs `_materializeSeniorSnapshots` (= `complete=true`) first, so an
+  un-materialized user's balance equals its at-haircut balance. `drawForLiquidation`
+  uses `complete=false` and draws 0 while a backlog remains (never reverts mid-walk).
 
 #### 2.1.6 `acquisitionDepositTotal() → uint256` (`:L794`, view)
 
@@ -737,8 +747,8 @@ Returns `acquisitionDepositTotalValue`. Consumed by Acquisition's
 - **Untranched (2026-09-27):** all three arrays EMPTY ⇒ one entry
   `(GLOBAL_SENIOR, junior=false, funds)`; bootstrap/validity/sum loops are vacuous.
   Cap (4b) and alignment (4c) gates apply unchanged. Per entry the body is
-  `_creditTranche` (rate snapshot → `_materializeBeforeMint` for senior → mint →
-  rate assert).
+  `_creditTranche` (rate snapshot → `_materializeSeniorSnapshots` for senior —
+  unconditional since O-GS-6, `_materializeBeforeMint` deleted → mint → rate assert).
 - **State writes:** for each `i`:
   ```
   ts := trancheStates[trancheAssets[i]][trancheJunior[i]]
@@ -884,19 +894,21 @@ Returns `acquisitionDepositTotalValue`. Consumed by Acquisition's
 #### 2.1.10 `distributeSwapFees(bytes32[] assets, bool[] juniors)` (`:L1258`)
 
 - **Auth:** anyone (permissionless).
-- **Preconditions:** equal-length arrays.
-- **State writes (per `i`):**
+- **Preconditions:** equal-length, non-empty arrays; no duplicate tuple;
+  **full coverage** `Σ_i trancheStates[assets[i]][juniors[i]].total_staked ≥
+  totalTrancheStaked` else `FeeCoverageIncomplete(covered, total)` (O-GS-5, 2026-09-28 —
+  partial lists re-split the omitted tranches' remainder and starved them).
+- **State writes (per `i` with `ts.total_staked > 0`):**
   ```
-  if i < last:  share := undistributedFees × ts.total_staked / totalTrancheStaked
-  else:         share := undistributedFees − distributed           // last absorbs rounding
-  ts.total_staked      += share
-  totalTrancheStaked   += share
-  distributed          += share
+  if i < last:  share := undist × ts.total_staked / totalTrancheStaked
+  else:         share := undist − distributed           // last absorbs rounding
+  _creditYield(asset, junior, share); distributed += share
   ```
-  After loop: `undistributedFees := 0`.
+  After loop: `undistributedFees := undist − distributed` (a zero-staked last entry
+  leaves ≤ n wei of dust).
 - **Events:** `RevenueAdded(asset, junior, share)` per entry,
   `SwapFeesDistributed(distributed, remaining)`.
-- **Failure modes:** `WindowMalformed`.
+- **Failure modes:** `WindowMalformed`, `FeeCoverageIncomplete`.
 
 #### 2.1.11 `addRevenue(bytes32 asset, bool junior, uint256 amount)` (`:L1311`)
 
@@ -912,6 +924,10 @@ snapshot, tithe `onYield`, bump, `RevenueAdded`, rate assert).
 #### 2.1.11b `globalSeniorExposure(bytes32 asset) → uint256` (view, 2026-09-27)
 
 Returns `_gsExposure(asset)` — the global senior notional `E` used by both splits.
+Since O-GS-4 (2026-09-28): `E := min(G, G·w_a/W)`, then with
+`end := Collateral.onboardingWindowEnd(asset)` (low-level `staticcall`; failure or
+`< 32` bytes ⇒ 0): `t < end ⇒ 0`; `end ≠ 0 ∧ t − end < GS_EXPOSURE_RAMP ⇒
+E·(t − end)/GS_EXPOSURE_RAMP`. Never reverts.
 
 #### 2.1.12 `repayUserDebt(uint256 positionId, bytes32 asset, bool junior, uint256 cdtAmount)` (`:L1365`)
 
@@ -924,14 +940,20 @@ tithe debt; a `cdtAmount` above the net claim reverts
 `userTranches`, calls `ICdpRepay.repay(positionId, msg.sender,
 cdtAmount, asset)`, forwards any CDP refund back to the user. T-3 +
 T-10 + T-13 side-effects preserved. Bypasses the intent gate explicitly
-(Rust parity). Also calls `_realizeAppreciation` on the burned shares
+(Rust parity). **Key gate (O-GS-1, 2026-09-28):** `_requireTrancheKey(asset, junior)` —
+`(GLOBAL_SENIOR, false)` accepted, `(GLOBAL_SENIOR, true)` reverts
+`InvalidCollateralAsset`, any other key → `_requireValidCollateralAsset`. The tranche key
+is passed to `Cdp.repay` as `borrowAsset`, which since 2026-09-28 books against the
+position's own `borrowAsset` (01-credit-core). Also calls `_realizeAppreciation` on the burned shares
 (§3.3bis) — the repaid stake is treated as an exit for
 appreciation-points purposes, same POINTS ONLY best-effort rule as
 `exitVault` (award skipped for active sacrificers, §3.3ter dedup).
 
 #### 2.1.13 `transferDepositOwnership(fromUser, toUser, asset, junior, vtAmount)` (`:L1510`)
 
-REMEDIATION (P-6). `msg.sender == fromUser`. Pure share transfer; rate
+REMEDIATION (P-6). `msg.sender == fromUser`. Key gate `_requireTrancheKey` (O-GS-1:
+GS senior side accepted). Both parties `_materializeSeniorSnapshots` first (complete or
+`SnapshotBacklog`). Pure share transfer; rate
 preserved by construction (supply + stake unchanged). **Senior-side
 epoch inheritance (critical):**
 
@@ -2641,7 +2663,7 @@ Flat list — `ID | statement | affected | difficulty`.
 | VO-4  | `outstandingClaim[e][a] ≤ _initialResidualAt[e][a]` and decreases only via `refillSeniorClaim`         | `refillSeniorClaim`                                               | easy      |
 | VO-5  | `seniorRefillEscrow == Σ (consumed across refills) − Σ (paid via claimRefill)`                       | `refillSeniorClaim`, `claimRefill`                                | hard       |
 | VO-6  | `intentBudget` non-negative; debits never exceed credits                                              | `executeSwitch`, `_requireIntentCovered`                          | medium    |
-| VO-7  | New senior entrants excluded from earlier-epoch haircut: `joined > e ⇒ entitlement = 0`              | `claimRefill`, `_materializeSeniorSnapshots`                       | medium    |
+| VO-7  | New senior entrants excluded from earlier-epoch haircut: `joined > e ⇒ entitlement = 0` — enforced at snapshot WRITE time (O-GS-6); an unwritten epoch pays 0 | `claimRefill`, `_materializeBatch`                       | medium    |
 | VO-8  | `transferDepositOwnership` preserves the senior-side epoch (no `currentEpoch+1` fresh stamp)         | `transferDepositOwnership`                                         | easy      |
 | VO-9  | `transmute` paired→CDT cannot reduce `cdt.balanceOf(this)` below `seniorRefillEscrow + totalTrancheStaked` | `transmute`                                                  | medium    |
 | VO-10 | RevDist split arithmetic conservation: `reserve + disco + junior + senior ≡ amount` per `distribute`  | `distribute`                                                       | trivial   |
@@ -2679,7 +2701,12 @@ Flat list — `ID | statement | affected | difficulty`.
 | VO-50 | [PORT-ONLY, GS] `Σ_a _gsExposure(a) ≤ trancheStates[GLOBAL_SENIOR][false].total_staked` (no leverage) | `_gsExposure`, `_recordGsWeight` | medium |
 | VO-51 | [PORT-ONLY, GS] `_gsWeight` / `_gsWeightTotal` change only on `addRevenue(·, false, ·)` from `config.revenue_distributor` | `addRevenue`, `_recordGsWeight` | trivial |
 | VO-52 | [PORT-ONLY, GS] `_gsExposure` never reverts and returns 0 for an onboarding asset | `_gsExposure` | easy |
-| VO-53 | Refill paid per epoch never exceeds consumed: `_epochPaidTotal[e][a] ≤ _initialResidualAt[e][a] − outstandingClaim[e][a]`; a senior share mint never changes an existing holder's epoch entitlement | `claimRefill`, `_materializeBeforeMint`, `_creditTranche`, `requestTrancheUpdate` | medium |
+| VO-53 | Refill paid per epoch never exceeds consumed: `_epochPaidTotal[e][a] ≤ _initialResidualAt[e][a] − outstandingClaim[e][a]`; a senior share mint never changes an existing holder's epoch entitlement | `claimRefill`, `_materializeSeniorSnapshots`, `_creditTranche`, `requestTrancheUpdate` | medium |
+| VO-59 | [O-GS-5] `distributeSwapFees` succeeds only with full coverage; per call each tranche's credit ∈ `[⌊undist·ts/total⌋, ⌊…⌋ + n]`; `Σ accrued == Σ credited + undistributedFees` | `distributeSwapFees` | easy |
+| VO-60 | [O-GS-4] `_gsExposure(a) = 0` for `t < end_a`, `≤ E^full·(t−end_a)/GS_EXPOSURE_RAMP` during the ramp, never reverts; revenue and loss read the same value | `_gsExposure`, `addRevenue`, `_absorbSeniorLayer` | medium |
+| VO-61 | [O-GS-6] Before any senior balance change, `lastMaterializedEpoch[u][a] == epochId[a]` (or the call reverts `SnapshotBacklog`); `claimRefilled[u][a] == Σ_e ⌊consumed_e·share_e(u at open)/snapshotShares_e⌋` after a claim covering all epochs | all senior-share mutators, `claimRefill` | hard |
+| VO-62 | [O-GS-6] `claimRefill` never advances `lastClaimedEpoch` past an epoch with `outstandingClaim > 0` | `claimRefill` | easy |
+| VO-63 | [O-GS-1] `(GLOBAL_SENIOR, *)` is refused by `enterVault` arrays, `addRevenue`, `requestTrancheUpdate`; `(GLOBAL_SENIOR, true)` refused by `repayUserDebt` / `transferDepositOwnership` | key gates | easy |
 | VO-54 | [G1] Every CDT↔paired crossing is value-preserving under `pairedScale`: `enterVault` credits `fundsCdt + fundsPaired·scale`; exit pays `cdtOut + pairedOut·scale ∈ (stake − scale, stake]`; `transmute` `received = cdtIn ? off/scale : off·scale` | `enterVault`, `exitVault`, `_transmuteCore`, `_ensureDepositAlignment`, `_effectiveCdtTargetRatio` | medium |
 | VO-46 | [PORT-ONLY, AAW-R3/R4] A production `_bootstrapAsset` (`oracleContract != 0 ∧ v3Factory != 0`) either lands a price route atomically or reverts `BootstrapOracleRouteFailed(asset)` — it NEVER leaves an asset registered on Collateral with no route (no swallowed `setRouteOracle` catch) | `_bootstrapAsset` STEP BA-6 | medium |
 | VO-47 | [PORT-ONLY, AAW-R3] STEP BA-7 self-wire fires iff `bytes32(uint160(token)) == asset`; when it fires it calls `Cdp.setAssetToken`, `LiqQueue.addQueue`, `LiquidationEngine.setCollateralToken` (each gated on its wired address) with NO `try/catch`, so any organ revert aborts the whole bootstrap | `_bootstrapAsset` STEP BA-7 | medium |

@@ -1959,8 +1959,8 @@ contract TransmuterTest is Test {
 
     /// @notice SEV-1 path 2: a single zero-staked tranche is skipped by the
     ///         loop's `continue`, so nothing is distributed — but the pot was
-    ///         zeroed anyway. This call is legal (it just distributes nothing);
-    ///         what must hold is that the pot is untouched.
+    ///         zeroed anyway. Since O-GS-5 such a list is not full coverage and
+    ///         reverts; what must hold is that the pot is untouched.
     function test_distributeSwapFees_zeroStakedTrancheCannotAnnihilatePot() public {
         _enter(ALICE, ASSET, false, 100e18); // all real stake lives here
         _seedUndistributedFees(30e18);
@@ -1968,6 +1968,7 @@ contract TransmuterTest is Test {
         // ASSET2 was never entered ⇒ total_staked == 0.
         (bytes32[] memory assets, bool[] memory juniors) = _one(ASSET2, true);
         vm.prank(CAROL);
+        vm.expectRevert(abi.encodeWithSelector(Transmuter.FeeCoverageIncomplete.selector, 0, 100e18));
         tr.distributeSwapFees(assets, juniors);
 
         assertEq(tr.undistributedFees(), 30e18, "pot must survive a zero-stake list");
@@ -1978,26 +1979,26 @@ contract TransmuterTest is Test {
         assertEq(tr.totalTrancheStaked(), 100e18);
     }
 
-    /// @notice SEV-1 path 3 (found while fixing): the "last entry absorbs the
-    ///         remainder" rule is only sound for a COMPLETE enumeration.
-    ///         Pre-fix, `i == assets.length - 1` is true at `i == 0`, so a
-    ///         one-element list handed 100% of the pot to that tranche —
-    ///         targeted misappropriation, not merely annihilation.
-    function test_distributeSwapFees_partialListGetsOnlyProRataShare() public {
+    /// @notice O-GS-5 (memo GLOBAL-SENIOR §12.1): a list that does not cover
+    ///         every staked tranche REVERTS and moves nothing. (Was: the
+    ///         partial caller took its pro-rata slice and left the rest — which
+    ///         the next partial call re-split, starving the omitted tranche.)
+    function test_distributeSwapFees_partialListReverts() public {
         _enter(ALICE, ASSET, false, 100e18); // 1/3 of stake
         _enter(BOB, ASSET2, false, 200e18); // 2/3 of stake
         _seedUndistributedFees(30e18);
 
         (bytes32[] memory assets, bool[] memory juniors) = _one(ASSET, false);
         vm.prank(CAROL);
+        vm.expectRevert(abi.encodeWithSelector(Transmuter.FeeCoverageIncomplete.selector, 100e18, 300e18));
         tr.distributeSwapFees(assets, juniors);
 
         (, uint256 stakeA) = tr.trancheStates(ASSET, false);
-        assertEq(stakeA, 110e18, "partial caller may take only its pro-rata 10, not the whole 30");
         (, uint256 stakeB) = tr.trancheStates(ASSET2, false);
-        assertEq(stakeB, 200e18, "uncovered tranche untouched");
-        assertEq(tr.undistributedFees(), 20e18, "the uncovered 20 stays claimable");
-        assertEq(tr.totalTrancheStaked(), 310e18);
+        assertEq(stakeA, 100e18, "listed tranche untouched");
+        assertEq(stakeB, 200e18, "omitted tranche untouched");
+        assertEq(tr.undistributedFees(), 30e18, "pot intact");
+        assertEq(tr.totalTrancheStaked(), 300e18);
     }
 
     /// @notice The legitimate path must be preserved: a call covering EVERY
@@ -2050,14 +2051,23 @@ contract TransmuterTest is Test {
     /// @notice The `remaining` field of `SwapFeesDistributed` must be truthful.
     ///         Pre-fix it was hard-coded to 0, asserting a complete
     ///         distribution that never happened.
+    ///         Since O-GS-5 only full coverage distributes; a zero-staked LAST
+    ///         entry leaves the floor dust in the pot, and `remaining` says so.
     function test_distributeSwapFees_emitsTruthfulRemaining() public {
         _enter(ALICE, ASSET, false, 100e18);
         _enter(BOB, ASSET2, false, 200e18);
-        _seedUndistributedFees(30e18);
+        _seedUndistributedFees(31);
 
-        (bytes32[] memory assets, bool[] memory juniors) = _one(ASSET, false);
+        // 31·100/300 = 10, 31·200/300 = 20; the zero-staked last entry is
+        // skipped, so 1 wei stays.
+        bytes32[] memory assets = new bytes32[](3);
+        bool[] memory juniors = new bool[](3);
+        assets[0] = ASSET;
+        assets[1] = ASSET2;
+        assets[2] = ASSET2;
+        juniors[2] = true;
         vm.expectEmit(false, false, false, true, address(tr));
-        emit Transmuter.SwapFeesDistributed(10e18, 20e18);
+        emit Transmuter.SwapFeesDistributed(30, 1);
         vm.prank(CAROL);
         tr.distributeSwapFees(assets, juniors);
     }
@@ -2079,9 +2089,12 @@ contract TransmuterTest is Test {
         assertEq(stake, 100e18);
     }
 
-    /// @notice Repeated partial calls must converge to exactly the pot — never
-    ///         more, never less. This is the conservation property the
-    ///         unconditional `= 0` destroyed.
+    /// @notice O-GS-5: repeated partial calls can no longer re-split an
+    ///         omitted tranche's share. Each reverts; the pot is conserved and
+    ///         the eventual full-coverage call pays each tranche exactly its
+    ///         pro-rata share of the WHOLE pot. Attacker = the listed tranche
+    ///         (wants its credit UP); victim = the omitted one (DOWN): both
+    ///         shares are pinned exactly.
     function test_distributeSwapFees_repeatedPartialCallsConserveThePot() public {
         _enter(ALICE, ASSET, false, 100e18);
         _enter(BOB, ASSET2, false, 200e18);
@@ -2089,19 +2102,20 @@ contract TransmuterTest is Test {
         uint256 totalBefore = tr.totalTrancheStaked();
 
         (bytes32[] memory a1, bool[] memory j1) = _one(ASSET, false);
-        tr.distributeSwapFees(a1, j1);
-        assertEq(tr.undistributedFees(), 20e18);
+        for (uint256 k; k < 5; ++k) {
+            vm.expectRevert(abi.encodeWithSelector(Transmuter.FeeCoverageIncomplete.selector, 100e18, 300e18));
+            tr.distributeSwapFees(a1, j1);
+        }
+        assertEq(tr.undistributedFees(), 30e18);
 
-        // ASSET's stake grew to 110, so ASSET2 alone is no longer full
-        // coverage; it takes its pro-rata slice of what is left.
-        (bytes32[] memory a2, bool[] memory j2) = _one(ASSET2, false);
+        (bytes32[] memory a2, bool[] memory j2) = _two(ASSET, false, ASSET2, false);
         tr.distributeSwapFees(a2, j2);
-
         (, uint256 stakeA) = tr.trancheStates(ASSET, false);
         (, uint256 stakeB) = tr.trancheStates(ASSET2, false);
-        uint256 handedOut = (stakeA - 100e18) + (stakeB - 200e18);
-        assertEq(handedOut + tr.undistributedFees(), 30e18, "pot is conserved across partial calls");
-        assertEq(tr.totalTrancheStaked(), totalBefore + handedOut);
+        assertEq(stakeA - 100e18, 10e18, "listed tranche: exactly 1/3");
+        assertEq(stakeB - 200e18, 20e18, "formerly-omitted tranche: exactly 2/3");
+        assertEq(tr.undistributedFees(), 0);
+        assertEq(tr.totalTrancheStaked(), totalBefore + 30e18);
     }
 
     // -----------------------------------------------------------------

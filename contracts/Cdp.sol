@@ -2078,6 +2078,13 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
         if (amount == 0) revert ZeroAmount();
         StoredPosition storage p = _positions[positionId];
         if (!p.exists || p.owner != positionOwner) revert PositionNotFound(positionId);
+        // REMEDIATION (2026-09-28, memo GLOBAL-SENIOR §12.2): the STEP 4
+        // ledgers are keyed by the POSITION's borrow asset, never the caller's
+        // argument — naming another key freed that asset's onboarding / supply
+        // cap and left this one's principal counted forever. Override, not
+        // revert: `Transmuter.repayUserDebt` passes the TRANCHE key (another
+        // asset, or the global-senior sentinel) for a legitimate repay.
+        if (p.borrowAsset != bytes32(0)) borrowAsset = p.borrowAsset;
 
         // [STEP 1: accrue then snapshot]
         _accruePosition(p);

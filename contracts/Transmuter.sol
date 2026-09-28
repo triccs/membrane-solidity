@@ -23,6 +23,13 @@ import {
 } from "./interfaces/IPhaseD.sol";
 import {IPointsAwardable, PointsSystem} from "./PointsSystem.sol";
 
+/// @notice The one Collateral read the global-senior exposure ramp needs
+///         (memo §12.3). Called with a low-level `staticcall` so a failing or
+///         malformed answer can never revert the senior absorber.
+interface ICollateralWindow {
+    function onboardingWindowEnd(bytes32 asset) external view returns (uint256);
+}
+
 /// @title  ILtvDiscoBootstrap (Stream 1 / Phase O)
 /// @notice Transmuter calls `bootstrapAssetIfNeeded` at the head of
 ///         `enterVault` so a first capital-at-risk deposit triggers
@@ -291,6 +298,13 @@ contract Transmuter is
     ///         only move when new revenue lands.
     uint256 internal constant GS_WEIGHT_HALF_LIFE = 30 days;
 
+    /// @notice O-GS-4 (memo §12.3): after an asset's onboarding window ends,
+    ///         the global senior tranche's exposure to it ramps linearly from
+    ///         0 to full over this period (code constant, no setter) — the
+    ///         window in which explicit seniors who unlocked at graduation
+    ///         know more than GS does.
+    uint256 internal constant GS_EXPOSURE_RAMP = 30 days;
+
     /// @notice TransmuteHistory / VolumeHistory caps. Mirrors Rust default.
     uint256 internal constant TRANSMUTE_HISTORY_CAP = 200;
     uint256 internal constant VOLUME_HISTORY_CAP = 365;
@@ -380,12 +394,15 @@ contract Transmuter is
     ///         `snapshotShares[epoch][asset]`. Recorded at epoch-bump time.
     mapping(uint256 => mapping(bytes32 => uint256)) public snapshotShares;
 
-    /// @notice Per-(epoch, asset, user) senior share at snapshot. Lazily
-    ///         filled on first interaction inside the epoch.
+    /// @notice Per-(epoch, asset, user) senior share at snapshot. Written only
+    ///         by `_materializeBatch` (at the latest before any balance change,
+    ///         memo §12.4); 0 = held nothing in that epoch.
     mapping(uint256 => mapping(bytes32 => mapping(address => uint256))) public shareAtSnapshot;
 
-    /// @notice `shareAtSnapshot` finalization flag.
-    mapping(uint256 => mapping(bytes32 => mapping(address => bool))) public snapshotted;
+    /// @notice RETIRED (O-GS-6, 2026-09-28): never written since snapshots are
+    ///         materialized completely before every balance change; kept only
+    ///         so the storage layout does not shift (getter dropped: size offset).
+    mapping(uint256 => mapping(bytes32 => mapping(address => bool))) internal snapshotted;
 
     /// @notice Per-asset stack of outstanding claims, oldest-first. FIFO
     ///         drained by `refillSeniorClaim`.
@@ -712,6 +729,13 @@ contract Transmuter is
     /// @notice REMEDIATION (P-20): rejected because the supplied asset is not
     ///         a registered collateral on the wired Collateral contract.
     error InvalidCollateralAsset(bytes32 asset);
+    /// @notice O-GS-5 (memo §12.1): `distributeSwapFees` must enumerate every
+    ///         staked tranche; a partial list could starve the omitted ones.
+    error FeeCoverageIncomplete(uint256 covered, uint256 total);
+    /// @notice O-GS-6 (memo §12.4): more than `MAX_EPOCHS_PER_CALL` pending
+    ///         refill snapshots before a senior balance change — clear them
+    ///         with `materializeSeniorSnapshots(user, asset)` first.
+    error SnapshotBacklog(address user, bytes32 asset);
     /// @notice REMEDIATION (P-3): `repayUserDebt` requires a non-zero CDT
     ///         amount AND must not exceed the user's CDT-equivalent stake.
     error RepayExceedsUserStake(uint256 requested, uint256 available);
@@ -995,7 +1019,8 @@ contract Transmuter is
     /// @notice Global senior tranche `G`'s notional exposure to `asset`:
     ///         `G · w_a / W`, where `w_a` is the asset's decaying RevDist
     ///         senior-revenue weight and `W` the same over all assets; 0 while
-    ///         `asset` is onboarding (design memo §3, §5). Used by BOTH the
+    ///         `asset` is onboarding (design memo §3, §5), ramped linearly over
+    ///         `GS_EXPOSURE_RAMP` after the window ends (§12.3). Used by BOTH the
     ///         loss split and the revenue split, so the tranche earns exactly
     ///         where it bears loss. `Σ_a E_a ≤ G`: no leverage.
     /// @dev    MUST NOT revert — `absorbFromSenior` runs inside the Cdp's H5
@@ -1009,20 +1034,24 @@ contract Transmuter is
         uint256 wTot = _decayed(_gsWeightTotal);
         uint256 w = _decayed(_gsWeight[asset]);
         if (w == 0 || wTot == 0) return 0;
-        address c = config.collateral_contract;
-        if (c != address(0)) {
-            // LOAD-BEARING: the extcodesize check of a high-level call runs in
-            // THIS frame and is not caught below (scripts/check-trycatch-codesize.py).
-            if (c.code.length == 0) return 0;
-            try ICollateral(c).isAssetInOnboarding(asset) returns (bool onboarding) {
-                if (onboarding) return 0;
-            } catch {
-                return 0;
-            }
-        }
         e = (g * w) / wTot;
         // Per-asset and total decay floor independently; never exceed G.
         if (e > g) e = g;
+        address c = config.collateral_contract;
+        if (c != address(0)) {
+            // O-GS-4 (memo §12.3): 0 while onboarding, then a linear ramp over
+            // GS_EXPOSURE_RAMP from the window end (0 = genesis: no ramp).
+            // Low-level + length check: a revert, an EOA (empty return) or a
+            // short answer is "no exposure" on BOTH sides and can never
+            // revert here (a try/catch would still revert on a bad decode).
+            (bool ok, bytes memory r) =
+                c.staticcall(abi.encodeCall(ICollateralWindow.onboardingWindowEnd, (asset)));
+            if (!ok || r.length < 32) return 0;
+            uint256 end = abi.decode(r, (uint256));
+            if (block.timestamp < end) return 0;
+            uint256 d = block.timestamp - end;
+            if (end != 0 && d < GS_EXPOSURE_RAMP) e = (e * d) / GS_EXPOSURE_RAMP;
+        }
     }
 
     /// @notice The global senior tranche's current notional exposure to
@@ -1240,47 +1269,40 @@ contract Transmuter is
     ///         (`seniorJoinedAtEpoch > e`) earn nothing by construction.
     function claimRefill(bytes32 asset) external nonReentrant returns (uint256 paid) {
         address user = msg.sender;
-        uint256 latest = epochId[asset];
+
+        // [STEP 0 (O-GS-6, memo §12.4): pin this user's pending snapshots at
+        //          the current balance — the at-haircut balance, since every
+        //          balance change materializes completely first. Batched; the
+        //          walk below stops at the materialized cursor.]
+        uint256 matTo = _materializeBatch(user, asset, false);
 
         // [STEP 1: bound the loop with the per-user cursor.]
         uint256 start = lastClaimedEpoch[user][asset] + 1;
-        if (start > latest) {
+        if (start > matTo) {
             return 0; // user is up to date; no new haircut since last claim
         }
-        uint256 cap = start + MAX_EPOCHS_PER_CALL - 1;
-        uint256 end = latest < cap ? latest : cap;
+        uint256 end = start + MAX_EPOCHS_PER_CALL - 1;
+        if (end > matTo) end = matTo;
         // [/STEP 1]
 
-        // [STEP 2: walk only NEW epochs. For each, lazily snapshot the
-        //          user's share, then accumulate the delta entitlement.]
+        // [STEP 2: pro-rata entitlement per epoch from STORED snapshots only.
+        //          An un-snapshotted epoch at or below the materialized cursor
+        //          is one the user held nothing in (zero balance or before its
+        //          join stamp): it pays 0 however the stamp moves later. The
+        //          old lazy "snapshot at the current balance" branch is gone —
+        //          with a transfer lowering the receiver's join stamp it let a
+        //          post-haircut holder claim at its CURRENT balance.]
         uint256 owed;
-        uint256 joined = seniorJoinedAtEpoch[asset][user];
+        uint256 stop; // first still-open epoch in the window (0 = none)
         for (uint256 e = start; e <= end; e++) {
+            uint256 outstanding = outstandingClaim[e][asset];
+            if (stop == 0 && outstanding != 0) stop = e;
             uint256 totalShares = snapshotShares[e][asset];
             if (totalShares == 0) continue; // empty haircut (defensive)
-
-            // We exclude new entrants here because BAD_DEBT_WATERFALL §5.3
-            // mandates that depositors who join the senior tranche AFTER
-            // the haircut earn zero refill from that haircut.
-            if (joined != 0 && joined > e) continue;
-
-            // [STEP 2a: lazy per-user snapshot if not already taken.]
             uint256 userShare = shareAtSnapshot[e][asset][user];
-            if (!snapshotted[e][asset][user]) {
-                // Invariant: senior share count is unchanged by the slash —
-                // only the per-share base value drops. A pre-haircut user
-                // who hasn't exited still holds their original share count.
-                userShare = userTranches[user][asset][false];
-                shareAtSnapshot[e][asset][user] = userShare;
-                snapshotted[e][asset][user] = true;
-            }
-            // [/STEP 2a]
             if (userShare == 0) continue;
 
-            // [STEP 2b: pro-rata entitlement = (consumed_so_far * share) / total.]
-            uint256 initial = _initialResidualAt[e][asset];
-            uint256 outstanding = outstandingClaim[e][asset];
-            uint256 consumedSoFar = initial - outstanding;
+            uint256 consumedSoFar = _initialResidualAt[e][asset] - outstanding;
             uint256 entitlement = (consumedSoFar * userShare) / totalShares;
             uint256 alreadyPaid = _epochClaimPaid[user][asset][e];
             if (entitlement > alreadyPaid) {
@@ -1293,39 +1315,16 @@ contract Transmuter is
                 _epochClaimPaid[user][asset][e] = alreadyPaid + delta;
                 owed += delta;
             }
-            // [/STEP 2b]
         }
         // [/STEP 2]
 
-        // [STEP 3: advance cursor. If we hit the per-call cap, leave the
-        //          cursor at `end` so the next call resumes at end+1.
-        //          If this epoch is still open (outstanding > 0) the user
-        //          may want to call again later to harvest more refill —
-        //          that's why we set cursor = end-1 when the last epoch is
-        //          still partially-paid. PORT NOTE: we keep the per-epoch
-        //          paid map populated so subsequent calls credit the delta
-        //          even after the cursor advances past `e`.]
-        if (end == latest) {
-            // We've walked through to the newest epoch. If any open epoch
-            // remains with outstanding > 0, future refills will create
-            // new entitlements, but per-epoch state stays in
-            // `_epochClaimPaid[user][asset][e]`. We CANNOT advance the
-            // cursor past an open epoch — it must be visited again on a
-            // future call to harvest residual refills. We branch here
-            // because skipping an open epoch loses future entitlement.
-            uint256 advanceTo = end;
-            for (uint256 e = start; e <= end; e++) {
-                if (outstandingClaim[e][asset] != 0) {
-                    advanceTo = e == 0 ? 0 : e - 1;
-                    break;
-                }
-            }
-            lastClaimedEpoch[user][asset] = advanceTo;
-        } else {
-            // Hit the per-call cap before reaching latest. Advance to the
-            // cap; remaining epochs come on the next call.
-            lastClaimedEpoch[user][asset] = end;
-        }
+        // [STEP 3 (O-GS-6): the cursor never passes an OPEN epoch — in either
+        //          the reached-latest or the per-call-cap case (the cap case
+        //          used to jump to `end`, stranding later refills to open
+        //          epochs in the window). Per-epoch paid state makes the
+        //          re-walk idempotent. An open epoch pins the window: epochs
+        //          beyond it wait until it closes (a delay, not a loss).]
+        lastClaimedEpoch[user][asset] = stop == 0 ? end : stop - 1;
         // [/STEP 3]
 
         // [STEP 4: pay out (CEI ok — state already updated above).]
@@ -1344,43 +1343,53 @@ contract Transmuter is
         return acquisitionDepositTotalValue;
     }
 
-    /// @notice Lazy-snapshot any pending epochs for `user` against `asset`'s
-    ///         current senior share. Called BEFORE any reduction of the
-    ///         user's senior shares (exitVault).
-    /// @dev    Audit T-3 fix: bounded by `lastMaterializedEpoch[user][asset]`
-    ///         cursor and `MAX_EPOCHS_PER_CALL` cap. If the user has more
-    ///         pending materializations than the cap, the leftover are
-    ///         materialized lazily on subsequent calls or directly on
-    ///         claimRefill.
-    /// @notice REMEDIATION (senior refill over-claim, found 2026-09-27 by the
-    ///         global-senior design review): `claimRefill` snapshots LAZILY
-    ///         from the CURRENT share balance. A pre-haircut holder who TOPS
-    ///         UP (enterVault / requestTrancheUpdate add-leg) before claiming
-    ///         would be snapshotted at the inflated balance and over-claim —
-    ///         draining other epochs' escrow. Pin the pre-mint balance first.
-    ///         A never-joined user needs nothing: their join epoch (stamped on
-    ///         this same mint) already excludes every past haircut.
-    function _materializeBeforeMint(address user, bytes32 asset) internal {
-        if (seniorJoinedAtEpoch[asset][user] != 0) _materializeSeniorSnapshots(user, asset);
+    /// @notice Pin `user`'s senior share balance into every pending haircut
+    ///         epoch of `asset`. MUST run before ANY change to that balance
+    ///         (mint, exit, repay, transfer — both parties — LQ draw, update).
+    /// @dev    REMEDIATION (O-GS-6 + the transfer/re-entry refill class, memo
+    ///         §12.4). COMPLETE or revert `SnapshotBacklog`: previously at
+    ///         most 64 epochs were pinned and the rest were snapshotted LATER
+    ///         at the post-change balance. Because every balance change is
+    ///         preceded by a complete run, the balance of an un-materialized
+    ///         user has not changed since its oldest pending epoch opened — so
+    ///         pinning the current balance records the truth. Epochs before the
+    ///         join stamp, and all epochs of a zero balance, are left unwritten
+    ///         (true share 0) and the cursor still advances, so `claimRefill`
+    ///         reads them as 0 however the stamp moves later (a transfer lowers
+    ///         the receiver's stamp; a re-entry raises it).
+    function _materializeSeniorSnapshots(address user, bytes32 asset) internal {
+        _materializeBatch(user, asset, true);
     }
 
-    function _materializeSeniorSnapshots(address user, bytes32 asset) internal {
-        uint256 latest = epochId[asset];
-        uint256 start = lastMaterializedEpoch[user][asset] + 1;
-        if (start > latest) return; // nothing pending
+    /// @notice Permissionless: pin up to `MAX_EPOCHS_PER_CALL` of `user`'s
+    ///         pending refill snapshots on `asset`, clearing a
+    ///         `SnapshotBacklog`. Safe for anyone to call for anyone: it only
+    ///         records the balance the user held when those epochs opened (see
+    ///         `_materializeSeniorSnapshots`) — e.g. a keeper for a contract
+    ///         holder that cannot call it itself.
+    function materializeSeniorSnapshots(address user, bytes32 asset) external nonReentrant {
+        _materializeBatch(user, asset, false);
+    }
 
-        uint256 cap = start + MAX_EPOCHS_PER_CALL - 1;
-        uint256 end = latest < cap ? latest : cap;
-
-        uint256 currentSenior = userTranches[user][asset][false];
-        uint256 joined = seniorJoinedAtEpoch[asset][user];
-        for (uint256 e = start; e <= end; e++) {
-            if (joined != 0 && joined > e) continue; // new entrant
-            if (snapshotted[e][asset][user]) continue;
-            shareAtSnapshot[e][asset][user] = currentSenior;
-            snapshotted[e][asset][user] = true;
+    /// @return to The materialized cursor after this call.
+    function _materializeBatch(address user, bytes32 asset, bool complete) internal returns (uint256 to) {
+        to = epochId[asset];
+        uint256 from = lastMaterializedEpoch[user][asset] + 1;
+        if (from > to) return to;
+        uint256 bal = userTranches[user][asset][false];
+        if (bal != 0) {
+            // First epoch the user can hold shares in.
+            uint256 joined = seniorJoinedAtEpoch[asset][user];
+            if (joined > from) from = joined;
+            if (to >= from + MAX_EPOCHS_PER_CALL) {
+                if (complete) revert SnapshotBacklog(user, asset);
+                to = from + MAX_EPOCHS_PER_CALL - 1;
+            }
+            for (uint256 e = from; e <= to; e++) {
+                shareAtSnapshot[e][asset][user] = bal;
+            }
         }
-        lastMaterializedEpoch[user][asset] = end;
+        lastMaterializedEpoch[user][asset] = to;
     }
 
     // =================================================================
@@ -1633,7 +1642,7 @@ contract Transmuter is
     function _creditTranche(address effRec, bytes32 asset, bool junior, uint256 amount) internal {
         TrancheState storage ts = trancheStates[asset][junior];
         _snapshotRateAssurance(asset, junior, ts);
-        if (!junior) _materializeBeforeMint(effRec, asset);
+        if (!junior) _materializeSeniorSnapshots(effRec, asset);
         // Tithe-ledger touch BEFORE the mint (materializes the
         // depositor's pending tithe, flushes their points) and read the
         // outstanding tithe D: the mint denominator is (T + D) so a new
@@ -2577,7 +2586,10 @@ contract Transmuter is
 
         // For senior draws, materialize pending epoch snapshots BEFORE reducing
         // the senior share (audit T-3, mirrors `exitVault`).
-        if (!junior) _materializeSeniorSnapshots(user, asset);
+        // O-GS-6 (N13): this runs inside the LiqQueue walk, which must not be
+        // bricked. A snapshot backlog pins what fits and skips THIS bid (draw
+        // 0, the same channel as an empty balance) until it is cleared.
+        if (!junior && _materializeBatch(user, asset, false) < epochId[asset]) return 0;
         // Defensive re-read. NOTE: in the CURRENT implementation
         // `_materializeSeniorSnapshots` only writes snapshot bookkeeping
         // (shareAtSnapshot/snapshotted/lastMaterializedEpoch) and never
@@ -2690,8 +2702,9 @@ contract Transmuter is
     ///         range; EVM has no efficient iteration so we accept the
     ///         tuple-list as input. Caller must enumerate via the
     ///         (off-chain) tranche registry — INCLUDING the global senior
-    ///         tranche `(GLOBAL_SENIOR, false)` whenever it holds stake, or the
-    ///         call is not full-coverage and the remainder stays undistributed.
+    ///         tranche `(GLOBAL_SENIOR, false)` whenever it holds stake. A list
+    ///         that does not cover `totalTrancheStaked` reverts
+    ///         `FeeCoverageIncomplete` (O-GS-5).
     function distributeSwapFees(bytes32[] calldata assets, bool[] calldata juniors)
         external
         nonReentrant
@@ -2742,19 +2755,17 @@ contract Transmuter is
             }
             coveredStaked += trancheStates[assets[i]][juniors[i]].total_staked;
         }
-        // Full coverage ⇒ the supplied list enumerates every staked tranche,
-        // so the Rust remainder-to-last rule (Rust:799-803) is legitimate and
-        // the pot is emptied exactly — preserving the pre-existing behaviour
-        // for well-formed calls.
-        //
-        // `>=` rather than `==`: covering MORE than the global total means the
-        // global accumulator is desynced from the per-tranche states. Treating
-        // that as full coverage is the SAFE branch — the last entry then takes
-        // exactly `undist - distributed`, so the pot is conserved to the wei.
-        // Over-distribution remains impossible regardless: the STEP 2
-        // subtraction is checked, so any run whose shares exceed `undist`
-        // reverts the whole call rather than minting stake from nothing.
-        bool fullCoverage = coveredStaked >= totalStaked;
+        // REMEDIATION (O-GS-5, memo §12.1): FULL coverage is REQUIRED. A
+        // partial list used to pay each listed tranche `undist·ts/total` and
+        // leave the rest in the pot — and the NEXT partial call re-split that
+        // remainder among the listed tranches again, so repeated partial
+        // calls starved an omitted tranche geometrically (the global senior
+        // tranche is likely the largest). Rust iterates EVERY tranche; the
+        // tuple list is only an EVM enumeration aid. `>=` rather than `==`:
+        // covering MORE than the global total means the accumulator is
+        // desynced, and the last entry then takes exactly `undist -
+        // distributed`, so the pot is still conserved to the wei.
+        if (coveredStaked < totalStaked) revert FeeCoverageIncomplete(coveredStaked, totalStaked);
         // [/STEP 0]
 
         // [STEP 1: walk each tranche; compute share via multiply_ratio.]
@@ -2764,9 +2775,9 @@ contract Transmuter is
             if (ts.total_staked == 0) continue;
 
             uint256 share;
-            if (fullCoverage && i == assets.length - 1) {
+            if (i == assets.length - 1) {
                 // Last entry receives the remainder to absorb rounding loss
-                // (Rust:799-803). Only sound under full coverage. If the
+                // (Rust:799-803); sound because coverage is full. If the
                 // caller puts a zero-staked tranche last it is skipped by the
                 // `continue` above and the rounding dust simply STAYS in
                 // `undistributedFees` — conserved and claimable by a later
@@ -2781,12 +2792,11 @@ contract Transmuter is
         }
         // [/STEP 1]
 
-        // [STEP 2: retire ONLY what was actually distributed; anything the
-        //          supplied list did not reach stays claimable. `distributed`
-        //          can never exceed `undist`: with duplicates rejected and
-        //          `coveredStaked <= totalStaked`, the proportional shares sum
-        //          to at most `undist`, and the full-coverage remainder branch
-        //          is exactly `undist - distributed`.]
+        // [STEP 2: retire ONLY what was actually distributed (a zero-staked
+        //          last entry leaves its floor dust in the pot). `distributed`
+        //          can never exceed `undist`: the remainder branch is exactly
+        //          `undist - distributed` and the checked subtraction below
+        //          reverts anything else.]
         uint256 remaining = undist - distributed;
         undistributedFees = remaining;
         emit SwapFeesDistributed(distributed, remaining);
@@ -2885,7 +2895,7 @@ contract Transmuter is
     {
         // [STEP 1: input validation + ghost-asset gate.]
         if (cdtAmount == 0) revert ZeroAmount();
-        _requireValidCollateralAsset(asset);
+        _requireTrancheKey(asset, junior);
         if (config.cdp_contract == address(0)) revert NotCdp();
         // [/STEP 1]
 
@@ -3087,7 +3097,7 @@ contract Transmuter is
         if (msg.sender != fromUser) revert NotDepositOwner();
         if (toUser == address(0)) revert NotDepositOwner();
         if (vtAmount == 0) revert ZeroAmount();
-        _requireValidCollateralAsset(asset);
+        _requireTrancheKey(asset, junior);
         // [/STEP 1]
 
         // [STEP 2: snapshot rate so we can assert the operation does not
@@ -3304,7 +3314,7 @@ contract Transmuter is
         for (uint256 i = 0; i < addAssets.length; i++) {
             added += addAmounts[i];
             TrancheState storage ts = trancheStates[addAssets[i]][addJunior[i]];
-            if (!addJunior[i]) _materializeBeforeMint(user, addAssets[i]);
+            if (!addJunior[i]) _materializeSeniorSnapshots(user, addAssets[i]);
             userTranches[user][addAssets[i]][addJunior[i]] += addAmounts[i];
             ts.vault_token_supply += addAmounts[i];
             // Redistribute the removed basis by share weight (net-zero
@@ -3775,6 +3785,18 @@ contract Transmuter is
         if (!ICollateral(config.collateral_contract).isValidCollateral(asset)) {
             revert InvalidCollateralAsset(asset);
         }
+    }
+
+    /// @notice O-GS-1 (memo §12.2): the key gate of the two entrypoints that
+    ///         act on an EXISTING position (`repayUserDebt`,
+    ///         `transferDepositOwnership`). The global senior key is accepted
+    ///         on its senior side only; every other key must be a registered
+    ///         collateral. `enterVault` arrays, `addRevenue` and
+    ///         `requestTrancheUpdate` keep the bare collateral gate, so they
+    ///         still refuse the sentinel.
+    function _requireTrancheKey(bytes32 asset, bool junior) internal view {
+        if (asset != GLOBAL_SENIOR) _requireValidCollateralAsset(asset);
+        else if (junior) revert InvalidCollateralAsset(asset);
     }
 
     /// @notice Per AUTONOMOUS_COLLATERAL §2 hard lock — withdrawals are

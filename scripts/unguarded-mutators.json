@@ -792,6 +792,10 @@
       "rationale": "caller-gated (detector miss): inline identity check requires `effectiveUser == msg.sender` or a privileged system caller (self/Acquisition/Cdp) — not a named modifier, so the regex gate misses it.",
       "preconditions": "authOk = effectiveUser==msg.sender || isSelf || isAcquisition || isCdp; else revert NotIntentOwner(), contracts/Transmuter.sol:1587-1588"
     },
+    "Transmuter.materializeSeniorSnapshots(address,bytes32)": {
+      "rationale": "PORT-ONLY (O-GS-6, docs/GLOBAL-SENIOR-TRANCHE-DESIGN.md §12.4): clears a refill-snapshot backlog for ANY user so a contract holder (e.g. the q-racing sink) is never stuck behind SnapshotBacklog. Records only the truth: every senior balance change materializes completely first, so an un-materialized user's balance equals its at-haircut balance.",
+      "preconditions": "writes only shareAtSnapshot for epochs > lastMaterializedEpoch at the user's CURRENT balance, <= 64 per call, moves no value; contracts/Transmuter.sol _materializeBatch"
+    },
     "Transmuter.pruneExpiredIntent(uint256)": {
       "rationale": "NatSpec: \"Permissionless prune of an expired intent.\" (contracts/Transmuter.sol:3315)",
       "preconditions": "stated in the cited NatSpec block, contracts/Transmuter.sol:3315-3319"

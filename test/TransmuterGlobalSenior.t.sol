@@ -519,13 +519,267 @@ contract TransmuterGlobalSeniorTest is Test {
         tr.exitVault(BOB, BOB, a, new bool[](1), v, Transmuter.WithdrawAs.CDT);
         _exit(ALICE, GS, 1e18);
 
-        // Graduation: coverage switches on with no transaction by ALICE.
+        // Graduation: coverage switches on with no transaction by ALICE —
+        // ramped in over 30 d from the window end (O-GS-4, memo §12.3).
         vm.warp(block.timestamp + col.ONBOARDING_WINDOW_DURATION());
+        assertEq(tr.globalSeniorExposure(NEW), 0, "ramp starts at 0");
+        vm.warp(block.timestamp + 1 days);
         assertGt(tr.globalSeniorExposure(NEW), 0, "NEW now covered");
         uint256 g = _staked(GS, false);
         _rev(NEW, 10e18);
         assertGt(_staked(GS, false), g, "GS now earns on NEW");
         assertEq(tr.userTranches(ALICE, GS, false), aliceShares - 1e18, "no re-entry");
+    }
+
+    // ------------------------------------------------------------ follow-ups (memo §12, 2026-09-28)
+
+    function _seedFees(uint256 amt) internal {
+        stdstore.target(address(tr)).sig("undistributedFees()").checked_write(amt);
+        vm.prank(OWNER);
+        cdt.mint(address(tr), amt);
+    }
+
+    /// REGRESSION O-GS-5 (pre-existing, Medium). Repeated PARTIAL calls
+    /// re-split the omitted tranche's remainder among the listed tranches, so
+    /// a permissionless caller could starve GS (likely the largest tranche).
+    /// Attacker = a listed tranche wanting its credit UP; victim = GS. After
+    /// any sequence of calls GS must end with exactly its pro-rata share.
+    function test_distributeSwapFees_omittedTrancheCannotBeStarved() public {
+        _enterGs(ALICE, 300e18);
+        _enter(BOB, ETH, false, 100e18);
+        _seedFees(40e18);
+        bytes32[] memory only = new bytes32[](1);
+        only[0] = ETH;
+        for (uint256 k; k < 10; ++k) {
+            try tr.distributeSwapFees(only, new bool[](1)) {} catch {}
+        }
+        bytes32[] memory both = new bytes32[](2);
+        both[0] = ETH;
+        both[1] = GS;
+        tr.distributeSwapFees(both, new bool[](2));
+        assertEq(_staked(GS, false), 330e18, "GS keeps its 3/4 of the pot");
+        assertEq(_staked(ETH, false), 110e18, "listed tranche gets only its 1/4");
+        assertEq(tr.undistributedFees(), 0);
+    }
+
+    /// Full coverage is required: a partial list reverts and moves nothing.
+    function test_distributeSwapFees_partialListReverts() public {
+        _enterGs(ALICE, 300e18);
+        _enter(BOB, ETH, false, 100e18);
+        _seedFees(40e18);
+        bytes32[] memory only = new bytes32[](1);
+        only[0] = ETH;
+        vm.expectRevert(abi.encodeWithSignature("FeeCoverageIncomplete(uint256,uint256)", 100e18, 400e18));
+        tr.distributeSwapFees(only, new bool[](1));
+    }
+
+    /// O-GS-4: GS exposure to a graduated asset ramps linearly from 0 at the
+    /// window end to full after GS_EXPOSURE_RAMP (30 d). Revenue and loss use
+    /// the SAME E. A genesis asset (window end 0) has no ramp.
+    function test_gs_exposureRampsAfterGraduation() public {
+        _enterGs(ALICE, 300e18);
+        uint256 end = block.timestamp + col.ONBOARDING_WINDOW_DURATION();
+        _onboard(NEW);
+        _rev(NEW, 100e18); // weight on NEW only (onboarding: not shared)
+        assertEq(_staked(GS, false), 300e18);
+        vm.warp(end);
+        assertEq(tr.globalSeniorExposure(NEW), 0, "no cliff at graduation");
+        vm.warp(end + 15 days);
+        assertEq(tr.globalSeniorExposure(NEW), 150e18, "half-way through the ramp");
+        // Loss: GS bears exactly the ramped E. The onboarding-period revenue
+        // (100) went to the explicit tranche, so s = 100 + 150 = 250, C = 400.
+        _enter(BOB, NEW, false, 150e18);
+        assertEq(_staked(NEW, false), 250e18);
+        uint256 snap = vm.snapshotState();
+        vm.prank(CDP);
+        tr.absorbFromSenior(NEW, 30e18); // gLoss = 30·150/400 = 11.25
+        assertEq(_staked(GS, false), 28875e16, "GS loss = x*E/C with the ramped E");
+        vm.revertToState(snap);
+        // Revenue: the same ramped E.
+        vm.prank(OWNER);
+        cdt.mint(BOB, 30e18);
+        vm.startPrank(BOB);
+        cdt.approve(address(tr), 30e18);
+        tr.addRevenue(NEW, false, 30e18);
+        vm.stopPrank();
+        assertEq(_staked(GS, false), 31125e16, "GS revenue = x*E/C with the ramped E (same E)");
+        vm.warp(end + 30 days);
+        assertEq(tr.globalSeniorExposure(NEW), _staked(GS, false), "full after the ramp");
+        // Genesis asset: no ramp at all.
+        _rev(ETH, 1e18);
+        assertGt(tr.globalSeniorExposure(ETH), 0, "genesis asset covered immediately");
+    }
+
+    /// O-GS-1: a GS holder can repay debt from the GS position. The share
+    /// burn is rounded UP (rate non-decreasing); the repay routes to the Cdp.
+    function test_gs_repayUserDebt() public {
+        GsMockCdpRepay m = new GsMockCdpRepay(address(cdt));
+        vm.etch(CDP, address(m).code);
+        _enterGs(ALICE, 100e18);
+        _rev(ETH, 50e18); // rate 1.5
+        uint256 sh0 = tr.userTranches(ALICE, GS, false);
+        vm.prank(ALICE);
+        tr.repayUserDebt(7, GS, false, 30e18);
+        assertEq(_staked(GS, false), 120e18, "stake debited by the repaid CDT");
+        assertEq(sh0 - tr.userTranches(ALICE, GS, false), 20e18, "shares burned at the GS rate");
+        assertEq(cdt.balanceOf(CDP), 30e18, "CDT reached the Cdp");
+        assertEq(GsMockCdpRepay(CDP).lastOwner(), ALICE);
+        assertEq(tr.totalTrancheStaked(), 120e18);
+    }
+
+    function test_gs_juniorSentinelRejected() public {
+        _enterGs(ALICE, 100e18);
+        vm.prank(ALICE);
+        vm.expectRevert(abi.encodeWithSelector(Transmuter.InvalidCollateralAsset.selector, GS));
+        tr.repayUserDebt(7, GS, true, 1e18);
+        vm.prank(ALICE);
+        vm.expectRevert(abi.encodeWithSelector(Transmuter.InvalidCollateralAsset.selector, GS));
+        tr.transferDepositOwnership(ALICE, BOB, GS, true, 1e18);
+    }
+
+    /// O-GS-1 decision: explicit <-> GS switching through the share-based
+    /// `requestTrancheUpdate` stays refused (exit + enter prices it correctly).
+    function test_gs_requestTrancheUpdateRefusesSentinel() public {
+        _enterGs(ALICE, 100e18);
+        _enter(ALICE, ETH, false, 100e18);
+        bytes32[] memory a = new bytes32[](1);
+        bytes32[] memory r = new bytes32[](1);
+        uint256[] memory v = new uint256[](1);
+        a[0] = ETH;
+        r[0] = GS;
+        v[0] = 1e18;
+        vm.prank(ALICE);
+        vm.expectRevert(abi.encodeWithSelector(Transmuter.InvalidCollateralAsset.selector, GS));
+        tr.requestTrancheUpdate(ALICE, a, new bool[](1), v, r, new bool[](1), v);
+        vm.prank(ALICE);
+        vm.expectRevert(abi.encodeWithSelector(Transmuter.InvalidCollateralAsset.selector, GS));
+        tr.requestTrancheUpdate(ALICE, r, new bool[](1), v, a, new bool[](1), v);
+    }
+
+    /// O-GS-1: GS shares are transferable; the receiver inherits the OLDER
+    /// join epoch (VO-8), and the pre-haircut sender keeps its refill claim.
+    function test_gs_transferKeepsJoinEpoch() public {
+        _gsHaircut(); // ALICE joined 1; GS epoch 1, hole 50
+        vm.prank(ALICE);
+        tr.transferDepositOwnership(ALICE, CAROL, GS, false, 100e18);
+        assertEq(tr.userTranches(CAROL, GS, false), 100e18);
+        assertEq(tr.seniorJoinedAtEpoch(GS, CAROL), 1, "VO-8: inherits the sender's epoch");
+        vm.prank(REVDIST);
+        tr.refillLargestFirst(50e18);
+        vm.prank(CAROL);
+        assertEq(tr.claimRefill(GS), 0, "shares moved after the haircut carry no refill");
+        vm.prank(ALICE);
+        assertEq(tr.claimRefill(GS), 50e18, "the holder-of-record keeps it");
+    }
+
+    /// REGRESSION (pre-existing Critical, found designing O-GS-6 / memo §12.4):
+    /// a transfer LOWERED the receiver's join stamp after its materialization
+    /// had skipped the epochs it was absent for; `claimRefill` then lazily
+    /// snapshotted them at the receiver's CURRENT balance. One share sent to a
+    /// large post-haircut holder let it take the whole epoch's refill.
+    /// Attacker = the post-haircut receiver (wants its payout UP); victims =
+    /// the holders-of-record (their payout DOWN). Explicit tranche — the class
+    /// is not GS-specific (GS transfers would have inherited it).
+    function test_transferCannotReopenAbsentEpochs() public {
+        _enter(ALICE, ETH, false, 100e18);
+        _enter(CAROL, ETH, false, 100e18);
+        vm.prank(CDP);
+        tr.absorbFromSenior(ETH, 300e18); // epoch 1: hole 100, snapshot 200 shares
+        _enter(BOB, ETH, false, 1_000e18); // joins AFTER the haircut
+        vm.prank(ALICE);
+        tr.transferDepositOwnership(ALICE, BOB, ETH, false, 1e18);
+        vm.prank(REVDIST);
+        tr.refillLargestFirst(100e18);
+        vm.prank(BOB);
+        assertEq(tr.claimRefill(ETH), 0, "absent at the haircut: nothing");
+        vm.prank(ALICE);
+        assertEq(tr.claimRefill(ETH), 50e18, "ALICE: 100/200");
+        vm.prank(CAROL);
+        assertEq(tr.claimRefill(ETH), 50e18, "CAROL: 100/200");
+    }
+
+    /// REGRESSION (pre-existing, holder loses): a full exit then re-entry gave
+    /// the holder a NEW join stamp, and `claimRefill` skipped its OLD epochs.
+    function test_reentryAfterFullExitKeepsOldEpochClaim() public {
+        _gsHaircut();
+        _exit(ALICE, GS, tr.userTranches(ALICE, GS, false));
+        _enterGs(ALICE, 100e18);
+        assertEq(tr.seniorJoinedAtEpoch(GS, ALICE), 2);
+        vm.prank(REVDIST);
+        tr.refillLargestFirst(50e18);
+        vm.prank(ALICE);
+        assertEq(tr.claimRefill(GS), 50e18, "the pre-exit claim survives re-entry");
+    }
+
+    /// Opens `n` 1e18 haircut epochs on ETH with ALICE the sole senior holder.
+    function _manyEpochs(uint256 n) internal {
+        _enter(ALICE, ETH, false, 100e18);
+        vm.startPrank(CDP);
+        tr.absorbFromSenior(ETH, 101e18);
+        for (uint256 k = 1; k < n; ++k) {
+            tr.absorbFromSenior(ETH, 1e18);
+        }
+        vm.stopPrank();
+        assertEq(tr.epochId(ETH), n);
+    }
+
+    function _refillAll(uint256 amt) internal {
+        vm.startPrank(REVDIST);
+        while (tr.totalOutstandingHole() > 0 && amt > 0) {
+            amt -= tr.refillLargestFirst(amt);
+        }
+        vm.stopPrank();
+    }
+
+    function _claimAll(address u, bytes32 a) internal returns (uint256 tot) {
+        for (uint256 k; k < 4; ++k) {
+            vm.prank(u);
+            tot += tr.claimRefill(a);
+        }
+    }
+
+    function _materialize(address u, bytes32 a) internal {
+        (bool ok,) =
+            address(tr).call(abi.encodeWithSignature("materializeSeniorSnapshots(address,bytes32)", u, a));
+        ok; // absent pre-fix: the regression must still compile and run
+    }
+
+    /// REGRESSION O-GS-6(a): the per-call-cap branch of `claimRefill` set the
+    /// cursor past epochs that were still OPEN; their later refills were
+    /// stranded in escrow for that holder forever.
+    function test_claimRefill_capBranchDoesNotStrandOpenEpoch() public {
+        _manyEpochs(65);
+        _materialize(ALICE, ETH);
+        _materialize(ALICE, ETH);
+        vm.prank(ALICE);
+        assertEq(tr.claimRefill(ETH), 0, "nothing refilled yet");
+        _refillAll(65e18);
+        assertEq(_claimAll(ALICE, ETH), 65e18, "every epoch's refill reaches the holder");
+        assertEq(tr.seniorRefillEscrow(), 0, "nothing stranded");
+    }
+
+    /// REGRESSION O-GS-6(b): an exit/transfer materialized at most 64 epochs;
+    /// the rest were snapshotted LATER at the post-change balance. Now the
+    /// balance change reverts until the backlog is cleared by the public
+    /// batch entrypoint, and the holder is paid on its at-haircut balance.
+    function test_materialize_backlogRevertsThenClears() public {
+        _manyEpochs(65);
+        bytes memory xfer =
+            abi.encodeCall(Transmuter.transferDepositOwnership, (ALICE, BOB, ETH, false, 10e18));
+        vm.prank(ALICE);
+        (bool ok,) = address(tr).call(xfer);
+        if (!ok) {
+            // Permissionless: this test contract (any caller) clears it in
+            // two batches of <= 64 epochs.
+            _materialize(ALICE, ETH);
+            _materialize(ALICE, ETH);
+            vm.prank(ALICE);
+            (ok,) = address(tr).call(xfer);
+        }
+        assertTrue(ok, "transfer succeeds once the backlog is cleared");
+        _refillAll(65e18);
+        assertEq(_claimAll(ALICE, ETH), 65e18, "paid on the at-haircut balance for all 65 epochs");
+        assertEq(_claimAll(BOB, ETH), 0, "the receiver was absent for every epoch");
     }
 
     // ------------------------------------------------------------ Collateral
@@ -541,5 +795,23 @@ contract TransmuterGlobalSeniorTest is Test {
         vm.prank(DISCO);
         vm.expectRevert(Collateral.InvalidParams.selector);
         col.maybeOnboard(GS, route, 4e17, we);
+    }
+}
+
+/// Minimal stand-in for `Cdp.repay` on the Transmuter's `repayUserDebt` leg:
+/// pulls the CDT like the real one (Tokenfactory.pull). The Cdp side of the
+/// same call is driven against the REAL Cdp in `test/Cdp.t.sol`
+/// (`test_repay_booksAgainstPositionBorrowAsset`).
+contract GsMockCdpRepay {
+    IERC20 public immutable cdt;
+    address public lastOwner;
+
+    constructor(address cdt_) {
+        cdt = IERC20(cdt_);
+    }
+
+    function repay(uint256, address positionOwner, uint256 amount, bytes32) external {
+        lastOwner = positionOwner;
+        cdt.transferFrom(msg.sender, address(this), amount);
     }
 }

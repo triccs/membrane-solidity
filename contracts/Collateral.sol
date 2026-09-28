@@ -796,6 +796,13 @@ contract Collateral is MembraneAccessControl, ReentrancyGuard {
     // §2 / §3 — Hard no-withdraw lock during onboarding window
     // -----------------------------------------------------------------
 
+    /// @notice The asset's stored onboarding-window end (0 for a genesis or
+    ///         unknown asset). Read by the Transmuter's global-senior exposure
+    ///         ramp (docs/GLOBAL-SENIOR-TRANCHE-DESIGN.md §12.3).
+    function onboardingWindowEnd(bytes32 asset) external view returns (uint256) {
+        return assets[asset].onboarding_window_end;
+    }
+
     function isAssetInOnboarding(bytes32 asset) public view returns (bool) {
         if (!assetExists[asset]) return false;
         return block.timestamp < assets[asset].onboarding_window_end;

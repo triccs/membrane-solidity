@@ -109,6 +109,9 @@
     "ICollateralViews": [
       "Collateral"
     ],
+    "ICollateralWindow": [
+      "Collateral"
+    ],
     "ICuratorContainment": [
       "CuratorRegistry"
     ],

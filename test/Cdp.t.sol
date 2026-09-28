@@ -1252,6 +1252,60 @@ contract CdpTest is Test {
     // REMEDIATION (Stream 3.D revert): `test_ClosePosition_RevertWhenFrozen`
     // deleted — see deposit equivalent above.
 
+    /// REGRESSION (pre-existing, found 2026-09-28 enabling global-senior
+    /// `repayUserDebt`, memo §12.2): `repay` decremented the per-asset borrow
+    /// ledger for the CALLER-SUPPLIED `borrowAsset`, not the position's.
+    /// Attacker direction: a borrower wants an ONBOARDING asset's ledger DOWN
+    /// (it frees that asset's onboarding borrow cap, AUTONOMOUS_COLLATERAL §3);
+    /// the real asset's ledger then stays UP forever (phantom principal). The
+    /// Transmuter's `repayUserDebt` passes the TRANCHE key, so every
+    /// cross-asset or global-senior repay hit this by construction.
+    function test_repay_booksAgainstPositionBorrowAsset() public {
+        // BOB fills NEWASSET's onboarding cap exactly.
+        vm.prank(BOB);
+        uint256 bobPid = cdp.deposit(0, BOB, _funds(NEWASSET, 200e18));
+        mJunior.setTrancheStaked(NEWASSET, 50e18);
+        vm.prank(BOB);
+        cdp.increaseDebt(bobPid, NEWASSET, 50e18);
+
+        uint256 pid = _depositAtom(ALICE, 100e18);
+        vm.prank(ALICE);
+        cdp.increaseDebt(pid, ATOM, 40e18);
+        // ALICE repays her ATOM debt but names the onboarding asset.
+        vm.prank(ALICE);
+        cdp.repay(pid, ALICE, 40e18, NEWASSET);
+        assertEq(cdp.totalBorrowedAgainst(ATOM), 0, "the position's own ledger is retired");
+        assertEq(cdp.totalBorrowedAgainst(NEWASSET), 50e18, "another asset's ledger is untouched");
+        // ...so NEWASSET's onboarding cap is still full.
+        vm.prank(BOB);
+        vm.expectRevert();
+        cdp.increaseDebt(bobPid, NEWASSET, 1e18);
+    }
+
+    /// CLASS DETECTOR (memo GLOBAL-SENIOR §12.2): whatever key the caller
+    /// names, `repay` retires principal from the POSITION's own ledger and no
+    /// other. Two-sided: the position's ledger must fall by exactly the
+    /// principal repaid (attacker wants it stuck HIGH = phantom cap usage),
+    /// and the named key's ledger must not move (attacker wants it DOWN =
+    /// freed onboarding / supply cap).
+    function testFuzz_repay_ledgerKeyedByPosition(bytes32 named, uint256 amt) public {
+        vm.assume(named != ATOM);
+        vm.prank(BOB);
+        uint256 bobPid = cdp.deposit(0, BOB, _funds(NEWASSET, 200e18));
+        mJunior.setTrancheStaked(NEWASSET, 50e18);
+        vm.prank(BOB);
+        cdp.increaseDebt(bobPid, NEWASSET, 50e18);
+        uint256 pid = _depositAtom(ALICE, 100e18);
+        vm.prank(ALICE);
+        cdp.increaseDebt(pid, ATOM, 40e18);
+        amt = bound(amt, 1, 40e18);
+        uint256 namedBefore = cdp.totalBorrowedAgainst(named);
+        vm.prank(ALICE);
+        cdp.repay(pid, ALICE, amt, named);
+        assertEq(cdp.totalBorrowedAgainst(ATOM), 40e18 - amt, "own ledger falls by the principal repaid");
+        assertEq(cdp.totalBorrowedAgainst(named), namedBefore, "named key's ledger untouched");
+    }
+
     function test_ClosePosition_DecrementsBorrowAssetLedger() public {
         // Audit M-7 — borrow-asset ledger must be decremented.
         uint256 pid = _depositAtom(ALICE, 100e18);

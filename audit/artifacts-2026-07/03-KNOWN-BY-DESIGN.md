@@ -1596,10 +1596,18 @@ Memo: `docs/GLOBAL-SENIOR-TRANCHE-DESIGN.md`. CAPITAL_LOSS_SURFACE §GS.
 
 - **An `enterVault` with EMPTY tranche arrays succeeds** and credits the tranche key
   `GLOBAL_SENIOR = bytes32(type(uint256).max)`. That is the untranched entry path, not a
-  validation bypass. The key is unregistrable in Collateral, so every asset-validated
-  entrypoint (`enterVault` arrays, `addRevenue`, `repayUserDebt`, `transferDepositOwnership`,
-  `requestTrancheUpdate`) rejects it — GS shares come only from the empty-array path, and GS
-  positions cannot be repaid-from / transferred / switched in v1 (OPEN O-GS-1).
+  validation bypass. The key is unregistrable in Collateral, so the asset-validated
+  entrypoints that CREATE or CREDIT a tranche (`enterVault` arrays, `addRevenue`,
+  `requestTrancheUpdate`) reject it — GS shares come only from the empty-array path.
+  **FIXED O-GS-1 (2026-09-28, memo §12.2):** `repayUserDebt` and `transferDepositOwnership`
+  accept `(GLOBAL_SENIOR, junior=false)` through `_requireTrancheKey`; a transfer carries the
+  VO-8 join-epoch inheritance exactly as for an explicit senior. **By design:**
+  `requestTrancheUpdate` still refuses GS — it is share-count-neutral, not value-neutral, and
+  GS's rate diverges from every explicit tranche; switch via `exitVault` + `enterVault`.
+  Don't flag "GS cannot use requestTrancheUpdate".
+- **`Cdp.repay` ignores its `borrowAsset` argument once the position has borrowed** and books
+  against `p.borrowAsset` (2026-09-28). The argument is kept for ABI compatibility; the
+  Transmuter passes the TRANCHE key. Don't flag "repay argument unused".
 - **Allocation is by decaying RevDist senior revenue, not by asset count or debt.**
   `E_a = G·w_a/W`, 30-day half-life on a global grid. A listed asset that has never paid
   interest through the RevenueDistributor gets NO global-senior coverage; a donation via
@@ -1610,17 +1618,28 @@ Memo: `docs/GLOBAL-SENIOR-TRANCHE-DESIGN.md`. CAPITAL_LOSS_SURFACE §GS.
   borrow cap). A GS exit is never intent-gated or onboarding-locked. (RULED 2026-09-28,
   O-GS-3: owner confirmed coverage starts at window end — do not re-flag.)
 - **Explicit seniors can exit before a visible loss and leave GS first in line.** Senior
-  tranches are liquid by design; GS's loss per event is capped at `E_a` regardless. (OPEN
-  O-GS-4: optional post-graduation ramp.)
+  tranches are liquid by design; GS's loss per event is capped at `E_a` regardless.
+  **FIXED O-GS-4 (2026-09-28, memo §12.3):** at graduation `E_a` ramps linearly from 0 to full
+  over `GS_EXPOSURE_RAMP = 30 d` (code constant) from the window end, on revenue AND loss.
+  Don't flag "GS earns little on a just-graduated asset" — it can lose equally little.
 - **A residual beyond the senior layer opens TWO claims** — `(asset, e)` and
   `(GLOBAL_SENIOR, e')` — split by the capital each had at risk. GS holes heal only through
   the global largest-first recap (`refillLargestFirst`); the per-asset FIFO
   `refillSeniorClaim` is never called with the GS key. Don't flag "GS hole not in FIFO".
 - **GS inherits H8 and the tithe-ledger π model unchanged.** A full GS wipe is only possible
   while a single asset carries all the weight; a tranche that is never wiped never resets π.
-- **Still OPEN, pre-existing, amplified by GS (DO flag if touched):** `distributeSwapFees`
-  partial lists re-split an omitted tranche's share (O-GS-5); the 64-epoch cursor caps in
-  `claimRefill` / `_materializeSeniorSnapshots` (O-GS-6).
+- **FIXED O-GS-5 (2026-09-28, memo §12.1): `distributeSwapFees` reverts
+  `FeeCoverageIncomplete` unless the list covers `totalTrancheStaked`.** A keeper must
+  enumerate every staked tranche (GS included). A deposit into an unlisted tranche between
+  simulation and inclusion makes the call revert — griefing only, fees wait. Don't flag.
+- **FIXED O-GS-6 (2026-09-28, memo §12.4):** every senior balance change materializes the
+  user's pending refill snapshots COMPLETELY or reverts `SnapshotBacklog`; permissionless
+  `materializeSeniorSnapshots(user, asset)` clears ≤ 64 epochs per call (records only the
+  truth — don't flag as an unguarded mutator); `drawForLiquidation` skips (draws 0) instead of
+  reverting mid-walk. `claimRefill` reads stored snapshots only. **By design:** its cursor
+  never passes an OPEN epoch, so an open epoch pins the 64-epoch claim window and later
+  epochs wait until it closes — a delay, not a loss (RevDist routes 100% to recap while any
+  hole is open). The `snapshotted` mapping is retired (kept for layout).
 
 ## Transmuter paired-asset decimals (owner ruling "whatever the pair asset is", implemented 2026-09-27)
 

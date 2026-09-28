@@ -706,6 +706,14 @@ Participates in invariants: `inv_max_premium_within_bounds`,
 - **Auth:** anyone may repay (`positionOwner` is the target); the CDT
   is pulled from `msg.sender`. `nonReentrant`, `notFrozen`.
 - **Preconditions:** `amount > 0`; position exists; matches owner.
+- **Ledger key (REMEDIATION 2026-09-28, GLOBAL-SENIOR memo §12.2):** if
+  `p.borrowAsset != 0` then `borrowAsset := p.borrowAsset` — the caller's argument
+  is ignored for a position that has borrowed. Before, `repay` decremented
+  `totalBorrowedAgainstAsset` / supply-cap `debt_total` for whatever key the caller
+  named (freeing another asset's onboarding / supply cap; `Transmuter.repayUserDebt`
+  passes the TRANCHE key). Override, not revert. Regression
+  `test_repay_booksAgainstPositionBorrowAsset`; class detector
+  `Cdp.t.sol:testFuzz_repay_ledgerKeyedByPosition`.
 - **State writes:**
   - `_accruePosition(p)`; snapshot `currentDebt = totalDebt(mp(p))`.
   - Clamp `effectiveAmount = min(amount, currentDebt)`; `excess =
