@@ -1317,7 +1317,8 @@ all decimals work (vault families, paired > 18-dec, non-1:1 peg) → a separate 
 
 ### 🟢 GS FOLLOW-UP O-GS-1/4/5/6 on `claude/cool-wozniak-gaay6w` (2026-09-28) — retro (N11)
 
-Off `claude/blissful-mendel-6k25wq@a930ccdd`. Memo `docs/GLOBAL-SENIOR-TRANCHE-DESIGN.md`
+Off `claude/blissful-mendel-6k25wq@a930ccdd`. Final suite: 4,711 passed, 0 failed, 4 skipped
+(`CuratorAprRate.t.sol` excluded — does not compile at base). Memo `docs/GLOBAL-SENIOR-TRANCHE-DESIGN.md`
 §12 (written before code); CAPITAL_LOSS_SURFACE GS-A4..A7; KBD GS section updated.
 
 Landed: O-GS-5 `distributeSwapFees` requires full coverage (`FeeCoverageIncomplete`);
