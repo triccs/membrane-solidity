@@ -1273,3 +1273,40 @@ Needs an ignore-or-restore decision — deliberately not improvised.
 
 - **R15 not fixed** (correctly): pre-existing on master, not introduced by the
   spine, so it did not block the merge. It IS on CS-3 v2's critical path.
+
+---
+
+### 🟢 GLOBAL SENIOR TRANCHE landed on `claude/blissful-mendel-6k25wq` (2026-09-27/28) — retro (N11)
+
+Ruling: untranched deposit ⇒ global senior position that auto-grows as assets
+are added. Memo `docs/GLOBAL-SENIOR-TRANCHE-DESIGN.md` (§11 = review ledger).
+Also: paired-decimals O2 in the Transmuter; pre-existing refill over-claim fixed.
+Full suite 4,678 pass / 0 fail (CuratorAprRate.t.sol excluded — it does not
+compile at base, pre-existing). Transmuter +1,369 B runtime, baseline bumped.
+
+**I was wrong about the allocation rule.** First draft: equal weight `G/N` over
+graduated assets, sold in the memo as "cannot be steered". An adversarial
+reviewer showed `N` is permissionless (autonomous onboarding) — junk listings
+dilute GS's revenue share on real assets and park GS exposure on junk.
+Replaced by decaying RevDist-only senior-revenue weights. Trigger that should
+have caught it: *any weight whose denominator is a COUNT of permissionless
+objects is attacker-controlled.*
+
+**I was wrong that reusing the senior machinery was "free".** The reuse
+inherited a CRITICAL pre-existing bug: `claimRefill` snapshots lazily from the
+current balance, and nothing pinned the snapshot on a share INCREASE — only on
+decreases. The q-racing sink tops up every crank, so GS would have drained
+refill escrow by accident. Fixed + regressions + escrow-ledger invariant;
+negative control (fix reverted) goes red on all three. New rule N14.
+
+Rejected: debt weights (`totalBorrowedAgainst` is decremented before the
+cascade reaches the senior step); full-notional "reinsurance" (N× leverage);
+a separate GS ledger (duplicates the epoch machinery — the sentinel key reuses it).
+
+Filed, NOT fixed (need rulings): O-GS-1 GS repay/transfer; O-GS-3 coverage
+start at window END (confirm); O-GS-4 post-graduation ramp; O-GS-5
+`distributeSwapFees` partial lists re-split the omitted tranche's share
+(pre-existing, amplified — GS likely the largest tranche); O-GS-6 64-epoch
+cursor stranding (pre-existing). Vault-family decimals (O4) still OPEN.
+q-racing sink rewrite is `docs/patches/q-racing-sink-global-senior.patch`
+against `claude/nice-fermat-qh18kf` — NOT pushed there (not this lane's branch).

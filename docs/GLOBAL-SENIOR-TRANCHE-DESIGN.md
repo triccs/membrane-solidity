@@ -373,14 +373,24 @@ chosen as, the Transmuter needs to be able to handle it correctly") excludes O3
   `specs/verbose/02-tranche-disco-revenue.md` (Transmuter), and
   `specs/verbose/04-infrastructure.md` (Collateral sentinel rejection).
 
-## 8. EIP-170
+## 8. EIP-170 (measured)
 
-Transmuter was 50,826 B runtime at base (`audit/size-baseline.txt`), 26,250 B
-over the limit, and `scripts/check-sizes.sh` fails on ANY growth. The feature is
-paid for inside the same file, not by bumping the baseline — see the commit
-body for the measured before/after table and the offsets taken (dedup of the
-four copy-pasted composition-tally shrink blocks into one internal, and the
-senior slash shared between `absorbFromSenior` and `assignBadDebt`).
+`forge build --sizes`, solc 0.8.28, via_ir, runs = 200:
+
+| Contract | Runtime before | Runtime after | Δ | Initcode after |
+|---|---:|---:|---:|---:|
+| Transmuter | 50,826 | 52,195 | **+1,369** | 54,127 (was 52,383 — already over EIP-3860) |
+| Collateral | 10,804 | 10,825 | +21 | 12,249 |
+
+The feature is NOT free. Partial offsets were taken inside the file (the five
+copy-pasted composition-tally blocks → `_shrinkSideTotals`; the junior/senior
+slash bodies → `_slash`; one senior-layer absorber for `absorbFromSenior` and
+`assignBadDebt`; `_creditTranche` / `_creditYield` shared by the tranched,
+untranched and swap-fee paths), but GS + decimals + the refill fix still net
++1,369 B. `audit/size-baseline.txt` rows for Transmuter and Collateral are
+bumped explicitly (precedent `64b453c6`), so `scripts/check-sizes.sh` stays a
+regression gate for everything else. Transmuter was already 26 KB over and is
+owned by `membrane-launch-campaign`; this change adds ~5% to that deficit.
 
 ## 9. Tests / invariants
 

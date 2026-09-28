@@ -898,6 +898,9 @@ contract TransmuterTest is Test {
     }
 
     /// @notice Hits enterVault L598 — `trancheAssets.length == 0` revert.
+    /// @dev Owner ruling 2026-09-27 CHANGED this: empty tranche arrays used to
+    ///      revert `ZeroAmount`; they are now the untranched GLOBAL SENIOR entry
+    ///      (docs/GLOBAL-SENIOR-TRANCHE-DESIGN.md). Zero FUNDS still reverts.
     function test_enterVault_revertsZeroLength() public {
         bytes32[] memory a = new bytes32[](0);
         bool[] memory j = new bool[](0);
@@ -905,8 +908,10 @@ contract TransmuterTest is Test {
         vm.startPrank(ALICE);
         cdt.approve(address(tr), 100e18);
         vm.expectRevert(Transmuter.ZeroAmount.selector);
+        tr.enterVault(ALICE, 0, 0, a, j, v, bytes32(0));
         tr.enterVault(ALICE, 100e18, 0, a, j, v, bytes32(0));
         vm.stopPrank();
+        assertEq(tr.userTranches(ALICE, MembraneConstants.GLOBAL_SENIOR_KEY, false), 100e18);
     }
 
     /// @notice Hits enterVault L600 — `trancheAssets.length != trancheAmounts.length`.
