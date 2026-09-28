@@ -1,0 +1,230 @@
+# Rules modules + permanent BrainStore (2026-09-27)
+
+Owner direction (2026-09-27): **moddability on a live game** — brains must
+outlive rule changes, and new actions/verbs must ship without redeploying brain
+storage. Owner ruling (same day): **rules-module registration is
+PERMISSIONLESS**. This memo records the architecture that shipped with the
+EIP-170 split of `QRaceEngine`, its trust model and invariant, the measured gas,
+and what a v2 (new action, new brain kind) looks like — with the SCRIPTED ghost
+as the worked example.
+
+## 1. Why the shape changed
+
+`QRaceEngine` had grown to **59,742 bytes** of runtime code — 2.4x the EIP-170
+limit (24,576). It could not deploy on mainnet or any L2 enforcing EIP-170.
+The code is now split by **role**, and the split doubles as the mod boundary:
+
+| Contract | Role | Runtime bytes |
+| --- | --- | ---: |
+| `QRaceEngine` | orchestrator: auth, rules registry + per-car binding, LastRace, every external entry point (brain views/ops forwarded verbatim) | 11,123 |
+| `BrainStore` | PERMANENT home of every brain (tabular Q, NN words + kind, duel brains + record, scripts). Non-upgradeable, no rules. Created by the engine (its writer); owner = engine deployer | 19,386 |
+| `BrainLearner` (lib, linked into BrainStore) | the brains' learning rule (TD(0) reverse pass, NN train steps, reward table) — runs in the store's own storage | 9,700 |
+| `QRaceRunner` (lib) | race orchestration: setup, module call, ranking, learn/commit, LastRace + `RaceReplay`, resumable begin/step/finish, script validation | 22,849 |
+| `QRaceCkpt` (lib) | checkpoint codec of resumable races (SSTORE2 blobs) | 4,368 |
+| `QRulesV1` (lib) | **rules version 1** = today's exact tick rules (observe, choose incl. NN forward, fire/jump/dodge, L2 plot/carry/ram/draft, contention, tile effects) | 23,524 |
+| `QRulesV1Duel` (lib) | rules v1 duel (RPS / Lane Blotto), PURE | 4,247 |
+
+`QRaceBase.sol` holds the shared file-level constants and pure helpers (compiled
+into each user). Engine initcode (incl. the BrainStore it creates) is 31,382 B
+(< the 49,152 EIP-3860 cap). All 34 pre-split engine selectors and the
+`RaceReplay` event are unchanged; storage layout is new (nothing is deployed).
+
+## 2. One race, end to end
+
+```
+caller ──runRace──▶ QRaceEngine ──DELEGATECALL──▶ QRaceRunner.run            (engine storage)
+                                   │  setup: track, overlays, cars; brains READ via
+                                   │         BrainStore views (brainKind/getNNBrain/scriptOf)
+                                   ├─STATICCALL─▶ rules module .loop(image)   (reads BrainStore:
+                                   │              qWord / duelBrain; writes NOTHING)
+                                   ├─ rank; verify car set/ids; recompute write gate
+                                   ├─CALL─▶ BrainStore.learn(image) ─DELEGATECALL─▶ BrainLearner.train
+                                   │        (training races only; in-place SLOAD/SSTORE, old semantics)
+                                   ├─CALL─▶ BrainStore.commitDuels(overlay)   (in-race duel learning)
+                                   └─ LastRace + emit RaceReplay (engine address)
+```
+
+**Memory-image handoff.** The race state (`QRaceEngine.Sim`, a pointer graph) is
+never ABI-encoded (the codec alone was ~8 KB per side and ~5% gas). The runner
+builds it above a fixed base (`IMG_BASE = 0x1000`) and sends the raw bytes
+`[IMG_BASE, fmp)` as trailing calldata; the callee copies them to the SAME
+addresses, so every pointer is valid, runs, and returns the mutated image. The
+one invariant: the callee mutates image objects in place and never stores a
+pointer to its own allocations into the image (the Q-row cache holds packed
+values; non-training local caches are reset before returning). The parity
+harness is the referee.
+
+**In-race duel learning without writes.** A STATICCALLed module cannot write, so
+v1 keeps a per-race DUEL OVERLAY (`Sim.duelOv`: per car id the packed RPS +
+Blotto brains, dirty bits, record deltas) loaded from `BrainStore.duelBrain` on
+a car's first duel; every later duel reads/learns against it (so in-race
+learning is seen exactly as the old in-place writes were, incl. same-id cars),
+and the runner commits it after the race.
+
+## 3. Trust model (permissionless registration)
+
+- **Registry** (`QRaceEngine.registerRules(module)`): anyone; version =
+  append-only index; the module address AND its `extcodehash` are pinned and
+  re-checked before every race (`RulesCodeChanged`). Version 1 = `QRulesV1`,
+  registered by the constructor.
+- **Modules are STATICCALLed**: a module can read any brain (brains are public
+  anyway) and decide the outcome of races run under it — nothing else.
+- **Binding** (`bindRules(carId, version)`): callers-gated (world contracts),
+  once per car, and ONLY for a car with no brain state at all
+  (`BrainStore.isFresh`) — i.e. a fresh bud or frozen clone. Unbound cars are
+  version 1. Scripted cars must be unbound (always v1).
+- **Write gate** (the invariant): *a race run under version V writes a car's
+  brain only if that car is bound to V* (`Sim.writable`, recomputed by the
+  runner AFTER the module returns, from storage — never from the image). The
+  learner skips non-writable cars; the duel overlay is committed only for
+  writable ids, keyed from the caller's `carIds`, never from the image.
+- **Tamper guard**: after the module returns, the car set and every car id must
+  equal the caller's (`RulesTampered`), so a module cannot redirect a write.
+- **Gas cap**: versions >= 2 run under a 30M-gas STATICCALL cap (above the
+  measured worst legitimate race, `test/TrackCeiling.t.sol`); a module that
+  burns gas or reverts fails only its own world's races.
+
+Hence (owner rationale): a pet only ever runs under a new world's rules as a
+BUD (`budFromPet`/`budFromBud` copy the parent into a fresh keccak id) and
+wagers race frozen clones, so a bad module can at worst corrupt its own world's
+buds — never an existing pet.
+
+**Invariant tests** (`test/RulesModules.t.sol`):
+`test_other_version_never_writes_a_v1_pet` (v2 training/duel races leave a v1
+pet and an unbound car byte-identical; a v2-bound bud trains under v2 and is
+never written by v1), `test_bind_rules_guards`,
+`test_gas_cap_fails_only_the_hostile_version`,
+`test_image_tamper_cannot_redirect_writes`,
+`test_v1_is_registered_and_registry_is_permissionless`.
+
+## 4. Extensible action heads
+
+An MLP brain is a TRUNK (W1 72x16, b1) plus an ACTION HEAD (W2 16xout, b2);
+kinds 2/3/4 differ only by `out` (4/9/10), so the layout is fully described by
+data: `QBrainLib.mlpParams(out)`. `BrainStore.registerKind(kind, out)` (owner,
+append-only, immutable once set) adds a width; `promoteHeads(parent, child,
+toKind, seed)` grows any MLP brain into a wider head — trunk and existing
+columns byte-exact, new columns 0 (argmax preserved, the 2->3 / 3->4 proof).
+Test: `test_generic_promote_matches_promote_and_extends` (generic 2->3 and
+3->4 equal promoteBrain / promoteToDodge word for word; 3->5 with a registered
+12-wide head keeps trunk + columns).
+
+**How a v2 adds an action** (e.g. deathmatch target choice): (1) register the
+new head width (`registerKind`); (2) ship a rules module whose forward pass +
+legal mask know the new column (a new `QRulesV2` library, registered
+permissionlessly); (3) worlds that want it pin v2; their buds are promoted into
+the new kind with `promoteHeads`. Brain storage is untouched. **Gap before
+mainnet**: the TD kernels in `BrainLearner` are per-width (4/9/10) and the
+learner is linked into the permanent store — generalize `trainStepMLP9/10` to a
+data-described width (keep 2/3/4 byte-exact via the parity harness) BEFORE the
+mainnet BrainStore deploys, or make the learner per-kind appendable.
+
+## 5. Gas (measured, forge test, same seeds)
+
+| Test | pre-split | this design | delta |
+| --- | ---: | ---: | ---: |
+| `QRace.t.sol::test_pbp_positions_valid` (4-car race, 113 duels) | 12,439,554 | 12,548,018 | +0.87% |
+| `QRace.t.sol::test_game_flow` | 357,149,677 | 349,628,608 | −2.11% |
+| `QRace.t.sol::test_learning_improves_finish` (160 solo training races) | 171,455,137 | 167,469,289 | −2.32% |
+| `TrackCeiling.t.sol::test_max_cells_race_under_budget` | 92,914,890 | 91,650,235 | −1.36% |
+| whole matched default suite (325 tests) | 122.00 G | 122.55 G | +0.45% |
+
+Outliers:
+- `DuelGame.t.sol` bars, +46–116%. These drive the `duelOnce` measurement
+  harness thousands of times. Each call now reads both whole duel brains from
+  the BrainStore and commits them back. This is not the race path.
+- Small ReplayMode tests, +9–12%. They deploy the engine inside the test
+  body, and the constructor now also creates the BrainStore.
+
+Where the overhead goes and why it nets out near zero: one STATICCALL per
+unique tabular state read (~+0.5k each, the SLOAD itself is unchanged), one per
+duel (pure lib, ~9k compute + call) and one duel-overlay commit per race (fewer
+SSTOREs than the old per-round writes); the image round trips cost one memory
+expansion of the race state per frame. Offsetting savings: the Q-row cache is
+packed (1 word/row instead of 5), non-training races allocate no history and
+keep their cache out of the image, and training runs in a frame without the
+tick loop's temporaries.
+
+## 6. Worked example: the SCRIPTED brain kind (first brain mod)
+
+A scripted car's policy is a fixed per-tick action list (a posted ghost), stored
+in the BrainStore as data. Brain kind `SCRIPTED_KIND = 255`.
+
+- **Script bytes** = MOVES (1..100 bytes, 0-3 move, 4-7 move+fire, 8 jump,
+  9 dodge; action t is played at tick t) optionally followed by `0xFF` and a
+  DUEL stream (0..128 bytes, 0-7): one choice per duel ROUND the car plays, in
+  order (used mod 3 in RPS, mod 8 in Lane Blotto). Default when absent or
+  exhausted: ROTATE — round k (k-th round the car plays this race) plays
+  `k mod actions`. Challengers can learn to counter a fixed pattern (intended).
+- **Race semantics** (rules v1): move t at tick t, no epsilon (raceEps
+  ignored), no brain, no seed; after the last move the car HOLDS its cell (no
+  action, no move — still occupies/contends like a stuck car); contention,
+  duels, contact and cover apply exactly as to any car; it never learns
+  (excluded from the write gate: no TD, no duel-brain/record commit) regardless
+  of training/noLearnMask. Its path is independent of cfg.seed except through
+  seeded contention outcomes and the seeded START-SLOT shuffle (D10) on
+  multi-start tracks — author trial tracks accordingly (validateScript runs the
+  single-car start assignment).
+- **Surface** (engine, for InvertedGhost — wire it as an engine caller):
+  - `registerScriptedCar(uint256 carId, bytes script)` — callers only; car must
+    be fresh and unbound; immutable; the id domain is the caller's (e.g.
+    keccak "IG.ghost").
+  - `validateScript(uint256 trackId, bytes script, RaceCfg modeCfg) view
+    returns (bool legal, bool finishes, uint16 finishTicks, uint16 illegalAt)`
+    — solo simulation under v1 (`validateScriptRules(..., uint16 version)` for
+    another version); legal = every played move was in that tick's legal set
+    (movement always; fire iff a target is in cone; jump iff a hurdle is
+    jumpable; dodge iff threatened) and moves <= the tick budget; illegalAt =
+    first offending tick (1-based, 0 = none).
+  - `scriptOf(carId)`, `brainKind(carId) == 255`; `setBrainKind`,
+    `breedBrains`, `resetBrain`, `setNNBrainWeights`, `promote*` REVERT
+    `BrainStore.ScriptedCar(carId)`; `bindRules` reverts `BrainNotFresh`.
+  - Use as any `carIds[i]` in `runRace` / `runRaceRules`.
+- **Tests**: `test_scripted_register_and_validate`,
+  `test_scripted_car_refuses_brain_ops`, `test_scripted_vs_learned_race`
+  (replay lastAction nibble == script, contends with a learned bud, ghost data
+  byte-identical after training races), `test_scripted_duel_stream` (authored
+  RPS choices decide every contention; swapping streams flips them).
+
+It is also the template for "a v2 adds a brain kind": a kind id + its data in
+the BrainStore, a setup hook in the runner (what to load), a policy branch in
+the rules module, and exclusion from (or a rule for) learning.
+
+## 7. What remains to fully open modding
+
+1. World pinning wiring (not done here — WorldCampaign/WorldRegistry/WagerEscrow
+   were being edited concurrently): add `rulesVersion` to the world's ModeSpec
+   at registration; at bud/clone creation call `engine.bindRules(child,
+   version)` BEFORE copying the brain in; race with `runRaceRules(...,
+   version)`. Version 1 worlds need no change.
+2. Learner generalization for new head widths (§4) before the mainnet store.
+3. Off-chain: each rules version needs its JS twin + a parity scenario (the
+   DemoParity pattern) so replays render and can be audited.
+4. Resumable races are BUILT: `beginRace` / `stepRace(raceId, maxTicks)` /
+   `finishRace` (the IResumableRace surface WagerEscrow.setResumable
+   expects).
+   - Between transactions only the MUTABLE race state is kept, in a
+     checkpoint made of SSTORE2 blobs (QRaceCkpt). The checkpoint holds per
+     car the 32 scalar fields in 32-bit lanes plus the tabular Q-row cache,
+     and for the race the pbp/rps prefix, the class overlays and the duel
+     overlay.
+   - Everything else is rebuilt from the recorded inputs with runRace's own
+     setup. NN memo caches are recomputed on demand.
+   - A chunk runs the same module with `cfg.maxTicks` lowered to the chunk
+     end. Only non-training races are supported, where maxTicks only bounds
+     the loop.
+   - `test/ResumableRace.t.sol` proves the chunked run BIT-IDENTICAL to
+     runRace, at chunk sizes 1, 7 and all, on:
+     - a mixed field: trained tabular, NN, fresh, Lane Blotto, opponent
+       sense;
+     - a crate + plot EVENT_COUNT field.
+     Checked: return tuple, every RaceReplay byte, LastRace plus all
+     readouts, and every brain write.
+   - 8-NN-car GOOWEAVE: 31.9M one-shot. In 20-tick chunks there are 5 steps
+     and the largest call is 11.2M. At 25 ticks it is 12.6M. Each step
+     carries about 3M of fixed overhead (rebuild, image round trips,
+     checkpoint blob).
+   - Precondition: the cars' brains must not change while a race is open.
+     This holds for frozen clones; it is documented, not locked.
+   - Training races revert with `ResumableTraining`: their histories are
+     too large to checkpoint.

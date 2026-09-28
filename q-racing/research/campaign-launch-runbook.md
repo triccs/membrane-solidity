@@ -42,6 +42,45 @@ campaign goes live.
    permissionless. treasury.setRecorder(worldLoops) is SET-ONCE — see the
    WorldLoops hook note under "Wager-escrow follow-ons".
 
+## EIP-170 contract size + rules modules (2026-09-27)
+
+- ~~QRaceEngine exceeds EIP-170~~ CLOSED 2026-09-27. The engine was 59,742
+  bytes of runtime code (limit 24,576), so DeployMainnet could not succeed on
+  mainnet or any EIP-170 L2. It is now split by role (design memo:
+  research/rules-modules.md). Runtime sizes: QRaceEngine 11,123,
+  BrainStore 19,386, QRaceRunner 22,849, QRulesV1 23,524, BrainLearner
+  9,700, QRulesV1Duel 4,247, QRaceCkpt 4,368. All are under 24,576, and
+  all but QRulesV1 (~24 B over) meet the ~23.5k margin target. Engine
+  initcode is 31,382 (the EIP-3860 cap is 49,152). Every other src/
+  contract was already under the limit. PocketGP is the closest at 23,747
+  (829 B headroom), so watch it.
+- Deploy: forge auto-deploys and links the 5 libraries (QRaceRunner,
+  QRulesV1, QRulesV1Duel, BrainLearner, QRaceCkpt) from the broadcasting
+  key. QRaceEngine's constructor creates the permanent BrainStore (owner =
+  deployer, writer = engine) and registers QRulesV1 as rules version 1.
+  Both deploy scripts assert this: DeployMainnet reverts LibraryNotLinked,
+  and both manifests carry brainStore / qRaceRunner / qRulesV1 /
+  qRulesV1Duel / brainLearner. Etherscan verification needs `--libraries`
+  for each link.
+- Verify in prod once: `engine.rulesModule(1) == QRulesV1`,
+  `brainStore.writers(engine)`, `brainStore.owner() == OWNER`.
+- Open before third-party modules and world pinning go live
+  (research/rules-modules.md §7):
+  1. Add `rulesVersion` to the world ModeSpec.
+  2. At bud/clone creation, call `engine.bindRules(child, v)` BEFORE the
+     brain is copied in.
+  3. Race with `runRaceRules`.
+  4. Generalize BrainLearner's per-width TD kernels BEFORE the mainnet
+     BrainStore deploy. The learner is linked into the permanent store.
+- Chunked settle: `engine.beginRace/stepRace/finishRace` (IResumableRace)
+  is live and bit-identical to runRace (test/ResumableRace.t.sol). It runs
+  NON-training races only, on rules v1. For an 8-NN-car GOOWEAVE race
+  (31.9M one-shot), 20-tick chunks keep every call at or below 11.2M gas
+  (5 steps). Wire it with `wagerEscrow.setResumable(engine)`.
+- SCRIPTED ghost kind is live on the engine: `registerScriptedCar`,
+  `validateScript`, and `brainKind == 255`. Interface:
+  research/rules-modules.md §6. InvertedGhost must be an engine caller.
+
 ## Hard invariants (enforced in code, verify in prod once)
 
 - Certified buds can never train (PetGraduated/BudIsCertified guards).
@@ -89,12 +128,33 @@ campaign goes live.
   the preset 60). LAUNCH FLAG (measured 2026-09-27, same test): 8 UNTRAINED
   NN (kind-2) entrants grinding the cap cost 30.2M (GOOWEAVE @100), 34.7M
   (BOOSTGLIDE @100), 19.4M (PAIRMERGE @60) to settle — the first two exceed
-  a 30M block, and a Locked tournament has NO refund path, so such a pot
-  could never settle. Before NN 8-pet pots go live: cap A/B at 60 too (needs
-  a re-measure of their skill bars at 60) and/or add a Locked-state expiry
-  refund to WagerEscrow (owner decision).
+  a 30M block. RESPONSE (2026-09-27): (1) REFUND TIMELINE shipped —
+  every tournament carries a creator-set refundAfter (default 7 days,
+  bounds 1-90 days); after it anyone can refundTournament an unsettled pot
+  (Open, Locked or mid-crank), so stakes can no longer be stuck; (2)
+  CHUNKED SETTLEMENT shipped escrow-side (crankTournament) but needs the
+  engine to implement IResumableRace (beginRace/stepRace/finishRace — spec
+  in WagerEscrow.sol) and WagerEscrow.setResumable(engine) (set-once) —
+  ENGINE-SPLIT LANE ITEM; until then only single-tx settle exists and NN
+  8-car pots on GOOWEAVE/BOOSTGLIDE would simply time out into refunds.
+  No-engine-change alternative measured: 4-car heats cost 13.1/13.5/8.5M
+  per tx (see DEV-NOTES) — viable but changes the race format.
 - Co-op farming (ruling #10): W6 "Farm" registered by RegisterWorlds
   (ContentBuilder.buildFarm) — see research/coop-farming.md "W6 FARM WORLD".
+  W6 daily is now supported (WorldLoops scores the world's own event class).
+  Trial bar RAISED 15 -> 20 (2026-09-27 v2 measurement, 5 buds/arm x 40:
+  a blind bud reached 16, so 15 was not grind-proof; intended means 26-40).
+  Flag: a one-lane memorizer passes like an intended bud.
+- DEPLOY WIRING still to apply after the engine split lands (both
+  Deploy*.s.sol): USDC (env / MockUSDC) + Treasury(usdc);
+  PocketGP(engine, tm, usdc) + game.setTreasury(treasury);
+  WorldCampaign / GhostChallenge / Breeding (.., usdc, treasury);
+  Genesis(engine, game, usdc, treasury) + game.setGenesis(genesis) (drop
+  setPetMinter); WagerEscrow 4-arg ctor (no REV_DISTRIBUTOR);
+  treasury.setRecorder(worldLoops) + worldLoops.setTreasury(treasury);
+  later: wagerEscrow.setResumable(engine) once IResumableRace exists and
+  treasury.setSink(TransmuterSenioritySink) once the Transmuter is live;
+  mainnet: assert usdc.decimals()==6 + owner assertions for Treasury.
 - UI: DEV-NOTES.md queue (birth animation, lever readouts, slot
   board, tree view, policy heatmap). demo/engine.js now carries
   ENGINE.chain — a byte-exact port of QRaceEngine (NN kinds 1-4,
@@ -207,11 +267,13 @@ deploy scripts.
 1. Deploy wiring (follow-up for the deploy-script lane). Run in this order:
    1. `CommunityCampaign(engine, worldRegistry, petNFT, worldCampaign)`
    2. `InvertedGhost(engine, worldRegistry, workshop, trackManager, petNFT,
-      communityCampaign, worldCampaign, cdt, bytes, false)`. The last
-      argument is the BRAIN ghost kind flag; it stays OFF pending owner.
-   3. `communityCampaign.setInvertedGhost(ig)`. SET-ONCE, deployer only.
-   4. `engine.setCaller(communityCampaign, true)`.
-   5. `engine.setCaller(ig, true)`, only if BRAIN is ever enabled.
+      communityCampaign, worldCampaign, cdt, bytes, true)`. The last
+      argument turns the BRAIN ghost kind ON; it doubles as a kill-switch.
+   3. `CommunityLoops(engine, worldRegistry, communityCampaign, cdt,
+      bytes)`.
+   4. `communityCampaign.setInvertedGhost(ig)` and
+      `communityCampaign.setLoops(loops)`. Both SET-ONCE, deployer only.
+   5. `engine.setCaller(x, true)` for communityCampaign, ig and loops.
 2. Hard invariants, enforced in code and by tests:
    - A pet enters any community world ONLY as a bud. The parent brain is
      byte-identical before and after bud, train, trial and branch
@@ -227,15 +289,21 @@ deploy scripts.
    - The only fee: a bud into an ENROLLED entry of a LIVE (unwon) IG pays
      the IG's fee. The asset is CDT or BYTES; the amount is set by the
      poster (0 means free).
-   - That fee is split into the poster's owner fee (immutable, at most
-     50%, pull-based) and the pot.
+   - That fee is split into the poster's owner fee (immutable, anything
+     up to 100%, pull-based) and the pot.
+   - A NORMAL world's owner may switch on fee-funded DAILIES
+     (CommunityLoops). Its bud fee is split into the owner share and a
+     daily pool. The daily pays achievers from that pool only (never
+     minted), with the payout formula bounded per day.
    - The pot pays 50/50 to the curriculum author and the certifying
      player. There is no protocol rake.
    - There is NO deadline: the pot runs until someone wins.
-4. Live ghost kind at launch: TIME_BAR only (the target is the trial's
-   bar). SCRIPTED is approved and waits on the engine-side interface in
-   inverted-ghost.md §3. BRAIN is built but disabled.
+4. Live ghost kinds at launch: TIME_BAR and BRAIN. SCRIPTED waits on the
+   engine-side interface in inverted-ghost.md §3.
+   - A TIME_BAR bar must pass the on-chain sanity band: not trivially
+     passable by an all-DNF car, and not physically impossible.
+   - Posters pick bars from the calibration sim
+     (`test/CalibrateTrialSim.t.sol`, run in the sims profile).
 5. Owner flags to clear before opening IG challenges publicly: see
-   inverted-ghost.md §7 (the owner-fee cap and fee farming, locked pots,
-   the scored-attempt cap, the fewest-races metric, and TIME_BAR bar
-   calibration).
+   inverted-ghost.md §7 (fee farming with no cap and no deadline, locked
+   pots, the scoredAttempts default, and the dailies payout formula).

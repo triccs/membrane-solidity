@@ -290,33 +290,82 @@ library QBrainLib {
         }
     }
 
+    /// MEMORY twin of `load` (BrainStore split, 2026-09-27): unpack packed
+    /// words already fetched from the BrainStore (race path). Identical lanes,
+    /// identical sign extension, identical "brain uninit" length guard.
+    function loadWords(uint256[] memory w, uint8 kind) internal pure returns (int256[] memory m) {
+        (uint256 nParams, uint256 nWords) = paramsOf(kind);
+        require(w.length == nWords, "brain uninit");
+        m = new int256[](nParams);
+        uint256 lanes = kind == 1 ? 32 : 16;
+        assembly ("memory-safe") {
+            let p := add(m, 0x20)
+            let end := add(p, shl(5, nParams))
+            let laneBits := div(256, lanes)
+            let extByte := sub(div(laneBits, 8), 1)
+            let src := add(w, 0x20)
+            for { let i := 0 } lt(i, nWords) { i := add(i, 1) } {
+                let word := mload(add(src, shl(5, i)))
+                for { let shift := 0 } and(lt(shift, 256), lt(p, end)) { shift := add(shift, laneBits) } {
+                    mstore(p, signextend(extByte, word))
+                    word := shr(laneBits, word)
+                    p := add(p, 0x20)
+                }
+            }
+        }
+    }
+
+    /// MEMORY twin of `flush`: clamp + repack into fresh words (the race path
+    /// hands them to BrainStore.commitNN). Same packing as flush, bit for bit.
+    function packWords(int256[] memory m, uint8 kind) internal pure returns (uint256[] memory w) {
+        (uint256 nParams, uint256 nWords) = paramsOf(kind);
+        w = new uint256[](nWords);
+        uint256 lanes = kind == 1 ? 32 : 16;
+        assembly ("memory-safe") {
+            let p := add(m, 0x20)
+            let end := add(p, shl(5, nParams))
+            let laneBits := div(256, lanes)
+            let hi := sub(shl(sub(laneBits, 1), 1), 1)
+            let dst := add(w, 0x20)
+            for { let i := 0 } lt(i, nWords) { i := add(i, 1) } {
+                let word := 0
+                for { let shift := 0 } and(lt(shift, 256), lt(p, end)) { shift := add(shift, laneBits) } {
+                    let v := mload(p)
+                    if sgt(v, hi) { v := hi }
+                    if slt(v, not(hi)) { v := not(hi) }
+                    word := or(word, shl(shift, and(v, add(add(hi, hi), 1))))
+                    p := add(p, 0x20)
+                }
+                mstore(add(dst, shl(5, i)), word)
+            }
+        }
+    }
+
     /// Clamp to the lane envelope and repack into storage.
     /// Linear = int8 byte lanes; MLP = int16 Q8.8 lanes.
     function flush(uint256[] storage w, int256[] memory m, uint8 kind) internal {
         (uint256 nParams, uint256 nWords) = paramsOf(kind);
         require(w.length == nWords, "brain uninit");
         uint256 lanes = kind == 1 ? 32 : 16;
+        // Stack-lean form (EIP-170 split, 2026-09-27): inlined into the race
+        // runner's frame the old 13-local block hit via-IR "stack too deep".
+        // Identical packing: a word takes lanes until 256 bits or the params
+        // run out (== the old n = min(lanes, remaining)); lo = not(hi) is
+        // -2^(b-1) and mask = 2*hi+1 is 2^b-1, exactly the old lo / mask.
         assembly ("memory-safe") {
             let p := add(m, 0x20)
-            let remaining := nParams
+            let end := add(p, shl(5, nParams))
             let laneBits := div(256, lanes)
             let hi := sub(shl(sub(laneBits, 1), 1), 1) // 127 / 32767
-            let lo := sub(0, shl(sub(laneBits, 1), 1)) // -128 / -32768
-            let mask := sub(shl(laneBits, 1), 1)
             mstore(0x00, w.slot)
             let dataSlot := keccak256(0x00, 0x20)
             for { let i := 0 } lt(i, nWords) { i := add(i, 1) } {
                 let word := 0
-                let shift := 0
-                let n := lanes
-                if lt(remaining, lanes) { n := remaining }
-                remaining := sub(remaining, n)
-                for { let k := 0 } lt(k, n) { k := add(k, 1) } {
+                for { let shift := 0 } and(lt(shift, 256), lt(p, end)) { shift := add(shift, laneBits) } {
                     let v := mload(p)
                     if sgt(v, hi) { v := hi }
-                    if slt(v, lo) { v := lo }
-                    word := or(word, shl(shift, and(v, mask)))
-                    shift := add(shift, laneBits)
+                    if slt(v, not(hi)) { v := not(hi) } // lo = -128 / -32768
+                    word := or(word, shl(shift, and(v, add(add(hi, hi), 1))))
                     p := add(p, 0x20)
                 }
                 sstore(add(dataSlot, i), word)
@@ -973,6 +1022,44 @@ library QBrainLib {
                 // column 9 (DODGE) stays 0
             }
             // b1, b2 stay 0
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // EXTENSIBLE ACTION HEADS (rules-modules design, research/rules-modules.md)
+    // An MLP brain is a TRUNK (W1: N_IN x HID, b1: HID) plus an ACTION HEAD
+    // (W2: HID x out, b2: out); the only thing that distinguishes kinds 2/3/4
+    // is the head width `out` (4 / 9 / 10). The layout is therefore fully
+    // described by `out` — mlpParams(out) — and PROMOTE generalizes to "copy
+    // the trunk + every existing head column, add new columns at ZERO", which
+    // preserves every existing argmax exactly (the 2->3 / 3->4 proofs above).
+    // A future rules version that adds an action column registers a new kind
+    // with its width in BrainStore (data, not code) and promotes brains into it.
+    // ------------------------------------------------------------------
+
+    /// Param count of an MLP brain with an `out`-wide action head.
+    function mlpParams(uint256 out) internal pure returns (uint256) {
+        return N_IN * HID + HID + HID * out + out;
+    }
+
+    /// Generic PROMOTE: trunk (W1) copied VERBATIM, head columns 0..fromOut-1
+    /// copied into the toOut-wide layout, new columns fromOut..toOut-1 and every
+    /// bias ZERO. promoteHeads(src, 4, 9) == promote(src) and
+    /// promoteHeads(src, 9, 10) == promote3to4(src), element for element.
+    function promoteHeads(int256[] memory src, uint256 fromOut, uint256 toOut)
+        internal pure returns (int256[] memory dst)
+    {
+        require(toOut > fromOut && src.length == mlpParams(fromOut), "heads");
+        dst = new int256[](mlpParams(toOut));
+        uint256 w2From = N_IN * HID + HID;
+        unchecked {
+            for (uint256 i; i < N_IN * HID; ++i) dst[i] = src[i]; // trunk W1
+            for (uint256 j; j < HID; ++j) {
+                for (uint256 a; a < fromOut; ++a) {
+                    dst[w2From + j * toOut + a] = src[w2From + j * fromOut + a];
+                }
+            }
+            // b1, new head columns, b2 stay 0
         }
     }
 

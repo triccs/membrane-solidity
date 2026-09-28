@@ -43,6 +43,11 @@ import {Script} from "forge-std/Script.sol";
 import {console} from "forge-std/console.sol";
 import {TrackManager} from "../src/TrackManager.sol";
 import {QRaceEngine} from "../src/QRaceEngine.sol";
+import {QRaceRunner} from "../src/QRaceRunner.sol";
+import {BrainLearner} from "../src/BrainLearner.sol";
+import {QRulesV1} from "../src/QRulesV1.sol";
+import {QRulesV1Duel} from "../src/QRulesV1Duel.sol";
+import {QRaceCkpt} from "../src/QRaceCkpt.sol";
 import {PocketGP} from "../src/PocketGP.sol";
 import {Bytes} from "../src/Bytes.sol";
 import {PetNFT} from "../src/PetNFT.sol";
@@ -80,6 +85,7 @@ contract DeployMainnet is Script {
     error CDTDecimalsNot18(uint8 got);
     error CDTNoDecimals();
     error OwnershipMismatch(string contractName, address got, address expected);
+    error LibraryNotLinked(string libraryName, address at);
 
     function run() external {
         // ---- Guard rails: required env vars must be set to non-zero -----------
@@ -114,6 +120,25 @@ contract DeployMainnet is Script {
         console.log("trackManager   ", address(tm));
         QRaceEngine engine = new QRaceEngine(tm);
         console.log("engine         ", address(engine));
+        // EIP-170 split + rules modules (research/rules-modules.md): the race
+        // path runs in five externally-LINKED libraries (runtime 24,576-byte
+        // cap) that forge auto-deploys from the broadcasting key and links into
+        // the engine/library bytecode; the engine creates its permanent
+        // BrainStore and registers QRulesV1 as rules version 1. Assert all of it
+        // so a mis-linked engine can never ship.
+        _assertLinked("QRaceRunner", address(QRaceRunner));
+        _assertLinked("BrainLearner", address(BrainLearner));
+        _assertLinked("QRulesV1", address(QRulesV1));
+        _assertLinked("QRulesV1Duel", address(QRulesV1Duel));
+        _assertLinked("QRaceCkpt", address(QRaceCkpt));
+        _assertLinked("BrainStore", address(engine.brainStore()));
+        if (engine.rulesModule(1) != address(QRulesV1)) revert LibraryNotLinked("rules v1", engine.rulesModule(1));
+        console.log("  brainStore     ", address(engine.brainStore()));
+        console.log("  lib QRaceRunner", address(QRaceRunner));
+        console.log("  lib BrainLearner", address(BrainLearner));
+        console.log("  lib QRulesV1   ", address(QRulesV1));
+        console.log("  lib QRulesV1Duel", address(QRulesV1Duel));
+        console.log("  lib QRaceCkpt  ", address(QRaceCkpt));
         // NOTE: no MockCDT here — the real CDT address is used directly.
         PocketGP game = new PocketGP(engine, tm, IERC20(cdtAddr));
         console.log("game           ", address(game));
@@ -326,6 +351,12 @@ contract DeployMainnet is Script {
         string memory json = "dep";
         vm.serializeAddress(json, "trackManager", address(tm));
         vm.serializeAddress(json, "engine", address(engine));
+        vm.serializeAddress(json, "brainStore", address(engine.brainStore()));
+        vm.serializeAddress(json, "qRaceRunner", address(QRaceRunner));
+        vm.serializeAddress(json, "brainLearner", address(BrainLearner));
+        vm.serializeAddress(json, "qRulesV1", address(QRulesV1));
+        vm.serializeAddress(json, "qRulesV1Duel", address(QRulesV1Duel));
+        vm.serializeAddress(json, "qRaceCkpt", address(QRaceCkpt));
         vm.serializeAddress(json, "token", address(token));
         vm.serializeAddress(json, "petNFT", address(petNFT));
         vm.serializeAddress(json, "petLens", address(lens));
@@ -351,5 +382,9 @@ contract DeployMainnet is Script {
 
     function _assertOwner(string memory name, address got, address expected) internal pure {
         if (got != expected) revert OwnershipMismatch(name, got, expected);
+    }
+
+    function _assertLinked(string memory name, address lib) internal view {
+        if (lib.code.length == 0) revert LibraryNotLinked(name, lib);
     }
 }

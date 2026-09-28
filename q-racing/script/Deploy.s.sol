@@ -4,6 +4,11 @@ pragma solidity ^0.8.26;
 import {Script} from "forge-std/Script.sol";
 import {TrackManager} from "../src/TrackManager.sol";
 import {QRaceEngine} from "../src/QRaceEngine.sol";
+import {QRaceRunner} from "../src/QRaceRunner.sol";
+import {BrainLearner} from "../src/BrainLearner.sol";
+import {QRulesV1} from "../src/QRulesV1.sol";
+import {QRulesV1Duel} from "../src/QRulesV1Duel.sol";
+import {QRaceCkpt} from "../src/QRaceCkpt.sol";
 import {PocketGP} from "../src/PocketGP.sol";
 import {Bytes} from "../src/Bytes.sol";
 import {PetNFT} from "../src/PetNFT.sol";
@@ -230,6 +235,17 @@ contract Deploy is Script {
         string memory json = "dep";
         vm.serializeAddress(json, "trackManager", address(tm));
         vm.serializeAddress(json, "engine", address(engine));
+        // EIP-170 split + rules modules (research/rules-modules.md): the engine
+        // creates its permanent BrainStore; the race path lives in five LINKED
+        // libraries (QRaceRunner, BrainLearner, QRulesV1, QRulesV1Duel,
+        // QRaceCkpt) that forge deploys ahead of the stack (QRulesV1 is rules
+        // version 1, registered by the engine constructor).
+        vm.serializeAddress(json, "brainStore", address(engine.brainStore()));
+        vm.serializeAddress(json, "qRaceRunner", address(QRaceRunner));
+        vm.serializeAddress(json, "brainLearner", address(BrainLearner));
+        vm.serializeAddress(json, "qRulesV1", address(QRulesV1));
+        vm.serializeAddress(json, "qRulesV1Duel", address(QRulesV1Duel));
+        vm.serializeAddress(json, "qRaceCkpt", address(QRaceCkpt));
         vm.serializeAddress(json, "token", address(token));
         vm.serializeAddress(json, "petNFT", address(petNFT));
         vm.serializeAddress(json, "petLens", address(lens));

@@ -1,0 +1,585 @@
+// SPDX-License-Identifier: MIT
+pragma solidity ^0.8.26;
+
+import {QBrainLib} from "./QBrainLib.sol";
+import {BrainLearner} from "./BrainLearner.sol";
+import {Q_SEEN_BIT, _packQ, _unpackQ, pseudoRandom, mixSeed, SCRIPTED_KIND, MAX_SCRIPT_MOVES, MAX_SCRIPT_DUELS, SCRIPT_SEP} from "./QRaceBase.sol";
+
+/// @title BrainStore — the PERMANENT home of every pet brain
+/// @notice Rules-modules design (research/rules-modules.md, owner direction
+///         2026-09-27): brains must outlive rule changes. This contract owns ALL
+///         per-car learned state — tabular Q rows (qTable/qStates), NN weight
+///         words + kind + init seed, and the RPS / Lane Blotto duel brains with
+///         their shared win/loss/draw record — and is deliberately NOT
+///         upgradeable and holds NO game rules. Only authorized WRITERS (the
+///         QRaceEngine orchestrator; a future engine version is authorized by
+///         the owner with setWriter) can change it; anyone can read it.
+///
+///         Writers get two kinds of surface:
+///           - brain OPERATIONS moved verbatim from QRaceEngine (setBrainKind,
+///             resetBrain, setNNBrainWeights, breedBrains, promote*), same
+///             selectors, so the engine forwards its calldata unchanged; and
+///           - race LEARNING: a race is simulated against a read-only view of
+///             this store (the rules module is STATICCALLed); afterwards the
+///             engine hands the race image to `learn` (the TD pass runs here,
+///             in place, exactly as it ran in the old engine) and commits the
+///             module's in-race duel learning with commitDuels.
+///
+///         EXTENSIBLE HEADS: an MLP brain is trunk + action head, its layout
+///         fully described by the head width (QBrainLib.mlpParams(out)). Kinds
+///         2/3/4 are built in (out 4/9/10); registerKind appends new widths as
+///         DATA (immutable once set) and promoteHeads grows any MLP brain into
+///         a wider head — trunk and existing columns byte-exact, new columns 0.
+contract BrainStore {
+    error NotOwner();
+    error NotWriter();
+    error KindTaken(uint8 kind);
+    error ScriptedCar(uint256 carId);
+    error BadScript();
+
+    address public owner;
+    mapping(address => bool) public writers;
+
+    // ---- brain state (moved from QRaceEngine; types unchanged) -------------
+    /// Grouped in ONE struct so the linked learner library (BrainLearner,
+    /// DELEGATECALLed by learn) takes it as a single storage reference.
+    struct Brains {
+        /// Lever 2 packed Q word per (carId, stateHash): bytes 0..3 = int8
+        /// Q[4], bit 32 = seen (QRaceBase _packQ/_unpackQ).
+        mapping(uint256 => mapping(uint32 => uint256)) qTable;
+        /// RPS duel brain: state 0..2 = opponent's last throw, 3 = none.
+        mapping(uint256 => mapping(uint8 => int8[3])) rpsQ;
+        mapping(uint256 => uint32) rpsWins;
+        mapping(uint256 => uint32) rpsLosses;
+        mapping(uint256 => uint32) rpsDraws;
+        /// D17 Lane Blotto brain: state 0..7 = opponent's last split, 8 = first.
+        mapping(uint256 => mapping(uint8 => int8[8])) blotQ;
+        mapping(uint256 => uint32[]) qStates;
+        /// 0 = tabular, 1 = linear, 2/3/4 = MLP with a 4/9/10-wide head, 5+ =
+        /// registered head widths (kindOut).
+        mapping(uint256 => uint8) brainKind;
+        mapping(uint256 => uint256[]) nnW;
+        mapping(uint256 => uint32) nnSeed; // init seed, reused by resetBrain
+        /// SCRIPTED kind (brainKind == SCRIPTED_KIND): the immutable per-tick
+        /// action script, one action byte per tick.
+        mapping(uint256 => bytes) script;
+    }
+    Brains internal b;
+
+    function rpsWins(uint256 carId) external view returns (uint32) { return b.rpsWins[carId]; }
+    function rpsLosses(uint256 carId) external view returns (uint32) { return b.rpsLosses[carId]; }
+    function rpsDraws(uint256 carId) external view returns (uint32) { return b.rpsDraws[carId]; }
+    function brainKind(uint256 carId) public view returns (uint8) { return b.brainKind[carId]; }
+
+    /// Head width of a REGISTERED (kind >= 5) MLP kind; 0 = unregistered.
+    mapping(uint8 => uint8) public kindOut;
+
+    event WriterSet(address indexed writer, bool ok);
+    event KindRegistered(uint8 indexed kind, uint8 out);
+
+    constructor(address owner_, address writer_) {
+        owner = owner_;
+        writers[writer_] = true;
+        emit WriterSet(writer_, true);
+    }
+
+    function setWriter(address w, bool ok) external {
+        if (msg.sender != owner) revert NotOwner();
+        writers[w] = ok;
+        emit WriterSet(w, ok);
+    }
+
+    /// Head width of an MLP kind (2/3/4 built in, 5+ registered); 0 if none.
+    function headOut(uint8 kind) public view returns (uint256) {
+        if (kind == 2) return 4;
+        if (kind == 3) return 9;
+        if (kind == 4) return 10;
+        return kindOut[kind];
+    }
+
+    /// Append a new MLP head width as data. Immutable once registered, so a
+    /// brain promoted into it can never be reinterpreted.
+    function registerKind(uint8 kind, uint8 out) external {
+        if (msg.sender != owner) revert NotOwner();
+        if (kind < 5 || kind == SCRIPTED_KIND || kindOut[kind] != 0) revert KindTaken(kind);
+        require(out > 10, "out");
+        kindOut[kind] = out;
+        emit KindRegistered(kind, out);
+    }
+
+    // =================================================== SCRIPTED brain kind
+    /// Register a SCRIPTED car (research/rules-modules.md §6 — the first brain
+    /// mod): its policy is `script` = MOVES, one action byte per tick (0-3 move,
+    /// 4-7 move+fire, 8 jump, 9 dodge — legality is track/rules dependent,
+    /// checked by QRaceEngine.validateScript), optionally followed by 0xFF and
+    /// a DUEL stream: one choice byte (0-7; used mod 3 in RPS, mod 8 in Lane
+    /// Blotto) per duel round the car plays, in order. The car must be fresh; the script is
+    /// immutable; brainKind reports SCRIPTED_KIND; it never trains and its duel
+    /// record never changes (the engine never commits it). The id domain is the
+    /// registering caller's (e.g. InvertedGhost's keccak "IG.ghost" ids).
+    function registerScriptedCar(uint256 carId, bytes calldata script) external {
+        if (!writers[msg.sender]) revert NotWriter();
+        if (!_fresh(carId)) revert ScriptedCar(carId);
+        uint256 m; // moves = bytes before the first 0xFF
+        while (m < script.length && uint8(script[m]) != SCRIPT_SEP) {
+            if (uint8(script[m]) > 9) revert BadScript();
+            m++;
+        }
+        if (m == 0 || m > MAX_SCRIPT_MOVES) revert BadScript();
+        if (m < script.length) {
+            if (script.length - m - 1 > MAX_SCRIPT_DUELS) revert BadScript();
+            for (uint256 i = m + 1; i < script.length; i++) if (uint8(script[i]) > 7) revert BadScript();
+        }
+        b.brainKind[carId] = SCRIPTED_KIND;
+        b.script[carId] = script;
+    }
+
+    function scriptOf(uint256 carId) external view returns (bytes memory) {
+        return b.script[carId];
+    }
+
+    /// brain ops never touch a scripted car (no reset/re-kind/clone/promote/breed)
+    function _notScripted(uint256 carId) internal view {
+        if (b.brainKind[carId] == SCRIPTED_KIND) revert ScriptedCar(carId);
+    }
+
+    // ================================================================ race I/O
+    /// A car with NO brain state at all (never trained, never kind-set, never
+    /// duelled) — the only kind of car QRaceEngine.bindRules may bind to a
+    /// non-default rules version.
+    function isFresh(uint256 carId) external view returns (bool) {
+        return _fresh(carId);
+    }
+
+    function _fresh(uint256 carId) internal view returns (bool) {
+        return b.brainKind[carId] == 0 && b.qStates[carId].length == 0 && b.nnW[carId].length == 0
+            && b.rpsWins[carId] == 0 && b.rpsLosses[carId] == 0 && b.rpsDraws[carId] == 0;
+    }
+
+    /// The packed Q word (value + seen bit) — the rules module's tabular read.
+    function qWord(uint256 carId, uint32 hash) external view returns (uint256) {
+        return b.qTable[carId][hash];
+    }
+
+    /// Both duel brains of a car, packed: rps = 4 states x 3 int8 (state s at
+    /// bits s*24, throw k at +k*8); blot[w] = states 3w..3w+2 x 8 int8 (state
+    /// 3w+r at bits r*64, split k at +k*8).
+    function duelBrain(uint256 carId) external view returns (uint256 rps, uint256[3] memory blot) {
+        for (uint8 s; s < 4; s++) {
+            int8[3] memory q = b.rpsQ[carId][s];
+            for (uint256 k; k < 3; k++) rps |= uint256(uint8(q[k])) << (s * 24 + k * 8);
+        }
+        for (uint8 s; s < 9; s++) {
+            int8[8] memory q = b.blotQ[carId][s];
+            for (uint256 k; k < 8; k++) blot[s / 3] |= uint256(uint8(q[k])) << ((s % 3) * 64 + k * 8);
+        }
+    }
+
+
+
+    /// Duel write-back: per touched car, the dirty duel-brain rows (packed as
+    /// in duelBrain) and the win/loss/draw deltas. Flat layout, 8 words/entry:
+    /// [id, dirty (bits 0-3 rps states, 8-16 blot states), rps, blot0, blot1,
+    ///  blot2, wins|losses<<32|draws<<64 (deltas)] — see QRulesV1Duel.
+    function commitDuels(uint256[] calldata ov) external {
+        if (!writers[msg.sender]) revert NotWriter();
+        for (uint256 e; e + 7 <= ov.length; e += 7) {
+            uint256 id = ov[e];
+            uint256 dirty = ov[e + 1];
+            for (uint8 s; s < 4; s++) {
+                if ((dirty >> s) & 1 == 0) continue;
+                int8[3] memory q;
+                for (uint256 k; k < 3; k++) q[k] = int8(uint8(ov[e + 2] >> (s * 24 + k * 8)));
+                b.rpsQ[id][s] = q;
+            }
+            for (uint8 s; s < 9; s++) {
+                if ((dirty >> (8 + s)) & 1 == 0) continue;
+                int8[8] memory q;
+                for (uint256 k; k < 8; k++) q[k] = int8(uint8(ov[e + 3 + s / 3] >> ((s % 3) * 64 + k * 8)));
+                b.blotQ[id][s] = q;
+            }
+            uint256 c = ov[e + 6];
+            if (uint32(c) != 0) b.rpsWins[id] += uint32(c);
+            if (uint32(c >> 32) != 0) b.rpsLosses[id] += uint32(c >> 32);
+            if (uint32(c >> 64) != 0) b.rpsDraws[id] += uint32(c >> 64);
+        }
+    }
+
+    /// The TD learning pass of a training race, run IN THIS CONTRACT'S CONTEXT
+    /// (the old in-place applyQUpdates semantics: SLOAD/SSTORE on the rows,
+    /// qStates pushed at first sight). calldata = selector | (ignored) | simPtr
+    /// | len | race memory image (QRaceBase imgCall). The linked BrainLearner
+    /// library — the brains' learning rule, fixed with this store — is
+    /// DELEGATECALLed with the same bytes (selector and first word replaced by
+    /// its entry + this store's Brains slot). Only cars the engine marked
+    /// writable (Sim.writable: bound to the race's rules version) are trained.
+    function learn(uint256, uint256) external {
+        if (!writers[msg.sender]) revert NotWriter();
+        address lib = address(BrainLearner);
+        bytes4 sel = BrainLearner.train.selector;
+        uint256 slot;
+        Brains storage bb = b;
+        assembly ("memory-safe") { slot := bb.slot }
+        assembly ("memory-safe") {
+            let p := mload(0x40)
+            calldatacopy(p, 0, calldatasize())
+            mstore(p, or(and(mload(p), not(shl(224, 0xffffffff))), sel))
+            mstore(add(p, 0x04), slot)
+            if iszero(delegatecall(gas(), lib, p, calldatasize(), 0, 0)) {
+                returndatacopy(p, 0, returndatasize())
+                revert(p, returndatasize())
+            }
+        }
+    }
+
+    // ============================================= generic head PROMOTE (data)
+    /// Grow parent's MLP brain into child as `toKind` (any wider registered or
+    /// built-in head): trunk + existing columns byte-exact, new columns 0.
+    /// promoteBrain (2->3) and promoteToDodge (3->4) are exactly this.
+    function promoteHeads(uint256 parentId, uint256 childId, uint8 toKind, uint32 seed) external {
+        if (!writers[msg.sender]) revert NotWriter();
+        _notScripted(parentId);
+        _notScripted(childId);
+        _promote(parentId, childId, toKind, seed);
+    }
+
+    function _promote(uint256 parentId, uint256 childId, uint8 toKind, uint32 seed) internal {
+        uint8 fromKind = b.brainKind[parentId];
+        uint256 fromOut = headOut(fromKind);
+        uint256 toOut = headOut(toKind);
+        require(fromOut != 0 && toOut > fromOut, "parent kind");
+        int256[] memory dst = QBrainLib.promoteHeads(_loadAny(parentId, fromKind, fromOut), fromOut, toOut);
+        // wipe the child's prior tabular rows, if any
+        uint32[] storage cst = b.qStates[childId];
+        for (uint256 i; i < cst.length; i++) delete b.qTable[childId][cst[i]];
+        delete b.qStates[childId];
+        b.brainKind[childId] = toKind;
+        b.nnSeed[childId] = seed;
+        if (toKind <= 4) {
+            QBrainLib.initModel(b.nnW[childId], toKind, seed); // size the storage array
+            QBrainLib.flush(b.nnW[childId], dst, toKind);      // overwrite with the promoted weights
+        } else {
+            _storeAny(b.nnW[childId], dst, toOut);
+        }
+    }
+
+    /// load for built-in kinds; generic int16-lane unpack for registered ones
+    function _loadAny(uint256 id, uint8 kind, uint256 out) internal view returns (int256[] memory m) {
+        if (kind <= 4) return QBrainLib.load(b.nnW[id], kind);
+        uint256 nParams = QBrainLib.mlpParams(out);
+        uint256[] storage w = b.nnW[id];
+        require(w.length == (nParams + 15) / 16, "brain uninit");
+        m = new int256[](nParams);
+        for (uint256 i; i < nParams; i++) m[i] = int256(int16(uint16(w[i / 16] >> ((i % 16) * 16))));
+    }
+
+    /// generic int16-lane pack (clamped, as flush) for registered kinds
+    function _storeAny(uint256[] storage w, int256[] memory m, uint256 out) internal {
+        uint256 nParams = QBrainLib.mlpParams(out);
+        uint256 nWords = (nParams + 15) / 16;
+        while (w.length > nWords) w.pop();
+        while (w.length < nWords) w.push(0);
+        for (uint256 i; i < nWords; i++) {
+            uint256 word;
+            for (uint256 k; k < 16 && i * 16 + k < nParams; k++) {
+                int256 v = m[i * 16 + k];
+                if (v > 32767) v = 32767;
+                if (v < -32768) v = -32768;
+                word |= uint256(uint16(int16(v))) << (k * 16);
+            }
+            w[i] = word;
+        }
+    }
+
+    // ============================== brain ops + views (moved from QRaceEngine)
+    /// Read a car's RPS brain for the UI: 4 states x 3 throws, plus its record.
+    function getRpsBrain(uint256 carId)
+        external view
+        returns (int8[3][4] memory table, uint32 wins, uint32 losses, uint32 draws)
+    {
+        for (uint8 k; k < 4; k++) table[k] = b.rpsQ[carId][k];
+        return (table, b.rpsWins[carId], b.rpsLosses[carId], b.rpsDraws[carId]);
+    }
+
+    /// D17: read a car's Lane Blotto brain: 9 states x 8 splits, plus the
+    /// shared duel record.
+    function getBlotBrain(uint256 carId)
+        external view
+        returns (int8[8][9] memory table, uint32 wins, uint32 losses, uint32 draws)
+    {
+        for (uint8 k; k < 9; k++) table[k] = b.blotQ[carId][k];
+        return (table, b.rpsWins[carId], b.rpsLosses[carId], b.rpsDraws[carId]);
+    }
+
+    /// Port of the Rust `ResetQ { car_id }` handler (contract.rs:282-296):
+    /// wipe a car's learned Q-table. Bounded by MAX_POSSIBLE_STATES (625).
+    function resetBrain(uint256 carId) external {
+        if (!writers[msg.sender]) revert NotWriter();
+        _notScripted(carId);
+        if (b.brainKind[carId] != 0) {
+            // NN brain: reset = deterministic re-init from the stored seed
+            QBrainLib.initModel(b.nnW[carId], b.brainKind[carId], b.nnSeed[carId]);
+            return;
+        }
+        uint32[] storage states = b.qStates[carId];
+        for (uint256 i; i < states.length; i++) {
+            delete b.qTable[carId][states[i]]; // clears value + seen bit (Lever 2)
+        }
+        delete b.qStates[carId];
+    }
+
+    /// v1 NN brains: switch a car's Q-function representation. Any change
+    /// wipes learned state — tabular rows are cleared, and entering kind 1/2
+    /// initializes fresh small-random weights from `seed` (stored so
+    /// resetBrain can re-derive them deterministically).
+    function setBrainKind(uint256 carId, uint8 kind, uint32 seed) external {
+        if (!writers[msg.sender]) revert NotWriter();
+        _notScripted(carId);
+        require(kind <= 4, "kind");
+        uint32[] storage states = b.qStates[carId];
+        for (uint256 i; i < states.length; i++) {
+            delete b.qTable[carId][states[i]];
+        }
+        delete b.qStates[carId];
+        b.brainKind[carId] = kind;
+        if (kind == 0) {
+            delete b.nnW[carId];
+            delete b.nnSeed[carId];
+            return;
+        }
+        b.nnSeed[carId] = seed;
+        QBrainLib.initModel(b.nnW[carId], kind, seed);
+    }
+
+    /// NN twin of getBrain: packed weight words for UI policy rendering
+    /// (client runs the forward pass per cell to draw a heatmap).
+    function getNNBrain(uint256 carId) external view returns (uint8 kind, uint256[] memory words) {
+        kind = b.brainKind[carId];
+        words = b.nnW[carId];
+    }
+
+    /// Import packed weight words into an NN brain (brain tooling + tests).
+    /// The car must already be its target kind (call setBrainKind first) and
+    /// `words` must be exactly that kind's packed length. Mirrors getNNBrain on
+    /// the write side; never touched by the race path.
+    function setNNBrainWeights(uint256 carId, uint256[] calldata words) external {
+        if (!writers[msg.sender]) revert NotWriter();
+        _notScripted(carId);
+        uint8 kind = b.brainKind[carId];
+        require(kind != 0, "not nn");
+        (, uint256 nWords) = QBrainLib.paramsOf(kind);
+        require(words.length == nWords, "len");
+        uint256[] storage w = b.nnW[carId];
+        while (w.length > nWords) w.pop();
+        while (w.length < nWords) w.push(0);
+        for (uint256 i; i < nWords; i++) w[i] = words[i];
+    }
+
+    /// PROMOTE (research/p3-staging.md S2): grow a converged kind-2 movement
+    /// brain into a kind-3 (strafe-fire/JUMP) bud. The parent's features (W1) and
+    /// all four movement columns are frozen into the child BY CONSTRUCTION — only
+    /// the five new action columns ever train, gated by cfg.nnTrainMask (0x0F0
+    /// for the W3 strafe-fire columns 4-7, 0x100 for W4 JUMP column 8). Movement
+    /// argmax is preserved EXACTLY.
+    /// Parent must be kind 2; caller-gated like breedBrains. The child's prior
+    /// brain (tabular or NN) is wiped. `seed` is stored for resetBrain re-init.
+    function promoteBrain(uint256 parentId, uint256 childId, uint32 seed) external {
+        if (!writers[msg.sender]) revert NotWriter();
+        _notScripted(parentId);
+        _notScripted(childId);
+        require(b.brainKind[parentId] == 2, "parent kind");
+        int256[] memory dst = QBrainLib.promote(QBrainLib.load(b.nnW[parentId], 2));
+        // wipe the child's prior tabular rows, if any
+        uint32[] storage cst = b.qStates[childId];
+        for (uint256 i; i < cst.length; i++) delete b.qTable[childId][cst[i]];
+        delete b.qStates[childId];
+        b.brainKind[childId] = 3;
+        b.nnSeed[childId] = seed;
+        QBrainLib.initModel(b.nnW[childId], 3, seed); // size the storage array to 80 words
+        QBrainLib.flush(b.nnW[childId], dst, 3);      // overwrite with the promoted weights
+    }
+
+    /// PROMOTE3->4 (S-DM2, research/deathmatch.md #45): grow a converged kind-3
+    /// shooter into a kind-4 (DODGE-capable) bud. Every kind-3 feature (W1) and
+    /// all nine action columns are frozen into the child BY CONSTRUCTION — only
+    /// the new DODGE column 9 ever trains, gated by cfg.nnTrainMask (0x200). Every
+    /// kind-3 argmax (movement, fire, jump) is preserved EXACTLY. Parent must be
+    /// kind 3; caller-gated like promoteBrain. The child's prior brain is wiped.
+    function promoteToDodge(uint256 parentId, uint256 childId, uint32 seed) external {
+        if (!writers[msg.sender]) revert NotWriter();
+        _notScripted(parentId);
+        _notScripted(childId);
+        require(b.brainKind[parentId] == 3, "parent kind");
+        int256[] memory dst = QBrainLib.promote3to4(QBrainLib.load(b.nnW[parentId], 3));
+        uint32[] storage cst = b.qStates[childId];
+        for (uint256 i; i < cst.length; i++) delete b.qTable[childId][cst[i]];
+        delete b.qStates[childId];
+        b.brainKind[childId] = 4;
+        b.nnSeed[childId] = seed;
+        QBrainLib.initModel(b.nnW[childId], 4, seed); // size the storage array to 84 words
+        QBrainLib.flush(b.nnW[childId], dst, 4);      // overwrite with the promoted weights
+    }
+
+    /// On-chain forward pass for one observation — the NN brain-viewer read
+    /// path (policy heatmaps) and the research harness's probe.
+    function nnQRow(uint256 carId, uint32 hash) external view returns (int8[4] memory) {
+        uint8 kind = b.brainKind[carId];
+        require(kind == 1 || kind == 2, "use nnQRow9"); // kind 3 has a 9-wide row
+        int256[] memory m = QBrainLib.load(b.nnW[carId], kind);
+        uint256[] memory active = QBrainLib.activeFromHash(hash);
+        int256[4] memory qu;
+        if (kind == 1) {
+            qu = QBrainLib.forwardLinear(m, active);
+        } else {
+            int256[16] memory hh;
+            QBrainLib.forwardMLP(m, active, qu, hh);
+        }
+        return QBrainLib.toQRow(qu, kind);
+    }
+
+    /// kind-3 twin of nnQRow: the 9-action Q row (movement + strafe-fire + JUMP)
+    /// for one observation — brain-viewer read path and the S2 kernel probe.
+    /// A pure REPRESENTATION view: quantized over all 9 columns (full legal
+    /// mask). In-race selection additionally applies legalMask9, which this
+    /// position-free view cannot compute.
+    function nnQRow9(uint256 carId, uint32 hash) external view returns (int8[9] memory) {
+        require(b.brainKind[carId] == 3, "not kind3");
+        int256[] memory m = QBrainLib.load(b.nnW[carId], 3);
+        uint256[] memory active = QBrainLib.activeFromHash(hash);
+        int256[9] memory qu;
+        int256[16] memory hh;
+        QBrainLib.forwardMLP9(m, active, qu, hh);
+        return QBrainLib.toQRow9(qu, 0x1FF);
+    }
+
+    /// kind-4 twin of nnQRow9: the 10-action Q row (movement + strafe-fire + JUMP
+    /// + DODGE) for one observation. Representation view, quantized over all 10.
+    function nnQRow10(uint256 carId, uint32 hash) external view returns (int8[10] memory) {
+        require(b.brainKind[carId] == 4, "not kind4");
+        int256[] memory m = QBrainLib.load(b.nnW[carId], 4);
+        uint256[] memory active = QBrainLib.activeFromHash(hash);
+        int256[10] memory qu;
+        int256[16] memory hh;
+        QBrainLib.forwardMLP10(m, active, qu, hh);
+        return QBrainLib.toQRow10(qu, 0x3FF);
+    }
+
+    /// Breed a child brain from two parents — the Ghost-pack "molt" primitive,
+    /// later reusable for player pet breeding. Crossover: for every state either
+    /// parent knows, the child takes one parent's Q-row (seeded coin flip; rows
+    /// known to only one parent are inherited from that parent). Mutation: 15%
+    /// of rows get one action nudged by up to ±10 (mutatePct=15 normally;
+    /// 0 = exact clone, used when a probation-failed child falls back to a
+    /// copy of the champion).
+    /// Constants are MEASURED, not guessed (demo/analysis/breed.js + molt.js):
+    /// 28/28 children of converged parents stayed converged at 15% mutation,
+    /// but 17-25% of children in the evolving-pack setting are broken — so
+    /// callers MUST probation-test the child before fielding it.
+    /// The child's previous brain is wiped first.
+    /// @param inheritPct fraction of eligible rows the child KEEPS, in percent
+    ///        (100 = inherit every row = legacy behavior; e.g. 40 = each row is
+    ///        kept with p=0.4). The keep-roll is seeded per row exactly like the
+    ///        mutation roll, so breeding stays deterministic in (parents, seed).
+    ///        A partial inheritance is the "young-brain discount": the child
+    ///        starts from a THINNER version of the parents' union and must train
+    ///        the gaps in (see Breeding.sol / docs/BREEDING-DESIGN.md).
+    function breedBrains(uint256 parentA, uint256 parentB, uint256 childId, uint32 seed, uint8 mutatePct, uint8 inheritPct) external {
+        if (!writers[msg.sender]) revert NotWriter();
+        _notScripted(parentA);
+        _notScripted(parentB);
+        _notScripted(childId);
+        {
+            // NN brains breed unit-granular (whole hidden neurons / input
+            // columns), never by Q-row — weight-space row crossover is
+            // meaningless under permutation symmetry. All three cars must
+            // share one kind; inheritPct (young-brain row discount) has no
+            // weight analogue and is ignored for NN kinds in v1.
+            uint8 ka = b.brainKind[parentA];
+            if (ka != 0 || b.brainKind[parentB] != 0) {
+                require(ka == b.brainKind[parentB] && ka == b.brainKind[childId], "brain kind mismatch");
+                int256[] memory child = QBrainLib.breed(
+                    QBrainLib.load(b.nnW[parentA], ka), QBrainLib.load(b.nnW[parentB], ka), ka, seed, mutatePct
+                );
+                QBrainLib.flush(b.nnW[childId], child, ka);
+                return;
+            }
+            require(b.brainKind[childId] == 0, "brain kind mismatch");
+        }
+        // wipe the child
+        uint32[] storage cst = b.qStates[childId];
+        for (uint256 i; i < cst.length; i++) {
+            delete b.qTable[childId][cst[i]]; // clears value + seen bit (Lever 2)
+        }
+        delete b.qStates[childId];
+
+        _inheritRows(parentA, parentB, childId, seed, true, mutatePct, inheritPct);   // A's states (coin-flip vs B)
+        _inheritRows(parentB, parentA, childId, seed, false, mutatePct, inheritPct);  // B-only states
+    }
+
+    /// pass 1 (flipVsOther=true): iterate `from`'s states, coin-flip against
+    /// `other` where both know the state. pass 2: only states `other` lacks.
+    function _inheritRows(uint256 from, uint256 other, uint256 childId, uint32 seed, bool flipVsOther, uint8 mutatePct, uint8 inheritPct) internal {
+        uint32[] storage states = b.qStates[from];
+        for (uint256 i; i < states.length; i++) {
+            uint32 h = states[i];
+            if (!flipVsOther) {
+                if (b.qTable[other][h] & Q_SEEN_BIT != 0) continue;  // already handled in pass 1
+            }
+            // young-brain discount: keep this row with p = inheritPct/100. The
+            // roll is deterministic per (seed, h), a distinct salt from the
+            // mutation roll below, so a dropped row is dropped reproducibly.
+            if (inheritPct < 100 && pseudoRandom(mixSeed(seed ^ 0xA11CE, h), 100) >= inheritPct) continue;
+            int8[4] memory q;
+            if (flipVsOther && (b.qTable[other][h] & Q_SEEN_BIT != 0)) {
+                q = pseudoRandom(mixSeed(seed, h), 2) == 0 ? _unpackQ(b.qTable[from][h]) : _unpackQ(b.qTable[other][h]);
+            } else {
+                q = _unpackQ(b.qTable[from][h]);
+            }
+            // mutation: 15% of rows, one action nudged ±10
+            uint32 ms = mixSeed(seed ^ 0xBEEF, h);
+            if (mutatePct > 0 && pseudoRandom(ms, 100) < mutatePct) {
+                uint256 a = pseudoRandom(ms >> 8, 4);
+                unchecked {
+                    int256 v = int256(q[a]) + int256(uint256(pseudoRandom(ms >> 16, 21))) - 10;
+                    if (v > 127) v = 127;
+                    if (v < -128) v = -128;
+                    q[a] = int8(v);
+                }
+            }
+            b.qStates[childId].push(h);
+            b.qTable[childId][h] = _packQ(q);
+        }
+    }
+
+    /// Full brain dump for UI policy overlays. Q packed little-endian:
+    /// byte k of word = two's-complement q[k].
+    function getBrain(uint256 carId) external view returns (uint32[] memory hashes, uint32[] memory packedQ) {
+        uint32[] storage states = b.qStates[carId];
+        hashes = new uint32[](states.length);
+        packedQ = new uint32[](states.length);
+        for (uint256 i; i < states.length; i++) {
+            uint32 h = states[i];
+            hashes[i] = h;
+            int8[4] memory q = _unpackQ(b.qTable[carId][h]);
+            packedQ[i] = uint32(uint8(q[0])) | (uint32(uint8(q[1])) << 8) | (uint32(uint8(q[2])) << 16) | (uint32(uint8(q[3])) << 24);
+        }
+    }
+
+    /// contract.rs:1530-1591 — states seen, avg confidence, wall-preferring states
+    function brainStats(uint256 carId) external view returns (uint32 statesSeen, uint32 avgConfPct, uint32 wallStates) {
+        uint32[] storage states = b.qStates[carId];
+        statesSeen = uint32(states.length);
+        if (statesSeen == 0) return (0, 0, 0);
+        uint256 confSum;
+        for (uint256 i; i < states.length; i++) {
+            uint32 h = states[i];
+            int8[4] memory q = _unpackQ(b.qTable[carId][h]);
+            uint256 best;
+            int8 bv = q[0];
+            for (uint256 k = 1; k < 4; k++) if (q[k] > bv) { bv = q[k]; best = k; }
+            if (bv > 0) confSum += uint256(uint8(bv)) * 100 / 127;
+            if ((h >> (best * 4)) & 0xF == 0) wallStates++;
+        }
+        avgConfPct = uint32(confSum / statesSeen);
+    }
+}

@@ -105,6 +105,24 @@ Real addresses do not exist until after deploy — use `--verify` inline (above)
 forge verifies each contract automatically, or verify manually afterward. One line
 per contract, substituting the deployed address and its constructor-arg ABI-encoding:
 
+> **Linked libraries + BrainStore (EIP-170 split, 2026-09-27).** QRaceEngine
+> now links five libraries: QRaceRunner, QRulesV1, QRulesV1Duel, BrainLearner
+> and QRaceCkpt (research/rules-modules.md). forge deploys them from the
+> deployer key before the stack; their addresses are in the manifest.
+>
+> - Verify each library first; they take no constructor args.
+> - Then pass the links with `--libraries <path>:<Name>:<addr>`:
+>   - QRaceEngine: QRaceRunner, QRulesV1Duel, plus BrainLearner and QRulesV1
+>     in its initcode;
+>   - QRaceRunner: QRaceCkpt;
+>   - QRulesV1: QRulesV1Duel;
+>   - BrainStore: BrainLearner.
+> - The engine CREATES the BrainStore in its constructor, so there is no
+>   separate tx. Verify it at `engine.brainStore()` with constructor args
+>   `(address owner, address engine)`.
+> - The CREATE gas figures below predate the split; re-measure with a dry
+>   run. The engine's runtime is 11,123 B and its initcode 31,382 B.
+
 ```bash
 # Constructors with args need --constructor-args $(cast abi-encode "constructor(...)" ...)
 forge verify-contract <TRACKMANAGER_ADDR> src/TrackManager.sol:TrackManager --chain-id 1 --etherscan-api-key $ETHERSCAN_API_KEY   # no args

@@ -331,16 +331,23 @@ spec — a queue. Graduate items into real specs/issues when they get built.
 - **8-pet venues + co-op farm registered** (rulings #7/#8/#10) via
   script/ContentBuilder.sol from RegisterWorlds.s.sol; venue presets are
   write-once WagerEscrow.registerVenue (PAIRMERGE maxTicks 60).
-- **PENDING (edits refused by the session's permission classifier, need a
-  human/coordinator pass)**: (a) script/Deploy.s.sol + DeployMainnet.s.sol
-  wiring for the new constructors (Treasury/USDC, Genesis(engine, game,..)
-  + game.setGenesis, WagerEscrow 4-arg, Breeding/WorldCampaign/
-  GhostChallenge usdc+treasury, game.setTreasury, treasury.setRecorder(
-  worldLoops)); (b) src/WorldLoops.sol: the Treasury Monday hook
-  (setTreasury set-once + recordDailyFinisher on an achieved daily) and
-  harvest-aware EVENT_COUNT daily scoring (use WorldCampaign.eventTally);
-  (c) test/WagerEscrow.t.sol: two assertions still encode the old
-  creatorless->RevenueDistributor rake.
+- **PENDING -> mostly DONE (2026-09-27, owner unblocked)**: (b) WorldLoops
+  Treasury hook (set-once setTreasury; recordDailyFinisher on an achieved
+  daily) + EVENT_COUNT dailies scored by WorldCampaign.eventTally (W6 Farm
+  may now registerDaily) — test/WorldLoops.t.sol +4; (c) WagerEscrow.t.sol
+  creators-only expectations — green. STILL PENDING (a) deploy-script
+  wiring, held for the engine-split lane (see runbook).
+- **Chunked tournament settlement + refund timeline (2026-09-27)**:
+  WagerEscrow.crankTournament(id, maxTicks) (permissionless; Locked ->
+  beginRace -> Racing -> stepRace chunks -> finishRace + pay) against the
+  IResumableRace spec in WagerEscrow.sol — the ENGINE DOES NOT IMPLEMENT IT
+  YET (Sim is memory-only inside runRace); tested vs a mock wrapping the real
+  engine (test/WagerEscrowChunked.t.sol: same winner + payouts as single-tx
+  settle). Refund timeline: creator sets refundAfter at create ([1d, 90d],
+  default 7d); refundTournament is permissionless after it for any
+  Open/Locked/Racing pot. Heat alternative measured: 4-NN-car heat settle
+  13.1M / 13.5M / 8.5M (GOOWEAVE/BOOSTGLIDE/PAIRMERGE) vs 30.2/34.7/19.4M
+  for the 8-car race.
 
 - **Community campaign + Inverted Ghost as a world toggle (2026-09-27)**
   (owner direction: "IG challenges should just be a toggle for worlds").
@@ -349,11 +356,18 @@ spec — a queue. Graduate items into real specs/issues when they get built.
     (curriculum) worlds that inherit the open world's trial.
   - src/CommunityCampaign.sol is the registry's play consumer. It reuses
     the WorldCampaign mechanics through the new src/CampaignLib.sol.
-  - src/InvertedGhost.sol holds the GhostSpec. TIME_BAR is live, SCRIPTED
-    is approved but waits on the engine, and BRAIN is built but disabled.
+  - src/InvertedGhost.sol holds the GhostSpec. TIME_BAR and BRAIN are
+    live; SCRIPTED is approved but waits on the engine.
   - It also holds the pot, funded by CDT/BYTES bud fees net of the
-    poster's capped owner fee, with no deadline. First to certify wins;
-    the leaderboard ranks fewest races.
+    poster's owner fee (no cap), with no deadline and a per-IG scored-
+    attempt cap. First to certify wins.
+  - Two leaderboard filters: fewest races per certifying bud, and fewest
+    cumulative races per entry.
+  - TIME_BAR bars: pick them with the calibration sim
+    (test/CalibrateTrialSim.t.sol); the on-chain sanity band is
+    CampaignLib.barSane.
+  - src/CommunityLoops.sol: fee-funded dailies for normal community
+    worlds. They never mint.
   - Community budding is free (no faucet). Any faucet later wired to
     community worlds must bring its own sybil gate.
   - Pending (other lanes): migrate WorldCampaign onto CampaignLib, and add
@@ -361,8 +375,63 @@ spec — a queue. Graduate items into real specs/issues when they get built.
   - UI queue:
     - Show an entry world as "curriculum by X vs Y's ghost".
     - Show the pot, the fee asset and amount, and the owner-fee %.
+    - Show both leaderboard filters.
+    - Show the world's daily pool and today's budget.
     - Show the leaderboard (first to fell, fewest races).
     - Show the copied-entry flag.
+
+## EIP-170 split + rules modules (2026-09-27, engine lane)
+
+- **QRaceEngine was 59,742 B runtime (EIP-170 limit 24,576): undeployable
+  on mainnet.** It is now split by role. The design memo is
+  research/rules-modules.md.
+  - BrainStore: the permanent brains, plus the linked BrainLearner (the TD
+    pass, run in the store's own storage).
+  - Versioned rules modules: v1 = QRulesV1 + QRulesV1Duel. They are
+    STATICCALLed once per race with the race state as a raw memory image.
+  - QRaceRunner: orchestration.
+  - QRaceEngine: auth, the permissionless rules registry, per-car rules
+    binding, LastRace, and every old selector (brain views/ops are
+    forwarded verbatim).
+  - Largest runtime is QRulesV1 at 23,524 B. Engine initcode is 31,382 B.
+- **Byte-exactness.** All 8 DemoParity dumps are byte-identical to the
+  pre-split Solidity (`cmp` of test/parity/out/*.jsonl), and
+  `node test/demo-parity.js` is 8/8 byte-exact.
+- **Other checks.** All 34 pre-split selectors and the RaceReplay topic
+  are unchanged. On the snapshot tree (HEAD-equivalent tests) the default
+  suite passed 336/336: 326 existing + 10 new in test/RulesModules.t.sol.
+- **Gas vs pre-split, same seeds:**
+
+  | Test | Change |
+  | --- | ---: |
+  | test_pbp_positions_valid | +0.9% |
+  | test_game_flow | −2.1% |
+  | test_learning_improves_finish | −2.3% |
+  | TrackCeiling max-cells | −1.4% |
+  | Whole matched suite | +0.45% |
+
+  Outliers:
+  - DuelGame.t.sol bars (the duelOnce measurement harness): +46–116%.
+    Each duelOnce now reads both duel brains whole from the BrainStore
+    and commits them back. This is not on the race path.
+  - Small ReplayMode tests: +9–12%. They deploy the engine inside the test
+    body, and the constructor now also creates the BrainStore.
+- **Owner-directed additions in the same lane:**
+  - Permissionless rules registry with a per-car version binding and a
+    write gate. Invariant test: `test_other_version_never_writes_a_v1_pet`.
+  - Data-described action heads: `registerKind`, `promoteHeads`.
+  - SCRIPTED brain kind (255): `registerScriptedCar`, `validateScript`,
+    and a per-round duel stream after 0xFF. These are the interface for
+    InvertedGhost's SCRIPTED kind.
+  - Resumable races (beginRace / stepRace / finishRace = IResumableRace).
+    Bit-identical to runRace at chunk sizes 1, 7 and all
+    (test/ResumableRace.t.sol). Non-training races only. An 8-NN GOOWEAVE
+    race costs 31.9M one-shot; in 20-tick chunks the largest call is 11.2M
+    (5 steps).
+- **Follow-ups** (see the runbook section "EIP-170 contract size + rules
+  modules"):
+  - World pinning of rules versions in WorldCampaign/WorldRegistry.
+  - Learner width generalization before the mainnet BrainStore deploys.
 
 ## Known flakes
 
