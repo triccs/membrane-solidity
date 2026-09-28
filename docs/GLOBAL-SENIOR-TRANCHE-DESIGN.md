@@ -33,7 +33,7 @@ exits reverting `AssetInOnboarding`.
 | Revenue (`addRevenue(a, senior)`) | Same `s_a : E_a` split — a tranche earns exactly where it bears loss. Swap fees: `(GLOBAL_SENIOR,false)` is an ordinary entry in `distributeSwapFees`. |
 | Exit | `exitVault([GLOBAL_SENIOR],[false],[vt],withdrawAs)`. Never intent-gated, never onboarding-locked. |
 | Yield claim | Appreciation compounds into the GS share price (realized on exit, like every tranche); haircut refills via `claimRefill(GLOBAL_SENIOR)`. |
-| Onboarding (G2) | GS does **not** cover an asset during its 90-day window and is therefore never locked by one; coverage switches on automatically at window end (the asset's revenue weight accrues from day one, so it is covered immediately at graduation). The onboarding borrow cap (`trancheTotalStaked`) keeps excluding GS. **OPEN (O-GS-3)** — this is a design choice the ruling did not state; confirm. |
+| Onboarding (G2) | GS does **not** cover an asset during its 90-day window and is therefore never locked by one; coverage switches on automatically at window end (the asset's revenue weight accrues from day one, so it is covered immediately at graduation). The onboarding borrow cap (`trancheTotalStaked`) keeps excluding GS. **RULED 2026-09-28 (O-GS-3):** owner confirmed — coverage starts at window end. |
 | Pre-existing bug fixed on the way | Senior refill **over-claim after a top-up** (review finding #3): `claimRefill` snapshotted lazily from the CURRENT balance, so a pre-haircut holder who deposited more before claiming was paid on the inflated balance, draining other claims' escrow. The q-racing sink tops up on every crank, so GS would have hit it by accident. Fixed: materialize snapshots before any senior share mint + a per-epoch paid clamp. |
 | Decimals (G1) | **Real defect, fixed in-Transmuter** (option O2 of `docs/PAIRED-ASSET-DECIMALS-DESIGN.md`): an immutable `pairedScale = 10**(dec(CDT) − dec(paired))`; all tranche accounting is in CDT (18-dec) units; every CDT↔paired crossing inside `Transmuter.sol` converts. Vault-side sites (O4) remain OPEN. |
 | New governance params | **None.** No setter, no config field — the N2 design-review gate for params is not triggered. New CAPITAL_LOSS_SURFACE rows are added anyway for the new capital-bearing surface (§7). |
@@ -304,11 +304,11 @@ Why GS must not cover onboarding assets:
 3. **It is still "automatic".** The ruling's "covers it too, without the
    depositor re-entering" is satisfied at graduation with zero transactions.
 
-**OPEN (O-GS-3), raised by review #8:** the ruling says GS covers an asset
-"when a new asset is onboarded"; this design starts coverage at the END of the
-90-day window. The alternative (cover from listing, capped, without locking GS)
-would let GS take onboarding revenue while free to exit when locked explicit
-capital cannot — the exclusion is recommended, but it is a choice to confirm.
+**RULED 2026-09-28 (O-GS-3, raised by review #8):** the owner confirmed the
+onboarding exclusion — GS coverage of a new asset starts at the END of its
+90-day window. (Rejected alternative: cover from listing, capped, without
+locking GS — GS would take onboarding revenue while free to exit when locked
+explicit capital cannot.)
 
 The q-racing sink's flag 3 disappears: the sink holds one GS position and no
 asset list, so no asset's window can block its harvest.
@@ -419,7 +419,10 @@ owned by `membrane-launch-campaign`; this change adds ~5% to that deficit.
 `TransmuterSenioritySink` drops its asset list: `deposit` calls
 `enterVault(this, 0, amount, [], [], [], 0)`; `claimYield` reads one position
 `userStakeCdt(this, GLOBAL_SENIOR, false)` against one principal (now in CDT
-units, i.e. `amount × pairedScale`) and burns the excess shares once. Flags 1–3
+units, i.e. `amount × pairedScale`) and burns the excess shares once;
+`reinvestRefill` re-enters a CDT haircut refill without raising principal.
+Constructor `(transmuter, usdc, treasury)` — CDT is read from the Transmuter.
+LANDED on `claude/nice-fermat-qh18kf` as `d68d0832` (+ `a37fb61f`). Flags 1–3
 in its header are resolved; flag 4 (points) is unchanged.
 
 ## 11. Adversarial review (2026-09-27) — findings and disposition
@@ -436,7 +439,7 @@ against the base contracts. Every finding, and what happened to it:
 | 5 | Medium (pre-existing) | `distributeSwapFees` partial lists let callers repeatedly re-split the omitted tranche's share among covered tranches — GS, likely the largest, can be starved. | **Not fixed here — OPEN (O-GS-5).** Existing tests pin partial-list behaviour (`test_distributeSwapFees_repeatedPartialCallsConserveThePot`) as intended; the fix (require full coverage, or a global fee-per-stake index) changes that remediated surface and needs a ruling. Flagged prominently in the NatSpec. |
 | 6 | Medium (pre-existing) | `claimRefill`/`_materializeSeniorSnapshots` 64-epoch cursor caps can strand refills. | **Partially mitigated** (epoch clamp bounds over-payment); stranding needs > 64 haircut epochs on one key. **OPEN (O-GS-6)**, not GS-specific. |
 | 7 | Low | Memo said both tranches are drained in the residual branch; GS is not. | **Corrected** (§4.1). |
-| 8 | Low | Excluding onboarding assets is a new decision, not the ruling's text. | **Marked OPEN (O-GS-3)** (§5). |
+| 8 | Low | Excluding onboarding assets is a new decision, not the ruling's text. | **RULED 2026-09-28 (O-GS-3)** — exclusion confirmed; was marked OPEN (§5). |
 | 9 | Low | Tithe-ledger π never resets on a tranche that is never wiped; full GS wipe possible when one asset holds all weight (H8 resurrection). | **Registered** (KBD) — H8 is the deferred per-generation share-supply redesign; GS inherits it exactly as every tranche does. |
 | 10 | Low | Decimals crossings: STEP 4b `pairedAfter`, the exit shortfall guard, the PROPORTIONAL clamp; `cumulativeVolume` mixes units. | First three **converted** (tests pin them); `cumulativeVolume` is an unread analytics tape — **left, noted**. |
 | 11 | Nit | With `collateral_contract == 0` the validity gate fails open, so `(GLOBAL_SENIOR, …)` could be named directly. | **Accepted** — test-fixture configuration only; production wiring is asserted by the deploy conformance gate. |

@@ -1607,8 +1607,8 @@ Memo: `docs/GLOBAL-SENIOR-TRANCHE-DESIGN.md`. CAPITAL_LOSS_SURFACE §GS.
   Don't flag "new asset uncovered until its first revenue" or "equal assets weighted
   unequally".
 - **GS never covers an onboarding asset and is not in `trancheTotalStaked`** (the onboarding
-  borrow cap). A GS exit is never intent-gated or onboarding-locked. (OPEN O-GS-3: owner to
-  confirm coverage starts at window end.)
+  borrow cap). A GS exit is never intent-gated or onboarding-locked. (RULED 2026-09-28,
+  O-GS-3: owner confirmed coverage starts at window end — do not re-flag.)
 - **Explicit seniors can exit before a visible loss and leave GS first in line.** Senior
   tranches are liquid by design; GS's loss per event is capped at `E_a` regardless. (OPEN
   O-GS-4: optional post-graduation ramp.)

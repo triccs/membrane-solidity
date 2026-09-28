@@ -1303,10 +1303,12 @@ Rejected: debt weights (`totalBorrowedAgainst` is decremented before the
 cascade reaches the senior step); full-notional "reinsurance" (N× leverage);
 a separate GS ledger (duplicates the epoch machinery — the sentinel key reuses it).
 
-Filed, NOT fixed (need rulings): O-GS-1 GS repay/transfer; O-GS-3 coverage
+Filed, NOT fixed (need rulings): O-GS-1 GS repay/transfer; O-GS-3 (RULED 2026-09-28: exclusion confirmed) coverage
 start at window END (confirm); O-GS-4 post-graduation ramp; O-GS-5
 `distributeSwapFees` partial lists re-split the omitted tranche's share
 (pre-existing, amplified — GS likely the largest tranche); O-GS-6 64-epoch
 cursor stranding (pre-existing). Vault-family decimals (O4) still OPEN.
-q-racing sink rewrite is `docs/patches/q-racing-sink-global-senior.patch`
-against `claude/nice-fermat-qh18kf` — NOT pushed there (not this lane's branch).
+q-racing sink rewrite LANDED on `claude/nice-fermat-qh18kf` (`d68d0832`, owner
+approved 2026-09-28); constructor is now `(transmuter, usdc, treasury)`.
+2026-09-28 rulings: O-GS-3 confirmed. O-GS-1/4/5/6 → one follow-up task;
+all decimals work (vault families, paired > 18-dec, non-1:1 peg) → a separate task.

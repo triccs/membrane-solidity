@@ -188,8 +188,8 @@ this rule. Coverage of the asset begins automatically at
 `onboarding_window_end`, sized by the senior revenue the asset paid meanwhile.
 Rationale: onboarding is permissionless, so locking untranched capital during
 any asset's window would let anyone keep it locked forever; and only capital
-that opted into the asset backs it during the window (§3). OPEN O-GS-3: owner
-to confirm.
+that opted into the asset backs it during the window (§3). RULED 2026-09-28
+(O-GS-3): owner confirmed.
 
 ---
 
