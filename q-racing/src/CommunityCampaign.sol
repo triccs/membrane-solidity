@@ -130,13 +130,19 @@ contract CommunityCampaign {
     uint256 public constant SLOTS = 9;
     uint256 public constant TRIAL_RACES = 8;
     uint32 public constant TRAIN_CAP_PER_TX = 16;
-    /// BRAIN-kind ghost trial: the bud must WIN at least
-    /// this many of the TRIAL_RACES head-to-head races (rank 0 vs the ghost) AND
+    /// BRAIN / SCRIPTED ghost trial: the bud must WIN at least this many of the
+    /// TRIAL_RACES head-to-head (no-contact) races (rank 0 vs the ghost) AND
     /// meet the world's bar. TIME_BAR ghost trials use the bar alone.
-    /// 6/8 (75%) — UNMEASURED; flagged for owner calibration (a bud exactly as
-    /// strong as the ghost passes ~14% per attempt; there is no scored-attempt
-    /// cap — the bar is picked from the calibration sim's difficulty range).
-    uint32 public constant GHOST_WINS_NEEDED = 6;
+    /// 8/8 — MEASURED 2026-09-28 (research/inverted-ghost.md §10,
+    /// test/GhostPassRuleSim.t.sol, #32 grind, 4 arms x 5 seeds x 40 attempts x
+    /// 8 ghosts): the bar is what grind-proofs against luck arms (with it,
+    /// every bar-failing arm-seed passed 0/40 at EVERY k); k decides whether
+    /// "certified" means "beats the ghost". With free unlimited attempts, 6/8
+    /// let a bar-passing bud that loses most races to the ghost certify within
+    /// 40 attempts (up to 12.5% per attempt, 99.5% within 40); 8/8 cuts that
+    /// to <= 0.4% per attempt while buds that win >= 75% of races still pass
+    /// 61% of attempts on average (worst 15%, ~7 free attempts).
+    uint32 public constant GHOST_WINS_NEEDED = 8;
     /// Blocks between commitGhostTrial and the seed block (WorldLoops/PocketGP 4).
     uint64 public constant GHOST_TRIAL_DELAY = 4;
 
@@ -439,7 +445,8 @@ contract CommunityCampaign {
     /// the posted GhostSpec kind (TIME_BAR: solo vs the bar; BRAIN: bud car 0 vs
     /// the frozen ghost car 1). The seed is derived from blockhash(targetBlock),
     /// unknowable when the bud was frozen. Certifies iff the mean meets the
-    /// world's bar (and, for BRAIN, the bud wins >= GHOST_WINS_NEEDED races). A
+    /// world's bar (and, for BRAIN / SCRIPTED, the bud wins >= GHOST_WINS_NEEDED
+    /// no-contact head-to-head races). A
     /// certification is reported to InvertedGhost for scoring.
     /// If the seed block aged out of the 256-block window, re-arms instead.
     function settleGhostTrial(address player, uint32 worldId, uint8 slot)

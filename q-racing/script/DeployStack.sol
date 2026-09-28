@@ -66,7 +66,7 @@ import {TrackData} from "./TrackData.sol";
 ///
 ///         NOT SET here (by design): treasury.setSink — the Membrane Transmuter
 ///         is not live; once it is, deploy TransmuterSenioritySink(transmuter,
-///         usdc, treasury, onboardedTrancheAssets[]) and call
+///         usdc, treasury) — untranched GLOBAL SENIOR, no asset list — and call
 ///         treasury.setSink(adapter) (SET-ONCE, owner). Until then USDC fees
 ///         simply accrue in the Treasury (crank/harvest are no-ops).
 abstract contract DeployStack is Script {

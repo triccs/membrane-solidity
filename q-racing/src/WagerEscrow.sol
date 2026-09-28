@@ -99,8 +99,11 @@ interface IWorldRulesView {
 ///         `alive` bitfield — NOT rank, which reflects track progress at
 ///         elimination, not survival), EVENT_COUNT by highest tally
 ///         (getLastRaceHarvest). Ties return each party's stake (no winner => no
-///         rake); the tournament ladder breaks ties by the engine's own
-///         deterministic ordering (ELIMINATION: survival then hits then index).
+///         rake); a TIED bracket match is decided by a best-of-3 duel of the
+///         two frozen clones (owner ruling 2026-09-28; see settleMatch). NB
+///         breedBrains copies no duel brain, so frozen clones duel with blank
+///         brains today: the tie-break is deterministic and settler-proof but
+///         plays as a seeded fair bo3 until duel brains are cloned.
 ///
 /// ── Escrow safety ──────────────────────────────────────────────────────────
 ///         Stakes are escrowed by BURN at commit and re-MINTED on payout/refund
@@ -661,7 +664,8 @@ contract WagerEscrow {
     }
 
     /// SETTLE one bracket match (PERMISSIONLESS): the two frozen clones race
-    /// 1v1 on the content (the 1v1 wager race; ties break by a seeded coin),
+    /// 1v1 on the content (the 1v1 wager race; a tie is broken by a best-of-3
+    /// duel of the two frozen clones — see the TIE-BREAK note in the body),
     /// seeded by the round's future blockhash + the match index — fully fixed
     /// before anyone could know it, so who settles and in what order cannot
     /// change any outcome. Re-arms the round if its seed block aged out of the
@@ -683,7 +687,16 @@ contract WagerEscrow {
         uint256 seed = uint256(keccak256(abi.encodePacked(bh, id, t.round, k)));
         Entrant[] storage es = tourEntrants[id];
         (uint8 widx, bool tie) = _race2ids(es[m.a].frozen, es[m.b].frozen, t.content, t.rules, uint32(seed));
-        if (tie) widx = uint8((seed >> 32) & 1);
+        // TIE-BREAK (owner ruling 2026-09-28): a best-of-3 DUEL between the two
+        // frozen clones' duel brains in the content's duel game (engine
+        // duelOnce, bo3 on: first to 2 decisive RPS rounds / Lane Blotto's own
+        // first-to-3; drawn rounds re-throw; cap -> seeded coin), seeded from
+        // the same committed match seed, noLearnMask 3 (neither clone learns).
+        if (tie) {
+            widx = engine.duelOnce(es[m.a].frozen, es[m.b].frozen, uint32(seed >> 32), t.content.duelGame, true, 0, 0, 3, 0, 0)
+                ? 0
+                : 1;
+        }
         m.winner = widx == 0 ? m.a : m.b;
         m.done = true;
         t.matchesLeft--;
