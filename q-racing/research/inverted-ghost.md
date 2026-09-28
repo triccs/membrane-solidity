@@ -681,6 +681,80 @@ daily achiever             <- a bounded slice of the pot (paid in claimDaily)
   here) recovers at most one fee per day.
 - Tests assert BYTES `totalSupply` is unchanged across the whole flow.
 
+### 9.1 Dailies v2: today's maze, a daily ghost, a ghost tier (2026-09-28)
+
+The v1 daily above was too easy. It raced one of the world's own
+already-trained rungs, SOLO, and paid for a finish. `DailiesTerms` now also
+fixes the daily RACE, at creation and immutably. The fields are appended,
+so every existing terms struct still reads as the legacy daily.
+
+**`maze` (a `DailyMazeSpec`).**
+- A fresh maze is generated on-chain every day in the world's style:
+  size 7..13, junction density, goo, boosts, and the world's own class tiles
+  on or beside the driving line (crates, hurdles, item -> deposit, plots, one
+  reserved class).
+- Every placed class must be DECLARED in the world's
+  `ModeSpec.tileClasses`. Carry tiles need `carryEnabled`, and an
+  EVENT_COUNT world's tallied class must be on the maze. Otherwise the
+  registration reverts with `BadDailies`.
+- `WorldDailyMaze` rolls it once per DAILIES world per day from (space 2,
+  world, day). The roll is permissionless through `CommunityLoops.rollDaily`
+  or the first claim of the day.
+- It must be solvable (addTrack's BFS) and pass the class-aware aliasing
+  check (best of 6 seeds). An entry world races its open world's maze. If
+  no valid maze exists that day, or `w == 0`, the daily falls back to the
+  legacy rung rotation.
+
+**`ghostKind`.**
+- `DG_NONE` (0): solo daily, base tier only.
+- `DG_WORLD` (1), IG ENTRY worlds only (dailies belong to the entries
+  since the per-entry ruling; an open world has none): the entry's open
+  world's posted BRAIN ghost (`ig.ghostTrialOf(parent)`). A TIME_BAR or
+  SCRIPTED IG has no car, so the daily runs solo.
+- `DG_BRAIN` (2): an exact frozen clone of one of the creator's community
+  buds, taken ONCE (`snapshotDailyGhost`, creator-only, set-once, bound to
+  the world's rules pin, id domain "CL.dghost"). Until it is taken, the
+  daily runs solo.
+- **No SCRIPTED daily ghost.** A script is track-specific and the track
+  changes daily. A per-day BFS-generated script would be unbeatable with no
+  contact (§10.3, S0) and a duel coin with contact (§10.2). The dailies race
+  with contact, as the owner asked.
+
+**The race.**
+- Head-to-head, contact ON, D17 Lane Blotto, bud eps 4 vs ghost eps 3.
+- Both duel brains are frozen: the shared ghost is never mutated, and
+  retries replay identically.
+
+**`ghostMultBps` (10_001..30_000 with a ghost, 0 without).**
+- The GHOST tier (finish ahead of the ghost, or STRICTLY more events for
+  EVENT_COUNT) pays the §9 formula with the slice AND `claimCap` scaled by
+  `ghostMultBps`.
+- It pays in total: claiming it after the base pays the difference
+  (`tierPayoutFor(pot, claimBps, claimCap, mult, alreadyPaidToday,
+  budgetLeft)`).
+- Each tier is paid once per wallet per dailies world per day. Everything
+  is still paid only from the pot; nothing is minted.
+- With the 2026-09-27 cap (claimCap = budFee), a sybil wallet recovers at
+  most `mult x budFee` per day.
+
+Measured (test/CommunityDailyV2.t.sol, 7 tests):
+- Pot 100_000, 1% per achiever, ghost 2x. The base pays 1_000. Then,
+  against the snapshot ghost, the ghost tier pays 980: 2% of the now 99_000
+  pot, minus the 1_000 already paid, for 1_980 in total. The next day the
+  ghost tier alone pays 2%. BYTES supply is unchanged.
+- The IG's BRAIN ghost as the daily ghost: an entry bud beats it and is paid
+  1.5x from the ENTRY's own pot (per-entry dailies, registerEntryWorldFull).
+
+Flags (DEV-NOTES "World + community dailies v2"):
+- Difficulty is uncalibrated.
+- ~~Contact-on duels are blank-brain coins.~~ Resolved: clones and buds
+  inherit duel brains (§10 flag b), so the daily duel reflects trained skill.
+- Items and plots are contested between the two cars.
+- Same-day memorization: copy the maze into a private world, certify, then
+  `budFromBud`.
+- The maze spec is optional (`w == 0` keeps the easy daily). Should it be
+  mandatory?
+
 ## 10. Head-to-head ghost pass rule: MEASURED (2026-09-28)
 
 Owner ask: the BRAIN and SCRIPTED ghosts certified a challenger with an

@@ -482,19 +482,256 @@ spec — a queue. Graduate items into real specs/issues when they get built.
     bps and refund window; enter; bracket view; permissionless settle that
     earns the tip; refund; cancel). An anvil/demo dev helper fills seats with
     bots on the other local accounts, fielding the Genesis founder brains.
-- Seams for in-flight contract lanes (swap in ONE place at merge):
-  - `submitEntryWorld`: the provisional
-    registerEntryWorldFull(uint32,uint256[],string,DailiesTerms) selector.
-    It falls back to registerEntryWorld and the open world's shared dailies
-    when that selector is not deployed.
-  - `postGhostChallenge` + `barFromDifficulty`: difficulty is entered as a
-    multiple of the trial's best time. Today it is folded into the world's
-    bar at registration.
+- Seams for in-flight contract lanes (swapped at the 2026-09-28 merge, see
+  "Merge: learners + dailies v2" below — no fallbacks remain):
+  - `submitEntryWorld`: registerEntryWorldFull (0x65c186d7, with the v2
+    DailiesTerms).
+  - `postGhostChallenge`: postChallenge (0x6fa3bdf8, GhostSpec.multipleBps).
   - The ghost-trial win rule is READ from CommunityCampaign.GHOST_WINS_NEEDED
     (8/8 since 3d52fc3a). The demo mirrors 8/8 + GHOST_NO_CONTACT_TILES 255.
 - Known gap: WagerEscrow.Content has no carry or tile-class fields, so
   brackets can't race W5 (carry) or W6 (plots). The picker offers only
   FINISH_ORDER content: W1 to W4 tracks and community worlds.
+
+## World + community dailies v2 (2026-09-28, owner-approved goal)
+
+The problem: world dailies (WorldLoops) and community dailies
+(CommunityLoops) raced ONE of the world's own, already-trained rung tracks,
+SOLO, and paid for simply finishing (or for >= 1 event). The PocketGP shared
+daily was the model: a fresh on-chain maze each day, raced head-to-head
+against a ghost, with a double payout for beating it. That model is now built
+for every world.
+
+**Daily maze per world, in the world's style.**
+- `src/DailyMazeSpec.sol` defines `DailyMazeSpec`: size (7..13), junction
+  density (openPct 25..60), goo (anywhere or beside the line only), boosts,
+  and the world's own class tiles (crates, hurdles, items + deposits, plots,
+  and one reserved inert class). `DailyMazeLib.validate` is the one gate for
+  both registration surfaces.
+  - Items and deposits come as a pair and need `carryEnabled`.
+  - An EVENT_COUNT world must be able to score: a deliver world needs items,
+    a harvest world needs plots, a smash world needs crates.
+  - A community world may place only classes it DECLARED in its ModeSpec. A
+    campaign world may also use the always-live crate and hurdle rows (W3 and
+    W4 predate declared classes).
+- `src/WorldMazeGen.sol` reuses MazeGen's carve, braid, open-up, starts and
+  finish passes verbatim. Their visibility changed from private to internal
+  and nothing else changed, so the PocketGP daily is byte-identical
+  (`test/DailyMazeGolden.t.sol` pins digests captured before the change).
+  Placement then works along the DRIVING LINE (the shortest path from the
+  better of the two race starts):
+  - Items, deposits, crates and hurdles are spread evenly along the line,
+    at least 3 cells apart, in the order item, deposit, crate, hurdle. So
+    every deposit has an item before it on the line.
+  - Crates go on straight runs. Hurdles go on straight 1-wide corridors with
+    road on both ends of the jump.
+  - Boosts use the MazeGen straight-run rule and stay clear of barriers.
+  - Plots and reserved tiles go BESIDE the line. Venturi goo is off-line
+    only.
+- Admissibility (`ClassMaze.analyze`):
+  - `solvable` is addTrack's own BFS (crates passable, hurdles crossed by
+    jump edges). It runs BEFORE addTrack, so a bad candidate is skipped
+    instead of reverting the roll.
+  - Aliasing uses the engine-exact hash (crates and hurdles observe as
+    walls) and optimal-ACTION sets (4 moves plus a jump bit per direction).
+    On plain mazes it equals Learnability.aliasPct (pinned).
+  - The O(m²) pair scan was replaced by an O(m) grouped scan (pinned
+    equal). It was the dominant cost: 1.5M instead of 2.3M per 13x13
+    candidate, and Learnability's scan costs 3.3-4.1M on the same maze.
+- `src/WorldDailyMaze.sol` rolls the maze. It keeps the best of 6 seeds,
+  stopping at alias <= 25. The seed is `keccak("maze-runners-world-daily",
+  space, worldId, day, attempt)`, with space 1 = campaign and 2 = community.
+  - The maze is stored once per (roller, world, day), so the first caller
+    pays the gas.
+  - If no candidate is valid, the day is stored as FAILED and the loops fall
+    back to the legacy rung. A bad spec can never brick a daily.
+  - Rollers are owner-approved (WorldLoops and CommunityLoops). Players roll
+    permissionlessly through `rollDaily` or through the first `claimDaily`
+    of the day.
+  - One generator serves every world family, because the family is data. It
+    is 11,856 B, so no per-family contract is needed.
+
+**Ghost + race** (`src/DailyRaceLib.sol`).
+- The race is head-to-head with contact ON (legacy contention) and D17 Lane
+  Blotto. The bud runs at eps 4 and the ghost at eps 3 (PocketGP's daily
+  ghost base; worlds have no weather).
+- noLearnMask 3 freezes both duel brains. The ghost is shared, so player B
+  faces the same ghost as player A. A retry replays the identical race
+  (block-stable seed, frozen brains), so only training the bud changes the
+  result.
+- Campaign ghost: `registerDailyGhost(world, carId, enabled)`. If none is
+  registered, the daily races the registered wager ghost. Mode worlds are
+  allowed, because a daily is not a wager. With no ghost, the daily is the
+  legacy solo race with a byte-identical cfg.
+- Community ghost: `DailiesTerms.ghostKind`:
+  - NONE.
+  - WORLD (IG ENTRY worlds only, since dailies belong to the entries after
+    the per-entry ruling): the entry's open world's posted BRAIN ghost. A
+    TIME_BAR or SCRIPTED IG has no car, so the daily runs solo.
+  - BRAIN: a frozen exact clone of one of the creator's community buds,
+    taken ONCE via `CommunityLoops.snapshotDailyGhost` (creator-only,
+    set-once, bound to the world's rules pin). Until it is taken, the daily
+    runs solo.
+- SCRIPTED is rejected for dailies. Scripts are track-specific, and the only
+  way to have one would be a per-day generated BFS script. Measured in
+  inverted-ghost.md §10, a time-optimal script is UNBEATABLE without contact
+  (2 wins in 1,600 races). With contact, which dailies use, it is a
+  start-cell duel coin (~54% for every finishing arm). A slowed script is
+  just a time bar, which is what the base tier already is.
+
+**Tiers.**
+- Base tier: finish (racing) or >= 1 tallied event (EVENT_COUNT).
+- Ghost tier:
+  - FINISH_ORDER: finish AND rank 0 (two DNFs pay nothing, pinned).
+  - ELIMINATION: rank 0.
+  - EVENT_COUNT: STRICTLY more events than the ghost, from per-car tallies.
+- The ghost tier INCLUDES the base: claiming it after the base pays only
+  the difference. Each tier is paid once per wallet per world (per dailies
+  world, for community worlds) per day.
+- Campaign dailies mint `dailyReward` for the base tier and
+  `GHOST_TIER_MULT` = 2x in total for the ghost tier.
+- Community dailies pay from the pot. The ghost tier is the base formula
+  (slice AND claimCap) x `ghostMultBps` (10_001..30_000), minus what was
+  already paid today, capped at the day budget. Nothing is minted (pinned by
+  totalSupply).
+
+**Numbers** (`test/WorldDaily.t.sol`, 30 days per preset, `script/DailySpecs.sol`):
+
+| preset | valid days | alias <= 25 | mean alias | roll gas mean / max |
+|---|---|---|---|---|
+| W1 movement 11x11 (= PocketGP shape) | 30/30 | 30/30 | 5.7% | 2.92M / 6.37M |
+| W2 venturi 13x13, goo off-line, 4 boosts | 30/30 | 30/30 | 9.4% | 5.16M / 9.22M |
+| W3 jumping, 2 hurdles, open 30 | 30/30 | 25/30 | 16.5% | 5.63M / 9.99M |
+| W4 shooting, 3 crates | 30/30 | 30/30 | 7.2% | 3.72M / 10.35M |
+| W5 delivery, 2 items + 2 deposits, 60 ticks | 30/30 | 30/30 | 5.5% | 2.92M / 6.35M |
+| W6 farm, 5 plots, 40 ticks | 30/30 | 30/30 | 5.7% | 3.10M / 6.91M |
+| bound: 13x13 open 25, 3 crates + 3 hurdles + 8 plots | 5/30 (25 fall back) | 1/30 | — | 7.21M / 10.27M |
+| bound: 13x13 open 25, all 6 attempts | 30/30 | 30/30 | 11.0% | 7.18M / 13.35M |
+
+- A 15x15 worst case measured 21.3M, which is why MAX_DIM is 13 and the
+  openness floor is 25. Every roll is under the 15M target.
+- Daily claim, head-to-head, maze already rolled: 3.36M gas.
+  - The first claim of the day, including the roll: 6.16M.
+  - Both cars DNF (100 ticks, the worst case): 5.53M.
+  - Delivery, 60 ticks: 4.65M.
+- Runtime sizes:
+
+  | contract | runtime size |
+  |---|---|
+  | WorldLoops | 16,735 |
+  | CommunityLoops | 15,045 |
+  | WorldRegistry | 19,565 |
+  | WorldDailyMaze | 11,856 |
+  | DailyMaze | 7,447 (unchanged) |
+
+  All are under 24,576. PocketGP is 23,958; this lane did not touch it.
+
+**Tests** (31 new):
+- DailyMazeGolden: 2.
+- WorldDaily: 10 (determinism, per-style validity, gas, bounds, both
+  aliasing equivalences).
+- WorldDailyLoops: 11 (maze, not rung; ghost tier 2x once; base then
+  difference; two DNFs; wager-ghost default; new maze per day; validation;
+  delivery more/no events; farm comparison; legacy rung).
+- CommunityDailyV2: 7 (terms validation; BRAIN snapshot + tiers from the
+  pot + supply; WORLD = IG BRAIN ghost; TIME_BAR solo; rolled maze;
+  deployer set-once).
+- DeployDailies: 1 (DeployStack wiring + all six presets on the real
+  worlds).
+
+Regressions green: WorldLoops 17/17, CommunityLoops, CommunityCampaign,
+IGPhase, IGScripted, InvertedGhost, RulesPinning, WorldRegistry(+Mode),
+FarmWorld, Features, DemoParity, RegisterWorlds, DailySeed, WorldCampaign,
+Workshop(+Gate), MultiPet, Session.
+
+**Owner flags.**
+1. DIFFICULTY IS UNCALIBRATED. The dailies are now harder by construction,
+   but no sim has run certified campaign buds against 30 days of style mazes.
+   Buds are raised on narrow rung families (ladders, venturi rings, W5/W6
+   corridors), and an open 11x11 maze is a transfer test.
+   - Measured only: a bud raised ON today's maze finishes it (160 races).
+   - A 480-race bud on the same maze did NOT finish it.
+   - Recommendation: run a calibration sim of daily finish rate and
+     ghost-beat rate per world before setting the reward numbers. The ghost
+     should be a certified bud of the world.
+2. ~~CONTACT ON (as asked) means the duels are coins. `breedBrains` never
+   copies duel brains, so buds and ghost clones duel with BLANK brains~~
+   RESOLVED by the learners merge (2026-09-28): buds and clones inherit DUEL
+   brains (`BrainStore._inheritDuel`, inverted-ghost.md §10 flag b), so a
+   DG_BRAIN snapshot / IG BRAIN ghost carries its trained duel brains into
+   the contact-on daily and duels reflect trained skill, not coins. The
+   duel still adds variance (and both duel brains are frozen, noLearnMask 3);
+   switching dailies to no-contact stays a one-line change in DailyRaceLib
+   (`noContactTiles` = 255) if the owner wants a pure time race.
+3. SHARED CONTENT IS CONTESTED. Items and plots are shared overlays, so a
+   delivery daily is a race for the items (trained bud 2 vs blank ghost 0,
+   and vice versa). On the team-scored farm, a blank bud harvested plots
+   the ghost had tended: base tier with 2 harvests vs the ghost's 1 in one
+   pinned combination.
+4. SAME-DAY MEMORIZATION (community only). A player can copy today's maze
+   into a private world as a rung, certify there (on their own bar), and
+   `budFromBud` into the target world. Campaign rungs are owner-fixed, so
+   campaign worlds are immune. The payoff is bounded per wallet per day to
+   the ghost tier (pot-paid, with claimCap scaled).
+5. Community maze spec is OPTIONAL (w == 0 keeps the easy rung daily).
+   Should it be mandatory for new worlds with dailies? Campaign mazes need
+   the RegisterWorlds `WORLD_LOOPS` step or `registerDailyMaze`, and are
+   owner-mutable from the next unrolled day (community terms are
+   immutable).
+6. W5 and W6 have no wager ghost (ModeGhostUnsupported). Their daily runs
+   solo until `registerDailyGhost` is called with a certified mode ghost.
+7. The DG_BRAIN source is a creator COMMUNITY bud only. IG also accepts pets
+   and campaign buds; CommunityLoops has no PetNFT link.
+8. The tick budgets for EVENT_COUNT dailies (W5 60, W6 40) are unmeasured
+   guesses sized to the maze.
+
+## Merge: learners + dailies v2 into the WORLDS UI lane (2026-09-28)
+
+Branches `worktree-agent-ab996e7e2a901d377` (permissionless learners,
+TDLearner, per-entry dailies, duel-brain inheritance) and
+`worktree-agent-a4f03d0cc16386037` (dailies v2) merged, in that order, onto
+the WORLDS UI + multiple-of-best-time lane (merge commits, no rebase).
+
+**Conflicts and how they were resolved.**
+- The learners merge applied cleanly. InvertedGhost, CommunityCampaign and
+  CampaignLib auto-merged: the multiple-of-best-time trial (`ghostTrialOf`,
+  `barTicks`) and the per-entry phase switch (`onBud` returns false after a
+  win: the entry's own dailies terms, or free) coexist.
+- `WorldRegistry`: ONE `DailiesTerms` struct carries both lanes (the v1
+  payout fields + `maze`, `ghostKind`, `ghostMultBps`). `_setDailies` runs
+  `_checkDailyRace` for every surface, including `registerEntryWorldFull`.
+  `dailiesWorld(w) == w` (per-entry). SEMANTIC FIX: `DG_WORLD` used to
+  require an OPEN world, but open worlds can no longer hold dailies
+  (`registerOpenWorldFull` takes disabled terms only), so it now requires an
+  ENTRY world (`parentWorld != 0`).
+- `CommunityLoops`: the tiered claim (ghost tier / base tier, `dailyPaid`)
+  from dailies v2, per dailies world = per entry. `dailyGhostOf` for
+  `DG_WORLD` resolves the entry's PARENT and reads the IG through
+  `ghostTrialOf` (the main lane replaced `ghostOf` in the hook interface).
+- `test/CommunityDailyV2.t.sol`: the IG-ghost daily now registers the entry
+  with its own terms (`registerEntryWorldFull(..., DG_WORLD)`) and is paid
+  from the ENTRY's pot; an open world with enabled terms must revert.
+- Docs: the dailies branch's flag "contact-on duels are blank-brain coins"
+  is resolved by the learners merge (clones and buds inherit duel brains);
+  struck through in this file, the runbook and inverted-ghost.md §9.1.
+
+**Verified after the merge.** Default suite 461/461 (6 sparse groups; +1
+is `WorldMazeParityTest`), DemoParity 8/8 scenarios byte-exact plus the
+new world-maze check (72 WorldMazeGen / ClassMaze candidates byte-exact in
+the demo's JS port), sims compile, sizes, DeployMainnet simulate + anvil
+broadcast (EIP-170 on) with RegisterWorlds + RegisterStarters.
+
+**UI sync (both builds).** The daily card shows today's generated maze
+(the rolled track on chain, else a byte-exact preview from
+`ENGINE.worldMaze`), the head-to-head ghost and both tier payouts, for
+campaign worlds (WorldLoops, space 1) and community worlds / IG entries
+(CommunityLoops, space 2); creators of DG_BRAIN worlds snapshot their ghost
+from the card. The create-world and submit-entry forms carry the v2 terms
+(maze style with a live sample, ghost kind, ghost tier ×). The IG posting
+form takes the multiple of the best time (TIME_BAR: `optimalTicks`,
+SCRIPTED: the previewed script's ticks) and shows the barSane band only for
+untimed ghosts; timed trials are 8 solo races within
+`ceil(best × multiple)`. The demo mirrors all of it on ENGINE.chain.
 
 ## Known flakes
 

@@ -41,6 +41,10 @@ library MazeGen {
     /// At 40%, best-of-6 re-rolls clears the bar on ~99.9% of days.
     uint256 internal constant OPEN_PCT = 40;
 
+    /// The carve/braid/openUp/starts/finish passes (and rnd/step) are
+    /// `internal` so the world-dailies generator (src/WorldMazeGen.sol) reuses
+    /// them verbatim; generate() itself is untouched and the PocketGP daily is
+    /// byte-identical (test/DailyMazeGolden.t.sol pins it).
     struct Ctx {
         uint256 w;
         uint256 h;
@@ -48,7 +52,7 @@ library MazeGen {
         bytes tiles;
     }
 
-    function rnd(Ctx memory c, uint32 n) private pure returns (uint256) {
+    function rnd(Ctx memory c, uint32 n) internal pure returns (uint256) {
         unchecked { c.rng = 1103515245 * c.rng + 12345; }
         return uint256(c.rng % n);
     }
@@ -61,7 +65,7 @@ library MazeGen {
     /// step `k` cells in direction d; returns (ok, x, y) with bounds already
     /// constrained to the interior ring so callers never index the border
     function step(Ctx memory c, uint256 x, uint256 y, uint8 d, uint256 k)
-        private pure returns (bool ok, uint256 nx, uint256 ny)
+        internal pure returns (bool ok, uint256 nx, uint256 ny)
     {
         if (d == 0) { if (y < k + 1) return (false, 0, 0); ny = y - k; nx = x; }
         else if (d == 1) { ny = y + k; nx = x; if (ny + 1 >= c.h) return (false, 0, 0); }
@@ -93,7 +97,7 @@ library MazeGen {
     }
 
     /// iterative recursive-backtracker over odd cells
-    function _carve(Ctx memory c) private pure {
+    function _carve(Ctx memory c) internal pure {
         uint16[] memory stack = new uint16[](c.w * c.h);
         uint256 sp;
         set(c, 1, c.h - 2, 0);
@@ -124,7 +128,7 @@ library MazeGen {
     /// openness is the dominant driver of aliasing — full braiding plus the
     /// extra-openings pass below takes the share of mazes clearing the
     /// learnability bar from 20% to 55%, and mean aliasing from 50% to 23%.
-    function _braid(Ctx memory c) private pure {
+    function _braid(Ctx memory c) internal pure {
         for (uint256 y = 1; y + 1 < c.h; y++) {
             for (uint256 x = 1; x + 1 < c.w; x++) {
                 if (at(c, x, y) & F_WALL != 0) continue;
@@ -145,7 +149,7 @@ library MazeGen {
     /// Knock out a fraction of remaining interior walls. Two corridors that
     /// look identical to a 4-neighbour sensor are what make a maze unlearnable;
     /// opening the place up gives tiles more distinguishable surroundings.
-    function _openUp(Ctx memory c, uint256 openPct) private pure {
+    function _openUp(Ctx memory c, uint256 openPct) internal pure {
         for (uint256 y = 1; y + 1 < c.h; y++) {
             for (uint256 x = 1; x + 1 < c.w; x++) {
                 if (at(c, x, y) & F_WALL == 0) continue;
@@ -161,7 +165,7 @@ library MazeGen {
         }
     }
 
-    function _placeStarts(Ctx memory c) private pure {
+    function _placeStarts(Ctx memory c) internal pure {
         uint256 placed;
         uint256 y = c.h - 2;
         while (placed < 4) {
@@ -176,7 +180,7 @@ library MazeGen {
         require(placed == 4, "starts");
     }
 
-    function _placeFinish(Ctx memory c) private pure {
+    function _placeFinish(Ctx memory c) internal pure {
         for (uint256 y = 1; y + 1 < c.h; y++) {
             uint256 x = c.w - 2;
             while (x >= 1) {

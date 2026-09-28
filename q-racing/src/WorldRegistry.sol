@@ -5,6 +5,7 @@ import {Workshop} from "./Workshop.sol";
 import {QRaceEngine} from "./QRaceEngine.sol";
 import {TileTable} from "./TileTable.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
+import {DailyMazeSpec, DailyMazeLib, DG_NONE, DG_WORLD, DG_BRAIN} from "./DailyMazeSpec.sol";
 
 // ── ModeSpec value constants (SINGLE SOURCE, file-level) ─────────────────────
 // These are file-level so BOTH WorldRegistry (which re-exposes them as public
@@ -298,6 +299,21 @@ contract WorldRegistry {
         uint16 claimBps;    // 1..budgetBps
         uint256 claimCap;
         uint16 budgetBps;   // 1..10_000
+        // --- daily RACE (dailies v2, appended 2026-09-28; research/inverted-ghost.md §9)
+        //   maze         today's track: a fresh maze per day in the world's style
+        //                (WorldDailyMaze; DailyMazeLib-validated, every placed
+        //                class DECLARED in the world's ModeSpec.tileClasses);
+        //                w == 0 keeps the legacy rung rotation
+        //   ghostKind    DG_NONE (solo) | DG_WORLD (IG ENTRY worlds: the open
+        //                world's posted BRAIN ghost) | DG_BRAIN (a creator bud snapshot, taken
+        //                once via CommunityLoops.snapshotDailyGhost). No SCRIPTED:
+        //                scripts are track-specific (DailyMazeLib header)
+        //   ghostMultBps the ghost tier = the base formula (slice AND claimCap)
+        //                x ghostMultBps / BPS, in total; 10_001..30_000 with a
+        //                ghost, 0 without
+        DailyMazeSpec maze;
+        uint8 ghostKind;
+        uint16 ghostMultBps;
     }
     mapping(uint32 => DailiesTerms) internal dailies;
 
@@ -487,8 +503,25 @@ contract WorldRegistry {
             d.feeAsset > 1 || d.ownerFeeBps > 10_000 || d.budgetBps == 0 || d.budgetBps > 10_000 || d.claimBps == 0
                 || d.claimBps > d.budgetBps
         ) revert BadDailies();
+        _checkDailyRace(worldId, d);
         dailies[worldId] = d;
         emit DailiesSet(worldId, d.feeAsset, d.budFee, d.ownerFeeBps);
+    }
+
+    /// Dailies v2 race terms (see DailiesTerms): ghost kind + tier multiple,
+    /// and the maze spec against the world's own ModeSpec (declared classes).
+    function _checkDailyRace(uint32 worldId, DailiesTerms calldata d) internal view {
+        World storage wl = worlds[worldId];
+        if (d.ghostKind > DG_BRAIN) revert BadDailies();
+        if (d.ghostKind == DG_NONE ? d.ghostMultBps != 0 : (d.ghostMultBps <= 10_000 || d.ghostMultBps > 30_000)) {
+            revert BadDailies();
+        }
+        // DG_WORLD races the IG's posted ghost: only an ENTRY world has one
+        // (open worlds have no dailies since the per-entry ruling)
+        if (d.ghostKind == DG_WORLD && wl.parentWorld == 0) revert BadDailies();
+        if (!DailyMazeLib.validate(d.maze, wl.mode.winCondition, wl.mode.winEventClass, wl.mode.carryEnabled, wl.mode.tileClasses, true)) {
+            revert BadDailies();
+        }
     }
 
     /// The world whose dailies terms + pot apply to `worldId`: itself, for

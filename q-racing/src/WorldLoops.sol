@@ -6,6 +6,9 @@ import {Bytes} from "./Bytes.sol";
 import {WorldRegistry, ModeCfgLib, MS_WIN_FINISH_ORDER, MS_WIN_EVENT_COUNT} from "./WorldRegistry.sol";
 import {eventTally} from "./WorldCampaign.sol";
 import {CampaignLib} from "./CampaignLib.sol";
+import {WorldDailyMaze} from "./WorldDailyMaze.sol";
+import {DailyMazeSpec, DailyMazeLib} from "./DailyMazeSpec.sol";
+import {DailyRaceLib} from "./DailyRaceLib.sol";
 
 /// The Treasury's Monday-pot entry hook (src/Treasury.sol).
 interface ITreasuryRecorder {
@@ -126,6 +129,19 @@ contract WorldLoops {
     // PocketGP.dailyClaimed, extended with the worldId key).
     mapping(uint32 => mapping(uint32 => mapping(address => bool))) public dailyClaimed;
 
+    // --- DAILY v2: world maze + ghost tier (2026-09-28) ----------------------
+    /// The ghost tier pays this multiple of dailyReward IN TOTAL (PocketGP's
+    /// "beating the Ghost pays double", PocketGP._runDaily).
+    uint256 public constant GHOST_TIER_MULT = 2;
+    /// WorldDailyMaze seed space for campaign worlds (community worlds use 2).
+    uint8 public constant MAZE_SPACE = 1;
+    WorldDailyMaze public dailyMaze; // SET-ONCE (setDailyMaze)
+    mapping(uint32 => DailyMazeSpec) internal _mazeSpec; // worldId => spec (w == 0: legacy rung daily)
+    mapping(uint32 => uint256) public dailyGhost;        // worldId => daily ghost carId (0 = the wager ghost)
+    mapping(uint32 => bool) public dailyGhostOff;        // worldId => solo daily
+    // day => worldId => player => ghost tier collected (it includes the base).
+    mapping(uint32 => mapping(uint32 => mapping(address => bool))) public dailyGhostClaimed;
+
     // --- GHOST per world ----------------------------------------------------
     mapping(uint32 => uint256) public worldGhost;    // worldId => ghost brain carId
     mapping(uint32 => bool) public worldGhostLive;
@@ -166,6 +182,9 @@ contract WorldLoops {
     error BadReveal();         // keccak256(reveal) != commitHash
     error NotStale();          // commit not yet past its cancel deadline
     error ModeGhostUnsupported(); // wagered ghosts are racing-only at launch (see registerWorldGhost)
+    error BadMazeSpec();          // DailyMazeLib.validate rejected the spec
+    error NoDailyMaze();          // rollDaily on a world without a maze spec / roller
+    error DailyMazeAlreadySet();
 
     event DailyRegistered(uint32 indexed worldId, uint256 rewardBytes, bool live);
     event WorldGhostRegistered(uint32 indexed worldId, uint256 ghostCarId, bool live);
@@ -176,6 +195,10 @@ contract WorldLoops {
     event WorldGhostRearmed(address indexed player, uint64 targetBlock);
     event WorldGhostSettled(address indexed player, uint32 indexed worldId, uint256 stake, uint16 multPct, bool won, bool paid);
     event WorldGhostCancelled(address indexed player, uint32 indexed worldId);
+    event DailyMazeRegistered(uint32 indexed worldId, uint8 w, uint8 h);
+    event DailyGhostRegistered(uint32 indexed worldId, uint256 ghostCarId, bool enabled);
+    /// A head-to-head daily's ghost result; `paid` = BYTES minted by this claim.
+    event DailyGhostRun(address indexed player, uint32 indexed worldId, uint32 day, uint256 ghostCarId, bool beatGhost, uint256 paid);
 
     modifier onlyOwner() {
         if (msg.sender != owner) revert NotOwner();
@@ -230,70 +253,148 @@ contract WorldLoops {
         emit WorldGhostRegistered(worldId, ghostCarId, live);
     }
 
+    // ------------------------------------------------- daily v2 (admin)
+    /// SET-ONCE: the shared daily-maze roller (src/WorldDailyMaze.sol). This
+    /// contract must be one of its rollers (WorldDailyMaze.setRoller).
+    function setDailyMaze(WorldDailyMaze m) external onlyOwner {
+        if (address(dailyMaze) != address(0)) revert DailyMazeAlreadySet();
+        dailyMaze = m;
+    }
+
+    /// Register (or update) a world's DAILY-MAZE spec (w == 0 clears it -> the
+    /// legacy rung daily). Validated by DailyMazeLib (the same gate community
+    /// worlds use) against the world's frozen ModeSpec; campaign worlds may use
+    /// the always-live crate/hurdle rows without declaring them. An update
+    /// takes effect from the next UNROLLED day (a rolled day is stored).
+    function registerDailyMaze(uint32 worldId, DailyMazeSpec calldata spec) external onlyOwner {
+        (,,, bool wLive,,,) = campaign.worldInfo(worldId);
+        if (!wLive) revert BadWorld();
+        WorldRegistry.ModeSpec memory m = campaign.worldMode(worldId);
+        if (!DailyMazeLib.validate(spec, m.winCondition, m.winEventClass, m.carryEnabled, m.tileClasses, false)) {
+            revert BadMazeSpec();
+        }
+        _mazeSpec[worldId] = spec;
+        emit DailyMazeRegistered(worldId, spec.w, spec.h);
+    }
+
+    /// The daily's ghost. enabled=false: solo daily (base tier only). Else
+    /// `ghostCarId` (certified stock the owner minted, like the wager ghost; a
+    /// GhostPack champion id works too) or 0 = the registered wager ghost.
+    /// Unlike the WAGERED ghost this is allowed on mode worlds: a daily is not a
+    /// wager, and its ghost tier scores by the world's own objective
+    /// (EVENT_COUNT: strictly more events than the ghost).
+    function registerDailyGhost(uint32 worldId, uint256 ghostCarId, bool enabled) external onlyOwner {
+        (,,, bool wLive,,,) = campaign.worldInfo(worldId);
+        if (!wLive) revert BadWorld();
+        dailyGhost[worldId] = ghostCarId;
+        dailyGhostOff[worldId] = !enabled;
+        emit DailyGhostRegistered(worldId, ghostCarId, enabled);
+    }
+
     // ---------------------------------------------------------------- daily
-    /// The per-world DAILY: the player's bud at `slot` runs ONE eval race
-    /// (training=false — weights untouched, safe to re-run) on a rung of the
-    /// world, rotated by the day index. Finishing pays the flat BYTES reward,
-    /// once per day per (player, world). Attempts beyond gas are free; the daily
-    /// seed is a pure function of (day, world, rung) so re-running the same day
-    /// reproduces the identical race (mirror of PocketGP's block-stable daily
-    /// seed, PocketGP.sol:889 — the pet's trained brain is the differentiator,
-    /// not an independent dice roll each attempt).
-    ///
-    /// v1: the "fresh-ish" track is a day-index rotation over the world's rungs.
-    /// A true fresh-draw generator (a maze generator seeded per day, à la
-    /// DailyMaze) is v2 — documented, not built here.
+    /// The per-world DAILY (v2, 2026-09-28 — research/DEV-NOTES.md "World +
+    /// community dailies v2"). PocketGP's shared daily, per world:
+    ///   TRACK  today's maze in the world's style (WorldDailyMaze, rolled once
+    ///          per world per day from (world, day) — identical for everyone,
+    ///          never trained on) when the world has a registered DailyMazeSpec;
+    ///          otherwise (or if no valid maze could be rolled today) the legacy
+    ///          day-index rotation over the world's rungs.
+    ///   GHOST  the world's daily ghost (dailyGhostOf: registerDailyGhost, else
+    ///          the registered wager ghost), raced HEAD-TO-HEAD — contact on,
+    ///          Lane Blotto, bud eps 4 vs ghost eps 3, both duel brains frozen
+    ///          (DailyRaceLib). No ghost: the legacy solo race (byte-identical cfg).
+    ///   PAY    base tier = the objective (finish / >= 1 event) pays
+    ///          dailyReward; ghost tier = beat the ghost (finish ahead / strictly
+    ///          more events) pays GHOST_TIER_MULT x dailyReward IN TOTAL (it
+    ///          includes the base: claiming it after the base pays the
+    ///          difference). Each tier once per day per (player, world).
+    /// Attempts beyond gas are free: the seed is a pure function of (world, day,
+    /// track), so a retry replays the identical race — only training the bud
+    /// changes the outcome (PocketGP's block-stable daily).
     function claimDaily(uint32 worldId, uint8 slot) external returns (bool achieved, uint16 steps) {
         if (!dailyLive[worldId]) revert DailyClosed();
         if (slot >= 9) revert BadSlot();
         (bool exists,,,, uint256 carId) = campaign.budInfo(msg.sender, worldId, slot);
         if (!exists) revert NoBud();
 
-        (uint256[] memory rungs,,,,,, ) = campaign.worldInfo(worldId);
-        if (rungs.length == 0) revert BadWorld();
-
         uint32 d = today();
-        uint256 track = rungs[uint256(d) % rungs.length];
-
-        uint256[] memory ids = new uint256[](1);
-        ids[0] = carId;
-        QRaceEngine.RaceCfg memory cfg;
-        cfg.training = false;
-        cfg.raceEps = new uint8[](1);
-        cfg.raceEps[0] = EVAL_EPS;
-        cfg.nnExtInputs = engine.brainKind(carId) != 0; // world-channel senses for NN kinds
-        // block-stable, owner-free daily seed: pure (day, world, track).
-        cfg.seed = uint32(uint256(keccak256(abi.encodePacked("WL.daily", worldId, d, track))));
-        // Apply the world's frozen creator mode unconditionally (the
-        // WorldCampaign.train/trial idiom): a zero spec is a byte-exact no-op,
-        // so W1-W4 racing dailies are unchanged; a W5-style EVENT_COUNT world
-        // races with carry armed, exactly the environment its buds trained in.
+        (uint256 track, uint16 maxTicks) = _dailyTrack(worldId, d);
+        uint256 ghost = dailyGhostOf(worldId);
         WorldRegistry.ModeSpec memory m = campaign.worldMode(worldId);
-        cfg = ModeCfgLib.applyMode(cfg, m);
-        // under the world's pinned rules version (v1: the unchanged runRace)
-        (, bool fin, uint16 st) = CampaignLib.race(engine, CampaignLib.rulesOf(m), msg.sender, ids, track, cfg);
-        steps = st;
-        // The daily's objective: a finish for a racing world; >=1 event of the
-        // world's OWN tallied class for an EVENT_COUNT world (a delivery for W5,
-        // a harvest for W6 Farm). Under EVENT_COUNT the engine disarms finish
-        // tiles (noFinish), so `fin` is structurally false there; eventTally is
-        // the same readout WorldCampaign.trial() scores its bar with.
-        if (m.winCondition == MS_WIN_EVENT_COUNT) {
-            achieved = eventTally(engine, msg.sender, m.winEventClass) != 0;
-        } else {
-            achieved = fin;
+        uint8 rank;
+        bool fin;
+        {
+            uint256[] memory ids = new uint256[](ghost != 0 ? 2 : 1);
+            ids[0] = carId;
+            if (ghost != 0) ids[1] = ghost;
+            // world-channel senses for NN kinds (either car)
+            bool anyNN = engine.brainKind(carId) != 0 || (ghost != 0 && engine.brainKind(ghost) != 0);
+            // block-stable, owner-free daily seed: pure (day, world, track).
+            uint32 seed = uint32(uint256(keccak256(abi.encodePacked("WL.daily", worldId, d, track))));
+            // the world's frozen creator mode applied unconditionally (zero spec
+            // == byte-exact no-op); under the world's pinned rules version
+            QRaceEngine.RaceCfg memory cfg = DailyRaceLib.raceCfg(seed, maxTicks, ghost != 0, anyNN, m);
+            (rank, fin, steps) = CampaignLib.race(engine, CampaignLib.rulesOf(m), msg.sender, ids, track, cfg);
         }
+        // The objective: a finish for a racing world; >=1 event of the world's
+        // OWN tallied class for an EVENT_COUNT world (finish tiles are disarmed
+        // there). The ghost tier: ahead of the ghost / strictly more events.
+        bool beat;
+        (achieved, beat) = DailyRaceLib.score(engine, msg.sender, m, rank, fin, ghost != 0);
         // Monday yield pot (the Treasury decides Monday + once-per-bud-per-week).
         if (achieved && address(treasury) != address(0)) treasury.recordDailyFinisher(carId, msg.sender);
 
-        bool paid;
-        if (achieved && !dailyClaimed[d][worldId][msg.sender]) {
-            uint256 reward = dailyReward[worldId];
+        uint256 pay = _payDaily(worldId, d, achieved, beat);
+        emit DailyRun(msg.sender, worldId, slot, d, track, achieved, steps, pay != 0);
+        if (ghost != 0) emit DailyGhostRun(msg.sender, worldId, d, ghost, beat, pay);
+    }
+
+    /// Tiered, once-per-day-per-tier payout (see claimDaily).
+    function _payDaily(uint32 worldId, uint32 d, bool achieved, bool beat) internal returns (uint256 pay) {
+        uint256 r = dailyReward[worldId];
+        bool baseDone = dailyClaimed[d][worldId][msg.sender];
+        if (beat && !dailyGhostClaimed[d][worldId][msg.sender]) {
+            dailyGhostClaimed[d][worldId][msg.sender] = true;
             dailyClaimed[d][worldId][msg.sender] = true;
-            paid = reward > 0;
-            if (paid) token.mint(msg.sender, reward);
+            pay = r * GHOST_TIER_MULT - (baseDone ? r : 0);
+        } else if (achieved && !baseDone) {
+            dailyClaimed[d][worldId][msg.sender] = true;
+            pay = r;
         }
-        emit DailyRun(msg.sender, worldId, slot, d, track, achieved, st, paid);
+        if (pay != 0) token.mint(msg.sender, pay);
+    }
+
+    /// Today's daily track + tick budget: the world's rolled maze, else the
+    /// legacy rung rotation (engine-default ticks).
+    function _dailyTrack(uint32 worldId, uint32 d) internal returns (uint256 track, uint16 maxTicks) {
+        DailyMazeSpec memory s = _mazeSpec[worldId];
+        if (s.w != 0 && address(dailyMaze) != address(0)) {
+            (bool ok, uint256 t) = dailyMaze.roll(MAZE_SPACE, worldId, s);
+            if (ok) return (t, s.maxTicks);
+        }
+        (uint256[] memory rungs,,,,,, ) = campaign.worldInfo(worldId);
+        if (rungs.length == 0) revert BadWorld();
+        track = rungs[uint256(d) % rungs.length];
+    }
+
+    /// PERMISSIONLESS: roll today's maze for `worldId` (the first caller of the
+    /// day pays the generation gas; claimDaily rolls it too if nobody has).
+    function rollDaily(uint32 worldId) external returns (bool ok, uint256 trackId) {
+        DailyMazeSpec memory s = _mazeSpec[worldId];
+        if (s.w == 0 || address(dailyMaze) == address(0)) revert NoDailyMaze();
+        return dailyMaze.roll(MAZE_SPACE, worldId, s);
+    }
+
+    /// The ghost a world's daily races against (0 = solo): the owner's
+    /// registerDailyGhost pick, else the registered wager ghost.
+    function dailyGhostOf(uint32 worldId) public view returns (uint256) {
+        if (dailyGhostOff[worldId]) return 0;
+        uint256 g = dailyGhost[worldId];
+        return g != 0 ? g : worldGhost[worldId];
+    }
+
+    function dailyMazeSpecOf(uint32 worldId) external view returns (DailyMazeSpec memory) {
+        return _mazeSpec[worldId];
     }
 
     // ------------------------------------------------------------ ghost wager
