@@ -1326,3 +1326,9 @@ is never called in the deploy (peg-debt path off); HP-A11 is taken, so the
 rotation rows are HP-A22..24; HONEYPOT §A14's "drawTracker is settable" is false
 (immutable). Transmuter any-decimals prototype measured at +233 B runtime.
 Open questions Q0–Q8 in memo §C.
+2026-09-28 (later): dual-peg risk research → `docs/DUAL-PEG-TRANSITION-RISK-RESEARCH.md`.
+FINDING F-PAR (PoC run, not committed): enterVault(paired)+exitVault(CDT) in one block
+= par, fee 0, bypasses the STEP-2b floor; the reverse bypasses the STEP-1 Cdp-only gate.
+The alignment gate that KBD P-19 relies on is off (compositionLeeway=0). Owner decision
+Q-F1 pending; it blocks the W8 design. The prior "decimals fix" session (brave-zhukovsky)
+never committed: it went idle 6s after creation.
