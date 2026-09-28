@@ -1315,3 +1315,14 @@ per peg asset with its own immutable `pairedAsset`/`pairedScale`, and the
 post-debt-minting infra (vaults, the q-racing sink) is re-deployed against
 it — the sink is one-per-peg by design. O-GS-1/4/5/6 → one follow-up task;
 all decimals work (vault families, paired > 18-dec, non-1:1 peg) → a separate task.
+
+### 2026-09-28 — decimals O4 + peg rotation (W8): MEMO ONLY, awaiting owner review
+`docs/PEG-DECIMALS-O4-AND-ROTATION-DESIGN.md` on `claude/cool-knuth-pwllme`
+(off `claude/blissful-mendel-6k25wq`). No code yet. Findings worth knowing now:
+HP-A21's 18-dec allocator gate makes every CuratorVault decimals site latent
+AND makes `DeployFullSystem` revert on a 6-dec paired asset; `DeploymentVaultUSDe`
+has 396 B headroom (blocks converting DeploymentVaultBase); `Cdp.setTransmuterForPeg`
+is never called in the deploy (peg-debt path off); HP-A11 is taken, so the
+rotation rows are HP-A22..24; HONEYPOT §A14's "drawTracker is settable" is false
+(immutable). Transmuter any-decimals prototype measured at +233 B runtime.
+Open questions Q0–Q8 in memo §C.
