@@ -205,7 +205,7 @@ contract CommunityLoopsTest is LoopsBase {
         uint256 t = _publish(carol, 21);
         vm.prank(carol);
         vm.expectRevert(WorldRegistry.BadDailies.selector);
-        reg.registerOpenWorldFull(t, 400, 100, 60, "Boss", none, _terms()); // open worlds carry no dailies
+        reg.registerOpenWorldFull(t, 400, 100, 60, "Boss", none, _terms()); // a challenge daily takes no bud fee (and needs a maze)
         WorldRegistry.DailiesTerms memory off;
         vm.prank(carol);
         uint32 open = reg.registerOpenWorldFull(t, 400, 100, 60, "Boss", none, off);
@@ -249,7 +249,7 @@ contract CommunityLoopsTest is LoopsBase {
 
         // the daily runs per entry
         vm.prank(bob);
-        vm.expectRevert(CommunityLoops.NoDailies.selector);
+        vm.expectRevert(CommunityLoops.OpenWorld.selector); // an open world's daily is claimChallengeDaily
         loops.claimDaily(open, 0);
         vm.prank(bob);
         loops.claimDaily(entry, 0); // runs (untrained: not achieved)
