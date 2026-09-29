@@ -385,6 +385,18 @@ community side: research/inverted-ghost.md §9.1.
    - (4) Community same-day memorization via budFromBud.
    - (5) Should the community maze spec be mandatory?
    - (6) W5/W6 need a certified mode daily ghost.
+6. MEASURED 2026-09-29 (research/dailies-difficulty.md, NN product-path
+   buds): (1) the maze dailies are UNWINNABLE for certified NN pets on every
+   world (certified solo 0-14%) and no DailyMazeSpec inside the bounds fixes
+   it (sweeps); a family-draw daily (fresh lead-in ladder per day) measures
+   S 79% / ghost-beat 34% / untrained 35% / 16% on W1 — recommended, not
+   built. (3) shared plots (W6) stay a skill check; shared items (W5) make
+   the race a race to the items — per-car items recommended. (6) daily
+   ghosts: `RegisterGhosts.s.sol` (ENGINE, WORLD_LOOPS, WORLD_IDS) imports
+   script/data/daily-ghosts.json — certified NN ghosts for W1, W2, W6
+   (test/RegisterGhosts.t.sol). W3/W4: no NN pet can certify (no promote to
+   kind 3). W5: no NN pet can certify (NN flag-7 decoder alias, memo §1.5).
+   Run it after RegisterWorlds (with WORLD_LOOPS) and RegisterStarters.
 
 ## 2026-09-28 owner rulings (implemented)
 
