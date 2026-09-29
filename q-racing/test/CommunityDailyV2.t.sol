@@ -40,7 +40,7 @@ contract CommunityDailyV2Test is IGBase {
         d.ghostMultBps = mult;
     }
 
-    /// disabled terms (an open world has no dailies of its own)
+    /// disabled terms (an open world without a challenge daily)
     function _off() internal pure returns (WorldRegistry.DailiesTerms memory d) {}
 
     function _world(WorldRegistry.DailiesTerms memory d, WorldRegistry.ModeSpec memory m) internal returns (uint32 w) {
@@ -103,14 +103,18 @@ contract CommunityDailyV2Test is IGBase {
         assertEq(got.maze.crates, 3, "maze terms stored");
         assertEq(got.ghostKind, DG_BRAIN);
         assertEq(got.ghostMultBps, 20_000);
-        // an open world has no dailies (per-entry ruling); a WORLD ghost on an
-        // ENTRY world (its author's own terms) is fine
+        // an open world's CHALLENGE daily (owner ruling 2026-09-29 — this used
+        // to revert): accepted WITH a maze (no rungs to fall back on); a WORLD
+        // ghost on an ENTRY world (its author's own terms) is fine too
         uint256 bt = _publish(carol, 23);
         vm.prank(carol);
         vm.expectRevert(WorldRegistry.BadDailies.selector);
-        reg.registerOpenWorldFull(bt, 400, 100, 60, "boss", none, _t(DG_WORLD, 15_000));
+        reg.registerOpenWorldFull(bt, 400, 100, 60, "boss", none, _t(DG_WORLD, 15_000)); // no maze
+        WorldRegistry.DailiesTerms memory cd = _t(DG_WORLD, 15_000);
+        cd.maze = DailySpecs.movement();
         vm.prank(carol);
-        uint32 boss = reg.registerOpenWorldFull(bt, 400, 100, 60, "boss", none, _off());
+        uint32 boss = reg.registerOpenWorldFull(bt, 400, 100, 60, "boss", none, cd);
+        assertTrue(reg.dailiesOf(boss).enabled, "open worlds carry challenge dailies");
         uint256 er = _publish(alice, 0);
         vm.prank(alice);
         uint32 entry = reg.registerEntryWorldFull(boss, _one(er), "curriculum", _t(DG_WORLD, 15_000));

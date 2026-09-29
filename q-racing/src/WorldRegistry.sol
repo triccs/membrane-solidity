@@ -276,8 +276,9 @@ contract WorldRegistry {
     /// Chosen at world CREATION, immutable (registerWorldFull /
     /// registerEntryWorldFull). ENTRY worlds have their OWN terms and pot,
     /// chosen by the entry's author (owner ruling 2026-09-28 — entries no
-    /// longer share their open world's); an OPEN world has none (its dailies
-    /// run nowhere: it has no curriculum). Consumed by CommunityLoops (the fee
+    /// longer share their open world's); an OPEN world's terms (registerOpen-
+    /// WorldFull, 2026-09-29) are the CHALLENGE daily, claimable with a bud
+    /// from any of its entries (deposit-funded; maze required). Consumed by CommunityLoops (the fee
     /// split, the permissionlessly fundable pot, the daily race payout) and
     /// InvertedGhost (an enrolled entry's bud fees go to the IG winner pot
     /// while the IG is live, to the entry's dailies pot once it is won). The
@@ -314,6 +315,18 @@ contract WorldRegistry {
         DailyMazeSpec maze;
         uint8 ghostKind;
         uint16 ghostMultBps;
+        // --- creator options (appended 2026-09-29; research/inverted-ghost.md §9.2)
+        //   targetMultBps TIME TARGET: the daily only counts (base tier) if the bud
+        //                finishes within targetMultBps x the day's track optimal
+        //                time (CampaignLib.optimalTicks); 0 = off, else
+        //                10_000..50_000. Racing worlds only (EVENT_COUNT: BadDailies)
+        //   lbShareBps / lbTopN  LEADERBOARD add-on (ON TOP of the flat daily,
+        //                never replacing it): lbShareBps (1..5_000) of the day's
+        //                budget is reserved for the day's top lbTopN (1..10) best
+        //                times, pulled after the day closes; both 0 = off
+        uint16 targetMultBps;
+        uint16 lbShareBps;
+        uint8 lbTopN;
     }
     mapping(uint32 => DailiesTerms) internal dailies;
 
@@ -478,10 +491,14 @@ contract WorldRegistry {
         _setDailies(worldId, d);
     }
 
-    /// An open (Inverted-Ghost) world with a ModeSpec. Dailies belong to the
-    /// ENTRY worlds (each entry's author chooses its own at
-    /// registerEntryWorldFull), so `d` must be disabled (BadDailies otherwise
-    /// — an open world's pot would be unreachable). Kept for ABI stability.
+    /// An open (Inverted-Ghost) world with a ModeSpec and its CHALLENGE DAILY
+    /// terms (owner ruling 2026-09-29; research/inverted-ghost.md §9.2): the
+    /// open world's daily is shared across the challenge — claimed with a bud
+    /// from ANY entry of this world (CommunityLoops.claimChallengeDaily) — and
+    /// races a daily maze in the challenge's style (maze REQUIRED: an open
+    /// world has no rungs to fall back on). Its pot is deposit-funded only
+    /// (budFee and ownerFeeBps must be 0: no bud is ever made in an open world,
+    /// so nothing could charge them). Disabled terms = no challenge daily.
     function registerOpenWorldFull(
         uint256 trialTrack,
         uint32 barX10,
@@ -493,8 +510,8 @@ contract WorldRegistry {
     ) external returns (uint32 worldId) {
         ModeSpecLib.validate(spec, maxTicks);
         _checkRules(spec.rulesVersion);
-        if (d.enabled) revert BadDailies();
         worldId = _registerOpen(trialTrack, barX10, dnf, maxTicks, name, spec, true);
+        _setDailies(worldId, d);
     }
 
     function _setDailies(uint32 worldId, DailiesTerms calldata d) internal {
@@ -516,10 +533,20 @@ contract WorldRegistry {
         if (d.ghostKind == DG_NONE ? d.ghostMultBps != 0 : (d.ghostMultBps <= 10_000 || d.ghostMultBps > 30_000)) {
             revert BadDailies();
         }
-        // DG_WORLD races the IG's posted ghost: only an ENTRY world has one
-        // (open worlds have no dailies since the per-entry ruling)
-        if (d.ghostKind == DG_WORLD && wl.parentWorld == 0) revert BadDailies();
+        // DG_WORLD races the IG's posted ghost: an ENTRY world (its parent's)
+        // or an OPEN world (its own — the challenge daily)
+        bool open = wl.openCurriculum;
+        if (d.ghostKind == DG_WORLD && wl.parentWorld == 0 && !open) revert BadDailies();
+        // challenge daily: maze required, deposit-funded only
+        if (open && (d.maze.w == 0 || d.budFee != 0 || d.ownerFeeBps != 0)) revert BadDailies();
         if (!DailyMazeLib.validate(d.maze, wl.mode.winCondition, wl.mode.winEventClass, wl.mode.carryEnabled, wl.mode.tileClasses, true)) {
+            revert BadDailies();
+        }
+        // creator options: time target (racing worlds only) + leaderboard add-on
+        // (both rank finish TIMES: an EVENT_COUNT race runs to maxTicks)
+        bool ev = wl.mode.winCondition == MS_WIN_EVENT_COUNT;
+        if (d.targetMultBps != 0 && (d.targetMultBps < 10_000 || d.targetMultBps > 50_000 || ev)) revert BadDailies();
+        if ((d.lbShareBps == 0) != (d.lbTopN == 0) || d.lbShareBps > 5_000 || d.lbTopN > 10 || (ev && d.lbTopN != 0)) {
             revert BadDailies();
         }
     }

@@ -45,9 +45,10 @@ Status: BUILT and WIRED into both deploy scripts (script/DeployStack.sol,
 >    validation as `registerWorldFull`); the entry has its own permissionlessly
 >    fundable pot and the entry author accrues the owner fee.
 >    `registry.dailiesWorld(w) == w` for every world. Plain
->    `registerEntryWorld` = no dailies (no inheritance). An open world carries
+>    `registerEntryWorld` = no dailies (no inheritance). ~~An open world carries
 >    no dailies (`registerOpenWorldFull` with enabled terms reverts
->    `BadDailies` — its pot would be unreachable). Fee phases for an entry:
+>    `BadDailies` — its pot would be unreachable).~~ SUPERSEDED 2026-09-29:
+>    an open world's terms are its CHALLENGE daily (§9.2). Fee phases for an entry:
 >    LIVE + enrolled (not copied) → the IG fee (winner pot + poster owner fee,
 >    unchanged); otherwise (WON, un-enrolled, copied, or no challenge) → the
 >    ENTRY's own dailies bud fee (entry owner share + entry pot), or NOTHING
@@ -652,8 +653,9 @@ daily achiever             <- a bounded slice of the pot (paid in claimDaily)
   `registerEntryWorldFull(openWorldId, rungs, name, DailiesTerms)`;
   validated (`BadDailies`): asset 0/1, ownerFeeBps <= 100%, 1 <= claimBps
   <= budgetBps <= 100%. Disabled terms store all-zero.
-  `registerOpenWorldFull(..., ModeSpec, DailiesTerms)` accepts only
-  DISABLED terms (an open world has no curriculum, so no daily).
+  ~~`registerOpenWorldFull(..., ModeSpec, DailiesTerms)` accepts only
+  DISABLED terms (an open world has no curriculum, so no daily).~~
+  SUPERSEDED 2026-09-29: it accepts the CHALLENGE daily's terms (§9.2).
 - Each ENTRY world has its OWN terms, pot and owner-fee accrual (to the
   entry author) — `registry.dailiesWorld(w) == w` for every world; the daily
   race runs on the entry's rungs; one paid claim per wallet per world per
@@ -775,6 +777,129 @@ off-chain and only claim when it pays — harmless while it is capped by
 `ghostMultBps x claimCap` and paid from the pot, but a wager-style
 future-blockhash seed would make the ghost tier a real bet. Not changed
 (ruling: keep community dailies as they are).
+
+### 9.3 Challenge dailies + creator options (owner rulings 2026-09-29)
+
+**1. Challenge (open / IG) worlds get dailies.** `registerOpenWorldFull`
+takes the open world's `DailiesTerms` (it used to revert). This is the
+CHALLENGE daily, shared by the whole challenge:
+- **Who plays.** Any player, with a bud from ANY entry world whose parent is
+  this open world: `CommunityLoops.claimChallengeDaily(openWorld, entry,
+  slot)`. The entry need not be enrolled. `claimDaily(openWorld, …)` reverts
+  `OpenWorld`; a bud from a world that is not an entry of this open world
+  reverts `NotEntryOf`.
+- **The race.** A fresh maze per day in the challenge's style (the open
+  world's `DailiesTerms.maze`, tile classes validated against the OPEN
+  world's ModeSpec, the entries' spec by inheritance). The maze is REQUIRED
+  (`w != 0`): an open world has no rungs to fall back on. A day with no
+  valid maze (all 6 candidates fail) has no challenge daily (`NoDailyMaze`).
+- **The ghost.** `DG_WORLD` on an open world = its OWN posted BRAIN ghost,
+  head-to-head with the ghost tier. A TIME_BAR / SCRIPTED / unposted IG
+  has no car to race a new maze each day, so the daily runs solo (base tier
+  only), the same rule as an entry's `DG_WORLD`. `DG_BRAIN` (the poster's
+  snapshot) and `DG_NONE` work as on any world.
+- **The pot.** The open world's own dailies pot, permissionlessly fundable
+  (`fund(openWorld, amt)`). The owner fee accrues to the world's creator,
+  who is the IG poster (`postChallenge` is creator-only).
+- **Fee flow (unchanged).** Live and enrolled: bud fees go to the winner pot
+  (+ the poster's IG owner fee). Won, un-enrolled or copied: the entry's own
+  dailies terms.
+- **DECISION (flag): no bud-fee share reaches the challenge daily's pot.**
+  It is funded by deposits only. So an open world's terms must have
+  `budFee == 0` and `ownerFeeBps == 0` (`BadDailies` otherwise): no bud is
+  ever made in an open world, so neither could ever be charged, and an
+  inert owner share would mislead. If the owner wants a share, the smallest
+  change: add a `challengeShareBps` to the IG `Terms` (InvertedGhost.onBud
+  splits it to `loops.fund`), and the poster's cut follows `ownerFeeBps`
+  through `claimOwnerFee`, which already resolves the open world's creator.
+- **Ledger.** Once per tier per wallet per day on the OPEN world's ledger
+  (`dailyClaimed[day][openWorld][wallet]`), whichever entry's bud raced it.
+  This is independent of every entry's own daily: the same wallet may take
+  the challenge daily AND each entry daily it has buds in.
+
+**2. Creator options for community dailies.** Both are chosen at creation,
+immutable, and appended to `DailiesTerms` as additive fields. Campaign
+dailies (WorldLoops) get NEITHER; they stay simply earnable.
+
+(a) **Time target** (`targetMultBps`: 0 = off, else 10_000..50_000).
+- The BASE tier only counts if the bud finishes within `ceil(optimalTicks
+  × targetMultBps / 10_000)` ticks. `optimalTicks` is
+  `CampaignLib.optimalTicks` on the day's rolled track, from its slowest
+  start.
+- It is computed once per (day, dailies world) and cached
+  (`dailyTargetOf`). Every timed run emits `DailyTimed(player, world, day,
+  ticks, targetTicks)`, with ticks = 0 for a DNF.
+- A finish outside the target is NOT achieved: no base payout and no
+  leaderboard entry.
+- **Decision (flag): the ghost tier is its own bar.** Beating the ghost pays
+  the ghost tier whatever the time. Head-to-head contact slows both cars, so
+  gating the ghost tier on a solo-optimal target would double-penalize it.
+- **EVENT_COUNT worlds: disallowed** (`BadDailies`). The race runs to
+  `maxTicks`, so there is no finish time to target. An event-count target
+  ("≥ k events") is the natural follow-up; the base tier (≥ 1 event) is
+  already an event target of 1.
+- On hurdle mazes `optimalTicks` is an upper bound (jump shortcuts), so the
+  target is lenient there, never impossible.
+
+(b) **Leaderboard ADD-ON** (`lbShareBps` 1..5_000, `lbTopN` 1..10; both 0 =
+off). It sits ON TOP of the flat daily and never replaces it:
+- At the day's first achiever, the day's budget is fixed as before (`pot ×
+  budgetBps`). `lbShareBps` of it is carved OUT of the pot into the day's
+  leaderboard reserve. The flat daily keeps paying achievers from the rest
+  (its slice is taken from the post-carve pot). The 50% cap guarantees the
+  flat daily keeps at least half the day's budget.
+- Every achieving run, re-runs included, enters the wallet's best finish
+  time for the day. A re-run only counts if it improves the best time.
+- **Storage is bounded.** Per (day, world) the contract keeps only the
+  DISTINCT times that can still reach the top N (fewer than N wallets
+  strictly ahead), with a wallet count on each: at most N entries. A time's
+  "wallets ahead" count never decreases, so a pruned time can never
+  re-enter.
+- **Split.** The reserve is N equal places. Wallets tied on a time split the
+  places their group covers, and a tie straddling the cut shares the places
+  that remain (`lbShareOf`). Worked example (test): top 3, reserve 9_000,
+  times 25 / 30 / 30 / 30 / 40 → 3_000 / 2_000 / 2_000 / 2_000 / 0.
+- **Payout.** Pull after the day closes (`claimLeaderboard(world, day)`).
+  After `LB_CLAIM_DAYS` (7), anyone may `sweepLeaderboard(world, day)`: the
+  unclaimed reserve (unfilled places, rounding dust, unclaimed shares) rolls
+  back into the pot, and later claims revert `Swept`.
+- EVENT_COUNT worlds: disallowed (there is no finish time to rank).
+- **Future work (not built, owner note):** per-ELO-bracket boards ("top 3 of
+  each rating band"). This needs a rating source per bud, and the bounded
+  board generalizes to one board per bracket.
+
+**Tests.** `test/ChallengeDaily.t.sol` has 7 tests, using NN buds of the
+Genesis founder brains (kind 2) raised on the day's maze:
+- open-world terms are validated;
+- the challenge daily is claimed from any entry vs the IG BRAIN ghost
+  (achieved and beat it: 1.5× paid from the open world's pot; the second
+  entry's bud gets 0 the same day; the entry's own daily is separate);
+- solo without a BRAIN ghost;
+- the time target gates the base tier (targets 40 and 8 ticks = ceil(8 ×
+  5.0) and ceil(8 × 1.0); the bud ran 8);
+- option validation;
+- the leaderboard on top of the flat daily (carve 2_000 of a 10_000 budget,
+  flat pay from the rest, claim, sweep);
+- tie and prune math, with exact times.
+
+Also:
+- `test/IGPhase.t.sol`
+  `test_challenge_daily_pot_is_deposit_only_in_both_phases`;
+- the flipped `test/CommunityDailyV2.t.sol` assertion: open-world dailies
+  are accepted with a maze;
+- `test/CommunityLoops.t.sol`: `claimDaily(openWorld)` now reverts
+  `OpenWorld`.
+
+The flows use a 7×7 60%-open "sprint" maze. Measured along the way, a
+difficulty signal for the owner's calibration flag: with the 11×11
+Movement style, NN founder buds raised on the day's maze (96 races, then up
+to 8 × 32 more between retries) finished only 2 of 4 world-days. The
+finished-but-too-slow branch of the target is exercised only through the
+DNF case and the demo; no Foundry test pins a finish slower than the target.
+
+**Sizes** (runtime, EIP-170 24,576): WorldRegistry 20,401 → 22,315;
+CommunityLoops 15,145 → 22,225. Headroom is now about 2.2k each; flag this
+for the lanes also growing these files.
 
 ## 10. Head-to-head ghost pass rule: MEASURED (2026-09-28)
 

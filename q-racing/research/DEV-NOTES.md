@@ -925,6 +925,78 @@ starter -> bud -> curriculum -> Trial).
   direction's WALL column) blocks W5 NN certification (0/7) — memo §1.5.
 - NEW: W6 bar 20 passes untrained NN ladder buds frozen; re-measure on NN.
 
+## Challenge dailies + creator daily options (2026-09-29)
+
+Owner rulings, implemented; the design is in research/inverted-ghost.md §9.2.
+
+**Contracts** (small, localized diffs):
+- `WorldRegistry`:
+  - `registerOpenWorldFull` now stores the open world's `DailiesTerms`, the
+    CHALLENGE daily. They must have a maze, `budFee == 0` and `ownerFeeBps
+    == 0`, and tile classes are validated against the open world's
+    ModeSpec. `DG_WORLD` is allowed on an open world (its own IG ghost).
+  - `DailiesTerms` gains 3 appended fields: `targetMultBps` (0 | 1.00–5.00×)
+    and `lbShareBps` (1–5_000) + `lbTopN` (1–10), both or neither. Both
+    options are refused on EVENT_COUNT worlds.
+- `CommunityLoops`:
+  - `claimChallengeDaily(open, entry, slot)`: a bud from any entry whose
+    parent is `open`. `claimDaily` refactored into `_claim(dw, budWorld,
+    slot)`; the race seed is `(dw, day, track)`, identical for normal worlds.
+  - The time target is cached per (day, world): `dailyTargetOf`,
+    `DailyTimed`.
+  - The leaderboard add-on: `_openDay` carves the reserve out of the pot.
+    The board keeps ≤ N distinct times with counts; `lbShareOf`,
+    `claimLeaderboard`, `sweepLeaderboard` (after `LB_CLAIM_DAYS` = 7),
+    `leaderboardOf`.
+- `InvertedGhost`, `CommunityCampaign`, `DailyRaceLib`, `WorldLoops`: untouched.
+- Campaign dailies (WorldLoops) get neither option.
+
+**ABI change.** The `DailiesTerms` tuple grew, so the three `…Full`
+registration selectors changed: `registerWorldFull` `9ad48fcb`,
+`registerOpenWorldFull` `68d626ac`, `registerEntryWorldFull` `307b45fd`.
+They are updated in ui/campaign.js and demo/net-campaign.js. Any script
+building `DailiesTerms` with named-field struct literals must add the 3
+fields; the tests assign fields one by one, so they compile unchanged.
+
+**Sizes** (runtime): WorldRegistry 20,401 → 22,315; CommunityLoops 15,145
+→ 22,225. That leaves about 2.2k of headroom each. CommunityLoops' growth is
+mostly the inlined `CampaignLib.optimalTicks` BFS plus the leaderboard. If
+another lane needs room, the first candidates are moving the leaderboard
+into a library, or reading the target from an external `optimalTicks`
+view.
+
+**Flags.**
+1. The challenge pot takes no bud-fee share (deposits only). The one-field
+   extension is in §9.2.
+2. The ghost tier ignores the time target.
+3. EVENT_COUNT: no target or leaderboard (an "≥ k events" target is the
+   follow-up).
+4. The leaderboard's 50% cap on its share of the budget.
+5. Unclaimed places return only at the sweep (7 days).
+6. The challenge daily does not require the entry to be ENROLLED (any entry
+   whose parent is the open world, copied entries included).
+7. **Difficulty:** NN founder buds raised on an 11×11 Movement daily maze
+   finished only 2 of 4 world-days in the tests. The tests use a 7×7
+   sprint maze. This corroborates the "dailies v2" flag 1 (uncalibrated).
+
+**UI (both builds).**
+- The open world's card is the challenge daily: a bud picker over your buds
+  in any of its entries, "Race the challenge daily", the time-target line
+  and the leaderboard (today's board, reserve, yesterday's claim).
+- The IG view has a "🏆 Challenge daily →" button.
+- The create-world form (normal and open) and the entry form gain "Time
+  target (× best time)" and "🏅 Leaderboard add-on" with share / top N and
+  explanations. The open world's form hides the bud fee and owner share
+  and requires a maze.
+- The post-ghost modal summarizes the challenge daily (head-to-head only
+  with a BRAIN ghost).
+- The demo mirrors all of it (validation, `_openDay` carve, board, claim,
+  sweep, `DailyTimed`).
+- Playwright (demo): form → register → post → 2 entries → fund → race from
+  entry B: achieved, 7 vs target 24 ticks, beat the ghost, +28 BYTES =
+  384 × 5% × 1.5. Next day: claim place #1 of 3 = 16 / 3 = 5 BYTES. Zero
+  console errors.
+
 ## Known flakes
 
 - ~~WorldLoops.t.sol showed 6 blockhash/seed-timing-shaped failures once

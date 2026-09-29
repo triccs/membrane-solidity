@@ -71,6 +71,21 @@ interface ICCInvertedGhostRef {
 /// formula scaled by ghostMultBps (claimCap scaled too), IN TOTAL — claiming it
 /// after the base pays the difference. Each tier once per wallet per dailies
 /// world per day; still paid only from the pot (nothing minted).
+///
+/// 2026-09-29 (research/inverted-ghost.md §9.2):
+///   - CHALLENGE DAILY: an open (IG) world may carry dailies terms; its daily is
+///     claimed with a bud from ANY of its entries (claimChallengeDaily), races
+///     the open world's maze (required) vs the IG's BRAIN ghost (DG_WORLD), and
+///     pays from the open world's own pot — deposit-funded only (no bud-fee
+///     share: its budFee / ownerFeeBps must be 0). Its own once-per-tier-per-
+///     wallet-per-day ledger, independent of the entries' dailies.
+///   - TIME TARGET (targetMultBps): the base tier only counts within
+///     targetMultBps x the day's track optimalTicks. Racing worlds only.
+///   - LEADERBOARD add-on (lbShareBps, lbTopN): ON TOP of the flat daily —
+///     lbShareBps of the day's budget is carved out at the day's first
+///     achiever for the day's top-N finish times (ties split), pulled after
+///     the day closes (claimLeaderboard); what is unclaimed after
+///     LB_CLAIM_DAYS rolls back to the pot (sweepLeaderboard, permissionless).
 contract CommunityLoops {
     using SafeERC20 for IERC20;
 
@@ -104,6 +119,28 @@ contract CommunityLoops {
     mapping(uint32 => mapping(uint32 => mapping(address => bool))) public dailyGhostClaimed; // day => world => wallet
     mapping(uint32 => mapping(uint32 => mapping(address => uint256))) public dailyPaid;   // day => world => wallet
 
+    // --- creator options (2026-09-29; research/inverted-ghost.md §9.2) -------
+    /// TIME TARGET: day => dailies world => the day's target in ticks + 1
+    /// (0 = not computed yet); computed once per day from the day's track.
+    mapping(uint32 => mapping(uint32 => uint16)) internal _targetPlus1;
+    /// LEADERBOARD add-on (on top of the flat daily). Per day per dailies
+    /// world: the reserve carved from the day's budget at its first achiever,
+    /// the pruned sorted list of the best DISTINCT keys (key = finish ticks,
+    /// lower is better) with a wallet count per key, and each wallet's best
+    /// key (0 = none). Paid pull-style after the day closes; sweepLeaderboard
+    /// returns what was not claimed within LB_CLAIM_DAYS to the pot.
+    uint32 public constant LB_CLAIM_DAYS = 7;
+    struct Board {
+        uint256 reserve;
+        uint256 claimed;
+        bool swept;
+        uint32[] keys;
+    }
+    mapping(uint32 => mapping(uint32 => Board)) internal _boards;                          // day => world
+    mapping(uint32 => mapping(uint32 => mapping(uint32 => uint16))) public lbCount;       // day => world => key
+    mapping(uint32 => mapping(uint32 => mapping(address => uint32))) public lbKey;        // day => world => wallet
+    mapping(uint32 => mapping(uint32 => mapping(address => bool))) public lbClaimed;      // day => world => wallet
+
     error NotWorldOwner();
     error NoDailies();
     error OpenWorld();
@@ -116,6 +153,9 @@ contract CommunityLoops {
     error AlreadySet();
     error NoDailyMaze();
     error NotBrainGhost();
+    error NotEntryOf();
+    error DayNotClosed();
+    error Swept();
 
     event BudFeePaid(uint32 indexed worldId, address indexed player, uint256 received, uint256 ownerCut);
     event Funded(uint32 indexed worldId, address indexed from, uint256 received);
@@ -126,6 +166,10 @@ contract CommunityLoops {
     event DailyGhostSnapshot(uint32 indexed worldId, uint256 ghostCarId, uint256 sourceCarId);
     /// A head-to-head daily's ghost result; `paid` = pot paid by this claim.
     event DailyGhostRun(address indexed player, uint32 indexed worldId, uint32 day, uint256 ghostCarId, bool beatGhost, uint256 paid);
+    /// A timed daily's result: finish ticks (0 = DNF) vs the day's target.
+    event DailyTimed(address indexed player, uint32 indexed worldId, uint32 day, uint16 ticks, uint16 targetTicks);
+    event LeaderboardClaimed(uint32 indexed worldId, uint32 indexed day, address indexed player, uint256 amount);
+    event LeaderboardSwept(uint32 indexed worldId, uint32 indexed day, uint256 returned);
 
     modifier nonReentrant() {
         if (_lock != 1) revert Reentrant();
@@ -221,23 +265,53 @@ contract CommunityLoops {
     /// differentiator.
     function claimDaily(uint32 worldId, uint8 slot) external nonReentrant returns (bool achieved, uint256 paid) {
         uint32 dw = registry.dailiesWorld(worldId);
+        (bool open,) = registry.worldKind(dw);
+        if (open) revert OpenWorld(); // an open world's daily: claimChallengeDaily
+        return _claim(dw, worldId, slot);
+    }
+
+    /// The CHALLENGE daily of an open (Inverted-Ghost) world (owner ruling
+    /// 2026-09-29; research/inverted-ghost.md §9.2): shared across the
+    /// challenge — YOUR bud at `slot` of ANY entry world whose parent is
+    /// `openWorldId` races the open world's daily maze (its DailiesTerms), vs
+    /// the IG's BRAIN ghost if the terms chose DG_WORLD (TIME_BAR / SCRIPTED:
+    /// solo), paid from the open world's own (deposit-funded) pot. Once per
+    /// tier per wallet per day, independent of the entries' own dailies.
+    function claimChallengeDaily(uint32 openWorldId, uint32 entryWorldId, uint8 slot)
+        external
+        nonReentrant
+        returns (bool achieved, uint256 paid)
+    {
+        (bool open,) = registry.worldKind(openWorldId);
+        (, uint32 parent) = registry.worldKind(entryWorldId);
+        if (!open || parent != openWorldId) revert NotEntryOf();
+        return _claim(openWorldId, entryWorldId, slot);
+    }
+
+    /// One daily claim: the bud (msg.sender, budWorld, slot) races dailies
+    /// world `dw`'s day (dw's maze, ModeSpec and ghost; the pot and the
+    /// once-per-tier-per-day ledger are dw's).
+    function _claim(uint32 dw, uint32 budWorld, uint8 slot) internal returns (bool achieved, uint256 paid) {
         WorldRegistry.DailiesTerms memory d = registry.dailiesOf(dw);
         if (!d.enabled) revert NoDailies();
-        if (dw == worldId && worldId != 0) {
-            (bool open,) = registry.worldKind(worldId);
-            if (open) revert OpenWorld(); // an open world's dailies run in its entries
-        }
         if (slot >= 9) revert BadSlot();
-        (bool exists,,,, uint256 carId) = campaign.budInfo(msg.sender, worldId, slot);
+        (bool exists,,,, uint256 carId) = campaign.budInfo(msg.sender, budWorld, slot);
         if (!exists) revert NoBud();
         uint32 day = today();
-        uint256 ghost = dailyGhostOf(worldId);
-        (bool ok, uint256 track, bool beat) = _runDaily(worldId, dw, d, carId, ghost, day);
+        uint256 ghost = dailyGhostOf(dw);
+        (bool ok, uint256 track, bool beat, uint16 steps) = _runDaily(dw, d, carId, ghost, day);
         achieved = ok;
+        // TIME TARGET (creator option): the base tier only counts within
+        // targetMultBps x the day's optimal time; the ghost tier is its own bar
+        if (d.targetMultBps != 0) {
+            uint16 tgt = _target(dw, d.targetMultBps, track, day);
+            achieved = ok && steps <= tgt;
+            emit DailyTimed(msg.sender, dw, day, ok ? steps : 0, tgt);
+        }
 
-        // one paid claim per TIER per wallet per DAILIES WORLD per day (each IG
-        // entry has its own pot and daily slot); the ghost tier includes the
-        // base
+        // one paid claim per TIER per wallet per DAILIES WORLD per day (each
+        // world — entry, or an open world's challenge daily — has its own pot
+        // and daily slot); the ghost tier includes the base
         if (beat && !dailyGhostClaimed[day][dw][msg.sender]) {
             dailyGhostClaimed[day][dw][msg.sender] = true;
             dailyClaimed[day][dw][msg.sender] = true;
@@ -250,30 +324,34 @@ contract CommunityLoops {
             dailyPaid[day][dw][msg.sender] += paid;
             _token(d.feeAsset).safeTransfer(msg.sender, paid);
         }
-        emit DailyRun(msg.sender, worldId, slot, day, track, achieved, paid);
-        if (ghost != 0) emit DailyGhostRun(msg.sender, worldId, day, ghost, beat, paid);
+        // LEADERBOARD add-on: every achieving run (re-runs included) enters the
+        // wallet's best finish time for the day
+        if (achieved && d.lbTopN != 0) {
+            _openDay(d, dw, day);
+            _lbEnter(dw, day, d.lbTopN, steps);
+        }
+        emit DailyRun(msg.sender, dw, slot, day, track, achieved, paid);
+        if (ghost != 0) emit DailyGhostRun(msg.sender, dw, day, ghost, beat, paid);
     }
 
     /// One eval race on today's track with the world's ModeSpec, vs the ghost
     /// if any (DailyRaceLib: solo cfg == the legacy CampaignLib.trialCfg).
-    function _runDaily(
-        uint32 worldId,
-        uint32 dw,
-        WorldRegistry.DailiesTerms memory d,
-        uint256 carId,
-        uint256 ghost,
-        uint32 day
-    ) internal returns (bool achieved, uint256 track, bool beat) {
+    function _runDaily(uint32 dw, WorldRegistry.DailiesTerms memory d, uint256 carId, uint256 ghost, uint32 day)
+        internal
+        returns (bool achieved, uint256 track, bool beat, uint16 steps)
+    {
         uint16 maxTicks;
-        (track, maxTicks) = _dailyTrack(worldId, dw, d.maze, day);
-        (, WorldRegistry.ModeSpec memory m) = registry.worldModeSpec(worldId);
+        (track, maxTicks) = _dailyTrack(dw, d.maze, day);
+        (, WorldRegistry.ModeSpec memory m) = registry.worldModeSpec(dw);
         uint256[] memory ids = new uint256[](ghost != 0 ? 2 : 1);
         ids[0] = carId;
         if (ghost != 0) ids[1] = ghost;
-        uint32 seed = uint32(uint256(keccak256(abi.encodePacked("CL.daily", worldId, day, track))));
+        uint32 seed = uint32(uint256(keccak256(abi.encodePacked("CL.daily", dw, day, track))));
         bool anyNN = engine.brainKind(carId) != 0 || (ghost != 0 && engine.brainKind(ghost) != 0);
+        uint8 rank;
+        bool fin;
         // under the world's pinned rules version (v1: the unchanged runRace)
-        (uint8 rank, bool fin,) = CampaignLib.race(
+        (rank, fin, steps) = CampaignLib.race(
             engine,
             CampaignLib.rulesOf(m),
             msg.sender,
@@ -284,9 +362,22 @@ contract CommunityLoops {
         (achieved, beat) = DailyRaceLib.score(engine, msg.sender, m, rank, fin, ghost != 0);
     }
 
+    /// The day's time target in ticks: ceil(optimalTicks(today's track) x
+    /// multBps / BPS), computed once per (day, dailies world). An unfinishable
+    /// start (optimalTicks == max) makes any finish meet it.
+    function _target(uint32 dw, uint16 multBps, uint256 track, uint32 day) internal returns (uint16 tgt) {
+        uint16 t1 = _targetPlus1[day][dw];
+        if (t1 != 0) return t1 - 1;
+        (uint8 w, uint8 h,, bytes memory tiles,, bytes memory starts) = engine.trackManager().getTrack(track);
+        uint256 b = (uint256(CampaignLib.optimalTicks(w, h, tiles, starts)) * multBps + BPS - 1) / BPS;
+        tgt = b >= type(uint16).max - 1 ? type(uint16).max - 1 : uint16(b);
+        _targetPlus1[day][dw] = tgt + 1;
+    }
+
     /// Today's track: the dailies world's rolled maze, else (no spec / no
     /// roller / no valid maze today) the legacy rung rotation of `worldId`.
-    function _dailyTrack(uint32 worldId, uint32 dw, DailyMazeSpec memory s, uint32 day)
+    /// An open world has no rungs: no maze today = no challenge daily today.
+    function _dailyTrack(uint32 dw, DailyMazeSpec memory s, uint32 day)
         internal
         returns (uint256 track, uint16 maxTicks)
     {
@@ -294,7 +385,8 @@ contract CommunityLoops {
             (bool ok, uint256 t) = dailyMaze.roll(MAZE_SPACE, dw, s);
             if (ok) return (t, s.maxTicks);
         }
-        (, uint256[] memory rungs,,,,,,) = registry.worldSpec(worldId);
+        (, uint256[] memory rungs,,,,,,) = registry.worldSpec(dw);
+        if (rungs.length == 0) revert NoDailyMaze();
         track = rungs[uint256(day) % rungs.length];
     }
 
@@ -320,8 +412,8 @@ contract CommunityLoops {
         if (k == DG_WORLD) {
             address ig = ICCInvertedGhostRef(address(campaign)).invertedGhost();
             if (ig == address(0)) return 0;
-            (, uint32 parent) = registry.worldKind(dw);
-            (bool posted, uint8 kind, uint256 id,) = IInvertedGhostHook(ig).ghostTrialOf(parent);
+            (bool open, uint32 parent) = registry.worldKind(dw);
+            (bool posted, uint8 kind, uint256 id,) = IInvertedGhostHook(ig).ghostTrialOf(open ? dw : parent);
             return posted && kind == CampaignLib.GHOST_BRAIN ? id : 0;
         }
         return 0;
@@ -388,21 +480,150 @@ contract CommunityLoops {
         if (pay > budgetLeft) pay = budgetLeft;
     }
 
+    /// The day's budget is fixed at its first achiever: pot x budgetBps. The
+    /// LEADERBOARD add-on's share of it (lbShareBps) is carved out of the pot
+    /// now and held apart until claimed / swept back; the flat daily keeps
+    /// the rest (it is never replaced).
+    function _openDay(WorldRegistry.DailiesTerms memory d, uint32 dw, uint32 day) internal {
+        if (dayOpened[day][dw]) return;
+        dayOpened[day][dw] = true;
+        uint256 pot = pool[dw];
+        uint256 budget = pot * d.budgetBps / BPS;
+        uint256 lb = budget * d.lbShareBps / BPS;
+        if (lb != 0) {
+            _boards[day][dw].reserve = lb;
+            pool[dw] = pot - lb;
+        }
+        dayBudgetLeft[day][dw] = budget - lb;
+    }
+
     function _payout(WorldRegistry.DailiesTerms memory d, uint32 dw, uint32 day, uint16 multBps, uint256 already)
         internal
         returns (uint256 pay)
     {
+        _openDay(d, dw, day);
         uint256 pot = pool[dw];
-        if (!dayOpened[day][dw]) {
-            dayOpened[day][dw] = true;
-            dayBudgetLeft[day][dw] = pot * d.budgetBps / BPS;
-        }
         uint256 left = dayBudgetLeft[day][dw];
         pay = tierPayoutFor(pot, d.claimBps, d.claimCap, multBps, already, left);
         if (pay != 0) {
             dayBudgetLeft[day][dw] = left - pay;
             pool[dw] = pot - pay;
         }
+    }
+
+    // ---------------------------------------------------------- leaderboard
+    /// Enter msg.sender's finish `steps` (lower is better) for (day, dw) if it
+    /// improves their best. The board keeps only the DISTINCT times that can
+    /// still reach the top n (fewer than n wallets strictly ahead) with a
+    /// wallet count on each — bounded to n entries. A time's "wallets ahead"
+    /// never decreases, so a pruned time can never re-enter.
+    function _lbEnter(uint32 dw, uint32 day, uint8 n, uint16 steps) internal {
+        uint32 key = steps; // >= 1 for any finish
+        uint32 old = lbKey[day][dw][msg.sender];
+        if (old != 0 && old <= key) return;
+        lbKey[day][dw][msg.sender] = key;
+        uint32[] storage ks = _boards[day][dw].keys;
+        mapping(uint32 => uint16) storage cnt = lbCount[day][dw];
+        if (old != 0 && cnt[old] != 0 && --cnt[old] == 0) _lbRemove(ks, old);
+        if (cnt[key]++ == 0) {
+            ks.push(key); // insert sorted (ascending)
+            uint256 i = ks.length - 1;
+            while (i != 0 && ks[i - 1] > key) {
+                ks[i] = ks[i - 1];
+                i--;
+            }
+            ks[i] = key;
+        }
+        uint256 ahead;
+        for (uint256 i; i < ks.length; i++) {
+            if (ahead >= n) {
+                while (ks.length > i) {
+                    cnt[ks[ks.length - 1]] = 0;
+                    ks.pop();
+                }
+                break;
+            }
+            ahead += cnt[ks[i]];
+        }
+    }
+
+    function _lbRemove(uint32[] storage ks, uint32 key) internal {
+        uint256 l = ks.length;
+        for (uint256 i; i < l; i++) {
+            if (ks[i] == key) {
+                for (uint256 j = i; j + 1 < l; j++) ks[j] = ks[j + 1];
+                ks.pop();
+                return;
+            }
+        }
+    }
+
+    /// `player`'s leaderboard share of (worldId's dailies world, day): the
+    /// reserve is split into lbTopN equal places; wallets tied on a time split
+    /// the places their group covers (a tie straddling the cut shares the
+    /// places left). 0 outside the top N.
+    function lbShareOf(uint32 worldId, uint32 day, address player) public view returns (uint256) {
+        uint32 dw = registry.dailiesWorld(worldId);
+        uint32 key = lbKey[day][dw][player];
+        uint256 n = registry.dailiesOf(dw).lbTopN;
+        if (key == 0 || n == 0) return 0;
+        uint256 group = lbCount[day][dw][key];
+        if (group == 0) return 0; // pruned
+        uint32[] storage ks = _boards[day][dw].keys;
+        uint256 ahead;
+        for (uint256 i; i < ks.length && ks[i] < key; i++) ahead += lbCount[day][dw][ks[i]];
+        if (ahead >= n) return 0;
+        uint256 places = ahead + group > n ? n - ahead : group;
+        return _boards[day][dw].reserve * places / n / group;
+    }
+
+    /// Pull a leaderboard share after the day closes (before the sweep).
+    function claimLeaderboard(uint32 worldId, uint32 day) external nonReentrant returns (uint256 amount) {
+        uint32 dw = registry.dailiesWorld(worldId);
+        if (day >= today()) revert DayNotClosed();
+        Board storage b = _boards[day][dw];
+        if (b.swept) revert Swept();
+        amount = lbShareOf(dw, day, msg.sender);
+        if (amount == 0 || lbClaimed[day][dw][msg.sender]) revert NothingToClaim();
+        lbClaimed[day][dw][msg.sender] = true;
+        b.claimed += amount;
+        _token(registry.dailiesOf(dw).feeAsset).safeTransfer(msg.sender, amount);
+        emit LeaderboardClaimed(dw, day, msg.sender, amount);
+    }
+
+    /// PERMISSIONLESS, once the claim window (LB_CLAIM_DAYS) has passed: the
+    /// day's unclaimed reserve (unfilled places, dust, unclaimed shares) rolls
+    /// back into the pot.
+    function sweepLeaderboard(uint32 worldId, uint32 day) external nonReentrant returns (uint256 back) {
+        uint32 dw = registry.dailiesWorld(worldId);
+        if (today() <= day + LB_CLAIM_DAYS) revert DayNotClosed();
+        Board storage b = _boards[day][dw];
+        if (b.swept) revert Swept();
+        b.swept = true;
+        back = b.reserve - b.claimed;
+        pool[dw] += back;
+        emit LeaderboardSwept(dw, day, back);
+    }
+
+    /// The day's board: its reserve, claimed so far, swept flag, and the best
+    /// distinct times (ascending) with the wallet count on each.
+    function leaderboardOf(uint32 worldId, uint32 day)
+        external
+        view
+        returns (uint256 reserve, uint256 claimed, bool swept, uint32[] memory keys, uint16[] memory counts)
+    {
+        uint32 dw = registry.dailiesWorld(worldId);
+        Board storage b = _boards[day][dw];
+        keys = b.keys;
+        counts = new uint16[](keys.length);
+        for (uint256 i; i < keys.length; i++) counts[i] = lbCount[day][dw][keys[i]];
+        return (b.reserve, b.claimed, b.swept, keys, counts);
+    }
+
+    /// The day's time target in ticks (0 = not computed yet / no target).
+    function dailyTargetOf(uint32 worldId, uint32 day) external view returns (uint16) {
+        uint16 t1 = _targetPlus1[day][registry.dailiesWorld(worldId)];
+        return t1 == 0 ? 0 : t1 - 1;
     }
 
     // ---------------------------------------------------------------- views
