@@ -712,7 +712,7 @@ contract BrainStore {
         _notScripted(childId);
         // DUEL brains are inherited too (owner ruling 2026-09-28), BEFORE the
         // movement brain (whose NN branches return early) — see _inheritDuel.
-        _inheritDuel(parentA, parentB, childId, seed, mutatePct);
+        _inheritDuel(parentA, parentB, childId, seed, mutatePct, inheritPct);
         {
             // NN brains breed unit-granular (whole hidden neurons / input
             // columns), never by Q-row — weight-space row crossover is
@@ -757,12 +757,16 @@ contract BrainStore {
     ///              the row nudged by -10..+10, clamped to int8
     ///              (ms = mixSeed(seed ^ 0xD0E2, r): roll ms % 100, action
     ///              (ms >> 8) % n, delta (ms >> 16) % 21 - 10);
-    ///   inheritPct (the young-brain row discount) is NOT applied — a duel
-    ///              brain is 13 rows, all of which a bud keeps (FLAGGED).
-    /// So an exact clone (parentA == parentB, mutatePct 0) copies both duel
-    /// brains byte-exact. The win/loss/draw RECORD is not inherited (it is the
-    /// car's own history). Mirrored in demo/engine.js ENGINE.chain.breedBrains.
-    function _inheritDuel(uint256 pa, uint256 pb, uint256 child, uint32 seed, uint8 mutatePct) internal {
+    ///   young-brain row discount (owner ruling 2026-09-29): as the movement
+    ///              brain — row r is KEPT with p = inheritPct/100
+    ///              (pseudoRandom(mixSeed(seed ^ 0xD0E3, r), 100) < inheritPct,
+    ///              a distinct salt); a DROPPED row is reset to BLANK (all
+    ///              zero) and never mutated. Applied for every brain kind (duel
+    ///              brains are tabular even under an NN movement brain).
+    /// So an exact clone (parentA == parentB, mutatePct 0, inheritPct 100)
+    /// copies both duel brains byte-exact. The win/loss/draw RECORD is not
+    /// inherited (it is the car's own history). Mirrored in demo/engine.js ENGINE.chain.breedBrains.
+    function _inheritDuel(uint256 pa, uint256 pb, uint256 child, uint32 seed, uint8 mutatePct, uint8 inheritPct) internal {
         for (uint8 r; r < 13; r++) {
             uint256 src = pseudoRandom(mixSeed(seed ^ 0xD0E1, r), 2) == 0 ? pa : pb;
             uint32 ms = mixSeed(seed ^ 0xD0E2, r);
@@ -781,9 +785,12 @@ contract BrainStore {
                 assembly ("memory-safe") { ss := x.slot cs := y.slot }
                 n = 8;
             }
-            uint256 w;
-            assembly ("memory-safe") { w := sload(ss) }
-            if (mutatePct > 0 && pseudoRandom(ms, 100) < mutatePct) {
+            uint256 w; // a DROPPED row stays 0 (blank) and is never mutated
+            bool keep = inheritPct >= 100 || pseudoRandom(mixSeed(seed ^ 0xD0E3, r), 100) < inheritPct;
+            if (keep) {
+                assembly ("memory-safe") { w := sload(ss) }
+            }
+            if (keep && mutatePct > 0 && pseudoRandom(ms, 100) < mutatePct) {
                 uint256 sh = uint256(pseudoRandom(ms >> 8, n)) * 8;
                 int8 v = _nudge(int8(uint8(w >> sh)), ms);
                 w = (w & ~(uint256(0xFF) << sh)) | (uint256(uint8(v)) << sh);

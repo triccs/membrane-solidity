@@ -755,6 +755,27 @@ Flags (DEV-NOTES "World + community dailies v2"):
 - The maze spec is optional (`w == 0` keeps the easy daily). Should it be
   mandatory?
 
+### 9.2 Campaign dailies split: solo daily + ghost WAGER (2026-09-29)
+
+Owner ruling 2026-09-29, CAMPAIGN worlds (WorldLoops) only: the daily is two
+separate things. `claimDaily` is SOLO on the shared, block-stable daily maze
+and mints `dailyReward` once per wallet/world/day. The head-to-head ghost
+race became a BYTES WAGER (`commitDailyWager` / `settleDailyWager`): the
+stake (1..dailyReward, plus a per-world per-day double budget) is burned at commit, the race is seeded by
+`keccak(blockhash(target), player, world, day)` with the target block in the
+future at commit (so the deterministic daily race cannot be pre-simulated
+to bet only on wins), settle is permissionless and re-arms an aged-out
+target, a win mints 2x stake + `dailyReward`, a loss mints nothing (a BYTES
+sink). One attempt per wallet/world/day. DEV-NOTES "Daily ghost wager".
+
+**Community dailies are unchanged** (this section's §9.1 pot-paid base and
+ghost tiers). Owners may want the wager model there too: a community ghost
+tier is block-stable, so a player can simulate the day's head-to-head
+off-chain and only claim when it pays — harmless while it is capped by
+`ghostMultBps x claimCap` and paid from the pot, but a wager-style
+future-blockhash seed would make the ghost tier a real bet. Not changed
+(ruling: keep community dailies as they are).
+
 ## 10. Head-to-head ghost pass rule: MEASURED (2026-09-28)
 
 Owner ask: the BRAIN and SCRIPTED ghosts certified a challenger with an

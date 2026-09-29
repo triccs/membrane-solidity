@@ -51,8 +51,19 @@ campaign goes live.
    `WORLD_LOOPS=<worldLoops>` to register each world's DAILY-MAZE spec
    (script/DailySpecs.sol). Then `registerDailyGhost(worldId, carId, true)`
    per world, INCLUDING W5/W6, which have no wager ghost. Without a daily
-   ghost the daily races the wager ghost; with neither it runs solo, base
-   tier only.
+   ghost the DAILY WAGER races the trial-track wager ghost; with neither
+   there is no daily wager on that world. The solo daily runs either way.
+   DAILY GHOST WAGER (owner ruling 2026-09-29; DEV-NOTES "Daily ghost
+   wager"): the campaign daily is SOLO (claimDaily pays dailyReward for the
+   objective, once per wallet/world/day) and the ghost race is a separate
+   BYTES wager — commitDailyWager(world, slot, stake) burns 1..dailyReward
+   BYTES (wagerMaxStake; setWagerTerms tunes it up to 5x, plus a per-world
+   per-day DOUBLE budget, default 100x dailyReward, first-come) and
+   fixes a future block; settleDailyWager(player) is PERMISSIONLESS (seed
+   keccak(blockhash(target), player, world, day); re-arms if the target ages
+   out); win mints 2x stake + dailyReward, loss leaves the stake burned. One
+   attempt per wallet per world per day. No new wiring: WorldLoops is already
+   a BYTES minter (mint + burn) and an engine caller.
 5. mintStarter opens (3 USDC; every budding 1 USDC; Trials free forever).
 6. Treasury (2026-09-27): fees land in src/Treasury.sol (USDC). Post-deploy,
    once the Membrane Transmuter is live: deploy TransmuterSenioritySink(
@@ -359,8 +370,16 @@ community side: research/inverted-ghost.md §9.1.
    - Register the daily ghost: `registerDailyGhost(worldId, carId,
      enabled)`. It must be certified stock the owner minted. Mode worlds
      are allowed.
-   - Rewards: `dailyReward` for the base tier and 2x in total for the ghost
-     tier. Each tier is paid once per day per (player, world).
+   - Rewards (owner ruling 2026-09-29): `dailyReward` for the SOLO daily,
+     once per day per (player, world). The ghost race is the daily WAGER:
+     a win mints 2x stake + `dailyReward` (snapshotted at commit), a loss
+     burns the stake. Stake cap = the world's `dailyReward`
+     (`wagerMaxStake`; `setWagerTerms(world, stakeMultPct <= 500,
+     budgetMult <= 1000)`), and the "+stake" double of every win draws on a
+     per-world per-day budget (default 100 x dailyReward; after it a win
+     pays stake + reward only). Watch `wagerBurnedTotal` /
+     `wagerMintedTotal`. FLAGGED owner values. The old "ghost tier = 2x
+     reward" path is gone.
 3. Community worlds (creator, at creation, immutable): the dailies terms
    carry `maze`, `ghostKind` (NONE | WORLD | BRAIN) and `ghostMultBps`
    (10_001..30_000).
@@ -373,8 +392,11 @@ community side: research/inverted-ghost.md §9.1.
    - A roll is stored once, and a failed day falls back to the rung.
    - Every roll is under 15M gas (worst case measured 13.35M at the 13x13
      bound).
-   - The daily ghost is never mutated (noLearnMask 3), and retries replay
-     identically.
+   - The daily ghost is never mutated (noLearnMask 3), and solo-daily
+     retries replay identically. The daily WAGER's seed is a future
+     blockhash (not pre-simulable); its bud is an exact frozen clone taken
+     at commit (a certified bud can still be REBORN mid-flight, so the clone
+     is the freeze).
 5. Open before go-live (owner flags, DEV-NOTES list):
    - (1) Calibrate daily difficulty with certified buds and set the rewards
      from it.

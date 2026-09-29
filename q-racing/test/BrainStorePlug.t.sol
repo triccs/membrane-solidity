@@ -7,7 +7,7 @@ import {QRaceEngine} from "../src/QRaceEngine.sol";
 import {BrainStore, ILearner, IBrainKindOps} from "../src/BrainStore.sol";
 import {TDLearner} from "../src/TDLearner.sol";
 import {TrackData} from "../script/TrackData.sol";
-import {imgReceive, imgSim, LEARNER_LEARN_SEL, LearnerFailed} from "../src/QRaceBase.sol";
+import {imgReceive, imgSim, LEARNER_LEARN_SEL, LearnerFailed, pseudoRandom, mixSeed} from "../src/QRaceBase.sol";
 
 /// A v2 LEARNER (pure/view, BrainStore.setLearner): instead of TD it returns a
 /// diff that bumps extension word 0 of every WRITABLE car — visible proof of
@@ -548,12 +548,26 @@ contract BrainStorePlugTest is Test {
         for (uint256 s; s < 9; s++) r[4 + s] = (blot[s / 3] >> ((s % 3) * 64)) & type(uint64).max;
     }
 
-    /// Owner ruling 2026-09-28 "buds and clones copy DUEL brains too":
-    /// an exact clone copies both duel brains byte-exact (tabular AND NN,
-    /// overwriting the child's old duel brain); a two-parent bud takes each of
-    /// the 13 duel rows whole from A or B (seeded coin; both parents
-    /// contribute); with mutation every row is its source row with at most one
-    /// action moved by <= 10. The win/loss/draw record is not inherited.
+    /// The duel-row source/keep rolls of BrainStore._inheritDuel (the spec,
+    /// restated so the test pins the exact rule): coin 0xD0E1 picks A/B, keep
+    /// 0xD0E3 drops a row (-> blank) with p = 1 - inheritPct/100.
+    function _duelSrcA(uint32 seed, uint8 r) internal pure returns (bool) {
+        return pseudoRandom(mixSeed(seed ^ 0xD0E1, r), 2) == 0;
+    }
+
+    function _duelKeep(uint32 seed, uint8 r, uint8 inh) internal pure returns (bool) {
+        return inh >= 100 || pseudoRandom(mixSeed(seed ^ 0xD0E3, r), 100) < inh;
+    }
+
+    /// Owner ruling 2026-09-28 "buds and clones copy DUEL brains too" +
+    /// 2026-09-29 "duel inheritance also drops rows for young brains":
+    /// an exact clone (inheritPct 100, mutatePct 0) copies both duel brains
+    /// byte-exact (tabular AND NN, overwriting the child's old duel brain); a
+    /// two-parent bud takes each KEPT duel row whole from A or B (seeded coin;
+    /// both parents contribute) and a DROPPED row (p = 1 - inheritPct/100,
+    /// the movement brain's young-brain discount) is BLANK — for NN kinds too;
+    /// with mutation every kept row is its source row with at most one action
+    /// moved by <= 10. The win/loss/draw record is not inherited.
     function test_breed_inherits_duel_brains() public {
         uint256 pa = 31;
         uint256 pb = 32;
@@ -573,27 +587,50 @@ contract BrainStorePlugTest is Test {
         for (uint32 i; i < 10; i++) engine.duelOnce(pa + 100, 99, 50 + i, 1, true, 2, 0, 0, 0, 0);
         engine.breedBrains(pa + 100, pa + 100, 41, 9, 0, 100);
         assertEq(keccak256(abi.encode(_rows(41))), keccak256(abi.encode(_rows(pa + 100))), "NN exact clone copies duel");
-        // two-parent bud, no mutation: every row whole from A or B, both used
-        engine.breedBrains(pa, pb, 42, 0xC0FFEE, 0, 40);
+        // two-parent YOUNG bud (inheritPct 40), no mutation: every kept row
+        // whole from its coin parent, every dropped row blank; both happen
+        uint32 sd = 0xC0FFEE;
+        engine.breedBrains(pa, pb, 42, sd, 0, 40);
         uint256[13] memory rc = _rows(42);
         uint256 fromA;
         uint256 fromB;
-        for (uint256 r; r < 13; r++) {
-            assertTrue(rc[r] == ra[r] || rc[r] == rb[r], "row from a parent");
+        uint256 dropped;
+        for (uint8 r; r < 13; r++) {
+            if (!_duelKeep(sd, r, 40)) {
+                assertEq(rc[r], 0, "dropped row is blank");
+                dropped++;
+                continue;
+            }
+            assertEq(rc[r], _duelSrcA(sd, r) ? ra[r] : rb[r], "kept row == its coin parent's row");
             if (rc[r] == ra[r] && ra[r] != rb[r]) fromA++;
             if (rc[r] == rb[r] && ra[r] != rb[r]) fromB++;
         }
         assertGt(fromA, 0, "A contributes");
         assertGt(fromB, 0, "B contributes");
+        assertGt(dropped, 0, "young bud drops rows");
+        assertLt(dropped, 13, "young bud keeps rows");
+        // a drop OVERWRITES: re-breeding onto 40 (a full clone) blanks its dropped rows
+        engine.breedBrains(pa, pb, 40, sd, 0, 40);
+        assertEq(keccak256(abi.encode(_rows(40))), keccak256(abi.encode(rc)), "drop resets an old row to blank");
         (,, uint32 wins, uint32 losses, uint32 draws) = _rec(42);
         (,, uint32 wa,,) = _rec(pa);
         assertGt(wa, 0);
         assertEq(uint256(wins) + losses + draws, 0, "the duel RECORD is not inherited");
-        // mutation 100%: each row = a parent row with ONE action nudged <= 10
-        engine.breedBrains(pa, pb, 43, 0xC0FFEE, 100, 100);
+        // NN young bud (kind 2, the Breeding.INHERIT_PCT 40 path): the SAME
+        // duel-row drop applies even though the NN movement brain ignores it
+        engine.setBrainKind(pb + 100, 2, 4);
+        engine.setBrainKind(44, 2, 5);
+        for (uint32 i; i < 30; i++) engine.duelOnce(pb + 100, 99, 70 + i, uint8(i % 2), true, 2, 0, 0, 0, 0);
+        engine.breedBrains(pa + 100, pb + 100, 44, sd, 15, 40);
+        uint256[13] memory rn = _rows(44);
+        for (uint8 r; r < 13; r++) {
+            if (!_duelKeep(sd, r, 40)) assertEq(rn[r], 0, "NN young bud: dropped duel row blank");
+        }
+        // mutation 100%, full inheritance: each row = its coin row with ONE action nudged <= 10
+        engine.breedBrains(pa, pb, 43, sd, 100, 100);
         uint256[13] memory rm = _rows(43);
-        for (uint256 r; r < 13; r++) {
-            uint256 src = rc[r]; // same seed -> same coin as bud 42
+        for (uint8 r; r < 13; r++) {
+            uint256 src = _duelSrcA(sd, r) ? ra[r] : rb[r];
             uint256 diffBytes;
             for (uint256 k; k < (r < 4 ? 3 : 8); k++) {
                 int256 x = int8(uint8(rm[r] >> (k * 8)));

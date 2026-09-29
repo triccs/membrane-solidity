@@ -5,7 +5,13 @@ import {QRaceEngine} from "./QRaceEngine.sol";
 import {WorldRegistry, ModeCfgLib, MS_WIN_EVENT_COUNT, MS_WIN_ELIMINATION, MS_EV_DELIVER} from "./WorldRegistry.sol";
 
 /// @title DailyRaceLib — the world / community daily race (dailies v2)
-/// @notice PocketGP's shared daily (PocketGP._runDaily) for any world: the bud
+/// @notice USERS: CommunityLoops.claimDaily (head-to-head, pot-paid ghost
+///         tier), WorldLoops.claimDaily (SOLO: withGhost=false) and
+///         WorldLoops.settleDailyWager (head-to-head; owner ruling 2026-09-29
+///         moved the campaign ghost race into a BYTES wager seeded by a future
+///         blockhash, so its seed is NOT the block-stable daily seed — the
+///         retry/replay notes below apply to the community daily only).
+///         PocketGP's shared daily (PocketGP._runDaily) for any world: the bud
 ///         races the world's GHOST head-to-head on the day's maze, CONTACT ON
 ///         (legacy contention), D17 Lane Blotto duels, bud eps 4 (production
 ///         nerves) vs ghost eps 3 (PocketGP's daily ghost base, 3 + weather;

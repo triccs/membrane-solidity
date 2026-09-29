@@ -252,8 +252,11 @@ contract RegisterWorlds is Script {
         owner key). (Dailies v2, 2026-09-28: with WORLD_LOOPS set THIS script
         already registers each world's DAILY-MAZE spec — DailySpecs.registerAll.
         The daily ghost is registerDailyGhost(worldId, carId, true) — any world,
-        mode worlds included; unset, the daily races the wager ghost below, and
-        with neither it runs solo, base tier only.)
+        mode worlds included; unset, the daily WAGER races the wager ghost
+        below, and with neither there is no daily wager. Owner ruling
+        2026-09-29: claimDaily is SOLO; the ghost race is the BYTES wager
+        commitDailyWager / settleDailyWager — win 2x stake + dailyReward, loss
+        burns the stake, one try per wallet per world per day.)
 
             worldLoops.registerDaily(worldId, rewardBytes, true);
                 // rewardBytes: flat BYTES paid once/day/(player,world) on an
