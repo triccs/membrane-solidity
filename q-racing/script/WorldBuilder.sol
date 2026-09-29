@@ -251,6 +251,32 @@ library WorldBuilder {
         id = tm.addTrack(W, H, t);
     }
 
+    /// VENTURI BY ROWS (2026-09-29, research/campaign-trials.md §W2): the
+    /// _buildVenturi ring with the east inner-lane goo given EXPLICITLY — bit k
+    /// of `gooMask` paints (10, 2 + k), k = 0..8 — and the start row `sy` on the
+    /// west outer lane; finish (11, 6) as always. _buildVenturi draws only
+    /// goo-top (mask 0x00F) or goo-bottom (0x1E0) x start row 5/6/7, so its
+    /// salts collide (0x0A == 0x0B == 0x0C byte-for-byte); this builder is the
+    /// W2 Trial's source of layouts no rung draws.
+    function buildVenturiRows(TrackManager tm, uint16 gooMask, uint8 sy) internal returns (uint256 id) {
+        uint8 W = 13;
+        bytes memory t = new bytes(169);
+        for (uint256 i; i < 169; i++) t[i] = bytes1(uint8(0x11));
+        for (uint256 x = 1; x <= 11; x++) {
+            _set(t, W, x, 1, 0x10);
+            _set(t, W, x, 11, 0x10);
+        }
+        for (uint256 y = 1; y <= 11; y++) {
+            _set(t, W, 1, y, 0x10);
+            _set(t, W, 11, y, 0x10);
+        }
+        for (uint256 y = 2; y <= 10; y++) _set(t, W, 2, y, 0x12);
+        for (uint256 k; k < 9; k++) if ((gooMask >> k) & 1 == 1) _set(t, W, 10, 2 + k, 0x12);
+        _set(t, W, 1, sy, 0x18);
+        _set(t, W, 11, 6, 0x14);
+        id = tm.addTrack(W, 13, t);
+    }
+
     // ---------------------------------------------- verb-world track builders
     // Byte-for-byte ports of test/JumpSim.t.sol / test/ShootingSim.t.sol. The
     // sims call their painters `this._paint*(...)` (an external self-call) only
