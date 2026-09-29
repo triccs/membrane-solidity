@@ -902,6 +902,29 @@ ghost well over half the time, so the double is capped twice:
 owners may want the wager model there too, because a community ghost tier is
 block-stable and so can be pre-simulated (inverted-ghost.md §9.2).
 
+## Dailies difficulty + daily ghosts, NN (2026-09-29)
+
+Memo: research/dailies-difficulty.md (pre-registered). Harness:
+test/DailyDifficultySim.t.sol (sims). Answers flags 1, 3, 6 and 8 of the
+dailies-v2 list above, on NN buds raised on the product path (Genesis line ->
+starter -> bud -> curriculum -> Trial).
+- Flag 1 (difficulty): the maze dailies are UNWINNABLE for certified NN pets
+  (certified solo W1 4%, W2 0%, W6 14% ~ BLANK); no spec in bounds fixes it.
+  A family-draw daily (a fresh draw of the world's own generator) passes every
+  criterion on W1 (S 79 / G 34 / untrained 35 / 16). Recommended, not built.
+  W2's venturi generator has only 6 outputs (FLAG).
+- Flag 3 (shared content): W6 shared plots measured skill-preserving; W5
+  shared items = race to the items -> per-car items recommended.
+- Flag 6 (ghosts): certified NN ghosts shipped for W1, W2, W6
+  (script/data/daily-ghosts.json, script/RegisterGhosts.s.sol,
+  test/RegisterGhosts.t.sol). None for W3/W4/W5 (below).
+- Flag 8 (EVENT_COUNT tick budgets): unchanged; the W6 sweep up to 100 ticks
+  never separates certified from BLANK.
+- NEW: no NN pet can certify W3/W4 (bud copies kind 2; no player promote);
+  NN flag-7 decoder alias (plot/carry "work ahead" decodes as the next
+  direction's WALL column) blocks W5 NN certification (0/7) — memo §1.5.
+- NEW: W6 bar 20 passes untrained NN ladder buds frozen; re-measure on NN.
+
 ## Known flakes
 
 - ~~WorldLoops.t.sol showed 6 blockhash/seed-timing-shaped failures once

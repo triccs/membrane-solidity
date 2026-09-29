@@ -1,0 +1,355 @@
+# Dailies difficulty, shared items, and certified daily ghosts (2026-09-29)
+
+Owner asks (DEV-NOTES "World + community dailies v2" flags 1, 3, 6, 8):
+1. Calibrate each campaign world's daily (W1-W6): the SOLO daily (base tier)
+   should be achievable by certified pets; the GHOST race should be
+   MEANINGFULLY HARDER but still a skill check (not a coin flip, not
+   impossible). Tune the DailyMazeSpec / tick budget where it is not.
+2. W5 Delivery / W6 Farm share items/plots between bud and ghost. Is the
+   ghost race still a skill check?
+3. Certified NN daily ghosts for every world (W5/W6 have none; nor do W1-W4),
+   exported as data + registration script + test.
+
+OWNER PRIORITY: neural-net brains (kind 2+) are the product. Every primary arm
+below is an NN brain raised on the real product path: Genesis founder line
+(script/data/genesis-stars.json) -> starter (Genesis.mintStarter op: bud of
+the line, mutate 15) -> WorldCampaign bud -> train on the world's rungs ->
+WorldCampaign.trial. Tabular is not measured (secondary, not cheap enough to
+be worth it here).
+
+Harness: `test/DailyDifficultySim.t.sol` (sims profile). Status tags follow
+house style: MEASURED (a number from a run named here), READ FROM CODE (a
+fact verified in source, not a measurement), ASSUMED.
+
+## 0. Pre-registration (written BEFORE any measurement run)
+
+Only a gas/timing pilot (`test_pilot`: one maze per world, one race) had run
+when this section was written.
+
+### 0.1 Facts read from code that shape the design
+
+- The daily race (`WorldLoops.claimDaily` -> `DailyRaceLib`) is: today's
+  maze (rolled once per world per day), bud car 0 at eps 4, ghost car 1 at
+  eps 3, CONTACT ON, Lane Blotto duels, noLearnMask 3, seed
+  `keccak("WL.daily", world, day, track)`. One race per (bud, day): a retry
+  replays identically, so each (bud, day) has exactly one outcome.
+- With a daily ghost registered, the base tier is scored IN the head-to-head
+  race (contact on). "Solo" below therefore means two things, both measured:
+  S = the race with no ghost registered (what W5/W6 run today), and
+  B = base tier achieved inside the head-to-head race.
+- `claimDaily` requires only that the bud EXISTS in the world, not that it
+  is certified.
+- READ FROM CODE — product gap: `WorldCampaign._bud` copies the parent's
+  brain KIND. Genesis lines are kind 2 (4 move actions: no jump, no fire).
+  No contract exposes `promoteBrain` (kind 2 -> 3) to players, so on the
+  current product path NO NN bud can ever jump or shoot: W3 Jumping and
+  W4 Shooting cannot be certified by any NN pet (their trials are jump- /
+  crate-required, measured "movement-only 1000 x40"). The W3/W4 dailies can
+  still be CLAIMED by an uncertified kind-2 bud.
+- READ FROM CODE: NN brains see the carry/plot "work ahead" route flag
+  (value 7 in the 4-direction key) but not the CARRY holding bit (NN carry
+  sense deferred, w5-delivery-world.md (e)). W5's bar (12) and W6's bar (20)
+  were measured on TABULAR brains only.
+- No world has a daily ghost or wager ghost registered by any script today:
+  every campaign daily currently runs SOLO.
+
+### 0.2 Arms (per world)
+
+- CERT_<line>: certified NN buds from each Genesis line that can certify,
+  raised by a fixed "player" protocol (trial first — trials are free — then
+  train 40-race blocks round-robin over the world's rungs, re-trialing every
+  block, until certified or the race budget is spent). Non-rootable worlds
+  branch in (`budFromBud`) from a certified W1 bud of the same line.
+- UNTRAINED: the same branch-in bud with ZERO training in this world (W1: a
+  founder starter's bud, untrained).
+- BLANK: a random-init kind-2 brain (floor; not a product path).
+- OFFWORLD: a bud certified on a different world, branched into this one
+  untrained is UNTRAINED; OFFWORLD is the certified bud of ANOTHER world
+  raced directly on this world's daily (W1<->W2, W5<->W6, W3/W4 <- W1/W2).
+- COLLAPSED: an over-trained bud (only if cheap).
+- Days: 20 measurement days (DAY0..DAY0+19); the ghost is picked on 10
+  SEPARATE calibration days so the ghost pick does not overfit the
+  measurement mazes.
+
+### 0.3 Pass/fail expectations (the criteria the tuning is judged by)
+
+Per world, with S / B / G the certified arms' solo finish, base-in-h2h, and
+ghost-beat rates over (buds x 20 days):
+
+- SOLO ACHIEVABLE: certified S >= 70%. Too hard if S < 50%.
+- SOLO IS A SKILL CHECK: certified S - UNTRAINED S >= 20 points (else the
+  daily pays for showing up).
+- GHOST MEANINGFULLY HARDER: certified G <= S - 20 points, and G in
+  [15%, 60%]. G < 10% = impossible; G > 70% = not harder.
+- GHOST IS A SKILL CHECK: certified G - UNTRAINED G >= 15 points and
+  certified G > OFFWORLD G (two-proportion z >= 2 where n allows). A race
+  where the ghost-beat rate does not move with bud skill is a coin.
+- Shared items (W5/W6): equal-strength mirror (two certified buds, both
+  car orders) within 50 +- 12%; a stronger bud (certified vs untrained) wins
+  >= 65% as car 0 AND as car 1. If the item split alone (who got more
+  pickups/plots) predicts the winner in >= 90% of decided races AND the
+  certified-vs-untrained gap is < 15 points, sharing makes it luck ->
+  recommend per-car items.
+
+### 0.4 Predictions
+
+- P1: the ladder line certifies W1 frozen (as §11 measured); ring and
+  balanced do NOT certify W1 within a 1600-race budget.
+- P2: W1 is a transfer test (open 11x11 maze vs ladder rungs); certified
+  solo S in 40-80%.
+- P3: W2 (13x13, venturi) is the hardest racing daily; certified S < W1's.
+- P4: no NN pet certifies W3/W4 (product gap above); kind-2 buds finish the
+  W3 daily >= 30% (braided detours around hurdles) and the W4 daily <= 20%
+  (crates on the line block a non-shooter).
+- P5: NN buds certify W6 (the plot flag is visible to NN); W5 NN
+  certification is uncertain (no holding sense) — predict < 50% of NN buds
+  certify W5 within 2400 races.
+- P6: contact-on head-to-head vs an eps-3 certified ghost: certified G in
+  20-45% on racing worlds.
+- P7: shared items: equal-strength mirror ~50%; the pickup majority decides
+  >= 80% of decided W5 races.
+
+## 1. Results
+
+Harness runs (all MEASURED, sims profile, 2026-09-29): stage 1
+`test_raise_{ladder,ring,balanced}` (4 starters per line, budgets W1/W2/W6
+1600, W5 2400 races); stage 2 `test_race_w1..w6` (20 measurement days, ghost
+picked on 10 calibration days); `test_sweep` (spec tuning); `test_family`
+(family-draw alternative); `test_fair_w5/w6` (shared items). Parity:
+`test_parity_claimDaily` pins the harness race == `WorldLoops.claimDaily`
+(base and ghost tier, 4 days). Logs are regenerated by the runs (all
+deterministic); analysis `scripts/dailies-analyze.py`, brains json
+`scripts/dailies-brains.py` (writes the gitignored `cache/dd-brains.json`).
+
+### 1.1 Who certifies where (NN, the product path)
+
+| world | certified / tried | training races to certify | notes |
+|---|---|---|---|
+| W1 Movement | ladder 3/4, ring 3/4, balanced 1/4 | ladder 0 (frozen, trial 520-530); ring 120-960; balanced 240 | the 5 others never certify in 1600 races and end at trial mean 1000 (all DNF): training DESTROYED them (finding #18/#19 shape). P1 refuted for ring. |
+| W2 Venturi | 6/7 (branched from W1-certified) | 80-520 | |
+| W3 Jumping | 0 — impossible | — | READ FROM CODE: a bud copies its parent's kind (2); no player-facing promote exists; jump needs kind 3. |
+| W4 Shooting | 0 — impossible | — | same (fire needs kind 3). |
+| W5 Delivery | **0/7** | 2400 each; trial mean 0-3 (x10) vs bar 12 | §1.5: an NN SENSOR BUG, not a budget problem. |
+| W6 Farm | 7/7 | ladder 0 (frozen, trial 20-22 at bar 20); ring/balanced 40-120 (trial 41-50) | the tabular-measured bar 20 lets UNTRAINED NN ladder buds through: FLAG. |
+
+### 1.2 BEFORE: the registered daily mazes are unwinnable by certified NN pets
+
+Stage 2, current `script/DailySpecs.sol` presets, 20 days, contact-on
+head-to-head vs the calibration-picked ghost (S solo finish / >= 1 event, B
+base tier inside the head-to-head, G ghost-beat; the certified arm excludes
+the ghost itself):
+
+| world | ghost | CERT S / B / G | UNTR S / G | OFF S / G | BLANK S | ghost meets its own objective |
+|---|---|---|---|---|---|---|
+| W1 | W1.CERT.balanced.1 | 4.2 / 4.2 / 4.2 % (6 buds) | 0 / 0 | W2-cert 0.8 / 0.8 | 0 | 0% |
+| W2 | W2.CERT.balanced.1 | 0 / 0 / 0 % (5 buds) | 0.7 / 0.7 | W1-cert 0 / 0 | 0 | 0.2% |
+| W3 | W1.CERT.ring.3 (no W3 cert can exist) | — | 0 / 0 | W1 0 / W2 0.8 | 0 | 5% |
+| W4 | W1.CERT.balanced.1 | — | 0.7 / 0.7 | W1 0.8 / W2 0 | 0 | 0% |
+| W5 | W5.FAIL.ladder.3 (no cert exists) | FAIL arm 3.3 / 0.8 / 0.8 % | 1.4 / 0 | W6-cert 7.9 / 6.4 | 1.2 | 0% |
+| W6 | W6.CERT.ring.2 | 14.2 / 10.8 / 10.0 % | 9.3 / 5.0 | W1-cert 9.3 / 4.3 | 5.0 | 18.6% |
+
+Every pre-registered criterion FAILS on every world. Solo is not achievable
+(max 14%; P2 predicted 40-80% on W1). Where anything scores it is barely
+above BLANK (W6: CERT 14% vs BLANK 5%, z(CERT vs UNTR) 1.2). Buds that do
+finish finish fast (W1 mean 40 steps), so the maze is not a tick-budget
+problem: the frozen policies loop. Mechanism (consistent with every arm):
+the certified population is raised on ladders / venturi rings / corridors;
+an open generated maze is a different state distribution (junction states no
+curriculum teaches). `DailyMazeSpec.maxTicks` is capped at 100 (the engine
+bound), so a longer budget is not available anyway.
+
+### 1.3 Tuning inside the spec bounds cannot fix it (sweep)
+
+`test_sweep`, W1, 20 fresh days per spec, own ghost pick per spec (S / G %):
+
+| W1 spec (w,h,open,goo,boosts) | CERT S | CERT G | OFF(W2) S | BLANK S |
+|---|---|---|---|---|
+| 11,11,40,3,2 (registered) | 0.0 | 0.0 | 0.0 | 0.0 |
+| 7,7,25,0,0 | 1.7 | 2.5 | 10.0 | 0.0 |
+| 7,7,40,0,0 | 1.7 | 2.5 | 7.5 | 1.2 |
+| 7,7,60,0,0 | 1.7 | 3.3 | 11.7 | 3.8 |
+| 9,9,25 / 9,9,40 (goo 1, boost 1) / 9,9,60 | 0.0 / 0.0 / 0.0 | 0 | 2.5 / 1.7 / 2.5 | <= 1.2 |
+| 11,11,60 / 11,11,25 / 13,13,60 | 0.0 / 0.8 / 0.0 | <= 1.7 | <= 0.8 | 0 |
+
+W6 (CERT S vs BLANK S): registered 11x11 open 40, 5 plots, 40 ticks 12.5 vs
+6.2; 7x7 open 60, 3 plots, 40 t 15.8 vs 10.0; 7x7 open 60, 5 plots, 100 t
+26.7 vs 20.0; 9x9 open 60, 6 plots, 100 t 10.8 vs 16.2; 11x11 open 40, 8
+plots, 100 t 19.2 vs 20.0. No W6 geometry separates certified from BLANK.
+(7x7 open 25 + 4 plots and 9x9 open 40 + 8 plots fail to place: the roll
+fails.)
+
+Verdict: no `DailyMazeSpec` preset inside the validated bounds makes any
+world's maze daily achievable for certified NN pets. The DailySpecs presets
+are left UNCHANGED — changing them does not move the numbers.
+
+### 1.4 AFTER: a FAMILY-DRAW daily works (measured alternative, not built)
+
+`test_family`: the daily track is a FRESH draw of the world's own track
+generator per day (never a registered rung/trial salt), raced with the exact
+daily cfg (contact on, eps 4 vs 3, engine-default 100 ticks), 20 days.
+
+**W1 = `buildLeadLadder(nJ 6..8, day salt, 4)`** (the W1 Trial's family):
+
+| ghost | CERT S / B / G | UNTR S / G | OFF(W2) S / G | BLANK | ghost finishes |
+|---|---|---|---|---|---|
+| calibration pick W1.CERT.ladder.3 | 80.8 / 80.0 / 15.8 | 32.9 / 10.4 | 5.0 / 0 | 0 | 100% |
+| W1.CERT.ring.0 | 77.5 / 80.8 / 48.3 | 35.4 / 22.5 | 3.3 / 0 | 0 | 100% |
+| **W1.CERT.ladder.0 (SHIPPED)** | **79.2 / 81.7 / 34.2** | **35.4 / 15.8** | 3.3 / 1.7 | 0 | 82.5% |
+
+With the shipped ghost every pre-registered criterion PASSES: S 79% >= 70;
+S minus UNTR S = 44 >= 20; G 34% is in [15, 60] and <= S - 20; G minus UNTR G
+= 18 >= 15 (z 3.96); CERT G > OFF G. Per line (S / G): ladder 90 / 42.5,
+ring 66.7 / 26.7, balanced 95 / 40. NB the W1 UNTR arm is a Genesis bud before
+any W1 training: the ladder line's untrained buds are certification-grade
+frozen (UNTR ladder S 93.8, G 43.8 — the §11 "founder certifies frozen"
+result); ring and balanced untrained buds are not (S 2.5 / 10, G 0 / 2.5).
+The gradient is where the skill is.
+
+**W2 = `_buildVenturi(day salt)`**, ghost W2.CERT.ladder.0 (calibration pick,
+SHIPPED): CERT S 73.0 / G 28.0; UNTR 7.1 / 0.0 (z 10.6 / 6.7); OFF(W1) 4.3 /
+0.7; BLANK 0; ghost finishes 96%. Every criterion passes — BUT FLAG (READ
+FROM CODE): the venturi generator has only 6 distinct outputs (1 goo bit x 3
+start rows) and W2's 4 rungs + Trial already use that family, so a "fresh"
+venturi draw is nearly always a track the bud trained on. W2 needs a wider
+venturi generator (ring size / lane positions) before a family daily is a
+real transfer test.
+
+**Recommendation (not built — a contract change for the dailies lane):** add
+a `family` byte to `DailyMazeSpec` (0 = today's maze; 1 = lead-in ladder
+draw; 2 = venturi draw once widened) and a pure tile-bytes port of the
+WorldBuilder painters into WorldMazeGen, branched in `WorldDailyMaze.roll`
+(the solvable / alias gate stays). Appending the field keeps every stored
+spec and the demo's maze port byte-exact for family 0. The other fix —
+teach mazes in the curriculum (maze rungs before the Trial) — is unmeasured.
+
+W3-W6 have no family generator (hand-authored rungs), and their blockers are
+upstream: W3/W4 cannot be certified by NN (§1.1), W5/W6 need the NN
+plot/carry sense fix (§1.5).
+
+### 1.5 An NN sensor bug blocks W5 (and blunts W6) — READ FROM CODE
+
+The plot / carry "work ahead" sense writes flag value 7 into the 4-nibble
+route key (QRulesV1, plot and carry blocks of the key builder). The NN
+decoder maps a direction's flag to column `d*7 + flag`
+(`QBrainLib.activeFromHash` / `activeFrom`), which has room for flags 0..6
+only. Flag 7 in direction d therefore activates `(d+1)*7 + 0` = **the WALL
+column of the next direction** (for d = 3: column 28, a world channel), and
+direction d loses its own flag column. An NN pet sees "item / plot / deposit
+ahead UP" as "wall DOWN". (The holding bit, key bit 16, is ignored by the NN
+decoder: known, deferred in w5-delivery-world.md (e).) Measured symptom: 0/7
+NN buds certify W5 after 2400 races each (trial 0-3 vs bar 12; tabular
+INTENDED scores 16-20); W6 NN certification is weak-bar frozen luck for the
+ladder line and the W6 maze daily is BLANK-level. Fix (owner decision): give
+flag 7 its own column (for example the direction's road column plus a
+dedicated "work" column from the reserved 57-71 band). It changes NN
+behavior on plot/carry tracks, so it must ship as a pinned rules version
+(research/rules-modules.md §7.1) to keep existing worlds and the demo
+byte-exact. Not built.
+
+### 1.6 Shared items / plots (owner question 2)
+
+On the registered mazes the question does not bind yet: 82-98% of the W5/W6
+head-to-heads are 0-0 ties (nobody scores). It was measured where buds DO
+score: each world's never-trained Trial track, raced with the exact daily
+cfg, both car orders, 20 seeds (`test_fair_w5/w6`).
+
+**W6 Farm (NN, shared plots).** Solo harvests/race: CERT 3.61 (ladder 2.1,
+ring/balanced 4.2-5.0), UNTR 1.11, OFF(W1) 1.24, BLANK 0.
+
+| pairing | car0 wins | car1 wins | ties |
+|---|---|---|---|
+| CERT vs CERT (equal class, both orders) | 42.9% | 42.4% | 14.8% |
+| CERT (car0) vs UNTR | 74.7% | 22.4% | 2.9% |
+| UNTR (car0) vs CERT | 25.3% | 71.3% | 3.4% |
+| CERT vs BLANK, either order | 100% for CERT | | |
+
+The stronger bud (solo gap >= 0.25) wins 86.7% of decided races. Against the
+shipped W6 ghost (ring.2) as car 1: CERT 28.3%, UNTR 15.7%, BLANK 0%. Every
+pre-registered sharing criterion passes: shared plots are a skill check.
+
+**W5 Delivery (TABULAR reference — no NN pet scores, §1.5).** 6 buds raised
+engine-direct on R0/R1/R2 (300/1100/1100, the W5DeliverySim INTENDED split)
+from blank tabular brains; 4 reach the bar (trial 17-20), 2 do not (10).
+
+| pairing | car0 wins | car1 wins | ties | pickup majority = winner |
+|---|---|---|---|---|
+| CERT vs CERT | 42.9% | 57.1% | 0% | 240/240 |
+| CERT (solo 1.94/race) vs FAIL (1.00), both orders | CERT 45.6% as car0 | CERT 54.4% as car1 | 0% | 320/320 |
+| CERT vs UNTR, either order | CERT 96.7-99.2% | | | 443/470 |
+
+Sharing turns W5 into a RACE TO THE ITEMS, not a delivery-skill check: a
+certified bud that delivers twice as much solo is a coin against a
+half-skilled one (the 45.6 / 54.4 split is the car-order effect only — car 1
+runs at the ghost's eps 3), and the pickup majority decides 100% of decided
+races. It still separates "can deliver" from "cannot" (97-99%).
+
+**Recommendation.** KEEP SHARED plots on W6 (measured skill-preserving). W5:
+PER-CAR ITEMS. Engine design (describe, not build): `itemPresent` becomes per
+car (`nCars x cells`, allocated only when carryEnabled; a pickup clears only
+the picker's layer); the carry route sense reads the observer's own layer;
+replay / snapshot write the per-car layers; deposits stay shared (never
+consumed). Each car then runs its own delivery loop and the tally compares
+delivery skill, as W6 measured. Ship as a pinned rules version (it alters
+carry races).
+
+## 2. Ghosts (owner ask 3)
+
+Picked on calibration days disjoint from the measurement days, exported with
+`scripts/dailies-ghosts.py` to `script/data/daily-ghosts.json`, registered by
+`script/RegisterGhosts.s.sol` (core `script/GhostImport.sol`; carId
+0x6D6C0000 + world index; `registerDailyGhost` only — wagering is economics
+and refuses mode worlds anyway). `test/RegisterGhosts.t.sol` (default
+profile, 2 tests, green): import after deploy, byte-exact words,
+dailyGhostOf set, absent worlds stay solo, a real `claimDaily` races the
+imported ghost head-to-head and leaves its brain unmutated.
+
+| world | ghost (NN kind 2, certified) | recommended family daily | today's maze |
+|---|---|---|---|
+| W1 | W1.CERT.ladder.0 (ladder line, certified frozen, trial 520) | CERT G 34% vs S 79%; UNTR G 16% | ~0 (nothing finishes) |
+| W2 | W2.CERT.ladder.0 (520 W2 races, trial 307) | CERT G 28% vs S 73%; UNTR G 0% | 0 |
+| W6 | W6.CERT.ring.2 (120 races, trial 41) | Trial arena: CERT 28%, UNTR 16%, BLANK 0 | CERT G 10% (BLANK-level) |
+| W3 / W4 | none — no NN pet can certify (kind 2) | | |
+| W5 | none — no NN pet can certify (§1.5) | | |
+
+Before this lane NO campaign world had a daily or wager ghost registered by
+any script (every daily ran solo). W3/W4/W5 stay solo on purpose: a ghost
+that never finishes / never scores makes the ghost tier pay for the base
+objective (any finisher "beats" it).
+
+## 3. Pre-registration scorecard
+
+- P1 (ring/balanced do not certify W1): REFUTED for ring (3/4); balanced 1/4.
+- P2 (W1 certified solo 40-80% on the maze): REFUTED, 4.2%. Family draw: 79%.
+- P3 (W2 hardest racing daily): confirmed on the maze (0%).
+- P4 (no NN certifies W3/W4): confirmed, structural. Kind-2 finishes the W3
+  maze >= 30%: REFUTED (0-0.8%). W4 <= 20%: confirmed (0.7%).
+- P5 (NN certifies W6; < 50% certify W5): confirmed (7/7; 0/7); mechanism
+  found (§1.5).
+- P6 (certified G 20-45% on racing worlds): maze REFUTED (0-4%); family draw
+  W1 34%, W2 28%.
+- P7 (equal mirror ~50%; pickup majority decides >= 80% on W5): W6 43/42 +
+  15% ties, W5 43/57; majority decides 100%. Confirmed.
+
+Declared deviations: the COLLAPSED (over-trained) arm was not run (the W1
+FAIL arm shows the collapse anyway: 5 buds trained to all-DNF). W5's
+fairness population is tabular (no NN pet scores on W5). The W1 ghost was
+chosen among three candidates AFTER the first family run (the calibration
+pick gave G 15.8%, at the edge of the band); all three are reported.
+
+## 4. Owner flags
+
+1. The dailies v2 mazes are unwinnable for the certified NN population on
+   every world (0-14%), and no spec inside the bounds fixes it. Do not set
+   daily rewards from the maze dailies. Adopt the family-draw daily (W1
+   measured; W2 needs a wider generator) or teach mazes in the curriculum.
+2. W3/W4 cannot be certified by any NN pet: no player-facing promote (kind
+   2 -> 3) exists. Their Trials, dailies and ghosts are closed to the
+   product population.
+3. The NN flag-7 decoder alias (§1.5) blocks W5 NN certification and
+   degrades W6. It needs a rules-version-pinned sensor fix.
+4. The W6 bar 20 (tabular-measured) passes untrained NN ladder buds frozen
+   (trial 20-22). An NN re-measure of the W6 bar is due.
+5. Shared items make the W5 ghost race a race to the items; per-car items
+   recommended (§1.6). W6 shared plots are fine.
+6. Training can destroy a frozen-certifiable ladder bud (5 W1 buds went to
+   all-DNF in 1600 races); a "trial first" UI nudge matters.

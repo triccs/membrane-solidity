@@ -13,6 +13,11 @@ import {WorldLoops} from "../src/WorldLoops.sol";
 ///         rolled over 30 days in test/WorldDaily.t.sol (valid-roll rate,
 ///         aliasing, gas) — the numbers are in research/DEV-NOTES.md
 ///         "World + community dailies v2".
+///         DIFFICULTY MEASURED 2026-09-29 (research/dailies-difficulty.md):
+///         with certified NN buds these mazes are unwinnable on every world
+///         (certified solo 0-14%) and no preset inside the DailyMazeLib bounds
+///         fixes it (sweeps); the presets are unchanged pending the owner's
+///         call on a family-draw daily (measured: W1 solo 79%, ghost-beat 34%).
 library DailySpecs {
     /// W1 Movement: exactly the PocketGP daily shape.
     function movement() internal pure returns (DailyMazeSpec memory s) {
