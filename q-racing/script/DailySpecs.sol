@@ -16,8 +16,9 @@ import {WorldLoops} from "../src/WorldLoops.sol";
 ///         DIFFICULTY MEASURED 2026-09-29 (research/dailies-difficulty.md):
 ///         with certified NN buds these mazes are unwinnable on every world
 ///         (certified solo 0-14%) and no preset inside the DailyMazeLib bounds
-///         fixes it (sweeps); the presets are unchanged pending the owner's
-///         call on a family-draw daily (measured: W1 solo 79%, ghost-beat 34%).
+///         fixes it (sweeps). 2026-09-30: the campaign worlds now register
+///         the FAMILY-DRAW presets below (registerAll); these maze specs stay
+///         for community worlds and comparison runs (registerAllMazes).
 library DailySpecs {
     /// W1 Movement: exactly the PocketGP daily shape.
     function movement() internal pure returns (DailyMazeSpec memory s) {

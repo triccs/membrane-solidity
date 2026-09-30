@@ -266,6 +266,12 @@ HJ1 draw, greedy + eps-4 evals every 32 races):
   content that teaches the dead-end observation a low value. W3 stays
   registered with the ruled 0x100 mask; its content is the flow hurdle
   family (road-vs-goo junction with a hurdle row, a lead-in Trial).
+- UPDATE 2026-09-30 (research/dailies-difficulty.md §5.5): FIXED in the
+  learner, not at promote time. A promote-time JUMP prior was measured and it
+  is insufficient. Instead, kind-3 masked training
+  (QBrainLib._senseRowsOnly) lets a frozen action's TD error train the
+  verb-sense W1 rows, while the movement heads stay byte-exact. On
+  CampaignPathSim, W1-certified buds certify W3 8/9 (48-96 races) and W4 9/9.
 
 ## 7. Sizes, tests
 **Sizes** (`forge build --sizes`, via_ir): WorldCampaign 20,059 B runtime

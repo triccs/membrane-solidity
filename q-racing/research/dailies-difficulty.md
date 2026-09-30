@@ -407,3 +407,218 @@ Predictions / pass criteria (judged by the §0.3 criteria where they apply):
   G - UNTR G >= 15. Prediction: W1 reproduces §1.4 (S ~80, G ~34); widened
   venturi W2 S 55-75 (bigger / mirrored rings are partly new states),
   G 20-35; W5 S >= 85, G 20-45; W6 S >= 70, G 20-40.
+
+### 5.1 Engine changes as landed (READ FROM CODE)
+
+Rules v1 was changed in place (nothing is deployed). Every change is mirrored
+in demo/engine.js, and DemoParity stays byte-exact: 8/8, plus the world-maze
+parity over 12 presets (6 mazes + 6 families x 40 days).
+
+- **Sensor fix** (QBrainLib.activeFromHash / activeFrom): flag 7 -> d*7+4
+  (Normal) + WORK col 59+4d; hash bit 16 (holding) -> HOLD col 57, de-duped
+  against Tier C. test/SenseFix.t.sol checks decode invariance exhaustively
+  over every non-flag-7 hash. The **Genesis W1/W2 digest is identical before
+  and after** (`0xe6287c1d...58f6b`, recorded on the pre-fix engine) — Q1 PASS.
+- **Per-car items** (QRaceRunner alloc, QRulesV1.itemLayer / itemsLeft):
+  one item layer per car under ACTOR credit, one shared layer under TEAM.
+  Solo races are byte-identical.
+- **WORK DONE** (QRulesV1): a car with empty hands and an empty item layer
+  finishes, and the loop breaks when every car is done. QRaceRunner._allDone
+  (chunked races) matches it (test_resumable_matches_runRace_carry_work_done).
+- **Pickup hindsight credit** (BrainLearner / TDLearner.pickupCredit): a
+  delivered item pays deliverReward/2 to its pickup step (ACTOR credit).
+- **P1 stamp** (p1Wall): kinds 0-2 drop the final-tick hitWall stamp in
+  EVENT_COUNT races. The stamp was the destabiliser: the JS proto certifies
+  24/24 and 48/48 without it, and erratically with it.
+- **Delivery tie-break** (rankCars, DailyRaceLib.score): on equal deliveries
+  the car that was done first ranks higher, and an equal non-zero count beats
+  the ghost.
+- **Kind-3 masked training** (QBrainLib._senseRowsOnly, trainStepMLP9): a
+  FROZEN action's TD error trains only the verb-sense W1 rows (cols 28-32).
+  This is the W3 fix (§5.5). The promote-time prior that was asked for was
+  built and measured first, and it does NOT work (§5.5).
+- **Family-draw dailies** (DailyMazeSpec FAMILY_W = 1, h = family 1..6;
+  WorldFamilyGen): WorldDailyMaze keeps the first solvable family candidate.
+  The encoding is in-band, so there is no struct or ABI change. After the
+  2436aa9a merge the families draw the worlds' CURRENT generators:
+
+  | family | generator | world |
+  |---|---|---|
+  | 1 | FlowTracks KIND_TRIAL | W1 |
+  | 2 | venturiTiles | W2 |
+  | 3 | KIND_HTRIAL | W3 |
+  | 4 | KIND_CTRIAL | W4 |
+  | 5 | lane ladder | W5 |
+  | 6 | farm field | W6 |
+
+  PocketGP's DailyMazeGolden is unchanged.
+- **W5 content** (WorldBuilder._buildW5Lane, WorldFamilyGen.laneLadder):
+  necked speed-ladder lanes, with the item / deposit on the fast or slow lane
+  head. The rungs are R0 + 4 lanes, the Trial is an explicit lane ladder, and
+  the **bar is 14**. The old fork content was unlearnable for NN (0/7 even
+  after the sense fix).
+- **W6 bar 32** (ContentBuilder.FARM_TRIAL_BAR_X10).
+
+Sizes (`forge build --sizes`, runtime bytes against the 24,576 limit; none
+is over):
+
+| contract | runtime | margin |
+|---|---|---|
+| QRulesV1 | 23,930 | 646 |
+| BrainStore | 23,510 | 1,066 |
+| WorldLoops | 21,540 | 3,036 |
+| WorldDailyMaze | 20,819 | 3,757 |
+| WorldCampaign | 20,059 | 4,517 |
+| QRaceRunner | 19,570 | 5,006 |
+| TDLearner | 12,012 | 12,564 |
+| BrainLearner | 10,906 | 13,670 |
+
+### 5.2 W5 / W6 certification and bars (NN, product path)
+
+- **W5 certification.**
+  - Pre-merge population (raise4): **7/7** NN buds certify at bar 14
+    (ladder 3, ring 3, balanced 1), in 120-920 races.
+  - Post-merge (raise5, gated W1, K = 4 per line): **9/9** W1-certified buds
+    certify W5.
+  - Q2 PASS at bar 14 on the new content. DEVIATION: the content and the bar
+    changed after pre-registration, which assumed the old fork content at
+    bar 12.
+- **W5 grind** (#32, 40 rotating-seed Trials per arm) — Q3 PASS at 14, not 12
+  (the bar was re-set mid-gap):
+
+  | arm | mean x10 | at bar 14 |
+  |---|---|---|
+  | certified | 17-20 | **40/40** |
+  | controls (UNTR, BLANK, MEM, OFF, fixed-budget TRN) | max 11-12 | **0/40** |
+
+- **W6 grind** — Q4 PASS (predicted 28-32):
+
+  | arm | score | at bar 20 (old) | at bar 32 |
+  |---|---|---|---|
+  | controls | max 28 (untrained ring.3 scores 20-28) | untrained ring.3 passes **40/40** | **0/40** |
+  | skilled | min 36 (cluster 41-50) | — | **40/40** |
+
+### 5.3 Per-car items / plots: fairness (Q5)
+
+Trial arena, both seats (raise4 population):
+
+| matchup | result | criterion |
+|---|---|---|
+| SELF twin (a brain vs its own clone) | car0 beats 48.9% | PASS |
+| CERT vs CERT | car0 beats 43.8-45.1% | — |
+| CERT vs UNTR | CERT beats 96.9-97.3% as car0; UNTR beats CERT 1.4-1.7% as car0 | PASS |
+| higher-solo bud vs lower | wins 99.8% of decided races | PASS |
+| W6 shared plots: SELF | 40% beats, 11% ties | — |
+| W6 shared plots: CERT vs UNTR | 73% vs 5% | — |
+| W6 shared plots: stronger vs weaker | wins 92.5% of decided races | — |
+
+W5 family DAILY (raise5, 20 days):
+
+| matchup | result |
+|---|---|
+| CERT(car0) vs UNTR | CERT beats 77.8% (25% ties) |
+| UNTR(car0) vs CERT | UNTR beats 13.9% |
+| CERT vs CERT | car0 beats 45.6% |
+| pickup majority == winner | 112/135 (was ~100% with shared items) |
+
+The "certified >= 80% in either seat" criterion is MET on the Trial arena. It
+is MISSED narrowly on the daily (77.8%); ties account for the gap.
+
+### 5.4 Family-draw dailies, post-merge (Q6)
+
+The raise5 population comes from DailyDifficultySim stage 1 with the gated
+protocol: train 16 + probe until graduated, a per-rung budget, then up to 5
+Trials; K = 4 per line, DD_B1 = 800.
+
+| world | W1 | W2 | W3 | W4 | W5 | W6 |
+|---|---|---|---|---|---|---|
+| certified | 9/12 | 9/9 | 6/9 | 8/9 | 9/9 | 9/9 |
+
+The W3 count has no lives in the harness; §5.5 has the campaign numbers.
+Stage 2 races 20 days per world on the REGISTERED family presets
+(DailySpecs.registerAll), both solo (S) and against the ghost (G).
+
+| world (family) | ghost | CERT S / G | UNTR S / G | OFF S / G | verdict |
+|---|---|---|---|---|---|
+| W1 flow Trial | ring.0 | 100 / 18.8 | 7.5 / 0 | W2 0 / 0 | PASS |
+| W2 venturiTiles | ring.1 | 97.5 / 35.6 | 0 / 0 | W1 0 / 0 | PASS |
+| W3 hurdle flow (HTRIAL) | ring.2 (kind 3) | 99.0 / 42.0 | 22.2 / 8.9 | W1 0 / 0 | PASS (small family) |
+| W4 crate flow (CTRIAL) | balanced.3 (kind 3) | 100 / 36.4 | 86.1 / 35.0 | W1 74.4 / 31.1 | **FAIL: not skill-selective** |
+| W5 lane ladder | ladder.0 | 90.0 / 20.0 | 56.1 / 3.9 | W6 15.6 / 1.1 | PASS (G gap 16.1) |
+| W6 farm field | ring.1 | 100 / 35.6 | 15.6 / 0.6 | W5 16.1 / 2.2 | PASS |
+
+BLANK is 0 / 0 on every world.
+
+W1 ghost DEVIATION. The pre-registered pick (the best certified solo on
+calibration days, balanced.0) gives G 10.6, below 15. W1-certified buds
+finish in near-identical steps, so beating the best one takes a strict step
+win. The alternatives:
+- ring.0 (one calibration DNF): G 18.8.
+- ladder.2: G 58.8.
+
+ring.0 shipped: it is the harder pick that meets every criterion.
+
+W4 is not skill-selective. An untrained W1-certified bud, and a W1 CERT
+racing off-world, already drive the crate flow family at 74-86%. They beat
+the ghost as often as a W4-certified bud does, because the crates can be
+driven around within 40 ticks. This is content-lane work (the W4 family is
+used as-is). The shipped ghost is still a certified W4 bud.
+
+Family sizes: HTRIAL has only 18 distinct layouts and CTRIAL 36, so the W3 /
+W4 dailies largely replay Trial-pool draws.
+
+### 5.5 W3 through the gated curriculum (coordinator ask)
+
+- **Promote-time verb prior (the ask):** built in test/JumpPriorSim.t.sol and
+  MEASURED INSUFFICIENT, so it is not shipped. Neither variant made greedy
+  jump:
+  - an elementwise-max JUMP head prior gave jump q ~80k against movement
+    132k at the pre-hurdle dead end;
+  - sense-row priors were wrong-signed or not dominant.
+- **Learner fix instead** (kind-3 masked training, §5.1): a frozen action's
+  TD error still trains the verb-sense rows, so the dead-end observation's
+  value falls to the jump's value. In JumpPriorSim, R0 goes from DNF to 4
+  steps and W1 driving is unchanged (the frozen heads are byte-exact).
+- **CampaignPathSim** (on-chain gated curriculum, 3 lines x 3 seeds, W1 ->
+  W3 / W4 on as-is content):
+
+  | world | certified | notes |
+  |---|---|---|
+  | W1 | **9/9** | 1-6 lives |
+  | W3 | **8/9** | 48-96 races, 1 life; one balanced seed fails rung 0 in all 9 lives |
+  | W4 | **9/9** | |
+
+- **raise5** (no lives): W3 6/9, W4 8/9.
+
+### 5.6 Scorecard vs the pre-registration
+
+| Q | result |
+|---|---|
+| Q1 Genesis invariance | PASS (identical digest) |
+| Q2 W5 >= 90% | PASS 7/7 and 9/9 — after the content + bar change (deviation) |
+| Q3 W5 bar | PASS at 14, not 12 |
+| Q4 W6 bar | PASS at 32 (predicted 28-32) |
+| Q5 fairness | PASS on the Trial arena; daily CERT-vs-UNTR 77.8% (just under 80) |
+| Q6 dailies | W1 / W2 / W5 / W6 PASS (+ W3); W4 FAIL (content) |
+
+Deviations:
+- The W5 content (lane ladders), the W5 bar of 14, and the WORK DONE, pickup
+  credit and P1 rules were added after pre-registration, because the sense
+  fix alone left W5 at 0/7.
+- The W1 ghost pick rule changed as described in §5.4.
+
+### 5.7 Flags
+
+1. Family dailies are encoded in-band (w == 1, h = family) rather than as a
+   struct field. This avoids changing every registration selector and UI
+   tuple. The encoding is safe to reserve because a w == 1 maze was never
+   valid.
+2. WorldFamilyGen (src) imports script/FlowTracks.sol, which crosses layers.
+   It stays that way so the dailies draw exactly the curriculum generator.
+3. The W4 crate daily does not separate skill (§5.4).
+4. The W3 / W4 daily families are small (18 and 36 layouts).
+5. One balanced seed fails W3 rung 0.
+6. The kind-4 masked path is unchanged.
+7. The W5 UI copy says "strictly more events" and needs the tie-break
+   wording ("equal deliveries: first done wins").
+8. The kind-3 ghosts (W3 / W4) race frozen, so ghost import needs no mask.

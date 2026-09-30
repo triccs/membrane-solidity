@@ -925,6 +925,39 @@ starter -> bud -> curriculum -> Trial).
   direction's WALL column) blocks W5 NN certification (0/7) — memo §1.5.
 - NEW: W6 bar 20 passes untrained NN ladder buds frozen; re-measure on NN.
 
+## NN sense fix, per-car items, W5/W6 bars, family dailies, W3 learner fix (2026-09-30)
+
+Memo: research/dailies-difficulty.md §5 (pre-registered in §5.0).
+
+Engine (rules v1 in place, all mirrored in demo/engine.js, DemoParity
+byte-exact):
+- Flag 7 decodes to Normal + WORK col 59+4d; the holding bit decodes to HOLD
+  col 57. The Genesis W1/W2 digest is unchanged (test/SenseFix.t.sol).
+- Per-car items under ACTOR credit.
+- WORK DONE (an empty-handed car with an empty item layer finishes), with a
+  matching chunked stop rule.
+- Pickup hindsight credit, and the P1 wall stamp dropped for kinds 0-2 in
+  EVENT_COUNT races.
+- Delivery tie-break (first done wins).
+- Kind-3 masked training: a frozen action trains the verb-sense rows. This is
+  the W3 fix; the promote-time prior was measured insufficient.
+
+Content and bars:
+- W5 lane-ladder rungs + Trial, bar 14: certified 40/40, controls 0/40.
+- W6 bar 32 (was 20, which passed untrained NN buds).
+- W1-certified buds certify W3 8/9 and W4 9/9 through the gated curriculum
+  (CampaignPathSim).
+
+Dailies:
+- The campaign presets are family draws (DailyMazeSpec w == 1, h = family;
+  WorldFamilyGen) of each world's current generator.
+- W1 / W2 / W3 / W5 / W6 pass the skill-gradient criteria.
+- **W4 (crate flow) does not**: W1-driving buds drive it untrained.
+- Certified NN ghosts for all six worlds (W3/W4 kind 3):
+  script/data/daily-ghosts.json.
+
+Sizes: QRulesV1 23,930 (646 B margin), BrainStore 23,510.
+
 ## Challenge dailies + creator daily options (2026-09-29)
 
 Owner rulings, implemented; the design is in research/inverted-ghost.md §9.2.
