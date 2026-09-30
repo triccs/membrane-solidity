@@ -424,3 +424,23 @@ the rules module, and exclusion from (or a rule for) learning.
   the v1 world ghost or the pet through WorldCampaign + WorldLoops; WagerEscrow
   1v1 + bracket match run the pinned version; beginRaceRules chunked ==
   one-shot).
+
+## 7.2 v1 amended in place, pre-deploy (2026-09-30)
+
+Nothing is deployed, so these NN / carry fixes changed rules v1 directly (the
+§7.1 "ship as a pinned version" advice applies once v1 is live). Every one is
+mirrored in demo/engine.js ENGINE.chain (DemoParity byte-exact) and measured
+in research/dailies-difficulty.md §5:
+- NN decode (QBrainLib): route flag 7 -> Normal + per-direction WORK column
+  (59 + 4d); carry holding bit -> HOLD col 57 (research/sensor-abi-v1.md).
+  Observations without flag 7 / bit 16 decode identically; Genesis starters'
+  W1/W2 driving is byte-identical (test/SenseFix.t.sol, pinned digest).
+- Per-car items under ACTOR deliver credit (QRaceRunner alloc, QRulesV1
+  itemLayer); TEAM credit keeps one shared layer.
+- CARRY WORK DONE (QRulesV1): empty hands + empty item layer -> the car is
+  done; an EVENT_COUNT race ends when every car is done (loop and the chunked
+  `_allDone` agree).
+- Learner (BrainLearner + TDLearner): pickup hindsight credit (a delivered
+  item pays deliverReward/2 to its pickup step, ACTOR credit); kinds 0-2 drop
+  the P1 final-wall stamp in EVENT_COUNT races (`p1Wall`).
+- Ranking (QRaceRunner.rankCars, EV_DELIVER): equal deliveries -> done first.
