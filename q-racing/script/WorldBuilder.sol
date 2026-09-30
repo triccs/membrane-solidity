@@ -100,7 +100,7 @@ library WorldBuilder {
         uint256 w5R1; // shuttle (CarrySim M-CAR1 port)
         uint256 w5R2; // fork (item fork then deposit fork)
         uint256 w5Trial; // delivery run — Trial, never a rung
-        uint32 world5Id; // "Delivery" — not rootable; rungs R0 + w5Lane[0..3], Trial = lane ladder (2026-09-30, dailies-difficulty.md §5.2), bar 12
+        uint32 world5Id; // "Delivery" — not rootable; rungs R0 + w5Lane[0..3], Trial = lane ladder (2026-09-30, dailies-difficulty.md §5.2), bar 14 (NN #32 grind)
         uint256[4] w5Lane; // 2026-09-30 NN curriculum: the four lane-ladder rungs
         uint256 w5TrialV0; // the pre-2026-09-30 "delivery run" Trial (built, no longer registered)
     }
@@ -731,6 +731,7 @@ library WorldBuilder {
         // EV_DELIVER(3), winEventTeam=false. tileClasses declares the two
         // CARRY tile bytes (0x90 item, 0xA0 deposit).
         //
+        // [SUPERSEDED 2026-09-30 — the old Trial + tabular; bar 14 below]
         // trialBarX10 = 12 MEASURED (2026-09-06, #32 grind protocol,
         // test/W5DeliverySim.t.sol, 3 arms x 40 rotating-seed trials on the
         // registered geometry: INTENDED 16-20 -> 40/40 at 12, BLIND max 2
@@ -776,6 +777,12 @@ library WorldBuilder {
         w5Mode.deliverReward = 40; // CarrySim's measured DREWARD
         w5Mode.deliverTeam = false; // individual credit (owner default, finding #47)
         w5Mode.tileClasses = hex"90a0"; // PICKUP_ITEM (0x90), BELT (0xA0)
-        r.world5Id = wc.registerWorldMode(rungs5, r.w5Trial, false, 12, 100, 44, w5Mode);
+        // trialBarX10 = 14 RE-MEASURED ON NN 2026-09-30 (research/dailies-difficulty.md
+        // §5.3, #32 grind, 40 rotating-seed Trials per arm on the lane-ladder
+        // Trial): every control (untrained branch-in, BLANK, R0-only MEM, W1/W6-
+        // certified off-world, fixed-budget TRN arms stuck on a lane habit) max
+        // 11-12 — a lane habit delivers exactly 1 of 2 per race (meanX10 10);
+        // every lit-lane reader min 17. Bar 14 = mid of the (12, 17] gap.
+        r.world5Id = wc.registerWorldMode(rungs5, r.w5Trial, false, 14, 100, 44, w5Mode);
     }
 }

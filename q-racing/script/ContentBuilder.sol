@@ -69,7 +69,14 @@ library ContentBuilder {
     /// races collapsed (overtraining; they fail, correctly); a ONE-LANE
     /// memorizer passes like an intended bud (mins 18-25) — this Trial tests
     /// the tend/come-back shuttle skill, not two-lane coverage.
-    uint32 internal constant FARM_TRIAL_BAR_X10 = 20;
+    /// RE-MEASURED ON NN 2026-09-30 (research/dailies-difficulty.md §5.3, #32
+    /// grind, 40 rotating-seed Trials per arm, Genesis NN buds on the product
+    /// path after the NN plot-sense fix): bar 20 passed UNTRAINED NN buds
+    /// 40/40 (a one-lane shuttle habit scores 20-28 with zero farm training);
+    /// every control (untrained branch-in, BLANK, W1/W5-certified off-world)
+    /// max 28; every two-lane NN farmer min 36 (clusters 41-50). Bar 32 = mid
+    /// of the (28, 36] gap: controls 0/40, skilled 40/40.
+    uint32 internal constant FARM_TRIAL_BAR_X10 = 32;
 
     struct M5Result {
         uint256[4] pairsA; // [uno, mirror 0x01, mirror 0x02, EXAM uno']

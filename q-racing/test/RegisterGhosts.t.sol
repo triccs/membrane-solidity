@@ -84,6 +84,8 @@ contract RegisterGhostsTest is Test {
         bool[7] memory present = _importAll();
         // the shipped data carries the measured ghosts (research/dailies-difficulty.md §3)
         assertTrue(present[1] && present[2], "W1 + W2 ghosts shipped");
+        assertTrue(present[5] && present[6], "W5 + W6 NN ghosts shipped (2026-09-30, after the NN carry/plot sense fix)");
+        assertFalse(present[3] || present[4], "W3 / W4: no NN pet certifies on the product path yet");
         for (uint256 i = 1; i <= 6; i++) {
             if (!present[i]) assertEq(wl.dailyGhostOf(W[i - 1]), 0, "absent ghost: the daily stays solo");
         }

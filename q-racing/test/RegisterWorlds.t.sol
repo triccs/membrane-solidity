@@ -261,7 +261,7 @@ contract RegisterWorldsTest is Test {
         assertEq(rungs5.length, 5, "world5 rung count (R0 + 4 lane ladders, 2026-09-30)");
         assertFalse(rootable5, "world5 not rootable");
         assertTrue(live5, "world5 live");
-        assertEq(trialBarX10_5, 12, "world5 trial bar (12 MEASURED: deliveries, HIGHER is better)");
+        assertEq(trialBarX10_5, 14, "world5 trial bar (14, NN #32 grind 2026-09-30: deliveries, HIGHER is better)");
         assertEq(trialDnf5, 100, "world5 trial dnf");
         assertEq(trialMaxTicks5, 44, "world5 trial maxTicks (CarrySim TICKS)");
         assertEq(trialTrack5, r.w5Trial, "world5 trial track id");
