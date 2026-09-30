@@ -68,6 +68,14 @@ library QRulesV1 {
         return s.itemPresent.length > tn ? carIdx * tn : 0;
     }
 
+    /// Un-picked items left in car `carIdx`'s layer (the shared layer when
+    /// items are shared). O(cells); read only on a delivery.
+    function itemsLeft(QRaceEngine.Sim memory s, uint256 carIdx) internal pure returns (uint256 k) {
+        uint256 tn = s.trk.tiles.length;
+        uint256 off = itemLayer(s, carIdx);
+        for (uint256 c; c < tn; c++) if (uint8(s.itemPresent[off + c]) != 0) k++;
+    }
+
     /// AFFORDANCE predicate for the plot sense: a plot is "actionable" (a valid
     /// CONTACT target this tick) iff it is untended or ripe — the two states a
     /// drive-on transitions. This merges the two into ONE affordance-shaped sense
@@ -1216,6 +1224,17 @@ library QRulesV1 {
                     // TEAM deliver credit: count this tick's deliveries (no-op unless
                     // the TEAM payee armed deliverPerTick).
                     if (s.deliverPerTick.length != 0) s.deliverPerTick[s.tick]++;
+                    // WORK DONE (2026-09-30, research/dailies-difficulty.md §5): with
+                    // empty hands and no item left in its layer this car can never
+                    // score again (v1 items do not respawn) -> it is DONE: it stops
+                    // like a finisher (no moves, no history). Without it an EVENT_
+                    // COUNT race runs every car to maxTicks, and the dead-end tail
+                    // (tens of wall-bump steps after the last delivery) is the bulk
+                    // of every NN training race — the shared weights learned "bump
+                    // the corridor wall" and unlearned delivering (measured: R0-only
+                    // NN training fell from 28 to 5 deliveries / 40 races; with the
+                    // rule 40/40). Tallies are unchanged (nothing was left to score).
+                    if (itemsLeft(s, i) == 0) car.finished = true;
                 }
             }
             // S-DM2 knife-edge knob: when dmStunNoHist, a stun tick records NO
@@ -1275,10 +1294,10 @@ library QRulesV1 {
         // because dmOut can only ever be set under ELIMINATION (the fire pass is
         // entityFireRow-gated), so the `elim &&` term never changes the result.
         bool elim = s.mode.winCondition == WIN_ELIMINATION;
-        // L2 step 2b: EVENT_COUNT (harvest) runs the FULL maxTicks — the winner is
-        // the event tally at the limit, so an early all-finished break would cut
-        // farming short. Every FINISH_ORDER / ELIMINATION path is untouched.
-        bool eventCount = s.mode.winCondition == WIN_EVENT_COUNT;
+        // L2 step 2b: EVENT_COUNT runs the FULL maxTicks unless every car is DONE:
+        // its finish tile is disarmed (noFinish), so the only way a car finishes
+        // there is CARRY WORK DONE (empty hands, empty item layer) — a car that
+        // can never score again. Farming (plots) never finishes early.
         uint256 n = s.cars.length;
         // A NON-training race's Q-row cache is tick-frame memory: the runner
         // never reads it back (it only feeds applyQUpdates' bootstrap), so it
@@ -1296,7 +1315,7 @@ library QRulesV1 {
         while (s.tick < s.cfg.maxTicks) {
             bool allDone = true;
             for (uint256 i; i < n; i++) if (!s.cars[i].finished && !(elim && s.cars[i].dmOut)) { allDone = false; break; }
-            if (allDone && !eventCount) break;
+            if (allDone) break;
             simulateTick(s);
             s.tick++;
             writeSnapshot(s);

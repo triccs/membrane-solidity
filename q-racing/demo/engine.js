@@ -1518,6 +1518,13 @@ const QRACE_CHAIN = (() => {
       const tn = s.trk.tiles.length;
       return s.itemPresent.length > tn ? ci * tn : 0;
     }
+    /** QRulesV1.itemsLeft: un-picked items in car ci's layer */
+    function itemsLeft(s, ci) {
+      const tn = s.trk.tiles.length, off = itemLayer(s, ci);
+      let k = 0;
+      for (let c = 0; c < tn; c++) if (s.itemPresent[off + c] !== 0) k++;
+      return k;
+    }
     function nnObserve(s, ci) {
       const car = s.cars[ci];
       const tierA = s.cfg.nnExtInputs, tierC = s.cfg.nnExtInputs && s.cfg.opponentSense;
@@ -2133,6 +2140,7 @@ const QRACE_CHAIN = (() => {
           } else if (car.carrying && TT.isDeposit(cb)) {
             car.carrying = false; car.delivered = true; car.delivers = (car.delivers + 1) & 0xFFFF;
             if (s.crateIntact.length === 0 && s.plotState.length === 0) car.crateSmash = true;
+            if (itemsLeft(s, i) === 0) car.finished = true;   // WORK DONE (QRulesV1, 2026-09-30)
             if (s.deliverPerTick.length !== 0) s.deliverPerTick[s.tick]++;
           }
         }
@@ -2416,11 +2424,10 @@ const QRACE_CHAIN = (() => {
       s.deliverPerTick = (s.mode.deliverReward !== 0 && s.mode.deliverPayee === PAYEE_TEAM) ? new Array(mt + 1).fill(0) : [];
       writeSnapshot(s);
       const elim = s.mode.winCondition === WIN_ELIMINATION;
-      const eventCount = s.mode.winCondition === WIN_EVENT_COUNT;
       while (s.tick < s.cfg.maxTicks) {
         let allDone = true;
         for (let i = 0; i < n; i++) if (!s.cars[i].finished && !(elim && s.cars[i].dmOut)) { allDone = false; break; }
-        if (allDone && !eventCount) break;
+        if (allDone) break;   // EVENT_COUNT: only CARRY WORK DONE finishes a car
         simulateTick(s);
         s.tick++;
         writeSnapshot(s);
