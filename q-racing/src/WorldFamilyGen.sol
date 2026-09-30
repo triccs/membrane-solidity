@@ -15,11 +15,13 @@ pragma solidity ^0.8.26;
 ///           1 LADDER    W1: WorldBuilder.buildLeadLadder(nJ 6..8, L 4) — the
 ///                       W1 Trial's family (lead-in corridor + speed ladder)
 ///           2 VENTURI   W2: WorldBuilder._buildVenturi WIDENED — ring 11/13/15
-///                       wide x 11/13/15 tall, west goo lane full / top / bottom,
-///                       east goo half top / bottom, start row and finish row
-///                       each one of three, optional left-right mirror (972
-///                       shapes; the original generator had 6 and W2's rungs +
-///                       Trial already use that family)
+///                       wide x 11/13/15 tall, east goo half top / bottom, start
+///                       row and finish row each one of three (162 shapes; the
+///                       original generator had 6 and W2's rungs + Trial already
+///                       use that family). A left-right MIRROR and partial west
+///                       goo lanes were measured and dropped: each halved the
+///                       certified W2 solo rate (82% -> 46-50%; all widenings
+///                       together 27%) — new states, not the family's.
 ///           3 HURDLE    W3: WorldBuilder._buildHurdleLadder(nJ 6..8)
 ///           4 CRATE     W4: _buildCrateLadder or _buildCrateWall (nJ 6..8)
 ///           5 DELIVERY  W5: a LANE LADDER (laneLadder) of 2-3 item -> deposit
@@ -142,37 +144,30 @@ library WorldFamilyGen {
         (w_, h_) = (uint8(w), uint8(hSum));
     }
 
-    /// WIDENED venturi ring. With W = H = 13, west lane full, finish row cy and
-    /// no mirror this is WorldBuilder._buildVenturi byte for byte (rnd bit 0 =
-    /// east goo half, bits 1.. = start row).
+    /// WIDENED venturi ring. With W = H = 13 and the finish on row cy this is
+    /// WorldBuilder._buildVenturi byte for byte (rnd bit 0 = east goo half,
+    /// bits 1.. = start row).
     function _venturi(uint256 rnd) private pure returns (bytes memory t, uint8 w_, uint8 h_) {
         uint256 W = 11 + 2 * ((rnd >> 216) % 3);
         uint256 H = 11 + 2 * ((rnd >> 224) % 3);
         uint256 cy = H / 2;
-        bool mirror = (rnd >> 248) & 1 == 1;
         t = _fill(W * H, WALL);
         for (uint256 x = 1; x <= W - 2; x++) {
-            _vset(t, W, x, 1, ROAD, mirror);
-            _vset(t, W, x, H - 2, ROAD, mirror);
+            _set(t, W, x, 1, ROAD);
+            _set(t, W, x, H - 2, ROAD);
         }
         for (uint256 y = 1; y <= H - 2; y++) {
-            _vset(t, W, 1, y, ROAD, mirror);
-            _vset(t, W, W - 2, y, ROAD, mirror);
+            _set(t, W, 1, y, ROAD);
+            _set(t, W, W - 2, y, ROAD);
         }
-        // west inner goo lane (x = 2): full / top half / bottom half
-        uint256 wm = (rnd >> 232) % 3;
-        (uint256 g0, uint256 g1) = wm == 0 ? (2, H - 3) : wm == 1 ? (2, cy) : (cy, H - 3);
-        for (uint256 y = g0; y <= g1; y++) _vset(t, W, 2, y, GOO, mirror);
+        // west inner goo lane (x = 2, rows 2..H-3): the 2-wide textured corridor
+        for (uint256 y = 2; y <= H - 3; y++) _set(t, W, 2, y, GOO);
         // east inner goo descent on ONE half (x = W - 3)
         (uint256 e0, uint256 e1) = (rnd & 1) == 1 ? (2, cy - 1) : (cy + 1, H - 3);
-        for (uint256 y = e0; y <= e1; y++) _vset(t, W, W - 3, y, GOO, mirror);
-        _vset(t, W, 1, cy - 1 + (rnd >> 1) % 3, START, mirror);
-        _vset(t, W, W - 2, cy - 1 + ((rnd >> 240) % 3 + 1) % 3, FIN, mirror);
+        for (uint256 y = e0; y <= e1; y++) _set(t, W, W - 3, y, GOO);
+        _set(t, W, 1, cy - 1 + (rnd >> 1) % 3, START);
+        _set(t, W, W - 2, cy - 1 + ((rnd >> 240) % 3 + 1) % 3, FIN);
         (w_, h_) = (uint8(W), uint8(H));
-    }
-
-    function _vset(bytes memory t, uint256 w, uint256 x, uint256 y, uint8 b, bool mirror) private pure {
-        _set(t, w, mirror ? w - 1 - x : x, y, b);
     }
 
     /// A random W5 lane ladder: 2-3 item -> deposit pairs, one stride each,

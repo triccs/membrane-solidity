@@ -511,7 +511,7 @@ const DEMO_EXT = (() => {
       : { raceEps: [4], maxTicks, nnExtInputs: anyNN, seed };
     const res = race(ids, track, K().applyMode(cfg, m));
     let achieved, beat = false;
-    if (m.winCondition === 2) { const mine = eventTallyOf(res, m.winEventClass, 0); achieved = mine !== 0; beat = g && mine > eventTallyOf(res, m.winEventClass, 1); }
+    if (m.winCondition === 2) { const mine = eventTallyOf(res, m.winEventClass, 0), theirs = eventTallyOf(res, m.winEventClass, 1); achieved = mine !== 0; beat = g && (mine > theirs || (m.winEventClass === 3 && mine === theirs && mine !== 0 && res.subjectRank === 0)); }   // DailyRaceLib.score (delivery: done-first tie-break)
     else if (m.winCondition === 1) { achieved = res.subjectFinished; beat = g && res.subjectRank === 0; }
     else { achieved = res.subjectFinished; beat = g && res.subjectFinished && res.subjectRank === 0; }
     return { res, achieved, beat };

@@ -126,7 +126,7 @@ if F:
 
 if P:
     print("== mirror pairs (car0 vs car1, shared items/plots)")
-    pp = defaultdict(lambda: [0, 0, 0, 0, 0, 0])  # races, car0 beat, car1 beat, ties, decided&pk-major-agrees, decided
+    pp = defaultdict(lambda: [0, 0, 0, 0, 0, 0, 0])  # races, car0 more, car1 more, ties, decided&pk-major-agrees, decided, car0 BEAT (DailyRaceLib.score, incl. the delivery done-first tie-break)
     for w, a, b, g in P:
         ka, kb = klass(w, a), klass(w, b)
         if b == a + ".twin" or a == b + ".twin":
@@ -137,6 +137,7 @@ if P:
             m, o, beat, pk = g[d * 4], g[d * 4 + 1], g[d * 4 + 2], g[d * 4 + 3]
             x = pp[key]
             x[0] += 1
+            x[6] += beat
             if m > o:
                 x[1] += 1
             elif o > m:
@@ -170,7 +171,7 @@ if P:
         print(f"  {w}: stronger-by-solo bud (gap >= 0.25 ev/race) wins {a}/{n} decided races = {100*a/max(n,1):.1f}%")
     for (w, ka, kb), x in sorted(pp.items()):
         extra = f"  pickup-majority==winner {x[4]}/{x[5]}" if w.startswith("W5") else ""
-        print(f"  {w} {ka:>6s}(car0) vs {kb:<6s}: n {x[0]:3d}  car0 wins {100*x[1]/x[0]:5.1f}%  car1 wins {100*x[2]/x[0]:5.1f}%  ties {100*x[3]/x[0]:5.1f}%{extra}")
+        print(f"  {w} {ka:>6s}(car0) vs {kb:<6s}: n {x[0]:3d}  car0 more {100*x[1]/x[0]:5.1f}%  car1 more {100*x[2]/x[0]:5.1f}%  ties {100*x[3]/x[0]:5.1f}%  car0 BEATS {100*x[6]/x[0]:5.1f}%{extra}")
 
 if T:
     # #32 grind: per arm, the meanX10 distribution over the rotating-seed Trials

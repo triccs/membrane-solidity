@@ -2172,12 +2172,14 @@ const QRACE_CHAIN = (() => {
       if (s.mode.winCondition === WIN_EVENT_COUNT) {
         const deliverWin = s.mode.winEventClass === EV_DELIVER;
         const tally = s.cars.map(c => (deliverWin ? c.delivers : c.harvests));
+        // DELIVERY tie-break (2026-09-30): equal deliveries -> the car DONE first (fewer steps)
+        const k2 = s.cars.map(c => (deliverWin && c.finished ? c.steps : 0xFFFFFFFF));
         let f = 0;
         for (let i = 0; i < n; i++) {
           let p = f;
           while (p > 0) {
             const q = order[p - 1];
-            const goesAfter = tally[q] < tally[i] || (tally[q] === tally[i] && tie[q] > tie[i]);
+            const goesAfter = tally[q] < tally[i] || (tally[q] === tally[i] && (k2[q] > k2[i] || (k2[q] === k2[i] && tie[q] > tie[i])));
             if (!goesAfter) break;
             order[p] = order[p - 1]; p--;
           }
@@ -2935,14 +2937,12 @@ const WORLD_MAZE = (() => {
     return { tiles: t, w, h: hSum };
   }
   function famVenturi(bits) {
-    const W = 11 + 2 * bits(216, 3), H = 11 + 2 * bits(224, 3), cy = Math.floor(H / 2), mirror = bits(248, 2) === 1;
+    const W = 11 + 2 * bits(216, 3), H = 11 + 2 * bits(224, 3), cy = Math.floor(H / 2);
     const t = new Uint8Array(W * H).fill(0x11);
-    const V = (x, y, b) => { t[y * W + (mirror ? W - 1 - x : x)] = b; };
+    const V = (x, y, b) => { t[y * W + x] = b; };
     for (let x = 1; x <= W - 2; x++) { V(x, 1, 0x10); V(x, H - 2, 0x10); }
     for (let y = 1; y <= H - 2; y++) { V(1, y, 0x10); V(W - 2, y, 0x10); }
-    const wm = bits(232, 3);
-    const [g0, g1] = wm === 0 ? [2, H - 3] : wm === 1 ? [2, cy] : [cy, H - 3];
-    for (let y = g0; y <= g1; y++) V(2, y, 0x12);
+    for (let y = 2; y <= H - 3; y++) V(2, y, 0x12);
     const [e0, e1] = bits(0, 2) === 1 ? [2, cy - 1] : [cy + 1, H - 3];
     for (let y = e0; y <= e1; y++) V(W - 3, y, 0x12);
     V(1, cy - 1 + bits(1, 3), 0x18);

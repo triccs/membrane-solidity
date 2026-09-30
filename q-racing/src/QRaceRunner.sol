@@ -107,13 +107,22 @@ library QRaceRunner {
             uint16[] memory tally = new uint16[](n);
             bool deliverWin = s.mode.winEventClass == EV_DELIVER;
             for (uint256 i; i < n; i++) tally[i] = deliverWin ? s.cars[i].delivers : s.cars[i].harvests;
+            // DELIVERY TIE-BREAK (2026-09-30, research/dailies-difficulty.md §5):
+            // with per-car items two couriers can both deliver everything, so an
+            // equal delivery count ranks the car that was DONE first (CARRY WORK
+            // DONE, fewer steps) ahead; then the seeded PRNG. Harvest ranking is
+            // unchanged (k2 all equal).
+            uint32[] memory k2 = new uint32[](n);
+            for (uint256 i; i < n; i++) {
+                k2[i] = deliverWin && s.cars[i].finished ? uint32(s.cars[i].steps) : type(uint32).max;
+            }
             uint256 f;
             for (uint256 i; i < n; i++) {
                 uint256 p = f;
                 while (p > 0) {
                     uint256 q = order[p - 1];
                     bool goesAfter = tally[q] < tally[i]
-                        || (tally[q] == tally[i] && tie[q] > tie[i]);
+                        || (tally[q] == tally[i] && (k2[q] > k2[i] || (k2[q] == k2[i] && tie[q] > tie[i])));
                     if (!goesAfter) break;
                     order[p] = order[p - 1];
                     p--;

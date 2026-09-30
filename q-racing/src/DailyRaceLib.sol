@@ -26,7 +26,9 @@ import {WorldRegistry, ModeCfgLib, MS_WIN_EVENT_COUNT, MS_WIN_ELIMINATION, MS_EV
 ///           FINISH_ORDER  base = finish;  ghost tier = finish AND rank 0
 ///           ELIMINATION   base = finish (legacy); ghost tier = rank 0 (outlast it)
 ///           EVENT_COUNT   base = >= 1 tallied event (car 0);
-///                         ghost tier = STRICTLY more events than the ghost
+///                         ghost tier = STRICTLY more events than the ghost;
+///                         DELIVERY also wins an equal non-zero count when
+///                         done first (rank 0 — per-car items, 2026-09-30)
 ///         No ghost (solo): base only. The solo cfg is byte-identical to the
 ///         pre-v2 daily cfg (WorldLoops.claimDaily / CampaignLib.trialCfg).
 library DailyRaceLib {
@@ -75,7 +77,12 @@ library DailyRaceLib {
         if (m.winCondition == MS_WIN_EVENT_COUNT) {
             uint32 mine = tallyOf(engine, runner, m.winEventClass, 0);
             achieved = mine != 0;
-            beatGhost = withGhost && mine > tallyOf(engine, runner, m.winEventClass, 1);
+            uint32 theirs = tallyOf(engine, runner, m.winEventClass, 1);
+            // DELIVERY (per-car items, 2026-09-30): an equal non-zero count is
+            // decided by the engine's delivery rank (done first = fewer steps);
+            // harvest keeps "strictly more" (shared plots).
+            beatGhost = withGhost
+                && (mine > theirs || (m.winEventClass == MS_EV_DELIVER && mine == theirs && mine != 0 && rank == 0));
         } else if (m.winCondition == MS_WIN_ELIMINATION) {
             achieved = fin;
             beatGhost = withGhost && rank == 0;

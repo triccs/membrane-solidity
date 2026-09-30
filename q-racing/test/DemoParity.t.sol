@@ -684,6 +684,10 @@ contract DemoParityTest is Test {
             c = ModeCfgLib.applyMode(c, m);
             _race(r % 2 == 0 ? _two(7003, 7001) : _one(7003), rungs[r % 3], c);
         }
+        _w5Eval(m, trial, r2);
+    }
+
+    function _w5Eval(WorldRegistry.ModeSpec memory m, uint256 trial, uint256 r2) internal {
         uint256[] memory three = new uint256[](3);
         three[0] = 7001;
         three[1] = 7003;
