@@ -23,6 +23,7 @@ import {WorldRegistry, ModeCfgLib} from "../src/WorldRegistry.sol";
 import {CampaignLib} from "../src/CampaignLib.sol";
 import {WorldBuilder} from "../script/WorldBuilder.sol";
 import {TrackData} from "../script/TrackData.sol";
+import {BrainLearner} from "../src/BrainLearner.sol";
 
 contract SenseFixTest is Test {
     TrackManager tm;
@@ -151,6 +152,75 @@ contract SenseFixTest is Test {
             (uint16[] memory pk,) = engine.getLastRaceCarry(P);
             assertLe(uint256(pk[0]) + pk[1], 1, "team: one shared item");
         }
+    }
+
+    /// WORK DONE: a carry car with empty hands and an empty item layer stops
+    /// (finished, no more moves) and, when every car is done, the EVENT_COUNT
+    /// race ends before maxTicks. The tally is unchanged.
+    function test_work_done_ends_the_carry_race() public {
+        (uint256 trk,) = _corridor();
+        WorldRegistry.ModeSpec memory m;
+        m.winCondition = 2;
+        m.winEventClass = 3;
+        m.carryEnabled = true;
+        m.deliverReward = 40;
+        engine.setBrainKind(21, 0, 3);
+        uint256[] memory ids = new uint256[](1);
+        ids[0] = 21;
+        uint256 done;
+        for (uint32 s; s < 16; s++) {
+            QRaceEngine.RaceCfg memory c;
+            c.raceEps = new uint8[](1);
+            c.raceEps[0] = 50; // a fresh brain: explore enough to deliver on some seeds
+            c.seed = 300 + s;
+            c.maxTicks = 60;
+            c = ModeCfgLib.applyMode(c, m);
+            engine.runRace(P, ids, trk, c);
+            (, uint16[] memory dv) = engine.getLastRaceCarry(P);
+            (,, uint16 ticks,,,,,, bytes memory fin) = engine.getLastRace(P);
+            if (dv[0] == 1) {
+                done++;
+                assertEq(uint8(fin[0]), 1, "delivered its only item -> done");
+                assertLt(ticks, 60, "every car done -> the event race ends early");
+            } else {
+                assertEq(uint8(fin[0]), 0, "never finishes on the (disarmed) finish anchor");
+                assertEq(ticks, 60, "otherwise the event race runs to maxTicks");
+            }
+        }
+        assertGt(done, 0);
+    }
+
+    /// Pickup hindsight credit: a delivered item pays half the deliver reward
+    /// to the step whose action picked it up (hold bit 0 -> 1), nothing for an
+    /// undelivered pickup, nothing under TEAM credit.
+    function test_pickup_credit_and_p1_wall() public pure {
+        QRaceEngine.Sim memory s;
+        s.mode.deliverReward = 40;
+        s.mode.winCondition = 2;
+        QRaceEngine.Car memory car;
+        car.histHash = new uint32[](8);
+        car.histDeliver = new uint8[](8);
+        // steps: 0,1 empty; pick at action 1 (step 2 holds); deliver at step 4;
+        // pick again at action 5 (step 6 holds), never delivered
+        uint32 H = QBrainLib.HOLD_BIT;
+        car.histHash[2] = H;
+        car.histHash[3] = H;
+        car.histHash[4] = H;
+        car.histHash[6] = H;
+        car.histHash[7] = H;
+        car.histDeliver[4] = 1;
+        int256[] memory c = BrainLearner.pickupCredit(s, car, 8);
+        assertEq(c[1], 20, "the pickup action of the delivered item");
+        int256 total;
+        for (uint256 i; i < 8; i++) total += c[i];
+        assertEq(total, 20, "the undelivered pickup pays nothing");
+        s.mode.deliverPayee = 1; // PAYEE_TEAM
+        assertEq(BrainLearner.pickupCredit(s, car, 8).length, 0, "TEAM credit: no pickup credit");
+        // P1 final-wall stamp: dropped only in EVENT_COUNT races
+        car.hitWall = true;
+        assertFalse(BrainLearner.p1Wall(s, car));
+        s.mode.winCondition = 0;
+        assertTrue(BrainLearner.p1Wall(s, car));
     }
 
     function _corridor() internal returns (uint256 id, uint256 cells) {
