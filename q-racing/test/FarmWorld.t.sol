@@ -115,7 +115,7 @@ contract FarmWorldTest is Test {
         rungs[0] = f.field;
         // twin trial = a fresh-id copy of the field (isolates the SCORING path
         // from the transfer question FarmWorldSim measures)
-        uint256 twinTrial = tm.addTrack(11, 8, ContentBuilder.farmFieldTiles());
+        uint256 twinTrial = tm.addTrack(11, 8, ContentBuilder.farmTrialTiles()); // tiles never a rung
         uint32 twin = wc.registerWorldMode(rungs, twinTrial, true, 1, 100, 30, ContentBuilder.farmMode());
         uint256 pet = petNFT.mint(address(this));
         wc.budFromPet(twin, 0, pet, 0xFA);

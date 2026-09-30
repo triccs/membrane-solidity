@@ -25,6 +25,8 @@ const CSEL = {
   wcBudInfo: 'ee987db1', wcBudGeneration: '725f8157', wcBudCarId: '40d95903', wcBudFee: '82138247',
   wcBudFromPet: 'd382f0c3', wcBudFromBud: '80b25727', wcDeleteBud: '80012326',
   wcTrain: 'e540548b', wcTrial: '72b6c4e3', wcTrialBar: 'a773494e',
+  // the PROBE-GATED CURRICULUM (owner rulings 2026-09-30)
+  wcGateInfo: 'cc6cf5c7', wcRungState: '345636b0', wcProbe: '43bd1609', wcTrialPoolOf: '45aef2f5',
   // ---- MirrorChapter (RPC.addr.mirrorChapter): M5 flash cards ----
   mcCount: 'a9d1225c', mcInfo: '9cfe903b', mcWorld: 'aacaf6a0', mcRaces: 'c89d04e6', mcPassed: '8b789171',
   mcTrain: '16c1f932', mcPass: '5d9c2efe',
@@ -39,10 +41,13 @@ const CSEL = {
   // ---- engine / tokens ----
   brainKind: 'acbcc6f0', bytesApprove: '095ea7b3', bytesAllowance: 'dd62ed3e',
 };
+// WorldCampaign.Gate (probeRaces, reviewRaces, probeEps, rehearseEvery, probeMultBps, alphaAfterPpm)
+const GATE_T = 'tuple(uint8,uint8,uint8,uint8,uint16,uint32)';
 // WorldCampaign / MirrorChapter / WorldLoops events (topic0 = cast keccak of the signature)
 const TOPIC = {
   budded: '0x551567564a1bb458232c18a78ced7f2cf158fbe3d1121e1bca40021bd73da1aa',        // Budded(address,uint32,uint8,uint256,uint256,bool)
   trial: '0x5078e59b17c7cdd1e20bfa790e59af21c9ef36129bfb58dee06d089aee2938c8',         // Trial(address,uint32,uint8,uint32,bool)
+  probe: '0xf46d7d5785e431d285210d9c19dbbf8042e6577f73eed1e8b1c797fe0146c318',         // Probe(address,uint32,uint8,uint256,bool,bool,uint16[],uint16[])
   dailyRun: '0xceabae86fa4fe0d2791518ca3aaba1c0efd943f73bb8132acd5095930b8e5dac',      // DailyRun(address,uint32,uint8,uint32,uint256,bool,uint16,bool)
   ghostRearmed: '0x853388be12198f7e16513f088ba49d616fb950789e8cd61cee4722f7337723a5',  // WorldGhostRearmed(address,uint64)
   ghostSettled: '0xbf33ab4e524a57c41c572e513c6de2ae45c8b77df88aa3714d4d7f678585dd92',  // WorldGhostSettled(address,uint32,uint256,uint16,bool,bool)
@@ -201,12 +206,29 @@ function modeBadge(mode) {
 }
 /// "8 races · mean ≤ 65.0 steps" / "mean ≥ 1.2 deliveries" — the Trial protocol line.
 function trialLine(w) {
+  if (w.pool) return `Trial: 8 fresh draws from a pool of ${w.pool.draws} never-trained tracks, <b>≥ ${w.pool.need} of 8</b> within <b>${(w.pool.mult / 10000).toFixed(2)}×</b> each draw's best time`;
   const ev = w.mode && w.mode.winCondition === 2;
   const bar = (w.bar / 10).toFixed(1);
   return ev ? `Trial: 8 races, mean <b>≥ ${bar}</b> ${EVENT_NOUN[w.mode.winEventClass] || 'events'} per race${w.maxTicks ? ` in ${w.maxTicks} ticks` : ''}`
     : `Trial: 8 races at race nerves, mean <b>≤ ${bar}</b> steps (a DNF scores ${w.dnf})`;
 }
-function passes(w, meanX10) { return w.mode && w.mode.winCondition === 2 ? meanX10 >= w.bar : meanX10 <= w.bar; }
+function passes(w, meanX10) { if (w.pool) return false; return w.mode && w.mode.winCondition === 2 ? meanX10 >= w.bar : meanX10 <= w.bar; }
+/// Gated worlds: a bud's rung status — 'grad' (probe passed: locked), 'open'
+/// (prerequisites graduated: trainable), 'lock' (a prerequisite is missing).
+function rungStatus(b, i) {
+  if (!b || b.graduated === undefined) return 'open';
+  if ((b.graduated >> i) & 1) return 'grad';
+  return (b.trainable >> i) & 1 ? 'open' : 'lock';
+}
+function allGraduated(w, b) { return !!(w.gate && b && b.graduated !== undefined && b.graduated === (1 << w.rungs.length) - 1); }
+/// The lowest rung the bud may train (gated worlds), else the picked one.
+function autoRung(w, b) {
+  if (!w.gate || !b || b.graduated === undefined) return CAMP.rung[w.id] || 0;
+  const cur = CAMP.rung[w.id];
+  if (cur !== undefined && rungStatus(b, cur) === 'open') return cur;
+  for (let i = 0; i < w.rungs.length; i++) if (rungStatus(b, i) === 'open') return i;
+  return cur || 0;
+}
 /// Trial bar gauge: the bar marker + the best score so far (fill).
 function trialGauge(w, best) {
   const ev = w.mode && w.mode.winCondition === 2;
@@ -257,6 +279,19 @@ async function loadCampaign() {
         .then(r => ({ slot: s, exists: r[0], certified: r[1], races: r[2], trials: r[3], carId: r[4] }))));
     const wd = { id: w, rungs: info[0].map(Number), trial: Number(info[1]), rootable: info[2], live: info[3],
       bar: info[4], dnf: info[5], maxTicks: info[6], mode: modeOf(modeT), rules, buds };
+    // the probe-gated curriculum: rung locks / graduations per bud, the pooled Trial
+    const gi = await rcall(WC(), CSEL.wcGateInfo, ['uint32'], [w], [GATE_T, 'uint256', 'uint16', 'uint8', 'uint8', 'uint16']).catch(() => null);
+    if (gi && Number(gi[0][0]) > 0) {
+      const g = gi[0];
+      wd.gate = { probeRaces: Number(g[0]), reviewRaces: Number(g[1]), probeEps: Number(g[2]), rehearse: Number(g[3]),
+        probeMult: Number(g[4]), alphaAfter: Number(g[5]) };
+      await Promise.all(buds.filter(b => b.exists).map(async (b) => {
+        const rs = await rcall(WC(), CSEL.wcRungState, ['address', 'uint32', 'uint8'], [me, w, b.slot], ['uint64', 'uint64', 'uint32']).catch(() => [0, 0, 0]);
+        b.graduated = Number(rs[0]); b.trainable = Number(rs[1]); b.probes = Number(rs[2]);
+      }));
+    }
+    if (gi && Number(gi[1]) > 0) wd.pool = { draws: Number(gi[1]), mult: Number(gi[2]), need: Number(gi[3]) };
+    if (gi) { wd.promoteTo = Number(gi[4]); wd.trainMask = Number(gi[5]); }
     if (WL()) {
       const [dl, dr, dc, gl, gid, mult] = await Promise.all([
         call1(WL(), CSEL.wlDailyLive, ['uint32'], [w], 'bool').catch(() => false),
@@ -657,11 +692,13 @@ function renderWorldDetail() {
   const host = $('worldDetail'); if (!host || !CAMP.data) return;
   const d = CAMP.data, w = d.worlds[CAMP.sel - 1]; if (!w) return;
   const m = WORLD_META[w.id] || { name: `World ${w.id}`, icon: '🌍' };
-  const rung = CAMP.rung[w.id] || 0;
   const chapter = d.chapters.find(c => c.world === w.id && c.live);
   if (CAMP.slot === null || !w.buds[CAMP.slot] || !w.buds[CAMP.slot].exists) {
     const first = w.buds.find(b => b.exists); CAMP.slot = first ? first.slot : null;
   }
+  const selBud = CAMP.slot !== null ? w.buds[CAMP.slot] : null;
+  const rung = autoRung(w, selBud);
+  CAMP.rung[w.id] = rung;
   const slots = w.buds.map(b => {
     if (!b.exists) return `<div class="slot empty" data-slot="${b.slot}">
       <span style="font-size:11px;letter-spacing:1px;font-weight:800">SLOT ${b.slot + 1}</span>
@@ -673,10 +710,14 @@ function renderWorldDetail() {
       <div class="sStat">from ${parentLabel2(b.parent)}</div>
       <div class="sStat"><b>${b.races}</b> training races · <b>${b.trials}</b> trials${best !== null ? ` · best <b style="color:${passes(w, best) ? 'var(--mint)' : 'var(--coral)'}">${(best / 10).toFixed(1)}</b>` : ''}</div>
       ${b.history.length > 1 ? sparkline(w, b.history) : ''}
+      ${w.gate ? `<div class="sStat gradRow">${w.rungs.map((_, i) => { const st = rungStatus(b, i);
+        return `<span class="chipTag ${st === 'grad' ? 'ok' : st === 'lock' ? '' : 'cy'}" title="R${i + 1}: ${st === 'grad' ? 'graduated (passed its probe on fresh draws), locked against training' : st === 'lock' ? 'locked: graduate the earlier rungs first' : 'open: train here, then run its probe'}">${st === 'grad' ? '🎓' : st === 'lock' ? '🔒' : '▶'} R${i + 1}</span>`; }).join(' ')}</div>` : ''}
+      ${w.gate && !b.certified && allGraduated(w, b) ? '<div class="sStat trialPrompt" style="color:var(--amber)"><b>🎓 All rungs graduated: try the Trial!</b></div>' : ''}
       <div class="sBtns">
         ${b.certified ? `<button class="btn mint" data-branch="${b.slot}" title="Bud from this certified bud into another world (or another slot)">🌱 Branch</button>`
-          : `<button class="btn cyan" data-train="${b.slot}" title="Train on the selected rung">🧠 Train</button>
-             <button class="btn amber" data-trial="${b.slot}" title="Take the free Trial (8 eval races on the never-trained trial track)">👻 Trial</button>
+          : `${w.gate && allGraduated(w, b) ? '' : `<button class="btn cyan" data-train="${b.slot}" title="Train on the selected rung">🧠 Train</button>`}
+             ${w.gate && !allGraduated(w, b) ? `<button class="btn violet" data-probe="${b.slot}" title="Run the rung's PROBE: eval-only races on fresh draws from the rung's track family (never trained), each within ${(w.gate.probeMult / 10000).toFixed(1)}× its best time, plus review races on the rungs it already graduated. Passing graduates the rung. Free beyond gas; never trains.">🔬 Probe</button>` : ''}
+             <button class="btn amber ${w.gate && allGraduated(w, b) ? 'pulse' : ''}" data-trial="${b.slot}" title="Take the free Trial (8 eval races on never-trained tracks)">👻 Trial</button>
              <button class="btn ghost" data-rebirth="${b.slot}" title="Rebirth: re-bud this slot from the same parent (${fmtUsdc(d.budFee)} USDC). The sphere never runs dry.">↻</button>`}
       </div></div>`;
   }).join('');
@@ -688,7 +729,9 @@ function renderWorldDetail() {
       ${w.rootable ? '' : ' <b>Branch-in world:</b> bud here from one of your ⭐ certified buds.'}</div>
     <div class="gx gxWorld" id="gxWorld" style="margin-top:12px">${worldGalaxySvg(w, chapter)}</div>
     <div class="sectionTitle" style="margin:14px 0 6px">Rungs <span style="font-weight:600;letter-spacing:0;text-transform:none">· pick the curriculum rung your buds train on</span></div>
-    <div class="rungRow">${w.rungs.map((t, i) => `<button class="rung ${i === rung ? 'on' : ''}" data-rung="${i}" title="Track #${t}">R${i + 1}</button>`).join('')}
+    ${w.gate ? `<div class="rec gateNote" style="font-size:12px;color:var(--ink-dim);margin-bottom:6px">🎓 <b style="color:var(--ink)">Probe-gated curriculum.</b> Train a rung, then run its <b>🔬 probe</b>: ${w.gate.probeRaces} eval-only races on fresh draws from the rung's family (tracks it never trained on), each within ${(w.gate.probeMult / 10000).toFixed(1)}× the draw's best time, plus ${w.gate.reviewRaces} review races on the rungs it already graduated. Passing <b>graduates</b> the rung: it locks (no overtraining) and the next rung opens. Training a later rung <b>rehearses</b> graduated rungs 1 race in ${w.gate.rehearse} so earlier skill is not forgotten.${w.promoteTo ? ` Buds here are <b>promoted</b> to a kind-${w.promoteTo} brain and train only the new verb head: their driving is kept exactly.` : ''}</div>` : ''}
+    <div class="rungRow">${w.rungs.map((t, i) => { const st = w.gate ? rungStatus(selBud, i) : 'open';
+      return `<button class="rung ${i === rung ? 'on' : ''} ${st}" data-rung="${i}" title="Track #${t}${st === 'grad' ? ' · graduated (locked)' : st === 'lock' ? ' · locked until the earlier rungs graduate' : ''}">${st === 'grad' ? '🎓 ' : st === 'lock' ? '🔒 ' : ''}R${i + 1}</button>`; }).join('')}
       <button class="rung" data-peek="${w.rungs[rung]}" title="Preview the selected rung">👁 preview</button>
       <button class="rung" data-peek="${w.trial}" title="The Trial track: never a rung (certification is transfer)">👻 trial track</button>
       <span class="rec" style="font-size:11.5px;color:var(--ink-dim);margin-left:auto">train ×<select id="trainN" class="fld" style="width:auto;display:inline-block;padding:3px 6px">${[1, 4, 8, 16].map(n => `<option ${n === (CAMP.trainN || 8) ? 'selected' : ''}>${n}</option>`).join('')}</select> per tx</span></div>
@@ -697,7 +740,13 @@ function renderWorldDetail() {
     <div id="slotPanel"></div>
   </div>`;
   mountStarfield($('gxWorld'), 0.8);
-  host.querySelectorAll('[data-rung]').forEach(b => b.onclick = () => { SND.click(); CAMP.rung[w.id] = Number(b.dataset.rung); renderWorldDetail(); });
+  host.querySelectorAll('[data-rung]').forEach(b => b.onclick = () => {
+    SND.click();
+    const i = Number(b.dataset.rung), st = w.gate ? rungStatus(selBud, i) : 'open';
+    if (st !== 'open') { toast(st === 'grad' ? `R${i + 1} is graduated: locked against training (its skill is kept by rehearsal).` : `R${i + 1} is locked: graduate the earlier rungs first.`, 2600); return; }
+    CAMP.rung[w.id] = i; renderWorldDetail();
+  });
+  host.querySelectorAll('[data-probe]').forEach(b => b.onclick = () => probeBud(w.id, Number(b.dataset.probe), b));
   host.querySelectorAll('[data-slotpick]').forEach(g => g.onclick = () => {
     const sl = Number(g.dataset.slotpick);
     if (w.buds[sl].exists) { CAMP.slot = sl; renderWorldDetail(); } else openBudModal(w.id, sl);
@@ -902,16 +951,44 @@ async function deleteBudFlow(worldId, slot, certified) {
 // ---- train / trial ----
 async function trainBud(worldId, slot, btn) {
   const w = CAMP.data.worlds[worldId - 1];
-  const rung = CAMP.rung[worldId] || 0, n = CAMP.trainN || 8;
+  const rung = autoRung(w, w.buds[slot]), n = CAMP.trainN || 8;
+  if (w.gate && rungStatus(w.buds[slot], rung) !== 'open') { toast('Every rung is graduated: take the Trial.', 2600); return; }
   if (btn) { btn.disabled = true; btn.textContent = '⏳'; }
   try {
     await sendTx('train', CSEL.wcTrain, ['uint32', 'uint8', 'uint256', 'uint32'], [worldId, slot, rung, n], WC());
     SND.chime();
     const b = w.buds[slot];
-    CAMP.last[`${worldId}:${slot}`] = { what: 'train', text: `🧠 Trained <b>${n}</b> races on R${rung + 1} (lifetime ${b.races + n}).`, replay: true, track: w.rungs[rung], training: true };
+    CAMP.last[`${worldId}:${slot}`] = { what: 'train', text: `🧠 Trained <b>${n}</b> races on R${rung + 1} (lifetime ${b.races + n})${w.gate && b.graduated ? `, 1 in ${w.gate.rehearse} a rehearsal of a graduated rung` : ''}. ${w.gate ? 'Run the 🔬 probe to graduate it.' : ''}`, replay: true, track: w.rungs[rung], training: true };
     CAMP.slot = slot;
     await renderCampaignView($('worldsBody'));
   } catch (e) { if (btn) { btn.disabled = false; btn.textContent = '🧠 Train'; } }
+}
+/// Run a rung's PROBE (eval only): the Probe event carries every race's steps
+/// and bar, so the result renders the same on chain and in the demo.
+async function probeBud(worldId, slot, btn) {
+  const w = CAMP.data.worlds[worldId - 1], b = w.buds[slot];
+  const rung = autoRung(w, b);
+  if (btn) { btn.disabled = true; btn.textContent = '⏳'; }
+  let rec;
+  try { rec = await sendTx('probe', CSEL.wcProbe, ['uint32', 'uint8', 'uint256'], [worldId, slot, rung], WC()); }
+  catch (e) { if (btn) { btn.disabled = false; btn.textContent = '🔬 Probe'; } return; }
+  const lg = receiptLogs(rec, TOPIC.probe)[0];
+  const a = lg ? logArgs(lg, ['uint8', 'uint256', 'bool', 'bool', 'uint16[]', 'uint16[]']) : [slot, rung, false, false, [], []];
+  const passed = !!a[2], grad = !!a[3], steps = (a[4] || []).map(Number), bars = (a[5] || []).map(Number);
+  CAMP.last[`${worldId}:${slot}`] = { what: 'probe', text: `🔬 Probe R${rung + 1}: ${passed ? (grad ? '<b style="color:var(--mint)">🎓 GRADUATED</b>' : '<b style="color:var(--mint)">passed</b>') : '<b style="color:var(--coral)">not yet</b>'} (${steps.length} races)`, replay: true, track: w.rungs[rung] };
+  CAMP.slot = slot;
+  if (grad) SND.fanfare(); else if (passed) SND.chime(); else SND.sad();
+  const nCur = w.gate ? w.gate.probeRaces : steps.length;
+  const rows = steps.map((st, i) => `<tr><td>${i < nCur ? `R${rung + 1} draw` : 'review'}</td><td>${st ? st : 'DNF'}</td><td>≤ ${bars[i]}</td><td>${st && st <= bars[i] ? '✅' : '❌'}</td></tr>`).join('');
+  const allDone = grad && w.rungs.every((_, i) => i === rung || ((b.graduated >> i) & 1));
+  showModal(`<h2>🔬 Probe · ${slotName(worldId, slot)} · R${rung + 1}</h2>
+    <div class="sub">Eval-only races on fresh draws from R${rung + 1}'s track family (never trained), then review races on the rungs it already graduated. Every race must finish within its bar (${w.gate ? (w.gate.probeMult / 10000).toFixed(1) : '1.5'}× that draw's best time). ${steps.length < (w.gate ? w.gate.probeRaces + (b.graduated ? w.gate.reviewRaces : 0) : 0) ? 'The probe stops at the first race over its bar.' : ''}</div>
+    <table class="probeTbl" style="width:100%;margin-top:8px;font-size:12.5px"><tr><th>race</th><th>steps</th><th>bar</th><th></th></tr>${rows}</table>
+    <div class="rewardLine" style="margin-top:8px"><span>Result</span><b style="color:${passed ? 'var(--mint)' : 'var(--coral)'}">${grad ? `🎓 R${rung + 1} graduated: locked, ${rung + 1 < w.rungs.length ? `R${rung + 2} opens` : 'the curriculum is complete'}` : passed ? 'passed (this rung is locked or already graduated: no change)' : 'not yet: keep training this rung (or rebirth a stuck bud)'}</b></div>
+    ${allDone ? '<div class="sub" style="margin-top:8px;color:var(--amber)"><b>🎓 Every rung graduated. Try the Trial!</b></div>' : ''}
+    <div class="modalBtns"><button class="btn mint" id="mCancel">${allDone ? 'To the Trial' : 'Back to training'}</button></div>`);
+  $('mCancel').onclick = closeModal;
+  renderCampaignView($('worldsBody'));
 }
 async function trialBud(worldId, slot, btn) {
   const w = CAMP.data.worlds[worldId - 1];
@@ -922,7 +999,7 @@ async function trialBud(worldId, slot, btn) {
   const lg = receiptLogs(rec, TOPIC.trial)[0];
   const a = lg ? logArgs(lg, ['uint8', 'uint32', 'bool']) : [slot, 0, false];
   const mean = Number(a[1]), cert = !!a[2];
-  CAMP.last[`${worldId}:${slot}`] = { what: 'trial', text: `👻 Trial: mean <b>${(mean / 10).toFixed(1)}</b> vs bar ${(w.bar / 10).toFixed(1)} → ${cert ? '<b style="color:var(--amber)">⭐ CERTIFIED</b>' : '<b style="color:var(--coral)">not yet</b>'}`, replay: true, track: w.trial, trial: true };
+  CAMP.last[`${worldId}:${slot}`] = { what: 'trial', text: `👻 Trial: ${w.pool ? `mean <b>${(mean / 10).toFixed(1)}</b> steps (≥ ${w.pool.need} of 8 within ${(w.pool.mult / 10000).toFixed(2)}× best)` : `mean <b>${(mean / 10).toFixed(1)}</b> vs bar ${(w.bar / 10).toFixed(1)}`} → ${cert ? '<b style="color:var(--amber)">⭐ CERTIFIED</b>' : '<b style="color:var(--coral)">not yet</b>'}`, replay: true, track: w.trial, trial: true };
   CAMP.slot = slot;
   if (cert) SND.fanfare(); else SND.sad();
   showTrialResult(w, slot, mean, cert);
@@ -939,12 +1016,12 @@ function showTrialResult(w, slot, mean, cert) {
       <defs><radialGradient id="psG" cx="40%" cy="35%" r="70%"><stop offset="0" stop-color="#fff6cf"/><stop offset=".6" stop-color="#ffc94d"/><stop offset="1" stop-color="#e08a00"/></radialGradient></defs></svg>
       <div class="psTag">POWER STAR · ${nStars} / ${CAMP.data ? CAMP.data.worlds.length : 6}</div></div>
     <h2 style="text-align:center">⭐ ${slotName(w.id, slot)} beat the Ghost of ${WORLD_META[w.id] ? WORLD_META[w.id].name : 'the world'}!</h2>
-    <div class="rewardLine"><span>Trial mean</span><b style="color:var(--mint)">${(mean / 10).toFixed(1)} ${ev ? '≥' : '≤'} bar ${(w.bar / 10).toFixed(1)}</b></div>
+    <div class="rewardLine"><span>Trial mean</span><b style="color:var(--mint)">${w.pool ? `${(mean / 10).toFixed(1)} steps · ≥ ${w.pool.need}/8 within ${(w.pool.mult / 10000).toFixed(2)}× best` : `${(mean / 10).toFixed(1)} ${ev ? '≥' : '≤'} bar ${(w.bar / 10).toFixed(1)}`}</b></div>
     <div class="sub" style="margin-top:8px">Certified buds are <b>frozen forever</b>: every post-certification training regime measured destroyed the certified transfer, so this brain is now a <b>growth node</b>. It can branch into the next world, run dailies and fight world ghosts, but it will never train again.</div>
     <div class="modalBtns"><button class="btn ghost" id="mWatch">▶ Watch the last trial race</button><button class="btn mint" id="mCancel">Onward</button></div>` : `
     <h2>👻 Not yet</h2>
-    <div class="rewardLine"><span>Trial mean</span><b style="color:var(--coral)">${(mean / 10).toFixed(1)} vs bar ${(w.bar / 10).toFixed(1)}</b></div>
-    <div class="sub" style="margin-top:8px">The Trial is free and seeds rotate every attempt, but the bar is grind-proof: raise the bud on the rungs (or rebirth the slot for a fresh draw) and come back.</div>
+    <div class="rewardLine"><span>Trial mean</span><b style="color:var(--coral)">${w.pool ? `${(mean / 10).toFixed(1)} steps · fewer than ${w.pool.need}/8 within ${(w.pool.mult / 10000).toFixed(2)}× best` : `${(mean / 10).toFixed(1)} vs bar ${(w.bar / 10).toFixed(1)}`}</b></div>
+    <div class="sub" style="margin-top:8px">${w.gate ? 'The Trial is free and every attempt draws fresh tracks. Graduate every rung (train + 🔬 probe) first; a bud that graduated everything but still fails is a candidate for rebirth.' : 'The Trial is free and seeds rotate every attempt, but the bar is grind-proof: raise the bud on the rungs (or rebirth the slot for a fresh draw) and come back.'}</div>
     <div class="modalBtns"><button class="btn ghost" id="mWatch">▶ Watch the last trial race</button><button class="btn mint" id="mCancel">Back to training</button></div>`);
   $('mCancel').onclick = closeModal;
   $('mWatch').onclick = () => { closeModal(); replayLast(w, w.buds[slot], CAMP.last[`${w.id}:${slot}`]); };

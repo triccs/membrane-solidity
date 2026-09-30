@@ -84,7 +84,8 @@ contract WagerEscrowTest is Test {
         rung = tm.addTrack(w, h, tiles);
         uint256[] memory rungs = new uint256[](1);
         rungs[0] = rung;
-        w1 = wc.registerWorld(rungs, tm.addTrack(w, h, tiles), true); // trial track distinct id
+        (uint8 pw, uint8 ph, bytes memory pt) = TrackData.ROOKIE_PAVED();
+        w1 = wc.registerWorld(rungs, tm.addTrack(pw, ph, pt), true); // trial track: distinct tiles
 
         petId = petNFT.mint(address(this));
         cdt.mint(address(this), 1000e18);

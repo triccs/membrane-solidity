@@ -64,6 +64,7 @@ contract W1TrialGrindSim is Test {
     QRaceEngine engine;
     WorldCampaign wc;
     WorldBuilder.BuildResult r;
+    WorldBuilder.Legacy L;
     uint256[] cands;
     string[] candName;
     uint32 att;
@@ -77,6 +78,7 @@ contract W1TrialGrindSim is Test {
         engine.setCaller(address(this), true);
         engine.setCaller(address(wc), true);
         r = WorldBuilder.build(tm, wc);
+        L = WorldBuilder.legacyW1(tm);
         att = uint32(vm.envOr("W1_ATT", uint256(40)));
         _cand(WorldBuilder._buildLadder(tm, 7, 0x21), "T0"); // the pre-2026-09-28 W1 trial
         // Rejected by the first on-chain grind (tabular, 4 seeds x 40; INTENDED
@@ -133,8 +135,8 @@ contract W1TrialGrindSim is Test {
     }
 
     function _later(uint256 i) internal view returns (uint256) {
-        if (i < 6) return r.pool[i];
-        return i == 6 ? r.venturiA : r.venturiB;
+        if (i < 6) return L.pool[i];
+        return i == 6 ? L.venturiA : L.venturiB;
     }
 
     function _allLater(uint256 car) internal returns (bool) {
@@ -148,9 +150,9 @@ contract W1TrialGrindSim is Test {
             engine.setBrainKind(car, kind, base + im);
             uint32 walk = base + uint32(im) * 1_000_003;
             rr = 0;
-            rr = trainUntil(car, r.rookie, walk, rr, 360);
-            rr = trainUntil(car, r.t1j, walk, rr, 360);
-            rr = trainUntil(car, r.t3j, walk, rr, 1200);
+            rr = trainUntil(car, L.rookie, walk, rr, 360);
+            rr = trainUntil(car, L.t1j, walk, rr, 360);
+            rr = trainUntil(car, L.t3j, walk, rr, 1200);
             uint32 end = rr + 4800;
             while (rr < end) {
                 this.trainOn(car, _later((rr / 40) % 8), walk, rr, 40);
@@ -203,12 +205,12 @@ contract W1TrialGrindSim is Test {
 
     // ------------------------------------------------------------ arms
     function _memTrack(uint256 i) internal view returns (uint256, string memory) {
-        if (i == 0) return (r.t3j, "MEM_3J");
-        if (i == 1) return (r.pool[0], "MEM_P6J");
-        if (i == 2) return (r.pool[1], "MEM_P7J");
-        if (i == 3) return (r.pool[2], "MEM_P8J");
-        if (i == 4) return (r.venturiA, "MEM_VA");
-        return (r.rookie, "MEM_ROOK");
+        if (i == 0) return (L.t3j, "MEM_3J");
+        if (i == 1) return (L.pool[0], "MEM_P6J");
+        if (i == 2) return (L.pool[1], "MEM_P7J");
+        if (i == 3) return (L.pool[2], "MEM_P8J");
+        if (i == 4) return (L.venturiA, "MEM_VA");
+        return (L.rookie, "MEM_ROOK");
     }
 
     function _runSeed(uint8 kind, uint256 s) internal {
@@ -297,7 +299,7 @@ contract W1TrialGrindSim is Test {
             _dump(name, s, car);
         }
         car = uint256(keccak256(abi.encodePacked("W1.dump", uint256(9), s)));
-        raiseOn(car, 0, r.t1j, 0x5300_0000 + k, memRaces);
+        raiseOn(car, 0, L.t1j, 0x5300_0000 + k, memRaces);
         _dump("MEM_1J", s, car);
     }
 
@@ -315,12 +317,12 @@ contract W1TrialGrindSim is Test {
     /// A tabular brain trained ONLY on one W2 rung (venturi 0x0A or 0x2D,
     /// 4800 races) grinds the registered W2 trial (venturi 0x0C) 40x.
     function _w2Seed(uint256 s) internal {
-        uint256[2] memory trk = [r.venturiA, r.venturi2D];
+        uint256[2] memory trk = [L.venturiA, L.venturi2D];
         string[2] memory nm = ["W2MEM_VA", "W2MEM_V2D"];
         for (uint256 i; i < 2; i++) {
             uint256 car = uint256(keccak256(abi.encodePacked("W2.mem", i, s)));
             raiseOn(car, 0, trk[i], 0x5400_0000 + uint32(s) * 7919 + uint32(i) * 131, 4800);
-            bytes memory out = grind(car, r.trial2, uint32(0x7700 + s * 16 + i));
+            bytes memory out = grind(car, L.trial2, uint32(0x7700 + s * 16 + i));
             console2.log(string.concat("G|TAB|", nm[i], "|", vm.toString(s), "|W2T|", vm.toString(out)));
         }
     }

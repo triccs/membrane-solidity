@@ -23,14 +23,20 @@ campaign goes live.
    Treasury) and MANIFEST. The script asserts library links, rules v1,
    BrainStore writer, every hook/caller (`_assertWired`) and 16 owners.
    Measured: docs/MAINNET_DEPLOY_RUNBOOK.md §1.
-2. RegisterWorlds.s.sol — registers W1 Movement (lead-in trial, bar 700
-   MEASURED 2026-09-28 — research/inverted-ghost.md §11), W2 Venturi
-   (600), W3 Jumping (600 MEASURED, ungrindable), W4 Shooting (700
-   MEASURED), W5 Delivery (registered via
-   `wc.registerWorldMode(rungs5, w5Trial, false, 12, 100, 44, w5Mode)`
-   — the CARRY mode spec, bar 12 MEASURED (2026-09-06 via the #32
-   grind lane, see research/w5-delivery-world.md). From the deploy
-   key.
+2. RegisterWorlds.s.sol — registers the GATED worlds (2026-09-30, research/
+   campaign-trials.md): W1 Movement (4 FlowTracks rung lessons J1 / TURNS /
+   J3 / GOO, per-rung 8-draw probe pools, a 16-draw pooled Trial 7/8 within
+   1.3x optimal), W2 Venturi (3 distinct venturi rungs, shared probe pool,
+   16-layout pooled Trial), W3 Jumping / W4 Shooting (flow hurdle / crate
+   lessons, pooled Trials, setBrainSpec(3, 0x100 / 0x0F0): buds PROMOTE to
+   kind 3 and train only the verb head), then W5 Delivery (ungated, legacy:
+   `wc.registerWorldMode(rungs5, w5Trial, false, 12, 100, 44, w5Mode)`, bar
+   12 MEASURED 2026-09-06). Every gated world is registerWorldFull +
+   setCurriculum + setTrialPool (+ setBrainSpec) — all SET-ONCE, owner key,
+   and each probe / Trial pool draw is tile-checked against every rung ON
+   CHAIN (CurriculumLib, an external library linked into WorldCampaign).
+   Content gas: build() ~300M across the broadcast (every pool draw is an
+   addTrack). From the deploy key.
 3. RegisterStarters.s.sol — imports the three founders from
    script/data/genesis-stars.json (ladder sprinter / ring ace /
    balanced) via setNNBrainWeights -> Genesis.setStarterLine. NOTE:
@@ -441,3 +447,24 @@ community side: research/inverted-ghost.md §9.1.
   owner share only if no dailies). research/inverted-ghost.md (top update).
 - **Scored-attempt cap removed** (InvertedGhost). **GhostChallenge retired.**
 - **SCRIPTED ghosts live** (research/inverted-ghost.md §3 / update).
+
+## Probe-gated curriculum (owner rulings 2026-09-30, implemented)
+
+research/campaign-trials.md is the doc of record. Player protocol the UI
+teaches: train the lowest OPEN rung (16 races/tx), run its 🔬 probe after
+each tx (free, eval-only; 6 fresh family draws + 8 review races over the
+graduated rungs, each within 1.5x the draw's optimal time); passing
+GRADUATES the rung (locked against training, the next rung opens); a rung
+that eats ~800 races is a rebirth signal; when every rung is graduated, take
+the Trial. Later-rung training rehearses graduated rungs 1 race in 4 at half
+NN alpha (automatic, on chain). Measured (3 starter lines x 180 seeds, exact
+on-chain protocol): W1 93-94% certify with every rung still passing a fresh
+probe; W2 98-99% of W1-certified buds.
+Hard facts for ops:
+- setCurriculum / setTrialPool / setBrainSpec are SET-ONCE per world; a
+  world's gate cannot be retuned — register a new world instead.
+- Probe gas <= ~21M (14 races), pooled W1 Trial ~18-20M, W2 ~11M; keep new
+  pooled-Trial families <= ~40 optimal ticks per draw.
+- W2-certified buds are venturi specialists (their flow driving is gone):
+  W3/W4 should be entered from W1-certified buds (the UI's branch modal
+  lists every certified source).

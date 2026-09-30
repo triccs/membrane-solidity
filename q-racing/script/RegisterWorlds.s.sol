@@ -7,55 +7,34 @@ pragma solidity ^0.8.26;
     Deploy.s.sol / DeployMainnet.s.sol deploy WorldCampaign but deliberately
     register NO worlds (see WorldCampaign.sol's header: "worlds registered
     later via worldCampaign.registerWorld(...), not here"). This script is
-    that "later": it turns the measured curriculum research
-    (movement-curriculum.md M0-M4, research/neural-brain-v1.md findings
-    #21/#24/#25) into the two production worlds.
+    that "later": WorldBuilder.build registers the PROBE-GATED curriculum
+    (owner rulings 2026-09-30, research/campaign-trials.md). Every world
+    below W5 gets setCurriculum (per-rung probe pools of fresh family draws,
+    tile-distinct from every rung; the gate WorldBuilder.gate()/verbGate())
+    and setTrialPool (a pooled Trial of 16 unseen draws, per race <=
+    ceil(1.3 x optimal), 7 of 8 races must pass). The tile guard
+    (CurriculumLib.requireUnseen) refuses any trial/probe draw whose tiles
+    equal a rung's.
 
     World 1 "Movement" (rootable — the campaign's entry point):
-        rungs  = ROOKIE, 1J(0xA1), 3J(0xB2), 6-ladder GRR pool
-                 (salts 0x60+i*7, i=0..5), 2 line-spread/venturi rungs
-                 (0x0A, 0x0B — the M4 rung, finding #24)
-        trial  = the 7J ladder (salt 0x21) behind a 4-cell lead-in
-                 corridor (WorldBuilder.buildLeadLadder), never a rung
-        protocol = bar 700 MEASURED (WorldBuilder.W1_TRIAL_BAR_X10,
-                   2026-09-28 luck-proofing, research/inverted-ghost.md §11:
-                   on the bare ladder single-rung memorizers certified at
-                   650; on the lead-in trial 0/1920 memorizer attempts pass,
-                   the curriculum certifies 7/8 seeds 40/40), dnf 100,
-                   maxTicks engine-default (registerWorldFull)
+        rungs  = the FLOW family lessons (script/FlowTracks.sol): J1, TURNS,
+                 J3, GOO (one skill: junction reading on down/east flow)
+        probes = 8 distinct fresh draws per rung (J1 has 5), gate 6 current +
+                 8 review races within 1.5x optimal, rehearse 1-in-4, alpha
+                 drop after the first graduation
+        trial  = 16 KIND_TRIAL draws (lead-in + 3-4 junctions + 1-2 jogs)
 
-    World 2 "Venturi" (NOT rootable — buds must branch in from a certified
-    World-1 bud, finding #25's "branch-and-raise" path):
-        rungs  = the W2D 4-rung venturi ladder (salts 0x0A, 0x0B, 0x0E, 0x2D)
-        trial  = a venturi track (salt 0x0C), never a rung
-        protocol = bar 600, dnf 100, maxTicks engine-default (finding #25)
+    World 2 "Venturi" (NOT rootable — branch in from a certified W1 bud):
+        rungs  = venturi salts 0x0A, 0x0E, 0x2D; probe + trial pools are
+                 fresh venturi layouts (keccak("w2venturi", s)), same gate
 
-    World 3 "Jumping" (NOT rootable — the first new-VERB world; buds branch
-    in from a certified movement bud and raise only the jump column). Content
-    is research/w4-jumping-world.md (the memo's "w4" naming predates the
-    2026-09-05 campaign-order ruling — movement worlds first, JUMPING 3rd,
-    SHOOTING 4th — so it is this THIRD world):
-        rungs  = R0 single-hurdle corridor, then the funded 3-track hurdle-
-                 ladder rotation (JumpSim.test_jump_funded salts 0x71/0x7A/0x33,
-                 nJ 6/7/8)
-        trial  = hurdle ladder salt 0xBA (nJ=6, the funded run's mastered-class
-                 eval), never a rung
-        protocol = bar 600 MEASURED (2026-09-05, #32 grind protocol: funded
-                   jumper 395-552 passes 40/40 at 600; a movement-only promoted
-                   pet is flat 1000 x40 — jump-required geometry is physically
-                   ungrindable, so the 552-vs-1000 gap is total), dnf 100,
-                   maxTicks engine-default
-
-    World 4 "Shooting" (NOT rootable — the SHOOT-verb world; same branch-in-
-    and-raise path masking the fire columns). Content is
-    research/w3-shooting-world.md ("w3" = this FOURTH world under the ruling):
-        rungs  = R0 single-crate corridor, two in-lane crate ladders (salts
-                 0x71/0x7A, nJ 6/7 — DIFFERENT tracks from W3's same-salt hurdle
-                 ladders, different builder), two crate walls (salts 0x8E/0x97)
-        trial  = in-lane crate ladder salt 0xE2 (nJ=8, the measured mastered-
-                 class draw), never a rung
-        protocol = bar 650 DRAFT, dnf 100, maxTicks engine-default (strong band
-                   508-717 rotating)
+    World 3 "Jumping" / World 4 "Shooting" (NOT rootable — branch in from a
+    certified W1 bud; the bud is PROMOTED to kind 3 and trains the verb
+    heads only: W3 mask 0x100 JUMP, W4 mask 0x0F0 strafe-fire):
+        rungs  = R0 single-hurdle / single-crate corridor, then two flow
+                 lessons with the verb obstacle (HJ1/HJ2, CJ1/CW)
+        gate   = verbGate(): 4 current + 4 review probe races, 40-tick budget
+        trial  = 16 one-junction verb draws (HTRIAL / CTRIAL)
 
     World 5 "Delivery" (NOT rootable — the CARRY-verb world; same branch-in-
     and-raise path as W3/W4, masking the carry column). Content is
@@ -190,33 +169,27 @@ contract RegisterWorlds is Script {
         console.log("  world6 (Farm) id ", farm.worldId);
 
         console.log("== tracks built ==");
-        console.log("  rookie          ", r.rookie);
-        console.log("  1J ladder 0xA1  ", r.t1j);
-        console.log("  3J ladder 0xB2  ", r.t3j);
-        for (uint256 i; i < 6; i++) {
-            console.log("  pool ladder", i, r.pool[i]);
-        }
+        console.log("  W1 rung J1 (flow)   ", r.w1Rungs[0]);
+        console.log("  W1 rung TURNS (flow)", r.w1Rungs[1]);
+        console.log("  W1 rung J3 (flow)   ", r.w1Rungs[2]);
+        console.log("  W1 rung GOO (flow)  ", r.w1Rungs[3]);
+        console.log("  W1 pooled Trial draws", r.w1TrialDraws);
         console.log("  venturi 0x0A    ", r.venturiA);
-        console.log("  venturi 0x0B    ", r.venturiB);
         console.log("  venturi 0x0E    ", r.venturiE);
         console.log("  venturi 0x2D    ", r.venturi2D);
-        console.log("  trial1 lead-in 7J 0x21", r.trial1);
-        console.log("  trial2 venturi 0x0C", r.trial2);
+        console.log("  W2 pooled Trial draws", r.w2TrialDraws);
 
         console.log("== world 3 (Jumping) tracks ==");
         console.log("  R0 hurdle          ", r.jumpR0);
-        console.log("  hurdle ladder 0x71 ", r.hurdle71);
-        console.log("  hurdle ladder 0x7A ", r.hurdle7A);
-        console.log("  hurdle ladder 0x33 ", r.hurdle33);
-        console.log("  jump trial 0xBA    ", r.jumpTrial);
+        console.log("  HJ1 lesson (flow)  ", r.w3Lessons[0]);
+        console.log("  HJ2 lesson (flow)  ", r.w3Lessons[1]);
+        console.log("  pooled Trial draws ", r.w3TrialDraws);
 
         console.log("== world 4 (Shooting) tracks ==");
         console.log("  R0 crate           ", r.crateR0);
-        console.log("  crate ladder 0x71  ", r.crate71);
-        console.log("  crate ladder 0x7A  ", r.crate7A);
-        console.log("  crate wall 0x8E    ", r.wall8E);
-        console.log("  crate wall 0x97    ", r.wall97);
-        console.log("  shoot trial 0xE2   ", r.shootTrial);
+        console.log("  CJ1 lesson (flow)  ", r.w4Lessons[0]);
+        console.log("  CW lesson (flow)   ", r.w4Lessons[1]);
+        console.log("  pooled Trial draws ", r.w4TrialDraws);
 
         console.log("== world 5 (Delivery) tracks ==");
         console.log("  R0 porter corridor ", r.w5R0);

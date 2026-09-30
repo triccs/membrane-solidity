@@ -212,7 +212,8 @@ contract RulesPinningTest is CommunityBase {
         _campaign();
         (uint8 w, uint8 h, bytes memory tiles) = TrackData.ROOKIE();
         uint256 r = tm.addTrack(w, h, tiles);
-        uint256 tr = tm.addTrack(w, h, tiles);
+        (uint8 pw, uint8 ph, bytes memory pt) = TrackData.ROOKIE_PAVED();
+        uint256 tr = tm.addTrack(pw, ph, pt); // tile-distinct trial
         uint32 world = wc.registerWorldMode(_one(r), tr, true, 650, 100, 0, _mode(v2));
         uint32 plain = wc.registerWorld(_one(r), tr, true);
         assertEq(wc.worldRules(world), v2);
@@ -244,7 +245,8 @@ contract RulesPinningTest is CommunityBase {
         _campaign();
         (uint8 w, uint8 h, bytes memory tiles) = TrackData.ROOKIE();
         uint256 r = tm.addTrack(w, h, tiles);
-        uint256 tr = tm.addTrack(w, h, tiles);
+        (uint8 pw, uint8 ph, bytes memory pt) = TrackData.ROOKIE_PAVED();
+        uint256 tr = tm.addTrack(pw, ph, pt); // tile-distinct trial
         uint32 world = wc.registerWorldMode(_one(r), tr, true, 650, 100, 0, _mode(vHostile));
 
         // the owner's ghost: a v1 car with a trained movement brain + duel history

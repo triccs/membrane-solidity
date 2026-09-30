@@ -180,7 +180,8 @@ contract TreasuryTest is Test {
         uint256 r0 = tm.addTrack(w, h, tiles);
         uint256[] memory rungs = new uint256[](1);
         rungs[0] = r0;
-        uint32 w1 = wc.registerWorld(rungs, tm.addTrack(w, h, tiles), true);
+        (uint8 pw, uint8 ph, bytes memory pt) = TrackData.ROOKIE_PAVED();
+        uint32 w1 = wc.registerWorld(rungs, tm.addTrack(pw, ph, pt), true);
         engine.setBrainKind(0xABC, 0, 1);
         genesis.setStarterLine(0, 0xABC);
 

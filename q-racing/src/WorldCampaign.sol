@@ -5,6 +5,8 @@ import {QRaceEngine} from "./QRaceEngine.sol";
 import {WorldRegistry, ModeSpecLib, ModeCfgLib, MS_WIN_EVENT_COUNT, MS_EV_DELIVER} from "./WorldRegistry.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {CampaignLib} from "./CampaignLib.sol";
+import {CurriculumLib} from "./CurriculumLib.sol";
+import {TrackManager} from "./TrackManager.sol";
 
 interface IPetNFTView {
     function ownerOf(uint256 tokenId) external view returns (address);
@@ -47,6 +49,17 @@ interface IPetNFTView {
 ///     tabular keeps the engine-default 100_000.
 ///   - SLOTS 9 (owner ruling): rebirth into an occupied slot overwrites
 ///     it — the sphere never runs dry.
+///
+/// THE PROBE-GATED CURRICULUM (owner rulings 2026-09-30, research/campaign-
+/// trials.md §3-§6; opt-in per world via setCurriculum / setTrialPool /
+/// setBrainSpec, every legacy world byte-exact): rungs graduate on eval-only
+/// PROBES of fresh family draws (scored per race against a multiple of each
+/// draw's own optimal time, plus review races over the graduated rungs);
+/// graduated rungs are locked; later rungs rehearse graduated ones 1 in 4 at
+/// half alpha; the pooled Trial scores fresh family draws the same way. Verb
+/// worlds PROMOTE the budded NN to kind 3 and train only the verb head. All
+/// gate constants are MEASURED on a byte-exact engine twin (3 starter lines x
+/// 180 seeds) and pinned by test/WorldCampaignGate.t.sol.
 contract WorldCampaign {
     // --- measured constants -------------------------------------------------
     uint8 public constant MUTATE_PCT = 15;
@@ -93,10 +106,50 @@ contract WorldCampaign {
         // legacy). Set only by registerWorldMode; applied to every train/trial cfg
         // via ModeCfgLib.applyMode (a zero spec is a no-op, so W1-W4 stay byte-exact).
         WorldRegistry.ModeSpec mode;
+        // ---- PROBE-GATED CURRICULUM (owner ruling 2026-09-30; set-once via
+        // setCurriculum / setTrialPool / setBrainSpec — all zero == the legacy
+        // world: any rung, any count, the single-track mean Trial, kind inherited).
+        Gate gate;
+        uint16 trialMultBps; // pooled Trial: per-race bar = ceil(opt * mult / 1e4)
+        uint8 trialNeed;     // pooled Trial: races within their bar to certify
+        uint8 promoteTo;     // bud brains below this NN kind are PROMOTED into it (3 = strafe-fire/JUMP heads)
+        uint16 trainMask;    // nnTrainMask for kind >= 3 training (head-only: 0x0F0 fire, 0x100 JUMP)
+    }
+
+    /// The curriculum gate (research/campaign-trials.md §4, MEASURED on the
+    /// byte-exact engine twin — 3 starter lines x 60 seeds):
+    ///   - a rung GRADUATES on a PROBE: eval-only races (no learning) on FRESH
+    ///     draws from the rung's track family (its probe pool — never a trained
+    ///     track, tile-checked), each scored against a multiple of that draw's
+    ///     own time-optimal finish; every race must be within its bar;
+    ///   - the probe also REVIEWS the graduated rungs (reviewRaces spread over
+    ///     their pools) — a bud cannot graduate while it has forgotten an
+    ///     earlier lesson;
+    ///   - a graduated rung is LOCKED against training (stop before
+    ///     overfitting); a rung trains only once its prerequisites graduated;
+    ///   - training on a later rung REHEARSES the graduated rungs: 1 race in
+    ///     `rehearseEvery` (round-robin) runs on a graduated rung's track;
+    ///   - once any rung graduated, NN training runs at alphaAfterPpm (half the
+    ///     youth alpha): the measured anti-forgetting set is rehearsal 1-in-4 +
+    ///     review + the halved alpha (without rehearsal the curriculum
+    ///     graduates 35-85% of buds; with it 95-97%).
+    struct Gate {
+        uint8 probeRaces;     // current-rung probe races (0 == ungated world)
+        uint8 reviewRaces;    // review races over the graduated rungs' pools
+        uint8 probeEps;       // probe nerves (0 == greedy: the policy itself)
+        uint8 rehearseEvery;  // 1 training race in N rehearses a graduated rung (0 == off)
+        uint16 probeMultBps;  // per-race probe bar multiple of the draw's optimal time
+        uint32 alphaAfterPpm; // NN alpha once a rung graduated (0 == NN_ALPHA_PPM)
     }
 
     uint32 public worldCount;
     mapping(uint32 => World) internal worlds;
+    /// worldId => rung => probe pool (packed trackId << 16 | optimalTicks)
+    mapping(uint32 => mapping(uint256 => uint256[])) internal probePool;
+    /// worldId => per-rung prerequisite masks (empty == linear: rung i needs 0..i-1)
+    mapping(uint32 => uint64[]) internal prereqs;
+    /// worldId => pooled Trial draws (packed trackId << 16 | optimalTicks)
+    mapping(uint32 => uint256[]) internal trialPool;
 
     // --- buds ----------------------------------------------------------------
     struct Bud {
@@ -105,6 +158,8 @@ contract WorldCampaign {
         uint32 races;   // lifetime training races (drives the cooled eps arc)
         uint32 trials;  // Trial attempts (rotates eval seeds per attempt)
         uint32 walk;    // per-bud training seed base
+        uint64 graduated; // gated worlds: bit i == rung i passed its probe (locked)
+        uint32 probes;    // probe attempts (rotates probe draws per attempt)
     }
 
     // player => worldId => slot => bud. Nested-by-bucket idiom per PocketGP.
@@ -125,12 +180,29 @@ contract WorldCampaign {
     error SourceNotCertified();
     error BudIsCertified(); // the plasticity law: certified = frozen
     error TooManyRaces();
+    error NotGated();
+    error AlreadySet();
+    error RungLocked();     // a prerequisite rung has not graduated yet
+    error RungGraduated();  // graduated rungs never train again (stop before overfitting)
 
     event WorldRegistered(uint32 indexed worldId, uint256 rungs, uint256 trialTrack, bool rootable);
     event Budded(address indexed player, uint32 indexed worldId, uint8 slot, uint256 carId, uint256 parentCarId, bool rebirth);
     event Deleted(address indexed player, uint32 indexed worldId, uint8 slot);
     event Trained(address indexed player, uint32 indexed worldId, uint8 slot, uint256 rungTrack, uint32 races, uint32 lifetime);
     event Trial(address indexed player, uint32 indexed worldId, uint8 slot, uint32 meanX10, bool certified);
+    /// steps[i] 0 == DNF; bars[i] = the race's bar (ceil(draw optimal * mult)).
+    event Probe(
+        address indexed player,
+        uint32 indexed worldId,
+        uint8 slot,
+        uint256 rung,
+        bool passed,
+        bool graduated,
+        uint16[] steps,
+        uint16[] bars
+    );
+    event CurriculumSet(uint32 indexed worldId, uint256 rungs, uint8 probeRaces, uint8 reviewRaces);
+    event TrialPoolSet(uint32 indexed worldId, uint256 draws, uint16 multBps, uint8 need);
 
     modifier onlyOwner() {
         if (msg.sender != owner) revert NotOwner();
@@ -205,9 +277,9 @@ contract WorldCampaign {
         uint16 trialMaxTicks
     ) internal returns (uint32 worldId) {
         if (trialDnf == 0 || trialBarX10 == 0) revert BadWorld();
-        for (uint256 i; i < rungTracks.length; i++) {
-            if (rungTracks[i] == trialTrack) revert BadWorld();
-        }
+        // "never a rung" by TILES, not ids (research/campaign-trials.md §2.1: W2's
+        // old Trial was a byte-identical re-draw of two rungs under another id).
+        CurriculumLib.requireUnseen(_tm(), trialTrack, CurriculumLib.tileHashes(_tm(), rungTracks));
         worldId = ++worldCount;
         World storage w = worlds[worldId];
         w.rungTracks = rungTracks;
@@ -218,6 +290,99 @@ contract WorldCampaign {
         w.trialDnf = trialDnf;
         w.trialMaxTicks = trialMaxTicks;
         emit WorldRegistered(worldId, rungTracks.length, trialTrack, rootable);
+    }
+
+    function _tm() internal view returns (TrackManager) {
+        return engine.trackManager();
+    }
+
+    // ------------------------------------------------------- curriculum gate
+    /// Arm the PROBE-GATED CURRICULUM on a world (set once, owner). `pools[i]`
+    /// is rung i's probe pool: fresh draws from the rung's track family — each
+    /// tile-checked against every rung track (a probe never re-runs trained
+    /// content) and packed with its time-optimal finish (CurriculumLib, on
+    /// chain). `rungPrereqs[i]` is the mask of rungs that must graduate before
+    /// rung i trains (each may name only EARLIER rungs); empty == linear.
+    function setCurriculum(
+        uint32 worldId,
+        uint256[][] calldata pools,
+        uint64[] calldata rungPrereqs,
+        Gate calldata g
+    ) external onlyOwner {
+        World storage w = worlds[worldId];
+        uint256 n = w.rungTracks.length;
+        if (!w.live || n == 0 || n > 64 || pools.length != n) revert BadWorld();
+        if (w.gate.probeRaces != 0) revert AlreadySet();
+        if (g.probeRaces == 0 || g.probeRaces > 16 || g.reviewRaces > 16 || g.probeMultBps < 10_000) revert BadWorld();
+        if (w.mode.winCondition == MS_WIN_EVENT_COUNT) revert BadWorld(); // probes score finish time
+        if (rungPrereqs.length != 0) {
+            if (rungPrereqs.length != n) revert BadWorld();
+            for (uint256 i; i < n; i++) {
+                if (rungPrereqs[i] >> i != 0) revert BadWorld(); // earlier rungs only (a DAG by index)
+            }
+            prereqs[worldId] = rungPrereqs;
+        }
+        TrackManager tm = _tm();
+        bytes32[] memory trained = CurriculumLib.tileHashes(tm, w.rungTracks);
+        for (uint256 i; i < n; i++) {
+            if (pools[i].length == 0) revert BadWorld();
+            probePool[worldId][i] = CurriculumLib.packPool(tm, pools[i], trained);
+        }
+        w.gate = g;
+        emit CurriculumSet(worldId, n, g.probeRaces, g.reviewRaces);
+    }
+
+    /// The POOLED Trial (set once, owner): each attempt races TRIAL_RACES fresh
+    /// draws from `tracks` (rotating per attempt), each scored against
+    /// ceil(its optimal time * multBps / 1e4); >= `need` within their bar
+    /// certifies. Every draw is tile-checked against every rung (certification
+    /// is transfer to never-trained content). Replaces the single-track mean
+    /// Trial for this world.
+    function setTrialPool(uint32 worldId, uint256[] calldata tracks, uint16 multBps, uint8 need) external onlyOwner {
+        World storage w = worlds[worldId];
+        if (!w.live || tracks.length == 0 || tracks.length > 64) revert BadWorld();
+        if (trialPool[worldId].length != 0) revert AlreadySet();
+        if (multBps < 10_000 || need == 0 || need > TRIAL_RACES) revert BadWorld();
+        if (w.mode.winCondition == MS_WIN_EVENT_COUNT) revert BadWorld(); // finish-time scoring only
+        TrackManager tm = _tm();
+        trialPool[worldId] = CurriculumLib.packPool(tm, tracks, CurriculumLib.tileHashes(tm, w.rungTracks));
+        w.trialMultBps = multBps;
+        w.trialNeed = need;
+        emit TrialPoolSet(worldId, tracks.length, multBps, need);
+    }
+
+    /// The world's BRAIN SPEC (set once, owner): buds whose parent brain is a
+    /// narrower NN kind are PROMOTED to `promoteTo` on budding (QBrainLib
+    /// promoteHeads: trunk + movement columns byte-exact, new verb columns 0 —
+    /// movement argmax is preserved exactly), and kind >= 3 training runs with
+    /// nnTrainMask `trainMask` (head-only: 0x0F0 the strafe-fire columns, 0x100
+    /// JUMP) so the world raises its verb without touching driving.
+    function setBrainSpec(uint32 worldId, uint8 promoteTo, uint16 trainMask) external onlyOwner {
+        World storage w = worlds[worldId];
+        if (!w.live || (promoteTo != 0 && promoteTo != 3 && promoteTo != 4)) revert BadWorld();
+        if (w.promoteTo != 0 || w.trainMask != 0) revert AlreadySet();
+        w.promoteTo = promoteTo;
+        w.trainMask = trainMask;
+    }
+
+    /// Rung i's prerequisite mask (linear default: every earlier rung).
+    function _prereq(uint32 worldId, uint256 i) internal view returns (uint64) {
+        uint64[] storage p = prereqs[worldId];
+        return p.length == 0 ? uint64((uint256(1) << i) - 1) : p[i];
+    }
+
+    /// The k-th (0-based) set bit of `mask`.
+    function _kthBit(uint64 mask, uint256 k) internal pure returns (uint256 i) {
+        for (;; i++) {
+            if ((mask >> i) & 1 == 1) {
+                if (k == 0) return i;
+                k--;
+            }
+        }
+    }
+
+    function _popcount(uint64 x) internal pure returns (uint256 c) {
+        for (; x != 0; x &= x - 1) c++;
     }
 
     // ------------------------------------------------------------------ buds
@@ -272,6 +437,11 @@ contract WorldCampaign {
         engine.setBrainKind(childId, kind, seed);
         // asexual bud: self-cross + mutation, full inheritance
         engine.breedBrains(parentCarId, parentCarId, childId, seed, MUTATE_PCT, 100);
+        // PROMOTION (owner ruling 2026-09-30 #4): a verb world grows the bud's
+        // NN heads in place — the budded movement brain's trunk and movement
+        // columns are copied byte-exact, the new verb columns start at zero.
+        uint8 to = worlds[worldId].promoteTo;
+        if (to > kind && kind >= 2) engine.promoteHeads(childId, childId, to, seed);
         Bud storage b = buds[msg.sender][worldId][slot];
         bool rebirth = b.exists;
         b.exists = true;
@@ -279,6 +449,8 @@ contract WorldCampaign {
         b.races = 0;
         b.trials = 0;
         b.walk = seed;
+        b.graduated = 0;
+        b.probes = 0;
         emit Budded(msg.sender, worldId, slot, childId, parentCarId, rebirth);
     }
 
@@ -306,33 +478,131 @@ contract WorldCampaign {
         if (b.certified) revert BudIsCertified();
         World storage w = worlds[worldId];
         if (rungIdx >= w.rungTracks.length) revert BadWorld();
+        if (w.gate.probeRaces != 0) {
+            // THE GATE: a graduated rung is locked; a rung trains only once its
+            // prerequisites graduated.
+            if ((b.graduated >> rungIdx) & 1 == 1) revert RungGraduated();
+            uint64 pre = _prereq(worldId, rungIdx);
+            if (b.graduated & pre != pre) revert RungLocked();
+        }
         uint256 trk = w.rungTracks[rungIdx];
 
-        uint256 id = budCarId(msg.sender, worldId, slot);
-        uint8 kind = engine.brainKind(id);
-        uint16 v = CampaignLib.rulesOf(w.mode);
         uint256[] memory ids = new uint256[](1);
-        ids[0] = id;
-        for (uint32 s; s < n; s++) {
-            QRaceEngine.RaceCfg memory cfg;
-            cfg.training = true;
-            // GRR cooling: drop = races*8/10, floor 15 (the measured arc)
-            uint256 drop = uint256(b.races + s) * 8 / 10;
-            cfg.epsPct = uint8(drop >= 75 ? 15 : 90 - drop);
-            cfg.decay = true;
-            cfg.raceEps = new uint8[](0);
-            cfg.alphaPpm = kind == 0 ? TABULAR_ALPHA_PPM : NN_ALPHA_PPM;
-            cfg.nnExtInputs = kind != 0;
-            unchecked {
-                cfg.seed = b.walk + (b.races + s) * 137;
-            }
-            // L2 step 4: apply the world's creator mode (zero spec == no-op, so a
-            // plain FINISH_ORDER world trains byte-exact legacy).
-            cfg = ModeCfgLib.applyMode(cfg, w.mode);
-            CampaignLib.race(engine, v, msg.sender, ids, trk, cfg);
-        }
+        ids[0] = budCarId(msg.sender, worldId, slot);
+        uint8 kind = engine.brainKind(ids[0]);
+        for (uint32 s; s < n; s++) _trainRace(w, b, s, ids, trk, kind);
         b.races += n;
         emit Trained(msg.sender, worldId, slot, trk, n, b.races);
+    }
+
+    /// One training race (train()'s loop body, split out for the stack): the
+    /// bud's s-th race of this tx, lifetime index b.races + s.
+    function _trainRace(World storage w, Bud storage b, uint32 s, uint256[] memory ids, uint256 trk, uint8 kind)
+        internal
+    {
+        uint32 life = b.races + s;
+        QRaceEngine.RaceCfg memory cfg = CampaignLib.trainCfg(life, b.walk, kind, w.mode);
+        uint64 graduated = b.graduated;
+        if (graduated != 0) {
+            // REHEARSAL: 1 race in rehearseEvery replays a graduated rung
+            // (round-robin in rung order) — the measured anti-forgetting lever.
+            uint8 every = w.gate.rehearseEvery;
+            if (every != 0 && life % every == every - 1) {
+                trk = w.rungTracks[_kthBit(graduated, (life / every) % _popcount(graduated))];
+            }
+            uint32 aa = w.gate.alphaAfterPpm;
+            if (kind != 0 && aa != 0) cfg.alphaPpm = aa;
+        }
+        if (kind >= 3) cfg.nnTrainMask = w.trainMask;
+        CampaignLib.race(engine, CampaignLib.rulesOf(w.mode), msg.sender, ids, trk, cfg);
+    }
+
+    // ----------------------------------------------------------------- probe
+    /// A rung's PROBE — eval only (weights untouched): probeRaces races on the
+    /// rung's pool (consecutive draws from a per-attempt offset), then
+    /// reviewRaces over the OTHER graduated rungs' pools (round-robin), every
+    /// race scored against ceil(draw optimal * probeMultBps / 1e4). Stops at
+    /// the first race over its bar (the result cannot change). Passing an
+    /// unlocked, ungraduated rung of an uncertified bud GRADUATES it. Free
+    /// beyond gas, like the Trial; probing never trains. `steps[i]` 0 == DNF.
+    function probe(uint32 worldId, uint8 slot, uint256 rungIdx)
+        external
+        returns (bool passed, bool graduated, uint16[] memory steps, uint16[] memory bars)
+    {
+        if (slot >= SLOTS) revert BadSlot();
+        Bud storage b = buds[msg.sender][worldId][slot];
+        if (!b.exists) revert NoBud();
+        World storage w = worlds[worldId];
+        Gate memory g = w.gate;
+        if (g.probeRaces == 0) revert NotGated();
+        if (rungIdx >= w.rungTracks.length) revert BadWorld();
+        uint32 seedBase;
+        unchecked {
+            seedBase = uint32(uint256(keccak256(abi.encodePacked("WC.probe", msg.sender, worldId, slot, rungIdx, b.probes))));
+        }
+        b.probes++;
+        uint64 others = b.graduated & ~uint64(1 << rungIdx);
+        uint256 cnt = _popcount(others);
+        uint256 total = g.probeRaces + (cnt == 0 ? 0 : g.reviewRaces);
+        steps = new uint16[](total);
+        bars = new uint16[](total);
+        uint256[] memory ids = new uint256[](1);
+        ids[0] = budCarId(msg.sender, worldId, slot);
+        uint8 kind = engine.brainKind(ids[0]);
+        passed = true;
+        uint256 done;
+        for (uint256 k; k < total && passed; k++) {
+            (steps[k], bars[k]) = _probeRace(worldId, rungIdx, g, others, cnt, seedBase, k, ids, kind);
+            passed = steps[k] != 0 && steps[k] <= bars[k];
+            done = k + 1;
+        }
+        assembly ("memory-safe") {
+            mstore(steps, done)
+            mstore(bars, done)
+        }
+        if (passed && !b.certified && (b.graduated >> rungIdx) & 1 == 0) {
+            uint64 pre = _prereq(worldId, rungIdx);
+            if (b.graduated & pre == pre) {
+                b.graduated |= uint64(1 << rungIdx);
+                graduated = true;
+            }
+        }
+        emit Probe(msg.sender, worldId, slot, rungIdx, passed, graduated, steps, bars);
+    }
+
+    /// One probe race k: the rung's own pool for k < probeRaces, then the
+    /// review races over the other graduated rungs' pools. Returns (steps or 0
+    /// on DNF, the draw's bar).
+    function _probeRace(
+        uint32 worldId,
+        uint256 rungIdx,
+        Gate memory g,
+        uint64 others,
+        uint256 cnt,
+        uint32 seedBase,
+        uint256 k,
+        uint256[] memory ids,
+        uint8 kind
+    ) internal returns (uint16, uint16) {
+        uint256 e;
+        uint32 seed;
+        unchecked {
+            if (k < g.probeRaces) {
+                uint256[] storage pool = probePool[worldId][rungIdx];
+                e = pool[(seedBase + k) % pool.length];
+                seed = seedBase + uint32(k * 977);
+            } else {
+                uint256 r = k - g.probeRaces;
+                uint256[] storage pool = probePool[worldId][_kthBit(others, (seedBase + r) % cnt)];
+                e = pool[((seedBase >> 8) + r) % pool.length];
+                seed = seedBase + uint32(7919 * (r + 1));
+            }
+        }
+        World storage w = worlds[worldId];
+        QRaceEngine.RaceCfg memory cfg = CampaignLib.trialCfg(w.trialMaxTicks, kind, seed, w.mode);
+        cfg.raceEps[0] = g.probeEps;
+        (, bool fin, uint16 st) = CampaignLib.race(engine, CampaignLib.rulesOf(w.mode), msg.sender, ids, e >> 16, cfg);
+        return (fin ? st : 0, CampaignLib.barTicksOf(uint16(e), g.probeMultBps));
     }
 
     // ----------------------------------------------------------------- trial
@@ -360,30 +630,53 @@ contract WorldCampaign {
         unchecked {
             seedBase = uint32(uint256(keccak256(abi.encodePacked("WC.trial", msg.sender, worldId, slot, b.trials))));
         }
+        uint256 plen = trialPool[worldId].length;
+        uint256 within;
+        uint256 run;
         for (uint256 r; r < TRIAL_RACES; r++) {
-            QRaceEngine.RaceCfg memory cfg;
-            cfg.raceEps = new uint8[](1);
-            cfg.raceEps[0] = TRIAL_EPS;
-            cfg.maxTicks = w.trialMaxTicks;
-            cfg.nnExtInputs = kind != 0;
-            unchecked {
-                cfg.seed = seedBase + uint32(r * 977);
-            }
-            cfg = ModeCfgLib.applyMode(cfg, w.mode);
-            (, bool fin, uint16 steps) =
-                CampaignLib.race(engine, CampaignLib.rulesOf(w.mode), msg.sender, ids, w.trialTrack, cfg);
-            if (eventCount) {
-                total += eventTally(engine, msg.sender, w.mode.winEventClass);
-            } else {
-                total += fin ? steps : w.trialDnf;
-            }
+            // pooled: stop once certification is impossible (gas: a DNF race
+            // runs the whole tick budget)
+            if (plen != 0 && r - within > TRIAL_RACES - w.trialNeed) break;
+            run = r + 1;
+            (uint32 score, bool ok) = _trialRace(worldId, ids, kind, seedBase, r);
+            total += score;
+            if (ok) within++;
         }
-        meanX10 = total * 10 / uint32(TRIAL_RACES);
+        meanX10 = plen == 0 ? total * 10 / uint32(TRIAL_RACES) : total * 10 / uint32(run);
         b.trials++;
-        // EVENT_COUNT: deliveries >= bar; racing: finish-time mean <= bar.
-        certified = eventCount ? (meanX10 >= w.trialBarX10) : (meanX10 <= w.trialBarX10);
+        // Pooled: >= trialNeed races within their bar. Legacy: EVENT_COUNT
+        // deliveries >= bar; racing finish-time mean <= bar.
+        if (plen != 0) certified = within >= w.trialNeed;
+        else certified = eventCount ? (meanX10 >= w.trialBarX10) : (meanX10 <= w.trialBarX10);
         if (certified) b.certified = true;
         emit Trial(msg.sender, worldId, slot, meanX10, certified);
+    }
+
+    /// One Trial race r: the legacy single track, or (POOLED) the pool's
+    /// (seedBase + r)-th draw scored against a multiple of THAT draw's optimal
+    /// time. Returns (score, within its bar).
+    function _trialRace(uint32 worldId, uint256[] memory ids, uint8 kind, uint32 seedBase, uint256 r)
+        internal
+        returns (uint32 score, bool ok)
+    {
+        World storage w = worlds[worldId];
+        uint256[] storage pool = trialPool[worldId];
+        QRaceEngine.RaceCfg memory cfg;
+        cfg.raceEps = new uint8[](1);
+        cfg.raceEps[0] = TRIAL_EPS;
+        cfg.maxTicks = w.trialMaxTicks;
+        cfg.nnExtInputs = kind != 0;
+        unchecked {
+            cfg.seed = seedBase + uint32(r * 977);
+        }
+        cfg = ModeCfgLib.applyMode(cfg, w.mode);
+        uint256 e = pool.length == 0 ? 0 : pool[(uint256(seedBase) + r) % pool.length];
+        (, bool fin, uint16 steps) = CampaignLib.race(
+            engine, CampaignLib.rulesOf(w.mode), msg.sender, ids, pool.length == 0 ? w.trialTrack : e >> 16, cfg
+        );
+        if (w.mode.winCondition == MS_WIN_EVENT_COUNT) score = eventTally(engine, msg.sender, w.mode.winEventClass);
+        else score = fin ? steps : w.trialDnf;
+        ok = fin && pool.length != 0 && steps <= CampaignLib.barTicksOf(uint16(e), w.trialMultBps);
     }
 
     // ----------------------------------------------------------------- views
@@ -419,6 +712,50 @@ contract WorldCampaign {
     /// and WorldLoops so every race of a world's buds runs its pinned version.
     function worldRules(uint32 worldId) external view returns (uint16) {
         return CampaignLib.rulesOf(worlds[worldId].mode);
+    }
+
+    /// The world's curriculum gate + pooled-Trial + brain spec (all zero ==
+    /// a legacy world).
+    function gateInfo(uint32 worldId)
+        external
+        view
+        returns (Gate memory gate, uint256 trialDraws, uint16 trialMultBps, uint8 trialNeed, uint8 promoteTo, uint16 trainMask)
+    {
+        World storage w = worlds[worldId];
+        return (w.gate, trialPool[worldId].length, w.trialMultBps, w.trialNeed, w.promoteTo, w.trainMask);
+    }
+
+    /// Rung i's probe pool / the pooled Trial (packed trackId << 16 | optimalTicks).
+    function probePoolOf(uint32 worldId, uint256 rung) external view returns (uint256[] memory) {
+        return probePool[worldId][rung];
+    }
+
+    function trialPoolOf(uint32 worldId) external view returns (uint256[] memory) {
+        return trialPool[worldId];
+    }
+
+    /// Per-rung prerequisite masks (the linear default is materialized).
+    function prereqsOf(uint32 worldId) external view returns (uint64[] memory p) {
+        uint256 n = worlds[worldId].rungTracks.length;
+        p = new uint64[](n);
+        for (uint256 i; i < n; i++) p[i] = _prereq(worldId, i);
+    }
+
+    /// A bud's curriculum state: graduated rungs, rungs it may train now, and
+    /// its probe count.
+    function rungState(address player, uint32 worldId, uint8 slot)
+        external
+        view
+        returns (uint64 graduated, uint64 trainable, uint32 probes)
+    {
+        Bud storage b = buds[player][worldId][slot];
+        graduated = b.graduated;
+        probes = b.probes;
+        uint256 n = worlds[worldId].rungTracks.length;
+        for (uint256 i; i < n; i++) {
+            uint64 pre = _prereq(worldId, i);
+            if ((graduated >> i) & 1 == 0 && graduated & pre == pre) trainable |= uint64(1 << i);
+        }
     }
 
     function budInfo(address player, uint32 worldId, uint8 slot)

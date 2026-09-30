@@ -78,7 +78,8 @@ contract GenesisWiringTest is Test {
 
         (uint8 w, uint8 h, bytes memory tiles) = TrackData.ROOKIE();
         rookie = tm.addTrack(w, h, tiles);
-        rookie2 = tm.addTrack(w, h, tiles);
+        (uint8 pw, uint8 ph, bytes memory pt) = TrackData.ROOKIE_PAVED();
+        rookie2 = tm.addTrack(pw, ph, pt); // tile-distinct trial
 
         PocketGP.Tier memory t;
         t.trackId = rookie;

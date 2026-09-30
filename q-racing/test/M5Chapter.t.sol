@@ -62,7 +62,8 @@ abstract contract M5Fixture is Test {
 
         (uint8 w, uint8 h, bytes memory tiles) = TrackData.ROOKIE();
         rookie = tm.addTrack(w, h, tiles);
-        uint256 trial = tm.addTrack(w, h, tiles);
+        (uint8 pw, uint8 ph, bytes memory pt) = TrackData.ROOKIE_PAVED();
+        uint256 trial = tm.addTrack(pw, ph, pt); // tile-distinct trial
         uint256[] memory rungs = new uint256[](1);
         rungs[0] = rookie;
         w1 = wc.registerWorld(rungs, trial, true);
@@ -194,7 +195,7 @@ contract M5ChapterTest is M5Fixture {
     function test_wrong_world_refused() public {
         uint256[] memory rungs = new uint256[](1);
         rungs[0] = rookie;
-        (uint8 w, uint8 h, bytes memory tiles) = TrackData.ROOKIE();
+        (uint8 w, uint8 h, bytes memory tiles) = TrackData.ROOKIE_PAVED();
         uint32 w2 = wc.registerWorld(rungs, tm.addTrack(w, h, tiles), true);
         wc.budFromPet(w2, 0, petId, 9);
         vm.expectRevert(MirrorChapter.WrongWorld.selector);

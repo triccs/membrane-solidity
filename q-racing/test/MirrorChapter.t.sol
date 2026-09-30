@@ -47,7 +47,8 @@ contract MirrorChapterTest is Test {
 
         (uint8 w, uint8 h, bytes memory tiles) = TrackData.ROOKIE();
         rung = tm.addTrack(w, h, tiles);
-        trialTrack = tm.addTrack(w, h, tiles);
+        (uint8 pw, uint8 ph, bytes memory pt) = TrackData.ROOKIE_PAVED();
+        trialTrack = tm.addTrack(pw, ph, pt); // tile-distinct trial
         uint256[] memory rungs = new uint256[](1);
         rungs[0] = rung;
         w1 = wc.registerWorld(rungs, trialTrack, true);

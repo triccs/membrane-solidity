@@ -72,7 +72,8 @@ contract WorldLoopsTest is Test {
 
         (uint8 w, uint8 h, bytes memory tiles) = TrackData.ROOKIE();
         rung = tm.addTrack(w, h, tiles);
-        trialTrack = tm.addTrack(w, h, tiles);
+        (uint8 pw, uint8 ph, bytes memory pt) = TrackData.ROOKIE_PAVED();
+        trialTrack = tm.addTrack(pw, ph, pt); // tile-distinct trial
         uint256[] memory rungs = new uint256[](1);
         rungs[0] = rung;
         w1 = wc.registerWorld(rungs, trialTrack, true);
@@ -370,6 +371,21 @@ contract WorldLoopsTest is Test {
         id = tm.addTrack(uint8(w), uint8(h), t);
     }
 
+    /// The carry corridor one road tile longer: a tile-distinct Trial track.
+    function _addCarryCorridorLong() internal returns (uint256 id) {
+        uint256 w = 8;
+        uint256 h = 3;
+        bytes memory t = new bytes(w * h);
+        for (uint256 i; i < t.length; i++) t[i] = bytes1(M_WALL);
+        _setTile(t, w, 1, 1, M_START);
+        _setTile(t, w, 2, 1, M_ITEM);
+        _setTile(t, w, 3, 1, M_ROAD);
+        _setTile(t, w, 4, 1, M_ROAD);
+        _setTile(t, w, 5, 1, M_DEPOT);
+        _setTile(t, w, 6, 1, M_FIN);
+        id = tm.addTrack(uint8(w), uint8(h), t);
+    }
+
     /// W5's ModeSpec shape (WorldBuilder.sol's w5Mode): EVENT_COUNT over
     /// EV_DELIVER with the carry mechanic armed at CarrySim's measured DREWARD.
     function _w5Spec() internal pure returns (WorldRegistry.ModeSpec memory m) {
@@ -386,7 +402,7 @@ contract WorldLoopsTest is Test {
     function _makeEventWorld(uint256 rungTrack, uint32 races) internal returns (uint32 wid) {
         uint256[] memory rungs = new uint256[](1);
         rungs[0] = rungTrack;
-        uint256 trial = _addCarryCorridor(); // fresh id: never a rung
+        uint256 trial = _addCarryCorridorLong(); // tile-distinct: never a rung
         wid = wc.registerWorldMode(rungs, trial, true, 12, 100, 44, _w5Spec());
         wl.registerDaily(wid, DAILY_REWARD, true);
         wc.budFromPet(wid, 0, petId, 0x7777);
