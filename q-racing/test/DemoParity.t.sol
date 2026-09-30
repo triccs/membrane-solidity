@@ -434,12 +434,14 @@ contract DemoParityTest is Test {
         c.seed = 8; c.bo3Duels = false; c.duelGame = 1; c.contentionMode = 1; c.meritTrace = true; _race(four, rookie, c);
         c.seed = 9; c.contentionMode = 0; c.noContactTiles = 2; c.opponentSense = true; _race(four, ladder, c);
         c.seed = 10; c.noContactTiles = 0; c.noLearnMask = 1; c.tierTag = 3; _race(four, ring, c);
-        _w1Multi(rookie, ladder);
+        this.w1Multi(rookie, ladder);
         _dumpAll(four);
         _w1Breeds(rookie);
     }
 
-    function _w1Multi(uint256 rookie, uint256 ladder) internal {
+    /// public + called through `this` so via_ir cannot inline it back into
+    /// _w1Evals (the merged frame is 1 slot too deep on some compile sets).
+    function w1Multi(uint256 rookie, uint256 ladder) public {
         // multi-car TRAINING race (shared duel + Q updates, D13 rotation off: ROOKIE is unequal)
         QRaceEngine.RaceCfg memory t = _train(31337, 40, 100_000);
         t.opponentSense = true;

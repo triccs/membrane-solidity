@@ -844,7 +844,10 @@ library QBrainLib {
         forwardMLP9(m, active, q, h);
 
         unchecked {
-            if (mask != 0 && (mask & (uint16(1) << action)) == 0) return;
+            if (mask != 0 && (mask & (uint16(1) << action)) == 0) {
+                _senseRowsOnly(m, active, action, target - q[uint256(action)], alphaPpm, h);
+                return;
+            }
             bool featuresFrozen = mask != 0;
             int256 delta = target - q[uint256(action)];
             int256 upd = (int256(uint256(alphaPpm)) * delta) / 1e6;
@@ -981,6 +984,46 @@ library QBrainLib {
     }
 
     /// _bump16 with an explicit per-step clamp (Q8.8 lanes) — the masked
+    /// VERB-SENSE ROWS LEARN FROM EVERY ACTION (2026-09-30, W3 NN fix). Under a
+    /// head mask a FROZEN (unmasked) action's TD step used to be dropped, so at a
+    /// verb state — a hurdle dead end, a crate in the cone — the frozen movement
+    /// heads kept the value the W1 driver assigns to a road it never met there
+    /// (measured 118-132k at the W3 R0 hurdle vs the JUMP head's true ~106k:
+    /// the bud never jumps). The movement W2 columns and every other W1 row stay
+    /// frozen; only the verb-sense W1 rows (cols W1_VERB_LO..W1_VERB_HI, active
+    /// ONLY at verb states — never on a hurdle / crate-free track, so W1 driving
+    /// is byte-exact) take the frozen action's TD error, through that action's
+    /// fixed W2 column, at the masked alpha / clamp. The verb states' movement
+    /// values then fall to their true (bump / DNF) return and the trained verb
+    /// can win the argmax. A step with no verb-sense row active is a no-op.
+    function _senseRowsOnly(
+        int256[] memory m,
+        uint256[] memory active,
+        uint8 action,
+        int256 delta,
+        uint32 alphaPpm,
+        int256[16] memory h
+    ) private pure {
+        bool any;
+        for (uint256 i; i < active.length; ++i) {
+            if (active[i] >= W1_VERB_LO && active[i] <= W1_VERB_HI) any = true;
+        }
+        if (!any) return;
+        unchecked {
+            int256 clampQ = int256(4) * STEP_CLAMP * SUB;
+            for (uint256 j; j < HID; ++j) {
+                int256 w2 = m[OFF9_W2 + j * OUT9 + uint256(action)];
+                int256 vupd = 8 * (int256(uint256(alphaPpm)) * ((delta * w2) >> 11)) / 1e6;
+                if (h[j] <= 0) vupd /= 8;
+                if (vupd == 0) continue;
+                for (uint256 i; i < active.length; ++i) {
+                    uint256 c = active[i];
+                    if (c >= W1_VERB_LO && c <= W1_VERB_HI) _bump16c(m, c * HID + j, vupd, clampQ);
+                }
+            }
+        }
+    }
+
     /// kind-3 path's wider envelope; identical int16 saturation.
     function _bump16c(int256[] memory m, uint256 idx, int256 step, int256 clampQ) private pure {
         if (step > clampQ) step = clampQ;

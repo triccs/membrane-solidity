@@ -1230,7 +1230,21 @@ const QRACE_CHAIN = (() => {
       target += bdiv(GAMMA * BigInt(mx), PPM);
     }
     const { q, h } = forwardMLPk(m, active, kind);
-    if (mask !== 0 && (mask & (1 << action)) === 0) return;
+    if (mask !== 0 && (mask & (1 << action)) === 0) {
+      // QBrainLib._senseRowsOnly (kind 3, 2026-09-30): a frozen action's TD error
+      // trains ONLY the verb-sense W1 rows (active only at verb states)
+      if (kind === 3 && active.some(c => c >= W1_VERB_LO && c <= W1_VERB_HI)) {
+        const alpha = BigInt(alphaPpm), delta = target - BigInt(q[action]), clampQ = BigInt(4 * STEP_CLAMP * SUB);
+        for (let j = 0; j < HID; j++) {
+          const w2 = BigInt(m[L.w2 + j * L.out + action]);
+          let vupd = bdiv(8n * (alpha * ((delta * w2) >> 11n)), PPM);
+          if (h[j] <= 0) vupd = bdiv(vupd, 8n);
+          if (vupd === 0n) continue;
+          for (const c of active) if (c >= W1_VERB_LO && c <= W1_VERB_HI) bump16c(m, c * HID + j, vupd, clampQ);
+        }
+      }
+      return;
+    }
     const frozen = mask !== 0;
     const alpha = BigInt(alphaPpm);
     const delta = target - BigInt(q[action]);
