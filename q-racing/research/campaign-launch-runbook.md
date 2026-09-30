@@ -209,6 +209,15 @@ campaign goes live.
   tier/daily/ghost/arena demo races still run the legacy twin.
 - P3: S1 shipped (crates); S2 building (kind 3 + SHOOT/JUMP + mask +
   PROMOTE); S3 = W3/W4 content (w3-shooting-world.md drafted).
+- W5 Delivery (UPDATED 2026-09-30, research/dailies-difficulty.md §5):
+  NN buds now certify W5 — rungs R0 + four LANE LADDERS, lane-ladder Trial,
+  trialBarX10 14 (NN #32 grind); W6 Farm bar 32 (NN #32 grind; bar 20 passed
+  untrained NN buds). Engine: NN WORK/HOLD senses, per-car items (ACTOR
+  credit), CARRY WORK DONE, pickup hindsight credit, no P1 wall stamp in
+  EVENT_COUNT races, delivery done-first tie-break. Dailies: DailySpecs.
+  registerAll registers FAMILY-DRAW specs (w = 1, h = family); certified NN
+  daily ghosts for W1, W2, W5, W6 in script/data/daily-ghosts.json
+  (RegisterGhosts.s.sol). The paragraph below is the pre-NN history:
 - W5 Delivery: trialBarX10 is 12, MEASURED 2026-09-06 via the
   #32-protocol grind lane (test/W5DeliverySim.t.sol, three 40-attempt
   arms: INTENDED 40/40, BLIND and MEMORIZER 0/40) — see
