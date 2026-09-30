@@ -2503,14 +2503,18 @@ const QRACE_CHAIN = (() => {
       seed = seed >>> 0;
       // DUEL brains are inherited too (owner ruling 2026-09-28), before the
       // movement brain — mirror of BrainStore._inheritDuel: per duel row r
-      // (RPS 0..3, Blotto 4..12) a seeded A/B coin, then the movement brain's
-      // mutation (one action nudged -10..+10); an exact clone copies exactly.
+      // (RPS 0..3, Blotto 4..12) a seeded A/B coin, the inheritPct row drop,
+      // then the movement brain's mutation (one action nudged -10..+10); an
+      // exact clone (inheritPct 100, mutatePct 0) copies exactly.
       for (let r = 0; r < 13; r++) {
         const src = pseudoRandom(mixSeed((seed ^ 0xD0E1) >>> 0, r), 2) === 0 ? parentA : parentB;
         const ms = mixSeed((seed ^ 0xD0E2) >>> 0, r);
         const n = r < 4 ? 3 : 8;
-        const q = (r < 4 ? rpsRow(src, r) : blotRow(src, r - 4)).slice();
-        if (mutatePct > 0 && pseudoRandom(ms, 100) < mutatePct) {
+        // young-brain row discount (owner ruling 2026-09-29): keep row r with
+        // p = inheritPct/100 (salt 0xD0E3); a dropped row is BLANK, unmutated
+        const keep = inheritPct >= 100 || pseudoRandom(mixSeed((seed ^ 0xD0E3) >>> 0, r), 100) < inheritPct;
+        const q = keep ? (r < 4 ? rpsRow(src, r) : blotRow(src, r - 4)).slice() : new Array(n).fill(0);
+        if (keep && mutatePct > 0 && pseudoRandom(ms, 100) < mutatePct) {
           const a = pseudoRandom(ms >>> 8, n);
           let v = q[a] + pseudoRandom(ms >>> 16, 21) - 10;
           if (v > 127) v = 127; if (v < -128) v = -128;

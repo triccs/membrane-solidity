@@ -588,8 +588,10 @@ for every world.
 - The ghost tier INCLUDES the base: claiming it after the base pays only
   the difference. Each tier is paid once per wallet per world (per dailies
   world, for community worlds) per day.
-- Campaign dailies mint `dailyReward` for the base tier and
-  `GHOST_TIER_MULT` = 2x in total for the ghost tier.
+- ~~Campaign dailies mint `dailyReward` for the base tier and
+  `GHOST_TIER_MULT` = 2x in total for the ghost tier.~~ SUPERSEDED
+  2026-09-29: campaign dailies are solo + a BYTES ghost wager ("Daily ghost
+  wager" below).
 - Community dailies pay from the pot. The ghost tier is the base formula
   (slice AND claimCap) x `ghostMultBps` (10_001..30_000), minus what was
   already paid today, capped at the day budget. Nothing is minted (pinned by
@@ -732,6 +734,268 @@ form takes the multiple of the best time (TIME_BAR: `optimalTicks`,
 SCRIPTED: the previewed script's ticks) and shows the barSane band only for
 untimed ghosts; timed trials are 8 solo races within
 `ceil(best × multiple)`. The demo mirrors all of it on ENGINE.chain.
+
+## Daily ghost wager + duel row drop (2026-09-29, owner rulings)
+
+**Ruling 1: campaign dailies are two separate things** (`src/WorldLoops.sol`).
+- SOLO daily, `claimDaily(world, slot)`: the day's shared, owner-free,
+  block-stable maze (unchanged seed `keccak("WL.daily", world, day, track)`),
+  raced SOLO. The objective (finish, or >= 1 tallied event on a mode world)
+  mints `dailyReward` once per wallet per world per day. The old "ghost tier =
+  2x reward" path is gone (`GHOST_TIER_MULT`, `dailyGhostClaimed`,
+  `DailyGhostRun` removed from WorldLoops; CommunityLoops keeps its own).
+- GHOST WAGER, a BYTES bet on the same maze vs the world's daily ghost
+  (`dailyGhostOf`: `registerDailyGhost`, else the trial-track wager ghost):
+  - `commitDailyWager(world, slot, stake)` burns the stake, uses the day's ONE
+    attempt on that world (`dailyWagered[day][world][wallet]`, spent even on a
+    loss), snapshots the day's track + tick budget + ghost + `dailyReward`,
+    exact-clones the bud (movement NN weights AND duel brains) into the
+    frozen car `keccak("WL.dwager", wallet, rulesVersion)`, and fixes
+    `targetBlock = block.number + 4`. One pending daily wager per wallet.
+  - `settleDailyWager(player)` is PERMISSIONLESS (no reveal): seed
+    `keccak(blockhash(target), player, world, day)`. Target not mined yet:
+    `SeedNotReady`. Target older than 256 blocks (`blockhash == 0`): RE-ARMED
+    to `block.number + 4` (never voided, never raced on a zero hash, no
+    refund). The race is DailyRaceLib head-to-head (contact on, Lane Blotto,
+    eps 4 vs 3, `noLearnMask 3`, training off) and the win is the daily ghost
+    criterion (finish ahead; ELIMINATION rank 0; EVENT_COUNT strictly more
+    events).
+  - WIN mints `stake + double + dailyReward` (double = `stake`, budget
+    permitting, see caps). LOSS mints nothing: the burned stake is a BYTES
+    sink.
+- Pre-simulation: the daily race itself is deterministic and public, but the
+  wager's seed needs a block hash that does not exist at commit, and the
+  raced brain is frozen at commit. `test_seed_depends_on_future_blockhash`
+  runs one committed even matchup (the bud vs its own clone) under different
+  pinned target hashes: the seed moves every time and both a win and a loss
+  occur.
+- FREEZE (verified): a CERTIFIED bud cannot train (`BudIsCertified`), but any
+  bud can be REBORN mid-flight (`WorldCampaign._bud` overwrites the slot's
+  brain), and the daily does not require certification. So certification is
+  not a freeze. The commit-time clone is; `test_pending_brain_frozen`
+  retrains and then rebirths the bud during a pending wager: the clone's NN
+  words and duel rows are unchanged, the settle still wins with the frozen
+  raised brain, and the settle writes nothing to the clone or the ghost
+  (noLearnMask bits 0 and 1).
+- The trial-track `challengeWorldGhost` / `settleWorldGhost` wager (decaying
+  multiplier, reveal) is UNCHANGED and separate (FLAG: two wagers per world
+  may be one too many; retiring the trial-track one is an owner call).
+
+**Inflation caps (owner rulings 2026-09-29, both same-day updates).**
+A skilled wallet nets +stake minted per win, and a certified bud may beat the
+ghost well over half the time, so the double is capped twice:
+1. PRIMARY: `stake <= wagerMaxStake(world) = dailyReward x stakeMultPct / 100`
+   (default 100, so the max stake IS the world's normal daily payout;
+   owner-tunable per world by `setWagerTerms` up to 500; never above
+   `MAX_STAKE` = 500; floor 1). A world with `dailyReward == 0` has no wager.
+2. SAFETY VALVE: a per-world, per-(commit-)day DOUBLE budget of
+   `dailyReward x budgetMult` (default 100, code cap 1000). Each win's double
+   is `min(stake, budget left)`, first-come at SETTLE time; after that a win
+   pays the stake back + the reward only. `wagerBudgetLeft(world, day)` is
+   the view.
+3. Flow counters: `wagerBurnedTotal` (every committed stake) and
+   `wagerMintedTotal` (every win payout). Net inflation = minted - burned.
+   `wagerDoubleMinted[day][world]` is the budget ledger.
+4. PocketGP's `_decayMult` (multiplier decays per attempt) is NOT used: with
+   one attempt per wallet per world per day there is nothing to decay. The
+   decay stays on the trial-track wager.
+
+**Economics** (stake S <= R = dailyReward, win-rate p, one try a day):
+- Wallet EV per wager (budget not binding) = p(2S + R) - S = S(2p - 1) + pR.
+  At the cap S = R: R(3p - 1). Break-even p = 1/3; p = 1/2 nets +R/2; a
+  p = 0.9 certified bud nets +1.7R per world per day, on top of the solo
+  daily's R. So the wager at most roughly doubles a strong wallet's daily
+  BYTES from a world (vs about 3x uncapped at S = MAX_STAKE = 500 with
+  R = 40, which is why the cap is tied to R).
+- Worst-case daily net mint per world with N winning wallets:
+  N x R (rewards) + min(N x S, budget) doubles <= N x R + 100R. The reward
+  part scales with wallets exactly like the solo daily does; the double
+  part is hard-bounded by the budget. Each extra wallet needs its own bud
+  (1 USDC) and a brain that actually wins.
+- System-wide the wager is a SINK whenever the population's mean win-rate is
+  below 1/3 at full stake: net = sum over wins of (S + R) - sum over losses
+  of S.
+- `test_double_budget_bounds_daily_net_mint`: 6 wallets on one world and day,
+  4 winners (the raised NN brain) and 2 losers (blank), budget 1 x R = 40,
+  stake 15. Doubles paid 15, 15, 10, 0, so the budget binds exactly. Burned
+  90, minted 4 x 55 + 40 = 260. The counters reconcile with `totalSupply`, and
+  the inflation above the rewards (minted - returned stakes - wins x R = 40)
+  is <= the budget.
+- FLAGGED defaults: stake cap 100% of R, budget 100 x R per world per day
+  (it should rarely bind: 100 max-stake wins per world per day), code caps
+  500% / 1000x, stake floor 1.
+
+**Measured** (`test/WorldDailyWager.t.sol`, NN kind 2 on a 7x7 daily maze):
+- `commitDailyWager` 4.35M gas (NN exact clone + the day's maze roll).
+  `settleDailyWager` 5.06M (NN head-to-head, 7x7).
+- NN bud raised on a copy of today's 7x7 maze vs a blank NN ghost: wins
+  8/8 pinned target hashes at 80, 160, 320, 400 and 480 races, and 0/8 at 240
+  (it also DNFs the solo daily there).
+- NN FINISHING IS FRAGILE (FLAG, bears on difficulty calibration):
+  - The identical bud raised by a different wallet address never finished
+    the same 7x7 maze in 480 races. Training seeds mix in the runner.
+  - A kind-2 NN bud never finished the 11x11 W1 movement daily in 320
+    races on a copy of that maze.
+  - The shipped 11x11 daily presets may be far out of reach for NN buds.
+    Calibrate before setting rewards (DEV-NOTES dailies-v2 flag 1).
+
+**Tests** (+13 new, 3 rewritten):
+- `WorldDailyWager`, 12 tests:
+  - win pays 2S + R (mint);
+  - loss burns (supply -S);
+  - one attempt per world per day, one pending per wallet;
+  - commit guards;
+  - the seed moves with the future blockhash (win and loss both occur);
+  - re-arm;
+  - permissionless settle pays the player;
+  - pending freeze;
+  - ghost and reward are snapshotted;
+  - EVENT_COUNT delivery scoring;
+  - stake cap tied to R;
+  - the double budget bounds net mint.
+- `WorldDailyLoops`:
+  - the ghost-tier tests became solo tests (solo ignores a registered
+    ghost; DNF pays nothing; delivery and farm objectives);
+  - 9 pass.
+
+**Ruling 2: duel inheritance drops rows for young brains** (`BrainStore._inheritDuel`).
+- Row r (RPS 0..3, Blotto 4..12) is KEPT with p = inheritPct/100:
+  `pseudoRandom(mixSeed(seed ^ 0xD0E3, r), 100) < inheritPct`. This is the
+  movement brain's rule with its own salt.
+- A dropped row is written BLANK (0) and never mutated.
+- It applies to every kind: duel brains are tabular even under NN, and NN
+  movement weights still ignore inheritPct.
+- inheritPct 100 (clones, buds, snapshots, the wager clone) is byte-exact
+  as before.
+- Mirrored in `demo/engine.js` `ENGINE.chain.breedBrains`.
+- `test_breed_inherits_duel_brains` pins it: the exact kept/dropped set from
+  the salt, a drop overwrites an old row, and an NN young bud drops too.
+- DemoParity now also dumps the NN 40% child's duel rows.
+- `node test/demo-parity.js`: "all 8 scenarios byte-exact" (+ 72 world-maze
+  candidates).
+
+**UI** (ui/campaign.js; demo mirror demo/net-campaign.js).
+- The daily card is SOLO ("Daily reward", "Run solo daily").
+- A separate "Ghost wager" panel shows:
+  - the stake input with a live win/lose preview;
+  - max stake (= the daily reward) and today's remaining double budget;
+  - commit;
+  - the pending state: burned stake, seed block vs the current block,
+    "Mine & settle";
+  - settle (retries on re-arm);
+  - the result: won (stake back + double + reward) or lost (the burned
+    amount), with the seed;
+  - a replay button.
+- The galaxy view has a "Daily ghost wager in flight" banner.
+- The demo answers `eth_blockNumber` / `evm_mine` from its tx block counter
+  and simulates `blockhash(n)` as `keccak("demo-blockhash", salt, n)` (0 once
+  more than 256 blocks old).
+- Playwright (Chromium) run: solo daily, commit (300 -> 275 BYTES), second
+  commit refused `GhostPending`, pending panel, settle, loss with 25 burned,
+  commit after settle refused `WagerUsed`, replay. Zero console errors.
+- Screenshot: `docs/img/daily-ghost-wager.png`.
+
+**Sizes** (runtime): WorldLoops 20,626 (was 16,735). BrainStore 23,446 (was
+23,334). Both are under 24,576; BrainStore has 1,130 B of headroom left.
+
+**Community dailies unchanged** (pot-funded base + ghost tiers). FLAG: the
+owners may want the wager model there too, because a community ghost tier is
+block-stable and so can be pre-simulated (inverted-ghost.md §9.2).
+
+## Dailies difficulty + daily ghosts, NN (2026-09-29)
+
+Memo: research/dailies-difficulty.md (pre-registered). Harness:
+test/DailyDifficultySim.t.sol (sims). Answers flags 1, 3, 6 and 8 of the
+dailies-v2 list above, on NN buds raised on the product path (Genesis line ->
+starter -> bud -> curriculum -> Trial).
+- Flag 1 (difficulty): the maze dailies are UNWINNABLE for certified NN pets
+  (certified solo W1 4%, W2 0%, W6 14% ~ BLANK); no spec in bounds fixes it.
+  A family-draw daily (a fresh draw of the world's own generator) passes every
+  criterion on W1 (S 79 / G 34 / untrained 35 / 16). Recommended, not built.
+  W2's venturi generator has only 6 outputs (FLAG).
+- Flag 3 (shared content): W6 shared plots measured skill-preserving; W5
+  shared items = race to the items -> per-car items recommended.
+- Flag 6 (ghosts): certified NN ghosts shipped for W1, W2, W6
+  (script/data/daily-ghosts.json, script/RegisterGhosts.s.sol,
+  test/RegisterGhosts.t.sol). None for W3/W4/W5 (below).
+- Flag 8 (EVENT_COUNT tick budgets): unchanged; the W6 sweep up to 100 ticks
+  never separates certified from BLANK.
+- NEW: no NN pet can certify W3/W4 (bud copies kind 2; no player promote);
+  NN flag-7 decoder alias (plot/carry "work ahead" decodes as the next
+  direction's WALL column) blocks W5 NN certification (0/7) — memo §1.5.
+- NEW: W6 bar 20 passes untrained NN ladder buds frozen; re-measure on NN.
+
+## Challenge dailies + creator daily options (2026-09-29)
+
+Owner rulings, implemented; the design is in research/inverted-ghost.md §9.2.
+
+**Contracts** (small, localized diffs):
+- `WorldRegistry`:
+  - `registerOpenWorldFull` now stores the open world's `DailiesTerms`, the
+    CHALLENGE daily. They must have a maze, `budFee == 0` and `ownerFeeBps
+    == 0`, and tile classes are validated against the open world's
+    ModeSpec. `DG_WORLD` is allowed on an open world (its own IG ghost).
+  - `DailiesTerms` gains 3 appended fields: `targetMultBps` (0 | 1.00–5.00×)
+    and `lbShareBps` (1–5_000) + `lbTopN` (1–10), both or neither. Both
+    options are refused on EVENT_COUNT worlds.
+- `CommunityLoops`:
+  - `claimChallengeDaily(open, entry, slot)`: a bud from any entry whose
+    parent is `open`. `claimDaily` refactored into `_claim(dw, budWorld,
+    slot)`; the race seed is `(dw, day, track)`, identical for normal worlds.
+  - The time target is cached per (day, world): `dailyTargetOf`,
+    `DailyTimed`.
+  - The leaderboard add-on: `_openDay` carves the reserve out of the pot.
+    The board keeps ≤ N distinct times with counts; `lbShareOf`,
+    `claimLeaderboard`, `sweepLeaderboard` (after `LB_CLAIM_DAYS` = 7),
+    `leaderboardOf`.
+- `InvertedGhost`, `CommunityCampaign`, `DailyRaceLib`, `WorldLoops`: untouched.
+- Campaign dailies (WorldLoops) get neither option.
+
+**ABI change.** The `DailiesTerms` tuple grew, so the three `…Full`
+registration selectors changed: `registerWorldFull` `9ad48fcb`,
+`registerOpenWorldFull` `68d626ac`, `registerEntryWorldFull` `307b45fd`.
+They are updated in ui/campaign.js and demo/net-campaign.js. Any script
+building `DailiesTerms` with named-field struct literals must add the 3
+fields; the tests assign fields one by one, so they compile unchanged.
+
+**Sizes** (runtime): WorldRegistry 20,401 → 22,315; CommunityLoops 15,145
+→ 22,225. That leaves about 2.2k of headroom each. CommunityLoops' growth is
+mostly the inlined `CampaignLib.optimalTicks` BFS plus the leaderboard. If
+another lane needs room, the first candidates are moving the leaderboard
+into a library, or reading the target from an external `optimalTicks`
+view.
+
+**Flags.**
+1. The challenge pot takes no bud-fee share (deposits only). The one-field
+   extension is in §9.2.
+2. The ghost tier ignores the time target.
+3. EVENT_COUNT: no target or leaderboard (an "≥ k events" target is the
+   follow-up).
+4. The leaderboard's 50% cap on its share of the budget.
+5. Unclaimed places return only at the sweep (7 days).
+6. The challenge daily does not require the entry to be ENROLLED (any entry
+   whose parent is the open world, copied entries included).
+7. **Difficulty:** NN founder buds raised on an 11×11 Movement daily maze
+   finished only 2 of 4 world-days in the tests. The tests use a 7×7
+   sprint maze. This corroborates the "dailies v2" flag 1 (uncalibrated).
+
+**UI (both builds).**
+- The open world's card is the challenge daily: a bud picker over your buds
+  in any of its entries, "Race the challenge daily", the time-target line
+  and the leaderboard (today's board, reserve, yesterday's claim).
+- The IG view has a "🏆 Challenge daily →" button.
+- The create-world form (normal and open) and the entry form gain "Time
+  target (× best time)" and "🏅 Leaderboard add-on" with share / top N and
+  explanations. The open world's form hides the bud fee and owner share
+  and requires a maze.
+- The post-ghost modal summarizes the challenge daily (head-to-head only
+  with a BRAIN ghost).
+- The demo mirrors all of it (validation, `_openDay` carve, board, claim,
+  sweep, `DailyTimed`).
+- Playwright (demo): form → register → post → 2 entries → fund → race from
+  entry B: achieved, 7 vs target 24 ticks, beat the ghost, +28 BYTES =
+  384 × 5% × 1.5. Next day: claim place #1 of 3 = 16 / 3 = 5 BYTES. Zero
+  console errors.
 
 ## Known flakes
 

@@ -133,6 +133,44 @@ contract InvertedGhostPhaseTest is IGBase {
         assertEq(_pot(), 0, "nothing reaches the winner's pot");
     }
 
+    /// The CHALLENGE daily's pot (the open world's own dailies, 2026-09-29) is
+    /// deposit-funded only, in both phases: live, an enrolled entry's bud fee
+    /// funds the winner pot; won, the entry's own dailies pot. Decision (flag):
+    /// no bud-fee share reaches the challenge daily's pot.
+    function test_challenge_daily_pot_is_deposit_only_in_both_phases() public {
+        WorldRegistry.ModeSpec memory none;
+        WorldRegistry.DailiesTerms memory cd = _dailyTerms();
+        cd.budFee = 0;
+        cd.ownerFeeBps = 0;
+        cd.maze.w = 11; // DailySpecs.movement()
+        cd.maze.h = 11;
+        cd.maze.openPct = 40;
+        uint256 bt = _publish(carol, 23);
+        vm.prank(carol);
+        uint32 boss = reg.registerOpenWorldFull(bt, 400, 100, 60, "boss", none, cd);
+        vm.prank(carol);
+        ig.postChallenge(boss, _spec(TIME_BAR), _terms(FEE_CDT, FEE, OWNER_BPS));
+        uint256 r = _publish(alice, 0);
+        vm.prank(alice);
+        uint32 entry = reg.registerEntryWorldFull(boss, _one(r), "A", _dailyTerms());
+        ig.enroll(entry);
+        vm.prank(dave);
+        loops.fund(boss, 500);
+
+        _bud(entry, 0); // live: the IG fee
+        (,,,,,,, uint256 igPot,,,,) = ig.challengeInfo(boss);
+        assertEq(igPot, FEE - FEE * OWNER_BPS / 10_000, "live: the winner pot");
+        assertEq(_dPot(boss), 500, "challenge pot: deposits only");
+        assertEq(_dPot(entry), 0);
+
+        vm.prank(address(cc));
+        ig.onCertified(entry, bob, 0, 5, 5, 1, true); // won
+        _bud(entry, 1); // won: the entry's own dailies fee
+        assertEq(_dPot(entry), DFEE - DFEE * D_OWNER_BPS / 10_000);
+        assertEq(_dPot(boss), 500, "challenge pot: deposits only");
+        assertEq(loops.ownerOwed(boss), 0, "no owner fee on a deposit-only pot");
+    }
+
     /// No challenge posted: an entry is an ordinary community world with its
     /// own dailies (or none).
     function test_entry_dailies_without_a_challenge() public {

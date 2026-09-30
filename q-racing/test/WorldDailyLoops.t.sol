@@ -17,7 +17,9 @@ import {DailyMazeSpec} from "../src/DailyMazeSpec.sol";
 import {DailySpecs} from "../script/DailySpecs.sol";
 
 /// Dailies v2 on the CAMPAIGN loop (WorldLoops): today's maze in the world's
-/// style, head-to-head vs the world's ghost, tiered BYTES mint.
+/// style, SOLO, minting the world's dailyReward once per day. (Owner ruling
+/// 2026-09-29: the head-to-head ghost race is no longer a daily tier — it is
+/// the separate BYTES wager, test/WorldDailyWager.t.sol.)
 ///
 /// A bud that can finish TODAY'S maze is raised the only honest way a test can:
 /// the test pre-rolls today's maze for the world on a private roller (the maze
@@ -166,9 +168,10 @@ contract WorldDailyLoopsTest is Test {
         assertEq(again, maze, "stored once per (world, day)");
     }
 
-    /// Head-to-head vs a blank ghost: finishing AHEAD pays the ghost tier,
-    /// 2x the reward in total, once per day; the race is 2 cars.
-    function test_beat_ghost_pays_double_once() public {
+    /// The solo daily stays SOLO when a daily ghost is registered (the ghost
+    /// race is the wager now): 1 car, the base reward once per day, and a retry
+    /// replays the identical race.
+    function test_solo_daily_ignores_ghost() public {
         (uint32 w,) = _racingWorld(DailySpecs.movement());
         _raise(w, 0, 160);
         wc.budFromPet(w, 2, petId, 0x999); // blank ghost
@@ -176,59 +179,30 @@ contract WorldDailyLoopsTest is Test {
         uint256 b0 = _bal();
         uint256 g0 = gasleft();
         (bool a, uint16 st) = wl.claimDaily(w, 0);
-        console.log("head-to-head daily claim gas (first of day, incl. the maze roll)", g0 - gasleft());
-        (uint8 rank, uint16[] memory sts,) = _last();
-        assertEq(sts.length, 2, "head-to-head");
+        console.log("solo daily claim gas (first of day, incl. the maze roll)", g0 - gasleft());
+        (, uint16[] memory sts,) = _last();
+        assertEq(sts.length, 1, "solo, even with a ghost registered");
         assertTrue(a);
-        assertEq(rank, 0, "ahead of the ghost");
-        assertEq(_bal(), b0 + 2 * R, "ghost tier = 2x in total");
-        assertTrue(wl.dailyGhostClaimed(wl.today(), w, address(this)));
-        assertTrue(wl.dailyClaimed(wl.today(), w, address(this)), "the ghost tier includes the base");
-        // RETRY replays the identical race (block-stable seed, frozen brains)
+        assertEq(_bal(), b0 + R, "base reward only: no ghost tier");
         g0 = gasleft();
         (bool a2, uint16 st2) = wl.claimDaily(w, 0);
-        console.log("head-to-head daily claim gas (maze already rolled)", g0 - gasleft());
+        console.log("solo daily claim gas (maze already rolled)", g0 - gasleft());
         assertEq(a2, a);
-        assertEq(st2, st, "identical replay");
-        assertEq(_bal(), b0 + 2 * R, "each tier once per day");
+        assertEq(st2, st, "identical replay (block-stable seed)");
+        assertEq(_bal(), b0 + R, "once per day");
     }
 
-    /// Finishing BEHIND the ghost pays the base tier only; beating it later the
-    /// same day pays the difference (ghost tier includes base: 2R total).
-    function test_base_then_ghost_pays_difference() public {
+    /// A bud that does not finish today's maze earns nothing.
+    function test_dnf_pays_nothing() public {
         (uint32 w,) = _racingWorld(DailySpecs.movement());
-        _raise(w, 0, 160);
         wc.budFromPet(w, 2, petId, 0x999);
-        // the ghost is a clone-equal brain that is one tick faster today
-        _ghost(w, wc.budCarId(address(this), w, 0));
-        uint256 b0 = _bal();
-        (bool a,) = wl.claimDaily(w, 0);
-        (uint8 rank,,) = _last();
-        assertTrue(a, "finished");
-        assertEq(rank, 1, "behind the ghost");
-        assertEq(_bal(), b0 + R, "base tier only");
-        assertFalse(wl.dailyGhostClaimed(wl.today(), w, address(this)));
-        // the owner swaps in a weaker ghost; beating it now pays only the rest
-        _ghost(w, wc.budCarId(address(this), w, 2));
-        wl.claimDaily(w, 0);
-        assertEq(_bal(), b0 + 2 * R, "ghost tier tops up to 2R, never 3R");
-    }
-
-    /// Two DNFs: rank 0 without a finish is not a win — nothing pays.
-    function test_both_dnf_pays_nothing() public {
-        (uint32 w,) = _racingWorld(DailySpecs.movement());
-        _raise(w, 1, 480); // this bud does not finish today's maze (measured)
-        wc.budFromPet(w, 2, petId, 0x999);
-        _ghost(w, wc.budCarId(address(this), w, 1));
         wl.rollDaily(w);
         uint256 b0 = _bal();
         uint256 g0 = gasleft();
         (bool a,) = wl.claimDaily(w, 2);
-        console.log("head-to-head daily claim gas, both DNF (100 ticks, worst case)", g0 - gasleft());
-        (uint8 rank,,) = _last();
+        console.log("solo daily claim gas, DNF (100 ticks, worst case)", g0 - gasleft());
         assertFalse(a);
-        assertEq(rank, 0, "ranked first on progress");
-        assertEq(_bal(), b0, "no finish, no ghost tier");
+        assertEq(_bal(), b0, "no finish, no reward");
     }
 
     /// The daily ghost defaults to the registered WAGER ghost.
@@ -276,61 +250,40 @@ contract WorldDailyLoopsTest is Test {
 
     // ======================================================= MODE WORLDS
 
-    /// W5-style DELIVERY daily (EVENT_COUNT / EV_DELIVER): the ghost tier is
-    /// STRICTLY MORE deliveries than the ghost (items are shared: it is a race
-    /// for them). Trained bud 2 vs blank ghost 0 -> 2R.
-    function test_delivery_more_events_than_ghost() public {
+    /// W5-style DELIVERY daily (EVENT_COUNT / EV_DELIVER): the objective is
+    /// >= 1 delivery (finish tiles are disarmed), solo.
+    function test_delivery_daily_objective() public {
         uint32 w = _modeWorld(DailySpecs.delivery(), _w5Mode());
         _raise(w, 0, 160);
         wc.budFromPet(w, 2, petId, 0x999);
-        _ghost(w, wc.budCarId(address(this), w, 2));
         wl.rollDaily(w);
         uint256 b0 = _bal();
         uint256 g0 = gasleft();
         (bool a,) = wl.claimDaily(w, 0);
-        console.log("delivery head-to-head daily claim gas (60 ticks, maze rolled)", g0 - gasleft());
+        console.log("delivery solo daily claim gas (60 ticks, maze rolled)", g0 - gasleft());
         (, uint16[] memory dv) = engine.getLastRaceCarry(address(this));
         assertTrue(a);
-        assertEq(dv.length, 2);
-        assertEq(dv[0], 2, "bud delivered twice");
-        assertEq(dv[1], 0, "ghost none");
-        assertEq(_bal(), b0 + 2 * R, "more events than the ghost: ghost tier");
-    }
-
-    /// A blank bud vs a trained ghost: 0 deliveries — nothing.
-    function test_delivery_no_event_no_pay() public {
-        uint32 w = _modeWorld(DailySpecs.delivery(), _w5Mode());
-        _raise(w, 0, 160);
-        wc.budFromPet(w, 2, petId, 0x999);
-        _ghost(w, wc.budCarId(address(this), w, 0));
-        uint256 b0 = _bal();
-        (bool a,) = wl.claimDaily(w, 2);
-        (, uint16[] memory dv) = engine.getLastRaceCarry(address(this));
-        assertFalse(a);
+        assertEq(dv.length, 1, "solo");
+        assertGt(dv[0], 0, "delivered");
+        assertEq(_bal(), b0 + R, "base reward");
+        // a blank bud delivers nothing (another wallet slot, same day)
+        (bool a2,) = wl.claimDaily(w, 2);
+        (, dv) = engine.getLastRaceCarry(address(this));
+        assertFalse(a2);
         assertEq(dv[0], 0);
-        assertEq(dv[1], 2, "the ghost took both items");
-        assertEq(_bal(), b0);
+        assertEq(_bal(), b0 + R);
     }
 
-    /// W6-style FARM daily (EVENT_COUNT / EV_HARVEST, per-car tallies): fewer
-    /// harvests than the ghost -> base only; more -> the ghost tier.
-    function test_farm_ghost_comparison() public {
+    /// W6-style FARM daily (EVENT_COUNT / EV_HARVEST): >= 1 harvest pays.
+    function test_farm_daily_objective() public {
         uint32 w = _modeWorld(DailySpecs.farm(), _farmMode());
-        _raise(w, 0, 160);
         _raise(w, 1, 320);
-        wc.budFromPet(w, 2, petId, 0x999);
-        _ghost(w, wc.budCarId(address(this), w, 0));
         uint256 b0 = _bal();
-        (bool a,) = wl.claimDaily(w, 0);
+        (bool a,) = wl.claimDaily(w, 1);
         uint16[] memory hv = engine.getLastRaceHarvest(address(this));
         assertTrue(a);
-        assertLt(hv[0], hv[1], "fewer harvests than the ghost");
-        assertEq(_bal(), b0 + R, "base only");
-        _ghost(w, wc.budCarId(address(this), w, 2));
-        wl.claimDaily(w, 1);
-        hv = engine.getLastRaceHarvest(address(this));
-        assertGt(hv[0], hv[1], "more harvests than the ghost");
-        assertEq(_bal(), b0 + 2 * R, "ghost tier tops up");
+        assertGt(hv[0], 0, "harvested");
+        assertEq(_bal(), b0 + R, "base reward");
     }
 
     /// Legacy: a world with no maze spec keeps the rung-rotation daily.

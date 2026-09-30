@@ -487,6 +487,7 @@ contract DemoParityTest is Test {
         _setKind(4004, 2, 14);
         _breed(4001, 4004, 4003, 0xBEEF01, 15, 40);
         _dumpNN(4003);
+        _dumpDuel(4003); // duel rows: young-brain drop applies to NN kinds too
         _setKind(4005, 1, 15);
         _setKind(4006, 1, 16);
         _breed(4002, 4005, 4006, 99, 100, 100);

@@ -33,6 +33,9 @@ const CSEL = {
   wlClaimDaily: '0fa4de56', wlGhost: 'bc7f8176', wlGhostLive: 'fc16ca57', wlMult: '9319158f',
   wlChallenge: '1ce401a1', wlSettle: '8099121f', wlCommitOf: '7af8ec19', wlCancelStale: 'fdab08c3',
   wlWins: '3c1d37c3', wlLosses: 'e1d976f0',
+  // the DAILY GHOST WAGER (owner ruling 2026-09-29)
+  wlCommitWager: '26b622d1', wlSettleWager: 'b5e0b97b', wlWagers: '8115d867', wlWagered: 'a3734eca',
+  wlWagerMaxStake: '2a91fa93', wlWagerBudgetLeft: 'd564aeb8',
   // ---- engine / tokens ----
   brainKind: 'acbcc6f0', bytesApprove: '095ea7b3', bytesAllowance: 'dd62ed3e',
 };
@@ -44,7 +47,11 @@ const TOPIC = {
   ghostRearmed: '0x853388be12198f7e16513f088ba49d616fb950789e8cd61cee4722f7337723a5',  // WorldGhostRearmed(address,uint64)
   ghostSettled: '0xbf33ab4e524a57c41c572e513c6de2ae45c8b77df88aa3714d4d7f678585dd92',  // WorldGhostSettled(address,uint32,uint256,uint16,bool,bool)
   chapterPassed: '0x565dd9f185d27a54c408363dc898e0ce9baad3fae09aadcb2c625ad7cf5b41d5', // ChapterPassed(...)
+  wagerRearmed: '0x87d859a7586a33f1be43839e8838b31891b1e784d571bf2a0db1995e64858a7c',  // DailyWagerRearmed(address,uint64)
+  wagerSettled: '0xa844deef315e09aae20f5272aae8709f3d29163b874d776740a951da47600d2b',  // DailyWagerSettled(address,uint32,uint32,uint256,bool,uint256,uint256,uint32)
 };
+const WAGER_T = ['bool', 'uint32', 'uint32', 'uint64', 'uint16', 'uint256', 'uint256', 'uint256', 'uint256', 'uint256'];
+const WAGER_MIN = 1, WAGER_WIN_MULT = 2n;   // WorldLoops.WAGER_MIN_STAKE / WAGER_WIN_MULT (max: wagerMaxStake(world) = the daily reward)
 const MODE_T = 'tuple(uint8,uint8,int16,bool,int16,int16,int16,bool,uint8,uint8,bool,bytes,bool,int16,bool,uint16)';
 const WC = () => RPC.addr.worldCampaign;
 const MC = () => RPC.addr.mirrorChapter;
@@ -259,15 +266,17 @@ async function loadCampaign() {
         call1(WL(), CSEL.wlGhost, ['uint32'], [w], 'uint256big').catch(() => 0n),
         call1(WL(), CSEL.wlMult, ['uint32', 'address'], [w, me], 'uint16').catch(() => 100),
       ]);
-      // dailies v2: the world's maze style, its daily ghost, the ghost tier
-      const [spec, dg, gc, tm] = await Promise.all([
+      // dailies v2: the world's maze style + the daily ghost; the ghost race is
+      // the separate BYTES wager (one attempt per wallet per world per day)
+      const [spec, dg, wu, wmax, wleft] = await Promise.all([
         rcall(WL(), DSEL.wlMazeSpec, ['uint32'], [w], [DMSPEC_T]).then(r => mazeSpecObj(r[0])).catch(() => null),
         call1(WL(), DSEL.dailyGhostOf, ['uint32'], [w], 'uint256big').catch(() => 0n),
-        call1(WL(), DSEL.ghostClaimed, ['uint32', 'uint32', 'address'], [today, w, me], 'bool').catch(() => false),
-        call1(WL(), DSEL.wlTierMult, [], [], 'uint256').catch(() => 2),
+        call1(WL(), CSEL.wlWagered, ['uint32', 'uint32', 'address'], [today, w, me], 'bool').catch(() => false),
+        call1(WL(), CSEL.wlWagerMaxStake, ['uint32'], [w], 'uint256big').catch(() => 0n),
+        call1(WL(), CSEL.wlWagerBudgetLeft, ['uint32', 'uint32'], [w, today], 'uint256big').catch(() => 0n),
       ]);
       wd.daily = { live: dl, reward: dr, claimed: dc, track: wd.rungs.length ? wd.rungs[today % wd.rungs.length] : 0,
-        rungIdx: wd.rungs.length ? today % wd.rungs.length : 0, spec, ghost: dg, ghostClaimed: gc, tierMult: Number(tm), day: today };
+        rungIdx: wd.rungs.length ? today % wd.rungs.length : 0, spec, ghost: dg, wagered: wu, maxStake: Number(wmax), budgetLeft: BigInt(wleft), day: today };
       wd.ghost = { live: gl, carId: gid, mult };
     }
     worlds[w - 1] = wd;
@@ -310,8 +319,9 @@ async function loadCampaign() {
       if (c[0]) commit = { worldId: c[1], slot: c[2], stake: c[3], multPct: c[4], targetBlock: c[5] };
     } catch (e) {}
   }
+  const wager = WL() ? await readWager() : null;
   const budFee = await chFee(WC(), CSEL.wcBudFee, 1_000_000n);
-  CAMP.data = { worlds, chapters, budded, trials, today, pets, petNames, commit, budFee };
+  CAMP.data = { worlds, chapters, budded, trials, today, pets, petNames, commit, wager, budFee };
   return CAMP.data;
 }
 function bestOf(w, hist) {
@@ -615,12 +625,16 @@ async function renderCampaignView(body) {
     ${d.commit ? `<div class="pendingBanner" id="wgPending"><span>👻</span><div style="flex:1"><b>World ghost challenge in flight</b>
       <div class="rec">${wName(d.commit.worldId)} · ${slotName(d.commit.worldId, d.commit.slot)} · stake <b>${d.commit.stake}</b> 🪙 at ×${(d.commit.multPct / 100).toFixed(2)} · seed block ${d.commit.targetBlock}</div></div>
       <button class="btn amber small" id="wgSettleBtn">Settle</button></div>` : ''}
+    ${d.wager ? `<div class="pendingBanner" id="dwPending"><span>🎲</span><div style="flex:1"><b>Daily ghost wager in flight</b>
+      <div class="rec">${wName(d.wager.worldId)} · day ${d.wager.day} · stake <b>${d.wager.stake}</b> 🪙 burned · seed block ${d.wager.targetBlock}</div></div>
+      <button class="btn amber small" id="dwSettleBtn">Settle</button></div>` : ''}
     <div class="card gx" id="gxMap">${galaxyMapSvg(d)}</div>
     <details class="wListFold"><summary>World list (text view)</summary><div class="wGrid" style="margin-top:8px">${listHtml}</div></details>
     <div id="worldDetail"></div>`;
   mountStarfield($('gxMap'));
   bindGalaxy(body);
   if ($('wgSettleBtn')) $('wgSettleBtn').onclick = () => settleWorldGhostFlow();
+  if ($('dwSettleBtn')) $('dwSettleBtn').onclick = () => settleDailyWagerFlow();
   renderWorldDetail();
 }
 
@@ -747,8 +761,9 @@ function renderSlotPanel(w, chapter) {
   // world daily + ghost
   if (w.daily && w.daily.live) {
     parts.push(`<div id="wlDailyCard"></div>
-      <div class="rewardLine" style="margin-top:6px"><span>📅 <b>World daily</b>${w.mode.winCondition === 2 ? ' (≥1 event pays the base tier)' : ''} · <span title="Finishing any world daily on a Monday (UTC) enters this bud in the Treasury's weekly Monday pot.">💵 Monday-pot entry</span></span>
-      <span>${w.daily.claimed && (!w.daily.ghost || w.daily.ghostClaimed) ? '<span class="chipTag ok">✓ paid today</span> ' : ''}<button class="btn cyan small" id="runDaily">Run daily</button></span></div>`);
+      <div class="rewardLine" style="margin-top:6px"><span>📅 <b>Solo daily</b>${w.mode.winCondition === 2 ? ' (≥1 event pays)' : ' (finish pays)'} · +${w.daily.reward} 🪙 once a day · <span title="Finishing any world daily on a Monday (UTC) enters this bud in the Treasury's weekly Monday pot.">💵 Monday-pot entry</span></span>
+      <span>${w.daily.claimed ? '<span class="chipTag ok">✓ paid today</span> ' : ''}<button class="btn cyan small" id="runDaily">Run solo daily</button></span></div>
+      <div id="wlWagerPanel"></div>`);
   }
   if (w.ghost && w.ghost.live) {
     parts.push(`<div class="rewardLine"><span>👻 <b>World ghost</b> · head-to-head on the trial track · payout ×${(w.ghost.mult / 100).toFixed(2)} today (decays per try)</span>
@@ -763,6 +778,7 @@ function renderSlotPanel(w, chapter) {
   if ($('watchLast')) $('watchLast').onclick = () => replayLast(w, b, last);
   if ($('runDaily')) $('runDaily').onclick = () => runWorldDaily(w, b.slot);
   if ($('wlDailyCard')) renderWorldDailyCard(w);
+  if ($('wlWagerPanel')) renderWagerPanel(w, b);
   if ($('ghostGo')) $('ghostGo').onclick = () => challengeWorldGhostFlow(w, b.slot, Number($('ghostStake').value));
   if ($('slotRebirth')) $('slotRebirth').onclick = () => quickRebirth(w.id, b.slot, $('slotRebirth'));
   $('slotRebud').onclick = () => openBudModal(w.id, b.slot);
@@ -937,9 +953,9 @@ async function replayLast(w, b, last) {
   const lr = await chGetLastRace();
   const track = await chGetTrack(last.track || lr.trackId || w.trial);
   const name = slotName(w.id, b.slot);
-  const meta = { 0: { name, color: b.certified ? '#ffc94d' : '#4ef0b2' }, 1: { name: last.ghost ? (last.what === 'daily' ? '👻 Daily Ghost' : '👻 World Ghost') : 'Rival', color: '#c9d1e6' } };
+  const meta = { 0: { name, color: b.certified ? '#ffc94d' : '#4ef0b2' }, 1: { name: last.ghost ? (last.what === 'daily' || last.what === 'wager' ? '👻 Daily Ghost' : '👻 World Ghost') : 'Rival', color: '#c9d1e6' } };
   playReplay(lr, 0, { track, training: !!last.training, meta,
-    world: { title: `${WORLD_META[w.id] ? WORLD_META[w.id].icon : '🌍'} ${wName(w.id)} · ${last.what === 'trial' ? 'Trial (last of 8)' : last.what === 'daily' ? 'World daily' : last.what === 'ghost' ? 'World ghost' : last.what === 'm5' ? 'M5 exam' : 'Training'}`,
+    world: { title: `${WORLD_META[w.id] ? WORLD_META[w.id].icon : '🌍'} ${wName(w.id)} · ${last.what === 'trial' ? 'Trial (last of 8)' : last.what === 'daily' ? 'Solo daily' : last.what === 'wager' ? 'Ghost wager' : last.what === 'ghost' ? 'World ghost' : last.what === 'm5' ? 'M5 exam' : 'Training'}`,
       intro: `${esc(name)} on ${wName(w.id)}: ${last.text.replace(/<[^>]+>/g, '')}`,
       onDone: () => { toast(`${last.text.replace(/<[^>]+>/g, '')}`, 2600); } } });
 }
@@ -984,15 +1000,16 @@ async function renderM5(w, b, ch) {
 }
 
 // ---- world daily (WorldLoops.claimDaily, dailies v2) ----
+// Owner ruling 2026-09-29: the campaign daily is TWO things. The SOLO daily
+// (this card's button) pays the world's reward once a day for the objective;
+// the GHOST race is a separate BYTES WAGER (renderWagerPanel below).
 function renderWorldDailyCard(w) {
-  const d = w.daily, r = BigInt(d.reward || 0), mult = BigInt(d.tierMult || 2);
+  const d = w.daily, r = BigInt(d.reward || 0);
   return renderDailyCard($('wlDailyCard'), {
-    loops: WL(), space: 1, dw: w.id, worldId: w.id, spec: d.spec, day: d.day, ghost: d.ghost, legacyIdx: d.rungIdx,
-    ghostLabel: `<b>${ghostName(d.ghost)}</b> (${w.ghost && d.ghost === w.ghost.carId ? 'the world\'s wager ghost' : 'the world\'s daily ghost'})`,
-    noGhostWhy: 'no ghost registered for this world\'s daily',
+    loops: WL(), space: 1, dw: w.id, worldId: w.id, spec: d.spec, day: d.day, ghost: 0n, legacyIdx: d.rungIdx, solo: true,
+    noGhostWhy: 'the same maze and the same race for everyone today; the ghost race is the wager below',
     base: `+${r} 🪙`, baseWhat: w.mode.winCondition === 2 ? '≥ 1 event' : 'finish',
-    ghostTier: `+${r * mult} 🪙 total`, ghostWhat: w.mode.winCondition === 2 ? 'more events than the ghost' : 'finish ahead of the ghost',
-    claimedBase: d.claimed, claimedGhost: d.ghostClaimed, canRoll: true,
+    claimedBase: d.claimed, canRoll: true,
   });
 }
 async function runWorldDaily(w, slot) {
@@ -1003,15 +1020,111 @@ async function runWorldDaily(w, slot) {
   const lg = receiptLogs(rec, TOPIC.dailyRun)[0];
   const a = lg ? logArgs(lg, ['uint8', 'uint32', 'uint256', 'bool', 'uint16', 'bool']) : [slot, 0, 0, false, 0, false];
   const achieved = !!a[3], steps = Number(a[4]), paid = !!a[5], track = Number(a[2]) || w.daily.track;
-  const gr = dailyGhostResult(rec);
   const monday = TREASURY() ? await call1(TREASURY(), SEL.trIsMonday, ['uint256'], [nowChain()], 'bool').catch(() => false) : false;
   if (achieved) SND.fanfare(); else SND.sad();
-  CAMP.last[`${w.id}:${slot}`] = { what: 'daily', track, replay: true, ghost: !!gr,
-    text: `📅 Daily: ${achieved ? `<b style="color:var(--mint)">achieved</b>${w.mode.winCondition === 2 ? '' : ` in ${steps} steps`}` : '<b style="color:var(--coral)">DNF</b>'}${gr ? ` · 👻 ${gr.beat ? '<b style="color:var(--amber)">beat the ghost</b>' : 'the ghost won'}` : ''}${gr ? (gr.paid ? ` · +${gr.paid} 🪙` : achieved ? ' · nothing new to pay today' : '') : paid ? ` · +${w.daily.reward} 🪙` : achieved ? ' · already paid today' : ''}${achieved && monday ? ' · 💵 entered the Monday pot' : ''}` };
+  CAMP.last[`${w.id}:${slot}`] = { what: 'daily', track, replay: true,
+    text: `📅 Solo daily: ${achieved ? `<b style="color:var(--mint)">achieved</b>${w.mode.winCondition === 2 ? '' : ` in ${steps} steps`}` : '<b style="color:var(--coral)">DNF</b>'}${paid ? ` · +${w.daily.reward} 🪙` : achieved ? ' · already paid today' : ''}${achieved && monday ? ' · 💵 entered the Monday pot' : ''}` };
   CAMP.slot = slot;
   await refreshPet().catch(() => {}); renderPetPanel();
   await renderWorlds();
   replayLast(w, w.buds[slot], CAMP.last[`${w.id}:${slot}`]);
+}
+
+// ---- the DAILY GHOST WAGER (WorldLoops.commitDailyWager / settleDailyWager) ----
+// Stake BYTES and race the world's daily ghost head-to-head on today's maze.
+// WIN mints 2 x stake + the daily reward; LOSS pays nothing and the stake stays
+// BURNED. One attempt per wallet per world per day. The seed is
+// keccak(blockhash(target), you, world, day): the target block is in the
+// future at commit, so nobody can pre-simulate the race and bet only on wins.
+async function readWager() {
+  try {
+    const c = await RPC.call(WL(), CSEL.wlWagers, ['address'], [RPC.from], WAGER_T);
+    if (!c[0]) return null;
+    return { worldId: Number(c[1]), day: Number(c[2]), targetBlock: Number(c[3]), maxTicks: Number(c[4]), stake: BigInt(c[5]),
+      reward: BigInt(c[6]), ghost: BigInt(c[7]), frozen: BigInt(c[8]), track: Number(c[9]) };
+  } catch (e) { return null; }
+}
+async function blockNow() { try { const n = parseInt(await RPC.rpc('eth_blockNumber', []), 16); return Number.isFinite(n) ? n : null; } catch (e) { return null; } }
+async function renderWagerPanel(w, b) {
+  const host = $('wlWagerPanel'); if (!host) return;
+  const d = w.daily, cw = CAMP.data.wager, r = BigInt(d.reward || 0);
+  const res = (CAMP.wagerRes || {})[`${w.id}:${d.day}`];
+  const ev = w.mode.winCondition === 2;
+  const head = `<div style="display:flex;gap:8px;align-items:baseline;flex-wrap:wrap"><b>🎲 Ghost wager</b>
+    <span class="rec" style="font-size:12px;color:var(--ink-dim)">· head-to-head vs ${d.ghost ? `<b>${ghostName(d.ghost)}</b>` : 'the daily ghost'} on today's maze · one try per world per day</span></div>
+    <div class="rec" style="font-size:12px;color:var(--ink-dim);margin-top:3px">Win (${ev ? 'strictly more events than the ghost' : 'finish ahead of the ghost'}) pays <b style="color:var(--amber)">2× stake + ${r} 🪙</b>. Lose and the stake is <b style="color:var(--coral)">burned</b>. The race seed is a future block's hash, fixed when you commit: nobody can pre-run it.
+      Max stake <b>${d.maxStake}</b> 🪙 (the daily reward) · today's double budget left: <b>${d.budgetLeft}</b> 🪙 <span title="The '+stake' part of every win on this world today comes out of a shared daily budget, first-come at settle; once it is spent a win pays your stake back + the daily reward only.">ⓘ</span></div>`;
+  let body;
+  if (!d.ghost) body = `<div class="rec" style="margin-top:6px">No daily ghost is registered for ${wName(w.id)}, so there is no wager here today.</div>`;
+  else if (cw && cw.worldId === w.id) {
+    const bn = await blockNow();
+    const ready = bn === null || bn > cw.targetBlock;
+    body = `<div class="kv" style="margin-top:8px">
+        <div class="stat"><span class="k">Stake (burned)</span><span class="v" style="color:var(--coral)">${cw.stake} 🪙</span></div>
+        <div class="stat"><span class="k">Win pays (up to)</span><span class="v" style="color:var(--amber)">${cw.stake * WAGER_WIN_MULT + cw.reward} 🪙</span></div>
+        <div class="stat"><span class="k">Seed block</span><span class="v">#${cw.targetBlock}</span><span class="rec" style="font-size:11px">${bn === null ? '' : ready ? `mined (now #${bn})` : `now #${bn} · ${cw.targetBlock - bn + 1} to go`}</span></div>
+      </div>
+      <div class="rewardLine" style="margin-top:6px"><span>⏳ <b>Pending</b>: your bud's brain was snapshotted at commit (frozen until settle). Anyone may settle once the seed block is mined.</span>
+      <button class="btn amber small" id="wgSettle">${ready ? 'Settle now' : 'Mine & settle'}</button></div>`;
+  } else if (cw) body = `<div class="rec" style="margin-top:6px">Settle your pending wager on <b>${wName(cw.worldId)}</b> first (one pending wager per wallet). <button class="btn amber small" id="wgSettle">Settle it</button></div>`;
+  else if (d.wagered) body = res ? wagerResultHtml(res)
+    : `<div class="rec" style="margin-top:6px"><span class="chipTag">✓ today's wager used</span> Come back tomorrow for a new maze and a new try.</div>`;
+  else if (!d.maxStake) body = `<div class="rec" style="margin-top:6px">This world's daily pays no reward, so its wager is closed (max stake = the daily reward).</div>`;
+  else body = `<div class="rewardLine" style="margin-top:8px"><span>Stake <input type="number" id="wgStake" min="${WAGER_MIN}" max="${d.maxStake}" value="${Math.min(10, d.maxStake)}" class="fld" style="width:74px;display:inline-block"> 🪙
+      <span class="rec" id="wgPreview" style="font-size:12px"></span></span>
+      <button class="btn amber small" id="wgCommit" ${b.exists ? '' : 'disabled'}>Commit wager</button></div>
+      <div class="rec" style="font-size:11.5px;color:var(--ink-dim)">You have ${PET.bytes} 🪙. Stakes ${WAGER_MIN}–${d.maxStake}.</div>`;
+  host.innerHTML = `<div class="card wagerCard" style="padding:12px 14px;margin-top:10px;background:var(--card2);border-left:3px solid var(--amber)">${head}${body}</div>`;
+  const pv = () => { const v = Math.floor(Number($('wgStake').value) || 0); const dbl = BigInt(v) < d.budgetLeft ? BigInt(v) : d.budgetLeft; $('wgPreview').innerHTML = v >= WAGER_MIN && v <= d.maxStake ? `win → <b style="color:var(--amber)">+${BigInt(v) + dbl + r}</b>${dbl < BigInt(v) ? ' (double budget nearly spent)' : ''} · lose → <b style="color:var(--coral)">−${v}</b> burned` : `stake ${WAGER_MIN}–${d.maxStake}`; };
+  if ($('wgStake')) { $('wgStake').oninput = pv; pv(); }
+  if ($('wgCommit')) $('wgCommit').onclick = () => commitDailyWagerFlow(w, b.slot, Number($('wgStake').value), d.maxStake);
+  if ($('wgSettle')) $('wgSettle').onclick = () => settleDailyWagerFlow();
+  if ($('wgReplay')) $('wgReplay').onclick = () => replayLast(w, w.buds[res.slot] || b, { what: 'wager', ghost: true, track: res.track, text: res.text });
+}
+function wagerResultHtml(res) {
+  return `<div class="rewardLine" style="margin-top:8px"><span>${res.won
+    ? `🏆 <b style="color:var(--mint)">You beat the ghost!</b> +${res.payout} 🪙 (stake ${res.stake} back + ${res.doubled} double + ${res.payout - res.stake - res.doubled} reward)`
+    : `👻 <b style="color:var(--coral)">The ghost won.</b> ${res.stake} 🪙 burned`}
+    <span class="rec" style="font-size:11px;color:var(--ink-dim)">· seed ${res.seed}</span></span>
+    <button class="btn ghost small" id="wgReplay">▶ Replay</button></div>`;
+}
+async function commitDailyWagerFlow(w, slot, stake, maxStake) {
+  stake = Math.floor(stake);
+  if (!(stake >= WAGER_MIN && stake <= maxStake)) { toast(`Stake ${WAGER_MIN}–${maxStake} BYTES (the max is this world's daily reward).`); return; }
+  if (PET.bytes < stake) { toast(`🎲 You need ${stake} BYTES to stake (you have ${PET.bytes}). The solo daily pays BYTES.`); return; }
+  const btn = $('wgCommit'); if (btn) btn.disabled = true;
+  try { await sendTx('commitDailyWager', CSEL.wlCommitWager, ['uint32', 'uint8', 'uint256'], [w.id, slot, stake], WL()); }
+  catch (e) { if (btn) btn.disabled = false; return; }
+  SND.chime();
+  toast(`🎲 ${stake} BYTES burned and committed. The race seed is the hash of a block that does not exist yet…`, 2600);
+  await refreshPet().catch(() => {}); renderPetPanel();
+  await renderWorlds();
+}
+async function settleDailyWagerFlow() {
+  const c = await readWager();
+  if (!c) { toast('No daily wager pending.'); return; }
+  const w = CAMP.data.worlds[c.worldId - 1];
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const cur = await readWager(); if (!cur) break;
+    await waitPastBlock(cur.targetBlock);
+    let rec;
+    try { rec = await sendTx('settleDailyWager', CSEL.wlSettleWager, ['address'], [RPC.from], WL()); } catch (e) { return; }
+    if (receiptLogs(rec, TOPIC.wagerRearmed).length) { toast('⏳ The seed block aged out of the 256-block window: re-armed to a fresh block, settling again…'); continue; }
+    const lg = receiptLogs(rec, TOPIC.wagerSettled)[0];
+    const a = lg ? logArgs(lg, ['uint32', 'uint256', 'bool', 'uint256', 'uint256', 'uint32']) : [c.day, c.stake, false, 0n, 0n, 0];
+    const won = !!a[2], payout = BigInt(a[3]), stake = BigInt(a[1]), doubled = BigInt(a[4]);
+    const slot = (w.buds.find(x => x.exists) || { slot: 0 }).slot;
+    const res = { won, payout, stake, doubled, seed: Number(a[5]), track: c.track, slot: CAMP.slot !== null && CAMP.slot !== undefined ? CAMP.slot : slot,
+      text: won ? `🎲 Ghost wager: WON · +${payout} 🪙` : `🎲 Ghost wager: lost · ${stake} 🪙 burned` };
+    CAMP.wagerRes = CAMP.wagerRes || {};
+    CAMP.wagerRes[`${c.worldId}:${c.day}`] = res;
+    if (won) SND.fanfare(); else SND.sad();
+    toast(res.text, 2600);
+    await refreshPet().catch(() => {}); renderPetPanel();
+    await renderWorlds();
+    replayLast(w, w.buds[res.slot], { what: 'wager', ghost: true, track: res.track, text: res.text });
+    return;
+  }
 }
 
 // ---- world ghost (WorldLoops commit-reveal) ----
@@ -1109,13 +1222,15 @@ window.renderLineageView = renderLineageView;
 // World + community dailies (2026-09-28, research/DEV-NOTES.md "World +
 // community dailies v2"): every day a fresh MAZE in the world's own style
 // (WorldDailyMaze rolls it from (space, world, day): campaign space 1 via
-// WorldLoops, community space 2 via CommunityLoops), raced HEAD-TO-HEAD against
-// the world's daily GHOST (contact on, Lane Blotto, bud eps 4 vs ghost eps 3)
-// with two paid tiers: BASE (finish / >= 1 event) and GHOST (beat it / strictly
-// more events), the ghost tier paying a multiple of the base IN TOTAL.
+// WorldLoops, community space 2 via CommunityLoops). COMMUNITY dailies race it
+// HEAD-TO-HEAD against the world's daily GHOST (contact on, Lane Blotto, bud
+// eps 4 vs ghost eps 3) with two pot-paid tiers: BASE (finish / >= 1 event)
+// and GHOST (beat it / strictly more events). CAMPAIGN dailies (owner ruling
+// 2026-09-29) are SOLO; their ghost race is the separate BYTES wager
+// (renderWagerPanel: commit-reveal on a future blockhash).
 const DSEL = {
   rollDaily: 'd6e17588', dailyGhostOf: '498dae0a', dailyMaze: 'b62b6491', ghostClaimed: 'f724d6b2',
-  wlMazeSpec: '4dbcc552', wlTierMult: '0c33a710',
+  wlMazeSpec: '4dbcc552',
   wdmDailyOf: 'ee4804c4', wdmAliasOf: 'a2a923e0',
 };
 const DTOPIC = {
@@ -1243,7 +1358,9 @@ async function renderDailyCard(host, ctx) {
     : dt.rolled ? (dt.ok ? `today's maze: track #${dt.trackId}${dt.alias !== null ? ` · aliasing ${dt.alias}%` : ''} (rolled on chain, identical for everyone)`
       : 'no valid maze could be rolled today: the rung rotation runs instead')
     : `today's maze (preview${dt.preview ? `, aliasing ${dt.preview.alias}%` : ''}): the first claim or roll stores it on chain`;
-  const tiers = `<div class="kv" style="margin-top:8px">
+  const tiers = ctx.solo ? `<div class="kv" style="margin-top:8px">
+      <div class="stat"><span class="k">Daily reward</span><span class="v">${ctx.base}</span><span class="rec" style="font-size:11px">${ctx.claimedBase ? '✓ claimed today' : ctx.baseWhat}</span></div>
+    </div>` : `<div class="kv" style="margin-top:8px">
       <div class="stat"><span class="k">Base tier</span><span class="v">${ctx.base}</span><span class="rec" style="font-size:11px">${ctx.claimedBase ? '✓ claimed today' : ctx.baseWhat}</span></div>
       <div class="stat"><span class="k">👻 Ghost tier</span><span class="v" style="color:${ctx.ghost ? 'var(--amber)' : 'var(--ink-dim)'}">${ctx.ghost ? ctx.ghostTier : '—'}</span><span class="rec" style="font-size:11px">${ctx.ghost ? (ctx.claimedGhost ? '✓ claimed today' : ctx.ghostWhat) : 'no ghost: solo daily'}</span></div>
     </div>`;
@@ -1254,7 +1371,7 @@ async function renderDailyCard(host, ctx) {
         <b>📅 Today's daily</b> <span class="rec" style="font-size:12px;color:var(--ink-dim)">· day ${ctx.day}</span>
         <div class="rec" style="font-size:12.5px;margin-top:4px">${trackLine}</div>
         <div class="rec" style="font-size:12px;color:var(--ink-dim)">style: ${mazeLine(ctx.spec)}</div>
-        <div class="rec" style="font-size:12.5px;margin-top:6px">${ctx.ghost ? `👻 <b>Head-to-head</b> vs ${ctx.ghostLabel} <span class="rec" style="font-size:11px;color:var(--ink-dim)">(contact on, Lane Blotto duels; the ghost's duel brains are inherited and frozen)</span>` : `🏁 <b>Solo</b> daily: ${ctx.noGhostWhy || 'no daily ghost'}`}</div>
+        <div class="rec" style="font-size:12.5px;margin-top:6px">${ctx.solo ? `🏁 <b>Solo</b>: ${ctx.noGhostWhy}` : ctx.ghost ? `👻 <b>Head-to-head</b> vs ${ctx.ghostLabel} <span class="rec" style="font-size:11px;color:var(--ink-dim)">(contact on, Lane Blotto duels; the ghost's duel brains are inherited and frozen)</span>` : `🏁 <b>Solo</b> daily: ${ctx.noGhostWhy || 'no daily ghost'}`}</div>
         ${tiers}
         ${ctx.extra || ''}
         ${!dt.rolled && ctx.spec && ctx.spec.w && ctx.canRoll ? `<button class="btn ghost small" id="${cvId}Roll" style="margin-top:8px" title="Permissionless: rolls today's maze on chain (the first claim does it too)">🎲 Roll today's maze on chain</button>` : ''}
@@ -1290,8 +1407,9 @@ const XSEL = {
   // WorldRegistry
   wrCount: '7bb66481', wrSpec: '24336b5a', wrKind: '412da568', wrMode: '755d5905', wrRules: 'a4958b4d',
   wrDailies: '7748b9b2', wrDailiesWorld: '149a72ad', wrAdvantage: 'd5bd28f0',
-  // dailies v2 (DailiesTerms += maze spec, ghost kind, ghost tier multiple)
-  wrRegisterFull: '0342bfc1', wrRegisterOpenFull: '7a158041', wrRegisterEntryFull: '65c186d7',
+  // dailies v2 (DailiesTerms += maze spec, ghost kind, ghost tier multiple;
+  // 2026-09-29 += targetMultBps, lbShareBps, lbTopN -> new tuple selectors)
+  wrRegisterFull: '9ad48fcb', wrRegisterOpenFull: '68d626ac', wrRegisterEntryFull: '307b45fd',
   // CommunityCampaign
   ccBudInfo: 'ee987db1', ccBudDetail: '5818455b', ccBudFromPet: 'd382f0c3', ccBudFromBud: '80b25727',
   ccBudFromCampaignBud: '88a089bd', ccDelete: '80012326', ccTrain: 'e540548b', ccTrial: '72b6c4e3',
@@ -1300,6 +1418,9 @@ const XSEL = {
   clInfo: '5aecf80c', clFund: '2db75d40', clClaimDaily: '0fa4de56', clClaimOwner: '414dcfdb',
   clDailyClaimed: '345f700d', clDayBudget: 'ee15804b', clDayOpened: '05faf844', clToday: 'b74e452b',
   clGhostClaimed: 'f724d6b2', clDailyPaid: '331bfbcc', clSnapshot: '725e93b2',
+  // challenge daily + creator options (2026-09-29, research/inverted-ghost.md §9.2)
+  clChallenge: '345afc6e', clLbClaim: '9371ec55', clLbSweep: 'b01ba9f2', clLbOf: 'dddf964d', clLbShare: '164bcf85',
+  clLbClaimed: '752be16c', clTarget: '90e6a7e3',
   // Workshop
   wsPublisherOf: 'b3835ba0',
   // ERC-20 (CDT / BYTES)
@@ -1309,13 +1430,15 @@ const XTOPIC = {
   ccBudded: '0xd8338aa35c769316c0679e2a70071dd21d978674a63fdc3fa710eed3face6ced',   // Budded(address,uint32,uint8,uint256,uint256,bool,bool)
   ccTrial: '0x5078e59b17c7cdd1e20bfa790e59af21c9ef36129bfb58dee06d089aee2938c8',
   clDailyRun: '0x56954f98955735182a6a9b3efa5d6e497896ba8401ab94122f8bff2e92261ba1', // DailyRun(address,uint32,uint8,uint32,uint256,bool,uint256)
+  clDailyTimed: '0x55bdc7295087450f4d5079e8d4248e14adfee5697a043f1149c00200dd97f6e5', // DailyTimed(address,uint32,uint32,uint16,uint16)
   wrRegistered: '0x2af5b774c2187f5712823e364c6194511cc9d04d63d3d408462985b42ff86bc7',
   ghostTrial: '0x8efa75050650c4ae213ce97f86b6515ec8754c42d9ef8ed1553104a4f46c15f8',
   ghostTrialRearmed: '0x3d6087b61e3b1a8f170404845c30b148d13b1bac5ffce9acd6d8ad1440b5761a',
 };
 // DailyMazeSpec (src/DailyMazeSpec.sol) and WorldRegistry.DailiesTerms (dailies v2)
 const DMSPEC_T = 'tuple(uint8,uint8,uint8,uint8,bool,uint8,uint8,uint8,uint8,uint8,uint8,uint8,uint8,uint16)';
-const DAILIES_T = `tuple(bool,uint8,uint256,uint16,uint16,uint256,uint16,${DMSPEC_T},uint8,uint16)`;
+const DAILIES_T = `tuple(bool,uint8,uint256,uint16,uint16,uint256,uint16,${DMSPEC_T},uint8,uint16,uint16,uint16,uint8)`;
+const LB_CLAIM_DAYS = 7; // CommunityLoops.LB_CLAIM_DAYS
 const WR = () => RPC.addr.worldRegistry;
 const CC = () => RPC.addr.communityCampaign;
 const CL = () => RPC.addr.communityLoops;
@@ -1348,7 +1471,20 @@ async function payAsset(asset, spender, amount, label, doCall) {
 }
 function dailiesObj(t) {
   return { enabled: t[0], feeAsset: t[1], budFee: t[2], ownerFeeBps: t[3], claimBps: t[4], claimCap: t[5], budgetBps: t[6],
-    maze: mazeSpecObj(t[7] || []), ghostKind: Number(t[8] || 0), ghostMultBps: Number(t[9] || 0) };
+    maze: mazeSpecObj(t[7] || []), ghostKind: Number(t[8] || 0), ghostMultBps: Number(t[9] || 0),
+    targetMultBps: Number(t[10] || 0), lbShareBps: Number(t[11] || 0), lbTopN: Number(t[12] || 0) };
+}
+/// Today's leaderboard + yesterday's claimable place (CommunityLoops leaderboard add-on).
+async function loadLeaderboard(w, today) {
+  const rd = (day) => rcall(CL(), XSEL.clLbOf, ['uint32', 'uint32'], [w.id, day], ['uint256big', 'uint256big', 'bool', 'uint32[]', 'uint16[]'])
+    .then(r => ({ day, reserve: r[0], claimed: r[1], swept: r[2], keys: r[3].map(Number), counts: r[4].map(Number) })).catch(() => null);
+  w.lb = await rd(today);
+  const y = await rd(today - 1);
+  if (y) {
+    y.share = await call1(CL(), XSEL.clLbShare, ['uint32', 'uint32', 'address'], [w.id, today - 1, RPC.from], 'uint256big').catch(() => 0n);
+    y.claimedMe = await call1(CL(), XSEL.clLbClaimed, ['uint32', 'uint32', 'address'], [today - 1, w.dw, RPC.from], 'bool').catch(() => false);
+  }
+  w.lbPrev = y;
 }
 
 async function loadCommunity() {
@@ -1376,6 +1512,8 @@ async function loadCommunity() {
           w.dailyGhost = await call1(CL(), DSEL.dailyGhostOf, ['uint32'], [id], 'uint256big').catch(() => 0n);
           w.ghostClaimedToday = await call1(CL(), XSEL.clGhostClaimed, ['uint32', 'uint32', 'address'], [today, w.dw, me], 'bool').catch(() => false);
           w.paidToday = await call1(CL(), XSEL.clDailyPaid, ['uint32', 'uint32', 'address'], [today, w.dw, me], 'uint256big').catch(() => 0n);
+          if (w.dailies.targetMultBps) w.target = await call1(CL(), XSEL.clTarget, ['uint32', 'uint32'], [id, today], 'uint16').catch(() => 0);
+          if (w.dailies.lbTopN) await loadLeaderboard(w, today);
         }
       } catch (e) { w.dailies = null; }
     }
@@ -1433,7 +1571,11 @@ function dailiesLine(w) {
   return `📅 dailies in <b>${ASSETS[d.feeAsset].key}</b> · bud fee <b>${fmtAsset(d.feeAsset, d.budFee)}</b> · owner ${(d.ownerFeeBps / 100).toFixed(1)}% ·
     pot <b style="color:var(--mint)">${fmtAsset(d.feeAsset, w.pot)}</b> · today's budget ${fmtAsset(d.feeAsset, w.budgetLeft)} ·
     per claim ${(d.claimBps / 100).toFixed(2)}% of pot${d.claimCap > 0n ? ` (cap ${fmtAsset(d.feeAsset, d.claimCap)})` : ''}
-    · ${d.maze && d.maze.w ? `🌀 ${d.maze.w}×${d.maze.h} daily maze` : 'rung daily'}${d.ghostKind ? ` · 👻 ghost tier ×${(d.ghostMultBps / 10000).toFixed(2)}` : ''}`;
+    · ${d.maze && d.maze.w ? `🌀 ${d.maze.w}×${d.maze.h} daily maze` : 'rung daily'}${d.ghostKind ? ` · 👻 ghost tier ×${(d.ghostMultBps / 10000).toFixed(2)}` : ''}${optionsLine(d)}${w.open ? ' · 🏆 <b>challenge daily</b> (race it with a bud from any entry)' : ''}`;
+}
+/// The creator options (2026-09-29): time target + leaderboard add-on.
+function optionsLine(d) {
+  return `${d.targetMultBps ? ` · ⏱ within ×${(d.targetMultBps / 10000).toFixed(2)} of the day's best time` : ''}${d.lbTopN ? ` · 🏅 top ${d.lbTopN} share ${(d.lbShareBps / 100).toFixed(0)}% of the day's budget` : ''}`;
 }
 
 async function renderCommunityView(body) {
@@ -1478,25 +1620,27 @@ function renderCommunityDetail() {
   if (w.dailies && w.dailies.enabled) {
     const d = w.dailies;
     parts.push(`<div class="card" style="padding:12px 14px;margin-top:12px;background:var(--card2)">
-      <b>📅 Daily pot</b> <span class="rec" style="font-size:12px;color:var(--ink-dim)">· ${ASSETS[d.feeAsset].key}${w.parent ? ' · this entry\'s own pot (its author\'s terms)' : ''}</span>
+      <b>📅 ${w.open ? 'Challenge daily pot' : 'Daily pot'}</b> <span class="rec" style="font-size:12px;color:var(--ink-dim)">· ${ASSETS[d.feeAsset].key}${w.parent ? ' · this entry\'s own pot (its author\'s terms)' : w.open ? ' · shared by every entry of this challenge · funded by deposits only (no bud fee reaches it)' : ''}</span>
       <div class="kv" style="margin-top:8px">
         <div class="stat"><span class="k">Pot</span><span class="v" style="color:var(--mint)">${fmtAsset(d.feeAsset, w.pot)}</span></div>
         <div class="stat"><span class="k">Today's budget</span><span class="v">${fmtAsset(d.feeAsset, w.budgetLeft)}</span></div>
         <div class="stat"><span class="k">Per claim</span><span class="v">${(d.claimBps / 100).toFixed(2)}%${d.claimCap > 0n ? ` ≤ ${fmtAsset(d.feeAsset, d.claimCap)}` : ''}</span></div>
-        <div class="stat"><span class="k">Owner share</span><span class="v">${(d.ownerFeeBps / 100).toFixed(1)}%</span></div>
+        ${w.open ? `<div class="stat"><span class="k">Claim with</span><span class="v">any entry</span></div>` : `<div class="stat"><span class="k">Owner share</span><span class="v">${(d.ownerFeeBps / 100).toFixed(1)}%</span></div>`}
       </div>
       <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-top:10px">
         <input class="fld" id="cwFundAmt" style="width:110px" value="${d.feeAsset === 1 ? '20' : '5'}"> ${ASSETS[d.feeAsset].key}
         <button class="btn cyan small" id="cwFund" title="CommunityLoops.fund: permissionless deposit into the pot">Fund the pot</button>
-        ${me ? `<span style="margin-left:auto" class="rec">owner fees owed <b>${fmtAsset(d.feeAsset, w.owed)}</b> (lifetime ${fmtAsset(d.feeAsset, w.earned)})</span>
+        ${me && !w.open ? `<span style="margin-left:auto" class="rec">owner fees owed <b>${fmtAsset(d.feeAsset, w.owed)}</b> (lifetime ${fmtAsset(d.feeAsset, w.earned)})</span>
           <button class="btn amber small" id="cwClaimOwner" ${w.owed > 0n ? '' : 'disabled'}>Claim owner fee</button>` : ''}
       </div></div>
       <div id="cwDailyCard"></div>`);
   }
   if (w.open) {
-    parts.push(`<div class="sub" style="margin-top:12px">This is an <b>open-curriculum</b> world (Inverted Ghost toggle): it has only a trial. Play it through its entry worlds, or open the 👻 Inverted Ghost view to post / enter the challenge.</div>`);
+    parts.push(`<div class="sub" style="margin-top:12px">This is an <b>open-curriculum</b> world (Inverted Ghost toggle): it has only a trial. Play it through its entry worlds, or open the 👻 Inverted Ghost view to post / enter the challenge.${w.dailies && w.dailies.enabled ? ' Its <b>challenge daily</b> above is raced with a bud from <b>any</b> of its entries, once per wallet per day (separate from each entry\'s own daily).' : ''}</div>
+      ${CAMP.clast && CAMP.clast.world === w.id ? `<div class="rewardLine" style="margin-top:10px"><span>${CAMP.clast.text}</span>${CAMP.clast.replay ? '<button class="btn ghost small" id="cwWatch">▶ Watch</button>' : ''}</div>` : ''}`);
     host.innerHTML = `<div class="card wDetail">${parts.join('')}</div>`;
     bindCommDaily(w);
+    if ($('cwWatch')) $('cwWatch').onclick = () => commReplay(w, CAMP.clast);
     return;
   }
   const slots = w.buds.map(b => {
@@ -1605,23 +1749,37 @@ async function commTrial(w, slot, btn) {
 /// snapshot), and both tiers from the pot (CommunityLoops.tierPayoutFor).
 function renderCommDailyCard(w) {
   const d = w.dailies, a = d.feeAsset, left = w.budgetLeft, paid = w.paidToday || 0n;
-  const base = tierPayout(w.pot, d.claimBps, d.claimCap, 10000, 0n, left);
-  const ghostT = d.ghostKind ? tierPayout(w.pot, d.claimBps, d.claimCap, d.ghostMultBps, 0n, left) : 0n;
+  // the leaderboard add-on carves its share out of the day's budget at the day's first achiever
+  const lbCut = d.lbTopN && !(w.lb && w.lb.reserve > 0n) ? left * BigInt(d.lbShareBps) / 10000n : 0n;
+  const potAfter = w.pot - lbCut, leftAfter = left - lbCut;
+  const base = tierPayout(potAfter, d.claimBps, d.claimCap, 10000, 0n, leftAfter);
+  const ghostT = d.ghostKind ? tierPayout(potAfter, d.claimBps, d.claimCap, d.ghostMultBps, 0n, leftAfter) : 0n;
   const snap = d.ghostKind === 2 && !w.dailyGhost && isMe(w.creator);
   const srcs = snap ? CAMP.comm.worlds.flatMap(x => x.buds.filter(b => b.exists).map(b => ({ world: x.id, slot: b.slot, label: `C${x.id}·S${b.slot + 1}${b.certified ? ' ⭐' : ''}` }))) : [];
-  const why = d.ghostKind === 1 ? 'the open world\'s ghost is not a BRAIN (a TIME_BAR / SCRIPTED ghost has no car to race: base tier only)'
+  const why = d.ghostKind === 1 ? `the ${w.open ? 'challenge' : 'open world'}'s ghost is not a BRAIN (a TIME_BAR / SCRIPTED ghost has no car to race: base tier only)`
     : d.ghostKind === 2 ? 'the creator has not snapshotted a daily ghost yet (base tier only until then)' : 'the creator chose a solo daily';
+  // challenge daily: pick a bud from ANY of your entries of this open world
+  const cbuds = w.open ? CAMP.comm.worlds.filter(x => x.parent === w.id).flatMap(x => x.buds.filter(b => b.exists).map(b => ({ world: x.id, slot: b.slot, label: `entry #${x.id} ${esc(x.name || '')} · S${b.slot + 1}${b.certified ? ' ⭐' : ''}` }))) : [];
+  const done = w.claimedToday && (!d.ghostKind || !w.dailyGhost || w.ghostClaimedToday);
+  const challenge = w.open ? `<div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-top:10px">
+      <span class="rec" style="font-size:12px">🏆 Race with:</span>
+      <select id="cwChBud" class="fld" style="width:auto">${cbuds.map((o, i) => `<option value="${i}">${o.label}</option>`).join('')}</select>
+      <button class="btn mint small" id="cwChGo" ${cbuds.length ? '' : 'disabled'} title="CommunityLoops.claimChallengeDaily(openWorld, entry, slot)">📅 Race the challenge daily</button>
+      ${cbuds.length ? '' : '<span class="rec" style="font-size:11.5px;color:var(--ink-dim)">bud into any entry of this challenge first</span>'}
+      ${done ? '<span class="rec" style="font-size:11.5px;color:var(--mint)">✓ your paid tiers for today are taken (re-runs still count for the leaderboard)</span>' : ''}</div>` : '';
+  const tgtLine = d.targetMultBps ? `<div class="rec" style="font-size:12.5px;margin-top:6px">⏱ <b>Time target</b>: finish within <b>×${(d.targetMultBps / 10000).toFixed(2)}</b> of today's best possible time${w.target ? ` = <b>${w.target}</b> ticks` : ' (computed at the day\'s first run)'}. A slower finish is not an achievement (the ghost tier is its own bar).</div>` : '';
+  const lbHtml = d.lbTopN ? leaderboardHtml(w) : '';
   return renderDailyCard($('cwDailyCard'), {
     loops: CL(), space: 2, dw: w.dw, worldId: w.id, spec: d.maze, day: CAMP.comm.today, ghost: w.dailyGhost || 0n,
     legacyIdx: w.rungs.length ? CAMP.comm.today % w.rungs.length : 0,
     ghostLabel: `<b>${ghostName(w.dailyGhost)}</b> (${DG_NAMES[d.ghostKind]})`, noGhostWhy: why,
-    base: fmtAsset(a, base), baseWhat: `${(d.claimBps / 100).toFixed(2)}% of the pot · ${w.mode.winCondition === 2 ? '≥ 1 event' : 'finish'}`,
+    base: fmtAsset(a, base), baseWhat: `${(d.claimBps / 100).toFixed(2)}% of the pot · ${w.mode.winCondition === 2 ? '≥ 1 event' : d.targetMultBps ? `finish ≤ ${w.target || `×${(d.targetMultBps / 10000).toFixed(2)} best`}` : 'finish'}`,
     ghostTier: `${fmtAsset(a, ghostT)} total`, ghostWhat: `×${(d.ghostMultBps / 10000).toFixed(2)} of the base, in total${paid > 0n ? ` (you took ${fmtAsset(a, paid)} today)` : ''}`,
-    claimedBase: w.claimedToday, claimedGhost: w.ghostClaimedToday, canRoll: !w.open,
-    extra: snap ? `<div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-top:8px">
+    claimedBase: w.claimedToday, claimedGhost: w.ghostClaimedToday, canRoll: true,
+    extra: tgtLine + lbHtml + challenge + (snap ? `<div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-top:8px">
         <span class="rec" style="font-size:12px">Snapshot one of your buds as the daily ghost (once, forever):</span>
         <select id="cwSnapSrc" class="fld" style="width:auto">${srcs.map((o, i) => `<option value="${i}">${esc(o.label)}</option>`).join('')}</select>
-        <button class="btn amber small" id="cwSnap" ${srcs.length ? '' : 'disabled'}>📸 Snapshot ghost</button></div>` : '',
+        <button class="btn amber small" id="cwSnap" ${srcs.length ? '' : 'disabled'}>📸 Snapshot ghost</button></div>` : ''),
   }).then(() => {
     if ($('cwSnap')) $('cwSnap').onclick = async () => {
       const o = srcs[Number($('cwSnapSrc').value)]; if (!o) return;
@@ -1629,18 +1787,59 @@ function renderCommDailyCard(w) {
       try { await sendTx('snapshotDailyGhost', XSEL.clSnapshot, ['uint32', 'uint32', 'uint8'], [w.id, o.world, o.slot], CL()); SND.fanfare(); toast(`📸 ${o.label} is now this world's daily ghost (frozen forever).`); await renderCommunityView($('worldsBody')); }
       catch (e) { $('cwSnap').disabled = false; }
     };
+    if ($('cwChGo')) $('cwChGo').onclick = () => { const o = cbuds[Number($('cwChBud').value)]; if (o) commChallengeDaily(w, o, $('cwChGo')); };
+    if ($('cwLbClaim')) $('cwLbClaim').onclick = async () => {
+      $('cwLbClaim').disabled = true;
+      try { await sendTx('claimLeaderboard', XSEL.clLbClaim, ['uint32', 'uint32'], [w.id, w.lbPrev.day], CL()); SND.fanfare(); toast(`🏅 Leaderboard place claimed: ${fmtAsset(d.feeAsset, w.lbPrev.share)}.`); await refreshPet().catch(() => {}); renderPetPanel(); await renderCommunityView($('worldsBody')); }
+      catch (e) { $('cwLbClaim').disabled = false; }
+    };
   });
+}
+/// Today's top-N board (distinct best times with the wallet count on each),
+/// the reserve, and yesterday's claim (pull after the day closes).
+function leaderboardHtml(w) {
+  const d = w.dailies, lb = w.lb || { reserve: 0n, keys: [], counts: [] }, n = d.lbTopN;
+  let place = 1;
+  const rows = lb.keys.map((k, i) => { const c = lb.counts[i], from = place; place += c;
+    return `<tr><td>${from === place - 1 ? `#${from}` : `#${from}-${Math.min(place - 1, n)}`}</td><td><b>${k}</b> ticks</td><td>${c} ${c === 1 ? 'wallet' : 'wallets (tie: split)'}</td></tr>`; }).join('');
+  const y = w.lbPrev;
+  const yLine = y && y.share > 0n ? (y.claimedMe ? `<span class="rec" style="font-size:11.5px;color:var(--mint)">✓ yesterday's place claimed</span>`
+    : y.swept ? '' : `<button class="btn amber small" id="cwLbClaim">🏅 Claim yesterday's place · ${fmtAsset(d.feeAsset, y.share)}</button>`) : '';
+  return `<div class="card" style="padding:8px 10px;margin-top:8px;background:var(--card)">
+    <div class="rec" style="font-size:12.5px">🏅 <b>Leaderboard add-on</b>: ${(d.lbShareBps / 100).toFixed(0)}% of the day's budget is set aside for today's <b>top ${n}</b> best finish times${lb.reserve > 0n ? ` (<b>${fmtAsset(d.feeAsset, lb.reserve)}</b> reserved)` : ' (reserved at the day\'s first finisher)'}.
+      It sits <b>on top of</b> the flat daily: every achiever is still paid. Places split equally; ties split their places; claim after the day closes (within ${LB_CLAIM_DAYS} days, then the rest rolls back into the pot).</div>
+    ${rows ? `<table style="font-size:12px;margin-top:6px;border-spacing:10px 2px">${rows}</table>` : '<div class="rec" style="font-size:12px;color:var(--ink-dim);margin-top:4px">no finishers yet today</div>'}
+    ${yLine ? `<div style="margin-top:6px">${yLine}</div>` : ''}</div>`;
+}
+/// The run's outcome line (base / ghost tier / time target / payout).
+function dailyOutcome(rec, feeAsset) {
+  const lg = receiptLogs(rec, XTOPIC.clDailyRun)[0];
+  const a = lg ? logArgs(lg, ['uint8', 'uint32', 'uint256', 'bool', 'uint256']) : [0, 0, 0, false, 0n];
+  const achieved = !!a[3], paid = BigInt(a[4] || 0), gr = dailyGhostResult(rec);
+  const tl = receiptLogs(rec, XTOPIC.clDailyTimed)[0];
+  const t = tl ? logArgs(tl, ['uint32', 'uint16', 'uint16']) : null;
+  const timeTxt = t ? ` · ⏱ ${Number(t[1]) ? `<b>${Number(t[1])}</b>` : 'DNF'} vs target <b>${Number(t[2])}</b> ticks` : '';
+  const text = `${achieved ? '<b style="color:var(--mint)">achieved</b>' : `<b style="color:var(--coral)">${t && Number(t[1]) ? 'too slow' : 'DNF'}</b>`}${timeTxt}${gr ? ` · 👻 ${gr.beat ? '<b style="color:var(--amber)">beat the ghost</b>' : 'the ghost won'}` : ''}${paid > 0n ? ` · +${fmtAsset(feeAsset, paid)} from the pot` : achieved ? ' · nothing paid (already claimed today, or the budget is spent)' : ''}`;
+  return { achieved, paid, gr, text, track: Number(a[2]) };
 }
 async function commDaily(w, slot, btn) {
   btn.disabled = true;
   let rec;
   try { rec = await sendTx('claimDaily', XSEL.clClaimDaily, ['uint32', 'uint8'], [w.id, slot], CL()); } catch (e) { btn.disabled = false; return; }
-  const lg = receiptLogs(rec, XTOPIC.clDailyRun)[0];
-  const a = lg ? logArgs(lg, ['uint8', 'uint32', 'uint256', 'bool', 'uint256']) : [slot, 0, 0, false, 0n];
-  const achieved = !!a[3], paid = BigInt(a[4] || 0), gr = dailyGhostResult(rec);
-  if (achieved || (gr && gr.beat)) SND.fanfare(); else SND.sad();
-  CAMP.clast = { text: `📅 Community daily: ${achieved ? '<b style="color:var(--mint)">achieved</b>' : '<b style="color:var(--coral)">DNF</b>'}${gr ? ` · 👻 ${gr.beat ? '<b style="color:var(--amber)">beat the ghost</b>' : 'the ghost won'}` : ''}${paid > 0n ? ` · +${fmtAsset(w.dailies.feeAsset, paid)} from the pot` : achieved ? ' · nothing paid (already claimed today, or the budget is spent)' : ''}`,
-    replay: true, track: Number(a[2]) || w.rungs[CAMP.comm.today % w.rungs.length], slot, ghostName: gr ? '👻 Daily Ghost' : undefined };
+  const o = dailyOutcome(rec, w.dailies.feeAsset);
+  if (o.achieved || (o.gr && o.gr.beat)) SND.fanfare(); else SND.sad();
+  CAMP.clast = { text: `📅 Community daily: ${o.text}`, replay: true, track: o.track || w.rungs[CAMP.comm.today % w.rungs.length], slot, ghostName: o.gr ? '👻 Daily Ghost' : undefined };
+  await refreshPet().catch(() => {}); renderPetPanel();
+  await renderCommunityView($('worldsBody'));
+}
+/// CommunityLoops.claimChallengeDaily: the open world's daily with a bud from any entry.
+async function commChallengeDaily(w, o, btn) {
+  btn.disabled = true;
+  let rec;
+  try { rec = await sendTx('claimChallengeDaily', XSEL.clChallenge, ['uint32', 'uint32', 'uint8'], [w.id, o.world, o.slot], CL()); } catch (e) { btn.disabled = false; return; }
+  const r = dailyOutcome(rec, w.dailies.feeAsset);
+  if (r.achieved || (r.gr && r.gr.beat)) SND.fanfare(); else SND.sad();
+  CAMP.clast = { world: w.id, text: `🏆 Challenge daily (entry #${o.world} S${o.slot + 1}): ${r.text}`, replay: true, track: r.track, slot: o.slot, ghostName: r.gr ? '👻 The Inverted Ghost' : undefined };
   await refreshPet().catch(() => {}); renderPetPanel();
   await renderCommunityView($('worldsBody'));
 }
@@ -1653,28 +1852,34 @@ async function commReplay(w, last) {
 }
 
 // ---- register a world (normal or open-curriculum / IG) ----
-const DEFAULT_DAILIES = { enabled: true, feeAsset: 1, budFee: '2', ownerFeeBps: 1000, claimBps: 500, claimCap: '0', budgetBps: 2000, maze: 'movement', ghostKind: 0, ghostMult: '2' };
+const DEFAULT_DAILIES = { enabled: true, feeAsset: 1, budFee: '2', ownerFeeBps: 1000, claimBps: 500, claimCap: '0', budgetBps: 2000, maze: 'movement', ghostKind: 0, ghostMult: '2',
+  target: '0', lbOn: false, lbShare: '20', lbTopN: '3' };
 /// The dailies form (world creation + entry submission). v2 adds the daily
 /// RACE: a maze style (DailyMazeSpec, validated against the world's ModeSpec:
 /// every placed class must be declared), the daily ghost kind and the ghost
 /// tier multiple (1.0001-3.00x; 0 without a ghost). `opts.entry` offers the
 /// Inverted Ghost's BRAIN ghost (DG_WORLD is entry-only).
 function dailiesFormHtml(prefix, opts = {}) {
-  const d = DEFAULT_DAILIES;
-  return `<div class="sectionTitle" style="margin:14px 0 4px">Dailies <span style="font-weight:600;letter-spacing:0;text-transform:none">· chosen once, at creation (immutable)</span></div>
+  const d = DEFAULT_DAILIES, open = !!opts.open;
+  return `<div class="sectionTitle" style="margin:14px 0 4px">${open ? 'Challenge daily' : 'Dailies'} <span style="font-weight:600;letter-spacing:0;text-transform:none">· chosen once, at creation (immutable)</span></div>
+    ${open ? '<div class="rec" style="font-size:12px;color:var(--ink-dim);margin-bottom:6px">🏆 The challenge daily is shared by every entry: any player races it with a bud from <b>any</b> entry of this challenge, once per day. It needs a daily maze (an open world has no rungs) and its pot is funded by <b>deposits only</b> (no bud is ever made here, so there is no bud fee or owner share); anyone can top it up.</div>' : ''}
     <div class="formGrid">
-      <label class="full" style="display:flex;gap:8px;align-items:center;flex-direction:row"><input type="checkbox" id="${prefix}DOn" ${d.enabled ? 'checked' : ''} style="width:auto"> Run a daily pot for this ${opts.entry ? 'entry' : 'world'}</label>
+      <label class="full" style="display:flex;gap:8px;align-items:center;flex-direction:row"><input type="checkbox" id="${prefix}DOn" ${d.enabled ? 'checked' : ''} style="width:auto"> Run a ${open ? 'challenge daily' : 'daily pot'} for this ${opts.entry ? 'entry' : open ? 'challenge' : 'world'}</label>
       <label>Asset<select id="${prefix}DAsset"><option value="1" selected>BYTES</option><option value="0">CDT</option></select></label>
-      <label title="Charged on every bud into this world (funds the pot, minus your owner share)">Bud fee<input id="${prefix}DFee" value="${d.budFee}"></label>
-      <label title="Your cut of every bud fee (pull-claimed), 0-100%">Owner share %<input id="${prefix}DOwner" value="${d.ownerFeeBps / 100}"></label>
+      <label title="Charged on every bud into this world (funds the pot, minus your owner share)" ${open ? 'style="display:none"' : ''}>Bud fee<input id="${prefix}DFee" value="${open ? '0' : d.budFee}"></label>
+      <label title="Your cut of every bud fee (pull-claimed), 0-100%" ${open ? 'style="display:none"' : ''}>Owner share %<input id="${prefix}DOwner" value="${open ? 0 : d.ownerFeeBps / 100}"></label>
       <label title="Each achieved daily pays this % of the pot (the BASE tier)">Per-claim % of pot<input id="${prefix}DClaim" value="${d.claimBps / 100}"></label>
       <label title="Max base payout per claim (0 = no cap; the ghost tier's cap scales with its multiple)">Per-claim cap<input id="${prefix}DCap" value="${d.claimCap}"></label>
       <label title="At most this % of the pot pays out per day (must be ≥ per-claim %)">Daily budget % of pot<input id="${prefix}DBudget" value="${d.budgetBps / 100}"></label>
       <label class="full" title="A fresh maze every day in this style, generated on chain from (world, day): identical for everyone, never trained on">Today's track<select id="${prefix}DMaze">
-        <option value="">Rung rotation (no daily maze)</option>${Object.entries(MAZE_PRESETS).map(([k, v]) => `<option value="${k}" ${k === d.maze ? 'selected' : ''}>${v.label}</option>`).join('')}</select></label>
+        ${open ? '' : '<option value="">Rung rotation (no daily maze)</option>'}${Object.entries(MAZE_PRESETS).map(([k, v]) => `<option value="${k}" ${k === d.maze ? 'selected' : ''}>${v.label}</option>`).join('')}</select></label>
       <label title="Who the daily races head-to-head (contact on). No SCRIPTED daily ghost: a script is track-specific and the track changes daily">Daily ghost<select id="${prefix}DGhost">
-        <option value="0">None (solo daily, base tier only)</option>${opts.entry ? '<option value="1">The Inverted Ghost (its BRAIN ghost)</option>' : ''}<option value="2">Snapshot of one of my buds (taken once, after creation)</option></select></label>
+        <option value="0">None (solo daily, base tier only)</option>${opts.entry || open ? `<option value="1">The Inverted Ghost (${open ? 'this challenge\'s' : 'its'} BRAIN ghost; solo if it is a TIME_BAR / SCRIPTED)</option>` : ''}<option value="2">Snapshot of one of my buds (taken once, after creation)</option></select></label>
       <label title="The GHOST tier pays the base formula × this, in total (1.0001-3.00)">Ghost tier ×<input id="${prefix}DMult" value="${d.ghostMult}"></label>
+      <label title="TIME TARGET: the daily only counts if the bud finishes within this multiple of the day's best possible time (the maze's time-optimal finish). 0 = off; otherwise 1.00-5.00. Racing worlds only.">Time target (× best time, 0 = off)<input id="${prefix}DTarget" value="${d.target}"></label>
+      <label class="full" style="display:flex;gap:8px;align-items:center;flex-direction:row" title="An OPTIONAL add-on on top of the flat daily (never a replacement): a share of each day's budget is reserved for that day's fastest finishers."><input type="checkbox" id="${prefix}DLbOn" ${d.lbOn ? 'checked' : ''} style="width:auto"> 🏅 Leaderboard add-on (on top of the flat daily)</label>
+      <label title="Share of the day's budget reserved for the day's top N (1-50%). The rest keeps paying every achiever the flat daily.">Leaderboard share % of budget<input id="${prefix}DLbShare" value="${d.lbShare}"></label>
+      <label title="How many places are paid (1-10): equal places, ties split, pulled after the day closes; unclaimed places roll back to the pot after ${LB_CLAIM_DAYS} days">Top N<input id="${prefix}DLbN" value="${d.lbTopN}"></label>
     </div>
     <div style="display:flex;gap:12px;align-items:flex-start;margin-top:6px"><canvas id="${prefix}DPrev" style="border-radius:8px"></canvas><div class="rec" id="${prefix}DHint" style="font-size:12px;color:var(--ink-dim);flex:1"></div></div>`;
 }
@@ -1686,6 +1891,11 @@ async function bindDailiesForm(prefix, mode, requireDeclared) {
     const spec = mazeSpecObj(mazeSpecTuple(k ? MAZE_PRESETS[k].spec : {}));
     const gk = Number($(prefix + 'DGhost').value), mult = Number($(prefix + 'DMult').value) || 0;
     $(prefix + 'DMult').disabled = gk === 0;
+    const ev = (mode || {}).winCondition === 2, tgt = Number($(prefix + 'DTarget').value) || 0;
+    const lbOn = $(prefix + 'DLbOn').checked, lbS = Number($(prefix + 'DLbShare').value) || 0, lbN = Number($(prefix + 'DLbN').value) || 0;
+    $(prefix + 'DLbShare').disabled = !lbOn; $(prefix + 'DLbN').disabled = !lbOn;
+    const okTgt = tgt === 0 || (!ev && tgt >= 1 && tgt <= 5);
+    const okLb = !lbOn || (!ev && lbS > 0 && lbS <= 50 && lbN >= 1 && lbN <= 10 && Number.isInteger(lbN));
     const okSpec = mazeSpecValid(spec, mode || { winCondition: 0, tileClasses: [] }, requireDeclared);
     const okMult = gk === 0 || (mult > 1 && mult <= 3);
     let prev = null;
@@ -1700,21 +1910,27 @@ async function bindDailiesForm(prefix, mode, requireDeclared) {
     h.innerHTML = `${spec.w ? `🌀 <b>${mazeLine(spec)}</b>${prev ? ' · a sample day shown (each day rolls its own)' : ''}` : '📅 the daily races the world\'s rungs in rotation'}
       ${okSpec ? '' : '<br><b style="color:var(--coral)">✗ this style places a tile class this world does not declare (or needs carry): BadDailies</b>'}
       <br>👻 ${DG_NAMES[gk]}${gk ? ` · ghost tier ×${mult.toFixed(2)} of the base, in total${okMult ? '' : ' <b style="color:var(--coral)">(must be above 1.00 and at most 3.00)</b>'}` : ''}
-      ${gk === 2 ? '<br><span style="font-size:11.5px">After creating the world, snapshot one of your community buds from its 📅 daily card (set-once).</span>' : ''}`;
+      ${gk === 2 ? '<br><span style="font-size:11.5px">After creating the world, snapshot one of your community buds from its 📅 daily card (set-once).</span>' : ''}
+      <br>⏱ ${tgt ? `time target: finish within <b>×${tgt.toFixed(2)}</b> of each day's best possible time, or the run does not count` : 'no time target: any finish counts'}${okTgt ? '' : ' <b style="color:var(--coral)">(1.00-5.00, racing worlds only)</b>'}
+      <br>🏅 ${lbOn ? `leaderboard: <b>${lbS}%</b> of each day's budget for the day's <b>top ${lbN}</b> times, <b>on top of</b> the flat daily (achievers are still paid)` : 'no leaderboard: the flat daily only'}${okLb ? '' : ' <b style="color:var(--coral)">(share 1-50%, top 1-10, racing worlds only)</b>'}
+      <br><span style="font-size:11.5px">Future idea (not built): per-ELO-bracket boards ("top 3 of each rating band").</span>`;
   };
-  ['DMaze', 'DGhost', 'DMult', 'DOn'].forEach(f => { const el = $(prefix + f); if (el) el.onchange = el.oninput = upd; });
+  ['DMaze', 'DGhost', 'DMult', 'DOn', 'DTarget', 'DLbOn', 'DLbShare', 'DLbN'].forEach(f => { const el = $(prefix + f); if (el) el.onchange = el.oninput = upd; });
   await upd();
 }
 function readDailies(prefix) {
   const on = $(prefix + 'DOn') && $(prefix + 'DOn').checked;
-  if (!on) return [false, 0, 0n, 0, 0, 0n, 0, mazeSpecTuple(null), 0, 0];
+  if (!on) return NO_DAILIES();
   const asset = Number($(prefix + 'DAsset').value);
   const k = $(prefix + 'DMaze').value, gk = Number($(prefix + 'DGhost').value);
+  const lbOn = $(prefix + 'DLbOn').checked;
   return [true, asset, toUnits(asset, $(prefix + 'DFee').value), Math.round(Number($(prefix + 'DOwner').value) * 100),
     Math.round(Number($(prefix + 'DClaim').value) * 100), toUnits(asset, $(prefix + 'DCap').value), Math.round(Number($(prefix + 'DBudget').value) * 100),
-    mazeSpecTuple(k ? MAZE_PRESETS[k].spec : null), gk, gk ? Math.round(Number($(prefix + 'DMult').value) * 10000) : 0];
+    mazeSpecTuple(k ? MAZE_PRESETS[k].spec : null), gk, gk ? Math.round(Number($(prefix + 'DMult').value) * 10000) : 0,
+    Math.round((Number($(prefix + 'DTarget').value) || 0) * 10000),
+    lbOn ? Math.round(Number($(prefix + 'DLbShare').value) * 100) : 0, lbOn ? Math.round(Number($(prefix + 'DLbN').value)) : 0];
 }
-const NO_DAILIES = () => [false, 0, 0n, 0, 0, 0n, 0, mazeSpecTuple(null), 0, 0];
+const NO_DAILIES = () => [false, 0, 0n, 0, 0, 0n, 0, mazeSpecTuple(null), 0, 0, 0, 0, 0];
 /// DIFFICULTY = a multiple of the trial's BEST TIME (owner direction
 /// 2026-09-28). Today the multiple is folded into the world's Trial bar at
 /// registration (bar = best time × mult, ×10 fixed point); if InvertedGhost
@@ -1751,7 +1967,8 @@ async function openRegisterWorld(opts = {}) {
         <label>Win condition<select id="rwWin"><option value="0">FINISH_ORDER (racing)</option></select></label>
       </div>
       <div class="rec" id="rwBarHint" style="font-size:12px;color:var(--ink-dim);margin-top:6px"></div>
-      ${open ? '<div class="rec" style="font-size:12px;color:var(--ink-dim);margin-top:10px">📅 An open world has no dailies of its own: each ENTRY\'s author chooses its own dailies (maze, ghost, pot) when submitting a curriculum.</div>' : dailiesFormHtml('rw')}
+      ${dailiesFormHtml('rw', { open })}
+      ${open ? '<div class="rec" style="font-size:12px;color:var(--ink-dim);margin-top:6px">📅 Each ENTRY\'s author also chooses that entry\'s own dailies when submitting a curriculum; the challenge daily above is separate (its own pot, its own once-a-day claim).</div>' : ''}
       <div class="modalBtns"><button class="btn ghost" id="mCancel">Cancel</button><button class="btn mint" id="mReg" style="flex:2">Register world</button></div>`);
     $('mCancel').onclick = closeModal;
     $('rwOpen').onchange = () => { open = $('rwOpen').checked; draw(); };
@@ -1772,12 +1989,12 @@ async function openRegisterWorld(opts = {}) {
     };
     $('rwTrial').onchange = hint; $('rwMult').oninput = hint; $('rwDnf').oninput = hint;
     hint();
-    if (!open) bindDailiesForm('rw', { winCondition: 0, tileClasses: [] }, true);
+    bindDailiesForm('rw', { winCondition: 0, tileClasses: [] }, true);
     $('mReg').onclick = async () => {
       const trial = Number($('rwTrial').value), dnf = Number($('rwDnf').value), ticks = Number($('rwTicks').value);
       const bar = barFromDifficulty(Number($('rwTrial').selectedOptions[0].dataset.par), Number($('rwMult').value) || 0);
       const name = $('rwName').value.trim() || 'Untitled';
-      const dail = open ? NO_DAILIES() : readDailies('rw');
+      const dail = readDailies('rw');
       if (!open && (!order.length || order.includes(trial))) { toast(order.includes(trial) ? 'The trial track cannot also be a rung.' : 'Pick at least one rung.'); return; }
       $('mReg').disabled = true;
       try {
@@ -1911,6 +2128,7 @@ async function renderIGView(body) {
         ${mine && !g.posted ? `<button class="btn mint small" data-igpost="${w.id}">👻 Post the ghost…</button>` : ''}
         ${g.posted && g.live ? `<button class="btn cyan small" data-igentry="${w.id}">📜 Submit an entry curriculum…</button>` : ''}
         ${g.owed > 0n ? `<button class="btn amber small" data-igclaim="${w.id}">💰 Claim ${fmtAsset(g.feeAsset, g.owed)}</button>` : ''}
+        ${w.dailies && w.dailies.enabled ? `<button class="btn ghost small" data-igplay="${w.id}" title="The challenge daily: race it with a bud from any entry (pot ${fmtAsset(w.dailies.feeAsset, w.pot)})">🏆 Challenge daily →</button>` : ''}
       </div>
       ${entries ? `<div class="sectionTitle" style="margin:12px 0 4px">Entries</div>${entries}` : ''}
       ${g.posted ? `<div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:10px">
@@ -2034,6 +2252,16 @@ async function optimalTicksOf(track) {
   const t = ENGINE.optimalTicks(track.w, track.h, rawTilesOf(track), st);
   return t >= 0xFFFF ? 0 : t;
 }
+/// The open world's CHALLENGE daily (fixed at registration, 2026-09-29), shown
+/// where the ghost is posted: which ghost kind makes it head-to-head.
+function challengeDailySummary(w, kind) {
+  const d = w.dailies;
+  if (!d || !d.enabled) return `<div class="rec" style="font-size:12px;color:var(--ink-dim);margin-top:10px">📅 No challenge daily: this world was registered without one (dailies are fixed at creation).</div>`;
+  const vs = d.ghostKind === 1 ? (kind === 2 ? 'head-to-head vs <b>this BRAIN ghost</b>' : 'SOLO (a TIME_BAR / SCRIPTED ghost has no car to race a new maze each day)')
+    : d.ghostKind === 2 ? 'vs your snapshot ghost' : 'solo';
+  return `<div class="card" style="padding:10px 12px;margin-top:10px;background:var(--card2)"><div class="rec" style="font-size:12px">🏆 <b>Challenge daily</b> (fixed at registration): a fresh maze each day (${mazeLine(d.maze)}), ${vs};
+    any entry's bud may race it once a day, paid from the challenge daily pot (deposits only)${optionsLine(d)}. Bud fees fund the winner pot while the ghost is live, never the daily.</div></div>`;
+}
 async function openPostChallenge(openId) {
   const c = CAMP.comm || await loadCommunity();
   const w = c.worlds.find(x => x.id === openId);
@@ -2066,6 +2294,7 @@ async function openPostChallenge(openId) {
         <label title="Charged on every bud into an enrolled entry while the ghost is live (0 = free IG)">Bud fee<input id="pcFee" value="5"></label>
         <label title="Your share of every bud fee (pull-claimed), 0-100%; the rest funds the pot">Owner fee %<input id="pcOwner" value="20"></label>
       </div>
+      ${challengeDailySummary(w, kind)}
       <div class="modalBtns"><button class="btn ghost" id="mCancel">Cancel</button><button class="btn mint" id="mPost" style="flex:2">Post the ghost</button></div>`);
     document.querySelectorAll('[data-gk]').forEach(b => b.onclick = () => { kind = Number(b.dataset.gk); draw(); });
     $('mCancel').onclick = closeModal;

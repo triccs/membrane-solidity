@@ -29,9 +29,20 @@ Owner decisions locked 2026-08-30. Every constant below is measured
    halves the road, training finishes it.
    DUEL brains (owner ruling 2026-09-28): the child also inherits the RPS +
    Lane Blotto duel brains — each of the 13 duel rows from one parent by a
-   seeded coin, standard mutation, but WITHOUT the 40% row-drop (a duel
-   brain is 13 rows; flagged). The win/loss/draw record is not inherited.
-   `BrainStore._inheritDuel`.
+   seeded coin, then standard mutation. The win/loss/draw record is not
+   inherited. `BrainStore._inheritDuel`.
+   Young-brain row drop on duel brains too (owner ruling 2026-09-29): each
+   duel row is KEPT with p = inheritPct/100 (the same rule the movement brain
+   uses, salt `seed ^ 0xD0E3`, keyed by the row index); a dropped row is reset
+   to BLANK (all zero) and is not mutated. It applies to every brain kind —
+   duel brains are tabular even under an NN movement brain, whose weights
+   ignore inheritPct. So a bred foal (inheritPct 40) keeps ~40% of its duel
+   rows, while exact clones (inheritPct 100, mutatePct 0: GhostPack clones,
+   frozen wager snapshots, IG / daily ghost snapshots) stay byte-exact copies
+   and buds (inheritPct 100, mutatePct 15) keep every row. Mirrored in
+   `demo/engine.js` `ENGINE.chain.breedBrains`; pinned by
+   `test/BrainStorePlug.t.sol::test_breed_inherits_duel_brains` and the
+   DemoParity dumps (`_dumpDuel` of the 40% tabular and NN children).
 
 ## Critical implementation constraint (measured)
 
