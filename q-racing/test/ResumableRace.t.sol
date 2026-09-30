@@ -213,6 +213,31 @@ contract ResumableRaceTest is Test {
         _equivalence(ids, trk, cfg);
     }
 
+    /// CARRY under EVENT_COUNT (2026-09-30): per-car item layers persist across
+    /// chunks, and CARRY WORK DONE can end the race before maxTicks — the
+    /// chunked stop rule (_allDone) must agree with the loop's.
+    function test_resumable_matches_runRace_carry_work_done() public {
+        // 3 wide: starts (1,1) (1,2), item (1,4), deposit (1,6), finish anchor (1,8)
+        bytes memory t = new bytes(3 * 10);
+        for (uint256 i; i < t.length; i++) t[i] = bytes1(uint8(0x11));
+        uint8[8] memory col = [uint8(0x18), 0x18, 0x10, 0x90, 0x10, 0xA0, 0x10, 0x14];
+        for (uint256 y; y < 8; y++) t[(y + 1) * 3 + 1] = bytes1(col[y]);
+        uint256 trk = tm.addTrack(3, 10, t);
+        uint256[] memory ids = _ids(2, 2);
+        QRaceEngine.RaceCfg memory cfg;
+        cfg.raceEps = new uint8[](2);
+        cfg.raceEps[0] = 10; cfg.raceEps[1] = 10;
+        cfg.seed = 7;
+        cfg.maxTicks = 60;
+        cfg.winCond = 2;        // EVENT_COUNT
+        cfg.winEventClass = 3;  // EV_DELIVER
+        cfg.carryEnabled = true;
+        cfg.deliverReward = 40;
+        cfg.noContactTiles = 255;
+        cfg.nnExtInputs = true;
+        _equivalence(ids, trk, cfg);
+    }
+
     function test_resumable_guards() public {
         (uint8 w, uint8 h, bytes memory tiles) = TrackData.ROOKIE();
         uint256 trk = tm.addTrack(w, h, tiles);
