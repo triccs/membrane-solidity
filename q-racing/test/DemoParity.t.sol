@@ -662,9 +662,17 @@ contract DemoParityTest is Test {
         }
         _race(_two(7001, 7002), trial, ModeCfgLib.applyMode(_eval(4041, _eps(3, 3, 0, 0, 2)), m));
         _dumpAll(_two(7001, 7002));
-        // 2026-09-30: PER-CAR ITEMS (ACTOR credit, 2-3 cars) + the NN WORK / HOLD
-        // senses (a kind-2 courier trains and races; Tier A + Tier C on some
-        // races so the col-57 HOLD / Tier-C de-dup path runs).
+        _w5PerCar(m, rungs, trial, r2);
+    }
+
+    /// 2026-09-30: PER-CAR ITEMS (ACTOR credit, 2-3 cars), WORK DONE, the
+    /// pickup hindsight credit + the NN WORK / HOLD senses (a kind-2 courier
+    /// trains and races; Tier A + Tier C on some races so the col-57 HOLD /
+    /// Tier-C de-dup path runs), on the old rungs and a W5 lane ladder.
+    function _w5PerCar(WorldRegistry.ModeSpec memory m, uint256[3] memory rungs, uint256 trial, uint256 r2) internal {
+        uint256 lane = WorldBuilder._buildW5Lane(tm, 0x07050705, 5, 10);
+        _logTrack(lane);
+        rungs[1] = lane;
         m.deliverTeam = false;
         m.winEventTeam = false;
         _setKind(7003, 2, 77);
