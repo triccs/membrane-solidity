@@ -5,6 +5,7 @@ import {TrackManager} from "../src/TrackManager.sol";
 import {WorldCampaign} from "../src/WorldCampaign.sol";
 import {WorldRegistry, MS_WIN_EVENT_COUNT} from "../src/WorldRegistry.sol";
 import {TrackData} from "./TrackData.sol";
+import {FlowTracks} from "./FlowTracks.sol";
 
 /// @title WorldBuilder — shared track-generation + world-registration core
 /// @notice Turns the measured curriculum research (movement-curriculum.md
@@ -33,22 +34,62 @@ import {TrackData} from "./TrackData.sol";
 ///      owner) or the test contract itself (owner, since it deployed both
 ///      fresh in setUp). No ownership-transfer plumbing needed either way.
 library WorldBuilder {
-    /// World 1's Trial bar on the lead-in trial (research/inverted-ghost.md
-    /// §11, MEASURED 2026-09-28, test/W1TrialGrindSim.t.sol, #32 protocol,
-    /// 40 rotating-seed Trials per bud): see the W1 block in build().
+    /// Legacy mean-bar field for the POOLED Trial worlds (W1/W2): the world is
+    /// registered with a nonzero legacy bar (registerWorldFull requires one),
+    /// but once setTrialPool arms the pool, certification is per race against
+    /// each draw's optimal time (W*_TRIAL_MULT_BPS / W*_TRIAL_NEED) and this
+    /// value is unused.
     uint32 internal constant W1_TRIAL_BAR_X10 = 700;
 
+    // ---- the probe-gated curriculum (research/campaign-trials.md §3-§4, MEASURED
+    // on the byte-exact engine twin, 3 starter lines x 60 held-out seeds) ------
+    // W1 rung lessons (FlowTracks draws, chosen by a held-out search over draws:
+    // train seeds 0-11, validated 100-139, reported on 300-359):
+    uint256 internal constant W1_J1_SEED = 27;
+    uint256 internal constant W1_TURNS_SEED = 16;
+    uint256 internal constant W1_J3_SEED = 25;
+    uint256 internal constant W1_GOO_SEED = 9;
+    uint256 internal constant PROBE_SEED0 = 100; // probe pools: distinct family draws from seed 100
+    uint256 internal constant PROBE_POOL = 8;
+    uint256 internal constant TRIAL_SEED0 = 1000; // Trial pools: distinct draws from seed 1000
+    uint256 internal constant TRIAL_POOL = 16;
+    uint16 internal constant W1_TRIAL_MULT_BPS = 13_000; // per race <= ceil(1.3 x optimal)
+    uint8 internal constant W1_TRIAL_NEED = 7; // of 8
+    uint16 internal constant W2_TRIAL_MULT_BPS = 13_000;
+    uint8 internal constant W2_TRIAL_NEED = 7;
+
+    /// The measured gate (same for every gated world): 6 probe races on the
+    /// rung's pool at greedy nerves, each within 1.5x the draw's optimal time,
+    /// 8 review races over the graduated rungs' pools, rehearse 1 in 4, NN
+    /// alpha halved after the first graduation (14 races max per probe; the
+    /// 6/8 split beat 8/6 on the exact on-chain protocol, 180 seeds per line:
+    /// fresh-probe retention 93-94% vs 90-93%).
+    function gate() internal pure returns (WorldCampaign.Gate memory g) {
+        g.probeRaces = 6;
+        g.reviewRaces = 8;
+        g.probeEps = 0;
+        g.rehearseEvery = 4;
+        g.probeMultBps = 15_000;
+        g.alphaAfterPpm = 3_125;
+    }
+
+    /// Verb worlds (kind-3 buds): a kind-3 race costs ~125k gas a tick (the
+    /// 9-head forward pass runs every tick, no row cache, legality scans), so
+    /// the probe is 4 current + 4 review races on SHORT draws (MEASURED on
+    /// chain, research/campaign-trials.md §6).
+    function verbGate() internal pure returns (WorldCampaign.Gate memory g) {
+        g = gate();
+        g.probeRaces = 4;
+        g.reviewRaces = 4;
+    }
+
     struct BuildResult {
-        uint256 rookie;
-        uint256 t1j; // 1J ladder, salt 0xA1
-        uint256 t3j; // 3J ladder, salt 0xB2
-        uint256[6] pool; // salts 0x60 + i*7, nJ = 6 + (i % 3)
-        uint256 venturiA; // venturi salt 0x0A — SHARED between world 1 and world 2
-        uint256 venturiB; // venturi salt 0x0B — SHARED between world 1 and world 2
-        uint256 venturiE; // venturi salt 0x0E — world 2 only
-        uint256 venturi2D; // venturi salt 0x2D — world 2 only (finding #25 "W2D")
-        uint256 trial1; // lead-in 7J ladder, salt 0x21 (buildLeadLadder L=4) — world 1's Trial, never a rung
-        uint256 trial2; // venturi salt 0x0C — world 2's Trial, never a rung
+        uint256[4] w1Rungs; // J1, TURNS, J3, GOO flow lessons (FlowTracks)
+        uint256 w1TrialDraws; // pooled W1 Trial size (FlowTracks KIND_TRIAL)
+        uint256 venturiA; // venturi salt 0x0A — W2 rung 0
+        uint256 venturiE; // venturi salt 0x0E — W2 rung 1
+        uint256 venturi2D; // venturi salt 0x2D — W2 rung 2 (finding #25 "W2D")
+        uint256 w2TrialDraws; // pooled W2 Trial size (venturi family layouts no rung/probe has)
         uint32 world1Id; // "Movement" — rootable, default Trial protocol
         uint32 world2Id; // "Venturi" — not rootable, Trial bar 600/100/0
         // ---- World 3 "Jumping" (rootable=false) — the JUMP verb world -------
@@ -59,24 +100,14 @@ library WorldBuilder {
         // funded recipe (test_jump_funded) — same keccak("track", salt) strides
         // and full-hurdle-row geometry, so registered tracks match the measured.
         uint256 jumpR0; // R0 single-hurdle corridor (port of JumpSim._buildR0)
-        uint256 hurdle71; // hurdle ladder nJ=6 salt 0x71
-        uint256 hurdle7A; // hurdle ladder nJ=7 salt 0x7A
-        uint256 hurdle33; // hurdle ladder nJ=8 salt 0x33
-        uint256 jumpTrial; // hurdle ladder nJ=6 salt 0xBA — Trial, never a rung
-        uint32 world3Id; // "Jumping" — not rootable, Trial bar 600 MEASURED/100/0
+        uint256[2] w3Lessons; // FlowTracks HJ1 / HJ2 lessons (hurdle rows in flow junction blocks)
+        uint256 w3TrialDraws; // pooled W3 Trial size (KIND_HTRIAL)
+        uint32 world3Id; // "Jumping" — not rootable, PROMOTES to kind 3, JUMP head only (0x100)
         // ---- World 4 "Shooting" (rootable=false) — the SHOOT verb world -----
-        // Content is research/w3-shooting-world.md's curriculum (memo "w3" =
-        // this FOURTH world under the order ruling). Byte-identical ports of
-        // test/ShootingSim.t.sol: in-lane crate ladders sit the crate on the
-        // driving line (finding #37's content law) and crate walls span all
-        // three lanes.
         uint256 crateR0; // R0 single-crate corridor (port of _buildR0Crate)
-        uint256 crate71; // in-lane crate ladder nJ=6 salt 0x71
-        uint256 crate7A; // in-lane crate ladder nJ=7 salt 0x7A
-        uint256 wall8E; // crate wall nJ=6 salt 0x8E
-        uint256 wall97; // crate wall nJ=7 salt 0x97
-        uint256 shootTrial; // in-lane crate ladder nJ=8 salt 0xE2 — Trial, not a rung
-        uint32 world4Id; // "Shooting" — not rootable, Trial bar 700 MEASURED (breadth shooter 520-686 x40 rotating vs movement-only 773-1000; 40/40 vs 0/40 at 700)
+        uint256[2] w4Lessons; // FlowTracks CJ1 / CW lessons (fast-lane crate, crate walls)
+        uint256 w4TrialDraws; // pooled W4 Trial size (KIND_CTRIAL)
+        uint32 world4Id; // "Shooting" — not rootable, PROMOTES to kind 3, strafe-fire heads only (0x0F0)
         // ---- World 5 "Delivery" (rootable=false) — the CARRY verb world ------
         // Content is research/verb-frontier.md's CARRY verb (owner-greenlit
         // 2026-09-06) as measured by test/CarrySim.t.sol: contact pickup on an
@@ -259,8 +290,12 @@ library WorldBuilder {
     /// salts collide (0x0A == 0x0B == 0x0C byte-for-byte); this builder is the
     /// W2 Trial's source of layouts no rung draws.
     function buildVenturiRows(TrackManager tm, uint16 gooMask, uint8 sy) internal returns (uint256 id) {
+        id = tm.addTrack(13, 13, venturiTiles(gooMask, sy));
+    }
+
+    function venturiTiles(uint16 gooMask, uint8 sy) internal pure returns (bytes memory t) {
         uint8 W = 13;
-        bytes memory t = new bytes(169);
+        t = new bytes(169);
         for (uint256 i; i < 169; i++) t[i] = bytes1(uint8(0x11));
         for (uint256 x = 1; x <= 11; x++) {
             _set(t, W, x, 1, 0x10);
@@ -274,7 +309,32 @@ library WorldBuilder {
         for (uint256 k; k < 9; k++) if ((gooMask >> k) & 1 == 1) _set(t, W, 10, 2 + k, 0x12);
         _set(t, W, 1, sy, 0x18);
         _set(t, W, 11, 6, 0x14);
-        id = tm.addTrack(W, 13, t);
+    }
+
+    /// W2 venturi-family POOL (research/campaign-trials.md §2): draw s is the
+    /// layout mask = r % 512, start row 5 + (r >> 9) % 3 with
+    /// r = keccak256("w2venturi", uint256 s); keeps distinct tiles none of which
+    /// is excluded. Returns the ids and the running exclusion list (so the
+    /// Trial pool can also exclude the probe pool).
+    function venturiPool(TrackManager tm, uint256 seed0, uint256 n, bytes32[] memory exclude)
+        internal
+        returns (uint256[] memory ids, bytes32[] memory seen)
+    {
+        ids = new uint256[](n);
+        seen = new bytes32[](exclude.length + n);
+        for (uint256 i; i < exclude.length; i++) seen[i] = exclude[i];
+        uint256 m = exclude.length;
+        uint256 got;
+        for (uint256 s = seed0; got < n; s++) {
+            uint256 r = uint256(keccak256(abi.encodePacked("w2venturi", s)));
+            bytes memory t = venturiTiles(uint16(r % 512), uint8(5 + (r >> 9) % 3));
+            bytes32 hsh = keccak256(abi.encodePacked(uint8(13), uint8(13), t));
+            bool dup;
+            for (uint256 i; i < m && !dup; i++) dup = seen[i] == hsh;
+            if (dup) continue;
+            seen[m++] = hsh;
+            ids[got++] = tm.addTrack(13, 13, t);
+        }
     }
 
     // ---------------------------------------------- verb-world track builders
@@ -613,118 +673,203 @@ library WorldBuilder {
         id = tm.addTrack(w, h, t);
     }
 
+    // ------------------------------------------------- the pre-2026-09-30 W1
+    /// The retired W1/W2 content (ROOKIE -> 1J -> 3J -> the 6-ladder pool ->
+    /// venturi 0x0A/0x0B, Trial = the lead-in 7J ladder; W2 Trial venturi 0x0C),
+    /// kept ONLY so the historical research harnesses (W1TrialGrindSim,
+    /// W1StarterLineSim, W2StarterLineSim) still build their measured tracks.
+    /// Not registered anywhere: ROOKIE's up-going corridors alias the ladder
+    /// lanes with the opposite action (research/campaign-trials.md §3.1).
+    struct Legacy {
+        uint256 rookie;
+        uint256 t1j;
+        uint256 t3j;
+        uint256[6] pool;
+        uint256 venturiA;
+        uint256 venturiB;
+        uint256 venturi2D;
+        uint256 trial1;
+        uint256 trial2;
+    }
+
+    function legacyW1(TrackManager tm) internal returns (Legacy memory L) {
+        (uint8 w, uint8 h, bytes memory tiles) = TrackData.ROOKIE();
+        L.rookie = tm.addTrack(w, h, tiles);
+        L.t1j = _buildLadder(tm, 1, 0xA1);
+        L.t3j = _buildLadder(tm, 3, 0xB2);
+        for (uint256 i; i < 6; i++) L.pool[i] = _buildLadder(tm, uint8(6 + (i % 3)), uint8(0x60 + i * 7));
+        L.venturiA = _buildVenturi(tm, 0x0A);
+        L.venturiB = _buildVenturi(tm, 0x0B);
+        L.venturi2D = _buildVenturi(tm, 0x2D);
+        L.trial1 = buildLeadLadder(tm, 7, 0x21, 4);
+        L.trial2 = _buildVenturi(tm, 0x0C);
+    }
+
+    // ------------------------------------------------ W1 / W2 (gated worlds)
+    /// World 1 "Movement" (rootable) — the FLOW curriculum (owner rulings
+    /// 2026-09-30 #1-#2, research/campaign-trials.md §3): four rung lessons,
+    /// each a FlowTracks draw that teaches ONE part of junction reading —
+    /// J1 (a speed-2 vs road junction), TURNS (lead-in corridors + corners, no
+    /// junctions), J3 (three speed junctions), GOO (road vs goo junctions) —
+    /// graduated in that order on probes of FRESH family draws (8-draw pools,
+    /// tile-distinct from every rung). The Trial is a 16-draw pool of the
+    /// TRIAL family (lead-in, 5-7 mixed-texture junctions, 1-2 jogs: every
+    /// lesson at once, nothing else), per race <= ceil(1.3 x the draw's
+    /// optimal time), 7 of 8 to certify. MEASURED (twin, 60 held-out seeds per
+    /// line): curriculum buds certify 92-97% with every rung's fresh probe
+    /// still passing; single-rung memorizers 13/480 (the passes are brains that
+    /// pass every rung's probe too — lucky generalists, not track memory).
+    function _buildW1(TrackManager tm, WorldCampaign wc, BuildResult memory r) internal {
+        r.w1Rungs[0] = FlowTracks.add(tm, FlowTracks.KIND_J1, W1_J1_SEED);
+        r.w1Rungs[1] = FlowTracks.add(tm, FlowTracks.KIND_TURNS, W1_TURNS_SEED);
+        r.w1Rungs[2] = FlowTracks.add(tm, FlowTracks.KIND_J3, W1_J3_SEED);
+        r.w1Rungs[3] = FlowTracks.add(tm, FlowTracks.KIND_GOO, W1_GOO_SEED);
+        uint256[] memory rungs = new uint256[](4);
+        bytes32[] memory trained = new bytes32[](4);
+        uint8[4] memory kinds = [FlowTracks.KIND_J1, FlowTracks.KIND_TURNS, FlowTracks.KIND_J3, FlowTracks.KIND_GOO];
+        uint256[4] memory seeds = [W1_J1_SEED, W1_TURNS_SEED, W1_J3_SEED, W1_GOO_SEED];
+        for (uint256 i; i < 4; i++) {
+            rungs[i] = r.w1Rungs[i];
+            (uint8 w, uint8 h, bytes memory t) = FlowTracks.tiles(kinds[i], seeds[i]);
+            trained[i] = FlowTracks.hashOf(w, h, t);
+        }
+        uint256[][] memory pools = new uint256[][](4);
+        for (uint256 i; i < 4; i++) {
+            pools[i] = FlowTracks.distinctPool(tm, kinds[i], PROBE_SEED0, PROBE_POOL, trained, 64);
+        }
+        uint256[] memory trial = FlowTracks.distinctPool(tm, FlowTracks.KIND_TRIAL, TRIAL_SEED0, TRIAL_POOL, trained, 64);
+        r.w1TrialDraws = trial.length;
+        // the legacy trialTrack field names the pool's first draw (UI preview);
+        // certification runs on the whole pool (setTrialPool).
+        r.world1Id = wc.registerWorldFull(rungs, trial[0], true, W1_TRIAL_BAR_X10, 100, 0);
+        wc.setCurriculum(r.world1Id, pools, new uint64[](0), gate());
+        wc.setTrialPool(r.world1Id, trial, W1_TRIAL_MULT_BPS, W1_TRIAL_NEED);
+    }
+
+    /// World 2 "Venturi" (NOT rootable — buds branch in from certified W1
+    /// buds, finding #25). Rungs: the three DISTINCT venturi layouts (0x0B was a
+    /// byte-identical re-draw of 0x0A and is dropped). The venturi family is ONE
+    /// lesson for a local-observation brain (research/campaign-trials.md §2.3:
+    /// the east goo never touches the driving line; the optimal time depends only
+    /// on the start row), so the three rungs share one 8-layout probe pool and
+    /// the pooled Trial is 16 more layouts none of which is a rung or a probe
+    /// (tile-checked on chain). MEASURED (twin, W1-certified buds of every
+    /// line): 94-100% certify; one-rung memorizers ~15% (a venturi driver IS a
+    /// venturi generalist — flagged, research §2.3).
+    function _buildW2(TrackManager tm, WorldCampaign wc, BuildResult memory r) internal {
+        r.venturiA = _buildVenturi(tm, 0x0A);
+        r.venturiE = _buildVenturi(tm, 0x0E);
+        r.venturi2D = _buildVenturi(tm, 0x2D);
+        uint256[] memory rungs = new uint256[](3);
+        rungs[0] = r.venturiA;
+        rungs[1] = r.venturiE;
+        rungs[2] = r.venturi2D;
+        bytes32[] memory trained = new bytes32[](3);
+        for (uint256 i; i < 3; i++) {
+            (uint8 w, uint8 h,, bytes memory t,,) = tm.getTrack(rungs[i]);
+            trained[i] = keccak256(abi.encodePacked(w, h, t));
+        }
+        (uint256[] memory probe, bytes32[] memory seen) = venturiPool(tm, PROBE_SEED0, PROBE_POOL, trained);
+        (uint256[] memory trial,) = venturiPool(tm, TRIAL_SEED0, TRIAL_POOL, seen);
+        r.w2TrialDraws = trial.length;
+        uint256[][] memory pools = new uint256[][](3);
+        for (uint256 i; i < 3; i++) pools[i] = probe;
+        r.world2Id = wc.registerWorldFull(rungs, trial[0], false, 600, 100, 0);
+        wc.setCurriculum(r.world2Id, pools, new uint64[](0), gate());
+        wc.setTrialPool(r.world2Id, trial, W2_TRIAL_MULT_BPS, W2_TRIAL_NEED);
+    }
+
+    // ------------------------------------------ W3 / W4 (verb worlds, PROMOTED)
+    uint256 internal constant W3_HJ1_SEED = 0;
+    uint256 internal constant W3_HJ2_SEED = 9;
+    uint256 internal constant W4_CJ1_SEED = 9;
+    uint256 internal constant W4_CW_SEED = 6;
+    uint16 internal constant VERB_MAX_TICKS = 40;
+    uint16 internal constant W3_TRIAL_MULT_BPS = 13_000;
+    uint8 internal constant W3_TRIAL_NEED = 7;
+    uint16 internal constant W4_TRIAL_MULT_BPS = 13_000;
+    uint8 internal constant W4_TRIAL_NEED = 7;
+
+    /// A gated verb world: R0 corridor + two FlowTracks lessons, probe pools of
+    /// fresh lesson-family draws (R0 probes on the first lesson's family), the
+    /// pooled Trial, and the BRAIN SPEC — buds are promoted kind 2 -> 3 on
+    /// budding and train only the verb head (`mask`), so the W1 driving they
+    /// branch in with is preserved byte-exact.
+    function _verbWorld(
+        TrackManager tm,
+        WorldCampaign wc,
+        uint256 r0,
+        uint8[2] memory kinds,
+        uint256[2] memory lessons,
+        uint8 trialKind,
+        uint16 mult,
+        uint8 need,
+        uint16 mask
+    ) internal returns (uint32 worldId, uint256 draws) {
+        uint256[] memory rungs = new uint256[](3);
+        rungs[0] = r0;
+        rungs[1] = lessons[0];
+        rungs[2] = lessons[1];
+        bytes32[] memory trained = new bytes32[](3);
+        for (uint256 i; i < 3; i++) {
+            (uint8 w, uint8 h,, bytes memory t,,) = tm.getTrack(rungs[i]);
+            trained[i] = keccak256(abi.encodePacked(w, h, t));
+        }
+        uint256[][] memory pools = new uint256[][](3);
+        pools[1] = FlowTracks.distinctPool(tm, kinds[0], PROBE_SEED0, PROBE_POOL, trained, 64);
+        pools[0] = pools[1];
+        pools[2] = FlowTracks.distinctPool(tm, kinds[1], PROBE_SEED0, PROBE_POOL, trained, 64);
+        uint256[] memory trial = FlowTracks.distinctPool(tm, trialKind, TRIAL_SEED0, TRIAL_POOL, trained, 64);
+        draws = trial.length;
+        // a 40-tick budget: every verb draw's optimal finish is <= ~24 ticks, and
+        // a kind-3 DNF at the default 100 ticks costs ~12.6M gas (MEASURED)
+        worldId = wc.registerWorldFull(rungs, trial[0], false, 700, 100, VERB_MAX_TICKS);
+        wc.setCurriculum(worldId, pools, new uint64[](0), verbGate());
+        wc.setTrialPool(worldId, trial, mult, need);
+        wc.setBrainSpec(worldId, 3, mask);
+    }
+
+    /// World 3 "Jumping" (NOT rootable — owner ruling 2026-09-30 #4, research/
+    /// campaign-trials.md §6): buds branch in from a certified W1 bud and are
+    /// PROMOTED to kind 3 (QBrainLib promoteHeads: trunk + movement columns
+    /// byte-exact, the new verb columns 0); training raises ONLY the JUMP
+    /// column (nnTrainMask 0x100). Content moved onto the W1 FLOW family (the
+    /// junction blocks the W1 driver already reads) with a full hurdle row
+    /// mid-stride: R0 corridor, HJ1, HJ2; the Trial is a pool of HTRIAL draws.
+    function _buildW3(TrackManager tm, WorldCampaign wc, BuildResult memory r) internal {
+        r.jumpR0 = _buildR0Hurdle(tm);
+        r.w3Lessons[0] = FlowTracks.add(tm, FlowTracks.KIND_HJ1, W3_HJ1_SEED);
+        r.w3Lessons[1] = FlowTracks.add(tm, FlowTracks.KIND_HJ2, W3_HJ2_SEED);
+        (r.world3Id, r.w3TrialDraws) = _verbWorld(
+            tm, wc, r.jumpR0, [FlowTracks.KIND_HJ1, FlowTracks.KIND_HJ2], r.w3Lessons, FlowTracks.KIND_HTRIAL,
+            W3_TRIAL_MULT_BPS, W3_TRIAL_NEED, 0x100
+        );
+    }
+
+    /// World 4 "Shooting" (NOT rootable): the same branch-in, promote to kind 3,
+    /// strafe-fire heads only (nnTrainMask 0x0F0). R0 crate corridor, CJ1 (a
+    /// crate in the fast lane), CW (crate walls); Trial pool of CTRIAL draws.
+    function _buildW4(TrackManager tm, WorldCampaign wc, BuildResult memory r) internal {
+        r.crateR0 = _buildR0Crate(tm);
+        r.w4Lessons[0] = FlowTracks.add(tm, FlowTracks.KIND_CJ1, W4_CJ1_SEED);
+        r.w4Lessons[1] = FlowTracks.add(tm, FlowTracks.KIND_CW, W4_CW_SEED);
+        (r.world4Id, r.w4TrialDraws) = _verbWorld(
+            tm, wc, r.crateR0, [FlowTracks.KIND_CJ1, FlowTracks.KIND_CW], r.w4Lessons, FlowTracks.KIND_CTRIAL,
+            W4_TRIAL_MULT_BPS, W4_TRIAL_NEED, 0x0F0
+        );
+    }
+
     // --------------------------------------------------------- build + wire
     /// Builds every track and registers both worlds. Call ONCE per fresh
     /// TrackManager/WorldCampaign pair (each call mints fresh trackIds and
     /// worldIds; calling twice on the same pair just creates a second,
     /// independent pair of worlds).
     function build(TrackManager tm, WorldCampaign wc) internal returns (BuildResult memory r) {
-        // ---- shared content -------------------------------------------
-        (uint8 w, uint8 h, bytes memory tiles) = TrackData.ROOKIE();
-        r.rookie = tm.addTrack(w, h, tiles);
-        r.t1j = _buildLadder(tm, 1, 0xA1);
-        r.t3j = _buildLadder(tm, 3, 0xB2);
-        for (uint256 i; i < 6; i++) {
-            r.pool[i] = _buildLadder(tm, uint8(6 + (i % 3)), uint8(0x60 + i * 7));
-        }
-        // built ONCE, shared by both worlds' rung lists (finding #24 M4 rung
-        // for world 1, finding #25 "W2D" rungs 0/1 for world 2)
-        r.venturiA = _buildVenturi(tm, 0x0A);
-        r.venturiB = _buildVenturi(tm, 0x0B);
-        // world-2-only content
-        r.venturiE = _buildVenturi(tm, 0x0E);
-        r.venturi2D = _buildVenturi(tm, 0x2D);
-        // Trial tracks — NEVER rungs (WorldCampaign._register enforces this)
-        // W1: the 0x21 7J ladder behind a 4-cell lead-in corridor (2026-09-28
-        // luck-proofing — the bare ladder let single-rung memorizers certify).
-        r.trial1 = buildLeadLadder(tm, 7, 0x21, 4);
-        r.trial2 = _buildVenturi(tm, 0x0C);
+        _buildW1(tm, wc, r);
+        _buildW2(tm, wc, r);
 
-        // ---- World 1 "Movement" -----------------------------------------
-        // rootable: ROOKIE -> 1J -> 3J -> the 6-ladder GRR pool -> the 2
-        // line-spread (venturi) M4 rungs. Trial = the lead-in 7J ladder,
-        // never trained, bar W1_TRIAL_BAR_X10 / DNF 100 / engine ticks.
-        // LUCK-PROOFED 2026-09-28 (research/inverted-ghost.md §11,
-        // test/W1TrialGrindSim.t.sol, 8 seeds x 40 rotating-seed Trials):
-        // on the old bare 7J ladder (bar 650) single-rung TABULAR memorizers
-        // certified — 3J 5/8 seeds, 6J 4/8, 7J 3/8, 8J 4/8 — and no bar
-        // separated them (memorizer best mean 368 < curriculum worst 627).
-        // Every lead-in cell is a ROOKIE/venturi state no ladder contains:
-        // all 48 single-rung memorizers (3J/6J/7J/8J/ROOKIE/venturi x 8)
-        // pass 0 of 1920 attempts at any bar <= 800 (best mean 803), BLIND
-        // 0; the curriculum certifies 7 of 8 seeds 40/40 at 700 (worst
-        // 661; the 8th fails the old trial too).
-        uint256[] memory rungs1 = new uint256[](11);
-        rungs1[0] = r.rookie;
-        rungs1[1] = r.t1j;
-        rungs1[2] = r.t3j;
-        for (uint256 i; i < 6; i++) {
-            rungs1[3 + i] = r.pool[i];
-        }
-        rungs1[9] = r.venturiA;
-        rungs1[10] = r.venturiB;
-        r.world1Id = wc.registerWorldFull(rungs1, r.trial1, true, W1_TRIAL_BAR_X10, 100, 0);
-
-        // ---- World 2 "Venturi" --------------------------------------------
-        // NOT rootable (buds must branch in from a certified world-1 bud —
-        // finding #25 "the branch-and-raise path"). The W2D 4-rung venturi
-        // ladder, Trial bar 600 (mastery-calibrated for this family, finding
-        // #25), DNF 100, engine-default tick budget.
-        uint256[] memory rungs2 = new uint256[](4);
-        rungs2[0] = r.venturiA;
-        rungs2[1] = r.venturiB;
-        rungs2[2] = r.venturiE;
-        rungs2[3] = r.venturi2D;
-        r.world2Id = wc.registerWorldFull(rungs2, r.trial2, false, 600, 100, 0);
-
-        // ---- World 3 "Jumping" ------------------------------------------
-        // NOT rootable (a JUMP-verb world — buds are promoted kind-3 brains
-        // that branch in from a certified movement bud, raising only the jump
-        // column). Rungs = R0 single-hurdle corridor then the funded recipe's
-        // 3-track hurdle-ladder rotation (JumpSim.test_jump_funded salts 0x71/
-        // 0x7A/0x33, nJ 6/7/8). Trial = a fresh hurdle-ladder draw (salt 0xBA,
-        // nJ=6 — the funded run's mastered-class eval h1eval2), never a rung.
-        // Bar 600 is MEASURED (2026-09-05, #32 grind protocol: 40 rotating-seed
-        // attempts each on the 0xBA trial track). A funded jumper scores 395-552
-        // and passes 40/40 at 600, while a movement-only PROMOTED pet is flat
-        // 1000 x40 (jump-required geometry is physically ungrindable). The gap
-        // (552 vs 1000) is total; 600 sits well inside it. The prior 550 DRAFT
-        // would have falsely clipped 2/40 funded runs — 600 restores 40/40.
-        // All W3 tracks are NEW — none is shared with W1/W2.
-        r.jumpR0 = _buildR0Hurdle(tm);
-        r.hurdle71 = _buildHurdleLadder(tm, 6, 0x71);
-        r.hurdle7A = _buildHurdleLadder(tm, 7, 0x7A);
-        r.hurdle33 = _buildHurdleLadder(tm, 8, 0x33);
-        r.jumpTrial = _buildHurdleLadder(tm, 6, 0xBA);
-        uint256[] memory rungs3 = new uint256[](4);
-        rungs3[0] = r.jumpR0;
-        rungs3[1] = r.hurdle71;
-        rungs3[2] = r.hurdle7A;
-        rungs3[3] = r.hurdle33;
-        r.world3Id = wc.registerWorldFull(rungs3, r.jumpTrial, false, 600, 100, 0);
-
-        // ---- World 4 "Shooting" -----------------------------------------
-        // NOT rootable (a SHOOT-verb world; same branch-in-and-raise path,
-        // masking the fire columns). Rungs = R0 single-crate corridor, the two
-        // in-lane crate ladders (ShootingSim salts 0x71/0x7A, nJ 6/7 — DIFFERENT
-        // tracks from W3's same-salt hurdle ladders: different builder), then
-        // two crate walls (salts 0x8E/0x97, nJ 6/7). Trial = a fresh in-lane
-        // crate-ladder draw (salt 0xE2, nJ=8 — the measured mastered-class draw
-        // from test_w3_draw_variance), never a rung. Bar 650 is DRAFT (strong
-        // band 508-717 rotating). All W4 tracks are NEW.
-        r.crateR0 = _buildR0Crate(tm);
-        r.crate71 = _buildCrateLadder(tm, 6, 0x71);
-        r.crate7A = _buildCrateLadder(tm, 7, 0x7A);
-        r.wall8E = _buildCrateWall(tm, 6, 0x8E);
-        r.wall97 = _buildCrateWall(tm, 7, 0x97);
-        r.shootTrial = _buildCrateLadder(tm, 8, 0xE2);
-        uint256[] memory rungs4 = new uint256[](5);
-        rungs4[0] = r.crateR0;
-        rungs4[1] = r.crate71;
-        rungs4[2] = r.crate7A;
-        rungs4[3] = r.wall8E;
-        rungs4[4] = r.wall97;
-        r.world4Id = wc.registerWorldFull(rungs4, r.shootTrial, false, 700, 100, 0);
+        _buildW3(tm, wc, r);
+        _buildW4(tm, wc, r);
 
         // ---- World 5 "Delivery" ------------------------------------------
         // NOT rootable (a CARRY-verb world; branch-in from a certified

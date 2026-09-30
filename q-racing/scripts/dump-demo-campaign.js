@@ -22,7 +22,7 @@
 const fs = require('fs');
 const path = require('path');
 const ROOT = path.join(__dirname, '..');
-const dep = JSON.parse(fs.readFileSync(path.join(ROOT, 'ui/deployment.json'), 'utf8'));
+const dep = JSON.parse(fs.readFileSync(process.env.DEP || path.join(ROOT, 'ui/deployment.json'), 'utf8'));
 const RPC_URL = process.env.RPC || 'http://127.0.0.1:8547';
 // reuse the UI's ABI codec (ui/rpc.js) so the dump decodes exactly like the app
 const src = fs.readFileSync(path.join(ROOT, 'ui/rpc.js'), 'utf8');
@@ -57,7 +57,30 @@ const hex = (u8) => Array.from(u8).map(b => b.toString(16).padStart(2, '0')).joi
       const [spec] = await ethCall(dep.worldLoops, '4dbcc552', ['uint32'], [w], ['tuple(uint8,uint8,uint8,uint8,bool,uint8,uint8,uint8,uint8,uint8,uint8,uint8,uint8,uint16)']);
       daily = spec.map((v) => (typeof v === 'bigint' ? Number(v) : v));
     }
-    worlds.push({ id: w, rungs: rungs.map(Number), trial: Number(trial), rootable, live, bar, dnf, maxTicks, mode: m, daily });
+    // the probe-gated curriculum (2026-09-30): gate, per-rung probe pools,
+    // prerequisites, the pooled Trial, the brain spec (packed id<<16 | optimal)
+    const [gate, trialDraws, trialMult, trialNeed, promoteTo, trainMask] = await ethCall(WC, 'cc6cf5c7', ['uint32'], [w],
+      ['tuple(uint8,uint8,uint8,uint8,uint16,uint32)', 'uint256', 'uint16', 'uint8', 'uint8', 'uint16']);
+    const unpack = (e) => ({ id: Number(BigInt(e) >> 16n), opt: Number(BigInt(e) & 0xFFFFn) });
+    let pools = null, prereqs = null, trialPool = null;
+    if (Number(gate[0]) > 0) {
+      pools = [];
+      for (let i = 0; i < rungs.length; i++) {
+        const [pp] = await ethCall(WC, '9bd0d15c', ['uint32', 'uint256'], [w, i], ['uint256[]']);
+        pools.push(pp.map(unpack));
+      }
+      [prereqs] = await ethCall(WC, '3012de6c', ['uint32'], [w], ['uint64[]']);
+      prereqs = prereqs.map(Number);
+      pools.flat().forEach(e => trackIds.add(e.id));
+    }
+    if (Number(trialDraws) > 0) {
+      const [tp] = await ethCall(WC, '45aef2f5', ['uint32'], [w], ['uint256[]']);
+      trialPool = tp.map(unpack);
+      trialPool.forEach(e => trackIds.add(e.id));
+    }
+    worlds.push({ id: w, rungs: rungs.map(Number), trial: Number(trial), rootable, live, bar, dnf, maxTicks, mode: m, daily,
+      gate: Number(gate[0]) > 0 ? gate.map(Number) : null, pools, prereqs, trialPool,
+      trialMult: Number(trialMult), trialNeed: Number(trialNeed), promoteTo: Number(promoteTo), trainMask: Number(trainMask) });
     rungs.forEach(t => trackIds.add(Number(t))); trackIds.add(Number(trial));
   }
   const chapters = [];

@@ -10,6 +10,7 @@ import {WorldRegistry} from "../src/WorldRegistry.sol";
 import {MockCDT} from "../src/MockCDT.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {TrackData} from "../script/TrackData.sol";
+import {CurriculumLib} from "../src/CurriculumLib.sol";
 
 contract WorldCampaignTest is Test {
     TrackManager tm;
@@ -19,7 +20,7 @@ contract WorldCampaignTest is Test {
     MockCDT cdt;
     address constant REV = address(0xD15); // revenue distributor sink
     uint256 rung; // rookie track, the world's single curriculum rung
-    uint256 trialTrack; // same layout re-added under a new id: never-trained BY ID,
+    uint256 trialTrack; // ROOKIE with the goo cell paved: never-trained BY TILES,
         // easy enough that a raised tabular bud certifies (the pass path)
     uint32 w1; // rootable entry world
     uint32 w2; // non-rootable (buds must come from certified buds)
@@ -34,7 +35,11 @@ contract WorldCampaignTest is Test {
         engine.setCaller(address(wc), true);
         (uint8 w, uint8 h, bytes memory tiles) = TrackData.ROOKIE();
         rung = tm.addTrack(w, h, tiles);
-        trialTrack = tm.addTrack(w, h, tiles);
+        // the trial must differ from every rung BY TILES (the 2026-09-30 tile
+        // guard): ROOKIE with its goo cell paved — the same easy layout.
+        bytes memory t2 = bytes.concat(tiles);
+        t2[3 * 9 + 5] = bytes1(uint8(0x10));
+        trialTrack = tm.addTrack(w, h, t2);
         uint256[] memory rungs = new uint256[](1);
         rungs[0] = rung;
         w1 = wc.registerWorld(rungs, trialTrack, true);
@@ -100,10 +105,10 @@ contract WorldCampaignTest is Test {
         // slot bounds
         vm.expectRevert(WorldCampaign.BadSlot.selector);
         wc.budFromPet(w1, 9, petId, 1);
-        // trial track must not be a rung
+        // trial track must not be a rung (the tile guard refuses it first)
         uint256[] memory badRungs = new uint256[](1);
         badRungs[0] = trialTrack;
-        vm.expectRevert(WorldCampaign.BadWorld.selector);
+        vm.expectRevert(abi.encodeWithSelector(CurriculumLib.DuplicateTiles.selector, trialTrack));
         wc.registerWorld(badRungs, trialTrack, true);
 
         // rebirth overwrites: races reset, certified cleared
@@ -186,14 +191,21 @@ contract WorldCampaignTest is Test {
     /// (3x6). Driving down auto-picks-up then auto-drops (EV_DELIVER). Trivial
     /// enough that a lightly-trained tabular bud delivers through wc.train/trial.
     function _corridor() internal returns (uint256 id) {
-        uint8 w = 3; uint8 h = 6;
+        return _corridorN(6);
+    }
+
+    /// h == 7 adds one road cell before the finish: the trial twin, same
+    /// deliveries, DIFFERENT tiles (the 2026-09-30 tile guard).
+    function _corridorN(uint8 h) internal returns (uint256 id) {
+        uint8 w = 3;
         bytes memory t = new bytes(uint256(w) * h);
         for (uint256 i; i < t.length; i++) t[i] = bytes1(WALL);
         _set(t, w, 1, 1, START);
         _set(t, w, 1, 2, ITEM);
         _set(t, w, 1, 3, DEPOT);
         _set(t, w, 1, 4, ITEM);
-        _set(t, w, 1, 5, FIN);
+        if (h == 7) _set(t, w, 1, 5, 0x10);
+        _set(t, w, 1, h - 1, FIN);
         id = tm.addTrack(w, h, t);
     }
 
@@ -207,7 +219,7 @@ contract WorldCampaignTest is Test {
     /// Register an EVENT_COUNT carry world with a given trial bar; returns worldId.
     function _carryWorld(uint32 bar) internal returns (uint32 world) {
         uint256 r = _corridor();
-        uint256 tr = _corridor();
+        uint256 tr = _corridorN(7);
         uint256[] memory rungs = new uint256[](1);
         rungs[0] = r;
         world = wc.registerWorldMode(rungs, tr, true, bar, 100, 44, _carryMode());

@@ -1920,6 +1920,13 @@ const RPC = (() => {
         CHAIN.setBrainKind(id, kind, seed >>> 0);
         return CHAIN.getNNBrain(id).kind;
       },
+      // Dev hook: load an NN brain (kind + weight words) onto any chain car id
+      // — e.g. a campaign bud, to exercise the probe-gated curriculum UI.
+      setNNBrain(id, kind, words) {
+        CHAIN.setBrainKind(BigInt(id), kind, 1);
+        CHAIN.setNNBrainWeights(BigInt(id), words.map(BigInt));
+        return CHAIN.getNNBrain(BigInt(id)).kind;
+      },
       expireGhostSeed() {
         if (S.ghostCommit && S.ghostCommit.pending) { S.ghostCommit.seedExpired = true; save(); }
       },

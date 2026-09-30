@@ -1025,3 +1025,26 @@ view.
 Append under the dated section headers above; keep provenance (owner
 ruling vs suggestion vs measured finding) on every line. When an item
 ships, strike it here with a pointer to the commit/spec.
+
+## 2026-09-30 — probe-gated curriculum, W1 flow family, W2/W3/W4 (campaign-trials.md)
+
+- ON CHAIN (WorldCampaign + external CurriculumLib): setCurriculum / probe /
+  rungState / setTrialPool / setBrainSpec; rung locks, prerequisites,
+  rehearsal 1-in-4, alpha 3,125 after the first graduation, pooled Trials,
+  promotion to kind 3 with head-only masks, the TILE guard on every trial /
+  pool track. Legacy (unconfigured) worlds byte-exact.
+- W1 rebuilt on script/FlowTracks.sol (down/east flow junction tracks): the
+  old ROOKIE / ladder / venturi rungs are mutually contradictory for a local
+  observer (oracle local policy DNFs ROOKIE). WorldBuilder.legacyW1 keeps
+  the retired tracks for the historical sims only.
+- Engine twin (scratchpad qeng.c): byte-exact solo kind-2 race + TD pass;
+  pinned by test/TwinParitySim.t.sol, test/WorldCampaignGate.t.sol (goldens
+  computed by the twin) and test/CampaignPathSim.t.sol (log-for-log).
+- UI (ui/campaign.js) + demo (demo/net-campaign.js mirror): rung lock /
+  graduation badges, 🔬 Probe button + per-race result modal (from the
+  Probe event's steps[]/bars[]), rehearsal note, "try the Trial" prompt,
+  pooled-Trial wording. demo/campaign-data.js regenerated from a local
+  deploy (scripts/dump-demo-campaign.js now dumps gates / pools).
+- FLAGS: W2 memorizers ~15% are inherent (one-lesson family); W2 erases W1
+  driving so W3/W4 branch from W1; DailyDifficultySim.t.sol does not compile
+  on the merged tree (other lane).

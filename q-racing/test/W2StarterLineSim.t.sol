@@ -45,6 +45,7 @@ contract W2StarterLineSim is Test {
     QRaceEngine engine;
     WorldCampaign wc;
     WorldBuilder.BuildResult r;
+    WorldBuilder.Legacy L;
     uint256[] cands;
     string[] candName;
     uint32[] candBar;
@@ -72,13 +73,14 @@ contract W2StarterLineSim is Test {
         engine.setCaller(address(this), true);
         engine.setCaller(address(wc), true);
         r = WorldBuilder.build(tm, wc);
+        L = WorldBuilder.legacyW1(tm);
         maxAtt = uint32(vm.envOr("W2S_ATT", uint256(40)));
-        rungs.push(r.venturiA);
-        rungs.push(r.venturiB);
+        rungs.push(L.venturiA);
+        rungs.push(L.venturiB);
         rungs.push(r.venturiE);
-        rungs.push(r.venturi2D);
+        rungs.push(L.venturi2D);
         uint32 bar = uint32(vm.envOr("W2S_BAR", uint256(600)));
-        _cand(r.trial2, "OLD", bar);
+        _cand(L.trial2, "OLD", bar);
         _extraCands(bar);
     }
 

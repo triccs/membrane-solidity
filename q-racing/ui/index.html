@@ -78,6 +78,10 @@
   .btn.mint { background: var(--mint); }
   .btn.amber { background: var(--amber); }
   .btn.cyan { background: var(--cyan); }
+  .btn.violet { background: var(--violet); }
+  .btn.pulse { animation: trialPulse 1.4s ease-in-out infinite; }
+  @keyframes trialPulse { 0%, 100% { box-shadow: 0 0 0 0 rgba(255,201,77,.0); } 50% { box-shadow: 0 0 0 6px rgba(255,201,77,.35); } }
+  @media (prefers-reduced-motion: reduce) { .btn.pulse { animation: none; } }
   .btn.ghost { background: transparent; color: var(--ink); border: 1px solid var(--line); font-weight: 700; }
   .btn.small { padding: 8px 12px; font-size: 12.5px; border-radius: 10px; }
   .hint { margin-top: 10px; font-size: 12px; color: var(--ink-dim); line-height: 1.5; }
@@ -331,6 +335,10 @@
   .rung { background: var(--card2); color: var(--ink-dim); border: 1px solid var(--line); border-radius: 9px; padding: 6px 10px;
     font-weight: 800; font-size: 12px; cursor: pointer; font-family: inherit; }
   .rung.on { color: #0b1020; background: var(--violet); border-color: var(--violet); }
+  .rung.grad { color: var(--mint); border-color: var(--mint); }
+  .rung.lock { opacity: .55; cursor: not-allowed; }
+  .gradRow .chipTag { margin-right: 2px; }
+  .probeTbl th, .probeTbl td { text-align: left; padding: 2px 6px; border-bottom: 1px solid var(--line); }
   .kv { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; }
   .kv .stat .v { font-size: 16px; }
   .treeWrap { padding: 14px 16px; overflow-x: auto; }

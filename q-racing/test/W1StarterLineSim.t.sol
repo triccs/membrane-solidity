@@ -47,6 +47,7 @@ contract W1StarterLineSim is Test {
     QRaceEngine engine;
     WorldCampaign wc;
     WorldBuilder.BuildResult r;
+    WorldBuilder.Legacy L;
     uint256[] cands;
     string[] candName;
     uint32[] candBar;
@@ -64,10 +65,11 @@ contract W1StarterLineSim is Test {
         engine.setCaller(address(this), true);
         engine.setCaller(address(wc), true);
         r = WorldBuilder.build(tm, wc);
+        L = WorldBuilder.legacyW1(tm);
         maxAtt = uint32(vm.envOr("W1S_ATT", uint256(40)));
         maxRaces = uint32(vm.envOr("W1S_RACES", uint256(6000)));
         json = vm.readFile("script/data/genesis-stars.json");
-        _cand(r.trial1, "T6", WorldBuilder.W1_TRIAL_BAR_X10);
+        _cand(L.trial1, "T6", WorldBuilder.W1_TRIAL_BAR_X10);
         if (vm.envOr("W1S_T0", uint256(0)) == 1) _cand(WorldBuilder._buildLadder(tm, 7, 0x21), "T0", 700);
     }
 
@@ -202,8 +204,8 @@ contract W1StarterLineSim is Test {
     }
 
     function _later(uint256 i) internal view returns (uint256) {
-        if (i < 6) return r.pool[i];
-        return i == 6 ? r.venturiA : r.venturiB;
+        if (i < 6) return L.pool[i];
+        return i == 6 ? L.venturiA : L.venturiB;
     }
 
     /// The trial-as-you-go player on the registered W1 curriculum.
@@ -212,11 +214,11 @@ contract W1StarterLineSim is Test {
         u.open = cands.length;
         _trial(u); // frozen
         if (_stop(u)) return _done(u);
-        _gated(u, r.rookie, 360);
+        _gated(u, L.rookie, 360);
         if (!_stop(u)) _trial(u);
-        _gated(u, r.t1j, 360);
+        _gated(u, L.t1j, 360);
         if (!_stop(u)) _trial(u);
-        _gated(u, r.t3j, 1200);
+        _gated(u, L.t3j, 1200);
         if (!_stop(u)) _trial(u);
         while (!_stop(u)) {
             for (uint256 i; i < 8 && u.races < maxRaces; i++) _block(u, _later(i));
@@ -251,7 +253,7 @@ contract W1StarterLineSim is Test {
         uint32 walk = uint32(uint256(keccak256(abi.encodePacked("W1S.ctlwalk", which, s))));
         engine.setBrainKind(car, 2, walk);
         string[6] memory arms = ["BLIND", "MEM_3J", "MEM_P8J", "MEM_VA", "MEM_ROOK", "MEM_1J"];
-        uint256[6] memory trks = [0, r.t3j, r.pool[2], r.venturiA, r.rookie, r.t1j];
+        uint256[6] memory trks = [0, L.t3j, L.pool[2], L.venturiA, L.rookie, L.t1j];
         string memory arm = arms[which];
         uint256 line = vm.envOr("W1S_MEMLINE", uint256(9));
         if (line < 3 && which != 0) {
@@ -276,7 +278,7 @@ contract W1StarterLineSim is Test {
     function _frozen(uint256 line, uint256 s) internal {
         string[3] memory names = ["ladder", "ring", "balanced"];
         (uint256 car,) = _productBud(line, s);
-        uint256[12] memory t = [r.rookie, r.t1j, r.t3j, r.pool[0], r.pool[1], r.pool[2], r.pool[3], r.pool[4], r.pool[5], r.venturiA, r.venturiB, r.trial1];
+        uint256[12] memory t = [L.rookie, L.t1j, L.t3j, L.pool[0], L.pool[1], L.pool[2], L.pool[3], L.pool[4], L.pool[5], L.venturiA, L.venturiB, L.trial1];
         string memory line_ = string.concat("FZ|", names[line], "|", vm.toString(s), "|");
         for (uint256 i; i < 12; i++) {
             (uint32 m,) = this.evalOn(car, t[i], 90_000 + uint32(i));
@@ -299,11 +301,11 @@ contract W1StarterLineSim is Test {
     }
 
     function _rung(uint256 i) internal view returns (uint256) {
-        if (i == 0) return r.rookie;
-        if (i == 1) return r.t1j;
-        if (i == 2) return r.t3j;
-        if (i < 9) return r.pool[i - 3];
-        return i == 9 ? r.venturiA : r.venturiB;
+        if (i == 0) return L.rookie;
+        if (i == 1) return L.t1j;
+        if (i == 2) return L.t3j;
+        if (i < 9) return L.pool[i - 3];
+        return i == 9 ? L.venturiA : L.venturiB;
     }
 
     /// Exploration: product bud of line W1S_LINE trained block-by-block on the
@@ -339,7 +341,7 @@ contract W1StarterLineSim is Test {
                         _dumpW(u);
                         if (vm.envOr("W1S_EV", uint256(0)) == 1) {
                             (uint32 m0,) = this.evalOn(u.car, _rung(seq[i]), 70_000);
-                            (uint32 m1,) = this.evalOn(u.car, r.trial1, 70_000);
+                            (uint32 m1,) = this.evalOn(u.car, L.trial1, 70_000);
                             console2.log(string.concat("EV|", u.arm, "|", vm.toString(u.races), "|", vm.toString(m0), "|", vm.toString(m1)));
                         }
                     }
@@ -395,17 +397,17 @@ contract W1StarterLineSim is Test {
             total += u.races;
             u.races = 0;
             if (life == 0) _trial(u);
-            bool ok = _strictGated(u, r.rookie, 600) && u.races <= 480;
-            ok = ok && _strictGated(u, r.t1j, 600) && u.races <= 480;
+            bool ok = _strictGated(u, L.rookie, 600) && u.races <= 480;
+            ok = ok && _strictGated(u, L.t1j, 600) && u.races <= 480;
             console2.log(string.concat("LIFE|", u.arm, "|", vm.toString(s), "|", vm.toString(life), "|early|", ok ? "1" : "0", "|", vm.toString(u.races)));
             if (!ok) continue;
-            ok = _strictGated(u, r.t3j, 800);
+            ok = _strictGated(u, L.t3j, 800);
             console2.log(string.concat("LIFE|", u.arm, "|", vm.toString(s), "|", vm.toString(life), "|3J|", ok ? "1" : "0", "|", vm.toString(u.races)));
             if (!_stop(u)) _trial(u);
             // up to W1S_EXTRA more rounds: one more 40-race 3J block, re-Trial
             uint256 extra = vm.envOr("W1S_EXTRA", uint256(3));
             for (uint256 x; x < extra && !_stop(u); x++) {
-                _block(u, r.t3j);
+                _block(u, L.t3j);
                 _trial(u);
             }
             uint32 end = u.races + uint32(vm.envOr("W1S_POOL", uint256(0)));

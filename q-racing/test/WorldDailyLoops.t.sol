@@ -291,7 +291,8 @@ contract WorldDailyLoopsTest is Test {
         uint256 rung = _rookie();
         uint256[] memory rungs = new uint256[](1);
         rungs[0] = rung;
-        uint32 w = wc.registerWorld(rungs, _rookie(), true);
+        (uint8 pw, uint8 ph, bytes memory pt) = TrackData.ROOKIE_PAVED();
+        uint32 w = wc.registerWorld(rungs, tm.addTrack(pw, ph, pt), true); // tile-distinct trial
         wl.registerDaily(w, R, true);
         vm.expectRevert(WorldLoops.NoDailyMaze.selector);
         wl.rollDaily(w);
