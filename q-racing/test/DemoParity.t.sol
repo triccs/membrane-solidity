@@ -419,6 +419,13 @@ contract DemoParityTest is Test {
             _race(_one(2001), rookie, _train(900 + r * 137, 60, 130_000));
             _race(_one(2002), rookie, _train(700 + r * 137, 90, 0));
         }
+        _w1Evals(rookie, ladder, ring);
+    }
+
+    /// test_parity_w1_tabular's eval + multi-car + breed tail, in its own frame
+    /// (via_ir stack headroom: the one-function version sat 1 slot from
+    /// stack-too-deep depending on the compile set).
+    function _w1Evals(uint256 rookie, uint256 ladder, uint256 ring) internal {
         uint256[] memory four = _four(1001, 2001, 2002, 2003);
         QRaceEngine.RaceCfg memory c = _eval(4242, _eps(3, 6, 6, 6, 4));
         _race(four, rookie, c);
@@ -427,6 +434,12 @@ contract DemoParityTest is Test {
         c.seed = 8; c.bo3Duels = false; c.duelGame = 1; c.contentionMode = 1; c.meritTrace = true; _race(four, rookie, c);
         c.seed = 9; c.contentionMode = 0; c.noContactTiles = 2; c.opponentSense = true; _race(four, ladder, c);
         c.seed = 10; c.noContactTiles = 0; c.noLearnMask = 1; c.tierTag = 3; _race(four, ring, c);
+        _w1Multi(rookie, ladder);
+        _dumpAll(four);
+        _w1Breeds(rookie);
+    }
+
+    function _w1Multi(uint256 rookie, uint256 ladder) internal {
         // multi-car TRAINING race (shared duel + Q updates, D13 rotation off: ROOKIE is unequal)
         QRaceEngine.RaceCfg memory t = _train(31337, 40, 100_000);
         t.opponentSense = true;
@@ -434,7 +447,9 @@ contract DemoParityTest is Test {
         _race(_two(1001, 2001), rookie, t);
         t.seed = 31338; t.maxTicks = 30; t.decay = false; t.duelGame = 0;
         _race(_four(2001, 2002, 2003, 1001), ladder, t);
-        _dumpAll(four);
+    }
+
+    function _w1Breeds(uint256 rookie) internal {
         _breed(1001, 2001, 3001, 0xC0FFEE, 15, 40);
         _breed(2001, 2002, 3002, 12345, 0, 100);
         _dumpDuel(3001);
