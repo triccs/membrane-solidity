@@ -87,7 +87,7 @@ contract TDLearner is ILearner {
                 uint16 lastTileIdx = i == 0
                     ? uint16(uint256(int256(car.y)) * s.trk.w + uint256(int256(car.x)))
                     : car.histTile[i - 1];
-                reward = BrainLearner.actionReward(s, car, rank, lastTileIdx, car.histTile[i], car.hitWall, i, len);
+                reward = BrainLearner.actionReward(s, car, rank, lastTileIdx, car.histTile[i], BrainLearner.p1Wall(s, car), i, len);
             }
             reward += BrainLearner.eventReward(s, car, i, EV_SMASH);
             reward += BrainLearner.eventReward(s, car, i, EV_HIT);
@@ -177,7 +177,7 @@ contract TDLearner is ILearner {
                 uint16 lastTileIdx = i == 0
                     ? uint16(uint256(int256(car.y)) * s.trk.w + uint256(int256(car.x)))
                     : car.histTile[i - 1];
-                reward = BrainLearner.actionReward(s, car, rank, lastTileIdx, car.histTile[i], car.hitWall, i, len);
+                reward = BrainLearner.actionReward(s, car, rank, lastTileIdx, car.histTile[i], BrainLearner.p1Wall(s, car), i, len);
             }
             reward += BrainLearner.eventReward(s, car, i, EV_SMASH);
             reward += BrainLearner.eventReward(s, car, i, EV_HIT);

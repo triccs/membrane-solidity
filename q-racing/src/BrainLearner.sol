@@ -98,6 +98,20 @@ library BrainLearner {
         return (i < hist.length && hist[i] != 0) ? amt : int256(0);
     }
 
+    /// The P1 wall flag kinds 0/1/2 are paid with: the car's FINAL tick hitWall
+    /// stamped on every step (the parity-locked Rust quirk) — EXCEPT in an
+    /// EVENT_COUNT race (2026-09-30, research/dailies-difficulty.md §5.2). Event
+    /// races run to maxTicks with no finish, so they routinely END on a wall bump
+    /// (a car parked in a dead end), and P1 then charged -8 to EVERY step of the
+    /// race — the pickup and the delivery included — at random from race to
+    /// race. Measured on the W5 lane ladders (byte-exact JS engine, 24 Genesis
+    /// NN buds, 2400 races): 20-21/24 certify with the stamp, 24/24 (48/48 at 48
+    /// buds; tabular 12/12; W6 farm unchanged 12/12) without it. FINISH_ORDER /
+    /// ELIMINATION races keep P1 byte-exact.
+    function p1Wall(QRaceEngine.Sim memory s, QRaceEngine.Car memory car) internal pure returns (bool) {
+        return car.hitWall && s.mode.winCondition != WIN_EVENT_COUNT;
+    }
+
     /// CARRY PICKUP CREDIT (2026-09-30, research/dailies-difficulty.md §5): a
     /// DELIVERED item also credits the step that PICKED IT UP with half the
     /// deliver reward (ACTOR credit only). The pickup step is read back from the
@@ -199,7 +213,7 @@ library BrainLearner {
                         uint16 lastTileIdx = i == 0
                             ? uint16(uint256(int256(car.y)) * s.trk.w + uint256(int256(car.x)))
                             : car.histTile[i - 1];
-                        reward = actionReward(s, car, rank, lastTileIdx, car.histTile[i], car.hitWall, i, len);
+                        reward = actionReward(s, car, rank, lastTileIdx, car.histTile[i], p1Wall(s, car), i, len);
                     }
                     reward += eventReward(s, car, i, EV_SMASH);   // race-scoped crate credit
                     reward += eventReward(s, car, i, EV_HIT);     // deathmatch hit credit
@@ -230,7 +244,7 @@ library BrainLearner {
                 uint16 lastTileIdx = i == 0
                     ? uint16(uint256(int256(car.y)) * s.trk.w + uint256(int256(car.x))) // mirrors contract.rs:2010-2013 (final tile)
                     : car.histTile[i - 1];
-                int256 reward = actionReward(s, car, rank, lastTileIdx, car.histTile[i], car.hitWall, i, len);
+                int256 reward = actionReward(s, car, rank, lastTileIdx, car.histTile[i], p1Wall(s, car), i, len);
                 reward += eventReward(s, car, i, EV_SMASH);   // race-scoped crate credit
                 reward += eventReward(s, car, i, EV_HIT);     // deathmatch hit credit
                 reward += eventReward(s, car, i, EV_HARVEST); // L2 step 2b plot harvest credit

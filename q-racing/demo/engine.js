@@ -2285,7 +2285,7 @@ const QRACE_CHAIN = (() => {
               reward = actionReward(s, car, rank, car.histTile[i], toTile, (car.histAct[i] & 0x80) !== 0, i, len);
             } else {
               const lastTileIdx = i === 0 ? finalTile : car.histTile[i - 1];
-              reward = actionReward(s, car, rank, lastTileIdx, car.histTile[i], car.hitWall, i, len);
+              reward = actionReward(s, car, rank, lastTileIdx, car.histTile[i], car.hitWall && s.mode.winCondition !== WIN_EVENT_COUNT, i, len);
             }
             reward += eventReward(s, car, i, EV_SMASH);
             reward += eventReward(s, car, i, EV_HIT);
@@ -2308,7 +2308,7 @@ const QRACE_CHAIN = (() => {
           const hash = car.histHash[i];
           const action = car.histAct[i];
           const lastTileIdx = i === 0 ? finalTile : car.histTile[i - 1];
-          let reward = actionReward(s, car, rank, lastTileIdx, car.histTile[i], car.hitWall, i, len);
+          let reward = actionReward(s, car, rank, lastTileIdx, car.histTile[i], car.hitWall && s.mode.winCondition !== WIN_EVENT_COUNT, i, len);
           reward += eventReward(s, car, i, EV_SMASH);
           reward += eventReward(s, car, i, EV_HIT);
           reward += eventReward(s, car, i, EV_HARVEST);

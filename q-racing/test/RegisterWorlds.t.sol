@@ -258,7 +258,7 @@ contract RegisterWorldsTest is Test {
             uint16 trialDnf5,
             uint16 trialMaxTicks5
         ) = wc.worldInfo(r.world5Id);
-        assertEq(rungs5.length, 3, "world5 rung count");
+        assertEq(rungs5.length, 5, "world5 rung count (R0 + 4 lane ladders, 2026-09-30)");
         assertFalse(rootable5, "world5 not rootable");
         assertTrue(live5, "world5 live");
         assertEq(trialBarX10_5, 12, "world5 trial bar (12 MEASURED: deliveries, HIGHER is better)");
@@ -266,10 +266,12 @@ contract RegisterWorldsTest is Test {
         assertEq(trialMaxTicks5, 44, "world5 trial maxTicks (CarrySim TICKS)");
         assertEq(trialTrack5, r.w5Trial, "world5 trial track id");
 
-        // exact rung order: R0 porter corridor, R1 shuttle, R2 fork
+        // exact rung order: R0 porter corridor, then the four NN-curriculum lane
+        // ladders (research/dailies-difficulty.md §5.2); R1 / R2 / the old Trial
+        // are built but no longer registered
         assertEq(rungs5[0], r.w5R0);
-        assertEq(rungs5[1], r.w5R1);
-        assertEq(rungs5[2], r.w5R2);
+        for (uint256 i; i < 4; i++) assertEq(rungs5[1 + i], r.w5Lane[i]);
+        assertTrue(r.w5TrialV0 != trialTrack5, "the old delivery-run Trial is retired");
         for (uint256 i; i < rungs5.length; i++) {
             assertTrue(rungs5[i] != trialTrack5, "world5 trial must not be a rung");
         }
