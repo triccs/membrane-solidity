@@ -238,7 +238,7 @@ contract SenseFixTest is Test {
     // --------------------------------------------------- 2. Genesis on W1/W2
     function test_genesis_w1_w2_invariant() public {
         QRaceEngine e = engine;
-        WorldBuilder.BuildResult memory r = _buildW12();
+        W12 memory r = _buildW12();
         string memory json = vm.readFile("script/data/genesis-stars.json");
         string[3] memory lines = ["ladder", "ring", "balanced"];
         WorldRegistry.ModeSpec memory m0;
@@ -247,7 +247,7 @@ contract SenseFixTest is Test {
         w1[0] = r.rookie;
         w1[1] = r.t1j;
         w1[2] = r.t3j;
-        w1[3] = r.pool[0];
+        w1[3] = r.pool0;
         w1[4] = r.venturiA;
         w1[5] = r.venturiE;
         for (uint256 l; l < 3; l++) {
@@ -299,12 +299,25 @@ contract SenseFixTest is Test {
     }
 
     /// W1 + W2 content only (WorldBuilder's painters; no world registration).
-    function _buildW12() internal returns (WorldBuilder.BuildResult memory r) {
+    /// the pre-2026-09-30 W1 + W2 tracks the Genesis digest was pinned on
+    struct W12 {
+        uint256 rookie;
+        uint256 t1j;
+        uint256 t3j;
+        uint256 pool0;
+        uint256 venturiA;
+        uint256 venturiB;
+        uint256 venturiE;
+        uint256 trial1;
+        uint256 trial2;
+    }
+
+    function _buildW12() internal returns (W12 memory r) {
         (uint8 w, uint8 h, bytes memory tiles) = TrackData.ROOKIE();
         r.rookie = tm.addTrack(w, h, tiles);
         r.t1j = WorldBuilder._buildLadder(tm, 1, 0xA1);
         r.t3j = WorldBuilder._buildLadder(tm, 3, 0xB2);
-        r.pool[0] = WorldBuilder._buildLadder(tm, 6, 0x60);
+        r.pool0 = WorldBuilder._buildLadder(tm, 6, 0x60);
         r.venturiA = WorldBuilder._buildVenturi(tm, 0x0A);
         r.venturiB = WorldBuilder._buildVenturi(tm, 0x0B);
         r.venturiE = WorldBuilder._buildVenturi(tm, 0x0E);
