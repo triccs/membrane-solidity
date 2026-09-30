@@ -41,8 +41,8 @@ arms = {f"W{w}": arms_for(w) for w in range(1, 7)}
 # a world no NN bud certifies (W5 on the current product path) falls back to its
 # trained-but-uncertified buds (FLAGGED in the memo)
 cands = {f"W{w}": tags(f"W{w}.CERT.") or tags(f"W{w}.FAIL.") for w in (1, 2, 5, 6)}
-cands["W3"] = tags("W1.CERT.") + tags("W2.CERT.")
-cands["W4"] = tags("W1.CERT.") + tags("W2.CERT.")
+cands["W3"] = tags("W3.CERT.") or tags("W1.CERT.") + tags("W2.CERT.")
+cands["W4"] = tags("W4.CERT.") or tags("W1.CERT.") + tags("W2.CERT.")
 pairs = {}
 for w in (5, 6):
     c = tags(f"W{w}.CERT.") or tags(f"W{w}.FAIL.")

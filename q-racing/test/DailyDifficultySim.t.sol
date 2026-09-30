@@ -158,6 +158,8 @@ contract DailyDifficultySim is Test {
     }
 
     function _raise(uint32 wid, uint8 slot, uint32 budget, uint256 tpc) internal returns (RaiseRes memory rr) {
+        (WorldCampaign.Gate memory g,,,,,) = wc.gateInfo(wid);
+        if (g.probeRaces != 0) return _raiseGated(wid, slot, budget);
         uint256 nr = _nRungs(wid);
         while (true) {
             for (uint256 t; t < tpc; t++) {
@@ -174,6 +176,34 @@ contract DailyDifficultySim is Test {
             rr.races += 40;
         }
     }
+
+    /// A PROBE-GATED world (W1-W4 after the 2026-09-30 curriculum): the
+    /// documented player protocol (test/CampaignPathSim.t.sol) — per rung in
+    /// order train(16) then probe() until the probe graduates it (a rung that
+    /// eats `budget` races fails the bud: no rebirth here), then up to 5 Trials.
+    function _raiseGated(uint32 wid, uint8 slot, uint32 budget) internal returns (RaiseRes memory rr) {
+        uint256 nr = _nRungs(wid);
+        for (uint256 rung; rung < nr; rung++) {
+            uint32 spent;
+            while (true) {
+                (uint64 grad,,) = wc.rungState(_pranked, wid, slot);
+                if ((grad >> rung) & 1 == 1) break;
+                if (spent >= budget) return rr;
+                wc.train(wid, slot, rung, 16);
+                spent += 16;
+                rr.races += 16;
+                wc.probe(wid, slot, rung);
+            }
+        }
+        for (uint256 a; a < 5; a++) {
+            (uint32 m, bool c) = wc.trial(wid, slot);
+            rr.trials++;
+            rr.mean = m;
+            if (c) { rr.cert = true; return rr; }
+        }
+    }
+
+    address _pranked;
 
     function _dump(string memory tag, uint256 carId) internal view {
         (uint8 kind, uint256[] memory words) = engine.getNNBrain(carId);
@@ -216,6 +246,7 @@ contract DailyDifficultySim is Test {
     function _raiseLine(uint256 line) internal {
         _founders();
         address p = _player(line);
+        _pranked = p;
         usdc.mint(p, 1e30);
         vm.prank(p);
         usdc.approve(address(wc), type(uint256).max);
@@ -241,8 +272,8 @@ contract DailyDifficultySim is Test {
             _dump(tag, wc.budCarId(p, W[0], uint8(k)));
             if (!rr.cert) continue;
             _branch(line, p, k, 1, b2, true);
-            _branch(line, p, k, 2, 0, false);
-            _branch(line, p, k, 3, 0, false);
+            _branch(line, p, k, 2, uint32(vm.envOr("DD_B3", uint256(800))), true); // W3: kind-3 promotion + JUMP head (2026-09-30 learner fix)
+            _branch(line, p, k, 3, uint32(vm.envOr("DD_B4", uint256(800))), true); // W4: kind-3 promotion + fire heads
             _branch(line, p, k, 4, b5, true);
             _branch(line, p, k, 5, b6, true);
         }

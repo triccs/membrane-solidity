@@ -2915,54 +2915,116 @@ const WORLD_MAZE = (() => {
     const hb = C.keccak256(Uint8Array.from([...pre, family & 255, (seed >>> 24) & 255, (seed >>> 16) & 255, (seed >>> 8) & 255, seed & 255]));
     let R = 0n; for (const b of hb) R = (R << 8n) | BigInt(b);
     const bits = (sh, mod) => Number((R >> BigInt(sh)) % BigInt(mod));
-    const nJ = 6 + bits(200, 3);
     let g;
-    if (family === 1) g = famLadder(bits, nJ, 0, true);
-    else if (family === 2) g = famVenturi(bits);
-    else if (family === 3) g = famLadder(bits, nJ, 1, false);
-    else if (family === 4) g = famLadder(bits, nJ, bits(208, 2) === 1 ? 3 : 2, false);
+    if (family === 1) g = flowTiles(FLOW.TRIAL, R);
+    else if (family === 2) g = { tiles: venturiTiles(Number(R % 512n), 5 + Number((R >> 9n) % 3n)), w: 13, h: 13 };
+    else if (family === 3) g = flowTiles(FLOW.HTRIAL, R);
+    else if (family === 4) g = flowTiles(FLOW.CTRIAL, R);
     else if (family === 5) g = famDelivery(bits);
     else if (family === 6) g = famFarm(bits);
     else return { tiles: new Uint8Array(0), w: 0, h: 0, ok: false };
     g.ok = true;
     return g;
   }
-  function famLadder(bits, nJ, mid, lead) {
-    let hSum = lead ? 5 : 4;
-    const strides = [];
-    for (let j = 0; j < nJ; j++) { strides.push(5 + 2 * bits(j * 4, 3)); hSum += strides[j]; }
-    const w = lead ? 9 : 7, c = lead ? 5 : 3, t = new Uint8Array(w * hSum).fill(0x01);
-    const S_ = (x, y, b) => { t[y * w + x] = b; };
-    let R;
-    if (lead) { S_(1, 1, 0x12); S_(2, 1, 0x18); for (let x = 3; x <= 5; x++) S_(x, 1, 0x10); S_(5, 2, 0x10); R = 3; }
-    else { S_(3, 1, 0x18); R = 2; }
-    for (let j = 0; j < nJ; j++) {
-      const S = strides[j];
-      S_(c, R, 0x10);
-      const [fx, sx] = bits(100 + j, 2) === 1 ? [c - 1, c + 1] : [c + 1, c - 1];
-      for (let y = R; y <= R + S - 2; y++) { S_(fx, y, 0x20); S_(sx, y, 0x10); }
-      const m = R + Math.floor(S / 2);
-      if (mid === 1 || mid === 3) { const b = mid === 1 ? 0xE0 : 0xF0; S_(c - 1, m, b); S_(c, m, b); S_(c + 1, m, b); }
-      else if (mid === 2) S_(fx, m, 0xF0);
-      S_(c - 1, R + S - 1, 0x10); S_(c + 1, R + S - 1, 0x10); S_(c, R + S - 1, 0x10);
-      R += S;
-    }
-    S_(c, R, 0x14);
-    return { tiles: t, w, h: hSum };
+  /// WorldBuilder.venturiTiles (byte-exact)
+  function venturiTiles(gooMask, sy) {
+    const t = new Uint8Array(169).fill(0x11), S_ = (x, y, b) => { t[y * 13 + x] = b; };
+    for (let x = 1; x <= 11; x++) { S_(x, 1, 0x10); S_(x, 11, 0x10); }
+    for (let y = 1; y <= 11; y++) { S_(1, y, 0x10); S_(11, y, 0x10); }
+    for (let y = 2; y <= 10; y++) S_(2, y, 0x12);
+    for (let k = 0; k < 9; k++) if ((gooMask >> k) & 1) S_(10, 2 + k, 0x12);
+    S_(1, sy, 0x18); S_(11, 6, 0x14);
+    return t;
   }
-  function famVenturi(bits) {
-    const W = 11 + 2 * bits(216, 3), H = 11 + 2 * bits(224, 3), cy = Math.floor(H / 2);
-    const t = new Uint8Array(W * H).fill(0x11);
-    const V = (x, y, b) => { t[y * W + x] = b; };
-    for (let x = 1; x <= W - 2; x++) { V(x, 1, 0x10); V(x, H - 2, 0x10); }
-    for (let y = 1; y <= H - 2; y++) { V(1, y, 0x10); V(W - 2, y, 0x10); }
-    for (let y = 2; y <= H - 3; y++) V(2, y, 0x12);
-    const [e0, e1] = bits(0, 2) === 1 ? [2, cy - 1] : [cy + 1, H - 3];
-    for (let y = e0; y <= e1; y++) V(W - 3, y, 0x12);
-    V(1, cy - 1 + bits(1, 3), 0x18);
-    V(W - 2, cy - 1 + (bits(240, 3) + 1) % 3, 0x14);
+  // ---- FlowTracks (script/FlowTracks.sol) byte-exact port: program() + paint()
+  const FLOW = { TURNS: 0, J1: 1, J3: 2, GOO: 3, TRIAL: 4, HJ1: 5, HJ2: 6, HTRIAL: 7, CJ1: 8, CW: 9, CTRIAL: 10 };
+  const FLOW_NAMES = ['turns', 'j1', 'j3', 'goo', 'trial', 'hj1', 'hj2', 'htrial', 'cj1', 'cw', 'ctrial'];
+  function flowProgram(kind, seed) {
+    const pre = enc.encode('w1flow.' + FLOW_NAMES[kind]);
+    const sb = []; let sv = BigInt.asUintN(256, BigInt(seed));
+    for (let i = 31; i >= 0; i--) sb[i] = Number((sv >> BigInt(8 * (31 - i))) & 255n);
+    const hb = C.keccak256(Uint8Array.from([...pre, ...sb]));
+    let r = 0n; for (const b of hb) r = (r << 8n) | BigInt(b);
+    const take = (n) => { const v = Number(r % BigInt(n)); r /= BigInt(n); return v; };
+    const p = { lead: 0, ops: [] };
+    const push = (op, a, b, c) => p.ops.push({ op, a, b, c });
+    if (kind === FLOW.TURNS) {
+      p.lead = 2 + take(5);
+      const m = 2 + take(2);
+      for (let i = 0; i < m; i++) { push(3, 2 + take(4), 0, 0); push(2, 2 + take(4), 0, 0); }
+      return p;
+    }
+    let nJ, jm = 0, vm = 0;
+    if (kind === FLOW.TRIAL) {
+      p.lead = 2 + take(5);
+      nJ = 3 + take(2);
+      const nj = 1 + take(2);
+      for (let i = 0; i < nj; i++) jm |= 1 << (1 + take(nJ - 1));
+    } else if (kind === FLOW.HTRIAL || kind === FLOW.CTRIAL) {
+      p.lead = 2 + take(3); nJ = 1; vm = 1;
+    } else if (kind === FLOW.J1 || kind === FLOW.HJ1 || kind === FLOW.CJ1) nJ = 1;
+    else if (kind === FLOW.J3) nJ = 3;
+    else if (kind === FLOW.CW || kind === FLOW.HJ2) nJ = 2;
+    else nJ = 2 + take(2);
+    for (let j = 0; j < nJ; j++) {
+      if ((jm >> j) & 1) { push(2, 2 + take(4), 0, 0); push(3, 1, 0, 0); }
+      else if (j > 0) push(3, 1, 0, 0);
+      let tex = 0;
+      if (kind === FLOW.TRIAL) tex = take(2);
+      else if (kind === FLOW.GOO) tex = 1;
+      else if (kind === FLOW.HJ1 || kind === FLOW.HJ2) tex = 2;
+      else if (kind === FLOW.CJ1) tex = 3;
+      else if (kind === FLOW.CW) tex = 4;
+      else if (kind === FLOW.HTRIAL) { if ((vm >> j) & 1) tex = 2; }
+      else if (kind === FLOW.CTRIAL) { if ((vm >> j) & 1) tex = 3 + take(2); }
+      const s = 5 + 2 * take(3);
+      const f = take(2);
+      push(1, s, f, tex);
+    }
+    return p;
+  }
+  function flowPaint(p) {
+    let c, y, maxX;
+    if (p.lead === 0) { c = 3; y = 1; maxX = 3; } else { c = p.lead + 1; y = 2; maxX = c; }
+    for (const o of p.ops) {
+      if (o.op === 1) { y += o.a; if (c + 1 > maxX) maxX = c + 1; }
+      else if (o.op === 2) { c += o.a; y += 2; if (c > maxX) maxX = c; }
+      else y += o.a;
+    }
+    const W = maxX + 3, H = y + 3, t = new Uint8Array(W * H).fill(0x01);
+    const S_ = (x, yy, b) => { t[yy * W + x] = b; };
+    if (p.lead === 0) { c = 3; y = 1; S_(3, 1, 0x18); }
+    else {
+      S_(1, 1, 0x12); S_(2, 1, 0x18);
+      for (let x = 3; x <= p.lead + 1; x++) S_(x, 1, 0x10);
+      c = p.lead + 1; S_(c, 2, 0x10); y = 2;
+    }
+    for (const o of p.ops) {
+      if (o.op === 1) {
+        const [fast, slow] = o.c === 1 || o.c === 2 ? [0x10, 0x12] : [0x20, 0x10];
+        const S = o.a, R = y + 1;
+        S_(c, R, 0x10);
+        const [fx, sx] = o.b === 1 ? [c - 1, c + 1] : [c + 1, c - 1];
+        for (let rr = R; rr < R + S - 1; rr++) { S_(fx, rr, fast); S_(sx, rr, slow); }
+        const mid = R + Math.floor(S / 2);
+        if (o.c === 2 || o.c === 4) { const ob = o.c === 2 ? 0xE0 : 0xF0; S_(c - 1, mid, ob); S_(c, mid, ob); S_(c + 1, mid, ob); }
+        else if (o.c === 3) S_(fx, mid, 0xF0);
+        S_(c - 1, R + S - 1, 0x10); S_(c, R + S - 1, 0x10); S_(c + 1, R + S - 1, 0x10);
+        y = R + S - 1;
+      } else if (o.op === 2) {
+        const k = o.a;
+        S_(c, y + 1, 0x10);
+        for (let x = c; x <= c + k; x++) S_(x, y + 2, 0x10);
+        c += k; y += 2;
+      } else {
+        for (let d = 1; d <= o.a; d++) S_(c, y + d, 0x10);
+        y += o.a;
+      }
+    }
+    S_(c, y + 1, 0x14);
     return { tiles: t, w: W, h: H };
   }
+  const flowTiles = (kind, seed) => flowPaint(flowProgram(kind, seed));
   function famDelivery(bits) {
     const n = 2 * (2 + bits(216, 2)), S = [], content = [];
     for (let j = 0; j < n; j++) { S.push(5 + 2 * bits(j * 4, 2)); content.push(j % 2 === 0 ? 0x90 : 0xA0); }
@@ -3199,7 +3261,7 @@ const WORLD_MAZE = (() => {
   const FIELDS = ['w', 'h', 'openPct', 'goo', 'gooOffLine', 'boosts', 'crates', 'hurdles', 'items', 'deposits', 'plots', 'reservedClass', 'reservedCount', 'maxTicks'];
   const specObj = (t) => { const o = {}; FIELDS.forEach((f, i) => { o[f] = f === 'gooOffLine' ? !!t[i] : Number(t[i] || 0); }); return o; };
   const specTuple = (o) => FIELDS.map(f => f === 'gooOffLine' ? !!(o && o[f]) : Number((o && o[f]) || 0));
-  return { optimalTicks, barTicksOf, validate, generate, analyze, previewSeed, roll, specObj, specTuple, FIELDS, MAX_ALIAS_PCT, MAX_ROLL_ATTEMPTS, laneLadder, familyGen };
+  return { optimalTicks, barTicksOf, validate, generate, analyze, previewSeed, roll, specObj, specTuple, FIELDS, MAX_ALIAS_PCT, MAX_ROLL_ATTEMPTS, laneLadder, familyGen, flowTiles, venturiTiles, FLOW };
 })();
 ENGINE.chain = QRACE_CHAIN;
 ENGINE.worldMaze = WORLD_MAZE;

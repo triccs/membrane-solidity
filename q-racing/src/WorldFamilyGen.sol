@@ -1,29 +1,29 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.26;
 
+import {FlowTracks} from "../script/FlowTracks.sol";
+
 /// @title WorldFamilyGen — a FAMILY-DRAW daily track in the world's own family
 /// @notice research/dailies-difficulty.md §1.4 / §5 (2026-09-30). The generic
 ///         daily maze (WorldMazeGen) is a different state distribution from
 ///         every campaign curriculum: certified NN buds finish it 0-14%. A
 ///         FRESH draw of the world's OWN track generator, seeded by (world, day),
-///         measured as a real skill check (W1: certified 79% solo / 34% beat
-///         the ghost; untrained 35% / 16%). This library is the pure tile-bytes
-///         port of the campaign painters (script/WorldBuilder.sol,
-///         script/ContentBuilder.sol), drawn from a uint32 seed instead of an
-///         8-bit salt, so a day's track is (almost) never a registered rung:
+///         measured as a real skill check (W1 lead-ladder family: certified 79%
+///         solo / 34% beat the ghost; untrained 35% / 16%). Each family is the
+///         world's CURRENT content generator (after the 2026-09-30 probe-gated
+///         curriculum), drawn from the roll's uint32 seed:
 ///
-///           1 LADDER    W1: WorldBuilder.buildLeadLadder(nJ 6..8, L 4) — the
-///                       W1 Trial's family (lead-in corridor + speed ladder)
-///           2 VENTURI   W2: WorldBuilder._buildVenturi WIDENED — ring 11/13/15
-///                       wide x 11/13/15 tall, east goo half top / bottom, start
-///                       row and finish row each one of three (162 shapes; the
-///                       original generator had 6 and W2's rungs + Trial already
-///                       use that family). A left-right MIRROR and partial west
-///                       goo lanes were measured and dropped: each halved the
-///                       certified W2 solo rate (82% -> 46-50%; all widenings
-///                       together 27%) — new states, not the family's.
-///           3 HURDLE    W3: WorldBuilder._buildHurdleLadder(nJ 6..8)
-///           4 CRATE     W4: _buildCrateLadder or _buildCrateWall (nJ 6..8)
+///           1 FLOW      W1: FlowTracks.tiles(KIND_TRIAL) — the W1 Trial family
+///                       (lead-in, 3-4 mixed-texture junctions, 1-2 jogs); the
+///                       tile guard keeps every Trial / probe draw off the rungs
+///                       and so does this family (rungs are J1 / TURNS / J3 / GOO)
+///           2 VENTURI   W2: WorldBuilder.venturiTiles — the 13x13 ring, 9-bit
+///                       east goo mask, start row 5-7 (1536 layouts; W2's rungs,
+///                       probe pool and Trial pool are members)
+///           3 HURDLE    W3: FlowTracks.tiles(KIND_HTRIAL) (lead-in + a hurdle
+///                       junction — the W3 Trial family)
+///           4 CRATE     W4: FlowTracks.tiles(KIND_CTRIAL) (lead-in + a crate /
+///                       crate-wall junction — the W4 Trial family)
 ///           5 DELIVERY  W5: a LANE LADDER (laneLadder) of 2-3 item -> deposit
 ///                       pairs, one per necked stride, each on the fast or slow
 ///                       lane head (the W5 rungs + Trial are members)
@@ -31,13 +31,13 @@ pragma solidity ^0.8.26;
 ///                       starts and the finish anchor, two dead-end plot lanes
 ///                       (left column 1-3, right column 7-9, depth 3-5 each)
 ///
-///         Every painter byte-matches its script counterpart for the same
-///         strides / sides (the family's rungs are members of the family). The
-///         roller (WorldDailyMaze) still gates every draw with ClassMaze.analyze
-///         (solvable by addTrack's own BFS). The demo mirror is
+///         Families 1-4 call the campaign painters themselves (FlowTracks is a
+///         pure library; venturiTiles is ported byte-for-byte); 5-6 are this
+///         library's. The roller (WorldDailyMaze) still gates every draw with
+///         ClassMaze.analyze (solvable by addTrack's own BFS). The demo mirror is
 ///         demo/engine.js ENGINE.worldMaze (checked by test/demo-parity.js).
 library WorldFamilyGen {
-    uint8 internal constant FAM_LADDER = 1;
+    uint8 internal constant FAM_FLOW = 1;
     uint8 internal constant FAM_VENTURI = 2;
     uint8 internal constant FAM_HURDLE = 3;
     uint8 internal constant FAM_CRATE = 4;
@@ -45,8 +45,6 @@ library WorldFamilyGen {
     uint8 internal constant FAM_FARM = 6;
     uint8 internal constant FAM_MAX = 6;
 
-    // ladder-family bytes (WorldBuilder._paint*)
-    uint8 private constant L_WALL = 0x01;
     uint8 private constant ROAD = 0x10;
     uint8 private constant WALL = 0x11; // venturi / W5 / farm wall
     uint8 private constant GOO = 0x12;
@@ -56,23 +54,14 @@ library WorldFamilyGen {
     uint8 private constant ITEM = 0x90;
     uint8 private constant DEPOT = 0xA0;
     uint8 private constant PLOT = 0xD0;
-    uint8 private constant HURDLE = 0xE0;
-    uint8 private constant CRATE = 0xF0;
-
-    // ladder mid-stride content
-    uint8 private constant MID_NONE = 0;
-    uint8 private constant MID_HURDLE = 1;
-    uint8 private constant MID_CRATE = 2;
-    uint8 private constant MID_WALL = 3;
 
     /// The day's family track for `seed` (ok = false: unknown family).
     function generate(uint8 family, uint32 seed) internal pure returns (bytes memory t, uint8 w, uint8 h, bool ok) {
         uint256 rnd = uint256(keccak256(abi.encodePacked("wfam", family, seed)));
-        uint256 nJ = 6 + (rnd >> 200) % 3;
-        if (family == FAM_LADDER) (t, w, h) = _ladder(rnd, nJ, MID_NONE, true);
-        else if (family == FAM_VENTURI) (t, w, h) = _venturi(rnd);
-        else if (family == FAM_HURDLE) (t, w, h) = _ladder(rnd, nJ, MID_HURDLE, false);
-        else if (family == FAM_CRATE) (t, w, h) = _ladder(rnd, nJ, (rnd >> 208) & 1 == 1 ? MID_WALL : MID_CRATE, false);
+        if (family == FAM_FLOW) (w, h, t) = FlowTracks.tiles(FlowTracks.KIND_TRIAL, rnd);
+        else if (family == FAM_VENTURI) (t, w, h) = (venturiTiles(uint16(rnd % 512), uint8(5 + (rnd >> 9) % 3)), 13, 13);
+        else if (family == FAM_HURDLE) (w, h, t) = FlowTracks.tiles(FlowTracks.KIND_HTRIAL, rnd);
+        else if (family == FAM_CRATE) (w, h, t) = FlowTracks.tiles(FlowTracks.KIND_CTRIAL, rnd);
         else if (family == FAM_DELIVERY) (t, w, h) = _delivery(rnd);
         else if (family == FAM_FARM) (t, w, h) = _farm(rnd);
         else return (t, 0, 0, false);
@@ -88,86 +77,23 @@ library WorldFamilyGen {
         for (uint256 i; i < n; i++) t[i] = bytes1(b);
     }
 
-    /// The speed ladder (strides 5/7/9 from rnd nibbles, fast side from rnd bit
-    /// 100 + j) — WorldBuilder._paint / _paintHurdle / _paintCrate / _paintWall
-    /// (centre column 3, start above row 2) or, `lead`, buildLeadLadder with
-    /// L = 4 (goo + start at the west end of a row-1 corridor dropping into the
-    /// ladder's top; centre column 5, body from row 3).
-    function _ladder(uint256 rnd, uint256 nJ, uint8 mid, bool lead)
-        private
-        pure
-        returns (bytes memory t, uint8 w_, uint8 h_)
-    {
-        uint256 hSum = lead ? 5 : 4;
-        uint256[] memory strides = new uint256[](nJ);
-        for (uint256 j; j < nJ; j++) {
-            strides[j] = 5 + 2 * ((rnd >> (j * 4)) % 3);
-            hSum += strides[j];
+    /// WorldBuilder.venturiTiles, byte for byte: the 13x13 venturi ring, west
+    /// goo lane x 2, east goo on x 10 rows 2 + k for every set bit k of the
+    /// 9-bit `gooMask`, start (1, sy), finish (11, 6).
+    function venturiTiles(uint16 gooMask, uint8 sy) internal pure returns (bytes memory t) {
+        t = _fill(169, WALL);
+        for (uint256 x = 1; x <= 11; x++) {
+            _set(t, 13, x, 1, ROAD);
+            _set(t, 13, x, 11, ROAD);
         }
-        uint256 w = lead ? 9 : 7;
-        uint256 c = lead ? 5 : 3;
-        t = _fill(w * hSum, L_WALL);
-        uint256 R;
-        if (lead) {
-            _set(t, w, 1, 1, GOO);
-            _set(t, w, 2, 1, START);
-            for (uint256 x = 3; x <= 5; x++) _set(t, w, x, 1, ROAD);
-            _set(t, w, 5, 2, ROAD);
-            R = 3;
-        } else {
-            _set(t, w, 3, 1, START);
-            R = 2;
+        for (uint256 y = 1; y <= 11; y++) {
+            _set(t, 13, 1, y, ROAD);
+            _set(t, 13, 11, y, ROAD);
         }
-        for (uint256 j; j < nJ; j++) {
-            uint256 S = strides[j];
-            _set(t, w, c, R, ROAD);
-            (uint256 fx, uint256 sx) = (rnd >> (100 + j)) & 1 == 1 ? (c - 1, c + 1) : (c + 1, c - 1);
-            for (uint256 y = R; y <= R + S - 2; y++) {
-                _set(t, w, fx, y, FAST);
-                _set(t, w, sx, y, ROAD);
-            }
-            uint256 m = R + S / 2;
-            if (mid == MID_HURDLE || mid == MID_WALL) {
-                uint8 b = mid == MID_HURDLE ? HURDLE : CRATE;
-                _set(t, w, c - 1, m, b);
-                _set(t, w, c, m, b);
-                _set(t, w, c + 1, m, b);
-            } else if (mid == MID_CRATE) {
-                _set(t, w, fx, m, CRATE);
-            }
-            _set(t, w, c - 1, R + S - 1, ROAD);
-            _set(t, w, c + 1, R + S - 1, ROAD);
-            _set(t, w, c, R + S - 1, ROAD);
-            R += S;
-        }
-        _set(t, w, c, R, FIN);
-        (w_, h_) = (uint8(w), uint8(hSum));
-    }
-
-    /// WIDENED venturi ring. With W = H = 13 and the finish on row cy this is
-    /// WorldBuilder._buildVenturi byte for byte (rnd bit 0 = east goo half,
-    /// bits 1.. = start row).
-    function _venturi(uint256 rnd) private pure returns (bytes memory t, uint8 w_, uint8 h_) {
-        uint256 W = 11 + 2 * ((rnd >> 216) % 3);
-        uint256 H = 11 + 2 * ((rnd >> 224) % 3);
-        uint256 cy = H / 2;
-        t = _fill(W * H, WALL);
-        for (uint256 x = 1; x <= W - 2; x++) {
-            _set(t, W, x, 1, ROAD);
-            _set(t, W, x, H - 2, ROAD);
-        }
-        for (uint256 y = 1; y <= H - 2; y++) {
-            _set(t, W, 1, y, ROAD);
-            _set(t, W, W - 2, y, ROAD);
-        }
-        // west inner goo lane (x = 2, rows 2..H-3): the 2-wide textured corridor
-        for (uint256 y = 2; y <= H - 3; y++) _set(t, W, 2, y, GOO);
-        // east inner goo descent on ONE half (x = W - 3)
-        (uint256 e0, uint256 e1) = (rnd & 1) == 1 ? (2, cy - 1) : (cy + 1, H - 3);
-        for (uint256 y = e0; y <= e1; y++) _set(t, W, W - 3, y, GOO);
-        _set(t, W, 1, cy - 1 + (rnd >> 1) % 3, START);
-        _set(t, W, W - 2, cy - 1 + ((rnd >> 240) % 3 + 1) % 3, FIN);
-        (w_, h_) = (uint8(W), uint8(H));
+        for (uint256 y = 2; y <= 10; y++) _set(t, 13, 2, y, GOO);
+        for (uint256 k; k < 9; k++) if ((gooMask >> k) & 1 == 1) _set(t, 13, 10, 2 + k, GOO);
+        _set(t, 13, 1, sy, START);
+        _set(t, 13, 11, 6, FIN);
     }
 
     /// A random W5 lane ladder: 2-3 item -> deposit pairs, one stride each,

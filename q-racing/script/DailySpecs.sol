@@ -66,11 +66,11 @@ library DailySpecs {
         s.maxTicks = ticks;
     }
 
-    function movementFamily() internal pure returns (DailyMazeSpec memory) { return _fam(1, 0); }  // lead-in ladder
-    function venturiFamily() internal pure returns (DailyMazeSpec memory) { return _fam(2, 0); }   // widened venturi ring
-    function jumpingFamily() internal pure returns (DailyMazeSpec memory) { return _fam(3, 0); }   // hurdle ladder
-    function shootingFamily() internal pure returns (DailyMazeSpec memory) { return _fam(4, 0); }  // crate ladder / wall
-    function deliveryFamily() internal pure returns (DailyMazeSpec memory) { return _fam(5, 60); } // porter corridor
+    function movementFamily() internal pure returns (DailyMazeSpec memory) { return _fam(1, 0); }  // W1 flow (Trial kind)
+    function venturiFamily() internal pure returns (DailyMazeSpec memory) { return _fam(2, 0); }   // venturi ring (venturiTiles)
+    function jumpingFamily() internal pure returns (DailyMazeSpec memory) { return _fam(3, 40); }  // hurdle flow (HTRIAL kind), W3 ticks
+    function shootingFamily() internal pure returns (DailyMazeSpec memory) { return _fam(4, 40); } // crate flow (CTRIAL kind), W4 ticks
+    function deliveryFamily() internal pure returns (DailyMazeSpec memory) { return _fam(5, 60); } // lane ladder
     function farmFamily() internal pure returns (DailyMazeSpec memory) { return _fam(6, 30); }     // plot-lane field
 
     /// Register the six FAMILY-DRAW presets on the campaign worlds (W1..W6 ids,

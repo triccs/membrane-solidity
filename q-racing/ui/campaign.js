@@ -1345,7 +1345,7 @@ function mazeSpecValid(s, m, requireDeclared) {
 function mazeLine(s) {
   if (!s || !s.w) return 'the rung rotation (no daily maze)';
   if (s.w === 1) {   // FAMILY DRAW: a fresh track from the world's own family (WorldFamilyGen)
-    const fam = ['', 'lead-in speed ladder', 'venturi ring', 'hurdle ladder', 'crate ladder / wall', 'delivery corridor', 'farm field'][s.h] || `family ${s.h}`;
+    const fam = ['', 'flow track', 'venturi ring', 'hurdle flow track', 'crate flow track', 'delivery lane ladder', 'farm field'][s.h] || `family ${s.h}`;
     return `today's ${fam} (fresh draw of the world's own tracks)` + (s.maxTicks ? ` · ${s.maxTicks} ticks` : '');
   }
   const parts = [`${s.w}×${s.h} maze`, `${s.openPct}% open`];
