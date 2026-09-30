@@ -68,6 +68,7 @@ contract TDLearner is ILearner {
         returns (uint256)
     {
         uint256 len = car.histLen;
+        int256[] memory pc = BrainLearner.pickupCredit(s, car, len);
         int256[4] memory qs;
         int256[9] memory qs9;
         int256[10] memory qs10;
@@ -92,6 +93,7 @@ contract TDLearner is ILearner {
             reward += BrainLearner.eventReward(s, car, i, EV_HIT);
             reward += BrainLearner.eventReward(s, car, i, EV_HARVEST);
             reward += BrainLearner.eventReward(s, car, i, EV_DELIVER);
+            if (pc.length != 0) reward += pc[i];
             reward += BrainLearner.defCredit(car, s.mode, i);
             uint256[] memory active = QBrainLib.activeFrom(car.histHash[i], car.histExt[i]);
             uint256[] memory nextActive =
@@ -157,6 +159,7 @@ contract TDLearner is ILearner {
         uint256 d
     ) internal view returns (uint256) {
         uint256 len = car.histLen;
+        int256[] memory pc = BrainLearner.pickupCredit(s, car, len);
         Tab memory t;
         {
             uint256 size = 16;
@@ -180,6 +183,7 @@ contract TDLearner is ILearner {
             reward += BrainLearner.eventReward(s, car, i, EV_HIT);
             reward += BrainLearner.eventReward(s, car, i, EV_HARVEST);
             reward += BrainLearner.eventReward(s, car, i, EV_DELIVER);
+            if (pc.length != 0) reward += pc[i];
 
             (uint256 slot, uint256 wcur) = _get(bs, car.id, t.hk, t.hv, hash);
             int8[4] memory q = (wcur & Q_SEEN_BIT != 0) ? _unpackQ(wcur) : BrainLearner.emptyQ();

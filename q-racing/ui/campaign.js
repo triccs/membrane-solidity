@@ -1253,6 +1253,8 @@ const DG_NAMES = ['solo (no ghost)', 'the Inverted Ghost\'s BRAIN ghost', 'a fro
 /// registry enforces it (BadDailies).
 function mazeSpecValid(s, m, requireDeclared) {
   if (!s.w) return true;
+  // FAMILY DRAW (w == 1, h = family; DailyMazeLib._validFamily): ENGINE.worldMaze.validate is the mirror
+  if (s.w === 1) return typeof ENGINE === 'undefined' || !ENGINE.worldMaze || ENGINE.worldMaze.validate(s, m.winCondition, m.winEventClass, !!m.carryEnabled, m.tileClasses || [], requireDeclared);
   if (s.w < 7 || s.h < 7 || s.w > 13 || s.h > 13 || s.openPct < 25 || s.openPct > 60 || s.goo > 6 || s.boosts > 4) return false;
   if (s.hurdles > 3 || s.plots > 8 || s.crates + s.hurdles + s.items + s.deposits > 6 || s.maxTicks > 100) return false;
   if ((s.items === 0) !== (s.deposits === 0) || (s.items && !m.carryEnabled)) return false;
@@ -1265,6 +1267,10 @@ function mazeSpecValid(s, m, requireDeclared) {
 }
 function mazeLine(s) {
   if (!s || !s.w) return 'the rung rotation (no daily maze)';
+  if (s.w === 1) {   // FAMILY DRAW: a fresh track from the world's own family (WorldFamilyGen)
+    const fam = ['', 'lead-in speed ladder', 'venturi ring', 'hurdle ladder', 'crate ladder / wall', 'delivery corridor', 'farm field'][s.h] || `family ${s.h}`;
+    return `today's ${fam} (fresh draw of the world's own tracks)` + (s.maxTicks ? ` · ${s.maxTicks} ticks` : '');
+  }
   const parts = [`${s.w}×${s.h} maze`, `${s.openPct}% open`];
   if (s.goo) parts.push(`${s.goo} goo${s.gooOffLine ? ' (off the line)' : ''}`);
   if (s.boosts) parts.push(`${s.boosts} boost`);

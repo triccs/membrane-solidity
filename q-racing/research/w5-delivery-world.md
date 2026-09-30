@@ -256,6 +256,15 @@ TRAPS (for whoever next touches this bar):
 
 ## (e) NN CARRY SENSE — DEFERRED, RECIPE RECORDED
 
+> **SUPERSEDED 2026-09-30 — BUILT** (research/sensor-abi-v1.md "Route flag 7
+> (WORK) and the holding bit", research/dailies-difficulty.md §5). The HOLD
+> sense lights col 57 as recorded below, but it is read from the state hash's
+> bit 16 (no ext bit spent, works with ext == 0), and the route flag 7 alias
+> (§1.5 of the dailies memo — flag 7 decoded onto the next direction's wall
+> column) was fixed in the same change: flag 7 -> Normal column + WORK column
+> 59 + 4d. W5 multi-car races now give every car its own item copy under
+> ACTOR credit (per-car items). The recipe below is kept for history.
+
 CARRY v1 ships TABULAR-only: the holding bit lives in the tabular
 state-hash key (`CARRY_HOLD_BIT`, src/QRaceEngine.sol:960-961) and the
 NN column decoder never sees it, so an NN brain is blind to its own

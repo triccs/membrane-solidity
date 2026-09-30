@@ -2244,6 +2244,19 @@ const QRACE_CHAIN = (() => {
       if (payee === PAYEE_TEAM) return i < team.length ? amt * team[i] : 0;
       return (i < hist.length && hist[i] !== 0) ? amt : 0;
     }
+    /** BrainLearner.pickupCredit: a delivered item credits its pickup step with deliverReward/2 (ACTOR) */
+    function pickupCredit(s, car, len) {
+      const amt = Math.trunc(s.mode.deliverReward / 2), hd = car.histDeliver || [];
+      if (amt === 0 || s.mode.deliverPayee === PAYEE_TEAM || hd.length === 0) return [];
+      const c = new Array(len).fill(0);
+      for (let i = 1; i < len; i++) {
+        if (hd[i] === 0) continue;
+        for (let j = i; j > 0; j--) {
+          if ((car.histHash[j - 1] & 0x10000) === 0 && (car.histHash[j] & 0x10000) !== 0) { c[j - 1] += amt; break; }
+        }
+      }
+      return c;
+    }
     function defCredit(car, mode, i) {
       const hd = car.histDef || [];
       if (mode.hitPenalty === 0 || i >= hd.length) return 0;
@@ -2259,6 +2272,7 @@ const QRACE_CHAIN = (() => {
         let rank = 0;
         for (let r = 0; r < n; r++) if (order[r] === c) { rank = r; break; }
         const len = car.histLen;
+        const pc = pickupCredit(s, car, len);
         const finalTile = car.y * s.trk.w + car.x;
         if (car.kind === SCRIPTED_KIND) continue;   // scripts never learn
         if (car.kind !== 0) {
@@ -2277,6 +2291,7 @@ const QRACE_CHAIN = (() => {
             reward += eventReward(s, car, i, EV_HIT);
             reward += eventReward(s, car, i, EV_HARVEST);
             reward += eventReward(s, car, i, EV_DELIVER);
+            if (pc.length !== 0) reward += pc[i];
             reward += defCredit(car, s.mode, i);
             const active = activeFrom(car.histHash[i], car.histExt[i]);
             const nextActive = terminal ? [] : activeFrom(car.histHash[i + 1], car.histExt[i + 1]);
@@ -2298,6 +2313,7 @@ const QRACE_CHAIN = (() => {
           reward += eventReward(s, car, i, EV_HIT);
           reward += eventReward(s, car, i, EV_HARVEST);
           reward += eventReward(s, car, i, EV_DELIVER);
+          if (pc.length !== 0) reward += pc[i];
           const cur = table.get(hash);
           const q = cur ? cur.slice() : [0, 0, 0, 0];
           const oldValue = BigInt(q[action]);
@@ -2934,31 +2950,28 @@ const WORLD_MAZE = (() => {
     return { tiles: t, w: W, h: H };
   }
   function famDelivery(bits) {
-    const pairs = 2 + bits(216, 2), w = 7;
-    let rows = 4;
-    for (let k = 0; k < pairs; k++) {
-      const b = bits(100 + k * 8, 32);
-      rows += ((b & 1) ? 2 : 1) + 1 + ((b >> 1) % 2) + (((b >> 2) & 1) ? 2 : 1) + 1;
-    }
-    const t = new Uint8Array(w * rows).fill(0x11);
-    const S_ = (x, y, b) => { t[y * w + x] = b; };
-    const seg = (y, fork, left, b) => {
-      if (!fork) { S_(3, y, b); return y + 1; }
-      S_(2, y, left ? b : 0x10); S_(3, y, 0x10); S_(4, y, left ? 0x10 : b);
-      S_(2, y + 1, 0x10); S_(3, y + 1, 0x10); S_(4, y + 1, 0x10);
-      return y + 2;
-    };
-    S_(3, 1, 0x18); S_(3, 2, 0x10);
-    let y = 3;
-    for (let k = 0; k < pairs; k++) {
-      const b = bits(100 + k * 8, 32);
-      y = seg(y, (b & 1) === 1, ((b >> 3) & 1) === 1, 0x90);
-      for (let g = 0; g < 1 + ((b >> 1) % 2); g++) S_(3, y++, 0x10);
-      y = seg(y, ((b >> 2) & 1) === 1, ((b >> 4) & 1) === 1, 0xA0);
-      S_(3, y++, 0x10);
-    }
-    S_(3, y, 0x14);
-    return { tiles: t, w, h: rows };
+    const n = 2 * (2 + bits(216, 2)), S = [], content = [];
+    for (let j = 0; j < n; j++) { S.push(5 + 2 * bits(j * 4, 2)); content.push(j % 2 === 0 ? 0x90 : 0xA0); }
+    const fl = [], of = [];
+    for (let j = 0; j < n; j++) { fl.push(bits(100 + j, 2)); of.push(bits(140 + j, 2)); }
+    return laneLadder(S, fl, content, of);
+  }
+  /** WorldFamilyGen.laneLadder (W5 lane ladder; fastLeft / onFast as 0/1 arrays) */
+  function laneLadder(S, fastLeft, content, onFast) {
+    let h = 4; for (const s of S) h += s + 1;
+    const t = new Uint8Array(7 * h).fill(0x11), S_ = (x, y, b) => { t[y * 7 + x] = b; };
+    S_(3, 1, 0x18);
+    let R = 2;
+    S.forEach((s, j) => {
+      S_(3, R, 0x10);
+      const [fx, sx] = fastLeft[j] ? [2, 4] : [4, 2];
+      for (let y = R; y <= R + s - 2; y++) { S_(fx, y, 0x20); S_(sx, y, 0x10); }
+      if (content[j]) S_(onFast[j] ? fx : sx, R, content[j]);
+      S_(2, R + s - 1, 0x10); S_(3, R + s - 1, 0x10); S_(4, R + s - 1, 0x10);
+      R += s; S_(3, R, 0x10); R += 1;
+    });
+    S_(3, R, 0x14);
+    return { tiles: t, w: 7, h };
   }
   function famFarm(bits) {
     const w = 11, xl = 1 + bits(216, 3), xr = 7 + bits(224, 3), dl = 3 + bits(232, 3), dr = 3 + bits(240, 3);
@@ -3172,7 +3185,7 @@ const WORLD_MAZE = (() => {
   const FIELDS = ['w', 'h', 'openPct', 'goo', 'gooOffLine', 'boosts', 'crates', 'hurdles', 'items', 'deposits', 'plots', 'reservedClass', 'reservedCount', 'maxTicks'];
   const specObj = (t) => { const o = {}; FIELDS.forEach((f, i) => { o[f] = f === 'gooOffLine' ? !!t[i] : Number(t[i] || 0); }); return o; };
   const specTuple = (o) => FIELDS.map(f => f === 'gooOffLine' ? !!(o && o[f]) : Number((o && o[f]) || 0));
-  return { optimalTicks, barTicksOf, validate, generate, analyze, previewSeed, roll, specObj, specTuple, FIELDS, MAX_ALIAS_PCT, MAX_ROLL_ATTEMPTS };
+  return { optimalTicks, barTicksOf, validate, generate, analyze, previewSeed, roll, specObj, specTuple, FIELDS, MAX_ALIAS_PCT, MAX_ROLL_ATTEMPTS, laneLadder, familyGen };
 })();
 ENGINE.chain = QRACE_CHAIN;
 ENGINE.worldMaze = WORLD_MAZE;

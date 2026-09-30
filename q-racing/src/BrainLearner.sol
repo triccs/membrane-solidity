@@ -98,6 +98,35 @@ library BrainLearner {
         return (i < hist.length && hist[i] != 0) ? amt : int256(0);
     }
 
+    /// CARRY PICKUP CREDIT (2026-09-30, research/dailies-difficulty.md §5): a
+    /// DELIVERED item also credits the step that PICKED IT UP with half the
+    /// deliver reward (ACTOR credit only). The pickup step is read back from the
+    /// history — the last step j before the delivery whose observation is
+    /// empty-handed while step j+1's carries the holding bit (hash bit 16, the
+    /// HOLD sense) — so no new per-step storage. Hindsight, not a pickup bounty:
+    /// an item that is never delivered pays nothing. Measured need: a side-lane
+    /// item then a side-lane deposit is a two-step exploration chain (each ~4%
+    /// at the 15% epsilon floor); with credit only on the drop, NN buds (shared
+    /// weights) never learned the fork rungs in 1200 races.
+    function pickupCredit(QRaceEngine.Sim memory s, QRaceEngine.Car memory car, uint256 len)
+        internal
+        pure
+        returns (int256[] memory c)
+    {
+        int256 amt = int256(s.mode.deliverReward) / 2;
+        if (amt == 0 || s.mode.deliverPayee == PAYEE_TEAM || car.histDeliver.length == 0) return c;
+        c = new int256[](len);
+        for (uint256 i = 1; i < len; i++) {
+            if (car.histDeliver[i] == 0) continue;
+            for (uint256 j = i; j > 0; j--) {
+                if (car.histHash[j - 1] & QBrainLib.HOLD_BIT == 0 && car.histHash[j] & QBrainLib.HOLD_BIT != 0) {
+                    c[j - 1] += amt;
+                    break;
+                }
+            }
+        }
+    }
+
     /// S-DM2 DEFENSIVE credit (research/deathmatch.md #45): the dodge-tradeoff
     /// reward folded into step i, from the mode's hitPenalty. histDef[i] == 1
     /// (took a hit) charges -hitPenalty; == 2 (dodged an incoming hit) pays
@@ -128,6 +157,7 @@ library BrainLearner {
             uint256 rank;
             for (uint256 r; r < n; r++) if (order[r] == uint8(c)) { rank = r; break; }
             uint256 len = car.histLen;
+            int256[] memory pc = pickupCredit(s, car, len); // empty off carry ACTOR races
             if (car.kind != 0) {
                 // NN brain: same reverse walk, same rewards, TD steps applied
                 // to the in-memory model, then one flat flush (vs one SSTORE
@@ -175,6 +205,7 @@ library BrainLearner {
                     reward += eventReward(s, car, i, EV_HIT);     // deathmatch hit credit
                     reward += eventReward(s, car, i, EV_HARVEST); // L2 step 2b plot harvest credit
                     reward += eventReward(s, car, i, EV_DELIVER); // CARRY v1 deposit credit
+                    if (pc.length != 0) reward += pc[i];          // CARRY pickup (hindsight) credit
                     reward += defCredit(car, s.mode, i);          // S-DM2 dodge/took-hit credit
                     uint256[] memory active = QBrainLib.activeFrom(car.histHash[i], car.histExt[i]);
                     uint256[] memory nextActive =
@@ -204,6 +235,7 @@ library BrainLearner {
                 reward += eventReward(s, car, i, EV_HIT);     // deathmatch hit credit
                 reward += eventReward(s, car, i, EV_HARVEST); // L2 step 2b plot harvest credit
                 reward += eventReward(s, car, i, EV_DELIVER); // CARRY v1 deposit credit
+                if (pc.length != 0) reward += pc[i];          // CARRY pickup (hindsight) credit
 
                 uint256 wcur = b.qTable[car.id][hash]; // Lever 2: single SLOAD (value + seen)
                 int8[4] memory q = (wcur & Q_SEEN_BIT != 0) ? _unpackQ(wcur) : emptyQ(); // storage-first (contract.rs:2022)

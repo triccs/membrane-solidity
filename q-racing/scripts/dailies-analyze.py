@@ -11,7 +11,7 @@ import sys
 from collections import defaultdict
 
 ghost = {}
-S, G, P, raise_, F = {}, {}, [], {}, {}
+S, G, P, raise_, F, T = {}, {}, [], {}, {}, {}
 EV = {"W5", "W6"}
 
 
@@ -31,6 +31,9 @@ for path in sys.argv[1:]:
             G[(parts[1], parts[2])] = hx(parts[3])
         elif line.startswith("F|"):
             F[(parts[1], parts[2])] = hx(parts[3])
+        elif line.startswith("T|"):
+            b = hx(parts[3])
+            T[(parts[1], parts[2])] = [b[i] << 8 | b[i + 1] for i in range(0, len(b), 2)]
         elif line.startswith("P|"):
             P.append((parts[1], parts[2], parts[3], hx(parts[4])))
 
@@ -126,6 +129,8 @@ if P:
     pp = defaultdict(lambda: [0, 0, 0, 0, 0, 0])  # races, car0 beat, car1 beat, ties, decided&pk-major-agrees, decided
     for w, a, b, g in P:
         ka, kb = klass(w, a), klass(w, b)
+        if b == a + ".twin" or a == b + ".twin":
+            ka, kb = "SELF", "SELF"
         key = (w, ka, kb)
         nd = len(g) // 4
         for d in range(nd):
@@ -166,3 +171,14 @@ if P:
     for (w, ka, kb), x in sorted(pp.items()):
         extra = f"  pickup-majority==winner {x[4]}/{x[5]}" if w.startswith("W5") else ""
         print(f"  {w} {ka:>6s}(car0) vs {kb:<6s}: n {x[0]:3d}  car0 wins {100*x[1]/x[0]:5.1f}%  car1 wins {100*x[2]/x[0]:5.1f}%  ties {100*x[3]/x[0]:5.1f}%{extra}")
+
+if T:
+    # #32 grind: per arm, the meanX10 distribution over the rotating-seed Trials
+    # (EVENT_COUNT: higher is better, pass iff meanX10 >= bar)
+    print("== #32 trial grind (meanX10 per attempt; pass counts at candidate bars)")
+    bars = [int(b) for b in (sys.argv[0] and __import__("os").environ.get("DD_BARS", "12,16,20,24,28,32,36")).split(",")]
+    for (w, tag), v in sorted(T.items()):
+        s = sorted(v)
+        med = s[len(s) // 2]
+        passes = " ".join(f"{b}:{sum(x >= b for x in v):2d}" for b in bars)
+        print(f"  {w} {tag:34s} min {s[0]:3d} med {med:3d} max {s[-1]:3d} mean {sum(v)/len(v):5.1f}  pass@ {passes}")

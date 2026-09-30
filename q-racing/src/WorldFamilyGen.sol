@@ -22,9 +22,9 @@ pragma solidity ^0.8.26;
 ///                       Trial already use that family)
 ///           3 HURDLE    W3: WorldBuilder._buildHurdleLadder(nJ 6..8)
 ///           4 CRATE     W4: _buildCrateLadder or _buildCrateWall (nJ 6..8)
-///           5 DELIVERY  W5: a porter corridor of 2-3 item -> deposit pairs, each
-///                       item / deposit either ON the line or in a side lane of
-///                       a fork (the R0 / R2 / Trial idioms), 1-2 road gaps
+///           5 DELIVERY  W5: a LANE LADDER (laneLadder) of 2-3 item -> deposit
+///                       pairs, one per necked stride, each on the fast or slow
+///                       lane head (the W5 rungs + Trial are members)
 ///           6 FARM      W6: the farm field idiom — top corridor with the two
 ///                       starts and the finish anchor, two dead-end plot lanes
 ///                       (left column 1-3, right column 7-9, depth 3-5 each)
@@ -175,47 +175,66 @@ library WorldFamilyGen {
         _set(t, w, mirror ? w - 1 - x : x, y, b);
     }
 
-    /// W5 porter corridor (7 wide, WALL 0x11): start (3,1), road (3,2), then
-    /// 2-3 pairs of [item segment, 1-2 road gap, deposit segment, 1 road gap];
-    /// a segment is ON the line (centre cell) or a FORK (a 3-open row with the
-    /// tile in the left or right lane, then a 3-open merge row — _buildW5R2's
-    /// idiom). Finish anchor below the last gap (noFinish under EVENT_COUNT).
+    /// A random W5 lane ladder: 2-3 item -> deposit pairs, one stride each,
+    /// stride 5 or 7, fast side and content side (fast / slow lane) per stride
+    /// from rnd.
     function _delivery(uint256 rnd) private pure returns (bytes memory t, uint8 w_, uint8 h_) {
-        uint256 pairs = 2 + (rnd >> 216) % 2;
-        uint256 w = 7;
-        uint256 rows = 4; // wall, start, road ... finish, wall
-        for (uint256 k; k < pairs; k++) {
-            uint256 b = rnd >> (100 + k * 8);
-            rows += (b & 1 == 1 ? 2 : 1) + 1 + (b >> 1) % 2 + ((b >> 2) & 1 == 1 ? 2 : 1) + 1;
+        uint256 n = 2 * (2 + (rnd >> 216) % 2);
+        uint8[] memory S = new uint8[](n);
+        bytes memory content = new bytes(n);
+        for (uint256 j; j < n; j++) {
+            S[j] = uint8(5 + 2 * ((rnd >> (j * 4)) % 2));
+            content[j] = bytes1(j % 2 == 0 ? ITEM : DEPOT);
         }
-        t = _fill(w * rows, WALL);
-        _set(t, w, 3, 1, START);
-        _set(t, w, 3, 2, ROAD);
-        uint256 y = 3;
-        for (uint256 k; k < pairs; k++) {
-            uint256 b = rnd >> (100 + k * 8);
-            y = _seg(t, y, b & 1 == 1, (b >> 3) & 1 == 1, ITEM);
-            for (uint256 g; g < 1 + (b >> 1) % 2; g++) _set(t, w, 3, y++, ROAD);
-            y = _seg(t, y, (b >> 2) & 1 == 1, (b >> 4) & 1 == 1, DEPOT);
-            _set(t, w, 3, y++, ROAD);
-        }
-        _set(t, w, 3, y, FIN);
-        (w_, h_) = (uint8(w), uint8(rows));
+        return laneLadder(S, rnd >> 100, content, rnd >> 140);
     }
 
-    function _seg(bytes memory t, uint256 y, bool fork, bool left, uint8 b) private pure returns (uint256) {
-        if (!fork) {
-            _set(t, 7, 3, y, b);
-            return y + 1;
+    /// W5 LANE LADDER (2026-09-30, research/dailies-difficulty.md §5 — the
+    /// Delivery world's NN-learnable family). A W1 speed ladder (7 wide, WALL
+    /// 0x11) whose strides are separated by a one-cell NECK, so every stride
+    /// top is a pure choice point: at centre (3,R) both lane heads (2,R) / (4,R)
+    /// are in sense range and straight down is wall. Stride j: lanes x = 2 / 4,
+    /// rows R..R+S-2, the FAST lane (0x20) on the left iff bit j of
+    /// `fastLeftBits`; `content[j]` (0 / ITEM 0x90 / DEPOT 0xA0) replaces the
+    /// head of the fast lane iff bit j of `onFastBits`, else the slow lane's;
+    /// merge row R+S-1 (x 2..4), neck (3, R+S). Start (3,1), finish anchor
+    /// below the last neck. The carry route sense lights only the relevant
+    /// lane head (an item when empty-handed, a deposit while holding), so
+    /// "take the lit lane, not the fast lane" IS the carry skill; the fast lane
+    /// is the ladder habit it must override. (The first W5 corridors put
+    /// forks beside an open centre line: measured 0-1 of 12 NN buds certified
+    /// in 2400 races — a down-driver never meets a pure side choice.)
+    function laneLadder(uint8[] memory S, uint256 fastLeftBits, bytes memory content, uint256 onFastBits)
+        internal
+        pure
+        returns (bytes memory t, uint8 w_, uint8 h_)
+    {
+        uint256 h = 4;
+        for (uint256 j; j < S.length; j++) h += uint256(S[j]) + 1;
+        t = _fill(7 * h, WALL);
+        _set(t, 7, 3, 1, START);
+        uint256 R = 2;
+        for (uint256 j; j < S.length; j++) {
+            uint256 s = S[j];
+            _set(t, 7, 3, R, ROAD);
+            (uint256 fx, uint256 sx) = (fastLeftBits >> j) & 1 == 1 ? (2, 4) : (4, 2);
+            for (uint256 y = R; y <= R + s - 2; y++) {
+                _set(t, 7, fx, y, FAST);
+                _set(t, 7, sx, y, ROAD);
+            }
+            uint8 c = uint8(content[j]);
+            if (c != 0) _set(t, 7, (onFastBits >> j) & 1 == 1 ? fx : sx, R, c);
+            _set(t, 7, 2, R + s - 1, ROAD);
+            _set(t, 7, 3, R + s - 1, ROAD);
+            _set(t, 7, 4, R + s - 1, ROAD);
+            R += s;
+            _set(t, 7, 3, R, ROAD); // neck
+            R += 1;
         }
-        _set(t, 7, 2, y, left ? b : ROAD);
-        _set(t, 7, 3, y, ROAD);
-        _set(t, 7, 4, y, left ? ROAD : b);
-        _set(t, 7, 2, y + 1, ROAD);
-        _set(t, 7, 3, y + 1, ROAD);
-        _set(t, 7, 4, y + 1, ROAD);
-        return y + 2;
+        _set(t, 7, 3, R, FIN);
+        (w_, h_) = (7, uint8(h));
     }
+
 
     /// W6 farm field (11 wide, WALL 0x11): row 1 "#...SFS...#" (starts x 4 / 6,
     /// finish anchor x 5), two dead-end plot lanes hanging off it — left lane

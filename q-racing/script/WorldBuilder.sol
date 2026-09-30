@@ -5,6 +5,7 @@ import {TrackManager} from "../src/TrackManager.sol";
 import {WorldCampaign} from "../src/WorldCampaign.sol";
 import {WorldRegistry, MS_WIN_EVENT_COUNT} from "../src/WorldRegistry.sol";
 import {TrackData} from "./TrackData.sol";
+import {WorldFamilyGen} from "../src/WorldFamilyGen.sol";
 
 /// @title WorldBuilder — shared track-generation + world-registration core
 /// @notice Turns the measured curriculum research (movement-curriculum.md
@@ -99,7 +100,9 @@ library WorldBuilder {
         uint256 w5R1; // shuttle (CarrySim M-CAR1 port)
         uint256 w5R2; // fork (item fork then deposit fork)
         uint256 w5Trial; // delivery run — Trial, never a rung
-        uint32 world5Id; // "Delivery" — not rootable, Trial bar 12 MEASURED (deliveries, higher=better; INTENDED 16-20 40/40 vs BLIND max 2 / MEMORIZER max 7 both 0/40)
+        uint32 world5Id; // "Delivery" — not rootable; rungs R0 + w5Lane[0..3], Trial = lane ladder (2026-09-30, dailies-difficulty.md §5.2), bar 12
+        uint256[4] w5Lane; // 2026-09-30 NN curriculum: the four lane-ladder rungs
+        uint256 w5TrialV0; // the pre-2026-09-30 "delivery run" Trial (built, no longer registered)
     }
 
     // ------------------------------------------------------- track builders
@@ -457,6 +460,19 @@ library WorldBuilder {
     uint8 internal constant W5_ITEM = 0x90; // TileTable.PICKUP_ITEM
     uint8 internal constant W5_DEPOT = 0xA0; // TileTable.BELT
 
+    /// W5 LANE LADDER (2026-09-30): WorldFamilyGen.laneLadder with 4 strides
+    /// packed one byte each in `strides` (stride j = byte j, low first), item /
+    /// deposit / item / deposit, fast-left and on-fast-lane bit j per stride.
+    function _buildW5Lane(TrackManager tm, uint32 strides, uint256 fastLeftBits, uint256 onFastBits)
+        internal
+        returns (uint256 id)
+    {
+        uint8[] memory S = new uint8[](4);
+        for (uint256 j; j < 4; j++) S[j] = uint8(strides >> (j * 8));
+        (bytes memory t, uint8 w, uint8 h) = WorldFamilyGen.laneLadder(S, fastLeftBits, hex"90a090a0", onFastBits);
+        id = tm.addTrack(w, h, t);
+    }
+
     /// W5 R0 "porter corridor" — the CARRY-verb intro rung. A 1-wide
     /// corridor with ONE item then ONE deposit on the driving line, no
     /// fork: the simplest possible pickup->deliver loop. Same R0 idiom as
@@ -729,11 +745,27 @@ library WorldBuilder {
         r.w5R0 = _buildW5R0(tm);
         r.w5R1 = _buildW5R1(tm);
         r.w5R2 = _buildW5R2(tm);
-        r.w5Trial = _buildW5Trial(tm);
-        uint256[] memory rungs5 = new uint256[](3);
+        r.w5TrialV0 = _buildW5Trial(tm);
+        // 2026-09-30 NN CURRICULUM (research/dailies-difficulty.md §5.2): the
+        // fork corridors above (R1 shuttle, R2 fork, the "delivery run" Trial)
+        // certified 0-1 of 12 NN buds in 2400 races even after the NN carry
+        // sense fix — a Genesis down-driver never meets a pure side choice, and
+        // R1's deposit-behind loop taught "holding -> go up". The world now
+        // trains on R0 + four LANE LADDERS (WorldFamilyGen.laneLadder: necked
+        // speed-ladder strides, the item / deposit on the fast or slow lane
+        // head, all four fast/slow x item/deposit combinations covered) and
+        // certifies on a fresh lane ladder whose layout defeats every fixed
+        // lane habit (always-fast 0 or 1 delivery, always-left / right 0,
+        // always-slow 1; the lit-lane reader 2). R1 / R2 / the old Trial stay
+        // built (track ids stable) but are no longer registered.
+        r.w5Lane[0] = _buildW5Lane(tm, 0x07050705, 5, 10);  // S 5,7,5,7  fast L,R,L,R  item slow / deposit fast
+        r.w5Lane[1] = _buildW5Lane(tm, 0x05070507, 10, 5);  // S 7,5,7,5  fast R,L,R,L  item fast / deposit slow
+        r.w5Lane[2] = _buildW5Lane(tm, 0x05050505, 3, 0);   // S 5x4      fast L,L,R,R  all on the slow lane
+        r.w5Lane[3] = _buildW5Lane(tm, 0x07070707, 12, 15); // S 7x4      fast R,R,L,L  all on the fast lane
+        r.w5Trial = _buildW5Lane(tm, 0x07050705, 9, 12);    // S 5,7,5,7  fast L,R,R,L  slow, slow, fast, fast
+        uint256[] memory rungs5 = new uint256[](5);
         rungs5[0] = r.w5R0;
-        rungs5[1] = r.w5R1;
-        rungs5[2] = r.w5R2;
+        for (uint256 i; i < 4; i++) rungs5[1 + i] = r.w5Lane[i];
         WorldRegistry.ModeSpec memory w5Mode;
         // NB MS_WIN_EVENT_COUNT is the file-level constant (Solidity cannot resolve
         // `WorldRegistry.WIN_EVENT_COUNT` — ContractName.publicConstant never compiles).
