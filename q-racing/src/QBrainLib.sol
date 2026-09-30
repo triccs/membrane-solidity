@@ -24,6 +24,9 @@ pragma solidity ^0.8.26;
 ///   cols 56..71  Tier C opponent speed: dir*4 + bucket of the sensed
 ///                opponent's speed (only meaningful when that dir's flag is
 ///                Opponent=5). INACTIVE until the Tier C experiment.
+///                Shared by construction-exclusive senses (see activeFromHash):
+///                col 56 DODGE-THREAT (kind-4 dm), col 57 HOLD (carry holding
+///                bit), cols 59/63/67/71 WORK ahead U/D/L/R (route flag 7).
 ///
 /// BRAIN KINDS:
 ///   1 = linear head:  Q(s,a) = b[a] + sum_active W[c][a]   (292 params,  10 words)
@@ -121,6 +124,14 @@ library QBrainLib {
     // Carried by ext bit 28 (EXT_DMTHREAT) so activeFrom emits col 56.
     uint256 internal constant W1_DODGE_COL = 56;
     uint32 internal constant EXT_DMTHREAT = uint32(1) << 28;
+    // WORK / HOLD senses (see activeFromHash). FLAG_WORK is the route-nibble
+    // value the plot / carry "work ahead" sense writes (QRulesV1.raceStateHash);
+    // COL_WORK + d*4 is its per-direction column (the flag-5-only Tier-C
+    // bucket-3 slot of the same direction); HOLD_BIT is QRulesV1.CARRY_HOLD_BIT.
+    uint256 internal constant FLAG_WORK = 7;
+    uint256 internal constant COL_WORK = 59;
+    uint256 internal constant W1_HOLD_COL = 57;
+    uint32 internal constant HOLD_BIT = uint32(1) << 16;
 
     int256 internal constant GAMMA_PPM = 900_000; // matches QRaceEngine
     /// Max per-param move per TD step. Must be SMALL relative to the int8
@@ -380,16 +391,45 @@ library QBrainLib {
     // ------------------------------------------------------------------
 
     /// v1 encoder: the engine's 4-nibble state hash IS the observation —
-    /// one 7-value flag per direction, one active column each.
+    /// one flag per direction, one active column each.
     /// (raceStateHash overlays Opponent=5 before hashing, so NN brains see
     /// exactly what tabular brains see.)
+    ///
+    /// WORK + HOLD SENSES (2026-09-30, research/dailies-difficulty.md §1.5 fix).
+    /// The plot / carry "work ahead" sense writes flag value 7 into a route
+    /// nibble, but the one-hot above has room for flags 0..6 per direction:
+    /// the old decode `d*7 + 7` aliased onto the NEXT direction's WALL column
+    /// (d = 3: world column 28) and lost its own. Flag 7 now decodes to TWO
+    /// columns: the direction's Normal (road) column d*7+4 — work tiles are
+    /// drivable road, so a brain that never met the sense degrades to "road" —
+    /// plus a dedicated per-direction WORK column COL_WORK + d*4 (59/63/67/71).
+    /// The WORK column is the Tier-C "opponent at speed bucket >=4" slot of the
+    /// SAME direction, which the decoder emits only when that direction's flag
+    /// is 5 (Opponent): flag 5 and flag 7 are exclusive per nibble, so the two
+    /// senses are never active together — collision-free by construction.
+    /// The CARRY holding bit (hash bit 16, QRulesV1.CARRY_HOLD_BIT — the same
+    /// bit tabular brains key on) lights W1_HOLD_COL (57, the slot reserved by
+    /// research/w5-delivery-world.md (e)). Hashes without flag 7 or bit 16
+    /// decode to exactly the old 4 columns in the old order, so every brain on
+    /// a plot-free / carry-free track is byte-identical (tabular hashing is
+    /// untouched: this is decode only).
     function activeFromHash(uint32 hash) internal pure returns (uint256[] memory active) {
-        active = new uint256[](4);
+        active = new uint256[](9);
+        uint256 n;
         unchecked {
-            active[0] = COL_FLAGS + (hash & 0xF);
-            active[1] = COL_FLAGS + 7 + ((hash >> 4) & 0xF);
-            active[2] = COL_FLAGS + 14 + ((hash >> 8) & 0xF);
-            active[3] = COL_FLAGS + 21 + ((hash >> 12) & 0xF);
+            for (uint256 d; d < 4; ++d) {
+                uint256 flag = (hash >> (d * 4)) & 0xF;
+                if (flag == FLAG_WORK) {
+                    active[n++] = COL_FLAGS + d * 7 + 4;
+                    active[n++] = COL_WORK + d * 4;
+                } else {
+                    active[n++] = COL_FLAGS + d * 7 + flag;
+                }
+            }
+            if (hash & HOLD_BIT != 0) active[n++] = W1_HOLD_COL;
+        }
+        assembly ("memory-safe") {
+            mstore(active, n)
         }
     }
 
@@ -406,12 +446,17 @@ library QBrainLib {
     /// ext word. ext == 0 is bit-exact the v1 flags-only observation.
     function activeFrom(uint32 hash, uint32 ext) internal pure returns (uint256[] memory active) {
         if (ext == 0) return activeFromHash(hash);
-        active = new uint256[](22); // 4 flags + 4 tilespd + 1 ownspd + 8 world + 4 oppspd + 1 dm-threat
+        active = new uint256[](27); // 4 flags + 4 work + 4 tilespd + 1 ownspd + 8 world + 4 oppspd + 1 dm-threat + 1 hold
         uint256 n;
         unchecked {
             for (uint256 d; d < 4; ++d) {
                 uint256 flag = (hash >> (d * 4)) & 0xF;
-                active[n++] = COL_FLAGS + d * 7 + flag;
+                if (flag == FLAG_WORK) {
+                    active[n++] = COL_FLAGS + d * 7 + 4;
+                    active[n++] = COL_WORK + d * 4; // exclusive with the flag-5 Tier-C decode below
+                } else {
+                    active[n++] = COL_FLAGS + d * 7 + flag;
+                }
                 if (ext & EXT_TIERA != 0 && flag != 0) {
                     active[n++] = COL_TILESPD + d * 4 + ((ext >> (d * 2)) & 3);
                 }
@@ -426,6 +471,13 @@ library QBrainLib {
             // Set only for kind-4 dm cars (see QRaceEngine.nnObserve); never set
             // on any legacy/kind-3 path, so this is byte-exact off.
             if (ext & EXT_DMTHREAT != 0) active[n++] = W1_DODGE_COL; // col 56
+            // HOLD sense (col 57 = Tier-C dir-0 bucket 1). Skipped only when the
+            // Tier-C decode above already emitted col 57 this tick (an opponent
+            // at speed 2 in direction UP while holding): never a duplicate row.
+            if (hash & HOLD_BIT != 0) {
+                bool dup = ext & EXT_TIERC != 0 && hash & 0xF == 5 && (ext >> 18) & 3 == 1;
+                if (!dup) active[n++] = W1_HOLD_COL;
+            }
         }
         assembly ("memory-safe") {
             mstore(active, n)

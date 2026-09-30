@@ -379,9 +379,24 @@ library QRaceRunner {
             // is armed AND the track places items; deposit tiles need no overlay
             // (infinite drop points). Merged into this single scan so a carry race
             // still pays only one full-grid pass.
+            // PER-CAR ITEMS (2026-09-30, research/dailies-difficulty.md §1.6):
+            // under ACTOR deliver credit every car races its OWN copy of the
+            // items — one tn-byte layer per car (car i's layer at i*tn); a pickup
+            // clears only the picker's layer and the route sense reads only the
+            // observer's layer. Deposits need no overlay (shared, never consumed).
+            // Shared items made a head-to-head a race to the items (the pickup
+            // majority decided 100% of decided races); per-car layers make it a
+            // delivery-skill comparison. TEAM credit keeps ONE shared layer (the
+            // co-op loop splits one item pool). One car = one layer = the old
+            // overlay, byte-exact; QRulesV1 derives per-car-ness from the length.
             if (hasItem) {
-                bytes memory iv = new bytes(tn);
-                for (uint256 i; i < tn; i++) { if (isPickupItem(uint8(tiles[i]))) iv[i] = 0x01; }
+                uint256 layers = s.cfg.deliverRewardTeam ? 1 : carIds.length;
+                bytes memory iv = new bytes(tn * layers);
+                for (uint256 i; i < tn; i++) {
+                    if (isPickupItem(uint8(tiles[i]))) {
+                        for (uint256 l; l < layers; l++) iv[l * tn + i] = 0x01;
+                    }
+                }
                 s.itemPresent = iv;
             }
         }

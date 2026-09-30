@@ -518,12 +518,17 @@ contract DailyDifficultySim is Test {
         }
     }
 
-    function test_fair_w6() public {
+    function test_fair_w6() public { _fairNN(5); }
+    /// 2026-09-30: W5 with the NN population (the sensor fix makes NN buds
+    /// deliver) under PER-CAR items.
+    function test_fair_w5nn() public { _fairNN(4); }
+
+    function _fairNN(uint256 wi) internal {
         json = vm.readFile(vm.envOr("DD_BRAINS", string("cache/dd-brains.json")));
         nDays = vm.envOr("DD_DAYS", uint256(20));
-        uint256 wi = 5;
         uint256 trk = _fairTrack(wi);
-        string[] memory tags = vm.parseJsonStringArray(json, ".arms.W6");
+        string memory wk = string.concat("W", vm.toString(wi + 1));
+        string[] memory tags = vm.parseJsonStringArray(json, string.concat(".arms.", wk));
         uint256[] memory cars = new uint256[](tags.length);
         for (uint256 i; i < tags.length; i++) {
             cars[i] = _carOf(tags[i]);
@@ -532,11 +537,18 @@ contract DailyDifficultySim is Test {
         }
         // every certified pair, and each certified vs every untrained / blank
         for (uint256 i; i < tags.length; i++) {
-            if (!_isClass(tags[i], "W6.CERT.")) continue;
+            if (!_isClass(tags[i], string.concat(wk, ".CERT."))) continue;
+            // SELF mirror: the same brain as both cars (exactly equal skill)
+            if (vm.envOr("DD_SELF", uint256(1)) != 0) {
+                string memory tw = string.concat(tags[i], ".twin");
+                uint256 twin = _carOf(tw);
+                require(_load(tags[i], twin), "twin");
+                _fairPair(wi, trk, tags[i], cars[i], tw, twin);
+            }
             for (uint256 j; j < tags.length; j++) {
                 if (j == i) continue;
-                bool cc = _isClass(tags[j], "W6.CERT.") && j > i;
-                bool cu = _isClass(tags[j], "W6.UNTR.") || _isClass(tags[j], "BLANK.");
+                bool cc = _isClass(tags[j], string.concat(wk, ".CERT.")) && j > i;
+                bool cu = _isClass(tags[j], string.concat(wk, ".UNTR.")) || _isClass(tags[j], "BLANK.");
                 if (cc || cu) _fairPair(wi, trk, tags[i], cars[i], tags[j], cars[j]);
             }
         }
@@ -608,6 +620,88 @@ contract DailyDifficultySim is Test {
         }
     }
 
+    // ================================================ #32 TRIAL-BAR GRIND (NN)
+    // 2026-09-30 (research/dailies-difficulty.md §5): the W5 / W6 bars were
+    // measured on TABULAR brains. Each arm runs DD_GRIND (40) WorldCampaign.trial-
+    // equivalent attempts (8 races, the exact trial cfg — CampaignLib.trialCfg ==
+    // WorldCampaign.trial's inline cfg — seeds rotating per attempt) on the
+    // world's never-trained Trial track. Arms: every stage-1 tag of the world
+    // (CERT / FAIL / UNTR, W5/W6 cross-world OFF arms, BLANK), plus engine-direct
+    // TRAINED arms from each UNTR brain: TRN<n> = n product training races
+    // (CampaignLib.trainCfg == WorldCampaign.train's cfg) round-robin over the
+    // rungs in 40-race blocks, and MEM<n> = the same n races on rung 0 only.
+    // Output: T|W<i>|tag|<hex: 2 bytes per attempt, meanX10 big-endian>
+    function _trialX10(uint256 wi, uint256 car, uint32 seedBase) internal returns (uint32) {
+        (, uint256 tt,,,, uint16 dnf, uint16 tmt) = wc.worldInfo(W[wi]);
+        WorldRegistry.ModeSpec memory m = wc.worldMode(W[wi]);
+        bool ev = m.winCondition == MS_WIN_EVENT_COUNT;
+        uint8 kind = engine.brainKind(car);
+        uint256[] memory ids = new uint256[](1);
+        ids[0] = car;
+        uint32 total;
+        for (uint256 r; r < 8; r++) {
+            QRaceEngine.RaceCfg memory cfg = CampaignLib.trialCfg(tmt, kind, seedBase + uint32(r * 977), m);
+            (, bool fin, uint16 steps) = CampaignLib.race(engine, CampaignLib.rulesOf(m), address(this), ids, tt, cfg);
+            total += ev ? DailyRaceLib.tallyOf(engine, address(this), m.winEventClass, 0) : (fin ? steps : dnf);
+        }
+        return total * 10 / 8;
+    }
+
+    function _grind(uint256 wi, string memory tag, uint256 car) internal {
+        uint256 n = vm.envOr("DD_GRIND", uint256(40));
+        bytes memory out = new bytes(n * 2);
+        for (uint256 t; t < n; t++) {
+            uint32 v = _trialX10(wi, car, uint32(uint256(keccak256(abi.encodePacked("dd.grind", tag, t)))));
+            out[t * 2] = bytes1(uint8(v >> 8));
+            out[t * 2 + 1] = bytes1(uint8(v));
+        }
+        console2.log(string.concat("T|W", vm.toString(wi + 1), "|", tag, "|", vm.toString(out)));
+    }
+
+    function _trainDirect(uint256 wi, uint256 car, uint32 n, bool rung0Only, uint32 walk) internal {
+        (uint256[] memory rungs,,,,,,) = wc.worldInfo(W[wi]);
+        WorldRegistry.ModeSpec memory m = wc.worldMode(W[wi]);
+        uint8 kind = engine.brainKind(car);
+        uint256[] memory ids = new uint256[](1);
+        ids[0] = car;
+        for (uint32 i; i < n; i++) {
+            uint256 rung = rung0Only ? rungs[0] : rungs[(i / 40) % rungs.length];
+            CampaignLib.race(engine, CampaignLib.rulesOf(m), address(this), ids, rung, CampaignLib.trainCfg(i, walk, kind, m));
+        }
+    }
+
+    function _grindWorld(uint256 wi) internal {
+        json = vm.readFile(vm.envOr("DD_BRAINS", string("cache/dd-brains.json")));
+        string memory armKey = string.concat("W", vm.toString(wi + 1));
+        string[] memory tags = vm.parseJsonStringArray(json, string.concat(".arms.", armKey));
+        for (uint256 i; i < tags.length; i++) {
+            uint256 car = _carOf(tags[i]);
+            if (!_load(tags[i], car)) engine.setBrainKind(car, 2, uint32(uint256(keccak256(bytes(tags[i])))));
+            _grind(wi, tags[i], car);
+        }
+        // trained arms from the untrained branch-ins (DD_TRN, comma list of budgets)
+        string[] memory budgets = vm.split(vm.envOr("DD_TRN", string("")), ",");
+        string memory up = string.concat(armKey, ".UNTR.");
+        for (uint256 i; i < tags.length; i++) {
+            if (!_isClass(tags[i], up)) continue;
+            for (uint256 b; b < budgets.length; b++) {
+                if (bytes(budgets[b]).length == 0) continue;
+                uint32 n = uint32(vm.parseUint(budgets[b]));
+                for (uint256 mem; mem < (vm.envOr("DD_MEM", uint256(1)) != 0 ? 2 : 1); mem++) {
+                    string memory tg = string.concat(mem == 0 ? "TRN" : "MEM", budgets[b], ".", tags[i]);
+                    uint256 car = _carOf(tg);
+                    require(_load(tags[i], car), "untr");
+                    _trainDirect(wi, car, n, mem == 1, uint32(uint256(keccak256(bytes(tg)))));
+                    _grind(wi, tg, car);
+                    _dump(tg, car);
+                }
+            }
+        }
+    }
+
+    function test_grind_w5() public { _grindWorld(4); }
+    function test_grind_w6() public { _grindWorld(5); }
+
     function test_race_w1() public { _raceWorld(0); }
     function test_race_w2() public { _raceWorld(1); }
     function test_race_w3() public { _raceWorld(2); }
@@ -635,11 +729,13 @@ contract DailyDifficultySim is Test {
             for (uint32 d; d < 4; d++) {
                 uint32 day = DAY0 + d;
                 uint256 t = _maze(wi, day);
-                Out memory o = _race(wi, day, t, wc.budCarId(p, W[wi], 0), ghost);
+                // claimDaily is SOLO since the ghost race moved into the BYTES
+                // daily wager (seeded by a future blockhash, not the daily seed):
+                // parity is the solo race; the harness's head-to-head G arm uses
+                // the daily seed as a stand-in for the wager's random seed.
+                Out memory o = _race(wi, day, t, wc.budCarId(p, W[wi], 0), 0);
                 vm.prank(p);
                 (bool achieved,) = wl.claimDaily(W[wi], 0);
-                bool claimedGhost = wl.dailyGhostClaimed(day, W[wi], p);
-                assertEq(claimedGhost, o.beat, "ghost tier parity");
                 assertEq(achieved, o.mine != 255, "base tier parity");
             }
         }

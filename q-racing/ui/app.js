@@ -443,7 +443,14 @@ function nnLoadModel(words, kind) {
 /// Raw (unquantized) Q vector for one observation hash — QBrainLib.forwardLinear
 /// (kind 1) / forwardMLP / forwardMLP9 / forwardMLP10 (kinds 2-4).
 function nnForward(m, kind, hash) {
-  const active = [hash & 0xF, 7 + ((hash >>> 4) & 0xF), 14 + ((hash >>> 8) & 0xF), 21 + ((hash >>> 12) & 0xF)];
+  // QBrainLib.activeFromHash: route flag 7 (work ahead) -> Normal col + work
+  // col 59 + d*4; hash bit 16 (carry holding) -> col 57.
+  const active = [];
+  for (let d = 0; d < 4; d++) {
+    const f = (hash >>> (d * 4)) & 0xF;
+    if (f === 7) active.push(d * 7 + 4, 59 + d * 4); else active.push(d * 7 + f);
+  }
+  if (hash & 0x10000) active.push(57);
   if (kind === 1) {
     const q = [m[NN_OFF_LB], m[NN_OFF_LB + 1], m[NN_OFF_LB + 2], m[NN_OFF_LB + 3]];
     for (const c of active) for (let a = 0; a < 4; a++) q[a] += m[c * 4 + a];
@@ -3295,7 +3302,11 @@ function playReplay(lr, tierIdx, opts = {}) {
     // modeFlags (bit0 carry, bit1 ram, bit2 draft): explicit when nonzero, so
     // carryMode/ramMode are true/false; 0 = legacy log or a plain race -> null,
     // meaning "no explicit flag, fall back to the tile/shove-signature inference".
-    itemAlive: buildItemAliveSet(track),
+    // PER-CAR ITEMS (engine 2026-09-30): each car races its own copy of the
+    // items (ACTOR credit — every shipped carry world), so each car gets its own
+    // alive set; the board renders car 0's (the player's) copy.
+    itemAliveCar: Array.from({ length: lr.numCars }, () => buildItemAliveSet(track)),
+    get itemAlive() { return this.itemAliveCar[0]; },
     plotState: buildPlotState(track),
     carrying: new Array(lr.numCars).fill(false),
     ripenTicks: lr.ripenTicks || DEFAULT_RIPEN_TICKS,
@@ -3489,8 +3500,8 @@ function processTickEvents(i) {
     if (R.carryMode !== false && (nx.x !== p.x || nx.y !== p.y)) {
       const cell = nx.y * R.track.w + nx.x;
       const tile = R.track.grid[nx.y][nx.x];
-      if (!R.carrying[c] && tile.item && R.itemAlive.has(cell)) {
-        R.carrying[c] = true; R.itemAlive.delete(cell);
+      if (!R.carrying[c] && tile.item && R.itemAliveCar[c].has(cell)) {
+        R.carrying[c] = true; R.itemAliveCar[c].delete(cell);
         spawnPickupPop(nx.x, nx.y);
         if (!condensed) { feedLine(pick([`${b(c)} scoops up the cargo. 📦`, `${b(c)} grabs the parcel!`])); SND.click(); }
       } else if (R.carrying[c] && tile.deposit) {

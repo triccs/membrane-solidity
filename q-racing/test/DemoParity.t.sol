@@ -29,7 +29,8 @@ import {WorldRegistry, ModeCfgLib} from "../src/WorldRegistry.sol";
 import {TrackData} from "../script/TrackData.sol";
 import {WorldBuilder} from "../script/WorldBuilder.sol";
 import {ReplayLog} from "./ReplayLog.sol";
-import {DailyMazeSpec} from "../src/DailyMazeSpec.sol";
+import {DailyMazeSpec, DailyMazeLib} from "../src/DailyMazeSpec.sol";
+import {WorldFamilyGen} from "../src/WorldFamilyGen.sol";
 import {WorldMazeGen, ClassMaze} from "../src/WorldMazeGen.sol";
 import {DailySpecs} from "../script/DailySpecs.sol";
 
@@ -661,6 +662,30 @@ contract DemoParityTest is Test {
         }
         _race(_two(7001, 7002), trial, ModeCfgLib.applyMode(_eval(4041, _eps(3, 3, 0, 0, 2)), m));
         _dumpAll(_two(7001, 7002));
+        // 2026-09-30: PER-CAR ITEMS (ACTOR credit, 2-3 cars) + the NN WORK / HOLD
+        // senses (a kind-2 courier trains and races; Tier A + Tier C on some
+        // races so the col-57 HOLD / Tier-C de-dup path runs).
+        m.deliverTeam = false;
+        m.winEventTeam = false;
+        _setKind(7003, 2, 77);
+        for (uint32 r; r < 10; r++) {
+            QRaceEngine.RaceCfg memory c = _train(9700 + r * 137, 40, 100_000);
+            c.maxTicks = 44;
+            c.nnExtInputs = r % 2 == 1;
+            c.opponentSense = r % 3 == 2;
+            c = ModeCfgLib.applyMode(c, m);
+            _race(r % 2 == 0 ? _two(7003, 7001) : _one(7003), rungs[r % 3], c);
+        }
+        uint256[] memory three = new uint256[](3);
+        three[0] = 7001;
+        three[1] = 7003;
+        three[2] = 7002;
+        QRaceEngine.RaceCfg memory e3 = _eval(4042, _eps(3, 3, 3, 0, 3));
+        e3.maxTicks = 44;
+        e3.nnExtInputs = true;
+        _race(three, trial, ModeCfgLib.applyMode(e3, m));
+        _race(_two(7003, 7002), r2, ModeCfgLib.applyMode(_eval(4043, _eps(4, 3, 0, 0, 2)), m));
+        _dumpAll(three);
     }
 
     /// 6. L2 PLOT harvest (0xD0 state machine + ripen TIMER), EVENT_COUNT /
@@ -807,20 +832,28 @@ contract WorldMazeParityTest is Test {
         if (i == 2) return DailySpecs.jumping();
         if (i == 3) return DailySpecs.shooting();
         if (i == 4) return DailySpecs.delivery();
-        return DailySpecs.farm();
+        if (i == 5) return DailySpecs.farm();
+        if (i == 6) return DailySpecs.movementFamily();
+        if (i == 7) return DailySpecs.venturiFamily();
+        if (i == 8) return DailySpecs.jumpingFamily();
+        if (i == 9) return DailySpecs.shootingFamily();
+        if (i == 10) return DailySpecs.deliveryFamily();
+        return DailySpecs.farmFamily();
     }
 
     function test_parity_world_maze() public {
         string memory p = "test/parity/out/world-maze.wmaze";
         vm.writeFile(p, "");
-        for (uint256 i; i < 6; i++) {
+        for (uint256 i; i < 12; i++) {
             DailyMazeSpec memory s = _spec(i);
-            for (uint32 d = 20_700; d < 20_704; d++) {
+            for (uint32 d = 20_700; d < (i < 6 ? 20_704 : 20_740); d++) {
                 for (uint256 a; a < 3; a++) {
                     uint8 space = uint8(1 + (a & 1));
                     uint32 wid = uint32(i + 1 + a * 7);
                     uint32 seed = uint32(uint256(keccak256(abi.encodePacked("maze-runners-world-daily", space, wid, d, a))));
-                    (bytes memory t, uint8 w, uint8 h, bool ok) = WorldMazeGen.generate(s, seed);
+                    uint8 fam = DailyMazeLib.familyOf(s);
+                    (bytes memory t, uint8 w, uint8 h, bool ok) =
+                        fam != 0 ? WorldFamilyGen.generate(fam, seed) : WorldMazeGen.generate(s, seed);
                     (bool solv, uint256 al) = ClassMaze.analyze(t, w, h);
                     vm.writeLine(
                         p,

@@ -2,8 +2,9 @@
 pragma solidity ^0.8.26;
 
 import {TrackManager} from "./TrackManager.sol";
-import {DailyMazeSpec} from "./DailyMazeSpec.sol";
+import {DailyMazeSpec, DailyMazeLib} from "./DailyMazeSpec.sol";
 import {WorldMazeGen, ClassMaze} from "./WorldMazeGen.sol";
+import {WorldFamilyGen} from "./WorldFamilyGen.sol";
 
 /// @title WorldDailyMaze — rolls each world's daily maze, in the world's style
 /// @notice The DailyMaze pattern (src/DailyMaze.sol) for EVERY world: split out
@@ -104,8 +105,11 @@ contract WorldDailyMaze {
         uint8 bh;
         uint256 bestAlias = 101;
         uint8 bestAttempt;
+        uint8 fam = DailyMazeLib.familyOf(s);
         for (uint256 a; a < MAX_ROLL_ATTEMPTS; a++) {
-            (bytes memory cand, uint8 w, uint8 h, bool placed) = WorldMazeGen.generate(s, previewSeed(space, worldId, d, a));
+            uint32 seed = previewSeed(space, worldId, d, a);
+            (bytes memory cand, uint8 w, uint8 h, bool placed) =
+                fam != 0 ? WorldFamilyGen.generate(fam, seed) : WorldMazeGen.generate(s, seed);
             if (!placed) continue;
             (bool solvable, uint256 al) = ClassMaze.analyze(cand, w, h);
             if (!solvable) continue;
@@ -116,7 +120,10 @@ contract WorldDailyMaze {
                 bh = h;
                 bestAttempt = uint8(a);
             }
-            if (al <= MAX_ALIAS_PCT) break; // good enough, stop paying gas
+            // good enough, stop paying gas. A FAMILY draw keeps its first valid
+            // candidate: the family's aliasing is by design (ladders repeat a
+            // stride idiom) and was measured as drawn (dailies-difficulty §5).
+            if (al <= MAX_ALIAS_PCT || fam != 0) break;
         }
         if (bestAlias == 101) {
             rolled[msg.sender][worldId][d] = FAILED;

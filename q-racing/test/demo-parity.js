@@ -181,6 +181,9 @@ function checkWorldMaze() {
     { w: 11, h: 11, openPct: 40, goo: 2, boosts: 1, crates: 3 },
     { w: 11, h: 11, openPct: 40, goo: 1, items: 2, deposits: 2, maxTicks: 60 },
     { w: 11, h: 11, openPct: 40, goo: 1, plots: 5, maxTicks: 40 },
+    // DailySpecs.*Family (WorldFamilyGen family draws, 2026-09-30)
+    { w: 1, h: 1 }, { w: 1, h: 2 }, { w: 1, h: 3 }, { w: 1, h: 4 },
+    { w: 1, h: 5, maxTicks: 60 }, { w: 1, h: 6, maxTicks: 30 },
   ].map(o => WM.specObj(WM.specTuple(o)));
   const lines = fs.readFileSync(f, 'utf8').split('\n').filter(Boolean);
   let bad = 0, okN = 0;

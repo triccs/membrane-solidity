@@ -38,6 +38,15 @@ struct DailyMazeSpec {
     uint8 reservedCount;
     uint16 maxTicks;   // the daily race's tick budget (0 = engine default 100)
 }
+// FAMILY DRAW (2026-09-30, research/dailies-difficulty.md §5). A spec with
+// w == FAMILY_W (1 — below MIN_DIM, so never a maze) is a FAMILY DRAW: h is the
+// family id (WorldFamilyGen: 1 LADDER, 2 VENTURI, 3 HURDLE, 4 CRATE,
+// 5 DELIVERY, 6 FARM) — a fresh draw of the world's OWN track family per
+// (world, day) — every other shape field is 0 and only maxTicks applies.
+// Encoded in-band (not a new struct field) so the struct ABI — every
+// registration selector, the stored specs, the UI tuples — is unchanged; the
+// "daily is on" test every consumer uses (w != 0) holds as-is.
+// DailyMazeLib.familyOf reads it.
 
 // Daily GHOST kinds (community DailiesTerms.ghostKind). SCRIPTED is not a
 // daily kind: see DailyMazeLib header.
@@ -81,6 +90,10 @@ library DailyMazeLib {
     uint8 internal constant MAX_PLOTS = 8;
     uint8 internal constant MAX_RESERVED = 6;
     uint16 internal constant MAX_TICKS = 100; // == QRaceBase.MAX_RACE_TICKS_BOUND
+    /// FAMILY DRAW: a family spec's `w` marker, and the last family id
+    /// (WorldFamilyGen.FAM_MAX; mirrored, no import cycle).
+    uint8 internal constant FAMILY_W = 1;
+    uint8 internal constant FAM_MAX = 6;
 
     // ModeSpec value mirrors (WorldRegistry's file-level MS_* constants; kept
     // local so this file imports nothing but TileTable — no import cycle).
@@ -111,6 +124,7 @@ library DailyMazeLib {
                 && s.hurdles == 0 && s.items == 0 && s.deposits == 0 && s.plots == 0 && s.reservedClass == 0
                 && s.reservedCount == 0 && s.maxTicks == 0;
         }
+        if (s.w == FAMILY_W) return _validFamily(s, winCondition, winEventClass, carryEnabled, declared, requireDeclared);
         if (s.w < MIN_DIM || s.h < MIN_DIM || s.w > MAX_DIM || s.h > MAX_DIM) return false;
         if (s.openPct < MIN_OPEN_PCT || s.openPct > MAX_OPEN_PCT || s.goo > MAX_GOO || s.boosts > MAX_BOOSTS) return false;
         if (s.hurdles > MAX_HURDLES || s.plots > MAX_PLOTS || s.reservedCount > MAX_RESERVED) return false;
@@ -146,6 +160,43 @@ library DailyMazeLib {
             }
             if (s.plots != 0 && !_has(declared, TileTable.PLOT)) return false;
             if (s.reservedClass != 0 && !_has(declared, s.reservedClass)) return false;
+        }
+        return true;
+    }
+
+    /// The family id of a FAMILY-DRAW spec (0 = the generated maze / disabled).
+    function familyOf(DailyMazeSpec memory s) internal pure returns (uint8) {
+        return s.w == FAMILY_W ? s.h : 0;
+    }
+
+    /// A FAMILY-DRAW spec: w == FAMILY_W, h = a known family, every other shape
+    /// field zero, and the family's classes must fit the world (the same rules
+    /// as the maze fields: carry tiles only with carry armed, an EVENT_COUNT
+    /// world's tallied class must be on today's track, declared classes).
+    function _validFamily(
+        DailyMazeSpec memory s,
+        uint8 winCondition,
+        uint8 winEventClass,
+        bool carryEnabled,
+        bytes memory declared,
+        bool requireDeclared
+    ) private pure returns (bool) {
+        uint8 f = s.h;
+        if (f == 0 || f > FAM_MAX || s.maxTicks > MAX_TICKS) return false;
+        if (s.openPct != 0 || s.goo != 0 || s.gooOffLine || s.boosts != 0 || s.crates != 0) return false;
+        if (s.hurdles != 0 || s.items != 0 || s.deposits != 0 || s.plots != 0 || s.reservedClass != 0) return false;
+        if (s.reservedCount != 0) return false;
+        if (f == 5 && !carryEnabled) return false; // DELIVERY places items + deposits
+        if (winCondition == WIN_EVENT_COUNT) {
+            if (winEventClass == EV_DELIVER && f != 5) return false;
+            if (winEventClass == EV_HARVEST && f != 6) return false;
+            if (winEventClass == EV_SMASH && f != 4) return false;
+        }
+        if (requireDeclared) {
+            if (f == 3 && !_has(declared, TileTable.HURDLE)) return false;
+            if (f == 4 && !_has(declared, TileTable.CRATE)) return false;
+            if (f == 5 && !(_has(declared, TileTable.PICKUP_ITEM) && _has(declared, TileTable.BELT))) return false;
+            if (f == 6 && !_has(declared, TileTable.PLOT)) return false;
         }
         return true;
     }

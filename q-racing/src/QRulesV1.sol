@@ -38,12 +38,11 @@ library QRulesV1 {
     /// raceStateHash use only the 16 low bits (4 route nibbles); bit 16 is the first
     /// free high bit, so setting it distinguishes the "holding" tabular state from
     /// the empty-handed one WITHOUT touching any route nibble. Read/set only when
-    /// carryEnabled, so every non-carry state hash is byte-exact. TABULAR only: the
-    /// tabular Q-key is the raw uint32, so bit 16 cleanly forks the policy; the NN
-    /// column decoder (activeFromHash) reads only the low nibbles, so a carried
-    /// item is invisible to an NN brain in v1 (NN carry sense DEFERRED — it needs a
-    /// dedicated Tier-C column + the widened flag decoder; reserve ext bit 29 / col
-    /// 57 per the RAM "reserve before spend" precedent).
+    /// carryEnabled, so every non-carry state hash is byte-exact. The tabular
+    /// Q-key is the raw uint32, so bit 16 cleanly forks the policy; NN brains read
+    /// the same bit from the hash (QBrainLib.activeFromHash lights HOLD column 57,
+    /// 2026-09-30 — the NN carry sense, previously deferred) together with the
+    /// route flag 7's own WORK column.
     uint32 internal constant CARRY_HOLD_BIT = uint32(1) << 16;
 
     /// L2 step 2b: the DERIVED plot state at a cell (lazy RIPE, no per-tick scan).
@@ -58,6 +57,15 @@ library QRulesV1 {
             return P_RIPE;
         }
         return raw;
+    }
+
+    /// PER-CAR ITEMS (2026-09-30): the offset of car `carIdx`'s item layer in
+    /// s.itemPresent. The runner allocates one tile-sized layer per car under
+    /// ACTOR deliver credit and a single shared layer otherwise (TEAM credit, or
+    /// one car), so a longer-than-the-grid overlay IS the per-car signal.
+    function itemLayer(QRaceEngine.Sim memory s, uint256 carIdx) internal pure returns (uint256) {
+        uint256 tn = s.trk.tiles.length;
+        return s.itemPresent.length > tn ? carIdx * tn : 0;
     }
 
     /// AFFORDANCE predicate for the plot sense: a plot is "actionable" (a valid
@@ -128,6 +136,7 @@ library QRulesV1 {
         // free tracks. TABULAR sense only (see CARRY_HOLD_BIT; NN carry deferred).
         if (s.mode.carryEnabled) {
             bool holding = car.carrying;
+            uint256 layer = itemLayer(s, carIdx); // PER-CAR ITEMS: the observer's own copy
             for (uint256 i; i < 4; i++) {
                 (int32 dx, int32 dy) = dirDelta(i);
                 int32 tx = car.x + dx * int32(uint32(car.speed));
@@ -137,7 +146,7 @@ library QRulesV1 {
                 uint8 cb = uint8(s.trk.tiles[cell]);
                 bool target = holding
                     ? isDeposit(cb)
-                    : (isPickupItem(cb) && s.itemPresent.length != 0 && uint8(s.itemPresent[cell]) != 0);
+                    : (isPickupItem(cb) && s.itemPresent.length != 0 && uint8(s.itemPresent[layer + cell]) != 0);
                 if (target) {
                     key = (key & ~(uint32(0xF) << uint32(i * 4))) | (uint32(7) << uint32(i * 4));
                 }
@@ -1190,10 +1199,11 @@ library QRulesV1 {
             if (s.mode.carryEnabled && (nxA[i] != car.x || nyA[i] != car.y)) {
                 uint256 ccell = uint256(int256(nyA[i])) * s.trk.w + uint256(int256(nxA[i]));
                 uint8 cb = uint8(s.trk.tiles[ccell]);
+                uint256 li = itemLayer(s, i) + ccell; // PER-CAR ITEMS: the picker's own layer
                 if (!car.carrying && isPickupItem(cb)
-                        && s.itemPresent.length != 0 && uint8(s.itemPresent[ccell]) != 0) {
+                        && s.itemPresent.length != 0 && uint8(s.itemPresent[li]) != 0) {
                     car.carrying = true;             // PICKUP: empty hands -> holding
-                    s.itemPresent[ccell] = 0;        // item consumed (v1 = no respawn)
+                    s.itemPresent[li] = 0;           // item consumed (v1 = no respawn), this car's copy only
                     car.pickups++;
                 } else if (car.carrying && isDeposit(cb)) {
                     car.carrying = false;            // DROP: holding -> empty hands

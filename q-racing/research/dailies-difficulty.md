@@ -353,3 +353,57 @@ pick gave G 15.8%, at the edge of the band); all three are reported.
    recommended (§1.6). W6 shared plots are fine.
 6. Training can destroy a frozen-certifiable ladder bud (5 W1 buds went to
    all-DNF in 1600 races); a "trial first" UI nudge matters.
+
+## 5. After the fixes (2026-09-30): sensor fix, per-car items, family-draw dailies
+
+Owner priority unchanged: NN brains (kind 2+) on the real product path.
+Nothing is deployed, so the fixes change rules v1 directly (no new pinned
+version); DemoParity stays byte-exact with every change mirrored in
+demo/engine.js.
+
+### 5.0 Pre-registration (written BEFORE any §5 measurement run)
+
+Only builds and the regression / parity tests (§5.1) had run when this was
+written.
+
+Engine changes (READ FROM CODE once landed; §5.1):
+- WORK sense: route flag 7 now decodes (QBrainLib.activeFromHash / activeFrom)
+  to the direction's Normal column d*7+4 PLUS a per-direction WORK column
+  59 + 4d (the flag-5-only Tier-C bucket-3 slot of the same direction —
+  exclusive by construction). No longer aliases onto the next direction's
+  wall column.
+- HOLD sense: the carry holding bit (hash bit 16) lights col 57 for NN brains.
+- PER-CAR ITEMS: under ACTOR deliver credit each car has its own copy of the
+  items (one tile layer per car); TEAM credit keeps one shared layer. Solo
+  races are byte-identical.
+- FAMILY-DRAW DAILIES: DailyMazeSpec w == 1 marks a family draw, h = family
+  (1 ladder, 2 widened venturi, 3 hurdle ladder, 4 crate ladder/wall,
+  5 delivery corridor, 6 farm field); WorldFamilyGen draws a fresh track per
+  (world, day); the campaign presets (DailySpecs.registerAll) switch to them.
+
+Predictions / pass criteria (judged by the §0.3 criteria where they apply):
+- Q1 Genesis invariance: the three Genesis lines' starters drive W1/W2
+  byte-identically before and after (replayHash digest over a training block
+  + Trials + head-to-heads). PASS = identical digest.
+- Q2 W5 certification: >= 90% of the NN buds of all 3 lines (W1-certified,
+  branched into W5 on the product path) certify W5 at bar 12 within 2400
+  races. Prediction: PASS for all lines (the sense was the blocker). If
+  < 90%: tune the W5 curriculum (rung order / budget) or bar, measured.
+- Q3 W5 bar with NN (#32 grind, 40 rotating-seed Trials per arm): a bar
+  exists at which every trained arm passes >= 38/40 and every control
+  (UNTR branch-in, BLANK, MEM = R0-only memorizer, OFF = W6-certified) passes
+  0/40. Prediction: 12 still separates (NN trained 14-20, controls <= 5).
+- Q4 W6 bar with NN: bar 20 passes untrained NN buds (§1.1 flag 4);
+  prediction: after the sense fix trained NN buds score >= 35 and a bar in
+  (untrained max, trained min) exists, likely 28-32.
+- Q5 per-car items, W5 head-to-head (Trial track + the family daily, both
+  car orders): SELF mirror (a brain vs its own clone) 50 +- 12% of decided
+  races; certified vs untrained >= 80% for the certified car in either seat;
+  certified vs certified: the higher-solo bud wins >= 60% of decided races;
+  the pickup majority no longer decides ~100%.
+- Q6 family-draw dailies, certified NN arms (per world; W3/W4 excluded until
+  kind-3 promotion reaches the product path): S >= 70% (W1/W2 finish;
+  W5/W6 >= 1 event), S - UNTR S >= 20 points, G in [15, 60] and <= S - 20,
+  G - UNTR G >= 15. Prediction: W1 reproduces §1.4 (S ~80, G ~34); widened
+  venturi W2 S 55-75 (bigger / mirrored rings are partly new states),
+  G 20-35; W5 S >= 85, G 20-45; W6 S >= 70, G 20-40.

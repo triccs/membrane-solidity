@@ -1122,8 +1122,18 @@ const QRACE_CHAIN = (() => {
       words[i] = word;
     }
   }
+  // WORK / HOLD senses (QBrainLib.activeFromHash, 2026-09-30): route flag 7
+  // decodes to the direction's Normal column + COL_WORK + d*4; hash bit 16
+  // (the carry holding bit) lights W1_HOLD_COL.
+  const FLAG_WORK = 7, COL_WORK = 59, W1_HOLD_COL = 57, HOLD_BIT = 1 << 16;
   function activeFromHash(hash) {
-    return [hash & 0xF, 7 + ((hash >>> 4) & 0xF), 14 + ((hash >>> 8) & 0xF), 21 + ((hash >>> 12) & 0xF)];
+    const a = [];
+    for (let d = 0; d < 4; d++) {
+      const flag = (hash >>> (d * 4)) & 0xF;
+      if (flag === FLAG_WORK) { a.push(d * 7 + 4); a.push(COL_WORK + d * 4); } else a.push(d * 7 + flag);
+    }
+    if ((hash & HOLD_BIT) !== 0) a.push(W1_HOLD_COL);
+    return a;
   }
   function activeFrom(hash, ext) {
     ext = ext >>> 0;
@@ -1131,7 +1141,7 @@ const QRACE_CHAIN = (() => {
     const a = [];
     for (let d = 0; d < 4; d++) {
       const flag = (hash >>> (d * 4)) & 0xF;
-      a.push(d * 7 + flag);
+      if (flag === FLAG_WORK) { a.push(d * 7 + 4); a.push(COL_WORK + d * 4); } else a.push(d * 7 + flag);
       if ((ext & EXT_TIERA) !== 0 && flag !== 0) a.push(36 + d * 4 + ((ext >>> (d * 2)) & 3));
       if ((ext & (1 << (10 + d * 2))) !== 0) a.push(28 + d * 2);
       if ((ext & (1 << (11 + d * 2))) !== 0) a.push(28 + d * 2 + 1);
@@ -1139,6 +1149,10 @@ const QRACE_CHAIN = (() => {
     }
     if ((ext & EXT_TIERA) !== 0) a.push(52 + ((ext >>> 8) & 3));
     if ((ext & EXT_DMTHREAT) !== 0) a.push(W1_DODGE_COL);
+    if ((hash & HOLD_BIT) !== 0) {
+      const dup = (ext & EXT_TIERC) !== 0 && (hash & 0xF) === 5 && ((ext >>> 18) & 3) === 1;
+      if (!dup) a.push(W1_HOLD_COL);
+    }
     return a;
   }
   function forwardLinear(m, active) {
@@ -1469,6 +1483,7 @@ const QRACE_CHAIN = (() => {
       }
       if (s.mode.carryEnabled) {
         const holding = car.carrying;
+        const layer = itemLayer(s, ci);
         for (let i = 0; i < 4; i++) {
           const [dx, dy] = dirDelta(i);
           const tx = car.x + dx * car.speed, ty = car.y + dy * car.speed;
@@ -1476,7 +1491,7 @@ const QRACE_CHAIN = (() => {
           const cell = ty * s.trk.w + tx;
           const cb = s.trk.tiles[cell];
           const target = holding ? TT.isDeposit(cb)
-            : (TT.isPickupItem(cb) && s.itemPresent.length !== 0 && s.itemPresent[cell] !== 0);
+            : (TT.isPickupItem(cb) && s.itemPresent.length !== 0 && s.itemPresent[layer + cell] !== 0);
           if (target) key = setNib(key, i, 7);
         }
         if (holding) key = (key | CARRY_HOLD_BIT) >>> 0;
@@ -1497,6 +1512,11 @@ const QRACE_CHAIN = (() => {
       const raw = s.plotState[cell];
       if (raw === P_TENDED && s.tick >= s.plotTendTick[cell] + s.mode.ripenTicks) return P_RIPE;
       return raw;
+    }
+    /** QRulesV1.itemLayer: car ci's layer offset in a per-car item overlay */
+    function itemLayer(s, ci) {
+      const tn = s.trk.tiles.length;
+      return s.itemPresent.length > tn ? ci * tn : 0;
     }
     function nnObserve(s, ci) {
       const car = s.cars[ci];
@@ -2107,8 +2127,9 @@ const QRACE_CHAIN = (() => {
         if (s.mode.carryEnabled && (nxA[i] !== car.x || nyA[i] !== car.y)) {
           const ccell = nyA[i] * s.trk.w + nxA[i];
           const cb = s.trk.tiles[ccell];
-          if (!car.carrying && TT.isPickupItem(cb) && s.itemPresent.length !== 0 && s.itemPresent[ccell] !== 0) {
-            car.carrying = true; s.itemPresent[ccell] = 0; car.pickups = (car.pickups + 1) & 0xFFFF;
+          const li = itemLayer(s, i) + ccell;
+          if (!car.carrying && TT.isPickupItem(cb) && s.itemPresent.length !== 0 && s.itemPresent[li] !== 0) {
+            car.carrying = true; s.itemPresent[li] = 0; car.pickups = (car.pickups + 1) & 0xFFFF;
           } else if (car.carrying && TT.isDeposit(cb)) {
             car.carrying = false; car.delivered = true; car.delivers = (car.delivers + 1) & 0xFFFF;
             if (s.crateIntact.length === 0 && s.plotState.length === 0) car.crateSmash = true;
@@ -2332,7 +2353,13 @@ const QRACE_CHAIN = (() => {
       s.crateIntact = hasCrate ? Uint8Array.from(tiles, b => (isCrate(b) ? 1 : 0)) : new Uint8Array(0);
       s.plotState = hasPlot ? new Uint8Array(tn) : new Uint8Array(0);
       s.plotTendTick = hasPlot ? new Array(tn).fill(0) : [];
-      s.itemPresent = hasItem ? Uint8Array.from(tiles, b => (TT.isPickupItem(b) ? 1 : 0)) : new Uint8Array(0);
+      // PER-CAR ITEMS (QRaceRunner._build, 2026-09-30): one layer per car under
+      // ACTOR deliver credit, one shared layer under TEAM credit.
+      if (hasItem) {
+        const layers = s.cfg.deliverRewardTeam ? 1 : carIds.length;
+        s.itemPresent = new Uint8Array(tn * layers);
+        for (let i = 0; i < tn; i++) if (TT.isPickupItem(tiles[i])) for (let l = 0; l < layers; l++) s.itemPresent[l * tn + i] = 1;
+      } else s.itemPresent = new Uint8Array(0);
 
       const n = carIds.length;
       if (!(n >= 1 && n <= 8)) throw new Error('cars');
@@ -2842,7 +2869,103 @@ const WORLD_MAZE = (() => {
     }
   }
   /// spec: {w,h,openPct,goo,gooOffLine,boosts,crates,hurdles,items,deposits,plots,reservedClass,reservedCount,maxTicks}
+  // ---- WorldFamilyGen (family-draw dailies, 2026-09-30): byte-exact port.
+  const FAM_MAX = 6;
+  function familyGen(family, seed) {
+    const pre = enc.encode('wfam');
+    const hb = C.keccak256(Uint8Array.from([...pre, family & 255, (seed >>> 24) & 255, (seed >>> 16) & 255, (seed >>> 8) & 255, seed & 255]));
+    let R = 0n; for (const b of hb) R = (R << 8n) | BigInt(b);
+    const bits = (sh, mod) => Number((R >> BigInt(sh)) % BigInt(mod));
+    const nJ = 6 + bits(200, 3);
+    let g;
+    if (family === 1) g = famLadder(bits, nJ, 0, true);
+    else if (family === 2) g = famVenturi(bits);
+    else if (family === 3) g = famLadder(bits, nJ, 1, false);
+    else if (family === 4) g = famLadder(bits, nJ, bits(208, 2) === 1 ? 3 : 2, false);
+    else if (family === 5) g = famDelivery(bits);
+    else if (family === 6) g = famFarm(bits);
+    else return { tiles: new Uint8Array(0), w: 0, h: 0, ok: false };
+    g.ok = true;
+    return g;
+  }
+  function famLadder(bits, nJ, mid, lead) {
+    let hSum = lead ? 5 : 4;
+    const strides = [];
+    for (let j = 0; j < nJ; j++) { strides.push(5 + 2 * bits(j * 4, 3)); hSum += strides[j]; }
+    const w = lead ? 9 : 7, c = lead ? 5 : 3, t = new Uint8Array(w * hSum).fill(0x01);
+    const S_ = (x, y, b) => { t[y * w + x] = b; };
+    let R;
+    if (lead) { S_(1, 1, 0x12); S_(2, 1, 0x18); for (let x = 3; x <= 5; x++) S_(x, 1, 0x10); S_(5, 2, 0x10); R = 3; }
+    else { S_(3, 1, 0x18); R = 2; }
+    for (let j = 0; j < nJ; j++) {
+      const S = strides[j];
+      S_(c, R, 0x10);
+      const [fx, sx] = bits(100 + j, 2) === 1 ? [c - 1, c + 1] : [c + 1, c - 1];
+      for (let y = R; y <= R + S - 2; y++) { S_(fx, y, 0x20); S_(sx, y, 0x10); }
+      const m = R + Math.floor(S / 2);
+      if (mid === 1 || mid === 3) { const b = mid === 1 ? 0xE0 : 0xF0; S_(c - 1, m, b); S_(c, m, b); S_(c + 1, m, b); }
+      else if (mid === 2) S_(fx, m, 0xF0);
+      S_(c - 1, R + S - 1, 0x10); S_(c + 1, R + S - 1, 0x10); S_(c, R + S - 1, 0x10);
+      R += S;
+    }
+    S_(c, R, 0x14);
+    return { tiles: t, w, h: hSum };
+  }
+  function famVenturi(bits) {
+    const W = 11 + 2 * bits(216, 3), H = 11 + 2 * bits(224, 3), cy = Math.floor(H / 2), mirror = bits(248, 2) === 1;
+    const t = new Uint8Array(W * H).fill(0x11);
+    const V = (x, y, b) => { t[y * W + (mirror ? W - 1 - x : x)] = b; };
+    for (let x = 1; x <= W - 2; x++) { V(x, 1, 0x10); V(x, H - 2, 0x10); }
+    for (let y = 1; y <= H - 2; y++) { V(1, y, 0x10); V(W - 2, y, 0x10); }
+    const wm = bits(232, 3);
+    const [g0, g1] = wm === 0 ? [2, H - 3] : wm === 1 ? [2, cy] : [cy, H - 3];
+    for (let y = g0; y <= g1; y++) V(2, y, 0x12);
+    const [e0, e1] = bits(0, 2) === 1 ? [2, cy - 1] : [cy + 1, H - 3];
+    for (let y = e0; y <= e1; y++) V(W - 3, y, 0x12);
+    V(1, cy - 1 + bits(1, 3), 0x18);
+    V(W - 2, cy - 1 + (bits(240, 3) + 1) % 3, 0x14);
+    return { tiles: t, w: W, h: H };
+  }
+  function famDelivery(bits) {
+    const pairs = 2 + bits(216, 2), w = 7;
+    let rows = 4;
+    for (let k = 0; k < pairs; k++) {
+      const b = bits(100 + k * 8, 32);
+      rows += ((b & 1) ? 2 : 1) + 1 + ((b >> 1) % 2) + (((b >> 2) & 1) ? 2 : 1) + 1;
+    }
+    const t = new Uint8Array(w * rows).fill(0x11);
+    const S_ = (x, y, b) => { t[y * w + x] = b; };
+    const seg = (y, fork, left, b) => {
+      if (!fork) { S_(3, y, b); return y + 1; }
+      S_(2, y, left ? b : 0x10); S_(3, y, 0x10); S_(4, y, left ? 0x10 : b);
+      S_(2, y + 1, 0x10); S_(3, y + 1, 0x10); S_(4, y + 1, 0x10);
+      return y + 2;
+    };
+    S_(3, 1, 0x18); S_(3, 2, 0x10);
+    let y = 3;
+    for (let k = 0; k < pairs; k++) {
+      const b = bits(100 + k * 8, 32);
+      y = seg(y, (b & 1) === 1, ((b >> 3) & 1) === 1, 0x90);
+      for (let g = 0; g < 1 + ((b >> 1) % 2); g++) S_(3, y++, 0x10);
+      y = seg(y, ((b >> 2) & 1) === 1, ((b >> 4) & 1) === 1, 0xA0);
+      S_(3, y++, 0x10);
+    }
+    S_(3, y, 0x14);
+    return { tiles: t, w, h: rows };
+  }
+  function famFarm(bits) {
+    const w = 11, xl = 1 + bits(216, 3), xr = 7 + bits(224, 3), dl = 3 + bits(232, 3), dr = 3 + bits(240, 3);
+    const h = 3 + Math.max(dl, dr), t = new Uint8Array(w * h).fill(0x11);
+    const S_ = (x, y, b) => { t[y * w + x] = b; };
+    for (let x = 1; x <= 9; x++) S_(x, 1, 0x10);
+    S_(4, 1, 0x18); S_(5, 1, 0x14); S_(6, 1, 0x18);
+    for (let y = 2; y < 2 + dl; y++) S_(xl, y, 0xD0);
+    for (let y = 2; y < 2 + dr; y++) S_(xr, y, 0xD0);
+    return { tiles: t, w, h };
+  }
+
   function generate(s, seed) {
+    if (s.w === 1) return familyGen(s.h, seed >>> 0);
     const w = s.w % 2 === 0 ? s.w - 1 : s.w, h = s.h % 2 === 0 ? s.h - 1 : s.h;
     const c = { w, h, rng: (seed >>> 0) === 0 ? 1 : seed >>> 0, tiles: new Uint8Array(w * h).fill(F_WALL) };
     carve(c); braid(c); openUp(c, s.openPct); placeStarts(c); placeFinish(c);
@@ -2949,7 +3072,7 @@ const WORLD_MAZE = (() => {
       const an = analyze(g.tiles, g.w, g.h);
       if (!an.solvable) continue;
       if (an.aliasPct < bestAlias) { bestAlias = an.aliasPct; best = g; bestAttempt = a; }
-      if (an.aliasPct <= MAX_ALIAS_PCT) break;
+      if (an.aliasPct <= MAX_ALIAS_PCT || spec.w === 1) break;
     }
     if (!best) return { ok: false };
     return { ok: true, tiles: best.tiles, w: best.w, h: best.h, aliasPct: bestAlias, attempt: bestAttempt, maxTicks: spec.maxTicks || 0 };
@@ -2994,6 +3117,26 @@ const WORLD_MAZE = (() => {
   function validate(s, winCondition, winEventClass, carryEnabled, declared, requireDeclared) {
     if (s.w === 0) return s.h === 0 && s.openPct === 0 && s.goo === 0 && !s.gooOffLine && s.boosts === 0 && s.crates === 0
       && s.hurdles === 0 && s.items === 0 && s.deposits === 0 && s.plots === 0 && s.reservedClass === 0 && s.reservedCount === 0 && s.maxTicks === 0;
+    if (s.w === 1) {   // FAMILY DRAW (w == FAMILY_W, h = family): DailyMazeLib._validFamily
+      const f = s.h;
+      if (f === 0 || f > FAM_MAX || s.maxTicks > 100) return false;
+      if (s.openPct || s.goo || s.gooOffLine || s.boosts || s.crates || s.hurdles || s.items || s.deposits || s.plots
+        || s.reservedClass || s.reservedCount) return false;
+      if (f === 5 && !carryEnabled) return false;
+      if (winCondition === 2) {
+        if (winEventClass === 3 && f !== 5) return false;
+        if (winEventClass === 2 && f !== 6) return false;
+        if (winEventClass === 0 && f !== 4) return false;
+      }
+      if (requireDeclared) {
+        const has = (b) => Array.from(declared || []).includes(b);
+        if (f === 3 && !has(0xE0)) return false;
+        if (f === 4 && !has(0xF0)) return false;
+        if (f === 5 && !(has(0x90) && has(0xA0))) return false;
+        if (f === 6 && !has(0xD0)) return false;
+      }
+      return true;
+    }
     if (s.w < 7 || s.h < 7 || s.w > 13 || s.h > 13) return false;
     if (s.openPct < 25 || s.openPct > 60 || s.goo > 6 || s.boosts > 4) return false;
     if (s.hurdles > 3 || s.plots > 8 || s.reservedCount > 6) return false;

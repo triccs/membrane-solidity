@@ -36,6 +36,7 @@ contract RegisterGhostsTest is Test {
     WorldLoops wl;
     WorldDailyMaze dm;
     uint32[6] W;
+    Bytes bytesTok;
 
     function setUp() public {
         vm.warp(20_700 days + 3_600);
@@ -45,7 +46,7 @@ contract RegisterGhostsTest is Test {
         petNFT = new PetNFT(address(this));
         usdc = new MockCDT();
         wc = new WorldCampaign(engine, IPetNFTView(address(petNFT)), IERC20(address(usdc)), address(0xD15));
-        Bytes bytesTok = new Bytes(address(this));
+        bytesTok = new Bytes(address(this));
         wl = new WorldLoops(engine, IWorldCampaignView(address(wc)), bytesTok);
         engine.setCaller(address(this), true); // the ceremony's self-grant (RegisterGhosts.s.sol)
         engine.setCaller(address(wc), true);
@@ -105,11 +106,19 @@ contract RegisterGhostsTest is Test {
         vm.startPrank(p);
         usdc.approve(address(wc), type(uint256).max);
         wc.budFromPet(W[0], 0, pet, 7);
-        vm.recordLogs();
-        wl.claimDaily(W[0], 0);
         vm.stopPrank();
+        // the ghost race is the BYTES daily wager (claimDaily is solo): commit,
+        // wait for the target block, settle permissionlessly
+        bytesTok.mint(p, 10);
+        vm.prank(p);
+        wl.commitDailyWager(W[0], 0, 1);
+        (,,, uint64 tb,,,,,,) = wl.dailyWagers(p);
+        vm.roll(uint256(tb) + 1);
+        vm.recordLogs();
+        (bool settled,) = wl.settleDailyWager(p);
+        assertTrue(settled, "head-to-head vs the imported ghost settled");
         Vm.Log[] memory logs = vm.getRecordedLogs();
-        bytes32 sig = keccak256("DailyGhostRun(address,uint32,uint32,uint256,bool,uint256)");
+        bytes32 sig = keccak256("DailyWagerSettled(address,uint32,uint32,uint256,bool,uint256,uint256,uint32)");
         bool raced;
         for (uint256 i; i < logs.length; i++) {
             if (logs[i].emitter == address(wl) && logs[i].topics[0] == sig) raced = true;

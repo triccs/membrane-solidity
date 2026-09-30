@@ -53,10 +53,40 @@ library DailySpecs {
         s.w = 11; s.h = 11; s.openPct = 40; s.goo = 1; s.plots = 5; s.maxTicks = 40;
     }
 
-    /// Register the six presets on the campaign worlds (W1..W6 ids, in order).
-    /// Content, not economics: registerDaily (the reward) and registerDailyGhost
-    /// stay owner judgment calls (RegisterWorlds.s.sol follow-on notes).
+    // ------------------------------------------------ FAMILY-DRAW presets
+    // 2026-09-30 (research/dailies-difficulty.md §5): the CAMPAIGN dailies draw
+    // a fresh track from the world's OWN family each day (WorldFamilyGen,
+    // seeded by (world, day)) — the maze presets above stay the style specs for
+    // community worlds and the generic-maze option. maxTicks per family is the
+    // measured budget (§5 table).
+
+    function _fam(uint8 f, uint16 ticks) private pure returns (DailyMazeSpec memory s) {
+        s.w = 1; // DailyMazeLib.FAMILY_W: a family draw
+        s.h = f; // the family id
+        s.maxTicks = ticks;
+    }
+
+    function movementFamily() internal pure returns (DailyMazeSpec memory) { return _fam(1, 0); }  // lead-in ladder
+    function venturiFamily() internal pure returns (DailyMazeSpec memory) { return _fam(2, 0); }   // widened venturi ring
+    function jumpingFamily() internal pure returns (DailyMazeSpec memory) { return _fam(3, 0); }   // hurdle ladder
+    function shootingFamily() internal pure returns (DailyMazeSpec memory) { return _fam(4, 0); }  // crate ladder / wall
+    function deliveryFamily() internal pure returns (DailyMazeSpec memory) { return _fam(5, 60); } // porter corridor
+    function farmFamily() internal pure returns (DailyMazeSpec memory) { return _fam(6, 30); }     // plot-lane field
+
+    /// Register the six FAMILY-DRAW presets on the campaign worlds (W1..W6 ids,
+    /// in order). Content, not economics: registerDaily (the reward) and
+    /// registerDailyGhost stay owner judgment calls (RegisterWorlds.s.sol notes).
     function registerAll(WorldLoops wl, uint32[6] memory ids) internal {
+        wl.registerDailyMaze(ids[0], movementFamily());
+        wl.registerDailyMaze(ids[1], venturiFamily());
+        wl.registerDailyMaze(ids[2], jumpingFamily());
+        wl.registerDailyMaze(ids[3], shootingFamily());
+        wl.registerDailyMaze(ids[4], deliveryFamily());
+        wl.registerDailyMaze(ids[5], farmFamily());
+    }
+
+    /// The pre-2026-09-30 generic-maze registration (kept for comparison runs).
+    function registerAllMazes(WorldLoops wl, uint32[6] memory ids) internal {
         wl.registerDailyMaze(ids[0], movement());
         wl.registerDailyMaze(ids[1], venturi());
         wl.registerDailyMaze(ids[2], jumping());
