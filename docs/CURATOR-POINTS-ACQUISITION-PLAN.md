@@ -217,21 +217,61 @@ right size.
 
 ## 1e. QA round 2 — R11 (2026-10-02)
 
-**F-1. The "hike" machinery the owner described is not in code on any branch.**
-- I searched all 17 remote branches. Every one still runs the old discovery: lowest
-  non-empty 0.5% bucket, a 3% dust floor and a 30-day trailing payment ring
-  (`CuratorRegistry._refreshAvoidanceRate`, `PAYMENT_SLOTS = 30`).
-- The rulings exist only on `AGENT_BOARD.md`, settled 2026-09-06:
-  - T2: `a` = depth-weighted average of the cheapest **X = 9%** of AUM.
-  - T3: AUM tracked by the protocol, never self-reported.
-  - T6/T10: exclusion on redemption FAILURE for a static 14 days. The failed vault's borrowers
-    are charged `a` computed **without** it — "slingshot back".
-  - T1: the trailing window is deleted; `realizedRate ≡ declaredApr`.
-- `docs/CS3-CONTAINMENT-DESIGN.md` §1, §12.3 and the closing list say so explicitly:
-  exclusion-on-failure, tracked AUM and the depth average are **"not built"**. `slash` touches
-  neither `isListed` nor `redemptionExposed`.
-- **Consequence:** the R11 illiquidity signal depends on unbuilt T2/T3/T6/T10. That code is the
-  prerequisite, not this plan.
+**F-1 (CORRECTED 2026-10-02 — I was wrong).** The machinery exists on
+`feat/curator-incentives-integration` (tip `e6ebedc5`, "snapshot in-progress CS-3 integration
+for handoff"). I missed it because that branch was not on the remote when I first searched.
+
+The branch is **9 commits ahead and 115 behind master** and has diverged. It touches 358 files.
+
+What it implements (cited at that tip):
+
+| Owner description | Branch implementation |
+|---|---|
+| Avoidance = cheapest 9% | `CuratorRateIndex.DISCOVERY_BPS = 900`: a depth-weighted segment tree over 0.1% bands, 14-day observation window, `MIN_INDEXED_AUM = 5e18` |
+| A hiked rate lives in a state distinct from the curator's rate | `CuratorRegistry.effectiveRate` = `phiRankRate` override if set, else the observed `ordinaryRate`. `recordPhiBreach` forces `declaredRate ≥ avoidance` (`_reconcileForcedDeclaration`) |
+| Triggered by a failed redemption | `RedemptionEngine` calls `registry.recordPhiBreach(vault)` when `got < requestedNative`. `CuratorPhiFacet.trip` charges `requiredBondForAum` from the paired-asset bond escrow and starts `PHI_LOCK_S = 12 hours` |
+| Undeployed-debt hike | There is no separate Cdp surcharge. A tripped vault's rank is lifted to `a`, which lifts the cheapest-9% average, and `Cdp._refreshAdaptiveRate` (destination = avoidance) passes it to undeployed debt |
+| Reset | `_releaseExpired`: a non-sticky override clears at the first checkpoint (redemption, yield, rate or sticky toggle) **after** the 12-hour lock. That is **time-based, not liquidity-based** |
+
+**F-1a. The hike is self-limiting.**
+- `trip` sets the failed vault's rank to the **current** `a`, and only fires if the vault was
+  **below** `a` (`if (avoidanceRate <= currentRate) return`).
+- Each failure therefore lifts sub-average members of the cheapest 9% *up to the average*. The
+  average ratchets toward the top of the 9% slice and then stops. It does **not** scale with
+  unmet redemption demand.
+- **Consequence:** the R7 thesis ("as the rates hike we should get more capital") only holds up
+  to the 9%-slice ceiling. Beyond that, nothing in the rate path escalates, so the points (or
+  something else) have to carry the rest. Confirm with the branch's own
+  `tools/simulations/observed_rate_outcomes.py` before ruling.
+
+**F-1b. Failures above `a` leave no signal.** A vault that pays above avoidance and fails to
+serve is not tripped. The walk reaches it only after the cheap slice, i.e. exactly when
+liquidity is worst. For lender illiquidity (R10/R11), count `got < requested` events on **all**
+vaults, not just phi trips.
+
+**F-1c. The reset is 12 hours + the next checkpoint**, so a chronic failer can cycle out.
+Stacking F-3's global liquidity condition onto `_releaseExpired`'s release is a small change on
+that branch.
+
+**F-8. The branch's skin definition contradicts R11.** It changes PointsSystem's
+`skinRatioWad` to **own vault shares only** and **excludes bonds**. The reason is in
+`CuratorRegistry.slashOnLoss` NatSpec on that branch: "Permissionless bond is excluded from
+curator skin until its economic owner can be attributed". Bonds there are posted through a
+permissionless `CuratorBondEscrow`.
+
+R11 rules the opposite: **bond only, shares excluded**. Both cannot ship. Choose:
+- **(a)** Make bond posting curator-only, so the owner is attributable. Then R11 stands.
+- **(b)** Keep the branch's rule (own shares).
+- **(c)** Count bond only for the curator-posted portion. That needs per-depositor bond
+  accounting in the escrow.
+
+I lean **(a)** if outside bonding has no product reason.
+
+**F-9. Merge order.** That branch rewrites Transmuter (+1,046 lines), Cdp, CuratorRegistry,
+CuratorVault and PointsSystem, and sits 115 commits behind master. This plan's A1 deletion edits
+the same Transmuter and LtvDisco regions, and PointsSystem v2 rewrites the file it touches. Land
+or rebase `feat/curator-incentives-integration` **first**, then rebase this branch onto it.
+Otherwise both sides take a large conflict in Transmuter `enterVault` / `exitVault`.
 
 **F-2. Nobody is paid to discover a failure, so the signal will be late.**
 - A failure only lands on chain when someone redeems into a failing vault. The UI is told *not*
