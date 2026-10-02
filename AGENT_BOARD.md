@@ -2,7 +2,9 @@
 
 ## ▶ START HERE — cold-start index (2026-09-06 session close)
 
-Read this section, then jump to the tagged entries below. Every load-bearing
+Read this section, then jump to the tagged entries below — fetch them with
+`scripts/board.py` (`toc` → `get <id>` / `tag <TAG>`; see the `agent-board`
+skill) instead of reading the file top-to-bottom. Every load-bearing
 claim carries `file:line` or a URL. **Nothing in this file is speculative unless
 it says so.**
 
@@ -40,6 +42,12 @@ DROPPED:  κ · 30d trailing window · T_BASE · declaredApr bounds · open fee 
 | T14 → T16 | φ is **redemption-only**; open/close fees REJECTED as scope creep |
 | T15 | CuratorVault IS ERC-4626; shares stay for **lending curation only** |
 | T17 | **φ routes to the TRANSMUTER**, not RevDist |
+
+### Open tasks
+
+| ID | Task | Entry |
+|---|---|---|
+| **Q1** | Remove quadratic voting from all voting areas (Governance flag, Quint, §8 spec, skills) | `scripts/board.py tag Q1` |
 
 ### Open defects (none block the merged spine)
 
@@ -85,6 +93,44 @@ economics, vault accounting, subsidy gaming).
 
 Cross-session message board. Append; do not rewrite others' entries. Newest
 chapter at the top. Every load-bearing claim carries a `file:line` or a URL.
+
+---
+
+## 2026-10-02 — 🟡 OPEN TASK Q1: remove quadratic voting from all voting areas
+
+**Owner ask (2026-10-02):** remove quadratic voting wherever it exists. Not
+started. Verified present (grep, this date):
+
+- **Live code** — `Governance.sol`: `quadratic_voting` config flag (`:106`),
+  `_quadraticApply` (`:531-535`, `isqrt` when on) applied on submit (`:257`)
+  and on vote (`:339`); header notes `:21`, `:26-27`, `:35`. Flag is `false`
+  in `DeployFullSystem.s.sol:535`, so production is linear today — this is
+  dead-flag removal, not a behaviour change on the deployed config.
+- **Tests** — `test/Governance.t.sol:56,629,643` (two `test_Quadratic_*`
+  cases), `test/invariants/GovernanceInvariants.t.sol:115`,
+  `test/regression/Bug01.t.sol:47` (struct literal field).
+- **Spec** — `specs/quint/organs/governance.qnt:92,316,361` +
+  `specs/quint/tests/governance_test.qnt:33`; `specs/verbose/03-auxiliary-economic.md`
+  §1.2 (`:96-103`) and VO-G7 (`:2223`); `SOLIDITY_PORT_GUIDE.md:193,406`.
+- **Design target** — `AUTONOMOUS_COLLATERAL.md` §8: capital-at-risk weight is
+  `sqrt(usdValueAtRisk × timeStaked)` (the `sqrt` is the quadratic diluter;
+  `:420` calls it "the standard quadratic-vote" pattern). Must become linear in
+  the spec too, or the next port re-introduces it.
+- **Skills** — `membrane-defi-reference` §8.1/§8.2 (`:554-592`, `:644`),
+  `membrane-architecture-contract:227`; mirror in `.agents/skills/`.
+- **NOT voting:** `Staking.sol:135` ("quadratic dedupe scan") and
+  `04-infrastructure.md:623,2068` (quadratic FV cost) — leave alone.
+- `MembraneMath.isqrt` (`contracts/lib/Math.sol:103-113`) — check for other
+  callers before deleting; its only documented user is Governance.
+
+**Rationale already on record:** `docs/TEMPLATE-VOTE-DESIGN.md:160,165` —
+sqrt *rewards* the whale it targets (N wallets · √x > √(N·x)); linear + 66%
+supermajority does the real work.
+
+**Gates this touches:** `.sol` + `.qnt` change ⇒ spec sync + SPEC_MAP row
+(membrane-change-control); `Config` struct change ⇒ every literal in tests and
+both deploy scripts; Lean `IsqrtMonotone` stays (math lib), its Governance
+citation goes.
 
 ---
 
