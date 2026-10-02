@@ -453,3 +453,26 @@ chain for W3/W4), all three Genesis starter lines.
   Arming W5/W6 needs fresh-draw pools (WorldFamilyGen families 5/6) and a
   measured minimum: that measurement is W5/W6 content work (the content
   lane is re-measuring W5) and is handed over, not claimed here.
+
+### 9.5 Addendum 2 (2026-10-02, written after Study B round 2, before round 3)
+Round 2 result (declared): removing BOTH rungs the round-1 rule marked CUT
+(J1 and J3) fails the bar — W1 = TURNS + GOO certifies 79/89/89% per line on
+seeds 0-179 (ladder below 90%), so per §9.4 that cut is NOT applied. J1 and
+J3 are each redundant only because the other remains (they teach the same
+junction-block traversal). Round 3 (pre-registered here): cut ONE of them.
+Candidates W1a = J1, TURNS, GOO and W1b = TURNS, J3, GOO. For each, ablate
+every remaining rung on the paired seeds 400-459 (dT >= 5 pp = NECESSARY)
+and confirm on seeds 0-179 (every line >= 90% certification and >= 90%
+retention at 1.5x on all four families). Among the candidates where every
+rung is NECESSARY and the confirmation passes, pick the higher min-over-lines
+certification on 0-179 (within 2 pp: fewer pooled median races). If neither
+qualifies, keep the 4-rung W1 and declare. The chosen W1 then gets the
+Study A adversarial arms (product gate, 40 probe + 40 Trial attempts) at
+the shipped multiples.
+Study C round 2 (declared): the CONTROL prediction (>= 90% with the corner
+made distinct) is REFUTED: 0-3% at every priorEvery. An exploratory
+joint-training run (scratch cw/joint.py: W1-certified parents, 1 600 races
+alternating W2 venturi and W1 lessons 1:1) holds NEITHER world (W1 all four
+families 0-1/24, W2 fresh 0/24 at every checkpoint): the conflict is not
+the single aliased observation but interference between the two driving
+conventions in one kind-2 NN under this TD.
