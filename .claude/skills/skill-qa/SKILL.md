@@ -54,8 +54,9 @@ both together. `membrane-validation-and-qa` owns evidence for protocol *code*.
    **A traceback is never acceptable.** Print a clear message and exit non-zero.
 4. **Fixture test and negative controls.** Commit a stdlib test
    (`scripts/test-<tool>.py`). It uses a synthetic fixture, no network and no
-   Foundry. Add it to `.github/workflows/foundry.yml` next to the other
-   self-tests. Then mutate 3 or more guards or branches that the tool needs.
+   Foundry. Add it to the `agent-tooling` job in
+   `.github/workflows/foundry.yml`. That job has no Foundry steps, so a red
+   Solidity step cannot skip it. Then mutate 3 or more guards or branches that the tool needs.
    Use `sed` on a copy. The test must go red for each mutant. **A surviving
    mutant means a missing test case.** Add the case and run again. Record each
    mutant and its result.

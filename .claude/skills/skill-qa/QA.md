@@ -3,7 +3,7 @@ skill: skill-qa
 qa_date: 2026-10-02
 verdict: PASS
 covers:
-  - .claude/skills/skill-qa/SKILL.md: 91b050baff82f3b84cc4a9d6fbbb906a3afb05a68a0e77770ee06d3eb03c95ac
+  - .claude/skills/skill-qa/SKILL.md: 54ddf5bd5a412ab16b8fb0fcb0e15cfba60e38ff8cdc726194057cf5ddaab8fc
   - scripts/check-skill-qa.py: 7456e90304f9b9ca6c011d95c7dabc1855db55abde4796b3b79e9134bfaa9485
   - scripts/test-skill-qa.py: 1ec60b77aea0ee7876fa646a8764389fa9271a6e020ca5992c77824398126f13
   - scripts/check-ste.py: 7de93b961328492d550110b3b12b3727ad32ee6be589783bcc238d5efc1bde29

@@ -228,6 +228,20 @@ jobs:
       - name: Swallowed-catch gate self-test
         run: python3 scripts/test-swallowed-catch.py
 
+      - name: Swallowed-catch gate
+        run: scripts/check-swallowed-catch.sh
+
+  # Agent tooling gates (2026-10-02). Pure-Python, no Foundry, no submodules.
+  # A separate job so a red Solidity step earlier in build-and-size cannot skip
+  # them (it did: they never ran while selector conformance was red).
+  agent-tooling:
+    name: agent tooling gates
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
       - name: Agent-board fetcher self-test
         run: python3 scripts/test-board.py
 
@@ -240,9 +254,6 @@ jobs:
       # controlled English: ASD-STE100 structural rules + docs/GLOSSARY.md names.
       - name: Controlled-English gate
         run: python3 .claude/skills/asd-ste100/scripts/ste-lint.py --selftest && python3 scripts/test-ste.py && python3 scripts/check-ste.py
-
-      - name: Swallowed-catch gate
-        run: scripts/check-swallowed-catch.sh
 
   # COLD MONOLITHIC BUILD GATE (2026-08-09).
   # out/ and cache/solidity-files-cache.json are partially TRACKED in this repo,
