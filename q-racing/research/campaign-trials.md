@@ -417,3 +417,39 @@ chain for W3/W4), all three Genesis starter lines.
   retainRaces set by gas (each retention race is capped at its bar).
   Prediction >= 90% retention; measured on chain, 3 lines x 3 seeds (small
   sample, declared).
+
+### 9.4 Addendum (2026-10-02, design-vs-implementation audit items; written before these runs)
+- Study B round 2 (declared in §9.2): the revised W1 (every rung the round-1
+  rule marks CUT removed) is ablated again, same seeds 400-459 x 3 lines,
+  same rule; every remaining rung must be NECESSARY (dT >= 5 pp). The revised
+  W1 must also meet the Study A bar (every line >= 90% certification,
+  retention >= 90%) on the confirmation seeds 0-179; otherwise the cut is not
+  applied and the result is declared.
+- M5 MirrorChapter (audit #3). Sims, on chain (the twin does not model the
+  realm channel): 24 W1-certified twin brains (8 per line, confirmation run)
+  loaded as pets, budded into the gated W1, the shipped M5 chapter registered
+  on it. Measured: (i) exam pass rate untrained; (ii) after 64 flash-card
+  races, exam pass rate and W1 retention (all four rung probes pass) vs the
+  untouched control. Rule: if (i) >= 80% the flow curriculum already covers
+  it -> RETIRE; if (ii) drops W1 retention by >= 10 pp -> it trains around
+  the gate destructively -> RETIRE on gated worlds; otherwise keep it as an
+  optional chapter but locked to the gate (refuse graduated/certified buds).
+  Prior (ruling 2): the W1 Trial has no signposts, so a sign-reading rung
+  cannot be NECESSARY for it; RETIRE is the expected outcome.
+- Stop rule (audit #4): train() on a gated world refuses (ProbeDue) a 17th
+  race on a rung since its last probe, and refuses switching rungs before
+  probing the last-trained one. PROBE_DUE = 16 = the measured protocol, so
+  every curriculum number above is unchanged by construction (the documented
+  player already probes every 16 races).
+- resumeTraining (audit #5): refused for graduated NN pets (Genesis
+  starters are born graduated).
+- Skill stacking guard (audit #12): per-world allowed sources
+  (`setSources`); W3/W4 accept W1 sources only, until a lineage measurably
+  carries W1 through W2 (Study C target met).
+- EVENT_COUNT gate (audit #2): mechanism only here (content-agnostic): an
+  EVENT_COUNT world may arm the gate; its probe races pass on events >= the
+  gate's per-race minimum (probeMultBps reinterpreted); locks, review,
+  rehearsal, alpha drop, the stop rule and the Trial lock apply unchanged.
+  Arming W5/W6 needs fresh-draw pools (WorldFamilyGen families 5/6) and a
+  measured minimum: that measurement is W5/W6 content work (the content
+  lane is re-measuring W5) and is handed over, not claimed here.
