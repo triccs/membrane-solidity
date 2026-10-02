@@ -49,6 +49,8 @@ them as curators.
 | `CuratorVestingLedger.sol`: per-tranche linear 4y, mint-on-release, slash mirror `min(s·U,S)`, conservation ledger | Landed, with tests. Not yet wired: PointsSystem v2 calls `addTranche` (blocked on Q1/Q2). The slasher is blocked on Q5. |
 | `lib/CuratorTenure.sol`: step weight 1.2→2.0 as tabled | Landed, with tests. |
 | §4 A1: delete the dead Acquisition organ and its Transmuter/LtvDisco branches | Landed. Runtime bytes: LtvDisco 46,869 → 44,710 (−2,159); Transmuter 52,195 → 51,716 (−479). Both are still over EIP-170. |
+| `PointsSystemV2.sol` (2026-10-02): R9 buckets (200K vested / 100K liquid / 50K borrower / 25K lender revenue), Disco stakers → curator buckets with tenure (R1), vault curators by protocol $ with skin floor+multiplier (R11), L2/L3 dropped, vested claims → `CuratorVestingLedger`, realized loss → burn `min(s, OWNER_TBD_BURN_CAP)·U`. ABI-compatible with v1 payers. **Built alongside v1, not wired** (F-9: deploy swap after `feat/curator-incentives-integration` lands). 13 tests; 5/5 mutants killed. | Landed. Open-decision values are `OWNER_TBD_*` placeholders (tenure gap 3 epochs, skin floor/target/cap, burn cap = uncapped). |
+| `tools/simulations/points_value_flow.py` → `docs/POINTS-VALUE-FLOW-SIM.md` (S1–S7). | Landed. It sizes the open decisions and decides none of them. |
 
 ## Verdict
 

@@ -1658,3 +1658,13 @@ Memo: `docs/GLOBAL-SENIOR-TRANCHE-DESIGN.md`. CAPITAL_LOSS_SURFACE §GS.
   tranche (≤ 64 wei total). → Do NOT flag the wei-level under-burn. **DO flag** any path where
   `burned > min(s·U, S)` or where a slash reduces vested value; both are asserted by
   `testFuzz_slashMirror_boundsAndConservation`.
+- **`PointsSystemV2` exists but is not deployed or wired.** It is built alongside v1, and the
+  deploy swap waits for `feat/curator-incentives-integration` to land (plan §1e F-9). → Do NOT
+  flag "unwired contract" or "duplicate points system".
+- **LtvDisco's `awardLenderRevenue` lands in CURATOR buckets in V2** (R1: Disco stakers are the
+  risk curators). The sacrifice multiplier still reads the payer's `Lender`-class election, so the
+  payer's redirect and the points boost match. → Do NOT flag the class/bucket mismatch.
+- **Vested-bucket `claim` is permissionless for any `user`.** It only opens that user's tranche
+  (no mint, no transfer). Starting a timer early can only make it vest early. Liquid buckets stay
+  self-only.
+- **`OWNER_TBD_*` constants in V2 are open decisions, not tuned values** (plan §1d/§1e).

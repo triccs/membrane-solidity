@@ -142,6 +142,9 @@
     "ICuratorVaultViews": [
       "CuratorVault"
     ],
+    "ICuratorVestingLedger": [
+      "CuratorVestingLedger"
+    ],
     "IDebtAuctionStarter": [
       "Auction"
     ],
