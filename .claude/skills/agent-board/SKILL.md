@@ -13,6 +13,12 @@ reason → open the chapter → follow its cross-references.** No chunking, no
 similarity search. (Approach: PageIndex "vectorless RAG" — tree index + LLM
 navigation instead of embeddings.)
 
+**Siblings.** `membrane-failure-archaeology` is the *curated* chronicle of
+settled incidents — check it first for "why was X reverted / is this a known
+bug". This skill is the *live* board: rulings in flight, open tasks/defects,
+this week's wrong turns. "Did we already try X?" → both; the board wins when
+it is newer.
+
 ## Read protocol (do this, in order)
 
 1. **Tree, not text.** `scripts/board.py toc --depth 2` (add `--gist` for each
@@ -27,10 +33,15 @@ navigation instead of embeddings.)
 4. **Follow cross-references, not keywords.** `scripts/board.py refs <id>` lists
    every tag the node cites and which node *defines* it, with status. A cited
    tag that resolves to `SUPERSEDED` is a stop sign: fetch its successor.
-5. **Stable tag lookup.** `scripts/board.py tag R15` jumps to the heading that
-   carries the tag. `find <regex>` is the fallback for untagged text — it
-   reports *nodes* (with hit lines), never raw lines, so you still choose by
-   reasoning before fetching.
+5. **Stable tag lookup.** `scripts/board.py tag R15` resolves a tag down a
+   ladder, strongest first: `register` (its row in START HERE — the **current**
+   status), `regmention` (another register row citing it), `defines` (heading
+   about it; live before struck), `mentions`, `body` (introduced as `**R15**`
+   or a list/table lead), `cited` (plain prose, last resort). **Trust the
+   register row over a heading's emoji** — headings are as-written and go
+   stale (R15's heading still says 🔴; the register says closed by T3).
+   `find <regex>` is the fallback for untagged text — it reports *nodes*
+   (with hit lines), never raw lines; an invalid regex is searched literally.
 6. **Stop when the node answers it.** If two nodes disagree, the later-dated /
    RULED one wins; say which ids you relied on.
 
@@ -47,7 +58,7 @@ The index is only as good as the headings. When you add to the board:
   Sub-items are `###` under it. Never rewrite another session's entry.
 - **Give it a stable tag** in the heading: `Q<n>` task, `R<n>` defect,
   `T<n>` ruling, `N<n>` rule, `O-<area>-<n>` filed-not-fixed. Check the next
-  free number with `scripts/board.py find '\bQ[0-9]+'` (etc.). Ids like `4.16`
+  free number with `scripts/board.py tags Q` (prints `next free: Q<n>`). Ids like `4.16`
   are positional and change — cite **tags**, never ids, in board text.
 - **Status emoji in the heading** (the indexer reads them): 🔴 blocker,
   🟡 open, 🔑 ruling, ✅ ruled/closed, 🟢 landed, ⚠ warning, 📌 note.
@@ -66,11 +77,14 @@ The index is only as good as the headings. When you add to the board:
 scripts/board.py toc [--depth N] [--gist]   tree of contents
 scripts/board.py get ID [ID…] [--shallow]   fetch node(s)
 scripts/board.py refs ID                    tags cited → defining nodes (+status)
-scripts/board.py tag TAG                    node whose heading carries TAG
+scripts/board.py tag TAG                    resolve TAG: register row + nodes
+scripts/board.py tags [PREFIX]              all tags; with PREFIX, next free number
 scripts/board.py find REGEX                 matching NODES (fallback)
 scripts/board.py json                       full index for tooling
 ```
 
-Pure stdlib Python 3; ignores `#` inside code fences. Known shape quirk: most
+Pure stdlib Python 3; ignores `#` inside code fences; `AGENT_BOARD=<path>`
+points it at another file. Regression test: `python3 scripts/test-board.py`
+(synthetic fixture + full-coverage check on the real board; runs in CI). Known shape quirk: most
 2026-09-06 material sits under the `## SYNTHESIS` chapter as `###` nodes, so
 that node is ~900 lines — always `--shallow` it or go to depth 2.

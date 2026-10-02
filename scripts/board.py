@@ -9,7 +9,8 @@ fetch only those nodes by id.
   scripts/board.py get ID [ID ...]      print node(s); --shallow omits child nodes
   scripts/board.py find PATTERN         node ids whose title/body match (regex, -i)
   scripts/board.py refs ID              tags cited in a node -> nodes that define them
-  scripts/board.py tag TAG              node(s) whose TITLE carries TAG (e.g. T16, R15)
+  scripts/board.py tag TAG              resolve a tag: register row + defining node(s)
+  scripts/board.py tags [PREFIX]        every tag, where it resolves (next free number)
   scripts/board.py json                 full index as JSON (for tooling)
 
 Node ids are positional ("3.2.1") and therefore change when the board changes;
@@ -25,7 +26,10 @@ import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 
-BOARD = Path(__file__).resolve().parent.parent / "AGENT_BOARD.md"
+import os
+
+BOARD = Path(os.environ.get("AGENT_BOARD") or
+             Path(__file__).resolve().parent.parent / "AGENT_BOARD.md")
 HEADING = re.compile(r"^(#{1,6})\s+(.*?)\s*#*\s*$")
 FENCE = re.compile(r"^\s*(```|~~~)")
 # Stable ruling / defect / task tags used across the board.
@@ -55,8 +59,10 @@ class Node:
         for mark, label in STATUS.items():
             if mark in self.title:
                 return label
-        if re.search(r"\bOPEN\b", self.title):
-            return "OPEN"
+        for word, label in (("BLOCKER", "BLOCKER"), ("OPEN", "OPEN"), ("LANDED", "LANDED"),
+                            ("RULED", "RULED"), ("RULINGS", "RULING"), ("DEAD", "RULED")):
+            if re.search(rf"\b{word}\b", self.title):
+                return label
         return ""
 
 
@@ -169,7 +175,11 @@ def leaf_for(root: Node, line: int) -> Node:
 
 def cmd_find(args) -> None:
     lines, root = load()
-    rx = re.compile(args.pattern, re.I)
+    try:
+        rx = re.compile(args.pattern, re.I)
+    except re.error as e:
+        print(f"board: invalid regex ({e}); searching literally", file=sys.stderr)
+        rx = re.compile(re.escape(args.pattern), re.I)
     hits: dict[str, tuple[Node, list[int]]] = {}
     for i, line in enumerate(lines, 1):
         if rx.search(line):
@@ -180,17 +190,70 @@ def cmd_find(args) -> None:
         print(f"{n.id:<7} {len(ls):>3} hit(s) L{shown:<24} {n.title}")
 
 
-def defining(root: Node, tag: str) -> list[Node]:
-    return [n for n in walk(root) if tag in n.tags]
+def primary(n: Node) -> str | None:
+    """The tag a heading is ABOUT: its first tag, unless the heading is struck."""
+    t = n.tags
+    return t[0] if t else None
+
+
+def resolve(lines: list[str], root: Node, tag: str) -> dict:
+    """Resolution ladder for a tag, strongest evidence first.
+
+    register: START HERE table rows whose FIRST cell carries the tag (current status)
+    defines:  headings whose primary tag it is (non-superseded first)
+    mentions: other headings carrying it
+    body:     nodes that introduce it in the body as **TAG** / `- **TAG**` / `| TAG |`
+    """
+    rx = re.compile(rf"(?<![\w-]){re.escape(tag)}(?![\w-])")
+    head = root.children[0] if root.children else root
+    register, regmention = [], []
+    for i in range(head.start, head.end + 1):
+        if not lines[i - 1].lstrip().startswith("|"):
+            continue
+        cells = [c.strip() for c in lines[i - 1].strip().strip("|").split("|")]
+        if rx.search(cells[0]):
+            register.append((i, " | ".join(cells)))
+        elif any(rx.search(c) for c in cells[1:]):
+            regmention.append((i, " | ".join(cells)))
+    heads = [n for n in walk(root) if n is not root and tag in n.tags]
+    defines = sorted((n for n in heads if primary(n) == tag),
+                     key=lambda n: (n.status == "SUPERSEDED", -n.start))
+    mentions = [n for n in heads if n not in defines]
+    body = []
+    intro = re.compile(rf"(\*\*[^*]*{re.escape(tag)}[^*]*\*\*|^\s*[-|]\s*\**{re.escape(tag)}\b)")
+    for i, line in enumerate(lines, 1):
+        if intro.search(line) and rx.search(line) and not (head.start <= i <= head.end):
+            n = leaf_for(root, i)
+            if n not in heads and n not in body:
+                body.append(n)
+    cited = []
+    if not (register or defines or body):  # last resort: plain-prose citations
+        for i, line in enumerate(lines, 1):
+            if rx.search(line):
+                n = leaf_for(root, i)
+                if n not in heads and n not in cited:
+                    cited.append(n)
+    return {"register": register, "regmention": regmention, "defines": defines,
+            "mentions": mentions, "body": body, "cited": cited}
+
+
+def fmt(n: Node) -> str:
+    return f"{n.id} ({n.status or 'L' + str(n.start)})"
 
 
 def cmd_tag(args) -> None:
-    _, root = load()
-    found = defining(root, args.tag)
-    if not found:
-        sys.exit(f"board: no heading carries tag {args.tag!r}; try `find {args.tag}`")
-    for n in found:
-        print(f"{n.id:<7} L{n.start}-{n.end}  {n.title}" + (f" {{{n.status}}}" if n.status else ""))
+    lines, root = load()
+    r = resolve(lines, root, args.tag)
+    if not any(r.values()):
+        sys.exit(f"board: tag {args.tag!r} not found; try `find {args.tag}`")
+    for key in ("register", "regmention"):
+        for i, row in r[key]:
+            print(f"{key:<10} L{i:<5} {row}")
+    for key in ("defines", "mentions", "body", "cited"):
+        for n in r[key]:
+            print(f"{key:<10} {n.id:<7} L{n.start}-{n.end}  {n.title}" + (f" {{{n.status}}}" if n.status else ""))
+    if r["register"]:
+        print("(register row = current status; a heading's emoji is as-written and can be stale)")
 
 
 def cmd_refs(args) -> None:
@@ -198,12 +261,38 @@ def cmd_refs(args) -> None:
     n = by_id(root, args.id)
     cited = []
     for t in TAG.findall("\n".join(lines[n.start - 1:n.end])):
-        if t not in cited and t not in n.tags:
+        if t not in cited and t != primary(n):
             cited.append(t)
     for t in cited:
-        defs = defining(root, t)
-        where = ", ".join(f"{d.id} ({d.status or 'L' + str(d.start)})" for d in defs) or "— no defining heading"
-        print(f"{t:<8} → {where}")
+        r = resolve(lines, root, t)
+        hits = [x for x in r["defines"] + r["body"] + r["cited"] if x is not n and not x.id.startswith(n.id + ".")]
+        parts = []
+        if r["register"]:
+            parts.append(f"register L{r['register'][0][0]}")
+        parts += [fmt(x) for x in hits[:3]]
+        print(f"{t:<8} → {', '.join(parts) or '— only cited here'}")
+
+
+def cmd_tags(args) -> None:
+    lines, root = load()
+    seen: dict[str, int] = {}
+    for line in lines:
+        for t in TAG.findall(line):
+            seen[t] = seen.get(t, 0) + 1
+    def key(t: str):
+        m = re.match(r"(.*?)(\d+)$", t)
+        return (m.group(1), int(m.group(2))) if m else (t, 0)
+    pref = args.prefix
+    for t in sorted(seen, key=key):
+        if pref and not re.fullmatch(rf"{re.escape(pref)}-?\d+", t):
+            continue
+        r = resolve(lines, root, t)
+        where = ([f"register L{r['register'][0][0]}"] if r["register"] else []) + \
+                [fmt(x) for x in (r["defines"] + r["body"])[:2]]
+        print(f"{t:<8} {seen[t]:>3}x  {', '.join(where) or '—'}")
+    if pref:
+        nums = [key(t)[1] for t in seen if re.fullmatch(rf"{re.escape(pref)}-?\d+", t)]
+        print(f"next free: {pref}{max(nums, default=0) + 1}")
 
 
 def cmd_json(_args) -> None:
@@ -228,10 +317,14 @@ def main() -> None:
     f = sub.add_parser("find"); f.add_argument("pattern"); f.set_defaults(fn=cmd_find)
     r = sub.add_parser("refs"); r.add_argument("id"); r.set_defaults(fn=cmd_refs)
     tg = sub.add_parser("tag"); tg.add_argument("tag"); tg.set_defaults(fn=cmd_tag)
+    ts = sub.add_parser("tags"); ts.add_argument("prefix", nargs="?", default="")
+    ts.set_defaults(fn=cmd_tags)
     sub.add_parser("json").set_defaults(fn=cmd_json)
     args = p.parse_args()
     args.fn(args)
 
 
 if __name__ == "__main__":
+    import signal
+    signal.signal(signal.SIGPIPE, signal.SIG_DFL)  # `| head` must not traceback
     main()

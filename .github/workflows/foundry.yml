@@ -228,6 +228,14 @@ jobs:
       - name: Swallowed-catch gate self-test
         run: python3 scripts/test-swallowed-catch.py
 
+      - name: Agent-board fetcher self-test
+        run: python3 scripts/test-board.py
+
+      # Every skill not grandfathered must carry a QA.md whose hashes match the
+      # files it covers — QA runs during creation, and any later edit re-opens it.
+      - name: Skill QA gate
+        run: python3 scripts/check-skill-qa.py && python3 scripts/test-skill-qa.py
+
       - name: Swallowed-catch gate
         run: scripts/check-swallowed-catch.sh
 
