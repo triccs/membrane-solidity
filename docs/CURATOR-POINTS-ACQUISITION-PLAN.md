@@ -19,6 +19,8 @@ marked **OWNER** need a ruling before the code that depends on them is written.
 | R4 | **The slash asset is MBRN** for the Disco deposit and for vested rewards. | `S` and `U` are commensurable, so the §3 C5 unit concern is closed. The mirror fires from the Disco slash path. |
 | R5 | **The points price is a config conversion** (1 MBRN per point, or 1 MBRN per $, kept low; may need checking; dynamic not obviously needed). | §4 A5 uses that conversion constant for the fake-demand cost bound. It needs no oracle. |
 | R6 | **Acquisition fills the Transmuter.** Transmuter utilization is the trigger. | §4 A2 is closed. |
+| R7 | **Recycler model accepted** (2026-10-02, "that's how other lending protocols work"). **And a step-by-step rate hike on debt that is NOT deployed** is still required. | §4 A3' is adopted. §4 A6 adds an undeployed-debt rate step-up. That reverses HP-22's bump retirement **for undeployed debt only**. |
+| R8 | **Points have different jobs.** Curator points retain talent. Lender points (acquisition) make supplying liquidity economic. Points as a whole exist so that **fee sacrifice can split fees to boost regular revenue**. The points→MBRN **conversion rate must therefore be adjustable**: at 1:1, the break-even is where large capital flips wholesale into sacrifice. | §1b (new). The A5 cost bound uses the same conversion. |
 
 Why lenders were getting points "in the Disco" (owner question): LtvDisco's
 revenue claim calls `awardLenderRevenue` for **Disco depositors**
@@ -75,6 +77,47 @@ deployed, and nothing in it maps onto demand-triggered windows.
 | Departure | No concept | Departure forfeits nothing; it stops new tranches and resets tenure |
 | Lender points | `awardLenderRevenue` from LtvDisco + Transmuter, every epoch | **Only** acquisition windows. No revenue-based lender points. |
 | Acquisition | Dead organ, not deployed | New demand-triggered contract, 50K cap |
+
+## 1b. Conversion rate (R8) — why fixed-pie isn't enough, and what replaces it
+
+**Sacrifice economics.** Giving up `r·F` of fee `F` earns `r·F` extra points. With `c` MBRN per
+point and MBRN at `P`, the sacrificer pays `r·F` dollars for `r·F·c` MBRN. That is buying MBRN at
+`1/c` dollars each.
+
+- If `c·P > 1`, sacrificing beats keeping the fee. Large capital then flips wholesale, regular
+  fee revenue collapses, and emissions go to whoever has the most fees to forgo.
+- If `c·P < 1`, sacrifice is a premium purchase. Only holders who value MBRN above market do it,
+  and their forgone fees boost everyone else's revenue. That is the intended split.
+
+**Today's PointsSystem has no conversion at all.** A claim mints `BUDGET · w / W`, so
+MBRN-per-point floats with total weight. The flip threshold `BUDGET·P/W = 1` moves with
+participation and price. Nobody controls it, and a wave of sacrificers dilutes non-sacrificers
+before the system can react.
+
+**Proposal: rate-based emission, capped by the bucket.**
+```
+mint(user, epoch, bucket) = w_user · c_e        while  W · c_e ≤ CAP_bucket
+                          = CAP_bucket · w_user / W   otherwise (pro-rata, cap binds)
+c_e = conversion for epoch e, FIXED at epoch start (no in-epoch manipulation)
+```
+Keep `c_e · P` at a target **margin `m < 1`**, so sacrifice stays a premium purchase.
+
+| Option | How `c_e` is set | Pro | Con |
+|---|---|---|---|
+| **G** (recommended to start) | Governance sets `c` through the timelock, within code-immutable bounds `[c_min, c_max]` | Simple, no oracle, matches "change the conversion rate sometimes" | Lags price; a fast MBRN rally opens a flip window until governance acts |
+| **T** | `c_e = m / TWAP(P_MBRN)` at epoch start, clamped to `[c_min, c_max]`, with governance setting `m` | Self-tracking: the flip threshold never moves | Oracle dependency. A depressed TWAP raises `c` for a whole epoch, so a long TWAP and the clamp are mandatory |
+
+**Scope (OWNER):**
+- `c` applies to every **fee-backed** weight, i.e. anything sacrificeable: lender revenue, Disco
+  curator revenue, vault curator fees, affiliates.
+- The curator **vested** layer could stay share-based ("reason in share" for retention), but then
+  its sacrifice multiplier needs its own answer.
+- Borrower weight is not fee-backed, so it stays share-based.
+
+**Ruling impact:** PointsSystem currently has no owner and no tunables (rulings 2026-08-19).
+Option G needs a governance setter, and both options need a `CAPITAL_LOSS_SURFACE` row (N2)
+before the handler. The row is emission-inflation exposure, mitigated by TL + CAP (hard
+`c_max`).
 
 ## 2. Architecture
 
@@ -334,12 +377,46 @@ three reasons:
 write it. Any per-user CDT-value base used for accrual must therefore come from share value, or
 the transfer must move the base. Otherwise the sender keeps accruing on capital it gave away.
 
-### A5. Cost bound — RESOLVED in shape by R5
+### A5. Cost bound — uses the R8 conversion
 
-`k · P_pt < r_b,min` (A3'). `P_pt` is the configured conversion price (R5). The numbers still
-open are `k`, `OPEN`/`CLOSE`, `MIN_WINDOW`, the TWAP window and `r_b,min`. `r_b,min` is the
-floor borrow rate the CDP can charge while the window is open. If no floor exists, the bound
-has to use the lowest configurable rate.
+`k · c_e · P < r_b,min`. Under §1b the conversion targets `c_e·P ≈ m`, so this is
+**`k · m < r_b,min`**: the per-$-of-excess-utilization emission, valued at the target margin,
+stays below the minimum borrow rate. Still open: `k`, `OPEN`/`CLOSE`, `MIN_WINDOW`, the TWAP
+window and `r_b,min`.
+
+### A6. Undeployed-debt rate step-up (R7)
+
+**Where it slots in.** `Cdp._accruePosition` STEP 1b already charges interest only on the
+**uncovered** (undeployed) fraction of debt. It uses `min(coverage now, coverage at the last
+accrual)`, so a mid-window deposit can't retro-zero-rate (CS-1, `docs/CARRY-SPINE-DESIGN.md` §2).
+The step-up is a surcharge on that same uncovered base. Deployed carry debt is untouched.
+
+**Mechanism (O(1) per accrual):**
+- `LenderAcquisition` owns a stepped surcharge `bump`:
+  - While a window is open it rises by `BUMP_STEP` every `BUMP_INTERVAL`, up to `BUMP_MAX`.
+  - After the window closes it decays at `BUMP_DECAY` per interval.
+- It also keeps a cumulative index `bumpIndex = ∫ bump dt`.
+- The Cdp stores `bumpIndexAtLastAccrual` per position and charges
+  `uncoveredDebt · (bumpIndex_now − bumpIndex_last)` at accrual.
+
+  Because the surcharge is computed at accrual, it reaches **existing** variable-rate segments
+  too, not only new borrows. That is what pushes idle debt to repay or deploy. Segment rates stay
+  as they are.
+- The surcharge is interest, so it flows through the normal interest-revenue path to lenders.
+  Real yield therefore rises with the scarcity. Points stay outside the rate, as the design says.
+
+**Parameters (OWNER):**
+- `BUMP_STEP`, `BUMP_INTERVAL`, `BUMP_DECAY`.
+- `BUMP_MAX`. The deleted organ used a 9% base cap, rising to 100% at ≥ 10M TVL and > 90%
+  utilization.
+- Whether the step-up shares the A3' trigger (recommended: one window, one TWAP).
+
+**Cost:**
+- Cdp is 57,070 B runtime, ~32 KB over EIP-170. The hook is one view read plus one stored index
+  per position.
+- `CAPITAL_LOSS_SURFACE` row for `BUMP_MAX` (borrower-cost exposure; CAP + TL).
+- Recorded as the reversal of the HP-22 bump retirement, for undeployed debt only (SOLIDITY_PORT_GUIDE
+  adjudication note + SPEC_MAP `TRP.port` row).
 
 ## 5. Lender revenue points — RESOLVED by R1–R3 (2026-10-02)
 
