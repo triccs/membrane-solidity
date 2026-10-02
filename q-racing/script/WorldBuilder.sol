@@ -95,7 +95,7 @@ library WorldBuilder {
         uint256 venturiE; // venturi salt 0x0E — W2 rung 1
         uint256 venturi2D; // venturi salt 0x2D — W2 rung 2 (finding #25 "W2D")
         uint256 w2TrialDraws; // pooled W2 Trial size (FlowTracks KIND_STRIAL draws no rung has)
-        uint256[2] w2Rungs; // 2026-10-02 W2 SPEED rungs: SLICK (fast vs goo) then BOOST (boost lanes) lessons
+        uint256[2] w2Rungs; // 2026-10-02 W2 SPEED rungs: BOOST (boost lanes) then SLICK (fast vs goo) lessons
         uint32 world1Id; // "Movement" — rootable, default Trial protocol
         uint32 world2Id; // "Venturi" (the SPEED world since 2026-10-02) — not rootable; venturiA/E/2D stay BUILT, no longer registered
         // ---- World 3 "Jumping" (rootable=false) — the JUMP verb world -------
@@ -779,10 +779,10 @@ library WorldBuilder {
     /// driver lacks (MEASURED zero-shot: W1-certified buds take a boost lane 0%
     /// of the time when the other lane is road, and finish fast-vs-goo
     /// junctions within 1.3x 36-38%):
-    ///   rung 0 SLICK (KIND_SSLICK): fast-vs-goo junctions — read the lane pair
-    ///          a W1 driver never met (W1 pairs are fast/road and road/goo);
-    ///   rung 1 BOOST (KIND_SBOOST): boost-lane junctions (speed 3 vs fast or
-    ///          road) — take the boost and ride it at speed 3 to the merge.
+    ///   rung 0 BOOST (KIND_SBOOST): boost-lane junctions (speed 3 vs fast or
+    ///          road) — take the boost and ride it at speed 3 to the merge;
+    ///   rung 1 SLICK (KIND_SSLICK): fast-vs-goo junctions — read the lane pair
+    ///          a W1 driver never met (W1 pairs are fast/road and road/goo).
     /// Every rung draw has a lead-in (and maybe a jog) so the W1 driving the bud
     /// branched in with is exercised by every probe. The Trial pool (KIND_STRIAL)
     /// composes them: lead-in, 3-4 junctions with >= 1 boost and >= 1 slick
@@ -796,8 +796,8 @@ library WorldBuilder {
         r.venturiA = _buildVenturi(tm, 0x0A);
         r.venturiE = _buildVenturi(tm, 0x0E);
         r.venturi2D = _buildVenturi(tm, 0x2D);
-        uint8[2] memory kinds = [FlowTracks.KIND_SSLICK, FlowTracks.KIND_SBOOST];
-        uint256[2] memory seeds = [W2_SLICK_SEED, W2_BOOST_SEED];
+        uint8[2] memory kinds = [FlowTracks.KIND_SBOOST, FlowTracks.KIND_SSLICK];
+        uint256[2] memory seeds = [W2_BOOST_SEED, W2_SLICK_SEED];
         uint256[] memory rungs = new uint256[](2);
         bytes32[] memory trained = new bytes32[](2);
         for (uint256 i; i < 2; i++) {
@@ -886,7 +886,7 @@ library WorldBuilder {
     // ---- CUMULATIVE SKILL (owner ruling 2026-10-02 #3, research/campaign-trials.md §10)
     /// W2 lineage rehearsal 1 in 4 (MEASURED: no priorEvery in {2,3,4,6,8} keeps W1
     /// through the venturi family — §10; the value matches the in-world rehearsal)
-    uint8 internal constant W2_PRIOR_EVERY = 4;
+    uint8 internal constant W2_PRIOR_EVERY = 8; // W2 SPEED (2026-10-02 content lane, campaign-trials.md s16): 1 in 8 keeps W1 97% at 95-96% certification (1 in 4: see s16)
     /// retain(): 8 W1 draws for a kind-2 bud (~2.3M gas per race, bar-capped)
     uint8 internal constant W2_RETAIN_RACES = 8;
     /// verb worlds: kind-3 races cost ~125-150k gas per tick, so 3 bar-capped W1

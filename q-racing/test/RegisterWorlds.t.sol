@@ -96,8 +96,8 @@ contract RegisterWorldsTest is Test {
     }
 
     /// World 2 — the SPEED world (owner ruling 2026-10-02 #1, research/
-    /// campaign-trials.md §9): two gated rungs (SLICK fast-vs-goo, BOOST boost
-    /// lanes), per-rung probe pools of fresh family draws, a 16-draw pooled Trial
+    /// campaign-trials.md §16): two gated rungs (BOOST boost lanes, SLICK
+    /// fast-vs-goo), per-rung probe pools of fresh family draws, a 16-draw pooled Trial
     /// in which EVERY draw carries both skills (a boost lane AND a fast-vs-goo
     /// junction) — a single-rung learner meets an untaught lane pair every race.
     function test_w2_speed_gated() public {
@@ -107,8 +107,8 @@ contract RegisterWorldsTest is Test {
         assertEq(rungs[0], r.w2Rungs[0]);
         assertEq(rungs[1], r.w2Rungs[1]);
         assertFalse(rootable);
-        assertTrue(_tilesContain(rungs[0], 0x12) && _tilesContain(rungs[0], 0x20), "SLICK: fast vs goo");
-        assertTrue(_tilesContain(rungs[1], 0x30), "BOOST: speed-3 lanes");
+        assertTrue(_tilesContain(rungs[0], 0x30), "BOOST: speed-3 lanes");
+        assertTrue(_tilesContain(rungs[1], 0x12) && _tilesContain(rungs[1], 0x20), "SLICK: fast vs goo");
         for (uint256 i; i < 2; i++) {
             uint256[] memory pool = wc.probePoolOf(r.world2Id, i);
             assertEq(pool.length, 8);
