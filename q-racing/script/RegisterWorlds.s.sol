@@ -153,7 +153,13 @@ contract RegisterWorlds is Script {
         WorldBuilder.BuildResult memory r = WorldBuilder.build(tm, wc);
         ContentBuilder.M5Result memory m5;
         ContentBuilder.VenueResult memory venues;
-        if (mcAddr != address(0)) m5 = ContentBuilder.buildM5(tm, MirrorChapter(mcAddr), r.world1Id);
+        // M5 RETIRED on the gated W1 (2026-10-02, research/campaign-trials.md
+        // §12, MEASURED on chain, test/M5FlowSim.t.sol): flow-certified buds pass
+        // the M5 exam 1/24 untrained and 0/24 after 64 flash cards, and the
+        // drilling trains AROUND the gate and destroys W1 driving (all four W1
+        // rung probes: 22/24 control -> 5/24 drilled). MirrorChapter now refuses
+        // gated worlds; MIRROR_CHAPTER is accepted and ignored.
+        mcAddr;
         if (escAddr != address(0)) venues = ContentBuilder.buildVenues(tm, WagerEscrow(escAddr));
         ContentBuilder.FarmResult memory farm = ContentBuilder.buildFarm(tm, wc, ContentBuilder.FARM_TRIAL_BAR_X10);
         if (wlAddr != address(0)) {
@@ -171,7 +177,7 @@ contract RegisterWorlds is Script {
         console.log("  world6 (Farm) id ", farm.worldId);
 
         console.log("== tracks built ==");
-        console.log("  W1 rung J1 (flow)   ", r.w1Rungs[0]);
+        console.log("  W1 J1 lesson (built, not a rung)", r.w1Rungs[0]);
         console.log("  W1 rung TURNS (flow)", r.w1Rungs[1]);
         console.log("  W1 rung J3 (flow)   ", r.w1Rungs[2]);
         console.log("  W1 rung GOO (flow)  ", r.w1Rungs[3]);

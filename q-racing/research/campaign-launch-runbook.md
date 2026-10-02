@@ -477,3 +477,34 @@ Hard facts for ops:
 - W2-certified buds are venturi specialists (their flow driving is gone):
   W3/W4 should be entered from W1-certified buds (the UI's branch modal
   lists every certified source).
+
+## Trial lock, stop rule, lineage retention (owner rulings 2026-10-02, implemented)
+
+research/campaign-trials.md §9-§14 is the doc of record. What changed for
+players and ops:
+- **The Trial is LOCKED** on gated worlds (W1-W4) until every rung graduated
+  and every lineage world is retained (`TrialLocked`). The UI shows a 🔒
+  Trial button listing what is missing.
+- **The stop rule**: a rung trains at most 16 races between probes of it
+  (`ProbeDue`); probe it (pass or fail) to train on. The documented protocol
+  (train 16, probe) is unchanged.
+- **W1 is three rungs**: TURNS, J3, GOO (J1 cut by the rung-necessity
+  ablation; its tracks stay built so track ids are stable). Measured:
+  99 / 100 / 97% certify per starter line, median 592 / 272 / 1,136 races.
+- **Lineage retention** (`setRetention`, set-once): a bud budded from a
+  certified bud must pass 🧭 `retain()` on fresh draws of every world its
+  lineage certified (after its last rung graduated) before its Trial opens.
+  Armed: W2 (8 races, lineage rehearsal 1 in 4), W3/W4 (3 races). W3/W4
+  accept W1 sources only (`setSources`, owner-settable).
+- **W2 is currently uncertifiable** under the retention rule (its venturi
+  content and W1's flow content do not coexist in one NN: 0-3% at every
+  rehearsal rate, §13). Restoring the old W2 is a one-line removal of
+  `wc.setRetention(r.world2Id, ...)` in WorldBuilder._armSkills — an owner
+  call; the intended fix is flow-compatible W2 content (content lane).
+- **M5 MirrorChapter is retired on gated worlds** (`GatedWorld`); RegisterWorlds
+  no longer registers it on W1.
+- `PocketGP.resumeTraining` refuses graduated NN pets (Genesis starters).
+- `WorldCampaign.prereqsOf` was removed (EIP-170); every shipped curriculum is
+  linear (scripts/dump-demo-campaign.js derives it).
+- Gas: retain() races are capped at their bar; see §14 for the measured
+  kind-2 / kind-3 numbers.

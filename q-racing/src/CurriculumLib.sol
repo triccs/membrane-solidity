@@ -48,7 +48,10 @@ library CurriculumLib {
 
     /// Pack a pool: each track is tile-checked against the trained rungs and
     /// given its time-optimal finish (the per-race bar is a multiple of it).
-    function packPool(TrackManager tm, uint256[] memory ids, bytes32[] memory trained)
+    /// `eventCount` pools (W5/W6: scored on events against a world-level
+    /// minimum, research/campaign-trials.md §11) are tile-checked only and
+    /// packed with 0.
+    function packPool(TrackManager tm, uint256[] memory ids, bytes32[] memory trained, bool eventCount)
         public
         view
         returns (uint256[] memory packed)
@@ -60,10 +63,22 @@ library CurriculumLib {
             for (uint256 k; k < trained.length; k++) {
                 if (trained[k] == hsh) revert DuplicateTiles(ids[i]);
             }
-            uint16 opt = optimalTicks(w, h, tiles, starts);
-            if (opt == type(uint16).max || opt == 0) revert UnsolvableTrack(ids[i]);
+            uint16 opt;
+            if (!eventCount) {
+                opt = optimalTicks(w, h, tiles, starts);
+                if (opt == type(uint16).max || opt == 0) revert UnsolvableTrack(ids[i]);
+            }
             packed[i] = (ids[i] << 16) | opt;
         }
+    }
+
+    /// packPool written straight into `dst` (WorldCampaign's pool storage: the
+    /// copy loop lives here, off WorldCampaign's EIP-170 budget).
+    function storePool(uint256[] storage dst, TrackManager tm, uint256[] memory ids, bytes32[] memory trained, bool eventCount)
+        public
+    {
+        uint256[] memory p = packPool(tm, ids, trained, eventCount);
+        for (uint256 i; i < p.length; i++) dst.push(p[i]);
     }
 
     // ------------------------------------------------ time-optimal finish

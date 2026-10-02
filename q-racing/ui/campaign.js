@@ -27,6 +27,8 @@ const CSEL = {
   wcTrain: 'e540548b', wcTrial: '72b6c4e3', wcTrialBar: 'a773494e',
   // the PROBE-GATED CURRICULUM (owner rulings 2026-09-30)
   wcGateInfo: 'cc6cf5c7', wcRungState: '345636b0', wcProbe: '43bd1609', wcTrialPoolOf: '45aef2f5',
+  // the Trial lock, lineage retention, the stop rule, allowed sources (owner rulings 2026-10-02)
+  wcLineageOf: '89f176ca', wcRetain: '75c8ebb2',
   // ---- MirrorChapter (RPC.addr.mirrorChapter): M5 flash cards ----
   mcCount: 'a9d1225c', mcInfo: '9cfe903b', mcWorld: 'aacaf6a0', mcRaces: 'c89d04e6', mcPassed: '8b789171',
   mcTrain: '16c1f932', mcPass: '5d9c2efe',
@@ -43,11 +45,15 @@ const CSEL = {
 };
 // WorldCampaign.Gate (probeRaces, reviewRaces, probeEps, rehearseEvery, probeMultBps, alphaAfterPpm)
 const GATE_T = 'tuple(uint8,uint8,uint8,uint8,uint16,uint32)';
+// WorldCampaign.lineageOf -> (lineage, retained, priorEvery, retainRaces, sources, trialOpen, sinceProbe)
+const LINEAGE_T = ['uint64', 'uint64', 'uint8', 'uint8', 'uint64', 'bool', 'uint16'];
+const PROBE_DUE = 16;   // WorldCampaign.PROBE_DUE: the stop rule
 // WorldCampaign / MirrorChapter / WorldLoops events (topic0 = cast keccak of the signature)
 const TOPIC = {
   budded: '0x551567564a1bb458232c18a78ced7f2cf158fbe3d1121e1bca40021bd73da1aa',        // Budded(address,uint32,uint8,uint256,uint256,bool)
   trial: '0x5078e59b17c7cdd1e20bfa790e59af21c9ef36129bfb58dee06d089aee2938c8',         // Trial(address,uint32,uint8,uint32,bool)
   probe: '0xf46d7d5785e431d285210d9c19dbbf8042e6577f73eed1e8b1c797fe0146c318',         // Probe(address,uint32,uint8,uint256,bool,bool,uint16[],uint16[])
+  retain: '0xa38c6ef409521da036fa22421534d02cbcebb9a1b32db50df824a902705cd13d',        // Retain(address,uint32,uint8,uint32,bool,bool,uint16[],uint16[])
   dailyRun: '0xceabae86fa4fe0d2791518ca3aaba1c0efd943f73bb8132acd5095930b8e5dac',      // DailyRun(address,uint32,uint8,uint32,uint256,bool,uint16,bool)
   ghostRearmed: '0x853388be12198f7e16513f088ba49d616fb950789e8cd61cee4722f7337723a5',  // WorldGhostRearmed(address,uint64)
   ghostSettled: '0xbf33ab4e524a57c41c572e513c6de2ae45c8b77df88aa3714d4d7f678585dd92',  // WorldGhostSettled(address,uint32,uint256,uint16,bool,bool)
@@ -220,6 +226,18 @@ function rungStatus(b, i) {
   if ((b.graduated >> i) & 1) return 'grad';
   return (b.trainable >> i) & 1 ? 'open' : 'lock';
 }
+/// Lineage worlds (bit w) of a bud as world ids.
+function bitsOf(mask) { const o = []; for (let i = 0; i < 64 && mask; i++) if (Math.floor(mask / 2 ** i) % 2) o.push(i); return o; }
+/// What still blocks a gated world's Trial (owner ruling 2026-10-02 #2/#3):
+/// ungraduated rungs, then lineage worlds the bud has not retained.
+function trialMissing(w, b) {
+  if (!w.gate || !b || b.trialOpen !== false) return [];
+  const out = [];
+  w.rungs.forEach((_, i) => { if (!((b.graduated >> i) & 1)) out.push(`graduate R${i + 1}`); });
+  if (w.retainRaces) bitsOf(b.lineage || 0).forEach(x => { if (!bitsOf(b.retained || 0).includes(x)) out.push(`retain ${wName(x)}`); });
+  return out;
+}
+const probeDue = (w, b) => !!(w.gate && b && b.sinceProbe >= PROBE_DUE);
 function allGraduated(w, b) { return !!(w.gate && b && b.graduated !== undefined && b.graduated === (1 << w.rungs.length) - 1); }
 /// The lowest rung the bud may train (gated worlds), else the picked one.
 function autoRung(w, b) {
@@ -290,6 +308,13 @@ async function loadCampaign() {
         b.graduated = Number(rs[0]); b.trainable = Number(rs[1]); b.probes = Number(rs[2]);
       }));
     }
+    // cumulative skill (lineage retention), the Trial lock and the stop rule
+    const li0 = await rcall(WC(), CSEL.wcLineageOf, ['address', 'uint32', 'uint8'], [me, w, 0], LINEAGE_T).catch(() => null);
+    if (li0) { wd.priorEvery = Number(li0[2]); wd.retainRaces = Number(li0[3]); wd.sources = Number(li0[4]); }
+    await Promise.all(buds.filter(b => b.exists).map(async (b) => {
+      const li = await rcall(WC(), CSEL.wcLineageOf, ['address', 'uint32', 'uint8'], [me, w, b.slot], LINEAGE_T).catch(() => null);
+      if (li) { b.lineage = Number(li[0]); b.retained = Number(li[1]); b.trialOpen = !!li[5]; b.sinceProbe = Number(li[6]); }
+    }));
     if (gi && Number(gi[1]) > 0) wd.pool = { draws: Number(gi[1]), mult: Number(gi[2]), need: Number(gi[3]) };
     if (gi) { wd.promoteTo = Number(gi[4]); wd.trainMask = Number(gi[5]); }
     if (WL()) {
@@ -712,12 +737,17 @@ function renderWorldDetail() {
       ${b.history.length > 1 ? sparkline(w, b.history) : ''}
       ${w.gate ? `<div class="sStat gradRow">${w.rungs.map((_, i) => { const st = rungStatus(b, i);
         return `<span class="chipTag ${st === 'grad' ? 'ok' : st === 'lock' ? '' : 'cy'}" title="R${i + 1}: ${st === 'grad' ? 'graduated (passed its probe on fresh draws), locked against training' : st === 'lock' ? 'locked: graduate the earlier rungs first' : 'open: train here, then run its probe'}">${st === 'grad' ? '🎓' : st === 'lock' ? '🔒' : '▶'} R${i + 1}</span>`; }).join(' ')}</div>` : ''}
-      ${w.gate && !b.certified && allGraduated(w, b) ? '<div class="sStat trialPrompt" style="color:var(--amber)"><b>🎓 All rungs graduated: try the Trial!</b></div>' : ''}
+      ${w.retainRaces && b.lineage ? `<div class="sStat retRow" title="Cumulative skill: this bud must still drive every world its lineage certified (fresh draws, that world's probe bar) before its Trial opens.">keeps ${bitsOf(b.lineage).map(x => { const ok = bitsOf(b.retained || 0).includes(x);
+        return `<span class="chipTag ${ok ? 'ok' : 'cy'}" data-retainchip="${x}">${ok ? '✓' : '⟳'} ${wName(x)}</span>`; }).join(' ')}</div>` : ''}
+      ${w.gate && !b.certified && probeDue(w, b) ? `<div class="sStat probeDue" style="color:var(--violet)"><b>🔬 Probe due</b>: ${PROBE_DUE} races since this rung's last probe (the stop rule)</div>` : ''}
+      ${w.gate && !b.certified && trialMissing(w, b).length ? `<div class="sStat trialLockNote" style="color:var(--amber)"><b>🔒 Trial locked</b>: ${trialMissing(w, b).join(', ')}</div>` : ''}
+      ${w.gate && !b.certified && allGraduated(w, b) && !trialMissing(w, b).length ? '<div class="sStat trialPrompt" style="color:var(--amber)"><b>🎓 All rungs graduated: try the Trial!</b></div>' : ''}
       <div class="sBtns">
         ${b.certified ? `<button class="btn mint" data-branch="${b.slot}" title="Bud from this certified bud into another world (or another slot)">🌱 Branch</button>`
           : `${w.gate && allGraduated(w, b) ? '' : `<button class="btn cyan" data-train="${b.slot}" title="Train on the selected rung">🧠 Train</button>`}
              ${w.gate && !allGraduated(w, b) ? `<button class="btn violet" data-probe="${b.slot}" title="Run the rung's PROBE: eval-only races on fresh draws from the rung's track family (never trained), each within ${(w.gate.probeMult / 10000).toFixed(1)}× its best time, plus review races on the rungs it already graduated. Passing graduates the rung. Free beyond gas; never trains.">🔬 Probe</button>` : ''}
-             <button class="btn amber ${w.gate && allGraduated(w, b) ? 'pulse' : ''}" data-trial="${b.slot}" title="Take the free Trial (8 eval races on never-trained tracks)">👻 Trial</button>
+             ${w.retainRaces && b.lineage && allGraduated(w, b) && trialMissing(w, b).length ? `<button class="btn violet" data-retain="${b.slot}" title="Run the RETENTION check: ${w.retainRaces} eval-only races on fresh draws of ${wName(bitsOf(b.lineage).find(x => !bitsOf(b.retained || 0).includes(x)))} (a world this bud's lineage certified), each within that world's probe bar. Free beyond gas; never trains.">🧭 Retain</button>` : ''}
+             <button class="btn amber ${w.gate && allGraduated(w, b) && !trialMissing(w, b).length ? 'pulse' : ''} ${trialMissing(w, b).length ? 'lockedBtn' : ''}" data-trial="${b.slot}" title="${trialMissing(w, b).length ? `Trial LOCKED until every rung graduated and every lineage world is retained. Missing: ${trialMissing(w, b).join(', ')}` : 'Take the free Trial (8 eval races on never-trained tracks)'}">${trialMissing(w, b).length ? '🔒 Trial' : '👻 Trial'}</button>
              <button class="btn ghost" data-rebirth="${b.slot}" title="Rebirth: re-bud this slot from the same parent (${fmtUsdc(d.budFee)} USDC). The sphere never runs dry.">↻</button>`}
       </div></div>`;
   }).join('');
@@ -729,7 +759,7 @@ function renderWorldDetail() {
       ${w.rootable ? '' : ' <b>Branch-in world:</b> bud here from one of your ⭐ certified buds.'}</div>
     <div class="gx gxWorld" id="gxWorld" style="margin-top:12px">${worldGalaxySvg(w, chapter)}</div>
     <div class="sectionTitle" style="margin:14px 0 6px">Rungs <span style="font-weight:600;letter-spacing:0;text-transform:none">· pick the curriculum rung your buds train on</span></div>
-    ${w.gate ? `<div class="rec gateNote" style="font-size:12px;color:var(--ink-dim);margin-bottom:6px">🎓 <b style="color:var(--ink)">Probe-gated curriculum.</b> Train a rung, then run its <b>🔬 probe</b>: ${w.gate.probeRaces} eval-only races on fresh draws from the rung's family (tracks it never trained on), each within ${(w.gate.probeMult / 10000).toFixed(1)}× the draw's best time, plus ${w.gate.reviewRaces} review races on the rungs it already graduated. Passing <b>graduates</b> the rung: it locks (no overtraining) and the next rung opens. Training a later rung <b>rehearses</b> graduated rungs 1 race in ${w.gate.rehearse} so earlier skill is not forgotten.${w.promoteTo ? ` Buds here are <b>promoted</b> to a kind-${w.promoteTo} brain and train only the new verb head: their driving is kept exactly.` : ''}</div>` : ''}
+    ${w.gate ? `<div class="rec gateNote" style="font-size:12px;color:var(--ink-dim);margin-bottom:6px">🎓 <b style="color:var(--ink)">Probe-gated curriculum.</b> Train a rung, then run its <b>🔬 probe</b>: ${w.gate.probeRaces} eval-only races on fresh draws from the rung's family (tracks it never trained on), each within ${(w.gate.probeMult / 10000).toFixed(1)}× the draw's best time, plus ${w.gate.reviewRaces} review races on the rungs it already graduated. Passing <b>graduates</b> the rung: it locks (no overtraining) and the next rung opens. Training a later rung <b>rehearses</b> graduated rungs 1 race in ${w.gate.rehearse} so earlier skill is not forgotten. A rung trains at most <b>${PROBE_DUE} races between probes</b> (no overtraining by never probing), and the <b>Trial is locked</b> until every rung graduated.${w.retainRaces ? ` <b>Cumulative skill:</b> a bud keeps the worlds its lineage certified${w.priorEvery ? `: 1 training race in ${w.priorEvery} replays their lessons` : ''}, and must pass a 🧭 <b>retention check</b> (${w.retainRaces} fresh draws of each) before its Trial opens.` : ''}${w.promoteTo ? ` Buds here are <b>promoted</b> to a kind-${w.promoteTo} brain and train only the new verb head: their driving is kept exactly.` : ''}</div>` : ''}
     <div class="rungRow">${w.rungs.map((t, i) => { const st = w.gate ? rungStatus(selBud, i) : 'open';
       return `<button class="rung ${i === rung ? 'on' : ''} ${st}" data-rung="${i}" title="Track #${t}${st === 'grad' ? ' · graduated (locked)' : st === 'lock' ? ' · locked until the earlier rungs graduate' : ''}">${st === 'grad' ? '🎓 ' : st === 'lock' ? '🔒 ' : ''}R${i + 1}</button>`; }).join('')}
       <button class="rung" data-peek="${w.rungs[rung]}" title="Preview the selected rung">👁 preview</button>
@@ -763,7 +793,12 @@ function renderWorldDetail() {
   host.querySelectorAll('[data-rebirth]').forEach(b => b.onclick = () => quickRebirth(w.id, Number(b.dataset.rebirth), b));
   host.querySelectorAll('[data-branch]').forEach(b => b.onclick = () => openBudModal(null, null, { world: w.id, slot: Number(b.dataset.branch) }));
   host.querySelectorAll('[data-train]').forEach(b => b.onclick = () => trainBud(w.id, Number(b.dataset.train), b));
-  host.querySelectorAll('[data-trial]').forEach(b => b.onclick = () => trialBud(w.id, Number(b.dataset.trial), b));
+  host.querySelectorAll('[data-trial]').forEach(b => b.onclick = () => {
+    const miss = trialMissing(w, w.buds[Number(b.dataset.trial)]);
+    if (miss.length) { SND.click(); toast(`🔒 Trial locked: ${miss.join(', ')}.`, 3200); return; }
+    trialBud(w.id, Number(b.dataset.trial), b);
+  });
+  host.querySelectorAll('[data-retain]').forEach(b => b.onclick = () => retainBud(w.id, Number(b.dataset.retain), b));
   renderSlotPanel(w, chapter);
 }
 function sparkline(w, hist) {
@@ -871,13 +906,18 @@ async function openBudModal(worldId, slot, preSrc) {
     if (dstS === null) { const e = w.buds.find(b => !b.exists); dstS = e ? e.slot : 0; }
     const occupant = w.buds[dstS];
     if (!src || (src.kind === 'pet' && !w.rootable)) {
-      src = w.rootable && d.pets.length ? { kind: 'pet', id: d.pets[d.pets.length - 1] } : (srcBuds.find(b => b.certified) ? { kind: 'bud', world: srcBuds.find(b => b.certified).world, slot: srcBuds.find(b => b.certified).slot } : null);
+      const ok1 = srcBuds.find(b => b.certified && (!w.sources || bitsOf(w.sources).includes(b.world)));
+      src = w.rootable && d.pets.length ? { kind: 'pet', id: d.pets[d.pets.length - 1] } : (ok1 ? { kind: 'bud', world: ok1.world, slot: ok1.slot } : null);
     }
     const petRows = d.pets.map(id => `<label class="rewardLine" style="cursor:${w.rootable ? 'pointer' : 'not-allowed'};opacity:${w.rootable ? 1 : .5}">
       <span><input type="radio" name="budSrc" value="pet:${id}" ${src && src.kind === 'pet' && src.id === id ? 'checked' : ''} ${w.rootable ? '' : 'disabled'}> 🐾 ${esc(d.petNames[id] || 'Pet #' + id)} <span class="rec" style="color:var(--ink-dim)">#${id}</span></span>${kindChip(petKinds[id])}</label>`).join('');
-    const budRows = srcBuds.map(b => `<label class="rewardLine" style="cursor:${b.certified ? 'pointer' : 'not-allowed'};opacity:${b.certified ? 1 : .55}" title="${b.certified ? 'Certified: a growth node, can bear buds.' : 'Leaf: not certified, cannot bear buds (evolution flows through Trials).'}">
-      <span><input type="radio" name="budSrc" value="bud:${b.world}:${b.slot}" ${src && src.kind === 'bud' && src.world === b.world && src.slot === b.slot ? 'checked' : ''} ${b.certified ? '' : 'disabled'}> ${b.certified ? '⭐' : '🍃'} ${slotName(b.world, b.slot)}</span>
-      <span>${b.certified ? '<span class="chipTag warn">certified · can branch</span>' : '<span class="chipTag">leaf</span>'} ${kindChip(budKinds[`${b.world}:${b.slot}`])}</span></label>`).join('');
+    // allowed source worlds (WorldCampaign.setSources; 0 == any): skill stacking
+    // opens a branch only once its lineage measurably carries the earlier worlds
+    const okSrc = (b) => b.certified && (!w.sources || bitsOf(w.sources).includes(b.world));
+    if (src && src.kind === 'bud' && !okSrc({ certified: true, world: src.world })) src = null;
+    const budRows = srcBuds.map(b => `<label class="rewardLine" style="cursor:${okSrc(b) ? 'pointer' : 'not-allowed'};opacity:${okSrc(b) ? 1 : .55}" title="${!b.certified ? 'Leaf: not certified, cannot bear buds (evolution flows through Trials).' : okSrc(b) ? 'Certified: a growth node, can bear buds.' : `${wName(dstW)} accepts buds of ${bitsOf(w.sources).map(wName).join(', ')} only: a ${wName(b.world)} lineage does not yet keep the driving this world builds on.`}">
+      <span><input type="radio" name="budSrc" value="bud:${b.world}:${b.slot}" ${src && src.kind === 'bud' && src.world === b.world && src.slot === b.slot ? 'checked' : ''} ${okSrc(b) ? '' : 'disabled'}> ${b.certified ? '⭐' : '🍃'} ${slotName(b.world, b.slot)}</span>
+      <span>${!b.certified ? '<span class="chipTag">leaf</span>' : okSrc(b) ? '<span class="chipTag warn">certified · can branch</span>' : `<span class="chipTag">not a source for ${wName(dstW)}</span>`} ${kindChip(budKinds[`${b.world}:${b.slot}`])}</span></label>`).join('');
     showModal(`
       <h2>🌱 Bud into ${wName(dstW)}</h2>
       <div class="sub">An asexual <b>self-cross</b> of the parent with a 15% mutation and full inheritance. The parent's brain is <b>never touched</b>.</div>
@@ -953,6 +993,10 @@ async function trainBud(worldId, slot, btn) {
   const w = CAMP.data.worlds[worldId - 1];
   const rung = autoRung(w, w.buds[slot]), n = CAMP.trainN || 8;
   if (w.gate && rungStatus(w.buds[slot], rung) !== 'open') { toast('Every rung is graduated: take the Trial.', 2600); return; }
+  const sb = w.buds[slot];
+  if (w.gate && ((sb.sinceProbe || 0) + n > PROBE_DUE)) {
+    toast(`🔬 Probe due: a rung trains at most ${PROBE_DUE} races between probes (${sb.sinceProbe || 0} so far). Run the probe${sb.sinceProbe ? '' : ' or train fewer races'}.`, 3400); return;
+  }
   if (btn) { btn.disabled = true; btn.textContent = '⏳'; }
   try {
     await sendTx('train', CSEL.wcTrain, ['uint32', 'uint8', 'uint256', 'uint32'], [worldId, slot, rung, n], WC());
@@ -987,6 +1031,33 @@ async function probeBud(worldId, slot, btn) {
     <div class="rewardLine" style="margin-top:8px"><span>Result</span><b style="color:${passed ? 'var(--mint)' : 'var(--coral)'}">${grad ? `🎓 R${rung + 1} graduated: locked, ${rung + 1 < w.rungs.length ? `R${rung + 2} opens` : 'the curriculum is complete'}` : passed ? 'passed (this rung is locked or already graduated: no change)' : 'not yet: keep training this rung (or rebirth a stuck bud)'}</b></div>
     ${allDone ? '<div class="sub" style="margin-top:8px;color:var(--amber)"><b>🎓 Every rung graduated. Try the Trial!</b></div>' : ''}
     <div class="modalBtns"><button class="btn mint" id="mCancel">${allDone ? 'To the Trial' : 'Back to training'}</button></div>`);
+  $('mCancel').onclick = closeModal;
+  renderCampaignView($('worldsBody'));
+}
+/// RETENTION (owner ruling 2026-10-02 #3): eval-only races on fresh draws of
+/// the first lineage world the bud has not retained yet. Recorded only once
+/// every rung graduated; the Trial needs every lineage world recorded.
+async function retainBud(worldId, slot, btn) {
+  const w = CAMP.data.worlds[worldId - 1], b = w.buds[slot];
+  const prior = bitsOf(b.lineage || 0).find(x => !bitsOf(b.retained || 0).includes(x));
+  if (prior === undefined) return;
+  if (btn) { btn.disabled = true; btn.textContent = '⏳'; }
+  let rec;
+  try { rec = await sendTx('retain', CSEL.wcRetain, ['uint32', 'uint8', 'uint32'], [worldId, slot, prior], WC()); }
+  catch (e) { if (btn) { btn.disabled = false; btn.textContent = '🧭 Retain'; } return; }
+  const lg = receiptLogs(rec, TOPIC.retain)[0];
+  const a = lg ? logArgs(lg, ['uint8', 'uint32', 'bool', 'bool', 'uint16[]', 'uint16[]']) : [slot, prior, false, false, [], []];
+  const passed = !!a[2], recd = !!a[3], steps = (a[4] || []).map(Number), bars = (a[5] || []).map(Number);
+  const pw = CAMP.data.worlds[prior - 1];
+  CAMP.last[`${worldId}:${slot}`] = { what: 'retain', text: `🧭 Retention ${wName(prior)}: ${recd ? '<b style="color:var(--mint)">✓ retained</b>' : passed ? '<b style="color:var(--mint)">passed</b> (graduate every rung to record it)' : '<b style="color:var(--coral)">lost</b>'} (${steps.length} races)`, replay: true, track: pw ? pw.rungs[0] : w.rungs[0] };
+  CAMP.slot = slot;
+  if (recd) SND.fanfare(); else if (passed) SND.chime(); else SND.sad();
+  const rows = steps.map((st, i) => `<tr><td>${wName(prior)} draw ${i + 1}</td><td>${st ? st : 'DNF'}</td><td>≤ ${bars[i]}</td><td>${st && st <= bars[i] ? '✅' : '❌'}</td></tr>`).join('');
+  showModal(`<h2>🧭 Retention · ${slotName(worldId, slot)} · ${wName(prior)}</h2>
+    <div class="sub">This bud's lineage certified ${wName(prior)}: it must still drive it. Eval-only races on <b>fresh draws</b> of ${wName(prior)}'s probe pools, each within that world's probe bar; the check stops at the first race over its bar.</div>
+    <table class="probeTbl" style="width:100%;margin-top:8px;font-size:12.5px"><tr><th>race</th><th>steps</th><th>bar</th><th></th></tr>${rows}</table>
+    <div class="rewardLine" style="margin-top:8px"><span>Result</span><b style="color:${passed ? 'var(--mint)' : 'var(--coral)'}">${recd ? `✓ ${wName(prior)} retained` : passed ? 'passed, not recorded: graduate every rung first' : `${wName(prior)} is lost: this bud cannot take the Trial (rebirth it; training rehearses ${wName(prior)} 1 race in ${w.priorEvery || '—'})`}</b></div>
+    <div class="modalBtns"><button class="btn mint" id="mCancel">OK</button></div>`);
   $('mCancel').onclick = closeModal;
   renderCampaignView($('worldsBody'));
 }

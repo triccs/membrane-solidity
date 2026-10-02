@@ -14,6 +14,16 @@ draws; (3) finish W2; (4) promote NN buds into W3/W4; (5) UI guide.
 
 ## 0. Results at a glance
 
+> **2026-10-02 update (owner rulings #1-#4, §9-§14):** the multipliers were
+> swept (no setting meets the pre-registered objective; 1.5x / 1.3x / 7-of-8
+> stay as the measured frontier optimum, §10); the Trial is LOCKED until every
+> rung graduated; the rung-necessity ablation cut J1 — **W1 is now TURNS, J3,
+> GOO** (99 / 100 / 97% certify, §11); lineage retention is on chain and armed
+> (§13) — W1 -> W2 keeps W1 in 0-3% of buds at every rehearsal rate, so W2 is
+> uncertifiable until its content shares W1's flow convention; M5 retired on
+> gated worlds; the stop rule, resumeTraining and EVENT_COUNT gate (§12). The
+> table below is the 2026-09-30 state.
+
 Pre-registered criterion (§4.1): after the full curriculum a bud passes a
 FRESH-draw probe of EVERY rung (8 draws never registered anywhere, greedy,
 each <= ceil(1.5 x optimal)) AND certifies the Trial within 5 attempts;
@@ -309,8 +319,8 @@ budget. Everything fits one 30M block.
    research item, not a bar.
 2. **W2 erases W1 driving** (§6): the campaign graph should present W3/W4
    as branches of W1; a W2-certified bud is a venturi specialist.
-3. The Trial is not gated on graduation (prodigies may certify early);
-   gate it if you want the curriculum mandatory.
+3. ~~The Trial is not gated on graduation~~ RESOLVED 2026-10-02: the Trial
+   is locked until every rung graduated (§11).
 4. W1 fresh-probe retention is 93-94%; the remaining 6-7% certify the Trial
    but have lost one layout (§4.3).
 5. **W3 does not certify with a JUMP-head-only bud** (§6.2): the frozen W1
@@ -323,3 +333,399 @@ budget. Everything fits one 30M block.
 7. `test/RegisterGhosts.t.sol::test_daily_races_the_imported_ghost` fails
    on the merged base (WorldLoops no longer emits `DailyGhostRun`).
    Not touched here; other lane.
+
+## 9. Owner rulings 2026-10-02 — PRE-REGISTRATION (written before any run)
+
+Rulings: (1) justify the probe 1.5x / Trial 1.3x 7-of-8 multipliers by a
+sweep; (2) every rung must teach something the Trial tests, the Trial is
+LOCKED until every rung graduated, rung-necessity ablation; (3) pets keep
+earlier worlds: lineage rehearsal + a retention check on fresh draws of every
+earlier certified world; (4) UI. Every number below is fixed BEFORE the runs
+(commit order is the audit trail). Method: the exact on-chain protocol on the
+byte-exact twin (scratch `cw/lab.py` = chain.py/path.py + the new mechanism;
+verified log-identical to path.py on W1 before use), confirmed on chain
+(CampaignPathSim) for the shipped values. All arms are NN kind 2 (kind 3 on
+chain for W3/W4), all three Genesis starter lines.
+
+### 9.1 Study A — multiplier sweep (ruling 1)
+- Grid: probe multiple PM in {1.10, 1.20, 1.30, 1.40, 1.50, 1.75, 2.00};
+  Trial multiple TM in {1.10, 1.15, 1.20, 1.25, 1.30, 1.40, 1.50}; Trial need
+  TN in {6, 7, 8} of 8. Other gate constants fixed at the shipped values
+  (probe 6 + review 8, greedy, rehearse 1 in 4, alpha 3,125 after the first
+  graduation). PM changes training (graduation timing) so each PM is a
+  separate run; TM/TN are applied post hoc to the recorded Trial races (the
+  Trial is eval-only and its draws/seeds do not depend on the bar).
+- Population: the documented player (train 16 / probe, CAP 800, 8 lives,
+  <= 5 Trials, Trial LOCKED until every rung graduated), seeds 400-459 per
+  line (never used before), W1 flow content as shipped.
+- Per setting: certification rate per line; median / p90 training races;
+  retention = certified buds passing a FRESH 8-draw greedy probe of EVERY
+  rung family at the setting's PM (also reported at the 1.5x reference);
+  overfitting gap = median over certified buds of (mean steps/opt on 32
+  fresh draws) - (mean steps/opt on the 4 lesson tracks).
+- Adversarial arms (engine-direct training, then the PRODUCT gate: up to 40
+  probe attempts per rung in order, then up to 40 Trials only if every rung
+  graduated): single-rung memorizers (each rung x 3 starter lines + blank NN
+  x 25 = 400 brains, 2,400 races on that rung alone); BLIND (frozen
+  starters + blank NN, 4 x 30); OFF-WORLD (starters trained 2,400 races on
+  the W2 venturi rung 0, 3 x 30). Also reported, not constrained: the
+  Trial-only pass rate of every arm with the lock OFF (40 attempts).
+- OBJECTIVE: among settings with (a) every line certifying >= 90%,
+  (b) product-gate memorizer pass <= 1% pooled, (c) BLIND <= 1%,
+  (d) OFF-WORLD <= 1%, (e) retention >= 90% per line, maximize the
+  min-over-lines certification; within 2 pp, prefer the lowest pooled median
+  training races, then the smallest change from (1.5, 1.3, 7). If nothing is
+  feasible: keep the shipped values, report the frontier, flag.
+- Confirmation: the chosen setting on seeds 0-179 per line. PASS iff every
+  line >= 90% certification and >= 90% retention; otherwise declared.
+
+### 9.2 Study B — Trial lock + rung necessity (ruling 2)
+- Mechanism: `trial()` on a gated world reverts `TrialLocked` unless every
+  rung graduated (and, ruling 3, every lineage world is retained).
+- Ablation: for each W1 rung i (J1, TURNS, J3, GOO), W1 with rung i and its
+  probe pool removed (the rest linear, same pools/Trial, Study A's chosen
+  gate), paired with the full curriculum on the same seeds (400-459 x 3
+  lines). Measured: Trial certification (<= 5 attempts); retention per
+  family INCLUDING the removed rung's family (fresh 8-draw probe at PM).
+- Decision rule per rung, with dT = full - ablated pooled certification and
+  dF = full - ablated retention of the removed rung's own family:
+  - dT >= 5 pp: NECESSARY (keep);
+  - dT < 5 pp and dF >= 10 pp: the skill is lost but the Trial does not
+    notice -> EXTEND the Trial to test that family;
+  - dT < 5 pp and dF < 10 pp: the rung teaches nothing the curriculum needs
+    -> REDESIGN or CUT it.
+  After any change the ablation is re-run on the revised W1 and every
+  remaining rung must be NECESSARY.
+
+### 9.3 Study C — cumulative skill across worlds (ruling 3)
+- Mechanism (content-agnostic, opt-in per world `setRetention(world,
+  priorEvery, retainRaces)`): a bud records its LINEAGE (the gated worlds its
+  budFromBud chain certified); while it trains, 1 race in `priorEvery`
+  replays a lineage world's lesson tracks (round-robin over every lineage
+  world's rungs; the in-world 1-in-4 rehearsal keeps precedence on a
+  collision); `retain(world, slot, prior)` races `retainRaces` greedy draws
+  over the prior world's probe pools (rung round-robin), each within the
+  prior world's probe bar, stopping at the first miss, and counts only once
+  every rung of the current world graduated (weights are then frozen);
+  `trial()` additionally requires every lineage world retained.
+- Target: W1 -> W2 lineage certifies W2 >= 90% per line AND passes an
+  independent fresh W1 probe (8 draws per family, PM bar) >= 90% per line;
+  same for W1 -> W3 and W1 -> W4 (kind 3, on chain).
+- PRIOR / PREDICTION for W1 -> W2 with the CURRENT venturi content: FAIL at
+  every priorEvery in {2, 3, 4, 6, 8} (<= 10% reach both). Reason (alias
+  analysis, scratch cw/al_w12b.py / al_var.py): the clockwise venturi policy
+  needs RIGHT at the ring's top-left corner, an observation (wall up, wall
+  left, road right, road down, all speed 1) that the flow policy needs DOWN
+  for (the entry of a left fast lane); no reactive local policy drives both
+  (27/27 venturi layouts hit it). Falsified if any priorEvery >= 90%.
+- CONTROL (mechanism validation, NOT shipped content — W2 content is the
+  other lane's): the same W2 with one speed-2 tile at (2,1) (the corner
+  observation becomes distinct; 0 conflicts with the flow oracle on every
+  layout). Prediction: with the best priorEvery, >= 90% certify AND >= 90%
+  retain W1; without prior rehearsal (priorEvery 0) retention < 50%.
+- W1 -> W3 / W4: priorEvery 0 (head-only masks freeze the movement columns);
+  retainRaces set by gas (each retention race is capped at its bar).
+  Prediction >= 90% retention; measured on chain, 3 lines x 3 seeds (small
+  sample, declared).
+
+### 9.4 Addendum (2026-10-02, design-vs-implementation audit items; written before these runs)
+- Study B round 2 (declared in §9.2): the revised W1 (every rung the round-1
+  rule marks CUT removed) is ablated again, same seeds 400-459 x 3 lines,
+  same rule; every remaining rung must be NECESSARY (dT >= 5 pp). The revised
+  W1 must also meet the Study A bar (every line >= 90% certification,
+  retention >= 90%) on the confirmation seeds 0-179; otherwise the cut is not
+  applied and the result is declared.
+- M5 MirrorChapter (audit #3). Sims, on chain (the twin does not model the
+  realm channel): 24 W1-certified twin brains (8 per line, confirmation run)
+  loaded as pets, budded into the gated W1, the shipped M5 chapter registered
+  on it. Measured: (i) exam pass rate untrained; (ii) after 64 flash-card
+  races, exam pass rate and W1 retention (all four rung probes pass) vs the
+  untouched control. Rule: if (i) >= 80% the flow curriculum already covers
+  it -> RETIRE; if (ii) drops W1 retention by >= 10 pp -> it trains around
+  the gate destructively -> RETIRE on gated worlds; otherwise keep it as an
+  optional chapter but locked to the gate (refuse graduated/certified buds).
+  Prior (ruling 2): the W1 Trial has no signposts, so a sign-reading rung
+  cannot be NECESSARY for it; RETIRE is the expected outcome.
+- Stop rule (audit #4): train() on a gated world refuses (ProbeDue) a 17th
+  race on a rung since its last probe, and refuses switching rungs before
+  probing the last-trained one. PROBE_DUE = 16 = the measured protocol, so
+  every curriculum number above is unchanged by construction (the documented
+  player already probes every 16 races).
+- resumeTraining (audit #5): refused for graduated NN pets (Genesis
+  starters are born graduated).
+- Skill stacking guard (audit #12): per-world allowed sources
+  (`setSources`); W3/W4 accept W1 sources only, until a lineage measurably
+  carries W1 through W2 (Study C target met).
+- EVENT_COUNT gate (audit #2): mechanism only here (content-agnostic): an
+  EVENT_COUNT world may arm the gate; its probe races pass on events >= the
+  gate's per-race minimum (probeMultBps reinterpreted); locks, review,
+  rehearsal, alpha drop, the stop rule and the Trial lock apply unchanged.
+  Arming W5/W6 needs fresh-draw pools (WorldFamilyGen families 5/6) and a
+  measured minimum: that measurement is W5/W6 content work (the content
+  lane is re-measuring W5) and is handed over, not claimed here.
+
+### 9.5 Addendum 2 (2026-10-02, written after Study B round 2, before round 3)
+Round 2 result (declared): removing BOTH rungs the round-1 rule marked CUT
+(J1 and J3) fails the bar — W1 = TURNS + GOO certifies 79/89/89% per line on
+seeds 0-179 (ladder below 90%), so per §9.4 that cut is NOT applied. J1 and
+J3 are each redundant only because the other remains (they teach the same
+junction-block traversal). Round 3 (pre-registered here): cut ONE of them.
+Candidates W1a = J1, TURNS, GOO and W1b = TURNS, J3, GOO. For each, ablate
+every remaining rung on the paired seeds 400-459 (dT >= 5 pp = NECESSARY)
+and confirm on seeds 0-179 (every line >= 90% certification and >= 90%
+retention at 1.5x on all four families). Among the candidates where every
+rung is NECESSARY and the confirmation passes, pick the higher min-over-lines
+certification on 0-179 (within 2 pp: fewer pooled median races). If neither
+qualifies, keep the 4-rung W1 and declare. The chosen W1 then gets the
+Study A adversarial arms (product gate, 40 probe + 40 Trial attempts) at
+the shipped multiples.
+Study C round 2 (declared): the CONTROL prediction (>= 90% with the corner
+made distinct) is REFUTED: 0-3% at every priorEvery. An exploratory
+joint-training run (scratch cw/joint.py: W1-certified parents, 1 600 races
+alternating W2 venturi and W1 lessons 1:1) holds NEITHER world (W1 all four
+families 0-1/24, W2 fresh 0/24 at every checkpoint): the conflict is not
+the single aliased observation but interference between the two driving
+conventions in one kind-2 NN under this TD.
+
+### 9.6 Addendum 3 (2026-10-02, before the run)
+Study B round 3 chose W1b = TURNS, J3, GOO (§11). Study A is re-run on W1b
+with the SAME grid, population (seeds 400-459), arms and objective as §9.1
+(W1b rung memorizers = TURNS, J3, GOO; the J1-trained arm is reported as an
+extra adversary). Study C is re-run with W1b parents (W1b-certified buds of
+the 0-179 confirmation) for priorEvery 0/2/4 + the no-retention baseline.
+
+## 10. Results — Study A: the multipliers (ruling 1)
+
+Twin, exact on-chain protocol with the Trial LOCK, seeds 400-459 x 3 lines
+per probe multiple PM; Trial multiple TM / need TN applied post hoc to the
+recorded Trial races. "mem (gate)" = rung memorizers that graduate every rung
+on probes AND certify (the product rule, Trial locked); "mem (Trial only)" =
+the Trial alone with the lock off. Retention = certified buds passing a fresh
+8-draw probe of every family at PM. Overfit gap = median (fresh-draw steps/opt)
+- (lesson-track steps/opt): about -0.01 everywhere (no overfitting signal: the
+lesson tracks are the longest members of their families).
+
+4-rung W1 (as pre-registered), TN 7 unless noted:
+
+| PM | TM | cert ladder/ring/bal | retention | mem gate | mem Trial-only | blind | off-world | median races |
+|---|---|---|---|---|---|---|---|---|
+| 1.10-1.30 | any | 0 / 0 / 0 (no bud graduates J1) | — | 0 | 0.5-3.3% | 0 | 0 | — |
+| 1.40 | 1.30 | 28 / 93 / 67% | 2-12% (100% at 1.5x) | 0.7% | 3.3% | 0 | 0 | 3,344 |
+| **1.50** | 1.25 | 95 / 97 / 97% | 95-100% | 1.3% | 3.0% | 0 | 0 | 752 |
+| **1.50** | **1.30** | **97 / 97 / 98%** | **95-100%** | **1.3%** | **3.3%** | **0** | **0** | **752** |
+| 1.50 | 1.40 | 98 / 100 / 100% | 93-97% | 1.3% | 3.3% | 0 | 0 | 752 |
+| 1.50 | 1.30, TN 8 | 92 / 85 / 92% | 95-100% | 1.3% | 2.8% | 0 | 0 | 752 |
+| 1.75 | 1.30 | 92 / 97 / 98% | 98-100% (71-97% at 1.5x) | 2.8% | 3.3% | 0 | 0 | 608 |
+| 2.00 | 1.30 | 92 / 97 / 98% | 98-100% (71-97% at 1.5x) | 2.8% | 3.3% | 0 | 0 | 632 |
+
+W1b (TURNS, J3, GOO — the shipped W1 since §11), same grid:
+
+| PM | TM | cert | retention | mem gate (TURNS/J3/GOO) | mem Trial-only | blind / off |
+|---|---|---|---|---|---|---|
+| 1.10-1.20 | any | 0 / 0 / 0 | — | 0 | 2-3% | 0 / 0 |
+| 1.30 | 1.30 | 67 / 88 / 65% | 0% at 1.3x (98-100% at 1.5x) | 0.3% | 3.3% | 0 / 0 |
+| 1.40 | 1.30 | 70 / 87 / 72% | 17-28% | 0.3% | 3.3% | 0 / 0 |
+| **1.50** | **1.30** | **95 / 97 / 100%** | **95-98%** | **1.3% (0/0/4 of 100)** | **3.3%** | **0 / 0** |
+| 1.50 | 1.40 | 100 / 100 / 100% | 93-95% | 1.3% | 3.3% | 0 / 0 |
+| 1.75 | 1.30 | 90 / 98 / 92% | 98-100% (69-85% at 1.5x) | 3.0% | 3.3% | 0 / 0 |
+
+**Verdict (pre-registered rule): NO setting is feasible** — the memorizer
+constraint (<= 1%) binds everywhere certification is >= 90%. The memorizers
+that pass are GOO-only (and, on the 4-rung W1, J1-only) brains that pass EVERY
+rung's probe and then the Trial: GOO is the most composite lesson, and 4% of
+2,400-race GOO drills come out as generalists. Removing them needs PM <= 1.4,
+which collapses certification (the NN driver does not learn to take speed-2
+lanes: certified buds drive J1/J3 fresh draws at 1.33-1.5x optimal, so any
+probe below 1.5x fails the junction rungs). Per the rule the shipped values
+STAY: **probe 1.5x, Trial 1.3x, 7 of 8**. They are now justified as measured
+optima of the frontier: 1.5x is the tightest probe the NN line can graduate
+(1.4x: 28-93%; 1.75x+ lets sloppier buds through — retention at 1.5x falls
+to 69-85% and memorizers rise to 2.8-3.0%); 1.3x / 7 is the plateau edge
+(1.25x: 92-97%; 1.4x adds +0-5 pp certification for no memorizer change).
+OWNER FLAG: relaxing the memorizer bound to the measured floor (1.3%) would
+select TM 1.4 (100% on W1b); the memorizer passes are capability, not track
+memory (they pass every fresh probe).
+
+## 11. Results — Study B: the Trial lock + rung necessity (ruling 2)
+
+The LOCK is on chain (`TrialLocked` until every rung graduated and every
+lineage world retained, gated worlds only; WorldCampaignGate pins it). With
+the lock the documented player is unchanged (it always took the Trial after
+the last graduation); the only change is that skipping the curriculum is no
+longer possible — Study A's "mem Trial-only" column (3.3%) is what the lock
+removed, down to the gate number (1.3%).
+
+Rung-necessity ablation (twin, paired seeds 400-459 x 3 lines, PM 1.5, Trial
+1.3x 7/8; dT = pooled certification lost; dF = fresh-family retention lost
+for the removed rung's own family):
+
+| curriculum | removed | cert l / r / b | pooled | dT | dF | verdict |
+|---|---|---|---|---|---|---|
+| round 1: J1, TURNS, J3, GOO | — | 58 / 58 / 59 of 60 | 97.2% | | | |
+| | J1 | 57 / 58 / 60 | 97.2% | 0.0 | -1 | CUT/REDESIGN |
+| | TURNS | 21 / 48 / 16 | 47.2% | 50.0 | 4 | NECESSARY |
+| | J3 | 59 / 60 / 59 | 98.9% | -1.7 | 0 | CUT/REDESIGN |
+| | GOO | 45 / 36 / 46 | 70.6% | 26.6 | 6 | NECESSARY |
+| round 2: TURNS, GOO (J1+J3 cut) | — | 0-179: 79 / 89 / 89% | 86.1% | | | FAILS the bar -> not applied |
+| round 3a: J1, TURNS, GOO | — | 59 / 60 / 59 | 98.9% | | | |
+| | J1 | 52 / 50 / 56 | 87.8% | 11.1 | 2 | NECESSARY |
+| | TURNS | 14 / 41 / 5 | 33.3% | 65.6 | 12 | NECESSARY |
+| | GOO | 31 / 16 / 24 | 39.4% | 59.5 | 17 | NECESSARY |
+| **round 3b: TURNS, J3, GOO (SHIPPED)** | — | 57 / 58 / 60 | 97.2% | | | |
+| | TURNS | 12 / 15 / 11 | 21.1% | 76.1 | 11 | NECESSARY |
+| | J3 | 52 / 50 / 56 | 87.8% | 9.4 | 4 | NECESSARY |
+| | GOO | 40 / 45 / 44 | 71.7% | 25.5 | 11 | NECESSARY |
+
+Confirmation on seeds 0-179: W1b certifies **179 / 180 / 175 (99.4 / 100 /
+97.2%)**, all-family fresh retention 96 / 94 / 95%, median training races
+592 / 272 / 1,136 (p90 1,552 / 432 / 2,544; the 4-rung W1: 1,568 / 384 / 848),
+max lives 3 / 2 / 7; W1a (J1, TURNS, GOO) 94 / 100 / 97% -> W1b wins on the
+pre-registered min-over-lines criterion. Reading: J1 and J3 teach the SAME
+thing (junction-block traversal — not speed reading, which no NN line
+learns, §10); either alone is necessary, both together are redundant. No rung
+needed the "extend the Trial" branch (every dF < 10 pp where dT < 5 pp).
+SHIPPED: W1 = TURNS, J3, GOO (WorldBuilder._buildW1; the J1 lesson and pool
+stay BUILT so every later track id is stable).
+
+## 12. Results — design-audit items (2026-10-02)
+
+- **M5 MirrorChapter RETIRED on gated worlds** (test/M5FlowSim.t.sol, on
+  chain, 24 W1-certified twin brains, 8 per line): exam passed 1/24
+  untrained, 0/24 after 64 flash-card races; all four W1 rung probes still
+  pass in 22/24 controls but 5/24 drilled buds — the chapter trains AROUND the
+  gate (full eps arc, full alpha, no locks, no rehearsal) and destroys the
+  driving the gate protects, while teaching nothing the W1 Trial tests (no
+  signposts). Rule (§9.4) -> RETIRE. MirrorChapter now refuses gated worlds
+  (`GatedWorld`, registration and training); RegisterWorlds no longer
+  registers M5 on W1; M5Chapter.t.sol (a legacy world) is unchanged.
+- **Stop rule**: `train()` on a gated world refuses (`ProbeDue`) a 17th race
+  on a rung since that rung's last probe, and refuses switching rungs before
+  probing the last-trained one; probing it (pass or fail) re-opens training.
+  PROBE_DUE = 16 = the measured protocol, so every number here holds by
+  construction; no rung can be trained more than 16 races past the probe that
+  would have locked it.
+- **resumeTraining** refuses graduated NN pets (Genesis starters are born
+  graduated): budFromPet can no longer copy a retrained starter.
+- **Skill-stacking guard**: `setSources` (owner, re-settable); W3/W4 accept W1
+  sources only. Once a W2 lineage measurably keeps W1 (§13), W2 can be added.
+- **EVENT_COUNT gate** (W5/W6): `setCurriculum` now accepts EVENT_COUNT
+  worlds; their pools are tile-checked and packed without an optimal time,
+  and a probe race passes on events >= the gate's per-race minimum
+  (`probeMultBps`). Locks, review, rehearsal, the alpha drop, the stop rule
+  and the Trial lock apply unchanged (test_event_count_gate). NOT armed on
+  W5/W6 here: the per-race minimum must be measured on fresh WorldFamilyGen
+  draws (families 5/6) against certified / memorizer / blind arms — W5/W6
+  content work (the content lane is re-measuring W5). Hand-off: arm with
+  `setCurriculum(w, pools, [], g)` where `g = WorldBuilder.gate()` with
+  `probeMultBps = <measured minimum>`; the gate is set-once.
+
+## 13. Results — Study C: pets keep earlier worlds (ruling 3)
+
+Mechanism (on chain, content-agnostic, opt-in per world): `budFromBud`
+records the source's LINEAGE (the gated worlds its chain certified);
+`setRetention(world, priorEvery, retainRaces)`; training replays a lineage
+world's lesson 1 race in priorEvery; `retain(world, slot, prior)` races
+retainRaces fresh draws of the prior world's probe pools within ITS probe bar
+(each race capped at its bar: same verdict, less gas) and is RECORDED only
+once every rung of the current world graduated; the Trial needs every lineage
+world recorded. WorldCampaignGate pins it against the twin (the retain steps
+and bars, the prior-rehearsal weight hash vs its no-rehearsal counterfactual).
+Armed: W2 (priorEvery 4, 8 races), W3/W4 (no lineage rehearsal — head-only
+masks — 3 races; gas below).
+
+W1 -> W2 (twin, the exact protocol: train/probe, then retain() <= 5 attempts,
+a failed retention ends the life; 8 lives; every W1-certified bud of the
+0-179 confirmation as parent; "keeps W1" = an independent fresh probe of
+every W1 family, 8 draws each at 1.5x):
+
+| W2 setting | 4-rung W1 parents: cert l/r/b | keeps W1 | W1b parents: cert | keeps W1 |
+|---|---|---|---|---|
+| no retention (the 2026-09-30 world) | 99 / 98 / 98% | **0%** | 98 / 97 / 97% | **0%** |
+| retain gate, priorEvery 0 | 0 / 0 / 0% | 0% | 0 / 0 / 0% | 0% |
+| priorEvery 2 | 0 / 0 / 0% | 0% | 0 / 0 / 0% | 0% |
+| priorEvery 3 | 0 / 0 / 0% | 0% | | |
+| priorEvery 4 (armed) | 0 / 0 / 0% | 0% | 0 / 0 / 1% | 0 / 0 / 1% |
+| priorEvery 6 | 0 / 0 / 0% | 0% | | |
+| priorEvery 8 | 0 / 1 / 0% | 0% | | |
+| CONTROL: corner made distinct, priorEvery 0-8 | 0-3% | 0-2% | | |
+
+Prediction (§9.3) CONFIRMED for the current venturi content: <= 3% at every
+priorEvery; the target (>= 90% / >= 90%) is NOT met. Where it fails: buds
+graduate every W2 rung in about half their lives and then fail retain() on
+the first or second W1 draw (scratch cw/diagC.py: 0 of 120 retain calls
+pass). The CONTROL refutes the single-observation explanation (§9.5): with the
+aliased corner made distinct it is still 0-3%, and 1,600 races of 1:1
+interleaved W1/W2 training hold neither world (W1 all families 0-1/24, W2
+fresh 0/24): in one kind-2 NN under this TD the venturi ring convention
+(drive up the west lane, around) and the flow convention (always down/east)
+interfere. CONSEQUENCE (by the ruling): W2 cannot be certified with its
+current content once retention is required — the W2 Trial stays locked for
+every bud (the UI says why). The mechanism is content-agnostic; the W2 content
+must share W1's flow convention (W3/W4 already do: §6). OWNER FLAG + hand-off
+to the content lane: gate any new W2 family on (a) cw/alias.py over W1 ∪ W2
+(0 conflicts) and (b) cw/joint.py (interleaved training holds both); then
+re-run `studyC.py 4 8` and the on-chain path (I will re-run on request).
+
+W1 -> W3 / W4 (on chain, kind 3, CampaignPathSim with RETAIN/KEEP lines):
+the real product path (founder -> starter -> W1 -> budFromBud W3 / W4,
+promoted kind 3), 3 lines x seeds 0-2, W1 with 8 lives, W3/W4 with 2 lives
+(DEVIATION, declared: gas/time — a kind-3 life costs minutes of forge; the
+2026-09-30 W3/W4 numbers used up to 8). After every rung graduated the player
+runs retain(W1) up to 5 times (a failure ends the life); after certification
+3 more retain() calls on fresh seeds are the independent "still drives W1"
+check (KEEP).
+
+| | W1 | W3 Jumping (from W1) | W4 Shooting (from W1) |
+|---|---|---|---|
+| certified (ladder / ring / balanced) | 3/3, 3/3, 3/3 | 2/3, 3/3, 2/3 | 2/3, 3/3, 3/3 |
+| failures | — | 2 buds: no W3 rung graduation in 2 lives (curriculum, not retention) | 1 bud: curriculum (2 lives) |
+| retain(W1) at the gate | — | 7/7 recorded at the first call | 7/8 at the first call; 1 bud (ladder seed 0) FAILED 5 retains in life 0 (its W4 training had eroded W1 driving) and was reborn — life 1 retained and certified |
+| KEEP: fresh retain(W1) after certification | — | 21/21 | 24/24 |
+| twin parity (W1 PROBE/LIFE lines) | 422 / 422 identical | (twin has no kind 3) | |
+
+Reading: with the head-only masks W3/W4 keep W1 driving in 15/16 lives, and
+the retention gate caught the one W4 life that did not (a strafe-fire head
+can out-value movement on a flow corridor) — the mechanism is not
+decorative even where the mask "should" preserve driving. Target (>= 90% per
+line certifying AND retaining): retention of certified buds is 100% (15/15,
+KEEP 45/45); certification per line is 67-100% on n = 3 with 2 lives — the
+sample cannot establish 90%; the 2026-09-30 runs with more lives measured
+W3 8/9, W4 9/9. Gas: retain() on a kind-3 bud 4.3-13.6M (3 bar-capped W1
+draws); kind-2 W2 retain ~2.3M per race (8 races <= ~19M).
+W2 -> W3/W4 is not open (sources = W1; no W2 bud can certify, above).
+
+## 14. Sizes, gas, tests (2026-10-02)
+
+- `forge build --sizes` (via_ir): **WorldCampaign 24,165 B** (411 B under
+  24,576; was 20,059 — +4.1 KB for the lock, lineage/retain, stop rule,
+  sources, EVENT_COUNT gate; `prereqsOf` removed and the pool copy moved to
+  CurriculumLib.storePool to fit); CurriculumLib 4,012; PocketGP 24,164 (412
+  under); MirrorChapter 7,101.
+- Gas on chain (CampaignPathSim): W1b probe max 22.3-22.9M (TURNS draws are
+  longer than the cut J1's); W1 Trial 20.1-21.5M; verb-world probes and
+  Trials <= 24.6M; retain() as above. Everything fits a 30M block.
+- Tests (default profile, sparse groups, all green): WorldCampaignGate 9/9
+  (new: lock, stop rule, lineage rehearsal + retain twin pins, retain
+  records/unlocks, sources, EVENT_COUNT gate); RegisterWorlds (W1b); Graduation
+  / GenesisWiring (resumeTraining refused); M5FlowSim (sims: refusal + the
+  legacy measurement); CampaignPathSim RETAIN/KEEP lines. DemoParity 8/8
+  scenarios + world maze byte-exact.
+- Twin (scratch cw/): lab.py (= chain.py + the Trial lock, lineage rehearsal,
+  retain, full Trial recording), studyA/B/C, joint.py, gatefix3.py; verified
+  log-identical to the chain (W1b path 422/422 lines; gate pins).
+
+## 15. Owner flags (2026-10-02)
+1. **W2 is uncertifiable under ruling #3** with its current venturi content
+   (W1 retention 0-3% at every priorEvery, control included, §13). Options:
+   flow-compatible W2 content (content lane; gate it with cw/alias.py +
+   cw/joint.py), or un-arm W2 retention (one line in WorldBuilder._armSkills).
+2. **The memorizer bound (<= 1%) is infeasible** at every multiple that
+   certifies >= 90% (floor 1.3%: GOO-only drills that pass every probe, §10);
+   shipped values kept. Relaxing it to the floor would select Trial 1.4x.
+3. **No NN line learns speed-2 lanes** (fresh J1/J3 at 1.33-1.5x optimal):
+   speed reading is neither taught nor tested; a learner/content item.
+4. **W5/W6 gate not armed**: the mechanism is on chain; the per-race event
+   minimum must be measured on fresh family draws (content lane).
+5. W3/W4 certification per line on chain is 67-100% at n = 3 with 2 lives
+   (§13); a full-lives re-measure is a long forge run (on request).
+6. `prereqsOf` was removed for EIP-170 (all shipped curricula are linear).

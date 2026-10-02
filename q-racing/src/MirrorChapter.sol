@@ -109,6 +109,7 @@ contract MirrorChapter {
     error NoBud();
     error BudIsCertified(); // the plasticity law: certified = frozen
     error TooManyRaces();
+    error GatedWorld();   // the probe-gated curriculum owns this world's training (M5 retired, 2026-10-02)
 
     event ChapterRegistered(uint32 indexed chapterId, uint32 indexed worldId, uint256 pairs, uint256 evalPairIdx, uint32 qualityBarX10);
     event ChapterTrained(
@@ -145,6 +146,7 @@ contract MirrorChapter {
     ) external onlyOwner returns (uint32 chapterId) {
         (,,, bool wLive,,,) = wc.worldInfo(worldId);
         if (!wLive) revert WrongWorld();
+        _notGated(worldId);
         if (mirrorPairsA.length != mirrorPairsB.length) revert PairLenMismatch();
         if (mirrorPairsA.length < 2) revert TooFewPairs();
         if (qualityBarX10 == 0) revert ZeroBar();
@@ -156,6 +158,20 @@ contract MirrorChapter {
         c.worldId = worldId;
         c.live = true;
         emit ChapterRegistered(chapterId, worldId, mirrorPairsA.length, mirrorPairsA.length - 1, qualityBarX10);
+    }
+
+    /// M5 RETIRED on probe-gated worlds (2026-10-02, design-vs-implementation
+    /// audit #3, research/campaign-trials.md §12, MEASURED on chain by
+    /// test/M5FlowSim.t.sol): on the flow W1, certified buds pass the M5 exam
+    /// 1/24 untrained and 0/24 after 64 flash-card races, while the drilling —
+    /// full eps arc, full alpha, no rung locks, no rehearsal: it trains AROUND
+    /// the gate — cuts W1 retention (all four rung probes pass) from 22/24 to
+    /// 5/24. The W1 Trial has no signposts, so sign reading cannot be a rung it
+    /// tests (owner ruling 2026-10-02 #2). A chapter is refused on, and stops
+    /// training buds of, any world whose curriculum gate is armed.
+    function _notGated(uint32 worldId) internal view {
+        (WorldCampaign.Gate memory g,,,,,) = wc.gateInfo(worldId);
+        if (g.probeRaces != 0) revert GatedWorld();
     }
 
     // -------------------------------------------------------------- training
@@ -185,6 +201,7 @@ contract MirrorChapter {
         (bool exists, bool certified, uint32 wcRaces,, uint256 id) = wc.budInfo(msg.sender, worldId, slot);
         if (!exists) revert NoBud();
         if (certified) revert BudIsCertified();
+        _notGated(worldId);
 
         Progress storage pr = _progress[_key(msg.sender, chapterId, worldId, slot)];
         uint32 base = pr.races;

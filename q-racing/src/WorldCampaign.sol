@@ -70,6 +70,11 @@ contract WorldCampaign {
     uint32 public constant NN_ALPHA_PPM = 6_250;
     uint32 public constant TABULAR_ALPHA_PPM = 100_000;
     uint32 public constant TRAIN_CAP_PER_TX = 16;
+    /// THE STOP RULE (2026-10-02, design-vs-implementation audit #4): on a gated
+    /// world a rung trains at most PROBE_DUE races between probes of it — the
+    /// measured player protocol (train 16, probe) made mandatory, so a rung can
+    /// never be trained more than 16 races past the probe that would lock it.
+    uint16 public constant PROBE_DUE = 16;
 
     /// Every BUDDING costs 1 USDC (owner rulings 2026-09-05 + 2026-09-27: the
     /// CDT fees became the same nominal USDC, 6 decimals) — a straight
@@ -114,6 +119,11 @@ contract WorldCampaign {
         uint8 trialNeed;     // pooled Trial: races within their bar to certify
         uint8 promoteTo;     // bud brains below this NN kind are PROMOTED into it (3 = strafe-fire/JUMP heads)
         uint16 trainMask;    // nnTrainMask for kind >= 3 training (head-only: 0x0F0 fire, 0x100 JUMP)
+        // ---- CUMULATIVE SKILL (owner ruling 2026-10-02 #3, research/campaign-
+        // trials.md §9.3/§10; set-once via setRetention, zero == off):
+        uint8 priorEvery;    // 1 training race in N replays a LINEAGE world's lesson track
+        uint8 retainRaces;   // retain(): races over a lineage world's probe pools; the Trial needs every lineage world retained
+        uint64 sources;      // budFromBud: allowed source worlds (bit w); 0 == any certified source (owner-settable)
     }
 
     /// The curriculum gate (research/campaign-trials.md §4, MEASURED on the
@@ -159,7 +169,11 @@ contract WorldCampaign {
         uint32 trials;  // Trial attempts (rotates eval seeds per attempt)
         uint32 walk;    // per-bud training seed base
         uint64 graduated; // gated worlds: bit i == rung i passed its probe (locked)
-        uint32 probes;    // probe attempts (rotates probe draws per attempt)
+        uint32 probes;    // probe + retain attempts (rotates draws per attempt)
+        uint64 lineage;   // gated worlds this bud's budFromBud chain certified (bit w)
+        uint64 retained;  // lineage worlds this bud passed retain() on (after every rung graduated)
+        uint16 sinceProbe; // gated worlds: races on lastRung since its last probe (the stop rule)
+        uint8 lastRung;
     }
 
     // player => worldId => slot => bud. Nested-by-bucket idiom per PocketGP.
@@ -184,6 +198,9 @@ contract WorldCampaign {
     error AlreadySet();
     error RungLocked();     // a prerequisite rung has not graduated yet
     error RungGraduated();  // graduated rungs never train again (stop before overfitting)
+    error TrialLocked();    // gated world: a rung has not graduated or a lineage world is not retained
+    error ProbeDue();       // the stop rule: PROBE_DUE races on a rung since its last probe
+    error SourceNotAllowed(); // budFromBud: the world does not accept buds of that source world
 
     event WorldRegistered(uint32 indexed worldId, uint256 rungs, uint256 trialTrack, bool rootable);
     event Budded(address indexed player, uint32 indexed worldId, uint8 slot, uint256 carId, uint256 parentCarId, bool rebirth);
@@ -198,6 +215,17 @@ contract WorldCampaign {
         uint256 rung,
         bool passed,
         bool graduated,
+        uint16[] steps,
+        uint16[] bars
+    );
+    /// retain(): a lineage world's fresh-draw check (steps 0 == DNF / over the bar).
+    event Retain(
+        address indexed player,
+        uint32 indexed worldId,
+        uint8 slot,
+        uint32 priorWorld,
+        bool passed,
+        bool recorded,
         uint16[] steps,
         uint16[] bars
     );
@@ -313,8 +341,12 @@ contract WorldCampaign {
         uint256 n = w.rungTracks.length;
         if (!w.live || n == 0 || n > 64 || pools.length != n) revert BadWorld();
         if (w.gate.probeRaces != 0) revert AlreadySet();
-        if (g.probeRaces == 0 || g.probeRaces > 16 || g.reviewRaces > 16 || g.probeMultBps < 10_000) revert BadWorld();
-        if (w.mode.winCondition == MS_WIN_EVENT_COUNT) revert BadWorld(); // probes score finish time
+        bool ev = w.mode.winCondition == MS_WIN_EVENT_COUNT;
+        // racing: probeMultBps = the per-race multiple of the draw's optimal time;
+        // EVENT_COUNT (W5/W6): probeMultBps = the per-race minimum event count
+        if (g.probeRaces == 0 || g.probeRaces > 16 || g.reviewRaces > 16 || g.probeMultBps < (ev ? 1 : 10_000)) {
+            revert BadWorld();
+        }
         if (rungPrereqs.length != 0) {
             if (rungPrereqs.length != n) revert BadWorld();
             for (uint256 i; i < n; i++) {
@@ -326,7 +358,7 @@ contract WorldCampaign {
         bytes32[] memory trained = CurriculumLib.tileHashes(tm, w.rungTracks);
         for (uint256 i; i < n; i++) {
             if (pools[i].length == 0) revert BadWorld();
-            probePool[worldId][i] = CurriculumLib.packPool(tm, pools[i], trained);
+            CurriculumLib.storePool(probePool[worldId][i], tm, pools[i], trained, ev);
         }
         w.gate = g;
         emit CurriculumSet(worldId, n, g.probeRaces, g.reviewRaces);
@@ -345,7 +377,7 @@ contract WorldCampaign {
         if (multBps < 10_000 || need == 0 || need > TRIAL_RACES) revert BadWorld();
         if (w.mode.winCondition == MS_WIN_EVENT_COUNT) revert BadWorld(); // finish-time scoring only
         TrackManager tm = _tm();
-        trialPool[worldId] = CurriculumLib.packPool(tm, tracks, CurriculumLib.tileHashes(tm, w.rungTracks));
+        CurriculumLib.storePool(trialPool[worldId], tm, tracks, CurriculumLib.tileHashes(tm, w.rungTracks), false);
         w.trialMultBps = multBps;
         w.trialNeed = need;
         emit TrialPoolSet(worldId, tracks.length, multBps, need);
@@ -363,6 +395,30 @@ contract WorldCampaign {
         if (w.promoteTo != 0 || w.trainMask != 0) revert AlreadySet();
         w.promoteTo = promoteTo;
         w.trainMask = trainMask;
+    }
+
+    /// CUMULATIVE SKILL (owner ruling 2026-10-02 #3; set once, owner, gated
+    /// worlds only): a bud that branched in from certified stock keeps what its
+    /// LINEAGE certified. 1 training race in `priorEvery` replays a lineage
+    /// world's lesson tracks (round-robin over every lineage world's rungs; the
+    /// in-world rehearsal keeps precedence on a collision), and the Trial
+    /// unlocks only once retain() passed on EVERY lineage world: `retainRaces`
+    /// races on fresh draws of that world's probe pools within its probe bar.
+    /// MEASURED, research/campaign-trials.md §10.
+    function setRetention(uint32 worldId, uint8 priorEvery, uint8 retainRaces) external onlyOwner {
+        World storage w = worlds[worldId];
+        if (w.gate.probeRaces == 0 || retainRaces == 0 || retainRaces > 16) revert BadWorld();
+        if (w.retainRaces != 0) revert AlreadySet();
+        w.priorEvery = priorEvery;
+        w.retainRaces = retainRaces;
+    }
+
+    /// Which certified source worlds may bud into `worldId` (bit w; 0 == any).
+    /// Owner-settable: skill stacking opens a branch once its lineage is
+    /// measured to carry (research/campaign-trials.md §10).
+    function setSources(uint32 worldId, uint64 mask) external onlyOwner {
+        if (!worlds[worldId].live) revert BadWorld();
+        worlds[worldId].sources = mask;
     }
 
     /// Rung i's prerequisite mask (linear default: every earlier rung).
@@ -401,7 +457,7 @@ contract WorldCampaign {
         if (petNFT.ownerOf(petId) != msg.sender) revert NotYourPet();
         World storage w = worlds[worldId];
         if (!w.live || !w.rootable) revert BadWorld();
-        _bud(worldId, slot, petId, seed);
+        _bud(worldId, slot, petId, seed, 0);
     }
 
     /// Branch the tree: bud from one of YOUR certified buds (any world).
@@ -411,15 +467,21 @@ contract WorldCampaign {
     function budFromBud(uint32 worldId, uint8 slot, uint32 srcWorldId, uint8 srcSlot, uint32 seed)
         external
     {
-        if (!worlds[worldId].live) revert BadWorld();
+        World storage w = worlds[worldId];
+        if (!w.live) revert BadWorld();
         if (srcSlot >= SLOTS) revert BadSlot();
         Bud storage src = buds[msg.sender][srcWorldId][srcSlot];
         if (!src.exists) revert NoBud();
         if (!src.certified) revert SourceNotCertified();
-        _bud(worldId, slot, budCarId(msg.sender, srcWorldId, srcSlot), seed);
+        if (w.sources != 0 && (srcWorldId >= 64 || (w.sources >> srcWorldId) & 1 == 0)) revert SourceNotAllowed();
+        // LINEAGE: the source's lineage plus the source world itself (gated
+        // worlds only — retention races their probe pools)
+        uint64 lin = src.lineage;
+        if (srcWorldId < 64 && worlds[srcWorldId].gate.probeRaces != 0) lin |= uint64(1) << srcWorldId;
+        _bud(worldId, slot, budCarId(msg.sender, srcWorldId, srcSlot), seed, lin);
     }
 
-    function _bud(uint32 worldId, uint8 slot, uint256 parentCarId, uint32 seed) internal {
+    function _bud(uint32 worldId, uint8 slot, uint256 parentCarId, uint32 seed, uint64 lineage) internal {
         if (slot >= SLOTS) revert BadSlot();
         // Every budding costs 1 USDC (see BUD_FEE). Collected here so ALL
         // three paths pay it: budFromPet, budFromBud, and rebirth (a bud into an
@@ -451,6 +513,9 @@ contract WorldCampaign {
         b.walk = seed;
         b.graduated = 0;
         b.probes = 0;
+        b.lineage = lineage;
+        b.retained = 0;
+        b.sinceProbe = 0;
         emit Budded(msg.sender, worldId, slot, childId, parentCarId, rebirth);
     }
 
@@ -484,6 +549,12 @@ contract WorldCampaign {
             if ((b.graduated >> rungIdx) & 1 == 1) revert RungGraduated();
             uint64 pre = _prereq(worldId, rungIdx);
             if (b.graduated & pre != pre) revert RungLocked();
+            // THE STOP RULE: probe the rung every PROBE_DUE races
+            // (and probe it before switching rungs: no rung trains unprobed)
+            uint16 since = b.sinceProbe;
+            if ((since != 0 && b.lastRung != rungIdx) || since + n > PROBE_DUE) revert ProbeDue();
+            b.sinceProbe = since + uint16(n);
+            b.lastRung = uint8(rungIdx);
         }
         uint256 trk = w.rungTracks[rungIdx];
 
@@ -503,18 +574,38 @@ contract WorldCampaign {
         uint32 life = b.races + s;
         QRaceEngine.RaceCfg memory cfg = CampaignLib.trainCfg(life, b.walk, kind, w.mode);
         uint64 graduated = b.graduated;
-        if (graduated != 0) {
+        uint8 every = w.gate.rehearseEvery;
+        uint8 pe = w.priorEvery;
+        if (graduated != 0 && every != 0 && life % every == every - 1) {
             // REHEARSAL: 1 race in rehearseEvery replays a graduated rung
             // (round-robin in rung order) — the measured anti-forgetting lever.
-            uint8 every = w.gate.rehearseEvery;
-            if (every != 0 && life % every == every - 1) {
-                trk = w.rungTracks[_kthBit(graduated, (life / every) % _popcount(graduated))];
-            }
+            trk = w.rungTracks[_kthBit(graduated, (life / every) % _popcount(graduated))];
+        } else if (pe != 0 && b.lineage != 0 && life % pe == 0) {
+            // LINEAGE REHEARSAL (ruling 2026-10-02 #3): a lesson of a world the
+            // bud's lineage certified, round-robin over all of their rungs
+            trk = _priorTrack(b.lineage, life / pe);
+        }
+        if (graduated != 0) {
             uint32 aa = w.gate.alphaAfterPpm;
             if (kind != 0 && aa != 0) cfg.alphaPpm = aa;
         }
         if (kind >= 3) cfg.nnTrainMask = w.trainMask;
         CampaignLib.race(engine, CampaignLib.rulesOf(w.mode), msg.sender, ids, trk, cfg);
+    }
+
+    /// The k-th lesson track (mod the total) over every lineage world's rungs,
+    /// worlds in id order.
+    function _priorTrack(uint64 lin, uint256 k) internal view returns (uint256) {
+        uint256 tot;
+        for (uint256 i; lin >> i != 0; i++) if ((lin >> i) & 1 == 1) tot += worlds[uint32(i)].rungTracks.length;
+        k %= tot;
+        for (uint256 i;; i++) {
+            if ((lin >> i) & 1 == 1) {
+                uint256[] storage r = worlds[uint32(i)].rungTracks;
+                if (k < r.length) return r[k];
+                k -= r.length;
+            }
+        }
     }
 
     // ----------------------------------------------------------------- probe
@@ -541,6 +632,7 @@ contract WorldCampaign {
             seedBase = uint32(uint256(keccak256(abi.encodePacked("WC.probe", msg.sender, worldId, slot, rungIdx, b.probes))));
         }
         b.probes++;
+        if (b.lastRung == rungIdx) b.sinceProbe = 0; // the stop rule: the rung was probed
         uint64 others = b.graduated & ~uint64(1 << rungIdx);
         uint256 cnt = _popcount(others);
         uint256 total = g.probeRaces + (cnt == 0 ? 0 : g.reviewRaces);
@@ -552,8 +644,7 @@ contract WorldCampaign {
         passed = true;
         uint256 done;
         for (uint256 k; k < total && passed; k++) {
-            (steps[k], bars[k]) = _probeRace(worldId, rungIdx, g, others, cnt, seedBase, k, ids, kind);
-            passed = steps[k] != 0 && steps[k] <= bars[k];
+            (steps[k], bars[k], passed) = _probeRace(worldId, rungIdx, g, others, cnt, seedBase, k, ids, kind);
             done = k + 1;
         }
         assembly ("memory-safe") {
@@ -583,7 +674,7 @@ contract WorldCampaign {
         uint256 k,
         uint256[] memory ids,
         uint8 kind
-    ) internal returns (uint16, uint16) {
+    ) internal returns (uint16, uint16, bool) {
         uint256 e;
         uint32 seed;
         unchecked {
@@ -599,10 +690,102 @@ contract WorldCampaign {
             }
         }
         World storage w = worlds[worldId];
-        QRaceEngine.RaceCfg memory cfg = CampaignLib.trialCfg(w.trialMaxTicks, kind, seed, w.mode);
-        cfg.raceEps[0] = g.probeEps;
+        return _evalRace(w, w, e, seed, g.probeEps, g.probeMultBps, ids, kind, false);
+    }
+
+    /// One eval race of pool entry `e` (packed trackId << 16 | optimalTicks)
+    /// under the content world `c`'s mode and tick budget and the bud's own
+    /// world `w`'s rules. Racing: (steps or 0 on DNF, the bar ceil(opt * mult),
+    /// within it). EVENT_COUNT: (events, the minimum `mult`, events >= it).
+    /// `capped` stops the race at its bar (retain(): same verdict, less gas).
+    function _evalRace(
+        World storage w,
+        World storage c,
+        uint256 e,
+        uint32 seed,
+        uint8 eps,
+        uint16 mult,
+        uint256[] memory ids,
+        uint8 kind,
+        bool capped
+    ) internal returns (uint16 score, uint16 bar, bool ok) {
+        bool ev = c.mode.winCondition == MS_WIN_EVENT_COUNT;
+        bar = ev ? mult : CampaignLib.barTicksOf(uint16(e), mult);
+        QRaceEngine.RaceCfg memory cfg = CampaignLib.trialCfg(capped && !ev ? bar : c.trialMaxTicks, kind, seed, c.mode);
+        cfg.raceEps[0] = eps;
         (, bool fin, uint16 st) = CampaignLib.race(engine, CampaignLib.rulesOf(w.mode), msg.sender, ids, e >> 16, cfg);
-        return (fin ? st : 0, CampaignLib.barTicksOf(uint16(e), g.probeMultBps));
+        if (ev) {
+            score = uint16(eventTally(engine, msg.sender, c.mode.winEventClass));
+            ok = score >= bar;
+        } else {
+            score = fin ? st : 0;
+            ok = fin && st <= bar;
+        }
+    }
+
+    // ---------------------------------------------------------------- retain
+    /// RETENTION (owner ruling 2026-10-02 #3): eval-only races on FRESH draws
+    /// of a lineage world `prior` — `retainRaces` draws over its probe pools
+    /// (rung round-robin from a per-attempt offset), each within that world's
+    /// probe bar, stopping at the first miss. A pass is RECORDED only once every
+    /// rung of this world graduated (the weights can no longer change), and the
+    /// Trial needs every lineage world recorded. Free beyond gas; never trains.
+    function retain(uint32 worldId, uint8 slot, uint32 prior)
+        external
+        returns (bool passed, bool recorded, uint16[] memory steps, uint16[] memory bars)
+    {
+        if (slot >= SLOTS) revert BadSlot();
+        Bud storage b = buds[msg.sender][worldId][slot];
+        if (!b.exists) revert NoBud();
+        World storage w = worlds[worldId];
+        uint256 n = w.retainRaces;
+        if (n == 0) revert NotGated();
+        if (prior >= 64 || (b.lineage >> prior) & 1 == 0) revert BadWorld();
+        uint32 seedBase;
+        unchecked {
+            seedBase = uint32(uint256(keccak256(abi.encodePacked("WC.retain", msg.sender, worldId, slot, prior, b.probes))));
+        }
+        b.probes++;
+        World storage p = worlds[prior];
+        steps = new uint16[](n);
+        bars = new uint16[](n);
+        uint256[] memory ids = new uint256[](1);
+        ids[0] = budCarId(msg.sender, worldId, slot);
+        uint8 kind = engine.brainKind(ids[0]);
+        passed = true;
+        uint256 done;
+        for (uint256 k; k < n && passed; k++) {
+            uint256 e;
+            uint32 seed;
+            unchecked {
+                uint256[] storage pool = probePool[prior][(seedBase + k) % p.rungTracks.length];
+                e = pool[((seedBase >> 8) + k) % pool.length];
+                seed = seedBase + uint32(7919 * (k + 1));
+            }
+            (steps[k], bars[k], passed) = _evalRace(w, p, e, seed, p.gate.probeEps, p.gate.probeMultBps, ids, kind, true);
+            done = k + 1;
+        }
+        assembly ("memory-safe") {
+            mstore(steps, done)
+            mstore(bars, done)
+        }
+        if (passed && !b.certified && b.graduated == _all(w)) {
+            b.retained |= uint64(1) << prior;
+            recorded = true;
+        }
+        emit Retain(msg.sender, worldId, slot, prior, passed, recorded, steps, bars);
+    }
+
+    /// Every rung of `w` (the graduated mask that unlocks its Trial).
+    function _all(World storage w) internal view returns (uint64) {
+        return uint64((uint256(1) << w.rungTracks.length) - 1);
+    }
+
+    /// THE TRIAL LOCK (owner ruling 2026-10-02 #2): a gated world's Trial opens
+    /// only once every rung graduated and every lineage world was retained.
+    function _trialOpen(World storage w, Bud storage b) internal view returns (bool) {
+        return w.gate.probeRaces == 0
+            || (b.graduated == _all(w) && (w.retainRaces == 0 || b.lineage & ~b.retained == 0));
     }
 
     // ----------------------------------------------------------------- trial
@@ -616,6 +799,7 @@ contract WorldCampaign {
         if (!b.exists) revert NoBud();
         World storage w = worlds[worldId];
         if (!w.live) revert BadWorld();
+        if (!_trialOpen(w, b)) revert TrialLocked();
 
         uint256 id = budCarId(msg.sender, worldId, slot);
         uint8 kind = engine.brainKind(id);
@@ -734,13 +918,6 @@ contract WorldCampaign {
         return trialPool[worldId];
     }
 
-    /// Per-rung prerequisite masks (the linear default is materialized).
-    function prereqsOf(uint32 worldId) external view returns (uint64[] memory p) {
-        uint256 n = worlds[worldId].rungTracks.length;
-        p = new uint64[](n);
-        for (uint256 i; i < n; i++) p[i] = _prereq(worldId, i);
-    }
-
     /// A bud's curriculum state: graduated rungs, rungs it may train now, and
     /// its probe count.
     function rungState(address player, uint32 worldId, uint8 slot)
@@ -756,6 +933,20 @@ contract WorldCampaign {
             uint64 pre = _prereq(worldId, i);
             if ((graduated >> i) & 1 == 0 && graduated & pre == pre) trainable |= uint64(1 << i);
         }
+    }
+
+    /// A bud's cumulative-skill state + the world's settings: its lineage
+    /// worlds, which of them it retained, the world's priorEvery / retainRaces /
+    /// allowed sources, and whether its Trial is open (the lock), plus the races
+    /// trained on its current rung since that rung's last probe (the stop rule).
+    function lineageOf(address player, uint32 worldId, uint8 slot)
+        external
+        view
+        returns (uint64 lineage, uint64 retained, uint8 priorEvery, uint8 retainRaces, uint64 sources, bool trialOpen, uint16 sinceProbe)
+    {
+        Bud storage b = buds[player][worldId][slot];
+        World storage w = worlds[worldId];
+        return (b.lineage, b.retained, w.priorEvery, w.retainRaces, w.sources, _trialOpen(w, b), b.sinceProbe);
     }
 
     function budInfo(address player, uint32 worldId, uint8 slot)

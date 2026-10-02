@@ -12,7 +12,7 @@ pragma solidity ^0.8.26;
 //     FINISHING probe sets graduated[id], emits Graduated, and stops the batch.
 //   - Graduated NN pets revert PetGraduated on train/trainBatch; racing still
 //     works (graduation freezes TRAINING only).
-//   - resumeTraining is the owner's (pet-owner's) opt-out that clears the flag.
+//   - resumeTraining is owner-gated and REFUSED for graduated NN pets (2026-10-02).
 //   - Tabular pets never probe and never graduate.
 
 import {Test} from "forge-std/Test.sol";
@@ -155,9 +155,9 @@ contract GraduationTest is Test {
         assertEq(game.getPetByToken(id).races, racesBefore + 1, "graduated pet still races");
     }
 
-    // --- 4. resumeTraining clears the flag; owner-gated -------------------
+    // --- 4. resumeTraining is owner-gated and refused for graduated NN pets -------------------
 
-    function test_resumeTrainingReopensAndIsOwnerGated() public {
+    function test_resumeTrainingRefusedForGraduatedNN() public {
         uint256 id = _mintNN(0x33);
         assertTrue(_drillUntilGraduated(id), "precondition: pet graduates");
 
@@ -169,12 +169,13 @@ contract GraduationTest is Test {
         game.resumeTraining(id);
         assertTrue(game.graduated(id), "flag unchanged after failed resume");
 
-        // The owner reopens the tap; training works again.
+        // 2026-10-02 (design audit #5): graduation is FINAL for NN brains —
+        // even the owner cannot reopen the tap (budFromPet copies this brain).
+        vm.expectRevert(PocketGP.PetGraduated.selector);
         game.resumeTraining(id);
-        assertFalse(game.graduated(id), "resume clears the flag");
-        uint32 before = game.getPetByToken(id).trainRaces;
-        game.train(id, 0); // no PetGraduated revert
-        assertEq(game.getPetByToken(id).trainRaces, before + 1, "training resumed");
+        assertTrue(game.graduated(id), "still frozen");
+        vm.expectRevert(PocketGP.PetGraduated.selector);
+        game.train(id, 0);
     }
 
     // --- 5. Alpha routing smoke: both brainKinds train post-change -------

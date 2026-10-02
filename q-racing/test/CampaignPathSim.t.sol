@@ -23,7 +23,10 @@ pragma solidity ^0.8.26;
 //
 // Output:
 //   PROBE|w|line|seed|life|rung|races|passed|graduated|n|gas
+//   RETAIN|w|line|seed|life|prior|passed|recorded|n|gas   (lineage retention, 2026-10-02)
 //   LIFE|w|line|seed|life|ok|races
+//   KEEP|w|line|seed|prior|passes|of   (after certification: `of` more retain()
+//        calls on fresh seeds — the independent "still drives the earlier world")
 //   TRIAL|w|line|seed|attempt|meanX10|certified|gas
 //   DONE|w|line|seed|certified|lives|races
 //
@@ -145,6 +148,7 @@ contract CampaignPathSim is Test {
             if (fromPet) wc.budFromPet(u.w, 0, petId, seed);
             else wc.budFromBud(u.w, 0, srcWorld, 0, seed);
             ok = _curriculum(u);
+            if (ok) ok = _retainAll(u);
             (,, uint32 races,,) = wc.budInfo(u.p, u.w, 0);
             console2.log(
                 string.concat(
@@ -169,12 +173,62 @@ contract CampaignPathSim is Test {
                 );
             }
         }
+        if (cert) _keep(u);
         console2.log(
             string.concat(
                 "DONE|", vm.toString(u.w), "|", vm.toString(u.line), "|", vm.toString(u.s), "|", cert ? "1" : "0", "|",
                 vm.toString(u.life + 1), "|", vm.toString(u.total)
             )
         );
+    }
+
+    /// Every lineage world: retain() up to 5 attempts (the documented player);
+    /// a world that is not recorded ends the life (rebirth).
+    function _retainAll(Run memory u) internal returns (bool) {
+        (uint64 lin,,, uint8 rr,,,) = wc.lineageOf(u.p, u.w, 0);
+        if (rr == 0) return true;
+        for (uint32 pw; pw < 64; pw++) {
+            if ((lin >> pw) & 1 == 0) continue;
+            bool rec;
+            for (uint256 a; a < 5 && !rec; a++) {
+                uint256 g0 = gasleft();
+                vm.prank(u.p);
+                (bool ok, bool rc, uint16[] memory st,) = wc.retain(u.w, 0, pw);
+                rec = rc;
+                console2.log(
+                    string.concat(
+                        "RETAIN|", vm.toString(u.w), "|", vm.toString(u.line), "|", vm.toString(u.s), "|", vm.toString(u.life),
+                        "|", vm.toString(pw), "|", ok ? "1" : "0", "|", rc ? "1" : "0", "|",
+                        string.concat(vm.toString(st.length), "|", vm.toString(g0 - gasleft()))
+                    )
+                );
+            }
+            if (!rec) return false;
+        }
+        return true;
+    }
+
+    /// After certification: PS_KEEP (3) more retain() calls per lineage world
+    /// on fresh seeds (eval only; a certified bud's call is never recorded).
+    function _keep(Run memory u) internal {
+        (uint64 lin,,, uint8 rr,,,) = wc.lineageOf(u.p, u.w, 0);
+        if (rr == 0) return;
+        uint256 k = vm.envOr("PS_KEEP", uint256(3));
+        for (uint32 pw; pw < 64; pw++) {
+            if ((lin >> pw) & 1 == 0) continue;
+            uint256 pass;
+            for (uint256 a; a < k; a++) {
+                vm.prank(u.p);
+                (bool ok,,,) = wc.retain(u.w, 0, pw);
+                if (ok) pass++;
+            }
+            console2.log(
+                string.concat(
+                    "KEEP|", vm.toString(u.w), "|", vm.toString(u.line), "|", vm.toString(u.s), "|", vm.toString(pw), "|",
+                    vm.toString(pass), "|", vm.toString(k)
+                )
+            );
+        }
     }
 
     function _path(uint256 line, uint256 s) internal {

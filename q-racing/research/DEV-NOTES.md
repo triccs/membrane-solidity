@@ -1081,3 +1081,33 @@ ships, strike it here with a pointer to the commit/spec.
 - FLAGS: W2 memorizers ~15% are inherent (one-lesson family); W2 erases W1
   driving so W3/W4 branch from W1; DailyDifficultySim.t.sol does not compile
   on the merged tree (other lane).
+
+## 2026-10-02 — multipliers justified, Trial lock, rung necessity, lineage retention (campaign-trials.md §9-§14)
+
+- OWNER RULINGS 2026-10-02 #1-#4 + design-vs-implementation audit #2-#5, #12.
+  Pre-registrations are committed before each run (§9.1-§9.6).
+- MEASURED (twin, exact protocol): no probe/Trial multiple satisfies the
+  pre-registered objective (memorizers <= 1% binds: 1.3% GOO-only generalists
+  pass every probe + the Trial at every setting certifying >= 90%) -> the
+  shipped 1.5x / 1.3x / 7-of-8 STAY, now justified as the frontier optimum.
+  Finding: the NN driver never learns speed-2 lanes (fresh J1/J3 draws at
+  1.33-1.5x optimal): any probe below 1.5x fails the junction rungs.
+- ON CHAIN: Trial LOCK (TrialLocked), the stop rule (ProbeDue, 16 races
+  between probes), lineage bitmask + setRetention + retain() + lineageOf,
+  setSources, EVENT_COUNT gate (probe = events >= minimum; W5/W6 NOT armed:
+  needs a measured minimum, content lane). PocketGP.resumeTraining refuses
+  graduated NN pets. MirrorChapter refuses gated worlds (M5 retired,
+  test/M5FlowSim.t.sol). prereqsOf removed (EIP-170).
+- CONTENT (W1, my lane): W1 = TURNS, J3, GOO (rung-necessity ablation, §11;
+  J1 tracks still built for id stability). Twin goldens in
+  WorldCampaignGate regenerated (scratch cw/gatefix3.py).
+- Armed in WorldBuilder._armSkills: W2 retention (priorEvery 4, 8 races),
+  W3/W4 retention (3 races), W3/W4 sources = {W1}.
+- FLAG: W1 -> W2 retention is 0-3% at every priorEvery with the current
+  venturi content (and 0-3% with the aliased corner removed; interleaved
+  training holds neither world) -> W2 is uncertifiable under the ruling until
+  the content lane ships a flow-compatible W2. Re-run: cw/studyC.py 4 8.
+- UI (ui/campaign.js) + demo mirror (demo/net-campaign.js): 🔒 Trial with
+  the missing rungs / worlds, "keeps W1 ✓/⟳" chips + 🧭 Retain button and
+  modal (Retain event steps/bars), "🔬 Probe due", allowed sources in the
+  branch picker. demo/campaign-data.js regenerated from a local deploy.
