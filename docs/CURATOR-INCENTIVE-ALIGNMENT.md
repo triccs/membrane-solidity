@@ -1,8 +1,8 @@
-# Curator Incentive Alignment — L1/L2/L3 + fee-first-loss, every curator-like role
+# Curator Incentive Alignment — L1/L2/L3 + curator-backed venue risk
 
 > **Current integration scope (protocol owner, 2026-09-08).** The current
 > `CuratorVault` is the sole external-venue pool; no separate VenueVault is
-> compiled or deployed. Its L1/L2/L3 + fee-first-loss path is implemented through
+> compiled or deployed. Its L1/L2/L3 + beneficiary-versioned fee path is implemented through
 > an instance-created fixed `CuratorIncentiveFacet` and the namespaced
 > `CuratorIncentiveStorage` layout (`contracts/vaults/CuratorVault.sol:573-584`,
 > `contracts/vaults/CuratorVault.sol:1098-1106`;
@@ -18,14 +18,16 @@ Gearbox-style fee-first-loss leg; drawdown discounts must key to REALIZED
 PRINCIPAL LOSS only, never price fluctuation; apply to every curator-like
 role — curator vaults first, then deployment-vault venue operators, then
 Transmuter tranche managers. L6 (stability multiplier) rejected; L4
-(risk-priced weight) at most a crude venue cap.
+(risk-priced weight) at most a crude venue cap. The fee-first-loss ruling was
+superseded on 2026-09-09: earned fees are not venue-loss capital; curator bond
+covers realized principal loss, while funded fees are immediately claimable.
 
 ## 1. Problem and evidence (condensed)
 
 The original gap was a convex curator payoff: fee share of realized gains and
 points weight on that fee, while allocation loss remained with depositors. The
-current CuratorVault prices realized allocation loss through fee-buffer
-absorption, curator-and-affiliate point forfeiture, loss-score accrual, and an
+current CuratorVault prices realized allocation loss through curator bond
+slashing, curator-and-affiliate point forfeiture, loss-score accrual, and an
 exact incident-basis registry slash (`contracts/vaults/CuratorIncentiveFacet.sol:368-407`;
 `contracts/CuratorRegistry.sol:919-949`).
 Evidence base: Stream Finance Nov-2025 (~$285M contagion; curators
@@ -100,8 +102,10 @@ Weight accrual is discounted by realized principal loss in the epoch:
   run clean epochs (automatic). Precedent for the trailing shape:
   CuratorRegistry's 30-day trailing-payments ring.
 
-### G — fee-first-loss buffer (Gearbox pattern)
-The curator's FEE stream itself becomes the first loss tranche:
+### G — fee-first-loss buffer (Gearbox pattern) — SUPERSEDED for CuratorVault
+This was the 2026-08-23 proposal. The protocol owner superseded it on
+2026-09-09: earned curator and affiliate fees do not cover venue principal loss.
+The old design was:
 - At settle, the curator leg does not pay out immediately; it accrues to
   a per-vault `feeBuffer` held for K epochs (same K as L2).
 - A venue pull that retires impaired shares draws the buffer before the exit's
@@ -113,18 +117,24 @@ The curator's FEE stream itself becomes the first loss tranche:
   go only to the stored beneficiaries
   (`contracts/vaults/CuratorIncentiveFacet.sol:205-269,435-468`;
   `contracts/vaults/CuratorVault.sol:1111-1151`).
-- This changes the curator's payoff at the MONEY layer the way L2 does at
+- This would have changed the curator's payoff at the MONEY layer the way L2 does at
   the points layer; together they create the negative leg incentives
   cannot fake. Interaction with the existing implicit HWM (fees already
   stop while underwater): kept — the buffer covers losses, the HWM gates
   new fee accrual until recovery.
+
+Current behavior uses beneficiary-versioned unfunded and funded fee lots.
+Unfunded claims shrink if their supporting marked gain disappears; funded lots
+are final and immediately pull-claimable. The curator bond is the money layer
+that covers realized venue principal loss. Optional curator-directed
+fee-to-bond routing and any points boost remain owner-TBD.
 
 ## 3. Role × surface matrix (current CuratorVault verified 2026-09-08;
 other-family rows are 2026-08-23 provenance)
 
 | Role | Fee | Skin signal | Realized-loss signal | Points today |
 |---|---|---|---|---|
-| Current CuratorVault curator | `curatorFeeWad` on realized gain, protocol-first and liquidity-bounded (`CuratorVault.sol:940-1017`) | curator's own vault shares, aged over 90 days and capped down immediately on exit (`CuratorIncentiveFacet.sol:171-175,221-227,413-426`) | measured venue-share retirement below recorded principal; the first loss fixes one vault-wide managed-AUM basis, and cumulative loss survives until all deployed venue principal retires (`CuratorIncentiveFacet.sol:282-407,471-478`) | RiskManager only after explicit registry-owner opt-in for a reviewed, configuration-constrained CuratorVault venue boundary; permissionless listing does not enable points, and pooled families are outside this integration (`CuratorRegistry.sol:448-451,496-515`; `CuratorVault.sol:1331-1427`; `PointsSystem.sol:581-690`) |
+| Current CuratorVault curator | `curatorFeeWad` on realized gain, protocol-first and liquidity-bounded (`CuratorVault.sol:940-1017`) | curator's own vault shares, aged over 90 days and capped down immediately on exit (`CuratorIncentiveFacet.sol:171-175,221-227,413-426`) | measured venue-share retirement below recorded principal; the first loss fixes one vault-wide managed-AUM basis, and cumulative loss survives until all deployed venue principal retires (`CuratorIncentiveFacet.sol:282-407,471-478`) | RiskManager activates automatically when permissionless listing recognizes a canonical primary-factory CuratorVault; extra-factory families remain disabled under this integration (`CuratorRegistry.sol:239-245,533-569`; `PointsSystem.sol:581-690`; `test/CuratorRegistry.t.sol:268-285`; `test/PointsPooledRegistryIntegration.t.sol:120-125`) |
 | DiscoVault curator (P2; was "LtvDisco manager" — the per-user manager was DELETED in Stage 1 and this population now lives in the pooled `DiscoVault` template, S5) | `curatorFeeWad` on claimed CDT revenue (`processRevenue`; the historic "managerFee bps on claimed revenue", CDT-denominated by construction) | base L1 accumulator: (registry bond + time-weighted own shares) ÷ managed MBRN TVL | `depositLossIndex` haircuts on the vault's pooled book — genuine principal loss → `settleLoss` → base loss bridge (forfeiture + pro-rata bond slash) | RiskManager (fee value); Lender-class accrues to the VAULT and passes through to end depositors (`claimLenderPoints`/`collect`) |
 | DeploymentVault operator | NONE (keeper fee only, to arbitrary keepers) | none | none | none |
 | Transmuter tranche manager (native `transmuterManagerFee` was DECLARED BUT DEAD — DELETED in Stage 1; population now lives in the pooled `TrancheVault` template, S6) | `curatorFeeWad` on REALIZED CDT appreciation at settle (the depositor economics — `total_staked` rebases up via `addRevenue`; base `_settleCuratorLeg` used DIRECTLY since asset==gain token==CDT) | base L1 accumulator: (registry bond + time-weighted own shares) ÷ managed CDT TVL | waterfall haircut on `total_staked` (in place) surfaces as the ρ-quoted `previewSettledBalance` delta → `settle()` → base loss bridge (forfeiture + pro-rata bond slash); base CDT G buffer first-loss absorbs (loss denom == buffer denom) | RiskManager (fee value); Lender-class accrues to the VAULT (`awardLenderRevenue` on exit-realized appreciation) and passes through to end depositors (`claimLenderPoints`/`collect`) |
@@ -145,33 +155,31 @@ only by `delegatecall`, and the facet rejects direct calls through its immutable
 `keccak256("membrane.curator.vault.incentives.v1")`, outside CuratorVault's
 ordinary storage layout (`contracts/vaults/CuratorIncentiveStorage.sol:4-46`).
 
-Listing remains permissionless for factory-recognized instances, but it grants
-registry membership only. RiskManager hooks stay disabled until the registry
-owner explicitly calls `setIncentivesEnabled` for the listed vault. That opt-in
-is the trust boundary: it is for a reviewed CuratorVault instance whose curator,
-allocator, timelocked caps, and queues constrain allocation to trusted venues.
-This is an explicit registry-owner trust decision; cap or queue admission does
-not independently authenticate a venue factory.
-Pooled-family incentive integrations are outside this implementation and must
-not inherit authority from factory recognition
-(`contracts/CuratorRegistry.sol:448-451,496-515`;
-`contracts/vaults/CuratorVault.sol:1331-1427`;
+Listing remains permissionless for factory-recognized instances. A vault
+recognized by the primary CuratorVault factory receives RiskManager authority
+automatically on listing; no owner approval or disable switch exists. Instances
+recognized only through an extra factory can share registry AUM and discovery
+plumbing but remain outside this incentive model. Pooled-family incentive
+integrations therefore require their own later design and do not inherit
+CuratorVault authority from generic factory recognition
+(`contracts/CuratorRegistry.sol:239-245,533-569`;
 `contracts/PointsSystem.sol:581-690,721-735`).
 
 A vault owner proposing a third-party curator does not assign liability or fee
 rights: the proposed address must call `acceptCurator`. The same two-step rule
 applies when the active curator proposes an affiliate and fee share. Once a
 curator or affiliate has accepted, replacement, removal, or self-renunciation
-is blocked while `totalVenuePrincipal != 0`; historical risk cannot be shed
-before every deployed position retires. A first curator or affiliate appointment
-may still accept a vault's existing risk because there is no incumbent role to
-replace. Zero/self first curator assignment remains immediate
+may proceed while venue principal exists. Fee lots snapshot their beneficiaries,
+so succession cannot redirect already-earned pay. A queued loss also snapshots
+the then-accepted curator and affiliate, so a failing loss dependency cannot
+freeze succession or redirect the later retry to a successor. Zero/self first curator
+assignment remains immediate
 (`contracts/vaults/CuratorIncentiveFacet.sol:77-178`;
 `contracts/vaults/CuratorVault.sol:1111-1129,1434-1453`).
 
 Disabling points authority cannot freeze withdrawals, redemption, or loss
-processing. Realized loss still slashes the registry bond and consumes
-first-loss fee capital, while the facet omits PointsSystem reports that a
+processing. Realized loss still slashes the registry bond without reducing
+earned fee claims, while the facet omits PointsSystem reports that a
 disabled vault is no longer authorized to make
 (`contracts/vaults/CuratorIncentiveFacet.sol:368-407`).
 
@@ -209,8 +217,8 @@ fragmented across venues and withdrawals
 `contracts/vaults/CuratorIncentiveFacet.sol:282-334,368-407,471-478`).
 
 A realized loss is durably queued, then processed as one reverting facet frame:
-an exact registry slash, authorized curator and affiliate loss reports, and
-fee-buffer absorption all succeed before `pendingLoss` clears. For each batch,
+an exact registry slash and authorized curator and affiliate loss reports both
+succeed before `pendingLoss` clears. For each batch,
 the incident bond equals the registry's current `bondOf(vault)` plus
 `lossSlashApplied`; the target is that incident bond multiplied by cumulative
 loss over the fixed basis, and only `target - lossSlashApplied` is due. A bond
@@ -218,23 +226,36 @@ top-up during an open incident therefore joins the same historical liability,
 while splitting one loss across exits cannot compound a shrinking bond. If any
 required step fails, CuratorVault catches the
 delegatecall failure and leaves the batch intact for permissionless
-`retryCuratorLoss`; no slash,
-forfeiture, buffer debit, or pending clear can land alone or twice
+`retryCuratorLoss`; no slash, forfeiture, or pending clear can land alone or twice
 (`contracts/vaults/CuratorIncentiveStorage.sol:34-39`;
 `contracts/vaults/CuratorIncentiveFacet.sol:368-407`;
 `contracts/CuratorRegistry.sol:919-949`;
 `contracts/vaults/CuratorVault.sol:1148-1159`).
 
-Both the curator and affiliate money legs are sacrifice-adjusted, buffered, and
-forfeitable first-loss capital. Four ring slots cover 30-day epochs with a
-three-epoch vest; matured slots may be released by any caller through
-`withdrawBufferedFees`, and each amount is removed before transfer so release
-is exact-once. Once all deployed principal is retired, permitted curator or
-affiliate self-renunciation stops future accrual and loss attribution without
-changing the stored payee address, so historical buffered fees still release to
-the beneficiary that earned them
-(`contracts/vaults/CuratorIncentiveFacet.sol:111-178,205-269,435-468`;
-`contracts/vaults/CuratorVault.sol:1111-1151`).
+Both the curator and affiliate money legs are sacrifice-adjusted and stored in
+bounded fee-lot queues that snapshot both beneficiaries when the gain fee is
+recognized. Unfunded lots remain outside shareholder NAV and shrink when their
+supporting marked gain disappears. Once liquidity funds a lot, it is final and
+immediately pull-claimable; venue principal loss is covered by the curator bond,
+not by earned fees. Funding remains blocked while a protocol obligation is
+unpaid; a later protocol obligation or pending venue loss cannot claw back or
+freeze an already-funded claim. Settlement never pushes a funded fee: each historical
+beneficiary claims only its own snapshotted leg, and every bounded claim clears
+storage before the single transfer so payout is exact-once. Curator and
+affiliate succession may proceed while venue principal or historical fee lots
+exist; the successor earns only fees recognized after acceptance
+(`contracts/vaults/CuratorIncentiveStorage.sol:17-60`;
+`contracts/vaults/CuratorIncentiveFacet.sol:238-271,448-582,650-716`;
+`contracts/vaults/CuratorVault.sol:936-1052,1133-1166`).
+
+The queue fields are appended to the existing namespaced layout. On the first
+fee or role operation, the facet lazily converts the legacy vested scalars and
+four ring buckets into funded lots before allowing a beneficiary change. The
+legacy layout did not store per-bucket payees, so migration snapshots the then
+active accepted curator and affiliate; the pre-upgrade buffer/position freezes
+made those the only roles that could still own the legacy amounts
+(`contracts/vaults/CuratorIncentiveStorage.sol:7-60`;
+`contracts/vaults/CuratorIncentiveFacet.sol:588-634`).
 
 Withdraw/redeem wrappers process old loss before quoting, realize any loss caused
 by the same venue pull, apply its fee-buffer recovery, and only then compute the
@@ -264,11 +285,15 @@ to RevenueDistributor (`contracts/vaults/CuratorVault.sol:922-1029`;
 `contracts/CuratorRegistry.sol:620-684,798-827`). Curator cash remains behind
 the protocol leg, and a failed incentive batch leaves that window's curator
 amount in shareholder backing (`contracts/vaults/CuratorVault.sol:946-1017`).
-Redemption φ still keys to the registry's exact `(declaredRate,address)`
-ordering and cheapest-9%-of-tracked-AUM avoidance calculation, while
-`serveRedemption` preserves proportional φ charging on actual service
-(`contracts/CuratorRegistry.sol:997-1129`;
-`contracts/vaults/CuratorVault.sol:1173-1215`).
+The current share-authorized redemption path charges no φ and withholds no CDT:
+the Engine accounts native paired output and canonical CDT service exactly,
+returns every unserved remainder to the Transmuter, and leaves a partially or
+reverting outer CuratorVault ranked without an aggregate slash
+(`contracts/RedemptionEngine.sol:125-177,185-287`;
+`contracts/vaults/CuratorVault.sol:1187-1245`;
+`test/TransmuterShareRedemption.t.sol:500-596,723-758`). A future
+curator-bond-funded φ tripwire for paired-asset deployment remains design
+backlog. Its `MAX_PHI_WAD` value has not been ratified or implemented.
 
 **P2 — LtvDisco managers → DiscoVault curators (DONE, S5 2026-08-27).**
 The population now lives in the pooled `DiscoVault` template
@@ -317,13 +342,12 @@ family template is the whole population.
 
 ## 5. Parameters requiring owner numbers
 
-**STATUS 2026-09-08: the current CuratorVault integration is implemented.**
-Curator fee and affiliate legs enter the same bounded money buffer after each
-beneficiary's sacrifice ratio is folded back into shareholder backing
-(`contracts/vaults/CuratorIncentiveFacet.sol:205-250,435-468`). Realized venue loss
-drives exact incident-basis bond slashing, oldest-first buffer absorption, and, when the
-vault is incentive-enabled, both beneficiaries' loss reports atomically
-(`contracts/vaults/CuratorIncentiveFacet.sol:368-407,481-510`). The PointsSystem
+**STATUS 2026-09-09: the current CuratorVault integration is implemented.**
+Curator fee and affiliate legs enter bounded beneficiary-versioned claim lots
+after each beneficiary's sacrifice ratio is folded back into shareholder
+backing. Funded claims are immediately pullable and final; realized venue loss
+drives exact incident-basis bond slashing and, when the vault is
+incentive-enabled, both beneficiaries' loss reports atomically. The PointsSystem
 numerical constants below remain explicitly
 `OWNER_TBD_*` proposals; implementation does not convert them into owner rulings
 (`contracts/PointsSystem.sol:343-397`).
@@ -336,7 +360,7 @@ numerical constants below remain explicitly
 | Drawdown discount cap (L3 floor) | max 75% discount | `OWNER_TBD_DISCOUNT_CAP_WAD = 75e16` | anti-underwater-gambling guard |
 | L3 loss-score DECAY per epoch | 50% | `OWNER_TBD_LOSS_DECAY_WAD = 5e17` (lazy; loop capped at 32 epochs, residual sub-economic) | clean-epoch half-life: full recovery in ~3-4 clean epochs |
 | L3 SLOPE | 5x (1% realized loss ⇒ 5% discount) | `OWNER_TBD_LOSS_SLOPE_WAD = 5e18` | with cap, 15% loss saturates the discount |
-| Current CuratorVault fee-buffer scope (G) | curator + affiliate legs | Both net-of-sacrifice legs enter the same four-slot ring, vest after three 30-day epochs, retain their historical payees through any permitted post-retirement self-renunciation, and are consumed pro-rata within each oldest-first bucket on realized loss (`CuratorIncentiveFacet.sol:116-178,205-269,435-510`) | current single-CuratorVault behavior; historical family-template variants are provenance only |
+| Current CuratorVault funded-fee scope (G) | curator + affiliate legs | Both net-of-sacrifice legs snapshot their beneficiaries at recognition. Unfunded lots reserve NAV and shrink with unsupported gain; funded lots are final and immediately claimable. Claims are beneficiary-pulled, bounded, exact-once, and globally junior to protocol obligations. Venue loss goes to curator bond rather than earned fee claims (`CuratorIncentiveStorage.sol:17-60`; `CuratorIncentiveFacet.sol:238-271,448-623`) | current single-CuratorVault behavior; optional fee-to-bond routing and its points effect remain owner-TBD |
 
 ## 6. System boundary and the equilibrium strategy (owner framing 2026-08-23)
 

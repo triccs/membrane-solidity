@@ -72,6 +72,14 @@ interface ILiquidationPositionView {
     function sellWallAbsorb(uint256 positionId, address owner) external view returns (uint256);
 }
 
+/// @notice Production authority handshake exposed by the concrete Cdp.
+/// @dev Legacy/unit position-view doubles predate this getter; the engine
+///      preserves those partial graphs while enforcing the gate whenever the
+///      wired view identifies this engine as its liquidation executor.
+interface ICdpLiquidationController {
+    function liquidationEngine() external view returns (address);
+}
+
 /// @title  ICdpDeploymentVenueView
 /// @notice REMEDIATION (Stream 4 / DV-3): cross-organ CDP surface used by
 ///         `_step1_5_venueRecall`. Lets the engine enumerate a position's
@@ -248,7 +256,6 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
         address caller;
         uint256 totalDebt;
         uint256 creditPrice;
-        uint256 venueRecallAmount;
         // F1 partial-liquidation: the amount of debt this liquidation TARGETS —
         // the partial amount from `_getRepayQuantities` (only enough to restore
         // the position to avgMaxBorrowLtv, or all collateral when LTV >= 100%).
@@ -345,7 +352,7 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
     ///         constants are the source of truth; if they change, this
     ///         file is updated in lock-step under DV-5 review).
     uint256 internal constant VENUE_VIEW_GAS_LIMIT = 150_000;
-    uint256 internal constant VENUE_CALL_GAS_LIMIT = 500_000;
+    uint256 internal constant VENUE_CALL_GAS_LIMIT = 1_200_000;
     uint256 internal constant VENUE_LIQ_MIN_RESERVE_GAS = 300_000;
 
     /// @notice The invariants library uses 5e16 (5%) as the cap for
@@ -523,6 +530,7 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
     ///         its max LTV — recovery has not happened.
     error PositionNotRecovered();
     error InvalidPositionView();
+    error NotPositionController(address caller, address expected);
     error UnknownConfigField(bytes32 fieldId);
     /// @notice REMEDIATION (Finding #12): typed error replacing
     ///         `require("out of bounds")` in `statAt`.
@@ -889,20 +897,42 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
     ///         collateral via `_step3_lqQueueTransfer`; without the guard
     ///         a re-entry could double-route bad debt.
     function liquidate(uint256 positionId, address owner_) external override nonReentrant {
+        _requirePositionController();
         _runLiquidation(positionId, owner_, msg.sender);
     }
 
     /// @notice Min-2 fix: liquidate routing the caller fee to `caller_`. The CDP
     ///         forwards the REAL liquidator here so the keeper fee reaches them
     ///         instead of the CDP (which is `msg.sender` when CDP calls the
-    ///         engine). Permissionless like the 2-arg form; `caller_` only sets
-    ///         the caller-fee recipient.
+    ///         engine). The wired CDP is the only production caller; `caller_`
+    ///         only sets the caller-fee recipient.
     function liquidate(uint256 positionId, address owner_, address caller_)
         external
         override
         nonReentrant
     {
+        _requirePositionController();
         _runLiquidation(positionId, owner_, caller_);
+    }
+
+    /// @dev The CDP owns liquidation eligibility: freeze/grace, solvency and
+    ///      price-safety checks all execute there before this synchronous
+    ///      cascade starts. Calling the engine directly would skip those gates
+    ///      and, critically, persist Step-1.5 venue recall against a healthy
+    ///      borrower. Partial legacy test graphs use position-view doubles
+    ///      without Cdp's `liquidationEngine()` authority handshake; a live
+    ///      Cdp graph must enter through its wired position controller.
+    function _requirePositionController() internal view {
+        address expected = address(positionView);
+        if (expected == address(0)) return;
+        try ICdpLiquidationController(expected).liquidationEngine() returns (address wiredEngine) {
+            if (wiredEngine != address(this)) revert InvalidPositionView();
+            if (msg.sender != expected) revert NotPositionController(msg.sender, expected);
+        } catch {
+            // Compatibility for isolated LE shape tests whose mock predates
+            // the production Cdp authority getter. Deploy conformance and the
+            // real-wiring regression exercise the enforced branch.
+        }
     }
 
     function _runLiquidation(uint256 positionId, address owner_, address caller_) internal {
@@ -1087,7 +1117,7 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
         // [STEP 2: call the MUTATING accrual path. This may revert if the
         //          CDP rejects the position (e.g., closed). PORT NOTE:
         //          Rust submits this as a SubMsg; we collapse the round-trip.]
-        (uint256 td, uint256 cp, uint256 vra) = v.accrueAndReadDebt(p.positionId, p.positionOwner);
+        (uint256 td, uint256 cp,) = v.accrueAndReadDebt(p.positionId, p.positionOwner);
         // [/STEP 2]
 
         // [STEP 3: validate creditPrice is non-zero when totalDebt > 0
@@ -1097,7 +1127,6 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
 
         p.totalDebt = td;
         p.creditPrice = cp;
-        p.venueRecallAmount = vra;
         // Default the liquidation target to the full debt. Step 2 narrows it to
         // the partial `_getRepayQuantities` amount when partialLiquidationEnabled.
         // Set here (before step 1.5 venue recall) so every pre-step-2 stop has a
@@ -1134,7 +1163,7 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
     ///           of the loop — the rest of the cascade is then guaranteed
     ///           to have its full gas envelope.
     ///         - Wraps both calls in `try` with explicit gas budgets so
-    ///           a malicious venue cannot consume more than 150k / 500k
+    ///           a malicious venue cannot consume more than 150k / 1.2m
     ///           respectively.
     ///         - `retrievableCdt() == 0` returns are LEGITIMATE (venue is
     ///           empty for this user); we skip without banning.

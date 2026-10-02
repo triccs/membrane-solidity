@@ -7,14 +7,34 @@ import {MembraneToken} from "../contracts/lib/Tokenfactory.sol";
 import {CuratorRegistry} from "../contracts/CuratorRegistry.sol";
 import {CuratorAllocator} from "../contracts/CuratorAllocator.sol";
 import {CuratorVault} from "../contracts/vaults/CuratorVault.sol";
+import {CuratorCarryLedger} from "../contracts/vaults/CuratorCarryLedger.sol";
+import {BridgeRecoveryLedger} from "../contracts/vaults/BridgeRecoveryLedger.sol";
 import {DiscoVault} from "../contracts/vaults/DiscoVault.sol";
 import {DiscoVaultFactory} from "../contracts/DiscoVaultFactory.sol";
 import {TrancheVault} from "../contracts/vaults/TrancheVault.sol";
 import {TrancheVaultFactory} from "../contracts/TrancheVaultFactory.sol";
+import {TrancheShareHistory} from "../contracts/vaults/TrancheShareHistory.sol";
 import {RuleVaultFactory, LqBidderDeployer} from "../contracts/vaults/rulevaults/RuleVaultFactory.sol";
 import {PassiveVenue4626} from "../contracts/vaults/rulevaults/PassiveVenue4626.sol";
 import {RevenueDistributor} from "../contracts/RevenueDistributor.sol";
 import {PointsSystem} from "../contracts/PointsSystem.sol";
+import {
+    AllowAllDeploymentVaultProvenance,
+    deployCuratorIncentiveFacet,
+    deployCuratorInitCodeStores
+} from "./mocks/MockDeploymentVaultProvenance.sol";
+
+/// @dev Vault-side Cdp wiring seam required by ownerless factory admission.
+///      The allocator stays unwired so this accounting suite can exercise its
+///      intentional positionless allocation overload.
+contract PointsCuratorCdpSource {
+    address public immutable liquidationEngine = address(this);
+    address public immutable curatorAllocator;
+
+    constructor(address allocator_) {
+        curatorAllocator = allocator_;
+    }
+}
 
 /// @notice Real factories, registry, allocator, tokens, revenue and points.
 /// The pooled underlying-organ addresses are inert because these tests exercise
@@ -43,9 +63,18 @@ contract PointsPooledRegistryIntegrationTest is Test {
         usdc = new MembraneToken("USDC", "USDC", address(this));
         mbrn = new MembraneToken("MBRN", "MBRN", address(this));
         cdt.grantRole(cdt.MINTER_ROLE(), address(this));
-        primary = new RuleVaultFactory(new LqBidderDeployer());
+        (address headStore, address tailStore) = deployCuratorInitCodeStores();
+        primary = new RuleVaultFactory(
+            new LqBidderDeployer(),
+            address(new AllowAllDeploymentVaultProvenance()),
+            deployCuratorIncentiveFacet(),
+            headStore,
+            tailStore,
+            address(new CuratorCarryLedger()),
+            address(new BridgeRecoveryLedger())
+        );
         discoFactory = new DiscoVaultFactory();
-        trancheFactory = new TrancheVaultFactory();
+        trancheFactory = new TrancheVaultFactory(address(new TrancheShareHistory()));
         registry = new CuratorRegistry(address(this), GOVERNANCE, IERC20(address(cdt)));
         allocator = new CuratorAllocator(registry, address(cdt), address(usdc));
         revenue = new RevenueDistributor(
@@ -57,6 +86,7 @@ contract PointsPooledRegistryIntegrationTest is Test {
             0
         );
         registry.initialize(address(revenue), address(primary), address(0x1005), address(allocator));
+        registry.setTransmuter(address(0x1006));
         registry.addFactory(address(discoFactory));
         registry.addFactory(address(trancheFactory));
         registry.setServedAssetDenom(DENOM);
@@ -73,7 +103,7 @@ contract PointsPooledRegistryIntegrationTest is Test {
                         "CV",
                         address(cdt),
                         address(registry),
-                        address(0),
+                        address(0x1006),
                         address(revenue),
                         1 days,
                         0
@@ -81,6 +111,12 @@ contract PointsPooledRegistryIntegrationTest is Test {
                     bytes32("current")
                 ))
         );
+        PointsCuratorCdpSource cdpSource = new PointsCuratorCdpSource(address(allocator));
+        // Ownerless admission needs vault-side canonical Cdp wiring, while the
+        // allocator remains positionless for this suite's accounting subject.
+        vm.mockCall(address(allocator), abi.encodeWithSignature("cdp()"), abi.encode(address(cdpSource)));
+        current.setCdpContract(address(cdpSource));
+        current.setCurator(address(this));
         discoPool = DiscoVault(
             discoFactory.createDiscoVault(
                 DiscoVault.CoreParams(
@@ -110,14 +146,8 @@ contract PointsPooledRegistryIntegrationTest is Test {
                 bytes32("tranche")
             )
         );
-        registry.list(address(current));
         registry.list(address(discoPool));
         registry.list(address(tranchePool));
-        registry.setIncentivesEnabled(address(current), true);
-        registry.setIncentivesEnabled(address(discoPool), true);
-        registry.setIncentivesEnabled(address(tranchePool), true);
-        current.setCurator(address(this));
-        current.declareProtocolRate(1e17);
         venue = new PassiveVenue4626(IERC20(address(cdt)), "Yield venue", "YV");
         current.submitCap(address(venue), 100_000e18);
         vm.warp(block.timestamp + 1 days);
@@ -125,6 +155,13 @@ contract PointsPooledRegistryIntegrationTest is Test {
         address[] memory queue = new address[](1);
         queue[0] = address(venue);
         current.setSupplyQueue(queue);
+        current.renounceOwnership();
+        vm.clearMockedCalls();
+        registry.list(address(current));
+        current.declareProtocolRate(1e17);
+        assertTrue(registry.incentivesEnabled(address(current)));
+        assertFalse(registry.incentivesEnabled(address(discoPool)));
+        assertFalse(registry.incentivesEnabled(address(tranchePool)));
         cdt.mint(address(this), 1000e18);
         cdt.approve(address(allocator), 1000e18);
         allocator.allocate(address(current), 1000e18);
@@ -145,10 +182,12 @@ contract PointsPooledRegistryIntegrationTest is Test {
     }
 
     function test_CurrentCuratorTransferAttributesAndRecordsOnceWithoutPrincipalDebit() public {
+        vm.warp(block.timestamp + 365 days);
+        // Isolate payment effects from the pending seven-day declaration maturing.
+        registry.checkpointAprAllowance(address(current));
         uint256 declaredBefore = registry.declaredRate(address(current));
         uint256 bucketBefore = registry.bucketOf(address(current));
         uint256 revenueBalanceBefore = cdt.balanceOf(address(revenue));
-        vm.warp(block.timestamp + 365 days);
         cdt.mint(address(venue), 100e18);
         uint256 paid = current.settleProtocolPayment();
         assertGt(paid, 0);

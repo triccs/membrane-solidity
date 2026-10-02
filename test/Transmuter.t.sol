@@ -191,10 +191,10 @@ contract TransmuterTest is Test {
     // -----------------------------------------------------------------
 
     function test_enterVault_juniorAndSenior() public {
-        _enter(ALICE, ASSET, true, 1_000e18);
-        _enter(ALICE, ASSET, false, 2_000e18);
-        assertEq(_juniorShares(ALICE, ASSET), 1_000e18);
-        assertEq(_seniorShares(ALICE, ASSET), 2_000e18);
+        _enter(ALICE, ASSET, true, 1000e18);
+        _enter(ALICE, ASSET, false, 2000e18);
+        assertEq(_juniorShares(ALICE, ASSET), 1000e18);
+        assertEq(_seniorShares(ALICE, ASSET), 2000e18);
 
         // Senior join-epoch must be set.
         assertEq(tr.seniorJoinedAtEpoch(ASSET, ALICE), 1); // current epoch (0) + 1
@@ -247,7 +247,7 @@ contract TransmuterTest is Test {
     // -----------------------------------------------------------------
 
     function test_exitVault_seniorPostOnboarding() public {
-        _enter(ALICE, ASSET, false, 1_000e18);
+        _enter(ALICE, ASSET, false, 1000e18);
         bytes32[] memory a = new bytes32[](1);
         bool[] memory j = new bool[](1);
         uint256[] memory v = new uint256[](1);
@@ -260,7 +260,7 @@ contract TransmuterTest is Test {
     }
 
     function test_exitVault_revertsSeniorDuringOnboarding() public {
-        _enter(ALICE, ASSET, false, 1_000e18);
+        _enter(ALICE, ASSET, false, 1000e18);
         collateral.setOnboarding(ASSET, true);
         bytes32[] memory a = new bytes32[](1);
         bool[] memory j = new bool[](1);
@@ -363,9 +363,7 @@ contract TransmuterTest is Test {
         vm.prank(ALICE);
         tr.claimRefill(ASSET);
         assertEq(
-            cdt.balanceOf(ALICE) - aliceBefore,
-            escrowBefore,
-            "C6: senior claimant received the FULL reserved escrow"
+            cdt.balanceOf(ALICE) - aliceBefore, escrowBefore, "C6: senior claimant received the FULL reserved escrow"
         );
     }
 
@@ -387,14 +385,14 @@ contract TransmuterTest is Test {
     // -----------------------------------------------------------------
 
     function test_absorbFromJunior_happy() public {
-        _enter(ALICE, ASSET, true, 1_000e18);
+        _enter(ALICE, ASSET, true, 1000e18);
         vm.prank(CDP);
         uint256 absorbed = tr.absorbFromJunior(ASSET, 400e18);
         assertEq(absorbed, 400e18);
         // total_staked dropped, vault_token_supply unchanged.
         (uint256 vts, uint256 stake) = tr.trancheStates(ASSET, true);
         assertEq(stake, 600e18);
-        assertEq(vts, 1_000e18);
+        assertEq(vts, 1000e18);
     }
 
     function test_absorbFromJunior_drainedReturnsCapped() public {
@@ -423,7 +421,7 @@ contract TransmuterTest is Test {
     // -----------------------------------------------------------------
 
     function test_absorbFromSenior_noResidual() public {
-        _enter(ALICE, ASSET, false, 1_000e18);
+        _enter(ALICE, ASSET, false, 1000e18);
         vm.prank(CDP);
         (uint256 absorbed, uint256 residual) = tr.absorbFromSenior(ASSET, 400e18);
         assertEq(absorbed, 400e18);
@@ -773,13 +771,7 @@ contract TransmuterTest is Test {
         vm.prank(OWNER);
         tr.updateOperationalConfig(2e16, 1e16, true, 2e17, 5e16, 14 days, 2 days);
         (
-            ,
-            ,
-            ,
-            ,
-            ,
-            ,
-            ,
+            ,,,,,,,
             uint256 usageFee,
             uint256 affFee,
             bool sendSwapFee,
@@ -800,15 +792,7 @@ contract TransmuterTest is Test {
     function test_updateOperationalConfig_revertsCaps() public {
         vm.prank(OWNER);
         vm.expectRevert();
-        tr.updateOperationalConfig(
-            MembraneConstants.MAX_USAGE_FEE + 1,
-            0,
-            false,
-            0,
-            0,
-            14 days,
-            2 days
-        );
+        tr.updateOperationalConfig(MembraneConstants.MAX_USAGE_FEE + 1, 0, false, 0, 0, 14 days, 2 days);
     }
 
     function test_updateOperationalConfig_revertsSwitchingFloor() public {
@@ -1173,18 +1157,14 @@ contract TransmuterTest is Test {
     function test_updateOperationalConfig_revertsRevDistPct() public {
         vm.prank(OWNER);
         vm.expectRevert(Transmuter.RevDistPctAboveCap.selector);
-        tr.updateOperationalConfig(
-            0, 0, false, MembraneConstants.MAX_REVDIST_PERCENTAGE + 1, 0, 14 days, 2 days
-        );
+        tr.updateOperationalConfig(0, 0, false, MembraneConstants.MAX_REVDIST_PERCENTAGE + 1, 0, 14 days, 2 days);
     }
 
     /// @notice Hits updateOperationalConfig L976 — MaxMgtFeeAboveCap.
     function test_updateOperationalConfig_revertsMaxMgtFee() public {
         vm.prank(OWNER);
         vm.expectRevert(Transmuter.MaxMgtFeeAboveCap.selector);
-        tr.updateOperationalConfig(
-            0, 0, false, 0, MembraneConstants.MAX_MAX_MGT_FEE + 1, 14 days, 2 days
-        );
+        tr.updateOperationalConfig(0, 0, false, 0, MembraneConstants.MAX_MAX_MGT_FEE + 1, 14 days, 2 days);
     }
 
     /// @notice Hits _applyConfigChange L994 — zero-address guard on cdp.
@@ -1307,9 +1287,7 @@ contract TransmuterTest is Test {
         remV[0] = 50e18;
 
         vm.prank(ALICE);
-        vm.expectRevert(
-            abi.encodeWithSelector(Transmuter.RateAssuranceFailed.selector, ASSET, false)
-        );
+        vm.expectRevert(abi.encodeWithSelector(Transmuter.RateAssuranceFailed.selector, ASSET, false));
         tr.requestTrancheUpdate(ALICE, addA, addJ, addV, remA, remJ, remV);
     }
 
@@ -1530,7 +1508,7 @@ contract TransmuterTest is Test {
     ///         applied. Fee accumulates in undistributedFees (send_swap_fee=false).
     function test_transmute_pairedToCdt_chargesUsageFee() public {
         // Default usage_fee = 1e16 (1%). send_swap_fee = false. Seed CDT.
-        _seedCdt(1_000e18);
+        _seedCdt(1000e18);
 
         vm.startPrank(ALICE);
         paired.approve(address(tr), 100e18);
@@ -1543,14 +1521,14 @@ contract TransmuterTest is Test {
         // the full 100e18 of paired).
         assertEq(paired.balanceOf(address(tr)), 100e18);
         // CDT went out: 99 to ALICE (the contract's 1_000 seed minus 99).
-        assertEq(cdt.balanceOf(address(tr)), 1_000e18 - 99e18);
+        assertEq(cdt.balanceOf(address(tr)), 1000e18 - 99e18);
         // Fee accumulated in pendingPairedRevenue (fee was charged in paired).
         assertEq(tr.pendingPairedRevenue(), 1e18);
     }
 
     /// @notice CDT→paired direction is restricted to CDP or self.
     function test_transmute_cdtToPairedRestrictedToCdp() public {
-        _seedPaired(1_000e18);
+        _seedPaired(1000e18);
         vm.startPrank(ALICE);
         cdt.approve(address(tr), 100e18);
         vm.expectRevert(Transmuter.CdtToPairedRestricted.selector);
@@ -1560,7 +1538,7 @@ contract TransmuterTest is Test {
 
     /// @notice CDP-as-caller bypasses CDT-to-paired restriction.
     function test_transmute_cdpCdtToPairedAllowed() public {
-        _seedPaired(1_000e18);
+        _seedPaired(1000e18);
         // Give CDP CDT and approve.
         vm.prank(OWNER);
         cdt.mint(CDP, 100e18);
@@ -1576,7 +1554,7 @@ contract TransmuterTest is Test {
 
     /// @notice Allowlisted user pays no fee.
     function test_transmute_allowlistedSkipsFee() public {
-        _seedCdt(1_000e18);
+        _seedCdt(1000e18);
         vm.prank(OWNER);
         tr.setSwapAllowlisted(ALICE, true);
 
@@ -1590,7 +1568,7 @@ contract TransmuterTest is Test {
 
     /// @notice transmute appends history + rolls volume window.
     function test_transmute_recordsHistoryAndVolume() public {
-        _seedCdt(1_000e18);
+        _seedCdt(1000e18);
         vm.startPrank(ALICE);
         paired.approve(address(tr), 50e18);
         tr.transmute(false, 50e18, ALICE);
@@ -1743,10 +1721,7 @@ contract TransmuterTest is Test {
         // newRatio = 260/310 (floor-truncated), target 0.5, leeway 0.1.
         vm.expectRevert(
             abi.encodeWithSelector(
-                Transmuter.DepositMisaligned.selector,
-                uint256(260e18) * 1e18 / 310e18,
-                0.5e18,
-                0.1e18
+                Transmuter.DepositMisaligned.selector, uint256(260e18) * 1e18 / 310e18, 0.5e18, 0.1e18
             )
         );
         tr.enterVault(CAROL, 200e18, 0, a, j, v, bytes32(0));
@@ -1793,10 +1768,7 @@ contract TransmuterTest is Test {
         // 10.4/200.4 with the 100-paired deposit.
         vm.expectRevert(
             abi.encodeWithSelector(
-                Transmuter.DepositMisaligned.selector,
-                uint256(10.4e18) * 1e18 / 200.4e18,
-                0.5e18,
-                0.1e18
+                Transmuter.DepositMisaligned.selector, uint256(10.4e18) * 1e18 / 200.4e18, 0.5e18, 0.1e18
             )
         );
         tr.enterVault(CAROL, 0, 100e18, a, j, v, bytes32(0));
@@ -1906,11 +1878,7 @@ contract TransmuterTest is Test {
         assertEq(tr.undistributedFees(), amount, "pot seed failed");
     }
 
-    function _one(bytes32 asset, bool junior)
-        internal
-        pure
-        returns (bytes32[] memory a, bool[] memory j)
-    {
+    function _one(bytes32 asset, bool junior) internal pure returns (bytes32[] memory a, bool[] memory j) {
         a = new bytes32[](1);
         j = new bool[](1);
         a[0] = asset;
@@ -2109,7 +2077,9 @@ contract TransmuterTest is Test {
         bytes32[] memory a = new bytes32[](1);
         bool[] memory j = new bool[](1);
         uint256[] memory v = new uint256[](1);
-        a[0] = ASSET; j[0] = true; v[0] = 50e18;
+        a[0] = ASSET;
+        j[0] = true;
+        v[0] = 50e18;
 
         // No intent → revert.
         vm.prank(ALICE);
@@ -2142,7 +2112,9 @@ contract TransmuterTest is Test {
         bytes32[] memory a = new bytes32[](1);
         bool[] memory j = new bool[](1);
         uint256[] memory v = new uint256[](1);
-        a[0] = ASSET; j[0] = true; v[0] = 50e18;
+        a[0] = ASSET;
+        j[0] = true;
+        v[0] = 50e18;
         vm.prank(ALICE);
         tr.exitVault(ALICE, ALICE, a, j, v, Transmuter.WithdrawAs.PROPORTIONAL);
 
@@ -2159,7 +2131,9 @@ contract TransmuterTest is Test {
         bytes32[] memory a = new bytes32[](1);
         bool[] memory j = new bool[](1);
         uint256[] memory v = new uint256[](1);
-        a[0] = ASSET; j[0] = true; v[0] = 50e18;
+        a[0] = ASSET;
+        j[0] = true;
+        v[0] = 50e18;
         vm.prank(CDP);
         tr.exitVault(ALICE, ALICE, a, j, v, Transmuter.WithdrawAs.PROPORTIONAL);
         assertEq(_juniorShares(ALICE, ASSET), 50e18);
@@ -2216,7 +2190,9 @@ contract TransmuterTest is Test {
         bytes32[] memory a = new bytes32[](1);
         bool[] memory j = new bool[](1);
         uint256[] memory v = new uint256[](1);
-        a[0] = ASSET; j[0] = false; v[0] = 50e18;
+        a[0] = ASSET;
+        j[0] = false;
+        v[0] = 50e18;
         vm.prank(ALICE);
         tr.exitVault(ALICE, ALICE, a, j, v, Transmuter.WithdrawAs.PROPORTIONAL);
         assertEq(tr.lastMaterializedEpoch(ALICE, ASSET), 1);
@@ -2265,7 +2241,9 @@ contract TransmuterTest is Test {
         bytes32[] memory a = new bytes32[](1);
         bool[] memory j = new bool[](1);
         uint256[] memory v = new uint256[](1);
-        a[0] = ASSET; j[0] = true; v[0] = 100e18;
+        a[0] = ASSET;
+        j[0] = true;
+        v[0] = 100e18;
         vm.startPrank(ALICE);
         cdt.approve(address(tr), 100e18);
         tr.enterVault(ALICE, 100e18, 0, a, j, v, aff);
@@ -2278,9 +2256,7 @@ contract TransmuterTest is Test {
         // the entire deposit as tranche backing.
         assertEq(cdt.balanceOf(BOB), bobBefore, "affiliate balance must not move");
         assertEq(aliceBefore - cdt.balanceOf(ALICE), 100e18, "depositor pays exactly the deposit");
-        assertEq(
-            cdt.balanceOf(address(tr)) - trBefore, 100e18, "the full deposit stays as tranche backing"
-        );
+        assertEq(cdt.balanceOf(address(tr)) - trBefore, 100e18, "the full deposit stays as tranche backing");
 
         // Conservation: the whole deposit is credited to the tranche, so
         // nothing was ever available to pay an affiliate out of.
@@ -2303,7 +2279,9 @@ contract TransmuterTest is Test {
         bytes32[] memory a = new bytes32[](1);
         bool[] memory j = new bool[](1);
         uint256[] memory v = new uint256[](1);
-        a[0] = ASSET; j[0] = true; v[0] = 100e18;
+        a[0] = ASSET;
+        j[0] = true;
+        v[0] = 100e18;
 
         vm.startPrank(ALICE);
         cdt.approve(address(tr), 100e18);
@@ -2316,8 +2294,7 @@ contract TransmuterTest is Test {
         for (uint256 i = 0; i < logs.length; i++) {
             if (logs[i].topics.length == 0) continue;
             assertTrue(
-                logs[i].topics[0] != legacyTopic,
-                "enterVault announced an affiliate payment that never happened"
+                logs[i].topics[0] != legacyTopic, "enterVault announced an affiliate payment that never happened"
             );
             if (logs[i].topics[0] == keccak256("AffiliateRegistered(address,address,uint256)")) {
                 sawRegistered = true;
@@ -2336,7 +2313,9 @@ contract TransmuterTest is Test {
         bytes32[] memory a = new bytes32[](1);
         bool[] memory j = new bool[](1);
         uint256[] memory v = new uint256[](1);
-        a[0] = ASSET; j[0] = false; v[0] = 40e18;
+        a[0] = ASSET;
+        j[0] = false;
+        v[0] = 40e18;
         vm.prank(ALICE);
         tr.exitVault(ALICE, ALICE, a, j, v, Transmuter.WithdrawAs.PROPORTIONAL);
         assertEq(tr.userPrincipalBase(ALICE), 60e18);
@@ -2352,7 +2331,9 @@ contract TransmuterTest is Test {
         bytes32[] memory a = new bytes32[](1);
         bool[] memory j = new bool[](1);
         uint256[] memory v = new uint256[](1);
-        a[0] = ASSET; j[0] = false; v[0] = 100e18;
+        a[0] = ASSET;
+        j[0] = false;
+        v[0] = 100e18;
         vm.prank(ALICE);
         tr.exitVault(ALICE, ALICE, a, j, v, Transmuter.WithdrawAs.PROPORTIONAL);
         assertEq(tr.seniorJoinedAtEpoch(ASSET, ALICE), 0);
@@ -2386,7 +2367,7 @@ contract TransmuterTest is Test {
         tr.setDeploymentVenue(ALICE, true);
         vm.prank(OWNER);
         tr.setSwapAllowlisted(ALICE, true); // skip fee branch
-        _seedPaired(1_000e18);
+        _seedPaired(1000e18);
         vm.prank(OWNER);
         cdt.mint(ALICE, 100e18); // top-up
         vm.startPrank(ALICE);
@@ -2423,7 +2404,7 @@ contract TransmuterTest is Test {
     ///         stake to repay CDP debt without an exit + re-call round-trip.
     function test_repayUserDebt_DebitsUserAndRepaysCdp() public {
         // [STEP 1: deposit so the user has senior tranche stake.]
-        _enter(ALICE, ASSET, false, 1_000e18);
+        _enter(ALICE, ASSET, false, 1000e18);
 
         // [STEP 2: wire a CDP-repay mock at config.cdp_contract that pulls
         //          CDT via transferFrom. Use updateConfigChange flow to set
@@ -2450,16 +2431,8 @@ contract TransmuterTest is Test {
         // sharesToBurn == cdtAmount):
         assertEq(sharesPre - sharesPost, 200e18, "200 shares burned");
         // CDP pulled CDT from the Transmuter.
-        assertEq(
-            cdtPreContract - cdt.balanceOf(address(tr)),
-            200e18,
-            "Transmuter spent 200 CDT"
-        );
-        assertEq(
-            cdt.balanceOf(address(mockCdp)) - cdtPreMock,
-            200e18,
-            "CDP mock received 200 CDT"
-        );
+        assertEq(cdtPreContract - cdt.balanceOf(address(tr)), 200e18, "Transmuter spent 200 CDT");
+        assertEq(cdt.balanceOf(address(mockCdp)) - cdtPreMock, 200e18, "CDP mock received 200 CDT");
         // CDP mock recorded the repay call.
         assertEq(mockCdp.lastPositionId(), 7);
         assertEq(mockCdp.lastOwner(), ALICE);
@@ -2484,7 +2457,7 @@ contract TransmuterTest is Test {
     ///         shares through a transfer.
     function test_transferDepositOwnership_PreservesEpoch() public {
         // [STEP 1: ALICE enters at epoch 0 → seniorJoinedAtEpoch = 1.]
-        _enter(ALICE, ASSET, false, 1_000e18);
+        _enter(ALICE, ASSET, false, 1000e18);
         uint256 senderJoinPre = tr.seniorJoinedAtEpoch(ASSET, ALICE);
         assertEq(senderJoinPre, 1, "Sender joined at epoch 1");
 
@@ -2505,7 +2478,7 @@ contract TransmuterTest is Test {
         // First top-up ALICE's senior so there's still stake after the slash.
         // (absorbFromSenior with > total_staked drains ALL stake; we don't
         // want to fully zero her share for the transfer step.)
-        _enter(ALICE, ASSET, false, 2_000e18); // total senior = 3000e18
+        _enter(ALICE, ASSET, false, 2000e18); // total senior = 3000e18
         // Trigger a haircut by absorbing > current senior stake.
         (, uint256 seniorStaked) = tr.trancheStates(ASSET, false);
         vm.prank(CDP);
@@ -2569,18 +2542,14 @@ contract TransmuterTest is Test {
 
         vm.startPrank(ALICE);
         cdt.approve(address(tr), 100e18);
-        vm.expectRevert(
-            abi.encodeWithSelector(Transmuter.InvalidCollateralAsset.selector, unknown)
-        );
+        vm.expectRevert(abi.encodeWithSelector(Transmuter.InvalidCollateralAsset.selector, unknown));
         tr.enterVault(ALICE, 100e18, 0, a, j, v, bytes32(0));
         vm.stopPrank();
 
         // Same gate applies to addRevenue.
         vm.startPrank(ALICE);
         cdt.approve(address(tr), 1e18);
-        vm.expectRevert(
-            abi.encodeWithSelector(Transmuter.InvalidCollateralAsset.selector, unknown)
-        );
+        vm.expectRevert(abi.encodeWithSelector(Transmuter.InvalidCollateralAsset.selector, unknown));
         tr.addRevenue(unknown, false, 1e18);
         vm.stopPrank();
     }
@@ -2601,12 +2570,7 @@ contract MockCdpRepay {
         cdt = IERC20(cdt_);
     }
 
-    function repay(
-        uint256 positionId,
-        address positionOwner,
-        uint256 amount,
-        bytes32 borrowAsset
-    ) external {
+    function repay(uint256 positionId, address positionOwner, uint256 amount, bytes32 borrowAsset) external {
         lastPositionId = positionId;
         lastOwner = positionOwner;
         lastAmount = amount;
@@ -2639,13 +2603,18 @@ contract MockCapController is ICapController {
         return cap;
     }
 
-    function getStateView() external view override returns (
-        uint256 currentCap,
-        uint256 externalRatioFastTWAP,
-        uint256 externalRatioBaselineTWAP,
-        uint256 lastUpdateTimestamp,
-        bool isActivated
-    ) {
+    function getStateView()
+        external
+        view
+        override
+        returns (
+            uint256 currentCap,
+            uint256 externalRatioFastTWAP,
+            uint256 externalRatioBaselineTWAP,
+            uint256 lastUpdateTimestamp,
+            bool isActivated
+        )
+    {
         return (cap, 0, 0, 0, true);
     }
 }
@@ -2689,7 +2658,7 @@ contract TransmuterPhase234Tests is TransmuterTest {
     function test_cdt_side_tracking_pure_cdt_deposit() public {
         // Fund ALICE with CDT only
         vm.prank(OWNER);
-        cdt.mint(ALICE, 5_000e18);
+        cdt.mint(ALICE, 5000e18);
 
         // Deposit pure CDT (no paired)
         bytes32[] memory a = new bytes32[](1);
@@ -2697,15 +2666,15 @@ contract TransmuterPhase234Tests is TransmuterTest {
         uint256[] memory v = new uint256[](1);
         a[0] = ASSET;
         j[0] = true;
-        v[0] = 1_000e18;
+        v[0] = 1000e18;
 
         vm.startPrank(ALICE);
-        cdt.approve(address(tr), 1_000e18);
-        tr.enterVault(ALICE, 1_000e18, 0, a, j, v, bytes32(0));
+        cdt.approve(address(tr), 1000e18);
+        tr.enterVault(ALICE, 1000e18, 0, a, j, v, bytes32(0));
         vm.stopPrank();
 
         // Check that cdtSideTotal increased
-        assertEq(tr.cdtSideTotal(), 1_000e18);
+        assertEq(tr.cdtSideTotal(), 1000e18);
         assertEq(tr.pairedSideTotal(), 0);
     }
 
@@ -2716,16 +2685,16 @@ contract TransmuterPhase234Tests is TransmuterTest {
         uint256[] memory v = new uint256[](1);
         a[0] = ASSET;
         j[0] = true;
-        v[0] = 1_000e18;
+        v[0] = 1000e18;
 
         vm.startPrank(ALICE);
-        paired.approve(address(tr), 1_000e18);
-        tr.enterVault(ALICE, 0, 1_000e18, a, j, v, bytes32(0));
+        paired.approve(address(tr), 1000e18);
+        tr.enterVault(ALICE, 0, 1000e18, a, j, v, bytes32(0));
         vm.stopPrank();
 
         // Check that pairedSideTotal increased, cdtSideTotal stays 0
         assertEq(tr.cdtSideTotal(), 0);
-        assertEq(tr.pairedSideTotal(), 1_000e18);
+        assertEq(tr.pairedSideTotal(), 1000e18);
     }
 
     function test_cdt_side_tracking_mixed_deposit() public {
@@ -2735,7 +2704,7 @@ contract TransmuterPhase234Tests is TransmuterTest {
         uint256[] memory v = new uint256[](1);
         a[0] = ASSET;
         j[0] = true;
-        v[0] = 1_000e18;
+        v[0] = 1000e18;
 
         vm.startPrank(ALICE);
         cdt.approve(address(tr), 600e18);
@@ -2759,8 +2728,8 @@ contract TransmuterPhase234Tests is TransmuterTest {
         bool[] memory j = new bool[](1);
         uint256[] memory v = new uint256[](1);
         a[0] = ASSET;
-        j[0] = false;  // senior tranche
-        v[0] = 1_000e18;
+        j[0] = false; // senior tranche
+        v[0] = 1000e18;
 
         vm.startPrank(ALICE);
         cdt.approve(address(tr), 600e18);
@@ -2771,20 +2740,20 @@ contract TransmuterPhase234Tests is TransmuterTest {
         // Verify state after deposit
         assertEq(tr.cdtSideTotal(), 600e18);
         assertEq(tr.pairedSideTotal(), 400e18);
-        (uint256 stake, ) = tr.trancheStates(ASSET, false);
-        assertEq(stake, 1_000e18);
+        (uint256 stake,) = tr.trancheStates(ASSET, false);
+        assertEq(stake, 1000e18);
 
         // Full exit (senior)
         vm.startPrank(ALICE);
         uint256[] memory exitAmounts = new uint256[](1);
-        exitAmounts[0] = 1_000e18;
+        exitAmounts[0] = 1000e18;
         tr.exitVault(ALICE, ALICE, a, j, exitAmounts, Transmuter.WithdrawAs.PROPORTIONAL);
         vm.stopPrank();
 
         // After full exit, tallies should be 0
         assertEq(tr.cdtSideTotal(), 0);
         assertEq(tr.pairedSideTotal(), 0);
-        (stake, ) = tr.trancheStates(ASSET, false);
+        (stake,) = tr.trancheStates(ASSET, false);
         assertEq(stake, 0);
     }
 
@@ -2794,8 +2763,8 @@ contract TransmuterPhase234Tests is TransmuterTest {
         bool[] memory j = new bool[](1);
         uint256[] memory v = new uint256[](1);
         a[0] = ASSET;
-        j[0] = false;  // senior tranche
-        v[0] = 1_000e18;
+        j[0] = false; // senior tranche
+        v[0] = 1000e18;
 
         vm.startPrank(ALICE);
         cdt.approve(address(tr), 600e18);
@@ -2817,11 +2786,11 @@ contract TransmuterPhase234Tests is TransmuterTest {
         uint256 cdtAfter = tr.cdtSideTotal();
         uint256 pairedAfter = tr.pairedSideTotal();
 
-        assertEq(cdtAfter, (cdtBefore * 60) / 100);  // 600 * 60% = 360
-        assertEq(pairedAfter, (pairedBefore * 60) / 100);  // 400 * 60% = 240
+        assertEq(cdtAfter, (cdtBefore * 60) / 100); // 600 * 60% = 360
+        assertEq(pairedAfter, (pairedBefore * 60) / 100); // 400 * 60% = 240
 
         // Verify tallies still sum to remaining stake
-        (uint256 stake, ) = tr.trancheStates(ASSET, false);
+        (uint256 stake,) = tr.trancheStates(ASSET, false);
         assertEq(cdtAfter + pairedAfter, stake);
     }
 
@@ -2831,8 +2800,8 @@ contract TransmuterPhase234Tests is TransmuterTest {
         bool[] memory j = new bool[](1);
         uint256[] memory v = new uint256[](1);
         a[0] = ASSET;
-        j[0] = false;  // senior
-        v[0] = 1_000e18;
+        j[0] = false; // senior
+        v[0] = 1000e18;
 
         vm.startPrank(ALICE);
         cdt.approve(address(tr), 600e18);
@@ -2862,10 +2831,10 @@ contract TransmuterPhase234Tests is TransmuterTest {
         bool[] memory j = new bool[](1);
         uint256[] memory v = new uint256[](1);
         a[0] = ASSET;
-        j[0] = false;  // senior
+        j[0] = false; // senior
 
         // First deposit: 600 CDT + 400 paired
-        v[0] = 1_000e18;
+        v[0] = 1000e18;
         vm.startPrank(ALICE);
         cdt.approve(address(tr), 600e18);
         paired.approve(address(tr), 400e18);
@@ -2894,14 +2863,14 @@ contract TransmuterPhase234Tests is TransmuterTest {
         bool[] memory j = new bool[](1);
         uint256[] memory v = new uint256[](1);
         a[0] = ASSET;
-        j[0] = false;  // senior
+        j[0] = false; // senior
 
         // Deposit: plenty of both CDT and paired
-        v[0] = 1_000e18;
+        v[0] = 1000e18;
         vm.startPrank(ALICE);
-        cdt.approve(address(tr), 1_000e18);
+        cdt.approve(address(tr), 1000e18);
         paired.approve(address(tr), 0);
-        tr.enterVault(ALICE, 1_000e18, 0, a, j, v, bytes32(0));
+        tr.enterVault(ALICE, 1000e18, 0, a, j, v, bytes32(0));
         vm.stopPrank();
 
         uint256 cdtBefore = cdt.balanceOf(ALICE);
@@ -2923,8 +2892,8 @@ contract TransmuterPhase234Tests is TransmuterTest {
         bool[] memory j = new bool[](1);
         uint256[] memory v = new uint256[](1);
         a[0] = ASSET;
-        j[0] = false;  // senior tranche
-        v[0] = 1_000e18;
+        j[0] = false; // senior tranche
+        v[0] = 1000e18;
 
         vm.startPrank(ALICE);
         cdt.approve(address(tr), 600e18);
@@ -2935,7 +2904,7 @@ contract TransmuterPhase234Tests is TransmuterTest {
         // Exit with PROPORTIONAL mode
         vm.startPrank(ALICE);
         uint256[] memory exitAmounts = new uint256[](1);
-        exitAmounts[0] = 1_000e18;
+        exitAmounts[0] = 1000e18;
         tr.exitVault(ALICE, ALICE, a, j, exitAmounts, Transmuter.WithdrawAs.PROPORTIONAL);
         vm.stopPrank();
 
@@ -2954,7 +2923,7 @@ contract TransmuterPhase234Tests is TransmuterTest {
         bool[] memory j = new bool[](1);
         uint256[] memory v = new uint256[](1);
         a[0] = ASSET;
-        j[0] = false;  // senior tranche
+        j[0] = false; // senior tranche
         v[0] = 500e18;
 
         vm.startPrank(ALICE);
@@ -2980,7 +2949,7 @@ contract TransmuterPhase234Tests is TransmuterTest {
         bool[] memory j = new bool[](1);
         uint256[] memory v = new uint256[](1);
         a[0] = ASSET;
-        j[0] = false;  // senior tranche
+        j[0] = false; // senior tranche
         v[0] = 500e18;
 
         vm.startPrank(ALICE);
@@ -3009,7 +2978,7 @@ contract TransmuterPhase234Tests is TransmuterTest {
         bool[] memory j = new bool[](1);
         uint256[] memory v = new uint256[](1);
         a[0] = ASSET;
-        j[0] = false;  // senior tranche
+        j[0] = false; // senior tranche
         v[0] = cdtAmount + pairedAmount;
 
         // Deposit random amounts
@@ -3024,7 +2993,7 @@ contract TransmuterPhase234Tests is TransmuterTest {
         assertApproxEqAbs(tr.pairedSideTotal(), pairedAmount, 1);
 
         // Invariant: tallies sum to total stake
-        (uint256 sStake, ) = tr.trancheStates(ASSET, false);
+        (uint256 sStake,) = tr.trancheStates(ASSET, false);
         assertApproxEqAbs(tr.cdtSideTotal() + tr.pairedSideTotal(), sStake, 1);
     }
 
@@ -3193,9 +3162,7 @@ contract TransmuterPhase234Tests is TransmuterTest {
 
         assertEq(_seniorShares(CAROL, ASSET), vt, "F4: shares survived the rejected exit");
         assertGe(
-            cdt.balanceOf(address(tr)),
-            escrowBefore,
-            "F4/C6: escrow still physically backed after the rejected exit"
+            cdt.balanceOf(address(tr)), escrowBefore, "F4/C6: escrow still physically backed after the rejected exit"
         );
         assertEq(tr.seniorRefillEscrow(), escrowBefore, "escrow counter untouched");
     }
@@ -3244,8 +3211,7 @@ contract TransmuterPhase234Tests is TransmuterTest {
     ///      `cdtFree >= stake` and every branch takes its CDT-first arm — so
     ///      all three are covered rather than just the sharpest.
     function _assertZeroPairedExitWorks(Transmuter.WithdrawAs mode) internal {
-        Transmuter trZero =
-            new Transmuter(OWNER, GOV, _defaultConfig(), IERC20(address(cdt)), IERC20(address(0)));
+        Transmuter trZero = new Transmuter(OWNER, GOV, _defaultConfig(), IERC20(address(cdt)), IERC20(address(0)));
         // NB: read the role id BEFORE the prank — `vm.prank` targets the next
         // CALL, and `cdt.BURNER_ROLE()` would otherwise consume it.
         bytes32 burner = cdt.BURNER_ROLE();
@@ -3680,14 +3646,9 @@ contract TransmuterPhase234Tests is TransmuterTest {
         vm.stopPrank();
     }
 
-    function _enterOn(
-        Transmuter t,
-        address user,
-        bytes32 asset,
-        bool junior,
-        uint256 amount,
-        bytes32 affiliate
-    ) internal {
+    function _enterOn(Transmuter t, address user, bytes32 asset, bool junior, uint256 amount, bytes32 affiliate)
+        internal
+    {
         bytes32[] memory a = new bytes32[](1);
         bool[] memory j = new bool[](1);
         uint256[] memory v = new uint256[](1);
@@ -3724,9 +3685,9 @@ contract TransmuterPhase234Tests is TransmuterTest {
         vm.prank(OWNER);
         t.setPointsSystem(address(mp));
 
-        _enterOn(t, ALICE, ASSET, false, 1_000e18, bytes32(0)); // basis 1000, shares 1000
+        _enterOn(t, ALICE, ASSET, false, 1000e18, bytes32(0)); // basis 1000, shares 1000
         _addRevenueOn(t, ASSET, false, 200e18); // rate 1.2 (stake 1200 / supply 1000)
-        _exitSeniorOn(t, ALICE, ASSET, 1_000e18); // stake 1200, basisOut 1000, realized 200
+        _exitSeniorOn(t, ALICE, ASSET, 1000e18); // stake 1200, basisOut 1000, realized 200
 
         assertEq(mp.lenderRevenue(ALICE), 200e18, "depositor Lender weight == appreciation");
         assertEq(t.costBasis(ALICE, ASSET, false), 0, "basis fully consumed on full exit");
@@ -3740,9 +3701,9 @@ contract TransmuterPhase234Tests is TransmuterTest {
         t.setPointsSystem(address(mp));
 
         // Enter registers AFF as ALICE's affiliate (fee snapshotted at 2%).
-        _enterOn(t, ALICE, ASSET, false, 1_000e18, bytes32(uint256(uint160(AFF))));
+        _enterOn(t, ALICE, ASSET, false, 1000e18, bytes32(uint256(uint160(AFF))));
         _addRevenueOn(t, ASSET, false, 200e18);
-        _exitSeniorOn(t, ALICE, ASSET, 1_000e18);
+        _exitSeniorOn(t, ALICE, ASSET, 1000e18);
 
         assertEq(mp.lenderRevenue(ALICE), 200e18, "depositor gets full realized gain");
         assertEq(mp.affiliateLender(AFF), 4e18, "affiliate gets realized * 2%");
@@ -3754,9 +3715,9 @@ contract TransmuterPhase234Tests is TransmuterTest {
         vm.prank(OWNER);
         t.setPointsSystem(address(mp));
 
-        _enterOn(t, ALICE, ASSET, false, 1_000e18, bytes32(0));
+        _enterOn(t, ALICE, ASSET, false, 1000e18, bytes32(0));
         // No revenue -> flat share price -> zero realized.
-        _exitSeniorOn(t, ALICE, ASSET, 1_000e18);
+        _exitSeniorOn(t, ALICE, ASSET, 1000e18);
 
         assertEq(mp.lenderRevenue(ALICE), 0, "no appreciation -> no award");
         assertEq(t.costBasis(ALICE, ASSET, false), 0, "basis still zeroed on full exit");
@@ -3768,16 +3729,16 @@ contract TransmuterPhase234Tests is TransmuterTest {
         MockPoints mpA = new MockPoints();
         vm.prank(OWNER);
         tA.setPointsSystem(address(mpA));
-        _enterOn(tA, ALICE, ASSET, false, 1_000e18, bytes32(0));
+        _enterOn(tA, ALICE, ASSET, false, 1000e18, bytes32(0));
         _addRevenueOn(tA, ASSET, false, 200e18);
-        _exitSeniorOn(tA, ALICE, ASSET, 1_000e18);
+        _exitSeniorOn(tA, ALICE, ASSET, 1000e18);
 
         // Two-step: 400 then 600, same starting state.
         Transmuter tB = _deployTrWithFee(0);
         MockPoints mpB = new MockPoints();
         vm.prank(OWNER);
         tB.setPointsSystem(address(mpB));
-        _enterOn(tB, ALICE, ASSET, false, 1_000e18, bytes32(0));
+        _enterOn(tB, ALICE, ASSET, false, 1000e18, bytes32(0));
         _addRevenueOn(tB, ASSET, false, 200e18);
         _exitSeniorOn(tB, ALICE, ASSET, 400e18); // realized 80
         _exitSeniorOn(tB, ALICE, ASSET, 600e18); // realized 120
@@ -3791,9 +3752,9 @@ contract TransmuterPhase234Tests is TransmuterTest {
         Transmuter t = _deployTrWithFee(0); // points never wired
         uint256 balBefore = cdt.balanceOf(ALICE);
 
-        _enterOn(t, ALICE, ASSET, false, 1_000e18, bytes32(0));
+        _enterOn(t, ALICE, ASSET, false, 1000e18, bytes32(0));
         _addRevenueOn(t, ASSET, false, 200e18);
-        _exitSeniorOn(t, ALICE, ASSET, 1_000e18);
+        _exitSeniorOn(t, ALICE, ASSET, 1000e18);
 
         // Exit works and pays out the appreciated stake; basis still tracked.
         assertEq(cdt.balanceOf(ALICE), balBefore + 200e18, "ALICE net +200 appreciation in CDT");
@@ -3808,12 +3769,12 @@ contract TransmuterPhase234Tests is TransmuterTest {
         vm.prank(OWNER);
         t.setPointsSystem(address(mp));
 
-        _enterOn(t, ALICE, ASSET, false, 1_000e18, bytes32(uint256(uint160(AFF))));
+        _enterOn(t, ALICE, ASSET, false, 1000e18, bytes32(uint256(uint160(AFF))));
         _addRevenueOn(t, ASSET, false, 200e18);
         uint256 balBefore = cdt.balanceOf(ALICE);
-        _exitSeniorOn(t, ALICE, ASSET, 1_000e18); // must NOT brick despite points reverting
+        _exitSeniorOn(t, ALICE, ASSET, 1000e18); // must NOT brick despite points reverting
 
-        assertEq(cdt.balanceOf(ALICE), balBefore + 1_200e18, "exit paid out full stake");
+        assertEq(cdt.balanceOf(ALICE), balBefore + 1200e18, "exit paid out full stake");
         assertEq(mp.lenderRevenue(ALICE), 0, "reverting sink recorded nothing");
         assertEq(mp.affiliateLender(AFF), 0, "reverting sink recorded nothing");
         assertEq(t.costBasis(ALICE, ASSET, false), 0, "basis still consumed");
@@ -3831,22 +3792,46 @@ contract TransmuterPhase234Tests is TransmuterTest {
     ///      and BOB each stake 1000 senior; +200 revenue on S = 2000
     ///      (dY = 0.1). ALICE tithes her full 100 gain: D = 100e18,
     ///      rho-num = 2300e18. BOB claim 1150e18; ALICE 1050e18.
-    function _titheFixture()
-        internal
-        returns (Transmuter t, MockPoints mp, SacrificeLedger led)
-    {
+    function _titheFixture() internal returns (Transmuter t, MockPoints mp, SacrificeLedger led) {
         t = _deployTrWithFee(0);
         mp = new MockPoints();
         led = new SacrificeLedger(); // this test contract is the deployer
+        led.initialize(address(t), address(mp));
         vm.startPrank(OWNER);
         t.setPointsSystem(address(mp));
         t.setSacrificeLedger(address(led));
         vm.stopPrank();
-        led.initialize(address(t), address(mp));
         mp.setSacrifice(ALICE, PointsSystem.Class.Lender, 1e18);
-        _enterOn(t, ALICE, ASSET, false, 1_000e18, bytes32(0)); // touch syncs r
-        _enterOn(t, BOB, ASSET, false, 1_000e18, bytes32(0));
+        _enterOn(t, ALICE, ASSET, false, 1000e18, bytes32(0)); // touch syncs r
+        _enterOn(t, BOB, ASSET, false, 1000e18, bytes32(0));
         _addRevenueOn(t, ASSET, false, 200e18);
+    }
+
+    function test_paidYieldMirrorExistingTransferAndExitHooksPreserveOwnership() public {
+        (Transmuter t,, SacrificeLedger led) = _titheFixture();
+        vm.prank(address(t));
+        led.recordPaidLenderYield(ASSET, false, 200e18);
+
+        vm.prank(ALICE);
+        t.transferDepositOwnership(ALICE, CAROL, ASSET, false, 400e18);
+        vm.prank(address(t));
+        led.recordPaidLenderYield(ASSET, false, 200e18);
+
+        _exitSeniorOn(t, ALICE, ASSET, 600e18);
+        vm.prank(address(t));
+        led.recordPaidLenderYield(ASSET, false, 140e18);
+
+        (uint256 alice,,,,,) = led.paidLenderYieldOf(ALICE, ASSET, false);
+        (uint256 bob,,,,,) = led.paidLenderYieldOf(BOB, ASSET, false);
+        (uint256 carol,,,,,) = led.paidLenderYieldOf(CAROL, ASSET, false);
+        assertEq(alice, 160e18, "exiter retains pre-exit ownership");
+        assertEq(bob, 300e18, "untouched lender owns every live interval");
+        assertEq(carol, 80e18, "receiver owns only post-transfer intervals");
+
+        (uint256 aliceMirror, uint256 supplyMirror) = led.historyBalances(ALICE, ASSET, false);
+        (uint256 authoritativeSupply,) = t.trancheStates(ASSET, false);
+        assertEq(aliceMirror, 0);
+        assertEq(supplyMirror, authoritativeSupply);
     }
 
     function test_tithe_keeperFreeBoost_noCrankNeeded() public {
@@ -3856,13 +3841,13 @@ contract TransmuterPhase234Tests is TransmuterTest {
         // rho immediately (the keeper-free property the redesign is for).
         assertEq(led.currentD(ASSET, false), 100e18, "D == ALICE's full tithed gain");
         uint256 balBefore = cdt.balanceOf(BOB);
-        _exitSeniorOn(t, BOB, ASSET, 1_000e18);
-        assertEq(cdt.balanceOf(BOB) - balBefore, 1_150e18, "BOB paid at rho = 2300/2000");
+        _exitSeniorOn(t, BOB, ASSET, 1000e18);
+        assertEq(cdt.balanceOf(BOB) - balBefore, 1150e18, "BOB paid at rho = 2300/2000");
 
         // ALICE (sacrificer) then exits with her net claim; pool drains to 0.
         uint256 aBefore = cdt.balanceOf(ALICE);
-        _exitSeniorOn(t, ALICE, ASSET, 1_000e18);
-        assertEq(cdt.balanceOf(ALICE) - aBefore, 1_050e18, "ALICE claim = 1150 - 100 tithe");
+        _exitSeniorOn(t, ALICE, ASSET, 1000e18);
+        assertEq(cdt.balanceOf(ALICE) - aBefore, 1050e18, "ALICE claim = 1150 - 100 tithe");
         (, uint256 st) = t.trancheStates(ASSET, false);
         assertEq(st, 0, "conservation: pool fully drained, zero dust (2-user case)");
     }
@@ -3872,36 +3857,35 @@ contract TransmuterPhase234Tests is TransmuterTest {
         // 1000e18; +400 revenue on S=3000. Tithe numbers (spec section 4,
         // scaled x10): non-sacrificer exit = 1177777777777777777666 +/- 2
         // wei in EVERY order; A = that minus D (133333333333333333000).
-        uint256 cExpect = 1177777777777777777666;
-        uint256 aExpect = 1044444444444444444666;
+        uint256 cExpect = 1_177_777_777_777_777_777_666;
+        uint256 aExpect = 1_044_444_444_444_444_444_666;
         for (uint256 o = 0; o < 2; o++) {
             Transmuter t = _deployTrWithFee(0);
             MockPoints mp = new MockPoints();
             SacrificeLedger led = new SacrificeLedger();
+            led.initialize(address(t), address(mp));
             vm.startPrank(OWNER);
             t.setPointsSystem(address(mp));
             t.setSacrificeLedger(address(led));
             vm.stopPrank();
-            led.initialize(address(t), address(mp));
             mp.setSacrifice(ALICE, PointsSystem.Class.Lender, 1e18);
-            _enterOn(t, ALICE, ASSET, false, 1_000e18, bytes32(0));
-            _enterOn(t, BOB, ASSET, false, 1_000e18, bytes32(0));
-            _enterOn(t, CAROL, ASSET, false, 1_000e18, bytes32(0));
+            _enterOn(t, ALICE, ASSET, false, 1000e18, bytes32(0));
+            _enterOn(t, BOB, ASSET, false, 1000e18, bytes32(0));
+            _enterOn(t, CAROL, ASSET, false, 1000e18, bytes32(0));
             _addRevenueOn(t, ASSET, false, 400e18);
 
             uint256 total;
-            address[3] memory order =
-                o == 0 ? [BOB, CAROL, ALICE] : [ALICE, CAROL, BOB];
+            address[3] memory order = o == 0 ? [BOB, CAROL, ALICE] : [ALICE, CAROL, BOB];
             for (uint256 i = 0; i < 3; i++) {
                 uint256 before = cdt.balanceOf(order[i]);
-                _exitSeniorOn(t, order[i], ASSET, 1_000e18);
+                _exitSeniorOn(t, order[i], ASSET, 1000e18);
                 uint256 paid = cdt.balanceOf(order[i]) - before;
                 total += paid;
                 uint256 expect = order[i] == ALICE ? aExpect : cExpect;
                 assertApproxEqAbs(paid, expect, 2, "per-user payout within dust window");
             }
             (, uint256 st) = t.trancheStates(ASSET, false);
-            assertEq(total + st, 3_400e18, "conservation exact: payouts + residual == credited");
+            assertEq(total + st, 3400e18, "conservation exact: payouts + residual == credited");
             assertLe(st, 2, "terminal dust bounded and pool-favoring");
         }
     }
@@ -3912,19 +3896,19 @@ contract TransmuterPhase234Tests is TransmuterTest {
         Transmuter t = _deployTrWithFee(0);
         MockPoints mp = new MockPoints();
         SacrificeLedger led = new SacrificeLedger();
+        led.initialize(address(t), address(mp));
         vm.startPrank(OWNER);
         t.setPointsSystem(address(mp));
         t.setSacrificeLedger(address(led));
         vm.stopPrank();
-        led.initialize(address(t), address(mp));
-        _enterOn(t, ALICE, ASSET, false, 1_000e18, bytes32(0));
-        _enterOn(t, BOB, ASSET, false, 1_000e18, bytes32(0));
+        _enterOn(t, ALICE, ASSET, false, 1000e18, bytes32(0));
+        _enterOn(t, BOB, ASSET, false, 1000e18, bytes32(0));
         _addRevenueOn(t, ASSET, false, 200e18);
 
         assertEq(led.currentD(ASSET, false), 0, "no sacrificers => D == 0");
         uint256 before = cdt.balanceOf(ALICE);
-        _exitSeniorOn(t, ALICE, ASSET, 1_000e18);
-        assertEq(cdt.balanceOf(ALICE) - before, 1_100e18, "legacy vt*T/S exactly");
+        _exitSeniorOn(t, ALICE, ASSET, 1000e18);
+        assertEq(cdt.balanceOf(ALICE) - before, 1100e18, "legacy vt*T/S exactly");
         assertEq(mp.lenderRevenue(ALICE), 100e18, "r=0 exit realization awards as before");
     }
 
@@ -3934,7 +3918,7 @@ contract TransmuterPhase234Tests is TransmuterTest {
         // Loss of half of T via the CDP bad-debt path (junior empty =>
         // full slash lands senior). k = 0.5: every claim halves, D halves.
         vm.prank(CDP);
-        t.assignBadDebt(ASSET, 1_100e18);
+        t.assignBadDebt(ASSET, 1100e18);
 
         assertEq(led.currentD(ASSET, false), 50e18, "D scaled by k = 1/2");
         (, uint256 bobClaim,) = t.previewSettledBalance(BOB, ASSET, false);
@@ -3945,12 +3929,12 @@ contract TransmuterPhase234Tests is TransmuterTest {
         // Clamp never binds: both exits succeed and drain the pool.
         uint256 total;
         uint256 b0 = cdt.balanceOf(BOB);
-        _exitSeniorOn(t, BOB, ASSET, 1_000e18);
+        _exitSeniorOn(t, BOB, ASSET, 1000e18);
         total += cdt.balanceOf(BOB) - b0;
         uint256 a0 = cdt.balanceOf(ALICE);
-        _exitSeniorOn(t, ALICE, ASSET, 1_000e18);
+        _exitSeniorOn(t, ALICE, ASSET, 1000e18);
         total += cdt.balanceOf(ALICE) - a0;
-        assertEq(total, 1_100e18, "conservation: payouts == T after loss");
+        assertEq(total, 1100e18, "conservation: payouts == T after loss");
     }
 
     function test_tithe_pointsFlushFullYieldShare_depositorOnly() public {
@@ -3959,22 +3943,21 @@ contract TransmuterPhase234Tests is TransmuterTest {
         // ALICE's exit flushes her FULL yield share (100e18) through the
         // ledger; the exit-realization award is SKIPPED for her (dedup —
         // wiring ruling), so exactly 100e18 lands, not 100 + 50.
-        _exitSeniorOn(t, ALICE, ASSET, 1_000e18);
+        _exitSeniorOn(t, ALICE, ASSET, 1000e18);
         assertEq(mp.lenderRevenue(ALICE), 100e18, "ledger flush only, no double award");
         assertEq(mp.affiliateLender(AFF), 0, "depositor-only per standing ruling");
 
         // BOB (r=0) keeps the exit-realization path: claim 1150, basis 1000.
-        _exitSeniorOn(t, BOB, ASSET, 1_000e18);
+        _exitSeniorOn(t, BOB, ASSET, 1000e18);
         assertEq(mp.lenderRevenue(BOB), 150e18, "r=0 exit realization intact");
     }
 
     function test_tithe_previewMatchesActualExit() public {
         (Transmuter t,,) = _titheFixture();
 
-        (uint256 vtBal, uint256 claim, uint256 burn) =
-            t.previewSettledBalance(ALICE, ASSET, false);
-        assertEq(vtBal, 1_000e18, "no burns: balance is the raw balance");
-        assertEq(claim, 1_050e18, "claim = vt*rho - d");
+        (uint256 vtBal, uint256 claim, uint256 burn) = t.previewSettledBalance(ALICE, ASSET, false);
+        assertEq(vtBal, 1000e18, "no burns: balance is the raw balance");
+        assertEq(claim, 1050e18, "claim = vt*rho - d");
         assertEq(burn, 0, "no pending burns exist in the tithe design");
 
         uint256 before = cdt.balanceOf(ALICE);
@@ -4005,7 +3988,7 @@ contract TransmuterPhase234Tests is TransmuterTest {
             total += cdt.balanceOf(us[i]) - before;
         }
         (, uint256 st) = t.trancheStates(ASSET, false);
-        assertEq(total + st, 2_200e18, "conservation exact across the transfer");
+        assertEq(total + st, 2200e18, "conservation exact across the transfer");
         assertLe(st, 2, "dust bounded");
     }
 
@@ -4036,11 +4019,11 @@ contract TransmuterPhase234Tests is TransmuterTest {
         Transmuter t = _deployTrWithFee(0);
         MockPoints mp = new MockPoints();
         SacrificeLedger led = new SacrificeLedger();
+        led.initialize(address(t), address(mp));
         vm.startPrank(OWNER);
         t.setPointsSystem(address(mp));
         t.setSacrificeLedger(address(led));
         vm.stopPrank();
-        led.initialize(address(t), address(mp));
 
         address[3] memory us = [ALICE, BOB, CAROL];
         uint256 credited;
@@ -4052,38 +4035,31 @@ contract TransmuterPhase234Tests is TransmuterTest {
             (uint256 supB, uint256 stB) = t.trancheStates(ASSET, false);
             uint256 rhoNumB = stB + led.currentD(ASSET, false);
             if (op < 35) {
-                uint256 amt = (uint256(keccak256(abi.encode(seed, i, "a"))) % 1_000 + 1) * 1e18;
+                uint256 amt = (uint256(keccak256(abi.encode(seed, i, "a"))) % 1000 + 1) * 1e18;
                 _enterOn(t, u, ASSET, false, amt, bytes32(0));
                 credited += amt;
             } else if (op < 55) {
                 (uint256 sup,) = t.trancheStates(ASSET, false);
                 if (sup > 0) {
-                    uint256 amt =
-                        (uint256(keccak256(abi.encode(seed, i, "y"))) % 500 + 1) * 1e18;
+                    uint256 amt = (uint256(keccak256(abi.encode(seed, i, "y"))) % 500 + 1) * 1e18;
                     _addRevenueOn(t, ASSET, false, amt);
                     credited += amt;
                 }
             } else if (op < 65) {
                 (, uint256 st) = t.trancheStates(ASSET, false);
                 if (st > 1e18) {
-                    uint256 loss = st * ((uint256(keccak256(abi.encode(seed, i, "l"))) % 60) + 1)
-                        / 100;
+                    uint256 loss = st * ((uint256(keccak256(abi.encode(seed, i, "l"))) % 60) + 1) / 100;
                     vm.prank(CDP);
                     t.assignBadDebt(ASSET, loss);
                     lost += loss;
                     rhoNumB = 0; // losses may lower rho — skip the check
                 }
             } else if (op < 80) {
-                mp.setSacrifice(
-                    u,
-                    PointsSystem.Class.Lender,
-                    uint256(keccak256(abi.encode(seed, i, "r"))) % (1e18 + 1)
-                );
+                mp.setSacrifice(u, PointsSystem.Class.Lender, uint256(keccak256(abi.encode(seed, i, "r"))) % (1e18 + 1));
             } else {
                 uint256 bal = t.userTranches(u, ASSET, false);
                 if (bal > 0) {
-                    uint256 x = bal * ((uint256(keccak256(abi.encode(seed, i, "x"))) % 100) + 1)
-                        / 100;
+                    uint256 x = bal * ((uint256(keccak256(abi.encode(seed, i, "x"))) % 100) + 1) / 100;
                     if (x > 0) {
                         uint256 before = cdt.balanceOf(u);
                         _exitSeniorOn(t, u, ASSET, x);
@@ -4120,4 +4096,275 @@ contract TransmuterPhase234Tests is TransmuterTest {
         assertLe(stEnd, 64, "terminal dust bounded (pool-favoring)");
     }
 
+    // -----------------------------------------------------------------
+    // Stage 2B neutral lender ownership history
+    // -----------------------------------------------------------------
+
+    function test_history_rejectsLateSacrificeLedgerWiring() public {
+        Transmuter t = _deployTrWithFee(0);
+        _enterOn(t, ALICE, ASSET, false, 1e18, bytes32(0));
+        SacrificeLedger led = new SacrificeLedger();
+
+        vm.prank(OWNER);
+        vm.expectRevert(abi.encodeWithSelector(Transmuter.ExistingTrancheStake.selector, 1e18));
+        t.setSacrificeLedger(address(led));
+        assertEq(t.sacrificeLedger(), address(0), "late history wire rejected atomically");
+    }
+
+    function test_history_rejectsLateWiringAfterFullSlashLeavesShares() public {
+        Transmuter t = _deployTrWithFee(0);
+        _enterOn(t, ALICE, ASSET, false, 1e18, bytes32(0));
+        vm.prank(CDP);
+        (uint256 absorbed,) = t.absorbFromSenior(ASSET, 1e18);
+        assertEq(absorbed, 1e18);
+        assertEq(t.totalTrancheStaked(), 0);
+        (uint256 supply,) = t.trancheStates(ASSET, false);
+        assertEq(supply, 1e18, "full loss preserves lender shares");
+
+        MockPoints mp = new MockPoints();
+        SacrificeLedger led = new SacrificeLedger();
+        led.initialize(address(t), address(mp));
+        vm.prank(OWNER);
+        vm.expectRevert(Transmuter.TrancheHistoryAlreadyStarted.selector);
+        t.setSacrificeLedger(address(led));
+        assertEq(t.sacrificeLedger(), address(0));
+    }
+
+    function test_history_rejectsLateWiringAfterFullExit() public {
+        Transmuter t = _deployTrWithFee(0);
+        _enterOn(t, ALICE, ASSET, false, 1e18, bytes32(0));
+        _exitSeniorOn(t, ALICE, ASSET, 1e18);
+        assertEq(t.totalTrancheStaked(), 0);
+        (uint256 supply,) = t.trancheStates(ASSET, false);
+        assertEq(supply, 0);
+
+        MockPoints mp = new MockPoints();
+        SacrificeLedger led = new SacrificeLedger();
+        led.initialize(address(t), address(mp));
+        vm.prank(OWNER);
+        vm.expectRevert(Transmuter.TrancheHistoryAlreadyStarted.selector);
+        t.setSacrificeLedger(address(led));
+        assertEq(t.sacrificeLedger(), address(0));
+    }
+
+    function test_history_validatesLedgerCodeAndExactBindingBeforeSetOnce() public {
+        Transmuter t = _deployTrWithFee(0);
+
+        vm.prank(OWNER);
+        vm.expectRevert(abi.encodeWithSelector(Transmuter.InvalidSacrificeLedger.selector, CAROL));
+        t.setSacrificeLedger(CAROL);
+
+        SacrificeLedger uninitialized = new SacrificeLedger();
+        vm.prank(OWNER);
+        vm.expectRevert(
+            abi.encodeWithSelector(
+                Transmuter.SacrificeLedgerBindingMismatch.selector, address(uninitialized), address(t), address(0)
+            )
+        );
+        t.setSacrificeLedger(address(uninitialized));
+
+        MockPoints mp = new MockPoints();
+        SacrificeLedger wrong = new SacrificeLedger();
+        wrong.initialize(address(this), address(mp));
+        vm.prank(OWNER);
+        vm.expectRevert(
+            abi.encodeWithSelector(
+                Transmuter.SacrificeLedgerBindingMismatch.selector, address(wrong), address(t), address(this)
+            )
+        );
+        t.setSacrificeLedger(address(wrong));
+
+        SacrificeLedger correct = new SacrificeLedger();
+        correct.initialize(address(t), address(mp));
+        vm.prank(OWNER);
+        t.setSacrificeLedger(address(correct));
+        assertEq(t.sacrificeLedger(), address(correct));
+    }
+
+    function test_history_noOpAbsoluteSyncDoesNotAppendCheckpoints() public {
+        (Transmuter t,, SacrificeLedger led) = _titheFixture();
+        uint256 userCount = led.userShareCheckpointCount(ALICE, ASSET, false);
+        uint256 totalCount = led.totalShareCheckpointCount(ASSET, false);
+        uint256 current = t.userTranches(ALICE, ASSET, false);
+        uint256 start = 1 days;
+        skip(1 days);
+
+        vm.prank(address(t));
+        led.onVtSet(ALICE, ASSET, false, current);
+
+        assertEq(led.userShareCheckpointCount(ALICE, ASSET, false), userCount);
+        assertEq(led.totalShareCheckpointCount(ASSET, false), totalCount);
+        assertEq(led.userShareSeconds(ALICE, ASSET, false, start, block.timestamp), current * 1 days);
+        _assertHistorySupply(t, led, ASSET, false);
+    }
+
+    function test_history_mintTransferOrdinaryExitAndFullExitRetainExactTime() public {
+        (Transmuter t,, SacrificeLedger led) = _titheFixture();
+        uint256 start = 1 days;
+        _assertHistorySupply(t, led, ASSET, false);
+
+        vm.prank(CAROL);
+        vm.expectRevert(abi.encodeWithSelector(SacrificeLedger.NotTransmuter.selector, CAROL));
+        led.onVtSet(CAROL, ASSET, false, 999e18);
+
+        vm.warp(start + 10);
+        assertEq(led.userShareSeconds(ALICE, ASSET, false, start, block.timestamp), 10_000e18);
+        assertEq(led.totalShareSeconds(ASSET, false, start, block.timestamp), 20_000e18);
+
+        // Two transfers in the same block must coalesce without losing the
+        // ten seconds owned by ALICE before this timestamp.
+        vm.prank(ALICE);
+        t.transferDepositOwnership(ALICE, CAROL, ASSET, false, 500e18);
+        _assertHistorySupply(t, led, ASSET, false);
+        vm.prank(CAROL);
+        t.transferDepositOwnership(CAROL, ALICE, ASSET, false, 100e18);
+        _assertHistorySupply(t, led, ASSET, false);
+        assertEq(led.userShareCheckpointCount(ALICE, ASSET, false), 2, "same block coalesced");
+        (uint256 mirroredAlice,) = led.historyBalances(ALICE, ASSET, false);
+        assertEq(mirroredAlice, t.userTranches(ALICE, ASSET, false), "ownership mirror synchronized");
+
+        vm.warp(start + 15);
+        _exitSeniorOn(t, ALICE, ASSET, 600e18);
+        _assertHistorySupply(t, led, ASSET, false);
+        (uint256 aliceNow, uint256 totalNow) = led.historyBalances(ALICE, ASSET, false);
+        assertEq(aliceNow, 0);
+        assertEq(totalNow, 1400e18);
+        assertEq(
+            led.userShareSeconds(ALICE, ASSET, false, start, block.timestamp),
+            13_000e18,
+            "full exit preserves the exact earlier ownership integral"
+        );
+
+        vm.warp(start + 20);
+        assertEq(
+            led.userShareSeconds(ALICE, ASSET, false, start, block.timestamp),
+            13_000e18,
+            "exited user earns no later time but retains history"
+        );
+    }
+
+    function test_history_juniorSeniorSwitchUpdatesBothIndependentHistories() public {
+        Transmuter t = _deployTrWithFee(0);
+        MockPoints mp = new MockPoints();
+        SacrificeLedger led = new SacrificeLedger();
+        led.initialize(address(t), address(mp));
+        vm.startPrank(OWNER);
+        t.setPointsSystem(address(mp));
+        t.setSacrificeLedger(address(led));
+        vm.stopPrank();
+        _enterOn(t, ALICE, ASSET, false, 100e18, bytes32(0));
+        uint256 start = 1 days;
+
+        vm.warp(start + 5);
+        (bytes32[] memory addA, bool[] memory addJ, uint256[] memory addV) = _singleUpdate(ASSET, true, 40e18);
+        (bytes32[] memory remA, bool[] memory remJ, uint256[] memory remV) = _singleUpdate(ASSET, false, 40e18);
+        vm.prank(ALICE);
+        t.requestTrancheUpdate(ALICE, addA, addJ, addV, remA, remJ, remV);
+        _assertHistorySupply(t, led, ASSET, false);
+        _assertHistorySupply(t, led, ASSET, true);
+
+        vm.warp(start + 10);
+        assertEq(led.userShareSeconds(ALICE, ASSET, false, start, block.timestamp), 800e18);
+        assertEq(led.userShareSeconds(ALICE, ASSET, true, start, block.timestamp), 200e18);
+        (uint256 seniorNow,) = led.historyBalances(ALICE, ASSET, false);
+        (uint256 juniorNow,) = led.historyBalances(ALICE, ASSET, true);
+        assertEq(seniorNow, 60e18);
+        assertEq(juniorNow, 40e18);
+    }
+
+    function test_history_liquidationDrawAndRepaymentBurnFollowActualShares() public {
+        Transmuter t = _deployTrWithFee(0);
+        MockPoints mp = new MockPoints();
+        SacrificeLedger led = new SacrificeLedger();
+        led.initialize(address(t), address(mp));
+        vm.startPrank(OWNER);
+        t.setPointsSystem(address(mp));
+        t.setSacrificeLedger(address(led));
+        t.setLiquidationConsumer(LIQ);
+        vm.stopPrank();
+        _enterOn(t, CAROL, ASSET, false, 100e18, bytes32(0));
+
+        vm.prank(LIQ);
+        uint256 drawn = t.drawForLiquidation(CAROL, ASSET, false, 25e18);
+        assertEq(drawn, 25e18);
+        _assertHistorySupply(t, led, ASSET, false);
+        (uint256 afterDraw,) = led.historyBalances(CAROL, ASSET, false);
+        assertEq(afterDraw, t.userTranches(CAROL, ASSET, false));
+        assertEq(afterDraw, 75e18);
+
+        MockCdpRepay mockCdp = new MockCdpRepay(address(cdt));
+        vm.prank(OWNER);
+        t.requestConfigChange(bytes32("transmuter.cdp"), abi.encode(address(mockCdp)));
+        skip(14 days + 1);
+        t.executeConfigChange(bytes32("transmuter.cdp"));
+
+        vm.prank(CAROL);
+        t.repayUserDebt(7, ASSET, false, 20e18);
+        _assertHistorySupply(t, led, ASSET, false);
+        (uint256 afterRepay, uint256 totalAfter) = led.historyBalances(CAROL, ASSET, false);
+        assertEq(afterRepay, t.userTranches(CAROL, ASSET, false));
+        assertEq(totalAfter, afterRepay);
+        assertEq(afterRepay, 55e18);
+    }
+
+    function test_history_lifecycleAggregateAlwaysMatchesAuthoritativeSupplyIncludingFullWipe() public {
+        Transmuter t = _deployTrWithFee(0);
+        MockPoints mp = new MockPoints();
+        SacrificeLedger led = new SacrificeLedger();
+        led.initialize(address(t), address(mp));
+        vm.startPrank(OWNER);
+        t.setPointsSystem(address(mp));
+        t.setSacrificeLedger(address(led));
+        vm.stopPrank();
+
+        _enterOn(t, ALICE, ASSET, false, 100e18, bytes32(0));
+        _assertHistorySupply(t, led, ASSET, false);
+        _enterOn(t, BOB, ASSET, false, 60e18, bytes32(0));
+        _assertHistorySupply(t, led, ASSET, false);
+
+        vm.prank(ALICE);
+        t.transferDepositOwnership(ALICE, CAROL, ASSET, false, 20e18);
+        _assertHistorySupply(t, led, ASSET, false);
+
+        (bytes32[] memory addA, bool[] memory addJ, uint256[] memory addV) = _singleUpdate(ASSET, true, 10e18);
+        (bytes32[] memory remA, bool[] memory remJ, uint256[] memory remV) = _singleUpdate(ASSET, false, 10e18);
+        vm.prank(CAROL);
+        t.requestTrancheUpdate(CAROL, addA, addJ, addV, remA, remJ, remV);
+        _assertHistorySupply(t, led, ASSET, false);
+        _assertHistorySupply(t, led, ASSET, true);
+
+        vm.prank(CDP);
+        t.absorbFromJunior(ASSET, 10e18);
+        _assertHistorySupply(t, led, ASSET, true);
+        (, uint256 juniorStake) = t.trancheStates(ASSET, true);
+        assertEq(juniorStake, 0, "junior stake fully wiped while shares remain");
+
+        vm.prank(CDP);
+        t.absorbFromSenior(ASSET, type(uint256).max);
+        _assertHistorySupply(t, led, ASSET, false);
+        (, uint256 seniorStake) = t.trancheStates(ASSET, false);
+        assertEq(seniorStake, 0, "senior stake fully wiped while shares remain");
+
+        _addRevenueOn(t, ASSET, false, 150e18);
+        _assertHistorySupply(t, led, ASSET, false);
+    }
+
+    function _assertHistorySupply(Transmuter t, SacrificeLedger led, bytes32 asset, bool junior) internal view {
+        (uint256 authoritative,) = t.trancheStates(asset, junior);
+        (, uint256 historical) = led.historyBalances(address(0), asset, junior);
+        assertEq(historical, authoritative, "history total must equal authoritative tranche supply");
+    }
+
+    function _singleUpdate(bytes32 asset, bool junior, uint256 amount)
+        internal
+        pure
+        returns (bytes32[] memory assets, bool[] memory juniors, uint256[] memory amounts)
+    {
+        assets = new bytes32[](1);
+        juniors = new bool[](1);
+        amounts = new uint256[](1);
+        assets[0] = asset;
+        juniors[0] = junior;
+        amounts[0] = amount;
+    }
 }

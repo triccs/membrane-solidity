@@ -12,6 +12,11 @@ import {CuratorVault} from "../contracts/vaults/CuratorVault.sol";
 import {CuratorVaultFactory} from "../contracts/CuratorVaultFactory.sol";
 import {ICuratorRegistry} from "../contracts/interfaces/ICuratorRegistry.sol";
 import {Mintable, Venue, DrawSeam, RevDistSink} from "./RedemptionEngineIntegration.t.sol";
+import {
+    MockDeploymentVaultProvenance,
+    AllowAllDeploymentVaultProvenance,
+    deployCuratorVaultFactory
+} from "./mocks/MockDeploymentVaultProvenance.sol";
 
 contract SingleHopFeeToken is ERC20 {
     address public taxedSender;
@@ -21,8 +26,13 @@ contract SingleHopFeeToken is ERC20 {
         feeWad = feeWad_;
     }
 
-    function mint(address to, uint256 amount) external { _mint(to, amount); }
-    function setTaxedSender(address sender) external { taxedSender = sender; }
+    function mint(address to, uint256 amount) external {
+        _mint(to, amount);
+    }
+
+    function setTaxedSender(address sender) external {
+        taxedSender = sender;
+    }
 
     function transferFrom(address from, address to, uint256 value) public override returns (bool) {
         if (from != taxedSender) return super.transferFrom(from, to, value);
@@ -37,7 +47,9 @@ contract SingleHopFeeToken is ERC20 {
 contract MockCdpAllocatorWire {
     address public curatorAllocator;
 
-    constructor(address allocator_) { curatorAllocator = allocator_; }
+    constructor(address allocator_) {
+        curatorAllocator = allocator_;
+    }
 }
 
 // =====================================================================
@@ -81,7 +93,7 @@ contract CuratorAllocatorTest is Test {
     address internal constant MINTER_B = address(0xBBB2);
 
     uint256 internal constant TL = 1 days;
-    uint256 internal constant PRINCIPAL = 1_000e18;
+    uint256 internal constant PRINCIPAL = 1000e18;
 
     function setUp() public {
         vm.warp(30 days);
@@ -90,7 +102,12 @@ contract CuratorAllocatorTest is Test {
         revdist = new RevDistSink();
         draw = new DrawSeam(cdt, usdc);
 
-        factory = new CuratorVaultFactory();
+        // This suite isolates the allocator ledger. Factory lifecycle/provenance
+        // is covered by CuratorVaultFactoryTest, so use an explicit test-only
+        // admission seam and keep the allocator's pre-CDP convenience path.
+        AllowAllDeploymentVaultProvenance admission = new AllowAllDeploymentVaultProvenance();
+        MockDeploymentVaultProvenance primaryAdmission = new MockDeploymentVaultProvenance();
+        factory = deployCuratorVaultFactory(address(admission));
         registry = new CuratorRegistry(OWNER, GOV, IERC20(address(cdt)));
         // Deploy order is load-bearing and is the production order: the
         // allocator needs the registry's ADDRESS (available the instant the
@@ -99,7 +116,9 @@ contract CuratorAllocatorTest is Test {
         // that resolves the mutual reference.
         allocator = new CuratorAllocator(registry, address(cdt), address(usdc));
         vm.startPrank(OWNER);
-        registry.initialize(address(revdist), address(factory), ENGINE, address(allocator));
+        registry.initialize(address(revdist), address(primaryAdmission), ENGINE, address(allocator));
+        registry.addFactory(address(admission));
+        registry.setTransmuter(address(draw));
         registry.setServedAssetDenom(bytes32("USDC"));
         vm.stopPrank();
 
@@ -153,9 +172,7 @@ contract CuratorAllocatorTest is Test {
         assets = allocator.unwind(address(vault), shares);
     }
 
-    function _assertInvalidWiring(address registry_, address cdt_, address revdist_, bytes32 salt)
-        internal
-    {
+    function _assertInvalidWiring(address registry_, address cdt_, address revdist_, bytes32 salt) internal {
         CuratorVault.CoreParams memory p = CuratorVault.CoreParams({
             owner: OWNER,
             asset: address(usdc),
@@ -173,9 +190,7 @@ contract CuratorAllocatorTest is Test {
         uint256 beforeBalance = usdc.balanceOf(MINTER_A);
         vm.startPrank(MINTER_A);
         usdc.approve(address(allocator), PRINCIPAL);
-        vm.expectRevert(
-            abi.encodeWithSelector(CuratorAllocator.InvalidVaultWiring.selector, address(bad))
-        );
+        vm.expectRevert(abi.encodeWithSelector(CuratorAllocator.InvalidVaultWiring.selector, address(bad)));
         allocator.allocate(address(bad), PRINCIPAL);
         vm.stopPrank();
         assertEq(usdc.balanceOf(MINTER_A), beforeBalance, "admission pulled no user funds");
@@ -192,6 +207,32 @@ contract CuratorAllocatorTest is Test {
 
     function test_Allocate_RejectsVaultWithForeignRevenueDistributorBeforeTransfer() public {
         _assertInvalidWiring(address(registry), address(cdt), address(0xBEEF), bytes32("bad-rev"));
+    }
+
+    function test_Allocate_RejectsVaultWithNonCanonicalDrawTrackerBeforeTransfer() public {
+        CuratorVault.CoreParams memory p = CuratorVault.CoreParams({
+            owner: OWNER,
+            asset: address(usdc),
+            name: "bad tracker",
+            symbol: "bad-tracker",
+            cdt: address(cdt),
+            registry: address(registry),
+            drawTracker: address(0xBAD7A),
+            revenueDistributor: address(revdist),
+            timelock: TL,
+            bufferTargetWad: 0
+        });
+        CuratorVault bad = CuratorVault(factory.createCuratorVault(p, bytes32("bad-tracker")));
+        registry.list(address(bad));
+
+        uint256 beforeBalance = usdc.balanceOf(MINTER_A);
+        vm.startPrank(MINTER_A);
+        usdc.approve(address(allocator), PRINCIPAL);
+        vm.expectRevert(abi.encodeWithSelector(CuratorAllocator.InvalidVaultWiring.selector, address(bad)));
+        allocator.allocate(address(bad), PRINCIPAL);
+        vm.stopPrank();
+        assertEq(usdc.balanceOf(MINTER_A), beforeBalance, "admission pulled user funds");
+        assertEq(registry.trackedAum(address(bad)), 0, "admission credited AUM");
     }
 
     /// @dev Book venue profit without routing anything: a donation the venue
@@ -223,9 +264,7 @@ contract CuratorAllocatorTest is Test {
         assertEq(registry.trackedInflow(address(vault)), PRINCIPAL, "gross inflow == routed");
         assertEq(registry.trackedOutflow(address(vault)), 0, "nothing routed out");
         assertEq(
-            registry.rateDenominator(address(vault)),
-            PRINCIPAL,
-            "the published denominator seam agrees with the ledger"
+            registry.rateDenominator(address(vault)), PRINCIPAL, "the published denominator seam agrees with the ledger"
         );
 
         // The organ books the claim while the user owns the nontransferable shares.
@@ -237,14 +276,17 @@ contract CuratorAllocatorTest is Test {
 
     function test_Allocate_CreditsActualReceivedWhenInputTokenChargesFee() public {
         SingleHopFeeToken feeAsset = new SingleHopFeeToken(0.1e18);
-        CuratorVaultFactory localFactory = new CuratorVaultFactory();
+        AllowAllDeploymentVaultProvenance localAdmission = new AllowAllDeploymentVaultProvenance();
+        MockDeploymentVaultProvenance localPrimaryAdmission = new MockDeploymentVaultProvenance();
+        CuratorVaultFactory localFactory = deployCuratorVaultFactory(address(localAdmission));
         CuratorRegistry localRegistry = new CuratorRegistry(OWNER, GOV, IERC20(address(cdt)));
-        CuratorAllocator localAllocator =
-            new CuratorAllocator(localRegistry, address(cdt), address(feeAsset));
+        CuratorAllocator localAllocator = new CuratorAllocator(localRegistry, address(cdt), address(feeAsset));
         vm.prank(OWNER);
-        localRegistry.initialize(
-            address(revdist), address(localFactory), ENGINE, address(localAllocator)
-        );
+        localRegistry.initialize(address(revdist), address(localPrimaryAdmission), ENGINE, address(localAllocator));
+        vm.prank(OWNER);
+        localRegistry.addFactory(address(localAdmission));
+        vm.prank(OWNER);
+        localRegistry.setTransmuter(address(draw));
         CuratorVault.CoreParams memory p = CuratorVault.CoreParams({
             owner: OWNER,
             asset: address(feeAsset),
@@ -257,8 +299,7 @@ contract CuratorAllocatorTest is Test {
             timelock: TL,
             bufferTargetWad: 0
         });
-        CuratorVault feeVault =
-            CuratorVault(localFactory.createCuratorVault(p, bytes32("actual-received")));
+        CuratorVault feeVault = CuratorVault(localFactory.createCuratorVault(p, bytes32("actual-received")));
         localRegistry.list(address(feeVault));
 
         feeAsset.mint(MINTER_A, PRINCIPAL);
@@ -309,9 +350,7 @@ contract CuratorAllocatorTest is Test {
 
         vm.startPrank(MINTER_A);
         usdc.approve(address(allocator), amount);
-        vm.expectRevert(
-            abi.encodeWithSelector(CuratorRegistry.AumExceedsCap.selector, amount, cap)
-        );
+        vm.expectRevert(abi.encodeWithSelector(CuratorRegistry.AumExceedsCap.selector, amount, cap));
         allocator.allocate(address(vault), amount);
         vm.stopPrank();
 
@@ -327,7 +366,7 @@ contract CuratorAllocatorTest is Test {
     }
 
     function test_Allocate_BondExpandsIncrementalCapacity() public {
-        uint256 bond = 1_000e18;
+        uint256 bond = 1000e18;
         cdt.mint(MINTER_A, bond);
         vm.startPrank(MINTER_A);
         cdt.approve(address(registry), bond);
@@ -335,7 +374,7 @@ contract CuratorAllocatorTest is Test {
         vm.stopPrank();
 
         uint256 expandedCap = registry.aumCap(address(vault));
-        assertEq(expandedCap, registry.BASE_CAP() + 5_000e18, "ramp-zero bonded cap");
+        assertEq(expandedCap, registry.BASE_CAP() + 5000e18, "ramp-zero bonded cap");
         _allocate(MINTER_A, expandedCap);
         assertEq(registry.trackedAum(address(vault)), expandedCap, "bonded capacity credited");
     }
@@ -357,9 +396,7 @@ contract CuratorAllocatorTest is Test {
 
         vm.startPrank(MINTER_A);
         usdc.approve(address(allocator), PRINCIPAL);
-        vm.expectRevert(
-            abi.encodeWithSelector(CuratorAllocator.VaultNotListed.selector, address(unlisted))
-        );
+        vm.expectRevert(abi.encodeWithSelector(CuratorAllocator.VaultNotListed.selector, address(unlisted)));
         allocator.allocate(address(unlisted), PRINCIPAL);
         vm.stopPrank();
     }
@@ -378,15 +415,12 @@ contract CuratorAllocatorTest is Test {
             timelock: TL,
             bufferTargetWad: 0
         });
-        CuratorVault fakeVault =
-            CuratorVault(factory.createCuratorVault(p, bytes32("fake-asset")));
+        CuratorVault fakeVault = CuratorVault(factory.createCuratorVault(p, bytes32("fake-asset")));
         registry.list(address(fakeVault));
         fake.mint(MINTER_A, PRINCIPAL);
         vm.startPrank(MINTER_A);
         fake.approve(address(allocator), PRINCIPAL);
-        vm.expectRevert(
-            abi.encodeWithSelector(CuratorAllocator.UnsupportedAsset.selector, address(fake))
-        );
+        vm.expectRevert(abi.encodeWithSelector(CuratorAllocator.UnsupportedAsset.selector, address(fake)));
         allocator.allocate(address(fakeVault), PRINCIPAL);
         vm.stopPrank();
         assertEq(fake.balanceOf(MINTER_A), PRINCIPAL);
@@ -496,7 +530,7 @@ contract CuratorAllocatorTest is Test {
         );
 
         assertEq(registry.rateDenominator(address(vault)), 0, "empty vault has no APR denominator");
-        assertEq(registry.realizedRate(address(vault)), 0, "no APR declared, so rate 0");
+        assertEq(registry.declaredRate(address(vault)), 0, "no APR declared, so rate 0");
         assertEq(registry.bucketOf(address(vault)), 0, "undeclared vault sits in bucket 0");
     }
 
@@ -525,9 +559,7 @@ contract CuratorAllocatorTest is Test {
 
         // The ledger takes only the principal.
         assertEq(
-            registry.trackedOutflow(address(vault)),
-            PRINCIPAL,
-            "debited routed principal, NOT the marked proceeds"
+            registry.trackedOutflow(address(vault)), PRINCIPAL, "debited routed principal, NOT the marked proceeds"
         );
         assertEq(registry.trackedAum(address(vault)), 0, "ledger back to zero, not below it");
         assertLe(
@@ -591,9 +623,7 @@ contract CuratorAllocatorTest is Test {
 
         vm.prank(MINTER_A);
         vm.expectRevert(
-            abi.encodeWithSelector(
-                CuratorAllocator.InsufficientShares.selector, address(vault), 0, bShares
-            )
+            abi.encodeWithSelector(CuratorAllocator.InsufficientShares.selector, address(vault), 0, bShares)
         );
         allocator.unwind(address(vault), bShares);
 
@@ -609,9 +639,7 @@ contract CuratorAllocatorTest is Test {
 
         vm.prank(MINTER_A);
         vm.expectRevert(
-            abi.encodeWithSelector(
-                CuratorAllocator.InsufficientShares.selector, address(vault), shares, shares + 1
-            )
+            abi.encodeWithSelector(CuratorAllocator.InsufficientShares.selector, address(vault), shares, shares + 1)
         );
         allocator.unwind(address(vault), shares + 1);
     }
@@ -645,18 +673,14 @@ contract CuratorAllocatorTest is Test {
         MockCdpAllocatorWire unwired = new MockCdpAllocatorWire(address(0));
         vm.prank(OWNER);
         vm.expectRevert(
-            abi.encodeWithSelector(
-                CuratorAllocator.InvalidCdpWiring.selector, address(unwired), address(0)
-            )
+            abi.encodeWithSelector(CuratorAllocator.InvalidCdpWiring.selector, address(unwired), address(0))
         );
         allocator.setCdp(address(unwired));
 
         MockCdpAllocatorWire foreign = new MockCdpAllocatorWire(address(0xBAD));
         vm.prank(OWNER);
         vm.expectRevert(
-            abi.encodeWithSelector(
-                CuratorAllocator.InvalidCdpWiring.selector, address(foreign), address(0xBAD)
-            )
+            abi.encodeWithSelector(CuratorAllocator.InvalidCdpWiring.selector, address(foreign), address(0xBAD))
         );
         allocator.setCdp(address(foreign));
 

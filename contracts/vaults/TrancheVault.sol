@@ -9,6 +9,7 @@ import {Math} from "@openzeppelin/contracts/utils/math/Math.sol";
 
 import {AlignedVaultBase} from "./AlignedVaultBase.sol";
 import {IPointsAwardable, PointsSystem} from "../PointsSystem.sol";
+import {IShareTimeLedger} from "../interfaces/IShareTimeLedger.sol";
 
 /// @dev Minimal read/write seam to the FROZEN `contracts/Transmuter.sol`. The
 ///      wrapper IS the depositing tranche user (HP-49 / S6): it enters/exits a
@@ -63,6 +64,22 @@ interface ITransmuterTranche {
         external
         view
         returns (uint256 vtBalance, uint256 stakeValue, uint256 pendingBurnVt);
+}
+
+/// @dev Narrow paired-redemption extension kept separate from the legacy
+///      tranche-management seam so existing adapters that only manage
+///      deposits/withdrawals do not falsely claim this capability.
+interface ITransmuterPairedRedemption {
+    /// @notice `canonicalServed` is explicit 18-decimal accounting value; it
+    ///         must not be inferred from paired-asset native output.
+    function redeemTrancheShares(
+        bytes32 asset,
+        bool junior,
+        uint256 vtAmount,
+        address recipient,
+        uint256 minPairedOut,
+        uint256 maxVaults
+    ) external returns (uint256 pairedOut, uint256 trancheSharesBurned, uint256 canonicalServed);
 }
 
 /// @dev Minimal seam to the PointsSystem depositor-side surface the vault drives
@@ -162,6 +179,12 @@ contract TrancheVault is AlignedVaultBase {
     ///         tranche; the curator reshuffles between them (bounded loop).
     bytes32 public immutable trancheAsset;
 
+    /// @notice Factory that may attach the deterministic share-history clone.
+    address public immutable factory;
+    /// @notice Neutral wrapper-share history satellite. Zero only for direct
+    ///         constructor fixtures outside the production factory path.
+    address public shareHistory;
+
     // =================================================================
     // CDT backing ledger
     // =================================================================
@@ -201,6 +224,14 @@ contract TrancheVault is AlignedVaultBase {
     event AppreciationSettled(uint256 gain, uint256 curatorLeg);
     event LenderPointsClaimed(uint256 indexed epoch, uint256 amount);
     event Collected(address indexed user, uint256 mbrnOut);
+    event PairedRedeemed(
+        address indexed user,
+        address indexed recipient,
+        uint256 maxWrapperShares,
+        uint256 wrapperSharesBurned,
+        uint256 canonicalServed,
+        uint256 pairedOut
+    );
 
     // =================================================================
     // Errors — family-shared errors DECLARED here (base seam pattern:
@@ -216,6 +247,13 @@ contract TrancheVault is AlignedVaultBase {
     error InsufficientIdle(uint256 want, uint256 have);
     error InsufficientTrancheShares(bool junior, uint256 want, uint256 have);
     error NoShares();
+    error PairedRedemptionSlippageExceeded(uint256 pairedOut, uint256 minPairedOut);
+    error PairedRedemptionAccountingMismatch(uint256 target, uint256 canonicalServed);
+    error PairedRedemptionSeniorClaimMismatch(uint256 seniorClaimPre, uint256 seniorClaimPost, uint256 canonicalServed);
+    error PairedRedemptionBurnExceedsMax(uint256 burned, uint256 maximum);
+    error NotFactory(address caller);
+    error ShareHistoryAlreadySet();
+    error InvalidShareHistory(address history);
 
     // =================================================================
     // Modifiers (base seams)
@@ -246,15 +284,26 @@ contract TrancheVault is AlignedVaultBase {
         bytes32 trancheAsset;
     }
 
-    constructor(CoreParams memory p)
-        AlignedVaultBase(p.owner, IERC20(p.cdt), p.name, p.symbol, p.registry)
-    {
+    constructor(CoreParams memory p) AlignedVaultBase(p.owner, IERC20(p.cdt), p.name, p.symbol, p.registry) {
         if (p.transmuter == address(0) || p.mbrn == address(0)) revert ZeroAddress();
         transmuter = ITransmuterTranche(p.transmuter);
         mbrn = IERC20(p.mbrn);
         trancheAsset = p.trancheAsset;
+        factory = msg.sender;
         // The vault pulls its own CDT into the tranche on every entry.
         IERC20(p.cdt).forceApprove(p.transmuter, type(uint256).max);
+    }
+
+    /// @notice Factory-only, set-once attachment of the deterministic history
+    ///         clone. No shares exist during factory construction, so the first
+    ///         subsequent mint is always the first ownership checkpoint.
+    function setShareHistory(address history) external {
+        if (msg.sender != factory) revert NotFactory(msg.sender);
+        if (shareHistory != address(0)) revert ShareHistoryAlreadySet();
+        if (history.code.length == 0 || IShareTimeLedger(history).vault() != address(this)) {
+            revert InvalidShareHistory(history);
+        }
+        shareHistory = history;
     }
 
     // =================================================================
@@ -269,12 +318,7 @@ contract TrancheVault is AlignedVaultBase {
         revert SharesNotTransferable();
     }
 
-    function transferFrom(address, address, uint256)
-        public
-        pure
-        override(ERC20, IERC20)
-        returns (bool)
-    {
+    function transferFrom(address, address, uint256) public pure override(ERC20, IERC20) returns (bool) {
         revert SharesNotTransferable();
     }
 
@@ -323,8 +367,7 @@ contract TrancheVault is AlignedVaultBase {
 
     /// @dev ρ-quoted CDT value of the vault's position on one tranche side.
     function _sidePosition(bool junior) internal view returns (uint256) {
-        (, uint256 stakeValue,) =
-            transmuter.previewSettledBalance(address(this), trancheAsset, junior);
+        (, uint256 stakeValue,) = transmuter.previewSettledBalance(address(this), trancheAsset, junior);
         return stakeValue;
     }
 
@@ -335,11 +378,7 @@ contract TrancheVault is AlignedVaultBase {
     /// @dev Pull CDT (super), then stake it into the SENIOR tranche. The wrapper
     ///      IS the depositing user (`recipient == address(this)`). Deposits are
     ///      principal-neutral (baseline lifts, not a curator gain).
-    function _deposit(address caller, address receiver, uint256 assets, uint256 shares)
-        internal
-        override
-        nonReentrant
-    {
+    function _deposit(address caller, address receiver, uint256 assets, uint256 shares) internal override nonReentrant {
         if (receiver != caller) revert ReceiverMustBeSender();
         super._deposit(caller, receiver, assets, shares); // pulls CDT → vault, mints shares
         idleLedger += assets;
@@ -351,13 +390,11 @@ contract TrancheVault is AlignedVaultBase {
 
     /// @dev Exit enough SENIOR tranche shares to realize `assets` CDT, then pay
     ///      out (super). Withdrawals are principal-neutral (baseline lowers).
-    function _withdraw(
-        address caller,
-        address receiver,
-        address owner_,
-        uint256 assets,
-        uint256 shares
-    ) internal override nonReentrant {
+    function _withdraw(address caller, address receiver, address owner_, uint256 assets, uint256 shares)
+        internal
+        override
+        nonReentrant
+    {
         if (receiver != caller || owner_ != caller) revert ReceiverMustBeSender();
         if (assets > idleLedger) _gatherCdt(assets - idleLedger);
         if (assets > idleLedger) revert InsufficientIdle(assets, idleLedger);
@@ -383,6 +420,77 @@ contract TrancheVault is AlignedVaultBase {
         uint256 maxA = maxWithdraw(owner_);
         if (convertToAssets(bal) <= maxA) return bal;
         return convertToShares(maxA);
+    }
+
+    /// @notice Redeem up to `maxWrapperShares` of the caller's SENIOR-backed
+    ///         wrapper claim for the Transmuter's paired asset. The caller may
+    ///         only pay itself; standard CDT `withdraw`/`redeem` remain the
+    ///         ERC-4626 path and junior liquidity is intentionally excluded.
+    /// @dev Wrapper shares burn only after the Transmuter reports explicit
+    ///      canonical service. Transmuter share representability can make the
+    ///      senior claim fall by more than that service, so the burn and
+    ///      baseline debit use the observed pre/post senior-claim decrease.
+    ///      The ceil inverse uses the same pre-call OZ virtual-asset/share
+    ///      snapshot as `previewRedeem`, so a partial fill cannot consume more
+    ///      than the caller authorized.
+    function redeemForPaired(uint256 maxWrapperShares, address recipient, uint256 minPairedOut, uint256 maxVaults)
+        external
+        nonReentrant
+        returns (uint256 pairedOut, uint256 wrapperSharesBurned, uint256 canonicalServed)
+    {
+        address user = msg.sender;
+        if (recipient != user) revert ReceiverMustBeSender();
+        uint256 userShares = balanceOf(user);
+        if (maxWrapperShares > userShares) {
+            revert ERC4626ExceededMaxRedeem(user, maxWrapperShares, userShares);
+        }
+
+        uint256 assetsPre = totalAssets();
+        uint256 supplyPre = totalSupply();
+        uint256 target = previewRedeem(maxWrapperShares);
+        uint256 seniorNet = _sidePosition(false);
+        if (target > seniorNet) target = seniorNet;
+        if (target == 0) {
+            if (minPairedOut != 0) revert PairedRedemptionSlippageExceeded(0, minPairedOut);
+            emit PairedRedeemed(user, recipient, maxWrapperShares, 0, 0, 0);
+            return (0, 0, 0);
+        }
+
+        uint256 seniorShares = transmuter.userTranches(address(this), trancheAsset, false);
+        uint256 trancheSharesToRedeem = target.mulDiv(seniorShares, seniorNet);
+        if (trancheSharesToRedeem == 0) {
+            if (minPairedOut != 0) revert PairedRedemptionSlippageExceeded(0, minPairedOut);
+            emit PairedRedeemed(user, recipient, maxWrapperShares, 0, 0, 0);
+            return (0, 0, 0);
+        }
+
+        (pairedOut,, canonicalServed) = ITransmuterPairedRedemption(address(transmuter))
+            .redeemTrancheShares(trancheAsset, false, trancheSharesToRedeem, recipient, minPairedOut, maxVaults);
+        if (pairedOut < minPairedOut) {
+            revert PairedRedemptionSlippageExceeded(pairedOut, minPairedOut);
+        }
+        if (canonicalServed > target) {
+            revert PairedRedemptionAccountingMismatch(target, canonicalServed);
+        }
+        uint256 seniorClaimPost = _sidePosition(false);
+        if (seniorClaimPost > seniorNet || seniorNet - seniorClaimPost < canonicalServed) {
+            revert PairedRedemptionSeniorClaimMismatch(seniorNet, seniorClaimPost, canonicalServed);
+        }
+        uint256 seniorClaimDecrease = seniorNet - seniorClaimPost;
+        if (seniorClaimDecrease == 0) {
+            emit PairedRedeemed(user, recipient, maxWrapperShares, 0, 0, pairedOut);
+            return (pairedOut, 0, 0);
+        }
+
+        wrapperSharesBurned =
+            seniorClaimDecrease.mulDiv(supplyPre + 10 ** _decimalsOffset(), assetsPre + 1, Math.Rounding.Ceil);
+        if (wrapperSharesBurned > maxWrapperShares || wrapperSharesBurned > userShares) {
+            revert PairedRedemptionBurnExceedsMax(wrapperSharesBurned, maxWrapperShares);
+        }
+        _baselineSub(seniorClaimDecrease);
+        _burn(user, wrapperSharesBurned);
+        _checkBacking();
+        emit PairedRedeemed(user, recipient, maxWrapperShares, wrapperSharesBurned, canonicalServed, pairedOut);
     }
 
     // =================================================================
@@ -452,8 +560,7 @@ contract TrancheVault is AlignedVaultBase {
 
         if (ta < lastSettledAssets) {
             uint256 floor_ = lossFloorAssets;
-            uint256 refAssets =
-                floor_ != 0 && floor_ < lastSettledAssets ? floor_ : lastSettledAssets;
+            uint256 refAssets = floor_ != 0 && floor_ < lastSettledAssets ? floor_ : lastSettledAssets;
             if (ta < refAssets) _handleRealizedLoss(ta, refAssets);
             return;
         }
@@ -492,18 +599,13 @@ contract TrancheVault is AlignedVaultBase {
     ///         fold it into the pass-through accumulator. PERMISSIONLESS
     ///         (claiming can only enrich shareholders). Epochs with nothing to
     ///         claim are skipped best-effort.
-    function claimLenderPoints(uint256[] calldata epochs)
-        external
-        nonReentrant
-        returns (uint256 total)
-    {
+    function claimLenderPoints(uint256[] calldata epochs) external nonReentrant returns (uint256 total) {
         uint256 supply = totalSupply();
         if (supply == 0) revert NoShares();
         address ps = registry.pointsSystem();
         if (ps.code.length == 0) return 0;
         for (uint256 i = 0; i < epochs.length; i++) {
-            try IPointsDepositor(ps).claim(epochs[i], PointsSystem.Class.Lender) returns (uint256 amt)
-            {
+            try IPointsDepositor(ps).claim(epochs[i], PointsSystem.Class.Lender) returns (uint256 amt) {
                 total += amt;
                 emit LenderPointsClaimed(epochs[i], amt);
             } catch {}
@@ -558,6 +660,14 @@ contract TrancheVault is AlignedVaultBase {
         _settleUserAccruals(from);
         _settleUserAccruals(to);
         super._update(from, to, value);
+        address history = shareHistory;
+        if (history != address(0)) {
+            // Shares are non-transferable, so every reachable update has one
+            // nonzero participant (mint or burn). Record post-state absolutes;
+            // the satellite integrates the old balance up to this timestamp.
+            address user = from == address(0) ? to : from;
+            IShareTimeLedger(history).onShareSet(user, balanceOf(user), totalSupply());
+        }
     }
 
     // =================================================================
@@ -584,8 +694,7 @@ contract TrancheVault is AlignedVaultBase {
         if (wantAssets == 0) return;
         uint256 shares = transmuter.userTranches(address(this), trancheAsset, false);
         if (shares == 0) return;
-        (uint256 vtBal, uint256 stakeValue,) =
-            transmuter.previewSettledBalance(address(this), trancheAsset, false);
+        (uint256 vtBal, uint256 stakeValue,) = transmuter.previewSettledBalance(address(this), trancheAsset, false);
         if (vtBal == 0 || stakeValue == 0) return;
 
         // vt to burn = ceil(wantAssets × vtBal / stakeValue), clamped to holdings.
@@ -596,9 +705,7 @@ contract TrancheVault is AlignedVaultBase {
         IERC20 c = IERC20(asset());
         uint256 pre = c.balanceOf(address(this));
         (bytes32[] memory a, bool[] memory j, uint256[] memory v) = _single(false, vt);
-        transmuter.exitVault(
-            address(this), address(this), a, j, v, ITransmuterTranche.WithdrawAs.CDT
-        );
+        transmuter.exitVault(address(this), address(this), a, j, v, ITransmuterTranche.WithdrawAs.CDT);
         uint256 credited = c.balanceOf(address(this)) - pre;
         idleLedger += credited;
         emit TrancheExited(false, vt, credited);

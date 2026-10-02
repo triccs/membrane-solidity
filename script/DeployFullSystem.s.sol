@@ -31,17 +31,23 @@ import {Transmuter} from "../contracts/Transmuter.sol";
 import {SacrificeLedger} from "../contracts/SacrificeLedger.sol";
 import {CapController} from "../contracts/CapController.sol";
 import {CuratorRegistry} from "../contracts/CuratorRegistry.sol";
+import {CuratorRateIndex} from "../contracts/CuratorRateIndex.sol";
 import {CuratorAllocator} from "../contracts/CuratorAllocator.sol";
 import {RedemptionEngine} from "../contracts/RedemptionEngine.sol";
 import {LqProfileRegistry} from "../contracts/LqProfileRegistry.sol";
 import {TranchePotAdapter} from "../contracts/TranchePotAdapter.sol";
-import {CuratorVaultFactory} from "../contracts/CuratorVaultFactory.sol";
+import {CuratorVaultFactory, CuratorVaultInitCodeStore} from "../contracts/CuratorVaultFactory.sol";
 import {CuratorVault} from "../contracts/vaults/CuratorVault.sol";
+import {CuratorIncentiveFacet} from "../contracts/vaults/CuratorIncentiveFacet.sol";
+import {CuratorCarryLedger} from "../contracts/vaults/CuratorCarryLedger.sol";
+import {BridgeRecoveryLedger} from "../contracts/vaults/BridgeRecoveryLedger.sol";
+import {CuratorBondEscrow} from "../contracts/vaults/CuratorBondEscrow.sol";
 // S5 wrapped-family consolidation (doc §6): the pooled-disco template family.
 import {DiscoVaultFactory} from "../contracts/DiscoVaultFactory.sol";
 import {DiscoVault} from "../contracts/vaults/DiscoVault.sol";
 // S6 wrapped-family consolidation (doc §6, FINAL): the tranche template family.
 import {TrancheVaultFactory} from "../contracts/TrancheVaultFactory.sol";
+import {TrancheShareHistory} from "../contracts/vaults/TrancheShareHistory.sol";
 import {TrancheVault} from "../contracts/vaults/TrancheVault.sol";
 import {FrontendLens} from "../contracts/lens/FrontendLens.sol";
 import {DiscoCapVoting} from "../contracts/DiscoCapVoting.sol";
@@ -292,6 +298,10 @@ contract DeployFullSystem is Script {
         CdpRouter cdpRouter;
         CuratorVaultFactory curatorFactory;
         DeploymentVaultFactory dvFactory;
+        address dv4626Implementation;
+        address dvAaveV3Implementation;
+        address dvYearnV2Implementation;
+        address dvUsdeImplementation;
         DiscoVaultFactory discoFactory;
         DiscoVault discoVault;
         TrancheVaultFactory trancheFactory;
@@ -533,7 +543,7 @@ contract DeployFullSystem is Script {
             revenue_distributor: address(s.revdist),
             cdt_denom: bytes32("CDT"),
             paired_asset_denom: bytes32("USDC"),
-            usage_fee: 1e16,
+            usage_fee: 3e15, // 30 bp public USDC→CDT base fee
             affiliate_fee: 1e16,
             send_swap_fee: false,
             revenue_distributor_fee_percentage: 1e17,
@@ -545,9 +555,40 @@ contract DeployFullSystem is Script {
 
         s.capController = new CapController(address(s.transmuter));
 
+        // Pin the exact borrower-wrapper lineage before any CuratorVault
+        // factory exists. CuratorVault cap activation consults this immutable
+        // factory and accepts only its funded, ownerless, upgrade-frozen vaults.
+        s.dvFactory = new DeploymentVaultFactory(
+            owner,
+            gov,
+            address(s.cdt),
+            s.pairedAsset,
+            address(s.transmuter),
+            address(s.engine),
+            address(s.cdp),
+            address(s.sellWall)
+        );
+        s.dv4626Implementation = address(new DeploymentVault4626());
+        s.dvAaveV3Implementation = address(new DeploymentVaultAaveV3());
+        s.dvYearnV2Implementation = address(new DeploymentVaultYearnV2());
+        s.dvUsdeImplementation = address(new DeploymentVaultUSDe());
+        s.dvFactory.registerImplementation(bytes32("erc4626"), s.dv4626Implementation);
+        s.dvFactory.registerImplementation(bytes32("aave-v3"), s.dvAaveV3Implementation);
+        s.dvFactory.registerImplementation(bytes32("yearn-v2"), s.dvYearnV2Implementation);
+        s.dvFactory.registerImplementation(bytes32("susde"), s.dvUsdeImplementation);
+
         // Keep the current CuratorVault/RuleVaultFactory primary path for carry.
         // DiscoVault and TrancheVault add their distinct pooled products.
-        s.curatorFactory = new RuleVaultFactory(new LqBidderDeployer());
+        (address curatorCodeHead, address curatorCodeTail) = _deployCuratorInitCodeStores();
+        s.curatorFactory = new RuleVaultFactory(
+            new LqBidderDeployer(),
+            address(s.dvFactory),
+            address(new CuratorIncentiveFacet()),
+            curatorCodeHead,
+            curatorCodeTail,
+            address(new CuratorCarryLedger()),
+            address(new BridgeRecoveryLedger())
+        );
         s.curatorRegistry = new CuratorRegistry(owner, gov, IERC20(address(s.cdt)));
         s.curatorAllocator =
             new CuratorAllocator(s.curatorRegistry, address(s.cdt), address(s.transmuter.pairedAsset()));
@@ -602,6 +643,21 @@ contract DeployFullSystem is Script {
         vm.stopBroadcast();
 
         _log(s);
+    }
+
+    function _deployCuratorInitCodeStores() internal returns (address headStore, address tailStore) {
+        bytes memory full = type(CuratorVault).creationCode;
+        uint256 cut = (full.length + 1) / 2;
+        bytes memory head = new bytes(cut);
+        bytes memory tail = new bytes(full.length - cut);
+        for (uint256 i; i < cut; i += 32) {
+            assembly ("memory-safe") { mstore(add(add(head, 32), i), mload(add(add(full, 32), i))) }
+        }
+        for (uint256 i; i < tail.length; i += 32) {
+            assembly ("memory-safe") { mstore(add(add(tail, 32), i), mload(add(add(full, 32), add(cut, i)))) }
+        }
+        headStore = address(new CuratorVaultInitCodeStore(head));
+        tailStore = address(new CuratorVaultInitCodeStore(tail));
     }
 
     function _wire(address owner, Sys memory s) internal {
@@ -787,21 +843,6 @@ contract DeployFullSystem is Script {
     ///      Rate eligibility is deliberately absent here: Cdp gets deployed
     ///      principal only from the reciprocally wired CuratorAllocator.
     function _wireCarrySpine(address owner, Sys memory s) internal {
-        s.dvFactory = new DeploymentVaultFactory(
-            owner,
-            vm.envOr("GOVERNANCE", address(0xBEEF)),
-            address(s.cdt),
-            s.pairedAsset,
-            address(s.transmuter),
-            address(s.engine),
-            address(s.cdp),
-            address(s.sellWall)
-        );
-        s.dvFactory.registerImplementation(bytes32("erc4626"), address(new DeploymentVault4626()));
-        s.dvFactory.registerImplementation(bytes32("aave-v3"), address(new DeploymentVaultAaveV3()));
-        s.dvFactory.registerImplementation(bytes32("yearn-v2"), address(new DeploymentVaultYearnV2()));
-        s.dvFactory.registerImplementation(bytes32("susde"), address(new DeploymentVaultUSDe()));
-
         // Exercise a real paired-asset CuratorVault listing and its recall wire.
         // CuratorRegistry.list() provides factory provenance; the allocator's
         // measured principal, not this vault or the DeploymentVaultFactory,
@@ -836,8 +877,13 @@ contract DeployFullSystem is Script {
         // One SET-ONCE call, no ordering constraint, nothing to mis-type.
         coverageVault.setCdpContract(address(s.cdp));
 
+        // CuratorVault ownership exists only for construction-time wiring.
+        // The deployer self-accepts the explicit curator role, removes the
+        // temporary owner, and only then enters factory-backed admission.
+        coverageVault.setCurator(owner);
+        coverageVault.renounceOwnership();
+
         s.curatorRegistry.list(address(coverageVault));
-        s.curatorRegistry.setIncentivesEnabled(address(coverageVault), true);
 
         // HP-A19 promises these are deploy-fatal, so they are. An unresolvable
         // LE makes the vault un-recallable, which the LE punishes with a global
@@ -846,6 +892,12 @@ contract DeployFullSystem is Script {
         // withdrawal. Both are invisible at runtime — exactly the shape
         // 315db6e3 made fatal.
         require(coverageVault.cdpContract() == address(s.cdp), "DEPLOY: coverage vault cdpContract unwired");
+        require(coverageVault.owner() == address(0), "DEPLOY: coverage vault owner not renounced");
+        require(coverageVault.curator() == owner, "DEPLOY: coverage vault curator not accepted");
+        require(
+            s.curatorFactory.isFactoryVault(address(coverageVault)), "DEPLOY: coverage vault ownerless admission failed"
+        );
+        _assertBridgeRecoveryBinding(s.curatorFactory, address(coverageVault));
         // The DERIVATION, not a stored copy: the vault reads
         // `Cdp.liquidationEngine()` live, so this asserts the whole chain
         // vault -> Cdp -> engine. A Cdp wired to the wrong engine is now
@@ -864,6 +916,23 @@ contract DeployFullSystem is Script {
         );
         require(
             s.curatorRegistry.redemptionExposed(address(coverageVault)), "DEPLOY: coverage vault not redemption-exposed"
+        );
+    }
+
+    function _assertBridgeRecoveryBinding(CuratorVaultFactory factory, address vault) internal view {
+        address bridgeEscrow = factory.bondEscrowOf(vault);
+        address recovery = factory.bridgeRecoveryLedgerOf(vault);
+        require(bridgeEscrow.code.length != 0 && recovery.code.length != 0, "DEPLOY: bridge recovery missing");
+        require(
+            address(CuratorBondEscrow(bridgeEscrow).bridgeRecoveryLedger()) == recovery,
+            "DEPLOY: bridge recovery escrow mismatch"
+        );
+        BridgeRecoveryLedger recoveryLedger = BridgeRecoveryLedger(recovery);
+        require(
+            recoveryLedger.initialized() && recoveryLedger.factory() == address(factory)
+                && recoveryLedger.vault() == vault && recoveryLedger.authorized() == bridgeEscrow
+                && recoveryLedger.implementationSelf() == factory.bridgeRecoveryLedgerImplementation(),
+            "DEPLOY: bridge recovery binding mismatch"
         );
     }
 
@@ -1016,14 +1085,13 @@ contract DeployFullSystem is Script {
     /// @dev W7 (PORT-ONLY N4, docs/DEPLOYMENT-VAULT-HONEYPOT-DESIGN.md §A12
     ///      HP-55..59): deploy ONE flagship of EACH automated rule-based curator
     ///      template — occupying the honey pot day one (HP-59 bootstrap) — over
-    ///      the existing curator/tranche machinery, wired + listed, human owner
-    ///      renounced. Touches NONE of the frozen core: the automation lives in
+    ///      the existing curator/tranche machinery, wired + listed, temporary
+    ///      owner removed. Touches NONE of the frozen core: the automation lives in
     ///      the new strategist/wrapper contracts; both ride existing machinery.
     ///
-    ///      ROLE COLLAPSE (HP-56): curator role → immutable rule; allocator →
-    ///      the strategist as a permissionless crank; owner → renounced (handed
-    ///      to the rule contract, which has no admin code path); guardian →
-    ///      unnecessary. The only human act left was the template audit.
+    ///      ROLE COLLAPSE (HP-56): curator + allocator authority → immutable
+    ///      strategist rule; owner → address(0); guardian → unnecessary. The
+    ///      only human act left was the template audit.
     function _wireRuleVaults(Sys memory s) internal {
         RuleVaultFactory f = RuleVaultFactory(address(s.curatorFactory));
 
@@ -1056,17 +1124,27 @@ contract DeployFullSystem is Script {
         venues[1] = address(venueB);
         RotationStrategist strat = new RotationStrategist(cv, venues, 6 hours, 2000);
 
-        // Wire the strategist as the vault's allocator, seed caps (the RAISE
-        // timelock completes post-launch via the permissionless `acceptCap` +
-        // `strat.syncSupplyQueue()` keeper cranks), list, then RENOUNCE the
-        // human owner to the rule contract (which has no admin code path).
-        cv.setIsAllocator(address(strat), true);
+        // Finish the Cdp wire and seed caps while the temporary deployer role
+        // still exists. The RAISE timelock completes post-launch via the
+        // permissionless `acceptCap` + `strat.syncSupplyQueue()` keeper cranks.
+        cv.setCdpContract(address(s.cdp));
+        cv.setCurator(msg.sender);
         cv.submitCap(address(venueA), 5_000_000e18);
         cv.submitCap(address(venueB), 5_000_000e18);
+
+        // The immutable automation contract becomes the accepted curator,
+        // which supplies its allocation authority after the owner is removed.
+        // Anyone may relay acceptance; CuratorVault itself pins the pending
+        // successor to `strat`, so the relay cannot choose another curator.
+        cv.setCurator(address(strat));
+        strat.acceptCuratorRole();
+        cv.renounceOwnership();
+
         s.curatorRegistry.list(address(cv));
-        s.curatorRegistry.setIncentivesEnabled(address(cv), true);
         require(s.curatorRegistry.incentivesEnabled(address(cv)), "DEPLOY: rotation CuratorVault incentives disabled");
-        cv.transferOwnership(address(strat)); // owner renounced onto the rule
+        require(cv.owner() == address(0), "DEPLOY: rotation CuratorVault owner not renounced");
+        require(cv.curator() == address(strat), "DEPLOY: rotation strategist not accepted curator");
+        require(f.isFactoryVault(address(cv)), "DEPLOY: rotation CuratorVault ownerless admission failed");
 
         // ── Template 2: LqBidderVault over the WETH senior tranche ──
         // Immutable tier ladder (50/30/20 across tiers 1/2/3), 10% protocol take.
@@ -1107,10 +1185,10 @@ contract DeployFullSystem is Script {
     }
 
     /// @dev Curator layer wiring (PORT-ONLY, W2). The registry gates listing
-    ///      on the curator vault factory and routes slashed bond CDT through
-    ///      the RevenueDistributor — so it MUST be allowlisted via
-    ///      setRevenueSource (R-1) or every slash reverts NotAuthorized. The
-    ///      redemption engine (W3) is the SOLE slasher and the SOLE caller of
+    ///      on the curator vault factory and routes both legacy loss revenue
+    ///      and paired-asset phi through the RevenueDistributor, so both source
+    ///      allowlists must be wired. The redemption engine (W3) is the sole
+    ///      phi trigger and the sole caller of
     ///      each vault's serveRedemption; it is deployed here and passed as
     ///      `initialize`'s 3rd arg (SET-ONCE — the registry has no setter).
     function _wireCurator(Sys memory s) internal {
@@ -1133,14 +1211,18 @@ contract DeployFullSystem is Script {
             .initialize(
                 address(s.revdist), address(s.curatorFactory), address(s.redemptionEngine), address(s.curatorAllocator)
             );
+        // Reciprocal SET-ONCE exposure wiring. Transmuter is the sole writer
+        // of the Registry's immediate lender-redemption weight.
+        s.curatorRegistry.setTransmuter(address(s.transmuter));
         // Measured-principal carry coverage and liquidation-recall pointers
         // require an exact reciprocal Cdp <-> allocator wire. Both setters are
         // one-shot, so complete this before launch ownership is renounced.
         s.cdp.setCuratorAllocator(address(s.curatorAllocator));
         s.curatorAllocator.setCdp(address(s.cdp));
         s.revdist.setRevenueSource(address(s.curatorRegistry), true);
+        s.revdist.setTransmuterOnlyRevenueSource(address(s.curatorRegistry), true);
 
-        // G9/G11: slash revenue is attributed under the SERVED-asset denom
+        // G9/G11: legacy loss revenue is attributed under the SERVED-asset denom
         // (USDC == the Transmuter's `paired_asset_denom`), NOT a vault-derived
         // key. Keying under the old `bytes32("CDT")` stranded ~all slash revenue
         // permanently in the RevenueDistributor's held* ledgers (CDT can never
@@ -1181,7 +1263,7 @@ contract DeployFullSystem is Script {
         // (asset = CDT). Flagship instance created + listed over the WETH senior
         // tranche; it self-classifies redemption-INCAPABLE (CDT-denominated ⇒ the
         // engine walk skips it), replacing the DEAD `transmuterManagerFee` (§4 P4).
-        s.trancheFactory = new TrancheVaultFactory();
+        s.trancheFactory = new TrancheVaultFactory(address(new TrancheShareHistory()));
         s.curatorRegistry.addFactory(address(s.trancheFactory));
         s.trancheVault = TrancheVault(
             s.trancheFactory
@@ -1214,7 +1296,7 @@ contract DeployFullSystem is Script {
     /// @dev Cross-organ authorization conformance — a mis-wire here fails the
     ///      deploy SIM instead of mainnet (bug-to-hardening). Each unit/integration
     ///      test wires its own stack, so only this gate sees the real graph.
-    function _assertConformance(Sys memory s) internal view {
+    function _assertConformance(Sys memory s) internal {
         // Liquidation core (from DeployLiquidationCore).
         (address queuePositions,,,,,) = s.liqQueue.config();
         require(queuePositions == address(s.engine), "DEPLOY: LiqQueue.positionsContract must be the engine");
@@ -1392,6 +1474,12 @@ contract DeployFullSystem is Script {
             address(s.redemptionEngine.registry()) == address(s.curatorRegistry),
             "DEPLOY: redemptionEngine.registry != curatorRegistry"
         );
+        address rateIndex = s.curatorRegistry.rateIndex();
+        require(rateIndex.code.length != 0, "DEPLOY: curatorRegistry.rateIndex has no code");
+        require(
+            CuratorRateIndex(rateIndex).registry() == address(s.curatorRegistry),
+            "DEPLOY: rateIndex.registry != curatorRegistry"
+        );
         // G11: the served asset MUST be the transmuter's paired asset (single
         // canonical USDC). This used to carry a `pairedAsset == 0` exemption,
         // which the script itself always satisfied — so the check never bound
@@ -1402,8 +1490,12 @@ contract DeployFullSystem is Script {
             s.redemptionEngine.servedAsset() == address(s.transmuter.pairedAsset()),
             "DEPLOY: engine.servedAsset != transmuter.pairedAsset"
         );
+        require(
+            s.redemptionEngine.servedAssetDecimals() == s.transmuter.pairedAssetDecimals()
+                && s.redemptionEngine.pairedScale() == s.transmuter.pairedScale(),
+            "DEPLOY: redemption decimal config mismatch"
+        );
         require(s.redemptionEngine.transmuter() == address(s.transmuter), "DEPLOY: engine.transmuter != transmuter");
-        require(s.redemptionEngine.MIN_PHI_BASE_WAD() == 5e15, "DEPLOY: phi base floor != 50bp");
         // G9/G11: the registry must attribute slash revenue under the SAME denom
         // the Transmuter serves the paired asset as. The transmuter exposes it
         // via the public `config` tuple; `paired_asset_denom` is the 7th member
@@ -1452,7 +1544,27 @@ contract DeployFullSystem is Script {
         require(address(s.trancheVault.transmuter()) == address(s.transmuter), "DEPLOY: trancheVault.transmuter");
         require(address(s.trancheVault.mbrn()) == address(s.mbrn), "DEPLOY: trancheVault.mbrn");
         require(s.trancheVault.trancheAsset() == WETH, "DEPLOY: trancheVault.trancheAsset != WETH");
+        address trancheHistory = s.trancheVault.shareHistory();
+        require(trancheHistory.code.length != 0, "DEPLOY: trancheVault share history missing");
+        require(
+            s.trancheFactory.shareHistoryOf(address(s.trancheVault)) == trancheHistory,
+            "DEPLOY: trancheVault share history not factory-recognized"
+        );
+        require(
+            TrancheShareHistory(trancheHistory).vault() == address(s.trancheVault),
+            "DEPLOY: trancheVault share history bound to wrong vault"
+        );
+        require(
+            s.transmuter.sacrificeLedger() == address(s.sacrificeLedger),
+            "DEPLOY: Transmuter lender history ledger missing"
+        );
+        require(
+            s.sacrificeLedger.transmuter() == address(s.transmuter), "DEPLOY: lender history bound to wrong Transmuter"
+        );
         require(s.transmuter.curatorRegistry() == address(s.curatorRegistry), "DEPLOY: transmuter.curatorRegistry");
+        require(
+            s.curatorRegistry.transmuter() == address(s.transmuter), "DEPLOY: curatorRegistry.transmuter != transmuter"
+        );
         require(
             s.curatorRegistry.revenueDistributor() == address(s.revdist),
             "DEPLOY: curatorRegistry.revenueDistributor != revdist"
@@ -1460,6 +1572,10 @@ contract DeployFullSystem is Script {
         require(
             s.revdist.revenueSources(address(s.curatorRegistry)),
             "DEPLOY: curatorRegistry not allowlisted as revenue source"
+        );
+        require(
+            s.revdist.transmuterOnlyRevenueSources(address(s.curatorRegistry)),
+            "DEPLOY: curatorRegistry not allowlisted for paired revenue"
         );
         // W3: the CDP adaptive-rate seam must read the registry as its
         // avoidance rate source (SET-ONCE), or the rate destination silently
@@ -1511,6 +1627,12 @@ contract DeployFullSystem is Script {
                 && s.dvFactory.implementations(bytes32("aave-v3")) != address(0),
             "DEPLOY: dvFactory missing wrapper templates"
         );
+        _assertDeploymentVaultTemplates(s);
+        require(
+            s.curatorFactory.deploymentVaultFactory() == address(s.dvFactory),
+            "DEPLOY: curatorFactory provenance mismatch"
+        );
+        _assertCuratorTemplate(s.curatorFactory);
         require(
             s.curatorRegistry.curatorAllocator() == address(s.curatorAllocator), "DEPLOY: curator allocator unwired"
         );
@@ -1518,23 +1640,42 @@ contract DeployFullSystem is Script {
             address(s.curatorAllocator.registry()) == address(s.curatorRegistry), "DEPLOY: allocator registry mismatch"
         );
         require(
-            s.cdp.curatorAllocator() == address(s.curatorAllocator),
-            "DEPLOY: cdp.curatorAllocator != curatorAllocator"
+            s.cdp.curatorAllocator() == address(s.curatorAllocator), "DEPLOY: cdp.curatorAllocator != curatorAllocator"
         );
-        require(
-            s.curatorAllocator.cdp() == address(s.cdp),
-            "DEPLOY: allocator.cdp != cdp"
-        );
+        require(s.curatorAllocator.cdp() == address(s.cdp), "DEPLOY: allocator.cdp != cdp");
         require(
             s.curatorAllocator.cdt() == address(s.cdt)
                 && s.curatorAllocator.pairedAsset() == address(s.transmuter.pairedAsset()),
             "DEPLOY: allocator assets mismatch"
         );
         require(
-            address(s.cdpRouter.cdp()) == address(s.cdp)
-                && address(s.cdpRouter.cdt()) == address(s.cdt)
+            address(s.cdpRouter.cdp()) == address(s.cdp) && address(s.cdpRouter.cdt()) == address(s.cdt)
                 && address(s.cdpRouter.curatorAllocator()) == address(s.curatorAllocator),
             "DEPLOY: cdp router immutable mismatch"
+        );
+    }
+
+    function _assertCuratorTemplate(CuratorVaultFactory factory) internal {
+        bytes memory expected = type(CuratorVault).creationCode;
+        require(factory.curatorVaultInitCodeLength() == expected.length, "DEPLOY: curator template length mismatch");
+        require(factory.curatorVaultInitCodeHash() == keccak256(expected), "DEPLOY: curator template hash mismatch");
+    }
+
+    function _assertDeploymentVaultTemplates(Sys memory s) internal view {
+        require(
+            s.dvFactory.implementations(bytes32("erc4626")) == s.dv4626Implementation,
+            "DEPLOY: erc4626 template mismatch"
+        );
+        require(
+            s.dvFactory.implementations(bytes32("aave-v3")) == s.dvAaveV3Implementation,
+            "DEPLOY: aave-v3 template mismatch"
+        );
+        require(
+            s.dvFactory.implementations(bytes32("yearn-v2")) == s.dvYearnV2Implementation,
+            "DEPLOY: yearn-v2 template mismatch"
+        );
+        require(
+            s.dvFactory.implementations(bytes32("susde")) == s.dvUsdeImplementation, "DEPLOY: susde template mismatch"
         );
     }
 

@@ -37,7 +37,7 @@ import {CuratorVault} from "../contracts/vaults/CuratorVault.sol";
 ///         `DeploymentVault4626`.
 contract CS3ContainmentTest is CS3Fixture {
     CuratorVault internal cvPaired; // canonical + listed + exposed, Cdp+LE wired
-    CuratorVault internal cvCtl; // same, but Cdp/LE deliberately UNWIRED
+    CuratorVault internal cvCtl; // deliberately UNWIRED, owned, and unlisted
 
     uint256 internal constant COLLAT = 1000e18;
     uint256 internal constant DEBT = 100e18;
@@ -49,19 +49,14 @@ contract CS3ContainmentTest is CS3Fixture {
 
         cvPaired = _newCuratorVault(address(pairedTok), bytes32("cvPaired"));
         cvCtl = _newCuratorVault(address(pairedTok), bytes32("cvCtl"));
-        registry.list(address(cvPaired));
-        registry.list(address(cvCtl));
 
-        vm.startPrank(OWNER);
-        // C5a: ONE SET-ONCE wire now (owner ruling 2026-09-07) — it carries the
-        // R4 poke target AND the derived `onlyLiquidationEngine` authority.
-        // `cvCtl` is deliberately left UNWIRED: it is simultaneously the
-        // no-poke control for R4 and the closed-recall-gate fixture.
-        cvPaired.setCdpContract(address(cdp));
-        vm.stopPrank();
+        // Ownerless admission is a lifecycle: canonical Cdp wiring, accepted
+        // curator, owner removal, then registry listing. `cvCtl` deliberately
+        // remains mutable and unlisted for the C5a unset-wire regressions.
+        _admitCuratorVault(cvPaired);
 
         assertTrue(registry.isListed(address(cvPaired)), "fixture: paired vault not listed");
-        assertTrue(registry.isListed(address(cvCtl)), "fixture: control vault not listed");
+        assertFalse(registry.isListed(address(cvCtl)), "fixture: unwired control must stay unlisted");
     }
 
     // -----------------------------------------------------------------
@@ -79,6 +74,26 @@ contract CS3ContainmentTest is CS3Fixture {
         vm.stopPrank();
     }
 
+    function _admitCuratorVault(CuratorVault v) internal {
+        vm.startPrank(OWNER);
+        v.setCdpContract(address(cdp));
+        v.setCurator(CURATOR);
+        vm.stopPrank();
+        vm.prank(CURATOR);
+        v.acceptCurator();
+        vm.prank(OWNER);
+        v.renounceOwnership();
+        registry.list(address(v));
+    }
+
+    function _directDeposit(CuratorVault v, address user, uint256 amount) internal {
+        if (v.asset() == address(pairedTok)) _mintPaired(address(curatorAllocator), amount);
+        vm.startPrank(address(curatorAllocator));
+        IERC20(v.asset()).approve(address(v), amount);
+        v.deposit(amount, user);
+        vm.stopPrank();
+    }
+
     // =================================================================
     // 6. HP-38b — coverage is capped by depositPrincipal; a marked-up venue
     //    cannot mint coverage above what was deposited
@@ -86,13 +101,7 @@ contract CS3ContainmentTest is CS3Fixture {
 
     function test_HP38b_coverageCappedByDepositPrincipal_markupMintsNothing() public {
         MockVenue mv = new MockVenue(IERC20(address(pairedTok)));
-
-        vm.startPrank(OWNER);
-        cvPaired.setCurator(CURATOR);
-        cvPaired.setIsAllocator(ALLOC, true);
-        vm.stopPrank();
-        vm.prank(CURATOR);
-        cvPaired.acceptCurator();
+        _admitTestVenue(address(mv));
 
         vm.prank(CURATOR);
         cvPaired.submitCap(address(mv), 1_000_000e18); // a raise ⇒ timelocked
@@ -100,7 +109,7 @@ contract CS3ContainmentTest is CS3Fixture {
         cvPaired.acceptCap(address(mv)); // permissionless apply
         address[] memory q = new address[](1);
         q[0] = address(mv);
-        vm.prank(ALLOC);
+        vm.prank(CURATOR);
         cvPaired.setSupplyQueue(q);
 
         uint256 pid = _openCovered(cvPaired, ALICE);
@@ -122,19 +131,13 @@ contract CS3ContainmentTest is CS3Fixture {
     }
 
     // =================================================================
-    // 7. R3 — a recall reduces depositPrincipal by the PRE-FEE valueSpent
+    // 7. R3 — a recall reduces depositPrincipal by actual value spent
     // =================================================================
 
-    /// @notice R3 INSTANCE REGRESSION, one layer up. On a paired-asset instance
-    ///         the Transmuter's usage fee makes the CDT delivered (`sent`)
-    ///         STRICTLY LESS than the deposit-asset value that left the pool
-    ///         (`valueSpent`). Reducing the cost basis by `sent` would leave the
-    ///         principal inflated by exactly the fee, and `coverageOf`'s
-    ///         `min(claim, principal)` would pass that inflation straight
-    ///         through in the solvent case — free coverage, i.e. CS-1's
-    ///         charge-side principle violated. This is the defect the DV-layer
-    ///         hardening closed; it must not reappear on the CuratorVault.
-    function test_R3_recallReducesPrincipalByPreFeeValueSpent_notPostFeeSent() public {
+    /// @notice R3 regression, one layer up. Authenticated liquidation recall is
+    ///         fee-free, so the exact paired value consumed, CDT delivered, and
+    ///         principal debit agree at par.
+    function test_R3_recallReducesPrincipalByActualFeeFreeValueSpent() public {
         _cvDeposit(cvPaired, ALICE, STAKE);
 
         uint256 recall = STAKE / 4; // served entirely out of idle
@@ -152,19 +155,14 @@ contract CS3ContainmentTest is CS3Fixture {
         uint256 valueSpent = vaultAssetBefore - pairedTok.balanceOf(address(cvPaired));
 
         assertEq(valueSpent, recall, "deposit-asset value that left the pool");
-        assertEq(delivered, recall - (recall * FEE_WAD) / 1e18, "CDT delivered is POST-fee");
-        assertEq(principalDelta, valueSpent, "R3: principal reduced by the PRE-fee valueSpent");
-        assertGt(
-            principalDelta,
-            delivered,
-            "R3: the principal delta must EXCEED the CDT delivered when a fee is taken"
-        );
+        assertEq(delivered, recall, "authenticated recall is fee-free");
+        assertEq(principalDelta, valueSpent, "R3: principal reduced by actual value spent");
+        assertEq(principalDelta, delivered, "fee-free recall preserves 1:1 value");
         assertLt(cvPaired.balanceOf(ALICE), sharesBefore, "shares burned at the same basis");
 
-        // The consequence the fix exists for: coverage tracks the reduced basis
-        // exactly, with no fee-sized residue left free.
+        // Coverage tracks the reduced basis exactly.
         assertEq(cvPaired.depositPrincipal(ALICE), STAKE - recall, "basis exact");
-        assertEq(cvPaired.coverageOf(ALICE), STAKE - recall, "no fee-sized free coverage");
+        assertEq(cvPaired.coverageOf(ALICE), STAKE - recall, "no residual free coverage");
     }
 
     /// @dev A CDT-denominated instance takes no fee, so `sent == valueSpent` and
@@ -172,9 +170,7 @@ contract CS3ContainmentTest is CS3Fixture {
     ///      over-reduces the basis on the fee-free leg.
     function test_R3_cdtInstance_noFee_principalDeltaEqualsDelivered() public {
         CuratorVault v = _newCuratorVault(address(cdt), bytes32("r3cdt"));
-        registry.list(address(v));
-        vm.prank(OWNER);
-        v.setCdpContract(address(cdp)); // derives the LE gate (owner ruling)
+        _admitCuratorVault(v);
         _cvDeposit(v, ALICE, STAKE);
 
         uint256 recall = STAKE / 4;
@@ -203,16 +199,17 @@ contract CS3ContainmentTest is CS3Fixture {
     ///         because `coverageOf` returns 0 while the guard is entered —
     ///         settles the window at the pre-exit coverage first.
     ///
-    ///         The control is a second, otherwise identical, eligible
-    ///         CuratorVault whose `cdpContract` was never wired: its poke is a
-    ///         silent no-op, so it reproduces the pre-fix behaviour exactly and
-    ///         the difference between the two is attributable to the poke alone.
+    ///         The control is a second, otherwise identical, admitted
+    ///         CuratorVault whose best-effort Cdp call is forced to fail: its
+    ///         poke is a silent no-op, so it reproduces the pre-fix behaviour
+    ///         exactly and the difference is attributable to the poke alone.
     function test_R4_redeemPokesAccrual_windowNotRetroCharged_vsNoPokeControl() public {
+        _admitCuratorVault(cvCtl);
         uint256 pidPoke = _openCovered(cvPaired, ALICE); // Cdp wired ⇒ pokes
-        uint256 pidCtl = _openCovered(cvCtl, BOB); // Cdp unset ⇒ no poke
+        uint256 pidCtl = _openCovered(cvCtl, BOB); // same canonical wiring
 
         assertEq(cvPaired.cdpContract(), address(cdp), "poke target wired");
-        assertEq(cvCtl.cdpContract(), address(0), "control deliberately unwired");
+        assertEq(cvCtl.cdpContract(), address(cdp), "control target wired identically");
 
         // Window 1: cold snapshot, both charged in full and identically.
         skip(WINDOW);
@@ -238,8 +235,10 @@ contract CS3ContainmentTest is CS3Fixture {
 
         vm.prank(ALICE);
         cvPaired.redeem(pokeShares, ALICE, ALICE);
+        vm.mockCallRevert(address(cdp), abi.encodeWithSelector(Cdp.accrue.selector), "control poke failed");
         vm.prank(BOB);
         cvCtl.redeem(ctlShares, BOB, BOB);
+        vm.clearMockedCalls();
 
         // Both exits actually delivered (value delta, not a return value).
         assertGt(pairedTok.balanceOf(ALICE) - aliceAssetsBefore, 0, "poked exit delivered");
@@ -273,9 +272,7 @@ contract CS3ContainmentTest is CS3Fixture {
         cdp.accrue(ALICE, _idArr(pid));
         skip(WINDOW);
 
-        vm.mockCallRevert(
-            address(cdp), abi.encodeWithSelector(Cdp.accrue.selector), "accrue exploded"
-        );
+        vm.mockCallRevert(address(cdp), abi.encodeWithSelector(Cdp.accrue.selector), "accrue exploded");
 
         // Read the share balance BEFORE pranking: the inner `balanceOf` call
         // would otherwise consume the one-shot prank.
@@ -283,9 +280,7 @@ contract CS3ContainmentTest is CS3Fixture {
         uint256 assetsBefore = pairedTok.balanceOf(ALICE);
         vm.prank(ALICE);
         cvPaired.redeem(shares, ALICE, ALICE);
-        assertGt(
-            pairedTok.balanceOf(ALICE) - assetsBefore, 0, "a reverting poke must not block the exit"
-        );
+        assertGt(pairedTok.balanceOf(ALICE) - assetsBefore, 0, "a reverting poke must not block the exit");
         vm.clearMockedCalls();
     }
 
@@ -314,13 +309,15 @@ contract CS3ContainmentTest is CS3Fixture {
         assertEq(cvCtl.liquidationEngine(), CS3_LE, "...and the LE is DERIVED from it");
         assertEq(CS3_LE, address(cdp.liquidationEngine()), "derivation matches the Cdp's own wire");
 
-        // ...and SET-ONCE refuses the re-wire, on both vaults.
+        // ...and SET-ONCE refuses the re-wire while the setup owner remains.
         vm.prank(OWNER);
         vm.expectRevert(CuratorVault.CdpContractAlreadyWired.selector);
         cvCtl.setCdpContract(ALICE);
 
+        // The admitted vault has no owner at all, so its immutable setup is
+        // closed one layer earlier than the set-once guard.
         vm.prank(OWNER);
-        vm.expectRevert(CuratorVault.CdpContractAlreadyWired.selector);
+        vm.expectRevert(CuratorVault.NotOwner.selector);
         cvPaired.setCdpContract(ALICE);
     }
 
@@ -329,7 +326,7 @@ contract CS3ContainmentTest is CS3Fixture {
     ///         address the Cdp wires IS accepted — is the R3 test above, which
     ///         drives a real recall through `CS3_LE`.
     function test_C5a_unsetCdp_makesRecallUnreachable_andNonLeCallerAlwaysRejected() public {
-        _cvDeposit(cvCtl, ALICE, STAKE);
+        _directDeposit(cvCtl, ALICE, STAKE);
         assertEq(cvCtl.cdpContract(), address(0), "Cdp unset");
         assertEq(cvCtl.liquidationEngine(), address(0), "so the LE resolves to nothing");
 
@@ -369,7 +366,8 @@ contract CS3ContainmentTest is CS3Fixture {
     ///      exit itself. (Its economic consequence is the control leg of the R4
     ///      test above.)
     function test_C5a_unsetCdp_pokeIsSilentNoOp() public {
-        uint256 pid = _openCovered(cvCtl, ALICE);
+        uint256 pid = _openPositionWithDebt(ALICE, COLLAT, DEBT);
+        _directDeposit(cvCtl, ALICE, STAKE);
         skip(WINDOW);
         cdp.accrue(ALICE, _idArr(pid));
         uint256 pendingBefore = _pending(pid);
@@ -377,8 +375,18 @@ contract CS3ContainmentTest is CS3Fixture {
         skip(WINDOW);
         uint256 shares = cvCtl.balanceOf(ALICE);
         uint256 assetsBefore = pairedTok.balanceOf(ALICE);
+        // The control intentionally cannot be listed while its canonical Cdp
+        // wire is unset. Stub only the allocator's post-burn bookkeeping; this
+        // test isolates the vault's unset-poke behavior, and no allocator
+        // position was created by `_directDeposit`.
+        vm.mockCall(
+            address(curatorAllocator),
+            abi.encodeWithSelector(curatorAllocator.onSharesBurned.selector),
+            abi.encode(uint256(0))
+        );
         vm.prank(ALICE);
         cvCtl.redeem(shares, ALICE, ALICE);
+        vm.clearMockedCalls();
 
         assertGt(pairedTok.balanceOf(ALICE) - assetsBefore, 0, "the exit delivered");
         assertEq(_pending(pid), pendingBefore, "no poke fired: the window is still un-accrued");
@@ -405,16 +413,17 @@ contract CS3ContainmentTest is CS3Fixture {
 
     function test_F3_coverageOf_makesNoExternalCall_hostileVenueIsIrrelevant() public {
         CuratorVault v = _newCuratorVault(address(pairedTok), bytes32("nocall"));
-        registry.list(address(v));
+        _admitCuratorVault(v);
         RevertOnEveryCallVenue bad = new RevertOnEveryCallVenue(IERC20(address(pairedTok)));
+        _admitTestVenue(address(bad));
 
-        vm.prank(OWNER);
+        vm.prank(CURATOR);
         v.submitCap(address(bad), type(uint128).max);
         skip(CV_TIMELOCK);
         v.acceptCap(address(bad));
         address[] memory q = new address[](1);
         q[0] = address(bad);
-        vm.prank(OWNER);
+        vm.prank(CURATOR);
         v.setSupplyQueue(q);
 
         // Deposit while the venue still behaves, so it holds REAL value and a
@@ -425,9 +434,7 @@ contract CS3ContainmentTest is CS3Fixture {
 
         // Arm it. From here EVERY call into it reverts, `balanceOf` included.
         bad.setHostile(true);
-        (bool alive,) = address(bad).staticcall(
-            abi.encodeWithSignature("balanceOf(address)", address(v))
-        );
+        (bool alive,) = address(bad).staticcall(abi.encodeWithSignature("balanceOf(address)", address(v)));
         assertFalse(alive, "the venue is armed: every call into it reverts");
 
         // The coverage read is completely indifferent: it never leaves the
@@ -439,12 +446,11 @@ contract CS3ContainmentTest is CS3Fixture {
         uint256 cov = v.coverageOf(ALICE);
         uint256 used = g0 - gasleft();
         assertEq(cov, STAKE, "coverageOf is depositPrincipal, hostile venue or not");
-        assertLt(used, 5_000, "coverageOf must be a single SLOAD, not a venue walk");
+        assertLt(used, 5000, "coverageOf must be a single SLOAD, not a venue walk");
 
         // And under the exact envelope Cdp uses, with the venue still hostile.
-        (bool ok, bytes memory ret) = address(v).staticcall{gas: 150_000}(
-            abi.encodeWithSelector(v.coverageOf.selector, ALICE)
-        );
+        (bool ok, bytes memory ret) =
+            address(v).staticcall{gas: 150_000}(abi.encodeWithSelector(v.coverageOf.selector, ALICE));
         assertTrue(ok, "coverageOf must not revert under the Cdp envelope");
         assertEq(abi.decode(ret, (uint256)), STAKE, "and must return the full basis");
 
@@ -477,13 +483,11 @@ contract CS3ContainmentTest is CS3Fixture {
         (CuratorVault v, MockVenue mv) = _lossVault(ALICE, STAKE);
         assertEq(v.coverageOf(ALICE), STAKE, "covered at par");
 
-        _halveVenue(mv, 5_000); // the venue halves; NOBODY exits
+        _halveVenue(mv, 5000); // the venue halves; NOBODY exits
 
         // The mark would have caught this. The flow ledger does not. Stated as
         // an assertion rather than a comment, deliberately.
-        assertLt(
-            v.convertToAssets(v.balanceOf(ALICE)), STAKE, "the pooled claim really did halve"
-        );
+        assertLt(v.convertToAssets(v.balanceOf(ALICE)), STAKE, "the pooled claim really did halve");
         assertEq(
             v.coverageOf(ALICE),
             STAKE,
@@ -495,9 +499,7 @@ contract CS3ContainmentTest is CS3Fixture {
         uint256 half = v.balanceOf(ALICE) / 2;
         vm.prank(ALICE);
         v.redeem(half, ALICE, ALICE);
-        assertApproxEqAbs(
-            v.coverageOf(ALICE), STAKE / 2, 2, "a realized exit retires the full share fraction"
-        );
+        assertApproxEqAbs(v.coverageOf(ALICE), STAKE / 2, 2, "a realized exit retires the full share fraction");
     }
 
     // =================================================================
@@ -519,22 +521,20 @@ contract CS3ContainmentTest is CS3Fixture {
     // =================================================================
 
     /// @dev A CuratorVault with one loss-capable venue, funded by `who`.
-    function _lossVault(address who, uint256 amount)
-        internal
-        returns (CuratorVault v, MockVenue mv)
-    {
+    function _lossVault(address who, uint256 amount) internal returns (CuratorVault v, MockVenue mv) {
         v = _newCuratorVault(address(pairedTok), bytes32("loss"));
-        registry.list(address(v));
+        _admitCuratorVault(v);
         mv = new MockVenue(IERC20(address(pairedTok)));
+        _admitTestVenue(address(mv));
 
-        vm.startPrank(OWNER);
+        vm.startPrank(CURATOR);
         v.submitCap(address(mv), type(uint128).max);
         vm.stopPrank();
         skip(CV_TIMELOCK);
         v.acceptCap(address(mv));
         address[] memory q = new address[](1);
         q[0] = address(mv);
-        vm.prank(OWNER);
+        vm.prank(CURATOR);
         v.setSupplyQueue(q);
 
         _cvDeposit(v, who, amount);
@@ -556,7 +556,7 @@ contract CS3ContainmentTest is CS3Fixture {
         (CuratorVault v, MockVenue mv) = _lossVault(ALICE, STAKE);
         assertEq(v.depositPrincipal(ALICE), STAKE, "basis at entry");
 
-        _halveVenue(mv, 5_000); // -50%
+        _halveVenue(mv, 5000); // -50%
 
         uint256 shares = v.balanceOf(ALICE);
         uint256 assetsBefore = pairedTok.balanceOf(ALICE);
@@ -575,11 +575,8 @@ contract CS3ContainmentTest is CS3Fixture {
     ///         does exactly that (1.0 -> 1.5 -> 2.5 measured on the sibling
     ///         lane); pure pro-rata cannot, because the debit is defined on the
     ///         share ledger and is independent of the asset price.
-    function testFuzz_proRata_repeatedLossExitReentry_neverRatchetsBasisPerShare(
-        uint16 lossBps,
-        uint8 rounds
-    ) public {
-        uint256 loss = uint256(lossBps) % 3_000; // 0-30% per round
+    function testFuzz_proRata_repeatedLossExitReentry_neverRatchetsBasisPerShare(uint16 lossBps, uint8 rounds) public {
+        uint256 loss = uint256(lossBps) % 3000; // 0-30% per round
         uint256 n = (uint256(rounds) % 6) + 2; // 2-7 rounds
         (CuratorVault v, MockVenue mv) = _lossVault(ALICE, STAKE);
 
@@ -618,7 +615,7 @@ contract CS3ContainmentTest is CS3Fixture {
         uint256 bobPrincipal = v.depositPrincipal(BOB);
         uint256 bobShares = v.balanceOf(BOB);
 
-        _halveVenue(mv, 4_000);
+        _halveVenue(mv, 4000);
 
         // Hoisted: an argument-position `balanceOf` would consume the prank.
         uint256 aliceShares = v.balanceOf(ALICE);
@@ -665,10 +662,8 @@ contract CS3ContainmentTest is CS3Fixture {
     ///         the CDT delivered strictly less than the value consumed.
     function test_proRata_recallBurningWholeBalanceAtLoss_zeroesPrincipal() public {
         (CuratorVault v, MockVenue mv) = _lossVault(ALICE, STAKE);
-        vm.prank(OWNER);
-        v.setCdpContract(address(cdp));
 
-        _halveVenue(mv, 5_000);
+        _halveVenue(mv, 5000);
 
         vm.prank(CS3_LE);
         v.repayUserDebt(ALICE, type(uint128).max); // capped to the pooled claim

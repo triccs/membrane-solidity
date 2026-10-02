@@ -176,6 +176,8 @@ contract MockLiquidationEngine is ILiquidationEngine {
     address public cdpAddr;
     bytes32 public asset;
     uint256 public residualToRecord;
+    bytes32[] internal _additionalResidualAssets;
+    uint256[] internal _additionalResidualAmounts;
 
     // F1: optional stashed settlement result. Default `_resultValid == false`
     // → CDP's STEP 4.5 falls back to the legacy full close, so every existing
@@ -211,6 +213,11 @@ contract MockLiquidationEngine is ILiquidationEngine {
         residualToRecord = r;
     }
 
+    function armAdditional(bytes32 a, uint256 r) external {
+        _additionalResidualAssets.push(a);
+        _additionalResidualAmounts.push(r);
+    }
+
     function armResult(
         uint256 pid,
         address owner_,
@@ -242,6 +249,12 @@ contract MockLiquidationEngine is ILiquidationEngine {
             Cdp(cdpAddr).recordPendingBadDebt(asset, residualToRecord);
             residualToRecord = 0;
         }
+        for (uint256 i; i < _additionalResidualAmounts.length; ++i) {
+            uint256 residual = _additionalResidualAmounts[i];
+            if (residual != 0) Cdp(cdpAddr).recordPendingBadDebt(_additionalResidualAssets[i], residual);
+        }
+        delete _additionalResidualAssets;
+        delete _additionalResidualAmounts;
     }
 
     function lastLiquidationResult()
@@ -254,6 +267,23 @@ contract MockLiquidationEngine is ILiquidationEngine {
         // left on the 7-tuple would DECODE-FAIL in Cdp's try → catch → legacy
         // full-close, silently rerouting every armed partial settlement.
         return (_rPid, _rOwner, _rRepaid, _rFully, _resultValid, false, _rDenoms, _rAmounts);
+    }
+}
+
+/// @dev Minimal real Cdp callback peer used to seed one measured deployment
+///      binding. It does not model allocation or shares; those are covered by
+///      the CuratorAllocator integration suites.
+contract MockRecoveryAllocator {
+    Cdp public immutable cdp;
+    mapping(address => mapping(address => uint256)) public principalOf;
+
+    constructor(Cdp cdp_) {
+        cdp = cdp_;
+    }
+
+    function bind(uint256 positionId, address user, address vault, uint256 principal) external {
+        principalOf[user][vault] = principal;
+        cdp.bindCuratorAllocation(positionId, user, vault, user);
     }
 }
 
@@ -1384,6 +1414,61 @@ contract CdpTest is Test {
         assertEq(mSenior.residualReturned(), 5);
     }
 
+    /// @notice A terminal bad-debt callback may create one recovery cap only
+    ///         while the liquidated position still has measured CuratorVault
+    ///         principal. Multiple collateral-denom sink chunks accumulate on
+    ///         that one position rather than multiplying across its vaults.
+    function test_Liquidate_TerminalBadDebtWithSurvivingDeploymentRecordsExactPositionCap() public {
+        uint256 pid = _depositAtom(ALICE, 100e18);
+        vm.prank(ALICE);
+        cdp.increaseDebt(pid, ATOM, 50e18);
+
+        MockRecoveryAllocator allocator = new MockRecoveryAllocator(cdp);
+        vm.prank(OWNER);
+        cdp.setCuratorAllocator(address(allocator));
+        allocator.bind(pid, ALICE, address(0xCA11), 25e18);
+        allocator.bind(pid, ALICE, address(0xCA12), 75e18);
+        assertEq(cdp.deployedToLength(pid), 2, "fixture did not bind two CuratorVault pointers");
+
+        mockOracle.setPrice(ATOM, 4e17);
+        mEngine.arm(ATOM, 40e18);
+        mEngine.armAdditional(NEWASSET, 60e18);
+        vm.prank(LIQ);
+        cdp.liquidate(pid, ALICE);
+
+        assertEq(cdp.badDebtRecoveryDue(pid), 100e18, "multi-denom bad debt did not form one exact cap");
+    }
+
+    /// @notice Engine-authenticated waterfall calls outside an active
+    ///         liquidation cannot fabricate a position recovery lien.
+    function test_BadDebtRecoveryDue_RequiresActivePositionLiquidationContext() public {
+        uint256 pid = _depositAtom(ALICE, 100e18);
+        MockRecoveryAllocator allocator = new MockRecoveryAllocator(cdp);
+        vm.prank(OWNER);
+        cdp.setCuratorAllocator(address(allocator));
+        allocator.bind(pid, ALICE, address(0xCA11), 25e18);
+
+        vm.prank(address(mEngine));
+        cdp.recordPendingBadDebt(ATOM, 10e18);
+
+        assertEq(cdp.badDebtRecoveryDue(pid), 0, "out-of-band callback fabricated recovery due");
+    }
+
+    /// @notice Terminal bad debt without surviving deployment principal has
+    ///         no future CuratorVault principal from which it could recover.
+    function test_Liquidate_TerminalBadDebtWithoutDeploymentRecordsNoRecoveryCap() public {
+        uint256 pid = _depositAtom(ALICE, 100e18);
+        vm.prank(ALICE);
+        cdp.increaseDebt(pid, ATOM, 50e18);
+        mockOracle.setPrice(ATOM, 4e17);
+        mEngine.arm(ATOM, 100e18);
+
+        vm.prank(LIQ);
+        cdp.liquidate(pid, ALICE);
+
+        assertEq(cdp.badDebtRecoveryDue(pid), 0, "unbacked position received recovery cap");
+    }
+
     // REGRESSION (Track 1.C / B-1): after a successful liquidate, the
     // position MUST be marked non-existent so a second call from the same
     // (or any) keeper reverts at the `PositionNotFound` gate. Without the
@@ -1574,6 +1659,8 @@ contract CdpTest is Test {
         // Engine recalls 10 from a venue (drains + retires 10 inside the CDP),
         // then reports a PARTIAL repaid of 15 that INCLUDES that 10 (10 recall + 5 cascade).
         mEngine.armRecall(pid, address(0xBEEF), 10e18);
+        vm.prank(OWNER);
+        cdt.mint(address(cdp), 10e18); // mock the real engine's pre-callback CDT transfer
         bytes32[] memory denoms = new bytes32[](1);
         denoms[0] = ATOM;
         uint256[] memory amts = new uint256[](1);
@@ -1601,6 +1688,8 @@ contract CdpTest is Test {
 
         mEngine.armRecall(pid, address(0xA11), 10e18);
         mEngine.armRecall(pid, address(0xB22), 15e18);
+        vm.prank(OWNER);
+        cdt.mint(address(cdp), 25e18); // mock both real engine balance deltas
         bytes32[] memory denoms = new bytes32[](1);
         denoms[0] = ATOM;
         uint256[] memory amts = new uint256[](1);
@@ -1633,6 +1722,8 @@ contract CdpTest is Test {
 
         // pos1: liquidated WITH a 10 recall + partial 15.
         mEngine.armRecall(pid1, address(0xBEEF), 10e18);
+        vm.prank(OWNER);
+        cdt.mint(address(cdp), 10e18); // mock the real engine's pre-callback CDT transfer
         mEngine.armResult(pid1, ALICE, 15e18, false, denoms, amts);
         vm.prank(LIQ);
         cdp.liquidate(pid1, ALICE);

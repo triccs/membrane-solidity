@@ -12,6 +12,11 @@ import {CuratorVaultFactory} from "../../contracts/CuratorVaultFactory.sol";
 import {RedemptionEngine} from "../../contracts/RedemptionEngine.sol";
 import {Mintable, DrawSeam, RevDistSink} from "../RedemptionEngineIntegration.t.sol";
 import {MarkableVenue} from "./R15TrackedAum.t.sol";
+import {
+    AllowAllCuratorVaultAdmission,
+    AllowAllDeploymentVaultProvenance,
+    deployCuratorVaultFactory
+} from "../mocks/MockDeploymentVaultProvenance.sol";
 
 /// @title  R22 — allocator and vault cost bases must retire together
 /// @notice REGRESSION + CLASS DETECTOR for the allocator's lossy-burn defect.
@@ -58,12 +63,15 @@ contract R22AllocatorCostBasisTest is Test {
         revdist = new RevDistSink();
         draw = new DrawSeam(cdt, usdc);
 
-        factory = new CuratorVaultFactory();
+        factory = deployCuratorVaultFactory(address(new AllowAllDeploymentVaultProvenance()));
         registry = new CuratorRegistry(OWNER, GOV, IERC20(address(cdt)));
         engine = new RedemptionEngine(address(registry), address(cdt), address(usdc), address(usdc));
         allocator = new CuratorAllocator(registry, address(cdt), address(usdc));
         vm.startPrank(OWNER);
-        registry.initialize(address(revdist), address(factory), address(engine), address(allocator));
+        registry.initialize(
+            address(revdist), address(new AllowAllCuratorVaultAdmission()), address(engine), address(allocator)
+        );
+        registry.setTransmuter(address(draw));
         registry.setServedAssetDenom(bytes32("USDC"));
         vm.stopPrank();
 
@@ -128,10 +136,10 @@ contract R22AllocatorCostBasisTest is Test {
     ///         pass for the wrong reason.
     function test_R22_ProbeIsLive() public {
         _allocate(ATTACKER, PRINCIPAL);
-        uint256 sharesAtPar = vault.previewDeposit(1_000e18);
+        uint256 sharesAtPar = vault.previewDeposit(1000e18);
 
         venue.markDown((venue.totalAssets() * 99) / 100);
-        uint256 sharesAfterMarkdown = vault.previewDeposit(1_000e18);
+        uint256 sharesAfterMarkdown = vault.previewDeposit(1000e18);
 
         assertGt(
             sharesAfterMarkdown,
@@ -163,10 +171,10 @@ contract R22AllocatorCostBasisTest is Test {
     ///         `actualValue` is outcome telemetry, never the debit denominator.
     function testFuzz_R22_LossyBurnDebitsPureShareProRata(uint16 lossBpsSeed, uint16 burnBpsSeed) public {
         uint256 shares = _allocate(ATTACKER, PRINCIPAL);
-        uint256 lossBps = bound(uint256(lossBpsSeed), 1_000, 9_000);
+        uint256 lossBps = bound(uint256(lossBpsSeed), 1000, 9000);
         venue.markDown(Math.mulDiv(venue.totalAssets(), lossBps, 10_000));
 
-        uint256 burnBps = bound(uint256(burnBpsSeed), 1_000, 9_000);
+        uint256 burnBps = bound(uint256(burnBpsSeed), 1000, 9000);
         uint256 sharesToBurn = Math.mulDiv(shares, burnBps, 10_000);
         uint256 principalBefore = allocator.principalOf(ATTACKER, address(vault));
         uint256 expectedDebit = Math.mulDiv(principalBefore, sharesToBurn, shares, Math.Rounding.Ceil);
@@ -206,7 +214,7 @@ contract R22AllocatorCostBasisTest is Test {
             uint256 book = venue.totalAssets();
             if (book > 1) venue.markDown((book * 99) / 100);
 
-            uint256 dust = 1_000e18;
+            uint256 dust = 1000e18;
             if (registry.trackedAum(address(vault)) + dust > registry.aumCap(address(vault))) break;
             uint256 got = _allocate(ATTACKER, dust);
             if (got == 0) break;
@@ -241,8 +249,8 @@ contract R22AllocatorCostBasisTest is Test {
         for (uint256 i = 0; i < 6; i++) {
             uint256 book = venue.totalAssets();
             if (book > 1) venue.markDown((book * 90) / 100);
-            if (registry.trackedAum(address(vault)) + 1_000e18 > registry.aumCap(address(vault))) break;
-            uint256 got = _allocate(ATTACKER, 1_000e18);
+            if (registry.trackedAum(address(vault)) + 1000e18 > registry.aumCap(address(vault))) break;
+            uint256 got = _allocate(ATTACKER, 1000e18);
             if (got == 0) break;
             _unwind(ATTACKER, got);
         }
@@ -302,13 +310,12 @@ contract R22AllocatorCostBasisTest is Test {
                 uint256 held = allocator.shareOf(ATTACKER, address(vault));
                 if (held == 0) continue;
                 uint256 want = bound(s, 1, held);
-                uint256 debit = want == held
-                    ? expectedPrincipal
-                    : Math.mulDiv(expectedPrincipal, want, held, Math.Rounding.Ceil);
+                uint256 debit =
+                    want == held ? expectedPrincipal : Math.mulDiv(expectedPrincipal, want, held, Math.Rounding.Ceil);
                 vm.prank(ATTACKER);
                 try allocator.unwind(address(vault), want) returns (uint256) {
                     expectedPrincipal -= debit;
-                } catch { }
+                } catch {}
             } else {
                 uint256 book = venue.totalAssets();
                 if (book > 1) venue.markDown(bound(s, 1, book - 1));

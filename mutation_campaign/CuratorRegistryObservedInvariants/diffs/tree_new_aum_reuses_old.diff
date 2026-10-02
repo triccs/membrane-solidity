@@ -1,0 +1,11 @@
+--- /private/tmp/membrane-registry-observed-invariants.zF8zQy/mutation-results/CuratorRegistryObservedInvariants/CuratorRateIndex.original.sol	2026-09-21 01:20:25
++++ /private/tmp/membrane-registry-observed-invariants.zF8zQy/contracts/CuratorRateIndex.sol	2026-09-21 01:26:54
+@@ -311,7 +311,7 @@
+             _addMember(newBand, vault, state);
+         }
+ 
+-        _moveTree(oldBand, oldIndexedAum, newBand, newIndexedAum);
++        _moveTree(oldBand, oldIndexedAum, newBand, oldIndexedAum);
+         _moveLiveBand(oldBand, oldLiveExposure, newBand, liveExposure);
+ 
+         state.liveExposure = uint128(liveExposure);

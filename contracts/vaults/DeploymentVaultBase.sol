@@ -54,7 +54,8 @@ interface ICdpAccruePoke {
 ///         §11.8: user deposits (USDC or CDT) deploy into ONE external
 ///         yield venue via four variant hooks; the LiquidationEngine
 ///         unwinds through `repayUserDebt`. Non-transferable shares;
-///         creator-owned behind a delayed-UUPS proxy (UpgradeDelay).
+///         factory-probed behind a delayed-UUPS proxy, then upgrade-frozen
+///         and ownerless before protocol provenance is recorded.
 /// @dev    Quint: specs/quint/solidity_lift/deployment_vault.qnt.
 ///         REENTRANCY: every state-mutating external is `nonReentrant` —
 ///         the Phase N.0 onlyX carve-out never applies here because every
@@ -222,7 +223,7 @@ abstract contract DeploymentVaultBase is
 
     /// @notice Core wiring, assembled by the factory (§11.8.1).
     struct CoreParams {
-        address owner; // the instantiator
+        address owner; // temporary factory owner; renounced after the funded probe
         address asset; // USDC or CDT
         string name;
         string symbol;
@@ -401,6 +402,7 @@ abstract contract DeploymentVaultBase is
 
     function withdraw(uint256 assets, address receiver, address owner_)
         public
+        virtual
         override
         pokeCoverageAccrual(owner_)
         nonReentrant
@@ -446,7 +448,7 @@ abstract contract DeploymentVaultBase is
     }
 
     /// @notice Reflects REAL liquidity: idle + venue + (CDT-fallback slice).
-    function maxWithdraw(address owner_) public view override returns (uint256) {
+    function maxWithdraw(address owner_) public view virtual override returns (uint256) {
         uint256 claim = convertToAssets(balanceOf(owner_));
         uint256 liquid = idleLedger + cdtBufferLedger + _venueLiquidSafe();
         return claim < liquid ? claim : liquid;

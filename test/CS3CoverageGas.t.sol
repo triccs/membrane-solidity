@@ -89,7 +89,7 @@ contract CS3CoverageGasTest is CS3Fixture {
     /// @dev `Cdp.VENUE_VIEW_GAS_LIMIT` (Cdp.sol:209) — the budget under test.
     uint256 internal constant VENUE_VIEW_GAS_LIMIT = 150_000;
 
-    uint256 internal constant CAP_EACH = 1_000e18;
+    uint256 internal constant CAP_EACH = 1000e18;
     uint256 internal constant DV_STAKE = 500e18;
 
     /// @dev Accounts to re-cool before every headline measurement.
@@ -112,12 +112,9 @@ contract CS3CoverageGasTest is CS3Fixture {
         assertEq(v.withdrawQueueLength(), venues.length, "fixture: queue depth");
     }
 
-    function _buildVaultForPosition(
-        CuratorVault v,
-        address[] memory venues,
-        address user,
-        uint256 positionId
-    ) internal {
+    function _buildVaultForPosition(CuratorVault v, address[] memory venues, address user, uint256 positionId)
+        internal
+    {
         _configureVault(v, venues);
         uint256 need = CAP_EACH * venues.length;
         address asset_ = v.asset();
@@ -135,10 +132,19 @@ contract CS3CoverageGasTest is CS3Fixture {
     }
 
     function _configureVault(CuratorVault v, address[] memory venues) internal {
-        // Allocator-routed funding is admitted only for listed curator vaults.
-        if (!registry.isListed(address(v))) registry.list(address(v));
-
+        // Allocator-routed funding is admitted only after the factory vault's
+        // canonical wiring, curator consent, and owner removal are complete.
         vm.startPrank(OWNER);
+        v.setCdpContract(address(cdp));
+        v.setCurator(CURATOR);
+        vm.stopPrank();
+        vm.prank(CURATOR);
+        v.acceptCurator();
+        vm.prank(OWNER);
+        v.renounceOwnership();
+        registry.list(address(v));
+
+        vm.startPrank(CURATOR);
         for (uint256 i = 0; i < venues.length; i++) {
             v.submitCap(venues[i], CAP_EACH); // 0 -> CAP_EACH is a RAISE
         }
@@ -147,7 +153,7 @@ contract CS3CoverageGasTest is CS3Fixture {
         for (uint256 i = 0; i < venues.length; i++) {
             v.acceptCap(venues[i]); // permissionless
         }
-        vm.prank(OWNER);
+        vm.prank(CURATOR);
         v.setSupplyQueue(venues);
     }
 
@@ -155,16 +161,14 @@ contract CS3CoverageGasTest is CS3Fixture {
         venues = new address[](n);
         for (uint256 i = 0; i < n; i++) {
             venues[i] = address(new MockVenue(IERC20(asset_)));
+            _admitTestVenue(venues[i]);
             coolSet.push(venues[i]);
         }
     }
 
     /// @dev REAL `DeploymentVault4626` wrappers, one per fresh external venue
     ///      (the factory keys uniqueness on `keccak256(venueData)`).
-    function _realDvVenues(uint256 n, uint256 saltBase)
-        internal
-        returns (address[] memory venues)
-    {
+    function _realDvVenues(uint256 n, uint256 saltBase) internal returns (address[] memory venues) {
         venues = new address[](n);
         vm.prank(OWNER);
         cdt.mint(CREATOR, DV_SEED * n);
@@ -174,12 +178,7 @@ contract CS3CoverageGasTest is CS3Fixture {
             vm.startPrank(CREATOR);
             cdt.approve(address(dvFactory), DV_SEED);
             venues[i] = dvFactory.createVault(
-                IMPL_ID,
-                address(cdt),
-                "gasDv",
-                "gasDv",
-                abi.encode(address(ext), saltBase + i),
-                DV_SEED
+                IMPL_ID, address(cdt), "gasDv", "gasDv", abi.encode(address(ext), saltBase + i), DV_SEED
             );
             vm.stopPrank();
             coolSet.push(venues[i]);
@@ -224,8 +223,15 @@ contract CS3CoverageGasTest is CS3Fixture {
     function _row(string memory label, uint256 n, uint256 cold, uint256 warm) internal pure {
         console2.log(
             string.concat(
-                "  ", label, " n=", vm.toString(n), "  cold=", vm.toString(cold), "  warm=",
-                vm.toString(warm), "  headroom(150k-cold)=",
+                "  ",
+                label,
+                " n=",
+                vm.toString(n),
+                "  cold=",
+                vm.toString(cold),
+                "  warm=",
+                vm.toString(warm),
+                "  headroom(150k-cold)=",
                 cold >= VENUE_VIEW_GAS_LIMIT
                     ? string.concat("-", vm.toString(cold - VENUE_VIEW_GAS_LIMIT))
                     : vm.toString(VENUE_VIEW_GAS_LIMIT - cold)
@@ -259,11 +265,7 @@ contract CS3CoverageGasTest is CS3Fixture {
             uint256 warm = _gasWarm(address(v), call_);
             _row("coverageOf/CDT/realDV", grid[k], cold, warm);
 
-            assertEq(
-                v.coverageOf(ALICE),
-                v.depositPrincipal(ALICE),
-                "coverageOf must BE the flow ledger"
-            );
+            assertEq(v.coverageOf(ALICE), v.depositPrincipal(ALICE), "coverageOf must BE the flow ledger");
             assertLt(cold, 10_000, "coverageOf must cost less than a single venue probe");
             if (k == 0) first = cold;
             // The whole point: 10 venues must cost the same as 1.
@@ -346,7 +348,6 @@ contract CS3CoverageGasTest is CS3Fixture {
         uint256 pid = _openPositionWithDebt(ALICE, 1000e18, 100e18);
         for (uint256 j = 0; j < 3; j++) {
             CuratorVault v = _newCuratorVault(address(pairedTok), bytes32(uint256(0x7000 + j)));
-            registry.list(address(v));
             address[] memory venues = _mockVenues(address(pairedTok), 10);
             _buildVaultForPosition(v, venues, ALICE, pid);
             coolSet.push(address(v));
@@ -356,11 +357,7 @@ contract CS3CoverageGasTest is CS3Fixture {
         bytes memory call_ = abi.encodeWithSelector(cdp.positionCoverage.selector, pid);
         uint256 cold = _gasCold(address(cdp), call_);
         uint256 warm = _gasWarm(address(cdp), call_);
-        console2.log(
-            string.concat(
-                "  positionCoverage 3x10  cold=", vm.toString(cold), "  warm=", vm.toString(warm)
-            )
-        );
+        console2.log(string.concat("  positionCoverage 3x10  cold=", vm.toString(cold), "  warm=", vm.toString(warm)));
         assertGt(cdp.positionCoverage(pid), 0, "the measured read must be a REAL coverage read");
     }
 }

@@ -122,7 +122,7 @@ contract S4Oracle is IOracleMin {
 //   - GasBurnerVenue: burns N gas in `retrievableCdt`, intended to
 //     blow past the 150k view budget.
 //   - GasBurnerCallVenue: burns gas in `repayUserDebt`, intended to
-//     blow past the 500k call budget.
+//     blow past the 1.2m call budget.
 //   - EmptyVenue: returns zero CDT — legitimate "no funds for this
 //     user" scenario; protocol must NOT ban it.
 // =====================================================================

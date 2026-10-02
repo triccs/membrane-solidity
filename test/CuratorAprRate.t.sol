@@ -2,16 +2,15 @@
 pragma solidity ^0.8.24;
 
 // =====================================================================
-// CS-3 — declared curator APR, depth discovery, and carry-forward settlement
+// CS-3 — observed curator APR, depth discovery, and carry-forward settlement
 // =====================================================================
 //
 // OWNER-RULED MECHANISM (2026-09-08)
 // ----------------------------------
-// - Ranking uses the vault's unbounded declared annual WAD APR. Payments are
-//   cumulative observability only and never move the vault between buckets.
-// - Discovery is the exact `(declaredRate,address)` ordered, AUM-weighted mean
-//   over the cheapest 9% of redemption-exposed allocator-tracked AUM. The vault
-//   crossing the boundary contributes only the part inside that 9% slice.
+// - Ranking uses the RateIndex ordinary observed rate in exact 0.1% bands.
+//   The declaration remains an APR obligation and allowance input.
+// - Discovery uses matured eligible receipt exposure. All positive live
+//   redemption exposure remains ranked, including sub-$5 exposure.
 // - CuratorAllocator is the sole tracked-AUM writer. A vault cannot report the
 //   denominator used to rank it.
 // - CuratorRegistry checkpoints every rate/AUM time segment into an allowance.
@@ -29,10 +28,15 @@ import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {ERC20} from "@openzeppelin/contracts/token/ERC20/ERC20.sol";
 
 import {CuratorRegistry, IFactoryView, IRevDistRevenueRouter} from "../contracts/CuratorRegistry.sol";
+import {CuratorRateIndex} from "../contracts/CuratorRateIndex.sol";
 import {CuratorAllocator} from "../contracts/CuratorAllocator.sol";
 import {CuratorVault} from "../contracts/vaults/CuratorVault.sol";
 import {ICuratorRegistry} from "../contracts/interfaces/ICuratorRegistry.sol";
 import {MembraneToken} from "../contracts/lib/Tokenfactory.sol";
+import {
+    AllowAllDeploymentVaultProvenance,
+    deployCuratorIncentiveFacet
+} from "./mocks/MockDeploymentVaultProvenance.sol";
 
 // =====================================================================
 // Mocks (Apr* prefix: this file must not collide with the mocks in
@@ -49,6 +53,14 @@ contract AprMockFactory is IFactoryView {
 
     function isFactoryVault(address v) external view returns (bool) {
         return recognized[v];
+    }
+
+    function isCuratorVault(address) external pure returns (bool) {
+        return false;
+    }
+
+    function carryLedgerOf(address) external pure returns (address) {
+        return address(0);
     }
 }
 
@@ -162,11 +174,16 @@ contract AprMockRegistry {
     uint256 public consumeCalls;
     uint256 public totalConsumed;
     address public redemptionEngine;
+    address public transmuter;
 
     function wire(IERC20 cdt_, address revenueDistributor_, address curatorAllocator_) external {
         cdt = cdt_;
         revenueDistributor = revenueDistributor_;
         curatorAllocator = curatorAllocator_;
+    }
+
+    function setTransmuter(address transmuter_) external {
+        transmuter = transmuter_;
     }
 
     function setDeclaredRate(address vault, uint256 aprWad) external {
@@ -180,6 +197,10 @@ contract AprMockRegistry {
 
     function declaredRate(address vault) external view returns (uint256) {
         return declared[vault];
+    }
+
+    function owedPhi(address) external pure returns (uint256) {
+        return 0;
     }
 
     function declareRate(address vault, uint256 aprWad) external {
@@ -304,6 +325,7 @@ contract CuratorAprRateRegistryTest is Test {
         cdt = new MembraneToken("CDT", "CDT", OWNER);
         reg = new CuratorRegistry(OWNER, GOV, IERC20(address(cdt)));
         factory = new AprMockFactory();
+        AprMockFactory primaryFactory = new AprMockFactory();
         revdist = new AprMockRevDist();
 
         factory.setVault(VAULT, true);
@@ -311,7 +333,11 @@ contract CuratorAprRateRegistryTest is Test {
         factory.setVault(VAULT3, true);
 
         vm.prank(OWNER);
-        reg.initialize(address(revdist), address(factory), ENGINE, ALLOCATOR);
+        reg.initialize(address(revdist), address(primaryFactory), ENGINE, ALLOCATOR);
+        vm.startPrank(OWNER);
+        reg.addFactory(address(factory));
+        reg.setTransmuter(address(this));
+        vm.stopPrank();
     }
 
     // ---------------- helpers ----------------
@@ -323,6 +349,7 @@ contract CuratorAprRateRegistryTest is Test {
         vm.prank(vault);
         reg.declareRate(vault, aprWad);
         _credit(vault, aum);
+        reg.syncRedemptionExposure(vault, aum);
     }
 
     function _credit(address vault, uint256 amount) internal {
@@ -331,49 +358,49 @@ contract CuratorAprRateRegistryTest is Test {
     }
 
     // ================================================================
-    // T1 — ranking is the declared APR
+    // T1 — ranking is the ordinary observed APR
     // ================================================================
 
     /// @notice `bucketOf == declaredRate / BUCKET_WIDTH_WAD`. A 2%/yr declaration
     ///         at a 0.5% bucket width is bucket 4 — computed from the DECLARATION
     ///         alone, with no payment prerequisite.
-    function test_T1_BucketTracksDeclaredApr() public {
+    function test_T1_BucketTracksObservedRateNotDeclaredApr() public {
         _seedVault(VAULT, 2e16, 1000e18); // 2%/yr
         _seedVault(VAULT2, 7e15, 1000e18); // 0.7%/yr
 
         assertEq(reg.declaredRate(VAULT), 2e16, "declaration stored");
-        assertEq(reg.BUCKET_WIDTH_WAD(), 5e15, "0.5% bucket width");
-        // 2e16 / 5e15 == 4  (2% / 0.5%)
-        assertEq(reg.bucketOf(VAULT), 4, "2%/yr ranks in bucket 4");
-        // 7e15 / 5e15 == 1  (floor division: 0.7% is a bucket-1 rate)
-        assertEq(reg.bucketOf(VAULT2), 1, "0.7%/yr floors into bucket 1");
-        assertEq(reg.bucketIndexOf(VAULT), 4, "settled membership matches");
-        assertEq(reg.bucketIndexOf(VAULT2), 1, "settled membership matches");
+        assertEq(reg.BUCKET_WIDTH_WAD(), 1e15, "exact 0.1% band width");
+        assertEq(reg.ordinaryRate(VAULT), 0, "no authenticated receipt history");
+        assertEq(reg.bucketOf(VAULT), 0, "declaration does not select the band");
+        assertEq(reg.bucketOf(VAULT2), 0, "ordinary observed rate selects the band");
+        assertEq(reg.bucketIndexOf(VAULT), 0, "settled membership matches");
+        assertEq(reg.bucketIndexOf(VAULT2), 0, "settled membership matches");
     }
 
     /// @notice A recorded payment is cumulative observability only. Even a
     ///         payment equal to half the tracked AUM cannot move the vault away
     ///         from the bucket selected by its declaration.
-    function test_T1_BucketDoesNotMoveOnRecordedPayment() public {
-        _seedVault(VAULT, 2e16, 1000e18); // 2%/yr ⇒ bucket 4
-        assertEq(reg.bucketOf(VAULT), 4, "pre-payment bucket");
-
+    function test_T1_DeclarationChangeDoesNotMoveObservedBucket() public {
+        _seedVault(VAULT, 2e16, 1000e18);
+        assertEq(reg.bucketOf(VAULT), 0, "pre-declaration-change band");
+        vm.warp(block.timestamp + reg.DECLARE_GATE_S());
         vm.prank(VAULT);
-        reg.recordPayment(VAULT, 500e18); // half the tracked AUM
-
-        assertEq(reg.bucketOf(VAULT), 4, "payment amount does not rank");
-        assertEq(reg.bucketIndexOf(VAULT), 4, "settled membership unchanged");
-        assertEq(reg.declaredRate(VAULT), 2e16, "declaration untouched");
+        reg.declareRate(VAULT, 5e17);
+        assertEq(reg.bucketOf(VAULT), 0, "obligation change does not rank");
+        assertEq(reg.bucketIndexOf(VAULT), 0, "settled membership unchanged");
+        assertEq(reg.declaredRate(VAULT), 5e17, "new obligation stored");
     }
 
     /// @notice The clamp survives T1: the index still bounds every bucket walk,
     ///         so an absurd declaration collapses into the top bucket instead of
     ///         pushing `_maxSeenBucket` near 1e14 (Bug08).
-    function test_T1_BucketClampedAtMaxIndex() public {
-        _seedVault(VAULT, 1e30, 1000e18); // 1e30 / 5e15 == 2e14 raw index
-
-        assertEq(reg.bucketOf(VAULT), reg.MAX_BUCKET_INDEX(), "clamped to the top bucket");
-        assertEq(reg.MAX_BUCKET_INDEX(), 2000, "top bucket pin");
+    function test_T1_BucketOfRateClampedAtMaxIndex() public view {
+        assertEq(
+            CuratorRateIndex(reg.rateIndex()).bandForRate(1e30),
+            reg.MAX_BUCKET_INDEX(),
+            "rate helper clamps to top band"
+        );
+        assertEq(reg.MAX_BUCKET_INDEX(), 10_000, "top band pin");
     }
 
     // ================================================================
@@ -388,59 +415,42 @@ contract CuratorAprRateRegistryTest is Test {
     ///         longer sets the rate by itself. 4k (bucket 2, 1%/yr) + 5k
     ///         (bucket 4, 2%/yr) exactly fill the 9k depth target out of 100k
     ///         total exposed AUM; the 91k bucket-20 vault is entirely outside it.
-    function test_T2_DepthSliceSpansMultipleBuckets() public {
+    function test_T2_LiveExposureSliceProxiesRateIndex() public {
         _seedVault(VAULT, 1e16, 4000e18); // 1%/yr  ⇒ bucket 2
         _seedVault(VAULT2, 2e16, 5000e18); // 2%/yr  ⇒ bucket 4
         _seedVault(VAULT3, 10e16, 91_000e18); // 10%/yr ⇒ bucket 20
 
-        assertEq(reg.bucketOf(VAULT), 2);
-        assertEq(reg.bucketOf(VAULT2), 4);
-        assertEq(reg.bucketOf(VAULT3), 20);
-
-        // total exposed AUM = 4_000 + 5_000 + 91_000 = 100_000e18
-        // depth target      = 100_000e18 * 900 / 10_000 = 9_000e18
-        // slice             = VAULT 4_000e18 @ 1%/yr  +  VAULT2 5_000e18 @ 2%/yr
-        uint256 expected = (uint256(1e16) * 4000e18 + uint256(2e16) * 5000e18) / 9000e18;
-        assertEq(expected, 15_555_555_555_555_555, "hand-check: ~1.5556%/yr");
-        assertEq(reg.avoidanceRate(), expected, "AUM-weighted mean over the depth slice");
-
-        // The second bucket really did participate: a lowest-bucket-only rule
-        // would return the 1%/yr of bucket 2.
-        assertGt(reg.avoidanceRate(), 1e16, "not the lowest bucket alone");
-        assertLt(reg.avoidanceRate(), 2e16, "and not the second bucket alone");
+        assertEq(reg.bucketOf(VAULT), 0);
+        assertEq(reg.bucketOf(VAULT2), 0);
+        assertEq(reg.bucketOf(VAULT3), 0);
+        assertEq(reg.redemptionBucketAum(0), 100_000e18, "live exposure is exact");
+        (address[] memory members, uint256[] memory exposure,) = reg.redemptionBucketSlice(0, 0, 8);
+        assertEq(members.length, 3);
+        assertEq(exposure[0] + exposure[1] + exposure[2], 100_000e18);
+        assertEq(reg.avoidanceRate(), reg.GENESIS_AVOIDANCE_RATE_WAD(), "no eligible receipt depth holds last");
     }
 
     /// @notice Every exposed vault participates: a vault holding only 2% of
     ///         exposed AUM contributes its full 2k to the slice and drags the
     ///         mean down.
-    function test_T2_SubThreePercentVaultParticipates() public {
-        _seedVault(VAULT, 1e16, 2000e18); // 1%/yr, 2% of exposed AUM ⇒ bucket 2
-        _seedVault(VAULT2, 10e16, 98_000e18); // 10%/yr ⇒ bucket 20
-
-        // total exposed AUM = 100_000e18 ⇒ depth target 9_000e18
-        // slice = VAULT 2_000e18 @ 1%/yr  +  VAULT2 7_000e18 @ 10%/yr (partial)
-        uint256 expected = (1e16 * 2000e18 + 10e16 * 7000e18) / 9000e18;
-        assertEq(expected, 8e16, "hand-check: exactly 8%/yr");
-        assertEq(reg.avoidanceRate(), expected, "the 2%-of-AUM vault is in the slice");
-        assertLt(reg.avoidanceRate(), 10e16, "it pulled the rate below the big vault's 10%");
+    function test_T2_UnderFiveDollarExposureRemainsInRedemptionSet() public {
+        _seedVault(VAULT, 1e16, 2e18);
+        _seedVault(VAULT2, 10e16, 98e18);
+        assertTrue(reg.inRedemptionSet(VAULT), "positive live exposure remains redeemable");
+        assertEq(reg.redemptionBucketAum(0), 100e18, "sub-$5 exposure is retained in live AUM");
+        assertEq(reg.avoidanceRate(), reg.GENESIS_AVOIDANCE_RATE_WAD(), "ineligible depth does not reset last");
     }
 
     /// @notice The vault that CROSSES the 9% boundary is filled PARTIALLY and its
     ///         partial AUM is what weights it — no cliff to the lowest bucket's
     ///         rate, and no all-or-nothing admission of the boundary vault.
-    function test_T2_PartialFillAtDepthBoundary() public {
-        _seedVault(VAULT, 1e16, 1000e18); // 1%/yr ⇒ bucket 2
-        _seedVault(VAULT2, 5e16, 99_000e18); // 5%/yr ⇒ bucket 10
-
-        // total exposed AUM = 100_000e18 ⇒ depth target 9_000e18
-        // slice = VAULT 1_000e18 @ 1%/yr  +  VAULT2 8_000e18 @ 5%/yr (partial:
-        // only 8_000 of its 99_000 is inside the depth window)
-        uint256 expected = (uint256(1e16) * 1000e18 + uint256(5e16) * 8000e18) / 9000e18;
-        assertEq(expected, 45_555_555_555_555_555, "hand-check: ~4.5556%/yr");
-        assertEq(reg.avoidanceRate(), expected, "weighted mean across a partial fill");
-
-        assertTrue(reg.avoidanceRate() != 1e16, "not a cliff onto the lowest bucket");
-        assertTrue(reg.avoidanceRate() != 5e16, "not the boundary vault alone either");
+    function test_T2_TrackedAumDoesNotWeightObservedAvoidance() public {
+        _seedVault(VAULT, 1e16, 1000e18);
+        uint256 beforeRate = reg.avoidanceRate();
+        _credit(VAULT, 99_000e18);
+        assertEq(reg.trackedAum(VAULT), 100_000e18);
+        assertEq(reg.redemptionBucketAum(0), 1000e18, "allocator AUM does not alter live exposure");
+        assertEq(reg.avoidanceRate(), beforeRate, "allocator AUM does not alter observed avoidance");
     }
 
     /// @notice HOLD-LAST is intact: a CDT-denominated vault is not
@@ -458,25 +468,19 @@ contract CuratorAprRateRegistryTest is Test {
 
     /// @notice The genesis seed is a SEED, not a FLOOR: once a qualifying slice
     ///         exists, a discovered rate BELOW 1%/yr is returned unmodified.
-    function test_T2_GenesisSeedIsNotAFloor() public {
+    function test_T2_NoEligibleReceiptDepthHoldsGenesisWithLiveExposure() public {
         _seedVault(VAULT, 2e15, 100_000e18); // 0.2%/yr ⇒ bucket 0
-
-        // Only one exposed vault: the depth target (9_000e18) is filled entirely
-        // out of its AUM, so the weighted mean is just its declaration.
-        uint256 expected = (2e15 * 9000e18) / 9000e18;
-        assertEq(expected, 2e15, "hand-check: 0.2%/yr");
-        assertEq(reg.avoidanceRate(), expected, "discovered rate returned as-is");
-        assertLt(reg.avoidanceRate(), reg.GENESIS_AVOIDANCE_RATE_WAD(), "below genesis, not clamped");
+        assertEq(reg.ordinaryRate(VAULT), 0, "declaration is not receipt evidence");
+        assertEq(reg.avoidanceRate(), reg.GENESIS_AVOIDANCE_RATE_WAD(), "hold genesis without eligible depth");
     }
 
     /// @notice Bucket membership is only the bounded search index. Inside one
     ///         bucket, discovery still walks exact `(declaredRate,address)` order.
-    function test_T2_CheapestNinePercentUsesExactRateInsideBucket() public {
-        _seedVault(VAULT, 12e15, 50_000e18); // 1.2%, bucket 2
-        _seedVault(VAULT2, 11e15, 50_000e18); // 1.1%, bucket 2
-
-        assertEq(reg.bucketOf(VAULT), reg.bucketOf(VAULT2), "same coarse bucket");
-        assertEq(reg.avoidanceRate(), 11e15, "cheapest exact APR fills the 9% slice");
+    function test_T2_ExactPointOnePercentBandWidth() public view {
+        CuratorRateIndex index = CuratorRateIndex(reg.rateIndex());
+        assertEq(index.bandForRate(11e15), 11);
+        assertEq(index.bandForRate(12e15), 12);
+        assertEq(index.bandForRate(12e15 - 1), 11, "floor division is exact");
     }
 
     /// @notice Rate and allocator-AUM changes close their preceding segments.
@@ -528,6 +532,7 @@ contract CuratorAprRateVaultTest is Test {
         protocolAllocator = new CuratorAllocator(ICuratorRegistry(address(registry)), address(cdt), address(usdc));
         registry.wire(IERC20(address(cdt)), REVDIST, address(protocolAllocator));
         drawTracker = new AprMockDrawTracker(cdt, usdc);
+        registry.setTransmuter(address(drawTracker));
 
         usdc.mint(ALICE, 10_000_000e18);
     }
@@ -549,7 +554,9 @@ contract CuratorAprRateVaultTest is Test {
                 revenueDistributor: REVDIST,
                 timelock: TL,
                 bufferTargetWad: 0
-            })
+            }),
+            address(new AllowAllDeploymentVaultProvenance()),
+            deployCuratorIncentiveFacet()
         );
         venue = new AprMockVenue(IERC20(address(usdc)));
 

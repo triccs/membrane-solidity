@@ -25,6 +25,7 @@ contract VenueRecall_DebtDrainTest is Stream4Fixture {
         uint256 debtBefore = cdp.positionDebt(pid);
         assertEq(debtBefore, 500e18);
 
+        _fundRecallBurn(200e18);
         vm.prank(address(mEngine));
         cdp.applyVenueRecall(pid, address(venue), 200e18);
 
@@ -34,6 +35,7 @@ contract VenueRecall_DebtDrainTest is Stream4Fixture {
 
     function test_ApplyRecall_CapsAtCurrentDebt() public {
         // Asking to apply more than current debt clamps at debt.
+        _fundRecallBurn(500e18);
         vm.prank(address(mEngine));
         cdp.applyVenueRecall(pid, address(venue), 999e18);
         assertEq(cdp.positionDebt(pid), 0);
@@ -44,6 +46,7 @@ contract VenueRecall_DebtDrainTest is Stream4Fixture {
         // allocator ledger before Cdp applies the received CDT to debt.
         s4Allocator.setPrincipal(ALICE, address(venue), 50e18);
         s4Allocator.sync(pid, ALICE, address(venue));
+        _fundRecallBurn(50e18);
         vm.prank(address(mEngine));
         cdp.applyVenueRecall(pid, address(venue), 50e18);
 
@@ -53,6 +56,7 @@ contract VenueRecall_DebtDrainTest is Stream4Fixture {
 
     function test_ApplyRecall_DecrementsCreditMinted() public {
         uint256 mintedBefore = cdp.creditMinted();
+        _fundRecallBurn(200e18);
         vm.prank(address(mEngine));
         cdp.applyVenueRecall(pid, address(venue), 200e18);
         assertEq(cdp.creditMinted(), mintedBefore - 200e18, "creditMinted ledger updated");
@@ -60,6 +64,7 @@ contract VenueRecall_DebtDrainTest is Stream4Fixture {
 
     function test_ApplyRecall_DecrementsTotalBorrowedAgainstAsset() public {
         uint256 borrowBefore = cdp.totalBorrowedAgainstAsset(ATOM);
+        _fundRecallBurn(150e18);
         vm.prank(address(mEngine));
         cdp.applyVenueRecall(pid, address(venue), 150e18);
         assertEq(cdp.totalBorrowedAgainstAsset(ATOM), borrowBefore - 150e18);
@@ -92,4 +97,8 @@ contract VenueRecall_DebtDrainTest is Stream4Fixture {
         assertEq(cdp.globalVenueBannedUntil(address(venue)), uint64(block.timestamp + 12 hours));
     }
 
+    function _fundRecallBurn(uint256 amount) internal {
+        vm.prank(OWNER);
+        cdt.mint(address(cdp), amount);
+    }
 }

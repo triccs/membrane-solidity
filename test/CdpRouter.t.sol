@@ -7,6 +7,7 @@ import {CdpRouter} from "../contracts/periphery/CdpRouter.sol";
 import {CdpInternal} from "../contracts/lib/CdpInternal.sol";
 import {CuratorVault} from "../contracts/vaults/CuratorVault.sol";
 import {MembraneToken} from "../contracts/lib/Tokenfactory.sol";
+import {ICuratorBondEscrow} from "../contracts/interfaces/ICuratorBondEscrow.sol";
 
 /// @notice Tests for the periphery `CdpRouter` and the PORT-ONLY position
 ///         operator primitive it depends on. Inherits `CS3Fixture` to exercise
@@ -62,9 +63,28 @@ contract CdpRouterTest is CS3Fixture {
 
     function _newCdtVault(bytes32 salt) internal returns (CuratorVault vault) {
         vault = _newCuratorVault(address(cdt), salt);
-        registry.list(address(vault));
-        vm.prank(OWNER);
+        vm.startPrank(OWNER);
         vault.setCdpContract(address(cdp));
+        vault.setCurator(CURATOR);
+        vm.stopPrank();
+        vm.prank(CURATOR);
+        vault.acceptCurator();
+        vm.prank(OWNER);
+        vault.renounceOwnership();
+        registry.list(address(vault));
+    }
+
+    function _newPairedVault(bytes32 salt) internal returns (CuratorVault vault) {
+        vault = _newCuratorVault(address(pairedTok), salt);
+        vm.startPrank(OWNER);
+        vault.setCdpContract(address(cdp));
+        vault.setCurator(CURATOR);
+        vm.stopPrank();
+        vm.prank(CURATOR);
+        vault.acceptCurator();
+        vm.prank(OWNER);
+        vault.renounceOwnership();
+        registry.list(address(vault));
     }
 
     function _signPositionOperatorPermit(
@@ -450,6 +470,49 @@ contract CdpRouterTest is CS3Fixture {
         assertEq(pointers[0].venue, address(vault), "pointer is curator vault");
         assertEq(cdt.balanceOf(address(router)), 1, "donated CDT unchanged");
         assertEq(atomToken.balanceOf(address(router)), 1, "donated collateral unchanged");
+    }
+
+    function test_DepositBorrowAndCarry_FixedDestinationAndImmediateZeroInterestCoverage() public {
+        _newRouter();
+        CuratorVault vault = _newPairedVault(bytes32("router-carry"));
+        ICuratorBondEscrow escrow = ICuratorBondEscrow(cvFactory.bondEscrowOf(address(vault)));
+        _mintPaired(CREATOR, BORROW * 2);
+        vm.startPrank(CREATOR);
+        pairedTok.approve(address(escrow), BORROW * 2);
+        escrow.contribute(BORROW);
+        escrow.contributeBridge(BORROW);
+        vm.stopPrank();
+        _prep(ALICE);
+
+        uint256 cdtBefore = cdt.balanceOf(ALICE);
+        uint256 pairedBefore = pairedTok.balanceOf(ALICE);
+        vm.prank(ALICE);
+        (uint256 pid, uint256 shares) = router.depositBorrowAndCarry(
+            0,
+            _funds(ATOM, DEPOSIT),
+            ATOM,
+            BORROW,
+            address(vault),
+            _noPermits(),
+            CdpRouter.PositionOperatorPermitData(0, 0, bytes32(0), bytes32(0))
+        );
+
+        assertGt(shares, 0, "carry shares minted to borrower");
+        assertEq(vault.balanceOf(ALICE), shares, "shares fixed to position owner");
+        assertEq(cdt.balanceOf(ALICE), cdtBefore, "fresh CDT never reached borrower");
+        assertEq(pairedTok.balanceOf(ALICE), pairedBefore, "paired output never reached borrower");
+        assertEq(cdt.balanceOf(address(router)), 0, "router held no CDT");
+        assertEq(pairedTok.balanceOf(address(router)), 0, "router held no paired output");
+        assertEq(tm.drawn(address(vault)), BORROW, "only converted excess became exposure");
+        assertEq(curatorAllocator.principalOf(ALICE, address(vault)), BORROW, "exact principal booked");
+        assertEq(cdp.positionCoverage(pid), BORROW, "same-frame allocation is deployed coverage");
+
+        vm.warp(block.timestamp + 30 days);
+        uint256[] memory ids = new uint256[](1);
+        ids[0] = pid;
+        cdp.accrue(ALICE, ids);
+        (,, uint256 pending,,,) = cdp.position(pid);
+        assertEq(pending, 0, "fully deployed debt accrued no borrower interest");
     }
 
     function test_DepositBorrowAndAllocate_ExistingPositionWithoutCollateralTopUp() public {

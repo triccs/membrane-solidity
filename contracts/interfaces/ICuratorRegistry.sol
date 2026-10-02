@@ -6,30 +6,36 @@ import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 /// @title  ICuratorRegistry
 /// @notice The economic registry of the curator layer (honey-pot design memo,
 ///         docs/DEPLOYMENT-VAULT-HONEYPOT-DESIGN.md): listing, bonds, caps,
-///         declared-APR ranking, and slashing for curator vaults. PORT-ONLY — no
-///         Rust analogue.
+///         observed-funded/phi redemption ranking, APR obligations, and loss
+///         backstops for curator vaults. PORT-ONLY — no Rust analogue.
 ///
 ///         Design anchors (stable IDs from the memo — do not re-derive):
 ///         - HP-7/37c: bond scales capacity. Bond-free base AUM cap = $100k
 ///           (CDT-value, 1e18); above it, required bond = bondCurve(t) ×
 ///           incremental cap, starting 20%, floor 5%, LINEAR decay over
 ///           3 months of clean record; any slash resets the ramp clock.
-///         - HP-5: ranking uses declared APR, ordered exactly within bounded
-///           0.5%-point buckets. Declared-rate changes are gated 7 days.
-///         - HP-8:  slash = min(failedWithdrawal, 10% of bond) per incident,
-///           routed to the RevenueDistributor (never to the lender).
-///         - HP-25: redemption distribution is bucketed pro-rata per 0.5%-
-///           point declared-APR buckets (code constant).
-///         - HP-27: bond exit = declared-cap winddown + delay covering
-///           pending redemption/slash claims; never withdrawable while
-///           cap-consuming exposure is live.
+///         - HP-5: ordinary ranking uses authenticated observed-funded yield;
+///           active phi incidents temporarily supply the effective rank.
+///           Rates are floor-rounded into bounded 0.1%-point bands with
+///           swap-pop membership and no within-band ordering promise.
+///         - HP-8: realized allocation losses slash attributed bond pro rata,
+///           or by an exact vault-reported amount capped at the bonded balance;
+///           slashed CDT routes through the RevenueDistributor.
+///         - HP-25: redemption distribution is weighted by live Transmuter
+///           exposure in effective-rate bands; avoidance discovery separately
+///           uses matured eligible exposure subject to the $5 floor.
+///         - HP-27: bond exit = declared-cap winddown + fourteen-day delay;
+///           completion requires allocator-tracked AUM at or below the new cap.
 ///         - HP-30/34: payments remain limited to REALIZED gains measured by
-///           the vault's standardized on-chain tracker. Ranking is the
-///           declared APR; actual transfers are bookkeeping only.
+///           the vault's standardized on-chain tracker. Cumulative transfers
+///           are observability only and cannot buy observed rank.
 interface ICuratorRegistry {
+    event RateIncreaseDeclared(address indexed vault, uint256 rateWad, uint64 validAt);
+
     function cdt() external view returns (IERC20);
     function revenueDistributor() external view returns (address);
     function curatorAllocator() external view returns (address);
+    function transmuter() external view returns (address);
     // ---------------- listing + bond ----------------
 
     /// @notice Register a curator vault (must be a factory-recognized
@@ -40,20 +46,20 @@ interface ICuratorRegistry {
     ///         curve at the vault's current reputation clock.
     function postBond(address vault, uint256 cdtAmount) external;
 
-    /// @notice Begin bond withdrawal: declares a lower cap; withdrawable
-    ///         after the winddown delay if no pending claims (HP-27).
+    /// @notice Begin bond withdrawal: declares a lower cap; withdrawable after
+    ///         the delay once allocator-tracked AUM is at or below that cap (HP-27).
     function beginUnbond(address vault, uint256 newCap) external;
     function completeUnbond(address vault) external;
 
     /// @notice Current AUM cap for `vault` = baseCap + bonded/bondCurve(t).
     function aumCap(address vault) external view returns (uint256);
 
-    // ---------------- declared-APR ranking ----------------
+    // ---------------- APR obligation + observed ranking ----------------
 
     /// @notice Attribute and record the primary factory template's
     ///         already-transferred CDT for cumulative observability. This does
-    ///         not pull tokens again and does not change ranking or avoidance;
-    ///         declared APR remains the canonical ordering key.
+    ///         not pull tokens again and does not change observed ranking or
+    ///         avoidance discovery.
     ///         Auth: listed primary-factory vault, for itself. Extra templates
     ///         must use the atomic pull-based settlePayment path below.
     function recordPayment(address vault, uint256 cdtAmount) external;
@@ -72,9 +78,18 @@ interface ICuratorRegistry {
     ///         RiskManager-class emission weight.
     function pointsSystem() external view returns (address);
 
-    /// @notice Declare/update the vault's unbounded annual WAD APR. Reverts if
-    ///         the last change is younger than the 7-day gate (HP-5).
+    /// @notice Declare/update the vault's unbounded annual WAD APR. Every
+    ///         primary CuratorVault increase gives users seven days' notice;
+    ///         decreases are immediate, subject to an active paired-vault phi
+    ///         lock. Legacy families retain their original HP-5 cadence.
     function declareRate(address vault, uint256 rateWad) external;
+
+    /// @notice Permissionlessly activate a matured primary-vault rate raise.
+    /// @dev A pre-maturity or absent pending raise is a no-op.
+    function applyPendingRate(address vault) external returns (bool activated);
+
+    /// @notice Pending primary-vault rate raise and its exact activation time.
+    function pendingRate(address vault) external view returns (uint256 rateWad, uint64 validAt);
 
     function creditAum(address vault, uint256 amount) external;
 
@@ -82,11 +97,9 @@ interface ICuratorRegistry {
 
     function rateDenominator(address vault) external view returns (uint256);
 
-    /// @notice Compatibility alias for the canonical declared APR.
-    function realizedRate(address vault) external view returns (uint256);
-
-    /// @notice The vault's canonical declared annual WAD APR, used for exact
-    ///         `(declaredRate,address)` ranking and segmented allowance accrual.
+    /// @notice The vault's active declared annual WAD APR obligation/cap, used
+    ///         for segmented allowance accrual. It is not the ordinary
+    ///         redemption ordering key.
     function declaredRate(address vault) external view returns (uint256);
 
     /// @notice Checkpoint time-segmented APR allowance under the vault's
@@ -105,30 +118,65 @@ interface ICuratorRegistry {
     function accruedAprAllowance(address vault) external view returns (uint256);
     function aprAllowanceRemainder(address vault) external view returns (uint256);
 
-    /// @notice The vault's current 0.5%-bucket index (HP-25), ascending from
-    ///         the lowest-paying bucket. Queryable ex-ante by design.
+    /// @notice The vault's settled 0.1%-band index in the immutable rate satellite.
     function bucketOf(address vault) external view returns (uint256);
 
-    /// @notice All listed vaults in bucket `index` with their AUM weights —
-    ///         the redemption engine's pro-rata distribution set (HP-25).
+    /// @notice Lender-redemption bucket. Primary paired phi vaults use an
+    ///         active incident-authenticated `phiRankRate`, falling back to
+    ///         their ordinary observed rate after the override is released.
+    function redemptionBucketOf(address vault) external view returns (uint256);
+
+    /// @notice Bounded compatibility page over satellite redemption membership.
     function bucketMembers(uint256 index) external view returns (address[] memory vaults, uint256[] memory aums);
 
-    // ---------------- slash (redemption-engine only) ----------------
+    /// @notice Redemption-only active members weighted by authenticated live
+    ///         Transmuter exposure, independent of exact tracked AUM. The slice is bounded by `limit`;
+    ///         `nextIndex` is the first unreturned index in the same bucket.
+    function redemptionBucketSlice(uint256 index, uint256 start, uint256 limit)
+        external
+        view
+        returns (address[] memory vaults, uint256[] memory aums, uint256 nextIndex);
 
-    /// @notice Slash `vault` for a failed redemption of `failedAmount`
-    ///         (HP-8: min(failedAmount, 10% of bond); CDT routes to the
-    ///         RevenueDistributor; reputation clock resets). Auth: the
-    ///         redemption engine only. Conjunctive condition (below-market %
-    ///         AND failure) is established by the caller's context — the
-    ///         engine only reaches a vault via the ascending bucket walk.
-    function slash(address vault, uint256 failedAmount) external returns (uint256 slashed);
+    /// @notice Sum of live Transmuter exposure for active redemption members.
+    function redemptionBucketAum(uint256 index) external view returns (uint256);
+
+    /// @notice Lowest active redemption bucket at or above `from`, or the
+    ///         registry's no-bucket sentinel. Scans at most forty bitmap words.
+    function nextRedemptionBucket(uint256 from) external view returns (uint256);
+
+    function inRedemptionSet(address vault) external view returns (bool);
+    function bucketIndexOf(address vault) external view returns (uint256);
+    function redemptionBucketIndexOf(address vault) external view returns (uint256);
+
+    function noBucketSentinel() external pure returns (uint256);
+
+    /// @notice Snapshot and charge one positive assignment that was actually
+    ///         under-served while the vault was below avoidance.
+    /// @dev Auth: redemption engine only; the engine calls this hook only after
+    ///      observing actual service below its positive assignment. Ordinary
+    ///      bond insufficiency records `owedPhi` and does not block lender
+    ///      service; infrastructure failure reverts the whole route.
+    function recordPhiBreach(address vault) external returns (bool tripped, uint256 paid, uint256 charge);
+
+    /// @notice Permissionlessly repay up to `owedPhi(vault)` in the vault's
+    ///         exact native paired asset and route it as Transmuter-only revenue.
+    /// @return paid Exact paired units pulled from the payer and routed.
+    /// @return remaining Outstanding phi liability after this settlement.
+    function repayPhi(address vault, uint256 amount) external returns (uint256 paid, uint256 remaining);
+
+
+    function avoidanceRate() external view returns (uint256);
+    function phiRankRate(address vault) external view returns (uint256);
+    function phiLockUntil(address vault) external view returns (uint64);
+    function owedPhi(address vault) external view returns (uint256);
+    function declarationVersion(address vault) external view returns (uint256);
 
     /// @notice Slash `vault`'s bond PRO-RATA to a realized allocation loss
     ///         (`lossRatioWad` = realized principal loss ÷ managed TVL, WAD,
     ///         clamped to 1e18): `slashed = bond × lossRatioWad`. Auth: the
     ///         listed vault ITSELF (`msg.sender == vault`) — the same trust
     ///         root as `settlePayment`/`beginUnbond`. Slashed CDT follows the
-    ///         same RevenueDistributor destination as `slash`, and the
+    ///         RevenueDistributor destination, and the
     ///         reputation clock resets. Bond remains an independent loss
     ///         backstop; permissionless bond is excluded from curator skin
     ///         until its economic owner can be attributed. The

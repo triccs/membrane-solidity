@@ -38,7 +38,7 @@ interface IPointsAwardable {
     ///         by the L1 skin multiplier and the L3 realized-loss discount
     ///         (docs/CURATOR-INCENTIVE-ALIGNMENT.md §L1/§L3). Auth:
     ///         requires both `curatorRegistry.isListed(msg.sender)` and the
-    ///         registry owner's explicit `incentivesEnabled(msg.sender)` bit.
+    ///         primary-factory-derived `incentivesEnabled(msg.sender)` bit.
     /// @param  curator      the risk-management actor being credited
     /// @param  dollarValue  full pre-sacrifice fee value (1e18 ≈ $1)
     /// @param  skinRatioWad curator skin ÷ managed TVL (WAD), measured from
@@ -64,8 +64,9 @@ interface IPointsAwardable {
     ///         epoch still inside the vesting window at report time (coarse,
     ///         curator-keyed) AND feeds the L3 decaying loss score. Auth: a
     ///         incentive-enabled listed vault (the settle-loss path) OR the
-    ///         `curatorRegistry` itself (the
-    ///         redemption-incident slash path). S3 WIRED (2026-08-27): per the
+    ///         `curatorRegistry` itself (the legacy engine-only slash
+    ///         compatibility path; the current share route does not invoke it).
+    ///         S3 WIRED (2026-08-27): per the
     ///         caller (`AlignedVaultBase._handleRealizedLoss`) ALSO calls
     ///         `CuratorRegistry.slashOnLoss(vault, lossRatio)` in the same tx,
     ///         so the registry bond remains an independent loss backstop.
@@ -108,9 +109,9 @@ interface IVolWindowSource {
     function observeMany(bytes32[] calldata assets) external returns (uint256);
 }
 
-/// @notice Listing and explicit incentive-eligibility checks on the curator
-///         registry. Vault listing is permissionless; emissions authority is
-///         an owner-reviewed capability.
+/// @notice Listing and factory-derived incentive-eligibility checks on the
+///         curator registry. Canonical CuratorVault listing and activation are
+///         permissionless; pooled families remain outside this model.
 interface ICuratorRegistryIsListed {
     function isListed(address vault) external view returns (bool);
     function incentivesEnabled(address vault) external view returns (bool);
@@ -575,9 +576,9 @@ contract PointsSystem is ReentrancyGuard, IPointsAwardable, IPointsDebtSource {
     ///         interest slice; Transmuter → Lender-class fees out of a
     ///         depositor's realized share-price appreciation, pointed not
     ///         paid) plus any LISTED curator vault (RiskManager-class share
-    ///         of the curator fee) via the same explicit registry eligibility
-    ///         gate as `awardCuratorFee`. The caller names the class because only
-    ///         the caller knows whose activity generated the fee.
+    ///         of the curator fee) via the same factory-derived registry
+    ///         eligibility gate as `awardCuratorFee`. The caller names the class
+    ///         because only the caller knows whose activity generated the fee.
     function awardAffiliateFee(address affiliate, uint256 dollarValue, Class class_) external {
         if (msg.sender != ltvDisco && msg.sender != cdp && msg.sender != transmuter) {
             ICuratorRegistryIsListed registry = curatorRegistry;
@@ -721,9 +722,9 @@ contract PointsSystem is ReentrancyGuard, IPointsAwardable, IPointsDebtSource {
     function reportCuratorLoss(address curator, uint256 lossRatioWad) external {
         ICuratorRegistryIsListed registry = curatorRegistry;
         // Auth: a listed vault (settle-loss path) OR the registry itself (the
-        // redemption-incident slash path, contracts/CuratorRegistry.sol
-        // slash()) — the registry IS the auth trust root, more trusted than
-        // any single listed vault it lists.
+        // legacy engine-only slash compatibility path; the current share route
+        // does not invoke `CuratorRegistry.slash`). The registry IS the auth
+        // trust root, more trusted than any single listed vault it lists.
         if (
             address(registry) == address(0)
                 || (

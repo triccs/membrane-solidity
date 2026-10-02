@@ -31,6 +31,12 @@ contract DeploymentVaultYearnV2Test is DVFixture {
         vm.stopPrank();
     }
 
+    function test_initialize_isOwnerlessFrozenAndFactoryAdmitted() public view {
+        assertEq(vaultYv.owner(), address(0), "admitted vault retains owner");
+        assertTrue(vaultYv.upgradesRenounced(), "admitted vault remains upgradeable");
+        assertTrue(factory.isFactoryVault(address(vaultYv)), "vault lacks factory provenance");
+    }
+
     function test_initialize_rejectsWantMismatch() public {
         MockYearnV2 wrong = new MockYearnV2(IERC20(address(usdc)));
         vm.startPrank(CREATOR);

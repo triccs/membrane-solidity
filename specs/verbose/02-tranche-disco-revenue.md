@@ -266,12 +266,37 @@ credits `intentBudget[user][kind][asset][junior] += vt_amount`;
   destinations.
 - `uint256 deployedPairedAsset` — outstanding paired at venues.
 - `uint256 pendingPairedRevenue` — paired-asset fees not yet converted.
+- `uint256 unallocatedPairedRevenue` — exact native paired units received from
+  RevenueDistributor and reserved from every ordinary paired outflow until a
+  lender allocation policy is implemented.
 - `uint256 cumulativeVolume` — all-time CDT-equivalent volume.
 - `VolumeWindow volumeWindow` — current open window.
 - `uint64 lastRateUpdate` — last `addToRateHistory` timestamp.
 - `TransmuteSnapshot[] transmuteHistory` — capped at 200.
 - `VolumeWindow[]    volumeHistory`     — capped at 365.
 - `RateHistoryEntry[] rateHistory`       — capped at 365.
+
+**Curator redemption binding and units**
+(`contracts/Transmuter.sol:438-452,570,2113-2155`):
+
+- `address public redemptionEngine` — resolved from the curator registry and
+  stored only during the set-once `setCuratorRegistry` transition. A nonzero
+  engine must have code and must report this Transmuter, the exact
+  `pairedAsset`, its native decimals, and the same `pairedScale`.
+- `uint8 public immutable pairedAssetDecimals` — paired token native decimals.
+- `uint256 public immutable pairedScale` — canonical 18-decimal CDT units per
+  native paired-token unit. The redemption route reports both native
+  `pairedOut` and explicit canonical `canonicalServed`; neither side infers one
+  unit domain from an unverified return value.
+
+The Transmuter accepts paired assets with 0 through 18 decimals and caches the
+canonical scale once. Focused regressions exercise 0, 6, 8, 12, 17, and 18
+decimals across paired-only, CDT-only, and mixed vault exits; assets above 18
+decimals fail construction (`test/TransmuterNativeExit.t.sol`). Exact exit is
+deliberately fail-closed when a full canonical claim cannot be represented by
+the available native paired atoms plus free CDT. A residual-claim policy for
+that case remains an owner decision. Public paired-to-CDT swap fees still floor
+in native paired units, so sub-native fee routing is a separate open decision.
 
 **Affiliates** (`:L355-L360`):
 
@@ -453,6 +478,7 @@ Validated by `_validateSplit` at `:L804`. Mutator: `_applyConfigChange("revdist.
 | `mapping(bytes32 => uint256) heldDiscoFor`      | disco-portion CDT held awaiting the Disco sink             |
 | `bytes32[] _heldAssets`                         | enumerable held-asset set (deduped) — flush iteration domain |
 | `mapping(address => bool) revenueSources`       | allowlist for `recordRevenue` (R-1)                        |
+| `mapping(address => bool) transmuterOnlyRevenueSources` | separate allowlist for exact native paired revenue routed only to the Transmuter |
 | `address immutable founderRevenueRecipient`     | PORT-ONLY founder skim target (the `FounderRevenue` sweep-vault contract); zero ⇒ skim disabled (`:L142`) |
 | `uint64 immutable founderRevenueExpiry`         | skim auto-expiry = `Vesting.founderVestStart + FOUNDER_VEST_DURATION_S`; strict `<` gate (`:L148`) |
 
@@ -984,6 +1010,55 @@ setPointsSystem(points_)            — owner, SET-ONCE (`:L1972-1977`,
                                        gates appreciation-point awards, §3.3bis).
 ```
 
+#### 2.1.18 `redeemTrancheShares(asset, junior, vtAmount, recipient, minPairedOut, maxVaults) → (pairedOut, sharesBurned, canonicalServed)`
+
+PORT-ONLY share-authorized exit
+(`contracts/Transmuter.sol:2389-2527`). Wallet CDT is never redemption
+authority: the caller must own the requested internal `userTranches` shares and
+pass the same onboarding/intent rules as `exitVault`. The Transmuter fronts at
+most the caller's proportional net claim from escrow-free on-hand CDT, approves
+only the set-once bound RedemptionEngine, and accepts its explicit tuple:
+
+```
+(pairedOutNative, canonicalServed, unusedCdt)
+canonicalServed <= routeAmount
+unusedCdt == routeAmount - canonicalServed
+canonicalServed == pairedOutNative * pairedScale
+postCdtBalance >= preCdtBalance - canonicalServed
+```
+
+Only `canonicalServed` closes vault exposure and reduces tranche stake,
+principal base, and the ceil-rounded internal share amount. A partial fill
+therefore preserves the unserved shares and their remaining exit intent; zero
+service burns nothing. The inequality above permits unsolicited CDT donations
+without treating them as service; any balance decrease beyond
+`canonicalServed` still reverts. Likewise, the Engine requires the paired
+balance increase to cover each vault's reported native service, while surplus
+paired donations remain outside service, exposure, and share-burn accounting.
+A malformed return tuple, missing paired settlement,
+recipient-transfer failure, `minPairedOut` failure, or exposure-sync failure
+reverts the entire route, including share, token, Engine cursor, and exposure
+state (`test/TransmuterShareRedemption.t.sol:386-421,483-596`). The public
+Engine entrypoint separately rejects direct wallet calls
+(`test/TransmuterShareRedemption.t.sol:303-309`).
+
+#### 2.1.19 `acceptPairedRevenue(uint256 amount)`
+
+Only the wired RevenueDistributor may call this custody entrypoint. It pulls
+exact native paired units, rejects zero and fee-on-transfer deltas, increments
+`unallocatedPairedRevenue`, and immediately checks that the physical paired
+balance still covers the reserve (`contracts/Transmuter.sol:2871-2882`). Every
+paired outflow and raw free-balance view uses `_freePairedBalance`, which
+subtracts the reserve and reverts if it is underbacked
+(`contracts/Transmuter.sol:1717-1722,1883-1920,4028-4040`). Allocation to
+junior or senior lenders is deliberately absent. The entrypoint deliberately
+does not acquire Transmuter's reentrancy guard: paid phi reaches it through
+`redeemTrancheShares -> RedemptionEngine -> CuratorRegistry -> RevenueDistributor`
+while the outer redemption already holds that guard. The immutable
+RevenueDistributor-only caller gate, exact transfer delta, reserve backing
+check, and outer atomic rollback remain the safety boundary
+(`test/CuratorPhiIntegration.t.sol`).
+
 ### 2.2 LtvDisco — externals (32 callable + 9 view + 12 admin)
 
 #### Deposit lifecycle
@@ -1210,7 +1285,7 @@ Stream 1 setters:
   Launch-window only (dies at renounce); event `LiqQueueContractUpdated`. The
   LiqQueue must grant this disco reciprocally via `LiqQueue.setLtvDiscoContract`.
 
-### 2.3 RevenueDistributor — externals (6 callable + 10 admin + 1 view)
+### 2.3 RevenueDistributor — externals
 
 #### 2.3.1 `recordRevenue(bytes32 asset, uint256 amount)` (`:L340`)
 
@@ -1223,6 +1298,25 @@ Stream 1 setters:
   epochRevenueAccumulation[asset]   += amount
   ```
 - **Events:** `RevenueDeposited(asset, amount, msg.sender)`.
+
+#### 2.3.1a `recordPairedRevenue(uint256 amount)`
+
+- **Auth:** `transmuterOnlyRevenueSources[msg.sender]` must be true. This is a
+  separate allowlist from CDT `revenueSources`.
+- **Units and flow:** pull exactly `amount` native paired-token units, approve
+  the wired Transmuter, call `acceptPairedRevenue(amount)`, clear any residual
+  allowance, and require the RevenueDistributor's paired balance to return to
+  its pre-call value.
+- **Separation:** this path does not touch CDT epoch attribution, founder skim,
+  Disco, junior/senior tranche distribution, protocol reserve, swap volume, or
+  usage fees (`contracts/RevenueDistributor.sol:511-535`).
+
+This is only the paired-revenue reserve foundation. No production bridge source
+is currently allowlisted or wired by deployment, and no production allocation
+consumes the Transmuter's reserve. The factory-bound CuratorBondEscrow now holds
+the independent bridge custody and enforces its AUM floor, but bridge advances,
+receivables, automatic recovery, and this production revenue route remain
+unimplemented.
 
 #### 2.3.1b COLLECT-on-repay — no auto-pull (`_pullBasketRevenue` DELETED 2026-08-10)
 
@@ -1737,6 +1831,45 @@ have received); raising r only accrues forward. Retired surfaces:
 full-exit clamp (no burns ⇒ raw balances are authoritative again), and
 `previewSettledBalance`'s burn fields (`pendingBurnVt` is now always 0;
 `stakeValue` returns `claim = vt·rho − d`).
+
+### 3.3quater Dormant paid lender-yield ownership index
+
+`SacrificeLedger` also holds a separate policy-neutral paid-yield ownership
+substrate keyed by `(asset, junior)`. The only mutation surface is
+`recordPaidLenderYield(asset, junior, amountNative)` and
+`consumePaidLenderYield(lender, asset, junior, amountNative)`, both
+`onlyTransmuter`. No Transmuter call site reaches either hook yet, so allocation
+and consumption remain intentionally dormant until a later activation. The
+future upstream path must supply the asset, tranche side, and already-allocated
+native amount. This ledger chooses no rate, junior/senior split, receipt source,
+maturity, grace, payment route, or transfer policy, and it holds or transfers no
+token (`contracts/SacrificeLedger.sol:381-435`).
+
+The cumulative index is stored as `(wholeNative, fraction1e36)`. A lender's
+entry anchor is advanced to the current split index whenever its mirrored VT
+balance changes, so a new entrant inherits no prior allocation. `_setVt`
+materializes the old balance first; therefore transfer, exit, and draw hooks
+leave already-earned ownership with the pre-change holder. Paid-yield claims
+and fractional remainders are outside the tithe epoch reset and survive full
+wipe, zero balance, and later reentry
+(`contracts/SacrificeLedger.sol:253-305,480-570`).
+
+Each allocation independently computes `amount / supply` plus the fractional
+remainder using `mulDiv` and `mulmod`. The split representation never evaluates
+`amountNative * 1e36`, so it supports arbitrary token decimals and every native
+amount representable by `uint256` without an amount-times-scale cap. Per-call
+division residue remains in the explicit unallocated split, and an allocation
+at zero supply remains wholly unallocated; neither can migrate to a later
+holder. Consumption debits only materialized whole-native claims and preserves
+fractional ownership. The conservation view proves:
+
+```text
+(indexedNative, indexedFraction)
+  + (unallocatedNative, unallocatedFraction)
+  = (totalInputNative, 0)
+```
+
+(`contracts/SacrificeLedger.sol:283-332,381-435,577-641`).
 
 ### 3.4 Senior-haircut snapshot ledger (BAD_DEBT_WATERFALL §5)
 
@@ -2344,6 +2477,30 @@ Transmuter** post-pull. RevenueDistributor's `seniorHaircutHeld` is
 analytics-only (RDP-3 partial mitigation; integrators must query
 `Transmuter.seniorRefillEscrow` for the on-chain held figure).
 
+### 7.5 Share redemption ⇆ RedemptionEngine ⇆ TrancheVault wrapper
+
+```
+TrancheVault.redeemForPaired(maxWrapperShares, self, minOut, maxVaults)
+    snapshot wrapper totalAssets/totalSupply and seniorNetPre
+    cap target by previewRedeem(maxWrapperShares) and seniorNetPre
+    → Transmuter.redeemTrancheShares(senior side, bounded VT, self, ...)
+        → bound RedemptionEngine.routeRedemption(self, canonical CDT, ...)
+        ← (pairedOutNative, canonicalServed, unusedCdt)
+      burn only the internal shares representing canonicalServed
+      return explicit canonicalServed
+    read seniorNetPost
+    actualLoss := seniorNetPre - seniorNetPost       // may exceed canonicalServed by inner ceil dust
+    wrapperBurn := ceil(actualLoss * (supplyPre + virtualShares) / (assetsPre + 1))
+    baseline -= actualLoss; burn self's wrapper shares; assert backing
+```
+
+The wrapper recipient is always `msg.sender`, and only its senior Transmuter
+position enters this extension. `redemptionCapable()` remains false, so the
+wrapper does not join the CuratorVault redemption ladder. Its standard ERC-4626
+CDT exits are unchanged, and no pooled junior paired-redemption intent policy is
+defined (`contracts/vaults/TrancheVault.sol:420-498,736-740`;
+`test/TrancheVaultPairedRedemption.t.sol:193-355`).
+
 ---
 
 ## 8. Invariants (per contract + cross-contract)
@@ -2367,6 +2524,20 @@ Format: `INV-ID | predicate | enforcement site(s) | runtime/handler`.
 | `T-INV-11` history-cap               | `transmuteHistory.length ≤ TRANSMUTE_HISTORY_CAP`                         | `_appendTransmuteSnapshot`          | runtime |
 | `T-INV-12` tithe-ledger conservation | `Σ claims == T` at all times (`claim_u = vt_u·rho − d_u`, rho = `(T+D)/S`); exits/mints leave rho invariant; losses scale rho by exactly `(T−L)/T`; ledger touches are D-preserving (raw² materialization) | `SacrificeLedger` + `testFuzz_tithe_identities` (§3.3ter) | fuzz+model |
 | `T-INV-13` tithe never-overstate | every exit payment ≤ remaining `T` (structural `min(claim, T)` cap); full drain in ANY order conserves value exactly with pool-favoring terminal dust | `onExit`/`onDrawShares` caps (§3.3ter) | runtime+fuzz |
+| `T-INV-14` redemption unit conservation | `canonicalServed = pairedOutNative × pairedScale`, `unusedCdt = routed − canonicalServed`, and the Transmuter's CDT balance cannot fall by more than `canonicalServed`; unsolicited donations never increase service or share burn | `redeemTrancheShares` | runtime+regression |
+| `T-INV-15` share-only redemption | wallet CDT cannot invoke the Engine; successful service burns no more than the caller-authorized internal shares and zero service burns none | `redeemTrancheShares`, `RedemptionEngine.routeRedemption` | runtime+regression |
+| `T-INV-16` dormant paid-yield ownership | before activation only the Transmuter can call the raw allocation/whole-native consumption hooks, and no production Transmuter path reaches them; share changes materialize prior ownership, new entrants start at the current split index, and claims survive wipe/reentry | `SacrificeLedger.recordPaidLenderYield`, `consumePaidLenderYield`, `_setVt` (§3.3quater) | runtime+regression |
+| `T-INV-17` paid-yield split conservation | for each `(asset,junior)`, indexed split plus unallocated split equals lifetime native input exactly; zero-supply allocations and per-allocation division residue never migrate, and full-range native input requires no `amount × 1e36` product | `SacrificeLedger.paidLenderYieldConservation` (§3.3quater) | arithmetic+regression |
+
+**Paid-yield verification status.** `test/LenderYieldLedger.t.sol` covers
+Transmuter-only auth, current-index entry, transfer/exit/draw ownership,
+wipe/reentry survival, isolated asset/tranche keys, fractional carry,
+zero-supply and division residue, over-consumption rollback, maximum native
+range, and mixed lifecycle conservation. `test/Transmuter.t.sol` confirms the
+existing Transmuter share hooks keep the ownership mirror synchronized. These
+tests verify dormant ownership arithmetic only; no rate, split, source,
+maturity, grace, payment policy, token custody, or production activation is
+claimed.
 
 ### 8.2 LtvDisco
 
@@ -2421,6 +2592,7 @@ Format: `INV-ID | predicate | enforcement site(s) | runtime/handler`.
 | `X-INV-7` recordRevenue allowlist   | `RevenueDistributor.recordRevenue` callable only by CDP or `revenueSources[]`                          |
 | `X-INV-8` empty-lender routing      | `lendersFor[a] == 0 ⇒ discoPortion lands on discoExcessYield (or TODO event when unwired)`             |
 | `X-INV-9` bad-debt-active inhibit   | `RevDist.badDebtActive ⇒ distribute is no-op`                                                          |
+| `X-INV-10` paired-revenue custody   | `Transmuter.pairedAsset.balanceOf(Transmuter) ≥ unallocatedPairedRevenue`, and ordinary paired egress sees only the balance above that reserve |
 
 ---
 
@@ -2616,6 +2788,15 @@ Flat list — `ID | statement | affected | difficulty`.
 | VO-46 | [PORT-ONLY, AAW-R3/R4] A production `_bootstrapAsset` (`oracleContract != 0 ∧ v3Factory != 0`) either lands a price route atomically or reverts `BootstrapOracleRouteFailed(asset)` — it NEVER leaves an asset registered on Collateral with no route (no swallowed `setRouteOracle` catch) | `_bootstrapAsset` STEP BA-6 | medium |
 | VO-47 | [PORT-ONLY, AAW-R3] STEP BA-7 self-wire fires iff `bytes32(uint160(token)) == asset`; when it fires it calls `Cdp.setAssetToken`, `LiqQueue.addQueue`, `LiquidationEngine.setCollateralToken` (each gated on its wired address) with NO `try/catch`, so any organ revert aborts the whole bootstrap | `_bootstrapAsset` STEP BA-7 | medium |
 | VO-48 | [PORT-ONLY, AAW-R3] `setLiqQueueContract` is `onlyOwner` (launch-window); post-renounce `liqQueueContract` is frozen | `setLiqQueueContract` | trivial |
+| VO-49 | [PORT-ONLY] `setCuratorRegistry` is set-once and atomically rejects any nonzero RedemptionEngine whose code, paired asset, native decimals, scale, or Transmuter identity does not match | `setCuratorRegistry` | medium |
+| VO-50 | [PORT-ONLY] Every share redemption preserves exact native/canonical accounting and refunds sub-native canonical dust; malformed tuples and incomplete paired settlement revert all token, share, exposure, and walk state | `redeemTrancheShares`, `RedemptionEngine.routeRedemption` | hard |
+| VO-51 | [PORT-ONLY] Partial/zero service burns only the internal Transmuter shares actually served, while direct wallet CDT cannot authorize the Engine path | `redeemTrancheShares`, `RedemptionEngine.routeRedemption` | medium |
+| VO-52 | [PORT-ONLY] TrancheVault's senior-only `redeemForPaired` caps service by the authorized wrapper claim, requires self-recipient, and prices outer burn plus baseline debit from the actual pre/post senior-claim decrease using the pre-call virtual-offset snapshot; full, partial, zero, min-out rollback, and inner ceil-loss cases preserve remaining-holder backing | `TrancheVault.redeemForPaired` | hard |
+| VO-53 | [PORT-ONLY] `recordPairedRevenue` is atomic and exact in native paired units, callable only by `transmuterOnlyRevenueSources`, and its RevenueDistributor-only `acceptPairedRevenue` callback remains callable during an outer guarded redemption while unauthorized direct calls still revert | `recordPairedRevenue`, `acceptPairedRevenue`, `redeemTrancheShares` | hard |
+| VO-54 | [PORT-ONLY] Physical paired custody always covers `unallocatedPairedRevenue`; every paired egress and free-balance view excludes that reserve | `acceptPairedRevenue`, `_freePairedBalance`, `_assertPairedRevenueBacked` | hard |
+| VO-55 | [PORT-ONLY] A redemption-capable vault's AUM credit and paired draw fail closed on a zero, code-less, noncanonical, under-bonded, or under-bridged escrow; the bridge floor is the native-unit ceiling of exact fourteen-day carry at `declaredRate` | `creditAum`, `_requireListedVault`, `enforceCoverage` | hard |
+| VO-56 | [PORT-ONLY] Fee-free recall conversion above live draw exposure is callable only by a listed vault recognized by the Registry's live canonical primary CuratorVault factory; listed extra-factory callers cannot move paired assets, CDT, or utilization state | `convertRecallForVault` | hard |
+| VO-57 | [PORT-ONLY] Dormant paid lender-yield ownership conserves every upstream-supplied native amount exactly between indexed and permanently unallocated split values; entrants receive only post-entry allocation, every share mutation retains prior ownership, wipe/reentry cannot erase it, and no production path can allocate, consume, or transfer payment before explicit Transmuter activation | `SacrificeLedger.recordPaidLenderYield`, `consumePaidLenderYield`, `_setVt`, `paidLenderYieldConservation` | hard |
 
 **Difficulty key:** trivial = `assert` once on the line; easy = single-function reasoning; medium = invariant across loop iterations or multiple sites; hard = stateful, cross-contract, or requires ghost variables.
 
@@ -2627,20 +2808,21 @@ Flat list — `ID | statement | affected | difficulty`.
 (`contracts/interfaces/ITransmuterDrawTracker.sol`) — the W2/W4 seam for the
 deployment-vault honey-pot model (`docs/DEPLOYMENT-VAULT-HONEYPOT-DESIGN.md`
 HP-12/13/14/23/51). PORT-ONLY: no Rust analogue. Tests:
-`test/TransmuterDrawTracker.t.sol` (16). Consumer: `VenueVault.rebalanceBuffer`
+`test/TransmuterDrawTracker.t.sol` (17), plus the liquidation-recall integration
+in `test/CuratorRecallRetirement.t.sol`. Consumer: `VenueVault.rebalanceBuffer`
 (`contracts/vaults/VenueVault.sol:553`).
 
 ### 9.1 State
 
 | Slot | Semantic |
 |---|---|
-| `address public curatorRegistry` | `ICuratorRegistryMin` (local minimal interface — `isListed(vault)`). SET-ONCE via `setCuratorRegistry` (owner-gated; re-point reverts `RegistryAlreadyWired`; zero reverts `ZeroAddress`). While zero, `drawForVault`/`retireForVault` revert `NotWired` — never no-op (house sink convention). |
+| `address public curatorRegistry` | `ICuratorRegistryMin` (local minimal interface). SET-ONCE via `setCuratorRegistry` (owner-gated; re-point reverts `RegistryAlreadyWired`; zero reverts `ZeroAddress`). While zero, `drawForVault`/`retireForVault` revert `NotWired`. Redemption-capable paired-vault draws resolve `curatorBondEscrow(vault)` and `trackedAum(vault)` and call the canonical escrow's `enforceCoverage`; missing or malformed Registry reads and zero or code-less escrows fail closed. |
 | `mapping(address => uint256) public override drawnOf` | Per-vault cumulative GROSS CDT→USDC drawn. Monotone; profits never decrease it (HP-23). |
 | `mapping(address => uint256) public override retiredOf` | Per-vault cumulative USDC→CDT retired. Capped by `drawnOf`. |
 
 ### 9.2 Shared swap engine
 
-`transmute` and the two vault entrypoints share `_transmuteCore(cdtIn, amount,
+`transmute` and the three vault entrypoints share `_transmuteCore(cdtIn, amount,
 recipient, gated, feeExempt, publicPath)`. The public `transmute` calls it with
 `(gated=true, feeExempt=false, publicPath=true)` — behaviour unchanged except
 the fee source (§9.4). Flags:
@@ -2657,7 +2839,12 @@ the fee source (§9.4). Flags:
 ### 9.3 Entry points
 
 - **`drawForVault(uint256 cdtIn) → usdcOut`** — auth `_requireListedVault`
-  (`NotWired` if unset, `NotListedVault` if not listed). Runs the `cdtIn=true`
+  (`NotWired` if unset, `NotListedVault` if not listed). For a primary paired
+  vault, auth also requires its factory-bound paired escrow to cover current
+  exact tracked AUM under both the five-basis-point bond floor and the exact
+  fourteen-day bridge floor at `declaredRate` before any token movement
+  (`contracts/Transmuter.sol:2421-2436`;
+  `contracts/vaults/CuratorBondEscrow.sol:290-361`). Runs the `cdtIn=true`
   swap fee-exempt: vault transfers CDT in, receives USDC. Bounded by live paired
   balance — partial NOT allowed (`InsufficientPairedBalance` on shortfall; the
   vault checks first, HP-51 direction). `drawnOf[vault] += usdcOut` (1:1,
@@ -2668,7 +2855,29 @@ the fee source (§9.4). Flags:
   fee-exempt AND `publicPath=false` (exempt from the STEP-2b floor + accumulator).
   `retiredOf[vault] = retiredAfter`. Per-call invariant assert
   `retiredOf[v] ≤ drawnOf[v]` (`InvariantViolation_RetireGtDraw`). Emits `VaultRetired`.
+- **`convertRecallForVault(uint256 pairedIn) → cdtOut`** — fee-free
+  `!cdtIn` conversion only for the unencumbered remainder of a canonical
+  CuratorVault liquidation recall. In addition to Registry listing, the caller
+  must be recognized live by `registry.vaultFactory().isFactoryVault(caller)`;
+  a listed extra-factory family reverts `NotPrimaryCuratorVault`. The primary
+  factory's recognition set admits ownerless, canonically wired CuratorVaults,
+  so this is automatic provenance rather than an admin-managed per-vault list.
+  The call does not change `retiredOf` or public utilization accounting.
 - **`currentUtilizationFeeWad() → uint256`** — view over §9.4.
+
+The draw coverage gate funds the live φ tripwire. The escrow has a Registry-only
+`debitPhi` custody primitive that moves an exact
+amount from ordinary bond under its own incident latch, leaves bridge custody
+intact, rechecks combined backing, and does not invoke the vault recap callback
+(`contracts/vaults/CuratorBondEscrow.sol:496-531`). On a positive
+under-avoidance assignment the Engine calls the Registry/facet only when the
+vault actually under-serves that assignment; full service never charges φ. A
+qualifying incident charges 0.05% of current full tracked AUM, writes the declaration and redemption rank to
+the avoidance snapshot, and opens the twelve-hour decrease lock. Underfunding
+records `owedPhi` without blocking lender service; new draws and ordinary-bond
+withdrawal remain blocked until permissionless exact repayment. Paid value uses
+the explicitly authorized paired-only RevenueDistributor route. Bridge advances,
+receivables, recovery, and downstream lender allocation remain unimplemented.
 
 ### 9.4 HP-13 utilization curve (`_currentUtilizationFeeWad`)
 

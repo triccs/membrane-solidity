@@ -1379,6 +1379,117 @@ Tokens with `decimals == 18` are pass-through (no-op). Tokens with
 The DECIMALS CACHE itself lives on the consuming contract
 (`LtvDisco._decimalsCache`); the library is stateless.
 
+### 4.7 `CarryWithdrawalWindow` (`lib/CarryWithdrawalWindow.sol`)
+
+Reusable storage state machine for the Carry bond and lender-bridge withdrawal
+timing policy. A request snapshots its eligible amount and opens a fourteen-day
+cooldown followed by the half-open two-day execution interval
+`[unlockTime, unlockTime + 2 days)`. `consume` caps execution by both the
+remaining snapshot and caller-supplied live excess, then subtracts only the
+amount actually withdrawn from the original snapshot. A temporary live-floor
+increase therefore caps the current transfer without permanently relocking the
+remainder. `capTo` is the required
+same-transaction hook for a slash or other balance reduction: it can only lower
+or clear eligibility, so later capital cannot inherit the old cooldown.
+
+At expiry, `executable` returns zero without a state-changing crank. Any caller
+may clean stale storage, and a new request may overwrite an expired one. The
+library deliberately owns no authorization, custody, denomination, or floor
+formula. It is now wired twice to the production `CuratorBondEscrow`: bond and
+bridge requests have separate share epochs and withdrawal state. Execution
+rechecks the requester's live pro-rata claim and that ledger's excess above its
+current floor; bond loss debits apply `capTo` before reducing custody
+(`contracts/lib/CarryWithdrawalWindow.sol:7-136`;
+`contracts/vaults/CuratorBondEscrow.sol:168-287`;
+`test/CarryWithdrawalWindow.t.sol:35-278`;
+`test/CuratorBondEscrow.t.sol`).
+
+### 4.8 `CuratorBondEscrow` (`vaults/CuratorBondEscrow.sol`)
+
+Every paired-asset CuratorVault created by the primary factory receives one
+immutable escrow bound to that predicted vault, its Registry, and its paired
+asset. CDT vaults receive no escrow. Bond and bridge contributions are exact
+native-token pulls into separate `totalBonded` and `bridgeAvailable` ledgers.
+
+Each mints nontransferable pro-rata shares to the curator active at contribution
+time. Permissionless third-party contributions are therefore gifts to that
+curator; a later curator does not acquire either kind of earlier share claim
+(`contracts/CuratorVaultFactory.sol:145-164`;
+`contracts/vaults/CuratorBondEscrow.sol:45-66,86-165`).
+
+The existing `contributeBridge` executable is a live-backing refill: each exact
+receipt mints active-curator bridge shares and increases `bridgeAvailable`, but
+never reduces `bridgeDeficit`. A lender-yield debit alone increases that
+aggregate deficit. This prevents one contribution from both creating a new
+physical share claim and repaying a historical recovery claim
+(`contracts/vaults/CuratorBondEscrow.sol:151-219`;
+`test/CuratorBondEscrowLenderYieldDebit.t.sol:162-193,282-297`). The separate
+owner-approved `CLAIM_REPAYMENT` route and BO1 historical-owner recovery
+integration are not yet executable; the aggregate deficit is not itself an
+owner-level entitlement.
+
+The owner-ratified reserve constant is `MAX_PHI_WAD = 5e14`. For canonical AUM
+`A` and paired scale `s`, the minimum native bond is
+`ceil(ceil(A × MAX_PHI_WAD / 1e18) / s)`. For declared annual rate `r`, the
+minimum native bridge is
+`ceil(ceil(A × r × 14 / (1e18 × 365)) / s)`. The implementation preserves the
+fractional-year remainder before the first ceiling; a zero AUM or zero rate
+requires zero bridge. `backedBond` and `backedBridge` return their ledgers only
+after proving physical custody covers their sum. `enforceCoverage` additionally
+proves the Registry still names this exact escrow as canonical, then enforces
+both independent floors (`contracts/vaults/CuratorBondEscrow.sol:290-361`).
+Registry AUM admission and Transmuter draw both use that view, and a zero or
+code-less escrow fails closed. This is an always-on reserve gate. The escrow
+implements a Registry-only `debitPhi` primitive with
+nonzero incident, amount, and recipient checks; a φ-specific latch separate from
+loss incidents; exact sender/recipient deltas; an ordinary-bond-only pro-rata
+debit across unchanged owner shares; and a combined backing recheck. It leaves
+bridge custody unchanged and does not invoke the vault recapitalization callback
+(`contracts/vaults/CuratorBondEscrow.sol:496-531`;
+`test/CuratorBondEscrow.t.sol:396-534,687-703`). Production Registry, Engine,
+facet, and RevenueDistributor integration is live: a qualifying assignment
+charges the ordinary bond, writes the declaration and redemption-only rank,
+opens the twelve-hour decrease lock, and carries an underfunded remainder as
+`owedPhi`. New draws and ordinary-bond withdrawal stay blocked until
+permissionless paired-asset repayment; the bridge remains untouched.
+
+Bridge withdrawals use their own share epoch and an independent fourteen-day
+cooldown plus half-open two-day execution window. Execution rechecks both the
+requester's bridge claim and live bridge excess, so later bridge funding cannot
+inherit an earlier request (`contracts/vaults/CuratorBondEscrow.sol:227-287`).
+Bridge advances, receivables, automatic recovery, and downstream lender
+allocation remain unimplemented.
+
+Loss debits are Registry-only and incident-idempotent. They reduce the escrow
+share price pro rata, recapitalize the impaired vault by its exact received
+paired-asset delta, and cap every outstanding withdrawal request before the
+balance falls (`contracts/vaults/CuratorBondEscrow.sol:442-480`).
+
+### 4.9 Primary CuratorVault declared-rate notice
+
+`CuratorRegistry.declareRate` gives every primary CuratorVault the same
+asymmetric user protection. An ordinary increase remains pending for seven days
+while the old active rate continues to govern obligations. A later increase
+replaces it and restarts the deadline. A declaration at or below the active rate
+clears it: equality leaves the active rate unchanged, and a decrease applies
+immediately only when the φ downward lock permits it. A φ incident may still
+force the declaration to the avoidance snapshot immediately. Pending storage is
+keyed by vault, so curator succession does not cancel the notice
+(`contracts/CuratorRegistry.sol:816-860`;
+`contracts/CuratorPhiFacet.sol:58-90,261-271`;
+`contracts/lib/CuratorPhiStorage.sol:20-28`).
+
+`applyPendingRate` is permissionless, and the normal allowance, settlement,
+observed-rate refresh, and redemption checkpoint paths also materialize a
+matured notice. Merely staging, replacing, cancelling, or applying before
+maturity changes none of `lastAllowanceCheckpoint`, `accruedAprAllowance`, or
+`aprAllowanceRemainder`. A late materialization accounts the old rate through
+the stored `validAt` and the new rate afterward, preserving one carried
+remainder and exact saturation. This declared obligation remains separate from
+the observed-funded inputs used for rank
+(`contracts/CuratorRegistry.sol:1094-1122,1150-1170,1374-1420`;
+`contracts/CuratorPhiFacet.sol:93-118`).
+
 ---
 
 ## 5. Interface bundle (`interfaces/IPhaseD.sol`)
@@ -1390,6 +1501,11 @@ written in parallel.
 
 The bundle declares **22 interfaces** spanning the bad-debt cascade,
 RevDist routing, auction interplay, and read views.
+
+The paired-bond ABI is separate in `interfaces/ICuratorBondEscrow.sol`. It
+exposes both custody/share ledgers, independent delayed withdrawals, loss debit,
+bond and fourteen-day bridge reserve views, backing reads, and canonical
+`enforceCoverage`; Registry and Transmuter share this interface.
 
 | Interface | Lines | Abstracts | Caller | Implementer |
 |---|---|---|---|---|
@@ -1436,183 +1552,743 @@ folded into `IRevDistRecordRevenue` + `IRevDistReserveAbsorber`).
 cross-Phase-D callees beyond what `IEmissionsVoting` covers for vote
 checks.
 
-### 5.1 `ICarryCoverage.sol` — carry-spine coverage surface (PORT-ONLY N4)
+### 5.1 `ICarryCoverage.sol` — legacy vault observer surface (PORT-ONLY N4)
 
-`contracts/interfaces/ICarryCoverage.sol` remains a standalone vault-observer
-interface. Cdp no longer consumes vault `coverageOf` or `depositPrincipal` as
-interest amount authority; it reads the set-once CuratorAllocator's gas-capped
-`principalOf(user, vault)` ledger. A failed read contributes zero coverage.
+`contracts/interfaces/ICarryCoverage.sol` remains a small observer interface
+implemented by `DeploymentVaultBase` and `CuratorVault`. Its `coverageOf` and
+`depositPrincipal` views describe vault-local ledgers, but Cdp no longer consumes
+them as interest authority. The removed `ICanonicalVenueSource` interface and its
+factory-authored `canonicalVenue` predicate have no replacement.
 
-| Interface | Lines | Abstracts | Caller | Implementer |
-|---|---|---|---|---|
-| `ICarryCoverage` | vault observer views | vault-local accounting and recall bounds | observers | `DeploymentVaultBase`, `CuratorVault` |
-| `ICanonicalVenueSource` | **removed** | factory-authored coverage authority no longer exists | — | — |
+The sole carry-interest amount authority is
+`CuratorAllocator.principalOf(user, vault)`. Cdp reads it through a fixed-gas
+staticcall and treats any failure as zero coverage, so the error lands on the
+charge side. Vault-local principal remains useful to bound recall liquidity and
+account realized exits.
 
-- `ICarryCoverage.coverageOf(user)` — CDT-value (WAD, peg-book 1:1 for
-  paired-asset instances) of the user's DEPLOYED PRINCIPAL in the vault. **Two
-  implementations, deliberately different:**
-  - `DeploymentVaultBase` — `min(convertToAssets(balanceOf(user)),
-    depositPrincipal(user))`. The principal cap means marked-up venue quotes
-    can never mint coverage (HP-38b: do not rank on claims).
-  - `CuratorVault` — `depositPrincipal(user)` alone, a pure O(1) flow ledger
-    with no venue read (OWNER RULING 2026-09-07, F3). The `claim` term was
-    deleted because, over a curator vault's fan-out, the bounded walk stopped
-    COMPLETING inside `Cdp.VENUE_VIEW_GAS_LIMIT` past three real venues and
-    priced coverage off a stale cache. HP-38b holds a fortiori: no mark is read
-    at all. The cost is that an UNREALIZED loss is invisible — see §5.2.2 for
-    the accepted tradeoff and the NOT-YET-IMPLEMENTED compensating control.
-- `ICarryCoverage.depositPrincipal(user)` — per-user cost-basis ledger:
-  deposits add the asset amount, withdrawals subtract (floored at zero); never
-  includes yield. An LE recall (`repayUserDebt`) reduces the ledger by the
-  **pre-fee value that left the position** — `valueSpent` = CDT buffer served
-  1:1 + deposit token gathered — i.e. the SAME basis the user's shares are
-  burned at, NOT the post-fee CDT delivered to the LE. For USDC vaults the
-  Transmuter usage fee makes the delivered CDT strictly smaller than
-  `valueSpent`; reducing by the delivered amount would leave the ledger
-  inflated by the fee and pass that inflation through as free coverage — a CS-1
-  charge-side violation (R3, fixed 2026-09-06). At the DV layer the leak is via
-  `coverageOf`'s `min(claim, principal)` in the solvent case (`claim ≥
-  principal`); at the CuratorVault layer, where coverage IS the ledger (F3), an
-  inflated ledger leaks DIRECTLY and unconditionally, so R3 matters strictly
-  more there, not less. CDT vaults take no fee, so the two bases coincide there.
-  NOTE the CuratorVault also diverges on HOW the ledger is debited: pro rata by
-  SHARES rounded UP, never by assets — see §5.2.2.
-- `ICanonicalVenueSource.canonicalVenue(vault)` — same selector, same meaning
-  ("this address is an owner-blessed coverage venue"), but as of CS-3
-  CONTAINMENT (§5.2, 2026-09-07) the implementation in
-  `DeploymentVaultFactory` is REWRITTEN. It is no longer `isFactoryVault[v] &&
-  canonicalTarget[vaultTargetKey[v]]` (the `(template, venueData)`-pair
-  allowlist described in the paragraph below is RETAINED but no longer gates
-  this selector — see §5.2 ruling C3). This is still the trust anchor for the
-  marks. The mark-inflation defence (HP-38b) is unmoved by CS-3 but is layer
-  -dependent: at the DV layer it is the `min(claim, depositPrincipal)` cap
-  inside `coverageOf`; at the CuratorVault layer the F3 ruling removed the mark
-  entirely, so there is nothing to inflate. The
-  Cdp field `deploymentVaultFactory` is typed `ICanonicalVenueSource` and
-  wired SET-ONCE (see 01-credit-core.md §2.A.12, §7.9) and gains NO new wire
-  under CS-3 (ruling C4) — only the factory's internal implementation of this
-  one selector changed.
+### 5.2 CS-3 allocator containment (`DeploymentVaultFactory`, `CuratorAllocator`, Cdp)
 
-  Retained pre-CS-3 semantics, for the record: the `(template, venueData)`
-  pair allowlist is retroactive (computed from the stored target key, so
-  registering a target canonicalizes existing instances of it) and pins REAL
-  external venues (Aave pool, Yearn vault, sUSDe, …) whose quotes the owner
-  audited. It survives in `DeploymentVaultFactory.canonicalTarget` /
-  `vaultTargetKey` as the owner's audit record (§5.2), just demoted from
-  gating coverage to gating nothing on-chain.
+DeploymentVaultFactory now owns template identity only:
 
-### 5.2 CS-3 coverage containment (`DeploymentVaultFactory` + `CuratorVault`, PORT-ONLY N4)
+- `registerImplementation` approves audited implementation code for a class;
+- `createVault` records `isFactoryVault[vault]`;
+- `implementationOf`, `vaultFor`, and `allVaults` expose provenance.
 
-> **Implemented authority (supersedes historical canonical-predicate references
-> below):** DeploymentVaultFactory supplies template/instance provenance only;
-> it is not permissioned per-vault coverage approval. The canonical-target,
-> canonical-coverage, and factory-registry coverage surfaces are removed.
-> CuratorAllocator alone binds/synchronizes Cdp's bounded recall pointers and
-> `principalOf(user, vault)` is the interest amount authority. Failed recall
-> creates a 12-hour venue-address operational timeout that retains the existing
-> pointer, binding, and 0%-interest coverage.
+Factory listing/provenance is not a permissioned per-vault approval and does not
+decide interest coverage. The removed `canonicalTarget`,
+`canonicalCoverageVault`, curator-registry wire, and `canonicalVenue` surfaces
+must not be reintroduced as coverage authority.
 
-`docs/CS3-CONTAINMENT-DESIGN.md`, board ruling T15, rulings C1–C6;
-`specs/CAPITAL_LOSS_SURFACE.md:174-175` (HP-A18/HP-A19). No Rust analogue —
-see `01-credit-core.md §7.10` for the Cdp-side hard/soft gate pair this
-predicate feeds; this section is the factory- and vault-side machinery that
-predicate reads.
+`CuratorAllocator.allocate(positionId, vault, amount)` validates the factory
+provenance and the vault's immutable asset/CDT/allocator wiring, measures actual
+principal, and calls `Cdp.bindCuratorAllocation` atomically. Cdp accepts this
+callback only from the set-once allocator, requires positive
+`principalOf(user, vault)`, enforces position authority, the active venue ban, a
+maximum of three recall pointers, and one position binding per `(user, vault)`.
+Borrower manual register/deregister entrypoints are removed.
 
-#### 5.2.1 Historical factory predicate — superseded by the implemented authority above
+Allocator-authenticated burns call `syncCuratorPrincipal`. A partial burn updates
+the informational `deployedAmount`; the final principal burn releases the stamp
+and removes the bounded `deployedTo` pointer. LiquidationEngine uses that pointer
+for `retrievableCdt` / `repayUserDebt` recall and measures the actual CDT balance
+delta. `retrievableCdt` is a liquidity probe only; it is not an admission or
+interest-amount oracle.
 
-New local seam interface, declared in-file rather than imported from a shared
-`ICuratorRegistry` so the factory takes no dependency on a surface being
-concurrently reworked elsewhere (`DeploymentVaultFactory.sol:13-20`):
+A failed recall sets a **12-hour operational ban keyed by venue address**. During
+the ban the engine skips recall and allocator binding rejects increases. Existing
+allocator principal remains deployed, so Cdp retains the pointer, binding, and
+0%-interest coverage. The pointer and binding disappear only when allocator
+principal reaches zero.
 
-```solidity
-interface ICuratorContainment {
-    function isListed(address vault) external view returns (bool);
-    function redemptionExposed(address vault) external view returns (bool);
-}
-```
+Deploy conformance asserts the factory templates, factory provenance, and
+reciprocal Cdp/CuratorAllocator wiring. The stateful
+`CoverageContainmentInvariants` suite exercises measured-principal conservation,
+bounded and unique bindings, partial/final burns, ban retention, and rebind after
+zero principal.
 
-| Name | Type | Lines | Meaning |
+### 5.2.1 Direct immutable venue-family provenance (dormant)
+
+`IDirectVenueFamilyBinding.Binding` is an identity record containing factory,
+family ID/version, venue, terminal/intermediate/bridge assets, capabilities,
+finality-profile hash, and configuration hash. The configuration hash is
+domain-separated and intentionally excludes factory identity so it names the
+semantic family configuration; selected-factory canonicality is a separate
+predicate (`contracts/interfaces/IDirectVenueFamilyBinding.sol:4-31,35-65`).
+
+| Contract | State | Construction / entry points | Preconditions and postconditions |
 |---|---|---|---|
-| `curatorRegistry` | `address` (public) | `:108` | SET-ONCE. While unset, `canonicalVenue` returns `false` for EVERYTHING — coverage globally zero, every borrower pays full rate (fail-safe direction). Also deploy-fatal (§5.2.3), so it cannot ship unset. |
-| `canonicalCoverageVault` | `mapping(address ⇒ bool)` (public) | `:125` | Owner's coverage-vault allowlist (ruling C2). Necessary but NOT sufficient — `canonicalVenue` additionally requires the registry to say the vault is listed AND redemption-exposed. Needed because `CuratorRegistry.list()` is permissionless (gated only on `isFactoryVault`, `CuratorRegistry.sol:391-393`), so listing alone proves code identity, not good behaviour, until φ/exclusion/AUM-tracking ship. |
-| `CuratorRegistryAlreadyWired` | error | `:133` | `setCuratorRegistry` re-wire guard. |
-| `setCuratorRegistry(address)` | external, `onlyOwner` | `:228-233` | SET-ONCE wire. Reverts `CuratorRegistryAlreadyWired` if already set, `ZeroAddress` on the zero address. |
-| `registerCanonicalCoverageVault(address)` | external, `onlyOwner` | `:241-245` | Allowlist a CuratorVault. RETROACTIVE both directions — the predicate is computed live at every accrual read, no per-position bookkeeping to unwind on flip. Pre-renounce curation window; freezes at renounce. |
-| `unregisterCanonicalCoverageVault(address)` | external, `onlyOwner` | `:248-251` | Symmetric removal. |
-| `canonicalVenue(address)` (rewritten) | external view | `:284-298` | The conjunction — see below. |
+| `DirectVenueFamilyFactory` | Immutable nonzero family ID, version, capabilities, finality-profile hash; `_bindingFor`; reverse config and runtime-codehash maps; append-only `allBindings` | Constructor; `createBinding`; `predictBinding`; `configurationHash`; mapping, recognition, and length views | `createBinding` is permissionless, rejects an existing semantic config, deploys embedded child code directly with CREATE2, and writes all provenance state only after construction succeeds (`contracts/vaults/DirectVenueFamilyFactory.sol:17-25,37-76,79-135`). |
+| `DirectVenueFamilyBinding` | Immutable factory, family, venue/assets, capabilities, finality-profile hash, and semantic configuration hash | Constructor; individual getters; `binding`; `conforms` | Family ID/version/capabilities/finality hash are nonzero. Venue and terminal asset must have code; nonzero intermediate/bridge assets must have code. `conforms` compares every immutable fact but grants no canonical status (`contracts/vaults/DirectVenueFamilyBinding.sol:9-24,26-64,66-91`). |
 
-**`canonicalVenue(v)` (`DeploymentVaultFactory.sol:284-298`):**
+The exact canonicality predicate for a consumer-selected factory is: its
+`bindingFor(configurationHash)` names the candidate; the candidate's immutable
+`factory` names that selected factory; and its current `codehash` equals the
+factory's post-constructor `bindingRuntimeCodehash`. `isFactoryBinding` enforces
+the mapping and runtime legs, while the immutable child fact is directly
+inspectable. Semantic-hash equality and `conforms` alone are insufficient:
+another identical family factory has the same semantic configuration, and a
+direct-constructor lookalike can self-attest its own deployer
+(`contracts/vaults/DirectVenueFamilyFactory.sol:122-130`;
+`contracts/vaults/DirectVenueFamilyBinding.sol:81-86`;
+`test/DirectVenueFamilyFactory.t.sol:176-211,248-287`).
 
-```solidity
-function canonicalVenue(address vault) external view returns (bool) {
-    if (!canonicalCoverageVault[vault]) return false;
-    address reg = curatorRegistry;
-    if (reg == address(0) || reg.code.length == 0) return false;
-    try ICuratorContainment(reg).isListed(vault) returns (bool listed) {
-        if (!listed) return false;
-    } catch { return false; }
-    try ICuratorContainment(reg).redemptionExposed(vault) returns (bool exposed) {
-        return exposed;
-    } catch { return false; }
-}
-```
+This is an unwired identity foundation. Neither contract has custody, venue
+execution, arbitrary-call, fallback, receive, proxy, clone, owner/admin,
+initializer, upgrade, or `delegatecall` behavior. No deployment script or
+production organ constructs, selects, or consumes it. Actual deployment and
+wiring, concrete family IDs, capability/selectors, finality profiles, and
+custody-bearing direct family implementations are deferred
+(`test/DirectVenueFamilyFactory.t.sol:38-58,458-524`).
 
-I.e. `canonicalCoverageVault[v] ∧ isListed(v) ∧ redemptionExposed(v)`. Every
-failure mode returns `false` (unwired registry, no code at the registry
-address, a reverting or gas-bombing view) — coverage 0, charge side, never the
-free side. Cdp already gas-caps its call to this selector at
-`VENUE_VIEW_GAS_LIMIT` (150k) and treats a revert as zero (§7.9/§7.10 of
-`01-credit-core.md`), so the internal `try/catch` here is belt-and-braces for
-any other caller that does not gas-cap.
+### 5.2.2 Synchronous terminal ERC-4626 family (dormant)
 
-**Ruling C3 — the DeploymentVault leg is retired.** A `DeploymentVault`, even
-one whose `(template, venueData)` pair is on `canonicalTarget`, can never
-satisfy `canonicalCoverageVault[v]` (it is a different mapping, keyed by vault
-address, populated only by `registerCanonicalCoverageVault` — never by
-`registerCanonicalVenueTarget`). Direct-to-DV depositors are therefore never
-coverage-eligible; they are not refused at the vault layer (ruling C1 —
-`DeploymentVaultBase.deposit`/`mint` are untouched), only excluded at this
-predicate.
+`ISynchronousTerminal4626` extends ERC-4626 with immutable direct-family facts
+and an ABI-compatible authenticated-inner-share view derived from outer
+`totalSupply()`. Its configuration hash fixes a
+single venue and terminal asset while encoding zero intermediate and bridge
+assets (`contracts/interfaces/ISynchronousTerminal4626.sol:6-60`).
 
-#### 5.2.2 `CuratorVault` — the ported recall + coverage surface (ruling C5/C5a)
+| Contract | State | Construction / entry points | Preconditions and postconditions |
+|---|---|---|---|
+| `SynchronousTerminal4626Factory` | Immutable family/version/capability/finality facts; exact config, reverse-config, runtime-codehash maps; append-only terminals | Constructor; permissionless `createTerminal`; prediction/configuration/provenance views | Deploys the embedded child directly with CREATE2 and records provenance only after construction. Selected-factory canonicality is the conjunction of exact factory mapping, the child's immutable factory, and unchanged registered/current runtime codehash (`contracts/vaults/SynchronousTerminal4626Factory.sol:7-24,34-93`). |
+| `SynchronousTerminal4626` | Immutable factory/venue/terminal asset; zero intermediate/bridge; nontransferable outer ERC-20 supply; `authenticatedInnerShares()` derives that supply | ERC-4626 views plus `deposit`, `withdraw`, `redeem`; `mint` unsupported | The child is the custodian. Exact terminal-token and inner-share balance deltas authenticate every transition; venue allowance is cleared to zero; measured venue deltas are the only mint/burn source; raw terminal/inner-share donations are inert (`contracts/vaults/SynchronousTerminal4626.sol:14-16,43-139,199-368`). |
 
-`p.deployedTo[]` is the bounded CuratorVault recall-pointer set. It is inserted
-or refreshed only through allocator-authenticated callbacks after positive
-measured principal; borrower register/deregister selectors are removed. A failed
-recall creates a 12-hour venue-address operational timeout and retains the
-pointer, unique position binding, and 0%-interest coverage. Final allocator
-principal burn removes the pointer and binding.
+The child forwards only fixed ERC-4626 view selectors through a 30,000-gas
+`staticcall` and accepts exactly one 32-byte word. `convertToShares`,
+`previewDeposit`, and `previewWithdraw` use their matching inner selectors, so
+immediate previews bound the measured mint/burn even when venue donations create
+rounding. `withdraw` requires exact
+requested assets or reverts atomically. `redeem` burns exactly the requested
+inner rights and may succeed for a proven zero terminal value. A reverting,
+malformed, or gas-griefed quote instead closes issuance/liquidity or reverts
+before any rights retire; quote failure is never interpreted as zero
+(`contracts/vaults/SynchronousTerminal4626.sol:151-199,241-301,398-414`;
+`test/SynchronousTerminal4626Family.t.sol:295-387`).
 
-| Ported from `DeploymentVaultBase` | To `CuratorVault` | Semantics |
-|---|---|---|
-| `depositPrincipal` mapping + `_reducePrincipal` (`DeploymentVaultBase.sol:152,1078-1081`) | `CuratorVault.sol:436` (mapping), `:1731` (`_debitPrincipalProRata`) | Per-user cost-basis ledger: deposits add (`:730`, inside `_deposit`), yield never counted. **The DEBIT DIVERGES from the DV deliberately (2026-09-07).** `DeploymentVaultBase` subtracts by the ASSETS an exit received; a CuratorVault share price MOVES, so under a loss the assets figure is SMALLER than the principal the exit actually retired and the ported shape leaves principal HIGH — the FREE side (deposit 100, vault halves, redeem everything for 50 ⇒ `depositPrincipal == 50` on an EMPTIED position). `CuratorVault` therefore debits PURE PRO-RATA BY SHARES, rounded UP: `mulDiv(principal, sharesBurned, sharesBefore, Ceil)`, applied on BOTH exit paths (`_withdraw` `:717`, `repayUserDebt` STEP 3b `:1535`). No `min` against an assets term — that variant selects the assets term under loss and ratchets principal-per-share upward without bound. `sharesBurned == sharesBefore` debits exactly `principal` (no residue on an emptied position); `Ceil` makes the residual err LOW, i.e. the charge side. Tests: `test/CS3Containment.t.sol` §10. |
-| `coverageOf(user)` (`DeploymentVaultBase.sol:506-511`) | `CuratorVault.sol:1468` | **DIVERGES from the DV (OWNER RULING 2026-09-07, F3): `depositPrincipal[user]` — a PURE FLOW LEDGER. One SLOAD, no venue reads, no `totalAssets` walk, no external call of any kind.** The DV's `min(convertToAssets(balanceOf(user)), depositPrincipal[user])` mark was ported first and then deleted, on measurement: `test/CS3CoverageGas.t.sol` showed the bounded claim walk stops COMPLETING inside `Cdp.VENUE_VIEW_GAS_LIMIT` past THREE real `DeploymentVault4626` venues (46,553 / 111,221 / 143,555 / 175,889 / 337,560 cold at n=1/3/4/5/10), and because the walk is gas-FLOORED it does not OOG there — it `break`s and prices coverage off the `lastVenueTotal` cache. A real 500e18 venue loss taken after the cache was stamped read back through a 150k stipend as the FULL principal. So the mark was not detecting losses, it was laundering a cache, and queue length is not being capped (a venue skip-list is going in instead). Post-ruling cost: 3,138 gas cold, identical at n=1/5/10. **ACCEPTED TRADEOFF, on the FREE side and knowingly taken:** with no mark an UNREALIZED loss is invisible — a venue can halve, and with nobody exiting `coverageOf` still reports full principal. **The intended compensating control (exclusion-on-redemption-failure, board T6/T10) IS NOT IMPLEMENTED AS OF 2026-09-07** — verified by grep, not assumed: `redemptionExposed` has exactly one write site, at listing (`CuratorRegistry.sol:401`); `isListed` is set true at `:395` and is never set false anywhere in `contracts/`; `CuratorRegistry.slash` (`:664-697`) touches neither flag; and no `delist`/`unlist`/`setRedemptionExposed` entrypoint exists. So a vault can fail every redemption forever, keep both flags and keep zero-rating its borrowers. Until T6/T10 ships this free-side error is UNDETECTED. Two adjacent mechanisms exist and neither closes it: `DeploymentVaultFactory.unregisterCanonicalCoverageVault` (`:248`) is `onlyOwner`, manual, and freezes at renounce; `Cdp.markVenueLiquidationFailed` (`Cdp.sol:2937`) fires on a LIQUIDATION RECALL failure, not a redemption failure, and only for a position under liquidation. A REALIZED loss is still charged in full, because every exit debits the basis pro rata by shares. HP-38b holds more strongly than before: a marked-UP venue mints nothing because no mark is read. Returns 0 under read-only reentrancy, unchanged. Detectors: `test/CS3Containment.t.sol` §10 (no external call, via an all-reverting venue mock; and the tradeoff itself asserted). |
-| `serveRedemption(usdcRequested, cdtIn, lender)` | `CuratorVault.sol:serveRedemption` | φ makes `cdtIn` smaller than `usdcRequested`. The vault prorates that allocation to `usdcServed`, rounding the fee down, so partial service pays only on actual volume and a 1-wei fill cannot be overcharged. The lender's USDC leg remains at par; the CDT shortfall is a vault loss recorded by the existing `lastSettledAssets` adjustment. |
-| `retrievableCdt(user)` (`DeploymentVaultBase.sol:488-493`) | `CuratorVault.sol:1400` | `min(depositPrincipal[user], _liquidCdtBounded())`. The claim half was deleted with the F3 ruling — this used to take a SECOND gas-bounded `withdrawQueue` walk on top of the liquidity walk. Justified because this view is a PROBE, never an authority: `repayUserDebt` STEP 0 recomputes the true pooled claim from a fresh `totalAssets()` and caps the ask itself, and the LE balance-deltas its own side. The only hard requirements are (i) NONZERO for a genuine depositor, because `Cdp.registerDeploymentVenue` STEP 4 (`Cdp.sol:2675-2679`) rejects zero-or-revert and that probe is PER-CALLER, and (ii) never revert, never OOG — `depositPrincipal` satisfies both and preserves STEP 4's per-caller meaning exactly. Direction of error: after gains it UNDER-states (the safe side, and the side this view's own NatSpec already commits to); after losses it over-states, which costs nothing because STEP 0 re-caps before a token moves. `_liquidCdtBounded` (`:1492`) is the pool-wide CDT-deliverable-now figure and KEEPS its gas-floored walk — `_instantLiquidity()` for a CDT-asset instance, or the Transmuter-bounded (LP-floor + max-usage-fee-haircut) conversion capacity for a paired instance — so `VENUE_PROBE_GAS_FLOOR` / `TRANSMUTER_TAIL_GAS_FLOOR` both survive. Dropping the second walk brought the 3-real-venue cost from 169,489 back under the 150k envelope to 141,622. |
-| `repayUserDebt(user, amount)` (`DeploymentVaultBase.sol:546-633`) | `CuratorVault.sol:1535` | `onlyLiquidationEngine`, `nonReentrant`. **F2 ORDERING (2026-09-07): exactly ONE `withdrawQueue` walk, taken at the TOP (STEP 0) before any mutation**, while the LE's whole 500k `VENUE_CALL_GAS_LIMIT` is still available. `taPre = totalAssets()` and `supply = totalSupply()` are captured there and serve BOTH consumers: the claim cap and the STEP-3 burn basis. The pre-fix code walked the queue twice, LATE — once via `convertToAssets` and once via `_syncAum` — after `_pullForWithdraw` and the Transmuter conversion had already spent most of the frame, under a reserve constant ported verbatim from a ONE-venue DeploymentVault. `claim` is `ERC4626._convertToAssets(shares, Floor)` written out term for term over `taPre` (`shares.mulDiv(taPre + 1, supply + 10 ** _decimalsOffset(), Floor)`, matching `lib/openzeppelin-contracts/.../ERC4626.sol:238-240` exactly), so the ask is still capped at `min(amount, claim)` and a recall can never reach another depositor's shares (HP-A19 structural mitigation). Serves from `cdtBufferLedger` first, then gathers deposit token (idle, then a gas-reserved `extRecallPull` withdrawQueue walk, `:1719`) and converts via the Transmuter if paired-asset. Burns `valueSpent.mulDiv(supply, taPre, Ceil)` shares — `taPre` IS the pre-deduction basis, so the old `idleLedger + cdtBufferLedger + _venueTotal() + valueSpent` reconstruction is DELETED, not re-derived (it also read LOW whenever `_pullForWithdraw` lost value to venue exit slippage, inflating the burn). `REPAY_RESERVE_GAS` (`:214`) remains a flat queue-independent tail reserve. Before burning shares, recall MUST call the wired allocator, which validates the live user share balance against its share book, debits principal conservatively, and performs the registry's O(1) tracked-AUM debit. This accounting is mandatory and atomic: any callback failure reverts the recall; no optional AUM report or vault self-reporting seam remains. STEP 3b keeps the R3 PRE-FEE basis — the debit is pro-rata on the SHARES burned at `valueSpent`, not the post-fee `sent` delivered to the LE. Reducing by `sent` would leave the ledger inflated by the Transmuter usage fee and pass that inflation through `coverageOf`'s `min()` as free coverage. Also zero-floors `lastSettledAssets` by `valueSpent` (CuratorVault-only, no DV analogue — a recall is a withdrawal, not a curator loss; without this the next `settleProtocolPayment` would under-collect the protocol leg until the vault re-earned the recalled principal). |
-| `pokeCoverageAccrual` modifier, declared ahead of `nonReentrant` (`DeploymentVaultBase.sol:185-211`) | `CuratorVault.sol:464-468` (modifier), `:1447-1463` (`_pokeCoverageAccrual`), applied on `withdraw` (`:668-676`) and `redeem` (`:677-698`) | Best-effort gas-capped `Cdp.accrue` poke BEFORE the shrink is applied. Must run OUTSIDE `nonReentrant`: `coverageOf` returns 0 while the guard is entered, so an in-guard poke would stamp `coveredAtLastAccrual = 0` and, via §7.9's `min(now, atLastAccrual)` clamp, retro-charge the ENTIRE window at zero coverage (R4 — measured as a full-window 2x retro-charge on the DV before this fix). Fail-safe on every leg: unset/code-less `cdpContract` skips up front (an extcodesize precheck on a code-less address reverts uncatchably otherwise), an unstamped owner skips, and a reverting/OOG `accrue` is swallowed. |
-| — (new, C5a) | `setCdpContract(address)` (`CuratorVault.sol:1338`) — `onlyOwner`, SET-ONCE (`CdpContractAlreadyWired`), reverts on re-wire. **OWNER RULING 2026-09-07: the companion `setLiquidationEngine(address)` is DELETED**; `onlyLiquidationEngine` derives the engine LIVE from `Cdp.liquidationEngine()` (`Cdp.sol:426`) via `_liquidationEngine()` (`CuratorVault.sol:543`), so no engine address is ever stored or accepted | Delivered as setters rather than new `CoreParams` fields (`CuratorVault.sol:327-340` is constructor-immutable) so the factory / `RuleVaultFactory` / deploy-script / test construction sites are untouched, and so three concurrently-editing lanes don't collide on the constructor signature. Precedent: `Cdp.setDeploymentVaultFactory` (`Cdp.sol:1054-1061`). Unset is fail-safe both ways: no LE ⇒ `repayUserDebt` reverts, vault merely un-recallable (and un-registerable, since STEP 4's probe then fails); no Cdp ⇒ the poke is a no-op, exactly as on the DV (`DeploymentVaultBase.sol:1063`). |
+This family has no production deployment, CuratorVault admission, or consumer.
+Its provenance conjunction authenticates the child code/configuration but does
+not authenticate the external venue's economics, finality, or failure behavior.
+Funded/fork candidate conformance remains an activation prerequisite. The 7/7
+derivation and 13/13 family tests cover exact ABI, measured-delta supply and
+beneficiary accounting, callback/event boundaries, physical-backing loss,
+donation/rounding, zero-value retirement, quote failure, rollback, reentrancy,
+and nontransferability. The stored mirror's independent arbitrary-storage and
+future-bug detector is deliberately lost. Cold direct gas is 13,731 for
+`maxWithdraw` and 94,144 for `withdraw`; child runtime is 9,350 bytes. Gas is
+diagnostic only. Parent verification passes the focused 7/7 and family 13/13
+suites, exact normalized ABI, fresh five-slot layout, pre/post 30/30 mutation,
+Stage-5 composition 11/11 at 10,000 fuzz runs, provenance 30/30, and the
+279-shape/live dormancy checks. Fresh independent refutation found no defect for
+the exact implementation on fresh direct deployments. The proof does not cover
+arbitrary storage corruption, future mint/burn writers, or a candidate venue's
+live economics. The layout/codehash/CREATE2/initcode change is
+fresh-deployment-only
+(`test/SynchronousAuthenticatedSharesDerivationEquivalence.t.sol:260-423`;
+`test/SynchronousTerminal4626Family.t.sol:185-519`).
 
-**Loss-surface note (HP-A19):** `repayUserDebt` burning shares and sending CDT
-to `msg.sender` makes a wrong or hostile `liquidationEngine` wiring a DIRECT
-depositor-principal-theft primitive — the one place in CS-3 where the worst
-case is principal loss rather than rate evasion. `setCdpContract` is far
-weaker: the poke target is only ever called through a gas-capped
-`try/catch` on a view + `accrue`, so a wrong wire costs at most a wasted gas
-stipend and a missed window settle (which OVER-charges, not under-charges).
-Both are SET-ONCE with no re-wire path, and both are asserted deploy-fatal in
-`_assertConformance` (§5.2.3).
+### 5.2.3 Push-only auction-streaming ERC-4626 family (dormant)
 
-#### 5.2.3 Deploy-conformance and invariant coverage
+`IAuctionStreaming4626` binds a controller to one venue and terminal asset, with
+zero intermediate/bridge assets and an exact native `start`/`rekick`/`status`/
+`attemptState` profile. A stable work root owns a monotone cumulative-paid
+counter across fresh per-attempt IDs; only that counter delta can authenticate a
+receipt (`contracts/interfaces/IAuctionStreaming4626.sol:6-74`;
+`contracts/interfaces/IAuctionStreamingVenue.sol:4-14`).
 
-Deploy conformance asserts registered factory templates, instance provenance,
-and reciprocal Cdp/CuratorAllocator wiring. It has no canonical per-vault
-allowlist assertion.
+| Contract | State | Construction / entry points | Preconditions and postconditions |
+|---|---|---|---|
+| `AuctionStreaming4626Factory` | Immutable family/profile plus exact creation-code shard lengths/codehashes; child config/runtime registries | Constructor; permissionless `createTerminal`; prediction/configuration views | Reconstructs exact child creation code from two immutable STOP-prefixed code stores, validates the complete template hash, appends constructor arguments, then deploys with CREATE2 (`contracts/vaults/AuctionStreaming4626Factory.sol:7-185`). |
+| `AuctionStreaming4626` | Authenticated active inner shares; one active ticket/root/attempt; remaining units, cumulative paid, deadline, permanent root/attempt retirement, inert terminal excess | Controller `deposit`/`startExit`; permissionless `checkpointExit`/`rekickExit` | START retires exact inner rights. CHECKPOINT accepts monotone cumulative payment and objective remaining-work progress. REKICK preserves root/payment/remaining state while retiring the old attempt and opening a fresh ID. Settlement requires `terminal`, zero current attempt, and zero remaining units (`contracts/vaults/AuctionStreaming4626.sol:212-608`). |
 
-The allocator-driven `CoverageContainmentInvariants` suite checks measured
-principal conservation, one binding per `(owner, vault)`, at most three recall
-pointers, partial/final burn synchronization, retention throughout a 12-hour
-venue-address timeout, and rebind only after principal reaches zero.
+`totalAssets` values authenticated active inner shares only; pending receipts and
+inert terminal excess are excluded, and controller deposits remain live during
+an auction. Exact token/share deltas, fixed-gas exact-shape venue calls, and
+`nonReentrant` mutation boundaries make taxed delivery, callbacks, malformed
+returns, contradictory status, invalid attempt transitions, and external-state
+movement revert atomically. External venue calls are bounded; token behavior
+remains a candidate-conformance caveat, and controller integration requires its
+own in-flight guard (`test/AuctionStreaming4626Family.t.sol:411-704`).
+
+The 22/22 family tests plus 256 fuzz runs pass. Cold gas is
+691,892/147,275/155,216 for start/checkpoint/re-kick. Child/factory runtime is
+16,560/3,496 bytes; creation bytecode is 25,198/29,714 bytes. The
+family is unwired and undeployed. The source gate permits only declarations,
+tests, factory-local construction mechanics, and child-private ledger
+open/record/settle/re-kick calls; every production construction or consumer is
+forbidden (`scripts/check-carry-dormant-boundaries.py`;
+`test/AuctionStreaming4626Family.t.sol:293-735`).
+
+The stored `authenticatedInnerShares` word is removed. Its unchanged ABI getter
+derives active rights from `totalSupply()`, and physical venue-share backing
+remains a separate fail-closed check. A dedicated zero-origin ghost changes
+active rights only by measured venue-share deltas, while pending shares, basis,
+beneficiary, work root, current attempt, remaining units, cumulative paid,
+receipts, deadline, and attempt history remain separate. Deposit and start
+callbacks see physical venue-share movement before the later supply commit;
+completed calls restore the derived getter, supply, and the independent ghost
+to equality. Exact logs and opt-in instruction traces prove deposit writes no
+removed slot 5, start writes shifted slot 5 exactly as `workEpoch`, and the
+slot-2 supply write precedes outer transfer and terminal announcements. Start
+replay/active/settlement state precedes
+`ExitStarted`; terminal checkpoint settlement and clearing precede delivery and
+`ExitCheckpointed`; re-kick's ledger update precedes local replay/active-state
+commits and `ExitRekicked`. Checkpoint and re-kick never write supply
+(`contracts/vaults/AuctionStreaming4626.sol:278-315,330-581,598-608`;
+`test/AuctionAuthenticatedSharesDerivationEquivalence.t.sol:492-792,1565-1701`).
+
+The frozen focused post-edit proof passes 34/34 plus 256 fuzz runs, and its
+serial compile-valid mutation campaign kills 103/103 controls with zero
+survivors or errors. The proof covers immediate, partial, and terminal
+starts/checkpoints, re-kick
+attempt retirement and value neutrality, counter-versus-physical receipt
+authority, donations, callbacks, rollback, active-share loss with pending
+recovery, replay, controller authorization, share nontransferability, runtime
+identity, exact ABI/layout/size, direct CREATE2 provenance including rejection
+of an unregistered lookalike, and both STOP-prefixed stores. Source inspection
+establishes permissionless checkpoint and re-kick entry; the focused suite
+establishes their lifecycle behavior. The layout/codehash/initcode/CREATE2
+change is fresh-deployment-only and does not activate or wire the family
+(`scripts/targeted-mut-auction-authenticated-shares-post.sh`;
+`mutation_campaign/AuctionAuthenticatedSharesDerivationPost/REPORT.md`).
+
+### 5.2.4 Intermediate-settlement ERC-4626 family (dormant)
+
+The factory fixes one controller, venue, converter, intermediate asset, terminal
+asset, native request/claim/status ABI, and objective native-finality profile.
+The child permits controller-only deposit/request and permissionless claim and
+conversion, with one live request and wrapper-only native progress
+(`contracts/interfaces/IIntermediateSettlement4626.sol:39-98`;
+`contracts/vaults/IntermediateSettlement4626Factory.sol:17-128`).
+
+Native terminal state and intermediate exhaustion are distinct. The child
+records pull receipts without classifying them, blocks conversion until native
+terminal, and requires one aggregate conversion of the exact full outstanding
+amount. This closes caller-selected floor partitioning. It then proves exact
+input consumption, output and return equality, controller delivery, converter
+asset binding/runtime, and ledger recording before settlement; objectively
+realized zero output is a terminal loss. Active NAV remains reserve-aware and
+live deposits remain available during the request
+(`contracts/vaults/IntermediateSettlement4626.sol:237-341,355-559`).
+
+The stored native-terminal mirror has been removed. The unchanged
+`nativeTerminal()` interface is implemented by an ABI-compatible getter that
+derives `activeTicketId != 0 && activeRemainingClaim == 0`; request opening,
+strict claim progress, status consistency, same-call zero-intermediate clear,
+outstanding-intermediate conversion, callback ordering, and atomic clear make
+that identity exact in every reachable state
+(`contracts/interfaces/IIntermediateSettlement4626.sol:77-82`;
+`contracts/vaults/IntermediateSettlement4626.sol:99-107,206-208,395-568`;
+`test/IntermediateNativeTerminalDerivationEquivalence.t.sol:54-238`).
+
+The unchanged `authenticatedInnerShares()` ABI now derives active rights from
+`totalSupply()`. The stored mirror, paired deposit/request writes, and redundant
+mirror-equality guards are removed. Physical venue-share backing remains an
+independent fail-closed check, while pending shares, basis, beneficiary, native
+identity and remaining work, intermediate receipts and custody, conversion
+input/output, terminal delivery, and replay remain separate
+(`contracts/vaults/IntermediateSettlement4626.sol:99-110,243-275,309-346,361-538,554-584`).
+The removed word shifts slots 6–13 to 5–12. The post-edit focused suite passes
+26/26 with two 256-run fuzz properties, the family passes 21/21 with two
+256-run fuzz properties, and native-terminal passes 9/9. Stage-5 composition
+passes 11/11 with four 10,000-run fuzz properties, provenance passes 30/30,
+the 279-shape dormancy self-test plus live scan are green, and the frozen post
+campaign kills 92/92 compile-valid mutants with zero survivors/errors. Two
+redundant zero-clear mutations are excluded equivalents and are not counted as
+kills. Fresh independent refutation found no remaining finding
+(`test/IntermediateAuthenticatedSharesDerivationEquivalence.t.sol`;
+`scripts/targeted-mut-intermediate-authenticated-shares-post.sh`;
+`mutation_campaign/IntermediateAuthenticatedSharesDerivationPost/REPORT.md`;
+`mutation_campaign/IntermediateAuthenticatedSharesDerivationPost/equivalent-mutants/RATIONALE.md`).
+
+The family remains unwired and undeployed. Activation requires candidate venue,
+proxy, callback, token, rollback, and wrapper-progress conformance plus canonical
+direct-immutable fixed-policy converter provenance. Codehash cannot prove mutable
+storage semantics; mutable-rate AMM/auction conversion requires a separately
+owner-reviewed fixed policy. Narrow derivation evidence is focused 9/9, family
+21/21 for the native-terminal change, exact normalized ABI and raw returndata,
+frozen pre 17/17 and hardened post 17/17 native-terminal mutants, and clean
+native-terminal fresh review
+(`test/IntermediateSettlement4626Family.t.sol`;
+`test/IntermediateNativeTerminalDerivationEquivalence.t.sol`;
+`mutation_campaign/IntermediateNativeTerminalDerivationPre/REPORT.md`;
+`mutation_campaign/IntermediateNativeTerminalDerivationPost/REPORT.md`;
+`scripts/check-carry-dormant-boundaries.py`). After the authenticated-share
+edit, selected-address cold gas is 221,788/529,413/212,910/220,185 for
+deposit/request/claim/conversion. Child creation/runtime is 26,181/16,955 bytes;
+factory creation/runtime is 30,746/3,545 bytes. Gas is diagnostic and never
+overrides correctness. Removing the authenticated-share storage word changes
+the concrete layout, so this dormant family can use it only in fresh
+deployments; its exact STOP-prefixed creation-code stores must be rebuilt from
+the eventual deployment build
+(`contracts/vaults/IntermediateSettlement4626Factory.sol:7-14,40-47,65-104`).
+These focused results are not full-system proof and make no activation, wiring,
+economic-policy, deployment, or owner decision.
+
+### 5.2.5 Cancellable pull-streaming ERC-4626 family (dormant)
+
+The immutable factory/profile binds capability `0x05`, one controller, venue,
+terminal asset, exact request/claim/cancel/status ABI, remaining-unit meaning,
+family/version, creation template, configuration hash, and runtime codehash.
+Only the controller deposits, requests, or cancels; progress is permissionless
+(`contracts/interfaces/ICancellableStreaming4626.sol:6-84`;
+`contracts/vaults/CancellableStreaming4626Factory.sol:18-162`).
+
+Request opening retires exact active venue shares and permanently consumes its
+native ID. Progress requires exact stored ACTIVE pre-state, strict native
+remaining decrease, unchanged unrelated shares, and exact in-call terminal
+receipt; objective SETTLED/zero state alone permits settlement. Cancellation
+requires exact ACTIVE-to-CANCELLED/zero state, no terminal-asset movement, and
+return of every still-pending venue share. Prior receipts remain on the ticket
+and are classified only against fulfilled basis; returned shares restore the
+remaining basis and controller ownership
+(`contracts/vaults/CancellableStreaming4626.sol:299-459`).
+
+Admission assumes returned venue shares remain par-valued. Haircuts, penalties,
+terminal-asset returns, partial cancellation, or mixed returns require another
+immutable profile; no timeout authorizes cancellation or finality. The family
+contains no intermediate, push, reward, re-kick, cooldown, owner/admin/upgrade,
+or production-wiring path. The gate permits only declarations/tests,
+factory-local construction, and child-private ledger
+`open`/`recordTerminalReceipt`/`settle`/`cancel`. The suite passes 24/24 plus 256
+fuzz; the ledger passes 17/17 plus 10,000 fuzz. Post-derivation cold gas is
+507,041/140,439/122,323; runtime is 14,160/3,496 bytes, creation is
+22,728/27,244 bytes, and argument-inclusive initcode is 22,952/27,372 bytes
+(`scripts/check-carry-dormant-boundaries.py`;
+`test/CancellableStreaming4626Family.t.sol:338-850`). Direct immutable venue
+policy and candidate lifecycle conformance remain activation prerequisites;
+runtime codehash alone does not authenticate proxy implementation semantics.
+
+The post-edit authenticated-share proof tracks active rights only from
+measured venue-share deltas and keeps pending shares, basis, beneficiary,
+native request ID, external key, remaining work, receipts, and cancellation
+returns separate. It covers partial progress followed by exact remaining-share
+return, callbacks, event and instruction order, rollback, donation exclusion,
+physical active-share loss with pending recovery, objective settlement, exact
+delivery, replay/provenance, runtime mutation, direct CREATE2 facts, and both
+STOP-prefixed init-code stores. The focused suite passes 16/16 with
+`CANCELLABLE_AUTH_ORDER_TRACE=1`; the frozen 80-mutant campaign has zero
+survivors/errors. The unchanged getter ABI now derives active rights from
+`totalSupply()`; the mirror word and paired deposit/request/cancel writes are
+removed while physical backing and pending rights stay independent. The layout,
+runtime codehash, factory creation code, initcode, and CREATE2 addresses change
+for fresh deployments only
+(`contracts/vaults/CancellableStreaming4626.sol:180-213,250-288,302-460,487-494`;
+`test/CancellableAuthenticatedSharesDerivationEquivalence.t.sol`;
+`mutation_campaign/CancellableAuthenticatedSharesDerivationPost/REPORT.md`).
+
+### 5.2.6 Direct push-streaming ERC-4626 family (dormant)
+
+The immutable factory binds capability `0x11` (`REQUEST_CLAIM | PUSH`), one
+controller, venue, terminal asset, and the exact native request/status profile.
+Only the controller deposits or requests an exit; `checkpointExit` is
+permissionless. Request IDs are permanently consumed
+(`contracts/vaults/PushStreaming4626Factory.sol:18-157`;
+`contracts/vaults/PushStreaming4626.sol:120-188,256-267,309-400`).
+
+The venue-native monotone `cumulativePaid(account, requestId)` value is the sole
+receipt authority. It recognizes exact pushes during request and between any
+number of checkpoints. A checkpoint may advance remaining work while paying
+zero, but only objective `terminal && remainingUnits == 0` settles. Donations,
+unrelated transfers, and counter-excess custody remain inert. Authenticated
+active venue shares alone define live NAV, and controller deposits remain open
+during a request (`contracts/interfaces/IPushStreamingVenue.sol:4-14`;
+`contracts/vaults/PushStreaming4626.sol:191-295,400-461`).
+
+Activation requires a direct immutable venue that atomically increments only
+the exact request counter for each exact terminal payment, ignores all ambient
+transfers, and freezes terminal/counter state permanently. ERC-20 balances do
+not reveal sender provenance, and runtime codehash alone cannot authenticate a
+proxy or mutable storage-backed policy. Candidate lifecycle, token, callback,
+and rollback conformance remains required.
+
+There is no timeout, claim call, cancellation, re-kick, deadline, intermediate
+asset, reward path, owner/admin/upgrade path, or production wiring. The gate
+pins factory `createTerminal` and child `requestExit`/`checkpointExit`, allowing
+only factory-local construction and child-private ledger
+`open`/`recordTerminalReceipt`/`settle`. The suite passes 21/21 plus 256 fuzz;
+the ledger passes 17/17 plus 10,000 fuzz. Cold gas is 507,247/130,982;
+child/factory runtime is 13,531/3,496 bytes, creation is 22,152/26,668 bytes,
+and argument-inclusive initcode is 22,377/26,797 bytes
+(`scripts/check-carry-dormant-boundaries.py`;
+`test/PushStreaming4626Family.t.sol`).
+
+### 5.3 Dormant vault lender-liability journal
+
+`ICuratorYieldLiabilityLedger` and `CuratorYieldLiabilityLedger` define a
+no-custody, per-vault journal in the liability asset's native units. The three
+post-initialization mutators accept facts already selected by an upstream amount
+authority: `recordRecognitions` appends exact recognized amounts,
+`recordFunding` appends exact proven physical debits, and
+`recordCancellations` appends exact permanent cancellation amounts. Independent
+source keys and monotone cursors make each fact exact-once. `lenderYieldDue` is
+the sole current aggregate: recognition adds to it, while funding and cancellation
+subtract from it without choosing or iterating historical recognition lots.
+Historical facts remain queryable, but no lifetime aggregate totals are stored;
+a fully cleared maximum-value cycle therefore cannot block a later valid
+recognition through historical-counter overflow
+(`contracts/interfaces/ICuratorYieldLiabilityLedger.sol`;
+`contracts/vaults/CuratorYieldLiabilityLedger.sol`).
+
+The journal contains no APR, exposure-time, decimal conversion, gain-cap,
+rounding-remainder, curator-tenure, priority, custody, or transfer logic. It does
+not recompute an obligation and cannot novate vault-level debt to a curator.
+Production Registry/Vault accounting remains the amount authority. There is no
+production caller for recognition, funding, or cancellation, and cancellation
+does not choose protocol-versus-curator priority. OP1 remains dormant until the
+legacy `owedProtocol` path and the journal are switched atomically; the dormancy
+gate covers initialization, all three journal mutators, construction, typed and
+aliased calls, selectors, and exact low-level signatures
+(`scripts/check-carry-dormant-boundaries.py`).
+
+### 5.3.1 Bridge-recovery ownership facts and debit-side wiring
+
+`IBridgeRecoveryLedger` and `BridgeRecoveryLedger` define the no-custody BO1
+fact boundary needed after the live lender bridge is depleted. Ownership
+changes append per-owner checkpoints under the current epoch. A positive
+source-keyed debit stores that epoch, the current checkpoint, the exact
+total-share denominator, and the native debit amount before an optional full
+depletion closes the epoch. Closing advances the live epoch without deleting
+the old per-owner histories. A successor's refill therefore starts from zero
+live shares in the new epoch and cannot acquire an earlier recovery lot
+(`contracts/interfaces/IBridgeRecoveryLedger.sol`;
+`contracts/vaults/BridgeRecoveryLedger.sol`).
+
+Recovery funding is a record of already-authenticated allocations to explicitly
+named lots. It reduces current recovery due, increases segregated recovery
+backing, and increases each lot's cumulative funded prefix without mutating any
+live-share fact. The owner view uses `Math.mulDiv` over that cumulative prefix
+and the immutable checkpoint, so installment partition cannot change its final
+floor-rounded target. The ledger does not assign the remaining native atom.
+Owner lookup is `O(log owner checkpoints)`; batch funding and target reads are
+capped at 32 caller-supplied lot IDs and never enumerate owners or all lots.
+
+The satellite exposes no custody, claim, payment, withdrawal, owner, or upgrade
+path. For each new paired vault, the factory creates a pinned clone before the
+escrow, binds the escrow to it, then initializes the clone after vault deployment.
+The escrow is its sole production fact writer: contribution and withdrawal
+journal share changes; lender-yield debit journals the actual clipped amount
+before a full-depletion epoch reset; zero debits consume their source identity.
+Journal failure reverts the custody/share transaction. The production vault has
+no lender-yield debit caller yet, so this wiring does not activate the lender
+payment path. The future coordinator must select recovery-lot order and
+authenticate physical custody. Excess-payment handling, atom-residue ownership,
+and pre-funding cooldown remain owner decisions. The boundary source gate permits
+only the factory initialization and escrow fact-writing sites; recovery funding,
+payment, withdrawal, and unrelated construction remain dormant. The original
+ledger-focused evidence is 15/15 plus a 256-run installment-partition property;
+factory/escrow integration evidence is in `test/CuratorBridgeRecoveryBO1.t.sol`
+and `test/CuratorVaultFactory.t.sol` (`scripts/check-carry-dormant-boundaries.py`;
+`docs/CS3-BRIDGE-RECOVERY-LEDGER.md`).
+
+### 5.4 Dormant historical lender allocation interface
+
+`ILenderYieldAllocationLedger` describes a no-custody per-vault satellite. Its
+state consists of immutable-fact liabilities, settlement funding records,
+historical allocation lots, per-user cursors, and aggregate whole-native plus
+`1e36` fractional conservation counters
+(`contracts/interfaces/ILenderYieldAllocationLedger.sol:7-74`). Mutations are
+`initialize`, `recordLiability`, `recordFunding`, and `materializeUser`; only the
+clone factory may initialize and only the bound vault may perform later
+mutations. `preflightFunding`, `previewUser`, getters, replay lookups, and the
+two conservation views are read-only external entrypoints
+(`contracts/interfaces/ILenderYieldAllocationLedger.sol:76-137`;
+`contracts/vaults/LenderYieldAllocationLedger.sol:121-419`).
+
+The stored forms are now compact without changing that interface. Each
+liability uses 5 storage words instead of 9, and each allocation lot uses 8
+instead of 12. The split compaction moved each funding record 9 → 7 words;
+origin derivation now moves it 7 → 6. The legacy rich tuples, selectors,
+returndata layouts, replay values, and events remain exact. Liability split
+fields derive from `totalDue` and
+`fundedNative`. Funding deltas and junior/senior lot IDs derive in O(1) from
+`cumulativeFundedAfter`, `amountNative`, and `firstLotId`. The two senior
+aggregate roots are derived as complements, while the junior aggregate roots
+remain stored to preserve per-liability 80/20 floors without global rerounding
+(`contracts/vaults/LenderYieldAllocationLedger.sol:35-69,193-205,290-314,398-439,602-613`;
+`contracts/interfaces/ILenderYieldAllocationLedger.sol:7-30,78-83,119-123`).
+
+The 8-word `CompactAllocationLot` retains liability/funding/tranche identity,
+the packed tranche/interval facts, `amountNative`, `totalShareSeconds`,
+`indexWhole`, and `indexFraction`. Its getter reconstructs `indexedNative`,
+`indexedFraction`, `unallocatedNative`, and `unallocatedFraction` through
+overflow-safe `Math.mulDiv` and `mulmod`. The 6-word `CompactFundingRecord`
+omits only the repeated origin; its public getter reconstructs `originVault`
+from the immutable ledger `vault`. Events, funding hashes, replay,
+materialization, conservation aggregates, and lifetime semantics are unchanged
+(`contracts/vaults/LenderYieldAllocationLedger.sol:30-63,316-338,428-474,556-631,670-675`;
+`contracts/interfaces/ILenderYieldAllocationLedger.sol:20-47,119-127`).
+
+The interface deliberately carries opaque `trancheAsset` bytes. No production
+factory or caller selects the origin-vault → Transmuter tranche key, and the
+ledger neither holds nor transfers tokens. Historical interval allocation reads
+SacrificeLedger share-time directly; it does not call the existing
+current-supply paid-yield hooks. Funding uses fixed-liability junior
+`floor(80%)`, senior complement, and LF1 cumulative-prefix deltas. Each lot
+exposes its AR1 `unallocatedNative/unallocatedFraction` residue, while user
+materialization is bounded by `MAX_LOTS_PER_CALL = 32`
+(`contracts/vaults/LenderYieldAllocationLedger.sol:17-24,220-358,421-481`).
+Before production activation, the coordinator must derive one allocation from
+each canonical vault-liability record and prevent native-atom funding
+fragmentation from creating an unbounded permanent lot backlog. These are
+activation obligations; the dormant satellite deliberately does not choose the
+source identity or installment aggregation policy.
+
+Parent verification passed 10/10 derivation tests at 10,000 fuzz runs, 14/14
+legacy tests at 10,000, 11/11 composition tests at 10,000, and 30/30 provenance
+tests; exact ABI comparison was identical. Targeted negative controls killed
+15/15 pre-refactor and 19/19 post-refactor mutants, and fresh source review was
+clean (`test/LenderYieldAllocationDerivationEquivalence.t.sol:118-402,615-741`;
+`mutation_campaign/LenderSplitDerivationPre/REPORT.md`;
+`mutation_campaign/LenderSplitDerivationPost/REPORT.md`). Runtime/creation moved
+9,645/9,691 → 9,713/9,759 bytes (+68/+68). Exact cold gas moved:
+`recordLiability` 264,929 → 193,965 (-70,964), `recordFunding` 786,321 → 679,859
+(-106,462), liability view 4,099 → 4,035 (-64), funding-record view 3,306 →
+4,109 (+803), senior aggregate 828 → 1,000 (+172), and conservation 2,436 →
+2,347 (-89). Gas was secondary evidence measured after correctness. Parked
+lifetime/index/materialization semantics, tranche cardinality, activation, and
+owner decisions remain unchanged.
+
+The later allocation-result/origin gate passed 12/12 parent result tests at
+10,000 fuzz runs, the prior 10/10 split suite at 10,000, 14/14 legacy tests at
+10,000, 11/11 Stage-5 composition tests at 10,000, 30/30 provenance tests, an
+exact 61/61 ABI comparison, and the 279-shape dormancy self-test plus live scan.
+The pre/post targeted campaigns killed 18/18 and 22/22 mutants and fresh source
+review was clean (`scripts/targeted-mut-lender-allocation-result-pre.sh`;
+`mutation_campaign/LenderAllocationResultDerivationPre/REPORT.md`;
+`scripts/targeted-mut-lender-allocation-result-post.sh`;
+`mutation_campaign/LenderAllocationResultDerivationPost/REPORT.md`).
+Runtime/creation fell 9,713/9,759 → 9,485/9,531 bytes (-228/-228). Parent paired
+gas saved 51,261 on senior-only and junior-only `recordFunding`, 80,222 on both,
+8,006 on each first allocation-lot shape and 6 on repeats, 21 on funding-record
+reads, 16/2,016 on fresh/replay preflight, and 15 or 16 on replay write, paging,
+and conservation. First/repeat means identical same-test ordering with
+`vm.cool(address)`, not strict all-slot cold/warm proof. State gas is secondary
+evidence; the satellite remains dormant and unwired.
+
+### 5.4.1 Dormant keeper-execution reserve ledger
+
+The earlier processed-derivation optimization preserved the then-current
+36-entry public ABI for a no-custody per-vault contribution, withdrawal, and
+keeper-execution satellite. The measurements below describe that historical
+baseline; the current dormant tenure-share substrate adds an ABI and changes
+withdrawal behavior as specified in §5.4.2.
+Successful withdrawal and execution amounts are nonzero and permanent. Their
+mappings therefore store only `amountNative`, moving each operation from 2
+storage words to 1, while `withdrawalFacts` and `executionFacts` preserve the
+exact raw `(uint256 amountNative, bool processed)` tuple by deriving `processed`
+as `amountNative != 0` (`contracts/interfaces/IKeeperExecutionReserveLedger.sol:4-52`;
+`contracts/vaults/KeeperExecutionReserveLedger.sol:35-36,126-198`).
+
+Bound-vault auth, identity, nonzero amount, replay/conflict, reserve, and
+write/event validation retain their order. Exact replay returns `false` after
+full reserve depletion; conflicting reuse keeps its existing error and
+precedence. Execution identity remains the full ordered
+`keccak256(abi.encode(ticketId, executionId))` pair. Events, aggregate and
+contributor/tenure accounting, contribution behavior, and conservation are
+unchanged (`contracts/vaults/KeeperExecutionReserveLedger.sol:99-218`).
+
+The focused proof passed 12/12 at 10,000 fuzz runs, the legacy ledger suite
+13/13, Stage-5 composition 11/11 at 10,000, and provenance 30/30. Both pre- and
+post-refactor targeted campaigns killed 25/25 mutants, and fresh review was
+clean (`test/KeeperOperationProcessedDerivationEquivalence.t.sol:145-489,587-650`;
+`test/KeeperExecutionReserveLedger.t.sol:91-309`;
+`mutation_campaign/KeeperProcessedDerivationPre/REPORT.md`;
+`mutation_campaign/KeeperProcessedDerivationPost/REPORT.md`). The exact
+same-source paired harness at `/private/tmp/keeper-processed-gas-measure` passed
+13/13 on the parent rerun with identical digest `0x336645...bf17b`. First
+`recordWithdrawal` moved 73,842 → 51,461 (-22,381), and first
+`debitExecution` moved 74,639 → 52,258 (-22,381). Exact replay after depletion
+moved 7,661 → 5,549 for withdrawal and 7,755 → 5,643 for execution (-2,112
+each). First/cached `withdrawalFacts` moved 5,621/1,660 → 3,512/1,551
+(-2,109/-109); `executionFacts` moved 5,722/1,764 → 3,613/1,655
+(-2,109/-109). Creation/runtime size fell 3,121/3,075 → 2,981/2,935 bytes
+(-140/-140). The `vm.cool` first/cached labels are a same-test paired
+diagnostic, not proof that every slot was cold or warm. Gas is secondary
+evidence and did not drive correctness. No production contract or deploy
+script constructs or mutates this dormant ledger; no activation or wiring
+decision changed in that historical optimization.
+
+### 5.4.2 Dormant curator-tenure keeper reserve
+
+The current no-custody ledger credits every contribution, including third-party
+sponsorship, to the active curator tenure reported by the bound
+`CuratorCarryLedger`. Nontransferable shares represent each tenure's live claim;
+productive keeper spending lowers share value pro rata. An exact-once
+`(ticketId, executionId)` budget lock must cover a debit, and disabling
+automation removes the configurable floor from withdrawal calculations without
+releasing any existing lock. The old ownerless `recordWithdrawal` selector
+always reverts. A vault-authenticated withdrawal requires a share request,
+fourteen elapsed days, and execution before the following two days expire. It
+burns shares at the current exchange rate, checks the live owner balance and
+vault-wide excess over locks and the enabled floor, and leaves a partial
+request's unburned shares eligible only within that same window. A request
+also snapshots its maximum native value so mint rounding cannot make later
+contributions withdrawable under the older cooldown.
+
+Each execution records its pre-debit share epoch and owner-checkpoint sequence.
+Historical per-tenure loss remains queryable after full depletion and a
+successor refill, while division residue is neutral. This records facts for
+future capped junior recovery; it does not pay recovery, hold assets, authenticate
+venue productivity, or connect the reserve to production custody. Focused
+reserve tests pass 15/15 (four new bounded fuzz cases at 256–257 runs each),
+the processed-getter compatibility tests pass 2/2,
+and the expanded dormancy gate passes 320 self-test shapes and the production scan.
+
+### 5.4.3 Dormant K2 work-root and stage-budget facts
+
+`KeeperWorkRootLedger` binds one vault and records one immutable fee-funded
+ceiling and four stage-base maxima per work root. Its stable action key includes
+the vault, root, stage, and authenticated attempt/progress index, never quote
+version. An exact venue/recognition pair may create only one source yield lot;
+that lot's cumulative fee-derived credit is bounded by
+`floor(grossYield * 500 / 10_000)`. Root-bound credits also consume the work
+root's frozen fee ceiling and a stage budget. Credits explicitly identify
+keeper-first job escrow, curator-owned reserve, or direct yield reward; all
+three routes share the source-lot allowance. A curator-reserve contribution
+may instead be recorded before any work root exists. This rootless fact charges
+the same source allowance exactly once but consumes no root ceiling or stage
+budget. Rootless and root-bound curator-reserve credits share one route total,
+while distinct credit facts prevent replay across both forms. Route totals
+preserve provenance without granting ownership or moving assets.
+There is no untagged source-credit entry point. Voluntary base funding and
+job-specific supplements are recorded separately without a source-lot charge.
+A paid START requires the full configured FINALIZE base budget locked as a
+separate fact, so PROGRESS and REKICK cannot spend it. Voluntary zero-reward
+START/FINALIZE facts require no funding. Each action can be recorded as paid
+only once even if a quote version
+changes, and replayed credit IDs cannot alter their original kind, source,
+action, amount, or route.
+
+These facts are not physical custody or a payment authorization. The future
+atomic coordinator must authenticate bounded exit demand, source yield,
+productive work, real budget backing and reservation, quote/minimum reward,
+senior fee priority, and asset transfers. A source credit already charged on
+another funding rail cannot be charged again here. Route tags do not
+authenticate fee origin, create nonwithdrawable escrow, mint actual reserve
+ownership, or authorize payment. This journal does not perform later reserve
+reimbursement: execution-to-later-lot linkage and source group sealing remain
+owner decisions. Parent focused suite passes 13/13 with 256 fuzz runs; the
+source-derived dormancy detector passes 323 activation shapes
+and reports no production construction or mutation.
+
+A test-only coordinator composes this journal with the separate curator-tenure
+reserve ledger in one external transaction. Before a paid START it compares the
+full configured FINALIZE amount with both the work fact lock and the reserve's
+job-specific lock. An underfunded or overcommitted reserve lock rejects START;
+if a later journal rejects, the earlier reserve debit rolls back. The test-only
+source-credit path binds one credit ID across both journals and proves rollback
+when either the source allowance or the active-tenure check rejects. Rootless
+prefunding is recorded before any work root and atomically mints active-curator
+tenure reserve shares in the fixture. Later budget locking uses the reserve's
+actual available balance; the test-only stage facts do not establish a source-
+to-job provenance assignment. The
+coordinator asserts exact-once START/FINALIZE debits, reserve conservation, and
+historical owner loss after changed tenure proportions and depletion/refill.
+Its focused suite passes 14/14 (`test/KeeperWorkRootReserveComposition.t.sol`).
+The fixture supplies no real tokens or venue proof, so it cannot establish
+physical custody, productive execution, source authentication, or payout.
+
+`KeeperCarrySourceReceipt` is a separate view-only verifier for an existing
+positive Carry withdrawal observation. Given a caller-pinned Carry ledger and
+expected vault, it checks the exact raw-lot index and full withdrawal receipt,
+then derives domain-separated K2 lot and recognition IDs from the Carry address,
+withdrawal batch/entry coordinates, and receipt hash. The derived amount is
+the Carry ledger's own asset-native realized yield; the result includes that
+asset address and does not convert it to the Transmuter paired asset or certify
+a curator fee allowance. Zero-yield withdrawals have no positive raw lot.
+Focused real-ledger tests pass 6/6 across partial, donated, batched, altered,
+substituted-ledger, and zero-yield receipts. A production caller must pin the
+canonical Carry address and separately prove source-to-fee eligibility and
+exact paired-asset funding before any keeper credit is activated.
+
+### 5.5 Dormant Stage-5 provenance view
+
+`ICarryStage5FactoryView` describes the primary factory's five Carry satellite
+implementations and per-vault mappings, its BO1 recovery implementation and
+mapping, the bond escrow mapping, and the liability authority address plus
+codehash. The factory creates these dormant ledgers and binds a paired vault's
+recovery clone to its escrow; that construction does not activate Stage-5
+payments (`contracts/interfaces/ICarryStage5ProvenanceManifest.sol:4-29`).
+
+`CarryStage5ProvenanceManifest` pins the factory, Registry, Transmuter,
+SacrificeLedger, paired-credit factory/clone/implementation/authority, five
+Carry satellite implementations, and the BO1 recovery implementation at
+construction. `verify(vault)` accepts only the
+conjunction of fixed runtime codehash and two-sided
+implementation/factory/vault identity for each EIP-1167 satellite, initialized
+state and exact cross-ledger links, the published liability authority, canonical
+Registry↔factory/Transmuter and Transmuter↔SacrificeLedger bindings, and the
+vault's paired asset. For paired vaults, the recovery clone must also name the
+factory, vault, and authorized escrow; the factory's escrow must point back to
+that clone and name the same vault, Registry, and paired asset
+(`contracts/vaults/CarryStage5ProvenanceManifest.sol:85-191,196-333`).
+All probes use a 50,000-gas `staticcall` and require exactly 32 return bytes, so
+revert and malformed returndata become `false` within the read-only boundary
+(`contracts/vaults/CarryStage5ProvenanceManifest.sol:357-389`). The 41/41
+focused tests establish read-only local evidence; runtime/creation size is
+12,128/16,226 bytes. Factory-created dormant satellites exist, but no Stage-5
+payment, recovery funding, or payout is activated, and no economic choice is
+resolved (`test/CarryStage5ProvenanceManifest.t.sol:350-583`;
+`scripts/check-carry-dormant-boundaries.py`).
+
+### 5.6 Position-carry exposure facts and Carry UX lens (dormant)
+
+`IPositionCarryExposureLedger` defines the E1 no-custody fact boundary for live
+Transmuter exposure. Each permanent increment binds one borrower position,
+source CuratorVault, original opaque-native exposure, and retired exposure.
+Recovery names one exact increment. Original and retired lifetime counters are
+stored at increment, position-vault, position, vault, and whole-ledger scope.
+The increment live view was already derived; the four aggregate live mirrors
+have now been removed, and the position-vault, position, vault, and global live
+getters derive exact `original - retired`. Their ABI metadata and signatures are
+unchanged (`contracts/interfaces/IPositionCarryExposureLedger.sol:4-69`;
+`contracts/vaults/PositionCarryExposureLedger.sol:13-229`). Identical retries
+return `false`; conflicting reuse, an unknown increment, over-retirement, or
+checked-arithmetic failure reverts atomically. The ledger holds no assets and
+makes no outgoing call (`test/PositionCarryExposureLedger.t.sol:90-309`). Four
+storage roots and eight writes were removed; runtime/creation size fell from
+3,662/3,855 to 3,263/3,456 bytes. The stored lifetime counters and cleared-max
+blocker are unchanged, and repair semantics remain parked as owner choice 7
+(`test/PositionCarryExposureLedger.t.sol:251-293`).
+
+Equivalence evidence is complete for this dormant simplification: the
+parent-focused suite passed 23/23 at 10,000 fuzz runs before the later
+conservation expansion, and the final parent-run expanded suite passed 24/24 at
+10,000. Exact ABI comparison was clean. The final parent-run targeted campaign
+killed all 15 live-expression and conservation-tuple mutants, with no survivor,
+runner error, or compile-only kill
+(`test/PositionCarryExposureDerivationEquivalence.t.sol`;
+`mutation_campaign/E1LiveDerivation/REPORT.md`). Exact pre-refactor bytecode
+measurement saved 91,462 gas on one cold increment and 9,348 on one cold
+recovery; four aggregate live reads cost 8,924 more, while four conservation
+reads saved 9,090. Gas evidence remains subordinate to the equivalence and
+mutation gates.
+
+The immutable coordinator is only an access-control fact. This dormant
+contract does not prove that coordinator's provenance, authenticate a draw or
+recovery, or choose an ID derivation. E1 activation therefore requires one
+canonical atomic coordinator that binds each write to the real Transmuter
+value movement, borrower position, and source CuratorVault and derives
+collision-free deterministic increment and recovery IDs from that lifecycle.
+No production contract or deployment script constructs or mutates the ledger.
+The Carry dormancy detector derives both mutators from the interface and rejects
+production construction, typed and inherited-interface calls, import aliases,
+selectors, and exact signature dispatch (`scripts/check-carry-dormant-boundaries.py`).
+
+`CarryLens` is independent stateless read infrastructure. It aggregates current
+Registry, rate-index, carry-ledger, escrow, CDP, allocator, and vault facts under
+fail-contained calls and rechecks canonical bindings. False availability means
+unknown and must never be rendered as economic zero. The result bounds borrower
+destinations to three and redemption venues to ten. Stage-5 keeper-floor data
+is explicitly unavailable through `keeperFloorAvailable == false`. The borrower
+result exposes only current CDP coverage and current allocator destinations;
+historical E1 increments/recoveries and a history-available claim are absent.
+`rateHealth` separately reports the active declaration, pending declaration,
+activation deadline, and deadline maturity. It does not promote either notice
+field into observed-funded rank (`contracts/lens/CarryLens.sol:186-198,315-338`).
+The lens has no storage authority, mutation, or production deployment wiring
+(`contracts/lens/CarryLens.sol:147-298,300-637`;
+`test/CarryLens.t.sol:411-701`).
 
 ---
 
@@ -1995,6 +2671,39 @@ Rust port; the Solidity port reuses the same bridge tactics).
 | CST-3 | `DEFAULT_TIMELOCK_REQUEST_S + DEFAULT_TIMELOCK_EXECUTE_S` is finite (uint64-safe) | T |
 | CST-4 | `MAX_LTV_HARD_CAP < 1e18` (no 100%-LTV asset) | T |
 
+### Carry withdrawal window
+
+| ID | Statement | Difficulty |
+|---|---|---|
+| CWW-1 | A request is ineligible before `t + 14d`, executable through `t + 16d - 1s`, and ineligible at `t + 16d` without cleanup | T |
+| CWW-2 | Executable amount never exceeds the request snapshot, its persisted downward cap, or caller-supplied current excess | E |
+| CWW-3 | `capTo` is monotone non-increasing; a slash/balance reduction followed by new funding cannot restore old eligibility | E |
+| CWW-4 | Partial consumption preserves the exact capped remainder; full consumption, a zero cap, or cleanup clears the request | E |
+| CWW-5 | `request` rejects timestamps whose cooldown plus execution window cannot fit in `uint64` | T |
+
+### Curator paired-bond escrow
+
+| ID | Statement | Difficulty |
+|---|---|---|
+| CBE-1 | `pairedAsset.balanceOf(escrow) ≥ totalBonded + bridgeAvailable`; an underbacked `backedBond` or `backedBridge` read reverts | E |
+| CBE-2 | Required native bond equals `ceil(ceil(trackedAum × 5e14 / 1e18) / pairedScale)` | E |
+| CBE-3 | Registry AUM credit and Transmuter draw fail closed on a zero, code-less, noncanonical, under-bonded, or under-bridged escrow | M (cross-file) |
+| CBE-4 | Loss incident IDs debit at most once, reduce share claims pro rata, cap pending withdrawals first, and deliver the exact paired amount to the impaired vault | M |
+| CBE-5 | A withdrawal cannot consume post-request contributions or the live reserve; expiry relocks without a cleanup transaction | M |
+| CBE-6 | Required native bridge equals `ceil(ceil(trackedAum × declaredRate × 14 / (1e18 × 365)) / pairedScale)` and is zero when AUM or rate is zero | E |
+| CBE-7 | Bridge contributions credit the active curator under an independent share epoch and withdrawal window; bridge execution cannot consume later funding or current required bridge | M |
+| CBE-8 | A φ debit is Registry-only, rejects zero inputs and duplicate φ incidents independently of loss incidents, transfers the exact ordinary-bond amount without touching bridge custody or invoking the vault callback, spreads the debit pro rata across unchanged shares, and preserves combined backing | M |
+
+### Curator declared-rate notice
+
+| ID | Statement | Difficulty |
+|---|---|---|
+| CRN-1 | Ordinary primary-vault increases remain pending for exactly seven days at the old active rate; replacement restarts, and equality/decrease clears pending | M |
+| CRN-2 | Decrease remains φ-lock-gated; a φ-forced increase is immediate and reconciles any pending raise it subsumes | M (cross-facet) |
+| CRN-3 | Vault-keyed notice survives succession and activates identically through permissionless apply, settlement, allowance, refresh, or redemption checkpoints | M (cross-organ) |
+| CRN-4 | Proposal/replacement/cancellation/immature apply cannot move allowance state; late activation splits at original `validAt` with exact carried remainder and saturation | H (arithmetic / timing) |
+| CRN-5 | CarryLens exposes active/pending/deadline/matured as separate UX facts and does not conflate them with observed-funded ranking | E |
+
 ### Adapter deployment conformance (2026-09-08 integration)
 
 `DeployFullSystem` deploys `OracleTemplateFactory` with the canonical Oracle
@@ -2032,6 +2741,113 @@ proposal. Adapter source assignment retains its owner-only pre-renounce gate.
 | IFD-1 | Every Phase-D contract that implements an interface uses the exact `IPhaseD.sol` signature (no drift) | M (cross-file) |
 | IFD-2 | Every cross-organ call casts through the interface — no direct concrete-type call across organs | M |
 | IFD-3 | Optional sinks (Transmuter, PointsSystem) tolerate `address(0)` per the NatSpec contract | M |
+
+### Historical lender allocation ledger
+
+| ID | Statement | Difficulty |
+|---|---|---|
+| LYA-1 | Liability rounding is fixed at junior `floor(80%)` plus senior complement, and LF1 cumulative-prefix funding is invariant to installment partition; compact records reconstruct exact legacy split fields, immutable-vault origin, and lot IDs in O(1), while retained junior aggregate roots prevent global rerounding | A |
+| LYA-2 | A funded lot uses only historical SacrificeLedger share-time for its fixed interval; current ownership and the current-supply paid-yield index have no authority over it | M (cross-file) |
+| LYA-3 | Indexed whole/fraction plus explicit AR1 unallocated whole/fraction equals funded value; the compact lot retains the index basis and reconstructs all four result fields with overflow-safe `Math.mulDiv`/`mulmod`, and materialized value never exceeds indexed value | A |
+| LYA-4 | `materializeUser` and `previewUser` accept only 1–32 lots and page partitioning preserves the final cursor, whole claim, and fractional carry | M |
+| LYA-5 | Liability-key replay and consumption-ID replay are exact; conflicts, empty history, and overfunding revert before source consumption can persist | M (cross-file) |
+| LYA-6 | Initialization authenticates the implementation-reporting factory; all later mutation is bound-vault-only and no entrypoint moves tokens | E |
+| LYA-7 | Production derives one allocation per canonical vault-liability record and authenticates a bounded or aggregated funding-installment policy before permanent lots can be appended | H (cross-organ / liveness) |
+
+### Keeper-execution reserve ledger
+
+| ID | Statement | Difficulty |
+|---|---|---|
+| KERL-1 | A successful withdrawal or execution stores a permanently positive amount, so the rich getters derive exact processed presence as `amountNative != 0`; the 36-entry ABI, raw returndata order, events, aggregates, contribution behavior, and conservation remain unchanged | E |
+| KERL-2 | Bound-vault auth, identity, nonzero amount, replay/conflict, reserve availability, and write/event validation retain their order; exact replay after depletion returns false, conflicts retain precedence, and execution identity uses the ordered full ticket/execution pair | M |
+| KERL-3 | The satellite remains no-custody, dormant, unconstructed, and unwired; operation-record compaction makes no activation or economic-policy decision | M (tooling / dormancy) |
+
+### Position-carry exposure ledger and Carry lens
+
+| ID | Statement | Difficulty |
+|---|---|---|
+| PCE-1 | Each permanent increment isolates one borrower position and source vault; recovery retires only the named increment, and every live getter derives exact `original - retired` from stored lifetime counters | A |
+| PCE-2 | Coordinator-only mutation, exact retry idempotence, conflicting-reuse rejection, checked rollback, and absence of custody/outgoing calls preserve the raw-fact boundary | M |
+| PCE-3 | Coordinator address binding is not economic authenticity; activation requires an atomic canonical coordinator and collision-free deterministic IDs tied to actual Transmuter draw/recovery facts | H (cross-organ / dormancy) |
+| PCE-4 | Production construction and both mutation methods remain rejected by the Carry dormancy gate while declarations, the defining contract, and tests remain permitted | M (tooling / dormancy) |
+| CL-1 | CarryLens is stateless/read-only, rechecks bindings, bounds dynamic results, and distinguishes unavailable facts from zero; keeper-floor and historical E1 data remain explicitly unavailable | M (UX / cross-organ) |
+
+### Direct immutable venue-family provenance
+
+| ID | Statement | Difficulty |
+|---|---|---|
+| DVF-1 | Factory and child construction reject ambiguous zero family facts; every required code-bearing address, including each nonzero optional asset, is checked during child construction (`contracts/vaults/DirectVenueFamilyBinding.sol:26-43,89-91`; `test/DirectVenueFamilyFactory.t.sol:143-174`) | T |
+| DVF-2 | `predictBinding` and `createBinding` use the same semantic configuration hash, embedded child creation code, constructor arguments, salt, and CREATE2 formula; one semantic configuration registers at most once (`contracts/vaults/DirectVenueFamilyFactory.sol:49-68,79-120`; `test/DirectVenueFamilyFactory.t.sol:61-140`) | M |
+| DVF-3 | Factory mappings, runtime codehash, and enumeration are committed only after successful construction; constructor failure is state-clean and retryable (`contracts/vaults/DirectVenueFamilyFactory.sol:53-76`; `test/DirectVenueFamilyFactory.t.sol:434-456`) | M |
+| DVF-4 | Canonicality requires the selected factory mapping, child factory fact, and current registered runtime codehash; `conforms`, semantic-hash equality, foreign-family instances, and direct-constructor lookalikes cannot substitute (`contracts/vaults/DirectVenueFamilyFactory.sol:122-130`; `test/DirectVenueFamilyFactory.t.sol:176-211,248-287`) | M (cross-contract) |
+| DVF-5 | Every immutable binding-field mutation changes runtime codehash, and a post-registration runtime mutation makes `isFactoryBinding` false (`test/DirectVenueFamilyFactory.t.sol:176-211,289-432`) | M |
+| DVF-6 | Exact dispatcher allowlists prove the factory/child have identity and construction surfaces only, with no custody/execution, fallback/receive, proxy/clone, admin, initializer, upgrade, or delegate target; production construction and consumers remain absent (`test/DirectVenueFamilyFactory.t.sol:458-524`) | M (structural / dormancy) |
+
+### Synchronous terminal ERC-4626 family
+
+| ID | Statement | Difficulty |
+|---|---|---|
+| ST4626-1 | Permissionless direct-CREATE2 prediction/deployment, duplicate rejection, factory maps, child immutable factory, and registered/current runtime codehash form exact provenance (`contracts/vaults/SynchronousTerminal4626Factory.sol:43-93`; `test/SynchronousTerminal4626Family.t.sol:206-249`) | M |
+| ST4626-2 | Exactly one terminal ERC-4626/asset pair is constructor-bound; intermediate and bridge assets are zero; code and venue-asset checks reject malformed configuration (`contracts/vaults/SynchronousTerminal4626.sol:54-116`; `test/SynchronousTerminal4626Family.t.sol:251-266`) | E |
+| ST4626-3 | Exact terminal-token and inner-share balance deltas, zero residual allowance, and atomic rollback prevent lying returns, taxed transfer, short exit, reentrancy, or zero-mint behavior from creating or destroying authenticated rights (`contracts/vaults/SynchronousTerminal4626.sol:199-301,338-379`; `test/SynchronousTerminal4626Family.t.sol:268-281,309-332,389-414`) | H (external boundary) |
+| ST4626-4 | The unchanged `authenticatedInnerShares()` ABI derives `totalSupply()` exactly; supply and beneficiary balances change only by measured venue-share deltas. Raw donations are inert and donation-induced ERC-4626 rounding cannot break authenticated-right conservation. Physical-backing checks remain independent; the removed mirror no longer detects arbitrary storage corruption or future off-invariant bugs (`contracts/vaults/SynchronousTerminal4626.sol:93-95,120-139,199-301,316-354`; `test/SynchronousAuthenticatedSharesDerivationEquivalence.t.sol:260-423`; `test/SynchronousTerminal4626Family.t.sol:283-346,442-486`) | A |
+| ST4626-5 | `withdraw` delivers the exact request or reverts; `redeem` retires exact inner rights including proven zero; bounded quote failure cannot masquerade as zero or retire rights (`contracts/vaults/SynchronousTerminal4626.sol:151-199,241-301,398-414`; `test/SynchronousTerminal4626Family.t.sol:295-387`) | H (external boundary) |
+| ST4626-6 | Shares are nontransferable and unapprovable, and no owner/admin/initializer/upgrade/arbitrary-execute control surface exists (`contracts/vaults/SynchronousTerminal4626.sol:303-314`; `test/SynchronousTerminal4626Family.t.sol:488-507`) | E |
+| ST4626-7 | Production construction/admission remains absent; child provenance does not authenticate venue semantics, and activation requires funded/fork candidate conformance | H (cross-organ / dormancy) |
+| ST4626-8 | Bounded conversion/deposit/withdraw quotes forward the matching canonical inner ERC-4626 selectors, and immediate previews bound the measured mint/burn under multi-holder donation rounding (`contracts/interfaces/IExternalVenue4626.sol:18-35`; `contracts/vaults/SynchronousTerminal4626.sol:125-130,174-195`; `test/SynchronousTerminal4626Family.t.sol:442-486`) | M (external boundary) |
+
+### Scheduled one-shot ERC-4626 family
+
+| ID | Statement | Difficulty |
+|---|---|---|
+| SOS4626-1 | The ownerless permissionless factory directly deploys one controller-scoped child with immutable family, venue, terminal-asset, exact ABI/finality-profile, venue-codehash, and child-owned AsyncExitLedger facts; factory mapping, immutable factory, and current registered runtime codehash form provenance (`contracts/interfaces/IScheduledOneShot4626.sol:6-75`; `contracts/vaults/ScheduledOneShot4626Factory.sol:7-99`; `test/ScheduledOneShot4626Family.t.sol:227-268`) | M |
+| SOS4626-2 | Controller-only, caller-owned request prevents third-party native-slot poisoning, proves the slot empty and terminal balances unchanged, retires the exact inner shares, burns the same child shares, and reserves the supplied basis in one durable ledger ticket; local epochs make repeated settled requests unique (`contracts/interfaces/IScheduledOneShotVenue.sol`; `contracts/vaults/ScheduledOneShot4626.sol:285-345`; `test/ScheduledOneShot4626Family.t.sol:313-373,575-584`) | H (conservation / replay) |
+| SOS4626-3 | One active request prevents native clock reset; maturity gates attempts but no local deadline expires the ticket or rights (`contracts/vaults/ScheduledOneShot4626.sol:293-299,348-356`; `test/ScheduledOneShot4626Family.t.sol:293-348`) | M |
+| SOS4626-4 | Permissionless finalization authenticates the opening status, claims into child custody, requires objective post-call status clearance and exact preservation of unrelated active inner shares, forwards the exact receipt only to the controller, and only then classifies terminal zero, shortfall, or gain; preexisting active-share loss cannot block the separate pending recovery (`contracts/vaults/ScheduledOneShot4626.sol:348-382`; `test/ScheduledOneShot4626Family.t.sol:429-505`) | H (external finality) |
+| SOS4626-5 | Revert, malformed return, bounded-gas failure, partial claim, taxed movement, reentrancy, or status mutation rolls back native progress and leaves the pending right live (`contracts/vaults/ScheduledOneShot4626.sol:417-511`; `test/ScheduledOneShot4626Family.t.sol:350-404,447-522`) | H (atomicity) |
+| SOS4626-6 | The family contains no reward, cancellation, re-kick, streaming, intermediate settlement, owner/admin/upgrade, or production-wiring surface. The family suite passes 22/22; cold request/finalize costs 459,483/116,114 gas, child creation/runtime is 20,759/12,230 bytes, and factory runtime is 23,136 bytes. These local diagnostics never override correctness or replace funded candidate-specific lifecycle conformance; stable proxy codehash alone is insufficient, and inherited fail-closed/net-realizable quotes are not an unqualified ERC-4626 compliance claim (`test/ScheduledOneShot4626Family.t.sol`) | H (dormancy / activation) |
+| SOS4626-7 | The unchanged `authenticatedInnerShares()` ABI derives `totalSupply()` exactly; the stored mirror and paired writes are removed while physical backing remains independent. Active ghosts use only measured venue-share deltas and pending shares/assets/basis/beneficiary remain separate. Two non-1:1 cycles, callbacks/log and shifted-slot trace order, donations, rollback, loss, zero/short settlement, cancellation absence, permissionless finalization, offset-tax exact delivery, runtime mutation, and direct factory provenance pass 11/11; the family passes 22/22 and a frozen 39-mutant post-edit campaign has zero survivors/errors. The slot/codehash/initcode/factory/CREATE2 changes are fresh-deployment-only, and arbitrary storage corruption or future off-invariant mint/burn writers are outside this bounded proof (`contracts/vaults/ScheduledOneShot4626.sol:58,76-80,167-177,253-270,301-345`; `test/ScheduledAuthenticatedSharesDerivationEquivalence.t.sol`; `scripts/targeted-mut-scheduled-authenticated-shares-post.sh`; `mutation_campaign/ScheduledAuthenticatedSharesDerivationPost/REPORT.md`) | H (post-edit equivalence / fresh deployment) |
+
+### Intermediate-settlement ERC-4626 family
+
+| ID | Statement | Difficulty |
+|---|---|---|
+| IS4626-1 | Exact immutable factory/config/runtime provenance binds one controller, venue, converter, intermediate asset, terminal asset, and native request/claim/status profile; activation additionally requires canonical direct-immutable fixed-policy converter provenance because codehash cannot authenticate storage policy (`contracts/vaults/IntermediateSettlement4626Factory.sol:17-128`; `contracts/vaults/IntermediateSettlement4626.sol:149-235`) | H (provenance / policy) |
+| IS4626-2 | Controller-only deposit/request preserves exact share and asset conservation, permits one live request, and permanently retires the native ID; permissionless claim requires wrapper-observed strict native progress and preserves unrelated active shares. The unchanged `nativeTerminal()` ABI derives exactly as `activeTicketId != 0 && activeRemainingClaim == 0` in every reachable state (`contracts/vaults/IntermediateSettlement4626.sol:206-208,302-483`; `test/IntermediateNativeTerminalDerivationEquivalence.t.sol`) | H (conservation / finality) |
+| IS4626-3 | Native finality is distinct from intermediate exhaustion; conversion is blocked until objective native terminal and consumes the exact entire outstanding intermediate amount in one call, preventing caller-selected floor partitioning (`contracts/vaults/IntermediateSettlement4626.sol:423-535`) | H (finality / arithmetic) |
+| IS4626-4 | Conversion proves converter binding/runtime, exact input consumption, exact measured output and matching return, zero residual allowance, and exact controller delivery; objectively terminal zero output settles as realized loss (`contracts/vaults/IntermediateSettlement4626.sol:485-559,586-607`) | H (external boundary / accounting) |
+| IS4626-5 | Active NAV is reserve-aware and deposits remain live during a request; callbacks, mutations, malformed or bounded-call failures, token anomalies, and inconsistent native state roll back atomically (`contracts/vaults/IntermediateSettlement4626.sol:237-341,423-535,617-705`) | H (atomicity / reentrancy) |
+| IS4626-6 | The family remains unwired and undeployed; the gate permits declarations/tests, factory-local construction, and child-private ledger open/record-intermediate/settle only. Mutable-rate AMM/auction converters require a separate owner-reviewed policy. The native-terminal derivation evidence is focused 9/9, family 21/21, Stage-5 composition 11/11, provenance 30/30, exact normalized ABI, green 279-shape/live dormancy, and frozen pre-edit 17/17 plus hardened post-edit 17/17 compile-valid mutants. Current selected-address cold deposit/request/claim/conversion gas is 221,788/529,413/212,910/220,185; child creation/runtime is 26,181/16,955 bytes and factory creation/runtime is 30,746/3,545 bytes. Gas is diagnostic and never overrides correctness (`scripts/check-carry-dormant-boundaries.py`; `test/IntermediateSettlement4626Family.t.sol`; `test/IntermediateNativeTerminalDerivationEquivalence.t.sol`; `mutation_campaign/IntermediateNativeTerminalDerivationPre/REPORT.md`; `mutation_campaign/IntermediateNativeTerminalDerivationPost/REPORT.md`) | H (dormancy / activation) |
+| IS4626-7 | The unchanged `authenticatedInnerShares()` ABI derives `totalSupply()` exactly. The stored mirror, paired deposit/request writes, and redundant equality guards are removed while physical venue-share backing and native/intermediate pending, custody, conversion, delivery, and replay facts remain independent. Slots 6–13 shift to 5–12. The focused suite passes 26/26 with two 256-run fuzz properties, the family passes 21/21 with two 256-run fuzz properties, native-terminal passes 9/9, Stage-5 composition passes 11/11 with four 10,000-run fuzz properties, provenance passes 30/30, and 279-shape/live dormancy passes. The frozen post campaign kills 92/92 compile-valid mutants with zero survivors/errors; two zero-clear equivalents are excluded rather than counted as kills. Fresh independent refutation found no remaining finding. The layout/codehash/initcode/factory/CREATE2 change is fresh-deployment-only, and arbitrary storage corruption or future off-invariant mint/burn writers remain outside this bounded proof. Gas is diagnostic only, and no activation, wiring, deployment, or economic decision follows (`contracts/vaults/IntermediateSettlement4626.sol:99-110,243-275,309-346,361-538,554-584`; `test/IntermediateAuthenticatedSharesDerivationEquivalence.t.sol`; `scripts/targeted-mut-intermediate-authenticated-shares-post.sh`; `mutation_campaign/IntermediateAuthenticatedSharesDerivationPost/REPORT.md`; `mutation_campaign/IntermediateAuthenticatedSharesDerivationPost/FRESH_REVIEW.md`; `mutation_campaign/IntermediateAuthenticatedSharesDerivationPost/equivalent-mutants/RATIONALE.md`) | H (post-edit equivalence / fresh deployment) |
+| PS4626-1 | Exact immutable factory/config/runtime provenance binds controller, venue, terminal asset, capability `0x11`, and request/status profile; activation separately requires a direct immutable venue whose counter and payment policy cannot be changed (`contracts/vaults/PushStreaming4626Factory.sol:18-157`; `contracts/interfaces/IPushStreamingVenue.sol:4-14`) | H (provenance / policy) |
+| PS4626-2 | Controller-only request retires exact authenticated shares and permanently consumes the request ID; permissionless checkpoint recognizes only monotone native cumulative-paid deltas and settles only at terminal/zero remaining (`contracts/vaults/PushStreaming4626.sol:312-464`) | H (conservation / finality) |
+| PS4626-3 | Immediate/repeated pushes are supported and zero-pay state progress is valid; donations, unrelated transfers, and excess custody remain inert, while authenticated active shares alone define live NAV (`contracts/vaults/PushStreaming4626.sol:190-298,342-464`) | H (receipt authentication / NAV) |
+| PS4626-4 | The family remains unwired and undeployed; the gate permits declarations/tests, factory-local construction, and child-private ledger open/record-terminal/settle only. Evidence is 21/21 plus 256 fuzz, ledger 17/17 plus 10,000 fuzz, gas 507,247/130,982, runtime 13,531/3,496, and argument-inclusive initcode 22,377/26,797 bytes (`scripts/check-carry-dormant-boundaries.py`; `test/PushStreaming4626Family.t.sol`) | H (dormancy / activation) |
+| PS4626-5 | The unchanged `authenticatedInnerShares()` ABI derives `totalSupply()` exactly. The stored mirror, paired writes, and redundant equality guards are removed while physical backing remains independent; the legacy error remains in the concrete ABI. The active ghost changes only by measured non-1:1 venue-share deltas, while pending shares/basis/beneficiary/work-root/native-ID/remaining/cumulative-paid/receipts stay separate. Callback snapshots pin getter-equals-supply; the request callback sees physical retirement before the later committed-rights burn, while completed calls pin both to the ghost. Counter/physical and donation boundaries, event and supply/log order, rollback, active-share loss with pending recovery, exact indices/clearing/delivery, replay, cancellation absence, runtime mutation, direct CREATE2 provenance, and both STOP-prefixed init-code stores pass 16/16. The family passes 21/21 plus 256 fuzz, Stage-5 composition passes 11/11 at 10,000 fuzz runs, provenance passes 30/30, dormancy passes, and the frozen 70-mutant post-edit campaign has zero survivors/errors. The shifted layout/codehash/initcode/factory/CREATE2 result is fresh-deployment-only (`contracts/vaults/PushStreaming4626.sol:63,81-88,190-200,260-298,312-464`; `test/PushAuthenticatedSharesDerivationEquivalence.t.sol`; `scripts/targeted-mut-push-authenticated-shares-post.sh`; `mutation_campaign/PushAuthenticatedSharesDerivationPost/REPORT.md`) | H (post-edit equivalence / fresh deployment) |
+
+### Cancellable pull-streaming ERC-4626 family
+
+| ID | Statement | Difficulty |
+|---|---|---|
+| CS4626-1 | Exact immutable factory/config/runtime provenance binds one controller, venue, terminal asset, capability `0x05`, and the exact request/claim/cancel/status profile; activation additionally requires direct immutable venue policy because proxy codehash cannot authenticate mutable implementation semantics (`contracts/vaults/CancellableStreaming4626Factory.sol:18-162`; `contracts/interfaces/ICancellableStreaming4626.sol:6-84`) | H (provenance / policy) |
+| CS4626-2 | Controller-only request retires exact authenticated active shares, moves no terminal asset, requires exact ACTIVE status with matching remaining units, and permanently consumes the native request ID and ledger key (`contracts/vaults/CancellableStreaming4626.sol:299-361`) | H (conservation / replay) |
+| CS4626-3 | Permissionless progress requires exact stored ACTIVE pre-state, strict remaining-unit decrease, preservation of unrelated active shares, and exact in-call receipt; only objective SETTLED/zero native state settles (`contracts/vaults/CancellableStreaming4626.sol:364-416`) | H (external finality) |
+| CS4626-4 | Controller-only cancellation requires exact ACTIVE-to-CANCELLED/zero state, no terminal movement, and exact return of all pending venue shares. Prior terminal receipts stay classified against fulfilled basis and returned shares restore remaining basis and ownership (`contracts/vaults/CancellableStreaming4626.sol:418-459`; `test/CancellableStreaming4626Family.t.sol:430-505`) | H (cancellation / accounting) |
+| CS4626-5 | The admitted cancellation policy is exact par-valued active-share return. Haircut, penalty, terminal-asset, partial-return, or mixed-return cancellation requires a separate immutable profile; no timeout authorizes or terminalizes cancellation (`test/CancellableStreaming4626Family.t.sol:555-606`) | H (policy / finality) |
+| CS4626-6 | The family is unwired and undeployed; the gate permits declarations/tests, factory-local construction, and child-private ledger open/record-terminal/settle/cancel only. No intermediate, push, reward, re-kick, cooldown, owner/admin, or upgrade surface exists. Evidence is 24/24 plus 256 fuzz, ledger 17/17 plus 10,000 fuzz, gas 507,041/140,439/122,323, runtime 14,160/3,496, creation 22,728/27,244, and argument-inclusive initcode 22,952/27,372 bytes (`scripts/check-carry-dormant-boundaries.py`; `test/CancellableStreaming4626Family.t.sol:338-850`) | H (dormancy / activation) |
+| CS4626-7 | `authenticatedInnerShares()` derives the nontransferable ERC-20 active-rights supply after local proof that the former mirror was equivalent across deposit, request, partial/terminal progress, and exact cancellation return. An independent measured-delta ghost keeps pending shares/basis/beneficiary/native-ID/external-key/remaining/receipts separate, while each cancellation return is checked against independent venue-share and outer-share deltas; callbacks and traces pin physical retirement/return, supply writes, durable ledger state, cancellation clears, and final request/cancel announcements. Focused evidence is 16/16 and the frozen compile-valid post campaign kills 80/80 with zero survivors/errors. The concrete ABI is unchanged and the shifted layout is fresh-deployment-only (`contracts/vaults/CancellableStreaming4626.sol:180-182,286,357,457-460`; `test/CancellableAuthenticatedSharesDerivationEquivalence.t.sol`; `mutation_campaign/CancellableAuthenticatedSharesDerivationPost/REPORT.md`) | H (derived active rights / fresh deployment) |
+
+### Pull-only streaming ERC-4626 family
+
+| ID | Statement | Difficulty |
+|---|---|---|
+| SC4626-1 | The ownerless permissionless factory directly deploys one controller-scoped child with immutable family, venue, terminal-asset, exact pull ABI/finality profile, venue codehash, and child-owned AsyncExitLedger facts; factory mapping, immutable factory, and current registered runtime codehash form provenance (`contracts/interfaces/IStreamingClaim4626.sol:6-82`; `contracts/vaults/StreamingClaim4626Factory.sol:7-99`; `test/StreamingClaim4626Family.t.sol:276-316`) | M |
+| SC4626-2 | Controller-only START leaves terminal balances unchanged, retires exact authenticated venue shares, burns the same child shares, requires positive nonterminal remaining work, and permanently consumes the native request ID and domain-separated ledger key. Only one request may be live (`contracts/vaults/StreamingClaim4626.sol:243-355`; `test/StreamingClaim4626Family.t.sol:318-361,523-546`) | H (conservation / replay) |
+| SC4626-3 | Permissionless PROGRESS first matches the exact stored native status, then requires a strict remaining-claim decrease, exact preservation of unrelated active shares, and an exact in-call net terminal receipt paid only to the controller. Donations, return values, and token movement without native progress cannot advance the ticket (`contracts/vaults/StreamingClaim4626.sol:357-412`; `test/StreamingClaim4626Family.t.sol:363-442,506-521`) | H (external boundary / finality) |
+| SC4626-4 | Partial receipts remain unclassified in the ledger; gain/loss settlement occurs only on objective `terminal && remainingClaim == 0`. A zero receipt counts only when native remaining work strictly falls, and is classified as loss only at terminal state (`contracts/vaults/StreamingClaim4626.sol:357-412`; `test/StreamingClaim4626Family.t.sol:363-409`) | H (accounting / finality) |
+| SC4626-5 | Fixed-gas status/action calls and exact return shapes make reverting, malformed, gas-griefed, taxed, reentrant, or inconsistent post-state transitions atomic; no local timeout erases the request (`contracts/vaults/StreamingClaim4626.sol:448-529`; `test/StreamingClaim4626Family.t.sol:425-504,548-608`) | H (atomicity) |
+| SC4626-6 | The profile has no push, cancellation, cooldown, re-kick, intermediate conversion, reward, owner/admin/upgrade, or production wiring. Activation requires funded repeated-partial candidate conformance, immutable implementation identity beyond stable proxy codehash, and an in-flight controller integration that journals exact net venue ingress/egress once. Its inherited net-realizable and limit-aware quotes are not an unqualified ERC-4626 compliance claim. The family passes 15/15; cold request/partial-progress gas is 466,880/150,183, and child/factory runtime is 12,668/23,584 bytes (992 bytes below EIP-170) (`contracts/vaults/StreamingClaim4626.sol:142-284,416-558`; `test/StreamingClaim4626Family.t.sol:276-657`) | H (dormancy / activation) |
+| SC4626-7 | The unchanged `authenticatedInnerShares()` ABI now derives `totalSupply()` exactly; the stored mirror and paired deposit/request writes are removed while physical backing remains independent. The active ghost changes only by measured non-1:1 venue-share deltas; pending shares/assets/basis/beneficiary/request/provenance-key/receipts remain separate. Callbacks and exact event/shifted-slot instruction order, donations, atomic rollback, request reuse, post-transfer backing loss, physical active-share loss with pending recovery, zero/short settlement, permissionless progress, cancellation absence, exact terminal clearing, exact child/receiver delivery, runtime mutation, and direct CREATE2 provenance pass 16/16. The family passes 15/15, Stage-5 composition passes 11/11 at 10,000 fuzz runs, provenance passes 30/30, dormancy passes, and the frozen 55-mutant post-edit campaign has zero survivors/errors. Five kills pin exact early-error/selector behavior while retained downstream checks still fail closed. The shifted layout, codehash, factory/initcode, and CREATE2 changes are fresh-deployment-only; arbitrary storage corruption and future off-invariant mint/burn writers remain outside this bounded proof (`contracts/vaults/StreamingClaim4626.sol:58,76-82,177-187,250-284,299-413`; `test/StreamingAuthenticatedSharesDerivationEquivalence.t.sol`; `scripts/targeted-mut-streaming-authenticated-shares-post.sh`; `mutation_campaign/StreamingAuthenticatedSharesDerivationPost/REPORT.md`) | H (post-edit equivalence / fresh deployment) |
 
 ---
 
@@ -2101,6 +2917,9 @@ provides `temp_ltv` and oracle hint, subject to the hard cap.
 | `contracts/lib/AccessControl.sol` | Two-role + 14d+2d timelock |
 | `contracts/lib/Math.sol` | 7 Lean-proved arithmetic helpers |
 | `contracts/lib/Constants.sol` | Code-immutable hard caps |
+| `contracts/lib/CarryWithdrawalWindow.sol` | Reusable Carry 14d cooldown + exact 2d execution-window state machine; independently wired to paired-bond and bridge custody |
+| `contracts/vaults/CuratorBondEscrow.sol` | Per-vault native paired bond and `bridgeAvailable` custody, independent pro-rata share ledgers and withdrawals, φ and fourteen-day carry floors, and bond loss debit |
+| `contracts/interfaces/ICuratorBondEscrow.sol` | Shared Registry/Transmuter ABI for paired-bond and bridge custody, reserve views, and coverage enforcement |
 | `contracts/lib/Tokenfactory.sol` | MembraneToken + safe mint/burn/send/pull |
 | `contracts/lib/CdpInternal.sol` | CDP helpers, including `satSub` |
 | `contracts/interfaces/IPhaseD.sol` | Cross-organ interface bundle |

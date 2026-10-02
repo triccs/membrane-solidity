@@ -175,6 +175,45 @@ contract DeploymentVaultIntentsTest is DVFixture {
         assertGe(principalPost + 1e18, 100_000e18, "principal was consumed");
     }
 
+    function test_fulfill_distribute_productiveKeeperPaidExactlyOnceAndReplayPreservesState()
+        public
+    {
+        address replayKeeper = address(0x4444);
+        _setupYieldAndIntent(100_000e18, 10_000e18, 100);
+        address[] memory users = new address[](1);
+        users[0] = ALICE;
+
+        uint256 principalBefore = vaultCdt.depositPrincipal(ALICE);
+        uint256 bobBefore = cdt.balanceOf(BOB);
+        uint256 keeperBefore = cdt.balanceOf(KEEPER);
+        vm.prank(KEEPER);
+        vaultCdt.fulfillIntents(users);
+
+        uint256 recipientPaid = cdt.balanceOf(BOB) - bobBefore;
+        uint256 keeperPaid = cdt.balanceOf(KEEPER) - keeperBefore;
+        assertGt(recipientPaid, 0, "productive fulfillment must pay the recipient");
+        assertGt(keeperPaid, 0, "productive fulfillment must pay its keeper");
+        assertEq(vaultCdt.depositPrincipal(ALICE), principalBefore, "yield payout cannot retire principal");
+
+        (,,,, uint256 checkpointAfterFirst,,) = vaultCdt.intents(ALICE);
+        uint256 claimAfterFirst = vaultCdt.convertToAssets(vaultCdt.balanceOf(ALICE));
+        uint256 replayKeeperBefore = cdt.balanceOf(replayKeeper);
+        vm.prank(replayKeeper);
+        vaultCdt.fulfillIntents(users);
+
+        (,,,, uint256 checkpointAfterReplay,,) = vaultCdt.intents(ALICE);
+        assertEq(cdt.balanceOf(BOB) - bobBefore, recipientPaid, "replay duplicated recipient yield");
+        assertEq(cdt.balanceOf(KEEPER) - keeperBefore, keeperPaid, "first keeper credit changed");
+        assertEq(cdt.balanceOf(replayKeeper), replayKeeperBefore, "no-op replay paid another keeper");
+        assertEq(vaultCdt.depositPrincipal(ALICE), principalBefore, "replay touched principal accounting");
+        assertEq(
+            vaultCdt.convertToAssets(vaultCdt.balanceOf(ALICE)),
+            claimAfterFirst,
+            "replay changed the user's retained claim"
+        );
+        assertEq(checkpointAfterReplay, checkpointAfterFirst, "no-yield replay changed the checkpoint");
+    }
+
     function test_fulfill_minYieldFloor_blocksDustCranks() public {
         _deposit(vaultCdt, ALICE, 100_000e18);
         vm.prank(ALICE);

@@ -30,7 +30,8 @@ pragma solidity ^0.8.24;
 ///           closed — received CDT tops up the buffer and re-converts to
 ///           venue USDC when transmuter inventory recovers (vault-permitted
 ///           direction).
-interface ICuratorVault /* is IERC4626 */ {
+interface ICuratorVault {
+    /* is IERC4626 */
     // ---------------- protocol payment (HP-30/34/38c) ----------------
 
     /// @notice Checkpoint the vault's time-segmented APR allowance, realize
@@ -49,13 +50,13 @@ interface ICuratorVault /* is IERC4626 */ {
 
     // ---------------- redemption hook (HP-3, engine-only) ----------------
 
-    /// @notice In-place swap executed by the redemption engine: pulls up to
-    ///         `usdcRequested` of venue/buffer USDC to `lender`, receives
-    ///         `cdtIn` CDT into the vault buffer. Returns the USDC actually
-    ///         served (partial fills allowed — under-serving is safe;
-    ///         repeated failure to serve while low-ranked is the slash
-    ///         condition, adjudicated by the engine). Auth: engine only.
-    function serveRedemption(uint256 usdcRequested, uint256 cdtIn, address lender)
+    /// @notice In-place swap executed by the redemption engine. The request and
+    ///         return use native paired-token units; `cdtIn` is the matching
+    ///         canonical 18-decimal allocation. A partial fill pulls only its
+    ///         proportional canonical CDT. Under-service leaves CDT for refund;
+    ///         exact child-venue failures use the vault's venue-keyed retry.
+    ///         Auth: engine only.
+    function serveRedemption(uint256 usdcRequested, uint256 cdtIn, address settlementReceiver)
         external
         returns (uint256 usdcServed);
 
@@ -63,6 +64,13 @@ interface ICuratorVault /* is IERC4626 */ {
     ///         liquidity) — the declared instant-liquidity fraction made
     ///         queryable (HP-39); feeds the system withdrawal-capacity UI.
     function instantLiquidity() external view returns (uint256);
+
+    /// @notice Earliest timestamp at which redemption may retry `venue` after
+    ///         that exact child venue reverted or returned malformed data.
+    ///         Zero, or a timestamp at/before `block.timestamp`, means the
+    ///         venue is not currently skipped. The state is CuratorVault-local
+    ///         and never excludes the outer vault from the redemption ladder.
+    function venueRedemptionRetryAt(address venue) external view returns (uint64);
 
     // ---------------- buffer (HP-11) ----------------
 

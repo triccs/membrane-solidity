@@ -168,6 +168,20 @@ contract BL_Oracle is IOracleMin {
     }
 }
 
+contract BL_RecoveryAllocator {
+    Cdp public immutable cdp;
+    mapping(address => mapping(address => uint256)) public principalOf;
+
+    constructor(Cdp cdp_) {
+        cdp = cdp_;
+    }
+
+    function bind(uint256 positionId, address user, address vault, uint256 principal) external {
+        principalOf[user][vault] = principal;
+        cdp.bindCuratorAllocation(positionId, user, vault, user);
+    }
+}
+
 /// @notice Tether-shaped fiat token: the issuer freeze list (`isBlackListed`,
 ///         the Tether ABI leg of `AssetFreezeList`) PLUS `destroyBlackFunds`,
 ///         the power to zero a frozen holder's balance outright. The position
@@ -550,6 +564,32 @@ contract UsdcBlacklistAuctionTest is Test {
         vm.prank(TREASURY);
         IPositionCustody(clone).claim(address(usdc), TREASURY, 100e18);
         assertEq(usdc.balanceOf(TREASURY), 100e18, "protocol recovered usdc");
+    }
+
+    /// @notice The blacklist-auction terminal is a second exact bad-debt
+    ///         origin. If deployment principal survives the failed recall,
+    ///         the written-off amount becomes the same position-level recovery
+    ///         cap used by the ordinary LiquidationEngine terminal.
+    function test_Auction_UnsoldWithSurvivingDeploymentRecordsExactRecoveryCap() public {
+        (uint256 pid, address clone) = _openUsdcPosition(ALICE, 100e18, true);
+        vm.prank(ALICE);
+        cdp.increaseDebt(pid, USDC, 50e18);
+
+        BL_RecoveryAllocator allocator = new BL_RecoveryAllocator(cdp);
+        vm.prank(OWNER);
+        cdp.setCuratorAllocator(address(allocator));
+        allocator.bind(pid, ALICE, address(0xCA11), 25e18);
+
+        usdc.blacklist(clone);
+        auction.startBlacklistAuction(pid);
+        vm.warp(block.timestamp + auction.blacklistAuctionDuration() + 1);
+        uint256 reservedBefore = disco.reservedTotal();
+
+        auction.concludeUnsoldBlacklistAuction(pid);
+
+        uint256 writtenOff = disco.reservedTotal() - reservedBefore;
+        assertGt(writtenOff, 0, "fixture did not socialize bad debt");
+        assertEq(cdp.badDebtRecoveryDue(pid), writtenOff, "frozen terminal bypassed exact recovery cap");
     }
 
     // ============================================================

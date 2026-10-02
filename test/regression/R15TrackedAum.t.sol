@@ -11,6 +11,11 @@ import {CuratorVault} from "../../contracts/vaults/CuratorVault.sol";
 import {CuratorVaultFactory} from "../../contracts/CuratorVaultFactory.sol";
 import {RedemptionEngine} from "../../contracts/RedemptionEngine.sol";
 import {Mintable, DrawSeam, RevDistSink} from "../RedemptionEngineIntegration.t.sol";
+import {
+    AllowAllCuratorVaultAdmission,
+    AllowAllDeploymentVaultProvenance,
+    deployCuratorVaultFactory
+} from "../mocks/MockDeploymentVaultProvenance.sol";
 
 /// @dev Historical R15 detector adapted after owner ruling T1 deleted the
 ///      trailing-payment rank. It now proves venue marks and payment records
@@ -159,7 +164,7 @@ contract R15TrackedAumTest is Test {
         revdist = new RevDistSink();
         draw = new DrawSeam(cdt, usdc);
 
-        factory = new CuratorVaultFactory();
+        factory = deployCuratorVaultFactory(address(new AllowAllDeploymentVaultProvenance()));
         registry = new CuratorRegistry(OWNER, GOV, IERC20(address(cdt)));
         engine = new RedemptionEngine(address(registry), address(cdt), address(usdc), address(usdc));
         // T3/R15: the tracked-AUM ledger's SOLE writer. Deploy order is
@@ -168,8 +173,9 @@ contract R15TrackedAumTest is Test {
         allocator = new CuratorAllocator(registry, address(cdt), address(usdc));
         vm.startPrank(OWNER);
         registry.initialize(
-            address(revdist), address(factory), address(engine), address(allocator)
+            address(revdist), address(new AllowAllCuratorVaultAdmission()), address(engine), address(allocator)
         );
+        registry.setTransmuter(address(draw));
         registry.setServedAssetDenom(bytes32("USDC"));
         vm.stopPrank();
 
@@ -261,7 +267,7 @@ contract R15TrackedAumTest is Test {
         _allocate(PRINCIPAL);
         _declareHonestRate();
 
-        uint256 honestRate = registry.realizedRate(address(vault));
+        uint256 honestRate = registry.declaredRate(address(vault));
         uint256 honestBucket = registry.bucketOf(address(vault));
         assertEq(honestRate, DECLARED_RATE_WAD, "precondition: declared APR is canonical");
         assertLt(honestBucket, registry.MAX_BUCKET_INDEX(), "precondition: honest vault is not at the top");
@@ -283,11 +289,7 @@ contract R15TrackedAumTest is Test {
             registry.MAX_BUCKET_INDEX(),
             "R15: vault bought the TOP of the ladder (redeemed last) by marking its venue down"
         );
-        assertLe(
-            registry.realizedRate(address(vault)),
-            honestRate,
-            "R15: venue mark changed the declared rank key"
-        );
+        assertLe(registry.declaredRate(address(vault)), honestRate, "R15: venue mark changed the declared rank key");
         assertEq(registry.trackedAum(address(vault)), PRINCIPAL + 1e18, "ledger records flows only");
     }
 
@@ -310,7 +312,7 @@ contract R15TrackedAumTest is Test {
         _allocate(PRINCIPAL);
         _declareHonestRate();
 
-        uint256 honestRate = registry.realizedRate(address(vault));
+        uint256 honestRate = registry.declaredRate(address(vault));
         uint256 honestBucket = registry.bucketOf(address(vault));
         assertEq(honestRate, DECLARED_RATE_WAD, "precondition: declared APR is canonical");
         assertLt(honestBucket, registry.MAX_BUCKET_INDEX(), "precondition: honest vault is not at the top");
@@ -332,11 +334,7 @@ contract R15TrackedAumTest is Test {
             honestBucket,
             "R15: withdrawing capital moved the vault UP the redemption ladder"
         );
-        assertLe(
-            registry.realizedRate(address(vault)),
-            honestRate,
-            "R15: exit changed the declared rank key"
-        );
+        assertLe(registry.declaredRate(address(vault)), honestRate, "R15: exit changed the declared rank key");
     }
 
     // =================================================================
@@ -348,18 +346,10 @@ contract R15TrackedAumTest is Test {
     ///         nonzero queue key even when tracked AUM is zero.
     function test_R15_RecordPaymentCannotManufactureRank() public {
         vm.prank(address(vault));
-        registry.recordPayment(address(vault), 1_000e18);
+        registry.recordPayment(address(vault), 1000e18);
 
-        assertEq(
-            registry.bucketOf(address(vault)),
-            0,
-            "R15: payment history manufactured a declared-rate bucket"
-        );
-        assertEq(
-            registry.realizedRate(address(vault)),
-            0,
-            "R15: payment history manufactured a declared rate"
-        );
-        assertEq(registry.totalPayments(address(vault)), 1_000e18, "actual payment still observable");
+        assertEq(registry.bucketOf(address(vault)), 0, "R15: payment history manufactured a declared-rate bucket");
+        assertEq(registry.declaredRate(address(vault)), 0, "R15: payment history manufactured a declared rate");
+        assertEq(registry.totalPayments(address(vault)), 1000e18, "actual payment still observable");
     }
 }

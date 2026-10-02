@@ -8,16 +8,27 @@ import {SafeERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol
 import {ReentrancyGuard} from "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
 import {Math} from "@openzeppelin/contracts/utils/math/Math.sol";
 import {ICuratorRegistry} from "./interfaces/ICuratorRegistry.sol";
+import {DecimalNormalizer} from "./lib/DecimalNormalizer.sol";
 
 interface IAllocatorCuratorVault is IERC4626 {
     function allocatorRedeem(address user, uint256 shares) external returns (uint256 assets);
+    function allocatorRecognizeInitialCarry(address user, uint256 pairedAssets, uint256 retainedCdt)
+        external
+        returns (uint256 shares);
     function registry() external view returns (address);
     function cdt() external view returns (address);
     function revenueDistributor() external view returns (address);
+    function drawTracker() external view returns (address);
+    function bufferBalance() external view returns (uint256);
+    function bufferTargetWad() external view returns (uint256);
 }
 
 interface IAllocatorRegistryOwner {
     function owner() external view returns (address);
+}
+
+interface IAllocatorTrackedAum {
+    function trackedAum(address vault) external view returns (uint256);
 }
 
 interface ICdpCuratorAllocationBinding {
@@ -42,6 +53,11 @@ contract CuratorAllocator is ReentrancyGuard {
     ICuratorRegistry public immutable registry;
     address public immutable cdt;
     address public immutable pairedAsset;
+    /// @notice Deployment-latched paired-token identity. CuratorVaultFactory
+    ///         compares these facts with the canonical Transmuter before it
+    ///         permits a later paired-vault creation.
+    uint8 public immutable pairedAssetDecimals;
+    uint256 public immutable pairedScale;
     address public cdp;
     mapping(address => mapping(address => uint256)) public shareOf;
     mapping(address => mapping(address => uint256)) public principalOf;
@@ -65,6 +81,8 @@ contract CuratorAllocator is ReentrancyGuard {
     error PositionIdRequired();
     error InvalidCdpWiring(address cdp, address configuredAllocator);
     error PositionBindingMismatch(address user, address vault, uint256 existing, uint256 requested);
+    error NotCdp(address caller);
+    error CarryAccountingMismatch(uint256 expectedCanonical, uint256 actualCanonical);
 
     event Allocated(address indexed user, address indexed vault, uint256 amount, uint256 shares);
     event CdpWired(address indexed cdp);
@@ -82,6 +100,35 @@ contract CuratorAllocator is ReentrancyGuard {
         uint256 assets,
         uint256 principalDebited
     );
+    event InitialCarryAllocated(
+        address indexed user,
+        address indexed vault,
+        uint256 pairedAssets,
+        uint256 retainedCdt,
+        uint256 canonicalPrincipal,
+        uint256 shares
+    );
+
+    /// @notice Compute the exact configured CDT-buffer split before Cdp moves
+    ///         either denomination. Listing and canonical wiring are checked
+    ///         here, so a caller-selected contract cannot dictate the split.
+    function previewInitialCarrySplit(address vault, uint256 canonicalAmount)
+        external
+        view
+        returns (uint256 retainedCdt, uint256 convertedCdt)
+    {
+        _requireInitialCarryVault(vault);
+        uint256 postAum = IAllocatorTrackedAum(address(registry)).trackedAum(vault) + canonicalAmount;
+        uint256 target = Math.mulDiv(postAum, IAllocatorCuratorVault(vault).bufferTargetWad(), 1e18);
+        uint256 buffered = IAllocatorCuratorVault(vault).bufferBalance();
+        uint256 needed = target > buffered ? target - buffered : 0;
+        if (needed > canonicalAmount) needed = canonicalAmount;
+        uint256 convertedNative = DecimalNormalizer.fromCanonical(
+            canonicalAmount - needed, pairedAssetDecimals, Math.Rounding.Floor
+        );
+        convertedCdt = DecimalNormalizer.toCanonical(convertedNative, pairedAssetDecimals, Math.Rounding.Floor);
+        retainedCdt = canonicalAmount - convertedCdt;
+    }
 
     constructor(ICuratorRegistry registry_, address cdt_, address pairedAsset_) {
         if (address(registry_) == address(0) || cdt_ == address(0) || pairedAsset_ == address(0)) {
@@ -92,12 +139,13 @@ contract CuratorAllocator is ReentrancyGuard {
         if (IERC20Metadata(cdt_).decimals() != 18) {
             revert InvalidDecimals(cdt_, IERC20Metadata(cdt_).decimals());
         }
-        if (IERC20Metadata(pairedAsset_).decimals() != 18) {
-            revert InvalidDecimals(pairedAsset_, IERC20Metadata(pairedAsset_).decimals());
-        }
+        uint8 pairedDecimals = IERC20Metadata(pairedAsset_).decimals();
+        if (pairedDecimals > 77) revert InvalidDecimals(pairedAsset_, pairedDecimals);
         registry = registry_;
         cdt = cdt_;
         pairedAsset = pairedAsset_;
+        pairedAssetDecimals = pairedDecimals;
+        pairedScale = DecimalNormalizer.scale(pairedDecimals);
     }
 
     /// @notice One-shot wiring to the Cdp organ which owns deployment-position
@@ -175,6 +223,7 @@ contract CuratorAllocator is ReentrancyGuard {
                 || IAllocatorCuratorVault(vault).cdt() != cdt
                 || IAllocatorCuratorVault(vault).revenueDistributor()
                     != registry.revenueDistributor()
+                || IAllocatorCuratorVault(vault).drawTracker() != registry.transmuter()
         ) revert InvalidVaultWiring(vault);
         IERC20 assetToken = IERC20(IERC4626(vault).asset());
         address assetAddress = address(assetToken);
@@ -189,8 +238,11 @@ contract CuratorAllocator is ReentrancyGuard {
         if (shares == 0) revert ZeroSharesMinted(vault, received);
         shareOf[user][vault] += shares;
         totalShareOf[vault] += shares;
-        principalOf[user][vault] += received;
-        registry.creditAum(vault, received);
+        uint256 canonicalReceived = assetAddress == cdt
+            ? received
+            : DecimalNormalizer.toCanonical(received, pairedAssetDecimals, Math.Rounding.Floor);
+        principalOf[user][vault] += canonicalReceived;
+        registry.creditAum(vault, canonicalReceived);
         if (bindPosition) {
             ICdpCuratorAllocationBinding(cdp).bindCuratorAllocation(
                 positionId, user, vault, msg.sender
@@ -200,6 +252,55 @@ contract CuratorAllocator is ReentrancyGuard {
             ICdpCuratorAllocationBinding(cdp).syncCuratorPrincipal(existingPosition, user, vault);
         }
         emit Allocated(user, vault, received, shares);
+    }
+
+    /// @notice Finalize the fixed-destination assets delivered atomically by
+    ///         Cdp's fresh-mint carry path. No token is pulled from a user or
+    ///         router: the listed vault has already received both denominations.
+    function finalizeInitialCarryAllocation(
+        uint256 positionId,
+        address user,
+        address vault,
+        uint256 pairedAssets,
+        uint256 retainedCdt,
+        uint256 canonicalPrincipal
+    ) external nonReentrant returns (uint256 shares) {
+        if (msg.sender != cdp || cdp == address(0)) revert NotCdp(msg.sender);
+        if (user == address(0) || vault == address(0)) revert ZeroAddress();
+        if (canonicalPrincipal == 0) revert ZeroAmount();
+        uint256 measuredCanonical =
+            DecimalNormalizer.toCanonical(pairedAssets, pairedAssetDecimals, Math.Rounding.Floor) + retainedCdt;
+        if (measuredCanonical != canonicalPrincipal) {
+            revert CarryAccountingMismatch(canonicalPrincipal, measuredCanonical);
+        }
+        uint256 existingPosition = boundPositionOf[user][vault];
+        if (existingPosition != 0 && existingPosition != positionId) {
+            revert PositionBindingMismatch(user, vault, existingPosition, positionId);
+        }
+        _requireInitialCarryVault(vault);
+
+        shares = IAllocatorCuratorVault(vault).allocatorRecognizeInitialCarry(user, pairedAssets, retainedCdt);
+        if (shares == 0) revert ZeroSharesMinted(vault, canonicalPrincipal);
+        shareOf[user][vault] += shares;
+        totalShareOf[vault] += shares;
+        principalOf[user][vault] += canonicalPrincipal;
+        registry.creditAum(vault, canonicalPrincipal);
+        ICdpCuratorAllocationBinding(cdp).bindCuratorAllocation(positionId, user, vault, user);
+        boundPositionOf[user][vault] = positionId;
+        emit InitialCarryAllocated(
+            user, vault, pairedAssets, retainedCdt, canonicalPrincipal, shares
+        );
+    }
+
+    function _requireInitialCarryVault(address vault) private view {
+        if (!registry.isListed(vault)) revert VaultNotListed(vault);
+        if (
+            IERC4626(vault).asset() != pairedAsset
+                || IAllocatorCuratorVault(vault).registry() != address(registry)
+                || IAllocatorCuratorVault(vault).cdt() != cdt
+                || IAllocatorCuratorVault(vault).revenueDistributor() != registry.revenueDistributor()
+                || IAllocatorCuratorVault(vault).drawTracker() != registry.transmuter()
+        ) revert InvalidVaultWiring(vault);
     }
 
     /// @notice Convenience exit. The vault transfers assets directly to the user

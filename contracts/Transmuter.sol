@@ -2,13 +2,18 @@
 pragma solidity ^0.8.24;
 
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
+import {IERC20Metadata} from "@openzeppelin/contracts/token/ERC20/extensions/IERC20Metadata.sol";
 import {SafeERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
 import {ReentrancyGuard} from "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
+import {Math} from "@openzeppelin/contracts/utils/math/Math.sol";
 import {MembraneAccessControl} from "./lib/AccessControl.sol";
 import {MembraneConstants} from "./lib/Constants.sol";
 import {Tokenfactory} from "./lib/Tokenfactory.sol";
+import {DecimalNormalizer} from "./lib/DecimalNormalizer.sol";
 import {ICapController} from "./interfaces/ICapController.sol";
+import {ICuratorBondEscrow} from "./interfaces/ICuratorBondEscrow.sol";
 import {ITransmuterDrawTracker} from "./interfaces/ITransmuterDrawTracker.sol";
+import {IRedemptionEngine} from "./interfaces/IRedemptionEngine.sol";
 import {MembraneMath} from "./lib/Math.sol";
 import {
     ITransmuterJuniorAbsorber,
@@ -35,6 +40,19 @@ interface ILtvDiscoBootstrap {
 ///         draw/retire budget: is `vault` a listed curator vault?
 interface ICuratorRegistryMin {
     function isListed(address vault) external view returns (bool);
+    function vaultFactory() external view returns (address);
+    function redemptionExposed(address vault) external view returns (bool);
+    function owedPhi(address vault) external view returns (uint256);
+    function redemptionEngine() external view returns (address);
+    function curatorBondEscrow(address vault) external view returns (address);
+    function trackedAum(address vault) external view returns (uint256);
+    function syncRedemptionExposure(address vault, uint256 next) external;
+}
+
+/// @notice Minimal live provenance read for the Registry's canonical primary
+///         CuratorVault factory.
+interface ICuratorVaultFactoryMin {
+    function isFactoryVault(address vault) external view returns (bool);
 }
 
 /// @title  ISacrificeLedger (docs/SACRIFICE-TITHE-LEDGER.md)
@@ -43,28 +61,17 @@ interface ICuratorRegistryMin {
 ///         unwired every hook is skipped and behavior is bit-identical to
 ///         the pre-ledger Transmuter.
 interface ISacrificeLedger {
+    function transmuter() external view returns (address);
     function onYield(bytes32 asset, bool junior, uint256 amount, uint256 supply) external;
     function onLoss(bytes32 asset, bool junior, uint256 loss, uint256 stakedBefore) external;
     function onTouch(address user, bytes32 asset, bool junior)
         external
         returns (uint256 ptsFlush, uint256 dReal, uint256 dCurrent);
     function onVtSet(address user, bytes32 asset, bool junior, uint256 vtNow) external;
-    function onExit(
-        address user,
-        bytes32 asset,
-        bool junior,
-        uint256 vtExit,
-        uint256 staked,
-        uint256 supply
-    ) external returns (uint256 payment, uint256 ptsFlush, bool wasSacrificer);
-    function onDrawShares(
-        address user,
-        bytes32 asset,
-        bool junior,
-        uint256 targetCdt,
-        uint256 staked,
-        uint256 supply
-    )
+    function onExit(address user, bytes32 asset, bool junior, uint256 vtExit, uint256 staked, uint256 supply)
+        external
+        returns (uint256 payment, uint256 ptsFlush, bool wasSacrificer);
+    function onDrawShares(address user, bytes32 asset, bool junior, uint256 targetCdt, uint256 staked, uint256 supply)
         external
         returns (bool ok, uint256 vtBurn, uint256 netClaim, uint256 ptsFlush, bool wasSacrificer);
     function onTransfer(address from, address to, bytes32 asset, bool junior, uint256 vtAmount)
@@ -75,6 +82,15 @@ interface ISacrificeLedger {
         external
         view
         returns (uint256 claim, uint256 dReal);
+    function totalShareSeconds(bytes32 asset, bool junior, uint256 start, uint256 end) external view returns (uint256);
+    function userShareSeconds(address user, bytes32 asset, bool junior, uint256 start, uint256 end)
+        external
+        view
+        returns (uint256);
+    function historyBalances(address user, bytes32 asset, bool junior)
+        external
+        view
+        returns (uint256 userVt, uint256 totalVt);
 }
 
 /// @title  ILqSeed (W6 Stage 2a)
@@ -196,7 +212,6 @@ contract Transmuter is
         JuniorExit, // payload: abi.encode(bytes32 asset, uint256 vt_amount, address recipient)
         SeniorOnboardingExit, // payload: abi.encode(bytes32 asset, uint256 vt_amount, address recipient)
         RemoveAsset // payload: abi.encode(bytes32 asset, address recipient)
-
     }
 
     /// @notice Stored switching intent. Quint:134-141.
@@ -350,8 +365,7 @@ contract Transmuter is
     /// @dev    Key layout: user -> intentKind -> asset -> junior -> budget.
     ///         For `SeniorOnboardingExit` and `RemoveAsset` we encode junior=false.
     ///         For `JuniorToSenior` we encode junior=true (source side).
-    mapping(address => mapping(uint8 => mapping(bytes32 => mapping(bool => uint256))))
-        public intentBudget;
+    mapping(address => mapping(uint8 => mapping(bytes32 => mapping(bool => uint256)))) public intentBudget;
 
     // =================================================================
     // Senior haircut ledger — BAD_DEBT_WATERFALL.md §5
@@ -439,6 +453,12 @@ contract Transmuter is
     ///         contract address used by the inline ERC20 transfers per
     ///         Translation Rule 1.
     IERC20 public immutable pairedAsset;
+    /// @notice Native decimals of the configured paired token. Internal value
+    ///         and curator exposure remain canonical 18-decimal CDT units.
+    uint8 public immutable pairedAssetDecimals;
+    /// @notice Absolute decimal conversion factor. Direction is determined by
+    ///         `pairedAssetDecimals` through DecimalNormalizer.
+    uint256 public immutable pairedScale;
 
     // -----------------------------------------------------------------
     // Swap + revenue accounting (Rust:937-1094, :724-767, :771-823)
@@ -474,6 +494,11 @@ contract Transmuter is
     ///         Rust state.rs:41.
     uint256 public pendingPairedRevenue;
 
+    /// @notice Paired-asset lender revenue received through RevenueDistributor
+    ///         and reserved until a later, explicitly configured tranche
+    ///         allocation consumes it. Kept separate from swap-fee inventory.
+    uint256 public unallocatedPairedRevenue;
+
     /// @notice All-time cumulative swap volume (CDT-equivalent units). Rust
     ///         state.rs:32.
     uint256 public cumulativeVolume;
@@ -508,7 +533,8 @@ contract Transmuter is
     ///         because the acquisition contract manages its own accounting.
     uint256 public cdtSideTotal;
 
-    /// @notice Paired-asset deposited as LP (net: deposits − withdrawals).
+    /// @notice Paired-asset deposited as LP (net: deposits − withdrawals),
+    ///         normalized to canonical 18-decimal value units.
     uint256 public pairedSideTotal;
 
     // =================================================================
@@ -554,6 +580,10 @@ contract Transmuter is
     ///         revert `NotWired` — never no-op (house sink convention).
     address public curatorRegistry;
 
+    /// @notice Redemption engine bound when the curator registry is wired.
+    ///         Zero is valid for draw-only registry deployments.
+    address public redemptionEngine;
+
     /// @notice PointsSystem sink. SET-ONCE via `setPointsSystem` (owner-gated).
     ///         While zero, appreciation-point awards at exit are skipped
     ///         (exits behave exactly as before wiring); once set, exits report
@@ -578,6 +608,13 @@ contract Transmuter is
     ///         `drawnOf` — external-USDC deposits create NO budget (HP-23).
     ///         Auto-getter satisfies `ITransmuterDrawTracker.retiredOf`.
     mapping(address => uint256) public override retiredOf;
+
+    /// @notice Per-vault cumulative paired asset delivered to authenticated
+    ///         Transmuter share exits. Distinct from `retiredOf`: retirement
+    ///         returns paired assets to the Transmuter, while redemption sends
+    ///         them directly to the lender and places matching CDT in the
+    ///         curator vault's liquidation-recall buffer.
+    mapping(address => uint256) public redeemedOf;
 
     // =================================================================
     // W6 Stage 2 — transmuter-as-liquidator (LQ virtual bids + draw path)
@@ -610,6 +647,12 @@ contract Transmuter is
     /// @notice user -> affiliate registry. Capped at AFFILIATE_LIMIT.
     mapping(address => AffiliateRecord[]) public affiliates;
 
+    /// @notice Permanent evidence that tranche ownership has existed. Appended
+    ///         after the pre-existing storage layout: live stake may return to
+    ///         zero after a full loss or full exit, but a fresh ledger still
+    ///         cannot reconstruct the elapsed ownership.
+    bool public trancheHistoryStarted;
+
     /// REMOVED (SEV-3): `affiliatePaidCumulative` — a `user -> affiliate ->
     /// "cumulative paid"` counter that `enterVault` STEP 8 incremented while
     /// transferring nothing, and which had ZERO readers repo-wide. Affiliate
@@ -622,9 +665,9 @@ contract Transmuter is
     // =================================================================
 
     enum WithdrawAs {
-        PROPORTIONAL,  // split by actual contract balance ratio (default)
-        CDT,           // prefer CDT; fallback to paired if insufficient
-        PAIRED         // prefer paired; fallback to CDT if insufficient
+        PROPORTIONAL, // split by actual contract balance ratio (default)
+        CDT, // prefer CDT; fallback to paired if insufficient
+        PAIRED // prefer paired; fallback to CDT if insufficient
     }
 
     // =================================================================
@@ -651,8 +694,12 @@ contract Transmuter is
     error NetZeroViolation(uint256 added, uint256 removed);
     error RateAssuranceFailed(bytes32 asset, bool junior);
     error InvalidSwapFunds();
+    error InvalidDecimals(address asset, uint8 decimals);
+    error PairedTransferMismatch(uint256 expected, uint256 received);
+    error PairedRevenueUnderbacked(uint256 reserve, uint256 balance);
     error InsufficientPairedBalance();
     error ExitPayoutShortfall(uint256 stake, uint256 available);
+    error ExitPayoutNotRepresentable(uint256 stake, uint256 cdtAvailable, uint256 pairedScale);
     error RepayExceedsFreeCdt(uint256 requested, uint256 free);
     error CdtToPairedRestricted();
     error UsageFeeBlocks();
@@ -681,10 +728,29 @@ contract Transmuter is
     error ExceedsUsdcLpFloor(uint256 requested, uint256 available);
     error NotWired();
     error RegistryAlreadyWired();
+    error ExistingTrancheStake(uint256 totalStaked);
+    error TrancheHistoryAlreadyStarted();
+    error InvalidSacrificeLedger(address ledger);
+    error SacrificeLedgerBindingMismatch(address ledger, address expected, address actual);
+    error InvalidRedemptionEngine(address engine);
+    error RedemptionEngineAssetMismatch(address expected, address actual);
+    error RedemptionEngineDecimalsMismatch(uint8 expected, uint8 actual);
+    error RedemptionEngineScaleMismatch(uint256 expected, uint256 actual);
+    error RedemptionEngineTransmuterMismatch(address expected, address actual);
     error SacrificeDebtOutstanding(bytes32 asset, bool junior, uint256 debt);
     error NotListedVault(address vault);
+    error NotPrimaryCuratorVault(address vault);
+    error VaultNotRedemptionCapable(address vault);
+    error OutstandingPhi(address vault, uint256 owed);
+    error MissingCuratorBondEscrow(address vault);
+    error InvalidCuratorBondEscrow(address vault, address escrow);
     error RetireExceedsBudget(uint256 retiredAfter, uint256 drawn);
     error InvariantViolation_RetireGtDraw(address vault);
+    error NotRedemptionEngine();
+    error RedemptionExceedsExposure(uint256 closeAfter, uint256 drawn);
+    error RedemptionBurnExceedsRequested(uint256 burned, uint256 requested);
+    error RedemptionAccountingMismatch(uint256 routed, uint256 served, uint256 unused);
+    error RedemptionSlippageExceeded(uint256 served, uint256 minOut);
     /// @notice W6 Stage 2a: retraction exceeds the caller's elected amount.
     error LqBidUnderflow(uint256 requested, uint256 elected);
     /// @notice W6: a SET-ONCE wire (`lqRegistry`/`liquidationConsumer`) was
@@ -701,15 +767,9 @@ contract Transmuter is
 
     event ConfigUpdated();
     event EnteredVault(
-        address indexed sender,
-        address indexed recipient,
-        uint256 fundsCdt,
-        uint256 fundsPaired,
-        bytes32 affiliate
+        address indexed sender, address indexed recipient, uint256 fundsCdt, uint256 fundsPaired, bytes32 affiliate
     );
-    event ExitedVault(
-        address indexed sender, address indexed effectiveUser, address indexed recipient, uint256 amount
-    );
+    event ExitedVault(address indexed sender, address indexed effectiveUser, address indexed recipient, uint256 amount);
     event Transmuted(
         address indexed sender,
         address indexed recipient,
@@ -721,6 +781,7 @@ contract Transmuter is
     event SwapFeesDistributed(uint256 distributed, uint256 remaining);
     event SwapFeesRouted(address indexed revenueDistributor, uint256 amount);
     event RevenueAdded(bytes32 indexed asset, bool junior, uint256 amount);
+    event PairedRevenueAccepted(address indexed revenueDistributor, uint256 amount, uint256 unallocatedTotal);
     event JuniorAbsorbed(bytes32 indexed asset, uint256 requested, uint256 absorbed);
     event SeniorAbsorbed(bytes32 indexed asset, uint256 requested, uint256 absorbed, uint256 residual);
     event SeniorHaircutOpened(bytes32 indexed asset, uint256 indexed epochId, uint256 residual, uint256 snapshotShares);
@@ -758,11 +819,7 @@ contract Transmuter is
     ///         transfer is on the senior side), so future haircut snapshots
     ///         still exclude legacy entrants per BAD_DEBT_WATERFALL §5.3.
     event DepositOwnershipTransferred(
-        address indexed fromUser,
-        address indexed toUser,
-        bytes32 indexed asset,
-        bool junior,
-        uint256 vtAmount
+        address indexed fromUser, address indexed toUser, bytes32 indexed asset, bool junior, uint256 vtAmount
     );
 
     event CapControllerSet(address indexed capController);
@@ -773,6 +830,15 @@ contract Transmuter is
     event SacrificeLedgerSet(address indexed ledger);
     event VaultDrawn(address indexed vault, uint256 cdtIn, uint256 usdcOut, uint256 drawnCumulative);
     event VaultRetired(address indexed vault, uint256 usdcIn, uint256 cdtOut, uint256 retiredCumulative);
+    event VaultRedemptionRecorded(address indexed vault, uint256 amount, uint256 redeemedCumulative);
+    event TrancheSharesRedeemed(
+        address indexed user,
+        address indexed recipient,
+        bytes32 indexed asset,
+        bool junior,
+        uint256 sharesBurned,
+        uint256 pairedOut
+    );
     // W6 Stage 2
     event LqRegistrySet(address indexed lqRegistry);
     event LiquidationConsumerSet(address indexed consumer);
@@ -812,19 +878,19 @@ contract Transmuter is
     /// @param initialCfg          Initial config; see `TConfig`.
     /// @param cdt_                The CDT ERC20.
     /// @param paired_             The paired-asset ERC20 (zero ⇒ swap disabled).
-    constructor(
-        address owner_,
-        address governance_,
-        TConfig memory initialCfg,
-        IERC20 cdt_,
-        IERC20 paired_
-    ) {
+    constructor(address owner_, address governance_, TConfig memory initialCfg, IERC20 cdt_, IERC20 paired_) {
         _initAccessControl(owner_, governance_);
         if (address(cdt_) == address(0)) revert ZeroAddress();
+        uint8 cdtDecimals = IERC20Metadata(address(cdt_)).decimals();
+        if (cdtDecimals != 18) revert InvalidDecimals(address(cdt_), cdtDecimals);
+        uint8 pairedDecimals = address(paired_) == address(0) ? 18 : IERC20Metadata(address(paired_)).decimals();
+        if (pairedDecimals > 77) revert InvalidDecimals(address(paired_), pairedDecimals);
         _validateConfig(initialCfg);
         config = initialCfg;
         cdt = cdt_;
         pairedAsset = paired_;
+        pairedAssetDecimals = pairedDecimals;
+        pairedScale = DecimalNormalizer.scale(pairedDecimals);
 
         // [STEP init: open the first volume window so `transmute` can roll it.]
         volumeWindow = VolumeWindow({
@@ -849,12 +915,7 @@ contract Transmuter is
     ///         the slash is vacuous-by-design (post-state == pre-state at
     ///         the time of snapshot) — see audit T-9 / `_assertRateNonDecreasing`
     ///         doc-comment.
-    function absorbFromJunior(bytes32 asset, uint256 amount)
-        external
-        onlyCdp
-        nonReentrant
-        returns (uint256 absorbed)
-    {
+    function absorbFromJunior(bytes32 asset, uint256 amount) external onlyCdp nonReentrant returns (uint256 absorbed) {
         // [STEP 1: clamp the absorbable amount to current junior stake.]
         TrancheState storage j = trancheStates[asset][true];
         absorbed = amount > j.total_staked ? j.total_staked : amount;
@@ -865,9 +926,7 @@ contract Transmuter is
             // Tithe-ledger loss hook (RULED pari passu, spec section 6):
             // pi scales by (T-L)/T so tithe debts shrink with every claim.
             if (sacrificeLedger != address(0)) {
-                ISacrificeLedger(sacrificeLedger).onLoss(
-                    asset, true, absorbed, j.total_staked
-                );
+                ISacrificeLedger(sacrificeLedger).onLoss(asset, true, absorbed, j.total_staked);
             }
             j.total_staked -= absorbed;
             totalTrancheStaked -= absorbed;
@@ -876,7 +935,7 @@ contract Transmuter is
             uint256 prevTotal = totalTrancheStaked + absorbed;
             if (prevTotal > 0) {
                 uint256 cdtSlash = (absorbed * cdtSideTotal) / prevTotal;
-                cdtSideTotal    = cdtSideTotal    > cdtSlash ? cdtSideTotal    - cdtSlash : 0;
+                cdtSideTotal = cdtSideTotal > cdtSlash ? cdtSideTotal - cdtSlash : 0;
                 uint256 pairedSlash = absorbed > cdtSlash ? absorbed - cdtSlash : 0;
                 pairedSideTotal = pairedSideTotal > pairedSlash ? pairedSideTotal - pairedSlash : 0;
             }
@@ -906,9 +965,7 @@ contract Transmuter is
         if (absorbed > 0) {
             // Tithe-ledger loss hook (RULED pari passu, spec section 6).
             if (sacrificeLedger != address(0)) {
-                ISacrificeLedger(sacrificeLedger).onLoss(
-                    asset, false, absorbed, s.total_staked
-                );
+                ISacrificeLedger(sacrificeLedger).onLoss(asset, false, absorbed, s.total_staked);
             }
             s.total_staked -= absorbed;
             totalTrancheStaked -= absorbed;
@@ -917,7 +974,7 @@ contract Transmuter is
             uint256 prevTotal = totalTrancheStaked + absorbed;
             if (prevTotal > 0) {
                 uint256 cdtSlash = (absorbed * cdtSideTotal) / prevTotal;
-                cdtSideTotal    = cdtSideTotal    > cdtSlash ? cdtSideTotal    - cdtSlash : 0;
+                cdtSideTotal = cdtSideTotal > cdtSlash ? cdtSideTotal - cdtSlash : 0;
                 uint256 pairedSlash = absorbed > cdtSlash ? absorbed - cdtSlash : 0;
                 pairedSideTotal = pairedSideTotal > pairedSlash ? pairedSideTotal - pairedSlash : 0;
             }
@@ -983,17 +1040,13 @@ contract Transmuter is
             if (jLoss > 0) {
                 // Tithe-ledger loss hooks (RULED pari passu, spec section 6).
                 if (sacrificeLedger != address(0)) {
-                    ISacrificeLedger(sacrificeLedger).onLoss(
-                        asset, true, jLoss, j.total_staked
-                    );
+                    ISacrificeLedger(sacrificeLedger).onLoss(asset, true, jLoss, j.total_staked);
                 }
                 j.total_staked -= jLoss;
             }
             if (sLoss > 0) {
                 if (sacrificeLedger != address(0)) {
-                    ISacrificeLedger(sacrificeLedger).onLoss(
-                        asset, false, sLoss, s.total_staked
-                    );
+                    ISacrificeLedger(sacrificeLedger).onLoss(asset, false, sLoss, s.total_staked);
                 }
                 s.total_staked -= sLoss;
             }
@@ -1003,7 +1056,7 @@ contract Transmuter is
             uint256 prevTotal = totalTrancheStaked + totalLoss;
             if (prevTotal > 0) {
                 uint256 cdtSlash = (totalLoss * cdtSideTotal) / prevTotal;
-                cdtSideTotal    = cdtSideTotal    > cdtSlash ? cdtSideTotal    - cdtSlash : 0;
+                cdtSideTotal = cdtSideTotal > cdtSlash ? cdtSideTotal - cdtSlash : 0;
                 uint256 pairedSlash = totalLoss > cdtSlash ? totalLoss - cdtSlash : 0;
                 pairedSideTotal = pairedSideTotal > pairedSlash ? pairedSideTotal - pairedSlash : 0;
             }
@@ -1283,8 +1336,9 @@ contract Transmuter is
     /// @param  fundsPaired      Paired-asset funds offered (ERC20 transferFrom).
     /// @param  trancheAssets    Per-(asset, junior) tranche entries to fund.
     /// @param  trancheJunior    junior=true ⇒ junior tranche, false ⇒ senior.
-    /// @param  trancheAmounts   Stake amount per entry; sum must equal
-    ///                          fundsCdt + fundsPaired.
+    /// @param  trancheAmounts   Canonical 18-decimal stake value per entry;
+    ///                          sum must equal fundsCdt plus the normalized
+    ///                          paired-asset value.
     /// @param  affiliate        Optional affiliate (encoded as bytes32 of
     ///                          the affiliate address). Triggers an
     ///                          `add_affiliate_from_deposit`-style record.
@@ -1298,7 +1352,8 @@ contract Transmuter is
         bytes32 affiliate
     ) external nonReentrant {
         // [STEP 1: validate inputs and shape.]
-        uint256 funds = fundsCdt + fundsPaired;
+        uint256 fundsPairedCanonical = _pairedToCanonical(fundsPaired);
+        uint256 funds = fundsCdt + fundsPairedCanonical;
         if (funds == 0) revert ZeroAmount();
         if (trancheAssets.length == 0) revert ZeroAmount();
         if (trancheAssets.length != trancheJunior.length) revert WindowMalformed();
@@ -1322,7 +1377,7 @@ contract Transmuter is
         if (ltvDiscoStream1 != address(0)) {
             for (uint256 i = 0; i < trancheAssets.length; i++) {
                 try ILtvDiscoBootstrap(ltvDiscoStream1).bootstrapAssetIfNeeded(trancheAssets[i]) {}
-                catch {
+                    catch {
                     // Defensive: a single asset's bootstrap failing should
                     // not block the entire entry. If the asset stays
                     // unregistered the downstream gate will revert anyway.
@@ -1347,8 +1402,7 @@ contract Transmuter is
 
         // [STEP 2: resolve effective recipient + acquisition branch.]
         address effRec = recipient == address(0) ? msg.sender : recipient;
-        bool isAcquisitionPath =
-            config.acquisition_contract != address(0) && effRec == config.acquisition_contract;
+        bool isAcquisitionPath = config.acquisition_contract != address(0) && effRec == config.acquisition_contract;
         // [/STEP 2]
 
         // [STEP 3: snapshot pre-rate on every touched tranche.]
@@ -1379,11 +1433,13 @@ contract Transmuter is
         //          correctly reflecting that the depositor is also adding USDC capacity).
         if (!isAcquisitionPath && fundsCdt > 0 && address(capController) != address(0)) {
             uint256 cap;
-            try capController.getCurrentCap() returns (uint256 c) { cap = c; } catch {}
+            try capController.getCurrentCap() returns (uint256 c) {
+                cap = c;
+            } catch {}
             // cap == 0: controller exists but not yet activated → free passage.
             if (cap > 0) {
-                uint256 cdtAfter    = cdtSideTotal + fundsCdt;
-                uint256 pairedAfter = pairedSideTotal + fundsPaired;
+                uint256 cdtAfter = cdtSideTotal + fundsCdt;
+                uint256 pairedAfter = pairedSideTotal + fundsPairedCanonical;
                 // Require: cdtAfter <= cap * pairedAfter
                 // Equivalent (no division): cdtAfter * 1e18 <= cap * pairedAfter
                 if (pairedAfter == 0 || cdtAfter * 1e18 > cap * pairedAfter) {
@@ -1405,7 +1461,7 @@ contract Transmuter is
         //          deposits too, per Rust :385. Disabled while
         //          compositionLeeway == 0 (PORT NOTE on the field).]
         if (compositionLeeway > 0 && (totalTrancheStaked > 0 || acquisitionDepositTotalValue > 0)) {
-            _ensureDepositAlignment(fundsCdt, fundsPaired);
+            _ensureDepositAlignment(fundsCdt, fundsPairedCanonical);
         }
         // [/STEP 4c]
 
@@ -1444,9 +1500,8 @@ contract Transmuter is
             {
                 address led = sacrificeLedger;
                 if (led != address(0)) {
-                    (uint256 fl,, uint256 dCur) = ISacrificeLedger(led).onTouch(
-                        effRec, trancheAssets[i], trancheJunior[i]
-                    );
+                    (uint256 fl,, uint256 dCur) =
+                        ISacrificeLedger(led).onTouch(effRec, trancheAssets[i], trancheJunior[i]);
                     _flushPoints(effRec, fl);
                     dPending = dCur;
                 }
@@ -1457,20 +1512,21 @@ contract Transmuter is
                 // any other formula would divide by zero or invent shares.
                 newShares = trancheAmounts[i];
             } else {
-                newShares = (trancheAmounts[i] * ts.vault_token_supply)
-                    / (ts.total_staked + dPending);
+                newShares = (trancheAmounts[i] * ts.vault_token_supply) / (ts.total_staked + dPending);
             }
             ts.total_staked += trancheAmounts[i];
             ts.vault_token_supply += newShares;
             totalTrancheStaked += trancheAmounts[i];
+            trancheHistoryStarted = true;
             userTranches[effRec][trancheAssets[i]][trancheJunior[i]] += newShares;
             if (sacrificeLedger != address(0)) {
-                ISacrificeLedger(sacrificeLedger).onVtSet(
-                    effRec,
-                    trancheAssets[i],
-                    trancheJunior[i],
-                    userTranches[effRec][trancheAssets[i]][trancheJunior[i]]
-                );
+                ISacrificeLedger(sacrificeLedger)
+                    .onVtSet(
+                        effRec,
+                        trancheAssets[i],
+                        trancheJunior[i],
+                        userTranches[effRec][trancheAssets[i]][trancheJunior[i]]
+                    );
             }
             // Cost basis grows by the value staked (appreciation-points §).
             costBasis[effRec][trancheAssets[i]][trancheJunior[i]] += trancheAmounts[i];
@@ -1491,8 +1547,8 @@ contract Transmuter is
             // Track LP deposit composition: every VT is a proportional claim on the
             // contract's total staked value. The CDT fraction of any redeemed stake =
             // cdtSideTotal / totalTrancheStaked (contract-wide ratio, not deposit-time ratio).
-            cdtSideTotal    += fundsCdt;
-            pairedSideTotal += funds - fundsCdt;
+            cdtSideTotal += fundsCdt;
+            pairedSideTotal += fundsPairedCanonical;
             cumulativePairedDeposited += fundsPaired; // anti-depeg accumulator (monotone)
             emit CdtSideTotalsUpdated(cdtSideTotal, pairedSideTotal);
         }
@@ -1525,7 +1581,7 @@ contract Transmuter is
         //     so any CDT sent from here comes straight out of other LPs'
         //     backing: contract CDT would fall below the stake it collateralises
         //     while `totalTrancheStaked` stayed at the full deposit.
-        //   * `funds == fundsCdt + fundsPaired`. A pure paired-asset deposit
+        //   * `funds == fundsCdt + normalized(fundsPaired)`. A pure paired-asset deposit
         //     would compute a fee off USDC and pay it in CDT the deposit never
         //     supplied.
         //   * `affiliate` is arbitrary caller input, so a depositor could name
@@ -1581,8 +1637,7 @@ contract Transmuter is
         // [STEP 1: caller-auth — only the user themselves, contract self,
         //          acquisition contract, or CDP may invoke for `effectiveUser`.]
         bool isSelf = msg.sender == address(this);
-        bool isAcquisition =
-            config.acquisition_contract != address(0) && msg.sender == config.acquisition_contract;
+        bool isAcquisition = config.acquisition_contract != address(0) && msg.sender == config.acquisition_contract;
         bool isCdp = msg.sender == config.cdp_contract;
         bool authOk = effectiveUser == msg.sender || isSelf || isAcquisition || isCdp;
         if (!authOk) revert NotIntentOwner();
@@ -1599,16 +1654,9 @@ contract Transmuter is
 
             if (!isAcquisition && !isCdp) {
                 // Hard onboarding lock first (AUTONOMOUS_COLLATERAL §2).
-                _requireExitPermitted(
-                    effectiveUser, trancheAssets[i], trancheJunior[i], vtAmounts[i]
-                );
+                _requireExitPermitted(effectiveUser, trancheAssets[i], trancheJunior[i], vtAmounts[i]);
                 // Then consume an intent if junior OR senior-during-onboarding.
-                _requireIntentCovered(
-                    effectiveUser,
-                    trancheAssets[i],
-                    trancheJunior[i],
-                    vtAmounts[i]
-                );
+                _requireIntentCovered(effectiveUser, trancheAssets[i], trancheJunior[i], vtAmounts[i]);
             }
 
             uint256 userBal = userTranches[effectiveUser][trancheAssets[i]][trancheJunior[i]];
@@ -1630,14 +1678,15 @@ contract Transmuter is
             {
                 address led = sacrificeLedger;
                 if (led != address(0)) {
-                    (uint256 pay, uint256 fl, bool wasSac) = ISacrificeLedger(led).onExit(
-                        effectiveUser,
-                        trancheAssets[i],
-                        trancheJunior[i],
-                        vtAmounts[i],
-                        ts.total_staked,
-                        ts.vault_token_supply
-                    );
+                    (uint256 pay, uint256 fl, bool wasSac) = ISacrificeLedger(led)
+                        .onExit(
+                            effectiveUser,
+                            trancheAssets[i],
+                            trancheJunior[i],
+                            vtAmounts[i],
+                            ts.total_staked,
+                            ts.vault_token_supply
+                        );
                     _flushPoints(effectiveUser, fl);
                     stake = pay;
                     skipAward = wasSac;
@@ -1647,8 +1696,7 @@ contract Transmuter is
                     stake = (vtAmounts[i] * ts.total_staked) / ts.vault_token_supply;
                 }
             }
-            userTranches[effectiveUser][trancheAssets[i]][trancheJunior[i]] =
-                userBal - vtAmounts[i];
+            userTranches[effectiveUser][trancheAssets[i]][trancheJunior[i]] = userBal - vtAmounts[i];
             ts.vault_token_supply -= vtAmounts[i];
             ts.total_staked -= stake;
             totalTrancheStaked -= stake;
@@ -1660,13 +1708,7 @@ contract Transmuter is
             // ledger flush — wiring ruling 2026-08-23); basis bookkeeping
             // always runs.
             _realizeAppreciation(
-                effectiveUser,
-                trancheAssets[i],
-                trancheJunior[i],
-                vtAmounts[i],
-                userBal,
-                stake,
-                skipAward
+                effectiveUser, trancheAssets[i], trancheJunior[i], vtAmounts[i], userBal, stake, skipAward
             );
 
             // CDT-side and paired-side LP reduction (proportional to stake redeemed).
@@ -1676,7 +1718,7 @@ contract Transmuter is
                 uint256 prevTotal = totalTrancheStaked + stake;
                 if (prevTotal > 0) {
                     uint256 cdtReduction = (stake * cdtSideTotal) / prevTotal;
-                    cdtSideTotal    = cdtSideTotal    > cdtReduction  ? cdtSideTotal    - cdtReduction  : 0;
+                    cdtSideTotal = cdtSideTotal > cdtReduction ? cdtSideTotal - cdtReduction : 0;
                     uint256 pairedReduction = stake > cdtReduction ? stake - cdtReduction : 0;
                     pairedSideTotal = pairedSideTotal > pairedReduction ? pairedSideTotal - pairedReduction : 0;
                 }
@@ -1701,95 +1743,18 @@ contract Transmuter is
             address rcpt = recipient == address(0) ? effectiveUser : recipient;
 
             // [STEP 3b: denomination-choice payout (matches Rust calculate_withdrawal_assets).]
-            // Payout uses actual contract balances, not tally ratios (which track LP composition only).
+            // Stakes and CDT are canonical 18-decimal value. Paired balances
+            // and transfers stay in the token's native integer denomination.
             if (stake > 0) {
-                // [F4 fix] Shares/accounting are burned UNCONDITIONALLY above,
-                // so an under-delivery here is a silent, unrecoverable loss for
-                // the exiting user. All three branches below were written
-                // assuming the escrow-free pool covers `stake` — the old
-                // PAIRED-fallback comment asserted "stake <= pairedBal +
-                // cdtFree because the escrow sits on top of the tranche pool" —
-                // but nothing enforced it. Three ways that bit:
-                //   1. PAIRED fallback capped `cdtOut` at `cdtFree` and paid
-                //      out less than `stake` WITHOUT reverting (regression test
-                //      `test_exitVault_F4_revertsOnShortfallInsteadOfSilentUnderpay`
-                //      shows the pre-fix exit burning 100 stake to deliver 40).
-                //   2. PROPORTIONAL skipped the payout ENTIRELY when
-                //      `totalBal == 0`, burning the stake for nothing.
-                //   3. PROPORTIONAL sized `cdtOut = stake * cdtFree / totalBal`,
-                //      which EXCEEDS `cdtFree` whenever `stake > totalBal` —
-                //      re-dipping into the senior-refill escrow that C6 exists
-                //      to protect, undoing that fix under exactly the stressed
-                //      conditions it was written for.
-                // Enforce the assumption instead of documenting it, and fail
-                // loudly. Same remedy as H11, where a full share burn against a
-                // partial payout was fixed by reverting rather than paying out
-                // whatever happened to be on hand.
                 uint256 cdtBal = cdt.balanceOf(address(this));
                 uint256 reserved = seniorRefillEscrow;
                 uint256 cdtFree = cdtBal > reserved ? cdtBal - reserved : 0;
-                // `paired_ == 0` is a supported config (ctor NatSpec: "zero ⇒
-                // swap disabled") and is what `script/DeployFullSystem.s.sol`
-                // deploys. A bare `pairedAsset.balanceOf` reverts on the
-                // compiler's extcodesize check there, so this hoisted read must
-                // zero-guard exactly like the four other paired reads in this
-                // file (:2919, :2949, :3021, :3048). Without it, EVERY exit
-                // branch reverts in the zero-paired deployment.
-                uint256 pairedBal =
-                    address(pairedAsset) == address(0) ? 0 : pairedAsset.balanceOf(address(this));
-                uint256 available = cdtFree + pairedBal;
-                if (available < stake) revert ExitPayoutShortfall(stake, available);
-
-                if (withdrawAs == WithdrawAs.PROPORTIONAL) {
-                    // Split by actual contract balance ratio, but NEVER dip into
-                    // the senior-refill escrow (C6): the CDT leg is sized from
-                    // the escrow-FREE balance, matching the WithdrawAs.CDT branch
-                    // below. The guard above gives `stake <= available`, hence
-                    // `cdtOut <= cdtFree` — the escrow stays whole.
-                    uint256 cdtOut = (stake * cdtFree) / available;
-                    uint256 pairedOut = stake - cdtOut;
-                    // Defensive: never send more paired than held (floor dust).
-                    if (pairedOut > pairedBal) pairedOut = pairedBal;
-                    if (cdtOut > 0) Tokenfactory.send(cdt, rcpt, cdtOut);
-                    if (pairedOut > 0) Tokenfactory.send(pairedAsset, rcpt, pairedOut);
-                } else if (withdrawAs == WithdrawAs.CDT) {
-                    // Prefer CDT; fallback to paired if insufficient.
-                    // P-19 (2026-07-02): reserve escrow ONLY — stake is a
-                    // denomination-blind value claim on pool balances, so
-                    // other stakers' CDT is legitimately payable here; the
-                    // deposit-alignment gate steers composition back.
-                    // (`totalTrancheStaked` was already decremented by this
-                    // exit's stake above.)
-                    if (cdtFree >= stake) {
-                        Tokenfactory.send(cdt, rcpt, stake);
-                    } else if (pairedBal >= stake) {
-                        // Fallback: send as paired
-                        Tokenfactory.send(pairedAsset, rcpt, stake);
-                    } else {
-                        // [F4 fix] Neither leg alone covers it, but the guard
-                        // proves the pair does. Previously this sent the full
-                        // `stake` in paired regardless and reverted inside the
-                        // ERC20 on insufficient balance — blocking an exit the
-                        // pool could actually honour.
-                        Tokenfactory.send(pairedAsset, rcpt, pairedBal);
-                        Tokenfactory.send(cdt, rcpt, stake - pairedBal);
-                    }
-                } else {
-                    // WithdrawAs.PAIRED: prefer paired; fallback to CDT if insufficient
-                    if (pairedBal >= stake) {
-                        Tokenfactory.send(pairedAsset, rcpt, stake);
-                    } else if (cdtFree >= stake) {
-                        // Fallback: send as CDT, but NEVER dip into the
-                        // senior-refill escrow (C6). Use escrow-free CDT.
-                        Tokenfactory.send(cdt, rcpt, stake);
-                    } else {
-                        // Combine. The guard proves `stake - pairedBal <=
-                        // cdtFree`, so the CDT leg is no longer silently
-                        // truncated to whatever happened to be free.
-                        if (pairedBal > 0) Tokenfactory.send(pairedAsset, rcpt, pairedBal);
-                        Tokenfactory.send(cdt, rcpt, stake - pairedBal);
-                    }
-                }
+                uint256 pairedBalNative = address(pairedAsset) == address(0) ? 0 : _freePairedBalance();
+                (uint256 cdtOut, uint256 pairedOutNative) =
+                    _selectExitPayout(stake, cdtFree, pairedBalNative, withdrawAs);
+                if (cdtOut > 0) Tokenfactory.send(cdt, rcpt, cdtOut);
+                if (pairedOutNative > 0) Tokenfactory.send(pairedAsset, rcpt, pairedOutNative);
+                _assertPairedRevenueBacked();
             }
             // [/STEP 3b]
 
@@ -1859,14 +1824,10 @@ contract Transmuter is
     ///                     false ⇒ vault-internal flow: the retire path is
     ///                     EXEMPT from both the floor and the accumulator
     ///                     (HP-23 — budget is enforced by `retiredOf ≤ drawnOf`).
-    function _transmuteCore(
-        bool cdtIn,
-        uint256 amount,
-        address recipient,
-        bool gated,
-        bool feeExempt,
-        bool publicPath
-    ) internal returns (uint256 received, uint256 fee) {
+    function _transmuteCore(bool cdtIn, uint256 amount, address recipient, bool gated, bool feeExempt, bool publicPath)
+        internal
+        returns (uint256 received, uint256 fee)
+    {
         if (amount == 0) revert InvalidSwapFunds();
         if (address(pairedAsset) == address(0)) revert InvalidSwapFunds();
 
@@ -1889,20 +1850,15 @@ contract Transmuter is
         //          so existing flat-fee behaviour is preserved when no USDC LP
         //          has been swapped in). usage_fee==0 or ≥1.0 are both
         //          error-cases for non-exempt callers (Rust's strict policy).]
-        bool exempt = feeExempt
-            || swapAllowlist[msg.sender]
-            || msg.sender == config.cdp_contract
-            || msg.sender == address(this);
+        bool exempt =
+            feeExempt || swapAllowlist[msg.sender] || msg.sender == config.cdp_contract || msg.sender == address(this);
 
         uint256 effectiveOffered = amount;
         if (!exempt) {
-            uint256 uf = (!cdtIn && publicPath)
-                ? _currentUtilizationFeeWad()
-                : config.usage_fee;
+            uint256 uf = (!cdtIn && publicPath) ? _currentUtilizationFeeWad() : config.usage_fee;
             if (uf == 0) revert UsageFeeZero();
             if (uf >= MembraneConstants.DECIMAL_FRACTIONAL) revert UsageFeeBlocks();
-            // floor multiply
-            fee = (amount * uf) / MembraneConstants.DECIMAL_FRACTIONAL;
+            fee = Math.mulDiv(amount, uf, MembraneConstants.DECIMAL_FRACTIONAL);
             effectiveOffered = amount - fee;
         }
         // [/STEP 2]
@@ -1918,24 +1874,40 @@ contract Transmuter is
         if (!cdtIn && publicPath && cumulativePairedDeposited > 0) {
             // effectiveOffered = amount - fee = USDC entering the transmuter
             if (cumulativePairedSwappedIn + effectiveOffered > cumulativePairedDeposited) {
-                revert ExceedsUsdcLpFloor(
-                    cumulativePairedSwappedIn + effectiveOffered,
-                    cumulativePairedDeposited
-                );
+                revert ExceedsUsdcLpFloor(cumulativePairedSwappedIn + effectiveOffered, cumulativePairedDeposited);
             }
         }
         // [/STEP 2b]
 
-        // [STEP 3: pull funds in the offered denom (Rule 1).]
+        // [STEP 3: establish the single native/canonical conversion boundary.
+        //          CDT input is canonical 18-decimal value; paired input and
+        //          output stay in the token's native units. Canonical CDT dust
+        //          below one native paired unit is left with the caller.]
+        uint256 offeredUsed = amount;
         if (cdtIn) {
-            Tokenfactory.pull(cdt, msg.sender, address(this), amount);
+            received = _canonicalToPaired(effectiveOffered);
+            effectiveOffered = _pairedToCanonical(received);
+            offeredUsed = effectiveOffered + fee;
+            if (received == 0) return (0, 0);
         } else {
-            Tokenfactory.pull(pairedAsset, msg.sender, address(this), amount);
+            received = _pairedToCanonical(effectiveOffered);
+            // Consume the fee plus only the native net amount represented by
+            // `received`. For >18-decimal tokens, any sub-canonical residue
+            // stays with the caller instead of being transferred for zero CDT.
+            effectiveOffered = _canonicalToPaired(received);
+            if (effectiveOffered == 0) return (0, 0);
+            offeredUsed = effectiveOffered + fee;
         }
-        // [/STEP 3]
+
+        // [STEP 3b: pull funds in the offered denom (Rule 1).]
+        if (cdtIn) {
+            Tokenfactory.pull(cdt, msg.sender, address(this), offeredUsed);
+        } else {
+            Tokenfactory.pull(pairedAsset, msg.sender, address(this), offeredUsed);
+        }
+        // [/STEP 3b]
 
         // [STEP 4: 1:1 swap math. We branch on direction.]
-        received = effectiveOffered;
         if (cdtIn) {
             // Offer CDT, receive pairedAsset. We must have enough paired
             // balance on hand to honor the swap.
@@ -1949,7 +1921,7 @@ contract Transmuter is
             // `balanceOf(this)` already excludes it. Subtracting it again would
             // double-count and under-report swap capacity. Do not "fix" this by
             // adding the netting.
-            uint256 pairedBal = pairedAsset.balanceOf(address(this));
+            uint256 pairedBal = _freePairedBalance();
             if (pairedBal < received) revert InsufficientPairedBalance();
         } else {
             // Offer paired, receive CDT. We must have CDT balance.
@@ -1986,6 +1958,7 @@ contract Transmuter is
         // [STEP 5: send the received side to rcpt (Rule 1).]
         if (cdtIn) {
             Tokenfactory.send(pairedAsset, rcpt, received);
+            _assertPairedRevenueBacked();
         } else {
             Tokenfactory.send(cdt, rcpt, received);
         }
@@ -2001,18 +1974,18 @@ contract Transmuter is
                 deployedPairedAsset += received;
             } else {
                 // paired in / CDT out → INFLOW of paired (venue returns).
-                if (amount >= deployedPairedAsset) deployedPairedAsset = 0;
-                else deployedPairedAsset -= amount;
+                if (offeredUsed >= deployedPairedAsset) deployedPairedAsset = 0;
+                else deployedPairedAsset -= offeredUsed;
             }
         }
         // [/STEP 6]
 
         // [STEP 7: append transmute history + roll volume window.]
-        _appendTransmuteSnapshot(cdtIn, amount, received);
+        _appendTransmuteSnapshot(cdtIn, offeredUsed, received);
         _applyVolumeUpdate(
-            cdtIn ? amount : 0, // cdt_swapped
+            cdtIn ? offeredUsed : 0, // cdt_swapped
             cdtIn ? 0 : received, // cdt_received
-            cdtIn ? 0 : amount, // paired_swapped
+            cdtIn ? 0 : offeredUsed, // paired_swapped
             cdtIn ? received : 0 // paired_received
         );
         // [/STEP 7]
@@ -2032,13 +2005,10 @@ contract Transmuter is
         if (address(capController) != address(0)) {
             // Best-effort: a broken CapController must not block swaps.
             // nonReentrant guards re-entry; the CapController only writes to its own ring buffer.
-            try capController.updateOnSwap(
-                cdt.balanceOf(address(this)),
-                cdt.totalSupply()
-            ) {} catch {}
+            try capController.updateOnSwap(cdt.balanceOf(address(this)), cdt.totalSupply()) {} catch {}
         }
 
-        emit Transmuted(msg.sender, rcpt, cdtIn, amount, received, fee);
+        emit Transmuted(msg.sender, rcpt, cdtIn, offeredUsed, received, fee);
     }
 
     // =================================================================
@@ -2052,6 +2022,33 @@ contract Transmuter is
     function setCuratorRegistry(address registry) external onlyOwner {
         if (registry == address(0)) revert ZeroAddress();
         if (curatorRegistry != address(0)) revert RegistryAlreadyWired();
+        // Legacy draw-only registry mocks predate the redemption seam and have
+        // no getter. Treat an absent getter exactly like the supported zero
+        // engine configuration; any returned nonzero engine is fully bound.
+        (bool engineOk, bytes memory engineData) =
+            registry.staticcall(abi.encodeCall(ICuratorRegistryMin.redemptionEngine, ()));
+        address engine = engineOk && engineData.length >= 32 ? abi.decode(engineData, (address)) : address(0);
+        if (engine != address(0)) {
+            if (engine.code.length == 0) revert InvalidRedemptionEngine(engine);
+            IRedemptionEngine bound = IRedemptionEngine(engine);
+            address actualAsset = bound.servedAsset();
+            if (actualAsset != address(pairedAsset)) {
+                revert RedemptionEngineAssetMismatch(address(pairedAsset), actualAsset);
+            }
+            uint8 actualDecimals = bound.servedAssetDecimals();
+            if (actualDecimals != pairedAssetDecimals) {
+                revert RedemptionEngineDecimalsMismatch(pairedAssetDecimals, actualDecimals);
+            }
+            uint256 actualScale = bound.pairedScale();
+            if (actualScale != pairedScale) {
+                revert RedemptionEngineScaleMismatch(pairedScale, actualScale);
+            }
+            address actualTransmuter = bound.transmuter();
+            if (actualTransmuter != address(this)) {
+                revert RedemptionEngineTransmuterMismatch(address(this), actualTransmuter);
+            }
+            redemptionEngine = engine;
+        }
         curatorRegistry = registry;
         emit CuratorRegistrySet(registry);
     }
@@ -2094,7 +2091,7 @@ contract Transmuter is
         // points flow through the tithe-ledger flush instead (wiring ruling
         // 2026-08-23 -- the ledger owns sacrifice only).
         uint256 basis = costBasis[user][asset][junior];
-        uint256 basisOut = vtBefore == 0 ? 0 : (basis * vtExited) / vtBefore;
+        uint256 basisOut = vtBefore == 0 ? 0 : MembraneMath.mulRatio(basis, vtExited, vtBefore);
         costBasis[user][asset][junior] = basis - basisOut;
 
         if (skipAward) return;
@@ -2131,12 +2128,11 @@ contract Transmuter is
             if (fee > remaining) fee = remaining;
             ratioUsed += fee;
             if (fee != 0) {
-                uint256 affPts =
-                    MembraneMath.mulRatio(realized, fee, MembraneConstants.DECIMAL_FRACTIONAL);
+                uint256 affPts = MembraneMath.mulRatio(realized, fee, MembraneConstants.DECIMAL_FRACTIONAL);
                 if (affPts != 0) {
-                    try IPointsAwardable(pts).awardAffiliateFee(
-                        list[i].affiliate_address, affPts, PointsSystem.Class.Lender
-                    ) {} catch {}
+                    try IPointsAwardable(pts)
+                        .awardAffiliateFee(list[i].affiliate_address, affPts, PointsSystem.Class.Lender) {}
+                        catch {}
                 }
             }
             if (ratioUsed >= MembraneConstants.DECIMAL_FRACTIONAL) break;
@@ -2150,6 +2146,18 @@ contract Transmuter is
     function setSacrificeLedger(address ledger_) external onlyOwner {
         if (ledger_ == address(0)) revert ZeroAddress();
         if (sacrificeLedger != address(0)) revert RegistryAlreadyWired();
+        // The ledger owns the canonical share-time history from the first
+        // share mutation. Late wiring would make pre-existing lender ownership
+        // impossible to reconstruct exactly, so fail before accepting it.
+        if (totalTrancheStaked != 0) revert ExistingTrancheStake(totalTrancheStaked);
+        if (trancheHistoryStarted) revert TrancheHistoryAlreadyStarted();
+        if (ledger_.code.length == 0) revert InvalidSacrificeLedger(ledger_);
+        (bool ok, bytes memory result) = ledger_.staticcall(abi.encodeCall(ISacrificeLedger.transmuter, ()));
+        if (!ok || result.length != 32) revert InvalidSacrificeLedger(ledger_);
+        address bound = abi.decode(result, (address));
+        if (bound != address(this)) {
+            revert SacrificeLedgerBindingMismatch(ledger_, address(this), bound);
+        }
         sacrificeLedger = ledger_;
         emit SacrificeLedgerSet(ledger_);
     }
@@ -2177,9 +2185,7 @@ contract Transmuter is
     ///      debt can neither cross tranche ledgers nor stay behind on a
     ///      shrunken position without resurrecting the negative-claim
     ///      clamp). No-op while the ledger is unwired.
-    function _touchLedgerForUpdate(address user, bytes32 asset, bool junior, bool isRemove)
-        internal
-    {
+    function _touchLedgerForUpdate(address user, bytes32 asset, bool junior, bool isRemove) internal {
         address led = sacrificeLedger;
         if (led == address(0)) return;
         (uint256 fl, uint256 dReal,) = ISacrificeLedger(led).onTouch(user, asset, junior);
@@ -2215,9 +2221,7 @@ contract Transmuter is
         if (led == address(0)) {
             stakeValue = (vt * ts.total_staked) / ts.vault_token_supply;
         } else {
-            (stakeValue,) = ISacrificeLedger(led).claimOf(
-                user, asset, junior, ts.total_staked, ts.vault_token_supply
-            );
+            (stakeValue,) = ISacrificeLedger(led).claimOf(user, asset, junior, ts.total_staked, ts.vault_token_supply);
         }
     }
 
@@ -2231,17 +2235,45 @@ contract Transmuter is
     ///         `InsufficientPairedBalance` on shortfall (the vault checks
     ///         first). `drawnOf[vault]` grows by the CDT converted; profits
     ///         never decrease it (HP-23).
-    function drawForVault(uint256 cdtIn)
-        external
-        nonReentrant
-        returns (uint256 usdcOut)
-    {
-        _requireListedVault();
+    function drawForVault(uint256 cdtIn) external nonReentrant returns (uint256 usdcOut) {
+        // The paired token's native decimals define the amount this draw can
+        // actually deliver. Canonical CDT dust below one paired atom remains
+        // with the vault and therefore creates no Transmuter exposure.
+        uint256 canonicalDrawn = _pairedToCanonical(_canonicalToPaired(cdtIn));
+        uint256 drawnAfter = drawnOf[msg.sender] + canonicalDrawn;
+        uint256 closed = retiredOf[msg.sender] + redeemedOf[msg.sender];
+        uint256 postDrawExposure = drawnAfter - closed;
+
+        // Registry observes the proposed exposure before coverage so the first
+        // draw receives its B=1 bootstrap rate. Any later failure rolls this
+        // checkpoint back with the surrounding transaction.
+        _requireListedVault(true, postDrawExposure);
         // cdtIn=true swap: vault transfers CDT in, receives USDC. gated=false
         // (registry-authorized), feeExempt=true, publicPath=false.
         (usdcOut,) = _transmuteCore(true, cdtIn, msg.sender, false, true, false);
-        drawnOf[msg.sender] += usdcOut; // 1:1, fee-exempt ⇒ usdcOut == CDT converted
-        emit VaultDrawn(msg.sender, cdtIn, usdcOut, drawnOf[msg.sender]);
+        drawnOf[msg.sender] = drawnAfter;
+        emit VaultDrawn(msg.sender, canonicalDrawn, usdcOut, drawnAfter);
+    }
+
+    /// @notice Fresh-mint carry ingress. The Cdp is the sole caller and `vault`
+    ///      is both the fixed paired-output destination and exposure key. Full
+    ///      post-draw bond/bridge/phi coverage is checked before CDT is pulled
+    ///      or paired value leaves this contract.
+    function drawCarryForVault(address vault, uint256 cdtIn)
+        external
+        onlyCdp
+        nonReentrant
+        returns (uint256 pairedOut)
+    {
+        uint256 canonicalDrawn = _pairedToCanonical(_canonicalToPaired(cdtIn));
+        if (canonicalDrawn != cdtIn || canonicalDrawn == 0) revert InvalidSwapFunds();
+        uint256 drawnAfter = drawnOf[vault] + canonicalDrawn;
+        uint256 closed = retiredOf[vault] + redeemedOf[vault];
+        uint256 postDrawExposure = drawnAfter - closed;
+        _requireListedVaultFor(vault, true, postDrawExposure);
+        (pairedOut,) = _transmuteCore(true, cdtIn, vault, false, true, false);
+        drawnOf[vault] = drawnAfter;
+        emit VaultDrawn(vault, canonicalDrawn, pairedOut, drawnAfter);
     }
 
     /// @inheritdoc ITransmuterDrawTracker
@@ -2251,25 +2283,212 @@ contract Transmuter is
     ///         Fee-exempt AND exempt from the STEP-2b monotone LP floor +
     ///         accumulator (vault-internal debt-retirement flow); the public
     ///         !cdtIn path keeps both.
-    function retireForVault(uint256 usdcIn)
-        external
-        nonReentrant
-        returns (uint256 cdtOut)
-    {
-        _requireListedVault();
-        uint256 retiredAfter = retiredOf[msg.sender] + usdcIn;
-        if (retiredAfter > drawnOf[msg.sender]) {
-            revert RetireExceedsBudget(retiredAfter, drawnOf[msg.sender]);
+    function retireForVault(uint256 usdcIn) external nonReentrant returns (uint256 cdtOut) {
+        _requireListedVault(false, 0);
+        uint256 canonicalRetired = _pairedToCanonical(usdcIn);
+        uint256 retiredAfter = retiredOf[msg.sender] + canonicalRetired;
+        uint256 redeemed = redeemedOf[msg.sender];
+        uint256 drawn = drawnOf[msg.sender];
+        if (redeemed > drawn || retiredAfter > drawn - redeemed) {
+            uint256 closedAfter =
+                retiredAfter > type(uint256).max - redeemed ? type(uint256).max : retiredAfter + redeemed;
+            revert RetireExceedsBudget(closedAfter, drawnOf[msg.sender]);
         }
         // !cdtIn swap: vault transfers USDC in, receives CDT. feeExempt=true,
         // publicPath=false ⇒ no floor, no accumulator increment.
         (cdtOut,) = _transmuteCore(false, usdcIn, msg.sender, false, true, false);
         retiredOf[msg.sender] = retiredAfter;
         // Per-call invariant (HP-23): a vault never retires more than it drew.
-        if (retiredOf[msg.sender] > drawnOf[msg.sender]) {
+        if (retiredOf[msg.sender] > drawnOf[msg.sender] - redeemedOf[msg.sender]) {
             revert InvariantViolation_RetireGtDraw(msg.sender);
         }
+        _syncRedemptionExposure(msg.sender);
         emit VaultRetired(msg.sender, usdcIn, cdtOut, retiredAfter);
+    }
+
+    /// @inheritdoc ITransmuterDrawTracker
+    /// @dev Liquidation recall may recover more paired value than the vault's
+    ///      remaining draw exposure. That unencumbered remainder still needs a
+    ///      trusted paired→CDT conversion, but must not increase `retiredOf`.
+    ///      Like retirement, this path is fee-free and does not consume the
+    ///      public utilization accumulator.
+    function convertRecallForVault(uint256 pairedIn) external nonReentrant returns (uint256 cdtOut) {
+        _requireListedVault(false, 0);
+        address primaryFactory = ICuratorRegistryMin(curatorRegistry).vaultFactory();
+        if (!ICuratorVaultFactoryMin(primaryFactory).isFactoryVault(msg.sender)) {
+            revert NotPrimaryCuratorVault(msg.sender);
+        }
+        (cdtOut,) = _transmuteCore(false, pairedIn, msg.sender, false, true, false);
+    }
+
+    /// @notice Redeem up to `vtAmount` of the caller's internal tranche shares
+    ///         for the paired asset through the curator redemption ladder.
+    /// @dev Wallet CDT is never accepted as authority. The caller's native
+    ///      `userTranches` balance and the same onboarding/intent gates as
+    ///      `exitVault` authorize the request. CDT is fronted only from the
+    ///      escrow-free Transmuter balance; the engine returns any unserved
+    ///      amount before this function burns the exact share value served.
+    function redeemTrancheShares(
+        bytes32 asset,
+        bool junior,
+        uint256 vtAmount,
+        address recipient,
+        uint256 minPairedOut,
+        uint256 maxVaults
+    ) external nonReentrant returns (uint256 pairedOut, uint256 sharesBurned, uint256) {
+        if (vtAmount == 0) revert ZeroAmount();
+        _requireValidCollateralAsset(asset);
+
+        address user = msg.sender;
+        uint256 userBal = userTranches[user][asset][junior];
+        if (vtAmount > userBal) revert InsufficientShares(vtAmount, userBal);
+
+        // Preserve the hard onboarding gate before any external value move.
+        // The exact intent budget is consumed only after service reveals the
+        // exact shares that will be burned, so a partial fill preserves the
+        // unserved shares and their remaining exit authorization.
+        _requireExitPermitted(user, asset, junior, vtAmount);
+
+        TrancheState storage ts = trancheStates[asset][junior];
+        uint256 supply = ts.vault_token_supply;
+        uint256 staked = ts.total_staked;
+        if (supply == 0 || staked == 0 || userBal == 0) {
+            if (minPairedOut != 0) revert RedemptionSlippageExceeded(0, minPairedOut);
+            return (0, 0, 0);
+        }
+
+        // A partial share request owns the same fraction of the user's full
+        // net claim. This bound guarantees the later ceil-rounded inverse
+        // burn cannot exceed `vtAmount`, including sacrifice-tithe debt.
+        uint256 fullClaim = userStakeCdt(user, asset, junior);
+        uint256 routeAmount = MembraneMath.mulRatio(fullClaim, vtAmount, userBal);
+
+        uint256 cdtBal = cdt.balanceOf(address(this));
+        uint256 freeCdt = cdtBal > seniorRefillEscrow ? cdtBal - seniorRefillEscrow : 0;
+        if (routeAmount > freeCdt) routeAmount = freeCdt;
+        if (routeAmount == 0) {
+            if (minPairedOut != 0) revert RedemptionSlippageExceeded(0, minPairedOut);
+            return (0, 0, 0);
+        }
+
+        address engine = redemptionEngine;
+        if (engine == address(0)) revert NotWired();
+
+        uint256 beforeCdt = cdtBal;
+        cdt.forceApprove(engine, routeAmount);
+        uint256 canonicalServed;
+        uint256 unused;
+        (pairedOut, canonicalServed, unused) = IRedemptionEngine(engine)
+            .routeRedemption(recipient == address(0) ? user : recipient, routeAmount, minPairedOut, maxVaults);
+        cdt.forceApprove(engine, 0);
+
+        if (canonicalServed > routeAmount || unused != routeAmount - canonicalServed) {
+            revert RedemptionAccountingMismatch(routeAmount, canonicalServed, unused);
+        }
+        if (
+            !DecimalNormalizer.isCanonicalRepresentable(pairedOut, pairedAssetDecimals)
+                || canonicalServed
+                    != DecimalNormalizer.toCanonical(pairedOut, pairedAssetDecimals, Math.Rounding.Floor)
+        ) {
+            revert RedemptionAccountingMismatch(routeAmount, canonicalServed, unused);
+        }
+        uint256 afterCdt = cdt.balanceOf(address(this));
+        if (afterCdt < beforeCdt - canonicalServed) {
+            revert RedemptionAccountingMismatch(routeAmount, canonicalServed, unused);
+        }
+        if (canonicalServed == 0) return (0, 0, 0);
+
+        _snapshotRateAssurance(asset, junior, ts);
+        if (!junior) _materializeSeniorSnapshots(user, asset);
+        // Snapshot materialization does not alter shares today, but re-read so
+        // the ordering remains safe if that implementation evolves.
+        userBal = userTranches[user][asset][junior];
+
+        bool skipAward;
+        address led = sacrificeLedger;
+        if (led != address(0)) {
+            (bool ok, uint256 vtBurn, uint256 net, uint256 fl, bool wasSac) =
+                ISacrificeLedger(led).onDrawShares(user, asset, junior, canonicalServed, staked, supply);
+            _flushPoints(user, fl);
+            if (!ok || canonicalServed > net) {
+                revert RedemptionAccountingMismatch(routeAmount, canonicalServed, unused);
+            }
+            sharesBurned = vtBurn;
+            skipAward = wasSac;
+        } else {
+            sharesBurned = Math.mulDiv(canonicalServed, supply, staked, Math.Rounding.Ceil);
+        }
+
+        if (sharesBurned > vtAmount || sharesBurned > userBal) {
+            revert RedemptionBurnExceedsRequested(sharesBurned, vtAmount);
+        }
+
+        // Match exitVault's authorization semantics, but consume only the
+        // share amount actually leaving after a partial curator fill.
+        _requireIntentCovered(user, asset, junior, sharesBurned);
+
+        userTranches[user][asset][junior] = userBal - sharesBurned;
+        ts.vault_token_supply = supply - sharesBurned;
+        ts.total_staked = staked - canonicalServed;
+        totalTrancheStaked -= canonicalServed;
+
+        _realizeAppreciation(user, asset, junior, sharesBurned, userBal, canonicalServed, skipAward);
+
+        {
+            uint256 previousTotal = totalTrancheStaked + canonicalServed;
+            if (previousTotal > 0) {
+                uint256 cdtReduction = MembraneMath.mulRatio(canonicalServed, cdtSideTotal, previousTotal);
+                cdtSideTotal = cdtSideTotal > cdtReduction ? cdtSideTotal - cdtReduction : 0;
+                uint256 pairedReduction = canonicalServed > cdtReduction ? canonicalServed - cdtReduction : 0;
+                pairedSideTotal = pairedSideTotal > pairedReduction ? pairedSideTotal - pairedReduction : 0;
+            }
+            uint256 base = userPrincipalBase[user];
+            userPrincipalBase[user] = canonicalServed > base ? 0 : base - canonicalServed;
+        }
+
+        if (!junior && userTranches[user][asset][false] == 0) {
+            delete seniorJoinedAtEpoch[asset][user];
+        }
+
+        _assertRateNonDecreasing(asset, junior);
+        emit TrancheSharesRedeemed(
+            user, recipient == address(0) ? user : recipient, asset, junior, sharesBurned, pairedOut
+        );
+        return (pairedOut, sharesBurned, canonicalServed);
+    }
+
+    /// @notice Close curator-vault exposure for paired assets actually served
+    ///         to an authenticated share redemption. Auth is the immutable
+    ///         engine stored by the set-once curator registry.
+    /// @dev Intentionally not `nonReentrant`: the engine calls back while
+    ///      `redeemTrancheShares` holds the guard. The single trusted caller
+    ///      can only increase this bounded monotone ledger.
+    function recordVaultRedemption(address vault, uint256 amount) external {
+        address engine = redemptionEngine;
+        if (engine == address(0)) revert NotWired();
+        if (msg.sender != engine) {
+            revert NotRedemptionEngine();
+        }
+        if (amount == 0) revert ZeroAmount();
+
+        uint256 redeemedAfter = redeemedOf[vault] + amount;
+        uint256 closeAfter = retiredOf[vault] + redeemedAfter;
+        uint256 drawn = drawnOf[vault];
+        if (closeAfter > drawn) revert RedemptionExceedsExposure(closeAfter, drawn);
+        redeemedOf[vault] = redeemedAfter;
+        _syncRedemptionExposure(vault);
+        emit VaultRedemptionRecorded(vault, amount, redeemedAfter);
+    }
+
+    /// @notice Live curator use of Transmuter paired-asset liquidity.
+    function liveVaultExposure(address vault) external view override returns (uint256) {
+        return _liveVaultExposure(vault);
+    }
+
+    function _liveVaultExposure(address vault) internal view returns (uint256) {
+        uint256 drawn = drawnOf[vault];
+        uint256 closed = retiredOf[vault] + redeemedOf[vault];
+        return drawn > closed ? drawn - closed : 0;
     }
 
     /// @inheritdoc ITransmuterDrawTracker
@@ -2300,12 +2519,41 @@ contract Transmuter is
     }
 
     /// @dev W4 auth helper: caller must be a wired-and-listed curator vault.
-    function _requireListedVault() internal view {
+    function _requireListedVault(bool requireRedemptionCapable, uint256 postDrawExposure) internal {
+        _requireListedVaultFor(msg.sender, requireRedemptionCapable, postDrawExposure);
+    }
+
+    function _requireListedVaultFor(address vault, bool requireRedemptionCapable, uint256 postDrawExposure)
+        internal
+    {
         address reg = curatorRegistry;
         if (reg == address(0)) revert NotWired();
-        if (!ICuratorRegistryMin(reg).isListed(msg.sender)) {
-            revert NotListedVault(msg.sender);
+        if (!ICuratorRegistryMin(reg).isListed(vault)) {
+            revert NotListedVault(vault);
         }
+        if (requireRedemptionCapable && !ICuratorRegistryMin(reg).redemptionExposed(vault)) {
+            revert VaultNotRedemptionCapable(vault);
+        }
+        if (requireRedemptionCapable) {
+            uint256 owed = ICuratorRegistryMin(reg).owedPhi(vault);
+            if (owed != 0) revert OutstandingPhi(vault, owed);
+            // This proposed-state callback must precede coverage enforcement:
+            // Registry bootstraps a first exposure at avoidance and computes
+            // the bridge floor from `postDrawExposure`. A failed coverage
+            // check or token movement reverts the checkpoint atomically.
+            ICuratorRegistryMin(reg).syncRedemptionExposure(vault, postDrawExposure);
+            address escrow = ICuratorRegistryMin(reg).curatorBondEscrow(vault);
+            if (escrow == address(0)) revert MissingCuratorBondEscrow(vault);
+            if (escrow.code.length == 0) revert InvalidCuratorBondEscrow(vault, escrow);
+            uint256 tracked = ICuratorRegistryMin(reg).trackedAum(vault);
+            ICuratorBondEscrow(escrow).enforceCoverage(tracked, postDrawExposure);
+        }
+    }
+
+    /// @dev Hard callback: failure reverts the surrounding token movement and
+    ///      authoritative ledger write, so Registry weight cannot drift.
+    function _syncRedemptionExposure(address vault) internal {
+        ICuratorRegistryMin(curatorRegistry).syncRedemptionExposure(vault, _liveVaultExposure(vault));
     }
 
     // =================================================================
@@ -2362,9 +2610,7 @@ contract Transmuter is
     ///         fill or a cross-leg patch touched it. The registry clamps every
     ///         fill to the pot's `usableCdt × 80%` on top, so the election is a
     ///         NOTIONAL commitment — never an overstatement of real backing.
-    function toggleLqBid(bytes32 trancheAsset, bool junior, bytes32 queueAsset, uint256 tier, uint256 amount)
-        external
-    {
+    function toggleLqBid(bytes32 trancheAsset, bool junior, bytes32 queueAsset, uint256 tier, uint256 amount) external {
         if (amount == 0) revert ZeroAmount();
         address queue = liquidationConsumer;
         if (lqRegistry == address(0) || queue == address(0)) revert NotWired();
@@ -2420,12 +2666,11 @@ contract Transmuter is
         // ("understatement is safe; overstatement is queue insolvency").
         address led = sacrificeLedger;
         if (led != address(0)) {
-            (uint256 claim,) = ISacrificeLedger(led).claimOf(
-                user, asset, junior, ts.total_staked, ts.vault_token_supply
-            );
+            (uint256 claim,) =
+                ISacrificeLedger(led).claimOf(user, asset, junior, ts.total_staked, ts.vault_token_supply);
             return claim;
         }
-        return (userTranches[user][asset][junior] * ts.total_staked) / ts.vault_token_supply;
+        return MembraneMath.mulRatio(userTranches[user][asset][junior], ts.total_staked, ts.vault_token_supply);
     }
 
     /// @notice W6 Stage 3 (OWNER-CORRECTED 2026-07-22) — the LiquidationQueue
@@ -2522,8 +2767,8 @@ contract Transmuter is
         {
             address led = sacrificeLedger;
             if (led != address(0)) {
-                (, uint256 vtB, uint256 net, uint256 fl, bool wasSac) = ISacrificeLedger(led)
-                    .onDrawShares(user, asset, junior, drawn, staked, supply);
+                (, uint256 vtB, uint256 net, uint256 fl, bool wasSac) =
+                    ISacrificeLedger(led).onDrawShares(user, asset, junior, drawn, staked, supply);
                 _flushPoints(user, fl);
                 if (net == 0) return 0;
                 if (drawn > net) drawn = net; // net-claim clamp (mirrors legacy userBal clamp)
@@ -2591,10 +2836,7 @@ contract Transmuter is
     ///         range; EVM has no efficient iteration so we accept the
     ///         tuple-list as input. Caller must enumerate via the
     ///         (off-chain) tranche registry.
-    function distributeSwapFees(bytes32[] calldata assets, bool[] calldata juniors)
-        external
-        nonReentrant
-    {
+    function distributeSwapFees(bytes32[] calldata assets, bool[] calldata juniors) external nonReentrant {
         if (assets.length != juniors.length) revert WindowMalformed();
         // REMEDIATION (SEV-1, permissionless pot annihilation): two EMPTY
         // arrays satisfied the only shape check above, skipped BOTH early
@@ -2679,9 +2921,7 @@ contract Transmuter is
 
             // Tithe-ledger yield hook (same semantics as addRevenue).
             if (sacrificeLedger != address(0)) {
-                ISacrificeLedger(sacrificeLedger).onYield(
-                    assets[i], juniors[i], share, ts.vault_token_supply
-                );
+                ISacrificeLedger(sacrificeLedger).onYield(assets[i], juniors[i], share, ts.vault_token_supply);
             }
             ts.total_staked += share;
             totalTrancheStaked += share;
@@ -2724,9 +2964,7 @@ contract Transmuter is
         // Tithe-ledger yield hook BEFORE the stake bump (dY = R/S uses the
         // unchanged supply; T is read by the ledger only at touches).
         if (sacrificeLedger != address(0)) {
-            ISacrificeLedger(sacrificeLedger).onYield(
-                asset, junior, amount, ts.vault_token_supply
-            );
+            ISacrificeLedger(sacrificeLedger).onYield(asset, junior, amount, ts.vault_token_supply);
         }
         ts.total_staked += amount;
         totalTrancheStaked += amount;
@@ -2734,6 +2972,24 @@ contract Transmuter is
 
         // Rate goes UP (more stake / same supply); assertion trivially holds.
         _assertRateNonDecreasing(asset, junior);
+    }
+
+    /// @notice Accept fee-free paired-asset revenue from RevenueDistributor.
+    /// @dev `amount` is denominated in the paired token's native units. This is
+    ///      custody only: allocation to junior/senior tranches is intentionally
+    ///      deferred until the lender-bridge economics are specified.
+    function acceptPairedRevenue(uint256 amount) external onlyRevenueDistributor {
+        if (amount == 0) revert ZeroAmount();
+        if (address(pairedAsset) == address(0)) revert NotWired();
+
+        uint256 balanceBefore = pairedAsset.balanceOf(address(this));
+        Tokenfactory.pull(pairedAsset, msg.sender, address(this), amount);
+        uint256 received = pairedAsset.balanceOf(address(this)) - balanceBefore;
+        if (received != amount) revert PairedTransferMismatch(amount, received);
+
+        unallocatedPairedRevenue += received;
+        _assertPairedRevenueBacked();
+        emit PairedRevenueAccepted(msg.sender, received, unallocatedPairedRevenue);
     }
 
     // =================================================================
@@ -2771,10 +3027,7 @@ contract Transmuter is
     /// @param asset       Tranche asset to debit.
     /// @param junior      true ⇒ debit junior tranche, false ⇒ senior tranche.
     /// @param cdtAmount   CDT-equivalent stake to consume from the user's tranche.
-    function repayUserDebt(uint256 positionId, bytes32 asset, bool junior, uint256 cdtAmount)
-        external
-        nonReentrant
-    {
+    function repayUserDebt(uint256 positionId, bytes32 asset, bool junior, uint256 cdtAmount) external nonReentrant {
         // [STEP 1: input validation + ghost-asset gate.]
         if (cdtAmount == 0) revert ZeroAmount();
         _requireValidCollateralAsset(asset);
@@ -2818,16 +3071,13 @@ contract Transmuter is
             address led = sacrificeLedger;
             if (led != address(0)) {
                 (, uint256 vtB, uint256 net, uint256 fl, bool wasSac) = ISacrificeLedger(led)
-                    .onDrawShares(
-                        msg.sender, asset, junior, cdtAmount, ts.total_staked, ts.vault_token_supply
-                    );
+                    .onDrawShares(msg.sender, asset, junior, cdtAmount, ts.total_staked, ts.vault_token_supply);
                 _flushPoints(msg.sender, fl);
                 if (cdtAmount > net) revert RepayExceedsUserStake(cdtAmount, net);
                 sharesToBurn = vtB;
                 skipAward = wasSac;
             } else {
-                sharesToBurn = (cdtAmount * ts.vault_token_supply + ts.total_staked - 1)
-                    / ts.total_staked;
+                sharesToBurn = (cdtAmount * ts.vault_token_supply + ts.total_staked - 1) / ts.total_staked;
             }
         }
         if (sharesToBurn > userBal) {
@@ -2968,13 +3218,10 @@ contract Transmuter is
     /// @param asset     Tranche asset.
     /// @param junior    true ⇒ junior side, false ⇒ senior side.
     /// @param vtAmount  Vault token (share) count to move.
-    function transferDepositOwnership(
-        address fromUser,
-        address toUser,
-        bytes32 asset,
-        bool junior,
-        uint256 vtAmount
-    ) external nonReentrant {
+    function transferDepositOwnership(address fromUser, address toUser, bytes32 asset, bool junior, uint256 vtAmount)
+        external
+        nonReentrant
+    {
         // [STEP 1: auth + input validation.]
         if (msg.sender != fromUser) revert NotDepositOwner();
         if (toUser == address(0)) revert NotDepositOwner();
@@ -3010,8 +3257,7 @@ contract Transmuter is
         {
             address led = sacrificeLedger;
             if (led != address(0)) {
-                (uint256 flF, uint256 flT) =
-                    ISacrificeLedger(led).onTransfer(fromUser, toUser, asset, junior, vtAmount);
+                (uint256 flF, uint256 flT) = ISacrificeLedger(led).onTransfer(fromUser, toUser, asset, junior, vtAmount);
                 _flushPoints(fromUser, flF);
                 _flushPoints(toUser, flT);
             }
@@ -3022,19 +3268,14 @@ contract Transmuter is
         userTranches[toUser][asset][junior] += vtAmount;
         // Authoritative mirror sync (post-touch, anchors fresh).
         if (sacrificeLedger != address(0)) {
-            ISacrificeLedger(sacrificeLedger).onVtSet(
-                fromUser, asset, junior, userTranches[fromUser][asset][junior]
-            );
-            ISacrificeLedger(sacrificeLedger).onVtSet(
-                toUser, asset, junior, userTranches[toUser][asset][junior]
-            );
+            ISacrificeLedger(sacrificeLedger).onVtSet(fromUser, asset, junior, userTranches[fromUser][asset][junior]);
+            ISacrificeLedger(sacrificeLedger).onVtSet(toUser, asset, junior, userTranches[toUser][asset][junior]);
         }
         // Cost basis follows the transferred shares (proportional, floor) so
         // realized appreciation stays conserved across the ownership move —
         // no realization here (a transfer is not an exit). POINTS ONLY.
         {
-            uint256 basisMoved =
-                fromBal == 0 ? 0 : (costBasis[fromUser][asset][junior] * vtAmount) / fromBal;
+            uint256 basisMoved = fromBal == 0 ? 0 : (costBasis[fromUser][asset][junior] * vtAmount) / fromBal;
             costBasis[fromUser][asset][junior] -= basisMoved;
             costBasis[toUser][asset][junior] += basisMoved;
         }
@@ -3171,9 +3412,8 @@ contract Transmuter is
             }
             userTranches[user][removeAssets[i]][removeJunior[i]] = userBal - removeAmounts[i];
             {
-                uint256 rb = userBal == 0
-                    ? 0
-                    : (costBasis[user][removeAssets[i]][removeJunior[i]] * removeAmounts[i]) / userBal;
+                uint256 rb =
+                    userBal == 0 ? 0 : (costBasis[user][removeAssets[i]][removeJunior[i]] * removeAmounts[i]) / userBal;
                 costBasis[user][removeAssets[i]][removeJunior[i]] -= rb;
                 movedBasis += rb;
             }
@@ -3186,9 +3426,9 @@ contract Transmuter is
                 ts.vault_token_supply = 0;
             }
             // T-10: if senior fully exited, reset join-epoch.
-            if (!removeJunior[i]
-                && userTranches[user][removeAssets[i]][false] == 0
-                && seniorJoinedAtEpoch[removeAssets[i]][user] != 0
+            if (
+                !removeJunior[i] && userTranches[user][removeAssets[i]][false] == 0
+                    && seniorJoinedAtEpoch[removeAssets[i]][user] != 0
             ) {
                 delete seniorJoinedAtEpoch[removeAssets[i]][user];
             }
@@ -3201,8 +3441,7 @@ contract Transmuter is
             // Redistribute the removed basis by share weight (net-zero
             // enforces `added == removed`, so `removed` is the add-side total).
             if (removed != 0) {
-                costBasis[user][addAssets[i]][addJunior[i]] +=
-                    (movedBasis * addAmounts[i]) / removed;
+                costBasis[user][addAssets[i]][addJunior[i]] += (movedBasis * addAmounts[i]) / removed;
             }
             if (!addJunior[i]) {
                 uint256 currentEpoch = epochId[addAssets[i]];
@@ -3216,16 +3455,14 @@ contract Transmuter is
         // (post-touch, anchors fresh).
         if (sacrificeLedger != address(0)) {
             for (uint256 i = 0; i < addAssets.length; i++) {
-                ISacrificeLedger(sacrificeLedger).onVtSet(
-                    user, addAssets[i], addJunior[i],
-                    userTranches[user][addAssets[i]][addJunior[i]]
-                );
+                ISacrificeLedger(sacrificeLedger)
+                    .onVtSet(user, addAssets[i], addJunior[i], userTranches[user][addAssets[i]][addJunior[i]]);
             }
             for (uint256 i = 0; i < removeAssets.length; i++) {
-                ISacrificeLedger(sacrificeLedger).onVtSet(
-                    user, removeAssets[i], removeJunior[i],
-                    userTranches[user][removeAssets[i]][removeJunior[i]]
-                );
+                ISacrificeLedger(sacrificeLedger)
+                    .onVtSet(
+                        user, removeAssets[i], removeJunior[i], userTranches[user][removeAssets[i]][removeJunior[i]]
+                    );
             }
         }
         // [/STEP 3]
@@ -3361,10 +3598,7 @@ contract Transmuter is
     ///         `updateOperationalConfig`, not Cat-A): worst-case abuse is
     ///         deposit griefing (blocking entries), never extraction —
     ///         swaps/exits are unaffected by these fields.
-    function setCompositionTarget(uint256 newTargetRatio, uint256 newLeeway)
-        external
-        onlyOwner
-    {
+    function setCompositionTarget(uint256 newTargetRatio, uint256 newLeeway) external onlyOwner {
         if (newTargetRatio > MembraneConstants.DECIMAL_FRACTIONAL) revert RatioAboveOne();
         if (newLeeway > MembraneConstants.DECIMAL_FRACTIONAL) revert RatioAboveOne();
         cdtTargetRatio = newTargetRatio;
@@ -3427,7 +3661,7 @@ contract Transmuter is
         // Numerator = total deposit value held by the contract.
         uint256 cdtBal = cdt.balanceOf(address(this));
         cdtBal = cdtBal > seniorRefillEscrow ? cdtBal - seniorRefillEscrow : 0;
-        uint256 pairedBal = address(pairedAsset) == address(0) ? 0 : pairedAsset.balanceOf(address(this));
+        uint256 pairedBal = address(pairedAsset) == address(0) ? 0 : _pairedToCanonical(_freePairedBalance());
         num = cdtBal + pairedBal;
 
         uint256 conversionRate;
@@ -3446,18 +3680,13 @@ contract Transmuter is
     /// @notice Vault aggregates consumed by Acquisition's dynamic bump-rate
     ///         cap gate. Mirrors the two fields of Rust `VaultInfo` that the
     ///         acquisition crank reads: `total_deposit_value` and
-    ///         `paired_asset_balance`. Utilization (1 - paired/total) is
-    ///         computed by the caller.
+    ///         `paired_asset_balance`. Both values are canonical 18-decimal
+    ///         value units, so utilization is dimensionally consistent.
     /// @dev    `totalDepositValue` uses `totalTrancheStaked` (the same
     ///         stand-in `addToRateHistory` uses for `total_deposit_value`).
-    function vaultInfoForAcquisition()
-        external
-        view
-        returns (uint256 totalDepositValue, uint256 pairedAssetBalance)
-    {
+    function vaultInfoForAcquisition() external view returns (uint256 totalDepositValue, uint256 pairedAssetBalance) {
         totalDepositValue = totalTrancheStaked;
-        pairedAssetBalance =
-            address(pairedAsset) == address(0) ? 0 : pairedAsset.balanceOf(address(this));
+        pairedAssetBalance = address(pairedAsset) == address(0) ? 0 : _pairedToCanonical(_freePairedBalance());
     }
 
     /// @notice Permissionless: roll the current volume window into history
@@ -3529,12 +3758,12 @@ contract Transmuter is
     function _effectiveCdtTargetRatio() internal view returns (uint256) {
         uint256 target = cdtTargetRatio;
         uint256 total = cdt.balanceOf(address(this))
-            + (address(pairedAsset) == address(0) ? 0 : pairedAsset.balanceOf(address(this)));
+            + (address(pairedAsset) == address(0) ? 0 : _pairedToCanonical(_freePairedBalance()));
         uint256 acq = acquisitionDepositTotalValue;
         total = total > acq ? total - acq : 0;
         if (total == 0) return target;
         uint256 minTarget =
-            (deployedPairedAsset * MembraneConstants.DECIMAL_FRACTIONAL) / total;
+            MembraneMath.mulRatio(_pairedToCanonical(deployedPairedAsset), MembraneConstants.DECIMAL_FRACTIONAL, total);
         if (minTarget > MembraneConstants.DECIMAL_FRACTIONAL) {
             minTarget = MembraneConstants.DECIMAL_FRACTIONAL;
         }
@@ -3549,16 +3778,15 @@ contract Transmuter is
     ///         so current balances are the Rust "pre" balances and the
     ///         post-deposit state is computed by addition — no subtraction
     ///         underflow branch needed.
-    function _ensureDepositAlignment(uint256 fundsCdt, uint256 fundsPaired) internal view {
+    function _ensureDepositAlignment(uint256 fundsCdt, uint256 fundsPairedCanonical) internal view {
         uint256 target = _effectiveCdtTargetRatio();
         uint256 leeway = compositionLeeway;
         uint256 dFrac = MembraneConstants.DECIMAL_FRACTIONAL;
 
         uint256 preCdt = cdt.balanceOf(address(this));
-        uint256 prePaired =
-            address(pairedAsset) == address(0) ? 0 : pairedAsset.balanceOf(address(this));
+        uint256 prePaired = address(pairedAsset) == address(0) ? 0 : _pairedToCanonical(_freePairedBalance());
         uint256 totalBefore = preCdt + prePaired;
-        uint256 depositValue = fundsCdt + fundsPaired; // nonzero per STEP 1
+        uint256 depositValue = fundsCdt + fundsPairedCanonical; // nonzero per STEP 1
 
         if (totalBefore == 0) {
             // First value into an empty pool: the deposit's own mix must
@@ -3590,8 +3818,7 @@ contract Transmuter is
         // (docs/SACRIFICE-TITHE-LEDGER.md identity 1: exits/mints leave rho
         // invariant, yield raises it). Unwired => D = 0, legacy T/S.
         trancheRateAssurance[asset][junior] = TrancheRateAssurance({
-            pre_vault_token_supply: ts.vault_token_supply,
-            pre_total_staked: ts.total_staked + _dOf(asset, junior)
+            pre_vault_token_supply: ts.vault_token_supply, pre_total_staked: ts.total_staked + _dOf(asset, junior)
         });
     }
 
@@ -3612,10 +3839,9 @@ contract Transmuter is
             return;
         }
 
-        uint256 preRate =
-            (ra.pre_total_staked * MembraneConstants.DECIMAL_FRACTIONAL) / ra.pre_vault_token_supply;
-        uint256 postRate = ((ts.total_staked + _dOf(asset, junior))
-            * MembraneConstants.DECIMAL_FRACTIONAL) / ts.vault_token_supply;
+        uint256 preRate = (ra.pre_total_staked * MembraneConstants.DECIMAL_FRACTIONAL) / ra.pre_vault_token_supply;
+        uint256 postRate =
+            ((ts.total_staked + _dOf(asset, junior)) * MembraneConstants.DECIMAL_FRACTIONAL) / ts.vault_token_supply;
 
         if (postRate < preRate) revert RateAssuranceFailed(asset, junior);
 
@@ -3681,12 +3907,7 @@ contract Transmuter is
     ///         intent budget. Senior post-onboarding does NOT require an
     ///         intent (handled by the hard onboarding lock in
     ///         `_requireExitPermitted` already).
-    function _requireIntentCovered(
-        address user,
-        bytes32 asset,
-        bool junior,
-        uint256 vtAmount
-    ) internal {
+    function _requireIntentCovered(address user, bytes32 asset, bool junior, uint256 vtAmount) internal {
         if (vtAmount == 0) return; // nothing to gate
 
         // We branch the kind based on (junior, onboarding) tuple:
@@ -3727,7 +3948,7 @@ contract Transmuter is
     {
         if (kind == IntentKind.JuniorExit) {
             // payload: (bytes32 asset, uint256 vt_amount, address recipient)
-            (asset, vtAmount, ) = abi.decode(data, (bytes32, uint256, address));
+            (asset, vtAmount,) = abi.decode(data, (bytes32, uint256, address));
             side = true;
         } else if (kind == IntentKind.JuniorToSenior) {
             // payload: (bytes32 asset, uint256 vt_amount)
@@ -3735,7 +3956,7 @@ contract Transmuter is
             // We charge the junior side on exit (the source).
             side = true;
         } else if (kind == IntentKind.SeniorOnboardingExit) {
-            (asset, vtAmount, ) = abi.decode(data, (bytes32, uint256, address));
+            (asset, vtAmount,) = abi.decode(data, (bytes32, uint256, address));
             side = false;
         } else if (kind == IntentKind.RemoveAsset) {
             // payload: (bytes32 asset, address recipient). vt_amount is
@@ -3744,7 +3965,7 @@ contract Transmuter is
             // leave vt_amount = 0 and let the caller chunk via the other
             // intent kinds. Future enhancement: encode vt_amount in the
             // payload tuple.
-            (asset, ) = abi.decode(data, (bytes32, address));
+            (asset,) = abi.decode(data, (bytes32, address));
             vtAmount = 0;
             side = false;
         } else {
@@ -3819,11 +4040,11 @@ contract Transmuter is
             if (list[i].affiliate_address == affiliate) return;
         }
         if (list.length >= AFFILIATE_LIMIT) revert AffiliateLimit();
-        list.push(AffiliateRecord({
-            affiliate_address: affiliate,
-            affiliate_fee: fee,
-            time_affiliated: uint64(block.timestamp)
-        }));
+        list.push(
+            AffiliateRecord({
+                affiliate_address: affiliate, affiliate_fee: fee, time_affiliated: uint64(block.timestamp)
+            })
+        );
         emit AffiliateRegistered(user, affiliate, fee);
     }
 
@@ -3832,12 +4053,12 @@ contract Transmuter is
         if (config.send_swap_fee && config.revenue_distributor != address(0)) {
             // Send the configured `revenue_distributor_fee_percentage` slice
             // to the RevDist. Remainder stays in contract.
-            uint256 toSend = (fee * config.revenue_distributor_fee_percentage)
-                / MembraneConstants.DECIMAL_FRACTIONAL;
+            uint256 toSend = (fee * config.revenue_distributor_fee_percentage) / MembraneConstants.DECIMAL_FRACTIONAL;
             if (toSend > 0) {
                 // Pay in the denom the fee was charged in.
                 IERC20 tok = cdtIn ? cdt : pairedAsset;
                 Tokenfactory.send(tok, config.revenue_distributor, toSend);
+                if (!cdtIn) _assertPairedRevenueBacked();
                 emit SwapFeesRouted(config.revenue_distributor, toSend);
             }
             // Remainder (fee - toSend): if CDT, accumulate undistributed;
@@ -3910,10 +4131,82 @@ contract Transmuter is
         w.cdt_received += cdt_received;
         w.paired_asset_swapped += paired_swapped;
         w.paired_asset_received += paired_received;
-        uint256 delta = cdt_swapped + cdt_received + paired_swapped + paired_received;
+        uint256 delta = cdt_swapped + cdt_received + _pairedToCanonical(paired_swapped + paired_received);
         cumulativeVolume += delta;
         w.cumulative_volume = cumulativeVolume;
         volumeWindow = w;
+    }
+
+    function _pairedToCanonical(uint256 nativeAmount) internal view returns (uint256) {
+        return DecimalNormalizer.toCanonical(nativeAmount, pairedAssetDecimals, Math.Rounding.Floor);
+    }
+
+    function _freePairedBalance() internal view returns (uint256) {
+        uint256 balance = pairedAsset.balanceOf(address(this));
+        uint256 reserved = unallocatedPairedRevenue;
+        if (balance < reserved) revert PairedRevenueUnderbacked(reserved, balance);
+        return balance - reserved;
+    }
+
+    function _assertPairedRevenueBacked() internal view {
+        if (address(pairedAsset) == address(0)) {
+            uint256 reservedZeroPaired = unallocatedPairedRevenue;
+            if (reservedZeroPaired != 0) revert PairedRevenueUnderbacked(reservedZeroPaired, 0);
+            return;
+        }
+        uint256 balance = pairedAsset.balanceOf(address(this));
+        uint256 reserved = unallocatedPairedRevenue;
+        if (balance < reserved) revert PairedRevenueUnderbacked(reserved, balance);
+    }
+
+    function _canonicalToPaired(uint256 canonicalAmount) internal view returns (uint256) {
+        return DecimalNormalizer.fromCanonical(canonicalAmount, pairedAssetDecimals, Math.Rounding.Floor);
+    }
+
+    /// @dev Select a representable native paired amount whose canonical value
+    ///      plus escrow-free CDT equals `stake` exactly. Native dust below one
+    ///      canonical atom for >18-decimal assets is never transferred as if it
+    ///      were free value.
+    function _selectExitPayout(
+        uint256 stake,
+        uint256 cdtAvailable,
+        uint256 pairedAvailableNative,
+        WithdrawAs withdrawAs
+    ) internal view returns (uint256 cdtOut, uint256 pairedOutNative) {
+        uint256 available = cdtAvailable + _pairedToCanonical(pairedAvailableNative);
+        if (available < stake) revert ExitPayoutShortfall(stake, available);
+
+        uint256 pairedMinNative = stake > cdtAvailable
+            ? DecimalNormalizer.fromCanonical(stake - cdtAvailable, pairedAssetDecimals, Math.Rounding.Ceil)
+            : 0;
+        uint256 pairedMaxNative =
+            DecimalNormalizer.fromCanonical(stake, pairedAssetDecimals, Math.Rounding.Floor);
+        uint256 representableBalance = DecimalNormalizer.fromCanonical(
+            _pairedToCanonical(pairedAvailableNative), pairedAssetDecimals, Math.Rounding.Floor
+        );
+        if (pairedMaxNative > representableBalance) pairedMaxNative = representableBalance;
+        if (pairedMinNative > pairedMaxNative) {
+            revert ExitPayoutNotRepresentable(stake, cdtAvailable, pairedScale);
+        }
+
+        if (withdrawAs == WithdrawAs.PROPORTIONAL) {
+            uint256 targetCanonical = Math.mulDiv(stake, _pairedToCanonical(pairedAvailableNative), available);
+            pairedOutNative =
+                DecimalNormalizer.fromCanonical(targetCanonical, pairedAssetDecimals, Math.Rounding.Floor);
+            if (pairedOutNative < pairedMinNative) pairedOutNative = pairedMinNative;
+            if (pairedOutNative > pairedMaxNative) pairedOutNative = pairedMaxNative;
+        } else if (withdrawAs == WithdrawAs.CDT) {
+            pairedOutNative = pairedMinNative;
+        } else {
+            // Preserve PAIRED's denomination preference without forcing a
+            // mixed payout when its preferred leg is thin but CDT alone can
+            // settle the exit. If neither leg alone covers, use the maximum
+            // feasible paired amount and fill the exact remainder with CDT.
+            uint256 pairedAvailable = _pairedToCanonical(pairedAvailableNative);
+            pairedOutNative = pairedAvailable < stake && cdtAvailable >= stake ? 0 : pairedMaxNative;
+        }
+
+        cdtOut = stake - _pairedToCanonical(pairedOutNative);
     }
 
     // =================================================================
@@ -3935,5 +4228,4 @@ contract Transmuter is
     function affiliatesCount(address user) external view returns (uint256) {
         return affiliates[user].length;
     }
-
 }

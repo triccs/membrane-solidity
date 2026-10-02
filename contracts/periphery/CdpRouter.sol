@@ -15,6 +15,9 @@ interface ICdpForRouter {
         external
         returns (uint256 finalPositionId);
     function increaseDebt(uint256 positionId, bytes32 borrowAsset, uint256 amount) external;
+    function increaseDebtAndCarry(uint256 positionId, bytes32 borrowAsset, uint256 amount, address vault)
+        external
+        returns (uint256 shares);
     function repay(uint256 positionId, address positionOwner, uint256 amount, bytes32 borrowAsset) external;
     function withdraw(uint256 positionId, CdpInternal.Fund[] calldata funds) external;
     /// @dev PORT-ONLY position-operator primitive added to Cdp (owner-approved 2026-07-06).
@@ -291,6 +294,67 @@ contract CdpRouter is ReentrancyGuard {
             _assertBalanceUnchanged(collateralTokens[i], collateralBalancesBefore[i]);
         }
         _assertBalanceUnchanged(allocationToken, allocationBalanceBefore);
+        _assertBalanceUnchanged(cdt, cdtBalanceBefore);
+    }
+
+    /// @notice Deposit collateral, borrow, and atomically place the entire
+    ///         fresh mint into a CuratorVault carry position. Cdp sends the
+    ///         retained CDT and paired output directly to the vault; this
+    ///         stateless router never receives or approves either asset.
+    function depositBorrowAndCarry(
+        uint256 positionId,
+        CdpInternal.Fund[] calldata funds,
+        bytes32 borrowAsset,
+        uint256 borrowAmount,
+        address vault,
+        PermitData[] calldata collateralPermits,
+        PositionOperatorPermitData calldata operatorPermit
+    ) external nonReentrant returns (uint256 finalPositionId, uint256 vaultShares) {
+        if (vault == address(0)) revert ZeroAddress();
+        if (borrowAmount == 0) revert ZeroAllocationAmount();
+        if (positionId == 0 && funds.length == 0) revert EmptyFunds();
+        if (collateralPermits.length != 0 && collateralPermits.length != funds.length) {
+            revert PermitLengthMismatch(collateralPermits.length, funds.length);
+        }
+
+        address user = msg.sender;
+        uint256 cdtBalanceBefore = cdt.balanceOf(address(this));
+        if (!cdp.positionOperator(user, address(this)) && operatorPermit.deadline != 0) {
+            cdp.permitPositionOperator(
+                user,
+                address(this),
+                true,
+                operatorPermit.deadline,
+                operatorPermit.v,
+                operatorPermit.r,
+                operatorPermit.s
+            );
+        }
+        if (!cdp.positionOperator(user, address(this))) {
+            revert RouterNotApprovedOperator(user, address(this));
+        }
+        if (positionId != 0) {
+            (, address posOwner,,,,) = cdp.position(positionId);
+            if (posOwner != user) revert NotPositionOwner(user, positionId, posOwner);
+        }
+
+        IERC20[] memory collateralTokens = new IERC20[](funds.length);
+        uint256[] memory collateralBalancesBefore = new uint256[](funds.length);
+        for (uint256 i; i < funds.length; ++i) {
+            IERC20 token = IERC20(cdp.assetToken(funds[i].denom));
+            collateralTokens[i] = token;
+            collateralBalancesBefore[i] = token.balanceOf(address(this));
+            if (collateralPermits.length != 0) _tryPermit(token, user, collateralPermits[i]);
+            token.safeTransferFrom(user, address(this), funds[i].amount);
+            token.forceApprove(address(cdp), funds[i].amount);
+        }
+
+        finalPositionId = funds.length == 0 ? positionId : cdp.deposit(positionId, user, funds);
+        vaultShares = cdp.increaseDebtAndCarry(finalPositionId, borrowAsset, borrowAmount, vault);
+
+        for (uint256 i; i < collateralTokens.length; ++i) {
+            _assertBalanceUnchanged(collateralTokens[i], collateralBalancesBefore[i]);
+        }
         _assertBalanceUnchanged(cdt, cdtBalanceBefore);
     }
 

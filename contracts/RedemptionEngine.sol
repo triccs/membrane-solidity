@@ -2,70 +2,46 @@
 pragma solidity ^0.8.24;
 
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
+import {IERC20Metadata} from "@openzeppelin/contracts/token/ERC20/extensions/IERC20Metadata.sol";
 import {SafeERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
 import {ReentrancyGuard} from "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
+import {Math} from "@openzeppelin/contracts/utils/math/Math.sol";
 import {ICuratorRegistry} from "./interfaces/ICuratorRegistry.sol";
 import {ICuratorVault} from "./interfaces/ICuratorVault.sol";
-import {MembraneConstants} from "./lib/Constants.sol";
-import {MembraneMath} from "./lib/Math.sol";
+import {IRedemptionEngine, ITransmuterRedemptionClose} from "./interfaces/IRedemptionEngine.sol";
+import {DecimalNormalizer} from "./lib/DecimalNormalizer.sol";
 
-interface IUtilizationFeeQuote {
-    function currentUtilizationFeeWad() external view returns (uint256);
-}
-
-interface IAvoidanceRateQuote {
-    function avoidanceRate() external view returns (uint256);
-}
-
-/// @dev Bucket-range views the engine needs to walk the queue ascending. These
-///      are read from the CuratorRegistry (added alongside this engine).
-interface IBucketRange {
-    function lowestNonEmptyBucket() external view returns (uint256);
-    function highestSeenBucket() external view returns (uint256);
-    function noBucketSentinel() external view returns (uint256);
+interface ICuratorRateCheckpoint {
+    function checkpointVaultRate(address vault, uint256 limit) external returns (bool finalized, uint256 nextCursor);
 }
 
 /// @title  RedemptionEngine
 /// @notice The fast-lane lender-liquidity path (deployment-vault honey-pot,
-///         docs/DEPLOYMENT-VAULT-HONEYPOT-DESIGN.md). A CDT holder redeems
-///         CDT → served-asset (USDC) by walking curator vaults ASCENDING by
+///         docs/DEPLOYMENT-VAULT-HONEYPOT-DESIGN.md). The Transmuter routes an
+///         authenticated lender-share exit through curator vaults ASCENDING by
 ///         realized-payment bucket — the lowest payers are redeemed FIRST
 ///         (HP-38c) — swapping in place via `CuratorVault.serveRedemption`
 ///         (HP-3: the position is NOT closed; the vault ends up holding CDT =
-///         automatic buffer top-up). Within a 0.5% bucket the redemption is
+///         automatic buffer top-up). Within a 0.1% band the redemption is
 ///         distributed PRO-RATA by AUM (HP-25). The walk is bounded (HP-6);
-///         any unserved remainder becomes a SENIORITY claim serviced as vault
-///         liquidity returns. A low-ranked vault that under-serves its reported
-///         capacity is SLASHED (HP-8: the walk only reaches below-market vaults
-///         first, so failure THERE is the conjunctive slash condition; the
-///         registry caps the amount at 10%/incident and routes it to the
-///         RevenueDistributor — never to the lender who triggers it).
+///         any unserved remainder is refunded in the same transaction. Child
+///         venue failures are isolated and retried by their owning vault; they
+///         do not create an aggregate CuratorVault slash or exclusion here.
 ///
 /// @dev    PORT-ONLY (N4) — NO Rust analogue; a honey-pot-redesign surface.
-///         The sole slasher wired into `CuratorRegistry` (initialize 3rd arg)
-///         and the sole caller of each vault's `serveRedemption`. Vaults read
+///         The sole caller of each vault's `serveRedemption`. Vaults read
 ///         the engine from the registry (`registry.redemptionEngine()`), so
 ///         every listed vault is redemption-wired by construction (G1) — a
-///         vault cannot opt out of redemption/slashing by staying unwired.
+///         vault cannot opt out of redemption service by staying unwired.
 ///
-///         USDC-or-slash (G9, load-bearing): every redemption-exposed (non-CDT)
+///         USDC settlement (G9, load-bearing): every redemption-exposed (non-CDT)
 ///         vault MUST deliver USDC for its pro-rata bucket share — sourcing OR
 ///         swapping into USDC is a required ruleset, exactly like paying revenue
 ///         in CDT. The engine asks each exposed vault for its full AUM-pro-rata
-///         share (NOT capped by self-reported liquidity — a vault cannot dodge
-///         by reporting zero) and slashes any shortfall (or a full revert). This
-///         is safe because `serveRedemption` pulls only the CDT it actually
-///         serves (G2: no leak on under-serve) — the swap is exactly 1:1 at peg.
+///         share. Under-service leaves CDT unspent for same-transaction refund;
+///         exact child failures follow the vault's venue-keyed retry policy.
 ///
-///         Seniority: claims carry a monotonic id = creation order = seniority.
-///         `fulfillClaim` is permissionless but ENFORCES oldest-first (only the
-///         `nextSeniorClaim` may be filled), so a junior claimant cannot drain
-///         returning liquidity ahead of a senior one (G5). No deadlock — anyone
-///         can crank the senior, and a stuck senior lender can `cancelClaim`
-///         (G3) to reclaim its CDT and let juniors past. (A fresh `redeem`
-///         serves the active redeemer immediately rather than diverting to the
-///         queued claims — the queue itself is strict FIFO.)
-contract RedemptionEngine is ReentrancyGuard {
+contract RedemptionEngine is ReentrancyGuard, IRedemptionEngine {
     using SafeERC20 for IERC20;
 
     // =================================================================
@@ -76,56 +52,59 @@ contract RedemptionEngine is ReentrancyGuard {
     IERC20 public immutable cdt;
     /// @notice The asset the redemption lane serves to lenders (USDC). Vaults
     ///         read this via `servedAsset()` to know what to deliver; a non-USDC
-    ///         vault must source/swap into it or be slashed (G9).
+    ///         vault must source/swap into it to serve (G9).
     address public immutable servedAsset;
+    uint8 public immutable servedAssetDecimals;
+    uint256 public immutable pairedScale;
     address public immutable transmuter;
-    uint256 public constant MIN_PHI_BASE_WAD = 5e15;
-    uint256 public constant PHI_QUOTE_GAS = 30_000;
+    /// @notice Every vault receives the same bounded service budget. The
+    ///         preflight includes EIP-150 headroom and a fixed post-call reserve
+    ///         for allowance cleanup, failure recording, fee routing and refund.
+    uint256 public constant SERVICE_GAS = 1_200_000;
+    /// @dev Persistent cold first-maturity reindex measured 464,311 gas after
+    ///      the same checkpoint both expires bootstrap band 10 -> 0 and moves
+    ///      newly mature AUM 0 -> positive into the avoidance tree. The natural
+    ///      maximum 604,800-lot search composed with phi expiry and the same
+    ///      first insertion measured 463,566 gas. The 525k stipend leaves at
+    ///      least 60,689 execution headroom; `_hasCheckpointAndServiceGas`
+    ///      separately reserves the EIP-150 1/64 forwarding margin and the
+    ///      complete service/post-service envelope before selecting a vault.
+    uint256 public constant RATE_CHECKPOINT_GAS = 525_000;
+    uint256 public constant POST_SERVICE_GAS = 350_000;
+    uint256 internal constant CALL_OVERHEAD_GAS = 25_000;
 
-    /// @notice Max vaults touched per `redeem`/`fulfillClaim` walk (HP-6).
+    /// @notice Max registry entries inspected per bounded redemption walk (HP-6).
     uint256 public constant MAX_WALK = 32;
 
-    // =================================================================
-    // Seniority claim queue
-    // =================================================================
-
-    struct Claim {
-        address lender; // who is owed the served asset
-        uint256 cdtRemaining; // CDT held by the engine backing this claim
-        bool active;
-    }
-
-    Claim[] public claims;
-    /// @notice Oldest unfilled claim (FIFO seniority hint). Advances past filled
-    ///         claims lazily on fulfilment.
-    uint256 public nextSeniorClaim;
-
-    /// @notice Σ cdtRemaining over ACTIVE claims — the CDT the engine MUST hold
-    ///         to back them. Every money path asserts the real CDT balance
-    ///         covers it (exploit tripwire).
-    uint256 public claimedCdt;
+    /// @notice Persistent position in the independent redemption-active index.
+    uint256 public cursorBucket;
+    uint256 public cursorIndex;
 
     // =================================================================
     // Events / errors
     // =================================================================
 
-    event Redeemed(address indexed lender, uint256 cdtIn, uint256 served, uint256 claimId);
-    event ClaimOpened(uint256 indexed claimId, address indexed lender, uint256 cdtRemaining);
-    event ClaimFulfilled(uint256 indexed claimId, uint256 served, uint256 cdtRemaining);
-    event ClaimCancelled(uint256 indexed claimId, uint256 refunded);
-    event VaultServed(address indexed vault, uint256 bucket, uint256 requested, uint256 served);
-    event VaultSlashed(address indexed vault, uint256 shortfall, uint256 slashed);
-    event RedemptionFeeCharged(address indexed vault, uint256 servedAmount, uint256 charged);
-    event RedemptionFeeRouted(address indexed recipient, uint256 amount);
+    event Redeemed(
+        address indexed lender, uint256 cdtIn, uint256 pairedOutNative, uint256 canonicalServed, uint256 unusedCdt
+    );
+    event VaultServed(
+        address indexed vault, uint256 bucket, uint256 requestedNative, uint256 servedNative, uint256 canonicalServed
+    );
+    event RedemptionRefunded(address indexed transmuter, uint256 amount);
+    event WalkDeferredForGas(uint256 indexed bucket, uint256 index, uint256 gasLeft);
 
     error ZeroAddress();
     error ZeroAmount();
     error SlippageExceeded(uint256 served, uint256 minOut);
-    error UnknownClaim();
-    error ClaimInactive();
-    error NotSeniorClaim(uint256 claimId, uint256 senior);
-    error NotClaimLender();
-    error LedgerBalanceMismatch(uint256 held, uint256 owed);
+    error NotTransmuter();
+    error DeprecatedWalletRedemption();
+    error InvalidVaultSettlement(address vault, uint256 served, uint256 cdtPulled);
+    error InvalidPairedSettlement(address vault, uint256 served, uint256 pairedDelivered);
+    error InvalidRecipientSettlement(address recipient, uint256 expected, uint256 delivered);
+    error StrandedPairedAsset(uint256 beforeBalance, uint256 afterBalance);
+    error StrandedCdt(uint256 beforeBalance, uint256 afterBalance);
+    error InvalidDecimals(address asset, uint8 decimals);
+    error RateCheckpointFailed(address vault, uint256 bucket, uint256 index);
 
     // sentinel: "no claim opened"
     uint256 internal constant NO_CLAIM = type(uint256).max;
@@ -137,6 +116,12 @@ contract RedemptionEngine is ReentrancyGuard {
         registry = ICuratorRegistry(registry_);
         cdt = IERC20(cdt_);
         servedAsset = servedAsset_;
+        uint8 cdtDecimals = IERC20Metadata(cdt_).decimals();
+        if (cdtDecimals != 18) revert InvalidDecimals(cdt_, cdtDecimals);
+        uint8 pairedDecimals = IERC20Metadata(servedAsset_).decimals();
+        if (pairedDecimals > 77) revert InvalidDecimals(servedAsset_, pairedDecimals);
+        servedAssetDecimals = pairedDecimals;
+        pairedScale = DecimalNormalizer.scale(pairedDecimals);
         transmuter = transmuter_;
     }
 
@@ -144,88 +129,58 @@ contract RedemptionEngine is ReentrancyGuard {
     // Redeem
     // =================================================================
 
-    /// @notice Redeem `cdtAmount` CDT for the served asset by walking curator
-    ///         vaults ascending by bucket, pro-rata within each bucket. Any
-    ///         unserved remainder opens a seniority claim (returns its id, else
-    ///         NO_CLAIM). `minServedOut` guards immediate slippage.
+    /// @inheritdoc IRedemptionEngine
     /// @dev    G12: the walk ranks on the registry's CURRENT bucket placement.
-    ///         Bucket = realizedRate/0.5%, which drifts as the 30d trailing
-    ///         window rolls; `CuratorRegistry.pokeRank` (permissionless) refreshes
+    ///         `CuratorRegistry.pokeRank` (permissionless) refreshes
     ///         a vault's placement. Per HP-38c this is left to keeper/rival
     ///         cranking rather than force-poked in-walk (poking mid-walk would
     ///         mutate bucket membership under iteration); a redeemer wanting the
     ///         freshest ranks pokes the relevant vaults first.
-    /// @return served    served-asset delivered to the caller this tx.
-    /// @return claimId   opened claim id, or NO_CLAIM if fully served.
-    function redeem(uint256 cdtAmount, uint256 minServedOut, uint256 maxVaults)
+    function routeRedemption(address recipient, uint256 cdtAmount, uint256 minServedOut, uint256 maxVaults)
         external
+        override
         nonReentrant
-        returns (uint256 served, uint256 claimId)
+        returns (uint256 pairedOutNative, uint256 canonicalServed, uint256 unusedCdt)
     {
+        if (msg.sender != transmuter) revert NotTransmuter();
+        if (recipient == address(0)) revert ZeroAddress();
         if (cdtAmount == 0) revert ZeroAmount();
+        IERC20 paired = IERC20(servedAsset);
+        uint256 pairedHeldBefore = paired.balanceOf(address(this));
+        uint256 cdtHeldBefore = cdt.balanceOf(address(this));
         cdt.safeTransferFrom(msg.sender, address(this), cdtAmount);
 
-        uint256 remaining = cdtAmount;
-        (served, remaining) = _walk(msg.sender, remaining, maxVaults);
+        (pairedOutNative, canonicalServed, unusedCdt) = _walk(cdtAmount, maxVaults);
 
-        if (served < minServedOut) revert SlippageExceeded(served, minServedOut);
+        if (pairedOutNative < minServedOut) revert SlippageExceeded(pairedOutNative, minServedOut);
 
-        claimId = NO_CLAIM;
-        if (remaining > 0) {
-            claimId = claims.length;
-            claims.push(Claim({lender: msg.sender, cdtRemaining: remaining, active: true}));
-            claimedCdt += remaining;
-            emit ClaimOpened(claimId, msg.sender, remaining);
+        if (pairedOutNative != 0) {
+            uint256 recipientBefore = paired.balanceOf(recipient);
+            paired.safeTransfer(recipient, pairedOutNative);
+            uint256 recipientAfter = paired.balanceOf(recipient);
+            uint256 delivered = recipientAfter > recipientBefore ? recipientAfter - recipientBefore : 0;
+            if (delivered != pairedOutNative) {
+                revert InvalidRecipientSettlement(recipient, pairedOutNative, delivered);
+            }
         }
-        _assertSolvent();
-        emit Redeemed(msg.sender, cdtAmount, served, claimId);
+        uint256 pairedHeldAfter = paired.balanceOf(address(this));
+        if (pairedHeldAfter < pairedHeldBefore) revert StrandedPairedAsset(pairedHeldBefore, pairedHeldAfter);
+
+        if (unusedCdt > 0) {
+            cdt.safeTransfer(transmuter, unusedCdt);
+            emit RedemptionRefunded(transmuter, unusedCdt);
+        }
+        uint256 cdtHeldAfter = cdt.balanceOf(address(this));
+        if (cdtHeldAfter < cdtHeldBefore) revert StrandedCdt(cdtHeldBefore, cdtHeldAfter);
+        emit Redeemed(recipient, cdtAmount, pairedOutNative, canonicalServed, unusedCdt);
     }
 
-    /// @notice Permissionlessly crank an open claim: walk the queue again (vault
-    ///         liquidity may have replenished) to serve the claim's remaining
-    ///         CDT to its lender. Serve oldest-first for seniority (advance the
-    ///         hint). Bounded walk; the claim carries over if still short.
-    function fulfillClaim(uint256 claimId, uint256 maxVaults) external nonReentrant returns (uint256 served) {
-        if (claimId >= claims.length) revert UnknownClaim();
-        // G5: strict seniority — only the OLDEST active claim may be filled, so a
-        // junior claimant cannot drain returning liquidity ahead of a senior one.
-        // Permissionless (anyone can crank the senior), so no deadlock; a truly
-        // stuck senior can `cancelClaim` to release its CDT and let juniors past.
-        if (claimId != nextSeniorClaim) revert NotSeniorClaim(claimId, nextSeniorClaim);
-        Claim storage cl = claims[claimId];
-        if (!cl.active) revert ClaimInactive();
-
-        uint256 before = cl.cdtRemaining;
-        uint256 remaining;
-        (served, remaining) = _walk(cl.lender, before, maxVaults);
-        cl.cdtRemaining = remaining;
-        claimedCdt -= (before - remaining); // CDT consumed left to vaults
-        if (remaining == 0) {
-            cl.active = false;
-            _advanceSenior();
-        }
-        _assertSolvent();
-        emit ClaimFulfilled(claimId, served, remaining);
-    }
-
-    /// @notice The claim's lender reclaims its unserved CDT and closes the claim
-    ///         (G3) — so CDT is never permanently locked when redemption
-    ///         liquidity does not return. Cancelling the senior claim also
-    ///         unblocks juniors (advances the seniority hint).
-    function cancelClaim(uint256 claimId) external nonReentrant returns (uint256 refunded) {
-        if (claimId >= claims.length) revert UnknownClaim();
-        Claim storage cl = claims[claimId];
-        if (!cl.active) revert ClaimInactive();
-        if (msg.sender != cl.lender) revert NotClaimLender();
-
-        refunded = cl.cdtRemaining;
-        cl.cdtRemaining = 0;
-        cl.active = false;
-        claimedCdt -= refunded;
-        if (claimId == nextSeniorClaim) _advanceSenior();
-        if (refunded > 0) cdt.safeTransfer(cl.lender, refunded);
-        _assertSolvent();
-        emit ClaimCancelled(claimId, refunded);
+    /// @notice Retired wallet-CDT redemption selector retained only so stale
+    ///         integrations fail explicitly. The only live route is
+    ///         `routeRedemption`, called by the immutable Transmuter.
+    function redeem(uint256, uint256, uint256) external view returns (uint256, uint256) {
+        if (msg.sender != transmuter) revert NotTransmuter();
+        revert DeprecatedWalletRedemption();
     }
 
     // =================================================================
@@ -233,133 +188,191 @@ contract RedemptionEngine is ReentrancyGuard {
     // =================================================================
 
     /// @dev Walk buckets ascending (lowest realized-rate first, HP-38c),
-    ///      distributing `remaining` CDT pro-rata by AUM within each bucket
-    ///      (HP-25) via in-place swaps to `lender`. Returns (served, leftover).
-    function _walk(address lender, uint256 remaining, uint256 maxVaults)
+    ///      distributing canonical `remaining` CDT pro-rata by canonical AUM.
+    ///      Paired requests and service are native token units; the second
+    ///      return is the exact canonical value consumed and the third is CDT
+    ///      returned to the Transmuter.
+    function _walk(uint256 remaining, uint256 maxVaults)
         internal
-        returns (uint256 served, uint256 leftover)
+        returns (uint256 servedNative, uint256 canonicalServed, uint256 leftover)
     {
         uint256 cap = maxVaults < MAX_WALK ? maxVaults : MAX_WALK;
-        if (cap == 0 || remaining == 0) return (0, remaining);
+        if (cap == 0 || remaining == 0) return (0, 0, remaining);
 
-        IBucketRange range = IBucketRange(address(registry));
-        uint256 lo = range.lowestNonEmptyBucket();
-        uint256 hi = range.highestSeenBucket();
-        uint256 none = range.noBucketSentinel();
-        if (lo == none) return (0, remaining);
-
-        uint256 walked;
-        uint256 feeTotal;
-        uint256 curveBase = MIN_PHI_BASE_WAD;
-        // A failed or gas-burning live quote degrades to the hard 50bp floor;
-        // it cannot block a lender exit.
-        if (transmuter.code.length > 0) {
-            try IUtilizationFeeQuote(transmuter).currentUtilizationFeeWad{gas: PHI_QUOTE_GAS}() returns (uint256 quoted) {
-                if (quoted > curveBase) curveBase = quoted;
-            } catch {}
+        uint256 inspected;
+        uint256 reindexed;
+        // One in-walk retry may reuse the successful checkpoint that just
+        // moved this vault to another band. This never survives a service or
+        // a different candidate, and is never stored across calls.
+        address retryCheckpointVault;
+        uint256 bucket = registry.nextRedemptionBucket(cursorBucket);
+        uint256 none = registry.noBucketSentinel();
+        if (bucket == none) {
+            cursorBucket = 0;
+            cursorIndex = 0;
+            return (0, 0, remaining);
         }
-        if (curveBase > MembraneConstants.MAX_USAGE_FEE) curveBase = MembraneConstants.MAX_USAGE_FEE;
-        uint256 avoidance = IAvoidanceRateQuote(address(registry)).avoidanceRate();
-        for (uint256 b = lo; b <= hi && walked < cap && remaining > 0; ++b) {
-            (address[] memory vaults, uint256[] memory aums) = registry.bucketMembers(b);
-            uint256 nMembers = vaults.length;
-            if (nMembers == 0) continue;
+        if (bucket != cursorBucket) {
+            cursorBucket = bucket;
+            cursorIndex = 0;
+        }
 
-            // Pro-rata basis: total AUM of the served-asset members of this
-            // bucket, snapshotted at bucket entry.
-            uint256 totalAum;
-            for (uint256 i = 0; i < nMembers; ++i) {
-                if (registry.redemptionExposed(vaults[i])) totalAum += aums[i];
+        uint256 bucketNeed = remaining;
+        uint256 totalAum = registry.redemptionBucketAum(bucket);
+        while (inspected < cap && remaining > 0 && bucket != none) {
+            uint256 entryIndex = cursorIndex;
+            (address[] memory vaults, uint256[] memory aums,) = registry.redemptionBucketSlice(bucket, entryIndex, 1);
+            if (vaults.length == 0) {
+                bucket = registry.nextRedemptionBucket(bucket + 1);
+                cursorBucket = bucket == none ? 0 : bucket;
+                cursorIndex = 0;
+                if (bucket != none) {
+                    bucketNeed = remaining;
+                    totalAum = registry.redemptionBucketAum(bucket);
+                }
+                continue;
             }
-            if (totalAum == 0) continue;
 
-            uint256 bucketNeed = remaining; // pro-rata reference for this bucket
-            for (uint256 i = 0; i < nMembers && walked < cap && remaining > 0; ++i) {
-                address vault = vaults[i];
-                // G9: every redemption-EXPOSED (non-CDT) vault must deliver USDC
-                // for its pro-rata share or be slashed — sourcing OR swapping into
-                // USDC is a required ruleset, exactly like paying revenue in CDT.
-                // CDT-denominated vaults never redeem.
-                if (!registry.redemptionExposed(vault)) continue;
+            address vault = vaults[0];
+            bool reuseCheckpoint = vault == retryCheckpointVault && retryCheckpointVault != address(0);
+            retryCheckpointVault = address(0);
+            ++inspected; // every returned entry consumes walk budget
+            if (reuseCheckpoint ? !_hasServiceGas() : !_hasCheckpointAndServiceGas()) {
+                emit WalkDeferredForGas(bucket, entryIndex, gasleft());
+                leftover = remaining;
+                return (servedNative, canonicalServed, leftover);
+            }
 
-                // Pro-rata by AUM, capped by the vault's own AUM and the
-                // remaining need. NOT capped by self-reported liquidity — a vault
-                // cannot dodge redemption/slash by reporting zero; it is
-                // responsible for redeeming up to its AUM into USDC (endogenous
-                // liquidity sizing via slash risk, HP-39) or being slashed the
-                // shortfall. Safe because G2 makes the vault pull only the CDT it
-                // actually serves (no leak on under-serve).
-                uint256 share = (bucketNeed * aums[i]) / totalAum;
-                uint256 take = share < aums[i] ? share : aums[i];
+            // Apply phi/bootstrap/stale expiry and current maturity without
+            // scanning receipt lots. This trusted Registry checkpoint must
+            // succeed: skipping on failure would let a stale rung escape service.
+            if (!reuseCheckpoint) {
+                (bool checkpointed,) = address(registry).call{gas: RATE_CHECKPOINT_GAS}(
+                    abi.encodeCall(ICuratorRateCheckpoint.checkpointVaultRate, (vault, 1))
+                );
+                if (!checkpointed) revert RateCheckpointFailed(vault, bucket, entryIndex);
+            }
+            // Reindexing uses swap-pop. Retry this exact slot when the candidate
+            // moved so the replacement member cannot be skipped.
+            bool stillIndexed = registry.inRedemptionSet(vault);
+            if (!stillIndexed || registry.redemptionBucketIndexOf(vault) != bucket) {
+                if (reindexed == cap) {
+                    leftover = remaining;
+                    return (servedNative, canonicalServed, leftover);
+                }
+                ++reindexed;
+                --inspected;
+                if (stillIndexed && !reuseCheckpoint) retryCheckpointVault = vault;
+                cursorIndex = entryIndex;
+                bucket = registry.nextRedemptionBucket(0);
+                cursorBucket = bucket == none ? 0 : bucket;
+                cursorIndex = 0;
+                if (bucket != none) {
+                    bucketNeed = remaining;
+                    totalAum = registry.redemptionBucketAum(bucket);
+                }
+                continue;
+            }
+            if (!_hasServiceGas()) {
+                emit WalkDeferredForGas(bucket, entryIndex, gasleft());
+                leftover = remaining;
+                return (servedNative, canonicalServed, leftover);
+            }
+            uint256 aum = aums[0];
+            uint256 take;
+            if (aum != 0 && totalAum != 0) {
+                take = Math.mulDiv(bucketNeed, aum, totalAum);
+                if (take > aum) take = aum;
                 if (take > remaining) take = remaining;
-                if (take == 0) {
-                    ++walked;
-                    continue;
-                }
+            }
 
-                uint256 realized = registry.realizedRate(vault);
-                uint256 feeRate;
-                if (avoidance > 0 && realized < avoidance) {
-                    feeRate = MembraneMath.mulRatio(curveBase, avoidance - realized, avoidance);
-                }
-                uint256 requestedFee = MembraneMath.mulRatio(take, feeRate, MembraneConstants.DECIMAL_FRACTIONAL);
-                uint256 cdtIn = take - requestedFee;
-                cdt.forceApprove(vault, cdtIn);
+            uint256 requestedNative = DecimalNormalizer.fromCanonical(take, servedAssetDecimals, Math.Rounding.Floor);
+            uint256 allocatedCdt =
+                DecimalNormalizer.toCanonical(requestedNative, servedAssetDecimals, Math.Rounding.Floor);
+            if (allocatedCdt != 0) {
+                cdt.forceApprove(vault, allocatedCdt);
                 uint256 heldBefore = cdt.balanceOf(address(this));
-                // G1: a reverting vault is slashed, never allowed to DoS the walk.
-                try ICuratorVault(vault).serveRedemption(take, cdtIn, lender) returns (uint256 got) {
-                    cdt.forceApprove(vault, 0);
-                    if (got > take) got = take; // defensive
-                    uint256 heldAfter = cdt.balanceOf(address(this));
-                    uint256 pulled = heldBefore > heldAfter ? heldBefore - heldAfter : 0;
-                    uint256 charged = got > pulled ? got - pulled : 0;
-                    served += got;
-                    remaining -= got; // lender served at par; vault kept `got` net of φ
-                    feeTotal += charged;
-                    emit VaultServed(vault, b, take, got);
-                    if (charged > 0) emit RedemptionFeeCharged(vault, got, charged);
-                    if (got < take) {
-                        uint256 slashed = registry.slash(vault, take - got);
-                        emit VaultSlashed(vault, take - got, slashed);
+                uint256 pairedBefore = IERC20(servedAsset).balanceOf(address(this));
+                (bool ok, bytes memory result) = vault.call{gas: SERVICE_GAS}(
+                    abi.encodeCall(ICuratorVault.serveRedemption, (requestedNative, allocatedCdt, address(this)))
+                );
+                cdt.forceApprove(vault, 0);
+
+                uint256 heldAfter = cdt.balanceOf(address(this));
+                uint256 pulled = heldBefore > heldAfter ? heldBefore - heldAfter : 0;
+                uint256 pairedAfter = IERC20(servedAsset).balanceOf(address(this));
+                uint256 delivered = pairedAfter > pairedBefore ? pairedAfter - pairedBefore : 0;
+                uint256 got;
+                if (ok && result.length == 32) {
+                    got = abi.decode(result, (uint256)); // native paired units
+                    if (got > requestedNative) revert InvalidVaultSettlement(vault, got, 0);
+                    if (!DecimalNormalizer.isCanonicalRepresentable(got, servedAssetDecimals)) {
+                        revert InvalidVaultSettlement(vault, got, pulled);
                     }
-                } catch {
-                    cdt.forceApprove(vault, 0);
-                    uint256 slashed = registry.slash(vault, take);
-                    emit VaultSlashed(vault, take, slashed);
+                    uint256 settledCdt = DecimalNormalizer.toCanonical(got, servedAssetDecimals, Math.Rounding.Floor);
+                    if (pulled != settledCdt) revert InvalidVaultSettlement(vault, settledCdt, pulled);
+                    if (delivered < got) {
+                        revert InvalidPairedSettlement(vault, got, delivered);
+                    }
+                    servedNative += got;
+                    canonicalServed += settledCdt;
+                    remaining -= settledCdt;
+                    emit VaultServed(vault, bucket, requestedNative, got, settledCdt);
+                    if (got > 0) {
+                        ITransmuterRedemptionClose(transmuter).recordVaultRedemption(vault, settledCdt);
+                    }
                 }
-                ++walked;
+                // Phi is a consequence of failing to honor a positive
+                // assignment at the vault's current ladder spot. Full service
+                // is never an incident. The Registry remains responsible for
+                // deciding whether the under-served vault was below avoidance
+                // and for idempotently charging/latching the incident.
+                if (got < requestedNative) registry.recordPhiBreach(vault);
+                // Under-service is aggregate-only at this layer. The unserved
+                // CDT remains in the engine and is returned to the Transmuter;
+                // exact child-venue failures are isolated inside CuratorVault.
+                // The outer vault stays ranked and no Registry exclusion or
+                // slash is created from a partial/reverting service call.
+            }
+
+            // The Registry can still be changed by an independent crank during
+            // a callback, so retain swap-pop-safe cursor advancement.
+            if (registry.inRedemptionSet(vault) && registry.redemptionBucketIndexOf(vault) == bucket) {
+                cursorIndex = entryIndex + 1;
             }
         }
         leftover = remaining;
-        if (feeTotal > 0) {
-            cdt.safeTransfer(transmuter, feeTotal);
-            emit RedemptionFeeRouted(transmuter, feeTotal);
-        }
     }
 
-    /// @dev Exploit tripwire (state-vs-balance): the engine's real CDT balance
-    ///      must always cover what it owes to open claims. A drain that bypasses
-    ///      the ledger trips this immediately. `>=` tolerates donations.
-    function _assertSolvent() internal view {
-        uint256 held = cdt.balanceOf(address(this));
-        if (held < claimedCdt) revert LedgerBalanceMismatch(held, claimedCdt);
+    function _hasServiceGas() internal view returns (bool) {
+        uint256 eip150Headroom = SERVICE_GAS / 63 + 1;
+        return gasleft() >= SERVICE_GAS + eip150Headroom + POST_SERVICE_GAS + CALL_OVERHEAD_GAS;
     }
 
-    function _advanceSenior() internal {
-        uint256 n = claims.length;
-        uint256 i = nextSeniorClaim;
-        while (i < n && !claims[i].active) {
-            ++i;
-        }
-        nextSeniorClaim = i;
+    function _hasCheckpointAndServiceGas() internal view returns (bool) {
+        uint256 checkpointHeadroom = RATE_CHECKPOINT_GAS / 63 + 1;
+        return
+            gasleft() >= RATE_CHECKPOINT_GAS + checkpointHeadroom + SERVICE_GAS + POST_SERVICE_GAS + CALL_OVERHEAD_GAS;
     }
 
     // =================================================================
     // Views
     // =================================================================
 
-    function claimsLength() external view returns (uint256) {
-        return claims.length;
+    /// @dev Read-only compatibility surface for integrations deployed against
+    ///      the former deferred-claim ABI. New claims can no longer be created.
+    function claims(uint256) external pure returns (address lender, uint256 cdtRemaining, bool active) {}
+
+    function claimsLength() external pure returns (uint256) {
+        return 0;
+    }
+
+    function nextSeniorClaim() external pure returns (uint256) {
+        return 0;
+    }
+
+    function claimedCdt() external pure returns (uint256) {
+        return 0;
     }
 
     /// @notice Sentinel returned by `redeem` when no claim was opened.

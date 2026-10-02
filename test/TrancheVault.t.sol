@@ -10,6 +10,7 @@ import {SafeERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol
 
 import {TrancheVault} from "../contracts/vaults/TrancheVault.sol";
 import {TrancheVaultFactory} from "../contracts/TrancheVaultFactory.sol";
+import {TrancheShareHistory} from "../contracts/vaults/TrancheShareHistory.sol";
 import {CuratorRegistry} from "../contracts/CuratorRegistry.sol";
 import {PointsSystem} from "../contracts/PointsSystem.sol";
 
@@ -716,6 +717,8 @@ contract TrancheVaultFactoryTest is Test {
 
     address OWNER = address(0xA11CE);
     address GOV = address(0x60);
+    address ALICE = address(0xA11);
+    address BOB = address(0xB0B);
 
     bytes32 constant ASSET = bytes32("wstETH");
 
@@ -723,7 +726,7 @@ contract TrancheVaultFactoryTest is Test {
         cdt = new MockToken("CDT");
         mbrn = new MockToken("MBRN");
         tm = new MockTransmuter(cdt);
-        factory = new TrancheVaultFactory();
+        factory = new TrancheVaultFactory(address(new TrancheShareHistory()));
         primary = new MockPrimaryFactory();
 
         registry = new CuratorRegistry(OWNER, GOV, IERC20(address(cdt)));
@@ -753,6 +756,10 @@ contract TrancheVaultFactoryTest is Test {
         assertTrue(factory.isFactoryVault(vault));
         assertEq(factory.allVaultsLength(), 1);
         assertEq(IERC4626(vault).asset(), address(cdt));
+        address history = factory.shareHistoryOf(vault);
+        assertEq(history, factory.predictShareHistory(vault));
+        assertEq(TrancheVault(vault).shareHistory(), history);
+        assertEq(TrancheShareHistory(history).vault(), vault);
     }
 
     function test_Registry_MultiFactoryListing() public {
@@ -770,5 +777,55 @@ contract TrancheVaultFactoryTest is Test {
 
         // CDT vault self-classifies redemption-INCAPABLE: the engine walk skips it.
         assertFalse(registry.redemptionExposed(vault), "engine walk must skip CDT vaults");
+    }
+
+    function test_WrapperShareHistorySameBlockFullExitAndRetention() public {
+        vm.warp(10 days);
+        TrancheVault vault = TrancheVault(factory.createTrancheVault(_params(), bytes32("history")));
+        TrancheShareHistory history = TrancheShareHistory(vault.shareHistory());
+
+        cdt.mint(ALICE, 150e18);
+        cdt.mint(BOB, 50e18);
+        vm.startPrank(ALICE);
+        cdt.approve(address(vault), 150e18);
+        vault.deposit(100e18, ALICE);
+        vault.deposit(50e18, ALICE);
+        vm.stopPrank();
+        vm.startPrank(BOB);
+        cdt.approve(address(vault), 50e18);
+        vault.deposit(50e18, BOB);
+        vm.stopPrank();
+
+        uint256 aliceShares = vault.balanceOf(ALICE);
+        uint256 bobShares = vault.balanceOf(BOB);
+        uint256 start = 10 days;
+        assertEq(history.userCheckpointCount(ALICE), 1, "same-block top-ups coalesce");
+        assertEq(history.totalCheckpointCount(), 1, "same-block deposits coalesce globally");
+
+        vm.warp(start + 5);
+        vm.prank(ALICE);
+        vault.redeem(aliceShares, ALICE, ALICE);
+        assertEq(history.userShares(ALICE), 0);
+        assertEq(history.totalShares(), bobShares);
+        assertEq(history.userShareSeconds(ALICE, start, block.timestamp), aliceShares * 5);
+
+        vm.warp(start + 9);
+        assertEq(
+            history.userShareSeconds(ALICE, start, block.timestamp),
+            aliceShares * 5,
+            "full exit retains prior wrapper ownership"
+        );
+        assertEq(history.userShareSeconds(BOB, start, block.timestamp), bobShares * 9);
+        assertEq(history.totalShareSeconds(start, block.timestamp), (aliceShares + bobShares) * 5 + bobShares * 4);
+    }
+
+    function test_WrapperShareHistoryCannotBeRebound() public {
+        TrancheVault vault = TrancheVault(factory.createTrancheVault(_params(), bytes32("history-auth")));
+        address original = vault.shareHistory();
+
+        vm.prank(ALICE);
+        vm.expectRevert(abi.encodeWithSelector(TrancheVault.NotFactory.selector, ALICE));
+        vault.setShareHistory(original);
+        assertEq(vault.shareHistory(), original);
     }
 }

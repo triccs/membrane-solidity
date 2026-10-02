@@ -621,6 +621,9 @@ the binding and removes the bounded `deployedTo` recall pointer.
 ### 11.4 The recall flow (LiquidationEngine Step 1.5)
 
 Inserted between Step 1 (debt accrue) and Step 2 (collateral assess).
+The state-changing engine entrypoints accept calls only from the wired
+`Cdp`, which owns the freeze/grace, solvency, and price-safety gates. This
+prevents a direct caller from persisting recall against a solvent borrower.
 For each non-banned venue in `position.deployedTo`:
 
 1. **Gas reserve check** — break if `gasleft() < VENUE_VIEW_GAS_LIMIT +
@@ -630,15 +633,18 @@ For each non-banned venue in `position.deployedTo`:
    empty).
 3. **Cap** — `sendAmount = min(retrievable, outstandingDebt)`.
 4. **Gas reserve check** — break if `gasleft() < VENUE_CALL_GAS_LIMIT +
-   VENUE_LIQ_MIN_RESERVE_GAS` (500k + 300k).
+   VENUE_LIQ_MIN_RESERVE_GAS` (1.2m + 300k).
 5. **Balance-delta accounting** —
    `pre = cdt.balanceOf(engine);
-    venue.repayUserDebt{gas: 500_000}(owner, sendAmount);
+    venue.repayUserDebt{gas: 1_200_000}(owner, sendAmount);
     delta = cdt.balanceOf(engine) - pre;`
    Revert → mark venue failed + global ban. Zero delta → mark venue
    failed + global ban (silent failure is indistinguishable from
    theft). Otherwise: `cdt.safeTransfer(cdp, delta);
    cdp.applyVenueRecall(positionId, venue, min(delta, outstanding));`
+   The callback burns the same CDT amount atomically with debt retirement;
+   a missing burner role, token shortfall, or failed burn reverts the whole
+   recall, including the venue withdrawal and borrower-share burn.
 6. Break when the position is fully repaid.
 
 ### 11.5 The 12-hour global ban
@@ -789,8 +795,9 @@ ban, never a cascade deadlock). Best-effort, revert-free:
 5. `_checkInvariants()`; return `sent`.
 
 **No DEX swaps in this path, ever.** The only conversion is the Transmuter.
-Gas gate: per-venue fork benchmark must show worst-case recall inside the
-500k envelope, else the venue ships documented as buffer-only-recall.
+Gas gate: the bounded ten-leaf CuratorVault benchmark must show worst-case
+recall inside the 1.2m envelope, else the venue ships documented as
+buffer-only-recall.
 
 #### 11.8.4 Buffer (variable, refilled on withdrawals)
 
@@ -798,7 +805,7 @@ Gas gate: per-venue fork benchmark must show worst-case recall inside the
 sized to the venue's liquidity profile — cooldown-prone venues higher).
 USDC vaults hold `bufferCdtBps` of the buffer **pre-transmuted as CDT**:
 the latency hedge against venue AND transmuter illiquidity, and the gas
-hedge for the 500k envelope. Refill: every user withdrawal that leaves
+hedge for the 1.2m envelope. Refill: every user withdrawal that leaves
 `idle < target` pulls `withdrawn + shortfall` from the venue (capped by
 `_venueLiquid()`); deposits top the buffer before deploying excess;
 cranks refill opportunistically.

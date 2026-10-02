@@ -72,11 +72,28 @@ interface ITransmuterPegSwap {
     function transmute(bool cdtIn, uint256 amount, address recipient)
         external
         returns (uint256 received, uint256 fee);
+
+}
+
+interface ITransmuterCarryDraw {
+    function drawCarryForVault(address vault, uint256 cdtIn) external returns (uint256 pairedOut);
 }
 
 interface ICuratorAllocatorCoverage {
     function principalOf(address user, address vault) external view returns (uint256);
     function cdp() external view returns (address);
+    function previewInitialCarrySplit(address vault, uint256 canonicalAmount)
+        external
+        view
+        returns (uint256 retainedCdt, uint256 convertedCdt);
+    function finalizeInitialCarryAllocation(
+        uint256 positionId,
+        address user,
+        address vault,
+        uint256 pairedAssets,
+        uint256 retainedCdt,
+        uint256 canonicalPrincipal
+    ) external returns (uint256 shares);
 }
 
 
@@ -245,10 +262,11 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
     uint32 public constant VENUE_VIEW_GAS_LIMIT = 150_000;
 
     /// @notice REMEDIATION (Stream 4 / DV-5) — gas budget for
-    ///         `IDeployableVenue.repayUserDebt` (MUTATING). A 500k
-    ///         allowance is enough for an ERC20 transfer + bookkeeping
-    ///         on the venue side; venues that exceed it are marked failed.
-    uint32 public constant VENUE_CALL_GAS_LIMIT = 500_000;
+    ///         `IDeployableVenue.repayUserDebt` (MUTATING). The 1.2m
+    ///         allowance covers the bounded worst-case CuratorVault recall
+    ///         (ten deployment leaves plus exact pooled-share pricing).
+    ///         Venues that exceed it are marked failed.
+    uint32 public constant VENUE_CALL_GAS_LIMIT = 1_200_000;
 
     /// @notice REMEDIATION (Stream 4 / DV-5) — minimum gas left in the
     ///         outer call frame before invoking a venue. Ensures the
@@ -344,6 +362,14 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
     /// @notice Pending bad-debt accumulator (cdp.qnt:98). Routed through
     ///         the 5-step waterfall on absorb.
     uint256 public pendingBadDebt;
+
+    /// @notice Exact terminal bad debt recoverable from principal that remains
+    ///         bound to a liquidated position's CuratorVault allocations.
+    /// @dev    Position-scoped so one liquidation cannot duplicate the lien
+    ///         across the position's bounded set of CuratorVaults. Recording
+    ///         the due amount does not reduce global vault NAV or classify a
+    ///         later principal recovery as carry yield.
+    mapping(uint256 => uint256) public badDebtRecoveryDue;
 
     /// @notice Transient (per-`liquidate`) accumulator of CDT recalled from
     ///         deployment venues during the engine's Step-1.5 pass. The engine
@@ -766,6 +792,7 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
     /// @notice Peg-debt port — peg-debt path attempted with no Transmuter
     ///         wired. Mirrors Rust `positions.rs:1438-1442`.
     error TransmuterNotWired();
+    error InvalidCarrySplit(uint256 retainedCdt, uint256 convertedCdt, uint256 borrowed);
 
     /// @notice REMEDIATION (Stream 4 / DV-1): position already holds the
     ///         maximum number of deployment-venue pointers
@@ -778,6 +805,7 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
     /// @notice `setAvoidanceRateSource` called after the source was wired.
     error AvoidanceRateSourceAlreadyWired();
     error CuratorAllocatorAlreadyWired();
+    error CuratorAllocatorNotWired();
     error NotCuratorAllocator(address caller);
     error PositionBindingClaimed(address user, address venue, uint256 positionId);
     error InvalidCuratorAllocatorWiring(address allocator, address configuredCdp);
@@ -796,6 +824,11 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
     /// @notice REMEDIATION (Stream 4 / DV-2): venue is currently under
     ///         the post-failure global ban. Try again after `untilTimestamp`.
     error VenueGloballyBanned(address venue, uint64 untilTimestamp);
+    /// @notice A venue recall may retire debt only when the same transaction
+    ///         can burn the corresponding CDT. Reverting keeps the venue,
+    ///         token transfer, debt ledgers and borrower shares atomic.
+    error RecallBurnUnavailable();
+    error RecallTokenShortfall(uint256 required, uint256 available);
     /// @notice A position-operator permit was submitted after its deadline.
     error PositionOperatorPermitExpired(uint256 deadline);
     /// @notice The permit did not recover to the claimed position owner.
@@ -808,6 +841,16 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
     event Deposit(address indexed owner, uint256 indexed positionId, bytes32 asset, uint256 amount);
     event Withdraw(address indexed owner, uint256 indexed positionId, bytes32 asset, uint256 amount);
     event DebtIncreased(address indexed owner, uint256 indexed positionId, bytes32 asset, uint256 amount);
+    event InitialCarryAllocated(
+        address indexed owner,
+        uint256 indexed positionId,
+        address indexed vault,
+        uint256 borrowedCdt,
+        uint256 convertedCdt,
+        uint256 retainedCdt,
+        uint256 pairedAssets,
+        uint256 shares
+    );
     event Repaid(address indexed owner, uint256 indexed positionId, uint256 amount);
     /// @notice The revenue sink rejected a repayment's interest slice; it was
     ///         burned instead so the repayment could still succeed. Monitor
@@ -883,6 +926,12 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
     /// @notice REMEDIATION (Stream 4 / DV-3). Emitted by the engine-only
     ///         `applyVenueRecall` path AFTER the balance-delta debt offset.
     event VenueRecallSucceeded(uint256 indexed positionId, address indexed venue, uint256 amountRecalled);
+    /// @notice Emitted for each exact bad-debt sink chunk attributed to a
+    ///         liquidated position that still owns deployed CuratorVault
+    ///         principal. Multi-denom chunks accumulate into one position cap.
+    event BadDebtRecoveryDueRecorded(
+        uint256 indexed positionId, bytes32 indexed asset, uint256 amount, uint256 cumulativeDue
+    );
     // REMEDIATION (Stream 3.D revert): `BasketFrozenChanged` removed — the
     // emitting paths (`_recordFreeze` / `_recordUnfreeze`) are deleted.
 
@@ -1712,7 +1761,7 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
         nonReentrant
         notFrozen
     {
-        _increaseDebt(positionId, borrowAsset, amount, false);
+        _increaseDebt(positionId, borrowAsset, amount, false, address(0));
     }
 
     /// @notice Peg-aware `increaseDebt`. `pegDebt=true` mints CDT to this
@@ -1730,15 +1779,33 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
         uint256 amount,
         bool pegDebt
     ) external nonReentrant notFrozen {
-        _increaseDebt(positionId, borrowAsset, amount, pegDebt);
+        _increaseDebt(positionId, borrowAsset, amount, pegDebt, address(0));
+    }
+
+    /// @notice Borrow and atomically route the fresh mint into one canonical
+    ///         CuratorVault. Neither the caller nor the router receives carry
+    ///         assets; the Transmuter output and retained CDT go directly to
+    ///         `vault`, then the wired allocator records shares/AUM/binding.
+    function increaseDebtAndCarry(
+        uint256 positionId,
+        bytes32 borrowAsset,
+        uint256 amount,
+        address vault
+    ) external nonReentrant notFrozen returns (uint256 shares) {
+        if (vault == address(0)) revert ZeroAddress();
+        shares = _increaseDebt(positionId, borrowAsset, amount, false, vault);
     }
 
     /// @notice Shared implementation for both `increaseDebt` overloads. The
     ///         3-arg external path calls it with `pegDebt=false`; the 4-arg
     ///         path forwards the caller's toggle. Variable-rate only.
-    function _increaseDebt(uint256 positionId, bytes32 borrowAsset, uint256 amount, bool pegDebt)
-        internal
-    {
+    function _increaseDebt(
+        uint256 positionId,
+        bytes32 borrowAsset,
+        uint256 amount,
+        bool pegDebt,
+        address carryVault
+    ) internal returns (uint256 carryShares) {
         if (amount == 0) revert ZeroAmount();
         StoredPosition storage p = _positions[positionId];
         // PORT-ONLY periphery-enablement (position operators): owner OR an
@@ -1748,7 +1815,10 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
         if (!p.exists || !_authorizedFor(p.owner)) revert PositionNotFound(positionId);
 
         // [STEP 1: peg path requires a wired Transmuter (Rust:1438-1442).]
-        if (pegDebt && address(transmuterForPeg) == address(0)) revert TransmuterNotWired();
+        if ((pegDebt || carryVault != address(0)) && address(transmuterForPeg) == address(0)) {
+            revert TransmuterNotWired();
+        }
+        if (carryVault != address(0) && curatorAllocator == address(0)) revert CuratorAllocatorNotWired();
 
         // [STEP 2: enforce per-position single-borrow-asset]
         // The simplified port stores `borrowAsset` on the position so
@@ -1850,9 +1920,49 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
             // calls it routes funds straight to the owner so an operator never
             // custodies them. No Rust counterpart; excluded from parity audits.
             // Owner-approved 2026-07-06.
-            address mintTo = pegDebt ? address(this) : p.owner;
+            address mintTo = (pegDebt || carryVault != address(0)) ? address(this) : p.owner;
             debtContract.mintBorrow(mintTo, amount);
-            if (pegDebt) {
+            if (carryVault != address(0)) {
+                uint256 coverageBefore = _positionCoverage(p);
+                (uint256 retainedCdt, uint256 convertedCdt) =
+                    ICuratorAllocatorCoverage(curatorAllocator).previewInitialCarrySplit(carryVault, amount);
+                if (retainedCdt > amount || convertedCdt != amount - retainedCdt) {
+                    revert InvalidCarrySplit(retainedCdt, convertedCdt, amount);
+                }
+                IERC20 cdt = IERC20(address(debtContract.cdt()));
+                uint256 pairedAssets;
+                if (convertedCdt != 0) {
+                    cdt.approve(address(transmuterForPeg), 0);
+                    cdt.approve(address(transmuterForPeg), convertedCdt);
+                    pairedAssets = ITransmuterCarryDraw(address(transmuterForPeg))
+                        .drawCarryForVault(carryVault, convertedCdt);
+                    cdt.approve(address(transmuterForPeg), 0);
+                }
+                if (retainedCdt != 0) Tokenfactory.send(cdt, carryVault, retainedCdt);
+                carryShares = ICuratorAllocatorCoverage(curatorAllocator).finalizeInitialCarryAllocation(
+                    positionId, p.owner, carryVault, pairedAssets, retainedCdt, amount
+                );
+
+                // The new principal was borrowed and deployed in one frame, so
+                // it is eligible for zero interest from this borrow boundary.
+                // Add only the newly measured coverage; never retroactively
+                // grant old undeployed debt the free interval.
+                uint256 coverageAfter = _positionCoverage(p);
+                uint256 addedCoverage = coverageAfter > coverageBefore ? coverageAfter - coverageBefore : 0;
+                if (addedCoverage > amount) addedCoverage = amount;
+                uint256 nextCovered = p.coveredAtLastAccrual + addedCoverage;
+                p.coveredAtLastAccrual = nextCovered < coverageAfter ? nextCovered : coverageAfter;
+                emit InitialCarryAllocated(
+                    p.owner,
+                    positionId,
+                    carryVault,
+                    amount,
+                    convertedCdt,
+                    retainedCdt,
+                    pairedAssets,
+                    carryShares
+                );
+            } else if (pegDebt) {
                 // Approve the Transmuter to pull our freshly-minted CDT.
                 IERC20 cdt = IERC20(address(debtContract.cdt()));
                 // Reset-then-set to play nicely with USDT-style ERC20s.
@@ -2762,10 +2872,30 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
     ///         does not constitute reentrancy by an external attacker.
     // REENTRANCY: intra-protocol callback gated by onlyEngine; nonReentrant would deadlock the cascade
     function recordPendingBadDebt(bytes32 asset, uint256 amount) external onlyEngine {
+        LiquidationPropagation memory propagation = repayPropagation;
+        if (propagation.active) _recordBadDebtRecoveryDue(propagation.targetPositionId, asset, amount);
         pendingBadDebt += amount;
         uint256 head = pendingBadDebt;
         pendingBadDebt = 0;
         _absorbBadDebt(asset, head);
+    }
+
+    /// @dev The liquidation callback is synchronous and the deployment list is
+    ///      capped at three entries. `deployedAmount` is refreshed by allocator
+    ///      callbacks before the engine reaches its terminal bad-debt step.
+    function _hasSurvivingDeploymentPrincipal(StoredPosition storage p) internal view returns (bool) {
+        uint256 n = p.deployedTo.length;
+        for (uint256 i; i < n; ++i) {
+            if (p.deployedTo[i].deployedAmount != 0) return true;
+        }
+        return false;
+    }
+
+    function _recordBadDebtRecoveryDue(uint256 positionId, bytes32 asset, uint256 amount) internal {
+        if (amount == 0 || !_hasSurvivingDeploymentPrincipal(_positions[positionId])) return;
+        uint256 cumulativeDue = badDebtRecoveryDue[positionId] + amount;
+        badDebtRecoveryDue[positionId] = cumulativeDue;
+        emit BadDebtRecoveryDueRecorded(positionId, asset, amount, cumulativeDue);
     }
 
     /// @notice Internal 8-step cascade per BAD_DEBT_WATERFALL.md. Each capital
@@ -2931,7 +3061,7 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
     // Why GLOBAL ban (DV-2): a venue that misbehaves for one user is
     // almost certainly buggy / actively malicious for ALL users. Per-
     // position bans would let a malicious venue keep griefing fresh
-    // positions. Global bans + the 150k/500k gas budgets together cap
+    // positions. Global bans + the 150k/1.2m gas budgets together cap
     // griefing at one wasted liquidation per ban-window per venue.
     // -----------------------------------------------------------------
 
@@ -3153,23 +3283,16 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
         //          the recalled CDT to this contract via `safeTransfer`
         //          BEFORE calling `applyVenueRecall`, so the tokens sit on
         //          our balance. Burning them retires the debt physically.
-        //          Idempotent guards: if the LE failed to forward (mis-
-        //          configured BURNER_ROLE, etc.), the burn would revert and
-        //          the LE-side measurement would still over-report. The
-        //          burn is therefore inside a try/catch so accounting still
-        //          settles even if the physical burn is degraded — admins
-        //          can sweep any residue post-cascade.]
-        if (address(debtContract) != address(0)) {
-            IERC20 cdt = IERC20(address(debtContract.cdt()));
-            if (address(cdt) != address(0)) {
-                uint256 selfBalance = cdt.balanceOf(address(this));
-                uint256 burnAmt = toDrain > selfBalance ? selfBalance : toDrain;
-                if (burnAmt > 0) {
-                    try IMintableBurnableERC20(address(cdt)).burn(address(this), burnAmt) {}
-                    catch { /* admin sweep on degraded burn */ }
-                }
-            }
-        }
+        //          Atomicity: any missing token, short balance, or failed burn
+        //          reverts the whole synchronous recall. That rolls back the
+        //          venue withdrawal, transfers and every ledger mutation above
+        //          instead of recording retired debt against live CDT supply.]
+        if (address(debtContract) == address(0)) revert RecallBurnUnavailable();
+        IERC20 cdt = IERC20(address(debtContract.cdt()));
+        if (address(cdt) == address(0)) revert RecallBurnUnavailable();
+        uint256 selfBalance = cdt.balanceOf(address(this));
+        if (selfBalance < toDrain) revert RecallTokenShortfall(toDrain, selfBalance);
+        IMintableBurnableERC20(address(cdt)).burn(address(this), toDrain);
         // [/STEP 5]
 
         emit VenueRecallSucceeded(positionId, venue, toDrain);
@@ -4080,19 +4203,24 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
         // No collateral rows => no asset to key the reservation on, and nothing
         // for the disco auction to sell MBRN against. Skip rather than fall back
         // to a funds denom (which would re-open exactly this defect class).
-        if (badDebt > 0 && address(ltvDisco) != address(0) && p.collateral_assets.length > 0) {
+        if (badDebt > 0 && p.collateral_assets.length > 0) {
             uint256 entries = p.collateral_assets.length;
             if (entries == 1) {
                 // Read the denom off the position (correct by construction) —
                 // `_custodiedDenomIn` would return bytes32(0) if the sole entry
                 // ever arrived non-custodied, and a zero key re-opens LE-D-16.
-                ltvDisco.queueAuction(p.collateral_assets[0].asset_denom, badDebt);
+                bytes32 asset = p.collateral_assets[0].asset_denom;
+                _recordBadDebtRecoveryDue(positionId, asset, badDebt);
+                if (address(ltvDisco) != address(0)) ltvDisco.queueAuction(asset, badDebt);
             } else {
                 uint256 share = badDebt / entries;
                 uint256 first = badDebt - share * (entries - 1);
                 for (uint256 i = 0; i < entries; ++i) {
                     uint256 amt = i == 0 ? first : share;
-                    if (amt > 0) ltvDisco.queueAuction(p.collateral_assets[i].asset_denom, amt);
+                    if (amt == 0) continue;
+                    bytes32 asset = p.collateral_assets[i].asset_denom;
+                    _recordBadDebtRecoveryDue(positionId, asset, amt);
+                    if (address(ltvDisco) != address(0)) ltvDisco.queueAuction(asset, amt);
                 }
             }
         }
@@ -4184,8 +4312,9 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
     // -----------------------------------------------------------------
 
     /// @notice Non-view: accrue interest then return the position's total debt,
-    ///         the credit price, and the CDT recallable from deployment venues.
-    ///         Engine step 1 (`_step1_debtAccrue`). `onlyEngine`.
+    ///         credit price, and a compatibility-only zero recall estimate.
+    ///         Engine step 1 (`_step1_debtAccrue`). `onlyEngine`; Step 1.5 owns
+    ///         the authoritative gas-bounded venue recall.
     function accrueAndReadDebt(uint256 positionId, address positionOwner)
         external
         onlyEngine
@@ -4196,7 +4325,10 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
         _accruePosition(p);
         totalDebt = CdpInternal.totalPositionDebt(_loadMemPosition(p));
         creditPrice = _creditPriceForController();
-        venueRecallAmount = _retrievableVenueCdt(p, totalDebt);
+        // Compatibility return retained for the public interface. The engine
+        // never consumed this preliminary estimate; Step 1.5 performs the
+        // authoritative gas-bounded recall and balance-delta measurement.
+        venueRecallAmount = 0;
     }
 
     /// @notice View variant of {accrueAndReadDebt} (no accrual). Legacy shim for
@@ -4209,6 +4341,9 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
         StoredPosition storage p = _positions[positionId];
         totalDebt = CdpInternal.totalPositionDebt(_loadMemPosition(p));
         creditPrice = _creditPriceForController();
+        // Preserve the legacy observer's recallability estimate. The
+        // state-changing engine path intentionally skips this preliminary
+        // sweep and performs the authoritative measured recall in Step 1.5.
         venueRecallAmount = _retrievableVenueCdt(p, totalDebt);
     }
 
@@ -4423,13 +4558,14 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
         emit SellWallExecuted(positionId, cdtRepaid);
     }
 
-    /// @notice Total CDT recallable from a position's deployment venues, capped
-    ///         at `cap`. Gas-metered, revert-safe per venue.
+    /// @notice Legacy observer estimate of CDT recallable from a position's
+    ///         deployment venues, capped at `cap`. The liquidation path does
+    ///         not consume this value; Step 1.5 re-queries and balance-deltas.
     function _retrievableVenueCdt(StoredPosition storage p, uint256 cap) internal view returns (uint256 total) {
         uint256 vn = p.deployedTo.length;
         for (uint256 i = 0; i < vn; ++i) {
             address venue = p.deployedTo[i].venue;
-            if (venue == address(0)) continue;
+            if (venue == address(0) || globalVenueBannedUntil[venue] > block.timestamp) continue;
             try IDeployableVenue(venue).retrievableCdt{gas: VENUE_VIEW_GAS_LIMIT}(p.owner) returns (uint256 r) {
                 total += r;
             } catch {}

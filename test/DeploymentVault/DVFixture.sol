@@ -3,12 +3,16 @@ pragma solidity ^0.8.24;
 
 import {Test} from "forge-std/Test.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
+import {ERC1967Proxy} from "@openzeppelin/contracts/proxy/ERC1967/ERC1967Proxy.sol";
 
 import {MembraneToken} from "../../contracts/lib/Tokenfactory.sol";
 import {Transmuter} from "../../contracts/Transmuter.sol";
 import {DeploymentVaultBase} from "../../contracts/vaults/DeploymentVaultBase.sol";
 import {DeploymentVault4626} from "../../contracts/vaults/DeploymentVault4626.sol";
-import {DeploymentVaultFactory} from "../../contracts/vaults/DeploymentVaultFactory.sol";
+import {
+    DeploymentVaultFactory,
+    IVaultInit
+} from "../../contracts/vaults/DeploymentVaultFactory.sol";
 import {IDeploymentVault} from "../../contracts/interfaces/IDeploymentVault.sol";
 import {MockExternalVenue} from "./MockExternalVenue.sol";
 import {MockCollateral} from "../Transmuter.t.sol";
@@ -109,6 +113,42 @@ contract DVFixture is Test {
             bytes32("erc4626"), token, name_, name_, abi.encode(venue), 10_000e18
         );
         vm.stopPrank();
+    }
+
+    /// @dev Directly initialized mutable instance for unit-testing the admin
+    ///      lifecycle. Protocol-admitted factory instances are ownerless and
+    ///      upgrade-frozen before `isFactoryVault` is set.
+    function _createMutableVault(address token, address venue, string memory name_)
+        internal
+        returns (DeploymentVault4626 vault)
+    {
+        vault = DeploymentVault4626(
+            _createMutableVaultInstance(address(impl4626), token, name_, abi.encode(venue))
+        );
+    }
+
+    function _createMutableVaultInstance(
+        address implementation,
+        address token,
+        string memory name_,
+        bytes memory venueData
+    ) internal returns (address vault) {
+        DeploymentVaultBase.CoreParams memory p = DeploymentVaultBase.CoreParams({
+            owner: CREATOR,
+            asset: token,
+            name: name_,
+            symbol: name_,
+            cdt: address(cdt),
+            transmuter: token == address(cdt) ? address(0) : address(transmuter),
+            liquidationEngine: LE,
+            cdpContract: CDP,
+            sellWallRouter: ROUTER
+        });
+        vault = address(
+            new ERC1967Proxy(
+                implementation, abi.encodeCall(IVaultInit.initialize, (p, venueData))
+            )
+        );
     }
 
     // --- helpers ---

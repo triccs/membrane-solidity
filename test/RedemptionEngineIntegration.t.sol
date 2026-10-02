@@ -9,8 +9,10 @@ import {RedemptionEngine} from "../contracts/RedemptionEngine.sol";
 import {CuratorRegistry, IRevDistRevenueRouter} from "../contracts/CuratorRegistry.sol";
 import {CuratorAllocator} from "../contracts/CuratorAllocator.sol";
 import {CuratorVault} from "../contracts/vaults/CuratorVault.sol";
+import {CuratorBondEscrow} from "../contracts/vaults/CuratorBondEscrow.sol";
 import {CuratorVaultFactory} from "../contracts/CuratorVaultFactory.sol";
 import {ITransmuterDrawTracker} from "../contracts/interfaces/ITransmuterDrawTracker.sol";
+import {AllowAllDeploymentVaultProvenance, deployCuratorVaultFactory} from "./mocks/MockDeploymentVaultProvenance.sol";
 
 // =====================================================================
 // G7 — real-vault redemption integration (NO engine/registry/vault/factory
@@ -28,6 +30,19 @@ contract Mintable is ERC20 {
 
     function mint(address to, uint256 v) external {
         _mint(to, v);
+    }
+}
+
+/// @dev Vault-side Cdp wiring seam. The allocator deliberately remains
+///      positionless in this suite; only the vault needs the canonical engine
+///      and allocator identities for authenticated redemption service.
+contract RedemptionFixtureCdpSource {
+    address public immutable liquidationEngine;
+    address public immutable curatorAllocator;
+
+    constructor(address engine_, address allocator_) {
+        liquidationEngine = engine_;
+        curatorAllocator = allocator_;
     }
 }
 
@@ -113,10 +128,24 @@ contract Venue is ERC20 {
 contract DrawSeam is ITransmuterDrawTracker {
     Mintable public immutable cdt;
     Mintable public immutable usdc;
+    CuratorRegistry public exposureRegistry;
+    mapping(address vault => uint256 amount) public exposureOf;
 
     constructor(Mintable c, Mintable u) {
         cdt = c;
         usdc = u;
+    }
+
+    function pairedAsset() external view returns (address) {
+        return address(usdc);
+    }
+
+    function pairedAssetDecimals() external view returns (uint8) {
+        return usdc.decimals();
+    }
+
+    function pairedScale() external pure returns (uint256) {
+        return 1;
     }
 
     function drawForVault(uint256 cdtIn) external override returns (uint256 usdcOut) {
@@ -131,10 +160,13 @@ contract DrawSeam is ITransmuterDrawTracker {
         cdt.mint(msg.sender, cdtOut);
     }
 
-    function transmute(bool cdtIn, uint256 amount, address recipient)
-        external
-        returns (uint256 received, uint256 fee)
-    {
+    function convertRecallForVault(uint256 usdcIn) external override returns (uint256 cdtOut) {
+        usdc.transferFrom(msg.sender, address(this), usdcIn);
+        cdtOut = usdcIn;
+        cdt.mint(msg.sender, cdtOut);
+    }
+
+    function transmute(bool cdtIn, uint256 amount, address recipient) external returns (uint256 received, uint256 fee) {
         address rcpt = recipient == address(0) ? msg.sender : recipient;
         fee = 0;
         received = amount;
@@ -155,8 +187,39 @@ contract DrawSeam is ITransmuterDrawTracker {
         return 0;
     }
 
+    function liveVaultExposure(address vault) external view override returns (uint256) {
+        return exposureOf[vault];
+    }
+
     function currentUtilizationFeeWad() external pure override returns (uint256) {
         return 0;
+    }
+
+    /// @dev Mirrors the production Transmuter's authenticated live-exposure
+    ///      publication for this external seam.
+    function publishExposure(CuratorRegistry registry_, address vault, uint256 amount) external {
+        exposureRegistry = registry_;
+        exposureOf[vault] = amount;
+        registry_.syncRedemptionExposure(vault, amount);
+    }
+
+    function routeRedemption(RedemptionEngine engine, address lender, uint256 amount, uint256 minOut, uint256 maxVaults)
+        external
+        returns (uint256 served, uint256 claimId)
+    {
+        cdt.transferFrom(lender, address(this), amount);
+        cdt.approve(address(engine), amount);
+        uint256 unused;
+        (served,, unused) = engine.routeRedemption(lender, amount, minOut, maxVaults);
+        if (unused != 0) cdt.transfer(lender, unused);
+        claimId = engine.noClaimSentinel();
+    }
+
+    function recordVaultRedemption(address vault, uint256 amount) external {
+        uint256 current = exposureOf[vault];
+        uint256 next = amount < current ? current - amount : 0;
+        exposureOf[vault] = next;
+        exposureRegistry.syncRedemptionExposure(vault, next);
     }
 }
 
@@ -164,14 +227,26 @@ contract DrawSeam is ITransmuterDrawTracker {
 ///      IRevDistRevenueRouter interface the real registry routes slashed bond
 ///      CDT through, recording the routing so the test can assert it fired.
 contract RevDistSink is IRevDistRevenueRouter {
+    IERC20 public paired;
     bytes32 public lastAsset;
     uint256 public totalRecorded;
+    uint256 public totalPairedRecorded;
     uint256 public callCount;
+
+    function setPaired(IERC20 paired_) external {
+        require(address(paired) == address(0), "paired already set");
+        paired = paired_;
+    }
 
     function recordRevenue(bytes32 asset, uint256 amount) external override {
         lastAsset = asset;
         totalRecorded += amount;
         callCount++;
+    }
+
+    function recordPairedRevenue(uint256 amount) external {
+        paired.transferFrom(msg.sender, address(this), amount);
+        totalPairedRecorded += amount;
     }
 }
 
@@ -209,10 +284,11 @@ contract RedemptionEngineIntegrationTest is Test {
         cdt = new Mintable("CDT");
         usdc = new Mintable("USDC");
         revdist = new RevDistSink();
+        revdist.setPaired(IERC20(address(usdc)));
         draw = new DrawSeam(cdt, usdc);
 
         // --- _wireCurator ordering (script/DeployFullSystem.s.sol:571-599) ---
-        factory = new CuratorVaultFactory();
+        factory = deployCuratorVaultFactory(address(new AllowAllDeploymentVaultProvenance()));
         registry = new CuratorRegistry(OWNER, GOV, IERC20(address(cdt)));
         // Engine needs the registry; registry.initialize needs the engine.
         engine = new RedemptionEngine(address(registry), address(cdt), address(usdc), address(draw));
@@ -220,9 +296,8 @@ contract RedemptionEngineIntegrationTest is Test {
         // registry and its initialize exactly as DeployFullSystem does.
         allocator = new CuratorAllocator(registry, address(cdt), address(usdc));
         vm.startPrank(OWNER);
-        registry.initialize(
-            address(revdist), address(factory), address(engine), address(allocator)
-        );
+        registry.initialize(address(revdist), address(factory), address(engine), address(allocator));
+        registry.setTransmuter(address(draw));
         // Wire the served-asset denom the way DeployFullSystem._wireCurator does:
         // slash revenue keys on it (USDC == the engine's served asset), not the
         // old undeliverable bytes32("CDT") key.
@@ -246,24 +321,40 @@ contract RedemptionEngineIntegrationTest is Test {
 
         // Vault roles + one enabled venue with a routed supply queue.
         venue = new Venue(IERC20(address(usdc)));
+        RedemptionFixtureCdpSource cdpSource = new RedemptionFixtureCdpSource(address(engine), address(allocator));
+        // Expose this candidate only to the vault's canonical-Cdp setup check.
+        // The allocator's stored Cdp stays zero, preserving the suite's
+        // positionless allocation path.
+        vm.mockCall(address(allocator), abi.encodeWithSignature("cdp()"), abi.encode(address(cdpSource)));
         vm.startPrank(OWNER);
+        vault.setCdpContract(address(cdpSource));
         vault.setCurator(CURATOR);
         vault.setIsAllocator(VAULT_ALLOCATOR, true);
         vm.stopPrank();
         vm.prank(CURATOR);
         vault.acceptCurator();
+        vm.prank(OWNER);
+        vault.renounceOwnership();
+        vm.clearMockedCalls();
         vm.prank(CURATOR);
         vault.submitCap(address(venue), 100_000_000e18); // raise 0 -> timelocked
         vm.warp(block.timestamp + TL);
         vault.acceptCap(address(venue));
         address[] memory q = new address[](1);
         q[0] = address(venue);
-        vm.prank(VAULT_ALLOCATOR);
+        vm.prank(CURATOR);
         vault.setSupplyQueue(q);
 
         // List + bond the vault in the real registry (permissionless list;
         // bond gives the slash path something to bite).
         registry.list(address(vault));
+        CuratorBondEscrow pairedEscrow = CuratorBondEscrow(factory.bondEscrowOf(address(vault)));
+        usdc.mint(BONDER, 2 * BOND);
+        vm.startPrank(BONDER);
+        usdc.approve(address(pairedEscrow), 2 * BOND);
+        pairedEscrow.contribute(BOND);
+        pairedEscrow.contributeBridge(BOND);
+        vm.stopPrank();
         cdt.mint(BONDER, BOND);
         vm.startPrank(BONDER);
         cdt.approve(address(registry), BOND);
@@ -273,6 +364,15 @@ contract RedemptionEngineIntegrationTest is Test {
         // Fund actors.
         usdc.mint(DEPOSITOR, 10_000_000e18);
         cdt.mint(LENDER, 10_000_000e18);
+    }
+
+    /// @dev Factory wiring reads both paired-asset identity fields. Keeping the
+    ///      integration seam conformant prevents fixture drift from masking the
+    ///      lender-route assertions that follow.
+    function test_DrawSeamPublishesCanonicalPairedAssetMetadata() public view {
+        assertEq(draw.pairedAsset(), address(usdc));
+        assertEq(draw.pairedAssetDecimals(), usdc.decimals());
+        assertEq(draw.pairedScale(), 1);
     }
 
     // ---------------- helpers ----------------
@@ -287,6 +387,7 @@ contract RedemptionEngineIntegrationTest is Test {
         usdc.approve(address(allocator), amount);
         shares = allocator.allocate(address(vault), amount);
         vm.stopPrank();
+        draw.publishExposure(registry, address(vault), registry.redemptionExposure(address(vault)) + amount);
     }
 
     /// @dev A DIRECT deposit — deliberately bypassing the organ. Used only to
@@ -315,13 +416,10 @@ contract RedemptionEngineIntegrationTest is Test {
         vault.settleProtocolPayment(); // permissionless crank -> recordPayment
     }
 
-    function _redeem(uint256 cdtAmount, uint256 minOut)
-        internal
-        returns (uint256 served, uint256 claimId)
-    {
+    function _redeem(uint256 cdtAmount, uint256 minOut) internal returns (uint256 served, uint256 claimId) {
         vm.startPrank(LENDER);
-        cdt.approve(address(engine), cdtAmount);
-        (served, claimId) = engine.redeem(cdtAmount, minOut, 8);
+        cdt.approve(address(draw), cdtAmount);
+        (served, claimId) = draw.routeRedemption(engine, LENDER, cdtAmount, minOut, 8);
         vm.stopPrank();
     }
 
@@ -332,7 +430,7 @@ contract RedemptionEngineIntegrationTest is Test {
     function test_RealRedemption_ServesUsdcAndBuffersCdt() public {
         // Route 1,000 USDC in through the organ — on into the venue by the
         // supply walk.
-        uint256 shares = _allocate(1_000e18);
+        uint256 shares = _allocate(1000e18);
         assertGt(shares, 0);
         // The ORGAN custodies the shares; DEPOSITOR's claim on them is the
         // allocator's book. Non-transferable shares make this forced, not a
@@ -342,11 +440,14 @@ contract RedemptionEngineIntegrationTest is Test {
         // Principal is credited to the tracked ledger by the allocator, in the
         // same transaction it moved the money (D3 + T3) — no manual admin call
         // anywhere.
-        assertEq(registry.trackedAum(address(vault)), 1_000e18, "principal credited on allocation");
+        assertEq(registry.trackedAum(address(vault)), 1000e18, "principal credited on allocation");
 
         // Land the vault in a real (nonzero) declared-APR bucket and record
         // the actual payment independently for observability.
-        _recordRealPayment(200e18, 1e17 /*10%*/);
+        _recordRealPayment(
+            200e18,
+            1e17 /*10%*/
+        );
         assertGt(registry.totalPayments(address(vault)), 0, "payment recorded");
         assertGt(registry.bucketOf(address(vault)), 0, "vault sits in a nonzero bucket");
         // Refresh the settled bucket membership the walk reads.
@@ -357,8 +458,23 @@ contract RedemptionEngineIntegrationTest is Test {
         uint256 lenderUsdcBefore = usdc.balanceOf(LENDER);
         uint256 revenueCallsBefore = revdist.callCount();
 
-        // Drive a REAL redemption of 400 CDT.
-        (uint256 served, uint256 claimId) = _redeem(400e18, 400e18);
+        // Drive and measure a cold REAL redemption of 400 CDT. Approval is
+        // outside the timed region because it is a separate, reusable lender
+        // allowance rather than work performed by `redeem`.
+        vm.prank(LENDER);
+        cdt.approve(address(draw), 400e18);
+        vm.cool(address(engine));
+        vm.cool(address(registry));
+        vm.cool(address(vault));
+        vm.cool(address(venue));
+        vm.cool(address(cdt));
+        vm.cool(address(usdc));
+        vm.startPrank(LENDER);
+        uint256 gasBefore = gasleft();
+        (uint256 served, uint256 claimId) = draw.routeRedemption(engine, LENDER, 400e18, 400e18, 8);
+        uint256 redeemGas = gasBefore - gasleft();
+        vm.stopPrank();
+        emit log_named_uint("cold one-leaf real redemption gas", redeemGas);
 
         // USDC delivered to the lender.
         assertEq(served, 400e18, "served 400 USDC");
@@ -386,6 +502,65 @@ contract RedemptionEngineIntegrationTest is Test {
         // The earlier protocol payment was attributed once; the full serve
         // itself routes no additional slash revenue.
         assertEq(revdist.callCount(), revenueCallsBefore, "no slash routed on a full serve");
+    }
+
+    /// @notice The largest supported CuratorVault supply queue must remain
+    ///         serviceable inside the engine's fixed per-vault stipend. This
+    ///         records transaction-only lender gas with ten funded real leaves.
+    function test_Gas_RealTenLeafRedemption() public {
+        uint256 perLeaf = 100e18;
+        address[] memory queue = new address[](10);
+        queue[0] = address(venue);
+
+        vm.prank(CURATOR);
+        // The fixture already accepted this venue at 100m. Lowering its cap is
+        // immediate and deliberately creates no pending proposal.
+        vault.submitCap(address(venue), perLeaf);
+        for (uint256 i = 1; i < 10; i++) {
+            Venue leaf = new Venue(IERC20(address(usdc)));
+            queue[i] = address(leaf);
+            vm.prank(CURATOR);
+            vault.submitCap(address(leaf), perLeaf);
+        }
+        skip(TL);
+        // Only the nine fresh 0 -> perLeaf raises traverse the timelock.
+        for (uint256 i = 1; i < 10; i++) {
+            vault.acceptCap(queue[i]);
+        }
+        vm.prank(CURATOR);
+        vault.setSupplyQueue(queue);
+        _allocate(10 * perLeaf);
+
+        vm.prank(LENDER);
+        cdt.approve(address(draw), type(uint256).max);
+        vm.cool(address(engine));
+        vm.cool(address(registry));
+        vm.cool(address(vault));
+        vm.cool(address(cdt));
+        vm.cool(address(usdc));
+        for (uint256 i; i < 10; i++) {
+            vm.cool(queue[i]);
+        }
+
+        vm.startPrank(LENDER);
+        uint256 gasBefore = gasleft();
+        (uint256 served, uint256 claimId) = draw.routeRedemption(engine, LENDER, 10 * perLeaf, 0, 1);
+        uint256 redeemGas = gasBefore - gasleft();
+        uint256 totalServed = served;
+        uint256 calls = 1;
+        while (totalServed < 10 * perLeaf && calls < 22) {
+            (served, claimId) = draw.routeRedemption(engine, LENDER, 10 * perLeaf - totalServed, 0, 1);
+            totalServed += served;
+            ++calls;
+        }
+        vm.stopPrank();
+
+        emit log_named_uint("cold ten-leaf real redemption gas", redeemGas);
+        emit log_named_uint("bounded ten-leaf redemption calls", calls);
+        assertEq(totalServed, 10 * perLeaf);
+        assertLe(calls, 20, "bounded cursor required excess continuation calls");
+        assertEq(claimId, engine.noClaimSentinel());
+        assertFalse(registry.inRedemptionSet(address(vault)), "fully closed exposure leaves redemption set");
     }
 
     // ================================================================
@@ -416,15 +591,11 @@ contract RedemptionEngineIntegrationTest is Test {
 
         // Fund the vault the production way — the allocator credits the tracked
         // ledger itself. No admin call, no _recordRealPayment.
-        _allocate(1_000e18);
+        _allocate(1000e18);
 
         // The allocation credited exactly the principal it pulled in.
-        assertEq(
-            registry.trackedAum(address(vault)),
-            1_000e18,
-            "allocation credited the principal it pulled in"
-        );
-        assertEq(registry.trackedInflow(address(vault)), 1_000e18, "gross inflow == allocation");
+        assertEq(registry.trackedAum(address(vault)), 1000e18, "allocation credited the principal it pulled in");
+        assertEq(registry.trackedInflow(address(vault)), 1000e18, "gross inflow == allocation");
         assertEq(registry.trackedOutflow(address(vault)), 0, "nothing has left yet");
         // The D3 point that still holds: the walk can SEE this vault with no
         // manual intervention.
@@ -439,9 +610,7 @@ contract RedemptionEngineIntegrationTest is Test {
 
         assertEq(served, 400e18, "redeem served 400 USDC");
         assertEq(
-            usdc.balanceOf(LENDER) - lenderUsdcBefore,
-            400e18,
-            "redeemer received real USDC (pre-fix this delta is 0)"
+            usdc.balanceOf(LENDER) - lenderUsdcBefore, 400e18, "redeemer received real USDC (pre-fix this delta is 0)"
         );
         assertEq(claimId, engine.noClaimSentinel(), "fully served -> no claim opened");
     }
@@ -461,13 +630,9 @@ contract RedemptionEngineIntegrationTest is Test {
 
     function test_DirectDepositFailsClosed_NoUntrackedCoverage() public {
         vm.startPrank(DEPOSITOR);
-        usdc.approve(address(vault), 1_000e18);
-        vm.expectRevert(
-            abi.encodeWithSelector(
-                CuratorVault.DepositMustUseCuratorAllocator.selector, DEPOSITOR
-            )
-        );
-        vault.deposit(1_000e18, DEPOSITOR);
+        usdc.approve(address(vault), 1000e18);
+        vm.expectRevert(abi.encodeWithSelector(CuratorVault.DepositMustUseCuratorAllocator.selector, DEPOSITOR));
+        vault.deposit(1000e18, DEPOSITOR);
         vm.stopPrank();
 
         assertEq(vault.balanceOf(DEPOSITOR), 0, "no shares minted outside allocator");
@@ -514,9 +679,9 @@ contract RedemptionEngineIntegrationTest is Test {
 
     function test_D3_TrackedAumTracksRoutedPrincipalOnly() public {
         // (1) allocate — principal routed in by the organ.
-        _allocate(1_000e18);
-        assertEq(registry.trackedAum(address(vault)), 1_000e18, "allocation credited");
-        assertEq(registry.trackedInflow(address(vault)), 1_000e18, "gross inflow");
+        _allocate(1000e18);
+        assertEq(registry.trackedAum(address(vault)), 1000e18, "allocation credited");
+        assertEq(registry.trackedInflow(address(vault)), 1000e18, "gross inflow");
         assertEq(registry.trackedOutflow(address(vault)), 0, "no outflow yet");
 
         // (2) unwind ~30% — principal routed back out by the organ. The debit is
@@ -528,7 +693,7 @@ contract RedemptionEngineIntegrationTest is Test {
         uint256 assetsOut = allocator.unwind(address(vault), (held * 3) / 10);
 
         uint256 principalLeft = allocator.principalOf(DEPOSITOR, address(vault));
-        uint256 principalOut = 1_000e18 - principalLeft;
+        uint256 principalOut = 1000e18 - principalLeft;
         assertGt(principalOut, 0, "unwind debited real principal");
         assertEq(registry.trackedAum(address(vault)), principalLeft, "unwind debited");
         assertEq(registry.trackedOutflow(address(vault)), principalOut, "gross outflow");
@@ -542,9 +707,7 @@ contract RedemptionEngineIntegrationTest is Test {
         // asset amount, so it carries one extra shares->assets conversion
         // through the venue. The claim being made is "only principal moved",
         // not "the ERC-4626 rounding is zero".
-        assertApproxEqAbs(
-            vault.totalAssets(), 1_000e18 - assetsOut, 2, "NAV agrees while only principal has moved"
-        );
+        assertApproxEqAbs(vault.totalAssets(), 1000e18 - assetsOut, 2, "NAV agrees while only principal has moved");
 
         uint256 aumAfterUnwind = registry.trackedAum(address(vault));
         uint256 navAfterUnwind = vault.totalAssets();
@@ -554,18 +717,17 @@ contract RedemptionEngineIntegrationTest is Test {
         //     `reportedAum == totalAssets` rule this step was impossible to
         //     express, because the mark WAS the reported number.
         vm.prank(address(vault));
-        registry.declareRate(address(vault), 1e17 /*10%*/);
+        registry.declareRate(
+            address(vault),
+            1e17 /*10%*/
+        );
         skip(365 days); // allowance accrues on tracked principal, not the later mark
         usdc.mint(address(this), 200e18);
         usdc.approve(address(venue), 200e18);
         venue.accrueYield(200e18);
 
-        assertApproxEqAbs(
-            vault.totalAssets(), navAfterUnwind + 200e18, 2, "venue mark lifted NAV"
-        );
-        assertEq(
-            registry.trackedAum(address(vault)), aumAfterUnwind, "yield did NOT move tracked AUM"
-        );
+        assertApproxEqAbs(vault.totalAssets(), navAfterUnwind + 200e18, 2, "venue mark lifted NAV");
+        assertEq(registry.trackedAum(address(vault)), aumAfterUnwind, "yield did NOT move tracked AUM");
         assertLt(
             registry.trackedAum(address(vault)),
             vault.totalAssets(),
@@ -604,58 +766,53 @@ contract RedemptionEngineIntegrationTest is Test {
     }
 
     // ================================================================
-    // G7b — under-serve => slash routed to the RevenueDistributor
+    // G7b — under-serve => same-transaction refund, no aggregate slash
     // ================================================================
 
-    function test_RealRedemption_UnderServeSlashesToRevenueDistributor() public {
+    function test_RealRedemption_UnderServeRefundsWithoutAggregateSlash() public {
         // REAL under-serve: the vault genuinely has 1,000 of tracked principal
         // (routed in by the organ, credited on the same line the money moved)
         // but the venue lent out 800, so only 200 USDC is instantly serveable.
         // Lending is neither an inflow nor an outflow, so the ledger is
         // untouched — the shortfall is real illiquidity, and with the AUM setter
         // deleted and the vault's self-report deleted it CANNOT be faked.
-        _allocate(1_000e18);
+        _allocate(1000e18);
         venue.lend(800e18);
-        assertEq(registry.trackedAum(address(vault)), 1_000e18, "AUM = real deposited capital");
-        assertEq(vault.totalAssets(), 1_000e18, "NAV unchanged by venue utilization");
+        assertEq(registry.trackedAum(address(vault)), 1000e18, "AUM = real deposited capital");
+        assertEq(vault.totalAssets(), 1000e18, "NAV unchanged by venue utilization");
         assertEq(vault.instantLiquidity(), 200e18, "only 200 USDC instantly serveable");
         registry.pokeRank(address(vault));
 
         uint256 bondBefore = registry.bondOf(address(vault));
 
         // Redeem 500 CDT: allocation = min(500, aum 1000, 500) = 500; the vault
-        // serves only 200, so the 300 shortfall is slashed.
+        // serves only 200 and the aggregate 300 shortfall is refunded.
+        uint256 lenderCdtBefore = cdt.balanceOf(LENDER);
         (uint256 served, uint256 claimId) = _redeem(500e18, 0);
 
         assertEq(served, 200e18, "served only its instant liquidity");
         assertEq(usdc.balanceOf(LENDER), 200e18, "lender got 200 USDC");
 
-        // 300 CDT unserved => a seniority claim opens for the remainder.
-        assertEq(claimId, 0, "claim opened for the 300 shortfall");
-        (, uint256 cdtRemaining,) = engine.claims(0);
-        assertEq(cdtRemaining, 300e18, "300 CDT backs the open claim");
+        // Unserved CDT is refunded in the same transaction; no claim remains.
+        assertEq(claimId, engine.noClaimSentinel(), "no deferred claim");
+        assertEq(cdt.balanceOf(LENDER), lenderCdtBefore - 200e18, "300 CDT refunded immediately");
 
-        // G2: the vault kept only the 200 CDT it served; the engine still holds
-        // the 300 backing the claim (no leak to the under-serving vault).
+        // G2: the vault kept only the 200 CDT it served; no CDT stays in the engine.
         assertEq(vault.cdtBufferLedger(), 200e18, "buffer credited only for served");
-        assertEq(cdt.balanceOf(address(engine)), 300e18, "engine holds exactly the claim CDT");
+        assertEq(cdt.balanceOf(address(engine)), 0, "engine has no deferred lender claim");
 
-        // Slash: shortfall = 300; slashed = min(300, bond/10) = 300 (bond=100k).
-        assertEq(revdist.callCount(), 1, "slash routed once");
-        assertEq(revdist.totalRecorded(), 300e18, "shortfall routed to RevenueDistributor");
-        // INVERTED: the old pin asserted `bytes32("CDT")` — the undeliverable
-        // canonical key that stranded slash revenue permanently in the held*
-        // ledgers. Slash revenue now keys on the configured served-asset denom.
-        assertEq(revdist.lastAsset(), bytes32("USDC"), "routed under the served-asset denom");
-        assertEq(bondBefore - registry.bondOf(address(vault)), 300e18, "bond debited by the slash");
-        assertEq(cdt.balanceOf(address(revdist)), 300e18, "slashed CDT physically at the sink");
+        // Aggregate under-service does not slash or exclude the outer vault;
+        // exact child-venue failures remain isolated inside CuratorVault.
+        assertEq(revdist.callCount(), 0, "no slash routed");
+        assertEq(registry.bondOf(address(vault)), bondBefore, "bond unchanged");
+        assertEq(cdt.balanceOf(address(revdist)), 0, "no CDT moved to the sink");
     }
 
     // ================================================================
-    // G7c — slash is capped at 10% of bond per incident (HP-8)
+    // G7c — even a large aggregate shortfall remains refund-only
     // ================================================================
 
-    function test_RealRedemption_SlashCappedAtTenPercentOfBond() public {
+    function test_RealRedemption_LargeUnderServeDoesNotSlashOuterVault() public {
         // Huge REAL AUM, tiny instant liquidity, tiny bond => the shortfall
         // dwarfs the 10% slash cap. Route 500,000 in through the organ
         // (credited on allocation) then lend out all but 1 USDC of instant
@@ -666,13 +823,10 @@ contract RedemptionEngineIntegrationTest is Test {
 
         registry.pokeRank(address(vault));
         uint256 bondBefore = registry.bondOf(address(vault));
-        uint256 cap = bondBefore / 10;
-
-        // Redeem 50k CDT; served ~1, shortfall ~49_999 >> cap (10k).
+        // Redeem 50k CDT; served ~1 and the 49,999 shortfall is refunded.
         (uint256 served,) = _redeem(50_000e18, 0);
         assertEq(served, 1e18);
-        assertEq(revdist.callCount(), 1, "slash fired");
-        assertEq(revdist.totalRecorded(), cap, "slash capped at 10% of bond");
-        assertEq(bondBefore - registry.bondOf(address(vault)), cap, "bond debited by the cap only");
+        assertEq(revdist.callCount(), 0, "no slash fired");
+        assertEq(registry.bondOf(address(vault)), bondBefore, "bond unchanged");
     }
 }

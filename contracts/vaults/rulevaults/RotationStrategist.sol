@@ -6,8 +6,9 @@ import {IERC4626} from "@openzeppelin/contracts/interfaces/IERC4626.sol";
 import {CuratorVault} from "../CuratorVault.sol";
 
 /// @title  RotationStrategist  (W7 Template 1 — deployment-rotation rule vault)
-/// @notice A zero-discretion ALLOCATOR for a standard `CuratorVault`. Wired as
-///         the vault's allocator (`setIsAllocator`), it turns the vault into a
+/// @notice A zero-discretion CURATOR for a standard `CuratorVault`. Once the
+///         vault nominates this contract and `acceptCuratorRole()` is called,
+///         it turns the vault into a
 ///         rule-based venue-rotation vault WITHOUT any change to the frozen
 ///         `CuratorVault` core — the automation lives entirely here (HP-58(1),
 ///         `docs/DEPLOYMENT-VAULT-HONEYPOT-DESIGN.md` §A12). PORT-ONLY (N4).
@@ -16,8 +17,9 @@ import {CuratorVault} from "../CuratorVault.sol";
 ///         Every rule parameter — the venue set, the rebalance cadence, and the
 ///         max shift per crank — is fixed at CONSTRUCTION and can never change:
 ///         there is NO owner, NO guardian, NO setter of any kind on this
-///         contract. The only mutating entrypoints are the two PERMISSIONLESS
-///         cranks (`rotate`, `syncSupplyQueue`). "The rule IS the curator."
+///         contract. The only mutating entrypoints are the one-time curator
+///         acceptance relay and the two PERMISSIONLESS cranks (`rotate`,
+///         `syncSupplyQueue`). "The rule IS the curator."
 ///
 ///         ── THE RULE ──
 ///         `rotate()` samples each venue's ERC-4626 share rate
@@ -118,6 +120,18 @@ contract RotationStrategist {
 
         inceptionSharePrice = _vaultSharePrice();
         highWaterSharePrice = inceptionSharePrice;
+    }
+
+    // =================================================================
+    // One-time curator handoff
+    // =================================================================
+
+    /// @notice Complete this immutable rule contract's pending curator
+    ///         nomination. Permissionless because the accepted address is
+    ///         fixed to `address(this)` by CuratorVault's pending-curator gate;
+    ///         an early or stale call simply reverts without changing state.
+    function acceptCuratorRole() external {
+        vault.acceptCurator();
     }
 
     // =================================================================

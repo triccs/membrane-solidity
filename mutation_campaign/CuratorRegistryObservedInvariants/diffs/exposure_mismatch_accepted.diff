@@ -1,0 +1,11 @@
+--- /private/tmp/membrane-registry-observed-invariants.zF8zQy/mutation-results/CuratorRegistryObservedInvariants/CuratorRegistryRateFacet.original.sol	2026-09-21 01:20:25
++++ /private/tmp/membrane-registry-observed-invariants.zF8zQy/contracts/CuratorRegistryRateFacet.sol	2026-09-21 01:30:04
+@@ -80,7 +80,7 @@
+         returns (uint256 avoidance, uint256 selected)
+     {
+         (uint256 live,,, uint256 eligible) = ICuratorCarryLedger(ledger).maturityStateAt(uint64(block.timestamp));
+-        if (live != expectedLive) revert ExposureCheckpointMismatch(expectedLive, live);
++        // MUTANT: accept ledger live exposure that differs from Registry authority.
+         uint256 effectiveRate = phiRate == 0 ? rateIndex.ordinaryRate(vault) : phiRate;
+         rateIndex.syncVault(vault, live, eligible, effectiveRate);
+         return rateIndex.avoidanceRate();

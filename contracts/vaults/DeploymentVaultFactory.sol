@@ -20,8 +20,9 @@ interface IVaultInit {
 ///         anyone deploys an ERC-1967 proxy over a protocol-registered
 ///         implementation, picking only (implementation, external venue,
 ///         deposit token ∈ {USDC, CDT}) — zero other risk params. The
-///         creator becomes the vault owner (delayed-UUPS upgrades,
-///         renounceable to immutable).
+///         factory temporarily owns the proxy only while it runs the funded
+///         probe, then permanently disables upgrades and renounces ownership
+///         before recording protocol provenance.
 ///
 ///         Creation runs a FUNDED CONFORMANCE PROBE: the creator seeds
 ///         `seedAmount`, the factory deposits it, withdraws half (proving
@@ -153,10 +154,11 @@ contract DeploymentVaultFactory is MembraneAccessControl, ReentrancyGuard {
             revert VaultAlreadyExists(vaultFor[impl][venueKey]);
         }
 
-        // [STEP 1: deploy the proxy + initialize. Owner = the creator;
-        //          transmuter wired only for USDC vaults.]
+        // [STEP 1: deploy the proxy + initialize. The factory is the temporary
+        //          owner so no creator-controlled instance can enter protocol
+        //          provenance; transmuter is wired only for USDC vaults.]
         DeploymentVaultBase.CoreParams memory p = DeploymentVaultBase.CoreParams({
-            owner: msg.sender,
+            owner: address(this),
             asset: depositToken,
             name: name,
             symbol: symbol,
@@ -188,7 +190,22 @@ contract DeploymentVaultFactory is MembraneAccessControl, ReentrancyGuard {
         token.safeTransfer(msg.sender, half);
         // The remaining shares stay with the factory FOREVER (dead shares).
 
-        // [STEP 3: registry.]
+        // [STEP 3: make the probed instance immutable and ownerless BEFORE
+        //          protocol-counted admission. Order is load-bearing: once
+        //          ownership is renounced there is no caller left that can
+        //          disable UUPS upgrades.]
+        DeploymentVaultBase(vault).renounceUpgrade();
+        DeploymentVaultBase(vault).renounceOwnership();
+        if (
+            DeploymentVaultBase(vault).owner() != address(0)
+                || !DeploymentVaultBase(vault).upgradesRenounced()
+        ) {
+            revert ProbeFailed("admission-freeze");
+        }
+
+        // [STEP 4: registry. Only ownerless, upgrade-frozen instances reach
+        //          the provenance mapping consumed by deployed-principal
+        //          accounting.]
         vaultFor[impl][venueKey] = vault;
         isFactoryVault[vault] = true;
         allVaults.push(vault);

@@ -11,25 +11,13 @@ import {LqBidderVault} from "./LqBidderVault.sol";
 ///         deploy keeps `RuleVaultFactory` under EIP-170. CREATE2 address is a
 ///         deterministic function of (this deployer, salt, params). PORT-ONLY.
 contract LqBidderDeployer {
-    function deploy(LqBidderVault.Params calldata params, bytes32 salt)
-        external
-        returns (address vault)
-    {
+    function deploy(LqBidderVault.Params calldata params, bytes32 salt) external returns (address vault) {
         vault = address(new LqBidderVault{salt: salt}(params));
     }
 
-    function predict(LqBidderVault.Params calldata params, bytes32 salt)
-        external
-        view
-        returns (address)
-    {
-        bytes32 initCodeHash =
-            keccak256(abi.encodePacked(type(LqBidderVault).creationCode, abi.encode(params)));
-        return address(
-            uint160(
-                uint256(keccak256(abi.encodePacked(bytes1(0xff), address(this), salt, initCodeHash)))
-            )
-        );
+    function predict(LqBidderVault.Params calldata params, bytes32 salt) external view returns (address) {
+        bytes32 initCodeHash = keccak256(abi.encodePacked(type(LqBidderVault).creationCode, abi.encode(params)));
+        return address(uint160(uint256(keccak256(abi.encodePacked(bytes1(0xff), address(this), salt, initCodeHash)))));
     }
 }
 
@@ -64,11 +52,26 @@ contract RuleVaultFactory is CuratorVaultFactory {
     /// @notice Enumerable listing of LqBidder instances minted here.
     address[] public allLqBidderVaults;
 
-    event LqBidderVaultCreated(
-        address indexed vault, address indexed creator, bytes32 indexed salt
-    );
+    event LqBidderVaultCreated(address indexed vault, address indexed creator, bytes32 indexed salt);
 
-    constructor(LqBidderDeployer lqDeployer_) {
+    constructor(
+        LqBidderDeployer lqDeployer_,
+        address deploymentVaultFactory_,
+        address curatorIncentiveFacet_,
+        address initCodeStore_,
+        address initCodeStoreTail_,
+        address carryLedgerImplementation_,
+        address bridgeRecoveryLedgerImplementation_
+    )
+        CuratorVaultFactory(
+            deploymentVaultFactory_,
+            curatorIncentiveFacet_,
+            initCodeStore_,
+            initCodeStoreTail_,
+            carryLedgerImplementation_,
+            bridgeRecoveryLedgerImplementation_
+        )
+    {
         lqDeployer = lqDeployer_;
     }
 
@@ -76,10 +79,7 @@ contract RuleVaultFactory is CuratorVaultFactory {
     ///         split deployer), record it in the shared factory-recognition set
     ///         so `CuratorRegistry.list` accepts it, and enumerate it.
     ///         Permissionless — the template code is audited and immutable.
-    function createLqBidderVault(LqBidderVault.Params calldata params, bytes32 salt)
-        external
-        returns (address vault)
-    {
+    function createLqBidderVault(LqBidderVault.Params calldata params, bytes32 salt) external returns (address vault) {
         // EIP-170: forward this call's ABI-encoded arguments to the split
         // deployer VERBATIM. `LqBidderDeployer.deploy(Params,bytes32)` has an
         // IDENTICAL parameter list, so `msg.data[4:]` is already a valid

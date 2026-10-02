@@ -25,30 +25,32 @@ contract DeploymentVaultL0ConformanceTest is Test {
     function test_IExternalVenue4626_AbiMatches() public pure {
         // Cross-pin against the vendored OZ IERC4626 (EIP-4626 canonical).
         assertEq(IExternalVenue4626.asset.selector, IERC4626.asset.selector);
+        assertEq(IExternalVenue4626.convertToShares.selector, IERC4626.convertToShares.selector);
         assertEq(IExternalVenue4626.deposit.selector, IERC4626.deposit.selector);
         assertEq(IExternalVenue4626.withdraw.selector, IERC4626.withdraw.selector);
         assertEq(IExternalVenue4626.redeem.selector, IERC4626.redeem.selector);
         assertEq(IExternalVenue4626.maxWithdraw.selector, IERC4626.maxWithdraw.selector);
         assertEq(IExternalVenue4626.maxDeposit.selector, IERC4626.maxDeposit.selector);
+        assertEq(IExternalVenue4626.previewDeposit.selector, IERC4626.previewDeposit.selector);
+        assertEq(IExternalVenue4626.previewWithdraw.selector, IERC4626.previewWithdraw.selector);
         assertEq(IExternalVenue4626.previewRedeem.selector, IERC4626.previewRedeem.selector);
         assertEq(IExternalVenue4626.balanceOf.selector, IERC20.balanceOf.selector);
         // Literal keccak pins (belt + suspenders against OZ drift):
-        assertEq(
-            IExternalVenue4626.withdraw.selector,
-            bytes4(keccak256("withdraw(uint256,address,address)"))
-        );
-        assertEq(
-            IExternalVenue4626.deposit.selector, bytes4(keccak256("deposit(uint256,address)"))
-        );
+        assertEq(IExternalVenue4626.withdraw.selector, bytes4(keccak256("withdraw(uint256,address,address)")));
+        assertEq(IExternalVenue4626.deposit.selector, bytes4(keccak256("deposit(uint256,address)")));
+        assertEq(IExternalVenue4626.convertToShares.selector, bytes4(keccak256("convertToShares(uint256)")));
+        assertEq(IExternalVenue4626.previewDeposit.selector, bytes4(keccak256("previewDeposit(uint256)")));
+        assertEq(IExternalVenue4626.previewWithdraw.selector, bytes4(keccak256("previewWithdraw(uint256)")));
     }
 
     /// @dev Negative control: the detector must FAIL on the wrong variant.
     function test_IExternalVenue4626_NegativeControl() public pure {
         // A single-arg "withdraw(uint256)" (ERC-20-wrapper style) is NOT
         // the 4626 selector — if these ever matched, the pin is broken.
-        assertTrue(
-            IExternalVenue4626.withdraw.selector != bytes4(keccak256("withdraw(uint256)"))
-        );
+        assertTrue(IExternalVenue4626.withdraw.selector != bytes4(keccak256("withdraw(uint256)")));
+        assertTrue(IExternalVenue4626.convertToShares.selector != bytes4(keccak256("convertToShares(uint256,address)")));
+        assertTrue(IExternalVenue4626.previewDeposit.selector != bytes4(keccak256("previewDeposit(uint256,address)")));
+        assertTrue(IExternalVenue4626.previewWithdraw.selector != bytes4(keccak256("previewWithdraw(uint256,address)")));
     }
 
     // -----------------------------------------------------------------
@@ -57,22 +59,13 @@ contract DeploymentVaultL0ConformanceTest is Test {
     // -----------------------------------------------------------------
 
     function test_IAaveV3PoolMinimal_AbiMatches() public pure {
-        assertEq(
-            IAaveV3PoolMinimal.supply.selector,
-            bytes4(keccak256("supply(address,uint256,address,uint16)"))
-        );
-        assertEq(
-            IAaveV3PoolMinimal.withdraw.selector,
-            bytes4(keccak256("withdraw(address,uint256,address)"))
-        );
+        assertEq(IAaveV3PoolMinimal.supply.selector, bytes4(keccak256("supply(address,uint256,address,uint16)")));
+        assertEq(IAaveV3PoolMinimal.withdraw.selector, bytes4(keccak256("withdraw(address,uint256,address)")));
     }
 
     /// @dev Negative control: Aave V2's deposit() is NOT V3's supply().
     function test_IAaveV3PoolMinimal_NegativeControl() public pure {
-        assertTrue(
-            IAaveV3PoolMinimal.supply.selector
-                != bytes4(keccak256("deposit(address,uint256,address,uint16)"))
-        );
+        assertTrue(IAaveV3PoolMinimal.supply.selector != bytes4(keccak256("deposit(address,uint256,address,uint16)")));
     }
 
     // -----------------------------------------------------------------
@@ -81,24 +74,15 @@ contract DeploymentVaultL0ConformanceTest is Test {
     // -----------------------------------------------------------------
 
     function test_IStakedUsdeMinimal_AbiMatches() public pure {
-        assertEq(
-            IStakedUsdeMinimal.cooldownDuration.selector,
-            bytes4(keccak256("cooldownDuration()"))
-        );
-        assertEq(
-            IStakedUsdeMinimal.cooldownShares.selector,
-            bytes4(keccak256("cooldownShares(uint256)"))
-        );
+        assertEq(IStakedUsdeMinimal.cooldownDuration.selector, bytes4(keccak256("cooldownDuration()")));
+        assertEq(IStakedUsdeMinimal.cooldownShares.selector, bytes4(keccak256("cooldownShares(uint256)")));
         assertEq(IStakedUsdeMinimal.unstake.selector, bytes4(keccak256("unstake(address)")));
     }
 
     /// @dev Negative control: the two-arg cooldownShares variant (owner
     ///      param) from pre-V2 drafts must NOT match.
     function test_IStakedUsdeMinimal_NegativeControl() public pure {
-        assertTrue(
-            IStakedUsdeMinimal.cooldownShares.selector
-                != bytes4(keccak256("cooldownShares(uint256,address)"))
-        );
+        assertTrue(IStakedUsdeMinimal.cooldownShares.selector != bytes4(keccak256("cooldownShares(uint256,address)")));
     }
 
     // -----------------------------------------------------------------
@@ -109,18 +93,10 @@ contract DeploymentVaultL0ConformanceTest is Test {
 
     function test_IYearnV2VaultMinimal_AbiMatches() public pure {
         assertEq(IYearnV2VaultMinimal.token.selector, bytes4(keccak256("token()")));
-        assertEq(
-            IYearnV2VaultMinimal.pricePerShare.selector, bytes4(keccak256("pricePerShare()"))
-        );
+        assertEq(IYearnV2VaultMinimal.pricePerShare.selector, bytes4(keccak256("pricePerShare()")));
         assertEq(IYearnV2VaultMinimal.deposit.selector, bytes4(keccak256("deposit(uint256)")));
-        assertEq(
-            IYearnV2VaultMinimal.withdraw.selector,
-            bytes4(keccak256("withdraw(uint256,address)"))
-        );
-        assertEq(
-            IYearnV2VaultMinimal.availableDepositLimit.selector,
-            bytes4(keccak256("availableDepositLimit()"))
-        );
+        assertEq(IYearnV2VaultMinimal.withdraw.selector, bytes4(keccak256("withdraw(uint256,address)")));
+        assertEq(IYearnV2VaultMinimal.availableDepositLimit.selector, bytes4(keccak256("availableDepositLimit()")));
     }
 
     /// @dev Negative control: V2's share-denominated withdraw is NOT the
@@ -128,13 +104,8 @@ contract DeploymentVaultL0ConformanceTest is Test {
     ///      mis-encodes calldata (the exact SwapRouter-class failure L0
     ///      exists to catch).
     function test_IYearnV2VaultMinimal_NegativeControl() public pure {
-        assertTrue(
-            IYearnV2VaultMinimal.withdraw.selector
-                != bytes4(keccak256("withdraw(uint256,address,address)"))
-        );
-        assertTrue(
-            IYearnV2VaultMinimal.deposit.selector != bytes4(keccak256("deposit(uint256,address)"))
-        );
+        assertTrue(IYearnV2VaultMinimal.withdraw.selector != bytes4(keccak256("withdraw(uint256,address,address)")));
+        assertTrue(IYearnV2VaultMinimal.deposit.selector != bytes4(keccak256("deposit(uint256,address)")));
     }
 
     // -----------------------------------------------------------------

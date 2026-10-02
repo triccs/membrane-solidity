@@ -121,7 +121,7 @@ contract DeploymentVenueTest is Stream4Fixture {
     function test_Constants_AreLockedDesign() public view {
         assertEq(cdp.MAX_DEPLOYMENT_VENUES_PER_POSITION(), 3);
         assertEq(cdp.VENUE_VIEW_GAS_LIMIT(), 150_000);
-        assertEq(cdp.VENUE_CALL_GAS_LIMIT(), 500_000);
+        assertEq(cdp.VENUE_CALL_GAS_LIMIT(), 1_200_000);
         assertEq(cdp.VENUE_LIQ_MIN_RESERVE_GAS(), 300_000);
         assertEq(cdp.VENUE_BAN_DURATION(), 12 hours);
     }

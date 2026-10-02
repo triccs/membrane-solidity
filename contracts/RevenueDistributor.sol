@@ -82,6 +82,14 @@ interface ITransmuterAddRevenue {
     function addRevenue(bytes32 asset, bool junior, uint256 amount) external;
 }
 
+/// @notice Fee-free custody handoff for the Transmuter's configured paired asset.
+/// @dev Amounts are native token units. The token address is read from the
+///      Transmuter so an authorized source cannot substitute another asset.
+interface ITransmuterPairedRevenue {
+    function pairedAsset() external view returns (address);
+    function acceptPairedRevenue(uint256 amount) external;
+}
+
 /// @title  RevenueDistributor
 /// @notice Solidity port of `specs/quint/organs/revenue_distributor.qnt` with
 ///         three port-specific enhancements:
@@ -133,6 +141,15 @@ contract RevenueDistributor is MembraneAccessControl, ReentrancyGuard {
         uint256 senior_ratio;
         uint256 reserve_ratio;
     }
+
+    bytes4 private constant CURATOR_REGISTRY_SELECTOR = bytes4(keccak256("curatorRegistry()"));
+    bytes4 private constant VAULT_FACTORY_SELECTOR = bytes4(keccak256("vaultFactory()"));
+    bytes4 private constant IS_LISTED_SELECTOR = bytes4(keccak256("isListed(address)"));
+    bytes4 private constant IS_FACTORY_VAULT_SELECTOR = bytes4(keccak256("isFactoryVault(address)"));
+    bytes4 private constant VAULT_REGISTRY_SELECTOR = bytes4(keccak256("registry()"));
+    bytes4 private constant DRAW_TRACKER_SELECTOR = bytes4(keccak256("drawTracker()"));
+    bytes4 private constant REVENUE_DISTRIBUTOR_SELECTOR = bytes4(keccak256("revenueDistributor()"));
+    bytes4 private constant ASSET_SELECTOR = bytes4(keccak256("asset()"));
 
     // -----------------------------------------------------------------
     // Immutable wiring
@@ -278,6 +295,10 @@ contract RevenueDistributor is MembraneAccessControl, ReentrancyGuard {
     ///         R-1 / RDP-1 remediation: closes the unauthenticated entrypoint.
     mapping(address => bool) public revenueSources;
 
+    /// @notice Sources allowed to bypass the CDT split and route paired-asset
+    ///         revenue in full to the Transmuter's unallocated paired pot.
+    mapping(address => bool) public transmuterOnlyRevenueSources;
+
     // -----------------------------------------------------------------
     // Errors
     // -----------------------------------------------------------------
@@ -304,6 +325,9 @@ contract RevenueDistributor is MembraneAccessControl, ReentrancyGuard {
     ///         compromised owner cannot redirect held revenue to a hostile
     ///         contract. To migrate, redeploy. Raised by the sink setters.
     error SinkAlreadyWired();
+    error PairedAssetUnavailable();
+    error PairedTransferMismatch(uint256 expected, uint256 received);
+    error PairedRevenueNotConserved(uint256 balanceBefore, uint256 balanceAfter);
 
     // =================================================================
     // Runtime invariant violation errors (PHASE-N1).
@@ -349,6 +373,8 @@ contract RevenueDistributor is MembraneAccessControl, ReentrancyGuard {
     // Phase O Stream 3.D: `RevenueDispersalWindowUpdated` removed along with
     // `setRevenueDispersalWindow` — the window is now immutable.
     event RevenueSourceSet(address indexed source, bool allowed);
+    event TransmuterOnlyRevenueSourceSet(address indexed source, bool allowed);
+    event PairedRevenueRouted(address indexed source, address indexed pairedAsset, uint256 amount);
     event TodoTransmuterUnset(bytes32 indexed asset, uint256 seniorPortion);
     event TodoDiscoUnset(bytes32 indexed asset, uint256 lenderShare);
     event TodoJuniorCreditUnset(bytes32 indexed asset, uint256 juniorPortion);
@@ -487,6 +513,99 @@ contract RevenueDistributor is MembraneAccessControl, ReentrancyGuard {
 
         emit RevenueDeposited(asset, amount, msg.sender);
         _checkInvariants();
+    }
+
+    /// @notice Pull native paired-token units from an explicitly authorized
+    ///         source and route the full amount to the Transmuter.
+    /// @dev This path deliberately bypasses CDT epoch attribution and the
+    ///      founder/Disco/tranche/reserve split. The Transmuter records the
+    ///      amount in its dedicated `unallocatedPairedRevenue` reserve; no swap or usage fee
+    ///      is charged. Explicitly authorized system sources remain valid. A
+    ///      CuratorVault is authorized without a per-vault allowlist only when
+    ///      it is listed by the Registry derived from the wired Transmuter,
+    ///      recognized by that Registry's primary factory, and exposes the
+    ///      exact immutable Registry/Transmuter/distributor/paired-asset wires.
+    ///      Exact balance-delta checks reject fee-on-transfer assets.
+    function recordPairedRevenue(uint256 amount) external nonReentrant {
+        address tm = address(transmuter);
+        if (!transmuterOnlyRevenueSources[msg.sender] && !_isCanonicalCuratorVault(msg.sender, tm)) {
+            revert NotAuthorized(msg.sender);
+        }
+        if (amount == 0) revert ZeroAmount();
+
+        if (tm == address(0)) revert PairedAssetUnavailable();
+        IERC20 paired = IERC20(ITransmuterPairedRevenue(tm).pairedAsset());
+        if (address(paired) == address(0)) revert PairedAssetUnavailable();
+
+        uint256 balanceBefore = paired.balanceOf(address(this));
+        paired.safeTransferFrom(msg.sender, address(this), amount);
+        uint256 received = paired.balanceOf(address(this)) - balanceBefore;
+        if (received != amount) revert PairedTransferMismatch(amount, received);
+
+        paired.forceApprove(tm, amount);
+        ITransmuterPairedRevenue(tm).acceptPairedRevenue(amount);
+        if (paired.allowance(address(this), tm) != 0) paired.forceApprove(tm, 0);
+
+        uint256 balanceAfter = paired.balanceOf(address(this));
+        if (balanceAfter != balanceBefore) revert PairedRevenueNotConserved(balanceBefore, balanceAfter);
+        emit PairedRevenueRouted(msg.sender, address(paired), amount);
+    }
+
+    /// @dev PORT-ONLY automatic provenance branch for primary-factory
+    ///      CuratorVaults. Every read is fail-closed and exact-width so a
+    ///      malformed caller cannot become authorized through ABI ambiguity.
+    function _isCanonicalCuratorVault(address source, address tm) private view returns (bool) {
+        if (source.code.length == 0 || tm.code.length == 0) return false;
+
+        (bool ok, address registry) = _readAddress(tm, abi.encodeWithSelector(CURATOR_REGISTRY_SELECTOR));
+        if (!ok || registry.code.length == 0) return false;
+
+        address factory;
+        (ok, factory) = _readAddress(registry, abi.encodeWithSelector(VAULT_FACTORY_SELECTOR));
+        if (!ok || factory.code.length == 0) return false;
+        if (!_readTrue(registry, abi.encodeWithSelector(IS_LISTED_SELECTOR, source))) return false;
+        if (!_readTrue(factory, abi.encodeWithSelector(IS_FACTORY_VAULT_SELECTOR, source))) return false;
+
+        address wired;
+        (ok, wired) = _readAddress(source, abi.encodeWithSelector(VAULT_REGISTRY_SELECTOR));
+        if (!ok || wired != registry) return false;
+        (ok, wired) = _readAddress(source, abi.encodeWithSelector(DRAW_TRACKER_SELECTOR));
+        if (!ok || wired != tm) return false;
+        (ok, wired) = _readAddress(source, abi.encodeWithSelector(REVENUE_DISTRIBUTOR_SELECTOR));
+        if (!ok || wired != address(this)) return false;
+
+        address paired;
+        (ok, paired) = _readAddress(tm, abi.encodeCall(ITransmuterPairedRevenue.pairedAsset, ()));
+        if (!ok || paired == address(0)) return false;
+        (ok, wired) = _readAddress(source, abi.encodeWithSelector(ASSET_SELECTOR));
+        return ok && wired == paired;
+    }
+
+    function _readAddress(address target, bytes memory callData) private view returns (bool ok, address value) {
+        uint256 word;
+        (ok, word) = _readWord(target, callData);
+        if (!ok || word > type(uint160).max) return (false, address(0));
+        value = address(uint160(word));
+    }
+
+    function _readTrue(address target, bytes memory callData) private view returns (bool) {
+        (bool ok, uint256 word) = _readWord(target, callData);
+        return ok && word == 1;
+    }
+
+    /// @dev Copies at most one word of returndata, so an adversarial source
+    ///      cannot force an unbounded returndata allocation during auth.
+    function _readWord(address target, bytes memory callData) private view returns (bool ok, uint256 word) {
+        uint256 size;
+        assembly ("memory-safe") {
+            ok := staticcall(gas(), target, add(callData, 0x20), mload(callData), 0, 0)
+            size := returndatasize()
+            if and(ok, eq(size, 0x20)) {
+                returndatacopy(0, 0, 0x20)
+                word := mload(0)
+            }
+        }
+        ok = ok && size == 32;
     }
 
     // NOTE (supersedes the 2026-07-12 protocol-owner ruling): there is no
@@ -751,7 +870,15 @@ contract RevenueDistributor is MembraneAccessControl, ReentrancyGuard {
         // trusted the return value.
         uint256 deliveredSenior;
         if (seniorOut > 0) {
-            if (address(transmuter) != address(0) && _creditTrancheRevenue(asset, seniorOut, /*junior=*/ false)) {
+            if (
+                address(transmuter) != address(0)
+                    && _creditTrancheRevenue(
+                        asset,
+                        seniorOut,
+                        /*junior=*/
+                        false
+                    )
+            ) {
                 emit SeniorCredited(asset, seniorOut);
                 deliveredSenior = seniorOut;
             } else {
@@ -771,7 +898,15 @@ contract RevenueDistributor is MembraneAccessControl, ReentrancyGuard {
         // haircut refill.
         uint256 deliveredJunior;
         if (juniorPortion > 0) {
-            if (address(transmuter) != address(0) && _creditTrancheRevenue(asset, juniorPortion, /*junior=*/ true)) {
+            if (
+                address(transmuter) != address(0)
+                    && _creditTrancheRevenue(
+                        asset,
+                        juniorPortion,
+                        /*junior=*/
+                        true
+                    )
+            ) {
                 emit JuniorCredited(asset, juniorPortion);
                 deliveredJunior = juniorPortion;
             } else {
@@ -816,14 +951,7 @@ contract RevenueDistributor is MembraneAccessControl, ReentrancyGuard {
         // `totalAmount` stays GROSS (pre-skim) — unchanged ABI/semantics;
         // the founder skim is the additive `FounderRevenueSkimmed` event.
         emit Distributed(
-            asset,
-            gross,
-            reservePortion,
-            discoPortion,
-            juniorPortion,
-            seniorPortion,
-            seniorConsumed,
-            recapConsumed
+            asset, gross, reservePortion, discoPortion, juniorPortion, seniorPortion, seniorConsumed, recapConsumed
         );
 
         // The "distributed total" returned excludes the reserve (which stays
@@ -835,8 +963,8 @@ contract RevenueDistributor is MembraneAccessControl, ReentrancyGuard {
         // caller of the return value. recapConsumed / seniorConsumed were
         // pulled by the Transmuter and founderPortion was pushed
         // unconditionally, so those three are delivered by construction.
-        distributedTotal = recapConsumed + deliveredJunior + deliveredSenior + deliveredDisco
-            + seniorConsumed + founderPortion;
+        distributedTotal =
+            recapConsumed + deliveredJunior + deliveredSenior + deliveredDisco + seniorConsumed + founderPortion;
         // [/STEP D-10]
         _checkInvariants();
     }
@@ -953,11 +1081,7 @@ contract RevenueDistributor is MembraneAccessControl, ReentrancyGuard {
     ///         when zero — RevenueDistributor skips the corresponding wing
     ///         of the four-way split). The legacy `lendingPool_` arg is
     ///         deleted (see RevDist lender-pool cleanup note).
-    function initialize(
-        address cdpContract_,
-        address discoExcessYield_,
-        address transmuter_
-    ) external onlyOwner {
+    function initialize(address cdpContract_, address discoExcessYield_, address transmuter_) external onlyOwner {
         if (_initialized) revert AlreadyInitialized();
         if (cdpContract_ == address(0)) revert ZeroAddress();
 
@@ -1013,6 +1137,16 @@ contract RevenueDistributor is MembraneAccessControl, ReentrancyGuard {
         if (source == address(0)) revert ZeroAddress();
         revenueSources[source] = allowed;
         emit RevenueSourceSet(source, allowed);
+        _checkInvariants();
+    }
+
+    /// @notice Toggle a source's access to the paired-revenue bypass path.
+    /// @dev Independent from `revenueSources`, preserving the existing CDT
+    ///      `recordRevenue` authorization and accounting contract.
+    function setTransmuterOnlyRevenueSource(address source, bool allowed) external onlyOwner {
+        if (source == address(0)) revert ZeroAddress();
+        transmuterOnlyRevenueSources[source] = allowed;
+        emit TransmuterOnlyRevenueSourceSet(source, allowed);
         _checkInvariants();
     }
 
@@ -1133,7 +1267,12 @@ contract RevenueDistributor is MembraneAccessControl, ReentrancyGuard {
                 }
                 uint256 remainder = heldSenior - consumed;
                 if (remainder > 0) {
-                    if (_creditTrancheRevenue(asset, remainder, /*junior=*/ false)) {
+                    if (_creditTrancheRevenue(
+                            asset,
+                            remainder,
+                            /*junior=*/
+                            false
+                        )) {
                         emit SeniorCredited(asset, remainder);
                         flushed += remainder;
                     } else {
@@ -1150,7 +1289,12 @@ contract RevenueDistributor is MembraneAccessControl, ReentrancyGuard {
         uint256 heldJunior = heldTransmuterJuniorFor[asset];
         if (heldJunior > 0) {
             heldTransmuterJuniorFor[asset] = 0;
-            if (_creditTrancheRevenue(asset, heldJunior, /*junior=*/ true)) {
+            if (_creditTrancheRevenue(
+                    asset,
+                    heldJunior,
+                    /*junior=*/
+                    true
+                )) {
                 emit JuniorCredited(asset, heldJunior);
                 flushed += heldJunior;
             } else {
