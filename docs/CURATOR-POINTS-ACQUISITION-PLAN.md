@@ -22,6 +22,7 @@ marked **OWNER** need a ruling before the code that depends on them is written.
 | R7 | **Recycler model accepted** (2026-10-02, "that's how other lending protocols work"). **And a step-by-step rate hike on debt that is NOT deployed** is still required. | §4 A3' is adopted. §4 A6 adds an undeployed-debt rate step-up. That reverses HP-22's bump retirement **for undeployed debt only**. |
 | R8 | **Points have different jobs.** Curator points retain talent. Lender points (acquisition) make supplying liquidity economic. Points as a whole exist so that **fee sacrifice can split fees to boost regular revenue**. The points→MBRN **conversion rate must therefore be adjustable**: at 1:1, the break-even is where large capital flips wholesale into sacrifice. | §1b (new). The A5 cost bound uses the same conversion. |
 | R9 | **Buckets, not a conversion rate** (2026-10-02, supersedes R8's conversion half). Inflation is a **weighted distribution of where value flows**, not a price lever. A fixed MBRN bucket lets the per-point price float, instead of letting supplied MBRN float. A conversion at market price would over-mint. Sacrifice flipping is **fine**: flippers forgo revenue, and non-flippers get more of it. The flip point is set by the market, not priced at $1 in the protocol. **Value flow per period:** curator 300K (200K vested + 100K liquid), borrower 50K, lender **revenue** 25K (new), lender **acquisition** 50K. **Acquisition trigger = Rust's ~90% utilization**: MBRN accrues as an incentive to existing lenders, with no MBRN pool to be bought. **The surcharge is market-driven, not fixed steps.** It moves faster when the market moves faster, and it starts only **after the acquisition emission cap is hit**. | §1b rewritten (no conversion; fixed buckets). Q1 and Q4 closed. §4 A3' rate and A6 controller rewritten. The value-flow weighting goes to an audit (§1c). |
+| R10 | (2026-10-02) **Lender illiquidity must not be raw Transmuter utilization.** Deployed debt can be returned or recalled, so 100% utilization with fully recallable deployment is not the same risk. Measure it with **protocol signals** from the avoidance-rate / redemption machinery, not per-venue probes. **Vault curators share the curator buckets** with Disco stakers. **Vault-curator weight = yield delivered to users** (not fee, not protocol revenue), so curators are pushed to cut fees. **A realized vault loss burns unvested points** the same way the MBRN slash does. Acquisition numbers → simulation. | §1d critique, recorded below **before** any build. |
 
 Why lenders were getting points "in the Disco" (owner question): LtvDisco's
 revenue claim calls `awardLenderRevenue` for **Disco depositors**
@@ -117,6 +118,101 @@ Steady state (no scarcity): 375K per epoch, of which curators get 80%.
 3. Long-run dilution by class at realistic TVLs.
 
 Measure these from the simulation harness or from fork traces before launch. Don't assume them.
+
+## 1d. QA of R7–R10 — challenges to resolve before building (2026-10-02)
+
+The owner asked for critique, not agreement. Each item gives the evidence and a recommendation.
+
+**C-1. "% of curator AUM under the avoidance rate" is degenerate as stated.**
+- The avoidance rate *is* the AUM-weighted realized rate of the lowest bucket that has a member
+  holding ≥ 3% of exposed AUM (`CuratorRegistry._refreshAvoidanceRate`, `MIN_AUM_DISCOVERY_BPS =
+  300`). By construction, the only AUM strictly below it is dust or members within that same
+  lowest bucket. The metric reads ≈ 0% almost always.
+- The direction is also suspect. Under the honey-pot design, **illiquid venues pay *above*
+  avoidance to buy their way out of the redemption walk**. The walk goes lowest-payer first
+  (`RedemptionEngine._walk`). Low payers are the ones *willing* to be redeemed. A high premium
+  over avoidance is the illiquidity tell, not a rate below it.
+- **Recommendation:** measure the outcomes of attempted recalls, which the protocol already
+  emits, rather than rate positions:
+
+| Signal | Source | Strength | Weakness |
+|---|---|---|---|
+| Unserved seniority claims, `claimedCdt` | `RedemptionEngine` | Direct: lenders who tried to exit and could not | **Fakeable for free.** `redeem(…, maxVaults)` lets the caller under-walk, so a 1-vault walk leaves a leftover that becomes a claim, and `cancelClaim` refunds it. Only usable as "claims that survived a FULL `MAX_WALK`", age-weighted. |
+| Redemption shortfall slashes | `VaultSlashed` / `registry.slash` | A venue that could not deliver; costly to fake (the slasher loses bond) | Discrete and lagging |
+| Avoidance-rate trend | `CuratorRegistry.avoidanceRate()` | Venues bidding up to avoid recall = scarcity of liquid venues | Slow. Realized rate is a **30-day trailing** payment ring (`PAYMENT_SLOTS = 30`, daily) |
+| Transmuter utilization φ fee | `Transmuter.currentUtilizationFeeWad` | Already priced into every redemption | Measures PSM inventory, not recallability (the owner's objection) |
+
+  Proposed lender-illiquidity gate:
+
+  `Transmuter util ≥ 90%` **AND**
+  (`full-walk unserved claims > 0 for ≥ T` **OR** `shortfall slashes in window` **OR**
+  `avoidance TWAP rising past a band`)
+
+  In words: the PSM is drained **and** the recall lane is failing.
+
+  For cheap reads, the registry should keep running per-bucket AUM sums instead of scanning
+  buckets.
+
+**C-2. The R7 surcharge may already exist.**
+- `Cdp._refreshAdaptiveRate` already sets the borrower-rate destination to `avoidanceRate()`,
+  exponentially smoothed. CS-1 already zero-rates deployed (covered) debt.
+- So when venues bid avoidance up, the undeployed-debt rate rises on its own, as a market-driven
+  hike on undeployed debt only.
+- What it lacks is speed: a 30-day trailing ring plus smoothing. It also has no tie to the
+  acquisition cap.
+- **Recommendation:** before building a second rate controller, decide whether A6 is
+  (a) a faster input to the existing destination (e.g. `max(avoidance, avoidance × f(illiquidity))`)
+  or (b) a separate surcharge. Two controllers chasing the same signal will oscillate. Option (a)
+  is about one line in the destination and saves Cdp bytes.
+
+**C-3. Yield-to-users weight has three holes.**
+1. **Risk-seeking.** Gross yield rewards taking risk, which is the failure L1/L3 were built
+   against. **Measure yield above the high-water mark** (net of losses). `AlignedVaultBase`
+   already keeps an implicit HWM (`lastSettledAssets` is never lowered on loss).
+2. **Wash yield.** A curator who is also the main depositor can pay "yield" into their own vault:
+   a round trip that costs ~0 and earns points. **Count only yield attributable to external
+   shares.** The skin measurement already isolates the curator's own shares.
+3. **Venue yield is unverifiable.** Disco-staker revenue is CDP interest, a real cost to
+   borrowers. Venue yield is whatever lands in the vault.
+   - The HWM plus external-shares rule is the minimum defense.
+   - Simulate a self-funded wash before ruling.
+
+**C-4. One curator pie, two units, so one group takes it all.**
+- The two weights are in different units:
+  - Disco stakers are weighted by protocol revenue share.
+  - Vault curators are weighted by user yield on AUM.
+- Illustrative numbers: $100M vault AUM at 8% gives $8M/yr. Disco revenue might be ~$1M/yr. Vault
+  curators would then take ~89% of the 300K.
+- This is exactly the source doc's open decision 4 ("how risk curators and venue curators are
+  measured on one scale").
+- **Recommendation:** fixed **sub-buckets per curator type** (e.g. 150K/150K, set by the §1c
+  audit), each pro-rata inside, rather than one pie.
+
+**C-5. Vault-loss mirror units.**
+- Vault losses are CDT/USD and unvested points are MBRN, so `min(s·U, S)` needs a price, which R9
+  rejects.
+- **Recommendation:** for vault losses, burn **`s·U`** (fraction of AUM lost → same fraction of
+  unvested). It is unit-free and `reportCuratorLoss` already passes `s`.
+- Cost: no 2×-slash cap. A 100% loss burns 100% of unvested.
+- Fire **once per incident**. Today a redemption failure calls `registry.slash` →
+  `reportCuratorLoss`, and a realized loss calls `reportCuratorLoss` + `slashOnLoss`, so one event
+  can mirror twice.
+
+**C-6. L1 / L3 explained (owner asked).**
+- **L1 skin** = (bond + time-weighted own shares) ÷ managed TVL. Below 1% the curator earns zero
+  points. Above it, a multiplier rises to 2× at 10%.
+- **L3 loss score** discounts future awards after a realized loss (5× slope, max 75%) and decays
+  50% per clean epoch.
+- **Recommendation:**
+  - **Drop L3.** The mirror (C-5) plus HWM yield (C-3) cover it.
+  - **Drop the L1 multiplier.** Tenure is the boost now.
+  - **Keep the L1 1% floor.** It is the only thing stopping zero-skin vault spam from farming the
+    liquid curator bucket, which has no clawback.
+
+**C-7. Acquisition now pays incumbents (A3'), so the trigger is the whole cost control.** With
+C-1's gate, a fully recallable book never opens a window. That is good. But it means the 50K
+bucket may rarely mint. Simulate the expected mint rate per year before ruling that 50K is the
+right size.
 
 ## 2. Architecture
 
