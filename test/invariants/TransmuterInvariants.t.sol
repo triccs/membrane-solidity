@@ -281,7 +281,6 @@ contract TransmuterInvariantsTest is Test {
             discounts_contract: address(0),
             cdp_contract: CDP,
             collateral_contract: address(collateral),
-            acquisition_contract: ACQ,
             revenue_distributor: REVDIST,
             cdt_denom: bytes32("CDT"),
             paired_asset_denom: bytes32("USDC"),
@@ -364,7 +363,6 @@ contract TransmuterInvariantsTest is Test {
 
     function _config() internal view returns (Tr.Config memory c) {
         (
-            ,
             ,
             ,
             ,

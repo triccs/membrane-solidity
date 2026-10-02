@@ -111,7 +111,7 @@ contract Bug09_BootstrapHalfOnboardSwallowedOracle is Test {
         quotes[0] = QUOTE;
         vm.prank(OWNER);
         disco.initialize(
-            address(0), address(0), address(0), address(col),
+            address(0), address(0), address(col),
             address(0), address(0), oracleAddr, address(0), quotes,
             address(0), factoryAddr, address(0)
         );

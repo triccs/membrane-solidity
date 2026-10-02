@@ -116,7 +116,6 @@ contract TransmuterTest is Test {
             discounts_contract: address(0),
             cdp_contract: CDP,
             collateral_contract: address(collateral),
-            acquisition_contract: ACQ,
             revenue_distributor: REVDIST,
             cdt_denom: bytes32("CDT"),
             paired_asset_denom: bytes32("USDC"),
@@ -228,20 +227,6 @@ contract TransmuterTest is Test {
         vm.stopPrank();
     }
 
-    function test_enterVault_acquisitionPath() public {
-        bytes32[] memory a = new bytes32[](1);
-        bool[] memory j = new bool[](1);
-        uint256[] memory v = new uint256[](1);
-        a[0] = ASSET;
-        j[0] = false;
-        v[0] = 500e18;
-        vm.startPrank(ALICE);
-        cdt.approve(address(tr), 500e18);
-        tr.enterVault(ACQ, 500e18, 0, a, j, v, bytes32(0));
-        vm.stopPrank();
-        assertEq(tr.acquisitionDepositTotal(), 500e18);
-    }
-
     // -----------------------------------------------------------------
     // ExitVault
     // -----------------------------------------------------------------
@@ -271,25 +256,6 @@ contract TransmuterTest is Test {
         vm.prank(ALICE);
         vm.expectRevert();
         tr.exitVault(ALICE, ALICE, a, j, v, Transmuter.WithdrawAs.PROPORTIONAL);
-    }
-
-    function test_exitVault_acquisitionBypassesOnboarding() public {
-        bytes32[] memory a = new bytes32[](1);
-        bool[] memory j = new bool[](1);
-        uint256[] memory v = new uint256[](1);
-        a[0] = ASSET;
-        j[0] = false;
-        v[0] = 500e18;
-        vm.startPrank(ALICE);
-        cdt.approve(address(tr), 500e18);
-        tr.enterVault(ACQ, 500e18, 0, a, j, v, bytes32(0));
-        vm.stopPrank();
-
-        collateral.setOnboarding(ASSET, true);
-        // Acquisition can still exit on its own schedule.
-        vm.prank(ACQ);
-        tr.exitVault(ACQ, ACQ, a, j, v, Transmuter.WithdrawAs.PROPORTIONAL);
-        assertEq(tr.acquisitionDepositTotal(), 0);
     }
 
     function test_exitVault_revertsInsufficientShares() public {
@@ -369,7 +335,7 @@ contract TransmuterTest is Test {
         );
     }
 
-    function test_exitVault_authRequiresSelfOrAcquisition() public {
+    function test_exitVault_authRequiresSelfOrCdp() public {
         _enter(ALICE, ASSET, false, 100e18);
         bytes32[] memory a = new bytes32[](1);
         bool[] memory j = new bool[](1);
@@ -779,7 +745,6 @@ contract TransmuterTest is Test {
             ,
             ,
             ,
-            ,
             uint256 usageFee,
             uint256 affFee,
             bool sendSwapFee,
@@ -840,20 +805,6 @@ contract TransmuterTest is Test {
     // Acquisition view
     // -----------------------------------------------------------------
 
-    function test_acquisitionView() public {
-        bytes32[] memory a = new bytes32[](1);
-        bool[] memory j = new bool[](1);
-        uint256[] memory v = new uint256[](1);
-        a[0] = ASSET;
-        j[0] = false;
-        v[0] = 100e18;
-        vm.startPrank(ALICE);
-        cdt.approve(address(tr), 100e18);
-        tr.enterVault(ACQ, 100e18, 0, a, j, v, bytes32(0));
-        vm.stopPrank();
-        assertEq(tr.acquisitionDepositTotal(), 100e18);
-    }
-
     // -----------------------------------------------------------------
     // applyConfigChange (timelock path)
     // -----------------------------------------------------------------
@@ -873,7 +824,7 @@ contract TransmuterTest is Test {
         tr.requestConfigChange(bytes32("transmuter.cdp"), abi.encode(newCdp));
         vm.warp(block.timestamp + 14 days + 1);
         tr.executeConfigChange(bytes32("transmuter.cdp"));
-        (, address cdpAddr,,,,,,,,,,,,) = tr.config();
+        (, address cdpAddr,,,,,,,,,,,) = tr.config();
         assertEq(cdpAddr, newCdp);
     }
 
@@ -1035,51 +986,6 @@ contract TransmuterTest is Test {
         assertEq(_juniorShares(ALICE, ASSET), 100e18);
     }
 
-    /// @notice Hits exitVault L728 — `stake > acquisitionDepositTotalValue`.
-    ///         Inflated rate causes the acquisition exit to compute a stake
-    ///         larger than its tracked deposit total → reset to 0 path.
-    function test_exitVault_acquisitionStakeOverflowsDepositTotal() public {
-        // ACQ deposits 100 senior (acquisitionDepositTotalValue = 100).
-        bytes32[] memory a = new bytes32[](1);
-        bool[] memory j = new bool[](1);
-        uint256[] memory v = new uint256[](1);
-        a[0] = ASSET;
-        j[0] = false;
-        v[0] = 100e18;
-        vm.startPrank(ALICE);
-        cdt.approve(address(tr), 100e18);
-        tr.enterVault(ACQ, 100e18, 0, a, j, v, bytes32(0));
-        vm.stopPrank();
-
-        // BOB deposits 100 senior so the tranche has shared backing.
-        _enter(BOB, ASSET, false, 100e18);
-        // BOB runs a partial net-zero (50 senior → 50 junior) on his own
-        // position so the senior supply drops to 150 while staked stays at
-        // 200 → rate up to 1.33. Supply stays > ACQ's exit amount of 100 so
-        // the exit doesn't underflow.
-        bytes32[] memory addA = new bytes32[](1);
-        bool[] memory addJ = new bool[](1);
-        uint256[] memory addV = new uint256[](1);
-        addA[0] = ASSET;
-        addJ[0] = true;
-        addV[0] = 50e18;
-
-        bytes32[] memory remA = new bytes32[](1);
-        bool[] memory remJ = new bool[](1);
-        uint256[] memory remV = new uint256[](1);
-        remA[0] = ASSET;
-        remJ[0] = false;
-        remV[0] = 50e18;
-        vm.prank(BOB);
-        tr.requestTrancheUpdate(BOB, addA, addJ, addV, remA, remJ, remV);
-
-        // ACQ exits its 100 shares: stake = 100 * 200 / 150 = 133 > 100
-        // (acquisitionDepositTotalValue) → branch L728-true → reset to 0.
-        vm.prank(ACQ);
-        tr.exitVault(ACQ, ACQ, a, j, v, Transmuter.WithdrawAs.PROPORTIONAL);
-        assertEq(tr.acquisitionDepositTotal(), 0);
-    }
-
     /// @notice Hits requestTrancheUpdate L762 — addAssets/addJunior length
     ///         mismatch.
     function test_requestTrancheUpdate_revertsAddLengthMismatch() public {
@@ -1201,18 +1107,6 @@ contract TransmuterTest is Test {
         tr.executeConfigChange(bytes32("transmuter.cdp"));
     }
 
-    /// @notice Hits _applyConfigChange L996 — acquisition update success path.
-    function test_applyConfigChange_acquisitionUpdate() public {
-        address newAcq = address(0xACA);
-        vm.prank(OWNER);
-        tr.requestConfigChange(bytes32("transmuter.acquisition"), abi.encode(newAcq));
-        skip(14 days + 1);
-        tr.executeConfigChange(bytes32("transmuter.acquisition"));
-        // tuple indices: 0=discounts, 1=cdp, 2=collateral, 3=acquisition.
-        (,,, address acqAddr,,,,,,,,,,) = tr.config();
-        assertEq(acqAddr, newAcq);
-    }
-
     /// @notice Hits _applyConfigChange L999 — collateral update success path.
     function test_applyConfigChange_collateralUpdate() public {
         address newCol = address(0xC0C);
@@ -1221,7 +1115,7 @@ contract TransmuterTest is Test {
         skip(14 days + 1);
         tr.executeConfigChange(bytes32("transmuter.collateral"));
         // tuple indices: 0=discounts, 1=cdp, 2=collateral.
-        (,, address colAddr,,,,,,,,,,,) = tr.config();
+        (,, address colAddr,,,,,,,,,,) = tr.config();
         assertEq(colAddr, newCol);
     }
 
@@ -1233,7 +1127,7 @@ contract TransmuterTest is Test {
         skip(14 days + 1);
         tr.executeConfigChange(bytes32("transmuter.revdist"));
         // index 4: revenue_distributor.
-        (,,,, address revAddr,,,,,,,,,) = tr.config();
+        (,,, address revAddr,,,,,,,,,) = tr.config();
         assertEq(revAddr, newRev);
     }
 
@@ -1245,7 +1139,7 @@ contract TransmuterTest is Test {
         skip(14 days + 1);
         tr.executeConfigChange(bytes32("transmuter.cdtdenom"));
         // index 5: cdt_denom.
-        (,,,,, bytes32 denom,,,,,,,,) = tr.config();
+        (,,,, bytes32 denom,,,,,,,,) = tr.config();
         assertEq(denom, newDenom);
     }
 
@@ -1257,7 +1151,7 @@ contract TransmuterTest is Test {
         skip(14 days + 1);
         tr.executeConfigChange(bytes32("transmuter.paired"));
         // index 6: paired_asset_denom.
-        (,,,,,, bytes32 paired,,,,,,,) = tr.config();
+        (,,,,, bytes32 paired,,,,,,,) = tr.config();
         assertEq(paired, newPaired);
     }
 
@@ -2438,7 +2332,7 @@ contract TransmuterTest is Test {
         tr.requestConfigChange(bytes32("transmuter.cdp"), abi.encode(address(mockCdp)));
         skip(14 days + 1);
         tr.executeConfigChange(bytes32("transmuter.cdp"));
-        (, address cdpAddrCheck,,,,,,,,,,,,) = tr.config();
+        (, address cdpAddrCheck,,,,,,,,,,,) = tr.config();
         assertEq(cdpAddrCheck, address(mockCdp));
 
         // [STEP 3: ALICE repays 200 CDT against position #7. Pre + post

@@ -1315,3 +1315,37 @@ per peg asset with its own immutable `pairedAsset`/`pairedScale`, and the
 post-debt-minting infra (vaults, the q-racing sink) is re-deployed against
 it — the sink is one-per-peg by design. O-GS-1/4/5/6 → one follow-up task;
 all decimals work (vault families, paired > 18-dec, non-1:1 peg) → a separate task.
+
+## 2026-10-02 — curator points v2 plan + acquisition deletion + vesting ledger
+
+Landed on `claude/clever-davinci-twexno`:
+- `docs/CURATOR-POINTS-ACQUISITION-PLAN.md` with owner rulings R1–R6 and open questions Q1–Q5.
+- The dead Acquisition organ is deleted, along with its Transmuter/LtvDisco branches. LtvDisco
+  is −2,159 B and Transmuter −479 B runtime.
+- `CuratorVestingLedger` (unwired) and `lib/CuratorTenure`.
+
+I was wrong about:
+- **"Disco depositors are not curators."** My first draft asked whether to drop their points.
+  The owner's answer (R1): they set LTVs, so they ARE the risk curators. The draft also proposed
+  dropping lender-revenue points and sacrifice. That would have deleted the fee-sacrifice
+  mechanism the owner wants kept (R2).
+  - Trigger: before proposing to delete a points feeder, ask what ROLE the payee plays, not
+    which `Class` enum it was filed under.
+- **The slash-mirror "unit mismatch".** I raised it without checking which slash fires the
+  mirror. The design says the Disco deposit, and that is MBRN. The mismatch only exists for
+  vault CDT bonds, which the design never routes into the mirror.
+- **`pkill -f "<pattern>"` inside a chained command.** It matched its own shell and killed it
+  before the second `pkill` ran. A stale solc kept burning CPU for 30 min.
+  - Trigger: never `pkill -f` a string that appears in your own command line.
+
+Negative control for the ledger:
+- Each of these mutants was applied in a scratch copy, and each failed the suite:
+  - drop the `S` cap
+  - skip settling vested value at slash
+  - halve the cut
+- Both burn directions are asserted (N10).
+
+Filed, NOT fixed (pre-existing on base):
+- `test/CuratorAprRate.t.sol` does not compile (WIP merge `95df1aef`).
+- `selector-conformance.json` maps to a non-existent `VenueVaultFactory`.
+- `Collateral.pokeLtv` is unclassified in `unguarded-mutators.json`.

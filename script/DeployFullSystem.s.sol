@@ -60,7 +60,7 @@ import {PositionCustody} from "../contracts/lib/PositionCustody.sol";
 /// @notice Full 15+-organ Membrane deploy: the liquidation core
 ///         (`DeployLiquidationCore`) PLUS the tranche / governance / auxiliary
 ///         layer (Transmuter, LtvDisco, CapController, Staking, Vesting,
-///         Governance, PointsSystem, SystemDiscounts, Acquisition, TwalOracle).
+///         Governance, PointsSystem, SystemDiscounts, TwalOracle).
 ///
 /// @dev    DEPLOY ORDERING — prediction-free except the existing Debt→CDP
 ///         adjacency. The contracts are deployed in dependency order so every
@@ -69,7 +69,7 @@ import {PositionCustody} from "../contracts/lib/PositionCustody.sol";
 ///         tokens → Oracle/TwalOracle → Collateral → RevenueDistributor →
 ///         SystemDiscounts → Debt → CDP → Auction → LiqQueue → Engine →
 ///         (SellWall) → PointsSystem → Vesting → Staking → Governance →
-///         LtvDisco → Acquisition → Transmuter → CapController.
+///         LtvDisco → Transmuter → CapController.
 ///
 ///         CYCLES are broken by post-deploy wiring, NOT predicted addresses:
 ///         - RevDist ↔ Transmuter: RevDist defers its Transmuter sink to
@@ -554,28 +554,18 @@ contract DeployFullSystem is Script {
         });
         s.disco = new LtvDisco(owner, gov, IERC20(address(s.mbrn)), IERC20(address(s.cdt)), dcfg);
 
-        // ACQUISITION REMOVED (protocol-owner ruling): the Acquisition organ is
-        // no longer part of the production deployment. It is NOT deployed, NOT
-        // granted MBRN MINTER_ROLE, and every consumer is wired to address(0).
-        // Both Transmuter consumers guard on `!= address(0)`
-        // (Transmuter.sol:1278, :1450), so the acquisition-routed branches are
-        // simply inert. LtvDisco's two `msg.sender != acquisitionContract`
-        // gates (LtvDisco.sol:855, :1100) become unreachable, which is the
-        // intended outcome — `depositOnBehalf` and its sibling are acquisition-
-        // only entrypoints with no other caller.
-        //
-        // NOTE for anyone reviving this: contracts/Acquisition.sol has two
-        // known defects that must be fixed first — it never takes custody of
-        // deposit tokens (no transfer/transferFrom anywhere), and
-        // `sendAcquisitionRewardsToDisco` mints MBRN to itself without the
-        // second forwarding call that Rust performs
-        // (membrane-core cdp acquisition/src/contract.rs:1263-1274).
+        // ACQUISITION DELETED (2026-10-02): the old Acquisition organ, its
+        // Transmuter branches (`acquisition_contract`, acquisition deposit
+        // total) and LtvDisco's `depositOnBehalf` / `acquisitionUnstake` are
+        // gone. The demand-triggered replacement (LenderAcquisition over the
+        // Transmuter) is planned in docs/CURATOR-POINTS-ACQUISITION-PLAN.md §4
+        // and is NOT a revival of the deleted organ, which never took custody
+        // of deposits and minted Disco-routed rewards to itself.
 
         Transmuter.TConfig memory tcfg = Transmuter.TConfig({
             discounts_contract: address(s.discounts),
             cdp_contract: address(s.cdp),
             collateral_contract: address(s.collateral),
-            acquisition_contract: address(0), // acquisition organ removed from the deployment
             revenue_distributor: address(s.revdist),
             cdt_denom: bytes32("CDT"),
             paired_asset_denom: bytes32("USDC"),
@@ -614,8 +604,8 @@ contract DeployFullSystem is Script {
         s.cdt.grantRole(s.cdt.BURNER_ROLE(), address(s.liqQueue));
         s.cdt.grantRole(s.cdt.BURNER_ROLE(), address(s.liqEscrow));
         s.cdt.grantRole(s.cdt.BURNER_ROLE(), address(s.revdist));
-        // MBRN: auction sells it, staking pays rewards. Acquisition is no
-        // longer deployed, so it is NOT granted MINTER_ROLE — a non-deployed
+        // MBRN: auction sells it, staking pays rewards. Acquisition is deleted
+        // (2026-10-02), so nothing here grants it MINTER_ROLE — an undeployed
         // organ holding mint rights is the worst of both worlds.
         s.mbrn.grantRole(s.mbrn.MINTER_ROLE(), address(s.auction));
         s.mbrn.grantRole(s.mbrn.MINTER_ROLE(), address(s.staking));
@@ -770,7 +760,6 @@ contract DeployFullSystem is Script {
         // UNISWAP V3 ROUTE SOURCE block) and optional elsewhere.
         (address v3Factory, address v3Weth, address[] memory quoteTokens) = _v3RouteSource();
         s.disco.initialize(
-            address(0), // acquisition organ removed from the deployment
             address(s.auction),
             address(s.cdp),
             address(s.collateral), // collateralStream1: autonomous registration
@@ -1755,7 +1744,7 @@ contract DeployFullSystem is Script {
         // via the public `config` tuple; `paired_asset_denom` is the 7th member
         // (index 6). A mismatch would re-strand slash revenue under an
         // undeliverable key, so bind it at deploy SIM.
-        (,,,,,, bytes32 pairedDenom,,,,,,,) = s.transmuter.config();
+        (,,,,, bytes32 pairedDenom,,,,,,,) = s.transmuter.config();
         require(
             s.curatorRegistry.servedAssetDenom() == pairedDenom,
             "DEPLOY: curatorRegistry.servedAssetDenom != transmuter.paired_asset_denom"

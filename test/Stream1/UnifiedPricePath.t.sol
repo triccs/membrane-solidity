@@ -283,7 +283,6 @@ contract GenesisGraduationTest is Test {
         address[] memory emptyQuotes;
         vm.prank(OWNER);
         disco.initialize(
-            address(0),               // acquisition
             address(0),               // auction
             address(0),               // cdp
             address(col),             // collateralStream1

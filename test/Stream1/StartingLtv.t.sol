@@ -172,7 +172,7 @@ contract ProjectedStartingLtvPeerRankedTest is Test {
         quotes[0] = QUOTE;
         vm.prank(OWNER);
         disco.initialize(
-            address(0), address(0), address(0), address(col),
+            address(0), address(0), address(col),
             address(0), address(0), address(0), address(0), quotes,
             address(0), address(factory), address(0)
         );
@@ -221,7 +221,7 @@ contract ProjectedStartingLtvPeerRankedTest is Test {
         quotes[0] = QUOTE;
         vm.prank(OWNER);
         freshDisco.initialize(
-            address(0), address(0), address(0), address(emptyCol),
+            address(0), address(0), address(emptyCol),
             address(0), address(0), address(0), address(0), quotes,
             address(0), address(factory), address(0)
         );

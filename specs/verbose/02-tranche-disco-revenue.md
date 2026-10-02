@@ -109,7 +109,6 @@ revert with typed errors.
 | `discounts_contract`                      | `address` | A   | `_applyConfigChange("transmuter.discounts")` (timelocked) |
 | `cdp_contract`                            | `address` | A   | `_applyConfigChange("transmuter.cdp")` (timelocked, non-zero gate) |
 | `collateral_contract`                     | `address` | A   | `_applyConfigChange("transmuter.collateral")` |
-| `acquisition_contract`                    | `address` | A   | `_applyConfigChange("transmuter.acquisition")` |
 | `revenue_distributor`                     | `address` | A   | `_applyConfigChange("transmuter.revdist")` |
 | `cdt_denom`                               | `bytes32` | A   | `_applyConfigChange("transmuter.cdtdenom")` |
 | `paired_asset_denom`                      | `bytes32` | A   | `_applyConfigChange("transmuter.paired")` |
@@ -187,10 +186,10 @@ same tier as `usage_fee`; both capped at 1e18, `RatioAboveOne`).
 it unconditionally; the port gates for pre-prod fixture back-compat).
 Emits `CompositionTargetUpdated`. Enforcement: `enterVault` STEP 4c calls
 `_ensureDepositAlignment(fundsCdt, fundsPaired)` whenever
-`totalTrancheStaked > 0 ∨ acquisitionDepositTotalValue > 0`:
+`totalTrancheStaked > 0` (the Rust acquisition-deposit term is gone with the organ):
 
 ```
-target      := max(cdtTargetRatio, deployedPairedAsset / (onHand − acqTotal))   // effective floor
+target      := max(cdtTargetRatio, deployedPairedAsset / onHand)              // effective floor
 newRatio    := (cdtBal + fundsCdt) / (onHand + deposit)
 ok          ⇔ |newRatio − target| ≤ leeway
              ∨ |newRatio − target| ≤ |currentRatio − target|                    // moving toward
@@ -201,9 +200,7 @@ Mirrors Rust `ensure_deposit_alignment` + `compute_effective_cdt_target_ratio`
 (`contract.rs:1733-1793`). Worst-case owner abuse is deposit griefing
 (blocking entries), never extraction — swaps/exits ignore these fields.
 
-**`uint256 public acquisitionDepositTotalValue`** (`:L217`)
-Acquisition-routed deposit total; read by `Acquisition` via
-`ITransmuterAcquisitionView.acquisitionDepositTotal()`.
+~~**`uint256 public acquisitionDepositTotalValue`**~~ (DELETED 2026-10-02 — Acquisition organ removed, SPEC_MAP `TRP.port.acquisition_removed`).
 
 **Manager subsystem — DELETED** (docs/CURATOR-INCENTIVE-ALIGNMENT.md §6,
 RULED 2026-08-23 — all per-user management consolidates into wrapper-vault
@@ -367,7 +364,7 @@ FEE_CHANGE_WINDOW_S                 =  2 days
 - `IERC20 immutable cdt`  — revenue + auction settlement.
 - `address cdpContract`            — sole caller of `queueAuction`, `addBadDebt`.
 - `address auctionContract`        — sole caller of `sendMBRNForSale`, `clearBadDebtFreeze`, `addDepositTokenRevenue`.
-- `address acquisitionContract`    — sole caller of `acquisitionUnstake`, `depositOnBehalf`.
+- ~~`address acquisitionContract`~~ (DELETED 2026-10-02 — Acquisition organ removed, SPEC_MAP `TRP.port.acquisition_removed`); `initialize` lost its leading `acquisition` arg.
 - `address revenueDistributor`     — sole caller of `addRevenue`, `addExcessYield`.
 - `address emissionsVotingContract`   — optional oracle (LTVP-M-01).
 - `address liquidationEngineContract` — optional oracle (LTVP-M-02); also the STEP BA-7 `setCollateralToken` self-wire target.
@@ -717,10 +714,9 @@ cascade apply the same global-senior split.
 - **Events:** `SeniorClaimDrained(user, asset, owed)`.
 - **Loop bound:** `MAX_EPOCHS_PER_CALL = 64` (T-2 fix).
 
-#### 2.1.6 `acquisitionDepositTotal() → uint256` (`:L794`, view)
+#### 2.1.6 ~~`acquisitionDepositTotal() → uint256`~~ [deprecated]
 
-Returns `acquisitionDepositTotalValue`. Consumed by Acquisition's
-`_assertAcquisitionRateAssurance`.
+(DELETED 2026-10-02 — Acquisition organ removed, SPEC_MAP `TRP.port.acquisition_removed`). Section number kept so later §2.1.N anchors do not shift.
 
 #### 2.1.7 `enterVault(recipient, fundsCdt, fundsPaired, trancheAssets[], trancheJunior[], trancheAmounts[], affiliate)` (`:L844`)
 
@@ -754,9 +750,8 @@ Returns `acquisitionDepositTotalValue`. Consumed by Acquisition's
   if ¬trancheJunior[i] ∧ seniorJoinedAtEpoch[a][effRec] == 0:
       seniorJoinedAtEpoch[a][effRec] := epochId[a] + 1
   ```
-  Acquisition branch: `effRec == config.acquisition_contract` →
-  `acquisitionDepositTotalValue += funds`. Otherwise
-  `userPrincipalBase[effRec] += funds`.
+  `userPrincipalBase[effRec] += funds` (the acquisition-recipient branch is
+  (DELETED 2026-10-02 — Acquisition organ removed, SPEC_MAP `TRP.port.acquisition_removed`)).
 - **External calls:** `Tokenfactory.pull(cdt, msg.sender, this, fundsCdt)` and
   `Tokenfactory.pull(pairedAsset, msg.sender, this, fundsPaired)` AFTER the
   sum-match guard (T-7 CEI).
@@ -771,11 +766,10 @@ Returns `acquisitionDepositTotalValue`. Consumed by Acquisition's
   realization possible).
 - **Postcondition:** `_assertRateNonDecreasing` per touched tranche.
 - **P-19 alignment gate (STEP 4c):** when `compositionLeeway > 0 ∧
-  (totalTrancheStaked > 0 ∨ acquisitionDepositTotalValue > 0)`, the
+  totalTrancheStaked > 0`, the
   deposit must keep the on-hand CDT ratio within leeway of the effective
   target or move toward it (`_ensureDepositAlignment`, see the
-  `cdtTargetRatio` storage entry in §2.1.1). Applies to acquisition-path
-  deposits too (Rust parity).
+  `cdtTargetRatio` storage entry in §2.1.1).
 - **Failure modes:** `ZeroAmount`, `WindowMalformed`, `InvalidSwapFunds`,
   `InvalidCollateralAsset`, `AffiliateLimit`,
   `DepositMisaligned(newRatio, target, leeway)`, `CapExceeded`.
@@ -789,12 +783,12 @@ Returns `acquisitionDepositTotalValue`. Consumed by Acquisition's
 > never intent-gated or onboarding-locked (the key is unregistered, so
 > `isAssetInOnboarding` is false).
 
-- **Auth:** `msg.sender ∈ {effectiveUser, this, acquisition_contract, cdp_contract}`.
+- **Auth:** `msg.sender ∈ {effectiveUser, this, cdp_contract}` (the `acquisition_contract` member is (DELETED 2026-10-02 — Acquisition organ removed, SPEC_MAP `TRP.port.acquisition_removed`)).
 - ~~**Manager-binding guard**~~ — **DELETED** (docs/CURATOR-INCENTIVE-ALIGNMENT.md
   §6, RULED 2026-08-23 — per-user manager machinery removed from the base organs;
   all per-user management consolidates into wrapper-vault families). The former
   guard rejecting a manager-delegate exit of user balance no longer exists.
-- **Preconditions** (non-acquisition, non-CDP path):
+- **Preconditions** (non-CDP path):
   ```
   ∀i: _requireExitPermitted(effectiveUser, asset[i], junior[i], vtAmounts[i])
       ⇔ asset is not in onboarding window  ∨  exit gate satisfied
@@ -821,8 +815,7 @@ Returns `acquisitionDepositTotalValue`. Consumed by Acquisition's
   if ¬j ∧ userTranches[user][a][false] == 0:                              // T-10
       delete seniorJoinedAtEpoch[a][user]
 
-  if ¬isAcquisition:                                                       // T-13
-      userPrincipalBase[user] := max(0, userPrincipalBase[user] − stake)
+  userPrincipalBase[user] := max(0, userPrincipalBase[user] − stake)      // T-13
   ```
 - **External calls:** `Tokenfactory.send(cdt, rcpt, stake)` per entry.
   Senior path: `_materializeSeniorSnapshots(user, asset)` first (T-3).
@@ -1060,19 +1053,7 @@ setPointsSystem(points_)            — owner, SET-ONCE (`:L1972-1977`,
   (LTV-C-02 fix — fresh deposits land 1:1 effective MBRN post-haircut).
   Cap: `_userDepositKeys[user][asset].length < 100` (the former
   `_managedDepositKeys` cap is deleted with the manager machinery).
-- **`depositOnBehalf(asset, slot, amount, recipient, affiliate) → depositId`**
-  (`:L847`). The `manager` param is DELETED (§6 ruling above).
-  Acquisition-only; delegates to `submitDeposit(..., address(0))`
-  — the `revenueDestination` slot is hardcoded zero, never the passed
-  `affiliate`. **Owner ruling 2026-08-20 ("no dormant flows"):** the
-  `affiliate` param was previously silently dropped (LtvDisco.sol:859-886 fix).
-  It now REGISTERS `affiliate` for `recipient` through the same list +
-  guards `setAffiliate` uses (§2.2 affiliate) — cap
-  `AFFILIATE_LIMIT`, dedupe against an already-known affiliate, skip on
-  `affiliate == recipient` (self-referral) or `affiliate == 0`. Every
-  guard is a silent SKIP, never a revert: a referral must never block
-  the deposit itself. `AffiliateSet(recipient, affiliate, bytes32(0))`
-  emitted only when a new row is actually pushed.
+- ~~**`depositOnBehalf`**~~ (DELETED 2026-10-02 — Acquisition organ removed, SPEC_MAP `TRP.port.acquisition_removed`).
 - **`requestUnstake(depositKey, vtAmount) → requestKey`** (`:L777`).
   Auth: `d.user == msg.sender`. **Auto-claims** revenue (LTVP-Mn-01) before
   recording the request. Blocked if asset has active emissions vote
@@ -1083,8 +1064,7 @@ setPointsSystem(points_)            — owner, SET-ONCE (`:L1972-1977`,
   remaining post-burn effective balance must be ≥ `minimumDeposit` or
   full drain.
 - **`cancelUnstake(requestKey)`** (`:L934`). Caller-self.
-- **`acquisitionUnstake(depositKey, vtAmount)`** (`:L946`). Acquisition-only
-  bypass of cooldown.
+- ~~**`acquisitionUnstake`**~~ (DELETED 2026-10-02 — Acquisition organ removed, SPEC_MAP `TRP.port.acquisition_removed`).
 - **`moveDeposit(depositKey, newSlot, isLowerLTV)`** (`:L989`). Higher-LTV
   emits event only; lower-LTV → revert (use intent flow).
 - **`requestLowerLTVMove(depositKey, asset, srcSlot, dstSlot, vtAmount) → id`**
@@ -1169,7 +1149,7 @@ consolidates into wrapper-vault families).
 
 #### Admin (`:L543-L588`, `:L726-L746`, `:L1816`)
 
-- `setCdpContract`, `setAuctionContract`, `setAcquisitionContract`,
+- `setCdpContract`, `setAuctionContract`,
   `setRevenueDistributor`, `setEmissionsVotingContract`,
   `setLiquidationEngineContract`, `setPointsSystemContract`,
   `setAssetLtvSupplyFloor` — owner.
@@ -2068,9 +2048,9 @@ _assertVTRateNonDecreasing(asset):
 ceiling that confused units (MBRN/VT ratio is not an interest rate)
 and contradicted the monotone-non-decreasing predicate.
 
-Wired into 10 production paths (per `:L1742-L1747` NatSpec):
+Wired into 9 production paths (`acquisitionUnstake` (DELETED 2026-10-02 — Acquisition organ removed, SPEC_MAP `TRP.port.acquisition_removed`)):
 `submitDeposit`, `requestUnstake`, `completeUnstake`,
-`acquisitionUnstake`, `addRevenue`, `addExcessYield`,
+`addRevenue`, `addExcessYield`,
 `claimRevenueForUser`, `addBadDebt`, `sendMBRNForSale`,
 `addDepositTokenRevenue`.
 
@@ -2362,24 +2342,9 @@ Auction._buy (or fulfillBadDebt) detects mbrnExhausted ∨ cdtCovered
         → Disco: a.active = false; emit AuctionFreezeLifted
 ```
 
-### 7.3 Acquisition deposits → Transmuter tranche + LtvDisco
+### 7.3 ~~Acquisition deposits → Transmuter tranche + LtvDisco~~ [deprecated]
 
-```
-Acquisition acts as recipient for tranche deposits:
-    Transmuter.enterVault(effRec = acquisition_contract, ...)
-        → acquisitionDepositTotalValue += funds
-        → userTranches[acquisition][asset][junior] += newShares
-
-Acquisition routes Disco deposits on behalf of users:
-    LtvDisco.depositOnBehalf(asset, slot, amount, recipient, affiliate)
-        → backingDeposits.depositor = acquisition_contract (clawback eligible)
-        → backingDeposits.user      = recipient
-
-Clawback path:
-    LtvDisco.acquisitionUnstake(depositKey, vtAmount)
-        → bypasses cooldown, but blocked by per-asset freeze
-        → mbrn.safeTransfer(acquisition_contract, payoutMbrn)
-```
+(DELETED 2026-10-02 — Acquisition organ removed, SPEC_MAP `TRP.port.acquisition_removed`). The planned replacement deposits through a wrapper on the ordinary `enterVault` path and needs no Transmuter or LtvDisco branch (docs/CURATOR-POINTS-ACQUISITION-PLAN.md §4).
 
 ### 7.4 Senior-haircut refill ⇆ RevenueDistributor
 

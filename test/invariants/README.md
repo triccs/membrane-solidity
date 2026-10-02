@@ -63,7 +63,7 @@ truncation pattern.
 | `set_affiliate` | `invariant_set_affiliate` |
 | `governance_update_config` | `invariant_governance_update_config` |
 
-### `acquisition_test` -> `AcquisitionInvariants.t.sol`
+### `acquisition_test` -> ~~`AcquisitionInvariants.t.sol`~~ [deleted 2026-10-02 with the Acquisition organ; table kept for history]
 
 | Quint `run` | Solidity invariant |
 | --- | --- |

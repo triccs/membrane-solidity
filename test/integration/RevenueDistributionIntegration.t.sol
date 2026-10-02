@@ -239,7 +239,6 @@ contract RevenueDistributionIntegrationTest is Test {
             discounts_contract: address(sysd),
             cdp_contract: address(cdp),
             collateral_contract: address(collateral),
-            acquisition_contract: address(0),
             revenue_distributor: address(revdist),
             cdt_denom: bytes32("CDT"),
             paired_asset_denom: bytes32(0),
@@ -291,7 +290,6 @@ contract RevenueDistributionIntegrationTest is Test {
 
         address[] memory emptyQuotes;
         disco.initialize(
-            address(0), // acquisition
             address(0), // auction
             address(cdp), // cdp
             address(0), // collateralStream1

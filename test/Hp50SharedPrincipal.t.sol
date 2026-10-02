@@ -82,7 +82,6 @@ contract Hp50SharedPrincipalTest is Test {
             discounts_contract: address(0),
             cdp_contract: address(0xCDD),
             collateral_contract: address(collateral),
-            acquisition_contract: address(0xACC),
             revenue_distributor: address(0xDDD),
             cdt_denom: bytes32("CDT"),
             paired_asset_denom: bytes32("USDC"),

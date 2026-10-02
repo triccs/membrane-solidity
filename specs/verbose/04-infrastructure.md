@@ -1655,7 +1655,7 @@ RevDist routing, auction interplay, and read views.
 | `ITransmuterSeniorAbsorber` | 91-95 | `absorbFromSenior(asset, amount) → (absorbed, residual)` | `Cdp` (cascade step 4) | `Transmuter` |
 | `ITransmuterRefill` | 101-103 | `refillSeniorClaim(asset, seniorPortion) → consumed` | `RevenueDistributor.distribute` | `Transmuter` |
 | `ITransmuterAddRevenue` | `RevenueDistributor.sol:81-83` | `addRevenue(asset, junior, amount)` | `RevenueDistributor.distribute` / `flushHeld` (via `_creditTrancheRevenue`) | `Transmuter` (real `addRevenue`, `Transmuter.sol:1311`) |
-| `ITransmuterAcquisitionView` | 131-133 | `acquisitionDepositTotal() → uint256` | `Acquisition._assertAcquisitionRateAssurance` | `Transmuter` |
+| ~~`ITransmuterAcquisitionView`~~ | — | **[deprecated 2026-10-02]** interface deleted with the Acquisition organ | — | — |
 | `ITransmuterAssignBadDebt` | 138-140 | legacy assignment hook | `LiquidationEngine` direct path | `Transmuter` |
 | `IDebtBurnAgainstBadDebt` | 156-158 | `burnAgainstBadDebt(amount)` | `Auction.fulfillBadDebt` | `Debt` |
 | `IRevDistReserveAbsorber` | 168-170 | `absorbFromReserve(amount) → absorbed` | `Cdp` (cascade step 1) | `RevenueDistributor` |

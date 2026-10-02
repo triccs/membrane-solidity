@@ -101,7 +101,7 @@ contract Bug06_ClearFreezeRedundantDiscoPbdDrain is Test {
         {
             address[] memory emptyQuotes;
             disco.initialize(
-                address(0), address(auction), address(cdpSink), address(0), address(0), address(0),
+                address(auction), address(cdpSink), address(0), address(0), address(0),
                 address(0), address(0), emptyQuotes, address(0), address(0), address(0)
             );
         }

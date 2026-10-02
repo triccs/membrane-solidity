@@ -50,7 +50,7 @@ contract RouteVotingTest is Test {
         address[] memory emptyQuotes;
         vm.prank(OWNER);
         disco.initialize(
-            address(0), address(0), address(0),
+            address(0), address(0),
             address(col),       // collateralStream1
             address(0), address(0),
             address(oracle),    // oracleStream1
@@ -88,7 +88,7 @@ contract RouteVotingTest is Test {
         address[] memory emptyQuotes;
         vm.prank(OWNER);
         d.initialize(
-            address(0), address(0), address(0),
+            address(0), address(0),
             address(c),       // collateralStream1
             address(0), address(0),
             oracleAddr,       // oracleStream1

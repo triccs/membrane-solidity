@@ -88,7 +88,7 @@ contract Bug05_StartMBRNSaleInflightDoubleCount is Test {
         {
             address[] memory emptyQuotes;
             disco.initialize(
-                address(0), address(auction), CDP_ADDR, address(0), address(0), address(0),
+                address(auction), CDP_ADDR, address(0), address(0), address(0),
                 address(0), address(0), emptyQuotes, address(0), address(0), address(0)
             );
         }

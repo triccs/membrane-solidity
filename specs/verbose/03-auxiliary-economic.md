@@ -712,7 +712,9 @@ compromised-key recovery without governance involvement.
 
 ---
 
-## 4. Acquisition
+## 4. Acquisition — [deprecated 2026-10-02]
+
+> **[deprecated 2026-10-02]** The Solidity Acquisition organ is DELETED (`contracts/Acquisition.sol`, `AcquisitionInvariants.sol`, the Transmuter/LtvDisco acquisition branches). Kept for history; see SPEC_MAP `TRP.port.acquisition_removed`. The demand-triggered replacement is specified in docs/CURATOR-POINTS-ACQUISITION-PLAN.md §4 and will get its own section when built.
 
 Solidity port of `specs/quint/organs/acquisition.qnt` — the adaptive MBRN
 emission window with efficiency clamping, bump-rate feedback into CDP, and
@@ -2003,7 +2005,7 @@ interface IStaking {
 
 It now has no consumers in the protocol's discount surface.
 
-### 9.3 Acquisition → Transmuter (rate-assurance)
+### 9.3 Acquisition → Transmuter (rate-assurance) — [deprecated 2026-10-02, organ deleted]
 
 ```solidity
 interface ITransmuterAcquisitionView {
@@ -2013,7 +2015,7 @@ interface ITransmuterAcquisitionView {
 
 `_assertAcquisitionRateAssurance` (`Acquisition.sol:666-674`) queries the Transmuter's mirror of the acquisition deposit total and asserts agreement within ±1 with the live window total. Quint cite: `organs/acquisition.qnt:535-550`. Production runtime; wired into `accruePool`, `claim`, `sendAcquisitionRewardsToDisco`.
 
-### 9.4 Acquisition → LtvDisco (deposit forwarding)
+### 9.4 Acquisition → LtvDisco (deposit forwarding) — [deprecated 2026-10-02, organ deleted]
 
 ```solidity
 interface ILtvDiscoForAcquisition {
@@ -2069,7 +2071,7 @@ Vesting holds `MINTER_ROLE` on the MBRN ERC20 (`Vesting.sol:42`). It mints via `
 
 Vesting does not BURN MBRN.
 
-### 9.7 Acquisition → MBRN token
+### 9.7 Acquisition → MBRN token — [deprecated 2026-10-02, organ deleted]
 
 Acquisition also holds mint authority (`Acquisition.sol:499, 534`). Mints in:
 - `claim(windowId, user)` → user receives their cliff-vested MBRN.
@@ -2231,13 +2233,13 @@ straight-line arithmetic), **moderate** (cross-organ read + inductive),
 | VO-V2 | Transmutation balance invariant preserved (`oldMbrnReceived - mintedMbrn == totalOldMbrn`) | `addVestedTransmutation`, `withdrawVestedUnlocked` | routine |
 | VO-V3 | Recipient's mint never exceeds `_unlockedAmount` | `withdrawUnlocked`, `withdrawVestedUnlocked` | routine |
 | VO-V4 | `_unlockedAmount` saturating-subtract never overflows | `_unlockedAmount` | trivial |
-| VO-A1 | `currentWindowId` strictly increases on `startAcquisitionWindow` | `startAcquisitionWindow` | trivial |
-| VO-A2 | `window_timers_started ⇒ first_deposit_time_set` | `submitDeposit`, `startAcquisitionWindow` | routine |
-| VO-A3 | `accrued_pool ≤ max_mbrn_emission` after every `accruePool` | `accruePool` | trivial |
-| VO-A4 | `bump_rate ≤ max_bump_rate` after every `accruePool` | `accruePool` | trivial |
-| VO-A5 | Rate-assurance: `|transmuter.acquisitionDepositTotal - window.total_deposit_amount| ≤ 1` | `accruePool`, `claim`, `sendAcquisitionRewardsToDisco` | moderate |
-| VO-A6 | Clawback consistency: deposit's `vested_at == deposit_time + cliff_seconds` | `submitDeposit` | trivial |
-| VO-A7 | Intent ratios sum within Quint tolerance `[999e15, 1001e15]` | `submitDeposit` | routine |
+| VO-A1 | **[deprecated 2026-10-02 — organ deleted]** `currentWindowId` strictly increases on `startAcquisitionWindow` | `startAcquisitionWindow` | trivial |
+| VO-A2 | **[deprecated 2026-10-02 — organ deleted]** `window_timers_started ⇒ first_deposit_time_set` | `submitDeposit`, `startAcquisitionWindow` | routine |
+| VO-A3 | **[deprecated 2026-10-02 — organ deleted]** `accrued_pool ≤ max_mbrn_emission` after every `accruePool` | `accruePool` | trivial |
+| VO-A4 | **[deprecated 2026-10-02 — organ deleted]** `bump_rate ≤ max_bump_rate` after every `accruePool` | `accruePool` | trivial |
+| VO-A5 | **[deprecated 2026-10-02 — organ deleted]** Rate-assurance: `|transmuter.acquisitionDepositTotal - window.total_deposit_amount| ≤ 1` | `accruePool`, `claim`, `sendAcquisitionRewardsToDisco` | moderate |
+| VO-A6 | **[deprecated 2026-10-02 — organ deleted]** Clawback consistency: deposit's `vested_at == deposit_time + cliff_seconds` | `submitDeposit` | trivial |
+| VO-A7 | **[deprecated 2026-10-02 — organ deleted]** Intent ratios sum within Quint tolerance `[999e15, 1001e15]` | `submitDeposit` | routine |
 | VO-D1 | `getDiscountFor(u) ≤ 1e18` (timed-window discount is the only nonzero path) | `getDiscountFor` | trivial |
 | VO-D3 | `setDiscountPeriod` produces `endTime = start + hours * 3600` (OQ#6) | `setDiscountPeriod` | trivial |
 | VO-D4 | `clearDiscountPeriod` requires past expiry | `clearDiscountPeriod` | trivial |
@@ -2252,7 +2254,7 @@ straight-line arithmetic), **moderate** (cross-organ read + inductive),
 | VO-X3 | Cross-organ: Acquisition's Disco-forward in `submitDeposit` cannot re-enter Acquisition's state-mutating paths | `submitDeposit`, `ILtvDiscoForAcquisition.depositOnBehalf` | hard |
 | VO-X4 | Cross-organ: Vesting forwarders cannot bypass `isRecipient` gate by reentry | `claimFeesForRecipient`, `submitProposal`, `castVote` | hard |
 | VO-X5 | Cross-organ: PointsSystem award/hook paths do not require `nonReentrant` because the `NotCdp`/`NotLtvDisco` gate guarantees the caller is the one wired protocol contract — formalize that the gate is the proof obligation, not reentry. The caller (`Cdp.sol._notifyPoints`, `LtvDisco.sol` STEP 2/STEP 3) wraps the call in `try/catch` regardless, so a PointsSystem-side revert cannot propagate. (`awardManagerFee` DELETED — §6, RULED 2026-08-23.) | `onDebtAction`, `awardLenderRevenue` | hard |
-| VO-X6 | Cross-organ: Acquisition rate-assurance with the Transmuter is a one-step bisimulation: every Acquisition `submitDeposit/withdraw` is mirrored by a Transmuter `acquisitionDepositTotal` write within the same transaction | `submitDeposit`, `withdraw`, `_assertAcquisitionRateAssurance` | hard |
+| VO-X6 | **[deprecated 2026-10-02 — organ deleted]** Cross-organ: Acquisition rate-assurance with the Transmuter is a one-step bisimulation: every Acquisition `submitDeposit/withdraw` is mirrored by a Transmuter `acquisitionDepositTotal` write within the same transaction | `submitDeposit`, `withdraw`, `_assertAcquisitionRateAssurance` | hard |
 | VO-X7 | Cross-organ: `PointsSystem.onDebtAction` reads `totalDebt` as the CDP's pre-mutation debt (accrue-then-hook-then-mutate ordering in `repay`/`increaseDebt`×2), so a single tx cannot inflate its own window snapshot | `Cdp.sol` repay/increaseDebt call sites, `PointsSystem.onDebtAction` | moderate |
 | VO-X8 | Cross-organ: `PointsSystem.onDebtAction`/`settleWindow` crank `VolatilityTracker.observeMany` before reading the predicate, so a stale (never-sampled) asset cannot silently gate a window closed | `onDebtAction`, `settleWindow`, `VolatilityTracker.observeMany` | routine |
 

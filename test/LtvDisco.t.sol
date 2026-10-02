@@ -120,7 +120,6 @@ contract LtvDiscoTest is Test {
         // `initialize`. Stream-1 fields default to zero (not exercised here).
         address[] memory emptyQuotes;
         disco.initialize(
-            ACQ,                  // acquisition
             address(auction),     // auction
             address(cdp),         // cdp
             address(0),           // collateralStream1
@@ -415,75 +414,6 @@ contract LtvDiscoTest is Test {
     }
 
     // -----------------------------------------------------------------
-    // acquisitionUnstake
-    // -----------------------------------------------------------------
-
-    function test_acquisitionUnstake_bypasses_cooldown() public {
-        // Acquisition deposits on behalf of ALICE.
-        vm.prank(ACQ);
-        bytes32 key = disco.submitDeposit(ATOM, 0, 100e18, ALICE, address(0));
-
-        uint256 prevBal = mbrn.balanceOf(ACQ);
-        vm.prank(ACQ);
-        disco.acquisitionUnstake(key, 100e18);
-        assertEq(mbrn.balanceOf(ACQ) - prevBal, 100e18);
-    }
-
-    function test_acquisitionUnstake_reverts_when_not_acquisition() public {
-        vm.prank(ACQ);
-        bytes32 key = disco.submitDeposit(ATOM, 0, 100e18, ALICE, address(0));
-        vm.prank(ALICE);
-        vm.expectRevert(LtvDisco.NotAcquisition.selector);
-        disco.acquisitionUnstake(key, 100e18);
-    }
-
-    function test_acquisitionUnstake_reverts_when_frozen() public {
-        vm.prank(ACQ);
-        bytes32 key = disco.submitDeposit(ATOM, 0, 100e18, ALICE, address(0));
-        vm.prank(address(cdp));
-        disco.queueAuction(ATOM, 50e18);
-        vm.prank(ACQ);
-        vm.expectRevert(abi.encodeWithSelector(LtvDisco.AssetFrozenForAuction.selector, ATOM));
-        disco.acquisitionUnstake(key, 100e18);
-    }
-
-    function test_acquisitionUnstake_reverts_zero() public {
-        vm.prank(ACQ);
-        bytes32 key = disco.submitDeposit(ATOM, 0, 100e18, ALICE, address(0));
-        vm.prank(ACQ);
-        vm.expectRevert(LtvDisco.ZeroAmount.selector);
-        disco.acquisitionUnstake(key, 0);
-    }
-
-    function test_acquisitionUnstake_reverts_unknown_key() public {
-        vm.prank(ACQ);
-        vm.expectRevert(abi.encodeWithSelector(LtvDisco.DepositMissing.selector, bytes32("nope")));
-        disco.acquisitionUnstake(bytes32("nope"), 1);
-    }
-
-    function test_acquisitionUnstake_reverts_when_depositor_mismatch() public {
-        // ALICE direct deposit (depositor = ALICE, not ACQ).
-        bytes32 key = _seed(ALICE, ATOM, 100e18);
-        vm.prank(ACQ);
-        vm.expectRevert(LtvDisco.NotAcquisition.selector);
-        disco.acquisitionUnstake(key, 100e18);
-    }
-
-    function test_depositOnBehalf_reverts_when_not_acquisition() public {
-        vm.prank(ALICE);
-        vm.expectRevert(LtvDisco.NotAcquisition.selector);
-        disco.depositOnBehalf(ATOM, 0, 100e18, ALICE, address(0));
-    }
-
-    function test_depositOnBehalf_routes_through_submit() public {
-        vm.prank(ACQ);
-        uint256 id = disco.depositOnBehalf(ATOM, 0, 100e18, ALICE, address(0));
-        assertGt(id, 0);
-        assertEq(disco.userDepositKeysLength(ALICE, ATOM), 1);
-        assertEq(disco.assetTotalMbrn(ATOM), 100e18);
-    }
-
-    // -----------------------------------------------------------------
     // moveDeposit + lower-LTV intent flow
     // -----------------------------------------------------------------
 
@@ -672,7 +602,7 @@ contract LtvDiscoTest is Test {
         vm.prank(OWNER);
         address[] memory emptyQuotes = new address[](0);
         localDisco.initialize(
-            ACQ, address(auction), address(cdp), address(0), address(0),
+            address(auction), address(cdp), address(0), address(0),
             address(0), address(0), address(realPoints), emptyQuotes,
             REVDIST, address(0), address(0)
         );
@@ -1003,16 +933,6 @@ contract LtvDiscoTest is Test {
         disco.completeUnstake(reqKey);
     }
 
-    function test_freeze_blocks_acquisitionUnstake() public {
-        vm.prank(ACQ);
-        bytes32 key = disco.submitDeposit(ATOM, 0, 100e18, ALICE, address(0));
-        vm.prank(address(cdp));
-        disco.queueAuction(ATOM, 50e18);
-        vm.prank(ACQ);
-        vm.expectRevert(abi.encodeWithSelector(LtvDisco.AssetFrozenForAuction.selector, ATOM));
-        disco.acquisitionUnstake(key, 100e18);
-    }
-
     function test_freeze_blocks_submitDeposit() public {
         _seed(ALICE, ATOM, 100e18);
         vm.prank(address(cdp));
@@ -1108,7 +1028,7 @@ contract LtvDiscoTest is Test {
         address[] memory q;
         vm.prank(BOB);
         vm.expectRevert();
-        d2.initialize(ACQ, address(0), address(0x1234), address(0), address(0), address(0), address(0), address(0), q, address(0x1234), address(0), address(0));
+        d2.initialize(address(0), address(0x1234), address(0), address(0), address(0), address(0), address(0), q, address(0x1234), address(0), address(0));
     }
 
     function test_Initialize_EmitsAndUpdates() public {
@@ -1126,10 +1046,9 @@ contract LtvDiscoTest is Test {
         LtvDisco d2 = new LtvDisco(OWNER, GOV, IERC20(address(mbrn)), IERC20(address(cdt)), cfg);
         address[] memory q;
         vm.prank(OWNER);
-        d2.initialize(ACQ, address(0xAAAA), address(0xCCCC), address(0), address(0), address(0), address(0), address(0), q, address(0xDDDD), address(0), address(0));
+        d2.initialize(address(0xAAAA), address(0xCCCC), address(0), address(0), address(0), address(0), address(0), q, address(0xDDDD), address(0), address(0));
         assertEq(d2.cdpContract(), address(0xCCCC));
         assertEq(d2.auctionContract(), address(0xAAAA));
-        assertEq(d2.acquisitionContract(), ACQ);
         assertEq(d2.revenueDistributor(), address(0xDDDD));
     }
 
@@ -1137,7 +1056,7 @@ contract LtvDiscoTest is Test {
         address[] memory q;
         vm.prank(OWNER);
         vm.expectRevert(MembraneAccessControl.AlreadyInitialized.selector);
-        disco.initialize(ACQ, address(auction), address(cdp), address(0), address(0), address(0), address(0), address(0), q, REVDIST, address(0), address(0));
+        disco.initialize(address(auction), address(cdp), address(0), address(0), address(0), address(0), address(0), q, REVDIST, address(0), address(0));
     }
 
     function test_RenounceOwnership_BlocksSetters() public {
@@ -1374,7 +1293,6 @@ contract LtvDiscoTest is Test {
         address[] memory q;
         vm.prank(OWNER);
         d2.initialize(
-            ACQ,
             address(auction),
             address(0),          // cdp — UNWIRED
             address(0),
@@ -1432,82 +1350,7 @@ contract LtvDiscoTest is Test {
         assertEq(cdp.callCount(), prevCdpCallCount, "Disco must not synthesize a CDP call");
     }
 
-    /// @notice LtvDisco.sol:475-487 — `depositOnBehalf` happy path with
-    ///         non-zero recipient AND non-zero affiliate (every parameter
-    ///         populated, mirrors the Some/Some Quint variant).
-    function test_depositOnBehalf_with_recipient_and_affiliate() public {
-        vm.prank(ACQ);
-        uint256 id = disco.depositOnBehalf(ATOM, 0, 100e18, BOB, address(0xCAFE));
-        assertEq(id, 1);
-        assertEq(disco.userDepositKeysLength(BOB, ATOM), 1);
-        assertEq(disco.assetTotalMbrn(ATOM), 100e18);
-    }
-
-    // -----------------------------------------------------------------
-    // depositOnBehalf affiliate registration (owner ruling 2026-08-20:
-    // no dormant flows — the affiliate param now registers a referral for
-    // the RECIPIENT, deduped, skipped silently at the limit or on
-    // self-referral; label 0; fee = config.affiliateFee; emits AffiliateSet).
-    // -----------------------------------------------------------------
-
     address internal constant AFF = address(0xA5501);
-
-    function test_depositOnBehalf_registers_affiliate_and_emits() public {
-        vm.expectEmit(true, true, false, true, address(disco));
-        emit LtvDisco.AffiliateSet(ALICE, AFF, bytes32(0));
-        vm.prank(ACQ);
-        disco.depositOnBehalf(ATOM, 0, 100e18, ALICE, AFF);
-
-        assertEq(disco.affiliateCountOf(ALICE), 1, "affiliate registered for the recipient");
-        LtvDisco.AffiliateData memory a = disco.affiliateAt(ALICE, 0);
-        assertEq(a.affiliateAddress, AFF, "affiliate address stored");
-        assertEq(a.affiliateFee, 1e16, "fee == config.affiliateFee");
-        assertEq(a.label, bytes32(0), "label is 0 on this path");
-    }
-
-    function test_depositOnBehalf_dedupes_affiliate_on_second_deposit() public {
-        vm.prank(ACQ);
-        disco.depositOnBehalf(ATOM, 0, 100e18, ALICE, AFF);
-        // Same affiliate again for the same recipient ⇒ no duplicate row.
-        vm.prank(ACQ);
-        disco.depositOnBehalf(ATOM, 0, 100e18, ALICE, AFF);
-        assertEq(disco.affiliateCountOf(ALICE), 1, "affiliate not duplicated");
-    }
-
-    function test_depositOnBehalf_self_referral_skipped() public {
-        // affiliate == recipient ⇒ silently skipped, deposit still succeeds.
-        vm.prank(ACQ);
-        uint256 id = disco.depositOnBehalf(ATOM, 0, 100e18, ALICE, ALICE);
-        assertGt(id, 0, "deposit succeeded");
-        assertEq(disco.affiliateCountOf(ALICE), 0, "no self-referral registered");
-    }
-
-    function test_depositOnBehalf_at_limit_skipped_without_revert() public {
-        // Fill ALICE's affiliate list to AFFILIATE_LIMIT (10) via the public
-        // setAffiliate path (auth: the user themselves for new entries).
-        uint256 limit = disco.AFFILIATE_LIMIT();
-        for (uint256 i = 0; i < limit; ++i) {
-            vm.prank(ALICE);
-            disco.setAffiliate(ALICE, address(uint160(0x9000 + i)), bytes32(0));
-        }
-        assertEq(disco.affiliateCountOf(ALICE), limit, "list filled to the limit");
-
-        // A new affiliate at the limit is skipped silently — no revert.
-        vm.prank(ACQ);
-        uint256 id = disco.depositOnBehalf(ATOM, 0, 100e18, ALICE, AFF);
-        assertGt(id, 0, "deposit still succeeded at the limit");
-        assertEq(disco.affiliateCountOf(ALICE), limit, "count unchanged, new affiliate skipped");
-    }
-
-    function test_depositOnBehalf_deposit_itself_unaffected_by_affiliate() public {
-        // The deposit accounting is identical whether or not an affiliate is
-        // passed (the referral is a pure side-registration).
-        vm.prank(ACQ);
-        uint256 id = disco.depositOnBehalf(ATOM, 0, 100e18, ALICE, AFF);
-        assertEq(id, 1);
-        assertEq(disco.userDepositKeysLength(ALICE, ATOM), 1, "deposit key recorded");
-        assertEq(disco.assetTotalMbrn(ATOM), 100e18, "MBRN booked in full");
-    }
 
     // -----------------------------------------------------------------
     // Fee-sacrifice on revenue claims (owner design 2026-08-20): each fee
@@ -1527,7 +1370,6 @@ contract LtvDiscoTest is Test {
         vm.startPrank(OWNER);
         address[] memory emptyQuotes;
         sDisco.initialize(
-            ACQ,                  // acquisition
             address(auction),     // auction
             address(cdp),         // cdp
             address(0),           // collateralStream1
@@ -1753,7 +1595,7 @@ contract LtvDiscoTest is Test {
         vm.startPrank(OWNER);
         address[] memory emptyQuotes;
         d.initialize(
-            ACQ, address(auction), address(cdp), address(0), address(0), address(0),
+            address(auction), address(cdp), address(0), address(0), address(0),
             address(0), address(0), emptyQuotes, REVDIST, address(0), address(0)
         );
         vm.stopPrank();

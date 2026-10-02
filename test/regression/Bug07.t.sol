@@ -62,7 +62,6 @@ contract Bug07_AssignBadDebtFieldNameTypo is Test {
         cfg.discounts_contract = address(0);
         cfg.cdp_contract = CDP_ADDR;
         cfg.collateral_contract = address(0);
-        cfg.acquisition_contract = address(0);
         cfg.revenue_distributor = address(revdist);
         cfg.cdt_denom = bytes32("CDT");
         cfg.paired_asset_denom = bytes32("PAIR");

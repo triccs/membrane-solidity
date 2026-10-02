@@ -43,6 +43,7 @@ not ported. See `audit/M1-Cdp-Transmuter-reaudit.md` B-2/B-11 DISPOSITION.
 | TRP.port.global_senior_tranche | port-only, no Rust analogue (owner ruling 2026-09-27) | contracts/Transmuter.sol:1006-1113 | `<pending-init-sync>` | Untranched `enterVault` (empty arrays) credits `(GLOBAL_SENIOR, false)`; `_absorbSeniorLayer` splits senior-layer loss `s : E` with `E = G·w_a/W` (decaying RevDist senior-revenue weight, 0 while onboarding), residual split into two haircut claims; `addRevenue` senior split in the same ratio. Memo: `docs/GLOBAL-SENIOR-TRANCHE-DESIGN.md`. Tests: `test/TransmuterGlobalSenior.t.sol`, `test/invariants/GlobalSeniorInvariants.t.sol`. Quint lift OWED (no `.qnt` models the GS key yet). |
 | TRP.port.refill_snapshot_pinned | port-only hardening (2026-09-27) | contracts/Transmuter.sol:1241-1370 | `<pending-init-sync>` | Senior share mints materialize pending snapshots first (`_materializeBeforeMint`); `claimRefill` clamps per-epoch payout to consumed (`_epochPaidTotal`). Tests: `test_explicitTopUpAfterHaircutCannotInflateRefill`, `invariant_gs_escrowIsLedger`. |
 | TRP.port.paired_decimals_scale | port-only (owner ruling "whatever the pair asset is") | contracts/Transmuter.sol:487-487 | `<pending-init-sync>` | Immutable `pairedScale = 10**(dec(CDT)−dec(paired))`; every CDT↔paired crossing converts (enter, cap/alignment gates, exit, swap at :2042). Tests: `test/TransmuterPairedDecimals.t.sol`. |
+| TRP.port.acquisition_removed | port-only removal (2026-10-02; supersedes the deploy-script "ACQUISITION REMOVED" ruling) | contracts/Transmuter.sol (`enterVault` STEP 2/6/7b, `exitVault` STEP 1) | `<pending-init-sync>` | The Acquisition organ is DELETED from the port: `contracts/Acquisition.sol`, `AcquisitionInvariants.sol`, Transmuter `TConfig.acquisition_contract` / `acquisitionDepositTotalValue` / `acquisitionDepositTotal()` / the acquisition-path deposit+exit branches, and LtvDisco `depositOnBehalf` / `acquisitionUnstake` / `acquisitionContract` (and its `initialize` arg). Every `AQ.*` row and the acquisition clauses of `TR.inv_exit_user_is_sender` / `TR.inv_transfer_ownership_auth` / `AQ.inv_transmuter_exit_acq_bypass` / `AQ.inv_disco_acquisition_unstake_bypass` describe Rust/Quint only and have NO Solidity counterpart; parity audits must not flag their absence. `InvariantId.AQ_*` ordinals are kept (deprecated) so later ids never renumber. Replacement (demand-triggered LenderAcquisition) is a new PORT-ONLY design: docs/CURATOR-POINTS-ACQUISITION-PLAN.md §4. |
 
 ### Transmuter manager subsystem — DELETED (docs/CURATOR-INCENTIVE-ALIGNMENT.md §6, RULED 2026-08-23)
 
@@ -130,7 +131,7 @@ The switching-intent audit-trail row below SURVIVES (it is not manager-scoped):
 | MGR.inv_events_monotone | organs/{transmuter,ltv_disco}.qnt:inv_events_monotone | — | `c87c2ff70035603998fdb9d7d77d07b68339d8df` | Model-level invariant: events list is append-only (applies to the surviving switch-intent events). |
 | MGR.ev_SwitchIntentCreated / Executed / Cancelled / Expired | types.qnt::Ev_SwitchIntent* | contracts/{transmuter,ltv_disco}/src/contract.rs:NEW (Request/Execute/Cancel/Prune for switching intents, lower-LTV intents, unstake requests) | `c87c2ff70035603998fdb9d7d77d07b68339d8df` | Full audit trail for the 14d+2d intent flows. |
 
-### Acquisition bypass (NEW)
+### Acquisition bypass (NEW) — [deprecated in the Solidity port 2026-10-02, see TRP.port.acquisition_removed]
 
 | Invariant ID | Quint location | Rust source (file:lines) | Last synced commit | Notes |
 |---|---|---|---|---|
@@ -497,7 +498,7 @@ for the canonical ruling text. Parity audits MUST NOT flag these as drift from
 
 ## Supporting organs (Phase C / Amendment 8) — full coverage
 
-### Acquisition
+### Acquisition — [deprecated in the Solidity port 2026-10-02, see TRP.port.acquisition_removed]
 
 | Invariant ID | Quint location | Rust source (file:lines) | Last synced commit | Notes |
 |---|---|---|---|---|
@@ -790,6 +791,8 @@ while the Solidity-existence gate (Part 2) guards them.
 | X.inv_acquisition_total_matches | compositions/acquisition_to_disco_flow.qnt | acquisition contract.rs:1401-1433 | `c87c2ff70035603998fdb9d7d77d07b68339d8df` | Transmuter ACQ_TOTAL ≈ window total ± 1. |
 
 ## Acquisition / Governance / Revenue
+
+> `AQ.*` rows below: [deprecated in the Solidity port 2026-10-02, see TRP.port.acquisition_removed].
 
 | Invariant ID | Quint location | Rust source (file:lines) | Last synced commit | Notes |
 |---|---|---|---|---|

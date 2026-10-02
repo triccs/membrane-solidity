@@ -50,19 +50,6 @@ interface IAuctionForLtvDisco {
     function startMBRNSale(uint256 maxCdt, bytes32 asset, uint256 mbrnAllocation) external;
 }
 
-/// @title  ILtvDiscoForAcquisition
-/// @notice Acquisition's deposit-on-behalf entry. Three explicit address
-///         params replace Quint's `Option[(Addr, Addr)]` tuple.
-interface ILtvDiscoForAcquisition {
-    function depositOnBehalf(
-        bytes32 asset,
-        uint256 slot,
-        uint256 amount,
-        address recipient,
-        address affiliate
-    ) external returns (uint256 depositId);
-}
-
 /// @title  ICollateralPeerView
 /// @notice REMEDIATION (Phase O.1.A): Collateral-side peer enumeration
 ///         consumed by `LtvDisco.projectedStartingLtv` to rank a new asset
@@ -100,8 +87,7 @@ contract LtvDisco is
     ILtvDiscoMbrnSink,
     ILtvDiscoMbrnYield,
     IDiscoOracle,
-    IDiscoExcessYield,
-    ILtvDiscoForAcquisition
+    IDiscoExcessYield
 {
     using SafeERC20 for IERC20;
 
@@ -262,10 +248,6 @@ contract LtvDisco is
     ///         and `clearBadDebtFreeze`.
     address public auctionContract;
 
-    /// @notice Acquisition — only address authorized to call `acquisitionUnstake`
-    ///         and `depositOnBehalf` if the call originates from acquisition.
-    address public acquisitionContract;
-
     /// @notice RevenueDistributor — only address authorized to call
     ///         `addRevenue` and `addExcessYield`.
     address public revenueDistributor;
@@ -386,7 +368,6 @@ contract LtvDisco is
 
     error NotCdp();
     error NotAuction();
-    error NotAcquisition();
     error NotRevenueDistributor();
     /// @notice Auth failure on a depositor-only path. (Name retained for
     ///         selector stability; the manager role is DELETED per §6.)
@@ -398,7 +379,7 @@ contract LtvDisco is
     /// @dev    Guards `addRevenue` / `addExcessYield`. WHY this is fatal
     ///         rather than merely wasteful: `revenuePoolOf` is claimed as
     ///         `pool * userVt / totalVt - revenueClaimedOf`, and the C2
-    ///         watermark bump on deposit (see `depositOnBehalf` STEP 4b)
+    ///         watermark bump on deposit (see `submitDeposit` STEP 4b)
     ///         raises a fresh depositor's watermark by their share of the
     ///         CURRENT pool. So revenue booked while `assetTotalVT == 0` is
     ///         fenced off from existing holders (there are none) AND from
@@ -467,7 +448,6 @@ contract LtvDisco is
     );
     event UnstakeCompleted(bytes32 indexed requestKey, bytes32 indexed depositKey, address indexed user, uint256 amount);
     event UnstakeCancelled(bytes32 indexed requestKey, address indexed user);
-    event AcquisitionUnstaked(bytes32 indexed depositKey, address indexed depositor, uint256 amount);
     event RevenueAdded(bytes32 indexed asset, uint256 amount);
     event ExcessYieldAdded(bytes32 indexed asset, uint256 amount);
     event RevenueClaimed(address indexed user, bytes32 indexed asset, uint256 amount);
@@ -483,7 +463,6 @@ contract LtvDisco is
 
     event CdpContractUpdated(address previous, address current);
     event AuctionContractUpdated(address previous, address current);
-    event AcquisitionContractUpdated(address previous, address current);
     event RevenueDistributorUpdated(address previous, address current);
     event EmissionsVotingContractUpdated(address previous, address current);
     event LiquidationEngineContractUpdated(address previous, address current);
@@ -563,7 +542,6 @@ contract LtvDisco is
     ///         "graceful no-op" paths. The `quoteTokens_` calldata array
     ///         is appended fresh (any prior `quoteTokens` cleared first).
     function initialize(
-        address acquisition,
         address auction,
         address cdp,
         address collateralStream1,
@@ -582,8 +560,6 @@ contract LtvDisco is
         cdpContract = cdp;
         emit AuctionContractUpdated(auctionContract, auction);
         auctionContract = auction;
-        emit AcquisitionContractUpdated(acquisitionContract, acquisition);
-        acquisitionContract = acquisition;
         emit RevenueDistributorUpdated(revenueDistributor, revenueDistributor_);
         revenueDistributor = revenueDistributor_;
         emit EmissionsVotingContractUpdated(emissionsVotingContract, emissionsVoting);
@@ -805,50 +781,6 @@ contract LtvDisco is
         if (!q.exists) revert AssetQueueMissing(asset);
         q.active = false;
         emit AssetQueueRemoved(asset);
-    }
-
-    /// @notice ILtvDiscoForAcquisition entry. Acquisition routes deposit
-    ///         MBRN into Disco on behalf of an end user.
-    // REENTRANCY: intra-protocol callback gated by NotAcquisition; nonReentrant would deadlock the cascade
-    function depositOnBehalf(
-        bytes32 asset,
-        uint256 slot,
-        uint256 amount,
-        address recipient,
-        address affiliate
-    ) external returns (uint256 depositId) {
-        if (msg.sender != acquisitionContract) revert NotAcquisition();
-        // Acquisition is the depositor (clawback-eligible per qnt:1056-1149).
-        submitDeposit(asset, slot, amount, recipient, address(0));
-        depositId = nextDepositId[asset];
-        // Owner ruling 2026-08-20 (no dormant flows): the affiliate param
-        // was silently dropped here (hardcoded address(0) into a slot that
-        // is actually `revenueDestination`, a different concept). Register
-        // the referral for the RECIPIENT through the same path
-        // `setAffiliate` uses, same guards, skipping only when it would
-        // revert (limit hit / self-referral) — a referral must never block
-        // the deposit itself.
-        if (affiliate != address(0) && affiliate != recipient) {
-            AffiliateData[] storage list = _affiliates[recipient];
-            bool known = false;
-            for (uint256 i = 0; i < list.length; ++i) {
-                if (list[i].affiliateAddress == affiliate) {
-                    known = true;
-                    break;
-                }
-            }
-            if (!known && list.length < AFFILIATE_LIMIT) {
-                list.push(
-                    AffiliateData({
-                        affiliateAddress: affiliate,
-                        affiliateFee: config.affiliateFee,
-                        timeAffiliated: block.timestamp,
-                        label: bytes32(0)
-                    })
-                );
-                emit AffiliateSet(recipient, affiliate, bytes32(0));
-            }
-        }
     }
 
     // -----------------------------------------------------------------
@@ -1080,45 +1012,6 @@ contract LtvDisco is
         }
 
         emit UnstakeCancelled(requestKey, user);
-    }
-
-    /// @notice qnt:1056-1149 AcquisitionUnstake — bypass cooldown for clawback.
-    /// @dev    `nonReentrant` per skill debug-find #21 (cross-organ callback
-    ///         path; cheap insurance against MBRN drift).
-    function acquisitionUnstake(bytes32 depositKey, uint256 vtAmount) external nonReentrant {
-        if (msg.sender != acquisitionContract) revert NotAcquisition();
-        BackingDeposit storage d = backingDeposits[depositKey];
-        if (!d.exists) revert DepositMissing(depositKey);
-        if (d.depositor != msg.sender) revert NotAcquisition();
-        bytes32 asset = _assetForDeposit(depositKey, d);
-        if (assetAuction[asset].active) revert AssetFrozenForAuction(asset);
-        if (vtAmount == 0) revert ZeroAmount();
-
-        uint256 burnVt = vtAmount > d.vaultTokens ? d.vaultTokens : vtAmount;
-        uint256 payoutMbrn = _effectiveBalance(asset, burnVt);
-
-        // Cache the user for the post-burn _userVtTotal update — d.user is
-        // the recipient on whose behalf Acquisition deposited. Drains use
-        // _removeDeposit which clears the entry; partial unstakes must
-        // decrement the aggregate explicitly to avoid drift.
-        address recipient = d.user;
-        d.vaultTokens -= burnVt;
-        assetTotalVT[asset] -= burnVt;
-        assetTotalMbrn[asset] -= payoutMbrn;
-        comparativeSupplyOf[asset] = assetTotalMbrn[asset];
-
-        _userVtTotal[recipient][asset] = _userVtTotal[recipient][asset] >= burnVt
-            ? _userVtTotal[recipient][asset] - burnVt
-            : 0;
-
-        bool drain = d.vaultTokens == 0;
-        if (drain) _removeDeposit(asset, depositKey);
-
-        if (payoutMbrn > 0) mbrn.safeTransfer(msg.sender, payoutMbrn);
-
-        emit AcquisitionUnstaked(depositKey, msg.sender, payoutMbrn);
-
-        _assertVTRateNonDecreasing(asset);
     }
 
     // -----------------------------------------------------------------
@@ -1776,7 +1669,7 @@ contract LtvDisco is
     /// @dev Per-(user, asset) raw VT total.
     /// @notice Audit LTV-Mn-01 fix: returns the cached aggregate which is
     ///         maintained incrementally by `submitDeposit` / `completeUnstake`
-    ///         / `acquisitionUnstake` / `_removeDeposit`. Eliminates the
+    ///         / `_removeDeposit`. Eliminates the
     ///         unbounded loop over `_userDepositKeys[user][asset]` so
     ///         `claimRevenueForUser` no longer scales with deposit count.
     /// @dev    The legacy O(n) walk is retained as a sanity fallback if the
@@ -1839,9 +1732,10 @@ contract LtvDisco is
     ///         per-asset MBRN-per-VT rate is non-decreasing across actions.
     /// @dev    Wired into the production paths:
     ///         submitDeposit, requestUnstake, completeUnstake,
-    ///         acquisitionUnstake, addRevenue, addExcessYield,
+    ///         addRevenue, addExcessYield,
     ///         claimRevenueForUser, addBadDebt, sendMBRNForSale,
-    ///         addDepositTokenRevenue (10 paths after the remediation).
+    ///         addDepositTokenRevenue (9 paths; `acquisitionUnstake` was
+    ///         removed with the Acquisition organ, 2026-10-02).
     ///         Audit LTV-M-04 explicitly: re-baselining during auction is
     ///         intentional (BAD_DEBT_WATERFALL §2.2 — the slash drops the
     ///         rate). The freeze-symmetry invariant `freezeLifted ⇒

@@ -190,7 +190,6 @@ contract GlobalSeniorInvariantsTest is Test {
             discounts_contract: address(0),
             cdp_contract: CDP,
             collateral_contract: address(col),
-            acquisition_contract: address(0),
             revenue_distributor: REVDIST,
             cdt_denom: bytes32("CDT"),
             paired_asset_denom: bytes32("USDC"),

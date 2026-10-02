@@ -6,9 +6,44 @@
 400K/period four-bucket model, and how to bring lender acquisition back without
 reviving the old `Acquisition.sol`.
 
-**This is a plan only. No `.sol` was changed.** Every diff described is a
-PROPOSAL. Items marked **OWNER** need a ruling before the code that depends on
-them is written.
+**Status:** plan + first unblocked slices landed (see "Progress" below). Items
+marked **OWNER** need a ruling before the code that depends on them is written.
+
+## Owner rulings (2026-10-02)
+
+| # | Ruling | Effect on this plan |
+|---|---|---|
+| R1 | **Disco stakers earn from the curator pile.** LtvDisco depositors set LTVs — they ARE the risk curators. | `LtvDisco._claimRevenueInternal`'s `awardLenderRevenue` leg moves to the curator buckets (liquid `r` + vested `r·w`). Their realized revenue is `r`. §5's "ask" on Disco stakers is closed. |
+| R2 | **Fee sacrifice stays.** Therefore lender **revenue** points stay; acquisition sits **on top of** lending-revenue points. | Transmuter tranche-appreciation points + `settleSacrifice` are kept. §5's "drop" proposals for the Transmuter and sacrifice are withdrawn. |
+| R3 | **Affiliates keep points on lending revenue.** | Lender-class affiliate legs (Transmuter, LtvDisco) stay. |
+| R4 | **The slash asset is MBRN** for the Disco deposit and for vested rewards. | `S` and `U` are commensurable, so the §3 C5 unit concern is closed. The mirror fires from the Disco slash path. |
+| R5 | **The points price is a config conversion** (1 MBRN per point, or 1 MBRN per $, kept low; may need checking; dynamic not obviously needed). | §4 A5 uses that conversion constant for the fake-demand cost bound. It needs no oracle. |
+| R6 | **Acquisition fills the Transmuter.** Transmuter utilization is the trigger. | §4 A2 is closed. |
+
+Why lenders were getting points "in the Disco" (owner question): LtvDisco's
+revenue claim calls `awardLenderRevenue` for **Disco depositors**
+(`LtvDisco.sol` `_claimRevenueInternal` STEP 5), under the 2026-08-19 ruling
+"depositors get points based on revenue". They were filed in the `Lender`
+class only because the three-class split had no better home. R1 reclassifies
+them as curators.
+
+### Still open after R1–R6
+
+| # | Question | Why it blocks |
+|---|---|---|
+| Q1 | **Lender budget.** Do lending-revenue points and acquisition points share the 50K lender bucket? If they share it, what is the split? Or is acquisition an extra 50K (450K total)? | Sets PointsSystem's Lender budget and LenderAcquisition's cap. |
+| Q2 | **Vault curators** (Tranche/Venue/Disco **vault** curators, `awardCuratorFee`). Do they share the same curator pile as Disco stakers? Is their `r` the fee or the gross revenue of the vault they curate? Do L1 (skin floor/multiplier) and L3 (loss discount) survive? | Defines the second feeder into the curator buckets. |
+| Q3 | **Vault-curator loss.** Vault bonds slash CDT, not MBRN. Does a vault realized loss also mirror into unvested points? Proposal: mirror only on the Disco MBRN slash (R4), and drop L2 forfeiture. | Decides who calls `applySlashMirror`. |
+| Q4 | **The conversion constant.** `PointsSystem` has no points→MBRN conversion today: a claim mints MBRN directly as a share of the fixed bucket, so 1 point = 1 MBRN already. The A5 cost bound needs MBRN-per-$ (what $1 of fake borrow interest buys in points). Is "1 MBRN per $" a **conservative price assumption for the bound** (i.e. MBRN assumed worth ≥ $1)? | Sets `k`, the emission per unit of unmet demand. |
+| Q5 | Disco loss is **pooled** (`addBadDebt` lowers an asset's MBRN/VT rate for every depositor). The mirror needs a per-curator `s` and `S`. Proposal: a lazy adapter reads the per-asset loss index (as `DiscoVault.depositLossIndex` does) and applies the mirror on the curator's next Disco touch. | Design of the slasher that calls `applySlashMirror`. Not an owner number; noted so the hook isn't assumed to exist. |
+
+## Progress
+
+| Step | State |
+|---|---|
+| `CuratorVestingLedger.sol`: per-tranche linear 4y, mint-on-release, slash mirror `min(s·U,S)`, conservation ledger | Landed, with tests. Not yet wired: PointsSystem v2 calls `addTranche` (blocked on Q1/Q2). The slasher is blocked on Q5. |
+| `lib/CuratorTenure.sol`: step weight 1.2→2.0 as tabled | Landed, with tests. |
+| §4 A1: delete the dead Acquisition organ and its Transmuter/LtvDisco branches | Landed. Runtime bytes: LtvDisco 46,869 → 44,710 (−2,159); Transmuter 52,195 → 51,716 (−479). Both are still over EIP-170. |
 
 ## Verdict
 
@@ -253,27 +288,20 @@ Proposal:
 The second option is self-adjusting but imports an oracle dependency. Either
 way, record the chosen assumption in KNOWN-BY-DESIGN.
 
-## 5. Lender revenue points — the removal nobody asked about
+## 5. Lender revenue points — RESOLVED by R1–R3 (2026-10-02)
 
-Under the new model, lenders earn only acquisition points. Today's Lender-class
-feeders become orphaned:
-- `LtvDisco` → `awardLenderRevenue` + `awardAffiliateFee(Lender)`
-- `Transmuter` → `awardLenderRevenue` (realized appreciation) + affiliate leg +
-  `settleSacrifice` points
-- `Cdp` → `awardAffiliateFee(Borrower)`
+*(The 2026-10-02 draft proposed dropping lender-revenue points. Superseded.)*
 
-**OWNER — rule each:**
-
-| Feeder | Proposal |
+| Feeder | Outcome |
 |---|---|
-| LtvDisco depositor revenue (MBRN stakers absorbing bad debt) | **Ask.** These are Disco stakers, not lenders. Dropping them removes their only points. The design doc's bucket table has no Disco-staker row. |
-| Transmuter tranche appreciation | Drop. Lenders are paid by acquisition only. |
-| Affiliate fees (Lender/Borrower class) | Drop or fold into Borrower 50K. The doc has no affiliate bucket. |
-| Fee sacrifice (Transmuter `settleSacrifice`, LtvDisco, vault fee legs) | If Lender points go, the sacrifice "(1+r)x points" has nothing to multiply. The sacrifice mechanism (and `SacrificeLedger`) loses its reason to exist on the Lender side. **Big deletion — needs an explicit ruling.** |
+| LtvDisco depositor revenue (`awardLenderRevenue` from LtvDisco) | **Moves to the curator buckets** (R1). Same call site, new bucket. |
+| Transmuter tranche appreciation (`awardLenderRevenue` from the Transmuter) | **Kept**, Lender bucket (R2). |
+| Lender-class affiliate legs (Transmuter, LtvDisco) | **Kept** (R3). The LtvDisco affiliate leg rides in the class of the activity, so it becomes curator-class with R1. Confirm with Q2. |
+| Borrower-class affiliate leg (Cdp) | Kept, Borrower bucket. Not touched by this plan. |
+| Fee sacrifice | **Kept** (R2). Its `(1+r)` multiplier applies to whichever bucket the fee lands in. |
 
-The simplest path that matches the design doc is to make `awardLenderRevenue` a
-no-op in v2. The interface stays, so no consumer bytecode changes in phase 1.
-Delete the call sites in a later size-reduction pass.
+Acquisition points are an additional Lender-side stream on top of revenue
+points. The budget split between the two is Q1.
 
 ## 6. Spec, verification and docs obligations
 
@@ -285,7 +313,7 @@ Delete the call sites in a later size-reduction pass.
 | `contracts/invariants/PointsSystemInvariants.sol` + new `LenderAcquisitionInvariants.sol` | Mirror the Quint invariants. Foundry handlers for both. |
 | `specs/SPEC_MAP.md` | New `TRP.port.*` rows. Points v2 and LenderAcquisition are PORT-ONLY. Deprecate the `AQ.*` rows. |
 | `specs/README.md` | `Amendment N` entry. |
-| `audit/artifacts-2026-07/03-KNOWN-BY-DESIGN.md` | Entries: forfeited acquisition points never mint; slash mirror skips the `S` cap for non-MBRN slashes (if ruled); unvested points are not tokens; direct Transmuter depositors earn no acquisition points. |
+| `audit/artifacts-2026-07/03-KNOWN-BY-DESIGN.md` | Entries: forfeited acquisition points never mint; slash mirror is MBRN-only, fired from the Disco slash (R4); unvested points are not tokens; direct Transmuter depositors earn no acquisition points. |
 | `scripts/selector-conformance.json` | Classify the new interfaces (`awardCuratorRevenue`, `reportCuratorLoss` 3-arg, `addTranche`, Transmuter `utilizationInfo`). |
 | `specs/verbose/03-auxiliary-economic.md` | Via **sync-verbose-specs**. |
 | `docs/CURATOR-INCENTIVE-ALIGNMENT.md` | Mark L2/L3 (and the L1 multiplier, if dropped) superseded by this plan, with the date. |
@@ -317,10 +345,7 @@ Tests to add, with balance-delta asserts, not events:
 | 7 | Deploy script + conformance gate + docs/KNOWN-BY-DESIGN/SPEC_MAP | 3–5 |
 | 8 | Follow-up size pass: delete orphaned Lender-class call sites and sacrifice plumbing per the §5 rulings | 0, 7 |
 
-**The single most important owner decision:** §5. The bucket table has no row
-for lender revenue points, Disco-staker points, affiliate points or fee
-sacrifice. Ruling them out deletes a large surface across Transmuter, LtvDisco,
-Cdp and SacrificeLedger. Keeping any of them means the 400K table is incomplete.
+**The single most important open decision (post-R1–R6):** Q1, the lender budget split. It is the last number PointsSystem v2's bucket table needs. Q2 is next: it defines the vault-curator feeder.
 
 ## Open decisions from the source doc → where they land
 

@@ -244,7 +244,6 @@ abstract contract AutonomousCollateralWiringFixture is Test {
             discounts_contract: address(discounts),
             cdp_contract: address(cdp),
             collateral_contract: address(collateral),
-            acquisition_contract: address(0),
             revenue_distributor: address(revdist),
             cdt_denom: CDT_DENOM,
             paired_asset_denom: bytes32("USDC"),
@@ -304,7 +303,6 @@ abstract contract AutonomousCollateralWiringFixture is Test {
 
         address[] memory quoteTokens = new address[](0);
         disco.initialize(
-            address(0), // acquisition
             address(auction),
             address(cdp),
             address(collateral), // <<< DELTA 1: collateralStream1 = the real Collateral organ

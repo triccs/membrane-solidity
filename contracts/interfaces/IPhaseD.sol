@@ -142,12 +142,6 @@ interface ITransmuterAddRevenue {
     function addRevenue(bytes32 asset, bool junior, uint256 amount) external;
 }
 
-/// @notice Read for Acquisition's rate-assurance (`_assertAcquisitionRateAssurance`).
-///         Returns the Transmuter-side total acquisition deposit balance.
-interface ITransmuterAcquisitionView {
-    function acquisitionDepositTotal() external view returns (uint256);
-}
-
 /// @notice Legacy assignment hook — kept on the interface even if the port
 ///         routes through `absorbFromJunior` / `absorbFromSenior`.
 ///         LiquidationEngine may use this when it has a direct slash path.

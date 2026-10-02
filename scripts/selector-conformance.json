@@ -241,9 +241,6 @@
     "ILtvDiscoCapViews": [
       "LtvDisco"
     ],
-    "ILtvDiscoForAcquisition": [
-      "LtvDisco"
-    ],
     "ILtvDiscoMbrnSink": [
       "LtvDisco"
     ],
@@ -310,9 +307,6 @@
       "Staking"
     ],
     "ITransmuteSwap": [
-      "Transmuter"
-    ],
-    "ITransmuterAcquisitionView": [
       "Transmuter"
     ],
     "ITransmuterAddRevenue": [

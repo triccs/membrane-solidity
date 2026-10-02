@@ -168,7 +168,7 @@ contract LtvDiscoInvariants is Test {
         // REVDIST is wired as the revenue distributor (10th arg) so the
         // handler can pump real CDT revenue through `addRevenue`.
         disco.initialize(
-            address(0), AUCTION, CDP, address(0), address(0), address(0),
+            AUCTION, CDP, address(0), address(0), address(0),
             address(0), address(0), emptyQuotes, REVDIST, address(0), address(0)
         );
 

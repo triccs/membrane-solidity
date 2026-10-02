@@ -134,7 +134,6 @@ contract LiquidationLockoutIntegrationTest is Test {
         vm.startPrank(OWNER);
         address[] memory emptyQuotes;
         disco.initialize(
-            ACQ,             // acquisition
             address(0),      // auction
             address(0),      // cdp
             address(0),      // collateralStream1

@@ -69,7 +69,7 @@ contract FeeOnTransferRejectionTest is Test {
         address[] memory emptyQuotes;
         vm.prank(OWNER);
         disco.initialize(
-            address(0), address(0), address(0), address(col),
+            address(0), address(0), address(col),
             address(0), address(0), address(0), address(0), emptyQuotes,
             address(0), address(0), address(0)
         );

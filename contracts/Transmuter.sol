@@ -16,7 +16,6 @@ import {
     ITransmuterSeniorAbsorber,
     ITransmuterRefill,
     ITransmuterTrancheView,
-    ITransmuterAcquisitionView,
     ITransmuterAssignBadDebt,
     ICollateral,
     ICdpRepay
@@ -166,7 +165,6 @@ contract Transmuter is
     ITransmuterSeniorAbsorber,
     ITransmuterRefill,
     ITransmuterTrancheView,
-    ITransmuterAcquisitionView,
     ITransmuterAssignBadDebt,
     ITransmuterDrawTracker
 {
@@ -218,7 +216,6 @@ contract Transmuter is
         address discounts_contract;
         address cdp_contract;
         address collateral_contract;
-        address acquisition_contract;
         address revenue_distributor;
         bytes32 cdt_denom;
         bytes32 paired_asset_denom;
@@ -343,10 +340,6 @@ contract Transmuter is
 
     /// @notice Sum of `total_staked` across every tranche. Rust state.rs:22.
     uint256 public totalTrancheStaked;
-
-    /// @notice Acquisition-routed deposit total. Read by Acquisition's
-    ///         `_assertAcquisitionRateAssurance`.
-    uint256 public acquisitionDepositTotalValue;
 
     /// @notice Per-user deposited-principal base, kept in sync with active
     ///         stake on entry/exit/draw (audit T-13).
@@ -550,8 +543,7 @@ contract Transmuter is
 
     /// @notice CDT deposited as LP (net: deposits − withdrawals).
     ///         Updated in `enterVault` and `exitVault`. Includes only
-    ///         user LP deposits; does NOT include acquisition-path deposits
-    ///         because the acquisition contract manages its own accounting.
+    ///         user LP deposits.
     uint256 public cdtSideTotal;
 
     /// @notice Paired-asset deposited as LP (net: deposits − withdrawals).
@@ -679,7 +671,6 @@ contract Transmuter is
 
     error NotCdp();
     error NotRevenueDistributor();
-    error NotAcquisition();
     error NotIntentOwner();
     error ZeroAmount();
     error UsageFeeAboveCap();
@@ -1339,11 +1330,6 @@ contract Transmuter is
         paid = owed;
     }
 
-    /// @notice Acquisition view: total acquisition deposits.
-    function acquisitionDepositTotal() external view returns (uint256) {
-        return acquisitionDepositTotalValue;
-    }
-
     /// @notice Lazy-snapshot any pending epochs for `user` against `asset`'s
     ///         current senior share. Called BEFORE any reduction of the
     ///         user's senior shares (exitVault).
@@ -1388,8 +1374,8 @@ contract Transmuter is
     // =================================================================
 
     /// @notice Deposit into one or more (asset, junior) tranches.
-    /// @dev    Mirrors `EnterVault`. Acquisition path branches via the
-    ///         caller equality check. Audit T-7 / T-5: `nonReentrant`;
+    /// @dev    Mirrors `EnterVault` (the Rust acquisition-routed branch is
+    ///         removed with the Acquisition organ, 2026-10-02). Audit T-7 / T-5: `nonReentrant`;
     ///         CEI fixed by pulling funds BEFORE share credit (we still
     ///         require sum-match guard before transferFrom).
     /// @param  recipient        The credit recipient (zero ⇒ msg.sender).
@@ -1464,10 +1450,8 @@ contract Transmuter is
             _requireValidCollateralAsset(trancheAssets[i]);
         }
 
-        // [STEP 2: resolve effective recipient + acquisition branch.]
+        // [STEP 2: resolve effective recipient.]
         address effRec = recipient == address(0) ? msg.sender : recipient;
-        bool isAcquisitionPath =
-            config.acquisition_contract != address(0) && effRec == config.acquisition_contract;
         // [/STEP 2]
 
         // [STEP 3: per-tranche rate snapshot/assert is folded into
@@ -1493,7 +1477,7 @@ contract Transmuter is
         //          The current deposit's fundsPaired is included in pairedAfter so a simultaneous
         //          CDT+USDC deposit is evaluated against the post-deposit USDC state (more permissive,
         //          correctly reflecting that the depositor is also adding USDC capacity).
-        if (!isAcquisitionPath && fundsCdt > 0 && address(capController) != address(0)) {
+        if (fundsCdt > 0 && address(capController) != address(0)) {
             uint256 cap;
             try capController.getCurrentCap() returns (uint256 c) { cap = c; } catch {}
             // cap == 0: controller exists but not yet activated → free passage.
@@ -1516,11 +1500,11 @@ contract Transmuter is
         //          toward the target. This — not swap-side reservation — is
         //          how the pool's composition is steered: tranche capital IS
         //          the swap inventory (design intent, 2026-07-02).
-        //          Gate mirrors Rust's condition (existing stake or
-        //          acquisition deposits) and applies to acquisition-path
-        //          deposits too, per Rust :385. Disabled while
-        //          compositionLeeway == 0 (PORT NOTE on the field).]
-        if (compositionLeeway > 0 && (totalTrancheStaked > 0 || acquisitionDepositTotalValue > 0)) {
+        //          Gate mirrors Rust's condition (existing stake; the Rust
+        //          acquisition-deposit term is gone with the organ).
+        //          Disabled while compositionLeeway == 0 (PORT NOTE on the
+        //          field).]
+        if (compositionLeeway > 0 && totalTrancheStaked > 0) {
             _ensureDepositAlignment(fundsCdt, fundsPaired);
         }
         // [/STEP 4c]
@@ -1540,12 +1524,8 @@ contract Transmuter is
         }
         // [/STEP 5]
 
-        // [STEP 6: route the deposit; update bookkeeping per branch.]
-        if (isAcquisitionPath) {
-            acquisitionDepositTotalValue += funds;
-        } else {
-            userPrincipalBase[effRec] += funds;
-        }
+        // [STEP 6: principal bookkeeping.]
+        userPrincipalBase[effRec] += funds;
         // [/STEP 6]
 
         // [STEP 7: credit shares per entry (untranched ⇒ one GLOBAL SENIOR entry).]
@@ -1559,8 +1539,7 @@ contract Transmuter is
         // [/STEP 7]
 
         // [STEP 7b: LP denomination tracking + anti-depeg deposit counter.
-        //           Acquisition deposits are excluded (acquisition contract manages its own accounting).
-        if (!isAcquisitionPath && funds > 0) {
+        if (funds > 0) {
             // Track LP deposit composition: every VT is a proportional claim on the
             // contract's total staked value. The CDT fraction of any redeemed stake =
             // cdtSideTotal / totalTrancheStaked (contract-wide ratio, not deposit-time ratio).
@@ -1690,8 +1669,7 @@ contract Transmuter is
 
     /// @notice Withdraw shares across one or more (asset, junior) tranches.
     /// @dev    Junior exits and senior-during-onboarding exits require a
-    ///         matching executed intent (`intentBudget`). The acquisition
-    ///         contract is exempt (it has its own gate). The CDP is exempt
+    ///         matching executed intent (`intentBudget`). The CDP is exempt
     ///         (debt-repayment path).
     function exitVault(
         address effectiveUser,
@@ -1705,25 +1683,23 @@ contract Transmuter is
         if (trancheAssets.length != vtAmounts.length) revert WindowMalformed();
 
         // [STEP 1: caller-auth — only the user themselves, contract self,
-        //          acquisition contract, or CDP may invoke for `effectiveUser`.]
+        //          or CDP may invoke for `effectiveUser`.]
         bool isSelf = msg.sender == address(this);
-        bool isAcquisition =
-            config.acquisition_contract != address(0) && msg.sender == config.acquisition_contract;
         bool isCdp = msg.sender == config.cdp_contract;
-        bool authOk = effectiveUser == msg.sender || isSelf || isAcquisition || isCdp;
+        bool authOk = effectiveUser == msg.sender || isSelf || isCdp;
         if (!authOk) revert NotIntentOwner();
         // [/STEP 1]
 
         // [STEP 2: per-tranche state mutation, with the intent gate before
         //          burning shares. The intent gate (audit T-4 / P-2) is the
         //          on-chain port of the Quint `tranche_entry_covered`
-        //          predicate. Acquisition and CDP routes bypass the gate
-        //          because they have their own auth surface.]
+        //          predicate. The CDP route bypasses the gate because it
+        //          has its own auth surface.]
         for (uint256 i = 0; i < trancheAssets.length; i++) {
             TrancheState storage ts = trancheStates[trancheAssets[i]][trancheJunior[i]];
             _snapshotRateAssurance(trancheAssets[i], trancheJunior[i], ts);
 
-            if (!isAcquisition && !isCdp) {
+            if (!isCdp) {
                 // Hard onboarding lock first (AUTONOMOUS_COLLATERAL §2).
                 _requireExitPermitted(
                     effectiveUser, trancheAssets[i], trancheJunior[i], vtAmounts[i]
@@ -1798,7 +1774,7 @@ contract Transmuter is
             // CDT-side and paired-side LP reduction (proportional to stake redeemed).
             // Uses contract-wide ratio: cdtReduction = stake * cdtSideTotal / prevTotal.
             // (totalTrancheStaked already decremented by stake above, so prevTotal = +stake.)
-            if (!isAcquisition) _shrinkSideTotals(stake);
+            _shrinkSideTotals(stake);
 
             // Audit T-10: reset `seniorJoinedAtEpoch` on full senior exit
             // so re-entry post-haircut gets a fresh post-haircut join-epoch.
@@ -1809,8 +1785,8 @@ contract Transmuter is
             // Audit T-13: decrement userPrincipalBase on exit to keep it in
             // sync with the user's active stake. We cap at the current
             // balance to avoid underflow if e.g. the user's principal base
-            // was never bumped (acquisition path) or was diluted.
-            if (!isAcquisition) {
+            // was diluted.
+            {
                 uint256 base = userPrincipalBase[effectiveUser];
                 if (stake > base) userPrincipalBase[effectiveUser] = 0;
                 else userPrincipalBase[effectiveUser] = base - stake;
@@ -1893,14 +1869,6 @@ contract Transmuter is
                 if (pairedOut > 0) Tokenfactory.send(pairedAsset, rcpt, pairedOut);
             }
             // [/STEP 3b]
-
-            if (isAcquisition) {
-                if (stake > acquisitionDepositTotalValue) {
-                    acquisitionDepositTotalValue = 0;
-                } else {
-                    acquisitionDepositTotalValue -= stake;
-                }
-            }
 
             emit ExitedVault(msg.sender, effectiveUser, rcpt, stake);
         }
@@ -3052,9 +3020,8 @@ contract Transmuter is
     ///   `execute_transfer_deposit_ownership`. Rust's version was designed
     ///   for the acquisition-routed flow (`from = acquisition_contract`,
     ///   bank-send to new_owner). The Solidity port generalises the surface
-    ///   to a peer-to-peer share transfer because acquisition deposits are
-    ///   already onto user-owned tranches in this port (see
-    ///   `enterVault.isAcquisitionPath`); the migration UX the bug
+    ///   to a peer-to-peer share transfer (the Acquisition organ was
+    ///   removed, 2026-10-02); the migration UX the bug
     ///   description references is "transfer my vault tokens" which is
     ///   exactly this signature.
     ///
@@ -3552,9 +3519,10 @@ contract Transmuter is
         emit RateHistoryAppended(nowTs, conversionRate);
     }
 
-    /// @notice Vault aggregates consumed by Acquisition's dynamic bump-rate
-    ///         cap gate. Mirrors the two fields of Rust `VaultInfo` that the
-    ///         acquisition crank reads: `total_deposit_value` and
+    /// @notice Vault aggregates for a utilization read (the planned
+    ///         LenderAcquisition trigger, docs/CURATOR-POINTS-ACQUISITION-PLAN.md
+    ///         §4; the old Acquisition organ is removed). Mirrors the two
+    ///         fields of Rust `VaultInfo`: `total_deposit_value` and
     ///         `paired_asset_balance`. Utilization (1 - paired/total) is
     ///         computed by the caller.
     /// @dev    `totalDepositValue` uses `totalTrancheStaked` (the same
@@ -3591,9 +3559,6 @@ contract Transmuter is
             address v = abi.decode(newValue, (address));
             if (v == address(0)) revert ZeroAddress();
             config.cdp_contract = v;
-        } else if (fieldId == bytes32("transmuter.acquisition")) {
-            address v = abi.decode(newValue, (address));
-            config.acquisition_contract = v;
         } else if (fieldId == bytes32("transmuter.collateral")) {
             address v = abi.decode(newValue, (address));
             config.collateral_contract = v;
@@ -3634,14 +3599,12 @@ contract Transmuter is
     ///         asset deployed to venues is not on hand, so the on-hand mix
     ///         must carry proportionally more CDT. Mirrors Rust
     ///         `compute_effective_cdt_target_ratio` (contract.rs:1733-1741;
-    ///         total_deposits excludes acquisition deposits per
-    ///         `get_total_deposit_value`, :1826-1833).
+    ///         Rust's acquisition-deposit exclusion from total_deposits,
+    ///         :1826-1833, is moot with no Acquisition organ).
     function _effectiveCdtTargetRatio() internal view returns (uint256) {
         uint256 target = cdtTargetRatio;
         uint256 total = cdt.balanceOf(address(this))
             + (address(pairedAsset) == address(0) ? 0 : pairedAsset.balanceOf(address(this)) * pairedScale);
-        uint256 acq = acquisitionDepositTotalValue;
-        total = total > acq ? total - acq : 0;
         if (total == 0) return target;
         uint256 minTarget =
             (deployedPairedAsset * pairedScale * MembraneConstants.DECIMAL_FRACTIONAL) / total;

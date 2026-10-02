@@ -115,7 +115,7 @@ contract DiscoCapVotingTest is Test {
         vm.startPrank(OWNER);
         address[] memory emptyQuotes;
         disco.initialize(
-            ACQ, address(auction), address(sink), address(0), address(0), address(0),
+            address(auction), address(sink), address(0), address(0), address(0),
             address(0), address(0), emptyQuotes, REVDIST, address(0), address(0)
         );
         bytes32 minter = mbrn.MINTER_ROLE();

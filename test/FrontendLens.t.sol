@@ -341,7 +341,6 @@ contract FrontendLensClaimPreviewTest is Test {
         vm.startPrank(OWNER);
         address[] memory emptyQuotes;
         disco.initialize(
-            address(0), // acquisition (unused on the claim path)
             address(0), // auction
             address(0), // cdp
             address(0), // collateralStream1

@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.24;
 
-import {AcquisitionInvariants} from "./AcquisitionInvariants.sol";
 import {AuctionInvariants} from "./AuctionInvariants.sol";
 import {CapControllerInvariants} from "./CapControllerInvariants.sol";
 import {CdpInvariants} from "./CdpInvariants.sol";
@@ -143,7 +142,8 @@ library Invariants {
         DI_affiliate_fee_capped,
         DI_owner_governance_distinct,
         DI_no_unilateral_capital_loss_path,
-        // --- Acquisition (10)
+        // --- Acquisition (10) [deprecated 2026-10-02: organ deleted; ids kept
+        //     so later ordinals never renumber]
         AQ_history_capped,
         AQ_window_id_monotone,
         AQ_total_deposits_nonneg,

@@ -1633,3 +1633,28 @@ Memo: `docs/GLOBAL-SENIOR-TRANCHE-DESIGN.md`. CAPITAL_LOSS_SURFACE §GS.
   — do flag any new wiring of a non-18-dec paired asset into CuratorVault / DeploymentVault /
   RedemptionEngine / CuratorRegistry.
 
+
+## Acquisition organ deleted; curator vesting ledger (PORT-ONLY; owner rulings 2026-09-30 design + 2026-10-02)
+
+- **No Acquisition contract, no `acquisition_contract` in Transmuter `TConfig`, and no
+  `depositOnBehalf` / `acquisitionUnstake` on LtvDisco.** The old organ ported a retired model
+  (owner-opened windows, cliff and clawback, CDP bump rate retired by HP-22). It was undeployed
+  and had two custody defects. It is deleted, not dormant. → Do NOT flag the Rust/Quint `AQ.*`
+  invariants, the Rust `is_acquisition` exit bypass, or `TransferDepositOwnership`'s Rust
+  acquisition-only auth as missing parity. Source: SPEC_MAP `TRP.port.acquisition_removed`;
+  `docs/CURATOR-POINTS-ACQUISITION-PLAN.md` §4 A1. The `InvariantId.AQ_*` ordinals stay so that
+  later ids never renumber.
+- **`CuratorVestingLedger` never holds or mints unvested MBRN.** A tranche is a mint ceiling
+  that is released linearly over 4 years. The slash mirror is a cancel-mint: nothing moves and
+  nothing is sold. → Do NOT flag "slash burns tokens it doesn't hold". It burns entitlement by
+  design ("burned, never sold"). Source: `contracts/CuratorVestingLedger.sol` header; design
+  2026-09-30.
+- **No departure forfeiture.** Tranches keep vesting after a curator stops curating. The slash
+  mirror (`min(s·U, S)`, MBRN-denominated, owner ruling R4 2026-10-02) is the ONLY reduction
+  path. → Do NOT flag "inactive curator still vests".
+- **Slash re-base keeps `end` and restarts the schedule at `now`.** Vested-but-unreleased value
+  moves to `settled`, which is paid on the next `release`. The surviving unvested balance keeps
+  its original unlock date. Per-tranche floor rounding under-burns by at most 1 wei per live
+  tranche (≤ 64 wei total). → Do NOT flag the wei-level under-burn. **DO flag** any path where
+  `burned > min(s·U, S)` or where a slash reduces vested value; both are asserted by
+  `testFuzz_slashMirror_boundsAndConservation`.

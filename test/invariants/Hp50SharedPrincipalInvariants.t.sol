@@ -539,7 +539,6 @@ contract Hp50SharedPrincipalInvariantsTest is Test {
             discounts_contract: address(0),
             cdp_contract: address(0xCDD),
             collateral_contract: address(collateralContract),
-            acquisition_contract: address(0xACC),
             revenue_distributor: address(0xDDD),
             cdt_denom: bytes32("CDT"),
             paired_asset_denom: bytes32("USDC"),
