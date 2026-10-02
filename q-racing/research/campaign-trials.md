@@ -476,3 +476,10 @@ alternating W2 venturi and W1 lessons 1:1) holds NEITHER world (W1 all four
 families 0-1/24, W2 fresh 0/24 at every checkpoint): the conflict is not
 the single aliased observation but interference between the two driving
 conventions in one kind-2 NN under this TD.
+
+### 9.6 Addendum 3 (2026-10-02, before the run)
+Study B round 3 chose W1b = TURNS, J3, GOO (§11). Study A is re-run on W1b
+with the SAME grid, population (seeds 400-459), arms and objective as §9.1
+(W1b rung memorizers = TURNS, J3, GOO; the J1-trained arm is reported as an
+extra adversary). Study C is re-run with W1b parents (W1b-certified buds of
+the 0-179 confirmation) for priorEvery 0/2/4 + the no-retention baseline.
