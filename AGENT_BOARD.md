@@ -47,7 +47,7 @@ DROPPED:  κ · 30d trailing window · T_BASE · declaredApr bounds · open fee 
 
 | ID | Task | Entry |
 |---|---|---|
-| **Q1** | Remove quadratic voting from all voting areas (Governance flag, Quint, §8 spec, skills). Why: the friction of splitting into many wallets is worth paying for attackers but not for defenders, so QV favours attackers | `scripts/board.py tag Q1` |
+| **Q1** | Remove quadratic voting from all voting areas (Governance flag, Quint, §8 spec, skills). Why: attackers have the incentive and time to split into many wallets (paid for it, cost priced in beforehand); defenders have neither, so QV favours attackers | `scripts/board.py tag Q1` |
 
 ### Open defects (none block the merged spine)
 
@@ -104,11 +104,12 @@ started.
 **Why (owner, 2026-10-02):** quadratic voting is supposed to protect us by
 making it a hassle for attackers to gain voting power, since they have to split
 their stake across many wallets (N wallets · √(x/N) = √(N·x) > √x). But that
-hassle doesn't fall on both sides equally. An attacker who wants to capture a
-vote has every reason to do the splitting, because the payoff is the captured
-decision. Defenders (honest, passive holders) have little reason to do the same
-splitting just to keep their weight. So the hassle mostly stops the side that
-doesn't care enough to deal with it. Defenders vote with one wallet, attackers
+hassle doesn't fall on both sides equally. Attackers have both the incentive
+and the time. They are getting paid for the attack, so splitting wallets is part
+of the job, and they have already priced its cost into the attack before
+starting. Defenders (honest, passive holders) have neither: no payoff for
+splitting just to keep their weight, and no reason to spend time on it. So the
+hassle mostly stops the side that has no incentive or time to deal with it. Defenders vote with one wallet, attackers
 with many, and attackers gain *relative* weight. The rule ends up making
 attacks easier, so drop it. Use linear weighting, with the 66% supermajority
 (`docs/TEMPLATE-VOTE-DESIGN.md:160,165`, which already recommended DROP) and
