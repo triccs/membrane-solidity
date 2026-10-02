@@ -236,6 +236,11 @@ jobs:
       - name: Skill QA gate
         run: python3 scripts/check-skill-qa.py && python3 scripts/test-skill-qa.py
 
+      # Agent-facing text (QA'd skills + the board's START HERE) is written in
+      # controlled English: ASD-STE100 structural rules + docs/GLOSSARY.md names.
+      - name: Controlled-English gate
+        run: python3 .claude/skills/asd-ste100/scripts/ste-lint.py --selftest && python3 scripts/test-ste.py && python3 scripts/check-ste.py
+
       - name: Swallowed-catch gate
         run: scripts/check-swallowed-catch.sh
 

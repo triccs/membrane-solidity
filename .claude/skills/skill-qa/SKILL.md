@@ -5,61 +5,82 @@ description: The mandatory QA pass that runs AS PART OF creating or changing any
 
 # skill-qa — QA is a step of skill creation, not a follow-up
 
-**Rule:** a skill you wrote or changed is unfinished until its `QA.md` says
-`verdict: PASS` with fresh hashes. You run this pass in the same session that
-writes the skill, *before* telling the user it is done. The
-`check-skill-qa.sh` PostToolUse hook reminds you on every skill write; CI
-(`scripts/check-skill-qa.py`) fails on a missing or stale record.
+**Rule:** a skill that you write or change is not finished until its `QA.md`
+says `verdict: PASS` with current hashes. Do this pass in the same session that
+writes the skill. Do it *before* you tell the user that the skill is done. The
+`check-skill-qa.sh` PostToolUse hook reminds you on each skill write. CI runs
+`scripts/check-skill-qa.py` and fails on a missing or stale record.
 
-Why it exists: the `agent-board` skill (2026-10-02) shipped after a happy-path
-check and the first real QA found **6 defects**. Most of its tags didn't
-resolve, a struck-through heading outranked the live ruling, headings showed
-out-of-date status, an invalid regex crashed it, piping its output errored,
-and it had no tests. Its first test also let a mutant survive. Every step
-below is there because it caught something.
+Why this skill exists: the `agent-board` skill (2026-10-02) shipped after a
+happy-path check only. The first real QA found **6 defects**:
 
-**Siblings.** A generic skill-authoring skill (e.g. `skill-creator`) helps
-you *write* a skill; this one is the repo's acceptance gate and runs alongside
-it — load both. Validating protocol *code* claims is `membrane-validation-and-qa`.
+- Most tags did not resolve.
+- A struck heading came before the live ruling.
+- Headings showed stale status as current.
+- An invalid regex crashed the tool.
+- Output piped to `head` raised an error.
+- There were no tests.
 
-## The pass (in order; record each in QA.md)
+Its first test also let a mutant survive. Each step below exists because it
+caught a real defect.
 
-1. **Trigger test.** Write ≥5 realistic user prompts that SHOULD load the
-   skill and ≥3 that should NOT (adjacent jobs owned by sibling skills). Read
-   every sibling `description:` and confirm no overlap or say who wins.
-   Description = when to load + trigger phrases, not a summary.
-2. **Dry run on real tasks — with ground truth.** Follow the SKILL.md
-   *literally*, as a cold agent would, on ≥3 real questions from this repo
-   (pick ones whose answer you can establish independently, e.g. by grep or
-   by reading the source). Record question → what the skill produced →
-   correct? Any place you had to improvise is a doc defect.
-3. **Tool QA** (if the skill ships or names a script). Run every command on
-   real data, then the edges: empty/missing input, unknown id, invalid regex
-   or args, unicode, `| head` (SIGPIPE), a path with an apostrophe, a
-   different clone directory name. **No tracebacks, ever** — a clear message
-   and a non-zero exit.
-4. **Fixture test + negative controls.** Commit a stdlib test
-   (`scripts/test-<tool>.py`, synthetic fixture, no network, no Foundry) and
-   wire it into `.github/workflows/foundry.yml` next to the other self-tests.
-   Then mutate each guard/branch you rely on (≥3 mutants, `sed` on a copy) and
-   confirm the test goes red for each. **A surviving mutant = a missing case;
-   add it and re-run.** Record the mutants and their outcome.
-5. **Claim audit.** Every command in the SKILL.md is executed as written;
-   every `file:line`, count, or "X does Y" is checked against the source
-   today. Date-stamp anything volatile.
-6. **Self-application.** If the skill defines a write protocol (house style,
-   entry format, tag scheme), apply it once for real and verify with the
-   skill's own tooling.
-7. **Mirror.** `cp .claude/skills/<n>/SKILL.md .agents/skills/<n>/` — the
+**Siblings.** A generic skill-authoring skill (for example `skill-creator`)
+helps you *write* a skill. This skill is the acceptance gate for this repo. Use
+both together. `membrane-validation-and-qa` owns evidence for protocol *code*.
+
+## The pass (do the steps in order and record each one in QA.md)
+
+1. **Trigger test.** Write 5 or more realistic user prompts that MUST load the
+   skill. Write 3 or more that must NOT load it, because a sibling skill owns
+   the job. Read the `description:` of each sibling. Record each overlap and
+   which skill wins. The description says when to load the skill and lists
+   trigger phrases. It is not a summary.
+2. **Dry run on real tasks, with ground truth.** Do the SKILL.md steps
+   *literally*, as a cold agent would. Use 3 or more real questions from this
+   repo. Pick questions whose answer you can get another way, for example with
+   grep or by reading the source. Record each question, the skill output, and
+   whether the output is right. A place where you had to improvise is a defect
+   in the SKILL.md text.
+3. **Tool QA.** Do this step if the skill ships or names a script. Run each
+   command on real data. Then run each edge case:
+   - empty or missing input
+   - an unknown id
+   - an invalid regex or invalid arguments
+   - unicode
+   - output piped to `head` (SIGPIPE)
+   - a path that contains an apostrophe
+   - a clone directory with a different name
+
+   **A traceback is never acceptable.** Print a clear message and exit non-zero.
+4. **Fixture test and negative controls.** Commit a stdlib test
+   (`scripts/test-<tool>.py`). It uses a synthetic fixture, no network and no
+   Foundry. Add it to `.github/workflows/foundry.yml` next to the other
+   self-tests. Then mutate 3 or more guards or branches that the tool needs.
+   Use `sed` on a copy. The test must go red for each mutant. **A surviving
+   mutant means a missing test case.** Add the case and run again. Record each
+   mutant and its result.
+5. **Claim audit.** Run each command in the SKILL.md exactly as written. Check
+   each `file:line`, count and "X does Y" against the current source. Put a
+   date on each volatile fact.
+6. **Controlled English.** Run `python3 scripts/check-ste.py`. It must pass for
+   the new SKILL.md. It applies ASD-STE100 structural rules (25-word cap with
+   wrapped lines joined, no semicolons, one verb per action) and the names in
+   `docs/GLOSSARY.md`. Use the `asd-ste100` skill to rewrite the text. When you
+   add a new term, add it to the glossary.
+7. **Self-application.** If the skill defines a write procedure (house style,
+   entry format, tag scheme), use it once for real. Then check the result with
+   the tooling of the skill.
+8. **Mirror.** Run `cp .claude/skills/<n>/SKILL.md .agents/skills/<n>/`. The
    gate fails on any difference.
-8. **Record + stamp.** Write `.claude/skills/<n>/QA.md` (template below),
-   list every file the skill depends on under `covers:` with `PENDING`, then
-   `python3 scripts/check-skill-qa.py --stamp <n>` and
-   `python3 scripts/check-skill-qa.py` (must print PASS). Stamp LAST — any
-   later edit to a covered file makes the record stale on purpose.
+9. **Record and stamp.** Write `.claude/skills/<n>/QA.md` from the template
+   below. List each file that the skill depends on under `covers:`, with
+   `PENDING`. Then run `python3 scripts/check-skill-qa.py --stamp <n>`. Then run
+   `python3 scripts/check-skill-qa.py`. It must print PASS. Stamp LAST. Any
+   later edit to a covered file makes the record stale. That is intended.
 
-Verdict is PASS only if every step passed; otherwise write `FAIL`, fix the
-skill, and redo the affected steps. Never stamp to silence the gate.
+The verdict is PASS only if every step passed. If a step failed, write `FAIL`.
+Then repair the skill and do the affected steps again. Never stamp only to
+silence the gate.
 
 ## QA.md template
 
@@ -79,19 +100,28 @@ covers:
 ## 1. Triggers   (should / should-not prompts, sibling overlap ruling)
 ## 2. Dry run    (question → output → ground truth → ✓/✗)
 ## 3. Tool edges (case → result)
-## 4. Negative controls (mutant → killed/survived → fix)
+## 4. Negative controls (mutant → killed/survived → change made)
 ## 5. Claims checked
-## 6. Self-application
-## Defects found during QA (and fixed)
+## 6. Controlled English (check-ste result, glossary terms added)
+## 7. Self-application
+## Defects found during QA (and repaired)
 ## Known limits (accepted, with reason)
 ```
 
 ## Gate mechanics
 
-- `scripts/check-skill-qa.py` — CI gate; `--stamp <name>` re-hashes covers.
-- `scripts/test-skill-qa.py` — the gate's own negative controls.
-- `.claude/hooks/check-skill-qa.sh` — PostToolUse reminder on writes to
-  `.claude|.agents/skills/**` or to any file a QA.md covers (not on QA.md).
-- Skills that existed before 2026-10-02 are in `GRANDFATHERED` inside the
-  gate. **Never add to that list.** When you substantively change a
-  grandfathered skill, QA it and remove it from the list in the same change.
+- `scripts/check-skill-qa.py` is the CI gate. `--stamp <name>` hashes the
+  covered files again.
+- `scripts/test-skill-qa.py` holds the negative controls of the gate.
+- `scripts/check-ste.py` is the controlled-English gate. `scripts/test-ste.py`
+  holds its negative controls.
+- `.claude/hooks/check-skill-qa.sh` is a PostToolUse reminder. It fires on
+  writes to `.claude|.agents/skills/**`, and on writes to any file that a QA.md
+  covers. It does not fire on QA.md.
+- The skills that existed before 2026-10-02 are in `GRANDFATHERED` inside the
+  gate. **Never add a name to that list.** When you make a substantive change
+  to a grandfathered skill, do its QA and remove it from the list in the same
+  change.
+- A third-party skill is in `VENDORED` inside `scripts/check-ste.py`. It keeps
+  its upstream wording, so the controlled-English gate skips it. It still needs
+  a QA record.

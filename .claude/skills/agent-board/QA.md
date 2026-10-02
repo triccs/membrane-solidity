@@ -3,7 +3,7 @@ skill: agent-board
 qa_date: 2026-10-02
 verdict: PASS
 covers:
-  - .claude/skills/agent-board/SKILL.md: dd23ddbcc1b8154df899874deeea087e69f8b6138a7f9ec8f3e6406af2bbea42
+  - .claude/skills/agent-board/SKILL.md: 7acda67cdcb7ab0ac3f69a8345913c3de2d26dc77691abff937df60eaf680c2b
   - scripts/board.py: 3b274cdccd047a51e6afdc40f2c34acfe612a8da1355e77ae1306909dc46d3c3
   - scripts/test-board.py: 65857ba0f8ce809c17e9adef9a2c2acded5b75b625f5cdcb1a7aecef7f52871f
 ---
@@ -47,6 +47,13 @@ Real-board top-level spans are contiguous and end at EOF (asserted in test).
 "~1.4k lines" (1,376), START HERE ~100 (97), SYNTHESIS ~900 (893), R15
 heading 🔴 vs register "closed by T3" — all true 2026-10-02. Every command in
 the Commands block executed.
+
+## 6b. Controlled English (added 2026-10-02, second pass)
+SKILL.md rewritten to ASD-STE100 structure. `check-ste.py` first reported 20
+violations: semicolons, 2 synonym rotations, and long sentences once wrapped
+lines were joined (longest: 49 words). Now clean. Verbs unified: "get", not
+"fetch". "Protocol" → "procedure" for step lists. Same commands, same
+behaviour. Dry run (§2) repeated after the rewrite: same 5/5 answers.
 
 ## 6. Self-application
 Q1 entry written with the write protocol; `tag Q1` → register L50 + node 2;

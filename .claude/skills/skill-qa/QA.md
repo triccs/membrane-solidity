@@ -3,9 +3,12 @@ skill: skill-qa
 qa_date: 2026-10-02
 verdict: PASS
 covers:
-  - .claude/skills/skill-qa/SKILL.md: 478169c090dd77a6830d304914d5d6bd860e09fa113ad2008c0ae1409d08218d
+  - .claude/skills/skill-qa/SKILL.md: 3e24203908ff3c9790d43912456ac9eec5fe12b11f51b431876631412744e74b
   - scripts/check-skill-qa.py: 7456e90304f9b9ca6c011d95c7dabc1855db55abde4796b3b79e9134bfaa9485
   - scripts/test-skill-qa.py: 1ec60b77aea0ee7876fa646a8764389fa9271a6e020ca5992c77824398126f13
+  - scripts/check-ste.py: 4ed0f6b01901e0e5781a91d025722f42c3c8fa98b31867233ec4af2313a0b54b
+  - scripts/test-ste.py: 3fae50bd937d517b082d8ee13d82b50520351be8f8266b4509761189ae067b03
+  - docs/GLOSSARY.md: fba95e7d0be64845b4b98901ff2f3bc961e302754c8f39ee9fec0c3774ecfd63
   - .claude/hooks/check-skill-qa.sh: ad5c0fbbabf7b39df8dd09804dd43306fd514703c959b97483bf9643e6294d8b
 ---
 
@@ -47,6 +50,24 @@ existence → all 4 killed.
 §Defects 1–6 (7th, status keywords, found later). Grandfather list = the 20
 skills present before 2026-10-02 (`ls .claude/skills`). CI step added to
 foundry.yml after the swallowed-catch self-test.
+
+## 5b. Controlled-English step (added 2026-10-02, second pass)
+New step 6 + `scripts/check-ste.py` (wraps the vendored `ste-lint.py`, adds
+`docs/GLOSSARY.md` bans). `scripts/test-ste.py`: 14 behaviour cases.
+Mutants on check-ste.py:
+| Mutant | Result |
+|---|---|
+| paragraph flush dropped | **survived** → added "long paragraph before another block" → killed |
+| emphasis strip dropped | **survived** → bold-lead case rebuilt to sum > 25 words → killed |
+| canonical-term exemption dropped | killed |
+| grandfather/vendored skip dropped | killed |
+| START HERE end bound dropped | killed |
+| upstream hard rules ignored | killed |
+Defects found in the gate's first draft: case-insensitive ban flagged the
+canonical `CuratorVault` itself; upstream per-line length check never fires
+on hard-wrapped Markdown (wrapper joins lines); bold lead-ins glued to the
+next sentence.
+This SKILL.md itself passes `check-ste.py`.
 
 ## 6. Self-application
 This record; gate run green after stamp.

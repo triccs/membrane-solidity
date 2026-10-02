@@ -2,10 +2,10 @@
 
 ## ▶ START HERE — cold-start index (2026-09-06 session close)
 
-Read this section, then jump to the tagged entries below — fetch them with
-`scripts/board.py` (`toc` → `get <id>` / `tag <TAG>`; see the `agent-board`
-skill) instead of reading the file top-to-bottom. Every load-bearing
-claim carries `file:line` or a URL. **Nothing in this file is speculative unless
+Read this section first. Then get the tagged entries with `scripts/board.py`
+(`toc`, then `get <id>` or `tag <TAG>`). Do not read the file from top to
+bottom. The `agent-board` skill gives the full procedure. Every load-bearing
+claim has a `file:line` or a URL. **Nothing in this file is speculative unless
 it says so.**
 
 ### The settled CS-3 v2 design (all owner-ruled this session)
@@ -30,24 +30,24 @@ DROPPED:  κ · 30d trailing window · T_BASE · declaredApr bounds · open fee 
 
 | Tag | Subject |
 |---|---|
-| T1 | Trailing window DELETED (not shortened) — smoothing survives borrower-side only |
-| T2 / T12 | `a` = depth-weighted avg of cheapest **X = 9%** of AUM; low X lowers the R18 threshold |
-| T3 | **AUM must be protocol-tracked, never self-reported** (supersedes R13-as-the-fix) |
-| T4 | APR-denominated payment; FORGIVEN state retracted; R11 as merged is CORRECT |
+| T1 | Trailing window REMOVED (not shortened). Smoothing stays on the borrower side only. |
+| T2 / T12 | `a` = depth-weighted average of the cheapest **X = 9%** of AUM. A low X lowers the R18 threshold. |
+| T3 | **The protocol tracks AUM. A vault never self-reports it.** This replaces R13 as the remedy. |
+| T4 | Payment is APR-denominated. The FORGIVEN state is retracted. R11 as merged needs no change. |
 | T5 | Curator anchor = queue position vs redemption volume, **not** the aggregate rate |
-| T6 / T10 | Exclusion on redemption FAILURE; **static 14-day window** |
-| T7 → T8 | Setter/taker separation; **R17 DEAD** — roles separated by construction |
-| T9 / T13 | **φ** = transmuter fee on sub-`a` redemptions; linear; **≥50 bp** |
+| T6 / T10 | Exclusion on redemption FAILURE. The window is a **static 14 days**. |
+| T7 → T8 | Setter/taker separation. **R17 is DEAD.** The construction separates the roles. |
+| T9 / T13 | **φ** = Transmuter fee on redemptions below `a`. Linear. **≥50 bp.** |
 | T11 | **κ DROPPED** — both justifications dissolved |
-| T14 → T16 | φ is **redemption-only**; open/close fees REJECTED as scope creep |
-| T15 | CuratorVault IS ERC-4626; shares stay for **lending curation only** |
-| T17 | **φ routes to the TRANSMUTER**, not RevDist |
+| T14 → T16 | φ applies to **redemption only**. Open and close fees are REJECTED as scope creep. |
+| T15 | `CuratorVault` IS ERC-4626. Its shares are for **lending curation only**. |
+| T17 | **φ goes to the Transmuter**, not RevDist. |
 
 ### Open tasks
 
 | ID | Task | Entry |
 |---|---|---|
-| **Q1** | Remove quadratic voting from all voting areas (Governance flag, Quint, §8 spec, skills). Why: attackers have the incentive and time to split into many wallets (paid for it, cost priced in beforehand); defenders have neither, so QV favours attackers | `scripts/board.py tag Q1` |
+| **Q1** | Remove quadratic voting from all voting areas: Governance flag, Quint, §8 spec, skills. Attackers have the incentive and the time to split stake into many wallets. Defenders have neither. So quadratic voting helps attackers. | `scripts/board.py tag Q1` |
 
 ### Open defects (none block the merged spine)
 
@@ -63,13 +63,13 @@ DROPPED:  κ · 30d trailing window · T_BASE · declaredApr bounds · open fee 
 
 ### Corrections I made this session (do not repeat them)
 
-1. **PASS and FAIL are asymmetric.** Lane 03 proved passing a redemption proves
-   ~nothing; I wrongly killed the FAIL branch too. Never gate a benefit on
-   passing; always gate a penalty on failing.
+1. **PASS and FAIL are asymmetric.** Lane 03 proved that a passed redemption
+   proves almost nothing. I wrongly killed the FAIL branch too. Never gate a
+   benefit on a pass. Always gate a penalty on a failure.
 2. **I flagged R17 three times in three shapes** (free-rider capture →
-   self-dealing → dead) by reasoning about *who the actors might be* instead of
-   *what the mechanism forces*. Ask: are roles separated by assumption or by
-   construction?
+   self-dealing → dead). I reasoned about *who the actors might be*, not about
+   *what the mechanism forces*. Ask: does an assumption separate the roles, or
+   does the construction?
 3. **My T8 "dominance" argument was wrong** — suppression's drain cost saturates
    while its benefit is linear in queue position ⇒ increasing returns.
 4. **The FORGIVEN state was invented** — `min(aprAmount, gain)` already caps at
@@ -78,9 +78,9 @@ DROPPED:  κ · 30d trailing window · T_BASE · declaredApr bounds · open fee 
 
 ### Shipped and merged
 
-Carry spine is **on master** (`a7c8d72f`): 3824 passed / 0 failed / 3 skipped,
-selector PASS (waivers unchanged at 3), coverage 89.36/69.87, both deploy sims
-green. Hardenings R3/R4/R11/R12 included.
+Carry spine is **on master** (`a7c8d72f`). Tests: 3824 passed / 0 failed /
+3 skipped. Selector PASS (waivers unchanged at 3). Coverage 89.36/69.87. Both
+deploy sims green. Hardenings R3/R4/R11/R12 included.
 
 **Simulator + spec artifact:**
 `https://claude.ai/code/artifact/6ce411fd-7a60-4bdb-98d4-aa670e57d0ff`
@@ -91,8 +91,8 @@ economics, vault accounting, subsidy gaming).
 ---
 
 
-Cross-session message board. Append; do not rewrite others' entries. Newest
-chapter at the top. Every load-bearing claim carries a `file:line` or a URL.
+Cross-session board. Append only. Do not rewrite the entries of other
+sessions. The newest chapter goes at the top. Every load-bearing claim carries a `file:line` or a URL.
 
 ---
 
