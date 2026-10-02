@@ -622,3 +622,61 @@ Deviations:
 7. The W5 UI copy says "strictly more events" and needs the tie-break
    wording ("equal deliveries: first done wins").
 8. The kind-3 ghosts (W3 / W4) race frozen, so ghost import needs no mask.
+
+## 6. 2026-10-02 content lane: new W2-W4 families, ghosts re-picked, dailies re-measured
+
+The family dailies now draw the new curriculum families (`WorldFamilyGen`):
+- family 2 = `FlowTracks.KIND_STRIAL`, the W2 speed Trial family, about
+  3,000 layouts;
+- family 3 = `KIND_HTRIAL2`, 1,053 layouts (was 18);
+- family 4 = `KIND_CTRIAL2`, 1,512 layouts (was 36).
+
+This resolves flag 4 above. Families 1, 5 and 6 are unchanged. The demo
+mirrors are in `demo/engine.js` (`flowProgram2`, familyGen 2/3/4); 3,300
+draws gave 0 mismatches, and the FlowTracks twin pins are in
+`test/FlowTracks.t.sol`.
+
+**Pre-registration** (written before any run; scratch `w26/PREREG.txt`):
+- **Pick:** on calibration days 20800-20809 with the calibration
+  population (PathSim seeds 0-39). Candidates are the first 4 certified
+  buds per line. Rule: ghost solo >= 80%, UNTR G <= 5%, OFF G <= 10%, then
+  CERT G closest to 30%.
+- **Confirmation:** on held-out days 20810-20829 with the held-out
+  population (seeds 300-339; W2: 500-539).
+- **Target band:** CERT G 20-40%, UNTR G <= 5%, OFF G <= 10%, CERT S
+  >= 85%. A world whose UNTR S >= 50% is flagged as a non-skill solo daily.
+- **Arms:** CERT is certified in the world. UNTR is the W1-certified parent
+  budded in untrained (W1: a Genesis starter). OFF for W1 is W2-certified;
+  for W2-W4 it is the W1-certified parent; for W5 it is W6-certified; for
+  W6 it is W5-certified. BLANK is a random kind 2.
+
+**Held-out results** (S = solo claimDaily %, G = beat-the-ghost %):
+
+| world | ghost | CERT S / G | UNTR S / G | OFF S / G | BLANK S / G |
+|---|---|---|---|---|---|
+| W1 | W1.CERT.ladder.1 | 99.9 / 26.0 | 18.5 / 0.2 | 100 / 49.2 | 0 / 0 |
+| W2 | W2.CERT.ladder.2 | 97.8 / 32.2 | 81.2 / 4.5 | 81.0 / 3.5 | 0 / 0 |
+| W3 | W3.CERT.balanced.2 (kind 3) | 97.3 / 50.3 | 3.5 / 1.5 | 0 / 0 | 0 / 0 |
+| W4 | W4.CERT.ladder.2 (kind 3, fallback) | 98.5 / 32.6 | 11.2 / 10.7 | 1.3 / 11.3 | 0.5 / 0 |
+| W5 | W5.CERT.balanced.5 (fallback) | 100 / 28.6 | 73.2 / 6.2 | 13.5 / 0.3 | 0 / 0 |
+| W6 | W6.CERT.balanced.1 | 99.6 / 43.7 | 10.7 / 4.7 | 9.7 / 1.3 | 10.5 / 0 |
+
+Every ghost had 100% solo on held-out days. The calibration-day candidate
+tables are in research/campaign-trials.md §20, and the data is in
+`script/data/daily-ghosts.json`. `test/RegisterGhosts.t.sol` is
+data-driven, so it needed no code change.
+
+**Verdicts.**
+- **CERT S >= 85%:** every world passes.
+- **CERT G in 20-40%:** W1, W2, W4 and W5 are in band. W3 (50%) and W6
+  (44%) are above it. For W3, every calibration candidate was at 44-53%.
+  For W6, CERT G drifted +14 points from calibration to held-out.
+- **UNTR G <= 5%:** W4 (10.7%) and W5 (6.2%) fail. No calibration
+  candidate met the rule in either world, so both ghosts are declared
+  fallbacks: the lowest UNTR G with CERT G in band. In W4, an untrained
+  bud follows the ghost through crates the ghost shot.
+- **OFF G <= 10%:** W4 fails (11.3%). W1's OFF arm is not off-world under
+  lineage retention, because W2 buds keep W1 by design. W1's OFF filter
+  was dropped as a declared deviation.
+- **Non-skill solo dailies:** W2 (UNTR S 81%) and W5 (73%). There only
+  the ghost tier separates skill.

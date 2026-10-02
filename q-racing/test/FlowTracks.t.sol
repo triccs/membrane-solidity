@@ -45,7 +45,7 @@ contract FlowTracksTest is Test {
     }
 
     /// The 2026-10-02 kinds (W2 speed, W3/W4 v2 verb families) pinned to the
-    /// research twin that measured them (research/campaign-trials.md §9-§11).
+    /// research twin that measured them (research/campaign-trials.md §16-§17).
     function test_twin_hashes_2026_10_02() public pure {
         _pin(11, 0, 9, 12, 0x0ec34dbbf2a453bce715e70445d720373e48a0a42c25f363da7c44d7f5fca10a);
         _pin(11, 7, 11, 32, 0x8fbd4fbf7b3b1d36876db461d30c67cb236aa6e249af2ef517fcb43cfc9fbf75);

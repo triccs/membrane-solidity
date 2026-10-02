@@ -26,12 +26,16 @@ campaign goes live.
 2. RegisterWorlds.s.sol — registers the GATED worlds (2026-09-30, research/
    campaign-trials.md): W1 Movement (4 FlowTracks rung lessons J1 / TURNS /
    J3 / GOO, per-rung 8-draw probe pools, a 16-draw pooled Trial 7/8 within
-   1.3x optimal), W2 Venturi (3 distinct venturi rungs, shared probe pool,
-   16-layout pooled Trial), W3 Jumping / W4 Shooting (flow hurdle / crate
-   lessons, pooled Trials, setBrainSpec(3, 0x100 / 0x0F0): buds PROMOTE to
-   kind 3 and train only the verb head), then W5 Delivery (ungated, legacy:
-   `wc.registerWorldMode(rungs5, w5Trial, false, 12, 100, 44, w5Mode)`, bar
-   12 MEASURED 2026-09-06). Every gated world is registerWorldFull +
+   1.3x optimal), W2 SPEED (2026-10-02: BOOST + SLICK flow-convention rungs,
+   per-rung probe pools, 16-draw STRIAL pooled Trial 6/8 within 1.3x, W1
+   retention 1-in-8 + 8 retain draws; campaign-trials.md §16), W3 Jumping /
+   W4 Shooting (v2 must-use-verb hurdle / crate families, pooled Trials,
+   setBrainSpec(3, 0x100 / 0x0F0): buds PROMOTE to kind 3 and train only the
+   verb head; §17), then W5 Delivery (`registerWorldMode(rungs5, w5Trial,
+   false, 14, 100, 44, w5Mode)` + the EVENT_COUNT gate: 8 fresh probe draws
+   per rung, >= 2 deliveries per race, no retention; §18). ContentBuilder.
+   buildFarm arms W6's EVENT_COUNT gate (8 fresh fields, >= 4 harvests;
+   §19). Every gated world is registerWorldFull +
    setCurriculum + setTrialPool (+ setBrainSpec) — all SET-ONCE, owner key,
    and each probe / Trial pool draw is tile-checked against every rung ON
    CHAIN (CurriculumLib, an external library linked into WorldCampaign).
@@ -216,8 +220,9 @@ campaign goes live.
   credit), CARRY WORK DONE, pickup hindsight credit, no P1 wall stamp in
   EVENT_COUNT races, delivery done-first tie-break. Dailies: DailySpecs.
   registerAll registers FAMILY-DRAW specs (w = 1, h = family); certified NN
-  daily ghosts for W1, W2, W5, W6 in script/data/daily-ghosts.json
-  (RegisterGhosts.s.sol). The paragraph below is the pre-NN history:
+  daily ghosts for W1-W6 in script/data/daily-ghosts.json
+  (RegisterGhosts.s.sol; re-picked 2026-10-02 on calibration days, confirmed
+  on held-out days: campaign-trials.md §20). The paragraph below is the pre-NN history:
 - W5 Delivery: trialBarX10 is 12, MEASURED 2026-09-06 via the
   #32-protocol grind lane (test/W5DeliverySim.t.sol, three 40-attempt
   arms: INTENDED 40/40, BLIND and MEMORIZER 0/40) — see

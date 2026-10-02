@@ -67,3 +67,15 @@ ordering the campaign W4 before W3 despite the numbering.
 - Whether H3 venues need a capability gate flag at the venue layer or
   simply rely on "movement pets DNF" economically (they'd lose entry
   fees — gate probably kinder).
+
+## 2026-10-02 update: shipped as World 3 "Jumping", v2 hurdle families
+
+The shipped hurdle world is **W3**. Its content now comes from
+`FlowTracks` kinds `hrun` / `hjunc` / `hjog` / `htrial2`. Every hurdle row
+spans the route, so there is no detour.
+- **Lessons:** R0 + `hjunc` 0 + `hjog` 1.
+- **Trial:** 16 `htrial2` draws (1,053 layouts).
+- **Held-out results:** certification 68 / 75 / 59% per line (learner-level
+  JUMP head, §6.2); untrained, blank and Genesis controls 0.
+
+See research/campaign-trials.md §17.

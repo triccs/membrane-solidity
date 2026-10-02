@@ -2,6 +2,8 @@
 pragma solidity ^0.8.26;
 
 import {TrackManager} from "../src/TrackManager.sol";
+import {WorldFamilyGen} from "../src/WorldFamilyGen.sol";
+import {WorldBuilder} from "./WorldBuilder.sol";
 import {WorldCampaign} from "../src/WorldCampaign.sol";
 import {MirrorChapter} from "../src/MirrorChapter.sol";
 import {WagerEscrow} from "../src/WagerEscrow.sol";
@@ -319,5 +321,41 @@ library ContentBuilder {
         uint256[] memory rungs = new uint256[](1);
         rungs[0] = f.field;
         f.worldId = wc.registerWorldMode(rungs, f.trial, false, barX10, FARM_DNF, FARM_TICKS, farmMode());
+        _gateFarm(tm, wc, f);
+    }
+
+    /// Per-race minimum harvests on every probe draw (the EVENT_COUNT gate's
+    /// probeMultBps), MEASURED on fresh farm fields (research/campaign-trials.md s19).
+    uint16 internal constant FARM_MIN_HARVESTS = 4;
+
+    /// W6 EVENT_COUNT gate (2026-10-02): the field rung graduates on probes of 8
+    /// FRESH farm fields (WorldFamilyGen family 6: plot lanes at columns 1-3 /
+    /// 7-9, 3-5 deep; seeds keccak256("w6pool.r0", s)), none the field or the
+    /// Trial, every race harvesting >= FARM_MIN_HARVESTS. No lineage retention:
+    /// MEASURED, retain(W1) costs W6 most of its certifications (s19, owner flag).
+    function _gateFarm(TrackManager tm, WorldCampaign wc, FarmResult memory f) internal {
+        bytes32[] memory seen = new bytes32[](2 + 8);
+        (uint8 w0, uint8 h0,, bytes memory t0,,) = tm.getTrack(f.field);
+        seen[0] = keccak256(abi.encodePacked(w0, h0, t0));
+        (w0, h0,, t0,,) = tm.getTrack(f.trial);
+        seen[1] = keccak256(abi.encodePacked(w0, h0, t0));
+        uint256 m = 2;
+        uint256[] memory pool = new uint256[](8);
+        uint256 got;
+        for (uint256 s = 100; got < 8; s++) {
+            (bytes memory t, uint8 w, uint8 h,) =
+                WorldFamilyGen.generate(6, uint32(uint256(keccak256(abi.encodePacked("w6pool.r0", s)))));
+            bytes32 hsh = keccak256(abi.encodePacked(w, h, t));
+            bool dup;
+            for (uint256 i; i < m && !dup; i++) dup = seen[i] == hsh;
+            if (dup) continue;
+            seen[m++] = hsh;
+            pool[got++] = tm.addTrack(w, h, t);
+        }
+        uint256[][] memory pools = new uint256[][](1);
+        pools[0] = pool;
+        WorldCampaign.Gate memory g = WorldBuilder.gate();
+        g.probeMultBps = FARM_MIN_HARVESTS;
+        wc.setCurriculum(f.worldId, pools, new uint64[](0), g);
     }
 }

@@ -22,6 +22,7 @@ import {WorldCampaign, IPetNFTView} from "../src/WorldCampaign.sol";
 import {MockCDT} from "../src/MockCDT.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {WorldBuilder} from "../script/WorldBuilder.sol";
+import {ContentBuilder} from "../script/ContentBuilder.sol";
 import {WorldRegistry, MS_WIN_EVENT_COUNT, MS_EV_DELIVER} from "../src/WorldRegistry.sol";
 import {WorldLoops, IWorldCampaignView} from "../src/WorldLoops.sol";
 import {Bytes} from "../src/Bytes.sol";
@@ -118,7 +119,7 @@ contract RegisterWorldsTest is Test {
         assertEq(g.probeRaces, 6);
         assertEq(draws, 16);
         assertEq(mult, 13_000);
-        assertEq(need, 6, "6 of 8 (research/campaign-trials.md s9)");
+        assertEq(need, 6, "6 of 8 (research/campaign-trials.md s16)");
         uint256[] memory trial = wc.trialPoolOf(r.world2Id);
         _checkPool(trial, rungs);
         for (uint256 k; k < trial.length; k++) {
@@ -308,5 +309,60 @@ contract RegisterWorldsTest is Test {
         // the racing worlds' ghost registration is untouched by the guard
         wl.registerWorldGhost(r.world1Id, 1, true);
         assertTrue(wl.worldGhostLive(r.world1Id), "W1 ghost registers");
+    }
+
+    /// W5 / W6 EVENT_COUNT gates (research/campaign-trials.md s18-s19): per-rung
+    /// probe pools of 8 FRESH family draws (none a rung or the Trial), the per-race
+    /// event minimum in probeMultBps, no lineage retention. Pool pins = the scratch
+    /// twin (w26/poolhash.js): keccak256 over the draws' keccak256(w, h, tiles).
+    function test_w5_w6_event_gates() public {
+        WorldBuilder.BuildResult memory r = WorldBuilder.build(tm, wc);
+        (uint256[] memory rungs5, uint256 trial5,,,,,) = wc.worldInfo(r.world5Id);
+        (WorldCampaign.Gate memory g,,,,,) = wc.gateInfo(r.world5Id);
+        assertEq(g.probeMultBps, WorldBuilder.W5_MIN_DELIVERIES, "W5 per-race delivery minimum");
+        bytes32[5] memory pin5 = [
+            bytes32(0xc1012a52af979cec764a03f105b827dbbfc12b07ae94d2e447f3eeb5e2f6234e),
+            0xf21067c1e5ff835be9cd67c9bd4b62def7fda541cc643ecc947986ce340878d5,
+            0x9a97ea24ba238d4a189a4c90f3efd8cd2f7b7c2387d7baf69f2c1ce2afd523f0,
+            0xdcd3b08fd9be5437da21fa8c40d1eb818ece81b842380c8b8ad01ef6478d0f91,
+            0x07e2cf694aea3b470cc6ff361facc5af9d3a5c980fa861177323ddbc22a71be4
+        ];
+        uint256[] memory trained = new uint256[](6);
+        for (uint256 i; i < 5; i++) trained[i] = rungs5[i];
+        trained[5] = trial5;
+        for (uint256 i; i < 5; i++) {
+            uint256[] memory pool = wc.probePoolOf(r.world5Id, i);
+            assertEq(pool.length, 8);
+            _checkEventPool(pool, trained);
+            assertEq(_poolPin(pool), pin5[i], "W5 pool = twin");
+        }
+        (,, uint8 pe, uint8 rr,,,) = wc.lineageOf(address(this), r.world5Id, 0);
+        assertEq(pe, 0, "W5: no lineage rehearsal (measured, s18)");
+        assertEq(rr, 0, "W5: no retain() (measured, s18)");
+
+        ContentBuilder.FarmResult memory f = ContentBuilder.buildFarm(tm, wc, ContentBuilder.FARM_TRIAL_BAR_X10);
+        (g,,,,,) = wc.gateInfo(f.worldId);
+        assertEq(g.probeMultBps, ContentBuilder.FARM_MIN_HARVESTS, "W6 per-race harvest minimum");
+        uint256[] memory fp = wc.probePoolOf(f.worldId, 0);
+        assertEq(fp.length, 8);
+        uint256[] memory t6 = new uint256[](2);
+        t6[0] = f.field;
+        t6[1] = f.trial;
+        _checkEventPool(fp, t6);
+        assertEq(_poolPin(fp), 0xfb64d8e1f43f8cfbeb7f472dbba02095f8fb76c195a8aba75785c3eafa5f0c5b, "W6 pool = twin");
+    }
+
+    function _checkEventPool(uint256[] memory pool, uint256[] memory trained) internal view {
+        for (uint256 k; k < pool.length; k++) {
+            bytes32 hs = _hash(pool[k] >> 16);
+            for (uint256 i; i < trained.length; i++) assertTrue(hs != _hash(trained[i]), "fresh draw");
+            for (uint256 m; m < k; m++) assertTrue(hs != _hash(pool[m] >> 16), "distinct draws");
+        }
+    }
+
+    function _poolPin(uint256[] memory pool) internal view returns (bytes32) {
+        bytes memory acc;
+        for (uint256 k; k < pool.length; k++) acc = abi.encodePacked(acc, _hash(pool[k] >> 16));
+        return keccak256(acc);
     }
 }

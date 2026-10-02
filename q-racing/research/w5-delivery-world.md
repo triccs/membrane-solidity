@@ -340,3 +340,45 @@ here so a future lane can pick it up without re-deriving it:
    (research/campaign-launch-runbook.md's L2 step 4 follow-on #4); W5
    is the first live world that exercises the INVERTED-bar badge case,
    so the UI copy needs to say "deliveries" not "steps to finish".
+
+## (g) 2026-10-02 RIGOR RE-RUN on the final content (owner ruling #3)
+
+Full protocol, pre-registrations and deviations: research/campaign-trials.md
+§18. NN brains on the product path, all three Genesis lines.
+
+**(g.1) Ungated W5 (as shipped before 2026-10-02), on the 4-rung W1.** R0 +
+four lane-ladder rungs, the single lane-ladder Trial (S 5,7,5,7, fast
+L,R,R,L), bar 14. Certification 117/117 on both calibration (seeds 0-39) and
+held-out (300-339) populations. Bar 14 holds against every NON-reader
+control (BLANK, GEN, R0 memorizers, untrained branch-ins that do not read lit
+lanes: all <= 12). Two problems:
+- **Transfer.** Only 63-64% of certified buds reach 14 on 64 fresh lane
+  ladders. The single Trial track can be passed by a partial reader.
+- **Single-rung memorizers pass.** 18 of 120 held-out lane-rung memorizers
+  (and 1/30 untrained branch-ins) passed the 40-Trial grind. Their
+  fresh-ladder scores range from 8 to 20 (median 14). Some read lit lanes in
+  general and some know only the Trial layout. No single-Trial bar removes
+  them.
+
+**(g.2) The EVENT_COUNT gate (shipped 2026-10-02, on W1b with the
+curriculum lane's mechanism).** The Trial track and bar are unchanged. Each
+rung now graduates on probes of 8 FRESH family draws, and each draw must
+deliver at least `W5_MIN_DELIVERIES` = 2 per race. R0's pool is porter
+corridors. Lk's pool is that rung's on-fast pattern on fresh strides and
+sides. The Trial unlocks only after every rung graduates.
+- **Certification.** Held-out (seeds 300-319 per line): 19/20, 18/20, 13/20
+  (95 / 90 / **65%**). Calibration: 60/72 on seeds 0-23. Neither MIN 1 nor
+  MIN 2 reached 90% per line. MIN 2 was picked because it scored higher, a
+  declared deviation. Failures never graduate the fresh pools within 8 lives.
+- **Transfer (fixed).** Every certified bud passes the Trial rule on >= 15 of
+  16 fresh ladders (50/50 held-out, 24/24 calibration). Before the gate, 63%
+  did.
+- **Controls via the gate path (6 per line per arm, 40-attempt grind).**
+  UNTR, BLANK, GEN and the R0 / L0 / L1 / L2 memorizers: 0 graduated, 0
+  certified. L3 memorizers: 1 of 18 graduated and certified (0.9% of all
+  memorizer attempts). Without the lock, a memorizer can still pass the
+  single Trial track (26-40/40), so the gate is what stops them.
+- **No lineage retention.** With W1 rehearsal 1-in-8 plus 8 retain draws,
+  certification fell to 8/24 on calibration, and prior-mode rehearsal did
+  not help. Retention is therefore not armed. The cost is that only 9 of 50
+  certified W5 buds still pass every fresh W1 family (owner flag).

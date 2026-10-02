@@ -729,3 +729,268 @@ W2 -> W3/W4 is not open (sources = W1; no W2 bud can certify, above).
 5. W3/W4 certification per line on chain is 67-100% at n = 3 with 2 lives
    (§13); a full-lives re-measure is a long forge run (on request).
 6. `prereqsOf` was removed for EIP-170 (all shipped curricula are linear).
+
+## 16. W2 SPEED: a flow-convention speed world (content lane, 2026-10-02)
+
+Owner rulings #1 (W2 memorizers ~0: real speed skills, every rung taught and
+tested) and #3, plus the coordinator hand-off (W2 must be learnable ON TOP of
+W1 under lineage retention). The full pre-registration log, with every
+declared deviation, is in the content lane's scratch `w26/PREREG.txt`. The
+harness `w26/lib.js` is line-identical to `cw/lab.py`: 383/383 log lines on
+W1b + venturi with retention. It is also line-identical to on-chain
+CampaignPathSim: 166/166 lines for (line 0, seed 13) through W1 -> W2 / W3 /
+W4.
+
+**Why W2 changed.** The venturi family had two problems. It was one lesson:
+single-rung memorizers passed about 15% of the time (§2.3). Its ring driving
+also erased W1 (§13). Zero-shot, W1-certified buds took a boost lane 0% of
+the time when the other lane was road. They finished fast-vs-goo junctions
+within 1.3x only 36-38% of the time. Speed-lane reading was a real skill
+that W1 neither taught nor tested.
+
+**Design.** `FlowTracks` kinds 11-13 (`sboost`, `sslick`, `strial`) use the
+same keccak program stream and painter as W1 flow, with new junction
+textures: 5 = boost / fast, 6 = boost / road, 8 = fast / goo. The last cell
+of each boost lane is ROAD so that a speed-3 car cannot hop the spacer.
+- **Rung 0 BOOST** (`KIND_SBOOST`, seed 18): a lead-in, then 1-2 boost
+  junctions of stride 7 or 13.
+- **Rung 1 SLICK** (`KIND_SSLICK`, seed 15): a lead-in, then two
+  fast-vs-goo junctions.
+- **Trial** (`KIND_STRIAL` v4): 16 pooled draws from seed 1000, 6 of 8
+  within 1.3x. Each draw has a lead-in, 3-4 junctions and 1-2 jogs. One
+  junction is a 13-stride boost / fast junction and one is a second boost
+  junction. One is fast / goo. The rest are W1 textures.
+- **Retention:** `setRetention(W2, 8, 8)`, i.e. rehearse 1 race in 8 and
+  retain 8 W1 draws.
+- **Oracle check:** a local policy over W1 + all W2 families plays 1.00x of
+  optimal on every draw, so the families do not alias.
+- **Layouts:** sboost 72, sslick 100, strial about 3,000.
+
+**Calibration.** Rung order mattered under retention. On seeds 0-5 per line,
+slick-first certified 9/18 at PE 4; boost-first certified 17/18 at PE 4 and
+18/18 at PE 8. Three-rung variants certified 4-7/18. On seeds 6-39, PE 8
+certified 97/102 with KEEP retain(W1) 282/291; PE 4 certified 94/102. An
+overshoot / brake rung (even strides) was dropped because buds could not
+learn it.
+
+**Confirmation #3, on a never-used population (seeds 500-539).**
+
+| criterion | result |
+|---|---|
+| C1 cert >= 90% per line | **39/39, 38/40, 38/40** (98 / 95 / 95%) PASS |
+| CR W1 kept | KEEP retain(W1) 336/345 (97%); fresh W1 families 8/8: 111/115 PASS |
+| C2 memorizers (BOOST-only, SLICK-only, 2,400 races) via the gate | 0 graduated, **0/1,440** certifications each PASS; Trial without the lock: 2/1,440 each |
+| C3 OFF / BLANK / GEN | 0 PASS (Trial without the lock: OFF 1/1,440) |
+| C4 transfer: 16 fresh STRIAL draws within 1.3x, median >= 12 | **9/16 FAIL** (trial pool 76% vs fresh 56%) |
+
+Confirmations #1 and #2 were on the old 4-rung W1, without retention, with
+Trial v1 / need 7. They failed C1-C3 and C1 respectively. They are
+superseded but kept in PREREG.
+
+**C4 diagnosis.** Certified buds take ROAD at boost-vs-road junctions whose
+boost lane is on the EAST side, because lesson 18 has both boost lanes WEST.
+A follow-up on calibration seeds 0-9 tried lessons with east-side boost
+lanes. Seed 30 certified 24/30 (transfer medians 9/14/10). Seeds 46, 57 and
+58 certified 4/30, 2/30 and 2/14. Inside the 8-life budget, buds do not
+learn the east-side read. Seed 18 is kept (owner flag 1).
+
+**Gas (CampaignPathSim):** W2 probe max 20.1M, W2 Trial 22.7M, retain()
+<= 13.2M.
+
+## 17. W3 / W4 v2: the verb must be used (owner ruling #2)
+
+**Families.** These are FlowTracks kinds 14-21. Every obstacle spans the
+route, so there is no detour.
+- **W3 (hurdles).** `hrun` puts hurdle rows in straight runs. `hjunc` puts a
+  hurdle row across both junction lanes. `hjog` puts a hurdle row inside a
+  jog. `htrial2` composes a lead-in obstacle, junctions, jogs and descents.
+- **W4 (crates).** The same four families with crate rows or crate walls:
+  `crun`, `cjunc`, `cjog`, `ctrial2`.
+- **Tick budget:** VERB_MAX_TICKS 40 for both worlds.
+- **Layouts:** htrial2 1,053 (was 18); ctrial2 1,512 (was 36); hjunc 280;
+  cjunc 276; hjog 28; cjog 60; hrun / crun 12 each.
+- **Tests:** RegisterWorlds `_noRouteWithoutVerb` turns the verb tiles into
+  walls on every Trial and probe draw and asserts there is then no route
+  (`optimalTicks == max`).
+
+**Rungs.** Each world has R0 plus two lessons: W3 `hjunc` 0 and `hjog` 1, W4
+`cjunc` 0 and `cjog` 4. Probe pools come from the run, junction and jog
+families. The Trial is 16 draws of the trial family, 7 of 8 within 1.3x.
+Retention follows main's `_armSkills`: (0, 3), sources W1, no lineage
+rehearsal under the head-only mask.
+
+**Calibration (seeds 0-39 per line).** W3 certified 30/40, 34/40, 25/40. W4
+certified 35/40, 36/40, 36/40.
+
+**Held-out (seeds 300-339; pre-registration D1-D4).**
+
+| | W3 | W4 |
+|---|---|---|
+| D1 cert >= 90% per line | **27/40, 30/40, 23/39 (68 / 75 / 59%) FAIL** | **32/40, 31/40, 36/39 (80 / 78 / 92%) FAIL** |
+| KEEP retain(W1) / fresh W1 families 8/8 | 237/240 / 79/80 | 292/297 / 97/99 |
+| fresh Trial-family draws (certified, median) | 15-16 of 16 | 16 of 16 |
+| D2 OFF (W1-certified, promoted, untrained), BLANK, GEN via the gate + 40 grinds | **0** graduated, 0/1,200 certified, 0/1,200 Trials without the lock | **0**, 0, 0 |
+| D3 single-rung memorizers (2,400 head-only drill races) via the gate | R0 6/30 buds, L1 10/30, L2 9/30 certify | R0 7/30, L1 3/7 (partial) |
+
+**Reading the results.**
+- **D2:** a W1-certified non-jumper or non-shooter fails every draw, as the
+  ruling asked.
+- **D3:** memorizers that certify score 13-16/16 on FRESH Trial draws. The
+  drilled rung taught the verb: a heading-relative JUMP or FIRE
+  generalizes. They did not memorize a track. Memorizers that do not
+  certify never graduate the gate.
+- **D1:** every failure is a bud that never graduates the rungs in 8 lives
+  (6,400+ races). The verb head never wins at the pre-obstacle cell (§6.2,
+  learner level). The lesson search on the old W1 topped out near the same
+  rate (W3 about 24-25/30). This is owner flag 2.
+
+**Gas.** W3 probe 12.4M, Trial 22.0M. W4 probe 18.1M, **Trial 25.4M**: over
+the 24M per-call budget but under a 30M block (owner flag 3).
+
+## 18. W5: EVENT_COUNT gate (owner ruling #3, coordinator hand-off)
+
+The memo is research/w5-delivery-world.md (g). Code: `WorldBuilder._gateW5`.
+- **Pools.** R0 probes 8 fresh porter corridors. Lane rung k probes 8 fresh
+  4-stride lane ladders with that rung's on-fast pattern.
+- **Event minimum.** `W5_MIN_DELIVERIES` = 2 per race, i.e. every item of
+  the draw.
+- **Tests.** RegisterWorlds `test_w5_w6_event_gates` checks the pools
+  against the twin byte-for-byte via pool pins.
+
+**Calibration.** On seeds 8-23 per line, MIN 2 certified 39/48 and MIN 1
+certified 38/48. Neither reached the pick rule's 90% per line. MIN 2 was
+picked as a declared deviation. With retention (PE 8, RR 8), certification
+was 8/24, and prior-mode rehearsal also failed. W5 retention is therefore
+**not armed** (owner flag 4).
+
+**Held-out (seeds 300-319 per line).**
+
+| criterion | result |
+|---|---|
+| cert >= 90% per line | 19/20, 18/20, **13/20** (95 / 90 / 65%): FAIL on balanced |
+| transfer (Trial rule on 16 fresh ladders) | every certified bud passes **>= 15/16** (ungated: 63%) PASS |
+| UNTR / BLANK / GEN / mem R0-L2 via the gate, 40 grinds | 0 graduated, 0 certified PASS |
+| mem L3 | 1 of 18 certifies (0.9% of all memorizer attempts) |
+| Trial without the lock | memorizers pass 26-40/40 in some buds: the single Trial track is memorizable, and the gate stops them |
+| W1 kept (no retention) | 9/50 certified buds pass every fresh W1 family (flag) |
+
+**Bar 14 still holds.** It sits above every non-reader control (§(g.1) of
+the memo). A pooled EVENT_COUNT Trial (`setTrialPool` refuses EVENT_COUNT
+today) is still the mechanism-lane recommendation.
+
+## 19. W6: EVENT_COUNT gate
+
+Code: `ContentBuilder._gateFarm`. The field rung probes 8 fresh farm fields,
+drawn from WorldFamilyGen family 6 with seeds keccak("w6pool.r0", s).
+`FARM_MIN_HARVESTS` = 4.
+
+**Calibration (seeds 0-23 per line, no retention).** MIN 3 certified 72/72,
+MIN 4 48/48 and MIN 5 0/48, so MIN 4 was picked by the rule. With retention,
+MIN 3 certified 9/24 and MIN 5 2/24, so retention is **not armed** (owner
+flag 4).
+
+**Held-out (seeds 300-319).**
+- **Certification:** **60/60 PASS**. Calibration seeds 0-9: 29/30.
+- **Controls:** OFF, BLANK and GEN all 0.
+- **Single-rung driller:** the "memorizer" drills the only rung, which is
+  the curriculum without the probe stop. 3 of 18 certify through the gate
+  (120/720 attempts). Without the lock it passes 400/720, so the single
+  field Trial is passable by a field driller.
+- **Transfer:** every certified bud reaches 4 harvests on 8 of 16 fresh
+  fields and passes the Trial rule on 8-10 of 16. The uniformity suggests a
+  family capacity ceiling, but no oracle check was run (flag).
+- **W1 kept:** 1/60 (no retention).
+
+## 20. Daily ghosts re-picked + dailies re-measured (owner rulings #4, #5)
+
+**Protocol** (pre-registered; research/dailies-difficulty.md §6):
+- **Race:** the registered family-draw daily. Solo S = `claimDaily` (bud
+  eps 4). G = the wager head-to-head (bud eps 4 vs ghost eps 3), beat = the
+  bud finishes first.
+- **Pick:** on CALIBRATION days 20800-20809 with the calibration
+  population. Candidates are 4 certified buds per line. Rule: ghost solo
+  >= 80%, UNTR G <= 5%, OFF G <= 10%, then CERT G closest to 30%.
+- **Confirmation:** on HELD-OUT days 20810-20829 with the held-out
+  population.
+- **Target band:** CERT G 20-40%, UNTR G <= 5%, OFF G <= 10%, CERT S
+  >= 85%.
+
+| world | ghost (cal CERT G) | CERT S / G | UNTR S / G | OFF S / G | BLANK S / G | verdict |
+|---|---|---|---|---|---|---|
+| W1 | ladder.1 (25.6) | 99.9 / **26.0** | 18.5 / 0.2 (starter) | 100 / 49.2 (W2-cert) | 0 / 0 | in band; OFF: see note 1 |
+| W2 | ladder.2 (19.6) | 97.8 / **32.2** | **81.2** / 4.5 | 81.0 / 3.5 (W1-cert) | 0 / 0 | in band; solo is not skill (note 2) |
+| W3 | balanced.2 (44.5) | 97.3 / **50.3** | 3.5 / 1.5 | 0 / 0 | 0 / 0 | ghost too easy (no candidate under 44%) |
+| W4 | ladder.2 (fallback, 32.9) | 98.5 / **32.6** | 11.2 / **10.7** | 1.3 / **11.3** | 0.5 / 0 | UNTR / OFF over target (note 3) |
+| W5 | balanced.5 (fallback, 26.5) | 100 / **28.6** | **73.2** / 6.2 | 13.5 / 0.3 (W6-cert) | 0 / 0 | in band; solo is not skill (note 2) |
+| W6 | balanced.1 (29.3) | 99.6 / **43.7** | 10.7 / 4.7 | 9.7 / 1.3 (W5-cert) | 10.5 / 0 | G a bit above band (cal -> held drift +14) |
+
+Per-line CERT G on held-out:
+
+| world | line 0 | line 1 | line 2 |
+|---|---|---|---|
+| W1 | 26.1 | 25.9 | 26.0 |
+| W2 | 31.9 | 32.5 | 32.1 |
+| W3 | 50.9 | 48.5 | 51.7 |
+| W4 | 35.2 | 31.1 | 31.5 |
+| W5 | 30.0 | 26.9 | 28.8 |
+| W6 | 49.8 | 43.3 | 38.0 |
+
+Notes:
+1. **W1's pre-registered OFF arm (W2-certified buds) is not off-world under
+   ruling #3.** Every later-world bud RETAINS W1, so OFF G is high by
+   design. The pick dropped the OFF filter for W1 only, a declared
+   deviation.
+2. **W2 and W5 solo dailies do not need the world's skill.** Untrained W1
+   branch-ins finish 81% and 73% of them. The G race is what separates
+   skill.
+3. **W4: no candidate met UNTR G <= 5.** The fallback was the lowest UNTR G
+   with CERT G in band. An untrained bud follows the ghost through crates
+   the ghost shot, so the head-to-head leaks.
+4. **W5: no candidate met UNTR G <= 5** (minimum 11.3 on calibration). The
+   fallback was the lowest UNTR G; held-out UNTR G was 6.2.
+
+## 21. Sizes, tests, owner flags (content lane, 2026-10-02)
+
+**Sizes** (`forge build --sizes`, via_ir):
+- `WorldFamilyGen.generate` is now a PUBLIC (linked) library function. With
+  the W2-W4 families' FlowTracks programs inlined, WorldDailyMaze was
+  26,843 B, over EIP-170.
+- WorldDailyMaze is now **12,197 B** and the WorldFamilyGen library
+  **15,518 B**.
+- Unchanged: WorldCampaign 24,165 (411 B margin), PocketGP 24,164 (412),
+  QRulesV1 23,930 (646), WorldLoops 21,540.
+
+**Tests** (default profile, sparse groups):
+- **FlowTracks** 2/2: 33 new twin pins for kinds 11-21. The demo mirror
+  matches on 3,300 draws.
+- **RegisterWorlds** 6/6. New tests: `test_w2_speed_gated`, the verb
+  worlds' no-route-without-verb checks, and `test_w5_w6_event_gates` (pool
+  pins = the twin).
+- **RegisterGhosts**, **DemoParity** and the world-maze parity: see
+  DEV-NOTES (2026-10-02 content lane).
+
+**Owner flags (content lane):**
+1. **W2 C4.** Certified W2 buds transfer to fresh Trial-family draws at a
+   median of 9/16, because the east-side boost read is not learned (§16).
+2. **W3 / W4 certification is 59-92% per line on held-out seeds**, short of
+   90% at the learner level (§17). Untrained, blank and Genesis controls are
+   0. Single-rung memorizers certify through the gate at 10-33% of buds,
+   and they generalize the verb.
+3. **The W4 Trial costs 25.4M gas** on chain (W4 probe 18.1M): over the
+   24M budget, under a 30M block.
+4. **W5 / W6 lineage retention is infeasible** with the current content
+   (8/24 and 9/24 certify with it), so it is not armed. Certified W5 / W6
+   buds lose W1 (9/50, 1/60 keep every W1 family).
+5. **W5 certification is 65% on the balanced line** (held-out). No event
+   minimum reached 90% per line on calibration.
+6. **The W5 and W6 single-track Trials are memorizable without the lock.**
+   The gate is what stops memorizers. A pooled EVENT_COUNT Trial needs
+   `setTrialPool` support (mechanism lane).
+7. **W6 transfer is a uniform 8/16 fresh fields.** This looks like a family
+   capacity ceiling but has not been verified by an oracle.
+8. **Ghosts:**
+   - W3 and W6 head-to-head beat rates are above the 20-40% band (50%,
+     44%).
+   - W4 and W5 ghosts are declared fallbacks with UNTR G 10.7% / 6.2%.
+   - The W2 and W5 solo dailies do not need skill (UNTR S 81% / 73%).
+   - W1's OFF arm is not off-world under retention.

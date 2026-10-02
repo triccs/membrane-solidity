@@ -1111,3 +1111,37 @@ ships, strike it here with a pointer to the commit/spec.
   the missing rungs / worlds, "keeps W1 ✓/⟳" chips + 🧭 Retain button and
   modal (Retain event steps/bars), "🔬 Probe due", allowed sources in the
   branch picker. demo/campaign-data.js regenerated from a local deploy.
+
+## 2026-10-02 content lane: W2-W6 content, gates, ghosts (campaign-trials.md §16-§21)
+
+**Worlds.**
+- **W2 SPEED.** Replaces venturi with FlowTracks kinds 11-13: rungs BOOST
+  (seed 18), then SLICK (seed 15). The Trial is 16 STRIAL draws, 6/8 within
+  1.3x. W1 retention: 1 in 8, retain 8. The venturi rungs are still built
+  (unregistered) for track-id stability.
+- **W3 / W4 v2.** Must-use-verb families (kinds 14-21). The Trials grew to
+  1,053 / 1,512 layouts (were 18 / 36).
+- **W5 and W6.** Both are EVENT_COUNT gated. W5: `_gateW5`, min 2
+  deliveries per race. W6: `ContentBuilder._gateFarm`, min 4 harvests.
+  Neither has lineage retention (measured as infeasible).
+
+**Dailies and ghosts.**
+- Families 2/3/4 of the daily maze draw STRIAL / HTRIAL2 / CTRIAL2. The
+  `demo/engine.js` mirror is `flowProgram2`.
+- All six daily ghosts were re-picked on calibration days and confirmed on
+  held-out days (`script/data/daily-ghosts.json`).
+
+**Sizes.** `WorldFamilyGen.generate` is PUBLIC, i.e. a linked library like
+CurriculumLib. Inlined, WorldDailyMaze was 26,843 B; it is now 12,197 B,
+with the library at 15,518 B. The forge deploy and scripts link it
+automatically. A manual mainnet deploy must deploy and link WorldFamilyGen
+before WorldDailyMaze.
+
+`demo/campaign-data.js` was regenerated from a private anvil deploy.
+
+**Flags.** See campaign-trials.md §21. The headline items:
+- W2 Trial-family transfer is 9/16 (east-side boost).
+- W3 / W4 certification is 59-92% per line.
+- The W4 Trial costs 25.4M gas.
+- W5 / W6 run without retention, and W5's balanced line certifies 65%.
+- Ghost band misses in W3, W4, W5 and W6.

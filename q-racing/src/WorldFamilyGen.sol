@@ -61,7 +61,10 @@ library WorldFamilyGen {
     uint8 private constant PLOT = 0xD0;
 
     /// The day's family track for `seed` (ok = false: unknown family).
-    function generate(uint8 family, uint32 seed) internal pure returns (bytes memory t, uint8 w, uint8 h, bool ok) {
+    /// PUBLIC (a linked library call, like CurriculumLib): the 2026-10-02 W2-W4
+    /// families' FlowTracks programs pushed WorldDailyMaze to 26,843 B when
+    /// inlined (EIP-170 24,576); forge links the library on deploy.
+    function generate(uint8 family, uint32 seed) public pure returns (bytes memory t, uint8 w, uint8 h, bool ok) {
         uint256 rnd = uint256(keccak256(abi.encodePacked("wfam", family, seed)));
         if (family == FAM_FLOW) (w, h, t) = FlowTracks.tiles(FlowTracks.KIND_TRIAL, rnd);
         else if (family == FAM_VENTURI) (w, h, t) = FlowTracks.tiles(FlowTracks.KIND_STRIAL, rnd);

@@ -58,8 +58,8 @@ library WorldBuilder {
     uint8 internal constant W1_TRIAL_NEED = 7; // of 8
     uint16 internal constant W2_TRIAL_MULT_BPS = 13_000;
     uint8 internal constant W2_TRIAL_NEED = 6; // 2026-10-02: 6 of 8 (calibration: 7 of 8 certified 77%, 6 of 8 89% with 0.3% control attempts)
-    // W2 SPEED lessons (2026-10-02, research/campaign-trials.md §9): KIND_SSLICK /
-    // KIND_SBOOST draws picked by the calibration lesson search.
+    // W2 SPEED lessons (2026-10-02, research/campaign-trials.md §16): KIND_SBOOST /
+    // KIND_SSLICK draws picked by the calibration lesson search (boost first).
     uint256 internal constant W2_SLICK_SEED = 15;
     uint256 internal constant W2_BOOST_SEED = 18;
 
@@ -773,7 +773,7 @@ library WorldBuilder {
     }
 
     /// World 2 "Venturi" — the SPEED world (owner ruling 2026-10-02 #1; research/
-    /// campaign-trials.md §9). The venturi ring family was ONE lesson (§2.3:
+    /// campaign-trials.md §16). The venturi ring family was ONE lesson (§2.3:
     /// single-rung memorizers ~15%) and its ring driving erased W1's flow driving
     /// (§6), so W2 is now a FLOW-convention family of new speed skills a W1
     /// driver lacks (MEASURED zero-shot: W1-certified buds take a boost lane 0%
@@ -789,8 +789,9 @@ library WorldBuilder {
     /// junction plus W1 junctions, 1-2 jogs — a single-rung learner meets an
     /// untaught lane pair on EVERY Trial draw. Oracle local policy over W1 + all
     /// W2 families: 1.00x of optimal on every draw (no aliasing). Lessons picked
-    /// by a calibration search (16 + 14 lesson pairs, seeds 0-14), validated on
-    /// seeds 15-34, CONFIRMED on held-out seeds 300-339 (§9).
+    /// on calibration seeds (boost-first order MEASURED under lineage retention),
+    /// CONFIRMED on a never-used population (seeds 500-539): 98/95/95% certified,
+    /// W1 retained 97%, memorizers / untrained 0 via the gate (§16).
     function _buildW2(TrackManager tm, WorldCampaign wc, BuildResult memory r) internal {
         // the retired venturi rungs stay BUILT (track ids for the research harnesses)
         r.venturiA = _buildVenturi(tm, 0x0A);
@@ -816,7 +817,7 @@ library WorldBuilder {
     }
 
     // ------------------------------------------ W3 / W4 (verb worlds, PROMOTED)
-    // 2026-10-02 v2 (owner ruling #2, research/campaign-trials.md §10-§11): every
+    // 2026-10-02 v2 (owner ruling #2, research/campaign-trials.md §17): every
     // obstacle spans the route (no detour), in three geometries; lessons picked on
     // calibration seeds, confirmed on held-out seeds.
     uint256 internal constant W3_JUNC_SEED = 0;
@@ -1006,5 +1007,106 @@ library WorldBuilder {
         // 11-12 — a lane habit delivers exactly 1 of 2 per race (meanX10 10);
         // every lit-lane reader min 17. Bar 14 = mid of the (12, 17] gap.
         r.world5Id = wc.registerWorldMode(rungs5, r.w5Trial, false, 14, 100, 44, w5Mode);
+        _gateW5(tm, wc, r, rungs5);
+    }
+
+    // ------------------------------------------- W5 EVENT_COUNT gate (2026-10-02)
+    /// Per-race minimum deliveries on every probe draw (the gate's probeMultBps on
+    /// an EVENT_COUNT world): every item of the draw (research/campaign-trials.md s18).
+    uint16 internal constant W5_MIN_DELIVERIES = 2;
+
+    /// W5 probe pools (owner ruling 2026-10-02 #3; the EVENT_COUNT gate the
+    /// curriculum lane put on chain): FRESH family draws, none a rung or the Trial.
+    /// R0 probes PORTER CORRIDORS (a 1-wide corridor, item / deposit / item / deposit
+    /// at gaps 1-3: carry with no choice); lane rung k probes 4-stride lane ladders
+    /// whose item / deposit sit on that rung's lane pattern (on-fast bits) at fresh
+    /// strides and fast sides. Every probe race must deliver both items. MEASURED
+    /// (s18): ungated, 36% of certified buds did not transfer to fresh ladders;
+    /// gated, every certified bud passes the Trial rule on >= 15 of 16 fresh
+    /// ladders. No lineage retention: with W1 rehearsal 1-in-8 + 8 retain draws
+    /// certification fell to 8/24 on calibration (owner flag).
+    function _gateW5(TrackManager tm, WorldCampaign wc, BuildResult memory r, uint256[] memory rungs5) internal {
+        bytes32[] memory trained = new bytes32[](6);
+        for (uint256 i; i < 5; i++) trained[i] = _tileHashOf(tm, rungs5[i]);
+        trained[5] = _tileHashOf(tm, r.w5Trial);
+        uint256[][] memory pools = new uint256[][](5);
+        pools[0] = _w5CorrPool(tm, trained);
+        uint8[4] memory pats = [10, 5, 0, 15];
+        for (uint256 k; k < 4; k++) pools[1 + k] = _w5LadderPool(tm, trained, k + 1, pats[k]);
+        WorldCampaign.Gate memory g = gate();
+        g.probeMultBps = W5_MIN_DELIVERIES;
+        wc.setCurriculum(r.world5Id, pools, new uint64[](0), g);
+    }
+
+    function _tileHashOf(TrackManager tm, uint256 id) private view returns (bytes32) {
+        (uint8 w, uint8 h,, bytes memory t,,) = tm.getTrack(id);
+        return keccak256(abi.encodePacked(w, h, t));
+    }
+
+    function _fresh(bytes32[] memory seen, uint256 m, bytes32 hsh) private pure returns (bool) {
+        for (uint256 i; i < m; i++) if (seen[i] == hsh) return false;
+        return true;
+    }
+
+    /// 8 porter corridors: keccak256("w5corr.r0", uint256 s), gaps g_j = 1 + (r >> 4j) % 3.
+    function _w5CorrPool(TrackManager tm, bytes32[] memory trained) private returns (uint256[] memory ids) {
+        ids = new uint256[](PROBE_POOL);
+        bytes32[] memory seen = new bytes32[](trained.length + PROBE_POOL);
+        for (uint256 i; i < trained.length; i++) seen[i] = trained[i];
+        uint256 m = trained.length;
+        uint256 got;
+        for (uint256 s = PROBE_SEED0; got < PROBE_POOL; s++) {
+            uint256 rnd = uint256(keccak256(abi.encodePacked("w5corr.r0", s)));
+            uint256 h = 8;
+            for (uint256 j; j < 5; j++) h += 1 + (rnd >> (j * 4)) % 3;
+            bytes memory t = new bytes(7 * h);
+            for (uint256 i; i < t.length; i++) t[i] = bytes1(W5_WALL);
+            _set(t, 7, 3, 1, W5_START);
+            uint256 y = 2;
+            for (uint256 j; j < 5; j++) {
+                uint256 g = 1 + (rnd >> (j * 4)) % 3;
+                for (uint256 k; k < g; k++) _set(t, 7, 3, y++, W5_ROAD);
+                if (j < 4) _set(t, 7, 3, y++, j % 2 == 0 ? W5_ITEM : W5_DEPOT);
+            }
+            _set(t, 7, 3, y, W5_FIN);
+            bytes32 hsh = keccak256(abi.encodePacked(uint8(7), uint8(h), t));
+            if (!_fresh(seen, m, hsh)) continue;
+            seen[m++] = hsh;
+            ids[got++] = tm.addTrack(7, uint8(h), t);
+        }
+    }
+
+    /// 8 lane ladders for rung `tag`: keccak256("w5pool.r<tag>", uint256 s) -> strides
+    /// 5 + 2((r >> 4j) % 2), fast-left bit (r >> (100 + j)) & 1, the rung's on-fast pattern.
+    function _w5LadderPool(TrackManager tm, bytes32[] memory trained, uint256 tag, uint8 pat)
+        private
+        returns (uint256[] memory ids)
+    {
+        ids = new uint256[](PROBE_POOL);
+        bytes32[] memory seen = new bytes32[](trained.length + PROBE_POOL);
+        for (uint256 i; i < trained.length; i++) seen[i] = trained[i];
+        uint256 m = trained.length;
+        uint256 got;
+        string memory name = string.concat("w5pool.r", _digit(tag));
+        for (uint256 s = PROBE_SEED0; got < PROBE_POOL; s++) {
+            uint256 rnd = uint256(keccak256(abi.encodePacked(name, s)));
+            uint8[] memory S = new uint8[](4);
+            uint256 fl;
+            for (uint256 j; j < 4; j++) {
+                S[j] = uint8(5 + 2 * ((rnd >> (j * 4)) % 2));
+                fl |= ((rnd >> (100 + j)) & 1) << j;
+            }
+            (bytes memory t, uint8 w, uint8 h) = WorldFamilyGen.laneLadder(S, fl, hex"90a090a0", pat);
+            bytes32 hsh = keccak256(abi.encodePacked(w, h, t));
+            if (!_fresh(seen, m, hsh)) continue;
+            seen[m++] = hsh;
+            ids[got++] = tm.addTrack(w, h, t);
+        }
+    }
+
+    function _digit(uint256 d) private pure returns (string memory) {
+        bytes memory b = new bytes(1);
+        b[0] = bytes1(uint8(48 + d));
+        return string(b);
     }
 }

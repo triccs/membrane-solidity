@@ -247,13 +247,13 @@ contract WorldCampaignGateTest is Test {
         uint32 w1 = r.world1Id;
         uint32 w2 = r.world2Id;
         (,,, uint8 rr,,,) = wc.lineageOf(address(this), w2, 0);
-        if (rr == 0) wc.setRetention(w2, 4, 8);
+        if (rr == 0) wc.setRetention(w2, WorldBuilder.W2_PRIOR_EVERY, 8);
         _certifyW1();
         wc.budFromBud(w2, 0, w1, 0, 7);
         (uint64 lin, uint64 ret, uint8 pe, uint8 rr2,,,) = wc.lineageOf(address(this), w2, 0);
         assertEq(lin, uint64(1) << w1);
         assertEq(ret, 0);
-        assertEq(pe, 4);
+        assertEq(pe, WorldBuilder.W2_PRIOR_EVERY);
         assertEq(rr2, 8);
         // a fresh bud of a W1-certified brain still drives W1: passes, but is
         // not RECORDED (its W2 rungs have not graduated: weights may change)
@@ -269,12 +269,14 @@ contract WorldCampaignGateTest is Test {
         }
         vm.expectRevert(WorldCampaign.TrialLocked.selector);
         wc.trial(w2, 0);
-        // 16 W2 races; races 0/4/8/12 replay W1 lessons (twin weight hash; the
-        // no-prior-rehearsal counterfactual is 0x97280133...)
+        // 16 W2 SPEED races (2026-10-02 content, priorEvery 8): races 0/8 replay
+        // W1 lessons (twin weight hash, scratch w26/pins.js, which reproduces the
+        // venturi-era pins 0xa91abd6c... byte-exact)
         wc.train(w2, 0, 0, 16);
         (, uint256[] memory wts) = engine.getNNBrain(wc.budCarId(address(this), w2, 0));
-        assertEq(keccak256(abi.encodePacked(wts)), 0xa91abd6cc6280dde00d9e44f20fbc729650d40dd2fbd497bf34824281b431bcf);
-        // ... and W1 is already lost (the venturi/flow conflict, research §10)
+        assertEq(keccak256(abi.encodePacked(wts)), 0x2beb5c15e3cb0deeccfcf0842843432c157cbce015f9c0db3bb21866ca8b90c9);
+        // ... and 16 high-epsilon races in, the first W1 draw DNFs (retention is
+        // earned back by graduation: KEEP retain(W1) 97%, campaign-trials.md §16)
         (ok, rec, st, bars) = wc.retain(w2, 0, w1);
         assertFalse(ok || rec);
         assertEq(st.length, 1);
@@ -330,8 +332,13 @@ contract WorldCampaignGateTest is Test {
     /// Trial lock apply unchanged. Mechanism only: arming W5/W6 needs a measured
     /// minimum (content lane).
     function test_event_count_gate() public {
-        uint32 w5 = r.world5Id;
-        (uint256[] memory rungs,,,,,,) = wc.worldInfo(w5);
+        // the shipped W5 is gated by WorldBuilder._gateW5 (2026-10-02 content
+        // lane, campaign-trials.md s18): set-once, minimum = W5_MIN_DELIVERIES
+        (uint256[] memory rungs, uint256 trial5,,,,,) = wc.worldInfo(r.world5Id);
+        (WorldCampaign.Gate memory g5,,,,,) = wc.gateInfo(r.world5Id);
+        assertEq(g5.probeMultBps, WorldBuilder.W5_MIN_DELIVERIES);
+        // the mechanism on a fresh EVENT_COUNT world with W5's rungs + mode
+        uint32 w5 = wc.registerWorldMode(rungs, trial5, false, 14, 100, 44, wc.worldMode(r.world5Id));
         uint256[][] memory pools = new uint256[][](rungs.length);
         uint32 seed = 1;
         for (uint256 i; i < rungs.length; i++) {
@@ -348,6 +355,8 @@ contract WorldCampaignGateTest is Test {
         wc.setCurriculum(w5, pools, new uint64[](0), g);
         g.probeMultBps = 1; // >= 1 delivery per probe race
         wc.setCurriculum(w5, pools, new uint64[](0), g);
+        vm.expectRevert(WorldCampaign.AlreadySet.selector);
+        wc.setCurriculum(r.world5Id, pools, new uint64[](0), g);
         uint256[] memory p0 = wc.probePoolOf(w5, 0);
         assertEq(p0[0] & 0xFFFF, 0, "event pools carry no optimal time");
         _certifyW1();

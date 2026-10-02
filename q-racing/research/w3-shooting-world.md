@@ -92,3 +92,15 @@ shoot decision generalized — and the certified node carries movement
   W1 see crates AS walls well enough to learn ranged shooting, or does
   W3 need a crate column activated? Measure before adding (Tier-A
   lesson: senses cost convergence unless decision-relevant).
+
+## 2026-10-02 update: shipped as World 4 "Shooting", v2 crate families
+
+The shipped crate world is **W4**. Its content now comes from
+`FlowTracks` kinds `crun` / `cjunc` / `cjog` / `ctrial2`. Every crate row or
+wall spans the route, so a W1-certified non-shooter cannot finish any draw.
+- **Lessons:** R0 + `cjunc` 0 + `cjog` 4.
+- **Trial:** 16 `ctrial2` draws (1,512 layouts).
+- **Held-out results:** certification 80 / 78 / 92% per line; untrained,
+  blank and Genesis controls 0; Trial gas 25.4M.
+
+See research/campaign-trials.md §17.

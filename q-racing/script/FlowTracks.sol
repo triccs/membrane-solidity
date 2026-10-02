@@ -53,7 +53,7 @@ library FlowTracks {
     uint8 internal constant KIND_CW = 9; // two crate-wall junctions
     uint8 internal constant KIND_CTRIAL = 10; // lead-in + one crate / crate-wall junction
     // ---- 2026-10-02 (owner rulings: W2 real speed skills, W3/W4 must-use verbs, wider
-    // generators; research/campaign-trials.md §9-§11). Same keccak program stream and
+    // generators; research/campaign-trials.md §16-§17). Same keccak program stream and
     // painter; new junction textures (5 boost/fast, 6 boost/road, 8 fast/goo, 10 a
     // crate row across road/goo lanes) and OBSTACLE CELLS in runs, jogs and the lead-in.
     // W2 SPEED: every draw is a lead-in + flow junctions (+ maybe a jog).
