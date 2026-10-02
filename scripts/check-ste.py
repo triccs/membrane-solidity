@@ -2,12 +2,13 @@
 """Controlled-English gate (ASD-STE100, "80% of the way") for agent-facing text.
 
 Scope:
-  - SKILL.md body of every skill that is not grandfathered or vendored
+  - SKILL.md body of every skill that is not grandfathered
     (same list as scripts/check-skill-qa.py)
   - the START HERE chapter of AGENT_BOARD.md
 Checks:
-  - structural STE rules, from the vendored linter
-    .claude/skills/asd-ste100/scripts/ste-lint.py (hard rules only)
+  - structural STE rules, from our linter
+    .claude/skills/asd-ste100/scripts/ste-lint.py (hard rules only; it joins
+    wrapped lines before it counts sentence length)
   - one name per thing: banned phrases from docs/GLOSSARY.md
 
   scripts/check-ste.py                 check the scope (CI)
@@ -26,8 +27,6 @@ from pathlib import Path
 ROOT = Path(os.environ.get("SKILL_QA_ROOT") or Path(__file__).resolve().parent.parent)
 HERE = Path(__file__).resolve().parent
 LINTER = HERE.parent / ".claude/skills/asd-ste100/scripts/ste-lint.py"
-# Third-party skills keep upstream wording. They still need a QA record.
-VENDORED = {"asd-ste100"}
 
 
 def _load(name: str, path: Path):
@@ -64,62 +63,14 @@ def strip_frontmatter(text: str) -> tuple[str, int]:
     return text[m.end():], m.group(0).count("\n")
 
 
-MAX_WORDS = 25
-BLOCK_START = re.compile(r"^\s*(#{1,6}\s|[-*+]\s|\d+[.)]\s|\|)")
-
-
-def paragraphs(text: str):
-    """Yield (first_line, joined_text) per prose unit: a paragraph or a list item.
-
-    The upstream linter splits sentences per LINE, so a hard-wrapped sentence
-    never trips its length cap. Join wrapped lines first. Skip fences, tables,
-    headings.
-    """
-    unit, start, in_fence = [], 0, False
-    for i, line in enumerate(text.splitlines(), 1):
-        st = line.strip()
-        if re.match(r"^(```|~~~)", st):
-            in_fence = not in_fence
-            if unit:
-                yield start, " ".join(unit)
-            unit = []
-            continue
-        if in_fence:
-            continue
-        if not st or st.startswith(("|", "#")) or BLOCK_START.match(line):
-            if unit:
-                yield start, " ".join(unit)
-            unit = []
-            if not st or st.startswith(("|", "#")):
-                continue
-            st = BLOCK_START.sub("", line).strip()
-        if not unit:
-            start = i
-        unit.append(st)
-    if unit:
-        yield start, " ".join(unit)
-
-
-def long_sentences(text: str):
-    for line, para in paragraphs(text):
-        prose = re.sub(r"`[^`]*`", "CODE", para).replace("**", "").replace("*", "")
-        for sent in re.split(r"(?<=[.!?])\s+(?=[A-Z*`(\"])", prose):
-            n = len(sent.split())
-            if n > MAX_WORDS:
-                yield line, n, " ".join(sent.split()[:8]) + " …"
-
-
 def check_text(text: str, label: str, offset: int = 0) -> list[str]:
     out = []
-    for line, n, head in long_sentences(text):
-        out.append(f"{label}:{line + offset}: long-sentence: {n} words (cap {MAX_WORDS}), "
-                   f"wrapped lines joined [{head}]")
     findings, _ = ste.lint(text, filename=label)
     for f in findings:
-        if f["level"] == "advisory-free" and f["rule"] != "long-sentence":
+        if f["level"] == "advisory-free":
             out.append(f"{label}:{f['line'] + offset}: {f['rule']}: {f['message']} [{f['match']}]")
     in_fence = False
-    for i, line in enumerate(text.splitlines(), 1):
+    for i, line in enumerate(ste._blank_ste_off(text).splitlines(), 1):
         if re.match(r"^\s*(```|~~~)", line):
             in_fence = not in_fence
             continue
@@ -147,7 +98,7 @@ def scope() -> list[tuple[str, str, int]]:
     items = []
     skills = ROOT / ".claude/skills"
     for sk in sorted(p for p in skills.iterdir() if p.is_dir()):
-        if sk.name in GRANDFATHERED or sk.name in VENDORED or not (sk / "SKILL.md").exists():
+        if sk.name in GRANDFATHERED or not (sk / "SKILL.md").exists():
             continue
         body, off = strip_frontmatter((sk / "SKILL.md").read_text(encoding="utf-8"))
         items.append((body, f".claude/skills/{sk.name}/SKILL.md", off))

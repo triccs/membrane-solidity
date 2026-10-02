@@ -122,6 +122,6 @@ covers:
   gate. **Never add a name to that list.** When you make a substantive change
   to a grandfathered skill, do its QA and remove it from the list in the same
   change.
-- A third-party skill is in `VENDORED` inside `scripts/check-ste.py`. It keeps
-  its upstream wording, so the controlled-English gate skips it. It still needs
-  a QA record.
+- A skill forked from outside the repo is ours. It passes the same gates as
+  any other skill. Record its origin and our changes in a `FORK.md` in the skill
+  folder, and keep its licence file.

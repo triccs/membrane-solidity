@@ -3,11 +3,11 @@ skill: skill-qa
 qa_date: 2026-10-02
 verdict: PASS
 covers:
-  - .claude/skills/skill-qa/SKILL.md: 3e24203908ff3c9790d43912456ac9eec5fe12b11f51b431876631412744e74b
+  - .claude/skills/skill-qa/SKILL.md: 91b050baff82f3b84cc4a9d6fbbb906a3afb05a68a0e77770ee06d3eb03c95ac
   - scripts/check-skill-qa.py: 7456e90304f9b9ca6c011d95c7dabc1855db55abde4796b3b79e9134bfaa9485
   - scripts/test-skill-qa.py: 1ec60b77aea0ee7876fa646a8764389fa9271a6e020ca5992c77824398126f13
-  - scripts/check-ste.py: 4ed0f6b01901e0e5781a91d025722f42c3c8fa98b31867233ec4af2313a0b54b
-  - scripts/test-ste.py: 3fae50bd937d517b082d8ee13d82b50520351be8f8266b4509761189ae067b03
+  - scripts/check-ste.py: 7de93b961328492d550110b3b12b3727ad32ee6be589783bcc238d5efc1bde29
+  - scripts/test-ste.py: 2bc8e2b80f9f791a26683b9f803d683bb58d79f0897656244d392121bdcc3a45
   - docs/GLOSSARY.md: fba95e7d0be64845b4b98901ff2f3bc961e302754c8f39ee9fec0c3774ecfd63
   - .claude/hooks/check-skill-qa.sh: ad5c0fbbabf7b39df8dd09804dd43306fd514703c959b97483bf9643e6294d8b
 ---
@@ -68,6 +68,12 @@ canonical `CuratorVault` itself; upstream per-line length check never fires
 on hard-wrapped Markdown (wrapper joins lines); bold lead-ins glued to the
 next sentence.
 This SKILL.md itself passes `check-ste.py`.
+
+## 5c. Fork of asd-ste100 (2026-10-02, third pass)
+"VENDORED" exemption removed from check-ste.py and from SKILL.md step text.
+Forked skills now pass the same gates, with a `FORK.md`. Sentence-length
+logic moved from check-ste.py into the linter (mutants: asd-ste100/QA.md §4).
+SKILL.md still passes check-ste.
 
 ## 6. Self-application
 This record; gate run green after stamp.

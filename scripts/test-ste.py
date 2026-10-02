@@ -61,7 +61,11 @@ def main():
     case("START HERE is in scope", False, "START HERE", skill_body="Run it.\n", board_here="The PSM is here.")
     case("older board chapters are out of scope", True, skill_body="Run it.\n", board_rest=LONG_WRAPPED + " a; b PSM")
     case("grandfathered skill is skipped", True, skill_body="a; b PSM\n", skill="show-me")
-    case("vendored skill is skipped", True, skill_body="a; b PSM\n", skill="asd-ste100")
+    case("asd-ste100 is no longer exempt", False, "semicolon", skill_body="a; b\n", skill="asd-ste100")
+    case("ste-off region is skipped, glossary included", True,
+         skill_body="Run it.\n\n<!-- ste-off -->\nSpin up the PSM; it is seamless.\n<!-- ste-on -->\n")
+    case("text after ste-on is checked again", False, "glossary",
+         skill_body="<!-- ste-off -->\nok; ok\n<!-- ste-on -->\nThe PSM.\n")
     print("check-ste.py: all negative controls behave")
 
 

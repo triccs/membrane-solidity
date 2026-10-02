@@ -1,6 +1,16 @@
 #!/usr/bin/env python3
 """Deterministic linter for the structural STE rules in SKILL.md.
 
+membrane-solidity fork of github.com/danyuchn/asd-ste100-skill @7d4a135 (MIT).
+We own this copy and change it as we need. Changes from upstream:
+  - long-sentence counts each paragraph or list item as a whole. Wrapped
+    lines are joined first. Upstream counted per line, so a hard-wrapped
+    sentence never reached the cap. Emphasis markers are removed first, so
+    a bold lead-in ends at its full stop.
+  - text between `<!-- ste-off -->` and `<!-- ste-on -->` is skipped by
+    every rule. Use it only for quoted examples of bad text.
+  - bad arguments, an unreadable path, and `| head` exit cleanly.
+
 Checks only rules verifiable without ASD's dictionary. Deliberately never
 flags hedges or modality (may/might/could): the skill treats confidence as
 content, and a linter that pressures hedges out would rewrite claims.
@@ -69,6 +79,64 @@ LIST_ITEM_START = re.compile(
 )
 CONJUNCTION_END = re.compile(r"\b(?:and|or)\s*$", re.I)
 TABLE_SEPARATOR_CELL = re.compile(r"^:?-{3,}:?$")
+STE_OFF = re.compile(r"^\s*<!--\s*ste-off\s*-->\s*$")
+STE_ON = re.compile(r"^\s*<!--\s*ste-on\s*-->\s*$")
+UNIT_START = re.compile(r"^\s*(?:[-*+]|[0-9]+[.)])\s+")
+SENTENCE_SPLIT = re.compile(r"(?<=[.!?])\s+")
+
+
+def _blank_ste_off(text):
+    """Blank every line in a ste-off region. Line numbers stay the same."""
+    out, off = [], False
+    for line in text.splitlines():
+        if STE_OFF.match(line):
+            off = True
+            out.append("")
+        elif STE_ON.match(line):
+            off = False
+            out.append("")
+        else:
+            out.append("" if off else line)
+    return "\n".join(out)
+
+
+def _prose_units(lines, table_rows):
+    """Yield (first_lineno, joined_text) for each paragraph or list item.
+
+    Wrapped lines are joined, so a sentence is measured whole. Fences,
+    headings, block quotes and table rows end a unit and are not part of one.
+    """
+    unit, start, in_fence = [], 0, False
+    for lineno, raw in enumerate(lines, 1):
+        stripped = raw.strip()
+        if CODE_FENCE.match(stripped):
+            in_fence = not in_fence
+            if unit:
+                yield start, " ".join(unit)
+            unit = []
+            continue
+        if in_fence:
+            continue
+        boundary = (not stripped or stripped.startswith("#")
+                    or (lineno - 1) in table_rows)
+        if boundary or UNIT_START.match(raw):
+            if unit:
+                yield start, " ".join(unit)
+            unit = []
+            if boundary:
+                continue
+            stripped = UNIT_START.sub("", raw).strip()
+        if not unit:
+            start = lineno
+        unit.append(stripped)
+    if unit:
+        yield start, " ".join(unit)
+
+
+def _long(text):
+    """Word counts above the cap, per sentence, in one prose string."""
+    prose = INLINE_CODE.sub("CODE", text).replace("**", "").replace("*", "")
+    return [n for n in (len(s.split()) for s in SENTENCE_SPLIT.split(prose)) if n > MAX_WORDS]
 
 
 def _word_re(base):
@@ -229,6 +297,7 @@ def _dangling_conjunction_findings(text, filename):
 
 
 def lint(text, filename="<stdin>"):
+    text = _blank_ste_off(text)
     findings = []
     words_total = 0
     in_fence = False
@@ -261,14 +330,13 @@ def lint(text, filename="<stdin>"):
                         seen_synonyms[(gi, base)] = (
                             lineno, source_column + m.start() + 1, m.group(0)
                         )
-            for sent in re.split(r"(?<=[.!?])\s+", line):
-                n = len(sent.split())
-                if n > MAX_WORDS:
-                    findings.append({"file": filename, "line": lineno,
-                                     "col": source_column + 1,
-                                     "rule": "long-sentence", "level": "advisory-free",
-                                     "match": f"{n} words",
-                                     "message": f"Sentence has {n} words (cap {MAX_WORDS}). Split it."})
+            # Table cells are one-line units. Prose is measured below, joined.
+            if (lineno - 1) in table_cells:
+                for n in _long(line):
+                    findings.append(_long_finding(filename, lineno, source_column + 1, n))
+    for lineno, unit in _prose_units(lines, table_cells):
+        for n in _long(unit):
+            findings.append(_long_finding(filename, lineno, 1, n))
     # synonym rotation: flag each member after the first, at its first occurrence
     for gi, group in enumerate(SYNONYM_GROUPS):
         present = [(seen_synonyms[(gi, b)], b) for b in group if (gi, b) in seen_synonyms]
@@ -283,6 +351,13 @@ def lint(text, filename="<stdin>"):
     findings.extend(_dangling_conjunction_findings(text, filename))
     findings.sort(key=lambda f: (f["line"], f["col"]))
     return findings, words_total
+
+
+def _long_finding(filename, lineno, col, n):
+    return {"file": filename, "line": lineno, "col": col,
+            "rule": "long-sentence", "level": "advisory-free",
+            "match": f"{n} words",
+            "message": f"Sentence has {n} words (cap {MAX_WORDS}). Split it."}
 
 
 def report(findings, words_total, as_json, hard_count, baseline):
@@ -412,6 +487,25 @@ def selftest():
     # per-file labels
     findings, _ = lint("a; b", filename="x.md")
     assert findings[0]["file"] == "x.md"
+    # fork: a hard-wrapped sentence is measured whole
+    wrapped = ("This sentence has thirty-six words and it is wrapped across three lines\n"
+               "the way most Markdown files in real repositories are wrapped at eighty\n"
+               "columns so the linter never sees it as one sentence at all.\n")
+    long_sentences = [f for f in lint(wrapped)[0] if f["rule"] == "long-sentence"]
+    assert len(long_sentences) == 1 and long_sentences[0]["match"] == "36 words", long_sentences
+    findings, _ = lint("- Run the first command and then read every line that it prints out\n"
+                       "  carefully before you decide which of the many possible nodes to open next.\n")
+    assert any(f["rule"] == "long-sentence" for f in findings), findings
+    # fork: a wrapped unit followed by another block is still measured
+    findings, _ = lint(wrapped + "- next item.\n")
+    assert sum(f["rule"] == "long-sentence" for f in findings) == 1, findings
+    # fork: a bold lead-in ends at its full stop
+    findings, _ = lint("**Read the whole tree first.** Run the tool now and then read every\n"
+                       "line it prints for the one node you want to open next today.\n")
+    assert not any(f["rule"] == "long-sentence" for f in findings), findings
+    # fork: ste-off regions are skipped by every rule; line numbers are kept
+    findings, _ = lint("<!-- ste-off -->\nSpin up the job; it is seamless.\n<!-- ste-on -->\nA; b.")
+    assert [(f["rule"], f["line"]) for f in findings] == [("semicolon", 4)], findings
     print("selftest OK")
 
 
