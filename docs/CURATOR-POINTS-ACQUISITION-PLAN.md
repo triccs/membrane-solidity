@@ -241,52 +241,105 @@ the PSM inventory. The existing utilization measure is
 is per-venue vaults, which would mean one window per venue and a per-vault
 trigger. The plan assumes the Transmuter, global or per paired asset.
 
-### A3. `LenderAcquisition` state machine
-| Element | Mechanism | Design-doc row it satisfies |
+### A3. Recycling — why "new supply" can't be paid a premium (2026-10-02 rework)
+
+The owner wants recyclers removed (2026-10-02), not priced in. The old mechanism accepted them.
+A recycler withdraws an existing Transmuter position and redeposits it, usually from a fresh
+address, so the redeposit looks like new supply.
+
+**Impossibility.** Without identity, a recycled deposit is observationally identical to a new
+one: same token, same amount, a fresh address, and a time of the attacker's choosing. Any payout
+rule that pays a deposit more for being *new* therefore pays the recycler the same premium. The
+earlier caps don't change this:
+- Capping total rewards by **net** new pool supply bounds the pot.
+- Measuring against a lookback high-water mark does the same.
+
+Neither changes who shares the pot. The recycler's deposit takes a pro-rata cut of the premium
+that honest newcomers generated. Their payoff is `d · P / D_gross > 0` whenever any real new
+capital arrived. So the recycler still profits, and honest newcomers are diluted.
+
+The rational equilibrium of any new-only premium is that every incumbent recycles. That pays
+roughly all supply anyway, plus gas, churn and a self-inflicted withdrawal wave during the very
+crunch the window exists to fix.
+
+There are only two levers that actually remove the incentive:
+1. **Stop distinguishing new from old.** Converting old to new then gains exactly zero.
+2. **Make conversion cost more than the premium.** Exiting must forfeit something only an
+   existing position holds.
+
+The model below uses (1) as the base and (2) as the tiebreak, so recycling is strictly negative.
+
+### A3'. Model: scarcity yield on continuous supply
+
+| Element | Mechanism | Row of the design's assurance table it satisfies |
 |---|---|---|
-| Trigger | Permissionless `poke()` samples utilization into a ring buffer, as in `VolatilityTracker`/`TwalOracle`. The window opens when TWAP util ≥ `OPEN_BPS` over `TWAP_WINDOW`. | Trigger manipulation (TWAP, not spot) |
-| Hysteresis | Close only when TWAP util < `CLOSE_BPS` (< `OPEN_BPS`) **and** `now ≥ openedAt + MIN_WINDOW` | Trigger flapping |
-| Baseline | On open, snapshot `baseline = totalTrancheStaked` | Recycling deposits |
-| Eligible supply | `eligible = min(Σ wrapper deposits made in window, max(0, totalTrancheStaked − baseline))` | Recycling + self-dealing (net new pool supply caps it) |
-| Rate | `emission/sec = min(CAP/period, k · unmetDemand)` where `unmetDemand` = TWAP util excess over target × TVL. Accrues into a per-window reward-per-eligible-second accumulator (MasterChef style). | Rate + inflation creep |
-| Cap | `mintedThisPeriod ≤ 50_000e18`. Accrual stops at the cap. Nothing carries forward. No accrual while closed. | Inflation creep |
-| Earn | Per-deposit `rewardDebt` against the accumulator, time-weighted by seconds deposited while the window is open | Who earns |
-| Delay | Per deposit: `releaseAt = depositTs + 7 days`. Withdrawing before that forfeits the deposit's accrued points, which are never minted. After that, they are claimable on demand. | JIT deposits, synchronized exit (per-deposit timers stagger) |
-| Retention metric | On close, record `acquiredAtClose`. A permissionless `checkpointRetention(windowId)` at close + 30d stores the remaining fraction. View/event only. | Paying for capital that won't stay |
-| Rates | No call into Cdp/CapController/rate logic. Read-only on Transmuter. | Rate-system interference |
+| **Who earns** | **Every** enrolled Transmuter LP position, old and new alike, time-weighted by its CDT-value balance while a window is open. No new/old distinction exists, so there is nothing to recycle *into*. | Recycling deposits, self-dealing via sybils (splitting addresses is weight-neutral) |
+| **Recycling tiebreak** | Accrual releases per position on a rolling 7-day delay: points accrued at `t` release at `t + 7d`. **Any** balance decrease forfeits that position's unreleased accrual pro-rata to the amount removed. A recycler forfeits up to 7 days on the old position and restarts the clock on the new one, so the payoff is ≤ 0. | Recycling (strictly negative), JIT deposits |
+| **Synchronized exit** | Release is per position and rolling, with no epoch-end release. | Synchronized exit |
+| **Trigger** | TWAP of Transmuter utilization `u = 1 − paired/TVL` (R6). It opens at `u ≥ OPEN` and closes at `u < CLOSE < OPEN` once `MIN_WINDOW` has elapsed. | Trigger manipulation, trigger flapping |
+| **Rate** | `emission/s = min(CAP/period, k · (u_twap − CLOSE) · TVL)`. Emission is proportional to **excess** utilization (unmet demand), not a flat on/off amount. | Rate, inflation creep |
+| **Manipulation bound** | Pushing utilization up by `Δu` costs borrow interest `r_b · Δu · TVL`. The pusher's gain is at most `k · Δu · TVL · P_pt`, where `P_pt` is the configured points→$ conversion (R5). This holds even when the pusher owns 100% of supply. Requiring **`k · P_pt < r_b,min`** makes faking demand unprofitable at every margin. Because emission is linear in excess utilization, there is no cheap cliff at the threshold. | Trigger manipulation, self-dealing |
+| **Cap** | ≤ the lender acquisition cap per period (Q1); nothing accrues while the window is closed; nothing carries forward. | Inflation creep |
+| **Rates** | Read-only on the Transmuter. Points never enter a rate. | Rate-system interference |
+| **Retention metric** | At window close, record enrolled supply; at close + 30 days, a permissionless checkpoint records the fraction still there. | Paying for capital that won't stay |
 
-### A4. Custody: `AcquisitionVault` wrapper
-Lenders must deposit through a wrapper that calls the **normal**
-`Transmuter.enterVault`, so tranche accounting is unchanged. The wrapper holds
-the tranche position and records per-deposit `(owner, amount, ts)`.
-- **Why a wrapper.** The Transmuter is over EIP-170, so it can't take new
-  per-deposit hooks. The wrapper also takes real custody, which the old organ
-  never did (defect 1).
-- **Withdraw.** Withdrawing calls `exitVault` for the owner. That needs exit
-  on behalf of the wrapper, which the wrapper has naturally because the wrapper
-  is the depositor.
-- **Cost.** Junior-exit intent gates and tranche losses apply to the wrapper
-  position as a whole and are passed through pro-rata. Account for wrapper
-  shares like `TrancheVault`, which already solves pro-rata loss pass-through.
-  **Reuse `TrancheVault`'s share math rather than a new accounting.**
-- **Direct depositors.** Lenders who deposit directly still raise
-  `totalTrancheStaked` but earn nothing. This is intended, because
-  acquisition pays only opt-in, timer-bound supply.
+What changes versus the design doc: acquisition points pay **supply present** during scarcity,
+not **supply added**. That is the incentive shape of a utilization-kink rate, paid in points
+outside the rate system. Newcomers still see the full scarcity yield the moment they deposit,
+which is the acquisition signal. Incumbents are paid not to leave during the crunch, which
+covers the same unmet demand from the other side. Per point, it costs about what the old
+mechanism cost in its recycling equilibrium, but with no churn and no honest-newcomer dilution.
 
-### A5. Cost bound — OWNER
-"Reward per unit of supply stays below the borrow cost of faking the demand" is
-a price comparison between points and borrow interest. The design doc says
-point price is unknowable.
+**OWNER:** confirm that "supply present during scarcity" replaces "supply added during the
+window" as the acquisition target.
 
-Proposal:
-- Bound `k` so that the points per $ per period are at most
-  `minBorrowRate / pointsPriceFloor`, with `pointsPriceFloor` an owner-ruled
-  conservative constant.
-- Or read `TwalOracle` MBRN TWAP and clamp per-period emission to
-  `minBorrowRate × eligible × period / mbrnPrice`.
+### A4. Custody: why the acquisition contract should be the entrypoint but not the custodian
 
-The second option is self-adjusting but imports an oracle dependency. Either
-way, record the chosen assumption in KNOWN-BY-DESIGN.
+Owner direction (2026-10-02): deposits go through the acquisition contract itself, with no
+separate wrapper. Agreed for the **entry path**. Under A3' it must **not** take custody, for
+three reasons:
+
+1. **New-entrant exclusion bypass.** `seniorJoinedAtEpoch` is set only when it is 0
+   (`Transmuter.sol` `_creditTranche`, `if (seniorJoinedAtEpoch[asset][effRec] == 0)`). A pooled
+   custodian joins once. Every later depositor through it would then inherit the custodian's old
+   join epoch and claim senior refill for haircuts that predate them
+   (BAD_DEBT_WATERFALL §5.3 exclusion defeated).
+2. **Per-user semantics collapse onto one address.** These features are all keyed by the
+   Transmuter-level user, so with a custodian they would key on the contract:
+   - lender revenue points (`awardLenderRevenue(user, …)`)
+   - fee sacrifice
+   - affiliates
+   - exit intents
+
+   R2/R3 keep all of them per user.
+3. **Incumbents would have to exit to enroll.** That is a recycle, which forfeits under A3'.
+
+**Design.** The acquisition contract is a **router + observer**:
+- **Deposit:** `deposit(...)` pulls funds and calls `Transmuter.enterVault(recipient = user, …)`.
+  The user owns the shares, so all per-user semantics are preserved.
+- **Incumbents:** `enroll()` registers an existing position with no exit.
+- **Tracking:** the Transmuter fires one best-effort `onLpBalanceChange(user)` hook (try/catch,
+  as with the PointsSystem hooks) at **every** writer of a user's stake. By N14 that includes
+  increases as well as decreases:
+  - `enterVault` (`_creditTranche`)
+  - `exitVault`
+  - `drawForLiquidation`
+  - `repayUserDebt`
+  - `transferDepositOwnership` (both sides)
+  - `requestTrancheUpdate` (both legs)
+- **Size:** the hook's bytes must be measured against the Transmuter's −479 B from A1.
+
+**Pre-existing hole to close first.** `transferDepositOwnership` moves shares but **not**
+`userPrincipalBase`. Only `enterVault`, `exitVault`, `drawForLiquidation` and `repayUserDebt`
+write it. Any per-user CDT-value base used for accrual must therefore come from share value, or
+the transfer must move the base. Otherwise the sender keeps accruing on capital it gave away.
+
+### A5. Cost bound — RESOLVED in shape by R5
+
+`k · P_pt < r_b,min` (A3'). `P_pt` is the configured conversion price (R5). The numbers still
+open are `k`, `OPEN`/`CLOSE`, `MIN_WINDOW`, the TWAP window and `r_b,min`. `r_b,min` is the
+floor borrow rate the CDP can charge while the window is open. If no floor exists, the bound
+has to use the lowest configurable rate.
 
 ## 5. Lender revenue points — RESOLVED by R1–R3 (2026-10-02)
 
