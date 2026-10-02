@@ -47,7 +47,7 @@ DROPPED:  κ · 30d trailing window · T_BASE · declaredApr bounds · open fee 
 
 | ID | Task | Entry |
 |---|---|---|
-| **Q1** | Remove quadratic voting from all voting areas (Governance flag, Quint, §8 spec, skills) | `scripts/board.py tag Q1` |
+| **Q1** | Remove quadratic voting from all voting areas (Governance flag, Quint, §8 spec, skills). Why: the friction of splitting into many wallets is worth paying for attackers but not for defenders, so QV favours attackers | `scripts/board.py tag Q1` |
 
 ### Open defects (none block the merged spine)
 
@@ -99,7 +99,23 @@ chapter at the top. Every load-bearing claim carries a `file:line` or a URL.
 ## 2026-10-02 — 🟡 OPEN TASK Q1: remove quadratic voting from all voting areas
 
 **Owner ask (2026-10-02):** remove quadratic voting wherever it exists. Not
-started. Verified present (grep, this date):
+started.
+
+**Why (owner, 2026-10-02):** quadratic voting is supposed to protect us by
+making it a hassle for attackers to gain voting power, since they have to split
+their stake across many wallets (N wallets · √(x/N) = √(N·x) > √x). But that
+hassle doesn't fall on both sides equally. An attacker who wants to capture a
+vote has every reason to do the splitting, because the payoff is the captured
+decision. Defenders (honest, passive holders) have little reason to do the same
+splitting just to keep their weight. So the hassle mostly stops the side that
+doesn't care enough to deal with it. Defenders vote with one wallet, attackers
+with many, and attackers gain *relative* weight. The rule ends up making
+attacks easier, so drop it. Use linear weighting, with the 66% supermajority
+(`docs/TEMPLATE-VOTE-DESIGN.md:160,165`, which already recommended DROP) and
+weight based on capital at risk (§8) as the real defenses. Do not re-propose a
+sqrt/quadratic transform as an anti-whale or anti-sybil measure.
+
+Verified present (grep, this date):
 
 - **Live code** — `Governance.sol`: `quadratic_voting` config flag (`:106`),
   `_quadraticApply` (`:531-535`, `isqrt` when on) applied on submit (`:257`)
@@ -122,10 +138,6 @@ started. Verified present (grep, this date):
   `04-infrastructure.md:623,2068` (quadratic FV cost) — leave alone.
 - `MembraneMath.isqrt` (`contracts/lib/Math.sol:103-113`) — check for other
   callers before deleting; its only documented user is Governance.
-
-**Rationale already on record:** `docs/TEMPLATE-VOTE-DESIGN.md:160,165` —
-sqrt *rewards* the whale it targets (N wallets · √x > √(N·x)); linear + 66%
-supermajority does the real work.
 
 **Gates this touches:** `.sol` + `.qnt` change ⇒ spec sync + SPEC_MAP row
 (membrane-change-control); `Config` struct change ⇒ every literal in tests and
