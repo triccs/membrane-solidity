@@ -21,3 +21,5 @@ tools/sensory/.run.lock
 out-morpho/
 cache-morpho/
 snapshots/
+.claude/skills/*/scripts/__pycache__/
+.agents/skills/*/scripts/__pycache__/
