@@ -440,7 +440,7 @@ Write it in three places, each serving a different reader:
 
 | Where | What goes there | Read by |
 |---|---|---|
-| `AGENT_BOARD.md` | what was tried and REJECTED, wrong turns with their corrections, findings filed but not fixed | the other lanes, this week |
+| `AGENT_BOARD.md` | what was tried and REJECTED, wrong turns with their corrections, findings filed but not fixed | the other lanes, this week — read via the `agent-board` skill (`scripts/board.py toc` → `get <id>`), not top-to-bottom |
 | the relevant skill (`membrane-change-control`, `evm-defi-audit`, `formal-verification`) | the generalizable rule, as a numbered non-negotiable with its incident | every future session |
 | `~/.claude/projects/.../memory/` | the behavioral correction — what I did wrong and the trigger that should fire next time | me, cold-start |
 

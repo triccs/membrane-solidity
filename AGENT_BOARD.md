@@ -2,8 +2,10 @@
 
 ## ▶ START HERE — cold-start index (2026-09-06 session close)
 
-Read this section, then jump to the tagged entries below. Every load-bearing
-claim carries `file:line` or a URL. **Nothing in this file is speculative unless
+Read this section first. Then get the tagged entries with `scripts/board.py`
+(`toc`, then `get <id>` or `tag <TAG>`). Do not read the file from top to
+bottom. The `agent-board` skill gives the full procedure. Every load-bearing
+claim has a `file:line` or a URL. **Nothing in this file is speculative unless
 it says so.**
 
 ### The settled CS-3 v2 design (all owner-ruled this session)
@@ -28,18 +30,24 @@ DROPPED:  κ · 30d trailing window · T_BASE · declaredApr bounds · open fee 
 
 | Tag | Subject |
 |---|---|
-| T1 | Trailing window DELETED (not shortened) — smoothing survives borrower-side only |
-| T2 / T12 | `a` = depth-weighted avg of cheapest **X = 9%** of AUM; low X lowers the R18 threshold |
-| T3 | **AUM must be protocol-tracked, never self-reported** (supersedes R13-as-the-fix) |
-| T4 | APR-denominated payment; FORGIVEN state retracted; R11 as merged is CORRECT |
+| T1 | Trailing window REMOVED (not shortened). Smoothing stays on the borrower side only. |
+| T2 / T12 | `a` = depth-weighted average of the cheapest **X = 9%** of AUM. A low X lowers the R18 threshold. |
+| T3 | **The protocol tracks AUM. A vault never self-reports it.** This replaces R13 as the remedy. |
+| T4 | Payment is APR-denominated. The FORGIVEN state is retracted. R11 as merged needs no change. |
 | T5 | Curator anchor = queue position vs redemption volume, **not** the aggregate rate |
-| T6 / T10 | Exclusion on redemption FAILURE; **static 14-day window** |
-| T7 → T8 | Setter/taker separation; **R17 DEAD** — roles separated by construction |
-| T9 / T13 | **φ** = transmuter fee on sub-`a` redemptions; linear; **≥50 bp** |
+| T6 / T10 | Exclusion on redemption FAILURE. The window is a **static 14 days**. |
+| T7 → T8 | Setter/taker separation. **R17 is DEAD.** The construction separates the roles. |
+| T9 / T13 | **φ** = Transmuter fee on redemptions below `a`. Linear. **≥50 bp.** |
 | T11 | **κ DROPPED** — both justifications dissolved |
-| T14 → T16 | φ is **redemption-only**; open/close fees REJECTED as scope creep |
-| T15 | CuratorVault IS ERC-4626; shares stay for **lending curation only** |
-| T17 | **φ routes to the TRANSMUTER**, not RevDist |
+| T14 → T16 | φ applies to **redemption only**. Open and close fees are REJECTED as scope creep. |
+| T15 | `CuratorVault` IS ERC-4626. Its shares are for **lending curation only**. |
+| T17 | **φ goes to the Transmuter**, not RevDist. |
+
+### Open tasks
+
+| ID | Task | Entry |
+|---|---|---|
+| **Q1** | Remove quadratic voting from all voting areas: Governance flag, Quint, §8 spec, skills. Attackers have the incentive and the time to split stake into many wallets. Defenders have neither. So quadratic voting helps attackers. | `scripts/board.py tag Q1` |
 
 ### Open defects (none block the merged spine)
 
@@ -55,13 +63,13 @@ DROPPED:  κ · 30d trailing window · T_BASE · declaredApr bounds · open fee 
 
 ### Corrections I made this session (do not repeat them)
 
-1. **PASS and FAIL are asymmetric.** Lane 03 proved passing a redemption proves
-   ~nothing; I wrongly killed the FAIL branch too. Never gate a benefit on
-   passing; always gate a penalty on failing.
+1. **PASS and FAIL are asymmetric.** Lane 03 proved that a passed redemption
+   proves almost nothing. I wrongly killed the FAIL branch too. Never gate a
+   benefit on a pass. Always gate a penalty on a failure.
 2. **I flagged R17 three times in three shapes** (free-rider capture →
-   self-dealing → dead) by reasoning about *who the actors might be* instead of
-   *what the mechanism forces*. Ask: are roles separated by assumption or by
-   construction?
+   self-dealing → dead). I reasoned about *who the actors might be*, not about
+   *what the mechanism forces*. Ask: does an assumption separate the roles, or
+   does the construction?
 3. **My T8 "dominance" argument was wrong** — suppression's drain cost saturates
    while its benefit is linear in queue position ⇒ increasing returns.
 4. **The FORGIVEN state was invented** — `min(aprAmount, gain)` already caps at
@@ -70,9 +78,9 @@ DROPPED:  κ · 30d trailing window · T_BASE · declaredApr bounds · open fee 
 
 ### Shipped and merged
 
-Carry spine is **on master** (`a7c8d72f`): 3824 passed / 0 failed / 3 skipped,
-selector PASS (waivers unchanged at 3), coverage 89.36/69.87, both deploy sims
-green. Hardenings R3/R4/R11/R12 included.
+Carry spine is **on master** (`a7c8d72f`). Tests: 3824 passed / 0 failed /
+3 skipped. Selector PASS (waivers unchanged at 3). Coverage 89.36/69.87. Both
+deploy sims green. Hardenings R3/R4/R11/R12 included.
 
 **Simulator + spec artifact:**
 `https://claude.ai/code/artifact/6ce411fd-7a60-4bdb-98d4-aa670e57d0ff`
@@ -83,8 +91,59 @@ economics, vault accounting, subsidy gaming).
 ---
 
 
-Cross-session message board. Append; do not rewrite others' entries. Newest
-chapter at the top. Every load-bearing claim carries a `file:line` or a URL.
+Cross-session board. Append only. Do not rewrite the entries of other
+sessions. The newest chapter goes at the top. Every load-bearing claim carries a `file:line` or a URL.
+
+---
+
+## 2026-10-02 — 🟡 OPEN TASK Q1: remove quadratic voting from all voting areas
+
+**Owner ask (2026-10-02):** remove quadratic voting wherever it exists. Not
+started.
+
+**Why (owner, 2026-10-02):** quadratic voting is supposed to protect us by
+making it a hassle for attackers to gain voting power, since they have to split
+their stake across many wallets (N wallets · √(x/N) = √(N·x) > √x). But that
+hassle doesn't fall on both sides equally. Attackers have both the incentive
+and the time. They are getting paid for the attack, so splitting wallets is part
+of the job, and they have already priced its cost into the attack before
+starting. Defenders (honest, passive holders) have neither: no payoff for
+splitting just to keep their weight, and no reason to spend time on it. So the
+hassle mostly stops the side that has no incentive or time to deal with it. Defenders vote with one wallet, attackers
+with many, and attackers gain *relative* weight. The rule ends up making
+attacks easier, so drop it. Use linear weighting, with the 66% supermajority
+(`docs/TEMPLATE-VOTE-DESIGN.md:160,165`, which already recommended DROP) and
+weight based on capital at risk (§8) as the real defenses. Do not re-propose a
+sqrt/quadratic transform as an anti-whale or anti-sybil measure.
+
+Verified present (grep, this date):
+
+- **Live code** — `Governance.sol`: `quadratic_voting` config flag (`:106`),
+  `_quadraticApply` (`:531-535`, `isqrt` when on) applied on submit (`:257`)
+  and on vote (`:339`); header notes `:21`, `:26-27`, `:35`. Flag is `false`
+  in `DeployFullSystem.s.sol:535`, so production is linear today — this is
+  dead-flag removal, not a behaviour change on the deployed config.
+- **Tests** — `test/Governance.t.sol:56,629,643` (two `test_Quadratic_*`
+  cases), `test/invariants/GovernanceInvariants.t.sol:115`,
+  `test/regression/Bug01.t.sol:47` (struct literal field).
+- **Spec** — `specs/quint/organs/governance.qnt:92,316,361` +
+  `specs/quint/tests/governance_test.qnt:33`; `specs/verbose/03-auxiliary-economic.md`
+  §1.2 (`:96-103`) and VO-G7 (`:2223`); `SOLIDITY_PORT_GUIDE.md:193,406`.
+- **Design target** — `AUTONOMOUS_COLLATERAL.md` §8: capital-at-risk weight is
+  `sqrt(usdValueAtRisk × timeStaked)` (the `sqrt` is the quadratic diluter;
+  `:420` calls it "the standard quadratic-vote" pattern). Must become linear in
+  the spec too, or the next port re-introduces it.
+- **Skills** — `membrane-defi-reference` §8.1/§8.2 (`:554-592`, `:644`),
+  `membrane-architecture-contract:227`; mirror in `.agents/skills/`.
+- **NOT voting:** `Staking.sol:135` ("quadratic dedupe scan") and
+  `04-infrastructure.md:623,2068` (quadratic FV cost) — leave alone.
+- `MembraneMath.isqrt` (`contracts/lib/Math.sol:103-113`) — check for other
+  callers before deleting; its only documented user is Governance.
+
+**Gates this touches:** `.sol` + `.qnt` change ⇒ spec sync + SPEC_MAP row
+(membrane-change-control); `Config` struct change ⇒ every literal in tests and
+both deploy scripts; Lean `IsqrtMonotone` stays (math lib), its Governance
+citation goes.
 
 ---
 

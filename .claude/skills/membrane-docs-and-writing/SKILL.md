@@ -116,6 +116,12 @@ gate), you satisfy it — you never edit the doc to make the gate pass. See
 
 Match these exactly — the docs read as one voice and tools grep for these shapes.
 
+**One name per thing.** `docs/GLOSSARY.md` is the canonical-term list (e.g.
+`CuratorVault`, never "curator vault"; Transmuter, never "PSM"). Agent-facing
+text — QA'd skills and the board's START HERE — is also held to ASD-STE100
+structural rules by `scripts/check-ste.py` (CI); use the `asd-ste100` skill to
+rewrite. Add a row to the glossary when you introduce a term.
+
 | Convention | Rule | Real example (verified) |
 |---|---|---|
 | **file:line citations** | Every substantive claim, even in prose, carries a `file:line` or `file:line-range`. Prefer stable anchors (function name, doc §N) over raw line numbers in the churny files (`Cdp.sol`, `Transmuter.sol`, `LiquidationEngine.sol`, `LtvDisco.sol`, `RevenueDistributor.sol`). | "`Staking.sol:402-416` computes `claimed`, advances `lastIdx`, emits, but performs **no** transfer" (`01-FINDINGS.md:11-15`). |
