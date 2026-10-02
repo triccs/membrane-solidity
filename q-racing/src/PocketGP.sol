@@ -593,11 +593,16 @@ contract PocketGP {
         (, fin,) = engine.runRace(player, ids, tiers[tierIdx].trackId, cfg);
     }
 
-    /// Informed opt-out of graduation: continued training past convergence
-    /// measurably DESTROYS an NN brain (OPT E, research/neural-brain-v1.md)
-    /// — resuming re-opens the tap at the player's own risk.
+    /// Graduation is FINAL for NN brains (2026-10-02, design-vs-implementation
+    /// audit #5; training-levers.md: post-graduation training is "hard-blocked,
+    /// never player-exposed"): continued training past convergence measurably
+    /// DESTROYS an NN brain (OPT E, research/neural-brain-v1.md), and
+    /// WorldCampaign.budFromPet copies the pet's CURRENT brain, so a retrained
+    /// Genesis starter would poison every later W1 root. The flag only ever
+    /// gated NN kinds, so this is now a no-op for tabular pets.
     function resumeTraining(uint256 id) external {
         _own(id);
+        if (engine.brainKind(id) != 0 && graduated[id]) revert PetGraduated();
         delete graduated[id];
     }
 

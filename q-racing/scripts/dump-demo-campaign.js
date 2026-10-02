@@ -69,8 +69,9 @@ const hex = (u8) => Array.from(u8).map(b => b.toString(16).padStart(2, '0')).joi
         const [pp] = await ethCall(WC, '9bd0d15c', ['uint32', 'uint256'], [w, i], ['uint256[]']);
         pools.push(pp.map(unpack));
       }
-      [prereqs] = await ethCall(WC, '3012de6c', ['uint32'], [w], ['uint64[]']);
-      prereqs = prereqs.map(Number);
+      // prereqsOf was dropped (EIP-170, 2026-10-02): every shipped curriculum is
+      // linear (setCurriculum with an empty mask) == the demo's default
+      prereqs = rungs.map((_, i) => (1 << i) - 1);
       pools.flat().forEach(e => trackIds.add(e.id));
     }
     if (Number(trialDraws) > 0) {
@@ -78,8 +79,13 @@ const hex = (u8) => Array.from(u8).map(b => b.toString(16).padStart(2, '0')).joi
       trialPool = tp.map(unpack);
       trialPool.forEach(e => trackIds.add(e.id));
     }
+    // cumulative skill (2026-10-02): lineageOf(0, w, 0) carries the world's
+    // priorEvery / retainRaces / allowed sources
+    const li = await ethCall(WC, '89f176ca', ['address', 'uint32', 'uint8'], ['0x0000000000000000000000000000000000000000', w, 0],
+      ['uint64', 'uint64', 'uint8', 'uint8', 'uint64', 'bool', 'uint16']);
+    const retention = Number(li[3]) > 0 ? [Number(li[2]), Number(li[3])] : null;
     worlds.push({ id: w, rungs: rungs.map(Number), trial: Number(trial), rootable, live, bar, dnf, maxTicks, mode: m, daily,
-      gate: Number(gate[0]) > 0 ? gate.map(Number) : null, pools, prereqs, trialPool,
+      gate: Number(gate[0]) > 0 ? gate.map(Number) : null, pools, prereqs, trialPool, retention, sources: Number(li[4]),
       trialMult: Number(trialMult), trialNeed: Number(trialNeed), promoteTo: Number(promoteTo), trainMask: Number(trainMask) });
     rungs.forEach(t => trackIds.add(Number(t))); trackIds.add(Number(trial));
   }

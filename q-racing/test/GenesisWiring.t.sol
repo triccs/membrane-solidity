@@ -157,10 +157,11 @@ contract GenesisWiringTest is Test {
         assertTrue(game.graduated(id), "certified-stock NN starter is born frozen (finding #18/#19)");
         vm.expectRevert(PocketGP.PetGraduated.selector);
         game.train(id, 0);
-        // informed opt-out still exists
+        // no opt-out (2026-10-02, design audit #5): a retrained starter would
+        // poison every later W1 bud (budFromPet copies the current brain)
+        vm.expectRevert(PocketGP.PetGraduated.selector);
         game.resumeTraining(id);
-        game.train(id, 0);
-        assertEq(game.getPetByToken(id).trainRaces, 1);
+        assertTrue(game.graduated(id));
     }
 
     function test_genesisPet_tabularStarterTrainsCooled() public {

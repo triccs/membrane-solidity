@@ -252,7 +252,7 @@ const DEMO_EXT = (() => {
   // ================================================== phase 2: the campaign
   // WorldCampaign + MirrorChapter + WorldLoops on ENGINE.chain, over the
   // snapshotted content (CAMPAIGN_DATA). Every constant mirrors the Solidity.
-  const WC_SLOTS = 9, WC_MUTATE = 15, TRIAL_RACES = 8, TRIAL_EPS = 4, TRAIN_CAP = 16;
+  const WC_SLOTS = 9, WC_MUTATE = 15, TRIAL_RACES = 8, TRIAL_EPS = 4, TRAIN_CAP = 16, PROBE_DUE = 16;
   const NN_ALPHA = 6250, TAB_ALPHA = 100000;
   const MC_CARD_BLOCK = 8, MC_EXAM_RACES = 8, MC_EXAM_EPS = 4, MC_EXAM_DNF = 100;
   const WL_EVAL_EPS = 4, WL_GHOST_EPS = 3, WL_MAX_STAKE = 500, WL_DAILY_REWARD = 40;
@@ -263,6 +263,8 @@ const DEMO_EXT = (() => {
     wcBudFromPet: 'd382f0c3', wcBudFromBud: '80b25727', wcDeleteBud: '80012326', wcTrain: 'e540548b', wcTrial: '72b6c4e3',
     // the probe-gated curriculum (2026-09-30)
     wcGateInfo: 'cc6cf5c7', wcRungState: '345636b0', wcProbe: '43bd1609', wcProbePoolOf: '9bd0d15c', wcTrialPoolOf: '45aef2f5', wcPrereqsOf: '3012de6c',
+    // the Trial lock, lineage retention, the stop rule (owner rulings 2026-10-02)
+    wcLineageOf: '89f176ca', wcRetain: '75c8ebb2',
     mcCount: 'a9d1225c', mcInfo: '9cfe903b', mcWorld: 'aacaf6a0', mcRaces: 'c89d04e6', mcPassed: '8b789171',
     mcTrain: '16c1f932', mcPass: '5d9c2efe',
     wlToday: 'b74e452b', wlDailyReward: '87fbee32', wlDailyLive: '025ff433', wlDailyClaimed: '345f700d',
@@ -274,6 +276,7 @@ const DEMO_EXT = (() => {
     budded: '0x551567564a1bb458232c18a78ced7f2cf158fbe3d1121e1bca40021bd73da1aa',
     trial: '0x5078e59b17c7cdd1e20bfa790e59af21c9ef36129bfb58dee06d089aee2938c8',
     probe: '0xf46d7d5785e431d285210d9c19dbbf8042e6577f73eed1e8b1c797fe0146c318',
+    retain: '0xa38c6ef409521da036fa22421534d02cbcebb9a1b32db50df824a902705cd13d',
     dailyRun: '0xceabae86fa4fe0d2791518ca3aaba1c0efd943f73bb8132acd5095930b8e5dac',
     ghostSettled: '0xbf33ab4e524a57c41c572e513c6de2ae45c8b77df88aa3714d4d7f678585dd92',
     chapterPassed: '0x565dd9f185d27a54c408363dc898e0ce9baad3fae09aadcb2c625ad7cf5b41d5',
@@ -337,7 +340,7 @@ const DEMO_EXT = (() => {
     B.CHAIN.breedBrains(big(parentCarId), big(parentCarId), big(childId), seed >>> 0, WC_MUTATE, 100);
     persistBrain(childId);
   }
-  function wcBud(w, slot, parentCarId, seed, fromPet) {
+  function wcBud(w, slot, parentCarId, seed, fromPet, lineage) {
     w = num(w); slot = num(slot);
     if (slot >= WC_SLOTS) throw new Error('BadSlot');
     pullUsdc(B.ADDR.worldCampaign, BUD_FEE);
@@ -349,7 +352,8 @@ const DEMO_EXT = (() => {
     const W0 = world(w), pk = B.CHAIN.getNNBrain(childId).kind;
     if (W0 && W0.promoteTo && W0.promoteTo > pk && pk === 2) { B.CHAIN.promoteBrain(childId, childId, seed >>> 0); persistBrain(childId); }
     const prev = bud(w, slot);
-    st.buds[w][slot] = { exists: true, certified: false, races: 0, trials: 0, walk: seed >>> 0, graduated: 0, probes: 0 };
+    st.buds[w][slot] = { exists: true, certified: false, races: 0, trials: 0, walk: seed >>> 0, graduated: 0, probes: 0,
+      lineage: lineage || 0, retained: 0, sinceProbe: 0, lastRung: 0 };
     const log = { address: B.ADDR.worldCampaign, topics: [TOPICS.budded, padAddr(B.DEMO_ADDR), pad32(w)],
       args: [slot, childId, big(parentCarId), !!(prev && prev.exists)] };
     emit(log.address, log.topics, { args: log.args });
@@ -365,6 +369,10 @@ const DEMO_EXT = (() => {
     if (G) {   // THE GATE: graduated rungs are locked; prerequisites must graduate first
       if ((grad >> rungIdx) & 1) throw new Error('RungGraduated');
       const pre = prereqOf(W, rungIdx); if ((grad & pre) !== pre) throw new Error('RungLocked');
+      // THE STOP RULE: probe the rung every PROBE_DUE races (and before switching rungs)
+      const since = b.sinceProbe || 0;
+      if ((since !== 0 && (b.lastRung || 0) !== rungIdx) || since + n > PROBE_DUE) throw new Error('ProbeDue');
+      b.sinceProbe = since + n; b.lastRung = rungIdx;
     }
     const id = budCarId(B.DEMO_ADDR, w, slot), kind = B.CHAIN.getNNBrain(id).kind, m = modeObj(W.mode);
     const grads = popcount(grad);
@@ -375,10 +383,13 @@ const DEMO_EXT = (() => {
         nnExtInputs: kind !== 0, seed: (b.walk + life * 137) >>> 0 };
       cfg = K().applyMode(cfg, m);
       let trk = W.rungs[rungIdx];
-      if (G && grads) {   // REHEARSAL 1 in rehearseEvery + the halved alpha
-        if (G.rehearse && life % G.rehearse === G.rehearse - 1) trk = W.rungs[kthBit(grad, Math.floor(life / G.rehearse) % grads)];
-        if (kind !== 0 && G.alphaAfter) cfg.alphaPpm = G.alphaAfter;
+      const pe = retentionOf(W)[0];
+      if (G && grads && G.rehearse && life % G.rehearse === G.rehearse - 1) {   // REHEARSAL 1 in rehearseEvery
+        trk = W.rungs[kthBit(grad, Math.floor(life / G.rehearse) % grads)];
+      } else if (pe && b.lineage && life % pe === 0) {   // LINEAGE REHEARSAL (WorldCampaign._priorTrack)
+        trk = priorTrack(b.lineage, Math.floor(life / pe));
       }
+      if (G && grads && kind !== 0 && G.alphaAfter) cfg.alphaPpm = G.alphaAfter;   // the halved alpha
       if (kind >= 3) cfg.nnTrainMask = W.trainMask || 0;
       race([id], trk, cfg);
     }
@@ -393,6 +404,54 @@ const DEMO_EXT = (() => {
   const popcount = (x) => { let c = 0; for (; x; x &= x - 1) c++; return c; };
   const kthBit = (mask, k) => { for (let i = 0; ; i++) if ((mask >> i) & 1) { if (k === 0) return i; k--; } };
   const barTicks = (opt, mult) => Math.floor((opt * mult + 9999) / 10000);
+  // cumulative skill (WorldCampaign.setRetention / setSources): [priorEvery, retainRaces], allowed sources
+  const retentionOf = (W) => (W && W.retention ? W.retention : [0, 0]);
+  const bitList = (m) => { const o = []; for (let i = 0; i < 64 && m; i++) if (Math.floor(m / 2 ** i) % 2) o.push(i); return o; };
+  function priorTrack(lin, k) {   // the k-th lesson over every lineage world's rungs, worlds in id order
+    const ws = bitList(lin).map(world);
+    const tot = ws.reduce((a, W) => a + W.rungs.length, 0);
+    k %= tot;
+    for (const W of ws) { if (k < W.rungs.length) return W.rungs[k]; k -= W.rungs.length; }
+  }
+  const allMask = (W) => 2 ** W.rungs.length - 1;
+  function trialOpen(W, b) {   // THE TRIAL LOCK
+    if (!gateOf(W)) return true;
+    if ((b.graduated || 0) !== allMask(W)) return false;
+    return !retentionOf(W)[1] || bitList(b.lineage || 0).every(x => bitList(b.retained || 0).includes(x));
+  }
+  function lineageOf(W, b) {
+    const r = retentionOf(W);
+    return [big(b ? b.lineage || 0 : 0), big(b ? b.retained || 0 : 0), r[0], r[1], big((W && W.sources) || 0), b && W ? trialOpen(W, b) : !gateOf(W), b ? b.sinceProbe || 0 : 0];
+  }
+  /// WorldCampaign.retain: eval-only races on fresh draws of a lineage world's
+  /// probe pools, each within that world's probe bar (capped at it).
+  function wcRetain(w, slot, prior) {
+    w = num(w); slot = num(slot); prior = num(prior);
+    const b = bud(w, slot); if (!b || !b.exists) throw new Error('NoBud');
+    const W = world(w), n = retentionOf(W)[1]; if (!n) throw new Error('NotGated');
+    if (!bitList(b.lineage || 0).includes(prior)) throw new Error('BadWorld');
+    const P = world(prior), PG = gateOf(P);
+    const seedBase = Number(kec([['str', 'WC.retain'], ['addr', B.DEMO_ADDR], ['u32', w], ['u8', slot], ['u32', prior], ['u32', b.probes || 0]]) & 0xFFFFFFFFn);
+    b.probes = (b.probes || 0) + 1;
+    const id = budCarId(B.DEMO_ADDR, w, slot), kind = B.CHAIN.getNNBrain(id).kind, m = modeObj(P.mode);
+    const steps = [], bars = [];
+    let passed = true;
+    for (let k = 0; k < n && passed; k++) {
+      const pool = P.pools[(seedBase + k) % P.rungs.length], e = pool[(Math.floor(seedBase / 256) + k) % pool.length];
+      const bar = barTicks(e.opt, PG.probeMult);
+      let cfg = { raceEps: [PG.probeEps], maxTicks: bar, nnExtInputs: kind !== 0, seed: (seedBase + 7919 * (k + 1)) >>> 0 };
+      cfg = K().applyMode(cfg, m);
+      const res = race([id], e.id, cfg);
+      const st = res.subjectFinished ? res.subjectSteps : 0;
+      steps.push(st); bars.push(bar);
+      passed = st !== 0 && st <= bar;
+    }
+    let recorded = false;
+    if (passed && !b.certified && (b.graduated || 0) === allMask(W)) { b.retained = (b.retained || 0) + (bitList(b.retained || 0).includes(prior) ? 0 : 2 ** prior); recorded = true; }
+    const log = { address: B.ADDR.worldCampaign, topics: [TOPICS.retain, padAddr(B.DEMO_ADDR), pad32(w)], args: [slot, prior, passed, recorded, steps, bars] };
+    emit(log.address, log.topics, { args: log.args });
+    return { status: '0x1', logs: [log] };
+  }
   function rungState(W, b) {
     const grad = (b && b.graduated) || 0; let trainable = 0;
     for (let i = 0; i < W.rungs.length; i++) { const pre = prereqOf(W, i); if (!((grad >> i) & 1) && (grad & pre) === pre) trainable |= (1 << i); }
@@ -405,6 +464,7 @@ const DEMO_EXT = (() => {
     if (rungIdx >= W.rungs.length) throw new Error('BadWorld');
     const seedBase = Number(kec([['str', 'WC.probe'], ['addr', B.DEMO_ADDR], ['u32', w], ['u8', slot], ['u256', rungIdx], ['u32', b.probes || 0]]) & 0xFFFFFFFFn);
     b.probes = (b.probes || 0) + 1;
+    if ((b.lastRung || 0) === rungIdx) b.sinceProbe = 0;   // the stop rule: the rung was probed
     const grad = b.graduated || 0, others = grad & ~(1 << rungIdx), cnt = popcount(others);
     const total = G.probeRaces + (cnt ? G.reviewRaces : 0);
     const id = budCarId(B.DEMO_ADDR, w, slot), kind = B.CHAIN.getNNBrain(id).kind, m = modeObj(W.mode);
@@ -434,6 +494,7 @@ const DEMO_EXT = (() => {
     w = num(w); slot = num(slot);
     const b = bud(w, slot); if (!b || !b.exists) throw new Error('NoBud');
     const W = world(w), m = modeObj(W.mode);
+    if (!trialOpen(W, b)) throw new Error('TrialLocked');
     const id = budCarId(B.DEMO_ADDR, w, slot), kind = B.CHAIN.getNNBrain(id).kind;
     const ev = m.winCondition === 2;
     const seedBase = Number(kec([['str', 'WC.trial'], ['addr', B.DEMO_ADDR], ['u32', w], ['u8', slot], ['u32', b.trials]]) & 0xFFFFFFFFn);
@@ -472,6 +533,7 @@ const DEMO_EXT = (() => {
     if (n === 0 || n > TRAIN_CAP) throw new Error('TooManyRaces');
     if (pairIdx + 1 >= ch.pairsA.length) throw new Error('BadPair');
     const b = bud(w, slot); if (!b || !b.exists) throw new Error('NoBud');
+    if (gateOf(world(w))) throw new Error('GatedWorld');   // M5 retired on gated worlds (2026-10-02)
     if (b.certified) throw new Error('BudIsCertified');
     const pr = mcProg(c, w, slot), id = budCarId(B.DEMO_ADDR, w, slot), kind = B.CHAIN.getNNBrain(id).kind;
     const walk = Number(kec([['str', 'MC.walk'], ['addr', B.DEMO_ADDR], ['u32', c], ['u32', w], ['u8', slot], ['u32', (wcState().gen[w] || {})[slot] || 0]]) & 0xFFFFFFFFn);
@@ -751,6 +813,10 @@ const DEMO_EXT = (() => {
         case WSEL.wcProbePoolOf: { const W = world(args[0]); const p = W && W.pools ? W.pools[num(args[1])] || [] : []; return [p.map(e => (big(e.id) << 16n) | big(e.opt))]; }
         case WSEL.wcTrialPoolOf: { const W = world(args[0]); return [((W && W.trialPool) || []).map(e => (big(e.id) << 16n) | big(e.opt))]; }
         case WSEL.wcPrereqsOf: { const W = world(args[0]); return [W ? W.rungs.map((_, i) => big(prereqOf(W, i))) : []]; }
+        case WSEL.wcLineageOf: {
+          const W = world(args[1]); const b = lc(args[0]) === lc(B.DEMO_ADDR) ? bud(num(args[1]), num(args[2])) : null;
+          return lineageOf(W, b && b.exists ? b : null);
+        }
       }
     }
     if (to === A.mirrorChapter) {
@@ -804,12 +870,16 @@ const DEMO_EXT = (() => {
           const src = bud(num(args[2]), num(args[3]));
           if (!src || !src.exists) throw new Error('NoBud');
           if (!src.certified) throw new Error('SourceNotCertified');
-          return wcBud(args[0], args[1], budCarId(B.DEMO_ADDR, num(args[2]), num(args[3])), num(args[4]), false);
+          const W0 = world(args[0]), sw = num(args[2]);
+          if (W0 && W0.sources && !bitList(W0.sources).includes(sw)) throw new Error('SourceNotAllowed');
+          const lin = (src.lineage || 0) + (gateOf(world(sw)) && !bitList(src.lineage || 0).includes(sw) ? 2 ** sw : 0);
+          return wcBud(args[0], args[1], budCarId(B.DEMO_ADDR, sw, num(args[3])), num(args[4]), false, lin);
         }
         case WSEL.wcDeleteBud: { const b = bud(num(args[0]), num(args[1])); if (!b || !b.exists) throw new Error('NoBud'); delete wcState().buds[num(args[0])][num(args[1])]; return { status: '0x1' }; }
         case WSEL.wcTrain: return wcTrain(args[0], args[1], args[2], args[3]);
         case WSEL.wcTrial: return wcTrial(args[0], args[1]);
         case WSEL.wcProbe: return wcProbe(args[0], args[1], args[2]);
+        case WSEL.wcRetain: return wcRetain(args[0], args[1], args[2]);
       }
     }
     if (to === A.mirrorChapter) {

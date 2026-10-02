@@ -67,8 +67,7 @@ contract RegisterWorldsTest is Test {
         assertEq(need, 7);
         uint256[] memory trial = wc.trialPoolOf(r.world1Id);
         assertEq(trial[0] >> 16, trialTrack, "legacy trialTrack field = the pool's first draw");
-        uint64[] memory pre = wc.prereqsOf(r.world1Id);
-        for (uint256 i; i < 4; i++) assertEq(pre[i], uint64((1 << i) - 1), "linear prerequisites");
+        // linear prerequisites (empty mask): pinned by WorldCampaignGate (RungLocked / rungState)
         uint256[4] memory sizes = [uint256(5), 8, 8, 8]; // J1 has only 6 layouts, one is the rung
         for (uint256 i; i < 4; i++) {
             uint256[] memory pool = wc.probePoolOf(r.world1Id, i);
