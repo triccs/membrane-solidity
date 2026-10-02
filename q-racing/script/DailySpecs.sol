@@ -68,9 +68,9 @@ library DailySpecs {
     }
 
     function movementFamily() internal pure returns (DailyMazeSpec memory) { return _fam(1, 0); }  // W1 flow (Trial kind)
-    function venturiFamily() internal pure returns (DailyMazeSpec memory) { return _fam(2, 0); }   // venturi ring (venturiTiles)
-    function jumpingFamily() internal pure returns (DailyMazeSpec memory) { return _fam(3, 40); }  // hurdle flow (HTRIAL kind), W3 ticks
-    function shootingFamily() internal pure returns (DailyMazeSpec memory) { return _fam(4, 40); } // crate flow (CTRIAL kind), W4 ticks
+    function venturiFamily() internal pure returns (DailyMazeSpec memory) { return _fam(2, 0); }   // W2 SPEED Trial family (KIND_STRIAL, 2026-10-02)
+    function jumpingFamily() internal pure returns (DailyMazeSpec memory) { return _fam(3, 40); }  // W3 v2 hurdle family (KIND_HTRIAL2), W3 ticks
+    function shootingFamily() internal pure returns (DailyMazeSpec memory) { return _fam(4, 40); } // W4 v2 crate family (KIND_CTRIAL2), W4 ticks
     function deliveryFamily() internal pure returns (DailyMazeSpec memory) { return _fam(5, 60); } // lane ladder
     function farmFamily() internal pure returns (DailyMazeSpec memory) { return _fam(6, 30); }     // plot-lane field
 

@@ -52,6 +52,23 @@ library FlowTracks {
     uint8 internal constant KIND_CJ1 = 8; // one fast-lane crate junction
     uint8 internal constant KIND_CW = 9; // two crate-wall junctions
     uint8 internal constant KIND_CTRIAL = 10; // lead-in + one crate / crate-wall junction
+    // ---- 2026-10-02 (owner rulings: W2 real speed skills, W3/W4 must-use verbs, wider
+    // generators; research/campaign-trials.md §9-§11). Same keccak program stream and
+    // painter; new junction textures (5 boost/fast, 6 boost/road, 8 fast/goo, 10 a
+    // crate row across road/goo lanes) and OBSTACLE CELLS in runs, jogs and the lead-in.
+    // W2 SPEED: every draw is a lead-in + flow junctions (+ maybe a jog).
+    uint8 internal constant KIND_SBOOST = 11; // 1-2 boost-lane junctions (boost vs fast / boost vs road)
+    uint8 internal constant KIND_SSLICK = 12; // 2 fast-vs-goo junctions (odd strides)
+    uint8 internal constant KIND_STRIAL = 13; // lead-in, 3-4 junctions: 2 boost (one boost-vs-road 13) + 1 slick, 1-2 jogs
+    // W3 JUMP v2 (hurdles span the route: no detour), W4 SHOOT v2 (crates span the route).
+    uint8 internal constant KIND_HRUN = 14; // a vertical run with 1-2 hurdles (down jumps)
+    uint8 internal constant KIND_HJUNC = 15; // 1-2 segments: hurdle-row junctions / hurdle runs (down)
+    uint8 internal constant KIND_HJOG = 16; // lead-in hurdle + a jog with 1-2 hurdles (EAST jumps)
+    uint8 internal constant KIND_HTRIAL2 = 17; // lead-in (+hurdle) + an east and a down hurdle segment
+    uint8 internal constant KIND_CRUN = 18; // a vertical run with 1-2 crates
+    uint8 internal constant KIND_CJUNC = 19; // 1-2 segments: crate-row junctions / crate runs (down shots)
+    uint8 internal constant KIND_CJOG = 20; // lead-in crate + a jog with 1-2 crates (EAST shots)
+    uint8 internal constant KIND_CTRIAL2 = 21; // lead-in (+crate) + an east and a down crate segment
 
     uint8 internal constant OP_J = 1;
     uint8 internal constant OP_JOG = 2;
@@ -65,14 +82,17 @@ library FlowTracks {
     uint8 internal constant FINISH = 0x14;
     uint8 internal constant HURDLE = 0xE0;
     uint8 internal constant CRATE = 0xF0;
+    uint8 internal constant BOOST = 0x30;
 
     struct Prog {
         uint8 lead;
         uint8 n;
         uint8[24] op;
         uint8[24] a; // stride / jog k / run d
-        uint8[24] b; // fast-west flag
-        uint8[24] c; // texture
+        uint8[24] b; // fast-west flag (J) / first obstacle offset (jog j, run i; 0 = none)
+        uint8[24] c; // texture (J) / second obstacle offset (jog, run; 0 = none)
+        uint8 leadOb; // lead-in obstacle column (0 = none), row 1
+        uint8 obByte; // the obstacle tile of this draw (HURDLE / CRATE)
     }
 
     function kindName(uint8 kind) internal pure returns (string memory) {
@@ -86,7 +106,18 @@ library FlowTracks {
         if (kind == KIND_HTRIAL) return "htrial";
         if (kind == KIND_CJ1) return "cj1";
         if (kind == KIND_CW) return "cw";
-        return "ctrial";
+        if (kind == KIND_CTRIAL) return "ctrial";
+        if (kind == KIND_SBOOST) return "sboost";
+        if (kind == KIND_SSLICK) return "sslick";
+        if (kind == KIND_STRIAL) return "strial";
+        if (kind == KIND_HRUN) return "hrun";
+        if (kind == KIND_HJUNC) return "hjunc";
+        if (kind == KIND_HJOG) return "hjog";
+        if (kind == KIND_HTRIAL2) return "htrial2";
+        if (kind == KIND_CRUN) return "crun";
+        if (kind == KIND_CJUNC) return "cjunc";
+        if (kind == KIND_CJOG) return "cjog";
+        return "ctrial2";
     }
 
     function _push(Prog memory p, uint8 op, uint8 a, uint8 b, uint8 c) private pure {
@@ -101,6 +132,7 @@ library FlowTracks {
     /// including the ORDER of takes: per junction tex (TRIAL only), stride, side.
     function program(uint8 kind, uint256 seed) internal pure returns (Prog memory p) {
         uint256 r = uint256(keccak256(abi.encodePacked("w1flow.", kindName(kind), seed)));
+        if (kind >= KIND_SBOOST) return _program2(kind, Rng(r));
         if (kind == KIND_TURNS) {
             p.lead = uint8(2 + r % 5);
             r /= 5;
@@ -179,6 +211,181 @@ library FlowTracks {
         }
     }
 
+    // ------------------------------------------------ 2026-10-02 families
+    /// The keccak bit-stream as a memory cursor (take(n) = r % n, r /= n).
+    struct Rng {
+        uint256 r;
+    }
+
+    function _take(Rng memory g, uint256 n) private pure returns (uint256 v) {
+        v = g.r % n;
+        g.r /= n;
+    }
+
+    /// Boost lanes are 6 or 12 cells (stride 7 / 13): a multiple of both 2 and
+    /// 3, so a speed-3 (and a speed-2) car lands exactly on the merge row.
+    function _boostStride(Rng memory g) private pure returns (uint8) {
+        return _take(g, 2) == 1 ? 13 : 7;
+    }
+
+    /// Programs of the 2026-10-02 kinds (twin: the research harness speed.js /
+    /// verb.js, hash-pinned by test/FlowTracks.t.sol). The ORDER of takes is
+    /// part of the format.
+    function _program2(uint8 kind, Rng memory g) private pure returns (Prog memory p) {
+        if (kind <= KIND_STRIAL) return _speedProgram(kind, g);
+        bool hurdle = kind <= KIND_HTRIAL2;
+        p.obByte = hurdle ? HURDLE : CRATE;
+        uint8 fam = hurdle ? kind - KIND_HRUN : kind - KIND_CRUN; // 0 run, 1 junc, 2 jog, 3 trial
+        if (fam == 0) {
+            _segRun(p, g, hurdle);
+        } else if (fam == 1) {
+            uint256 n = 1 + _take(g, 2);
+            for (uint256 i; i < n; i++) {
+                if (i > 0) _push(p, OP_RUN, 1, 0, 0);
+                if (_take(g, 2) == 1) _segJunc(p, g, hurdle);
+                else _segRun(p, g, hurdle);
+            }
+        } else if (fam == 2) {
+            p.lead = uint8(3 + _take(g, 3));
+            p.leadOb = _leadOb(p.lead, g, hurdle);
+            _segJog(p, g, hurdle);
+            _push(p, OP_RUN, 1, 0, 0);
+        } else {
+            p.lead = uint8(2 + _take(g, 4));
+            if (_take(g, 2) == 1) p.leadOb = _leadOb(p.lead, g, hurdle);
+            bool east = p.leadOb == 0 ? true : _take(g, 2) == 1;
+            bool downJunc = _take(g, 2) == 1;
+            if (east && _take(g, 2) == 1) {
+                _segJog(p, g, hurdle);
+                _segDown(p, g, hurdle, downJunc);
+            } else {
+                _segDown(p, g, hurdle, downJunc);
+                if (east) {
+                    _push(p, OP_RUN, 1, 0, 0);
+                    _segJog(p, g, hurdle);
+                }
+            }
+        }
+    }
+
+    function _segDown(Prog memory p, Rng memory g, bool hurdle, bool junc) private pure {
+        if (junc) _segJunc(p, g, hurdle);
+        else _segRun(p, g, hurdle);
+    }
+
+    /// A vertical run of 3-5 cells with an obstacle at offset i (hurdle: 1..d-1, the
+    /// landing stays on the run; crate: 2..d, met at range >= 2) and maybe a second
+    /// one two cells further on.
+    function _segRun(Prog memory p, Rng memory g, bool hurdle) private pure {
+        uint256 d = 3 + _take(g, 3);
+        uint256 i = hurdle ? 1 + _take(g, d - 1) : 2 + _take(g, d - 1);
+        uint256 i2;
+        if (_take(g, 2) == 1 && i + 2 <= (hurdle ? d - 1 : d)) i2 = i + 2;
+        _push(p, OP_RUN, uint8(d), uint8(i), uint8(i2));
+    }
+
+    /// A jog of 3-5 cells east with an obstacle at column offset j (hurdle: 2..k-1,
+    /// the car is already heading EAST; crate: 2..k), maybe a second at j + 2; then a
+    /// 1-cell spacer.
+    function _segJog(Prog memory p, Rng memory g, bool hurdle) private pure {
+        uint256 k = 3 + _take(g, 3);
+        uint256 j = hurdle ? 2 + _take(g, k - 2) : 2 + _take(g, k - 1);
+        uint256 j2;
+        if (_take(g, 2) == 1 && j + 2 <= (hurdle ? k - 1 : k)) j2 = j + 2;
+        _push(p, OP_JOG, uint8(k), uint8(j), uint8(j2));
+        _push(p, OP_RUN, 1, 0, 0);
+    }
+
+    /// A junction whose full row (both lanes + centre) is the obstacle: hurdle rows
+    /// across road/goo lanes (tex 2), crate rows across road/goo lanes (tex 10).
+    function _segJunc(Prog memory p, Rng memory g, bool hurdle) private pure {
+        uint8 s = uint8(5 + 2 * _take(g, 3));
+        uint8 f = uint8(_take(g, 2));
+        _push(p, OP_J, s, f, hurdle ? 2 : 10);
+    }
+
+    /// The lead-in obstacle column on row 1 (the start is (2,1), heading DOWN):
+    /// a hurdle at x in [4, L] (the landing x+1 stays on the corridor), a crate at
+    /// x in {4, 5} (met at range 2-3 from the start). 0 = the lead is too short.
+    function _leadOb(uint8 lead, Rng memory g, bool hurdle) private pure returns (uint8) {
+        if (hurdle) return lead >= 4 ? uint8(4 + _take(g, lead - 3)) : 0;
+        return lead >= 3 ? uint8(4 + _take(g, (lead < 4 ? lead : 4) - 2)) : 0;
+    }
+
+    /// W2 SPEED programs. Rungs: a lead-in (2-6), maybe a jog before the second
+    /// junction, then the kind's junctions. The Trial: lead-in, 3-4 junctions — a
+    /// boost-vs-road junction with 12-cell lanes, a second boost junction, a slick
+    /// (fast vs goo) junction, the 4th any of W1 speed / W1 goo / boost / slick —
+    /// and 1-2 jogs.
+    function _speedProgram(uint8 kind, Rng memory g) private pure returns (Prog memory p) {
+        if (kind == KIND_STRIAL) {
+            p.lead = uint8(2 + _take(g, 5));
+            uint256 nJ = 3 + _take(g, 2);
+            uint256 jm;
+            uint256 nj = 1 + _take(g, 2);
+            for (uint256 i; i < nj; i++) jm |= uint256(1) << (1 + _take(g, nJ - 1));
+            uint256 bpos = _take(g, nJ);
+            uint256 gpos = _take(g, nJ - 1);
+            if (gpos >= bpos) gpos++;
+            // a SECOND boost junction among the remaining positions (in order)
+            uint256 b2pos = _take(g, nJ - 2);
+            for (uint256 j; j <= b2pos; j++) {
+                if (j == bpos || j == gpos) b2pos++;
+            }
+            for (uint256 j; j < nJ; j++) {
+                if ((jm >> j) & 1 == 1) {
+                    _push(p, OP_JOG, uint8(2 + _take(g, 4)), 0, 0);
+                    _push(p, OP_RUN, 1, 0, 0);
+                } else if (j > 0) {
+                    _push(p, OP_RUN, 1, 0, 0);
+                }
+                uint8 tex;
+                uint8 s;
+                if (j == bpos) {
+                    // the decisive boost junction: boost vs ROAD, 12-cell lanes — a
+                    // driver that keeps to the road lane loses 8 ticks here alone
+                    tex = 6;
+                    s = 13;
+                } else if (j == b2pos) {
+                    tex = uint8(5 + _take(g, 2));
+                    s = _boostStride(g);
+                } else if (j == gpos) {
+                    tex = 8;
+                    s = uint8(5 + 2 * _take(g, 3));
+                } else {
+                    tex = [0, 1, 5, 6, 8][_take(g, 5)];
+                    s = tex == 5 || tex == 6 ? _boostStride(g) : uint8(5 + 2 * _take(g, 3));
+                }
+                _push(p, OP_J, s, uint8(_take(g, 2)), tex);
+            }
+            return p;
+        }
+        p.lead = uint8(2 + _take(g, 5));
+        bool jog = _take(g, 2) == 1;
+        uint8[2] memory tex;
+        uint8[2] memory st;
+        uint256 n;
+        if (kind == KIND_SBOOST) {
+            n = 1 + _take(g, 2);
+            for (uint256 j; j < n; j++) tex[j] = uint8(5 + _take(g, 2));
+        } else {
+            n = 2;
+            (tex[0], tex[1]) = (8, 8);
+            st[0] = uint8(5 + 2 * _take(g, 3));
+            st[1] = uint8(5 + 2 * _take(g, 3));
+        }
+        for (uint256 j; j < n; j++) {
+            if (j == 1 && jog) {
+                _push(p, OP_JOG, uint8(2 + _take(g, 4)), 0, 0);
+                _push(p, OP_RUN, 1, 0, 0);
+            } else if (j > 0) {
+                _push(p, OP_RUN, 1, 0, 0);
+            }
+            uint8 s = st[j] != 0 ? st[j] : _boostStride(g);
+            _push(p, OP_J, s, uint8(_take(g, 2)), tex[j]);
+        }
+    }
+
     /// Extent pass: final cursor row and the widest column the paint touches.
     function _extent(Prog memory p) private pure returns (uint256 maxX, uint256 y) {
         uint256 c;
@@ -223,6 +430,7 @@ library FlowTracks {
             _set(t, W, 1, 1, GOO);
             _set(t, W, 2, 1, START);
             for (uint256 x = 3; x <= uint256(p.lead) + 1; x++) _set(t, W, x, 1, ROAD);
+            if (p.leadOb != 0) _set(t, W, p.leadOb, 1, p.obByte);
             c = uint256(p.lead) + 1;
             _set(t, W, c, 2, ROAD);
             y = 2;
@@ -230,41 +438,62 @@ library FlowTracks {
         for (uint256 i; i < p.n; i++) {
             uint8 op = p.op[i];
             if (op == OP_J) {
-                (uint8 fast, uint8 slow) = p.c[i] == 1 || p.c[i] == 2 ? (ROAD, GOO) : (FAST, ROAD);
-                uint256 S = p.a[i];
-                uint256 R = y + 1;
-                _set(t, W, c, R, ROAD);
-                (uint256 fx, uint256 sx) = p.b[i] == 1 ? (c - 1, c + 1) : (c + 1, c - 1);
-                for (uint256 rr = R; rr < R + S - 1; rr++) {
-                    _set(t, W, fx, rr, fast);
-                    _set(t, W, sx, rr, slow);
-                }
-                uint256 mid = R + S / 2;
-                if (p.c[i] == 2 || p.c[i] == 4) {
-                    uint8 ob = p.c[i] == 2 ? HURDLE : CRATE;
-                    _set(t, W, c - 1, mid, ob);
-                    _set(t, W, c, mid, ob);
-                    _set(t, W, c + 1, mid, ob);
-                } else if (p.c[i] == 3) {
-                    _set(t, W, fx, mid, CRATE);
-                }
-                _set(t, W, c - 1, R + S - 1, ROAD);
-                _set(t, W, c, R + S - 1, ROAD);
-                _set(t, W, c + 1, R + S - 1, ROAD);
-                y = R + S - 1;
+                y = _paintJ(t, W, c, y, p.a[i], p.b[i], p.c[i]);
             } else if (op == OP_JOG) {
                 uint256 k = p.a[i];
                 _set(t, W, c, y + 1, ROAD);
                 for (uint256 x = c; x <= c + k; x++) _set(t, W, x, y + 2, ROAD);
+                if (p.b[i] != 0) _set(t, W, c + p.b[i], y + 2, p.obByte);
+                if (p.c[i] != 0) _set(t, W, c + p.c[i], y + 2, p.obByte);
                 c += k;
                 y += 2;
             } else {
                 for (uint256 d = 1; d <= p.a[i]; d++) _set(t, W, c, y + d, ROAD);
+                if (p.b[i] != 0) _set(t, W, c, y + p.b[i], p.obByte);
+                if (p.c[i] != 0) _set(t, W, c, y + p.c[i], p.obByte);
                 y += p.a[i];
             }
         }
         _set(t, W, c, y + 1, FINISH);
         return (uint8(W), uint8(H), t);
+    }
+
+    /// One junction block below the cursor row y (centre column c, stride S, fast
+    /// lane west iff f == 1, texture tex); returns the merge row. Textures (fast
+    /// lane, slow lane): 0 / 3 / 4 (FAST, ROAD), 1 / 2 / 10 (ROAD, GOO), 5 (BOOST,
+    /// FAST), 6 (BOOST, ROAD), 8 (FAST, GOO). A boost lane's last cell is ROAD (a
+    /// speed-3 car re-entering it from the merge row would hop the 1-row spacer).
+    /// Obstacles: 2 a hurdle row, 4 / 10 a crate row (lanes + centre), 3 a crate in
+    /// the fast lane, all at the block's mid row.
+    function _paintJ(bytes memory t, uint256 W, uint256 c, uint256 y, uint256 S, uint8 f, uint8 tex)
+        private
+        pure
+        returns (uint256)
+    {
+        (uint8 fast, uint8 slow) = tex == 1 || tex == 2 || tex == 10
+            ? (ROAD, GOO)
+            : tex == 5 ? (BOOST, FAST) : tex == 6 ? (BOOST, ROAD) : tex == 8 ? (FAST, GOO) : (FAST, ROAD);
+        uint256 R = y + 1;
+        _set(t, W, c, R, ROAD);
+        (uint256 fx, uint256 sx) = f == 1 ? (c - 1, c + 1) : (c + 1, c - 1);
+        for (uint256 rr = R; rr < R + S - 1; rr++) {
+            _set(t, W, fx, rr, fast);
+            _set(t, W, sx, rr, slow);
+        }
+        if (fast == BOOST) _set(t, W, fx, R + S - 2, ROAD);
+        uint256 mid = R + S / 2;
+        if (tex == 2 || tex == 4 || tex == 10) {
+            uint8 ob = tex == 2 ? HURDLE : CRATE;
+            _set(t, W, c - 1, mid, ob);
+            _set(t, W, c, mid, ob);
+            _set(t, W, c + 1, mid, ob);
+        } else if (tex == 3) {
+            _set(t, W, fx, mid, CRATE);
+        }
+        _set(t, W, c - 1, R + S - 1, ROAD);
+        _set(t, W, c, R + S - 1, ROAD);
+        _set(t, W, c + 1, R + S - 1, ROAD);
+        return R + S - 1;
     }
 
     function tiles(uint8 kind, uint256 seed) internal pure returns (uint8 w, uint8 h, bytes memory t) {

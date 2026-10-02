@@ -2917,9 +2917,9 @@ const WORLD_MAZE = (() => {
     const bits = (sh, mod) => Number((R >> BigInt(sh)) % BigInt(mod));
     let g;
     if (family === 1) g = flowTiles(FLOW.TRIAL, R);
-    else if (family === 2) g = { tiles: venturiTiles(Number(R % 512n), 5 + Number((R >> 9n) % 3n)), w: 13, h: 13 };
-    else if (family === 3) g = flowTiles(FLOW.HTRIAL, R);
-    else if (family === 4) g = flowTiles(FLOW.CTRIAL, R);
+    else if (family === 2) g = flowTiles(FLOW.STRIAL, R);    // W2 speed Trial family (2026-10-02)
+    else if (family === 3) g = flowTiles(FLOW.HTRIAL2, R);   // W3 v2
+    else if (family === 4) g = flowTiles(FLOW.CTRIAL2, R);   // W4 v2
     else if (family === 5) g = famDelivery(bits);
     else if (family === 6) g = famFarm(bits);
     else return { tiles: new Uint8Array(0), w: 0, h: 0, ok: false };
@@ -2937,8 +2937,11 @@ const WORLD_MAZE = (() => {
     return t;
   }
   // ---- FlowTracks (script/FlowTracks.sol) byte-exact port: program() + paint()
-  const FLOW = { TURNS: 0, J1: 1, J3: 2, GOO: 3, TRIAL: 4, HJ1: 5, HJ2: 6, HTRIAL: 7, CJ1: 8, CW: 9, CTRIAL: 10 };
-  const FLOW_NAMES = ['turns', 'j1', 'j3', 'goo', 'trial', 'hj1', 'hj2', 'htrial', 'cj1', 'cw', 'ctrial'];
+  const FLOW = { TURNS: 0, J1: 1, J3: 2, GOO: 3, TRIAL: 4, HJ1: 5, HJ2: 6, HTRIAL: 7, CJ1: 8, CW: 9, CTRIAL: 10,
+    // 2026-10-02: W2 speed, W3 / W4 v2 verb families (FlowTracks._program2)
+    SBOOST: 11, SSLICK: 12, STRIAL: 13, HRUN: 14, HJUNC: 15, HJOG: 16, HTRIAL2: 17, CRUN: 18, CJUNC: 19, CJOG: 20, CTRIAL2: 21 };
+  const FLOW_NAMES = ['turns', 'j1', 'j3', 'goo', 'trial', 'hj1', 'hj2', 'htrial', 'cj1', 'cw', 'ctrial',
+    'sboost', 'sslick', 'strial', 'hrun', 'hjunc', 'hjog', 'htrial2', 'crun', 'cjunc', 'cjog', 'ctrial2'];
   function flowProgram(kind, seed) {
     const pre = enc.encode('w1flow.' + FLOW_NAMES[kind]);
     const sb = []; let sv = BigInt.asUintN(256, BigInt(seed));
@@ -2946,8 +2949,9 @@ const WORLD_MAZE = (() => {
     const hb = C.keccak256(Uint8Array.from([...pre, ...sb]));
     let r = 0n; for (const b of hb) r = (r << 8n) | BigInt(b);
     const take = (n) => { const v = Number(r % BigInt(n)); r /= BigInt(n); return v; };
-    const p = { lead: 0, ops: [] };
+    const p = { lead: 0, ops: [], leadOb: 0, obByte: 0 };
     const push = (op, a, b, c) => p.ops.push({ op, a, b, c });
+    if (kind >= FLOW.SBOOST) return flowProgram2(kind, take, p, push);
     if (kind === FLOW.TURNS) {
       p.lead = 2 + take(5);
       const m = 2 + take(2);
@@ -2983,6 +2987,78 @@ const WORLD_MAZE = (() => {
     }
     return p;
   }
+  /** FlowTracks._program2 (the 2026-10-02 kinds; the ORDER of takes is the format) */
+  function flowProgram2(kind, take, p, push) {
+    const boostStride = () => (take(2) === 1 ? 13 : 7);
+    if (kind <= FLOW.STRIAL) {
+      if (kind === FLOW.STRIAL) {
+        p.lead = 2 + take(5);
+        const nJ = 3 + take(2);
+        let jm = 0;
+        const nj = 1 + take(2);
+        for (let i = 0; i < nj; i++) jm |= 1 << (1 + take(nJ - 1));
+        const bpos = take(nJ);
+        let gpos = take(nJ - 1); if (gpos >= bpos) gpos++;
+        let b2pos = take(nJ - 2);   // the k-th position that is neither bpos nor gpos
+        for (let j = 0; j <= b2pos; j++) if (j === bpos || j === gpos) b2pos++;
+        for (let j = 0; j < nJ; j++) {
+          if ((jm >> j) & 1) { push(2, 2 + take(4), 0, 0); push(3, 1, 0, 0); }
+          else if (j > 0) push(3, 1, 0, 0);
+          let tex, s;
+          if (j === bpos) { tex = 6; s = 13; }
+          else if (j === b2pos) { tex = 5 + take(2); s = boostStride(); }
+          else if (j === gpos) { tex = 8; s = 5 + 2 * take(3); }
+          else { tex = [0, 1, 5, 6, 8][take(5)]; s = tex === 5 || tex === 6 ? boostStride() : 5 + 2 * take(3); }
+          push(1, s, take(2), tex);
+        }
+        return p;
+      }
+      p.lead = 2 + take(5);
+      const jog = take(2) === 1;
+      const tex = [0, 0], st = [0, 0];
+      let n;
+      if (kind === FLOW.SBOOST) { n = 1 + take(2); for (let j = 0; j < n; j++) tex[j] = 5 + take(2); }
+      else { n = 2; tex[0] = 8; tex[1] = 8; st[0] = 5 + 2 * take(3); st[1] = 5 + 2 * take(3); }
+      for (let j = 0; j < n; j++) {
+        if (j === 1 && jog) { push(2, 2 + take(4), 0, 0); push(3, 1, 0, 0); }
+        else if (j > 0) push(3, 1, 0, 0);
+        const s = st[j] !== 0 ? st[j] : boostStride();
+        push(1, s, take(2), tex[j]);
+      }
+      return p;
+    }
+    const hurdle = kind <= FLOW.HTRIAL2;
+    p.obByte = hurdle ? 0xE0 : 0xF0;
+    const fam = hurdle ? kind - FLOW.HRUN : kind - FLOW.CRUN;
+    const segRun = () => {
+      const d = 3 + take(3), i = hurdle ? 1 + take(d - 1) : 2 + take(d - 1);
+      let i2 = 0; if (take(2) === 1 && i + 2 <= (hurdle ? d - 1 : d)) i2 = i + 2;
+      push(3, d, i, i2);
+    };
+    const segJog = () => {
+      const k = 3 + take(3), j = hurdle ? 2 + take(k - 2) : 2 + take(k - 1);
+      let j2 = 0; if (take(2) === 1 && j + 2 <= (hurdle ? k - 1 : k)) j2 = j + 2;
+      push(2, k, j, j2); push(3, 1, 0, 0);
+    };
+    const segJunc = () => { const s = 5 + 2 * take(3), f = take(2); push(1, s, f, hurdle ? 2 : 10); };
+    const leadOb = (L) => (hurdle ? (L >= 4 ? 4 + take(L - 3) : 0) : (L >= 3 ? 4 + take(Math.min(L, 4) - 2) : 0));
+    if (fam === 0) segRun();
+    else if (fam === 1) {
+      const n = 1 + take(2);
+      for (let i = 0; i < n; i++) { if (i > 0) push(3, 1, 0, 0); if (take(2) === 1) segJunc(); else segRun(); }
+    } else if (fam === 2) {
+      p.lead = 3 + take(3); p.leadOb = leadOb(p.lead); segJog(); push(3, 1, 0, 0);
+    } else {
+      p.lead = 2 + take(4);
+      if (take(2) === 1) p.leadOb = leadOb(p.lead);
+      const east = p.leadOb === 0 ? true : take(2) === 1;
+      const downJunc = take(2) === 1;
+      const down = () => (downJunc ? segJunc() : segRun());
+      if (east && take(2) === 1) { segJog(); down(); }
+      else { down(); if (east) { push(3, 1, 0, 0); segJog(); } }
+    }
+    return p;
+  }
   function flowPaint(p) {
     let c, y, maxX;
     if (p.lead === 0) { c = 3; y = 1; maxX = 3; } else { c = p.lead + 1; y = 2; maxX = c; }
@@ -2997,17 +3073,20 @@ const WORLD_MAZE = (() => {
     else {
       S_(1, 1, 0x12); S_(2, 1, 0x18);
       for (let x = 3; x <= p.lead + 1; x++) S_(x, 1, 0x10);
+      if (p.leadOb) S_(p.leadOb, 1, p.obByte);
       c = p.lead + 1; S_(c, 2, 0x10); y = 2;
     }
     for (const o of p.ops) {
       if (o.op === 1) {
-        const [fast, slow] = o.c === 1 || o.c === 2 ? [0x10, 0x12] : [0x20, 0x10];
+        const [fast, slow] = o.c === 1 || o.c === 2 || o.c === 10 ? [0x10, 0x12]
+          : o.c === 5 ? [0x30, 0x20] : o.c === 6 ? [0x30, 0x10] : o.c === 8 ? [0x20, 0x12] : [0x20, 0x10];
         const S = o.a, R = y + 1;
         S_(c, R, 0x10);
         const [fx, sx] = o.b === 1 ? [c - 1, c + 1] : [c + 1, c - 1];
         for (let rr = R; rr < R + S - 1; rr++) { S_(fx, rr, fast); S_(sx, rr, slow); }
+        if (fast === 0x30) S_(fx, R + S - 2, 0x10);   // boost strip ends in road (no speed-3 spacer hop)
         const mid = R + Math.floor(S / 2);
-        if (o.c === 2 || o.c === 4) { const ob = o.c === 2 ? 0xE0 : 0xF0; S_(c - 1, mid, ob); S_(c, mid, ob); S_(c + 1, mid, ob); }
+        if (o.c === 2 || o.c === 4 || o.c === 10) { const ob = o.c === 2 ? 0xE0 : 0xF0; S_(c - 1, mid, ob); S_(c, mid, ob); S_(c + 1, mid, ob); }
         else if (o.c === 3) S_(fx, mid, 0xF0);
         S_(c - 1, R + S - 1, 0x10); S_(c, R + S - 1, 0x10); S_(c + 1, R + S - 1, 0x10);
         y = R + S - 1;
@@ -3015,9 +3094,13 @@ const WORLD_MAZE = (() => {
         const k = o.a;
         S_(c, y + 1, 0x10);
         for (let x = c; x <= c + k; x++) S_(x, y + 2, 0x10);
+        if (o.b) S_(c + o.b, y + 2, p.obByte);
+        if (o.c) S_(c + o.c, y + 2, p.obByte);
         c += k; y += 2;
       } else {
         for (let d = 1; d <= o.a; d++) S_(c, y + d, 0x10);
+        if (o.b) S_(c, y + o.b, p.obByte);
+        if (o.c) S_(c, y + o.c, p.obByte);
         y += o.a;
       }
     }

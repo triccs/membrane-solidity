@@ -17,13 +17,18 @@ import {FlowTracks} from "../script/FlowTracks.sol";
 ///                       (lead-in, 3-4 mixed-texture junctions, 1-2 jogs); the
 ///                       tile guard keeps every Trial / probe draw off the rungs
 ///                       and so does this family (rungs are J1 / TURNS / J3 / GOO)
-///           2 VENTURI   W2: WorldBuilder.venturiTiles — the 13x13 ring, 9-bit
-///                       east goo mask, start row 5-7 (1536 layouts; W2's rungs,
-///                       probe pool and Trial pool are members)
-///           3 HURDLE    W3: FlowTracks.tiles(KIND_HTRIAL) (lead-in + a hurdle
-///                       junction — the W3 Trial family)
-///           4 CRATE     W4: FlowTracks.tiles(KIND_CTRIAL) (lead-in + a crate /
-///                       crate-wall junction — the W4 Trial family)
+///           2 VENTURI   W2 SPEED (2026-10-02): FlowTracks.tiles(KIND_STRIAL) —
+///                       the W2 Trial family (lead-in, 3-4 junctions incl. a
+///                       boost-lane and a fast-vs-goo junction, 1-2 jogs; ~3,000
+///                       layouts). Was WorldBuilder.venturiTiles (the retired
+///                       one-lesson venturi ring; venturiTiles is kept below).
+///           3 HURDLE    W3: FlowTracks.tiles(KIND_HTRIAL2) (lead-in, an EAST
+///                       and a DOWN hurdle segment — the W3 v2 Trial family,
+///                       ~1,050 layouts; was KIND_HTRIAL, 18 layouts)
+///           4 CRATE     W4: FlowTracks.tiles(KIND_CTRIAL2) (lead-in, an EAST
+///                       and a DOWN crate segment, every crate spans the route —
+///                       the W4 v2 Trial family, ~1,500 layouts; was KIND_CTRIAL,
+///                       36 layouts, whose fast-lane crate could be driven around)
 ///           5 DELIVERY  W5: a LANE LADDER (laneLadder) of 2-3 item -> deposit
 ///                       pairs, one per necked stride, each on the fast or slow
 ///                       lane head (the W5 rungs + Trial are members)
@@ -59,9 +64,9 @@ library WorldFamilyGen {
     function generate(uint8 family, uint32 seed) internal pure returns (bytes memory t, uint8 w, uint8 h, bool ok) {
         uint256 rnd = uint256(keccak256(abi.encodePacked("wfam", family, seed)));
         if (family == FAM_FLOW) (w, h, t) = FlowTracks.tiles(FlowTracks.KIND_TRIAL, rnd);
-        else if (family == FAM_VENTURI) (t, w, h) = (venturiTiles(uint16(rnd % 512), uint8(5 + (rnd >> 9) % 3)), 13, 13);
-        else if (family == FAM_HURDLE) (w, h, t) = FlowTracks.tiles(FlowTracks.KIND_HTRIAL, rnd);
-        else if (family == FAM_CRATE) (w, h, t) = FlowTracks.tiles(FlowTracks.KIND_CTRIAL, rnd);
+        else if (family == FAM_VENTURI) (w, h, t) = FlowTracks.tiles(FlowTracks.KIND_STRIAL, rnd);
+        else if (family == FAM_HURDLE) (w, h, t) = FlowTracks.tiles(FlowTracks.KIND_HTRIAL2, rnd);
+        else if (family == FAM_CRATE) (w, h, t) = FlowTracks.tiles(FlowTracks.KIND_CTRIAL2, rnd);
         else if (family == FAM_DELIVERY) (t, w, h) = _delivery(rnd);
         else if (family == FAM_FARM) (t, w, h) = _farm(rnd);
         else return (t, 0, 0, false);

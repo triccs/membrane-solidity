@@ -176,21 +176,21 @@ contract RegisterWorlds is Script {
         console.log("  W1 rung J3 (flow)   ", r.w1Rungs[2]);
         console.log("  W1 rung GOO (flow)  ", r.w1Rungs[3]);
         console.log("  W1 pooled Trial draws", r.w1TrialDraws);
-        console.log("  venturi 0x0A    ", r.venturiA);
-        console.log("  venturi 0x0E    ", r.venturiE);
-        console.log("  venturi 0x2D    ", r.venturi2D);
+        console.log("  W2 rung SLICK (speed)", r.w2Rungs[0]);
+        console.log("  W2 rung BOOST (speed)", r.w2Rungs[1]);
         console.log("  W2 pooled Trial draws", r.w2TrialDraws);
+        console.log("  retired venturi 0x0A / 0x0E / 0x2D (built, unregistered)", r.venturiA, r.venturiE);
 
         console.log("== world 3 (Jumping) tracks ==");
         console.log("  R0 hurdle          ", r.jumpR0);
-        console.log("  HJ1 lesson (flow)  ", r.w3Lessons[0]);
-        console.log("  HJ2 lesson (flow)  ", r.w3Lessons[1]);
+        console.log("  HJUNC lesson (v2)  ", r.w3Lessons[0]);
+        console.log("  HJOG lesson (v2)   ", r.w3Lessons[1]);
         console.log("  pooled Trial draws ", r.w3TrialDraws);
 
         console.log("== world 4 (Shooting) tracks ==");
         console.log("  R0 crate           ", r.crateR0);
-        console.log("  CJ1 lesson (flow)  ", r.w4Lessons[0]);
-        console.log("  CW lesson (flow)   ", r.w4Lessons[1]);
+        console.log("  CJUNC lesson (v2)  ", r.w4Lessons[0]);
+        console.log("  CJOG lesson (v2)   ", r.w4Lessons[1]);
         console.log("  pooled Trial draws ", r.w4TrialDraws);
 
         console.log("== world 5 (Delivery) tracks ==");
@@ -201,7 +201,7 @@ contract RegisterWorlds is Script {
 
         console.log("== worlds registered ==");
         console.log("  world1 (Movement) id", r.world1Id);
-        console.log("  world2 (Venturi)  id", r.world2Id);
+        console.log("  world2 (Venturi / SPEED) id", r.world2Id);
         console.log("  world3 (Jumping)  id", r.world3Id);
         console.log("  world4 (Shooting) id", r.world4Id);
         console.log("  world5 (Delivery) id", r.world5Id);

@@ -8,7 +8,7 @@ pragma solidity ^0.8.26;
 // QRaceEngine + PetNFT + WorldCampaign stack, and asserts the resulting
 // world shape matches the spec: World 1 "Movement" (the gated 4-rung FLOW
 // curriculum + pooled Trial, research/campaign-trials.md §3-§4) and World 2
-// "Venturi" (3 distinct venturi rungs, shared probe pool, pooled Trial), every
+// the SPEED world (2026-10-02: SLICK + BOOST gated rungs, pooled Trial), every
 // probe/Trial draw tile-distinct from every rung (the on-chain tile guard). test_build_registers_verb_worlds
 // covers the two new-VERB worlds: World 3 "Jumping" (4 rungs, not rootable,
 // bar 600 MEASURED) and World 4 "Shooting" (5 rungs, not rootable, bar 700
@@ -96,28 +96,58 @@ contract RegisterWorldsTest is Test {
         return keccak256(abi.encodePacked(w, h, t));
     }
 
-    /// World 2 "Venturi": 3 DISTINCT venturi rungs (0x0B == 0x0A byte for byte,
-    /// dropped), one shared 8-layout probe pool, a 16-layout pooled Trial that
-    /// excludes every rung AND every probe layout.
-    function test_w2_venturi_gated() public {
+    /// World 2 — the SPEED world (owner ruling 2026-10-02 #1, research/
+    /// campaign-trials.md §9): two gated rungs (SLICK fast-vs-goo, BOOST boost
+    /// lanes), per-rung probe pools of fresh family draws, a 16-draw pooled Trial
+    /// in which EVERY draw carries both skills (a boost lane AND a fast-vs-goo
+    /// junction) — a single-rung learner meets an untaught lane pair every race.
+    function test_w2_speed_gated() public {
         WorldBuilder.BuildResult memory r = WorldBuilder.build(tm, wc);
         (uint256[] memory rungs,, bool rootable,,,,) = wc.worldInfo(r.world2Id);
-        assertEq(rungs.length, 3);
-        assertEq(rungs[0], r.venturiA);
-        assertEq(rungs[1], r.venturiE);
-        assertEq(rungs[2], r.venturi2D);
+        assertEq(rungs.length, 2);
+        assertEq(rungs[0], r.w2Rungs[0]);
+        assertEq(rungs[1], r.w2Rungs[1]);
         assertFalse(rootable);
-        uint256[] memory probe = wc.probePoolOf(r.world2Id, 0);
-        assertEq(probe.length, 8);
-        for (uint256 i = 1; i < 3; i++) assertEq(keccak256(abi.encode(wc.probePoolOf(r.world2Id, i))), keccak256(abi.encode(probe)), "shared pool");
-        _checkPool(probe, rungs);
+        assertTrue(_tilesContain(rungs[0], 0x12) && _tilesContain(rungs[0], 0x20), "SLICK: fast vs goo");
+        assertTrue(_tilesContain(rungs[1], 0x30), "BOOST: speed-3 lanes");
+        for (uint256 i; i < 2; i++) {
+            uint256[] memory pool = wc.probePoolOf(r.world2Id, i);
+            assertEq(pool.length, 8);
+            _checkPool(pool, rungs);
+        }
+        (WorldCampaign.Gate memory g, uint256 draws, uint16 mult, uint8 need,,) = wc.gateInfo(r.world2Id);
+        assertEq(g.probeRaces, 6);
+        assertEq(draws, 16);
+        assertEq(mult, 13_000);
+        assertEq(need, 6, "6 of 8 (research/campaign-trials.md §9)");
         uint256[] memory trial = wc.trialPoolOf(r.world2Id);
-        assertEq(trial.length, 16);
         _checkPool(trial, rungs);
         for (uint256 k; k < trial.length; k++) {
-            for (uint256 m; m < probe.length; m++) assertTrue(_hash(trial[k] >> 16) != _hash(probe[m] >> 16), "Trial never a probe layout");
+            assertTrue(_countOf(trial[k] >> 16, 0x30) >= 8, "every Trial draw has 2 boost lanes (one 12-cell)");
+            assertTrue(_hasFastGooPair(trial[k] >> 16), "every Trial draw has a fast-vs-goo junction");
         }
+        // the retired venturi rungs stay built, unregistered
+        assertTrue(r.venturiA != 0 && r.venturiE != 0 && r.venturi2D != 0);
         assertTrue(r.world1Id != r.world2Id);
+    }
+
+    function _countOf(uint256 id, uint8 b) internal view returns (uint256 n) {
+        (,,, bytes memory tiles,,) = tm.getTrack(id);
+        for (uint256 i; i < tiles.length; i++) if (uint8(tiles[i]) == b) n++;
+    }
+
+    /// A junction whose lanes are FAST (0x20) and GOO (0x12) side by side: a row
+    /// with both bytes two columns apart.
+    function _hasFastGooPair(uint256 id) internal view returns (bool) {
+        (uint8 w, uint8 h,, bytes memory t,,) = tm.getTrack(id);
+        for (uint256 y; y < h; y++) {
+            for (uint256 x; x + 2 < w; x++) {
+                uint8 a = uint8(t[y * w + x]);
+                uint8 b = uint8(t[y * w + x + 2]);
+                if ((a == 0x20 && b == 0x12) || (a == 0x12 && b == 0x20)) return true;
+            }
+        }
+        return false;
     }
 
     /// THE TILE GUARD (owner ruling 2026-09-30 #3): the retired W2 Trial —
@@ -190,7 +220,22 @@ contract RegisterWorldsTest is Test {
         }
         uint256[] memory trial = wc.trialPoolOf(id);
         _checkPoolVerb(trial, rungs);
-        for (uint256 k; k < trial.length; k++) assertTrue(_tilesContain(trial[k] >> 16, verbTile) || true);
+        for (uint256 k; k < trial.length; k++) {
+            assertTrue(_tilesContain(trial[k] >> 16, verbTile), "every Trial draw carries the verb tile");
+            assertTrue(_noRouteWithoutVerb(trial[k] >> 16, verbTile), "no detour: the verb is required");
+        }
+        for (uint256 i; i < 3; i++) {
+            uint256[] memory pool = wc.probePoolOf(id, i);
+            for (uint256 k; k < pool.length; k++) assertTrue(_noRouteWithoutVerb(pool[k] >> 16, verbTile), "probe: no detour");
+        }
+    }
+
+    /// 2026-10-02 v2 (owner ruling #2): with the verb's tiles turned into walls the
+    /// track has NO route to the finish — every hurdle / crate spans the route.
+    function _noRouteWithoutVerb(uint256 id, uint8 verbTile) internal view returns (bool) {
+        (uint8 w, uint8 h,, bytes memory t,, bytes memory st) = tm.getTrack(id);
+        for (uint256 i; i < t.length; i++) if (uint8(t[i]) == verbTile) t[i] = bytes1(uint8(0x01));
+        return CampaignLib.optimalTicks(w, h, t, st) == type(uint16).max;
     }
 
     /// Pool draws of verb worlds: tile-distinct from every rung; the packed
