@@ -740,7 +740,7 @@ function renderWorldDetail() {
       ${w.retainRaces && b.lineage ? `<div class="sStat retRow" title="Cumulative skill: this bud must still drive every world its lineage certified (fresh draws, that world's probe bar) before its Trial opens.">keeps ${bitsOf(b.lineage).map(x => { const ok = bitsOf(b.retained || 0).includes(x);
         return `<span class="chipTag ${ok ? 'ok' : 'cy'}" data-retainchip="${x}">${ok ? '✓' : '⟳'} ${wName(x)}</span>`; }).join(' ')}</div>` : ''}
       ${w.gate && !b.certified && probeDue(w, b) ? `<div class="sStat probeDue" style="color:var(--violet)"><b>🔬 Probe due</b>: ${PROBE_DUE} races since this rung's last probe (the stop rule)</div>` : ''}
-      ${w.gate && !b.certified && allGraduated(w, b) && trialMissing(w, b).length ? `<div class="sStat trialLockNote" style="color:var(--amber)"><b>🔒 Trial locked</b>: ${trialMissing(w, b).join(', ')}</div>` : ''}
+      ${w.gate && !b.certified && trialMissing(w, b).length ? `<div class="sStat trialLockNote" style="color:var(--amber)"><b>🔒 Trial locked</b>: ${trialMissing(w, b).join(', ')}</div>` : ''}
       ${w.gate && !b.certified && allGraduated(w, b) && !trialMissing(w, b).length ? '<div class="sStat trialPrompt" style="color:var(--amber)"><b>🎓 All rungs graduated: try the Trial!</b></div>' : ''}
       <div class="sBtns">
         ${b.certified ? `<button class="btn mint" data-branch="${b.slot}" title="Bud from this certified bud into another world (or another slot)">🌱 Branch</button>`
