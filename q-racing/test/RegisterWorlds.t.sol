@@ -119,7 +119,7 @@ contract RegisterWorldsTest is Test {
         assertEq(g.probeRaces, 6);
         assertEq(draws, 16);
         assertEq(mult, 13_000);
-        assertEq(need, 6, "6 of 8 (research/campaign-trials.md §9)");
+        assertEq(need, 6, "6 of 8 (research/campaign-trials.md s9)");
         uint256[] memory trial = wc.trialPoolOf(r.world2Id);
         _checkPool(trial, rungs);
         for (uint256 k; k < trial.length; k++) {
