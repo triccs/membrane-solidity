@@ -76,13 +76,14 @@ contract WorldCampaignGateTest is Test {
         (bool ok, bool gr, uint16[] memory st, uint16[] memory bars) = wc.probe(w1, 0, 1);
         assertTrue(ok);
         assertFalse(gr, "locked rung never graduates");
-        _eq(st, [uint16(22), 23, 27, 31, 29, 30, 0, 0, 0, 0, 0, 0, 0, 0], 6);
-        _eq(bars, [uint16(33), 35, 41, 47, 44, 45, 0, 0, 0, 0, 0, 0, 0, 0], 6);
+        _eq(st, [uint16(26), 28, 30, 32, 32, 30, 0, 0, 0, 0, 0, 0, 0, 0], 6);
+        _eq(bars, [uint16(29), 30, 32, 33, 33, 32, 0, 0, 0, 0, 0, 0, 0, 0], 6);
 
-        // rung 0 graduates on its probe (6 fresh J1 draws, greedy, <= 1.5x opt)
+        // rung 0 graduates on its probe (6 fresh TURNS draws, greedy, <= 1.5x opt)
         (ok, gr, st, bars) = wc.probe(w1, 0, 0);
         assertTrue(ok && gr);
-        _eq(st, [uint16(10), 12, 8, 12, 8, 10, 0, 0, 0, 0, 0, 0, 0, 0], 6);
+        _eq(st, [uint16(29), 30, 25, 17, 22, 23, 0, 0, 0, 0, 0, 0, 0, 0], 6);
+        _eq(bars, [uint16(44), 45, 38, 26, 33, 35, 0, 0, 0, 0, 0, 0, 0, 0], 6);
         (uint64 grad, uint64 trainable, uint32 probes) = wc.rungState(address(this), w1, 0);
         assertEq(grad, 1);
         assertEq(trainable, 2, "rung 1 unlocked, rung 0 locked");
@@ -94,21 +95,19 @@ contract WorldCampaignGateTest is Test {
 
         // training rung 1 REHEARSES rung 0 (race 4 of every 4) at the halved
         // alpha: the weights equal the twin's rehearsing run, not the
-        // counterfactual 0x606a74b2... of a rehearsal-free run
+        // counterfactual 0x6687ab9e... of a rehearsal-free run
         wc.train(w1, 0, 1, 4);
-        assertEq(_wh(), 0x11477d22b31a03156221ca04a6ef1060d7dbe2791807d2921bc0966f1b027c46, "rehearsal pin");
+        assertEq(_wh(), 0x38682ac7945f3f4bf5d374a6a8c294502803f7e9f227f532d5931e4d40d082d3, "rehearsal pin");
 
         // rung 1 graduates; its probe now REVIEWS rung 0 (8 more races)
         (ok, gr, st,) = wc.probe(w1, 0, 1);
         assertTrue(ok && gr);
-        _eq(st, [uint16(22), 23, 27, 31, 29, 30, 8, 10, 12, 8, 12, 8, 10, 12], 14);
-        (ok, gr,,) = wc.probe(w1, 0, 2);
+        _eq(st, [uint16(26), 28, 30, 32, 32, 30, 31, 29, 30, 25, 17, 22, 23, 27], 14);
+        (ok, gr, st,) = wc.probe(w1, 0, 2);
         assertTrue(ok && gr);
-        (ok, gr, st,) = wc.probe(w1, 0, 3);
-        assertTrue(ok && gr);
-        _eq(st, [uint16(20), 18, 30, 36, 18, 18, 28, 12, 23, 30, 8, 29, 30, 8], 14);
+        _eq(st, [uint16(18), 18, 20, 32, 20, 18, 28, 22, 28, 27, 32, 29, 30, 25], 14);
         (grad, trainable,) = wc.rungState(address(this), w1, 0);
-        assertEq(grad, 15);
+        assertEq(grad, 7);
         assertEq(trainable, 0);
 
         // the POOLED Trial: 8 fresh W1-family draws, all 8 within 1.3x optimal
@@ -124,7 +123,7 @@ contract WorldCampaignGateTest is Test {
     /// head-only mask. W3/W4 root from a CERTIFIED bud.
     function test_promotion_into_verb_worlds() public {
         uint32 w1 = r.world1Id;
-        for (uint256 k; k < 4; k++) {
+        for (uint256 k; k < 3; k++) {
             (, bool g,,) = wc.probe(w1, 0, k);
             assertTrue(g, "graduates without training");
         }
@@ -155,7 +154,7 @@ contract WorldCampaignGateTest is Test {
         wc.budFromPet(legacy, 0, pet, 7);
         vm.expectRevert(WorldCampaign.NotGated.selector);
         wc.probe(legacy, 0, 0);
-        uint256[][] memory pools = new uint256[][](4);
+        uint256[][] memory pools = new uint256[][](3);
         vm.expectRevert(WorldCampaign.AlreadySet.selector);
         wc.setCurriculum(r.world1Id, pools, new uint64[](0), WorldBuilder.gate());
         vm.expectRevert(WorldCampaign.AlreadySet.selector);
@@ -184,15 +183,15 @@ contract WorldCampaignGateTest is Test {
         uint32 w1 = r.world1Id;
         vm.expectRevert(WorldCampaign.TrialLocked.selector);
         wc.trial(w1, 0);
-        for (uint256 k; k < 3; k++) {
+        for (uint256 k; k < 2; k++) {
             (, bool g,,) = wc.probe(w1, 0, k);
             assertTrue(g);
         }
         (,,,,, bool open,) = wc.lineageOf(address(this), w1, 0);
-        assertFalse(open, "3 of 4 rungs: still locked");
+        assertFalse(open, "2 of 3 rungs: still locked");
         vm.expectRevert(WorldCampaign.TrialLocked.selector);
         wc.trial(w1, 0);
-        wc.probe(w1, 0, 3);
+        wc.probe(w1, 0, 2);
         (,,,,, open,) = wc.lineageOf(address(this), w1, 0);
         assertTrue(open);
         (uint32 mean, bool cert) = wc.trial(w1, 0);
@@ -207,31 +206,34 @@ contract WorldCampaignGateTest is Test {
     }
 
     /// The stop rule (design audit #4): at most PROBE_DUE races on a rung
-    /// between probes of it; a probe (pass or fail) re-opens training.
+    /// between probes of it; a probe of that rung re-opens training.
     function test_stop_rule_probe_due() public {
         uint32 w1 = r.world1Id;
-        wc.train(w1, 0, 0, 16);
+        wc.train(w1, 0, 0, 8);
+        wc.train(w1, 0, 0, 8);
         vm.expectRevert(WorldCampaign.ProbeDue.selector);
         wc.train(w1, 0, 0, 1);
         (,,,,,, uint16 since) = wc.lineageOf(address(this), w1, 0);
         assertEq(since, 16);
         (bool ok, bool gr, uint16[] memory st,) = wc.probe(w1, 0, 0);
-        assertFalse(ok || gr, "twin: the 16-race bud DNFs its first J1 draw");
-        assertEq(st.length, 1);
+        assertTrue(ok && gr, "twin: the 16-race bud graduates TURNS");
+        assertEq(st.length, 6);
         (,,,,,, since) = wc.lineageOf(address(this), w1, 0);
         assertEq(since, 0, "probe resets the counter");
-        wc.train(w1, 0, 0, 8);
-        wc.train(w1, 0, 0, 8);
+        wc.train(w1, 0, 1, 16);
         vm.expectRevert(WorldCampaign.ProbeDue.selector);
-        wc.train(w1, 0, 0, 1);
+        wc.train(w1, 0, 1, 1);
         // probing ANOTHER rung does not reset it
-        wc.probe(w1, 0, 1);
+        wc.probe(w1, 0, 2);
         vm.expectRevert(WorldCampaign.ProbeDue.selector);
-        wc.train(w1, 0, 0, 1);
+        wc.train(w1, 0, 1, 1);
+        wc.probe(w1, 0, 1);
+        (,,,,,, since) = wc.lineageOf(address(this), w1, 0);
+        assertEq(since, 0);
     }
 
     function _certifyW1() internal {
-        for (uint256 k; k < 4; k++) wc.probe(r.world1Id, 0, k);
+        for (uint256 k; k < 3; k++) wc.probe(r.world1Id, 0, k);
         (, bool cert) = wc.trial(r.world1Id, 0);
         assertTrue(cert);
     }
@@ -258,8 +260,8 @@ contract WorldCampaignGateTest is Test {
         (bool ok, bool rec, uint16[] memory st, uint16[] memory bars) = wc.retain(w2, 0, w1);
         assertTrue(ok);
         assertFalse(rec);
-        uint16[8] memory es = [uint16(8), 31, 32, 18, 12, 17, 26, 20];
-        uint16[8] memory eb = [uint16(9), 47, 33, 27, 12, 26, 29, 30];
+        uint16[8] memory es = [uint16(27), 32, 36, 30, 34, 20, 22, 28];
+        uint16[8] memory eb = [uint16(41), 33, 54, 45, 35, 30, 33, 30];
         assertEq(st.length, 8);
         for (uint256 i; i < 8; i++) {
             assertEq(st[i], es[i]);
@@ -271,13 +273,13 @@ contract WorldCampaignGateTest is Test {
         // no-prior-rehearsal counterfactual is 0x97280133...)
         wc.train(w2, 0, 0, 16);
         (, uint256[] memory wts) = engine.getNNBrain(wc.budCarId(address(this), w2, 0));
-        assertEq(keccak256(abi.encodePacked(wts)), 0x5522de9bc99bb15ac72d6ff9c49a3a73069a9692163577f848a7cc3d584fbe24);
+        assertEq(keccak256(abi.encodePacked(wts)), 0xa91abd6cc6280dde00d9e44f20fbc729650d40dd2fbd497bf34824281b431bcf);
         // ... and W1 is already lost (the venturi/flow conflict, research §10)
         (ok, rec, st, bars) = wc.retain(w2, 0, w1);
         assertFalse(ok || rec);
         assertEq(st.length, 1);
         assertEq(st[0], 0);
-        assertEq(bars[0], 54);
+        assertEq(bars[0], 44);
         // only lineage worlds can be retained; retention needs an armed world
         vm.expectRevert(WorldCampaign.BadWorld.selector);
         wc.retain(w2, 0, w2);
@@ -287,14 +289,14 @@ contract WorldCampaignGateTest is Test {
 
     /// #3: a retention pass is RECORDED once every rung graduated, and only
     /// then does the Trial open. A one-rung gated world on W1 flow content (its
-    /// rung = W1's J1 lesson, its pool = W1's J3 probe draws) that a
+    /// rung = the retired J1 lesson, its pool = W1's J3 probe draws) that a
     /// W1-certified bud graduates without training.
     function test_retain_records_and_unlocks_the_trial() public {
         uint32 w1 = r.world1Id;
         _certifyW1();
         uint256[] memory rung = new uint256[](1);
         rung[0] = r.w1Rungs[0];
-        uint256[] memory j3 = wc.probePoolOf(w1, 2);
+        uint256[] memory j3 = wc.probePoolOf(w1, 1);
         uint256[][] memory pools = new uint256[][](1);
         pools[0] = new uint256[](j3.length);
         for (uint256 i; i < j3.length; i++) pools[0][i] = j3[i] >> 16;

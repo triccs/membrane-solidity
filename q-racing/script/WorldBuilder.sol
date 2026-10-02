@@ -85,7 +85,7 @@ library WorldBuilder {
     }
 
     struct BuildResult {
-        uint256[4] w1Rungs; // J1, TURNS, J3, GOO flow lessons (FlowTracks)
+        uint256[4] w1Rungs; // J1 (built, NOT a rung since 2026-10-02), TURNS, J3, GOO flow lessons (FlowTracks)
         uint256 w1TrialDraws; // pooled W1 Trial size (FlowTracks KIND_TRIAL)
         uint256 venturiA; // venturi salt 0x0A — W2 rung 0
         uint256 venturiE; // venturi salt 0x0E — W2 rung 1
@@ -723,35 +723,40 @@ library WorldBuilder {
 
     // ------------------------------------------------ W1 / W2 (gated worlds)
     /// World 1 "Movement" (rootable) — the FLOW curriculum (owner rulings
-    /// 2026-09-30 #1-#2, research/campaign-trials.md §3): four rung lessons,
-    /// each a FlowTracks draw that teaches ONE part of junction reading —
-    /// J1 (a speed-2 vs road junction), TURNS (lead-in corridors + corners, no
-    /// junctions), J3 (three speed junctions), GOO (road vs goo junctions) —
-    /// graduated in that order on probes of FRESH family draws (8-draw pools,
-    /// tile-distinct from every rung). The Trial is a 16-draw pool of the
-    /// TRIAL family (lead-in, 5-7 mixed-texture junctions, 1-2 jogs: every
-    /// lesson at once, nothing else), per race <= ceil(1.3 x the draw's
-    /// optimal time), 7 of 8 to certify. MEASURED (twin, 60 held-out seeds per
-    /// line): curriculum buds certify 92-97% with every rung's fresh probe
-    /// still passing; single-rung memorizers 13/480 (the passes are brains that
-    /// pass every rung's probe too — lucky generalists, not track memory).
+    /// 2026-09-30 #1-#2, research/campaign-trials.md §3): three rung lessons,
+    /// each a FlowTracks draw — TURNS (lead-in corridors + corners, no
+    /// junctions), J3 (three speed junctions: junction-block traversal), GOO
+    /// (road vs goo junctions) — graduated in that order on probes of FRESH
+    /// family draws (8-draw pools, tile-distinct from every rung). The Trial is
+    /// a 16-draw pool of the TRIAL family (lead-in, 3-4 mixed-texture
+    /// junctions, 1-2 jogs: every lesson at once, nothing else), per race <=
+    /// ceil(1.3 x the draw's optimal time), 7 of 8 to certify.
+    /// RUNG NECESSITY (owner ruling 2026-10-02 #2, research/campaign-trials.md
+    /// §11, twin, paired seeds): removing any rung costs the Trial >= 9 pp
+    /// (TURNS 76, GOO 26, J3 9); the old J1 rung was cut (removing it cost 0 pp:
+    /// J1 and J3 teach the same traversal). MEASURED on seeds 0-179: certify
+    /// 99/100/97% per line, every family's fresh probe retained 94-96%. The J1
+    /// lesson and its pool are still BUILT so every later track id is stable.
     function _buildW1(TrackManager tm, WorldCampaign wc, BuildResult memory r) internal {
         r.w1Rungs[0] = FlowTracks.add(tm, FlowTracks.KIND_J1, W1_J1_SEED);
         r.w1Rungs[1] = FlowTracks.add(tm, FlowTracks.KIND_TURNS, W1_TURNS_SEED);
         r.w1Rungs[2] = FlowTracks.add(tm, FlowTracks.KIND_J3, W1_J3_SEED);
         r.w1Rungs[3] = FlowTracks.add(tm, FlowTracks.KIND_GOO, W1_GOO_SEED);
-        uint256[] memory rungs = new uint256[](4);
         bytes32[] memory trained = new bytes32[](4);
         uint8[4] memory kinds = [FlowTracks.KIND_J1, FlowTracks.KIND_TURNS, FlowTracks.KIND_J3, FlowTracks.KIND_GOO];
         uint256[4] memory seeds = [W1_J1_SEED, W1_TURNS_SEED, W1_J3_SEED, W1_GOO_SEED];
         for (uint256 i; i < 4; i++) {
-            rungs[i] = r.w1Rungs[i];
             (uint8 w, uint8 h, bytes memory t) = FlowTracks.tiles(kinds[i], seeds[i]);
             trained[i] = FlowTracks.hashOf(w, h, t);
         }
-        uint256[][] memory pools = new uint256[][](4);
-        for (uint256 i; i < 4; i++) {
-            pools[i] = FlowTracks.distinctPool(tm, kinds[i], PROBE_SEED0, PROBE_POOL, trained, 64);
+        // the retired J1 pool is still built (track-id stability); the rungs are
+        // TURNS, J3, GOO (w1Rungs[1..3])
+        FlowTracks.distinctPool(tm, kinds[0], PROBE_SEED0, PROBE_POOL, trained, 64);
+        uint256[] memory rungs = new uint256[](3);
+        uint256[][] memory pools = new uint256[][](3);
+        for (uint256 i; i < 3; i++) {
+            rungs[i] = r.w1Rungs[i + 1];
+            pools[i] = FlowTracks.distinctPool(tm, kinds[i + 1], PROBE_SEED0, PROBE_POOL, trained, 64);
         }
         uint256[] memory trial = FlowTracks.distinctPool(tm, FlowTracks.KIND_TRIAL, TRIAL_SEED0, TRIAL_POOL, trained, 64);
         r.w1TrialDraws = trial.length;
@@ -865,6 +870,29 @@ library WorldBuilder {
     /// World 4 "Shooting" (NOT rootable): the same branch-in, promote to kind 3,
     /// strafe-fire heads only (nnTrainMask 0x0F0). R0 crate corridor, CJ1 (a
     /// crate in the fast lane), CW (crate walls); Trial pool of CTRIAL draws.
+    // ---- CUMULATIVE SKILL (owner ruling 2026-10-02 #3, research/campaign-trials.md §10)
+    /// W2 lineage rehearsal 1 in 4 (MEASURED: no priorEvery in {2,3,4,6,8} keeps W1
+    /// through the venturi family — §10; the value matches the in-world rehearsal)
+    uint8 internal constant W2_PRIOR_EVERY = 4;
+    /// retain(): 8 W1 draws for a kind-2 bud (~2.3M gas per race, bar-capped)
+    uint8 internal constant W2_RETAIN_RACES = 8;
+    /// verb worlds: kind-3 races cost ~125-150k gas per tick, so 3 bar-capped W1
+    /// draws (MEASURED on chain, §10); no lineage rehearsal (the head-only mask
+    /// keeps the movement columns byte-exact)
+    uint8 internal constant VERB_RETAIN_RACES = 3;
+
+    /// Arm lineage retention on every branch-in world and restrict W3/W4 to W1
+    /// sources (skill stacking opens W2 -> W3/W4 once a W2 lineage measurably
+    /// keeps W1). Every certification below W5 then requires the bud to still
+    /// drive the worlds its lineage certified.
+    function _armSkills(WorldCampaign wc, BuildResult memory r) internal {
+        wc.setRetention(r.world2Id, W2_PRIOR_EVERY, W2_RETAIN_RACES);
+        wc.setRetention(r.world3Id, 0, VERB_RETAIN_RACES);
+        wc.setRetention(r.world4Id, 0, VERB_RETAIN_RACES);
+        wc.setSources(r.world3Id, uint64(1) << r.world1Id);
+        wc.setSources(r.world4Id, uint64(1) << r.world1Id);
+    }
+
     function _buildW4(TrackManager tm, WorldCampaign wc, BuildResult memory r) internal {
         r.crateR0 = _buildR0Crate(tm);
         r.w4Lessons[0] = FlowTracks.add(tm, FlowTracks.KIND_CJ1, W4_CJ1_SEED);
@@ -886,6 +914,7 @@ library WorldBuilder {
 
         _buildW3(tm, wc, r);
         _buildW4(tm, wc, r);
+        _armSkills(wc, r);
 
         // ---- World 5 "Delivery" ------------------------------------------
         // NOT rootable (a CARRY-verb world; branch-in from a certified

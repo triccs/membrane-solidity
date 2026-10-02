@@ -177,7 +177,7 @@ contract RegisterWorlds is Script {
         console.log("  world6 (Farm) id ", farm.worldId);
 
         console.log("== tracks built ==");
-        console.log("  W1 rung J1 (flow)   ", r.w1Rungs[0]);
+        console.log("  W1 J1 lesson (built, not a rung)", r.w1Rungs[0]);
         console.log("  W1 rung TURNS (flow)", r.w1Rungs[1]);
         console.log("  W1 rung J3 (flow)   ", r.w1Rungs[2]);
         console.log("  W1 rung GOO (flow)  ", r.w1Rungs[3]);

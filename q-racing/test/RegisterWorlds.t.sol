@@ -46,14 +46,14 @@ contract RegisterWorldsTest is Test {
 
     // ---------------------------------------------------------------- W1 / W2
     /// World 1 "Movement": the FLOW curriculum (research/campaign-trials.md
-    /// §3-§4) — 4 gated rungs (J1, TURNS, J3, GOO), per-rung probe pools of
+    /// §3-§4, §11) — 3 gated rungs (TURNS, J3, GOO; J1 cut 2026-10-02), per-rung probe pools of
     /// fresh family draws, the pooled Trial; every pool draw is tile-distinct
     /// from every rung and carries its on-chain time-optimal finish.
     function test_w1_flow_curriculum() public {
         WorldBuilder.BuildResult memory r = WorldBuilder.build(tm, wc);
         (uint256[] memory rungs, uint256 trialTrack, bool rootable, bool live,,,) = wc.worldInfo(r.world1Id);
-        assertEq(rungs.length, 4, "4 rung lessons");
-        for (uint256 i; i < 4; i++) assertEq(rungs[i], r.w1Rungs[i], "rung order J1, TURNS, J3, GOO");
+        assertEq(rungs.length, 3, "J1 cut (rung necessity, 2026-10-02)");
+        for (uint256 i; i < 3; i++) assertEq(rungs[i], r.w1Rungs[i + 1], "rung order TURNS, J3, GOO");
         assertTrue(rootable && live);
         (WorldCampaign.Gate memory g, uint256 draws, uint16 mult, uint8 need,,) = wc.gateInfo(r.world1Id);
         assertEq(g.probeRaces, 6);
@@ -68,8 +68,8 @@ contract RegisterWorldsTest is Test {
         uint256[] memory trial = wc.trialPoolOf(r.world1Id);
         assertEq(trial[0] >> 16, trialTrack, "legacy trialTrack field = the pool's first draw");
         // linear prerequisites (empty mask): pinned by WorldCampaignGate (RungLocked / rungState)
-        uint256[4] memory sizes = [uint256(5), 8, 8, 8]; // J1 has only 6 layouts, one is the rung
-        for (uint256 i; i < 4; i++) {
+        uint256[3] memory sizes = [uint256(8), 8, 8];
+        for (uint256 i; i < 3; i++) {
             uint256[] memory pool = wc.probePoolOf(r.world1Id, i);
             assertEq(pool.length, sizes[i], "probe pool size");
             _checkPool(pool, rungs);
