@@ -23,6 +23,7 @@ marked **OWNER** need a ruling before the code that depends on them is written.
 | R8 | **Points have different jobs.** Curator points retain talent. Lender points (acquisition) make supplying liquidity economic. Points as a whole exist so that **fee sacrifice can split fees to boost regular revenue**. The points→MBRN **conversion rate must therefore be adjustable**: at 1:1, the break-even is where large capital flips wholesale into sacrifice. | §1b (new). The A5 cost bound uses the same conversion. |
 | R9 | **Buckets, not a conversion rate** (2026-10-02, supersedes R8's conversion half). Inflation is a **weighted distribution of where value flows**, not a price lever. A fixed MBRN bucket lets the per-point price float, instead of letting supplied MBRN float. A conversion at market price would over-mint. Sacrifice flipping is **fine**: flippers forgo revenue, and non-flippers get more of it. The flip point is set by the market, not priced at $1 in the protocol. **Value flow per period:** curator 300K (200K vested + 100K liquid), borrower 50K, lender **revenue** 25K (new), lender **acquisition** 50K. **Acquisition trigger = Rust's ~90% utilization**: MBRN accrues as an incentive to existing lenders, with no MBRN pool to be bought. **The surcharge is market-driven, not fixed steps.** It moves faster when the market moves faster, and it starts only **after the acquisition emission cap is hit**. | §1b rewritten (no conversion; fixed buckets). Q1 and Q4 closed. §4 A3' rate and A6 controller rewritten. The value-flow weighting goes to an audit (§1c). |
 | R10 | (2026-10-02) **Lender illiquidity must not be raw Transmuter utilization.** Deployed debt can be returned or recalled, so 100% utilization with fully recallable deployment is not the same risk. Measure it with **protocol signals** from the avoidance-rate / redemption machinery, not per-venue probes. **Vault curators share the curator buckets** with Disco stakers. **Vault-curator weight = yield delivered to users** (not fee, not protocol revenue), so curators are pushed to cut fees. **A realized vault loss burns unvested points** the same way the MBRN slash does. Acquisition numbers → simulation. | §1d critique, recorded below **before** any build. |
+| R11 | (2026-10-02) **C-1 corrected by the owner:** the avoidance rate is meant to be the **depth-weighted average of the cheapest 9% of AUM** (board T2), and a vault whose redemption fails is charged in a **state distinct from its declared rate**, so a hike is observable (board T6/T10). Asserting a full walk on chain is impractical (gas), so lender illiquidity is read from **redemption failures surfaced by walking through the vaults that will fail**; the UI sims ahead so users do not waste gas. The undeployed-debt hike exists and fires on redemption failure. It should **reset when liquidity returns**, not on utilization. **Vault-curator weight = protocol yield paid** (not user yield): it is harder to game, user yield is already competitive, and the curator-fee/protocol-fee split mirrors fee sacrifice, so C-4 is fixed. **C-5:** burn by ratio, with a ceiling at the bond percentage. **C-6:** no loss discount; keep the skin multiplier but on **bond only** (own vault shares don't take first loss); the 1% floor is likely implied by required bonds. | §1e (QA round 2). |
 
 Why lenders were getting points "in the Disco" (owner question): LtvDisco's
 revenue claim calls `awardLenderRevenue` for **Disco depositors**
@@ -213,6 +214,95 @@ The owner asked for critique, not agreement. Each item gives the evidence and a 
 C-1's gate, a fully recallable book never opens a window. That is good. But it means the 50K
 bucket may rarely mint. Simulate the expected mint rate per year before ruling that 50K is the
 right size.
+
+## 1e. QA round 2 — R11 (2026-10-02)
+
+**F-1. The "hike" machinery the owner described is not in code on any branch.**
+- I searched all 17 remote branches. Every one still runs the old discovery: lowest
+  non-empty 0.5% bucket, a 3% dust floor and a 30-day trailing payment ring
+  (`CuratorRegistry._refreshAvoidanceRate`, `PAYMENT_SLOTS = 30`).
+- The rulings exist only on `AGENT_BOARD.md`, settled 2026-09-06:
+  - T2: `a` = depth-weighted average of the cheapest **X = 9%** of AUM.
+  - T3: AUM tracked by the protocol, never self-reported.
+  - T6/T10: exclusion on redemption FAILURE for a static 14 days. The failed vault's borrowers
+    are charged `a` computed **without** it — "slingshot back".
+  - T1: the trailing window is deleted; `realizedRate ≡ declaredApr`.
+- `docs/CS3-CONTAINMENT-DESIGN.md` §1, §12.3 and the closing list say so explicitly:
+  exclusion-on-failure, tracked AUM and the depth average are **"not built"**. `slash` touches
+  neither `isListed` nor `redemptionExposed`.
+- **Consequence:** the R11 illiquidity signal depends on unbuilt T2/T3/T6/T10. That code is the
+  prerequisite, not this plan.
+
+**F-2. Nobody is paid to discover a failure, so the signal will be late.**
+- A failure only lands on chain when someone redeems into a failing vault. The UI is told *not*
+  to send users there, so its own sim suppresses the signal.
+- HP-8 sends slashes to the RevenueDistributor, **never to the caller**. A dedicated prober earns
+  nothing and pays the gas of a partial walk.
+- **Recommendation:** pay the caller a small, gas-bounded bounty out of each failure's slash.
+  - Faking a FAIL is essentially impossible (board T6: "cheap to fake a pass; essentially
+    impossible to fake a fail"), so the bounty can't be farmed on solvent vaults.
+  - A redemption against a solvent vault is a par exchange that pays nothing.
+  - This **overrides HP-8 for the bounty portion**, so it needs an explicit ruling.
+
+**F-3. "Reset when liquidity returns" needs a global release, not a per-vault pass.**
+- T10's exclusion is a static 14-day timer. Releasing a vault on its next *successful* serve
+  re-imports the PASS signal, which a flash loan can satisfy (board T6 / lane 03).
+- **Recommendation:** release on BOTH conditions:
+  1. the 14-day timer has run, with no new failure;
+  2. a global liquidity condition holds, e.g. the seniority claim queue is empty **and**
+     Transmuter paired is back above a band.
+
+  The release then cannot be bought with a flash-loaned pass.
+
+**F-4. Ordering points vs. hike: firing both on failure makes points pure top-up.**
+- Points were meant to *reduce* the hike. The only signal that comes *before* failures is
+  Transmuter utilization, which R10 rejected as the trigger.
+- **Recommendation:** split by cost.
+  - **Points** fire on `util ≥ 90%`. They are cheap, hard-capped at 50K/epoch, and the worst
+    case is paying a recallable book a bounded amount.
+  - **The hike** fires on **failure**, the proof-gated, uncapped response.
+
+  Points then lead and do reduce the hike. Use R10's objection to bound the points cost, not to
+  delay them.
+
+**F-5. Protocol-yield weighting is wash-proof but feeds back into the rate.**
+- Agreed it is the better weight: a dollar paid to the protocol is a real cost, so wash yield is
+  gone. C-3 and C-4 are closed (both curator types are now in protocol-revenue dollars).
+- **Three costs:**
+  1. **Points now subsidize the rate input.**
+     - Under T2, `a` is the cheapest 9% of *payment* rates. Points per protocol dollar lift every
+       vault's optimal `declaredApr`.
+     - So the cheapest 9% pay more, `a` rises, and undeployed borrowers pay more.
+     - Points reach the borrower rate indirectly, which breaks the design rule that points never
+       touch rates. The size is `bucket·P/W` per protocol $. **Simulate it.**
+  2. **User yield is not protected.** With gain fixed, the curator can fund higher protocol
+     payments from the **user** cut instead of the curator fee. "Won't reduce user yield" holds
+     only if depositors move on yield differences. Keep a user-yield floor or watch it in the
+     sim.
+  3. **Double count.** A vault's protocol payment becomes protocol revenue, part of which is paid
+     to Disco stakers as *their* weight. The same dollar earns curator points twice. That may be
+     intended (two different jobs), but the value-flow audit should state it.
+
+**F-6. A bond ceiling on the burn does not fix the small-AUM case by itself.**
+- `slashOnLoss` already slashes the bond **by the loss ratio `s`**, so on the realized-loss path,
+  "bond % slashed" = `s` and the ceiling changes nothing.
+- It only bites on the redemption-failure path. There `slash` is
+  `min(failed, bond / SLASH_DIVISOR)`, at most 10% of the bond per incident (HP-8).
+- **Recommendation:** burn `min(s, BURN_CAP_PER_INCIDENT)·U` on **both** paths, with the cap equal
+  to the 10% slash cap so they move together. Severe events then cost several incidents (a ratchet),
+  and a shrunk curator isn't wiped out by one bad epoch on a small base.
+
+**F-7. Bond-only skin, and the 1% floor is not implied.**
+- Bond-only is right in principle: own shares are pari passu, not first-loss.
+- But the bond is **not first-loss to users either**. Slashed bond CDT goes to the
+  RevenueDistributor, not back to the vault (`CuratorRegistry.slash`, `safeTransfer(revenueDistributor…)`).
+  It deters; it does not make users whole.
+- **The real first-loss is the G fee buffer** (`AlignedVaultBase` "fee-first-loss buffer",
+  `_absorbLossFromBuffer`). If the goal is "safer for users", skin should be **bond + buffered
+  fees**.
+- **The floor is not implied by required bonds.** Vaults up to `BASE_CAP = 100_000e18` AUM need
+  **zero** bond (HP-7/37c, `CuratorRegistry` header). Without the floor, bond-free small vaults
+  earn liquid curator points. Keep the floor explicitly.
 
 ## 2. Architecture
 
