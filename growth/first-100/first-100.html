@@ -437,11 +437,13 @@ blockquote{margin:0;padding:8px 12px;border-left:3px solid var(--line);color:var
 /* ---------- content ---------- */
 /* Every fact below comes from the membrane-app landing page (pages/[chain]/landing.tsx,
    components/Landing/*) or the root replay page (components/Evidence/*), except carry trader
-   seniority, which is the founder's definition. Sources are shown in the Playbook tab. */
+   carry trader seniority, which is the founder's definition and the owner-confirmed risk order in
+   docs/CS3-GAIN-CAP-ACCOUNTING-DESIGN.md (feat/curator-incentives-integration). Sources are shown
+   in the Playbook tab. */
 const SENIORITY_TEXT = "Carry trader seniority: if a venue's spread goes negative, or a venue loses money, the curator pays first with its bond. Carry traders are the last to pay.";
 const FACTS = [
   { k: 'What it is', t: 'Borrow against your bitcoin, keep the bitcoin. Post BTC, mint the CDT stablecoin, and deploy it into measured on-chain venues. Nothing is sold to raise the cash.', src: 'pages/[chain]/landing.tsx:17 · Landing/Hero.tsx:156' },
-  { k: 'Carry trader seniority', t: SENIORITY_TEXT, src: 'founder definition · CuratorRegistry curator bond' },
+  { k: 'Carry trader seniority', t: SENIORITY_TEXT, src: 'founder definition · owner-confirmed risk order, docs/CS3-GAIN-CAP-ACCOUNTING-DESIGN.md:871-878 (feat/curator-incentives-integration, in progress)' },
   { k: 'Collateral last', t: 'Your bitcoin is not the first thing sold. If you are liquidated, the engine pulls back whatever is liquid from the venues you deployed into, straight against the debt. Only what it cannot cover comes out of your collateral, plus the liquidation fee. It counts what actually arrived, not what the venue claims it sent.', src: 'Landing/HonestPart.tsx:62-70' },
   { k: 'Locked venues', t: 'If a venue is locked, the balance is still yours. It just cannot arrive in time, so that part comes from collateral. Where you deploy sets your yield and how much can be pulled back.', src: 'Landing/HonestPart.tsx:91-93' },
   { k: '8-hour cure', t: 'Cross the line by less than 4% and you get 8 hours to add collateral or repay, not an instant close. A jump past that is liquidated at once, but liquidation repays to the cap instead of closing the whole loan. The 8 hours are time, not a guarantee.', src: 'Landing/HonestPart.tsx:49 · Landing.tsx:70 · Carry/Timeline.tsx:93' },
@@ -459,6 +461,7 @@ const NEVER_SAY = [
   'any illustrative landing number: $95k BTC, 3% borrow, 4-12% venue rates, 73% LTV, recall shares',
   "that the 1,245 measured positions are Membrane's users",
   '"senior tranche" for carry traders (Earn uses senior/junior for lender seats)',
+  'that carry traders can never lose money: the bond pays first, but a loss beyond it reaches vault depositors',
   'any yield, APY, return or safety promise, or "risk-free"',
 ];
 const DEFAULT_POSITIONING = [
@@ -601,6 +604,7 @@ function lintDm(text, plat) {
   if (/\b8 ?h(ours?)?\b/i.test(text) && !/guarantee|4 ?%/i.test(text)) out.push('8h needs its hedge');
   if (/\b(live now|launched|deposit now|waitlist|on mainnet)\b/i.test(text) && !/not on mainnet/i.test(text)) out.push('status claim');
   if (/senior tranche/i.test(text)) out.push('lender wording');
+  if (/never lose|can'?t lose|fully (covered|insured)|insured|no risk/i.test(text)) out.push('overclaims the bond');
   if (/(hop on|jump on|quick) call|calendly/i.test(text)) out.push('asks for a call');
   if (!/\?\s*$/.test(text.trim()) && text.trim()) out.push('no closing question');
   if (text.length > limitFor(plat)) out.push(`over ${limitFor(plat)} chars`);
