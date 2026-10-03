@@ -31,11 +31,13 @@ campaign goes live.
    retention 1-in-8 + 8 retain draws; campaign-trials.md §16), W3 Jumping /
    W4 Shooting (v2 must-use-verb hurdle / crate families, pooled Trials,
    setBrainSpec(3, 0x100 / 0x0F0): buds PROMOTE to kind 3 and train only the
-   verb head; §17), then W5 Delivery (`registerWorldMode(rungs5, w5Trial,
-   false, 14, 100, 44, w5Mode)` + the EVENT_COUNT gate: 8 fresh probe draws
-   per rung, >= 2 deliveries per race, no retention; §18). ContentBuilder.
-   buildFarm arms W6's EVENT_COUNT gate (8 fresh fields, >= 4 harvests;
-   §19). Every gated world is registerWorldFull +
+   verb head; §17), then W5 Delivery (2026-10-03, §22-§23: FlowTracks DSLOW + DLANE
+   lessons, the EVENT_COUNT gate with >= 1 delivery per probe race, a 16-draw
+   POOLED EVENT_COUNT Trial (`setTrialPool(w5, draws, 1, 6)`), sources W1,
+   retention 1 in 8 + 8 retain draws). ContentBuilder.buildFarm(tm, wc,
+   world1Id) registers W6 the same way (FFIELD lesson, >= 2 harvests per
+   probe race, 16-draw pooled FTRIAL Trial `setTrialPool(w6, draws, 2, 6)`,
+   sources W1, retention armed). Every gated world is registerWorldFull +
    setCurriculum + setTrialPool (+ setBrainSpec) — all SET-ONCE, owner key,
    and each probe / Trial pool draw is tile-checked against every rung ON
    CHAIN (CurriculumLib, an external library linked into WorldCampaign).
@@ -213,6 +215,13 @@ campaign goes live.
   tier/daily/ghost/arena demo races still run the legacy twin.
 - P3: S1 shipped (crates); S2 building (kind 3 + SHOOT/JUMP + mask +
   PROMOTE); S3 = W3/W4 content (w3-shooting-world.md drafted).
+- W5 / W6 (UPDATED 2026-10-03, campaign-trials.md §22-§23): both rebuilt
+  on the W1 flow convention with W1 retention armed and pooled EVENT_COUNT
+  Trials. Held-out: W5 certifies 95-100% per line; W6 15-65% (flag). W1 kept
+  in 60-84% (W5) / 33-87% (W6) of KEEP calls (flag). Engine rule HARVEST
+  WORK DONE (rules v1). The W5 / W6 daily ghosts in
+  script/data/daily-ghosts.json predate the new daily families 5 / 6 and
+  must be re-picked before registerDailyGhost on W5 / W6. Older history:
 - W5 Delivery (UPDATED 2026-09-30, research/dailies-difficulty.md §5):
   NN buds now certify W5 — rungs R0 + four LANE LADDERS, lane-ladder Trial,
   trialBarX10 14 (NN #32 grind); W6 Farm bar 32 (NN #32 grind; bar 20 passed

@@ -166,3 +166,35 @@ rotating-seed Trials, registered geometry, shipped wc.train/wc.trial path
   geometry where one lane cannot reach the bar (e.g. 3 plots per lane with
   the bar above one lane's ceiling) — a new measurement.
 - Overtraining: 2/5 buds collapsed at 1600 races (they fail — correct).
+
+## W6 rebuilt on the W1 flow convention (2026-10-03, lane w5w6-flow)
+
+Full protocol, pre-registration and results: research/campaign-trials.md
+§22 / §23. Owner ruling: build on each world; pets must keep W1.
+
+- **Content.** The field is gone from the campaign. One rung, the FlowTracks
+  FFIELD lesson: a lead-in, a W1 junction, maybe a jog, a down run with two
+  1-cell plot POCKETS east of it. The Trial is pooled (16 FTRIAL draws: a
+  lead-in, a W1 junction, a pocket run, a jog, a pocket run), >= 2 harvests
+  in 6 of 8. Probes: the shared gate on an 8-draw fresh FFIELD pool, >= 2
+  harvests per race. ripenTicks
+  1, harvestReward 60, 44 ticks; team scoring with individual credit
+  (unchanged). Sources W1 only; rehearsal 1 in 8, retain 8 W1 draws.
+- **Two problems found and how they were handled.**
+  1. The EVENT_COUNT idle tail: a farm race never finished, so buds learned
+     to bump at the anchor. New engine rule **HARVEST WORK DONE** (rules v1,
+     in place): a car that harvests the field's last plot is done, like
+     CARRY WORK DONE.
+  2. Anti-flow aliasing: a harvest needs a revisit. Pockets entered against
+     the flow, or exited onto an east corridor, show observations that W1
+     maps to a different move. 1-cell EAST pockets beside down runs avoid
+     it; every other pocket geometry measured was worse (§22.4).
+- **Held-out (seeds 700-739).** Certification 55 / 65 / 15% per line (K1
+  FAIL; balanced 6/39). W1 kept: KEEP 55 / 87 / 33%, every fresh W1 family
+  50 / 85 / 17% (K2 FAIL; was 2% before). Fresh Trial-family draws: median
+  15-16 of 16. Controls: 0 certify (four field drillers graduate the rung
+  and retain(W1) stops them).
+- **Trade-off (owner flag).** The old field certified 100% and kept W1 in
+  2% of buds. The flow field keeps W1 in ~63% but certifies ~45%.
+- **Dailies.** Family 6 draws the FTRIAL family (44 ticks). The W6 daily
+  ghost must be re-picked (owner flag).
