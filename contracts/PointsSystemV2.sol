@@ -33,7 +33,7 @@ import {
 ///           |----------------|-----------:|------------------------------------------|
 ///           | CuratorVested  |   200,000  | curator value × tenure w (1.2→2.0)       |
 ///           | CuratorLiquid  |   100,000  | curator value                            |
-///           | Borrower       |    50,000  | debt retired across vol windows (v1)     |
+///           | Borrower       |     5,000  | debt retired across vol windows (R13)    |
 ///           | LenderRevenue  |    25,000  | Transmuter realized appreciation (+aff.) |
 ///
 ///         (The 50K lender-acquisition bucket is a separate contract — its
@@ -64,7 +64,7 @@ contract PointsSystemV2 is ReentrancyGuard, IPointsAwardable, IPointsDebtSource 
     uint256 public constant EPOCH_DURATION_S = 30 days;
     uint256 public constant BUDGET_CURATOR_VESTED = 200_000e18;
     uint256 public constant BUDGET_CURATOR_LIQUID = 100_000e18;
-    uint256 public constant BUDGET_BORROWER = 50_000e18;
+    uint256 public constant BUDGET_BORROWER = 5_000e18; // R13: risk-reduction only
     uint256 public constant BUDGET_LENDER_REVENUE = 25_000e18;
 
     uint256 public constant WAD = 1e18;

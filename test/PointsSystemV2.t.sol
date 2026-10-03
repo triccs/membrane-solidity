@@ -280,5 +280,8 @@ contract PointsSystemV2Test is Test {
         vm.prank(cdp);
         ps.onDebtAction(7, bob, 600e18, d);
         assertEq(ps.userWeight(0, PointsSystemV2.Bucket.Borrower, bob), 400e18);
+        vm.warp(1_000_000 + EPOCH);
+        // Sole borrower takes the whole (R13) 5K bucket.
+        assertEq(_claim(0, PointsSystemV2.Bucket.Borrower, bob), 5_000e18);
     }
 }

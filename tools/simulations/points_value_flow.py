@@ -31,7 +31,7 @@ EPOCHS_PER_YEAR = 365 / 30
 BUCKETS = {
     "curator_vested": 200_000,
     "curator_liquid": 100_000,
-    "borrower": 50_000,
+    "borrower": 5_000,  # R13 (2026-10-03): risk-reduction bucket only
     "lender_revenue": 25_000,
     "lender_acquisition": 50_000,  # only while triggered
 }

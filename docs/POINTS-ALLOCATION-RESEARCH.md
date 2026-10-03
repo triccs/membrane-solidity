@@ -226,6 +226,97 @@ lender share is enough for liquidity.
 | D-5 | Borrower points | Liquid, weighted by interest paid. Only meaningful if MBRN has a revenue link |
 | D-6 | MBRN revenue link (buyback/burn) | Prerequisite for any ownership-retention thesis (borrowers *and* lenders) |
 
+## 5. Round 2 — owner rulings and the rate-ceiling answer (2026-10-03)
+
+### R13 rulings
+
+| # | Ruling | Applied |
+|---|---|---|
+| R13a | **No probe bounty.** Tripping and rate hikes carry no fee to pay it from. F-10 option (a) is rejected. | Recorded |
+| R13b | **Working assumption: at 100% utilization, lenders will partially withdraw, and that trips the failing vaults.** So trips reveal recallability without a probe. | Recorded. Stress-tested below |
+| R13c | **The rate hike must be separate from redemption tripping**, but must still account for recallability. | Design below |
+| R13d | **Curator 300K stands.** Curators earn ~3–5% fees, so a points boost worth ~1% of AUM is a ~20% income lift. What matters is the share of protocol inflation, and that share only matters if it improves the product (retention) or makes the protocol money (liquidity). | Recorded |
+| R13e | **MBRN's revenue link is the Disco.** MBRN is the required Disco deposit asset, and the Disco receives ~16% of protocol revenue. The rest goes to lenders, with no buybacks. Expected flow: lenders sell earned MBRN, and Disco curators/managers buy it to raise their managed capacity. | Recorded |
+| R13f | **Borrower bucket 50K → 5K.** Borrower points help the product only by de-risking (deleveraging into volatility to avoid liquidation), so the bucket stays on the debt-retired weight and shrinks. | `PointsSystemV2.BUDGET_BORROWER = 5_000e18`; sim updated. Steady state is now 330K/epoch (curators 300K = 91%), plus up to 50K acquisition |
+
+### "Can a vault only be tripped once? Doesn't that cap the rate?" — yes, it is capped
+
+Code on `feat/curator-incentives-integration` @ `e6ebedc5`:
+
+1. **Not literally once.** `CuratorPhiFacet.trip`:
+   - During the 12-hour lock, a re-trip only ratchets the rank if the avoidance band is strictly
+     higher, with no new charge.
+   - After the lock, a new incident opens whenever `avoidanceRate > ordinaryRate`.
+   - So a vault can be tripped many times.
+2. **But every trip sets the vault's rank to the *current* `a`, never above it.**
+   `phiRankRate[vault] = avoidanceRate`, and the registry feeds that phi rank into the rate index
+   (`_syncRateIndex(..., phiRankRate[vault])`).
+3. **`a` is the depth-weighted average of the cheapest 9%, so lifting members to `a` only moves
+   `a` toward the marginal rate at 9% depth.** That is the S5 result: 1.19% → 2.41% and stop.
+   Past that point `a` rises only if vaults **themselves** pay more, and two clocks gate that:
+   - declared-rate **increases need a 7-day notice** (`DECLARED_RATE_NOTICE_S`);
+   - observed rates use a **14-day window** (`CuratorRateIndex.OBSERVATION_WINDOW`).
+4. **On top of that,** the borrower side smooths again (`Cdp._refreshAdaptiveRate`
+   exponential smoothing).
+
+**Verdict: the owner is right.** Undeployed-debt rates are **ceilinged** by the 9%-depth quantile
+of current vault rates, and **slow** (7-day + 14-day + smoothing). Aave's Kelp crunch ran for
+days with rates stuck at a too-low ceiling (~14%). Our design reproduces that failure mode: the
+mechanism that should clear the market can't move far or fast enough.
+
+### Design: a separate surcharge that reads trips as evidence
+
+R13c resolves into one rule: **trips are the input, not the output.**
+
+```
+signal    illiquid = (Transmuter util_TWAP ≥ U_GATE)  AND  (a serve shortfall in the last W)
+          // util alone over-reads recallable deployment (R10); a shortfall means the recall
+          // was tried and failed.
+          // A shortfall cannot be faked (board T6); its absence while util is high means no
+          // one is trying to exit. Both directions are correct readings.
+surcharge s(t):  ds/dt = K_P·(util − U_GATE) + K_D·max(0, Δutil_fast)   while illiquid
+                 ds/dt = −K_DOWN·s                                       when liquidity returns
+                 (liquidity returns = no shortfall for W AND util < U_RELEASE)
+charge    undeployed debt pays  avoidance + s      // deployed carry debt untouched (CS-1)
+cap       s ≤ S_MAX, set HIGH (Kelp lesson: a low ceiling is what stranded Aave lenders)
+```
+
+- **Separate from tripping (R13c).** The phi trip keeps doing what it does: re-ranking and
+  charging the failing vault. The surcharge is its own state in the rate path, and never edits
+  vault ranks.
+- **Accounts for recallability (R10).** It needs a real shortfall, not just high utilization,
+  so a fully recallable book never fires it.
+- **No bounty (R13a).** It runs on the trips that R13b says lenders produce anyway.
+- **Not ceilinged by the 9% quantile.** It grows with the time spent and the severity of the
+  crunch, up to `S_MAX`.
+
+**Two things must hold for this to work:**
+1. **Count every shortfall, not only phi trips.** `recordPhiBreach` early-returns for vaults
+   **above** avoidance (F-1b), and those are exactly the ones a deep walk reaches in a crunch.
+   The engine already sees `got < requestedNative` for every vault. Emit or record a shortfall
+   timestamp regardless of phi eligibility, so the signal has a single writer.
+2. **R13b depends on lenders accepting a partial fill.** `routeRedemption` reverts the whole
+   transaction, trip included, when `served < minServedOut`. In a crunch with many exiting
+   lenders, *some* will accept partials, so the signal fires. But it fires later the more strict
+   slippage settings are in use. The UI default should be "accept partial; unused CDT is
+   refunded". That's a frontend item, but it is load-bearing.
+
+**Interaction with points (A3'):** acquisition points fire on util ≥ 90% (the cheap, capped,
+early response). The surcharge fires on util + shortfall (the uncapped, evidence-gated
+response). Points lead, and the surcharge follows only if recall actually fails. That is the
+ordering F-4 asked for.
+
+### Critique of R13d/R13e (owner asked for QA)
+
+- **R13d is consistent with the evidence**, and "share of inflation" is the right frame. With
+  R13f, curators take **91% of steady-state inflation** (300K of 330K). That is a deliberate
+  bet that curator retention and the Disco *are* the product.
+- **R13e makes lenders structural MBRN sellers and Disco curators structural buyers.** That is
+  a coherent flywheel, but it has one exposure. All MBRN inflation (330–380K/epoch) dilutes the
+  Disco's ~16% revenue share per MBRN. So **Disco revenue must grow faster than MBRN supply**,
+  or the per-MBRN Disco yield falls and the buyer side weakens. The value-flow sim should add a
+  per-MBRN Disco yield line under inflation. Not done yet; flagged.
+
 ## Sources
 
 - [Gauntlet leaving Aave — Blockworks](https://blockworks.co/news/gauntlet-discontinues-work-at-aave) · [Aave governance post](https://governance.aave.com/t/gauntlet-is-leaving-aave/16700)

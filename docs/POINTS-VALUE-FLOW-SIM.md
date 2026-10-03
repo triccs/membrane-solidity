@@ -14,7 +14,7 @@ Assumptions per scenario are in `SCENARIOS` (the script). Steady state, no acqui
 |   of which Disco stakers | $14.8K | 142.1K | 9.605 |
 |   of which vault curators | $16.4K | 157.9K | 9.605 |
 | lenders (revenue) | $61.6K | 25.0K | 0.406 |
-| borrowers (debt retired) | $1.0M | 50.0K | 0.050 |
+| borrowers (debt retired) | $1.0M | 5.0K | 0.005 |
 
 **growth** (debt $200.0M, vault AUM $120.0M, Transmuter $150.0M)
 
@@ -24,7 +24,7 @@ Assumptions per scenario are in `SCENARIOS` (the script). Steady state, no acqui
 |   of which Disco stakers | $131.5K | 104.3K | 0.793 |
 |   of which vault curators | $246.6K | 195.7K | 0.793 |
 | lenders (revenue) | $739.7K | 25.0K | 0.034 |
-| borrowers (debt retired) | $8.0M | 50.0K | 0.006 |
+| borrowers (debt retired) | $8.0M | 5.0K | 0.001 |
 
 **mature** (debt $1,000.0M, vault AUM $700.0M, Transmuter $800.0M)
 
@@ -34,7 +34,7 @@ Assumptions per scenario are in `SCENARIOS` (the script). Steady state, no acqui
 |   of which Disco stakers | $554.8K | 73.0K | 0.132 |
 |   of which vault curators | $1.7M | 227.0K | 0.132 |
 | lenders (revenue) | $3.9M | 25.0K | 0.006 |
-| borrowers (debt retired) | $30.0M | 50.0K | 0.002 |
+| borrowers (debt retired) | $30.0M | 5.0K | 0.000 |
 
 ## S3 — Retention: unvested stack in years of liquid income
 
