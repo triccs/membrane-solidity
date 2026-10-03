@@ -1,0 +1,1111 @@
+<title>Membrane First 100</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,700;12..96,800&family=Public+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;600&display=swap">
+<style>
+/* Layout: an outreach desk. Header strip carries the two scoreboards (sprint day, users won);
+   a tab strip switches between the daily loop, hunting, the DM pipeline, the reply sprint and the playbook.
+   One working column (max 1120px) that splits into two panes on wide screens. */
+:root{
+  --paper:#EEF2F1; --surface:#FFFFFF; --sunk:#E4EAE8; --ink:#14201E; --muted:#56635F; --line:#D3DCD9;
+  --accent:#0A6B66; --accent-ink:#FFFFFF; --accent-soft:#D3EBE8;
+  --signal:#A9510E; --signal-soft:#F6E4D3;
+  --good:#2C7A31; --good-soft:#DDEFDE; --bad:#B42318; --bad-soft:#FADFDB;
+  --x:#14201E; --li:#0A66C2;
+  --font-display:'Bricolage Grotesque', 'Segoe UI', system-ui, sans-serif;
+  --font-body:'Public Sans', 'Segoe UI', system-ui, -apple-system, sans-serif;
+  --font-mono:'JetBrains Mono', ui-monospace, 'SFMono-Regular', Menlo, monospace;
+  --r:10px; --r-sm:6px;
+}
+@media (prefers-color-scheme: dark){ :root:not([data-theme="light"]){
+  --paper:#0E1514; --surface:#15201E; --sunk:#1B2826; --ink:#E4EDEB; --muted:#94A6A2; --line:#283936;
+  --accent:#4CC2B8; --accent-ink:#06201D; --accent-soft:#163532;
+  --signal:#EE9B5F; --signal-soft:#3A2415;
+  --good:#71C276; --good-soft:#173019; --bad:#F2806F; --bad-soft:#3B1915;
+  --x:#E4EDEB; --li:#63ADF2; color-scheme:dark;
+}}
+:root[data-theme="dark"]{
+  --paper:#0E1514; --surface:#15201E; --sunk:#1B2826; --ink:#E4EDEB; --muted:#94A6A2; --line:#283936;
+  --accent:#4CC2B8; --accent-ink:#06201D; --accent-soft:#163532;
+  --signal:#EE9B5F; --signal-soft:#3A2415;
+  --good:#71C276; --good-soft:#173019; --bad:#F2806F; --bad-soft:#3B1915;
+  --x:#E4EDEB; --li:#63ADF2; color-scheme:dark;
+}
+*{box-sizing:border-box}
+body{background:var(--paper);color:var(--ink);font-family:var(--font-body);font-size:15px;line-height:1.5;margin:0}
+.wrap{max-width:1120px;margin:0 auto;padding-inline:16px;padding-block:0 64px}
+h1,h2,h3{font-family:var(--font-display);text-wrap:balance;margin:0;letter-spacing:-.01em}
+h2{font-size:1.35rem;font-weight:700}
+h3{font-size:1.05rem;font-weight:700}
+p{margin:0}
+a{color:var(--accent)}
+code,.mono{font-family:var(--font-mono);font-size:.84em}
+.num{font-variant-numeric:tabular-nums;font-family:var(--font-mono)}
+.eyebrow{font-size:.72rem;letter-spacing:.09em;text-transform:uppercase;color:var(--muted);font-weight:600}
+.muted{color:var(--muted)}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+
+/* header */
+.top{display:flex;flex-wrap:wrap;gap:12px 28px;align-items:flex-end;justify-content:space-between;padding-block:22px 16px}
+.brand h1{font-size:clamp(1.6rem,4vw,2.2rem);font-weight:800;line-height:1.05}
+.brand p{color:var(--muted);margin-top:4px;max-width:52ch}
+.scores{display:flex;gap:22px;flex-wrap:wrap}
+.score{display:grid;gap:4px;min-width:150px}
+.score b{font-family:var(--font-display);font-size:1.5rem;font-weight:800;font-variant-numeric:tabular-nums;line-height:1}
+.score b small{font-size:.9rem;color:var(--muted);font-weight:600}
+.bar{height:6px;background:var(--sunk);border-radius:99px;overflow:hidden}
+.bar i{display:block;height:100%;background:var(--accent);border-radius:99px;width:0;transition:width .4s}
+
+/* tabs */
+.tabs{display:flex;gap:2px;border-bottom:1px solid var(--line);overflow-x:auto;scrollbar-width:none;position:sticky;top:env(safe-area-inset-top,0px);background:var(--paper);z-index:5}
+.tabs::-webkit-scrollbar{display:none}
+.tab{appearance:none;background:none;border:0;border-bottom:2px solid transparent;color:var(--muted);font:600 .92rem var(--font-body);padding:10px 14px;cursor:pointer;white-space:nowrap;display:flex;gap:6px;align-items:center}
+.tab[aria-selected="true"]{color:var(--ink);border-bottom-color:var(--accent)}
+.tab .badge{background:var(--signal-soft);color:var(--signal);border-radius:99px;font:600 .72rem var(--font-mono);padding:1px 7px}
+.notice{margin-top:14px;padding:10px 14px;border-radius:var(--r-sm);background:var(--signal-soft);color:var(--ink);font-size:.9rem}
+.panel{padding-top:22px;display:grid;gap:22px}
+.split{display:grid;gap:22px;grid-template-columns:minmax(0,1fr)}
+@media (min-width:900px){ .split{grid-template-columns:minmax(0,1.35fr) minmax(0,1fr)} .split.even{grid-template-columns:minmax(0,1fr) minmax(0,1fr)} .sticky{position:sticky;top:64px;align-self:start} }
+.box{background:var(--surface);border:1px solid var(--line);border-radius:var(--r);padding:18px;display:grid;gap:14px;min-width:0}
+.box-head{display:flex;justify-content:space-between;align-items:baseline;gap:10px;flex-wrap:wrap}
+
+/* controls */
+button,.btn{font:600 .86rem var(--font-body);border-radius:var(--r-sm);border:1px solid var(--line);background:var(--surface);color:var(--ink);padding:7px 12px;cursor:pointer;text-decoration:none;display:inline-flex;align-items:center;gap:6px;line-height:1.2}
+button:hover,.btn:hover{border-color:var(--muted)}
+button.primary{background:var(--accent);color:var(--accent-ink);border-color:var(--accent)}
+button.primary:hover{filter:brightness(1.08)}
+button.ai{border-color:var(--accent);color:var(--accent)}
+button.ai[data-running]{background:var(--accent-soft)}
+button.danger[data-armed]{background:var(--bad);border-color:var(--bad);color:var(--surface)}
+button:disabled{opacity:.5;cursor:not-allowed}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+label{font-size:.8rem;font-weight:600;color:var(--muted);display:grid;gap:5px}
+input[type=text],input[type=url],input[type=number],input[type=date],select,textarea{font:400 .93rem var(--font-body);color:var(--ink);background:var(--paper);border:1px solid var(--line);border-radius:var(--r-sm);padding:8px 10px;width:100%;min-width:0}
+textarea{resize:vertical;min-height:84px;line-height:1.45}
+input:focus,select:focus,textarea:focus{outline:2px solid var(--accent);outline-offset:-1px;border-color:transparent}
+.grid2{display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(180px,1fr))}
+.seg{display:inline-flex;border:1px solid var(--line);border-radius:var(--r-sm);overflow:hidden}
+.seg input{position:absolute;opacity:0;pointer-events:none}
+.seg label{padding:7px 14px;cursor:pointer;color:var(--muted);font-size:.86rem;display:block}
+.seg input:checked + label{background:var(--accent-soft);color:var(--ink)}
+.seg input:focus-visible + label{outline:2px solid var(--accent);outline-offset:-2px}
+.meta{display:flex;flex-wrap:wrap;gap:6px;align-items:center;font-size:.78rem;color:var(--muted)}
+.lint{background:var(--signal-soft);color:var(--signal);border-radius:99px;padding:1px 8px;font-weight:600}
+.lint.ok{background:var(--good-soft);color:var(--good)}
+
+/* chips & pills */
+.plat{font:700 .68rem var(--font-mono);border-radius:4px;padding:2px 5px;border:1px solid currentColor;flex:none}
+.plat.x{color:var(--x)} .plat.li{color:var(--li)}
+.chip{font-size:.74rem;border-radius:99px;background:var(--sunk);color:var(--muted);padding:2px 9px;white-space:nowrap}
+.pill{font-size:.74rem;font-weight:600;border-radius:99px;padding:2px 9px;white-space:nowrap}
+.st-found{background:var(--sunk);color:var(--ink)}
+.st-dm_sent{background:var(--accent-soft);color:var(--accent)}
+.st-due{background:var(--signal-soft);color:var(--signal)}
+.st-replied,.st-talking{background:var(--good-soft);color:var(--good)}
+.st-user{background:var(--good);color:var(--surface)}
+.st-not_now{background:var(--sunk);color:var(--muted)}
+
+/* today */
+.checklist{display:grid;gap:10px;list-style:none;margin:0;padding:0}
+.check{display:grid;grid-template-columns:28px minmax(0,1fr) auto;gap:12px;align-items:center;padding:10px 12px;border:1px solid var(--line);border-radius:var(--r-sm);background:var(--paper)}
+.check .tick{width:24px;height:24px;border-radius:50%;border:2px solid var(--line);display:grid;place-items:center;font-size:.8rem;color:transparent}
+.check.done .tick{background:var(--good);border-color:var(--good);color:var(--surface)}
+.check.done .what{color:var(--muted)}
+.check .what b{display:block;font-weight:600;color:var(--ink)}
+.check .what span{font-size:.82rem;color:var(--muted)}
+.check .count{font:600 .9rem var(--font-mono)}
+.mini{display:grid;gap:6px;list-style:none;margin:0;padding:0}
+.mini li{display:flex;gap:8px;align-items:center;min-width:0}
+.mini li.empty{display:grid}
+.mini li button{flex:1;min-width:0;justify-content:flex-start;background:var(--paper);text-align:left}
+.mini .who{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.funnel{display:grid;gap:8px}
+.frow{display:grid;grid-template-columns:86px minmax(0,1fr) 44px;gap:10px;align-items:center;font-size:.86rem}
+.frow .track{height:14px;background:var(--sunk);border-radius:3px;overflow:hidden}
+.frow .track i{display:block;height:100%;background:var(--accent);border-radius:3px;min-width:2px}
+.frow:last-child .track i{background:var(--good)}
+.frow .n{text-align:right;font:600 .86rem var(--font-mono)}
+.tbl-wrap{overflow-x:auto}
+table{border-collapse:collapse;width:100%;font-size:.86rem}
+th,td{text-align:left;padding:7px 8px;border-bottom:1px solid var(--line);white-space:nowrap}
+th{font-size:.72rem;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);font-weight:600}
+td.r,th.r{text-align:right;font-variant-numeric:tabular-nums}
+.empty{padding:18px;border:1px dashed var(--line);border-radius:var(--r-sm);color:var(--muted);font-size:.9rem;display:grid;gap:8px}
+.empty b{color:var(--ink)}
+
+/* sprint grid */
+.days{display:grid;grid-template-columns:repeat(10,minmax(0,1fr));gap:5px;max-width:520px}
+.day{aspect-ratio:1;max-width:100%;border-radius:5px;background:var(--paper);border:1px solid var(--line);display:grid;place-items:center;font:600 .7rem var(--font-mono);color:var(--muted)}
+.day.part{background:var(--accent-soft);border-color:var(--accent);color:var(--accent)}
+.day.hit{background:var(--accent);border-color:var(--accent);color:var(--accent-ink)}
+.day.future{border-style:dashed;background:transparent;opacity:.7}
+.day.miss{background:var(--bad-soft);border-color:transparent;color:var(--bad)}
+.day.today{box-shadow:0 0 0 2px var(--paper),0 0 0 4px var(--ink)}
+.legend{display:flex;gap:14px;flex-wrap:wrap;font-size:.76rem;color:var(--muted)}
+.legend span{display:inline-flex;gap:6px;align-items:center}
+.legend i{width:11px;height:11px;border-radius:3px;border:1px solid var(--line);display:inline-block}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(110px,1fr));gap:10px}
+.stat{display:grid;gap:2px}
+.stat b{font:800 1.4rem var(--font-display);font-variant-numeric:tabular-nums}
+
+/* hunt */
+.pain{display:grid;gap:10px;padding-block:14px;border-top:1px solid var(--line)}
+.pain:first-of-type{border-top:0;padding-top:0}
+.pain .hook{font-size:.88rem;color:var(--muted)}
+.pain .hook b{color:var(--ink);font-weight:600}
+.queries{list-style:none;margin:0;padding:0;display:grid;gap:6px}
+.queries li{display:flex;gap:8px;align-items:center;justify-content:space-between;background:var(--paper);border-radius:var(--r-sm);padding:6px 6px 6px 10px;min-width:0}
+.queries code{overflow-wrap:anywhere;min-width:0}
+.queries .btn{padding:4px 9px;font-size:.78rem;flex:none}
+.li-row{display:flex;flex-wrap:wrap;gap:6px;align-items:center;font-size:.82rem}
+.li-row .btn{padding:3px 9px;font-size:.78rem;color:var(--li)}
+
+/* pipeline */
+.filters{display:flex;flex-wrap:wrap;gap:6px}
+.filters button{border-radius:99px;padding:5px 12px;font-size:.8rem}
+.filters button[aria-pressed="true"]{background:var(--ink);color:var(--paper);border-color:var(--ink)}
+.filters .n{font-family:var(--font-mono);opacity:.75}
+.plist{display:grid;gap:8px}
+.pcard{background:var(--surface);border:1px solid var(--line);border-radius:var(--r);min-width:0}
+.pcard.due{border-color:var(--signal)}
+.pcard-head{width:100%;border:0;background:none;padding:12px 14px;display:flex;flex-wrap:wrap;gap:8px 10px;align-items:center;text-align:left;border-radius:var(--r)}
+.pcard-head .who{flex:1 1 160px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600}
+.pcard-head .who span{color:var(--muted);font-weight:400}
+.pcard-body{padding:0 14px 14px;display:grid;gap:12px}
+blockquote{margin:0;padding:8px 12px;border-left:3px solid var(--line);color:var(--ink);font-size:.9rem;background:var(--paper);border-radius:0 var(--r-sm) var(--r-sm) 0;overflow-wrap:anywhere}
+
+/* replies */
+.rlist{display:grid;gap:8px;list-style:none;margin:0;padding:0}
+.ritem{display:grid;gap:6px;padding:10px 12px;background:var(--paper);border-radius:var(--r-sm);min-width:0}
+.ritem .txt{overflow-wrap:anywhere;font-size:.9rem;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+.ritem .row{font-size:.78rem}
+.ritem .row button,.ritem .row .btn{padding:3px 9px;font-size:.76rem}
+
+/* playbook */
+.prose{display:grid;gap:12px;max-width:68ch}
+.prose ol,.prose ul{margin:0;padding-left:20px;display:grid;gap:6px}
+.anatomy{display:grid;gap:8px;counter-reset:a;list-style:none;padding:0;margin:0}
+.anatomy li{display:grid;grid-template-columns:86px minmax(0,1fr);gap:10px;padding:10px 12px;background:var(--paper);border-radius:var(--r-sm);font-size:.9rem}
+.anatomy li b{font:600 .72rem var(--font-mono);text-transform:uppercase;letter-spacing:.06em;color:var(--accent);padding-top:2px}
+.calc-out{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:10px}
+.calc-out div{background:var(--paper);border-radius:var(--r-sm);padding:10px 12px;display:grid;gap:2px}
+.calc-out b{font:800 1.3rem var(--font-display);font-variant-numeric:tabular-nums}
+.calc-out .neg{color:var(--bad)} .calc-out .pos{color:var(--good)}
+
+.toast{position:fixed;left:50%;bottom:calc(18px + env(safe-area-inset-bottom,0px));transform:translateX(-50%);background:var(--ink);color:var(--paper);padding:9px 16px;border-radius:99px;font-size:.88rem;font-weight:600;z-index:20;max-width:calc(100% - 32px);text-align:center}
+@media (prefers-reduced-motion: reduce){ *{transition:none!important;animation:none!important} }
+</style>
+
+<div class="wrap">
+  <header class="top">
+    <div class="brand">
+      <div class="eyebrow">Membrane · carry trader outreach</div>
+      <h1>First 100</h1>
+      <p>DM the people already complaining about borrow costs and liquidations. Reply usefully under every carry post for 30 days. Log it all here.</p>
+    </div>
+    <div class="scores">
+      <div class="score"><span class="eyebrow">Reply sprint</span><b id="h-day">—</b><div class="bar"><i id="h-day-bar"></i></div></div>
+      <div class="score"><span class="eyebrow">Users won</span><b id="h-users">0 <small>/ 100</small></b><div class="bar"><i id="h-users-bar"></i></div></div>
+    </div>
+  </header>
+
+  <nav class="tabs" role="tablist" aria-label="Sections">
+    <button class="tab" role="tab" id="t-today" data-tab="today" aria-selected="true">Today</button>
+    <button class="tab" role="tab" id="t-hunt" data-tab="hunt" aria-selected="false">Hunt</button>
+    <button class="tab" role="tab" id="t-pipeline" data-tab="pipeline" aria-selected="false">Pipeline <span class="badge" id="due-badge" hidden></span></button>
+    <button class="tab" role="tab" id="t-sprint" data-tab="sprint" aria-selected="false">Reply sprint</button>
+    <button class="tab" role="tab" id="t-playbook" data-tab="playbook" aria-selected="false">Playbook</button>
+  </nav>
+  <div class="notice" id="notice" hidden></div>
+
+  <!-- TODAY -->
+  <section class="panel" id="p-today" role="tabpanel" aria-labelledby="t-today">
+    <div class="split">
+      <div class="box">
+        <div class="box-head"><h2 id="today-title">Today</h2><span class="muted mono" id="today-date"></span></div>
+        <ul class="checklist" id="checklist"></ul>
+      </div>
+      <div class="box">
+        <div class="box-head"><h3>Follow-ups due</h3><span class="muted" style="font-size:.8rem">one nudge, 4 days after the DM</span></div>
+        <ul class="mini" id="due-list"></ul>
+        <div class="box-head"><h3>Ready to DM</h3><span class="muted" style="font-size:.8rem">oldest first</span></div>
+        <ul class="mini" id="ready-list"></ul>
+      </div>
+    </div>
+    <div class="split even">
+      <div class="box">
+        <div class="box-head"><h3>Funnel</h3><span class="muted" style="font-size:.8rem">people who reached each step</span></div>
+        <div class="funnel" id="funnel"></div>
+      </div>
+      <div class="box">
+        <div class="box-head"><h3>Which complaint converts</h3><span class="muted" style="font-size:.8rem">put more hunting time on the winner</span></div>
+        <div class="tbl-wrap"><table id="pain-table"></table></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- HUNT -->
+  <section class="panel" id="p-hunt" role="tabpanel" aria-labelledby="t-hunt" hidden>
+    <div class="split">
+      <div class="box">
+        <div class="box-head"><h2>Find people already complaining</h2></div>
+        <p class="muted" style="font-size:.9rem">Each search opens X (latest first) or LinkedIn in a new tab. Read the replies under big posts too: that is where most complaints sit. Add anyone who described the exact problem.</p>
+        <div id="pains"></div>
+        <div class="pain">
+          <h3>Your own searches</h3>
+          <ul class="queries" id="custom-queries"></ul>
+          <form id="cq-form" class="row" autocomplete="off">
+            <input type="text" id="cq-text" placeholder='e.g. "health factor" (scared OR nervous) loop' style="flex:1 1 220px">
+            <button type="submit">Save search</button>
+          </form>
+        </div>
+      </div>
+      <div class="box sticky">
+        <div class="box-head"><h2>Add a prospect</h2></div>
+        <form id="add-form" class="grid-form" autocomplete="off" style="display:grid;gap:12px">
+          <div class="seg" role="radiogroup" aria-label="Platform">
+            <input type="radio" name="a-plat" id="a-plat-x" value="x" checked><label for="a-plat-x">X</label>
+            <input type="radio" name="a-plat" id="a-plat-li" value="li"><label for="a-plat-li">LinkedIn</label>
+          </div>
+          <div class="grid2">
+            <label>Handle or name<input type="text" id="a-handle" placeholder="@handle" required></label>
+            <label>First name (for the DM)<input type="text" id="a-name" placeholder="optional"></label>
+          </div>
+          <label>Link to their post<input type="url" id="a-post" placeholder="https://x.com/…/status/…"></label>
+          <label>Profile link<input type="url" id="a-profile" placeholder="optional, filled from the handle on X"></label>
+          <label>What they said (their words)<textarea id="a-complaint" required placeholder="Paste the line where they describe the problem."></textarea></label>
+          <label>Which problem<select id="a-pain"></select></label>
+          <label>Notes<input type="text" id="a-notes" placeholder="size, venue, how angry, mutuals…"></label>
+          <div class="row"><button type="submit" class="primary">Add to pipeline</button><span class="muted" style="font-size:.8rem" id="add-hint"></span></div>
+        </form>
+      </div>
+    </div>
+  </section>
+
+  <!-- PIPELINE -->
+  <section class="panel" id="p-pipeline" role="tabpanel" aria-labelledby="t-pipeline" hidden>
+    <div class="box" style="gap:12px">
+      <div class="box-head"><h2>DM pipeline</h2><input type="text" id="p-search" placeholder="Search name, handle, words" style="max-width:260px"></div>
+      <div class="filters" id="filters" role="group" aria-label="Filter by stage"></div>
+    </div>
+    <div class="plist" id="plist" data-live></div>
+  </section>
+
+  <!-- SPRINT -->
+  <section class="panel" id="p-sprint" role="tabpanel" aria-labelledby="t-sprint" hidden>
+    <div class="split">
+      <div class="box">
+        <div class="box-head"><h2>30 days of useful replies</h2><span class="muted" id="sprint-range" style="font-size:.82rem"></span></div>
+        <div id="sprint-start" hidden class="empty"><b>The sprint has not started.</b><span>Start it on the day you post your first reply. Day 1 is that day; the grid fills as you log.</span><div><button class="primary" id="start-sprint">Start the 30 days today</button></div></div>
+        <div class="days" id="days"></div>
+        <div class="legend"><span><i style="background:var(--accent);border-color:var(--accent)"></i>hit target</span><span><i style="background:var(--accent-soft);border-color:var(--accent)"></i>some</span><span><i style="background:var(--bad-soft);border-color:transparent"></i>missed</span><span><i style="border-style:dashed"></i>ahead</span></div>
+        <div class="stats" id="sprint-stats"></div>
+        <div>
+          <div class="eyebrow" style="margin-bottom:8px">Where to find posts to reply under</div>
+          <ul class="queries" id="niche-queries"></ul>
+        </div>
+      </div>
+      <div class="box sticky">
+        <div class="box-head"><h2>Write and log a reply</h2></div>
+        <form id="r-form" autocomplete="off" style="display:grid;gap:12px">
+          <div class="seg" role="radiogroup" aria-label="Platform">
+            <input type="radio" name="r-plat" id="r-plat-x" value="x" checked><label for="r-plat-x">X</label>
+            <input type="radio" name="r-plat" id="r-plat-li" value="li"><label for="r-plat-li">LinkedIn</label>
+          </div>
+          <div class="grid2">
+            <label>Author<input type="text" id="r-author" placeholder="@handle"></label>
+            <label>Post link<input type="url" id="r-url" placeholder="https://…"></label>
+          </div>
+          <label>Their post (paste it to get a draft)<textarea id="r-post" placeholder="Paste the post text."></textarea></label>
+          <label>Your angle (optional)<input type="text" id="r-angle" placeholder="e.g. their breakeven borrow rate is wrong"></label>
+          <label>Your reply<textarea id="r-reply" placeholder="One real insight. No links, no product names."></textarea></label>
+          <div class="meta" id="r-meta"></div>
+          <div class="row">
+            <button type="button" class="ai" id="r-draft" hidden>Draft with Claude</button>
+            <button type="button" id="r-copy">Copy</button>
+            <button type="submit" class="primary">Log reply</button>
+          </div>
+        </form>
+      </div>
+    </div>
+    <div class="box" data-live>
+      <div class="box-head"><h3>Logged replies</h3><span class="muted" id="r-count" style="font-size:.82rem"></span></div>
+      <ul class="rlist" id="rlist"></ul>
+    </div>
+  </section>
+
+  <!-- PLAYBOOK -->
+  <section class="panel" id="p-playbook" role="tabpanel" aria-labelledby="t-playbook" hidden>
+    <div class="split even">
+      <div class="box prose">
+        <h2>Play 1 · DM people who already complained</h2>
+        <ol>
+          <li>Run two searches from Hunt. Look for someone who described the exact problem: a borrow rate that ate their loop, a liquidation, a yield too thin to bother.</li>
+          <li>Add them with their own words. Those words are the first line of the DM.</li>
+          <li>Send by hand. Short. One question at the end, no link, no call request.</li>
+          <li>No reply after 4 days: one nudge, then leave them alone.</li>
+          <li>When they answer, move them to Replied. When they want to try it, Talking. When they deposit or commit to test, User.</li>
+        </ol>
+        <h3>DM anatomy</h3>
+        <ul class="anatomy">
+          <li><b>Line 1</b><span>Their problem, in their words. Proves you read the post and are not spraying.</span></li>
+          <li><b>Line 2</b><span>The one Membrane mechanism that answers that exact problem. One sentence. Nothing else about the product.</span></li>
+          <li><b>Line 3</b><span>Pre-launch, looking for a few carry traders to try it and break it.</span></li>
+          <li><b>Line 4</b><span>A question they can answer in five words.</span></li>
+        </ul>
+      </div>
+      <div class="box prose">
+        <h2>Play 2 · Reply under every niche post for 30 days</h2>
+        <ol>
+          <li>Hit the daily reply target, every day, for 30 days. The streak is the point.</li>
+          <li>Never "check out my tool". No links, no product name, no "DM me". The lint under the reply box flags these.</li>
+          <li>Add one thing the post does not say: the carry math worked out, the risk they skipped, a sharp question, a polite correction.</li>
+          <li>Reply early on posts from accounts carry traders already read. Being the best reply in the first hour beats being the 200th.</li>
+          <li>When a post author or a commenter complains about the problem, use <i>+ Prospect</i> on the logged reply. Play 2 feeds Play 1.</li>
+        </ol>
+        <h3>Reply angles that work</h3>
+        <ul>
+          <li><b>Do the math.</b> Net carry ≈ y·L − r·(L−1). Put their numbers in.</li>
+          <li><b>Name the breakeven.</b> The borrow rate where the loop flips negative is y·L ÷ (L−1).</li>
+          <li><b>Name the tail.</b> What happens to this position on a 100-gwei liquidation day?</li>
+          <li><b>Ask the question nobody asked.</b> Which venue, what utilization, what exit liquidity?</li>
+        </ul>
+      </div>
+    </div>
+    <div class="split even">
+      <div class="box">
+        <div class="box-head"><h3>Carry math for replies</h3><span class="muted" style="font-size:.8rem">a plain loop, before fees</span></div>
+        <div class="grid2">
+          <label>Collateral yield y (% APY)<input type="number" id="c-y" value="6" step="0.1"></label>
+          <label>Borrow rate r (% APY)<input type="number" id="c-r" value="5" step="0.1"></label>
+          <label>Leverage L (×)<input type="number" id="c-l" value="3" step="0.1" min="1"></label>
+        </div>
+        <div class="calc-out" id="calc-out"></div>
+        <p class="muted" style="font-size:.8rem">Copy the line below into a reply when it helps the thread.</p>
+        <div class="row"><code id="calc-line" style="flex:1 1 240px;overflow-wrap:anywhere"></code><button type="button" id="calc-copy">Copy</button></div>
+      </div>
+      <div class="box">
+        <div class="box-head"><h3>Guardrails</h3></div>
+        <ul class="prose" style="padding-left:20px;margin:0">
+          <li>Membrane is pre-launch. Say so. Ask for testers and feedback, not deposits.</li>
+          <li>Never promise a yield, an APY, a return, or safety. Never say risk-free.</li>
+          <li>Send every DM by hand. X and LinkedIn restrict accounts that send bulk or copy-paste DMs.</li>
+          <li>If someone asks whether you work on Membrane, say yes.</li>
+          <li>Claude drafts only from the product facts below. Keep them true.</li>
+        </ul>
+      </div>
+    </div>
+    <div class="box">
+      <div class="box-head"><h2>Settings</h2><span class="muted" style="font-size:.8rem">shared with everyone who can edit this page</span></div>
+      <form id="s-form" style="display:grid;gap:12px" autocomplete="off">
+        <div class="grid2">
+          <label>Sprint start date<input type="date" id="s-start"></label>
+          <label>Replies per day<input type="number" id="s-replies" min="1" max="100"></label>
+          <label>DMs per day<input type="number" id="s-dms" min="1" max="50"></label>
+          <label>New prospects per day<input type="number" id="s-finds" min="1" max="50"></label>
+          <label>User goal<input type="number" id="s-goal" min="1" max="10000"></label>
+        </div>
+        <label>Product facts Claude may use in DMs (one per line)<textarea id="s-pos" style="min-height:150px"></textarea></label>
+        <div class="row"><button type="submit" class="primary">Save settings</button><button type="button" id="s-reset">Restore default facts</button></div>
+      </form>
+    </div>
+  </section>
+</div>
+<div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
+
+<script>
+(() => {
+'use strict';
+
+/* ---------- content ---------- */
+const DEFAULT_POSITIONING = [
+  'Membrane is a CDP protocol: lock collateral, borrow CDT, its stablecoin.',
+  'Debt you deploy into approved yield venues through Membrane deployment vaults accrues zero interest. Only undeployed debt pays the borrow rate, and that rate is smoothed and clamped.',
+  'If a position is liquidated, the deployed CDT is pulled back from the venue to repay debt first, before any collateral is sold.',
+  'Status: pre-launch. We want a small group of carry traders to try it early and tell us what breaks.',
+  'Never promise yields, APY, returns or safety. Never say risk-free.'
+].join('\n');
+
+const DEFAULT_CONFIG = { startDate: null, replyTarget: 10, dmTarget: 5, findTarget: 5, goalUsers: 100, positioning: DEFAULT_POSITIONING, customQueries: [] };
+
+const PAINS = [
+  { id: 'neg_carry', label: 'Borrow rate ate the carry',
+    hook: 'Debt deployed into approved venues pays 0% interest, so a borrow-rate spike cannot flip that leg negative.',
+    x: ['"negative carry" (loop OR looping OR leverage)',
+        '"borrow rate" (aave OR morpho OR spark OR euler) (spiked OR insane OR "too high" OR killing)',
+        '(unwound OR unwinding OR "closed my loop") (sUSDe OR wstETH OR weETH OR PT)',
+        'utilization (100% OR maxed) borrow (aave OR morpho)'],
+    li: ['DeFi borrow rates looping', 'negative carry stablecoin'],
+    tpl: "hey {name}, saw your post on borrow rates eating your loop. building membrane: debt you deploy into approved yield venues pays 0% interest, so a rate spike can't flip that leg negative. pre-launch, want a few carry traders to poke holes in it. what rate made you unwind?" },
+  { id: 'liq', label: 'Liquidated on a loop',
+    hook: 'On liquidation, deployed CDT is pulled back to repay debt first, before any collateral is sold.',
+    x: ['liquidated (aave OR morpho OR liquity OR spark) (loop OR leverage OR looping)',
+        '"liquidation penalty" (lost OR ate OR brutal OR rekt)',
+        '"got liquidated" (wstETH OR ETH OR BTC OR sUSDe)'],
+    li: ['DeFi liquidation leverage loss'],
+    tpl: "hey {name}, sorry about the liquidation. building membrane, a cdp where stablecoin you deployed gets pulled back to repay debt first, before collateral is sold. pre-launch, looking for carry traders to stress it. would debt-first repayment have changed that one?" },
+  { id: 'rate_vol', label: 'Variable rates, can\'t plan',
+    hook: 'Deployed debt pays a flat 0%. The undeployed part pays a smoothed, clamped rate instead of raw utilization swings.',
+    x: ['"variable rate" (aave OR morpho OR defi) (unpredictable OR annoying OR "can\'t plan")',
+        '"fixed rate" borrow (defi OR stablecoin) (wish OR need OR "why is there no")',
+        '(borrow OR lending) rates (whipsaw OR volatile OR jumped) defi'],
+    li: ['fixed rate borrowing DeFi', 'DeFi lending rate volatility'],
+    tpl: "hey {name}, saw your post on variable borrow rates making carry impossible to plan. building membrane: debt you deploy into approved venues pays a flat 0%, the rest pays a smoothed, clamped rate. pre-launch, want carry traders to try it. what would you need to see to size in?" },
+  { id: 'thin_yield', label: 'Stable yield too thin to loop',
+    hook: 'With the borrowed leg at 0% on deployed debt, a thin venue yield is still positive carry on that leg.',
+    x: ['(sUSDe OR USDe OR sDAI OR sUSDS) yield (dropped OR compressed OR "not worth" OR dead)',
+        '"stablecoin yield" (low OR dead OR compressed OR "not worth")',
+        '(looping OR loop) "not worth it" (stablecoin OR sUSDe OR PT)'],
+    li: ['stablecoin yield compression', 'onchain yield too low'],
+    tpl: "hey {name}, saw your post on stable yields getting too thin to loop. building membrane: debt you deploy into approved venues pays 0% interest, so a thin yield still beats the borrow cost on that leg. pre-launch, looking for a few carry traders to test it. what do you farm now?" },
+];
+const PAIN_BY_ID = Object.fromEntries(PAINS.map(p => [p.id, p]));
+const OTHER_PAIN = { id: 'other', label: 'Other', hook: '', x: [], li: [], tpl: "hey {name}, saw your post about this. building membrane, a cdp for carry traders. pre-launch, looking for a few people to try it and tell us what breaks. what's the most annoying part of your setup today?" };
+const painOf = id => PAIN_BY_ID[id] || OTHER_PAIN;
+
+const FOLLOWUP_TPL = "hey {name}, one last nudge, no worries if it's not for you. if you've got ten seconds: what would make you move a loop to a new protocol?";
+
+const NICHE = [
+  { q: '(looping OR "leverage loop") (sUSDe OR wstETH OR weETH OR PT) min_faves:25', li: 'leverage looping DeFi' },
+  { q: '"carry trade" (defi OR onchain OR stablecoin) min_faves:25', li: 'DeFi carry trade' },
+  { q: '(aave OR morpho OR euler OR spark) (borrow OR rates) min_faves:50', li: 'DeFi lending rates' },
+  { q: '(pendle OR "PT-") (loop OR leverage OR "fixed yield") min_faves:25', li: 'Pendle fixed yield' },
+  { q: '(CDP OR stablecoin) (design OR mechanism OR peg) min_faves:50', li: 'stablecoin design' },
+];
+
+const STAGES = [
+  { id: 'found', label: 'Found' },
+  { id: 'dm_sent', label: 'DM sent' },
+  { id: 'replied', label: 'Replied' },
+  { id: 'talking', label: 'Talking' },
+  { id: 'user', label: 'User' },
+  { id: 'not_now', label: 'Not now' },
+];
+const STAGE_LABEL = Object.fromEntries(STAGES.map(s => [s.id, s.label]));
+const FOLLOWUP_DAYS = 4;
+const SPRINT_DAYS = 30;
+
+/* ---------- helpers ---------- */
+const $ = (s, el = document) => el.querySelector(s);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const safeUrl = u => { try { const x = new URL(String(u || '').trim()); return /^https?:$/.test(x.protocol) ? x.href : ''; } catch { return ''; } };
+const pad = n => String(n).padStart(2, '0');
+const dayKey = (d = new Date()) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+const keyUTC = k => { const [y, m, d] = k.split('-').map(Number); return Date.UTC(y, m - 1, d); };
+const dayDiff = (a, b) => Math.round((keyUTC(b) - keyUTC(a)) / 86400000);
+const addDays = (k, n) => { const d = new Date(keyUTC(k) + n * 86400000); return `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())}`; };
+const fmtKey = k => new Date(keyUTC(k)).toLocaleDateString(undefined, { month: 'short', day: 'numeric', timeZone: 'UTC' });
+const msKey = ms => dayKey(new Date(ms));
+const ago = ms => { const d = dayDiff(msKey(ms), dayKey()); return d <= 0 ? 'today' : d === 1 ? '1d ago' : `${d}d ago`; };
+const newId = p => `${p}${Date.now().toString(36)}${Math.random().toString(36).slice(2, 7)}`;
+const handleClean = h => String(h || '').trim().replace(/^@/, '');
+const firstName = p => (p.name || '').trim() || handleClean(p.handle) || 'there';
+const fill = (tpl, p) => tpl.replace(/\{name\}/g, firstName(p));
+const limitFor = plat => plat === 'li' ? 600 : 280;
+const platLabel = plat => plat === 'li' ? 'LinkedIn' : 'X';
+const xSearch = q => `https://x.com/search?q=${encodeURIComponent(q)}&f=live`;
+const liSearch = q => `https://www.linkedin.com/search/results/content/?keywords=${encodeURIComponent(q)}&sortBy=%22date_posted%22`;
+const store = { get(k) { try { return localStorage.getItem(k); } catch { return null; } }, set(k, v) { try { localStorage.setItem(k, v); } catch {} } };
+
+let toastTimer;
+function toast(msg) { const t = $('#toast'); t.textContent = msg; t.hidden = false; clearTimeout(toastTimer); toastTimer = setTimeout(() => { t.hidden = true; }, 2600); }
+function notice(msg) { const n = $('#notice'); n.textContent = msg || ''; n.hidden = !msg; }
+
+async function copyText(text, fallbackEl) {
+  try { await navigator.clipboard.writeText(text); toast('Copied'); }
+  catch { if (fallbackEl && fallbackEl.select) { fallbackEl.focus(); fallbackEl.select(); toast('Selected. Press Ctrl/Cmd+C to copy.'); } else toast('Copy is blocked here. Select the text instead.'); }
+}
+
+/* ---------- lint ---------- */
+function lintReply(text, plat) {
+  const out = [];
+  if (/\bmembrane\b/i.test(text)) out.push('names the product');
+  if (/\bCDT\b/.test(text)) out.push('names the token');
+  if (/https?:\/\/|www\.|\.xyz\b|\.fi\b/i.test(text)) out.push('has a link');
+  if (/check (it )?out|dm me|sign up|waitlist|link in bio|we built|we're building|our (protocol|product|app)/i.test(text)) out.push('reads like a pitch');
+  if (/^(great|love this|nice|awesome|so true)/i.test(text.trim())) out.push('opens with praise');
+  if (text.length > limitFor(plat)) out.push(`over ${limitFor(plat)} chars`);
+  return out;
+}
+function lintDm(text, plat) {
+  const out = [];
+  if (/https?:\/\/|www\./i.test(text)) out.push('link in a cold DM');
+  if (/\b(apy|apr|guarantee|risk[- ]?free|returns?)\b/i.test(text)) out.push('check yield claims');
+  if (/(hop on|jump on|quick) call|calendly/i.test(text)) out.push('asks for a call');
+  if (!/\?\s*$/.test(text.trim()) && text.trim()) out.push('no closing question');
+  if (text.length > limitFor(plat)) out.push(`over ${limitFor(plat)} chars`);
+  return out;
+}
+function metaHtml(text, plat, lints) {
+  const n = text.length, lim = limitFor(plat);
+  const chips = lints.length ? lints.map(l => `<span class="lint">${esc(l)}</span>`).join('') : (n ? '<span class="lint ok">clean</span>' : '');
+  return `<span class="num">${n}/${lim}</span>${chips}`;
+}
+
+/* ---------- state & store ---------- */
+const state = { prospects: [], replies: [], config: { ...DEFAULT_CONFIG }, configLoaded: false, mode: 'pending', readOnly: false };
+let db = null;
+const writeChains = {};
+function serialWrite(path, fn) {
+  const prev = writeChains[path] || Promise.resolve();
+  const next = prev.catch(() => {}).then(fn);
+  writeChains[path] = next;
+  return next;
+}
+function writeError(e) {
+  const code = e && e.code;
+  if (code === 'invalid_argument') { state.readOnly = true; notice('You can view this tracker but not change it. Ask the owner for Contributor access.'); }
+  else if (code === 'quota_exceeded') toast('Storage is full. Delete old replies to make room.');
+  else if (code === 'resource_exhausted') toast('Too many saves at once. Wait a moment and try again.');
+  else toast('Could not save. Check your connection and try again.');
+}
+async function putDoc(coll, obj) {
+  const { id, ...body } = obj;
+  if (db) {
+    try { await serialWrite(`${coll}/${id}`, () => db.collection(coll).doc(id).set(body)); return true; }
+    catch (e) { writeError(e); return false; }
+  }
+  const arr = state[coll]; const i = arr.findIndex(x => x.id === id);
+  if (i >= 0) arr[i] = obj; else arr.push(obj);
+  render(); return true;
+}
+async function delDoc(coll, id) {
+  if (db) { try { await serialWrite(`${coll}/${id}`, () => db.collection(coll).doc(id).delete()); } catch (e) { writeError(e); } return; }
+  state[coll] = state[coll].filter(x => x.id !== id); render();
+}
+async function saveConfig(patch) {
+  const next = { ...state.config, ...patch };
+  if (db) {
+    try { await serialWrite('config/main', () => db.doc('config/main').set(next)); return true; }
+    catch (e) { writeError(e); return false; }
+  }
+  state.config = next; render(); return true;
+}
+const findP = id => state.prospects.find(p => p.id === id);
+
+async function initDb() {
+  try { db = await (window.claude && window.claude.use ? window.claude.use('db') : null); } catch { db = null; }
+  if (!db) {
+    state.mode = 'off';
+    notice('Not saving: this view has no storage. Open the page in Claude while signed in to keep your pipeline.');
+    render(); return;
+  }
+  state.mode = 'on';
+  const onErr = () => notice('Lost the live connection to your data. Reload the page to reconnect.');
+  db.collection('prospects').onSnapshot(s => { state.prospects = s.docs.map(d => ({ id: d.id, ...d.data() })); render(); }, onErr);
+  db.collection('replies').onSnapshot(s => { state.replies = s.docs.map(d => ({ id: d.id, ...d.data() })); render(); }, onErr);
+  db.doc('config/main').onSnapshot(s => {
+    state.config = s.exists ? { ...DEFAULT_CONFIG, ...s.data() } : { ...DEFAULT_CONFIG };
+    const first = !state.configLoaded; state.configLoaded = true;
+    if (first || !$('#s-form').contains(document.activeElement)) fillSettings();
+    render();
+  }, onErr);
+}
+
+/* ---------- Claude drafting ---------- */
+let sampleFn = null, aiOff = false;
+const drafting = new Map(); // button -> AbortController
+(async () => {
+  try { sampleFn = await (window.claude && window.claude.use ? window.claude.use('sample') : null); } catch { sampleFn = null; }
+  render();
+})();
+const aiOn = () => !!sampleFn && !aiOff;
+
+async function runDraft({ prompt, textarea, button, onDone }) {
+  if (drafting.has(button)) { drafting.get(button).abort(); return; }
+  const ctl = new AbortController();
+  drafting.set(button, ctl);
+  const label = button.textContent;
+  button.textContent = 'Stop'; button.setAttribute('data-running', '');
+  const before = textarea.value;
+  textarea.value = ''; textarea.placeholder = 'Thinking…';
+  try {
+    const { text, truncated } = await sampleFn(prompt, {
+      signal: ctl.signal, cache: false,
+      onText: ({ text }) => { textarea.value = text; textarea.dispatchEvent(new Event('input', { bubbles: true })); }
+    });
+    textarea.value = text.trim();
+    textarea.dispatchEvent(new Event('input', { bubbles: true }));
+    if (truncated) toast('The draft was cut short. Edit it before sending.');
+    if (onDone) await onDone(textarea.value);
+  } catch (e) {
+    const code = e && e.code;
+    if (code === 'refused') textarea.value = before;
+    else if (e && e.text) textarea.value = e.text;
+    else if (!textarea.value) textarea.value = before;
+    textarea.dispatchEvent(new Event('input', { bubbles: true }));
+    if (['not_granted', 'sampling_disabled', 'not_declared', 'capability_disabled', 'capability_removed'].includes(code)) { aiOff = true; toast('Claude drafting is off for this view. Templates still work.'); }
+    else if (code === 'rate_limited') toast('Claude is busy for you right now. Try again in a minute.');
+    else if (code === 'session_expired') toast('Sign in to Claude again to draft.');
+    else if (code === 'refused') toast('Claude declined that draft. Change the post text and try again.');
+    else if (code !== 'cancelled') toast('The draft did not finish. Try again.');
+  } finally {
+    drafting.delete(button);
+    button.textContent = label; button.removeAttribute('data-running');
+    textarea.placeholder = '';
+    if (renderPending) { renderPending = false; render(); }
+  }
+}
+
+function factsBlock() { return (state.config.positioning || DEFAULT_POSITIONING).trim(); }
+
+function dmPrompt(p, kind) {
+  const pain = painOf(p.pain);
+  const lim = p.platform === 'li' ? 500 : 280;
+  return [
+    `Draft a ${kind === 'followup' ? 'single follow-up' : 'first-touch'} direct message on ${platLabel(p.platform)} from the founder of Membrane to a DeFi carry trader.`,
+    '', `Their post, in their words: """${String(p.complaint || '').slice(0, 2000)}"""`,
+    `Their handle: ${p.handle || 'unknown'}. Name to greet: ${firstName(p)}.`,
+    `Problem category: ${pain.label}.`,
+    p.notes ? `Founder's notes about them: ${String(p.notes).slice(0, 400)}` : '',
+    '', 'Facts about Membrane. Use ONLY these. Add no other claims:', factsBlock(),
+    '', 'Rules:',
+    `- At most ${lim} characters. Short and plain. Casual lowercase is fine. No emojis, hashtags or links.`,
+    '- First line: their specific problem in their terms, so they know you read the post.',
+    '- One sentence on the single Membrane mechanism that answers exactly that problem. Nothing else about the product.',
+    '- Say plainly that it is pre-launch and you want a few carry traders to try it.',
+    '- End with one easy question they can answer in a few words. Do not ask for a call.',
+    '- No yield, APY, return or safety promises. No hype words.',
+    kind === 'followup' ? `- This is the only follow-up, days after no reply. Shorter than the first DM, no guilt, give them an easy out. The first DM was: """${String(p.dm || '').slice(0, 800)}"""` : '',
+    '', 'Reply with only the message text.'
+  ].filter(l => l !== '').join('\n');
+}
+
+function replyPrompt(plat, author, post, angle) {
+  const lim = plat === 'li' ? 600 : 270;
+  return [
+    `Write a reply on ${platLabel(plat)} to the post below. The writer is a DeFi builder who wants to be the most useful reply in the thread on carry trades, leverage loops, lending rates and stablecoins.`,
+    '', `Post${author ? ' by ' + author : ''}: """${String(post).slice(0, 4000)}"""`,
+    angle ? `Angle the writer wants: ${angle}` : '',
+    '', 'Rules:',
+    `- At most ${lim} characters.`,
+    '- Add one thing the post does not already say: numbers worked out, a mechanism, a risk they skipped, a sharp question, or a polite correction.',
+    '- For loop math use net APY ≈ y·L − r·(L−1) and breakeven borrow rate = y·L ÷ (L−1), with y = collateral or venue yield, r = borrow rate, L = leverage. Show the numbers.',
+    '- Do not mention Membrane, CDT, any product, any link, or "DM me". No pitching.',
+    '- Sound like a practitioner. Do not open with praise. No emojis or hashtags.',
+    '- If the post lacks the detail to add something real, ask one specific question instead.',
+    '', 'Reply with only the reply text.'
+  ].filter(l => l !== '').join('\n');
+}
+
+/* ---------- derived ---------- */
+const today = () => dayKey();
+const isDue = p => p.stage === 'dm_sent' && p.followUpAt && Date.now() >= p.followUpAt;
+const reachedDm = p => !!p.dmSentAt || ['dm_sent', 'replied', 'talking', 'user'].includes(p.stage);
+const reachedReply = p => !!p.repliedAt || ['replied', 'talking', 'user'].includes(p.stage);
+const reachedTalk = p => !!p.talkingAt || ['talking', 'user'].includes(p.stage);
+const isUser = p => p.stage === 'user';
+function repliesByDay() { const m = {}; for (const r of state.replies) { if (r.day) m[r.day] = (m[r.day] || 0) + 1; } return m; }
+function sprintInfo() {
+  const c = state.config, start = c.startDate, t = today(), byDay = repliesByDay();
+  if (!start) return { started: false, byDay };
+  const idx = dayDiff(start, t); // 0-based
+  const elapsed = Math.max(0, Math.min(SPRINT_DAYS, idx + 1));
+  let hit = 0, total = 0;
+  for (let i = 0; i < elapsed; i++) { const k = addDays(start, i); const n = byDay[k] || 0; total += n; if (n >= c.replyTarget) hit++; }
+  let streak = 0;
+  let i = Math.min(idx, SPRINT_DAYS - 1);
+  if (i >= 0 && (byDay[addDays(start, i)] || 0) < c.replyTarget) i--; // today not hit yet: count from yesterday
+  for (; i >= 0; i--) { if ((byDay[addDays(start, i)] || 0) >= c.replyTarget) streak++; else break; }
+  return { started: true, start, idx, elapsed, hit, total, streak, byDay, over: idx >= SPRINT_DAYS, before: idx < 0 };
+}
+
+/* ---------- render ---------- */
+let renderPending = false;
+function render() {
+  const a = document.activeElement;
+  if (drafting.size || (a && a.closest && a.closest('[data-live]') && /^(TEXTAREA|INPUT|SELECT)$/.test(a.tagName))) { renderPending = true; return; }
+  renderHeader(); renderToday(); renderHuntDynamic(); renderPipeline(); renderSprint();
+  $('#r-draft').hidden = !aiOn();
+}
+document.addEventListener('focusout', () => { if (renderPending) setTimeout(() => { if (renderPending) { renderPending = false; render(); } }, 0); });
+
+function renderHeader() {
+  const c = state.config, s = sprintInfo();
+  const users = state.prospects.filter(isUser).length;
+  $('#h-users').innerHTML = `${users} <small>/ ${esc(c.goalUsers)}</small>`;
+  $('#h-users-bar').style.width = Math.min(100, users / (c.goalUsers || 100) * 100) + '%';
+  if (!s.started) { $('#h-day').innerHTML = 'Not started'; $('#h-day-bar').style.width = '0%'; }
+  else if (s.before) { $('#h-day').innerHTML = `Starts <small>${esc(fmtKey(s.start))}</small>`; $('#h-day-bar').style.width = '0%'; }
+  else if (s.over) { $('#h-day').innerHTML = `Done <small>${s.hit}/${SPRINT_DAYS} days hit</small>`; $('#h-day-bar').style.width = '100%'; }
+  else { $('#h-day').innerHTML = `Day ${s.idx + 1} <small>/ ${SPRINT_DAYS}</small>`; $('#h-day-bar').style.width = ((s.idx + 1) / SPRINT_DAYS * 100) + '%'; }
+  const due = state.prospects.filter(isDue).length;
+  const b = $('#due-badge'); b.hidden = !due; b.textContent = due ? `${due} due` : '';
+}
+
+function renderToday() {
+  const c = state.config, t = today();
+  $('#today-date').textContent = new Date().toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' });
+  const s = sprintInfo();
+  $('#today-title').textContent = s.started && !s.before && !s.over ? `Day ${s.idx + 1} of ${SPRINT_DAYS}` : 'Today';
+  const found = state.prospects.filter(p => p.createdAt && msKey(p.createdAt) === t).length;
+  const dms = state.prospects.filter(p => p.dmSentAt && msKey(p.dmSentAt) === t).length;
+  const due = state.prospects.filter(isDue);
+  const fups = state.prospects.filter(p => p.followedUpAt && msKey(p.followedUpAt) === t).length;
+  const reps = (s.byDay[t] || 0);
+  const items = [
+    { done: found >= c.findTarget, title: `Find ${c.findTarget} people complaining`, sub: 'Hunt tab: two searches, add anyone who named the problem.', count: `${found}/${c.findTarget}`, tab: 'hunt' },
+    { done: dms >= c.dmTarget, title: `Send ${c.dmTarget} DMs`, sub: 'Their words, one mechanism, one question. By hand.', count: `${dms}/${c.dmTarget}`, tab: 'pipeline' },
+    { done: due.length === 0, title: 'Clear follow-ups', sub: due.length ? `${due.length} waiting for their one nudge.` : (fups ? `${fups} sent today.` : 'Nothing due.'), count: due.length ? `${due.length} due` : '✓', tab: 'pipeline' },
+    { done: reps >= c.replyTarget, title: `Post ${c.replyTarget} useful replies`, sub: 'Reply sprint tab. No links, no product name.', count: `${reps}/${c.replyTarget}`, tab: 'sprint' },
+  ];
+  $('#checklist').innerHTML = items.map(i => `<li class="check${i.done ? ' done' : ''}"><span class="tick" aria-hidden="true">✓</span><span class="what"><b>${esc(i.title)}</b><span>${esc(i.sub)}</span></span><button type="button" class="count" data-goto="${i.tab}" aria-label="Open ${esc(i.tab)}">${esc(i.count)}</button></li>`).join('');
+
+  const miniItem = p => `<li><button type="button" data-open="${esc(p.id)}"><span class="plat ${p.platform === 'li' ? 'li' : 'x'}">${p.platform === 'li' ? 'in' : 'X'}</span><span class="who">${esc(p.name || p.handle)}</span><span class="chip">${esc(painOf(p.pain).label)}</span></button></li>`;
+  $('#due-list').innerHTML = due.length ? due.sort((a, b) => a.followUpAt - b.followUpAt).slice(0, 6).map(miniItem).join('') : '<li class="muted" style="font-size:.86rem">No follow-ups due.</li>';
+  const ready = state.prospects.filter(p => p.stage === 'found').sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0)).slice(0, 6);
+  $('#ready-list').innerHTML = ready.length ? ready.map(miniItem).join('') : `<li class="empty"><b>No one waiting for a DM.</b><span>Run a search in Hunt and add the first person who complained about borrow costs or a liquidation.</span><span><button type="button" data-goto="hunt">Open Hunt</button></span></li>`;
+
+  const P = state.prospects;
+  const rows = [
+    ['Found', P.length], ['DM sent', P.filter(reachedDm).length], ['Replied', P.filter(reachedReply).length],
+    ['Talking', P.filter(reachedTalk).length], ['User', P.filter(isUser).length]
+  ];
+  const max = Math.max(1, rows[0][1]);
+  $('#funnel').innerHTML = rows.map(([l, n]) => `<div class="frow"><span>${l}</span><span class="track"><i style="width:${n / max * 100}%"></i></span><span class="n">${n}</span></div>`).join('')
+    + `<p class="muted" style="font-size:.8rem">${P.filter(reachedDm).length ? `Reply rate ${Math.round(P.filter(reachedReply).length / P.filter(reachedDm).length * 100)}% of DMs.` : 'Reply rate appears after your first DM.'}</p>`;
+
+  const groups = [...PAINS, OTHER_PAIN].map(pn => {
+    const g = P.filter(p => (PAIN_BY_ID[p.pain] ? p.pain : 'other') === pn.id);
+    const d = g.filter(reachedDm).length, r = g.filter(reachedReply).length, u = g.filter(isUser).length;
+    return { label: pn.label, n: g.length, d, r, u, rate: d ? Math.round(r / d * 100) + '%' : '—' };
+  }).filter(g => g.n || g.label !== 'Other');
+  $('#pain-table').innerHTML = `<thead><tr><th>Complaint</th><th class="r">Found</th><th class="r">DM'd</th><th class="r">Replied</th><th class="r">Rate</th><th class="r">Users</th></tr></thead><tbody>`
+    + groups.map(g => `<tr><td>${esc(g.label)}</td><td class="r">${g.n}</td><td class="r">${g.d}</td><td class="r">${g.r}</td><td class="r">${g.rate}</td><td class="r">${g.u}</td></tr>`).join('') + '</tbody>';
+}
+
+/* hunt */
+function renderHuntStatic() {
+  const q = text => `<li><code>${esc(text)}</code><span class="row" style="flex:none"><a class="btn" href="${esc(xSearch(text))}" target="_blank" rel="noopener">Search X</a></span></li>`;
+  $('#pains').innerHTML = PAINS.map(p => `<div class="pain"><div class="box-head"><h3>${esc(p.label)}</h3></div><p class="hook"><b>Membrane angle:</b> ${esc(p.hook)}</p><ul class="queries">${p.x.map(t => q(t)).join('')}</ul><div class="li-row"><span class="muted">LinkedIn:</span>${p.li.map(t => `<a class="btn" href="${esc(liSearch(t))}" target="_blank" rel="noopener">${esc(t)}</a>`).join('')}</div></div>`).join('');
+  $('#a-pain').innerHTML = [...PAINS, OTHER_PAIN].map(p => `<option value="${p.id}">${esc(p.label)}</option>`).join('');
+  $('#niche-queries').innerHTML = NICHE.map(n => `<li><code>${esc(n.q)}</code><span class="row" style="flex:none"><a class="btn" href="${esc(xSearch(n.q))}" target="_blank" rel="noopener">X</a><a class="btn" style="color:var(--li)" href="${esc(liSearch(n.li))}" target="_blank" rel="noopener">LinkedIn</a></span></li>`).join('');
+}
+function renderHuntDynamic() {
+  const cq = state.config.customQueries || [];
+  $('#custom-queries').innerHTML = cq.length ? cq.map((t, i) => `<li><code>${esc(t)}</code><span class="row" style="flex:none"><a class="btn" href="${esc(xSearch(t))}" target="_blank" rel="noopener">Search X</a><a class="btn" style="color:var(--li)" href="${esc(liSearch(t))}" target="_blank" rel="noopener">LinkedIn</a><button type="button" class="btn" data-cq-del="${i}" aria-label="Remove search">✕</button></span></li>`).join('') : '<li class="muted" style="font-size:.84rem;background:none;padding-left:0">Save the searches that keep finding people. They are shared with your team.</li>';
+  $('#add-hint').textContent = `${state.prospects.filter(p => p.createdAt && msKey(p.createdAt) === today()).length} added today`;
+}
+
+/* pipeline */
+let filter = 'active', search = '';
+const expanded = new Set();
+function stageView(p) {
+  if (isDue(p)) return { cls: 'st-due', text: 'Follow-up due' };
+  const base = STAGE_LABEL[p.stage] || 'Found';
+  let when = '';
+  if (p.stage === 'dm_sent' && p.dmSentAt) when = ' · ' + ago(p.followedUpAt || p.dmSentAt);
+  if (p.stage === 'found' && p.createdAt) when = ' · ' + ago(p.createdAt);
+  return { cls: 'st-' + (p.stage || 'found'), text: base + (p.followedUpAt && p.stage === 'dm_sent' ? ' · nudged' : '') + when };
+}
+function matchFilter(p) {
+  if (filter === 'active') return !['user', 'not_now'].includes(p.stage);
+  if (filter === 'due') return isDue(p);
+  if (filter === 'all') return true;
+  return p.stage === filter;
+}
+function renderPipeline() {
+  const P = state.prospects;
+  const counts = { active: P.filter(p => !['user', 'not_now'].includes(p.stage)).length, due: P.filter(isDue).length, all: P.length };
+  for (const s of STAGES) counts[s.id] = P.filter(p => p.stage === s.id).length;
+  const fl = [['active', 'Active'], ['due', 'Follow-up due'], ...STAGES.map(s => [s.id, s.label]), ['all', 'All']];
+  $('#filters').innerHTML = fl.map(([id, l]) => `<button type="button" data-filter="${id}" aria-pressed="${filter === id}">${esc(l)} <span class="n">${counts[id] || 0}</span></button>`).join('');
+
+  const sq = search.trim().toLowerCase();
+  const list = P.filter(matchFilter).filter(p => !sq || [p.handle, p.name, p.complaint, p.notes].some(v => String(v || '').toLowerCase().includes(sq)))
+    .sort((a, b) => (isDue(b) - isDue(a)) || ((b.createdAt || 0) - (a.createdAt || 0)));
+  const el = $('#plist');
+  if (!P.length) {
+    el.innerHTML = `<div class="empty"><b>${state.mode === 'pending' ? 'Loading your pipeline…' : 'No prospects yet.'}</b><span>Run a search in Hunt, find someone who complained about a borrow rate or a liquidation, and add them with their own words. They land here as Found, with a DM ready to draft.</span><span><button type="button" data-goto="hunt">Open Hunt</button></span></div>`;
+    return;
+  }
+  if (!list.length) { el.innerHTML = `<div class="empty"><b>Nobody matches.</b><span>Try another stage or clear the search.</span></div>`; return; }
+  el.innerHTML = list.map(cardHtml).join('');
+}
+function cardHtml(p) {
+  const open = expanded.has(p.id);
+  const sv = stageView(p);
+  const plat = p.platform === 'li' ? 'li' : 'x';
+  const post = safeUrl(p.postUrl);
+  const prof = safeUrl(p.profileUrl) || (plat === 'x' && handleClean(p.handle) ? `https://x.com/${encodeURIComponent(handleClean(p.handle))}` : '');
+  const due = isDue(p);
+  const dm = p.dm || '';
+  const sendLabel = due ? 'Mark follow-up sent' : 'Mark DM sent';
+  return `<article class="pcard${due ? ' due' : ''}" data-id="${esc(p.id)}">
+    <button type="button" class="pcard-head" aria-expanded="${open}"><span class="plat ${plat}">${plat === 'li' ? 'in' : 'X'}</span><span class="who">${esc(p.name || handleClean(p.handle))} <span>${p.name && p.handle ? '@' + esc(handleClean(p.handle)) : ''}</span></span><span class="chip">${esc(painOf(p.pain).label)}</span><span class="pill ${sv.cls}">${esc(sv.text)}</span></button>
+    <div class="pcard-body"${open ? '' : ' hidden'}>
+      ${p.complaint ? `<blockquote>${esc(p.complaint)}</blockquote>` : ''}
+      <div class="row" style="font-size:.82rem">${post ? `<a href="${esc(post)}" target="_blank" rel="noopener">Open their post</a>` : ''}${prof ? `<a href="${esc(prof)}" target="_blank" rel="noopener">Open profile to DM</a>` : ''}${p.dmSentAt ? `<span class="muted">DM sent ${esc(ago(p.dmSentAt))}</span>` : ''}${p.followedUpAt ? `<span class="muted">· nudged ${esc(ago(p.followedUpAt))}</span>` : ''}</div>
+      <label>${due ? 'Follow-up' : 'DM'}<textarea data-f="dm" rows="4">${esc(due ? (p.followupDraft || '') : dm)}</textarea></label>
+      <div class="meta" data-meta></div>
+      <div class="row">
+        ${aiOn() ? `<button type="button" class="ai" data-act="draft">${due ? 'Draft follow-up with Claude' : 'Draft with Claude'}</button>` : ''}
+        <button type="button" data-act="template">Use template</button>
+        <button type="button" data-act="copy">Copy</button>
+        ${p.stage === 'found' || due ? `<button type="button" class="primary" data-act="sent">${sendLabel}</button>` : ''}
+      </div>
+      <div class="grid2">
+        <label>Stage<select data-f="stage">${STAGES.map(s => `<option value="${s.id}"${s.id === p.stage ? ' selected' : ''}>${s.label}</option>`).join('')}</select></label>
+        <label>Problem<select data-f="pain">${[...PAINS, OTHER_PAIN].map(x => `<option value="${x.id}"${x.id === (PAIN_BY_ID[p.pain] ? p.pain : 'other') ? ' selected' : ''}>${esc(x.label)}</option>`).join('')}</select></label>
+      </div>
+      <label>Notes<textarea data-f="notes" rows="2" style="min-height:56px">${esc(p.notes || '')}</textarea></label>
+      <div class="row" style="justify-content:flex-end"><button type="button" class="danger" data-act="delete">Delete</button></div>
+    </div>
+  </article>`;
+}
+function updateCardMeta(card) {
+  const p = findP(card.dataset.id); if (!p) return;
+  const ta = $('textarea[data-f="dm"]', card); const m = $('[data-meta]', card);
+  if (ta && m) m.innerHTML = metaHtml(ta.value, p.platform, lintDm(ta.value, p.platform));
+}
+function refreshOpenMetas() { document.querySelectorAll('#plist .pcard').forEach(c => { if (!$('.pcard-body', c).hidden) updateCardMeta(c); }); }
+
+async function patchP(id, patch) {
+  const cur = findP(id); if (!cur) return;
+  const next = { ...cur, ...patch, updatedAt: Date.now() };
+  await putDoc('prospects', next);
+}
+async function setStage(id, stage) {
+  const now = Date.now(); const p = findP(id); if (!p) return;
+  const patch = { stage };
+  if (stage === 'dm_sent' && !p.dmSentAt) { patch.dmSentAt = now; patch.followUpAt = now + FOLLOWUP_DAYS * 86400000; }
+  if (stage === 'replied' && !p.repliedAt) patch.repliedAt = now;
+  if (stage === 'talking' && !p.talkingAt) patch.talkingAt = now;
+  if (stage === 'user' && !p.userAt) patch.userAt = now;
+  if (stage !== 'dm_sent') patch.followUpAt = null;
+  await patchP(id, patch);
+  if (stage === 'user') toast('A user. Ask them who else should try it.');
+}
+
+$('#plist').addEventListener('click', async e => {
+  const goto = e.target.closest('[data-goto]'); if (goto) { showTab(goto.dataset.goto); return; }
+  const card = e.target.closest('.pcard'); if (!card) return;
+  const id = card.dataset.id;
+  const head = e.target.closest('.pcard-head');
+  if (head) {
+    const body = $('.pcard-body', card); const open = body.hidden;
+    body.hidden = !open; head.setAttribute('aria-expanded', String(open));
+    if (open) { expanded.add(id); updateCardMeta(card); } else expanded.delete(id);
+    return;
+  }
+  const btn = e.target.closest('[data-act]'); if (!btn) return;
+  const p = findP(id); if (!p) return;
+  const ta = $('textarea[data-f="dm"]', card);
+  const due = isDue(p);
+  const field = due ? 'followupDraft' : 'dm';
+  switch (btn.dataset.act) {
+    case 'draft':
+      if (!aiOn()) return;
+      await runDraft({ prompt: dmPrompt(p, due ? 'followup' : 'first'), textarea: ta, button: btn, onDone: text => patchP(id, { [field]: text }) });
+      break;
+    case 'template':
+      ta.value = fill(due ? FOLLOWUP_TPL : painOf(p.pain).tpl, p);
+      updateCardMeta(card);
+      await patchP(id, { [field]: ta.value });
+      break;
+    case 'copy': copyText(ta.value, ta); break;
+    case 'sent': {
+      const now = Date.now();
+      if (due) await patchP(id, { followedUpAt: now, followUpAt: null, followup: ta.value });
+      else await patchP(id, { stage: 'dm_sent', dm: ta.value, dmSentAt: p.dmSentAt || now, followUpAt: now + FOLLOWUP_DAYS * 86400000 });
+      toast(due ? 'Follow-up logged. That was the last nudge.' : `DM logged. Follow-up due in ${FOLLOWUP_DAYS} days if they stay quiet.`);
+      break;
+    }
+    case 'delete':
+      if (btn.hasAttribute('data-armed')) { expanded.delete(id); await delDoc('prospects', id); toast('Deleted'); }
+      else { btn.setAttribute('data-armed', ''); btn.textContent = 'Click again to delete'; setTimeout(() => { if (btn.isConnected) { btn.removeAttribute('data-armed'); btn.textContent = 'Delete'; } }, 4000); }
+      break;
+  }
+});
+$('#plist').addEventListener('input', e => { if (e.target.matches('textarea[data-f="dm"]')) updateCardMeta(e.target.closest('.pcard')); });
+$('#plist').addEventListener('change', async e => {
+  const f = e.target.dataset.f; if (!f) return;
+  const card = e.target.closest('.pcard'); const id = card.dataset.id; const p = findP(id); if (!p) return;
+  if (f === 'stage') await setStage(id, e.target.value);
+  else if (f === 'dm') await patchP(id, { [isDue(p) ? 'followupDraft' : 'dm']: e.target.value });
+  else await patchP(id, { [f]: e.target.value });
+});
+$('#filters').addEventListener('click', e => { const b = e.target.closest('[data-filter]'); if (!b) return; filter = b.dataset.filter; renderPipeline(); refreshOpenMetas(); });
+$('#p-search').addEventListener('input', e => { search = e.target.value; renderPipeline(); refreshOpenMetas(); });
+
+/* add prospect */
+const platVal = name => (document.querySelector(`input[name="${name}"]:checked`) || {}).value || 'x';
+const setPlat = (name, v) => { const r = document.querySelector(`input[name="${name}"][value="${v}"]`); if (r) r.checked = true; };
+$('#a-post').addEventListener('change', e => {
+  const u = safeUrl(e.target.value); if (!u) return;
+  const host = new URL(u).hostname;
+  if (/linkedin\.com$/.test(host)) setPlat('a-plat', 'li');
+  else if (/(^|\.)(x|twitter)\.com$/.test(host)) {
+    setPlat('a-plat', 'x');
+    const m = new URL(u).pathname.match(/^\/([A-Za-z0-9_]{1,15})\/status\//);
+    if (m && !$('#a-handle').value) $('#a-handle').value = '@' + m[1];
+  }
+});
+$('#add-form').addEventListener('submit', async e => {
+  e.preventDefault();
+  const handle = $('#a-handle').value.trim(), complaint = $('#a-complaint').value.trim();
+  if (!handle || !complaint) { toast('Add a handle and what they said.'); return; }
+  const platform = platVal('a-plat');
+  const p = {
+    id: newId('p_'), platform, handle: platform === 'x' && !handle.startsWith('@') && !/\s/.test(handle) ? '@' + handle : handle,
+    name: $('#a-name').value.trim(), postUrl: safeUrl($('#a-post').value), profileUrl: safeUrl($('#a-profile').value),
+    complaint: complaint.slice(0, 3000), pain: $('#a-pain').value, notes: $('#a-notes').value.trim(),
+    stage: 'found', dm: '', createdAt: Date.now()
+  };
+  p.dm = fill(painOf(p.pain).tpl, p);
+  expanded.add(p.id);
+  if (await putDoc('prospects', p)) {
+    ['#a-handle', '#a-name', '#a-post', '#a-profile', '#a-complaint', '#a-notes'].forEach(s => { $(s).value = ''; });
+    toast(`Added ${p.handle}. A template DM is ready in Pipeline.`);
+  }
+});
+
+/* custom searches */
+$('#cq-form').addEventListener('submit', async e => {
+  e.preventDefault();
+  const t = $('#cq-text').value.trim(); if (!t) return;
+  const list = [...(state.config.customQueries || [])];
+  if (!list.includes(t)) list.push(t);
+  if (await saveConfig({ customQueries: list.slice(-30) })) { $('#cq-text').value = ''; toast('Search saved'); }
+});
+$('#custom-queries').addEventListener('click', async e => {
+  const b = e.target.closest('[data-cq-del]'); if (!b) return;
+  const list = [...(state.config.customQueries || [])]; list.splice(Number(b.dataset.cqDel), 1);
+  await saveConfig({ customQueries: list });
+});
+
+/* sprint */
+function renderSprint() {
+  const s = sprintInfo(), c = state.config, t = today();
+  $('#sprint-start').hidden = s.started;
+  $('#days').hidden = !s.started;
+  if (!s.started) { $('#sprint-range').textContent = ''; $('#sprint-stats').innerHTML = ''; }
+  else {
+    const end = addDays(s.start, SPRINT_DAYS - 1);
+    $('#sprint-range').textContent = `${fmtKey(s.start)} – ${fmtKey(end)} · target ${c.replyTarget}/day`;
+    let html = '';
+    for (let i = 0; i < SPRINT_DAYS; i++) {
+      const k = addDays(s.start, i), n = s.byDay[k] || 0;
+      let cls = 'day';
+      if (i > s.idx) cls += ' future';
+      else if (n >= c.replyTarget) cls += ' hit';
+      else if (n > 0) cls += ' part';
+      else if (i < s.idx) cls += ' miss';
+      if (k === t) cls += ' today';
+      html += `<div class="${cls}" title="Day ${i + 1} · ${fmtKey(k)} · ${n} repl${n === 1 ? 'y' : 'ies'}">${i + 1}</div>`;
+    }
+    $('#days').innerHTML = html;
+    const todayN = s.byDay[t] || 0;
+    $('#sprint-stats').innerHTML = [
+      ['Today', `${todayN}/${c.replyTarget}`], ['Streak', `${s.streak}d`], ['Days hit', `${s.hit}/${s.elapsed}`], ['Replies', s.total]
+    ].map(([l, v]) => `<div class="stat"><span class="eyebrow">${l}</span><b>${esc(v)}</b></div>`).join('');
+  }
+  const R = [...state.replies].sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+  $('#r-count').textContent = R.length ? `${R.length} total · ${(s.byDay[t] || 0)} today` : '';
+  $('#rlist').innerHTML = R.length ? R.slice(0, 80).map(r => {
+    const u = safeUrl(r.postUrl);
+    return `<li class="ritem" data-id="${esc(r.id)}"><div class="row"><span class="plat ${r.platform === 'li' ? 'li' : 'x'}">${r.platform === 'li' ? 'in' : 'X'}</span><b>${esc(r.author || 'unknown author')}</b><span class="muted">${esc(r.day === t ? 'today' : fmtKey(r.day || t))}</span>${u ? `<a href="${esc(u)}" target="_blank" rel="noopener">post</a>` : ''}<span style="flex:1"></span><button type="button" data-ract="prospect" title="Add the author as a prospect">+ Prospect</button><button type="button" class="danger" data-ract="delete">Delete</button></div><div class="txt">${esc(r.reply || '(no reply text logged)')}</div></li>`;
+  }).join('') : `<li class="empty"><b>No replies logged yet.</b><span>Open a search above, pick a post carry traders are reading, write one useful reply, then log it here. Ten a day for thirty days.</span></li>`;
+}
+function updateReplyMeta() { const plat = platVal('r-plat'); const t = $('#r-reply').value; $('#r-meta').innerHTML = metaHtml(t, plat, lintReply(t, plat)); }
+$('#r-reply').addEventListener('input', updateReplyMeta);
+document.querySelectorAll('input[name="r-plat"]').forEach(r => r.addEventListener('change', updateReplyMeta));
+$('#r-url').addEventListener('change', e => {
+  const u = safeUrl(e.target.value); if (!u) return;
+  const url = new URL(u);
+  if (/linkedin\.com$/.test(url.hostname)) setPlat('r-plat', 'li');
+  else if (/(^|\.)(x|twitter)\.com$/.test(url.hostname)) { setPlat('r-plat', 'x'); const m = url.pathname.match(/^\/([A-Za-z0-9_]{1,15})\/status\//); if (m && !$('#r-author').value) $('#r-author').value = '@' + m[1]; }
+  updateReplyMeta();
+});
+$('#r-draft').addEventListener('click', async e => {
+  const post = $('#r-post').value.trim();
+  if (!post && !drafting.has(e.currentTarget)) { toast('Paste the post text first.'); $('#r-post').focus(); return; }
+  await runDraft({ prompt: replyPrompt(platVal('r-plat'), $('#r-author').value.trim(), post, $('#r-angle').value.trim()), textarea: $('#r-reply'), button: e.currentTarget });
+});
+$('#r-copy').addEventListener('click', () => copyText($('#r-reply').value, $('#r-reply')));
+$('#r-form').addEventListener('submit', async e => {
+  e.preventDefault();
+  const reply = $('#r-reply').value.trim(), postUrl = safeUrl($('#r-url').value);
+  if (!reply && !postUrl) { toast('Add your reply or the post link.'); return; }
+  const r = { id: newId('r_'), platform: platVal('r-plat'), author: $('#r-author').value.trim(), postUrl, postText: $('#r-post').value.trim().slice(0, 2000), angle: $('#r-angle').value.trim(), reply: reply.slice(0, 3000), day: today(), createdAt: Date.now() };
+  if (await putDoc('replies', r)) {
+    ['#r-author', '#r-url', '#r-post', '#r-angle', '#r-reply'].forEach(s => { $(s).value = ''; });
+    updateReplyMeta();
+    toast('Reply logged');
+  }
+});
+$('#rlist').addEventListener('click', async e => {
+  const b = e.target.closest('[data-ract]'); if (!b) return;
+  const id = b.closest('.ritem').dataset.id; const r = state.replies.find(x => x.id === id); if (!r) return;
+  if (b.dataset.ract === 'prospect') {
+    setPlat('a-plat', r.platform === 'li' ? 'li' : 'x');
+    $('#a-handle').value = r.author || ''; $('#a-post').value = r.postUrl || ''; $('#a-complaint').value = r.postText || '';
+    showTab('hunt'); $('#a-pain').focus(); toast('Pick the problem, then add them.');
+  } else if (b.dataset.ract === 'delete') {
+    if (b.hasAttribute('data-armed')) await delDoc('replies', id);
+    else { b.setAttribute('data-armed', ''); b.textContent = 'Click again'; setTimeout(() => { if (b.isConnected) { b.removeAttribute('data-armed'); b.textContent = 'Delete'; } }, 4000); }
+  }
+});
+$('#start-sprint').addEventListener('click', async () => { if (await saveConfig({ startDate: today() })) toast('Day 1. Ten useful replies.'); });
+
+/* settings */
+function fillSettings() {
+  const c = state.config;
+  $('#s-start').value = c.startDate || ''; $('#s-replies').value = c.replyTarget; $('#s-dms').value = c.dmTarget;
+  $('#s-finds').value = c.findTarget; $('#s-goal').value = c.goalUsers; $('#s-pos').value = c.positioning || DEFAULT_POSITIONING;
+}
+$('#s-form').addEventListener('submit', async e => {
+  e.preventDefault();
+  const n = (sel, lo, hi, d) => { const v = Math.round(Number($(sel).value)); return Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : d; };
+  const ok = await saveConfig({
+    startDate: $('#s-start').value || null, replyTarget: n('#s-replies', 1, 100, 10), dmTarget: n('#s-dms', 1, 50, 5),
+    findTarget: n('#s-finds', 1, 50, 5), goalUsers: n('#s-goal', 1, 10000, 100), positioning: $('#s-pos').value.trim().slice(0, 4000) || DEFAULT_POSITIONING
+  });
+  if (ok) toast('Settings saved');
+});
+$('#s-reset').addEventListener('click', () => { $('#s-pos').value = DEFAULT_POSITIONING; toast('Default facts restored. Save to keep them.'); });
+
+/* carry calc */
+function calc() {
+  const y = Number($('#c-y').value) || 0, r = Number($('#c-r').value) || 0, L = Math.max(1, Number($('#c-l').value) || 1);
+  const net = y * L - r * (L - 1);
+  const be = L > 1 ? (y * L) / (L - 1) : Infinity;
+  const f = v => (Math.round(v * 100) / 100).toString();
+  $('#calc-out').innerHTML = `<div><span class="eyebrow">Net APY on equity</span><b class="${net < 0 ? 'neg' : 'pos'}">${f(net)}%</b></div><div><span class="eyebrow">Breakeven borrow</span><b>${Number.isFinite(be) ? f(be) + '%' : '—'}</b></div><div><span class="eyebrow">Spread</span><b class="${y - r < 0 ? 'neg' : 'pos'}">${f(y - r)} pts</b></div>`;
+  $('#calc-line').textContent = `at ${f(L)}x on ${f(y)}% yield vs ${f(r)}% borrow: ${f(y)}×${f(L)} − ${f(r)}×${f(L - 1)} = ${f(net)}% net. it flips negative above a ${Number.isFinite(be) ? f(be) : '∞'}% borrow rate.`;
+}
+['#c-y', '#c-r', '#c-l'].forEach(s => $(s).addEventListener('input', calc));
+$('#calc-copy').addEventListener('click', () => copyText($('#calc-line').textContent));
+
+/* tabs */
+const TABS = ['today', 'hunt', 'pipeline', 'sprint', 'playbook'];
+function showTab(id) {
+  if (!TABS.includes(id)) id = 'today';
+  TABS.forEach(t => { $('#p-' + t).hidden = t !== id; $('#t-' + t).setAttribute('aria-selected', String(t === id)); });
+  store.set('first100.tab', id);
+  if (id === 'pipeline') refreshOpenMetas();
+}
+document.querySelector('.tabs').addEventListener('click', e => { const b = e.target.closest('[data-tab]'); if (b) showTab(b.dataset.tab); });
+document.querySelector('.tabs').addEventListener('keydown', e => {
+  if (!['ArrowRight', 'ArrowLeft'].includes(e.key)) return;
+  const cur = TABS.findIndex(t => $('#t-' + t).getAttribute('aria-selected') === 'true');
+  const nx = TABS[(cur + (e.key === 'ArrowRight' ? 1 : TABS.length - 1)) % TABS.length];
+  showTab(nx); $('#t-' + nx).focus();
+});
+$('#p-today').addEventListener('click', e => {
+  const g = e.target.closest('[data-goto]'); if (g) { showTab(g.dataset.goto); return; }
+  const o = e.target.closest('[data-open]');
+  if (o) { expanded.add(o.dataset.open); filter = 'all'; search = ''; $('#p-search').value = ''; showTab('pipeline'); renderPipeline(); refreshOpenMetas(); const c = document.querySelector(`.pcard[data-id="${CSS.escape(o.dataset.open)}"]`); if (c) c.scrollIntoView({ block: 'center' }); }
+});
+
+/* boot */
+renderHuntStatic();
+fillSettings();
+calc();
+updateReplyMeta();
+const hash = (location.hash || '').slice(1);
+showTab(TABS.includes(hash) ? hash : (store.get('first100.tab') || 'today'));
+render();
+initDb();
+})();
+</script>
