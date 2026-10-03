@@ -994,3 +994,82 @@ Notes:
    - W4 and W5 ghosts are declared fallbacks with UNTR G 10.7% / 6.2%.
    - The W2 and W5 solo dailies do not need skill (UNTR S 81% / 73%).
    - W1's OFF arm is not off-world under retention.
+
+## 22. W5 / W6 rebuilt on the flow convention, lineage retention armed (lane w5w6-flow, 2026-10-03) — PRE-REGISTRATION
+
+Written before any calibration-grid or held-out run of this lane (commit order
+is the audit trail). Owner ruling: build on each world; pets must keep W1.
+Harness: scratch `w56/` = the W2-W6 harness `w26/lib.js` (line-identical to
+`cw/lab.py` and to CampaignPathSim) + a pooled EVENT_COUNT Trial + the W5/W6
+flow generators (`fgen.js`) + the candidate engine rules below, pointed at this
+worktree's `demo/engine.js`.
+
+### 22.1 What the prototyping found (exploration, declared; calibration seeds 0-2 only)
+- Shipped W5 (lane ladders) with retention PE 8 / RR 8: lives fail rung
+  graduation (lane rungs L1-L3 never pass the review) and, when every rung
+  graduates, retain(W1) fails on the FIRST W1 draw (3 buds, 0 retains passed).
+- Shipped W6 (the field) with retention: the field graduates in 100-700 races,
+  then retain(W1) fails on the first W1 draw every time.
+- A W5 prototype on flow tracks (lead-in, an item and a deposit on the heads of
+  two fast/road junction lanes, a jog; the Trial adds an unlit W1 junction)
+  certified 3/3 and 8/9 buds with retention ARMED (PE 8, RR 8), KEEP 24/24,
+  every certified bud 8/8 on every fresh W1 family, fresh Trial draws 15-16/16.
+  Its lives fail the same two ways as above, less often.
+- W6 on flow tracks did not learn at all until two problems were fixed (both
+  prototyped in demo/engine.js, to be ported to QRulesV1 + the learners if
+  adopted):
+  1. **The EVENT_COUNT idle tail.** A farm race never finishes, so every race
+     ends in ~20-30 ticks of bumping at the anchor; the NN learns to oscillate
+     in corridors and loses W1 (the same pathology the 2026-09-30 CARRY WORK
+     DONE rule fixed for W5). Candidate rules: **HARVEST WORK DONE** (an
+     EVENT_COUNT car that harvests the field's last plot is done, like CARRY
+     WORK DONE) and **EVENT_COUNT PARK** (an EVENT_COUNT car that reaches the
+     finish anchor ends its race there with NO finish bonus — only WORK DONE
+     earns the bonus).
+  2. **Anti-flow aliasing.** Harvest needs a revisit, i.e. a move against the
+     flow. Pockets entered against the flow (north / west) or exited onto an
+     east corridor (south pockets) alias W1 observations: the south pocket's
+     post-harvest mouth (road W / E / S, wall N -> EAST) is the W1 merge-row
+     centre (-> SOUTH); trained buds then oscillate on every W1 merge row
+     (traced). Depth-1 **EAST pockets beside down runs** (ripenTicks 1) avoid
+     it: entry is lit (WORK column), the exit is a dead end W1 never shows, and
+     the post-harvest cell (road N / S / E, wall W -> SOUTH) occurs nowhere in
+     W1. Prototype (lesson: lead-in, maybe a W1 junction, a run with two east
+     pockets; Trial: lead-in, two W1 junctions, a jog and two east-pocket runs,
+     shuffled): 3/6 certified with retention, KEEP 8/9.
+
+### 22.2 Design search (CALIBRATION population only)
+Population: W1b-certified buds of PathSim seeds 0-39 per line
+(`w26/pop/calib.json`). The design search uses seeds 0-23 (up to 8 per line
+per candidate); the pick is then re-run on seeds 24-39 as a calibration check.
+Candidates: the engine rules (none / WORK DONE only / WORK DONE + PARK), the
+rung families, lesson seeds and order, priorEvery in {4, 8} (retainRaces 8),
+the per-race event minimum, the tick budget, the Trial need. Every candidate
+runs the documented player with retention ARMED (8 lives x 800, retain(W1) <= 5
+per life, <= 5 Trials). PICK RULE: the candidate with the highest
+min-over-lines certification; within 2 buds of it, the higher KEEP pass rate,
+then the fewer median training races. A candidate that needs an engine rule
+adopts it for every EVENT_COUNT world (rules v1 changed in place, nothing is
+deployed; DemoParity must stay byte-exact).
+
+### 22.3 Held-out confirmation (written now; the numbers do not move)
+Population: PathSim seeds **700-739** per line, W1 path generated for this
+study (never used by any lane). Arms per world (W5 and W6 separately), W1 ->
+Wx on the product path with retention armed:
+- **K1 certification >= 90% per line** (of the W1-certified parents).
+- **K2 keeps W1 >= 90% per line**: >= 90% of KEEP retain(W1) calls pass AND
+  >= 90% of certified buds pass an independent fresh probe of every W1 family
+  (8 draws per family, greedy, within 1.5x).
+- **K3 controls ~0 through the gate** (probe each rung <= 5 attempts in order,
+  retain(W1) <= 5, then 40 Trial attempts), 8 buds per line per arm:
+  single-rung memorizers (2,400 drill races on one rung, every rung), OFF
+  (W1-certified branch-in, untrained), BLANK (random kind 2), GEN (Genesis
+  starter budded in): certify in <= 1% of attempts per arm, pooled over lines.
+  The Trial grind with the lock OFF is reported, not judged.
+- **K4 fresh-draw transfer (reported)**: certified buds on 16 fresh
+  Trial-family draws (eps 4, the per-race minimum): median per line.
+- **K5 chain**: CampaignPathSim W1 -> W5 / W6 for >= 1 seed per line,
+  log-identical to the twin; probe, Trial and retain gas < 24M per call (a
+  call over 24M but under a 30M block is declared, not failed).
+A world that fails K1 or K2 on held-out ships with the measured numbers and an
+owner flag; it is not re-tuned on the held-out seeds.
