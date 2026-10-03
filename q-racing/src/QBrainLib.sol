@@ -820,6 +820,23 @@ library QBrainLib {
     /// masked columns' targets, never the protected skills; and (c) a fresh /
     /// promoted brain's new columns are zero, so the early max is dominated by
     /// the trained movement columns anyway.
+    ///
+    /// LOWER-BOUND JUMP TARGET (2026-10-03, research/campaign-trials.md §22):
+    /// `ret` is the realised discounted return of the race from this step
+    /// (returnStep, accumulated by the reverse pass at the target's own scale
+    /// and rounding). Under a mask, a masked-in JUMP step (action 8) trains
+    /// toward max(TD target, ret). In a solo race the dynamics are
+    /// deterministic, so a realised return is a lower bound on Q*(s, a)
+    /// (optimality tightening). JUMP needs it because its bootstrap reads the
+    /// FROZEN movement heads at the landing cell — a 2-cell relocation the
+    /// movement net never made, whose observation (hurdle behind, corridor
+    /// ahead) is aliased with a W1 start cell and valued at ~45-60 reward units
+    /// whatever the true return — so the JUMP target was capped at a tie with
+    /// the movement values at the pre-hurdle cell (W3 certified 59-75% per
+    /// line). The move-and-fire columns are NOT lower-bounded: their next state
+    /// is an ordinary driving state whose frozen value is sound, and returns
+    /// that exploratory moves improved over-value firing (W4 measured worse,
+    /// §22.6). Frozen columns and mask == 0 are unchanged (movement byte-exact).
     function trainStepMLP9(
         int256[] memory m,
         uint256[] memory active,
@@ -830,7 +847,8 @@ library QBrainLib {
         uint32 alphaPpm,
         int256[9] memory q,
         int256[16] memory h,
-        uint16 mask
+        uint16 mask,
+        int256 ret
     ) internal pure {
         int256 target = reward * QSCALE_MLP * SUB;
         if (!terminal) {
@@ -849,6 +867,7 @@ library QBrainLib {
                 return;
             }
             bool featuresFrozen = mask != 0;
+            if (featuresFrozen && action == 8 && ret > target) target = ret; // lower-bound JUMP target
             int256 delta = target - q[uint256(action)];
             int256 upd = (int256(uint256(alphaPpm)) * delta) / 1e6;
             // MASKED-ALPHA x8 (JumpSim fix, 2026-09-05). The protocol alpha
@@ -917,6 +936,14 @@ library QBrainLib {
                 }
             }
         }
+    }
+
+    /// One reverse-pass step of the realised discounted return, at the MLP TD
+    /// target's scale and rounding: ret_i = r_i x QSCALE x SUB + GAMMA x ret_{i+1}
+    /// (the bootstrap term drops at the terminal step, as in the TD target).
+    function returnStep(int256 reward, bool terminal, int256 retNext) internal pure returns (int256) {
+        int256 r = reward * QSCALE_MLP * SUB;
+        return terminal ? r : r + (GAMMA_PPM * retNext) / 1e6;
     }
 
     /// kind-4 (OUT=10) TD step — plain-Solidity twin of trainStepMLP9, widened to
@@ -1086,6 +1113,11 @@ library QBrainLib {
     /// preserved EXACTLY: for a<4, q[a] = (W2col_a . h)>>15 + 0 is byte-identical
     /// to the kind-2 forward pass (same W1 => same h; same movement columns; b2
     /// zero on both). Only the new columns are added, at 0.
+    /// (A fire-column init — fire columns born as copies of the movement
+    /// columns — was measured and RETIRED, research/campaign-trials.md §22.9:
+    /// untolled, an untrained bud inherits shooting (25/30 untrained W4 buds
+    /// certified through the gate); tolled so the verb stays learned, it no
+    /// longer beats the zero init on W4.)
     function promote(int256[] memory src2) internal pure returns (int256[] memory dst) {
         dst = new int256[](MLP9_PARAMS);
         unchecked {

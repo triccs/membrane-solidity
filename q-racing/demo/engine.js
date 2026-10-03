@@ -1219,8 +1219,15 @@ const QRACE_CHAIN = (() => {
     const upd = bdiv(BigInt(alphaPpm) * (target - BigInt(q[action])), PPM);
     for (const c of active) bump(m, c * 4 + action, upd);
   }
-  /** trainStepMLP (kind 2) / trainStepMLP9 (kind 3) / trainStepMLP10 (kind 4) */
-  function trainStepMLPk(m, active, action, reward, terminal, nextActive, alphaPpm, mask, kind) {
+  /** QBrainLib.returnStep: the realised return's reverse-pass step at the TD target's scale */
+  function returnStep(reward, terminal, retNext) {
+    const r = BigInt(reward) * BigInt(QSCALE_MLP * SUB);
+    return terminal ? r : r + bdiv(GAMMA * retNext, PPM);
+  }
+  /** trainStepMLP (kind 2) / trainStepMLP9 (kind 3) / trainStepMLP10 (kind 4).
+   *  `ret` (kind 3 only): the realised return — a masked-in JUMP step's target is
+   *  max(TD target, ret) (QBrainLib.trainStepMLP9 LOWER-BOUND JUMP TARGET, 2026-10-03). */
+  function trainStepMLPk(m, active, action, reward, terminal, nextActive, alphaPpm, mask, kind, ret) {
     const L = LAYOUT[kind];
     let target = BigInt(reward) * BigInt(QSCALE_MLP * SUB);
     if (!terminal) {
@@ -1246,6 +1253,7 @@ const QRACE_CHAIN = (() => {
       return;
     }
     const frozen = mask !== 0;
+    if (kind === 3 && frozen && action === 8 && ret > target) target = ret;   // lower-bound JUMP target
     const alpha = BigInt(alphaPpm);
     const delta = target - BigInt(q[action]);
     let upd = bdiv(alpha * delta, PPM);
@@ -2292,6 +2300,7 @@ const QRACE_CHAIN = (() => {
         const finalTile = car.y * s.trk.w + car.x;
         if (car.kind === SCRIPTED_KIND) continue;   // scripts never learn
         if (car.kind !== 0) {
+          let ret = 0n;   // realised return (kind 3: the lower-bound JUMP target)
           for (let ii = len; ii > 0; ii--) {
             const i = ii - 1;
             const terminal = i + 1 >= len;
@@ -2313,7 +2322,10 @@ const QRACE_CHAIN = (() => {
             const nextActive = terminal ? [] : activeFrom(car.histHash[i + 1], car.histExt[i + 1]);
             if (car.kind === 1) trainStepLinear(car.model, active, car.histAct[i], reward, terminal, nextActive, s.cfg.alphaPpm);
             else if (car.kind === 2) trainStepMLPk(car.model, active, car.histAct[i], reward, terminal, nextActive, s.cfg.alphaPpm, s.cfg.nnTrainMask, 2);
-            else trainStepMLPk(car.model, active, car.histAct[i] & 0x0F, reward, terminal, nextActive, s.cfg.alphaPpm, s.cfg.nnTrainMask, car.kind);
+            else {
+              if (car.kind === 3) ret = returnStep(reward, terminal, ret);
+              trainStepMLPk(car.model, active, car.histAct[i] & 0x0F, reward, terminal, nextActive, s.cfg.alphaPpm, s.cfg.nnTrainMask, car.kind, ret);
+            }
           }
           flushModel(E.nnW.get(idKey(car.id)), car.model, car.kind);
           continue;

@@ -444,3 +444,22 @@ in research/dailies-difficulty.md §5:
   item pays deliverReward/2 to its pickup step, ACTOR credit); kinds 0-2 drop
   the P1 final-wall stamp in EVENT_COUNT races (`p1Wall`).
 - Ranking (QRaceRunner.rankCars, EV_DELIVER): equal deliveries -> done first.
+
+## 7.3 v1 learner amended in place: lower-bound JUMP target (2026-10-03)
+
+Pre-deploy, like §7.2; mirrored in demo/engine.js (DemoParity byte-exact);
+measured and pre-registered in research/campaign-trials.md §22.
+- Learner (BrainLearner + TDLearner): the NN reverse pass also accumulates
+  the realised discounted return of the race (`QBrainLib.returnStep`, the TD
+  target's own scale and rounding) and hands it to `trainStepMLP9`.
+- `QBrainLib.trainStepMLP9`: under a nonzero nnTrainMask, a masked-in JUMP
+  step (action 8) trains toward max(TD target, realised return) — a lower
+  bound on Q* in a deterministic solo race. Its bootstrap otherwise reads the
+  frozen movement heads at the landing cell, whose observation is aliased with
+  a W1 start cell. Every other column, every frozen step, mask 0, kinds 0-2
+  and kind 4 are unchanged, so W1 / W2 training and every non-JUMP verb are
+  byte-exact (twin logs identical; W4 trains byte-identically).
+- Retired after measurement (not shipped): the same lower bound on the fire
+  columns, Monte-Carlo verb targets, lower-bounded sense rows, fire columns
+  born as copies of the movement columns (with or without a bias toll),
+  frozen cone rows, and a lower-bound or WORK-as-goal change for W5.

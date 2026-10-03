@@ -181,6 +181,7 @@ library BrainLearner {
                 int256[10] memory qs10;
                 int256[16] memory hs;
                 uint256[] memory noNext;
+                int256 ret; // realised return (kind 3: the lower-bound JUMP target)
                 for (uint256 ii = len; ii > 0; ii--) {
                     uint256 i = ii - 1;
                     bool terminal = i + 1 >= len;
@@ -229,7 +230,8 @@ library BrainLearner {
                     } else if (car.kind == 2) {
                         QBrainLib.trainStepMLP(car.model, active, car.histAct[i], reward, terminal, nextActive, s.cfg.alphaPpm, qs, hs, s.cfg.nnTrainMask);
                     } else if (car.kind == 3) {
-                        QBrainLib.trainStepMLP9(car.model, active, car.histAct[i] & 0x0F, reward, terminal, nextActive, s.cfg.alphaPpm, qs9, hs, s.cfg.nnTrainMask);
+                        ret = QBrainLib.returnStep(reward, terminal, ret);
+                        QBrainLib.trainStepMLP9(car.model, active, car.histAct[i] & 0x0F, reward, terminal, nextActive, s.cfg.alphaPpm, qs9, hs, s.cfg.nnTrainMask, ret);
                     } else {
                         QBrainLib.trainStepMLP10(car.model, active, car.histAct[i] & 0x0F, reward, terminal, nextActive, s.cfg.alphaPpm, qs10, hs, s.cfg.nnTrainMask);
                     }

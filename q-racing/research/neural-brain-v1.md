@@ -869,6 +869,12 @@ tick loop.
    THE LAW OF VERBS: a learnable verb needs SEE (its sense), OFFER
    (legality), FOCUSED EXPLORE, OWN-TRANSITION CREDIT, and a
    FROZEN-BASIS RATE. Every piece was found by a measured failure.
+   2026-10-03 ADDENDUM (research/campaign-trials.md §22): a sixth piece,
+   an UNCAPPED TARGET — a verb that RELOCATES the car (JUMP) bootstraps
+   off the frozen heads at a cell they never reached, aliased with a W1
+   start cell (~45-60 whatever the truth), so its value tied with the
+   movement values; the masked JUMP step now trains toward max(TD
+   target, realised return). W3 certification 59-75% -> see §22.
 
    **W3 CONTENT LAW — CRATES MUST SIT ON THE DRIVING LINE (2026-09-05
    overnight, finding #37, ShootingSim breadth + G1' discriminator).**

@@ -1145,3 +1145,38 @@ before WorldDailyMaze.
 - The W4 Trial costs 25.4M gas.
 - W5 / W6 run without retention, and W5's balanced line certifies 65%.
 - Ghost band misses in W3, W4, W5 and W6.
+
+## 2026-10-03 — verb-head learning lane (campaign-trials.md §22)
+
+Pre-registered (§22, committed before every sweep), calibrated on PathSim
+seeds 0-39, confirmed on held-out 300-339 and a fresh population 600-639.
+- **Root cause (W3).** The masked JUMP step's TD target bootstraps off the
+  FROZEN movement heads at the landing cell — a 2-cell relocation they never
+  made, whose observation (hurdle behind, corridor ahead) aliases a W1 start
+  cell (~45-60 whatever the truth). So J tied with the pre-hurdle movement
+  values and greedy resolved the tie by noise. The frozen-margin quartiles
+  predict certification 14 / 22 / 25 / 28 of 30.
+- **Shipped (rules v1 in place, mirrored in demo/engine.js):**
+  `QBrainLib.trainStepMLP9(..., ret)` — a masked-in JUMP step trains toward
+  max(TD target, realised return); `QBrainLib.returnStep` accumulates the
+  return in BrainLearner / TDLearner's reverse pass. Every other column,
+  kinds 0-2 and 4: byte-exact.
+- **Measured:** W3 87 / 100 / 95% on 600-639 (previous learner 74 / 74 /
+  49% on the same seeds), 95 / 98 / 87% on 300-339 (was 68 / 75 / 59%);
+  W1 driving replays byte-identically (108/108); W1/W2 twin logs identical;
+  on chain 501/501 CampaignPathSim lines = the twin. W4 / W5 unchanged.
+- **Retired after measurement:** lower bound on fire columns, Monte-Carlo
+  verb targets, fire columns born as movement copies (they made shooting
+  FREE: 25/30 untrained W4 buds certified through the gate), a bias toll on
+  those copies (no W4 gain), frozen cone rows, W5 event-race lower bound and
+  WORK-as-goal decoding.
+- **Test:** test/VerbLearning.t.sol (fixture test/fixtures/verb-learning-nn.json)
+  pins the twin's R0 outcomes on chain.
+- **Flags (§22.12):** W3 line 0 87% on the fresh population (shape C: W1
+  parents that cannot drive the R0 finish approach); W4's failures are
+  "graduated, then failed 5 Trials" (gate/protocol); W5 balanced is a lesson
+  coverage hole (L0/L1 lessons all-right, probe pools all have left work);
+  OFF not 0 on 600-639 under ANY learner (zero-born verb vs negative frozen
+  values); memorizers certify more (verb generalists).
+- Twin tooling: scratch `vl/` (lib.js + `eng/var.js` knob engine,
+  exp.js / classify.js / cross.js / cmpchain.js).
