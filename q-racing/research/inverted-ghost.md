@@ -1297,3 +1297,102 @@ the blank-NN tail 8x, but NN generalizes across the lead-in, so a blank-NN
 - W5 Delivery: measured, MEMORIZER (R0-only) max 7 vs bar 12, 0/40 — OK.
 - W6 Farm: known hole (coop-farming.md: "a one-lane memorizer passes like
   an intended bud") — unchanged.
+
+## 12. The probe-gated curriculum on community + IG-entry worlds (owner ruling 2026-10-03 B)
+
+**Ruling.** "Do these entries have in place a way to reduce overtraining,
+similar to how we have rungs set in the campaign? If not then that becomes an
+aspect we are forcing each entry to simulate for no reason." They did not:
+`CommunityCampaign.train` was ungated (any rung, any count, full TD;
+research/design-vs-implementation.md item 14), so every entrant would have had
+to rediscover the measured NN training procedure (stop rule, rehearsal, alpha
+drop) by trial and error.
+
+**Mechanism (code, this lane).**
+- `src/FamilyTracks.sol` (new): the campaign's track FAMILIES as public on-chain
+  content — `draw(family, kind, seed)` registers one draw (cached; FLOW / SPEED
+  / HURDLE / CRATE = `FlowTracks.tiles(kind, seed)`, DELIVERY / FARM =
+  `WorldFamilyGen.generate`), `buildPool(family, kind)` the family's canonical
+  PROBE POOL (the first 8 tile-distinct draws from seed 100 — the campaign's
+  `PROBE_SEED0` / `PROBE_POOL` rule), built once and shared by every world.
+- `WorldRegistry`: a RUNG may be a FamilyTracks draw (public content, no
+  author) instead of the registrant's own Workshop track (`setFamilyTracks`,
+  set-once by the deployer). Trials stay Workshop tracks.
+- `CommunityCampaign.armCurriculum(world, families[], Gate)`: the world's
+  CREATOR arms the gate once, before any training race in the world. Each
+  rung declares its probe source: `family << 8 | kind` (the canonical pool,
+  minus any draw whose tiles equal a rung — CurriculumLib's tile guard; packed
+  with each draw's optimal time by `CurriculumLib.storePool`) or `0` = SELF (a
+  fixed Workshop rung probed on HELD-OUT race seeds at >= eps 4). Then exactly
+  the campaign's semantics (`WorldCampaign.Gate`, same fields): a rung
+  graduates on a probe (probeRaces on its pool, every race within probeMultBps
+  x the draw's optimal time — EVENT_COUNT: an event minimum — plus reviewRaces
+  over the graduated rungs' pools), a graduated rung is LOCKED, rungs graduate
+  in order, the STOP RULE (`PROBE_DUE` 16 races between probes, probe before
+  switching), REHEARSAL 1 in rehearseEvery on a graduated rung, NN alpha drop
+  to alphaAfterPpm after the first graduation, and the Trial — solo or the IG
+  ghost trial — LOCKED until every rung graduated. Ungated worlds are
+  byte-exact unchanged.
+- `InvertedGhost.enroll`: family-draw rungs claim nothing in the content ledger
+  (public content; `TrialCopy` still applies).
+
+### 12.1 Pre-registration (written and committed BEFORE the held-out run)
+
+**Question.** On the real product path — Genesis NN starters (kind 2, all three
+founder lines: a bud of the founder, `Genesis.mintStarter`'s op) budded into an
+IG ENTRY built from FAMILY rungs with the campaign's measured gate — do buds
+graduate and beat a TIME_BAR IG ghost, is overtraining prevented, and do the
+control arms fail?
+
+**Setup (twin = byte-exact engine twin, `qeng.so`; harness
+`scratchpad/igc/study.py`, mirroring `CommunityCampaign` seed for seed).**
+- IG world 1: trial = a Workshop-publishable FLOW mini-trial (par 20, 9 x 18,
+  optimal 20 ticks): `paint([lead 2, J(stride 5, fast lane west, fast/road),
+  jog 2, run 1, J(stride 5, west, road/goo)])` — chosen on CALIBRATION (below);
+  ghost = TIME_BAR at **1.30x** (bar ceil(20 x 1.3) = 26 ticks), 8 solo races
+  at eps 4, maxTicks 100, every race within the bar.
+- GATED entry 2: rungs = the W1 lessons as family draws (FLOW TURNS 16, J3 25,
+  GOO 9), probe sources = their canonical FLOW pools, gate = the campaign's
+  measured gate (6 probe / 8 review races, probe eps 0, rehearse 1 in 4, 1.50x,
+  alpha 6_250 -> 3_125). The GOO canonical pool loses 1 draw to the tile guard
+  (7 draws).
+- Arms per starter (line, seed): GATED = the documented player (per rung: train
+  16 + probe until it graduates; 800 races on one rung -> rebirth; <= 8 lives;
+  then <= 5 ghost attempts); MATCHED = an UNGATED entry with the same rungs and
+  the SAME per-rung race counts the GATED bud spent (no lock, no rehearsal, no
+  alpha drop); NAIVE = ungated, 400 races per rung in order; MEM0/1/2 = 1200
+  races on one rung only (TURNS / J3 / GOO); OFF = 600 + 600 races on the
+  retired W2 venturi ring lessons (off-world content); BLIND = no training.
+  Every ungated arm takes <= 5 ghost attempts; under the gate every control is
+  TrialLocked by construction (pinned on chain by test/CommunityGate.t.sol).
+- HEALTH (overtraining / forgetting): greedy runs on 8 fresh draws of EACH rung
+  family (seeds 5000+, tile-distinct from rungs and pools); healthy iff every
+  run of every family is within 1.5x its optimal time.
+
+**Calibration (seeds 0-29 per line, 90 starters; used to pick the trial among
+56 publishable two-junction mini-trials and the multiple).** GATED: 90/90 graduated every
+rung (76 in one life, max 5 lives; mean 822 races); 90/90 certified at 1.30x;
+88/90 healthy. MATCHED 4/90 certified, 3/90 healthy; NAIVE 5/90, 4/90; MEM0 0,
+MEM1 1, MEM2 6 (all ring-line seeds: GOO memorizers that generalize); OFF 0;
+BLIND 0. Gate-saved (GATED certified + healthy while its MATCHED twin is not):
+85/90; the reverse: 0. No publishable mini-trial (par <= 24) separates the GOO
+memorizer better than 6/90 at any multiple that keeps GATED >= 95%.
+
+**Held-out population: seeds 700-759 per line (180 starters), never used by
+any earlier study.** Predictions (PASS iff every one holds):
+- **P1 (gated buds graduate + beat the ghost):** >= 95% of starters graduate
+  every rung within 8 lives, and >= 95% certify the IG ghost within 5 attempts;
+  >= 90% on EACH line.
+- **P2 (no overtraining under the gate):** >= 90% of GATED buds are HEALTHY.
+- **P3 (the same budget without the gate collapses):** MATCHED healthy <= 15%
+  and certified <= 20%; NAIVE healthy <= 15% and certified <= 20%; >= 80% of
+  starters are GATE-SAVED vs MATCHED (GATED certified + healthy, MATCHED not),
+  and the reverse (MATCHED ok, GATED not) <= 2%.
+- **P4 (controls fail):** BLIND 0 and OFF 0 certified; MEM0 and MEM1 <= 2%;
+  MEM2 <= 12% (the calibrated generalizing-memorizer residual — an ungated
+  world's exposure; under the gate it is TrialLocked).
+- **P5 (twin == chain):** an on-chain sim (`test/IGGatePathSim.t.sol`, sims
+  profile; the deployed CommunityCampaign / InvertedGhost / FamilyTracks /
+  WorldRegistry) on the first held-out seed of each line reproduces the twin's
+  PROBE / LIFE log lines exactly and its ghost-trial verdicts given the logged
+  seed block hash.
