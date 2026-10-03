@@ -1196,3 +1196,39 @@ mem1 / mem2 at 10 per line (seeds 300-309) through the gate; H2 adds the
 replay-hash check of every certified bud vs its own life-start twin on the
 16 W1 Trial-pool draws; H5 compares the W1 and W1 -> W2 twin logs of seeds
 0-9 per line between the shipped and the C7 engine.
+
+### 22.8 Held-out round 1 (C7, seeds 300-339) and addendum 4 (round 2 pre-registration)
+**Round 1 result (twin, shipped JS engine = C7):**
+
+| | W3 l / r / b | W4 l / r / b |
+|---|---|---|
+| shipped learner (§17, same seeds) | 27/40, 30/40, 23/39 (68 / 75 / 59%) | 32/40, 31/40, 36/39 (80 / 78 / 92%) |
+| **C7** | **38/40, 39/40, 34/39 (95 / 98 / 87%)** | **36/40, 36/40, 33/39 (90 / 90 / 85%)** |
+
+H1 FAILS on the balanced line of both worlds (declared; the controls and
+H5 of round 1 are reported in §22.9). Failure shapes (held-out,
+`vl/classify.js`): W3 — 3 shape C (frozen W1 driver cannot drive the
+obstacle-free R0, 0 of 9 draws), 5 stuck on the jog rung; W4 — 2 shape C,
+12 shape D (graduated, failed 5 Trials; the shipped learner had 18).
+Shape D under C7 (calibration line 2 seed 26): at a crate dead ahead the
+bud turns BACK (L 67 > fR 54 > R 59) and oscillates. The frozen movement
+columns read h, and h at crate states moves whenever the cone-sense W1
+rows (cols 28-30) train — by the frozen-action sense-row step and by the
+fire steps — so the "frozen" driver's values at crate states drift. With
+FI the fire columns already carry the movement structure, so the cone rows
+are not needed for fire values.
+
+**Round 2 candidate C8 = C7 + the cone-sense rows frozen**: kind-3 masked
+training updates W1 rows of the hurdle senses (cols 31-32) only; the cone
+rows (28-30) never train. W3 is unchanged by construction (no crate on a
+hurdle track); W4 trains only its fire W2 columns. Exploratory (19
+calibration buds incl. C7's four shape-D failures): 17/19.
+- Calibration: W4 seeds 0-39 x 3 lines (W3 = C7 by construction, re-run
+  on seeds 0-39 as the implementation check).
+- PICK (round 2): C8 replaces C7 iff its W4 calibration min-over-lines is
+  >= C7's (36/40) and its pooled W4 calibration is >= C7's (112/120);
+  otherwise C7 stays.
+- CONFIRMATION on a FRESH population never used here: PathSim seeds
+  600-639 per line (the W1b twin path, regenerated and checked against
+  the stored population), W3 and W4, the §22.4 criteria H1-H4 with the
+  same arms (10 per line). Round 1 stays reported as is.
