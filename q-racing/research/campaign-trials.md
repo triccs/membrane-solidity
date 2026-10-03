@@ -1168,3 +1168,31 @@ on W4. It is RE-RUN on the calibration seeds anyway (implementation
 check: the prediction must hold line for line). Pick rule unchanged; C7
 enters the tie order after C6. If C7 is feasible and picked, the held-out
 run (§22.4 H1-H6) follows on seeds 300-339 with this candidate only.
+
+### 22.7 Addendum 3 — the PICK (2026-10-03, before any held-out run)
+C7 re-run on the calibration seeds reproduced the prediction line for
+line: W3 38 / 39 / 38, W4 38 / 38 / 36 (C4's W3 and C6's W4 exactly);
+KEEP retain(W1) 340/345 and 328/336. Final calibration table:
+
+| candidate | W3 l / r / b | W4 l / r / b | min cell | feasible |
+|---|---|---|---|---|
+| C0 | 30 / 34 / 25 | 35 / 36 / 36 | 62.5% | no |
+| C1 | 38 / 39 / 38 | 36 / 34 / 34 | 85.0% | no |
+| C2 | 38 / 39 / 37 | 35 / 38 / 38 | 87.5% | no |
+| C3 | 38 / 39 / 38 | 33 / 34 / 36 | 82.5% | no |
+| C4 | 38 / 39 / 38 | 36 / 37 / 35 | 87.5% | no |
+| C5 | 38 / 39 / 37 | 35 / 38 / 36 | 87.5% | no |
+| C6 | 30 / 34 / 25 | 38 / 38 / 36 | 62.5% | no |
+| **C7** | **38 / 39 / 38** | **38 / 38 / 36** | **90.0%** | **yes** |
+
+PICK (rule §22.3): **C7** — lower-bound JUMP target + fire-column init.
+W5: D0 (unchanged). Implemented in QBrainLib (trainStepMLP9 `ret`,
+returnStep, promote / promoteHeads), BrainLearner + TDLearner (the
+reverse-pass return), demo/engine.js; the JS engine's weights equal the
+twin variant's (weight digests after a fixed W3 + W4 training block).
+Held-out run, exactly as §22.4, with the shipped JS engine (= C7):
+W3 and W4 `cur` seeds 300-339 x 3 lines; arms off / blank / gen / mem0 /
+mem1 / mem2 at 10 per line (seeds 300-309) through the gate; H2 adds the
+replay-hash check of every certified bud vs its own life-start twin on the
+16 W1 Trial-pool draws; H5 compares the W1 and W1 -> W2 twin logs of seeds
+0-9 per line between the shipped and the C7 engine.
