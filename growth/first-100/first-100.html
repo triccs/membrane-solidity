@@ -192,6 +192,13 @@ blockquote{margin:0;padding:8px 12px;border-left:3px solid var(--line);color:var
 .calc-out b{font:800 1.3rem var(--font-display);font-variant-numeric:tabular-nums}
 .calc-out .neg{color:var(--bad)} .calc-out .pos{color:var(--good)}
 
+.facts{list-style:none;margin:0;padding:0;display:grid;gap:8px}
+.facts li{display:grid;grid-template-columns:minmax(0,170px) minmax(0,1fr);gap:4px 14px;padding:10px 12px;background:var(--paper);border-radius:var(--r-sm);font-size:.9rem}
+.facts li.key{background:var(--accent-soft)}
+.facts b{font-weight:700}
+.facts .src{grid-column:2;font:400 .74rem var(--font-mono);color:var(--muted);overflow-wrap:anywhere}
+@media (max-width:640px){ .facts li{grid-template-columns:minmax(0,1fr)} .facts .src{grid-column:1} }
+.never{margin:0;padding-left:20px;display:grid;gap:4px;font-size:.88rem;color:var(--muted)}
 .toast{position:fixed;left:50%;bottom:calc(18px + env(safe-area-inset-bottom,0px));transform:translateX(-50%);background:var(--ink);color:var(--paper);padding:9px 16px;border-radius:99px;font-size:.88rem;font-weight:600;z-index:20;max-width:calc(100% - 32px);text-align:center}
 @media (prefers-reduced-motion: reduce){ *{transition:none!important;animation:none!important} }
 </style>
@@ -201,7 +208,7 @@ blockquote{margin:0;padding:8px 12px;border-left:3px solid var(--line);color:var
     <div class="brand">
       <div class="eyebrow">Membrane · carry trader outreach</div>
       <h1>First 100</h1>
-      <p>DM the people already complaining about borrow costs and liquidations. Reply usefully under every carry post for 30 days. Log it all here.</p>
+      <p>DM the people already complaining about negative spreads, vault losses and liquidations. Reply usefully under every carry post for 30 days. Log it all here.</p>
     </div>
     <div class="scores">
       <div class="score"><span class="eyebrow">Reply sprint</span><b id="h-day">—</b><div class="bar"><i id="h-day-bar"></i></div></div>
@@ -340,17 +347,17 @@ blockquote{margin:0;padding:8px 12px;border-left:3px solid var(--line);color:var
       <div class="box prose">
         <h2>Play 1 · DM people who already complained</h2>
         <ol>
-          <li>Run two searches from Hunt. Look for someone who described the exact problem: a borrow rate that ate their loop, a liquidation, a yield too thin to bother.</li>
+          <li>Run two searches from Hunt. Look for someone who described the exact problem: a spread that went negative, a curator vault that lost money, a wick liquidation, collateral sold while their stables sat idle.</li>
           <li>Add them with their own words. Those words are the first line of the DM.</li>
           <li>Send by hand. Short. One question at the end, no link, no call request.</li>
           <li>No reply after 4 days: one nudge, then leave them alone.</li>
-          <li>When they answer, move them to Replied. When they want to try it, Talking. When they deposit or commit to test, User.</li>
+          <li>When they answer, move them to Replied. When they try the gauntlet or the demo position, Talking. When they commit to use it at launch, User.</li>
         </ol>
         <h3>DM anatomy</h3>
         <ul class="anatomy">
           <li><b>Line 1</b><span>Their problem, in their words. Proves you read the post and are not spraying.</span></li>
-          <li><b>Line 2</b><span>The one Membrane mechanism that answers that exact problem. One sentence. Nothing else about the product.</span></li>
-          <li><b>Line 3</b><span>Pre-launch, looking for a few carry traders to try it and break it.</span></li>
+          <li><b>Line 2</b><span>The one landing-page fact that answers that exact problem, with its risk in the same breath. One sentence. Nothing else about the product.</span></li>
+          <li><b>Line 3</b><span>Not on mainnet yet. Looking for carry traders to poke at it.</span></li>
           <li><b>Line 4</b><span>A question they can answer in five words.</span></li>
         </ul>
       </div>
@@ -365,10 +372,12 @@ blockquote{margin:0;padding:8px 12px;border-left:3px solid var(--line);color:var
         </ol>
         <h3>Reply angles that work</h3>
         <ul>
-          <li><b>Do the math.</b> Net carry ≈ y·L − r·(L−1). Put their numbers in.</li>
-          <li><b>Name the breakeven.</b> The borrow rate where the loop flips negative is y·L ÷ (L−1).</li>
-          <li><b>Name the tail.</b> What happens to this position on a 100-gwei liquidation day?</li>
-          <li><b>Ask the question nobody asked.</b> Which venue, what utilization, what exit liquidity?</li>
+          <li><b>The route is the trade.</b> Across 819 measured positions on priced routes, 239 were on net-negative routes. Picking the route matters more than picking the lender.</li>
+          <li><b>Do the math.</b> Net carry ≈ y·L − r·(L−1). Breakeven borrow rate = y·L ÷ (L−1). Put their numbers in.</li>
+          <li><b>Size, not yield.</b> Thin carry at high LTV is a size problem, not a yield problem.</li>
+          <li><b>Yield and exit are one choice.</b> sUSDS held about $4.7B and served $33.5B of exits in 90 days. Ask what the exit costs at their size.</li>
+          <li><b>Ask who pays.</b> Under a vault-loss or negative-carry post: who eats it first, the curator or the depositors? Is anyone bonded?</li>
+          <li><b>Liquidation takes most of the loan.</b> On 10 Oct 2025 Aave closed a median 71% of each liquidated account's debt.</li>
         </ul>
       </div>
     </div>
@@ -387,13 +396,21 @@ blockquote{margin:0;padding:8px 12px;border-left:3px solid var(--line);color:var
       <div class="box">
         <div class="box-head"><h3>Guardrails</h3></div>
         <ul class="prose" style="padding-left:20px;margin:0">
-          <li>Membrane is pre-launch. Say so. Ask for testers and feedback, not deposits.</li>
-          <li>Never promise a yield, an APY, a return, or safety. Never say risk-free.</li>
+          <li>Membrane is not on mainnet yet. Say so. Point people to the gauntlet or the demo position, never ask for a deposit.</li>
+          <li>Facts come from the membrane-app landing page. Illustrative calculator numbers never leave the page.</li>
+          <li>Name the risk with the benefit. Any mention of 8 hours carries "time, not a guarantee".</li>
+          <li>Never promise a yield, an APY, a return, or safety. Never say risk-free or zero interest.</li>
           <li>Send every DM by hand. X and LinkedIn restrict accounts that send bulk or copy-paste DMs.</li>
           <li>If someone asks whether you work on Membrane, say yes.</li>
           <li>Claude drafts only from the product facts below. Keep them true.</li>
         </ul>
       </div>
+    </div>
+    <div class="box">
+      <div class="box-head"><h2>What Membrane says</h2><span class="muted" style="font-size:.8rem">from the membrane-app landing page; seniority is the founder's definition</span></div>
+      <ul class="facts" id="facts"></ul>
+      <div class="eyebrow">Never say</div>
+      <ul class="never" id="never"></ul>
     </div>
     <div class="box">
       <div class="box-head"><h2>Settings</h2><span class="muted" style="font-size:.8rem">shared with everyone who can edit this page</span></div>
@@ -406,7 +423,7 @@ blockquote{margin:0;padding:8px 12px;border-left:3px solid var(--line);color:var
           <label>User goal<input type="number" id="s-goal" min="1" max="10000"></label>
         </div>
         <label>Product facts Claude may use in DMs (one per line)<textarea id="s-pos" style="min-height:150px"></textarea></label>
-        <div class="row"><button type="submit" class="primary">Save settings</button><button type="button" id="s-reset">Restore default facts</button></div>
+        <div class="row"><button type="submit" class="primary">Save settings</button><button type="button" id="s-reset">Restore landing-page facts</button></div>
       </form>
     </div>
   </section>
@@ -418,59 +435,108 @@ blockquote{margin:0;padding:8px 12px;border-left:3px solid var(--line);color:var
 'use strict';
 
 /* ---------- content ---------- */
+/* Every fact below comes from the membrane-app landing page (pages/[chain]/landing.tsx,
+   components/Landing/*) or the root replay page (components/Evidence/*), except carry trader
+   seniority, which is the founder's definition. Sources are shown in the Playbook tab. */
+const SENIORITY_TEXT = "Carry trader seniority: if a venue's spread goes negative, or a venue loses money, the curator pays first with its bond. Carry traders are the last to pay.";
+const FACTS = [
+  { k: 'What it is', t: 'Borrow against your bitcoin, keep the bitcoin. Post BTC, mint the CDT stablecoin, and deploy it into measured on-chain venues. Nothing is sold to raise the cash.', src: 'pages/[chain]/landing.tsx:17 · Landing/Hero.tsx:156' },
+  { k: 'Carry trader seniority', t: SENIORITY_TEXT, src: 'founder definition · CuratorRegistry curator bond' },
+  { k: 'Collateral last', t: 'Your bitcoin is not the first thing sold. If you are liquidated, the engine pulls back whatever is liquid from the venues you deployed into, straight against the debt. Only what it cannot cover comes out of your collateral, plus the liquidation fee. It counts what actually arrived, not what the venue claims it sent.', src: 'Landing/HonestPart.tsx:62-70' },
+  { k: 'Locked venues', t: 'If a venue is locked, the balance is still yours. It just cannot arrive in time, so that part comes from collateral. Where you deploy sets your yield and how much can be pulled back.', src: 'Landing/HonestPart.tsx:91-93' },
+  { k: '8-hour cure', t: 'Cross the line by less than 4% and you get 8 hours to add collateral or repay, not an instant close. A jump past that is liquidated at once, but liquidation repays to the cap instead of closing the whole loan. The 8 hours are time, not a guarantee.', src: 'Landing/HonestPart.tsx:49 · Landing.tsx:70 · Carry/Timeline.tsx:93' },
+  { k: 'Oct 10 replay', t: "We replayed every account Aave liquidated on 10 Oct 2025 (2,350 accounts) at the same measured prices. Aave closed a median 71% of each loan (measured). Membrane's partial repay-to-cap would have closed 17.8% (modelled, Membrane is not live). The page also shows the 105 accounts where Membrane does worse.", src: 'pages/[chain]/index.tsx:90 · Evidence' },
+  { k: 'Measured carry', t: "In an Aug 2026 on-chain snapshot we measured 1,245 carry positions on Aave, Spark, Morpho and Compound. These are other protocols' users. Of the 819 on priced routes, 239 were on net-negative routes. The worst: 21 positions paying about 3.75% to stake GHO into a module returning zero.", src: 'Landing/Routes.tsx:51,117 · Landing/fixtures.ts' },
+  { k: 'Status', t: "Not on mainnet yet. You can try it with no wallet: today's gauntlet, or the demo-wallet position.", src: 'Evidence.tsx:267 (evidence.json caveat) · Landing/Hero.tsx:251' },
+  { k: 'Risk', t: 'Borrowing against volatile collateral can lose you the collateral.', src: 'Landing/Landing.tsx:70' },
+];
+const NEVER_SAY = [
+  'zero interest, free or 0% borrowing, or a fixed, flat, smoothed or clamped rate',
+  '"no negative carry", or that a rate spike cannot hurt the carry',
+  'that collateral is never sold, or that all deployed CDT is recalled',
+  '8 hours without "time, not a guarantee"',
+  'live, launched, mainnet, "deposit now", a waitlist or early-access perks',
+  'any illustrative landing number: $95k BTC, 3% borrow, 4-12% venue rates, 73% LTV, recall shares',
+  "that the 1,245 measured positions are Membrane's users",
+  '"senior tranche" for carry traders (Earn uses senior/junior for lender seats)',
+  'any yield, APY, return or safety promise, or "risk-free"',
+];
 const DEFAULT_POSITIONING = [
-  'Membrane is a CDP protocol: lock collateral, borrow CDT, its stablecoin.',
-  'Debt you deploy into approved yield venues through Membrane deployment vaults accrues zero interest. Only undeployed debt pays the borrow rate, and that rate is smoothed and clamped.',
-  'If a position is liquidated, the deployed CDT is pulled back from the venue to repay debt first, before any collateral is sold.',
-  'Status: pre-launch. We want a small group of carry traders to try it early and tell us what breaks.',
-  'Never promise yields, APY, returns or safety. Never say risk-free.'
+  ...FACTS.map(f => f.t),
+  'Never say: ' + NEVER_SAY.join('; ') + '.'
 ].join('\n');
 
 const DEFAULT_CONFIG = { startDate: null, replyTarget: 10, dmTarget: 5, findTarget: 5, goalUsers: 100, positioning: DEFAULT_POSITIONING, customQueries: [] };
 
 const PAINS = [
-  { id: 'neg_carry', label: 'Borrow rate ate the carry',
-    hook: 'Debt deployed into approved venues pays 0% interest, so a borrow-rate spike cannot flip that leg negative.',
-    x: ['"negative carry" (loop OR looping OR leverage)',
-        '"borrow rate" (aave OR morpho OR spark OR euler) (spiked OR insane OR "too high" OR killing)',
-        '(unwound OR unwinding OR "closed my loop") (sUSDe OR wstETH OR weETH OR PT)',
-        'utilization (100% OR maxed) borrow (aave OR morpho)'],
-    li: ['DeFi borrow rates looping', 'negative carry stablecoin'],
-    tpl: "hey {name}, saw your post on borrow rates eating your loop. building membrane: debt you deploy into approved yield venues pays 0% interest, so a rate spike can't flip that leg negative. pre-launch, want a few carry traders to poke holes in it. what rate made you unwind?" },
-  { id: 'liq', label: 'Liquidated on a loop',
-    hook: 'On liquidation, deployed CDT is pulled back to repay debt first, before any collateral is sold.',
-    x: ['liquidated (aave OR morpho OR liquity OR spark) (loop OR leverage OR looping)',
-        '"liquidation penalty" (lost OR ate OR brutal OR rekt)',
-        '"got liquidated" (wstETH OR ETH OR BTC OR sUSDe)'],
-    li: ['DeFi liquidation leverage loss'],
-    tpl: "hey {name}, sorry about the liquidation. building membrane, a cdp where stablecoin you deployed gets pulled back to repay debt first, before collateral is sold. pre-launch, looking for carry traders to stress it. would debt-first repayment have changed that one?" },
-  { id: 'rate_vol', label: 'Variable rates, can\'t plan',
-    hook: 'Deployed debt pays a flat 0%. The undeployed part pays a smoothed, clamped rate instead of raw utilization swings.',
-    x: ['"variable rate" (aave OR morpho OR defi) (unpredictable OR annoying OR "can\'t plan")',
-        '"fixed rate" borrow (defi OR stablecoin) (wish OR need OR "why is there no")',
-        '(borrow OR lending) rates (whipsaw OR volatile OR jumped) defi'],
-    li: ['fixed rate borrowing DeFi', 'DeFi lending rate volatility'],
-    tpl: "hey {name}, saw your post on variable borrow rates making carry impossible to plan. building membrane: debt you deploy into approved venues pays a flat 0%, the rest pays a smoothed, clamped rate. pre-launch, want carry traders to try it. what would you need to see to size in?" },
-  { id: 'thin_yield', label: 'Stable yield too thin to loop',
-    hook: 'With the borrowed leg at 0% on deployed debt, a thin venue yield is still positive carry on that leg.',
-    x: ['(sUSDe OR USDe OR sDAI OR sUSDS) yield (dropped OR compressed OR "not worth" OR dead)',
-        '"stablecoin yield" (low OR dead OR compressed OR "not worth")',
-        '(looping OR loop) "not worth it" (stablecoin OR sUSDe OR PT)'],
-    li: ['stablecoin yield compression', 'onchain yield too low'],
-    tpl: "hey {name}, saw your post on stable yields getting too thin to loop. building membrane: debt you deploy into approved venues pays 0% interest, so a thin yield still beats the borrow cost on that leg. pre-launch, looking for a few carry traders to test it. what do you farm now?" },
+  { id: 'neg_spread', label: 'Spread went negative',
+    hook: "Carry trader seniority: if a venue's spread goes negative, the curator pays first with its bond. Carry traders are the last to pay.",
+    x: ['"negative carry" (loop OR looping OR leverage OR stablecoin)',
+        '"borrow rate" (aave OR morpho OR spark OR euler) (spiked OR "too high" OR killing OR ate)',
+        '(spread OR carry) (negative OR inverted OR flipped OR underwater) (sUSDe OR sUSDS OR PT OR loop)',
+        '(unwound OR unwinding OR "closed my loop") (sUSDe OR sUSDS OR PT OR USDe)'],
+    li: ['negative carry stablecoin', 'DeFi borrow rates looping'],
+    tpl: "hey {name}, saw the spread on your loop went negative. building membrane: if a venue's spread goes negative, the curator pays first with its bond. carry traders are last to pay. not on mainnet yet, want carry traders to poke at it. which venue flipped?" },
+  { id: 'curator_loss', label: 'A vault or curator lost money',
+    hook: "Carry trader seniority: if a venue loses money, the curator pays first with its bond. Carry traders are the last to pay.",
+    x: ['(curator OR vault) (lost OR loss OR "bad debt" OR haircut) (morpho OR euler OR silo OR "risk curator")',
+        '("bad debt" OR depeg OR exploit) vault ("my funds" OR lost OR socialized) (USDC OR stablecoin OR curator)',
+        '(curator OR curators) ("skin in the game" OR accountable OR "no consequences" OR "who pays")',
+        '(xUSD OR deUSD OR "Stream Finance" OR Elixir) (vault OR curator) (lost OR loss OR exposure)'],
+    li: ['DeFi vault curator risk', 'risk curator losses'],
+    tpl: "hey {name}, sorry about the vault loss. building membrane: when a venue loses money, the curator pays first with its bond, and carry traders are last to pay. not on mainnet yet, want carry traders to poke at it. which vault got you?" },
+  { id: 'wicked_out', label: 'Wicked out of a loop',
+    hook: 'Cross the line by less than 4% and you get 8 hours to add collateral or repay, not an instant close. Past that, liquidation repays to the cap instead of closing the whole loan. Time, not a guarantee.',
+    x: ['"got liquidated" (loop OR looping OR leverage) (wick OR wicked OR "flash crash")',
+        '"liquidation penalty" (aave OR morpho OR spark) (lost OR ate OR brutal OR rekt)',
+        'liquidated ("oct 10" OR "october 10" OR wick) (aave OR morpho OR loop)',
+        '("liquidated in seconds" OR "no time to add collateral" OR "instant liquidation") (defi OR aave OR morpho)'],
+    li: ['DeFi liquidation leverage loss', 'crypto lending liquidation risk'],
+    tpl: "hey {name}, saw you got wicked out of your loop. building membrane: cross the line by under 4% and you get 8h to add collateral or repay. a wick past that is instant, but it repays to the cap, not the whole loan. not on mainnet yet. how far past your line did it wick?" },
+  { id: 'collateral_first', label: 'Collateral sold, stables sat idle',
+    hook: 'Your bitcoin is not the first thing sold: on liquidation, whatever is liquid in the venues you deployed into goes against the debt first. Collateral covers the rest, plus the liquidation fee.',
+    x: ['"sold my collateral" (aave OR morpho OR loop OR leverage OR liquidated)',
+        'liquidated ("my ETH" OR "my BTC" OR wstETH OR cbBTC) (vault OR farming OR deployed OR staked)',
+        '(liquidation OR liquidated) ("had to sell" OR "forced to sell" OR "market sold") (BTC OR ETH) borrow',
+        '(liquidated OR liquidation) collateral ("sitting in" OR "sat in" OR idle) (vault OR stables OR USDC)'],
+    li: ['crypto collateral liquidation', 'bitcoin backed loan liquidation'],
+    tpl: "hey {name}, saw your collateral got sold while your stables sat in a vault. building membrane: on liquidation, what's liquid in the venues you deployed into goes against the debt first. collateral covers the rest plus the fee. not on mainnet yet. would that have helped?" },
+  { id: 'stuck_exit', label: 'Stuck in a cooldown or queue',
+    hook: "Where you deploy your CDT sets your yield and how much can be pulled back before collateral is touched. Deep venues are cheap to exit, thin books cost more. A locked venue's balance is still yours, it just can't arrive in time.",
+    x: ['(sUSDe OR sUSDS OR USDe) cooldown (stuck OR waiting OR trapped OR "can\'t withdraw")',
+        '"withdrawal queue" (vault OR morpho OR stablecoin) (stuck OR waiting OR gated)',
+        '("100% utilization" OR "utilization maxed") (withdraw OR "can\'t exit" OR stuck) (aave OR morpho OR euler)',
+        '"can\'t withdraw" (vault OR curator OR morpho OR euler) (USDC OR stablecoin)'],
+    li: ['DeFi vault withdrawal liquidity', 'stablecoin yield exit liquidity'],
+    tpl: "hey {name}, saw you got stuck behind a cooldown. building membrane: where you deploy your borrowed cdt sets your yield and how much can be pulled back in a liquidation. deep venues are cheap to exit, thin ones aren't. not on mainnet yet. which venue trapped you?" },
+  { id: 'sold_btc', label: 'Sold BTC for liquidity',
+    hook: 'Borrow against your bitcoin instead of selling it: post BTC, mint CDT, nothing is sold to raise the cash, and the CDT can earn in on-chain venues.',
+    x: ['("sold my btc" OR "sold my bitcoin" OR "sold some btc") (needed OR cash OR liquidity OR regret)',
+        '"borrow against" (bitcoin OR btc) (rates OR liquidation OR "worth it" OR scared)',
+        '(cbBTC OR WBTC OR tBTC) borrow (USDC OR stablecoin) (loop OR yield OR carry)'],
+    li: ['borrow against bitcoin', 'bitcoin backed loans'],
+    tpl: "hey {name}, saw you sold btc to free up cash. building membrane: post btc, mint the cdt stablecoin against it, nothing gets sold to raise the cash, and the cdt can earn in on-chain venues. not on mainnet yet. what did you need the cash for?" },
 ];
 const PAIN_BY_ID = Object.fromEntries(PAINS.map(p => [p.id, p]));
-const OTHER_PAIN = { id: 'other', label: 'Other', hook: '', x: [], li: [], tpl: "hey {name}, saw your post about this. building membrane, a cdp for carry traders. pre-launch, looking for a few people to try it and tell us what breaks. what's the most annoying part of your setup today?" };
+const OTHER_PAIN = { id: 'other', label: 'Other', hook: '', x: [], li: [], tpl: "hey {name}, saw your post about this. building membrane: borrow against your bitcoin, keep the bitcoin, and put the cdt to work in on-chain venues. not on mainnet yet, want carry traders to poke at it. what's the most annoying part of your setup?" };
 const painOf = id => PAIN_BY_ID[id] || OTHER_PAIN;
 
-const FOLLOWUP_TPL = "hey {name}, one last nudge, no worries if it's not for you. if you've got ten seconds: what would make you move a loop to a new protocol?";
+const FOLLOWUP_TPL = "hey {name}, last nudge, no worries if it's not for you. when a loop goes wrong for you, is it the rate, the exit or the liquidation?";
 
 const NICHE = [
-  { q: '(looping OR "leverage loop") (sUSDe OR wstETH OR weETH OR PT) min_faves:25', li: 'leverage looping DeFi' },
+  { q: '(looping OR "leverage loop") (sUSDe OR sUSDS OR wstETH OR PT) min_faves:25', li: 'leverage looping DeFi' },
   { q: '"carry trade" (defi OR onchain OR stablecoin) min_faves:25', li: 'DeFi carry trade' },
-  { q: '(aave OR morpho OR euler OR spark) (borrow OR rates) min_faves:50', li: 'DeFi lending rates' },
-  { q: '(pendle OR "PT-") (loop OR leverage OR "fixed yield") min_faves:25', li: 'Pendle fixed yield' },
-  { q: '(CDP OR stablecoin) (design OR mechanism OR peg) min_faves:50', li: 'stablecoin design' },
+  { q: '(aave OR morpho OR spark OR compound) ("borrow rate" OR "supply rate") min_faves:50', li: 'DeFi lending rates' },
+  { q: '(sUSDe OR sUSDS OR scrvUSD) (cooldown OR withdrawals OR outflows OR exit) min_faves:25', li: 'stablecoin yield exit liquidity' },
+  { q: '(curator OR vault) (morpho OR euler) (risk OR loss OR "bad debt") min_faves:25', li: 'DeFi vault curators' },
+  { q: '(liquidated OR liquidation) (aave OR morpho) (BTC OR ETH) (wick OR cascade) min_faves:50', li: 'crypto liquidation cascade' },
+  { q: '("borrow against" OR "loan against") (bitcoin OR btc) min_faves:25', li: 'borrow against bitcoin' },
+];
+
+const REPLY_DATA = [
+  'Aug 2026 on-chain snapshot of 1,245 carry positions on Aave, Spark, Morpho and Compound: of 819 on priced routes, 580 were on net-positive routes and 239 on net-negative routes. The worst: 21 positions paying about 3.75% to stake GHO into a module returning zero.',
+  'On 10 Oct 2025 Aave liquidated 2,350 accounts and closed a median 71% of each account\'s debt (measured on-chain).',
+  'sUSDS held about $4.7B and served $33.5B of exits in 90 days to Sep 2026 (measured on-chain).',
 ];
 
 const STAGES = [
@@ -530,7 +596,11 @@ function lintReply(text, plat) {
 function lintDm(text, plat) {
   const out = [];
   if (/https?:\/\/|www\./i.test(text)) out.push('link in a cold DM');
-  if (/\b(apy|apr|guarantee|risk[- ]?free|returns?)\b/i.test(text)) out.push('check yield claims');
+  if (/\b(apy|apr|risk[- ]?free|returns?)\b/i.test(text)) out.push('check yield claims');
+  if (/\b0 ?%|zero[- ]interest|interest[- ]free|free (borrow|debt|loan)/i.test(text)) out.push('zero-interest claim');
+  if (/\b8 ?h(ours?)?\b/i.test(text) && !/guarantee|4 ?%/i.test(text)) out.push('8h needs its hedge');
+  if (/\b(live now|launched|deposit now|waitlist|on mainnet)\b/i.test(text) && !/not on mainnet/i.test(text)) out.push('status claim');
+  if (/senior tranche/i.test(text)) out.push('lender wording');
   if (/(hop on|jump on|quick) call|calendly/i.test(text)) out.push('asks for a call');
   if (!/\?\s*$/.test(text.trim()) && text.trim()) out.push('no closing question');
   if (text.length > limitFor(plat)) out.push(`over ${limitFor(plat)} chars`);
@@ -663,9 +733,11 @@ function dmPrompt(p, kind) {
     `- At most ${lim} characters. Short and plain. Casual lowercase is fine. No emojis, hashtags or links.`,
     '- First line: their specific problem in their terms, so they know you read the post.',
     '- One sentence on the single Membrane mechanism that answers exactly that problem. Nothing else about the product.',
-    '- Say plainly that it is pre-launch and you want a few carry traders to try it.',
+    '- Name the risk in the same breath as the benefit. Any mention of 8 hours must carry "time, not a guarantee" or the 4% condition.',
+    '- Numbers keep their stamp (measured on-chain, the date, modelled). Never use a number that is not in the facts.',
+    '- Say it is not on mainnet yet and you want carry traders to poke at it. Never ask for a deposit.',
     '- End with one easy question they can answer in a few words. Do not ask for a call.',
-    '- No yield, APY, return or safety promises. No hype words.',
+    '- Obey the "Never say" line in the facts. No yield, APY, return or safety promises. No hype words.',
     kind === 'followup' ? `- This is the only follow-up, days after no reply. Shorter than the first DM, no guilt, give them an easy out. The first DM was: """${String(p.dm || '').slice(0, 800)}"""` : '',
     '', 'Reply with only the message text.'
   ].filter(l => l !== '').join('\n');
@@ -682,6 +754,7 @@ function replyPrompt(plat, author, post, angle) {
     '- Add one thing the post does not already say: numbers worked out, a mechanism, a risk they skipped, a sharp question, or a polite correction.',
     '- For loop math use net APY ≈ y·L − r·(L−1) and breakeven borrow rate = y·L ÷ (L−1), with y = collateral or venue yield, r = borrow rate, L = leverage. Show the numbers.',
     '- Do not mention Membrane, CDT, any product, any link, or "DM me". No pitching.',
+    '- You may cite these measured figures as market data when they fit the post, with their dates: ' + REPLY_DATA.join(' | '),
     '- Sound like a practitioner. Do not open with praise. No emojis or hashtags.',
     '- If the post lacks the detail to add something real, ask one specific question instead.',
     '', 'Reply with only the reply text.'
@@ -754,7 +827,7 @@ function renderToday() {
   const miniItem = p => `<li><button type="button" data-open="${esc(p.id)}"><span class="plat ${p.platform === 'li' ? 'li' : 'x'}">${p.platform === 'li' ? 'in' : 'X'}</span><span class="who">${esc(p.name || p.handle)}</span><span class="chip">${esc(painOf(p.pain).label)}</span></button></li>`;
   $('#due-list').innerHTML = due.length ? due.sort((a, b) => a.followUpAt - b.followUpAt).slice(0, 6).map(miniItem).join('') : '<li class="muted" style="font-size:.86rem">No follow-ups due.</li>';
   const ready = state.prospects.filter(p => p.stage === 'found').sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0)).slice(0, 6);
-  $('#ready-list').innerHTML = ready.length ? ready.map(miniItem).join('') : `<li class="empty"><b>No one waiting for a DM.</b><span>Run a search in Hunt and add the first person who complained about borrow costs or a liquidation.</span><span><button type="button" data-goto="hunt">Open Hunt</button></span></li>`;
+  $('#ready-list').innerHTML = ready.length ? ready.map(miniItem).join('') : `<li class="empty"><b>No one waiting for a DM.</b><span>Run a search in Hunt and add the first person who complained about a negative spread, a vault loss or a liquidation.</span><span><button type="button" data-goto="hunt">Open Hunt</button></span></li>`;
 
   const P = state.prospects;
   const rows = [
@@ -780,6 +853,10 @@ function renderHuntStatic() {
   $('#pains').innerHTML = PAINS.map(p => `<div class="pain"><div class="box-head"><h3>${esc(p.label)}</h3></div><p class="hook"><b>Membrane angle:</b> ${esc(p.hook)}</p><ul class="queries">${p.x.map(t => q(t)).join('')}</ul><div class="li-row"><span class="muted">LinkedIn:</span>${p.li.map(t => `<a class="btn" href="${esc(liSearch(t))}" target="_blank" rel="noopener">${esc(t)}</a>`).join('')}</div></div>`).join('');
   $('#a-pain').innerHTML = [...PAINS, OTHER_PAIN].map(p => `<option value="${p.id}">${esc(p.label)}</option>`).join('');
   $('#niche-queries').innerHTML = NICHE.map(n => `<li><code>${esc(n.q)}</code><span class="row" style="flex:none"><a class="btn" href="${esc(xSearch(n.q))}" target="_blank" rel="noopener">X</a><a class="btn" style="color:var(--li)" href="${esc(liSearch(n.li))}" target="_blank" rel="noopener">LinkedIn</a></span></li>`).join('');
+}
+function renderFacts() {
+  $('#facts').innerHTML = FACTS.map(f => `<li class="${f.k === 'Carry trader seniority' ? 'key' : ''}"><b>${esc(f.k)}</b><span>${esc(f.t)}</span><span class="src">${esc(f.src)}</span></li>`).join('');
+  $('#never').innerHTML = NEVER_SAY.map(n => `<li>${esc(n)}</li>`).join('');
 }
 function renderHuntDynamic() {
   const cq = state.config.customQueries || [];
@@ -816,7 +893,7 @@ function renderPipeline() {
     .sort((a, b) => (isDue(b) - isDue(a)) || ((b.createdAt || 0) - (a.createdAt || 0)));
   const el = $('#plist');
   if (!P.length) {
-    el.innerHTML = `<div class="empty"><b>${state.mode === 'pending' ? 'Loading your pipeline…' : 'No prospects yet.'}</b><span>Run a search in Hunt, find someone who complained about a borrow rate or a liquidation, and add them with their own words. They land here as Found, with a DM ready to draft.</span><span><button type="button" data-goto="hunt">Open Hunt</button></span></div>`;
+    el.innerHTML = `<div class="empty"><b>${state.mode === 'pending' ? 'Loading your pipeline…' : 'No prospects yet.'}</b><span>Run a search in Hunt, find someone who complained about a negative spread, a vault loss or a liquidation, and add them with their own words. They land here as Found, with a DM ready to draft.</span><span><button type="button" data-goto="hunt">Open Hunt</button></span></div>`;
     return;
   }
   if (!list.length) { el.innerHTML = `<div class="empty"><b>Nobody matches.</b><span>Try another stage or clear the search.</span></div>`; return; }
@@ -1100,6 +1177,7 @@ $('#p-today').addEventListener('click', e => {
 
 /* boot */
 renderHuntStatic();
+renderFacts();
 fillSettings();
 calc();
 updateReplyMeta();
