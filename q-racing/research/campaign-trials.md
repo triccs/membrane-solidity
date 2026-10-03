@@ -1100,3 +1100,42 @@ construction (H5 checks it).
   300-319) >= 90% per line.
 - Invariants: DemoParity byte-exact, every runtime < 24,576 B, the default
   suite green.
+
+### 22.5 Addendum 1 (2026-10-03, after the C1-C3 calibration, before any C4-C6 run)
+Calibration so far (seeds 0-39 per line; C0 = the §17 calibration run):
+
+| candidate | W3 l / r / b | W4 l / r / b | min cell |
+|---|---|---|---|
+| C0 | 30 / 34 / 25 | 35 / 36 / 36 | 62.5% |
+| C1 | 38 / 39 / 38 | 36 / 34 / 34 | 85.0% |
+| C2 | 38 / 39 / 37 | 35 / 38 / 38 | 87.5% |
+| C3 | 38 / 39 / 38 | 33 / 34 / 36 | 82.5% |
+
+No candidate is feasible (W4 < 90% on some line everywhere). Residual
+failures classified (scratch `vl/classify.js`): (C) the frozen W1 parent
+cannot drive the OBSTACLE-FREE R0 lesson or any of its probe-pool draws
+(the "finish directly below in a 1-wide corridor" observation is a wall
+bounce for it) — W3 3 buds, W4 4 buds, the same parents; no verb learner
+can fix these with the movement heads frozen; (D) W4 buds that graduate
+every rung and then fail all 5 Trials — C1 12, C2 5. Shape D cause: the
+move-and-fire columns 4-7 are born at ZERO, so each must re-learn the
+movement value of its own move from a few samples per race; the bud then
+fires while moving the wrong way (e.g. fL into goo at the start, crate on
+the right: fL 44 > fR 42 while the frozen R 39 > L 33) and misses the 1.3x
+Trial bar on 5-8 of 16 draws. Exploratory (14 Shape-D calibration buds):
+copying the movement columns into the fire columns at promotion certified
+14/14 with C1 and 14/14 with C2.
+
+New candidates, same populations, same pick rule:
+- **FI (fire-column init)**: kind 2 -> 3 promotion copies the movement W2
+  columns 0-3 into the move-and-fire columns 4-7 (JUMP 8 and the kind
+  3 -> 4 DODGE column stay zero). Fire is legal only with a crate in the
+  cone, so W1 driving stays byte-exact; the TD bootstrap max is unchanged
+  wherever a movement value is >= 0.
+- **C4 = C1 + FI**, **C5 = C2 + FI**, **C6 = FI alone** (ablation).
+- Tie order within 2 pp (smallest change first): C1, C2, C6, C4, C5, C3.
+- W5: D1 is retired on calibration (W5 4/24, 7/20, 2/16 vs D0 22/24,
+  19/24, 18/24 — optimistic targets destabilise full-network TD). The D0
+  failures stall on L1 or L0 in most lives: every lane lesson L0/L1 puts
+  all work on the RIGHT while its probe pool randomises sides (a coverage
+  hole; flagged to the content lane). D2's calibration decides W5.
