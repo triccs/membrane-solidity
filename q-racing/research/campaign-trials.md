@@ -1278,3 +1278,25 @@ later promotion and every bud copies them, so argmax stays preserved).
   seeds 600-639 per line (W1b path; regeneration matches the stored
   population 6/6; W1-certified 39/39/37), W3 + W4 `cur` and the six arms
   at 10 per line, H1-H5 as §22.4 (H2 car-id consistent).
+
+### 22.10 Round 3 calibration result and the final pick (before the confirmation run)
+
+| candidate | W3 l / r / b | W4 l / r / b | OFF / BLANK / GEN via gate (W3, W4) | lock-off |
+|---|---|---|---|---|
+| C9 (toll 1) | 38 / 39 / 38 | 34 / 37 / 34 | 0 / 0 / 0, 0 / 0 / 0 | 0 |
+| C10 (toll 8) | 38 / 39 / 38 | 27 / 30 / 33 | 0 / 0 / 0, 0 / 0 / 0 | 0 |
+| C11 (LB-jump only; known by construction) | 38 / 39 / 38 | 35 / 36 / 36 (= C0) | = shipped (0) | = shipped |
+
+Neither C9 nor C10 is feasible, so the §22.9 rule picks **C11**. Reading:
+once the fire columns must EARN their value (the toll), the fire-column
+init no longer beats the zero init on W4 (C9 105/120 pooled vs C0 107/120)
+— C7's W4 gain was the inherited, unlearned shooting the OFF arm exposed.
+The shipped change is therefore the lower-bound JUMP target alone: W4
+trains byte-identically to the previous learner (the JUMP column is never
+legal on a crate track), W3 trains as C1. The fire-column init and its
+toll are reverted (scratch patch `vl/c9_fi_toll.patch`).
+
+CONFIRMATION (pre-registered §22.8 / §22.9): C11 = the shipped JS engine,
+PathSim seeds 600-639 per line, W3 + W4 `cur` (40 per line) and the six
+arms (10 per line), H1-H5. W4 is reported but is, by construction, the
+previous learner's number on a fresh population.
