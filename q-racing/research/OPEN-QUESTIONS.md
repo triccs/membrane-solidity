@@ -23,6 +23,20 @@ Pending owner confirmation: retire the older Trial-track ghost wager
 (WorldLoops.challengeWorldGhost: stake up to 500, not under the daily-wager
 caps) so the capped daily ghost wager is the only one.
 
+RULINGS RECEIVED 2026-10-03 (ghost wagers; research/wager-house-edge.md):
+BOTH wagers stay, on ONE model: stake 1..dailyReward burned at commit,
+future-blockhash seed, ONE attempt per wallet per world per day, no retries
+(the trial-track decay is gone); double-or-nothing (a win mints 2x stake: a
+max-stake win = 2x the daily, not 3x; a loss mints nothing); NO per-world
+double budget (uncapped); prove the house wins by simulation. BUILT. Open
+from the simulation: (a) an aged-out target now FORFEITS instead of
+re-arming (a re-arm was a free reroll; confirm); (b) the house wins against
+rational certified bettors on every world, but LOSES to bettors who
+pre-simulate the public day's matchup and to best-bud populations
+(measured); hide the race track until settle? (c) the trial-track wager's
+fixed track gives static per-bud odds (one W1 bud wins 94%): retire it after
+all, or a much stronger ghost? (d) re-pick the W3 / W6 ghosts (thin margins).
+
 RULINGS RECEIVED 2026-09-27: #3 genesis = the contract instantiator
 (owner) registers the three starter LINES; the lines are unowned brains,
 not pets — players mint their own bud of a line (Genesis.sol as built).

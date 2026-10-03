@@ -270,16 +270,17 @@ contract RulesPinningTest is CommunityBase {
         wc.train(world, 0, 0, 16);
         vm.stopPrank();
         bytesTok.mint(bob, 1000);
+        wl.registerDaily(world, 10, true); // the max stake is the daily reward (2026-10-03)
 
+        uint256 t0 = block.timestamp; // via_ir: never re-read block.timestamp across vm.warp
         for (uint256 k; k < 4; k++) {
-            bytes32 secret = keccak256(abi.encode("reveal", k));
             vm.prank(bob);
-            wl.challengeWorldGhost(world, 0, 10, keccak256(abi.encodePacked(secret)));
-            (,,,,, uint64 tb) = wl.ghostCommitOf(bob);
+            wl.challengeWorldGhost(world, 0, 10);
+            (,,, uint64 tb,,,,,) = wl.ghostCommits(bob);
             vm.roll(uint256(tb) + 1);
             vm.setBlockhash(tb, keccak256(abi.encode("seed", k)));
-            vm.prank(bob);
-            wl.settleWorldGhost(secret);
+            wl.settleWorldGhost(bob);
+            vm.warp(t0 + (k + 1) * 1 days); // one attempt per wallet per world per day
         }
         uint256 frozen = wl.frozenCarIdFor(bob, vHostile);
         assertEq(engine.carRules(frozen), vHostile, "the frozen clone is bound to the world's version");

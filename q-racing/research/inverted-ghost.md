@@ -792,12 +792,20 @@ Owner ruling 2026-09-29, CAMPAIGN worlds (WorldLoops) only: the daily is two
 separate things. `claimDaily` is SOLO on the shared, block-stable daily maze
 and mints `dailyReward` once per wallet/world/day. The head-to-head ghost
 race became a BYTES WAGER (`commitDailyWager` / `settleDailyWager`): the
-stake (1..dailyReward, plus a per-world per-day double budget) is burned at commit, the race is seeded by
+stake (1..dailyReward) is burned at commit, the race is seeded by
 `keccak(blockhash(target), player, world, day)` with the target block in the
 future at commit (so the deterministic daily race cannot be pre-simulated
-to bet only on wins), settle is permissionless and re-arms an aged-out
-target, a win mints 2x stake + `dailyReward`, a loss mints nothing (a BYTES
-sink). One attempt per wallet/world/day. DEV-NOTES "Daily ghost wager".
+to bet only on winning SEEDS), settle is permissionless, a loss mints nothing
+(a BYTES sink). One attempt per wallet/world/day. DEV-NOTES "Daily ghost wager".
+
+**2026-10-03 (owner rulings, research/wager-house-edge.md):**
+double-or-nothing — a win mints 2x stake (a max-stake win = 2x the daily
+reward; no `+ dailyReward`), no per-world double budget, an aged-out target
+is FORFEITED (a re-arm was a free reroll), and the older trial-track wager
+(`challengeWorldGhost` / `settleWorldGhost`) follows the same model (no
+decay, no reveal, one try a day). The simulation: rational certified
+bettors burn BYTES on every world; pre-simulating and best-bud bettors do
+not (the day's matchup is public at commit, only the seed is hidden).
 
 **Community dailies are unchanged** (this section's §9.1 pot-paid base and
 ghost tiers). Owners may want the wager model there too: a community ghost

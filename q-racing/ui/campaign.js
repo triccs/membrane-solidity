@@ -34,12 +34,13 @@ const CSEL = {
   mcTrain: '16c1f932', mcPass: '5d9c2efe',
   // ---- WorldLoops (RPC.addr.worldLoops): per-world daily + wagerable ghost ----
   wlToday: 'b74e452b', wlDailyReward: '87fbee32', wlDailyLive: '025ff433', wlDailyClaimed: '345f700d',
-  wlClaimDaily: '0fa4de56', wlGhost: 'bc7f8176', wlGhostLive: 'fc16ca57', wlMult: '9319158f',
-  wlChallenge: '1ce401a1', wlSettle: '8099121f', wlCommitOf: '7af8ec19', wlCancelStale: 'fdab08c3',
+  wlClaimDaily: '0fa4de56', wlGhost: 'bc7f8176', wlGhostLive: 'fc16ca57',
+  // the TRIAL-TRACK ghost wager (owner rulings 2026-10-03: the daily wager's model)
+  wlChallenge: '6fc6c04d', wlSettle: '04f90786', wlGhostCommits: '755848d2', wlGhostWagered: '383a1943',
   wlWins: '3c1d37c3', wlLosses: 'e1d976f0',
-  // the DAILY GHOST WAGER (owner ruling 2026-09-29)
+  // the DAILY GHOST WAGER (owner rulings 2026-09-29 + 2026-10-03)
   wlCommitWager: '26b622d1', wlSettleWager: 'b5e0b97b', wlWagers: '8115d867', wlWagered: 'a3734eca',
-  wlWagerMaxStake: '2a91fa93', wlWagerBudgetLeft: 'd564aeb8',
+  wlWagerMaxStake: '2a91fa93',
   // ---- engine / tokens ----
   brainKind: 'acbcc6f0', bytesApprove: '095ea7b3', bytesAllowance: 'dd62ed3e',
 };
@@ -55,14 +56,15 @@ const TOPIC = {
   probe: '0xf46d7d5785e431d285210d9c19dbbf8042e6577f73eed1e8b1c797fe0146c318',         // Probe(address,uint32,uint8,uint256,bool,bool,uint16[],uint16[])
   retain: '0xa38c6ef409521da036fa22421534d02cbcebb9a1b32db50df824a902705cd13d',        // Retain(address,uint32,uint8,uint32,bool,bool,uint16[],uint16[])
   dailyRun: '0xceabae86fa4fe0d2791518ca3aaba1c0efd943f73bb8132acd5095930b8e5dac',      // DailyRun(address,uint32,uint8,uint32,uint256,bool,uint16,bool)
-  ghostRearmed: '0x853388be12198f7e16513f088ba49d616fb950789e8cd61cee4722f7337723a5',  // WorldGhostRearmed(address,uint64)
-  ghostSettled: '0xbf33ab4e524a57c41c572e513c6de2ae45c8b77df88aa3714d4d7f678585dd92',  // WorldGhostSettled(address,uint32,uint256,uint16,bool,bool)
+  ghostSettled: '0xccf0544709ee4b2af0c195ce51aef269e3760ccdf2f1b47ce9cf51dfac598b4e',  // WorldGhostSettled(address,uint32,uint32,uint256,bool,uint256,uint32,bool)
   chapterPassed: '0x565dd9f185d27a54c408363dc898e0ce9baad3fae09aadcb2c625ad7cf5b41d5', // ChapterPassed(...)
-  wagerRearmed: '0x87d859a7586a33f1be43839e8838b31891b1e784d571bf2a0db1995e64858a7c',  // DailyWagerRearmed(address,uint64)
-  wagerSettled: '0xa844deef315e09aae20f5272aae8709f3d29163b874d776740a951da47600d2b',  // DailyWagerSettled(address,uint32,uint32,uint256,bool,uint256,uint256,uint32)
+  wagerSettled: '0x3556020012ceeb7a9837d66fb1e85d17f8f14cbeeb271a2b08859a22410c243b',  // DailyWagerSettled(address,uint32,uint32,uint256,bool,uint256,uint32,bool)
 };
-const WAGER_T = ['bool', 'uint32', 'uint32', 'uint64', 'uint16', 'uint256', 'uint256', 'uint256', 'uint256', 'uint256'];
-const WAGER_MIN = 1, WAGER_WIN_MULT = 2n;   // WorldLoops.WAGER_MIN_STAKE / WAGER_WIN_MULT (max: wagerMaxStake(world) = the daily reward)
+// WorldLoops.Wager (both wagers): pending, worldId, day, targetBlock, maxTicks, stake, ghostId, frozenId, track
+const WAGER_T = ['bool', 'uint32', 'uint32', 'uint64', 'uint16', 'uint256', 'uint256', 'uint256', 'uint256'];
+// WorldLoops.WAGER_MIN_STAKE / WAGER_WIN_MULT: double-or-nothing, max stake = wagerMaxStake(world) = the daily reward
+const WAGER_MIN = 1, WAGER_WIN_MULT = 2n;
+const BLOCKHASH_WINDOW = 256;   // settle within 256 blocks of the seed block, or the wager is forfeited
 const MODE_T = 'tuple(uint8,uint8,int16,bool,int16,int16,int16,bool,uint8,uint8,bool,bytes,bool,int16,bool,uint16)';
 const WC = () => RPC.addr.worldCampaign;
 const MC = () => RPC.addr.mirrorChapter;
@@ -318,26 +320,26 @@ async function loadCampaign() {
     if (gi && Number(gi[1]) > 0) wd.pool = { draws: Number(gi[1]), mult: Number(gi[2]), need: Number(gi[3]) };
     if (gi) { wd.promoteTo = Number(gi[4]); wd.trainMask = Number(gi[5]); }
     if (WL()) {
-      const [dl, dr, dc, gl, gid, mult] = await Promise.all([
+      const [dl, dr, dc, gl, gid, gu] = await Promise.all([
         call1(WL(), CSEL.wlDailyLive, ['uint32'], [w], 'bool').catch(() => false),
         call1(WL(), CSEL.wlDailyReward, ['uint32'], [w], 'uint256big').catch(() => 0n),
         call1(WL(), CSEL.wlDailyClaimed, ['uint32', 'uint32', 'address'], [today, w, me], 'bool').catch(() => false),
         call1(WL(), CSEL.wlGhostLive, ['uint32'], [w], 'bool').catch(() => false),
         call1(WL(), CSEL.wlGhost, ['uint32'], [w], 'uint256big').catch(() => 0n),
-        call1(WL(), CSEL.wlMult, ['uint32', 'address'], [w, me], 'uint16').catch(() => 100),
+        call1(WL(), CSEL.wlGhostWagered, ['uint32', 'uint32', 'address'], [today, w, me], 'bool').catch(() => false),
       ]);
       // dailies v2: the world's maze style + the daily ghost; the ghost race is
       // the separate BYTES wager (one attempt per wallet per world per day)
-      const [spec, dg, wu, wmax, wleft] = await Promise.all([
+      const [spec, dg, wu, wmax] = await Promise.all([
         rcall(WL(), DSEL.wlMazeSpec, ['uint32'], [w], [DMSPEC_T]).then(r => mazeSpecObj(r[0])).catch(() => null),
         call1(WL(), DSEL.dailyGhostOf, ['uint32'], [w], 'uint256big').catch(() => 0n),
         call1(WL(), CSEL.wlWagered, ['uint32', 'uint32', 'address'], [today, w, me], 'bool').catch(() => false),
         call1(WL(), CSEL.wlWagerMaxStake, ['uint32'], [w], 'uint256big').catch(() => 0n),
-        call1(WL(), CSEL.wlWagerBudgetLeft, ['uint32', 'uint32'], [w, today], 'uint256big').catch(() => 0n),
       ]);
       wd.daily = { live: dl, reward: dr, claimed: dc, track: wd.rungs.length ? wd.rungs[today % wd.rungs.length] : 0,
-        rungIdx: wd.rungs.length ? today % wd.rungs.length : 0, spec, ghost: dg, wagered: wu, maxStake: Number(wmax), budgetLeft: BigInt(wleft), day: today };
-      wd.ghost = { live: gl, carId: gid, mult };
+        rungIdx: wd.rungs.length ? today % wd.rungs.length : 0, spec, ghost: dg, wagered: wu, maxStake: Number(wmax), day: today };
+      // the trial-track ghost wager: same model (max stake = the daily reward, one try a day, 2x stake)
+      wd.ghost = { live: gl, carId: gid, wagered: gu, maxStake: Number(wmax) };
     }
     worlds[w - 1] = wd;
   }));
@@ -373,12 +375,7 @@ async function loadCampaign() {
   const petNames = {};
   await Promise.all(pets.map(async id => { try { petNames[id] = (await chPetByToken(id)).name || `Pet #${id}`; } catch (e) { petNames[id] = `Pet #${id}`; } }));
   let commit = null;
-  if (WL()) {
-    try {
-      const c = await RPC.call(WL(), CSEL.wlCommitOf, ['address'], [me], ['bool', 'uint32', 'uint8', 'uint256', 'uint16', 'uint64']);
-      if (c[0]) commit = { worldId: c[1], slot: c[2], stake: c[3], multPct: c[4], targetBlock: c[5] };
-    } catch (e) {}
-  }
+  if (WL()) commit = await readGhostCommit();
   const wager = WL() ? await readWager() : null;
   const budFee = await chFee(WC(), CSEL.wcBudFee, 1_000_000n);
   CAMP.data = { worlds, chapters, budded, trials, today, pets, petNames, commit, wager, budFee };
@@ -682,11 +679,11 @@ async function renderCampaignView(body) {
       raise each bud on the world's <b>rungs</b>, then beat the world's <b>Ghost</b> (the Trial: free, forever) on a track it never trained on.
       <b style="color:var(--amber)">Certified buds</b> are growth nodes that can branch into the next world; the rest are leaves.
       Rebirth is cheap, certification is forever.</div>
-    ${d.commit ? `<div class="pendingBanner" id="wgPending"><span>👻</span><div style="flex:1"><b>World ghost challenge in flight</b>
-      <div class="rec">${wName(d.commit.worldId)} · ${slotName(d.commit.worldId, d.commit.slot)} · stake <b>${d.commit.stake}</b> 🪙 at ×${(d.commit.multPct / 100).toFixed(2)} · seed block ${d.commit.targetBlock}</div></div>
+    ${d.commit ? `<div class="pendingBanner" id="wgPending"><span>👻</span><div style="flex:1"><b>Trial-track ghost wager in flight</b>
+      <div class="rec">${wName(d.commit.worldId)} · day ${d.commit.day} · stake <b>${d.commit.stake}</b> 🪙 burned · win pays ${d.commit.stake * WAGER_WIN_MULT} 🪙 · seed block ${d.commit.targetBlock} (settle within ${BLOCKHASH_WINDOW} blocks)</div></div>
       <button class="btn amber small" id="wgSettleBtn">Settle</button></div>` : ''}
     ${d.wager ? `<div class="pendingBanner" id="dwPending"><span>🎲</span><div style="flex:1"><b>Daily ghost wager in flight</b>
-      <div class="rec">${wName(d.wager.worldId)} · day ${d.wager.day} · stake <b>${d.wager.stake}</b> 🪙 burned · seed block ${d.wager.targetBlock}</div></div>
+      <div class="rec">${wName(d.wager.worldId)} · day ${d.wager.day} · stake <b>${d.wager.stake}</b> 🪙 burned · win pays ${d.wager.stake * WAGER_WIN_MULT} 🪙 · seed block ${d.wager.targetBlock} (settle within ${BLOCKHASH_WINDOW} blocks)</div></div>
       <button class="btn amber small" id="dwSettleBtn">Settle</button></div>` : ''}
     <div class="card gx" id="gxMap">${galaxyMapSvg(d)}</div>
     <details class="wListFold"><summary>World list (text view)</summary><div class="wGrid" style="margin-top:8px">${listHtml}</div></details>
@@ -850,8 +847,10 @@ function renderSlotPanel(w, chapter) {
       <div id="wlWagerPanel"></div>`);
   }
   if (w.ghost && w.ghost.live) {
-    parts.push(`<div class="rewardLine"><span>👻 <b>World ghost</b> · head-to-head on the trial track · payout ×${(w.ghost.mult / 100).toFixed(2)} today (decays per try)</span>
-      <span><input type="number" id="ghostStake" min="1" max="500" value="10" class="fld" style="width:70px;display:inline-block"> 🪙 <button class="btn amber small" id="ghostGo" ${d.commit ? 'disabled title="Settle your pending ghost first"' : ''}>Challenge</button></span></div>`);
+    const gm = w.ghost.maxStake;
+    const why = d.commit ? 'disabled title="Settle your pending trial-track wager first"' : w.ghost.wagered ? 'disabled title="One try per world per day: come back tomorrow"' : !gm ? 'disabled title="This world\'s daily pays no reward, so its wagers are closed"' : '';
+    parts.push(`<div class="rewardLine"><span>👻 <b>Trial-track ghost wager</b> · head-to-head vs the world ghost on the trial track · double or nothing: a win pays <b style="color:var(--amber)">2× stake</b> (max stake ${gm} 🪙 = the daily reward), a loss burns it · one try per world per day${w.ghost.wagered ? ' · <span class="chipTag">✓ today\'s try used</span>' : ''}</span>
+      <span><input type="number" id="ghostStake" min="${WAGER_MIN}" max="${gm}" value="${Math.max(WAGER_MIN, Math.min(10, gm))}" class="fld" style="width:70px;display:inline-block"> 🪙 <button class="btn amber small" id="ghostGo" ${why}>Challenge</button></span></div>`);
   }
   parts.push(`<div class="modalBtns" style="justify-content:flex-start;flex-wrap:wrap;gap:6px;margin-top:12px">
     ${b.certified ? '' : `<button class="btn ghost small" id="slotRebirth">↻ Rebirth (${fmtUsdc(d.budFee)} USDC)</button>`}
@@ -863,7 +862,7 @@ function renderSlotPanel(w, chapter) {
   if ($('runDaily')) $('runDaily').onclick = () => runWorldDaily(w, b.slot);
   if ($('wlDailyCard')) renderWorldDailyCard(w);
   if ($('wlWagerPanel')) renderWagerPanel(w, b);
-  if ($('ghostGo')) $('ghostGo').onclick = () => challengeWorldGhostFlow(w, b.slot, Number($('ghostStake').value));
+  if ($('ghostGo')) $('ghostGo').onclick = () => challengeWorldGhostFlow(w, b.slot, Number($('ghostStake').value), w.ghost.maxStake);
   if ($('slotRebirth')) $('slotRebirth').onclick = () => quickRebirth(w.id, b.slot, $('slotRebirth'));
   $('slotRebud').onclick = () => openBudModal(w.id, b.slot);
   $('slotDelete').onclick = () => deleteBudFlow(w.id, b.slot, b.certified);
@@ -1178,18 +1177,31 @@ async function runWorldDaily(w, slot) {
   replayLast(w, w.buds[slot], CAMP.last[`${w.id}:${slot}`]);
 }
 
-// ---- the DAILY GHOST WAGER (WorldLoops.commitDailyWager / settleDailyWager) ----
-// Stake BYTES and race the world's daily ghost head-to-head on today's maze.
-// WIN mints 2 x stake + the daily reward; LOSS pays nothing and the stake stays
-// BURNED. One attempt per wallet per world per day. The seed is
+// ---- the GHOST WAGERS (WorldLoops; owner rulings 2026-09-29 + 2026-10-03) ----
+// Two BYTES wagers per world, ONE model: the DAILY wager (today's maze vs the
+// daily ghost: commitDailyWager / settleDailyWager) and the TRIAL-TRACK wager
+// (the trial track vs the world ghost: challengeWorldGhost / settleWorldGhost).
+// Double or nothing: stake 1..the daily reward, BURNED at commit; a WIN mints
+// 2 x stake (a max-stake win = 2 x the daily reward), a LOSS pays nothing.
+// One try per wallet per world per day each. The seed is
 // keccak(blockhash(target), you, world, day): the target block is in the
 // future at commit, so nobody can pre-simulate the race and bet only on wins.
+// Settle within 256 blocks of the seed block (anyone may): after that the
+// wager is FORFEITED (no re-arm: a re-arm would be a free reroll).
+function wagerObj(c) {
+  return { worldId: Number(c[1]), day: Number(c[2]), targetBlock: Number(c[3]), maxTicks: Number(c[4]), stake: BigInt(c[5]),
+    ghost: BigInt(c[6]), frozen: BigInt(c[7]), track: Number(c[8]) };
+}
 async function readWager() {
   try {
     const c = await RPC.call(WL(), CSEL.wlWagers, ['address'], [RPC.from], WAGER_T);
-    if (!c[0]) return null;
-    return { worldId: Number(c[1]), day: Number(c[2]), targetBlock: Number(c[3]), maxTicks: Number(c[4]), stake: BigInt(c[5]),
-      reward: BigInt(c[6]), ghost: BigInt(c[7]), frozen: BigInt(c[8]), track: Number(c[9]) };
+    return c[0] ? wagerObj(c) : null;
+  } catch (e) { return null; }
+}
+async function readGhostCommit() {
+  try {
+    const c = await RPC.call(WL(), CSEL.wlGhostCommits, ['address'], [RPC.from], WAGER_T);
+    return c[0] ? wagerObj(c) : null;
   } catch (e) { return null; }
 }
 async function blockNow() { try { const n = parseInt(await RPC.rpc('eth_blockNumber', []), 16); return Number.isFinite(n) ? n : null; } catch (e) { return null; } }
@@ -1200,8 +1212,8 @@ async function renderWagerPanel(w, b) {
   const ev = w.mode.winCondition === 2;
   const head = `<div style="display:flex;gap:8px;align-items:baseline;flex-wrap:wrap"><b>🎲 Ghost wager</b>
     <span class="rec" style="font-size:12px;color:var(--ink-dim)">· head-to-head vs ${d.ghost ? `<b>${ghostName(d.ghost)}</b>` : 'the daily ghost'} on today's maze · one try per world per day</span></div>
-    <div class="rec" style="font-size:12px;color:var(--ink-dim);margin-top:3px">Win (${ev ? 'strictly more events than the ghost' : 'finish ahead of the ghost'}) pays <b style="color:var(--amber)">2× stake + ${r} 🪙</b>. Lose and the stake is <b style="color:var(--coral)">burned</b>. The race seed is a future block's hash, fixed when you commit: nobody can pre-run it.
-      Max stake <b>${d.maxStake}</b> 🪙 (the daily reward) · today's double budget left: <b>${d.budgetLeft}</b> 🪙 <span title="The '+stake' part of every win on this world today comes out of a shared daily budget, first-come at settle; once it is spent a win pays your stake back + the daily reward only.">ⓘ</span></div>`;
+    <div class="rec" style="font-size:12px;color:var(--ink-dim);margin-top:3px">Double or nothing. Win (${ev ? 'strictly more events than the ghost' : 'finish ahead of the ghost'}) pays <b style="color:var(--amber)">2× stake</b>; lose and the stake is <b style="color:var(--coral)">burned</b>. The race seed is a future block's hash, fixed when you commit: nobody can pre-run it.
+      Max stake <b>${d.maxStake}</b> 🪙 (the daily reward, so a max-stake win pays <b>${2 * d.maxStake}</b> 🪙 = 2× the daily). Settle within ${BLOCKHASH_WINDOW} blocks or the wager is forfeited.</div>`;
   let body;
   if (!d.ghost) body = `<div class="rec" style="margin-top:6px">No daily ghost is registered for ${wName(w.id)}, so there is no wager here today.</div>`;
   else if (cw && cw.worldId === w.id) {
@@ -1209,10 +1221,10 @@ async function renderWagerPanel(w, b) {
     const ready = bn === null || bn > cw.targetBlock;
     body = `<div class="kv" style="margin-top:8px">
         <div class="stat"><span class="k">Stake (burned)</span><span class="v" style="color:var(--coral)">${cw.stake} 🪙</span></div>
-        <div class="stat"><span class="k">Win pays (up to)</span><span class="v" style="color:var(--amber)">${cw.stake * WAGER_WIN_MULT + cw.reward} 🪙</span></div>
+        <div class="stat"><span class="k">Win pays</span><span class="v" style="color:var(--amber)">${cw.stake * WAGER_WIN_MULT} 🪙</span></div>
         <div class="stat"><span class="k">Seed block</span><span class="v">#${cw.targetBlock}</span><span class="rec" style="font-size:11px">${bn === null ? '' : ready ? `mined (now #${bn})` : `now #${bn} · ${cw.targetBlock - bn + 1} to go`}</span></div>
       </div>
-      <div class="rewardLine" style="margin-top:6px"><span>⏳ <b>Pending</b>: your bud's brain was snapshotted at commit (frozen until settle). Anyone may settle once the seed block is mined.</span>
+      <div class="rewardLine" style="margin-top:6px"><span>⏳ <b>Pending</b>: your bud's brain was snapshotted at commit (frozen until settle). Anyone may settle once the seed block is mined; settle within ${BLOCKHASH_WINDOW} blocks of it or the wager is forfeited.</span>
       <button class="btn amber small" id="wgSettle">${ready ? 'Settle now' : 'Mine & settle'}</button></div>`;
   } else if (cw) body = `<div class="rec" style="margin-top:6px">Settle your pending wager on <b>${wName(cw.worldId)}</b> first (one pending wager per wallet). <button class="btn amber small" id="wgSettle">Settle it</button></div>`;
   else if (d.wagered) body = res ? wagerResultHtml(res)
@@ -1223,7 +1235,7 @@ async function renderWagerPanel(w, b) {
       <button class="btn amber small" id="wgCommit" ${b.exists ? '' : 'disabled'}>Commit wager</button></div>
       <div class="rec" style="font-size:11.5px;color:var(--ink-dim)">You have ${PET.bytes} 🪙. Stakes ${WAGER_MIN}–${d.maxStake}.</div>`;
   host.innerHTML = `<div class="card wagerCard" style="padding:12px 14px;margin-top:10px;background:var(--card2);border-left:3px solid var(--amber)">${head}${body}</div>`;
-  const pv = () => { const v = Math.floor(Number($('wgStake').value) || 0); const dbl = BigInt(v) < d.budgetLeft ? BigInt(v) : d.budgetLeft; $('wgPreview').innerHTML = v >= WAGER_MIN && v <= d.maxStake ? `win → <b style="color:var(--amber)">+${BigInt(v) + dbl + r}</b>${dbl < BigInt(v) ? ' (double budget nearly spent)' : ''} · lose → <b style="color:var(--coral)">−${v}</b> burned` : `stake ${WAGER_MIN}–${d.maxStake}`; };
+  const pv = () => { const v = Math.floor(Number($('wgStake').value) || 0); $('wgPreview').innerHTML = v >= WAGER_MIN && v <= d.maxStake ? `win → <b style="color:var(--amber)">${2 * v}</b> back (+${v}) · lose → <b style="color:var(--coral)">−${v}</b> burned` : `stake ${WAGER_MIN}–${d.maxStake}`; };
   if ($('wgStake')) { $('wgStake').oninput = pv; pv(); }
   if ($('wgCommit')) $('wgCommit').onclick = () => commitDailyWagerFlow(w, b.slot, Number($('wgStake').value), d.maxStake);
   if ($('wgSettle')) $('wgSettle').onclick = () => settleDailyWagerFlow();
@@ -1231,10 +1243,11 @@ async function renderWagerPanel(w, b) {
 }
 function wagerResultHtml(res) {
   return `<div class="rewardLine" style="margin-top:8px"><span>${res.won
-    ? `🏆 <b style="color:var(--mint)">You beat the ghost!</b> +${res.payout} 🪙 (stake ${res.stake} back + ${res.doubled} double + ${res.payout - res.stake - res.doubled} reward)`
-    : `👻 <b style="color:var(--coral)">The ghost won.</b> ${res.stake} 🪙 burned`}
-    <span class="rec" style="font-size:11px;color:var(--ink-dim)">· seed ${res.seed}</span></span>
-    <button class="btn ghost small" id="wgReplay">▶ Replay</button></div>`;
+    ? `🏆 <b style="color:var(--mint)">You beat the ghost!</b> +${res.payout} 🪙 (2× your ${res.stake} stake)`
+    : res.expired ? `⌛ <b style="color:var(--coral)">Forfeited.</b> The seed block aged out of the ${BLOCKHASH_WINDOW}-block window before anyone settled: ${res.stake} 🪙 burned`
+      : `👻 <b style="color:var(--coral)">The ghost won.</b> ${res.stake} 🪙 burned`}
+    <span class="rec" style="font-size:11px;color:var(--ink-dim)">${res.expired ? '' : `· seed ${res.seed}`}</span></span>
+    ${res.expired ? '' : '<button class="btn ghost small" id="wgReplay">▶ Replay</button>'}</div>`;
 }
 async function commitDailyWagerFlow(w, slot, stake, maxStake) {
   stake = Math.floor(stake);
@@ -1252,73 +1265,54 @@ async function settleDailyWagerFlow() {
   const c = await readWager();
   if (!c) { toast('No daily wager pending.'); return; }
   const w = CAMP.data.worlds[c.worldId - 1];
-  for (let attempt = 0; attempt < 3; attempt++) {
-    const cur = await readWager(); if (!cur) break;
-    await waitPastBlock(cur.targetBlock);
-    let rec;
-    try { rec = await sendTx('settleDailyWager', CSEL.wlSettleWager, ['address'], [RPC.from], WL()); } catch (e) { return; }
-    if (receiptLogs(rec, TOPIC.wagerRearmed).length) { toast('⏳ The seed block aged out of the 256-block window: re-armed to a fresh block, settling again…'); continue; }
-    const lg = receiptLogs(rec, TOPIC.wagerSettled)[0];
-    const a = lg ? logArgs(lg, ['uint32', 'uint256', 'bool', 'uint256', 'uint256', 'uint32']) : [c.day, c.stake, false, 0n, 0n, 0];
-    const won = !!a[2], payout = BigInt(a[3]), stake = BigInt(a[1]), doubled = BigInt(a[4]);
-    const slot = (w.buds.find(x => x.exists) || { slot: 0 }).slot;
-    const res = { won, payout, stake, doubled, seed: Number(a[5]), track: c.track, slot: CAMP.slot !== null && CAMP.slot !== undefined ? CAMP.slot : slot,
-      text: won ? `🎲 Ghost wager: WON · +${payout} 🪙` : `🎲 Ghost wager: lost · ${stake} 🪙 burned` };
-    CAMP.wagerRes = CAMP.wagerRes || {};
-    CAMP.wagerRes[`${c.worldId}:${c.day}`] = res;
-    if (won) SND.fanfare(); else SND.sad();
-    toast(res.text, 2600);
-    await refreshPet().catch(() => {}); renderPetPanel();
-    await renderWorlds();
-    replayLast(w, w.buds[res.slot], { what: 'wager', ghost: true, track: res.track, text: res.text });
-    return;
-  }
+  await waitPastBlock(c.targetBlock);
+  let rec;
+  try { rec = await sendTx('settleDailyWager', CSEL.wlSettleWager, ['address'], [RPC.from], WL()); } catch (e) { return; }
+  const lg = receiptLogs(rec, TOPIC.wagerSettled)[0];
+  const a = lg ? logArgs(lg, ['uint32', 'uint256', 'bool', 'uint256', 'uint32', 'bool']) : [c.day, c.stake, false, 0n, 0, false];
+  const won = !!a[2], payout = BigInt(a[3]), stake = BigInt(a[1]), expired = !!a[5];
+  const slot = (w.buds.find(x => x.exists) || { slot: 0 }).slot;
+  const res = { won, payout, stake, expired, seed: Number(a[4]), track: c.track, slot: CAMP.slot !== null && CAMP.slot !== undefined ? CAMP.slot : slot,
+    text: won ? `🎲 Ghost wager: WON · +${payout} 🪙` : expired ? `⌛ Ghost wager: forfeited (seed block aged out) · ${stake} 🪙 burned` : `🎲 Ghost wager: lost · ${stake} 🪙 burned` };
+  CAMP.wagerRes = CAMP.wagerRes || {};
+  CAMP.wagerRes[`${c.worldId}:${c.day}`] = res;
+  if (won) SND.fanfare(); else SND.sad();
+  toast(res.text, 2600);
+  await refreshPet().catch(() => {}); renderPetPanel();
+  await renderWorlds();
+  if (!expired) replayLast(w, w.buds[res.slot], { what: 'wager', ghost: true, track: res.track, text: res.text });
 }
 
-// ---- world ghost (WorldLoops commit-reveal) ----
-const REVEAL_KEY = () => `pgp-wl-reveal-${String(RPC.from).toLowerCase()}`;
-async function keccakHex(hex) {
-  // web3_sha3 = keccak256 of the raw bytes (anvil; the demo backend answers it too)
-  return RPC.rpc('web3_sha3', ['0x' + hex.replace(/^0x/, '')]);
-}
-async function challengeWorldGhostFlow(w, slot, stake) {
+// ---- the TRIAL-TRACK ghost wager (WorldLoops.challengeWorldGhost / settleWorldGhost) ----
+// The daily wager's model on the world's trial track (see the GHOST WAGERS note above).
+async function challengeWorldGhostFlow(w, slot, stake, maxStake) {
   stake = Math.floor(stake);
-  if (!(stake >= 1 && stake <= 500)) { toast('Stake 1–500 BYTES.'); return; }
+  if (!(stake >= WAGER_MIN && stake <= maxStake)) { toast(`Stake ${WAGER_MIN}–${maxStake} BYTES (the max is this world's daily reward).`); return; }
   if (PET.bytes < stake) { toast(`👻 You need ${stake} BYTES to stake (you have ${PET.bytes}). World dailies pay BYTES.`); return; }
-  const reveal = Array.from(crypto.getRandomValues(new Uint8Array(32))).map(x => x.toString(16).padStart(2, '0')).join('');
-  const commitHash = await keccakHex(reveal);
-  try { localStorage.setItem(REVEAL_KEY(), reveal); } catch (e) {}
   try {
-    await sendTx('challengeWorldGhost', CSEL.wlChallenge, ['uint32', 'uint8', 'uint256', 'bytes32'], [w.id, slot, stake, commitHash], WL());
+    await sendTx('challengeWorldGhost', CSEL.wlChallenge, ['uint32', 'uint8', 'uint256'], [w.id, slot, stake], WL());
   } catch (e) { return; }
-  toast(`👻 Committed ${stake} BYTES. The dice lock in 4 blocks…`, 2200);
+  toast(`👻 ${stake} BYTES burned and committed. The dice lock in 4 blocks…`, 2200);
   await settleWorldGhostFlow();
 }
 async function settleWorldGhostFlow() {
-  let reveal = null;
-  try { reveal = localStorage.getItem(REVEAL_KEY()); } catch (e) {}
-  const c = await RPC.call(WL(), CSEL.wlCommitOf, ['address'], [RPC.from], ['bool', 'uint32', 'uint8', 'uint256', 'uint16', 'uint64']);
-  if (!c[0]) { toast('No ghost challenge pending.'); return; }
-  if (!reveal) { toast('⚠️ The reveal secret for this commit is not in this browser. It can be cancelled as stale after 256 blocks.'); return; }
-  const w = CAMP.data.worlds[c[1] - 1], slot = c[2];
-  for (let attempt = 0; attempt < 3; attempt++) {
-    await waitPastBlock(Number(c[5]));
-    let rec;
-    try { rec = await sendTx('settleWorldGhost', CSEL.wlSettle, ['bytes32'], ['0x' + reveal], WL()); } catch (e) { return; }
-    if (receiptLogs(rec, TOPIC.ghostRearmed).length) { toast('⏳ Seed block aged out: re-armed, settling again…'); continue; }
-    const lg = receiptLogs(rec, TOPIC.ghostSettled)[0];
-    const a = lg ? logArgs(lg, ['uint256', 'uint16', 'bool', 'bool']) : [c[3], c[4], false, false];
-    const won = !!a[2], paid = !!a[3];
-    try { localStorage.removeItem(REVEAL_KEY()); } catch (e) {}
-    if (won) SND.fanfare(); else SND.sad();
-    CAMP.last[`${w.id}:${slot}`] = { what: 'ghost', ghost: true, track: w.trial, replay: true,
-      text: `👻 World ghost: ${won ? `<b style="color:var(--mint)">WON</b>${paid ? ` · +${Math.floor(Number(a[0]) * Number(a[1]) / 100)} 🪙` : ' (already paid today)'}` : '<b style="color:var(--coral)">lost</b>'} · stake ${a[0]}` };
-    CAMP.slot = slot;
-    await refreshPet().catch(() => {}); renderPetPanel();
-    await renderWorlds();
-    replayLast(w, w.buds[slot], CAMP.last[`${w.id}:${slot}`]);
-    return;
-  }
+  const c = await readGhostCommit();
+  if (!c) { toast('No trial-track wager pending.'); return; }
+  const w = CAMP.data.worlds[c.worldId - 1];
+  await waitPastBlock(c.targetBlock);
+  let rec;
+  try { rec = await sendTx('settleWorldGhost', CSEL.wlSettle, ['address'], [RPC.from], WL()); } catch (e) { return; }
+  const lg = receiptLogs(rec, TOPIC.ghostSettled)[0];
+  const a = lg ? logArgs(lg, ['uint32', 'uint256', 'bool', 'uint256', 'uint32', 'bool']) : [c.day, c.stake, false, 0n, 0, false];
+  const won = !!a[2], payout = BigInt(a[3]), stake = BigInt(a[1]), expired = !!a[5];
+  const slot = CAMP.slot !== null && CAMP.slot !== undefined ? CAMP.slot : (w.buds.find(x => x.exists) || { slot: 0 }).slot;
+  if (won) SND.fanfare(); else SND.sad();
+  CAMP.last[`${w.id}:${slot}`] = { what: 'ghost', ghost: true, track: w.trial, replay: !expired,
+    text: `👻 Trial-track wager: ${won ? `<b style="color:var(--mint)">WON</b> · +${payout} 🪙 (2× stake)` : expired ? '<b style="color:var(--coral)">forfeited</b> (seed block aged out)' : '<b style="color:var(--coral)">lost</b>'} · stake ${stake} 🪙 burned at commit` };
+  CAMP.slot = slot;
+  await refreshPet().catch(() => {}); renderPetPanel();
+  await renderWorlds();
+  if (!expired) replayLast(w, w.buds[slot], CAMP.last[`${w.id}:${slot}`]);
 }
 
 // ============================================================ lineage tree

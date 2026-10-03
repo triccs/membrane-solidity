@@ -17,12 +17,15 @@ import {WorldDailyMaze} from "../src/WorldDailyMaze.sol";
 import {DailyMazeSpec} from "../src/DailyMazeSpec.sol";
 import {DailySpecs} from "../script/DailySpecs.sol";
 
-/// The campaign DAILY GHOST WAGER (owner ruling 2026-09-29): a BYTES wager on
-/// the day's maze vs the world's daily ghost, separate from the solo daily.
-/// commitDailyWager burns the stake and fixes a future block; the
-/// permissionless settleDailyWager races with seed keccak(blockhash(target),
-/// player, world, day). WIN mints 2 x stake + dailyReward; LOSS mints nothing
-/// (the stake stays burned). One attempt per wallet per world per day.
+/// The campaign DAILY GHOST WAGER (owner rulings 2026-09-29 + 2026-10-03): a
+/// BYTES wager on the day's maze vs the world's daily ghost, separate from the
+/// solo daily. commitDailyWager burns the stake (1..dailyReward) and fixes a
+/// future block; the permissionless settleDailyWager races with seed
+/// keccak(blockhash(target), player, world, day). Double-or-nothing: WIN mints
+/// 2 x stake (a max-stake win = 2 x the daily reward in total); LOSS mints
+/// nothing (the stake stays burned). One attempt per wallet per world per day;
+/// no per-world budget; an aged-out target forfeits (no re-arm: a re-arm was
+/// a free reroll, research/wager-house-edge.md).
 ///
 /// NN brains (kind 2 MLP) are the product path: the pet is flipped to kind 2
 /// before budding, so every bud and the frozen commit clone are NN cars. The
@@ -143,7 +146,7 @@ contract WorldDailyWagerTest is Test {
     }
 
     function _pending(address p) internal view returns (bool pending, uint64 tb, uint256 frozen) {
-        (pending,,, tb,,,,, frozen,) = wl.dailyWagers(p);
+        (pending,,, tb,,,, frozen,) = wl.dailyWagers(p);
     }
 
     /// Mine past `tb` with a PINNED blockhash and settle (as `by`).
@@ -160,10 +163,11 @@ contract WorldDailyWagerTest is Test {
 
     // ============================================================== WIN / LOSS
 
-    /// WIN mints 2 x stake + dailyReward (the stake was burned at commit, so
-    /// the wallet nets stake + R and supply grows by stake + R). The race is 2
-    /// cars on today's maze and the loser pays nothing extra.
-    function test_win_pays_twice_stake_plus_reward() public {
+    /// WIN mints 2 x stake (the stake was burned at commit, so the wallet nets
+    /// +stake and supply grows by stake). A MAX-stake win (stake = dailyReward)
+    /// pays 2 x the daily reward in total, not 3x (owner ruling 2026-10-03).
+    /// The race is 2 cars on today's maze.
+    function test_win_pays_twice_stake() public {
         (uint32 w,) = _wagerWorld();
         uint256 S = 40; // the cap: stake <= dailyReward
         uint256 b0 = bytesTok.balanceOf(ME);
@@ -184,15 +188,18 @@ contract WorldDailyWagerTest is Test {
         (uint8 rank, uint16[] memory sts) = _lastRace();
         assertEq(sts.length, 2, "head-to-head");
         assertEq(rank, 0, "ahead of the ghost");
-        assertEq(bytesTok.balanceOf(ME), b0 - S + 2 * S + R, "win: 2 x stake + dailyReward");
-        assertEq(bytesTok.totalSupply(), s0 + S + R, "net mint = stake + reward");
+        assertEq(bytesTok.balanceOf(ME), b0 - S + 2 * S, "win: 2 x stake");
+        assertEq(2 * S, 2 * R, "a max-stake win pays 2 x the daily reward in total");
+        assertEq(bytesTok.totalSupply(), s0 + S, "net mint = stake");
+        assertEq(wl.wagerBurnedTotal(), S);
+        assertEq(wl.wagerMintedTotal(), 2 * S);
         (p,,) = _pending(ME);
         assertFalse(p, "resolved");
         // the solo daily is a separate thing: still claimable (base reward only)
         vm.prank(ME);
         (bool a,) = wl.claimDaily(w, 0);
         assertTrue(a);
-        assertEq(bytesTok.balanceOf(ME), b0 + S + 2 * R, "solo daily pays R on top");
+        assertEq(bytesTok.balanceOf(ME), b0 + S + R, "solo daily pays R on top");
     }
 
     /// LOSS: a blank NN bud never finishes -> nothing minted, the stake stays
@@ -242,8 +249,8 @@ contract WorldDailyWagerTest is Test {
         assertTrue(p, "tomorrow's attempt");
     }
 
-    /// Stake bounds (1..MAX_STAKE), a ghost is required, the daily must be live,
-    /// the bud must exist.
+    /// Stake bounds (1..dailyReward), a ghost is required, the daily must be
+    /// live, the bud must exist.
     function test_commit_guards() public {
         (uint32 w,) = _wagerWorld();
         vm.startPrank(ME);
@@ -272,7 +279,7 @@ contract WorldDailyWagerTest is Test {
         assertFalse(wl.dailyWagered(wl.today(), w, ME));
         _commit(w, 0, maxStake);
         assertEq(wl.WAGER_MIN_STAKE(), 1);
-        assertEq(wl.MAX_STAKE(), 500);
+        assertEq(wl.WAGER_WIN_MULT(), 2);
     }
 
     // ============================================================ SEED
@@ -315,26 +322,50 @@ contract WorldDailyWagerTest is Test {
         assertGt(losses, 0, "some target hash loses: unknowable at commit");
     }
 
-    /// Re-arm: if the target block ages out of the 256-block window the commit
-    /// is re-armed to a fresh future block (never voided, never raced on a
-    /// zero hash, no refund), and settles normally afterwards.
-    function test_rearm_when_target_ages_out() public {
-        (uint32 w,) = _wagerWorld();
+    /// AGED-OUT TARGET = FORFEIT (no re-arm, research/wager-house-edge.md
+    /// H-REROLL). Once the target block is mined the outcome is public: on the
+    /// base contract a player who saw a LOSING hash waited 256 blocks and the
+    /// re-arm drew a fresh seed (the PoC turned a loss into a paid win). Here
+    /// the same sequence settles as a loss: no race, no payout, no fresh target,
+    /// and the day's attempt stays spent (fail-on-fixed).
+    function test_aged_out_target_forfeits_no_reroll() public {
+        uint32 w = _world();
+        uint256 bud = _bud(w, 0, 160);
+        uint256 ghost = uint256(keccak256("even-ghost")); // an even matchup: the bud's own brain
+        engine.setBrainKind(ghost, 2, 1);
+        engine.breedBrains(bud, bud, ghost, 1, 0, 100);
+        wl.registerDailyGhost(w, ghost, true);
         uint256 b0 = bytesTok.balanceOf(ME);
+        uint256 s0 = bytesTok.totalSupply();
         _commit(w, 0, 35);
-        uint256 late = TB + 300;
-        vm.roll(late); // blockhash(TB) == 0 now
+        // the player reads the mined target hash and simulates: a LOSING one...
+        bytes32 lose;
+        for (uint256 i; i < 16 && lose == bytes32(0); i++) {
+            uint256 snap = vm.snapshotState();
+            (, bool won) = _settle(TB, _h(700 + i), ME);
+            vm.revertToState(snap);
+            if (!won) lose = _h(700 + i);
+        }
+        assertTrue(lose != bytes32(0), "a losing target hash exists");
+        // ...so they do not settle and wait the 256-block window out
+        vm.roll(TB + 300);
+        assertEq(blockhash(TB), bytes32(0), "aged out");
+        vm.recordLogs();
         (bool settled, bool won) = wl.settleDailyWager(ME);
-        assertFalse(settled);
-        assertFalse(won);
-        (bool p, uint64 tb,) = _pending(ME);
-        assertTrue(p, "never voided");
-        assertEq(uint256(tb), late + 4, "re-armed to a fresh future block");
-        assertEq(bytesTok.balanceOf(ME), b0 - 35, "no refund on re-arm");
-        (settled, won) = _settle(tb, _h(0), ME);
-        assertTrue(settled);
-        assertTrue(won);
-        assertEq(bytesTok.balanceOf(ME), b0 - 35 + 70 + R);
+        assertTrue(settled, "settled, not re-armed");
+        assertFalse(won, "forfeited: settled as a loss");
+        (bool expired, uint32 seed) = _settledExpired();
+        assertTrue(expired, "expired flag");
+        assertEq(seed, 0, "not raced");
+        (bool p,,) = _pending(ME);
+        assertFalse(p, "no fresh target: the commit is closed");
+        assertEq(bytesTok.balanceOf(ME), b0 - 35, "no payout, no refund");
+        assertEq(bytesTok.totalSupply(), s0 - 35, "the stake stays burned");
+        vm.prank(ME);
+        vm.expectRevert(WorldLoops.WagerUsed.selector);
+        wl.commitDailyWager(w, 0, 35); // the day's attempt is spent: no reroll by recommitting
+        vm.expectRevert(WorldLoops.NoGhostCommit.selector);
+        wl.settleDailyWager(ME);
     }
 
     /// Settle is PERMISSIONLESS: a stranger resolves the wager and the payout
@@ -346,7 +377,7 @@ contract WorldDailyWagerTest is Test {
         _commit(w, 0, 20);
         (bool settled, bool won) = _settle(TB, _h(0), BOB);
         assertTrue(settled && won);
-        assertEq(bytesTok.balanceOf(ME), b0 - 20 + 40 + R, "payout to the player");
+        assertEq(bytesTok.balanceOf(ME), b0 - 20 + 40, "payout (2 x stake) to the player");
         assertEq(bytesTok.balanceOf(BOB), bob0, "the settler gets nothing");
         vm.expectRevert(WorldLoops.NoGhostCommit.selector);
         wl.settleDailyWager(ME);
@@ -388,9 +419,10 @@ contract WorldDailyWagerTest is Test {
         assertEq(_duel(ghost), gDuel, "ghost duel brain untouched (noLearnMask bit 1)");
     }
 
-    /// The owner cannot move the matchup or the reward mid-flight: ghost and
-    /// dailyReward are snapshotted at commit.
-    function test_commit_snapshots_ghost_and_reward() public {
+    /// The owner cannot move the matchup mid-flight (the ghost is snapshotted
+    /// at commit), and the payout is 2 x the committed stake whatever the
+    /// daily reward becomes before settle.
+    function test_commit_snapshots_ghost() public {
         (uint32 w,) = _wagerWorld();
         uint256 b0 = bytesTok.balanceOf(ME);
         _commit(w, 0, 30);
@@ -399,7 +431,7 @@ contract WorldDailyWagerTest is Test {
         wl.registerDaily(w, 0, true);
         (bool settled, bool won) = _settle(TB, _h(0), ME);
         assertTrue(settled && won, "raced the committed (blank) ghost");
-        assertEq(bytesTok.balanceOf(ME), b0 - 30 + 60 + R, "committed reward");
+        assertEq(bytesTok.balanceOf(ME), b0 - 30 + 60, "2 x the committed stake");
     }
 
     // ============================================================ MODE WORLD
@@ -430,62 +462,45 @@ contract WorldDailyWagerTest is Test {
         (, uint16[] memory dv) = engine.getLastRaceCarry(ME);
         assertEq(dv.length, 2);
         assertEq(won, dv[0] > dv[1], "won iff strictly more deliveries");
-        assertEq(bytesTok.balanceOf(ME), won ? b0 - 10 + 20 + R : b0 - 10);
+        assertEq(bytesTok.balanceOf(ME), won ? b0 - 10 + 20 : b0 - 10);
     }
 
-    // ============================================================ INFLATION CAPS
+    // ============================================================ STAKE / NET FLOW
 
-    /// PRIMARY cap: stake <= dailyReward x stakeMultPct/100 (default 100%),
-    /// owner-tunable within the code cap (500%), never above MAX_STAKE; the
-    /// double budget multiple is code-capped too.
-    function test_stake_cap_tied_to_daily_reward() public {
+    /// The max stake IS the world's daily reward (owner ruling 2026-10-03): no
+    /// separate multiple, no MAX_STAKE ceiling, no per-world budget. A world
+    /// whose daily pays nothing has no wager.
+    function test_stake_cap_is_the_daily_reward() public {
         (uint32 w,) = _wagerWorld();
         assertEq(wl.wagerMaxStake(w), R);
         vm.prank(ME);
         vm.expectRevert(WorldLoops.BadStake.selector);
         wl.commitDailyWager(w, 0, R + 1);
-        wl.setWagerTerms(w, 250, 0);
-        assertEq(wl.wagerMaxStake(w), R * 5 / 2);
-        vm.expectRevert(WorldLoops.BadWagerTerms.selector);
-        wl.setWagerTerms(w, 501, 0);
-        vm.expectRevert(WorldLoops.BadWagerTerms.selector);
-        wl.setWagerTerms(w, 0, 1001);
-        vm.prank(address(0xBAD));
-        vm.expectRevert(WorldLoops.NotOwner.selector);
-        wl.setWagerTerms(w, 100, 1);
-        wl.registerDaily(w, 400, true);
-        wl.setWagerTerms(w, 500, 0);
-        assertEq(wl.wagerMaxStake(w), 500, "never above MAX_STAKE");
+        wl.registerDaily(w, 600, true);
+        assertEq(wl.wagerMaxStake(w), 600, "tracks the reward, no other ceiling");
         wl.registerDaily(w, 0, true);
         assertEq(wl.wagerMaxStake(w), 0, "no reward, no wager");
+        vm.prank(ME);
+        vm.expectRevert(WorldLoops.BadStake.selector);
+        wl.commitDailyWager(w, 0, 1);
         wl.registerDaily(w, R, true);
-        wl.setWagerTerms(w, 0, 0);
-        assertEq(wl.wagerBudgetLeft(w, wl.today()), R * wl.DEFAULT_WAGER_BUDGET_MULT(), "generous default budget");
+        _commit(w, 0, R);
     }
 
-    /// SAFETY VALVE + net flow: six wallets wager the same world on the same
-    /// day — four hold the raised NN brain (they win), two a blank one (they
-    /// lose) — under a deliberately TIGHT double budget (1 x dailyReward). The
-    /// doubles are paid first-come at settle until the budget is spent (the
-    /// third winner gets the remainder, the fourth only stake + reward). The
-    /// wager system's net mint that day is exactly sum(doubles) + wins x R -
-    /// lost stakes, so for ANY win-rate p the inflation above the
-    /// (solo-daily-sized) reward is bounded by the budget. The burned / minted
-    /// totals track it and reconcile with totalSupply.
-    function test_double_budget_bounds_daily_net_mint() public {
+    /// UNCAPPED double-or-nothing net flow: six wallets wager the same world on
+    /// the same day; four hold the raised NN brain (they win), two a blank one
+    /// (they lose). Every winner is paid 2 x stake (no budget, no first-come);
+    /// the day's net mint is exactly stake x (wins - losses), and the burned /
+    /// minted counters reconcile with totalSupply.
+    function test_uncapped_double_or_nothing_net_flow() public {
         uint32 w = _world();
         uint256 raised = _bud(w, 0, 160);
         wl.registerDailyGhost(w, _bud(w, 8, 0), true);
-        wl.setWagerTerms(w, 0, 1); // budget = 1 x R = 40 BYTES of doubles today
-        uint32 d = wl.today();
-        assertEq(wl.wagerBudgetLeft(w, d), R);
         uint256 S = 15;
         uint256 burned0 = wl.wagerBurnedTotal();
         uint256 minted0 = wl.wagerMintedTotal();
         uint256 wins;
         uint256 losses;
-        uint256 doubles;
-        uint256 supply0;
         for (uint256 i; i < 6; i++) {
             address a = address(uint160(0xC0DE00 + i));
             uint256 pid = petNFT.mint(a);
@@ -499,40 +514,33 @@ contract WorldDailyWagerTest is Test {
             // winners 0..3 carry an exact copy of the raised brain; 4, 5 stay blank
             if (i < 4) engine.breedBrains(raised, raised, wc.budCarId(a, w, 0), 1, 0, 100);
         }
-        supply0 = bytesTok.totalSupply();
+        uint256 supply0 = bytesTok.totalSupply();
         for (uint256 i; i < 6; i++) {
             address a = address(uint160(0xC0DE00 + i));
             vm.prank(a);
             wl.commitDailyWager(w, 0, S);
-            (,,, uint64 tb,,,,,,) = wl.dailyWagers(a);
+            (,,, uint64 tb,,,,,) = wl.dailyWagers(a);
             vm.roll(tb + 1);
             vm.setBlockhash(tb, _h(500 + i));
-            uint256 left = wl.wagerBudgetLeft(w, d);
             uint256 bal = bytesTok.balanceOf(a);
             (, bool won) = wl.settleDailyWager(a);
             uint256 got = bytesTok.balanceOf(a) - bal;
             if (won) {
                 wins++;
-                uint256 dbl = got - S - R;
-                assertEq(dbl, S < left ? S : left, "double = min(stake, budget left)");
-                doubles += dbl;
+                assertEq(got, 2 * S, "every win pays 2 x stake (uncapped)");
             } else {
                 losses++;
                 assertEq(got, 0);
             }
         }
-        console.log("wins / losses / doubles paid (budget 40)", wins, losses, doubles);
+        console.log("wins / losses (stake 15 each)", wins, losses);
         assertEq(wins, 4, "the raised brain wins, the blank one loses");
-        assertEq(doubles, R, "the budget binds: 15 + 15 + 10 + 0");
-        assertEq(wl.wagerBudgetLeft(w, d), 0);
-        assertEq(wl.wagerDoubleMinted(d, w), R);
         uint256 burned = wl.wagerBurnedTotal() - burned0;
         uint256 minted = wl.wagerMintedTotal() - minted0;
         assertEq(burned, 6 * S);
-        assertEq(minted, wins * (S + R) + doubles);
+        assertEq(minted, wins * 2 * S);
         assertEq(bytesTok.totalSupply() + burned, supply0 + minted, "counters reconcile with supply");
-        // inflation above the daily reward (net of the winners' returned stakes) <= the budget
-        assertLe(minted - wins * S - wins * R, R);
+        assertEq(int256(minted) - int256(burned), int256(wins * S) - int256(losses * S), "net = S x (wins - losses)");
     }
 
     // ------------------------------------------------------------ readers
@@ -551,12 +559,17 @@ contract WorldDailyWagerTest is Test {
     }
 
     function _settledSeed() internal returns (uint32 seed) {
-        bytes32 t = keccak256("DailyWagerSettled(address,uint32,uint32,uint256,bool,uint256,uint256,uint32)");
+        (, seed) = _settledExpired();
+    }
+
+    /// The last DailyWagerSettled(player, world, day, stake, won, payout, seed, expired).
+    function _settledExpired() internal returns (bool expired, uint32 seed) {
+        bytes32 t = keccak256("DailyWagerSettled(address,uint32,uint32,uint256,bool,uint256,uint32,bool)");
         Vm.Log[] memory logs = vm.getRecordedLogs();
         for (uint256 i; i < logs.length; i++) {
             if (logs[i].topics[0] == t) {
-                (,,,,, seed) = abi.decode(logs[i].data, (uint32, uint256, bool, uint256, uint256, uint32));
-                return seed;
+                (,,,, seed, expired) = abi.decode(logs[i].data, (uint32, uint256, bool, uint256, uint32, bool));
+                return (expired, seed);
             }
         }
         revert("no DailyWagerSettled");

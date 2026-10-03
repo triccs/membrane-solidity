@@ -737,6 +737,12 @@ untimed ghosts; timed trials are 8 solo races within
 
 ## Daily ghost wager + duel row drop (2026-09-29, owner rulings)
 
+> **SUPERSEDED IN PART 2026-10-03** ("ghost wagers: double-or-nothing, one
+> model" at the end of this file): a win now mints 2 x stake (no + reward),
+> the stake cap is exactly the daily reward, the double budget and
+> `setWagerTerms` are gone, an aged-out target FORFEITS (no re-arm), and the
+> trial-track wager follows the same model. The economics below are history.
+
 **Ruling 1: campaign dailies are two separate things** (`src/WorldLoops.sol`).
 - SOLO daily, `claimDaily(world, slot)`: the day's shared, owner-free,
   block-stable maze (unchanged seed `keccak("WL.daily", world, day, track)`),
@@ -1145,3 +1151,87 @@ before WorldDailyMaze.
 - The W4 Trial costs 25.4M gas.
 - W5 / W6 run without retention, and W5's balanced line certifies 65%.
 - Ghost band misses in W3, W4, W5 and W6.
+
+## 2026-10-03 — ghost wagers: double-or-nothing, one model (research/wager-house-edge.md)
+
+Owner rulings 2026-10-03 on both BYTES ghost wagers in `src/WorldLoops.sol`
+(supersedes the payout, the caps and the re-arm of "Daily ghost wager"
+above, and the trial-track wager's decay + reveal):
+
+- **One model.** DAILY (`commitDailyWager` / `settleDailyWager`: the day's
+  maze vs `dailyGhostOf`) and TRIAL-TRACK (`challengeWorldGhost(world,
+  slot, stake)` / `settleWorldGhost(player)`: the world's trial track vs
+  `worldGhost`, racing worlds only) share `_stakeBud` / `_commit` /
+  `_settle`:
+  - stake 1..`dailyReward[world]` (`wagerMaxStake` == the reward), BURNED at
+    commit;
+  - the bud is exact-cloned into a frozen car; ghost, track and tick budget
+    are snapshotted; target = commit block + 4;
+  - PERMISSIONLESS settle, seed `keccak(blockhash(target), player, world,
+    day)` (trial-track: `..., "T"`); the race is DailyRaceLib for both (the
+    trial-track wager now uses the world's `trialMaxTicks` and the daily's
+    win criterion: finish ahead of the ghost);
+  - one attempt per wallet per world per day per wager (`dailyWagered`,
+    `ghostWagered`), one pending commit per wallet per wager.
+- **Double-or-nothing.** A WIN mints `2 x stake` (the owner's `stake +
+  dailyReward x stake / maxStake`, maxStake == dailyReward: a max-stake win
+  pays 2x the daily reward in total). A LOSS mints nothing. Net BYTES per
+  wager = `stake x (1 - 2p)`.
+- **Removed:** the per-world double budget (`setWagerTerms`, `wagerTerms`,
+  `wagerBudgetLeft`, `wagerDoubleMinted`), `MAX_STAKE` 500, the decaying
+  multiplier (`ghostMultPct`, `ghostTriesToday`, `ghostPaidToday`), the
+  trial-track reveal (`commitHash`, `BadReveal`), `cancelStaleCommit`,
+  `ghostCommitOf` (read `ghostCommits(player)`: the same `Wager` tuple as
+  `dailyWagers`), both Rearmed events. `wagerBurnedTotal` /
+  `wagerMintedTotal` now count both wagers.
+- **Aged-out target = FORFEIT (deviation from the ruling's "re-arm").** A
+  settle more than 256 blocks after the seed block settles as a loss
+  (`expired` in `DailyWagerSettled` / `WorldGhostSettled`, seed 0). PoC on
+  the base contract: a player who saw a losing mined hash let it age out,
+  and the re-arm's fresh seed turned the loss into a paid 120-BYTES win.
+  Re-arm = a free reroll. Never raced on a zero hash, never refunded.
+
+**The house-edge simulation** (research/wager-house-edge.md, held-out,
+NN populations of all 3 Genesis lines, 1.12 M twin races, the twin
+reproducing dailies-difficulty §6 exactly):
+- The owner's rational certified bettors BURN on every world and both
+  wagers: CERT win rate daily W1 24.5, W2 31.8, W3 47.9, W4 32.5, W5 28.9,
+  W6 44.7%; trial W1 23.5, W2 12.3, W3 47.5, W4 35.5%. W3 and W6 are thin.
+- A mixed everyone-bets population burns everywhere.
+- The house LOSES to strategic bettors: a population of the best certified
+  bud (daily W2, W3, W5, W6; trial W1 93.8%, W2 62.5%) and pre-simulating
+  bettors who only commit when today's public matchup favors them (daily
+  W1, W2, W3, W6; trial W1 79.8%). W2-certified brains budded back into W1
+  win W1's trial-track wager 73%.
+- On-chain parity: 72 / 72 fixture wagers through the real WorldLoops match
+  the twin (the engine mixes car ids into its RNG: an exact replay must race
+  the chain's car ids; the measured rates are id-insensitive).
+- Re-runnable on re-picked ghosts: `scripts/wager-rates.js` ->
+  `script/data/wager-rates.json` -> `scripts/wager-house-edge.py`;
+  `test/WagerHouseEdgeSim.t.sol` (sims) gates A1 + on-chain twin parity.
+
+**Flags:** forfeit vs re-arm; hide the race track until settle (measured to
+close most of the daily leak); retire the trial-track wager (fixed track =
+static per-bud odds) or give it a much stronger ghost; re-pick the W3 / W6
+ghosts.
+
+**Tests:** WorldDailyWager 12 (win = 2 x stake incl. max = 2x the daily;
+aged-out forfeit, no reroll; stake cap = the reward; uncapped net flow),
+WorldLoops trial-track wager rewritten (win / loss / permissionless seed
+hardening / forfeit / one try a day incl. both wagers pending / stake
+bounds), RulesPinning + RegisterGhosts adapted. **UI** (ui/campaign.js +
+demo/net-campaign.js mirror): no budget, "win pays 2x stake (max = 2x the
+daily)", one try a day for both, settle-within-256-blocks / forfeited
+states, no reveal secret. No browser in this environment: the demo mirror
+was exercised headless in node (commit, SeedNotReady, settle, a max-stake
+win = 80, loss, one try a day for both wagers, stake > reward refused,
+aged-out forfeit, no re-arm); ui/campaign.js is syntax-checked, not
+clicked through. **Size:** WorldLoops 17,903 B runtime (was 21,540).
+
+**Verified** (sparse groups, default profile): WorldDailyWager 12,
+WorldLoops 16, RulesPinning 7, RegisterGhosts 2, WorldDaily +
+WorldDailyLoops + DeployDailies 20, RegisterWorlds + WorldCampaignGate +
+ChallengeDaily 22, IG* 12, Community* 19, DemoParity 9 + `node
+test/demo-parity.js` (all 8 scenarios byte-exact; world maze 792
+candidates byte-exact), `node test/demo-wager.js`; sims:
+WagerHouseEdgeSim 2 (A1 gate, 72 / 72 on-chain parity).

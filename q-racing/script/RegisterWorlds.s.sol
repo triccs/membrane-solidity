@@ -236,8 +236,9 @@ contract RegisterWorlds is Script {
         mode worlds included; unset, the daily WAGER races the wager ghost
         below, and with neither there is no daily wager. Owner ruling
         2026-09-29: claimDaily is SOLO; the ghost race is the BYTES wager
-        commitDailyWager / settleDailyWager — win 2x stake + dailyReward, loss
-        burns the stake, one try per wallet per world per day.)
+        commitDailyWager / settleDailyWager — 2026-10-03: double-or-nothing,
+        stake <= dailyReward, win 2x stake, loss burns the stake, one try per
+        wallet per world per day; the trial-track wager is the same model.)
 
             worldLoops.registerDaily(worldId, rewardBytes, true);
                 // rewardBytes: flat BYTES paid once/day/(player,world) on an
