@@ -27,7 +27,8 @@ import {Breeding} from "../src/Breeding.sol";
 import {Genesis} from "../src/Genesis.sol";
 import {MirrorChapter} from "../src/MirrorChapter.sol";
 import {WorldLoops, IWorldCampaignView as IWorldLoopsCampaignView, ITreasuryRecorder} from "../src/WorldLoops.sol";
-import {WorldRegistry} from "../src/WorldRegistry.sol";
+import {WorldRegistry, IFamilyDraws} from "../src/WorldRegistry.sol";
+import {FamilyTracks} from "../src/FamilyTracks.sol";
 import {WagerEscrow, IWorkshopPublisher, IWorldRegistryView} from "../src/WagerEscrow.sol";
 import {
     CommunityCampaign,
@@ -97,6 +98,7 @@ abstract contract DeployStack is Script {
     InvertedGhost internal invertedGhost;
     CommunityLoops internal communityLoops;
     WorldDailyMaze internal worldDailyMaze;
+    FamilyTracks internal familyTracks;
     address internal usdcAddr;
     address internal cdtAddr;
 
@@ -238,6 +240,15 @@ abstract contract DeployStack is Script {
         worldLoops.setDailyMaze(worldDailyMaze);
         communityLoops.setDailyMaze(worldDailyMaze);
 
+        // Family rungs + probe pools for community / IG-entry worlds (owner
+        // ruling 2026-10-03 B): the built-in track families as public draws, a
+        // TrackManager author; the registry accepts its draws as rungs
+        // (SET-ONCE). Pools are built lazily (FamilyTracks.buildPool) so no
+        // track id below shifts.
+        familyTracks = new FamilyTracks(tm);
+        tm.setAuthor(address(familyTracks), true);
+        worldRegistry.setFamilyTracks(IFamilyDraws(address(familyTracks)));
+
         _tracksAndTiers();
     }
 
@@ -373,6 +384,7 @@ abstract contract DeployStack is Script {
         vm.serializeAddress(json, "standings", address(standings));
         vm.serializeAddress(json, "dailyMaze", address(dailyMaze));
         vm.serializeAddress(json, "worldDailyMaze", address(worldDailyMaze));
+        vm.serializeAddress(json, "familyTracks", address(familyTracks));
         vm.serializeAddress(json, "tournament", address(cup));
         vm.serializeAddress(json, "ghostPack", address(pack));
         string memory out = vm.serializeAddress(json, "game", address(game));

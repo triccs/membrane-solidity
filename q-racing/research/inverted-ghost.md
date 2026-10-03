@@ -39,8 +39,9 @@ Status: BUILT and WIRED into both deploy scripts (script/DeployStack.sol,
 >    ONLY the owner share of the IG fee (`feeAmount * ownerFeeBps / 10_000`)
 >    is charged. Deposits always go to the dailies pot. (Supersedes "bud fees
 >    stop once the challenge is won" in §4.) REVISED by item 6.
-> 6. **ENTRY WORLDS GET THEIR OWN DAILIES** (owner ruling 2026-09-28, later
->    the same day): `WorldRegistry.registerEntryWorldFull(openWorldId, rungs,
+> 6. ~~**ENTRY WORLDS GET THEIR OWN DAILIES**~~ SUPERSEDED 2026-10-03 (A
+>    above: entries have no dailies; the IG world's challenge daily serves
+>    them all). History (owner ruling 2026-09-28, later the same day): `WorldRegistry.registerEntryWorldFull(openWorldId, rungs,
 >    name, DailiesTerms)` — the entry's AUTHOR chooses the terms (same
 >    validation as `registerWorldFull`); the entry has its own permissionlessly
 >    fundable pot and the entry author accrues the owner fee.
@@ -84,6 +85,29 @@ Status: BUILT and WIRED into both deploy scripts (script/DeployStack.sol,
 >    new W1 trial is that ladder behind a 4-cell lead-in corridor
 >    (`WorldBuilder.buildLeadLadder(7, 0x21, 4)`).
 
+> **UPDATE 2026-10-03 (owner rulings; supersede every per-ENTRY-dailies
+> passage below, incl. item 6 above and §9 / §9.3 where they conflict):**
+> - **A. Entries have NO dailies of their own** ("the entries are just track
+>   cohorts to learn enough to beat the IG"). `registerEntryWorldFull` and
+>   per-entry terms / pots / owner-fee accrual are GONE;
+>   `registry.dailiesWorld(entry)` is the OPEN world, so an entry's bud fee,
+>   deposits, owner-fee claim and daily (`claimDaily(entry)` ==
+>   `claimChallengeDaily(open, entry)`) all land on the IG world. Fee phases
+>   for a bud into ANY entry of a posted IG (enrolled or not, copied or not —
+>   enrolment decides SCORING, not fees): LIVE -> the IG fee (winner pot +
+>   the poster's owner fee, unchanged); WON -> the IG world's CHALLENGE DAILY
+>   bud fee (the poster's `DailiesTerms` chosen at open-world creation: owner
+>   share to the poster + the challenge-daily pot), or, if the poster chose no
+>   dailies, ONLY the poster's owner share of the IG fee (the 2026-09-28
+>   rule, kept). An open world's terms may now carry `budFee` /
+>   `ownerFeeBps` (they were forced to 0). Permissionless deposits stay.
+>   Tests: `test/IGPhase.t.sol`, `test/CommunityLoops.t.sol`
+>   (`test_entries_resolve_to_their_ig_world`), `test/ChallengeDaily.t.sol`,
+>   `test/CommunityDailyV2.t.sol`, `test/InvertedGhost.t.sol` (3b/4).
+> - **B. The probe-gated curriculum on community + entry worlds (§12).**
+>   Family rungs (`src/FamilyTracks.sol`), `CommunityCampaign.armCurriculum`,
+>   the campaign's gate semantics, MEASURED on Genesis NN starters.
+
 Sources:
 - evolution-tree.md: "After the campaign: the open environment" and
   "INVERTED GHOST challenges".
@@ -112,7 +136,7 @@ on). The kinds differ only in who supplies which half:
 |---|---|---|---|
 | normal | `WorldRegistry.registerWorld` / `registerModeWorld` | the creator | the creator's trial track, solo, against the bar |
 | open (IG toggle ON) | `registerOpenWorld` / `registerOpenModeWorld`, then `InvertedGhost.postChallenge` | nobody (open) | the creator's trial track + a GhostSpec |
-| entry | `registerEntryWorld(openWorldId, rungs, name)` | the entrant (their own Workshop tracks) | INHERITED verbatim from the open world: trial track, bar/DNF/ticks, ModeSpec, ghost |
+| entry | `registerEntryWorld(openWorldId, rungs, name)` | the entrant (their own Workshop tracks, or public FamilyTracks draws — §12) | INHERITED verbatim from the open world: trial track, bar/DNF/ticks, ModeSpec, ghost (and its dailies: an entry has none of its own) |
 
 So an Inverted Ghost challenge is not a separate kind of thing. It is an
 open world plus the entry worlds that point at it. Each entry is an
@@ -309,9 +333,9 @@ entrants):
 **Collection.**
 - On every bud into an entry world, CommunityCampaign calls
   `InvertedGhost.onBud(entry, player)`.
-- If the challenge is live (posted and unwon), and the entry is enrolled
-  and not copied, the fee is pulled from the player. Players approve
-  InvertedGhost.
+- If the challenge is live (posted and unwon), the fee is pulled from the
+  player — for ANY entry (2026-10-03; it used to require an enrolled,
+  un-copied entry). Players approve InvertedGhost.
 - The MEASURED balance delta is split:
   - `ownerFeeBps` goes to the poster, accrued PULL-style in
     `owed[openWorld][poster]`;
@@ -319,8 +343,12 @@ entrants):
 - CDT and BYTES are not fee-on-transfer, so the delta equals the nominal
   amount today. Measuring it is kept as cheap defense in depth, so the pot
   can never promise more than it holds.
-- Otherwise the IG does not charge: the entry is an ordinary community
-  world and its OWN dailies terms apply (§9; free if it has none).
+- Once WON: if the poster chose dailies at open-world creation the IG does
+  not charge and CommunityLoops charges the IG world's challenge-daily bud
+  fee (owner share to the poster + the challenge-daily pot); without dailies
+  the IG charges only the poster's owner share (`feeAmount * ownerFeeBps`).
+  Before a challenge is posted, the open world's dailies terms (if any)
+  apply. (2026-10-03; it used to fall to the ENTRY's own dailies.)
 - Only CommunityCampaign may call `onBud`, so no one can pull a victim's
   approved fee.
 - Both contracts carry reentrancy locks.
@@ -340,10 +368,9 @@ entrants):
 - Rationale: deadlines incentivize posting unbeatable worlds.
 - Consequence, accepted: the pot of a truly unbeatable world is locked
   forever. The poster still keeps the owner fees they accrued.
-- ~~Bud fees stop once the challenge is won~~ SUPERSEDED 2026-09-28: after
-  the win a bud into an entry follows the ENTRY's own dailies terms (entry
-  owner share + entry pot), or charges nothing if the entry has none
-  (§0 item 6).
+- ~~Bud fees stop once the challenge is won~~ SUPERSEDED 2026-09-28, then
+  2026-10-03: after the win every entry bud pays the IG world's challenge
+  daily bud fee (or only the poster's owner share without dailies).
 
 ## 5. Scoring rules (on-chain)
 
@@ -554,7 +581,7 @@ simplified, turn it into TIME_BAR at a multiple of the brain's MEDIAN of
 |---|---|---|
 | Curriculum author trains on the exact trial track | Registry `TrialInRungs` against the inherited trial id. `enroll` also rejects any rung whose CONTENT (keccak(w,h,tiles)) equals the trial (`TrialCopy`), which catches republished copies. | Near-copies (one tile changed, mirrored) are not detectable on-chain. The v2 fix is a generator-drawn trial (WorldRegistry header). |
 | Train on a trial copy in ANOTHER world, then branch in | Only buds rooted directly from a PetNFT pet score (`fromPet`). | A pet's own brain is trained only on owner-set PocketGP content. |
-| Copying another entry's tracks | Id reuse: the registry `NotPublisher` gate. Content reuse: a per-challenge ledger in which the first enroller owns the content, but an enroller who published it STRICTLY EARLIER on Workshop takes it over and disqualifies the copier (`copied`). A copied entry never scores and stops taking IG fees. | If a copier wins BEFORE the original author enrols, the award stands. Authors should enrol right after registering. |
+| Copying another entry's tracks | Id reuse: the registry `NotPublisher` gate. Content reuse: a per-challenge ledger in which the first enroller owns the content, but an enroller who published it STRICTLY EARLIER on Workshop takes it over and disqualifies the copier (`copied`). A copied entry never scores (its buds still pay the IG — 2026-10-03: every entry's bud fee funds the IG). Family-draw rungs are public content and claim nothing. | If a copier wins BEFORE the original author enrols, the award stands. Authors should enrol right after registering. |
 | The poster knows the trial first | Allowed by ruling. `creatorAdvantageWarning` discloses the publish-to-register gap. | The poster's head start in curriculum design is inherent to posting. |
 | Grinding the luck tail with free retries | Trials stay free and unlimited for CERTIFICATION, but only a bud's first 3 ghost attempts SCORE. A re-bud for fresh scored attempts pays the IG fee, INTO THE POT, so grinding funds the prize. | The poster must still set a grind-proof bar. The #32 protocol measured 650 on W1-family tracks; other tracks are unmeasured. |
 | Pre-simulating trial seeds | Two-phase trial; the bud is frozen before `blockhash(targetBlock)` is known. | A block proposer's influence over one blockhash. |
@@ -578,8 +605,10 @@ simplified, turn it into TIME_BAR at a multiple of the brain's MEDIAN of
 5. ~~Community-dailies toggle~~ RULED 2026-09-28: terms fixed at creation,
    no toggle. ~~OPEN: post-win fee terms; entries inherit the open world's
    dailies~~ RULED 2026-09-28: each ENTRY chooses its own dailies; post-win
-   buds pay the entry's dailies terms. OPEN (flag): a won entry WITHOUT
-   dailies charges nothing extra (default) vs the poster's owner share.
+   buds pay the entry's dailies terms. ~~OPEN (flag): a won entry WITHOUT
+   dailies charges nothing extra (default) vs the poster's owner share.~~
+   RULED 2026-10-03: entries have no dailies; post-win buds pay the IG
+   world's challenge daily, or the poster's owner share without one.
 6. ~~BRAIN ghost pass rule~~ MEASURED 2026-09-28 (§10): 8/8 NO-CONTACT
    head-to-head wins + bar, eps 4 both (was an unmeasured 6/8 with contact).
    Owner to confirm k = 8 vs the k = 7 compromise and "not poster-set".
@@ -650,16 +679,16 @@ daily achiever             <- a bounded slice of the pot (paid in claimDaily)
 
 **Configuration.**
 - `registerWorldFull(..., ModeSpec, DailiesTerms)` /
-  `registerEntryWorldFull(openWorldId, rungs, name, DailiesTerms)`;
-  validated (`BadDailies`): asset 0/1, ownerFeeBps <= 100%, 1 <= claimBps
+  ~~`registerEntryWorldFull(openWorldId, rungs, name, DailiesTerms)`~~
+  (removed 2026-10-03); validated (`BadDailies`): asset 0/1, ownerFeeBps <= 100%, 1 <= claimBps
   <= budgetBps <= 100%. Disabled terms store all-zero.
   ~~`registerOpenWorldFull(..., ModeSpec, DailiesTerms)` accepts only
   DISABLED terms (an open world has no curriculum, so no daily).~~
   SUPERSEDED 2026-09-29: it accepts the CHALLENGE daily's terms (§9.2).
-- Each ENTRY world has its OWN terms, pot and owner-fee accrual (to the
-  entry author) — `registry.dailiesWorld(w) == w` for every world; the daily
-  race runs on the entry's rungs; one paid claim per wallet per world per
-  day. A plain `registerEntryWorld` entry has no dailies.
+- ~~Each ENTRY world has its OWN terms, pot and owner-fee accrual~~
+  SUPERSEDED 2026-10-03: `registry.dailiesWorld(entry)` is its OPEN world
+  (every other world is its own); an entry's terms, pot, owner-fee accrual
+  (to the poster) and daily are the IG world's challenge daily.
 - CommunityCampaign calls `invertedGhost.onBud` first for entry worlds (the
   IG phase logic, §4 update) and `loops.onBud` for everything the IG does not
   handle; `loops.onBud` is a no-op without dailies or with a zero fee.
@@ -709,10 +738,10 @@ so every existing terms struct still reads as the legacy daily.
 
 **`ghostKind`.**
 - `DG_NONE` (0): solo daily, base tier only.
-- `DG_WORLD` (1), IG ENTRY worlds only (dailies belong to the entries
-  since the per-entry ruling; an open world has none): the entry's open
-  world's posted BRAIN ghost (`ig.ghostTrialOf(parent)`). A TIME_BAR or
-  SCRIPTED IG has no car, so the daily runs solo.
+- `DG_WORLD` (1), OPEN worlds only since 2026-10-03 (entries carry no
+  terms; it was entries-only before §9.3): the IG's posted BRAIN ghost
+  (`ig.ghostTrialOf(openWorld)`). A TIME_BAR or SCRIPTED IG has no car, so
+  the daily runs solo.
 - `DG_BRAIN` (2): an exact frozen clone of one of the creator's community
   buds, taken ONCE (`snapshotDailyGhost`, creator-only, set-once, bound to
   the world's rules pin, id domain "CL.dghost"). Until it is taken, the
@@ -801,10 +830,13 @@ CHALLENGE daily, shared by the whole challenge:
 - **The pot.** The open world's own dailies pot, permissionlessly fundable
   (`fund(openWorld, amt)`). The owner fee accrues to the world's creator,
   who is the IG poster (`postChallenge` is creator-only).
-- **Fee flow (unchanged).** Live and enrolled: bud fees go to the winner pot
-  (+ the poster's IG owner fee). Won, un-enrolled or copied: the entry's own
-  dailies terms.
-- **DECISION (flag): no bud-fee share reaches the challenge daily's pot.**
+- **Fee flow (2026-10-03).** Live: EVERY entry's bud fee goes to the winner
+  pot (+ the poster's IG owner fee). Won: every entry bud pays THIS daily's
+  bud fee (owner share to the poster + this pot), or only the poster's IG
+  owner share if the poster chose no dailies.
+- ~~**DECISION (flag): no bud-fee share reaches the challenge daily's pot.**~~
+  SUPERSEDED 2026-10-03 (an open world's terms may carry a bud fee and owner
+  share; they are charged on entry buds after the win). History:
   It is funded by deposits only. So an open world's terms must have
   `budFee == 0` and `ownerFeeBps == 0` (`BadDailies` otherwise): no bud is
   ever made in an open world, so neither could ever be charged, and an
@@ -814,8 +846,8 @@ CHALLENGE daily, shared by the whole challenge:
   through `claimOwnerFee`, which already resolves the open world's creator.
 - **Ledger.** Once per tier per wallet per day on the OPEN world's ledger
   (`dailyClaimed[day][openWorld][wallet]`), whichever entry's bud raced it.
-  This is independent of every entry's own daily: the same wallet may take
-  the challenge daily AND each entry daily it has buds in.
+  ~~This is independent of every entry's own daily~~ (2026-10-03: entries
+  have none; `claimDaily(entry)` is this daily, on this ledger).
 
 **2. Creator options for community dailies.** Both are chosen at creation,
 immutable, and appended to `DailiesTerms` as additive fields. Campaign

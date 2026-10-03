@@ -17,14 +17,15 @@ interface ICCInvertedGhostRef {
 }
 
 /// @title CommunityLoops — creator-chosen, FEE/DEPOSIT-FUNDED dailies for community worlds
-/// @notice Owner rulings 2026-09-27 / 2026-09-28: a community world's creator
-///         chooses DAILIES at world CREATION (WorldRegistry.DailiesTerms —
-///         immutable: fee asset CDT|BYTES, bud fee, owner share and the payout
-///         parameters), for ANY community world including Inverted-Ghost ENTRY
-///         worlds — each entry's AUTHOR chooses its own terms and gets its own
-///         pot and owner-fee accrual (WorldRegistry.registerEntryWorldFull;
-///         owner ruling 2026-09-28 — entries no longer share their open
-///         world's; an open world has no dailies). Community worlds
+/// @notice Owner rulings 2026-09-27 / 2026-09-28 / 2026-10-03: a community
+///         world's creator chooses DAILIES at world CREATION (WorldRegistry.
+///         DailiesTerms — immutable: fee asset CDT|BYTES, bud fee, owner share
+///         and the payout parameters): a NORMAL world's creator, or an
+///         Inverted-Ghost OPEN world's poster (the CHALLENGE daily). IG ENTRY
+///         worlds have NO dailies of their own (owner ruling 2026-10-03: entries
+///         are track cohorts for beating the IG) — registry.dailiesWorld(entry)
+///         is the open world, so an entry's fees, deposits and daily claims all
+///         land on the IG world's challenge daily. Community worlds
 ///         must NEVER mint BYTES (unlimited free buds would make any faucet a
 ///         sybil farm — CommunityCampaign header), so the daily reward is paid
 ///         ONLY out of the world's own pot:
@@ -34,11 +35,12 @@ interface ICCInvertedGhostRef {
 ///             fund(world, amount)        -> anyone may top up the pot (no cut)
 ///             daily achiever             <- a bounded slice of the pot
 ///
-///         For an ENROLLED entry of an Inverted-Ghost world, bud fees go to the
-///         IG WINNER'S pot while the challenge is live (InvertedGhost.onBud) and
-///         switch to the ENTRY's pot once it is won (nothing is charged after
-///         the win if the entry has no dailies); deposits always come here
-///         (never the winner's pot).
+///         For ANY entry of an Inverted-Ghost world, bud fees go to the IG
+///         WINNER'S pot while the challenge is live (InvertedGhost.onBud) and
+///         switch to the IG world's CHALLENGE-DAILY pot once it is won (the
+///         poster's dailies bud fee, charged here; without dailies the IG takes
+///         only the poster's owner share); deposits always come here (never the
+///         winner's pot).
 ///
 ///         This is WorldLoops' daily (src/WorldLoops.sol claimDaily — one eval
 ///         race on a rung rotated by the day index, achieved = finish / >=1 event,
@@ -62,8 +64,7 @@ interface ICCInvertedGhostRef {
 /// DAILIES v2 (2026-09-28; research/inverted-ghost.md §9): the terms also fix
 /// the daily RACE — DailiesTerms.maze (a fresh maze per day in the world's own
 /// style, rolled by WorldDailyMaze from (world, day); w == 0 keeps the legacy
-/// rung rotation), ghostKind (NONE | WORLD = an IG entry's open-world posted
-/// BRAIN ghost |
+/// rung rotation), ghostKind (NONE | WORLD = an IG world's posted BRAIN ghost |
 /// BRAIN = a frozen snapshot of a creator's bud, taken ONCE via
 /// snapshotDailyGhost) and ghostMultBps. With a ghost the daily is head-to-head
 /// (contact on, Lane Blotto, DailyRaceLib); the BASE tier pays the formula
@@ -74,11 +75,12 @@ interface ICCInvertedGhostRef {
 ///
 /// 2026-09-29 (research/inverted-ghost.md §9.2):
 ///   - CHALLENGE DAILY: an open (IG) world may carry dailies terms; its daily is
-///     claimed with a bud from ANY of its entries (claimChallengeDaily), races
+///     claimed with a bud from ANY of its entries (claimChallengeDaily, or
+///     claimDaily(entry) — an entry's dailies world is its open world), races
 ///     the open world's maze (required) vs the IG's BRAIN ghost (DG_WORLD), and
-///     pays from the open world's own pot — deposit-funded only (no bud-fee
-///     share: its budFee / ownerFeeBps must be 0). Its own once-per-tier-per-
-///     wallet-per-day ledger, independent of the entries' dailies.
+///     pays from the open world's own pot — deposits, plus every entry bud's
+///     fee once the IG is won (2026-10-03). One once-per-tier-per-wallet-per-day
+///     ledger for the whole challenge.
 ///   - TIME TARGET (targetMultBps): the base tier only counts within
 ///     targetMultBps x the day's track optimalTicks. Racing worlds only.
 ///   - LEADERBOARD add-on (lbShareBps, lbTopN): ON TOP of the flat daily —
@@ -100,8 +102,8 @@ contract CommunityLoops {
     IERC20 public immutable cdt;
     IERC20 public immutable bytesToken;
 
-    /// Per DAILIES WORLD (registry.dailiesWorld: every world, entries included,
-    /// is its own).
+    /// Per DAILIES WORLD (registry.dailiesWorld: every world is its own, except
+    /// an IG entry, which resolves to its open world).
     mapping(uint32 => uint256) public pool;                                      // world => pot
     mapping(uint32 => uint256) public ownerOwed;                                 // world => owner share (pull)
     mapping(uint32 => uint256) public ownerEarned;                               // world => lifetime owner share
@@ -212,9 +214,11 @@ contract CommunityLoops {
 
     // ---------------------------------------------------------------- fees
     /// Called by CommunityCampaign on every bud the Inverted Ghost did not
-    /// handle (normal worlds; entry worlds outside a live IG pot). Charges the
-    /// world's (the ENTRY's) bud fee — no-op when it has no dailies or a zero
-    /// fee. The owner share accrues to that world's creator (entry author).
+    /// handle (normal worlds; entry worlds of a WON IG with a challenge daily,
+    /// or of an unposted open world). Charges the dailies world's bud fee — an
+    /// entry's dailies world is its OPEN world — no-op when it has no dailies
+    /// or a zero fee. The owner share accrues to that world's creator (the IG
+    /// poster for an open world).
     function onBud(uint32 worldId, address player) external nonReentrant {
         if (msg.sender != address(campaign)) revert NotCampaign();
         uint32 dw = registry.dailiesWorld(worldId);
@@ -263,11 +267,12 @@ contract CommunityLoops {
     /// header formula. The seed is a pure function of (world, day, track) —
     /// re-running the same day reproduces the race; the bud's brain is the
     /// differentiator.
+    /// An ENTRY's dailies world is its open world: claimDaily(entry, slot) IS
+    /// the challenge daily (== claimChallengeDaily(parent, entry, slot)).
     function claimDaily(uint32 worldId, uint8 slot) external nonReentrant returns (bool achieved, uint256 paid) {
-        uint32 dw = registry.dailiesWorld(worldId);
-        (bool open,) = registry.worldKind(dw);
-        if (open) revert OpenWorld(); // an open world's daily: claimChallengeDaily
-        return _claim(dw, worldId, slot);
+        (bool open,) = registry.worldKind(worldId);
+        if (open) revert OpenWorld(); // no buds live in an open world: claim with an entry's bud
+        return _claim(registry.dailiesWorld(worldId), worldId, slot);
     }
 
     /// The CHALLENGE daily of an open (Inverted-Ghost) world (owner ruling
@@ -275,8 +280,8 @@ contract CommunityLoops {
     /// challenge — YOUR bud at `slot` of ANY entry world whose parent is
     /// `openWorldId` races the open world's daily maze (its DailiesTerms), vs
     /// the IG's BRAIN ghost if the terms chose DG_WORLD (TIME_BAR / SCRIPTED:
-    /// solo), paid from the open world's own (deposit-funded) pot. Once per
-    /// tier per wallet per day, independent of the entries' own dailies.
+    /// solo), paid from the open world's own pot. Once per tier per wallet per
+    /// day for the whole challenge (entries have no dailies of their own).
     function claimChallengeDaily(uint32 openWorldId, uint32 entryWorldId, uint8 slot)
         external
         nonReentrant
@@ -310,8 +315,9 @@ contract CommunityLoops {
         }
 
         // one paid claim per TIER per wallet per DAILIES WORLD per day (each
-        // world — entry, or an open world's challenge daily — has its own pot
-        // and daily slot); the ghost tier includes the base
+        // dailies world — a normal world, or an open world's challenge daily
+        // shared by all its entries — has its own pot and daily slot); the
+        // ghost tier includes the base
         if (beat && !dailyGhostClaimed[day][dw][msg.sender]) {
             dailyGhostClaimed[day][dw][msg.sender] = true;
             dailyClaimed[day][dw][msg.sender] = true;
@@ -400,11 +406,10 @@ contract CommunityLoops {
     }
 
     /// The ghost `worldId`'s daily races (0 = solo, base tier only):
-    /// DG_BRAIN -> the creator's snapshot (0 until taken); DG_WORLD (IG ENTRY
-    /// worlds only — dailies live on the entries since the per-entry ruling)
-    /// -> the entry's OPEN world's posted BRAIN ghost (a TIME_BAR / SCRIPTED /
-    /// unposted IG has no car to race: scripts are track-specific, see
-    /// DailyMazeLib).
+    /// DG_BRAIN -> the creator's snapshot (0 until taken); DG_WORLD (OPEN
+    /// worlds only — an entry resolves to its open world) -> the IG's posted
+    /// BRAIN ghost (a TIME_BAR / SCRIPTED / unposted IG has no car to race:
+    /// scripts are track-specific, see DailyMazeLib).
     function dailyGhostOf(uint32 worldId) public view returns (uint256) {
         uint32 dw = registry.dailiesWorld(worldId);
         uint8 k = registry.dailiesOf(dw).ghostKind;
@@ -412,8 +417,7 @@ contract CommunityLoops {
         if (k == DG_WORLD) {
             address ig = ICCInvertedGhostRef(address(campaign)).invertedGhost();
             if (ig == address(0)) return 0;
-            (bool open, uint32 parent) = registry.worldKind(dw);
-            (bool posted, uint8 kind, uint256 id,) = IInvertedGhostHook(ig).ghostTrialOf(open ? dw : parent);
+            (bool posted, uint8 kind, uint256 id,) = IInvertedGhostHook(ig).ghostTrialOf(dw);
             return posted && kind == CampaignLib.GHOST_BRAIN ? id : 0;
         }
         return 0;

@@ -144,10 +144,12 @@ uint256 constant MS_MAX_CUSTOM_TILE_CLASSES = 4;
 ///             live; SCRIPTED / BRAIN gated), its bud-fee-funded pot and its
 ///             scoring are posted against the open worldId in
 ///             src/InvertedGhost.sol;
-///           - an ENTRY world (registerEntryWorld, or registerEntryWorldFull
-///             with the entry's OWN dailies terms): anyone supplies a curriculum
-///             (their OWN Workshop tracks, same publisherOf gate) against an open
-///             world. The entry INHERITS the parent's trial track, Trial spec and
+///           - an ENTRY world (registerEntryWorld): anyone supplies a curriculum
+///             (their OWN Workshop tracks, same publisherOf gate, or public
+///             FamilyTracks draws) against an open world. Entries are track
+///             cohorts for beating the IG: they carry NO dailies of their own —
+///             the open world's terms + pot serve every entry (dailiesWorld,
+///             owner ruling 2026-10-03). The entry INHERITS the parent's trial track, Trial spec and
 ///             ModeSpec verbatim — it is an ordinary playable world whose trial is
 ///             the parent's ghost, so winning curricula remain ordinary worlds
 ///             after the challenge ends.
@@ -157,6 +159,11 @@ uint256 constant MS_MAX_CUSTOM_TILE_CLASSES = 4;
 ///         These are ADDITIVE surfaces: normal-world registration, storage layout
 ///         of the existing fields, and every existing view are unchanged (an open
 ///         world's worldSpec simply returns an empty rung array).
+/// FamilyTracks' draw check (src/FamilyTracks.sol): public family draws may be rungs.
+interface IFamilyDraws {
+    function isDraw(uint256 trackId) external view returns (bool);
+}
+
 contract WorldRegistry {
     using TileTable for uint8;
     // --- constants ----------------------------------------------------------
@@ -211,6 +218,12 @@ contract WorldRegistry {
     Workshop public immutable workshop;
     IERC20 public immutable cdt;
     address public immutable revDistributor;
+    address public immutable deployer;
+    /// FAMILY RUNGS (owner ruling 2026-10-03 B; src/FamilyTracks.sol): a rung
+    /// may be a built-in family DRAW instead of the registrant's own Workshop
+    /// track — public content (no author), so the publisher gate accepts it.
+    /// SET-ONCE by the deployer; until set only Workshop rungs register.
+    IFamilyDraws public familyTracks;
 
     // --- creator ModeSpec (L2 step 4) ---------------------------------------
     /// The world-level, creator-supplied, immutable game-mode configuration. Maps
@@ -274,17 +287,17 @@ contract WorldRegistry {
 
     // --- community DAILIES terms (owner ruling 2026-09-28) -------------------
     /// Chosen at world CREATION, immutable (registerWorldFull /
-    /// registerEntryWorldFull). ENTRY worlds have their OWN terms and pot,
-    /// chosen by the entry's author (owner ruling 2026-09-28 — entries no
-    /// longer share their open world's); an OPEN world's terms (registerOpen-
-    /// WorldFull, 2026-09-29) are the CHALLENGE daily, claimable with a bud
-    /// from any of its entries (deposit-funded; maze required). Consumed by CommunityLoops (the fee
-    /// split, the permissionlessly fundable pot, the daily race payout) and
-    /// InvertedGhost (an enrolled entry's bud fees go to the IG winner pot
-    /// while the IG is live, to the entry's dailies pot once it is won). The
-    /// pot is funded only by bud fees and deposits — nothing is ever minted.
-    ///   ownerFeeBps accrues to the world's creator (the ENTRY author for an
-    ///               entry).
+    /// registerOpenWorldFull). ENTRY worlds have NO terms of their own (owner
+    /// ruling 2026-10-03: entries are track cohorts for beating the IG): an
+    /// OPEN world's terms are the CHALLENGE daily, shared by every entry
+    /// (dailiesWorld(entry) == the open world; maze required). Consumed by
+    /// CommunityLoops (the fee split, the permissionlessly fundable pot, the
+    /// daily race payout) and InvertedGhost (every entry's bud fees go to the
+    /// IG winner pot while the IG is live, to the open world's challenge-daily
+    /// pot once it is won). The pot is funded only by bud fees and deposits —
+    /// nothing is ever minted.
+    ///   ownerFeeBps accrues to the world's creator (the IG POSTER for an open
+    ///               world).
     ///   budFee      per bud, in the fee asset (0 = free buds; deposits only)
     ///   ownerFeeBps the world creator's share of each bud fee (<= 100%)
     ///   payout      per achiever = min(pool * claimBps / BPS, claimCap (0 = no
@@ -350,6 +363,7 @@ contract WorldRegistry {
     error NotOpenWorld();                      // registerEntryWorld parent is not an open world
     // --- dailies terms --------------------------------------------------------
     error BadDailies();                        // DailiesTerms out of range (see DailiesTerms)
+    error NotDeployer();                       // setFamilyTracks: deployer-only, set-once
 
     // --- events -------------------------------------------------------------
     event WorldRegistered(
@@ -373,6 +387,22 @@ contract WorldRegistry {
         workshop = _workshop;
         cdt = _cdt;
         revDistributor = _revDistributor;
+        deployer = msg.sender;
+    }
+
+    /// Wire the FamilyTracks draw registry (set-once, deployer).
+    function setFamilyTracks(IFamilyDraws f) external {
+        if (msg.sender != deployer || address(familyTracks) != address(0)) revert NotDeployer();
+        familyTracks = f;
+    }
+
+    /// The rung PUBLISHER gate: the registrant's own Workshop track, or a public
+    /// FamilyTracks draw (no author; owner ruling 2026-10-03 B).
+    function _checkRung(uint256 trackId) internal view {
+        (address a,, bool found) = workshop.publisherOf(trackId);
+        if (found ? a != msg.sender : (address(familyTracks) == address(0) || !familyTracks.isDraw(trackId))) {
+            revert NotPublisher(trackId);
+        }
     }
 
     // ------------------------------------------------------------- register
@@ -380,7 +410,8 @@ contract WorldRegistry {
     /// legacy default). Integrity gates:
     ///   (a) every rung track and the trial track must be Workshop-published by
     ///       msg.sender (Workshop.publisherOf) — this IS the anti-squat gate now
-    ///       (each track already paid the Workshop daily-cap + validation);
+    ///       (each track already paid the Workshop daily-cap + validation); a
+    ///       RUNG may instead be a public FamilyTracks draw (2026-10-03 B);
     ///   (b) the trial track must not appear among the rungs (certification is
     ///       TRANSFER to never-trained content by construction);
     ///   (c) rung count in [MIN_RUNGS, MAX_RUNGS].
@@ -448,10 +479,7 @@ contract WorldRegistry {
         (address trialAuthor, uint64 trialPublishedAt, bool trialFound) =
             workshop.publisherOf(trialTrack);
         if (!trialFound || trialAuthor != msg.sender) revert NotPublisher(trialTrack);
-        for (uint256 i; i < rl; i++) {
-            (address a,, bool found) = workshop.publisherOf(rungTracks[i]);
-            if (!found || a != msg.sender) revert NotPublisher(rungTracks[i]);
-        }
+        for (uint256 i; i < rl; i++) _checkRung(rungTracks[i]);
 
         worldId = ++worldCount;
         World storage wl = worlds[worldId];
@@ -496,9 +524,10 @@ contract WorldRegistry {
     /// open world's daily is shared across the challenge — claimed with a bud
     /// from ANY entry of this world (CommunityLoops.claimChallengeDaily) — and
     /// races a daily maze in the challenge's style (maze REQUIRED: an open
-    /// world has no rungs to fall back on). Its pot is deposit-funded only
-    /// (budFee and ownerFeeBps must be 0: no bud is ever made in an open world,
-    /// so nothing could charge them). Disabled terms = no challenge daily.
+    /// world has no rungs to fall back on). Its pot takes deposits and, once
+    /// the IG is WON, every entry bud's fee (budFee: ownerFeeBps to the poster,
+    /// the rest to the pot — owner ruling 2026-10-03; while the IG is live
+    /// entry bud fees fund the winner pot). Disabled terms = no challenge daily.
     function registerOpenWorldFull(
         uint256 trialTrack,
         uint32 barX10,
@@ -533,12 +562,14 @@ contract WorldRegistry {
         if (d.ghostKind == DG_NONE ? d.ghostMultBps != 0 : (d.ghostMultBps <= 10_000 || d.ghostMultBps > 30_000)) {
             revert BadDailies();
         }
-        // DG_WORLD races the IG's posted ghost: an ENTRY world (its parent's)
-        // or an OPEN world (its own — the challenge daily)
+        // DG_WORLD races the IG's posted ghost: an OPEN world's own (the
+        // challenge daily; entries carry no terms since 2026-10-03)
         bool open = wl.openCurriculum;
-        if (d.ghostKind == DG_WORLD && wl.parentWorld == 0 && !open) revert BadDailies();
-        // challenge daily: maze required, deposit-funded only
-        if (open && (d.maze.w == 0 || d.budFee != 0 || d.ownerFeeBps != 0)) revert BadDailies();
+        if (d.ghostKind == DG_WORLD && !open) revert BadDailies();
+        // challenge daily: maze required (no rungs to fall back on). Its bud fee
+        // is charged on every entry bud once the IG is won (InvertedGhost.onBud;
+        // owner ruling 2026-10-03), the owner share accruing to the poster.
+        if (open && d.maze.w == 0) revert BadDailies();
         if (!DailyMazeLib.validate(d.maze, wl.mode.winCondition, wl.mode.winEventClass, wl.mode.carryEnabled, wl.mode.tileClasses, true)) {
             revert BadDailies();
         }
@@ -551,13 +582,16 @@ contract WorldRegistry {
         }
     }
 
-    /// The world whose dailies terms + pot apply to `worldId`: itself, for
-    /// every world kind — an ENTRY world owns its terms and pot (owner ruling
-    /// 2026-09-28; they were its open world's before). Kept as a view so
-    /// consumers resolve through one function.
+    /// The world whose dailies terms + pot apply to `worldId`: itself, except
+    /// an ENTRY world, which resolves to its OPEN world (owner ruling
+    /// 2026-10-03: entries are track cohorts for beating the IG and have no
+    /// dailies of their own — every entry bud's post-win fee, deposit and
+    /// daily claim goes to the IG world's challenge daily). Consumers resolve
+    /// through this one function.
     function dailiesWorld(uint32 worldId) public view returns (uint32) {
-        if (!worlds[worldId].exists) revert NoWorld();
-        return worldId;
+        World storage wl = worlds[worldId];
+        if (!wl.exists) revert NoWorld();
+        return wl.parentWorld != 0 ? wl.parentWorld : worldId;
     }
 
     /// The dailies terms of `worldId` (all-zero / disabled if none).
@@ -632,39 +666,18 @@ contract WorldRegistry {
     /// Integrity gates (the normal-world gates, applied against the INHERITED
     /// trial): rung count in [MIN_RUNGS, MAX_RUNGS]; the parent's trial track is
     /// not a rung (TrialInRungs — the curriculum author cannot train on the exact
-    /// trial track id); every rung Workshop-published BY msg.sender (NotPublisher
-    /// — an entry cannot reuse another entrant's tracks by id). Byte-identical
+    /// trial track id); every rung Workshop-published BY msg.sender or a public
+    /// FamilyTracks draw (NotPublisher — an entry cannot reuse another
+    /// entrant's Workshop tracks by id). Byte-identical
     /// COPIES of the trial or of another entry's tracks (a new id, same content)
     /// are caught at challenge enrolment (InvertedGhost.enroll), which owns the
     /// per-challenge content ledger. The entry inherits trial track, Trial spec,
     /// ModeSpec and the trial publish time from the parent — verbatim, frozen.
-    /// It has NO dailies (see registerEntryWorldFull).
+    /// It has NO dailies of its own: an entry is a track cohort for beating the
+    /// IG, so its dailies world is the open world (dailiesWorld; owner ruling
+    /// 2026-10-03 — registerEntryWorldFull and per-entry terms are gone).
     function registerEntryWorld(uint32 openWorldId, uint256[] calldata rungTracks, string calldata name)
         external
-        returns (uint32 worldId)
-    {
-        return _registerEntry(openWorldId, rungTracks, name);
-    }
-
-    /// registerEntryWorld WITH the entry's own DAILIES terms, chosen by the
-    /// entry's author (owner ruling 2026-09-28) — same validation as
-    /// registerWorldFull (asset CDT|BYTES, ownerFeeBps <= 100%, payout params;
-    /// disabled terms = no dailies). The entry gets its own permissionlessly
-    /// fundable pot (CommunityLoops) and its author accrues the owner fee. Bud
-    /// fees reach that pot only outside a live IG (InvertedGhost.onBud: while
-    /// the IG is live an ENROLLED entry's bud fees fund the winner pot).
-    function registerEntryWorldFull(
-        uint32 openWorldId,
-        uint256[] calldata rungTracks,
-        string calldata name,
-        DailiesTerms calldata d
-    ) external returns (uint32 worldId) {
-        worldId = _registerEntry(openWorldId, rungTracks, name);
-        _setDailies(worldId, d);
-    }
-
-    function _registerEntry(uint32 openWorldId, uint256[] calldata rungTracks, string calldata name)
-        internal
         returns (uint32 worldId)
     {
         World storage p = worlds[openWorldId];
@@ -676,10 +689,7 @@ contract WorldRegistry {
         for (uint256 i; i < rl; i++) {
             if (rungTracks[i] == trialTrack) revert TrialInRungs();
         }
-        for (uint256 i; i < rl; i++) {
-            (address a,, bool found) = workshop.publisherOf(rungTracks[i]);
-            if (!found || a != msg.sender) revert NotPublisher(rungTracks[i]);
-        }
+        for (uint256 i; i < rl; i++) _checkRung(rungTracks[i]);
 
         worldId = ++worldCount;
         World storage wl = worlds[worldId];

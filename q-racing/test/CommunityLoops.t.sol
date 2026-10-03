@@ -196,47 +196,75 @@ contract CommunityLoopsTest is LoopsBase {
         assertEq(loops.payoutFor(0, 100, 1_000, 1_000), 0);
     }
 
-    /// ENTRY worlds own their dailies (owner ruling 2026-09-28): the entry's
-    /// AUTHOR picks the terms at registerEntryWorldFull, the entry has its own
-    /// pot and the author accrues the owner fee; an open world has no dailies;
-    /// an entry registered without terms has none (no inheritance).
-    function test_entries_own_their_dailies() public {
+    /// ENTRY worlds have NO dailies of their own (owner ruling 2026-10-03:
+    /// entries are track cohorts for beating the IG): an entry's dailies world
+    /// is its OPEN world — its terms, pot, owner-fee accrual (to the poster)
+    /// and daily. An open world's terms may carry a bud fee now (charged on
+    /// entry buds; post-win once a challenge is posted — test/IGPhase.t.sol).
+    function test_entries_resolve_to_their_ig_world() public {
         WorldRegistry.ModeSpec memory none;
         uint256 t = _publish(carol, 21);
+        WorldRegistry.DailiesTerms memory cd = _terms();
         vm.prank(carol);
         vm.expectRevert(WorldRegistry.BadDailies.selector);
-        reg.registerOpenWorldFull(t, 400, 100, 60, "Boss", none, _terms()); // a challenge daily takes no bud fee (and needs a maze)
-        WorldRegistry.DailiesTerms memory off;
+        reg.registerOpenWorldFull(t, 400, 100, 60, "Boss", none, cd); // a challenge daily needs a maze
+        cd.maze.w = 11; // DailySpecs.movement()
+        cd.maze.h = 11;
+        cd.maze.openPct = 40;
+        WorldRegistry.DailiesTerms memory bad = _terms(); // (memory structs alias: a fresh copy)
+        bad.maze = cd.maze;
+        bad.feeAsset = 2;
         vm.prank(carol);
-        uint32 open = reg.registerOpenWorldFull(t, 400, 100, 60, "Boss", none, off);
+        vm.expectRevert(WorldRegistry.BadDailies.selector);
+        reg.registerOpenWorldFull(t, 400, 100, 60, "Boss", none, bad); // validated like any world
+        vm.prank(carol);
+        uint32 open = reg.registerOpenWorldFull(t, 400, 100, 60, "Boss", none, cd);
 
         uint256 r = _publish(dave, 22);
         vm.prank(dave);
-        uint32 entry = reg.registerEntryWorldFull(open, _one(r), "entry", _terms());
-        uint256 r2 = _publish(alice, 23);
-        vm.prank(alice);
-        uint32 bare = reg.registerEntryWorld(open, _one(r2), "no dailies");
-        assertEq(reg.dailiesWorld(entry), entry, "an entry is its own dailies world");
-        assertTrue(reg.dailiesOf(entry).enabled);
-        assertFalse(reg.dailiesOf(bare).enabled, "no inheritance from the open world");
-        assertFalse(reg.dailiesOf(open).enabled);
+        uint32 entry = reg.registerEntryWorld(open, _one(r), "entry");
+        assertEq(reg.dailiesWorld(entry), open, "an entry resolves to its open world");
+        assertEq(reg.dailiesWorld(open), open);
+        assertEq(reg.dailiesOf(entry).budFee, FEE, "the entry reads the IG world's terms");
 
-        // no challenge posted: an entry bud pays the ENTRY's fee into the ENTRY's pot
+        // no challenge posted: an entry bud pays the IG world's dailies fee
+        // into the IG world's pot; the owner share accrues to the POSTER
         uint256 p = petNFT.mint(bob);
         vm.prank(bob);
         cc.budFromPet(entry, 0, p, 1);
-        assertEq(_pot(entry), FEE - FEE * OWNER_BPS / 10_000);
-        assertEq(loops.ownerOwed(entry), FEE * OWNER_BPS / 10_000, "owner fee accrues to the entry");
-        assertEq(_pot(open), 0);
-        vm.prank(carol);
-        vm.expectRevert(CommunityLoops.NotWorldOwner.selector);
-        loops.claimOwnerFee(entry); // the open world's creator has no claim
-        uint256 d0 = bytesTok.balanceOf(dave);
+        assertEq(_pot(open), FEE - FEE * OWNER_BPS / 10_000);
+        assertEq(_pot(entry), _pot(open), "one pot for the whole challenge");
+        assertEq(loops.ownerOwed(open), FEE * OWNER_BPS / 10_000);
         vm.prank(dave);
+        vm.expectRevert(CommunityLoops.NotWorldOwner.selector);
+        loops.claimOwnerFee(entry); // the entry author has no dailies of their own
+        uint256 c0 = bytesTok.balanceOf(carol);
+        vm.prank(carol);
         loops.claimOwnerFee(entry);
-        assertEq(bytesTok.balanceOf(dave) - d0, FEE * OWNER_BPS / 10_000, "paid to the entry AUTHOR");
+        assertEq(bytesTok.balanceOf(carol) - c0, FEE * OWNER_BPS / 10_000, "paid to the IG poster");
+        vm.prank(dave);
+        loops.fund(entry, 10);
+        assertEq(_pot(open), FEE - FEE * OWNER_BPS / 10_000 + 10, "a deposit via an entry funds the IG pot");
 
-        // a bud into the dailies-less entry is free; its pot cannot be funded
+        // the daily: claimDaily(open) has no bud; claimDaily(entry) IS the
+        // challenge daily (here no maze roller is wired, and an open world has
+        // no rungs to fall back on)
+        vm.prank(bob);
+        vm.expectRevert(CommunityLoops.OpenWorld.selector);
+        loops.claimDaily(open, 0);
+        vm.prank(bob);
+        vm.expectRevert(CommunityLoops.NoDailyMaze.selector);
+        loops.claimDaily(entry, 0);
+
+        // an IG world WITHOUT dailies: its entries bud free, no pot to fund
+        WorldRegistry.DailiesTerms memory off;
+        uint256 t2 = _publish(carol, 23);
+        vm.prank(carol);
+        uint32 open2 = reg.registerOpenWorldFull(t2, 400, 100, 60, "Boss2", none, off);
+        uint256 r2 = _publish(alice, 97);
+        vm.prank(alice);
+        uint32 bare = reg.registerEntryWorld(open2, _one(r2), "no dailies");
+        assertFalse(reg.dailiesOf(bare).enabled);
         uint256 b0 = bytesTok.balanceOf(bob);
         uint256 p2 = petNFT.mint(bob);
         vm.prank(bob);
@@ -244,44 +272,5 @@ contract CommunityLoopsTest is LoopsBase {
         assertEq(bytesTok.balanceOf(bob), b0);
         vm.expectRevert(CommunityLoops.NoDailies.selector);
         loops.fund(bare, 10);
-        vm.expectRevert(CommunityLoops.NoDailies.selector);
-        loops.fund(open, 10);
-
-        // the daily runs per entry
-        vm.prank(bob);
-        vm.expectRevert(CommunityLoops.OpenWorld.selector); // an open world's daily is claimChallengeDaily
-        loops.claimDaily(open, 0);
-        vm.prank(bob);
-        loops.claimDaily(entry, 0); // runs (untrained: not achieved)
-    }
-
-    /// registerEntryWorldFull validates the entry's terms exactly like
-    /// registerWorldFull.
-    function test_entry_dailies_validated() public {
-        WorldRegistry.ModeSpec memory none;
-        WorldRegistry.DailiesTerms memory off;
-        uint256 t = _publish(carol, 21);
-        vm.prank(carol);
-        uint32 open = reg.registerOpenWorldFull(t, 400, 100, 60, "Boss", none, off);
-        uint256 r = _publish(dave, 22);
-        WorldRegistry.DailiesTerms[5] memory bad;
-        for (uint256 i; i < 5; i++) bad[i] = _terms();
-        bad[0].feeAsset = 2;
-        bad[1].ownerFeeBps = 10_001;
-        bad[2].claimBps = 0;
-        bad[3].budgetBps = 0;
-        bad[4].claimBps = 2_000; // > budgetBps
-        for (uint256 i; i < 5; i++) {
-            vm.prank(dave);
-            vm.expectRevert(WorldRegistry.BadDailies.selector);
-            reg.registerEntryWorldFull(open, _one(r), "bad", bad[i]);
-        }
-        vm.prank(dave);
-        uint32 e = reg.registerEntryWorldFull(open, _one(r), "ok", _terms());
-        WorldRegistry.DailiesTerms memory got = reg.dailiesOf(e);
-        assertEq(got.budFee, FEE);
-        assertEq(got.ownerFeeBps, OWNER_BPS);
-        (, uint32 parent) = reg.worldKind(e);
-        assertEq(parent, open);
     }
 }

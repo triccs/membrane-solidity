@@ -303,7 +303,7 @@ const DEMO_EXT = (() => {
     if (num(onchainId) >= 800 && num(onchainId) < 900) return B.wsChainTrack(num(onchainId) - 800);   // Workshop (community) track
     const k = String(num(onchainId));
     if (TRK[k] === undefined) {
-      const t = CD().tracks[k] || (E.dm && E.dm.tracks[k]); if (!t) throw new Error('no track ' + k);
+      const t = CD().tracks[k] || (E.dm && E.dm.tracks[k]) || (E.ft && E.ft.tracks[k]); if (!t) throw new Error('no track ' + k);
       const tiles = []; for (let i = 0; i < t.tiles.length; i += 2) tiles.push(parseInt(t.tiles.slice(i, i + 2), 16));
       TRK[k] = B.CHAIN.addTrack(t.w, t.h, tiles);
     }
@@ -775,7 +775,7 @@ const DEMO_EXT = (() => {
 
   CALL_HANDLERS.push((to, sel, types, args) => {
     const A = B.ADDR;
-    if (sel === WSEL.getTrack && (to === A.trackManager) && (CD().tracks[String(num(args[0]))] || dm().tracks[String(num(args[0]))])) {
+    if (sel === WSEL.getTrack && (to === A.trackManager) && (CD().tracks[String(num(args[0]))] || dm().tracks[String(num(args[0]))] || (E.ft && E.ft.tracks[String(num(args[0]))]))) {
       const ct = B.CHAIN.getTrack(trk(args[0]));
       return [ct.w, ct.h, ct.fastest, Uint8Array.from(ct.tiles), Uint8Array.from(ct.progress), Uint8Array.from(ct.starts)];
     }
@@ -906,10 +906,13 @@ const DEMO_EXT = (() => {
     wrCount: '7bb66481', wrSpec: '24336b5a', wrKind: '412da568', wrMode: '755d5905', wrRules: 'a4958b4d',
     wrDailies: '7748b9b2', wrDailiesWorld: '149a72ad', wrAdvantage: 'd5bd28f0', wrTrialOf: '5d5f8088',
     // DailiesTerms += targetMultBps, lbShareBps, lbTopN (2026-09-29): new tuple -> new selectors
-    wrRegisterFull: '9ad48fcb', wrRegisterOpenFull: '68d626ac', wrRegisterEntry: 'ca33f79b', wrRegisterEntryFull: '307b45fd',
+    // registerEntryWorldFull is GONE (owner ruling 2026-10-03: entries have no dailies of their own)
+    wrRegisterFull: '9ad48fcb', wrRegisterOpenFull: '68d626ac', wrRegisterEntry: 'ca33f79b', wrFamilyTracks: '41d633e1',
     ccBudInfo: 'ee987db1', ccBudDetail: '5818455b', ccBudFromPet: 'd382f0c3', ccBudFromBud: '80b25727',
     ccBudFromCampaignBud: '88a089bd', ccDelete: '80012326', ccTrain: 'e540548b', ccTrial: '72b6c4e3',
     ccCommitGhost: '70d4e704', ccSettleGhost: '3e221cee', ccWorldTrainingRaces: 'ba5fc7ce', ccBudCarId: '40d95903',
+    // the probe-gated curriculum on community / entry worlds (owner ruling 2026-10-03 B)
+    ccArm: 'd02228dc', ccProbe: '43bd1609', ccCurriculumOf: '4d7606a2', ccProbePoolOf: '9bd0d15c', ccRungState: '345636b0',
     clInfo: '5aecf80c', clFund: '2db75d40', clClaimDaily: '0fa4de56', clClaimOwner: '414dcfdb',
     clDailyClaimed: '345f700d', clDayBudget: 'ee15804b', clDayOpened: '05faf844', clToday: 'b74e452b',
     // challenge daily + creator options (2026-09-29)
@@ -949,6 +952,8 @@ const DEMO_EXT = (() => {
     return [e.author === 'you' ? B.DEMO_ADDR : e.author, big(e.createdAt || 0), true];
   }
   function requirePublisher(t) { const [a,, f] = publisherOf(t); if (!f || lc(a) !== lc(B.DEMO_ADDR)) throw new Error('NotPublisher(' + t + ')'); }
+  /// WorldRegistry._checkRung: the registrant's own Workshop track, or a public FamilyTracks draw.
+  function requireRung(t) { const [a,, f] = publisherOf(t); if (f ? lc(a) !== lc(B.DEMO_ADDR) : !ftIsDraw(t)) throw new Error('NotPublisher(' + t + ')'); }
   /// WorldRegistry._setDailies + _checkDailyRace (dailies v2 + the 2026-09-29
   /// challenge daily and creator options: time target, leaderboard add-on).
   function setDailies(id, d) {
@@ -958,8 +963,8 @@ const DEMO_EXT = (() => {
     const tgt = num(d[10] || 0), lbShare = num(d[11] || 0), lbN = num(d[12] || 0), ev = num(m.winCondition) === 2;
     if (gk > 2) throw new Error('BadDailies');
     if (gk === 0 ? mult !== 0 : (mult <= 10000 || mult > 30000)) throw new Error('BadDailies');
-    if (gk === 1 && !W.parent && !W.open) throw new Error('BadDailies');   // DG_WORLD: an IG entry (its parent's ghost) or the open world itself
-    if (W.open && (!spec.w || big(d[2]) !== 0n || num(d[3]) !== 0)) throw new Error('BadDailies');   // challenge daily: maze required, deposit-funded only
+    if (gk === 1 && !W.open) throw new Error('BadDailies');   // DG_WORLD: the open world's own IG ghost (entries carry no terms)
+    if (W.open && !spec.w) throw new Error('BadDailies');   // challenge daily: maze required (its bud fee is charged on entry buds after the win)
     if (!ENGINE.worldMaze.validate(spec, m.winCondition, m.winEventClass, !!m.carryEnabled, hexBytes(m.tileClasses || '0x'), true)) throw new Error('BadDailies');
     if (tgt !== 0 && (tgt < 10000 || tgt > 50000 || ev)) throw new Error('BadDailies');
     if ((lbShare === 0) !== (lbN === 0) || lbShare > 5000 || lbN > 10 || (ev && lbN !== 0)) throw new Error('BadDailies');
@@ -973,7 +978,7 @@ const DEMO_EXT = (() => {
     if (!open && (rungs.length < 1 || rungs.length > 12)) throw new Error('BadRungCount');
     if (rungs.includes(num(trial))) throw new Error('TrialInRungs');
     if (!parent) requirePublisher(trial);
-    rungs.forEach(requirePublisher);
+    rungs.forEach(requireRung);
     const id = reg().worlds.length + 1;
     reg().worlds.push({ creator: B.DEMO_ADDR, rungs, trial: num(trial), bar: num(bar), dnf: num(dnf), maxTicks: num(ticks), name: String(name),
       registeredAt: B.nowSec(), trialPublishedAt: num(publisherOf(trial)[1]), hasMode: !!mode, mode: mode ? modeArr(mode) : [0, 0, 0, false, 0, 0, 0, false, 0, 0, false, '0x', false, 0, false, 0],
@@ -982,15 +987,15 @@ const DEMO_EXT = (() => {
     if (dailies) { try { setDailies(id, dailies); } catch (e) { reg().worlds.pop(); throw e; } }
     return id;
   }
-  function registerEntry(openId, rungs, name, dailies) {
+  function registerEntry(openId, rungs, name) {
     const p = rw(openId); if (!p) throw new Error('NoWorld'); if (!p.open) throw new Error('NotOpenWorld');
     const id = registerW(rungs, p.trial, p.bar, p.dnf, p.maxTicks, name, null, null, false, num(openId));
     const w = rw(id); w.hasMode = p.hasMode; w.mode = p.mode.slice(); w.trialPublishedAt = p.trialPublishedAt;
-    if (dailies) { try { setDailies(id, dailies); } catch (e) { reg().worlds.pop(); throw e; } }
     return id;
   }
-  // every world (entries included) owns its dailies (per-entry ruling 2026-09-28)
-  const dailiesWorld = (id) => { const w = rw(id); if (!w) throw new Error('NoWorld'); return num(id); };
+  // an ENTRY resolves to its OPEN world (owner ruling 2026-10-03: entries are
+  // track cohorts for beating the IG, with no dailies of their own)
+  const dailiesWorld = (id) => { const w = rw(id); if (!w) throw new Error('NoWorld'); return w.parent ? num(w.parent) : num(id); };
   const dailiesOf = (id) => reg().dailies[dailiesWorld(id)] || null;
   const dailiesTuple = (d) => d ? [true, d.feeAsset, big(d.budFee), d.ownerFeeBps, d.claimBps, big(d.claimCap), d.budgetBps, (d.maze || ENGINE.worldMaze.specTuple(null)), d.ghostKind || 0, d.ghostMultBps || 0,
     d.targetMultBps || 0, d.lbShareBps || 0, d.lbTopN || 0]
@@ -1021,7 +1026,8 @@ const DEMO_EXT = (() => {
     const st = cc(); st.gen[w] = st.gen[w] || {}; st.gen[w][slot] = (st.gen[w][slot] || 0) + 1;
     const childId = ccCarId(B.DEMO_ADDR, w, slot);
     budLike(parentCarId, childId, seed);
-    st.buds[w][slot] = { exists: true, certified: false, pending: false, fromPet: !!fromPet, races: 0, trials: 0, walk: seed >>> 0, targetBlock: 0, parent: big(parentCarId).toString() };
+    st.buds[w][slot] = { exists: true, certified: false, pending: false, fromPet: !!fromPet, races: 0, trials: 0, walk: seed >>> 0, targetBlock: 0, parent: big(parentCarId).toString(),
+      graduated: 0, probes: 0, sinceProbe: 0, lastRung: 0 };
     const log = { address: B.ADDR.communityCampaign, topics: [T3.ccBudded, padAddr(B.DEMO_ADDR), pad32(w)], args: [slot, childId, big(parentCarId), !!(prev && prev.exists), !!fromPet] };
     emit(log.address, log.topics, { args: log.args });
     return { status: '0x1', logs: [log] };
@@ -1031,13 +1037,26 @@ const DEMO_EXT = (() => {
     if (n === 0 || n > TRAIN_CAP) throw new Error('TooManyRaces');
     const b = cbud(w, slot); if (!b || !b.exists) throw new Error('NoBud');
     if (b.certified) throw new Error('BudIsCertified'); if (b.pending) throw new Error('BudPending');
-    const W = rw(w); if (num(rungIdx) >= W.rungs.length) throw new Error('BadWorld');
-    const id = ccCarId(B.DEMO_ADDR, w, slot), kind = B.CHAIN.getNNBrain(id).kind, m = modeObj(W.mode);
+    const W = rw(w); rungIdx = num(rungIdx); if (rungIdx >= W.rungs.length) throw new Error('BadWorld');
+    const G = ccGate(w), grad = b.graduated || 0;
+    if (G) {   // THE GATE (CommunityCampaign.train): graduated rungs lock; rungs graduate in order
+      if ((grad >> rungIdx) & 1) throw new Error('RungGraduated');
+      const pre = (1 << rungIdx) - 1; if ((grad & pre) !== pre) throw new Error('RungLocked');
+      const since = b.sinceProbe || 0;   // THE STOP RULE
+      if ((since !== 0 && (b.lastRung || 0) !== rungIdx) || since + n > PROBE_DUE) throw new Error('ProbeDue');
+      b.sinceProbe = since + n; b.lastRung = rungIdx;
+    }
+    const id = ccCarId(B.DEMO_ADDR, w, slot), kind = B.CHAIN.getNNBrain(id).kind, m = modeObj(W.mode), grads = popcount(grad);
     for (let s = 0; s < n; s++) {
-      const drop = Math.floor((b.races + s) * 8 / 10);
+      const life = b.races + s, drop = Math.floor(life * 8 / 10);
       const cfg = K().applyMode({ training: true, epsPct: drop >= 75 ? 15 : 90 - drop, decay: true, raceEps: [], alphaPpm: kind === 0 ? TAB_ALPHA : NN_ALPHA,
-        nnExtInputs: kind !== 0, seed: (b.walk + (b.races + s) * 137) >>> 0 }, m);
-      race([id], W.rungs[num(rungIdx)], cfg);
+        nnExtInputs: kind !== 0, seed: (b.walk + life * 137) >>> 0 }, m);
+      let trk = W.rungs[rungIdx];
+      if (G && grads) {   // REHEARSAL 1 in rehearseEvery + the dropped NN alpha
+        if (G.rehearse && life % G.rehearse === G.rehearse - 1) trk = W.rungs[kthBit(grad, Math.floor(life / G.rehearse) % grads)];
+        if (kind !== 0 && G.alphaAfter) cfg.alphaPpm = G.alphaAfter;
+      }
+      race([id], trk, cfg);
     }
     b.races += n; cc().trainRaces[w] = (cc().trainRaces[w] || 0) + n;
     persistBrain(id);
@@ -1049,6 +1068,7 @@ const DEMO_EXT = (() => {
     w = num(w); slot = num(slot);
     const b = cbud(w, slot); if (!b || !b.exists) throw new Error('NoBud'); if (b.certified) throw new Error('BudIsCertified');
     const W = rw(w); if (W.parent) throw new Error('GhostWorld');
+    if (!ccTrialOpen(w, b)) throw new Error('TrialLocked');
     const m = modeObj(W.mode), id = ccCarId(B.DEMO_ADDR, w, slot), kind = B.CHAIN.getNNBrain(id).kind;
     const seedBase = Number(kec([['str', 'CC.trial'], ['addr', B.DEMO_ADDR], ['u32', w], ['u8', slot], ['u32', b.trials]]) & 0xFFFFFFFFn);
     let total = 0;
@@ -1063,13 +1083,127 @@ const DEMO_EXT = (() => {
     emit(log.address, log.topics, { args: log.args });
     return { status: '0x1', logs: [log] };
   }
+  // ---- FamilyTracks (src/FamilyTracks.sol): the built-in track families as
+  // public draws + canonical probe pools (owner ruling 2026-10-03 B). Draws
+  // get demo TrackManager ids from FT_TRACK_BASE.
+  const FT_TRACK_BASE = 700000, FT_POOL = 8, FT_POOL_SEED0 = 100, FT_POOL_SCAN = 64;
+  const FTS = { draw: 'c1f80ec9', buildPool: '7d168128', poolOf: '33f68b73', drawIdOf: '0e8622df', isDraw: '39a06023', drawOf: '82f4eab1', tilesOf: '767f2aa4' };
+  function ft() { return E.ft || (E.ft = { tracks: {}, ids: {}, specs: {}, pools: {} }); }
+  function ftValid(f, k) {
+    if (f === 1) return k >= 0 && k <= 4;                                   // FLOW: TURNS J1 J3 GOO TRIAL
+    if (f === 2) return k >= 11 && k <= 13;                                 // SPEED: SBOOST SSLICK STRIAL
+    if (f === 3) return (k >= 5 && k <= 7) || (k >= 14 && k <= 17);         // HURDLE
+    if (f === 4) return (k >= 8 && k <= 10) || (k >= 18 && k <= 21);        // CRATE
+    return (f === 5 || f === 6) && k === 0;                                 // DELIVERY / FARM
+  }
+  function ftTiles(f, k, seed) {
+    if (!ftValid(f, k)) throw new Error(`BadFamily(${f}, ${k})`);
+    const g = f <= 4 ? ENGINE.worldMaze.flowTiles(k, seed) : ENGINE.worldMaze.familyGen(f, seed >>> 0);
+    return { w: g.w, h: g.h, tiles: Array.from(g.tiles) };
+  }
+  function ftDraw(f, k, seed) {
+    const F = ft(), key = `${f}:${k}:${seed >>> 0}`;
+    if (F.ids[key] !== undefined) return F.ids[key];
+    const t = ftTiles(f, k, seed >>> 0), id = FT_TRACK_BASE + Object.keys(F.tracks).length;
+    F.tracks[id] = { w: t.w, h: t.h, tiles: t.tiles.map(x => x.toString(16).padStart(2, '0')).join('') };
+    F.ids[key] = id; F.specs[id] = [f, k, seed >>> 0];
+    return id;
+  }
+  const ftIsDraw = (id) => !!ft().specs[num(id)];
+  const ftHash = (t) => `${t.w}:${t.h}:${t.tiles.join(',')}`;
+  function ftBuildPool(f, k) {
+    const F = ft(), key = `${f}:${k}`;
+    if (F.pools[key]) return F.pools[key];
+    const ids = [], seen = new Set();
+    for (let s = FT_POOL_SEED0; s < FT_POOL_SEED0 + FT_POOL_SCAN && ids.length < FT_POOL; s++) {
+      const h = ftHash(ftTiles(f, k, s));
+      if (seen.has(h)) continue;
+      seen.add(h); ids.push(ftDraw(f, k, s));
+    }
+    if (!ids.length) throw new Error('ShortPool');
+    F.pools[key] = ids;
+    return ids;
+  }
+  function ftCall(sel, args) {
+    const F = ft();
+    switch (sel) {
+      case FTS.poolOf: return [(F.pools[`${num(args[0])}:${num(args[1])}`] || []).map(big)];
+      case FTS.drawIdOf: { const id = F.ids[`${num(args[0])}:${num(args[1])}:${num(args[2]) >>> 0}`]; return [id !== undefined, big(id || 0)]; }
+      case FTS.isDraw: return [ftIsDraw(args[0])];
+      case FTS.drawOf: { const sp = F.specs[num(args[0])]; return sp ? [true, sp[0], sp[1], sp[2]] : [false, 0, 0, 0]; }
+      case FTS.tilesOf: { const t = ftTiles(num(args[0]), num(args[1]), num(args[2]) >>> 0); return [t.w, t.h, Uint8Array.from(t.tiles)]; }
+    }
+    return undefined;
+  }
+  // ---- the probe-gated curriculum on community / entry worlds
+  // (CommunityCampaign.armCurriculum / probe / rungState; WorldCampaign's gate)
+  const SELF_PROBE_EPS = 4;   // CommunityCampaign.SELF_PROBE_EPS
+  const ccCur = (w) => (cc().cur || {})[num(w)] || null;
+  const ccGate = (w) => { const c = ccCur(w); return c ? { probeRaces: c.g[0], reviewRaces: c.g[1], probeEps: c.g[2], rehearse: c.g[3], probeMult: c.g[4], alphaAfter: c.g[5] } : null; };
+  const ccTrialOpen = (w, b) => { const c = ccCur(w); return !c || (b.graduated || 0) === c.all; };
+  const tileKey = (id) => { const t = trackInfo(id); return `${t.w}:${t.h}:${Array.from(t.tiles).join(',')}`; };
+  function ccArm(w, fams, g) {
+    const W = rw(w); if (!W) throw new Error('NoWorld'); if (W.open) throw new Error('OpenWorld');
+    if (lc(W.creator) !== lc(B.DEMO_ADDR)) throw new Error('NotCreator');
+    if (ccCur(w)) throw new Error('AlreadySet');
+    if (cc().trainRaces[w]) throw new Error('WorldInPlay');
+    g = Array.from(g).map(num); fams = Array.from(fams).map(num);
+    const ev = num(modeObj(W.mode).winCondition) === 2, n = W.rungs.length;
+    if (fams.length !== n || g[0] === 0 || g[0] > 16 || g[1] > 16 || g[2] > 100 || g[4] < (ev ? 1 : 10000) || g[5] > NN_ALPHA) throw new Error('BadGate');
+    const rungKeys = new Set(W.rungs.map(tileKey));
+    const pools = [], optOf = (id) => { if (ev) return 0; const t = trackInfo(id); return ENGINE.optimalTicks(t.w, t.h, Array.from(t.tiles), Array.from(t.starts)); };
+    let selfMask = 0;
+    fams.forEach((f, i) => {
+      if (f === 0) { selfMask |= 1 << i; pools.push([{ id: W.rungs[i], opt: optOf(W.rungs[i]) }]); return; }
+      const ids = ft().pools[`${f >> 8}:${f & 255}`];
+      if (!ids || !ids.length) throw new Error(`NoPool(${f})`);
+      const keep = ids.filter(id => !rungKeys.has(tileKey(id)));   // the tile guard
+      if (!keep.length) throw new Error(`NoPool(${f})`);
+      pools.push(keep.map(id => ({ id, opt: optOf(id) })));
+    });
+    (cc().cur || (cc().cur = {}))[w] = { g, fams, selfMask, all: 2 ** n - 1, pools };
+    return { status: '0x1' };
+  }
+  function ccProbe(w, slot, rungIdx) {
+    const b = cbud(w, slot); if (!b || !b.exists) throw new Error('NoBud'); if (b.pending) throw new Error('BudPending');
+    const C = ccCur(w), G = ccGate(w); if (!G) throw new Error('NotGated');
+    if (rungIdx >= C.pools.length) throw new Error('BadWorld');
+    const W = rw(w), m = modeObj(W.mode), ev = num(m.winCondition) === 2;
+    const seedBase = Number(kec([['str', 'CC.probe'], ['addr', B.DEMO_ADDR], ['u32', w], ['u8', slot], ['u256', rungIdx], ['u32', b.probes || 0]]) & 0xFFFFFFFFn);
+    b.probes = (b.probes || 0) + 1;
+    if ((b.lastRung || 0) === rungIdx) b.sinceProbe = 0;   // the stop rule: the rung was probed
+    const grad = b.graduated || 0, others = grad & ~(1 << rungIdx), cnt = popcount(others);
+    const total = G.probeRaces + (cnt ? G.reviewRaces : 0);
+    const id = ccCarId(B.DEMO_ADDR, w, slot), kind = B.CHAIN.getNNBrain(id).kind;
+    const steps = [], bars = [];
+    let passed = true;
+    for (let k = 0; k < total && passed; k++) {
+      let r = rungIdx, e, seed;
+      if (k < G.probeRaces) { const pool = C.pools[r]; e = pool[(seedBase + k) % pool.length]; seed = (seedBase + k * 977) >>> 0; }
+      else { const q = k - G.probeRaces; r = kthBit(others, (seedBase + q) % cnt); const pool = C.pools[r]; e = pool[(Math.floor(seedBase / 256) + q) % pool.length]; seed = (seedBase + 7919 * (q + 1)) >>> 0; }
+      const eps = ((C.selfMask >> r) & 1) && G.probeEps < SELF_PROBE_EPS ? SELF_PROBE_EPS : G.probeEps;
+      const bar = ev ? G.probeMult : barTicks(e.opt, G.probeMult);
+      const res = race([id], e.id, K().applyMode({ raceEps: [eps], maxTicks: ev ? W.maxTicks : bar, nnExtInputs: kind !== 0, seed }, m));
+      const sc = ev ? eventTally(res, m.winEventClass) : (res.subjectFinished ? res.subjectSteps : 0);
+      steps.push(sc); bars.push(bar);
+      passed = ev ? sc >= bar : (sc !== 0 && sc <= bar);
+    }
+    let graduated = false;
+    if (passed && !b.certified && !((grad >> rungIdx) & 1)) {
+      const pre = (1 << rungIdx) - 1;
+      if ((grad & pre) === pre) { b.graduated = grad | (1 << rungIdx); graduated = true; }
+    }
+    const log = { address: B.ADDR.communityCampaign, topics: [TOPICS.probe, padAddr(B.DEMO_ADDR), pad32(w)], args: [slot, big(rungIdx), passed, graduated, steps, bars] };
+    emit(log.address, log.topics, { args: log.args });
+    return { status: '0x1', logs: [log] };
+  }
   /// CommunityLoops.dailyGhostOf: DG_BRAIN -> the creator's snapshot;
   /// DG_WORLD -> the IG's posted BRAIN ghost (an entry: its open world's; an
   /// open world: its own — the challenge daily).
   function clDailyGhostOf(w) {
     const dw = dailiesWorld(w), d = reg().dailies[dw]; if (!d) return 0n;
     if (d.ghostKind === 2) return big(cl().ghostCar ? cl().ghostCar[dw] || 0 : 0);
-    if (d.ghostKind === 1) { const W = rw(dw), c = igS().ch[W.open ? dw : W.parent]; return c && c.kind === 2 ? big(c.ghostCarId) : 0n; }
+    if (d.ghostKind === 1) { const c = igS().ch[dw]; return c && c.kind === 2 ? big(c.ghostCarId) : 0n; }
     return 0n;
   }
   function clTierPay(pot, d, mult, already, left) {
@@ -1081,9 +1215,8 @@ const DEMO_EXT = (() => {
   }
   function clDaily(w, slot) {
     w = num(w);
-    const dw = dailiesWorld(w);
-    if (rw(dw).open) throw new Error('OpenWorld');   // an open world's daily: claimChallengeDaily
-    return clClaim(dw, w, slot);
+    if (rw(w).open) throw new Error('OpenWorld');   // no buds live in an open world: claim with an entry's bud
+    return clClaim(dailiesWorld(w), w, slot);       // an entry's daily IS the challenge daily
   }
   /// CommunityLoops.claimChallengeDaily: a bud from ANY entry of the open world.
   function clChallenge(openId, entryId, slot) {
@@ -1226,7 +1359,7 @@ const DEMO_EXT = (() => {
       if (sel === SEL.allowance) return [big(erc()[to === A.token ? 'bytes' : 'cdt'][args[1]] || 0)];
     }
     if (to === A.workshop && sel === CSEL3.wsPublisherOf) return publisherOf(args[0]);
-    if (to === A.worldRegistry) {
+    if (to === A.worldRegistry && sel !== CSEL3.wrFamilyTracks) {
       const W = (sel !== CSEL3.wrCount) ? rw(args[0]) : null;
       if (sel !== CSEL3.wrCount && !W) throw new Error('NoWorld');
       switch (sel) {
@@ -1241,12 +1374,18 @@ const DEMO_EXT = (() => {
         case CSEL3.wrAdvantage: return [Math.floor(W.trialPublishedAt / 86400) < Math.floor(W.registeredAt / 86400), big(W.trialPublishedAt), big(W.registeredAt)];
       }
     }
+    if (to === A.worldRegistry && sel === CSEL3.wrFamilyTracks) return [A.familyTracks];
+    if (to === A.familyTracks) return ftCall(sel, args);
     if (to === A.communityCampaign) {
       switch (sel) {
         case CSEL3.ccBudInfo: { const b = lc(args[0]) === lc(B.DEMO_ADDR) ? cbud(num(args[1]), num(args[2])) : null; return [!!(b && b.exists), !!(b && b.certified), b ? b.races : 0, b ? b.trials : 0, ccCarId(args[0], num(args[1]), num(args[2]))]; }
         case CSEL3.ccBudDetail: { const b = cbud(num(args[1]), num(args[2])); return [!!(b && b.pending), !!(b && b.fromPet), big(b ? b.targetBlock : 0), big(b ? b.parent : 0), ((cc().gen[num(args[1])] || {})[num(args[2])]) || 0]; }
         case CSEL3.ccWorldTrainingRaces: return [cc().trainRaces[num(args[0])] || 0];
         case CSEL3.ccBudCarId: return [ccCarId(args[0], num(args[1]), num(args[2]))];
+        case CSEL3.ccCurriculumOf: { const c = ccCur(num(args[0])); return c ? [[c.g[0], c.g[1], c.g[2], c.g[3], c.g[4], c.g[5]], c.fams.slice(), big(c.selfMask)] : [[0, 0, 0, 0, 0, 0], [], 0n]; }
+        case CSEL3.ccProbePoolOf: { const c = ccCur(num(args[0])); return [c && c.pools[num(args[1])] ? c.pools[num(args[1])].map(e => (big(e.id) << 16n) | big(e.opt)) : []]; }
+        case CSEL3.ccRungState: { const w = num(args[1]), b = lc(args[0]) === lc(B.DEMO_ADDR) ? cbud(w, num(args[2])) : null, c = ccCur(w), grad = (b && b.graduated) || 0;
+          return [big(grad), big(c ? ((grad + 1) & ~grad & c.all) : 0), (b && b.probes) || 0, (b && b.sinceProbe) || 0, (b && b.lastRung) || 0, b ? ccTrialOpen(w, b) : !c]; }
       }
     }
     if (to === A.communityLoops) {
@@ -1279,9 +1418,12 @@ const DEMO_EXT = (() => {
       switch (sel) {
         case CSEL3.wrRegisterFull: registerW(args[0], args[1], args[2], args[3], args[4], args[5], args[6], args[7], false, 0); return { status: '0x1' };
         case CSEL3.wrRegisterOpenFull: registerW([], args[0], args[1], args[2], args[3], args[4], args[5], args[6], true, 0); return { status: '0x1' };
-        case CSEL3.wrRegisterEntry: registerEntry(args[0], args[1], args[2], null); return { status: '0x1' };
-        case CSEL3.wrRegisterEntryFull: registerEntry(args[0], args[1], args[2], args[3]); return { status: '0x1' };
+        case CSEL3.wrRegisterEntry: registerEntry(args[0], args[1], args[2]); return { status: '0x1' };
       }
+    }
+    if (to === A.familyTracks) {
+      if (sel === FTS.draw) { ftDraw(num(args[0]), num(args[1]), num(args[2])); return { status: '0x1' }; }
+      if (sel === FTS.buildPool) { ftBuildPool(num(args[0]), num(args[1])); return { status: '0x1' }; }
     }
     if (to === A.communityCampaign) {
       switch (sel) {
@@ -1291,6 +1433,8 @@ const DEMO_EXT = (() => {
         case CSEL3.ccDelete: { const b = cbud(num(args[0]), num(args[1])); if (!b || !b.exists) throw new Error('NoBud'); if (b.pending) throw new Error('BudPending'); delete cc().buds[num(args[0])][num(args[1])]; return { status: '0x1' }; }
         case CSEL3.ccTrain: return ccTrain(args[0], args[1], args[2], args[3]);
         case CSEL3.ccTrial: return ccTrial(args[0], args[1]);
+        case CSEL3.ccArm: return ccArm(num(args[0]), args[1], args[2]);
+        case CSEL3.ccProbe: return ccProbe(num(args[0]), num(args[1]), num(args[2]));
         case CSEL3.ccCommitGhost: if (IG_HOOK.commit) return IG_HOOK.commit(num(args[0]), num(args[1])); break;
         case CSEL3.ccSettleGhost: if (IG_HOOK.settle) return IG_HOOK.settle(num(args[1]), num(args[2])); break;
       }
@@ -1392,7 +1536,9 @@ const DEMO_EXT = (() => {
     for (const r of W.rungs) {
       const h = contentHash(r);
       if (h === c.trialHash) throw new Error('TrialCopy(' + r + ')');
-      const pub = num(publisherOf(r)[1]);
+      const [, pubAt, found] = publisherOf(r);
+      if (!found) continue;   // a FamilyTracks draw: public content, claims nothing
+      const pub = num(pubAt);
       const cl2 = claims[h];
       if (!cl2) claims[h] = { creator: W.creator, publishedAt: pub, entry: entryId };
       else if (lc(cl2.creator) === lc(W.creator)) { /* same author: fine */ }
@@ -1403,10 +1549,15 @@ const DEMO_EXT = (() => {
     return { status: '0x1' };
   }
   const owedAdd = (openId, who, amt) => { const o = igS().owed[openId] || (igS().owed[openId] = {}); o[lc(who)] = (big(o[lc(who)] || 0) + big(amt)).toString(); };
-  IG_HOOK.onBud = (entryId) => {   // InvertedGhost.onBud
+  /// InvertedGhost.onBud (owner ruling 2026-10-03): EVERY entry's bud fee goes
+  /// to the overarching IG world — LIVE: the IG fee (winner pot + poster share);
+  /// WON: the challenge daily's bud fee (CommunityLoops, the open world's terms)
+  /// or, without dailies, only the poster's owner share; unposted: the open
+  /// world's dailies terms.
+  IG_HOOK.onBud = (entryId) => {
     const W = rw(entryId), S2 = igS(), c = S2.ch[W.parent];
-    const live = !!c && c.winnerEntry === 0;
-    if (live && S2.enrolled[entryId] && !S2.copied[entryId]) {
+    if (!c) return false;
+    if (c.winnerEntry === 0) {
       if (big(c.feeAmount) === 0n) return true;
       const got = pullErc(c.feeAsset, B.ADDR.invertedGhost, c.feeAmount);
       const cut = got * big(c.ownerFeeBps) / 10000n;
@@ -1414,12 +1565,18 @@ const DEMO_EXT = (() => {
       c.pot = (big(c.pot) + got - cut).toString();
       return true;
     }
-    return false;   // the entry's own dailies terms (or free) — after a win the IG charges nothing
+    if (reg().dailies[num(W.parent)]) return false;   // the challenge daily (CommunityLoops.onBud)
+    const share = big(c.feeAmount) * big(c.ownerFeeBps) / 10000n;
+    if (share === 0n) return true;
+    const got = pullErc(c.feeAsset, B.ADDR.invertedGhost, share);
+    owedAdd(W.parent, c.poster, got); c.ownerEarned = (big(c.ownerEarned) + got).toString();
+    return true;
   };
   IG_HOOK.commit = (w, slot) => {   // CommunityCampaign.commitGhostTrial
     const b = cbud(w, slot); if (!b || !b.exists) throw new Error('NoBud');
     if (b.certified) throw new Error('BudIsCertified'); if (b.pending) throw new Error('BudPending');
     const W = rw(w); if (!W.parent) throw new Error('NotGhostWorld');
+    if (!ccTrialOpen(w, b)) throw new Error('TrialLocked');
     if (!igS().ch[W.parent]) throw new Error('NoGhost');
     b.trials++; b.pending = true; b.targetBlock = E.block + 4;
     return { status: '0x1' };

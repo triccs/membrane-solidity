@@ -138,7 +138,7 @@ const RPC = (() => {
     worldCampaign: 'demo-wc', mirrorChapter: 'demo-mc', worldLoops: 'demo-wl',
     worldRegistry: 'demo-wr', communityCampaign: 'demo-cc', communityLoops: 'demo-cl',
     invertedGhost: 'demo-ig', wagerEscrow: 'demo-we', token: 'demo-bytes',
-    worldDailyMaze: 'demo-wdm',
+    worldDailyMaze: 'demo-wdm', familyTracks: 'demo-ft',
   };
   // Bot-owned studs standing in the demo parlor. Fixed veteran bloodlines at
   // varied BYTES fees; their brains are pulled from the rival roster so a bred

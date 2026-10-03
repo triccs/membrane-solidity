@@ -1563,11 +1563,17 @@ const XSEL = {
   wrDailies: '7748b9b2', wrDailiesWorld: '149a72ad', wrAdvantage: 'd5bd28f0',
   // dailies v2 (DailiesTerms += maze spec, ghost kind, ghost tier multiple;
   // 2026-09-29 += targetMultBps, lbShareBps, lbTopN -> new tuple selectors)
-  wrRegisterFull: '9ad48fcb', wrRegisterOpenFull: '68d626ac', wrRegisterEntryFull: '307b45fd',
+  wrRegisterFull: '9ad48fcb', wrRegisterOpenFull: '68d626ac',
+  // entries carry no dailies of their own (owner ruling 2026-10-03): plain registerEntryWorld
+  wrRegisterEntry: 'ca33f79b', wrFamilyTracks: '41d633e1',
   // CommunityCampaign
   ccBudInfo: 'ee987db1', ccBudDetail: '5818455b', ccBudFromPet: 'd382f0c3', ccBudFromBud: '80b25727',
   ccBudFromCampaignBud: '88a089bd', ccDelete: '80012326', ccTrain: 'e540548b', ccTrial: '72b6c4e3',
   ccCommitGhost: '70d4e704', ccSettleGhost: '3e221cee', ccWorldTrainingRaces: 'ba5fc7ce',
+  // the probe-gated curriculum on community / entry worlds (owner ruling 2026-10-03 B)
+  ccArm: 'd02228dc', ccProbe: '43bd1609', ccCurriculumOf: '4d7606a2', ccProbePoolOf: '9bd0d15c', ccRungState: '345636b0',
+  // FamilyTracks (the built-in track families as public draws + probe pools)
+  ftDraw: 'c1f80ec9', ftBuildPool: '7d168128', ftPoolOf: '33f68b73', ftDrawIdOf: '0e8622df', ftDrawOf: '82f4eab1',
   // CommunityLoops
   clInfo: '5aecf80c', clFund: '2db75d40', clClaimDaily: '0fa4de56', clClaimOwner: '414dcfdb',
   clDailyClaimed: '345f700d', clDayBudget: 'ee15804b', clDayOpened: '05faf844', clToday: 'b74e452b',
@@ -1672,14 +1678,27 @@ async function loadCommunity() {
       } catch (e) { w.dailies = null; }
     }
     if (!open && CC()) {
+      // the probe gate (CommunityCampaign.curriculumOf; all zero == ungated)
+      try {
+        const cu = await rcall(CC(), XSEL.ccCurriculumOf, ['uint32'], [id], [GATE_T, 'uint16[]', 'uint64']);
+        const g = cu[0].map(Number);
+        if (g[0] > 0) { w.gate = { probeRaces: g[0], reviewRaces: g[1], probeEps: g[2], rehearse: g[3], probeMult: g[4], alphaAfter: g[5] }; w.rungFams = cu[1].map(Number); w.selfMask = Number(cu[2]); }
+      } catch (e) {}
       w.buds = await Promise.all(Array.from({ length: 9 }, (_, s) =>
         rcall(CC(), XSEL.ccBudInfo, ['address', 'uint32', 'uint8'], [me, id, s], ['bool', 'bool', 'uint32', 'uint32', 'uint256'])
           .then(r => ({ slot: s, exists: r[0], certified: r[1], races: r[2], trials: r[3], carId: r[4] }))));
       for (const b of w.buds) if (b.exists) {
         const dd = await rcall(CC(), XSEL.ccBudDetail, ['address', 'uint32', 'uint8'], [me, id, b.slot], ['bool', 'bool', 'uint64', 'uint256', 'uint32']);
         Object.assign(b, { pending: dd[0], fromPet: dd[1], targetBlock: Number(dd[2]), parent: dd[3], gen: dd[4] });
+        if (w.gate) {
+          const rs = await rcall(CC(), XSEL.ccRungState, ['address', 'uint32', 'uint8'], [me, id, b.slot], ['uint64', 'uint64', 'uint32', 'uint16', 'uint8', 'bool']).catch(() => null);
+          if (rs) Object.assign(b, { graduated: Number(rs[0]), trainable: Number(rs[1]), probes: Number(rs[2]), sinceProbe: Number(rs[3]), lastRung: Number(rs[4]), trialOpen: !!rs[5] });
+        }
         CAMP.budNames.set(BigInt(b.carId).toString(), `C${id}·S${b.slot + 1}`);
       }
+      // family-draw rungs (FamilyTracks.drawOf) get their family's name
+      if (FT()) w.rungLabels = await Promise.all(w.rungs.map(t => rcall(FT(), XSEL.ftDrawOf, ['uint256'], [t], ['bool', 'uint8', 'uint8', 'uint32'])
+        .then(r => (r[0] ? `🧬 ${famName(Number(r[1]), Number(r[2]))} #${Number(r[3])}` : null)).catch(() => null)));
     } else w.buds = [];
     return w;
   }));
@@ -1699,15 +1718,24 @@ async function loadCommunity() {
   return CAMP.comm;
 }
 /// Who pulls the bud fee (mirrors CommunityCampaign._bud -> InvertedGhost.onBud
-/// -> CommunityLoops.onBud): a live IG's fee for an enrolled entry, else the
-/// world's OWN dailies bud fee (an entry's author chose its own terms), else
-/// free. After the IG is won nothing extra is charged (owner ruling 2026-09-28).
+/// -> CommunityLoops.onBud). Entries are track cohorts for beating the IG
+/// (owner ruling 2026-10-03): EVERY entry bud pays the overarching IG world —
+/// LIVE: the IG fee (winner pot + poster share); WON: the IG world's challenge
+/// daily bud fee (w.dailies of an entry ARE the open world's terms), or only
+/// the poster's owner share if the poster chose no dailies. A normal world:
+/// its own dailies bud fee, else free.
 function commBudFee(w) {
   const ig = w.parent && CAMP.ig && CAMP.ig[w.parent];
-  if (ig && ig.live && ig.enrolled[w.id] && !ig.copied[w.id]) {
-    return ig.feeAmount > 0n ? { asset: ig.feeAsset, amount: ig.feeAmount, spender: IG(), why: `the Inverted Ghost's fee (${(ig.ownerFeeBps / 100).toFixed(0)}% to the poster, the rest to the pot)` } : null;
+  if (ig && ig.posted && ig.live) {
+    return ig.feeAmount > 0n ? { asset: ig.feeAsset, amount: ig.feeAmount, spender: IG(), why: `the Inverted Ghost's fee (${(ig.ownerFeeBps / 100).toFixed(0)}% to the poster, the rest to the winner pot)` } : null;
   }
-  if (w.dailies && w.dailies.enabled && w.dailies.budFee > 0n) return { asset: w.dailies.feeAsset, amount: w.dailies.budFee, spender: CL(), why: `the dailies pot (${(w.dailies.ownerFeeBps / 100).toFixed(0)}% owner share)` };
+  if (w.dailies && w.dailies.enabled) {
+    return w.dailies.budFee > 0n ? { asset: w.dailies.feeAsset, amount: w.dailies.budFee, spender: CL(), why: `${w.parent ? "the IG world's challenge-daily pot" : 'the dailies pot'} (${(w.dailies.ownerFeeBps / 100).toFixed(0)}% owner share)` } : null;
+  }
+  if (ig && ig.posted && !ig.live) {
+    const share = ig.feeAmount * BigInt(ig.ownerFeeBps) / 10000n;
+    return share > 0n ? { asset: ig.feeAsset, amount: share, spender: IG(), why: "the poster's owner share of the IG fee (the IG is won and has no challenge daily)" } : null;
+  }
   return null;
 }
 function kindLabel(w, all) {
@@ -1722,7 +1750,8 @@ function kindLabel(w, all) {
 function dailiesLine(w) {
   if (!w.dailies || !w.dailies.enabled) return `<span class="rec" style="color:var(--ink-dim)">no dailies</span>`;
   const d = w.dailies;
-  return `📅 dailies in <b>${ASSETS[d.feeAsset].key}</b> · bud fee <b>${fmtAsset(d.feeAsset, d.budFee)}</b> · owner ${(d.ownerFeeBps / 100).toFixed(1)}% ·
+  if (w.parent) return `🏆 the IG world #${w.parent}'s <b>challenge daily</b> (entries have none of their own) · pot <b style="color:var(--mint)">${fmtAsset(d.feeAsset, w.pot)}</b> · post-win bud fee ${fmtAsset(d.feeAsset, d.budFee)}`;
+  return `📅 dailies in <b>${ASSETS[d.feeAsset].key}</b> · bud fee <b>${fmtAsset(d.feeAsset, d.budFee)}</b>${w.open ? ' (after the win)' : ''} · owner ${(d.ownerFeeBps / 100).toFixed(1)}% ·
     pot <b style="color:var(--mint)">${fmtAsset(d.feeAsset, w.pot)}</b> · today's budget ${fmtAsset(d.feeAsset, w.budgetLeft)} ·
     per claim ${(d.claimBps / 100).toFixed(2)}% of pot${d.claimCap > 0n ? ` (cap ${fmtAsset(d.feeAsset, d.claimCap)})` : ''}
     · ${d.maze && d.maze.w ? `🌀 ${d.maze.w}×${d.maze.h} daily maze` : 'rung daily'}${d.ghostKind ? ` · 👻 ghost tier ×${(d.ghostMultBps / 10000).toFixed(2)}` : ''}${optionsLine(d)}${w.open ? ' · 🏆 <b>challenge daily</b> (race it with a bud from any entry)' : ''}`;
@@ -1750,7 +1779,7 @@ async function renderCommunityView(body) {
   }).join('');
   body.innerHTML = `
     <div class="sub" style="border-left:3px solid var(--cyan);padding-left:10px;margin-bottom:10px;font-size:13px;color:var(--ink-dim);line-height:1.5">
-      🌐 <b style="color:var(--ink)">Community worlds.</b> Anyone can register a world built from <b>their own Workshop tracks</b> (rungs + a trial track).
+      🌐 <b style="color:var(--ink)">Community worlds.</b> Anyone can register a world: rungs from <b>their own Workshop tracks</b> or the <b>built-in track families</b> (public draws), plus a trial track of their own; the creator can arm the <b>🎓 probe-gated curriculum</b> (the campaign's anti-overtraining rules).
       Budding into community worlds is free unless the creator set a <b>dailies bud fee</b>; that fee (minus the creator's owner share) funds a
       <b>daily pot</b> that anyone can top up and finishers claim from. Nothing is ever minted.</div>
     <div class="modalBtns" style="justify-content:flex-start;margin:0 0 12px"><button class="btn mint small" id="cwRegister">＋ Register a world from your tracks</button>
@@ -1774,23 +1803,23 @@ function renderCommunityDetail() {
   if (w.dailies && w.dailies.enabled) {
     const d = w.dailies;
     parts.push(`<div class="card" style="padding:12px 14px;margin-top:12px;background:var(--card2)">
-      <b>📅 ${w.open ? 'Challenge daily pot' : 'Daily pot'}</b> <span class="rec" style="font-size:12px;color:var(--ink-dim)">· ${ASSETS[d.feeAsset].key}${w.parent ? ' · this entry\'s own pot (its author\'s terms)' : w.open ? ' · shared by every entry of this challenge · funded by deposits only (no bud fee reaches it)' : ''}</span>
+      <b>📅 ${w.open || w.parent ? 'Challenge daily pot' : 'Daily pot'}</b> <span class="rec" style="font-size:12px;color:var(--ink-dim)">· ${ASSETS[d.feeAsset].key}${w.parent ? ` · the IG world #${w.parent}'s daily: entries have no dailies of their own` : w.open ? ' · shared by every entry of this challenge · funded by deposits and, once the ghost is beaten, every entry bud\'s fee' : ''}</span>
       <div class="kv" style="margin-top:8px">
         <div class="stat"><span class="k">Pot</span><span class="v" style="color:var(--mint)">${fmtAsset(d.feeAsset, w.pot)}</span></div>
         <div class="stat"><span class="k">Today's budget</span><span class="v">${fmtAsset(d.feeAsset, w.budgetLeft)}</span></div>
         <div class="stat"><span class="k">Per claim</span><span class="v">${(d.claimBps / 100).toFixed(2)}%${d.claimCap > 0n ? ` ≤ ${fmtAsset(d.feeAsset, d.claimCap)}` : ''}</span></div>
-        ${w.open ? `<div class="stat"><span class="k">Claim with</span><span class="v">any entry</span></div>` : `<div class="stat"><span class="k">Owner share</span><span class="v">${(d.ownerFeeBps / 100).toFixed(1)}%</span></div>`}
+        ${w.open || w.parent ? `<div class="stat"><span class="k">Claim with</span><span class="v">any entry</span></div>` : `<div class="stat"><span class="k">Owner share</span><span class="v">${(d.ownerFeeBps / 100).toFixed(1)}%</span></div>`}
       </div>
       <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-top:10px">
         <input class="fld" id="cwFundAmt" style="width:110px" value="${d.feeAsset === 1 ? '20' : '5'}"> ${ASSETS[d.feeAsset].key}
         <button class="btn cyan small" id="cwFund" title="CommunityLoops.fund: permissionless deposit into the pot">Fund the pot</button>
-        ${me && !w.open ? `<span style="margin-left:auto" class="rec">owner fees owed <b>${fmtAsset(d.feeAsset, w.owed)}</b> (lifetime ${fmtAsset(d.feeAsset, w.earned)})</span>
+        ${me && !w.parent ? `<span style="margin-left:auto" class="rec">owner fees owed <b>${fmtAsset(d.feeAsset, w.owed)}</b> (lifetime ${fmtAsset(d.feeAsset, w.earned)})</span>
           <button class="btn amber small" id="cwClaimOwner" ${w.owed > 0n ? '' : 'disabled'}>Claim owner fee</button>` : ''}
       </div></div>
       <div id="cwDailyCard"></div>`);
   }
   if (w.open) {
-    parts.push(`<div class="sub" style="margin-top:12px">This is an <b>open-curriculum</b> world (Inverted Ghost toggle): it has only a trial. Play it through its entry worlds, or open the 👻 Inverted Ghost view to post / enter the challenge.${w.dailies && w.dailies.enabled ? ' Its <b>challenge daily</b> above is raced with a bud from <b>any</b> of its entries, once per wallet per day (separate from each entry\'s own daily).' : ''}</div>
+    parts.push(`<div class="sub" style="margin-top:12px">This is an <b>open-curriculum</b> world (Inverted Ghost toggle): it has only a trial. Play it through its entry worlds, or open the 👻 Inverted Ghost view to post / enter the challenge.${w.dailies && w.dailies.enabled ? ' Its <b>challenge daily</b> above is THE daily of every entry: raced with a bud from <b>any</b> of its entries, once per wallet per day.' : ''}</div>
       ${CAMP.clast && CAMP.clast.world === w.id ? `<div class="rewardLine" style="margin-top:10px"><span>${CAMP.clast.text}</span>${CAMP.clast.replay ? '<button class="btn ghost small" id="cwWatch">▶ Watch</button>' : ''}</div>` : ''}`);
     host.innerHTML = `<div class="card wDetail">${parts.join('')}</div>`;
     bindCommDaily(w);
@@ -1804,16 +1833,26 @@ function renderCommunityDetail() {
       <div class="sHd"><b>S${b.slot + 1}</b>${b.certified ? '<span class="chipTag warn">⭐ certified</span>' : b.pending ? '<span class="chipTag cy">👻 ghost trial pending</span>' : '<span class="chipTag">youth</span>'}</div>
       <div class="sStat">from ${parentLabel2(b.parent)}${b.fromPet ? ' · <span title="Rooted directly from a pet: a fresh lineage (the only kind an IG scores)">fresh line</span>' : ''}</div>
       <div class="sStat"><b>${b.races}</b> races · <b>${b.trials}</b> trials · gen ${b.gen}</div>
+      ${w.gate ? `<div class="sStat rungRow">${w.rungs.map((_, i) => { const st = rungStatus(b, i);
+        return `<span class="chipTag ${st === 'grad' ? 'ok' : st === 'lock' ? '' : 'cy'}" title="R${i + 1}: ${st === 'grad' ? 'graduated (passed its probe), locked against training' : st === 'lock' ? 'locked: graduate the earlier rungs first' : 'open: train here, then run its probe'}">${st === 'grad' ? '🎓' : st === 'lock' ? '🔒' : '▶'} R${i + 1}</span>`; }).join(' ')}</div>` : ''}
+      ${w.gate && !b.certified && probeDue(w, b) ? `<div class="sStat probeDue" style="color:var(--violet)"><b>🔬 Probe due</b>: ${PROBE_DUE} races since this rung's last probe (the stop rule)</div>` : ''}
+      ${w.gate && !b.certified && !b.pending && allGraduated(w, b) ? `<div class="sStat trialPrompt" style="color:var(--amber)"><b>🎓 All rungs graduated: ${w.parent ? 'take on the ghost!' : 'try the Trial!'}</b></div>` : ''}
       <div class="sBtns">${b.certified ? '' : b.pending ? `<button class="btn amber" data-csettle="${b.slot}">Settle ghost trial</button>` : `
-        <button class="btn cyan" data-ctrain="${b.slot}">🧠 Train</button>
-        <button class="btn amber" data-ctrial="${b.slot}">👻 ${w.parent ? 'Ghost trial' : 'Trial'}</button>`}
+        ${w.gate && allGraduated(w, b) ? '' : `<button class="btn cyan" data-ctrain="${b.slot}">🧠 Train</button>`}
+        ${w.gate && !allGraduated(w, b) ? `<button class="btn violet" data-cprobe="${b.slot}" title="Run the rung's PROBE: eval-only races on ${w.selfMask & (1 << commRung(w, b)) ? 'held-out race seeds of the rung track' : 'fresh draws of the rung\'s family (never trained)'}, plus review races on the graduated rungs. Passing graduates the rung. Free beyond gas; never trains.">🔬 Probe</button>` : ''}
+        <button class="btn amber ${w.gate && !allGraduated(w, b) ? 'lockedBtn' : w.gate ? 'pulse' : ''}" data-ctrial="${b.slot}" title="${w.gate && !allGraduated(w, b) ? 'LOCKED until every rung graduated (the probe-gated curriculum)' : w.parent ? 'The ghost trial (commit, then settle on a future block)' : 'The free Trial'}">${w.gate && !allGraduated(w, b) ? '🔒' : '👻'} ${w.parent ? 'Ghost trial' : 'Trial'}</button>`}
         ${w.dailies && w.dailies.enabled ? `<button class="btn ghost" data-cdaily="${b.slot}" title="CommunityLoops.claimDaily">📅</button>` : ''}
         ${b.pending ? '' : `<button class="btn ghost" data-cdel="${b.slot}" title="Free the slot">🗑</button>`}</div></div>`;
   }).join('');
   const rung = CAMP.crung && CAMP.crung[w.id] || 0;
+  const selB = CAMP.cslot !== null && CAMP.cslot !== undefined ? w.buds[CAMP.cslot] : null;
   parts.push(`<div class="sectionTitle" style="margin:14px 0 6px">Rungs</div>
-    <div class="rungRow">${w.rungs.map((t, i) => `<button class="rung ${i === rung ? 'on' : ''}" data-crung="${i}" title="Track #${t}">R${i + 1}</button>`).join('')}
+    ${w.gate ? `<div class="rec gateNote" style="font-size:12px;color:var(--ink-dim);margin-bottom:6px">🎓 <b style="color:var(--ink)">Probe-gated curriculum</b> (the campaign's rules, set by the creator): train a rung, then run its <b>🔬 probe</b>: ${w.gate.probeRaces} eval-only races on ${w.selfMask ? 'fresh family draws (or held-out race seeds for a fixed rung)' : 'fresh draws from the rung\'s family (tracks it never trained on)'}, each within ${(w.gate.probeMult / 10000).toFixed(1)}× the draw's best time, plus ${w.gate.reviewRaces} review races on the rungs it already graduated. Passing <b>graduates</b> the rung: it locks (no overtraining) and the next rung opens. Later rungs <b>rehearse</b> graduated ones 1 race in ${w.gate.rehearse} at half the NN alpha; a rung trains at most <b>${PROBE_DUE} races between probes</b>, and the ${w.parent ? 'ghost trial' : 'Trial'} is <b>locked</b> until every rung graduated.</div>` : ''}
+    <div class="rungRow">${w.rungs.map((t, i) => { const st = w.gate && selB ? rungStatus(selB, i) : '';
+      return `<button class="rung ${i === rung ? 'on' : ''} ${st}" data-crung="${i}" title="Track #${t}${w.rungLabels && w.rungLabels[i] ? ' · ' + w.rungLabels[i] : ''}${st === 'grad' ? ' · graduated (locked)' : st === 'lock' ? ' · locked until the earlier rungs graduate' : ''}">${st === 'grad' ? '🎓 ' : st === 'lock' ? '🔒 ' : ''}R${i + 1}${w.rungLabels && w.rungLabels[i] ? ' 🧬' : ''}</button>`; }).join('')}
+      <button class="rung" data-peek="${w.rungs[rung]}">👁 R${rung + 1}</button>
       <button class="rung" data-peek="${w.trial}">👻 trial track</button></div>
+    ${w.rungLabels && w.rungLabels.some(Boolean) ? `<div class="rec" style="font-size:11.5px;color:var(--ink-dim);margin-top:4px">${w.rungs.map((t, i) => `R${i + 1}: ${w.rungLabels[i] || `🛠 Workshop #${t}`}`).join(' · ')}</div>` : ''}
     <div class="sectionTitle" style="margin:14px 0 8px">Your 9 slots <span style="font-weight:600;letter-spacing:0;text-transform:none">· bud fee: ${fee ? `<b>${fmtAsset(fee.asset, fee.amount)}</b> to ${fee.why}` : '<b>free</b> (community budding has no faucet to protect)'}</span></div>
     <div class="slotGrid">${slots}</div>
     ${CAMP.clast ? `<div class="rewardLine" style="margin-top:10px"><span>${CAMP.clast.text}</span>${CAMP.clast.replay ? '<button class="btn ghost small" id="cwWatch">▶ Watch</button>' : ''}</div>` : ''}`);
@@ -1823,7 +1862,13 @@ function renderCommunityDetail() {
   host.querySelectorAll('[data-crung]').forEach(b => b.onclick = () => { CAMP.crung = CAMP.crung || {}; CAMP.crung[w.id] = Number(b.dataset.crung); renderCommunityDetail(); });
   host.querySelectorAll('[data-cbud]').forEach(b => b.onclick = () => openCommBudModal(w, Number(b.dataset.cbud)));
   host.querySelectorAll('[data-ctrain]').forEach(b => b.onclick = () => commTrain(w, Number(b.dataset.ctrain), b));
-  host.querySelectorAll('[data-ctrial]').forEach(b => b.onclick = () => (w.parent ? commGhostTrial(w, Number(b.dataset.ctrial), b) : commTrial(w, Number(b.dataset.ctrial), b)));
+  host.querySelectorAll('[data-cprobe]').forEach(b => b.onclick = () => commProbe(w, Number(b.dataset.cprobe), b));
+  host.querySelectorAll('[data-cslot]').forEach(el2 => el2.addEventListener('click', (ev) => { if (ev.target.closest('button')) return; CAMP.cslot = Number(el2.dataset.cslot); renderCommunityDetail(); }));
+  host.querySelectorAll('[data-ctrial]').forEach(b => b.onclick = () => {
+    const sb = w.buds[Number(b.dataset.ctrial)];
+    if (w.gate && !allGraduated(w, sb)) { toast(`🔒 Locked: graduate every rung first (${w.rungs.map((_, i) => ((sb.graduated >> i) & 1) ? '' : `R${i + 1}`).filter(Boolean).join(', ')} to go).`, 2800); return; }
+    return w.parent ? commGhostTrial(w, Number(b.dataset.ctrial), b) : commTrial(w, Number(b.dataset.ctrial), b);
+  });
   host.querySelectorAll('[data-csettle]').forEach(b => b.onclick = () => commSettleGhost(w, Number(b.dataset.csettle), b));
   host.querySelectorAll('[data-cdaily]').forEach(b => b.onclick = () => commDaily(w, Number(b.dataset.cdaily), b));
   host.querySelectorAll('[data-cdel]').forEach(b => b.onclick = async () => {
@@ -1878,12 +1923,17 @@ async function openCommBudModal(w, slot) {
   };
 }
 async function commTrain(w, slot, btn) {
-  const rung = (CAMP.crung && CAMP.crung[w.id]) || 0;
+  const b = w.buds[slot], rung = commRung(w, b);
+  if (w.gate) {
+    if (rungStatus(b, rung) !== 'open') { toast('Every rung is graduated: take the trial.', 2600); return; }
+    if ((b.sinceProbe || 0) && b.lastRung !== rung) { toast(`🔬 Probe R${b.lastRung + 1} first: a rung is probed before switching rungs (the stop rule).`, 3200); return; }
+    if ((b.sinceProbe || 0) + 8 > PROBE_DUE) { toast(`🔬 Probe due: a rung trains at most ${PROBE_DUE} races between probes (${b.sinceProbe} so far). Run the probe.`, 3200); return; }
+  }
   btn.disabled = true;
   try {
     await sendTx('train', XSEL.ccTrain, ['uint32', 'uint8', 'uint256', 'uint32'], [w.id, slot, rung, 8], CC());
     SND.chime();
-    CAMP.clast = { text: `🧠 C${w.id}·S${slot + 1} trained 8 races on R${rung + 1}.`, replay: true, track: w.rungs[rung], training: true, slot };
+    CAMP.clast = { text: `🧠 C${w.id}·S${slot + 1} trained 8 races on R${rung + 1}${w.gate && b.graduated ? `, 1 in ${w.gate.rehearse} a rehearsal of a graduated rung` : ''}.${w.gate ? ' Run the 🔬 probe to graduate it.' : ''}`, replay: true, track: w.rungs[rung], training: true, slot };
     await renderCommunityView($('worldsBody'));
   } catch (e) { btn.disabled = false; }
 }
@@ -2016,19 +2066,19 @@ const DEFAULT_DAILIES = { enabled: true, feeAsset: 1, budFee: '2', ownerFeeBps: 
 function dailiesFormHtml(prefix, opts = {}) {
   const d = DEFAULT_DAILIES, open = !!opts.open;
   return `<div class="sectionTitle" style="margin:14px 0 4px">${open ? 'Challenge daily' : 'Dailies'} <span style="font-weight:600;letter-spacing:0;text-transform:none">· chosen once, at creation (immutable)</span></div>
-    ${open ? '<div class="rec" style="font-size:12px;color:var(--ink-dim);margin-bottom:6px">🏆 The challenge daily is shared by every entry: any player races it with a bud from <b>any</b> entry of this challenge, once per day. It needs a daily maze (an open world has no rungs) and its pot is funded by <b>deposits only</b> (no bud is ever made here, so there is no bud fee or owner share); anyone can top it up.</div>' : ''}
+    ${open ? '<div class="rec" style="font-size:12px;color:var(--ink-dim);margin-bottom:6px">🏆 The challenge daily is THE daily of every entry (entries have none of their own): any player races it with a bud from <b>any</b> entry of this challenge, once per day. It needs a daily maze (an open world has no rungs). Its pot takes deposits from anyone and, <b>once your ghost is beaten</b>, every entry bud pays the bud fee below (your owner share + the pot); while the ghost is live, entry buds pay your ghost fee into the winner pot instead.</div>' : ''}
     <div class="formGrid">
-      <label class="full" style="display:flex;gap:8px;align-items:center;flex-direction:row"><input type="checkbox" id="${prefix}DOn" ${d.enabled ? 'checked' : ''} style="width:auto"> Run a ${open ? 'challenge daily' : 'daily pot'} for this ${opts.entry ? 'entry' : open ? 'challenge' : 'world'}</label>
+      <label class="full" style="display:flex;gap:8px;align-items:center;flex-direction:row"><input type="checkbox" id="${prefix}DOn" ${d.enabled ? 'checked' : ''} style="width:auto"> Run a ${open ? 'challenge daily' : 'daily pot'} for this ${open ? 'challenge' : 'world'}</label>
       <label>Asset<select id="${prefix}DAsset"><option value="1" selected>BYTES</option><option value="0">CDT</option></select></label>
-      <label title="Charged on every bud into this world (funds the pot, minus your owner share)" ${open ? 'style="display:none"' : ''}>Bud fee<input id="${prefix}DFee" value="${open ? '0' : d.budFee}"></label>
-      <label title="Your cut of every bud fee (pull-claimed), 0-100%" ${open ? 'style="display:none"' : ''}>Owner share %<input id="${prefix}DOwner" value="${open ? 0 : d.ownerFeeBps / 100}"></label>
+      <label title="${open ? 'Charged on every ENTRY bud once the ghost is beaten (funds the pot, minus your owner share)' : 'Charged on every bud into this world (funds the pot, minus your owner share)'}">Bud fee${open ? ' (after the win)' : ''}<input id="${prefix}DFee" value="${d.budFee}"></label>
+      <label title="Your cut of every bud fee (pull-claimed), 0-100%">Owner share %<input id="${prefix}DOwner" value="${d.ownerFeeBps / 100}"></label>
       <label title="Each achieved daily pays this % of the pot (the BASE tier)">Per-claim % of pot<input id="${prefix}DClaim" value="${d.claimBps / 100}"></label>
       <label title="Max base payout per claim (0 = no cap; the ghost tier's cap scales with its multiple)">Per-claim cap<input id="${prefix}DCap" value="${d.claimCap}"></label>
       <label title="At most this % of the pot pays out per day (must be ≥ per-claim %)">Daily budget % of pot<input id="${prefix}DBudget" value="${d.budgetBps / 100}"></label>
       <label class="full" title="A fresh maze every day in this style, generated on chain from (world, day): identical for everyone, never trained on">Today's track<select id="${prefix}DMaze">
         ${open ? '' : '<option value="">Rung rotation (no daily maze)</option>'}${Object.entries(MAZE_PRESETS).map(([k, v]) => `<option value="${k}" ${k === d.maze ? 'selected' : ''}>${v.label}</option>`).join('')}</select></label>
       <label title="Who the daily races head-to-head (contact on). No SCRIPTED daily ghost: a script is track-specific and the track changes daily">Daily ghost<select id="${prefix}DGhost">
-        <option value="0">None (solo daily, base tier only)</option>${opts.entry || open ? `<option value="1">The Inverted Ghost (${open ? 'this challenge\'s' : 'its'} BRAIN ghost; solo if it is a TIME_BAR / SCRIPTED)</option>` : ''}<option value="2">Snapshot of one of my buds (taken once, after creation)</option></select></label>
+        <option value="0">None (solo daily, base tier only)</option>${open ? `<option value="1">The Inverted Ghost (this challenge's BRAIN ghost; solo if it is a TIME_BAR / SCRIPTED)</option>` : ''}<option value="2">Snapshot of one of my buds (taken once, after creation)</option></select></label>
       <label title="The GHOST tier pays the base formula × this, in total (1.0001-3.00)">Ghost tier ×<input id="${prefix}DMult" value="${d.ghostMult}"></label>
       <label title="TIME TARGET: the daily only counts if the bud finishes within this multiple of the day's best possible time (the maze's time-optimal finish). 0 = off; otherwise 1.00-5.00. Racing worlds only.">Time target (× best time, 0 = off)<input id="${prefix}DTarget" value="${d.target}"></label>
       <label class="full" style="display:flex;gap:8px;align-items:center;flex-direction:row" title="An OPTIONAL add-on on top of the flat daily (never a replacement): a share of each day's budget is reserved for that day's fastest finishers."><input type="checkbox" id="${prefix}DLbOn" ${d.lbOn ? 'checked' : ''} style="width:auto"> 🏅 Leaderboard add-on (on top of the flat daily)</label>
@@ -2112,8 +2162,7 @@ async function openRegisterWorld(opts = {}) {
       <div class="formGrid">
         <label class="full" style="display:flex;gap:8px;align-items:center;flex-direction:row"><input type="checkbox" id="rwOpen" ${open ? 'checked' : ''} style="width:auto"> Open curriculum (Inverted Ghost toggle)</label>
         <label class="full">Name<input id="rwName" maxlength="40" value="${open ? 'Ghost Gauntlet' : 'My World'}"></label>
-        ${open ? '' : `<label class="full">Rungs (1-12, in the order you tick them)<div id="rwRungs" style="display:grid;gap:4px;max-height:150px;overflow:auto;padding:6px;border:1px solid var(--line);border-radius:8px">
-          ${tracks.map(t => `<label style="display:flex;gap:8px;align-items:center;flex-direction:row;font-weight:700;font-size:12.5px;color:var(--ink)"><input type="checkbox" data-rw="${t.trackId}" style="width:auto"> #${t.trackId} · ${esc(t.name)} · par ${t.par}</label>`).join('')}</div></label>`}
+
         <label class="full">Trial track<select id="rwTrial">${tracks.map(t => `<option value="${t.trackId}" data-par="${t.par}">#${t.trackId} · ${esc(t.name)} · par ${t.par}</option>`).join('')}</select></label>
         <label title="Difficulty as a MULTIPLE OF THE BEST TIME: the Trial bar is best time × this (lower = harder; 1.0 = perfect play)">Difficulty (× best time)<input id="rwMult" value="1.35"></label>
         <label title="Score of a DNF race; must exceed the track's finish steps">DNF sentinel<input id="rwDnf" value="100"></label>
@@ -2121,16 +2170,13 @@ async function openRegisterWorld(opts = {}) {
         <label>Win condition<select id="rwWin"><option value="0">FINISH_ORDER (racing)</option></select></label>
       </div>
       <div class="rec" id="rwBarHint" style="font-size:12px;color:var(--ink-dim);margin-top:6px"></div>
+      ${open ? '' : rungBuilderHtml('rw', tracks)}
       ${dailiesFormHtml('rw', { open })}
-      ${open ? '<div class="rec" style="font-size:12px;color:var(--ink-dim);margin-top:6px">📅 Each ENTRY\'s author also chooses that entry\'s own dailies when submitting a curriculum; the challenge daily above is separate (its own pot, its own once-a-day claim).</div>' : ''}
+      ${open ? '<div class="rec" style="font-size:12px;color:var(--ink-dim);margin-top:6px">📅 Entries have <b>no dailies of their own</b>: they are track cohorts for beating your ghost. Every entry bud pays YOUR world: the ghost fee into the winner pot while it is live, then this challenge daily\'s bud fee (or only your owner share of the ghost fee, if you run no challenge daily).</div>' : ''}
       <div class="modalBtns"><button class="btn ghost" id="mCancel">Cancel</button><button class="btn mint" id="mReg" style="flex:2">Register world</button></div>`);
     $('mCancel').onclick = closeModal;
     $('rwOpen').onchange = () => { open = $('rwOpen').checked; draw(); };
-    const order = [];
-    document.querySelectorAll('[data-rw]').forEach(cb => cb.onchange = () => {
-      const id = Number(cb.dataset.rw);
-      if (cb.checked) order.push(id); else order.splice(order.indexOf(id), 1);
-    });
+    const rb = open ? null : bindRungBuilder('rw', tracks);
     const hint = () => {
       const par = Number($('rwTrial').selectedOptions[0].dataset.par);
       const mult = Number($('rwMult').value) || 0, bar = barFromDifficulty(par, mult), dnf = Number($('rwDnf').value) || 0;
@@ -2149,13 +2195,19 @@ async function openRegisterWorld(opts = {}) {
       const bar = barFromDifficulty(Number($('rwTrial').selectedOptions[0].dataset.par), Number($('rwMult').value) || 0);
       const name = $('rwName').value.trim() || 'Untitled';
       const dail = readDailies('rw');
-      if (!open && (!order.length || order.includes(trial))) { toast(order.includes(trial) ? 'The trial track cannot also be a rung.' : 'Pick at least one rung.'); return; }
+      if (!open && (!rb.items.length || rb.items.some(it => it.src === 'ws' && it.trackId === trial))) { toast(rb.items.length ? 'The trial track cannot also be a rung.' : 'Add at least one rung.'); return; }
       $('mReg').disabled = true;
       try {
+        let n;
         if (open) await sendTx('registerOpenWorldFull', XSEL.wrRegisterOpenFull, ['uint256', 'uint32', 'uint16', 'uint16', 'string', MODE_T, DAILIES_T], [trial, bar, dnf, ticks, name, ZERO_MODE(), dail], WR());
-        else await sendTx('registerWorldFull', XSEL.wrRegisterFull, ['uint256[]', 'uint256', 'uint32', 'uint16', 'uint16', 'string', MODE_T, DAILIES_T], [order, trial, bar, dnf, ticks, name, ZERO_MODE(), dail], WR());
-        SND.fanfare(); closeModal(); toast(`🪐 "${esc(name)}" is registered.`);
-        const n = await call1(WR(), XSEL.wrCount, [], [], 'uint32'); CAMP.csel = n;
+        else {
+          const order = await materializeRungs(rb.items);
+          await sendTx('registerWorldFull', XSEL.wrRegisterFull, ['uint256[]', 'uint256', 'uint32', 'uint16', 'uint16', 'string', MODE_T, DAILIES_T], [order, trial, bar, dnf, ticks, name, ZERO_MODE(), dail], WR());
+          n = await call1(WR(), XSEL.wrCount, [], [], 'uint32');
+          await armGate(n, rb.items, rb.gate());
+        }
+        SND.fanfare(); closeModal(); toast(`🪐 "${esc(name)}" is registered${!open && rb.gate() ? ' with the probe-gated curriculum' : ''}.`);
+        n = n || await call1(WR(), XSEL.wrCount, [], [], 'uint32'); CAMP.csel = n;
         if (open && typeof openPostChallenge === 'function') { CAMP.view = 'ig'; await renderWorldsBody(); return openPostChallenge(n); }
         CAMP.view = 'community'; await renderWorldsBody();
       } catch (e) { $('mReg').disabled = false; }
@@ -2164,6 +2216,157 @@ async function openRegisterWorld(opts = {}) {
   draw();
 }
 window.renderCommunityView = renderCommunityView;
+
+// ---- the probe-gated curriculum on community / entry worlds (owner ruling
+// 2026-10-03 B; research/inverted-ghost.md §12): FAMILY rungs (FamilyTracks:
+// a built-in generator family + kind + seed, probed on fresh draws of the
+// family) or YOUR Workshop tracks (probed on held-out race seeds: SELF), and
+// the campaign's gate (CommunityCampaign.armCurriculum) on by default.
+const FT = () => RPC.addr.familyTracks;
+const FAMILIES = [
+  { f: 1, name: 'FLOW', note: 'the W1 movement families', kinds: [[0, 'TURNS · corridors + corners'], [2, 'J3 · three speed junctions'], [3, 'GOO · road vs goo junctions'], [1, 'J1 · one junction (6 layouts)'], [4, 'TRIAL · lead-in + mixed junctions']] },
+  { f: 2, name: 'SPEED', note: 'W2: boost lanes, fast vs goo', kinds: [[11, 'SBOOST · boost-lane junctions'], [12, 'SSLICK · fast vs goo'], [13, 'STRIAL · the composite']] },
+  { f: 3, name: 'HURDLE', note: 'W3: needs a kind-3 (JUMP) brain', kinds: [[14, 'HRUN · hurdle runs'], [15, 'HJUNC · hurdle junctions'], [16, 'HJOG · east jumps'], [17, 'HTRIAL2 · the composite']] },
+  { f: 4, name: 'CRATE', note: 'W4: needs a kind-3 (SHOOT) brain', kinds: [[18, 'CRUN · crate runs'], [19, 'CJUNC · crate junctions'], [20, 'CJOG · east shots'], [21, 'CTRIAL2 · the composite']] },
+  { f: 5, name: 'DELIVERY', note: 'W5: EVENT_COUNT carry worlds', kinds: [[0, 'lane ladder']] },
+  { f: 6, name: 'FARM', note: 'W6: EVENT_COUNT harvest worlds', kinds: [[0, 'field']] },
+];
+const famName = (f, k) => { const F = FAMILIES.find(x => x.f === f); const K2 = F && F.kinds.find(x => x[0] === k); return `${F ? F.name : 'F' + f}·${K2 ? K2[1].split(' ')[0] : k}`; };
+/// The campaign's measured gate (WorldBuilder.gate()): 6 probe + 8 review
+/// races at greedy nerves, each within 1.5x the draw's best time, rehearse 1
+/// in 4, NN alpha 6_250 -> 3_125 after the first graduation.
+const GATE_DEFAULT = [6, 8, 0, 4, 15000, 3125];
+/// The campaign's W1 lessons as family rungs (MEASURED, research/inverted-ghost.md §12).
+const W1_LESSON_RUNGS = [{ src: 'fam', f: 1, k: 0, seed: 16 }, { src: 'fam', f: 1, k: 2, seed: 25 }, { src: 'fam', f: 1, k: 3, seed: 9 }];
+
+function rungItemLabel(it, tracks) {
+  if (it.src === 'fam') return `🧬 ${famName(it.f, it.k)} #${it.seed}`;
+  const t = tracks.find(x => x.trackId === it.trackId);
+  return `🛠 #${it.trackId}${t ? ` · ${esc(t.name)} · par ${t.par}` : ''}`;
+}
+/// The curriculum builder: an ordered rung list (family draws and/or your
+/// Workshop tracks) + the probe-gate toggle.
+function rungBuilderHtml(prefix, tracks) {
+  return `<div class="sectionTitle" style="margin:12px 0 4px">Curriculum <span style="font-weight:600;letter-spacing:0;text-transform:none">· rungs in training order (1-12)</span></div>
+    <div id="${prefix}RList" style="display:grid;gap:4px;padding:6px;border:1px solid var(--line);border-radius:8px;min-height:30px"></div>
+    <div class="formGrid" style="margin-top:6px">
+      <label>Family<select id="${prefix}RFam">${FAMILIES.map(F => `<option value="${F.f}">${F.name} · ${F.note}</option>`).join('')}</select></label>
+      <label>Kind<select id="${prefix}RKind"></select></label>
+      <label title="Which draw of the family (0-99 recommended: the probe pools are draws 100+)">Seed<input id="${prefix}RSeed" value="0"></label>
+      <label style="justify-content:flex-end"><button class="btn cyan small" id="${prefix}RAddFam" type="button">＋ Family rung</button></label>
+      <label class="full">…or one of your Workshop tracks<div style="display:flex;gap:6px"><select id="${prefix}RWs" style="flex:1">${tracks.map(t => `<option value="${t.trackId}">#${t.trackId} · ${esc(t.name)} · par ${t.par}</option>`).join('')}</select>
+        <button class="btn ghost small" id="${prefix}RAddWs" type="button" ${tracks.length ? '' : 'disabled'}>＋ Workshop rung</button>
+        <button class="btn ghost small" id="${prefix}RW1" type="button" title="TURNS #16, J3 #25, GOO #9: the campaign's measured W1 lessons">W1 lessons preset</button></div></label>
+    </div>
+    <div style="display:flex;gap:12px;align-items:flex-start;margin-top:6px"><canvas id="${prefix}RPrev" style="border-radius:8px"></canvas><div class="rec" id="${prefix}RHint" style="font-size:12px;color:var(--ink-dim);flex:1"></div></div>
+    <label style="display:flex;gap:8px;align-items:center;flex-direction:row;margin-top:8px;font-weight:700"><input type="checkbox" id="${prefix}Gate" checked style="width:auto">
+      🎓 Probe-gated curriculum (the campaign's rules: stop before overtraining)</label>
+    <div class="formGrid"><label title="Each probe race must finish within this multiple of its draw's best time (the campaign uses 1.5)">Probe bar (× best time)<input id="${prefix}GateMult" value="1.5"></label></div>
+    <div class="rec" id="${prefix}GateHint" style="font-size:12px;color:var(--ink-dim)"></div>`;
+}
+function bindRungBuilder(prefix, tracks) {
+  const items = [];
+  const kinds = () => { const F = FAMILIES.find(x => x.f === Number($(prefix + 'RFam').value)); $(prefix + 'RKind').innerHTML = F.kinds.map(k => `<option value="${k[0]}">${k[1]}</option>`).join(''); };
+  const preview = async (it) => {
+    const cv = $(prefix + 'RPrev'); if (!cv) return;
+    if (it && it.src === 'fam' && await ensureEngine() && ENGINE.worldMaze) {
+      const g = it.f <= 4 ? ENGINE.worldMaze.flowTiles(it.k, it.seed) : ENGINE.worldMaze.familyGen(it.f, it.seed >>> 0);
+      drawTilesTo(cv, g.w, g.h, Array.from(g.tiles), 150, 150);
+    } else { cv.width = 0; cv.height = 0; }
+  };
+  const draw = () => {
+    $(prefix + 'RList').innerHTML = items.length ? items.map((it, i) => `<div style="display:flex;gap:6px;align-items:center;font-size:12.5px;font-weight:700">
+        <span style="min-width:28px">R${i + 1}</span><span style="flex:1">${rungItemLabel(it, tracks)}</span>
+        <span class="chipTag ${it.src === 'fam' ? 'cy' : ''}" title="${it.src === 'fam' ? 'probed on FRESH draws of its family (the canonical pool, never trained)' : 'probed on HELD-OUT race seeds of the track itself'}">${it.src === 'fam' ? 'fresh-draw probe' : 'held-out seeds'}</span>
+        <button class="btn ghost small" data-rup="${i}" type="button" ${i ? '' : 'disabled'}>↑</button><button class="btn ghost small" data-rdel="${i}" type="button">✕</button></div>`).join('')
+      : '<span class="rec" style="font-size:12px;color:var(--ink-dim)">no rungs yet: add family rungs (recommended) or your Workshop tracks</span>';
+    $(prefix + 'RList').querySelectorAll('[data-rup]').forEach(b => b.onclick = () => { const i = Number(b.dataset.rup); [items[i - 1], items[i]] = [items[i], items[i - 1]]; draw(); });
+    $(prefix + 'RList').querySelectorAll('[data-rdel]').forEach(b => b.onclick = () => { items.splice(Number(b.dataset.rdel), 1); draw(); });
+    const g = $(prefix + 'Gate').checked, nf = items.filter(x => x.src === 'fam').length;
+    $(prefix + 'GateMult').disabled = !g;
+    $(prefix + 'RHint').innerHTML = nf ? `🧬 ${nf} family ${nf === 1 ? 'rung' : 'rungs'}: public draws (anyone may use them; no Workshop publishing). Registering creates each draw once on chain.` : 'Family rungs are the recommended source: their probes race fresh, never-trained draws of the same family.';
+    $(prefix + 'GateHint').innerHTML = g ? `Each rung <b>graduates</b> on a 🔬 probe (${GATE_DEFAULT[0]} eval races + ${GATE_DEFAULT[1]} review races on earlier rungs), then <b>locks</b> against training; a rung trains at most 16 races between probes; graduated rungs are <b>rehearsed</b> 1 race in ${GATE_DEFAULT[3]} at half the NN alpha; the trial opens once every rung graduated. Set once, at creation.`
+      : '<b style="color:var(--amber)">Ungated:</b> players may train any rung any number of times (full TD): they must find the stopping point themselves (NN buds overtrain and forget earlier rungs: §12 measured 3-7% of ungated buds keep every lesson vs 96% gated).';
+  };
+  $(prefix + 'RFam').onchange = () => { kinds(); };
+  kinds();
+  $(prefix + 'RAddFam').onclick = () => {
+    if (items.length >= 12) return;
+    const it = { src: 'fam', f: Number($(prefix + 'RFam').value), k: Number($(prefix + 'RKind').value), seed: (Number($(prefix + 'RSeed').value) || 0) >>> 0 };
+    items.push(it); draw(); preview(it);
+  };
+  $(prefix + 'RAddWs').onclick = () => { if (items.length >= 12) return; const id = Number($(prefix + 'RWs').value); if (id || id === 0) { items.push({ src: 'ws', trackId: id }); draw(); preview(null); } };
+  $(prefix + 'RW1').onclick = () => { for (const it of W1_LESSON_RUNGS) if (items.length < 12) items.push(Object.assign({}, it)); draw(); preview(items[items.length - 1]); };
+  $(prefix + 'Gate').onchange = draw;
+  draw();
+  return {
+    items,
+    gate: () => ($(prefix + 'Gate').checked ? [GATE_DEFAULT[0], GATE_DEFAULT[1], GATE_DEFAULT[2], GATE_DEFAULT[3], Math.round((Number($(prefix + 'GateMult').value) || 1.5) * 10000), GATE_DEFAULT[5]] : null),
+  };
+}
+/// Family rungs -> on-chain track ids (FamilyTracks.draw: registered once,
+/// cached; a draw that exists is just read).
+async function materializeRungs(items) {
+  const ids = [];
+  for (const it of items) {
+    if (it.src === 'ws') { ids.push(it.trackId); continue; }
+    let r = await rcall(FT(), XSEL.ftDrawIdOf, ['uint8', 'uint8', 'uint32'], [it.f, it.k, it.seed], ['bool', 'uint256']);
+    if (!r[0]) {
+      await sendTx('draw', XSEL.ftDraw, ['uint8', 'uint8', 'uint32'], [it.f, it.k, it.seed], FT());
+      r = await rcall(FT(), XSEL.ftDrawIdOf, ['uint8', 'uint8', 'uint32'], [it.f, it.k, it.seed], ['bool', 'uint256']);
+    }
+    ids.push(Number(r[1]));
+  }
+  return ids;
+}
+/// Arm the gate on a world just registered: build each family's canonical
+/// probe pool if nobody has yet (FamilyTracks.buildPool), then
+/// CommunityCampaign.armCurriculum (creator, set once, before any training).
+async function armGate(worldId, items, gate) {
+  if (!gate) return;
+  const fams = items.map(it => (it.src === 'fam' ? (it.f << 8) | it.k : 0));
+  for (const it of items) {
+    if (it.src !== 'fam') continue;
+    const pool = await call1(FT(), XSEL.ftPoolOf, ['uint8', 'uint8'], [it.f, it.k], 'uint256[]').catch(() => []);
+    if (!pool.length) await sendTx('buildPool', XSEL.ftBuildPool, ['uint8', 'uint8'], [it.f, it.k], FT());
+  }
+  await sendTx('armCurriculum', XSEL.ccArm, ['uint32', 'uint16[]', GATE_T], [worldId, fams, gate], CC());
+}
+/// Run a community bud's rung PROBE (eval only): the Probe event carries every
+/// race's steps and bar (the same event as WorldCampaign's).
+async function commProbe(w, slot, btn) {
+  const b = w.buds[slot], rung = commRung(w, b);
+  if (btn) { btn.disabled = true; btn.textContent = '⏳'; }
+  let rec;
+  try { rec = await sendTx('probe', XSEL.ccProbe, ['uint32', 'uint8', 'uint256'], [w.id, slot, rung], CC()); }
+  catch (e) { if (btn) { btn.disabled = false; btn.textContent = '🔬 Probe'; } return; }
+  const lg = receiptLogs(rec, TOPIC.probe)[0];
+  const a = lg ? logArgs(lg, ['uint8', 'uint256', 'bool', 'bool', 'uint16[]', 'uint16[]']) : [slot, rung, false, false, [], []];
+  const passed = !!a[2], grad = !!a[3], steps = (a[4] || []).map(Number), bars = (a[5] || []).map(Number);
+  const ev = w.mode && w.mode.winCondition === 2;
+  if (grad) SND.fanfare(); else if (passed) SND.chime(); else SND.sad();
+  CAMP.clast = { text: `🔬 Probe R${rung + 1}: ${passed ? (grad ? '<b style="color:var(--mint)">🎓 GRADUATED</b>' : '<b style="color:var(--mint)">passed</b>') : '<b style="color:var(--coral)">not yet</b>'} (${steps.length} races)`, replay: true, track: w.rungs[rung], slot };
+  const nCur = w.gate.probeRaces;
+  const rows = steps.map((st, i) => `<tr><td>${i < nCur ? `R${rung + 1} ${w.selfMask & (1 << rung) ? 'held-out seed' : 'fresh draw'}` : 'review'}</td><td>${ev ? st : st ? st : 'DNF / over'}</td><td>${ev ? '≥' : '≤'} ${bars[i]}</td><td>${(ev ? st >= bars[i] : st && st <= bars[i]) ? '✅' : '❌'}</td></tr>`).join('');
+  const allDone = grad && w.rungs.every((_, i) => i === rung || ((b.graduated >> i) & 1));
+  showModal(`<h2>🔬 Probe · C${w.id}·S${slot + 1} · R${rung + 1}</h2>
+    <div class="sub">Eval-only races (never trained) on ${w.selfMask & (1 << rung) ? 'the rung track with held-out race seeds' : 'fresh draws of the rung\'s family'}, then review races on the rungs it already graduated. Every race must ${ev ? `score at least ${w.gate.probeMult} events` : `finish within ${(w.gate.probeMult / 10000).toFixed(2)}× that draw's best time`}; the probe stops at the first miss.</div>
+    <table class="probeTbl" style="width:100%;margin-top:8px;font-size:12.5px"><tr><th>race</th><th>${ev ? 'events' : 'steps'}</th><th>bar</th><th></th></tr>${rows}</table>
+    <div class="rewardLine" style="margin-top:8px"><span>Result</span><b style="color:${passed ? 'var(--mint)' : 'var(--coral)'}">${grad ? `🎓 R${rung + 1} graduated: locked, ${rung + 1 < w.rungs.length ? `R${rung + 2} opens` : 'the curriculum is complete'}` : passed ? 'passed (already graduated: no change)' : 'not yet: keep training this rung (or rebirth a stuck bud)'}</b></div>
+    ${allDone ? `<div class="sub" style="margin-top:8px;color:var(--amber)"><b>🎓 Every rung graduated. ${w.parent ? 'Take on the ghost!' : 'Try the Trial!'}</b></div>` : ''}
+    <div class="modalBtns"><button class="btn mint" id="mCancel">${allDone ? 'To the trial' : 'Back to training'}</button></div>`);
+  $('mCancel').onclick = closeModal;
+  await renderCommunityView($('worldsBody'));
+}
+/// The rung a community bud trains / probes now: gated -> its lowest open rung;
+/// ungated -> the picked rung.
+function commRung(w, b) {
+  const picked = (CAMP.crung && CAMP.crung[w.id]) || 0;
+  if (!w.gate || !b) return picked;
+  if (rungStatus(b, picked) === 'open') return picked;
+  for (let i = 0; i < w.rungs.length; i++) if (rungStatus(b, i) === 'open') return i;
+  return picked;
+}
 
 // ============================================================ Inverted Ghost
 // research/inverted-ghost.md: a world's creator posts only the TRIAL side (an
@@ -2194,11 +2397,10 @@ function trialCfgTuple(maxTicks, m) {
     m.harvestReward, !!m.harvestTeam, m.ripenTicks, ev ? 2 : 0, ev ? m.winEventClass : 0, ev ? !!m.winEventTeam : false,
     false, !!m.carryEnabled, m.deliverReward, !!m.deliverTeam, false];
 }
-/// Entry registration WITH its own dailies (owner ruling 2026-09-28: an IG
-/// entry's author chooses DailiesTerms at entry creation — maze, ghost, pot —
-/// like any world; disabled terms = no dailies).
-async function submitEntryWorld(openId, rungs, name, dailies) {
-  return sendTx('registerEntryWorldFull', XSEL.wrRegisterEntryFull, ['uint32', 'uint256[]', 'string', DAILIES_T], [openId, rungs, name, dailies || NO_DAILIES()], WR());
+/// Entry registration (owner ruling 2026-10-03: an entry is a track cohort for
+/// beating the IG, with no dailies of its own; its dailies world is the IG).
+async function submitEntryWorld(openId, rungs, name) {
+  return sendTx('registerEntryWorld', XSEL.wrRegisterEntry, ['uint32', 'uint256[]', 'string'], [openId, rungs, name], WR());
 }
 async function loadIG() {
   if (!IG()) return null;
@@ -2277,7 +2479,7 @@ async function renderIGView(body) {
         <div class="stat" style="text-align:right"><span class="k">Pot</span><span class="v" style="color:var(--mint)">${g.posted ? fmtAsset(g.feeAsset, g.pot) : '—'}</span>
           <span class="rec" style="font-size:11px;color:var(--ink-dim)">${g.posted ? `bud fee ${fmtAsset(g.feeAsset, g.feeAmount)} · owner ${(g.ownerFeeBps / 100).toFixed(1)}%` : ''}</span></div>
       </div>
-      ${g.winnerEntry ? `<div class="sub" style="margin-top:8px">🏆 Won by entry <b>#${g.winnerEntry}</b> (${isMe(g.winnerPlayer) ? 'you' : shortAddr(g.winnerPlayer)}) in <b>${g.winnerRaces}</b> training races. The pot paid 50/50 to the curriculum author and the certifying player; from now on buds into an entry pay only that entry's own dailies terms.</div>` : ''}
+      ${g.winnerEntry ? `<div class="sub" style="margin-top:8px">🏆 Won by entry <b>#${g.winnerEntry}</b> (${isMe(g.winnerPlayer) ? 'you' : shortAddr(g.winnerPlayer)}) in <b>${g.winnerRaces}</b> training races. The pot paid 50/50 to the curriculum author and the certifying player; from now on every entry bud pays ${w.dailies && w.dailies.enabled ? 'this challenge daily\'s bud fee (into its pot)' : 'only the poster\'s owner share of the ghost fee'}.</div>` : ''}
       <div class="modalBtns" style="justify-content:flex-start;flex-wrap:wrap;gap:6px;margin-top:10px">
         ${mine && !g.posted ? `<button class="btn mint small" data-igpost="${w.id}">👻 Post the ghost…</button>` : ''}
         ${g.posted && g.live ? `<button class="btn cyan small" data-igentry="${w.id}">📜 Submit an entry curriculum…</button>` : ''}
@@ -2294,8 +2496,8 @@ async function renderIGView(body) {
   body.innerHTML = `
     <div class="sub" style="border-left:3px solid var(--violet);padding-left:10px;margin-bottom:10px;font-size:13px;color:var(--ink-dim);line-height:1.5">
       👻 <b style="color:var(--ink)">Inverted Ghost.</b> Post a boss (the trial + a ghost), and players compete on <b>curriculum design</b>: each entry is a set of rungs
-      that raise buds to beat your ghost. Buds into enrolled entries pay your fee (your owner share + the pot). The first <b>fresh-lineage</b> bud to certify wins the pot,
-      split 50/50 between the curriculum's author and the player. No deadline.</div>
+      that raise buds to beat your ghost. Entries are track cohorts with <b>no dailies of their own</b>: every bud into any entry pays your fee (your owner share + the winner pot; after the win, your challenge daily). The first <b>fresh-lineage</b> bud of an enrolled entry to certify wins the pot,
+      split 50/50 between the curriculum's author and the player. No deadline. Entry authors can arm the <b>🎓 probe-gated curriculum</b> (the campaign's anti-overtraining rules) on their entry.</div>
     <div class="modalBtns" style="justify-content:flex-start;margin:0 0 12px"><button class="btn mint small" id="igNew">＋ Open a world for a ghost (trial only)</button></div>
     ${cards || `<div class="card" style="padding:16px"><div class="rec">No open-curriculum worlds yet.</div></div>`}`;
   $('igNew').onclick = () => openRegisterWorld({ open: true });
@@ -2303,7 +2505,7 @@ async function renderIGView(body) {
   body.querySelectorAll('[data-igentry]').forEach(b => b.onclick = () => openSubmitEntry(Number(b.dataset.igentry)));
   body.querySelectorAll('[data-igenroll]').forEach(b => b.onclick = async () => {
     b.disabled = true;
-    try { await sendTx('enroll', IGSEL.enroll, ['uint32'], [Number(b.dataset.igenroll)], IG()); SND.chime(); toast('📜 Entry enrolled: buds into it now pay the ghost\'s fee and can win the pot.'); await renderIGView(body); }
+    try { await sendTx('enroll', IGSEL.enroll, ['uint32'], [Number(b.dataset.igenroll)], IG()); SND.chime(); toast('📜 Entry enrolled: its fresh-lineage buds can now win the pot.'); await renderIGView(body); }
     catch (e) { b.disabled = false; }
   });
   body.querySelectorAll('[data-igplay]').forEach(b => b.onclick = () => { CAMP.csel = Number(b.dataset.igplay); CAMP.view = 'community'; renderWorldsBody(); });
@@ -2314,34 +2516,29 @@ async function renderIGView(body) {
   });
 }
 
-// ---- entry curriculum submission (+ its own dailies, owner ruling 2026-09-28) ----
+// ---- entry curriculum submission (+ the probe gate, owner rulings 2026-10-03) ----
 async function openSubmitEntry(openId) {
   const c = CAMP.comm, w = c.worlds.find(x => x.id === openId);
   const tracks = c.tracks.filter(t => t.trackId !== w.trial);
-  if (!tracks.length) { toast('Publish some tracks of your own first (BUILD tab): an entry is YOUR curriculum.'); return; }
   showModal(`<h2>📜 Submit a curriculum vs #${openId}</h2>
-    <div class="sub">Your entry is an ordinary world whose trial is <b>${esc(w.name)}</b>'s ghost. Pick your rungs (your own tracks, never the trial) in order.
-      Copying a rung another entry published first gets you disqualified.</div>
-    <div class="formGrid">
-      <label class="full">Entry name<input id="seName" maxlength="40" value="My Curriculum"></label>
-      <label class="full">Rungs (in the order you tick them)<div style="display:grid;gap:4px;max-height:150px;overflow:auto;padding:6px;border:1px solid var(--line);border-radius:8px">
-        ${tracks.map(t => `<label style="display:flex;gap:8px;align-items:center;flex-direction:row;font-weight:700;font-size:12.5px;color:var(--ink)"><input type="checkbox" data-se="${t.trackId}" style="width:auto"> #${t.trackId} · ${esc(t.name)} · par ${t.par}</label>`).join('')}</div></label>
-    </div>
-    ${dailiesFormHtml('se', { entry: true })}
-    <div class="rec" style="font-size:11.5px;color:var(--ink-dim);margin-top:6px">Entry dailies are YOUR choice (registerEntryWorldFull): your own pot (fundable by anyone), your owner share, your maze style and daily ghost. While the ghost is live, buds into your enrolled entry pay the ghost's fee instead; after it is won they pay these dailies terms (nothing if you choose none).</div>
+    <div class="sub">Your entry is an ordinary world whose trial is <b>${esc(w.name)}</b>'s ghost. Build its rungs in order from the <b>built-in track families</b>
+      (recommended: the gate probes them on fresh draws) and/or your own Workshop tracks (never the trial). Copying a Workshop rung another entry published first gets you disqualified; family draws are public.</div>
+    <div class="formGrid"><label class="full">Entry name<input id="seName" maxlength="40" value="My Curriculum"></label></div>
+    ${rungBuilderHtml('se', tracks)}
+    <div class="rec" style="font-size:11.5px;color:var(--ink-dim);margin-top:6px">📅 Entries have <b>no dailies of their own</b>: every bud into your entry pays the ghost's terms (the winner pot while it is live; afterwards the IG world's challenge daily). Your reward is the pot's author half if your curriculum raises the winner.</div>
     <div class="modalBtns"><button class="btn ghost" id="mCancel">Cancel</button><button class="btn mint" id="mSub" style="flex:2">Submit &amp; enroll</button></div>`);
   $('mCancel').onclick = closeModal;
-  bindDailiesForm('se', w.mode, true);
-  const order = [];
-  document.querySelectorAll('[data-se]').forEach(cb => cb.onchange = () => { const id = Number(cb.dataset.se); if (cb.checked) order.push(id); else order.splice(order.indexOf(id), 1); });
+  const rb = bindRungBuilder('se', tracks);
   $('mSub').onclick = async () => {
-    if (!order.length) { toast('Pick at least one rung.'); return; }
+    if (!rb.items.length) { toast('Add at least one rung.'); return; }
     $('mSub').disabled = true;
     try {
-      await submitEntryWorld(openId, order, $('seName').value.trim() || 'Entry', readDailies('se'));
+      const rungs = await materializeRungs(rb.items);
+      await submitEntryWorld(openId, rungs, $('seName').value.trim() || 'Entry');
       const n = await call1(WR(), XSEL.wrCount, [], [], 'uint32');
       try { await sendTx('enroll', IGSEL.enroll, ['uint32'], [n], IG()); } catch (e) {}
-      SND.fanfare(); closeModal(); toast(`📜 Entry #${n} submitted and enrolled.`);
+      await armGate(n, rb.items, rb.gate());
+      SND.fanfare(); closeModal(); toast(`📜 Entry #${n} submitted and enrolled${rb.gate() ? ' with the probe-gated curriculum' : ''}.`);
       await renderIGView($('worldsBody'));
     } catch (e) { $('mSub').disabled = false; }
   };

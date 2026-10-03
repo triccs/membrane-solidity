@@ -79,7 +79,7 @@ contract CommunityDailyV2Test is IGBase {
         bad[1] = _t(DG_BRAIN, 10_000); // the ghost tier must pay MORE than base
         bad[2] = _t(DG_BRAIN, 30_001); // <= 3x
         bad[3] = _t(DG_NONE, 20_000); // no ghost, no ghost multiple
-        bad[4] = _t(DG_WORLD, 20_000); // WORLD needs an IG ENTRY world
+        bad[4] = _t(DG_WORLD, 20_000); // WORLD needs an IG (open) world
         bad[5] = _t(DG_NONE, 0);
         bad[5].maze = DailySpecs.shooting(); // crates undeclared in this world's ModeSpec
         bad[6] = _t(DG_NONE, 0);
@@ -104,8 +104,8 @@ contract CommunityDailyV2Test is IGBase {
         assertEq(got.ghostKind, DG_BRAIN);
         assertEq(got.ghostMultBps, 20_000);
         // an open world's CHALLENGE daily (owner ruling 2026-09-29 — this used
-        // to revert): accepted WITH a maze (no rungs to fall back on); a WORLD
-        // ghost on an ENTRY world (its author's own terms) is fine too
+        // to revert): accepted WITH a maze (no rungs to fall back on); its
+        // entries carry no terms of their own and resolve to it (2026-10-03)
         uint256 bt = _publish(carol, 23);
         vm.prank(carol);
         vm.expectRevert(WorldRegistry.BadDailies.selector);
@@ -117,8 +117,9 @@ contract CommunityDailyV2Test is IGBase {
         assertTrue(reg.dailiesOf(boss).enabled, "open worlds carry challenge dailies");
         uint256 er = _publish(alice, 0);
         vm.prank(alice);
-        uint32 entry = reg.registerEntryWorldFull(boss, _one(er), "curriculum", _t(DG_WORLD, 15_000));
-        assertEq(reg.dailiesOf(entry).ghostKind, DG_WORLD);
+        uint32 entry = reg.registerEntryWorld(boss, _one(er), "curriculum");
+        assertEq(reg.dailiesWorld(entry), boss, "an entry's dailies world is its IG world");
+        assertEq(reg.dailiesOf(entry).ghostKind, DG_WORLD, "the entry reads the challenge daily's terms");
     }
 
     // ================================================== BRAIN ghost + tiers
@@ -211,13 +212,17 @@ contract CommunityDailyV2Test is IGBase {
 
     // ============================================ WORLD ghost (IG BRAIN)
 
-    /// An IG ENTRY's daily (its author's own terms + pot, registerEntryWorldFull)
-    /// races the open world's posted BRAIN ghost; a TIME_BAR IG has no car -> solo.
+    /// DG_WORLD (an IG world's challenge daily) races the IG's posted BRAIN
+    /// ghost, for a claim via ANY entry (an entry resolves to its open world;
+    /// the head-to-head claim itself: test/ChallengeDaily.t.sol); a TIME_BAR
+    /// IG has no car -> solo.
     function test_world_ghost_is_the_ig_brain_ghost() public {
         WorldRegistry.ModeSpec memory none;
+        WorldRegistry.DailiesTerms memory cd = _t(DG_WORLD, 15_000);
+        cd.maze = DailySpecs.movement();
         uint256 bt = _publish(carol, 23);
         vm.prank(carol);
-        uint32 boss = reg.registerOpenWorldFull(bt, 400, 100, 60, "boss", none, _off());
+        uint32 boss = reg.registerOpenWorldFull(bt, 400, 100, 60, "boss", none, cd);
         InvertedGhost.GhostSpec memory s = _spec(BRAIN);
         s.sourceKind = 0; // SRC_PET: an untrained brain, a beatable boss
         s.petId = petNFT.mint(carol);
@@ -225,30 +230,21 @@ contract CommunityDailyV2Test is IGBase {
         ig.postChallenge(boss, s, _terms(FEE_CDT, 0, 0));
         uint256 r = _publish(alice, 0);
         vm.prank(alice);
-        uint32 entry = reg.registerEntryWorldFull(boss, _one(r), "curriculum", _t(DG_WORLD, 15_000));
-        ig.enroll(entry);
-        assertEq(loops.dailyGhostOf(entry), ig.ghostCarIdOf(boss), "the IG's BRAIN ghost");
+        uint32 entry = reg.registerEntryWorld(boss, _one(r), "curriculum");
+        assertEq(loops.dailyGhostOf(boss), ig.ghostCarIdOf(boss), "the IG's BRAIN ghost");
+        assertEq(loops.dailyGhostOf(entry), ig.ghostCarIdOf(boss), "via any entry: the same challenge daily");
         _fund(entry);
-        uint256 pet = _pet(bob, r, 64);
-        vm.prank(bob);
-        cc.budFromPet(entry, 0, pet, 7);
-        _train(bob, entry, 0, 64);
-        vm.recordLogs();
-        vm.prank(bob);
-        (bool a, uint256 paid) = loops.claimDaily(entry, 0);
-        assertTrue(a);
-        assertTrue(_beat(), "beat the IG ghost");
-        assertEq(paid, POT * 100 / 10_000 * 15_000 / 10_000, "1.5x ghost tier from the entry's own pot");
+        assertEq(_pot(boss), POT, "a deposit via an entry funds the challenge pot");
 
         // a TIME_BAR IG posts no car: the daily is solo
         uint256 bt2 = _publish(carol, 97);
         vm.prank(carol);
-        uint32 boss2 = reg.registerOpenWorldFull(bt2, 400, 100, 60, "boss2", none, _off());
+        uint32 boss2 = reg.registerOpenWorldFull(bt2, 400, 100, 60, "boss2", none, cd);
         vm.prank(carol);
         ig.postChallenge(boss2, _spec(TIME_BAR), _terms(FEE_CDT, 0, 0));
         uint256 r2 = _publish(alice, 22);
         vm.prank(alice);
-        uint32 entry2 = reg.registerEntryWorldFull(boss2, _one(r2), "curriculum2", _t(DG_WORLD, 15_000));
+        uint32 entry2 = reg.registerEntryWorld(boss2, _one(r2), "curriculum2");
         assertEq(loops.dailyGhostOf(entry2), 0, "TIME_BAR: no ghost car");
     }
 

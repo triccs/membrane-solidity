@@ -19,6 +19,8 @@ import {CommunityLoops} from "../src/CommunityLoops.sol";
 import {ICommunityLoopsHook} from "../src/CommunityCampaign.sol";
 import {InvertedGhost, IIGRegistry, IIGPublisher, IIGTracks, IIGPetNFT, IIGBuds} from "../src/InvertedGhost.sol";
 import {TrackData} from "../script/TrackData.sol";
+import {FamilyTracks} from "../src/FamilyTracks.sol";
+import {IFamilyDraws} from "../src/WorldRegistry.sol";
 
 /// Shared harness: REAL TrackManager / QRaceEngine / Workshop / WorldRegistry /
 /// PetNFT / Bytes — no mocks stand in for any contract the flows touch
@@ -36,6 +38,7 @@ abstract contract CommunityBase is Test {
     CommunityCampaign cc;
     InvertedGhost ig;
     CommunityLoops loops;
+    FamilyTracks fam; // the built-in track families (family rungs + probe pools)
 
     address alice = address(0xA11CE); // world / entry author
     address bob = address(0xB0B);     // player
@@ -53,6 +56,9 @@ abstract contract CommunityBase is Test {
         shop = new Workshop(tm, engine, IPocketGP(address(0)), bytesTok, IPetLens(address(0)));
         tm.setAuthor(address(shop), true);
         reg = new WorldRegistry(shop, IERC20(address(0)), address(0));
+        fam = new FamilyTracks(tm); // production wiring (script/DeployStack.sol)
+        tm.setAuthor(address(fam), true);
+        reg.setFamilyTracks(IFamilyDraws(address(fam)));
         cc = new CommunityCampaign(
             engine,
             IWorldRegistryRead(address(reg)),

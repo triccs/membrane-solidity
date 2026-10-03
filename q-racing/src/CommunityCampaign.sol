@@ -2,8 +2,10 @@
 pragma solidity ^0.8.26;
 
 import {QRaceEngine} from "./QRaceEngine.sol";
-import {WorldRegistry} from "./WorldRegistry.sol";
+import {WorldRegistry, MS_WIN_EVENT_COUNT} from "./WorldRegistry.sol";
 import {CampaignLib} from "./CampaignLib.sol";
+import {CurriculumLib} from "./CurriculumLib.sol";
+import {TrackManager} from "./TrackManager.sol";
 
 /// The WorldRegistry read surface a campaign runner needs (src/WorldRegistry.sol).
 interface IWorldRegistryRead {
@@ -63,6 +65,16 @@ interface ICommunityLoopsHook {
     function onBud(uint32 worldId, address player) external;
 }
 
+/// The registry's FamilyTracks link (WorldRegistry.familyTracks, set-once) and
+/// the canonical family probe pools it serves (src/FamilyTracks.sol).
+interface IRegistryFamilies {
+    function familyTracks() external view returns (address);
+}
+
+interface IFamilyPools {
+    function poolOf(uint8 family, uint8 kind) external view returns (uint256[] memory);
+}
+
 /// @title CommunityCampaign — the play surface for permissionless WorldRegistry worlds
 /// @notice The consumer WorldRegistry's header anticipated: the evolution-tree
 ///         loop WorldCampaign runs for owner-registered worlds (bud -> raise on
@@ -91,17 +103,20 @@ interface ICommunityLoopsHook {
 ///     wired to community worlds (e.g. a registry-aware WorldLoops daily), that
 ///     surface MUST bring its own sybil gate — free buds here are unlimited. <<<
 ///     CREATOR-CHOSEN exceptions, all paid in CDT or BYTES, all NON-minting
-///     (they only move budders' own fees around; owner rulings 2026-09-28):
-///       - an Inverted-Ghost world while its challenge is LIVE: a bud into an
-///         ENROLLED entry pays the poster's IG fee (winner pot + owner share;
+///     (they only move budders' own fees around; owner rulings 2026-09-28,
+///     2026-10-03 — IG entries are track cohorts with no dailies of their own,
+///     so every entry's bud fee goes to the overarching IG world):
+///       - an Inverted-Ghost world while its challenge is LIVE: a bud into ANY
+///         entry pays the poster's IG fee (winner pot + owner share;
 ///         InvertedGhost.onBud);
-///       - any world whose creator chose DAILIES at creation
-///         (WorldRegistry.DailiesTerms; an IG ENTRY's own terms, chosen by its
-///         author — every bud into it after the IG is won, and any bud into
-///         an un-enrolled entry): the dailies bud fee (owner share + the
-///         world's dailies pot; CommunityLoops.onBud). Dailies pay ONLY from
-///         that pot (bud fees + permissionless deposits) — never minted BYTES;
-///       - a WON IG entry without dailies: nothing extra (free).
+///       - a WON IG whose poster chose dailies at creation: the IG world's
+///         CHALLENGE-DAILY bud fee (owner share to the poster + the challenge
+///         pot; CommunityLoops.onBud — registry.dailiesWorld(entry) is the open
+///         world); without dailies, only the poster's owner share of the IG fee;
+///       - a NORMAL world whose creator chose DAILIES at creation
+///         (WorldRegistry.DailiesTerms): the dailies bud fee (owner share + the
+///         world's dailies pot). Dailies pay ONLY from that pot (bud fees +
+///         permissionless deposits) — never minted BYTES.
 ///
 /// BUD carIds live in their OWN keccak domain ("CC.bud") — disjoint by
 /// construction (2^-224) from WorldCampaign "WC.bud", the retired GhostChallenge "GC.bud",
@@ -124,6 +139,29 @@ interface ICommunityLoopsHook {
 ///     blockhash) because a prize pot may ride on it. The bud is frozen (no
 ///     train / delete / rebirth) while a ghost trial is pending, so the seed is
 ///     unknowable when the brain is fixed.
+///
+/// THE PROBE-GATED CURRICULUM (owner ruling 2026-10-03 B; research/inverted-
+/// ghost.md §12): the campaign's anti-overtraining set (WorldCampaign's gate,
+/// research/campaign-trials.md §3-§6), opt-in per community / entry world by
+/// its CREATOR via armCurriculum — set once, before any training race in the
+/// world, so the rules never change under players. Every rung declares its
+/// PROBE SOURCE: a built-in track FAMILY (family << 8 | kind, src/FamilyTracks.
+/// sol — the probe races FRESH draws of the family's canonical pool; a draw
+/// whose tiles equal any rung is dropped — CurriculumLib's tile guard), or SELF (0: a fixed
+/// Workshop track probed on HELD-OUT race seeds, at >= production nerves).
+/// Then, exactly as on a gated campaign world:
+///   - a rung GRADUATES on a probe: probeRaces eval races, each within
+///     probeMultBps x the draw's optimal time (EVENT_COUNT worlds: >= that many
+///     events), plus reviewRaces over the graduated rungs' pools;
+///   - a graduated rung is LOCKED (RungGraduated); rungs graduate in order
+///     (RungLocked);
+///   - the STOP RULE: at most PROBE_DUE races on a rung between probes of it,
+///     and a rung is probed before switching rungs (ProbeDue);
+///   - REHEARSAL: once a rung graduated, 1 training race in rehearseEvery
+///     replays a graduated rung; NN alpha drops to alphaAfterPpm;
+///   - the Trial (solo or ghost) is LOCKED until every rung graduated.
+/// An ungated world (no armCurriculum) trains exactly as before (any rung, any
+/// count, full TD — byte-exact).
 ///
 /// RULES PIN: a world pins a rules-module version in its ModeSpec
 /// (ModeSpec.rulesVersion, 0 == v1; entry worlds inherit the open world's).
@@ -154,6 +192,13 @@ contract CommunityCampaign {
     uint32 public constant GHOST_WINS_NEEDED = 8;
     /// Blocks between commitGhostTrial and the seed block (WorldLoops/PocketGP 4).
     uint64 public constant GHOST_TRIAL_DELAY = 4;
+    /// THE STOP RULE (== WorldCampaign.PROBE_DUE): on a gated world a rung
+    /// trains at most PROBE_DUE races between probes of it.
+    uint16 public constant PROBE_DUE = 16;
+    /// A SELF rung's probe (held-out seeds on the rung track itself) runs at no
+    /// less than production nerves (eps 4) so its held-out seeds yield varied
+    /// runs (a greedy probe of one fixed track is a single deterministic run).
+    uint8 public constant SELF_PROBE_EPS = 4;
 
     // --- wiring -------------------------------------------------------------
     QRaceEngine public immutable engine;
@@ -175,7 +220,34 @@ contract CommunityCampaign {
         uint32 walk;      // per-bud training seed base
         uint64 targetBlock; // ghost trial seed block
         uint256 parentCarId; // provenance: the brain this bud was self-crossed from
+        // ---- the probe gate (gated worlds; all zero elsewhere) ----
+        uint64 graduated;  // bit i == rung i passed its probe (locked)
+        uint32 probes;     // probe attempts (rotates draws per attempt)
+        uint16 sinceProbe; // races on lastRung since its last probe (the stop rule)
+        uint8 lastRung;
     }
+
+    /// The curriculum gate (same fields and semantics as WorldCampaign.Gate).
+    struct Gate {
+        uint8 probeRaces;     // current-rung probe races (0 == ungated world)
+        uint8 reviewRaces;    // review races over the graduated rungs' pools
+        uint8 probeEps;       // probe nerves (0 == greedy; SELF rungs >= SELF_PROBE_EPS)
+        uint8 rehearseEvery;  // 1 training race in N rehearses a graduated rung (0 == off)
+        uint16 probeMultBps;  // racing: per-race multiple of the draw's optimal time; EVENT_COUNT: per-race event minimum
+        uint32 alphaAfterPpm; // NN alpha once a rung graduated (0 == unchanged; <= NN_ALPHA_PPM)
+    }
+
+    struct Curriculum {
+        Gate gate;
+        uint64 all;      // every rung (the graduated mask that opens the Trial)
+        uint64 selfMask; // bit i == rung i is a SELF rung (held-out seeds on its own track)
+    }
+
+    mapping(uint32 => Curriculum) internal curricula;
+    /// worldId => rung => probe pool (packed trackId << 16 | optimalTicks)
+    mapping(uint32 => mapping(uint256 => uint256[])) internal probePool;
+    /// worldId => per-rung probe source (family << 8 | kind; 0 == SELF)
+    mapping(uint32 => uint16[]) internal rungFamilies;
 
     mapping(address => mapping(uint32 => Bud[SLOTS])) internal buds;
     /// Per-slot budding generation (bumped on every _bud, never cleared) — the
@@ -217,6 +289,15 @@ contract CommunityCampaign {
     error NotDeployer();
     error AlreadySet();
     error Reentrant();
+    error NotCreator();     // armCurriculum: the world's creator only
+    error WorldInPlay();    // armCurriculum: the world already trained (rules never change under players)
+    error BadGate();
+    error NoPool(uint16 family); // the family's canonical probe pool is not built (FamilyTracks.buildPool)
+    error NotGated();
+    error RungLocked();     // an earlier rung has not graduated yet
+    error RungGraduated();  // graduated rungs never train again (stop before overfitting)
+    error ProbeDue();       // the stop rule: PROBE_DUE races since the rung's last probe / probe before switching
+    error TrialLocked();    // gated world: a rung has not graduated
 
     // --- events -------------------------------------------------------------
     event InvertedGhostSet(address ig);
@@ -231,6 +312,17 @@ contract CommunityCampaign {
     event GhostTrialRearmed(address indexed player, uint32 indexed worldId, uint8 slot, uint64 targetBlock);
     event GhostTrial(
         address indexed player, uint32 indexed worldId, uint8 slot, uint32 attempt, uint32 wins, uint32 meanX10, bool certified
+    );
+    event CurriculumArmed(uint32 indexed worldId, uint256 rungs, uint8 probeRaces, uint8 reviewRaces);
+    event Probe(
+        address indexed player,
+        uint32 indexed worldId,
+        uint8 slot,
+        uint256 rung,
+        bool passed,
+        bool graduated,
+        uint16[] steps,
+        uint16[] bars
     );
 
     constructor(
@@ -350,6 +442,10 @@ contract CommunityCampaign {
         b.walk = seed;
         b.targetBlock = 0;
         b.parentCarId = parentCarId;
+        b.graduated = 0;
+        b.probes = 0;
+        b.sinceProbe = 0;
+        b.lastRung = 0;
         emit Budded(msg.sender, worldId, slot, childId, parentCarId, rebirth, fromPet);
     }
 
@@ -376,20 +472,253 @@ contract CommunityCampaign {
         if (b.pending) revert BudPending();
         (, uint256[] memory rungs,,,,,,) = registry.worldSpec(worldId);
         if (rungIdx >= rungs.length) revert BadWorld();
-        uint256 trk = rungs[rungIdx];
+        Gate memory g = curricula[worldId].gate;
+        if (g.probeRaces != 0) {
+            // THE GATE: a graduated rung is locked; rungs graduate in order
+            if ((b.graduated >> rungIdx) & 1 == 1) revert RungGraduated();
+            uint64 pre = uint64((uint256(1) << rungIdx) - 1);
+            if (b.graduated & pre != pre) revert RungLocked();
+            // THE STOP RULE: probe the rung every PROBE_DUE races (and probe
+            // it before switching rungs: no rung trains unprobed)
+            uint16 since = b.sinceProbe;
+            if ((since != 0 && b.lastRung != rungIdx) || since + n > PROBE_DUE) revert ProbeDue();
+            b.sinceProbe = since + uint16(n);
+            b.lastRung = uint8(rungIdx);
+        }
         WorldRegistry.ModeSpec memory m = _mode(worldId);
 
-        uint256 id = budCarId(msg.sender, worldId, slot);
-        uint8 kind = engine.brainKind(id);
-        uint16 v = CampaignLib.rulesOf(m);
         uint256[] memory ids = new uint256[](1);
-        ids[0] = id;
-        for (uint32 s; s < n; s++) {
-            CampaignLib.race(engine, v, msg.sender, ids, trk, CampaignLib.trainCfg(b.races + s, b.walk, kind, m));
-        }
+        ids[0] = budCarId(msg.sender, worldId, slot);
+        uint8 kind = engine.brainKind(ids[0]);
+        for (uint32 s; s < n; s++) _trainRace(b, g, rungs, rungIdx, b.races + s, kind, m, ids);
         b.races += n;
         worldTrainingRaces[worldId] += n;
-        emit Trained(msg.sender, worldId, slot, trk, n, b.races);
+        emit Trained(msg.sender, worldId, slot, rungs[rungIdx], n, b.races);
+    }
+
+    /// One training race (lifetime index `life`): the rung's track, or — once
+    /// a rung graduated on a gated world — 1 race in rehearseEvery on a
+    /// graduated rung (round-robin) at the dropped NN alpha. An ungated world
+    /// never graduates a rung, so its races are the legacy cfg byte-exact.
+    function _trainRace(
+        Bud storage b,
+        Gate memory g,
+        uint256[] memory rungs,
+        uint256 rungIdx,
+        uint32 life,
+        uint8 kind,
+        WorldRegistry.ModeSpec memory m,
+        uint256[] memory ids
+    ) internal {
+        QRaceEngine.RaceCfg memory cfg = CampaignLib.trainCfg(life, b.walk, kind, m);
+        uint256 trk = rungs[rungIdx];
+        uint64 graduated = b.graduated;
+        if (graduated != 0) {
+            uint8 every = g.rehearseEvery;
+            if (every != 0 && life % every == every - 1) {
+                trk = rungs[_kthBit(graduated, (life / every) % _popcount(graduated))];
+            }
+            if (kind != 0 && g.alphaAfterPpm != 0) cfg.alphaPpm = g.alphaAfterPpm;
+        }
+        CampaignLib.race(engine, CampaignLib.rulesOf(m), msg.sender, ids, trk, cfg);
+    }
+
+    // ------------------------------------------------------- curriculum gate
+    /// ARM THE PROBE GATE on a community / entry world (its CREATOR, set once,
+    /// before any training race in the world). `families[i]` is rung i's probe
+    /// source: family << 8 | kind (a FamilyTracks family whose canonical pool
+    /// must already be built — FamilyTracks.buildPool; pool draws whose tiles
+    /// equal any rung are dropped, the rest packed with their optimal time by
+    /// CurriculumLib), or 0 == SELF (held-out seeds on the rung track itself).
+    /// `g` is bounded like WorldCampaign.setCurriculum (probeRaces 1..16,
+    /// reviewRaces <= 16, probeMultBps >= 1.00x racing / >= 1 event) plus probe
+    /// nerves <= 100 and alphaAfterPpm <= the youth NN alpha. The campaign's
+    /// measured gate is probeRaces 6, reviewRaces 8, probeEps 0, rehearseEvery
+    /// 4, probeMultBps 15_000, alphaAfterPpm 3_125 (WorldBuilder.gate()).
+    function armCurriculum(uint32 worldId, uint16[] calldata families, Gate calldata g) external {
+        _playable(worldId);
+        (address creator, uint256[] memory rungs,,,,,,) = registry.worldSpec(worldId);
+        if (msg.sender != creator) revert NotCreator();
+        Curriculum storage cu = curricula[worldId];
+        if (cu.gate.probeRaces != 0) revert AlreadySet();
+        if (worldTrainingRaces[worldId] != 0) revert WorldInPlay();
+        uint256 n = rungs.length;
+        bool ev = _mode(worldId).winCondition == MS_WIN_EVENT_COUNT;
+        if (
+            families.length != n || n > 64 || g.probeRaces == 0 || g.probeRaces > 16 || g.reviewRaces > 16
+                || g.probeEps > 100 || g.probeMultBps < (ev ? 1 : 10_000) || g.alphaAfterPpm > CampaignLib.NN_ALPHA_PPM
+        ) revert BadGate();
+        TrackManager tm = engine.trackManager();
+        bytes32[] memory trained = CurriculumLib.tileHashes(tm, rungs);
+        uint64 selfMask;
+        for (uint256 i; i < n; i++) {
+            uint16 f = families[i];
+            if (f == 0) {
+                // SELF: the rung track itself, packed with its optimal time
+                selfMask |= uint64(1) << i;
+                uint256[] memory one = new uint256[](1);
+                one[0] = rungs[i];
+                CurriculumLib.storePool(probePool[worldId][i], tm, one, new bytes32[](0), ev);
+            } else {
+                address ft = IRegistryFamilies(address(registry)).familyTracks();
+                uint256[] memory ids = ft == address(0) ? new uint256[](0) : IFamilyPools(ft).poolOf(uint8(f >> 8), uint8(f));
+                // THE TILE GUARD (CurriculumLib): a probe never re-runs trained
+                // content — the canonical pool's draws whose tiles equal a rung
+                // are dropped (the campaign's distinctPool excludes them too)
+                bytes32[] memory hs = CurriculumLib.tileHashes(tm, ids);
+                uint256 m;
+                for (uint256 j; j < ids.length; j++) {
+                    bool dup;
+                    for (uint256 t; t < n && !dup; t++) dup = hs[j] == trained[t];
+                    if (!dup) ids[m++] = ids[j];
+                }
+                if (m == 0) revert NoPool(f);
+                assembly ("memory-safe") {
+                    mstore(ids, m)
+                }
+                CurriculumLib.storePool(probePool[worldId][i], tm, ids, new bytes32[](0), ev);
+            }
+        }
+        rungFamilies[worldId] = families;
+        cu.gate = g;
+        cu.all = uint64((uint256(1) << n) - 1);
+        cu.selfMask = selfMask;
+        emit CurriculumArmed(worldId, n, g.probeRaces, g.reviewRaces);
+    }
+
+    /// Per-probe context, held in memory (keeps the via_ir stack shallow).
+    struct ProbeCtx {
+        uint256[] ids;
+        uint8 kind;
+        bool ev;
+        uint16 v;
+        uint16 maxTicks;
+        uint64 selfMask;
+        uint32 seedBase;
+        WorldRegistry.ModeSpec mode;
+    }
+
+    /// A rung's PROBE — eval only (weights untouched), WorldCampaign.probe's
+    /// protocol: probeRaces races on the rung's pool (consecutive draws from a
+    /// per-attempt offset), then reviewRaces over the OTHER graduated rungs'
+    /// pools (round-robin), every race within ceil(draw optimal * probeMultBps
+    /// / 1e4) (racing: the race is capped at its bar — same verdict, less gas)
+    /// or with >= probeMultBps events (EVENT_COUNT). Stops at the first miss.
+    /// Passing the next rung of an uncertified bud GRADUATES (locks) it. Free
+    /// beyond gas; never trains. `steps[i]` 0 == DNF / over the bar.
+    function probe(uint32 worldId, uint8 slot, uint256 rungIdx)
+        external
+        returns (bool passed, bool graduated, uint16[] memory steps, uint16[] memory bars)
+    {
+        if (slot >= SLOTS) revert BadSlot();
+        Bud storage b = buds[msg.sender][worldId][slot];
+        if (!b.exists) revert NoBud();
+        if (b.pending) revert BudPending();
+        Curriculum storage cu = curricula[worldId];
+        Gate memory g = cu.gate;
+        if (g.probeRaces == 0) revert NotGated();
+        if (rungIdx >= 64 || (cu.all >> rungIdx) & 1 == 0) revert BadWorld();
+        ProbeCtx memory c;
+        unchecked {
+            c.seedBase = uint32(uint256(keccak256(abi.encodePacked("CC.probe", msg.sender, worldId, slot, rungIdx, b.probes))));
+        }
+        b.probes++;
+        if (b.lastRung == rungIdx) b.sinceProbe = 0; // the stop rule: the rung was probed
+        uint64 others = b.graduated & ~uint64(1 << rungIdx);
+        uint256 cnt = _popcount(others);
+        uint256 total = g.probeRaces + (cnt == 0 ? 0 : g.reviewRaces);
+        steps = new uint16[](total);
+        bars = new uint16[](total);
+        c.ids = new uint256[](1);
+        c.ids[0] = budCarId(msg.sender, worldId, slot);
+        c.kind = engine.brainKind(c.ids[0]);
+        c.mode = _mode(worldId);
+        c.ev = c.mode.winCondition == MS_WIN_EVENT_COUNT;
+        c.v = CampaignLib.rulesOf(c.mode);
+        (,,,,, c.maxTicks,,) = registry.worldSpec(worldId);
+        c.selfMask = cu.selfMask;
+        passed = true;
+        uint256 done;
+        for (uint256 k; k < total && passed; k++) {
+            (steps[k], bars[k], passed) = _probeRace(worldId, rungIdx, g, others, cnt, k, c);
+            done = k + 1;
+        }
+        assembly ("memory-safe") {
+            mstore(steps, done)
+            mstore(bars, done)
+        }
+        if (passed && !b.certified && (b.graduated >> rungIdx) & 1 == 0) {
+            uint64 pre = uint64((uint256(1) << rungIdx) - 1);
+            if (b.graduated & pre == pre) {
+                b.graduated |= uint64(1 << rungIdx);
+                graduated = true;
+            }
+        }
+        emit Probe(msg.sender, worldId, slot, rungIdx, passed, graduated, steps, bars);
+    }
+
+    /// One probe race k: the rung's own pool for k < probeRaces, then the
+    /// review races over the other graduated rungs' pools (WorldCampaign's
+    /// draw and seed rule).
+    function _probeRace(
+        uint32 worldId,
+        uint256 rungIdx,
+        Gate memory g,
+        uint64 others,
+        uint256 cnt,
+        uint256 k,
+        ProbeCtx memory c
+    ) internal returns (uint16 score, uint16 bar, bool ok) {
+        uint256 e;
+        uint32 seed;
+        uint256 r = rungIdx;
+        unchecked {
+            if (k < g.probeRaces) {
+                uint256[] storage pool = probePool[worldId][r];
+                e = pool[(c.seedBase + k) % pool.length];
+                seed = c.seedBase + uint32(k * 977);
+            } else {
+                uint256 q = k - g.probeRaces;
+                r = _kthBit(others, (c.seedBase + q) % cnt);
+                uint256[] storage pool = probePool[worldId][r];
+                e = pool[((c.seedBase >> 8) + q) % pool.length];
+                seed = c.seedBase + uint32(7919 * (q + 1));
+            }
+        }
+        uint8 eps = g.probeEps;
+        if ((c.selfMask >> r) & 1 == 1 && eps < SELF_PROBE_EPS) eps = SELF_PROBE_EPS;
+        bar = c.ev ? g.probeMultBps : CampaignLib.barTicksOf(uint16(e), g.probeMultBps);
+        QRaceEngine.RaceCfg memory cfg = CampaignLib.trialCfg(c.ev ? c.maxTicks : bar, c.kind, seed, c.mode);
+        cfg.raceEps[0] = eps;
+        (, bool fin, uint16 st) = CampaignLib.race(engine, c.v, msg.sender, c.ids, e >> 16, cfg);
+        if (c.ev) {
+            score = uint16(CampaignLib.eventTally(engine, msg.sender, c.mode.winEventClass));
+            ok = score >= bar;
+        } else {
+            score = fin ? st : 0;
+            ok = fin && st <= bar;
+        }
+    }
+
+    /// THE TRIAL LOCK: a gated world's Trial (solo or ghost) opens only once
+    /// every rung graduated.
+    function _trialOpen(uint32 worldId, Bud storage b) internal view returns (bool) {
+        Curriculum storage cu = curricula[worldId];
+        return cu.gate.probeRaces == 0 || b.graduated == cu.all;
+    }
+
+    /// The k-th (0-based) set bit of `mask`.
+    function _kthBit(uint64 mask, uint256 k) internal pure returns (uint256 i) {
+        for (;; i++) {
+            if ((mask >> i) & 1 == 1) {
+                if (k == 0) return i;
+                k--;
+            }
+        }
+    }
+
+    function _popcount(uint64 x) internal pure returns (uint256 c) {
+        for (; x != 0; x &= x - 1) c++;
     }
 
     // ----------------------------------------------------------- solo trial
@@ -403,6 +732,7 @@ contract CommunityCampaign {
         if (!b.exists) revert NoBud();
         if (b.certified) revert BudIsCertified();
         if (_playable(worldId) != 0) revert GhostWorld();
+        if (!_trialOpen(worldId, b)) revert TrialLocked();
         (,, uint256 trialTrack, uint32 barX10, uint16 dnf, uint16 maxTicks,,) = registry.worldSpec(worldId);
         WorldRegistry.ModeSpec memory m = _mode(worldId);
 
@@ -441,6 +771,7 @@ contract CommunityCampaign {
         if (b.pending) revert BudPending();
         uint32 parent = _playable(worldId);
         if (parent == 0) revert NotGhostWorld();
+        if (!_trialOpen(worldId, b)) revert TrialLocked();
         _ghost(parent); // reverts NoGhost if no challenge posted
         attempt = ++b.trials;
         b.pending = true;
@@ -585,6 +916,34 @@ contract CommunityCampaign {
     {
         Bud storage b = buds[player][worldId][slot];
         return (b.exists, b.certified, b.races, b.trials, budCarId(player, worldId, slot));
+    }
+
+    /// A world's curriculum gate (all zero == ungated), its per-rung probe
+    /// sources (family << 8 | kind; 0 == SELF) and its SELF-rung mask.
+    function curriculumOf(uint32 worldId) external view returns (Gate memory gate, uint16[] memory families, uint64 selfMask) {
+        Curriculum storage cu = curricula[worldId];
+        return (cu.gate, rungFamilies[worldId], cu.selfMask);
+    }
+
+    /// Rung i's probe pool (packed trackId << 16 | optimalTicks).
+    function probePoolOf(uint32 worldId, uint256 rung) external view returns (uint256[] memory) {
+        return probePool[worldId][rung];
+    }
+
+    /// A bud's curriculum state: graduated rungs, the rung it may train now
+    /// (gated: the lowest ungraduated rung; 0 on an ungated world), probe
+    /// attempts, races on its current rung since that rung's last probe (the
+    /// stop rule) and whether its Trial is open (the lock).
+    function rungState(address player, uint32 worldId, uint8 slot)
+        external
+        view
+        returns (uint64 graduated, uint64 trainable, uint32 probes, uint16 sinceProbe, uint8 lastRung, bool trialOpen)
+    {
+        Bud storage b = buds[player][worldId][slot];
+        Curriculum storage cu = curricula[worldId];
+        graduated = b.graduated;
+        if (cu.gate.probeRaces != 0) trainable = (graduated + 1) & ~graduated & cu.all;
+        return (graduated, trainable, b.probes, b.sinceProbe, b.lastRung, _trialOpen(worldId, b));
     }
 
     function budDetail(address player, uint32 worldId, uint8 slot)

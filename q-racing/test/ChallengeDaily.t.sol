@@ -33,9 +33,10 @@ contract LoopsLBHarness is CommunityLoops {
 /// research/inverted-ghost.md §9.2 (owner rulings 2026-09-29):
 ///   1. CHALLENGE (open / IG) worlds get dailies: claimed with a bud from ANY
 ///      of the challenge's entries, on the open world's daily maze, vs the
-///      IG's BRAIN ghost (DG_WORLD), paid from the open world's own
-///      deposit-funded pot; once per wallet per day, independent of the
-///      entries' own dailies.
+///      IG's BRAIN ghost (DG_WORLD), paid from the open world's own pot; once
+///      per wallet per day. Since 2026-10-03 entries have NO dailies of their
+///      own: claimDaily(entry) IS the challenge daily (one ledger), and every
+///      entry bud's post-win fee funds this pot (test/IGPhase.t.sol).
 ///   2. Creator options on community dailies: a TIME TARGET (multiple of the
 ///      day's optimal time) and a LEADERBOARD add-on on top of the flat daily.
 /// NN brains (kind 2) are the primary path.
@@ -164,17 +165,18 @@ contract ChallengeDailyTest is IGBase {
 
     // ===================================================== 1. challenge daily
 
-    /// registerOpenWorldFull now ACCEPTS dailies (it reverted before): maze
-    /// required (no rungs to fall back on), deposit-funded only (budFee and
-    /// ownerFeeBps 0), tile classes validated against the OPEN world's spec.
+    /// registerOpenWorldFull ACCEPTS dailies: maze required (no rungs to fall
+    /// back on), tile classes validated against the OPEN world's spec. Since
+    /// 2026-10-03 a bud fee + owner share are allowed (every entry bud pays
+    /// them once the IG is won — the entries have no dailies of their own).
     function test_open_world_dailies_validated() public {
         WorldRegistry.ModeSpec memory none;
         uint256 bt = _publish(carol, 23);
         WorldRegistry.DailiesTerms[5] memory bad;
         for (uint256 i; i < 5; i++) bad[i] = _t(DG_WORLD, 15_000);
         bad[0].maze = _noMaze(); // an open world has no rungs: maze required
-        bad[1].budFee = 1; // no bud is ever made in an open world
-        bad[2].ownerFeeBps = 1_000; // deposit-funded only (no fee to cut)
+        bad[1].ownerFeeBps = 10_001; // > 100%
+        bad[2].claimBps = 0; // payout params validated as on any world
         bad[3].maze = DailySpecs.shooting(); // crates undeclared in the open world's ModeSpec
         bad[4].targetMultBps = 9_999; // below the optimal time: unmeetable
         for (uint256 i; i < bad.length; i++) {
@@ -182,9 +184,13 @@ contract ChallengeDailyTest is IGBase {
             vm.expectRevert(WorldRegistry.BadDailies.selector);
             reg.registerOpenWorldFull(bt, 400, 100, 60, "boss", none, bad[i]);
         }
+        WorldRegistry.DailiesTerms memory feeTerms = _t(DG_WORLD, 15_000);
+        feeTerms.budFee = 100;
+        feeTerms.ownerFeeBps = 1_000;
         vm.prank(carol);
-        uint32 boss = reg.registerOpenWorldFull(bt, 400, 100, 60, "boss", none, _t(DG_WORLD, 15_000));
+        uint32 boss = reg.registerOpenWorldFull(bt, 400, 100, 60, "boss", none, feeTerms);
         assertTrue(reg.dailiesOf(boss).enabled);
+        assertEq(reg.dailiesOf(boss).budFee, 100, "a challenge daily may take a (post-win) bud fee");
         assertEq(reg.dailiesOf(boss).ghostKind, DG_WORLD, "an open world's WORLD ghost = its own IG ghost");
         // the open world's pot is fundable; its daily only via an entry bud
         _fund(boss, POT);
@@ -198,8 +204,8 @@ contract ChallengeDailyTest is IGBase {
 
     /// The challenge daily: a bud from ANY entry of the IG races the open
     /// world's maze vs the IG's BRAIN ghost and is paid from the OPEN world's
-    /// pot. Once per wallet per day across all entries; independent of an
-    /// entry's own daily; a bud from an unrelated world is refused.
+    /// pot. Once per wallet per day across all entries (claimDaily(entry) is
+    /// the same daily); a bud from an unrelated world is refused.
     function test_challenge_daily_any_entry_vs_ig_ghost() public {
         uint32 boss = _boss(_t(DG_WORLD, 15_000));
         InvertedGhost.GhostSpec memory s = _spec(BRAIN);
@@ -209,16 +215,18 @@ contract ChallengeDailyTest is IGBase {
         ig.postChallenge(boss, s, _terms(FEE_CDT, 0, 0));
         assertEq(loops.dailyGhostOf(boss), ig.ghostCarIdOf(boss), "the IG's BRAIN ghost");
 
-        // two entries by different authors; A carries its own dailies
+        // two entries by different authors (entries carry no dailies of their
+        // own: an entry's dailies world is the open world)
         uint256 ra = _publish(alice, 0);
-        WorldRegistry.DailiesTerms memory ed = _t(DG_NONE, 0);
         vm.prank(alice);
-        uint32 entryA = reg.registerEntryWorldFull(boss, _one(ra), "A", ed);
+        uint32 entryA = reg.registerEntryWorld(boss, _one(ra), "A");
         uint256 rb = _publish(dave, 22);
         vm.prank(dave);
         uint32 entryB = reg.registerEntryWorld(boss, _one(rb), "B");
-        _fund(boss, POT);
-        _fund(entryA, POT);
+        assertEq(reg.dailiesWorld(entryA), boss, "an entry resolves to its IG world's daily");
+        _fund(entryA, POT / 2); // a deposit via an entry lands in the challenge pot
+        _fund(boss, POT / 2);
+        assertEq(_dPot(boss), POT);
         _nnBud(bob, entryA, 0, 7);
         _nnBud(bob, entryB, 0, 9);
         _raiseOnMaze(bob, entryA, 0, boss, 96); // the CHALLENGE's maze (the open world's spec)
@@ -234,7 +242,6 @@ contract ChallengeDailyTest is IGBase {
         assertEq(paid, beat ? base * 15_000 / 10_000 : base, "paid from the open world's pot");
         assertEq(_dPot(boss), POT - paid);
         assertEq(bytesTok.balanceOf(bob) - b0, paid);
-        assertEq(_dPot(entryA), POT, "the entry's own pot untouched");
 
         // the same wallet with a bud from ANOTHER entry: the day is spent
         // (the ghost tier too, if it was paid)
@@ -243,10 +250,10 @@ contract ChallengeDailyTest is IGBase {
         if (beat) assertEq(again, 0, "once per wallet per day across entries");
         else assertEq(loops.dailyClaimed(loops.today(), boss, bob) ? 1 : 0, 1);
 
-        // the entry's own daily is independent (its own pot + ledger)
+        // claimDaily(entry) IS the challenge daily: one ledger, nothing more today
         vm.prank(bob);
-        (bool ea, uint256 epaid) = loops.claimDaily(entryA, 0);
-        if (ea) assertEq(epaid, base, "entry daily paid separately");
+        (, uint256 epaid) = loops.claimDaily(entryA, 0);
+        assertEq(epaid, 0, "an entry has no daily of its own");
 
         // a bud from a world that is not an entry of this IG is refused
         uint256 r = _publish(alice, 97);

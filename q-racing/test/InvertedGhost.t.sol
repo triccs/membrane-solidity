@@ -490,7 +490,9 @@ contract InvertedGhostGuardsTest is IGBase {
         ig.enroll(copyB);
 
         // (3b) front-run: a copier enrolls FIRST, the original author later ->
-        // the copier is disqualified: never scores, and stops taking IG fees
+        // the copier is disqualified: it never scores (its buds still pay the
+        // overarching IG world — owner ruling 2026-10-03: every entry's bud fee
+        // funds the IG; enrolment and copies decide SCORING, not fees)
         uint256 origRung = _publish(alice, 21);
         vm.warp(1_800_000_200);
         uint32 copier = _entry(dave, 21);
@@ -507,14 +509,15 @@ contract InvertedGhostGuardsTest is IGBase {
         uint256 c0 = cdt.balanceOf(bob);
         vm.prank(bob);
         cc.budFromPet(copier, 0, p, 1);
-        assertEq(_pot(), pot0, "disqualified entry charges no IG fee");
-        assertEq(cdt.balanceOf(bob), c0);
+        assertEq(_pot(), pot0 + FEE, "a copied entry's bud still funds the IG pot");
+        assertEq(c0 - cdt.balanceOf(bob), FEE);
 
-        // (4) an UN-enrolled entry is an ordinary free world and cannot score
+        // (4) an UN-enrolled entry cannot score; its buds fund the IG pot too
         uint32 loose = _entry(dave, 97);
         vm.prank(bob);
         cc.budFromPet(loose, 0, p, 1);
-        assertEq(cdt.balanceOf(bob), c0);
+        assertEq(c0 - cdt.balanceOf(bob), 2 * FEE);
+        assertEq(_pot(), pot0 + 2 * FEE);
         vm.prank(address(cc));
         ig.onCertified(loose, bob, 0, 5, 5, 1, true);
         assertEq(ig.certCount(open), 0);
