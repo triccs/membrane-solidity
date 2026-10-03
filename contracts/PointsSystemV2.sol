@@ -71,7 +71,7 @@ contract PointsSystemV2 is ReentrancyGuard, IPointsAwardable, IPointsDebtSource 
     uint256 public constant SACRIFICE_WAD = 1e18;
 
     // -----------------------------------------------------------------
-    // Constants — OWNER-TBD placeholders (plan §3 C3, §1d C-6, §1e F-6)
+    // Constants — OWNER-TBD placeholders (plan §3 C3, §1d C-6)
     // -----------------------------------------------------------------
 
     /// @notice Tenure resets after this many fully idle epochs (design open
@@ -88,11 +88,6 @@ contract PointsSystemV2 is ReentrancyGuard, IPointsAwardable, IPointsDebtSource 
     /// @notice Skin multiplier cap. Placeholder.
     uint256 public constant OWNER_TBD_SKIN_MULT_CAP_WAD = 2e18;
 
-    /// @notice Per-incident cap on the fraction of unvested points a realized
-    ///         loss burns (plan F-6). 1e18 = uncapped, i.e. the owner's stated
-    ///         "burn by ratio" rule; the proposed alternative is 1e17 (10%,
-    ///         matching the registry's per-incident slash cap). Placeholder.
-    uint256 public constant OWNER_TBD_BURN_CAP_WAD = 1e18;
 
     // -----------------------------------------------------------------
     // Types
@@ -317,9 +312,11 @@ contract PointsSystemV2 is ReentrancyGuard, IPointsAwardable, IPointsDebtSource 
     }
 
     /// @inheritdoc IPointsAwardable
-    /// @dev Burns `min(lossRatio, BURN_CAP) × U` of the curator's unvested
-    ///      balance through the vesting ledger (R10/R11; F-6 cap open). Auth
-    ///      unchanged from v1: a listed vault or the registry itself.
+    /// @dev Burns `lossRatio × U` of the curator's unvested balance through
+    ///      the vesting ledger, UNCAPPED (owner ruling R12, 2026-10-03: a
+    ///      curator who loses 500K of a 1M book does not deserve 90% of their
+    ///      retention rewards). Auth unchanged from v1: a listed vault or the
+    ///      registry itself.
     function reportCuratorLoss(address curator, uint256 lossRatioWad) external {
         ICuratorRegistryIsListed registry = curatorRegistry;
         if (
@@ -328,7 +325,6 @@ contract PointsSystemV2 is ReentrancyGuard, IPointsAwardable, IPointsDebtSource 
         ) revert NotListedVault(msg.sender);
         if (curator == address(0)) revert ZeroUser();
         uint256 frac = lossRatioWad > WAD ? WAD : lossRatioWad;
-        if (frac > OWNER_TBD_BURN_CAP_WAD) frac = OWNER_TBD_BURN_CAP_WAD;
         uint256 burned;
         if (frac != 0) burned = vestingLedger.applySlashMirror(curator, frac, type(uint256).max);
         emit CuratorLossReported(curator, lossRatioWad, burned);

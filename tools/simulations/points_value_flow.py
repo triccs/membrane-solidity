@@ -14,7 +14,7 @@ Sections
   S4  Acquisition: how often a 90%-utilization trigger mints, and the
       self-dealing manipulation margin (uniform pay to supply present, A3').
   S5  Phi hike ceiling (F-1a): repeated trips vs the cheapest-9% avoidance rate.
-  S6  Loss burn (F-6): burn-by-ratio vs a 10%/incident cap for a shrunk curator.
+  S6  Loss burn: ratio (R12 uncapped, ADOPTED) vs the withdrawn 10%/incident cap.
   S7  Protocol-yield points as a rate subsidy (F-5).
 """
 
@@ -301,7 +301,7 @@ def section_phi() -> str:
 
 
 def section_burn() -> str:
-    out = ["## S6 — Loss burn: ratio vs 10%/incident cap (F-6)\n",
+    out = ["## S6 — Loss burn: ratio (R12, adopted — uncapped) vs the withdrawn 10% cap\n",
            "A curator built an unvested stack at $100M AUM, then shrank. One loss "
            "event of $L. Burn = `min(s, cap)·U`, `s = L/AUM`.\n"]
     U = 1_000_000

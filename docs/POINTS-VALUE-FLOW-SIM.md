@@ -106,7 +106,7 @@ Read: faking is unprofitable when organic utilization is far below the trigger, 
 
 Ceiling: rate of the marginal vault at the 9% depth = **2.414%** (start 1.194%). Repeated trips converge toward it and stop; the undeployed-debt hike from failures alone is bounded by the 9%-slice spread, independent of how much redemption demand is unmet.
 
-## S6 — Loss burn: ratio vs 10%/incident cap (F-6)
+## S6 — Loss burn: ratio (R12, adopted — uncapped) vs the withdrawn 10% cap
 
 A curator built an unvested stack at $100M AUM, then shrank. One loss event of $L. Burn = `min(s, cap)·U`, `s = L/AUM`.
 

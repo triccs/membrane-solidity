@@ -1667,4 +1667,4 @@ Memo: `docs/GLOBAL-SENIOR-TRANCHE-DESIGN.md`. CAPITAL_LOSS_SURFACE §GS.
 - **Vested-bucket `claim` is permissionless for any `user`.** It only opens that user's tranche
   (no mint, no transfer). Starting a timer early can only make it vest early. Liquid buckets stay
   self-only.
-- **`OWNER_TBD_*` constants in V2 are open decisions, not tuned values** (plan §1d/§1e).
+- **`OWNER_TBD_*` constants in V2 are open decisions, not tuned values** (plan §1d/§1e). The loss burn is deliberately UNCAPPED (owner ruling R12, 2026-10-03) — do NOT flag "a single loss can burn the whole unvested stack".
