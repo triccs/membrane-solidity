@@ -32,7 +32,8 @@ pragma solidity ^0.8.26;
 //
 // Env: PS_LINE (0 ladder 1 ring 2 balanced) or PS_LINES (bitmask), PS_SEED0, PS_NSEED, PS_WORLDS
 // (bitmask 1=W1 2=W2 4=W3 8=W4), PS_LIVES (8), PS_CAP (800), PS_W3SRC (1 = W1
-// bud, 2 = W2 bud).
+// bud, 2 = W2 bud), PS_ROOT (0 starter, 1 same-line NN foal, 2 cross-line NN
+// foal with dam line PS_LINEB; research/nn-breeding.md §0.5).
 
 import {Test, console2} from "forge-std/Test.sol";
 import {TrackManager} from "../src/TrackManager.sol";
@@ -89,12 +90,32 @@ contract CampaignPathSim is Test {
     }
 
     /// The Genesis starter pet of (line, s), owned by the run's player.
+    /// PS_ROOT (research/nn-breeding.md §0.5): 0 = the starter (default);
+    /// 1 = an NN FOAL of two starters of `line` (seeds s and s + 10000);
+    /// 2 = a CROSS-line foal, stud `line` x dam PS_LINEB (default line + 1).
+    /// The foal op is Breeding.breed's: setBrainKind(foal, kind, seed) +
+    /// breedBrains(stud, dam, foal, seed, 15, 40), seed keccak("NNB.breed",
+    /// lineA, lineB, s) — the twin's (scratch af/breed_study.js).
     function _starter(uint256 line, uint256 s, address p) internal returns (uint256 petId) {
-        petId = petNFT.mint(p);
-        CampaignLib.bud(engine, _founder(line), petId, uint32(uint256(keccak256(abi.encodePacked("PathSim.genesis", line, s)))));
+        petId = _genesisPet(line, s, p);
+        uint256 root = vm.envOr("PS_ROOT", uint256(0));
+        if (root != 0) {
+            uint256 lineB = root == 1 ? line : vm.envOr("PS_LINEB", (line + 1) % 3);
+            uint256 dam = _genesisPet(lineB, s + 10000, p);
+            uint256 foal = petNFT.mint(p);
+            uint32 bseed = uint32(uint256(keccak256(abi.encodePacked("NNB.breed", line, lineB, s))));
+            engine.setBrainKind(foal, engine.brainKind(petId), bseed);
+            engine.breedBrains(petId, dam, foal, bseed, 15, 40);
+            petId = foal;
+        }
         usdc.mint(p, 1_000e6);
         vm.prank(p);
         usdc.approve(address(wc), type(uint256).max);
+    }
+
+    function _genesisPet(uint256 line, uint256 s, address p) internal returns (uint256 petId) {
+        petId = petNFT.mint(p);
+        CampaignLib.bud(engine, _founder(line), petId, uint32(uint256(keccak256(abi.encodePacked("PathSim.genesis", line, s)))));
     }
 
     struct Run {

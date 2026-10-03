@@ -94,3 +94,118 @@ than a random network).
 - Sims profile (test/CampaignPathSim.t.sol, `PS_ROOT` = 1 same-line foal / 2
   cross-line foal): the foal-rooted W1 path on the deployed WorldCampaign for
   3 lines x 2 held-out seeds, diffed line for line against the twin's log.
+
+## 1. Results (twin; the on-chain confirmation is §2)
+
+Harness: scratch `af/breed_study.js` on `w26/lib.js` (W1 = TURNS, J3, GOO, the
+shipped gate) with `QROOT` = this lane's tree; summaries `af/bs_sum.py`,
+`af/bs_boot.py`. Every root is NN kind 2.
+
+### 1.1 Calibration (s = 800-819, 20 per arm)
+
+| arm | certified | median races (certified) | untrained Trial pass |
+|---|---|---|---|
+| STARTER ladder / ring / balanced | 20 / 20 / 19 | 616 / 280 / 1,120 | 0 / 480 |
+| FOAL-SAME ladder / ring / balanced | 20 / 20 / 19 | 424 / 240 / 1,136 | 0 / 480 |
+| FOAL-CROSS ladder x ring / ladder x bal / ring x bal | 20 / 20 / 20 | 480 / 784 / 712 | 4 / 480 |
+| BLANK | 20 / 20 | 816 | 0 / 160 |
+
+Harness check PASSED: STARTER pooled 59/60 (98.3%), within 10 pp of
+campaign-trials.md §11's 97-100%. On calibration H1-H3 all read PASS
+(FOAL-SAME median 432 vs BLANK 816).
+
+### 1.2 Held-out (s = 900-959, 60 per arm): the reported numbers
+
+| arm | certified | cert % | median races (certified) | p90 | untrained Trial pass |
+|---|---|---|---|---|---|
+| STARTER ladder | 58/60 | 96.7 | 640 | 1,840 | 0/480 |
+| STARTER ring | 60/60 | 100.0 | 272 | 512 | 0/480 |
+| STARTER balanced | 58/60 | 96.7 | 1,296 | 2,464 | 0/480 |
+| FOAL-SAME ladder | 60/60 | 100.0 | 672 | 1,392 | 0/480 |
+| FOAL-SAME ring | 59/60 | 98.3 | 288 | 400 | 0/480 |
+| FOAL-SAME balanced | 58/60 | 96.7 | 1,272 | 3,136 | 0/480 |
+| FOAL-CROSS ladder x ring | 59/60 | 98.3 | 400 | 1,632 | 0/480 |
+| FOAL-CROSS ladder x balanced | 60/60 | 100.0 | 760 | 2,128 | 0/480 |
+| FOAL-CROSS ring x balanced | 59/60 | 98.3 | 608 | 1,840 | 0/480 |
+| BLANK | 58/60 | 96.7 | 472 | 1,744 | 0/480 |
+
+Pooled medians, with a 2,000-resample bootstrap 95% interval of the median:
+STARTER 600 [464, 744] (176/180 certified); FOAL-SAME 592 [464, 704]
+(177/180); FOAL-CROSS 584 [512, 696] (178/180); BLANK 472 [368, 672] (58/60).
+
+### 1.3 Verdicts (the pre-registered rules of §0.4)
+
+- **H1 viability: PASS.** Same-line foals certify W1 at 100 / 98.3 / 96.7%
+  per line (bar 90%), the same as the starters they came from.
+- **H2 cross-line: PASS.** 98.3 / 100 / 98.3% per pair. The predicted damage
+  from mixing hidden units of independently trained networks does not show
+  on the W1 path: the curriculum retrains it away. The prediction is refuted.
+- **H3 inheritance carries value: FAIL.** FOAL-SAME's pooled median (592) is
+  not <= 0.75 x BLANK's (472), and its certification (98.3%) is not BLANK
+  + 20 pp (96.7%). OWNER FLAG (pre-registered): a foal is no better than a
+  random brain as a W1 root. Calibration (n = 20 BLANK) read the opposite
+  (432 vs 816). The held-out intervals overlap, so the honest reading is NO
+  MEASURABLE training-cost difference either way.
+- **C1 controls:** BLANK certifies 96.7%. No root of any arm passes the W1
+  Trial untrained (0 of 4,800 attempts on held-out; 4 of 1,600 on
+  calibration, all cross-line).
+
+Not pre-registered, reported because it bears on H3: the STARTER arm has the
+same property (pooled median 600 vs BLANK 472, overlapping intervals). On the
+gated W1 curriculum an NN root's inherited weights buy neither certification
+nor fewer training races. W1 teaches its skill from scratch.
+
+## 2. On-chain confirmation (§0.5)
+
+- **Foal-rooted W1 path on the deployed WorldCampaign** (test/CampaignPathSim.t.sol,
+  sims profile, `PS_ROOT` 1 / 2, held-out seeds 900-901): same-line foals of
+  all three lines and the three cross-line pairs, 12 buds. **12/12 certify
+  on chain**, and the chain log equals the twin log line for line: same-line
+  269/269, ladder x ring 167/167, ladder x balanced 119/119, ring x balanced
+  192/192 (747/747 PROBE / LIFE / TRIAL lines; scratch `af/diff_chain.py`).
+  Gas: probe max 22.77M, Trial max 21.64M (under the 24M per-call budget).
+- **The real Breeding contract** (test/BreedingNN.t.sol, default suite, on the
+  StackHarness = DeployStack + the RegisterStarters ceremony): two NN Genesis
+  starters (minted through Genesis, 3 USDC each) breed through
+  `Breeding.breed` into a kind-2 foal whose weight words equal the twin's
+  (`scripts/nn-foal-fixture.js`, ladder x ladder and ladder x ring, the
+  breed seed pinned with `vm.setBlockhash`); the 2 USDC fee lands in the
+  Treasury; both parents retire (health grade 4); a tabular x NN pair
+  reverts `KindMismatch` with no fee, no retirement and no mint; tabular
+  parents still make a tabular foal; the NN stud market pays the stud fee;
+  the foal buds into a campaign world and trains.
+
+## 3. Owner flags
+
+1. **H3: inheritance buys nothing on W1.** A foal (and, not pre-registered,
+   a starter) is no cheaper to raise through the gated W1 curriculum than a
+   random NN brain (§1.3). Breeding has value only if later worlds or other
+   venues reward inherited weights; that is unmeasured. Consider what the
+   2 USDC breed fee (and the 3 USDC starter) is selling.
+2. **Cross-line breeding is allowed** (the chain cannot tell lines apart; the
+   rule is kind match only) and measured harmless on W1 (H2 PASS).
+3. **Kinds must match exactly.** kind 2 x kind 3 (or tabular x NN) is
+   refused. PetNFT pets are kind 0 or 2 today (promotion to kind 3 happens
+   only in campaign buds), so this is moot until a kind-3 pet exists.
+4. **NN foals are not born graduated** (only Genesis starters are), so a
+   foal can train in PocketGP on the cooled schedule. Every post-
+   certification TD regime measured destroyed a CERTIFIED brain's transfer
+   (finding #18/#19); a foal is not certified, so this is not the same
+   risk, but it is unmeasured.
+
+## 4. Declared deviations
+
+1. No single-rung memorizer or off-world arms (declared in §0.2): the study
+   asks how good a ROOT is; every foal-rooted bud meets the unchanged W1
+   gate, whose memorizer / off-world numbers are campaign-trials.md §10-§11.
+2. Starters in the twin and in CampaignPathSim use the PathSim genesis seed
+   (keccak("PathSim.genesis", line, s)), as every earlier campaign study
+   does, not Genesis.mintStarter's (keccak("Genesis.starter", player, id,
+   line)). The real Genesis + Breeding seeds are covered by
+   test/BreedingNN.t.sol's twin pins.
+3. The on-chain path sim builds the foal with the engine ops Breeding.breed
+   runs (setBrainKind + breedBrains(stud, dam, foal, seed, 15, 40)) rather
+   than through the Breeding contract (CampaignPathSim deploys no PocketGP);
+   the contract path is pinned to the same twin in test/BreedingNN.t.sol.
+4. H3's calibration and held-out reads disagree (PASS on 20 BLANK seeds,
+   FAIL on 60); the held-out read is the pre-registered verdict.

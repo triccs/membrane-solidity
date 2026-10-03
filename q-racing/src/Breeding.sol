@@ -91,6 +91,11 @@ contract Breeding {
     error NotYours();
     error NotListed();
     error SameToken();
+    /// The two parents' brains are different kinds (e.g. a tabular pet and an
+    /// NN Genesis starter, or kind 2 x kind 3). A crossover is only defined
+    /// within one representation (BrainStore.breedBrains), so the foal could
+    /// not be built; refused BEFORE any fee moves.
+    error KindMismatch();
 
     constructor(PetNFT n, PocketGP g, QRaceEngine e, Bytes t, IERC20 u, address tr) {
         petNFT = n; game = g; engine = e; token = t; usdc = u; treasury = tr;
@@ -132,9 +137,22 @@ contract Breeding {
     /// is bounded: every child is 0% race-ready at birth by design and still
     /// needs its ~80-race training arc, and the USDC + stud fees are paid
     /// regardless. No counterparty money rides on this roll.
+    ///
+    /// NN PARENTS (audit fix 2026-10-03, research/nn-breeding.md): the foal
+    /// takes the parents' brain KIND. Both parents must share one kind
+    /// (KindMismatch otherwise, before any fee); for an NN kind the fresh child
+    /// is first switched to that kind (setBrainKind — the Genesis / bud idiom),
+    /// then breedBrains crosses the NN unit-granularly (whole hidden neurons /
+    /// input columns, 15% mutation) and the DUEL brains row-by-row with the 40%
+    /// young-brain keep (BrainStore._inheritDuel). The movement-weight crossover
+    /// has no row-drop analogue, so INHERIT_PCT shapes only the tabular Q-table
+    /// and the duel rows (BrainStore.breedBrains). Tabular parents breed exactly
+    /// as before (the child stays kind 0).
     function breed(uint256 studToken, uint256 damToken) external returns (uint256 childToken) {
         if (studToken == damToken) revert SameToken();
         if (petNFT.ownerOf(damToken) != msg.sender) revert NotYours();
+        uint8 kind = engine.brainKind(studToken);
+        if (kind != engine.brainKind(damToken)) revert KindMismatch();
         address studOwner = petNFT.ownerOf(studToken);
 
         uint256 fee;
@@ -165,6 +183,8 @@ contract Breeding {
                 abi.encodePacked(blockhash(block.number - 1), studToken, damToken, childToken, msg.sender)
             )));
         }
+        // an NN foal is born the parents' kind (a fresh carId starts tabular)
+        if (kind != 0) engine.setBrainKind(childToken, kind, seed);
         engine.breedBrains(studToken, damToken, childToken, seed, MUTATE_PCT, INHERIT_PCT);
 
         // lineage: generation = max(parents') + 1
