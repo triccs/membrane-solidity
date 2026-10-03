@@ -1139,3 +1139,32 @@ New candidates, same populations, same pick rule:
   failures stall on L1 or L0 in most lives: every lane lesson L0/L1 puts
   all work on the RIGHT while its probe pool randomises sides (a coverage
   hole; flagged to the content lane). D2's calibration decides W5.
+
+### 22.6 Addendum 2 (2026-10-03, after the C4-C6 calibration, before any C7 run)
+Calibration (seeds 0-39 per line):
+
+| candidate | W3 l / r / b | W4 l / r / b | min cell | KEEP W1 |
+|---|---|---|---|---|
+| C4 = C1 + FI | 38 / 39 / 38 | 36 / 37 / 35 | 87.5% | 99 / 98% |
+| C5 = C2 + FI | 38 / 39 / 35 of 37 | 35 / 38 / 36 | 87.5% | |
+| C6 = FI | (C0-like, running) | **38 / 38 / 36** | | 98% |
+
+Reading: W3's lever is the lower-bound target (C1), W4's is the fire
+init (C6); the lower bound HURTS W4 (C1 36/34/34, C4 36/37/35 vs C6
+38/38/36). Why: the JUMP column's bootstrap reads a cell reached by a
+2-cell relocation the frozen movement net never made (aliased, ~45-60
+whatever the truth), so only there is the realised return the better
+estimate; a move-and-fire column's next state is an ordinary driving
+state whose frozen value is sound, and lower-bounding it with returns that
+exploratory moves improved over-values firing. W5: D1 (4 / 8 / 3 of 24)
+and D2 (0 / 2 / 2 of 24) are RETIRED (both far below D0 22 / 19 / 18);
+W5 keeps D0 and is flagged (coverage hole, §22.5).
+
+New candidate (DECLARED post hoc — its per-world parts were measured
+above): **C7 = lower-bound target on the JUMP column only (action 8) + FI.**
+Under W3's mask 0x100 C7 trains exactly as C4; under W4's mask 0x0F0
+exactly as C6, so its calibration is predicted to equal C4 on W3 and C6
+on W4. It is RE-RUN on the calibration seeds anyway (implementation
+check: the prediction must hold line for line). Pick rule unchanged; C7
+enters the tie order after C6. If C7 is feasible and picked, the held-out
+run (§22.4 H1-H6) follows on seeds 300-339 with this candidate only.
