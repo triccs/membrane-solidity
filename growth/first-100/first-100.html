@@ -397,7 +397,7 @@ blockquote{margin:0;padding:8px 12px;border-left:3px solid var(--line);color:var
         <div class="box-head"><h3>Guardrails</h3></div>
         <ul class="prose" style="padding-left:20px;margin:0">
           <li>Membrane is not on mainnet yet. Say so. Point people to the gauntlet or the demo position, never ask for a deposit.</li>
-          <li>Facts come from the membrane-app landing page, except carry trader seniority, which is the founder's definition. The landing calculator's illustrative numbers never leave that page. In the carry math below, put in the poster's own numbers before you copy.</li>
+          <li>Facts come from the membrane-app landing page (the 4% line comes from the app's /carry page), except carry trader seniority, which is the founder's definition. The landing calculator's illustrative numbers never leave that page. In the carry math below, put in the poster's own numbers before you copy.</li>
           <li>Name the risk with the benefit. Any mention of 8 hours carries "time, not a guarantee".</li>
           <li>Never promise a yield, an APY, a return, or safety. Never say risk-free or zero interest.</li>
           <li>Send every DM by hand. X and LinkedIn restrict accounts that send bulk or copy-paste DMs.</li>
@@ -446,7 +446,7 @@ const FACTS = [
   { k: 'Carry trader seniority', t: SENIORITY_TEXT, src: 'founder definition · owner-confirmed risk order, docs/CS3-GAIN-CAP-ACCOUNTING-DESIGN.md:871-878 (feat/curator-incentives-integration, in progress)' },
   { k: 'Collateral last', t: 'Your bitcoin is not the first thing sold. If you are liquidated, the engine pulls back whatever is liquid from the venues you deployed into, straight against the debt. Only what it cannot cover comes out of your collateral. It counts what actually arrived, not what the venue claims it sent.', src: 'Landing/HonestPart.tsx:62-70' },
   { k: 'Locked venues', t: 'If a venue is locked, the balance is still yours. It just cannot arrive in time, so that part comes from collateral. Where you deploy sets your yield and how much can be pulled back.', src: 'Landing/HonestPart.tsx:91-93' },
-  { k: '8-hour cure', t: 'Cross the line and you get 8 hours to add collateral or repay, not an instant close. The 8 hours are time, not a guarantee. When liquidation comes, it repays to the cap instead of closing the whole loan.', src: 'Landing/HonestPart.tsx:49 · Landing.tsx:70 · pages/[chain]/index.tsx:90' },
+  { k: '8-hour cure', t: 'Cross the line by less than 4% and you get 8 hours to add collateral or repay, not an instant close. The 8 hours are time, not a guarantee: a jump more than 4% past the line is liquidated at once. Either way, liquidation repays to the cap instead of closing the whole loan.', src: 'Landing/HonestPart.tsx:49 · Landing.tsx:70 · pages/[chain]/index.tsx:90 · 4% line: Carry/Timeline.tsx:93 (app /carry page)' },
   { k: 'Oct 10 replay', t: "We replayed every account Aave liquidated on 10 Oct 2025 across four chains (2,350 accounts) at the same measured prices. Aave closed a median 71% of each loan (measured on-chain). Membrane's partial repay-to-cap would have closed 17.8% (modelled; Membrane is not on mainnet yet). The page also shows the 105 accounts where Membrane does worse.", src: 'pages/[chain]/index.tsx:90 · Evidence' },
   { k: 'Measured carry', t: "We measured 1,245 real carry positions on-chain: borrows on Aave, Spark, Morpho and Compound, matched to where the money went. These are other protocols' users. 580 were on net-positive routes and 239 on net-negative routes, as measured. The worst: 21 positions paying 3.75% to stake into a module returning zero.", src: 'Landing/Routes.tsx:51,117 · Landing/fixtures.ts' },
   { k: 'Status', t: "Not on mainnet yet. You can try it with no wallet: today's gauntlet, or the demo-wallet position.", src: 'Evidence.tsx:267 (evidence.json caveat) · Landing/Hero.tsx:251' },
@@ -459,7 +459,7 @@ const NEVER_SAY = [
   '8 hours without "time, not a guarantee"',
   'that it is live, launched or on mainnet, "deposit now", a waitlist or early-access perks (always say "not on mainnet yet")',
   'any illustrative landing number: $95k BTC, 3% borrow, 4-12% venue rates, the 4.2% / 7.9% / 11.8% Steady / Balanced / Higher mixes, 73% LTV, recall shares',
-  'a liquidation fee, a 4% instant-liquidation line, or any other mechanic that is not in the facts',
+  'a liquidation fee, or any other mechanic that is not in the facts',
   "that the 1,245 measured positions are Membrane's users",
   '"senior tranche" for carry traders (Earn uses senior/junior for lender seats)',
   'that carry traders can never lose money: the bond pays first, but a loss beyond it reaches vault depositors',
@@ -490,13 +490,13 @@ const PAINS = [
     li: ['DeFi vault curator risk', 'risk curator losses'],
     tpl: "hey {name}, sorry about the vault loss. building membrane: when a venue loses money, the curator pays first with its bond, and carry traders are last to pay. not on mainnet yet, want carry traders to poke at it. which vault got you?" },
   { id: 'wicked_out', label: 'Wicked out of a loop',
-    hook: 'Cross the line and you get 8 hours to add collateral or repay, not an instant close. Time, not a guarantee. When liquidation comes, it repays to the cap instead of closing the whole loan.',
+    hook: 'Cross the line by less than 4% and you get 8 hours to add collateral or repay, not an instant close. Time, not a guarantee: past 4% it is immediate, but liquidation repays to the cap instead of closing the whole loan.',
     x: ['"got liquidated" (loop OR looping OR leverage) (wick OR wicked OR "flash crash")',
         '"liquidation penalty" (aave OR morpho OR spark) (lost OR ate OR brutal OR rekt)',
         'liquidated ("oct 10" OR "october 10" OR wick) (aave OR morpho OR loop)',
         '("liquidated in seconds" OR "no time to add collateral" OR "instant liquidation") (defi OR aave OR morpho)'],
     li: ['DeFi liquidation leverage loss', 'crypto lending liquidation risk'],
-    tpl: "hey {name}, saw you got wicked out of your loop. building membrane: cross the line and you get 8 hours to add collateral or repay, time, not a guarantee. liquidation repays to the cap, not the whole loan. not on mainnet yet. how much of the loan did it close?" },
+    tpl: "hey {name}, saw you got wicked out of your loop. building membrane: cross the line by under 4% and you get 8h to add collateral or repay, time, not a guarantee. past that it's instant, but repays to the cap, not the whole loan. not on mainnet yet. how far did it wick?" },
   { id: 'collateral_first', label: 'Collateral sold, stables sat idle',
     hook: 'Your bitcoin is not the first thing sold: on liquidation, whatever is liquid in the venues you deployed into goes against the debt first. Only what it cannot cover comes out of your collateral.',
     x: ['"sold my collateral" (aave OR morpho OR loop OR leverage OR liquidated)',
@@ -606,7 +606,7 @@ function lintDm(text, plat) {
   if (/\b(fixed|flat|smoothed|clamped) (borrow )?rate/i.test(text)) out.push('rate claim');
   if (/never (gets? )?sold|all (of )?(your|the) (deployed )?cdt/i.test(text)) out.push('collateral claim');
   if (/95k|\$95,?000|73 ?%|4\s*[-–]\s*12 ?%|\b(4\.2|7\.9|11\.8) ?%/i.test(text)) out.push('illustrative number');
-  if (/liquidation fee|\b4 ?% past/i.test(text)) out.push('not a landing fact');
+  if (/liquidation fee/i.test(text)) out.push('not a landing fact');
   if (/senior tranche/i.test(text)) out.push('lender wording');
   if (/never lose|can'?t lose|fully (covered|insured)|insured|no risk|bond covers|covered by the bond|protected/i.test(text)) out.push('overclaims the bond');
   if (/(hop on|jump on|quick) call|calendly/i.test(text)) out.push('asks for a call');

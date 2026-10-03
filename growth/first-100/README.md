@@ -36,7 +36,7 @@ changes.
 |---|---|
 | Spread went negative | Carry trader seniority: the curator pays first with its bond |
 | A vault or curator lost money | Carry trader seniority: the curator pays first with its bond |
-| Wicked out of a loop | 8 hours to cure if under 4% past the line; otherwise repay-to-cap, not a full close |
+| Wicked out of a loop | 8 hours to cure if under 4% past the line (time, not a guarantee); past that, immediate repay-to-cap, not a full close |
 | Collateral sold, stables sat idle | Venue recall: liquid deployed CDT goes against the debt before collateral |
 | Stuck in a cooldown or queue | Where you deploy sets both yield and how much can be pulled back |
 | Sold BTC for liquidity | Borrow against your bitcoin, keep the bitcoin |
