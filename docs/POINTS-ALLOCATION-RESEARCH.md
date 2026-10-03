@@ -372,11 +372,11 @@ value rates. They are different users, weighted differently.
 - **Hold, then decay.** The surcharge holds until **released** (no shortfall for 3 days **and**
   util < 85%), then decays proportionally. Decay is measured from the moment the last shortfall
   aged out, not from the last checkpoint. That was a bug the tests caught; fixed.
-- **Charging needs no CDP change.** The controller *is* the CDP's `IAvoidanceRateSource`:
+- **Superseded by R16a** (lag): ~~**Charging needs no CDP change.** The controller *is* the CDP's `IAvoidanceRateSource`:
   `avoidanceRate() = registry.avoidanceRate() + surcharge`. The CDP already applies that
   destination only to undeployed debt (CS-1). Caveat: the CDP's own smoothing
   (`adjustmentSpeed`) and `maxAdaptiveRate` clamp still sit on top, so the delivered rate lags
-  the controller. Tune them together.
+  the controller. Tune them together.~~
 - **`RedemptionEngine.lastShortfallAt`** is written on every under-serve, phi-eligible or not
   (closes F-1b).
 - **Tests:** 6 tests, including a two-sided fuzz ("no rise without a shortfall, at any util";
@@ -448,6 +448,156 @@ borrower revenue pulls lenders.
 lifts the avoidance rate, which raises what **undeployed** borrowers pay. That weakens the
 curators → borrowers edge for undeployed borrowers. Deployed borrowers pay only
 `max(0, a − o_v)`, so they gain. Watch the undeployed share in the sim before launch.
+
+## 8. Round 5 — R16 (2026-10-03)
+
+### R16a — the surcharge must not lag (built; R15a's charging path replaced)
+
+The owner is right, and the code shows the lag was worse than "smoothing":
+
+- `Cdp._accrueSegments` charges each segment at **its borrow-time `seg.rate`**. A
+  destination change (the R15a path: controller as `IAvoidanceRateSource`) reaches only
+  **new** segments, and only after `adjustmentSpeed` smoothing and the `maxAdaptiveRate`
+  clamp. Existing undeployed debt never paid it. The surcharge missed exactly the debt it
+  was aimed at.
+
+**Built on `feat/curator-incentives-integration`:**
+
+- `LiquidityStressController` no longer feeds a rate. It keeps an **exact cumulative index
+  `∫ s dt`** (piecewise: flat → linear ramp → cap kink → hold → linear decay, each piece
+  integrated in closed form), via `checkpoint()` / `cumulativeNow()`.
+- `Cdp._accruePosition` charges `uncoveredPrincipal × Δindex / (1e18 × YEAR)` on **every**
+  accrual, on top of segment interest. Existing debt pays from the second stress exists.
+- The charge applies **after** SystemDiscounts. It is a liquidity penalty, not interest a
+  promo should shrink.
+- **Covered (deployed) principal never pays it.** It uses the same `min(now, last)` coverage
+  as CS-1, so a mid-window deposit can't dodge it.
+- **No back-charge.** The snapshot is stored `+1` (0 = never seen); the no-debt early return
+  moves it, so new debt starts at the current index.
+- **A broken controller cannot block accrual.** It charges nothing and keeps the snapshot,
+  so the missed window is charged on the next good read.
+- Wired: `DeployFullSystem` deploys the controller after the redemption engine, calls
+  `cdp.setStressController` (SET-ONCE), and adds a conformance `require`.
+- **Tests:**
+  - Controller: 14 tests, including "a single gap across the cap equals dense touches".
+    8/8 mutants killed.
+  - Cdp integration: `test/CdpStressSurcharge.t.sol` covers existing debt charged, covered =
+    0, partial = uncovered only, no back-charge, a reverting index catches up, and SET-ONCE.
+- The tests also caught a real bug. A checkpoint in the **same block** as the last update
+  returned before stamping the gate's open time, which pushed the lead back. Fixed.
+
+**QA, for the owner to weigh:**
+
+1. **It now charges debt taken before the stress.** That is the intent: undeployed debt is
+   what holds Transmuter USDC. The borrower's exits are to deploy (coverage) or repay.
+   - The cost to price: at the `S_MAX` placeholder (100% APR), one week costs ≈1.9% of
+     principal.
+   - It books into `pending_interest`, so it **erodes health**. A long stretch at the cap
+     can push marginal undeployed positions into liquidation.
+   - Recommend an `S_MAX` that, over the longest plausible stretch, stays inside the
+     liquidation buffer. Sim it in S10.
+2. **Where the money goes.** It routes through `recordAccruedInterest`, so it is revenue,
+   and ~84% reaches lenders. The stuck party is the one paid. Good.
+
+### R16b — points lead until the bucket is full, max 2 days (built)
+
+- The lead ends at `min(gateOpenedAt + 2d, acquisition.capReachedAt())`, read through the
+  new optional seam `IAcquisitionCapView`. The seam is SET-ONCE on the controller and wrapped
+  in try/catch; while it is unwired, the 2-day maximum applies.
+- A cap time earlier than the current gate opening is ignored as stale.
+- **Requirement on the acquisition contract (not built yet):** its bucket must be **per
+  stress stretch**, with `capReachedAt` reset when a new stretch opens (it can read
+  `gateOpenedAt`).
+  - If the bucket is per 30-day epoch, a second stretch in the same epoch would start with
+    the bucket already full.
+  - The lead would then default to 2 days during which **no points can accrue**, which is a
+    dead window.
+  - Alternative: treat "already full at open" as lead = 0. Say which you prefer. I recommend
+    per-stretch budgets, since they also let the bucket size scale with how long liquidity is
+    stuck.
+
+### R16c — "what triggers the gate if util is the condition that arrives second?"
+
+The gate is a **state read**, not an event. `stressed()` = util ≥ 90% **and** a shortfall
+within 3 days.
+
+- The redemption failure leaves a **3-day stamp** (`lastShortfallAt`). If util crosses 90%
+  any time inside that window, the next `checkpoint()` that sees both opens the gate.
+- **Who checkpoints:**
+  - Every Cdp accrual: every borrow, repay, withdraw, liquidation, or `accrue` poke.
+  - Plus `checkpoint()` itself, which is permissionless (keepers, UI).
+- **Open time = first observation.** It is never back-dated, so late detection only delays
+  the surcharge. It can never cut the points lead short.
+- **Residual gap:** in a quiet market with no Cdp touches, detection waits for a keeper.
+  - Cheap fix: also call `checkpoint()` from the Transmuter's withdraw/deposit path (util
+    changes there) and from `RedemptionEngine` on shortfall. That makes both halves
+    self-reporting.
+  - Not done here, because it touches two more contracts on someone else's branch. It is
+    one line each; say the word.
+- Acquisition points must read the **same** `gateOpenedAt`, so points and surcharge share
+  one clock.
+
+### R16d — points as marketing spend
+
+Agreed, and this resolves R15c's open question:
+
+- "Spend while marginal revenue > marginal cost" is the growth-linked rule (`c·max(0, ΔR)`)
+  with `c` set by measured return instead of fixed. It is not the level-linked rule that S9
+  showed scales dilution.
+- Cycling issuance with vesting is coherent. Tranches mint on release, so a low-issuance
+  epoch doesn't break anyone's schedule, and new tranches are earned only when curators earn
+  revenue.
+
+**QA:**
+
+1. **Measuring "profitable" needs attribution.** Revenue per MBRN emitted per class, over
+   trailing epochs, is the workable proxy. It is noisy, so use a multi-epoch average to avoid
+   whipsawing the budget.
+2. **The cost side is in MBRN at market price.** In a downturn, the price falls and the same
+   dollar budget mints more MBRN, so dilution rises exactly when revenue is down. Cap the
+   budget in **MBRN**, not dollars, and let the dollar cost float down.
+3. **Vesting releases are procyclical sell pressure.** Earlier tranches keep releasing into a
+   downcycle while new issuance pauses. That is acceptable, but it is the case to sim (S10),
+   not assume.
+
+### R16e — buybacks: where MBRN demand should come from instead
+
+I agree there should be no protocol buyback: revenue already has owners (~16% Disco, rest
+lenders). The lever is requiring MBRN for **access to better terms**:
+
+| Party | Requirement | Net buy pressure? |
+|---|---|---|
+| Disco depositors | Already: MBRN is the deposit asset for a pro-rata revenue share | Yes. This is the anchor |
+| Lenders (revenue + acquisition points) | **Boost**, Curve-style: points weight = `min(0.4·x + 0.6·X·m/M, x)`, where `m/M` is the share of MBRN staked | Partly. See below |
+| Curators | MBRN stake for points **boost** / listing priority. **Not** as first-loss bond: MBRN falls when the protocol fails, so it is wrong-way collateral. Keep bonds in CDT (R11 C-6) | Partly |
+| Borrowers | Rate discount by MBRN staked (SystemDiscounts is time-based today, so this would be new) | Yes, for borrowers without points |
+
+**Your caveat, made concrete.** A boost mostly **recycles** emissions: recipients stake the
+MBRN they were paid. Net buying happens only where the MBRN a boost requires exceeds what
+that party has received. That is:
+- **new entrants**,
+- **large capital** (boost demand scales with position size, while points are a fixed
+  bucket),
+- **borrowers** (who get almost no points, 5K).
+
+So the honest ranking of demand sinks is:
+1. Disco pro-rata revenue (already there),
+2. borrower rate discounts (new),
+3. boosts (mostly recycling).
+
+### R16f — flywheel: lenders do pull curators; F-5 closed
+
+- **Accepted.** Transmuter liquidity is the redemption counterparty capacity a vault book can
+  safely scale into. More lender USDC means more AUM curators can carry without trips. The
+  R15d "Lenders → curators ✗" row becomes ✓, and every party now has two pullers.
+- **Consequence:** the curator 300K is no longer "substituting for a missing edge". Its
+  justification is **retention** alone (R8/R12), which is exactly what R16d's ROI test should
+  measure.
+- **F-5 closed.** A higher avoidance rate is rate discovery, bounded by USDC yield elsewhere:
+  - Curators can't pay more than their vault capital earns.
+  - Undeployed borrowers can always deploy instead of paying it.
+  - The undeployed rate therefore converges to the opportunity cost of USDC, which is the
+    right price for holding lender liquidity hostage.
 
 ## Sources
 
