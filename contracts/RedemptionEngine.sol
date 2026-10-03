@@ -80,6 +80,16 @@ contract RedemptionEngine is ReentrancyGuard, IRedemptionEngine {
     uint256 public cursorBucket;
     uint256 public cursorIndex;
 
+    /// @notice Timestamp of the most recent under-service by ANY vault
+    ///         (`got < requestedNative`), phi-eligible or not. Read by
+    ///         `LiquidityStressController` as the recall-failure half of the
+    ///         lender-illiquidity gate (POINTS-ALLOCATION-RESEARCH §5, F-1b:
+    ///         phi trips skip vaults above avoidance, so they cannot be the
+    ///         sole signal). A slippage revert erases it with the rest of the
+    ///         redemption; accepted, since a lender taking a partial fill
+    ///         records it (R14).
+    uint64 public lastShortfallAt;
+
     // =================================================================
     // Events / errors
     // =================================================================
@@ -327,7 +337,10 @@ contract RedemptionEngine is ReentrancyGuard, IRedemptionEngine {
                 // is never an incident. The Registry remains responsible for
                 // deciding whether the under-served vault was below avoidance
                 // and for idempotently charging/latching the incident.
-                if (got < requestedNative) registry.recordPhiBreach(vault);
+                if (got < requestedNative) {
+                    lastShortfallAt = uint64(block.timestamp);
+                    registry.recordPhiBreach(vault);
+                }
                 // Under-service is aggregate-only at this layer. The unserved
                 // CDT remains in the engine and is returned to the Transmuter;
                 // exact child-venue failures are isolated inside CuratorVault.

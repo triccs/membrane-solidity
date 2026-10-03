@@ -384,6 +384,9 @@
     "IRedemptionServedAsset": [
       "RedemptionEngine"
     ],
+    "IRedemptionShortfallView": [
+      "RedemptionEngine"
+    ],
     "IRevDistRecordRevenue": [
       "RevenueDistributor"
     ],
@@ -460,6 +463,9 @@
       "Transmuter"
     ],
     "ITransmuterTrancheView": [
+      "Transmuter"
+    ],
+    "ITransmuterUtilizationView": [
       "Transmuter"
     ],
     "ITransmuterVaultView": [

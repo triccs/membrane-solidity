@@ -1,5 +1,26 @@
 # AGENT BOARD
 
+## ⚠ TOUCHED BY ANOTHER SESSION — 2026-10-03 (read before continuing this branch)
+
+Owner-authorized edits from session `claude/clever-davinci-twexno` (points v2 / acquisition plan).
+They are additive; nothing existing was refactored:
+
+- `contracts/RedemptionEngine.sol`: new `uint64 public lastShortfallAt`, written in `_walk`
+  whenever `got < requestedNative` (every vault, phi-eligible or not), just before the
+  existing `registry.recordPhiBreach(vault)`. One extra SSTORE in the post-service path; check
+  gas-pinned tests if one moved.
+- `contracts/LiquidityStressController.sol` (new, PORT-ONLY, **not wired**): the undeployed-debt
+  surcharge plus the shared lender-illiquidity gate (util ≥ 90% AND a recent shortfall), with a
+  points-first lead. It implements `IAvoidanceRateSource` (`registry.avoidanceRate() +
+  surcharge`), so it would be wired as the Cdp's `avoidanceRateSource` in place of the registry.
+  **Do not wire it before the owner rules on the parameters** (all `OWNER_TBD_*`).
+- `test/LiquidityStressController.t.sol` (6 tests; 5/5 mutants killed).
+- `scripts/selector-conformance.json`: `IRedemptionShortfallView → RedemptionEngine`,
+  `ITransmuterUtilizationView → Transmuter`.
+
+Design and rulings (R13–R15): `docs/POINTS-ALLOCATION-RESEARCH.md` §5–§7 on
+`claude/clever-davinci-twexno`.
+
 ## ▶ START HERE — cold-start index (2026-09-06 session close)
 
 Read this section, then jump to the tagged entries below. Every load-bearing
