@@ -17,6 +17,7 @@ Sections
   S6  Loss burn: ratio (R12 uncapped, ADOPTED) vs the withdrawn 10%/incident cap.
   S7  Protocol-yield points as a rate subsidy (F-5).
   S8  MBRN supply from zero + Disco revenue per staked MBRN (R13e).
+  S9  Emission rules capped by revenue: fixed vs ∝ revenue vs ∝ revenue growth.
 """
 
 from __future__ import annotations
@@ -410,6 +411,74 @@ def section_supply() -> str:
     return "\n".join(out)
 
 
+# ---------------------------------------------------------------------------
+# S9 — emission rules vs revenue: fixed buckets / ∝ revenue / ∝ revenue growth
+# ---------------------------------------------------------------------------
+
+
+def section_emission_rules() -> str:
+    """Owner (2026-10-03): spend must be capped by revenue — total size scales
+    with revenue, the split between classes does not. Three rules, same split:
+      FIXED   E_t = 330K MBRN/epoch (today's R13 buckets, steady state)
+      PROP    E_t = c · R_t            (c calibrated so E = 330K at month 12)
+      GROWTH  E_t = c_g · max(0, R_t − R_{t−1}) + floor  (pays for revenue growth;
+              floor = the 200K curator-vested retention layer only)
+    Disco gets 16% of revenue (R13e); 50% of circulating MBRN is staked.
+    Revenue paths are ASSUMED shapes, not forecasts."""
+    months = 72
+    disco_share, staked = 0.16, 0.5
+
+    def path_growth_then_flat(m):   # $ revenue / epoch
+        return 1e6 * min(m, 36) / 36 + 2e5
+    def path_growth_then_decline(m):
+        peak = 1e6 * min(m, 36) / 36 + 2e5
+        return peak if m <= 36 else max(4e5, peak * (1 - 0.02 * (m - 36)))
+
+    paths = {"grow→flat": path_growth_then_flat, "grow→decline": path_growth_then_decline}
+    out = ["## S9 — Emission rules capped by revenue (owner, 2026-10-03)\n",
+           "Same class split under every rule; only the TOTAL changes. Disco = 16% of "
+           "revenue, 50% of circulating MBRN staked. Revenue paths are assumed shapes. "
+           "Column = Disco $ earned per staked MBRN per year (the fundamental under "
+           "MBRN, R13e).\n"]
+    for pname, R in paths.items():
+        c = 330_000 / R(12)
+        r12 = R(12) - R(11)
+        c_g = (330_000 - 200_000) / r12 if r12 > 0 else 0
+        rows = []
+        for rule in ("FIXED", "PROP", "GROWTH"):
+            supply, cells = 0.0, []
+            for m in range(1, months + 1):
+                if rule == "FIXED":
+                    e = 330_000
+                elif rule == "PROP":
+                    e = c * R(m)
+                else:
+                    e = 200_000 + c_g * max(0.0, R(m) - R(m - 1))
+                supply += e
+                if m in (12, 36, 60, 72):
+                    yld = disco_share * R(m) * EPOCHS_PER_YEAR / (staked * supply)
+                    cells.append(f"${yld:,.2f}")
+            rows.append((rule, *cells, fmt(supply, 1)))
+        out.append(f"**Revenue path: {pname}**\n")
+        out.append(table(["rule", "m12", "m36", "m60", "m72", "supply @ m72"], rows))
+        out.append("")
+    out.append("Read:\n"
+               "- **No rule holds the per-MBRN Disco yield once revenue growth slows.** "
+               "With issuance `E = c·R` and revenue growing at rate g, the yield settles "
+               "at `0.16·g / (staked·c)`: it is proportional to the GROWTH RATE, not to "
+               "the revenue level. A linear revenue ramp has a falling g, so the yield "
+               "erodes even while revenue is still rising.\n"
+               "- **PROP (∝ revenue level) is the worst here.** Calibrated at month 12, "
+               "issuance then grows with revenue (42.6M supply by m72 vs 23.8M fixed). "
+               "Tying the total to revenue LEVEL does not cap dilution; it scales it.\n"
+               "- **GROWTH (∝ revenue growth) is the least bad**, but the 200K/epoch "
+               "retention floor alone still dilutes once growth stops.\n"
+               "- **Holding per-MBRN yield at maturity requires issuance → 0 (a decaying "
+               "tail) or a revenue-funded sink (burn/buyback).** R13e says no buybacks "
+               "today, so the open choice is a tail schedule.\n")
+    return "\n".join(out)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", default=None)
@@ -421,7 +490,7 @@ def main():
         "open decisions in `docs/CURATOR-POINTS-ACQUISITION-PLAN.md` §1c–§1e, they "
         "do not settle them.\n",
         section_value_flow(), section_retention(), section_acquisition(),
-        section_phi(), section_burn(), section_subsidy(), section_supply(),
+        section_phi(), section_burn(), section_subsidy(), section_supply(), section_emission_rules(),
     ]
     text = "\n".join(parts)
     if args.out:

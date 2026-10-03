@@ -356,6 +356,99 @@ soon as revenue growth slows. Options:
 
 Not decided; flagged for the owner.
 
+## 7. Round 4 — R15 (2026-10-03)
+
+### R15a — points accrue before the surcharge (built)
+
+Owner: points must lead rates, so that people who value points can enter before people who
+value rates. They are different users, weighted differently.
+
+**Built on `feat/curator-incentives-integration`:** `contracts/LiquidityStressController.sol`.
+- **One gate shared with acquisition.** `stressed()` = Transmuter util ≥ 90% **and** a
+  redemption shortfall in the last 3 days.
+- **Points-first lead.** For `OWNER_TBD_POINTS_LEAD_S` (2 days) after the gate opens, the
+  surcharge is frozen while acquisition points accrue. After the lead, the surcharge grows at
+  `K_P × (util − 90%)` per day, up to `S_MAX`.
+- **Hold, then decay.** The surcharge holds until **released** (no shortfall for 3 days **and**
+  util < 85%), then decays proportionally. Decay is measured from the moment the last shortfall
+  aged out, not from the last checkpoint. That was a bug the tests caught; fixed.
+- **Charging needs no CDP change.** The controller *is* the CDP's `IAvoidanceRateSource`:
+  `avoidanceRate() = registry.avoidanceRate() + surcharge`. The CDP already applies that
+  destination only to undeployed debt (CS-1). Caveat: the CDP's own smoothing
+  (`adjustmentSpeed`) and `maxAdaptiveRate` clamp still sit on top, so the delivered rate lags
+  the controller. Tune them together.
+- **`RedemptionEngine.lastShortfallAt`** is written on every under-serve, phi-eligible or not
+  (closes F-1b).
+- **Tests:** 6 tests, including a two-sided fuzz ("no rise without a shortfall, at any util";
+  "never above S_MAX"). Negative controls: 5/5 mutants killed:
+  - gate without the shortfall half
+  - no lead
+  - decay from the last checkpoint
+  - no cap
+  - decay without the release check (this one survived the first pass; a test was added)
+- **Not built yet:** the acquisition-points contract that reads `stressed()` / `gateOpenedAt`.
+  It still waits on its own build; the gate it needs now exists.
+
+### R15b — the PSM-drain point, corrected against code
+
+- `Transmuter.transmute` restricts CDT→paired to the CDP or the contract itself
+  (`TR.inv_cdt_paired_swap_restriction`). A user cannot swap CDT→USDC directly.
+- The borrow-side drain is **peg-debt borrowing**: `Cdp.increaseDebt(..., pegDebt=true)` mints
+  CDT and swaps it to USDC through the Transmuter.
+- That debt is undeployed unless covered, so it pays avoidance + surcharge. The owner is right
+  that the drain is priced.
+- And as the owner says, the model never needed 100% utilization to prove a partial fill. The
+  gate requires an actual shortfall.
+
+### R15c — "spend capped by revenue" (sim S9)
+
+The owner's rule: total emission scales with revenue; the class split does not. S9 tests it:
+
+| Rule | Behaviour |
+|---|---|
+| Fixed buckets | Per-MBRN Disco yield decays ~1/t once revenue stops growing |
+| ∝ revenue **level** | **Worse.** Issuance scales with revenue, so supply reaches 42.6M by month 72 vs 23.8M for fixed buckets. Tying spend to revenue level scales dilution, it doesn't cap it |
+| ∝ revenue **growth** | Least bad, but the 200K retention floor alone still dilutes after growth stops |
+
+Algebra: with `E = c·R`, the per-MBRN Disco yield settles at `0.16·g/(staked·c)`. It is
+**proportional to the revenue growth rate g**. Holding it at maturity needs issuance → 0 (a
+decaying tail) or a revenue-funded sink. R13e rules out buybacks today.
+
+**Recommendation for the owner:**
+- Total = `c·max(0, ΔR)` (pays for growth), plus a curator-retention floor that itself decays
+  on a schedule.
+- Or keep fixed buckets with a published decay tail.
+
+Either way, "revenue-capped" has to mean *growth*, not *level*.
+
+### R15d — flywheel check: does each party get pulled by the other two?
+
+| Edge | Mechanism in this protocol | Holds? |
+|---|---|---|
+| Curators → borrowers | Vaults let borrowers deploy CDT at zero rate (CS-1 carry). Curator competition sets the avoidance rate | ✓ strong |
+| Lenders → borrowers | Transmuter liquidity: peg-debt borrowing and CDT exits | ✓ |
+| Borrowers → lenders | ~84% of revenue (borrower interest + vault payments) goes to lenders | ✓ |
+| Curators → lenders | Vault protocol payments are lender yield; the redemption lane is lender liquidity | ✓ |
+| Borrowers → curators | Deployed borrower CDT **is** curator AUM | ✓ |
+| Lenders → curators | Lender capital is Transmuter inventory, not vault AUM. Lenders are redemption *counterparties* to vaults, not their supply | ✗ weak |
+
+**Result:**
+- **Borrowers** are pulled by curators + lenders (two parties) ✓.
+- **Lenders** are pulled by borrowers + curators ✓.
+- **Curators** are pulled by **borrowers only**. The lender edge is missing.
+
+Curator points (300K, 91% of steady-state) are what **substitute for the missing edge**. That
+is the structural justification for the owner's curator-heavy split, and it supports
+"attract borrowers and curators; lenders follow".
+
+**Bootstrap order:** points pull curators → curators give borrowers zero-rate carry →
+borrower revenue pulls lenders.
+
+**Where it can break (flag):** F-5. Curator weight per protocol $ lifts declared rates, which
+lifts the avoidance rate, which raises what **undeployed** borrowers pay. That weakens the
+curators → borrowers edge for undeployed borrowers. Deployed borrowers pay only
+`max(0, a − o_v)`, so they gain. Watch the undeployed share in the sim before launch.
+
 ## Sources
 
 - [Gauntlet leaving Aave — Blockworks](https://blockworks.co/news/gauntlet-discontinues-work-at-aave) · [Aave governance post](https://governance.aave.com/t/gauntlet-is-leaving-aave/16700)
