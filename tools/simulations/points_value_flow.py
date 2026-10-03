@@ -16,6 +16,7 @@ Sections
   S5  Phi hike ceiling (F-1a): repeated trips vs the cheapest-9% avoidance rate.
   S6  Loss burn: ratio (R12 uncapped, ADOPTED) vs the withdrawn 10%/incident cap.
   S7  Protocol-yield points as a rate subsidy (F-5).
+  S8  MBRN supply from zero + Disco revenue per staked MBRN (R13e).
 """
 
 from __future__ import annotations
@@ -344,6 +345,71 @@ def section_subsidy() -> str:
     return "\n".join(out)
 
 
+# ---------------------------------------------------------------------------
+# S8 — MBRN supply from zero + Disco revenue per staked MBRN (R13e)
+# ---------------------------------------------------------------------------
+
+
+def section_supply() -> str:
+    """No initial supply (owner, 2026-10-03): points ARE the issuance.
+    Circulating supply = liquid buckets minted + vested tranches UNLOCKED
+    (not the 200K accrued — tranches unlock linearly over 48 epochs) +
+    founder vest (9% of the non-founder basis, linear over 4 years,
+    Vesting.sol). Disco revenue ramps launch → growth (m12) → mature (m36)
+    using the S1 scenarios. ASSUMED: half of circulating MBRN is staked in
+    the Disco; acquisition fires in 10% of epochs (S4 ballpark)."""
+    liquid = BUCKETS["curator_liquid"] + BUCKETS["lender_revenue"] + BUCKETS["borrower"]
+    acq_avg = 0.10 * BUCKETS["lender_acquisition"]
+    vest = BUCKETS["curator_vested"]
+    staked_frac = 0.5
+    disco = {s.name: value_flow(s)[1][1] for s in SCENARIOS}
+
+    def disco_rev(m):
+        pts = [(1, disco["launch"]), (12, disco["growth"]), (36, disco["mature"])]
+        if m >= 36:
+            return disco["mature"]
+        for (m0, v0), (m1, v1) in zip(pts, pts[1:]):
+            if m0 <= m <= m1:
+                return v0 + (v1 - v0) * (m - m0) / (m1 - m0)
+        return disco["launch"]
+
+    out = ["## S8 — MBRN supply from zero, and Disco revenue per staked MBRN\n",
+           "No initial supply: emissions are the issuance. Circulating = liquid "
+           "buckets + **unlocked** vested tranches (4-year linear) + founder vest "
+           "(9% of non-founder basis over 4 years). Assumes 50% of circulating "
+           "MBRN staked in the Disco and acquisition firing in 10% of epochs. "
+           "`$/staked MBRN/yr` is the revenue a Disco staker earns per token — "
+           "the fundamental the MBRN price rests on (R13e).\n"]
+    rows, circ, founder, tranches = [], 0.0, 0.0, []
+    for m in range(1, 49):
+        minted = liquid + acq_avg
+        tranches.append(vest)
+        unlocked = sum(t / 48 for t in tranches)  # each live tranche unlocks 1/48 per epoch
+        circ += minted + unlocked
+        target_founder = 0.09 * circ * min(1.0, m / 48)
+        add_f = max(0.0, target_founder - founder)
+        founder += add_f
+        total = circ + founder
+        if m in (1, 3, 6, 12, 24, 36, 48):
+            locked = sum(t * max(0.0, 1 - (m - i) / 48) for i, t in enumerate(tranches, start=1))
+            rev_yr = disco_rev(m) * EPOCHS_PER_YEAR
+            per = rev_yr / (staked_frac * total)
+            infl = 100 * (minted + unlocked) * EPOCHS_PER_YEAR / max(total - minted - unlocked, 1)
+            rows.append((m, fmt(total, 1), fmt(locked, 1), "$" + fmt(rev_yr, 1),
+                         f"${per:,.3f}", f"{infl:,.0f}%" if m > 1 else "—"))
+    out.append(table(["month", "circulating MBRN", "locked (unvested)", "Disco revenue / yr",
+                      "$ / staked MBRN / yr", "annualized supply growth"], rows))
+    out.append("\nRead:\n"
+               "- Epoch 1 mints at most **130K liquid + 50K acquisition = 180K**. The 200K "
+               "vested accrual is locked and unlocks at 1/48 per epoch per tranche. "
+               "Steady-state *accrual* is 330K, plus up to 50K acquisition (380K max); "
+               "the owner's \"400K\" counted pre-R13 buckets.\n"
+               "- Supply grows linearly, so the dilution rate falls like 1/t. Disco "
+               "revenue per staked MBRN holds up only if revenue grows at least linearly "
+               "with time. The table shows whether the launch→mature ramp clears that bar.\n")
+    return "\n".join(out)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", default=None)
@@ -355,7 +421,7 @@ def main():
         "open decisions in `docs/CURATOR-POINTS-ACQUISITION-PLAN.md` §1c–§1e, they "
         "do not settle them.\n",
         section_value_flow(), section_retention(), section_acquisition(),
-        section_phi(), section_burn(), section_subsidy(),
+        section_phi(), section_burn(), section_subsidy(), section_supply(),
     ]
     text = "\n".join(parts)
     if args.out:

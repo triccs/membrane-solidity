@@ -135,3 +135,21 @@ Under R11, a vault curator earns curator-bucket points per $ of protocol yield p
 | mature | $1.0 | 0.132 | 13.2% |
 
 Read: at launch scale the rebate exceeds 100% (points are worth more than the payment), so declared rates are not a market signal until curator value grows; the effect shrinks as protocol revenue scales.
+
+## S8 — MBRN supply from zero, and Disco revenue per staked MBRN
+
+No initial supply: emissions are the issuance. Circulating = liquid buckets + **unlocked** vested tranches (4-year linear) + founder vest (9% of non-founder basis over 4 years). Assumes 50% of circulating MBRN staked in the Disco and acquisition firing in 10% of epochs. `$/staked MBRN/yr` is the revenue a Disco staker earns per token — the fundamental the MBRN price rests on (R13e).
+
+| month | circulating MBRN | locked (unvested) | Disco revenue / yr | $ / staked MBRN / yr | annualized supply growth |
+|---|---|---|---|---|---|
+| 1 | 139.4K | 200.0K | $180.0K | $2.582 | — |
+| 3 | 432.4K | 587.5K | $438.2K | $2.027 | 630% |
+| 6 | 907.6K | 1.1M | $825.5K | $1.819 | 260% |
+| 12 | 2.0M | 2.1M | $1.6M | $1.609 | 125% |
+| 24 | 4.7M | 3.6M | $4.2M | $1.780 | 64% |
+| 36 | 8.2M | 4.6M | $6.8M | $1.656 | 44% |
+| 48 | 12.4M | 4.9M | $6.8M | $1.088 | 34% |
+
+Read:
+- Epoch 1 mints at most **130K liquid + 50K acquisition = 180K**. The 200K vested accrual is locked and unlocks at 1/48 per epoch per tranche. Steady-state *accrual* is 330K, plus up to 50K acquisition (380K max); the owner's "400K" counted pre-R13 buckets.
+- Supply grows linearly, so the dilution rate falls like 1/t. Disco revenue per staked MBRN holds up only if revenue grows at least linearly with time. The table shows whether the launch→mature ramp clears that bar.

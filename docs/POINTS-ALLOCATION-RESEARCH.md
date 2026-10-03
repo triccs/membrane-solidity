@@ -39,9 +39,10 @@ So the hike happens only when **all three** hold:
    revert (a strict "all or nothing" setting erases every failure);
 3. `maxVaults` reaches the failing vault.
 
-Unused CDT is refunded (`unusedCdt`), so a partial fill costs the redeemer only gas. A lender who
-needs liquidity has a reason to accept a partial fill, which is why the signal *can* work. But
-it rests entirely on frontend defaults that the protocol does not control.
+Lenders redeem Transmuter shares for USDC and receive a partial fill when the walk can't serve
+it all. A lender who needs liquidity takes the partial fill, which is why the signal works
+(owner, R14: partial fills are a reality, not an assumption). The frontend default just has to
+not block it.
 
 **Options, all needing a ruling:**
 - **(a) Permissionless probe.** `probe(vault)` asks a vault to serve a fixed small notional and
@@ -295,11 +296,12 @@ cap       s ≤ S_MAX, set HIGH (Kelp lesson: a low ceiling is what stranded Aav
    **above** avoidance (F-1b), and those are exactly the ones a deep walk reaches in a crunch.
    The engine already sees `got < requestedNative` for every vault. Emit or record a shortfall
    timestamp regardless of phi eligibility, so the signal has a single writer.
-2. **R13b depends on lenders accepting a partial fill.** `routeRedemption` reverts the whole
-   transaction, trip included, when `served < minServedOut`. In a crunch with many exiting
-   lenders, *some* will accept partials, so the signal fires. But it fires later the more strict
-   slippage settings are in use. The UI default should be "accept partial; unused CDT is
-   refunded". That's a frontend item, but it is load-bearing.
+2. **Partial fills carry the signal (R14: a reality, not an assumption).** `routeRedemption`
+   reverts the whole transaction, trip included, only when `served < minServedOut`. A lender who
+   takes the partial fill records the shortfall. UI default: **accept partial fills** (ruled yes,
+   R14). Nuance: 100% utilization can also be reached on the borrow side (PSM swaps draining the
+   paired asset, as in Kelp), so 100% does not by itself prove a partial was taken. But the first
+   lender who tries to exit at 100% gets a partial fill or nothing.
 
 **Interaction with points (A3'):** acquisition points fire on util ≥ 90% (the cheap, capped,
 early response). The surcharge fires on util + shortfall (the uncapped, evidence-gated
@@ -316,6 +318,43 @@ ordering F-4 asked for.
   Disco's ~16% revenue share per MBRN. So **Disco revenue must grow faster than MBRN supply**,
   or the per-MBRN Disco yield falls and the buyer side weakens. The value-flow sim should add a
   per-MBRN Disco yield line under inflation. Not done yet; flagged.
+
+## 6. Round 3 — R14 (2026-10-03)
+
+| # | Ruling | Effect |
+|---|---|---|
+| R14a | **Acquisition points fire only after recalls fail.** No shortfall means liquidity still exists, so paying for it is unnecessary. | Acquisition and the surcharge share **one** gate: `util ≥ U_GATE AND a serve shortfall in the last W`. Supersedes A3'/F-4 "points on utilization alone" |
+| R14b | **Partial fills are a reality**, not an assumption. Lenders redeem Transmuter shares for USDC and take partial fills. | §1 F-10 and §5 reworded |
+| R14c | **Yes** to the separate util+shortfall surcharge, to "accept partial" as the UI default, and to modelling supply from zero. | Surcharge build sits on `feat/curator-incentives-integration` (shortfall record in `RedemptionEngine._walk`, surcharge read in the Cdp rate path). Not touched here, per the instruction to leave that branch alone. Supply model: S8 |
+
+**QA of R14a (owner asked for critique, not agreement).** Accepted, with the trade-off stated:
+- With one shared gate, points **lose all lead time**. They fire at the same moment as the
+  surcharge, so their only job is to *amplify* the scarcity yield: the lender sees points + a
+  rising rate together.
+- The original design reason for points ("reduce how much hike is needed") now holds only
+  *during* the crunch, not before it.
+- Upside: no points are paid against a recallable book, and the acquisition contract gets
+  simpler because it reads the same signal.
+- Net: correct for the money spent. The cost is that the first lenders in a crunch see only the
+  rate, until the first shortfall.
+
+**S8 — supply from zero (`docs/POINTS-VALUE-FLOW-SIM.md`).**
+- Epoch 1 mints at most **180K circulating**: 130K liquid + up to 50K acquisition. The 200K
+  vested accrual is locked and unlocks at 1/48 per epoch per tranche.
+- Steady-state accrual is 330K, or 380K with full acquisition. The "25 + 75 + 300 = 400K" figure
+  counted pre-R13 buckets.
+- Using the S1 revenue ramp and a 50% Disco stake, the Disco earns **~$1.6–2.6 per staked MBRN
+  per year** while revenue is growing (months 1–36).
+- **It falls ~35% (to ~$1.09) by month 48**, once revenue plateaus at the mature scenario,
+  because supply keeps growing ~34%/yr.
+
+**Finding:** fixed buckets plus linear issuance mean the Disco-yield flywheel (R13e) weakens as
+soon as revenue growth slows. Options:
+- (a) an emission decay schedule (e.g. buckets step down per year);
+- (b) gate bucket sizes on revenue growth;
+- (c) accept it, on the view that a mature protocol needs less acquisition.
+
+Not decided; flagged for the owner.
 
 ## Sources
 
