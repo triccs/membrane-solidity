@@ -9,16 +9,30 @@ They are additive; nothing existing was refactored:
   whenever `got < requestedNative` (every vault, phi-eligible or not), just before the
   existing `registry.recordPhiBreach(vault)`. One extra SSTORE in the post-service path; check
   gas-pinned tests if one moved.
-- `contracts/LiquidityStressController.sol` (new, PORT-ONLY, **not wired**): the undeployed-debt
-  surcharge plus the shared lender-illiquidity gate (util ≥ 90% AND a recent shortfall), with a
-  points-first lead. It implements `IAvoidanceRateSource` (`registry.avoidanceRate() +
-  surcharge`), so it would be wired as the Cdp's `avoidanceRateSource` in place of the registry.
-  **Do not wire it before the owner rules on the parameters** (all `OWNER_TBD_*`).
-- `test/LiquidityStressController.t.sol` (6 tests; 5/5 mutants killed).
+- `contracts/LiquidityStressController.sol` (new, PORT-ONLY, **wired** per owner R16 "wire
+  whenever"): the shared lender-illiquidity gate (util ≥ 90% AND a redemption shortfall within
+  3d, either arriving second; opens at the first checkpoint that sees both) and an EXACT
+  cumulative surcharge index ∫ s dt. Points-first lead = min(2d, acquisition bucket full via the
+  optional `IAcquisitionCapView`, unwired today). Parameters remain `OWNER_TBD_*`.
+- `contracts/Cdp.sol` (R16 no-lag surcharge): `StoredPosition.surchargeCumAtLastAccrual`
+  (appended, stored +1 so 0 = never snapshotted), SET-ONCE `setStressController`, and in
+  `_accruePosition` a charge of `uncoveredPrincipal × Δcum / (1e18 × YEAR)` on top of segment
+  interest, AFTER SystemDiscounts (it is a liquidity penalty, not discountable interest).
+  Covered (deployed) principal never pays it. A reverting controller charges nothing and keeps
+  the snapshot (the missed window is charged later). The coverage read now also runs when only
+  the surcharge is non-zero. The old avoidance-source approach was dropped: segment rates are
+  snapshotted at borrow time, so it only reached new debt, late.
+- `script/DeployFullSystem.s.sol`: deploys the controller after the redemption engine, calls
+  `cdp.setStressController`, and adds a conformance `require`.
+- Tests: `test/LiquidityStressController.t.sol` (14; 8/8 mutants killed),
+  `test/CdpStressSurcharge.t.sol` (7 Cdp accrual tests; 5/5 mutants killed). Regression over
+  Carry*/Cdp*/RealWiring*/RedemptionEngine*: no new failures vs `7e99c84c` (the same 17
+  pre-existing failures on both). `DeployFullSystem` simulation passes with the new require.
 - `scripts/selector-conformance.json`: `IRedemptionShortfallView → RedemptionEngine`,
-  `ITransmuterUtilizationView → Transmuter`.
+  `ITransmuterUtilizationView → Transmuter`, `ILiquidityStressIndex → LiquidityStressController`,
+  `IAcquisitionCapView` under `unimplemented`.
 
-Design and rulings (R13–R15): `docs/POINTS-ALLOCATION-RESEARCH.md` §5–§7 on
+Design and rulings (R13–R16): `docs/POINTS-ALLOCATION-RESEARCH.md` §5–§7 on
 `claude/clever-davinci-twexno`.
 
 ## ▶ START HERE — cold-start index (2026-09-06 session close)

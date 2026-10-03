@@ -33,6 +33,7 @@ import {
     ILiquidationEngine
 } from "./interfaces/IPhaseD.sol";
 import {IAvoidanceRateSource} from "./interfaces/IAvoidanceRateSource.sol";
+import {ILiquidityStressIndex} from "./LiquidityStressController.sol";
 import {IDeployableVenue} from "./interfaces/IDeployableVenue.sol";
 import {AssetFreezeList} from "./lib/AssetFreezeList.sol";
 import {SeizureTransfer} from "./lib/SeizureTransfer.sol";
@@ -441,6 +442,10 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
         // deposit made mid-window can never retro-zero-rate the elapsed
         // undeployed time. PORT-ONLY (N4), docs/CARRY-SPINE-DESIGN.md §2.
         uint256 coveredAtLastAccrual;
+        // R16 no-lag surcharge: the stress controller's cumulative index
+        // (∫ s dt) at the LAST accrual, stored +1 so 0 means "never
+        // snapshotted" (first touch initializes without back-charging).
+        uint256 surchargeCumAtLastAccrual;
     }
 
     mapping(uint256 => StoredPosition) internal _positions;
@@ -680,6 +685,11 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
     ///         lowest-bucket AUM-weighted rate (HP-35b).
     address public avoidanceRateSource;
 
+    /// @notice R16 — SET-ONCE LiquidityStressController whose cumulative
+    ///         surcharge index is charged on UNCOVERED principal at every
+    ///         accrual (no segment-rate lag). `address(0)` = no surcharge.
+    address public stressController;
+
     /// @notice HP-41 — SET-ONCE authorized writer of deposit-voted supply
     ///         caps (the `DiscoCapVoting` contract). While unwired
     ///         (`address(0)`) the voted-cap seam reverts; caps are then only
@@ -804,6 +814,7 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
     error VenueHasNoFunds(address venue);
     /// @notice `setAvoidanceRateSource` called after the source was wired.
     error AvoidanceRateSourceAlreadyWired();
+    error StressControllerAlreadyWired();
     error CuratorAllocatorAlreadyWired();
     error CuratorAllocatorNotWired();
     error NotCuratorAllocator(address caller);
@@ -889,6 +900,8 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
     event AssetTokenUpdated(bytes32 indexed denom, address indexed previous, address indexed current);
     event RatesConfigUpdated(uint256 baseRate, uint256 maxRate, uint256 minRate);
     event AvoidanceRateSourceSet(address indexed source);
+    event StressControllerSet(address indexed controller);
+    event StressSurchargeAccrued(uint256 indexed positionId, uint256 uncoveredPrincipal, uint256 surcharge);
     event SupplyCapVoterSet(address indexed voter);
     event VotedSupplyCapApplied(bytes32 indexed denom, uint256 cap);
 
@@ -1238,6 +1251,15 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
         if (avoidanceRateSource != address(0)) revert AvoidanceRateSourceAlreadyWired();
         avoidanceRateSource = source;
         emit AvoidanceRateSourceSet(source);
+    }
+
+    /// @notice Wire the LiquidityStressController (R16). Owner-only,
+    ///         SET-ONCE (same house style as `setAvoidanceRateSource`).
+    function setStressController(address controller) external onlyOwner {
+        if (controller == address(0)) revert ZeroAddress();
+        if (stressController != address(0)) revert StressControllerAlreadyWired();
+        stressController = controller;
+        emit StressControllerSet(controller);
     }
 
     /// @notice Wire the CuratorAllocator whose measured-principal ledger
@@ -5002,14 +5024,34 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
         }
     }
 
+    /// @dev R16: advance the stress index and return (Δcum since the
+    ///      position's snapshot, new stored snapshot). A reverting or unwired
+    ///      controller charges nothing and KEEPS the old snapshot, so the
+    ///      missed window is charged on the next successful read.
+    function _stressDelta(StoredPosition storage p) internal returns (uint256 dCum, uint256 snap) {
+        snap = p.surchargeCumAtLastAccrual;
+        address sc = stressController;
+        if (sc == address(0)) return (0, snap);
+        try ILiquidityStressIndex(sc).checkpoint() returns (uint256 cum) {
+            uint256 next = cum + 1;
+            if (snap != 0 && next > snap) dCum = next - snap;
+            snap = next;
+        } catch {}
+    }
+
     function _accruePosition(StoredPosition storage p) internal {
         if (p.rate_segments.length == 0 && p.peg_rate_segments.length == 0) {
             p.lastAccrued = uint64(block.timestamp);
+            // No debt: move the surcharge snapshot so new debt is never
+            // back-charged for stress that predates it.
+            (, p.surchargeCumAtLastAccrual) = _stressDelta(p);
             return;
         }
         uint64 prev = p.lastAccrued == 0 ? uint64(block.timestamp) : p.lastAccrued;
         uint256 elapsed = block.timestamp - uint256(prev);
         if (elapsed == 0) return;
+        (uint256 dCum, uint256 nextSnap) = _stressDelta(p);
+        p.surchargeCumAtLastAccrual = nextSnap;
 
         // [STEP 1: sum per-segment interest across both pools. Regular pool
         //          first, then peg pool — rates.rs:1186-1224 treats them
@@ -5034,7 +5076,8 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
         //          the free side. Applies to BOTH pools' gross interest,
         //          fixed segments included (HP-43(1): a deployed borrower
         //          pays zero regardless of lock structure).]
-        if (gross > 0 && principalDebt > 0) {
+        uint256 surcharge;
+        if ((gross > 0 || dCum > 0) && principalDebt > 0) {
             uint256 covNow = _positionCoverage(p);
             uint256 cov = covNow < p.coveredAtLastAccrual ? covNow : p.coveredAtLastAccrual;
             if (cov > 0) {
@@ -5046,6 +5089,14 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
                 emit CoverageApplied(p.position_id, cov, principalDebt);
             }
             p.coveredAtLastAccrual = covNow;
+            // R16 stress surcharge on the UNCOVERED principal only, charged
+            // from the index integral (annual-rate WAD × seconds), so
+            // existing undeployed debt pays from the second stress exists.
+            if (dCum > 0 && cov < principalDebt) {
+                uint256 uncovered = principalDebt - cov;
+                surcharge = MembraneMath.mulRatio(uncovered, dCum, 1e18 * MembraneMath.SECONDS_PER_YEAR);
+                if (surcharge > 0) emit StressSurchargeAccrued(p.position_id, uncovered, surcharge);
+            }
         }
         // (gross == 0 windows skip the coverage read: nothing to discount and
         //  the stale snapshot can only under-count via the min() — charge side.)
@@ -5055,7 +5106,9 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
         uint256 discount = address(systemDiscounts) != address(0)
             ? systemDiscounts.getDiscountFor(p.owner)
             : 0;
-        uint256 discounted = CdpInternal.applyDiscount(gross, discount);
+        // The R16 surcharge is added AFTER SystemDiscounts: it is a liquidity
+        // penalty on undeployed debt, not interest a discount should shrink.
+        uint256 discounted = CdpInternal.applyDiscount(gross, discount) + surcharge;
         // [/STEP 2]
 
         // [STEP 3: book interest on the position AND on the basket ledger.

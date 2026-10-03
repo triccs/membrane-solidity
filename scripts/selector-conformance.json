@@ -304,6 +304,9 @@
     "ILiquidationPositionView": [
       "Cdp"
     ],
+    "ILiquidityStressIndex": [
+      "LiquidityStressController"
+    ],
     "ILqBidderVaultLensViews": [
       "LqBidderVault"
     ],
@@ -555,6 +558,7 @@
     "IYearnV2VaultMinimal": "Yearn V2 vault."
   },
   "unimplemented": {
+    "IAcquisitionCapView": "R16 seam, NO IMPLEMENTER YET. LiquidityStressController.leadEndsAt reads capReachedAt() through try/catch once the SET-ONCE acquisition address is wired; unwired (the deploy default) the points-first lead is the 2-day maximum. The demand-triggered acquisition contract implements it when built.",
     "IEmissionsVoting": "NO IMPLEMENTER ANYWHERE. hasAnyVotes(address) is called at contracts/LtvDisco.sol:888, but script/DeployFullSystem.s.sol:569 wires emissionsVoting = address(0), so the guard at LtvDisco.sol:886 keeps it dormant. LATENT: wiring any real address makes that try/catch fail permanently and silently."
   },
   "waivers": {

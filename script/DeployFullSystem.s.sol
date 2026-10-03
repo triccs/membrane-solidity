@@ -34,6 +34,7 @@ import {CuratorRegistry} from "../contracts/CuratorRegistry.sol";
 import {CuratorRateIndex} from "../contracts/CuratorRateIndex.sol";
 import {CuratorAllocator} from "../contracts/CuratorAllocator.sol";
 import {RedemptionEngine} from "../contracts/RedemptionEngine.sol";
+import {LiquidityStressController} from "../contracts/LiquidityStressController.sol";
 import {LqProfileRegistry} from "../contracts/LqProfileRegistry.sol";
 import {TranchePotAdapter} from "../contracts/TranchePotAdapter.sol";
 import {CuratorVaultFactory, CuratorVaultInitCodeStore} from "../contracts/CuratorVaultFactory.sol";
@@ -307,6 +308,7 @@ contract DeployFullSystem is Script {
         TrancheVaultFactory trancheFactory;
         TrancheVault trancheVault;
         RedemptionEngine redemptionEngine;
+        LiquidityStressController stressController;
         FrontendLens frontendLens;
         DiscoCapVoting capVoting;
         LqProfileRegistry lqRegistry;
@@ -1291,6 +1293,13 @@ contract DeployFullSystem is Script {
         // IAvoidanceRateSource; until this is wired the CDP falls back to
         // `ratesConfig.baseInterestRate` (HP-35 / HP-35b).
         s.cdp.setAvoidanceRateSource(address(s.curatorRegistry));
+
+        // R16: undeployed-debt stress surcharge, charged by the CDP at accrual
+        // time off the controller's cumulative index (SET-ONCE). The gate
+        // reads Transmuter util + the redemption engine's shortfall stamp.
+        s.stressController =
+            new LiquidityStressController(address(s.transmuter), address(s.redemptionEngine));
+        s.cdp.setStressController(address(s.stressController));
     }
 
     /// @dev Cross-organ authorization conformance — a mis-wire here fails the
@@ -1583,6 +1592,15 @@ contract DeployFullSystem is Script {
         require(
             s.cdp.avoidanceRateSource() == address(s.curatorRegistry),
             "DEPLOY: cdp.avoidanceRateSource != curatorRegistry"
+        );
+
+        // R16: the surcharge index must be wired and read the live gate inputs,
+        // or undeployed debt never pays for lender illiquidity.
+        require(
+            s.cdp.stressController() == address(s.stressController)
+                && address(s.stressController.transmuter()) == address(s.transmuter)
+                && address(s.stressController.redemptionEngine()) == address(s.redemptionEngine),
+            "DEPLOY: cdp.stressController / gate inputs mis-wired"
         );
 
         // W5 (HP-41): the deposit-vote cap writer must be SET-ONCE wired as the
