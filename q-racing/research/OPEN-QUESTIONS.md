@@ -10,6 +10,19 @@ deathmatch design). #14 jump-required venues: capability-flag, derived
 from CERTIFICATION (W-jump-certified = proven jumper; kind<3 = provably
 cannot jump). #2/#4/#12 = explanations owed, see conversation.
 
+RULINGS RECEIVED 2026-10-03 (Arena + co-op): W7 ARENA = BOTH a certifiable
+campaign world (combat: shoot cars, dodge, cover; guards certify here) AND a
+deathmatch format for brackets/community worlds. Format = dynamic team sizes
+(1v1, 2v2, 3v3, 4v4): build 1v1 FIRST and use it to answer the basic
+deathmatch questions (HP, TTK, cover, dodge, tie-break), then the team sizes.
+CO-OP FARMING = BOTH PvE (team vs harvest target) and PvP (team vs team);
+PvP needs a way to DENY harvesting (otherwise "fastest to harvest a plot" is
+the same skill test as PvE). Co-op teams = OPEN LOBBY, FREE: anyone joins with
+a certified farmer; rewards from a creator/anyone-funded pot, no BYTES minting.
+Pending owner confirmation: retire the older Trial-track ghost wager
+(WorldLoops.challengeWorldGhost: stake up to 500, not under the daily-wager
+caps) so the capped daily ghost wager is the only one.
+
 RULINGS RECEIVED 2026-09-27: #3 genesis = the contract instantiator
 (owner) registers the three starter LINES; the lines are unowned brains,
 not pets — players mint their own bud of a line (Genesis.sol as built).
