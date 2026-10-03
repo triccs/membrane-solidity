@@ -1232,3 +1232,49 @@ calibration buds incl. C7's four shape-D failures): 17/19.
   600-639 per line (the W1b twin path, regenerated and checked against
   the stored population), W3 and W4, the §22.4 criteria H1-H4 with the
   same arms (10 per line). Round 1 stays reported as is.
+
+### 22.9 Round 1 controls, round 2 result, addendum 5 (round 3 pre-registration)
+**Round 1 (C7, held-out 300-339), the rest of §22.4:**
+- **H3 FAILS on W4: OFF certifies through the gate in 25 of 30 buds**
+  (W3 OFF / BLANK / GEN 0/30 each; W4 BLANK 0, GEN 0 via the gate, GEN
+  lock-off 42/1200). Cause: with FI an UNTRAINED promoted bud has
+  q(fire+move d) == q(move d), the greedy tie-break fires half the time at
+  every crate, so the verb is inherited, not learned. **C7 cannot ship.**
+- H2 PASS: every certified bud's greedy races on the 16 W1 Trial-pool
+  draws replay byte-identically to its own life-start weights (W3 111/111,
+  W4 105/105; checked under the same car id — tie-breaks are seeded by the
+  car id, which a first version of the check got wrong). KEEP retain(W1)
+  326/333 and 313/315.
+- H4 FAILS by its letter: 5 of 85 gate-certifying memorizers score < 12/16
+  fresh Trial-family draws (W3 1/46, W4 4/39); for scale, 7 of 216
+  curriculum-certified buds do too. Memorizers certify more than under
+  the shipped learner, as predicted: W3 mem0/1/2 17/13/16 of 30 (were
+  6/10/9), W4 7/16/16 of 30.
+- H5 PASS: the W1 and W1 -> W2 twin logs of seeds 0-9 per line are
+  identical (30/30) under the shipped and the C7 engine.
+
+**Round 2:** C8 (cone rows frozen) calibrated W4 35/34/35 vs C7's
+38/38/36 -> rejected by the §22.8 rule (W3 = C7, as predicted).
+
+**Round 3 candidates (pre-registered here, before any run):** the fire
+columns are born as their move MINUS A TOLL, so an untrained bud never
+fires greedily: promotion copies the movement columns into 4-7 (FI) and
+sets the frozen fire biases b2[4..7] = -toll (biases never train; every
+later promotion and every bud copies them, so argmax stays preserved).
+- **C9 = LB-jump + FI + toll 1 reward unit (4096 q-units)**;
+- **C10 = LB-jump + FI + toll 8 reward units (32768)**;
+- **C11 = LB-jump only** (no FI): its calibration is known by
+  construction (W3 = C1 38/39/38, W4 = C0 35/36/36) and its untrained
+  arms equal the shipped learner's (0) — the fallback.
+- Exploratory (calibration): OFF 0/10 graduated, lock-off 0/400 at both
+  tolls; the 19 hard W4 buds certify 16 (C9) and 14 (C10) vs C7 15.
+- Calibration: W3 and W4 `cur` seeds 0-39 per line + OFF / BLANK / GEN
+  (10 per line, gate path + lock-off grind) for C9 and C10.
+- PICK: feasible = every line of W3 and W4 >= 90%, KEEP >= 90%, and
+  OFF / BLANK / GEN: 0 certified through the gate AND lock-off 0 in both
+  worlds. Max the min cell; within 2 pp prefer C9 (the smaller toll); if
+  neither is feasible, C11.
+- CONFIRMATION on the fresh population pre-registered in §22.8: PathSim
+  seeds 600-639 per line (W1b path; regeneration matches the stored
+  population 6/6; W1-certified 39/39/37), W3 + W4 `cur` and the six arms
+  at 10 per line, H1-H5 as §22.4 (H2 car-id consistent).
