@@ -1073,3 +1073,45 @@ Wx on the product path with retention armed:
   call over 24M but under a 30M block is declared, not failed).
 A world that fails K1 or K2 on held-out ships with the measured numbers and an
 owner flag; it is not re-tuned on the held-out seeds.
+
+### 22.4 Addendum (written after the calibration search, BEFORE any held-out run)
+Calibration search done (seeds 0-7 per line unless noted; all with W1 lineage
+retention ARMED: rehearsal 1 in 8, retain 8 W1 draws; pick rule s22.2):
+
+| W5 candidate (rungs; Trial DTRIAL, >= 1 delivery, 6 of 8, 44 ticks) | cert l / r / b | KEEP retain(W1) | fresh W1 all families |
+|---|---|---|---|
+| DSLOW, DFAST | 8 / 7 / 5 of 8 | 56/60 | 16/20 |
+| DFAST, DSLOW (order) | 0 / 0 / 1 | | |
+| DSLOW, DFAST, PE 4 | 6 / 4 / 2 | 28/36 | 8/12 |
+| DSLOW only | 5 / 8 / 5 | 42/54 | 9/18 |
+| **DSLOW, DLANE (PICKED)** | **8 / 8 / 8** | 54/72 | 14/24 |
+| DSLOW, DLANE, DTRIAL | 7 / 7 / 6 | 53/60 | 14/20 |
+| DSLOW, DFAST, DTRIAL | 4 / 7 / 3 | 38/42 | 10/14 |
+
+| W6 candidate (FFIELD rung "fe5", FTRIAL "ft6" Trial, >= 2 harvests, 6 of 8, ripen 1, 44 ticks) | cert l / r / b |
+|---|---|
+| harvest 25 | 5 / 5 / 1 of 8 |
+| **harvest 60 (PICKED)** | **4 / 5 / 4** |
+| harvest 100 | 4 / 7 / 3 |
+| harvest 60, PE 4 | 0 / 6 / 2 |
+| harvest 60, FTRIAL as the rung | 4 / 5 / 0 |
+| harvest 60, rungs FFIELD + FTRIAL | 2 / 4 / 3 |
+| (seeds 0-3) harvest 150 / 200 | 5 / 6 of 12 |
+
+Other W6 designs measured on seeds 0-3 (12 buds each), every one at or below
+the pick: east pockets without the W1 junction (5-8/12), west pockets (3/12),
+north pockets (0/12), goo-backed pockets (0-2/12), loop pockets P/Q (0/12 in
+four settings), plots ON the route with a step-back harvest (0/12); the engine
+variants PARK (no bonus) 1-5/12, PARK with bonus 1/12, the EVENT_COUNT anchor
+masked in the observation 5/12, W1 rehearsal under the W1 mode 2-7/12, EV
+training at the world tick budget 2/12. Engine rule adopted: **HARVEST WORK
+DONE** only (EVENT_COUNT PARK measured worse for W5: 9/12 vs 11/12, and not
+better for W6). A post-graduation "W1 refresher" (train lineage lessons until
+retain() passes) was measured too and is NOT adopted: W5 14/24, W6 6/24 (buds
+that refresh W1 lose the world skill and fail the Trial).
+
+Calibration check of the picks on seeds 24-39 (16 per line):
+W5 16 / 16 / 14 of 16 certified, KEEP 110/138 (80%), fresh W1 all families
+29/46 (63%); W6 6 / 13 / 0 of 16, KEEP 51/57, fresh W1 16/19.
+PREDICTION for the held-out run (s22.3): W5 passes K1 and fails K2 (W1 kept
+~65-80%); W6 fails K1 (~40-50%). The held-out numbers are reported as measured.
