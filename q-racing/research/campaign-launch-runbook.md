@@ -4,85 +4,75 @@ Every gate recorded across the session's memos, in execution order.
 Update as items close; this is the one list to check before the
 campaign goes live.
 
-## Deploy sequence (operational, needs the live deploy key) — UPDATED 2026-09-28
+## Deploy sequence (operational, needs the live deploy key) — UPDATED 2026-10-03
 
-1. Deploy.s.sol (local) / DeployMainnet.s.sol (chain 1) — BOTH run the one
-   shared routine `script/DeployStack.sol::_deployStack`, so they cannot
-   drift. Deploys + wires the whole stack (24 contracts + 5 linked
-   libraries; GhostChallenge RETIRED): TrackManager, QRaceEngine (+ permanent
-   BrainStore, rules v1 = QRulesV1), Treasury(USDC), PocketGP(usdc) +
-   setTreasury, Bytes, PetNFT, WorldCampaign(usdc, treasury), MirrorChapter,
-   WorldLoops (+ treasury.setRecorder / worldLoops.setTreasury), PetLens,
-   Standings, DailyMaze, Workshop, WorldRegistry, WagerEscrow, Wagers,
-   GhostPack, Tournament, Breeding(usdc, treasury), Genesis(engine, game,
-   usdc, treasury) + game.setGenesis (no PetNFT minter grant),
-   CommunityCampaign, InvertedGhost (BRAIN on), CommunityLoops (+ both CC
-   hooks, set-once), engine callers for every racing contract, tracks +
-   tiers. Mainnet env: CDT (18 dec), USDC (6 dec), OWNER (= broadcaster);
-   optional REV_DISTRIBUTOR (WorldRegistry's unused immutable; default the
-   Treasury) and MANIFEST. The script asserts library links, rules v1,
-   BrainStore writer, every hook/caller (`_assertWired`) and 16 owners.
-   Measured: docs/MAINNET_DEPLOY_RUNBOOK.md §1.
-2. RegisterWorlds.s.sol — registers the GATED worlds (2026-09-30, research/
-   campaign-trials.md): W1 Movement (4 FlowTracks rung lessons J1 / TURNS /
-   J3 / GOO, per-rung 8-draw probe pools, a 16-draw pooled Trial 7/8 within
-   1.3x optimal), W2 SPEED (2026-10-02: BOOST + SLICK flow-convention rungs,
-   per-rung probe pools, 16-draw STRIAL pooled Trial 6/8 within 1.3x, W1
-   retention 1-in-8 + 8 retain draws; campaign-trials.md §16), W3 Jumping /
-   W4 Shooting (v2 must-use-verb hurdle / crate families, pooled Trials,
-   setBrainSpec(3, 0x100 / 0x0F0): buds PROMOTE to kind 3 and train only the
-   verb head; §17), then W5 Delivery (`registerWorldMode(rungs5, w5Trial,
-   false, 14, 100, 44, w5Mode)` + the EVENT_COUNT gate: 8 fresh probe draws
-   per rung, >= 2 deliveries per race, no retention; §18). ContentBuilder.
-   buildFarm arms W6's EVENT_COUNT gate (8 fresh fields, >= 4 harvests;
-   §19). Every gated world is registerWorldFull +
-   setCurriculum + setTrialPool (+ setBrainSpec) — all SET-ONCE, owner key,
-   and each probe / Trial pool draw is tile-checked against every rung ON
-   CHAIN (CurriculumLib, an external library linked into WorldCampaign).
-   Content gas: build() ~300M across the broadcast (every pool draw is an
-   addTrack). From the deploy key.
-3. RegisterStarters.s.sol — imports the three founders from
-   script/data/genesis-stars.json (ladder sprinter / ring ace /
-   balanced) via setNNBrainWeights -> Genesis.setStarterLine. NOTE:
-   the engine owner must SELF-REGISTER as an engine caller inside the
-   broadcast (owner != caller). Re-runnable.
-4. WorldLoops follow-ons (documented in RegisterWorlds.s.sol tail):
-   registerDaily(worldId, rewardBytes) per world, INCLUDING W5 — claimDaily
-   is mode-aware as of the 2026-09-06 W5 go-live pass (applies the world's
-   frozen ModeSpec via ModeCfgLib; W5's EVENT_COUNT daily pays on >=1
-   delivery, never on `fin`, which is structurally false under EVENT_COUNT's
-   noFinish) — and registerWorldGhost(worldId, certifiedGhostCarId) for the
-   RACING worlds only: the call REVERTS (ModeGhostUnsupported) for any
-   non-FINISH_ORDER world, so W5 gets NO wagered ghost until a mode-duel
-   settle design is measured (the wager-lane ruling below, now enforced in
-   code, not op discipline). Economics + ghost stock are owner judgment
-   (ghost brains minted like starter lines).
-   DAILIES v2 (2026-09-28; section below): run RegisterWorlds with
-   `WORLD_LOOPS=<worldLoops>` to register each world's DAILY-MAZE spec
-   (script/DailySpecs.sol). Then `registerDailyGhost(worldId, carId, true)`
-   per world, INCLUDING W5/W6, which have no wager ghost. Without a daily
-   ghost the DAILY WAGER races the trial-track wager ghost; with neither
-   there is no daily wager on that world. The solo daily runs either way.
-   DAILY GHOST WAGER (owner ruling 2026-09-29; DEV-NOTES "Daily ghost
-   wager"): the campaign daily is SOLO (claimDaily pays dailyReward for the
-   objective, once per wallet/world/day) and the ghost race is a separate
-   BYTES wager — commitDailyWager(world, slot, stake) burns 1..dailyReward
-   BYTES (wagerMaxStake == dailyReward) and fixes a future block;
-   settleDailyWager(player) is PERMISSIONLESS (seed keccak(blockhash(target),
-   player, world, day)); 2026-10-03: double-or-nothing, a win mints 2x
-   stake, a loss leaves the stake burned, no double budget, a target older
-   than 256 blocks FORFEITS (settle promptly). One attempt per wallet per
-   world per day. The trial-track wager (challengeWorldGhost(world, slot,
-   stake) / settleWorldGhost(player)) follows the same model; it needs the
-   world's dailyReward set. research/wager-house-edge.md. No new wiring:
-   WorldLoops is already a BYTES minter (mint + burn) and an engine caller.
-5. mintStarter opens (3 USDC; every budding 1 USDC; Trials free forever).
-6. Treasury (2026-09-27): fees land in src/Treasury.sol (USDC). Post-deploy,
-   once the Membrane Transmuter is live: deploy TransmuterSenioritySink(
-   transmuter, usdc, treasury, onboardedTrancheAssets[]) and call
-   treasury.setSink(adapter) (SET-ONCE); crank()/harvestYield() are
-   permissionless. treasury.setRecorder(worldLoops) is SET-ONCE — see the
-   WorldLoops hook note under "Wager-escrow follow-ons".
+Rehearsed end to end on an EIP-170-enforcing anvil (stub CDT 18 dec, stub
+USDC 6 dec) on 2026-10-03; gas, sizes and the post-deploy checks are in
+docs/MAINNET_DEPLOY_RUNBOOK.md (§1, §3). One key does everything below: the
+deployer IS the owner (no transferOwnership on the stack).
+
+1. **DeployMainnet.s.sol** (chain 1) / Deploy.s.sol (local) — both run the
+   one routine `script/DeployStack.sol::_deployStack`, so they cannot drift.
+   forge first deploys the externally LINKED libraries from the deploy key
+   (QRaceRunner, QRulesV1, QRulesV1Duel, BrainLearner, QRaceCkpt for the
+   engine; CurriculumLib for WorldCampaign; WorldFamilyGen for
+   WorldDailyMaze / FamilyTracks; 7 libraries in all). Then, in
+   order: TrackManager, QRaceEngine (creates the permanent BrainStore,
+   registers QRulesV1 as rules v1), Treasury(USDC), PocketGP(usdc), Bytes,
+   PetNFT, WorldCampaign(usdc, treasury), MirrorChapter, WorldLoops
+   (+ Treasury recorder hook), PetLens, Standings, DailyMaze, Workshop,
+   WorldRegistry, Wagers, GhostPack, Tournament, Breeding(usdc, treasury),
+   Genesis(engine, game, usdc, treasury) + game.setGenesis,
+   CommunityCampaign, **FieldGate(PocketGP, PetLens, WorldCampaign,
+   CommunityCampaign) -> WagerEscrow(engine, bytes, workshop, registry,
+   fieldGate)** (moved after CommunityCampaign 2026-10-03: the gate reads
+   both campaigns' buds), InvertedGhost (BRAIN on), CommunityLoops (+ both
+   CC hooks, set-once), WorldDailyMaze (rollers WorldLoops +
+   CommunityLoops), FamilyTracks, tracks + tiers. Every racing contract is an
+   engine caller and every BYTES mover a minter. Env: CDT (18 dec), USDC (6
+   dec), OWNER (= broadcaster); optional REV_DISTRIBUTOR, MANIFEST. The script
+   asserts the library links, rules v1, the BrainStore writer, every
+   hook / caller / SET-ONCE link (`_assertWired`, incl. `wagerEscrow.gate()
+   == fieldGate` and the gate's four sources) and 16 owners.
+2. **RegisterWorlds.s.sol** (TRACK_MANAGER, WORLD_CAMPAIGN, WAGER_ESCROW;
+   WORLD_LOOPS optional, RegisterDailies registers the mazes anyway) — the
+   GATED worlds W1-W5 (WorldBuilder.build: W1 TURNS / J3 / GOO flow rungs,
+   W2 SPEED, W3 / W4 promoted kind-3 verb worlds, W5 delivery with the
+   EVENT_COUNT gate), the three 8-pet venues + their write-once escrow
+   presets, and W6 Farm (ContentBuilder.buildFarm). setCurriculum /
+   setTrialPool / setBrainSpec / setRetention / setSources are SET-ONCE.
+   MIRROR_CHAPTER is accepted and ignored (M5 retired on gated worlds).
+   On a 30M-gas chain pass `--gas-estimate-multiplier 115`: W2's
+   setTrialPool uses 22.4M gas, but forge's default 130% limit (32.8M)
+   exceeds the block (measured on the 2026-10-03 rehearsal).
+3. **RegisterStarters.s.sol** (ENGINE, GENESIS) — imports the three NN
+   founder lines from script/data/genesis-stars.json into 0x57A00001..3 via
+   `setBrainKind` + `setNNBrainWeights` (the brain-import path) and points
+   Genesis' lines at them. The engine owner self-registers as an engine
+   caller inside the broadcast (owner != caller). Re-runnable.
+4. **RegisterDailies.s.sol** (ENGINE, WORLD_LOOPS; WORLD_IDS default
+   "1,2,3,4,5,6", DAILY_REWARDS default 40 each, TRIAL_WAGERS default true)
+   — NEW 2026-10-03 (audit item 9; core script/DailiesSetup.sol). Per W1-W6:
+   the family-draw DAILY-MAZE spec, the certified NN DAILY GHOST imported from
+   script/data/daily-ghosts.json into 0x6D6C0001..6 (registerDailyGhost),
+   `registerDaily(world, reward, true)` (the solo daily's BYTES AND the max
+   stake of both ghost wagers), and on the racing worlds W1-W4 the
+   TRIAL-TRACK wager ghost (registerWorldGhost, the same brain; W5/W6 refuse
+   it in code). It supersedes running RegisterGhosts.s.sol, which stays as
+   the ghost-only re-import. test/RegisterDailies.t.sol runs steps 1-4 and a
+   player's Genesis -> W1 -> certify -> claimDaily -> both wagers.
+   Owner flags: the 40-BYTES default is NOT calibrated against a BYTES
+   budget; the trial-track wager is the largest measured leak
+   (research/wager-house-edge.md §4 flag 3) — set TRIAL_WAGERS=false to keep
+   only the daily wager.
+5. `scripts/train-rivals.sh` (tier rivals, tabular, post-deploy; see the
+   mainnet runbook §2 for the bill) and one `DailyMaze.rollDailyMaze()`.
+6. mintStarter opens (3 USDC; every budding 1 USDC; breeding 2 USDC, NN
+   parents supported since 2026-10-03; Trials free forever).
+7. Treasury (2026-09-27): fees land in src/Treasury.sol (USDC). Once the
+   Membrane Transmuter is live: deploy TransmuterSenioritySink(transmuter,
+   usdc, treasury) and call treasury.setSink(adapter) (SET-ONCE);
+   crank()/harvestYield() are permissionless.
 
 ## EIP-170 contract size + rules modules (2026-09-27)
 
@@ -313,12 +303,14 @@ launch gates for the deploy pass:
    (10%) — under owner re-examination (settable to 0, no code change). The
    only other owner surface is the WRITE-ONCE venue preset per track
    (registerVenue); the owner can never touch escrowed stakes.
-5. v1 scope reminders (not blockers): no PetNFT ownership/health/
-   scoutable gate on the fielded car (clone race is non-destructive;
-   graft the Wagers consent gate later if wanted); tournament fields cap
-   at 8 (engine car limit); mode wagers (deathmatch/harvest) work today
-   but recommend racing-first at launch until mode measurement history
-   accumulates (matches the WorldRegistry step-4 note 3).
+5. ~~No PetNFT ownership/health/scoutable gate on the fielded car~~
+   CLOSED 2026-10-03 (audit item 1): src/FieldGate.sol — a player fields
+   only their OWN HEALTHY pet or their OWN campaign / community bud (no
+   scouting in the escrow: it has no 70/30 split); founder lines, ghosts,
+   clones and retired studs are refused; the proposer freezes at propose
+   (test/WagerEscrowFielding.t.sol fails 0/11 on the pre-fix code, passes
+   11/11). Still v1 scope: tournament fields cap at 8 (engine car limit);
+   mode wagers (deathmatch/harvest) work but racing-first at launch.
 
 ## Community campaign + Inverted Ghost toggle (2026-09-27)
 
@@ -419,7 +411,9 @@ community side: research/inverted-ghost.md §9.1.
      is the freeze).
 5. Open before go-live (owner flags, DEV-NOTES list):
    - (1) Calibrate daily difficulty with certified buds and set the rewards
-     from it.
+     from it. PARTIAL 2026-10-03: difficulty measured (dailies-difficulty.md
+     §5-§6); rewards are now REGISTERED by RegisterDailies (default 40 BYTES
+     per world) but the amount is still an uncalibrated owner number.
    - (2) ~~Contact ON makes the duels blank-brain coins~~ resolved: buds
      and clones inherit duel brains (learners merge); no-contact remains a
      one-line switch if a pure time race is wanted.
