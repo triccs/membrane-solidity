@@ -369,15 +369,17 @@ contract WorldCampaign {
     /// ceil(its optimal time * multBps / 1e4); >= `need` within their bar
     /// certifies. Every draw is tile-checked against every rung (certification
     /// is transfer to never-trained content). Replaces the single-track mean
-    /// Trial for this world.
+    /// Trial for this world. EVENT_COUNT worlds (W5/W6, 2026-10-03): `multBps`
+    /// is the per-race MINIMUM event count (the probe gate's convention) and
+    /// the draws are packed without an optimal time.
     function setTrialPool(uint32 worldId, uint256[] calldata tracks, uint16 multBps, uint8 need) external onlyOwner {
         World storage w = worlds[worldId];
         if (!w.live || tracks.length == 0 || tracks.length > 64) revert BadWorld();
         if (trialPool[worldId].length != 0) revert AlreadySet();
-        if (multBps < 10_000 || need == 0 || need > TRIAL_RACES) revert BadWorld();
-        if (w.mode.winCondition == MS_WIN_EVENT_COUNT) revert BadWorld(); // finish-time scoring only
+        bool ev = w.mode.winCondition == MS_WIN_EVENT_COUNT;
+        if (multBps < (ev ? 1 : 10_000) || need == 0 || need > TRIAL_RACES) revert BadWorld();
         TrackManager tm = _tm();
-        CurriculumLib.storePool(trialPool[worldId], tm, tracks, CurriculumLib.tileHashes(tm, w.rungTracks), false);
+        CurriculumLib.storePool(trialPool[worldId], tm, tracks, CurriculumLib.tileHashes(tm, w.rungTracks), ev);
         w.trialMultBps = multBps;
         w.trialNeed = need;
         emit TrialPoolSet(worldId, tracks.length, multBps, need);
@@ -858,9 +860,15 @@ contract WorldCampaign {
         (, bool fin, uint16 steps) = CampaignLib.race(
             engine, CampaignLib.rulesOf(w.mode), msg.sender, ids, pool.length == 0 ? w.trialTrack : e >> 16, cfg
         );
-        if (w.mode.winCondition == MS_WIN_EVENT_COUNT) score = eventTally(engine, msg.sender, w.mode.winEventClass);
-        else score = fin ? steps : w.trialDnf;
-        ok = fin && pool.length != 0 && steps <= CampaignLib.barTicksOf(uint16(e), w.trialMultBps);
+        // ok only counts for a POOLED Trial: EVENT_COUNT -> events >= the per-race
+        // minimum (trialMultBps); racing -> finished within the draw's bar
+        if (w.mode.winCondition == MS_WIN_EVENT_COUNT) {
+            score = eventTally(engine, msg.sender, w.mode.winEventClass);
+            ok = score >= w.trialMultBps;
+        } else {
+            score = fin ? steps : w.trialDnf;
+            ok = fin && steps <= CampaignLib.barTicksOf(uint16(e), w.trialMultBps);
+        }
     }
 
     // ----------------------------------------------------------------- views

@@ -36,28 +36,16 @@ pragma solidity ^0.8.26;
         gate   = verbGate(): 4 current + 4 review probe races, 40-tick budget
         trial  = 16 one-junction verb draws (HTRIAL / CTRIAL)
 
-    World 5 "Delivery" (NOT rootable — the CARRY-verb world; same branch-in-
-    and-raise path as W3/W4, masking the carry column). Content is
-    research/verb-frontier.md's CARRY verb as measured by test/CarrySim.t.sol
-    (contact pickup on an ITEM tile 0x90 with empty hands, contact drop +
-    EV_DELIVER on a DEPOSIT tile 0xA0 while holding; TABULAR-only in v1):
-        rungs  = R0 "porter corridor" (single item -> single deposit, no
-                 fork — the intro rung), R1 "shuttle" (byte-for-byte port of
-                 CarrySim's M-CAR1, the measured 24/24 perfect loop), R2
-                 "fork" (NEW geometry: two fork/merge segments gating the
-                 efficient line on carry state — item branch while empty,
-                 deposit branch while holding)
-        trial  = "delivery run" (NEW geometry, never a rung): a fork-gated
-                 item, a second on-line item, then a fork-gated deposit
-        protocol = carryEnabled=true, deliverReward=40 (CarrySim's measured
-                   DREWARD), deliverTeam=false (individual credit), win
-                   condition EVENT_COUNT / EV_DELIVER, dnf 100, maxTicks 44
-                   (CarrySim's TICKS). trialBarX10 = 12 MEASURED
-                   (2026-09-06, #32 grind protocol, test/W5DeliverySim.t.sol
-                   on the registered WorldBuilder geometry: INTENDED 16-20
-                   passes 40/40 at 12, BLIND max 2 / MEMORIZER max 7 both
-                   0/40 — mid-gap of the perfect-separation window (7,16];
-                   scoring is deliveries, HIGHER is better, ceiling 20)
+    World 5 "Delivery" (NOT rootable — the CARRY-verb EVENT_COUNT world, W1
+    sources only, lineage retention armed; rebuilt 2026-10-03 on the W1 FLOW
+    convention, research/campaign-trials.md s22):
+        rungs  = FlowTracks DSLOW then DLANE lessons: a lead-in, an item and a
+                 deposit on the HEAD of one lane of a fast/road junction (slow
+                 lanes / either lane), maybe a jog; "take the lit lane"
+        probes = 8 fresh draws per rung, the shared gate, >= 1 delivery a race
+        trial  = 16 pooled DTRIAL draws (an item junction, a deposit junction,
+                 one unlit W1 junction, 1-2 jogs), >= 1 delivery in 6 of 8
+        mode   = carry, deliverReward 40, individual credit, 44 ticks
 
     2026-09-27 CONTENT (script/ContentBuilder.sol, owner rulings #4/#7/#8/#10):
       - M5 "Signs & mirrors" CHAPTER on MirrorChapter, bound to World 1
@@ -68,12 +56,12 @@ pragma solidity ^0.8.26;
         skipped if unset) + write-once WagerEscrow venue presets (maxTicks
         100/100/60, merit-priority contention, Lane Blotto) — paid 8-pet
         races are WagerEscrow tournaments on these tracks.
-      - World 6 "Farm" (co-op farming, NOT rootable): rung = Farm2Sim field,
-        trial = outer-lanes field, EVENT_COUNT on EV_HARVEST with TEAM
-        scoring + individual credit, harvest 25 / ripen 2 / 30 ticks, trial
-        bar 20 MEASURED (test/FarmWorldSim.t.sol v2; higher is better) —
-        RE-MEASURED ON NN 2026-09-30: bar 32 (ContentBuilder.FARM_TRIAL_BAR_X10,
-        research/dailies-difficulty.md §5.3).
+      - World 6 "Farm" (NOT rootable, W1 sources, lineage retention armed;
+        rebuilt 2026-10-03 on the FLOW convention, research/campaign-trials.md
+        s22): rung = a FlowTracks FFIELD lesson (a lead-in, a W1 junction, a
+        run with two 1-cell plot pockets east of it), 8 fresh FFIELD probe
+        draws, 16 pooled FTRIAL draws (>= 2 harvests in 6 of 8); EVENT_COUNT on
+        EV_HARVEST with TEAM scoring + individual credit, ripen 1, 44 ticks.
 
     World 1 and World 2 SHARE the 0x0A/0x0B venturi tracks: WorldBuilder
     builds each ONCE and both worlds' rung lists reference the same trackId.
@@ -161,7 +149,7 @@ contract RegisterWorlds is Script {
         // gated worlds; MIRROR_CHAPTER is accepted and ignored.
         mcAddr;
         if (escAddr != address(0)) venues = ContentBuilder.buildVenues(tm, WagerEscrow(escAddr));
-        ContentBuilder.FarmResult memory farm = ContentBuilder.buildFarm(tm, wc, ContentBuilder.FARM_TRIAL_BAR_X10);
+        ContentBuilder.FarmResult memory farm = ContentBuilder.buildFarm(tm, wc, r.world1Id);
         if (wlAddr != address(0)) {
             DailySpecs.registerAll(
                 WorldLoops(wlAddr), [r.world1Id, r.world2Id, r.world3Id, r.world4Id, r.world5Id, farm.worldId]
@@ -200,10 +188,12 @@ contract RegisterWorlds is Script {
         console.log("  pooled Trial draws ", r.w4TrialDraws);
 
         console.log("== world 5 (Delivery) tracks ==");
-        console.log("  R0 porter corridor ", r.w5R0);
-        console.log("  R1 shuttle         ", r.w5R1);
-        console.log("  R2 fork            ", r.w5R2);
-        console.log("  delivery-run trial ", r.w5Trial);
+        console.log("  DSLOW lesson (flow) ", r.w5Rungs[0]);
+        console.log("  DLANE lesson (flow) ", r.w5Rungs[1]);
+        console.log("  pooled Trial draws  ", r.w5TrialDraws);
+        console.log("== world 6 (Farm) tracks ==");
+        console.log("  FFIELD lesson (flow)", farm.field);
+        console.log("  pooled Trial draws  ", farm.trialDraws);
 
         console.log("== worlds registered ==");
         console.log("  world1 (Movement) id", r.world1Id);

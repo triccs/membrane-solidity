@@ -2,12 +2,12 @@
 pragma solidity ^0.8.26;
 
 import {TrackManager} from "../src/TrackManager.sol";
-import {WorldFamilyGen} from "../src/WorldFamilyGen.sol";
 import {WorldBuilder} from "./WorldBuilder.sol";
 import {WorldCampaign} from "../src/WorldCampaign.sol";
 import {MirrorChapter} from "../src/MirrorChapter.sol";
 import {WagerEscrow} from "../src/WagerEscrow.sol";
 import {WorldRegistry, MS_WIN_EVENT_COUNT} from "../src/WorldRegistry.sol";
+import {FlowTracks} from "./FlowTracks.sol";
 
 /// @title ContentBuilder — the 2026-09-27 owner-ruled content, as registrable data
 /// @notice Companion to script/WorldBuilder.sol (same split: a LIBRARY whose
@@ -35,16 +35,16 @@ import {WorldRegistry, MS_WIN_EVENT_COUNT} from "../src/WorldRegistry.sol";
 ///      12.6-14.1M) vs 60 for PAIRMERGE (14.0M; >15M at 100). Paid 8-pet races
 ///      = a WagerEscrow tournament on these tracks (BYTES entry, pot to top 3
 ///      at n>=7); nothing is registered anywhere FREE modes live.
-///   3. CO-OP FARM world (owner ruling #10, research/coop-farming.md,
-///      Farm2Sim): rung = Farm2Sim's measured 11x8 two-lane dead-end plot
-///      field byte-for-byte; the mode = Farm2Sim's measured operating point
-///      (PLOT 0xD0, harvestReward 25, ripenTicks 2, maxTicks 30, EVENT_COUNT on
-///      EV_HARVEST) with TEAM SCORING (winEventTeam = team-sum tally) and
-///      INDIVIDUAL credit (harvestTeam = false — owner ruling 2026-09-06
-///      post-#47: individual is the default; team credit collapsed to free-
-///      riding on open non-blocking fields like this one). Trial = the
-///      "outer lanes" field (fresh geometry, never a rung). Trial bar 20
-///      MEASURED (FARM_TRIAL_BAR_X10).
+///   3. FARM world W6 (owner ruling #10, research/coop-farming.md; rebuilt
+///      2026-10-03 on the W1 FLOW convention, research/campaign-trials.md s22):
+///      plots in 1-cell pockets EAST of the flow route's down runs (FlowTracks
+///      KIND_FFIELD lesson + probe pool, KIND_FTRIAL pooled Trial), ripenTicks 1
+///      (tend, step out, the plot is ripe and lit, step back in, harvest).
+///      EVENT_COUNT on EV_HARVEST with TEAM SCORING (winEventTeam = team-sum
+///      tally) and INDIVIDUAL credit (harvestTeam = false — owner ruling
+///      2026-09-06 post-#47). The 2026-09-27 two-lane field (farmFieldTiles /
+///      farmTrialTiles below, kept for the tests that race it) cost certified
+///      buds W1 (1/60 kept, s19).
 library ContentBuilder {
     // ------------------------------------------------------------ constants
     uint32 internal constant M5_QUALITY_BAR_X10 = 115; // MEASURED, 1J pair (finding #14)
@@ -54,31 +54,23 @@ library ContentBuilder {
     uint8 internal constant VENUE_CONTENTION = 1;        // merit-priority (EightPetVenueSim._evalCfg)
     uint8 internal constant VENUE_DUEL = 1;              // Lane Blotto (EightPetVenueSim._evalCfg)
 
-    int16 internal constant FARM_HARVEST_REWARD = 25; // Farm2Sim HREWARD
-    uint8 internal constant FARM_RIPEN = 2;           // Farm2Sim RIPEN
-    uint16 internal constant FARM_TICKS = 30;         // Farm2Sim TICKS
+    /// W6 operating point (2026-10-03, research/campaign-trials.md s22): harvest
+    /// reward (MEASURED on the flow pockets, calibration), ripen 1 tick (a pocket
+    /// is tended on entry, ripe one tick later — the bud steps out and back in),
+    /// a 44-tick budget (the Trial family's oracle work time is <= 39 ticks).
+    int16 internal constant FARM_HARVEST_REWARD = 60;
+    uint8 internal constant FARM_RIPEN = 1;
+    uint16 internal constant FARM_TICKS = 44;
     uint16 internal constant FARM_DNF = 100;          // unused by EVENT_COUNT scoring; nonzero by contract
-    /// Trial bar (harvests*10/8 over the 8 Trial races, HIGHER is better).
-    /// MEASURED 2026-09-27 v2 by test/FarmWorldSim.t.sol (#32 grind protocol,
-    /// 5 buds per arm/budget x 40 rotating-seed Trials, registered geometry via
-    /// the shipped wc.train/wc.trial path): BLIND per-bud max 7-16 (mean 1-2)
-    /// -> the worst blind attempt of 200 scored 16, so the v1 bar 15 was NOT
-    /// grind-proof. INTENDED (non-collapsed, 18 buds over budgets 200-1600)
-    /// per-bud min 10-25, means 26-40. No zero-overlap window exists on
-    /// single-attempt extremes; since Trials are free retries the grind-proof
-    /// requirement is "no blind attempt passes": bar 20 = blind max 16 + 4
-    /// margin, well under every intended bud's mean. FLAGS: 2/5 buds at 1600
-    /// races collapsed (overtraining; they fail, correctly); a ONE-LANE
-    /// memorizer passes like an intended bud (mins 18-25) — this Trial tests
-    /// the tend/come-back shuttle skill, not two-lane coverage.
-    /// RE-MEASURED ON NN 2026-09-30 (research/dailies-difficulty.md §5.3, #32
-    /// grind, 40 rotating-seed Trials per arm, Genesis NN buds on the product
-    /// path after the NN plot-sense fix): bar 20 passed UNTRAINED NN buds
-    /// 40/40 (a one-lane shuttle habit scores 20-28 with zero farm training);
-    /// every control (untrained branch-in, BLANK, W1/W5-certified off-world)
-    /// max 28; every two-lane NN farmer min 36 (clusters 41-50). Bar 32 = mid
-    /// of the (28, 36] gap: controls 0/40, skilled 40/40.
-    uint32 internal constant FARM_TRIAL_BAR_X10 = 32;
+    /// The legacy single-track bar (unused once the pooled Trial is armed).
+    uint32 internal constant FARM_TRIAL_BAR_X10 = 10;
+    /// Per-race minimum harvests (probe races AND pooled Trial races): every
+    /// draw has TWO pockets, so a race passes only if it harvested both.
+    uint16 internal constant FARM_MIN_HARVESTS = 2;
+    uint8 internal constant FARM_TRIAL_NEED = 6;
+    uint256 internal constant FARM_FIELD_SEED = 0;
+    uint8 internal constant FARM_PRIOR_EVERY = 8;
+    uint8 internal constant FARM_RETAIN_RACES = 8;
 
     struct M5Result {
         uint256[4] pairsA; // [uno, mirror 0x01, mirror 0x02, EXAM uno']
@@ -93,8 +85,9 @@ library ContentBuilder {
     }
 
     struct FarmResult {
-        uint256 field;   // rung: Farm2Sim field
-        uint256 trial;   // outer-lanes field
+        uint256 field;      // rung: the KIND_FFIELD lesson
+        uint256 trial;      // the pooled Trial's first draw (the legacy single trial track)
+        uint256 trialDraws; // pooled Trial size (KIND_FTRIAL draws no rung has)
         uint32 worldId;
     }
 
@@ -313,49 +306,34 @@ library ContentBuilder {
         m.tileClasses = hex"d0";    // PLOT
     }
 
-    /// Build the farm tracks and register the co-op farm world (not rootable —
-    /// buds branch in from a certified movement bud, the W3-W5 pattern).
-    function buildFarm(TrackManager tm, WorldCampaign wc, uint32 barX10) internal returns (FarmResult memory f) {
-        f.field = tm.addTrack(11, 8, farmFieldTiles());
-        f.trial = tm.addTrack(11, 8, farmTrialTiles());
+    /// Build the farm tracks and register the farm world W6 (not rootable — buds
+    /// branch in from a certified W1 bud: sources = W1), gate it (8 fresh
+    /// KIND_FFIELD probe draws, >= FARM_MIN_HARVESTS each), pool its Trial (16
+    /// KIND_FTRIAL draws, 6 of 8 races with >= FARM_MIN_HARVESTS) and arm W1
+    /// lineage retention (1 race in 8 replays a W1 lesson, the Trial needs 8
+    /// fresh W1 draws within the W1 probe bar). research/campaign-trials.md s22.
+    function buildFarm(TrackManager tm, WorldCampaign wc, uint32 world1Id) internal returns (FarmResult memory f) {
+        (uint8 w, uint8 h, bytes memory t) = FlowTracks.tiles(FlowTracks.KIND_FFIELD, FARM_FIELD_SEED);
+        f.field = tm.addTrack(w, h, t);
+        bytes32[] memory trained = new bytes32[](1);
+        trained[0] = FlowTracks.hashOf(w, h, t);
+        uint256[][] memory pools = new uint256[][](1);
+        pools[0] = FlowTracks.distinctPool(
+            tm, FlowTracks.KIND_FFIELD, WorldBuilder.PROBE_SEED0, WorldBuilder.PROBE_POOL, trained, 64
+        );
+        uint256[] memory trial = FlowTracks.distinctPool(
+            tm, FlowTracks.KIND_FTRIAL, WorldBuilder.TRIAL_SEED0, WorldBuilder.TRIAL_POOL, trained, 64
+        );
+        f.trial = trial[0];
+        f.trialDraws = trial.length;
         uint256[] memory rungs = new uint256[](1);
         rungs[0] = f.field;
-        f.worldId = wc.registerWorldMode(rungs, f.trial, false, barX10, FARM_DNF, FARM_TICKS, farmMode());
-        _gateFarm(tm, wc, f);
-    }
-
-    /// Per-race minimum harvests on every probe draw (the EVENT_COUNT gate's
-    /// probeMultBps), MEASURED on fresh farm fields (research/campaign-trials.md s19).
-    uint16 internal constant FARM_MIN_HARVESTS = 4;
-
-    /// W6 EVENT_COUNT gate (2026-10-02): the field rung graduates on probes of 8
-    /// FRESH farm fields (WorldFamilyGen family 6: plot lanes at columns 1-3 /
-    /// 7-9, 3-5 deep; seeds keccak256("w6pool.r0", s)), none the field or the
-    /// Trial, every race harvesting >= FARM_MIN_HARVESTS. No lineage retention:
-    /// MEASURED, retain(W1) costs W6 most of its certifications (s19, owner flag).
-    function _gateFarm(TrackManager tm, WorldCampaign wc, FarmResult memory f) internal {
-        bytes32[] memory seen = new bytes32[](2 + 8);
-        (uint8 w0, uint8 h0,, bytes memory t0,,) = tm.getTrack(f.field);
-        seen[0] = keccak256(abi.encodePacked(w0, h0, t0));
-        (w0, h0,, t0,,) = tm.getTrack(f.trial);
-        seen[1] = keccak256(abi.encodePacked(w0, h0, t0));
-        uint256 m = 2;
-        uint256[] memory pool = new uint256[](8);
-        uint256 got;
-        for (uint256 s = 100; got < 8; s++) {
-            (bytes memory t, uint8 w, uint8 h,) =
-                WorldFamilyGen.generate(6, uint32(uint256(keccak256(abi.encodePacked("w6pool.r0", s)))));
-            bytes32 hsh = keccak256(abi.encodePacked(w, h, t));
-            bool dup;
-            for (uint256 i; i < m && !dup; i++) dup = seen[i] == hsh;
-            if (dup) continue;
-            seen[m++] = hsh;
-            pool[got++] = tm.addTrack(w, h, t);
-        }
-        uint256[][] memory pools = new uint256[][](1);
-        pools[0] = pool;
+        f.worldId = wc.registerWorldMode(rungs, f.trial, false, FARM_TRIAL_BAR_X10, FARM_DNF, FARM_TICKS, farmMode());
         WorldCampaign.Gate memory g = WorldBuilder.gate();
         g.probeMultBps = FARM_MIN_HARVESTS;
         wc.setCurriculum(f.worldId, pools, new uint64[](0), g);
+        wc.setTrialPool(f.worldId, trial, FARM_MIN_HARVESTS, FARM_TRIAL_NEED);
+        wc.setRetention(f.worldId, FARM_PRIOR_EVERY, FARM_RETAIN_RACES);
+        wc.setSources(f.worldId, uint64(1) << world1Id);
     }
 }

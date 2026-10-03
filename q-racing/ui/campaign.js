@@ -210,9 +210,15 @@ function modeBadge(mode) {
     : w === 1 ? `Deathmatch: last car alive (${mode.carHp} HP).` : 'Racing: finish order / finish time, fewer steps is better.';
   return `<span class="modeBadge m${w}" title="${esc(tip)}">${MODE_NAMES[w] || '?'}</span>`;
 }
+/// A per-race bar in words: racing -> "within 1.50× the draw's best time"; EVENT_COUNT
+/// (W5 / W6, 2026-10-03) -> "with ≥ 2 harvests" (the gate's / pool's per-race minimum).
+function raceBarText(w, mult, digits = 2) {
+  const ev = w.mode && w.mode.winCondition === 2;
+  return ev ? `with <b>≥ ${mult}</b> ${EVENT_NOUN[w.mode.winEventClass] || 'events'}` : `within <b>${(mult / 10000).toFixed(digits)}×</b> the draw's best time`;
+}
 /// "8 races · mean ≤ 65.0 steps" / "mean ≥ 1.2 deliveries" — the Trial protocol line.
 function trialLine(w) {
-  if (w.pool) return `Trial: 8 fresh draws from a pool of ${w.pool.draws} never-trained tracks, <b>≥ ${w.pool.need} of 8</b> within <b>${(w.pool.mult / 10000).toFixed(2)}×</b> each draw's best time`;
+  if (w.pool) return `Trial: 8 fresh draws from a pool of ${w.pool.draws} never-trained tracks, <b>≥ ${w.pool.need} of 8</b> ${raceBarText(w, w.pool.mult)}`;
   const ev = w.mode && w.mode.winCondition === 2;
   const bar = (w.bar / 10).toFixed(1);
   return ev ? `Trial: 8 races, mean <b>≥ ${bar}</b> ${EVENT_NOUN[w.mode.winEventClass] || 'events'} per race${w.maxTicks ? ` in ${w.maxTicks} ticks` : ''}`
@@ -270,8 +276,8 @@ const WORLD_META = {
   2: { name: 'Venturi', icon: '🌀', blurb: 'Line-spread rings: flow racing. Branch in from a certified Movement bud.' },
   3: { name: 'Jumping', icon: '🦘', blurb: 'Hurdle ladders: the JUMP verb (needs a jump-capable, kind-3 brain).' },
   4: { name: 'Shooting', icon: '🎯', blurb: 'Crate ladders and walls: the SHOOT verb (kind-3 brain).' },
-  5: { name: 'Delivery', icon: '📦', blurb: 'CARRY: grab items, drop them on pads. Scored by deliveries.' },
-  6: { name: 'Farm', icon: '🌾', blurb: 'Co-op harvest: tend plots, reap when ripe. Team-scored.' },
+  5: { name: 'Delivery', icon: '📦', blurb: 'CARRY on Movement-style tracks: take the lit lane to the item, then to the pad. Scored by deliveries; keeps Movement.' },
+  6: { name: 'Farm', icon: '🌾', blurb: 'Plots in pockets beside Movement-style tracks: tend, step out, step back in to reap. Scored by harvests; keeps Movement.' },
 };
 const wName = (id) => (WORLD_META[id] ? `W${id} ${WORLD_META[id].name}` : `World ${id}`);
 const slotName = (w, s) => `W${w}·S${Number(s) + 1}`;
@@ -745,7 +751,7 @@ function renderWorldDetail() {
       <div class="sBtns">
         ${b.certified ? `<button class="btn mint" data-branch="${b.slot}" title="Bud from this certified bud into another world (or another slot)">🌱 Branch</button>`
           : `${w.gate && allGraduated(w, b) ? '' : `<button class="btn cyan" data-train="${b.slot}" title="Train on the selected rung">🧠 Train</button>`}
-             ${w.gate && !allGraduated(w, b) ? `<button class="btn violet" data-probe="${b.slot}" title="Run the rung's PROBE: eval-only races on fresh draws from the rung's track family (never trained), each within ${(w.gate.probeMult / 10000).toFixed(1)}× its best time, plus review races on the rungs it already graduated. Passing graduates the rung. Free beyond gas; never trains.">🔬 Probe</button>` : ''}
+             ${w.gate && !allGraduated(w, b) ? `<button class="btn violet" data-probe="${b.slot}" title="Run the rung's PROBE: eval-only races on fresh draws from the rung's track family (never trained), each ${raceBarText(w, w.gate.probeMult, 1).replace(/<\/?b>/g, '')}, plus review races on the rungs it already graduated. Passing graduates the rung. Free beyond gas; never trains.">🔬 Probe</button>` : ''}
              ${w.retainRaces && b.lineage && allGraduated(w, b) && trialMissing(w, b).length ? `<button class="btn violet" data-retain="${b.slot}" title="Run the RETENTION check: ${w.retainRaces} eval-only races on fresh draws of ${wName(bitsOf(b.lineage).find(x => !bitsOf(b.retained || 0).includes(x)))} (a world this bud's lineage certified), each within that world's probe bar. Free beyond gas; never trains.">🧭 Retain</button>` : ''}
              <button class="btn amber ${w.gate && allGraduated(w, b) && !trialMissing(w, b).length ? 'pulse' : ''} ${trialMissing(w, b).length ? 'lockedBtn' : ''}" data-trial="${b.slot}" title="${trialMissing(w, b).length ? `Trial LOCKED until every rung graduated and every lineage world is retained. Missing: ${trialMissing(w, b).join(', ')}` : 'Take the free Trial (8 eval races on never-trained tracks)'}">${trialMissing(w, b).length ? '🔒 Trial' : '👻 Trial'}</button>
              <button class="btn ghost" data-rebirth="${b.slot}" title="Rebirth: re-bud this slot from the same parent (${fmtUsdc(d.budFee)} USDC). The sphere never runs dry.">↻</button>`}
@@ -759,7 +765,7 @@ function renderWorldDetail() {
       ${w.rootable ? '' : ' <b>Branch-in world:</b> bud here from one of your ⭐ certified buds.'}</div>
     <div class="gx gxWorld" id="gxWorld" style="margin-top:12px">${worldGalaxySvg(w, chapter)}</div>
     <div class="sectionTitle" style="margin:14px 0 6px">Rungs <span style="font-weight:600;letter-spacing:0;text-transform:none">· pick the curriculum rung your buds train on</span></div>
-    ${w.gate ? `<div class="rec gateNote" style="font-size:12px;color:var(--ink-dim);margin-bottom:6px">🎓 <b style="color:var(--ink)">Probe-gated curriculum.</b> Train a rung, then run its <b>🔬 probe</b>: ${w.gate.probeRaces} eval-only races on fresh draws from the rung's family (tracks it never trained on), each within ${(w.gate.probeMult / 10000).toFixed(1)}× the draw's best time, plus ${w.gate.reviewRaces} review races on the rungs it already graduated. Passing <b>graduates</b> the rung: it locks (no overtraining) and the next rung opens. Training a later rung <b>rehearses</b> graduated rungs 1 race in ${w.gate.rehearse} so earlier skill is not forgotten. A rung trains at most <b>${PROBE_DUE} races between probes</b> (no overtraining by never probing), and the <b>Trial is locked</b> until every rung graduated.${w.retainRaces ? ` <b>Cumulative skill:</b> a bud keeps the worlds its lineage certified${w.priorEvery ? `: 1 training race in ${w.priorEvery} replays their lessons` : ''}, and must pass a 🧭 <b>retention check</b> (${w.retainRaces} fresh draws of each) before its Trial opens.` : ''}${w.promoteTo ? ` Buds here are <b>promoted</b> to a kind-${w.promoteTo} brain and train only the new verb head: their driving is kept exactly.` : ''}</div>` : ''}
+    ${w.gate ? `<div class="rec gateNote" style="font-size:12px;color:var(--ink-dim);margin-bottom:6px">🎓 <b style="color:var(--ink)">Probe-gated curriculum.</b> Train a rung, then run its <b>🔬 probe</b>: ${w.gate.probeRaces} eval-only races on fresh draws from the rung's family (tracks it never trained on), each ${raceBarText(w, w.gate.probeMult, 1)}, plus ${w.gate.reviewRaces} review races on the rungs it already graduated. Passing <b>graduates</b> the rung: it locks (no overtraining) and the next rung opens. Training a later rung <b>rehearses</b> graduated rungs 1 race in ${w.gate.rehearse} so earlier skill is not forgotten. A rung trains at most <b>${PROBE_DUE} races between probes</b> (no overtraining by never probing), and the <b>Trial is locked</b> until every rung graduated.${w.retainRaces ? ` <b>Cumulative skill:</b> a bud keeps the worlds its lineage certified${w.priorEvery ? `: 1 training race in ${w.priorEvery} replays their lessons` : ''}, and must pass a 🧭 <b>retention check</b> (${w.retainRaces} fresh draws of each) before its Trial opens.` : ''}${w.promoteTo ? ` Buds here are <b>promoted</b> to a kind-${w.promoteTo} brain and train only the new verb head: their driving is kept exactly.` : ''}</div>` : ''}
     <div class="rungRow">${w.rungs.map((t, i) => { const st = w.gate ? rungStatus(selBud, i) : 'open';
       return `<button class="rung ${i === rung ? 'on' : ''} ${st}" data-rung="${i}" title="Track #${t}${st === 'grad' ? ' · graduated (locked)' : st === 'lock' ? ' · locked until the earlier rungs graduate' : ''}">${st === 'grad' ? '🎓 ' : st === 'lock' ? '🔒 ' : ''}R${i + 1}</button>`; }).join('')}
       <button class="rung" data-peek="${w.rungs[rung]}" title="Preview the selected rung">👁 preview</button>
@@ -1023,10 +1029,11 @@ async function probeBud(worldId, slot, btn) {
   CAMP.slot = slot;
   if (grad) SND.fanfare(); else if (passed) SND.chime(); else SND.sad();
   const nCur = w.gate ? w.gate.probeRaces : steps.length;
-  const rows = steps.map((st, i) => `<tr><td>${i < nCur ? `R${rung + 1} draw` : 'review'}</td><td>${st ? st : 'DNF'}</td><td>≤ ${bars[i]}</td><td>${st && st <= bars[i] ? '✅' : '❌'}</td></tr>`).join('');
+  const evP = w.mode.winCondition === 2;   // EVENT_COUNT probe: score = events, bar = the per-race minimum
+  const rows = steps.map((st, i) => `<tr><td>${i < nCur ? `R${rung + 1} draw` : 'review'}</td><td>${evP ? st : st ? st : 'DNF'}</td><td>${evP ? '≥' : '≤'} ${bars[i]}</td><td>${(evP ? st >= bars[i] : st && st <= bars[i]) ? '✅' : '❌'}</td></tr>`).join('');
   const allDone = grad && w.rungs.every((_, i) => i === rung || ((b.graduated >> i) & 1));
   showModal(`<h2>🔬 Probe · ${slotName(worldId, slot)} · R${rung + 1}</h2>
-    <div class="sub">Eval-only races on fresh draws from R${rung + 1}'s track family (never trained), then review races on the rungs it already graduated. Every race must finish within its bar (${w.gate ? (w.gate.probeMult / 10000).toFixed(1) : '1.5'}× that draw's best time). ${steps.length < (w.gate ? w.gate.probeRaces + (b.graduated ? w.gate.reviewRaces : 0) : 0) ? 'The probe stops at the first race over its bar.' : ''}</div>
+    <div class="sub">Eval-only races on fresh draws from R${rung + 1}'s track family (never trained), then review races on the rungs it already graduated. Every race must ${w.gate && w.mode.winCondition === 2 ? `score its bar (≥ ${w.gate.probeMult} ${EVENT_NOUN[w.mode.winEventClass] || 'events'})` : `finish within its bar (${w.gate ? (w.gate.probeMult / 10000).toFixed(1) : '1.5'}× that draw's best time)`}. ${steps.length < (w.gate ? w.gate.probeRaces + (b.graduated ? w.gate.reviewRaces : 0) : 0) ? 'The probe stops at the first race over its bar.' : ''}</div>
     <table class="probeTbl" style="width:100%;margin-top:8px;font-size:12.5px"><tr><th>race</th><th>steps</th><th>bar</th><th></th></tr>${rows}</table>
     <div class="rewardLine" style="margin-top:8px"><span>Result</span><b style="color:${passed ? 'var(--mint)' : 'var(--coral)'}">${grad ? `🎓 R${rung + 1} graduated: locked, ${rung + 1 < w.rungs.length ? `R${rung + 2} opens` : 'the curriculum is complete'}` : passed ? 'passed (this rung is locked or already graduated: no change)' : 'not yet: keep training this rung (or rebirth a stuck bud)'}</b></div>
     ${allDone ? '<div class="sub" style="margin-top:8px;color:var(--amber)"><b>🎓 Every rung graduated. Try the Trial!</b></div>' : ''}
@@ -1070,7 +1077,7 @@ async function trialBud(worldId, slot, btn) {
   const lg = receiptLogs(rec, TOPIC.trial)[0];
   const a = lg ? logArgs(lg, ['uint8', 'uint32', 'bool']) : [slot, 0, false];
   const mean = Number(a[1]), cert = !!a[2];
-  CAMP.last[`${worldId}:${slot}`] = { what: 'trial', text: `👻 Trial: ${w.pool ? `mean <b>${(mean / 10).toFixed(1)}</b> steps (≥ ${w.pool.need} of 8 within ${(w.pool.mult / 10000).toFixed(2)}× best)` : `mean <b>${(mean / 10).toFixed(1)}</b> vs bar ${(w.bar / 10).toFixed(1)}`} → ${cert ? '<b style="color:var(--amber)">⭐ CERTIFIED</b>' : '<b style="color:var(--coral)">not yet</b>'}`, replay: true, track: w.trial, trial: true };
+  CAMP.last[`${worldId}:${slot}`] = { what: 'trial', text: `👻 Trial: ${w.pool ? `mean <b>${(mean / 10).toFixed(1)}</b> ${w.mode.winCondition === 2 ? EVENT_NOUN[w.mode.winEventClass] || 'events' : 'steps'} (≥ ${w.pool.need} of 8 ${raceBarText(w, w.pool.mult)})` : `mean <b>${(mean / 10).toFixed(1)}</b> vs bar ${(w.bar / 10).toFixed(1)}`} → ${cert ? '<b style="color:var(--amber)">⭐ CERTIFIED</b>' : '<b style="color:var(--coral)">not yet</b>'}`, replay: true, track: w.trial, trial: true };
   CAMP.slot = slot;
   if (cert) SND.fanfare(); else SND.sad();
   showTrialResult(w, slot, mean, cert);
@@ -1087,11 +1094,11 @@ function showTrialResult(w, slot, mean, cert) {
       <defs><radialGradient id="psG" cx="40%" cy="35%" r="70%"><stop offset="0" stop-color="#fff6cf"/><stop offset=".6" stop-color="#ffc94d"/><stop offset="1" stop-color="#e08a00"/></radialGradient></defs></svg>
       <div class="psTag">POWER STAR · ${nStars} / ${CAMP.data ? CAMP.data.worlds.length : 6}</div></div>
     <h2 style="text-align:center">⭐ ${slotName(w.id, slot)} beat the Ghost of ${WORLD_META[w.id] ? WORLD_META[w.id].name : 'the world'}!</h2>
-    <div class="rewardLine"><span>Trial mean</span><b style="color:var(--mint)">${w.pool ? `${(mean / 10).toFixed(1)} steps · ≥ ${w.pool.need}/8 within ${(w.pool.mult / 10000).toFixed(2)}× best` : `${(mean / 10).toFixed(1)} ${ev ? '≥' : '≤'} bar ${(w.bar / 10).toFixed(1)}`}</b></div>
+    <div class="rewardLine"><span>Trial mean</span><b style="color:var(--mint)">${w.pool ? `${(mean / 10).toFixed(1)} ${ev ? EVENT_NOUN[w.mode.winEventClass] || 'events' : 'steps'} · ≥ ${w.pool.need}/8 ${raceBarText(w, w.pool.mult)}` : `${(mean / 10).toFixed(1)} ${ev ? '≥' : '≤'} bar ${(w.bar / 10).toFixed(1)}`}</b></div>
     <div class="sub" style="margin-top:8px">Certified buds are <b>frozen forever</b>: every post-certification training regime measured destroyed the certified transfer, so this brain is now a <b>growth node</b>. It can branch into the next world, run dailies and fight world ghosts, but it will never train again.</div>
     <div class="modalBtns"><button class="btn ghost" id="mWatch">▶ Watch the last trial race</button><button class="btn mint" id="mCancel">Onward</button></div>` : `
     <h2>👻 Not yet</h2>
-    <div class="rewardLine"><span>Trial mean</span><b style="color:var(--coral)">${w.pool ? `${(mean / 10).toFixed(1)} steps · fewer than ${w.pool.need}/8 within ${(w.pool.mult / 10000).toFixed(2)}× best` : `${(mean / 10).toFixed(1)} vs bar ${(w.bar / 10).toFixed(1)}`}</b></div>
+    <div class="rewardLine"><span>Trial mean</span><b style="color:var(--coral)">${w.pool ? `${(mean / 10).toFixed(1)} ${ev ? EVENT_NOUN[w.mode.winEventClass] || 'events' : 'steps'} · fewer than ${w.pool.need}/8 ${raceBarText(w, w.pool.mult)}` : `${(mean / 10).toFixed(1)} vs bar ${(w.bar / 10).toFixed(1)}`}</b></div>
     <div class="sub" style="margin-top:8px">${w.gate ? 'The Trial is free and every attempt draws fresh tracks. Graduate every rung (train + 🔬 probe) first; a bud that graduated everything but still fails is a candidate for rebirth.' : 'The Trial is free and seeds rotate every attempt, but the bar is grind-proof: raise the bud on the rungs (or rebirth the slot for a fresh draw) and come back.'}</div>
     <div class="modalBtns"><button class="btn ghost" id="mWatch">▶ Watch the last trial race</button><button class="btn mint" id="mCancel">Back to training</button></div>`);
   $('mCancel').onclick = closeModal;

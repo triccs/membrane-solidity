@@ -68,6 +68,17 @@ library QRulesV1 {
         return s.itemPresent.length > tn ? carIdx * tn : 0;
     }
 
+    /// HARVEST WORK DONE (2026-10-03, research/campaign-trials.md s22): true once
+    /// every plot of the (shared) field is harvested. O(cells); read only on a
+    /// harvest in an EVENT_COUNT race.
+    function fieldDone(QRaceEngine.Sim memory s) internal pure returns (bool) {
+        uint256 tn = s.trk.tiles.length;
+        for (uint256 c; c < tn; c++) {
+            if (isPlot(uint8(s.trk.tiles[c])) && uint8(s.plotState[c]) != P_HARVESTED) return false;
+        }
+        return true;
+    }
+
     /// Un-picked items left in car `carIdx`'s layer (the shared layer when
     /// items are shared). O(cells); read only on a delivery.
     function itemsLeft(QRaceEngine.Sim memory s, uint256 carIdx) internal pure returns (uint256 k) {
@@ -1192,6 +1203,11 @@ library QRulesV1 {
                         // TEAM harvest credit: count this tick's harvests (no-op
                         // unless the TEAM payee armed harvestPerTick).
                         if (s.harvestPerTick.length != 0) s.harvestPerTick[s.tick]++;
+                        // HARVEST WORK DONE (2026-10-03, research/campaign-trials.md
+                        // s22): the CARRY rule's twin — an EVENT_COUNT car that
+                        // empties the field can never score again, so it is DONE
+                        // (stops like a finisher; WORK DONE earns the finish bonus).
+                        if (s.mode.winCondition == WIN_EVENT_COUNT && fieldDone(s)) car.finished = true;
                     }
                 }
             }
@@ -1296,8 +1312,8 @@ library QRulesV1 {
         bool elim = s.mode.winCondition == WIN_ELIMINATION;
         // L2 step 2b: EVENT_COUNT runs the FULL maxTicks unless every car is DONE:
         // its finish tile is disarmed (noFinish), so the only way a car finishes
-        // there is CARRY WORK DONE (empty hands, empty item layer) — a car that
-        // can never score again. Farming (plots) never finishes early.
+        // there is WORK DONE — CARRY (empty hands, empty item layer) or HARVEST
+        // (the field emptied, 2026-10-03) — a car that can never score again.
         uint256 n = s.cars.length;
         // A NON-training race's Q-row cache is tick-frame memory: the runner
         // never reads it back (it only feeds applyQUpdates' bootstrap), so it

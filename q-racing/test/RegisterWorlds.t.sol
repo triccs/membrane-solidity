@@ -250,14 +250,14 @@ contract RegisterWorldsTest is Test {
         }
     }
 
-    /// World 5 "Delivery" (the CARRY-verb EVENT_COUNT world) + its WorldLoops
-    /// go-live wiring (campaign-launch-runbook.md step 4): the daily registers,
-    /// the wagered ghost is REFUSED in code (racing-only at launch — a
-    /// FINISH_ORDER-ranked settle duel must never score a delivery world).
+    /// World 5 "Delivery" (the CARRY-verb EVENT_COUNT world, rebuilt 2026-10-03
+    /// on the W1 FLOW convention, research/campaign-trials.md s22) + its
+    /// WorldLoops go-live wiring (campaign-launch-runbook.md step 4): the daily
+    /// registers, the wagered ghost is REFUSED in code (racing-only at launch).
     function test_build_registers_delivery_world_and_loops_wiring() public {
         WorldBuilder.BuildResult memory r = WorldBuilder.build(tm, wc);
 
-        // ---- World 5 "Delivery": 3 rungs, not rootable, bar 12 MEASURED ----
+        // ---- World 5 "Delivery": DSLOW + DFAST flow lessons, not rootable ----
         (
             uint256[] memory rungs5,
             uint256 trialTrack5,
@@ -267,29 +267,20 @@ contract RegisterWorldsTest is Test {
             uint16 trialDnf5,
             uint16 trialMaxTicks5
         ) = wc.worldInfo(r.world5Id);
-        assertEq(rungs5.length, 5, "world5 rung count (R0 + 4 lane ladders, 2026-09-30)");
+        assertEq(rungs5.length, 2, "world5 rungs: DSLOW, DLANE");
+        assertEq(rungs5[0], r.w5Rungs[0]);
+        assertEq(rungs5[1], r.w5Rungs[1]);
         assertFalse(rootable5, "world5 not rootable");
         assertTrue(live5, "world5 live");
-        assertEq(trialBarX10_5, 14, "world5 trial bar (14, NN #32 grind 2026-09-30: deliveries, HIGHER is better)");
+        assertEq(trialBarX10_5, 10, "legacy bar (unused: the pooled Trial is armed)");
         assertEq(trialDnf5, 100, "world5 trial dnf");
-        assertEq(trialMaxTicks5, 44, "world5 trial maxTicks (CarrySim TICKS)");
-        assertEq(trialTrack5, r.w5Trial, "world5 trial track id");
-
-        // exact rung order: R0 porter corridor, then the four NN-curriculum lane
-        // ladders (research/dailies-difficulty.md §5.2); R1 / R2 / the old Trial
-        // are built but no longer registered
-        assertEq(rungs5[0], r.w5R0);
-        for (uint256 i; i < 4; i++) assertEq(rungs5[1 + i], r.w5Lane[i]);
-        assertTrue(r.w5TrialV0 != trialTrack5, "the old delivery-run Trial is retired");
+        assertEq(trialMaxTicks5, WorldBuilder.W5_MAX_TICKS, "world5 tick budget");
         for (uint256 i; i < rungs5.length; i++) {
             assertTrue(rungs5[i] != trialTrack5, "world5 trial must not be a rung");
+            // every lesson carries one item and one deposit on a junction lane head
+            assertEq(_count(rungs5[i], 0x90), 1, "lesson ITEM");
+            assertEq(_count(rungs5[i], 0xA0), 1, "lesson DEPOT");
         }
-
-        // the CARRY tiles (ITEM 0x90 / DEPOT 0xA0) are on the artifact tracks
-        assertTrue(_tilesContain(rungs5[0], 0x90), "W5 R0 has ITEM 0x90");
-        assertTrue(_tilesContain(rungs5[0], 0xA0), "W5 R0 has DEPOT 0xA0");
-        assertTrue(_tilesContain(trialTrack5, 0x90), "W5 trial has ITEM 0x90");
-        assertTrue(_tilesContain(trialTrack5, 0xA0), "W5 trial has DEPOT 0xA0");
 
         // the frozen creator mode is the CARRY EVENT_COUNT spec
         WorldRegistry.ModeSpec memory m = wc.worldMode(r.world5Id);
@@ -311,45 +302,71 @@ contract RegisterWorldsTest is Test {
         assertTrue(wl.worldGhostLive(r.world1Id), "W1 ghost registers");
     }
 
-    /// W5 / W6 EVENT_COUNT gates (research/campaign-trials.md s18-s19): per-rung
-    /// probe pools of 8 FRESH family draws (none a rung or the Trial), the per-race
-    /// event minimum in probeMultBps, no lineage retention. Pool pins = the scratch
-    /// twin (w26/poolhash.js): keccak256 over the draws' keccak256(w, h, tiles).
-    function test_w5_w6_event_gates() public {
+    /// W5 / W6 on the flow convention (research/campaign-trials.md s22): per-rung
+    /// probe pools of 8 FRESH family draws, a 16-draw POOLED EVENT_COUNT Trial
+    /// (per race >= the event minimum, 6 of 8), every draw tile-distinct from
+    /// every rung, W1 lineage retention ARMED (1 race in 8, 8 retain draws), W1
+    /// sources only. Pool pins = the research twin (scratch w56/poolpins.js:
+    /// keccak256 over the draws' keccak256(w, h, tiles)).
+    function test_w5_w6_flow_gates() public {
         WorldBuilder.BuildResult memory r = WorldBuilder.build(tm, wc);
-        (uint256[] memory rungs5, uint256 trial5,,,,,) = wc.worldInfo(r.world5Id);
-        (WorldCampaign.Gate memory g,,,,,) = wc.gateInfo(r.world5Id);
-        assertEq(g.probeMultBps, WorldBuilder.W5_MIN_DELIVERIES, "W5 per-race delivery minimum");
-        bytes32[5] memory pin5 = [
-            bytes32(0xc1012a52af979cec764a03f105b827dbbfc12b07ae94d2e447f3eeb5e2f6234e),
-            0xf21067c1e5ff835be9cd67c9bd4b62def7fda541cc643ecc947986ce340878d5,
-            0x9a97ea24ba238d4a189a4c90f3efd8cd2f7b7c2387d7baf69f2c1ce2afd523f0,
-            0xdcd3b08fd9be5437da21fa8c40d1eb818ece81b842380c8b8ad01ef6478d0f91,
-            0x07e2cf694aea3b470cc6ff361facc5af9d3a5c980fa861177323ddbc22a71be4
+        (uint256[] memory rungs5,,,,,,) = wc.worldInfo(r.world5Id);
+        (WorldCampaign.Gate memory g, uint256 tlen, uint16 tmult, uint8 tneed,,) = wc.gateInfo(r.world5Id);
+        assertEq(g.probeMultBps, WorldBuilder.W5_MIN_DELIVERIES, "W5 per-race delivery minimum (probe)");
+        assertEq(tlen, 16, "W5 pooled Trial size");
+        assertEq(tmult, WorldBuilder.W5_MIN_DELIVERIES, "W5 per-race delivery minimum (Trial)");
+        assertEq(tneed, WorldBuilder.W5_TRIAL_NEED, "W5 Trial need");
+        bytes32[2] memory pin5 = [
+            bytes32(0xd8d42eeaf262dadd345f7a1f1f458f87306fbcb02110c6e02c3785f573c72dcc),
+            0x8a50105584ea945e07a9c9621e6863904a492f90a3aba2beba5736609cf14c10
         ];
-        uint256[] memory trained = new uint256[](6);
-        for (uint256 i; i < 5; i++) trained[i] = rungs5[i];
-        trained[5] = trial5;
-        for (uint256 i; i < 5; i++) {
+        for (uint256 i; i < 2; i++) {
             uint256[] memory pool = wc.probePoolOf(r.world5Id, i);
             assertEq(pool.length, 8);
-            _checkEventPool(pool, trained);
+            _checkEventPool(pool, rungs5);
             assertEq(_poolPin(pool), pin5[i], "W5 pool = twin");
         }
-        (,, uint8 pe, uint8 rr,,,) = wc.lineageOf(address(this), r.world5Id, 0);
-        assertEq(pe, 0, "W5: no lineage rehearsal (measured, s18)");
-        assertEq(rr, 0, "W5: no retain() (measured, s18)");
+        uint256[] memory tp = wc.trialPoolOf(r.world5Id);
+        _checkEventPool(tp, rungs5);
+        assertEq(_poolPin(tp), 0xf149e0d8c580b71040fb6001e26a816a6c4f87d684237bea73b0978f5f8c50b5, "W5 Trial = twin");
+        for (uint256 k; k < tp.length; k++) {
+            assertEq(_count(tp[k] >> 16, 0x90), 1, "one item a draw");
+            assertEq(_count(tp[k] >> 16, 0xA0), 1, "one deposit a draw");
+        }
+        (,, uint8 pe, uint8 rr, uint64 src,,) = wc.lineageOf(address(this), r.world5Id, 0);
+        assertEq(pe, WorldBuilder.EV_PRIOR_EVERY, "W5: W1 lineage rehearsal armed");
+        assertEq(rr, WorldBuilder.EV_RETAIN_RACES, "W5: retain() armed");
+        assertEq(src, uint64(1) << r.world1Id, "W5: W1 sources");
 
-        ContentBuilder.FarmResult memory f = ContentBuilder.buildFarm(tm, wc, ContentBuilder.FARM_TRIAL_BAR_X10);
-        (g,,,,,) = wc.gateInfo(f.worldId);
-        assertEq(g.probeMultBps, ContentBuilder.FARM_MIN_HARVESTS, "W6 per-race harvest minimum");
+        ContentBuilder.FarmResult memory f = ContentBuilder.buildFarm(tm, wc, r.world1Id);
+        (g, tlen, tmult, tneed,,) = wc.gateInfo(f.worldId);
+        assertEq(g.probeMultBps, ContentBuilder.FARM_MIN_HARVESTS, "W6 per-race harvest minimum (probe)");
+        assertEq(tlen, 16, "W6 pooled Trial size");
+        assertEq(tmult, ContentBuilder.FARM_MIN_HARVESTS, "W6 per-race harvest minimum (Trial)");
+        assertEq(tneed, ContentBuilder.FARM_TRIAL_NEED, "W6 Trial need");
+        uint256[] memory t6 = new uint256[](1);
+        t6[0] = f.field;
+        assertEq(_count(f.field, 0xD0), 2, "the field lesson: two plot pockets");
         uint256[] memory fp = wc.probePoolOf(f.worldId, 0);
         assertEq(fp.length, 8);
-        uint256[] memory t6 = new uint256[](2);
-        t6[0] = f.field;
-        t6[1] = f.trial;
         _checkEventPool(fp, t6);
-        assertEq(_poolPin(fp), 0xfb64d8e1f43f8cfbeb7f472dbba02095f8fb76c195a8aba75785c3eafa5f0c5b, "W6 pool = twin");
+        assertEq(_poolPin(fp), 0xef928fb1a845979d5cf0a5aa192fbf12e014b8eadee2b3fc9cdd45b364981895, "W6 pool = twin");
+        uint256[] memory ftp = wc.trialPoolOf(f.worldId);
+        _checkEventPool(ftp, t6);
+        assertEq(_poolPin(ftp), 0x9b0fdb5cc32a78f0275eabf2018d7471d7cefc0e131e3c1f56296ebc43d68d5e, "W6 Trial = twin");
+        for (uint256 k; k < ftp.length; k++) assertEq(_count(ftp[k] >> 16, 0xD0), 2, "two plots a draw");
+        (,, pe, rr, src,,) = wc.lineageOf(address(this), f.worldId, 0);
+        assertEq(pe, ContentBuilder.FARM_PRIOR_EVERY, "W6: W1 lineage rehearsal armed");
+        assertEq(rr, ContentBuilder.FARM_RETAIN_RACES, "W6: retain() armed");
+        assertEq(src, uint64(1) << r.world1Id, "W6: W1 sources");
+        WorldRegistry.ModeSpec memory m6 = wc.worldMode(f.worldId);
+        assertEq(m6.ripenTicks, 1, "W6 ripen 1 (tend, step out, step back in)");
+        assertEq(m6.harvestReward, ContentBuilder.FARM_HARVEST_REWARD);
+    }
+
+    function _count(uint256 id, uint8 b) internal view returns (uint256 n) {
+        (,,, bytes memory tiles,,) = tm.getTrack(id);
+        for (uint256 i; i < tiles.length; i++) if (uint8(tiles[i]) == b) n++;
     }
 
     function _checkEventPool(uint256[] memory pool, uint256[] memory trained) internal view {

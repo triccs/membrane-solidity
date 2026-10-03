@@ -29,12 +29,16 @@ import {FlowTracks} from "../script/FlowTracks.sol";
 ///                       and a DOWN crate segment, every crate spans the route —
 ///                       the W4 v2 Trial family, ~1,500 layouts; was KIND_CTRIAL,
 ///                       36 layouts, whose fast-lane crate could be driven around)
-///           5 DELIVERY  W5: a LANE LADDER (laneLadder) of 2-3 item -> deposit
-///                       pairs, one per necked stride, each on the fast or slow
-///                       lane head (the W5 rungs + Trial are members)
-///           6 FARM      W6: the farm field idiom — top corridor with the two
-///                       starts and the finish anchor, two dead-end plot lanes
-///                       (left column 1-3, right column 7-9, depth 3-5 each)
+///           5 DELIVERY  W5 (2026-10-03, flow convention): FlowTracks.tiles(
+///                       KIND_DTRIAL) — the W5 Trial family (lead-in, an item
+///                       junction and a deposit junction, item / deposit on a
+///                       lane head, one unlit W1 junction, 1-2 jogs). Was the
+///                       lane ladder (laneLadder is kept: DemoParity's carry
+///                       scenario races WorldBuilder's ladder rungs).
+///           6 FARM      W6 (2026-10-03, flow convention): FlowTracks.tiles(
+///                       KIND_FTRIAL) — the W6 Trial family (lead-in, a W1
+///                       junction, two runs each with one plot pocket east of
+///                       the run, a jog). Was the two-lane plot field.
 ///
 ///         Families 1-4 call the campaign painters themselves (FlowTracks is a
 ///         pure library; venturiTiles is ported byte-for-byte); 5-6 are this
@@ -70,8 +74,8 @@ library WorldFamilyGen {
         else if (family == FAM_VENTURI) (w, h, t) = FlowTracks.tiles(FlowTracks.KIND_STRIAL, rnd);
         else if (family == FAM_HURDLE) (w, h, t) = FlowTracks.tiles(FlowTracks.KIND_HTRIAL2, rnd);
         else if (family == FAM_CRATE) (w, h, t) = FlowTracks.tiles(FlowTracks.KIND_CTRIAL2, rnd);
-        else if (family == FAM_DELIVERY) (t, w, h) = _delivery(rnd);
-        else if (family == FAM_FARM) (t, w, h) = _farm(rnd);
+        else if (family == FAM_DELIVERY) (w, h, t) = FlowTracks.tiles(FlowTracks.KIND_DTRIAL, rnd);
+        else if (family == FAM_FARM) (w, h, t) = FlowTracks.tiles(FlowTracks.KIND_FTRIAL, rnd);
         else return (t, 0, 0, false);
         ok = true;
     }
@@ -102,20 +106,6 @@ library WorldFamilyGen {
         for (uint256 k; k < 9; k++) if ((gooMask >> k) & 1 == 1) _set(t, 13, 10, 2 + k, GOO);
         _set(t, 13, 1, sy, START);
         _set(t, 13, 11, 6, FIN);
-    }
-
-    /// A random W5 lane ladder: 2-3 item -> deposit pairs, one stride each,
-    /// stride 5 or 7, fast side and content side (fast / slow lane) per stride
-    /// from rnd.
-    function _delivery(uint256 rnd) private pure returns (bytes memory t, uint8 w_, uint8 h_) {
-        uint256 n = 2 * (2 + (rnd >> 216) % 2);
-        uint8[] memory S = new uint8[](n);
-        bytes memory content = new bytes(n);
-        for (uint256 j; j < n; j++) {
-            S[j] = uint8(5 + 2 * ((rnd >> (j * 4)) % 2));
-            content[j] = bytes1(j % 2 == 0 ? ITEM : DEPOT);
-        }
-        return laneLadder(S, rnd >> 100, content, rnd >> 140);
     }
 
     /// W5 LANE LADDER (2026-09-30, research/dailies-difficulty.md §5 — the
@@ -162,27 +152,5 @@ library WorldFamilyGen {
         }
         _set(t, 7, 3, R, FIN);
         (w_, h_) = (7, uint8(h));
-    }
-
-
-    /// W6 farm field (11 wide, WALL 0x11): row 1 "#...SFS...#" (starts x 4 / 6,
-    /// finish anchor x 5), two dead-end plot lanes hanging off it — left lane
-    /// column 1-3, right lane column 7-9, each 3-5 plots deep. ContentBuilder's
-    /// field (lanes 2 / 8, depth 5) and Trial (1 / 9, depth 5) are members.
-    function _farm(uint256 rnd) private pure returns (bytes memory t, uint8 w_, uint8 h_) {
-        uint256 w = 11;
-        uint256 xl = 1 + (rnd >> 216) % 3;
-        uint256 xr = 7 + (rnd >> 224) % 3;
-        uint256 dl = 3 + (rnd >> 232) % 3;
-        uint256 dr = 3 + (rnd >> 240) % 3;
-        uint256 h = 3 + (dl > dr ? dl : dr);
-        t = _fill(w * h, WALL);
-        for (uint256 x = 1; x <= 9; x++) _set(t, w, x, 1, ROAD);
-        _set(t, w, 4, 1, START);
-        _set(t, w, 5, 1, FIN);
-        _set(t, w, 6, 1, START);
-        for (uint256 y = 2; y < 2 + dl; y++) _set(t, w, xl, y, PLOT);
-        for (uint256 y = 2; y < 2 + dr; y++) _set(t, w, xr, y, PLOT);
-        (w_, h_) = (uint8(w), uint8(h));
     }
 }

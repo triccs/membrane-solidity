@@ -507,8 +507,10 @@ const DEMO_EXT = (() => {
       cfg = K().applyMode(cfg, m);
       const e = pool.length ? pool[(seedBase + r) % pool.length] : null;   // POOLED: race r on draw (seedBase + r)
       const res = race([id], e ? e.id : W.trial, cfg);
-      total += ev ? eventTally(res, m.winEventClass) : (res.subjectFinished ? res.subjectSteps : W.dnf);
-      if (e && res.subjectFinished && res.subjectSteps <= barTicks(e.opt, W.trialMult)) within++;
+      const score = ev ? eventTally(res, m.winEventClass) : (res.subjectFinished ? res.subjectSteps : W.dnf);
+      total += score;
+      // POOLED: racing -> within the draw's bar; EVENT_COUNT (W5/W6, 2026-10-03) -> events >= the minimum (trialMult)
+      if (e && (ev ? score >= W.trialMult : res.subjectFinished && res.subjectSteps <= barTicks(e.opt, W.trialMult))) within++;
     }
     const mean = Math.floor(total * 10 / (pool.length ? run : TRIAL_RACES));
     b.trials++;

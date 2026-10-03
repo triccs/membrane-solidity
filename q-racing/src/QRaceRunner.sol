@@ -649,9 +649,9 @@ library QRaceRunner {
     /// the loop's own stop rule (QRulesV1.loop): every car done
     /// (EVENT_COUNT included, 2026-09-30: CARRY WORK DONE can end it early)
     function _allDone(QRaceEngine.Sim memory s) internal pure returns (bool) {
-        // EVENT_COUNT: only CARRY WORK DONE finishes a car there (the finish tile is
-        // disarmed), so "every car done" is the same stop rule as QRulesV1.loop.
-        // (A plot race never finishes a car: it still runs to its full ticks.)
+        // EVENT_COUNT: only WORK DONE finishes a car there — CARRY, or HARVEST (the
+        // field emptied, 2026-10-03); the finish tile is disarmed — so "every car
+        // done" is the same stop rule as QRulesV1.loop.
         bool elim = s.mode.winCondition == WIN_ELIMINATION;
         for (uint256 i; i < s.cars.length; i++) if (!s.cars[i].finished && !(elim && s.cars[i].dmOut)) return false;
         return true;

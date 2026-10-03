@@ -31,8 +31,8 @@ pragma solidity ^0.8.26;
 //   DONE|w|line|seed|certified|lives|races
 //
 // Env: PS_LINE (0 ladder 1 ring 2 balanced) or PS_LINES (bitmask), PS_SEED0, PS_NSEED, PS_WORLDS
-// (bitmask 1=W1 2=W2 4=W3 8=W4), PS_LIVES (8), PS_CAP (800), PS_W3SRC (1 = W1
-// bud, 2 = W2 bud).
+// (bitmask 1=W1 2=W2 4=W3 8=W4 16=W5 32=W6 — W5 / W6 branch in from the W1 bud,
+// 2026-10-03), PS_LIVES (8), PS_CAP (800), PS_W3SRC (1 = W1 bud, 2 = W2 bud).
 
 import {Test, console2} from "forge-std/Test.sol";
 import {TrackManager} from "../src/TrackManager.sol";
@@ -43,6 +43,7 @@ import {MockUSDC} from "../src/MockUSDC.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {CampaignLib} from "../src/CampaignLib.sol";
 import {WorldBuilder} from "../script/WorldBuilder.sol";
+import {ContentBuilder} from "../script/ContentBuilder.sol";
 
 contract CampaignPathSim is Test {
     TrackManager tm;
@@ -51,6 +52,7 @@ contract CampaignPathSim is Test {
     WorldCampaign wc;
     MockUSDC usdc;
     WorldBuilder.BuildResult r;
+    uint32 world6Id;
     string json;
     uint32 cap;
     uint32 lives;
@@ -64,6 +66,7 @@ contract CampaignPathSim is Test {
         engine.setCaller(address(this), true);
         engine.setCaller(address(wc), true);
         r = WorldBuilder.build(tm, wc);
+        world6Id = ContentBuilder.buildFarm(tm, wc, r.world1Id).worldId;
         json = vm.readFile("script/data/genesis-stars.json");
         cap = uint32(vm.envOr("PS_CAP", uint256(800)));
         lives = uint32(vm.envOr("PS_LIVES", uint256(8)));
@@ -244,6 +247,8 @@ contract CampaignPathSim is Test {
         bool srcOk = src == 2 ? c2 : c1;
         if (worlds & 4 != 0 && srcOk) _world(Run(r.world3Id, line, s, p, 0, 0), false, 0, srcW);
         if (worlds & 8 != 0 && srcOk) _world(Run(r.world4Id, line, s, p, 0, 0), false, 0, srcW);
+        if (worlds & 16 != 0 && c1) _world(Run(r.world5Id, line, s, p, 0, 0), false, 0, r.world1Id);
+        if (worlds & 32 != 0 && c1) _world(Run(world6Id, line, s, p, 0, 0), false, 0, r.world1Id);
     }
 
     function test_path() public {

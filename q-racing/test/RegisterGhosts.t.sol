@@ -57,7 +57,7 @@ contract RegisterGhostsTest is Test {
         dm.setRoller(address(wl), true);
         wl.setDailyMaze(dm);
         WorldBuilder.BuildResult memory r = WorldBuilder.build(tm, wc);
-        ContentBuilder.FarmResult memory f = ContentBuilder.buildFarm(tm, wc, ContentBuilder.FARM_TRIAL_BAR_X10);
+        ContentBuilder.FarmResult memory f = ContentBuilder.buildFarm(tm, wc, r.world1Id);
         W = [r.world1Id, r.world2Id, r.world3Id, r.world4Id, r.world5Id, f.worldId];
         DailySpecs.registerAll(wl, W);
         for (uint256 i; i < 6; i++) wl.registerDaily(W[i], 10, true);
