@@ -1227,3 +1227,11 @@ was exercised headless in node (commit, SeedNotReady, settle, a max-stake
 win = 80, loss, one try a day for both wagers, stake > reward refused,
 aged-out forfeit, no re-arm); ui/campaign.js is syntax-checked, not
 clicked through. **Size:** WorldLoops 17,903 B runtime (was 21,540).
+
+**Verified** (sparse groups, default profile): WorldDailyWager 12,
+WorldLoops 16, RulesPinning 7, RegisterGhosts 2, WorldDaily +
+WorldDailyLoops + DeployDailies 20, RegisterWorlds + WorldCampaignGate +
+ChallengeDaily 22, IG* 12, Community* 19, DemoParity 9 + `node
+test/demo-parity.js` (all 8 scenarios byte-exact; world maze 792
+candidates byte-exact), `node test/demo-wager.js`; sims:
+WagerHouseEdgeSim 2 (A1 gate, 72 / 72 on-chain parity).
