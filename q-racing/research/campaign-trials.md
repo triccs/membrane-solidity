@@ -1359,6 +1359,11 @@ bud for bud: the reverted fire init never changed a W3 outcome).
 - Invariants: DemoParity 8/8 + world maze byte-exact; test/VerbLearning.t.sol
   pins the twin's R0 outcomes on chain (48 masked races -> jumps and
   finishes in 4 ticks; the previous learner DNFs there).
+- Sizes (`forge build --sizes`, runtime B): BrainLearner 10,974 (+68),
+  TDLearner 12,133 (+121); BrainStore 23,510, QRulesV1 23,930, WorldCampaign
+  24,165, PocketGP 24,164, WagerEscrow 23,876 unchanged (all < 24,576).
+- Default suite (sparse groups; files run one by one where the shared
+  machine OOM-killed solc): 76 suites, 504 tests, 0 failed.
 
 **Retired (measured, not shipped):** the lower bound on the fire columns
 (C1/C3/C4 hurt W4), Monte-Carlo verb targets (C2/C5), fire columns born as
