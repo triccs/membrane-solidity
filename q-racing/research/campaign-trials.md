@@ -994,3 +994,109 @@ Notes:
    - W4 and W5 ghosts are declared fallbacks with UNTR G 10.7% / 6.2%.
    - The W2 and W5 solo dailies do not need skill (UNTR S 81% / 73%).
    - W1's OFF arm is not off-world under retention.
+
+## 22. Verb-head learning lane (2026-10-03) — PRE-REGISTRATION (written before any sweep)
+
+Problem (§17, §18, §21 flags 2 + 5): W3 certifies 68 / 75 / 59% and W4
+80 / 78 / 92% per line on held-out seeds 300-339; W5 balanced 65% (seeds
+300-319). Every failure is a bud that never graduates the rungs in 8 lives.
+This lane changes the LEARNER only (no content, no gate constant).
+
+### 22.1 Diagnosis so far (exploratory, calibration seeds only — declared)
+Twin `vl/` (= `w26/lib.js` on this worktree's demo/engine.js, plus a
+variant engine with switchable learner knobs; knobs off = byte-identical
+logs, checked on W3 line 0 seed 12).
+- **W3 R0, the mechanism.** At the pre-hurdle cell the JUMP column's TD
+  target is `progress(landing) + 0.9 x max q(landing)`, and the landing
+  observation (hurdle behind, corridor ahead) is ALIASED with a W1 start
+  cell: the frozen W1 driver values it at ~45-60 reward units, whatever the
+  true return (a finish 2 ticks later, ~150+). So J converges to ~59 while
+  the frozen movement values at the pre-hurdle cell, which only the shared
+  verb-sense W1 rows can pull down, sit at 57-61: a tie that greedy
+  resolves by noise (calibration line 0 seed 6: U 57, D 60, L 60, R 61,
+  J 59 after 400 races). Across the 120 calibration buds the frozen margin
+  `2 + 0.9 x V(landing) - max movement(pre-hurdle)` predicts certification:
+  quartiles 14 / 22 / 25 / 28 of 30 certify.
+- **Second failure shape (jog rung, hurdle at range 2):** the approach
+  cell's movement values (trained only through the shared sense row) prefer
+  turning back over stepping toward the hurdle (line 0 seed 12).
+- **Third shape (not a verb problem):** a frozen W1 driver whose argmax at a
+  non-verb observation is a wall (line 0 seed 17: "finish directly below in
+  a 1-wide corridor" -> RIGHT, bounces forever after a correct jump). No
+  verb-head learner can fix this with the movement heads frozen.
+- **W5 balanced:** buds graduate R0 and then never graduate L0. The L0
+  lesson has every item / deposit on the RIGHT; its probe pool randomises
+  the sides; at a junction with the deposit adjacent on the LEFT the bud
+  drives right (q L 29 vs R 33, calibration line 2 seed 2). The WORK-left
+  input row was never trained on L0: a coverage hole, not a credit one.
+- Single-seed exploratory trials: C1 (below) certified line-0 seeds 6, 11,
+  16 in one life (were 0 in 8 lives); 12 and 17 still fail; C3 the same.
+  D1 and D2 (below) graduated nothing new on W5 line-2 seeds 2, 4, 6.
+
+### 22.2 Candidates (each a pure learner change, mirrored chain + demo)
+Kind-3 masked training (W3 0x100, W4 0x0F0); G = the realised discounted
+return of the race from step i, `G_i = r_i x 4096 + 0.9 x G_{i+1}` (the TD
+target's own scale and rounding), accumulated in the reverse pass:
+- **C0** shipped.
+- **C1 lower-bound verb target**: a masked (trainable) verb column's TD
+  target becomes `max(TD target, G_i)`. In a deterministic solo race any
+  realised return is a lower bound on Q*(s, a) (optimality tightening), so
+  the frozen, aliased bootstrap can no longer cap the verb's value.
+- **C2 Monte-Carlo verb target**: the masked verb column's target is G_i.
+- **C3 = C1 + the frozen-action sense-row steps also use max(TD, G_i)**.
+Kind-2 EVENT_COUNT races (W5; W6 is the other EVENT_COUNT world):
+- **D0** shipped.
+- **D1 lower-bound event target**: full-TD kind-2 steps in an EVENT_COUNT
+  race use `max(TD target, G_i)`.
+- **D2 WORK reads as a goal**: route flag 7 decodes to the direction's
+  FINISH column (d*7+3) instead of Normal (d*7+4), plus its WORK column.
+Kinds 0/1, kind 2 outside EVENT_COUNT races, kind 4, and every eval race
+are untouched by every candidate, so W1 / W2 are byte-exact by
+construction (H5 checks it).
+
+### 22.3 Populations, protocol, pick rule
+- Product path as §17/§18 (`w26` harness, `exp.js`): W1-certified W1b
+  parents, budFromBud, the documented gated player (train 16 + probe, cap
+  800 per rung, 8 lives, retain(W1) <= 5x where armed, <= 5 Trials).
+- CALIBRATION = PathSim seeds 0-39 per line (W3, W4) and 0-23 per line
+  (W5). HELD-OUT = seeds 300-339 (W3, W4) and 300-319 (W5): the §17/§18
+  held-out populations, so the comparison with the shipped learner is
+  paired seed for seed; none of them is used for any design choice here.
+- PICK (W3/W4, one learner for both): feasible = calibration certification
+  >= 90% on every line of W3 AND W4 and KEEP retain(W1) >= 90% of calls.
+  Among feasible candidates maximise the min over the 6 (world, line)
+  cells; within 2 pp prefer C1, then C2, then C3 (smallest change), then
+  the lowest pooled median training races. If none is feasible: take the
+  best min-over-cells candidate if it beats C0 by >= 10 pp there
+  (declared partial), else keep C0.
+- PICK (W5): feasible = calibration W5 certification >= 90% per line AND
+  W6 calibration (seeds 0-23, MIN 4) >= 90% per line; maximise the W5
+  min-over-lines; else keep D0 and flag.
+
+### 22.4 Held-out PASS criteria (the chosen candidate)
+- **H1** W3 and W4 certification >= 90% on every line (target).
+  PREDICTION: W4 PASS; W3 rises but the third failure shape (frozen W1
+  driver, no verb state involved) may keep one line below 90%.
+- **H2** W1 kept: KEEP retain(W1) >= 90% of calls, fresh W1 families 8/8
+  for >= 90% of certified buds, AND every certified bud's greedy races on
+  the 16 W1 Trial-pool draws are replay-hash-identical to its W1 parent's
+  (movement heads byte-exact).
+- **H3** OFF (W1-certified, promoted, untrained), BLANK, GEN via the gate
+  path: 0 graduated-and-certified, lock-off grind 0 (10 per line per arm).
+- **H4** single-rung memorizers (2,400 head-only drill races on R0 / L1 /
+  L2; 10 per line per arm) via the gate: REPORTED, and every memorizer that
+  certifies must pass >= 12/16 fresh Trial-family draws (a verb
+  generalist, not track memory). PREDICTION: more memorizers certify than
+  under C0 (a drilled verb generalises — §17 D3 — and C1 makes the drill
+  converge).
+- **H5** W1 and W2 untouched: the twin's W1 and W1 -> W2 path logs
+  (seeds 0-9 per line) are line-identical under the chosen learner.
+- **H6** ON CHAIN: CampaignPathSim W1 -> W3 / W4 under the mirrored
+  Solidity learner reproduces the twin's PROBE / LIFE / TRIAL / DONE lines
+  for the sampled seeds; verb probe / Trial gas reported against the 24M
+  budget and the 30M block.
+- **H7 (only if a D candidate is picked)** W5 held-out >= 90% per line;
+  UNTR / BLANK / GEN / memorizers 0 via the gate; W6 held-out (seeds
+  300-319) >= 90% per line.
+- Invariants: DemoParity byte-exact, every runtime < 24,576 B, the default
+  suite green.
