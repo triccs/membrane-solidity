@@ -13,6 +13,7 @@ import {TrackManager} from "../src/TrackManager.sol";
 import {QRaceEngine} from "../src/QRaceEngine.sol";
 import {Bytes} from "../src/Bytes.sol";
 import {WagerEscrow, IWorkshopPublisher, IWorldRegistryView} from "../src/WagerEscrow.sol";
+import {OpenFieldGate} from "./OpenFieldGate.sol";
 import {TrackData} from "../script/TrackData.sol";
 import {QRulesV1Duel} from "../src/QRulesV1Duel.sol";
 
@@ -38,7 +39,7 @@ contract WagerEscrowBracketTest is Test {
         tm = new TrackManager();
         engine = new QRaceEngine(tm);
         token = new Bytes(address(this));
-        escrow = new WagerEscrow(engine, token, IWorkshopPublisher(address(new NoPub())), IWorldRegistryView(address(new NoReg())));
+        escrow = new WagerEscrow(engine, token, IWorkshopPublisher(address(new NoPub())), IWorldRegistryView(address(new NoReg())), new OpenFieldGate());
         engine.setCaller(address(escrow), true);
         engine.setCaller(address(this), true);
         token.setMinter(address(escrow), true);

@@ -30,6 +30,7 @@ import {WorldLoops, IWorldCampaignView as IWorldLoopsCampaignView, ITreasuryReco
 import {WorldRegistry, IFamilyDraws} from "../src/WorldRegistry.sol";
 import {FamilyTracks} from "../src/FamilyTracks.sol";
 import {WagerEscrow, IWorkshopPublisher, IWorldRegistryView} from "../src/WagerEscrow.sol";
+import {FieldGate, IFieldGate, IFGHealth, IFGOwner, IFGBuds} from "../src/FieldGate.sol";
 import {
     CommunityCampaign,
     IWorldRegistryRead,
@@ -60,11 +61,13 @@ import {TrackData} from "./TrackData.sol";
 ///           permanent BrainStore, registers QRulesV1 as rules v1) -> Treasury
 ///           (USDC) -> PocketGP (usdc) -> Bytes -> PetNFT -> WorldCampaign
 ///           (usdc, treasury) -> MirrorChapter -> WorldLoops (+ Treasury recorder hook) -> PetLens ->
-///           Standings -> DailyMaze -> Workshop -> WorldRegistry -> WagerEscrow
+///           Standings -> DailyMaze -> Workshop -> WorldRegistry
 ///           -> Wagers -> GhostPack -> Tournament ->
 ///           Breeding (usdc, treasury) -> Genesis (usdc, treasury; hatches
-///           through PocketGP) -> CommunityCampaign -> InvertedGhost ->
-///           CommunityLoops (+ both CommunityCampaign hooks) -> tracks + tiers.
+///           through PocketGP) -> CommunityCampaign -> FieldGate (PocketGP,
+///           PetLens, WorldCampaign, CommunityCampaign) -> WagerEscrow (gate) ->
+///           InvertedGhost -> CommunityLoops (+ both CommunityCampaign hooks) ->
+///           WorldDailyMaze -> FamilyTracks -> tracks + tiers.
 ///
 ///         NOT SET here (by design): treasury.setSink — the Membrane Transmuter
 ///         is not live; once it is, deploy TransmuterSenioritySink(transmuter,
@@ -89,6 +92,7 @@ abstract contract DeployStack is Script {
     Workshop internal workshop;
     WorldRegistry internal worldRegistry;
     WagerEscrow internal wagerEscrow;
+    FieldGate internal fieldGate;
     Wagers internal wagers;
     GhostPack internal pack;
     Tournament internal cup;
@@ -157,18 +161,11 @@ abstract contract DeployStack is Script {
         engine.setCaller(address(workshop), true);
         game.setTokenMinter(address(workshop), true); // burns race fee, mints author royalty
 
-        // ---- permissionless community worlds + the wager escrow ----------------
+        // ---- permissionless community worlds ----------------------------------
         if (revDistributor == address(0)) revDistributor = address(treasury);
         worldRegistry = new WorldRegistry(workshop, IERC20(cdt_), revDistributor);
-        // WagerEscrow: creators-only rake, venue presets, 1v1 wagers and
-        // single-elimination bracket tournaments (1v1 matches, cranker tips).
-        // Needs engine caller rights (runRace[Rules], bindRules + the frozen
-        // clone ops) and a BYTES minter grant.
-        wagerEscrow = new WagerEscrow(
-            engine, token, IWorkshopPublisher(address(workshop)), IWorldRegistryView(address(worldRegistry))
-        );
-        engine.setCaller(address(wagerEscrow), true);
-        game.setTokenMinter(address(wagerEscrow), true);
+        // (WagerEscrow is deployed after CommunityCampaign: its FieldGate reads
+        // both campaigns' buds.)
 
         // ---- PvP, the evolving boss, cups ---------------------------------------
         wagers = new Wagers(engine, token, IGame(address(game)), IPetLens(address(lens)));
@@ -201,6 +198,29 @@ abstract contract DeployStack is Script {
             ICCPetNFT(address(petNFT)),
             ICampaignBuds(address(worldCampaign))
         );
+
+        // ---- the wager escrow + its fielding gate --------------------------------
+        // FieldGate (audit fix 2026-10-03): a player fields only their OWN
+        // healthy pet or their OWN campaign / community bud (no owner, no
+        // setters). WagerEscrow: creators-only rake, venue presets, 1v1 wagers
+        // and single-elimination bracket tournaments (1v1 matches, cranker
+        // tips). Needs engine caller rights (runRace[Rules], bindRules + the
+        // frozen clone ops) and a BYTES minter grant.
+        fieldGate = new FieldGate(
+            IFGHealth(address(game)),
+            IFGOwner(address(lens)),
+            IFGBuds(address(worldCampaign)),
+            IFGBuds(address(communityCampaign))
+        );
+        wagerEscrow = new WagerEscrow(
+            engine,
+            token,
+            IWorkshopPublisher(address(workshop)),
+            IWorldRegistryView(address(worldRegistry)),
+            IFieldGate(address(fieldGate))
+        );
+        engine.setCaller(address(wagerEscrow), true);
+        game.setTokenMinter(address(wagerEscrow), true);
         invertedGhost = new InvertedGhost(
             engine,
             IIGRegistry(address(worldRegistry)),
@@ -346,6 +366,14 @@ abstract contract DeployStack is Script {
             revert NotWired("worldDailyMaze rollers");
         }
         if (!tm.authors(address(worldDailyMaze))) revert NotWired("tm author: worldDailyMaze");
+        // the escrow's fielding gate reads THIS stack's pets and buds
+        if (address(wagerEscrow.gate()) != address(fieldGate)) revert NotWired("wagerEscrow.gate");
+        if (
+            address(fieldGate.game()) != address(game) || address(fieldGate.lens()) != address(lens)
+                || address(fieldGate.campaign()) != address(worldCampaign)
+                || address(fieldGate.community()) != address(communityCampaign)
+        ) revert NotWired("fieldGate sources");
+        if (!token.minters(address(wagerEscrow))) revert NotWired("bytes minter: wagerEscrow");
     }
 
     function _assertLinked(string memory name, address lib) internal view {
@@ -373,6 +401,7 @@ abstract contract DeployStack is Script {
         vm.serializeAddress(json, "worldLoops", address(worldLoops));
         vm.serializeAddress(json, "worldRegistry", address(worldRegistry));
         vm.serializeAddress(json, "wagerEscrow", address(wagerEscrow));
+        vm.serializeAddress(json, "fieldGate", address(fieldGate));
         vm.serializeAddress(json, "communityCampaign", address(communityCampaign));
         vm.serializeAddress(json, "invertedGhost", address(invertedGhost));
         vm.serializeAddress(json, "communityLoops", address(communityLoops));

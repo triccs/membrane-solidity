@@ -8,6 +8,7 @@ import {WorldRegistry} from "../src/WorldRegistry.sol";
 import {WorldCampaign, IPetNFTView} from "../src/WorldCampaign.sol";
 import {WorldLoops, IWorldCampaignView} from "../src/WorldLoops.sol";
 import {WagerEscrow, IWorkshopPublisher, IWorldRegistryView} from "../src/WagerEscrow.sol";
+import {OpenFieldGate} from "./OpenFieldGate.sol";
 import {InvertedGhost} from "../src/InvertedGhost.sol";
 import {MockUSDC} from "../src/MockUSDC.sol";
 import {CampaignLib} from "../src/CampaignLib.sol";
@@ -295,7 +296,7 @@ contract RulesPinningTest is CommunityBase {
     /// it (TickCap v2: no race exceeds 6 ticks).
     function test_wager_escrow_content_world_runs_its_version() public {
         WagerEscrow esc = new WagerEscrow(
-            engine, bytesTok, IWorkshopPublisher(address(shop)), IWorldRegistryView(address(reg))
+            engine, bytesTok, IWorkshopPublisher(address(shop)), IWorldRegistryView(address(reg)), new OpenFieldGate()
         );
         engine.setCaller(address(esc), true);
         bytesTok.setMinter(address(esc), true);

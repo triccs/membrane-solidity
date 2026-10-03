@@ -1866,7 +1866,7 @@ const RPC = (() => {
   // uses — the UI only ever sees init/call/send/rpc/from/addr).
   const BRIDGE = {
     get S() { return S; }, CHAIN, DEMO_ADDR, ADDR, nowSec, dayIndex, save, rnd32,
-    isMyToken: (id) => isMyToken(id), tokenBrain: (id) => tokenBrain(id),
+    isMyToken: (id) => isMyToken(id), tokenBrain: (id) => tokenBrain(id), tokenHealth: (id) => tokenHealth(id),
     tokenName: (id) => { const p = tokenPet(id); return (p && p.name) || ''; },
     hatchToken, activeToken: () => S.activeToken,
     workshop: () => S.workshop, wsChainTrack: (idx) => wsChainTrack(idx),
