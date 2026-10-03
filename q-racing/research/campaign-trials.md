@@ -1399,3 +1399,21 @@ create that experience; the fix is lesson coverage (content lane).
    previous-learner populations (ghost brains themselves are unchanged).
 7. Kind 4 (dodge) is untouched: the lower bound applies to kind 3's JUMP
    column only.
+
+### 22.13 Declared deviations
+- Diagnosis and single-seed trials ran on calibration seeds before the
+  §22 pre-registration (§22.1).
+- Candidates C4-C11 were added in addenda after earlier calibration
+  results; each addendum was committed before its own runs. C7 was
+  declared post hoc from measured parts (and re-run: identical).
+- Round 1 confirmed C7 on the §17 held-out population (300-339); it failed
+  H1 and H3, so rounds 2-3 confirmed on a never-used population (600-639).
+  The C11 W3 run on 300-339 is a paired re-measurement made after round 3.
+- H2's first implementation raced the twin under a different car id
+  (tie-breaks are seeded by the car id) and under-counted; fixed and
+  re-checked for round 1 (111/111, 105/105) before round 3.
+- The arms ran at 10 per line (as pre-registered); W5 had no candidate
+  survive calibration, so no W5 held-out run was made; W4 in the
+  confirmation is, by construction, the previous learner.
+- On chain: 6 paths on calibration seeds 6-7 (log identity with the twin);
+  the twin carries the statistics.
