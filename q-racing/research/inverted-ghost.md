@@ -1428,3 +1428,74 @@ any earlier study.** Predictions (PASS iff every one holds):
   WorldRegistry) on the first held-out seed of each line reproduces the twin's
   PROBE / LIFE log lines exactly and its ghost-trial verdicts given the logged
   seed block hash.
+
+### 12.2 Results (held-out seeds 700-759 per line, 180 Genesis NN starters)
+
+Twin run `study.py held 700 760` (all arms, 5 ghost attempts each), trial =
+the pre-registered mini-trial, TIME_BAR 1.30x (bar 26 ticks):
+
+| arm | certified (<= 5 attempts) | attempts passed | HEALTHY (all 3 families) | per line certified (ladder / ring / balanced) |
+|---|---|---|---|---|
+| **GATED** | **179/180 (99.4%)** | 752/900 | **172/180 (95.6%)** | 60 / 60 / 59 |
+| MATCHED (same race budget, ungated) | 20/180 (11.1%) | 78/900 | 12/180 (6.7%) | 1 / 17 / 2 |
+| NAIVE (400 races per rung, ungated) | 14/180 (7.8%) | 64/900 | 6/180 (3.3%) | 4 / 5 / 5 |
+| MEM0 (TURNS only, 1200) | 3/180 (1.7%) | 9/900 | 3/180 | 1 / 2 / 0 |
+| MEM1 (J3 only, 1200) | 3/180 (1.7%) | 7/900 | 1/180 | 2 / 0 / 1 |
+| MEM2 (GOO only, 1200) | 18/180 (10.0%) | 74/900 | 11/180 | 6 / 8 / 4 |
+| OFF (W2 venturi ring lessons) | 0/180 | 0/900 | 0/180 | 0 / 0 / 0 |
+| BLIND (no training) | 0/180 | 0/900 | 0/180 | 0 / 0 / 0 |
+
+GATED graduated every rung on 180/180 starters (148 in one life, max 7
+lives; mean 906 races, max 7,344). GATE-SAVED (GATED certified + healthy
+while its MATCHED twin — the same starter, the same per-rung race counts,
+no lock / rehearsal / alpha drop — is not): **161/180 (89.4%)**; vs NAIVE
+166/180; the reverse (MATCHED ok, GATED not): **0**.
+
+**Verdict against §12.1:** P1 PASS (180/180 graduate, 179/180 = 99.4%
+certify, every line >= 59/60); P2 PASS (95.6% healthy); P3 PASS (MATCHED
+6.7% healthy / 11.1% certified, NAIVE 3.3% / 7.8%, gate-saved 89.4%,
+reverse 0); P4 PASS (BLIND 0, OFF 0, MEM0 1.7%, MEM1 1.7%, MEM2 10.0% <=
+12%); P5 below.
+
+**What it means.** The anti-overtraining set is the difference: the SAME
+starter trained for the SAME number of races per rung, in the same order,
+keeps every lesson 96% of the time with the gate and 7% without it (the
+later rungs overwrite the earlier ones: without rehearsal + the halved
+alpha, and with no lock, NN buds forget). An entrant no longer has to
+rediscover this: arming the gate (or choosing a gated entry) is enough.
+Under the gate every control is TrialLocked (test/CommunityGate.t.sol and
+the sim's first-life lock check), so the MEM / OFF / BLIND rows describe
+what an UNGATED entry exposes: a GOO-only memorizer that generalizes still
+certifies 10% of the time on a Workshop-sized (par <= 24) trial — a content
+property of short trials (§11), not of the gate.
+
+**P5 (twin == chain): PASS.** `FOUNDRY_PROFILE=sims forge test --match-path
+test/IGGatePathSim.t.sol -vv` (the deployed WorldRegistry / FamilyTracks /
+CommunityCampaign / InvertedGhost / Workshop; the first held-out seed of each
+line) against `igc/twin_path.py`: **138 / 138 PROBE and LIFE lines identical**
+(every probe's race count, graduation and lifetime races; per-line totals 352 /
+240 / 1,568 races in one life — the twin's held-out numbers) and **4 / 4 ghost
+attempts identical** (races within the bar and the verdict, re-scored by the
+twin from each settle's logged blockhash): ladder and ring certified on
+attempt 1, balanced on attempt 2 (7/8 then 8/8). The first-life TrialLocked
+check held on all three. `test/CommunityGate.t.sol`
+(`test_gated_ig_entry_end_to_end_nn`, default suite) pins the ring starter's
+exact per-rung counts 16 / 176 / 48 and its certification.
+
+**Gas (on chain, from the sim).** A probe costs 1.8M gas when its first race
+misses (races are capped at their bar), 8.8M for a full 6-race probe and
+22M with 8 review races; a ghost-trial settle ~12M. `FamilyTracks.buildPool`
+(once per family, shared by every world) registers 8 draws. A 16-race NN
+TRAIN tx on these W1-sized flow tracks costs 268-285M gas — the engine's
+existing per-race cost (the same tracks and cfg as the campaign's W1), not
+something the gate adds; flagged for the owner (block gas limits).
+
+**Sizes (runtime bytes, EIP-170 limit 24,576).** CommunityCampaign 22,223;
+CommunityLoops 22,206; WorldRegistry 19,869; InvertedGhost 16,472;
+FamilyTracks 11,152.
+
+**Deviations (declared).** None from the pre-registered protocol or numbers.
+Calibration (seeds 0-29) chose the trial among 56 two-junction mini-trials
+and the 1.30x multiple before the held-out run. The `health` metric is a
+coarse greedy check (each family passes 8/8 or fails as a block on most
+buds), so it is reported as a rate, not per-draw.
