@@ -14,6 +14,14 @@ draws; (3) finish W2; (4) promote NN buds into W3/W4; (5) UI guide.
 
 ## 0. Results at a glance
 
+> **2026-10-03 (verb-learning lane, §22):** the masked JUMP step now trains
+> toward max(TD target, realised return) — its bootstrap read the frozen
+> heads at an aliased landing cell. W3 certifies 87 / 100 / 95% on a fresh
+> population (was 74 / 74 / 49% on the same seeds) and 95 / 98 / 87% on
+> seeds 300-339 (was 68 / 75 / 59%); W1/W2 byte-exact; on chain 501/501
+> lines = twin. W4 and W5 are unchanged (their residual failures are a
+> gate/protocol gap and a lesson-coverage hole, §22.12).
+>
 > **2026-10-02 update (owner rulings #1-#4, §9-§14):** the multipliers were
 > swept (no setting meets the pre-registered objective; 1.5x / 1.3x / 7-of-8
 > stay as the measured frontier optimum, §10); the Trial is LOCKED until every
@@ -994,3 +1002,423 @@ Notes:
    - W4 and W5 ghosts are declared fallbacks with UNTR G 10.7% / 6.2%.
    - The W2 and W5 solo dailies do not need skill (UNTR S 81% / 73%).
    - W1's OFF arm is not off-world under retention.
+
+## 22. Verb-head learning lane (2026-10-03) — PRE-REGISTRATION (written before any sweep)
+
+Problem (§17, §18, §21 flags 2 + 5): W3 certifies 68 / 75 / 59% and W4
+80 / 78 / 92% per line on held-out seeds 300-339; W5 balanced 65% (seeds
+300-319). Every failure is a bud that never graduates the rungs in 8 lives.
+This lane changes the LEARNER only (no content, no gate constant).
+
+### 22.1 Diagnosis so far (exploratory, calibration seeds only — declared)
+Twin `vl/` (= `w26/lib.js` on this worktree's demo/engine.js, plus a
+variant engine with switchable learner knobs; knobs off = byte-identical
+logs, checked on W3 line 0 seed 12).
+- **W3 R0, the mechanism.** At the pre-hurdle cell the JUMP column's TD
+  target is `progress(landing) + 0.9 x max q(landing)`, and the landing
+  observation (hurdle behind, corridor ahead) is ALIASED with a W1 start
+  cell: the frozen W1 driver values it at ~45-60 reward units, whatever the
+  true return (a finish 2 ticks later, ~150+). So J converges to ~59 while
+  the frozen movement values at the pre-hurdle cell, which only the shared
+  verb-sense W1 rows can pull down, sit at 57-61: a tie that greedy
+  resolves by noise (calibration line 0 seed 6: U 57, D 60, L 60, R 61,
+  J 59 after 400 races). Across the 120 calibration buds the frozen margin
+  `2 + 0.9 x V(landing) - max movement(pre-hurdle)` predicts certification:
+  quartiles 14 / 22 / 25 / 28 of 30 certify.
+- **Second failure shape (jog rung, hurdle at range 2):** the approach
+  cell's movement values (trained only through the shared sense row) prefer
+  turning back over stepping toward the hurdle (line 0 seed 12).
+- **Third shape (not a verb problem):** a frozen W1 driver whose argmax at a
+  non-verb observation is a wall (line 0 seed 17: "finish directly below in
+  a 1-wide corridor" -> RIGHT, bounces forever after a correct jump). No
+  verb-head learner can fix this with the movement heads frozen.
+- **W5 balanced:** buds graduate R0 and then never graduate L0. The L0
+  lesson has every item / deposit on the RIGHT; its probe pool randomises
+  the sides; at a junction with the deposit adjacent on the LEFT the bud
+  drives right (q L 29 vs R 33, calibration line 2 seed 2). The WORK-left
+  input row was never trained on L0: a coverage hole, not a credit one.
+- Single-seed exploratory trials: C1 (below) certified line-0 seeds 6, 11,
+  16 in one life (were 0 in 8 lives); 12 and 17 still fail; C3 the same.
+  D1 and D2 (below) graduated nothing new on W5 line-2 seeds 2, 4, 6.
+
+### 22.2 Candidates (each a pure learner change, mirrored chain + demo)
+Kind-3 masked training (W3 0x100, W4 0x0F0); G = the realised discounted
+return of the race from step i, `G_i = r_i x 4096 + 0.9 x G_{i+1}` (the TD
+target's own scale and rounding), accumulated in the reverse pass:
+- **C0** shipped.
+- **C1 lower-bound verb target**: a masked (trainable) verb column's TD
+  target becomes `max(TD target, G_i)`. In a deterministic solo race any
+  realised return is a lower bound on Q*(s, a) (optimality tightening), so
+  the frozen, aliased bootstrap can no longer cap the verb's value.
+- **C2 Monte-Carlo verb target**: the masked verb column's target is G_i.
+- **C3 = C1 + the frozen-action sense-row steps also use max(TD, G_i)**.
+Kind-2 EVENT_COUNT races (W5; W6 is the other EVENT_COUNT world):
+- **D0** shipped.
+- **D1 lower-bound event target**: full-TD kind-2 steps in an EVENT_COUNT
+  race use `max(TD target, G_i)`.
+- **D2 WORK reads as a goal**: route flag 7 decodes to the direction's
+  FINISH column (d*7+3) instead of Normal (d*7+4), plus its WORK column.
+Kinds 0/1, kind 2 outside EVENT_COUNT races, kind 4, and every eval race
+are untouched by every candidate, so W1 / W2 are byte-exact by
+construction (H5 checks it).
+
+### 22.3 Populations, protocol, pick rule
+- Product path as §17/§18 (`w26` harness, `exp.js`): W1-certified W1b
+  parents, budFromBud, the documented gated player (train 16 + probe, cap
+  800 per rung, 8 lives, retain(W1) <= 5x where armed, <= 5 Trials).
+- CALIBRATION = PathSim seeds 0-39 per line (W3, W4) and 0-23 per line
+  (W5). HELD-OUT = seeds 300-339 (W3, W4) and 300-319 (W5): the §17/§18
+  held-out populations, so the comparison with the shipped learner is
+  paired seed for seed; none of them is used for any design choice here.
+- PICK (W3/W4, one learner for both): feasible = calibration certification
+  >= 90% on every line of W3 AND W4 and KEEP retain(W1) >= 90% of calls.
+  Among feasible candidates maximise the min over the 6 (world, line)
+  cells; within 2 pp prefer C1, then C2, then C3 (smallest change), then
+  the lowest pooled median training races. If none is feasible: take the
+  best min-over-cells candidate if it beats C0 by >= 10 pp there
+  (declared partial), else keep C0.
+- PICK (W5): feasible = calibration W5 certification >= 90% per line AND
+  W6 calibration (seeds 0-23, MIN 4) >= 90% per line; maximise the W5
+  min-over-lines; else keep D0 and flag.
+
+### 22.4 Held-out PASS criteria (the chosen candidate)
+- **H1** W3 and W4 certification >= 90% on every line (target).
+  PREDICTION: W4 PASS; W3 rises but the third failure shape (frozen W1
+  driver, no verb state involved) may keep one line below 90%.
+- **H2** W1 kept: KEEP retain(W1) >= 90% of calls, fresh W1 families 8/8
+  for >= 90% of certified buds, AND every certified bud's greedy races on
+  the 16 W1 Trial-pool draws are replay-hash-identical to its W1 parent's
+  (movement heads byte-exact).
+- **H3** OFF (W1-certified, promoted, untrained), BLANK, GEN via the gate
+  path: 0 graduated-and-certified, lock-off grind 0 (10 per line per arm).
+- **H4** single-rung memorizers (2,400 head-only drill races on R0 / L1 /
+  L2; 10 per line per arm) via the gate: REPORTED, and every memorizer that
+  certifies must pass >= 12/16 fresh Trial-family draws (a verb
+  generalist, not track memory). PREDICTION: more memorizers certify than
+  under C0 (a drilled verb generalises — §17 D3 — and C1 makes the drill
+  converge).
+- **H5** W1 and W2 untouched: the twin's W1 and W1 -> W2 path logs
+  (seeds 0-9 per line) are line-identical under the chosen learner.
+- **H6** ON CHAIN: CampaignPathSim W1 -> W3 / W4 under the mirrored
+  Solidity learner reproduces the twin's PROBE / LIFE / TRIAL / DONE lines
+  for the sampled seeds; verb probe / Trial gas reported against the 24M
+  budget and the 30M block.
+- **H7 (only if a D candidate is picked)** W5 held-out >= 90% per line;
+  UNTR / BLANK / GEN / memorizers 0 via the gate; W6 held-out (seeds
+  300-319) >= 90% per line.
+- Invariants: DemoParity byte-exact, every runtime < 24,576 B, the default
+  suite green.
+
+### 22.5 Addendum 1 (2026-10-03, after the C1-C3 calibration, before any C4-C6 run)
+Calibration so far (seeds 0-39 per line; C0 = the §17 calibration run):
+
+| candidate | W3 l / r / b | W4 l / r / b | min cell |
+|---|---|---|---|
+| C0 | 30 / 34 / 25 | 35 / 36 / 36 | 62.5% |
+| C1 | 38 / 39 / 38 | 36 / 34 / 34 | 85.0% |
+| C2 | 38 / 39 / 37 | 35 / 38 / 38 | 87.5% |
+| C3 | 38 / 39 / 38 | 33 / 34 / 36 | 82.5% |
+
+No candidate is feasible (W4 < 90% on some line everywhere). Residual
+failures classified (scratch `vl/classify.js`): (C) the frozen W1 parent
+cannot drive the OBSTACLE-FREE R0 lesson or any of its probe-pool draws
+(the "finish directly below in a 1-wide corridor" observation is a wall
+bounce for it) — W3 3 buds, W4 4 buds, the same parents; no verb learner
+can fix these with the movement heads frozen; (D) W4 buds that graduate
+every rung and then fail all 5 Trials — C1 12, C2 5. Shape D cause: the
+move-and-fire columns 4-7 are born at ZERO, so each must re-learn the
+movement value of its own move from a few samples per race; the bud then
+fires while moving the wrong way (e.g. fL into goo at the start, crate on
+the right: fL 44 > fR 42 while the frozen R 39 > L 33) and misses the 1.3x
+Trial bar on 5-8 of 16 draws. Exploratory (14 Shape-D calibration buds):
+copying the movement columns into the fire columns at promotion certified
+14/14 with C1 and 14/14 with C2.
+
+New candidates, same populations, same pick rule:
+- **FI (fire-column init)**: kind 2 -> 3 promotion copies the movement W2
+  columns 0-3 into the move-and-fire columns 4-7 (JUMP 8 and the kind
+  3 -> 4 DODGE column stay zero). Fire is legal only with a crate in the
+  cone, so W1 driving stays byte-exact; the TD bootstrap max is unchanged
+  wherever a movement value is >= 0.
+- **C4 = C1 + FI**, **C5 = C2 + FI**, **C6 = FI alone** (ablation).
+- Tie order within 2 pp (smallest change first): C1, C2, C6, C4, C5, C3.
+- W5: D1 is retired on calibration (W5 4/24, 7/20, 2/16 vs D0 22/24,
+  19/24, 18/24 — optimistic targets destabilise full-network TD). The D0
+  failures stall on L1 or L0 in most lives: every lane lesson L0/L1 puts
+  all work on the RIGHT while its probe pool randomises sides (a coverage
+  hole; flagged to the content lane). D2's calibration decides W5.
+
+### 22.6 Addendum 2 (2026-10-03, after the C4-C6 calibration, before any C7 run)
+Calibration (seeds 0-39 per line):
+
+| candidate | W3 l / r / b | W4 l / r / b | min cell | KEEP W1 |
+|---|---|---|---|---|
+| C4 = C1 + FI | 38 / 39 / 38 | 36 / 37 / 35 | 87.5% | 99 / 98% |
+| C5 = C2 + FI | 38 / 39 / 35 of 37 | 35 / 38 / 36 | 87.5% | |
+| C6 = FI | (C0-like, running) | **38 / 38 / 36** | | 98% |
+
+Reading: W3's lever is the lower-bound target (C1), W4's is the fire
+init (C6); the lower bound HURTS W4 (C1 36/34/34, C4 36/37/35 vs C6
+38/38/36). Why: the JUMP column's bootstrap reads a cell reached by a
+2-cell relocation the frozen movement net never made (aliased, ~45-60
+whatever the truth), so only there is the realised return the better
+estimate; a move-and-fire column's next state is an ordinary driving
+state whose frozen value is sound, and lower-bounding it with returns that
+exploratory moves improved over-values firing. W5: D1 (4 / 8 / 3 of 24)
+and D2 (0 / 2 / 2 of 24) are RETIRED (both far below D0 22 / 19 / 18);
+W5 keeps D0 and is flagged (coverage hole, §22.5).
+
+New candidate (DECLARED post hoc — its per-world parts were measured
+above): **C7 = lower-bound target on the JUMP column only (action 8) + FI.**
+Under W3's mask 0x100 C7 trains exactly as C4; under W4's mask 0x0F0
+exactly as C6, so its calibration is predicted to equal C4 on W3 and C6
+on W4. It is RE-RUN on the calibration seeds anyway (implementation
+check: the prediction must hold line for line). Pick rule unchanged; C7
+enters the tie order after C6. If C7 is feasible and picked, the held-out
+run (§22.4 H1-H6) follows on seeds 300-339 with this candidate only.
+
+### 22.7 Addendum 3 — the PICK (2026-10-03, before any held-out run)
+C7 re-run on the calibration seeds reproduced the prediction line for
+line: W3 38 / 39 / 38, W4 38 / 38 / 36 (C4's W3 and C6's W4 exactly);
+KEEP retain(W1) 340/345 and 328/336. Final calibration table:
+
+| candidate | W3 l / r / b | W4 l / r / b | min cell | feasible |
+|---|---|---|---|---|
+| C0 | 30 / 34 / 25 | 35 / 36 / 36 | 62.5% | no |
+| C1 | 38 / 39 / 38 | 36 / 34 / 34 | 85.0% | no |
+| C2 | 38 / 39 / 37 | 35 / 38 / 38 | 87.5% | no |
+| C3 | 38 / 39 / 38 | 33 / 34 / 36 | 82.5% | no |
+| C4 | 38 / 39 / 38 | 36 / 37 / 35 | 87.5% | no |
+| C5 | 38 / 39 / 37 | 35 / 38 / 36 | 87.5% | no |
+| C6 | 30 / 34 / 25 | 38 / 38 / 36 | 62.5% | no |
+| **C7** | **38 / 39 / 38** | **38 / 38 / 36** | **90.0%** | **yes** |
+
+PICK (rule §22.3): **C7** — lower-bound JUMP target + fire-column init.
+W5: D0 (unchanged). Implemented in QBrainLib (trainStepMLP9 `ret`,
+returnStep, promote / promoteHeads), BrainLearner + TDLearner (the
+reverse-pass return), demo/engine.js; the JS engine's weights equal the
+twin variant's (weight digests after a fixed W3 + W4 training block).
+Held-out run, exactly as §22.4, with the shipped JS engine (= C7):
+W3 and W4 `cur` seeds 300-339 x 3 lines; arms off / blank / gen / mem0 /
+mem1 / mem2 at 10 per line (seeds 300-309) through the gate; H2 adds the
+replay-hash check of every certified bud vs its own life-start twin on the
+16 W1 Trial-pool draws; H5 compares the W1 and W1 -> W2 twin logs of seeds
+0-9 per line between the shipped and the C7 engine.
+
+### 22.8 Held-out round 1 (C7, seeds 300-339) and addendum 4 (round 2 pre-registration)
+**Round 1 result (twin, shipped JS engine = C7):**
+
+| | W3 l / r / b | W4 l / r / b |
+|---|---|---|
+| shipped learner (§17, same seeds) | 27/40, 30/40, 23/39 (68 / 75 / 59%) | 32/40, 31/40, 36/39 (80 / 78 / 92%) |
+| **C7** | **38/40, 39/40, 34/39 (95 / 98 / 87%)** | **36/40, 36/40, 33/39 (90 / 90 / 85%)** |
+
+H1 FAILS on the balanced line of both worlds (declared; the controls and
+H5 of round 1 are reported in §22.9). Failure shapes (held-out,
+`vl/classify.js`): W3 — 3 shape C (frozen W1 driver cannot drive the
+obstacle-free R0, 0 of 9 draws), 5 stuck on the jog rung; W4 — 2 shape C,
+12 shape D (graduated, failed 5 Trials; the shipped learner had 18).
+Shape D under C7 (calibration line 2 seed 26): at a crate dead ahead the
+bud turns BACK (L 67 > fR 54 > R 59) and oscillates. The frozen movement
+columns read h, and h at crate states moves whenever the cone-sense W1
+rows (cols 28-30) train — by the frozen-action sense-row step and by the
+fire steps — so the "frozen" driver's values at crate states drift. With
+FI the fire columns already carry the movement structure, so the cone rows
+are not needed for fire values.
+
+**Round 2 candidate C8 = C7 + the cone-sense rows frozen**: kind-3 masked
+training updates W1 rows of the hurdle senses (cols 31-32) only; the cone
+rows (28-30) never train. W3 is unchanged by construction (no crate on a
+hurdle track); W4 trains only its fire W2 columns. Exploratory (19
+calibration buds incl. C7's four shape-D failures): 17/19.
+- Calibration: W4 seeds 0-39 x 3 lines (W3 = C7 by construction, re-run
+  on seeds 0-39 as the implementation check).
+- PICK (round 2): C8 replaces C7 iff its W4 calibration min-over-lines is
+  >= C7's (36/40) and its pooled W4 calibration is >= C7's (112/120);
+  otherwise C7 stays.
+- CONFIRMATION on a FRESH population never used here: PathSim seeds
+  600-639 per line (the W1b twin path, regenerated and checked against
+  the stored population), W3 and W4, the §22.4 criteria H1-H4 with the
+  same arms (10 per line). Round 1 stays reported as is.
+
+### 22.9 Round 1 controls, round 2 result, addendum 5 (round 3 pre-registration)
+**Round 1 (C7, held-out 300-339), the rest of §22.4:**
+- **H3 FAILS on W4: OFF certifies through the gate in 25 of 30 buds**
+  (W3 OFF / BLANK / GEN 0/30 each; W4 BLANK 0, GEN 0 via the gate, GEN
+  lock-off 42/1200). Cause: with FI an UNTRAINED promoted bud has
+  q(fire+move d) == q(move d), the greedy tie-break fires half the time at
+  every crate, so the verb is inherited, not learned. **C7 cannot ship.**
+- H2 PASS: every certified bud's greedy races on the 16 W1 Trial-pool
+  draws replay byte-identically to its own life-start weights (W3 111/111,
+  W4 105/105; checked under the same car id — tie-breaks are seeded by the
+  car id, which a first version of the check got wrong). KEEP retain(W1)
+  326/333 and 313/315.
+- H4 FAILS by its letter: 5 of 85 gate-certifying memorizers score < 12/16
+  fresh Trial-family draws (W3 1/46, W4 4/39); for scale, 7 of 216
+  curriculum-certified buds do too. Memorizers certify more than under
+  the shipped learner, as predicted: W3 mem0/1/2 17/13/16 of 30 (were
+  6/10/9), W4 7/16/16 of 30.
+- H5 PASS: the W1 and W1 -> W2 twin logs of seeds 0-9 per line are
+  identical (30/30) under the shipped and the C7 engine.
+
+**Round 2:** C8 (cone rows frozen) calibrated W4 35/34/35 vs C7's
+38/38/36 -> rejected by the §22.8 rule (W3 = C7, as predicted).
+
+**Round 3 candidates (pre-registered here, before any run):** the fire
+columns are born as their move MINUS A TOLL, so an untrained bud never
+fires greedily: promotion copies the movement columns into 4-7 (FI) and
+sets the frozen fire biases b2[4..7] = -toll (biases never train; every
+later promotion and every bud copies them, so argmax stays preserved).
+- **C9 = LB-jump + FI + toll 1 reward unit (4096 q-units)**;
+- **C10 = LB-jump + FI + toll 8 reward units (32768)**;
+- **C11 = LB-jump only** (no FI): its calibration is known by
+  construction (W3 = C1 38/39/38, W4 = C0 35/36/36) and its untrained
+  arms equal the shipped learner's (0) — the fallback.
+- Exploratory (calibration): OFF 0/10 graduated, lock-off 0/400 at both
+  tolls; the 19 hard W4 buds certify 16 (C9) and 14 (C10) vs C7 15.
+- Calibration: W3 and W4 `cur` seeds 0-39 per line + OFF / BLANK / GEN
+  (10 per line, gate path + lock-off grind) for C9 and C10.
+- PICK: feasible = every line of W3 and W4 >= 90%, KEEP >= 90%, and
+  OFF / BLANK / GEN: 0 certified through the gate AND lock-off 0 in both
+  worlds. Max the min cell; within 2 pp prefer C9 (the smaller toll); if
+  neither is feasible, C11.
+- CONFIRMATION on the fresh population pre-registered in §22.8: PathSim
+  seeds 600-639 per line (W1b path; regeneration matches the stored
+  population 6/6; W1-certified 39/39/37), W3 + W4 `cur` and the six arms
+  at 10 per line, H1-H5 as §22.4 (H2 car-id consistent).
+
+### 22.10 Round 3 calibration result and the final pick (before the confirmation run)
+
+| candidate | W3 l / r / b | W4 l / r / b | OFF / BLANK / GEN via gate (W3, W4) | lock-off |
+|---|---|---|---|---|
+| C9 (toll 1) | 38 / 39 / 38 | 34 / 37 / 34 | 0 / 0 / 0, 0 / 0 / 0 | 0 |
+| C10 (toll 8) | 38 / 39 / 38 | 27 / 30 / 33 | 0 / 0 / 0, 0 / 0 / 0 | 0 |
+| C11 (LB-jump only; known by construction) | 38 / 39 / 38 | 35 / 36 / 36 (= C0) | = shipped (0) | = shipped |
+
+Neither C9 nor C10 is feasible, so the §22.9 rule picks **C11**. Reading:
+once the fire columns must EARN their value (the toll), the fire-column
+init no longer beats the zero init on W4 (C9 105/120 pooled vs C0 107/120)
+— C7's W4 gain was the inherited, unlearned shooting the OFF arm exposed.
+The shipped change is therefore the lower-bound JUMP target alone: W4
+trains byte-identically to the previous learner (the JUMP column is never
+legal on a crate track), W3 trains as C1. The fire-column init and its
+toll are reverted (scratch patch `vl/c9_fi_toll.patch`).
+
+CONFIRMATION (pre-registered §22.8 / §22.9): C11 = the shipped JS engine,
+PathSim seeds 600-639 per line, W3 + W4 `cur` (40 per line) and the six
+arms (10 per line), H1-H5. W4 is reported but is, by construction, the
+previous learner's number on a fresh population.
+
+### 22.11 Results — the shipped learner change (C11: lower-bound JUMP target)
+
+**Certification, twin, the exact on-chain protocol** (the "previous" rows
+are the previous learner on the SAME seeds — paired):
+
+| population | world | previous l / r / b | **C11 l / r / b** |
+|---|---|---|---|
+| calibration 0-39 | W3 | 30/40, 34/40, 25/40 | **38/40, 39/40, 38/40** (95 / 98 / 95%) |
+| held-out 300-339 | W3 | 27/40, 30/40, 23/39 (68 / 75 / 59%) | **38/40, 39/40, 34/39 (95 / 98 / 87%)** |
+| **fresh 600-639 (confirmation)** | W3 | 29/39, 29/39, 18/37 (74 / 74 / 49%) | **34/39, 39/39, 35/37 (87 / 100 / 95%)** |
+| fresh 600-639 | W4 | = C11 (trains byte-identically) | 33/39, 36/39, 31/37 (85 / 92 / 84%) |
+| held-out 300-319 | W5 | 19/20, 18/20, 13/20 | unchanged (no W5 candidate survived) |
+
+W3 median training races fell from 144-208 to 80-128. The 300-339 C11 W3
+run was made after round 3 as a paired re-measurement (it equals C7's W3
+bud for bud: the reverted fire init never changed a W3 outcome).
+
+**Pre-registered criteria (§22.4) on the confirmation population:**
+- **H1 FAILS**: W3 line 0 87.2% (34/39); W4 84.6 / 92.3 / 83.8% (W4 is
+  the previous learner's). W3 failures by shape (`vl/classify.js`): line 0
+  3 shape C + 2 jog-rung stalls, line 2 1 + 1. Shape C (the frozen W1
+  parent cannot drive even the OBSTACLE-FREE R0 lesson or any of its 8
+  pool draws — "finish straight below at the end of a 1-wide corridor" is a
+  wall bounce for it) is outside any verb learner with the movement heads
+  frozen; without those 4 parents W3 is 34/36, 39/39, 35/36.
+- **H2 PASS**: every certified bud's greedy races on the 16 W1 Trial-pool
+  draws replay byte-identically to its life-start weights under the same
+  car id (W3 108/108, W4 100/100); fresh W1 families 8/8: 107/108, 99/100;
+  KEEP retain(W1) 324/324 and 299/300.
+- **H3 FAILS on this population, independent of the learner**: OFF
+  certifies through the gate in W3 3/30 (lock-off 110/1200) and W4 1/30
+  (64/1200); BLANK and GEN 0 via the gate (W4 GEN lock-off 21/1200). The
+  previous learner gives the IDENTICAL counts on these seeds (OFF buds never
+  train; re-run with the old engine): a few W1 parents value the verb cell's
+  movements below zero, so the zero-born verb column wins untrained. On
+  300-339 OFF was 0/30 in both worlds.
+- **H4 PASS for W3** (35 gate-certifying memorizers, every one >= 12/16
+  fresh Trial-family draws; mem0/1/2 10/10/15 of 30); W4 (previous learner)
+  2 of 36 certifiers below 12.
+- **H5 PASS**: W1 and W1 -> W2 twin logs of seeds 0-9 per line identical
+  (30/30) under the previous and the shipped engine.
+- **H6 PASS**: on chain (CampaignPathSim, FOUNDRY_PROFILE=sims), 6 paths
+  (3 lines x calibration seeds 6-7, W1 -> W3 / W4): **501 / 501 log lines
+  identical to the twin**, all 6 W3 buds certified — 4 of them (lines 0/1/2
+  seed 6, line 2 seed 7) are buds the previous learner never certified in
+  8 lives (twin). Gas: probe max 23.5M; W3 Trial 17.2-24.0M (the 24.0M is
+  a failing attempt); W4 Trial up to 28.2M (the §21 flag; unchanged).
+- Invariants: DemoParity 8/8 + world maze byte-exact; test/VerbLearning.t.sol
+  pins the twin's R0 outcomes on chain (48 masked races -> jumps and
+  finishes in 4 ticks; the previous learner DNFs there).
+- Sizes (`forge build --sizes`, runtime B): BrainLearner 10,974 (+68),
+  TDLearner 12,133 (+121); BrainStore 23,510, QRulesV1 23,930, WorldCampaign
+  24,165, PocketGP 24,164, WagerEscrow 23,876 unchanged (all < 24,576).
+- Default suite (sparse groups; files run one by one where the shared
+  machine OOM-killed solc): 76 suites, 504 tests, 0 failed.
+
+**Retired (measured, not shipped):** the lower bound on the fire columns
+(C1/C3/C4 hurt W4), Monte-Carlo verb targets (C2/C5), fire columns born as
+movement copies (C6/C7: W4 38/38/36 on calibration, but untrained buds then
+SHOOT — OFF 25/30 through the gate; tolled C9/C10: no gain over the zero
+init), frozen cone rows (C8), and for W5 the lower bound on event races
+(D1: 4/8/3 of 24) and WORK-as-goal decoding (D2: 0/2/2 of 24).
+
+**W5 (diagnosis, hand-off):** the balanced-line failures stall on the lane
+rungs L0/L1. Both lessons put every item and deposit on the RIGHT (sides
+`RRRR`), while every one of their 8 probe-pool draws has left-side work:
+graduating L0/L1 demands a zero-shot WORK-left read that no lesson trains
+(at a left deposit the bud drives right: q L 29 vs R 33). A learner cannot
+create that experience; the fix is lesson coverage (content lane).
+
+### 22.12 Owner flags (verb-learning lane)
+1. **W3 >= 90% per line is not met on the fresh confirmation population**
+   (87 / 100 / 95%; was 74 / 74 / 49%). The rest is mostly shape C — W1
+   parents that cannot drive the R0 corridor's finish approach with frozen
+   movement heads (content: end R0 / the hurdle-run family the way W1
+   tracks end, or a W1 rung that teaches it) — plus jog-rung approach stalls.
+2. **W4 is unchanged.** Its residual failures are mostly "graduated every
+   rung, then failed all 5 Trials" (12 of 15 on 600-639, 18 of 20 on
+   300-339; the rest shape C) — greedy 1.5x probes vs the eps-4 1.3x Trial; the documented player can neither train after graduating nor
+   rebirth after failing Trials. A gate/protocol decision, not a learner one.
+   The fire-column init lifts W4 only by making shooting free — kept out.
+3. **W5 balanced is unchanged**: lesson coverage hole (above) — content lane.
+4. **OFF is not 0 on every population** (600-639: W3 3/30, W4 1/30) under
+   any learner: zero-born verb columns beat negative frozen movement values.
+   A verb-column toll removes it (C9/C10: OFF 0, lock-off 0) but costs W4
+   certification; owner call.
+5. **Memorizers certify more often** with the better learner (W3 300-339:
+   17/13/16 of 30 vs 6/10/9) and they are verb generalists (>= 12/16 fresh
+   Trial draws on 600-639). "Memorizers ~0" and "the verb is learned
+   reliably" pull against each other when one rung teaches a
+   heading-relative verb.
+6. The W3 daily ghost and the W3 daily CERT G band were measured on
+   previous-learner populations (ghost brains themselves are unchanged).
+7. Kind 4 (dodge) is untouched: the lower bound applies to kind 3's JUMP
+   column only.
+
+### 22.13 Declared deviations
+- Diagnosis and single-seed trials ran on calibration seeds before the
+  §22 pre-registration (§22.1).
+- Candidates C4-C11 were added in addenda after earlier calibration
+  results; each addendum was committed before its own runs. C7 was
+  declared post hoc from measured parts (and re-run: identical).
+- Round 1 confirmed C7 on the §17 held-out population (300-339); it failed
+  H1 and H3, so rounds 2-3 confirmed on a never-used population (600-639).
+  The C11 W3 run on 300-339 is a paired re-measurement made after round 3.
+- H2's first implementation raced the twin under a different car id
+  (tie-breaks are seeded by the car id) and under-counted; fixed and
+  re-checked for round 1 (111/111, 105/105) before round 3.
+- The arms ran at 10 per line (as pre-registered); W5 had no candidate
+  survive calibration, so no W5 held-out run was made; W4 in the
+  confirmation is, by construction, the previous learner.
+- On chain: 6 paths on calibration seeds 6-7 (log identity with the twin);
+  the twin carries the statistics.
