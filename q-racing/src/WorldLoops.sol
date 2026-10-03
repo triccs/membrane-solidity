@@ -58,34 +58,30 @@ interface IWorldCampaignView {
 ///     (PocketGP.dailyClaimed, PocketGP.sol:152) + reward-on-first-finish
 ///     (PocketGP._runDaily, PocketGP.sol:874-877), extended with a worldId
 ///     key so the payout is once-per-day PER (player, world).
-///   - GHOST WAGER: the decaying win multiplier (_decayMult, PocketGP.sol:138)
-///     that defeats retry-until-you-win, MAX_STAKE bound (PocketGP.sol:129),
-///     and the once-a-day payout slot (ghostPaidToday, PocketGP.sol:776).
 ///   - SEED HARDENING (LOAD-BEARING, money race): PocketGP's commit/settle
 ///     (challengeGhost/settleGhost, PocketGP.sol:693-782) is a two-phase scheme
 ///     because the engine is deterministic in (seed, both brains) and every
 ///     brain is public state — a single-tx race could be simulated off-chain and
-///     submitted only on winning seeds. Here we combine the SAME future-blockhash
-///     unknowability with a player commit-reveal secret (per the requested
-///     signature) AND the brain-freeze invariant (PocketGP.sol:785-797) that the
-///     seed-hardening design proved is load-bearing (seed hiding alone is
-///     insufficient). WorldLoops cannot freeze WorldCampaign.train (a different
-///     contract owns the bud's weights), so instead of freezing the bud in place
-///     it SNAPSHOTS the bud's brain into a frozen commit-scoped clone at commit
-///     time (breedBrains(bud, bud, clone, _, 0, 100) — an exact copy, the
-///     GhostPack clone idiom GhostPack.sol:172) and races THAT clone at settle.
-///     The clone is a distinct carId WorldCampaign never touches, so once the
-///     seed is public the player cannot re-train and re-simulate to grind a win.
+///     submitted only on winning seeds. Here the seed is a FUTURE blockhash
+///     (unknowable at commit) AND the brain-freeze invariant (PocketGP.sol
+///     :785-797) that the seed-hardening design proved is load-bearing (seed
+///     hiding alone is insufficient). WorldLoops cannot freeze
+///     WorldCampaign.train (a different contract owns the bud's weights), so
+///     instead of freezing the bud in place it SNAPSHOTS the bud's brain into a
+///     frozen commit-scoped clone at commit time (breedBrains(bud, bud, clone,
+///     _, 0, 100) — an exact copy, the GhostPack clone idiom GhostPack.sol:172)
+///     and races THAT clone at settle. The clone is a distinct carId
+///     WorldCampaign never touches, so once the seed is public the player
+///     cannot re-train and re-simulate to grind a win.
 ///
 /// DAILY = TWO THINGS (owner ruling 2026-09-29, DEV-NOTES "Daily ghost wager"):
 ///   - claimDaily: the SOLO daily on the day's shared maze; the objective mints
-///     dailyReward once per (wallet, world, day). The old "ghost tier = 2x
-///     reward" path is gone.
-///   - commitDailyWager / settleDailyWager: the GHOST race as a BYTES wager
-///     (burn at commit, future-blockhash seed, permissionless settle with
-///     re-arm; win = 2x stake + dailyReward, loss = the stake stays burned),
-///     one attempt per (wallet, world, day). Separate from the trial-track
-///     challengeWorldGhost wager below, which is unchanged.
+///     dailyReward once per (wallet, world, day).
+///   - the GHOST race is a BYTES WAGER. Two of them, ONE model (owner rulings
+///     2026-10-03, research/wager-house-edge.md): the DAILY wager
+///     (commitDailyWager / settleDailyWager, the day's maze vs dailyGhostOf)
+///     and the TRIAL-TRACK wager (challengeWorldGhost / settleWorldGhost, the
+///     world's trial track vs worldGhost). See "GHOST WAGERS" below.
 ///
 /// MODE WORLDS (L2 step 4 follow-on, W5 "Delivery" go-live):
 ///   - DAILY is mode-aware: every daily RaceCfg gets the world's frozen creator
@@ -93,31 +89,14 @@ interface IWorldCampaignView {
 ///     zero spec == byte-exact no-op for W1-W4), and the payout gate is the
 ///     world's own objective — finish for racing, >=1 delivery for EVENT_COUNT
 ///     (finish tiles are disarmed there, so gating on `fin` would never pay).
-///   - WAGERED GHOST is racing-only at launch: registerWorldGhost REVERTS
-///     (ModeGhostUnsupported) for any non-FINISH_ORDER world, because the
-///     settle duel has no measured operating point for mode games — see the
-///     guard's comment and campaign-launch-runbook.md's wager-lane ruling.
+///   - The TRIAL-TRACK wager's ghost is racing-only at launch:
+///     registerWorldGhost REVERTS (ModeGhostUnsupported) for any
+///     non-FINISH_ORDER world (see the guard's comment and
+///     campaign-launch-runbook.md's wager-lane ruling). The DAILY wager runs
+///     on mode worlds too (DailyRaceLib scores by the world's objective).
 contract WorldLoops {
-    // --- economics (mirrored from PocketGP) --------------------------------
     uint32 public constant DAY = 1 days;
-    uint256 public constant MAX_STAKE = 500;                 // PocketGP.sol:129
-    uint16 public constant GHOST_MULT_START_PCT = 180;       // PocketGP.sol:130
-    uint16 public constant GHOST_MULT_STEP_PCT = 20;         // PocketGP.sol:131
-    uint16 public constant GHOST_MULT_FLOOR_PCT = 100;       // PocketGP.sol:132
-    uint256 public constant GHOST_SETTLE_DELAY = 4;          // PocketGP.sol:678
-    /// After targetBlock + this many blocks an unrevealed commit is stale and
-    /// anyone may cancel it (freeing the slot). The stake was already burned at
-    /// commit, so a stale commit is simply a forfeited wager — this is only a
-    /// slot-cleanup path. (PocketGP's settle is permissionless so it needs no
-    /// such path; WorldLoops settle requires the player's reveal, so an
-    /// abandoned commit needs an explicit deadline to clear.)
-    uint64 public constant COMMIT_TTL = 256;
-
-    // Race nerves. Bud runs at production nerves (mirror WorldCampaign.TRIAL_EPS
-    // = 4); the ghost runs at the 3% base PocketGP gives its ghost (PocketGP.sol
-    // :745, minus this game's per-day weather which WorldLoops does not model).
-    uint8 public constant EVAL_EPS = 4;
-    uint8 public constant GHOST_EPS = 3;
+    uint256 public constant GHOST_SETTLE_DELAY = 4; // the seed block: commit block + 4 (PocketGP.sol:678)
 
     // --- wiring / auth ------------------------------------------------------
     QRaceEngine public immutable engine;
@@ -147,87 +126,63 @@ contract WorldLoops {
     mapping(uint32 => uint256) public dailyGhost;        // worldId => daily ghost carId (0 = the wager ghost)
     mapping(uint32 => bool) public dailyGhostOff;        // worldId => no daily ghost (no daily wager)
 
-    // --- DAILY GHOST WAGER (owner ruling 2026-09-29) --------------------------
-    // The solo daily and the ghost race are two SEPARATE things. The ghost race
-    // is a BYTES wager on the day's maze vs the world's daily ghost: commit
-    // burns the stake and fixes a FUTURE block; settle (permissionless) races
-    // with seed keccak(blockhash(target), player, world, day). WIN mints
-    // WAGER_WIN_MULT x stake + the world's dailyReward (snapshotted at commit);
-    // LOSS pays nothing — the burned stake is a BYTES sink. ONE attempt per
-    // wallet per world per day (keyed by the commit day).
-    //
-    // INFLATION CAPS (owner rulings 2026-09-29): a skilled player (a certified
-    // bud may beat the ghost far more than half the time) nets +stake minted
-    // per win, so the double is capped twice:
-    //   1. PRIMARY — per-wallet stake cap: stake <= dailyReward x stakeMultPct
-    //      / 100 (default 100 = the world's normal daily payout; owner-tunable
-    //      up to MAX_WAGER_STAKE_MULT_PCT), and never above MAX_STAKE.
-    //   2. SAFETY VALVE — a per-world per-day DOUBLE budget: the "+stake" part
-    //      of every win (the BYTES minted beyond the returned stake and the
-    //      daily reward) is drawn from dailyReward x budgetMult (default
-    //      DEFAULT_WAGER_BUDGET_MULT, generous so it rarely binds; code-capped).
-    //      First-come at SETTLE time; once spent, a win pays stake back + the
-    //      daily reward only (a partial remainder pays partially).
-    /// Stake floor: 1 BYTES (0 decimals). FLAGGED owner values: every default.
+    // --- GHOST WAGERS (owner rulings 2026-09-29 + 2026-10-03) ----------------
+    // The solo daily and the ghost race are two SEPARATE things; the ghost race
+    // is a BYTES wager, and there are two of them with ONE model:
+    //   DAILY  commitDailyWager / settleDailyWager: the day's maze vs dailyGhostOf
+    //   TRIAL  challengeWorldGhost / settleWorldGhost: the world's trial track
+    //          vs worldGhost (racing worlds only, registerWorldGhost)
+    //   - stake 1..dailyReward (the max stake IS the world's daily reward),
+    //     BURNED at commit (a loss never refunds);
+    //   - everything that races is fixed at commit (the bud's brain cloned to a
+    //     frozen carId, the ghost, the track, the tick budget); the seed is
+    //     keccak(blockhash(commit block + 4), player, world, day), unknowable at
+    //     commit; settle is PERMISSIONLESS;
+    //   - WIN mints stake + dailyReward x stake / maxStake = WAGER_WIN_MULT x
+    //     stake (maxStake == dailyReward: a max-stake win pays 2x the daily
+    //     reward in total); LOSS mints nothing. Pure double-or-nothing: net
+    //     BYTES per wager = stake x (1 - 2p), a sink iff the bettors' win rate
+    //     p < 50% (research/wager-house-edge.md measures p per world);
+    //   - ONE attempt per wallet per world per day per wager (the commit day),
+    //     one pending commit per wallet per wager; no retries, no decay, no
+    //     per-world budget (the 2026-09-29 double budget was removed: uncapped);
+    //   - an AGED-OUT target (settled > 256 blocks after it: blockhash == 0) is
+    //     FORFEITED, settled as a loss. NOT re-armed: once the target block is
+    //     mined the outcome is public, so a re-arm let a player skip a losing
+    //     seed by waiting it out and draw a fresh one (a free reroll; PoC in
+    //     research/wager-house-edge.md). Winners settle promptly; anyone may.
     uint256 public constant WAGER_MIN_STAKE = 1;
     uint256 public constant WAGER_WIN_MULT = 2;
-    uint16 public constant DEFAULT_WAGER_STAKE_MULT_PCT = 100;  // stake <= 1 x dailyReward
-    uint16 public constant MAX_WAGER_STAKE_MULT_PCT = 500;      // code cap: <= 5 x dailyReward
-    uint16 public constant DEFAULT_WAGER_BUDGET_MULT = 100;     // 100 x dailyReward of doubles / world / day
-    uint16 public constant MAX_WAGER_BUDGET_MULT = 1000;        // code cap
-    struct WagerTerms {
-        uint16 stakeMultPct; // 0 = DEFAULT_WAGER_STAKE_MULT_PCT
-        uint16 budgetMult;   // 0 = DEFAULT_WAGER_BUDGET_MULT
-    }
-    mapping(uint32 => WagerTerms) public wagerTerms;
-    /// day => worldId => the double ("+stake") BYTES already minted that day.
-    mapping(uint32 => mapping(uint32 => uint256)) public wagerDoubleMinted;
-    /// Net BYTES flow of the daily wager (all worlds, all time), for tuning:
-    /// burned = every committed stake; minted = every win payout (returned
-    /// stake + double + reward). Net inflation = minted - burned.
+    /// Net BYTES flow of BOTH wagers (all worlds, all time), for tuning:
+    /// burned = every committed stake; minted = every win payout (2 x stake).
+    /// Net inflation = minted - burned.
     uint256 public wagerBurnedTotal;
     uint256 public wagerMintedTotal;
-    struct DailyWager {
+    struct Wager {
         bool pending;
         uint32 worldId;
-        uint32 day;         // the commit day: the maze, the reward and the attempt slot
+        uint32 day;         // the commit day: the track and the attempt slot
         uint64 targetBlock; // blockhash(targetBlock) seeds the race
-        uint16 maxTicks;    // the day's tick budget, snapshotted with the track
+        uint16 maxTicks;    // the tick budget, snapshotted with the track
         uint256 stake;
-        uint256 reward;     // dailyReward at commit (owner cannot move it mid-flight)
-        uint256 ghostId;    // daily ghost at commit (owner cannot swap the matchup)
+        uint256 ghostId;    // the ghost at commit (owner cannot swap the matchup)
         uint256 frozenId;   // the bud's brain, cloned to a frozen carId at commit
-        uint256 track;      // the day's maze (or legacy rung) at commit
+        uint256 track;      // the day's maze (DAILY) / the trial track (TRIAL)
     }
-    /// One pending daily wager per wallet (PocketGP.ghostCommits idiom).
-    mapping(address => DailyWager) public dailyWagers;
-    // day => worldId => player => the day's one wager attempt is used.
+    /// One pending DAILY wager per wallet (PocketGP.ghostCommits idiom).
+    mapping(address => Wager) public dailyWagers;
+    // day => worldId => player => the day's one DAILY wager attempt is used.
     mapping(uint32 => mapping(uint32 => mapping(address => bool))) public dailyWagered;
 
-    // --- GHOST per world ----------------------------------------------------
+    // --- GHOST per world (the TRIAL-TRACK wager) -----------------------------
     mapping(uint32 => uint256) public worldGhost;    // worldId => ghost brain carId
     mapping(uint32 => bool) public worldGhostLive;
-    // day => worldId => player => decay tries / once-a-day payout slot.
-    mapping(uint32 => mapping(uint32 => mapping(address => uint16))) public ghostTriesToday;
-    mapping(uint32 => mapping(uint32 => mapping(address => bool))) public ghostPaidToday;
+    /// One pending TRIAL-TRACK wager per wallet.
+    mapping(address => Wager) public ghostCommits;
+    // day => worldId => player => the day's one TRIAL-TRACK wager attempt is used.
+    mapping(uint32 => mapping(uint32 => mapping(address => bool))) public ghostWagered;
 
-    /// One live ghost commit per player wallet (mirror PocketGP.ghostCommits,
-    /// PocketGP.sol:679 — keyed by the player across all worlds).
-    struct GhostCommit {
-        bool pending;
-        uint8 slot;
-        uint32 worldId;
-        uint256 stake;
-        uint256 ghostId;    // ghost carId snapshotted at commit (owner cannot swap the matchup mid-flight)
-        uint256 frozenId;   // the bud's brain, cloned to a frozen carId at commit
-        uint256 trialTrack; // the world's trial track, snapshotted at commit
-        uint64 targetBlock; // blockhash(targetBlock) hardens the seed
-        uint16 multPct;     // payout rate locked at commit — the burn IS the try
-        bytes32 commitHash; // keccak256(reveal): binds the player's seed secret
-    }
-    mapping(address => GhostCommit) public ghostCommits;
-
-    mapping(address => uint32) public ghostWins;
+    mapping(address => uint32) public ghostWins;   // TRIAL-TRACK wager record
     mapping(address => uint32) public ghostLosses;
 
     error NotOwner();
@@ -237,39 +192,36 @@ contract WorldLoops {
     error BadStake();
     error NoGhost();
     error DailyClosed();
-    error DailyAlready();      // once-a-day-per-world reward already collected
-    error GhostPending();      // settle or cancel the live commit first
+    error GhostPending();      // settle the live commit first
     error NoGhostCommit();
     error SeedNotReady();      // the seed block has not been mined yet
-    error BadReveal();         // keccak256(reveal) != commitHash
-    error NotStale();          // commit not yet past its cancel deadline
-    error ModeGhostUnsupported(); // wagered ghosts are racing-only at launch (see registerWorldGhost)
+    error ModeGhostUnsupported(); // trial-track wagered ghosts are racing-only (see registerWorldGhost)
     error BadMazeSpec();          // DailyMazeLib.validate rejected the spec
     error NoDailyMaze();          // rollDaily on a world without a maze spec / roller
     error DailyMazeAlreadySet();
-    error WagerUsed();            // the day's one ghost-wager attempt on this world is spent
-    error BadWagerTerms();        // a multiple above its code cap
+    error WagerUsed();            // the day's one attempt at this wager on this world is spent
 
     event DailyRegistered(uint32 indexed worldId, uint256 rewardBytes, bool live);
     event WorldGhostRegistered(uint32 indexed worldId, uint256 ghostCarId, bool live);
     // `achieved` = the daily's objective was met: a finish for a racing world,
     // >=1 delivery for an EVENT_COUNT world (finish tiles are disarmed there).
     event DailyRun(address indexed player, uint32 indexed worldId, uint8 slot, uint32 day, uint256 track, bool achieved, uint16 steps, bool paid);
-    event WorldGhostCommitted(address indexed player, uint32 indexed worldId, uint8 slot, uint256 stake, uint16 multPct, uint64 targetBlock);
-    event WorldGhostRearmed(address indexed player, uint64 targetBlock);
-    event WorldGhostSettled(address indexed player, uint32 indexed worldId, uint256 stake, uint16 multPct, bool won, bool paid);
-    event WorldGhostCancelled(address indexed player, uint32 indexed worldId);
     event DailyMazeRegistered(uint32 indexed worldId, uint8 w, uint8 h);
     event DailyGhostRegistered(uint32 indexed worldId, uint256 ghostCarId, bool enabled);
     event DailyWagerCommitted(
         address indexed player, uint32 indexed worldId, uint32 day, uint8 slot, uint256 stake, uint256 ghostCarId, uint64 targetBlock
     );
-    event DailyWagerRearmed(address indexed player, uint64 targetBlock);
-    event WagerTermsSet(uint32 indexed worldId, uint16 stakeMultPct, uint16 budgetMult);
-    /// `payout` = BYTES minted (0 on a loss: the stake stays burned); on a win
-    /// it is stake + `doubled` (the budget-capped double) + the daily reward.
+    event WorldGhostCommitted(
+        address indexed player, uint32 indexed worldId, uint32 day, uint8 slot, uint256 stake, uint256 ghostCarId, uint64 targetBlock
+    );
+    /// `payout` = BYTES minted: 2 x stake on a win, 0 on a loss (the stake
+    /// stays burned). `expired` = settled after the seed block aged out of the
+    /// 256-block window: forfeited, not raced (`seed` 0).
     event DailyWagerSettled(
-        address indexed player, uint32 indexed worldId, uint32 day, uint256 stake, bool won, uint256 payout, uint256 doubled, uint32 seed
+        address indexed player, uint32 indexed worldId, uint32 day, uint256 stake, bool won, uint256 payout, uint32 seed, bool expired
+    );
+    event WorldGhostSettled(
+        address indexed player, uint32 indexed worldId, uint32 day, uint256 stake, bool won, uint256 payout, uint32 seed, bool expired
     );
 
     modifier onlyOwner() {
@@ -363,15 +315,6 @@ contract WorldLoops {
         emit DailyGhostRegistered(worldId, ghostCarId, enabled);
     }
 
-    /// The daily wager's inflation caps for `worldId` (0 = the default; each
-    /// multiple is code-capped). Takes effect for later commits (stake cap)
-    /// and later settles (the day's double budget).
-    function setWagerTerms(uint32 worldId, uint16 stakeMultPct, uint16 budgetMult) external onlyOwner {
-        if (stakeMultPct > MAX_WAGER_STAKE_MULT_PCT || budgetMult > MAX_WAGER_BUDGET_MULT) revert BadWagerTerms();
-        wagerTerms[worldId] = WagerTerms(stakeMultPct, budgetMult);
-        emit WagerTermsSet(worldId, stakeMultPct, budgetMult);
-    }
-
     // ---------------------------------------------------------------- daily
     /// The per-world SOLO DAILY (owner ruling 2026-09-29: the solo daily and
     /// the ghost race are two separate things; the ghost race is the daily
@@ -458,8 +401,8 @@ contract WorldLoops {
         return _mazeSpec[worldId];
     }
 
-    // ------------------------------------------------------ daily ghost wager
-    /// The frozen commit-scoped clone of a daily wager's bud (one pending daily
+    // ------------------------------------------------------------ ghost wagers
+    /// The frozen commit-scoped clone of a DAILY wager's bud (one pending daily
     /// wager per wallet, so one slot per rules version suffices). Its own
     /// keccak namespace, disjoint from frozenCarIdFor (the trial-track wager's
     /// clone), so both wagers can be pending at once.
@@ -467,306 +410,182 @@ contract WorldLoops {
         return uint256(keccak256(abi.encodePacked("WL.dwager", player, v)));
     }
 
-    /// The per-wallet stake cap: dailyReward x stakeMultPct / 100, <= MAX_STAKE.
-    function wagerMaxStake(uint32 worldId) public view returns (uint256 m) {
-        uint16 k = wagerTerms[worldId].stakeMultPct;
-        m = dailyReward[worldId] * (k == 0 ? DEFAULT_WAGER_STAKE_MULT_PCT : k) / 100;
-        if (m > MAX_STAKE) m = MAX_STAKE;
-    }
-
-    /// The per-world per-day DOUBLE budget (in BYTES) for a daily reward `r`.
-    function _wagerBudget(uint32 worldId, uint256 r) internal view returns (uint256) {
-        uint16 k = wagerTerms[worldId].budgetMult;
-        return r * (k == 0 ? DEFAULT_WAGER_BUDGET_MULT : k);
-    }
-
-    /// What is left of `worldId`'s double budget on `day` (at the current
-    /// dailyReward; a settle uses the reward its commit snapshotted).
-    function wagerBudgetLeft(uint32 worldId, uint32 day) external view returns (uint256) {
-        uint256 b = _wagerBudget(worldId, dailyReward[worldId]);
-        uint256 used = wagerDoubleMinted[day][worldId];
-        return used >= b ? 0 : b - used;
-    }
-
-    /// COMMIT the day's ghost wager on `worldId`. Burns `stake` (it is at risk
-    /// from here: a loss never refunds), uses the day's ONE attempt on this
-    /// world, snapshots the day's track + tick budget + ghost + reward, clones
-    /// the bud's brain (movement AND duel, an exact copy) into a frozen carId
-    /// WorldCampaign never touches, and fixes a FUTURE target block. Does NOT
-    /// race: the seed needs blockhash(target), unknowable now, so the day's
-    /// deterministic race cannot be pre-simulated to bet only on wins.
-    ///
-    /// Why a clone and not the bud in place: a CERTIFIED bud cannot train
-    /// (WorldCampaign.train reverts BudIsCertified), but ANY bud's brain can
-    /// still be overwritten mid-flight by a rebirth into its slot
-    /// (WorldCampaign._bud), and uncertified buds train freely. The clone is
-    /// the only freeze WorldLoops can enforce (the challengeWorldGhost idiom).
-    function commitDailyWager(uint32 worldId, uint8 slot, uint256 stake) external {
-        if (!dailyLive[worldId]) revert DailyClosed();
-        if (slot >= 9) revert BadSlot();
-        if (stake < WAGER_MIN_STAKE || stake > wagerMaxStake(worldId)) revert BadStake();
-        if (dailyWagers[msg.sender].pending) revert GhostPending();
-        uint256 ghost = dailyGhostOf(worldId);
-        if (ghost == 0) revert NoGhost();
-        uint32 d = today();
-        if (dailyWagered[d][worldId][msg.sender]) revert WagerUsed();
-        (bool exists,,,, uint256 budId) = campaign.budInfo(msg.sender, worldId, slot);
-        if (!exists) revert NoBud();
-
-        dailyWagered[d][worldId][msg.sender] = true;
-        token.burn(msg.sender, stake);
-        wagerBurnedTotal += stake;
-        (uint256 track, uint16 maxTicks) = _dailyTrack(worldId, d);
-
-        uint16 v = CampaignLib.rulesOf(campaign.worldMode(worldId));
-        uint256 frozenId = dailyWagerCarId(msg.sender, v);
-        CampaignLib.bindTo(engine, frozenId, v);
-        engine.setBrainKind(frozenId, engine.brainKind(budId), d);
-        engine.breedBrains(budId, budId, frozenId, d, 0, 100); // exact clone (movement + duel)
-
-        uint64 target = uint64(block.number + GHOST_SETTLE_DELAY);
-        dailyWagers[msg.sender] = DailyWager({
-            pending: true,
-            worldId: worldId,
-            day: d,
-            targetBlock: target,
-            maxTicks: maxTicks,
-            stake: stake,
-            reward: dailyReward[worldId],
-            ghostId: ghost,
-            frozenId: frozenId,
-            track: track
-        });
-        emit DailyWagerCommitted(msg.sender, worldId, d, slot, stake, ghost, target);
-    }
-
-    /// SETTLE `player`'s daily wager. PERMISSIONLESS (no reveal: the only
-    /// hidden input is the future blockhash), so a player who would lose cannot
-    /// stall the result away. If the target block has aged out of the 256-block
-    /// window (blockhash == 0) the commit is RE-ARMED to a fresh future block —
-    /// never voided, never raced on a zero hash (PocketGP.settleGhost).
-    /// The race is the DAILY race (DailyRaceLib: head-to-head, contact on, Lane
-    /// Blotto, bud eps 4 vs ghost eps 3, noLearnMask 3 freezes both duel brains,
-    /// training off freezes both movement brains) on the committed track, and
-    /// the win is the daily ghost criterion (DailyRaceLib.score beatGhost).
-    function settleDailyWager(address player) external returns (bool settled, bool won) {
-        DailyWager storage c = dailyWagers[player];
-        if (!c.pending) revert NoGhostCommit();
-        if (block.number <= c.targetBlock) revert SeedNotReady();
-        bytes32 bh = blockhash(c.targetBlock);
-        if (bh == bytes32(0)) {
-            c.targetBlock = uint64(block.number + GHOST_SETTLE_DELAY);
-            emit DailyWagerRearmed(player, c.targetBlock);
-            return (false, false);
-        }
-        uint32 wid = c.worldId;
-        uint32 day = c.day;
-        uint32 seed = uint32(uint256(keccak256(abi.encodePacked(bh, player, wid, day))));
-        WorldRegistry.ModeSpec memory m = campaign.worldMode(wid);
-        {
-            uint256[] memory ids = new uint256[](2);
-            ids[0] = c.frozenId;
-            ids[1] = c.ghostId;
-            bool anyNN = engine.brainKind(ids[0]) != 0 || engine.brainKind(ids[1]) != 0;
-            QRaceEngine.RaceCfg memory cfg = DailyRaceLib.raceCfg(seed, c.maxTicks, true, anyNN, m);
-            (uint8 rank, bool fin,) = CampaignLib.race(engine, CampaignLib.rulesOf(m), msg.sender, ids, c.track, cfg);
-            (, won) = DailyRaceLib.score(engine, msg.sender, m, rank, fin, true);
-        }
-        settled = true;
-        uint256 stake = c.stake;
-        uint256 payout;
-        uint256 doubled;
-        if (won) {
-            // the double (the "+stake" beyond the returned stake) comes out of
-            // the world's day budget, first-come at settle
-            uint256 used = wagerDoubleMinted[day][wid];
-            uint256 budget = _wagerBudget(wid, c.reward);
-            doubled = stake * (WAGER_WIN_MULT - 1);
-            if (used + doubled > budget) doubled = used >= budget ? 0 : budget - used;
-            wagerDoubleMinted[day][wid] = used + doubled;
-            payout = stake + doubled + c.reward;
-            wagerMintedTotal += payout;
-        }
-        delete dailyWagers[player];
-        if (payout != 0) token.mint(player, payout);
-        emit DailyWagerSettled(player, wid, day, stake, won, payout, doubled, seed);
-    }
-
-    // ------------------------------------------------------------ ghost wager
-    /// What a win would pay right now, per unit staked (percent). Decays with
-    /// each attempt today so retry-until-you-win is not a money printer
-    /// (mirror PocketGP.ghostMultPct, PocketGP.sol:146).
-    function ghostMultPct(uint32 worldId, address who) public view returns (uint16) {
-        return _decayMult(ghostTriesToday[today()][worldId][who]);
-    }
-
-    function _decayMult(uint256 tries) internal pure returns (uint16) {
-        uint256 dec = tries * GHOST_MULT_STEP_PCT;
-        return dec + GHOST_MULT_FLOOR_PCT >= GHOST_MULT_START_PCT
-            ? GHOST_MULT_FLOOR_PCT
-            : uint16(GHOST_MULT_START_PCT - dec);
-    }
-
-    /// The frozen commit-scoped clone carId for a player. One commit at a time,
-    /// so one clone slot suffices; each commit re-clones over it. keccak-derived,
-    /// disjoint by construction (2^-224) from PetNFT ids, the GHOST_BASE family,
-    /// WorldCampaign "WC.bud" (and the retired GhostChallenge "GC.bud") namespaces.
+    /// The frozen clone carId of a TRIAL-TRACK wager's bud. One commit at a
+    /// time, so one clone slot suffices; each commit re-clones over it.
+    /// keccak-derived, disjoint by construction (2^-224) from PetNFT ids, the
+    /// GHOST_BASE family, WorldCampaign "WC.bud" (and the retired GhostChallenge
+    /// "GC.bud") namespaces.
     function frozenCarId(address player) public pure returns (uint256) {
         return uint256(keccak256(abi.encodePacked("WL.frozen", player)));
     }
 
-    /// The frozen clone slot for a world pinned to rules version `v`: v1 keeps
-    /// the legacy id; another version gets its own id ("WL.frozen", player, v),
-    /// bound once to `v` (a rules binding is per car and permanent, so a v1
-    /// clone slot can never be reused for a v2 world or vice versa).
+    /// The trial-track clone slot for a world pinned to rules version `v`: v1
+    /// keeps the legacy id; another version gets its own id ("WL.frozen",
+    /// player, v), bound once to `v` (a rules binding is per car and permanent,
+    /// so a v1 clone slot can never be reused for a v2 world or vice versa).
     function frozenCarIdFor(address player, uint16 v) public pure returns (uint256) {
         if (v <= 1) return frozenCarId(player);
         return uint256(keccak256(abi.encodePacked("WL.frozen", player, v)));
     }
 
-    /// COMMIT phase. Burns the wager (at risk on every attempt), snapshots the
-    /// bud's brain into a frozen clone, locks the payout rate, and fixes a FUTURE
-    /// block whose hash hardens the seed. Does NOT race. One live commit per
-    /// wallet. `commitHash` = keccak256(reveal): a player-chosen secret so the
-    /// settle seed is bound at commit AND unknowable until the target block is
-    /// mined (neither the player nor anyone else can pre-select a winning seed).
-    function challengeWorldGhost(uint32 worldId, uint8 slot, uint256 wagerBytes, bytes32 commitHash) external {
-        if (slot >= 9) revert BadSlot();
-        if (!worldGhostLive[worldId]) revert NoGhost();
-        if (wagerBytes == 0 || wagerBytes > MAX_STAKE) revert BadStake();
-        if (ghostCommits[msg.sender].pending) revert GhostPending();
+    /// The max stake of both wagers on `worldId`: the world's daily reward
+    /// (owner ruling 2026-10-03). 0 (no reward) = no wager.
+    function wagerMaxStake(uint32 worldId) public view returns (uint256) {
+        return dailyReward[worldId];
+    }
 
-        (bool exists,,,, uint256 budId) = campaign.budInfo(msg.sender, worldId, slot);
-        if (!exists) revert NoBud();
-        (, uint256 trialTrack,,,,, ) = campaign.worldInfo(worldId);
-
+    /// COMMIT the day's DAILY ghost wager on `worldId`: the day's maze vs the
+    /// world's daily ghost. Burns `stake` (at risk from here: a loss never
+    /// refunds), uses the day's ONE daily-wager attempt on this world, and
+    /// snapshots the race (_commit). Does NOT race: the seed needs
+    /// blockhash(target), unknowable now, so the day's deterministic race
+    /// cannot be pre-simulated to bet only on winning seeds.
+    ///
+    /// Why a clone and not the bud in place: a CERTIFIED bud cannot train
+    /// (WorldCampaign.train reverts BudIsCertified), but ANY bud's brain can
+    /// still be overwritten mid-flight by a rebirth into its slot
+    /// (WorldCampaign._bud), and uncertified buds train freely. The clone is
+    /// the only freeze WorldLoops can enforce.
+    function commitDailyWager(uint32 worldId, uint8 slot, uint256 stake) external {
+        if (!dailyLive[worldId]) revert DailyClosed();
+        uint256 ghost = dailyGhostOf(worldId);
+        if (ghost == 0) revert NoGhost();
         uint32 d = today();
-        uint16 multPct = _decayMult(ghostTriesToday[d][worldId][msg.sender]);
-        ghostTriesToday[d][worldId][msg.sender]++;
-        token.burn(msg.sender, wagerBytes);
-
-        // Snapshot the bud's brain into a frozen clone (exact copy: mutatePct=0,
-        // inheritPct=100 — the GhostPack clone idiom). What races at settle is
-        // fixed HERE, before the seed is knowable; the clone is a carId
-        // WorldCampaign never trains, so the brain cannot be re-rolled once the
-        // seed is public. This is WorldLoops' port of PocketGP's brainCommitted
-        // freeze (PocketGP.sol:785-797).
+        if (dailyWagers[msg.sender].pending) revert GhostPending();
+        if (dailyWagered[d][worldId][msg.sender]) revert WagerUsed();
+        uint256 budId = _stakeBud(worldId, slot, stake);
+        dailyWagered[d][worldId][msg.sender] = true;
+        (uint256 track, uint16 maxTicks) = _dailyTrack(worldId, d);
         uint16 v = CampaignLib.rulesOf(campaign.worldMode(worldId));
-        uint256 frozenId = frozenCarIdFor(msg.sender, v);
-        CampaignLib.bindTo(engine, frozenId, v);
-        uint8 kind = engine.brainKind(budId);
-        uint32 cloneSeed = uint32(uint256(commitHash));
-        engine.setBrainKind(frozenId, kind, cloneSeed);
-        engine.breedBrains(budId, budId, frozenId, cloneSeed, 0, 100);
-
-        ghostCommits[msg.sender] = GhostCommit({
-            pending: true,
-            slot: slot,
-            worldId: worldId,
-            stake: wagerBytes,
-            ghostId: worldGhost[worldId],
-            frozenId: frozenId,
-            trialTrack: trialTrack,
-            targetBlock: uint64(block.number + GHOST_SETTLE_DELAY),
-            multPct: multPct,
-            commitHash: commitHash
-        });
-        emit WorldGhostCommitted(msg.sender, worldId, slot, wagerBytes, multPct, uint64(block.number + GHOST_SETTLE_DELAY));
+        uint64 target = _commit(dailyWagers[msg.sender], worldId, d, budId, dailyWagerCarId(msg.sender, v), v, stake, ghost, track, maxTicks);
+        emit DailyWagerCommitted(msg.sender, worldId, d, slot, stake, ghost, target);
     }
 
-    /// SETTLE phase. The player reveals the secret that hashes to their commit;
-    /// the frozen clone races the world ghost head-to-head (2 cars) on the
-    /// world's trial track. The seed folds the reveal with blockhash(targetBlock)
-    /// — deterministic only AFTER the target block is mined, when the brain is
-    /// already frozen and the wager already burned, so revealing can never turn a
-    /// loss into a win (a rational player always reveals a win and is indifferent
-    /// to a loss). If the seed block has aged out of the 256-block window
-    /// (blockhash == 0), re-arm to a fresh future block instead of racing on a
-    /// constant seed (mirror PocketGP.settleGhost, PocketGP.sol:730-734).
-    /// Win pays stake * multPct / 100, once per day per (player, world).
-    function settleWorldGhost(bytes32 reveal) external returns (bool settled, bool won) {
-        GhostCommit storage c = ghostCommits[msg.sender];
-        if (!c.pending) revert NoGhostCommit();
-        if (keccak256(abi.encodePacked(reveal)) != c.commitHash) revert BadReveal();
-        if (block.number <= c.targetBlock) revert SeedNotReady();
-
-        bytes32 bh = blockhash(c.targetBlock);
-        if (bh == bytes32(0)) {
-            c.targetBlock = uint64(block.number + GHOST_SETTLE_DELAY);
-            emit WorldGhostRearmed(msg.sender, c.targetBlock);
-            return (false, false);
-        }
-
-        uint256[] memory ids = new uint256[](2);
-        ids[0] = c.frozenId;   // the bud's frozen brain snapshot
-        ids[1] = c.ghostId;    // the world ghost
-        uint8[] memory eps = new uint8[](2);
-        eps[0] = EVAL_EPS;
-        eps[1] = GHOST_EPS;
-
-        QRaceEngine.RaceCfg memory cfg;
-        cfg.training = false;
-        cfg.raceEps = eps;
-        // keccak, not a same-block mix: every input was fixed at commit except
-        // bh; the reveal binds the player's secret, msg.sender decorrelates two
-        // settles sharing a target block.
-        cfg.seed = uint32(uint256(keccak256(abi.encodePacked(reveal, bh, msg.sender))));
-        cfg.nnExtInputs = engine.brainKind(c.frozenId) != 0;
-        cfg.duelGame = 1;      // D17 Lane Blotto (mirror PocketGP settle, PocketGP.sol:755)
-        cfg.noLearnMask = 3;   // freeze BOTH duel brains: the frozen clone stays frozen and the owner's ghost product is never mutated by a venue run
-        // Apply the world's frozen creator mode (WorldCampaign.train/trial
-        // idiom; zero spec == byte-exact no-op). registerWorldGhost only admits
-        // FINISH_ORDER worlds, so this can arm at most flavor mechanics, never
-        // a different win condition — the mode is immutable post-registration,
-        // so reading it at settle equals reading it at commit.
-        WorldRegistry.ModeSpec memory m = campaign.worldMode(c.worldId);
-        cfg = ModeCfgLib.applyMode(cfg, m);
-        (uint8 rank,,) = CampaignLib.race(engine, CampaignLib.rulesOf(m), msg.sender, ids, c.trialTrack, cfg);
-        settled = true;
-        won = rank == 0;
-
-        uint32 wid = c.worldId;
-        uint256 stake = c.stake;
-        uint16 multPct = c.multPct;
+    /// COMMIT the day's TRIAL-TRACK ghost wager on `worldId`: the world's trial
+    /// track vs the world's wager ghost, under the world's Trial tick budget.
+    /// The same model as the daily wager (one attempt per wallet per world per
+    /// day, burn at commit, stake 1..dailyReward, win = 2 x stake).
+    function challengeWorldGhost(uint32 worldId, uint8 slot, uint256 stake) external {
+        if (!worldGhostLive[worldId]) revert NoGhost();
         uint32 d = today();
-        delete ghostCommits[msg.sender];
-
-        bool paid;
-        if (won) {
-            ghostWins[msg.sender]++;
-            if (!ghostPaidToday[d][wid][msg.sender]) {
-                ghostPaidToday[d][wid][msg.sender] = true;
-                paid = true;
-                token.mint(msg.sender, stake * multPct / 100);
-            }
-        } else {
-            ghostLosses[msg.sender]++;
-        }
-        emit WorldGhostSettled(msg.sender, wid, stake, multPct, won, paid);
+        if (ghostCommits[msg.sender].pending) revert GhostPending();
+        if (ghostWagered[d][worldId][msg.sender]) revert WagerUsed();
+        uint256 budId = _stakeBud(worldId, slot, stake);
+        ghostWagered[d][worldId][msg.sender] = true;
+        (, uint256 trialTrack,,,,, uint16 trialMaxTicks) = campaign.worldInfo(worldId);
+        uint16 v = CampaignLib.rulesOf(campaign.worldMode(worldId));
+        uint256 ghost = worldGhost[worldId];
+        uint64 target =
+            _commit(ghostCommits[msg.sender], worldId, d, budId, frozenCarIdFor(msg.sender, v), v, stake, ghost, trialTrack, trialMaxTicks);
+        emit WorldGhostCommitted(msg.sender, worldId, d, slot, stake, ghost, target);
     }
 
-    /// Clear a stale, unrevealed commit to free the wallet's one commit slot.
-    /// Permissionless once past targetBlock + COMMIT_TTL. The stake stays burned
-    /// (a forfeited wager, economically a loss) — this pays nothing. This is the
-    /// "deadline on unsettled commits" guard: because settle needs the player's
-    /// reveal, an abandoned commit could otherwise pin the slot forever.
-    function cancelStaleCommit(address player) external {
-        GhostCommit storage c = ghostCommits[player];
-        if (!c.pending) revert NoGhostCommit();
-        if (block.number <= uint256(c.targetBlock) + COMMIT_TTL) revert NotStale();
+    /// Commit guards shared by both wagers + the burn: the stake bound
+    /// (1..dailyReward), the bud. Returns the bud's carId.
+    function _stakeBud(uint32 worldId, uint8 slot, uint256 stake) internal returns (uint256 budId) {
+        if (slot >= 9) revert BadSlot();
+        if (stake < WAGER_MIN_STAKE || stake > dailyReward[worldId]) revert BadStake();
+        bool exists;
+        (exists,,,, budId) = campaign.budInfo(msg.sender, worldId, slot);
+        if (!exists) revert NoBud();
+        token.burn(msg.sender, stake);
+        wagerBurnedTotal += stake;
+    }
+
+    /// Snapshot a wager: clone the bud's brain (movement AND duel, an exact
+    /// copy) into the frozen carId WorldCampaign never touches, fix the ghost,
+    /// track and tick budget, and a FUTURE target block.
+    function _commit(
+        Wager storage c,
+        uint32 worldId,
+        uint32 d,
+        uint256 budId,
+        uint256 frozenId,
+        uint16 v,
+        uint256 stake,
+        uint256 ghost,
+        uint256 track,
+        uint16 maxTicks
+    ) internal returns (uint64 target) {
+        CampaignLib.bindTo(engine, frozenId, v);
+        engine.setBrainKind(frozenId, engine.brainKind(budId), d);
+        engine.breedBrains(budId, budId, frozenId, d, 0, 100); // exact clone (movement + duel)
+        target = uint64(block.number + GHOST_SETTLE_DELAY);
+        c.pending = true;
+        c.worldId = worldId;
+        c.day = d;
+        c.targetBlock = target;
+        c.maxTicks = maxTicks;
+        c.stake = stake;
+        c.ghostId = ghost;
+        c.frozenId = frozenId;
+        c.track = track;
+    }
+
+    /// SETTLE `player`'s DAILY wager. PERMISSIONLESS (no reveal: the only
+    /// hidden input is the future blockhash), so a player who would lose cannot
+    /// stall the result away; the payout always lands on the player.
+    function settleDailyWager(address player) external returns (bool settled, bool won) {
+        Wager storage c = dailyWagers[player];
         uint32 wid = c.worldId;
-        ghostLosses[player]++;
-        delete ghostCommits[player];
-        emit WorldGhostCancelled(player, wid);
+        uint32 day = c.day;
+        uint256 stake = c.stake;
+        (uint256 payout, uint32 seed, bool expired) = _settle(c, player, "");
+        won = payout != 0;
+        delete dailyWagers[player];
+        if (won) token.mint(player, payout);
+        emit DailyWagerSettled(player, wid, day, stake, won, payout, seed, expired);
+        return (true, won);
     }
 
-    // ---------------------------------------------------------------- views
-    function ghostCommitOf(address player)
-        external
-        view
-        returns (bool pending, uint32 worldId, uint8 slot, uint256 stake, uint16 multPct, uint64 targetBlock)
+    /// SETTLE `player`'s TRIAL-TRACK wager. Permissionless, as the daily.
+    function settleWorldGhost(address player) external returns (bool settled, bool won) {
+        Wager storage c = ghostCommits[player];
+        uint32 wid = c.worldId;
+        uint32 day = c.day;
+        uint256 stake = c.stake;
+        (uint256 payout, uint32 seed, bool expired) = _settle(c, player, "T");
+        won = payout != 0;
+        delete ghostCommits[player];
+        if (won) {
+            ghostWins[player]++;
+            token.mint(player, payout);
+        } else {
+            ghostLosses[player]++;
+        }
+        emit WorldGhostSettled(player, wid, day, stake, won, payout, seed, expired);
+        return (true, won);
+    }
+
+    /// The settle race, shared by both wagers: the frozen clone (car 0) vs the
+    /// committed ghost (car 1) on the committed track, DailyRaceLib cfg (head-
+    /// to-head, contact on, Lane Blotto, bud eps 4 vs ghost eps 3, noLearnMask
+    /// 3 freezes both duel brains, training off freezes both movement brains,
+    /// the world's mode) with seed keccak(blockhash(target), player, world,
+    /// day[, tag]); the win is the daily ghost criterion (DailyRaceLib.score
+    /// beatGhost: finish ahead on a racing world). An AGED-OUT target
+    /// (blockhash == 0) forfeits: no race, no payout, the stake stays burned.
+    function _settle(Wager storage c, address player, bytes memory tag)
+        internal
+        returns (uint256 payout, uint32 seed, bool expired)
     {
-        GhostCommit storage c = ghostCommits[player];
-        return (c.pending, c.worldId, c.slot, c.stake, c.multPct, c.targetBlock);
+        if (!c.pending) revert NoGhostCommit();
+        if (block.number <= c.targetBlock) revert SeedNotReady();
+        bytes32 bh = blockhash(c.targetBlock);
+        if (bh == bytes32(0)) return (0, 0, true);
+        uint32 wid = c.worldId;
+        seed = uint32(uint256(keccak256(abi.encodePacked(bh, player, wid, c.day, tag))));
+        WorldRegistry.ModeSpec memory m = campaign.worldMode(wid);
+        uint256[] memory ids = new uint256[](2);
+        ids[0] = c.frozenId;
+        ids[1] = c.ghostId;
+        bool anyNN = engine.brainKind(ids[0]) != 0 || engine.brainKind(ids[1]) != 0;
+        QRaceEngine.RaceCfg memory cfg = DailyRaceLib.raceCfg(seed, c.maxTicks, true, anyNN, m);
+        (uint8 rank, bool fin,) = CampaignLib.race(engine, CampaignLib.rulesOf(m), msg.sender, ids, c.track, cfg);
+        (, bool won) = DailyRaceLib.score(engine, msg.sender, m, rank, fin, true);
+        if (won) {
+            payout = c.stake * WAGER_WIN_MULT;
+            wagerMintedTotal += payout;
+        }
     }
 }

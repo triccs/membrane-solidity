@@ -101,7 +101,7 @@ contract WorldLoopsTest is Test {
 
     /// The commit's targetBlock, asserted equal to the pinned expectation.
     function _tb(uint256 expected) internal view returns (uint64 tb) {
-        (,,,,, tb) = wl.ghostCommitOf(address(this));
+        (,,, tb,,,,,) = wl.ghostCommits(address(this));
         assertEq(uint256(tb), expected, "targetBlock pinned");
     }
 
@@ -157,14 +157,18 @@ contract WorldLoopsTest is Test {
     }
 
     // ============================================================== GHOST
+    // The TRIAL-TRACK ghost wager (owner rulings 2026-10-03: the daily wager's
+    // model): stake 1..dailyReward burned at commit, permissionless settle on
+    // the future blockhash, WIN = 2 x stake, LOSS = nothing, one attempt per
+    // wallet per world per day, an aged-out target forfeits.
 
-    // secret/commit helpers
-    function _secret(uint256 n) internal pure returns (bytes32) {
-        return keccak256(abi.encodePacked("secret", n));
-    }
-
-    function _commit(bytes32 secret) internal pure returns (bytes32) {
-        return keccak256(abi.encodePacked(secret));
+    // ghostCommits -> (pending, worldId, day, targetBlock, maxTicks, stake, ghostId, frozenId, track)
+    function _commitOf(address p)
+        internal
+        view
+        returns (bool pending, uint32 worldId, uint64 targetBlock, uint256 stake, uint256 track)
+    {
+        (pending, worldId,, targetBlock,, stake,,, track) = wl.ghostCommits(p);
     }
 
     function test_ghost_wager_win_pays_out() public {
@@ -174,20 +178,22 @@ contract WorldLoopsTest is Test {
 
         bytesTok.mint(address(this), 1000);
         uint256 before = bytesTok.balanceOf(address(this));
-        uint256 stake = 50;
-        uint16 mult = wl.ghostMultPct(w1, address(this));
-        assertEq(mult, 180, "first attempt pays the full multiplier");
+        uint256 stake = DAILY_REWARD; // the max stake = the world's daily reward
 
-        bytes32 secret = _secret(1);
-        wl.challengeWorldGhost(w1, 0, stake, _commit(secret));
+        wl.challengeWorldGhost(w1, 0, stake);
         assertEq(bytesTok.balanceOf(address(this)), before - stake, "stake burned at commit");
+        (bool pending,,,, uint256 track) = _commitOf(address(this));
+        assertTrue(pending);
+        assertEq(track, trialTrack, "races the world's trial track");
 
         _mineSeed(_tb(GHOST_TB));
-        (bool settled, bool won) = wl.settleWorldGhost(secret);
+        (bool settled, bool won) = wl.settleWorldGhost(address(this));
         assertTrue(settled);
         assertTrue(won, "strong bud beats the empty-brain ghost");
-        assertEq(bytesTok.balanceOf(address(this)), before - stake + stake * mult / 100, "win pays stake*mult/100");
+        assertEq(bytesTok.balanceOf(address(this)), before - stake + 2 * stake, "win pays 2 x stake (2 x the daily at max)");
         assertEq(wl.ghostWins(address(this)), 1);
+        (pending,,,,) = _commitOf(address(this));
+        assertFalse(pending, "resolved");
     }
 
     function test_ghost_wager_loss_pays_nothing() public {
@@ -197,28 +203,30 @@ contract WorldLoopsTest is Test {
 
         bytesTok.mint(address(this), 1000);
         uint256 before = bytesTok.balanceOf(address(this));
-        uint256 stake = 50;
+        uint256 s0 = bytesTok.totalSupply();
+        uint256 stake = 30;
 
-        bytes32 secret = _secret(2);
-        wl.challengeWorldGhost(w1, 1, stake, _commit(secret));
+        wl.challengeWorldGhost(w1, 1, stake);
         _mineSeed(_tb(GHOST_TB));
-        (bool settled, bool won) = wl.settleWorldGhost(secret);
+        (bool settled, bool won) = wl.settleWorldGhost(address(this));
         assertTrue(settled);
         assertFalse(won, "empty-brain bud loses to the strong ghost");
         assertEq(bytesTok.balanceOf(address(this)), before - stake, "loss forfeits the burned stake, pays nothing");
+        assertEq(bytesTok.totalSupply(), s0 - stake, "a BYTES sink");
         assertEq(wl.ghostLosses(address(this)), 1);
     }
 
     /// The load-bearing seed hardening (money race): the seed does not exist at
-    /// commit, settle needs the reveal, and a commit settles exactly once.
+    /// commit, settle is permissionless (a stranger resolves it and the payout
+    /// lands on the player), and a commit settles exactly once.
     function test_ghost_seed_hardening() public {
-        _budOnly(0);
+        _raise(0, 240);
         _budOnly(2);
         wl.registerWorldGhost(w1, wc.budCarId(address(this), w1, 2), true);
         bytesTok.mint(address(this), 1000);
+        uint256 before = bytesTok.balanceOf(address(this));
 
-        bytes32 secret = _secret(3);
-        wl.challengeWorldGhost(w1, 0, 50, _commit(secret));
+        wl.challengeWorldGhost(w1, 0, 20);
         uint64 tb = _tb(GHOST_TB);
 
         // unknowable at commit time (future block)
@@ -227,113 +235,111 @@ contract WorldLoopsTest is Test {
 
         // cannot settle before the seed block is mined
         vm.expectRevert(WorldLoops.SeedNotReady.selector);
-        wl.settleWorldGhost(secret);
+        wl.settleWorldGhost(address(this));
         vm.roll(GHOST_TB);
         vm.expectRevert(WorldLoops.SeedNotReady.selector);
-        wl.settleWorldGhost(secret);
+        wl.settleWorldGhost(address(this));
 
-        // seed block mined: a WRONG reveal cannot settle
+        // seed block mined: ANYONE settles; the payout lands on the player
         _mineSeed(GHOST_TB);
-        vm.expectRevert(WorldLoops.BadReveal.selector);
-        wl.settleWorldGhost(_secret(999));
-
-        // correct reveal settles, and it cannot be settled twice
-        (bool settled,) = wl.settleWorldGhost(secret);
-        assertTrue(settled);
+        vm.prank(address(0xB0B));
+        (bool settled, bool won) = wl.settleWorldGhost(address(this));
+        assertTrue(settled && won);
+        assertEq(bytesTok.balanceOf(address(this)), before - 20 + 40, "paid to the player");
+        assertEq(bytesTok.balanceOf(address(0xB0B)), 0, "the settler gets nothing");
         vm.expectRevert(WorldLoops.NoGhostCommit.selector);
-        wl.settleWorldGhost(secret);
+        wl.settleWorldGhost(address(this));
     }
 
-    /// Past the 256-block blockhash horizon the seed reads as zero — settle must
-    /// RE-ARM to a fresh future block, not race on a constant seed.
-    function test_ghost_rearms_past_window() public {
+    /// Past the 256-block blockhash horizon the seed reads as zero: the wager
+    /// is FORFEITED (settled as a loss, no race, no payout), never re-armed (a
+    /// re-arm is a free reroll once the target's outcome is public), and the
+    /// day's attempt stays spent.
+    function test_ghost_aged_out_target_forfeits() public {
         _raise(0, 240);
         _budOnly(2);
         wl.registerWorldGhost(w1, wc.budCarId(address(this), w1, 2), true);
         bytesTok.mint(address(this), 1000);
+        uint256 before = bytesTok.balanceOf(address(this));
 
-        bytes32 secret = _secret(4);
-        wl.challengeWorldGhost(w1, 0, 50, _commit(secret));
+        wl.challengeWorldGhost(w1, 0, 25);
         uint64 tb0 = _tb(GHOST_TB);
         vm.roll(GHOST_TB + 300);
         assertEq(blockhash(uint256(tb0)), bytes32(0), "hash aged out");
 
-        (bool settled,) = wl.settleWorldGhost(secret);
-        assertFalse(settled, "re-armed, not raced");
-        (bool pending,,, uint64 tb1,,) = _commitTuple();
-        assertTrue(pending, "commit still live");
-        assertEq(uint256(tb1), GHOST_TB + 300 + wl.GHOST_SETTLE_DELAY(), "fresh future seed block");
-
-        _mineSeed(GHOST_TB + 300 + wl.GHOST_SETTLE_DELAY());
-        (settled,) = wl.settleWorldGhost(secret);
-        assertTrue(settled, "settles normally on the re-armed block");
+        (bool settled, bool won) = wl.settleWorldGhost(address(this));
+        assertTrue(settled, "settled, not re-armed");
+        assertFalse(won, "forfeited (the raised bud would have won a live race)");
+        (bool pending,,,,) = _commitOf(address(this));
+        assertFalse(pending, "closed: no fresh target");
+        assertEq(bytesTok.balanceOf(address(this)), before - 25, "no payout, no refund");
+        assertEq(wl.ghostLosses(address(this)), 1);
+        vm.expectRevert(WorldLoops.WagerUsed.selector);
+        wl.challengeWorldGhost(w1, 0, 25);
     }
 
-    // ghostCommitOf returns (pending, worldId, slot, stake, multPct, targetBlock)
-    function _commitTuple()
-        internal
-        view
-        returns (bool pending, uint32 worldId, uint8 slot, uint64 targetBlock, uint256 stake, uint16 multPct)
-    {
-        (pending, worldId, slot, stake, multPct, targetBlock) = wl.ghostCommitOf(address(this));
-    }
-
-    function test_ghost_decay_charged_at_commit() public {
-        _budOnly(0);
+    /// ONE attempt per wallet per world per day (no retries, no decay): a second
+    /// commit the same day reverts after settling, the next day is a fresh
+    /// attempt, and the trial-track wager and the daily wager are separate
+    /// attempts (both may be pending at once: disjoint clone slots).
+    function test_ghost_one_attempt_per_world_per_day() public {
+        _raise(0, 240);
         _budOnly(2);
-        wl.registerWorldGhost(w1, wc.budCarId(address(this), w1, 2), true);
+        uint256 ghost = wc.budCarId(address(this), w1, 2);
+        wl.registerWorldGhost(w1, ghost, true);
         bytesTok.mint(address(this), 1000);
 
-        assertEq(wl.ghostMultPct(w1, address(this)), 180);
-        bytes32 secret = _secret(5);
-        wl.challengeWorldGhost(w1, 0, 5, _commit(secret));
-        assertEq(wl.ghostMultPct(w1, address(this)), 160, "one decay step per commit, before any outcome");
+        wl.challengeWorldGhost(w1, 0, 10);
+        assertTrue(wl.ghostWagered(wl.today(), w1, address(this)));
+        // the daily wager is its own attempt (dailyGhostOf falls back to the wager ghost)
+        wl.commitDailyWager(w1, 0, 10);
+        (bool dp,,,,,,,,) = wl.dailyWagers(address(this));
+        assertTrue(dp, "both wagers pending at once");
+        _mineSeed(_tb(GHOST_TB));
+        wl.settleWorldGhost(address(this));
+        wl.settleDailyWager(address(this));
+        vm.expectRevert(WorldLoops.WagerUsed.selector);
+        wl.challengeWorldGhost(w1, 0, 10);
+        vm.expectRevert(WorldLoops.WagerUsed.selector);
+        wl.challengeWorldGhost(w1, 2, 10); // per WALLET, not per bud slot
+        vm.warp(T0_TS + 1 days);
+        wl.challengeWorldGhost(w1, 0, 10);
+        (bool pending,,,,) = _commitOf(address(this));
+        assertTrue(pending, "tomorrow's attempt");
     }
 
+    /// Stake bounds 1..dailyReward (no other ceiling), a live ghost, one
+    /// pending commit at a time; a world whose daily pays nothing has no wager.
     function test_ghost_stake_bounds_and_one_at_a_time() public {
         _budOnly(0);
         _budOnly(2);
         wl.registerWorldGhost(w1, wc.budCarId(address(this), w1, 2), true);
         bytesTok.mint(address(this), 1000);
 
-        uint256 overMax = wl.MAX_STAKE() + 1;
         vm.expectRevert(WorldLoops.BadStake.selector);
-        wl.challengeWorldGhost(w1, 0, 0, _commit(_secret(6)));
+        wl.challengeWorldGhost(w1, 0, 0);
         vm.expectRevert(WorldLoops.BadStake.selector);
-        wl.challengeWorldGhost(w1, 0, overMax, _commit(_secret(6)));
+        wl.challengeWorldGhost(w1, 0, DAILY_REWARD + 1);
+        vm.expectRevert(WorldLoops.BadSlot.selector);
+        wl.challengeWorldGhost(w1, 9, 10);
+        vm.expectRevert(WorldLoops.NoBud.selector);
+        wl.challengeWorldGhost(w1, 5, 10);
 
         // no ghost registered on a fresh world path
         vm.expectRevert(WorldLoops.NoGhost.selector);
-        wl.challengeWorldGhost(999, 0, 10, _commit(_secret(6)));
+        wl.challengeWorldGhost(999, 0, 10);
+
+        // no reward, no wager
+        wl.registerDaily(w1, 0, true);
+        vm.expectRevert(WorldLoops.BadStake.selector);
+        wl.challengeWorldGhost(w1, 0, 1);
+        wl.registerDaily(w1, DAILY_REWARD, true);
+        assertFalse(wl.ghostWagered(wl.today(), w1, address(this)), "failed commits spend nothing");
 
         // one commit at a time
-        wl.challengeWorldGhost(w1, 0, 10, _commit(_secret(7)));
+        wl.challengeWorldGhost(w1, 0, DAILY_REWARD);
         vm.expectRevert(WorldLoops.GhostPending.selector);
-        wl.challengeWorldGhost(w1, 0, 10, _commit(_secret(8)));
-    }
-
-    function test_cancel_stale_commit_frees_slot() public {
-        _budOnly(0);
-        _budOnly(2);
-        wl.registerWorldGhost(w1, wc.budCarId(address(this), w1, 2), true);
-        bytesTok.mint(address(this), 1000);
-
-        wl.challengeWorldGhost(w1, 0, 10, _commit(_secret(9)));
-        _tb(GHOST_TB);
-
-        // not yet stale
-        vm.roll(GHOST_TB + 1);
-        vm.expectRevert(WorldLoops.NotStale.selector);
-        wl.cancelStaleCommit(address(this));
-
-        // past targetBlock + COMMIT_TTL: permissionless cancel frees the slot
-        vm.roll(GHOST_TB + wl.COMMIT_TTL() + 1);
-        wl.cancelStaleCommit(address(this));
-        (bool pending,,,,,) = wl.ghostCommitOf(address(this));
-        assertFalse(pending, "stale commit cleared");
-
-        // slot freed: a new commit is accepted
-        wl.challengeWorldGhost(w1, 0, 10, _commit(_secret(10)));
+        wl.challengeWorldGhost(w1, 0, 10);
     }
 
     // ================================================= MODE WORLDS (W5 shape)

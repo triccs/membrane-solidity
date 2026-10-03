@@ -94,9 +94,9 @@ Note on the owner's example: the 2026-10-01 CurriculumLib fix covers W1-W4 only.
 | Stud market + progeny badge | BREEDING-DESIGN.md:12-16, :109-114 | IMPLEMENTED for tabular only | Breeding.sol:102-182; NN breeding reverts (ui/app.js:4519-4522) | major | setBrainKind(child, kind(stud)) when the kinds match; decide NN inheritPct semantics |
 | Genesis: three owner-registered starter lines, players mint buds (rulings 2026-09-05/27) | OPEN-QUESTIONS.md:3-5, :17-20 | IMPLEMENTED | Genesis.sol; RegisterStarters.s.sol | — | — |
 | Genesis/epoch supply cap | BREEDING-DESIGN.md:119-121; photo-finish-live.md:149 (#8) | NOT IMPLEMENTED (recommendation) | Genesis.sol:125-127 (no cap) | minor | Owner decision |
-| Daily ghost wager with caps (rulings 2026-09-29) | DEV-NOTES.md:738-826 | IMPLEMENTED | WorldLoops commitDailyWager/settleDailyWager | — | — |
+| Daily ghost wager with caps (rulings 2026-09-29) | DEV-NOTES.md:738-826 | SUPERSEDED 2026-10-03 (double-or-nothing, uncapped, forfeit on aged-out) | WorldLoops commitDailyWager/settleDailyWager; research/wager-house-edge.md | — | — |
 | Daily rewards registered and calibrated | campaign-launch-runbook.md:45-55, :416 | NOT IMPLEMENTED (ops) | registerDaily appears only in a comment (RegisterWorlds.s.sol:236) | major | Script `registerDaily` per world from the §5.4 numbers |
-| Two wagers per world (trial-track + daily) | DEV-NOTES.md:780-782 | OPEN owner call | — | minor | Ruling |
+| Two wagers per world (trial-track + daily) | DEV-NOTES.md:780-782 | RULED 2026-10-03: both kept, one model; IMPLEMENTED | WorldLoops challengeWorldGhost/settleWorldGhost | minor | Retire the trial-track wager? (wager-house-edge.md §4 flag 3) |
 | Wager rake 3% to creators only (ruling 2026-09-27) | l2-rules-as-data.md:598-605 | IMPLEMENTED; 3% "under re-examination" | WagerEscrow._payRake | minor | Ruling on rakeBps |
 | Treasury: USDC into a set-once Transmuter sink; Monday pot | DEV-NOTES.md:320-328 | IMPLEMENTED; sink unset until the Transmuter is live | Treasury.sol | — | — |
 | Anti-sybil: any faucet on community worlds brings its own sybil gate | DEV-NOTES.md:371-372 | IMPLEMENTED (community never mints; campaign faucets priced by the 1-4 USDC fees) | CommunityLoops; Treasury.sol:46 | minor | Check dailyReward x days against bud cost when setting rewards |
