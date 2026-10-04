@@ -230,3 +230,168 @@ workflow, with the prediction that alpha x0.72 is at best a ~10% lever.
 Training is 96-98% of a pet's per-world gas (probes and Trials are the rest),
 and the race count, not the per-race cost, is what the cheap knobs could not
 move.
+
+### 4.1 Phase 3, round 2: k-step stride TD, a frozen target, the gate (2026-10-04, exploration, none shipped)
+
+Same twin and harness as §4 (scratch `gasopt/`; engine copy with env hooks,
+default path checked line-identical to the shipped engine on 30 buds), now
+CALIBRATION seeds 0-59 per line (180 buds), plus seeds 60-179 for the two
+closest candidates. New hooks (kind 2, training races only):
+
+- `STRIDE=k`: the reverse pass trains only steps i = phase (mod k), phase =
+  `cfg.seed % k` (alternates race to race), with the k-step target
+  `sum_{t<k} g^t r_{i+t} + g^k maxQ(s_{i+k})` — no reward is dropped, and
+  the bootstrap state is the previous trained step's own state, so a chain
+  version needs one decode and two forwards per k steps. TD cost per tick
+  ~3k + 33k / k (vs 36k); `NSTEP` sets the horizon separately.
+- `STRIDE_POST`: the stride used once a rung graduated (alpha 3,125).
+- `FROZEN=1`: bootstrap from the race-start weights (a target network; on
+  chain it would be the max of the forward chooseAction already ran).
+- `PMULT`: the probe multiple (a gate constant; campaign lane, tested only to
+  understand the interaction).
+
+Gas per pet below uses the §3 fit with the TD term scaled by 1 / stride
+(train = 1.10M + ticks x (17.3k + 33k / k); eval = 0.30M + 20.6k x ticks).
+
+| variant (seeds 0-59) | cert l / r / b of 60 | median races l / r / b | median gas / pet l / r / b |
+|---|---|---|---|
+| **shipped (TD(0), every step)** | 60 / 60 / 60 | 616 / 272 / 1,144 | 3.36B / 1.50B / 6.54B |
+| stride 2, 2-step (every race) | 56 / 57 / 59 | 328 / 192 / 544 | 1.28B / 0.74B / 2.26B |
+| stride 2, 1-step (pure subsample) [n=10] | 10 / 10 / 8 | 1,184 / 328 / 504 | worse on l |
+| stride 2, 3-step | 57 / 60 / 56 | 440 / 160 / 456 | 1.90B / 0.62B / 1.83B |
+| stride 3, 3-step | 54 / 58 / 49 | 568 / 184 / 400 | 2.17B / 0.65B / 1.47B |
+| 2-step on every step (no stride) [n=10] | 10 / 10 / 9 | 416 / 192 / 1,416 | worse on b |
+| stride 2 + alpha after graduation 2,250 | 57 / 60 / 54 | 296 / 144 / 400 | |
+| stride 2 + alpha after graduation 4,500 | 57 / 56 / 56 | 376 / 288 / 664 | |
+| stride 2 + alpha after graduation 6,250 | 60 / 60 / 54 | 360 / 256 / 800 | |
+| stride 2 + youth alpha 4,500 | 56 / 59 / 52 | 304 / 208 / 544 | |
+| **stride 2 before the first graduation only** | 60 / 59 / 58 | 504 / 248 / 632 | 2.75B / 1.23B / 3.26B |
+| same, seeds 60-179 (shipped: 119 / 120 / 115) | 119 / 120 / 115 of 120 | 528 / 256 / 640 (shipped 560 / 272 / 1,136) | |
+| stride 3 / 4 before the first graduation only | 56 / 60 / 59; 59 / 60 / 57 | 576 / 240 / 624; 592 / 256 / 432 | |
+| frozen target (race-start weights), alpha x1 / x2 | **0 / 0 / 0** (both) | 6,400+ (every life used) | |
+| shipped learner, probe 1.4x | 47 / 57 / 32 | 4,320 / 2,024 / 7,600 | 6-7x worse |
+| stride 2, probe 1.45x / 1.4x / 1.3x | 59/56/54; 59/60/58; 59/60/58 | 336/208/544; 936/1,104/1,632; 976/1,112/1,776 | |
+
+What the runs show (one mechanism for all of them):
+
+1. **Where the races go.** Under the shipped learner 15 / 28 / 43% of a
+   bud's training races are spent before its FIRST rung graduates (TURNS);
+   the rest run after it at alpha 3,125 with 1-in-4 rehearsal. A 2-step,
+   stride-2 learner graduates that first rung in ~10x fewer races (balanced:
+   ~490 -> ~40), which is the whole of the "stride 2 before the first
+   graduation" gain (L2 1,144 -> 632 races; L0 / L1 within noise).
+2. **Why no stride variant keeps certification.** Every failure of every
+   stride arm is the same event: the bud graduates all three rungs (probe
+   1.5x, 6 + 8 draws) and then fails the pooled Trial (1.3x, 7 of 8) on all
+   five attempts — e.g. ladder seed 36 graduates GOO 16 races after J3 and
+   scores meanX10 460-613 on its Trials. A learner that reaches 1.5x faster
+   reaches it with less polish, and a graduated rung cannot be trained
+   again, so the bud is stuck. With the probe at 1.4x the stride learner
+   certifies 59 / 60 / 58 — but needs MORE races than shipped on ladder and
+   ring; the shipped learner at 1.4x collapses. The 1.5x probe is tuned to
+   the TD(0) learner's convergence profile.
+3. **The reverse sweep is the credit-propagation mechanism.** Bootstrapping
+   from race-start weights (a frozen target, which would also have saved the
+   next-state forward on chain) certifies 0 of 180: inside one race the
+   reverse walk carries the finish reward back through every step; with a
+   frozen target it moves one step per race.
+
+Decision: nothing behavioral ships. The closest candidate (stride 2 before
+the first graduation: gas / pet 1.2x / 1.2x / 2.0x lower) loses 3 buds at
+seeds 0-59 and ties at 60-179; it does not meet "certification per line no
+worse" on the calibration population, so it was not pre-registered for a
+held-out run. Owner / campaign-lane flag: a stride learner plus a stricter
+graduation is the only route the twin shows to fewer races without a
+certification loss, and on these numbers it is not cheaper.
+
+## 5. Phase 4: measured costs (2026-10-04, branch lane/gas-opt)
+
+Before = f609ae8a (the integration base), after = 0f4f5490 (the last code
+commit; later commits are docs). Every behavior is byte-exact (§3), so the
+race counts per pet are the shipped ones. ETH at 0.3 gwei (`gas x 0.3e-9`).
+
+### 5.1 Per call
+
+| call | before gas | after gas | x | after ETH |
+|---|---|---|---|---|
+| W1 kind-2 training race (engine-direct mean, 95 ticks) | 17.76M | 5.92M | 3.00 | 0.00178 |
+| W1 `train(n=1)` (product call, 4 calls) | 15.5-18.3M | 5.49-6.37M | 2.9 | 0.0016-0.0019 |
+| W1 `train(n=16)` | 269.5M | 91.3M (5.70M / race) | 2.95 | 0.0274 |
+| W2 / W5 / W6 training race | 16.51 / 18.95 / 18.01M | 5.67 / 7.02 / 6.78M | 2.9 / 2.7 / 2.7 | |
+| W3 / W4 kind-3 training race (head-only) | 12.45 / 16.26M | 2.75 / 4.10M | 4.5 / 4.0 | |
+| W1 eval race (Trial cfg, 100 ticks) | 4.44M | 2.36M | 1.88 | 0.00071 |
+| W2 / W3 / W4 / W5 / W6 eval race | 4.35 / 2.07 / 4.23 / 4.92 / 4.64M | 2.31 / 0.96 / 1.99 / 2.95 / 2.85M | 1.6-2.2 | |
+| probe, stops at its first race | 4.43M | 2.42M | 1.83 | 0.00073 |
+| W1 probe, mean / max (CampaignPathSim ladder seed 1) | 5.80 / 22.12M | 3.32 / 13.73M | 1.75 / 1.61 | max 0.0041 |
+| W3 probe, mean / max | 7.86 / 16.26M | 3.29 / 7.31M | 2.39 / 2.22 | |
+| W5 probe, mean / max (same path, 413 probes) | — | 2.49 / 18.94M | | max 0.0057 |
+| W1 pooled Trial | 21.28M | 12.67M | 1.68 | 0.0038 |
+| W3 Trial (max) / W5 Trial | 22.31M / — | 9.76M / 12.47M | 2.28 | |
+| retain() (W3) | 11.44M | 4.77M | 2.40 | |
+| settleDailyWager (NN head-to-head, 7x7) | 5.09M | 2.83M | 1.80 | 0.00085 |
+| commitDailyWager (NN clone + maze roll; no race) | 4.35M | 4.35M | 1.00 | 0.0013 |
+| solo daily claim, maze rolled / DNF worst / delivery | 0.50 / 2.99 / 0.75M | 0.36 / 1.99 / 0.58M | 1.4 / 1.5 / 1.3 | DNF 0.00060 |
+| solo daily claim, first of day (incl. the maze roll) | 3.26M | 3.12M | 1.04 | 0.00094 |
+| NN 8-car one-shot race (venue 0) | 34.66M | 17.03M | 2.04 | 0.0051 |
+| NN 1v1 match race / 8-entrant bracket settleMatch (max) | 5.00 / 5.28M | 2.81 / 3.24M | 1.8 / 1.6 | |
+| PAIRMERGE 8-dud race (preset 60) | 12.87M | 8.08M | 1.59 | |
+| 4 kind-2 cars, training / eval race | 74.05 / 17.17M | 24.33 / 8.98M | 3.0 / 1.9 | |
+
+The maze roll (WorldLoops / DailySpecs, not this lane's files) and the
+wager commit are not on the race path and did not move.
+
+**Training races per tx in a 30M block.** A W1 training race is at most
+1.10M + 99 x 50.3k = 6.1M (a 99-tick DNF): `train(n <= 4)` stays <= ~25M
+on W1-W4 (W3 / W4 head-only ~2.8-4.1M: n <= 6); W5 / W6 races (~7.0M,
+100 ticks) fit n <= 3 (~21M), n = 4 is ~28M. Before: n = 1 (17.8M), n = 2
+did not fit. Every probe, Trial, retain, settle and claim measured above is
+<= 19M (before: up to 29.3M on W5 probes, §25.4).
+
+### 5.2 Per pet per world
+
+W1 (the twin's race and tick totals for the shipped protocol, seeds 0-179
+per line, under the before / after per-race fits; certification 179 / 180 /
+175, median 592 / 272 / 1,136 training races):
+
+| line | before: median gas / ETH (mean ETH) | after: median gas / ETH (mean ETH) | x |
+|---|---|---|---|
+| ladder | 9.46B / 2.84 (3.61) | 3.26B / 0.98 (1.24) | 2.9 |
+| ring | 4.28B / 1.28 (1.39) | 1.48B / 0.44 (0.49) | 2.9 |
+| balanced | 18.81B / 5.64 (7.19) | 6.43B / 1.93 (2.44) | 2.9 |
+
+Training is 95-97% of it after (97-98% before); probes and Trials the rest.
+Other worlds, median training races (campaign-trials.md) x the per-race
+cost: W5 (shipped pick, certified buds 2,480 / 1,488 / 2,096) ~17B / 10B /
+15B = 5.2 / 3.1 / 4.4 ETH (before ~47B / 28B / 40B = 14.1 / 8.5 / 11.9 ETH);
+W6 (2,672 / 1,200 / 4,176) ~18B / 8B / 28B = 5.4 / 2.4 / 8.5 ETH (before
+~14.4 / 6.5 / 22.6 ETH); W3 (80-128 head-only races) ~0.2-0.35B = 0.07-0.11
+ETH.
+
+**Against the goal: ~2.9x per pet per world, not the >= 30x asked.** Every
+per-call cost now fits a 30M block with room; the per-pet training bill does
+not shrink 30x because it is (races) x (cost per race), the per-race cost
+fell 3x and the race count is set by the curriculum gate, which the learner
+levers above could not move without a certification loss.
+
+## 6. What a further 10x would take (not done here)
+
+1. **Per race, ~3x more (a new rules version + a fused learner).** A
+   66-tick W1 training race is now 4.42M: rules loop 1.46M (22k / tick:
+   sense ~5k, choose ~4.5k, movement / history / snapshot ~12k), TD pass
+   2.43M (36.8k / step), runner + handoffs 0.53M. A solo-NN assembly fast
+   path for the tick (~6k / tick) and one fused assembly TD step (decode +
+   2 forwards + update, ~12-15k) would bring it to ~1.5M. QRulesV1 has
+   ~770 B left and is pinned per world, so the tick fast path means a
+   QRulesV2 for new worlds (existing brains stay on v1); the learner has
+   ~4.8 KB. Dropping the unpacked `Car.model` from the image (~100k / race)
+   needs an image-ABI version bump for third-party modules.
+2. **Per pet, ~3-5x fewer races (game design, campaign lane).** 85-95% of
+   W1 training is post-first-graduation polishing at alpha 3,125 with
+   rehearsal; the race count is a property of the gate (probe 1.5x over
+   6 + 8 draws, pooled Trial 1.3x 7 of 8, rung count) more than of the
+   learner. Levers the twin can test but this lane must not ship: fewer /
+   shorter rungs, smaller probe pools, a stride learner with a stricter
+   graduation (§4.1), shorter tracks (cost is ~linear in ticks).
+3. Together (1) and (2) are ~10-15x on top of today's ~3x, i.e. ~30-45x vs
+   the baseline; 100x would additionally need training races that are
+   much shorter than eval races (e.g. sub-track lessons of 20-30 ticks).
