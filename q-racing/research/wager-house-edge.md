@@ -354,3 +354,19 @@ CERT p daily W1 25.5, W2 19.7, W3 45.3, W4 34.0, W5 30.8, W6 34.3; trial W1
 4. `node scripts/wager-parity-fixture.js` and
    `FOUNDRY_PROFILE=sims forge test --match-path test/WagerHouseEdgeSim.t.sol`:
    the A1 gate (fails on stale rates or any CERT p >= 50%) and I2.
+
+## 6. Re-run on the re-picked ghosts (2026-10-04, lane ghosts-dailies)
+
+Done as §5, with the 2026-10-04 daily-difficulty twin (`WAGER_HARNESS` =
+that lane's `gd2/`, which `scripts/wager-rates.js` detects by its `dd.js`
+and runs through `scripts/wager-rates-gd.js`): its populations (certified
+buds of every world on the current content, held-out seeds 700-739), its
+arms and days (calibration 21000-21029, held-out 21100-21129), K = 32.
+Results and the gate it fed: research/dailies-difficulty.md §7.14. Held-out
+CERT p, daily: W1 29.2, W2 26.6, W3 41.9, W4 33.3, W5 27.3, W6 30.1%;
+trial-track W1-W4 24.9 / 9.7 / 41.6 / 34.0%. A1 PASS everywhere (the script
+exits 0); the thin W3 / W6 margins of §1.3 widen (net burn +0.161 / +0.399
+x R per wager, was +0.042 / +0.106); <= 1.7% of certified buds beat their
+ghost > 50% (was 33-36% on W3 / W6). Flags 2-3 above stand: P4 still beats
+the house on W1's daily (59% on the 19% of bud-days it bets), and the W1
+trial-track wager's best certified bud wins 93.8%.

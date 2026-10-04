@@ -1518,3 +1518,21 @@ W3 42.6% (G1 fail, no certified W3 bud is harder), W4 untrained 9.9% / off
 confirmation).
 
 **Flags:** dailies-difficulty.md §7.11.
+
+**Resumed on f609ae8a (dailies-difficulty §7.12-§7.15; branch
+lane/ghosts-dailies-r, the lane's work recovered from its interrupted
+worktree):**
+- Merged f609ae8a (W5 rungs DSLOW, DLANE, DTRIAL). The W5 population was
+  re-raised (held-out certifies 29 / 27 / 31 = campaign-trials §25.4,
+  instrument check) and the W5 ghost re-picked: **W5.CERT.ladder.39**
+  (declared fallback). Held-out: solo S1-S3 PASS (93.1 / 12.1 / 10.5), G
+  27.4%, untrained 5.2% (G2 fails by 0.2, as before).
+- New gate (owner: the ghost wagers are double-or-nothing): pooled certified
+  wager p <= 40% (H1) and <= 5% of certified buds above 50% (H2), screened
+  on calibration with K = 16 seeds, judged on held-out with K = 32. W1, W2,
+  W4, W5, W6 pass (26.6-33.3%, tail <= 1.7%); W3 fails H1 at 41.9% even
+  after enlarging its candidate pool to 226 certified buds (seeds 0-79):
+  its certified population is near-uniform on the hurdle dailies.
+- `scripts/wager-rates.js` has a `gd` harness mode
+  (scripts/wager-rates-gd.js); script/data/wager-rates.json and
+  test/fixtures/wager-parity.json are re-measured on the shipped ghosts.

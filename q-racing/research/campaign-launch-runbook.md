@@ -80,9 +80,11 @@ deployer IS the owner (no transferOwnership on the stack).
    family, 64 ticks; W6: 2 harvests; W1 / W3 / W4: none). Owner-gated, the
    same key as registerDailyMaze. Known: the W4 ghost race leaks to untrained
    buds through shared crates (10-11%), the W5 ghost is a declared fallback
-   (untrained 5.2%), the W3 ghost is beaten 42.6% (band 20-40), and
-   script/data/wager-rates.json still holds the PRE-re-pick ghosts' rates
-   (re-measure before trusting the house-edge numbers). test/RegisterDailies.t.sol runs steps 1-4 and a
+   (untrained 5.2%; re-picked on the 3-rung W5 of §25), and the W3 ghost is
+   beaten 41.9% (band 20-40). script/data/wager-rates.json is re-measured on
+   these ghosts (dailies-difficulty §7.14): every certified pooled win rate
+   is < 50% (26.6-41.9%) and <= 1.7% of certified buds beat their ghost more
+   often than not; `python3 scripts/wager-house-edge.py` exits 0. test/RegisterDailies.t.sol runs steps 1-4 and a
    player's Genesis -> W1 -> certify -> claimDaily -> both wagers.
    Owner flags: the 40-BYTES default is NOT calibrated against a BYTES
    budget; the trial-track wager is the largest measured leak
@@ -234,7 +236,8 @@ deployer IS the owner (no transferOwnership on the stack).
   in 60-84% (W5) / 33-87% (W6) of KEEP calls (flag). Engine rule HARVEST
   WORK DONE (rules v1). The W5 / W6 daily ghosts were re-picked on the
   flow families on 2026-10-04 (all six worlds; dailies-difficulty.md §7,
-  W5's daily is now the two-delivery DMIX2 family). Older history:
+  W5's daily is now the two-delivery DMIX2 family; W5's ghost re-picked again
+  on the 3-rung W5, §7.13). Older history:
 - W5 Delivery (UPDATED 2026-09-30, research/dailies-difficulty.md §5):
   NN buds now certify W5 — rungs R0 + four LANE LADDERS, lane-ladder Trial,
   trialBarX10 14 (NN #32 grind); W6 Farm bar 32 (NN #32 grind; bar 20 passed
