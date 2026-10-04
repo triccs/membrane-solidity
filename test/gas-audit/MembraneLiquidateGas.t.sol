@@ -177,7 +177,9 @@ contract MembraneLiquidateGasTest is RealWiringFixture, GasAttribution {
     ///      (5 slots, declared ahead of `oracle`) shifts every later Cdp slot
     ///      down by five. `_pointCdpAtOracle`'s `require` makes a wrong index a
     ///      loud failure, not a silently mis-measured scenario.
-    uint256 internal constant CDP_ORACLE_SLOT = 29;
+    ///      2026-10-04 moved this 29 -> 28: removing the protocol fee deleted
+    ///      `Cdp.liqFee` (1 slot, declared ahead of `oracle`).
+    uint256 internal constant CDP_ORACLE_SLOT = 28;
     /// @dev `Collateral.discoOracle` (Collateral.sol:86). `Collateral.initialize`
     ///      is likewise one-shot (Collateral.sol:573-585) and the fixture spent
     ///      it with `address(0)`, so the production wiring is restored by slot

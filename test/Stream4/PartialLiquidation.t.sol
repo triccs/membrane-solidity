@@ -256,11 +256,12 @@ contract PartialLiquidationCascadeTest is Test {
     /// collat 400. With repayTarget = 1000 (not 400):
     /// - the FEE BASE is capped at seizable collateral (400), so the Euler ramp
     ///   bills a percentage of what is actually liquidated: caller
-    ///   min((1.1-0.5)/1.1, FEE_RAMP_CAP) = 20%, protocol liqFee = 5%, i.e.
-    ///   0.25 * 400 = 100 collateral in fees → 300 survives.
+    ///   min((1.1-0.5)/1.1, FEE_RAMP_CAP) = 20%, no protocol fee (removed
+    ///   2026-10-04), i.e. 0.20 * 400 = 80 collateral in fees → 320 survives.
     /// - the queue ask is bounded by HOLDINGS (300), not by a collateral-value
     ///   target — every seizable unit goes toward debt.
-    /// - repaid 300, residual 700 books as bad debt.
+    /// - repaid 320, residual 680 books as bad debt. (300 / 700 before the
+    ///   protocol fee was removed, 2026-10-04.)
     ///
     /// RETUNED 2026-08-27 (owner ruling, fee-base cap). Was 390/390/610, from
     /// the pre-Euler world where `_applyFeeCap` always fired at insolvency and
@@ -281,9 +282,9 @@ contract PartialLiquidationCascadeTest is Test {
         engine.liquidate(2, address(0x2222), address(this));
 
         StatsAppendedProbe.Stat memory e = StatsAppendedProbe.at(vm.getRecordedLogs(), address(engine), 0);
-        assertEq(queue.lastMaxAmount(), 300e18, "queue asked for holdings-bounded remainder, not collateral-value target");
-        assertEq(e.debtRepaid, 300e18, "all post-fee collateral converted to debt repayment");
-        assertEq(sink.lastAmount(), 700e18, "residual bad debt = 1000 - 300");
+        assertEq(queue.lastMaxAmount(), 320e18, "queue asked for holdings-bounded remainder, not collateral-value target");
+        assertEq(e.debtRepaid, 320e18, "all post-fee collateral converted to debt repayment");
+        assertEq(sink.lastAmount(), 680e18, "residual bad debt = 1000 - 320");
     }
 
     /// N1 CLASS DETECTOR for the fee-base defect above. The instance test pins

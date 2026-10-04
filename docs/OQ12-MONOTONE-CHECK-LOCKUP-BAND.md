@@ -307,6 +307,17 @@ invariant libraries keep `Config.liq_fee` (fed 0) and `MAX_LIQ_FEE` stays, as
 the Quint mirror. Registered PORT-ONLY in `03-KNOWN-BY-DESIGN.md`. Rows A7 and
 LMB-1 are retired.
 
+**Verified 2026-10-04** (forge 1.5.1-stable, solc 0.8.28, full via_ir build):
+`scripts/test-chunked.sh --allow-known-oom -- --offline --skip test/CuratorAprRate.t.sol`
+ran 182 suites, 13/13 chunks complete: 4,628 passed, 8 failed, 1 skipped. All 8
+were this change's own stale expectations — 2 still assumed the 5% protocol leg
+(`test_SeizeAll_TargetsFullDebt_MaximizesRecovery`,
+`test_LE_LqQueue_UsesCdtEquivalent`) and 6 gas-audit cases wrote a hard-coded
+`Cdp.oracle` slot that moved 29 → 28 when `Cdp.liqFee` was deleted. After the
+fix all 8 pass: **4,636 passed, 0 failed, 1 skipped.** Both deploy-conformance
+sims (`DeployLiquidationCore`, `DeployFullSystem`, CI flags) run successfully.
+`test/CuratorAprRate.t.sol` does not compile on master and was skipped.
+
 **The stipend is live.** `_gasStipendValue()` is `20e18 × basefee / 5 gwei`
 (`LiquidationEngine.sol` `STIPEND_REF_VALUE`, `STIPEND_REF_BASEFEE`). It is 0
 only at basefee 0, which is every test and anvil run. The band switch uses the

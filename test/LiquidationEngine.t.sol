@@ -1692,14 +1692,14 @@ contract LiquidationEngineTest is Test {
         //   repayValue    = creditPrice * repayTarget = 200e18 (seize-all,
         //                   collateral value 200 == debt 200)
         //   callerFeeColl = (12e16 * 200) / price 2 = 12e18
-        //   protoFeeColl  = (5e16  * 200) / price 2 =  5e18
-        //   sentAmount    = posAmount - totalFee = 100e18 - 17e18 = 83e18
+        //   (no protocol fee — removed 2026-10-04)
+        //   sentAmount    = posAmount - callerFee = 100e18 - 12e18 = 88e18
         //   maxAmount     = sentAmount * cAssetPrices[i] / creditPrice
-        //                 = 83e18 * 2e18 / 1e18 = 166e18  (< repayTarget 200, so uncapped)
-        // The pre-fix bug (LE-D-02) passed maxAmount = sentAmount = 83e18.
+        //                 = 88e18 * 2e18 / 1e18 = 176e18  (< repayTarget 200, so uncapped)
+        // The pre-fix bug (LE-D-02) passed maxAmount = sentAmount = 88e18.
         // The fixed code passes maxAmount = 2 × sentAmount (CDT-equivalent).
-        uint256 expSent = 83e18;
-        uint256 expMax = 166e18; // 2 × 83e18
+        uint256 expSent = 88e18;
+        uint256 expMax = 176e18; // 2 × 88e18
 
         assertEq(lqTracker.liqArgsLength(), 1, "exactly one queue.liquidate call");
         (bytes32 asset, uint256 maxAmount, uint256 sentAmount,) = lqTracker.liqArgs(0);
