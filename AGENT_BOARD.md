@@ -117,6 +117,12 @@ a full close near 99.7% LTV. Test-pinned. No code changed.
   recommends O3 (cap the fee legs at the cushion) and O4 (seize-all in the
   band).
 
+- **Owner input 2026-10-04.** The protocol `liqFee` is 0 and will stay 0.
+  Remove it from the code (deploy scripts still pass 1%). Keeper fees may
+  push a position into bad debt: a cap kills liquidation. So O3 is rejected.
+  The memo now recommends O4 without a fee cap: target the full debt once the
+  keeper fee reaches the borrower's equity.
+
 **I was wrong about** the upper edge at first. I took "liquidatable again only
 at L ≥ 100%" from OQ-12. The restore-to-borrow-LTV sale plus fees exhausts the
 collateral first, so the full close starts near 99.69%. A 0.1 pp sweep on the

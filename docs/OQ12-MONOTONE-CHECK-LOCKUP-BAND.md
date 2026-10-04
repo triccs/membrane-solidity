@@ -5,6 +5,9 @@
 **Found while:** grounding `docs/RESEARCH-RECALL-COVERAGE-DATASET.md` (branch
 `claude/laughing-pasteur-lzifki`, not on master), where it is OQ-12 and finding B8.
 
+**Updated 2026-10-04 after owner input:** O3 is rejected. The recommendation is
+now O4 WITHOUT a fee cap. See [Owner input](#owner-input-2026-10-04).
+
 **This is a memo only. No contract code was changed.** Every option below is a
 PROPOSAL, not applied. The test pins TODAY's behaviour so that a ruling has a
 fail-first artifact to flip.
@@ -207,20 +210,86 @@ Notes on the options:
   own CAPITAL_LOSS_SURFACE row.
 - **The stipend.** Above `L = 1/(1 + s)` the stipend alone exceeds the cushion.
   O3 then pays the keeper less than the gas stipend. O4 covers that tail.
-- **Recommendation:** O3 + O4. O3 is the root-cause fix with the smallest diff.
+- **Superseded 2026-10-04 (see Owner input):** O3 + O4. O3 is the root-cause fix with the smallest diff.
   O4 closes the tail where the cushion is smaller than the stipend. Both keep the
   keeper paid on every call, which matches the 2026-09-17 ruling that "the Keeper
   needs to get paid anytime CDP.liquidate is called by them".
 
+## Owner input (2026-10-04)
+
+1. **The protocol `liqFee` is 0 and will stay 0. Remove it from the code.**
+   Today the code does not match: both deploy scripts pass 1% to the engine
+   and the Cdp (`script/DeployFullSystem.s.sol:198`,
+   `script/DeployLiquidationCore.s.sol:57`). The Rust deploy instantiates 0.
+   Removing the fee is a PORT-ONLY divergence (Rust keeps `liq_fee`). It
+   retires CAPITAL_LOSS_SURFACE rows A7 and LMB-1. Not done yet.
+2. **Keeper fees may push a position into bad debt. That is a deliberate
+   tradeoff.** If the keeper fee is capped at the borrower's equity, the cap
+   goes to 0 as L goes to 100%, nobody liquidates, and the WHOLE position
+   becomes bad debt. "Rather partial bad debt than full bad debt." So O3 (cap
+   the fees at the equity cushion) is **rejected**.
+
+### What the tradeoff implies for the band
+
+With `liqFee` = 0 and no stipend, the band starts at `L* = (1 + ref)/2`
+(98.0% at a 96% line). That is exactly where the keeper fee on a full
+liquidation equals the borrower's equity `C − D`. Above L*, every path that
+pays the keeper the normal ramp leaves bad debt. The only question is how
+much. Model, D = 9,000, max LTV 96%, constant price after entry:
+
+| L at entry | Equity | Full liquidation now: bad debt (keeper fee) | Partials with STEP 6 relaxed (O2): bad debt (fees) | Today: wait for the natural close at ~99.76% |
+|---|---|---|---|---|
+| 98.1% | 174 | **18** (193) | 54 (229) | 307 |
+| 98.5% | 137 | **91** (228) | 159 (296) | 307 |
+| 99.0% | 91 | **182** (273) | 310 (401) | 307 |
+| 99.5% | 45 | **271** (317) | 320 (366) | 307 |
+
+- **Full liquidation on entry has the least bad debt at every L.** It is zero
+  at L* and grows with every tick the position waits.
+- **Partials in the band are the worst option.** Fees exceed equity, so the
+  restore-to-borrow-LTV target overshoots, the LTV ratchets up, and the keeper
+  is paid the ramp again at a higher LTV on each round. STEP 6 is right to
+  stop them. O2 stays rejected.
+- **Today's lockup is not "no bad debt".** It defers the close to ~99.76%,
+  where bad debt is ~307 (3.4% of debt) if the price only drifts there, and
+  more if the price gaps past it.
+
+### Revised recommendation: O4 without a fee cap
+
+Move the switch to a full-debt target from `L ≥ 100%` down to the point where
+the keeper fee reaches the equity:
+
+```
+target the FULL debt when   ramp + s ≥ 1/L − 1     (s = stipend / D)
+                            i.e. L ≥ (1 + ref)/(2 + s)
+```
+
+- Site: `LiquidationEngine._getRepayQuantities`, which today switches to
+  the full debt only at `currentLtv ≥ DECIMAL` (100%). The engine knows L, ref
+  and the stipend before any sale, so the test needs no new input.
+- The keeper fee is unchanged: the normal ramp on `min(D, C)`.
+- STEP 6 is unchanged. In the band, `D + fee > C`, so the full target always
+  exhausts the collateral. The engine reports a full close, `exists = false`,
+  and STEP 6 is skipped. That holds by construction, not by luck.
+- Below L*, partials still restore toward the borrow LTV as today.
+- At L* the result is continuous: bad debt 0, the keeper gets the equity.
+- No new parameter, so no new CAPITAL_LOSS_SURFACE row.
+- The lockout cases in `test/integration/MonotoneCheckLockupBand.t.sol` become
+  the fail-first evidence: they must flip from `LiquidationRaisedLtv` to a full
+  close.
+
+Residual: if queue depth is short of D, the sell wall fills the rest at a
+discount `d`. That discount on the sell-wall part is extra bad debt.
+
 ## Decisions needed from the owner
 
-1. Is the band intended at the 96% line? If yes: O1, P1, and a KNOWN-BY-DESIGN
-   entry.
-2. If not: O3, O4, or both.
-3. Under O3: the squeeze order. Protocol leg first (proposed), keeper first, or
-   pro rata.
-4. Whatever the ruling: the `liqFee` interaction (row LMB-1). Today a timelocked
-   change inside the 5% cap can remove the 96% class's partial window.
+Open after the 2026-10-04 input (items on O3, the squeeze order and P1 are
+closed by it):
+
+1. Go-ahead to implement O4 without a fee cap (the full-debt switch at
+   `ramp + s ≥ 1/L − 1`).
+2. Go-ahead to remove the protocol fee from the engine, the Cdp and both deploy
+   scripts. That also retires rows A7 and LMB-1.
 
 ## Correction to the OQ-12 derivation
 
