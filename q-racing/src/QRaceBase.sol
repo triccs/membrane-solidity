@@ -213,32 +213,59 @@ function tileSpeed(uint8 b) pure returns (uint8 s) {
 // got 22% faster (12.0 -> 9.3 steps). Pads are now visible, and the track
 // authors place them on the racing line so the signal is worth having.
 function stateHash(QRaceEngine.Trk memory t, int32 x, int32 y, uint8 speed) pure returns (uint32 key) {
-    for (uint256 i; i < 4; i++) {
-        (int32 dx, int32 dy) = dirDelta(i);
-        int32 tx = x + dx * int32(uint32(speed));
-        int32 ty = y + dy * int32(uint32(speed));
-        uint32 flag;
-        if (!inBounds(t, tx, ty)) flag = 0;
-        else {
-            uint8 b = tileByte(t, tx, ty);
-            if (isCrate(b)) flag = 0; // P2: a crate observes as a WALL in the
-                                      // canonical/position-only sense. This
-                                      // pure view has no race overlay, so it
-                                      // always shows the intact appearance;
-                                      // raceStateHash flips SMASHED crates to
-                                      // road below.
-            else if (isHurdle(b)) flag = 0; // P3: a hurdle observes as a WALL
-                                            // (non-enterable, never smashed —
-                                            // no overlay flip ever applies)
-            else if (TileTable.isWall(b)) flag = 0;
-            else if (TileTable.isSticky(b)) flag = 1;
-            else if (tileSpeed(b) >= DEFAULT_BOOST_SPEED) flag = 2;
-            else if (TileTable.isFinish(b)) flag = 3;
-            else if (TileTable.isPaint(b)) flag = 6; // paint (D12): road physics, distinct look
-            else flag = 4;
+    // GAS-OPT (2026-10-04, research/gas-optimization.md): the same 4-direction
+    // scan (U D L R = dirDelta order, lookahead `speed` cells, OOB = Wall) with
+    // unchecked int256 coordinates (|x|, |y| < 256, speed <= 15: no int32 math
+    // can overflow) and one bounds-checked byte read per in-bounds cell (the
+    // index is checked against tiles.length exactly like `tiles[idx]`).
+    bytes memory tiles = t.tiles;
+    unchecked {
+        int256 sp = int256(uint256(speed));
+        int256 w = int256(uint256(t.w));
+        int256 h = int256(uint256(t.h));
+        for (uint256 i; i < 4; i++) {
+            int256 tx = x;
+            int256 ty = y;
+            if (i == 0) ty -= sp;
+            else if (i == 1) ty += sp;
+            else if (i == 2) tx -= sp;
+            else tx += sp;
+            if (tx >= 0 && ty >= 0 && tx < w && ty < h) {
+                key |= tileFlag(tileAt(tiles, uint256(ty * w + tx))) << (i * 4);
+            } // else flag 0 (Wall)
         }
-        key |= flag << (i * 4);
     }
+}
+
+/// tiles[idx] (Panic 0x32 when out of range, as the checked index read)
+function tileAt(bytes memory tiles, uint256 idx) pure returns (uint8 b) {
+    if (idx >= tiles.length) {
+        assembly ("memory-safe") {
+            mstore(0, shl(224, 0x4e487b71))
+            mstore(4, 0x32)
+            revert(0, 0x24)
+        }
+    }
+    assembly ("memory-safe") {
+        b := byte(0, mload(add(add(tiles, 0x20), idx)))
+    }
+}
+
+/// The observation flag of an in-bounds tile byte (stateHash's ladder).
+function tileFlag(uint8 b) pure returns (uint32 flag) {
+    if (isCrate(b)) return 0; // P2: a crate observes as a WALL in the
+                              // canonical/position-only sense. This pure view
+                              // has no race overlay, so it always shows the
+                              // intact appearance; raceStateHash flips SMASHED
+                              // crates to road.
+    if (isHurdle(b)) return 0; // P3: a hurdle observes as a WALL (non-
+                               // enterable, never smashed — no overlay flip)
+    if (TileTable.isWall(b)) return 0;
+    if (TileTable.isSticky(b)) return 1;
+    if (tileSpeed(b) >= DEFAULT_BOOST_SPEED) return 2;
+    if (TileTable.isFinish(b)) return 3;
+    if (TileTable.isPaint(b)) return 6; // paint (D12): road physics, distinct look
+    return 4;
 }
 
 // SCRIPTED brain kind (the first "brain mod", research/rules-modules.md §6): a

@@ -440,6 +440,15 @@ contract QRaceEngine {
         bytes script;
         uint16 scriptMoves; // SCRIPTED: move count (bytes before the 0xFF separator)
         uint16 duelRounds;  // SCRIPTED: duel rounds played so far this race
+        // GAS-OPT (2026-10-04, research/gas-optimization.md): the MLP brain's
+        // PACKED words exactly as stored (16 int16 lanes / word; word c = W1 row
+        // c, word 72 = b1). Kinds 2-4 only (empty otherwise). The v1 kernels
+        // read W1 rows from here (SIMD row sums) and W2 / b2 from `model`; the
+        // v1 learner trains W1 here and W2 in `model`. `model` stays the full
+        // unpacked image ABI for third-party modules / learners. Appended LAST
+        // (field 47, past QRaceCkpt.CAR_WORDS): a pointer the checkpoint codec
+        // never reads (rebuilt by _build on resume, like `model`).
+        uint256[] modelW;
     }
 
     struct RaceCfg {

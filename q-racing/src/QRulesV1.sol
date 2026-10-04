@@ -191,6 +191,52 @@ library QRulesV1 {
     /// NN extended observation word (research/sensor-abi-v1.md). Zero when no
     /// extended sense applies — QBrainLib.activeFrom(hash, 0) is then the
     /// v1 flags-only observation, bit-exact.
+    /// No raceStateHash overlay and no nnObserve world / Tier-C sense can apply
+    /// this race (the fused-scan precondition, see simulateTick).
+    function _plainSenses(QRaceEngine.Sim memory s) internal pure returns (bool) {
+        return s.crateIntact.length == 0 && s.plotState.length == 0 && !s.mode.carryEnabled && !s.cfg.opponentSense
+            && s.trk.ext.length == 0;
+    }
+
+    /// (raceStateHash, nnObserve) of a kind-0/1/2 car under _plainSenses: the
+    /// stateHash flags and, when Tier A is on (NN kinds with nnExtInputs), the
+    /// Tier-A tile-speed buckets of the same 4 cells + own speed + the Tier-A
+    /// bit. Kind 0 gets ext 0 (simulateTick leaves extA 0 for it), as do NN
+    /// cars without nnExtInputs (nnObserve's early return).
+    function _plainSense(QRaceEngine.Sim memory s, QRaceEngine.Car memory car)
+        internal
+        pure
+        returns (uint32 key, uint32 ext)
+    {
+        bool tierA = car.kind != 0 && s.cfg.nnExtInputs;
+        bytes memory tiles = s.trk.tiles;
+        unchecked {
+            int256 spd = int256(uint256(car.speed));
+            int256 tw = int256(uint256(s.trk.w));
+            int256 th = int256(uint256(s.trk.h));
+            for (uint256 i; i < 4; i++) {
+                int256 tx = car.x;
+                int256 ty = car.y;
+                if (i == 0) ty -= spd;
+                else if (i == 1) ty += spd;
+                else if (i == 2) tx -= spd;
+                else tx += spd;
+                if (tx < 0 || ty < 0 || tx >= tw || ty >= th) continue; // OOB: Wall, no bucket
+                uint8 b = tileAt(tiles, uint256(ty * tw + tx));
+                key |= tileFlag(b) << (i * 4);
+                if (tierA && !isCrate(b) && !isHurdle(b) && !isPlot(b) && !TileTable.isWall(b)) {
+                    uint32 sp = tileSpeed(b); // 1..15
+                    ext |= (sp >= 4 ? 3 : sp - 1) << uint32(i * 2);
+                }
+            }
+            if (tierA) {
+                uint32 mysp = car.speed;
+                ext |= (mysp >= 4 ? 3 : mysp - 1) << 8;
+                ext |= uint32(1) << 26; // EXT_TIERA
+            }
+        }
+    }
+
     function nnObserve(QRaceEngine.Sim memory s, uint256 carIdx) internal pure returns (uint32 ext) {
         QRaceEngine.Car memory car = s.cars[carIdx];
         bool tierA = s.cfg.nnExtInputs;
@@ -198,14 +244,22 @@ library QRulesV1 {
         bool world = s.trk.ext.length != 0;
         if (!tierA && !tierC && !world) return 0;
         unchecked {
+            // GAS-OPT (2026-10-04): unchecked int256 coordinates + one checked
+            // byte read (QRaceBase.tileAt) — the same cells, the same values.
+            int256 spd = int256(uint256(car.speed));
+            int256 tw = int256(uint256(s.trk.w));
+            int256 th = int256(uint256(s.trk.h));
             for (uint256 i; i < 4; i++) {
-                (int32 dx, int32 dy) = dirDelta(i);
-                int32 sx = car.x + dx * int32(uint32(car.speed));
-                int32 sy = car.y + dy * int32(uint32(car.speed));
-                if (!inBounds(s.trk, sx, sy)) continue;
-                uint256 cell = uint256(int256(sy)) * s.trk.w + uint256(int256(sx));
+                int256 sx = car.x;
+                int256 sy = car.y;
+                if (i == 0) sy -= spd;
+                else if (i == 1) sy += spd;
+                else if (i == 2) sx -= spd;
+                else sx += spd;
+                if (sx < 0 || sy < 0 || sx >= tw || sy >= th) continue;
+                uint256 cell = uint256(sy * tw + sx);
                 if (tierA) {
-                    uint8 b = uint8(s.trk.tiles[cell]);
+                    uint8 b = tileAt(s.trk.tiles, cell);
                     // P2: a crate emits column 0 either way (intact = wall = skip;
                     // smashed = speed-1 road = sp-1 = 0), so skip it. Crate-
                     // specific NN sense columns are S2 scope, not added here.
@@ -308,15 +362,29 @@ library QRulesV1 {
 
     /// NN cars key the cache on (hash, ext) so states sharing flags but
     /// differing in extended senses never alias.
-    function cacheFindNN(QRaceEngine.Car memory car, uint32 hash, uint32 ext) internal pure returns (uint256) {
-        for (uint256 i; i < car.cacheLen; i++) {
-            if (car.cacheHash[i] == hash && car.cacheExt[i] == ext) return i;
+    function cacheFindNN(QRaceEngine.Car memory car, uint32 hash, uint32 ext) internal pure returns (uint256 idx) {
+        // GAS-OPT (2026-10-04): the same first-match linear scan in assembly
+        // (cacheLen never exceeds either array's length: both are allocated at
+        // 2 x maxTicks and the cache gains at most one entry per tick).
+        uint32[] memory ch = car.cacheHash;
+        uint32[] memory ce = car.cacheExt;
+        uint256 len = car.cacheLen;
+        assembly ("memory-safe") {
+            idx := not(0)
+            let hd := add(ch, 0x20)
+            let ed := add(ce, 0x20)
+            for { let i := 0 } lt(i, len) { i := add(i, 1) } {
+                let o := shl(5, i)
+                if and(eq(mload(add(hd, o)), hash), eq(mload(add(ed, o)), ext)) {
+                    idx := i
+                    break
+                }
+            }
         }
-        return type(uint256).max;
     }
 
     /// contract.rs:1127-1286
-    function chooseAction(QRaceEngine.Sim memory s, uint256 carIdx)
+    function chooseAction(QRaceEngine.Sim memory s, uint256 carIdx, uint32 hash, uint32 obsExt)
         internal view returns (uint8)
     {
         QRaceEngine.Car memory car = s.cars[carIdx];
@@ -332,71 +400,51 @@ library QRulesV1 {
         unchecked { carIdU32 = uint32(car.id % 0xFFFFFFFF); } // Rust: car_id % u32::MAX
         uint32 baseSeed;
         unchecked { baseSeed = s.cfg.seed * (carIdU32 + uint32(s.tick)); }
-        uint32 hash = raceStateHash(s, carIdx);
+        // GAS-OPT (2026-10-04): `hash` / `obsExt` are simulateTick's obsA[i] / extA[i],
+        // computed for this car immediately before this call with no state change
+        // in between — the raceStateHash / nnObserve values this body used to
+        // recompute (extA is nnObserve for NN kinds, 0 for kind 0).
         uint32 seed = mixSeed(baseSeed, hash);
 
-        if (car.kind == 3) {
-            // 9-action composite MLP (movement + strafe-fire + JUMP). Reference
-            // path recomputes the forward pass each tick — the int8[4] in-race
-            // cache is 4-wide and does not fit a 9-wide row; correctness over the
-            // gas micro-opt, per the S2 build spec. No unseen branch (the net has
-            // an opinion everywhere). Selection mirrors the kind-1/2 path with
-            // 9-wide tie-break/explore, RESTRICTED to the per-decision legal set
-            // (legalMask9): quantization span, greedy scan, and explore draw all
-            // ignore illegal verbs. Only kind-3 cars can ever return 4..8.
-            uint16 legal = legalMask9(s, carIdx);
-            uint32 ext9 = nnObserve(s, carIdx);
-            uint256[] memory active9 = QBrainLib.activeFrom(hash, ext9);
-            int256[9] memory qu9;
-            int256[16] memory hh9;
-            QBrainLib.forwardMLP9(car.model, active9, qu9, hh9);
-            int8[9] memory q9 = QBrainLib.toQRow9(qu9, legal);
+        if (car.kind == 3 || car.kind == 4) {
+            // Composite-verb MLPs: kind 3 (9 actions: movement + strafe-fire +
+            // JUMP) and kind 4 (kind 3 + DODGE at column 9). Reference path
+            // recomputes the forward pass each tick (the int8[4] in-race cache
+            // does not fit a 9/10-wide row). No unseen branch (the net has an
+            // opinion everywhere). Selection mirrors the kind-1/2 path with
+            // wide tie-break/explore, RESTRICTED to the per-decision legal set:
+            // legalMask9 for kind 3, legalMask10 for kind 4 (dodge legal ONLY
+            // when an enemy has this car in its cone). Quantization span, greedy
+            // scan and explore draw all ignore illegal verbs.
+            // GAS-OPT (2026-10-04, code size): ONE 10-wide body for both kinds.
+            // A kind-3 car's legal set never holds bit 9, so the 10-wide
+            // toQRow / epsPick / bestTie read column 9 nowhere (pinned -128,
+            // never counted, never scanned) — identical to the 9-wide twins.
+            uint16 legal = car.kind == 3 ? legalMask9(s, carIdx) : legalMask10(s, carIdx);
+            uint256[] memory activeV = QBrainLib.activeFrom(hash, obsExt);
+            int256[10] memory quV;
+            int256[16] memory hhV;
+            QBrainLib.forwardPV(car.modelW, car.model, activeV, quV, hhV, car.kind);
+            int8[10] memory qV = QBrainLib.toQRow10(quV, legal);
             if (s.cfg.training) {
                 // masked-explore focus: practice the columns being raised where
-                // they are legal (see epsPick9; 0 when mask is 0 or none legal)
+                // they are legal (see epsPick10; 0 when mask is 0 or none legal)
                 uint16 focus = s.cfg.nnTrainMask & legal;
-                if (s.cfg.epsPct == 0) return bestTie9(q9, seed, legal);
+                if (s.cfg.epsPct == 0) return bestTie10(qV, seed, legal);
                 if (s.cfg.decay && s.tick > 0 && s.cfg.maxTicks > 0) {
                     uint32 cur = uint32(s.cfg.epsPct)
                         - (uint32(s.cfg.epsPct - 1) * uint32(s.tick)) / uint32(s.cfg.maxTicks);
-                    return epsPick9(q9, seed, cur, 3, legal, focus);
+                    return epsPick10(qV, seed, cur, 3, legal, focus);
                 }
-                return epsPick9(q9, seed, s.cfg.epsPct, 2, legal, focus);
+                return epsPick10(qV, seed, s.cfg.epsPct, 2, legal, focus);
             }
-            uint8 eps9 = carIdx < s.cfg.raceEps.length ? s.cfg.raceEps[carIdx] : 0;
-            if (eps9 > 0) return epsPick9(q9, seed, eps9, 2, legal, 0);
-            return bestTie9(q9, seed, legal);
-        }
-
-        if (car.kind == 4) {
-            // 10-action composite MLP (kind 3 + DODGE at column 9). Identical
-            // selection contract as kind 3, widened to 10 and restricted to the
-            // per-decision legal set (legalMask10 — dodge is legal ONLY when an
-            // enemy has this car in its cone this tick). Only kind-4 cars return 9.
-            uint16 legal = legalMask10(s, carIdx);
-            uint32 ext10 = nnObserve(s, carIdx);
-            uint256[] memory active10 = QBrainLib.activeFrom(hash, ext10);
-            int256[10] memory qu10;
-            int256[16] memory hh10;
-            QBrainLib.forwardMLP10(car.model, active10, qu10, hh10);
-            int8[10] memory q10 = QBrainLib.toQRow10(qu10, legal);
-            if (s.cfg.training) {
-                uint16 focus = s.cfg.nnTrainMask & legal;
-                if (s.cfg.epsPct == 0) return bestTie10(q10, seed, legal);
-                if (s.cfg.decay && s.tick > 0 && s.cfg.maxTicks > 0) {
-                    uint32 cur = uint32(s.cfg.epsPct)
-                        - (uint32(s.cfg.epsPct - 1) * uint32(s.tick)) / uint32(s.cfg.maxTicks);
-                    return epsPick10(q10, seed, cur, 3, legal, focus);
-                }
-                return epsPick10(q10, seed, s.cfg.epsPct, 2, legal, focus);
-            }
-            uint8 eps10 = carIdx < s.cfg.raceEps.length ? s.cfg.raceEps[carIdx] : 0;
-            if (eps10 > 0) return epsPick10(q10, seed, eps10, 2, legal, 0);
-            return bestTie10(q10, seed, legal);
+            uint8 epsV = carIdx < s.cfg.raceEps.length ? s.cfg.raceEps[carIdx] : 0;
+            if (epsV > 0) return epsPick10(qV, seed, epsV, 2, legal, 0);
+            return bestTie10(qV, seed, legal);
         }
 
         int8[4] memory q;
-        uint32 ext = car.kind != 0 ? nnObserve(s, carIdx) : 0;
+        uint32 ext = obsExt;
         uint256 ci = car.kind != 0 ? cacheFindNN(car, hash, ext) : cacheFind(car, hash);
         if (ci != type(uint256).max) {
             q = _unpackQ(car.cacheQ[ci]); // packed row (see Car.cacheQ)
@@ -410,7 +458,7 @@ library QRulesV1 {
                     qu = QBrainLib.forwardLinear(car.model, active);
                 } else {
                     int256[16] memory hh;
-                    QBrainLib.forwardMLP(car.model, active, qu, hh);
+                    QBrainLib.forwardP4(car.modelW, car.model, active, qu, hh);
                 }
                 q = QBrainLib.toQRow(qu, car.kind);
                 car.cacheExt[car.cacheLen] = ext;
@@ -649,59 +697,8 @@ library QRulesV1 {
         }
     }
 
-    /// kind-3 (9-action) twins of epsPick/bestTie, restricted to the LEGAL set:
-    /// greedy scans only legal columns, and the explore draw is UNIFORM OVER THE
-    /// LEGAL SET (not over 9), so exploration mass never leaks into un-takeable
-    /// verbs. Movement is always legal, so the set is never empty.
-    ///
-    /// `focus` (MASKED-EXPLORE FOCUS, JumpSim fix 2026-09-05): the trainable
-    /// subset (cfg.nnTrainMask & legal) during masked training, 0 otherwise.
-    /// When nonzero, the explore draw comes from the focus set instead of the
-    /// whole legal set. Rationale (measured): under mask 0x100 the jump verb is
-    /// legal at only 1-2 states per track and a successful jump ends the race
-    /// shortly after, so uniform-legal explore yields ~1-3 samples/race at high
-    /// eps and ~0 at calm eps (probe: 0 jumps in 100 ticks at eps 15) — the
-    /// column starves. And under a mask, a non-masked explore trains NOTHING
-    /// (its step is skipped by trainStepMLP9), so it is pure trajectory noise —
-    /// every explore might as well be a sample of the verb being raised.
-    /// focus == 0 (mask 0, non-training, no legal masked verb) is bit-identical
-    /// to the plain draw.
-    function epsPick9(int8[9] memory q, uint32 seed, uint32 threshold, uint32 tieOff, uint16 legal, uint16 focus)
-        internal pure returns (uint8)
-    {
-        unchecked {
-            if (pseudoRandom(seed, 100) < threshold) {
-                uint16 pool9 = legal;
-                uint32 drawSeed = seed + 1;
-                if (focus != 0) {
-                    pool9 = focus;
-                    drawSeed = seed + 5;
-                }
-                uint256 n;
-                for (uint256 i; i < 9; i++) if (pool9 & (uint16(1) << i) != 0) n++;
-                uint256 r = pseudoRandom(drawSeed, uint32(n));
-                for (uint256 i; i < 9; i++) {
-                    if (pool9 & (uint16(1) << i) == 0) continue;
-                    if (r == 0) return uint8(i);
-                    r--;
-                }
-            }
-            return bestTie9(q, seed + tieOff, legal);
-        }
-    }
-
-    function bestTie9(int8[9] memory q, uint32 seed, uint16 legal) internal pure returns (uint8) {
-        uint8[9] memory ties;
-        uint256 count;
-        int8 best;
-        for (uint256 i; i < 9; i++) {
-            if (legal & (uint16(1) << i) == 0) continue;
-            if (count == 0 || q[i] > best) { best = q[i]; ties[0] = uint8(i); count = 1; }
-            else if (q[i] == best) ties[count++] = uint8(i);
-        }
-        if (count == 1) return ties[0];
-        return ties[pseudoRandom(seed, uint32(count))];
-    }
+    // (epsPick9 / bestTie9 — the 9-wide twins — were folded into epsPick10 /
+    // bestTie10 on 2026-10-04: a kind-3 legal set never holds bit 9.)
 
     /// S-DM2 DODGE THREAT (research/deathmatch.md #45): is car `i` currently in
     /// some LIVE rival's auto-aim cone — i.e. would a rival's fire hit it THIS
@@ -731,8 +728,23 @@ library QRulesV1 {
         if (s.mode.entityFireRow && threatened(s, carIdx)) mask |= 0x0200; // bit 9 = DODGE
     }
 
-    /// kind-4 (10-action) twins of epsPick9/bestTie9 — same legality-scoped greedy
-    /// and legal/focus-set explore draw, widened to 10 columns.
+    /// kind-3 / kind-4 (9 / 10-action) twins of epsPick/bestTie, restricted to the LEGAL set:
+    /// greedy scans only legal columns, and the explore draw is UNIFORM OVER THE
+    /// LEGAL SET (not over 9), so exploration mass never leaks into un-takeable
+    /// verbs. Movement is always legal, so the set is never empty.
+    ///
+    /// `focus` (MASKED-EXPLORE FOCUS, JumpSim fix 2026-09-05): the trainable
+    /// subset (cfg.nnTrainMask & legal) during masked training, 0 otherwise.
+    /// When nonzero, the explore draw comes from the focus set instead of the
+    /// whole legal set. Rationale (measured): under mask 0x100 the jump verb is
+    /// legal at only 1-2 states per track and a successful jump ends the race
+    /// shortly after, so uniform-legal explore yields ~1-3 samples/race at high
+    /// eps and ~0 at calm eps (probe: 0 jumps in 100 ticks at eps 15) — the
+    /// column starves. And under a mask, a non-masked explore trains NOTHING
+    /// (its step is skipped by trainStepMLP9), so it is pure trajectory noise —
+    /// every explore might as well be a sample of the verb being raised.
+    /// focus == 0 (mask 0, non-training, no legal masked verb) is bit-identical
+    /// to the plain draw.
     function epsPick10(int8[10] memory q, uint32 seed, uint32 threshold, uint32 tieOff, uint16 legal, uint16 focus)
         internal pure returns (uint8)
     {
@@ -897,8 +909,16 @@ library QRulesV1 {
             // A finished OR eliminated (dmOut) car freezes in place and takes no
             // turn. dmOut is only ever set in dmMode, so this is byte-exact legacy.
             if (car.finished || car.dmOut) { nxA[i] = car.x; nyA[i] = car.y; continue; }
-            obsA[i] = raceStateHash(s, i);
-            if (car.kind != 0) extA[i] = nnObserve(s, i);
+            if (car.kind != 0 && car.kind <= 2 && _plainSenses(s)) {
+                // GAS-OPT (2026-10-04): no overlay can apply (no crates, plots,
+                // carry, opponent sense, world plane) and NN kinds 1-2 add no verb
+                // senses, so raceStateHash == stateHash and nnObserve is the
+                // Tier-A speed buckets of the SAME four cells — one fused scan.
+                (obsA[i], extA[i]) = _plainSense(s, car);
+            } else {
+                obsA[i] = raceStateHash(s, i);
+                if (car.kind != 0) extA[i] = nnObserve(s, i);
+            }
             if (car.stuck) { nxA[i] = car.x; nyA[i] = car.y; continue; }
             // S-DM2 STUN: the tick after a DODGE, the car cannot move or fire (the
             // mandatory tradeoff). It still records history (as a dodge step, so
@@ -916,7 +936,7 @@ library QRulesV1 {
                 nxA[i] = car.x; nyA[i] = car.y;
                 continue;
             }
-            uint8 act = chooseAction(s, i);
+            uint8 act = chooseAction(s, i, obsA[i], extA[i]);
             actions[i] = act;
             car.lastAction = act;
             if (act == 8) {
@@ -1332,7 +1352,15 @@ library QRulesV1 {
             bool allDone = true;
             for (uint256 i; i < n; i++) if (!s.cars[i].finished && !(elim && s.cars[i].dmOut)) { allDone = false; break; }
             if (allDone) break;
+            // GAS-OPT (2026-10-04): a tick's scratch allocations (simulateTick's
+            // per-car arrays, activeFrom lists, q / h rows) are dead once it
+            // returns — nothing it allocates is stored into the race state, the
+            // caches hold packed values — so the next tick reuses that memory
+            // instead of expanding it (every `new` zero-fills its block).
+            uint256 tickFmp;
+            assembly ("memory-safe") { tickFmp := mload(0x40) }
             simulateTick(s);
+            assembly ("memory-safe") { mstore(0x40, tickFmp) }
             s.tick++;
             writeSnapshot(s);
         }
