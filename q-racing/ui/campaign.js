@@ -2828,8 +2828,13 @@ const TOUR_STATUS = ['—', 'Open', 'In progress', 'Settled', 'Refunded'];
 const TOUR_CHIP = ['', 'ok', 'cy', 'warn', 'bad'];
 const paidPlacesN = (n) => (n >= 7 ? 3 : n >= 5 ? 2 : 1);
 const maxMatchesN = (n) => n - 1 + (n >= 7 ? 1 : 0);
-const BOT_CARS = [0x57A00001, 0x57A00002, 0x57A00003];   // the Genesis starter lines' certified founder brains
+const BOT_CARS = [0x57A00001, 0x57A00002, 0x57A00003];   // the Genesis starter lines' certified founder brains (labels only)
 CAMP.bsel = null;
+// FieldGate refs (src/FieldGate.sol, audit fix 2026-10-03): the escrow fields
+// only what the CALLER owns — a pet by its tokenId (it must be HEALTHY), or a
+// bud named (source, world, slot) and resolved against the caller's address.
+const FIELD_WC = 1n, FIELD_CC = 2n;
+const budRef = (src, w, slot) => (src << 248n) | (BigInt(w) << 8n) | BigInt(slot);
 
 /// The bracket's Content (WagerEscrow.Content) from a world's ModeSpec: the ONE
 /// place its shape is assembled. worldId is a WorldRegistry id (0 = none: the
@@ -2853,12 +2858,14 @@ function bracketContentOptions() {
   }
   return out;
 }
-/// Cars I can field: my pets, my campaign buds, my community buds.
+/// Cars I can field: my pets (HEALTHY only, checked on chain), my campaign
+/// buds, my community buds. `car` = the engine brain (labels), `ref` = what the
+/// escrow takes (FieldGate ref).
 function myFieldableCars() {
   const d = CAMP.data || { pets: [], petNames: {}, worlds: [] };
-  const cars = d.pets.map(id => ({ car: BigInt(id), label: `🐾 ${d.petNames[id] || 'Pet #' + id}` }));
-  for (const w of d.worlds) for (const b of w.buds) if (b.exists) cars.push({ car: BigInt(b.carId), label: `🌳 ${slotName(w.id, b.slot)}${b.certified ? ' ⭐' : ''}` });
-  for (const w of (CAMP.comm ? CAMP.comm.worlds : [])) for (const b of w.buds) if (b.exists) cars.push({ car: BigInt(b.carId), label: `🌱 C${w.id}·S${b.slot + 1}${b.certified ? ' ⭐' : ''}` });
+  const cars = d.pets.map(id => ({ car: BigInt(id), ref: BigInt(id), label: `🐾 ${d.petNames[id] || 'Pet #' + id} (must be HEALTHY)` }));
+  for (const w of d.worlds) for (const b of w.buds) if (b.exists) cars.push({ car: BigInt(b.carId), ref: budRef(FIELD_WC, w.id, b.slot), label: `🌳 ${slotName(w.id, b.slot)}${b.certified ? ' ⭐' : ''}` });
+  for (const w of (CAMP.comm ? CAMP.comm.worlds : [])) for (const b of w.buds) if (b.exists) cars.push({ car: BigInt(b.carId), ref: budRef(FIELD_CC, w.id, b.slot), label: `🌱 C${w.id}·S${b.slot + 1}${b.certified ? ' ⭐' : ''}` });
   return cars;
 }
 function carLabel(car, player) {
@@ -3046,9 +3053,30 @@ async function devWarp(sec) {
   toast(`⏩ Clock +${Math.round(sec / 3600)}h`);
   try { await refreshPet(); renderPetPanel(); } catch (e) {}   // re-syncs clockOffset to the chain's time
 }
+/// A bot's OWN fieldable car (the escrow refuses anyone else's brain): its W1
+/// bud in slot 0, made on first use exactly as a player would — faucet 4 test
+/// USDC (MockUSDC), mint a Genesis starter (3 USDC), bud it into the first
+/// rootable world (1 USDC). Returns the bud's FieldGate ref.
+async function botBudRef(bot, line) {
+  const root = (CAMP.data ? CAMP.data.worlds : []).find(w => w.rootable);
+  if (!root) throw new Error('no rootable world on this deployment');
+  const has = await rcall(WC(), CSEL.wcBudInfo, ['address', 'uint32', 'uint8'], [bot, root.id, 0], ['bool', 'bool', 'uint32', 'uint32', 'uint256big']).catch(() => [false]);
+  if (has[0]) return budRef(FIELD_WC, root.id, 0);
+  await RPC.sendFrom(bot, USDC(), SEL.usdcMint, ['address', 'uint256'], [bot, '4000000']);
+  await RPC.sendFrom(bot, USDC(), SEL.usdcApprove, ['address', 'uint256'], [GENESIS(), '3000000']);
+  await RPC.sendFrom(bot, USDC(), SEL.usdcApprove, ['address', 'uint256'], [WC(), '1000000']);
+  const rec = await RPC.sendFrom(bot, GENESIS(), SEL.genMintStarter, ['uint8'], [line % 3]);
+  const lg = receiptLogs(rec, STARTER_MINTED)[0];
+  if (!lg) throw new Error('starter mint: no StarterMinted log');
+  const pet = BigInt(lg.topics[2]);
+  await RPC.sendFrom(bot, WC(), CSEL.wcBudFromPet, ['uint32', 'uint8', 'uint256', 'uint32'], [root.id, 0, pet.toString(), rnd32() >>> 0]);
+  return budRef(FIELD_WC, root.id, 0);
+}
+const STARTER_MINTED = '0x521400fce44e0fe74750afca4ab39da234f69b04e068aa6468d5905939509b20'; // StarterMinted(uint8 indexed,uint256 indexed,address indexed)
 /// Dev helper (anvil / demo): the other local accounts fill the open seats,
-/// fielding the Genesis starter brains. You fund each bot's stake (a BYTES
-/// transfer), so a solo tester can run a whole bracket end to end.
+/// each fielding ITS OWN bud of a Genesis starter (botBudRef). You fund each
+/// bot's stake (a BYTES transfer), so a solo tester can run a whole bracket
+/// end to end.
 async function fillBracketBots(t) {
   const accts = ((await RPC.rpc('eth_accounts', [])) || []).filter(a => !isMe(a));
   const taken = new Set(t.entrants.map(e => String(e.player).toLowerCase()));
@@ -3058,7 +3086,8 @@ async function fillBracketBots(t) {
   if (bal < t.stake * BigInt(bots.length)) { toast(`Funding ${bots.length} bots needs ${t.stake * BigInt(bots.length)} BYTES; you have ${bal}.`); return; }
   for (let i = 0; i < bots.length; i++) {
     await RPC.send(TOKEN(), BSEL.bytesTransfer, ['address', 'uint256'], [bots[i], t.stake.toString()]);
-    await RPC.sendFrom(bots[i], WE(), BSEL.enter, ['uint256', 'uint256', 'bytes32'], [t.id, BOT_CARS[(t.n + i) % 3], '0x' + rnd32().toString(16).padStart(64, '0')]);
+    const ref = await botBudRef(bots[i], t.n + i);
+    await RPC.sendFrom(bots[i], WE(), BSEL.enter, ['uint256', 'uint256', 'bytes32'], [t.id, ref.toString(), '0x' + rnd32().toString(16).padStart(64, '0')]);
   }
   toast(`🤖 ${bots.length} bot${bots.length === 1 ? '' : 's'} entered.`);
   await refreshPet().catch(() => {}); renderPetPanel();
@@ -3088,7 +3117,7 @@ async function openEnterBracket(t) {
     const c = cars[Number($('beCar').value)];
     $('mEnter').disabled = true;
     try {
-      await sendTx('enterTournament', BSEL.enter, ['uint256', 'uint256', 'bytes32'], [t.id, c.car, '0x' + rnd32().toString(16).padStart(64, '0')], WE());
+      await sendTx('enterTournament', BSEL.enter, ['uint256', 'uint256', 'bytes32'], [t.id, c.ref, '0x' + rnd32().toString(16).padStart(64, '0')], WE());
       SND.chime(); closeModal(); toast(`🏁 ${c.label} entered bracket #${t.id}.`);
       await refreshPet().catch(() => {}); renderPetPanel();
       await renderBracketsView($('bracketPanel'));

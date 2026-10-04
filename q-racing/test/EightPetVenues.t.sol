@@ -17,6 +17,7 @@ import {TrackManager} from "../src/TrackManager.sol";
 import {QRaceEngine} from "../src/QRaceEngine.sol";
 import {Bytes} from "../src/Bytes.sol";
 import {WagerEscrow, IWorkshopPublisher, IWorldRegistryView} from "../src/WagerEscrow.sol";
+import {OpenFieldGate} from "./OpenFieldGate.sol";
 import {ContentBuilder} from "../script/ContentBuilder.sol";
 
 contract NoPublisher {
@@ -43,7 +44,7 @@ contract EightPetVenuesTest is Test {
         engine = new QRaceEngine(tm);
         token = new Bytes(address(this));
         escrow = new WagerEscrow(
-            engine, token, IWorkshopPublisher(address(new NoPublisher())), IWorldRegistryView(address(new NoWorlds()))
+            engine, token, IWorkshopPublisher(address(new NoPublisher())), IWorldRegistryView(address(new NoWorlds())), new OpenFieldGate()
         );
         engine.setCaller(address(escrow), true);
         engine.setCaller(address(this), true);

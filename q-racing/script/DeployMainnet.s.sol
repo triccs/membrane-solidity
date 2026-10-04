@@ -128,6 +128,7 @@ contract DeployMainnet is DeployStack {
         console.log("  invertedGhost   ", address(invertedGhost));
         console.log("  communityLoops  ", address(communityLoops));
         console.log("  wagerEscrow     ", address(wagerEscrow));
+        console.log("  fieldGate       ", address(fieldGate));
 
         _writeManifest(manifest);
         console.log("== wrote manifest ==", manifest);

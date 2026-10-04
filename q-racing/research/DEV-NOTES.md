@@ -1299,3 +1299,59 @@ seeds 0-39, confirmed on held-out 300-339 and a fresh population 600-639.
   90% on both worlds; one W5 single-lesson driller certifies; the W5 probe
   gas; W5 / W6 daily ghosts must be re-picked; re-measure after the
   verb-learning lane's learner fix merges.
+
+## 2026-10-03 — audit fixes: escrow fielding, NN breeding, dailies registration, runbooks
+
+research/design-vs-implementation.md items 1, 7, 9 (registration), 15.
+
+**Escrow fielding (item 1).** `src/FieldGate.sol` (no owner; immutable
+PocketGP / PetLens / WorldCampaign / CommunityCampaign) resolves the `field`
+argument of `WagerEscrow.propose / accept / enterTournament` against
+msg.sender: the caller's OWN HEALTHY PetNFT pet (ref = tokenId; RETIRED grades
+4, unrated 0, dud 1: all refused) or the caller's own campaign / community bud
+(ref = source << 248 | world << 8 | slot). Everything else is refused
+(`NotYours`, `NotRaceReady`, `NoBud`, `BadRef`). Selectors unchanged; the
+proposer now freezes at propose (`_freeze` = resolve + clone). WagerEscrow is
+deployed after CommunityCampaign. Exploit regressions
+(test/WagerEscrowFielding.t.sol, real stack, NN starters and buds): 0/11 on the
+pre-fix code (all 8 exploit tests "next call did not revert"), 11/11 on the
+fix. Mechanics suites (WagerEscrow, WagerEscrowBracket, EightPetVenues,
+RulesPinning) use the `test/OpenFieldGate.sol` double. UI: bracket entry
+sends refs; the dev "fill with bots" helper onboards each bot with its own
+Genesis starter + W1 bud (MockUSDC faucet) because founder lines are no longer
+fieldable. Demo mirror + `node test/demo-fielding.js`.
+
+**NN breeding (item 7).** Breeding.breed gives the foal the parents' kind
+(`KindMismatch` before any fee otherwise). research/nn-breeding.md
+(pre-registered, held-out 900-959): same-line foals certify W1 100 / 98.3 /
+96.7%, cross-line 98.3 / 100 / 98.3% (H1, H2 PASS); on chain 12/12 foal-rooted
+buds certify with 747/747 log lines equal to the twin. H3 FAIL (flag): foals
+(and starters) are no cheaper to raise through W1 than a random NN.
+test/BreedingNN.t.sol pins the contract's foal to the twin
+(`scripts/nn-foal-fixture.js`). UI breed modal + demo mirror.
+
+**Dailies (item 9).** `script/RegisterDailies.s.sol` (core
+`script/DailiesSetup.sol`): mazes, NN daily ghosts, `registerDaily` (default
+40 BYTES), trial-track wager ghosts on W1-W4. test/RegisterDailies.t.sol: the
+real deploy + registration, then Genesis starter -> W1 bud -> gated curriculum
+-> certified -> claimDaily paid 40 -> both wagers settle.
+
+**Runbooks (item 15).** Rehearsed DeployMainnet + RegisterWorlds +
+RegisterStarters + RegisterDailies on an EIP-170 anvil (30M blocks, stub CDT 18
+/ USDC 6): 399 txs, 400,167,820 gas; every runtime under 24,576. FOUND:
+RegisterWorlds needs `--gas-estimate-multiplier 115` on a 30M-gas chain (W2
+setTrialPool 22.4M gas, forge's 130% limit 32.8M > the block).
+
+**Sizes:** WagerEscrow 24,089 B (487 headroom; was 23,876), FieldGate 1,609,
+Breeding 3,672 (was 3,316). Unchanged: WorldCampaign 24,165, PocketGP 24,164,
+QRulesV1 23,930, BrainStore 23,510.
+
+**Verified** (default profile, sparse groups, final code): A-F 25 suites /
+122 tests (run as B / C / D / E-F after the 27-file A-F compile was
+OOM-killed twice by concurrent agents), G-Q 18 / 114, R-Z 36 / 285: 521
+passed, 0 failed; new suites WagerEscrowFielding 11, BreedingNN 6,
+RegisterDailies 2. DemoParity 9 + `node test/demo-parity.js` (all 8
+scenarios byte-exact; world maze 792 candidates byte-exact; no engine
+change). `node test/demo-fielding.js`, `node test/demo-wager.js`. Sims:
+CampaignPathSim PS_ROOT 1/2 (12 foal-rooted W1 paths, 747/747 lines equal
+to the twin).

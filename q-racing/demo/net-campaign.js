@@ -218,7 +218,8 @@ const DEMO_EXT = (() => {
   }
   function send(to, sel, types, args) {
     if (!B) return undefined;
-    let r;
+    let r = botSend(to, sel, types, args);
+    if (r !== undefined) { E.block++; save(); return r; }
     if (to === B.ADDR.usdc) {
       if (sel === SEL.approve) { E.allow[args[0]] = num(args[1]); r = { status: '0x1' }; }
       else if (sel === SEL.mint) { if (lc(args[0]) === lc(B.DEMO_ADDR)) E.usdc += num(args[1]); r = { status: '0x1' }; }
@@ -795,7 +796,7 @@ const DEMO_EXT = (() => {
         case WSEL.wcWorldMode: { const W = world(args[0]); const m = W ? W.mode.slice() : [0, 0, 0, false, 0, 0, 0, false, 0, 0, false, '0x', false, 0, false, 0]; m[11] = hexBytes(m[11]); return [m]; }
         case WSEL.wcWorldRules: return [1];
         case WSEL.wcBudInfo: {
-          const b = lc(args[0]) === lc(B.DEMO_ADDR) ? bud(num(args[1]), num(args[2])) : null;
+          const b = lc(args[0]) === lc(B.DEMO_ADDR) ? bud(num(args[1]), num(args[2])) : botBud(args[0], num(args[1]), num(args[2]));
           return [!!(b && b.exists), !!(b && b.certified), b ? b.races : 0, b ? b.trials : 0, budCarId(args[0], num(args[1]), num(args[2]))];
         }
         case WSEL.wcBudGeneration: return [((wcState().gen[num(args[1])] || {})[num(args[2])]) || 0];
@@ -1693,6 +1694,59 @@ const DEMO_EXT = (() => {
   const wePaidPlaces = (n) => (n >= 7 ? 3 : n >= 5 ? 2 : 1);
   const frozenTourCarId = (id, idx) => kec([['str', 'WE.tour'], ['u256', id], ['u256', idx]]);
   function tour(id) { const t = we().tours[num(id)]; if (!t) throw new Error('BadState'); return t; }
+  /// FieldGate.resolve (src/FieldGate.sol): the caller's OWN healthy pet
+  /// (ref = tokenId) or OWN bud (source << 248 | world << 8 | slot).
+  function weField(who, ref) {
+    ref = big(ref);
+    const src = Number(ref >> 248n);
+    if (src === 0) {
+      if (!isDemoWallet(who) || !B.isMyToken(ref)) throw new Error('NotYours');
+      if (B.tokenHealth(ref) !== 3) throw new Error('NotRaceReady');
+      return ref;
+    }
+    if (src > 2 || ((ref >> 40n) & ((1n << 208n) - 1n)) !== 0n) throw new Error('BadRef');
+    const w = Number((ref >> 8n) & 0xFFFFFFFFn), slot = Number(ref & 0xFFn);
+    let b;
+    if (src === 1) b = isDemoWallet(who) ? bud(w, slot) : botBud(who, w, slot);
+    else b = isDemoWallet(who) ? cbud(w, slot) : null;
+    if (!b || !b.exists) throw new Error('NoBud');
+    return src === 1 ? budCarId(who, w, slot) : ccCarId(who, w, slot);
+  }
+  // ---- dev-helper bots as real players (their own ledger; the UI's
+  // botBudRef): faucet + approvals are free, a Genesis starter is a bot pet
+  // (Genesis.mintStarter's op), budFromPet roots the bot's own W1 bud.
+  const STARTER_MINTED = '0x521400fce44e0fe74750afca4ab39da234f69b04e068aa6468d5905939509b20';
+  function bots() { const W = we(); return W.bots || (W.bots = { next: 0, pets: {}, buds: {} }); }
+  function botBud(who, w, slot) { const b = bots().buds[`${lc(who)}:${w}:${slot}`]; return b ? { exists: true, certified: false, races: 0, trials: 0 } : null; }
+  function botSend(to, sel, types, args) {
+    if (!CUR_FROM || isDemoWallet(CUR_FROM)) return undefined;
+    const A = B.ADDR, who = lc(CUR_FROM), BT = bots();
+    if (to === A.usdc && (sel === SEL.approve || sel === SEL.mint)) return { status: '0x1' };
+    if (to === A.genesis && sel === SEL.genMintStarter) {
+      const line = num(args[0]), l = starterLine(line);
+      if (line > 2) throw new Error('BadLine');
+      if (!l) throw new Error('LineNotSet');
+      const id = big(0xB0700000 + (++BT.next));
+      const seed = B.rnd32();
+      B.CHAIN.setBrainKind(id, l.kind, seed);
+      B.CHAIN.breedBrains(big(l.carId), big(l.carId), id, seed, GENESIS_MUTATE_PCT, 100);
+      persistBrain(id);
+      BT.pets[id.toString()] = who;
+      const log = { address: A.genesis, topics: [STARTER_MINTED, pad32(line), pad32(id), padAddr(who)] };
+      return { status: '0x1', logs: [log] };
+    }
+    if (to === A.worldCampaign && sel === WSEL.wcBudFromPet) {
+      const w = num(args[0]), slot = num(args[1]), pet = big(args[2]);
+      if (BT.pets[pet.toString()] !== who) throw new Error('NotYourPet');
+      if (!world(w) || !world(w).rootable) throw new Error('BadWorld');
+      if (slot >= WC_SLOTS) throw new Error('BadSlot');
+      const child = budCarId(who, w, slot);
+      budLike(pet, child, num(args[3]));
+      BT.buds[`${who}:${w}:${slot}`] = true;
+      return { status: '0x1' };
+    }
+    return undefined;
+  }
   function weResolve(worldId, trackId) {
     const wc = num(worldId) ? rw(worldId) : null;
     if (num(worldId) && !wc) throw new Error('NoWorld');
@@ -1804,9 +1858,9 @@ const DEMO_EXT = (() => {
         if (t.status !== 1) throw new Error('BadState');
         if (t.entrants.length >= t.max) throw new Error('TourFull');
         if (t.entered[lc(who)]) throw new Error('AlreadyEntered');
+        const car = weField(who, args[1]), frozen = frozenTourCarId(id, t.entrants.length);
         burnBytes(who, t.stake);
         t.entered[lc(who)] = true;
-        const car = big(args[1]), frozen = frozenTourCarId(id, t.entrants.length);
         if (B.isMyToken(car)) ensurePetBrain(car);
         const kind = B.CHAIN.getNNBrain(car).kind, seed = Number(kec([['u256', big(args[2])], ['u256', id], ['u256', t.entrants.length]]) & 0xFFFFFFFFn);
         B.CHAIN.setBrainKind(frozen, kind, seed);

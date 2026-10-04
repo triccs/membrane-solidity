@@ -4511,15 +4511,15 @@ async function openBreedModal(preset) {
     <div class="rewardLine"><span>Stud fee</span><b id="feeLine">—</b></div>
     <div id="breedCost" title="Flat anti-spam charge, paid in USDC to the q-racing Treasury exactly like the hatch fee."></div>
     <div id="kindWarn"></div>
-    <div class="sub" style="margin-top:6px">The foal inherits its parents' instincts at 40% and is born <b>unnamed</b> on the cooled training schedule: 0% race-ready at birth, by design.</div>
+    <div class="sub" id="foalNote" style="margin-top:6px">The foal inherits its parents' instincts at 40% and is born <b>unnamed</b> on the cooled training schedule: 0% race-ready at birth, by design.</div>
     <div class="modalBtns">
       <button class="btn ghost" id="mCancel">Cancel</button>
       <button class="btn mint" id="mBreed">Breed</button>
     </div>`);
-  // Breeding.breed crosses brains with engine.breedBrains, which requires the
-  // parents AND the foal to share a brain kind — and the foal is always born
-  // tabular (kind 0). So only two TABULAR parents can breed today; a Genesis
-  // starter (NN) cannot (it reverts "brain kind mismatch"). Pre-flight it.
+  // Breeding.breed crosses brains with engine.breedBrains: the foal takes the
+  // parents' brain KIND, so two parents of one kind breed (two tabular pets, or
+  // two neural Genesis-line pets); mixed kinds revert KindMismatch before any
+  // fee (audit fix 2026-10-03, research/nn-breeding.md). Pre-flight it.
   const kinds = {};
   const kindOf = async (id) => {
     if (kinds[id] === undefined) { try { kinds[id] = (await RPC.call(ENGINE_A(), SEL.brainKind, ['uint256'], [id], ['uint8']))[0]; } catch (e) { kinds[id] = 0; } }
@@ -4530,9 +4530,12 @@ async function openBreedModal(preset) {
     const isMine = mine.includes(stud);
     $('feeLine').textContent = stud === dam ? 'pick two different pets' : (isMine ? '0 (your own stud)' : `${fmtBytes(studFees[stud] || 0n)} 🪙`);
     const [ks, kd] = [await kindOf(stud), await kindOf(dam)];
-    const nn = ks !== 0 || kd !== 0;
-    $('kindWarn').innerHTML = nn ? `<div class="sub" style="border-left:3px solid var(--coral);padding-left:10px;margin-top:8px"><b style="color:var(--coral)">Can't cross these brains.</b> ${ks !== 0 ? 'The stud' : 'The dam'} has a neural brain (a Genesis starter line). Breeding crosses tabular brains only today; raise an NN line by <b>budding it into worlds</b> instead.</div>` : '';
-    $('mBreed').disabled = stud === dam || nn;
+    const mixed = ks !== kd, nn = !mixed && ks !== 0;
+    $('kindWarn').innerHTML = mixed ? `<div class="sub" style="border-left:3px solid var(--coral);padding-left:10px;margin-top:8px"><b style="color:var(--coral)">Can't cross these brains.</b> ${ks !== 0 ? 'The stud' : 'The dam'} has a neural brain (a Genesis line) and the other a tabular one. Pick two neural parents or two tabular parents.</div>` : '';
+    $('foalNote').innerHTML = nn
+      ? 'A <b>neural foal</b>: it takes whole neurons from either parent (15% mutation) and its duel instincts at 40%. Born <b>unnamed</b>. Raise it by <b>budding it into World 1</b>, like a starter.'
+      : "The foal inherits its parents' instincts at 40% and is born <b>unnamed</b> on the cooled training schedule: 0% race-ready at birth, by design.";
+    $('mBreed').disabled = stud === dam || mixed;
   };
   $('damSel').onchange = updateFee; $('studSel').onchange = updateFee; updateFee();
   fillUsdcCost('breedCost', BREEDING(), breedUsdc, 'Breeding fee');

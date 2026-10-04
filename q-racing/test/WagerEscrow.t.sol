@@ -11,6 +11,7 @@ import {MockCDT} from "../src/MockCDT.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {TrackData} from "../script/TrackData.sol";
 import {WagerEscrow, IWorkshopPublisher, IWorldRegistryView} from "../src/WagerEscrow.sol";
+import {OpenFieldGate} from "./OpenFieldGate.sol";
 
 /// Minimal Workshop.publisherOf stand-in — lets each test control which trackId
 /// has a creator (published) vs is base/protocol content (creatorless). Same ABI
@@ -73,7 +74,7 @@ contract WagerEscrowTest is Test {
         token = new Bytes(address(this));
         pub = new MockPublisher();
         reg = new MockWorldReg();
-        escrow = new WagerEscrow(engine, token, IWorkshopPublisher(address(pub)), IWorldRegistryView(address(reg)));
+        escrow = new WagerEscrow(engine, token, IWorkshopPublisher(address(pub)), IWorldRegistryView(address(reg)), new OpenFieldGate());
 
         engine.setCaller(address(wc), true);
         engine.setCaller(address(escrow), true);
@@ -166,11 +167,14 @@ contract WagerEscrowTest is Test {
     }
 
     // ================================================== freeze invariant
-    /// The raced brain is the frozen CLONE snapshotted at accept, not the live
-    /// car. Proof: after accept we WIPE the proposer's original strong brain to
+    /// The raced brain is the frozen CLONE (the proposer's snapshotted at
+    /// propose, the acceptor's at accept — 2026-10-03), not the live car.
+    /// Proof: after accept we WIPE the proposer's original strong brain to
     /// empty; the clone still wins, so settle raced the snapshot, not the
     /// mutated original. This is WorldLoops' load-bearing lesson (seed hiding
-    /// alone is insufficient) carried over.
+    /// alone is insufficient) carried over. (Fielding authority — whose car
+    /// may be fielded — is test/WagerEscrowFielding.t.sol; this suite uses the
+    /// OpenFieldGate test double.)
     function test_freeze_clone_races_snapshot_not_mutated_original() public {
         token.mint(alice, 1000);
         token.mint(bob, 1000);

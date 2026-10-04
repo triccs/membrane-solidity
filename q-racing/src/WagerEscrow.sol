@@ -4,6 +4,7 @@ pragma solidity ^0.8.26;
 import {QRaceEngine} from "./QRaceEngine.sol";
 import {TrackManager} from "./TrackManager.sol";
 import {Bytes} from "./Bytes.sol";
+import {IFieldGate} from "./FieldGate.sol";
 
 /// Provenance reader on Workshop (src/Workshop.sol:296) — resolves the
 /// race/track creator for the rake split. `found == false` for a base/protocol
@@ -81,14 +82,25 @@ interface IWorldRulesView {
 ///   3. BRAIN-FREEZE via a commit-scoped CLONE. WorldLoops proved SEED HIDING
 ///      ALONE IS INSUFFICIENT (research/q-racing seed hardening): a public,
 ///      trainable brain lets a player re-simulate and re-train toward a winning
-///      seed once it is known. So at accept/entry each party's brain is
-///      SNAPSHOTTED into a frozen clone carId (breedBrains(car,car,clone,seed,0,
-///      100) — the exact-copy idiom, WorldLoops.sol:288) and the CLONE races at
-///      settle. The clone is a distinct carId no one trains, so once the seed is
-///      public the raced brain can no longer be ground. The tournament uses the
-///      same freeze; its bracket matches are seeded by each round's future
-///      blockhash (nobody can steer them), so per-entrant secrets add no
-///      security there and are deliberately omitted.
+///      seed once it is known. So the moment a party FIELDS a brain (propose /
+///      accept / entry) it is SNAPSHOTTED into a frozen clone carId
+///      (breedBrains(car,car,clone,seed,0,100) — the exact-copy idiom,
+///      WorldLoops.sol:288) and the CLONE races at settle. The clone is a
+///      distinct carId no one trains, so once the seed is public the raced brain
+///      can no longer be ground. Every freeze precedes the seed block (fixed at
+///      accept / start), so the seed is unknowable to both parties when their
+///      brains freeze. The tournament uses the same freeze; its bracket matches
+///      are seeded by each round's future blockhash (nobody can steer them), so
+///      per-entrant secrets add no security there and are deliberately omitted.
+///   4. FIELDING AUTHORITY (audit fix 2026-10-03, src/FieldGate.sol): the
+///      `field` argument of propose / accept / enterTournament is a FieldGate
+///      ref — the caller's own HEALTHY PetNFT pet, or one of the caller's own
+///      WorldCampaign / CommunityCampaign buds — resolved against msg.sender
+///      at the freeze (_freeze); a refused ref reverts the whole call.
+///      Founder lines, ghosts, scripted cars, retired studs and other
+///      wallets' brains are refused. The proposer is frozen AT PROPOSE (it
+///      was fielded then; a later retirement, sale or re-train of the source
+///      cannot reach the pot).
 ///
 /// ── Mode-aware outcome ─────────────────────────────────────────────────────
 ///         The content committed at propose is a full ModeSpec (the L2 tables —
@@ -137,6 +149,9 @@ contract WagerEscrow {
     Bytes public immutable token;
     IWorkshopPublisher public immutable workshop;
     IWorldRegistryView public immutable registry;
+    /// Who may field which brain (src/FieldGate.sol). Immutable: no one can
+    /// widen fielding after deploy.
+    IFieldGate public immutable gate;
 
     address public owner;
     uint16 public rakeBps;
@@ -323,12 +338,14 @@ contract WagerEscrow {
         QRaceEngine _engine,
         Bytes _token,
         IWorkshopPublisher _workshop,
-        IWorldRegistryView _registry
+        IWorldRegistryView _registry,
+        IFieldGate _gate
     ) {
         engine = _engine;
         token = _token;
         workshop = _workshop;
         registry = _registry;
+        gate = _gate;
         owner = msg.sender;
         rakeBps = DEFAULT_RAKE_BPS;
     }
@@ -373,11 +390,13 @@ contract WagerEscrow {
     function tournamentCount() external view returns (uint256) { return tournaments.length; }
 
     // ============================================================= 1v1
-    /// PROPOSE a wager. Burns the proposer's stake into escrow, commits the exact
-    /// content/mode (immutable once accepted), snapshots the raked creators, and
-    /// fixes the proposer's seed-secret commitment. Does NOT race. `opponent`==0
-    /// opens the wager to anyone; otherwise only that address may accept.
-    function propose(Content calldata c, uint256 stake, address opponent, uint256 car, bytes32 commit)
+    /// PROPOSE a wager fielding `field` (a FieldGate ref: the caller's own
+    /// healthy pet or own bud). Burns the proposer's stake into escrow, commits
+    /// the exact content/mode (immutable once accepted), snapshots the raked
+    /// creators, FREEZES the proposer's brain into its clone, and fixes the
+    /// proposer's seed-secret commitment. Does NOT race. `opponent`==0 opens the
+    /// wager to anyone; otherwise only that address may accept.
+    function propose(Content calldata c, uint256 stake, address opponent, uint256 field, bytes32 commit)
         external
         nonReentrant
         returns (uint256 id)
@@ -393,7 +412,6 @@ contract WagerEscrow {
         w.proposer = msg.sender;
         w.opponent = opponent;
         w.stake = stake;
-        w.carA = car;
         w.openedAt = uint64(block.number);
         w.status = Status.Open;
         w.commitA = commit;
@@ -401,15 +419,19 @@ contract WagerEscrow {
         w.rules = _rulesOf(c.worldId);
         w.content = c;
         _applyVenue(w.content);
+        // Freeze the proposer's brain now (fielded = frozen). The seed block is
+        // fixed only at accept, so it is unknowable here.
+        w.carA = _freeze(field, frozenCarId(id, 0), commit, w.rules);
 
         emit Proposed(id, msg.sender, opponent, stake, c.trackId, c.worldId);
     }
 
-    /// ACCEPT an open wager fielding `car`. Burns the matching stake, snapshots
-    /// BOTH brains into frozen clones (the load-bearing freeze), fixes a future
-    /// seed block, and locks in the acceptor's seed-secret commitment. Does NOT
-    /// race.
-    function accept(uint256 id, uint256 car, bytes32 commit) external nonReentrant {
+    /// ACCEPT an open wager fielding `field` (a FieldGate ref, as propose).
+    /// Burns the matching stake, freezes the acceptor's brain into its clone
+    /// (the load-bearing freeze; the proposer's froze at propose), fixes a
+    /// future seed block, and locks in the acceptor's seed-secret commitment.
+    /// Does NOT race.
+    function accept(uint256 id, uint256 field, bytes32 commit) external nonReentrant {
         Wager storage w = wagers[id];
         if (w.status != Status.Open) revert BadState();
         if (msg.sender == w.proposer) revert SelfPlay();
@@ -417,19 +439,16 @@ contract WagerEscrow {
 
         token.burn(msg.sender, w.stake);
         w.acceptor = msg.sender;
-        w.carB = car;
         w.commitB = commit;
         w.targetBlock = uint64(block.number) + SETTLE_DELAY;
         w.status = Status.Locked;
 
-        // Freeze BOTH brains into commit-scoped clones. The seed block is not yet
-        // mined, so freezing here fixes what races before the seed can be known.
-        uint256 fA = frozenCarId(id, 0);
+        // The seed block is not yet mined, so freezing here fixes what races
+        // before the seed can be known.
         uint256 fB = frozenCarId(id, 1);
-        _clone(w.carA, fA, commit, w.rules);
-        _clone(w.carB, fB, bytes32(uint256(commit) ^ 1), w.rules);
+        w.carB = _freeze(field, fB, commit, w.rules);
 
-        emit Accepted(id, msg.sender, w.targetBlock, fA, fB);
+        emit Accepted(id, msg.sender, w.targetBlock, frozenCarId(id, 0), fB);
     }
 
     /// REVEAL the seed secret bound at propose/accept. Either party may reveal,
@@ -602,10 +621,11 @@ contract WagerEscrow {
         emit TourCreated(id, msg.sender, stake, maxEntrants, c.trackId, c.worldId);
     }
 
-    /// Enter a tournament fielding `car`. Burns the entry stake into the pot and
-    /// freezes the brain into a per-entry clone (the same freeze invariant). One
-    /// entry per wallet.
-    function enterTournament(uint256 id, uint256 car, bytes32 commit) external nonReentrant {
+    /// Enter a tournament fielding `field` (a FieldGate ref: the caller's own
+    /// healthy pet or own bud). Burns the entry stake into the pot and freezes
+    /// the brain into a per-entry clone (the same freeze invariant). One entry
+    /// per wallet.
+    function enterTournament(uint256 id, uint256 field, bytes32 commit) external nonReentrant {
         Tournament storage t = tournaments[id];
         if (t.status != Status.Open) revert BadState();
         Entrant[] storage es = tourEntrants[id];
@@ -616,7 +636,7 @@ contract WagerEscrow {
         tourEntered[id][msg.sender] = true;
 
         uint256 frozen = frozenTourCarId(id, es.length);
-        _clone(car, frozen, keccak256(abi.encodePacked(commit, id, es.length)), t.rules);
+        uint256 car = _freeze(field, frozen, keccak256(abi.encodePacked(commit, id, es.length)), t.rules);
         es.push(Entrant({player: msg.sender, car: car, frozen: frozen, commit: commit}));
 
         emit TourEntered(id, msg.sender, car, frozen);
@@ -808,11 +828,15 @@ contract WagerEscrow {
         return uint256(keccak256(abi.encodePacked("WE.tour", id, idx)));
     }
 
-    /// Exact-copy clone (mutatePct=0, inheritPct=100) — WorldLoops.sol:287-288.
-    /// RULES PIN: the (fresh, per-pot) clone is first bound to the content
-    /// world's rules version `v` (no-op for v1), so the race runs that version
-    /// and the clone is the only brain it could ever write.
-    function _clone(uint256 src, uint256 dst, bytes32 salt, uint16 v) internal {
+    /// FIELD + FREEZE: resolve the caller's `field` ref through the FieldGate
+    /// (reverts for anything the caller does not own / may not field — the
+    /// whole call, burn included, unwinds), then exact-copy clone the resolved
+    /// brain (mutatePct=0, inheritPct=100) — WorldLoops.sol:287-288. RULES PIN:
+    /// the (fresh, per-pot) clone is first bound to the content world's rules
+    /// version `v` (no-op for v1), so the race runs that version and the clone
+    /// is the only brain it could ever write. Returns the fielded carId.
+    function _freeze(uint256 field, uint256 dst, bytes32 salt, uint16 v) internal returns (uint256 src) {
+        src = gate.resolve(msg.sender, field);
         if (v > 1) engine.bindRules(dst, v);
         uint8 kind = engine.brainKind(src);
         uint32 cloneSeed = uint32(uint256(salt));

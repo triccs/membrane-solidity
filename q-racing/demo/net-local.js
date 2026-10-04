@@ -1743,9 +1743,10 @@ const RPC = (() => {
         if (!isMyToken(dam)) throw new Error('not your dam');
         const studBrain = tokenBrain(stud), damBrain = tokenBrain(dam);
         if (!studBrain || !damBrain) throw new Error('missing parent');
-        // engine.breedBrains: parents + foal must share a kind; the foal is born
-        // tabular, so an NN parent (a Genesis starter) reverts on chain too.
-        if (CHAIN.getNNBrain(BigInt(stud)).kind !== 0 || CHAIN.getNNBrain(BigInt(dam)).kind !== 0) throw new Error('brain kind mismatch');
+        // Breeding.breed: the foal takes the parents' brain KIND (audit fix
+        // 2026-10-03); mixed kinds revert KindMismatch before any fee.
+        const kind = CHAIN.getNNBrain(BigInt(stud)).kind;
+        if (kind !== CHAIN.getNNBrain(BigInt(dam)).kind) throw new Error('KindMismatch');
         // stud fee (BYTES) — only when the stud is someone else's (bot) pet
         if (!isMyToken(stud)) {
           const fee = S.stable.studs[stud] ? S.stable.studs[stud].feeBytes : (S.stable.fee[stud] || 0);
@@ -1769,8 +1770,17 @@ const RPC = (() => {
         S.stable.pets[dam] = damSnap;
         if (S.stable.pets[stud]) S.stable.pets[stud].retired = true;   // self-stud: your stud retires too
         const childId = ++S.stable.nextId;
-        const childBrain = ENGINE.breedBrains(studBrain, damBrain, rnd32(), MUTATE_PCT, 40);
+        const childSeed = rnd32();
+        const childBrain = kind !== 0 ? ENGINE.newBrain() : ENGINE.breedBrains(studBrain, damBrain, childSeed, MUTATE_PCT, 40);
         resetToBredChild(childId, childBrain, stud, dam, childGen);
+        S.graduated = false;   // only Genesis starters are born graduated (PocketGP.initBredPet)
+        if (kind !== 0) {
+          // NN foal on the chain core: setBrainKind(foal, kind, seed) +
+          // breedBrains(stud, dam, foal, seed, 15, 40) — Breeding.breed's op
+          CHAIN.setBrainKind(BigInt(childId), kind, childSeed >>> 0);
+          CHAIN.breedBrains(BigInt(stud), BigInt(dam), BigInt(childId), childSeed >>> 0, MUTATE_PCT, 40);
+          if (typeof DEMO_EXT !== 'undefined') DEMO_EXT._.persistBrain(childId);
+        }
         break;
       }
       default: throw new Error('demo: unknown send selector ' + selector);
@@ -1866,7 +1876,7 @@ const RPC = (() => {
   // uses — the UI only ever sees init/call/send/rpc/from/addr).
   const BRIDGE = {
     get S() { return S; }, CHAIN, DEMO_ADDR, ADDR, nowSec, dayIndex, save, rnd32,
-    isMyToken: (id) => isMyToken(id), tokenBrain: (id) => tokenBrain(id),
+    isMyToken: (id) => isMyToken(id), tokenBrain: (id) => tokenBrain(id), tokenHealth: (id) => tokenHealth(id),
     tokenName: (id) => { const p = tokenPet(id); return (p && p.name) || ''; },
     hatchToken, activeToken: () => S.activeToken,
     workshop: () => S.workshop, wsChainTrack: (idx) => wsChainTrack(idx),
