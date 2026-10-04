@@ -257,7 +257,7 @@ contract RegisterWorldsTest is Test {
     function test_build_registers_delivery_world_and_loops_wiring() public {
         WorldBuilder.BuildResult memory r = WorldBuilder.build(tm, wc);
 
-        // ---- World 5 "Delivery": DSLOW + DFAST flow lessons, not rootable ----
+        // ---- World 5 "Delivery": DSLOW, DLANE, DTRIAL flow lessons, not rootable ----
         (
             uint256[] memory rungs5,
             uint256 trialTrack5,
@@ -267,9 +267,10 @@ contract RegisterWorldsTest is Test {
             uint16 trialDnf5,
             uint16 trialMaxTicks5
         ) = wc.worldInfo(r.world5Id);
-        assertEq(rungs5.length, 2, "world5 rungs: DSLOW, DLANE");
+        assertEq(rungs5.length, 3, "world5 rungs: DSLOW, DLANE, DTRIAL");
         assertEq(rungs5[0], r.w5Rungs[0]);
         assertEq(rungs5[1], r.w5Rungs[1]);
+        assertEq(rungs5[2], r.w5Rungs[2]);
         assertFalse(rootable5, "world5 not rootable");
         assertTrue(live5, "world5 live");
         assertEq(trialBarX10_5, 10, "legacy bar (unused: the pooled Trial is armed)");
@@ -316,11 +317,12 @@ contract RegisterWorldsTest is Test {
         assertEq(tlen, 16, "W5 pooled Trial size");
         assertEq(tmult, WorldBuilder.W5_MIN_DELIVERIES, "W5 per-race delivery minimum (Trial)");
         assertEq(tneed, WorldBuilder.W5_TRIAL_NEED, "W5 Trial need");
-        bytes32[2] memory pin5 = [
+        bytes32[3] memory pin5 = [
             bytes32(0xd8d42eeaf262dadd345f7a1f1f458f87306fbcb02110c6e02c3785f573c72dcc),
-            0x8a50105584ea945e07a9c9621e6863904a492f90a3aba2beba5736609cf14c10
+            0x8a50105584ea945e07a9c9621e6863904a492f90a3aba2beba5736609cf14c10,
+            0xdbe00d31e8286a8cf826d47b1e54ce9180c1184e0304dabaab38eb8ab0a30be6
         ];
-        for (uint256 i; i < 2; i++) {
+        for (uint256 i; i < 3; i++) {
             uint256[] memory pool = wc.probePoolOf(r.world5Id, i);
             assertEq(pool.length, 8);
             _checkEventPool(pool, rungs5);

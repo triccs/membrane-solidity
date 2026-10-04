@@ -8,7 +8,8 @@ campaign goes live.
 
 Rehearsed end to end on an EIP-170-enforcing anvil (stub CDT 18 dec, stub
 USDC 6 dec) on 2026-10-03, and again on 2026-10-04 on the merged tree
-(verb-learning + W5 / W6 flow + audit fixes: 405 txs, 416.7M gas, every
+(verb-learning + W5 / W6 flow + audit fixes: 405 txs, 416.7M gas; after the
+w5w6-flow-v2 merge 414 txs, 429.5M gas, every
 runtime under 24,576); gas, sizes and the post-deploy checks are in
 docs/MAINNET_DEPLOY_RUNBOOK.md (§1, §3). One key does everything below: the
 deployer IS the owner (no transferOwnership on the stack).
@@ -42,8 +43,9 @@ deployer IS the owner (no transferOwnership on the stack).
    W2 SPEED, W3 / W4 promoted kind-3 verb worlds, W5 Delivery), the three
    8-pet venues + their write-once escrow presets, and W6 Farm
    (ContentBuilder.buildFarm(tm, wc, world1Id)). W5 / W6 are on the W1 flow
-   convention since 2026-10-03 (campaign-trials.md §23-§24): W5 = FlowTracks
-   DSLOW + DLANE lessons, the EVENT_COUNT gate with >= 1 delivery per probe
+   convention since 2026-10-03 (campaign-trials.md §23-§25): W5 = FlowTracks
+   DSLOW, DLANE, DTRIAL lessons (the §23.2 pick rule's pick, shipped
+   2026-10-04, §25; three 8-draw probe pools), the EVENT_COUNT gate with >= 1 delivery per probe
    race, a 16-draw POOLED EVENT_COUNT Trial (`setTrialPool(w5, draws, 1,
    6)`), sources W1, retention 1 in 8 + 8 retain draws; W6 = the FFIELD
    lesson, >= 2 harvests per probe race, a 16-draw pooled FTRIAL Trial
@@ -490,7 +492,7 @@ probe; W2 98-99% of W1-certified buds.
 Hard facts for ops:
 - setCurriculum / setTrialPool / setBrainSpec are SET-ONCE per world; a
   world's gate cannot be retuned — register a new world instead.
-- Per-call gas (research/campaign-trials.md §25.6, 2026-10-04, on chain,
+- Per-call gas (research/campaign-trials.md §26.6, 2026-10-04, on chain,
   NN buds on the product path; 9,101 calls over calibration + held-out seeds
   and the twin-predicted worst paths). Budget: 24M per player transaction.
 

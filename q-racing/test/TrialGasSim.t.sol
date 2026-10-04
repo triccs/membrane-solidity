@@ -4,7 +4,7 @@ pragma solidity ^0.8.26;
 // TRIAL GAS SIM — research harness (sims profile). Per-race gas of the
 // campaign's eval / training races as a function of the tick budget, kind 2 vs
 // kind 3, on the shipped world content (lane w4-trial-gas, research/campaign-
-// trials.md §25). Engine-direct races on the deployed WorldBuilder content:
+// trials.md §26). Engine-direct races on the deployed WorldBuilder content:
 //   PROF|world|kind|mode|maxTicks|ticks|fin|gas
 // mode: E = eval (eps 4, the Trial's nerves), G = greedy (probe nerves),
 //       T = training (the world's train cfg; kind 3 under the world's mask).

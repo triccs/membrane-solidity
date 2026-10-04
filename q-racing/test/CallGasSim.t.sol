@@ -2,7 +2,7 @@
 pragma solidity ^0.8.26;
 
 // CALL GAS SIM — research harness (sims profile, lane w4-trial-gas,
-// research/campaign-trials.md §25): per-TRANSACTION gas of every player call
+// research/campaign-trials.md §26): per-TRANSACTION gas of every player call
 // on the REAL stack (StackHarness = DeployStack + RegisterWorlds + the
 // starters + RegisterDailies), with CERTIFIED NN brains: the shipped daily
 // ghosts (script/data/daily-ghosts.json — a certified bud of each world, kind 2

@@ -366,7 +366,7 @@ library QRaceRunner {
         {
             bytes memory tiles = s.trk.tiles;
             uint256 tn = tiles.length;
-            // GAS (lane w4-trial-gas, research/campaign-trials.md §25.6): the
+            // GAS (lane w4-trial-gas, research/campaign-trials.md §26.6): the
             // byte loops (one class scan + one per overlay) are TileScan's
             // word-at-a-time scans — bit-identical flags and overlays
             // (test/TileScan.t.sol), ~1-2k gas each instead of ~140-320k a race.

@@ -5,7 +5,7 @@ import {TileTable} from "./TileTable.sol";
 
 /// @title TileScan — word-at-a-time tile-class scans for the race prologue
 /// @notice GAS ONLY (lane w4-trial-gas, 2026-10-04, research/campaign-trials.md
-///         §25.6): every race's setup scanned the whole grid byte by byte
+///         §26.6): every race's setup scanned the whole grid byte by byte
 ///         (bounds-checked `tiles[i]` + three row calls) to find the crate /
 ///         plot / item classes, then again to seed the crate and item overlays —
 ///         measured ~140-320k gas per race on a 504-cell track, about half of a

@@ -1148,7 +1148,7 @@ before WorldDailyMaze.
 **Flags.** See campaign-trials.md §21. The headline items:
 - W2 Trial-family transfer is 9/16 (east-side boost).
 - W3 / W4 certification is 59-92% per line.
-- The W4 Trial costs 25.4M gas. **Closed 2026-10-04** (campaign-trials.md §25.6: <= 19.1M).
+- The W4 Trial costs 25.4M gas. **Closed 2026-10-04** (campaign-trials.md §26.6: <= 19.1M).
 - W5 / W6 run without retention, and W5's balanced line certifies 65%.
 - Ghost band misses in W3, W4, W5 and W6.
 
@@ -1273,7 +1273,8 @@ seeds 0-39, confirmed on held-out 300-339 and a fresh population 600-639.
 
 ## 2026-10-03 lane w5w6-flow: W5 / W6 on the W1 flow convention (campaign-trials.md §23-§24)
 
-- **W5.** FlowTracks DSLOW + DLANE lessons (kinds 22 / 23), pooled DTRIAL
+- **W5.** FlowTracks DSLOW + DLANE lessons (kinds 22 / 23) — superseded
+  2026-10-04 by DSLOW, DLANE, DTRIAL (the §23.2 rule's pick, §25) — pooled DTRIAL
   Trial (kind 24, >= 1 delivery in 6 of 8), probes >= 1 delivery. W1 sources,
   retention 1 in 8 + 8 retain draws.
 - **W6.** FlowTracks FFIELD lesson "fe5" (kind 25), pooled FTRIAL Trial "ft6"
@@ -1427,7 +1428,53 @@ log lines identical to the lane's chain logs, with gas within 4 per call.
   pre-flow W5. The flow W5 certifies 95-100% per line (§24.2), so it is
   superseded.
 
-## 2026-10-04 — lane w4-trial-gas: every player call under 24M (campaign-trials.md §25)
+## 2026-10-04 lane w5w6-flow-v2: W5 pick-rule correction (campaign-trials.md §25)
+
+- **W5 rungs are DSLOW, DLANE, DTRIAL** (the §23.2 rule's pick; the first
+  lane shipped DSLOW, DLANE without a reason). `WorldBuilder._buildW5` builds
+  three rungs and three 8-draw probe pools; the pooled DTRIAL Trial is
+  unchanged (16 draws, tile-distinct from all three rungs).
+- **Held-out:** K1 FAIL (72.5 / 67.5 / 79.5%), K2 FAIL (KEEP 74 / 93 / 71%,
+  fresh W1 55 / 89 / 55%), K3 FAIL on the DSLOW and DTRIAL-lesson driller
+  arms (3.6%, 4.2%). Chain (PS_WORLDS 17, seed 700) log-identical on every
+  line; a graduating DTRIAL-lesson probe costs up to 29.27M gas.
+- **Also:** FarmWorld.t.sol pins HARVEST WORK DONE (solo finish, whole-field
+  requirement, shared-field asymmetry); WorldCampaign's pooled-Trial `ok`
+  checks `pool.length != 0` again (24,167 B); demo/campaign-data.js
+  regenerated.
+
+## 2026-10-04 — integration: w5w6-flow-v2 (W5 pick-rule correction)
+
+Merged lane/w5w6-flow-v2 (47a68f0e) into claude/nice-fermat-qh18kf on top of
+the earlier 2026-10-04 integration (bcbb737a). verb-learning and audit-fixes
+were already merged at their stated heads.
+- **Conflicts:** campaign-trials.md, DEV-NOTES.md, campaign-launch-runbook.md,
+  WorldBuilder.sol and RegisterWorlds.s.sol (comments only). The lane's s24
+  is now campaign-trials §25, and its s22 / s23 references became §23 / §24.
+  The same renumbering was applied to the lines that merged cleanly
+  (coop-farming.md, w5-delivery-world.md, FarmWorld.t.sol, the WorldBuilder
+  struct comment, and the §23.4 / §24 table and deviation lines). The launch
+  runbook keeps the merged deploy sequence, with the W5 rung list updated to
+  DSLOW, DLANE, DTRIAL. §0 gets a glance line, and §25.9 records the
+  integration.
+- **No code breakage:** nothing else hard-codes W5's rung count. RegisterDailies,
+  StackHarness and the wager fixtures draw W5 dailies from the family, not
+  from the rungs.
+- **Verified:** default suite in 19 sparse groups, 80 suites / 530 tests, 0
+  failed; DemoParity then `node test/demo-parity.js`, all 8 scenarios
+  byte-exact, world maze 792 byte-exact; `node test/demo-wager.js` and
+  `demo-fielding.js` pass; sims: every *Sim.t.sol compiles,
+  WagerHouseEdgeSim 2 / 2, CampaignPathSim W1 -> W5 (seed 700, 3 lines)
+  log-identical to the lane's chain logs; sizes all < 24,576 (WorldCampaign
+  24,167 tightest); EIP-170 anvil rehearsal 414 txs / 429.5M gas, 0 failed
+  (docs/MAINNET_DEPLOY_RUNBOOK.md updated); demo/campaign-data.js re-dump
+  identical.
+- **Flags carried:** campaign-trials §25.7 flags 10-13. Flag 10 asks whether
+  to revert to DSLOW, DLANE, which would be an owner override of §23.2.
+  Flag 12: a W5 probe takes 29.27M gas, within 0.73M of a 30M block. The
+  W5 / W6 daily ghosts are still stale.
+
+## 2026-10-04 — lane w4-trial-gas: every player call under 24M (campaign-trials.md §26)
 
 - Gas only, no protocol change: QBrainLib's kind-2/3/4 MLP forward passes
   share one unrolled assembly kernel (kind-3 forward 84k -> ~17k gas), and

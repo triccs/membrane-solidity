@@ -2,7 +2,7 @@
 pragma solidity ^0.8.26;
 
 // RACE-PROLOGUE PIN (lane w4-trial-gas, 2026-10-04, research/campaign-trials.md
-// §25.6): the race setup's tile-class scans (TileScan) and QBrainLib.loadWords'
+// §26.6): the race setup's tile-class scans (TileScan) and QBrainLib.loadWords'
 // unrolled int16 path are GAS-ONLY rewrites. The pre-change byte loops are kept
 // VERBATIM below (Ref) and the shipped code must equal them bit for bit: the
 // three class flags, the crate / item overlays (every byte, padding included,
@@ -14,7 +14,7 @@ import {QBrainLib} from "../src/QBrainLib.sol";
 import "../src/QRaceBase.sol";
 
 library Ref {
-    /// QRaceRunner._build's class scan before §25.6, verbatim (carry armed)
+    /// QRaceRunner._build's class scan before §26.6, verbatim (carry armed)
     function classes(bytes memory tiles) internal pure returns (uint256 f) {
         uint256 tn = tiles.length;
         bool hasCrate;
@@ -47,7 +47,7 @@ library Ref {
         }
     }
 
-    /// QBrainLib.loadWords before §25.6, verbatim (the generic lane loop)
+    /// QBrainLib.loadWords before §26.6, verbatim (the generic lane loop)
     function loadWords(uint256[] memory w, uint8 kind) internal pure returns (int256[] memory m) {
         (uint256 nParams, uint256 nWords) = QBrainLib.paramsOf(kind);
         require(w.length == nWords, "brain uninit");

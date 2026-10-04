@@ -2,7 +2,7 @@
 pragma solidity ^0.8.26;
 
 // FORWARD KERNEL PIN (lane w4-trial-gas, 2026-10-04, research/campaign-trials.md
-// §25): QBrainLib's MLP forward passes (kinds 2 / 3 / 4) now share ONE unrolled
+// §26): QBrainLib's MLP forward passes (kinds 2 / 3 / 4) now share ONE unrolled
 // assembly kernel. The pre-change kernels are kept VERBATIM below (RefKernels:
 // the kind-2 assembly loop and the kind-3 / kind-4 plain-Solidity references,
 // constants inlined) and the shipped kernel must equal them bit for bit — every

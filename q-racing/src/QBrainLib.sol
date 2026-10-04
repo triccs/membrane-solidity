@@ -316,7 +316,7 @@ library QBrainLib {
             let extByte := sub(div(laneBits, 8), 1)
             let src := add(w, 0x20)
             let i := 0
-            // GAS (lane w4-trial-gas, research/campaign-trials.md §25.6): int16
+            // GAS (lane w4-trial-gas, research/campaign-trials.md §26.6): int16
             // lanes (kinds 2/3/4) unpack every FULL word with constant shifts
             // (~150k -> ~25k gas a race for a kind-2 brain); the tail word and
             // kind 1's int8 lanes take the generic loop below. Same lanes, same
@@ -558,7 +558,7 @@ library QBrainLib {
     /// the kind-3 offsets/stride. Identical Q8.8 math — b1 add, active-column
     /// W1 rows, leaky ReLU 1/8 (sdiv: truncation toward zero), then per-action
     /// q = b2 + (W2col . h) >> 15.
-    /// GAS (2026-10-04, lane w4-trial-gas, research/campaign-trials.md §25):
+    /// GAS (2026-10-04, lane w4-trial-gas, research/campaign-trials.md §26):
     /// this was a plain-Solidity reference kernel (bounds-checked loops,
     /// ~84k gas per call, ~2/3 of a kind-3 tick); the shared assembly kernel
     /// is ~17k and BIT-IDENTICAL (test/ForwardKernel.t.sol pins q and h

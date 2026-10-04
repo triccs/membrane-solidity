@@ -39,9 +39,10 @@ pragma solidity ^0.8.26;
     World 5 "Delivery" (NOT rootable — the CARRY-verb EVENT_COUNT world, W1
     sources only, lineage retention armed; rebuilt 2026-10-03 on the W1 FLOW
     convention, research/campaign-trials.md s23):
-        rungs  = FlowTracks DSLOW then DLANE lessons: a lead-in, an item and a
-                 deposit on the HEAD of one lane of a fast/road junction (slow
-                 lanes / either lane), maybe a jog; "take the lit lane"
+        rungs  = FlowTracks DSLOW, DLANE, DTRIAL lessons: a lead-in, an item
+                 and a deposit on the HEAD of one lane of a fast/road junction
+                 (slow lanes / either lane), maybe a jog; the DTRIAL lesson adds
+                 an unlit W1 junction (s25 pick rule); "take the lit lane"
         probes = 8 fresh draws per rung, the shared gate, >= 1 delivery a race
         trial  = 16 pooled DTRIAL draws (an item junction, a deposit junction,
                  one unlit W1 junction, 1-2 jogs), >= 1 delivery in 6 of 8
@@ -190,6 +191,7 @@ contract RegisterWorlds is Script {
         console.log("== world 5 (Delivery) tracks ==");
         console.log("  DSLOW lesson (flow) ", r.w5Rungs[0]);
         console.log("  DLANE lesson (flow) ", r.w5Rungs[1]);
+        console.log("  DTRIAL lesson (flow)", r.w5Rungs[2]);
         console.log("  pooled Trial draws  ", r.w5TrialDraws);
         console.log("== world 6 (Farm) tracks ==");
         console.log("  FFIELD lesson (flow)", farm.field);
