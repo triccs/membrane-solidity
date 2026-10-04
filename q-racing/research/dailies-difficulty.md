@@ -680,3 +680,159 @@ data-driven, so it needed no code change.
   was dropped as a declared deviation.
 - **Non-skill solo dailies:** W2 (UNTR S 81%) and W5 (73%). There only
   the ghost tier separates skill.
+
+## 7. Lane ghosts-dailies (2026-10-04): every ghost re-picked on the integrated tree, skill-testing solo dailies — PRE-REGISTRATION
+
+Written before any ghost-pick, design-search or held-out run of this lane
+(commit order is the audit trail). Base: the integrated tree bcbb737a (W1b,
+W2 SPEED, W3/W4 v2 with the C11 learner, W5/W6 on the flow convention with
+W1 retention armed). Every world's certification, content or learner moved
+since §6, so all six ghosts are re-picked.
+
+### 7.0 What ran before this section (declared)
+
+- **Populations** (twin = scratch `gd/`: the `w56` harness, line-identical
+  to CampaignPathSim, on this worktree's demo/engine.js). W1-certified
+  parents: calibration PathSim seeds 0-39 per line (120/120 certified; the
+  `w26/pop/calib.json` brains, re-derived byte-identically on this tree for
+  3 seeds), held-out seeds 700-739 (119/120; `w56/pop/h7.json`, likewise).
+  Each parent is raised on the real product path (budFromBud with W1
+  lineage, the documented player: train 16 + probe, CAP 800, 8 lives,
+  retain(W1) where armed, <= 5 Trials):
+
+  | world | calibration certified (l / r / b of 40) | held-out certified | training races to certify (cal q25 / med / q75, range) |
+  |---|---|---|---|
+  | W2 | 39 / 38 / 38 | 39 / 37 / 36 (of 40 / 40 / 39) | 480 / 736 / 1,200 (96-4,928) |
+  | W3 | 38 / 39 / 38 | 39 / 40 / 35 | 48 / 80 / 144 (48-944) |
+  | W4 | 35 / 36 / 36 | 33 / 38 / 33 | 80 / 96 / 176 (48-2,624) |
+  | W5 | 40 / 39 / 37 | 39 / 40 / 37 | 256 / 608 / 1,552 (64-5,840) |
+  | W6 | 18 / 25 / 10 | 22 / 26 / 6 | 496 / 1,008 / 1,728 (16-5,968) |
+
+  The W5 / W6 held-out counts equal campaign-trials.md §24.2 bud for bud
+  (same seeds, same engine path).
+- **A current-state SOLO diagnostic on CALIBRATION only** (days 21000-21029,
+  the registered family dailies, no target; arms as in §7.1):
+
+  | world | CERT S | UNTR S | OFF S | MEM S (per rung) | BLANK S |
+  |---|---|---|---|---|---|
+  | W1 | 99.7 | 4.1 (Genesis starter) | — | 0.3 / 13.6 / 11.1 | 0 |
+  | W2 | 98.0 | **62.2** | **54.4** | 12.8 / 10.6 | 0 |
+  | W3 | 93.4 | 0.0 | 0.0 | 72.8 / 59.4 / 80.0 | 0 |
+  | W4 | 99.5 | 8.1 | 8.6 | 46.1 / 78.3 / 74.2 | 0 |
+  | W5 | 95.3 | **38.3** | **38.1** | 23.3 / 33.3 | 0 |
+  | W6 | 99.8 | 9.9 | **21.3** | 18.6 | 0 |
+
+  While reading it I also SAW (declared): the W2 time-multiple grid of §7.3
+  on the current family (CERT 79.4 / UNTR 12.4 at 1.3x, 92.8 / 28.4 at
+  1.4x), a per-day W2 breakdown (certified buds miss 1.3x mostly on days
+  whose 13-stride boost-vs-road junction has its boost lane EAST — the
+  campaign-trials.md §16 C4 transfer gap; ~95% on the other days), and W6
+  at a 2-harvest minimum (CERT 95.4 / UNTR 0.2 / OFF 6.4). No ghost was
+  raced, and nothing ran on held-out seeds or days.
+
+### 7.1 Arms, days, populations
+
+- **CERT**: the world's certified buds (all of them), loaded under their
+  real WC.bud carIds. **UNTR**: the W1-certified parent budded in (product
+  `budFromBud`, promoted to kind 3 on W3 / W4), never trained (W1: a
+  Genesis starter budded into W1). **OFF**: certified buds of a world that
+  is neither this one nor an ancestor — W2 <- W5 + W6, W3 <- W4, W4 <- W3,
+  W5 <- W6, W6 <- W5. W1 has NO off-world arm: every later world keeps W1
+  by design (retention), so "off W1" does not exist (§6 note 1). **MEM**:
+  single-rung memorizers — the UNTR branch-in drilled 2,400 races on ONE
+  rung (engine-direct train on that lesson), 4 per line per rung.
+  **BLANK**: a random kind-2 brain budded in (kind 3 on W3 / W4), 4 per
+  line. UNTR / OFF: 10 per line (per source world).
+- **Days**: CALIBRATION 21000-21029, HELD-OUT 21100-21129 (30 each, never
+  used by any lane). Calibration arms come from the calibration population,
+  held-out arms from the held-out population.
+- **Races** (twin, byte-exact engine): SOLO = WorldLoops.claimDaily's race
+  (bud eps 4, the day's family track, the world's mode and tick budget,
+  seed keccak("WL.daily", world, day, ·)); G = the daily WAGER's settle race
+  (the bud's frozen clone at its chain carId "WL.dwager" as car 0, eps 4,
+  vs the ghost at 0x6D6C0000 + world, eps 3, contact on, Lane Blotto,
+  noLearnMask 3), beat = DailyRaceLib.score; the per-bud seed stands in for
+  the future blockhash.
+
+### 7.2 Pass criteria, judged on HELD-OUT (all six worlds)
+
+Solo daily (S = the registered solo objective, target included):
+- **S1** CERT S >= 85%.
+- **S2** UNTR S <= 20% and OFF S <= 20% (each pooled over lines).
+- **S3** BLANK S <= 5%.
+- **S4** (reported, flagged not failed) MEM S per rung arm; flag at >= 50%.
+  Prior: W3 / W4 memorizers are verb generalists (campaign-trials.md §17,
+  §22.12 flag 5), so W3 / W4 flags are expected.
+
+Ghost race (G = beat-the-ghost rate of the daily wager race):
+- **G1** CERT G in [20, 40].
+- **G2** UNTR G <= 5.
+- **G3** OFF G <= 10 (W1: no OFF arm).
+- **G4** BLANK G <= 2.
+- **G5** the ghost meets the solo objective on >= 80% of held-out days.
+- Reported: MEM G, per-line CERT G, the ghost's training depth.
+
+### 7.3 Solo design search (CALIBRATION only; worlds failing S1-S2 there: W2, W5, W6)
+
+W1, W3 and W4 pass S1-S3 on calibration with the current daily and keep it
+unchanged. For the others, every candidate below is scored on calibration;
+feasible = CERT S >= 90, UNTR S <= 15, OFF S <= 15, BLANK S <= 5 (5-point
+margins under S1 / S2); objective = max CERT S - max(UNTR S, OFF S); within
+2 points the earlier-listed candidate wins (least change). If nothing is
+feasible: the objective's best, shipped with an owner flag.
+
+- **Mechanism, racing worlds: a solo TIME TARGET** — CommunityLoops' creator
+  option (targetMultBps) mirrored in WorldLoops for campaign worlds: the
+  solo daily counts only if the bud finishes within ceil(optimalTicks x
+  mult / 10,000) of the day's track (CurriculumLib.optimalTicks, the Trial's
+  bar function). EVENT_COUNT worlds: the same setting is the per-race event
+  MINIMUM (WorldCampaign's EVENT_COUNT probe convention). The ghost wager is
+  unchanged.
+- **W2** (racing): family x multiple, multiples {1.10, 1.15, 1.20, 1.25,
+  1.30, 1.40, 1.50, 1.75, 2.00}x; families F2a = the registered STRIAL
+  daily; F2b = SDAILY: the STRIAL program with every 13-stride
+  boost-vs-road junction's boost lane on the WEST (the side the W2 lesson
+  teaches; §16 C4: certified buds do not read the east side). Within 2
+  points the larger multiple wins, then F2a.
+- **W5** (EVENT_COUNT delivery, one item per draw, so a minimum above 1 is
+  impossible): families at >= 1 delivery, 44 ticks: F5a = DTRIAL (current,
+  each head on a random lane); F5b = DMIX: the DTRIAL program with the item
+  and the deposit on OPPOSITE lane types (fast-lane head / road-lane head,
+  which at random) — neither "always fast" nor "always road" delivers, only
+  reading the lit lane does; F5c = DROAD: both heads on the road lane.
+- **W6** (EVENT_COUNT harvest): minimum harvests {1, 2} on the registered
+  FTRIAL daily (2 = both plots of the draw).
+
+### 7.4 Ghost pick (CALIBRATION days, CALIBRATION population; after 7.3 is fixed)
+
+- **Candidate pool: EVERY certified calibration bud of the world** — all
+  three lines, every training depth (certified after 16 to ~6,000 training
+  races), 53-120 per world (§6 used 4 per line).
+- **Rule:** ghost meets the solo objective on >= 80% of calibration days;
+  UNTR G <= 3; OFF G <= 5; BLANK G <= 2 (margins under G2-G4); then CERT G
+  (the candidate excluded from the CERT arm) closest to 30; within 1 point,
+  the lower max(UNTR G, OFF G). If none passes the filters (declared
+  fallback): minimize (UNTR G - 3)+ + (OFF G - 5)+, then |CERT G - 30|.
+- Reported per world: CERT G by training-depth tercile of the candidates.
+
+### 7.5 Chain confirmation
+
+- **C1** (sims profile): a subset of the held-out races (every world's
+  ghost vs CERT / UNTR / OFF buds, solo + G, >= 100 races per world) run on
+  chain with the twin's car ids and seeds: 100% identical per-race outcomes.
+- **C2** (default profile): WorldLoops.claimDaily under a registered target
+  pays iff the objective is met within the target (both sides of the bar),
+  the registration path (DailySpecs / DailiesSetup / RegisterDailies)
+  registers it, and RegisterGhosts imports the new ghosts byte-exact.
+- Invariants: DemoParity 8/8 + world maze byte-exact; every runtime
+  < 24,576 B; the default suite green.
+
+### 7.6 Predictions
+
+- W2: no multiple on F2a is feasible (CERT reaches 90 only above ~1.38x,
+  where UNTR is above 25); F2b at 1.3x is feasible (CERT ~95, UNTR ~10).
+- W5: F5b feasible (UNTR <= 10), F5c weaker (untrained buds sometimes take
+  a lit road lane: campaign-trials.md §24.2, W5 OFF passed DSLOW probes).
+- W6: minimum 2 feasible.
+- Ghosts: a filtered candidate exists on W1, W2, W3, W5, W6; W4 likely
+  fallback (an untrained bud follows the ghost through crates it shot, §6).
