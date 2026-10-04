@@ -1,0 +1,2280 @@
+{
+ "gate": "gate1",
+ "mechanism": "census_compat",
+ "tier": "committed",
+ "source": {
+  "repo": "github.com/The-Membrane/membrane-app",
+  "branch": "evm-migration",
+  "commit": "28c674d10b80f9e3350782fa013a44890a7184e1",
+  "checkoutHead": "28c674d10b80f9e3350782fa013a44890a7184e1",
+  "evidenceSha256": "85603cacb2adeba0511823ace73a8b8677f3df545e6367ece5ea2c6ee6376454",
+  "pricesSha256": "f539e615784bf882c6b9b08937f2a99a9b76b5dd00872b8343273da0c775adcb"
+ },
+ "rule": {
+  "categorical": [
+   "outcome",
+   "closedAtIndex",
+   "breaches",
+   "sales",
+   "excluded"
+  ],
+  "usd": [
+   "membraneClosedUsd",
+   "membraneOneRepayUsd"
+  ],
+  "committedUsdTol": 0.005,
+  "rawRelTol": 1e-9,
+  "lineMode": "hf"
+ },
+ "reconstructible": {
+  "t0Index, t0Ts, collSymbol, debtSymbol": "exact (published)",
+  "series per symbol, collClass, priced": "exact (census rule copied, build-evidence.ts:67-186,286-293)",
+  "pLiqColl, pLiqDebt": "6 dp (stable legs exactly 1)",
+  "collateralUsd, debtUsd": "cents",
+  "line": "healthFactor (6 dp) x snapshotDebtUsd / snapshotCollateralUsd; coupled to the walk D/C when not rebased",
+  "raw pull (tier = raw)": "not committed (OQ-14): no row can be checked at 1e-9 relative"
+ },
+ "rows": {
+  "total": 2350,
+  "includedPublished": 1751,
+  "strictPass": 1655,
+  "verdictPass": 1659,
+  "loggedFlips": 4,
+  "explained": 2350,
+  "logicDifference": 0
+ },
+ "rowsIncluded": {
+  "total": 1751,
+  "strictPass": 1305,
+  "categoricalAllMatch": 1747,
+  "usdAllMatch": 1309,
+  "explained": 1751,
+  "logicDifference": 0
+ },
+ "fields": {
+  "outcome": {
+   "matched": 2347,
+   "mismatched": 3,
+   "byCause": {
+    "rounding_hf_6dp": 2,
+    "missing_raw_input": 1
+   }
+  },
+  "closedAtIndex": {
+   "matched": 2347,
+   "mismatched": 3,
+   "byCause": {
+    "rounding_hf_6dp": 2,
+    "missing_raw_input": 1
+   }
+  },
+  "breaches": {
+   "matched": 2346,
+   "mismatched": 4,
+   "byCause": {
+    "rounding_hf_6dp": 2,
+    "rounding_combined": 1,
+    "missing_raw_input": 1
+   }
+  },
+  "sales": {
+   "matched": 2350,
+   "mismatched": 0,
+   "byCause": {}
+  },
+  "excluded": {
+   "matched": 2348,
+   "mismatched": 2,
+   "byCause": {
+    "rounding_hf_6dp": 2
+   }
+  },
+  "membraneClosedUsd": {
+   "matched": 1732,
+   "mismatched": 618,
+   "byCause": {
+    "rounding_hf_6dp": 607,
+    "rounding_usd_cents": 6,
+    "rounding_combined": 5
+   }
+  },
+  "membraneOneRepayUsd": {
+   "matched": 1684,
+   "mismatched": 666,
+   "byCause": {
+    "rounding_hf_6dp": 658,
+    "rounding_usd_cents": 4,
+    "rounding_combined": 4
+   }
+  }
+ },
+ "fieldsIncluded": {
+  "outcome": {
+   "matched": 1748,
+   "mismatched": 3,
+   "byCause": {
+    "rounding_hf_6dp": 2,
+    "missing_raw_input": 1
+   }
+  },
+  "closedAtIndex": {
+   "matched": 1748,
+   "mismatched": 3,
+   "byCause": {
+    "rounding_hf_6dp": 2,
+    "missing_raw_input": 1
+   }
+  },
+  "breaches": {
+   "matched": 1747,
+   "mismatched": 4,
+   "byCause": {
+    "rounding_hf_6dp": 2,
+    "rounding_combined": 1,
+    "missing_raw_input": 1
+   }
+  },
+  "sales": {
+   "matched": 1751,
+   "mismatched": 0,
+   "byCause": {}
+  },
+  "excluded": {
+   "matched": 1749,
+   "mismatched": 2,
+   "byCause": {
+    "rounding_hf_6dp": 2
+   }
+  },
+  "membraneClosedUsd": {
+   "matched": 1382,
+   "mismatched": 369,
+   "byCause": {
+    "rounding_hf_6dp": 358,
+    "rounding_usd_cents": 6,
+    "rounding_combined": 5
+   }
+  },
+  "membraneOneRepayUsd": {
+   "matched": 1334,
+   "mismatched": 417,
+   "byCause": {
+    "rounding_hf_6dp": 409,
+    "rounding_usd_cents": 4,
+    "rounding_combined": 4
+   }
+  }
+ },
+ "secondary": {
+  "minutesToFirstCure": {
+   "matched": 2349,
+   "mismatched": 1
+  },
+  "priced": {
+   "matched": 2350,
+   "mismatched": 0
+  },
+  "collClass": {
+   "matched": 2350,
+   "mismatched": 0
+  },
+  "cure": {
+   "matched": 2135,
+   "mismatched": 215
+  }
+ },
+ "causes": {
+  "rounding_hf_6dp": 1273,
+  "rounding_usd_cents": 10,
+  "rounding_combined": 10,
+  "missing_raw_input": 3
+ },
+ "causeBuckets": {
+  "line_rounding": 1273,
+  "missing_raw_input": 23
+ },
+ "lineComparison": {
+  "liqLine5dpCategoricalMismatchRows": 97,
+  "hfCategoricalMismatchRows": 4,
+  "liqLineDisagreeRows": 0
+ },
+ "inversion": {
+  "rows": 188,
+  "closedWithinTol": 125,
+  "closedWithin1Cent": 177,
+  "closedWithinEnvelope": 188,
+  "maxAbsDiffUsd": 0.018923,
+  "categoricalMatch": 188,
+  "note": "B recovered from the published membraneOneRepayUsd (B = (D-R)/(C-R)); one-repay is then reproduced by construction and is not tested. Rows: included, priced, first sale after t0, one-repay above the $2,000 floor and below the remainder-guard band. closedWithinEnvelope re-inverts B at the 8 corners of (one-repay, debtUsd, collateralUsd) ± 0.005 and accepts the published closedUsd inside that range ± 0.005."
+ },
+ "determined": {
+  "categoricalRows": 2345,
+  "categoricalMatch": 2345,
+  "closedRows": 1069,
+  "closedMatch": 1069,
+  "oneRepayRows": 999,
+  "oneRepayMatch": 999
+ },
+ "totals": {
+  "checks": [
+   {
+    "path": "accounts",
+    "published": 1751,
+    "ours": 1749,
+    "diff": -2,
+    "tol": 0,
+    "match": false,
+    "status": "reproduced",
+    "explainedBy": "flips"
+   },
+   {
+    "path": "cohortRows",
+    "published": 2350,
+    "ours": 2350,
+    "diff": 0,
+    "tol": 0,
+    "match": true,
+    "status": "reproduced",
+    "explainedBy": "exact"
+   },
+   {
+    "path": "excluded.accounts",
+    "published": 599,
+    "ours": 601,
+    "diff": 2,
+    "tol": 0,
+    "match": false,
+    "status": "reproduced",
+    "explainedBy": "flips"
+   },
+   {
+    "path": "excluded.membraneOneRepayUsd",
+    "published": 22902854.26,
+    "ours": 22902945.29,
+    "diff": 91.0299999974668,
+    "tol": 0.005,
+    "match": false,
+    "status": "reproduced",
+    "envelope": [
+     22902405.6038,
+     22903485.0977
+    ],
+    "withinEnvelope": true,
+    "publishedMembership": {
+     "ours": 22902906.56,
+     "diff": 52.29999999701977,
+     "match": false,
+     "withinEnvelope": true
+    },
+    "explainedBy": "rounding"
+   },
+   {
+    "path": "excluded.rebasedIntoBreach",
+    "published": 4,
+    "ours": 2,
+    "diff": -2,
+    "tol": 0,
+    "match": false,
+    "status": "reproduced",
+    "explainedBy": "flips"
+   },
+   {
+    "path": "excluded.rebasedOutOfBreach",
+    "published": 2,
+    "ours": 2,
+    "diff": 0,
+    "tol": 0,
+    "match": true,
+    "status": "reproduced",
+    "explainedBy": "exact"
+   },
+   {
+    "path": "cureModel.outcomes.cured-then-held",
+    "published": 134,
+    "ours": 134,
+    "diff": 0,
+    "tol": 0,
+    "match": true,
+    "status": "reproduced",
+    "explainedBy": "exact"
+   },
+   {
+    "path": "cureModel.outcomes.sold-at-band",
+    "published": 393,
+    "ours": 392,
+    "diff": -1,
+    "tol": 0,
+    "match": false,
+    "status": "reproduced",
+    "explainedBy": "flips"
+   },
+   {
+    "path": "cureModel.outcomes.sold-at-expiry",
+    "published": 116,
+    "ours": 114,
+    "diff": -2,
+    "tol": 0,
+    "match": false,
+    "status": "reproduced",
+    "explainedBy": "flips"
+   },
+   {
+    "path": "cureModel.outcomes.sold-at-grid-end",
+    "published": 42,
+    "ours": 42,
+    "diff": 0,
+    "tol": 0,
+    "match": true,
+    "status": "reproduced",
+    "explainedBy": "exact"
+   },
+   {
+    "path": "cureModel.outcomes.sold-at-t0",
+    "published": 467,
+    "ours": 467,
+    "diff": 0,
+    "tol": 0,
+    "match": true,
+    "status": "reproduced",
+    "explainedBy": "exact"
+   },
+   {
+    "path": "cureModel.outcomes.sold-immediately-no-series",
+    "published": 599,
+    "ours": 600,
+    "diff": 1,
+    "tol": 0,
+    "match": false,
+    "status": "reproduced",
+    "explainedBy": "flips"
+   },
+   {
+    "path": "cureModel.headline.accounts",
+    "published": 1751,
+    "ours": 1749,
+    "diff": -2,
+    "tol": 0,
+    "match": false,
+    "status": "reproduced",
+    "explainedBy": "flips"
+   },
+   {
+    "path": "cureModel.headline.aaveClosedUsd",
+    "published": 47453657.29,
+    "ours": 47453618.57,
+    "diff": -38.71999999880791,
+    "tol": 0.005,
+    "match": false,
+    "status": "reproduced",
+    "note": "input (published aaveClosedUsd): differs only through row membership",
+    "publishedMembership": {
+     "ours": 47453657.29,
+     "diff": 0,
+     "match": true
+    },
+    "explainedBy": "flips"
+   },
+   {
+    "path": "cureModel.headline.membraneOneRepayUsd",
+    "published": 77784962.79,
+    "ours": 77784967.67,
+    "diff": 4.879999995231628,
+    "tol": 0.005,
+    "match": false,
+    "status": "reproduced",
+    "envelope": [
+     77784615.0968,
+     77785320.095
+    ],
+    "withinEnvelope": true,
+    "publishedMembership": {
+     "ours": 77785006.4,
+     "diff": 43.60999999940395,
+     "match": false,
+     "withinEnvelope": true
+    },
+    "explainedBy": "rounding"
+   },
+   {
+    "path": "cureModel.headline.membraneClosedUsd",
+    "published": 54161185.13,
+    "ours": 54161136.67,
+    "diff": -48.46000000089407,
+    "tol": 0.005,
+    "match": false,
+    "status": "reproduced",
+    "envelope": [
+     54160988.8407,
+     54161284.4892
+    ],
+    "withinEnvelope": true,
+    "publishedMembership": {
+     "ours": 54161175.4,
+     "diff": -9.730000004172325,
+     "match": false,
+     "withinEnvelope": true
+    },
+    "explainedBy": "rounding"
+   },
+   {
+    "path": "cureModel.priced.accounts",
+    "published": 748,
+    "ours": 746,
+    "diff": -2,
+    "tol": 0,
+    "match": false,
+    "status": "reproduced",
+    "explainedBy": "flips"
+   },
+   {
+    "path": "cureModel.priced.aaveClosedUsd",
+    "published": 34685232.67,
+    "ours": 34685193.95,
+    "diff": -38.71999999880791,
+    "tol": 0.005,
+    "match": false,
+    "status": "reproduced",
+    "note": "input (published aaveClosedUsd): differs only through row membership",
+    "publishedMembership": {
+     "ours": 34685232.67,
+     "diff": 0,
+     "match": true
+    },
+    "explainedBy": "flips"
+   },
+   {
+    "path": "cureModel.priced.membraneOneRepayUsd",
+    "published": 45815023.96,
+    "ours": 45815030.14,
+    "diff": 6.179999999701977,
+    "tol": 0.005,
+    "match": false,
+    "status": "reproduced",
+    "envelope": [
+     45814737.4126,
+     45815322.5276
+    ],
+    "withinEnvelope": true,
+    "publishedMembership": {
+     "ours": 45815068.87,
+     "diff": 44.90999999642372,
+     "match": false,
+     "withinEnvelope": true
+    },
+    "explainedBy": "rounding"
+   },
+   {
+    "path": "cureModel.priced.membraneClosedUsd",
+    "published": 22191246.3,
+    "ours": 22191199.14,
+    "diff": -47.16000000014901,
+    "tol": 0.005,
+    "match": false,
+    "status": "reproduced",
+    "envelope": [
+     22191111.1565,
+     22191286.9217
+    ],
+    "withinEnvelope": true,
+    "publishedMembership": {
+     "ours": 22191237.87,
+     "diff": -8.429999999701977,
+     "match": false,
+     "withinEnvelope": true
+    },
+    "explainedBy": "rounding"
+   },
+   {
+    "path": "cureModel.allIncluded.accounts",
+    "published": 1751,
+    "ours": 1749,
+    "diff": -2,
+    "tol": 0,
+    "match": false,
+    "status": "reproduced",
+    "explainedBy": "flips"
+   },
+   {
+    "path": "cureModel.allIncluded.aaveClosedUsd",
+    "published": 47453657.29,
+    "ours": 47453618.57,
+    "diff": -38.71999999880791,
+    "tol": 0.005,
+    "match": false,
+    "status": "reproduced",
+    "note": "input (published aaveClosedUsd): differs only through row membership",
+    "publishedMembership": {
+     "ours": 47453657.29,
+     "diff": 0,
+     "match": true
+    },
+    "explainedBy": "flips"
+   },
+   {
+    "path": "cureModel.allIncluded.membraneOneRepayUsd",
+    "published": 77784962.79,
+    "ours": 77784967.67,
+    "diff": 4.879999995231628,
+    "tol": 0.005,
+    "match": false,
+    "status": "reproduced",
+    "envelope": [
+     77784615.0968,
+     77785320.095
+    ],
+    "withinEnvelope": true,
+    "publishedMembership": {
+     "ours": 77785006.4,
+     "diff": 43.60999999940395,
+     "match": false,
+     "withinEnvelope": true
+    },
+    "explainedBy": "rounding"
+   },
+   {
+    "path": "cureModel.allIncluded.membraneClosedUsd",
+    "published": 54161185.13,
+    "ours": 54161136.67,
+    "diff": -48.46000000089407,
+    "tol": 0.005,
+    "match": false,
+    "status": "reproduced",
+    "envelope": [
+     54160988.8407,
+     54161284.4892
+    ],
+    "withinEnvelope": true,
+    "publishedMembership": {
+     "ours": 54161175.4,
+     "diff": -9.730000004172325,
+     "match": false,
+     "withinEnvelope": true
+    },
+    "explainedBy": "rounding"
+   },
+   {
+    "path": "cureModel.priced.membraneClosesLess",
+    "published": 347,
+    "ours": 347,
+    "diff": 0,
+    "tol": 0,
+    "match": true,
+    "status": "reproduced",
+    "explainedBy": "exact"
+   },
+   {
+    "path": "cureModel.priced.membraneClosesMore",
+    "published": 401,
+    "ours": 398,
+    "diff": -3,
+    "tol": 0,
+    "match": false,
+    "status": "reproduced",
+    "explainedBy": "flips"
+   },
+   {
+    "path": "cureModel.membraneOneRepayUsd",
+    "published": 77784962.79,
+    "ours": 77784967.67,
+    "diff": 4.879999995231628,
+    "tol": 0.005,
+    "match": false,
+    "status": "reproduced",
+    "envelope": [
+     77784615.0968,
+     77785320.095
+    ],
+    "withinEnvelope": true,
+    "publishedMembership": {
+     "ours": 77785006.4,
+     "diff": 43.60999999940395,
+     "match": false,
+     "withinEnvelope": true
+    },
+    "explainedBy": "rounding"
+   },
+   {
+    "path": "cureModel.delayCreditUsd",
+    "published": 23623777.66,
+    "ours": 23623831,
+    "diff": 53.33999999985099,
+    "tol": 0.005,
+    "match": false,
+    "status": "reproduced",
+    "envelope": [
+     23623330.6077,
+     23624331.2543
+    ],
+    "withinEnvelope": true,
+    "explainedBy": "rounding"
+   },
+   {
+    "path": "cureModel.cureCreditGrossUsd",
+    "published": 29883860.54,
+    "ours": 29883913.71,
+    "diff": 53.17000000178814,
+    "tol": 0.005,
+    "match": false,
+    "status": "reproduced",
+    "envelope": [
+     29883722.4453,
+     29884281.248
+    ],
+    "withinEnvelope": true,
+    "explainedBy": "rounding"
+   },
+   {
+    "path": "cureModel.counterCreditUsd",
+    "published": 6260082.88,
+    "ours": 6260082.71,
+    "diff": -0.1699999999254942,
+    "tol": 0.005,
+    "match": false,
+    "status": "reproduced",
+    "envelope": [
+     6259949.9937,
+     6260391.8376
+    ],
+    "withinEnvelope": true,
+    "explainedBy": "rounding"
+   },
+   {
+    "path": "cureModel.counterCreditAccounts",
+    "published": 188,
+    "ours": 188,
+    "diff": 0,
+    "tol": 0,
+    "match": true,
+    "status": "reproduced",
+    "explainedBy": "exact"
+   },
+   {
+    "path": "cureModel.cureCreditUsd",
+    "published": 29883860.54,
+    "ours": 29883913.71,
+    "diff": 53.17000000178814,
+    "tol": 0.005,
+    "match": false,
+    "status": "reproduced",
+    "envelope": [
+     29883722.4453,
+     29884105.7843
+    ],
+    "withinEnvelope": true,
+    "explainedBy": "rounding"
+   },
+   {
+    "path": "cureModel.cureCreditShareWithin2min",
+    "published": 1.95,
+    "ours": 1.95,
+    "diff": 0,
+    "tol": 0.005,
+    "match": true,
+    "status": "reproduced",
+    "envelope": [
+     1.9457,
+     1.9458
+    ],
+    "withinEnvelope": true,
+    "explainedBy": "exact"
+   },
+   {
+    "path": "cureModel.cureCreditShareWithin1h",
+    "published": 100,
+    "ours": 100,
+    "diff": 0,
+    "tol": 0.005,
+    "match": true,
+    "status": "reproduced",
+    "envelope": [
+     100,
+     100
+    ],
+    "withinEnvelope": true,
+    "explainedBy": "exact"
+   },
+   {
+    "path": "cureModel.cureCreditShareWithin8h",
+    "published": 100,
+    "ours": 100,
+    "diff": 0,
+    "tol": 0.005,
+    "match": true,
+    "status": "reproduced",
+    "envelope": [
+     100,
+     100
+    ],
+    "withinEnvelope": true,
+    "explainedBy": "exact"
+   },
+   {
+    "path": "cureModel.fastCureAccounts",
+    "published": 64,
+    "ours": 64,
+    "diff": 0,
+    "tol": 0,
+    "match": true,
+    "status": "reproduced",
+    "explainedBy": "exact"
+   },
+   {
+    "path": "cureModel.heldWholeDay.accounts",
+    "published": 134,
+    "ours": 134,
+    "diff": 0,
+    "tol": 0,
+    "match": true,
+    "status": "reproduced",
+    "explainedBy": "exact"
+   },
+   {
+    "path": "cureModel.heldWholeDay.debtUsd",
+    "published": 110721966.84,
+    "ours": 110721966.84,
+    "diff": 0,
+    "tol": 0.005,
+    "match": true,
+    "status": "reproduced",
+    "note": "input (published debtUsd): differs only through row membership",
+    "explainedBy": "exact"
+   },
+   {
+    "path": "cureModel.soldAtT0.accounts",
+    "published": 467,
+    "ours": 467,
+    "diff": 0,
+    "tol": 0,
+    "match": true,
+    "status": "reproduced",
+    "explainedBy": "exact"
+   },
+   {
+    "path": "cureModel.soldAtT0.membraneClosedUsd",
+    "published": 33960178.85,
+    "ours": 33960173.1,
+    "diff": -5.75,
+    "tol": 0.005,
+    "match": false,
+    "status": "reproduced",
+    "envelope": [
+     33960133.8538,
+     33960212.3611
+    ],
+    "withinEnvelope": true,
+    "explainedBy": "rounding"
+   },
+   {
+    "path": "cureModel.gapByOutcome.cured-then-held.accounts",
+    "published": 134,
+    "ours": 134,
+    "diff": 0,
+    "tol": 0,
+    "match": true,
+    "status": "reproduced",
+    "explainedBy": "exact"
+   },
+   {
+    "path": "cureModel.gapByOutcome.cured-then-held.membraneClosedUsd",
+    "published": 0,
+    "ours": 0,
+    "diff": 0,
+    "tol": 0.005,
+    "match": true,
+    "status": "reproduced",
+    "envelope": [
+     0,
+     0
+    ],
+    "withinEnvelope": true,
+    "explainedBy": "exact"
+   },
+   {
+    "path": "cureModel.gapByOutcome.sold-at-band.accounts",
+    "published": 393,
+    "ours": 392,
+    "diff": -1,
+    "tol": 0,
+    "match": false,
+    "status": "reproduced",
+    "explainedBy": "flips"
+   },
+   {
+    "path": "cureModel.gapByOutcome.sold-at-band.membraneClosedUsd",
+    "published": 14552585.76,
+    "ours": 14552584.21,
+    "diff": -1.549999998882413,
+    "tol": 0.005,
+    "match": false,
+    "status": "reproduced",
+    "envelope": [
+     14552523.8535,
+     14552644.6035
+    ],
+    "withinEnvelope": true,
+    "explainedBy": "rounding"
+   },
+   {
+    "path": "cureModel.gapByOutcome.sold-at-expiry.accounts",
+    "published": 116,
+    "ours": 114,
+    "diff": -2,
+    "tol": 0,
+    "match": false,
+    "status": "reproduced",
+    "explainedBy": "flips"
+   },
+   {
+    "path": "cureModel.gapByOutcome.sold-at-expiry.membraneClosedUsd",
+    "published": 1477670.21,
+    "ours": 1477630.84,
+    "diff": -39.36999999987893,
+    "tol": 0.005,
+    "match": false,
+    "status": "reproduced",
+    "envelope": [
+     1477617.0001,
+     1477644.6365
+    ],
+    "withinEnvelope": false,
+    "publishedMembership": {
+     "ours": 1477669.57,
+     "diff": -0.6399999998975545,
+     "match": false,
+     "withinEnvelope": true
+    },
+    "explainedBy": "rounding_and_flips"
+   },
+   {
+    "path": "cureModel.gapByOutcome.sold-at-grid-end.accounts",
+    "published": 42,
+    "ours": 42,
+    "diff": 0,
+    "tol": 0,
+    "match": true,
+    "status": "reproduced",
+    "explainedBy": "exact"
+   },
+   {
+    "path": "cureModel.gapByOutcome.sold-at-grid-end.membraneClosedUsd",
+    "published": 20247.67,
+    "ours": 20247.58,
+    "diff": -0.08999999999650754,
+    "tol": 0.005,
+    "match": false,
+    "status": "reproduced",
+    "envelope": [
+     20246.9445,
+     20248.0374
+    ],
+    "withinEnvelope": true,
+    "explainedBy": "rounding"
+   },
+   {
+    "path": "cureModel.gapByOutcome.sold-at-t0.accounts",
+    "published": 467,
+    "ours": 467,
+    "diff": 0,
+    "tol": 0,
+    "match": true,
+    "status": "reproduced",
+    "explainedBy": "exact"
+   },
+   {
+    "path": "cureModel.gapByOutcome.sold-at-t0.membraneClosedUsd",
+    "published": 33960178.85,
+    "ours": 33960173.1,
+    "diff": -5.75,
+    "tol": 0.005,
+    "match": false,
+    "status": "reproduced",
+    "envelope": [
+     33960133.8538,
+     33960212.3611
+    ],
+    "withinEnvelope": true,
+    "explainedBy": "rounding"
+   },
+   {
+    "path": "cureModel.gapByOutcome.sold-immediately-no-series.accounts",
+    "published": 599,
+    "ours": 600,
+    "diff": 1,
+    "tol": 0,
+    "match": false,
+    "status": "reproduced",
+    "explainedBy": "flips"
+   },
+   {
+    "path": "cureModel.gapByOutcome.sold-immediately-no-series.membraneClosedUsd",
+    "published": 4150502.64,
+    "ours": 4150500.94,
+    "diff": -1.7000000001862645,
+    "tol": 0.005,
+    "match": false,
+    "status": "reproduced",
+    "envelope": [
+     4150467.1888,
+     4150534.8506
+    ],
+    "withinEnvelope": true,
+    "explainedBy": "rounding"
+   },
+   {
+    "path": "cureModel.medians.debtAtLeastFloor.membraneMedianFrac",
+    "published": 0.36412,
+    "ours": 0.36412,
+    "diff": 0,
+    "tol": 0.000005,
+    "match": true,
+    "status": "reproduced",
+    "explainedBy": "exact"
+   },
+   {
+    "path": "cureModel.withExcludedKept.membraneClosedUsd",
+    "published": 77064039.39,
+    "ours": 77064081.96,
+    "diff": 42.56999999284744,
+    "tol": 0.005,
+    "match": false,
+    "status": "reproduced",
+    "envelope": [
+     77063394.4445,
+     77081589.4036
+    ],
+    "withinEnvelope": true,
+    "explainedBy": "rounding"
+   },
+   {
+    "path": "cureModel.withExcludedKept.membraneOneRepayUsd",
+    "published": 100687817.05,
+    "ours": 100687912.96,
+    "diff": 95.90999999642372,
+    "tol": 0.005,
+    "match": false,
+    "status": "reproduced",
+    "envelope": [
+     100687020.7006,
+     100688805.1927
+    ],
+    "withinEnvelope": true,
+    "explainedBy": "rounding"
+   },
+   {
+    "path": "cureModel.bandSensitivity.0.membraneClosedUsd",
+    "published": 80772993,
+    "ours": 80772991.53,
+    "diff": -1.469999998807907,
+    "tol": 0.005,
+    "match": false,
+    "status": "reproduced",
+    "envelope": [
+     80772680.9328,
+     80773301.9415
+    ],
+    "withinEnvelope": true,
+    "note": "band 0.02",
+    "publishedMembership": {
+     "ours": 80773030.26,
+     "diff": 37.26000000536442,
+     "match": false,
+     "withinEnvelope": true
+    },
+    "explainedBy": "rounding"
+   },
+   {
+    "path": "cureModel.bandSensitivityPriced.0.membraneClosedUsd",
+    "published": 48803054.32,
+    "ours": 48803053.9,
+    "diff": -0.42000000178813934,
+    "tol": 0.005,
+    "match": false,
+    "status": "reproduced",
+    "envelope": [
+     48802803.2486,
+     48803304.374
+    ],
+    "withinEnvelope": true,
+    "note": "band 0.02",
+    "publishedMembership": {
+     "ours": 48803092.63,
+     "diff": 38.310000002384186,
+     "match": false,
+     "withinEnvelope": true
+    },
+    "explainedBy": "rounding"
+   },
+   {
+    "path": "cureModel.bandSensitivity.1.membraneClosedUsd",
+    "published": 54161184.99,
+    "ours": 54161136.76,
+    "diff": -48.230000004172325,
+    "tol": 0.005,
+    "match": false,
+    "status": "reproduced",
+    "envelope": [
+     54160988.8407,
+     54161284.4892
+    ],
+    "withinEnvelope": true,
+    "note": "band 0.04",
+    "publishedMembership": {
+     "ours": 54161175.49,
+     "diff": -9.5,
+     "match": false,
+     "withinEnvelope": true
+    },
+    "explainedBy": "rounding"
+   },
+   {
+    "path": "cureModel.bandSensitivityPriced.1.membraneClosedUsd",
+    "published": 22191246.32,
+    "ours": 22191199.13,
+    "diff": -47.190000001341105,
+    "tol": 0.005,
+    "match": false,
+    "status": "reproduced",
+    "envelope": [
+     22191111.1565,
+     22191286.9217
+    ],
+    "withinEnvelope": true,
+    "note": "band 0.04",
+    "publishedMembership": {
+     "ours": 22191237.86,
+     "diff": -8.46000000089407,
+     "match": false,
+     "withinEnvelope": true
+    },
+    "explainedBy": "rounding"
+   },
+   {
+    "path": "cureModel.bandSensitivity.2.membraneClosedUsd",
+    "published": 46704438.87,
+    "ours": 46704390.73,
+    "diff": -48.14000000059605,
+    "tol": 0.005,
+    "match": false,
+    "status": "reproduced",
+    "envelope": [
+     46704274.8033,
+     46704506.4749
+    ],
+    "withinEnvelope": true,
+    "note": "band 0.08",
+    "publishedMembership": {
+     "ours": 46704429.46,
+     "diff": -9.409999996423721,
+     "match": false,
+     "withinEnvelope": true
+    },
+    "explainedBy": "rounding"
+   },
+   {
+    "path": "cureModel.bandSensitivityPriced.2.membraneClosedUsd",
+    "published": 14734500.19,
+    "ours": 14734453.11,
+    "diff": -47.080000000074506,
+    "tol": 0.005,
+    "match": false,
+    "status": "reproduced",
+    "envelope": [
+     14734397.1192,
+     14734508.9075
+    ],
+    "withinEnvelope": true,
+    "note": "band 0.08",
+    "publishedMembership": {
+     "ours": 14734491.84,
+     "diff": -8.349999999627471,
+     "match": false,
+     "withinEnvelope": true
+    },
+    "explainedBy": "rounding"
+   },
+   {
+    "path": "sensitivity.noDebtFloorMembraneClosedUsd",
+    "published": 53515003.77,
+    "ours": 53514988.28,
+    "diff": -15.490000002086163,
+    "tol": 0.005,
+    "match": false,
+    "status": "reproduced",
+    "envelope": [
+     53514835.6586,
+     53515141.3693
+    ],
+    "withinEnvelope": true,
+    "publishedMembership": {
+     "ours": 53514994.24,
+     "diff": -9.530000001192093,
+     "match": false,
+     "withinEnvelope": true
+    },
+    "explainedBy": "rounding"
+   },
+   {
+    "path": "sensitivity.debtFloorDeltaUsd",
+    "published": 646181.36,
+    "ours": 646148.39,
+    "diff": -32.96999999997206,
+    "tol": 0.005,
+    "match": false,
+    "status": "reproduced",
+    "envelope": [
+     645847.4714,
+     646448.8306
+    ],
+    "withinEnvelope": true,
+    "publishedMembership": {
+     "ours": 646181.16,
+     "diff": -0.19999999995343387,
+     "match": false,
+     "withinEnvelope": true
+    },
+    "explainedBy": "rounding"
+   },
+   {
+    "path": "sensitivity.debtFloorAccountsChanged",
+    "published": 1168,
+    "ours": 1166,
+    "diff": -2,
+    "tol": 0,
+    "match": false,
+    "status": "reproduced",
+    "explainedBy": "flips"
+   },
+   {
+    "path": "sensitivity.debtFloorOneRepayAccountsChanged",
+    "published": 1264,
+    "ours": 1262,
+    "diff": -2,
+    "tol": 0,
+    "match": false,
+    "status": "reproduced",
+    "explainedBy": "flips"
+   },
+   {
+    "path": "sensitivity.singleSaleMembraneClosedUsd",
+    "published": 53987959.67,
+    "ours": 53987911.59,
+    "diff": -48.07999999821186,
+    "tol": 0.005,
+    "match": false,
+    "status": "reproduced",
+    "envelope": [
+     53987762.8089,
+     53988060.1921
+    ],
+    "withinEnvelope": true,
+    "publishedMembership": {
+     "ours": 53987950.32,
+     "diff": -9.350000001490116,
+     "match": false,
+     "withinEnvelope": true
+    },
+    "explainedBy": "rounding"
+   },
+   {
+    "path": "sensitivity.repeatSaleDeltaUsd",
+    "published": 173225.46,
+    "ours": 173225.08,
+    "diff": -0.3800000000046566,
+    "tol": 0.005,
+    "match": false,
+    "status": "reproduced",
+    "envelope": [
+     172928.6486,
+     173521.6802
+    ],
+    "withinEnvelope": true,
+    "explainedBy": "rounding"
+   },
+   {
+    "path": "sensitivity.repeatSaleAccounts",
+    "published": 5,
+    "ours": 5,
+    "diff": 0,
+    "tol": 0,
+    "match": true,
+    "status": "reproduced",
+    "explainedBy": "exact"
+   },
+   {
+    "path": "sensitivity.maxSalesSeen",
+    "published": 2,
+    "ours": 2,
+    "diff": 0,
+    "tol": 0,
+    "match": true,
+    "status": "reproduced",
+    "explainedBy": "exact"
+   },
+   {
+    "path": "sensitivity.noEarlyClearMembraneClosedUsd",
+    "published": 54270724.63,
+    "ours": 54270677.91,
+    "diff": -46.72000000625849,
+    "tol": 0.005,
+    "match": false,
+    "status": "reproduced",
+    "envelope": [
+     54270526.2253,
+     54270829.4094
+    ],
+    "withinEnvelope": true,
+    "publishedMembership": {
+     "ours": 54270716.64,
+     "diff": -7.990000002086163,
+     "match": false,
+     "withinEnvelope": true
+    },
+    "explainedBy": "rounding"
+   },
+   {
+    "path": "sensitivity.noEarlyClearDeltaUsd",
+    "published": 109539.5,
+    "ours": 109541.24,
+    "diff": 1.7400000000052387,
+    "tol": 0.005,
+    "match": false,
+    "status": "reproduced",
+    "envelope": [
+     109241.7361,
+     109840.5687
+    ],
+    "withinEnvelope": true,
+    "explainedBy": "rounding"
+   },
+   {
+    "path": "sensitivity.withExcludedAaveClosedUsd",
+    "published": 144239543.84,
+    "ours": 144239543.84,
+    "diff": 0,
+    "tol": 0.005,
+    "match": true,
+    "status": "reproduced",
+    "note": "input (published aaveClosedUsd)",
+    "explainedBy": "exact"
+   },
+   {
+    "path": "sensitivity.withExcludedMembraneClosedUsd",
+    "published": 77064039.39,
+    "ours": 77064081.96,
+    "diff": 42.56999999284744,
+    "tol": 0.005,
+    "match": false,
+    "status": "reproduced",
+    "envelope": [
+     77063394.4445,
+     77081589.4036
+    ],
+    "withinEnvelope": true,
+    "explainedBy": "rounding"
+   },
+   {
+    "path": "sensitivity.alignment.blockNMinus1.accounts",
+    "published": 1751,
+    "ours": 1749,
+    "diff": -2,
+    "tol": 0,
+    "match": false,
+    "status": "reproduced",
+    "explainedBy": "flips"
+   },
+   {
+    "path": "sensitivity.alignment.blockNMinus1.excludedAccounts",
+    "published": 599,
+    "ours": 601,
+    "diff": 2,
+    "tol": 0,
+    "match": false,
+    "status": "reproduced",
+    "explainedBy": "flips"
+   },
+   {
+    "path": "sensitivity.alignment.blockNMinus1.membraneClosedUsd",
+    "published": 54154757.12,
+    "ours": 54154708.49,
+    "diff": -48.62999999523163,
+    "tol": 0.005,
+    "match": false,
+    "status": "reproduced",
+    "envelope": [
+     54154561.4325,
+     54154855.7285
+    ],
+    "withinEnvelope": true,
+    "publishedMembership": {
+     "ours": 54154747.22,
+     "diff": -9.899999998509884,
+     "match": false,
+     "withinEnvelope": true
+    },
+    "explainedBy": "rounding"
+   },
+   {
+    "path": "sensitivity.alignment.blockNMinus1.aaveClosedUsd",
+    "published": 49984555.01,
+    "ours": 49984516.29,
+    "diff": -38.71999999880791,
+    "tol": 0.005,
+    "match": false,
+    "status": "reproduced",
+    "note": "Σ repaid recovered from aaveClosedUsd = min(Σ repaid, debtUsd); input-derived",
+    "publishedMembership": {
+     "ours": 49984555.01,
+     "diff": 0,
+     "match": true
+    },
+    "explainedBy": "flips"
+   },
+   {
+    "path": "sensitivity.aaveAnchored.priced.accounts",
+    "published": 748,
+    "ours": 746,
+    "diff": -2,
+    "tol": 0,
+    "match": false,
+    "status": "partial",
+    "note": "225 rows have a volatile debt leg with no published Aave-implied debt price; they keep the round-log debt level (the census used Aave's own price where >= 2 users agreed)",
+    "explainedBy": "flips"
+   },
+   {
+    "path": "sensitivity.aaveAnchored.priced.membraneClosedUsd",
+    "published": 17489009.25,
+    "ours": 17488998.64,
+    "diff": -10.609999999403954,
+    "tol": 0.005,
+    "match": false,
+    "status": "partial",
+    "envelope": [
+     17488915.8716,
+     17489081.1312
+    ],
+    "withinEnvelope": true,
+    "note": "225 rows have a volatile debt leg with no published Aave-implied debt price; they keep the round-log debt level (the census used Aave's own price where >= 2 users agreed)",
+    "publishedMembership": {
+     "ours": 17489037.37,
+     "diff": 28.12000000104308,
+     "match": false,
+     "withinEnvelope": true
+    },
+    "explainedBy": "rounding"
+   },
+   {
+    "path": "sensitivity.aaveAnchored.allIncluded.accounts",
+    "published": 1751,
+    "ours": 1749,
+    "diff": -2,
+    "tol": 0,
+    "match": false,
+    "status": "partial",
+    "note": "225 rows have a volatile debt leg with no published Aave-implied debt price; they keep the round-log debt level (the census used Aave's own price where >= 2 users agreed)",
+    "explainedBy": "flips"
+   },
+   {
+    "path": "sensitivity.aaveAnchored.allIncluded.membraneClosedUsd",
+    "published": 49458948.08,
+    "ours": 49458936.17,
+    "diff": -11.909999996423721,
+    "tol": 0.005,
+    "match": false,
+    "status": "partial",
+    "envelope": [
+     49458794.7478,
+     49459077.5066
+    ],
+    "withinEnvelope": true,
+    "note": "225 rows have a volatile debt leg with no published Aave-implied debt price; they keep the round-log debt level (the census used Aave's own price where >= 2 users agreed)",
+    "publishedMembership": {
+     "ours": 49458974.9,
+     "diff": 26.820000000298023,
+     "match": false,
+     "withinEnvelope": true
+    },
+    "explainedBy": "rounding"
+   },
+   {
+    "path": "sensitivity.liquidityBound.priced.accounts",
+    "published": 748,
+    "ours": 746,
+    "diff": -2,
+    "tol": 0,
+    "match": false,
+    "status": "reproduced",
+    "note": "per-sale cap read from the published capTable (cents); the census used the unrounded largest repay",
+    "explainedBy": "flips"
+   },
+   {
+    "path": "sensitivity.liquidityBound.priced.membraneClosedUsd",
+    "published": 20805681.92,
+    "ours": 20805644.73,
+    "diff": -37.190000001341105,
+    "tol": 0.005,
+    "match": false,
+    "status": "reproduced",
+    "envelope": [
+     20805572.656,
+     20805716.6082
+    ],
+    "withinEnvelope": true,
+    "note": "per-sale cap read from the published capTable (cents); the census used the unrounded largest repay",
+    "publishedMembership": {
+     "ours": 20805683.46,
+     "diff": 1.5399999991059303,
+     "match": false,
+     "withinEnvelope": true
+    },
+    "explainedBy": "rounding"
+   },
+   {
+    "path": "sensitivity.liquidityBound.allIncluded.accounts",
+    "published": 1751,
+    "ours": 1749,
+    "diff": -2,
+    "tol": 0,
+    "match": false,
+    "status": "reproduced",
+    "note": "per-sale cap read from the published capTable (cents); the census used the unrounded largest repay",
+    "explainedBy": "flips"
+   },
+   {
+    "path": "sensitivity.liquidityBound.allIncluded.membraneClosedUsd",
+    "published": 27531317.37,
+    "ours": 27531282.89,
+    "diff": -34.480000000447035,
+    "tol": 0.005,
+    "match": false,
+    "status": "reproduced",
+    "envelope": [
+     27531188.1896,
+     27531377.5736
+    ],
+    "withinEnvelope": true,
+    "note": "per-sale cap read from the published capTable (cents); the census used the unrounded largest repay",
+    "publishedMembership": {
+     "ours": 27531321.62,
+     "diff": 4.25,
+     "match": false,
+     "withinEnvelope": true
+    },
+    "explainedBy": "rounding"
+   },
+   {
+    "path": "sensitivity.wstethMarketFeedMembraneClosedUsd.priced",
+    "published": 54263951.31,
+    "ours": null,
+    "diff": null,
+    "tol": 0.005,
+    "match": false,
+    "status": "not_reproducible",
+    "explainedBy": "n/a",
+    "note": "needs the block-level STETH/ETH round in force at N-1 and N per account (chainlink_rounds.csv, build-evidence.ts:329-330); prices-1m.json holds only the minute-start grid"
+   },
+   {
+    "path": "sensitivity.wstethMarketFeedMembraneClosedUsd.allIncluded",
+    "published": 86233890.14,
+    "ours": null,
+    "diff": null,
+    "tol": 0.005,
+    "match": false,
+    "status": "not_reproducible",
+    "explainedBy": "n/a",
+    "note": "needs the block-level STETH/ETH round in force at N-1 and N per account (chainlink_rounds.csv, build-evidence.ts:329-330); prices-1m.json holds only the minute-start grid"
+   }
+  ],
+  "matched": 22,
+  "mismatched": 63,
+  "withinEnvelope": 37,
+  "notReproducible": 2,
+  "partial": 4,
+  "explainedBy": {
+   "flips": 25,
+   "exact": 22,
+   "rounding": 37,
+   "rounding_and_flips": 1,
+   "n/a": 2
+  }
+ },
+ "firstMismatches": [
+  {
+   "key": "mainnet:0xa740c1d26d690a34223b06d41b1268b2d0d7b5b6",
+   "includedPublished": true,
+   "debtUsd": 64857080.14,
+   "fields": [
+    {
+     "field": "membraneOneRepayUsd",
+     "published": 19213241.27,
+     "ours": 19213277.50281768,
+     "diff": 36.232818,
+     "cause": "rounding_hf_6dp",
+     "bucket": "line_rounding"
+    }
+   ],
+   "line": {
+    "value": 0.8099998636614378,
+    "source": "hf_snapshot",
+    "coupled": true,
+    "relErr": 5.150486927034081e-7,
+    "agreesWithLiqLine": true
+   },
+   "missing": [],
+   "reason": "reproduced by moving healthFactor within its 6th decimal (line rel err 5.15e-7, coupled to D/C)"
+  },
+  {
+   "key": "mainnet:0x3ee301d27fd556eca7aaa8c50cdbd461577c42a6",
+   "includedPublished": false,
+   "debtUsd": 44606865.15,
+   "fields": [
+    {
+     "field": "membraneClosedUsd",
+     "published": 4229778.33,
+     "ours": 4229782.003922133,
+     "diff": 3.673922,
+     "cause": "rounding_hf_6dp",
+     "bucket": "line_rounding"
+    },
+    {
+     "field": "membraneOneRepayUsd",
+     "published": 4229778.33,
+     "ours": 4229782.003922133,
+     "diff": 3.673922,
+     "cause": "rounding_hf_6dp",
+     "bucket": "line_rounding"
+    }
+   ],
+   "line": {
+    "value": 0.809999984432431,
+    "source": "hf_snapshot",
+    "coupled": true,
+    "relErr": 4.917397555856718e-7,
+    "agreesWithLiqLine": true
+   },
+   "missing": [],
+   "reason": "reproduced by moving healthFactor within its 6th decimal (line rel err 4.92e-7, coupled to D/C)"
+  },
+  {
+   "key": "mainnet:0x372cae7fa19b81a9786a9081704ea1e2dad576b7",
+   "includedPublished": true,
+   "debtUsd": 34858479.27,
+   "fields": [
+    {
+     "field": "membraneClosedUsd",
+     "published": 25741568.84,
+     "ours": 25741569.290212657,
+     "diff": 0.450213,
+     "cause": "rounding_hf_6dp",
+     "bucket": "line_rounding"
+    },
+    {
+     "field": "membraneOneRepayUsd",
+     "published": 25741568.84,
+     "ours": 25741569.290212657,
+     "diff": 0.450213,
+     "cause": "rounding_hf_6dp",
+     "bucket": "line_rounding"
+    }
+   ],
+   "line": {
+    "value": 0.7599999901066357,
+    "source": "hf_snapshot",
+    "coupled": true,
+    "relErr": 5.998670694574082e-7,
+    "agreesWithLiqLine": true
+   },
+   "missing": [],
+   "reason": "reproduced by moving healthFactor within its 6th decimal (line rel err 6.00e-7, coupled to D/C)"
+  },
+  {
+   "key": "mainnet:0x4d43aadee75419a4535400dee43690b5fe8c64e9",
+   "includedPublished": false,
+   "debtUsd": 31102012.46,
+   "fields": [
+    {
+     "field": "membraneClosedUsd",
+     "published": 2490857.18,
+     "ours": 2490909.870973017,
+     "diff": 52.690973,
+     "cause": "rounding_hf_6dp",
+     "bucket": "line_rounding"
+    },
+    {
+     "field": "membraneOneRepayUsd",
+     "published": 2490857.18,
+     "ours": 2490909.870973017,
+     "diff": 52.690973,
+     "cause": "rounding_hf_6dp",
+     "bucket": "line_rounding"
+    }
+   ],
+   "line": {
+    "value": 0.8099996839278991,
+    "source": "hf_snapshot",
+    "coupled": false,
+    "relErr": 5.103108355886121e-7,
+    "agreesWithLiqLine": true
+   },
+   "missing": [],
+   "reason": "reproduced by moving healthFactor within its 6th decimal (line rel err 5.10e-7)"
+  },
+  {
+   "key": "mainnet:0xee7ca610d896c53ffe716b801c05748efd902954",
+   "includedPublished": false,
+   "debtUsd": 25369570,
+   "fields": [
+    {
+     "field": "membraneClosedUsd",
+     "published": 707620.4,
+     "ours": 707615.7698291574,
+     "diff": -4.630171,
+     "cause": "rounding_hf_6dp",
+     "bucket": "line_rounding"
+    },
+    {
+     "field": "membraneOneRepayUsd",
+     "published": 707620.4,
+     "ours": 707615.7698291574,
+     "diff": -4.630171,
+     "cause": "rounding_hf_6dp",
+     "bucket": "line_rounding"
+    }
+   ],
+   "line": {
+    "value": 0.7800000353543384,
+    "source": "hf_snapshot",
+    "coupled": true,
+    "relErr": 4.841452125784799e-7,
+    "agreesWithLiqLine": true
+   },
+   "missing": [],
+   "reason": "reproduced by moving healthFactor within its 6th decimal (line rel err 4.84e-7, coupled to D/C)"
+  },
+  {
+   "key": "mainnet:0xbf3401cee68f45d1963407076c119f1b3867bee8",
+   "includedPublished": false,
+   "debtUsd": 23132207.38,
+   "fields": [
+    {
+     "field": "membraneClosedUsd",
+     "published": 454534.35,
+     "ours": 454548.2074502783,
+     "diff": 13.85745,
+     "cause": "rounding_hf_6dp",
+     "bucket": "line_rounding"
+    },
+    {
+     "field": "membraneOneRepayUsd",
+     "published": 454534.35,
+     "ours": 454548.2074502783,
+     "diff": 13.85745,
+     "cause": "rounding_hf_6dp",
+     "bucket": "line_rounding"
+    }
+   ],
+   "line": {
+    "value": 0.7799998855086184,
+    "source": "hf_snapshot",
+    "coupled": true,
+    "relErr": 4.831426691313385e-7,
+    "agreesWithLiqLine": true
+   },
+   "missing": [],
+   "reason": "reproduced by moving healthFactor within its 6th decimal (line rel err 4.83e-7, coupled to D/C)"
+  },
+  {
+   "key": "mainnet:0xc7218ace51373b6716b7ff3aeb36fbfa75f2c8a7",
+   "includedPublished": true,
+   "debtUsd": 20735742.13,
+   "fields": [
+    {
+     "field": "membraneOneRepayUsd",
+     "published": 5748019.95,
+     "ours": 5748034.766786479,
+     "diff": 14.816786,
+     "cause": "rounding_hf_6dp",
+     "bucket": "line_rounding"
+    }
+   ],
+   "line": {
+    "value": 0.8099998305963716,
+    "source": "hf_snapshot",
+    "coupled": true,
+    "relErr": 5.127516200387435e-7,
+    "agreesWithLiqLine": true
+   },
+   "missing": [],
+   "reason": "reproduced by moving healthFactor within its 6th decimal (line rel err 5.13e-7, coupled to D/C)"
+  },
+  {
+   "key": "mainnet:0xebb4ee6fe7a3cb6c207e62d46a6519e1878c5855",
+   "includedPublished": false,
+   "debtUsd": 18867281.5,
+   "fields": [
+    {
+     "field": "membraneClosedUsd",
+     "published": 706182.6,
+     "ours": 706161.6428394583,
+     "diff": -20.957161,
+     "cause": "rounding_hf_6dp",
+     "bucket": "line_rounding"
+    },
+    {
+     "field": "membraneOneRepayUsd",
+     "published": 706182.6,
+     "ours": 706161.6428394583,
+     "diff": -20.957161,
+     "cause": "rounding_hf_6dp",
+     "bucket": "line_rounding"
+    }
+   ],
+   "line": {
+    "value": 0.7651946336066956,
+    "source": "hf_snapshot",
+    "coupled": true,
+    "relErr": 4.85206067016662e-7,
+    "agreesWithLiqLine": true
+   },
+   "missing": [],
+   "reason": "reproduced by moving healthFactor within its 6th decimal (line rel err 4.85e-7, coupled to D/C)"
+  },
+  {
+   "key": "mainnet:0x0ed0ea598e89765471e86a060bd91f4bb2dc1fb0",
+   "includedPublished": false,
+   "debtUsd": 13468069.51,
+   "fields": [
+    {
+     "field": "membraneClosedUsd",
+     "published": 1718684.29,
+     "ours": 1718700.7559649644,
+     "diff": 16.465965,
+     "cause": "rounding_hf_6dp",
+     "bucket": "line_rounding"
+    },
+    {
+     "field": "membraneOneRepayUsd",
+     "published": 1718684.29,
+     "ours": 1718700.7559649644,
+     "diff": 16.465965,
+     "cause": "rounding_hf_6dp",
+     "bucket": "line_rounding"
+    }
+   ],
+   "line": {
+    "value": 0.8007243935742676,
+    "source": "hf_snapshot",
+    "coupled": true,
+    "relErr": 4.957725474875735e-7,
+    "agreesWithLiqLine": true
+   },
+   "missing": [],
+   "reason": "reproduced by moving healthFactor within its 6th decimal (line rel err 4.96e-7, coupled to D/C)"
+  },
+  {
+   "key": "mainnet:0x4f974954f8ffd29331d0f1b1c5975bd84b752efe",
+   "includedPublished": false,
+   "debtUsd": 10646873.09,
+   "fields": [
+    {
+     "field": "membraneClosedUsd",
+     "published": 987662.88,
+     "ours": 987661.3314214136,
+     "diff": -1.548579,
+     "cause": "rounding_hf_6dp",
+     "bucket": "line_rounding"
+    },
+    {
+     "field": "membraneOneRepayUsd",
+     "published": 987662.88,
+     "ours": 987661.3314214136,
+     "diff": -1.548579,
+     "cause": "rounding_hf_6dp",
+     "bucket": "line_rounding"
+    }
+   ],
+   "line": {
+    "value": 0.780000029866153,
+    "source": "hf_snapshot",
+    "coupled": true,
+    "relErr": 4.921836317442693e-7,
+    "agreesWithLiqLine": true
+   },
+   "missing": [],
+   "reason": "reproduced by moving healthFactor within its 6th decimal (line rel err 4.92e-7, coupled to D/C)"
+  },
+  {
+   "key": "mainnet:0xaaa47f5d0a4274f20d75820f2b70b4c34086aab1",
+   "includedPublished": true,
+   "debtUsd": 10028101.1,
+   "fields": [
+    {
+     "field": "membraneClosedUsd",
+     "published": 1718649.3,
+     "ours": 1718645.0547427507,
+     "diff": -4.245257,
+     "cause": "rounding_hf_6dp",
+     "bucket": "line_rounding"
+    },
+    {
+     "field": "membraneOneRepayUsd",
+     "published": 1718649.3,
+     "ours": 1718645.0547427507,
+     "diff": -4.245257,
+     "cause": "rounding_hf_6dp",
+     "bucket": "line_rounding"
+    }
+   ],
+   "line": {
+    "value": 0.7500001028577538,
+    "source": "hf_snapshot",
+    "coupled": true,
+    "relErr": 5.041949015811551e-7,
+    "agreesWithLiqLine": true
+   },
+   "missing": [],
+   "reason": "reproduced by moving healthFactor within its 6th decimal (line rel err 5.04e-7, coupled to D/C)"
+  },
+  {
+   "key": "arbitrum:0xc7218ace51373b6716b7ff3aeb36fbfa75f2c8a7",
+   "includedPublished": true,
+   "debtUsd": 8068457.33,
+   "fields": [
+    {
+     "field": "membraneClosedUsd",
+     "published": 2674101.92,
+     "ours": 2674093.928394008,
+     "diff": -7.991606,
+     "cause": "rounding_hf_6dp",
+     "bucket": "line_rounding"
+    },
+    {
+     "field": "membraneOneRepayUsd",
+     "published": 1511241.55,
+     "ours": 1511231.8368009669,
+     "diff": -9.713199,
+     "cause": "rounding_hf_6dp",
+     "bucket": "line_rounding"
+    }
+   ],
+   "line": {
+    "value": 0.790000270188685,
+    "source": "hf_snapshot",
+    "coupled": true,
+    "relErr": 5.03652995173997e-7,
+    "agreesWithLiqLine": true
+   },
+   "missing": [],
+   "reason": "reproduced by moving healthFactor within its 6th decimal (line rel err 5.04e-7, coupled to D/C)"
+  },
+  {
+   "key": "mainnet:0x984292bfd4efa8104de2c568f4a9842f2d887290",
+   "includedPublished": false,
+   "debtUsd": 6097001.33,
+   "fields": [
+    {
+     "field": "membraneClosedUsd",
+     "published": 704938.28,
+     "ours": 704929.3183383099,
+     "diff": -8.961662,
+     "cause": "rounding_hf_6dp",
+     "bucket": "line_rounding"
+    },
+    {
+     "field": "membraneOneRepayUsd",
+     "published": 704938.28,
+     "ours": 704929.3183383099,
+     "diff": -8.961662,
+     "cause": "rounding_hf_6dp",
+     "bucket": "line_rounding"
+    }
+   ],
+   "line": {
+    "value": 0.8243269658125952,
+    "source": "hf_snapshot",
+    "coupled": true,
+    "relErr": 4.935395670670918e-7,
+    "agreesWithLiqLine": true
+   },
+   "missing": [],
+   "reason": "reproduced by moving healthFactor within its 6th decimal (line rel err 4.94e-7, coupled to D/C)"
+  },
+  {
+   "key": "mainnet:0x6b040f5f255c02323e9d6873f7276969b396c4e9",
+   "includedPublished": false,
+   "debtUsd": 5948117.59,
+   "fields": [
+    {
+     "field": "membraneClosedUsd",
+     "published": 347120.92,
+     "ours": 347119.7365788483,
+     "diff": -1.183421,
+     "cause": "rounding_hf_6dp",
+     "bucket": "line_rounding"
+    },
+    {
+     "field": "membraneOneRepayUsd",
+     "published": 347120.92,
+     "ours": 347119.7365788483,
+     "diff": -1.183421,
+     "cause": "rounding_hf_6dp",
+     "bucket": "line_rounding"
+    }
+   ],
+   "line": {
+    "value": 0.8100000353378244,
+    "source": "hf_snapshot",
+    "coupled": true,
+    "relErr": 4.877434937456651e-7,
+    "agreesWithLiqLine": true
+   },
+   "missing": [],
+   "reason": "reproduced by moving healthFactor within its 6th decimal (line rel err 4.88e-7, coupled to D/C)"
+  },
+  {
+   "key": "arbitrum:0x2d8873c5270c64c66e831e1e359f88f9e81a91fd",
+   "includedPublished": true,
+   "debtUsd": 5017673.32,
+   "fields": [
+    {
+     "field": "membraneClosedUsd",
+     "published": 2145943.85,
+     "ours": 2145943.710177192,
+     "diff": -0.139823,
+     "cause": "rounding_hf_6dp",
+     "bucket": "line_rounding"
+    },
+    {
+     "field": "membraneOneRepayUsd",
+     "published": 1160221.39,
+     "ours": 1160221.1975892093,
+     "diff": -0.192411,
+     "cause": "rounding_hf_6dp",
+     "bucket": "line_rounding"
+    }
+   ],
+   "line": {
+    "value": 0.8344914250058781,
+    "source": "hf_snapshot",
+    "coupled": true,
+    "relErr": 5.048475461380173e-7,
+    "agreesWithLiqLine": true
+   },
+   "missing": [],
+   "reason": "reproduced by moving healthFactor within its 6th decimal (line rel err 5.05e-7, coupled to D/C)"
+  },
+  {
+   "key": "mainnet:0xb291f15266a525d389a467af383041753fba007e",
+   "includedPublished": false,
+   "debtUsd": 4543050.69,
+   "fields": [
+    {
+     "field": "membraneClosedUsd",
+     "published": 402571.24,
+     "ours": 402575.47166212543,
+     "diff": 4.231662,
+     "cause": "rounding_hf_6dp",
+     "bucket": "line_rounding"
+    },
+    {
+     "field": "membraneOneRepayUsd",
+     "published": 402571.24,
+     "ours": 402575.47166212543,
+     "diff": 4.231662,
+     "cause": "rounding_hf_6dp",
+     "bucket": "line_rounding"
+    }
+   ],
+   "line": {
+    "value": 0.8101197453452587,
+    "source": "hf_snapshot",
+    "coupled": true,
+    "relErr": 4.910520495530444e-7,
+    "agreesWithLiqLine": true
+   },
+   "missing": [],
+   "reason": "reproduced by moving healthFactor within its 6th decimal (line rel err 4.91e-7, coupled to D/C)"
+  },
+  {
+   "key": "mainnet:0x2f471f35c7c629656f76e318e572574339180f87",
+   "includedPublished": false,
+   "debtUsd": 4301409.57,
+   "fields": [
+    {
+     "field": "membraneClosedUsd",
+     "published": 312969.64,
+     "ours": 312969.0660609633,
+     "diff": -0.573939,
+     "cause": "rounding_hf_6dp",
+     "bucket": "line_rounding"
+    },
+    {
+     "field": "membraneOneRepayUsd",
+     "published": 312969.64,
+     "ours": 312969.0660609633,
+     "diff": -0.573939,
+     "cause": "rounding_hf_6dp",
+     "bucket": "line_rounding"
+    }
+   ],
+   "line": {
+    "value": 0.7960423219299019,
+    "source": "hf_snapshot",
+    "coupled": true,
+    "relErr": 4.894891984418579e-7,
+    "agreesWithLiqLine": true
+   },
+   "missing": [],
+   "reason": "reproduced by moving healthFactor within its 6th decimal (line rel err 4.89e-7, coupled to D/C)"
+  },
+  {
+   "key": "mainnet:0x8d8b3010808e0864ec3392b5fdcc192497787f8b",
+   "includedPublished": false,
+   "debtUsd": 4257540.33,
+   "fields": [
+    {
+     "field": "membraneClosedUsd",
+     "published": 344659.3,
+     "ours": 344653.1366005834,
+     "diff": -6.163399,
+     "cause": "rounding_hf_6dp",
+     "bucket": "line_rounding"
+    },
+    {
+     "field": "membraneOneRepayUsd",
+     "published": 344659.3,
+     "ours": 344653.1366005834,
+     "diff": -6.163399,
+     "cause": "rounding_hf_6dp",
+     "bucket": "line_rounding"
+    }
+   ],
+   "line": {
+    "value": 0.7998882645028127,
+    "source": "hf_snapshot",
+    "coupled": true,
+    "relErr": 4.903821351826623e-7,
+    "agreesWithLiqLine": true
+   },
+   "missing": [],
+   "reason": "reproduced by moving healthFactor within its 6th decimal (line rel err 4.90e-7, coupled to D/C)"
+  },
+  {
+   "key": "mainnet:0x24a5b77a4d600f04cd2eb000b97968407203d082",
+   "includedPublished": false,
+   "debtUsd": 3952616.6,
+   "fields": [
+    {
+     "field": "membraneClosedUsd",
+     "published": 633192.8,
+     "ours": 633200.0631882494,
+     "diff": 7.263188,
+     "cause": "rounding_hf_6dp",
+     "bucket": "line_rounding"
+    },
+    {
+     "field": "membraneOneRepayUsd",
+     "published": 633192.8,
+     "ours": 633200.0631882494,
+     "diff": 7.263188,
+     "cause": "rounding_hf_6dp",
+     "bucket": "line_rounding"
+    }
+   ],
+   "line": {
+    "value": 0.8229951114486359,
+    "source": "hf_snapshot",
+    "coupled": true,
+    "relErr": 4.982983112670231e-7,
+    "agreesWithLiqLine": true
+   },
+   "missing": [],
+   "reason": "reproduced by moving healthFactor within its 6th decimal (line rel err 4.98e-7, coupled to D/C)"
+  },
+  {
+   "key": "arbitrum:0xe2512ab84ce917aa5706c380d4a535098ee1b131",
+   "includedPublished": true,
+   "debtUsd": 3948292.2,
+   "fields": [
+    {
+     "field": "membraneOneRepayUsd",
+     "published": 724035.98,
+     "ours": 724040.3254385432,
+     "diff": 4.345439,
+     "cause": "rounding_hf_6dp",
+     "bucket": "line_rounding"
+    }
+   ],
+   "line": {
+    "value": 0.7799997478812187,
+    "source": "hf_snapshot",
+    "coupled": true,
+    "relErr": 5.038692116764636e-7,
+    "agreesWithLiqLine": true
+   },
+   "missing": [],
+   "reason": "reproduced by moving healthFactor within its 6th decimal (line rel err 5.04e-7, coupled to D/C)"
+  }
+ ],
+ "categoricalMismatches": [
+  {
+   "key": "arbitrum:0x4a12850573836260d8103134698e343e42af77a3",
+   "includedPublished": true,
+   "debtUsd": 29.74,
+   "fields": [
+    {
+     "field": "outcome",
+     "published": "sold-at-expiry",
+     "ours": "sold-immediately-unlocated-line",
+     "cause": "rounding_hf_6dp",
+     "bucket": "line_rounding"
+    },
+    {
+     "field": "closedAtIndex",
+     "published": 480,
+     "ours": 0,
+     "cause": "rounding_hf_6dp",
+     "bucket": "line_rounding"
+    },
+    {
+     "field": "breaches",
+     "published": 1,
+     "ours": 0,
+     "cause": "rounding_hf_6dp",
+     "bucket": "line_rounding"
+    },
+    {
+     "field": "excluded",
+     "published": false,
+     "ours": true,
+     "cause": "rounding_hf_6dp",
+     "bucket": "line_rounding"
+    }
+   ],
+   "line": {
+    "value": 0.7799632835038027,
+    "source": "hf_snapshot",
+    "coupled": true,
+    "relErr": 5e-7,
+    "agreesWithLiqLine": true
+   },
+   "missing": [],
+   "reason": "reproduced by moving healthFactor within its 6th decimal (line rel err 5.00e-7, coupled to D/C)"
+  },
+  {
+   "key": "arbitrum:0x0283a816ac9c1e3fec46f04b7bdf498e1ae0c4aa",
+   "includedPublished": true,
+   "debtUsd": 8.99,
+   "fields": [
+    {
+     "field": "outcome",
+     "published": "sold-at-expiry",
+     "ours": "sold-immediately-unlocated-line",
+     "cause": "rounding_hf_6dp",
+     "bucket": "line_rounding"
+    },
+    {
+     "field": "closedAtIndex",
+     "published": 480,
+     "ours": 0,
+     "cause": "rounding_hf_6dp",
+     "bucket": "line_rounding"
+    },
+    {
+     "field": "breaches",
+     "published": 1,
+     "ours": 0,
+     "cause": "rounding_hf_6dp",
+     "bucket": "line_rounding"
+    },
+    {
+     "field": "excluded",
+     "published": false,
+     "ours": true,
+     "cause": "rounding_hf_6dp",
+     "bucket": "line_rounding"
+    }
+   ],
+   "line": {
+    "value": 0.779705117085863,
+    "source": "hf_snapshot",
+    "coupled": true,
+    "relErr": 5e-7,
+    "agreesWithLiqLine": true
+   },
+   "missing": [],
+   "reason": "reproduced by moving healthFactor within its 6th decimal (line rel err 5.00e-7, coupled to D/C)"
+  },
+  {
+   "key": "optimism:0x58d8984447086ceba3cbe591fe71970be3402df2",
+   "includedPublished": true,
+   "debtUsd": 0.19,
+   "fields": [
+    {
+     "field": "breaches",
+     "published": 5,
+     "ours": 3,
+     "cause": "rounding_combined",
+     "bucket": "missing_raw_input"
+    }
+   ],
+   "line": {
+    "value": 0.8257540434782609,
+    "source": "hf_snapshot",
+    "coupled": false,
+    "relErr": 0.04912333179043071,
+    "agreesWithLiqLine": true
+   },
+   "missing": [],
+   "reason": "reproduced only with several inputs moved within their rounding at once"
+  },
+  {
+   "key": "base:0x021263ce162e1c270132e660209d8940abcff9f9",
+   "includedPublished": true,
+   "debtUsd": 0,
+   "fields": [
+    {
+     "field": "outcome",
+     "published": "sold-at-band",
+     "ours": "sold-immediately-no-series",
+     "cause": "missing_raw_input",
+     "bucket": "missing_raw_input"
+    },
+    {
+     "field": "closedAtIndex",
+     "published": 3,
+     "ours": 0,
+     "cause": "missing_raw_input",
+     "bucket": "missing_raw_input"
+    },
+    {
+     "field": "breaches",
+     "published": 1,
+     "ours": 0,
+     "cause": "missing_raw_input",
+     "bucket": "missing_raw_input"
+    }
+   ],
+   "line": {
+    "value": 0.83,
+    "source": "liqLine_5dp",
+    "coupled": false,
+    "relErr": 0.000006024096385542169,
+    "agreesWithLiqLine": true
+   },
+   "missing": [
+    "usd_below_cent"
+   ],
+   "reason": "input below committed precision (usd_below_cent)"
+  }
+ ],
+ "conclusion": [
+  "No logic difference: every mismatch on all 2350 rows is reproduced by the same code inside the row's committed-input rounding box.",
+  "Where the committed inputs determine the output (no change inside the row's rounding box): categorical fields match on 2345/2345 rows, membraneClosedUsd on 1069/1069, membraneOneRepayUsd on 999/999 (within ±0.005 + the ≤ 0.01 envelope).",
+  "Categorical fields (outcome, closedAtIndex, breaches, sales, excluded) match on 2346/2350 rows (1747/1751 of the census-included rows); the 4 flips are rounding-caused and logged, not failed.",
+  "USD fields within ±0.005: 1309/1751 included rows. The ±0.005 committed tolerance (spec §8.2) assumes only OUTPUTS are rounded; the INPUTS are too (healthFactor 6 dp moves B by ~4e-7, i.e. ~2e-6 x collateral in repay), so a cent match is unattainable from committed files on most rows above ~$2.5k collateral. Tier = raw (OQ-14) is the only cent-level certification.",
+  "Independent cent-scale check of the walk: with B recovered from the published one-repay, membraneClosedUsd of later sales matches within 1 cent on 177/188 rows and inside the propagated rounding envelope on 188/188 (max |diff| $0.018923); categorical fields match on 188/188.",
+  "Meta totals and sensitivity scalars: 85 recomputed, 22 within tolerance, 37 inside the summed rounding envelope, 26 explained by the logged rounding flips (with or without envelope), 0 unexplained; 4 partial (inputs heuristic or bounded), 2 not reproducible (wstETH market-feed sensitivity needs the round log).",
+  "Spec-literal verdict: 1659/2350 rows pass (4 by a logged rounding flip); gate 1 at tier = committed does NOT pass on the literal ±0.005 rule, and passes once the tolerance is widened to each row's committed-input rounding envelope.",
+  "liqLine (5 dp) as the line would flip categorical fields on 97 rows vs 4 with the hf-derived line: the 5 dp LTV rounding is the dominant committed-file loss, and healthFactor x snapshot USD recovers it."
+ ]
+}

@@ -1,0 +1,1050 @@
+{
+  "dataset": "Recall Coverage Dataset",
+  "release": "0.1.0-offline",
+  "spec": "docs/RESEARCH-RECALL-COVERAGE-DATASET.md",
+  "build_ts": 1791129986,
+  "build_ts_source": "argument",
+  "generator": "research/recall-dataset/src/replay/build.ts",
+  "sources": {
+    "wamia": {
+      "repo": "github.com/HediKharouf0/Wamia",
+      "commit": "f54a161e674126d72f2f8c7d25e498a8882ce955",
+      "licence": "ISC (package.json; no LICENSE file)",
+      "used_for": "E4 positions, oracle path, liquidations (HediKharouf0/Wamia@f54a161e674126d72f2f8c7d25e498a8882ce955)"
+    },
+    "kaskad": {
+      "repo": "github.com/mryavascann/kaskad (PR #11 head)",
+      "commit": "ae1a3e57645b1b9d082a128b441c2d6f85ccf79d",
+      "licence": "MIT (LICENSE, © 2026 Rıfat Buğra Yavaşcan and Marwa İpek)",
+      "used_for": "E1 block anchors and liquidation cross-checks (sources/kaskad.ts)"
+    },
+    "membrane-app": {
+      "repo": "github.com/The-Membrane/membrane-app (branch evm-migration)",
+      "commit": "28c674d10b80f9e3350782fa013a44890a7184e1",
+      "licence": "owner's repo; no licence file at the pinned commit",
+      "used_for": "E1 oct10 census and minute grid (gate 1, mechanism correction)"
+    }
+  },
+  "code_bases": {
+    "master": "32056e979c123e8703ca1478fa182739c52be482",
+    "carry": "236cdf97dc277e0b29c9ad3607805824d95084b6 (origin/feat/curator-incentives-integration)"
+  },
+  "wallet_hash_salt": {
+    "source": "dev",
+    "publishable": false,
+    "note": "RCD_SALT unset: wallets hashed with the repo DEV_SALT; the hashes are NOT private and must not be published. Set RCD_SALT and rebuild."
+  },
+  "grid": {
+    "name": "release",
+    "blocks": [
+      {
+        "id": "core_oracle_x_class",
+        "description": "every oracle × every class/M point, both LTV maps, master baseline 1x, venue liquidity worst",
+        "events": [
+          "EV-4",
+          "EV-4s"
+        ],
+        "oracles": [
+          "incumbent",
+          "fixed_curve",
+          "membrane_esa_max15",
+          "membrane_esa_max25",
+          "membrane_esa_max50",
+          "capped_discount_max",
+          "capped_discount_p99"
+        ],
+        "classes": [
+          {
+            "windowClass": "no_delay",
+            "M": 0.88,
+            "mUsed": "temp_ltv"
+          },
+          {
+            "windowClass": "no_delay",
+            "M": 0.96,
+            "mUsed": "cap"
+          },
+          {
+            "windowClass": "delayed_w04",
+            "M": 0.86,
+            "mUsed": "temp_ltv"
+          },
+          {
+            "windowClass": "delayed_w04",
+            "M": 0.9,
+            "mUsed": "cap"
+          },
+          {
+            "windowClass": "delayed_w95",
+            "M": 0.4,
+            "mUsed": "temp_ltv"
+          }
+        ],
+        "ltvMaps": [
+          "same_ltv",
+          "same_buffer"
+        ],
+        "legs": [
+          "master"
+        ],
+        "policies": [
+          "baseline"
+        ],
+        "sizes": [
+          {
+            "size": "1x",
+            "rank": "only"
+          }
+        ],
+        "kFirst": [
+          12,
+          60,
+          600
+        ],
+        "kExp": [
+          3600
+        ],
+        "bounds": [
+          "worst"
+        ]
+      },
+      {
+        "id": "liquidity_best",
+        "description": "venue liquidity best side (every Membrane request fills), master and carry, incumbent oracle",
+        "events": [
+          "EV-4",
+          "EV-4s"
+        ],
+        "oracles": [
+          "incumbent"
+        ],
+        "classes": [
+          {
+            "windowClass": "no_delay",
+            "M": 0.88,
+            "mUsed": "temp_ltv"
+          },
+          {
+            "windowClass": "no_delay",
+            "M": 0.96,
+            "mUsed": "cap"
+          },
+          {
+            "windowClass": "delayed_w04",
+            "M": 0.86,
+            "mUsed": "temp_ltv"
+          },
+          {
+            "windowClass": "delayed_w04",
+            "M": 0.9,
+            "mUsed": "cap"
+          },
+          {
+            "windowClass": "delayed_w95",
+            "M": 0.4,
+            "mUsed": "temp_ltv"
+          }
+        ],
+        "ltvMaps": [
+          "same_ltv",
+          "same_buffer"
+        ],
+        "legs": [
+          "master",
+          "carry"
+        ],
+        "policies": [
+          "baseline"
+        ],
+        "sizes": [
+          {
+            "size": "1x",
+            "rank": "only"
+          }
+        ],
+        "kFirst": [
+          12,
+          60,
+          600
+        ],
+        "kExp": [
+          3600
+        ],
+        "bounds": [
+          "best"
+        ]
+      },
+      {
+        "id": "policies",
+        "description": "F1 restore_to_M_nodelay, F2 restore_gap_scaled, commit_partial_recall (master), incumbent oracle, worst",
+        "events": [
+          "EV-4",
+          "EV-4s"
+        ],
+        "oracles": [
+          "incumbent"
+        ],
+        "classes": [
+          {
+            "windowClass": "no_delay",
+            "M": 0.88,
+            "mUsed": "temp_ltv"
+          },
+          {
+            "windowClass": "no_delay",
+            "M": 0.96,
+            "mUsed": "cap"
+          },
+          {
+            "windowClass": "delayed_w04",
+            "M": 0.86,
+            "mUsed": "temp_ltv"
+          },
+          {
+            "windowClass": "delayed_w04",
+            "M": 0.9,
+            "mUsed": "cap"
+          },
+          {
+            "windowClass": "delayed_w95",
+            "M": 0.4,
+            "mUsed": "temp_ltv"
+          }
+        ],
+        "ltvMaps": [
+          "same_ltv",
+          "same_buffer"
+        ],
+        "legs": [
+          "master"
+        ],
+        "policies": [
+          "restore_to_M_nodelay",
+          "restore_gap_scaled",
+          "commit_partial_recall"
+        ],
+        "sizes": [
+          {
+            "size": "1x",
+            "rank": "only"
+          }
+        ],
+        "kFirst": [
+          12,
+          60,
+          600
+        ],
+        "kExp": [
+          3600
+        ],
+        "bounds": [
+          "worst"
+        ]
+      },
+      {
+        "id": "carry_worst",
+        "description": "carry return leg, baseline and every applicable policy, incumbent oracle, worst",
+        "events": [
+          "EV-4",
+          "EV-4s"
+        ],
+        "oracles": [
+          "incumbent"
+        ],
+        "classes": [
+          {
+            "windowClass": "no_delay",
+            "M": 0.88,
+            "mUsed": "temp_ltv"
+          },
+          {
+            "windowClass": "no_delay",
+            "M": 0.96,
+            "mUsed": "cap"
+          },
+          {
+            "windowClass": "delayed_w04",
+            "M": 0.86,
+            "mUsed": "temp_ltv"
+          },
+          {
+            "windowClass": "delayed_w04",
+            "M": 0.9,
+            "mUsed": "cap"
+          },
+          {
+            "windowClass": "delayed_w95",
+            "M": 0.4,
+            "mUsed": "temp_ltv"
+          }
+        ],
+        "ltvMaps": [
+          "same_ltv",
+          "same_buffer"
+        ],
+        "legs": [
+          "carry"
+        ],
+        "policies": [
+          "baseline",
+          "restore_to_M_nodelay",
+          "restore_gap_scaled",
+          "commit_partial_recall"
+        ],
+        "sizes": [
+          {
+            "size": "1x",
+            "rank": "only"
+          }
+        ],
+        "kFirst": [
+          12,
+          60,
+          600
+        ],
+        "kExp": [
+          3600
+        ],
+        "bounds": [
+          "worst"
+        ]
+      },
+      {
+        "id": "size_10x",
+        "description": "10x line (subject + 9 cluster-median clones) at serve rank first/median/last, master baseline, incumbent oracle, worst",
+        "events": [
+          "EV-4",
+          "EV-4s"
+        ],
+        "oracles": [
+          "incumbent"
+        ],
+        "classes": [
+          {
+            "windowClass": "no_delay",
+            "M": 0.88,
+            "mUsed": "temp_ltv"
+          },
+          {
+            "windowClass": "no_delay",
+            "M": 0.96,
+            "mUsed": "cap"
+          },
+          {
+            "windowClass": "delayed_w04",
+            "M": 0.86,
+            "mUsed": "temp_ltv"
+          },
+          {
+            "windowClass": "delayed_w04",
+            "M": 0.9,
+            "mUsed": "cap"
+          },
+          {
+            "windowClass": "delayed_w95",
+            "M": 0.4,
+            "mUsed": "temp_ltv"
+          }
+        ],
+        "ltvMaps": [
+          "same_ltv",
+          "same_buffer"
+        ],
+        "legs": [
+          "master"
+        ],
+        "policies": [
+          "baseline"
+        ],
+        "sizes": [
+          {
+            "size": "10x",
+            "rank": "first"
+          },
+          {
+            "size": "10x",
+            "rank": "median"
+          },
+          {
+            "size": "10x",
+            "rank": "last"
+          }
+        ],
+        "kFirst": [
+          12,
+          60,
+          600
+        ],
+        "kExp": [
+          3600
+        ],
+        "bounds": [
+          "worst"
+        ]
+      }
+    ],
+    "cell_specs": 316,
+    "tick_schedule": {
+      "EV-4": [
+        {
+          "untilS": 7200,
+          "stepS": 12
+        },
+        {
+          "untilS": 86400,
+          "stepS": 60
+        }
+      ],
+      "EV-4s": [
+        {
+          "untilS": 25200,
+          "stepS": 12
+        },
+        {
+          "untilS": 172800,
+          "stepS": 60
+        },
+        {
+          "untilS": 604800,
+          "stepS": 600
+        }
+      ]
+    }
+  },
+  "tables": {
+    "events": {
+      "rows": 5,
+      "files": [
+        {
+          "path": "events.csv",
+          "bytes": 1416,
+          "sha256": "e9a88a82ff979b09749eeacc8b9eca0f7f65e72b39ae50faa6ef31451a680bf1",
+          "gzip": false
+        },
+        {
+          "path": "events.jsonl",
+          "bytes": 1880,
+          "sha256": "f0169b061d7c251d2c80177037b77e6261e52dcf4abc5a652a020c748ae4d3db",
+          "gzip": false
+        }
+      ],
+      "columns": [
+        "event_id",
+        "name",
+        "chain_ids",
+        "start_ts",
+        "end_ts",
+        "start_block",
+        "end_block",
+        "class",
+        "path",
+        "notes"
+      ]
+    },
+    "venues": {
+      "rows": 19,
+      "files": [
+        {
+          "path": "venues.csv",
+          "bytes": 9697,
+          "sha256": "42a2f8a0b6c2a0fd063313fc2a32d8947114d90594b9c77930bbcc71bd9e6962",
+          "gzip": false
+        },
+        {
+          "path": "venues.jsonl",
+          "bytes": 15323,
+          "sha256": "c23c565f07033ce9cd0b8d46f4116c28db76616f4d5055d612e7783553b4f6c9",
+          "gzip": false
+        }
+      ],
+      "columns": [
+        "venue_id",
+        "chain_id",
+        "layer",
+        "protocol",
+        "dv_variant",
+        "parent_venue_id",
+        "queue_index",
+        "adapter_type",
+        "asset",
+        "exit_asset",
+        "exit_chain",
+        "exit_path",
+        "maturity_ts",
+        "underlying",
+        "band",
+        "membrane_reachable",
+        "fill_rule_contractual",
+        "venue_cap_usd",
+        "aum_cap_usd",
+        "dv_buffer_bps"
+      ]
+    },
+    "venue_state": {
+      "rows": 78,
+      "files": [
+        {
+          "path": "venue_state.csv",
+          "bytes": 11357,
+          "sha256": "11d2a9ab8eb37fd84939c78211ee30b6aad22be75800d065f13648206b8b354b",
+          "gzip": false
+        },
+        {
+          "path": "venue_state.jsonl",
+          "bytes": 44931,
+          "sha256": "dfa40bbc5660d8d9ca1fa73d01a27006c1df6b6a739a6dba9207b1dc562f6c75",
+          "gzip": false
+        }
+      ],
+      "columns": [
+        "venue_id",
+        "block",
+        "ts",
+        "tx_index_range",
+        "supply",
+        "borrow",
+        "available_liq",
+        "underlying_balance",
+        "deficit",
+        "utilization",
+        "supply_rate",
+        "borrow_rate",
+        "optimal_usage_ratio",
+        "paused",
+        "frozen",
+        "supply_cap",
+        "borrow_cap",
+        "queue_depth",
+        "cooldown_s",
+        "ln_implied_rate",
+        "mid_px_usd",
+        "nav_px_usd",
+        "depth_curve",
+        "cdt_buffer",
+        "usdc_idle",
+        "proxy",
+        "proxy_err_usd"
+      ]
+    },
+    "transmuter_state": {
+      "rows": 1,
+      "files": [
+        {
+          "path": "transmuter_state.csv",
+          "bytes": 175,
+          "sha256": "529767522ff7dc7b4824c3c3fff6f3990462e90155421dd6c9ff8ec945fd0bdc",
+          "gzip": false
+        },
+        {
+          "path": "transmuter_state.jsonl",
+          "bytes": 213,
+          "sha256": "1a1140b448f5aa4aae394a01f6ae519c8a0b21e8e64d844c032037a10b2b65a6",
+          "gzip": false
+        }
+      ],
+      "columns": [
+        "block",
+        "ts",
+        "cumulative_paired_deposited",
+        "cumulative_paired_swapped_in",
+        "transmuter_cdt",
+        "senior_refill_escrow",
+        "usage_fee",
+        "util_fee",
+        "scenario"
+      ]
+    },
+    "oracle_paths": {
+      "rows": 50414,
+      "files": [
+        {
+          "path": "oracle_paths.csv.gz",
+          "bytes": 752838,
+          "sha256": "b2800318e0bfd457db43a5b99e786e92106eb0ef5853aa25f023001ff981ab7b",
+          "gzip": true
+        },
+        {
+          "path": "oracle_paths.jsonl.gz",
+          "bytes": 834813,
+          "sha256": "fac271ef38b9a4e65216ad09d108ef936e3737ed3a5d0b48c828c0c319d417e3",
+          "gzip": true
+        }
+      ],
+      "columns": [
+        "event_id",
+        "oracle_id",
+        "block",
+        "ts",
+        "price_usd",
+        "market_px_usd",
+        "unpriceable",
+        "proxy"
+      ]
+    },
+    "positions": {
+      "rows": 2499,
+      "files": [
+        {
+          "path": "positions.csv",
+          "bytes": 594390,
+          "sha256": "d417c5e38b88c03b2c6bef9f00f441068d2f7c952fc2df80c81374246b4e6905",
+          "gzip": false
+        },
+        {
+          "path": "positions.jsonl",
+          "bytes": 1081556,
+          "sha256": "8b2a806a29b5588cfa28858a03b02822d680788febfeeaa95ec405d97373db8d",
+          "gzip": false
+        }
+      ],
+      "columns": [
+        "position_key",
+        "event_id",
+        "protocol",
+        "chain_id",
+        "wallet_hash",
+        "collateral",
+        "debt_asset",
+        "ltv",
+        "lltv_or_lt",
+        "size_usd",
+        "deployed_usd",
+        "cluster_id",
+        "open_ts",
+        "close_ts"
+      ]
+    },
+    "replays": {
+      "rows": 130366,
+      "files": [
+        {
+          "path": "replays.csv.gz",
+          "bytes": 4368163,
+          "sha256": "a520e725bc8cbc242b2969aebe1b3474d6cc0f95ff53b4cdd023be7c748cc6c1",
+          "gzip": true
+        },
+        {
+          "path": "replays.jsonl.gz",
+          "bytes": 5261869,
+          "sha256": "e7bc188047c6df1357da1ac87cfc35febdbbb9f78e5cdd99f2e16d42ced4ef65",
+          "gzip": true
+        }
+      ],
+      "columns": [
+        "replay_id",
+        "cell_key",
+        "mechanism",
+        "return_leg",
+        "event_id",
+        "cluster_id",
+        "protocol",
+        "collateral",
+        "venue_id",
+        "curator_vault_id",
+        "ltv",
+        "ltv_map",
+        "infeasible",
+        "venue_proxy",
+        "size_line",
+        "serve_rank",
+        "size_usd",
+        "p_over_d",
+        "window_class",
+        "m_used",
+        "m_value",
+        "oracle_id",
+        "rate_scenario",
+        "stress_scenario",
+        "bond_scenario",
+        "ov_scenario",
+        "tm_scenario",
+        "policy_scenario",
+        "borrower_policy",
+        "fill_rule",
+        "k_first_s",
+        "k_exp_s",
+        "t_breach_ts",
+        "t_arm_ts",
+        "t_sale_ts",
+        "breach_to_sale_s",
+        "n_calls",
+        "cured",
+        "cure_margin_usd",
+        "r_cure_usd",
+        "r_liq_usd",
+        "recalled_usd",
+        "recall_rolled_back_usd",
+        "raised_ltv_revert",
+        "conversion_revert_ban",
+        "landing_ltv",
+        "exposed_usd",
+        "exposed_consistent_usd",
+        "rc",
+        "keeper_fee_usd",
+        "stipend_usd",
+        "protocol_fee_usd",
+        "transmuter_fee_usd",
+        "cdt_stranded_usd",
+        "liq_discount_usd",
+        "bad_debt_usd",
+        "venue_banned",
+        "salr_bps",
+        "calm_gap_bps_yr",
+        "holding_days_median",
+        "proxy",
+        "proxy_err_usd",
+        "bound"
+      ]
+    },
+    "hypotheses": {
+      "rows": 11783,
+      "files": [
+        {
+          "path": "hypotheses.csv.gz",
+          "bytes": 702598,
+          "sha256": "891ada0f367d8db3c8f9b71adc57a9773314c6601c5f5bd0eb0dee8b51d49309",
+          "gzip": true
+        },
+        {
+          "path": "hypotheses.jsonl.gz",
+          "bytes": 711089,
+          "sha256": "3728af8bcb8c6bded60b0c44a4bd7437ad2145f2745ba057d5f0298933df2800",
+          "gzip": true
+        }
+      ],
+      "columns": [
+        "hyp_id",
+        "ts",
+        "rung",
+        "change",
+        "cell_key",
+        "result",
+        "verdict",
+        "tier",
+        "notes"
+      ]
+    }
+  },
+  "proxy_counts": {
+    "replays": {
+      "bound_worst": 61413,
+      "none": 61582,
+      "bound_best": 7371
+    },
+    "oracle_paths": {
+      "none": 28583,
+      "bound_worst": 9984,
+      "bound_best": 11847
+    },
+    "venue_state": {
+      "none": 78
+    }
+  },
+  "bound_counts": {
+    "worst": 109741,
+    "none": 4849,
+    "best": 15776
+  },
+  "proxies": [
+    {
+      "id": "pre_event_rate",
+      "side": "bound_best",
+      "value": "flat_at_t0",
+      "appliesTo": "EV-4 ESA and capped_discount ticks in the first hour (3,600 s TWAP reads before t0)",
+      "source": "paths.ts PRE_EVENT_RATE_PROXY"
+    },
+    {
+      "id": "hold_last_state",
+      "side": "bound_worst",
+      "value": "hold_last_pendle_state",
+      "appliesTo": "EV-4 ticks after Wamia's last point (t0 + 3,072 s), every oracle but fixed_curve",
+      "source": "paths.ts HOLD_LAST_STATE; task"
+    },
+    {
+      "id": "capped_discount_cap",
+      "side": "bound_best",
+      "value": "{\"capped_discount_max\":0.01,\"capped_discount_p99\":0.0025}",
+      "appliesTo": "capped_discount_max / _p99 paths on EV-4 and EV-4s",
+      "source": "paths.ts CAPPED_CAP_PROXY (calm history not offline)"
+    },
+    {
+      "id": "underlying_flat",
+      "side": "label",
+      "value": "underlying (PT accounting asset) $1, flat",
+      "appliesTo": "fixed_curve, ESA, capped_discount paths",
+      "source": "paths.ts UNDERLYING_USD; spec §11 step 4"
+    },
+    {
+      "id": "tick_schedule",
+      "side": "label",
+      "value": "{\"EV-4\":[{\"untilS\":7200,\"stepS\":12},{\"untilS\":86400,\"stepS\":60}],\"EV-4s\":[{\"untilS\":25200,\"stepS\":12},{\"untilS\":172800,\"stepS\":60},{\"untilS\":604800,\"stepS\":600}]}",
+      "appliesTo": "keeper clock of every E4 replay (calls on coarse ticks counted in label_counts.coarse_tick_call)",
+      "source": "paths.ts TICK_SCHEDULE"
+    },
+    {
+      "id": "esa_band_interim",
+      "side": "label",
+      "value": "twap 3600 s, baseline 3%/yr, max 15/25/50%/yr",
+      "appliesTo": "membrane_esa_* paths",
+      "source": "spec §11 step 4 (0), OQ-7"
+    },
+    {
+      "id": "venue_liquidity",
+      "side": "bound_best",
+      "value": "every request to the Morpho USDC market fills",
+      "appliesTo": "Membrane replays with bound=best and n_calls>0",
+      "source": "e4.ts VENUE_LIQUIDITY_PROXY"
+    },
+    {
+      "id": "venue_liquidity",
+      "side": "bound_worst",
+      "value": "the Morpho USDC market pays 0 (DV USDC idle only)",
+      "appliesTo": "Membrane replays with bound=worst and n_calls>0",
+      "source": "e4.ts VENUE_LIQUIDITY_PROXY"
+    },
+    {
+      "id": "venue_proxy",
+      "side": "label",
+      "value": "DV over morpho-blue:1:0x1e9d614631a7df0ec07fb05b2c8cb2491575fd1a63a33bf187a6afb295a4fc64 (MetaMorpho vault unresolved offline)",
+      "appliesTo": "every Membrane E4 replay (venue_proxy=true)",
+      "source": "spec §11 step 3; task"
+    },
+    {
+      "id": "pt_sale_discount",
+      "side": "bound_worst",
+      "value": "0.005",
+      "appliesTo": "Membrane replays with a sale",
+      "source": "e4.ts PT_SALE_DISCOUNT_PROXY; spec §3.5"
+    },
+    {
+      "id": "incumbent_rule_vs_observed",
+      "side": "bound_worst",
+      "value": "rule full close at first HF<1 (upper bound on observed cost; per-tx amounts not offline)",
+      "appliesTo": "incumbent rows on EV-4",
+      "source": "e4.ts incumbentRows; spec §8.2"
+    },
+    {
+      "id": "incumbent_accrual",
+      "side": "label",
+      "value": "none",
+      "appliesTo": "incumbent rows",
+      "source": "e4.ts INCUMBENT_ACCRUAL"
+    },
+    {
+      "id": "tm_scenario",
+      "side": "label",
+      "value": "TM-unbound",
+      "appliesTo": "every Membrane E4 replay",
+      "source": "spec §6.1 (OQ-8 pending)"
+    },
+    {
+      "id": "carry_line_ban",
+      "side": "label",
+      "value": "86400 s (master's 1-day ban) with the venue pointer kept (engine Carry rule)",
+      "appliesTo": "carry Membrane replays",
+      "source": "e4.ts LINE_BAN_S; spec §3.3, §3.4"
+    },
+    {
+      "id": "rate_scenario_not_in_engine",
+      "side": "label",
+      "value": "MR-CODE/MR-CARRY labels only; no accrual inside the event",
+      "appliesTo": "every Membrane replay",
+      "source": "e4.ts LEG_SCENARIOS"
+    },
+    {
+      "id": "wamia_source",
+      "side": "label",
+      "value": "HediKharouf0/Wamia@f54a161e674126d72f2f8c7d25e498a8882ce955",
+      "appliesTo": "E4 positions, oracle paths, venue_state",
+      "source": "sources/wamia.ts"
+    },
+    {
+      "id": "usd_assumptions",
+      "side": "label",
+      "value": "LOAN_ASSET_USD=1, PT_ASSET_USD=1",
+      "appliesTo": "every E4 USD value",
+      "source": "sources/wamia.ts"
+    },
+    {
+      "id": "deploy_fees",
+      "side": "label",
+      "value": "liqFee 0.01, stipend $20, liqDebtMinimum 2000",
+      "appliesTo": "every Membrane replay",
+      "source": "membrane/params.ts (DeployFullSystem.s.sol:198,486; LiquidationEngine.sol:447-448)"
+    },
+    {
+      "id": "e1_minute_grid_residual",
+      "side": "label",
+      "value": "median |residual| 0.8147% of price (proxy_err_usd = that × collateral)",
+      "appliesTo": "EV-1 spec replays",
+      "source": "evidence.json meta.anchor (sources/membraneApp.ts oct10OracleResidual); spec §7.2"
+    },
+    {
+      "id": "e1_keeper_latency",
+      "side": "label",
+      "value": "12 s first / 12 s expiry, quantized to the 60 s grid",
+      "appliesTo": "EV-1 spec replays",
+      "source": "e1.ts"
+    },
+    {
+      "id": "e1_sale_discount",
+      "side": "label",
+      "value": "0",
+      "appliesTo": "EV-1 spec replays (census parity)",
+      "source": "e1.ts; curePath.ts:369-374"
+    },
+    {
+      "id": "e1_recall",
+      "side": "label",
+      "value": "E = 0 (no deployedTo venue)",
+      "appliesTo": "every EV-1 replay",
+      "source": "spec §8.2"
+    },
+    {
+      "id": "e1_census_commit",
+      "side": "label",
+      "value": "28c674d10b80f9e3350782fa013a44890a7184e1",
+      "appliesTo": "every EV-1 row",
+      "source": "calibration/censusData.ts"
+    }
+  ],
+  "label_counts": {
+    "ban_s:86400": 14667,
+    "capped_cap_proxy:0.0025": 7362,
+    "capped_cap_proxy:0.01": 7362,
+    "carry_ban_pointer_kept": 3492,
+    "coarse_tick_call": 2880,
+    "counterfactual:restore_to_M_nodelay": 104,
+    "cv-syn:carry_fee_liabilities_usd:0": 3492,
+    "cv-syn:synthetic_curator_vault": 14667,
+    "cv-syn:synthetic_cv_buffer:b0": 14667,
+    "cv-syn:tm:TM-unbound": 14667,
+    "cv-syn:vault_probe_gas_bound:all_entries": 14667,
+    "cv-syn:venue_over_ask:revert": 14667,
+    "esa_upward_growth_clamp_not_modeled": 22086,
+    "ev4_after_last_wamia_point:hold_last_pendle_state": 58713,
+    "ev4_source:wamia_fork_replay_3p": 58713,
+    "ev4s_synthetic_repricing": 58713,
+    "infeasible:buffer_exceeds_M": 180,
+    "infeasible:ltv_above_M": 7762,
+    "keeper:break_attempt_on_cross_T": 14667,
+    "keeper:first_call_always_sent": 14667,
+    "keeper:retry_on_first_committing_tick": 14667,
+    "keeper:simulate_paid_calls": 14667,
+    "ltv_above_B_feasible_on_master": 21876,
+    "master_lanes_with_carry_return_leg_and_ban": 3492,
+    "oracle_model:capped_discount_max": 7362,
+    "oracle_model:capped_discount_p99": 7362,
+    "oracle_model:fixed_curve": 7362,
+    "oracle_model:incumbent": 73254,
+    "oracle_model:membrane_esa_max15": 7362,
+    "oracle_model:membrane_esa_max25": 7362,
+    "oracle_model:membrane_esa_max50": 7362,
+    "policy:commit_partial_recall": 1104,
+    "policy:restore_gap_scaled": 738,
+    "policy:restore_to_M_nodelay": 978,
+    "pre_event_rate:flat_at_t0": 110064,
+    "sale_discount_constant:0.005": 14620,
+    "underlying_usd:1": 117426,
+    "venue_liquidity:best": 14724,
+    "venue_liquidity:worst": 102702
+  },
+  "validations": {
+    "incumbent_oracle_model_vs_wamia": {
+      "points": 76,
+      "maxAbsErr": 6.661338147750939e-16,
+      "maxRelErr": 7.04900345828241e-16,
+      "worst": {
+        "label": "post-tick",
+        "ts": 1787634647,
+        "observed": 0.9450042388508162,
+        "model": 0.9450042388508155
+      }
+    },
+    "incumbent_rule_vs_observed_ev4": {
+      "ruleLiquidated": 20,
+      "observedLiquidated": 20,
+      "both": 20,
+      "ruleOnly": 0,
+      "observedOnly": 0,
+      "ruleRepaidUsd": {
+        "usdc": 35463197.580378,
+        "usdt": 1887001.184771
+      },
+      "observedRepaidUsd": {
+        "usdc": 35188279.705902,
+        "usdt": 718252.2433
+      },
+      "observedBonusCostUsd": 939575.746233604,
+      "lif": 1.026167265264238
+    },
+    "gate1": {
+      "tier": "committed",
+      "rows": {
+        "total": 2350,
+        "includedPublished": 1751,
+        "strictPass": 1655,
+        "verdictPass": 1659,
+        "loggedFlips": 4,
+        "explained": 2350,
+        "logicDifference": 0
+      },
+      "rowsIncluded": {
+        "total": 1751,
+        "strictPass": 1305,
+        "categoricalAllMatch": 1747,
+        "usdAllMatch": 1309,
+        "explained": 1751,
+        "logicDifference": 0
+      },
+      "conclusion": [
+        "No logic difference: every mismatch on all 2350 rows is reproduced by the same code inside the row's committed-input rounding box.",
+        "Where the committed inputs determine the output (no change inside the row's rounding box): categorical fields match on 2345/2345 rows, membraneClosedUsd on 1069/1069, membraneOneRepayUsd on 999/999 (within ±0.005 + the ≤ 0.01 envelope).",
+        "Categorical fields (outcome, closedAtIndex, breaches, sales, excluded) match on 2346/2350 rows (1747/1751 of the census-included rows); the 4 flips are rounding-caused and logged, not failed.",
+        "USD fields within ±0.005: 1309/1751 included rows. The ±0.005 committed tolerance (spec §8.2) assumes only OUTPUTS are rounded; the INPUTS are too (healthFactor 6 dp moves B by ~4e-7, i.e. ~2e-6 x collateral in repay), so a cent match is unattainable from committed files on most rows above ~$2.5k collateral. Tier = raw (OQ-14) is the only cent-level certification.",
+        "Independent cent-scale check of the walk: with B recovered from the published one-repay, membraneClosedUsd of later sales matches within 1 cent on 177/188 rows and inside the propagated rounding envelope on 188/188 (max |diff| $0.018923); categorical fields match on 188/188.",
+        "Meta totals and sensitivity scalars: 85 recomputed, 22 within tolerance, 37 inside the summed rounding envelope, 26 explained by the logged rounding flips (with or without envelope), 0 unexplained; 4 partial (inputs heuristic or bounded), 2 not reproducible (wstETH market-feed sensitivity needs the round log).",
+        "Spec-literal verdict: 1659/2350 rows pass (4 by a logged rounding flip); gate 1 at tier = committed does NOT pass on the literal ±0.005 rule, and passes once the tolerance is widened to each row's committed-input rounding envelope.",
+        "liqLine (5 dp) as the line would flip categorical fields on 97 rows vs 4 with the hf-derived line: the 5 dp LTV rounding is the dominant committed-file loss, and healthFactor x snapshot USD recovers it."
+      ]
+    },
+    "e1_mechanism_correction": {
+      "rows": 2350,
+      "includedRows": 1749,
+      "censusClosedUsd": 54161136.76,
+      "engineClosedUsd": 28643122.91,
+      "deltaClosedUsd": -25518013.85,
+      "rowsClosedChanged": 266,
+      "rowsFirstSaleMoved": 1230,
+      "rowsSoldOnlyByOne": 71
+    }
+  },
+  "e4_stats": {
+    "cells": 7082,
+    "replays": 117426,
+    "infeasibleRows": 7942,
+    "engineRuns": 14667,
+    "shortcutRuns": 102759,
+    "coarseCalls": 2880,
+    "incumbent_rows": 298,
+    "subjects": 149,
+    "clusters": 15,
+    "excluded_positions": 44
+  },
+  "not_written": {
+    "exit_curves": "no offline source holds an external venue's withdrawal curve or DEX depth for E4/E1 (needs FORK_URL pulls: Morpho market(id) per block, Pendle readState/_storage, Curve get_dy)",
+    "venue_state_synthetic_layers": "spec §6.1 asks for curator_vault/dv venue_state rows, but one synthetic vault id holds a different state per cell (Σ varies with the size line and member) and the PK (venue_id, block, proxy) cannot hold them; the split is the fixed §6.1 rule (2.5% DV idle, 2.5% DV CDT, 95% venue) applied to Σ = P + (N − 1)·P_med",
+    "recall_log": "post-launch (spec §7.3)",
+    "recall_legs": "post-launch (spec §7.3)",
+    "intents": "product-side (spec §9)",
+    "funnel_events": "product-side (spec §9)",
+    "EV_2": "no offline source (spec §5, MQ-7)",
+    "EV_3": "no offline source (needs Aave Core USDC per-block pulls)"
+  },
+  "shared_schema_gaps": [
+    "HypothesisRow lacks `tier` and the verdict \"n/a\" (spec §7.1); written here via rows.ts HypothesisOut",
+    "ReplayRow lacks bond_required_usd / bridge_required_usd (spec §7.1, carry lines); not written",
+    "PolicyScenario has commit_partial_recall; spec §7.1 splits it into _unpaid / _paid (the engine runs the unpaid form)",
+    "PositionRow has no venue_id (spec §11 step 3 cluster key includes the venue); clusters carry it inside cluster_id"
+  ]
+}
