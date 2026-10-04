@@ -155,7 +155,11 @@ contract DailyTargetTest is Test {
             wl.setDailyTarget(w2, uint16(tHit));
             vm.recordLogs();
             vm.prank(P);
-            (bool ok, uint16 s2) = wl.claimDaily(w2, 0);
+            uint256 g0 = gasleft();
+            (bool ok, uint16 s2) = wl.claimDaily(w2, 0); // the day's first TIMED claim: computes the optimal time
+            g0 -= gasleft();
+            emit log_named_uint("gas: first timed W2 claim of the day", g0);
+            assertLt(g0, 15_000_000, "a timed claim stays under 15M gas");
             assertEq(s2, steps, "the race replays identically");
             assertTrue(ok, "a finish exactly at the bar counts");
             assertEq(wl.dailyTargetOf(w2, day, uint16(tHit)), steps, "the day's bar");
@@ -192,12 +196,16 @@ contract DailyTargetTest is Test {
         (uint8 kind, uint256[] memory words) = _ghostWords(5);
         _bud(w5, kind, words);
         uint256 two;
+        uint256 gMax;
         for (uint32 k; k < 12; k++) {
             uint32 day = DAY0 + k;
             vm.warp(uint256(day) * 1 days + 3_600);
             wl.setDailyTarget(w5, 2);
             vm.prank(P);
-            (bool ok2,) = wl.claimDaily(w5, 0);
+            uint256 g0 = gasleft();
+            (bool ok2,) = wl.claimDaily(w5, 0); // the day's first claim: rolls the DMIX2 track, races 64 ticks
+            g0 -= gasleft();
+            if (g0 > gMax) gMax = g0;
             (, uint16[] memory del) = engine.getLastRaceCarry(P);
             uint256 d0 = del.length > 0 ? del[0] : 0;
             assertEq(ok2, d0 >= 2, "minimum 2: achieved iff >= 2 deliveries");
@@ -208,5 +216,7 @@ contract DailyTargetTest is Test {
             if (ok2) two++;
         }
         assertGt(two, 0, "the certified brain delivers both on some day");
+        emit log_named_uint("gas: max first W5 claim of the day (roll + 64-tick race)", gMax);
+        assertLt(gMax, 15_000_000, "a W5 daily claim (with the roll) stays under 15M gas");
     }
 }

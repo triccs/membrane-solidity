@@ -1426,3 +1426,49 @@ log lines identical to the lane's chain logs, with gas within 4 per call.
 - verb-learning flag 3 ("W5 balanced lesson coverage hole") referred to the
   pre-flow W5. The flow W5 certifies 95-100% per line (§24.2), so it is
   superseded.
+
+## 2026-10-04 — lane ghosts-dailies: every daily ghost re-picked, skill-testing solo dailies
+
+Memo: research/dailies-difficulty.md §7 (pre-registered, commit 415b07be;
+addenda §7.7-§7.8 committed before each held-out run). Base bcbb737a. All
+arms NN (kind 2; kind 3 on W3 / W4) on the real product path: Genesis line
+-> starter -> W1 gated curriculum -> budFromBud (W1 lineage) -> the world's
+curriculum -> Trial; calibration population PathSim seeds 0-39 per line
+(days 21000-21029), held-out seeds 700-739 (days 21100-21129). Twin: scratch
+`gd/` (the w56 harness on this tree's demo/engine.js).
+
+**Mechanism (code):**
+- `WorldLoops.setDailyTarget(world, target)` / `dailyTarget` /
+  `dailyTargetOf(world, day, target)` / events `DailyTargetSet`,
+  `DailyTimed`. Racing world: the solo daily counts only within
+  ceil(optimal x target / 10,000) ticks (CurriculumLib.optimalTicks of the
+  day's track, cached per (day, world); bounds 10,000..50,000, as
+  CommunityLoops' creator target). EVENT_COUNT world: an event minimum
+  (1..16). The ghost wager is unchanged. WorldLoops now links CurriculumLib.
+- FlowTracks kinds 27 SDAILY (the STRIAL program with every 13-stride
+  boost-vs-road lane WEST) and 28 DMIX2 (two item / deposit pairs, each on
+  opposite lane types); WorldFamilyGen family 2 -> SDAILY, 5 -> DMIX2
+  (FamilyTracks kind 0 follows). DailySpecs: W5 daily 64 ticks;
+  `targetOf` = W2 12,500 bps, W5 2, W6 2; `registerAll` sets them (so
+  RegisterWorlds WORLD_LOOPS and DailiesSetup / RegisterDailies do).
+- Mirrors: demo/engine.js (FLOW 27 / 28, familyGen, the jump-aware
+  `curriculumOptimalTicks`), demo/net-campaign.js (the target in claimDaily,
+  `dailyTarget` / `dailyTargetOf` reads, DailyTimed), ui/campaign.js (the
+  objective line, the timed result), scripts/dump-demo-campaign.js reads
+  `dailyTarget`; demo/campaign-data.js patched with exactly those dumped
+  fields (W5 daily 64 ticks, dailyTarget per world) — not re-dumped from an
+  anvil deploy (declared).
+- script/data/daily-ghosts.json: the six §7.8 picks. test/fixtures/
+  wager-parity.json regenerated (scripts/wager-parity-fixture.js, harness
+  daily ticks 64 / 44).
+
+**Measured (held-out):** every solo daily passes S1-S3 (certified 93-100%,
+untrained <= 12.1%, off-world <= 12.3%, blind 0; W2 untrained 81 -> 4.8%,
+W5 73 -> 12.1%). Ghosts: W1 29.7%, W2 27.1%, W6 31.1% pass every criterion;
+W3 42.6% (G1 fail, no certified W3 bud is harder), W4 untrained 9.9% / off
+11.1% (shared crates), W5 untrained 5.2% (fallback). Full tables in §7.9.
+
+**Verified:** see dailies-difficulty.md §7.10 (suites, parity, sizes, chain
+confirmation).
+
+**Flags:** dailies-difficulty.md §7.11.

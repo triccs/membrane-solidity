@@ -4,7 +4,7 @@
  "worlds": [
   {
    "world": 1,
-   "ghost": "W1.CERT.ladder.1",
+   "ghost": "W1.CERT.balanced.30 (certified after 624 training races)",
    "bettors": [
     {
      "tag": "W1.CERT.ring.302",
@@ -242,7 +242,7 @@
        "day": 20811,
        "hash": "0xd0aa77ff087ccb6130dd57a530f19b51847c893fd66bc247bff532794eb9331e",
        "player": "0x00000000000000000000000000000000be771103",
-       "won": false
+       "won": true
       }
      ],
      "trial": [
@@ -270,7 +270,7 @@
   },
   {
    "world": 2,
-   "ghost": "W2.CERT.ladder.2",
+   "ghost": "W2.CERT.ring.19 (certified after 768 training races)",
    "bettors": [
     {
      "tag": "W2.CERT.ring.504",
@@ -360,7 +360,7 @@
        "day": 20810,
        "hash": "0x53c73954359a2dbbb066e465d3b44153e1ed127a34bc69d0cfab33508b2ca2aa",
        "player": "0x00000000000000000000000000000000be772000",
-       "won": true
+       "won": false
       },
       {
        "day": 20810,
@@ -496,7 +496,7 @@
        "day": 20810,
        "hash": "0x280690b3d1ad70d160e4a98fdac068b6ca3687d7c7389973d6c7a18427142e1f",
        "player": "0x00000000000000000000000000000000be772101",
-       "won": false
+       "won": true
       },
       {
        "day": 20811,
@@ -508,7 +508,7 @@
        "day": 20811,
        "hash": "0xbdef6098e6da14abd06c052fbaed19034302104eb5fcc89925131dba2b122cb2",
        "player": "0x00000000000000000000000000000000be772103",
-       "won": false
+       "won": true
       }
      ],
      "trial": [
@@ -536,7 +536,7 @@
   },
   {
    "world": 3,
-   "ghost": "W3.CERT.balanced.2",
+   "ghost": "W3.CERT.balanced.24 (certified after 160 training races)",
    "bettors": [
     {
      "tag": "W3.CERT.ring.305",
@@ -812,7 +812,7 @@
   },
   {
    "world": 4,
-   "ghost": "W4.CERT.ladder.2",
+   "ghost": "W4.CERT.ring.35 (declared fallback) (certified after 96 training races)",
    "bettors": [
     {
      "tag": "W4.CERT.ladder.314",
@@ -1088,7 +1088,7 @@
   },
   {
    "world": 5,
-   "ghost": "W5.CERT.balanced.5",
+   "ghost": "W5.CERT.ring.28 (declared fallback) (certified after 2592 training races)",
    "bettors": [
     {
      "tag": "W5.CERT.ladder.316",
@@ -1301,7 +1301,7 @@
        "day": 20811,
        "hash": "0x54dca15527992c83fc99a91c0ee641e3b8dd583529ff83b4c2f209e9012a3c2d",
        "player": "0x00000000000000000000000000000000be775102",
-       "won": true
+       "won": false
       },
       {
        "day": 20811,
@@ -1316,7 +1316,7 @@
   },
   {
    "world": 6,
-   "ghost": "W6.CERT.balanced.1",
+   "ghost": "W6.CERT.ring.23 (certified after 1856 training races)",
    "bettors": [
     {
      "tag": "W6.CERT.ladder.313",

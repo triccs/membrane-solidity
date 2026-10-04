@@ -926,3 +926,153 @@ equal count done first). Declared FALLBACK by the rule: W5.CERT.ring.28
 **22.1** (22.9 / 23.7 / 19.6), UNTR G 6.0, OFF G 4.0, MEM G 5.1, BLANK G 0;
 candidates' CERT G 22.1-70.3; by depth tercile 38.7 / 45.4 / 42.5.
 Predicted held-out: G2 borderline (UNTR ~5-7).
+
+### 7.9 Results — held-out (days 21100-21129, populations of seeds 700-739)
+
+Pre-registration §7.0-§7.4 (commit 415b07be), design picks §7.7-§7.8 and
+every ghost pick committed before its world's held-out run. Twin = scratch
+`gd/` on this tree's demo/engine.js. S = the solo daily as registered (W2
+1.25x time target, W5 2 deliveries, W6 2 harvests); G = beat the ghost in
+the daily-wager race.
+
+**Solo dailies:**
+
+| world (daily) | CERT S (l / r / b) | UNTR S | OFF S | BLANK S | MEM S per rung (flag >= 50) | S1-S3 |
+|---|---|---|---|---|---|---|
+| W1 (flow Trial family) | **99.8** (100 / 99.7 / 99.7) | 6.3 | — | 0 | 0 / 3.1 / 9.4 | PASS |
+| W2 (**SDAILY, 1.25x target**) | **93.0** (92.6 / 94.0 / 92.4) | **4.8** | **1.5** | 0 | 4.7 / 5.8 | PASS |
+| W3 (HTRIAL2) | **96.7** (96.8 / 96.8 / 96.5) | 0 | 0 | 0 | **89.4 / 62.8 / 70.0** (flag) | PASS |
+| W4 (CTRIAL2) | **99.1** (99.5 / 99.3 / 98.5) | 11.7 | 12.3 | 0 | 37.5 / **75.3 / 80.8** (flag) | PASS |
+| W5 (**DMIX2, 2 deliveries, 64 ticks**) | **94.2** (94.1 / 96.5 / 91.9) | **12.1** | **10.5** | 0 | 19.7 / 14.7 | PASS |
+| W6 (FTRIAL, **2 harvests**) | **95.1** (94.1 / 96.5 / 92.8) | 3.6 | 0.4 | 0 | 6.9 | PASS |
+
+Before this lane (§6, other populations / days): W2 UNTR S 81.2%, W5 73.2%;
+on this lane's calibration days with the old dailies: W2 62.2 / OFF 54.4,
+W5 38.3 / 38.1, W6 OFF 21.3. **All six solo dailies now pass S1-S3.**
+
+**Ghost races:**
+
+| world | ghost | CERT G (l / r / b) | UNTR G | OFF G | BLANK G | MEM G | ghost solo | verdict |
+|---|---|---|---|---|---|---|---|---|
+| W1 | W1.CERT.balanced.30 | **29.7** (29.8 / 25.9 / 33.7) | 0 | — | 0 | 0.6 | 100 | **PASS** |
+| W2 | W2.CERT.ring.19 | **27.1** (28.7 / 29.2 / 23.1) | 2.0 | 1.3 | 0 | 1.8 | 96.7 | **PASS** |
+| W3 | W3.CERT.balanced.24 (kind 3) | **42.6** (41.8 / 44.3 / 41.5) | 0 | 0 | 0 | 32.2 | 100 | **G1 FAIL** (> 40) |
+| W4 | W4.CERT.ring.35 (kind 3, fallback) | **34.0** (32.9 / 32.5 / 37.0) | **9.9** | **11.1** | 0 | 19.4 | 100 | **G2 / G3 FAIL** |
+| W5 | W5.CERT.ring.28 (fallback) | **24.5** (24.2 / 26.7 / 22.5) | **5.2** | 3.2 | 0 | 4.9 | 100 | **G2 FAIL** (by 0.2) |
+| W6 | W6.CERT.ring.23 | **31.1** (29.7 / 32.6 / 30.0) | 0.3 | 0.6 | 0 | 1.1 | 90 | **PASS** |
+
+Before (§6): W3 G 50.3, W6 43.7 (too easy); W4 UNTR / OFF G 10.7 / 11.3; W5
+UNTR G 6.2. Now W1, W2, W6 pass every criterion; W3 is 2.6 points above
+the band (was 10.3); W5 misses G2 by 0.2 points; W4 is unchanged in kind.
+
+**Calibration vs held-out** (the picked design / ghost):
+
+| world | S cal -> held (CERT / UNTR / OFF) | G cal -> held (CERT / UNTR / OFF) |
+|---|---|---|
+| W1 | 99.7 / 4.1 / — -> 99.8 / 6.3 / — | 28.7 / 0 / — -> 29.7 / 0 / — |
+| W2 | 92.1 / 3.8 / 1.2 -> 93.0 / 4.8 / 1.5 | 30.1 / 2.7 / 1.7 -> 27.1 / 2.0 / 1.3 |
+| W3 | 93.4 / 0 / 0 -> 96.7 / 0 / 0 | 39.2 / 0 / 0.1 -> 42.6 / 0 / 0 |
+| W4 | 99.5 / 8.1 / 8.6 -> 99.1 / 11.7 / 12.3 | 29.9 / 11.3 / 10.4 -> 34.0 / 9.9 / 11.1 |
+| W5 | 94.1 / 14.9 / 14.3 -> 94.2 / 12.1 / 10.5 | 22.1 / 6.0 / 4.0 -> 24.5 / 5.2 / 3.2 |
+| W6 | 95.4 / 0.2 / 6.4 -> 95.1 / 3.6 / 0.4 | 29.8 / 0 / 2.8 -> 31.1 / 0.3 / 0.6 |
+
+The largest drift is 4 points (W3 G, W4 G); the §6 W6 drift (+14) came from
+10 calibration days and a 4-per-line pool.
+
+**Mechanisms behind the misses** (held-out, measured):
+- **W4 (shared crates):** 75 of the 89 untrained wins (84%) and 78 of 100
+  off-world wins come on days that bud does not finish ALONE (solo 11.7 /
+  12.3%); for certified buds it is 8 of 1,062. The ghost's shots open the
+  crate rows for the bud behind it, so no ghost choice reaches UNTR G <= 5
+  (calibration minimum over 107 candidates: 11.3). Fix lane: per-car crates
+  in head-to-head races (the per-car items idiom, §1.6 / §5.1) — an engine
+  rule, owner call.
+- **W5:** 40 of the 47 untrained wins come on days the untrained bud makes
+  both deliveries itself (12% of its days) — the untrained population is not
+  skill-free on DMIX2, and per-car items leave no shared state to exploit.
+  No candidate reaches UNTR G <= 3 (minimum 6.0).
+- **W3:** the hardest certified W3 bud is beaten 39-43% (calibration
+  minimum 39.2 over 115 candidates): on the short hurdle tracks certified
+  buds are near-uniform; a harder W3 ghost needs a harder daily (longer
+  HTRIAL2 draws or a time target), not a different bud.
+
+**Training depth (owner ask: candidates of several depths):** depth does
+not buy a harder ghost — by tercile of training races to certify, the
+candidates' mean CERT G differs by <= 6 points on every world (W1 42.6 /
+39.8 / 42.4; W3 42.5 / 43.3 / 48.5 — the deepest are the EASIEST; W6 32.5 /
+31.7 / 34.5). The picks span the range: 96 (W4) to 2,592 (W5) races.
+
+**Chain confirmation (§7.5):** C1 — see §7.10; C2 — test/DailyTarget.t.sol
+4/4 (registration, setter bounds, both sides of the time bar with a
+slower-than-optimal W1 brain on a rootable W2 copy, the event minimum on a
+rootable W5 copy); RegisterGhosts imports the new ghosts byte-exact.
+
+### 7.10 Verification (code, chain, invariants)
+
+- **C1 chain = twin, race for race:** CHAIN_C1_RESULT
+- **C2:** test/DailyTarget.t.sol 4/4 (above); gas: GAS_RESULT.
+  test/RegisterGhosts.t.sol 3/3 (the new data imports byte-exact, every
+  ghost is the §7.8 pick, a W1 daily wager races the imported ghost and
+  leaves it unmutated).
+- **DemoParity:** 9/9 on chain, then `node test/demo-parity.js`: all 8
+  scenarios byte-exact, world maze 792 candidates byte-exact (the 12
+  presets incl. the W2 SDAILY and W5 DMIX2 family draws, 40 days each).
+  FlowTracks 6/6 (new pins for kinds 27 / 28 and the two family properties).
+  `node test/demo-wager.js` / `node test/demo-fielding.js` pass.
+- **Default suite** (sparse groups): SUITE_RESULT.
+- **Sims:** WagerHouseEdgeSim WHE_RESULT (test/fixtures/wager-parity.json
+  regenerated for the new ghosts and families).
+- **Sizes** (runtime bytes, the built artifacts): WorldLoops 19,674 (was
+  17,903; 4,902 margin), WorldFamilyGen 21,840 (was 21,417; 2,736),
+  FamilyTracks 13,671, WorldDailyMaze 12,197 (unchanged), CurriculumLib
+  4,012; untouched: WorldCampaign 24,125, PocketGP 24,164, QRulesV1 24,086,
+  WagerEscrow 24,089, BrainStore 23,510. All < 24,576.
+
+### 7.11 Deviations (declared) and owner flags
+
+Deviations:
+1. Before the pre-registration, calibration-only diagnostics ran and were
+   read (§7.0), including the W2 multiple grid on the old family, the W2
+   per-day breakdown that motivated SDAILY, and W6 at 2 harvests.
+2. W5: the pre-registered families (DTRIAL / DMIX / DROAD) were all
+   infeasible; two-delivery candidates (DMIX2 / DLANE2, 64 ticks) were added
+   in addendum 1 (§7.7) after seeing that, before running them.
+3. OFF arms differ from §6: truly off-world certified buds (W2 <- W5 + W6,
+   W3 <-> W4, W5 <-> W6) instead of the W1-certified parent; W1 has none.
+4. The twin's solo seed folds track id 0 (the chain folds the day's track
+   id) and the wager seed stands in for the future blockhash: statistics are
+   distributional; C1 replays chain races exactly.
+5. W4 and W5 ghosts are the rule's declared fallbacks (no candidate passed
+   the filters on calibration).
+6. demo/campaign-data.js was patched with exactly the fields the dump script
+   now reads (W5 daily 64 ticks, `dailyTarget`), not re-dumped from an anvil
+   deploy; no anvil rehearsal of the deploy scripts was run (RegisterDailies
+   / DeployDailies cover the registration path in-test).
+7. test/DailyTarget.t.sol exercises the target on test-only ROOTABLE copies
+   of W2 / W5 (the shipped W2 / W5 are not rootable).
+
+Owner flags:
+1. **W4 ghost race leaks through shared crates** (untrained 9.9%, off-world
+   11.1%; 84% of those wins on days the bud cannot finish alone). No ghost
+   fixes it; per-car crates in head-to-head races (the per-car items idiom)
+   would — an engine rule (rules v1 in place or pinned v2), owner call.
+2. **W3 ghost is beaten 42.6%** (band 20-40): no certified W3 bud is
+   harder on HTRIAL2. A harder W3 ghost needs a harder W3 daily (a time
+   target, longer draws) — not measured here.
+3. **W5 ghost is a fallback** with untrained 5.2% (criterion 5).
+4. **The W2 daily (SDAILY) puts every 13-stride boost-vs-road lane on the
+   west**, the side the W2 lesson teaches, because certified W2 buds do not
+   read the east side (campaign-trials.md §16 C4: 9/16 fresh draws). The
+   daily tests the skill W2 certifies; if the content lane teaches the east
+   read, return the daily to STRIAL and re-measure.
+5. **Memorizers on the verb worlds:** single-rung W3 / W4 drillers pass the
+   solo daily 38-89% and beat the ghost 19-32% (they learn the verb, §17 /
+   §22.12 flag 5). Elsewhere memorizers are <= 20% solo and <= 5% G.
+6. **script/data/wager-rates.json and research/wager-house-edge.md predate
+   these ghosts** (and the flow W5 / W6 populations): re-measure the
+   per-bud rates before trusting the house edge. Every new ghost's certified
+   beat rate is below 50% (24.5-42.6), so the average certified bettor
+   still loses.
+7. The W5 daily is now 64 ticks (two deliveries): claimDaily / wager gas
+   rises accordingly (C2 above).
+8. Training depth does not make a harder ghost (terciles within 6 points).
