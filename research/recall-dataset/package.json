@@ -1,0 +1,13 @@
+{
+  "name": "recall-coverage-dataset",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Builds the Recall Coverage Dataset (docs/RESEARCH-RECALL-COVERAGE-DATASET.md). Zero dependencies; Node >= 22.6 with type stripping.",
+  "type": "module",
+  "engines": { "node": ">=22.6" },
+  "scripts": {
+    "fetch-sources": "bash scripts/fetch-sources.sh",
+    "test": "node --experimental-strip-types --no-warnings --test 'test/**/*.test.ts'",
+    "build": "node --experimental-strip-types --no-warnings src/replay/build.ts"
+  }
+}

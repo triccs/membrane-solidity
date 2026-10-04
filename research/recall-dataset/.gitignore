@@ -1,0 +1,2 @@
+# pinned third-party and sibling-repo sources, fetched by scripts/fetch-sources.sh
+.cache/
