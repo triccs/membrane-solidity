@@ -360,64 +360,41 @@ library QRulesV1 {
         // recompute (extA is nnObserve for NN kinds, 0 for kind 0).
         uint32 seed = mixSeed(baseSeed, hash);
 
-        if (car.kind == 3) {
-            // 9-action composite MLP (movement + strafe-fire + JUMP). Reference
-            // path recomputes the forward pass each tick — the int8[4] in-race
-            // cache is 4-wide and does not fit a 9-wide row; correctness over the
-            // gas micro-opt, per the S2 build spec. No unseen branch (the net has
-            // an opinion everywhere). Selection mirrors the kind-1/2 path with
-            // 9-wide tie-break/explore, RESTRICTED to the per-decision legal set
-            // (legalMask9): quantization span, greedy scan, and explore draw all
-            // ignore illegal verbs. Only kind-3 cars can ever return 4..8.
-            uint16 legal = legalMask9(s, carIdx);
-            uint32 ext9 = obsExt;
-            uint256[] memory active9 = QBrainLib.activeFrom(hash, ext9);
-            int256[9] memory qu9;
-            int256[16] memory hh9;
-            QBrainLib.forwardP9(car.modelW, car.model, active9, qu9, hh9);
-            int8[9] memory q9 = QBrainLib.toQRow9(qu9, legal);
+        if (car.kind == 3 || car.kind == 4) {
+            // Composite-verb MLPs: kind 3 (9 actions: movement + strafe-fire +
+            // JUMP) and kind 4 (kind 3 + DODGE at column 9). Reference path
+            // recomputes the forward pass each tick (the int8[4] in-race cache
+            // does not fit a 9/10-wide row). No unseen branch (the net has an
+            // opinion everywhere). Selection mirrors the kind-1/2 path with
+            // wide tie-break/explore, RESTRICTED to the per-decision legal set:
+            // legalMask9 for kind 3, legalMask10 for kind 4 (dodge legal ONLY
+            // when an enemy has this car in its cone). Quantization span, greedy
+            // scan and explore draw all ignore illegal verbs.
+            // GAS-OPT (2026-10-04, code size): ONE 10-wide body for both kinds.
+            // A kind-3 car's legal set never holds bit 9, so the 10-wide
+            // toQRow / epsPick / bestTie read column 9 nowhere (pinned -128,
+            // never counted, never scanned) — identical to the 9-wide twins.
+            uint16 legal = car.kind == 3 ? legalMask9(s, carIdx) : legalMask10(s, carIdx);
+            uint256[] memory activeV = QBrainLib.activeFrom(hash, obsExt);
+            int256[10] memory quV;
+            int256[16] memory hhV;
+            QBrainLib.forwardPV(car.modelW, car.model, activeV, quV, hhV, car.kind);
+            int8[10] memory qV = QBrainLib.toQRow10(quV, legal);
             if (s.cfg.training) {
                 // masked-explore focus: practice the columns being raised where
-                // they are legal (see epsPick9; 0 when mask is 0 or none legal)
+                // they are legal (see epsPick10; 0 when mask is 0 or none legal)
                 uint16 focus = s.cfg.nnTrainMask & legal;
-                if (s.cfg.epsPct == 0) return bestTie9(q9, seed, legal);
+                if (s.cfg.epsPct == 0) return bestTie10(qV, seed, legal);
                 if (s.cfg.decay && s.tick > 0 && s.cfg.maxTicks > 0) {
                     uint32 cur = uint32(s.cfg.epsPct)
                         - (uint32(s.cfg.epsPct - 1) * uint32(s.tick)) / uint32(s.cfg.maxTicks);
-                    return epsPick9(q9, seed, cur, 3, legal, focus);
+                    return epsPick10(qV, seed, cur, 3, legal, focus);
                 }
-                return epsPick9(q9, seed, s.cfg.epsPct, 2, legal, focus);
+                return epsPick10(qV, seed, s.cfg.epsPct, 2, legal, focus);
             }
-            uint8 eps9 = carIdx < s.cfg.raceEps.length ? s.cfg.raceEps[carIdx] : 0;
-            if (eps9 > 0) return epsPick9(q9, seed, eps9, 2, legal, 0);
-            return bestTie9(q9, seed, legal);
-        }
-
-        if (car.kind == 4) {
-            // 10-action composite MLP (kind 3 + DODGE at column 9). Identical
-            // selection contract as kind 3, widened to 10 and restricted to the
-            // per-decision legal set (legalMask10 — dodge is legal ONLY when an
-            // enemy has this car in its cone this tick). Only kind-4 cars return 9.
-            uint16 legal = legalMask10(s, carIdx);
-            uint32 ext10 = obsExt;
-            uint256[] memory active10 = QBrainLib.activeFrom(hash, ext10);
-            int256[10] memory qu10;
-            int256[16] memory hh10;
-            QBrainLib.forwardP10(car.modelW, car.model, active10, qu10, hh10);
-            int8[10] memory q10 = QBrainLib.toQRow10(qu10, legal);
-            if (s.cfg.training) {
-                uint16 focus = s.cfg.nnTrainMask & legal;
-                if (s.cfg.epsPct == 0) return bestTie10(q10, seed, legal);
-                if (s.cfg.decay && s.tick > 0 && s.cfg.maxTicks > 0) {
-                    uint32 cur = uint32(s.cfg.epsPct)
-                        - (uint32(s.cfg.epsPct - 1) * uint32(s.tick)) / uint32(s.cfg.maxTicks);
-                    return epsPick10(q10, seed, cur, 3, legal, focus);
-                }
-                return epsPick10(q10, seed, s.cfg.epsPct, 2, legal, focus);
-            }
-            uint8 eps10 = carIdx < s.cfg.raceEps.length ? s.cfg.raceEps[carIdx] : 0;
-            if (eps10 > 0) return epsPick10(q10, seed, eps10, 2, legal, 0);
-            return bestTie10(q10, seed, legal);
+            uint8 epsV = carIdx < s.cfg.raceEps.length ? s.cfg.raceEps[carIdx] : 0;
+            if (epsV > 0) return epsPick10(qV, seed, epsV, 2, legal, 0);
+            return bestTie10(qV, seed, legal);
         }
 
         int8[4] memory q;
@@ -674,59 +651,8 @@ library QRulesV1 {
         }
     }
 
-    /// kind-3 (9-action) twins of epsPick/bestTie, restricted to the LEGAL set:
-    /// greedy scans only legal columns, and the explore draw is UNIFORM OVER THE
-    /// LEGAL SET (not over 9), so exploration mass never leaks into un-takeable
-    /// verbs. Movement is always legal, so the set is never empty.
-    ///
-    /// `focus` (MASKED-EXPLORE FOCUS, JumpSim fix 2026-09-05): the trainable
-    /// subset (cfg.nnTrainMask & legal) during masked training, 0 otherwise.
-    /// When nonzero, the explore draw comes from the focus set instead of the
-    /// whole legal set. Rationale (measured): under mask 0x100 the jump verb is
-    /// legal at only 1-2 states per track and a successful jump ends the race
-    /// shortly after, so uniform-legal explore yields ~1-3 samples/race at high
-    /// eps and ~0 at calm eps (probe: 0 jumps in 100 ticks at eps 15) — the
-    /// column starves. And under a mask, a non-masked explore trains NOTHING
-    /// (its step is skipped by trainStepMLP9), so it is pure trajectory noise —
-    /// every explore might as well be a sample of the verb being raised.
-    /// focus == 0 (mask 0, non-training, no legal masked verb) is bit-identical
-    /// to the plain draw.
-    function epsPick9(int8[9] memory q, uint32 seed, uint32 threshold, uint32 tieOff, uint16 legal, uint16 focus)
-        internal pure returns (uint8)
-    {
-        unchecked {
-            if (pseudoRandom(seed, 100) < threshold) {
-                uint16 pool9 = legal;
-                uint32 drawSeed = seed + 1;
-                if (focus != 0) {
-                    pool9 = focus;
-                    drawSeed = seed + 5;
-                }
-                uint256 n;
-                for (uint256 i; i < 9; i++) if (pool9 & (uint16(1) << i) != 0) n++;
-                uint256 r = pseudoRandom(drawSeed, uint32(n));
-                for (uint256 i; i < 9; i++) {
-                    if (pool9 & (uint16(1) << i) == 0) continue;
-                    if (r == 0) return uint8(i);
-                    r--;
-                }
-            }
-            return bestTie9(q, seed + tieOff, legal);
-        }
-    }
-
-    function bestTie9(int8[9] memory q, uint32 seed, uint16 legal) internal pure returns (uint8) {
-        uint8[9] memory ties;
-        uint256 count;
-        int8 best;
-        for (uint256 i; i < 9; i++) {
-            if (legal & (uint16(1) << i) == 0) continue;
-            if (count == 0 || q[i] > best) { best = q[i]; ties[0] = uint8(i); count = 1; }
-            else if (q[i] == best) ties[count++] = uint8(i);
-        }
-        if (count == 1) return ties[0];
-        return ties[pseudoRandom(seed, uint32(count))];
-    }
+    // (epsPick9 / bestTie9 — the 9-wide twins — were folded into epsPick10 /
+    // bestTie10 on 2026-10-04: a kind-3 legal set never holds bit 9.)
 
     /// S-DM2 DODGE THREAT (research/deathmatch.md #45): is car `i` currently in
     /// some LIVE rival's auto-aim cone — i.e. would a rival's fire hit it THIS
@@ -756,8 +682,23 @@ library QRulesV1 {
         if (s.mode.entityFireRow && threatened(s, carIdx)) mask |= 0x0200; // bit 9 = DODGE
     }
 
-    /// kind-4 (10-action) twins of epsPick9/bestTie9 — same legality-scoped greedy
-    /// and legal/focus-set explore draw, widened to 10 columns.
+    /// kind-3 / kind-4 (9 / 10-action) twins of epsPick/bestTie, restricted to the LEGAL set:
+    /// greedy scans only legal columns, and the explore draw is UNIFORM OVER THE
+    /// LEGAL SET (not over 9), so exploration mass never leaks into un-takeable
+    /// verbs. Movement is always legal, so the set is never empty.
+    ///
+    /// `focus` (MASKED-EXPLORE FOCUS, JumpSim fix 2026-09-05): the trainable
+    /// subset (cfg.nnTrainMask & legal) during masked training, 0 otherwise.
+    /// When nonzero, the explore draw comes from the focus set instead of the
+    /// whole legal set. Rationale (measured): under mask 0x100 the jump verb is
+    /// legal at only 1-2 states per track and a successful jump ends the race
+    /// shortly after, so uniform-legal explore yields ~1-3 samples/race at high
+    /// eps and ~0 at calm eps (probe: 0 jumps in 100 ticks at eps 15) — the
+    /// column starves. And under a mask, a non-masked explore trains NOTHING
+    /// (its step is skipped by trainStepMLP9), so it is pure trajectory noise —
+    /// every explore might as well be a sample of the verb being raised.
+    /// focus == 0 (mask 0, non-training, no legal masked verb) is bit-identical
+    /// to the plain draw.
     function epsPick10(int8[10] memory q, uint32 seed, uint32 threshold, uint32 tieOff, uint16 legal, uint16 focus)
         internal pure returns (uint8)
     {

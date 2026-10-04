@@ -190,6 +190,8 @@ library BrainLearner {
                 // pure and the kernels never write the list)
                 uint256[] memory later;
                 int256 ret; // realised return (kind 3: the lower-bound JUMP target)
+                bool evArmed = s.mode.smashReward != 0 || s.mode.hitReward != 0 || s.mode.harvestReward != 0
+                    || s.mode.deliverReward != 0;
                 for (uint256 ii = len; ii > 0; ii--) {
                     uint256 i = ii - 1;
                     bool terminal = i + 1 >= len;
@@ -224,12 +226,17 @@ library BrainLearner {
                             : car.histTile[i - 1];
                         reward = actionReward(s, car, rank, lastTileIdx, car.histTile[i], p1Wall(s, car), i, len);
                     }
-                    reward += eventReward(s, car, i, EV_SMASH);   // race-scoped crate credit
-                    reward += eventReward(s, car, i, EV_HIT);     // deathmatch hit credit
-                    reward += eventReward(s, car, i, EV_HARVEST); // L2 step 2b plot harvest credit
-                    reward += eventReward(s, car, i, EV_DELIVER); // CARRY v1 deposit credit
+                    // GAS-OPT: every event reward is 0 when its amount is
+                    // (eventReward's own early-out), so a race with no armed
+                    // event pays none of the four lookups
+                    if (evArmed) {
+                        reward += eventReward(s, car, i, EV_SMASH);   // race-scoped crate credit
+                        reward += eventReward(s, car, i, EV_HIT);     // deathmatch hit credit
+                        reward += eventReward(s, car, i, EV_HARVEST); // L2 step 2b plot harvest credit
+                        reward += eventReward(s, car, i, EV_DELIVER); // CARRY v1 deposit credit
+                    }
                     if (pc.length != 0) reward += pc[i];          // CARRY pickup (hindsight) credit
-                    reward += defCredit(car, s.mode, i);          // S-DM2 dodge/took-hit credit
+                    if (s.mode.hitPenalty != 0) reward += defCredit(car, s.mode, i); // S-DM2 dodge/took-hit credit
                     uint256[] memory active = QBrainLib.activeFrom(car.histHash[i], car.histExt[i]);
                     uint256[] memory nextActive = terminal ? noNext : later;
                     later = active;

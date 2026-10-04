@@ -1259,30 +1259,24 @@ library QBrainLib {
         forwardP(w, m, active, qp, hp, OUT, OFF_B2);
     }
 
-    function forwardP9(uint256[] memory w, int256[] memory m, uint256[] memory active, int256[9] memory q, int256[16] memory h)
-        internal
-        pure
-    {
+    /// kind 3 / kind 4 race-path forward into a 10-wide row (kind 3 fills
+    /// q[0..8] — q[9] is left untouched; == forwardMLP9 / forwardMLP10).
+    function forwardPV(
+        uint256[] memory w,
+        int256[] memory m,
+        uint256[] memory active,
+        int256[10] memory q,
+        int256[16] memory h,
+        uint8 kind
+    ) internal pure {
         uint256 qp;
         uint256 hp;
         assembly ("memory-safe") {
             qp := q
             hp := h
         }
-        forwardP(w, m, active, qp, hp, OUT9, OFF9_B2);
-    }
-
-    function forwardP10(uint256[] memory w, int256[] memory m, uint256[] memory active, int256[10] memory q, int256[16] memory h)
-        internal
-        pure
-    {
-        uint256 qp;
-        uint256 hp;
-        assembly ("memory-safe") {
-            qp := q
-            hp := h
-        }
-        forwardP(w, m, active, qp, hp, OUT10, OFF10_B2);
+        if (kind == 3) forwardP(w, m, active, qp, hp, OUT9, OFF9_B2);
+        else forwardP(w, m, active, qp, hp, OUT10, OFF10_B2);
     }
 
     /// Hybrid TD step for MLP kinds 2/3/4: trainStepMLP (kind 2), trainStepMLP9
