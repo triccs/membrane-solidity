@@ -917,3 +917,12 @@ calibration bud a candidate, CERT G excludes the candidate):
 (1.25x target) 93.3; CERT G **30.1** (32.4 / 29.9 / 27.9); UNTR G 2.7; OFF
 G 1.7; MEM G 0.7; BLANK G 0; candidates' CERT G 30.1-65.1; by depth tercile
 42.7 / 43.9 / 40.9.
+
+**W5 ghost pick** (addendum 4, before W5's held-out run): no candidate
+passes the filters (116 candidates; the lowest UNTR G is 6.0 — an untrained
+bud beats the ghost when the ghost drops a pair and it does not, or on an
+equal count done first). Declared FALLBACK by the rule: W5.CERT.ring.28
+(2,592 training races), ghost solo (2-delivery minimum) 96.7, CERT G
+**22.1** (22.9 / 23.7 / 19.6), UNTR G 6.0, OFF G 4.0, MEM G 5.1, BLANK G 0;
+candidates' CERT G 22.1-70.3; by depth tercile 38.7 / 45.4 / 42.5.
+Predicted held-out: G2 borderline (UNTR ~5-7).
