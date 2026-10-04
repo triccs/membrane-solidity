@@ -141,3 +141,92 @@ and the replay hashes identical.
 4. Cheaper sensing (raceStateHash / nnObserve tile reads) if the residual
    still warrants it.
 5. Re-measure; then decide the per-tx race cap that fits a 30M block.
+
+## 3. Phase 2 results: byte-exact changes (shipped)
+
+Every item keeps behavior identical. Evidence for each commit: DemoParity then
+`node test/demo-parity.js` — all 8 scenarios byte-exact + world maze 792
+byte-exact (fresh dumps every time); the kernels are fuzzed against a FROZEN
+copy of the pre-optimization library (`test/ref/QBrainLibRef.sol`, via
+`test/QBrainKernelEquiv.t.sol`: forward, chained TD steps, kernel-word upkeep
+and flush, for kinds 2 / 3 / 4, 2-3k runs each, plus 20k runs of the in-place
+observation decode); and on chain the full product path of one bud
+(CampaignPathSim, line 0 seed 1, W1 -> W3: 62 PROBE / RETAIN / LIFE / TRIAL /
+DONE lines) is **line-for-line identical** before and after (only the gas
+column differs).
+
+| # | change (file) | W1 kind-2 train race | eval race |
+|---|---|---|---|
+| 0 | baseline f609ae8a | 17.76M | 4.44M |
+| 1 | assembly forward for kinds 3/4 + assembly TD weight updates; a masked-out TD step skips its two forward passes (QBrainLib) | 12.88M | 4.44M |
+| 2 | **packed-W1 SIMD kernels**: W1 row c IS storage word c, so h = a SIMD sum of sign-biased packed words (even / odd lanes widened to 32 bits); W1 trained with a per-lane saturating SIMD add; `Car.modelW` carries the packed words; next-state columns reused from the previous step (QBrainLib, BrainLearner, QRulesV1, QRaceRunner, QRaceEngine) | 8.48M | 4.36M |
+| 3 | chooseAction reuses the tick's own observation (it re-ran raceStateHash + nnObserve for the same car at the same instant); unchecked 4-cell scans; assembly NN cache scan (QRulesV1, QRaceBase) | 6.88M | 2.67M |
+| 4 | **spread-W2 output layer** (W2 + 2^15 in 64-bit lanes, 4 actions per multiply, exact bias correction with per-action column sums kept in step by the learner) + learner forward / full-TD update **unrolled** per hidden unit (generated: `scripts/gen-qbrain-unroll.py`), each emitted once | 6.48M | 2.68M |
+| 5 | one 10-wide kind-3/4 action body (a kind-3 legal set never has bit 9) — QRulesV1 24,451 -> 22,972 B; skip unarmed event-reward lookups | 6.48M | 2.68M |
+| 6 | reuse each tick's scratch memory in the rules loop (no quadratic memory growth) | 6.29M | 2.60M |
+| 7 | in-place observation decode into two alternating buffers in the reverse pass | 6.15M | 2.60M |
+| 8 | fused 4-cell sense scan for plain NN races (no overlay possible: raceStateHash == stateHash, nnObserve == Tier-A buckets of the same cells) | **5.92M** | **2.36M** |
+
+All rows: GasProfileSim engine-direct means (8 races; the train mean is 95
+ticks, eval 100). Kind 3 (W3 / W4, masked head-only training): train 12.45M ->
+2.75M / 16.26M -> 4.10M; eval 2.07M -> 0.96M / 4.23M -> 1.99M.
+
+Where a W1 kind-2 training race goes now (66-tick finish, trace): rules loop
+1.46M (22k / tick: sense ~5k, choose ~4.5k, movement / history / snapshot
+~12k), TD pass 2.43M (36k / step: two forwards ~5.4k each, update ~10.6k,
+step glue ~7k, decode + reward ~4k), runner + handoffs 0.53M (image 88.5 KB
+copied to the module and back and to the learner; build / post / LastRace /
+RaceReplay). Per-race fit (W1 kind 2, solo): **train ~= 1.10M + 50.3k x
+ticks** (was 1.30M + 172k x ticks), **eval ~= 0.30M + 20.6k x ticks** (was
+0.33M + 41k x ticks).
+
+Sizes (runtime bytes, `forge build --sizes`; EIP-170 = 24,576): QRulesV1
+23,806 (was 24,086), BrainLearner 19,738 (was 10,974), BrainStore 23,335 (was
+23,510), QRaceRunner 19,890, QRaceEngine 11,250, TDLearner 11,920, QRaceCkpt
+4,368, QRulesV1Duel 4,247. (The first unrolled draft inlined the unrolled
+kernels at five call sites and made BrainLearner 58 KB — caught by the size
+check; every unrolled kernel now has exactly one call site.)
+
+Not done (measured too small or blocked):
+- dropping the unpacked `Car.model` (40 KB of the image) from v1 races: ~100k /
+  race (~1.7%); it is the documented image ABI for third-party modules.
+- NN caches out of the training image: ~40k / race.
+- a kind-3/4 forward memo inside a race (W3 / W4 choose is ~31-40k / tick):
+  those worlds are a small share of a pet's gas (W3 median 80-128 races at
+  ~2.8M); QRulesV1 has ~770 B left.
+- the fused scan for carry / plot races (W5 / W6 run ~27k / tick): needs
+  QRulesV1 bytes.
+
+## 4. Phase 3: behavior-changing levers (explored, none shipped)
+
+Exploration (declared, CALIBRATION seeds 0-9 per Genesis line = 30 buds,
+the byte-exact JS engine twin through the real gated W1 campaign — scratch
+`gasopt/` = the w26 harness with env hooks; one variable at a time; gas per
+pet from the race / tick totals under the §3 per-race fit):
+
+| variant | cert l / r / b | median races l / r / b | median gas / pet l / r / b |
+|---|---|---|---|
+| **baseline (shipped protocol)** | 10 / 10 / 10 | 560 / 248 / 816 | 3.1B / 1.4B / 4.7B |
+| training tick cap 60 | 10 / 10 / 10 | 880 / 280 / 1,608 | worse on l / b |
+| training tick cap 80 | 9 / 10 / 10 | 784 / 264 / 1,168 | worse |
+| Monte-Carlo target (lambda 1, no bootstrap forward) | 10 / 10 / 9 | 1,376 / 600 / 3,424 | 2-4x worse |
+| lambda-return 0.5 | 10 / 10 / 10 | 832 / 232 / 976 | worse on l / b |
+| NN alpha x2 (12,500 / 6,250 after graduation) | 10 / 10 / 10 | 2,536 / 936 / 3,256 | 3-5x worse |
+| NN alpha x0.72 (4,500 / 2,250) | 10 / 10 / 9 | 504 / 224 / 768 | ~0.9x (noise-level) |
+| eps cooling x2.5 faster | 10 / 9 / 10 | 544 / 272 / 1,816 | worse on b |
+| eps floor 10% | 10 / 10 / 10 | 456 / 336 / 1,248 | mixed / worse |
+| eps floor 25% | 10 / 10 / 10 | 608 / 288 / 2,304 | worse |
+
+Reading: the shipped protocol sits at (or very near) a local optimum of the
+cheap knobs — shorter training races, Monte-Carlo / lambda targets, faster
+cooling and a bigger step all cost MORE races than they save per race. Only
+alpha x0.72 is not worse, and it is inside seed noise at n = 10 (and lost a
+balanced bud). No candidate earned a held-out pre-registration, so nothing
+behavioral ships and the twins / demo engine are untouched (byte-exact
+optimizations need no mirror change). The alpha / eps / tick knobs live in
+CampaignLib.trainCfg (outside this lane's files): flagged for the campaign
+workflow, with the prediction that alpha x0.72 is at best a ~10% lever.
+
+Training is 96-98% of a pet's per-world gas (probes and Trials are the rest),
+and the race count, not the per-race cost, is what the cheap knobs could not
+move.
