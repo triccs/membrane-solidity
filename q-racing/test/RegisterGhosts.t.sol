@@ -96,7 +96,7 @@ contract RegisterGhostsTest is Test {
     function test_ghosts_are_the_s7_picks() public view {
         string memory json = vm.readFile(GhostImport.DATA_PATH);
         string[6] memory tags = [
-            "W1.CERT.balanced.30", "W2.CERT.ring.19", "W3.CERT.balanced.24", "W4.CERT.ring.35", "W5.CERT.ring.28",
+            "W1.CERT.balanced.30", "W2.CERT.ring.19", "W3.CERT.balanced.24", "W4.CERT.ring.35", "W5.CERT.ladder.39",
             "W6.CERT.ring.23"
         ];
         uint8[6] memory kinds = [2, 2, 3, 3, 2, 2];

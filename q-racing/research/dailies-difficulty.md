@@ -1190,3 +1190,56 @@ draws: four distinct brains score p 40.91 / over50 4.0 to the digit). The
 §7.12 last resort (lowest over50, then lowest p) is
 **W3.CERT.balanced.24** (p 40.63, over50 3.1%): the §7.8 ghost stays, and
 ships with an owner flag (H1 expected to FAIL on held-out).
+
+### 7.14 Results on f609ae8a — W5 held-out, W2 / W6 OFF, the wager gate (held-out)
+
+**W5 (the shipped 3-rung W5; ghost W5.CERT.ladder.39), held-out days
+21100-21129, seeds 700-739 (87 certified buds):**
+
+| | CERT (l / r / b) | UNTR | OFF | BLANK | MEM per rung (DSLOW / DLANE / DTRIAL lesson) | ghost solo | verdict |
+|---|---|---|---|---|---|---|---|
+| S (DMIX2, >= 2 deliveries, 64 ticks) | **93.1** (92.9 / 96.7 / 90.1) | 12.1 | 10.5 | 0 | 19.7 / 14.7 / 6.7 | | S1-S3 PASS |
+| G | **27.4** (27.5 / 26.8 / 27.7) | **5.2** | 3.2 | 0 | 4.1 (pooled) | 100 | G1, G3-G5 PASS; **G2 FAIL by 0.2** |
+
+Calibration -> held-out: S 94.3 / 14.9 / 14.3 -> 93.1 / 12.1 / 10.5; G 29.6
+/ 6.0 / 3.9 -> 27.4 / 5.2 / 3.2. UNTR and OFF are the same buds as §7.9
+(untrained W1 branch-ins and W6-certified buds do not depend on W5's
+rungs), and the new ghost's UNTR G equals the old one's (5.2): the §7.9
+mechanism (most untrained wins come on days the untrained bud makes both
+deliveries itself) is a property of the daily, not of the ghost. §7.9's W5
+rows (2-rung population, ghost W5.CERT.ring.28) are superseded.
+
+**W2 / W6 with the rebuilt OFF arms (held-out):** W2 OFF S 2.1, G 1.6 (was
+1.5 / 1.3); W6 OFF S 3.6, G 2.0 (was 0.4 / 0.6). Both still pass S2 / G3;
+every other W2 / W6 number is unchanged (same arms, same ghosts).
+
+**The wager gate (H1-H3), `scripts/wager-rates.js` gd mode, K = 32 per
+(certified bud, day), 16 for controls; held-out (calibration in brackets):**
+
+| world | ghost | CERT p [bud-bootstrap 95%] | over50 | per-bud max | P3 best bud | P4 selective: share / p | trial-track CERT p / P3 | H1 | H2 |
+|---|---|---|---|---|---|---|---|---|---|
+| W1 | balanced.30 | **29.2** [27.4, 31.1] (29.4) | 1.7% (5.0%) | 50.6 | 49.8 | 19.4% / **59.0** | 24.9 / **93.8** | PASS | PASS |
+| W2 | ring.19 | **26.6** [25.7, 27.6] (30.1) | 0% (0%) | 41.9 | 41.9 | 8.9% / 43.1 | 9.7 / 37.5 | PASS | PASS |
+| W3 | balanced.24 | **41.9** [41.2, 42.7] (40.6) | 0.9% (0.4%) | 51.0 | 49.6 | 21.6% / 45.5 | 41.6 / 50.0 | **FAIL** (> 40) | PASS |
+| W4 | ring.35 | **33.3** [31.7, 35.0] (29.8) | 0% (0%) | 48.3 | 45.6 | 12.0% / 43.9 | 34.0 / 25.0 | PASS | PASS |
+| W5 | ladder.39 | **27.3** [25.4, 29.1] (29.2) | 0% (0%) | 43.3 | 40.0 | 6.2% / 41.6 | — | PASS | PASS |
+| W6 | ring.23 | **30.1** [29.3, 30.8] (28.5) | 0% (0%) | 36.5 | 36.0 | 3.5% / 30.7 | — | PASS | PASS |
+
+- **H3 (script):** `python3 scripts/wager-house-edge.py` exits 0 on
+  held-out and on calibration: A1 PASS on every world and both wagers, the
+  rates not stale. P1 net burn per max-stake wager (x R): daily W1 +0.415,
+  W2 +0.467, W3 +0.161, W4 +0.334, W5 +0.455, W6 +0.399 (wager-house-edge.md
+  §1.3 had W3 +0.042, W6 +0.106 on the old ghosts); trial W1 +0.503, W2
+  +0.806, W3 +0.168, W4 +0.321. P2 (mixed) burns everywhere.
+  WagerHouseEdgeSim: §7.15.
+- **The tail:** at most 1.7% of certified buds (W1: 2 of 119) beat their
+  ghost more often than not on held-out (the wager memo measured 33-36% on
+  the old W3 / W6 ghosts). The best certified bud is <= 51% on every world.
+- **Instrument:** the wager runs reproduce §7.9's single-seed G exactly (I0
+  CERT G held-out 29.7 / 27.1 / 42.6 / 34.0 / 27.4 / 31.1), and the K = 32
+  pooled rates are within 1 point of it. I1 (twin trial tracks = chain
+  trial tracks, W1-W4): PASS.
+- **Still open** (wager memo flags 2-3; no ghost choice changes them): a
+  bettor who pre-simulates the public matchup (P4) wins 59% of the W1 daily
+  wagers it chooses to place (19% of bud-days), and the W1 TRIAL-TRACK
+  wager's best certified bud wins 93.8% (a fixed track).
