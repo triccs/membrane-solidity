@@ -2582,3 +2582,34 @@ WorldCampaign 24,167, PocketGP 24,164, WagerEscrow 24,089, BrainStore
 9. **Closes** main's §25.7 flag 12 (W5 probe 29.27M) on this lane's code
    with the lever. §26.7 flags 1-4 stand; flag 5's W5 claim is replaced by
    this section.
+
+### 26.12 Integration into claude/nice-fermat-qh18kf (2026-10-04)
+Merged with merge commits after lane/ghosts-dailies-r (aac239e3; clean
+merge). Conflicts with this lane: `research/DEV-NOTES.md` (both lanes'
+entries kept; this lane's flag on the W3 / W6 ghost tails marked superseded
+by the re-pick) and `demo/campaign-data.js` (generated: the ghosts lane's
+file plus this lane's W5 gate `[6,5,...]`, then re-dumped from the rehearsal
+chain below; content identical, only the header comment changed).
+
+On the merged tree:
+- Default suite (sparse groups): 83 suites / **543 tests, 0 failed**.
+  DemoParity 9 / 9; `node test/demo-parity.js`: "all 8 scenarios
+  byte-exact", world maze 792 candidates byte-exact (788 placed).
+- Every `*Sim.t.sol` (53) compiles under `FOUNDRY_PROFILE=sims` (`forge
+  build` per group); WagerHouseEdgeSim 2 / 2.
+- Sizes: all 51 contracts / libraries in src/ under 24,576; tightest
+  WorldCampaign 24,167, PocketGP 24,164, WagerEscrow 24,089, QRulesV1 24,069.
+- House-edge gate (`python3 scripts/wager-house-edge.py`, held-out) exits 0:
+  A1 PASS on every world, certified daily p W1 29.2%, W2 26.6%, W3 41.9%,
+  W4 33.3%, W5 27.3%, W6 30.1%; per-bud tail > 50% W1 1.7%, W3 0.9%, else 0%.
+  Those W5 rates were measured on a W5 population raised under the (6, 8)
+  gate. Re-raised under the shipped (6, 5) gate (the ghosts lane's `gd2`
+  harness with `W5GATE=6,5`; held-out seeds 700-739 certify 29 / 27 / 32,
+  matching §26.9's K1 row) and re-measured against the same W5 ghost: CERT p
+  27.1% [25.2, 28.9], tail 0%, A1 PASS (and H1 / H2 of
+  dailies-difficulty §7.12). The committed rates file was left as measured
+  (the difference is within the CI; scratch `gd3/r/wr5_held.json`).
+- EIP-170 anvil rehearsal (DeployMainnet + RegisterWorlds + RegisterStarters
+  + RegisterDailies, then RegisterGhosts): 420 + 19 txs, 430,679,728 +
+  8,113,049 gas, none failed; manifest under cache/, ui/deployment.json
+  untouched.

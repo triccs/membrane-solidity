@@ -119,17 +119,17 @@ forge script script/DeployMainnet.s.sol \
 (`--account`, `--ledger`, `--trezor`, or `--private-key` all work — whatever makes
 the OWNER key the sender.)
 
-### Gas and cost (broadcast receipts, 2026-10-04 integration rehearsal, re-run after the w5w6-flow-v2 merge)
+### Gas and cost (broadcast receipts, 2026-10-04 integration rehearsal, re-run after the ghosts-dailies + w4-trial-gas-v2 merges)
 
 | Script | Txs | Gas | Largest tx | @0.2 gwei | @0.5 gwei | @2 gwei |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| DeployMainnet | 94 | 100,085,676 | 7,844,385 (QRaceEngine CREATE) | 0.020017 ETH $48.64 | 0.050043 ETH $121.60 | 0.200171 ETH $486.42 |
+| DeployMainnet | 94 | 100,848,489 | 7,845,323 (QRaceEngine CREATE) | 0.020170 ETH $49.01 | 0.050424 ETH $122.53 | 0.201697 ETH $490.12 |
 | RegisterWorlds | 275 | 302,774,501 | 22,409,896 (W2 setTrialPool) | 0.060555 ETH $147.15 | 0.151387 ETH $367.87 | 0.605549 ETH $1,471.48 |
 | RegisterStarters | 10 | 8,293,980 | 2,202,455 | 0.001659 ETH $4.03 | 0.004147 ETH $10.08 | 0.016588 ETH $40.31 |
-| RegisterDailies | 35 | 18,392,432 | 2,397,968 | 0.003678 ETH $8.94 | 0.009196 ETH $22.35 | 0.036785 ETH $89.39 |
-| **Total** | **414** | **429,546,589** | | **0.085909 ETH $208.76** | **0.214773 ETH $521.90** | **0.859093 ETH $2,087.60** |
+| RegisterDailies | 41 | 18,762,758 | 2,397,968 | 0.003753 ETH $9.12 | 0.009381 ETH $22.80 | 0.037526 ETH $91.19 |
+| **Total** | **420** | **430,679,728** | | **0.086136 ETH $209.31** | **0.215340 ETH $523.28** | **0.861359 ETH $2,093.10** |
 
-(Arithmetic: `gas * gwei * 1e-9` ETH, `* 2430` USD.) Re-measured 2026-10-04 on the
+(Arithmetic: `gas * gwei * 1e-9` ETH, `* 2430` USD. RegisterDailies +6 txs: the per-world `setDailyTarget` of the ghosts-dailies lane. The optional ghost-only re-import RegisterGhosts.s.sol, run after it in the rehearsal: 19 txs, 8,113,049 gas, none failed.) Re-measured 2026-10-04 on the
 merged tree (verb-learning + W5 / W6 flow + audit fixes): RegisterWorlds grew
 by 6 txs / 14.7M gas (the W5 / W6 flow lessons, probe pools and pooled Trials;
 W5 setCurriculum 1.39M + setTrialPool 1.66M, W6 0.71M + 1.38M), FamilyTracks'
@@ -201,6 +201,11 @@ InvertedGhost 16,472, FamilyTracks 13,251, WorldDailyMaze 12,197, Workshop
 QRulesV1 +156 for HARVEST WORK DONE, WorldCampaign -40, BrainLearner +68 for
 the verb-learning return pass, WorldFamilyGen +5,899 and FamilyTracks +2,099
 for the W5 / W6 flow kinds). Every contract fits; the anvil enforced the limit on every CREATE.
+After the ghosts-dailies and w4-trial-gas-v2 merges (2026-10-04, artifacts of the
+rehearsed build): QRulesV1 24,069 (-17, shared forward kernel), QRaceRunner
+20,373 (+803, TileScan prologue), BrainStore 23,514, WorldLoops 19,674 (+1,771,
+solo daily targets), WorldFamilyGen 21,840 (+423, SDAILY / DMIX2); WorldCampaign
+24,167 is still the tightest (409 B). The anvil enforced EIP-170 on every CREATE.
 
 ### Local rehearsal (reproduce every number above)
 

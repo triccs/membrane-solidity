@@ -9,7 +9,8 @@ campaign goes live.
 Rehearsed end to end on an EIP-170-enforcing anvil (stub CDT 18 dec, stub
 USDC 6 dec) on 2026-10-03, and again on 2026-10-04 on the merged tree
 (verb-learning + W5 / W6 flow + audit fixes: 405 txs, 416.7M gas; after the
-w5w6-flow-v2 merge 414 txs, 429.5M gas, every
+w5w6-flow-v2 merge 414 txs, 429.5M gas; after the ghosts-dailies and
+w4-trial-gas-v2 merges 420 txs, 430.7M gas (+ RegisterGhosts 19 txs), every
 runtime under 24,576); gas, sizes and the post-deploy checks are in
 docs/MAINNET_DEPLOY_RUNBOOK.md (§1, §3). One key does everything below: the
 deployer IS the owner (no transferOwnership on the stack).

@@ -1563,3 +1563,21 @@ worktree):**
   unreached: sampled max 21.0M); train(n) must be batched by the UI (16M per
   kind-2 race). (The W3 / W6 ghost tails flagged in §26.7 are superseded by
   the ghosts-dailies re-pick above: per-bud tail <= 1.7% on every world.)
+
+## 2026-10-04 — integration: ghosts-dailies-r + w4-trial-gas-v2 into claude/nice-fermat-qh18kf
+
+- Merged lane/ghosts-dailies-r (aac239e3) then lane/w4-trial-gas-v2
+  (b5988ddc). Conflicts: DEV-NOTES (both kept), demo/campaign-data.js
+  (generated; re-dumped from the rehearsal chain). Details:
+  campaign-trials.md §26.12.
+- Verified: 543 tests / 0 failed (sparse groups), DemoParity + node parity
+  byte-exact (8 scenarios + world maze), 53 sims compile, every src runtime
+  < 24,576 (WorldCampaign 24,167 tightest), house-edge gate A1 PASS on every
+  world (W5 also re-measured on the (6, 5)-gated population: 27.1%, tail 0%),
+  EIP-170 anvil rehearsal 420 txs / 430.7M gas + RegisterGhosts 19 txs, 0
+  failed.
+- Open owner flags: W5 review cut 8 -> 5 is a protocol change (§26.11 flag
+  6); protocol worst-case bounds over 24M (W5 probe 31.0M; §26.7 flag 2,
+  §26.11 flag 7); train(n) must be UI-batched (§26.7 flag 3); W3 ghost fails
+  the H1 40% band (41.9%) and W4 / W5 ghosts are declared fallbacks
+  (dailies-difficulty §7.11 / §7.15); §25.7 flags 10, 11, 13 stand.
