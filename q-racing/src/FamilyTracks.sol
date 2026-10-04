@@ -27,9 +27,13 @@ import {WorldFamilyGen} from "./WorldFamilyGen.sol";
 ///         HTRIAL 7, HRUN 14, HJUNC 15, HJOG 16, HTRIAL2 17}; 4 CRATE {CJ1 8, CW 9,
 ///         CTRIAL 10, CRUN 18, CJUNC 19, CJOG 20, CTRIAL2 21} (FlowTracks kinds,
 ///         drawn exactly as FlowTracks.tiles(kind, seed) — so (FLOW, TURNS, 16) is
-///         the W1 TURNS lesson tile for tile); 5 DELIVERY and 6 FARM (kind 0:
-///         WorldFamilyGen.generate(family, seed), the W5 lane-ladder / W6 field
-///         families). Hurdle / crate draws need verb-capable (kind 3) brains;
+///         the W1 TURNS lesson tile for tile); 5 DELIVERY {daily 0, DSLOW 22,
+///         DLANE 23, DTRIAL 24} and 6 FARM {daily 0, FFIELD 25, FTRIAL 26}
+///         (2026-10-03, the W5 / W6 flow convention, campaign-trials.md §23-§24:
+///         kind 0 = WorldFamilyGen.generate(family, seed), the daily-maze family,
+///         i.e. a DTRIAL / FTRIAL draw of a hashed seed; the other kinds are
+///         FlowTracks.tiles(kind, seed), so (DELIVERY, DSLOW, 0) is the W5 DSLOW
+///         lesson tile for tile). Hurdle / crate draws need verb-capable (kind 3) brains;
 ///         delivery / farm draws need an EVENT_COUNT world with the matching
 ///         ModeSpec — the gate's probe minimum is then an event count.
 ///
@@ -86,13 +90,20 @@ contract FamilyTracks {
             return (kind >= FlowTracks.KIND_CJ1 && kind <= FlowTracks.KIND_CTRIAL)
                 || (kind >= FlowTracks.KIND_CRUN && kind <= FlowTracks.KIND_CTRIAL2);
         }
-        return (family == FAM_DELIVERY || family == FAM_FARM) && kind == 0;
+        // W5 / W6 (2026-10-03, flow convention): kind 0 = the daily family
+        // (WorldFamilyGen.generate), plus the campaign's FlowTracks lessons and
+        // Trial family (DSLOW / DLANE / DTRIAL, FFIELD / FTRIAL)
+        if (family == FAM_DELIVERY) {
+            return kind == 0 || (kind >= FlowTracks.KIND_DSLOW && kind <= FlowTracks.KIND_DTRIAL);
+        }
+        if (family == FAM_FARM) return kind == 0 || kind == FlowTracks.KIND_FFIELD || kind == FlowTracks.KIND_FTRIAL;
+        return false;
     }
 
     /// The tiles of draw (family, kind, seed) — pure, for UIs and tests.
     function tilesOf(uint8 family, uint8 kind, uint32 seed) public pure returns (uint8 w, uint8 h, bytes memory t) {
         if (!validKind(family, kind)) revert BadFamily(family, kind);
-        if (family <= FAM_CRATE) return FlowTracks.tiles(kind, seed);
+        if (family <= FAM_CRATE || kind != 0) return FlowTracks.tiles(kind, seed);
         bool ok;
         (t, w, h, ok) = WorldFamilyGen.generate(family, seed);
     }

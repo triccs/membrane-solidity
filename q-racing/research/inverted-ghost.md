@@ -1351,8 +1351,11 @@ drop) by trial and error.
 **Mechanism (code, this lane).**
 - `src/FamilyTracks.sol` (new): the campaign's track FAMILIES as public on-chain
   content — `draw(family, kind, seed)` registers one draw (cached; FLOW / SPEED
-  / HURDLE / CRATE = `FlowTracks.tiles(kind, seed)`, DELIVERY / FARM =
-  `WorldFamilyGen.generate`), `buildPool(family, kind)` the family's canonical
+  / HURDLE / CRATE = `FlowTracks.tiles(kind, seed)`, DELIVERY / FARM kind 0 =
+  `WorldFamilyGen.generate`; integration 2026-10-04: DELIVERY also takes the
+  W5 flow kinds DSLOW 22 / DLANE 23 / DTRIAL 24 and FARM the W6 kinds FFIELD
+  25 / FTRIAL 26, drawn as `FlowTracks.tiles(kind, seed)` — campaign-trials.md
+  §23-§24), `buildPool(family, kind)` the family's canonical
   PROBE POOL (the first 8 tile-distinct draws from seed 100 — the campaign's
   `PROBE_SEED0` / `PROBE_POOL` rule), built once and shared by every world.
 - `WorldRegistry`: a RUNG may be a FamilyTracks draw (public content, no

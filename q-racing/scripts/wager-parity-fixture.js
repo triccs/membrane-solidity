@@ -11,6 +11,10 @@
 // set. Daily wagers on 2 held-out days x 2 hashes; trial-track wagers (W1-W4)
 // x 3 hashes. Seeds exactly as WorldLoops._settle: keccak(blockhash, player,
 // world, day[, "T"]). HARNESS: as scripts/wager-rates.js (WAGER_HARNESS).
+// Integration 2026-10-04: W5 / W6 dailies are the flow-convention families
+// (DailySpecs 44 / 44 ticks, W6 ripen 1 / harvest 60; campaign-trials.md
+// §23-§24) — the harness's daily.js must carry those ticks and modes. The W5 /
+// W6 bettor brains and ghosts are still the pre-flow populations (re-pick flag).
 const path = require('path');
 const fs = require('fs');
 const { execFileSync } = require('child_process');
@@ -30,7 +34,7 @@ const CD = require(path.join(ROOT, 'demo/campaign-data.js'));
 const GH = JSON.parse(fs.readFileSync(path.join(ROOT, 'script/data/daily-ghosts.json')));
 const SPEC = JSON.parse(fs.readFileSync('pops.json'));
 const MODES = { 5: { winCondition: 2, winEventClass: 3, winEventTeam: false, carryEnabled: true, deliverReward: 40, deliverTeam: false },
-  6: { winCondition: 2, winEventClass: 2, winEventTeam: true, harvestReward: 25, harvestTeam: false, ripenTicks: 2 } };
+  6: { winCondition: 2, winEventClass: 2, winEventTeam: true, harvestReward: 60, harvestTeam: false, ripenTicks: 1 } };   // ContentBuilder.farmMode (2026-10-03 flow W6)
 // The engine mixes the low 32 bits of each CAR ID into its RNG (tie-breaks,
 // exploration), so an exact replay races the chain's own car ids: the ghost
 // at GhostImport's carId and the bettor's brain at the commit's frozen clone.

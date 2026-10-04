@@ -83,7 +83,7 @@ contract StackHarness is DeployStack {
     function registerWorlds() external returns (uint32[6] memory ids) {
         WorldBuilder.BuildResult memory r = WorldBuilder.build(tm, worldCampaign);
         ContentBuilder.buildVenues(tm, wagerEscrow);
-        ContentBuilder.FarmResult memory f = ContentBuilder.buildFarm(tm, worldCampaign, ContentBuilder.FARM_TRIAL_BAR_X10);
+        ContentBuilder.FarmResult memory f = ContentBuilder.buildFarm(tm, worldCampaign, r.world1Id);
         ids = [r.world1Id, r.world2Id, r.world3Id, r.world4Id, r.world5Id, f.worldId];
     }
 

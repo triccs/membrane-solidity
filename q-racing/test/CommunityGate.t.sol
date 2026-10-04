@@ -11,6 +11,7 @@ import {CampaignLib} from "../src/CampaignLib.sol";
 import {CurriculumLib} from "../src/CurriculumLib.sol";
 import {Workshop} from "../src/Workshop.sol";
 import {FlowTracks} from "../script/FlowTracks.sol";
+import {WorldFamilyGen} from "../src/WorldFamilyGen.sol";
 
 /// THE PROBE-GATED CURRICULUM ON COMMUNITY + IG-ENTRY WORLDS (owner ruling
 /// 2026-10-03 B; research/inverted-ghost.md §12): FamilyTracks draws as rungs,
@@ -109,6 +110,38 @@ contract CommunityGateTest is CommunityBase {
         reg.registerWorld(_one(raw), trial, 400, 100, 60, "raw");
         vm.expectRevert(WorldRegistry.NotDeployer.selector);
         reg.setFamilyTracks(IFamilyDraws(address(fam))); // set-once
+    }
+
+    /// Integration 2026-10-04: DELIVERY / FARM expose the W5 / W6 flow-convention
+    /// kinds (FlowTracks 22-26, campaign-trials.md §23-§24) besides kind 0 (the
+    /// daily-maze family): (DELIVERY, DSLOW, 0) is the W5 DSLOW lesson tile for
+    /// tile (WorldBuilder W5_SLOW_SEED 0), (FARM, FFIELD, 0) the W6 field lesson
+    /// (ContentBuilder FARM_FIELD_SEED 0); kind 0 stays WorldFamilyGen.generate.
+    function test_family_w5_w6_flow_kinds() public {
+        uint8[5] memory fams = [5, 5, 5, 6, 6];
+        uint8[5] memory kinds = [
+            FlowTracks.KIND_DSLOW, FlowTracks.KIND_DLANE, FlowTracks.KIND_DTRIAL, FlowTracks.KIND_FFIELD, FlowTracks.KIND_FTRIAL
+        ];
+        for (uint256 i; i < 5; i++) {
+            assertTrue(fam.validKind(fams[i], kinds[i]));
+            uint256 id = fam.draw(fams[i], kinds[i], 0);
+            (uint8 w, uint8 h,, bytes memory tiles,,) = tm.getTrack(id);
+            (uint8 fw, uint8 fh, bytes memory ft) = FlowTracks.tiles(kinds[i], 0);
+            assertEq(keccak256(abi.encodePacked(w, h, tiles)), keccak256(abi.encodePacked(fw, fh, ft)), "the W5 / W6 lesson, tile for tile");
+        }
+        assertEq(fam.buildPool(5, FlowTracks.KIND_DSLOW).length, 8, "a full W5 probe pool");
+        // kind 0 is still the daily-maze family (a DTRIAL draw of a hashed seed)
+        (uint8 dw, uint8 dh, bytes memory dt) = fam.tilesOf(5, 0, 7);
+        (bytes memory gt, uint8 gw, uint8 gh,) = WorldFamilyGen.generate(5, 7);
+        assertEq(keccak256(abi.encodePacked(dw, dh, dt)), keccak256(abi.encodePacked(gw, gh, gt)), "kind 0 = WorldFamilyGen");
+        // the kinds stay per family
+        assertFalse(fam.validKind(5, FlowTracks.KIND_FFIELD));
+        assertFalse(fam.validKind(6, FlowTracks.KIND_DSLOW));
+        assertFalse(fam.validKind(6, 1));
+        vm.expectRevert(abi.encodeWithSelector(FamilyTracks.BadFamily.selector, uint8(6), FlowTracks.KIND_DTRIAL));
+        fam.draw(6, FlowTracks.KIND_DTRIAL, 0);
+        vm.expectRevert(abi.encodeWithSelector(FamilyTracks.BadFamily.selector, uint8(1), FlowTracks.KIND_DSLOW));
+        fam.draw(1, FlowTracks.KIND_DSLOW, 0);
     }
 
     // -------------------------------------------------------- arm guards

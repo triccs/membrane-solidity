@@ -1190,7 +1190,7 @@
        "day": 20811,
        "hash": "0xe15a038d685acf914560d6956c95236fd84df385748d04fbc3e0f9d90e3dfbe3",
        "player": "0x00000000000000000000000000000000be775002",
-       "won": true
+       "won": false
       },
       {
        "day": 20811,
@@ -1406,7 +1406,7 @@
        "day": 20810,
        "hash": "0xdfa199d4488393ca5209b086464a822f9d091612e929141d4a08e4d8dd76e3db",
        "player": "0x00000000000000000000000000000000be776000",
-       "won": true
+       "won": false
       },
       {
        "day": 20810,
@@ -1418,7 +1418,7 @@
        "day": 20811,
        "hash": "0xe73d791639a168daf03341c37f5eb62519a12283fc8725dd358490664d8870cd",
        "player": "0x00000000000000000000000000000000be776002",
-       "won": true
+       "won": false
       },
       {
        "day": 20811,
@@ -1517,7 +1517,7 @@
        "day": 20810,
        "hash": "0xef5ca4158ef3a91ff740ae2bada21cce8fc388228dd339acc8c4a0cb769d2df2",
        "player": "0x00000000000000000000000000000000be776100",
-       "won": true
+       "won": false
       },
       {
        "day": 20810,
@@ -1529,13 +1529,13 @@
        "day": 20811,
        "hash": "0x7219592bff0d17c69449cb7d7f12c0b21aaef23f12b242d95c82300a93d1626d",
        "player": "0x00000000000000000000000000000000be776102",
-       "won": true
+       "won": false
       },
       {
        "day": 20811,
        "hash": "0xe50ad6de4dd220cc38d589e3242ccff6863b1bfcb5a3d0171b61ccb5eeca903b",
        "player": "0x00000000000000000000000000000000be776103",
-       "won": true
+       "won": false
       }
      ],
      "trial": []

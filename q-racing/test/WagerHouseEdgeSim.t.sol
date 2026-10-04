@@ -114,7 +114,7 @@ contract WagerHouseEdgeSimTest is Test {
         dm.setRoller(address(wl), true);
         wl.setDailyMaze(dm);
         WorldBuilder.BuildResult memory r = WorldBuilder.build(tm, wc);
-        ContentBuilder.FarmResult memory f = ContentBuilder.buildFarm(tm, wc, ContentBuilder.FARM_TRIAL_BAR_X10);
+        ContentBuilder.FarmResult memory f = ContentBuilder.buildFarm(tm, wc, r.world1Id);
         W = [r.world1Id, r.world2Id, r.world3Id, r.world4Id, r.world5Id, f.worldId];
         for (uint256 i; i < 6; i++) assertEq(W[i], i + 1, "world ids == the twin's world indices (the daily roll is seeded by them)");
         DailySpecs.registerAll(wl, W);

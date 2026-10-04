@@ -1088,11 +1088,13 @@ const DEMO_EXT = (() => {
     if (f === 2) return k >= 11 && k <= 13;                                 // SPEED: SBOOST SSLICK STRIAL
     if (f === 3) return (k >= 5 && k <= 7) || (k >= 14 && k <= 17);         // HURDLE
     if (f === 4) return (k >= 8 && k <= 10) || (k >= 18 && k <= 21);        // CRATE
-    return (f === 5 || f === 6) && k === 0;                                 // DELIVERY / FARM
+    if (f === 5) return k === 0 || (k >= 22 && k <= 24);                    // DELIVERY: daily, DSLOW DLANE DTRIAL
+    if (f === 6) return k === 0 || k === 25 || k === 26;                    // FARM: daily, FFIELD FTRIAL
+    return false;
   }
   function ftTiles(f, k, seed) {
     if (!ftValid(f, k)) throw new Error(`BadFamily(${f}, ${k})`);
-    const g = f <= 4 ? ENGINE.worldMaze.flowTiles(k, seed) : ENGINE.worldMaze.familyGen(f, seed >>> 0);
+    const g = (f <= 4 || k !== 0) ? ENGINE.worldMaze.flowTiles(k, seed) : ENGINE.worldMaze.familyGen(f, seed >>> 0);
     return { w: g.w, h: g.h, tiles: Array.from(g.tiles) };
   }
   function ftDraw(f, k, seed) {

@@ -2229,8 +2229,8 @@ const FAMILIES = [
   { f: 2, name: 'SPEED', note: 'W2: boost lanes, fast vs goo', kinds: [[11, 'SBOOST · boost-lane junctions'], [12, 'SSLICK · fast vs goo'], [13, 'STRIAL · the composite']] },
   { f: 3, name: 'HURDLE', note: 'W3: needs a kind-3 (JUMP) brain', kinds: [[14, 'HRUN · hurdle runs'], [15, 'HJUNC · hurdle junctions'], [16, 'HJOG · east jumps'], [17, 'HTRIAL2 · the composite']] },
   { f: 4, name: 'CRATE', note: 'W4: needs a kind-3 (SHOOT) brain', kinds: [[18, 'CRUN · crate runs'], [19, 'CJUNC · crate junctions'], [20, 'CJOG · east shots'], [21, 'CTRIAL2 · the composite']] },
-  { f: 5, name: 'DELIVERY', note: 'W5: EVENT_COUNT carry worlds', kinds: [[0, 'lane ladder']] },
-  { f: 6, name: 'FARM', note: 'W6: EVENT_COUNT harvest worlds', kinds: [[0, 'field']] },
+  { f: 5, name: 'DELIVERY', note: 'W5: EVENT_COUNT carry worlds', kinds: [[22, 'DSLOW · item + deposit on slow lane heads'], [23, 'DLANE · fast or slow lane heads'], [24, 'DTRIAL · the composite'], [0, 'DAILY · the W5 daily-maze family']] },
+  { f: 6, name: 'FARM', note: 'W6: EVENT_COUNT harvest worlds', kinds: [[25, 'FFIELD · plot pockets east of a run'], [26, 'FTRIAL · the composite'], [0, 'DAILY · the W6 daily-maze family']] },
 ];
 const famName = (f, k) => { const F = FAMILIES.find(x => x.f === f); const K2 = F && F.kinds.find(x => x[0] === k); return `${F ? F.name : 'F' + f}·${K2 ? K2[1].split(' ')[0] : k}`; };
 /// The campaign's measured gate (WorldBuilder.gate()): 6 probe + 8 review
