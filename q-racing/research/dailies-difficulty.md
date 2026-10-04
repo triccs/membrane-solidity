@@ -1178,3 +1178,15 @@ does not exist (UNTR G >= 5); the fallback ghost passes h1 / h2.
   held-out wager run).
 - W2 / W6 held-out OFF arms were rebuilt with the new W5 buds and re-run
   (the ghosts unchanged; results in §7.14).
+
+**W3 on the enlarged pool (addendum 7, before W3's held-out wager run):**
+the §7.4 screen on the 226-bud union: every candidate passes the filters
+(UNTR / OFF G ~0), CERT G 39.5-64.9; the hardest is again
+W3.CERT.balanced.24 (39.5); by depth tercile (48-64 / 64-96 / 96-3,408
+races) 42.3 / 43.7 / 48.6 — the deepest is the easiest again. The h1 / h2
+walk of the first 15 (K = 16 vs all 226): p 40.6-40.9, over50 3.1-4.0%;
+none passes h1 (several candidates race identically on the short hurdle
+draws: four distinct brains score p 40.91 / over50 4.0 to the digit). The
+§7.12 last resort (lowest over50, then lowest p) is
+**W3.CERT.balanced.24** (p 40.63, over50 3.1%): the §7.8 ghost stays, and
+ships with an owner flag (H1 expected to FAIL on held-out).
