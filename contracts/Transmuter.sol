@@ -26,6 +26,7 @@ import {
     ICdpRepay
 } from "./interfaces/IPhaseD.sol";
 import {IPointsAwardable, PointsSystem} from "./PointsSystem.sol";
+import {ILiquidityStressIndex} from "./LiquidityStressController.sol";
 
 /// @title  ILtvDiscoBootstrap (Stream 1 / Phase O)
 /// @notice Transmuter calls `bootstrapAssetIfNeeded` at the head of
@@ -591,6 +592,15 @@ contract Transmuter is
     ///         points revert never bricks an exit). POINTS ONLY, no transfers.
     address public points;
 
+    /// @notice R16 LiquidityStressController. SET-ONCE via
+    ///         `setStressController` (owner-gated). Every paired-liquidity
+    ///         entrypoint checkpoints it BEFORE (closes the elapsed interval
+    ///         under the old utilization) and AFTER (observes the new
+    ///         utilization / redemption shortfall, so the gate opens in the
+    ///         same tx whichever condition arrives second). Best-effort: a
+    ///         reverting controller never bricks a lender or vault flow.
+    address public stressController;
+
     /// @notice SacrificeLedger satellite (docs/SACRIFICE-TITHE-LEDGER.md).
     ///         SET-ONCE via `setSacrificeLedger` (owner-gated). While zero,
     ///         every ledger hook is skipped and all tranche math is
@@ -827,6 +837,8 @@ contract Transmuter is
     event CompositionTargetUpdated(uint256 cdtTargetRatio, uint256 compositionLeeway);
     event CuratorRegistrySet(address indexed curatorRegistry);
     event PointsSystemSet(address indexed points);
+    event StressControllerSet(address indexed controller);
+    error StressControllerNotContract();
     event SacrificeLedgerSet(address indexed ledger);
     event VaultDrawn(address indexed vault, uint256 cdtIn, uint256 usdcOut, uint256 drawnCumulative);
     event VaultRetired(address indexed vault, uint256 usdcIn, uint256 cdtOut, uint256 retiredCumulative);
@@ -1350,7 +1362,7 @@ contract Transmuter is
         bool[] calldata trancheJunior,
         uint256[] calldata trancheAmounts,
         bytes32 affiliate
-    ) external nonReentrant {
+    ) external nonReentrant stressCheckpointed {
         // [STEP 1: validate inputs and shape.]
         uint256 fundsPairedCanonical = _pairedToCanonical(fundsPaired);
         uint256 funds = fundsCdt + fundsPairedCanonical;
@@ -1630,7 +1642,7 @@ contract Transmuter is
         bool[] calldata trancheJunior,
         uint256[] calldata vtAmounts,
         WithdrawAs withdrawAs
-    ) external nonReentrant {
+    ) external nonReentrant stressCheckpointed {
         if (trancheAssets.length != trancheJunior.length) revert WindowMalformed();
         if (trancheAssets.length != vtAmounts.length) revert WindowMalformed();
 
@@ -1803,6 +1815,7 @@ contract Transmuter is
     function transmute(bool cdtIn, uint256 amount, address recipient)
         external
         nonReentrant
+        stressCheckpointed
         returns (uint256 received, uint256 fee)
     {
         // Public path: STEP-1 gate ON, no fee exemption, HP-13 utilization
@@ -2065,6 +2078,30 @@ contract Transmuter is
         emit PointsSystemSet(points_);
     }
 
+    /// @notice SET-ONCE stress-controller wiring (R16; same house convention).
+    function setStressController(address controller) external onlyOwner {
+        if (controller == address(0)) revert ZeroAddress();
+        // try/catch cannot catch a call to a codeless address, and this slot
+        // is SET-ONCE: an EOA here would brick every checkpointed flow forever.
+        if (controller.code.length == 0) revert StressControllerNotContract();
+        if (stressController != address(0)) revert RegistryAlreadyWired();
+        stressController = controller;
+        emit StressControllerSet(controller);
+    }
+
+    modifier stressCheckpointed() {
+        _stressCheckpoint();
+        _;
+        _stressCheckpoint();
+    }
+
+    function _stressCheckpoint() internal {
+        address sc = stressController;
+        if (sc != address(0)) {
+            try ILiquidityStressIndex(sc).checkpoint() {} catch {}
+        }
+    }
+
     /// @notice Realize tranche share-price appreciation for a share exit and
     ///         award it as Lender-class POINTS (never funds). Prorates the
     ///         user's cost basis out by the fraction of shares exited (floor),
@@ -2235,7 +2272,7 @@ contract Transmuter is
     ///         `InsufficientPairedBalance` on shortfall (the vault checks
     ///         first). `drawnOf[vault]` grows by the CDT converted; profits
     ///         never decrease it (HP-23).
-    function drawForVault(uint256 cdtIn) external nonReentrant returns (uint256 usdcOut) {
+    function drawForVault(uint256 cdtIn) external nonReentrant stressCheckpointed returns (uint256 usdcOut) {
         // The paired token's native decimals define the amount this draw can
         // actually deliver. Canonical CDT dust below one paired atom remains
         // with the vault and therefore creates no Transmuter exposure.
@@ -2263,6 +2300,7 @@ contract Transmuter is
         external
         onlyCdp
         nonReentrant
+        stressCheckpointed
         returns (uint256 pairedOut)
     {
         uint256 canonicalDrawn = _pairedToCanonical(_canonicalToPaired(cdtIn));
@@ -2283,7 +2321,7 @@ contract Transmuter is
     ///         Fee-exempt AND exempt from the STEP-2b monotone LP floor +
     ///         accumulator (vault-internal debt-retirement flow); the public
     ///         !cdtIn path keeps both.
-    function retireForVault(uint256 usdcIn) external nonReentrant returns (uint256 cdtOut) {
+    function retireForVault(uint256 usdcIn) external nonReentrant stressCheckpointed returns (uint256 cdtOut) {
         _requireListedVault(false, 0);
         uint256 canonicalRetired = _pairedToCanonical(usdcIn);
         uint256 retiredAfter = retiredOf[msg.sender] + canonicalRetired;
@@ -2312,7 +2350,7 @@ contract Transmuter is
     ///      trusted paired→CDT conversion, but must not increase `retiredOf`.
     ///      Like retirement, this path is fee-free and does not consume the
     ///      public utilization accumulator.
-    function convertRecallForVault(uint256 pairedIn) external nonReentrant returns (uint256 cdtOut) {
+    function convertRecallForVault(uint256 pairedIn) external nonReentrant stressCheckpointed returns (uint256 cdtOut) {
         _requireListedVault(false, 0);
         address primaryFactory = ICuratorRegistryMin(curatorRegistry).vaultFactory();
         if (!ICuratorVaultFactoryMin(primaryFactory).isFactoryVault(msg.sender)) {
@@ -2335,7 +2373,7 @@ contract Transmuter is
         address recipient,
         uint256 minPairedOut,
         uint256 maxVaults
-    ) external nonReentrant returns (uint256 pairedOut, uint256 sharesBurned, uint256) {
+    ) external nonReentrant stressCheckpointed returns (uint256 pairedOut, uint256 sharesBurned, uint256) {
         if (vtAmount == 0) revert ZeroAmount();
         _requireValidCollateralAsset(asset);
 
@@ -2701,6 +2739,7 @@ contract Transmuter is
     function drawForLiquidation(address user, bytes32 asset, bool junior, uint256 cdtAmount)
         external
         nonReentrant
+        stressCheckpointed
         returns (uint256 drawn)
     {
         if (cdtAmount == 0) revert ZeroAmount();

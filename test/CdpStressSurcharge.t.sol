@@ -164,6 +164,6 @@ contract CdpStressSurchargeTest is CdpTest {
         fresh.setStressController(address(1));
         vm.prank(OWNER);
         vm.expectRevert(Cdp.StressControllerAlreadyWired.selector);
-        fresh.setStressController(address(2));
+        fresh.setStressController(address(idx));
     }
 }

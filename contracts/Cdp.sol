@@ -815,6 +815,7 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
     /// @notice `setAvoidanceRateSource` called after the source was wired.
     error AvoidanceRateSourceAlreadyWired();
     error StressControllerAlreadyWired();
+    error StressControllerNotContract();
     error CuratorAllocatorAlreadyWired();
     error CuratorAllocatorNotWired();
     error NotCuratorAllocator(address caller);
@@ -1257,6 +1258,9 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
     ///         SET-ONCE (same house style as `setAvoidanceRateSource`).
     function setStressController(address controller) external onlyOwner {
         if (controller == address(0)) revert ZeroAddress();
+        // try/catch cannot catch a call to a codeless address, and this slot
+        // is SET-ONCE: an EOA here would brick every checkpointed flow forever.
+        if (controller.code.length == 0) revert StressControllerNotContract();
         if (stressController != address(0)) revert StressControllerAlreadyWired();
         stressController = controller;
         emit StressControllerSet(controller);

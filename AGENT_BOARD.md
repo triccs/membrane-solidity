@@ -22,10 +22,23 @@ They are additive; nothing existing was refactored:
   the snapshot (the missed window is charged later). The coverage read now also runs when only
   the surcharge is non-zero. The old avoidance-source approach was dropped: segment rates are
   snapshotted at borrow time, so it only reached new debt, late.
+- `contracts/Transmuter.sol` (R17): SET-ONCE `setStressController` plus a `stressCheckpointed`
+  modifier (try/catch checkpoint BEFORE and AFTER) on `enterVault`, `exitVault`, `transmute`,
+  `drawForVault`, `drawCarryForVault`, `retireForVault`, `convertRecallForVault`,
+  `redeemTrancheShares` and `drawForLiquidation`. `redeemTrancheShares` is the only caller of
+  `RedemptionEngine.routeRedemption`, so the shortfall stamp is observed in the same tx (the
+  engine itself is unchanged beyond `lastShortfallAt`). Adds a little to the known-red EIP-170
+  size. The Cdp and Transmuter setters revert `StressControllerNotContract` on a codeless
+  address (try/catch can't catch it, and the slot is SET-ONCE).
 - `script/DeployFullSystem.s.sol`: deploys the controller after the redemption engine, calls
-  `cdp.setStressController`, and adds a conformance `require`.
+  `cdp.setStressController` and `transmuter.setStressController`, and adds a conformance
+  `require`.
 - Tests: `test/LiquidityStressController.t.sol` (14; 8/8 mutants killed),
-  `test/CdpStressSurcharge.t.sol` (7 Cdp accrual tests; 5/5 mutants killed). Regression over
+  `test/CdpStressSurcharge.t.sol` (7 Cdp accrual tests; 5/5 mutants killed). `test/TransmuterStressCheckpoint.t.sol`
+  (5 tests incl. "util arrives second ⇒ gate opens in the same tx"; 4/4 mutants killed).
+  R17 regression with Transmuter* added: 1439 passed, 19 failed, all pre-existing (the R16
+  17, plus 2 in `TransmuterDrawTracker.t.sol` that fail identically on `236cdf97`: a `setUp`
+  revert and the `testFuzz_arbitraryCirculatingCdtCannotReachCarrySelector` counterexample). Regression over
   Carry*/Cdp*/RealWiring*/RedemptionEngine*: no new failures vs `7e99c84c` (the same 17
   pre-existing failures on both). `DeployFullSystem` simulation passes with the new require.
 - `scripts/selector-conformance.json`: `IRedemptionShortfallView → RedemptionEngine`,

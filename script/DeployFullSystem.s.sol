@@ -1300,6 +1300,9 @@ contract DeployFullSystem is Script {
         s.stressController =
             new LiquidityStressController(address(s.transmuter), address(s.redemptionEngine));
         s.cdp.setStressController(address(s.stressController));
+        // Transmuter liquidity entrypoints (deposit, exit, swap, vault draws,
+        // tranche-share redemption) checkpoint the gate before and after.
+        s.transmuter.setStressController(address(s.stressController));
     }
 
     /// @dev Cross-organ authorization conformance — a mis-wire here fails the
@@ -1598,6 +1601,7 @@ contract DeployFullSystem is Script {
         // or undeployed debt never pays for lender illiquidity.
         require(
             s.cdp.stressController() == address(s.stressController)
+                && s.transmuter.stressController() == address(s.stressController)
                 && address(s.stressController.transmuter()) == address(s.transmuter)
                 && address(s.stressController.redemptionEngine()) == address(s.redemptionEngine),
             "DEPLOY: cdp.stressController / gate inputs mis-wired"
