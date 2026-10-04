@@ -911,3 +911,9 @@ calibration bud a candidate, CERT G excludes the candidate):
   mean CERT G are within 6 points; W3's deepest tercile is the EASIEST).
 - W2 and W5 picks follow in the next addendum (their runs are still going);
   the held-out runs of W1, W3, W4, W6 start after this commit.
+
+**W2 ghost pick** (addendum 3, before W2's held-out run): W2.CERT.ring.19
+(768 training races); 115 candidates, 96 pass the filters; ghost solo
+(1.25x target) 93.3; CERT G **30.1** (32.4 / 29.9 / 27.9); UNTR G 2.7; OFF
+G 1.7; MEM G 0.7; BLANK G 0; candidates' CERT G 30.1-65.1; by depth tercile
+42.7 / 43.9 / 40.9.
