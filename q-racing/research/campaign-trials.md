@@ -28,6 +28,13 @@ draws; (3) finish W2; (4) promote NN buds into W3/W4; (5) UI guide.
 > (K1 fails), KEEP 74 / 93 / 71% (K2 fails), K3 fails on two driller arms;
 > the largest W5 probe costs 29.27M gas. Switching back is owner flag 10.
 >
+> **2026-10-04 (per-call gas, §26):** an assembly forward kernel and a
+> word-at-a-time race prologue cut every kind-3 call 40-50% and kind-2 calls
+> 12-20% with logs unchanged (W4 Trial 29.3M -> 19.1M). The shipped 3-rung W5
+> still had probes up to 24.6M, so W5 probes now review 5 graduated-rung draws,
+> not 8 (§26.9): W5 probe <= 21.0M, certification and control arms unchanged
+> or better on held-out. Every chain-measured player call is under 24M.
+>
 > **2026-10-03 (verb-learning lane, §22):** the masked JUMP step now trains
 > toward max(TD target, realised return) — its bootstrap read the frozen
 > heads at an aliased landing cell. W3 certifies 87 / 100 / 95% on a fresh
@@ -2443,3 +2450,127 @@ calibration candidates; it plays no part in the pick. (ii) Held-out chain
 runs under (6, 5) use PS_WORLDS 17 (W1 + W5): CampaignPathSim branches
 W2-W6 independently from the W1 bud, so the W1-W4 / W6 lines and gas are
 those of the (6, 8) runs of the same seed.
+
+
+### 26.9 Results on the shipped 3-rung W5 (lane w4-trial-gas-v2, 2026-10-04)
+
+**Verdict.** With the unchanged protocol, this lane's code FAILS P1 on the
+shipped W5: 5 of 3,325 W5 probes on chain are over 24M (max **24,640,074**,
+calibration ring seed 0; held-out 24.03M), and the twin census predicts up
+to 25.85M. The pre-registered L3 lever, **5 W5 review races instead of 8**
+(R\* = 5, picked on calibration, §26.8 addendum), then PASSES P1, P2, N1 and
+N2 on held-out. The W5 probe falls to **21.03M** at most on chain (0 of
+3,840 over 23M). W1-W4 and W6 are unchanged by the merge and by the lever.
+So the §26.6 headline holds again for what would ship *with this lane*:
+every chain-measured Trial / probe / retain / daily call is under 24M. The
+lever is a W5 protocol change (a W5 probe checks fewer graduated-rung
+draws), so it is owner flag 6 below.
+
+Raw: scratch `tg2/` (twin harness = §26.3's `tg/` pointed at the merged
+engine, W5 = DSLOW, DLANE, DTRIAL), chain logs `tg2/gas/`.
+
+**Unchanged protocol on the merged tree, gas set aside (N1).** Chain = twin
+line for line on every path: calibration seeds 0 / 1 (1,506 / 1,764 lines,
+PS_WORLDS 63), held-out 500 / 501 (1,887 / 1,915), seed 700 (1,077,
+PS_WORLDS 17; the ladder W5 probe is 24,142,329, the review's number). Max
+per call (calibration seeds 0-1 / held-out 500-501): W1 probe 19.13 / 19.13M,
+W1 Trial 18.58 / 18.78M, W2 Trial 19.71 / 19.94M, W4 Trial 17.96 / 17.08M,
+W6 Trial 17.38 / 17.16M; every non-W5 calibration maximum equals §26.6's.
+**W5 probe 24.64 / 24.03M (FAIL)**, W5 retain 11.37 / 10.91M, W5 Trial
+16.11 / 18.17M. Probes over 24M per seed: 0: 24.64M, 1: 24.07M, 500:
+24.03M, 700: 24.14M (5 of 3,325 in all). Twin census (seeds 0-39 and 500-539
+x 3 lines): predicted W5 probe worst 25.46M (calibration) and 25.85M
+(held-out), 96 and 94 probes predicted over 24M.
+
+**With the lever, W5 gate (6, 5), held-out chain** (seeds 500, 501, 700
+every line, PS_WORLDS 17, plus the 8 per-line worst paths of P2; 4,774
+calls; every path = twin line for line, 4,920 lines):
+
+| call | (6, 8) held-out max | (6, 5) held-out max | (6, 5) twin-predicted worst |
+|---|---|---|---|
+| W5 probe | 24.03M (500-501), 24.14M (700) | **21.03M** | 21.55M |
+| W5 retain | 10.91M | 11.68M | 12.03M |
+| W5 Trial | 18.17M | 18.90M | 18.99M |
+
+**P1 PASS** (every chain call <= 21.03M for W5; W1-W4 / W6 as above).
+
+**P2 PASS.** Per line, the held-out twin census's predicted worst (6, 5)
+call, re-run on chain:
+
+| line | W5 probe (pred -> chain) | W5 retain | W5 Trial |
+|---|---|---|---|
+| ladder | 509: 21.55 -> 21.03M | 522: 11.60 -> 11.34M | 526: 18.99 -> 18.90M |
+| ring | 511: 21.16 -> 20.62M | 506: 12.03 -> 11.68M | 523: 17.96 -> **18.14M** |
+| balanced | 523: 21.50 -> 20.92M | 511: 12.03 -> 11.64M | 500: 18.82 -> 18.17M |
+
+Deviation D3 (declared): the ring W5 Trial was under-predicted by 0.18M
+(the Trial model is fitted on 6 calibration Trials); every call is still
+>= 5M under budget.
+
+**N2 PASS** (held-out twin seeds 500-539, `pilot.js` / `arms.js`, both gates
+on the same seeds):
+
+| | ladder | ring | balanced |
+|---|---|---|---|
+| W5 certified, (6, 8) | 24/39 | 26/40 | 30/37 |
+| W5 certified, (6, 5) | **25/39** | **28/40** | **30/37** |
+| KEEP retain(W1), (6, 8) -> (6, 5) | 53/72 -> 56/75 | 63/78 -> 67/84 | 56/90 -> 59/90 |
+| median training races, (6, 8) -> (6, 5) | 3,328 -> 2,848 | 3,264 -> 3,200 | 3,136 -> 2,992 |
+
+Arms (10 W1-certified buds per line per arm, 40 gated Trial attempts):
+buds that pass the gated Trial at least once, pooled over lines, (6, 8) ->
+(6, 5): OFF 0 -> 0, BLANK 0 -> 0, GEN 0 -> 0, mem0 1 -> 1, mem1 1 -> 1,
+mem2 0 -> 0 (each the same bud, 40/40 attempts, under both gates). The
+arm outputs (per bud: graduations, retains, lock-off passes, gated passes)
+are byte-identical between the two gates. So fewer review races let no
+extra arm bud through. The mem0 and mem1 buds that certify are single-rung
+drillers like those of §25.4 K3 (flag 11 there), on the 500-series seeds.
+
+**Reported: §25.3 K1-K3 on seeds 700-739 under (6, 5)** (the §25.4 numbers
+in brackets; the harness reproduces §25.4's ladder row exactly at (6, 8)):
+certified 29/40 (29), 27/40 (27), 32/39 (31); KEEP 64/87 (64/87), 75/81
+(75/81), 69/96 (66/93); every fresh W1 family 16/29, 24/27, 17/32. K3
+arms (8 per line): certified attempts DSLOW driller 35 (35), DLANE driller
+0 (0), DTRIAL-lesson driller 40 (40), OFF / BLANK / GEN 0. So K1 / K2 / K3
+still fail as in §25.4; the lever neither fixes nor worsens them.
+
+**P3 / G3 bound (reported).** W5 probe with every race at the 44-tick budget:
+(6, 8) 14 races 39.4M, (6, 5) 11 races **31.0M** (model + residual). Still
+over 24M and over a 30M block; no sampled call comes near it (max 21.0M:
+most probe races end before the 44-tick budget, mean 33.6 ticks). Flag 7.
+
+**Invariants.** No contract code changed in this subsection (only
+`WorldBuilder` W5's gate, `RegisterWorlds.t.sol`'s pin and
+`demo/campaign-data.js`'s W5 gate). The twin engine is untouched;
+DemoParity, sizes and the default suite were re-run on the merged tree
+(§26.10).
+
+### 26.10 Sizes and tests (merged tree, 2026-10-04)
+Default suite on the merged tree (f4693bf0 + these docs; sparse groups
+[A-B] 31, [C-D] 65, [E-F] 33, [G-Q] 114, R 49, S 28, T 40, W[a-n] 51,
+Wo 121, [U-V, X-Z] 3): **535 tests, 0 failed** (the [R-Z] group was split
+after repeated compile OOMs; same files). DemoParity 9 / 9; `node
+test/demo-parity.js`: "all 8 scenarios byte-exact", world maze 792
+candidates byte-exact (788 placed). Runtime sizes (bytes): QRulesV1 24,069,
+WorldCampaign 24,167, PocketGP 24,164, WagerEscrow 24,089, BrainStore
+23,514, CommunityCampaign 22,223, CommunityLoops 22,206, WorldFamilyGen
+21,417, QRaceRunner 20,373; every runtime < 24,576.
+
+### 26.11 Owner flags (lane w4-trial-gas-v2)
+6. **W5 probes now review 5 graduated-rung draws, not 8** (gas lever L3).
+   Held-out: certification and every control arm the same or better. It is
+   still a protocol change: a W5 probe checks earlier rungs on fewer draws.
+   The alternative is a code lever: a two-call probe, or ending an
+   EVENT_COUNT eval race once its event minimum is met (W5 draws carry one
+   item, so the verdict could not change). Neither was built here.
+7. **The W5 probe protocol bound is 31.0M** (11 races x 44 ticks), over a 30M
+   block. Sampled calls reach 21.0M. A call over the block limit reverts
+   and only its sender pays.
+8. **The tightest calls are now the W2 Trial** (22.20M held-out, ~23.6M
+   model worst, §26.6 flag 1) **and the W5 probe** (21.03M held-out, 21.55M
+   predicted). Re-measure W5 after any change to its rungs, pools or tick
+   budget. Main's §25.4 measured this config's ancestor at 29.27M because the
+   W5 rung list changed after this lane's first measurement.
+9. **Closes** main's §25.7 flag 12 (W5 probe 29.27M) on this lane's code
+   with the lever. §26.7 flags 1-4 stand; flag 5's W5 claim is replaced by
+   this section.

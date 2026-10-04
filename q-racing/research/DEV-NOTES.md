@@ -1474,19 +1474,28 @@ were already merged at their stated heads.
   Flag 12: a W5 probe takes 29.27M gas, within 0.73M of a 30M block. The
   W5 / W6 daily ghosts are still stale.
 
-## 2026-10-04 — lane w4-trial-gas: every player call under 24M (campaign-trials.md §26)
+## 2026-10-04 — lane w4-trial-gas(-v2): every player call under 24M (campaign-trials.md §26)
 
-- Gas only, no protocol change: QBrainLib's kind-2/3/4 MLP forward passes
-  share one unrolled assembly kernel (kind-3 forward 84k -> ~17k gas), and
-  the race prologue's tile-class scans (src/TileScan.sol, word-at-a-time) and
-  brain unpack (QBrainLib.loadWords) dropped a warm 1-tick race from 575k to
-  243k gas. Pinned bit-for-bit against the old code: test/ForwardKernel.t.sol,
-  test/TileScan.t.sol.
-- Chain logs are identical before/after on calibration seeds 0-1 and held-out
-  500-501 (all lines, all worlds). Max per call over 9,101 chain calls: W4
-  Trial 29.3M -> 19.1M, W5 probe 25.6M -> 21.4M, W2 Trial 22.2M (the tightest).
-  The per-call gas table is in research/campaign-launch-runbook.md.
-- Flags: the W2 Trial has ~1M headroom; protocol worst-case bounds stay over
-  24M for 14-race probes / W1-W2 Trials / W4 (unreached by sampled players);
-  train(n) must be batched by the UI (16M per kind-2 race); W3 / W6 ghosts have
-  a 33-36% per-bud tail above 50% (ghosts lane).
+- Gas only, no protocol change (L1 / L1b): QBrainLib's kind-2/3/4 MLP forward
+  passes share one unrolled assembly kernel (kind-3 forward 84k -> ~17k gas),
+  and the race prologue's tile-class scans (src/TileScan.sol, word-at-a-time)
+  and brain unpack (QBrainLib.loadWords) dropped a warm 1-tick race from 575k
+  to 243k gas. Pinned bit-for-bit against the old code: test/ForwardKernel.t.sol,
+  test/TileScan.t.sol. Chain logs = twin on every measured path.
+- **Correction (v2, review).** The first version measured the 2-rung W5 of
+  bcbb737a and claimed every call under 24M. On the integration head W5 has
+  three rungs (DSLOW, DLANE, DTRIAL), and with L1 / L1b a graduating or
+  failing third-rung W5 probe (6 + 8 races) still costs up to 24.64M on chain
+  (5 of 3,325 probes over 24M). The lane was merged with f609ae8a (its gas
+  section renumbered §25 -> §26) and re-measured (§26.8 pre-registration,
+  §26.9 results).
+- **W5 probes now run 5 review races, not 8** (`WorldBuilder.W5_REVIEW_RACES`,
+  the pre-registered L3 lever, R* picked on calibration): W5 probe <= 21.03M on
+  held-out chain (21.55M predicted). Held-out twin: W5 certification 25 / 28 /
+  30 vs 24 / 26 / 30 with 8, every control arm byte-identical (no extra arm
+  bud through). Every chain-measured Trial / probe / retain / daily call is now
+  under 24M; the W2 Trial (22.2M) and the W5 probe (21.0M) are the tightest.
+- Flags (§26.7, §26.11): W5's review cut is a protocol change (owner call);
+  protocol worst-case bounds stay over 24M (W5 probe 31.0M at 11 x 44 ticks;
+  unreached: sampled max 21.0M); train(n) must be batched by the UI (16M per
+  kind-2 race); W3 / W6 ghosts have a 33-36% per-bud tail above 50%.

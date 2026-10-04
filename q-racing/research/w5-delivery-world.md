@@ -399,7 +399,8 @@ Full protocol, pre-registration and results: research/campaign-trials.md
   mechanism: `setTrialPool` on an EVENT_COUNT world, `multBps` = the per-race
   minimum): 16 DTRIAL draws (an item junction, a deposit junction, one unlit
   W1 junction, 1-2 jogs), >= 1 delivery in 6 of 8. Probes: the shared gate
-  (6 races on the rung's 8-draw fresh pool + 8 review races), >= 1 delivery
+  (6 races on the rung's 8-draw fresh pool + 8 review races; 5 review races
+  since campaign-trials §26.9, the per-call gas budget), >= 1 delivery
   per race. 44 ticks, deliverReward 40, individual
   credit (unchanged). Sources W1 only; rehearsal 1 in 8, retain 8 W1 draws.
 - **Held-out (seeds 700-739).** Certification 97.5 / 100 / 94.9% per line
