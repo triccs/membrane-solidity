@@ -836,3 +836,44 @@ feasible: the objective's best, shipped with an owner flag.
 - W6: minimum 2 feasible.
 - Ghosts: a filtered candidate exists on W1, W2, W3, W5, W6; W4 likely
   fallback (an untrained bud follows the ghost through crates it shot, §6).
+
+### 7.7 Addendum 1 (design search, calibration; written before any further run)
+
+The §7.3 search ran (calibration only, commit 415b07be first):
+
+| world / candidate | CERT S | UNTR S | OFF S | BLANK S | feasible | objective |
+|---|---|---|---|---|---|---|
+| W2 F2a STRIAL, best multiple (1.30x) | 79.4 | 12.4 | 3.9 | 0 | no (CERT < 90 below 1.40x; UNTR 28.4 at 1.40x) | 67.0 |
+| W2 F2b SDAILY 1.20x | 89.3 | 0.7 | 0.4 | 0 | no (CERT) | 88.6 |
+| **W2 F2b SDAILY 1.25x** | **92.1** | **3.8** | **1.2** | 0 | **yes** | **88.3** |
+| W2 F2b SDAILY 1.30x | 93.7 | 9.4 | 3.8 | 0 | yes | 84.3 |
+| W2 F2b SDAILY 1.40x | 95.3 | 21.6 | 8.7 | 0 | no (UNTR) | 73.7 |
+| W5 F5a DTRIAL >= 1 | 95.3 | 38.3 | 38.1 | 0 | no | 57.0 |
+| W5 F5b DMIX >= 1 | 97.0 | 33.7 | 35.1 | 0 | no | 61.9 |
+| W5 F5c DROAD >= 1 | 97.8 | 72.8 | 80.7 | 0 | no | 17.1 |
+| W6 >= 1 harvest | 99.8 | 9.9 | 21.3 | 0 | no (OFF) | 78.5 |
+| **W6 >= 2 harvests** | **95.4** | **0.2** | **6.4** | 0 | **yes** | **89.0** |
+
+**W2 pick: F2b SDAILY at 1.25x. W6 pick: minimum 2 harvests.** Both are the
+rule's picks.
+
+**W5: no pre-registered candidate is feasible**, and the prediction for DMIX
+(UNTR <= 10) is REFUTED. Diagnosis (calibration): untrained W1 branch-ins
+are not lane-type drivers — on DROAD 20 of 30 deliver on ~every day (they
+take a LIT road lane), on DMIX every untrained bud delivers on 0-17 of 30
+days (side / lane habits that happen to match), and their deliveries are
+as fast as certified ones (done tick / optimal: median 0.97 vs 0.94), so
+no time bar helps. One item per draw caps the minimum at 1. NEW CANDIDATES
+(declared, added after seeing the search; the §7.3 rule is unchanged):
+TWO deliveries per draw, a minimum of 2, so a non-reader's luck has to hold
+four times:
+- **F5d DMIX2**: lead-in, then item / deposit / item / deposit on four
+  carry junctions (FlowTracks carry textures, stride 5 / 7), 1-2 jogs, no
+  W1 junction; within each pair the item and the deposit sit on OPPOSITE
+  lane types (the item's lane at random).
+- **F5e DLANE2**: the same, every head on a random lane.
+- Both at >= 2 deliveries; the tick budget rises to **64** (two pairs:
+  optimal 33-49 ticks on the calibration days vs 26-43 for DTRIAL; 64 =
+  1.3x the longest). Reported but not eligible: the same families at >= 1.
+- If neither is feasible, the §7.3 fallback applies (the objective's best,
+  owner flag).
