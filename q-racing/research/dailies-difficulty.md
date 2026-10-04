@@ -1144,3 +1144,37 @@ held-out OFF S / G re-reported against S2 / G3.
 39.2 over 115) and the enlarged pool does not reach 38 on held-out either:
 W3 FAILS H1 (flag), passes H2 marginally. W5: a filtered candidate still
 does not exist (UNTR G >= 5); the fallback ghost passes h1 / h2.
+
+### 7.13 Addendum 6 — §7.12 calibration results and picks (written before W5's held-out run and before any held-out wager rate)
+
+- **I-W5 PASS:** the re-raised held-out W5 population certifies 29 / 27 /
+  31 (of 40 / 40 / 39), = campaign-trials.md §25.4. Calibration (0-39):
+  30 / 27 / 29.
+- **W5 solo (shipped DMIX2, >= 2 deliveries, 64 ticks), calibration on the
+  new population:** CERT 94.3 / UNTR 14.9 / OFF 14.3 / BLANK 0; MEM 15.6 /
+  21.9 / 5.3 (DSLOW / DLANE / DTRIAL-lesson drillers). FEASIBLE (§7.3
+  margins): kept. (>= 1 delivery, reported: UNTR 61.4, OFF 60.2.)
+- **W5 §7.4 screen:** 86 candidates, none passes the filters (lowest UNTR G
+  6.0): declared FALLBACK **W5.CERT.ladder.39** (8,256 training races),
+  ghost solo 96.7, CERT G 29.6 (31.1 / 29.5 / 28.2), UNTR G 6.0, OFF G 3.9,
+  MEM G 4.0, BLANK 0; candidates' CERT G 29.3-80.9; by depth tercile 45.9 /
+  39.4 / 41.8.
+- **h1 / h2 screen (K = 16, calibration; p / over50 / per-bud max / P3):**
+
+  | world | ghost (§7.4 order #) | p | over50 | per-bud max | P3 (best SELECT bud, EVAL) | verdict |
+  |---|---|---|---|---|---|---|
+  | W1 | W1.CERT.balanced.30 (#0) | 29.1 | 2.5% | 52.9 | 46.7 | pass: KEPT |
+  | W2 | W2.CERT.ring.19 (#0) | 29.8 | 0% | 44.2 | 30.8 | pass: KEPT |
+  | W3 | — (#0-#14 scored) | 40.4-41.1 | 1.8-5.3% | | | **none of 15** |
+  | W4 | W4.CERT.ring.35 (#0, fallback order) | 29.7 | 2.8% | 54.2 | 49.6 | pass: KEPT |
+  | W5 | **W5.CERT.ladder.39** (#0, fallback order) | 29.3 | 0% | 45.0 | 39.2 | pass: NEW |
+  | W6 | W6.CERT.ring.23 (#0) | 29.0 | 0% | 35.4 | 34.6 | pass: KEPT |
+
+- **W3:** none of the first 15 (incl. the §7.8 ghost, p 40.4) passes h1, as
+  predicted. The pool is enlarged per §7.12: calibration seeds 40-79 per
+  line raised (W1 120 / 120 certified; W3 36 / 38 / 37 certified), the CERT
+  arm is the union (115 + 111 = 226), and the §7.4 screen + the h1 / h2
+  walk re-run on the union (result in the next addendum, before W3's
+  held-out wager run).
+- W2 / W6 held-out OFF arms were rebuilt with the new W5 buds and re-run
+  (the ghosts unchanged; results in §7.14).
