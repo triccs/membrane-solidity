@@ -35,6 +35,8 @@ const CSEL = {
   // ---- WorldLoops (RPC.addr.worldLoops): per-world daily + wagerable ghost ----
   wlToday: 'b74e452b', wlDailyReward: '87fbee32', wlDailyLive: '025ff433', wlDailyClaimed: '345f700d',
   wlClaimDaily: '0fa4de56', wlGhost: 'bc7f8176', wlGhostLive: 'fc16ca57',
+  // the solo daily's SKILL TARGET (2026-10-04): a time multiple (racing) / an event minimum
+  wlDailyTarget: '1418f065', wlDailyTargetOf: '56ad1e03',
   // the TRIAL-TRACK ghost wager (owner rulings 2026-10-03: the daily wager's model)
   wlChallenge: '6fc6c04d', wlSettle: '04f90786', wlGhostCommits: '755848d2', wlGhostWagered: '383a1943',
   wlWins: '3c1d37c3', wlLosses: 'e1d976f0',
@@ -56,6 +58,7 @@ const TOPIC = {
   probe: '0xf46d7d5785e431d285210d9c19dbbf8042e6577f73eed1e8b1c797fe0146c318',         // Probe(address,uint32,uint8,uint256,bool,bool,uint16[],uint16[])
   retain: '0xa38c6ef409521da036fa22421534d02cbcebb9a1b32db50df824a902705cd13d',        // Retain(address,uint32,uint8,uint32,bool,bool,uint16[],uint16[])
   dailyRun: '0xceabae86fa4fe0d2791518ca3aaba1c0efd943f73bb8132acd5095930b8e5dac',      // DailyRun(address,uint32,uint8,uint32,uint256,bool,uint16,bool)
+  dailyTimed: '0x55bdc7295087450f4d5079e8d4248e14adfee5697a043f1149c00200dd97f6e5',    // DailyTimed(address,uint32,uint32,uint16,uint16)
   ghostSettled: '0xccf0544709ee4b2af0c195ce51aef269e3760ccdf2f1b47ce9cf51dfac598b4e',  // WorldGhostSettled(address,uint32,uint32,uint256,bool,uint256,uint32,bool)
   chapterPassed: '0x565dd9f185d27a54c408363dc898e0ce9baad3fae09aadcb2c625ad7cf5b41d5', // ChapterPassed(...)
   wagerSettled: '0x3556020012ceeb7a9837d66fb1e85d17f8f14cbeeb271a2b08859a22410c243b',  // DailyWagerSettled(address,uint32,uint32,uint256,bool,uint256,uint32,bool)
@@ -336,14 +339,21 @@ async function loadCampaign() {
       ]);
       // dailies v2: the world's maze style + the daily ghost; the ghost race is
       // the separate BYTES wager (one attempt per wallet per world per day)
-      const [spec, dg, wu, wmax] = await Promise.all([
+      const [spec, dg, wu, wmax, tgt] = await Promise.all([
         rcall(WL(), DSEL.wlMazeSpec, ['uint32'], [w], [DMSPEC_T]).then(r => mazeSpecObj(r[0])).catch(() => null),
         call1(WL(), DSEL.dailyGhostOf, ['uint32'], [w], 'uint256big').catch(() => 0n),
         call1(WL(), CSEL.wlWagered, ['uint32', 'uint32', 'address'], [today, w, me], 'bool').catch(() => false),
         call1(WL(), CSEL.wlWagerMaxStake, ['uint32'], [w], 'uint256big').catch(() => 0n),
+        call1(WL(), CSEL.wlDailyTarget, ['uint32'], [w], 'uint32').catch(() => 0),
       ]);
+      // the solo daily's skill target (2026-10-04): today's target ticks once the
+      // first timed claim of the day computed the optimal time (0 = not yet)
+      const target = Number(tgt || 0);
+      const targetTicks = target && wd.mode.winCondition !== 2
+        ? Number(await call1(WL(), CSEL.wlDailyTargetOf, ['uint32', 'uint32', 'uint16'], [w, today, target], 'uint32').catch(() => 0)) : 0;
       wd.daily = { live: dl, reward: dr, claimed: dc, track: wd.rungs.length ? wd.rungs[today % wd.rungs.length] : 0,
-        rungIdx: wd.rungs.length ? today % wd.rungs.length : 0, spec, ghost: dg, wagered: wu, maxStake: Number(wmax), day: today };
+        rungIdx: wd.rungs.length ? today % wd.rungs.length : 0, spec, ghost: dg, wagered: wu, maxStake: Number(wmax), day: today,
+        target, targetTicks };
       // the trial-track ghost wager: same model (max stake = the daily reward, one try a day, 2x stake)
       wd.ghost = { live: gl, carId: gid, wagered: gu, maxStake: Number(wmax) };
     }
@@ -1157,12 +1167,21 @@ async function renderM5(w, b, ch) {
 // Owner ruling 2026-09-29: the campaign daily is TWO things. The SOLO daily
 // (this card's button) pays the world's reward once a day for the objective;
 // the GHOST race is a separate BYTES WAGER (renderWagerPanel below).
+/// The solo daily's objective in words (WorldLoops.dailyTarget, 2026-10-04:
+/// racing = finish within a multiple of the day's optimal time; EVENT_COUNT =
+/// an event minimum; 0 = finish / >= 1 event).
+function dailyObjective(w) {
+  const d = w.daily || {}, t = Number(d.target || 0), ev = w.mode.winCondition === 2;
+  if (ev) return `≥ ${t || 1} ${EVENT_NOUN[w.mode.winEventClass] || 'events'}`;
+  if (!t) return 'finish';
+  return `finish within ${(t / 10000).toFixed(2)}× the optimal time${d.targetTicks ? ` (≤ ${d.targetTicks} ticks today)` : ''}`;
+}
 function renderWorldDailyCard(w) {
   const d = w.daily, r = BigInt(d.reward || 0);
   return renderDailyCard($('wlDailyCard'), {
     loops: WL(), space: 1, dw: w.id, worldId: w.id, spec: d.spec, day: d.day, ghost: 0n, legacyIdx: d.rungIdx, solo: true,
     noGhostWhy: 'the same maze and the same race for everyone today; the ghost race is the wager below',
-    base: `+${r} 🪙`, baseWhat: w.mode.winCondition === 2 ? '≥ 1 event' : 'finish',
+    base: `+${r} 🪙`, baseWhat: dailyObjective(w),
     claimedBase: d.claimed, canRoll: true,
   });
 }
@@ -1174,10 +1193,16 @@ async function runWorldDaily(w, slot) {
   const lg = receiptLogs(rec, TOPIC.dailyRun)[0];
   const a = lg ? logArgs(lg, ['uint8', 'uint32', 'uint256', 'bool', 'uint16', 'bool']) : [slot, 0, 0, false, 0, false];
   const achieved = !!a[3], steps = Number(a[4]), paid = !!a[5], track = Number(a[2]) || w.daily.track;
+  // a timed daily (WorldLoops.dailyTarget on a racing world): finish ticks vs today's target
+  const tl = receiptLogs(rec, TOPIC.dailyTimed)[0];
+  const timed = tl ? logArgs(tl, ['uint32', 'uint16', 'uint16']) : null;
+  const missed = !achieved ? (timed && Number(timed[1]) ? `<b style="color:var(--coral)">too slow</b> (${Number(timed[1])} ticks, target ≤ ${Number(timed[2])})`
+    : w.mode.winCondition === 2 && Number(w.daily.target || 0) > 1 ? `<b style="color:var(--coral)">not enough</b> (needs ${dailyObjective(w)})`
+      : '<b style="color:var(--coral)">DNF</b>') : '';
   const monday = TREASURY() ? await call1(TREASURY(), SEL.trIsMonday, ['uint256'], [nowChain()], 'bool').catch(() => false) : false;
   if (achieved) SND.fanfare(); else SND.sad();
   CAMP.last[`${w.id}:${slot}`] = { what: 'daily', track, replay: true,
-    text: `📅 Solo daily: ${achieved ? `<b style="color:var(--mint)">achieved</b>${w.mode.winCondition === 2 ? '' : ` in ${steps} steps`}` : '<b style="color:var(--coral)">DNF</b>'}${paid ? ` · +${w.daily.reward} 🪙` : achieved ? ' · already paid today' : ''}${achieved && monday ? ' · 💵 entered the Monday pot' : ''}` };
+    text: `📅 Solo daily: ${achieved ? `<b style="color:var(--mint)">achieved</b>${w.mode.winCondition === 2 ? '' : ` in ${steps} steps${timed ? ` (target ≤ ${Number(timed[2])})` : ''}`}` : missed}${paid ? ` · +${w.daily.reward} 🪙` : achieved ? ' · already paid today' : ''}${achieved && monday ? ' · 💵 entered the Monday pot' : ''}` };
   CAMP.slot = slot;
   await refreshPet().catch(() => {}); renderPetPanel();
   await renderWorlds();

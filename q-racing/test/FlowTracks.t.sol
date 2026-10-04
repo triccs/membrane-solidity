@@ -102,4 +102,46 @@ contract FlowTracksTest is Test {
         _pin(26, 7, 12, 20, 0xb945510d6bb01613ae3269ada68a2687bb7abc148cd519b6efe8d896675209c6);
         _pin(26, 1003, 15, 21, 0x56d243141887bc6fdf84a8ef3c1a6555db4a3482f356a567e0c104e37a09d3c8);
     }
+
+    /// The 2026-10-04 DAILY kinds (W2 SDAILY, W5 DMIX2) pinned to the research twin
+    /// that measured them (research/dailies-difficulty.md §7; scratch gd/speed.js
+    /// "sdaily" / gd/fgen.js "dmix2" == demo/engine.js ENGINE.worldMaze.flowTiles).
+    function test_twin_hashes_2026_10_04() public pure {
+        _pin(27, 0, 13, 34, 0xda23fc1fc8063bb2117d11c1b72bbc5ed9108f9e3ad5a361ac328eb0d93fa8fd);
+        _pin(27, 7, 10, 50, 0xdfeb2ac49d29c914e5175f326b3f2cc4cf96cdc8ef17e0f8264081efbad9274f);
+        _pin(27, 1003, 12, 40, 0x2b2cc8b0bb8f1862a6cb779eec754b7205c1a68eced61aaf8b79268979aa92c1);
+        _pin(28, 0, 11, 34, 0x54da8b7ffba86f55f7da6703ab072bc71738fb4d78af99a123c5b626909d3d19);
+        _pin(28, 7, 13, 36, 0x29be42907878e952836af7a71a1cfa9840f0b92f057a9ea4be18b02fbeff3670);
+        _pin(28, 1003, 12, 36, 0xe30b8d6a49248a0025125f3258d469d3b9bd6b123a2428c7f1f63e37255e7fa7);
+    }
+
+    /// SDAILY is the STRIAL program with every 13-stride boost-vs-road junction's
+    /// boost lane on the WEST (side flag 1): checked on 200 programs.
+    function test_sdaily_boost_west() public pure {
+        for (uint256 s; s < 200; s++) {
+            FlowTracks.Prog memory p = FlowTracks.program(FlowTracks.KIND_SDAILY, s);
+            for (uint256 i; i < p.n; i++) {
+                if (p.op[i] == FlowTracks.OP_J && p.c[i] == 6 && p.a[i] == 13) assertEq(p.b[i], 1, "13-stride boost/road lane west");
+            }
+        }
+    }
+
+    /// DMIX2: two item / deposit pairs, each pair on opposite lane types.
+    function test_dmix2_pairs_opposite() public pure {
+        for (uint256 s; s < 200; s++) {
+            FlowTracks.Prog memory p = FlowTracks.program(FlowTracks.KIND_DMIX2, s);
+            uint256 k;
+            uint8[4] memory tex;
+            for (uint256 i; i < p.n; i++) {
+                if (p.op[i] == FlowTracks.OP_J) tex[k++] = p.c[i];
+            }
+            assertEq(k, 4, "four carry junctions");
+            // texture 20 + 2 * isDeposit + onSlow
+            assertEq(tex[0] / 2, 10, "item");
+            assertEq(tex[1] / 2, 11, "deposit");
+            assertEq(tex[2] / 2, 10, "item");
+            assertEq(tex[3] / 2, 11, "deposit");
+            assertTrue(tex[0] % 2 != tex[1] % 2 && tex[2] % 2 != tex[3] % 2, "each pair on opposite lane types");
+        }
+    }
 }

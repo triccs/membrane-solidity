@@ -52,10 +52,13 @@ const hex = (u8) => Array.from(u8).map(b => b.toString(16).padStart(2, '0')).joi
     const [mode] = await ethCall(WC, 'ecbc94c9', ['uint32'], [w], [MODE_T]);
     const m = mode.map((v) => (v instanceof Uint8Array ? '0x' + hex(v) : typeof v === 'bigint' ? Number(v) : v));
     // dailies v2: the world's DAILY-MAZE spec (script/DailySpecs.sol via RegisterWorlds WORLD_LOOPS)
-    let daily = null;
+    let daily = null, dailyTarget = 0;
     if (dep.worldLoops) {
       const [spec] = await ethCall(dep.worldLoops, '4dbcc552', ['uint32'], [w], ['tuple(uint8,uint8,uint8,uint8,bool,uint8,uint8,uint8,uint8,uint8,uint8,uint8,uint8,uint16)']);
       daily = spec.map((v) => (typeof v === 'bigint' ? Number(v) : v));
+      // the solo daily's skill target (WorldLoops.dailyTarget, 2026-10-04)
+      const [tg] = await ethCall(dep.worldLoops, '1418f065', ['uint32'], [w], ['uint16']);
+      dailyTarget = Number(tg);
     }
     // the probe-gated curriculum (2026-09-30): gate, per-rung probe pools,
     // prerequisites, the pooled Trial, the brain spec (packed id<<16 | optimal)
@@ -84,7 +87,7 @@ const hex = (u8) => Array.from(u8).map(b => b.toString(16).padStart(2, '0')).joi
     const li = await ethCall(WC, '89f176ca', ['address', 'uint32', 'uint8'], ['0x0000000000000000000000000000000000000000', w, 0],
       ['uint64', 'uint64', 'uint8', 'uint8', 'uint64', 'bool', 'uint16']);
     const retention = Number(li[3]) > 0 ? [Number(li[2]), Number(li[3])] : null;
-    worlds.push({ id: w, rungs: rungs.map(Number), trial: Number(trial), rootable, live, bar, dnf, maxTicks, mode: m, daily,
+    worlds.push({ id: w, rungs: rungs.map(Number), trial: Number(trial), rootable, live, bar, dnf, maxTicks, mode: m, daily, dailyTarget,
       gate: Number(gate[0]) > 0 ? gate.map(Number) : null, pools, prereqs, trialPool, retention, sources: Number(li[4]),
       trialMult: Number(trialMult), trialNeed: Number(trialNeed), promoteTo: Number(promoteTo), trainMask: Number(trainMask) });
     rungs.forEach(t => trackIds.add(Number(t))); trackIds.add(Number(trial));

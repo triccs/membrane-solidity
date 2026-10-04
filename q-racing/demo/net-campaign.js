@@ -269,6 +269,8 @@ const DEMO_EXT = (() => {
     mcTrain: '16c1f932', mcPass: '5d9c2efe',
     wlToday: 'b74e452b', wlDailyReward: '87fbee32', wlDailyLive: '025ff433', wlDailyClaimed: '345f700d',
     wlClaimDaily: '0fa4de56', wlGhost: 'bc7f8176', wlGhostLive: 'fc16ca57',
+    // the solo daily's skill target (2026-10-04, dailies-difficulty §7)
+    wlDailyTarget: '1418f065', wlDailyTargetOf: '56ad1e03',
     // the trial-track ghost wager (owner rulings 2026-10-03: the daily wager's model)
     wlChallenge: '6fc6c04d', wlSettle: '04f90786', wlGhostCommits: '755848d2', wlGhostWagered: '383a1943',
     brainKind: 'acbcc6f0', getTrack: '629058ca', getLastRace: 'fe9d2621',
@@ -279,6 +281,7 @@ const DEMO_EXT = (() => {
     probe: '0xf46d7d5785e431d285210d9c19dbbf8042e6577f73eed1e8b1c797fe0146c318',
     retain: '0xa38c6ef409521da036fa22421534d02cbcebb9a1b32db50df824a902705cd13d',
     dailyRun: '0xceabae86fa4fe0d2791518ca3aaba1c0efd943f73bb8132acd5095930b8e5dac',
+    dailyTimed: '0x55bdc7295087450f4d5079e8d4248e14adfee5697a043f1149c00200dd97f6e5',   // DailyTimed(address,uint32,uint32,uint16,uint16)
     ghostSettled: '0xccf0544709ee4b2af0c195ce51aef269e3760ccdf2f1b47ce9cf51dfac598b4e',   // WorldGhostSettled(address,uint32,uint32,uint256,bool,uint256,uint32,bool)
     ghostCommitted: '0x006746d5f6d91c413238523e9eb8702aa77dfc2e143b7a70872ebfb96f3c2161', // WorldGhostCommitted(address,uint32,uint32,uint8,uint256,uint256,uint64)
     chapterPassed: '0x565dd9f185d27a54c408363dc898e0ce9baad3fae09aadcb2c625ad7cf5b41d5',
@@ -660,6 +663,26 @@ const DEMO_EXT = (() => {
     return v && v.length > idx ? v[idx] : 0;
   }
   const wlSpec = (w) => (world(w) && world(w).daily ? specOf(world(w).daily) : specOf([]));
+  /// WorldLoops.dailyTarget (2026-10-04): racing = a time multiple in bps of the
+  /// day's optimal time (CurriculumLib.optimalTicks), EVENT_COUNT = an event
+  /// minimum; 0 = the legacy objective. From the dumped content (DailySpecs).
+  const wlTarget = (w) => Number((world(w) && world(w).dailyTarget) || 0);
+  /// WorldLoops._optPlus1 cache (the day's optimal ticks, computed at the first timed claim)
+  function wlOpt(w, d, track) {
+    const L = wl(); L.opt = L.opt || {};
+    const k = `${d}:${w}`;
+    if (L.opt[k] === undefined) {
+      const t = trackInfo(track);
+      L.opt[k] = Math.min(0xFFFE, ENGINE.worldMaze.curriculumOptimalTicks(t.w, t.h, t.tiles, t.starts));
+    }
+    return L.opt[k];
+  }
+  /// WorldLoops.dailyTargetOf (0 = not computed yet)
+  function wlTargetOf(w, d, mult) {
+    const L = wl(), o = L.opt && L.opt[`${d}:${w}`];
+    if (o === undefined) return 0;
+    return Math.min(0xFFFE, Math.floor((o * mult + 9999) / 10000));
+  }
   const wlDailyGhostOf = (w) => big(WL_GHOST[num(w)] || 0);   // registerDailyGhost unset -> the wager ghost
   function wlDaily(w, slot) {
     w = num(w); slot = num(slot);
@@ -670,7 +693,22 @@ const DEMO_EXT = (() => {
     const id = budCarId(B.DEMO_ADDR, w, slot);
     const seed = Number(kec([['str', 'WL.daily'], ['u32', w], ['u32', d], ['u256', track]]) & 0xFFFFFFFFn);
     // the SOLO daily (owner ruling 2026-09-29: the ghost race is the wager)
-    const { res, achieved } = dailyRace([id], track, maxTicks, seed, m);
+    const r0 = dailyRace([id], track, maxTicks, seed, m), res = r0.res;
+    let achieved = r0.achieved;
+    const logs = [];
+    // the skill target (WorldLoops.dailyTarget): an event minimum, or a finish within the day's target ticks
+    const tg = wlTarget(w);
+    if (tg) {
+      if (m.winCondition === 2) achieved = eventTallyOf(res, m.winEventClass, 0) >= tg;
+      else {
+        wlOpt(w, d, track);
+        const tgt = wlTargetOf(w, d, tg);
+        const tl = { address: B.ADDR.worldLoops, topics: [TOPICS.dailyTimed, padAddr(B.DEMO_ADDR), pad32(w)], args: [d, achieved ? res.subjectSteps : 0, tgt] };
+        emit(tl.address, tl.topics, { args: tl.args });
+        logs.push(tl);
+        achieved = achieved && res.subjectSteps <= tgt;
+      }
+    }
     if (achieved) recordDailyFinisher(id, B.DEMO_ADDR);
     const ck = `${d}:${w}`, L = wl();
     let pay = 0;
@@ -678,7 +716,8 @@ const DEMO_EXT = (() => {
     if (pay) B.bytes = B.bytes + pay;
     const log = { address: B.ADDR.worldLoops, topics: [TOPICS.dailyRun, padAddr(B.DEMO_ADDR), pad32(w)], args: [slot, d, big(track), achieved, res.subjectSteps, pay !== 0] };
     emit(log.address, log.topics, { args: log.args });
-    return { status: '0x1', logs: [log] };
+    logs.push(log);
+    return { status: '0x1', logs };
   }
   /// WorldLoops._stakeBud + _commit (both wagers): the stake bound (1..the
   /// daily reward), burn, exact-clone the bud (movement + duel) into the frozen
@@ -833,6 +872,8 @@ const DEMO_EXT = (() => {
         case WSEL.wlDailyLive: return [!!world(args[0])];
         case WSEL.wlDailyReward: return [world(args[0]) ? big(WL_DAILY_REWARD) : 0n];
         case WSEL.wlDailyClaimed: return [!!wl().claimed[`${num(args[0])}:${num(args[1])}`]];
+        case WSEL.wlDailyTarget: return [wlTarget(args[0])];
+        case WSEL.wlDailyTargetOf: return [wlTargetOf(num(args[0]), num(args[1]), num(args[2]))];
         case WSEL.wlGhostLive: return [!!WL_GHOST[num(args[0])]];
         case WSEL.wlGhost: return [big(WL_GHOST[num(args[0])] || 0)];
         case WSEL.wlGhostCommits: return wagerTuple(lc(args[0]) === lc(B.DEMO_ADDR) ? wl().commit : null);

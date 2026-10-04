@@ -81,6 +81,10 @@ library FlowTracks {
     uint8 internal constant KIND_DTRIAL = 24; // lead-in, an item and a deposit junction (random lanes) + one W1 junction, 1-2 jogs
     uint8 internal constant KIND_FFIELD = 25; // ("fe5") lead-in, a W1 junction, maybe a jog, a run with two east plot pockets
     uint8 internal constant KIND_FTRIAL = 26; // ("ft6") lead-in, W1 junction, east-pocket run, jog, east-pocket run
+    // ---- 2026-10-04 (lane ghosts-dailies, research/dailies-difficulty.md §7): the W2 / W5 DAILY
+    // families (WorldFamilyGen 2 / 5), measured skill-testing on calibration days and confirmed held-out.
+    uint8 internal constant KIND_SDAILY = 27; // the STRIAL program with every 13-stride boost-vs-road lane WEST
+    uint8 internal constant KIND_DMIX2 = 28; // lead-in, item / deposit / item / deposit (each pair on opposite lane types), 1-2 jogs
 
     uint8 internal constant OP_J = 1;
     uint8 internal constant OP_JOG = 2;
@@ -139,6 +143,8 @@ library FlowTracks {
         if (kind == KIND_DTRIAL) return "dtrial";
         // the W6 families keep their research-harness names (the keccak stream is the format)
         if (kind == KIND_FFIELD) return "fe5";
+        if (kind == KIND_SDAILY) return "sdaily";
+        if (kind == KIND_DMIX2) return "dmix2";
         return "ft6";
     }
 
@@ -254,7 +260,7 @@ library FlowTracks {
     /// verb.js, hash-pinned by test/FlowTracks.t.sol). The ORDER of takes is
     /// part of the format.
     function _program2(uint8 kind, Rng memory g) private pure returns (Prog memory p) {
-        if (kind <= KIND_STRIAL) return _speedProgram(kind, g);
+        if (kind <= KIND_STRIAL || kind == KIND_SDAILY) return _speedProgram(kind, g);
         if (kind >= KIND_DSLOW) return _workProgram(kind, g);
         bool hurdle = kind <= KIND_HTRIAL2;
         p.obByte = hurdle ? HURDLE : CRATE;
@@ -341,7 +347,9 @@ library FlowTracks {
     /// (fast vs goo) junction, the 4th any of W1 speed / W1 goo / boost / slick —
     /// and 1-2 jogs.
     function _speedProgram(uint8 kind, Rng memory g) private pure returns (Prog memory p) {
-        if (kind == KIND_STRIAL) {
+        // SDAILY (the W2 daily) = the STRIAL program, every 13-stride boost-vs-road junction's boost
+        // lane on the WEST — the side the W2 lesson teaches (campaign-trials.md §16 C4)
+        if (kind == KIND_STRIAL || kind == KIND_SDAILY) {
             p.lead = uint8(2 + _take(g, 5));
             uint256 nJ = 3 + _take(g, 2);
             uint256 jm;
@@ -379,7 +387,9 @@ library FlowTracks {
                     tex = [0, 1, 5, 6, 8][_take(g, 5)];
                     s = tex == 5 || tex == 6 ? _boostStride(g) : uint8(5 + 2 * _take(g, 3));
                 }
-                _push(p, OP_J, s, uint8(_take(g, 2)), tex);
+                uint8 f = uint8(_take(g, 2));
+                if (kind == KIND_SDAILY && tex == 6 && s == 13) f = 1;
+                _push(p, OP_J, s, f, tex);
             }
             return p;
         }
@@ -412,16 +422,41 @@ library FlowTracks {
     // ------------------------------------------------ 2026-10-03 W5 / W6 families
     /// A CARRY junction: stride 5/7, fast side, then (lane mode 2 = random) whether the content sits on
     /// the fast lane head; texture 20 + 2 * isDeposit + onSlow (lanes FAST / ROAD).
-    function _carryJ(Prog memory p, Rng memory g, bool deposit, uint256 laneMode) private pure {
+    function _carryJ(Prog memory p, Rng memory g, bool deposit, uint256 laneMode)
+        private
+        pure
+        returns (uint256 onFast)
+    {
         uint8 s = uint8(5 + 2 * _take(g, 2));
         uint8 f = uint8(_take(g, 2));
-        uint256 onFast = laneMode == 2 ? _take(g, 2) : laneMode;
+        onFast = laneMode == 2 ? _take(g, 2) : laneMode;
         _push(p, OP_J, s, f, uint8(20 + (deposit ? 2 : 0) + (onFast == 1 ? 0 : 1)));
     }
 
     /// W5 / W6 programs (twin: scratch w56/fgen.js w5program / w6program; the ORDER of takes is the format).
     function _workProgram(uint8 kind, Rng memory g) private pure returns (Prog memory p) {
         p.lead = uint8(2 + _take(g, 5));
+        if (kind == KIND_DMIX2) {
+            // the W5 DAILY (2026-10-04): TWO deliveries on four carry junctions (no W1 junction),
+            // 1-2 jogs; within each pair the item and the deposit sit on OPPOSITE lane types, so a
+            // driver that keeps one lane type (or one side) cannot deliver both by habit (twin: scratch
+            // gd/fgen.js "dmix2")
+            uint256 nj = 1 + _take(g, 2);
+            uint256 jm;
+            for (uint256 i; i < nj; i++) jm |= uint256(1) << (1 + _take(g, 3));
+            uint256 itemFast;
+            for (uint256 j; j < 4; j++) {
+                if ((jm >> j) & 1 == 1) {
+                    _push(p, OP_JOG, uint8(2 + _take(g, 4)), 0, 0);
+                    _push(p, OP_RUN, 1, 0, 0);
+                } else if (j > 0) {
+                    _push(p, OP_RUN, 1, 0, 0);
+                }
+                if (j % 2 == 0) itemFast = _carryJ(p, g, false, 2);
+                else _carryJ(p, g, true, 1 - itemFast);
+            }
+            return p;
+        }
         if (kind >= KIND_FFIELD) {
             _w1Junction(p, g);
             if (kind == KIND_FFIELD) {
