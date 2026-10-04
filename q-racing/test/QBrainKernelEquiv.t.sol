@@ -272,6 +272,16 @@ contract QBrainKernelEquivTest is Test {
         _hybrid(seed, wide, 4);
     }
 
+    /// activeInto (in-place decode) == activeFrom, any (hash, ext)
+    function testFuzz_activeInto(uint32 hash, uint32 ext, bool zeroExt) public pure {
+        if (zeroExt) ext = 0;
+        uint256[] memory want = QBrainLib.activeFrom(hash, ext);
+        uint256[] memory buf = new uint256[](27);
+        for (uint256 i; i < 27; i++) buf[i] = 999; // stale contents must not leak
+        QBrainLib.activeInto(hash, ext, buf);
+        assertEq(keccak256(abi.encode(buf)), keccak256(abi.encode(want)), "activeInto");
+    }
+
     /// A masked JUMP lower-bound step and a masked verb-sense-only step, pinned.
     function test_td3_maskedPaths() public pure {
         for (uint256 seed; seed < 64; seed++) {

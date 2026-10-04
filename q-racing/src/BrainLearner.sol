@@ -186,9 +186,14 @@ library BrainLearner {
                 }
                 uint256[] memory noNext;
                 // GAS-OPT: step i's next-state columns are step i+1's own (the
-                // reverse walk decoded them one iteration earlier; activeFrom is
-                // pure and the kernels never write the list)
+                // reverse walk decoded them one iteration earlier; the decode is
+                // pure and the kernels never write the list), decoded in place
+                // into two alternating buffers (QBrainLib.activeInto ==
+                // activeFrom) instead of a fresh list per step.
                 uint256[] memory later;
+                uint256[] memory bufA = new uint256[](27);
+                uint256[] memory bufB = new uint256[](27);
+                bool flip;
                 int256 ret; // realised return (kind 3: the lower-bound JUMP target)
                 bool evArmed = s.mode.smashReward != 0 || s.mode.hitReward != 0 || s.mode.harvestReward != 0
                     || s.mode.deliverReward != 0;
@@ -237,7 +242,9 @@ library BrainLearner {
                     }
                     if (pc.length != 0) reward += pc[i];          // CARRY pickup (hindsight) credit
                     if (s.mode.hitPenalty != 0) reward += defCredit(car, s.mode, i); // S-DM2 dodge/took-hit credit
-                    uint256[] memory active = QBrainLib.activeFrom(car.histHash[i], car.histExt[i]);
+                    uint256[] memory active = flip ? bufB : bufA;
+                    flip = !flip;
+                    QBrainLib.activeInto(car.histHash[i], car.histExt[i], active);
                     uint256[] memory nextActive = terminal ? noNext : later;
                     later = active;
                     if (car.kind == 1) {

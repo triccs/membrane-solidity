@@ -484,6 +484,64 @@ library QBrainLib {
         }
     }
 
+    /// activeFrom, decoded IN PLACE into a caller buffer of capacity >= 27
+    /// (gas-opt 2026-10-04: the learner's reverse pass reuses two buffers
+    /// instead of allocating one list per step). Same columns, same order, for
+    /// every (hash, ext) — ext == 0 included (activeFromHash's order: the flag
+    /// / WORK columns, then HOLD, the dup test being false without Tier C).
+    function activeInto(uint32 hash, uint32 ext, uint256[] memory buf) internal pure {
+        assembly ("memory-safe") {
+            let p := add(buf, 0x20)
+            let n := 0
+            let tierA := iszero(iszero(and(ext, 0x4000000))) // EXT_TIERA (bit 26)
+            let tierC := iszero(iszero(and(ext, 0x8000000))) // EXT_TIERC (bit 27)
+            for { let d := 0 } lt(d, 4) { d := add(d, 1) } {
+                let flag := and(shr(shl(2, d), hash), 0xF)
+                switch eq(flag, 7) // FLAG_WORK: road column + the direction's WORK column
+                case 1 {
+                    mstore(add(p, shl(5, n)), add(mul(d, 7), 4))
+                    mstore(add(p, shl(5, add(n, 1))), add(59, shl(2, d))) // COL_WORK + d*4
+                    n := add(n, 2)
+                }
+                default {
+                    mstore(add(p, shl(5, n)), add(mul(d, 7), flag)) // COL_FLAGS + d*7 + flag
+                    n := add(n, 1)
+                }
+                if and(tierA, iszero(iszero(flag))) { // COL_TILESPD + d*4 + bucket
+                    mstore(add(p, shl(5, n)), add(add(36, shl(2, d)), and(shr(shl(1, d), ext), 3)))
+                    n := add(n, 1)
+                }
+                if and(shr(add(10, shl(1, d)), ext), 1) { // COL_WORLD + d*2
+                    mstore(add(p, shl(5, n)), add(28, shl(1, d)))
+                    n := add(n, 1)
+                }
+                if and(shr(add(11, shl(1, d)), ext), 1) { // COL_WORLD + d*2 + 1
+                    mstore(add(p, shl(5, n)), add(29, shl(1, d)))
+                    n := add(n, 1)
+                }
+                if and(tierC, eq(flag, 5)) { // COL_OPPSPD + d*4 + bucket
+                    mstore(add(p, shl(5, n)), add(add(56, shl(2, d)), and(shr(add(18, shl(1, d)), ext), 3)))
+                    n := add(n, 1)
+                }
+            }
+            if tierA { // COL_OWNSPD + bucket
+                mstore(add(p, shl(5, n)), add(52, and(shr(8, ext), 3)))
+                n := add(n, 1)
+            }
+            if and(ext, 0x10000000) { // EXT_DMTHREAT -> W1_DODGE_COL
+                mstore(add(p, shl(5, n)), 56)
+                n := add(n, 1)
+            }
+            if and(hash, 0x10000) { // HOLD_BIT -> W1_HOLD_COL unless Tier C already emitted it
+                if iszero(and(and(tierC, eq(and(hash, 0xF), 5)), eq(and(shr(18, ext), 3), 1))) {
+                    mstore(add(p, shl(5, n)), 57)
+                    n := add(n, 1)
+                }
+            }
+            mstore(buf, n)
+        }
+    }
+
     // ------------------------------------------------------------------
     // forward kernels (column-modular)
     // ------------------------------------------------------------------
