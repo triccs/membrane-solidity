@@ -314,6 +314,8 @@ contract RegisterWorldsTest is Test {
         (uint256[] memory rungs5,,,,,,) = wc.worldInfo(r.world5Id);
         (WorldCampaign.Gate memory g, uint256 tlen, uint16 tmult, uint8 tneed,,) = wc.gateInfo(r.world5Id);
         assertEq(g.probeMultBps, WorldBuilder.W5_MIN_DELIVERIES, "W5 per-race delivery minimum (probe)");
+        assertEq(g.probeRaces, 6, "W5 probe races");
+        assertEq(g.reviewRaces, 5, "W5 review races (gas lever, campaign-trials s26.9)");
         assertEq(tlen, 16, "W5 pooled Trial size");
         assertEq(tmult, WorldBuilder.W5_MIN_DELIVERIES, "W5 per-race delivery minimum (Trial)");
         assertEq(tneed, WorldBuilder.W5_TRIAL_NEED, "W5 Trial need");

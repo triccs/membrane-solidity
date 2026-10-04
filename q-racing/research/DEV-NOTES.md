@@ -1148,7 +1148,7 @@ before WorldDailyMaze.
 **Flags.** See campaign-trials.md §21. The headline items:
 - W2 Trial-family transfer is 9/16 (east-side boost).
 - W3 / W4 certification is 59-92% per line.
-- The W4 Trial costs 25.4M gas.
+- The W4 Trial costs 25.4M gas. **Closed 2026-10-04** (campaign-trials.md §26.6: <= 19.1M).
 - W5 / W6 run without retention, and W5's balanced line certifies 65%.
 - Ghost band misses in W3, W4, W5 and W6.
 
@@ -1536,3 +1536,30 @@ worktree):**
 - `scripts/wager-rates.js` has a `gd` harness mode
   (scripts/wager-rates-gd.js); script/data/wager-rates.json and
   test/fixtures/wager-parity.json are re-measured on the shipped ghosts.
+
+## 2026-10-04 — lane w4-trial-gas(-v2): every player call under 24M (campaign-trials.md §26)
+
+- Gas only, no protocol change (L1 / L1b): QBrainLib's kind-2/3/4 MLP forward
+  passes share one unrolled assembly kernel (kind-3 forward 84k -> ~17k gas),
+  and the race prologue's tile-class scans (src/TileScan.sol, word-at-a-time)
+  and brain unpack (QBrainLib.loadWords) dropped a warm 1-tick race from 575k
+  to 243k gas. Pinned bit-for-bit against the old code: test/ForwardKernel.t.sol,
+  test/TileScan.t.sol. Chain logs = twin on every measured path.
+- **Correction (v2, review).** The first version measured the 2-rung W5 of
+  bcbb737a and claimed every call under 24M. On the integration head W5 has
+  three rungs (DSLOW, DLANE, DTRIAL), and with L1 / L1b a graduating or
+  failing third-rung W5 probe (6 + 8 races) still costs up to 24.64M on chain
+  (5 of 3,325 probes over 24M). The lane was merged with f609ae8a (its gas
+  section renumbered §25 -> §26) and re-measured (§26.8 pre-registration,
+  §26.9 results).
+- **W5 probes now run 5 review races, not 8** (`WorldBuilder.W5_REVIEW_RACES`,
+  the pre-registered L3 lever, R* picked on calibration): W5 probe <= 21.03M on
+  held-out chain (21.55M predicted). Held-out twin: W5 certification 25 / 28 /
+  30 vs 24 / 26 / 30 with 8, every control arm byte-identical (no extra arm
+  bud through). Every chain-measured Trial / probe / retain / daily call is now
+  under 24M; the W2 Trial (22.2M) and the W5 probe (21.0M) are the tightest.
+- Flags (§26.7, §26.11): W5's review cut is a protocol change (owner call);
+  protocol worst-case bounds stay over 24M (W5 probe 31.0M at 11 x 44 ticks;
+  unreached: sampled max 21.0M); train(n) must be batched by the UI (16M per
+  kind-2 race). (The W3 / W6 ghost tails flagged in §26.7 are superseded by
+  the ghosts-dailies re-pick above: per-bud tail <= 1.7% on every world.)

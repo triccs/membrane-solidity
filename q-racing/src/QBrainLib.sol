@@ -315,7 +315,35 @@ library QBrainLib {
             let laneBits := div(256, lanes)
             let extByte := sub(div(laneBits, 8), 1)
             let src := add(w, 0x20)
-            for { let i := 0 } lt(i, nWords) { i := add(i, 1) } {
+            let i := 0
+            // GAS (lane w4-trial-gas, research/campaign-trials.md §26.6): int16
+            // lanes (kinds 2/3/4) unpack every FULL word with constant shifts
+            // (~150k -> ~25k gas a race for a kind-2 brain); the tail word and
+            // kind 1's int8 lanes take the generic loop below. Same lanes, same
+            // sign extension, same order (test/TileScan.t.sol pins it).
+            if eq(lanes, 16) {
+                for {} iszero(gt(add(p, 0x200), end)) { p := add(p, 0x200) } {
+                    let word := mload(add(src, shl(5, i)))
+                    i := add(i, 1)
+                    mstore(p, signextend(1, word))
+                    mstore(add(p, 0x20), signextend(1, shr(16, word)))
+                    mstore(add(p, 0x40), signextend(1, shr(32, word)))
+                    mstore(add(p, 0x60), signextend(1, shr(48, word)))
+                    mstore(add(p, 0x80), signextend(1, shr(64, word)))
+                    mstore(add(p, 0xa0), signextend(1, shr(80, word)))
+                    mstore(add(p, 0xc0), signextend(1, shr(96, word)))
+                    mstore(add(p, 0xe0), signextend(1, shr(112, word)))
+                    mstore(add(p, 0x100), signextend(1, shr(128, word)))
+                    mstore(add(p, 0x120), signextend(1, shr(144, word)))
+                    mstore(add(p, 0x140), signextend(1, shr(160, word)))
+                    mstore(add(p, 0x160), signextend(1, shr(176, word)))
+                    mstore(add(p, 0x180), signextend(1, shr(192, word)))
+                    mstore(add(p, 0x1a0), signextend(1, shr(208, word)))
+                    mstore(add(p, 0x1c0), signextend(1, shr(224, word)))
+                    mstore(add(p, 0x1e0), signextend(1, shr(240, word)))
+                }
+            }
+            for {} lt(i, nWords) { i := add(i, 1) } {
                 let word := mload(add(src, shl(5, i)))
                 for { let shift := 0 } and(lt(shift, 256), lt(p, end)) { shift := add(shift, laneBits) } {
                     mstore(p, signextend(extByte, word))
@@ -508,109 +536,120 @@ library QBrainLib {
         }
     }
 
-    /// MLP forward, assembly kernel: h = ReLU(b1 + sum of active W1 rows),
-    /// q = b2 + (W2 . h) >> 7. Operands are int8-envelope-bounded so modular
-    /// add/mul cannot wrap (|active| <= ~10 rows). Byte offsets are param
-    /// offsets * 32; W1 row stride = HID*32 = 512.
+    /// MLP forward (kind 2), assembly kernel: h = ReLU(b1 + sum of active W1
+    /// rows), q = b2 + (W2 . h) >> 7. Operands are int8-envelope-bounded so
+    /// modular add/mul cannot wrap (|active| <= ~10 rows). See `_mlpForward`.
     function forwardMLP(
         int256[] memory m,
         uint256[] memory active,
         int256[4] memory q,
         int256[16] memory h
     ) internal pure {
+        uint256 qp;
+        uint256 hp;
         assembly ("memory-safe") {
-            let mData := add(m, 0x20)
-            let b1p := add(mData, 36864) // OFF_B1*32
-
-            // h := b1
-            for { let off := 0 } lt(off, 512) { off := add(off, 0x20) } {
-                mstore(add(h, off), mload(add(b1p, off)))
-            }
-            // h += each active column's W1 row
-            let nA := mload(active)
-            let aData := add(active, 0x20)
-            for { let i := 0 } lt(i, nA) { i := add(i, 1) } {
-                let rp := add(mData, mul(mload(add(aData, shl(5, i))), 512))
-                for { let off := 0 } lt(off, 512) { off := add(off, 0x20) } {
-                    mstore(add(h, off), add(mload(add(h, off)), mload(add(rp, off))))
-                }
-            }
-            // Leaky ReLU (negative slope 1/8). A hard ReLU let early
-            // negative TD sweeps (LEGEND's leave-tile charges) kill every
-            // hidden unit permanently — the net collapsed to its output bias
-            // (measured: flat q-rows, NNParitySim diag 2026-09-03).
-            for { let off := 0 } lt(off, 512) { off := add(off, 0x20) } {
-                let v := mload(add(h, off))
-                if slt(v, 0) { mstore(add(h, off), sdiv(v, 8)) }
-            }
-
-            let w2p := add(mData, 37376) // OFF_W2*32
-            let b2p := add(mData, 39424) // OFF_B2*32
-            for { let a := 0 } lt(a, 4) { a := add(a, 1) } {
-                let wp := add(w2p, shl(5, a))
-                let acc := 0
-                for { let off := 0 } lt(off, 512) { off := add(off, 0x20) } {
-                    acc := add(acc, mul(mload(add(wp, shl(2, off))), mload(add(h, off))))
-                }
-                // Q8.8: w2 and h are both xSUB, so acc is xSUB^2; sar 15
-                // (= 7 + 8) keeps q in q-units x SUB alongside b2 (xSUB)
-                mstore(add(q, shl(5, a)), add(sar(15, acc), mload(add(b2p, shl(5, a)))))
-            }
+            qp := q
+            hp := h
         }
+        _mlpForward(m, active, qp, hp, OUT, OFF_B2);
     }
 
-    /// kind-3 MLP forward (OUT=9), PLAIN SOLIDITY reference kernel. Identical
-    /// Q8.8 math to forwardMLP — b1 add, active-column W1 rows, leaky ReLU 1/8
-    /// (integer div toward zero, matching the assembly sdiv), then per-action
-    /// q = b2 + (W2col . h) >> 15 — just widened to 9 outputs and the kind-3
-    /// offsets/stride. The kind-2 assembly's byte-literal offsets don't
-    /// transfer; correctness + testability first, an assembly gas pass is a
-    /// later optimization once W3 content proves out (research/p3-staging.md S2).
+    /// kind-3 MLP forward (OUT=9): the kind-2 kernel widened to 9 outputs with
+    /// the kind-3 offsets/stride. Identical Q8.8 math — b1 add, active-column
+    /// W1 rows, leaky ReLU 1/8 (sdiv: truncation toward zero), then per-action
+    /// q = b2 + (W2col . h) >> 15.
+    /// GAS (2026-10-04, lane w4-trial-gas, research/campaign-trials.md §26):
+    /// this was a plain-Solidity reference kernel (bounds-checked loops,
+    /// ~84k gas per call, ~2/3 of a kind-3 tick); the shared assembly kernel
+    /// is ~17k and BIT-IDENTICAL (test/ForwardKernel.t.sol pins q and h
+    /// against the reference on random models and observations).
     function forwardMLP9(
         int256[] memory m,
         uint256[] memory active,
         int256[9] memory q,
         int256[16] memory h
     ) internal pure {
-        unchecked {
-            for (uint256 j; j < HID; ++j) h[j] = m[OFF9_B1 + j]; // b1 (frozen 0)
-            for (uint256 i; i < active.length; ++i) {
-                uint256 r = active[i] * HID;
-                for (uint256 j; j < HID; ++j) h[j] += m[r + j];
-            }
-            // Leaky ReLU (negative slope 1/8); `/ 8` truncates toward zero, the
-            // exact semantics of the kind-2 kernel's sdiv.
-            for (uint256 j; j < HID; ++j) if (h[j] < 0) h[j] = h[j] / 8;
-            for (uint256 a; a < OUT9; ++a) {
-                int256 acc;
-                for (uint256 j; j < HID; ++j) acc += m[OFF9_W2 + j * OUT9 + a] * h[j];
-                // Q8.8: W2 and h both xSUB, so acc is xSUB^2; >>15 (= 7 + 8)
-                // keeps q at q-units x SUB alongside b2 (xSUB). >> on int256 is
-                // arithmetic (SAR), matching the kind-2 assembly.
-                q[a] = (acc >> 15) + m[OFF9_B2 + a];
-            }
+        uint256 qp;
+        uint256 hp;
+        assembly ("memory-safe") {
+            qp := q
+            hp := h
         }
+        _mlpForward(m, active, qp, hp, OUT9, OFF9_B2);
     }
 
-    /// kind-4 MLP forward (OUT=10) — plain-Solidity twin of forwardMLP9, widened
-    /// to 10 outputs with the kind-4 offsets/stride. Identical Q8.8 math.
+    /// kind-4 MLP forward (OUT=10) — forwardMLP9 widened to 10 outputs with the
+    /// kind-4 offsets/stride. Identical Q8.8 math, the same shared kernel.
     function forwardMLP10(
         int256[] memory m,
         uint256[] memory active,
         int256[10] memory q,
         int256[16] memory h
     ) internal pure {
-        unchecked {
-            for (uint256 j; j < HID; ++j) h[j] = m[OFF10_B1 + j]; // b1 (frozen 0)
-            for (uint256 i; i < active.length; ++i) {
-                uint256 r = active[i] * HID;
-                for (uint256 j; j < HID; ++j) h[j] += m[r + j];
+        uint256 qp;
+        uint256 hp;
+        assembly ("memory-safe") {
+            qp := q
+            hp := h
+        }
+        _mlpForward(m, active, qp, hp, OUT10, OFF10_B2);
+    }
+
+    /// The shared MLP forward kernel (kinds 2/3/4: W1 at param 0 (row c = 16
+    /// hidden lanes at c * 16), b1 at OFF_B1 (= OFF9_B1 = OFF10_B1), W2
+    /// row-major at OFF_W2 (= OFF9_W2 = OFF10_W2: W2[j][a] at j * outN + a), b2
+    /// at `b2Off`). Writes h[0..16) (post-activation) at `hp` and q[0..outN) at
+    /// `qp`. The hidden-lane adds and the 16-term dot products are unrolled 4x
+    /// (full unrolling cost ~1.1 KB of QRulesV1's EIP-170 budget for ~3k gas a
+    /// call). Byte offsets are param offsets * 32; a W1 row is 512 bytes.
+    function _mlpForward(int256[] memory m, uint256[] memory active, uint256 qp, uint256 hp, uint256 outN, uint256 b2Off)
+        private
+        pure
+    {
+        assembly ("memory-safe") {
+            let mData := add(m, 0x20)
+            // h := b1 (OFF_B1 * 32 = 36864)
+            mcopy(hp, add(mData, 36864), 512)
+            // h += each active column's W1 row
+            let ap := add(active, 0x20)
+            for { let aEnd := add(ap, shl(5, mload(active))) } lt(ap, aEnd) { ap := add(ap, 0x20) } {
+                let rp := add(mData, shl(9, mload(ap)))
+                for { let o := 0 } lt(o, 512) { o := add(o, 0x80) } {
+                    let x := add(hp, o)
+                    let y := add(rp, o)
+                    mstore(x, add(mload(x), mload(y)))
+                    mstore(add(x, 0x20), add(mload(add(x, 0x20)), mload(add(y, 0x20))))
+                    mstore(add(x, 0x40), add(mload(add(x, 0x40)), mload(add(y, 0x40))))
+                    mstore(add(x, 0x60), add(mload(add(x, 0x60)), mload(add(y, 0x60))))
+                }
             }
-            for (uint256 j; j < HID; ++j) if (h[j] < 0) h[j] = h[j] / 8; // leaky ReLU 1/8
-            for (uint256 a; a < OUT10; ++a) {
-                int256 acc;
-                for (uint256 j; j < HID; ++j) acc += m[OFF10_W2 + j * OUT10 + a] * h[j];
-                q[a] = (acc >> 15) + m[OFF10_B2 + a];
+            // Leaky ReLU (negative slope 1/8). A hard ReLU let early
+            // negative TD sweeps (LEGEND's leave-tile charges) kill every
+            // hidden unit permanently — the net collapsed to its output bias
+            // (measured: flat q-rows, NNParitySim diag 2026-09-03).
+            for { let p := hp } lt(p, add(hp, 512)) { p := add(p, 0x20) } {
+                let v := mload(p)
+                if slt(v, 0) { mstore(p, sdiv(v, 8)) }
+            }
+            // q[a] := b2[a] + (sum_j W2[j][a] * h[j]) >> 15 — Q8.8: W2 and h
+            // are both xSUB, so acc is xSUB^2; sar 15 (= 7 + 8) keeps q in
+            // q-units x SUB alongside b2 (xSUB)
+            let stride := shl(5, outN)
+            let b2p := add(mData, shl(5, b2Off))
+            for { let a := 0 } lt(a, outN) { a := add(a, 1) } {
+                let wp := add(add(mData, 37376), shl(5, a)) // OFF_W2 * 32 + a
+                let acc := 0
+                for { let o := hp } lt(o, add(hp, 512)) { o := add(o, 0x80) } {
+                    acc := add(acc, mul(mload(wp), mload(o)))
+                    wp := add(wp, stride)
+                    acc := add(acc, mul(mload(wp), mload(add(o, 0x20))))
+                    wp := add(wp, stride)
+                    acc := add(acc, mul(mload(wp), mload(add(o, 0x40))))
+                    wp := add(wp, stride)
+                    acc := add(acc, mul(mload(wp), mload(add(o, 0x60))))
+                    wp := add(wp, stride)
+                }
+                mstore(add(qp, shl(5, a)), add(sar(15, acc), mload(add(b2p, shl(5, a)))))
             }
         }
     }

@@ -46,7 +46,7 @@ deployer IS the owner (no transferOwnership on the stack).
    convention since 2026-10-03 (campaign-trials.md §23-§25): W5 = FlowTracks
    DSLOW, DLANE, DTRIAL lessons (the §23.2 pick rule's pick, shipped
    2026-10-04, §25; three 8-draw probe pools), the EVENT_COUNT gate with >= 1 delivery per probe
-   race, a 16-draw POOLED EVENT_COUNT Trial (`setTrialPool(w5, draws, 1,
+   race and 5 review races (not 8: the per-call gas budget, §26.9), a 16-draw POOLED EVENT_COUNT Trial (`setTrialPool(w5, draws, 1,
    6)`), sources W1, retention 1 in 8 + 8 retain draws; W6 = the FFIELD
    lesson, >= 2 harvests per probe race, a 16-draw pooled FTRIAL Trial
    (`setTrialPool(w6, draws, 2, 6)`), sources W1, retention armed.
@@ -500,7 +500,8 @@ community side: research/inverted-ghost.md §9.1.
 research/campaign-trials.md is the doc of record. Player protocol the UI
 teaches: train the lowest OPEN rung (16 races/tx), run its 🔬 probe after
 each tx (free, eval-only; 6 fresh family draws + 8 review races over the
-graduated rungs, each within 1.5x the draw's optimal time); passing
+graduated rungs (W5: 5 review races, the per-call gas budget, campaign-trials
+§26.9), each within 1.5x the draw's optimal time); passing
 GRADUATES the rung (locked against training, the next rung opens); a rung
 that eats ~800 races is a rebirth signal; when every rung is graduated, take
 the Trial. Later-rung training rehearses graduated rungs 1 race in 4 at half
@@ -510,7 +511,30 @@ probe; W2 98-99% of W1-certified buds.
 Hard facts for ops:
 - setCurriculum / setTrialPool / setBrainSpec are SET-ONCE per world; a
   world's gate cannot be retuned — register a new world instead.
-- Probe gas <= ~21M (14 races), pooled W1 Trial ~18-20M, W2 ~11M; keep new
+- Per-call gas (research/campaign-trials.md §26.6 and, for the shipped 3-rung
+  W5, §26.9; 2026-10-04, on chain, NN buds on the product path; calibration +
+  held-out seeds and the twin-predicted worst paths). Budget: 24M per player
+  transaction.
+
+  | world (bud kind) | probe | retain | Trial |
+  |---|---|---|---|
+  | W1 (2) | 19.5M | - | 19.8M |
+  | W2 (2) | 17.1M | 11.3M | **22.2M** |
+  | W3 (3) | 9.1M | 7.3M | 13.3M |
+  | W4 (3) | 14.5M | 7.5M | 19.1M |
+  | W5 (2) | 21.0M (5 review races; 24.6M with 8) | 11.7M | 18.9M |
+  | W6 (2) | 13.3M | 11.7M | 18.2M |
+
+  Daily loop (CallGasSim, every world, 10 days): rollDaily <= 5.4M,
+  claimDaily <= 3.6M, commitDailyWager <= 3.3M, settleDailyWager <= 6.1M,
+  challengeWorldGhost <= 3.3M, settleWorldGhost <= 13.5M. train(n) is NOT
+  bounded per call (W1 kind 2: 16M per race; W4 kind 3: 5M per race): the
+  UI submits 1 training race per transaction on kind-2 worlds, <= 4 on
+  kind-3 worlds. The W2 Trial has the least headroom (~23.6M modeled worst),
+  then the W5 probe (21.6M modeled worst): re-measure them after any W2 / W5
+  content, rung or tick-budget change. W5's gate reviews 5 graduated-rung
+  races, not 8 (`WorldBuilder.W5_REVIEW_RACES`, §26.9): with 8, a graduating
+  third-rung probe costs up to 24.6M. Keep new
   pooled-Trial families <= ~40 optimal ticks per draw.
 - W2-certified buds are venturi specialists (their flow driving is gone):
   W3/W4 should be entered from W1-certified buds (the UI's branch modal

@@ -5,6 +5,7 @@ import {QRaceEngine} from "./QRaceEngine.sol";
 import {TrackManager} from "./TrackManager.sol";
 import {QBrainLib} from "./QBrainLib.sol";
 import {TileTable} from "./TileTable.sol";
+import {TileScan} from "./TileScan.sol";
 import {QRulesV1} from "./QRulesV1.sol";
 import {BrainStore} from "./BrainStore.sol";
 import {QRaceCkpt} from "./QRaceCkpt.sol";
@@ -365,21 +366,15 @@ library QRaceRunner {
         {
             bytes memory tiles = s.trk.tiles;
             uint256 tn = tiles.length;
-            bool hasCrate;
-            bool hasPlot;
-            bool hasItem;
-            bool carry = s.mode.carryEnabled; // item detection is inert unless armed
-            for (uint256 i; i < tn; i++) {
-                uint8 b = uint8(tiles[i]);
-                if (isCrate(b)) hasCrate = true;
-                else if (isPlot(b)) hasPlot = true;
-                else if (carry && isPickupItem(b)) hasItem = true;
-            }
-            if (hasCrate) {
-                bytes memory ov = new bytes(tn);
-                for (uint256 i; i < tn; i++) { if (isCrate(uint8(tiles[i]))) ov[i] = 0x01; }
-                s.crateIntact = ov;
-            }
+            // GAS (lane w4-trial-gas, research/campaign-trials.md §26.6): the
+            // byte loops (one class scan + one per overlay) are TileScan's
+            // word-at-a-time scans — bit-identical flags and overlays
+            // (test/TileScan.t.sol), ~1-2k gas each instead of ~140-320k a race.
+            uint256 found = TileScan.classes(tiles);
+            bool hasCrate = found & 1 != 0;
+            bool hasPlot = found & 2 != 0;
+            bool hasItem = s.mode.carryEnabled && found & 4 != 0; // item detection is inert unless armed
+            if (hasCrate) s.crateIntact = TileScan.overlay(tiles, TileTable.CRATE, TileTable.NOVA_CRATE, 1);
             if (hasPlot) {
                 s.plotState = new bytes(tn);            // all P_UNTENDED
                 s.plotTendTick = new uint16[](tn);
@@ -400,13 +395,7 @@ library QRaceRunner {
             // overlay, byte-exact; QRulesV1 derives per-car-ness from the length.
             if (hasItem) {
                 uint256 layers = s.cfg.deliverRewardTeam ? 1 : carIds.length;
-                bytes memory iv = new bytes(tn * layers);
-                for (uint256 i; i < tn; i++) {
-                    if (isPickupItem(uint8(tiles[i]))) {
-                        for (uint256 l; l < layers; l++) iv[l * tn + i] = 0x01;
-                    }
-                }
-                s.itemPresent = iv;
+                s.itemPresent = TileScan.overlay(tiles, TileTable.PICKUP_ITEM, TileTable.PICKUP_ITEM, layers);
             }
         }
 
