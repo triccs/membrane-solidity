@@ -1845,3 +1845,75 @@ Trial ~12-14M), W5 probes to ~18-20M, and W1 / W2 probes by ~10-20%. P1 and
 P2 PASS with L1 only. The P3 bound stays over 24M for the kind-2 W1 / W2
 probes (13 passing races at the bar, then a 100-tick DNF) and possibly for
 the W5 probe. Certification and arms are unchanged by construction (N1).
+
+### 25.5 Interim results (L1 only) and deviation D1 — written before any L1b run
+Recorded after a container restart interrupted the lane; every number below
+was measured before the restart, on the L1 build (shared assembly kernel,
+`test/ForwardKernel.t.sol` green).
+
+**N1 for L1 (chain).** CampaignPathSim seeds 0 and 1, all three lines, every
+world, base vs L1: 1,365 / 1,365 and 1,276 / 1,276 PROBE / RETAIN / LIFE /
+TRIAL / KEEP / DONE lines, **0 differences** (gas stripped). The twin
+(`tg/cross.js`) reproduces the seed-1 chain lines exactly (1,276 / 1,276).
+
+**Chain max gas per call, calibration seeds 0-1 (base -> L1).**
+
+| world | probe | retain | Trial |
+|---|---|---|---|
+| W1 (kind 2) | 22.45M -> 21.45M | - | 21.53M -> 20.59M |
+| W2 (kind 2) | 20.79M -> 19.24M | 12.30M -> 11.69M | 23.43M -> 22.06M |
+| W3 (kind 3) | 16.50M -> 9.69M | 13.81M -> 7.83M | 22.81M -> 13.17M |
+| W4 (kind 3) | 21.46M -> 14.36M | 13.90M -> 7.80M | **29.29M -> 19.29M** |
+| W5 (kind 2) | 25.00M -> 23.42M | 12.84M -> 12.17M | 19.70M -> 18.60M |
+| W6 (kind 2) | 13.30M -> 12.65M | 12.55M -> 11.93M | 19.60M -> 18.78M |
+
+Base held-out seed 500 (chain): W4 Trial 26.41M, W5 probe 25.57M.
+
+**L1 calibration census (G2).** Gas model fitted on the L1 chain logs of
+seeds 0-1; twin seeds 0-39 x 3 lines (56,827 call lines). Predicted worst
+call (model + max residual): **W2 Trial 25.51M** (ladder seed 35, an
+uncertified Trial: 8 races, 483 ticks, the deciding races DNF at 100 ticks)
+and **W5 probe 24.16M** (ring seed 6: 14 races, 294 ticks). Every other
+(world, call) predicted <= 23.05M (W1 Trial). So, by §25.2, L1 alone fails
+P2 on calibration: L2 would be adopted for W2 (the bar-capped twin census
+`calcap` showed 0 verdict differences over the 56,827 lines, 334 Trial
+meanX10 changes, 27% of eval ticks saved; W2 Trial predicted 22.28M) and,
+because L2 cannot shorten an EVENT_COUNT race, W5 probes would need an L3
+lever (predicted 24.16M under L2 too).
+
+**Where a kind-2 race's gas goes (profiling, `test/FlameSim.t.sol`).** A
+1-tick eval race on a 504-cell W5 draw costs 575k gas warm, against
+~40-52k per tick after it. 450k of it is the race PROLOGUE (`_build`), and
+only 32k of that is the track and brain reads: the tile-class scan costs
+~250-320k (a bounds-checked byte loop over every cell calling three
+affordance rows) and unpacking the 78 brain words into 1,236 params costs
+~150k (the generic lane loop). A 14-race W5 probe pays this 14 times (~6M).
+
+**Deviation D1: lever L1b (behavior-identical, inserted before L2).** Not in
+§25.2. It is a second L1-class lever, strictly smaller in behavioral change
+than L2 (no race, verdict, payload, event or log changes; gas only):
+- `src/TileScan.sol`: the class scan and the crate / item overlays read 32
+  tiles per word with the exact SWAR zero-byte test. Pinned bit-for-bit
+  (flags, overlays incl. padding, multi-layer item overlays) against the
+  old byte loops kept verbatim in `test/TileScan.t.sol` (all 256 byte
+  values at several offsets, random grids of lengths 0-80 and 96-504, dirty
+  padding).
+- `QBrainLib.loadWords`: full int16 words unpack with 16 constant shifts;
+  the tail word and kind 1 keep the generic loop. Pinned against the old
+  loop for kinds 1-4 on random, all-ones, sign-boundary and sparse words.
+- Measured (FlameSim): the warm 1-tick W5 race drops 575k -> 243k (-332k).
+
+**Revised rule (D1).** L2 / L3 are decided on the CALIBRATION census of the
+L1 + L1b build: the gas model is re-fitted on new L1 + L1b chain logs of
+calibration seeds 0-1 (all lines, PS_WORLDS 63), and the twin calibration
+census (unchanged: L1b changes no race) is re-ranked. L2 is adopted only if
+a call still fails P1 or P2 there; L3 only if L1 + L1b + L2 still fail.
+P1 / P2 / N1 / N2 / invariants and the held-out populations are unchanged.
+N1 for L1 + L1b is judged on calibration seeds 0-1 AND held-out seeds
+500-501 (chain, against the base logs).
+
+**PREDICTION (L1 + L1b).** Every eval race saves ~0.2-0.35M (more on larger
+grids and kind 3-4 brains; W5 / W6 draws are the largest grids). Predicted
+calibration worst: W5 probe ~19-20M, W2 Trial ~21-22M, W1 Trial / probe
+~19-20M, W4 Trial ~17-18M. P1 and P2 PASS without L2 / L3; N1 holds (0
+differences); certification and arms unchanged by construction.

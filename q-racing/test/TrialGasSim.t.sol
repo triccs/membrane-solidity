@@ -88,6 +88,46 @@ contract TrialGasSim is Test {
         );
     }
 
+    /// One kind-2 race on W5's first Trial draw (44 ticks) — the flamegraph
+    /// target (forge test --flamegraph --match-test test_flame_k2).
+    function test_flame_k2() public {
+        uint256 a = _founder(0);
+        uint256 trk = wc.trialPoolOf(r.world5Id)[0] >> 16;
+        _race(r.world5Id, a, trk, 44, 0, 2);
+    }
+
+    /// Fixed per-race costs: a cold track read, a cold brain read, a 1-tick race
+    /// (cold track) and a 1-tick race on a warm track, per world, kind 2 and 3.
+    function test_fixed() public {
+        uint256 a = _founder(0);
+        uint256 k3 = 0xBEEF03;
+        engine.setBrainKind(k3, 2, 5);
+        engine.breedBrains(a, a, k3, 5, 0, 100);
+        engine.promoteHeads(k3, k3, 3, 5);
+        uint32[6] memory ws = [r.world1Id, r.world2Id, r.world3Id, r.world4Id, r.world5Id, world6Id];
+        for (uint256 wi; wi < 6; wi++) {
+            uint256[] memory pool = wc.trialPoolOf(ws[wi]);
+            for (uint8 kind = 2; kind <= 3; kind++) {
+                uint256 car = kind == 2 ? a : k3;
+                uint256 trk = pool[kind] >> 16; // a draw no earlier race of this test touched
+                uint256 g0 = gasleft();
+                tm.getTrack(trk);
+                uint256 gTrack = g0 - gasleft();
+                g0 = gasleft();
+                engine.getNNBrain(car);
+                uint256 gBrain = g0 - gasleft();
+                (uint256 u1,,) = _race(ws[wi], car, pool[kind + 4] >> 16, 1, 0, kind);
+                (uint256 u2,,) = _race(ws[wi], car, pool[kind + 4] >> 16, 1, 0, kind);
+                console2.log(
+                    string.concat(
+                        "FIXED|", vm.toString(ws[wi]), "|", vm.toString(kind), "|track ", vm.toString(gTrack), "|brain ",
+                        vm.toString(gBrain), "|race1 cold ", vm.toString(u1), "|race1 warm ", vm.toString(u2)
+                    )
+                );
+            }
+        }
+    }
+
     /// Per-race gas vs the tick budget for a raw founder (kind 2) and the same
     /// brain promoted to kind 3, on the first Trial-pool draw of each world.
     function test_profile() public {

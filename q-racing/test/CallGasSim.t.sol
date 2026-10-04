@@ -53,6 +53,8 @@ contract CallGasSim is Test {
         genesis = h.c_genesis();
         usdc = h.c_usdc();
         h.grantEngineCaller(address(this));
+        h.grantBytesMinter(address(this));
+        h.c_token().mint(P, 1_000_000); // wager stakes (1 BYTES each) whatever the dailies paid
         usdc.mint(P, 1_000e6);
         vm.startPrank(P);
         usdc.approve(address(genesis), type(uint256).max);
@@ -169,8 +171,9 @@ contract CallGasSim is Test {
             console2.log(string.concat("CERT|", vm.toString(wi + 1), "|", c ? "1" : "0"));
         }
         uint256 days_ = vm.envOr("CG_DAYS", uint256(10));
+        uint256 t0 = block.timestamp; // via-IR may fold repeated block.timestamp reads: warp from a local
         for (uint256 d; d < days_; d++) {
-            vm.warp(block.timestamp + 1 days);
+            vm.warp(t0 + (d + 1) * 1 days);
             for (uint256 wi; wi < 6; wi++) _day(wi, kinds[wi], d);
         }
         if (vm.envOr("CG_TRAIN", uint256(1)) != 0) {
