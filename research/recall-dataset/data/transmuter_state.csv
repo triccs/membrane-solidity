@@ -1,2 +1,7 @@
 block,ts,cumulative_paired_deposited,cumulative_paired_swapped_in,transmuter_cdt,senior_refill_escrow,usage_fee,util_fee,scenario
 25829822,1787632115,,,,,0.01,0.01,TM-unbound
+25829822,1787632115,100000,0,100000,0,0.01,0.01,TM-launch-1
+25829822,1787632115,1000000,0,1000000,0,0.01,0.01,TM-launch-10
+24908285,1776533735,,,,,0.01,0.01,TM-unbound
+24908285,1776533735,100000,0,100000,0,0.01,0.01,TM-launch-1
+24908285,1776533735,1000000,0,1000000,0,0.01,0.01,TM-launch-10

@@ -1,0 +1,953 @@
+{
+  "event": "e4",
+  "tables": {
+    "blocks": {
+      "blocks": {
+        "from": 25613233,
+        "to": 25880043
+      },
+      "bytes": 526341,
+      "cache_hits": 3035,
+      "cache_misses": 0,
+      "canonical": {
+        "blocks": 8,
+        "endpoints": [
+          "rpc.mevblocker.io",
+          "mainnet.gateway.tenderly.co"
+        ],
+        "mismatches": []
+      },
+      "client_label": "public_pool",
+      "created_at": "2026-10-04T22:00:00Z",
+      "endpoints": [
+        "eth.drpc.org",
+        "mainnet.gateway.tenderly.co",
+        "rpc.mevblocker.io"
+      ],
+      "file": "blocks.jsonl",
+      "git_head": "34e33611b9a6a2dcc062a1301914a422df6c003c",
+      "git_src_dirty": true,
+      "gzip": false,
+      "labels": {
+        "calm": "daily (last block ≤ 00:00Z) for 30 days before t0's day and that day; hourly t0.ts − h·3600 for h = 1…24",
+        "grid": "every block t0-300…t0+600; every 5th to t0+7200; hourly by timestamp to t0.ts+7d (a choice, src/sources/pull/e4/config.ts E4_GRID)"
+      },
+      "notes": [
+        "anchors: {\"t0\":{\"block\":25829822,\"ts\":1787632115},\"ev4_end_t0_plus_24h\":{\"block\":25836997,\"ts\":1787718515},\"ev4s_end_t0_plus_7d\":{\"block\":25880043,\"ts\":1788236915},\"t0_minus_24h\":{\"block\":25822643,\"ts\":1787545715}}"
+      ],
+      "puller": "src/sources/pull/e4/blocks.ts",
+      "requests": {
+        "eth.drpc.org": 0,
+        "mainnet.gateway.tenderly.co": 8,
+        "rpc.mevblocker.io": 9
+      },
+      "rows": 2419,
+      "sha256": "37c2cbe8a60e02d9966c9d6f3b239c56b3229b876363daa41813aef3995b75b2",
+      "sort_key": [
+        "block"
+      ],
+      "src_entry": "src/sources/pull/run-e4.ts",
+      "src_files": 25,
+      "src_sha256": "95c5b8391ae42640b7d5b24ed2187136efe674ad31aa88b0162ba17edf5b9641"
+    },
+    "calm_history": {
+      "blocks": {
+        "from": 25613233,
+        "to": 25829522
+      },
+      "bytes": 97487,
+      "cache_hits": 1155,
+      "cache_misses": 0,
+      "canonical": {
+        "blocks": 8,
+        "endpoints": [
+          "rpc.mevblocker.io",
+          "mainnet.gateway.tenderly.co"
+        ],
+        "mismatches": []
+      },
+      "client_label": "public_pool",
+      "created_at": "2026-10-04T22:00:00Z",
+      "endpoints": [
+        "rpc.mevblocker.io"
+      ],
+      "file": "calm_history.jsonl",
+      "git_head": "34e33611b9a6a2dcc062a1301914a422df6c003c",
+      "git_src_dirty": true,
+      "gzip": false,
+      "labels": {
+        "calm_window": "30 days (bound: spec §11 calm gap averages 90 days)",
+        "usd": "LOAN_TOKEN_USD=1 (USDC/USDT at $1; assumption, src/sources/pull/morpho.ts)"
+      },
+      "notes": [
+        "*_vault = the largest MetaMorpho vault of that market at t0 (by supply in the market); *_vault_apy_since_prev = share-price growth since the previous point of the same kind, annualized over 365 d"
+      ],
+      "puller": "src/sources/pull/e4/calmE4.ts",
+      "requests": {
+        "rpc.mevblocker.io": 0
+      },
+      "rows": 55,
+      "sha256": "d402dc296215e3181609515fa152fb68567d8f9f0f0b5f5edf1287acc53126cf",
+      "sort_key": [
+        "kind",
+        "block"
+      ],
+      "src_entry": "src/sources/pull/run-e4.ts",
+      "src_files": 25,
+      "src_sha256": "95c5b8391ae42640b7d5b24ed2187136efe674ad31aa88b0162ba17edf5b9641"
+    },
+    "contracts": {
+      "blocks": {
+        "from": 25613233,
+        "to": 25880043
+      },
+      "bytes": 9306,
+      "cache_hits": 144,
+      "cache_misses": 0,
+      "canonical": {
+        "blocks": 8,
+        "endpoints": [
+          "rpc.mevblocker.io",
+          "mainnet.gateway.tenderly.co"
+        ],
+        "mismatches": []
+      },
+      "client_label": "public_pool",
+      "created_at": "2026-10-04T22:00:00Z",
+      "endpoints": [
+        "mainnet.gateway.tenderly.co",
+        "rpc.mevblocker.io"
+      ],
+      "file": "contracts.jsonl",
+      "git_head": "34e33611b9a6a2dcc062a1301914a422df6c003c",
+      "git_src_dirty": true,
+      "gzip": false,
+      "labels": {},
+      "notes": [
+        "eth_getCode non-empty + one identity read checked against the address kit (spec §5) at each block; the router check is code + the market factory's fee override for it"
+      ],
+      "puller": "src/sources/pull/e4/context.ts",
+      "requests": {
+        "mainnet.gateway.tenderly.co": 0,
+        "rpc.mevblocker.io": 0
+      },
+      "rows": 42,
+      "sha256": "cee24464e793bdaec824e3c62178557fd844b13d869782b9ad4358766ecdc6f1",
+      "sort_key": [
+        "role",
+        "block"
+      ],
+      "src_entry": "src/sources/pull/run-e4.ts",
+      "src_files": 25,
+      "src_sha256": "95c5b8391ae42640b7d5b24ed2187136efe674ad31aa88b0162ba17edf5b9641"
+    },
+    "crosscheck": {
+      "blocks": {
+        "from": 25613233,
+        "to": 25880043
+      },
+      "bytes": 11895,
+      "cache_hits": 627,
+      "cache_misses": 0,
+      "canonical": {
+        "blocks": 8,
+        "endpoints": [
+          "rpc.mevblocker.io",
+          "mainnet.gateway.tenderly.co"
+        ],
+        "mismatches": []
+      },
+      "client_label": "public_pool",
+      "created_at": "2026-10-04T22:00:00Z",
+      "endpoints": [
+        "eth.drpc.org",
+        "mainnet.gateway.tenderly.co",
+        "rpc.mevblocker.io"
+      ],
+      "file": "crosscheck.jsonl",
+      "git_head": "34e33611b9a6a2dcc062a1301914a422df6c003c",
+      "git_src_dirty": true,
+      "gzip": false,
+      "labels": {
+        "sample": "30 eth_call values, seeded PRNG 6221284, stratified by kind; plus one getLogs re-read of the flow window"
+      },
+      "notes": [],
+      "puller": "src/sources/pull/e4/crosscheck.ts",
+      "requests": {
+        "eth.drpc.org": 0,
+        "mainnet.gateway.tenderly.co": 2,
+        "rpc.mevblocker.io": 30
+      },
+      "rows": 31,
+      "sha256": "2abee42561894b38a664ccf3655b37c3bc33a25efc121493c1c5bae89803014e",
+      "sort_key": [
+        "check_id"
+      ],
+      "src_entry": "src/sources/pull/run-e4.ts",
+      "src_files": 25,
+      "src_sha256": "95c5b8391ae42640b7d5b24ed2187136efe674ad31aa88b0162ba17edf5b9641"
+    },
+    "curve_state": {
+      "blocks": {
+        "from": 25829522,
+        "to": 25880043
+      },
+      "bytes": 441971,
+      "cache_hits": 6675,
+      "cache_misses": 0,
+      "canonical": {
+        "blocks": 8,
+        "endpoints": [
+          "rpc.mevblocker.io",
+          "mainnet.gateway.tenderly.co"
+        ],
+        "mismatches": []
+      },
+      "client_label": "public_pool",
+      "created_at": "2026-10-04T22:00:00Z",
+      "endpoints": [
+        "eth.drpc.org",
+        "mainnet.gateway.tenderly.co",
+        "rpc.mevblocker.io"
+      ],
+      "file": "curve_state.jsonl",
+      "git_head": "34e33611b9a6a2dcc062a1301914a422df6c003c",
+      "git_src_dirty": true,
+      "gzip": false,
+      "labels": {
+        "grid": "every 25th block in [t0 − 300, t0 + 7,200] plus the hourly grid blocks (a choice, E4_CURVE_STEP)"
+      },
+      "notes": [
+        "reusd_nav_usdc = stored_rates[0] / 1e18 (the pool's rate oracle; equals SY-reUSD.exchangeRate); reusd_px_usdc_ema = NAV / price_oracle(0); see src/sources/pull/e4/curveE4.ts for the NAV source note"
+      ],
+      "puller": "src/sources/pull/e4/curveE4.ts",
+      "requests": {
+        "eth.drpc.org": 0,
+        "mainnet.gateway.tenderly.co": 0,
+        "rpc.mevblocker.io": 0
+      },
+      "rows": 445,
+      "sha256": "8419633071ac6796102286b9ed3fd8e9c98c924b89ed9052756b37ac643b48ab",
+      "sort_key": [
+        "block"
+      ],
+      "src_entry": "src/sources/pull/run-e4.ts",
+      "src_files": 25,
+      "src_sha256": "95c5b8391ae42640b7d5b24ed2187136efe674ad31aa88b0162ba17edf5b9641"
+    },
+    "flows": {
+      "blocks": {
+        "from": 25822622,
+        "to": 25837022
+      },
+      "bytes": 803801,
+      "cache_hits": 872,
+      "cache_misses": 0,
+      "canonical": {
+        "blocks": 8,
+        "endpoints": [
+          "rpc.mevblocker.io",
+          "mainnet.gateway.tenderly.co"
+        ],
+        "mismatches": []
+      },
+      "client_label": "public_pool",
+      "created_at": "2026-10-04T22:00:00Z",
+      "endpoints": [
+        "eth.drpc.org",
+        "mainnet.gateway.tenderly.co",
+        "rpc.mevblocker.io"
+      ],
+      "file": "flows.jsonl",
+      "git_head": "34e33611b9a6a2dcc062a1301914a422df6c003c",
+      "git_src_dirty": true,
+      "gzip": false,
+      "labels": {
+        "owner_kind": "from the t0 supplier and vault scan (market_suppliers_t0, metamorpho_vaults_t0); other_or_unknown otherwise; owner_address only for vaults / adapters",
+        "wallet_hash": "wallet_hash salt: dev (DEV_SALT: NOT private; set RCD_SALT before publishing)"
+      },
+      "notes": [
+        "assets_units: loan-token units for supply / withdraw / borrow / repay, collateral (PT) units for supply_collateral / withdraw_collateral"
+      ],
+      "puller": "src/sources/pull/e4/morphoE4.ts",
+      "requests": {
+        "eth.drpc.org": 0,
+        "mainnet.gateway.tenderly.co": 0,
+        "rpc.mevblocker.io": 0
+      },
+      "rows": 1192,
+      "sha256": "a3f51a418b4051bbae3b022a7797f07c6baf66a92bb244568d0fe094d52f9121",
+      "sort_key": [
+        "block",
+        "log_index"
+      ],
+      "src_entry": "src/sources/pull/run-e4.ts",
+      "src_files": 25,
+      "src_sha256": "95c5b8391ae42640b7d5b24ed2187136efe674ad31aa88b0162ba17edf5b9641"
+    },
+    "liquidations": {
+      "blocks": {
+        "from": 25822622,
+        "to": 25837022
+      },
+      "bytes": 25734,
+      "cache_hits": 872,
+      "cache_misses": 0,
+      "canonical": {
+        "blocks": 8,
+        "endpoints": [
+          "rpc.mevblocker.io",
+          "mainnet.gateway.tenderly.co"
+        ],
+        "mismatches": []
+      },
+      "client_label": "public_pool",
+      "created_at": "2026-10-04T22:00:00Z",
+      "endpoints": [
+        "eth.drpc.org",
+        "mainnet.gateway.tenderly.co",
+        "rpc.mevblocker.io"
+      ],
+      "file": "liquidations.jsonl",
+      "git_head": "34e33611b9a6a2dcc062a1301914a422df6c003c",
+      "git_src_dirty": true,
+      "gzip": false,
+      "labels": {
+        "usd": "LOAN_TOKEN_USD=1 (USDC/USDT at $1; assumption, src/sources/pull/morpho.ts)",
+        "wallet_hash": "wallet_hash salt: dev (DEV_SALT: NOT private; set RCD_SALT before publishing)"
+      },
+      "notes": [
+        "oracle_price_raw = oracle.price() at the liquidation block (the oracle reads a TWAP fixed within a block); lif_implied = seized · oracle px / repaid; lif_code = min(1.15, 1/(1 − 0.3·(1 − lltv))) (Morpho.sol:366-369)"
+      ],
+      "puller": "src/sources/pull/e4/morphoE4.ts",
+      "requests": {
+        "eth.drpc.org": 0,
+        "mainnet.gateway.tenderly.co": 0,
+        "rpc.mevblocker.io": 0
+      },
+      "rows": 33,
+      "sha256": "ea6c7fe5750f3e92d7f02076dfa7fb9e3920aa7d0fff53b19f747f3bda34a62e",
+      "sort_key": [
+        "block",
+        "log_index"
+      ],
+      "src_entry": "src/sources/pull/run-e4.ts",
+      "src_files": 25,
+      "src_sha256": "95c5b8391ae42640b7d5b24ed2187136efe674ad31aa88b0162ba17edf5b9641"
+    },
+    "market_state": {
+      "blocks": {
+        "from": 25829522,
+        "to": 25880043
+      },
+      "bytes": 6055750,
+      "cache_hits": 16555,
+      "cache_misses": 0,
+      "canonical": {
+        "blocks": 8,
+        "endpoints": [
+          "rpc.mevblocker.io",
+          "mainnet.gateway.tenderly.co"
+        ],
+        "mismatches": []
+      },
+      "client_label": "public_pool",
+      "created_at": "2026-10-04T22:00:00Z",
+      "endpoints": [
+        "eth.drpc.org",
+        "rpc.mevblocker.io"
+      ],
+      "file": "market_state.jsonl.gz",
+      "git_head": "34e33611b9a6a2dcc062a1301914a422df6c003c",
+      "git_src_dirty": true,
+      "gzip": true,
+      "labels": {
+        "rates": "borrow_rate = AdaptiveCurveIrm.borrowRateView × 365 d (APR; average since market.lastUpdate); supply_rate = borrow_rate · utilization · (1 − fee)",
+        "supply_borrow_basis": "supply / borrow / utilization from market() as stored (no accrual since lastUpdate); *_accrued via MorphoBalancesLib; available_liq is accrual-invariant",
+        "usd": "LOAN_TOKEN_USD=1 (USDC/USDT at $1; assumption, src/sources/pull/morpho.ts)"
+      },
+      "notes": [],
+      "puller": "src/sources/pull/e4/morphoE4.ts",
+      "requests": {
+        "eth.drpc.org": 0,
+        "rpc.mevblocker.io": 0
+      },
+      "rows": 4730,
+      "sha256": "180dc937ace9cf3b24709e2ea6a6fc0d34dc735a7500ddc096442256c17b7237",
+      "sort_key": [
+        "venue_id",
+        "block"
+      ],
+      "src_entry": "src/sources/pull/run-e4.ts",
+      "src_files": 25,
+      "src_sha256": "95c5b8391ae42640b7d5b24ed2187136efe674ad31aa88b0162ba17edf5b9641"
+    },
+    "market_suppliers_t0": {
+      "blocks": {
+        "from": 25325379,
+        "to": 25829822
+      },
+      "bytes": 32657,
+      "cache_hits": 1887,
+      "cache_misses": 0,
+      "canonical": {
+        "blocks": 8,
+        "endpoints": [
+          "rpc.mevblocker.io",
+          "mainnet.gateway.tenderly.co"
+        ],
+        "mismatches": []
+      },
+      "client_label": "public_pool",
+      "created_at": "2026-10-04T22:00:00Z",
+      "endpoints": [
+        "mainnet.gateway.tenderly.co",
+        "rpc.mevblocker.io"
+      ],
+      "file": "market_suppliers_t0.jsonl",
+      "git_head": "34e33611b9a6a2dcc062a1301914a422df6c003c",
+      "git_src_dirty": true,
+      "gzip": false,
+      "labels": {
+        "wallet_hash": "wallet_hash salt: dev (DEV_SALT: NOT private; set RCD_SALT before publishing)"
+      },
+      "notes": [
+        "usdc: sharesComplete=true; vault_v2=checked; supply_assets_basis: market totals at lastUpdate (interest since then not accrued)",
+        "usdt: sharesComplete=true; vault_v2=checked; supply_assets_basis: market totals at lastUpdate (interest since then not accrued)"
+      ],
+      "puller": "src/sources/pull/e4/vaultsE4.ts",
+      "requests": {
+        "mainnet.gateway.tenderly.co": 0,
+        "rpc.mevblocker.io": 20
+      },
+      "rows": 102,
+      "sha256": "2b91ce93c5d2a872f87d6cad823ef664fa69927f3d9ff58630776547e02c661c",
+      "sort_key": [
+        "market",
+        "address_hash"
+      ],
+      "src_entry": "src/sources/pull/run-e4.ts",
+      "src_files": 25,
+      "src_sha256": "95c5b8391ae42640b7d5b24ed2187136efe674ad31aa88b0162ba17edf5b9641"
+    },
+    "metamorpho_largest_state": {
+      "blocks": {
+        "from": 25829522,
+        "to": 25830422
+      },
+      "bytes": 8337755,
+      "cache_hits": 88260,
+      "cache_misses": 0,
+      "canonical": {
+        "blocks": 8,
+        "endpoints": [
+          "rpc.mevblocker.io",
+          "mainnet.gateway.tenderly.co"
+        ],
+        "mismatches": []
+      },
+      "client_label": "public_pool",
+      "created_at": "2026-10-04T22:00:00Z",
+      "endpoints": [
+        "eth.drpc.org",
+        "mainnet.gateway.tenderly.co",
+        "rpc.mevblocker.io"
+      ],
+      "file": "metamorpho_largest_state.jsonl.gz",
+      "git_head": "34e33611b9a6a2dcc062a1301914a422df6c003c",
+      "git_src_dirty": true,
+      "gzip": true,
+      "labels": {
+        "supply_assets_basis": "toAssetsDown at market totals as stored (no accrual since lastUpdate)",
+        "usd": "LOAN_TOKEN_USD=1 (USDC/USDT at $1; assumption, src/sources/pull/morpho.ts)",
+        "walk_basis": "stored market totals, not accrued: under-states maxWithdraw by at most the accrual gap (totalAssets − Σ stored supply − lostAssets); here accrual gap = total_assets_raw − market_assets_raw − (lost_assets_raw ?? 0)"
+      },
+      "notes": [
+        "largest vault per market by supply in that market at t0: {\"usdc\":\"0xbeefff209270748ddd194831b3fa287a5386f5bc\",\"usdt\":\"0xa0804346780b4c2e3be118ac957d1db82f9d7484\"}",
+        "available_liq = walk_liquidity = Σ_i min(supply_i, market_i available) over the withdraw queue (§6.2); walk_before_e4 = the same sum over the queue entries ahead of the E4 market",
+        "SetWithdrawQueue logs in the window: {\"0xbeefff209270748ddd194831b3fa287a5386f5bc\":[{\"block\":25830047,\"logIndex\":418},{\"block\":25830299,\"logIndex\":330}],\"0xa0804346780b4c2e3be118ac957d1db82f9d7484\":[{\"block\":25830060,\"logIndex\":430},{\"block\":25830306,\"logIndex\":1280}]}"
+      ],
+      "puller": "src/sources/pull/e4/vaultsE4.ts",
+      "requests": {
+        "eth.drpc.org": 0,
+        "mainnet.gateway.tenderly.co": 0,
+        "rpc.mevblocker.io": 3
+      },
+      "rows": 1802,
+      "sha256": "17bb23c956139be65b014c2425b8259bbe2d0bebed6049807c5ad5efd904c47b",
+      "sort_key": [
+        "market",
+        "block"
+      ],
+      "src_entry": "src/sources/pull/run-e4.ts",
+      "src_files": 25,
+      "src_sha256": "95c5b8391ae42640b7d5b24ed2187136efe674ad31aa88b0162ba17edf5b9641"
+    },
+    "metamorpho_vaults_t0": {
+      "blocks": {
+        "from": 25829822,
+        "to": 25829822
+      },
+      "bytes": 17879,
+      "cache_hits": 1887,
+      "cache_misses": 0,
+      "canonical": {
+        "blocks": 8,
+        "endpoints": [
+          "rpc.mevblocker.io",
+          "mainnet.gateway.tenderly.co"
+        ],
+        "mismatches": []
+      },
+      "client_label": "public_pool",
+      "created_at": "2026-10-04T22:00:00Z",
+      "endpoints": [
+        "mainnet.gateway.tenderly.co",
+        "rpc.mevblocker.io"
+      ],
+      "file": "metamorpho_vaults_t0.jsonl",
+      "git_head": "34e33611b9a6a2dcc062a1301914a422df6c003c",
+      "git_src_dirty": true,
+      "gzip": false,
+      "labels": {
+        "supply_assets_basis": "market totals at lastUpdate (interest since then not accrued; accrual_gap_raw = totalAssets − Σ market supply − lostAssets)",
+        "walk_basis": "stored market totals, not accrued: under-states maxWithdraw by at most the accrual gap (totalAssets − Σ stored supply − lostAssets)"
+      },
+      "notes": [
+        "usdc: supply_assets_basis: market totals at lastUpdate (interest since then not accrued)",
+        "usdt: supply_assets_basis: market totals at lastUpdate (interest since then not accrued)",
+        "walk_liquidity = Σ over the withdraw queue of min(vault supply_i, market_i supply − borrow) (spec §6.2 \"Vault, queue walk\")"
+      ],
+      "puller": "src/sources/pull/e4/vaultsE4.ts",
+      "requests": {
+        "mainnet.gateway.tenderly.co": 0,
+        "rpc.mevblocker.io": 20
+      },
+      "rows": 7,
+      "sha256": "686468ff66761494e4f1aee7ec2cbcca9d1b28b89dd84d3d4d96427ba670fa8b",
+      "sort_key": [
+        "market",
+        "rank"
+      ],
+      "src_entry": "src/sources/pull/run-e4.ts",
+      "src_files": 25,
+      "src_sha256": "95c5b8391ae42640b7d5b24ed2187136efe674ad31aa88b0162ba17edf5b9641"
+    },
+    "morpho_markets": {
+      "blocks": {
+        "from": 25325379,
+        "to": 25829822
+      },
+      "bytes": 2410,
+      "cache_hits": 144,
+      "cache_misses": 0,
+      "canonical": {
+        "blocks": 8,
+        "endpoints": [
+          "rpc.mevblocker.io",
+          "mainnet.gateway.tenderly.co"
+        ],
+        "mismatches": []
+      },
+      "client_label": "public_pool",
+      "created_at": "2026-10-04T22:00:00Z",
+      "endpoints": [
+        "mainnet.gateway.tenderly.co",
+        "rpc.mevblocker.io"
+      ],
+      "file": "morpho_markets.jsonl",
+      "git_head": "34e33611b9a6a2dcc062a1301914a422df6c003c",
+      "git_src_dirty": true,
+      "gzip": false,
+      "labels": {},
+      "notes": [],
+      "puller": "src/sources/pull/e4/context.ts",
+      "requests": {
+        "mainnet.gateway.tenderly.co": 0,
+        "rpc.mevblocker.io": 0
+      },
+      "rows": 2,
+      "sha256": "90f53fadac3a09ac66d41995b373cf23a10e549f390ea57df68efb0804463999",
+      "sort_key": [
+        "market"
+      ],
+      "src_entry": "src/sources/pull/run-e4.ts",
+      "src_files": 25,
+      "src_sha256": "95c5b8391ae42640b7d5b24ed2187136efe674ad31aa88b0162ba17edf5b9641"
+    },
+    "oracle": {
+      "blocks": {
+        "from": 25829522,
+        "to": 25880043
+      },
+      "bytes": 465545,
+      "cache_hits": 16555,
+      "cache_misses": 0,
+      "canonical": {
+        "blocks": 8,
+        "endpoints": [
+          "rpc.mevblocker.io",
+          "mainnet.gateway.tenderly.co"
+        ],
+        "mismatches": []
+      },
+      "client_label": "public_pool",
+      "created_at": "2026-10-04T22:00:00Z",
+      "endpoints": [
+        "eth.drpc.org",
+        "rpc.mevblocker.io"
+      ],
+      "file": "oracle.jsonl",
+      "git_head": "34e33611b9a6a2dcc062a1301914a422df6c003c",
+      "git_src_dirty": true,
+      "gzip": false,
+      "labels": {},
+      "notes": [
+        "Morpho oracle 0x217d6ddcdb95112c51657f6270e8c079cfdb51f0 (MorphoChainlinkOracleV2-style; BASE_FEED_1 0x77ee147391eac11c92817e771860ff4aad265d89 \"Ojo PT Feed Pendle Chainlink-compatible Oracle\", SCALE_FACTOR 1000000000000000000); price = loan units per collateral unit"
+      ],
+      "puller": "src/sources/pull/e4/morphoE4.ts",
+      "requests": {
+        "eth.drpc.org": 0,
+        "rpc.mevblocker.io": 0
+      },
+      "rows": 2365,
+      "sha256": "4f06f22a97e64bba0b08d19873e85df999944798c5094b4463090ea84fb1fe74",
+      "sort_key": [
+        "block"
+      ],
+      "src_entry": "src/sources/pull/run-e4.ts",
+      "src_files": 25,
+      "src_sha256": "95c5b8391ae42640b7d5b24ed2187136efe674ad31aa88b0162ba17edf5b9641"
+    },
+    "pendle_implied_rate": {
+      "blocks": {
+        "from": 25280475,
+        "to": 25880043
+      },
+      "bytes": 701371,
+      "cache_hits": 1,
+      "cache_misses": 0,
+      "canonical": {
+        "blocks": 8,
+        "endpoints": [
+          "rpc.mevblocker.io",
+          "mainnet.gateway.tenderly.co"
+        ],
+        "mismatches": []
+      },
+      "client_label": "public_pool",
+      "created_at": "2026-10-04T22:00:00Z",
+      "endpoints": [
+        "mainnet.gateway.tenderly.co"
+      ],
+      "file": "pendle_implied_rate.jsonl",
+      "git_head": "34e33611b9a6a2dcc062a1301914a422df6c003c",
+      "git_src_dirty": true,
+      "gzip": false,
+      "labels": {},
+      "notes": [
+        "every UpdateImpliedRate since the market's deployment (spec §5 E4 \"Pendle UpdateImpliedRate history since market creation\")"
+      ],
+      "puller": "src/sources/pull/e4/pendleE4.ts",
+      "requests": {
+        "mainnet.gateway.tenderly.co": 0
+      },
+      "rows": 5871,
+      "sha256": "6fe62c6045761e073daadb741fc48465765a6b5e616e3020cdf3d8ff6d9457ed",
+      "sort_key": [
+        "block",
+        "log_index"
+      ],
+      "src_entry": "src/sources/pull/run-e4.ts",
+      "src_files": 25,
+      "src_sha256": "95c5b8391ae42640b7d5b24ed2187136efe674ad31aa88b0162ba17edf5b9641"
+    },
+    "pendle_market": {
+      "blocks": {
+        "from": 25280475,
+        "to": 25829822
+      },
+      "bytes": 1068,
+      "cache_hits": 144,
+      "cache_misses": 0,
+      "canonical": {
+        "blocks": 8,
+        "endpoints": [
+          "rpc.mevblocker.io",
+          "mainnet.gateway.tenderly.co"
+        ],
+        "mismatches": []
+      },
+      "client_label": "public_pool",
+      "created_at": "2026-10-04T22:00:00Z",
+      "endpoints": [
+        "mainnet.gateway.tenderly.co",
+        "rpc.mevblocker.io"
+      ],
+      "file": "pendle_market.jsonl",
+      "git_head": "34e33611b9a6a2dcc062a1301914a422df6c003c",
+      "git_src_dirty": true,
+      "gzip": false,
+      "labels": {},
+      "notes": [
+        "scalarRoot and initialAnchor are internal immutables of PendleMarketV7 (:56-57); their source is the factory's CreateNewMarket log at the market's deployment block (found by eth_getCode binary search)"
+      ],
+      "puller": "src/sources/pull/e4/pendleE4.ts",
+      "requests": {
+        "mainnet.gateway.tenderly.co": 0,
+        "rpc.mevblocker.io": 0
+      },
+      "rows": 1,
+      "sha256": "8ecb49ab6a45e34de998611aabfd72e42978d308fbf55c3701a02818ea9af47b",
+      "sort_key": [
+        "market"
+      ],
+      "src_entry": "src/sources/pull/run-e4.ts",
+      "src_files": 25,
+      "src_sha256": "95c5b8391ae42640b7d5b24ed2187136efe674ad31aa88b0162ba17edf5b9641"
+    },
+    "pendle_state": {
+      "blocks": {
+        "from": 25829522,
+        "to": 25880043
+      },
+      "bytes": 3784086,
+      "cache_hits": 16555,
+      "cache_misses": 0,
+      "canonical": {
+        "blocks": 8,
+        "endpoints": [
+          "rpc.mevblocker.io",
+          "mainnet.gateway.tenderly.co"
+        ],
+        "mismatches": []
+      },
+      "client_label": "public_pool",
+      "created_at": "2026-10-04T22:00:00Z",
+      "endpoints": [
+        "rpc.mevblocker.io"
+      ],
+      "file": "pendle_state.jsonl.gz",
+      "git_head": "34e33611b9a6a2dcc062a1301914a422df6c003c",
+      "git_src_dirty": true,
+      "gzip": true,
+      "labels": {
+        "pt_asset_usd": "PT_ASSET_USD=1 (the SY asset, 0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48, at $1; assumption, src/sources/pull/pendle.ts)"
+      },
+      "notes": [
+        "pt_px_* = e^{−ln·τ} in SY-asset units per PT (τ = (expiry − ts)/365 d); TWAPs from observe([w, 0]) at the block; asset_per_sy uses YT.pyIndexCurrent (the market's swap index)"
+      ],
+      "puller": "src/sources/pull/e4/pendleE4.ts",
+      "requests": {
+        "rpc.mevblocker.io": 0
+      },
+      "rows": 2365,
+      "sha256": "bafce0297d7f812ecb90ec7ccd308c2bcc23f5b280922d9491e7e36136046a89",
+      "sort_key": [
+        "block"
+      ],
+      "src_entry": "src/sources/pull/run-e4.ts",
+      "src_files": 25,
+      "src_sha256": "95c5b8391ae42640b7d5b24ed2187136efe674ad31aa88b0162ba17edf5b9641"
+    },
+    "pendle_swaps": {
+      "blocks": {
+        "from": 25822622,
+        "to": 25837022
+      },
+      "bytes": 405577,
+      "cache_hits": 504,
+      "cache_misses": 0,
+      "canonical": {
+        "blocks": 8,
+        "endpoints": [
+          "rpc.mevblocker.io",
+          "mainnet.gateway.tenderly.co"
+        ],
+        "mismatches": []
+      },
+      "client_label": "public_pool",
+      "created_at": "2026-10-04T22:00:00Z",
+      "endpoints": [
+        "eth.drpc.org",
+        "mainnet.gateway.tenderly.co",
+        "rpc.mevblocker.io"
+      ],
+      "file": "pendle_swaps.jsonl",
+      "git_head": "34e33611b9a6a2dcc062a1301914a422df6c003c",
+      "git_src_dirty": true,
+      "gzip": false,
+      "labels": {
+        "wallet_hash": "wallet_hash salt: dev (DEV_SALT: NOT private; set RCD_SALT before publishing)"
+      },
+      "notes": [
+        "Swap, Mint and Burn of the market (every reserve change; §6.2 swap replay); *_to_market = signed change of totalPt / totalSy (MarketMathCore.sol:266-267)"
+      ],
+      "puller": "src/sources/pull/e4/pendleE4.ts",
+      "requests": {
+        "eth.drpc.org": 0,
+        "mainnet.gateway.tenderly.co": 0,
+        "rpc.mevblocker.io": 0
+      },
+      "rows": 655,
+      "sha256": "954c6bc244e72daa7d08bf95d29d29a1bf9266246767be78c61fccecc77d846a",
+      "sort_key": [
+        "block",
+        "log_index"
+      ],
+      "src_entry": "src/sources/pull/run-e4.ts",
+      "src_files": 25,
+      "src_sha256": "95c5b8391ae42640b7d5b24ed2187136efe674ad31aa88b0162ba17edf5b9641"
+    },
+    "position_episodes": {
+      "blocks": {
+        "from": 25325379,
+        "to": 25829822
+      },
+      "bytes": 79292,
+      "cache_hits": 627,
+      "cache_misses": 0,
+      "canonical": {
+        "blocks": 8,
+        "endpoints": [
+          "rpc.mevblocker.io",
+          "mainnet.gateway.tenderly.co"
+        ],
+        "mismatches": []
+      },
+      "client_label": "public_pool",
+      "created_at": "2026-10-04T22:00:00Z",
+      "endpoints": [
+        "eth.drpc.org",
+        "mainnet.gateway.tenderly.co",
+        "rpc.mevblocker.io"
+      ],
+      "file": "position_episodes.jsonl",
+      "git_head": "34e33611b9a6a2dcc062a1301914a422df6c003c",
+      "git_src_dirty": true,
+      "gzip": false,
+      "labels": {
+        "wallet_hash": "wallet_hash salt: dev (DEV_SALT: NOT private; set RCD_SALT before publishing)"
+      },
+      "notes": [
+        "an episode opens when a user's borrowShares go 0 → > 0 and closes when they return to 0 (Borrow +shares, Repay −shares, Liquidate −(repaidShares + badDebtShares)); spec §11 step 3 holding_days = close_ts − open_ts of closed episodes",
+        "the markets were created < 365 days before t0, so every closed episode since creation is in the spec's 365-day window"
+      ],
+      "puller": "src/sources/pull/e4/morphoE4.ts",
+      "requests": {
+        "eth.drpc.org": 0,
+        "mainnet.gateway.tenderly.co": 0,
+        "rpc.mevblocker.io": 0
+      },
+      "rows": 283,
+      "sha256": "08125c6b7cbffa7990b8984436899a64466e8d96133aa74574e1b715b719a87d",
+      "sort_key": [
+        "market",
+        "wallet_hash",
+        "open_block"
+      ],
+      "src_entry": "src/sources/pull/run-e4.ts",
+      "src_files": 25,
+      "src_sha256": "95c5b8391ae42640b7d5b24ed2187136efe674ad31aa88b0162ba17edf5b9641"
+    },
+    "positions_t0": {
+      "blocks": {
+        "from": 25325379,
+        "to": 25829822
+      },
+      "bytes": 198095,
+      "cache_hits": 627,
+      "cache_misses": 0,
+      "canonical": {
+        "blocks": 8,
+        "endpoints": [
+          "rpc.mevblocker.io",
+          "mainnet.gateway.tenderly.co"
+        ],
+        "mismatches": []
+      },
+      "client_label": "public_pool",
+      "created_at": "2026-10-04T22:00:00Z",
+      "endpoints": [
+        "eth.drpc.org",
+        "mainnet.gateway.tenderly.co",
+        "rpc.mevblocker.io"
+      ],
+      "file": "positions_t0.jsonl",
+      "git_head": "34e33611b9a6a2dcc062a1301914a422df6c003c",
+      "git_src_dirty": true,
+      "gzip": false,
+      "labels": {
+        "looper_size": "is_looper_size = size_usd ≥ 1000 (spec §11 step 3)",
+        "usd": "LOAN_TOKEN_USD=1 (USDC/USDT at $1; assumption, src/sources/pull/morpho.ts)",
+        "wallet_hash": "wallet_hash salt: dev (DEV_SALT: NOT private; set RCD_SALT before publishing)"
+      },
+      "notes": [
+        "debt = toAssetsUp(borrowShares) at totals accrued to t0.ts (MorphoBalancesLib.expectedMarketBalances, IRM borrowRateView at t0); *_stored use market() as stored",
+        "ltv = debt / (collateral · oracle price / 1e36) (Morpho.sol:527-537); open_ts = the Borrow that opened the current episode (share replay from logs since market creation)",
+        "cluster_id = unclustered: clustering is a build step (src/sources/clusters.ts)"
+      ],
+      "puller": "src/sources/pull/e4/morphoE4.ts",
+      "requests": {
+        "eth.drpc.org": 0,
+        "mainnet.gateway.tenderly.co": 0,
+        "rpc.mevblocker.io": 0
+      },
+      "rows": 193,
+      "sha256": "c0abc1ed0f3b3ee5b3d7efce7be57bd27d1c6635d6659dc54cdd995125432ad7",
+      "sort_key": [
+        "position_key"
+      ],
+      "src_entry": "src/sources/pull/run-e4.ts",
+      "src_files": 25,
+      "src_sha256": "95c5b8391ae42640b7d5b24ed2187136efe674ad31aa88b0162ba17edf5b9641"
+    },
+    "positions_t0_checks": {
+      "blocks": {
+        "from": 25829822,
+        "to": 25829822
+      },
+      "bytes": 1215,
+      "cache_hits": 627,
+      "cache_misses": 0,
+      "canonical": {
+        "blocks": 8,
+        "endpoints": [
+          "rpc.mevblocker.io",
+          "mainnet.gateway.tenderly.co"
+        ],
+        "mismatches": []
+      },
+      "client_label": "public_pool",
+      "created_at": "2026-10-04T22:00:00Z",
+      "endpoints": [
+        "eth.drpc.org",
+        "mainnet.gateway.tenderly.co",
+        "rpc.mevblocker.io"
+      ],
+      "file": "positions_t0_checks.jsonl",
+      "git_head": "34e33611b9a6a2dcc062a1301914a422df6c003c",
+      "git_src_dirty": true,
+      "gzip": false,
+      "labels": {},
+      "notes": [
+        "MQ-7: total_borrow_* = market(id).totalBorrowAssets at t0 (stored, and accrued to t0.ts); Σ over borrowers of toAssetsUp(shares) exceeds it by at most one unit per borrower (rounding up)"
+      ],
+      "puller": "src/sources/pull/e4/morphoE4.ts",
+      "requests": {
+        "eth.drpc.org": 0,
+        "mainnet.gateway.tenderly.co": 0,
+        "rpc.mevblocker.io": 0
+      },
+      "rows": 2,
+      "sha256": "d592a8f51573d6a0ffb8b521fd1b2dccb0a8deb771b284fb413d72e02ab35434",
+      "sort_key": [
+        "market"
+      ],
+      "src_entry": "src/sources/pull/run-e4.ts",
+      "src_files": 25,
+      "src_sha256": "95c5b8391ae42640b7d5b24ed2187136efe674ad31aa88b0162ba17edf5b9641"
+    }
+  },
+  "version": 1
+}

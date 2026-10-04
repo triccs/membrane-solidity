@@ -254,3 +254,27 @@ test('onExternalCommit fires only for committed external withdrawals (not probes
   v.commit();
   assert.deepEqual(seen, [[4, 300]]);
 });
+
+test('audit 0.2.0 R1: a sub-unit USDC residue is not a delivery — the engine bans, as the contract would', () => {
+  // The vault's idle USDC holds a float residue (3.6e-12, the 10x-last case after the clones drained it) and the DV is
+  // liquid only in CDT. On chain the residue is 0 USDC units: nothing converts, delta = 0, the vault is banned (§3.4).
+  const v = vault('master', { owners: [{ owner: 'a', principalUsd: 1000 }], dvIdle: 0, dvCdt: 50, pos: 950, ext: frozen, cvIdle: 3.6e-12 });
+  const p = v.pull(9, 'a', 47.5);
+  assert.equal(p.delivered, 0);
+  assert.equal(p.transmuterFee, 0);
+  v.rollback();
+  const cfg = makeConfig({ windowClass: 'no_delay', M: 0.96, returnLeg: 'master', tm: 'TM-unbound', kFirstS: 0, kExpS: 0 });
+  const st = initEngineState({ owner: 'a', collateralUnits: 100_000, debtUsd: 97_000, deployedUsd: 1000 }, ['cv']);
+  const o = liquidateCall(st, { block: 9, ts: 900, collateralPx: 1, marketPx: 1 }, cfg, [v], constantSale(0));
+  assert.equal(o.venues[0].ban, 'zero_delta');
+  assert.equal(o.recallPulled, 0);
+  assert.equal(st.bans.get('cv'), 900 + 86_400);
+});
+
+test('audit 0.2.0 R1: a float-noise remainder strands no DV CDT (USDC moves in whole units)', () => {
+  // The DV pays the whole ask from USDC idle up to 1e-13 of noise: the CDT-buffer fallback must not strand that noise.
+  const v = vault('master', { owners: [{ owner: 'a', principalUsd: 1000 }], dvIdle: 500 - 1e-13, dvCdt: 50, pos: 450, ext: frozen });
+  const p = v.pull(9, 'a', 500);
+  assert.equal(p.strandedCdt, 0);
+  close(p.converted, 500, 1e-9);
+});

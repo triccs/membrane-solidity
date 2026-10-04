@@ -4,20 +4,22 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { PositionRow } from '../src/schema.ts';
 import {
-  clusterKey, clusterPositions, holdingDays, isLooper, looperReject, ltvBand, medianHoldingDays, sizeBand, UNCLUSTERED,
-  type PositionWithVenue,
+  asPositionRow, clusterKey, clusterPositions, holdingDays, isLooper, looperReject, ltvBand, medianHoldingDays, sizeBand,
+  UNCLUSTERED, type PositionWithVenue,
 } from '../src/sources/clusters.ts';
 import { loadWamiaForkPositions, wamiaPositionRows } from '../src/sources/wamia.ts';
 import { EVENTS } from '../src/sources/events.ts';
 
 function row(o: Partial<PositionRow> & { k: string }): PositionRow {
   return {
-    position_key: o.k, event_id: o.event_id ?? 'EV-3', protocol: o.protocol ?? 'aave', chain_id: 1, wallet_hash: o.k,
+    position_key: o.k, event_id: o.event_id ?? 'EV-3', protocol: o.protocol ?? 'aave', chain_id: 1,
+    venue_id: o.venue_id ?? 'aave-v3:1:usdc', wallet_hash: o.k,
     collateral: o.collateral ?? 'sUSDe', debt_asset: o.debt_asset ?? 'USDC', ltv: o.ltv ?? 0.9, lltv_or_lt: o.lltv_or_lt ?? 0.95,
     size_usd: o.size_usd ?? 50_000, deployed_usd: null, cluster_id: UNCLUSTERED, open_ts: o.open_ts ?? null, close_ts: o.close_ts ?? null,
   };
 }
-const pv = (r: PositionRow, venue = 'aave-v3:1:usdc'): PositionWithVenue => ({ row: r, venue_id: venue });
+/** A row on `venue` (PositionRow.venue_id carries the venue; the cluster key reads it). */
+const pv = (r: PositionRow, venue = 'aave-v3:1:usdc'): PositionRow => ({ ...r, venue_id: venue });
 
 test('looper filter: USD-yielding collateral (incl. PT-*), USD debt, debt ≥ $1,000', () => {
   assert.ok(isLooper(row({ k: 'a' })));
@@ -76,11 +78,22 @@ test('clusters with fewer than 3 positions merge into (event, protocol, collater
   assert.equal(other.sourceKeys.length, 3);
   const big = r.clusters.find((c) => !c.merged)!;
   assert.equal(big.n, 3);
-  assert.equal(r.venues.length, r.rows.length);
+  assert.equal(r.rows.find((x) => x.position_key === 'otherVenue')!.venue_id, 'aave-v3:1:usdt', 'rows keep their venue_id');
   // an "other" cluster that is still small is flagged, not dropped
   const r2 = clusterPositions([pv(row({ k: 'x' }))]);
   assert.equal(r2.clusters[0]!.undersized, true);
   assert.throws(() => clusterKey(pv(row({ k: 'tiny', size_usd: 10 }))));
+});
+
+test('venue_id is part of the cluster key; the deprecated { row, venue_id } wrapper clusters identically', () => {
+  const rows = [1, 2, 3].map((i) => row({ k: `w${i}`, ltv: 0.94 }));
+  const wrapped: PositionWithVenue[] = rows.map((r) => ({ row: { ...r, venue_id: 'ignored' }, venue_id: r.venue_id }));
+  const a = clusterPositions(rows);
+  const b = clusterPositions(wrapped);
+  assert.deepEqual(a.rows.map((x) => [x.cluster_id, x.venue_id]), b.rows.map((x) => [x.cluster_id, x.venue_id]));
+  assert.equal(asPositionRow(wrapped[0]!).venue_id, 'aave-v3:1:usdc', 'the wrapper\'s venue_id wins');
+  assert.notEqual(clusterKey(row({ k: 'u', venue_id: 'aave-v3:1:usdt' })), clusterKey(row({ k: 'u' })));
+  assert.throws(() => clusterPositions([{ ...rows[0]!, venue_id: '' }]), /no venue_id/);
 });
 
 test('holding days: null unless open and close are known; median over positions closed in the 365 d before start', () => {
@@ -105,8 +118,8 @@ test('holding days: null unless open and close are known; median over positions 
 });
 
 test('E4 Wamia positions: 149 loopers ≥ $1k in 15 clusters, the merged "other" cluster holds the largest debt', () => {
-  const { items } = wamiaPositionRows(loadWamiaForkPositions(), {});
-  const r = clusterPositions(items, { startTsByEvent: { 'EV-4': EVENTS['EV-4'].start_ts } });
+  const { rows } = wamiaPositionRows(loadWamiaForkPositions(), {});
+  const r = clusterPositions(rows, { startTsByEvent: { 'EV-4': EVENTS['EV-4'].start_ts } });
   assert.equal(r.rows.length, 149);
   assert.equal(r.excluded.length, 44);
   assert.ok(r.excluded.every((e) => e.reason === 'debt_below_min'));
@@ -117,4 +130,13 @@ test('E4 Wamia positions: 149 loopers ≥ $1k in 15 clusters, the merged "other"
   const total = r.clusters.reduce((a, c) => a + c.debtUsd, 0);
   assert.equal(total.toFixed(2), r.rows.reduce((a, x) => a + x.size_usd, 0).toFixed(2));
   assert.ok(r.clusters.every((c) => c.holding_days_median === null), 'open/close unknown offline');
+});
+
+test('audit 0.2.0: the looper filter and the E3 discovery share one USD-yielding set (syrupUSDT, sDAI, eUSDe beyond the spec list)', async () => {
+  const c = await import('../src/sources/clusters.ts');
+  const p = await import('../src/sources/pull/e3/constants.ts');
+  assert.deepEqual([...c.USD_YIELDING_BEYOND_SPEC_COLLATERAL], [...p.USD_YIELDING_BEYOND_SPEC]);
+  assert.deepEqual([...c.USD_YIELDING_SPEC_COLLATERAL], [...p.USD_YIELDING_SPEC_LIST]);
+  for (const s of ['syrupUSDT', 'sDAI', 'eUSDe', 'sUSDe', 'PT-sUSDE-7MAY2026']) assert.ok(c.isUsdYieldingCollateral(s) && p.isUsdYielding(s), s);
+  for (const s of ['USDC', 'DAI', 'WETH']) assert.ok(!c.isUsdYieldingCollateral(s) && !p.isUsdYielding(s), s);
 });

@@ -4,5 +4,6 @@ export * from './transmuter.ts';
 export * from './curatorVault.ts';
 export * from './engine.ts';
 export * from './episode.ts';
+export * from './carryCoverage.ts';
 export { FixedVenue, constantSale } from './mocks.ts';
 export type { FixedVenueInit } from './mocks.ts';

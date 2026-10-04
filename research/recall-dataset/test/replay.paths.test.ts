@@ -1,153 +1,134 @@
-// E4 oracle paths (src/replay/paths.ts): TWAP semantics, the incumbent-oracle model against Wamia's observed oracle,
-// the ESA band, the capped-discount recursion, the EV-4s scenario, the tick schedule and the proxy labels.
+// E4 oracle paths (src/replay/paths.ts) on the chain pull: exact step-path integrals and TWAPs, the oracle formulas, the
+// EV-4s scenario, the capped recursion, and the built paths against the pulled oracle / readState / observe values.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  BASE_STEP_S, CAPPED_STEP_S, ESA_BASELINE_APR, ESA_MAX_APR, EV4S_APY_END, EV4S_RAMP_S, EV4_DURATION_S, TICK_SCHEDULE,
-  buildE4Paths, buildOracleSeries, cappedApySeries, esaAt, ev4RateGrid, ev4sApy, ev4sRateGrid, fixedCurveAt, gridIndex,
-  incumbentAt, largestOracleGap, maxProxy, oraclePathRows, ptToAsset, spotAt, tauYears, tickIndexes, twapLn,
-  validateIncumbentModel,
+  CAPPED_STEP_S, ESA_BASELINE_APR, ESA_MAX_APR, EV4S_APY_END, EV4S_RAMP_S, FIXED_CURVE_APR, INCUMBENT_LINEAR_APR, E4_ORACLES,
+  calmCaps, cappedApy, cumAt, esa, ev4sApy, ev4sRatePath, ev4sTicks, fixedCurve, incumbentModel, largestOracleGap, makeStepPath,
+  maxProxy, oraclePathRows, ptToAsset, r900, seriesKey, tauYears, twap, valueAt,
 } from '../src/replay/paths.ts';
-import type { RateGrid } from '../src/replay/paths.ts';
-import { loadWamiaBaselinePath, endOfBlockPoints } from '../src/sources/wamia.ts';
-import { E4_ANCHORS, E4_PT_EXPIRY_TS } from '../src/sources/events.ts';
+import { loadE4Inputs } from '../src/replay/e4.ts';
+import { E4_CHAIN_ANCHORS, E4_PT_EXPIRY_TS } from '../src/sources/events.ts';
 
-const points = loadWamiaBaselinePath().points;
-const ev4 = ev4RateGrid(points);
-const ev4s = ev4sRateGrid(points[0].impliedYield);
+const T = 1_787_000_000;
 
-/** A hand grid: rate 0.1 for the first 10 steps, then 0.2. */
-function stepGrid(): RateGrid {
-  const ln = new Float64Array(400);
-  for (let k = 0; k < ln.length; k++) ln[k] = k < 10 ? 0.1 : 0.2;
-  const cum = new Float64Array(ln.length + 1);
-  for (let k = 0; k < ln.length; k++) cum[k + 1] = cum[k] + ln[k] * BASE_STEP_S;
-  return { event: 'EV-4', t0: 1000, stepS: BASE_STEP_S, ln, cum, observedUntilTs: null, blockAt: (t) => t };
-}
-
-test('twapLn: time-weighted mean of the rate in force, flat at the t0 rate before t0 (OracleLib.transform)', () => {
-  const g = stepGrid();
-  // At k = 10 the 120 s window covers steps 0..9, all at 0.1.
-  assert.equal(twapLn(g, 10, 120), 0.1);
-  // At k = 15 a 120 s window covers steps 5..14: five at 0.1, five at 0.2.
-  assert.ok(Math.abs(twapLn(g, 15, 120) - 0.15) < 1e-15);
-  // Before t0 the rate is ln[0] (PRE_EVENT_RATE_PROXY): at k = 5 a 120 s window is 5 pre-t0 steps + 5 steps, all 0.1.
-  assert.ok(Math.abs(twapLn(g, 5, 120) - 0.1) < 1e-15);
-  assert.throws(() => twapLn(g, 5, 100), /multiple of the grid step/);
+test('step path: last value at a duplicate ts wins; values and integrals are exact; TWAP over [t − d, t]', () => {
+  const p = makeStepPath([{ ts: T + 100, v: 0.2 }, { ts: T, v: 0.1 }, { ts: T + 100, v: 0.3 }]);
+  assert.deepEqual([...p.ts], [T, T + 100]);
+  assert.equal(valueAt(p, T - 50), 0.1); // before the first change: the first value
+  assert.equal(valueAt(p, T + 99), 0.1);
+  assert.equal(valueAt(p, T + 100), 0.3); // a change at exactly t is in force (end-of-block state)
+  assert.ok(Math.abs(cumAt(p, T + 150) - (0.1 * 100 + 0.3 * 50)) < 1e-12);
+  assert.ok(Math.abs(cumAt(p, T - 10) - -1) < 1e-12);
+  assert.ok(Math.abs(twap(p, T + 150, 100) - (0.1 * 50 + 0.3 * 50) / 100) < 1e-15);
+  assert.throws(() => twap(p, T, 0), /duration/);
+  assert.throws(() => makeStepPath([]), /empty/);
+  assert.throws(() => makeStepPath([{ ts: T, v: NaN }]), /non-finite/);
 });
 
-test('incumbent model reproduces Wamia\'s observed Morpho oracle at every on-grid point (EV-4)', () => {
-  const v = validateIncumbentModel(points, ev4);
-  assert.ok(v.points >= 70, `compared ${v.points} points`);
-  assert.ok(v.maxRelErr < 1e-9, `max rel err ${v.maxRelErr}`);
-  // At t0 the oracle equals spot (the 900 s TWAP was flat), and spot is (1 + y)^−τ.
-  assert.ok(Math.abs(incumbentAt(ev4, 0) - points[0].ptSpotPrice) < 1e-12);
-  assert.ok(Math.abs(spotAt(ev4, 0) - points[0].ptSpotPrice) < 1e-12);
-  assert.ok(Math.abs(spotAt(ev4, 0) - Math.pow(1 + points[0].impliedYield, -tauYears(E4_ANCHORS.t0.ts))) < 1e-12);
+test('PT→asset = e^(−ln·τ) to the PT-reUSD expiry; par at and after expiry', () => {
+  assert.equal(ptToAsset(0.1, E4_PT_EXPIRY_TS), 1);
+  assert.equal(tauYears(E4_PT_EXPIRY_TS + 1), 0);
+  const t = E4_PT_EXPIRY_TS - 365 * 86_400;
+  assert.ok(Math.abs(tauYears(t) - 1) < 1e-15);
+  assert.ok(Math.abs(ptToAsset(Math.log(1.1), t) - 1 / 1.1) < 1e-15);
 });
 
-test('EV-4 grid holds the last Wamia state after its last point; blocks are exact at Wamia anchors', () => {
-  const pts = endOfBlockPoints(points);
-  const last = pts[pts.length - 1];
-  const kEnd = gridIndex(ev4, E4_ANCHORS.t0.ts + EV4_DURATION_S);
-  assert.equal(ev4.ln[kEnd], last.lnImpliedRate);
-  assert.equal(ev4.observedUntilTs, last.ts);
-  for (const p of pts.slice(0, 20)) assert.equal(ev4.blockAt(p.ts), p.block);
+test('oracle formulas: incumbent = min(900 s TWAP, 1 − 6%·τ); fixed curve; ESA band [1 − max·τ, 1 − 3%·τ]', () => {
+  const t0 = E4_CHAIN_ANCHORS.t0.ts;
+  const tau = tauYears(t0);
+  const flat = makeStepPath([{ ts: t0 - 86_400, v: Math.log(1.1) }]);
+  assert.ok(Math.abs(incumbentModel(flat, t0) - Math.min(Math.pow(1.1, -tau), 1 - INCUMBENT_LINEAR_APR * tau)) < 1e-15);
+  const low = makeStepPath([{ ts: t0 - 86_400, v: Math.log(1.001) }]);
+  assert.ok(Math.abs(incumbentModel(low, t0) - (1 - INCUMBENT_LINEAR_APR * tau)) < 1e-15, 'the linear cap binds at a low rate');
+  assert.ok(Math.abs(fixedCurve(0.99, t0) - 0.99 * (1 - FIXED_CURVE_APR * tau)) < 1e-15);
+  // ESA: inside the band at 10% (between 3% and 15% discount rates) …
+  const e = esa(flat, 1, t0, ESA_MAX_APR.membrane_esa_max15);
+  assert.equal(e.unpriceable, false);
+  assert.ok(Math.abs(e.px - Math.pow(1.1, -tau)) < 1e-15);
+  // … above the band at 0.1% (r > 1 − 3%·τ) and below the 15% floor at 30% APY.
+  assert.equal(esa(low, 1, t0, ESA_MAX_APR.membrane_esa_max50).unpriceable, true);
+  const hi = makeStepPath([{ ts: t0 - 86_400, v: Math.log(1.3) }]);
+  assert.equal(esa(hi, 1, t0, ESA_MAX_APR.membrane_esa_max15).unpriceable, true);
+  assert.equal(esa(hi, 1, t0, ESA_MAX_APR.membrane_esa_max50).unpriceable, false);
+  assert.ok(Math.pow(1.3, -tau) < 1 - ESA_BASELINE_APR * tau);
 });
 
-test('EV-4s: APY ramps linearly from the t0 value to 20.37% over 6 h, then holds; PT = (1 + r)^−τ', () => {
-  const t0 = E4_ANCHORS.t0.ts;
-  const apy0 = points[0].impliedYield;
-  assert.equal(ev4sApy(t0, t0, apy0), apy0);
+test('EV-4s: APY ramps linearly from the t0 APY to 20.37% over 6 h, then holds; the real rate before t0', () => {
+  const t0 = E4_CHAIN_ANCHORS.t0.ts;
+  const real = makeStepPath([{ ts: t0 - 7200, v: Math.log(1.08) }, { ts: t0 - 60, v: Math.log(1.1) }]);
+  const apy0 = 0.1;
   assert.ok(Math.abs(ev4sApy(t0 + EV4S_RAMP_S / 2, t0, apy0) - (apy0 + EV4S_APY_END) / 2) < 1e-15);
-  assert.equal(ev4sApy(t0 + EV4S_RAMP_S, t0, apy0), EV4S_APY_END);
   assert.equal(ev4sApy(t0 + 3 * 86_400, t0, apy0), EV4S_APY_END);
-  const k = gridIndex(ev4s, t0 + EV4S_RAMP_S);
-  assert.ok(Math.abs(spotAt(ev4s, k) - Math.pow(1 + EV4S_APY_END, -tauYears(t0 + EV4S_RAMP_S))) < 1e-12);
-  // τ decays in real time: the held-rate price rises after the ramp.
-  assert.ok(spotAt(ev4s, ev4s.ln.length - 1) > spotAt(ev4s, k));
+  const s = ev4sRatePath(real, t0);
+  assert.equal(valueAt(s, t0 - 3600), Math.log(1.08));
+  assert.ok(Math.abs(valueAt(s, t0) - Math.log(1.1)) < 1e-15);
+  assert.ok(Math.abs(valueAt(s, t0 + 86_400) - Math.log1p(EV4S_APY_END)) < 1e-15);
+  const ticks = ev4sTicks(t0, E4_CHAIN_ANCHORS.t0.block);
+  for (let i = 1; i < ticks.length; i++) assert.ok(ticks[i]!.ts > ticks[i - 1]!.ts && ticks[i]!.block >= ticks[i - 1]!.block);
+  assert.equal(ticks[0]!.ts, t0);
+  const last = ticks[ticks.length - 1]!.ts;
+  assert.ok(last <= t0 + 7 * 86_400 && last > t0 + 7 * 86_400 - 3600, `last EV-4s tick ${last - t0} s after t0`);
 });
 
-test('ESA: PT→asset over the 3,600 s TWAP, unpriceable outside [1 − max·τ, 1 − baseline·τ]', () => {
-  const t0 = E4_ANCHORS.t0.ts;
-  const tau = (E4_PT_EXPIRY_TS - t0) / (365 * 86_400);
-  const p0 = esaAt(ev4, 0, ESA_MAX_APR.membrane_esa_max15);
-  assert.equal(p0.unpriceable, false);
-  assert.ok(Math.abs(p0.px - ptToAsset(ev4.ln[0], t0)) < 1e-15);
-  // The band edges at t0 (hand values): ceiling 1 − 0.03τ, floor15 1 − 0.15τ; spot 0.97099 sits inside.
-  assert.ok(p0.px < 1 - ESA_BASELINE_APR * tau && p0.px > 1 - 0.15 * tau);
-  // After the attack the 1 h TWAP falls under the 15%/yr floor and stays there (held state): unpriceable.
-  const kLate = gridIndex(ev4, t0 + 3 * 3600);
-  assert.equal(esaAt(ev4, kLate, ESA_MAX_APR.membrane_esa_max15).unpriceable, true);
-  assert.equal(esaAt(ev4, kLate, ESA_MAX_APR.membrane_esa_max25).unpriceable, false);
-  // A hand grid whose rate gives a PT above the ceiling is unpriceable too (the ceiling kills the inflation direction).
-  const g = stepGrid();
-  for (let k = 0; k < g.ln.length; k++) g.ln[k] = 0.001;
-  g.cum.fill(0);
-  for (let k = 0; k < g.ln.length; k++) g.cum[k + 1] = g.cum[k] + g.ln[k] * BASE_STEP_S;
-  assert.equal(esaAt({ ...g, t0 }, 0, 0.5).unpriceable, true);
-});
-
-test('capped_discount: cap 0 freezes the t0 APY; an unbounded cap follows the 900 s TWAP APY', () => {
-  const r0 = Math.expm1(ev4.ln[0]);
-  const frozen = cappedApySeries(ev4, 0);
-  assert.ok(frozen.every((x) => Math.abs(x - r0) < 1e-15));
-  const free = cappedApySeries(ev4, Infinity);
-  for (const k of [0, 50, 400, 3000]) assert.ok(Math.abs(free[k] - Math.expm1(twapLn(ev4, k, 900))) < 1e-15);
-  // With a finite cap the APY moves at most cap per hour.
-  const capped = cappedApySeries(ev4, 0.01);
-  const m = CAPPED_STEP_S / ev4.stepS;
-  for (let k = m; k < capped.length; k += 97) assert.ok(Math.abs(capped[k] - capped[k - m]) <= 0.01 + 1e-15);
-});
-
-test('fixed_curve is 1 − 0.06·τ on the flat underlying and never falls', () => {
-  let prev = -Infinity;
-  for (let k = 0; k < ev4s.ln.length; k += 500) {
-    const p = fixedCurveAt(ev4s, k);
-    assert.ok(Math.abs(p - (1 - 0.06 * tauYears(ev4s.t0 + k * ev4s.stepS))) < 1e-15);
-    assert.ok(p >= prev);
-    prev = p;
-  }
-});
-
-test('tick schedule: one slot through the fine region, then coarser; strictly increasing, ends at the window end', () => {
-  for (const g of [ev4, ev4s]) {
-    const idx = tickIndexes(g);
-    for (let i = 1; i < idx.length; i++) assert.ok(idx[i] > idx[i - 1]);
-    const fine = TICK_SCHEDULE[g.event][0].untilS / BASE_STEP_S;
-    assert.deepEqual(idx.slice(0, 5), [0, 1, 2, 3, 4]);
-    assert.ok(idx.includes(fine));
-    assert.equal(idx[idx.length - 1], g.ln.length - 1);
-  }
-  assert.equal(tickIndexes(ev4).length, 601 + (EV4_DURATION_S - 7200) / 60);
-});
-
-test('oracle_paths rows: unique per (event, oracle, block); EV-4 proxy labels by tick; gap metric', () => {
-  const s = buildOracleSeries(ev4, 'incumbent');
-  const rows = oraclePathRows(s);
-  assert.equal(new Set(rows.map((r) => r.block)).size, rows.length);
-  const lastObs = ev4.observedUntilTs as number;
-  assert.ok(rows.filter((r) => r.ts <= lastObs).every((r) => r.proxy === 'none'));
-  assert.ok(rows.filter((r) => r.ts > lastObs).every((r) => r.proxy === 'bound_worst'));
-  assert.equal(s.path.proxy, 'bound_worst');
-  const esa = buildOracleSeries(ev4, 'membrane_esa_max25');
-  assert.equal(oraclePathRows(esa)[0].proxy, 'bound_best'); // first hour reads the flat pre-t0 rate
-  const syn = buildOracleSeries(ev4s, 'membrane_esa_max25');
-  assert.equal(syn.path.proxy, 'none');
-  const fixed = buildOracleSeries(ev4, 'fixed_curve');
-  assert.equal(fixed.path.proxy, 'none');
-  const gap = largestOracleGap(fixed);
-  assert.ok(gap.rel > 0.01 && gap.rel < 0.05);
+test('capped recursion: cap 0 freezes the warm-start APY; an unbounded cap follows r900; a finite cap bounds the hourly move', () => {
+  const t0 = E4_CHAIN_ANCHORS.t0.ts;
+  const rate = makeStepPath([{ ts: t0 - 10 * 86_400, v: Math.log(1.1) }, { ts: t0, v: Math.log(1.2) }, { ts: t0 + 7200, v: Math.log(1.05) }]);
+  const warm = t0 - 86_400;
+  const frozen = cappedApy(rate, 0, warm);
+  for (const t of [t0, t0 + 3600, t0 + 5 * 3600]) assert.ok(Math.abs(frozen(t) - 0.1) < 1e-12);
+  const free = cappedApy(rate, Infinity, warm);
+  for (const t of [t0 + 3600, t0 + 3 * 3600]) assert.ok(Math.abs(free(t) - r900(rate, t)) < 1e-15);
+  const c = cappedApy(rate, 0.01, warm);
+  for (let t = t0; t < t0 + 10 * 3600; t += CAPPED_STEP_S) assert.ok(Math.abs(c(t + CAPPED_STEP_S) - c(t)) <= 0.01 + 1e-15);
+  // calm caps: the largest and p99 hourly r900 change over a window.
+  const caps = calmCaps(rate, { fromTs: t0 - 5 * 3600, toTs: t0 + 5 * 3600 });
+  assert.equal(caps.hours, 10);
+  assert.ok(Math.abs(caps.max - 0.15) < 1e-12); // 20% → 5% between t0 + 2 h and t0 + 3 h
   assert.equal(maxProxy('none', 'bound_best', 'hourly'), 'bound_best');
   assert.equal(maxProxy('bound_worst', 'bound_best'), 'bound_worst');
 });
 
-test('buildE4Paths builds all 14 paths, priced at t0', () => {
-  const p = buildE4Paths(points);
-  assert.equal(p.series.size, 14);
-  for (const s of p.series.values()) {
-    assert.equal(s.path.ticks[0].ts, E4_ANCHORS.t0.ts);
-    assert.ok(s.px0 > 0.9 && s.px0 < 1);
-    assert.equal(s.path.ticks[0].unpriceable, false);
+const inputs = loadE4Inputs();
+const paths = inputs.paths;
+
+test('built EV-4 paths reproduce the chain: observed oracle, readState rate, observe() TWAPs, Pendle spot', () => {
+  const v = paths.validation;
+  assert.ok(v.incumbentModel.points >= 1900 && v.incumbentModel.maxRelErr < 1e-9, JSON.stringify(v.incumbentModel));
+  assert.ok(v.rateVsReadState.points >= 1900 && v.rateVsReadState.maxAbsLnErr < 1e-12);
+  assert.ok(v.twap900VsObserve.points >= 1900 && v.twap900VsObserve.maxAbsLnErr < 1e-9);
+  assert.ok(v.twap3600VsObserve.points >= 1900 && v.twap3600VsObserve.maxAbsLnErr < 1e-9);
+  assert.ok(v.spotVsPull.points >= 1900 && v.spotVsPull.maxRelErr < 1e-9);
+  // Calm caps from the rate logs: 720 hourly points; the max sits above the p99.
+  assert.equal(paths.caps.hours, 720);
+  assert.ok(paths.caps.max > paths.caps.p99 && paths.caps.p99 > 0 && paths.caps.max < 0.01);
+  assert.ok(paths.apy0 > 0.09 && paths.apy0 < 0.12);
+});
+
+test('every (event, oracle) path exists, starts at t0, and writes one oracle_paths row per block', () => {
+  assert.equal(paths.series.size, 2 * E4_ORACLES.length);
+  for (const ev of ['EV-4', 'EV-4s'] as const) {
+    for (const o of E4_ORACLES) {
+      const s = paths.series.get(seriesKey(ev, o));
+      assert.ok(s, `${ev} ${o}`);
+      assert.equal(s.path.ticks[0]!.ts, E4_CHAIN_ANCHORS.t0.ts);
+      assert.equal(s.path.ticks[0]!.block, E4_CHAIN_ANCHORS.t0.block);
+      assert.ok(s.px0 > 0.95 && s.px0 < 1);
+      const rows = oraclePathRows(s);
+      assert.equal(new Set(rows.map((r) => r.block)).size, rows.length);
+      for (let i = 1; i < s.path.ticks.length; i++) assert.ok(s.path.ticks[i]!.ts > s.path.ticks[i - 1]!.ts);
+      // capped_discount paths carry the calm-cap proxy side; the others are exact on EV-4.
+      assert.equal(s.path.proxy, o.startsWith('capped_discount') ? 'bound_worst' : 'none', `${ev} ${o}`);
+    }
   }
+  // EV-4 ticks are the pulled grid blocks (t0 … t0 + 24 h); EV-4s runs to t0 + 7 d.
+  const ev4 = paths.series.get(seriesKey('EV-4', 'incumbent'))!;
+  assert.equal(ev4.path.ticks.length, paths.ticks['EV-4'].length);
+  assert.ok(ev4.path.ticks[ev4.path.ticks.length - 1]!.ts <= E4_CHAIN_ANCHORS.ev4End.ts);
+  const ev4s = paths.series.get(seriesKey('EV-4s', 'incumbent'))!;
+  assert.ok(ev4s.path.ticks[ev4s.path.ticks.length - 1]!.ts >= E4_CHAIN_ANCHORS.t0.ts + 7 * 86_400 - 3600);
+  // The dip: the market oracle fell ~2% below Pendle spot at the worst tick; fixed_curve sits ~4% away.
+  const g = largestOracleGap(ev4);
+  assert.ok(g.rel > 0.01 && g.rel < 0.03, `${g.rel}`);
+  assert.ok(largestOracleGap(paths.series.get(seriesKey('EV-4', 'fixed_curve'))!).rel > g.rel);
 });

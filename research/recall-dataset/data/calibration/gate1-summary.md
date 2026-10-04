@@ -10,7 +10,8 @@ Target: `github.com/The-Membrane/membrane-app` `evm-migration` @ `28c674d1`, `pu
 - USD fields within ±0.005: 1309/1751 included rows. The ±0.005 committed tolerance (spec §8.2) assumes only OUTPUTS are rounded; the INPUTS are too (healthFactor 6 dp moves B by ~4e-7, i.e. ~2e-6 x collateral in repay), so a cent match is unattainable from committed files on most rows above ~$2.5k collateral. Tier = raw (OQ-14) is the only cent-level certification.
 - Independent cent-scale check of the walk: with B recovered from the published one-repay, membraneClosedUsd of later sales matches within 1 cent on 177/188 rows and inside the propagated rounding envelope on 188/188 (max |diff| $0.018923); categorical fields match on 188/188.
 - Meta totals and sensitivity scalars: 85 recomputed, 22 within tolerance, 37 inside the summed rounding envelope, 26 explained by the logged rounding flips (with or without envelope), 0 unexplained; 4 partial (inputs heuristic or bounded), 2 not reproducible (wstETH market-feed sensitivity needs the round log).
-- Spec-literal verdict: 1659/2350 rows pass (4 by a logged rounding flip); gate 1 at tier = committed does NOT pass on the literal ±0.005 rule, and passes once the tolerance is widened to each row's committed-input rounding envelope.
+- Spec-literal verdict (±0.005 USD): 1659/2350 rows pass (4 by a logged rounding flip; 1309/1751 census-included rows), 63 reproducible totals outside tolerance: gate 1 at tier = committed does NOT pass on the literal rule.
+- Rounding-envelope verdict (each row's committed-input rounding box, ±0.005 around it): 2350/2350 rows pass (1751/1751 census-included rows), 0 totals unexplained by rounding: gate 1 PASSES on the envelope rule. The spec's verdict is the literal one; the envelope verdict says whether any miss is more than lost digits.
 - liqLine (5 dp) as the line would flip categorical fields on 97 rows vs 4 with the hf-derived line: the 5 dp LTV rounding is the dominant committed-file loss, and healthFactor x snapshot USD recovers it.
 
 ## Per field (all rows / published-included rows)
@@ -25,7 +26,12 @@ Target: `github.com/The-Membrane/membrane-app` `evm-migration` @ `28c674d1`, `pu
 | membraneClosedUsd | 1732 | 618 | 1382 | 369 | rounding_hf_6dp 607, rounding_usd_cents 6, rounding_combined 5 |
 | membraneOneRepayUsd | 1684 | 666 | 1334 | 417 | rounding_hf_6dp 658, rounding_usd_cents 4, rounding_combined 4 |
 
-Rows: 2350 (1751 included by the census). Strict pass 1655; spec-literal verdict pass 1659; explained by committed rounding 2350; logic difference 0.
+Rows: 2350 (1751 included by the census). Strict pass 1655; spec-literal verdict pass 1659; rounding-envelope verdict pass 2350; explained by committed rounding 2350; logic difference 0.
+
+| Verdict rule | Rows pass | Totals not matched / unexplained | Gate 1 |
+| --- | ---: | ---: | --- |
+| literal ±0.005 (spec §8.2) | 1659/2350 | 63 | fail |
+| rounding envelope | 2350/2350 | 0 | pass |
 
 Secondary walk outputs (not in the verdict): minutesToFirstCure 2349/2350, priced 2350/2350, collClass 2350/2350, cure 2135/2350.
 

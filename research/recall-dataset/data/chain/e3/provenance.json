@@ -1,0 +1,720 @@
+{
+  "event": "e3",
+  "tables": {
+    "anchors": {
+      "blocks": {
+        "from": 24901085,
+        "to": 25068222
+      },
+      "bytes": 3208,
+      "cache_hits": 7,
+      "cache_misses": 0,
+      "canonical": {
+        "blocks": 7,
+        "endpoints": [
+          "rpc.mevblocker.io",
+          "mainnet.gateway.tenderly.co"
+        ],
+        "mismatches": []
+      },
+      "client_label": "public_pool",
+      "created_at": "2026-10-04T22:00:00Z",
+      "endpoints": [
+        "eth.drpc.org",
+        "mainnet.gateway.tenderly.co",
+        "rpc.mevblocker.io"
+      ],
+      "file": "anchors.jsonl",
+      "git_head": "34e33611b9a6a2dcc062a1301914a422df6c003c",
+      "git_src_dirty": true,
+      "gzip": false,
+      "labels": {
+        "contracts": "0x87870bca3f3fd6335c3f4ce8392d69350b4fa4e2:ADDRESSES_PROVIDER() 0x98c23e9d8f34fefb1b7bd6a91b7ff122f4e16f5c:UNDERLYING_ASSET_ADDRESS() 0x72e95b8931767c79ba4eee721354d6e99a61d004:UNDERLYING_ASSET_ADDRESS() 0x23878914efe38d27c4d67ab83ed1b93a74d4086a:UNDERLYING_ASSET_ADDRESS() 0x6df1c1e379bc5a00a7b4c6e67a203333772f45a8:UNDERLYING_ASSET_ADDRESS() 0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48:symbol() 0xdac17f958d2ee523a2206206994597c13d831ec7:symbol() 0x9ec6f08190dea04a54f8afc53db96134e5e3fdfb:getInterestRateDataBps(address) 0x64b761d848206f447fe2dd461b0c635ec39ebb27:CONFIGURATOR_REVISION() 0x54586be62e3c3580375ae3723c145253060ca0c2:BASE_CURRENCY_UNIT() 0x9d39a5de30e57443bff2a8307a4256c8797a3497:asset() 0xa3931d71877c0e7a3148cb7eb4463524fec27fbd:symbol() 0x02950460e2b9529d0e00284a5fa2d7bdf3fa4d72:coins(uint256) 0x02950460e2b9529d0e00284a5fa2d7bdf3fa4d72:coins(uint256)"
+      },
+      "notes": [
+        "rsETH 0xa1290d69c65a6fe4df752f95823fae25cb99e5a7, adapter 0x85d456b2dff1fd8245387c0bfb64dfb700e98ef3, EndpointV2 0x1a44076050125825900e736c501f859c50fe728c; Core pool revision 10",
+        "largest repeated USDC withdrawers in the window: 0x56957e411ea83a0b4a0689c1fb0d1e5ea0d20149: 5 withdrawals ≥ $50M on 5 days, $656M total; 0xed0c6079229e2d407672a117c22b62064f4a4312: 1 withdrawals ≥ $50M on 1 days, $100M total"
+      ],
+      "puller": "src/sources/pull/run-e3.ts",
+      "requests": {
+        "eth.drpc.org": 0,
+        "mainnet.gateway.tenderly.co": 7,
+        "rpc.mevblocker.io": 7
+      },
+      "rows": 9,
+      "sha256": "553adb54a1f899b8cfd62f2bcc599f81248c6817763810f1cbe59859663e042e",
+      "sort_key": [
+        "name"
+      ],
+      "src_entry": "src/sources/pull/run-e3.ts",
+      "src_files": 31,
+      "src_sha256": "b1adc5eea0ee24b8f4be5a31bce24988c9058c83655ef459e2087e410935dffa"
+    },
+    "calm_history": {
+      "blocks": {
+        "from": 24687807,
+        "to": 24908111
+      },
+      "bytes": 51233,
+      "cache_hits": 1361,
+      "cache_misses": 0,
+      "canonical": null,
+      "client_label": "public_pool",
+      "created_at": "2026-10-04T22:00:00Z",
+      "endpoints": [
+        "eth.drpc.org",
+        "mainnet.gateway.tenderly.co",
+        "rpc.mevblocker.io"
+      ],
+      "file": "calm_history.jsonl",
+      "git_head": "34e33611b9a6a2dcc062a1301914a422df6c003c",
+      "git_src_dirty": true,
+      "gzip": false,
+      "labels": {
+        "grid": "daily: 00:00Z of each of the 30 UTC days before the start day; hourly: top of each of the 24 hours before start; block = last block with ts ≤ target_ts",
+        "mm_vault": "largest MetaMorpho USDC vault at the start block",
+        "susds_apy": "(ssr/1e27)^(365 d) − 1",
+        "usde_usdc_ema": "1 / Curve price_oracle(0) (coin 1 in coin-0 units)"
+      },
+      "notes": [],
+      "puller": "src/sources/pull/e3/calm.ts",
+      "requests": {
+        "eth.drpc.org": 0,
+        "mainnet.gateway.tenderly.co": 0,
+        "rpc.mevblocker.io": 0
+      },
+      "rows": 54,
+      "sha256": "d695aec23190155eb10dd4466e5257e0ead67560e3fea63b6f51bf965bca3155",
+      "sort_key": [
+        "block"
+      ],
+      "src_entry": "src/sources/pull/run-e3.ts",
+      "src_files": 31,
+      "src_sha256": "b1adc5eea0ee24b8f4be5a31bce24988c9058c83655ef459e2087e410935dffa"
+    },
+    "config_events": {
+      "blocks": {
+        "from": 24901085,
+        "to": 25068222
+      },
+      "bytes": 3764,
+      "cache_hits": 5,
+      "cache_misses": 0,
+      "canonical": null,
+      "client_label": "public_pool",
+      "created_at": "2026-10-04T22:00:00Z",
+      "endpoints": [
+        "mainnet.gateway.tenderly.co",
+        "rpc.mevblocker.io"
+      ],
+      "file": "config_events.jsonl",
+      "git_head": "34e33611b9a6a2dcc062a1301914a422df6c003c",
+      "git_src_dirty": true,
+      "gzip": false,
+      "labels": {
+        "scope": "PoolConfigurator events with asset ∈ {USDC, USDT}; RateDataUpdate from any emitter for those reserves"
+      },
+      "notes": [
+        "PoolConfigurator 0x64b761d848206f447fe2dd461b0c635ec39ebb27 (provider.getPoolConfigurator() at 24908285)"
+      ],
+      "puller": "src/sources/pull/e3/config.ts",
+      "requests": {
+        "mainnet.gateway.tenderly.co": 0,
+        "rpc.mevblocker.io": 0
+      },
+      "rows": 10,
+      "sha256": "cfac29e111174ed4589913e4ccc43acf038aabc9db245bd55d953c23805fa340",
+      "sort_key": [
+        "block",
+        "log_index"
+      ],
+      "src_entry": "src/sources/pull/run-e3.ts",
+      "src_files": 31,
+      "src_sha256": "b1adc5eea0ee24b8f4be5a31bce24988c9058c83655ef459e2087e410935dffa"
+    },
+    "crosscheck": {
+      "blocks": {
+        "from": 24694981,
+        "to": 25068135
+      },
+      "bytes": 11203,
+      "cache_hits": 72,
+      "cache_misses": 0,
+      "canonical": null,
+      "client_label": "public_pool",
+      "created_at": "2026-10-04T22:00:00Z",
+      "endpoints": [
+        "mainnet.gateway.tenderly.co",
+        "rpc.mevblocker.io"
+      ],
+      "file": "crosscheck.jsonl",
+      "git_head": "34e33611b9a6a2dcc062a1301914a422df6c003c",
+      "git_src_dirty": true,
+      "gzip": false,
+      "labels": {
+        "method": "seeded sample (seed 20260418); each eth_call re-sent uncached to an endpoint other than the one that served the stored value; exact integer comparison"
+      },
+      "notes": [],
+      "puller": "src/sources/pull/e3/crosscheck.ts",
+      "requests": {
+        "mainnet.gateway.tenderly.co": 30,
+        "rpc.mevblocker.io": 2
+      },
+      "rows": 32,
+      "sha256": "e10a4dc2bed560065b35a536ac5524541c0e1aface8d02c1e8f4cf499e0d0f8c",
+      "sort_key": [
+        "i"
+      ],
+      "src_entry": "src/sources/pull/run-e3.ts",
+      "src_files": 31,
+      "src_sha256": "b1adc5eea0ee24b8f4be5a31bce24988c9058c83655ef459e2087e410935dffa"
+    },
+    "emodes_start": {
+      "blocks": {
+        "from": 24908285,
+        "to": 24908285
+      },
+      "bytes": 11654,
+      "cache_hits": 1218,
+      "cache_misses": 0,
+      "canonical": null,
+      "client_label": "public_pool",
+      "created_at": "2026-10-04T22:00:00Z",
+      "endpoints": [
+        "rpc.mevblocker.io"
+      ],
+      "file": "emodes_start.jsonl",
+      "git_head": "34e33611b9a6a2dcc062a1301914a422df6c003c",
+      "git_src_dirty": true,
+      "gzip": false,
+      "labels": {
+        "ethena": "collateral bitmap holds a USDe / sUSDe / eUSDe reserve or a PT on them (constants.ts ETHENA_FAMILY_RE)"
+      },
+      "notes": [
+        "endpoints / requests / cache_hits / cache_misses = the client counters of the read stage(s) that built this table; a stage shared by several tables is counted in each."
+      ],
+      "puller": "src/sources/pull/e3/positions.ts",
+      "requests": {
+        "rpc.mevblocker.io": 0
+      },
+      "rows": 45,
+      "sha256": "846b9a466c552fb09290fd8f48629568556d3db854aa96332e5c2f7885514316",
+      "sort_key": [
+        "id"
+      ],
+      "src_entry": "src/sources/pull/run-e3.ts",
+      "src_files": 31,
+      "src_sha256": "b1adc5eea0ee24b8f4be5a31bce24988c9058c83655ef459e2087e410935dffa"
+    },
+    "flows": {
+      "blocks": {
+        "from": 24901085,
+        "to": 25068222
+      },
+      "bytes": 28290985,
+      "cache_hits": 7,
+      "cache_misses": 0,
+      "canonical": null,
+      "client_label": "public_pool",
+      "created_at": "2026-10-04T22:00:00Z",
+      "endpoints": [
+        "mainnet.gateway.tenderly.co"
+      ],
+      "file": "flows.jsonl.gz",
+      "git_head": "34e33611b9a6a2dcc062a1301914a422df6c003c",
+      "git_src_dirty": true,
+      "gzip": true,
+      "labels": {
+        "amounts": "raw USDC units (6 decimals)",
+        "wallets": "raw addresses (spec §7.1 internal store); the build hashes them before any public output"
+      },
+      "notes": [
+        "Pool Supply / Withdraw / Borrow / Repay (reserve = USDC), LiquidationCall with USDC as debt or collateral (asset_role), FlashLoan of USDC; IPool.sol events."
+      ],
+      "puller": "src/sources/pull/aave.ts",
+      "requests": {
+        "mainnet.gateway.tenderly.co": 3
+      },
+      "rows": 42715,
+      "sha256": "fc729c638228c7579b0dc0c692a8129ee3fa7b3d1aea349c1465a73a310fd21c",
+      "sort_key": [
+        "block",
+        "log_index"
+      ],
+      "src_entry": "src/sources/pull/run-e3.ts",
+      "src_files": 31,
+      "src_sha256": "b1adc5eea0ee24b8f4be5a31bce24988c9058c83655ef459e2087e410935dffa"
+    },
+    "metamorpho_hourly": {
+      "blocks": {
+        "from": 24901085,
+        "to": 25068185
+      },
+      "bytes": 378622,
+      "cache_hits": 26014,
+      "cache_misses": 0,
+      "canonical": null,
+      "client_label": "public_pool",
+      "created_at": "2026-10-04T22:00:00Z",
+      "endpoints": [
+        "eth.drpc.org",
+        "mainnet.gateway.tenderly.co",
+        "rpc.mevblocker.io"
+      ],
+      "file": "metamorpho_hourly.jsonl",
+      "git_head": "34e33611b9a6a2dcc062a1301914a422df6c003c",
+      "git_src_dirty": true,
+      "gzip": false,
+      "labels": {
+        "proxy": "none",
+        "queue_walk_available": "spec §6.2 queue walk: Σ min(supply_assets, market totalSupply − totalBorrow) at stored totals (stored market totals, not accrued: under-states maxWithdraw by at most the accrual gap (totalAssets − Σ stored supply − lostAssets))",
+        "share_price": "convertToAssets(share_price_probe_shares_raw) / 10^(asset decimals + 12)"
+      },
+      "notes": [
+        "endpoints / requests / cache_hits / cache_misses = the client counters of the read stage(s) that built this table; a stage shared by several tables is counted in each."
+      ],
+      "puller": "src/sources/pull/e3/metamorpho.ts",
+      "requests": {
+        "eth.drpc.org": 213,
+        "mainnet.gateway.tenderly.co": 93,
+        "rpc.mevblocker.io": 253
+      },
+      "rows": 558,
+      "sha256": "0dd85c600dfa610f1c1bf730088507080c9d7ff5f1ead656d7c5d8fd6bb6853f",
+      "sort_key": [
+        "block"
+      ],
+      "src_entry": "src/sources/pull/run-e3.ts",
+      "src_files": 31,
+      "src_sha256": "b1adc5eea0ee24b8f4be5a31bce24988c9058c83655ef459e2087e410935dffa"
+    },
+    "metamorpho_markets_hourly": {
+      "blocks": {
+        "from": 24901085,
+        "to": 25068185
+      },
+      "bytes": 1653171,
+      "cache_hits": 26014,
+      "cache_misses": 0,
+      "canonical": null,
+      "client_label": "public_pool",
+      "created_at": "2026-10-04T22:00:00Z",
+      "endpoints": [
+        "eth.drpc.org",
+        "mainnet.gateway.tenderly.co",
+        "rpc.mevblocker.io"
+      ],
+      "file": "metamorpho_markets_hourly.jsonl.gz",
+      "git_head": "34e33611b9a6a2dcc062a1301914a422df6c003c",
+      "git_src_dirty": true,
+      "gzip": true,
+      "labels": {
+        "withdrawable_raw": "min(supply_assets_raw, market_liquidity_raw) (stored market totals, not accrued: under-states maxWithdraw by at most the accrual gap (totalAssets − Σ stored supply − lostAssets))"
+      },
+      "notes": [
+        "endpoints / requests / cache_hits / cache_misses = the client counters of the read stage(s) that built this table; a stage shared by several tables is counted in each."
+      ],
+      "puller": "src/sources/pull/e3/metamorpho.ts",
+      "requests": {
+        "eth.drpc.org": 213,
+        "mainnet.gateway.tenderly.co": 93,
+        "rpc.mevblocker.io": 253
+      },
+      "rows": 3192,
+      "sha256": "5dc9e42a8c5de058318759364bb34adf67e0331ae8cf8c89293c6820bb6be344",
+      "sort_key": [
+        "block",
+        "withdraw_index"
+      ],
+      "src_entry": "src/sources/pull/run-e3.ts",
+      "src_files": 31,
+      "src_sha256": "b1adc5eea0ee24b8f4be5a31bce24988c9058c83655ef459e2087e410935dffa"
+    },
+    "metamorpho_ranking_start": {
+      "blocks": {
+        "from": 24908285,
+        "to": 24908285
+      },
+      "bytes": 2055,
+      "cache_hits": 26014,
+      "cache_misses": 0,
+      "canonical": null,
+      "client_label": "public_pool",
+      "created_at": "2026-10-04T22:00:00Z",
+      "endpoints": [
+        "eth.drpc.org",
+        "mainnet.gateway.tenderly.co",
+        "rpc.mevblocker.io"
+      ],
+      "file": "metamorpho_ranking_start.jsonl",
+      "git_head": "34e33611b9a6a2dcc062a1301914a422df6c003c",
+      "git_src_dirty": true,
+      "gzip": false,
+      "labels": {
+        "universe": "MetaMorpho V1.0/V1.1 USDC vaults from CreateMetaMorpho logs (171 scanned); Vault V2 not ranked (metamorpho.ts)"
+      },
+      "notes": [
+        "Vault V2 vaults exist at this block and are not ranked here",
+        "endpoints / requests / cache_hits / cache_misses = the client counters of the read stage(s) that built this table; a stage shared by several tables is counted in each."
+      ],
+      "puller": "src/sources/pull/e3/metamorpho.ts",
+      "requests": {
+        "eth.drpc.org": 213,
+        "mainnet.gateway.tenderly.co": 93,
+        "rpc.mevblocker.io": 253
+      },
+      "rows": 10,
+      "sha256": "9291bc703a69c01797537f2e9ea408617689327ce1d3248463441d7eea092f4c",
+      "sort_key": [
+        "rank"
+      ],
+      "src_entry": "src/sources/pull/run-e3.ts",
+      "src_files": 31,
+      "src_sha256": "b1adc5eea0ee24b8f4be5a31bce24988c9058c83655ef459e2087e410935dffa"
+    },
+    "metamorpho_vault_start": {
+      "blocks": {
+        "from": 24908285,
+        "to": 24908285
+      },
+      "bytes": 3667,
+      "cache_hits": 26014,
+      "cache_misses": 0,
+      "canonical": null,
+      "client_label": "public_pool",
+      "created_at": "2026-10-04T22:00:00Z",
+      "endpoints": [
+        "eth.drpc.org",
+        "mainnet.gateway.tenderly.co",
+        "rpc.mevblocker.io"
+      ],
+      "file": "metamorpho_vault_start.jsonl",
+      "git_head": "34e33611b9a6a2dcc062a1301914a422df6c003c",
+      "git_src_dirty": true,
+      "gzip": false,
+      "labels": {
+        "supply_assets": "toAssetsDown at the market's stored totals (no interest since market.lastUpdate)"
+      },
+      "notes": [
+        "supply_assets_basis: market totals at lastUpdate (interest since then not accrued)",
+        "endpoints / requests / cache_hits / cache_misses = the client counters of the read stage(s) that built this table; a stage shared by several tables is counted in each."
+      ],
+      "puller": "src/sources/pull/e3/metamorpho.ts",
+      "requests": {
+        "eth.drpc.org": 213,
+        "mainnet.gateway.tenderly.co": 93,
+        "rpc.mevblocker.io": 253
+      },
+      "rows": 5,
+      "sha256": "177df0c055ff6b45279b0e3a3b3f48b4ed7799ae876cc7e8d89e381267273a18",
+      "sort_key": [
+        "withdraw_index"
+      ],
+      "src_entry": "src/sources/pull/run-e3.ts",
+      "src_files": 31,
+      "src_sha256": "b1adc5eea0ee24b8f4be5a31bce24988c9058c83655ef459e2087e410935dffa"
+    },
+    "positions_start": {
+      "blocks": {
+        "from": 16000000,
+        "to": 24908285
+      },
+      "bytes": 604827,
+      "cache_hits": 32653,
+      "cache_misses": 0,
+      "canonical": null,
+      "client_label": "public_pool",
+      "created_at": "2026-10-04T22:00:00Z",
+      "endpoints": [
+        "mainnet.gateway.tenderly.co",
+        "rpc.mevblocker.io"
+      ],
+      "file": "positions_start.jsonl",
+      "git_head": "34e33611b9a6a2dcc062a1301914a422df6c003c",
+      "git_src_dirty": true,
+      "gzip": false,
+      "labels": {
+        "cluster_id": "null: clustering is the build's (sources/clusters.ts)",
+        "filter": "collateral flag on a USD-yielding reserve with a balance, and USDC + USDT variable debt ≥ $1,000 at oracle prices",
+        "ltv": "debt_usd / collateral_usd over every flagged reserve (all collateral, all debt)",
+        "prices": "AaveOracle getAssetsPrices at the start block (USD, BASE_CURRENCY_UNIT 1e8)",
+        "size_usd": "USDC + USDT variable debt at oracle prices",
+        "wallets": "raw addresses in user (spec §7.1 internal store); wallet_hash salted with DEV_SALT (NOT publishable)"
+      },
+      "notes": [
+        "discovery: aToken Transfer recipients from each aToken's deploy block (found on chain) to 24908285; 11175 candidates, 2753 with a balance at the start block.",
+        "endpoints / requests / cache_hits / cache_misses = the client counters of the read stage(s) that built this table; a stage shared by several tables is counted in each."
+      ],
+      "puller": "src/sources/pull/e3/positions.ts",
+      "requests": {
+        "mainnet.gateway.tenderly.co": 4,
+        "rpc.mevblocker.io": 0
+      },
+      "rows": 354,
+      "sha256": "e26c61c8295b493c9b9d011b424b72b63b99bc469c6cf73ec7becd2ffce106cc",
+      "sort_key": [
+        "user"
+      ],
+      "src_entry": "src/sources/pull/run-e3.ts",
+      "src_files": 31,
+      "src_sha256": "b1adc5eea0ee24b8f4be5a31bce24988c9058c83655ef459e2087e410935dffa"
+    },
+    "reserve_state": {
+      "blocks": {
+        "from": 24901085,
+        "to": 25068222
+      },
+      "bytes": 13114578,
+      "cache_hits": 77912,
+      "cache_misses": 0,
+      "canonical": null,
+      "client_label": "public_pool",
+      "created_at": "2026-10-04T22:00:00Z",
+      "endpoints": [
+        "eth.drpc.org",
+        "mainnet.gateway.tenderly.co",
+        "rpc.mevblocker.io"
+      ],
+      "file": "reserve_state.jsonl.gz",
+      "git_head": "34e33611b9a6a2dcc062a1301914a422df6c003c",
+      "git_src_dirty": true,
+      "gzip": true,
+      "labels": {
+        "accrued_to_treasury": "accruedToTreasury (scaled) × getReserveNormalizedIncome / RAY (Pool.mintToTreasury basis)",
+        "proxy": "none: every row is eth_call at its block (venue_state proxy = none)",
+        "usd_assumption": "STABLE_ASSET_USD=1 (aave.ts): USD columns = token units × 1; oracle_px_usd holds the AaveOracle price; *_raw hold token units"
+      },
+      "notes": [
+        "USDC: every 25 blocks from 24901085 (aligned on start 24908285) plus every state-changing block in the first 6 h (kind event).",
+        "USDT (peer reserve): every 300 blocks (~1 h at 12 s slots), kind hourly.",
+        "tx_index_range (USDC): min-max transaction index of the block's USDC ReserveDataUpdated logs; null on blocks without one."
+      ],
+      "puller": "src/sources/pull/aave.ts",
+      "requests": {
+        "eth.drpc.org": 0,
+        "mainnet.gateway.tenderly.co": 0,
+        "rpc.mevblocker.io": 0
+      },
+      "rows": 8046,
+      "sha256": "0a5448c33511f0329d9d39f481fadf777733c016aa6e576ab65282a69a6363c7",
+      "sort_key": [
+        "venue_id",
+        "block"
+      ],
+      "src_entry": "src/sources/pull/run-e3.ts",
+      "src_files": 31,
+      "src_sha256": "b1adc5eea0ee24b8f4be5a31bce24988c9058c83655ef459e2087e410935dffa"
+    },
+    "reserves_start": {
+      "blocks": {
+        "from": 24908285,
+        "to": 24908285
+      },
+      "bytes": 39560,
+      "cache_hits": 1218,
+      "cache_misses": 0,
+      "canonical": null,
+      "client_label": "public_pool",
+      "created_at": "2026-10-04T22:00:00Z",
+      "endpoints": [
+        "rpc.mevblocker.io"
+      ],
+      "file": "reserves_start.jsonl",
+      "git_head": "34e33611b9a6a2dcc062a1301914a422df6c003c",
+      "git_src_dirty": true,
+      "gzip": false,
+      "labels": {
+        "usd_yielding": "USD_YIELDING_EXACT (sUSDe, USDe, sUSDS, scrvUSD, syrupUSDC, syrupUSDT, sDAI, eUSDe) or PT-* (constants.ts; spec §11 step 3 set plus the named additions); in_task_list: sUSDe, USDe, PT-sUSDe-*, PT-USDe-*, sUSDS"
+      },
+      "notes": [
+        "endpoints / requests / cache_hits / cache_misses = the client counters of the read stage(s) that built this table; a stage shared by several tables is counted in each."
+      ],
+      "puller": "src/sources/pull/e3/positions.ts",
+      "requests": {
+        "rpc.mevblocker.io": 0
+      },
+      "rows": 65,
+      "sha256": "fbe9c02766a9ef5b069b72b3d3cb602c542f90dcf48c522b4252b96ee03c08c2",
+      "sort_key": [
+        "id"
+      ],
+      "src_entry": "src/sources/pull/run-e3.ts",
+      "src_files": 31,
+      "src_sha256": "b1adc5eea0ee24b8f4be5a31bce24988c9058c83655ef459e2087e410935dffa"
+    },
+    "susde_cooldown": {
+      "blocks": {
+        "from": 18571359,
+        "to": 25068222
+      },
+      "bytes": 391,
+      "cache_hits": 36,
+      "cache_misses": 0,
+      "canonical": null,
+      "client_label": "public_pool",
+      "created_at": "2026-10-04T22:00:00Z",
+      "endpoints": [
+        "mainnet.gateway.tenderly.co",
+        "rpc.mevblocker.io"
+      ],
+      "file": "susde_cooldown.jsonl",
+      "git_head": "34e33611b9a6a2dcc062a1301914a422df6c003c",
+      "git_src_dirty": true,
+      "gzip": false,
+      "labels": {
+        "usde_per_share": "convertToAssets(1e18)/1e18 (USDe per sUSDe)"
+      },
+      "notes": [
+        "sUSDe deploy block 18571359 (eth_getCode search); history to 25068222"
+      ],
+      "puller": "src/sources/pull/susde.ts",
+      "requests": {
+        "mainnet.gateway.tenderly.co": 0,
+        "rpc.mevblocker.io": 0
+      },
+      "rows": 3,
+      "sha256": "66a04466e45614225529c1384c2deadd819a9784688dcfee3e90c557f56fa328",
+      "sort_key": [
+        "block",
+        "kind"
+      ],
+      "src_entry": "src/sources/pull/run-e3.ts",
+      "src_files": 31,
+      "src_sha256": "b1adc5eea0ee24b8f4be5a31bce24988c9058c83655ef459e2087e410935dffa"
+    },
+    "underlying_prices": {
+      "blocks": {
+        "from": 24901085,
+        "to": 25068210
+      },
+      "bytes": 3438636,
+      "cache_hits": 40159,
+      "cache_misses": 0,
+      "canonical": null,
+      "client_label": "public_pool",
+      "created_at": "2026-10-04T22:00:00Z",
+      "endpoints": [
+        "eth.drpc.org",
+        "mainnet.gateway.tenderly.co",
+        "rpc.mevblocker.io"
+      ],
+      "file": "underlying_prices.jsonl.gz",
+      "git_head": "34e33611b9a6a2dcc062a1301914a422df6c003c",
+      "git_src_dirty": true,
+      "gzip": true,
+      "labels": {
+        "grid": "every E3_USDC_GRID_STEP_BLOCKS (25) blocks, aligned on the start block",
+        "mid": "usde_usd_mid = geometric_mean_of_1unit_sell_and_buy_prices (e1/curveE1.ts); quote coin at STABLE_ASSET_USD = 1 (assumption, aave.ts)",
+        "pool": "deepest two-coin Curve USDe pool quoted in USDC or USDT (most quote out for a $1M USDe sale at the start block): 0x02950460e2b9529d0e00284a5fa2d7bdf3fa4d72 (USDe/USDC); candidates 0x02950460e2b9529d0e00284a5fa2d7bdf3fa4d72 USDC 446797691963, 0x5b03cccab7ba3010fa5cad23746cbf0794938e96 USDT 67426693640",
+        "vault_rates": "convertToAssets(10^decimals) / 10^asset decimals: sUSDe (0x9d39a5de30e57443bff2a8307a4256c8797a3497) → USDe; syrupUSDT (0x356b8d89c1e1239cbbb9de4815c39a1474d5ba7d) → USDT; sDAI (0x83f20f44975d03b1b09e64809b757c47f942beea) → DAI"
+      },
+      "notes": [
+        "spec §8.2 membrane_core: the build computes the 3,600 s TWAP of usde_usd_mid (replay/e3.ts) and multiplies by each collateral token's rate"
+      ],
+      "puller": "src/sources/pull/e3/prices.ts",
+      "requests": {
+        "eth.drpc.org": 0,
+        "mainnet.gateway.tenderly.co": 0,
+        "rpc.mevblocker.io": 0
+      },
+      "rows": 6686,
+      "sha256": "83c9c6c5e34e4aab9d7d9f3a25da847dc78271960b8e6d37169e2426d9329f50",
+      "sort_key": [
+        "block"
+      ],
+      "src_entry": "src/sources/pull/run-e3.ts",
+      "src_files": 31,
+      "src_sha256": "b1adc5eea0ee24b8f4be5a31bce24988c9058c83655ef459e2087e410935dffa"
+    },
+    "usdc_utilization": {
+      "blocks": {
+        "from": 24901085,
+        "to": 25068222
+      },
+      "bytes": 13249768,
+      "cache_hits": 673486,
+      "cache_misses": 0,
+      "canonical": null,
+      "client_label": "public_pool",
+      "created_at": "2026-10-04T22:00:00Z",
+      "endpoints": [
+        "eth.drpc.org",
+        "mainnet.gateway.tenderly.co",
+        "rpc.mevblocker.io"
+      ],
+      "file": "usdc_utilization.jsonl.gz",
+      "git_head": "34e33611b9a6a2dcc062a1301914a422df6c003c",
+      "git_src_dirty": true,
+      "gzip": true,
+      "labels": {
+        "below": "debt·1e4 < optimal_bps·(vub+debt), exact",
+        "proxy": "none: every row is eth_call at its block",
+        "utilization": "borrowUsageRatio = debt/(vub+debt) (strategy definition)"
+      },
+      "notes": [
+        "kind=event: every block with a USDC ReserveDataUpdated log (every reserve state change emits one); kind=pre_event/frontier/run_end_check: confirmation reads where the interest-drift bound reached optimal (utilization.ts).",
+        "EV-3 END (constants.ts EV3_END_RUN_S=86400, fallback_tolerance_3600s): onset 24911164, end 25061022, 11 broken runs before it.",
+        "endpoints / requests / cache_hits / cache_misses = the client counters of the read stage(s) that built this table; a stage shared by several tables is counted in each."
+      ],
+      "puller": "src/sources/pull/e3/utilization.ts",
+      "requests": {
+        "eth.drpc.org": 0,
+        "mainnet.gateway.tenderly.co": 0,
+        "rpc.mevblocker.io": 4
+      },
+      "rows": 29859,
+      "sha256": "e8b01e869e842b98a99eba4bdfc6ee20747111a6d2a70aa8b4a4da352c8caa5a",
+      "sort_key": [
+        "block"
+      ],
+      "src_entry": "src/sources/pull/run-e3.ts",
+      "src_files": 31,
+      "src_sha256": "b1adc5eea0ee24b8f4be5a31bce24988c9058c83655ef459e2087e410935dffa"
+    },
+    "usdc_utilization_daily": {
+      "blocks": {
+        "from": 24908285,
+        "to": 25772285
+      },
+      "bytes": 26220,
+      "cache_hits": 673486,
+      "cache_misses": 0,
+      "canonical": null,
+      "client_label": "public_pool",
+      "created_at": "2026-10-04T22:00:00Z",
+      "endpoints": [
+        "eth.drpc.org",
+        "mainnet.gateway.tenderly.co",
+        "rpc.mevblocker.io"
+      ],
+      "file": "usdc_utilization_daily.jsonl",
+      "git_head": "34e33611b9a6a2dcc062a1301914a422df6c003c",
+      "git_src_dirty": true,
+      "gzip": false,
+      "labels": {
+        "above_optimal_s": "time at or above optimalUsageRatio, step function over state-changing blocks (drift ignored)",
+        "scope": "start to the end of the strict-rule scan (25772285)"
+      },
+      "notes": [
+        "strict rule unresolved through 2026-08-17T04:03:23Z: see above_optimal_s per day",
+        "days after END (2026-05-10) with ≥ 50% of the day at or above optimal: 2026-05-12 95%, 2026-05-13 92%, 2026-05-14 68%, 2026-05-20 89%, 2026-05-21 100%, 2026-05-22 100%, 2026-05-23 73%, 2026-05-24 90%, 2026-05-25 100%, 2026-05-26 92%, 2026-05-27 70%, 2026-07-01 100%, 2026-07-02 87%, 2026-08-05 62%, 2026-08-06 98%",
+        "endpoints / requests / cache_hits / cache_misses = the client counters of the read stage(s) that built this table; a stage shared by several tables is counted in each."
+      ],
+      "puller": "src/sources/pull/e3/utilization.ts",
+      "requests": {
+        "eth.drpc.org": 0,
+        "mainnet.gateway.tenderly.co": 0,
+        "rpc.mevblocker.io": 4
+      },
+      "rows": 122,
+      "sha256": "7660efdc96d93836f0ef2ce2c985a8eb3a1dd63e7fe08592455ff6f5792f8562",
+      "sort_key": [
+        "day"
+      ],
+      "src_entry": "src/sources/pull/run-e3.ts",
+      "src_files": 31,
+      "src_sha256": "b1adc5eea0ee24b8f4be5a31bce24988c9058c83655ef459e2087e410935dffa"
+    }
+  },
+  "version": 1
+}

@@ -10,10 +10,16 @@
 //               latency window do not matter. If D/C ≤ M at that tick there is no call and the breach clears (a
 //               recovered wick); the next tick with D/C > M is a new breach. The first call is always sent,
 //               whatever its outcome.
-//   armed       (delayed class, timer live, before expiry) a call is sent at the first tick where it would cure
-//               or sell (keepers are paid, so they watch; found by simulating the call), and a break attempt is
-//               sent when the raw pre-recall D/C crosses above T (it may revert TimerActive or commit under
-//               commit_partial_recall).
+//   armed       (delayed class, t_arm < t < t_arm + W) a keeper call is sent at the first tick where it would cure
+//               or sell (keepers are paid, so they watch; found by simulating the call).
+//   mid-window  (spec §4.1 "Mid-window calls", every policy_scenario) while neither a cure nor a break applies, a
+//               call at the first tick at or after t_arm + n·k_poke for each n ≥ 1 with n·k_poke < W (n = 1…7),
+//               and at every tick in that interval where the pre-recall D/C > T, whenever the deliverable CDT is
+//               > 0. Sender: a keeper under commit_partial_recall_paid, else the borrower or a protocol bot (OQ-2).
+//               Outcome (engine): TimerActive revert under every other policy (the recall rolls back; per episode
+//               recall_rolled_back_usd adds the LARGEST rolled-back recall, not the sum, §4.1); a committed partial
+//               recall under commit_partial_recall_* (no sale, timer unchanged; _paid charges E·(ramp + liqFee)).
+//   break try   a break that would revert (LiquidationRaisedLtv) is sent once each time raw D/C crosses above T.
 //   expiry      the first tick at or after t_arm + W + k_exp with D/C > M; before that, only a paid cure or
 //               break call. With k_exp ≤ 3,600 s the expiry call falls inside [t_arm + 8h, t_arm + 16h).
 //   retries     after a reverted call (LiquidationRaisedLtv, or an expiry call that reverted) the keeper sends
@@ -24,30 +30,45 @@
 
 import type { MembraneConfig, MembranePositionInit, PricePath, RecallVenue, SaleModel, Tick } from '../common/contracts.ts';
 import type { ReplayRow } from '../schema.ts';
-import { immediateThreshold } from './params.ts';
+import { K_POKE_S, immediateThreshold } from './params.ts';
 import { initEngineState, liquidateCall } from './engine.ts';
 import type { CallOutcome, MembraneEngineState } from './engine.ts';
 
 /**
  * The keeper rules this runner applies where spec §4.1 is silent. MODELING ASSUMPTIONS; every EpisodeResult
  * carries the label `keeper:<rule>` for each.
- *  - simulate_paid_calls: inside an armed window keepers send a call only when it would cure or sell.
- *  - break_attempt_on_cross_T: keepers watching raw D/C send one break call each time it crosses above T,
- *    even if the recall then pulls L′ back under T (the OQ-2 / B5 case).
+ *  - simulate_paid_calls: inside an armed window keepers send a cure or break call at the first tick it would cure
+ *    or sell (simulated); a mid-window call (§4.1) is sent only when that call would recall something (deliverable
+ *    CDT > 0, simulated).
+ *  - break_attempt_on_cross_T: a break call that would revert (LiquidationRaisedLtv, the OQ-12 lock band) is sent
+ *    once each time raw D/C crosses above T, so the revert and its call LTV are reported.
  *  - retry_on_first_committing_tick: after a revert, the next call is sent at the first tick it would commit.
  *  - first_call_always_sent: the first call of a breach and the expiry call are sent without simulation.
+ *  - poke_at_first_priceable_tick: the n-th hourly mid-window call is evaluated at the first PRICEABLE tick at or
+ *    after t_arm + n·k_poke (an unpriceable tick blocks every call); if raw D/C ≤ M there, no liquidation call can
+ *    pass the Cdp gate and that poke is skipped (a solvent call would only clear the timer, which the runner does
+ *    not send).
+ *  - rolled_back_max_per_episode: recall_rolled_back_usd adds, per episode, the largest recall among the episode's
+ *    reverted calls. §4.1 states this for the TimerActive mid-window calls ("each call re-probes the same
+ *    liquidity"); the runner applies it to every reverted call of the episode (LiquidationRaisedLtv retries too).
  */
 export const KEEPER_RULES: readonly string[] = [
   'simulate_paid_calls', 'break_attempt_on_cross_T', 'retry_on_first_committing_tick', 'first_call_always_sent',
+  'poke_at_first_priceable_tick', 'rolled_back_max_per_episode',
 ];
 
-export type SendReason = 'first' | 'retry' | 'cure' | 'break' | 'break_attempt' | 'expiry';
+/** `poke`: an hourly §4.1 mid-window call; `mid_window_above_T`: a §4.1 mid-window call at a tick with raw D/C > T. */
+export type SendReason = 'first' | 'retry' | 'cure' | 'break' | 'break_attempt' | 'poke' | 'mid_window_above_T' | 'expiry';
+/** Who sends a call (spec §4.1): keepers send every paid call; under every policy but commit_partial_recall_paid a
+ *  mid-window call pays no one, so the borrower or a protocol bot sends it (OQ-2). */
+export type CallSender = 'keeper' | 'borrower_or_bot';
 export type EpisodeOutcome = 'cure' | 'sale' | 'full_close' | 'open';
 
 export interface EpisodeCall {
   owner: string;
   episode: number;
   reason: SendReason;
+  sender: CallSender;
   outcome: CallOutcome;
 }
 
@@ -61,7 +82,11 @@ export interface EpisodeSummary {
   nCalls: number;
   nCommitted: number;
   recalledUsd: number;
+  /** The largest recall among the episode's reverted calls (spec §4.1; KEEPER_RULES rolled_back_max_per_episode). */
   rolledBackUsd: number;
+  /** §4.1 mid-window calls sent (hourly pokes and D/C > T calls), and the recall they committed (commit_partial_*). */
+  midWindowCalls: number;
+  partialRecalledUsd: number;
   exposedUsd: number;
   exposedConsistentUsd: number;
   /** R_cure and R_liq at the episode's first sent call (pre-recall). */
@@ -113,6 +138,9 @@ export interface EpisodeCursor {
   firstSent: boolean;
   aboveT: boolean;
   expirySentFor: number | null;
+  /** Timer start the poke counter belongs to, and the highest hourly poke index n already evaluated for it. */
+  pokeTimer: number | null;
+  pokeDone: number;
   current: EpisodeSummary | null;
   episodes: EpisodeSummary[];
   calls: EpisodeCall[];
@@ -125,9 +153,9 @@ export interface EpisodeCursor {
 
 function newEpisode(index: number, ts: number): EpisodeSummary {
   return { index, tBreachTs: ts, tArmTs: null, tSaleTs: null, tEndTs: null, outcome: 'open', nCalls: 0, nCommitted: 0,
-    recalledUsd: 0, rolledBackUsd: 0, exposedUsd: 0, exposedConsistentUsd: 0, rCureUsd: null, rLiqUsd: null,
-    cureMarginUsd: null, landingLtv: null, keeperRampUsd: 0, stipendUsd: 0, protocolFeeUsd: 0, transmuterFeeUsd: 0,
-    cdtStrandedUsd: 0, liqDiscountUsd: 0, badDebtUsd: 0 };
+    recalledUsd: 0, rolledBackUsd: 0, midWindowCalls: 0, partialRecalledUsd: 0, exposedUsd: 0, exposedConsistentUsd: 0,
+    rCureUsd: null, rLiqUsd: null, cureMarginUsd: null, landingLtv: null, keeperRampUsd: 0, stipendUsd: 0, protocolFeeUsd: 0,
+    transmuterFeeUsd: 0, cdtStrandedUsd: 0, liqDiscountUsd: 0, badDebtUsd: 0 };
 }
 
 /** A call that, if sent, commits and is paid or moves the position forward. */
@@ -141,8 +169,8 @@ function paidInWindow(o: CallOutcome): boolean {
 export function startCursor(pos: MembranePositionInit, venues: readonly RecallVenue[], bans: Map<string, number>): EpisodeCursor {
   return {
     pos, state: initEngineState(pos, venues.map((v) => v.id), bans), breachTs: null, firstSent: false, aboveT: false,
-    expirySentFor: null, current: null, episodes: [], calls: [], raisedLtvs: [], unpriceable: 0,
-    convBan: false, banned: false, labels: new Set(KEEPER_RULES.map((r) => `keeper:${r}`)),
+    expirySentFor: null, pokeTimer: null, pokeDone: 0, current: null, episodes: [], calls: [], raisedLtvs: [],
+    unpriceable: 0, convBan: false, banned: false, labels: new Set(KEEPER_RULES.map((r) => `keeper:${r}`)),
   };
 }
 
@@ -155,6 +183,7 @@ export function stepCursor(cur: EpisodeCursor, tick: Tick, cfg: MembraneConfig, 
   const C = st.collateralUnits * px;
   const L = C > 0 ? st.debtUsd / C : Infinity;
   const T = immediateThreshold(cfg);
+  const pokeDue = takePoke(cur, tick.ts, cfg.delayS);
   if (!(L > cfg.M)) {
     cur.aboveT = false;
     // §4.1: only the call block counts — a dip inside the k_first latency window does not reset the breach;
@@ -182,6 +211,7 @@ export function stepCursor(cur: EpisodeCursor, tick: Tick, cfg: MembraneConfig, 
   } else if (tick.ts < (timer as number) + W) {
     const o = sim();
     if (paidInWindow(o)) reason = o.kind === 'cure' ? 'cure' : 'break';
+    else if (o.lane === 'TimerActive' && o.recallPulled > 0 && (pokeDue || L > T)) reason = pokeDue ? 'poke' : 'mid_window_above_T';
     else if (crossedT) reason = 'break_attempt';
   } else if (tick.ts >= (timer as number) + W + cfg.kExpS) {
     if (cur.expirySentFor !== timer) reason = 'expiry';
@@ -194,8 +224,25 @@ export function stepCursor(cur: EpisodeCursor, tick: Tick, cfg: MembraneConfig, 
 
   if (reason === 'first') cur.firstSent = true;
   if (reason === 'expiry') cur.expirySentFor = timer;
+  const midWindow = reason === 'poke' || reason === 'mid_window_above_T';
+  const sender: CallSender = midWindow && cfg.policy !== 'commit_partial_recall_paid' ? 'borrower_or_bot' : 'keeper';
   const out = liquidateCall(st, tick, cfg, venues, sale);
-  record(cur, tick, reason, out);
+  record(cur, tick, reason, sender, out);
+}
+
+/**
+ * §4.1 hourly mid-window schedule: true when this (priceable) tick is the first at or after t_arm + n·k_poke for an
+ * n not yet evaluated, with 1 ≤ n and n·k_poke < W, while the armed timer's window is open (t_arm < t < t_arm + W).
+ * Consumes n (KEEPER_RULES poke_at_first_priceable_tick).
+ */
+function takePoke(cur: EpisodeCursor, ts: number, W: number): boolean {
+  const timer = cur.state.timerStartTs;
+  if (timer === null || !(ts > timer) || !(ts < timer + W)) return false;
+  if (cur.pokeTimer !== timer) { cur.pokeTimer = timer; cur.pokeDone = 0; }
+  const n = Math.floor((ts - timer) / K_POKE_S);
+  if (n < 1 || !(n * K_POKE_S < W) || n <= cur.pokeDone) return false;
+  cur.pokeDone = n;
+  return true;
 }
 
 function resetBreach(cur: EpisodeCursor): void {
@@ -206,18 +253,21 @@ function resetBreach(cur: EpisodeCursor): void {
   if (cur.current !== null && cur.current.nCalls === 0) cur.current = null;
 }
 
-function record(cur: EpisodeCursor, tick: Tick, reason: SendReason, out: CallOutcome): void {
+function record(cur: EpisodeCursor, tick: Tick, reason: SendReason, sender: CallSender, out: CallOutcome): void {
   const ep = cur.current as EpisodeSummary;
-  cur.calls.push({ owner: cur.pos.owner, episode: ep.index, reason, outcome: out });
+  cur.calls.push({ owner: cur.pos.owner, episode: ep.index, reason, sender, outcome: out });
   for (const l of out.labels) cur.labels.add(l);
   if (ep.nCalls === 0) { ep.rCureUsd = out.rCure; ep.rLiqUsd = out.rLiq; }
   ep.nCalls++;
+  if (reason === 'poke' || reason === 'mid_window_above_T') ep.midWindowCalls++;
   ep.cureMarginUsd = out.cureMargin;
-  ep.rolledBackUsd += out.rolledBack;
+  // §4.1: the largest rolled-back recall per episode, not the sum (each reverted call re-probes the same liquidity).
+  if (out.rolledBack > ep.rolledBackUsd) ep.rolledBackUsd = out.rolledBack;
   if (out.kind === 'raised_ltv_revert') cur.raisedLtvs.push(out.ltvPre);
   if (out.reverted) return;
   ep.nCommitted++;
   ep.recalledUsd += out.E;
+  if (out.kind === 'partial_recall') ep.partialRecalledUsd += out.E;
   ep.transmuterFeeUsd += out.transmuterFee;
   ep.cdtStrandedUsd += out.strandedCdt;
   if (out.banned) cur.banned = true;
@@ -278,6 +328,7 @@ export function finishCursor(cur: EpisodeCursor): EpisodeResult {
     r_cure_usd: first ? first.rCureUsd : null,
     r_liq_usd: first ? first.rLiqUsd : null,
     recalled_usd: E,
+    // §4.1: per episode the largest rolled-back recall, summed over episodes.
     recall_rolled_back_usd: sum((e) => e.rolledBackUsd),
     raised_ltv_revert: cur.raisedLtvs.length > 0,
     conversion_revert_ban: cur.convBan,
@@ -326,8 +377,7 @@ export function runEpisodes(positions: readonly MembranePositionInit[], path: Pr
   // Venues that state their own modeling assumptions (CuratorVault.assumptionLabels) add them to every result.
   const venueLabels: string[] = [];
   for (const v of venues) {
-    const f = (v as unknown as { assumptionLabels?: () => string[] }).assumptionLabels;
-    if (typeof f === 'function') venueLabels.push(...f.call(v).map((l) => `${v.id}:${l}`));
+    if (typeof v.assumptionLabels === 'function') venueLabels.push(...v.assumptionLabels().map((l) => `${v.id}:${l}`));
   }
   for (const c of cursors) for (const l of venueLabels) c.labels.add(l);
   return cursors.map(finishCursor);

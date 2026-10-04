@@ -1,2 +1,5 @@
-# pinned third-party and sibling-repo sources, fetched by scripts/fetch-sources.sh
+# pinned third-party and sibling-repo sources, fetched by scripts/fetch-sources.sh, and the RPC response cache
+# (.cache/rpc/, content-addressed gzip JSON written by src/sources/rpc.ts createRpcCache)
 .cache/
+# temp files of interrupted atomic writes (src/sources/chainStore.ts, rpc.ts cache)
+*.tmp

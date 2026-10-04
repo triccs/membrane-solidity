@@ -1,4 +1,5 @@
 {
+ "reportVersion": 2,
  "gate": "gate1",
  "mechanism": "census_compat",
  "tier": "committed",
@@ -39,6 +40,7 @@
   "includedPublished": 1751,
   "strictPass": 1655,
   "verdictPass": 1659,
+  "verdictEnvelopePass": 2350,
   "loggedFlips": 4,
   "explained": 2350,
   "logicDifference": 0
@@ -46,6 +48,8 @@
  "rowsIncluded": {
   "total": 1751,
   "strictPass": 1305,
+  "verdictPass": 1309,
+  "verdictEnvelopePass": 1751,
   "categoricalAllMatch": 1747,
   "usdAllMatch": 1309,
   "explained": 1751,
@@ -1497,6 +1501,20 @@
    "n/a": 2
   }
  },
+ "verdicts": {
+  "literal": {
+   "rowsPass": 1659,
+   "rows": 2350,
+   "totalsUnmatched": 63,
+   "gate": "fail"
+  },
+  "envelope": {
+   "rowsPass": 2350,
+   "rows": 2350,
+   "totalsUnexplained": 0,
+   "gate": "pass"
+  }
+ },
  "firstMismatches": [
   {
    "key": "mainnet:0xa740c1d26d690a34223b06d41b1268b2d0d7b5b6",
@@ -2274,7 +2292,8 @@
   "USD fields within ±0.005: 1309/1751 included rows. The ±0.005 committed tolerance (spec §8.2) assumes only OUTPUTS are rounded; the INPUTS are too (healthFactor 6 dp moves B by ~4e-7, i.e. ~2e-6 x collateral in repay), so a cent match is unattainable from committed files on most rows above ~$2.5k collateral. Tier = raw (OQ-14) is the only cent-level certification.",
   "Independent cent-scale check of the walk: with B recovered from the published one-repay, membraneClosedUsd of later sales matches within 1 cent on 177/188 rows and inside the propagated rounding envelope on 188/188 (max |diff| $0.018923); categorical fields match on 188/188.",
   "Meta totals and sensitivity scalars: 85 recomputed, 22 within tolerance, 37 inside the summed rounding envelope, 26 explained by the logged rounding flips (with or without envelope), 0 unexplained; 4 partial (inputs heuristic or bounded), 2 not reproducible (wstETH market-feed sensitivity needs the round log).",
-  "Spec-literal verdict: 1659/2350 rows pass (4 by a logged rounding flip); gate 1 at tier = committed does NOT pass on the literal ±0.005 rule, and passes once the tolerance is widened to each row's committed-input rounding envelope.",
+  "Spec-literal verdict (±0.005 USD): 1659/2350 rows pass (4 by a logged rounding flip; 1309/1751 census-included rows), 63 reproducible totals outside tolerance: gate 1 at tier = committed does NOT pass on the literal rule.",
+  "Rounding-envelope verdict (each row's committed-input rounding box, ±0.005 around it): 2350/2350 rows pass (1751/1751 census-included rows), 0 totals unexplained by rounding: gate 1 PASSES on the envelope rule. The spec's verdict is the literal one; the envelope verdict says whether any miss is more than lost digits.",
   "liqLine (5 dp) as the line would flip categorical fields on 97 rows vs 4 with the hf-derived line: the 5 dp LTV rounding is the dominant committed-file loss, and healthFactor x snapshot USD recovers it."
  ]
 }

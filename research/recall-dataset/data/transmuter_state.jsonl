@@ -1,1 +1,6 @@
 {"block":25829822,"ts":1787632115,"cumulative_paired_deposited":null,"cumulative_paired_swapped_in":null,"transmuter_cdt":null,"senior_refill_escrow":null,"usage_fee":0.01,"util_fee":0.01,"scenario":"TM-unbound"}
+{"block":25829822,"ts":1787632115,"cumulative_paired_deposited":100000,"cumulative_paired_swapped_in":0,"transmuter_cdt":100000,"senior_refill_escrow":0,"usage_fee":0.01,"util_fee":0.01,"scenario":"TM-launch-1"}
+{"block":25829822,"ts":1787632115,"cumulative_paired_deposited":1000000,"cumulative_paired_swapped_in":0,"transmuter_cdt":1000000,"senior_refill_escrow":0,"usage_fee":0.01,"util_fee":0.01,"scenario":"TM-launch-10"}
+{"block":24908285,"ts":1776533735,"cumulative_paired_deposited":null,"cumulative_paired_swapped_in":null,"transmuter_cdt":null,"senior_refill_escrow":null,"usage_fee":0.01,"util_fee":0.01,"scenario":"TM-unbound"}
+{"block":24908285,"ts":1776533735,"cumulative_paired_deposited":100000,"cumulative_paired_swapped_in":0,"transmuter_cdt":100000,"senior_refill_escrow":0,"usage_fee":0.01,"util_fee":0.01,"scenario":"TM-launch-1"}
+{"block":24908285,"ts":1776533735,"cumulative_paired_deposited":1000000,"cumulative_paired_swapped_in":0,"transmuter_cdt":1000000,"senior_refill_escrow":0,"usage_fee":0.01,"util_fee":0.01,"scenario":"TM-launch-10"}

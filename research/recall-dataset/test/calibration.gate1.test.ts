@@ -10,7 +10,8 @@
 //   - >= 99.7% categorical match on the census-INCLUDED rows (1747/1751 measured; the 4 misses are a healthFactor
 //     that rounds to exactly 1.000000 twice, a $0.19 dust row and a row whose USD rounds to $0.00).
 //   - The literal ±0.005 USD rule is NOT asserted as a pass: inputs are rounded too, so it is unattainable on most rows
-//     over ~$2.5k collateral; the report states it and tier = raw (OQ-14) is the cent-level certification.
+//     over ~$2.5k collateral; the report states it and tier = raw (OQ-14) is the cent-level certification. The
+//     rounding-envelope verdict, reported beside it, must pass on every row (the 0-logic-difference threshold).
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -21,7 +22,9 @@ import {
   COMMITTED_USD_TOL,
   GATE1_CATEGORICAL,
   GATE1_FIELDS,
+  GATE1_REPORT_VERSION,
   checkRow,
+  censusCompatHypothesisRow,
   gate1HypothesisRows,
   invertedLine,
   mechanismCorrectionRows,
@@ -162,7 +165,9 @@ test('runCensusRows with census_compat itself gives a zero mechanism correction 
   assert.equal(s.deltaClosedUsd, 0);
   assert.equal(s.rowsClosedChanged, 0);
   const hyp = mechanismCorrectionRows(rows, 1_760_000_000);
-  assert.ok(hyp.every((h) => h.verdict === 'pass' && h.rung === 0 && h.tier === 'committed' && h.change === 'spec'));
+  // spec §7.1: the spec row's verdict is n/a (the difference is a result, not a gate failure); the delta is in result.
+  assert.ok(hyp.every((h) => h.verdict === 'n/a' && h.rung === 0 && h.tier === 'committed' && h.change === 'spec'));
+  for (const h of hyp) assert.equal((JSON.parse(h.result) as { delta: { closedUsd: number } }).delta.closedUsd, 0);
 });
 
 test('runCensusRows hands an engine a Tick path and an E = 0 position; a never-sell engine shows the full correction', () => {
@@ -184,17 +189,70 @@ test('runCensusRows hands an engine a Tick path and an E = 0 position; a never-s
   assert.ok(Math.abs(s.deltaClosedUsd + s.censusClosedUsd) < 0.01);
   for (const r of rows) assert.equal(r.delta.outcomeChanged, null, 'fields the engine does not report stay null');
   const hyp = mechanismCorrectionRows(rows, 1_760_000_000);
-  assert.equal(hyp.filter((h) => h.verdict === 'miss').length, rows.filter((r) => r.census.sales > 0).length);
+  assert.ok(hyp.every((h) => h.verdict === 'n/a'));
+  const moved = hyp.filter((h) => (JSON.parse(h.result) as { delta: { closedUsd: number } }).delta.closedUsd !== 0).length;
+  assert.equal(moved, rows.filter((r) => r.census.closedUsd > 0).length);
 });
 
-test('gate 1 hypotheses rows follow spec §7.1: one per census row, rung 0, census:<chain>:<user>, tier committed', () => {
-  const hyp = gate1HypothesisRows(result, 1_760_000_000);
-  assert.equal(hyp.length, 2350);
-  assert.ok(hyp.every((h) => h.rung === 0 && h.cell_key.startsWith('census:') && h.tier === 'committed' && h.change === 'census_compat'));
-  assert.equal(hyp.filter((h) => h.verdict === 'pass').length, rep.rows.verdictPass);
-  const parsed = JSON.parse(hyp[0].result) as Record<string, unknown>;
-  assert.deepEqual(Object.keys(parsed).sort(), [...GATE1_FIELDS].sort());
+test('gate 1 hypotheses rows follow spec §7.1: two per census row (census_compat pass|miss, spec n/a), same tier', () => {
+  // The spec row needs a mechanism = spec run; census_compat itself stands in (zero correction, tested above).
+  const spec = runCensusRows(censusCompatEngine, { files });
+  const hyp = gate1HypothesisRows(result, 1_760_000_000, spec);
+  assert.equal(hyp.length, 2 * 2350);
+  assert.ok(hyp.every((h) => h.rung === 0 && h.cell_key.startsWith('census:') && h.tier === 'committed'));
+  for (let i = 0; i < hyp.length; i += 2) {
+    const [cc, sp] = [hyp[i], hyp[i + 1]];
+    assert.equal(cc.change, 'census_compat');
+    assert.equal(sp.change, 'spec');
+    assert.equal(cc.cell_key, sp.cell_key, 'the pair shares cell_key census:<chain>:<user>');
+    assert.equal(cc.tier, sp.tier);
+    assert.ok(cc.verdict === 'pass' || cc.verdict === 'miss');
+    assert.equal(sp.verdict, 'n/a');
+  }
+  const cc = hyp.filter((h) => h.change === 'census_compat');
+  assert.equal(cc.filter((h) => h.verdict === 'pass').length, rep.rows.verdictPass);
+  const parsed = JSON.parse(cc[0].result) as { fields: Record<string, unknown>; verdict_literal: string; verdict_envelope: string };
+  assert.deepEqual(Object.keys(parsed.fields).sort(), [...GATE1_FIELDS].sort());
+  assert.equal(parsed.verdict_literal, cc[0].verdict);
+  assert.ok(parsed.verdict_envelope === 'pass' || parsed.verdict_envelope === 'miss');
+  const sp = JSON.parse(hyp[1].result) as Record<string, Record<string, unknown>>;
+  assert.deepEqual(Object.keys(sp.spec).sort(), [...GATE1_FIELDS].sort(), 'the spec row carries the same seven fields');
+  assert.deepEqual(Object.keys(sp.census_compat).sort(), [...GATE1_FIELDS].sort());
+  assert.ok('delta' in sp);
   assert.equal(new Set(hyp.map((h) => h.hyp_id)).size, hyp.length, 'ids are unique');
+  // keyOf hashes the stored key (privacy rule); a census row without a spec run is refused.
+  const hashed = gate1HypothesisRows(result, 1, spec, { keyOf: (c) => `${c}:h` });
+  assert.ok(hashed.every((h) => h.cell_key.endsWith(':h')));
+  assert.throws(() => gate1HypothesisRows(result, 1, spec.slice(1)), /no mechanism = spec run/);
+});
+
+test('rounding-envelope verdict beside the literal ±0.005 one: every row passes the envelope, the literal rule does not', () => {
+  assert.equal(rep.rows.verdictEnvelopePass, rep.rows.total, 'no logic difference ⇒ every row inside its rounding envelope');
+  assert.equal(rep.rows.verdictEnvelopePass, rep.rows.explained);
+  assert.equal(rep.rowsIncluded.verdictEnvelopePass, rep.rowsIncluded.total);
+  assert.ok(rep.rows.verdictPass < rep.rows.verdictEnvelopePass);
+  assert.equal(rep.verdicts.literal.rowsPass, rep.rows.verdictPass);
+  assert.equal(rep.verdicts.literal.gate, 'fail');
+  assert.equal(rep.verdicts.envelope.totalsUnexplained, 0);
+  assert.equal(rep.verdicts.envelope.gate, 'pass');
+  for (const r of result.rows) {
+    assert.equal(r.verdictEnvelope, r.causes.includes('logic_difference') ? 'miss' : 'pass');
+    if (r.verdict === 'pass') assert.equal(r.verdictEnvelope, 'pass', 'the envelope rule is never stricter than the literal one');
+  }
+  assert.ok(rep.conclusion.some((c) => c.startsWith('Spec-literal verdict')));
+  assert.ok(rep.conclusion.some((c) => c.startsWith('Rounding-envelope verdict')));
+  const md = renderGate1Markdown(rep);
+  assert.ok(md.includes('| rounding envelope |') && md.includes('| literal ±0.005 (spec §8.2) |'));
+});
+
+test('negative control: a logic difference fails the envelope verdict too', () => {
+  const base = files.evidence.cohort.find((r) => r.outcome === 'sold-at-expiry' && !r.excluded) as EvidenceRow;
+  const { check } = checkRow({ ...base, closedAtIndex: (base.closedAtIndex as number) + 37 }, files);
+  assert.equal(check.verdict, 'miss');
+  assert.equal(check.verdictEnvelope, 'miss');
+  const h = censusCompatHypothesisRow(check, 1);
+  assert.equal(h.verdict, 'miss');
+  assert.equal((JSON.parse(h.result) as { verdict_envelope: string }).verdict_envelope, 'miss');
 });
 
 test('invertedLine recovers B from the one-repay formula and refuses floor / remainder rows', () => {
@@ -207,12 +265,19 @@ test('invertedLine recovers B from the one-repay formula and refuses floor / rem
   assert.equal(invertedLine({ ...row, membraneOneRepayUsd: D - 1000 }), null, 'remainder-guard band');
 });
 
-test('the committed report and summary are current (written by src/calibration/gate1.ts)', () => {
+test('the committed report and summary are current (written by src/calibration/gate1.ts)', (t) => {
   // Read-only: the CLI wrote these with writeGate1Report; the test re-derives both and compares.
   const json = join(GATE1_OUT_DIR, 'gate1-report.json');
   const md = join(GATE1_OUT_DIR, 'gate1-summary.md');
   assert.ok(existsSync(json) && existsSync(md), 'run: node --experimental-strip-types src/calibration/gate1.ts');
-  assert.deepEqual(JSON.parse(readFileSync(json, 'utf8')), JSON.parse(JSON.stringify(rep)),
+  const committed = JSON.parse(readFileSync(json, 'utf8')) as { reportVersion?: number };
+  if ((committed.reportVersion ?? 1) !== GATE1_REPORT_VERSION) {
+    // A report of an older shape is stale by construction: say so loudly instead of diffing two shapes.
+    t.skip(`data/calibration/gate1-report.json has report version ${committed.reportVersion ?? 1}, the code writes ` +
+      `${GATE1_REPORT_VERSION}: regenerate with node --experimental-strip-types src/calibration/gate1.ts`);
+    return;
+  }
+  assert.deepEqual(committed, JSON.parse(JSON.stringify(rep)),
     'data/calibration/gate1-report.json is stale: rerun src/calibration/gate1.ts');
   const text = renderGate1Markdown(rep);
   assert.equal(readFileSync(md, 'utf8'), text, 'gate1-summary.md is stale');

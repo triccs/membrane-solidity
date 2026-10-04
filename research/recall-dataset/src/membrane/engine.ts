@@ -15,9 +15,10 @@
 // no gas metering (VENUE_*_GAS skips never fire); no protocol freeze / USDC blacklist lanes.
 
 import type { MembraneConfig, MembranePositionInit, RecallPull, RecallVenue, SaleModel, Tick } from '../common/contracts.ts';
+import type { PolicyScenario } from '../schema.ts';
 import {
-  CARRY_ENGINE_LANES, FEE_CAP_CALLER_RATE, RESIDUAL_DUST_USD, effectiveDebtMinimum, effectiveGap, immediateThreshold,
-  isInstantMode, validateConfig,
+  CARRY_ENGINE_LANES, FEE_CAP_CALLER_RATE, MIN_DELIVERY_USD, RESIDUAL_DUST_USD, commitsPartialRecall, effectiveDebtMinimum, effectiveGap,
+  immediateThreshold, isInstantMode, validateConfig,
 } from './params.ts';
 
 // ---------------------------------------------------------------------------------------------------------
@@ -46,12 +47,13 @@ export const RECALL_TO_CURE_SIZING = 'cure_after_fees' as const;
 export const SALE_PX_FALLBACK = 'oracle' as const;
 
 /**
- * Policies the engine treats exactly as `baseline`: they act outside one keeper call (borrow limits, listing
- * class, venue-layer counterfactuals, loss-bearing pools) or inside the venue (`probe_fixed`).
+ * Policies whose keeper-call lanes are exactly `baseline`'s: they act outside one keeper call (borrow limits, listing
+ * class, venue-layer counterfactuals), inside the venue (`probe_fixed`), or through the config's ban rule
+ * (`carry_ban_12h`: MembraneConfig.banS / banRule, set by makeConfig).
  */
-export const ENGINE_BASELINE_POLICIES: readonly string[] = [
-  'baseline', 'probe_fixed', 'borrow_limit_at_B', 'delayed_usd_segment', 'bonded_spread_floor',
-  'curator_first_loss', 'susde_dv_fixed',
+export const ENGINE_BASELINE_POLICIES: readonly PolicyScenario[] = [
+  'baseline', 'probe_fixed', 'borrow_limit_at_B', 'delayed_usd_segment', 'bonded_spread_floor', 'carry_ban_12h',
+  'susde_dv_fixed',
 ];
 
 // ---------------------------------------------------------------------------------------------------------
@@ -75,26 +77,30 @@ export interface MembraneEngineState {
   closed: boolean;
 }
 
-export type CallKind = 'noop' | 'cure' | 'arm' | 'timer_active' | 'raised_ltv_revert' | 'sell' | 'full_close';
+/** `partial_recall`: a TimerActive-lane call whose recall commits under commit_partial_recall_* (spec §8.2, OQ-2). */
+export type CallKind = 'noop' | 'cure' | 'arm' | 'timer_active' | 'partial_recall' | 'raised_ltv_revert' | 'sale_revert' | 'sell' | 'full_close';
 export type Lane = 'recall_only' | 'Immediate' | 'BrokeWindow' | 'DelayExpired' | 'TimerStarted' | 'TimerActive';
 export type NoopReason = 'unpriceable' | 'not_liquidatable' | 'closed' | 'zero_debt';
 
 export interface VenueRecallRecord {
   venueId: string;
   skip: 'banned' | 'zero_retrievable' | 'target_covered' | null;
+  /** retrievableCdt as read; null when the view reverted (then `ban` = 'view_revert'). */
   probe: number | null;
   ask: number;
   pull: RecallPull | null;
   applied: number;
-  ban: 'call_revert' | 'zero_delta' | null;
+  ban: 'view_revert' | 'call_revert' | 'zero_delta' | null;
   bannedUntil: number | null;
   pointerRemoved: boolean;
 }
 
 export interface FeeBreakdown {
-  /** Fee base: min(repay target, C) on a sale; min(R_liq at pre-recall LTV, E) then min(·, C) on a cure. */
+  /** Fee base: min(repay target, C) on a sale; min(R_liq at pre-recall LTV, E) then min(·, C) on a cure; E, then
+   *  min(·, C), on a commit_partial_recall_paid mid-window call. */
   baseUsd: number;
-  /** The LTV the ramp reads and its reference (M in instant mode and on a cure; T in delayed mode). */
+  /** The LTV the ramp reads and its reference (M in instant mode, on a cure and on a paid partial recall; T in
+   *  delayed mode). */
   rampLtv: number;
   rampRef: number;
   rampRate: number;
@@ -124,7 +130,7 @@ export interface CallOutcome {
   kind: CallKind;
   lane: Lane | null;
   reverted: boolean;
-  revertReason: 'TimerActive' | 'LiquidationRaisedLtv' | null;
+  revertReason: 'TimerActive' | 'LiquidationRaisedLtv' | 'SellWallReverted' | null;
   noopReason: NoopReason | null;
   dryRun: boolean;
   block: number;
@@ -398,17 +404,25 @@ export function liquidateCall(state: MembraneEngineState, tick: Tick, cfg: Membr
   let tmFee = 0;
   let anyBan = false;
   let convBan = false;
-  const ban = (id: string, rec: VenueRecallRecord, why: 'call_revert' | 'zero_delta'): void => {
+  // Cdp.markVenueLiquidationFailed. banRule 'master' (every line, carry included, spec §3.3/§3.4): swap-and-pop the
+  // pointer and its coverage stamp, bannedUntil = now + 1 day (master Cdp.sol:3516-3537). banRule 'carry' (only the
+  // carry_ban_12h sensitivity): pointer and coverage kept, bannedUntil = max(current, now + 12h) (carry Cdp.sol:3335-3344).
+  const ban = (id: string, rec: VenueRecallRecord, why: 'view_revert' | 'call_revert' | 'zero_delta'): void => {
     const cur = localBans.get(id) ?? state.bans.get(id) ?? 0;
-    let until = tick.ts + banS;                                                   // master Cdp.sol:3535; carry :3339
-    if (cfg.returnLeg === 'carry' && cur > until) until = cur;                    // carry extends, :3340-3341
+    let until = tick.ts + banS;
+    if (cfg.banRule === 'carry' && cur > until) until = cur;
     localBans.set(id, until);
     rec.ban = why;
     rec.bannedUntil = until;
     anyBan = true;
-    if (cfg.returnLeg === 'master') {                                             // pointer removed, Cdp.sol:3516-3532
+    if (cfg.banRule === 'master') {
       const i = pointer.indexOf(id);
-      if (i >= 0) { pointer.splice(i, 1); rec.pointerRemoved = true; }
+      if (i >= 0) {
+        const last = pointer.length - 1;
+        if (i !== last) pointer[i] = pointer[last];
+        pointer.pop();
+        rec.pointerRemoved = true;
+      }
     }
   };
   if (recallTarget > 0 && totalRepaid < recallTarget) {                           // :1374-1375
@@ -421,6 +435,7 @@ export function liquidateCall(state: MembraneEngineState, tick: Tick, cfg: Membr
       const venue = lookupVenue(venues, id);
       const retrievable = venue.probe(tick.block, state.owner);                  // :1436-1444
       rec.probe = retrievable;
+      if (retrievable === null) { ban(id, rec, 'view_revert'); continue; }        // view revert → ban, :1437-1443
       if (!(retrievable > 0)) { rec.skip = 'zero_retrievable'; continue; }       // :1445-1448, no ban
       const outstanding = recallTarget - totalRepaid;                             // :1452
       const send = Math.min(retrievable, outstanding);                            // :1453
@@ -435,7 +450,8 @@ export function liquidateCall(state: MembraneEngineState, tick: Tick, cfg: Membr
       strandedCommitted += pull.strandedCdt;
       tmFee += pull.transmuterFee;
       const delta = pull.delivered;
-      if (!(delta > 0)) { ban(id, rec, 'zero_delta'); continue; }                 // :1489-1494
+      // `delta > 0` on 1e18-scaled integers; a sub-unit float residue is a 0-unit conversion on chain (MIN_DELIVERY_USD)
+      if (!(delta >= MIN_DELIVERY_USD)) { ban(id, rec, 'zero_delta'); continue; } // :1489-1494
       const applied = Math.min(delta, outstanding);                               // :1500
       rec.applied = applied;
       totalRepaid += applied;
@@ -525,14 +541,33 @@ export function liquidateCall(state: MembraneEngineState, tick: Tick, cfg: Membr
   if (active && !above && !expired) {
     out.lane = 'TimerActive';
     out.kind = 'timer_active';
-    if (cfg.policy === 'commit_partial_recall') {
-      // OQ-2 owner ruling (not built): the recall commits; no sale, timer unchanged, keeper unpaid. Cdp skips the
-      // monotone check on the timer-only lane (Cdp.sol:2421-2427, :2494).
-      out.labels.push('counterfactual:commit_partial_recall');
+    if (commitsPartialRecall(cfg.policy) && E > 0) {
+      // OQ-2 owner direction (2026-10-04), not built; spec §8.2 "Committed partial recall": the recall commits, no
+      // sale, timer unchanged. Cdp skips the monotone check on the timer-only lane (Cdp.sol:2421-2427, :2494).
+      //  _unpaid: nobody is paid (the borrower or a protocol bot sends the call).
+      //  _paid:   E_t·(ramp + liqFee) from collateral, ramp = min((L − M)/L, 20%) at the raw pre-recall L (as on a
+      //           curing recall, §3.5), no gas stipend; booked as keeper ramp and protocol fee.
+      // With E = 0 there is nothing to keep and the call reverts TimerActive as in code.
+      out.kind = 'partial_recall';
+      out.labels.push(`counterfactual:${cfg.policy}`);
+      let unitsAfter = units0;
+      if (cfg.policy === 'commit_partial_recall_paid') {
+        const fees = computeFees(E, C, L, M, { ...cfg, stipendUsd: 0 }, units0, px);
+        out.fees = fees;
+        unitsAfter = Math.max(0, units0 - fees.units);
+      }
+      const cvPost = unitsAfter * px;
+      const post = cvPost > 0 ? Dpost / cvPost : Infinity;
+      out.monotone = { checked: false, passed: post <= L * (1 + LTV_REL_EPS), pre: L, post };
+      if (!out.monotone.passed) {
+        // Unreachable: with fee f ≤ φ·min(E, C), φ = ramp + liqFee ≤ 25%, the LTV rises only if D·f > E·C, which
+        // needs L > 1/φ ≥ 4 (E ≤ C) or E < φ·D (E > C); both contradict D − E ≤ T·C on this lane (T < 2).
+        throw new Error(`liquidateCall: ${cfg.policy} raised LTV ${L} → ${post} (model invariant broken)`);
+      }
       out.timer.after = state.timerStartTs;
-      out.collateralUnitsAfter = units0;
+      out.collateralUnitsAfter = unitsAfter;
       out.debtAfter = Dpost;
-      out.landingLtv = C > 0 ? Dpost / C : null;
+      out.landingLtv = post;
       return finish(true);
     }
     out.reverted = true;
@@ -590,6 +625,14 @@ export function liquidateCall(state: MembraneEngineState, tick: Tick, cfg: Membr
     const mktPx = tick.marketPx ?? px;
     const soldMarketUsd = unitsToSell * mktPx;
     const discount = saleModel.discount(tick.block, soldMarketUsd);
+    if (discount === null) {
+      // The router refuses the swap (no try/catch around ISellWallRouter.sellToCdt, Cdp.sol:5321): the call reverts.
+      out.kind = 'sale_revert';
+      out.reverted = true;
+      out.revertReason = 'SellWallReverted';
+      out.labels.push('sell_wall_reverted');
+      return finish(false);
+    }
     if (!(discount >= 0 && discount < 1)) throw new Error(`SaleModel returned discount ${discount}`);
     const proceeds = soldMarketUsd * (1 - discount);                              // router, minOut 0 (Cdp.sol:5324)
     realized = Math.min(proceeds, remaining);                                     // :2314

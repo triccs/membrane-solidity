@@ -35,7 +35,7 @@ describe('SaleModel from a DepthModel', () => {
   const model = tabulatedDepthModel('susde-dex', curve, { ref: 'nav', proxy: 'bound_worst', midPxUsd: null, navPxUsd: 1.2 });
   it('discount(block, usd) = the model slippage for that size (3e6 → 30 bps)', () => {
     const sm = saleModelFromDepth(() => model, { ref: 'nav', onUnfillable: { kind: 'throw' } });
-    assert.ok(Math.abs(sm.discount(1, 3e6) - 0.003) < 1e-15);
+    assert.ok(Math.abs(sm.discount(1, 3e6)! - 0.003) < 1e-15);
   });
   it('an unfillable sale throws, or takes the stated discount and is listed for reporting', () => {
     const strict = saleModelFromDepth(() => model, { ref: 'nav', onUnfillable: { kind: 'throw' } });

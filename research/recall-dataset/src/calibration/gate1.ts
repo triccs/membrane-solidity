@@ -29,7 +29,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { CureWalkInput } from './vendor/curePath.ts';
 import { membraneRepayValue } from './vendor/membrane.ts';
-import type { HypothesisRow } from '../schema.ts';
+import type { HypothesisRow, HypothesisTier } from '../schema.ts';
 import {
   CENSUS_DEBT_MIN_USD,
   CENSUS_GAP,
@@ -77,6 +77,14 @@ export type Gate1Secondary = (typeof GATE1_SECONDARY)[number];
 export const COMMITTED_USD_TOL = 0.005;
 /** Spec §8.2: '1e-9 relative against an unrounded re-run on the raw pull (tier = raw)'. Not runnable here. */
 export const RAW_REL_TOL = 1e-9;
+/**
+ * Version of the Gate1Report shape written to data/calibration/gate1-report.json. Bump it whenever a field is added or
+ * a computed text changes, so a committed report from an older shape is recognized as stale, not compared field by
+ * field. 2: rounding-envelope verdict (rows.verdictEnvelopePass, rowsIncluded.verdict*, verdicts), tier constant.
+ */
+export const GATE1_REPORT_VERSION = 2;
+/** The tier every row of this run has: only the committed files are available (OQ-14), spec §7.1 / §8.2. */
+export const GATE1_TIER: HypothesisTier = 'committed';
 /** How many mismatches the report lists in full (task contract: 'the first 20 mismatches with reasons'). */
 export const REPORT_FIRST_MISMATCHES = 20;
 
@@ -136,6 +144,14 @@ export interface Gate1Row {
    * committed rounding is logged, not failed — and (2) both USD fields are within ±0.005; else miss.
    */
   verdict: 'pass' | 'miss';
+  /**
+   * Rounding-envelope verdict (reported beside the literal one, never instead of it): pass when every gate field is
+   * reproduced somewhere inside the row's committed-input rounding box — a categorical value at some corner, a USD
+   * value inside [min, max] ± 0.005 over the corners (classify) — or an input is below committed precision
+   * (missing_raw_input); miss only on a logic_difference. ±0.005 assumes only the outputs are rounded; the committed
+   * INPUTS are rounded too, which moves a USD output by more than a cent on most rows above ~$2.5k collateral.
+   */
+  verdictEnvelope: 'pass' | 'miss';
   /** True when the row passes only because a rounding-caused categorical flip is logged, not failed. */
   loggedFlip: boolean;
   causes: MismatchCause[];
@@ -307,6 +323,7 @@ export function checkRow(row: EvidenceRow, files: CensusFiles, opts: CensusInput
   const catOk = GATE1_CATEGORICAL.every((f) => fields[f].match);
   const loggedFlip = !catOk && explained;
   const verdict: 'pass' | 'miss' = strictPass || loggedFlip ? 'pass' : 'miss';
+  const verdictEnvelope: 'pass' | 'miss' = strictPass || explained ? 'pass' : 'miss';
   return {
     input,
     check: {
@@ -329,6 +346,7 @@ export function checkRow(row: EvidenceRow, files: CensusFiles, opts: CensusInput
       strictPass,
       explained,
       verdict,
+      verdictEnvelope,
       loggedFlip,
       causes,
       determined,
@@ -838,14 +856,24 @@ export interface Gate1Mismatch {
 }
 
 export interface Gate1Report {
+  reportVersion: number;
   gate: 'gate1';
   mechanism: 'census_compat';
-  tier: 'committed';
+  tier: HypothesisTier;
   source: { repo: string; branch: string; commit: string; checkoutHead: string | null; evidenceSha256: string; pricesSha256: string };
   rule: { categorical: readonly string[]; usd: readonly string[]; committedUsdTol: number; rawRelTol: number; lineMode: string };
   reconstructible: Record<string, string>;
-  rows: { total: number; includedPublished: number; strictPass: number; verdictPass: number; loggedFlips: number; explained: number; logicDifference: number };
-  rowsIncluded: { total: number; strictPass: number; categoricalAllMatch: number; usdAllMatch: number; explained: number; logicDifference: number };
+  rows: { total: number; includedPublished: number; strictPass: number; verdictPass: number; verdictEnvelopePass: number; loggedFlips: number; explained: number; logicDifference: number };
+  rowsIncluded: { total: number; strictPass: number; verdictPass: number; verdictEnvelopePass: number; categoricalAllMatch: number; usdAllMatch: number; explained: number; logicDifference: number };
+  /**
+   * Gate 1 at this tier under the two rules (spec §8.2 rules (1)–(3)): `literal` — every row's literal verdict passes
+   * and every reproducible meta total matches within tolerance; `envelope` — every row's rounding-envelope verdict
+   * passes and no reproducible total is unexplained by rounding (summed envelopes or the logged flips).
+   */
+  verdicts: {
+    literal: { rowsPass: number; rows: number; totalsUnmatched: number; gate: 'pass' | 'fail' };
+    envelope: { rowsPass: number; rows: number; totalsUnexplained: number; gate: 'pass' | 'fail' };
+  };
   fields: Record<Gate1Field, FieldTally>;
   fieldsIncluded: Record<Gate1Field, FieldTally>;
   secondary: Record<Gate1Secondary, { matched: number; mismatched: number }>;
@@ -984,9 +1012,10 @@ export function runGate1(opts: Gate1Options = {}): Gate1Result {
   }
   const reproduced = totals.filter((t) => t.status !== 'not_reproducible');
   const report: Gate1Report = {
+    reportVersion: GATE1_REPORT_VERSION,
     gate: 'gate1',
     mechanism: 'census_compat',
-    tier: 'committed',
+    tier: GATE1_TIER,
     source: {
       repo: CENSUS_REPO, branch: CENSUS_BRANCH, commit: CENSUS_COMMIT, checkoutHead: files.commit,
       evidenceSha256: files.sha256.evidence, pricesSha256: files.sha256.prices,
@@ -1005,6 +1034,7 @@ export function runGate1(opts: Gate1Options = {}): Gate1Result {
       includedPublished: inc.length,
       strictPass: rows.filter((r) => r.strictPass).length,
       verdictPass: rows.filter((r) => r.verdict === 'pass').length,
+      verdictEnvelopePass: rows.filter((r) => r.verdictEnvelope === 'pass').length,
       loggedFlips: rows.filter((r) => r.loggedFlip).length,
       explained: rows.filter((r) => r.explained).length,
       logicDifference: rows.filter((r) => r.causes.includes('logic_difference')).length,
@@ -1012,6 +1042,8 @@ export function runGate1(opts: Gate1Options = {}): Gate1Result {
     rowsIncluded: {
       total: inc.length,
       strictPass: inc.filter((r) => r.strictPass).length,
+      verdictPass: inc.filter((r) => r.verdict === 'pass').length,
+      verdictEnvelopePass: inc.filter((r) => r.verdictEnvelope === 'pass').length,
       categoricalAllMatch: inc.filter((r) => GATE1_CATEGORICAL.every((f) => r.fields[f].match)).length,
       usdAllMatch: inc.filter((r) => GATE1_USD.every((f) => r.fields[f].match)).length,
       explained: inc.filter((r) => r.explained).length,
@@ -1042,9 +1074,21 @@ export function runGate1(opts: Gate1Options = {}): Gate1Result {
         return m;
       }, {}),
     },
+    verdicts: {
+      literal: { rowsPass: 0, rows: rows.length, totalsUnmatched: 0, gate: 'fail' },
+      envelope: { rowsPass: 0, rows: rows.length, totalsUnexplained: 0, gate: 'fail' },
+    },
     firstMismatches,
     categoricalMismatches,
     conclusion: [],
+  };
+  const lit = report.rows.verdictPass;
+  const env = report.rows.verdictEnvelopePass;
+  const totalsUnmatched = report.totals.mismatched;
+  const totalsUnexplained = report.totals.explainedBy.unexplained ?? 0;
+  report.verdicts = {
+    literal: { rowsPass: lit, rows: rows.length, totalsUnmatched, gate: lit === rows.length && totalsUnmatched === 0 ? 'pass' : 'fail' },
+    envelope: { rowsPass: env, rows: rows.length, totalsUnexplained, gate: env === rows.length && totalsUnexplained === 0 ? 'pass' : 'fail' },
   };
   report.conclusion = conclude(report);
   const result: Gate1Result = { report, rows, inputs };
@@ -1067,7 +1111,9 @@ function conclude(r: Gate1Report): string[] {
   }
   const e = r.totals.explainedBy;
   out.push(`Meta totals and sensitivity scalars: ${r.totals.checks.length - r.totals.notReproducible} recomputed, ${e.exact ?? 0} within tolerance, ${e.rounding ?? 0} inside the summed rounding envelope, ${(e.flips ?? 0) + (e.rounding_and_flips ?? 0)} explained by the logged rounding flips (with or without envelope), ${e.unexplained ?? 0} unexplained; ${r.totals.partial} partial (inputs heuristic or bounded), ${r.totals.notReproducible} not reproducible (wstETH market-feed sensitivity needs the round log).`);
-  out.push(`Spec-literal verdict: ${r.rows.verdictPass}/${r.rows.total} rows pass (${r.rows.loggedFlips} by a logged rounding flip); gate 1 at tier = committed ${r.rows.verdictPass === r.rows.total ? 'PASSES' : 'does NOT pass on the literal ±0.005 rule'}${logic === 0 && (e.unexplained ?? 0) === 0 ? ', and passes once the tolerance is widened to each row\'s committed-input rounding envelope' : ''}.`);
+  const v = r.verdicts;
+  out.push(`Spec-literal verdict (±${COMMITTED_USD_TOL} USD): ${v.literal.rowsPass}/${v.literal.rows} rows pass (${r.rows.loggedFlips} by a logged rounding flip; ${r.rowsIncluded.verdictPass}/${r.rowsIncluded.total} census-included rows), ${v.literal.totalsUnmatched} reproducible totals outside tolerance: gate 1 at tier = ${r.tier} ${v.literal.gate === 'pass' ? 'PASSES' : 'does NOT pass'} on the literal rule.`);
+  out.push(`Rounding-envelope verdict (each row's committed-input rounding box, ±${COMMITTED_USD_TOL} around it): ${v.envelope.rowsPass}/${v.envelope.rows} rows pass (${r.rowsIncluded.verdictEnvelopePass}/${r.rowsIncluded.total} census-included rows), ${v.envelope.totalsUnexplained} totals unexplained by rounding: gate 1 ${v.envelope.gate === 'pass' ? 'PASSES' : 'does NOT pass'} on the envelope rule. The spec's verdict is the literal one; the envelope verdict says whether any miss is more than lost digits.`);
   out.push(`liqLine (5 dp) as the line would flip categorical fields on ${r.lineComparison.liqLine5dpCategoricalMismatchRows} rows vs ${r.lineComparison.hfCategoricalMismatchRows} with the hf-derived line: the 5 dp LTV rounding is the dominant committed-file loss, and healthFactor x snapshot USD recovers it.`);
   return out;
 }
@@ -1094,7 +1140,12 @@ export function renderGate1Markdown(rep: Gate1Report): string {
     L.push(`| ${f} | ${a.matched} | ${a.mismatched} | ${i.matched} | ${i.mismatched} | ${causes} |`);
   }
   L.push('');
-  L.push(`Rows: ${rep.rows.total} (${rep.rows.includedPublished} included by the census). Strict pass ${rep.rows.strictPass}; spec-literal verdict pass ${rep.rows.verdictPass}; explained by committed rounding ${rep.rows.explained}; logic difference ${rep.rows.logicDifference}.`);
+  L.push(`Rows: ${rep.rows.total} (${rep.rows.includedPublished} included by the census). Strict pass ${rep.rows.strictPass}; spec-literal verdict pass ${rep.rows.verdictPass}; rounding-envelope verdict pass ${rep.rows.verdictEnvelopePass}; explained by committed rounding ${rep.rows.explained}; logic difference ${rep.rows.logicDifference}.`);
+  L.push('');
+  L.push('| Verdict rule | Rows pass | Totals not matched / unexplained | Gate 1 |');
+  L.push('| --- | ---: | ---: | --- |');
+  L.push(`| literal ±${COMMITTED_USD_TOL} (spec §8.2) | ${rep.verdicts.literal.rowsPass}/${rep.verdicts.literal.rows} | ${rep.verdicts.literal.totalsUnmatched} | ${rep.verdicts.literal.gate} |`);
+  L.push(`| rounding envelope | ${rep.verdicts.envelope.rowsPass}/${rep.verdicts.envelope.rows} | ${rep.verdicts.envelope.totalsUnexplained} | ${rep.verdicts.envelope.gate} |`);
   L.push('');
   L.push('Secondary walk outputs (not in the verdict): ' + GATE1_SECONDARY.map((s) => `${s} ${rep.secondary[s].matched}/${rep.secondary[s].matched + rep.secondary[s].mismatched}`).join(', ') + '.');
   L.push('');
@@ -1151,30 +1202,99 @@ export function writeGate1Report(result: Gate1Result, outDir: string = GATE1_OUT
 
 // ------------------------------------------------------------------------------ hypotheses rows (spec §7.1)
 
-/** HypothesisRow plus the gate 1 `tier` column the spec §7.1 defines (absent from src/schema.ts). */
-export type Gate1HypothesisRow = HypothesisRow & { tier: 'raw' | 'committed' | 'n/a' };
+/** A gate 1 `hypotheses` row: the shared row type (tier and the 'n/a' verdict are spec §7.1 columns). */
+export type Gate1HypothesisRow = HypothesisRow;
+
+/** The seven compared fields of spec §7.1 ("outcome, closedAtIndex, breaches, sales, excluded, membraneClosedUsd,
+ *  membraneOneRepayUsd"), from a census engine output. */
+export function comparedFields(o: Pick<CensusEngineOutput, 'outcome' | 'closedAtIndex' | 'breaches' | 'sales' | 'excluded' | 'closedUsd' | 'oneRepayUsd'>):
+  Record<Gate1Field, FieldValue> {
+  return {
+    outcome: o.outcome ?? null, closedAtIndex: o.closedAtIndex, breaches: o.breaches ?? null, sales: o.sales,
+    excluded: o.excluded ?? null, membraneClosedUsd: o.closedUsd, membraneOneRepayUsd: o.oneRepayUsd ?? null,
+  };
+}
+
+export interface Gate1HypothesisOptions {
+  /** The stored key of a census row (cell_key = `census:<key>`, hyp_id suffix). Default `<chain>:<user>`; pass a
+   *  salted wallet hash for anything published (spec §7.1 privacy rule). */
+  keyOf?: (chain: string, user: string) => string;
+  /** Extra JSON merged into each `change = spec` row's result (e.g. the spec run's fees and window class). */
+  specExtra?: (r: CensusRunRow) => Record<string, unknown>;
+  /** Extra text appended to each `change = spec` row's notes. */
+  specNotes?: (r: CensusRunRow) => string;
+}
+
+const defaultKey = (chain: string, user: string): string => `${chain}:${user}`;
 
 /**
- * One `hypotheses` row per census row (spec §7.1 'Gate 1 writes one hypotheses row per census row'): rung 0,
- * cell_key census:<chain>:<user>, change census_compat, result = the compared fields as JSON, verdict by the
- * §8.2 rule, tier committed. `ts` is the run timestamp the caller records (no clock is read here).
+ * The `change = census_compat` row of one census row (spec §7.1): rung 0, cell_key census:<key>, result = the compared
+ * fields (published, ours, match, cause) plus the rounding-envelope verdict as JSON, verdict = the spec §8.2 literal
+ * rule (pass | miss), tier = GATE1_TIER.
  */
-export function gate1HypothesisRows(result: Gate1Result, ts: number): Gate1HypothesisRow[] {
-  return result.rows.map((r) => {
-    const fields: Record<string, unknown> = {};
-    for (const f of GATE1_FIELDS) fields[f] = { published: r.fields[f].published, ours: r.fields[f].ours, match: r.fields[f].match, cause: r.fields[f].cause ?? null };
+export function censusCompatHypothesisRow(r: Gate1Row, ts: number, opts: Gate1HypothesisOptions = {}): Gate1HypothesisRow {
+  const key = (opts.keyOf ?? defaultKey)(r.chain, r.user);
+  const fields: Record<string, unknown> = {};
+  for (const f of GATE1_FIELDS) fields[f] = { published: r.fields[f].published, ours: r.fields[f].ours, match: r.fields[f].match, cause: r.fields[f].cause ?? null };
+  const notes = r.strictPass
+    ? 'strict match'
+    : `mismatch causes: ${[...new Set(r.causes)].join(', ')}${r.loggedFlip ? ' (rounding flip logged, not failed)' : ''}`;
+  return {
+    hyp_id: `gate1:${GATE1_TIER}:census_compat:${key}`,
+    ts,
+    rung: 0,
+    change: 'census_compat',
+    cell_key: `census:${key}`,
+    result: JSON.stringify({ fields, verdict_literal: r.verdict, verdict_envelope: r.verdictEnvelope }),
+    verdict: r.verdict,
+    tier: GATE1_TIER,
+    notes: `${notes}; rounding-envelope verdict ${r.verdictEnvelope}`,
+  };
+}
+
+/**
+ * The `change = spec` rows (spec §7.1, §8.2 mechanism correction): rung 0, cell_key census:<key>, result = the seven
+ * compared fields from the mechanism = spec run, the same fields from census_compat on the same rebuilt input, and
+ * their difference, as JSON; verdict = n/a (the difference is a result, not a gate failure); tier = GATE1_TIER.
+ */
+export function mechanismCorrectionRows(rows: readonly CensusRunRow[], ts: number, opts: Gate1HypothesisOptions & { change?: string } = {}):
+  Gate1HypothesisRow[] {
+  const change = opts.change ?? 'spec';
+  const keyOf = opts.keyOf ?? defaultKey;
+  return rows.map((r) => {
+    const key = keyOf(r.row.chain, r.row.user);
+    const extra = opts.specExtra ? opts.specExtra(r) : {};
     return {
-      hyp_id: `gate1:committed:census_compat:${r.key}`,
+      hyp_id: `gate1:${GATE1_TIER}:${change}:${key}`,
       ts,
       rung: 0,
-      change: 'census_compat',
-      cell_key: `census:${r.key}`,
-      result: JSON.stringify(fields),
-      verdict: r.verdict,
-      notes: r.strictPass ? 'strict match' : `mismatch causes: ${[...new Set(r.causes)].join(', ')}${r.loggedFlip ? ' (rounding flip logged, not failed)' : ''}`,
-      tier: 'committed',
+      change,
+      cell_key: `census:${key}`,
+      result: JSON.stringify({ ...extra, [change]: comparedFields(r.engine), census_compat: comparedFields(r.census), delta: r.delta }),
+      verdict: 'n/a',
+      tier: GATE1_TIER,
+      notes: 'mechanism correction (spec §8.2): a difference is a result, not a gate failure' + (opts.specNotes ? opts.specNotes(r) : ''),
     };
   });
+}
+
+/**
+ * Gate 1 `hypotheses` rows (spec §7.1 "two hypotheses rows per census row, both with rung = 0, cell_key =
+ * census:<chain>:<user> and the same tier"): for every census row of `result`, its census_compat row then its spec row
+ * (from `spec`, the mechanism = spec run on the same rows, runCensusRows). Throws when a census row has no spec run.
+ * `ts` is the run timestamp the caller records (no clock is read here).
+ */
+export function gate1HypothesisRows(result: Gate1Result, ts: number, spec: readonly CensusRunRow[],
+  opts: Gate1HypothesisOptions = {}): Gate1HypothesisRow[] {
+  const byKey = new Map<string, CensusRunRow>();
+  for (const r of spec) byKey.set(censusKey(r.row), r);
+  const out: Gate1HypothesisRow[] = [];
+  for (const g of result.rows) {
+    const sr = byKey.get(censusKey(g));
+    if (!sr) throw new Error(`gate1HypothesisRows: census row ${g.key} has no mechanism = spec run`);
+    out.push(censusCompatHypothesisRow(g, ts, opts), ...mechanismCorrectionRows([sr], ts, opts));
+  }
+  return out;
 }
 
 // ------------------------------------------------------------------------------ arbitrary engines (rung 0)
@@ -1245,6 +1365,9 @@ export interface CensusRunSummary {
   rows: number;
   /** Rows the census includes (census_compat excluded flag on the rebuilt input). */
   includedRows: number;
+  /** Rows evidence.json itself includes (the published `excluded` flag), and the rows whose flag differs on the rebuilt input. */
+  publishedIncludedRows: number;
+  excludedFlagFlips: number;
   censusClosedUsd: number;
   engineClosedUsd: number;
   deltaClosedUsd: number;
@@ -1261,6 +1384,8 @@ export function summarizeCensusRun(rows: CensusRunRow[]): CensusRunSummary {
   return {
     rows: rows.length,
     includedRows: inc.length,
+    publishedIncludedRows: rows.filter((r) => !r.row.excluded).length,
+    excludedFlagFlips: rows.filter((r) => r.row.excluded !== r.census.excluded).length,
     censusClosedUsd: r2(c),
     engineClosedUsd: r2(e),
     deltaClosedUsd: r2(e - c),
@@ -1268,30 +1393,6 @@ export function summarizeCensusRun(rows: CensusRunRow[]): CensusRunSummary {
     rowsFirstSaleMoved: inc.filter((r) => r.engine.closedAtIndex !== r.census.closedAtIndex).length,
     rowsSoldOnlyByOne: inc.filter((r) => (r.engine.sales > 0) !== (r.census.sales > 0)).length,
   };
-}
-
-/**
- * Rung-0 `hypotheses` rows for the mechanism correction (spec §8.2, §7.1): change = 'spec' (or the caller's label),
- * result = engine fields and the delta against census_compat. A difference is a result, not a gate failure, so the
- * verdict records only whether the engine reproduced census_compat on every compared field.
- */
-export function mechanismCorrectionRows(rows: CensusRunRow[], ts: number, change: 'spec' | string = 'spec'): Gate1HypothesisRow[] {
-  return rows.map((r) => {
-    const same = Math.abs(r.delta.closedUsd) <= COMMITTED_USD_TOL && r.delta.sales === 0 &&
-      r.engine.closedAtIndex === r.census.closedAtIndex && r.delta.outcomeChanged !== true && r.delta.excludedChanged !== true &&
-      (r.delta.breaches === null || r.delta.breaches === 0);
-    return {
-      hyp_id: `gate1:committed:${change}:${r.key}`,
-      ts,
-      rung: 0,
-      change,
-      cell_key: `census:${r.key}`,
-      result: JSON.stringify({ engine: r.engine, census_compat: { outcome: r.census.outcome, closedAtIndex: r.census.closedAtIndex, breaches: r.census.breaches, sales: r.census.sales, excluded: r.census.excluded, closedUsd: r.census.closedUsd, oneRepayUsd: r.census.oneRepayUsd }, delta: r.delta }),
-      verdict: same ? 'pass' : 'miss',
-      notes: 'mechanism correction (spec §8.2): a difference is a result, not a gate failure',
-      tier: 'committed',
-    };
-  });
 }
 
 // ------------------------------------------------------------------------------------------------- CLI

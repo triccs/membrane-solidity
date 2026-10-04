@@ -40,7 +40,7 @@ import { decodeAbi, decodeCall } from './abi.ts';
 import { selectorOf } from './keccak.ts';
 import { BlockClock, cachePath, readJson, resolveSalt, toUnits, walletHash, type SaltSource } from './util.ts';
 import { E4_ADDRESSES, E4_ANCHORS, E4_COLLATERAL, E4_MARKET_PARAMS, CHAIN_ID, morphoVenueId } from './events.ts';
-import { UNCLUSTERED, type PositionWithVenue } from './clusters.ts';
+import { UNCLUSTERED } from './clusters.ts';
 
 export const WAMIA_SOURCE = 'HediKharouf0/Wamia@f54a161e674126d72f2f8c7d25e498a8882ce955';
 export const WAMIA_TIER = 'V, 3P (Wamia chain reads and anvil fork replay; not re-queried)';
@@ -159,7 +159,8 @@ export function loadWamiaForkPositions(): WamiaForkPositions {
 }
 
 export interface WamiaPositionRowsResult {
-  items: PositionWithVenue[];
+  /** One PositionRow per borrower with debt; venue_id = the Morpho market it borrows from. */
+  rows: PositionRow[];
   hashSalt: SaltSource;
   labels: readonly string[];
 }
@@ -168,7 +169,7 @@ export interface WamiaPositionRowsResult {
 export function wamiaPositionRows(fork: WamiaForkPositions = loadWamiaForkPositions(),
   env: Record<string, string | undefined> = process.env): WamiaPositionRowsResult {
   const { salt, source } = resolveSalt(env);
-  const items: PositionWithVenue[] = [];
+  const rows: PositionRow[] = [];
   for (const p of fork.positions) {
     if (p.borrowShares === 0n || p.ltv === null) continue;
     const wh = walletHash(p.user, salt);
@@ -178,6 +179,7 @@ export function wamiaPositionRows(fork: WamiaForkPositions = loadWamiaForkPositi
       event_id: 'EV-4',
       protocol: 'morpho',
       chain_id: CHAIN_ID.ethereum,
+      venue_id: venue,
       wallet_hash: wh,
       collateral: E4_COLLATERAL,
       debt_asset: p.loanSymbol,
@@ -189,9 +191,9 @@ export function wamiaPositionRows(fork: WamiaForkPositions = loadWamiaForkPositi
       open_ts: null,
       close_ts: null,
     };
-    items.push({ row, venue_id: venue });
+    rows.push(row);
   }
-  return { items, hashSalt: source, labels: [...WAMIA_LABELS, `wallet hash salt: ${source}`] };
+  return { rows, hashSalt: source, labels: [...WAMIA_LABELS, `wallet hash salt: ${source}`] };
 }
 
 export interface WamiaMarketSummary {
@@ -601,6 +603,9 @@ export function wamiaVenueStateRows(fork: WamiaForkPositions = loadWamiaForkPosi
     optimal_usage_ratio: null,
     paused: null,
     frozen: null,
+    active: null,
+    borrowing_enabled: null,
+    accrued_to_treasury: null,
     supply_cap: null,
     borrow_cap: null,
     queue_depth: null,

@@ -4,8 +4,9 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   ADDRESS_KIT_TODO, allEventRows, E1_ANCHORS, E2_ANCHORS, E3_ANCHORS, E4_ADDRESSES, E4_ANCHORS, E4_PT_EXPIRY_TS, E4_PULL_RANGE,
-  EVENT_VALUE_TIERS, EVENTS, EV4S_END_BLOCK_ESTIMATE, eventRow,
+  EVENT_VALUE_TIERS, EVENTS, EV4S_END_BLOCK_ESTIMATE, eventRow, slotEstimatedEventBlocks,
 } from '../src/sources/events.ts';
+import { PROVENANCE_LABELS } from '../src/schema.ts';
 import { BlockClock, toUnits, median, walletHash, resolveSalt, DEV_SALT } from '../src/sources/util.ts';
 
 test('five events with the spec §5 windows, classes and paths', () => {
@@ -92,4 +93,11 @@ test('util: toUnits, median, salted wallet hash', () => {
   assert.match(a, /^[0-9a-f]{64}$/);
   assert.deepEqual(resolveSalt({}), { salt: DEV_SALT, source: 'dev' });
   assert.deepEqual(resolveSalt({ RCD_SALT: 'x' }), { salt: 'x', source: 'env' });
+});
+
+test('slot-estimated event blocks carry the provenance label, not a proxy level (spec §7.1 has none for it)', () => {
+  // Blocks estimated from the 12 s slot time (tier 'estimated'); E1's are kaskad's own pulled range (exact).
+  assert.deepEqual(slotEstimatedEventBlocks(), ['EV-2.start_block', 'EV-2.end_block', 'EV-3.start_block', 'EV-4.end_block', 'EV-4s.end_block']);
+  assert.equal(PROVENANCE_LABELS.slot_estimated, 'provenance:slot_estimated');
+  assert.equal(EVENTS['EV-4s'].end_block, EV4S_END_BLOCK_ESTIMATE);
 });

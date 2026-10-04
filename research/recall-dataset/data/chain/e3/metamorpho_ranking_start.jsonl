@@ -1,0 +1,10 @@
+{"block":24908285,"createdBlock":18928285,"factoryVersion":"v1.0","name":"Steakhouse USDC","rank":1,"symbol":"steakUSDC","totalAssets":"195164817312858","vault":"0xbeef01735c132ada46aa9aa4c54623caa92a64cb"}
+{"block":24908285,"createdBlock":23725062,"factoryVersion":"v1.1","name":"Steakhouse Reservoir USDC","rank":2,"symbol":"bbqUSDCreservoir","totalAssets":"133566626467195","vault":"0xbeef346d7099865208ff331e4f648f4154ddaa05"}
+{"block":24908285,"createdBlock":19372303,"factoryVersion":"v1.0","name":"Gauntlet USDC Prime","rank":3,"symbol":"gtUSDC","totalAssets":"102303337102430","vault":"0xdd0f28e19c1780eb6396170735d45153d261490d"}
+{"block":24908285,"createdBlock":21337719,"factoryVersion":"v1.0","name":"Smokehouse USDC","rank":4,"symbol":"bbqUSDC","totalAssets":"60798987099888","vault":"0xbeefff209270748ddd194831b3fa287a5386f5bc"}
+{"block":24908285,"createdBlock":22488129,"factoryVersion":"v1.1","name":"Vault Bridge USDC","rank":5,"symbol":"vbshUSDC","totalAssets":"31604850444576","vault":"0xbeefb9f61cc44895d8aec381373555a64191a9c4"}
+{"block":24908285,"createdBlock":21635364,"factoryVersion":"v1.1","name":"Hakutora USDC","rank":6,"symbol":"hUSDC","totalAssets":"17645069029851","vault":"0x974c8fbf4fd795f66b85b73ebc988a51f1a040a9"}
+{"block":24908285,"createdBlock":21922190,"factoryVersion":"v1.1","name":"Hyperithm USDC","rank":7,"symbol":"hyperUSDC","totalAssets":"13530354375901","vault":"0x777791c4d6dc2ce140d00d2828a7c93503c67777"}
+{"block":24908285,"createdBlock":22281670,"factoryVersion":"v1.1","name":"Clearstar USDC Core","rank":8,"symbol":"CSUSDC","totalAssets":"11567908242790","vault":"0x62fe596d59fb077c2df736df212e0affb522dc78"}
+{"block":24908285,"createdBlock":21712768,"factoryVersion":"v1.1","name":"Midas USDC","rank":9,"symbol":"midasUSDC","totalAssets":"11543066818853","vault":"0xa8875aaebc4f830524e35d57f9772ffacbdd6c45"}
+{"block":24908285,"createdBlock":23049959,"factoryVersion":"v1.1","name":"Adpend","rank":10,"symbol":"ADP","totalAssets":"11438302368136","vault":"0x55555815a5595991c3a0ff119b59aef6c8b55555"}

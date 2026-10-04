@@ -1,13 +1,18 @@
 {
   "name": "recall-coverage-dataset",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
-  "description": "Builds the Recall Coverage Dataset (docs/RESEARCH-RECALL-COVERAGE-DATASET.md). Zero dependencies; Node >= 22.6 with type stripping.",
+  "description": "Builds the Recall Coverage Dataset (docs/RESEARCH-RECALL-COVERAGE-DATASET.md). Zero dependencies; Node >= 22.6 with type stripping. Live pulls need NODE_USE_ENV_PROXY=1 behind the container proxy.",
   "type": "module",
   "engines": { "node": ">=22.6" },
   "scripts": {
     "fetch-sources": "bash scripts/fetch-sources.sh",
     "test": "node --experimental-strip-types --no-warnings --test 'test/**/*.test.ts'",
-    "build": "node --experimental-strip-types --no-warnings src/replay/build.ts"
+    "test:live": "NODE_USE_ENV_PROXY=1 RCD_LIVE=1 node --experimental-strip-types --no-warnings --test 'test/**/*.live.test.ts'",
+    "build": "NODE_USE_ENV_PROXY=1 node --experimental-strip-types --no-warnings src/replay/build.ts",
+    "pull": "npm run pull:e4 && npm run pull:e3 && npm run pull:e1",
+    "pull:e4": "NODE_USE_ENV_PROXY=1 node --experimental-strip-types --no-warnings src/sources/pull/run-e4.ts",
+    "pull:e3": "NODE_USE_ENV_PROXY=1 node --experimental-strip-types --no-warnings src/sources/pull/run-e3.ts",
+    "pull:e1": "NODE_USE_ENV_PROXY=1 node --experimental-strip-types --no-warnings src/sources/pull/run-e1.ts"
   }
 }

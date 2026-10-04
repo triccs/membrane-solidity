@@ -4,7 +4,8 @@
 // What runs: every census cohort row (membrane-app evm-migration @ 28c674d1, evidence.json, 2,350 Aave accounts) through
 // mechanism = spec (this package's engine, src/membrane/) with E = 0, beside mechanism = census_compat (the vendored
 // census engine, src/calibration/). The per-row difference is the mechanism correction (spec §8.2: "a result, not a gate
-// failure"), logged in `hypotheses` as rung 0, change = spec, verdict n/a.
+// failure"), logged in `hypotheses` as rung 0, change = spec, verdict n/a, beside each row's gate 1 census_compat row
+// (spec §7.1: two rows per census row, the same tier; calibration/gate1.ts gate1HypothesisRows).
 //
 // The spec engine on a census row (named choices; everything else is the master deploy values of membrane/params.ts):
 //   - window class by the row's line M: no_delay when M > 0.90 (a cap above 90% stamps w = 0,
@@ -24,7 +25,7 @@
 //   stable_other  non-yielding stable collateral (USDC, USDT, DAI, …): not a loop, not scored.
 
 import type { MembranePositionInit, PricePath } from '../common/contracts.ts';
-import type { PositionRow, ReplayRow } from '../schema.ts';
+import type { HypothesisRow, PositionRow, ReplayRow } from '../schema.ts';
 import { makeConfig, MAX_LTV_HARD_CAP, ONE_BLOCK_S } from '../membrane/params.ts';
 import { runEpisodes } from '../membrane/episode.ts';
 import type { EpisodeResult, ReplayOutcomeFields } from '../membrane/episode.ts';
@@ -33,15 +34,15 @@ import { CENSUS_STABLES } from '../calibration/censusCompat.ts';
 import type { CensusEngine, CensusEngineInput, CensusEngineOutput } from '../calibration/censusCompat.ts';
 import { loadCensus, CENSUS_COMMIT } from '../calibration/censusData.ts';
 import type { CensusFiles, EvidenceRow } from '../calibration/censusData.ts';
-import { runCensusRows, summarizeCensusRun, runGate1, gate1HypothesisRows } from '../calibration/gate1.ts';
+import { runCensusRows, summarizeCensusRun, runGate1, gate1HypothesisRows, mechanismCorrectionRows } from '../calibration/gate1.ts';
+import type { Gate1HypothesisOptions } from '../calibration/gate1.ts';
 import type { CensusRunRow, CensusRunSummary, Gate1Report } from '../calibration/gate1.ts';
 import { clusterPositions, isUsdYieldingCollateral, ltvBand } from '../sources/clusters.ts';
-import type { PositionWithVenue } from '../sources/clusters.ts';
 import { resolveSalt, walletHash } from '../sources/util.ts';
 import { CHAIN_ID, aaveVenueId } from '../sources/events.ts';
 import { oct10OracleResidual } from '../sources/membraneApp.ts';
 import { cellKeyHash, noCallOutcome, pickOutcome, replayId } from './rows.ts';
-import type { HypothesisOut, ProxyEntry } from './rows.ts';
+import type { ProxyEntry } from './rows.ts';
 
 // ---------------------------------------------------------------------------------------------------------------
 // Named choices
@@ -52,6 +53,11 @@ export const E1_K_FIRST_S = ONE_BLOCK_S;
 export const E1_K_EXP_S = ONE_BLOCK_S;
 /** Census parity: the sale clears at the oracle value (curePath.ts:369-374). MODELING CHOICE. */
 export const E1_SALE_DISCOUNT = 0;
+/**
+ * A sale at the oracle value with no slippage is the optimistic side of any sale model (spec §3.5 prices the sell wall on
+ * the §6.2 model, bound_worst), so an EV-1 spec row whose run sells carries proxy bound_best (audit 0.2.0).
+ */
+export const E1_SALE_PROXY = 'bound_best' as const;
 /** Lines above this get the no-delay class (cap > 90% ⇒ w = 0; MAX_LTV_HARD_CAP, Constants.sol:23). */
 export const E1_NO_DELAY_ABOVE = MAX_LTV_HARD_CAP;
 /** Transmuter scenario label of the spec rows (E = 0, so it never acts). */
@@ -182,7 +188,7 @@ export interface E1Output {
     raisedLtvRevertRows: number; noDelayRows: number }>;
   positions: PositionRow[];
   replays: ReplayRow[];
-  hypotheses: HypothesisOut[];
+  hypotheses: HypothesisRow[];
   gate1: Gate1Report | null;
   usdLoopCells: string[];
   residualRel: number;
@@ -190,21 +196,23 @@ export interface E1Output {
 }
 
 function e1ClusterIds(rows: readonly EvidenceRow[], salt: string): { clusterOf: Map<string, string>; positions: PositionRow[] } {
-  const items: PositionWithVenue[] = [];
+  const items: PositionRow[] = [];
   const positions: PositionRow[] = [];
   const clusterOf = new Map<string, string>();
   for (const r of rows) {
     const chainId = E1_CHAIN_IDS[r.chain];
     if (chainId === undefined) throw new Error(`e1: unknown chain ${r.chain}`);
     const wh = walletHash(r.user, salt);
+    // venue_id: the Aave reserve the account borrows from (its debt asset on its chain).
     const row: PositionRow = {
-      position_key: `EV-1:aave:${chainId}:${wh}`, event_id: 'EV-1', protocol: 'aave', chain_id: chainId, wallet_hash: wh,
+      position_key: `EV-1:aave:${chainId}:${wh}`, event_id: 'EV-1', protocol: 'aave', chain_id: chainId,
+      venue_id: aaveVenueId(chainId, r.debtSymbol), wallet_hash: wh,
       collateral: r.collSymbol, debt_asset: r.debtSymbol, ltv: e1Ltv(r.debtUsd, r.collateralUsd, r.ltv0), lltv_or_lt: r.liqLine,
       size_usd: r.debtUsd, deployed_usd: null, cluster_id: '', open_ts: null, close_ts: null,
     };
     const g = e1Group(r);
     if (g === 'usd_loop') {
-      items.push({ row, venue_id: aaveVenueId(chainId, r.debtSymbol) });
+      items.push(row);
       continue;
     }
     row.cluster_id = g === 'cross_asset' ? `EV-1/aave/cross_asset/${r.collSymbol}` : `EV-1/aave/stable_other/${r.collSymbol}`;
@@ -236,7 +244,7 @@ export function runE1(buildTs: number, opts: { files?: CensusFiles; env?: Record
     byGroup[g] = { rows: 0, included: 0, censusClosedUsd: 0, specClosedUsd: 0, specFeesUsd: 0, raisedLtvRevertRows: 0, noDelayRows: 0 };
   }
   const replays: ReplayRow[] = [];
-  const hypotheses: HypothesisOut[] = [];
+  const hypotheses: HypothesisRow[] = [];
   const usdLoopCells = new Set<string>();
   for (const rr of runRows) {
     const r = rr.row;
@@ -265,8 +273,8 @@ export function runE1(buildTs: number, opts: { files?: CensusFiles; env?: Record
       venue_proxy: false, size_line: '1x' as const, serve_rank: 'only' as const, size_usd: rr.input.walk.debtUsd, p_over_d: 0,
       m_used: 'n/a' as const, m_value: line, oracle_id: 'incumbent' as const, stress_scenario: 'n/a' as const,
       bond_scenario: 'none' as const, ov_scenario: 'n/a' as const, policy_scenario: 'baseline' as const,
-      borrower_policy: 'none' as const, fill_rule: 'back' as const, salr_bps: null, calm_gap_bps_yr: null,
-      holding_days_median: null,
+      borrower_policy: 'none' as const, fill_rule: 'back' as const, bond_required_usd: null, bridge_required_usd: null,
+      salr_bps: null, calm_gap_bps_yr: null, holding_days_median: null,
     };
     // mechanism = spec
     const specCell = cellKeyHash({
@@ -280,7 +288,8 @@ export function runE1(buildTs: number, opts: { files?: CensusFiles; env?: Record
     replays.push({
       ...common, replay_id: replayId(specCell, key, E1_K_FIRST_S, E1_K_EXP_S), cell_key: specCell, mechanism: 'spec',
       return_leg: 'master', window_class: ex.windowClass, rate_scenario: 'MR-CODE', tm_scenario: E1_TM, k_first_s: E1_K_FIRST_S,
-      k_exp_s: E1_K_EXP_S, ...ex.outcome, proxy: 'none', proxy_err_usd: residualRel * rr.input.walk.collateralUsd, bound: 'none',
+      k_exp_s: E1_K_EXP_S, ...ex.outcome, proxy: ex.outcome.t_sale_ts !== null || ex.outcome.exposed_usd > 0 ? E1_SALE_PROXY : 'none',
+      proxy_err_usd: residualRel * rr.input.walk.collateralUsd, bound: 'none',
     });
     // mechanism = census_compat (the census itself: no fee, 4% band on every row, a call every minute)
     const cc = rr.census;
@@ -301,36 +310,30 @@ export function runE1(buildTs: number, opts: { files?: CensusFiles; env?: Record
       cured: cc.sales > 0 ? false : cc.outcome === 'cured-then-held' ? true : null, exposed_usd: cc.closedUsd,
       r_liq_usd: cc.oneRepayUsd, rc: cc.sales > 0 ? 0 : null, proxy: 'none', proxy_err_usd: null, bound: 'none',
     });
-    hypotheses.push({
-      hyp_id: `gate1:committed:spec:${r.chain}:${wh}`, ts: buildTs, rung: 0, change: 'spec', cell_key: `census:${r.chain}:${wh}`,
-      result: JSON.stringify({
-        group: g, window_class: ex.windowClass, flat_path: ex.flatPath,
-        spec: { outcome: rr.engine.outcome, closedAtIndex: rr.engine.closedAtIndex, breaches: rr.engine.breaches, sales: rr.engine.sales,
-          excluded: rr.engine.excluded, membraneClosedUsd: rr.engine.closedUsd, membraneOneRepayUsd: rr.engine.oneRepayUsd,
-          feesUsd: ex.feesUsd, raisedLtvReverts: ex.raisedLtvRevertLtvs.length, badDebtUsd: ex.badDebtUsd },
-        census_compat: { outcome: cc.outcome, closedAtIndex: cc.closedAtIndex, breaches: cc.breaches, sales: cc.sales,
-          excluded: cc.excluded, membraneClosedUsd: cc.closedUsd, membraneOneRepayUsd: cc.oneRepayUsd },
-        delta: rr.delta,
-      }),
-      verdict: 'n/a', tier: 'committed',
-      notes: 'mechanism correction (spec §8.2): a difference is a result, not a gate failure' +
-        (g === 'cross_asset' ? '; cross-asset row (rung 5), not a looper cell' : g === 'stable_other' ? '; stable non-yielding collateral, not a looper' : ''),
-    });
   }
 
-  // Gate 1 census_compat rows (spec §7.1: two rows per census row). Wallets hashed (spec §7.1 privacy rule).
+  // Gate 1 hypotheses (spec §7.1): two rows per census row — census_compat (pass | miss by the §8.2 literal rule) and
+  // spec (the mechanism correction, verdict n/a) — with the same tier. Wallets hashed (spec §7.1 privacy rule).
+  const groupOf = new Map(runRows.map((rr) => [rr.key, e1Group(rr.row)]));
+  const hypOpts: Gate1HypothesisOptions = {
+    keyOf: (chain, user) => `${chain}:${walletHash(user, salt)}`,
+    specExtra: (rr) => {
+      const ex = rr.engine.extra as unknown as SpecCensusExtra;
+      return { group: groupOf.get(rr.key), window_class: ex.windowClass, flat_path: ex.flatPath,
+        spec_costs: { feesUsd: ex.feesUsd, raisedLtvReverts: ex.raisedLtvRevertLtvs.length, badDebtUsd: ex.badDebtUsd } };
+    },
+    specNotes: (rr) => {
+      const g = groupOf.get(rr.key);
+      return g === 'cross_asset' ? '; cross-asset row (rung 5), not a looper cell' : g === 'stable_other' ? '; stable non-yielding collateral, not a looper' : '';
+    },
+  };
   let gate1: Gate1Report | null = null;
   if (opts.withGate1 !== false) {
     const g1 = runGate1({ files });
     gate1 = g1.report;
-    const rowsByKey = new Map(files.evidence.cohort.map((r) => [`${r.chain}:${r.user}`, r]));
-    for (const h of gate1HypothesisRows(g1, buildTs)) {
-      const raw = h.cell_key.slice('census:'.length);
-      const er = rowsByKey.get(raw);
-      if (!er) throw new Error(`e1: gate 1 row ${raw} not in the cohort`);
-      const hashed = `${er.chain}:${walletHash(er.user, salt)}`;
-      hypotheses.push({ ...h, hyp_id: `gate1:committed:census_compat:${hashed}`, cell_key: `census:${hashed}` });
-    }
+    hypotheses.push(...gate1HypothesisRows(g1, buildTs, runRows, hypOpts));
+  } else {
+    hypotheses.push(...mechanismCorrectionRows(runRows, buildTs, hypOpts));
   }
   return {
     runRows, summary, byGroup, positions, replays, hypotheses, gate1, usdLoopCells: [...usdLoopCells], residualRel,
@@ -342,7 +345,8 @@ export function e1ProxyEntries(residualRel: number): ProxyEntry[] {
   return [
     { id: 'e1_minute_grid_residual', side: 'label', value: `median |residual| ${(residualRel * 100).toFixed(4)}% of price (proxy_err_usd = that × collateral)`, appliesTo: 'EV-1 spec replays', source: 'evidence.json meta.anchor (sources/membraneApp.ts oct10OracleResidual); spec §7.2' },
     { id: 'e1_keeper_latency', side: 'label', value: `${E1_K_FIRST_S} s first / ${E1_K_EXP_S} s expiry, quantized to the 60 s grid`, appliesTo: 'EV-1 spec replays', source: 'e1.ts' },
-    { id: 'e1_sale_discount', side: 'label', value: String(E1_SALE_DISCOUNT), appliesTo: 'EV-1 spec replays (census parity)', source: 'e1.ts; curePath.ts:369-374' },
+    { id: 'e1_sale_discount', side: E1_SALE_PROXY, value: `${E1_SALE_DISCOUNT}: the sale clears at the oracle value, no slippage (census parity)`, appliesTo: 'EV-1 spec replays that sell (proxy bound_best)', source: 'e1.ts; curePath.ts:369-374' },
+    { id: 'e1_m_used', side: 'label', value: 'M = the census line inverted from Aave\'s health factor per account (LT = hf·D/C, spec §8.2): m_used = n/a (neither temp_ltv nor cap), m_value per member, so an E1 cell mixes members with different M', appliesTo: 'every EV-1 row', source: 'e1.ts; spec-change request (an m_used value for the census line)' },
     { id: 'e1_recall', side: 'label', value: 'E = 0 (no deployedTo venue)', appliesTo: 'every EV-1 replay', source: 'spec §8.2' },
     { id: 'e1_census_commit', side: 'label', value: CENSUS_COMMIT, appliesTo: 'every EV-1 row', source: 'calibration/censusData.ts' },
   ];

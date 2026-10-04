@@ -5,7 +5,7 @@
 // with a comment that says so. Nothing else in src/membrane/ may hard-code a protocol number.
 
 import type { MembraneConfig } from '../common/contracts.ts';
-import type { ReturnLeg, WindowClass } from '../schema.ts';
+import type { PolicyScenario, ReturnLeg, WindowClass } from '../schema.ts';
 
 // ---------------------------------------------------------------------------------------------------------
 // Code constants (master @ 32056e97)
@@ -41,6 +41,21 @@ export const FEE_CAP_CALLER_RATE = 0.01;
 /** Fixed gap between max LTV and borrow LTV: `BORROW_LTV_GAP = 3e16` (contracts/lib/Constants.sol:39). */
 export const BORROW_LTV_GAP = 0.03;
 
+/**
+ * USDC token unit: USDC.decimals() = 6 (read on chain for every E3 / E4 venue). The DeploymentVault, the CuratorVault
+ * and the Transmuter move whole USDC units, so a USDC amount below one unit is 0 on chain. The model's float USD
+ * arithmetic leaves sub-unit residues (about 1e-12 after a vault is drained) that the contracts would never move; the
+ * vault model zeroes every USDC amount below this unit (curatorVault.ts) and the engine counts a recall delivery only from
+ * this size (MIN_DELIVERY_USD). MODELING TOLERANCE (audit 0.2.0), not a protocol parameter.
+ */
+export const USDC_UNIT_USD = 1e-6;
+/** Smallest recall delivery the engine counts as a delivery (LiquidationEngine.sol:1489-1494 `delta > 0`): one USDC unit. */
+export const MIN_DELIVERY_USD = USDC_UNIT_USD;
+/** x, or 0 when x is below one token unit (sub-unit float residue). */
+export function subUnitZero(x: number, unit: number = USDC_UNIT_USD): number {
+  return x >= unit ? x : 0;
+}
+
 /** Liquidation delay W: `LIQUIDATION_DELAY_S = 8 hours` (script/DeployFullSystem.s.sol:199). */
 export const LIQUIDATION_DELAY_S = 28_800;
 
@@ -48,9 +63,11 @@ export const LIQUIDATION_DELAY_S = 28_800;
  *  (contracts/lib/DeploymentDefaults.sol:35; read at LiquidationEngine.sol:1158). */
 export const RESIDUAL_DUST_USD = 1;
 
-/** Venue ban after a failed recall. master: `VENUE_BAN_DURATION = 1 days`, pointer removed
- *  (contracts/Cdp.sol:249, `markVenueLiquidationFailed` :3510-3538). carry: `12 hours`, pointer kept, ban
- *  extended to max(current, new) (carry contracts/Cdp.sol:285, :3335-3344). */
+/** Venue ban after a failed recall (spec §3.4). master: `VENUE_BAN_DURATION = 1 days`, pointer removed by
+ *  swap-and-pop with its coverage stamp, bannedUntil overwritten (contracts/Cdp.sol:249, `markVenueLiquidationFailed`
+ *  :3510-3538). carry: `12 hours`, pointer and coverage kept, ban extended to max(current, new) (carry
+ *  contracts/Cdp.sol:285, :3335-3344). A `carry` line runs master's ban; the Carry ban is only the carry_ban_12h
+ *  sensitivity (spec §3.3 "What a carry line runs", §3.4). */
 export const BAN_S_MASTER = 86_400;
 export const BAN_S_CARRY = 43_200;
 
@@ -90,6 +107,10 @@ export const ONE_BLOCK_S = 12;
 /** Keeper-latency grids of spec §4.1 (seconds). Grid values, not defaults: makeConfig requires both. */
 export const K_FIRST_GRID_S: readonly number[] = [ONE_BLOCK_S, 60, 600];
 export const K_EXP_GRID_S: readonly number[] = [ONE_BLOCK_S, 3600];
+
+/** Mid-window call spacing `k_poke` = 3,600 s (spec §4.1 "Mid-window calls"): calls at the first block at or after
+ *  t_arm + n·k_poke for each n ≥ 1 with n·k_poke < W, i.e. n = 1…7 at W = 8h. A spec value, not a contract value. */
+export const K_POKE_S = 3600;
 
 /** Stipend in USD at a basefee (gwei): linear, `STIPEND_REF_VALUE * basefee / STIPEND_REF_BASEFEE`
  *  (LiquidationEngine.sol:953-955). basefee 0 ⇒ 0 (the Solidity test fixtures). */
@@ -131,21 +152,38 @@ export const WINDOW_PRESETS: Readonly<Record<Exclude<WindowClass, 'n/a'>, Window
   },
 };
 
-/** Ban duration and pointer rule by return leg / code base (spec §3.4). */
-export function banSecondsFor(leg: ReturnLeg): number {
-  if (leg === 'master') return BAN_S_MASTER;
-  if (leg === 'carry') return BAN_S_CARRY;
-  throw new Error(`banSecondsFor: return leg ${leg} has no code base (dex_nonusdc is a counterfactual)`);
+/** Ban duration by return leg and policy (spec §3.3, §3.4): master's 1-day ban on every line, carry included; the
+ *  Carry branch's 12h ban only under the carry_ban_12h sensitivity. */
+export function banSecondsFor(leg: ReturnLeg, policy: PolicyScenario = 'baseline'): number {
+  if (leg === 'dex_nonusdc') throw new Error('banSecondsFor: return leg dex_nonusdc has no code base (a counterfactual)');
+  if (policy === 'carry_ban_12h') {
+    if (leg !== 'carry') throw new Error('banSecondsFor: carry_ban_12h is a carry-line sensitivity (spec §3.3)');
+    return BAN_S_CARRY;
+  }
+  return BAN_S_MASTER;
+}
+
+/** Ban rule by policy (spec §3.4): 'carry' (pointer kept, ban extended) only under carry_ban_12h, else 'master'. */
+export function banRuleFor(policy: PolicyScenario = 'baseline'): MembraneConfig['banRule'] {
+  return policy === 'carry_ban_12h' ? 'carry' : 'master';
 }
 
 /**
  * Engine lanes for a `carry` line. The Carry branch forks from master before the 2026-09-17/19 liquidation
  * changes: it has no no-delay class, no paid recall-only lane and no monotone check (spec B18; carry
- * LiquidationEngine.sol:1422-1478). The spec rules that a merge must keep master's lane and check (§14, B18),
- * so a `carry` line runs master's lanes with Carry's return leg (fee-free, inventory-only, uncaught conversion
- * failure) and Carry's ban (12h, pointer kept). MODELING ASSUMPTION; outputs on carry lines carry this label.
+ * LiquidationEngine.sol:1422-1478). The spec rules that a `carry` line runs master's liquidation engine and listings
+ * (the 96% no-delay class, the paid recall-only lane, the monotone check and the 1-day ban, spec §3.3) with the
+ * Carry branch's vault and return leg (fee-free, inventory-only, uncaught conversion failure). No branch holds this
+ * combination until a merge (B18). Outputs on carry lines carry this label.
  */
-export const CARRY_ENGINE_LANES = 'master_lanes_with_carry_return_leg_and_ban' as const;
+export const CARRY_ENGINE_LANES = 'master_lanes_and_ban_with_carry_return_leg' as const;
+
+/** The two OQ-2 counterfactuals (spec §4.1, §8.2): a §4.1 mid-window call commits its recall (no sale, timer
+ *  unchanged). `_paid` also charges the keeper and protocol fee on the recall. */
+export const COMMIT_PARTIAL_RECALL_POLICIES: readonly PolicyScenario[] = ['commit_partial_recall_unpaid', 'commit_partial_recall_paid'];
+export function commitsPartialRecall(policy: PolicyScenario): boolean {
+  return policy === 'commit_partial_recall_unpaid' || policy === 'commit_partial_recall_paid';
+}
 
 // ---------------------------------------------------------------------------------------------------------
 // Config factory
@@ -158,8 +196,8 @@ export type ConfigInput = Pick<MembraneConfig, RequiredConfigKeys> & Partial<Omi
 
 /**
  * Build a MembraneConfig. Code-backed fields default to the master deploy values above; `w` defaults to the
- * window-class preset and `banS` to the return leg's ban. Required (no silent default): windowClass, M,
- * returnLeg, tm, kFirstS, kExpS.
+ * window-class preset, `banS` / `banRule` to master's 1-day ban with pointer removal (the carry_ban_12h policy
+ * selects the Carry ban). Required (no silent default): windowClass, M, returnLeg, tm, kFirstS, kExpS.
  */
 export function makeConfig(input: ConfigInput): MembraneConfig {
   const missing = (['windowClass', 'M', 'returnLeg', 'tm', 'kFirstS', 'kExpS'] as const)
@@ -167,6 +205,7 @@ export function makeConfig(input: ConfigInput): MembraneConfig {
   if (missing.length > 0) throw new Error(`makeConfig: missing required field(s): ${missing.join(', ')}`);
   if (input.windowClass === 'n/a') throw new Error('makeConfig: windowClass n/a is not a Membrane cell');
   const preset = WINDOW_PRESETS[input.windowClass];
+  const policy = input.policy ?? 'baseline';
   const cfg: MembraneConfig = {
     windowClass: input.windowClass,
     M: input.M,
@@ -179,11 +218,12 @@ export function makeConfig(input: ConfigInput): MembraneConfig {
     liqDebtMinimum: input.liqDebtMinimum ?? LIQ_DEBT_MINIMUM_DEPLOY,
     chunkGasMult: input.chunkGasMult ?? CHUNK_GAS_MULT,
     returnLeg: input.returnLeg,
-    policy: input.policy ?? 'baseline',
+    policy,
     tm: input.tm,
     kFirstS: input.kFirstS,
     kExpS: input.kExpS,
-    banS: input.banS ?? banSecondsFor(input.returnLeg),
+    banS: input.banS ?? banSecondsFor(input.returnLeg, policy),
+    banRule: input.banRule ?? banRuleFor(policy),
   };
   validateConfig(cfg);
   return cfg;
@@ -202,7 +242,9 @@ export function validateConfig(cfg: MembraneConfig): void {
   if (!(cfg.delayS > 0)) bad('delayS must be > 0');
   if (!(cfg.kFirstS >= 0) || !(cfg.kExpS >= 0)) bad('keeper latencies must be >= 0');
   if (!(cfg.banS > 0)) bad('banS must be > 0');
+  if (cfg.banRule !== 'master' && cfg.banRule !== 'carry') bad(`banRule must be master | carry, got ${String(cfg.banRule)}`);
   if (cfg.returnLeg === 'dex_nonusdc') bad('return leg dex_nonusdc is a counterfactual this engine does not model');
+  if (cfg.policy === 'carry_ban_12h' && cfg.returnLeg !== 'carry') bad('carry_ban_12h is a carry-line sensitivity (spec §3.3)');
 }
 
 /** Whether the engine runs instant mode for this config (no timer; threshold and fee reference = M). */

@@ -19,7 +19,8 @@
 //          part is STRANDED outside totalAssets (B7).
 //
 // Simplifications (each is a modeling choice, not a protocol fact):
-//   - USD floats, CDT = $1, USDC = $1, no decimals, no ERC-4626 virtual-share offset, no rounding.
+//   - USD floats, CDT = $1, USDC = $1, no ERC-4626 virtual-share offset, no rounding, except that a USDC amount below
+//     one token unit (params.ts USDC_UNIT_USD) is 0: a sub-unit float residue never gathers, converts, drains or strands.
 //   - Gas is not metered; the two §3.3 gas bounds are a named option (ProbeGasBound).
 //   - The DV's post-withdraw `_refillBuffer` (DeploymentVaultBase.sol:675-695) moves venue liquidity into DV
 //     idle; it leaves dvIdle + venueLiquid unchanged, so it is not modeled.
@@ -27,7 +28,7 @@
 
 import type { RecallPull, RecallVenue } from '../common/contracts.ts';
 import type { PolicyScenario, TmScenario } from '../schema.ts';
-import { DV_BUFFER_BPS, DV_BUFFER_CDT_SHARE, PROBE_HAIRCUT } from './params.ts';
+import { DV_BUFFER_BPS, DV_BUFFER_CDT_SHARE, PROBE_HAIRCUT, subUnitZero } from './params.ts';
 import {
   convertForRecall, instantCdt, makeTransmuter, probeLpRoom, executionLpRoom, publicFeeRate, undoTransmuterDelta,
 } from './transmuter.ts';
@@ -412,8 +413,8 @@ export class CuratorVault implements RecallVenue {
     const fromBuffer = Math.min(target, s.cvCdtBuffer);
     let valueSpent = fromBuffer;
 
-    // STEP 2: gather idle, drain the queue if short, convert (:1612-1653).
-    const stillNeeded = target - fromBuffer;
+    // STEP 2: gather idle, drain the queue if short, convert (:1612-1653). Whole USDC units only (subUnitZero).
+    const stillNeeded = subUnitZero(target - fromBuffer);
     let cdtFromConversion = 0;
     let fee = 0;
     let converted = 0;
@@ -421,7 +422,7 @@ export class CuratorVault implements RecallVenue {
     let tmDelta: TransmuterDelta | null = null;
     if (stillNeeded > 0) {
       if (s.cvIdle < stillNeeded) stranded = this.drainQueue(block, stillNeeded - s.cvIdle);
-      const gathered = Math.min(stillNeeded, s.cvIdle);
+      const gathered = subUnitZero(Math.min(stillNeeded, s.cvIdle));
       detail.gathered = gathered;
       if (gathered > 0) {
         const res = convertForRecall(this.transmuter, this.returnLeg, block, gathered);
@@ -528,7 +529,7 @@ export class CuratorVault implements RecallVenue {
     for (const e of s.entries) {
       if (!(need > 0)) break;
       const maxW = this.maxWithdraw(e, block, false);
-      const amt = Math.min(need, maxW);
+      const amt = subUnitZero(Math.min(need, maxW));
       if (!(amt > 0)) continue;
       let usdc = 0;
       let rem = amt;
@@ -538,10 +539,11 @@ export class CuratorVault implements RecallVenue {
         usdc += fromIdle;
         rem -= fromIdle;
       }
+      rem = subUnitZero(rem);
       if (rem > 0) {
         const got = this.externalPay(e, block, rem);
         usdc += got;
-        rem -= got;
+        rem = subUnitZero(rem - got);
       }
       if (rem > 0 && e.kind === 'dv') {
         const s7 = Math.min(rem, e.cdtBuffer);
@@ -550,7 +552,7 @@ export class CuratorVault implements RecallVenue {
         stranded += s7;
       }
       s.cvIdle += usdc;
-      need = usdc >= need ? 0 : need - usdc;
+      need = usdc >= need ? 0 : subUnitZero(need - usdc);
     }
     return stranded;
   }
@@ -563,11 +565,11 @@ export class CuratorVault implements RecallVenue {
   externalPay(e: EntryState, block: number, rem: number): number {
     if (!(e.positionUsd > 0) || !(rem > 0)) return 0;
     const fns = this.externalFns.get(e.id)!;
-    const req = Math.min(rem, e.positionUsd, this.probeVenueLiquid(e, block));
+    const req = subUnitZero(Math.min(rem, e.positionUsd, this.probeVenueLiquid(e, block)));
     if (!(req > 0)) return 0;
     const ctx = this.ctxOf(e, block);
     const cum = fns.exec(block, ctx.takenInBlockUsd + req, ctx);
-    let got = clamp(cum - ctx.takenInBlockUsd, 0, req);
+    let got = subUnitZero(clamp(cum - ctx.takenInBlockUsd, 0, req));
     if (fns.overAsk === 'revert' && got < req * (1 - 1e-12)) got = 0;
     if (got > 0) {
       this.pullExternal.push({ entryId: e.id, block, usd: got });
@@ -603,6 +605,16 @@ export const SYN_CV_BUFFER_FRACTION: Readonly<Record<SyntheticBufferVariant, num
  */
 export const SYN_B5_BUFFER_ASSET = 'usdc_idle' as const;
 
+/**
+ * Tracked AUM of a §6.1 synthetic vault: the principal its allocator credits (CuratorRegistry.creditAum, "allocator-
+ * measured principal", carry CuratorRegistry.sol:787-800 @ 236cdf97), i.e. what the vault places in its queue entry: Σ less the
+ * vault's own idle buffer (b0: Σ; b5: 0.95·Σ). Feeds the carry bond / bridge requirement (carryCoverage.ts, spec §4.4).
+ */
+export function syntheticTrackedAumUsd(depositors: ReadonlyArray<{ principalUsd: number }>, variant: SyntheticBufferVariant): number {
+  const sigma = depositors.reduce((a, d) => a + d.principalUsd, 0);
+  return sigma * (1 - SYN_CV_BUFFER_FRACTION[variant]);
+}
+
 export function syntheticVaultId(clusterId: string, venueId: string, variant: SyntheticBufferVariant): string {
   return `cv-syn-${clusterId}-${venueId}-${variant}`;
 }
@@ -621,6 +633,8 @@ export interface SyntheticVaultParams {
   tm?: TmScenario;
   externalLiquidity: ExternalLiquidityFn;
   probeLiquidity?: ProbeLiquidityFn;
+  /** Passed to the queue entry: called once per COMMITTED external withdrawal (a stateful fill advances on it). */
+  onExternalCommit?: (block: number, usd: number) => void;
   /** 'direct' queues the external venue without a DV (counterfactual); default per spec §6.1 is a DV. */
   entryKind: 'dv' | 'direct';
 }
@@ -647,6 +661,7 @@ export function buildSyntheticCuratorVault(p: SyntheticVaultParams): CuratorVaul
     externalLiquidity: p.externalLiquidity,
     probeLiquidity: p.probeLiquidity,
     overAsk: DV_OVER_ASK,
+    onExternalCommit: p.onExternalCommit,
   };
   return new CuratorVault({
     id: syntheticVaultId(p.clusterId, p.venueId, p.variant),

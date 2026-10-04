@@ -22,21 +22,36 @@ export interface PricePath {
   proxyErrUsd?: number | null;
 }
 
-/** What one CuratorVault can deliver to one owner at one block (spec §4.2). Implemented by the venue layer. */
+/**
+ * What one CuratorVault can deliver to one owner at one block (spec §4.2). Implemented by the venue layer.
+ *
+ * Transaction semantics: every pull() between two commit()/rollback() calls belongs to one keeper call (one
+ * transaction). rollback() undoes EVERY pull since the last commit() or rollback(), newest first; commit() makes
+ * every such pull permanent. The engine calls exactly one of them on each venue it touched, once per call.
+ */
 export interface RecallVenue {
   id: string;
-  /** retrievableCdt(owner): the probe that caps the engine's ask (includes the 5% haircut unless probe_fixed). */
-  probe(block: number, owner: string): number;
+  /**
+   * retrievableCdt(owner): the probe that caps the engine's ask (includes the 5% haircut unless probe_fixed).
+   * Return null when the view itself reverts or runs out of its gas stipend: the engine then bans the venue (spec §3.4
+   * "View or call reverts": master removes the position's pointer and bans the vault for 1 day). 0 means honestly
+   * illiquid: skipped, no ban.
+   */
+  probe(block: number, owner: string): number | null;
   /**
    * repayUserDebt(owner, ask): perform the draw. Returns what was delivered (CDT, net of any Transmuter fee) and
    * its parts. Must mutate the venue's state so later claimants in the same block see the reduced liquidity.
    * `reverted: true` models a call that reverted inside the venue (counts as a failure for ban purposes).
    */
   pull(block: number, owner: string, ask: number): RecallPull;
-  /** Undo the last pull (used when the engine's call reverts: TimerActive, LiquidationRaisedLtv). */
+  /** Undo every pull since the last commit()/rollback() (the engine's call reverted: TimerActive,
+   *  LiquidationRaisedLtv; or a dry run). */
   rollback(): void;
-  /** Commit the last pull (call succeeded). */
+  /** Make every pull since the last commit()/rollback() permanent (the engine's call succeeded). */
   commit(): void;
+  /** Optional: the modeling assumptions this venue's outputs rest on, as labels (e.g. CuratorVault's probe gas bound,
+   *  Transmuter scenario). The episode runner adds them, prefixed `<venue id>:`, to every result's labels. */
+  assumptionLabels?(): string[];
 }
 
 export interface RecallPull {
@@ -48,9 +63,14 @@ export interface RecallPull {
   reverted: boolean;     // carry: uncaught conversion failure
 }
 
-/** Sale of collateral by the sell wall / LiqQueue. Returns the realized discount fraction for a sale of size `usd`. */
+/**
+ * Sale of collateral by the sell wall / LiqQueue. Returns the realized discount fraction for a sale of size `usd`, or
+ * null when the sell wall cannot fill it at that block (e.g. an AMM at its proportion cap refuses the swap): the CDP
+ * calls the router with no try/catch (master Cdp.sellCollateralViaWall → ISellWallRouter.sellToCdt, Cdp.sol:5321), so
+ * the whole liquidation call reverts and its recall rolls back.
+ */
 export interface SaleModel {
-  discount(block: number, usd: number): number;
+  discount(block: number, usd: number): number | null;
 }
 
 /** Engine configuration for one Membrane cell (spec §3, §4). */
@@ -70,7 +90,17 @@ export interface MembraneConfig {
   tm: TmScenario;
   kFirstS: number;          // keeper latency, breach → first call
   kExpS: number;            // keeper latency, expiry → liquidating call
-  banS: number;             // 86400 master, 43200 carry
+  /** Venue-ban duration, seconds (spec §3.4): 86,400 on every line (master's 1-day ban, carry lines included);
+   *  43,200 under the carry_ban_12h sensitivity. */
+  banS: number;
+  /**
+   * What a ban does besides the global bannedUntil (spec §3.4):
+   *  - 'master': the position's pointer is removed (swap-and-pop) with its coverage stamp, and bannedUntil is
+   *    overwritten with now + banS (master Cdp.markVenueLiquidationFailed, Cdp.sol:3510-3538). Every line by default.
+   *  - 'carry': pointer and coverage kept; bannedUntil = max(current, now + banS) (carry Cdp.sol:3335-3344 @
+   *    236cdf97). Only under policy carry_ban_12h.
+   */
+  banRule: 'master' | 'carry';
 }
 
 export interface MembranePositionInit {

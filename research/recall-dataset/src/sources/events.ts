@@ -20,8 +20,12 @@ export const CHAIN_ID = {
   sonic: 146,
 } as const;
 
-/** How a value was obtained. `exact` = read from chain data (directly or via a pinned third-party chain read). */
-export type ValueTier = 'exact' | 'estimated' | 'rule_unresolved';
+/**
+ * How a value was obtained. `exact` = read from chain data (directly or via a pinned third-party chain read);
+ * `rule` = resolved on chain by the spec's rule; `rule_fallback` = resolved on chain by a named fallback because the
+ * spec's literal rule does not resolve (EV-3 end, see E3_CHAIN_ANCHORS).
+ */
+export type ValueTier = 'exact' | 'estimated' | 'rule_unresolved' | 'rule' | 'rule_fallback';
 
 export interface EventValueTiers {
   start_block: ValueTier; end_block: ValueTier; start_ts: ValueTier; end_ts: ValueTier;
@@ -41,8 +45,9 @@ export const E4_ANCHORS = {
   lastManipulation: { block: 25_829_867, ts: 1_787_632_655, tier: 'exact', source: 'wamia fixtures/replay-plan.json' },
   firstLiquidation: { block: 25_829_868, ts: 1_787_632_667, tier: 'exact', source: 'wamia fixtures/replay-plan.json (04:37:47Z)' },
   lastLiquidationIn3pFixture: { block: 25_829_928, ts: 1_787_633_387, tier: 'exact', source: 'wamia fixtures/replay-plan.json' },
-  /** "last reported ~25,829,936 (04:51:23)": block is a slot estimate from the reported time [L]. */
-  lastLiquidationReported: { block: 25_829_936, ts: 1_787_633_483, tier: 'estimated', source: 'spec §5 :621 [L]' },
+  /** "last reported ~25,829,936 (04:51:23)" [L] in the spec; confirmed on chain: the last Liquidate log of both markets is
+   *  in block 25,829,936 at 1,787,633,483 (data/chain/e4/liquidations.jsonl, blocks.jsonl). */
+  lastLiquidationReported: { block: 25_829_936, ts: 1_787_633_483, tier: 'exact', source: 'spec §5 :621 [L]; chain: data/chain/e4/liquidations.jsonl (last Liquidate log)' },
 } as const satisfies Record<string, Anchor>;
 
 /** E3 (EV-3): KelpDAO rsETH exploit (spec :622). All blocks are slot estimates. */
@@ -166,8 +171,117 @@ export function eventRow(id: EventId): EventRow {
   return { ...r, chain_ids: [...r.chain_ids] };
 }
 
+/**
+ * Event-table blocks that are slot-time estimates (tier 'estimated'). They keep proxy 'none' in their own table (spec
+ * §7.1 has no proxy level for them) and carry the provenance label PROVENANCE_LABELS.slot_estimated (src/schema.ts)
+ * in the MANIFEST proxy register. Resolve them with findBlockByTimestamp to make them exact.
+ */
+export function slotEstimatedEventBlocks(): string[] {
+  const out: string[] = [];
+  for (const id of ['EV-1', 'EV-2', 'EV-3', 'EV-4', 'EV-4s'] as const) {
+    const t = EVENT_VALUE_TIERS[id];
+    if (t.start_block === 'estimated') out.push(`${id}.start_block`);
+    if (t.end_block === 'estimated') out.push(`${id}.end_block`);
+  }
+  return out;
+}
+
 export function allEventRows(): EventRow[] {
   return (['EV-1', 'EV-2', 'EV-3', 'EV-4', 'EV-4s'] as const).map(eventRow);
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Chain-resolved anchors (data/chain/<event>/, pulled 2026-10-04; pullers' change requests)
+// ---------------------------------------------------------------------------------------------------------------
+//
+// The spec's §5 values above stay as written (EVENTS mirrors the spec text, and its tests pin them). The build writes
+// the `events` table from RESOLVED_EVENTS below: the same rows with every block and timestamp that a chain table now
+// fixes. test/sources.chain.test.ts checks each value against the committed chain table it cites.
+
+/** E4 anchors read on chain (data/chain/e4/blocks.jsonl roles `anchor:*`; liquidations.jsonl). */
+export const E4_CHAIN_ANCHORS = {
+  t0: { block: 25_829_822, ts: 1_787_632_115, tier: 'exact', source: 'data/chain/e4/blocks.jsonl anchor:t0' },
+  firstLiquidation: { block: 25_829_868, ts: 1_787_632_667, tier: 'exact', source: 'data/chain/e4/liquidations.jsonl (first Liquidate log)' },
+  lastLiquidation: { block: 25_829_936, ts: 1_787_633_483, tier: 'exact', source: 'data/chain/e4/liquidations.jsonl (last Liquidate log)' },
+  /** EV-4 end: the last block with ts ≤ t0.ts + 24 h (the spec's ~25,837,000; slot math gives 25,837,022). */
+  ev4End: { block: 25_836_997, ts: 1_787_718_515, tier: 'exact', source: 'data/chain/e4/blocks.jsonl anchor:ev4_end_t0_plus_24h' },
+  /** EV-4s end: the last block with ts ≤ t0.ts + 7 d (replaces EV4S_END_BLOCK_ESTIMATE 25,880,222). */
+  ev4sEnd: { block: 25_880_043, ts: 1_788_236_915, tier: 'exact', source: 'data/chain/e4/blocks.jsonl anchor:ev4s_end_t0_plus_7d' },
+  /** "To pull" start, t0 − 24 h (the spec's ~25,822,650). */
+  pullFrom: { block: 25_822_643, ts: 1_787_545_715, tier: 'exact', source: 'data/chain/e4/blocks.jsonl anchor:t0_minus_24h' },
+} as const satisfies Record<string, Anchor>;
+
+/**
+ * E3 anchors read on chain (data/chain/e3/anchors.jsonl). The exploit block is the rsETH OFT adapter's 116,500 rsETH
+ * release (tx 0x1ae232da…4222, EndpointV2.lzReceive). The spec's literal end rule (utilization below the block's
+ * optimalUsageRatio for 24 h) does not resolve through 2026-08-17; `end` is the puller's labeled fallback (excursions
+ * above optimal shorter than 3,600 s ignored; src/sources/pull/e3/constants.ts EV3_END_FALLBACK_TOLERANCE_S), tier
+ * `rule_fallback`. Owner ruling requested.
+ */
+export const E3_CHAIN_ANCHORS = {
+  exploit: { block: 24_908_285, ts: 1_776_533_735, tier: 'exact', source: 'data/chain/e3/anchors.jsonl start_exploit' },
+  lockOnset: { block: 24_911_164, ts: 1_776_568_367, tier: 'rule', source: 'data/chain/e3/anchors.jsonl lock_onset' },
+  end: { block: 25_061_022, ts: 1_778_371_895, tier: 'rule_fallback', source: 'data/chain/e3/anchors.jsonl end (1 h excursion fallback)' },
+  endRunComplete: { block: 25_068_195, ts: 1_778_458_295, tier: 'rule', source: 'data/chain/e3/anchors.jsonl end_run_complete' },
+} as const satisfies Record<string, Anchor>;
+
+/** E1 anchors read on chain (data/chain/e1/blocks.jsonl roles `anchor:*`): the window blocks keep kaskad's range;
+ *  their clock times are 20:00:11Z and 06:03:35Z, not 20:00Z / 06:00Z. */
+export const E1_CHAIN_ANCHORS = {
+  start: { block: 23_549_570, ts: 1_760_126_411, tier: 'exact', source: 'data/chain/e1/blocks.jsonl anchor:window_start' },
+  lastBeforeEthFell: { block: 23_549_825, ts: 1_760_129_471, tier: 'exact', source: 'data/chain/e1/blocks.jsonl anchor:last_before_eth_fell' },
+  firstAaveLiquidation: { block: 23_549_836, ts: 1_760_129_603, tier: 'exact', source: 'data/chain/e1/blocks.jsonl anchor:first_aave_liquidation' },
+  ethLow: { block: 23_549_973, ts: 1_760_131_259, tier: 'exact', source: 'data/chain/e1/blocks.jsonl anchor:eth_low' },
+  end: { block: 23_552_570, ts: 1_760_162_615, tier: 'exact', source: 'data/chain/e1/blocks.jsonl anchor:window_end' },
+} as const satisfies Record<string, Anchor>;
+
+/** The `events` rows with every chain-resolved block and timestamp (the build writes these). EV-2 is unresolved. */
+export const RESOLVED_EVENTS: Readonly<Record<EventId, EventRow>> = {
+  'EV-1': {
+    ...EVENTS['EV-1'],
+    start_ts: E1_CHAIN_ANCHORS.start.ts, end_ts: E1_CHAIN_ANCHORS.end.ts,
+    notes: 'Window = the block range kaskad pulled (oct10.ts:13-14); on chain 23,549,570 is 20:00:11Z and 23,552,570 is 06:03:35Z (data/chain/e1/blocks.jsonl). Aave USDe-family collateral: 3 liquidations, $39.9K (data/chain/e1).',
+  },
+  'EV-2': { ...EVENTS['EV-2'] },
+  'EV-3': {
+    ...EVENTS['EV-3'],
+    start_ts: E3_CHAIN_ANCHORS.exploit.ts, start_block: E3_CHAIN_ANCHORS.exploit.block,
+    end_ts: E3_CHAIN_ANCHORS.end.ts, end_block: E3_CHAIN_ANCHORS.end.block,
+    notes: 'Start = the exploit block (rsETH OFT release, exact). End = FALLBACK rule (tier rule_fallback): the first block after which Core USDC utilization stays below optimal for 24 h, ignoring excursions shorter than 1 h; the strict rule is unresolved through 2026-08-17 (data/chain/e3/anchors.jsonl). Owner ruling requested.',
+  },
+  'EV-4': {
+    ...EVENTS['EV-4'],
+    end_ts: E4_CHAIN_ANCHORS.ev4End.ts, end_block: E4_CHAIN_ANCHORS.ev4End.block,
+    notes: 't0 = 25,829,822 at 04:28:35Z. End = 25,836,997, the last block with ts ≤ t0 + 24 h (data/chain/e4/blocks.jsonl).',
+  },
+  'EV-4s': {
+    ...EVENTS['EV-4s'],
+    end_ts: E4_CHAIN_ANCHORS.ev4sEnd.ts, end_block: E4_CHAIN_ANCHORS.ev4sEnd.block,
+    notes: 'Synthetic path (§11 step 4): implied APY from its t0 value to 20.37% linearly over 6 h, held to t0 + 7 d. End = 25,880,043, the last block with ts ≤ t0 + 7 d (data/chain/e4/blocks.jsonl).',
+  },
+};
+
+/** Tiers of RESOLVED_EVENTS values. */
+export const RESOLVED_EVENT_VALUE_TIERS: Readonly<Record<EventId, EventValueTiers>> = {
+  'EV-1': { start_block: 'exact', end_block: 'exact', start_ts: 'exact', end_ts: 'exact' },
+  'EV-2': { ...EVENT_VALUE_TIERS['EV-2'] },
+  'EV-3': { start_block: 'exact', end_block: 'rule_fallback', start_ts: 'exact', end_ts: 'rule_fallback' },
+  'EV-4': { start_block: 'exact', end_block: 'exact', start_ts: 'exact', end_ts: 'exact' },
+  'EV-4s': { start_block: 'exact', end_block: 'exact', start_ts: 'exact', end_ts: 'exact' },
+};
+
+/** The `events` table rows the build writes (chain-resolved). */
+export function resolvedEventRows(): EventRow[] {
+  return (['EV-1', 'EV-2', 'EV-3', 'EV-4', 'EV-4s'] as const).map((id) => ({ ...RESOLVED_EVENTS[id], chain_ids: [...RESOLVED_EVENTS[id].chain_ids] }));
+}
+
+/** RESOLVED_EVENTS blocks that are still slot estimates (EV-2 only) or rule fallbacks. */
+export function resolvedNonExactEventValues(): string[] {
+  const out: string[] = [];
+  for (const id of ['EV-1', 'EV-2', 'EV-3', 'EV-4', 'EV-4s'] as const) {
+    for (const [k, v] of Object.entries(RESOLVED_EVENT_VALUE_TIERS[id])) if (v !== 'exact') out.push(`${id}.${k}:${v}`);
+  }
+  return out;
 }
 
 /** E4 "to pull" range (spec :597): t0 − 24 h to t0 + 24 h, both slot estimates. */
@@ -207,6 +321,13 @@ export const E4_ADDRESSES = {
   pendleRouter: '0x888888888889758f76e7103c6cbf23abbf58f946',
   reUSD: TOKENS.reUSD,
   curveReUsdUsdc: '0xf74c91b36c26543a0aa820bef407a577e5498bf0',
+  /** Resolved on chain (data/chain/e4/metamorpho_vaults_t0.jsonl, rank 1 per market): the MetaMorpho vault with the largest
+   *  supply in each E4 market at t0. bbqUSDC (V1.0) and bbqUSDT (V1.1). Verified by the puller (code + identity reads). */
+  metamorphoUsdcLargest: '0xbeefff209270748ddd194831b3fa287a5386f5bc',
+  metamorphoUsdtLargest: '0xa0804346780b4c2e3be118ac957d1db82f9d7484',
+  /** The oracle's BASE_FEED_1 ("Ojo PT Feed Pendle Chainlink-compatible Oracle") and the Pendle market factory. */
+  oracleBaseFeed1: '0x77ee147391eac11c92817e771860ff4aad265d89',
+  pendleFactory: '0x6d247b1c044fa1e22e6b04fa9f71baf99eb29a9f',
 } as const;
 
 /** PT-reUSD-10DEC2026 maturity (wamia@f54a161:config/addresses.json pendle.expiry "2026-12-10T00:00:00.000Z"). */
@@ -231,6 +352,9 @@ export const E3_ADDRESSES = {
   usdc: TOKENS.USDC,
   /** Address-book value on 2026-10-04; at each block read getReserveData(USDC).interestRateStrategyAddress. */
   irStrategy: '0x9ec6F08190DeA04A54f8Afc53Db96134e5E3FdFB',
+  /** Resolved on chain (data/chain/e3/metamorpho_ranking_start.jsonl rank 1): steakUSDC (V1.0), the largest MetaMorpho
+   *  USDC vault at the start block 24,908,285 ($195.16M). */
+  metamorphoUsdcLargest: '0xbeef01735c132ada46aa9aa4c54623caa92a64cb',
 } as const;
 
 export const E1_ADDRESSES = {
@@ -245,10 +369,19 @@ export const E1_ADDRESSES = {
   aaveOracle: '0x54586bE62E3c3580375aE3723C145253060Ca0C2',
 } as const;
 
+/** "To resolve" items answered by the chain pulls (data/chain/<event>/). */
+export const ADDRESS_KIT_RESOLVED: Readonly<Record<string, string>> = {
+  'E4: every MetaMorpho vault whose withdrawQueue holds the USDC market id at t0':
+    '5 USDC vaults (bbqUSDC V1.0 $3.71M at queue position 5 of 23; safe-bbqUSDC $1.00M; three with < $1) and 2 USDT vaults; Vault V2 adapters supply $63.70M of the USDC market (data/chain/e4/metamorpho_vaults_t0.jsonl, market_suppliers_t0.jsonl)',
+  'E3: the largest MetaMorpho USDC vault at the start block': 'steakUSDC 0xbeef01735c132ada46aa9aa4c54623caa92a64cb, $195.16M (data/chain/e3/metamorpho_ranking_start.jsonl)',
+  'E1: confirm each pool existed on Oct 10 (Curve USDe/USDC)': 'yes: coins(0) read at 23,549,570 (data/chain/e1/contracts.jsonl, curve_pools.jsonl)',
+};
+
 /** E2 address kit: not yet resolved (spec :623, MQ-7). */
 export const E2_ADDRESSES = {} as const;
 
-/** Items the kit says "To resolve" (spec :621-622). */
+/** Items the kit says "To resolve" (spec :621-622), as the spec lists them. The first two are now resolved on chain:
+ *  ADDRESS_KIT_RESOLVED. */
 export const ADDRESS_KIT_TODO: readonly string[] = [
   'E4: every MetaMorpho vault whose withdrawQueue holds the USDC market id at t0',
   'E3: the largest MetaMorpho USDC vault at the start block',

@@ -127,14 +127,22 @@ test('findBlockByTimestamp: last block with ts ≤ target, on a chain with misse
   assert.ok(used <= 3 + Math.ceil(Math.log2(200)), `one search used ${used} posts`);
 });
 
-test('getBlock and clientFromEnv', async () => {
+test('getBlock and clientFromEnv (keyed when FORK_URL / RECORDER_RPC_URL is set, else the public pool)', async () => {
   const m = createMockRpc({ latest: 10, blockTimestamp: (n) => n * 12 });
   const c = createRpcClient({ url: 'mock://', fetch: m.fetch });
   assert.deepEqual(await getBlock(c, 5), { number: 5, timestamp: 60 });
   await assert.rejects(getBlock(c, 11), /not found/);
-  assert.throws(() => clientFromEnv({}), /FORK_URL/);
-  const env = clientFromEnv({ FORK_URL: 'http://archive.invalid' }, { fetch: m.fetch });
-  assert.equal(env.url, 'http://archive.invalid');
+  const pool = clientFromEnv({}, { fetch: m.fetch, cache: false });
+  assert.equal(pool.label, 'public_pool');
+  assert.deepEqual(pool.hosts, ['rpc.mevblocker.io', 'mainnet.gateway.tenderly.co', 'eth.drpc.org']);
+  const env = clientFromEnv({ FORK_URL: 'http://archive.invalid/v2/SECRETKEY0123456789' }, { fetch: m.fetch, cache: false });
+  assert.equal(env.label, 'keyed');
+  assert.equal(env.url, 'http://archive.invalid'); // the key never leaves the client
+  assert.deepEqual(env.hosts, ['archive.invalid']);
+  assert.equal(await getBlockNumber(env), 10);
+  const rec = clientFromEnv({ RECORDER_RPC_URL: 'https://rec.invalid/k' }, { fetch: m.fetch, cache: false });
+  assert.equal(rec.label, 'keyed');
+  assert.deepEqual(rec.hosts, ['rec.invalid']);
 });
 
 test('eth_call payload carries the encoded calldata and block tag', async () => {

@@ -93,6 +93,19 @@ export interface Fill {
   displaced(): number;
   /** Current counterfactual − observed liquidity offset X. */
   offset(): number;
+  /**
+   * An independent copy of this fill's state (same loader rows, same committed requests). Use it to ask what a request
+   * WOULD fill without committing it: `f.clone().request(b, usd).filled`. The copy does not carry the closed block rows
+   * (rows() starts empty) unless `withRows` is true.
+   */
+  clone(withRows?: boolean): Fill;
+  /**
+   * Process every block strictly before `block` with no Membrane request (closing the open block first when `block` is
+   * later), so a following `request(block, …)` fills exactly as it would without this call. A no-op when `block` is not
+   * after the open block or the last closed block. Lets a caller advance a scratch clone once and reuse it for many
+   * what-if requests at later blocks instead of replaying the loader rows per request.
+   */
+  advanceTo(block: number): void;
 }
 
 interface OpenBlock {
@@ -143,17 +156,35 @@ function aggregate(rule: FillBound, ob: OpenBlock, r: number): number {
   }
 }
 
+/** Mutable state of one fill (copied by clone()). */
+interface FillState {
+  next: number;                 // index of the next unprocessed loader row
+  lastObservedEnd: number | null;
+  lastClosed: number | null;
+  lastWasCarryOnly: boolean;
+  X: number;                    // counterfactual − observed offset
+  carry: number;                // displaced demand outstanding
+  open: OpenBlock | null;
+  out: FillBlockRow[];
+}
+
 /** Build a stateful fill for one venue under one bound. */
 export function createFill(rule: FillBound, flows: BlockFlows[]): Fill {
   const rowsIn = validateFlows(flows);
-  let next = 0;                 // index of the next unprocessed loader row
-  let lastObservedEnd: number | null = null;
-  let lastClosed: number | null = null;
-  let lastWasCarryOnly = false;
-  let X = 0;                    // counterfactual − observed offset
-  let carry = 0;                // displaced demand outstanding
-  let open: OpenBlock | null = null;
-  const out: FillBlockRow[] = [];
+  return makeFill(rule, rowsIn, {
+    next: 0, lastObservedEnd: null, lastClosed: null, lastWasCarryOnly: false, X: 0, carry: 0, open: null, out: [],
+  });
+}
+
+function makeFill(rule: FillBound, rowsIn: readonly BlockFlows[], st: FillState): Fill {
+  let next = st.next;
+  let lastObservedEnd = st.lastObservedEnd;
+  let lastClosed = st.lastClosed;
+  let lastWasCarryOnly = st.lastWasCarryOnly;
+  let X = st.X;
+  let carry = st.carry;
+  let open: OpenBlock | null = st.open === null ? null : { ...st.open };
+  const out: FillBlockRow[] = st.out;
 
   function makeOpen(block: number, carryOnly: boolean): OpenBlock {
     let observedStart: number;
@@ -243,6 +274,21 @@ export function createFill(rule: FillBound, flows: BlockFlows[]): Fill {
     rows(): FillBlockRow[] { return [...out]; },
     displaced(): number { return carry; },
     offset(): number { return X; },
+    advanceTo(block: number): void {
+      if (open !== null) {
+        if (!(block > open.block)) return;
+        close(open);
+        open = null;
+      }
+      if (lastClosed !== null && block <= lastClosed) return;
+      advanceBefore(block);
+    },
+    clone(withRows = false): Fill {
+      return makeFill(rule, rowsIn, {
+        next, lastObservedEnd, lastClosed, lastWasCarryOnly, X, carry, open: open === null ? null : { ...open },
+        out: withRows ? [...out] : [],
+      });
+    },
   };
 }
 

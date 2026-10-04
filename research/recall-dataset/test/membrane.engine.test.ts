@@ -196,15 +196,15 @@ test('landing LTV at M = 96%, L = 96.2%: discount 0.5% → ~94.4%, 2% → ~95.7%
 });
 
 // ---------------------------------------------------------------------------------------------------------
-// Delayed class: TimerActive under baseline vs commit_partial_recall (spec §3.2, §8.2, OQ-2)
+// Delayed class: TimerActive under baseline vs commit_partial_recall_unpaid / _paid (spec §3.2, §4.1, §8.2, OQ-2)
 // ---------------------------------------------------------------------------------------------------------
 
 function delayed04(policy: MembraneConfig['policy']): MembraneConfig {
   return makeConfig({ windowClass: 'delayed_w04', M: 0.9, returnLeg: 'master', tm: 'TM-unbound', kFirstS: 0, kExpS: 0, policy });
 }
 
-test('delayed: a TimerActive call rolls back its recall under baseline and keeps it under commit_partial_recall', () => {
-  for (const policy of ['baseline', 'commit_partial_recall'] as const) {
+test('delayed: a TimerActive call rolls back its recall under baseline and keeps it under commit_partial_recall_unpaid', () => {
+  for (const policy of ['baseline', 'commit_partial_recall_unpaid'] as const) {
     const cfg = delayed04(policy); // T = 0.936
     const v = new FixedVenue({ id: 'cv', balance: 0 });
     const st = initEngineState({ owner: 'a', collateralUnits: 1000, debtUsd: 920, deployedUsd: 30 }, ['cv']);
@@ -214,7 +214,8 @@ test('delayed: a TimerActive call rolls back its recall under baseline and keeps
     v.balance = 30;
     // 1h later the price falls to 0.97: L = 920/970 = 0.9485 > T; recall 30 → L′ = 890/970 = 0.9175 ∈ (M, T]
     const o = liquidateCall(st, tick(3600, 0.97), cfg, [v], constantSale(0));
-    assert.equal(o.kind, 'timer_active');
+    assert.equal(o.lane, 'TimerActive');
+    assert.equal(o.kind, policy === 'baseline' ? 'timer_active' : 'partial_recall');
     assert.equal(o.recallPulled, 30);
     if (policy === 'baseline') {
       assert.equal(o.reverted, true);
@@ -230,9 +231,41 @@ test('delayed: a TimerActive call rolls back its recall under baseline and keeps
       assert.equal(v.balance, 0);
       assert.equal(st.debtUsd, 890);
       assert.equal(st.collateralUnits, 1000, 'keeper unpaid, nothing seized');
+      assert.equal(o.fees, null);
+      assert.ok(o.labels.includes('counterfactual:commit_partial_recall_unpaid'));
     }
     assert.equal(st.timerStartTs, 0, 'timer unchanged');
   }
+});
+
+test('commit_partial_recall_paid: the kept recall pays E·(ramp + liqFee) from collateral, ramp at the raw pre-recall L, no stipend', () => {
+  const cfg = delayed04('commit_partial_recall_paid'); // M 0.9, T 0.936, liqFee 1%, stipend $20 (not charged here)
+  const v = new FixedVenue({ id: 'cv', balance: 0 });
+  const st = initEngineState({ owner: 'a', collateralUnits: 1000, debtUsd: 920, deployedUsd: 30 }, ['cv']);
+  assert.equal(liquidateCall(st, tick(0), cfg, [v], constantSale(0)).kind, 'arm');
+  v.balance = 30;
+  const o = liquidateCall(st, tick(3600, 0.97), cfg, [v], constantSale(0));
+  // L = 920/970; ramp = (L − M)/L = 1 − 0.9·970/920 = 47/920 = 5.1087% (< 20% cap); base = E = 30.
+  // keeper = 30·47/920 = 1.532609; protocol = 30·1% = 0.30; stipend 0; total 1.832609 USD = 1.889288 units at 0.97.
+  assert.equal(o.kind, 'partial_recall');
+  assert.equal(o.reverted, false);
+  assert.equal(o.E, 30);
+  close(o.fees!.rampRate, 47 / 920, 1e-12);
+  close(o.fees!.keeperRampUsd, (30 * 47) / 920, 1e-9);
+  close(o.fees!.protocolUsd, 0.3, 1e-12);
+  assert.equal(o.fees!.stipendUsd, 0);
+  close(o.fees!.baseUsd, 30, 1e-12);
+  close(st.collateralUnits, 1000 - (30 * (47 / 920 + 0.01)) / 0.97, 1e-9);
+  assert.equal(st.debtUsd, 890);
+  assert.equal(st.timerStartTs, 0, 'timer unchanged');
+  // The call only lowers LTV: 920/970 = 0.94845 → 890/(998.1107·0.97) = 0.91927.
+  close(o.landingLtv!, 890 / (st.collateralUnits * 0.97), 1e-12);
+  assert.ok(o.landingLtv! < 920 / 970 && o.monotone.passed && !o.monotone.checked);
+  // With nothing to recall the call reverts TimerActive as in code (no fee on an empty call).
+  const empty = liquidateCall(st, tick(7200, 0.97), cfg, [v], constantSale(0));
+  assert.equal(empty.kind, 'timer_active');
+  assert.equal(empty.reverted, true);
+  assert.equal(empty.fees, null);
 });
 
 test('delayed: break (L′ > T) sells with the ramp from T; expiry sells with stipend only; 2×delay amnesty re-arms', () => {
@@ -277,9 +310,14 @@ test('delayed w95: T = 1.95·M; above M > 51.3% an insolvent position below T on
 // Bans (spec §3.4)
 // ---------------------------------------------------------------------------------------------------------
 
-test('bans: zero retrievable skips without a ban; zero delta bans 24h + pointer removed (master), 12h + kept (carry)', () => {
-  for (const leg of ['master', 'carry'] as const) {
-    const cfg = makeConfig({ windowClass: 'no_delay', M: 0.96, returnLeg: leg, tm: 'TM-unbound', kFirstS: 0, kExpS: 0 });
+test('bans: zero retrievable skips without a ban; zero delta bans 24h + pointer removed on every line (carry too); carry_ban_12h: 12h, pointer kept', () => {
+  const lines = [
+    { leg: 'master', policy: 'baseline', banS: 86_400, kept: false },
+    { leg: 'carry', policy: 'baseline', banS: 86_400, kept: false },        // spec §3.3: a carry line runs master's ban
+    { leg: 'carry', policy: 'carry_ban_12h', banS: 43_200, kept: true },    // spec §3.4: the Carry ban as a sensitivity
+  ] as const;
+  for (const { leg, policy, banS, kept } of lines) {
+    const cfg = makeConfig({ windowClass: 'no_delay', M: 0.96, returnLeg: leg, policy, tm: 'TM-unbound', kFirstS: 0, kExpS: 0 });
     const empty = new FixedVenue({ id: 'empty', balance: 0 });
     const silent = new FixedVenue({ id: 'silent', balance: 0, reported: 50, silent: true });
     const good = new FixedVenue({ id: 'good', balance: 10_000 });
@@ -291,10 +329,48 @@ test('bans: zero retrievable skips without a ban; zero delta bans 24h + pointer 
     assert.equal(o.venues[2].applied, 10_000);
     assert.equal(o.kind, 'cure');
     assert.equal(o.banned, true);
-    assert.equal(st.bans.get('silent'), 1000 + (leg === 'master' ? 86_400 : 43_200));
-    assert.deepEqual(st.deployedTo, leg === 'master' ? ['empty', 'good'] : ['empty', 'silent', 'good']);
+    assert.equal(st.bans.get('silent'), 1000 + banS);
+    assert.equal(o.venues[1].pointerRemoved, !kept);
+    assert.deepEqual(st.deployedTo, kept ? ['empty', 'silent', 'good'] : ['empty', 'good']);
     assert.equal(st.bans.has('empty'), false);
   }
+});
+
+test('master pointer removal is swap-and-pop (Cdp.sol:3516-3524): banning the head moves the tail into its slot', () => {
+  const cfg = noDelay96();
+  const a = new FixedVenue({ id: 'a', balance: 0, reported: 10, silent: true });
+  const b = new FixedVenue({ id: 'b', balance: 0 });
+  const c = new FixedVenue({ id: 'c', balance: 0 });
+  const st = initEngineState({ owner: 'o', collateralUnits: 100_000, debtUsd: 96_500, deployedUsd: 0 }, ['a', 'b', 'c']);
+  liquidateCall(st, tick(1), cfg, [a, b, c], constantSale(0));
+  assert.deepEqual(st.deployedTo, ['c', 'b']);
+});
+
+test('a retrievableCdt view that reverts bans the venue (LiquidationEngine.sol:1437-1443); nothing is asked of it', () => {
+  for (const policy of ['baseline', 'carry_ban_12h'] as const) {
+    const cfg = makeConfig({ windowClass: 'no_delay', M: 0.96, returnLeg: 'carry', policy, tm: 'TM-unbound', kFirstS: 0, kExpS: 0 });
+    const bad = new FixedVenue({ id: 'bad', balance: 5_000, viewRevert: true });
+    const good = new FixedVenue({ id: 'good', balance: 10_000 });
+    const st = initEngineState({ owner: 'a', collateralUnits: 100_000, debtUsd: 96_500, deployedUsd: 15_000 }, ['bad', 'good']);
+    const o = liquidateCall(st, tick(50), cfg, [bad, good], constantSale(0));
+    assert.equal(o.venues[0].probe, null);
+    assert.equal(o.venues[0].ban, 'view_revert');
+    assert.deepEqual(bad.asks, [], 'a reverting view is never followed by a call');
+    assert.equal(o.venues[1].applied, 10_000);
+    assert.equal(o.kind, 'cure');
+    assert.equal(o.banned, true);
+    assert.equal(o.conversionRevertBan, false, 'a view revert is not a conversion failure');
+    assert.equal(st.bans.get('bad'), 50 + (policy === 'baseline' ? 86_400 : 43_200));
+    assert.deepEqual(st.deployedTo, policy === 'baseline' ? ['good'] : ['bad', 'good']);
+  }
+  // In a call that reverts (LiquidationRaisedLtv), the view-revert ban rolls back with it (spec §3.4).
+  const cfg = noDelay96({ stipendUsd: 0 });
+  const bad = new FixedVenue({ id: 'bad', balance: 0, viewRevert: true });
+  const st = initEngineState({ owner: 'b', collateralUnits: 100_000, debtUsd: 98_000, deployedUsd: 0 }, ['bad']);
+  const o = liquidateCall(st, tick(60), cfg, [bad], constantSale(0)); // L = 98% in the 96% lock band
+  assert.equal(o.revertReason, 'LiquidationRaisedLtv');
+  assert.equal(st.bans.has('bad'), false);
+  assert.deepEqual(st.deployedTo, ['bad']);
 });
 
 test('bans are global: a second position on the same venue skips it while banned', () => {
@@ -310,14 +386,16 @@ test('bans are global: a second position on the same venue skips it while banned
   assert.deepEqual(silent.asks, [50], 'b never reached the venue');
 });
 
-test('a venue call that reverts bans the venue and flags conversion_revert_ban', () => {
-  const cfg = makeConfig({ windowClass: 'no_delay', M: 0.96, returnLeg: 'carry', tm: 'TM-unbound', kFirstS: 0, kExpS: 0 });
-  const r = new FixedVenue({ id: 'r', balance: 100, revert: true });
-  const st = initEngineState({ owner: 'a', collateralUnits: 100_000, debtUsd: 96_500, deployedUsd: 100 }, ['r']);
-  const o = liquidateCall(st, tick(5), cfg, [r], constantSale(0));
-  assert.equal(o.venues[0].ban, 'call_revert');
-  assert.equal(o.conversionRevertBan, true);
-  assert.equal(st.bans.get('r'), 5 + 43_200);
+test('a venue call that reverts bans the venue and flags conversion_revert_ban (1 day on a carry line, 12h under carry_ban_12h)', () => {
+  for (const [policy, banS] of [['baseline', 86_400], ['carry_ban_12h', 43_200]] as const) {
+    const cfg = makeConfig({ windowClass: 'no_delay', M: 0.96, returnLeg: 'carry', policy, tm: 'TM-unbound', kFirstS: 0, kExpS: 0 });
+    const r = new FixedVenue({ id: 'r', balance: 100, revert: true });
+    const st = initEngineState({ owner: 'a', collateralUnits: 100_000, debtUsd: 96_500, deployedUsd: 100 }, ['r']);
+    const o = liquidateCall(st, tick(5), cfg, [r], constantSale(0));
+    assert.equal(o.venues[0].ban, 'call_revert');
+    assert.equal(o.conversionRevertBan, true);
+    assert.equal(st.bans.get('r'), 5 + banS);
+  }
 });
 
 // ---------------------------------------------------------------------------------------------------------

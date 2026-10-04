@@ -4,7 +4,19 @@
 
 export type EventId = 'EV-1' | 'EV-2' | 'EV-3' | 'EV-4' | 'EV-4s';
 export type EventClass = 'wick' | 'venue_freeze' | 'util_lock' | 'oracle_dip';
+/** Spec §7.1 proxy levels, in order none < hourly < bound_best < bound_worst. Nothing else is a proxy level. */
 export type Proxy = 'none' | 'hourly' | 'bound_best' | 'bound_worst';
+/**
+ * Provenance tags that are NOT §7.1 proxy levels. The spec's proxy order has no level for a value read on a fork
+ * replay (a block-pinned eth_call against a forked state, e.g. Wamia's EV-4 replay) or for a block number estimated
+ * from the 12 s slot time (e.g. EV-4s end_block). A row built on one keeps the proxy level its inputs earn and carries
+ * the tag as a label (MANIFEST.json `proxies` / `label_counts`). Spec-change request filed to add them as levels.
+ */
+export const PROVENANCE_LABELS = {
+  fork_replay: 'provenance:fork_replay',
+  slot_estimated: 'provenance:slot_estimated',
+} as const;
+export type ProvenanceLabel = (typeof PROVENANCE_LABELS)[keyof typeof PROVENANCE_LABELS];
 export type Protocol = 'aave' | 'morpho' | 'membrane';
 export type WindowClass = 'no_delay' | 'delayed_w04' | 'delayed_w95' | 'delayed_optin_instant' | 'n/a';
 export type ReturnLeg = 'master' | 'carry' | 'dex_nonusdc';
@@ -13,10 +25,16 @@ export type StressScenario = 'off' | 'gate_u95' | 'gate_u100' | 'n/a';
 export type BondScenario = 'none' | 'carry_code' | 'carry_design' | 'n/a';
 export type OvScenario = 'ov0' | 'ova' | 'n/a';
 export type TmScenario = 'TM-unbound' | 'TM-launch-1' | 'TM-launch-10' | 'onchain' | 'n/a';
+/** Spec §7.1 `replays.policy_scenario`, exactly (OQ-2 commit_partial_recall_*; §3.3/§3.4 carry_ban_12h). */
 export type PolicyScenario =
-  | 'baseline' | 'probe_fixed' | 'commit_partial_recall' | 'restore_to_M_nodelay' | 'restore_gap_scaled'
-  | 'borrow_limit_at_B' | 'delayed_usd_segment' | 'recall_to_cure' | 'recall_to_B' | 'bonded_spread_floor'
-  | 'curator_first_loss' | 'susde_dv_fixed';
+  | 'baseline' | 'probe_fixed' | 'commit_partial_recall_unpaid' | 'commit_partial_recall_paid'
+  | 'restore_to_M_nodelay' | 'restore_gap_scaled' | 'borrow_limit_at_B' | 'delayed_usd_segment' | 'recall_to_cure'
+  | 'recall_to_B' | 'bonded_spread_floor' | 'carry_ban_12h' | 'susde_dv_fixed';
+export const POLICY_SCENARIOS: readonly PolicyScenario[] = [
+  'baseline', 'probe_fixed', 'commit_partial_recall_unpaid', 'commit_partial_recall_paid', 'restore_to_M_nodelay',
+  'restore_gap_scaled', 'borrow_limit_at_B', 'delayed_usd_segment', 'recall_to_cure', 'recall_to_B', 'bonded_spread_floor',
+  'carry_ban_12h', 'susde_dv_fixed',
+];
 export type BorrowerPolicy = 'none' | 'self_repay_0.5pp' | 'self_repay_1pp';
 export type FillRule = 'front' | 'prorata' | 'back' | 'contractual';
 export type SizeLine = '1x' | '10x' | '100x' | 'cap';
@@ -48,13 +66,19 @@ export interface VenueStateRow {
   supply: number | null; borrow: number | null; available_liq: number | null; underlying_balance: number | null;
   deficit: number | null; utilization: number | null; supply_rate: number | null; borrow_rate: number | null;
   optimal_usage_ratio: number | null; paused: boolean | null; frozen: boolean | null;
+  /** Aave reserve flags (ReserveConfiguration `active`, `borrowingEnabled`); null for venues without them. */
+  active: boolean | null; borrowing_enabled: boolean | null;
+  /** Aave `accruedToTreasury` (scaled) × liquidity index, in USD: reserve interest owed to the treasury and not yet
+   *  minted. null for venues without it. */
+  accrued_to_treasury: number | null;
   supply_cap: number | null; borrow_cap: number | null; queue_depth: number | null; cooldown_s: number | null;
   ln_implied_rate: number | null; mid_px_usd: number | null; nav_px_usd: number | null;
   depth_curve: Record<string, number> | null; cdt_buffer: number | null; usdc_idle: number | null;
   proxy: Proxy; proxy_err_usd: number | null;
 }
 
-export interface ReturnLegRow {
+/** Spec §7.1 `transmuter_state` (formerly ReturnLegRow; the task's "return_leg" table). PK (block, scenario). */
+export interface TransmuterStateRow {
   block: number; ts: number; cumulative_paired_deposited: number | null; cumulative_paired_swapped_in: number | null;
   transmuter_cdt: number | null; senior_refill_escrow: number | null; usage_fee: number; util_fee: number;
   scenario: TmScenario;
@@ -73,7 +97,9 @@ export interface ExitCurveRow {
 }
 
 export interface PositionRow {
-  position_key: string; event_id: EventId; protocol: Protocol; chain_id: number; wallet_hash: string;
+  /** venue_id: the venue the position borrows from (incumbent market or reserve), a `venues` key. Part of the §11
+   *  step 3 cluster key; not in the §7.1 column list (spec-change request filed). */
+  position_key: string; event_id: EventId; protocol: Protocol; chain_id: number; venue_id: string; wallet_hash: string;
   collateral: string; debt_asset: string; ltv: number; lltv_or_lt: number; size_usd: number;
   deployed_usd: number | null; cluster_id: string; open_ts: number | null; close_ts: number | null;
 }
@@ -93,13 +119,25 @@ export interface ReplayRow {
   conversion_revert_ban: boolean; landing_ltv: number | null; exposed_usd: number; exposed_consistent_usd: number | null;
   rc: number | null; keeper_fee_usd: number; stipend_usd: number; protocol_fee_usd: number;
   transmuter_fee_usd: number; cdt_stranded_usd: number; liq_discount_usd: number; bad_debt_usd: number;
-  venue_banned: boolean; salr_bps: number | null; calm_gap_bps_yr: number | null; holding_days_median: number | null;
+  venue_banned: boolean;
+  /** §4.4: carry lines only (carry and dex_nonusdc); null on master, incumbent and census rows. */
+  bond_required_usd: number | null; bridge_required_usd: number | null;
+  salr_bps: number | null; calm_gap_bps_yr: number | null; holding_days_median: number | null;
   proxy: Proxy; proxy_err_usd: number | null; bound: Bound;
 }
 
+/**
+ * Spec §7.1 verdicts: pass | near_miss | miss | n/a (n/a only on gate 1 `change = spec` rows). `incomplete` is NOT a
+ * spec value: a clean-story cell whose Material test needs data the sources do not hold gets it instead of an invented
+ * pass or miss (src/replay/score.ts). Spec-change request filed to add it.
+ */
+export type HypothesisVerdict = 'pass' | 'near_miss' | 'miss' | 'n/a' | 'incomplete';
+/** Spec §7.1: raw | committed on gate 1 rows (§8.2 tiers); n/a on every other row. */
+export type HypothesisTier = 'raw' | 'committed' | 'n/a';
+
 export interface HypothesisRow {
   hyp_id: string; ts: number; rung: number; change: string; cell_key: string; result: string;
-  verdict: 'pass' | 'near_miss' | 'miss' | 'incomplete'; notes: string;
+  verdict: HypothesisVerdict; tier: HypothesisTier; notes: string;
 }
 
 /** Stable cell key (spec §7.1): the dimensions a cell's replays must never blend across. */

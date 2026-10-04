@@ -11,7 +11,7 @@
 //   only execution bound (carry Transmuter.sol:1952-1954). A refused conversion is NOT caught: the whole
 //   repayUserDebt reverts (carry CuratorVault.sol:1775-1792, B16).
 
-import type { ReturnLegRow, TmScenario } from '../schema.ts';
+import type { TransmuterStateRow, TmScenario } from '../schema.ts';
 import { MAX_USAGE_FEE, TM_USAGE_FEE_DEPLOY } from './params.ts';
 
 export interface TransmuterState {
@@ -80,8 +80,8 @@ export function makeTransmuter(scenario: TmScenario, sigma: number, usageFee: nu
   throw new Error(`makeTransmuter: scenario ${scenario} needs makeTransmuterFromRow (or is n/a)`);
 }
 
-/** Build from an on-chain `return_leg` row (spec §7.1). Null counters are refused: no silent default. */
-export function makeTransmuterFromRow(row: ReturnLegRow): TransmuterState {
+/** Build from an on-chain `transmuter_state` row (spec §7.1). Null counters are refused: no silent default. */
+export function makeTransmuterFromRow(row: TransmuterStateRow): TransmuterState {
   const need = (v: number | null, name: string): number => {
     if (v === null || !Number.isFinite(v)) throw new Error(`makeTransmuterFromRow: ${name} is null at block ${row.block}`);
     return v;

@@ -1,6 +1,7 @@
 // Looper filter and position clustering (spec §11 step 3, docs/RESEARCH-RECALL-COVERAGE-DATASET.md:1115-1125).
 //
-//   - Looper: collateral in the USD-yielding set (sUSDe, USDe, sUSDS, scrvUSD, syrupUSDC, PT-*) and debt in
+//   - Looper: collateral in the USD-yielding set (sUSDe, USDe, sUSDS, scrvUSD, syrupUSDC, PT-*; plus syrupUSDT, sDAI and
+//     eUSDe, USD_YIELDING_BEYOND_SPEC_COLLATERAL) and debt in
 //     {USDC, USDT, USDS, DAI}, with debt ≥ $1,000 at the start block; size_usd = debt (:1118-1119).
 //   - Cluster key = (event, protocol, collateral, debt asset, venue, LTV band, size band) (:1120).
 //   - LTV band = buffer to the liquidation line d = LLTV_or_LT − LTV, edges [0,1pp), [1,2pp), [2,5pp), [5pp,∞)
@@ -12,13 +13,37 @@
 import type { PositionRow } from '../schema.ts';
 import { median } from './util.ts';
 
-/** A position plus the venue it borrows from (the positions table has no venue column; see shared-change request). */
+/**
+ * DEPRECATED: PositionRow carries `venue_id` itself now. The wrapper is kept only so callers that still build
+ * `{ row, venue_id }` items (src/sources/pull/morpho.ts) keep working; clusterPositions accepts both and takes the
+ * wrapper's venue_id. Remove once no caller builds it.
+ */
 export interface PositionWithVenue { row: PositionRow; venue_id: string }
+
+/** A PositionRow, or a deprecated wrapper, normalized to a PositionRow whose venue_id is set. */
+export function asPositionRow(p: PositionRow | PositionWithVenue): PositionRow {
+  if ('row' in p && typeof (p as PositionWithVenue).row === 'object') {
+    const w = p as PositionWithVenue;
+    return { ...w.row, venue_id: w.venue_id };
+  }
+  const r = p as PositionRow;
+  if (typeof r.venue_id !== 'string' || r.venue_id === '') throw new Error(`clusters: ${r.position_key} has no venue_id`);
+  return r;
+}
 
 /** cluster_id placeholder before clustering. */
 export const UNCLUSTERED = 'unclustered';
 
-export const USD_YIELDING_COLLATERAL: readonly string[] = ['sUSDe', 'USDe', 'sUSDS', 'scrvUSD', 'syrupUSDC'];
+/** The spec §11 step 3 set (spec :1118). */
+export const USD_YIELDING_SPEC_COLLATERAL: readonly string[] = ['sUSDe', 'USDe', 'sUSDS', 'scrvUSD', 'syrupUSDC'];
+/**
+ * USD-yielding collateral the spec's lists do not name (audit 0.2.0): syrupUSDT (the USDT twin of syrupUSDC), sDAI (Sky
+ * savings DAI) and eUSDe (Ethena's USDe wrapper). The E3 puller discovers them (sources/pull/e3/constants.ts
+ * USD_YIELDING_BEYOND_SPEC, the same list; a test pins the two equal) and the looper filter accepts them, so discovery,
+ * clustering and scoring agree. Rows built on them are labeled; the inclusion is a spec-change request.
+ */
+export const USD_YIELDING_BEYOND_SPEC_COLLATERAL: readonly string[] = ['syrupUSDT', 'sDAI', 'eUSDe'];
+export const USD_YIELDING_COLLATERAL: readonly string[] = [...USD_YIELDING_SPEC_COLLATERAL, ...USD_YIELDING_BEYOND_SPEC_COLLATERAL];
 /** "PT-*" (spec :1118) read literally: any symbol starting with "PT-". */
 export const PT_PREFIX = 'PT-';
 export const USD_DEBT: readonly string[] = ['USDC', 'USDT', 'USDS', 'DAI'];
@@ -71,11 +96,11 @@ export function sizeBand(debtUsd: number): SizeBand | null {
 }
 
 /** Full key; '/'-separated so it never collides with cellKey's '|' joiner. */
-export function clusterKey(p: PositionWithVenue): string {
-  const r = p.row;
+export function clusterKey(p: PositionRow | PositionWithVenue): string {
+  const r = asPositionRow(p);
   const sb = sizeBand(r.size_usd);
   if (sb === null) throw new Error(`clusters: ${r.position_key} below the size floor`);
-  return [r.event_id, r.protocol, r.collateral, r.debt_asset, p.venue_id, ltvBand(r.lltv_or_lt, r.ltv), sb].join('/');
+  return [r.event_id, r.protocol, r.collateral, r.debt_asset, r.venue_id, ltvBand(r.lltv_or_lt, r.ltv), sb].join('/');
 }
 
 export function otherClusterKey(r: PositionRow): string {
@@ -97,9 +122,8 @@ export interface ClusterSummary {
 }
 
 export interface ClusterResult {
+  /** Clustered looper rows, input order, cluster_id set; each row's venue_id is the venue it borrows from. */
   rows: PositionRow[];
-  /** venue per clustered row, same order as rows. */
-  venues: string[];
   clusters: ClusterSummary[];
   excluded: { row: PositionRow; reason: LooperReject }[];
 }
@@ -131,28 +155,30 @@ export interface ClusterOptions {
   startTsByEvent?: Readonly<Record<string, number>>;
 }
 
-/** Filters to loopers, keys, merges small clusters, and returns rows with cluster_id set. Input order preserved. */
-export function clusterPositions(items: readonly PositionWithVenue[], opts: ClusterOptions = {}): ClusterResult {
+/**
+ * Filters to loopers, keys (with each row's venue_id), merges small clusters, and returns rows with cluster_id set.
+ * Input order preserved. Accepts the deprecated `{ row, venue_id }` wrapper too (see PositionWithVenue).
+ */
+export function clusterPositions(items: readonly (PositionRow | PositionWithVenue)[], opts: ClusterOptions = {}): ClusterResult {
   const minSize = opts.minClusterSize ?? MIN_CLUSTER_SIZE;
   const excluded: ClusterResult['excluded'] = [];
-  const kept: { p: PositionWithVenue; key: string }[] = [];
-  for (const p of items) {
-    const why = looperReject(p.row);
-    if (why) { excluded.push({ row: p.row, reason: why }); continue; }
+  const kept: { p: PositionRow; key: string }[] = [];
+  for (const item of items) {
+    const p = asPositionRow(item);
+    const why = looperReject(p);
+    if (why) { excluded.push({ row: p, reason: why }); continue; }
     kept.push({ p, key: clusterKey(p) });
   }
   const count = new Map<string, number>();
   for (const k of kept) count.set(k.key, (count.get(k.key) ?? 0) + 1);
-  const finalKey = (k: { p: PositionWithVenue; key: string }) => ((count.get(k.key) ?? 0) < minSize ? otherClusterKey(k.p.row) : k.key);
+  const finalKey = (k: { p: PositionRow; key: string }) => ((count.get(k.key) ?? 0) < minSize ? otherClusterKey(k.p) : k.key);
 
   const rows: PositionRow[] = [];
-  const venues: string[] = [];
   const groups = new Map<string, { rows: PositionRow[]; sourceKeys: Set<string>; merged: boolean }>();
   for (const k of kept) {
     const id = finalKey(k);
-    const row = { ...k.p.row, cluster_id: id };
+    const row = { ...k.p, cluster_id: id };
     rows.push(row);
-    venues.push(k.p.venue_id);
     const g = groups.get(id) ?? { rows: [], sourceKeys: new Set<string>(), merged: id !== k.key };
     g.rows.push(row);
     g.sourceKeys.add(k.key);
@@ -176,5 +202,5 @@ export function clusterPositions(items: readonly PositionWithVenue[], opts: Clus
       holdingSample: hist.n,
     };
   }).sort((a, b) => b.debtUsd - a.debtUsd);
-  return { rows, venues, clusters, excluded };
+  return { rows, clusters, excluded };
 }

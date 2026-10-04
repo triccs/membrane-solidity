@@ -71,24 +71,25 @@ test('LTV = borrow/(collateral·oraclePx) is consistent with Wamia HF = maxBorro
 });
 
 test('PositionRows: one per borrower, salted hash, no raw address, EV-4/morpho fields', () => {
-  const { items, hashSalt } = wamiaPositionRows(fork, {});
+  const { rows, hashSalt } = wamiaPositionRows(fork, {});
   assert.equal(hashSalt, 'dev');
-  assert.equal(items.length, 193);
-  const keys = new Set(items.map((i) => i.row.position_key));
+  assert.equal(rows.length, 193);
+  const keys = new Set(rows.map((r) => r.position_key));
   assert.equal(keys.size, 193);
   const first = fork.positions.find((p) => p.borrowShares > 0n)!;
-  const r = items.find((i) => i.row.wallet_hash === walletHash(first.user, DEV_SALT))!;
+  const r = rows.find((x) => x.wallet_hash === walletHash(first.user, DEV_SALT))!;
   assert.ok(r);
-  assert.equal(r.row.event_id, 'EV-4');
-  assert.equal(r.row.protocol, 'morpho');
-  assert.equal(r.row.lltv_or_lt, 0.915);
-  assert.equal(r.row.size_usd, first.borrowUsd);
-  assert.equal(r.row.deployed_usd, null);
-  assert.equal(r.venue_id, WAMIA_MARKETS[first.market].venueId);
-  assert.ok(!JSON.stringify(items).includes(first.user.slice(2)));
+  assert.equal(r.event_id, 'EV-4');
+  assert.equal(r.protocol, 'morpho');
+  assert.equal(r.lltv_or_lt, 0.915);
+  assert.equal(r.size_usd, first.borrowUsd);
+  assert.equal(r.deployed_usd, null);
+  assert.equal(r.venue_id, WAMIA_MARKETS[first.market].venueId, 'venue_id = the Morpho market it borrows from');
+  assert.ok(r.position_key.includes(r.venue_id));
+  assert.ok(!JSON.stringify(rows).includes(first.user.slice(2)));
   const withSalt = wamiaPositionRows(fork, { RCD_SALT: 'other' });
   assert.equal(withSalt.hashSalt, 'env');
-  assert.notEqual(withSalt.items[0]!.row.wallet_hash, items[0]!.row.wallet_hash);
+  assert.notEqual(withSalt.rows[0]!.wallet_hash, rows[0]!.wallet_hash);
 });
 
 test('baseline path: block mapping, monotone clock, coverage of the EV-4 window', () => {
@@ -181,6 +182,9 @@ test('venue_state (d): t0 only, borrow = Σ per-user borrow, supply / available 
     assert.equal(r.supply, null);
     assert.equal(r.available_liq, null);
     assert.equal(r.utilization, null);
+    assert.equal(r.active, null, 'Aave reserve flags: null on a Morpho market');
+    assert.equal(r.borrowing_enabled, null);
+    assert.equal(r.accrued_to_treasury, null);
     assert.equal(r.proxy, 'none');
   }
   assert.ok(Math.abs(rows[0]!.borrow! + rows[1]!.borrow! - 76_825_796.645926) < 1e-3);

@@ -17,6 +17,8 @@ export interface FixedVenueInit {
   silent?: boolean;
   /** Revert inside repayUserDebt (RevertCallVenue). */
   revert?: boolean;
+  /** Revert inside the retrievableCdt view: probe() returns null (spec §3.4 view revert → ban). */
+  viewRevert?: boolean;
 }
 
 /** A venue with a plain CDT balance; pull() is journaled so rollback()/commit() behave like a reverting tx. */
@@ -27,6 +29,7 @@ export class FixedVenue implements RecallVenue {
   perCallCap: number;
   silent: boolean;
   revert: boolean;
+  viewRevert: boolean;
   journal: number[];
   asks: number[];
 
@@ -37,11 +40,13 @@ export class FixedVenue implements RecallVenue {
     this.perCallCap = init.perCallCap ?? Infinity;
     this.silent = init.silent ?? false;
     this.revert = init.revert ?? false;
+    this.viewRevert = init.viewRevert ?? false;
     this.journal = [];
     this.asks = [];
   }
 
-  probe(_block: number, _owner: string): number {
+  probe(_block: number, _owner: string): number | null {
+    if (this.viewRevert) return null;
     return this.reported ?? this.balance;
   }
 
