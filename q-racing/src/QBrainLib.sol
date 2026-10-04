@@ -559,58 +559,83 @@ library QBrainLib {
         }
     }
 
-    /// kind-3 MLP forward (OUT=9), PLAIN SOLIDITY reference kernel. Identical
-    /// Q8.8 math to forwardMLP — b1 add, active-column W1 rows, leaky ReLU 1/8
-    /// (integer div toward zero, matching the assembly sdiv), then per-action
-    /// q = b2 + (W2col . h) >> 15 — just widened to 9 outputs and the kind-3
-    /// offsets/stride. The kind-2 assembly's byte-literal offsets don't
-    /// transfer; correctness + testability first, an assembly gas pass is a
-    /// later optimization once W3 content proves out (research/p3-staging.md S2).
+    /// kind-3 MLP forward (OUT=9). Identical Q8.8 math to forwardMLP — b1 add,
+    /// active-column W1 rows, leaky ReLU 1/8 (sdiv == Solidity `/ 8`, truncation
+    /// toward zero), then per-action q = b2 + (W2col . h) >> 15 (SAR) — widened
+    /// to 9 outputs with the kind-3 offsets/stride. GAS-OPT (2026-10-04,
+    /// research/gas-optimization.md): the plain-Solidity reference kernel (~90k
+    /// gas / call) is now the shared assembly kernel _fwdN — byte-exact, fuzzed
+    /// against the frozen reference copy in test/QBrainKernelEquiv.t.sol.
     function forwardMLP9(
         int256[] memory m,
         uint256[] memory active,
         int256[9] memory q,
         int256[16] memory h
     ) internal pure {
-        unchecked {
-            for (uint256 j; j < HID; ++j) h[j] = m[OFF9_B1 + j]; // b1 (frozen 0)
-            for (uint256 i; i < active.length; ++i) {
-                uint256 r = active[i] * HID;
-                for (uint256 j; j < HID; ++j) h[j] += m[r + j];
-            }
-            // Leaky ReLU (negative slope 1/8); `/ 8` truncates toward zero, the
-            // exact semantics of the kind-2 kernel's sdiv.
-            for (uint256 j; j < HID; ++j) if (h[j] < 0) h[j] = h[j] / 8;
-            for (uint256 a; a < OUT9; ++a) {
-                int256 acc;
-                for (uint256 j; j < HID; ++j) acc += m[OFF9_W2 + j * OUT9 + a] * h[j];
-                // Q8.8: W2 and h both xSUB, so acc is xSUB^2; >>15 (= 7 + 8)
-                // keeps q at q-units x SUB alongside b2 (xSUB). >> on int256 is
-                // arithmetic (SAR), matching the kind-2 assembly.
-                q[a] = (acc >> 15) + m[OFF9_B2 + a];
-            }
+        uint256 qp;
+        uint256 hp;
+        assembly ("memory-safe") {
+            qp := q
+            hp := h
         }
+        _fwdN(m, active, qp, hp, OUT9, OFF9_B2);
     }
 
-    /// kind-4 MLP forward (OUT=10) — plain-Solidity twin of forwardMLP9, widened
-    /// to 10 outputs with the kind-4 offsets/stride. Identical Q8.8 math.
+    /// kind-4 MLP forward (OUT=10) — forwardMLP9 widened to 10 outputs with the
+    /// kind-4 offsets/stride. Identical Q8.8 math (the shared assembly kernel).
     function forwardMLP10(
         int256[] memory m,
         uint256[] memory active,
         int256[10] memory q,
         int256[16] memory h
     ) internal pure {
-        unchecked {
-            for (uint256 j; j < HID; ++j) h[j] = m[OFF10_B1 + j]; // b1 (frozen 0)
-            for (uint256 i; i < active.length; ++i) {
-                uint256 r = active[i] * HID;
-                for (uint256 j; j < HID; ++j) h[j] += m[r + j];
+        uint256 qp;
+        uint256 hp;
+        assembly ("memory-safe") {
+            qp := q
+            hp := h
+        }
+        _fwdN(m, active, qp, hp, OUT10, OFF10_B2);
+    }
+
+    /// OUT-generic MLP forward for kinds 3/4 (kind 2 keeps its literal-offset
+    /// twin forwardMLP). b1 / W1 / W2 bases are shared by every MLP kind
+    /// (OFF*_B1 = 1152, OFF*_W2 = 1168); W2 is row-major j*out + a; b2 at
+    /// offB2. Operands are int16-envelope weights and |active| <= 27 rows, so
+    /// the modular add/mul equal the reference kernel's unchecked int256 math.
+    function _fwdN(int256[] memory m, uint256[] memory active, uint256 q, uint256 h, uint256 out, uint256 offB2)
+        private
+        pure
+    {
+        assembly ("memory-safe") {
+            let mData := add(m, 0x20)
+            let b1p := add(mData, 36864) // OFF_B1 * 32
+            for { let off := 0 } lt(off, 512) { off := add(off, 0x20) } {
+                mstore(add(h, off), mload(add(b1p, off)))
             }
-            for (uint256 j; j < HID; ++j) if (h[j] < 0) h[j] = h[j] / 8; // leaky ReLU 1/8
-            for (uint256 a; a < OUT10; ++a) {
-                int256 acc;
-                for (uint256 j; j < HID; ++j) acc += m[OFF10_W2 + j * OUT10 + a] * h[j];
-                q[a] = (acc >> 15) + m[OFF10_B2 + a];
+            let nA := mload(active)
+            let aData := add(active, 0x20)
+            for { let i := 0 } lt(i, nA) { i := add(i, 1) } {
+                let rp := add(mData, shl(9, mload(add(aData, shl(5, i))))) // col * HID * 32
+                for { let off := 0 } lt(off, 512) { off := add(off, 0x20) } {
+                    mstore(add(h, off), add(mload(add(h, off)), mload(add(rp, off))))
+                }
+            }
+            for { let off := 0 } lt(off, 512) { off := add(off, 0x20) } {
+                let v := mload(add(h, off))
+                if slt(v, 0) { mstore(add(h, off), sdiv(v, 8)) }
+            }
+            let w2p := add(mData, 37376) // OFF_W2 * 32
+            let b2p := add(mData, shl(5, offB2))
+            let stride := shl(5, out)
+            for { let a := 0 } lt(a, out) { a := add(a, 1) } {
+                let wp := add(w2p, shl(5, a))
+                let acc := 0
+                for { let off := 0 } lt(off, 512) { off := add(off, 0x20) } {
+                    acc := add(acc, mul(mload(wp), mload(add(h, off))))
+                    wp := add(wp, stride)
+                }
+                mstore(add(q, shl(5, a)), add(sar(15, acc), mload(add(b2p, shl(5, a)))))
             }
         }
     }
@@ -758,6 +783,11 @@ library QBrainLib {
         // the same scale. Delta (and thus every update) carries the extra
         // xSUB — that is the whole point: credit that used to floor to zero
         // now accumulates in the residual byte.
+        //
+        // GAS-OPT (2026-10-04): a masked-out column trains nothing this step
+        // (W1 also frozen), so its two forward passes — whose only effect was
+        // the caller's q/h scratch, rewritten before any read — are skipped.
+        if (mask != 0 && (mask & (uint16(1) << action)) == 0) return;
         int256 target = reward * QSCALE_MLP * SUB;
         if (!terminal) {
             forwardMLP(m, nextActive, q, h); // scratch reused for bootstrap pass
@@ -770,35 +800,114 @@ library QBrainLib {
         forwardMLP(m, active, q, h);
 
         unchecked {
-            // masked-out column: nothing trains this step (W1 also frozen)
-            if (mask != 0 && (mask & (uint16(1) << action)) == 0) return;
-            bool featuresFrozen = mask != 0;
             int256 delta = target - q[uint256(action)];
             int256 upd = (int256(uint256(alphaPpm)) * delta) / 1e6;
+            // b2 / b1 frozen at 0 (see initModel). Per hidden unit j (assembly,
+            // _tdUpd): W2[j][action] += clamp((upd * h[j]) >> 15) — dq/dW2 =
+            // h >> 15 in Q8.8 (upd and h both xSUB) — and, unless the features
+            // are frozen (mask != 0: TD reduces to linear updates on a fixed
+            // basis, the regime that cannot destroy learned representations,
+            // finding #19), every active W1 row's unit j moves by the hidden grad
+            // hupd = alpha * ((delta * w2_pre) >> 11) / 1e6 (>>11 = the >>3
+            // per-layer LR boost + 8), / 8 in the leaky-ReLU negative region
+            // (h[j] <= 0), skipped when 0. Every bump is the _bump16 clamp.
+            _tdUpd(m, active, action, upd, delta, h, OUT, alphaPpm, mask != 0 ? W1_NONE : W1_ALL, STEP_CLAMP * SUB, 0);
+        }
+    }
 
-            // b2 frozen at 0 (see initModel)
-            for (uint256 j; j < HID; ++j) {
-                uint256 w2Idx = OFF_W2 + j * OUT + uint256(action);
-                int256 w2 = m[w2Idx]; // pre-update value for the hidden grad
-                // dq/dW2 = h >> 15 in Q8.8 (q = (W2.h)>>15); upd is xSUB and
-                // h is xSUB, so >>15 (= 7+8) leaves the W2 step xSUB. ✓
-                _bump16(m, w2Idx, (upd * h[j]) >> 15);
-                // features frozen — TD reduces to linear updates on a fixed
-                // basis, the regime that cannot destroy learned representations
-                // (finding #19: every full-network regime bricks a converged
-                // brain).
-                if (featuresFrozen) continue;
-                // Hidden grad (delta * w2) with both xSUB: >>11 (= the >>3
-                // per-layer LR boost + 8) leaves hupd xSUB for W1 steps.
-                // Leaky-ReLU derivative: 1/8 in the negative region.
-                int256 hupd = (int256(uint256(alphaPpm)) * ((delta * w2) >> 11)) / 1e6;
-                if (h[j] <= 0) hupd /= 8;
-                if (hupd == 0) continue;
-                // b1 frozen at 0 (see initModel)
-                for (uint256 i; i < active.length; ++i) {
-                    _bump16(m, active[i] * HID + j, hupd);
+    // _tdUpd W1 modes: which W1 rows take the hidden gradient.
+    uint256 private constant W1_ALL = 0;    // every active row, hupd, STEP_CLAMP
+    uint256 private constant W1_NONE = 1;   // none (kind-2 frozen features)
+    uint256 private constant W1_VERB = 2;   // verb-sense rows 28..32, vupd (x8), masked clamp
+    uint256 private constant W1_VERB_DODGE = 3; // verb-sense rows + col 56 (kind 4)
+    uint256 private constant W1_SENSE_ONLY = 4; // W1_VERB with NO W2 step (_senseRowsOnly)
+
+    /// The TD step's weight updates (shared by every MLP kind; assembly,
+    /// byte-exact with the reference kernels' per-unit loops). For each hidden
+    /// unit j in order: read w2 = W2[j][action] (PRE-update), bump it by
+    /// (upd * h[j]) >> 15 under `clampW2` (skipped in W1_SENSE_ONLY), then the
+    /// W1 rows per `w1Mode`:
+    ///   W1_ALL       hupd = sdiv(alpha * ((delta * w2) >> 11), 1e6), sdiv 8 when
+    ///                h[j] <= 0, skip when 0; every active row, STEP_CLAMP*SUB.
+    ///   W1_VERB(_DODGE) / W1_SENSE_ONLY
+    ///                vupd = sdiv(8 * alpha * ((delta * w2) >> 11), 1e6), sdiv 8
+    ///                when h[j] <= 0, skip when 0; only active cols in
+    ///                [W1_VERB_LO, W1_VERB_HI] (+ W1_DODGE_COL), clamp `clampW1`.
+    /// A bump clamps the step to [-c, c], adds, then saturates to int16 — the
+    /// exact _bump16 / _bump16c order. W1 and W2 indices are disjoint, so the
+    /// per-unit order is the reference order. All products are bounded far
+    /// inside int256 (int16 weights, |delta| < 2^60), so mul/add cannot wrap.
+    function _tdUpd(
+        int256[] memory m,
+        uint256[] memory active,
+        uint256 action,
+        int256 upd,
+        int256 delta,
+        int256[16] memory h,
+        uint256 out,
+        uint32 alphaPpm,
+        uint256 w1Mode,
+        int256 clampW2,
+        int256 clampW1
+    ) private pure {
+        assembly ("memory-safe") {
+            function bump(p, step, c) {
+                switch sgt(step, c)
+                case 1 { step := c }
+                default { if slt(step, sub(0, c)) { step := sub(0, c) } }
+                let v := add(mload(p), step)
+                switch sgt(v, 32767)
+                case 1 { v := 32767 }
+                default { if slt(v, sub(0, 32768)) { v := sub(0, 32768) } }
+                mstore(p, v)
+            }
+            let mData := add(m, 0x20)
+            let nA := mload(active)
+            let aData := add(active, 0x20)
+            let aEnd := add(aData, shl(5, nA))
+            let alpha := alphaPpm
+            let w2p := add(mData, shl(5, add(1168, action))) // OFF_W2 + action
+            let stride := shl(5, out)
+            for { let j := 0 } lt(j, 16) { j := add(j, 1) } {
+                let w2 := mload(w2p)
+                let hj := mload(add(h, shl(5, j)))
+                if iszero(eq(w1Mode, 4)) { bump(w2p, sar(15, mul(upd, hj)), clampW2) }
+                w2p := add(w2p, stride)
+                switch w1Mode
+                case 0 {
+                    let hupd := sdiv(mul(alpha, sar(11, mul(delta, w2))), 1000000)
+                    if iszero(sgt(hj, 0)) { hupd := sdiv(hupd, 8) }
+                    if hupd {
+                        let jOff := add(mData, shl(5, j))
+                        for { let ap := aData } lt(ap, aEnd) { ap := add(ap, 0x20) } {
+                            bump(add(jOff, shl(9, mload(ap))), hupd, 1024)
+                        }
+                    }
+                }
+                case 1 {}
+                default {
+                    let vupd := sdiv(mul(8, mul(alpha, sar(11, mul(delta, w2)))), 1000000)
+                    if iszero(sgt(hj, 0)) { vupd := sdiv(vupd, 8) }
+                    if vupd {
+                        let jOff := add(mData, shl(5, j))
+                        let dodge := eq(w1Mode, 3)
+                        for { let ap := aData } lt(ap, aEnd) { ap := add(ap, 0x20) } {
+                            let c := mload(ap)
+                            // c in [W1_VERB_LO=28, W1_VERB_HI=32], or W1_DODGE_COL (56) for kind 4
+                            if or(and(iszero(lt(c, 28)), iszero(gt(c, 32))), and(dodge, eq(c, 56))) {
+                                bump(add(jOff, shl(9, c)), vupd, clampW1)
+                            }
+                        }
+                    }
                 }
             }
+        }
+    }
+
+    /// Does `active` hold a verb-sense column (W1_VERB_LO..W1_VERB_HI)?
+    function _anyVerb(uint256[] memory active) private pure returns (bool any) {
+        for (uint256 i; i < active.length; ++i) {
+            if (active[i] >= W1_VERB_LO && active[i] <= W1_VERB_HI) return true;
         }
     }
 
@@ -850,6 +959,12 @@ library QBrainLib {
         uint16 mask,
         int256 ret
     ) internal pure {
+        // GAS-OPT (2026-10-04): a masked-out step with no verb-sense row active
+        // is a no-op (_senseRowsOnly returns at once), so its two forward
+        // passes — whose only effect was the caller's q/h scratch, rewritten
+        // before any read — are skipped. Byte-exact.
+        bool maskedOut = mask != 0 && (mask & (uint16(1) << action)) == 0;
+        if (maskedOut && !_anyVerb(active)) return;
         int256 target = reward * QSCALE_MLP * SUB;
         if (!terminal) {
             forwardMLP9(m, nextActive, q, h);
@@ -862,7 +977,7 @@ library QBrainLib {
         forwardMLP9(m, active, q, h);
 
         unchecked {
-            if (mask != 0 && (mask & (uint16(1) << action)) == 0) {
+            if (maskedOut) {
                 _senseRowsOnly(m, active, action, target - q[uint256(action)], alphaPpm, h);
                 return;
             }
@@ -899,42 +1014,18 @@ library QBrainLib {
             // the legacy clamp everywhere.
             int256 clampQ = (featuresFrozen ? int256(4) * STEP_CLAMP : STEP_CLAMP) * SUB;
 
-            for (uint256 j; j < HID; ++j) {
-                uint256 w2Idx = OFF9_W2 + j * OUT9 + uint256(action);
-                int256 w2 = m[w2Idx];
-                _bump16c(m, w2Idx, (upd * h[j]) >> 15, clampQ);
-                if (featuresFrozen) {
-                    // S2.2 (2026-09-05): under a mask, the W1 ROWS of the
-                    // cone-crate sense columns (W1_VERB_LO..W1_VERB_HI = input
-                    // cols 28-30) DO train, alongside the masked head columns —
-                    // and only those rows. This is safe by the record: the
-                    // movement star was raised exclusively on canonical tracks,
-                    // where cols 28-35 were never active, so these rows are
-                    // frozen init noise with ZERO influence on any movement
-                    // behavior; and they only ever activate when a crate is in
-                    // the cone, so training them cannot move movement anywhere.
-                    // It is also necessary: with W1 fully frozen, fire value is
-                    // a per-texture statistic — the pet cannot represent "how
-                    // far the cone target is" no matter how long the fire
-                    // column trains. Same masked alpha x8 / clamp x4 regime.
-                    int256 vupd = 8 * (int256(uint256(alphaPpm)) * ((delta * w2) >> 11)) / 1e6;
-                    if (h[j] <= 0) vupd /= 8;
-                    if (vupd == 0) continue;
-                    for (uint256 i; i < active.length; ++i) {
-                        uint256 c = active[i];
-                        if (c >= W1_VERB_LO && c <= W1_VERB_HI) {
-                            _bump16c(m, c * HID + j, vupd, clampQ);
-                        }
-                    }
-                    continue;
-                }
-                int256 hupd = (int256(uint256(alphaPpm)) * ((delta * w2) >> 11)) / 1e6;
-                if (h[j] <= 0) hupd /= 8;
-                if (hupd == 0) continue;
-                for (uint256 i; i < active.length; ++i) {
-                    _bump16(m, active[i] * HID + j, hupd);
-                }
-            }
+            // Per unit j (assembly, _tdUpd): W2[j][action] += clampQ((upd*h[j])>>15);
+            // then under a mask the verb-sense W1 rows (S2.2, 2026-09-05: the W1
+            // ROWS of the cone-crate / hurdle sense columns W1_VERB_LO..HI train
+            // alongside the masked head columns — and only those rows. Safe by
+            // the record: the movement star was raised exclusively on canonical
+            // tracks where cols 28-35 were never active, so these rows are frozen
+            // init noise with ZERO influence on movement, and they only activate
+            // at verb states. Necessary: with W1 fully frozen, fire value is a
+            // per-texture statistic. Same masked alpha x8 / clamp x4 regime:
+            // vupd = 8 * alpha * ((delta * w2) >> 11) / 1e6), else (full TD) every
+            // active W1 row by hupd under the legacy STEP_CLAMP.
+            _tdUpd(m, active, action, upd, delta, h, OUT9, alphaPpm, featuresFrozen ? W1_VERB : W1_ALL, clampQ, clampQ);
         }
     }
 
@@ -965,6 +1056,9 @@ library QBrainLib {
         int256[16] memory h,
         uint16 mask
     ) internal pure {
+        // GAS-OPT (2026-10-04): a masked-out step trains nothing, so its two
+        // forward passes (q/h scratch only) are skipped. Byte-exact.
+        if (mask != 0 && (mask & (uint16(1) << action)) == 0) return;
         int256 target = reward * QSCALE_MLP * SUB;
         if (!terminal) {
             forwardMLP10(m, nextActive, q, h);
@@ -977,36 +1071,14 @@ library QBrainLib {
         forwardMLP10(m, active, q, h);
 
         unchecked {
-            if (mask != 0 && (mask & (uint16(1) << action)) == 0) return;
             bool featuresFrozen = mask != 0;
             int256 delta = target - q[uint256(action)];
             int256 upd = (int256(uint256(alphaPpm)) * delta) / 1e6;
             if (featuresFrozen) upd *= 8; // MASKED-ALPHA x8 (JumpSim)
             int256 clampQ = (featuresFrozen ? int256(4) * STEP_CLAMP : STEP_CLAMP) * SUB;
-
-            for (uint256 j; j < HID; ++j) {
-                uint256 w2Idx = OFF10_W2 + j * OUT10 + uint256(action);
-                int256 w2 = m[w2Idx];
-                _bump16c(m, w2Idx, (upd * h[j]) >> 15, clampQ);
-                if (featuresFrozen) {
-                    int256 vupd = 8 * (int256(uint256(alphaPpm)) * ((delta * w2) >> 11)) / 1e6;
-                    if (h[j] <= 0) vupd /= 8;
-                    if (vupd == 0) continue;
-                    for (uint256 i; i < active.length; ++i) {
-                        uint256 c = active[i];
-                        if ((c >= W1_VERB_LO && c <= W1_VERB_HI) || c == W1_DODGE_COL) {
-                            _bump16c(m, c * HID + j, vupd, clampQ);
-                        }
-                    }
-                    continue;
-                }
-                int256 hupd = (int256(uint256(alphaPpm)) * ((delta * w2) >> 11)) / 1e6;
-                if (h[j] <= 0) hupd /= 8;
-                if (hupd == 0) continue;
-                for (uint256 i; i < active.length; ++i) {
-                    _bump16(m, active[i] * HID + j, hupd);
-                }
-            }
+            // trainStepMLP9's update, widened to 10 columns; the masked W1 rows
+            // are the verb-sense rows PLUS the dodge-threat row (col 56).
+            _tdUpd(m, active, action, upd, delta, h, OUT10, alphaPpm, featuresFrozen ? W1_VERB_DODGE : W1_ALL, clampQ, clampQ);
         }
     }
 
@@ -1031,34 +1103,10 @@ library QBrainLib {
         uint32 alphaPpm,
         int256[16] memory h
     ) private pure {
-        bool any;
-        for (uint256 i; i < active.length; ++i) {
-            if (active[i] >= W1_VERB_LO && active[i] <= W1_VERB_HI) any = true;
-        }
-        if (!any) return;
-        unchecked {
-            int256 clampQ = int256(4) * STEP_CLAMP * SUB;
-            for (uint256 j; j < HID; ++j) {
-                int256 w2 = m[OFF9_W2 + j * OUT9 + uint256(action)];
-                int256 vupd = 8 * (int256(uint256(alphaPpm)) * ((delta * w2) >> 11)) / 1e6;
-                if (h[j] <= 0) vupd /= 8;
-                if (vupd == 0) continue;
-                for (uint256 i; i < active.length; ++i) {
-                    uint256 c = active[i];
-                    if (c >= W1_VERB_LO && c <= W1_VERB_HI) _bump16c(m, c * HID + j, vupd, clampQ);
-                }
-            }
-        }
-    }
-
-    /// kind-3 path's wider envelope; identical int16 saturation.
-    function _bump16c(int256[] memory m, uint256 idx, int256 step, int256 clampQ) private pure {
-        if (step > clampQ) step = clampQ;
-        else if (step < -clampQ) step = -clampQ;
-        int256 v = m[idx] + step;
-        if (v > 32767) v = 32767;
-        else if (v < -32768) v = -32768;
-        m[idx] = v;
+        if (!_anyVerb(active)) return;
+        // per unit j: vupd from the FIXED W2[j][action] (no W2 step), bumped
+        // into the active verb-sense rows under the masked clamp (4 x STEP_CLAMP)
+        _tdUpd(m, active, action, 0, delta, h, OUT9, alphaPpm, W1_SENSE_ONLY, 0, int256(4) * STEP_CLAMP * SUB);
     }
 
     /// Clamped in-place update keeping params inside the int8 envelope
@@ -1072,18 +1120,9 @@ library QBrainLib {
         m[idx] = v;
     }
 
-    /// Q8.8 variant: same REAL clamp bounds as _bump (STEP_CLAMP and the
-    /// int8 envelope, both x SUB) — finer resolution, identical dynamics
-    /// envelope, so the churn/trajectory-dominance findings still hold.
-    function _bump16(int256[] memory m, uint256 idx, int256 step) private pure {
-        int256 sc = STEP_CLAMP * SUB;
-        if (step > sc) step = sc;
-        else if (step < -sc) step = -sc;
-        int256 v = m[idx] + step;
-        if (v > 32767) v = 32767;
-        else if (v < -32768) v = -32768;
-        m[idx] = v;
-    }
+    // (The Q8.8 _bump16 / _bump16c helpers — clamp the step to STEP_CLAMP*SUB
+    // or the masked clamp, add, saturate to int16 — live inside _tdUpd's
+    // assembly `bump` since the 2026-10-04 gas pass; same bounds, same order.)
 
     // ------------------------------------------------------------------
     // breeding — weight-space crossover is meaningless (permutation
