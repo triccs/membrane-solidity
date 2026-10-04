@@ -132,7 +132,7 @@ library WorldBuilder {
         // opportunity, never a dead end. Trial = "delivery run", FRESH
         // geometry (never a rung) combining a fork-gated item, a second
         // on-line item (no fork), and a fork-gated deposit.
-        uint256[2] w5Rungs; // 2026-10-03 W5 on the flow convention: DSLOW then DLANE carry lessons (FlowTracks)
+        uint256[3] w5Rungs; // W5 on the flow convention: DSLOW, DLANE, DTRIAL carry lessons (FlowTracks; s25)
         uint256 w5TrialDraws; // pooled W5 Trial size (FlowTracks KIND_DTRIAL draws no rung has)
         uint32 world5Id; // "Delivery" — not rootable; EVENT_COUNT / EV_DELIVER, pooled Trial, lineage retention armed
     }
@@ -954,9 +954,12 @@ library WorldBuilder {
     // only the live target (the item while empty-handed, the deposit while
     // holding), so "take the lit lane" is the whole skill and every decision is a
     // W1 junction decision. Rungs: DSLOW (item and deposit on SLOW lane heads),
-    // then DLANE (each on the fast or the slow head at random). Picked on
-    // calibration seeds 0-7 per line (s23): DSLOW + DLANE certified 24/24 with
-    // retention armed; DSLOW + DFAST 20/24. Trial: 16 pooled DTRIAL draws (lead-in, an
+    // then DLANE (each on the fast or the slow head at random), then a DTRIAL
+    // lesson (the Trial family's seed 0). Picked by the s23.2 rule on
+    // calibration seeds 0-7 per line (s23.4 / s25): DSLOW + DLANE + DTRIAL
+    // certified 7/7/6 (min 6, within 2 buds of the best min 8) with the higher
+    // KEEP retain(W1) rate (53/60 vs 54/72 for DSLOW + DLANE). Trial: 16 pooled
+    // DTRIAL draws, tile-distinct from all three rungs (lead-in, an
     // item junction and a deposit junction with random lanes, one unlit W1
     // junction, 1-2 jogs), a race passes on >= W5_MIN_DELIVERIES deliveries, 6 of
     // 8 certify. The 2026-09-30 lane ladders certified 8/24 once retention was
@@ -965,6 +968,7 @@ library WorldBuilder {
     // scenario races them).
     uint256 internal constant W5_SLOW_SEED = 0;
     uint256 internal constant W5_LANE_SEED = 0;
+    uint256 internal constant W5_TRIAL_LESSON_SEED = 0;
     uint16 internal constant W5_MAX_TICKS = 44;
     uint8 internal constant W5_TRIAL_NEED = 6;
     /// The per-race event minimum (probe races AND pooled Trial races): every
@@ -986,18 +990,18 @@ library WorldBuilder {
     }
 
     function _buildW5(TrackManager tm, WorldCampaign wc, BuildResult memory r) internal {
-        uint8[2] memory kinds = [FlowTracks.KIND_DSLOW, FlowTracks.KIND_DLANE];
-        uint256[2] memory seeds = [W5_SLOW_SEED, W5_LANE_SEED];
-        uint256[] memory rungs = new uint256[](2);
-        bytes32[] memory trained = new bytes32[](2);
-        for (uint256 i; i < 2; i++) {
+        uint8[3] memory kinds = [FlowTracks.KIND_DSLOW, FlowTracks.KIND_DLANE, FlowTracks.KIND_DTRIAL];
+        uint256[3] memory seeds = [W5_SLOW_SEED, W5_LANE_SEED, W5_TRIAL_LESSON_SEED];
+        uint256[] memory rungs = new uint256[](3);
+        bytes32[] memory trained = new bytes32[](3);
+        for (uint256 i; i < 3; i++) {
             (uint8 w, uint8 h, bytes memory t) = FlowTracks.tiles(kinds[i], seeds[i]);
             rungs[i] = tm.addTrack(w, h, t);
             r.w5Rungs[i] = rungs[i];
             trained[i] = FlowTracks.hashOf(w, h, t);
         }
-        uint256[][] memory pools = new uint256[][](2);
-        for (uint256 i; i < 2; i++) pools[i] = FlowTracks.distinctPool(tm, kinds[i], PROBE_SEED0, PROBE_POOL, trained, 64);
+        uint256[][] memory pools = new uint256[][](3);
+        for (uint256 i; i < 3; i++) pools[i] = FlowTracks.distinctPool(tm, kinds[i], PROBE_SEED0, PROBE_POOL, trained, 64);
         uint256[] memory trial = FlowTracks.distinctPool(tm, FlowTracks.KIND_DTRIAL, TRIAL_SEED0, TRIAL_POOL, trained, 64);
         r.w5TrialDraws = trial.length;
         // the legacy single-track bar (10 = one delivery a race) is unused once the pool is armed

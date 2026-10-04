@@ -119,22 +119,26 @@ forge script script/DeployMainnet.s.sol \
 (`--account`, `--ledger`, `--trezor`, or `--private-key` all work — whatever makes
 the OWNER key the sender.)
 
-### Gas and cost (broadcast receipts, 2026-10-04 integration rehearsal)
+### Gas and cost (broadcast receipts, 2026-10-04 integration rehearsal, re-run after the w5w6-flow-v2 merge)
 
 | Script | Txs | Gas | Largest tx | @0.2 gwei | @0.5 gwei | @2 gwei |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| DeployMainnet | 94 | 100,076,534 | 7,844,385 (QRaceEngine CREATE) | 0.020015 ETH $48.64 | 0.050038 ETH $121.59 | 0.200153 ETH $486.37 |
-| RegisterWorlds | 266 | 289,910,355 | 22,409,896 (W2 setTrialPool) | 0.057982 ETH $140.90 | 0.144955 ETH $352.24 | 0.579821 ETH $1,408.96 |
+| DeployMainnet | 94 | 100,085,676 | 7,844,385 (QRaceEngine CREATE) | 0.020017 ETH $48.64 | 0.050043 ETH $121.60 | 0.200171 ETH $486.42 |
+| RegisterWorlds | 275 | 302,774,501 | 22,409,896 (W2 setTrialPool) | 0.060555 ETH $147.15 | 0.151387 ETH $367.87 | 0.605549 ETH $1,471.48 |
 | RegisterStarters | 10 | 8,293,980 | 2,202,455 | 0.001659 ETH $4.03 | 0.004147 ETH $10.08 | 0.016588 ETH $40.31 |
-| RegisterDailies | 35 | 18,385,396 | 2,397,968 | 0.003677 ETH $8.94 | 0.009193 ETH $22.34 | 0.036771 ETH $89.35 |
-| **Total** | **405** | **416,666,265** | | **0.083333 ETH $202.50** | **0.208333 ETH $506.25** | **0.833333 ETH $2,025.00** |
+| RegisterDailies | 35 | 18,392,432 | 2,397,968 | 0.003678 ETH $8.94 | 0.009196 ETH $22.35 | 0.036785 ETH $89.39 |
+| **Total** | **414** | **429,546,589** | | **0.085909 ETH $208.76** | **0.214773 ETH $521.90** | **0.859093 ETH $2,087.60** |
 
 (Arithmetic: `gas * gwei * 1e-9` ETH, `* 2430` USD.) Re-measured 2026-10-04 on the
 merged tree (verb-learning + W5 / W6 flow + audit fixes): RegisterWorlds grew
 by 6 txs / 14.7M gas (the W5 / W6 flow lessons, probe pools and pooled Trials;
 W5 setCurriculum 1.39M + setTrialPool 1.66M, W6 0.71M + 1.38M), FamilyTracks'
 CREATE by 0.45M (it inlines the W5 / W6 FlowTracks kinds), WorldFamilyGen's by
-1.28M. Fund the deployer with at
+1.28M. Re-run after merging lane w5w6-flow-v2 (W5 ships three rungs, DSLOW,
+DLANE, DTRIAL; campaign-trials.md §25): RegisterWorlds +9 txs / +12.9M gas
+(the DTRIAL rung lesson and its 8-draw probe pool; the largest tx is still
+W2 setTrialPool at 22.4M), WorldCampaign's CREATE +9,154
+(the restored `pool.length != 0` check). Fund the deployer with at
 least this plus headroom. Rival training is separate and much larger (§2).
 
 **30M-gas chains: run RegisterWorlds with `--gas-estimate-multiplier 115`.**
@@ -159,9 +163,9 @@ wiring / track / tier calls 11,260,614.
 | PocketGP | 5,690,429 |
 | Bytes | 456,503 |
 | PetNFT | 650,252 |
-| WorldCampaign | 5,290,645 |
+| WorldCampaign | 5,299,799 |
 | MirrorChapter | 1,611,022 |
-| WorldLoops | 3,944,919 |
+| WorldLoops | 3,944,907 |
 | PetLens | 1,018,226 |
 | Standings | 508,597 |
 | DailyMaze | 1,687,477 |
@@ -179,11 +183,12 @@ wiring / track / tier calls 11,260,614.
 | CommunityLoops | 4,875,467 |
 | WorldDailyMaze | 2,714,389 |
 | FamilyTracks | 2,920,059 |
-| **CREATE subtotal** | **69,232,768** |
+| **CREATE subtotal** | **69,241,910** |
 
 ### Runtime sizes (deployed code on the rehearsal chain; EIP-170 limit 24,576)
 
-Tightest: **PocketGP 24,164 (412 B headroom), WorldCampaign 24,125 (451),
+Tightest: **WorldCampaign 24,167 (409 B headroom; 24,125 before the
+w5w6-flow-v2 merge), PocketGP 24,164 (412),
 WagerEscrow 24,089 (487), QRulesV1 24,086 (490)**, BrainStore 23,510 (1,066),
 CommunityCampaign 22,223, CommunityLoops 22,206, WorldFamilyGen (library)
 21,417, WorldRegistry 19,869, QRaceRunner 19,570, WorldLoops 17,903,

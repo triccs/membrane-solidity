@@ -22,6 +22,12 @@ draws; (3) finish W2; (4) promote NN buds into W3/W4; (5) UI guide.
 > with the verb-learning lane 2026-10-04 (§24.6): W5 / W6 carry no brain spec,
 > so the learner change does not touch them.
 >
+> **2026-10-04 (W5 pick-rule correction, §25):** the §23.2 pick rule selects
+> W5 rungs DSLOW, DLANE, DTRIAL, which now ship (the numbers above are the
+> superseded DSLOW, DLANE config). Held-out: W5 certifies 72.5 / 67.5 / 79.5%
+> (K1 fails), KEEP 74 / 93 / 71% (K2 fails), K3 fails on two driller arms;
+> the largest W5 probe costs 29.27M gas. Switching back is owner flag 10.
+>
 > **2026-10-03 (verb-learning lane, §22):** the masked JUMP step now trains
 > toward max(TD target, realised return) — its bootstrap read the frozen
 > heads at an aliased landing cell. W3 certifies 87 / 100 / 95% on a fresh
@@ -1525,8 +1531,8 @@ retention ARMED: rehearsal 1 in 8, retain 8 W1 draws; pick rule s23.2):
 | DFAST, DSLOW (order) | 0 / 0 / 1 | | |
 | DSLOW, DFAST, PE 4 | 6 / 4 / 2 | 28/36 | 8/12 |
 | DSLOW only | 5 / 8 / 5 | 42/54 | 9/18 |
-| **DSLOW, DLANE (PICKED)** | **8 / 8 / 8** | 54/72 | 14/24 |
-| DSLOW, DLANE, DTRIAL | 7 / 7 / 6 | 53/60 | 14/20 |
+| DSLOW, DLANE (shipped in §24; NOT the rule's pick, see §25) | 8 / 8 / 8 | 54/72 | 14/24 |
+| **DSLOW, DLANE, DTRIAL (the §23.2 rule's pick, shipped from §25)** | **7 / 7 / 6** | **53/60** | 14/20 |
 | DSLOW, DFAST, DTRIAL | 4 / 7 / 3 | 38/42 | 10/14 |
 
 | W6 candidate (FFIELD rung "fe5", FTRIAL "ft6" Trial, >= 2 harvests, 6 of 8, ripen 1, 44 ticks) | cert l / r / b |
@@ -1560,7 +1566,13 @@ PREDICTION for the held-out run (s23.3): W5 passes K1 and fails K2 (W1 kept
 ## 24. Results — W5 / W6 on the flow convention, retention armed (lane w5w6-flow, 2026-10-03)
 
 Pre-registration: §23 (commit 88cc843a) and the §23.4 pick addendum (commit
-8c3281de), both committed before the held-out run. Harness: the twin
+8c3281de), both committed before the held-out run.
+
+> **Superseded for W5 by §25 (2026-10-04).** The W5 config measured below
+> (DSLOW, DLANE) is NOT the §23.2 rule's pick; the rule picks DSLOW, DLANE,
+> DTRIAL (§25.1). The W5 numbers in this section stay as measured for the
+> DSLOW, DLANE config; W5 now ships the rule's pick, measured in §25. W6 is
+> unchanged. Harness: the twin
 (`w56/`, byte-exact `demo/engine.js` with this lane's engine rule), checked
 log-for-log against CampaignPathSim (K5 below).
 
@@ -1604,7 +1616,7 @@ log-for-log against CampaignPathSim (K5 below).
 | **K2a** KEEP retain(W1) calls passed | 94/117, 101/120, 67/111 (80 / 84 / 60%) **FAIL** | 36/66, 68/78, 6/18 (55 / 87 / 33%) **FAIL** |
 | **K2b** certified buds passing every fresh W1 family | 27/39, 33/40, 16/37 (69 / 83 / 43%) **FAIL** | 11/22, 22/26, 1/6 (50 / 85 / 17%) **FAIL** |
 | **K4** fresh Trial-family draws (median of 16) | 16, 16, 16 | 15, 16, 15 |
-| median training races (certified buds) | 1,120 / 304 / 864 | 2,672 / 1,200 / 4,176 |
+| median training races, all parents (§25.6: the label was "certified buds"; certified-only W5 864 / 304 / 848) | 1,120 / 304 / 864 | 2,672 / 1,200 / 4,176 |
 
 The balanced line has 39 parents because one balanced W1 path (of 40) does
 not certify W1. Before this lane (§18 / §19, old content, no retention):
@@ -1683,6 +1695,11 @@ sim prints them after; the diff normalizes that print order.
 5. **This lane did not include the verb-learning lane's learner fix**
    (BrainLearner / QBrainLib). Numbers will move after the merge and should
    be re-measured on the merged learner.
+6. **W5 pick (declared 2026-10-04, review of lane w5w6-flow).** The §23.2
+   rule selects DSLOW, DLANE, DTRIAL (min 6 is within 2 buds of 8; KEEP
+   53/60 = 88% beats 54/72 = 75%); this section shipped and measured
+   DSLOW, DLANE. No reason was recorded: the rule was misapplied. Corrected
+   in §25 (the rule's pick ships, measured on the same held-out seeds).
 
 ### 24.5 Owner flags (lane w5w6-flow)
 1. **W6 fails K1 on held-out: 55 / 65 / 15% per line** (balanced 6/39).
@@ -1748,3 +1765,217 @@ Integration fixes that touch this lane's content:
   DTRIAL and FFIELD / FTRIAL, so a community world can use the W5 / W6
   lessons tile for tile. Kind 0 (the daily family) now draws DTRIAL /
   FTRIAL through WorldFamilyGen.
+
+## 25. W5 pick-rule correction (lane w5w6-flow-v2, 2026-10-04) — PRE-REGISTRATION
+
+Written and committed BEFORE any run of the corrected pick on calibration
+seeds 24-39, on held-out seeds 700-739, or on chain.
+
+### 25.1 The finding (review of lane w5w6-flow)
+The §23.2 pick rule (committed in 88cc843a before any calibration run) is:
+the highest min-over-lines certification; within 2 buds of it, the higher
+KEEP pass rate; then the fewer median training races. Applied to the §23.4
+W5 table:
+- highest min-over-lines: DSLOW, DLANE (8 / 8 / 8, min 8);
+- within 2 buds of 8 (min >= 6): DSLOW, DLANE (KEEP 54/72 = 75%) and
+  DSLOW, DLANE, DTRIAL (7 / 7 / 6, min 6, KEEP 53/60 = 88%); every other
+  candidate has min <= 5;
+- the higher KEEP pass rate: **DSLOW, DLANE, DTRIAL**.
+
+Raw: scratch `w56/r/g8_w5lane.txt` and `w56/r/g9_w5a.txt`. The lane shipped
+DSLOW, DLANE and recorded no reason; §24.4 did not declare it. It was a
+misapplication of the pre-registered rule (an undeclared deviation). The W6
+pick does follow the rule (harvest 60: KEEP 36/39, beats harvest 100 at
+28/42 and FFIELD + FTRIAL at 14/27).
+
+### 25.2 Remedy (decided now)
+The rule decides. **W5 ships the rule's pick: rungs DSLOW, DLANE, DTRIAL**
+(FlowTracks lessons, seed 0 each; the DTRIAL lesson is the third rung, its
+8-draw probe pool is DTRIAL seeds from 100 and the 16-draw pooled Trial is
+DTRIAL seeds from 1000, every pool tile-distinct from all three rungs).
+Everything else is unchanged from §24.1 (>= 1 delivery per probe race and per
+pooled Trial race, 6 of 8, 44 ticks, sources W1, rehearsal 1 in 8, retain 8).
+This ship decision is fixed before any held-out number of the rule's pick
+exists; it does NOT depend on how the held-out numbers compare with §24.2's.
+If the owner prefers DSLOW, DLANE after seeing both, that is an owner
+override and is recorded as a deviation from §23.2.
+
+### 25.3 Runs and pass/fail (the §23.3 numbers, unchanged)
+1. **Reproduction** (calibration seeds 0-7): re-run `g8_w5lane` and `g9_w5a`
+   with this worktree's engine; the twin is deterministic, so both summary
+   lines must match §23.4 exactly. A mismatch is reported and the §23.4 table
+   corrected.
+2. **Calibration check** of the rule's pick on seeds 24-39 (16 per line), as
+   §23.2 prescribes for the pick. Reported.
+3. **Held-out** PathSim seeds 700-739 per line (the §23.3 population). The
+   same seeds were used for the §24 config; the rule's pick was fixed from
+   calibration data only, so they still confirm it independently. Judged:
+   K1 >= 90% certification per line; K2 >= 90% of KEEP retain(W1) calls pass
+   AND >= 90% of certified buds pass every fresh W1 family; K3 controls
+   certify in <= 1% of attempts per arm pooled over lines (arms: memorizer on
+   rung 1 / rung 2 / rung 3 (the DTRIAL lesson), OFF, BLANK, GEN; 8 buds per
+   line per arm); K4 fresh Trial-family draws reported.
+4. **K5 chain**: CampaignPathSim seed 700 per line, PS_WORLDS = 17 (W1 + W5;
+   W6 is unchanged and was confirmed in §24.3), log-identical to the twin;
+   gas per call < 24M, a call between 24M and 30M declared.
+
+Prediction (from calibration only): certification lower than §24's
+(calibration 20/24 vs 24/24), so K1 may fail on a line; KEEP higher
+(calibration 88% vs 75%) but K2 most likely still fails (< 90%); median
+training races up roughly 3-4x (calibration 3,072 vs 848).
+
+### 25.4 Results (lane w5w6-flow-v2, 2026-10-04; raw: scratch `w56v2/r2/`)
+Harness: the §24 twin (`w56v2/`, byte-exact `demo/engine.js`), unchanged
+except that the W5 default config is now the rule's pick.
+
+**1. Reproduction (calibration seeds 0-7).** Both §23.4 rows reproduce
+exactly: DSLOW, DLANE `cert 24/24 [8,8,8], KEEP 54/72, fresh W1 14/24,
+races 848`; DSLOW, DLANE, DTRIAL `cert 20/24 [7,7,6], KEEP 53/60, fresh W1
+14/20, races 3,072` (`rep_g8_w5lane.txt`, `rep_g9_w5a.txt`). The rule's
+reading in §25.1 stands.
+
+**2. Calibration check, seeds 24-39 (16 per line).** 13 / 10 / 13 of 16
+certified; KEEP 36/39, 29/30, 27/39 (92/108 = 85%); every fresh W1 family
+8/13, 9/10, 7/13 (24/36 = 67%). (§23.4's DSLOW, DLANE: 16/16/14, KEEP 80%,
+fresh 63%.)
+
+**3. Held-out, seeds 700-739 per line (the rule's pick).**
+
+| criterion | ladder | ring | balanced | verdict |
+|---|---|---|---|---|
+| **K1** certification >= 90% | 29/40 (72.5%) | 27/40 (67.5%) | 31/39 (79.5%) | **FAIL** |
+| **K2a** KEEP retain(W1) calls passed | 64/87 (74%) | 75/81 (93%) | 66/93 (71%) | **FAIL** |
+| **K2b** certified buds passing every fresh W1 family | 16/29 (55%) | 24/27 (89%) | 17/31 (55%) | **FAIL** |
+| **K4** fresh Trial-family draws (median of 16) | 16 | 16 | 16 | reported |
+| median training races, certified buds / all parents | 2,480 / 4,512 | 1,488 / 2,704 | 2,096 / 2,624 | |
+
+Side by side with §24.2 (DSLOW, DLANE, same seeds), pooled over lines:
+
+| | DSLOW, DLANE (§24) | DSLOW, DLANE, DTRIAL (rule's pick) |
+|---|---|---|
+| certified | 116/119 (97%) | 87/119 (73%) |
+| KEEP retain(W1) | 262/348 (75%) | 205/261 (79%) |
+| fresh W1, every family | 76/116 (66%) | 57/87 (66%) |
+| median training races, certified | 864 / 304 / 848 | 2,480 / 1,488 / 2,096 |
+
+The §25.3 prediction held for direction: certification dropped and K1 now
+fails on every line; KEEP rose a little (75 -> 79%) and K2 still fails;
+training roughly 3-5x longer. The fraction of certified buds that keep
+every W1 family did not change (66%).
+
+**K3 controls through the gate** (8 buds per line per arm, pooled, 960
+attempts per arm):
+
+| arm | graduated all 3 rungs | retained | certified attempts | lock OFF (reported) |
+|---|---|---|---|---|
+| memorizer, rung 1 (DSLOW) | 1 | 1 | **35 (3.6%) FAIL** | 53 |
+| memorizer, rung 2 (DLANE) | 0 | 0 | 0 | 35 |
+| memorizer, rung 3 (DTRIAL lesson) | 2 | 1 | **40 (4.2%) FAIL** | 118 |
+| OFF (W1-certified, untrained) | 0 | 0 | 0 | 167 |
+| BLANK (random kind 2) | 0 | 0 | 0 | 0 |
+| GEN (Genesis starter) | 0 | 0 | 0 | 0 |
+
+- The rung-1 driller that certifies is the same bud as in §24.2 (ladder,
+  seed 707): it also graduates the DTRIAL rung's fresh probes.
+- A DTRIAL-lesson driller (ladder, seed 706; 2,400 races on the Trial
+  family's seed-0 lesson) graduates all three rungs, keeps W1 and passes the
+  pooled Trial in 40 of 40 attempts. Training on one Trial-family lesson
+  transfers to the 16 pooled Trial draws (fresh seeds of the same family).
+  With a rung drawn from the Trial family, the Trial tests the training
+  family, not a new one. K3 fails on two arms.
+
+**4. K5 chain (CampaignPathSim, PS_WORLDS = 17, seed 700 per line).**
+
+| line | log lines | result | W5 |
+|---|---|---|---|
+| ladder | 413 | **identical** | certified, 8 lives, 5,184 races, KEEP 1/3 |
+| ring | 489 | **identical** | not certified (every life used, 6,928 races) |
+| balanced | 175 | **identical** | certified, 2 lives, 1,536 races, KEEP 3/3 |
+
+(`cmp_*_700.txt`; the twin prints DONE before KEEP, the sim after, and the
+diff normalizes that print order, as in §24.3.) Max gas per call: W5 probe
+**29.27M**, retain 12.6M, pooled Trial 19.0M (W1 probe 22.1M, Trial 20.4M).
+**31 of 853 W5 probes exceed 24M**: 18 graduating DLANE probes (max 25.86M)
+and 13 graduating DTRIAL-lesson probes (max 29.27M). All under a 30M block,
+so declared, not failed (§23.3), but the largest leaves 0.73M of headroom.
+
+### 25.5 What ships, and why
+W5 ships the rule's pick, DSLOW, DLANE, DTRIAL, as fixed in §25.2 before
+these numbers existed. On held-out it fails K1 (67-80%), K2 (71-93% KEEP,
+55-89% fresh W1) and K3 (two driller arms, 3.6% and 4.2%). The §24 config
+(DSLOW, DLANE) measured better on K1 (95-100%) with the same W1 retention
+(66% fresh) and failed K3 on one arm. Switching back is an owner decision
+(owner flag 10); it would be recorded as a deviation from §23.2, with this
+section as its measured reason.
+
+### 25.6 Other fixes in this lane (review of w5w6-flow, non-blocking)
+- **HARVEST WORK DONE is pinned in the default suite.** FarmWorld.t.sol:
+  a random walk in a 1-wide corridor with one plot harvests it and finishes
+  early (fin, steps < 100); the same corridor plus a walled-off plot never
+  finishes (steps = 100); a two-car shared-field race marks only the car
+  that harvested the last plot as done.
+- **Declared: multi-car farm races.** In a co-op or PvP farm race only the
+  car that harvests the last plot is done and earns the finish bonus; its
+  partners run to maxTicks with nothing left to score (wasted gas,
+  asymmetric bonus under team scoring). This rules v1 change applies to
+  every multi-car EVENT_COUNT farm race, not just the solo W6 campaign
+  (coop-farming.md).
+- **WorldCampaign Trial `ok`** again requires `pool.length != 0` on both
+  branches (a legacy non-pooled Trial never reads `ok`, and now cannot
+  compute it true). WorldCampaign 24,167 B.
+- **§24.2 label.** The "median training races (certified buds)" row was
+  the median over all parents. Relabelled; the certified-only W5 medians
+  are 864 / 304 / 848.
+
+### 25.7 Owner flags (lane w5w6-flow-v2)
+10. **W5 pick: rule vs measured.** The §23.2 rule's pick (shipped) fails
+    K1 on held-out (72.5 / 67.5 / 79.5%) where DSLOW, DLANE passed
+    (97.5 / 100 / 94.9%), with W1 kept no better (66% fresh either way).
+    Switching back is an owner override of §23.2.
+11. **W5 K3 fails on two arms** (DSLOW driller 3.6%, DTRIAL-lesson driller
+    4.2%): a Trial-family lesson as a rung makes the pooled Trial an
+    in-family test.
+12. **W5 probe gas 29.27M** (31 of 853 probes over 24M on chain; the
+    graduating DTRIAL-lesson probe is the largest). Under a 30M block by
+    0.73M. Fewer review races, or a tick budget under 44, are the levers;
+    not measured.
+13. **Multi-car HARVEST WORK DONE** (§25.6): only the last harvester
+    finishes; partners idle to maxTicks.
+Flags 1-9 of §24.5 stand. The W5 lines of flags 2, 3 and 9 are superseded
+by flags 10-12.
+
+### 25.8 Sizes and tests (2026-10-04)
+WorldCampaign 24,167 B, PocketGP 24,164, QRulesV1 24,086, BrainStore
+23,510, WagerEscrow 23,876 (all under 24,576). Default suite in sparse
+groups: [A-F] 116, [G-Q] 116, [R-Z] 274 tests, all pass (the [A-F] run
+first failed DemoParity's 9 tests only because the untracked
+test/parity/out/ directory did not exist in the fresh worktree; re-run
+9/9). `node test/demo-parity.js`: all 8 scenarios byte-exact, world maze
+792 candidates byte-exact. demo/campaign-data.js regenerated from a
+private anvil deploy (231 tracks).
+
+### 25.9 Integration into claude/nice-fermat-qh18kf (2026-10-04)
+Merged after the verb-learning, w5w6-flow and audit-fixes lanes (§24.6).
+The lane wrote this section as "s24" and referred to the W5 / W6 flow
+sections as s22 / s23; on this branch those are §23 / §24, so this section
+is §25 and every reference was renumbered (s22 -> §23, s23 -> §24, s24 ->
+§25) in the docs and code comments it touched. One reference was repointed,
+not just renumbered: the §24.2 table's relabelled row cited "§24.4" for the
+label fix, which is described in §25.6, so it now cites §25.6. The lane's
+commit messages still say s22 / s23 / s24.
+
+On the merged tree (lane learner change from §22 included):
+- **K5 re-check.** CampaignPathSim W1 -> W5 (PS_WORLDS 17, seed 700, every
+  line) gives 413 / 489 / 175 log lines, identical to this lane's chain logs
+  (`w56v2/r2/chain_*_700.log`) once the gas column is set aside. The max
+  W5 probe gas is 29,266,798 (lane 29,266,799).
+- Default suite 80 suites / 530 tests pass (the three new FarmWorld tests
+  included); DemoParity + `node test/demo-parity.js` all 8 scenarios
+  byte-exact, world maze byte-exact; WagerHouseEdgeSim 2 / 2; every
+  *Sim.t.sol compiles.
+- Sizes: WorldCampaign 24,167 is now the tightest runtime (409 B headroom),
+  then PocketGP 24,164, WagerEscrow 24,089, QRulesV1 24,086.
+- EIP-170 anvil rehearsal (DeployMainnet + RegisterWorlds + RegisterStarters
+  + RegisterDailies): 414 txs, 429,546,589 gas, none failed; W5 has a third
+  probe pool on chain. demo/campaign-data.js re-dumped from that chain is
+  byte-identical to the lane's regeneration (231 tracks).
