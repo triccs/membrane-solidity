@@ -1298,7 +1298,15 @@ library QRulesV1 {
             bool allDone = true;
             for (uint256 i; i < n; i++) if (!s.cars[i].finished && !(elim && s.cars[i].dmOut)) { allDone = false; break; }
             if (allDone) break;
+            // GAS-OPT (2026-10-04): a tick's scratch allocations (simulateTick's
+            // per-car arrays, activeFrom lists, q / h rows) are dead once it
+            // returns — nothing it allocates is stored into the race state, the
+            // caches hold packed values — so the next tick reuses that memory
+            // instead of expanding it (every `new` zero-fills its block).
+            uint256 tickFmp;
+            assembly ("memory-safe") { tickFmp := mload(0x40) }
             simulateTick(s);
+            assembly ("memory-safe") { mstore(0x40, tickFmp) }
             s.tick++;
             writeSnapshot(s);
         }
