@@ -2153,6 +2153,13 @@ differences); certification and arms unchanged by construction.
 
 ### 26.6 Results (L1 + L1b, 2026-10-04)
 
+> **Superseded for W5 (2026-10-04, §26.8-§26.9).** Everything below was
+> measured on base bcbb737a, where W5 had two rungs (DSLOW, DLANE). The
+> integration head f609ae8a ships three (DSLOW, DLANE, DTRIAL; §25.2), and
+> review found a W5 probe over 24M on this lane's code once merged (§26.8).
+> So the W5 rows, the "P1 PASS" verdict and flag 5's W5 claim do not hold
+> for what ships. §26.9 has the re-measurement on the merged tree.
+
 **Verdict: P1 PASS, P2 PASS, N1 PASS; P3 over 24M for 7 call types
 (reported). L2 and L3 were NOT adopted** (§26.5 rule: the L1 + L1b
 calibration census has every call under budget). No race, verdict, weight,
@@ -2307,4 +2314,98 @@ TrialGasSim, ForwardGasSim, KernelSizeSim.
    the house-edge report). Re-picking those ghosts is the ghosts-dailies
    lane's call; not changed here.
 5. **Closes** §21 flag 3 (W4 Trial 25.4M) and §24.5 flag 9 (W5 probes up to
-   25.6M).
+   25.6M). *Withdrawn for W5 (§26.8): measured on the 2-rung W5
+   only; §26.9 has the shipped 3-rung W5.*
+
+### 26.8 Re-measurement on the shipped 3-rung W5 (lane w4-trial-gas-v2, 2026-10-04) — PRE-REGISTRATION
+
+Written and committed before any run of this subsection (the merge commit
+cb2b5b66 precedes it; no gas, twin census or arm run was made on the merged
+tree before this commit, apart from one twin reproduction of the already
+published seed-700 ladder path, which matched main's chain log line for line).
+
+**The finding (review of lane w4-trial-gas).** This lane branched from
+bcbb737a, where W5 had two rungs. The integration head f609ae8a ships three
+(DSLOW, DLANE, DTRIAL; §25.2), and its own §25.7 flag 12 records a
+graduating DTRIAL-lesson probe at 29.27M with 31 of 853 W5 probes over 24M.
+§26 never measured that rung. The reviewer put this lane's QBrainLib.sol,
+QRaceRunner.sol and TileScan.sol on f609ae8a and re-ran CampaignPathSim,
+seed 700, PS_WORLDS 17: the ladder line's W5 probe (life 4, rung 2, the
+DTRIAL lesson) costs **24,142,329 gas, over 24,000,000: P1 FAILS** for what
+ships. Ring max 23.65M, balanced 23.61M; 8 W5 probes over 23M. N1 held
+(413 / 489 / 175 lines identical to main's once gas is stripped). So the
+§26.6 claim "every Trial / probe / retain / daily call under 24M" was false
+for the shipped W5. This lane is now merged with f609ae8a (§26.6 marked
+superseded for W5), and the study is re-run on the merged tree.
+
+**What did not change.** The merge brings only W5 content (a third rung and
+probe pool) and WorldCampaign's pooled-Trial `ok` check. W1-W4 and W6
+content, gates and the twin engine (`demo/engine.js`, untouched by L1 / L1b)
+are the same, so their §26.6 twin census stands; the chain re-run below
+re-checks their P1 on the merged build.
+
+**Runs (in this order).**
+1. **Chain census, merged L1 + L1b build, unchanged protocol** (G1):
+   CampaignPathSim PS_WORLDS 63, every line, calibration seeds 0, 1 and
+   held-out seeds 500, 501; plus seed 700 PS_WORLDS 17 (the review's path).
+   N1: every chain path must equal the twin (`tg2/cross.js`, the §26.3
+   twin pointed at the merged engine with the 3-rung W5), gas set aside.
+2. **Twin census of W5** (G2): `cross.js` mask 17 (W1 then W5), calibration
+   seeds 0-39 and held-out seeds 500-539, every line. Gas model per
+   (world, call): `gas = a + b x races + c x ticks` least squares on the
+   calibration chain logs of run 1 (seeds 0-1), plus the largest calibration
+   residual. Prediction = model + residual.
+3. **Decision (fixed now).**
+   - If every calibration chain call (run 1, seeds 0-1) is <= 24M and every
+     (world, call) of the calibration twin census is predicted <= 24M: no
+     lever; go to the held-out judgment with the unchanged protocol.
+   - Otherwise, for each failing W5 call type: **L2 does not apply** (W5 is
+     EVENT_COUNT; there is no tick bar to cap at). **L3**, the smallest
+     behavior change of the §26.2 list, is **fewer W5 review races**: a
+     config value in `WorldBuilder` (W5's gate only), no contract code. It
+     changes only what a probe evaluates (not training, retain, the Trial,
+     the tick budget or the content). The other L3 levers are larger: a
+     two-call probe needs new WorldCampaign state (409 B of EIP-170
+     headroom); a shorter tick budget changes every W5 training race and
+     the Trial; smaller draws change the content.
+   - **Pick R\*** = the largest reviewRaces R in {7, 6, 5, 4} (probeRaces
+     stays 6) for which the calibration twin census re-run with the W5
+     gate (6, R) has every W5 probe predicted <= **23,000,000** (a 1M
+     margin: twice the 0.55M model error of D2). Calibration seeds only.
+     If no R in the set qualifies, no lever is adopted and the failure is
+     reported.
+   - If any non-W5 call fails, it is reported and handled by the §26.2 rule
+     for that call (not expected: W1-W4 / W6 are unchanged).
+4. **Held-out judgment** (the protocol that would ship: unchanged, or W5
+   gate (6, R\*)).
+   - **P1**: every chain call of held-out seeds 500, 501 (PS_WORLDS 63),
+     seed 700 (PS_WORLDS 17) and the paths of P2 is <= 24,000,000.
+   - **P2**: per line, the held-out twin census's model-predicted worst W5
+     probe, W5 retain and W5 Trial, re-run on chain (PS_WORLDS 17), each
+     <= 24,000,000.
+   - **N1**: every chain path of this subsection equals its twin line for
+     line, gas set aside.
+   - **N2 (judged only if R\* is adopted)**, held-out twin seeds 500-539
+     per line (`pilot.js`, the §25 harness; and `arms.js`, 10 W1-certified
+     buds per line per arm), both protocols on the same seeds: W5
+     certification per line under (6, R\*) >= under (6, 8) minus 3 pp; and
+     for every arm (OFF, BLANK, GEN, single-rung memorizers mem0 / mem1 /
+     mem2) the number of buds that pass the gated Trial at least once,
+     pooled over the three lines, under (6, R\*) <= under (6, 8). If N2
+     fails, R\* is NOT adopted: W5 ships the unchanged gate, its P1
+     failure is declared as an owner flag, and no other R is tried on
+     held-out data.
+   - **Reported**: K1 / K2 / K3 of §25.3 on seeds 700-739 under (6, R\*)
+     next to §25.4's; P3 (G3 bound) for W5 probes under the shipped gate;
+     the per-call table rebuilt for the runbook.
+   - **Invariants**: DemoParity byte-exact (8 scenarios + world maze), every
+     runtime < 24,576 B, the default suite green.
+
+**PREDICTION.** Run 1 reproduces the review: the 3-rung W5 probe max is
+~24.1M on ladder seed 700, so P1 fails under the unchanged protocol, and the
+calibration census predicts W5 probes over 24M. No other call changes
+(W1-W4 / W6 maxima within 0.1M of §26.6). R\* = 7 (13 races, ~22.5M worst)
+or 6. N2 passes: one fewer review race changes few graduations, and the
+gated Trial (unchanged) keeps the arms out as in §25.4, but the
+memorizer arms (already 3.6% / 4.2% in §25.4) are the likeliest to fail
+"no more buds".
