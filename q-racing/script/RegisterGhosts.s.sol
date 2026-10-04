@@ -6,11 +6,13 @@ pragma solidity ^0.8.26;
 
     Runs AFTER RegisterWorlds.s.sol (worlds live; with WORLD_LOOPS set it also
     registered each world's DAILY-MAZE spec) and RegisterStarters.s.sol. Reads
-    script/data/daily-ghosts.json (produced by the dailies-difficulty lane,
-    research/dailies-difficulty.md §3: certified NN brains raised on the
-    product path — Genesis line -> starter -> campaign curriculum -> Trial —
-    picked on calibration days disjoint from the measurement days) and, per
-    campaign world index 1..6 present in the file:
+    script/data/daily-ghosts.json (research/dailies-difficulty.md §7, re-picked
+    2026-10-04 on the integrated content / learner: certified NN brains raised
+    on the product path — Genesis line -> starter -> W1 gated curriculum ->
+    budFromBud -> the world's curriculum -> Trial — EVERY certified calibration
+    bud a candidate, picked on calibration days by the pre-registered rule and
+    confirmed on held-out days) and, per campaign world index 1..6 present in
+    the file:
         engine.setBrainKind(carId, kind, seed)
         engine.setNNBrainWeights(carId, words)
         worldLoops.registerDailyGhost(worldId, carId, true)

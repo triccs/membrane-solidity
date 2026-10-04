@@ -91,6 +91,25 @@ contract RegisterGhostsTest is Test {
         }
     }
 
+    /// The shipped data is the 2026-10-04 re-pick (research/dailies-difficulty.md
+    /// §7.8): one certified NN ghost per world, kinds 2 / 2 / 3 / 3 / 2 / 2.
+    function test_ghosts_are_the_s7_picks() public view {
+        string memory json = vm.readFile(GhostImport.DATA_PATH);
+        string[6] memory tags = [
+            "W1.CERT.balanced.30", "W2.CERT.ring.19", "W3.CERT.balanced.24", "W4.CERT.ring.35", "W5.CERT.ladder.39",
+            "W6.CERT.ring.23"
+        ];
+        uint8[6] memory kinds = [2, 2, 3, 3, 2, 2];
+        for (uint256 i = 1; i <= 6; i++) {
+            string memory src = vm.parseJsonString(json, string.concat(".w", vm.toString(i), ".source"));
+            bytes memory t = bytes(tags[i - 1]);
+            bytes memory s = bytes(src);
+            assertGe(s.length, t.length, "source tag");
+            for (uint256 k; k < t.length; k++) assertEq(uint8(s[k]), uint8(t[k]), "the s7.8 pick");
+            assertEq(GhostImport.parse(vm, json, i).kind, kinds[i - 1], "ghost kind");
+        }
+    }
+
     function test_daily_races_the_imported_ghost() public {
         _importAll();
         uint256 ghost = GhostImport.carIdOf(GhostImport.GHOST_CAR_BASE_DEFAULT, 1);

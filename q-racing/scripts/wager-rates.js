@@ -28,6 +28,9 @@ process.env.QROOT = process.env.QROOT || ROOT;
 const H = process.env.WAGER_HARNESS
   || '/tmp/claude-0/-home-user-membrane-solidity/6c7b0d45-05cd-5d73-a052-1b8aca8d45d1/scratchpad/w26';
 process.chdir(H);
+// `gd` mode: the 2026-10-04 daily-difficulty twin (lane ghosts-dailies; its own
+// arms, days and populations): scripts/wager-rates-gd.js, same output schema.
+if (fs.existsSync(path.join(H, 'dd.js'))) return require('./wager-rates-gd.js')(H, ROOT);
 const L = require(path.join(H, 'lib.js')), D = require(path.join(H, 'daily.js')), W = require(path.join(H, 'worlds.js'));
 const CD = require(path.join(ROOT, 'demo/campaign-data.js'));
 

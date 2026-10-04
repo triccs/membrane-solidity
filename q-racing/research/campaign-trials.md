@@ -1016,6 +1016,11 @@ Notes:
    - W4 and W5 ghosts are declared fallbacks with UNTR G 10.7% / 6.2%.
    - The W2 and W5 solo dailies do not need skill (UNTR S 81% / 73%).
    - W1's OFF arm is not off-world under retention.
+   - **2026-10-04 follow-up** (research/dailies-difficulty.md §7): ghosts
+     re-picked on the integrated tree; solo skill targets make every solo
+     daily skill-selective (untrained <= 12.1% held-out); W1 / W2 / W6
+     ghosts in band with untrained <= 5%; W3 42.6%, W4 untrained 9.9%
+     (shared crates), W5 untrained 5.2% remain flagged.
 
 ## 22. Verb-head learning lane (2026-10-03) — PRE-REGISTRATION (written before any sweep)
 
@@ -1713,6 +1718,9 @@ sim prints them after; the diff normalizes that print order.
 6. **W5 / W6 daily ghosts must be re-picked.** The daily families 5 / 6
    now draw the flow Trial families (44 ticks); `script/data/daily-ghosts.json`
    W5 / W6 ghosts were picked on the old ladder / field families.
+   **Closed 2026-10-04** (research/dailies-difficulty.md §7, lane
+   ghosts-dailies): all six ghosts re-picked; W5's daily became the
+   two-delivery DMIX2 family (64 ticks), W6's daily needs 2 harvests.
 7. **Interaction with the verb-learning lane's learner fix**: re-measure
    after merge. **Closed 2026-10-04 (§24.6): no change, log-identical on
    chain.**

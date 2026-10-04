@@ -6,6 +6,7 @@ import {Bytes} from "./Bytes.sol";
 import {WorldRegistry, ModeCfgLib, MS_WIN_FINISH_ORDER, MS_WIN_EVENT_COUNT} from "./WorldRegistry.sol";
 import {eventTally} from "./WorldCampaign.sol";
 import {CampaignLib} from "./CampaignLib.sol";
+import {CurriculumLib} from "./CurriculumLib.sol";
 import {WorldDailyMaze} from "./WorldDailyMaze.sol";
 import {DailyMazeSpec, DailyMazeLib} from "./DailyMazeSpec.sol";
 import {DailyRaceLib} from "./DailyRaceLib.sol";
@@ -126,6 +127,23 @@ contract WorldLoops {
     mapping(uint32 => uint256) public dailyGhost;        // worldId => daily ghost carId (0 = the wager ghost)
     mapping(uint32 => bool) public dailyGhostOff;        // worldId => no daily ghost (no daily wager)
 
+    // --- SOLO DAILY TARGET (2026-10-04, research/dailies-difficulty.md §7) -----
+    /// worldId => the SOLO daily's skill target (0 = off: the legacy objective,
+    /// a finish / >= 1 event). WHY: an untrained W1 branch-in finished the W2
+    /// speed daily 62% and delivered on the W5 daily 38% (measured, §7) — the
+    /// daily paid for showing up. Two readings, by the world's ModeSpec:
+    ///   RACING (FINISH_ORDER): a TIME TARGET in bps — CommunityLoops' creator
+    ///     option (targetMultBps) for campaign worlds: the bud must finish
+    ///     within ceil(optimal x target / 10_000) ticks, optimal = the day's
+    ///     track's time-optimal finish (CurriculumLib.optimalTicks, the Trial's
+    ///     bar function); 10_000..50_000.
+    ///   EVENT_COUNT: the per-race event MINIMUM (WorldCampaign's EVENT_COUNT
+    ///     probe convention); 1..16.
+    /// The ghost wager is unaffected (its bar is the ghost).
+    mapping(uint32 => uint16) public dailyTarget;
+    /// day => worldId => the day's track's optimal ticks + 1 (computed once a day)
+    mapping(uint32 => mapping(uint32 => uint16)) internal _optPlus1;
+
     // --- GHOST WAGERS (owner rulings 2026-09-29 + 2026-10-03) ----------------
     // The solo daily and the ghost race are two SEPARATE things; the ghost race
     // is a BYTES wager, and there are two of them with ONE model:
@@ -200,6 +218,7 @@ contract WorldLoops {
     error NoDailyMaze();          // rollDaily on a world without a maze spec / roller
     error DailyMazeAlreadySet();
     error WagerUsed();            // the day's one attempt at this wager on this world is spent
+    error BadTarget();            // setDailyTarget out of bounds for the world's mode
 
     event DailyRegistered(uint32 indexed worldId, uint256 rewardBytes, bool live);
     event WorldGhostRegistered(uint32 indexed worldId, uint256 ghostCarId, bool live);
@@ -208,6 +227,9 @@ contract WorldLoops {
     event DailyRun(address indexed player, uint32 indexed worldId, uint8 slot, uint32 day, uint256 track, bool achieved, uint16 steps, bool paid);
     event DailyMazeRegistered(uint32 indexed worldId, uint8 w, uint8 h);
     event DailyGhostRegistered(uint32 indexed worldId, uint256 ghostCarId, bool enabled);
+    event DailyTargetSet(uint32 indexed worldId, uint16 target);
+    /// A timed solo daily's result: finish ticks (0 = DNF) vs the day's target.
+    event DailyTimed(address indexed player, uint32 indexed worldId, uint32 day, uint16 ticks, uint16 targetTicks);
     event DailyWagerCommitted(
         address indexed player, uint32 indexed worldId, uint32 day, uint8 slot, uint256 stake, uint256 ghostCarId, uint64 targetBlock
     );
@@ -315,6 +337,25 @@ contract WorldLoops {
         emit DailyGhostRegistered(worldId, ghostCarId, enabled);
     }
 
+    /// The SOLO daily's skill target (see dailyTarget): 0 = off; a racing world
+    /// takes a time multiple 10_000..50_000 bps (CommunityLoops' bounds), an
+    /// EVENT_COUNT world an event minimum 1..16; ELIMINATION worlds none.
+    /// Takes effect on the next claim (the day's optimal time is cached, the
+    /// target is not).
+    function setDailyTarget(uint32 worldId, uint16 target) external onlyOwner {
+        (,,, bool wLive,,,) = campaign.worldInfo(worldId);
+        if (!wLive) revert BadWorld();
+        if (target != 0) {
+            uint8 wc = campaign.worldMode(worldId).winCondition;
+            bool ok = wc == MS_WIN_FINISH_ORDER
+                ? target >= 10_000 && target <= 50_000
+                : wc == MS_WIN_EVENT_COUNT && target <= 16;
+            if (!ok) revert BadTarget();
+        }
+        dailyTarget[worldId] = target;
+        emit DailyTargetSet(worldId, target);
+    }
+
     // ---------------------------------------------------------------- daily
     /// The per-world SOLO DAILY (owner ruling 2026-09-29: the solo daily and
     /// the ghost race are two separate things; the ghost race is the daily
@@ -356,6 +397,14 @@ contract WorldLoops {
         // The objective: a finish for a racing world; >=1 event of the world's
         // OWN tallied class for an EVENT_COUNT world (finish tiles are disarmed).
         (achieved,) = DailyRaceLib.score(engine, msg.sender, m, rank, fin, false);
+        // SKILL TARGET (worlds that set one): racing — the finish must be
+        // within the day's target ticks; EVENT_COUNT — >= the event minimum
+        uint16 tg = dailyTarget[worldId];
+        if (tg != 0) {
+            achieved = m.winCondition == MS_WIN_EVENT_COUNT
+                ? DailyRaceLib.tallyOf(engine, msg.sender, m.winEventClass, 0) >= tg
+                : _timed(worldId, d, track, tg, achieved, steps);
+        }
         // Monday yield pot (the Treasury decides Monday + once-per-bud-per-week).
         if (achieved && address(treasury) != address(0)) treasury.recordDailyFinisher(carId, msg.sender);
 
@@ -366,6 +415,34 @@ contract WorldLoops {
             token.mint(msg.sender, dailyReward[worldId]);
         }
         emit DailyRun(msg.sender, worldId, slot, d, track, achieved, steps, paid);
+    }
+
+    /// The timed objective: a finish within ceil(optimal x mult / 10_000)
+    /// ticks of the day's track. An unfinishable start (optimal == max) makes
+    /// any finish meet it.
+    function _timed(uint32 worldId, uint32 d, uint256 track, uint16 mult, bool fin, uint16 steps)
+        internal
+        returns (bool)
+    {
+        uint16 tgt = dailyTargetOf(worldId, d, mult);
+        if (tgt == 0) {
+            (uint8 w, uint8 h,, bytes memory tiles,, bytes memory starts) = engine.trackManager().getTrack(track);
+            uint16 opt = CurriculumLib.optimalTicks(w, h, tiles, starts);
+            if (opt == type(uint16).max) opt = type(uint16).max - 1;
+            _optPlus1[d][worldId] = opt + 1;
+            tgt = dailyTargetOf(worldId, d, mult);
+        }
+        emit DailyTimed(msg.sender, worldId, d, fin ? steps : 0, tgt);
+        return fin && steps <= tgt;
+    }
+
+    /// The day's target ticks for a multiple (0 = the day's optimal time is
+    /// not computed yet: the first timed claim of the day computes it).
+    function dailyTargetOf(uint32 worldId, uint32 day, uint16 multBps) public view returns (uint16) {
+        uint256 o = _optPlus1[day][worldId];
+        if (o == 0) return 0;
+        uint256 b = ((o - 1) * multBps + 9_999) / 10_000;
+        return b > type(uint16).max - 1 ? type(uint16).max - 1 : uint16(b);
     }
 
     /// Today's daily track + tick budget: the world's rolled maze, else the

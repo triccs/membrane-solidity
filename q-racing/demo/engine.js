@@ -2936,10 +2936,10 @@ const WORLD_MAZE = (() => {
     let R = 0n; for (const b of hb) R = (R << 8n) | BigInt(b);
     let g;
     if (family === 1) g = flowTiles(FLOW.TRIAL, R);
-    else if (family === 2) g = flowTiles(FLOW.STRIAL, R);    // W2 speed Trial family (2026-10-02)
+    else if (family === 2) g = flowTiles(FLOW.SDAILY, R);    // W2 speed daily (STRIAL, 13-stride boost lanes west; 2026-10-04)
     else if (family === 3) g = flowTiles(FLOW.HTRIAL2, R);   // W3 v2
     else if (family === 4) g = flowTiles(FLOW.CTRIAL2, R);   // W4 v2
-    else if (family === 5) g = flowTiles(FLOW.DTRIAL, R);   // W5 flow carry Trial family (2026-10-03)
+    else if (family === 5) g = flowTiles(FLOW.DMIX2, R);    // W5 two-delivery daily (2026-10-04)
     else if (family === 6) g = flowTiles(FLOW.FTRIAL, R);   // W6 flow farm Trial family (2026-10-03)
     else return { tiles: new Uint8Array(0), w: 0, h: 0, ok: false };
     g.ok = true;
@@ -2960,10 +2960,12 @@ const WORLD_MAZE = (() => {
     // 2026-10-02: W2 speed, W3 / W4 v2 verb families (FlowTracks._program2)
     SBOOST: 11, SSLICK: 12, STRIAL: 13, HRUN: 14, HJUNC: 15, HJOG: 16, HTRIAL2: 17, CRUN: 18, CJUNC: 19, CJOG: 20, CTRIAL2: 21,
     // 2026-10-03: W5 carry / W6 field on the flow convention (FlowTracks._workProgram)
-    DSLOW: 22, DLANE: 23, DTRIAL: 24, FFIELD: 25, FTRIAL: 26 };
+    DSLOW: 22, DLANE: 23, DTRIAL: 24, FFIELD: 25, FTRIAL: 26,
+    // 2026-10-04 (lane ghosts-dailies): the W2 / W5 DAILY families (dailies-difficulty §7)
+    SDAILY: 27, DMIX2: 28 };
   const FLOW_NAMES = ['turns', 'j1', 'j3', 'goo', 'trial', 'hj1', 'hj2', 'htrial', 'cj1', 'cw', 'ctrial',
     'sboost', 'sslick', 'strial', 'hrun', 'hjunc', 'hjog', 'htrial2', 'crun', 'cjunc', 'cjog', 'ctrial2',
-    'dslow', 'dlane', 'dtrial', 'fe5', 'ft6'];
+    'dslow', 'dlane', 'dtrial', 'fe5', 'ft6', 'sdaily', 'dmix2'];
   function flowProgram(kind, seed) {
     const pre = enc.encode('w1flow.' + FLOW_NAMES[kind]);
     const sb = []; let sv = BigInt.asUintN(256, BigInt(seed));
@@ -3015,8 +3017,22 @@ const WORLD_MAZE = (() => {
     const carryJ = (deposit, laneMode) => {
       const s = 5 + 2 * take(2), f = take(2), onFast = laneMode === 2 ? take(2) : laneMode;
       push(1, s, f, 20 + (deposit ? 2 : 0) + (onFast === 1 ? 0 : 1));
+      return onFast;
     };
     p.lead = 2 + take(5);
+    if (kind === FLOW.DMIX2) {   // W5 daily: item / deposit / item / deposit, each pair on OPPOSITE lane types
+      const nj = 1 + take(2);
+      let jm = 0;
+      for (let i = 0; i < nj; i++) jm |= 1 << (1 + take(3));
+      let itemFast = 0;
+      for (let j = 0; j < 4; j++) {
+        if ((jm >> j) & 1) { push(2, 2 + take(4), 0, 0); push(3, 1, 0, 0); }
+        else if (j > 0) push(3, 1, 0, 0);
+        if (j % 2 === 0) itemFast = carryJ(false, 2);
+        else carryJ(true, 1 - itemFast);
+      }
+      return p;
+    }
     if (kind >= FLOW.FFIELD) {   // W6: plot pockets EAST of down runs (op 4)
       const w1j = () => { const s = 5 + 2 * take(2), f = take(2); push(1, s, f, take(2)); push(3, 1, 0, 0); };
       const pocketRun = () => { const d = 3 + take(3); push(4, d, 2 + take(d - 2), 0); };
@@ -3050,10 +3066,10 @@ const WORLD_MAZE = (() => {
     return p;
   }
   function flowProgram2(kind, take, p, push) {
-    if (kind >= FLOW.DSLOW) return workProgram(kind, take, p, push);
+    if (kind >= FLOW.DSLOW && kind !== FLOW.SDAILY) return workProgram(kind, take, p, push);
     const boostStride = () => (take(2) === 1 ? 13 : 7);
-    if (kind <= FLOW.STRIAL) {
-      if (kind === FLOW.STRIAL) {
+    if (kind <= FLOW.STRIAL || kind === FLOW.SDAILY) {
+      if (kind === FLOW.STRIAL || kind === FLOW.SDAILY) {   // SDAILY: every 13-stride boost-vs-road lane WEST
         p.lead = 2 + take(5);
         const nJ = 3 + take(2);
         let jm = 0;
@@ -3071,7 +3087,9 @@ const WORLD_MAZE = (() => {
           else if (j === b2pos) { tex = 5 + take(2); s = boostStride(); }
           else if (j === gpos) { tex = 8; s = 5 + 2 * take(3); }
           else { tex = [0, 1, 5, 6, 8][take(5)]; s = tex === 5 || tex === 6 ? boostStride() : 5 + 2 * take(3); }
-          push(1, s, take(2), tex);
+          let f = take(2);
+          if (kind === FLOW.SDAILY && tex === 6 && s === 13) f = 1;
+          push(1, s, f, tex);
         }
         return p;
       }
@@ -3338,6 +3356,50 @@ const WORLD_MAZE = (() => {
     }
     return NONE;
   }
+  /// CurriculumLib.optimalTicks: CampaignLib's BFS PLUS the JUMP verb (a hurdle
+  /// one cell away with a passable cell beyond is crossed in one tick) — the
+  /// Trial / probe bar function, and WorldLoops' solo time target (2026-10-04).
+  /// Equal to optimalTicks on verb-free tracks.
+  function curriculumOptimalTicks(w, h, tiles, starts) {
+    let best = 0;
+    for (let s = 0; s + 1 < starts.length; s += 2) {
+      const t = bfsJump(w, h, tiles, starts[s + 1] * w + starts[s]);
+      if (t > best) best = t;
+    }
+    return best;
+  }
+  function bfsJump(w, h, tiles, s0) {
+    const n = w * h, dist = new Array(2 * n).fill(NONE), q = [s0];
+    dist[s0] = 0;
+    for (let qh = 0; qh < q.length; qh++) {
+      const c = q[qh], nd = dist[c] + 1;
+      if (c >= n) { if (dist[c - n] === NONE) { dist[c - n] = nd; q.push(c - n); } continue; }
+      const b = tiles[c], sp = TT.fireable(b) ? 1 : TT.speed(b);
+      const cx = c % w, cy = Math.floor(c / w);
+      for (let a = 0; a < 8; a++) {
+        let d;
+        if (a < 4) {
+          let x = cx, y = cy;
+          if (a === 0) y -= sp; else if (a === 1) y += sp; else if (a === 2) x -= sp; else x += sp;
+          if (x < 0) x = 0; if (y < 0) y = 0; if (x >= w) x = w - 1; if (y >= h) y = h - 1;
+          d = y * w + x;
+          if (TT.movementBlocking(tiles[d])) d = c;
+        } else {
+          const k = a - 4, dx = k === 2 ? -1 : k === 3 ? 1 : 0, dy = k === 0 ? -1 : k === 1 ? 1 : 0;
+          const jx = cx + 2 * dx, jy = cy + 2 * dy;
+          if (jx < 0 || jy < 0 || jx >= w || jy >= h) continue;
+          if (!TT.traversable(tiles[(cy + dy) * w + cx + dx])) continue;
+          d = jy * w + jx;
+          if (TT.movementBlocking(tiles[d])) continue;
+        }
+        const db = tiles[d];
+        if (TT.isFinish(db)) return nd;
+        if (TT.isSticky(db)) d += n;
+        if (dist[d] === NONE) { dist[d] = nd; q.push(d); }
+      }
+    }
+    return NONE;
+  }
   const barTicksOf = (best, multipleBps) => Math.floor((best * multipleBps + 9999) / 10000);
   /// DailyMazeLib.validate (the ONE spec gate; `declared` = ModeSpec.tileClasses bytes)
   function validate(s, winCondition, winEventClass, carryEnabled, declared, requireDeclared) {
@@ -3391,7 +3453,7 @@ const WORLD_MAZE = (() => {
   const FIELDS = ['w', 'h', 'openPct', 'goo', 'gooOffLine', 'boosts', 'crates', 'hurdles', 'items', 'deposits', 'plots', 'reservedClass', 'reservedCount', 'maxTicks'];
   const specObj = (t) => { const o = {}; FIELDS.forEach((f, i) => { o[f] = f === 'gooOffLine' ? !!t[i] : Number(t[i] || 0); }); return o; };
   const specTuple = (o) => FIELDS.map(f => f === 'gooOffLine' ? !!(o && o[f]) : Number((o && o[f]) || 0));
-  return { optimalTicks, barTicksOf, validate, generate, analyze, previewSeed, roll, specObj, specTuple, FIELDS, MAX_ALIAS_PCT, MAX_ROLL_ATTEMPTS, laneLadder, familyGen, flowTiles, venturiTiles, FLOW };
+  return { optimalTicks, curriculumOptimalTicks, barTicksOf, validate, generate, analyze, previewSeed, roll, specObj, specTuple, FIELDS, MAX_ALIAS_PCT, MAX_ROLL_ATTEMPTS, laneLadder, familyGen, flowTiles, venturiTiles, FLOW };
 })();
 ENGINE.chain = QRACE_CHAIN;
 ENGINE.worldMaze = WORLD_MAZE;

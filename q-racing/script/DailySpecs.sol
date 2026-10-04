@@ -19,6 +19,8 @@ import {WorldLoops} from "../src/WorldLoops.sol";
 ///         fixes it (sweeps). 2026-09-30: the campaign worlds now register
 ///         the FAMILY-DRAW presets below (registerAll); these maze specs stay
 ///         for community worlds and comparison runs (registerAllMazes).
+///         2026-10-04 (§7): the W2 / W5 family dailies changed (SDAILY, DMIX2)
+///         and registerAll also sets each world's SOLO SKILL TARGET.
 library DailySpecs {
     /// W1 Movement: exactly the PocketGP daily shape.
     function movement() internal pure returns (DailyMazeSpec memory s) {
@@ -68,15 +70,32 @@ library DailySpecs {
     }
 
     function movementFamily() internal pure returns (DailyMazeSpec memory) { return _fam(1, 0); }  // W1 flow (Trial kind)
-    function venturiFamily() internal pure returns (DailyMazeSpec memory) { return _fam(2, 0); }   // W2 SPEED Trial family (KIND_STRIAL, 2026-10-02)
+    function venturiFamily() internal pure returns (DailyMazeSpec memory) { return _fam(2, 0); }   // W2 SPEED daily (KIND_SDAILY, 2026-10-04; was KIND_STRIAL)
     function jumpingFamily() internal pure returns (DailyMazeSpec memory) { return _fam(3, 40); }  // W3 v2 hurdle family (KIND_HTRIAL2), W3 ticks
     function shootingFamily() internal pure returns (DailyMazeSpec memory) { return _fam(4, 40); } // W4 v2 crate family (KIND_CTRIAL2), W4 ticks
-    function deliveryFamily() internal pure returns (DailyMazeSpec memory) { return _fam(5, 44); } // W5 flow carry family (KIND_DTRIAL), W5 ticks (2026-10-03)
+    function deliveryFamily() internal pure returns (DailyMazeSpec memory) { return _fam(5, 64); } // W5 two-delivery daily (KIND_DMIX2, 2026-10-04), 64 ticks
     function farmFamily() internal pure returns (DailyMazeSpec memory) { return _fam(6, 44); }     // W6 flow farm family (KIND_FTRIAL), W6 ticks (2026-10-03)
 
+    // ------------------------------------------------ SOLO SKILL TARGETS
+    // 2026-10-04 (research/dailies-difficulty.md §7): WorldLoops.setDailyTarget
+    // per world, picked on calibration days by the pre-registered rule and
+    // confirmed on held-out days. 0 = the legacy objective (a finish / >= 1
+    // event). W1, W3 and W4 pass the skill criteria without one.
+    uint16 internal constant W2_TIME_TARGET_BPS = 12_500; // finish within 1.25x the day's optimal time
+    uint16 internal constant W5_MIN_DELIVERIES = 2;      // both deliveries of the day's DMIX2 draw
+    uint16 internal constant W6_MIN_HARVESTS = 2;        // both plots of the day's FTRIAL draw
+
+    function targetOf(uint256 worldIdx) internal pure returns (uint16) {
+        if (worldIdx == 1) return W2_TIME_TARGET_BPS;
+        if (worldIdx == 4) return W5_MIN_DELIVERIES;
+        if (worldIdx == 5) return W6_MIN_HARVESTS;
+        return 0;
+    }
+
     /// Register the six FAMILY-DRAW presets on the campaign worlds (W1..W6 ids,
-    /// in order). Content, not economics: registerDaily (the reward) and
-    /// registerDailyGhost stay owner judgment calls (RegisterWorlds.s.sol notes).
+    /// in order) and each world's solo skill target. Content, not economics:
+    /// registerDaily (the reward) and registerDailyGhost stay owner judgment
+    /// calls (RegisterWorlds.s.sol notes).
     function registerAll(WorldLoops wl, uint32[6] memory ids) internal {
         wl.registerDailyMaze(ids[0], movementFamily());
         wl.registerDailyMaze(ids[1], venturiFamily());
@@ -84,6 +103,7 @@ library DailySpecs {
         wl.registerDailyMaze(ids[3], shootingFamily());
         wl.registerDailyMaze(ids[4], deliveryFamily());
         wl.registerDailyMaze(ids[5], farmFamily());
+        for (uint256 i; i < 6; i++) wl.setDailyTarget(ids[i], targetOf(i));
     }
 
     /// The pre-2026-09-30 generic-maze registration (kept for comparison runs).

@@ -45,6 +45,7 @@ import {WorldDailyMaze} from "../src/WorldDailyMaze.sol";
 import {DailyMazeSpec} from "../src/DailyMazeSpec.sol";
 import {DailyRaceLib} from "../src/DailyRaceLib.sol";
 import {CampaignLib} from "../src/CampaignLib.sol";
+import {CurriculumLib} from "../src/CurriculumLib.sol";
 import {WorldRegistry, MS_WIN_EVENT_COUNT, MS_EV_DELIVER} from "../src/WorldRegistry.sol";
 import {Bytes} from "../src/Bytes.sol";
 import {MockCDT} from "../src/MockCDT.sol";
@@ -739,6 +740,97 @@ contract DailyDifficultySim is Test {
     function test_race_w4() public { _raceWorld(3); }
     function test_race_w5() public { _raceWorld(4); }
     function test_race_w6() public { _raceWorld(5); }
+
+    // ================================================ CHAIN CONFIRMATION (§7.5 C1)
+    // 2026-10-04 (research/dailies-difficulty.md §7): the twin (scratch gd/,
+    // demo/engine.js) carries the lane's statistics; this stage replays a
+    // subset of its HELD-OUT races on chain with the twin's car ids and seeds
+    // so a node script can diff them race for race. DD_CONFIRM = a json
+    // { "worlds": [ { "wid": 1..6, "days": [..], "ghost": {kind, words},
+    //   "buds": [ {tag, id, p, kind, words} ] } ] } written by gd/confirm_export.js.
+    // Per world and day: TRK|wid|day|worldId|trackId|tileHash; per bud and day:
+    //   CS|wid|day|tag|fin|steps|events|achieved  the SOLO claimDaily race (seed
+    //      keccak("WL.daily", worldId, day, trackId), the world's skill target)
+    //   CH|wid|day|tag|beat|mine|other            the daily-wager race: the bud's
+    //      frozen clone (keccak("WL.dwager", p, uint16(1))) vs the ghost at
+    //      0x6D6C0000 + wid, seed keccak("DG", uint32 wid, uint32 day, uint256 id)
+    function _loadWords(string memory root, uint256 carId, uint32 seed) internal returns (uint8 kind) {
+        kind = uint8(vm.parseJsonUint(json, string.concat(root, ".kind")));
+        string[] memory raw = vm.parseJsonStringArray(json, string.concat(root, ".words"));
+        uint256[] memory words = new uint256[](raw.length);
+        for (uint256 i; i < raw.length; i++) words[i] = vm.parseUint(raw[i]);
+        engine.setBrainKind(carId, kind, seed);
+        engine.setNNBrainWeights(carId, words);
+    }
+
+    function test_confirm() public {
+        json = vm.readFile(vm.envOr("DD_CONFIRM", string("cache/dd-confirm.json")));
+        uint256 nW = vm.parseJsonUint(json, ".n");
+        for (uint256 k; k < nW; k++) _confirmWorld(string.concat(".worlds[", vm.toString(k), "]"));
+    }
+
+    function _confirmWorld(string memory wr) internal {
+        uint256 wid = vm.parseJsonUint(json, string.concat(wr, ".wid"));
+        uint256 wi = wid - 1;
+        uint256 ghost = 0x6D6C0000 + wid;
+        _loadWords(string.concat(wr, ".ghost"), ghost, uint32(uint256(keccak256(abi.encodePacked("DG", wid)))));
+        uint256[] memory dayList = vm.parseJsonUintArray(json, string.concat(wr, ".days"));
+        uint256 nB = vm.parseJsonUint(json, string.concat(wr, ".nb"));
+        for (uint256 di; di < dayList.length; di++) {
+            uint32 day = uint32(dayList[di]);
+            uint256 track = _maze(wi, day);
+            (uint8 w, uint8 h,, bytes memory tiles,,) = tm.getTrack(track);
+            console2.log(string.concat("TRK|", vm.toString(wid), "|", vm.toString(day), "|", vm.toString(W[wi]), "|",
+                vm.toString(track), "|", vm.toString(keccak256(abi.encodePacked(w, h, tiles)))));
+            for (uint256 b; b < nB; b++) _confirmBud(string.concat(wr, ".buds[", vm.toString(b), "]"), wid, day, track, ghost);
+        }
+    }
+
+    function _confirmBud(string memory br, uint256 wid, uint32 day, uint256 track, uint256 ghost) internal {
+        uint256 wi = wid - 1;
+        string memory tag = vm.parseJsonString(json, string.concat(br, ".tag"));
+        uint256 id = vm.parseUint(vm.parseJsonString(json, string.concat(br, ".id")));
+        _loadWords(br, id, 1);
+        WorldRegistry.ModeSpec memory m = wc.worldMode(W[wi]);
+        bool ev = m.winCondition == MS_WIN_EVENT_COUNT;
+        {
+            uint256[] memory ids = new uint256[](1);
+            ids[0] = id;
+            uint32 seed = uint32(uint256(keccak256(abi.encodePacked("WL.daily", W[wi], day, track))));
+            QRaceEngine.RaceCfg memory cfg = DailyRaceLib.raceCfg(seed, TICKS[wi], false, true, m);
+            (uint8 rank, bool fin, uint16 steps) = CampaignLib.race(engine, CampaignLib.rulesOf(m), address(this), ids, track, cfg);
+            (bool ach,) = DailyRaceLib.score(engine, address(this), m, rank, fin, false);
+            uint32 evs = ev ? DailyRaceLib.tallyOf(engine, address(this), m.winEventClass, 0) : 0;
+            uint16 tg = wl.dailyTarget(W[wi]);
+            if (tg != 0) {
+                if (ev) {
+                    ach = evs >= tg;
+                } else {
+                    (uint8 w, uint8 h,, bytes memory tiles,, bytes memory starts) = tm.getTrack(track);
+                    uint256 bar = (uint256(CurriculumLib.optimalTicks(w, h, tiles, starts)) * tg + 9_999) / 10_000;
+                    ach = ach && steps <= bar;
+                }
+            }
+            console2.log(string.concat("CS|", vm.toString(wid), "|", vm.toString(day), "|", tag, "|", fin ? "1" : "0", "|",
+                vm.toString(fin ? steps : 0), "|", vm.toString(evs), "|", ach ? "1" : "0"));
+        }
+        {
+            address p = address(uint160(vm.parseUint(vm.parseJsonString(json, string.concat(br, ".p")))));
+            uint256 fz = uint256(keccak256(abi.encodePacked("WL.dwager", p, uint16(1))));
+            _loadWords(br, fz, 0);
+            uint256[] memory ids = new uint256[](2);
+            ids[0] = fz;
+            ids[1] = ghost;
+            uint32 seed = uint32(uint256(keccak256(abi.encodePacked("DG", uint32(wid), day, id))));
+            QRaceEngine.RaceCfg memory cfg = DailyRaceLib.raceCfg(seed, TICKS[wi], true, true, m);
+            (uint8 rank, bool fin,) = CampaignLib.race(engine, CampaignLib.rulesOf(m), address(this), ids, track, cfg);
+            (, bool beat) = DailyRaceLib.score(engine, address(this), m, rank, fin, true);
+            uint32 mine = ev ? DailyRaceLib.tallyOf(engine, address(this), m.winEventClass, 0) : 0;
+            uint32 other = ev ? DailyRaceLib.tallyOf(engine, address(this), m.winEventClass, 1) : 0;
+            console2.log(string.concat("CH|", vm.toString(wid), "|", vm.toString(day), "|", tag, "|", beat ? "1" : "0", "|",
+                vm.toString(mine), "|", vm.toString(other)));
+        }
+    }
 
     /// Parity: the harness race == WorldLoops.claimDaily's race (same maze,
     /// seed, cfg, scoring) for a real bud + registered daily ghost.

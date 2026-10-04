@@ -17,11 +17,14 @@ import {FlowTracks} from "../script/FlowTracks.sol";
 ///                       (lead-in, 3-4 mixed-texture junctions, 1-2 jogs); the
 ///                       tile guard keeps every Trial / probe draw off the rungs
 ///                       and so does this family (rungs are J1 / TURNS / J3 / GOO)
-///           2 VENTURI   W2 SPEED (2026-10-02): FlowTracks.tiles(KIND_STRIAL) —
-///                       the W2 Trial family (lead-in, 3-4 junctions incl. a
-///                       boost-lane and a fast-vs-goo junction, 1-2 jogs; ~3,000
-///                       layouts). Was WorldBuilder.venturiTiles (the retired
-///                       one-lesson venturi ring; venturiTiles is kept below).
+///           2 VENTURI   W2 SPEED: FlowTracks.tiles(KIND_SDAILY) (2026-10-04,
+///                       dailies-difficulty §7) — the W2 Trial family's program
+///                       (lead-in, 3-4 junctions incl. a boost-lane and a
+///                       fast-vs-goo junction, 1-2 jogs) with every 13-stride
+///                       boost-vs-road lane on the WEST, the side the W2 lesson
+///                       teaches; raced with a 1.25x solo time target
+///                       (WorldLoops.dailyTarget). Was KIND_STRIAL (2026-10-02),
+///                       before that WorldBuilder.venturiTiles (kept below).
 ///           3 HURDLE    W3: FlowTracks.tiles(KIND_HTRIAL2) (lead-in, an EAST
 ///                       and a DOWN hurdle segment — the W3 v2 Trial family,
 ///                       ~1,050 layouts; was KIND_HTRIAL, 18 layouts)
@@ -29,16 +32,20 @@ import {FlowTracks} from "../script/FlowTracks.sol";
 ///                       and a DOWN crate segment, every crate spans the route —
 ///                       the W4 v2 Trial family, ~1,500 layouts; was KIND_CTRIAL,
 ///                       36 layouts, whose fast-lane crate could be driven around)
-///           5 DELIVERY  W5 (2026-10-03, flow convention): FlowTracks.tiles(
-///                       KIND_DTRIAL) — the W5 Trial family (lead-in, an item
-///                       junction and a deposit junction, item / deposit on a
-///                       lane head, one unlit W1 junction, 1-2 jogs). Was the
-///                       lane ladder (laneLadder is kept: DemoParity's carry
-///                       scenario races WorldBuilder's ladder rungs).
+///           5 DELIVERY  W5: FlowTracks.tiles(KIND_DMIX2) (2026-10-04,
+///                       dailies-difficulty §7) — TWO deliveries on four carry
+///                       junctions (lead-in, item / deposit / item / deposit,
+///                       each pair on opposite lane types, 1-2 jogs), raced to a
+///                       2-delivery minimum (WorldLoops.dailyTarget), 64 ticks:
+///                       untrained W1 buds delivered the one-item DTRIAL daily
+///                       38%. Was KIND_DTRIAL (2026-10-03), before that the lane
+///                       ladder (laneLadder is kept: DemoParity's carry scenario
+///                       races WorldBuilder's ladder rungs).
 ///           6 FARM      W6 (2026-10-03, flow convention): FlowTracks.tiles(
 ///                       KIND_FTRIAL) — the W6 Trial family (lead-in, a W1
 ///                       junction, two runs each with one plot pocket east of
-///                       the run, a jog). Was the two-lane plot field.
+///                       the run, a jog), raced to a 2-harvest minimum
+///                       (2026-10-04). Was the two-lane plot field.
 ///
 ///         Families 1-4 call the campaign painters themselves (FlowTracks is a
 ///         pure library; venturiTiles is ported byte-for-byte); 5-6 are this
@@ -71,10 +78,10 @@ library WorldFamilyGen {
     function generate(uint8 family, uint32 seed) public pure returns (bytes memory t, uint8 w, uint8 h, bool ok) {
         uint256 rnd = uint256(keccak256(abi.encodePacked("wfam", family, seed)));
         if (family == FAM_FLOW) (w, h, t) = FlowTracks.tiles(FlowTracks.KIND_TRIAL, rnd);
-        else if (family == FAM_VENTURI) (w, h, t) = FlowTracks.tiles(FlowTracks.KIND_STRIAL, rnd);
+        else if (family == FAM_VENTURI) (w, h, t) = FlowTracks.tiles(FlowTracks.KIND_SDAILY, rnd);
         else if (family == FAM_HURDLE) (w, h, t) = FlowTracks.tiles(FlowTracks.KIND_HTRIAL2, rnd);
         else if (family == FAM_CRATE) (w, h, t) = FlowTracks.tiles(FlowTracks.KIND_CTRIAL2, rnd);
-        else if (family == FAM_DELIVERY) (w, h, t) = FlowTracks.tiles(FlowTracks.KIND_DTRIAL, rnd);
+        else if (family == FAM_DELIVERY) (w, h, t) = FlowTracks.tiles(FlowTracks.KIND_DMIX2, rnd);
         else if (family == FAM_FARM) (w, h, t) = FlowTracks.tiles(FlowTracks.KIND_FTRIAL, rnd);
         else return (t, 0, 0, false);
         ok = true;

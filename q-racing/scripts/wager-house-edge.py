@@ -271,7 +271,8 @@ def report(data, phase, ghosts, args):
         print('## %s · ghost %s (%d certified buds, %d days)\n' % (w.upper(), src, dm['CERT']['buds'], len(e['cfg']['days'])))
         i0 = e['cfg'].get('i0')
         if i0:
-            print('I0 (salt-0 draw, §6 table): ' + ', '.join('%s S %s / G %s' % (a, i0[a]['S'], i0[a]['G']) for a in ('CERT', 'UNTR', 'OFF', 'BLANK')))
+            # 2026-10-03 mode: the §6 salt-0 table (S and G); gd mode: the lane's single-seed G (dailies-difficulty §7.9)
+            print('I0 (salt-0 draw): ' + ', '.join('%s S %s / G %s' % (a, i0[a].get('S', '—'), i0[a].get('G')) for a in ('CERT', 'UNTR', 'OFF', 'BLANK') if a in i0))
         print()
         print('| wager | CERT p [95% CI] | P1 net xR | PART | UNTR | OFF | MEM | BLANK | P2 mix p | P2 net xR (all-max) | P2 net xR (CERT max, rest min) | P3 best bud p | P3 net xR | P4 bet share | P4 p | P4 net xR | P4b share / p | P4h share / p |')
         print('|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|')
