@@ -1945,3 +1945,29 @@ test/parity/out/ directory did not exist in the fresh worktree; re-run
 9/9). `node test/demo-parity.js`: all 8 scenarios byte-exact, world maze
 792 candidates byte-exact. demo/campaign-data.js regenerated from a
 private anvil deploy (231 tracks).
+
+### 25.9 Integration into claude/nice-fermat-qh18kf (2026-10-04)
+Merged after the verb-learning, w5w6-flow and audit-fixes lanes (§24.6).
+The lane wrote this section as "s24" and referred to the W5 / W6 flow
+sections as s22 / s23; on this branch those are §23 / §24, so this section
+is §25 and every reference was renumbered (s22 -> §23, s23 -> §24, s24 ->
+§25) in the docs and code comments it touched. One reference was repointed,
+not just renumbered: the §24.2 table's relabelled row cited "§24.4" for the
+label fix, which is described in §25.6, so it now cites §25.6. The lane's
+commit messages still say s22 / s23 / s24.
+
+On the merged tree (lane learner change from §22 included):
+- **K5 re-check.** CampaignPathSim W1 -> W5 (PS_WORLDS 17, seed 700, every
+  line) gives 413 / 489 / 175 log lines, identical to this lane's chain logs
+  (`w56v2/r2/chain_*_700.log`) once the gas column is set aside. The max
+  W5 probe gas is 29,266,798 (lane 29,266,799).
+- Default suite 80 suites / 530 tests pass (the three new FarmWorld tests
+  included); DemoParity + `node test/demo-parity.js` all 8 scenarios
+  byte-exact, world maze byte-exact; WagerHouseEdgeSim 2 / 2; every
+  *Sim.t.sol compiles.
+- Sizes: WorldCampaign 24,167 is now the tightest runtime (409 B headroom),
+  then PocketGP 24,164, WagerEscrow 24,089, QRulesV1 24,086.
+- EIP-170 anvil rehearsal (DeployMainnet + RegisterWorlds + RegisterStarters
+  + RegisterDailies): 414 txs, 429,546,589 gas, none failed; W5 has a third
+  probe pool on chain. demo/campaign-data.js re-dumped from that chain is
+  byte-identical to the lane's regeneration (231 tracks).

@@ -1442,3 +1442,34 @@ log lines identical to the lane's chain logs, with gas within 4 per call.
   requirement, shared-field asymmetry); WorldCampaign's pooled-Trial `ok`
   checks `pool.length != 0` again (24,167 B); demo/campaign-data.js
   regenerated.
+
+## 2026-10-04 — integration: w5w6-flow-v2 (W5 pick-rule correction)
+
+Merged lane/w5w6-flow-v2 (47a68f0e) into claude/nice-fermat-qh18kf on top of
+the earlier 2026-10-04 integration (bcbb737a). verb-learning and audit-fixes
+were already merged at their stated heads.
+- **Conflicts:** campaign-trials.md, DEV-NOTES.md, campaign-launch-runbook.md,
+  WorldBuilder.sol and RegisterWorlds.s.sol (comments only). The lane's s24
+  is now campaign-trials §25, and its s22 / s23 references became §23 / §24.
+  The same renumbering was applied to the lines that merged cleanly
+  (coop-farming.md, w5-delivery-world.md, FarmWorld.t.sol, the WorldBuilder
+  struct comment, and the §23.4 / §24 table and deviation lines). The launch
+  runbook keeps the merged deploy sequence, with the W5 rung list updated to
+  DSLOW, DLANE, DTRIAL. §0 gets a glance line, and §25.9 records the
+  integration.
+- **No code breakage:** nothing else hard-codes W5's rung count. RegisterDailies,
+  StackHarness and the wager fixtures draw W5 dailies from the family, not
+  from the rungs.
+- **Verified:** default suite in 19 sparse groups, 80 suites / 530 tests, 0
+  failed; DemoParity then `node test/demo-parity.js`, all 8 scenarios
+  byte-exact, world maze 792 byte-exact; `node test/demo-wager.js` and
+  `demo-fielding.js` pass; sims: every *Sim.t.sol compiles,
+  WagerHouseEdgeSim 2 / 2, CampaignPathSim W1 -> W5 (seed 700, 3 lines)
+  log-identical to the lane's chain logs; sizes all < 24,576 (WorldCampaign
+  24,167 tightest); EIP-170 anvil rehearsal 414 txs / 429.5M gas, 0 failed
+  (docs/MAINNET_DEPLOY_RUNBOOK.md updated); demo/campaign-data.js re-dump
+  identical.
+- **Flags carried:** campaign-trials §25.7 flags 10-13. Flag 10 asks whether
+  to revert to DSLOW, DLANE, which would be an owner override of §23.2.
+  Flag 12: a W5 probe takes 29.27M gas, within 0.73M of a 30M block. The
+  W5 / W6 daily ghosts are still stale.
