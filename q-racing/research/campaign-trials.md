@@ -1268,3 +1268,61 @@ sim prints them after; the diff normalizes that print order.
 9. **A graduating W5 DLANE probe costs up to 25.6M gas** (9 of 169 W5
    probes over 24M on chain; under a 30M block). Fewer W5 review races is
    the obvious lever; not measured.
+
+## 24. W5 pick-rule correction (lane w5w6-flow-v2, 2026-10-04) — PRE-REGISTRATION
+
+Written and committed BEFORE any run of the corrected pick on calibration
+seeds 24-39, on held-out seeds 700-739, or on chain.
+
+### 24.1 The finding (review of lane w5w6-flow)
+The §22.2 pick rule (committed in 88cc843a before any calibration run) is:
+the highest min-over-lines certification; within 2 buds of it, the higher
+KEEP pass rate; then the fewer median training races. Applied to the §22.4
+W5 table:
+- highest min-over-lines: DSLOW, DLANE (8 / 8 / 8, min 8);
+- within 2 buds of 8 (min >= 6): DSLOW, DLANE (KEEP 54/72 = 75%) and
+  DSLOW, DLANE, DTRIAL (7 / 7 / 6, min 6, KEEP 53/60 = 88%); every other
+  candidate has min <= 5;
+- the higher KEEP pass rate: **DSLOW, DLANE, DTRIAL**.
+
+Raw: scratch `w56/r/g8_w5lane.txt` and `w56/r/g9_w5a.txt`. The lane shipped
+DSLOW, DLANE and recorded no reason; §23.4 did not declare it. It was a
+misapplication of the pre-registered rule (an undeclared deviation). The W6
+pick does follow the rule (harvest 60: KEEP 36/39, beats harvest 100 at
+28/42 and FFIELD + FTRIAL at 14/27).
+
+### 24.2 Remedy (decided now)
+The rule decides. **W5 ships the rule's pick: rungs DSLOW, DLANE, DTRIAL**
+(FlowTracks lessons, seed 0 each; the DTRIAL lesson is the third rung, its
+8-draw probe pool is DTRIAL seeds from 100 and the 16-draw pooled Trial is
+DTRIAL seeds from 1000, every pool tile-distinct from all three rungs).
+Everything else is unchanged from §23.1 (>= 1 delivery per probe race and per
+pooled Trial race, 6 of 8, 44 ticks, sources W1, rehearsal 1 in 8, retain 8).
+This ship decision is fixed before any held-out number of the rule's pick
+exists; it does NOT depend on how the held-out numbers compare with §23.2's.
+If the owner prefers DSLOW, DLANE after seeing both, that is an owner
+override and is recorded as a deviation from §22.2.
+
+### 24.3 Runs and pass/fail (the §22.3 numbers, unchanged)
+1. **Reproduction** (calibration seeds 0-7): re-run `g8_w5lane` and `g9_w5a`
+   with this worktree's engine; the twin is deterministic, so both summary
+   lines must match §22.4 exactly. A mismatch is reported and the §22.4 table
+   corrected.
+2. **Calibration check** of the rule's pick on seeds 24-39 (16 per line), as
+   §22.2 prescribes for the pick. Reported.
+3. **Held-out** PathSim seeds 700-739 per line (the §22.3 population). The
+   same seeds were used for the §23 config; the rule's pick was fixed from
+   calibration data only, so they still confirm it independently. Judged:
+   K1 >= 90% certification per line; K2 >= 90% of KEEP retain(W1) calls pass
+   AND >= 90% of certified buds pass every fresh W1 family; K3 controls
+   certify in <= 1% of attempts per arm pooled over lines (arms: memorizer on
+   rung 1 / rung 2 / rung 3 (the DTRIAL lesson), OFF, BLANK, GEN; 8 buds per
+   line per arm); K4 fresh Trial-family draws reported.
+4. **K5 chain**: CampaignPathSim seed 700 per line, PS_WORLDS = 17 (W1 + W5;
+   W6 is unchanged and was confirmed in §23.3), log-identical to the twin;
+   gas per call < 24M, a call between 24M and 30M declared.
+
+Prediction (from calibration only): certification lower than §23's
+(calibration 20/24 vs 24/24), so K1 may fail on a line; KEEP higher
+(calibration 88% vs 75%) but K2 most likely still fails (< 90%); median
+training races up roughly 3-4x (calibration 3,072 vs 848).
