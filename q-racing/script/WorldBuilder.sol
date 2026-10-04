@@ -974,6 +974,12 @@ library WorldBuilder {
     /// The per-race event minimum (probe races AND pooled Trial races): every
     /// draw carries ONE item, so a race passes only if it delivered it.
     uint16 internal constant W5_MIN_DELIVERIES = 1;
+    /// W5 probe review races (gas lever L3, research/campaign-trials.md §26.8-§26.9):
+    /// 5, not the shared gate's 8. A graduating 3rd-rung probe ran 6 + 8 = 14
+    /// full EVENT_COUNT races, up to 24.6M gas on chain (over the 24M per-call
+    /// budget); 6 + 5 = 11 races. Picked on calibration seeds by the §26.8 rule
+    /// (largest R with every predicted W5 probe <= 23M) and judged on held-out.
+    uint8 internal constant W5_REVIEW_RACES = 5;
 
     /// W5's frozen creator mode: EVENT_COUNT on EV_DELIVER (3), CARRY armed,
     /// deliverReward 40 (CarrySim's DREWARD), individual credit (finding #47),
@@ -1008,6 +1014,7 @@ library WorldBuilder {
         r.world5Id = wc.registerWorldMode(rungs, trial[0], false, 10, 100, W5_MAX_TICKS, w5Mode());
         WorldCampaign.Gate memory g = gate();
         g.probeMultBps = W5_MIN_DELIVERIES;
+        g.reviewRaces = W5_REVIEW_RACES;
         wc.setCurriculum(r.world5Id, pools, new uint64[](0), g);
         wc.setTrialPool(r.world5Id, trial, W5_MIN_DELIVERIES, W5_TRIAL_NEED);
     }
