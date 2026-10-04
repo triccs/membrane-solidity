@@ -1355,3 +1355,74 @@ scenarios byte-exact; world maze 792 candidates byte-exact; no engine
 change). `node test/demo-fielding.js`, `node test/demo-wager.js`. Sims:
 CampaignPathSim PS_ROOT 1/2 (12 foal-rooted W1 paths, 747/747 lines equal
 to the twin).
+
+## 2026-10-04 — integration: verb-learning + w5w6-flow + audit-fixes
+
+Merged into claude/nice-fermat-qh18kf (merge commits, in this order) on top
+of e85866ac. That base already held the wager-economics and ig-community-gate
+merges; the lanes were cut from d42e511c, except audit-fixes (e85866ac).
+- **verb-learning** (§22): conflict only in this file.
+- **w5w6-flow**: both lanes had written a campaign-trials "§22". The W5 / W6
+  sections are now §23 (pre-registration) and §24 (results), and every
+  reference the lane added to its own sections (docs and code comments) was
+  renumbered. The lane's commit messages still say s22 / s23.
+- **audit-fixes**: the CampaignPathSim header (PS_WORLDS W5 / W6 bits and
+  PS_ROOT foals) and campaign-launch-runbook.md conflicted. The runbook takes
+  the audit lane's rewritten deploy sequence, with the W5 / W6 flow
+  registration and a stale-ghost warning added at step 4.
+
+**Breakage that merged cleanly but was wrong** (commit "fix(qracing):
+integration ..."):
+- `ContentBuilder.buildFarm(tm, wc, x)`: w5w6-flow changed `x` from the
+  Trial bar (10) to the W1 world id (W6 `setSources` + retention).
+  test/StackHarness.sol (audit) and test/WagerHouseEdgeSim.t.sol (wager lane)
+  still passed `FARM_TRIAL_BAR_X10`. That compiles, but it gives W6 the
+  sources mask of world 10, so no W1 bud could branch in. Both now pass
+  `r.world1Id`.
+- test/fixtures/wager-parity.json: the W5 / W6 rows predicted the pre-flow
+  daily families. On the merged chain the old fixture fails 66 / 72. It was
+  regenerated (scripts/wager-parity-fixture.js; W6 mode = the new farmMode,
+  harness daily ticks 44 / 44; the W1-W4 rows come out identical) and now
+  passes 72 / 72 (WagerHouseEdgeSim, sims).
+- FamilyTracks (IG lane) labelled families 5 / 6 "lane ladder" / "field".
+  Kind 0 is now the flow DTRIAL / FTRIAL daily family. The families also take
+  the W5 / W6 flow kinds 22-24 / 25-26 (FlowTracks.tiles), mirrored in
+  demo/net-campaign.js and listed in ui/campaign.js. Test:
+  CommunityGate.test_family_w5_w6_flow_kinds.
+- design-vs-implementation.md item 2 (EVENT_COUNT worlds ungated) is marked
+  RESOLVED, along with its table rows.
+
+**w5w6 flag 7 closed** (campaign-trials.md §24.6): the learner change acts
+only on kind-3 cars under a brain-spec mask (W3 / W4). On the merged tree,
+CampaignPathSim W1 -> W5 / W6 (seed 700, all three lines) gives 1,103 / 1,103
+log lines identical to the lane's chain logs, with gas within 4 per call.
+
+**Verified on the merged tree:**
+- Default suite in 22 sparse groups: 80 suites, 527 tests passed, 0 failed.
+- DemoParity 9, then `node test/demo-parity.js`: all 8 scenarios byte-exact,
+  world maze 792 candidates byte-exact.
+- `node test/demo-wager.js` and `node test/demo-fielding.js` pass.
+- Sims (FOUNDRY_PROFILE=sims): WagerHouseEdgeSim 2 / 2 (A1, 72 / 72
+  parity) and CampaignPathSim (above) were run; the other 46 *Sim.t.sol
+  compile (`forge build` by path, 16 groups).
+- Sizes: every contract is under 24,576 B. Tightest are PocketGP 24,164,
+  WorldCampaign 24,125, WagerEscrow 24,089 and QRulesV1 24,086; FamilyTracks
+  is 13,251 and WorldFamilyGen (library) 21,417.
+- EIP-170 anvil rehearsal (30M blocks, stub CDT / USDC) of DeployMainnet +
+  RegisterWorlds (`--gas-estimate-multiplier 115`) + RegisterStarters +
+  RegisterDailies: 405 txs, 416,666,265 gas, none failed. The largest tx is
+  still W2 setTrialPool at 22.4M. Wiring holds (`gate() == fieldGate`, W5 / W6
+  sources = W1 with retention 1 in 8, a daily ghost and 40 BYTES on W1-W6).
+  The new numbers are in docs/MAINNET_DEPLOY_RUNBOOK.md §1.
+- demo/campaign-data.js re-dumped from that chain: the content is unchanged
+  (only the date line differed), so the file was not touched.
+
+**Flags carried forward:**
+- W5 / W6 daily ghosts (and their wager rates) are pre-flow; RegisterDailies
+  still imports them, so re-pick them before go-live.
+- W6 certification is 55 / 65 / 15% and W1 retention is short of 90%
+  (§24.5).
+- W3 line 0 is at 87% and W4 is unchanged (§22.12).
+- verb-learning flag 3 ("W5 balanced lesson coverage hole") referred to the
+  pre-flow W5. The flow W5 certifies 95-100% per line (§24.2), so it is
+  superseded.

@@ -14,6 +14,14 @@ draws; (3) finish W2; (4) promote NN buds into W3/W4; (5) UI guide.
 
 ## 0. Results at a glance
 
+> **2026-10-03 (W5 / W6 flow lane, §23-§24):** W5 Delivery and W6 Farm are
+> rebuilt on the W1 flow convention (FlowTracks lessons, pooled EVENT_COUNT
+> Trials) with W1 lineage retention armed. Held-out (seeds 700-739): W5
+> certifies 97.5 / 100 / 95% per line; W6 55 / 65 / 15% (K1 fails); W1 is kept
+> in 60-84% (W5) / 33-87% (W6) of KEEP calls (K2 fails; was 18% / 2%). Merged
+> with the verb-learning lane 2026-10-04 (§24.6): W5 / W6 carry no brain spec,
+> so the learner change does not touch them.
+>
 > **2026-10-03 (verb-learning lane, §22):** the masked JUMP step now trains
 > toward max(TD target, realised return) — its bootstrap read the frozen
 > heads at an aliased landing cell. W3 certifies 87 / 100 / 95% on a fresh
@@ -1689,10 +1697,46 @@ sim prints them after; the diff normalizes that print order.
    now draw the flow Trial families (44 ticks); `script/data/daily-ghosts.json`
    W5 / W6 ghosts were picked on the old ladder / field families.
 7. **Interaction with the verb-learning lane's learner fix**: re-measure
-   after merge.
+   after merge. **Closed 2026-10-04 (§24.6): no change, log-identical on
+   chain.**
 8. **Negative results documented** (§23.4): W6 west / north / south /
    goo-backed / loop pockets, on-route plots, EVENT_COUNT PARK, anchor mask,
    W1-mode rehearsal, the W1 refresher.
 9. **A graduating W5 DLANE probe costs up to 25.6M gas** (9 of 169 W5
    probes over 24M on chain; under a 30M block). Fewer W5 review races is
    the obvious lever; not measured.
+
+### 24.6 Integration with the verb-learning and audit-fixes lanes (2026-10-04)
+
+The three 2026-10-03 lanes were merged into claude/nice-fermat-qh18kf in the
+order verb-learning, w5w6-flow, audit-fixes. Both of the first two lanes had
+written a "§22"; the verb-learning lane keeps §22 and this lane's sections are
+renumbered §23 (pre-registration) and §24 (results). Only the numbers
+changed, and every reference this lane made to its own sections was
+renumbered with them. The lane's commit messages still say s22 / s23.
+
+**Flag 7 (re-measure after the learner fix): closed, no change.** The
+learner change (§22.11) acts only on kind-3 cars under a nonzero
+`nnTrainMask`, which only `setBrainSpec` sets (W3 / W4). W5 / W6 buds branch
+in from W1 buds (kind 2) and the worlds carry no brain spec, so their
+training path is untouched by construction. On chain, CampaignPathSim
+W1 -> W5 / W6 (PS_WORLDS 49, seed 700, all three lines) on the merged tree
+reproduces this lane's §24.3 chain logs line for line: 414 / 380 / 309
+PROBE / RETAIN / LIFE / KEEP / TRIAL / DONE lines, 0 different once the gas
+column is set aside. Gas moved by at most 4 per call (the merged bytecode
+layout); the W5 probe maximum is still 25,639,079.
+
+Integration fixes that touch this lane's content:
+- test/StackHarness.sol (audit-fixes) and test/WagerHouseEdgeSim.t.sol
+  (wager-economics) still passed the old `buildFarm` third argument (the bar,
+  10) where the W1 world id now goes. They now pass `r.world1Id`.
+- test/fixtures/wager-parity.json: the W5 / W6 daily-wager rows were
+  regenerated on the flow daily families (DailySpecs 44 / 44 ticks, W6 mode
+  ripen 1, harvest 60). The W1-W4 rows come out identical. The W5 / W6
+  bettor brains and ghosts are still pre-flow populations (flag 6), and so
+  are the W5 / W6 rates in script/data/wager-rates.json, which
+  research/wager-house-edge.md measured on the old families.
+- FamilyTracks: DELIVERY / FARM also take the flow kinds DSLOW / DLANE /
+  DTRIAL and FFIELD / FTRIAL, so a community world can use the W5 / W6
+  lessons tile for tile. Kind 0 (the daily family) now draws DTRIAL /
+  FTRIAL through WorldFamilyGen.

@@ -119,17 +119,22 @@ forge script script/DeployMainnet.s.sol \
 (`--account`, `--ledger`, `--trezor`, or `--private-key` all work — whatever makes
 the OWNER key the sender.)
 
-### Gas and cost (broadcast receipts, 2026-10-03)
+### Gas and cost (broadcast receipts, 2026-10-04 integration rehearsal)
 
 | Script | Txs | Gas | Largest tx | @0.2 gwei | @0.5 gwei | @2 gwei |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| DeployMainnet | 94 | 98,304,538 | 7,844,469 (QRaceEngine CREATE) | 0.019661 ETH $47.78 | 0.049152 ETH $119.44 | 0.196609 ETH $477.76 |
-| RegisterWorlds | 260 | 275,162,794 | 22,409,826 (W2 setTrialPool) | 0.055033 ETH $133.73 | 0.137581 ETH $334.32 | 0.550326 ETH $1,337.29 |
+| DeployMainnet | 94 | 100,076,534 | 7,844,385 (QRaceEngine CREATE) | 0.020015 ETH $48.64 | 0.050038 ETH $121.59 | 0.200153 ETH $486.37 |
+| RegisterWorlds | 266 | 289,910,355 | 22,409,896 (W2 setTrialPool) | 0.057982 ETH $140.90 | 0.144955 ETH $352.24 | 0.579821 ETH $1,408.96 |
 | RegisterStarters | 10 | 8,293,980 | 2,202,455 | 0.001659 ETH $4.03 | 0.004147 ETH $10.08 | 0.016588 ETH $40.31 |
-| RegisterDailies | 35 | 18,406,508 | 2,397,968 | 0.003681 ETH $8.95 | 0.009203 ETH $22.36 | 0.036813 ETH $89.46 |
-| **Total** | **399** | **400,167,820** | | **0.080034 ETH $194.48** | **0.200084 ETH $486.20** | **0.800336 ETH $1,944.82** |
+| RegisterDailies | 35 | 18,385,396 | 2,397,968 | 0.003677 ETH $8.94 | 0.009193 ETH $22.34 | 0.036771 ETH $89.35 |
+| **Total** | **405** | **416,666,265** | | **0.083333 ETH $202.50** | **0.208333 ETH $506.25** | **0.833333 ETH $2,025.00** |
 
-(Arithmetic: `gas * gwei * 1e-9` ETH, `* 2430` USD.) Fund the deployer with at
+(Arithmetic: `gas * gwei * 1e-9` ETH, `* 2430` USD.) Re-measured 2026-10-04 on the
+merged tree (verb-learning + W5 / W6 flow + audit fixes): RegisterWorlds grew
+by 6 txs / 14.7M gas (the W5 / W6 flow lessons, probe pools and pooled Trials;
+W5 setCurriculum 1.39M + setTrialPool 1.66M, W6 0.71M + 1.38M), FamilyTracks'
+CREATE by 0.45M (it inlines the W5 / W6 FlowTracks kinds), WorldFamilyGen's by
+1.28M. Fund the deployer with at
 least this plus headroom. Rival training is separate and much larger (§2).
 
 **30M-gas chains: run RegisterWorlds with `--gas-estimate-multiplier 115`.**
@@ -141,31 +146,31 @@ is 29.0M. The script is NOT idempotent after a partial run (the gated-world
 setters are SET-ONCE): if it stops part-way on a real chain, the worlds it
 registered must be abandoned (new world ids) — rehearse first.
 
-DeployMainnet breakdown: libraries 18,256,362 (QRulesV1 5,238,092; QRaceRunner
-4,293,104; WorldFamilyGen 3,415,673; BrainLearner 2,414,910; QRaceCkpt 999,161;
-QRulesV1Duel 973,444; CurriculumLib 921,978) + contract CREATEs 68,787,562 +
+DeployMainnet breakdown: libraries 19,583,152 (QRulesV1 5,271,906; WorldFamilyGen
+4,694,263; QRaceRunner 4,293,068; BrainLearner 2,429,320; QRaceCkpt 999,161;
+QRulesV1Duel 973,444; CurriculumLib 921,990) + contract CREATEs 69,232,768 +
 wiring / track / tier calls 11,260,614.
 
 | Contract CREATE | Gas |
 | --- | ---: |
 | TrackManager | 1,673,154 |
-| QRaceEngine (+ creates BrainStore) | 7,844,469 |
+| QRaceEngine (+ creates BrainStore) | 7,844,385 |
 | Treasury | 867,652 |
 | PocketGP | 5,690,429 |
 | Bytes | 456,503 |
-| PetNFT | 650,240 |
-| WorldCampaign | 5,299,367 |
+| PetNFT | 650,252 |
+| WorldCampaign | 5,290,645 |
 | MirrorChapter | 1,611,022 |
 | WorldLoops | 3,944,919 |
 | PetLens | 1,018,226 |
-| Standings | 508,585 |
+| Standings | 508,597 |
 | DailyMaze | 1,687,477 |
 | Workshop | 2,567,800 |
 | WorldRegistry | 4,349,545 |
 | Wagers | 2,183,808 |
 | GhostPack | 1,156,175 |
 | Tournament | 1,586,604 |
-| Breeding | 850,452 |
+| Breeding | 850,440 |
 | Genesis | 562,523 |
 | CommunityCampaign | 4,878,028 |
 | FieldGate | 403,617 |
@@ -173,21 +178,24 @@ wiring / track / tier calls 11,260,614.
 | InvertedGhost | 3,638,876 |
 | CommunityLoops | 4,875,467 |
 | WorldDailyMaze | 2,714,389 |
-| FamilyTracks | 2,466,059 |
-| **CREATE subtotal** | **68,787,562** |
+| FamilyTracks | 2,920,059 |
+| **CREATE subtotal** | **69,232,768** |
 
 ### Runtime sizes (deployed code on the rehearsal chain; EIP-170 limit 24,576)
 
-Tightest: **WorldCampaign 24,165 (411 B headroom), PocketGP 24,164 (412),
-WagerEscrow 24,089 (487)**, QRulesV1 23,930 (646), BrainStore 23,510 (1,066),
-CommunityCampaign 22,223, CommunityLoops 22,206, WorldRegistry 19,869,
-QRaceRunner 19,570, WorldLoops 17,903, InvertedGhost 16,472, WorldFamilyGen
-(library) 15,518, WorldDailyMaze 12,197, Workshop 11,617, QRaceEngine 11,466,
-FamilyTracks 11,152, BrainLearner 10,906, Wagers 9,754, TrackManager 7,389,
-DailyMaze 7,447, MirrorChapter 7,101, Tournament 6,981, GhostPack 4,579,
-QRaceCkpt 4,368, QRulesV1Duel 4,247, PetLens 4,231, Treasury 3,764, Breeding
-3,672, PetNFT 2,754, Genesis 2,201, Standings 2,003, Bytes 1,861, FieldGate
-1,609. Every contract fits; the anvil enforced the limit on every CREATE.
+Tightest: **PocketGP 24,164 (412 B headroom), WorldCampaign 24,125 (451),
+WagerEscrow 24,089 (487), QRulesV1 24,086 (490)**, BrainStore 23,510 (1,066),
+CommunityCampaign 22,223, CommunityLoops 22,206, WorldFamilyGen (library)
+21,417, WorldRegistry 19,869, QRaceRunner 19,570, WorldLoops 17,903,
+InvertedGhost 16,472, FamilyTracks 13,251, WorldDailyMaze 12,197, Workshop
+11,617, QRaceEngine 11,466, BrainLearner 10,974, Wagers 9,754, DailyMaze
+7,447, TrackManager 7,389, MirrorChapter 7,101, Tournament 6,981, GhostPack
+4,579, QRaceCkpt 4,368, QRulesV1Duel 4,247, PetLens 4,231, CurriculumLib
+4,012, Treasury 3,764, Breeding 3,672, PetNFT 2,754, Genesis 2,201, Standings
+2,003, Bytes 1,861, FieldGate 1,609 (2026-10-04 rehearsal of the merged tree:
+QRulesV1 +156 for HARVEST WORK DONE, WorldCampaign -40, BrainLearner +68 for
+the verb-learning return pass, WorldFamilyGen +5,899 and FamilyTracks +2,099
+for the W5 / W6 flow kinds). Every contract fits; the anvil enforced the limit on every CREATE.
 
 ### Local rehearsal (reproduce every number above)
 
@@ -301,8 +309,10 @@ trained tabular rivals — measure first (owner flag).
 
 1. **`RegisterWorlds.s.sol`** — env `TRACK_MANAGER`, `WORLD_CAMPAIGN`,
    `WAGER_ESCROW` (+ optional `WORLD_LOOPS`; `MIRROR_CHAPTER` is accepted and
-   ignored). Gated W1-W5, the three 8-pet venue presets, W6 Farm.
-   **`--gas-estimate-multiplier 115`** on a 30M-gas chain (§1).
+   ignored). Gated W1-W5, the three 8-pet venue presets, W6 Farm (W5 / W6 on
+   the W1 flow convention since 2026-10-03: FlowTracks lessons, pooled
+   EVENT_COUNT Trials, W1 sources + retention; research/campaign-trials.md
+   §23-§24). **`--gas-estimate-multiplier 115`** on a 30M-gas chain (§1).
 2. **`RegisterStarters.s.sol`** — env `ENGINE`, `GENESIS`. Imports the three
    NN founder lines from `script/data/genesis-stars.json` (setBrainKind +
    setNNBrainWeights into 0x57A00001..3) and points Genesis at them.
@@ -316,7 +326,11 @@ trained tabular rivals — measure first (owner flag).
    re-import). OWNER FLAG: 40 BYTES is the uncalibrated default; the
    trial-track wager is the largest measured leak
    (research/wager-house-edge.md §4) — `TRIAL_WAGERS=false` registers the
-   daily wager only.
+   daily wager only. OWNER FLAG (2026-10-04 integration): the W5 / W6 daily
+   ghosts in daily-ghosts.json were picked on the pre-flow W5 / W6 daily
+   families; the families are now the flow DTRIAL / FTRIAL draws (44 ticks).
+   Re-pick them (research/campaign-trials.md §24.5 flag 6) and re-run this
+   step (it overwrites) before go-live.
 4. `scripts/train-rivals.sh` (§2).
 5. `DailyMaze.rollDailyMaze()` once (permissionless; the first caller each day
    pays the maze generation), and `worldLoops.rollDaily(w)` for W1-W6 if you
