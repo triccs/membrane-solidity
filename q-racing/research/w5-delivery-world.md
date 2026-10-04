@@ -382,3 +382,31 @@ sides. The Trial unlocks only after every rung graduates.
   certification fell to 8/24 on calibration, and prior-mode rehearsal did
   not help. Retention is therefore not armed. The cost is that only 9 of 50
   certified W5 buds still pass every fresh W1 family (owner flag).
+
+## (h) 2026-10-03 REBUILT ON THE W1 FLOW CONVENTION, W1 retention armed
+
+Full protocol, pre-registration and results: research/campaign-trials.md
+§23 / §24. Owner ruling: build on each world; pets must keep W1.
+
+- **Content.** The lane ladders are gone from the campaign. Rungs are two
+  FlowTracks lessons on the W1 flow convention (down / east): DSLOW (the item
+  and the deposit each on the head of a fast / road junction's SLOW lane)
+  then DLANE (either lane). The Trial is a pooled EVENT_COUNT Trial (new
+  mechanism: `setTrialPool` on an EVENT_COUNT world, `multBps` = the per-race
+  minimum): 16 DTRIAL draws (an item junction, a deposit junction, one unlit
+  W1 junction, 1-2 jogs), >= 1 delivery in 6 of 8. Probes: the shared gate
+  (6 races on the rung's 8-draw fresh pool + 8 review races), >= 1 delivery
+  per race. 44 ticks, deliverReward 40, individual
+  credit (unchanged). Sources W1 only; rehearsal 1 in 8, retain 8 W1 draws.
+- **Held-out (seeds 700-739).** Certification 97.5 / 100 / 94.9% per line
+  (K1 PASS). W1 kept: KEEP retain(W1) 80 / 84 / 60%, every fresh W1 family
+  69 / 83 / 43% (K2 FAIL; was 18% before). Fresh Trial-family draws: median
+  16 / 16 per line. Controls: one DSLOW driller of 24 certifies (3.6% of
+  attempts, K3 FAIL by the letter); OFF / BLANK / GEN 0.
+- **Why flow.** With the ladders and retention armed, lives failed rung
+  graduation and retain(W1) failed on the first W1 draw (§23.1). The flow
+  lessons put the item / deposit on the head of a junction lane, a cell W1
+  already reads; the carry skill becomes "take the lit lane".
+- **Dailies.** Family 5 draws the DTRIAL family (44 ticks). The W5 daily
+  ghost in script/data/daily-ghosts.json was picked on the ladder family and
+  must be re-picked (owner flag).

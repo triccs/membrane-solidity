@@ -1270,3 +1270,32 @@ seeds 0-39, confirmed on held-out 300-339 and a fresh population 600-639.
   values); memorizers certify more (verb generalists).
 - Twin tooling: scratch `vl/` (lib.js + `eng/var.js` knob engine,
   exp.js / classify.js / cross.js / cmpchain.js).
+
+## 2026-10-03 lane w5w6-flow: W5 / W6 on the W1 flow convention (campaign-trials.md §23-§24)
+
+- **W5.** FlowTracks DSLOW + DLANE lessons (kinds 22 / 23), pooled DTRIAL
+  Trial (kind 24, >= 1 delivery in 6 of 8), probes >= 1 delivery. W1 sources,
+  retention 1 in 8 + 8 retain draws.
+- **W6.** FlowTracks FFIELD lesson "fe5" (kind 25), pooled FTRIAL Trial "ft6"
+  (kind 26, >= 2 harvests in 6 of 8), probes >= 2 harvests; ripen 1,
+  harvest 60, 44 ticks. W1 sources, retention armed.
+- **Mechanism.** `WorldCampaign.setTrialPool` takes EVENT_COUNT worlds
+  (`multBps` = the per-race minimum). WorldCampaign 24,125 B.
+- **Engine.** HARVEST WORK DONE (`QRulesV1.fieldDone`): an EVENT_COUNT car
+  that empties the field is done. Mirrored in demo/engine.js; DemoParity 8/8
+  byte-exact + world maze.
+- **Dailies.** WorldFamilyGen families 5 / 6 = FlowTracks DTRIAL / FTRIAL;
+  DailySpecs ticks 44 / 44. The demo mirror (`workProgram`, `flowPaint`
+  textures >= 20) matches the twin generator on 3,000 draws per kind, and
+  FlowTracks.t.sol pins the Solidity generator to the twin
+  (`test_twin_hashes_2026_10_03`).
+- **UI / demo.** ui/campaign.js words EVENT_COUNT bars ("with >= 2
+  harvests"); demo/net-campaign.js scores a pooled EVENT_COUNT Trial.
+  demo/campaign-data.js regenerated from a private anvil deploy.
+- **Chain.** CampaignPathSim W1 -> W5 / W6 (seed 700, every line) is
+  log-identical to the twin. A graduating W5 DLANE probe costs up to 25.6M
+  gas (over the 24M budget, under a 30M block).
+- **Flags.** W6 certification 15-65% per line on held-out; W1 kept short of
+  90% on both worlds; one W5 single-lesson driller certifies; the W5 probe
+  gas; W5 / W6 daily ghosts must be re-picked; re-measure after the
+  verb-learning lane's learner fix merges.

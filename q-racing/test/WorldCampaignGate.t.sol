@@ -161,16 +161,17 @@ contract WorldCampaignGateTest is Test {
         wc.setTrialPool(r.world1Id, new uint256[](1), 13_000, 7);
         vm.expectRevert(WorldCampaign.AlreadySet.selector);
         wc.setBrainSpec(r.world3Id, 3, 0x100);
-        // a pool per rung (W5 has 5 rungs); EVENT_COUNT worlds take the gate
-        // (test_event_count_gate) but never a finish-time pooled Trial
+        // a pool per rung (W5 has 2 rungs); EVENT_COUNT worlds take the gate
+        // (test_event_count_gate) and, since 2026-10-03, a POOLED event Trial
+        // (test_event_count_trial_pool) — W5's is set once, at build
         uint256[][] memory p5 = new uint256[][](3);
         for (uint256 i; i < 3; i++) p5[i] = new uint256[](1);
         vm.expectRevert(WorldCampaign.BadWorld.selector);
         wc.setCurriculum(w5, p5, new uint64[](0), WorldBuilder.gate());
         uint256[] memory one5 = new uint256[](1);
         one5[0] = r.w1Rungs[1];
-        vm.expectRevert(WorldCampaign.BadWorld.selector);
-        wc.setTrialPool(w5, one5, 13_000, 7);
+        vm.expectRevert(WorldCampaign.AlreadySet.selector);
+        wc.setTrialPool(w5, one5, 1, 6);
         // non-owner
         vm.prank(address(0xBEEF));
         vm.expectRevert(WorldCampaign.NotOwner.selector);
@@ -376,6 +377,33 @@ contract WorldCampaignGateTest is Test {
         }
         assertEq(passed, all && st.length == g.probeRaces, "passes iff every race delivered");
         wc.train(w5, 0, 0, 16); // the probe re-opened training
+    }
+
+    /// The POOLED EVENT_COUNT Trial (2026-10-03, W5 / W6 on the flow convention,
+    /// research/campaign-trials.md s23): setTrialPool on an EVENT_COUNT world takes
+    /// the per-race MINIMUM event count (refusing 0), packs the draws without an
+    /// optimal time, and a Trial race counts toward `need` iff it scored >= the
+    /// minimum.
+    function test_event_count_trial_pool() public {
+        (uint256[] memory rungs,,,,,,) = wc.worldInfo(r.world5Id);
+        uint256[] memory tp = wc.trialPoolOf(r.world5Id);
+        assertEq(tp.length, 16);
+        assertEq(tp[0] & 0xFFFF, 0, "event Trial pools carry no optimal time");
+        // a legacy (ungated, rootable) EVENT_COUNT twin: its Trial is open
+        uint32 w = wc.registerWorldMode(rungs, tp[0] >> 16, true, 10, 100, 44, wc.worldMode(r.world5Id));
+        uint256[] memory draws = new uint256[](4);
+        for (uint256 k; k < 4; k++) draws[k] = tp[k] >> 16;
+        vm.expectRevert(WorldCampaign.BadWorld.selector);
+        wc.setTrialPool(w, draws, 0, 6); // a minimum of 0 events is refused
+        wc.setTrialPool(w, draws, 1, 1);
+        (, uint256 len, uint16 mult, uint8 need,,) = wc.gateInfo(w);
+        assertEq(len, 4);
+        assertEq(mult, 1);
+        assertEq(need, 1);
+        wc.budFromPet(w, 0, pet, 3);
+        (uint32 meanX10, bool cert) = wc.trial(w, 0);
+        // need 1, one item a draw: certified iff some race delivered it
+        assertEq(cert, meanX10 > 0, "pooled event verdict");
     }
 
     /// Skill stacking guard: a world can restrict which certified worlds may

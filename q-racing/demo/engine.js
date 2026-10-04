@@ -1540,6 +1540,12 @@ const QRACE_CHAIN = (() => {
       const tn = s.trk.tiles.length;
       return s.itemPresent.length > tn ? ci * tn : 0;
     }
+    /** QRulesV1.fieldDone (2026-10-03): every plot of the (shared) field harvested */
+    function fieldDone(s) {
+      const tn = s.trk.tiles.length;
+      for (let c = 0; c < tn; c++) if (TT.isPlot(s.trk.tiles[c]) && s.plotState[c] !== P_HARVESTED) return false;
+      return true;
+    }
     /** QRulesV1.itemsLeft: un-picked items in car ci's layer */
     function itemsLeft(s, ci) {
       const tn = s.trk.tiles.length, off = itemLayer(s, ci);
@@ -2150,6 +2156,8 @@ const QRACE_CHAIN = (() => {
               car.harvested = true; car.harvests = (car.harvests + 1) & 0xFFFF;
               if (s.crateIntact.length === 0) car.crateSmash = true;
               if (s.harvestPerTick.length !== 0) s.harvestPerTick[s.tick]++;
+              // HARVEST WORK DONE (QRulesV1, 2026-10-03): an EVENT_COUNT car that empties the field is done
+              if (s.mode.winCondition === WIN_EVENT_COUNT && fieldDone(s)) car.finished = true;
             }
           }
         }
@@ -2471,7 +2479,7 @@ const QRACE_CHAIN = (() => {
       while (s.tick < s.cfg.maxTicks) {
         let allDone = true;
         for (let i = 0; i < n; i++) if (!s.cars[i].finished && !(elim && s.cars[i].dmOut)) { allDone = false; break; }
-        if (allDone) break;   // EVENT_COUNT: only CARRY WORK DONE finishes a car
+        if (allDone) break;   // EVENT_COUNT: only WORK DONE (carry / harvest, 2026-10-03) finishes a car
         simulateTick(s);
         s.tick++;
         writeSnapshot(s);
@@ -2926,14 +2934,13 @@ const WORLD_MAZE = (() => {
     const pre = enc.encode('wfam');
     const hb = C.keccak256(Uint8Array.from([...pre, family & 255, (seed >>> 24) & 255, (seed >>> 16) & 255, (seed >>> 8) & 255, seed & 255]));
     let R = 0n; for (const b of hb) R = (R << 8n) | BigInt(b);
-    const bits = (sh, mod) => Number((R >> BigInt(sh)) % BigInt(mod));
     let g;
     if (family === 1) g = flowTiles(FLOW.TRIAL, R);
     else if (family === 2) g = flowTiles(FLOW.STRIAL, R);    // W2 speed Trial family (2026-10-02)
     else if (family === 3) g = flowTiles(FLOW.HTRIAL2, R);   // W3 v2
     else if (family === 4) g = flowTiles(FLOW.CTRIAL2, R);   // W4 v2
-    else if (family === 5) g = famDelivery(bits);
-    else if (family === 6) g = famFarm(bits);
+    else if (family === 5) g = flowTiles(FLOW.DTRIAL, R);   // W5 flow carry Trial family (2026-10-03)
+    else if (family === 6) g = flowTiles(FLOW.FTRIAL, R);   // W6 flow farm Trial family (2026-10-03)
     else return { tiles: new Uint8Array(0), w: 0, h: 0, ok: false };
     g.ok = true;
     return g;
@@ -2951,9 +2958,12 @@ const WORLD_MAZE = (() => {
   // ---- FlowTracks (script/FlowTracks.sol) byte-exact port: program() + paint()
   const FLOW = { TURNS: 0, J1: 1, J3: 2, GOO: 3, TRIAL: 4, HJ1: 5, HJ2: 6, HTRIAL: 7, CJ1: 8, CW: 9, CTRIAL: 10,
     // 2026-10-02: W2 speed, W3 / W4 v2 verb families (FlowTracks._program2)
-    SBOOST: 11, SSLICK: 12, STRIAL: 13, HRUN: 14, HJUNC: 15, HJOG: 16, HTRIAL2: 17, CRUN: 18, CJUNC: 19, CJOG: 20, CTRIAL2: 21 };
+    SBOOST: 11, SSLICK: 12, STRIAL: 13, HRUN: 14, HJUNC: 15, HJOG: 16, HTRIAL2: 17, CRUN: 18, CJUNC: 19, CJOG: 20, CTRIAL2: 21,
+    // 2026-10-03: W5 carry / W6 field on the flow convention (FlowTracks._workProgram)
+    DSLOW: 22, DLANE: 23, DTRIAL: 24, FFIELD: 25, FTRIAL: 26 };
   const FLOW_NAMES = ['turns', 'j1', 'j3', 'goo', 'trial', 'hj1', 'hj2', 'htrial', 'cj1', 'cw', 'ctrial',
-    'sboost', 'sslick', 'strial', 'hrun', 'hjunc', 'hjog', 'htrial2', 'crun', 'cjunc', 'cjog', 'ctrial2'];
+    'sboost', 'sslick', 'strial', 'hrun', 'hjunc', 'hjog', 'htrial2', 'crun', 'cjunc', 'cjog', 'ctrial2',
+    'dslow', 'dlane', 'dtrial', 'fe5', 'ft6'];
   function flowProgram(kind, seed) {
     const pre = enc.encode('w1flow.' + FLOW_NAMES[kind]);
     const sb = []; let sv = BigInt.asUintN(256, BigInt(seed));
@@ -3000,7 +3010,47 @@ const WORLD_MAZE = (() => {
     return p;
   }
   /** FlowTracks._program2 (the 2026-10-02 kinds; the ORDER of takes is the format) */
+  /** FlowTracks._workProgram (2026-10-03: W5 carry; the ORDER of takes is the format) */
+  function workProgram(kind, take, p, push) {
+    const carryJ = (deposit, laneMode) => {
+      const s = 5 + 2 * take(2), f = take(2), onFast = laneMode === 2 ? take(2) : laneMode;
+      push(1, s, f, 20 + (deposit ? 2 : 0) + (onFast === 1 ? 0 : 1));
+    };
+    p.lead = 2 + take(5);
+    if (kind >= FLOW.FFIELD) {   // W6: plot pockets EAST of down runs (op 4)
+      const w1j = () => { const s = 5 + 2 * take(2), f = take(2); push(1, s, f, take(2)); push(3, 1, 0, 0); };
+      const pocketRun = () => { const d = 3 + take(3); push(4, d, 2 + take(d - 2), 0); };
+      w1j();
+      if (kind === FLOW.FFIELD) {
+        if (take(2) === 1) push(2, 2 + take(4), 0, 0);
+        const d = 5 + take(3);
+        push(4, d, 2, 4 + take(d - 4));
+      } else { pocketRun(); push(2, 2 + take(4), 0, 0); pocketRun(); }
+      return p;
+    }
+    if (kind !== FLOW.DTRIAL) {
+      const lane = kind === FLOW.DSLOW ? 0 : 2;   // DLANE: fast or slow head at random
+      carryJ(false, lane);
+      if (take(2) === 0) push(2, 2 + take(4), 0, 0);
+      push(3, 1, 0, 0);
+      carryJ(true, lane);
+      return p;
+    }
+    const nj = 1 + take(2);
+    let jm = 0;
+    for (let i = 0; i < nj; i++) jm |= 1 << (1 + take(2));
+    const wpos = take(3);
+    let deposit = false;
+    for (let j = 0; j < 3; j++) {
+      if ((jm >> j) & 1) { push(2, 2 + take(4), 0, 0); push(3, 1, 0, 0); }
+      else if (j > 0) push(3, 1, 0, 0);
+      if (j === wpos) { const tex = take(2), s = 5 + 2 * take(3); push(1, s, take(2), tex); }
+      else { carryJ(deposit, 2); deposit = true; }
+    }
+    return p;
+  }
   function flowProgram2(kind, take, p, push) {
+    if (kind >= FLOW.DSLOW) return workProgram(kind, take, p, push);
     const boostStride = () => (take(2) === 1 ? 13 : 7);
     if (kind <= FLOW.STRIAL) {
       if (kind === FLOW.STRIAL) {
@@ -3077,7 +3127,7 @@ const WORLD_MAZE = (() => {
     for (const o of p.ops) {
       if (o.op === 1) { y += o.a; if (c + 1 > maxX) maxX = c + 1; }
       else if (o.op === 2) { c += o.a; y += 2; if (c > maxX) maxX = c; }
-      else y += o.a;
+      else { if (o.op === 4 && o.b && c + 1 > maxX) maxX = c + 1; y += o.a; }
     }
     const W = maxX + 3, H = y + 3, t = new Uint8Array(W * H).fill(0x01);
     const S_ = (x, yy, b) => { t[yy * W + x] = b; };
@@ -3100,6 +3150,7 @@ const WORLD_MAZE = (() => {
         const mid = R + Math.floor(S / 2);
         if (o.c === 2 || o.c === 4 || o.c === 10) { const ob = o.c === 2 ? 0xE0 : 0xF0; S_(c - 1, mid, ob); S_(c, mid, ob); S_(c + 1, mid, ob); }
         else if (o.c === 3) S_(fx, mid, 0xF0);
+        else if (o.c >= 20) S_(o.c % 2 === 0 ? fx : sx, R, o.c < 22 ? 0x90 : 0xA0);   // W5 carry head (2026-10-03)
         S_(c - 1, R + S - 1, 0x10); S_(c, R + S - 1, 0x10); S_(c + 1, R + S - 1, 0x10);
         y = R + S - 1;
       } else if (o.op === 2) {
@@ -3111,8 +3162,9 @@ const WORLD_MAZE = (() => {
         c += k; y += 2;
       } else {
         for (let d = 1; d <= o.a; d++) S_(c, y + d, 0x10);
-        if (o.b) S_(c, y + o.b, p.obByte);
-        if (o.c) S_(c, y + o.c, p.obByte);
+        const [ox, ob] = o.op === 4 ? [c + 1, 0xD0] : [c, p.obByte];   // op 4: PLOT pockets east of the run
+        if (o.b) S_(ox, y + o.b, ob);
+        if (o.c) S_(ox, y + o.c, ob);
         y += o.a;
       }
     }
@@ -3120,13 +3172,6 @@ const WORLD_MAZE = (() => {
     return { tiles: t, w: W, h: H };
   }
   const flowTiles = (kind, seed) => flowPaint(flowProgram(kind, seed));
-  function famDelivery(bits) {
-    const n = 2 * (2 + bits(216, 2)), S = [], content = [];
-    for (let j = 0; j < n; j++) { S.push(5 + 2 * bits(j * 4, 2)); content.push(j % 2 === 0 ? 0x90 : 0xA0); }
-    const fl = [], of = [];
-    for (let j = 0; j < n; j++) { fl.push(bits(100 + j, 2)); of.push(bits(140 + j, 2)); }
-    return laneLadder(S, fl, content, of);
-  }
   /** WorldFamilyGen.laneLadder (W5 lane ladder; fastLeft / onFast as 0/1 arrays) */
   function laneLadder(S, fastLeft, content, onFast) {
     let h = 4; for (const s of S) h += s + 1;
@@ -3143,16 +3188,6 @@ const WORLD_MAZE = (() => {
     });
     S_(3, R, 0x14);
     return { tiles: t, w: 7, h };
-  }
-  function famFarm(bits) {
-    const w = 11, xl = 1 + bits(216, 3), xr = 7 + bits(224, 3), dl = 3 + bits(232, 3), dr = 3 + bits(240, 3);
-    const h = 3 + Math.max(dl, dr), t = new Uint8Array(w * h).fill(0x11);
-    const S_ = (x, y, b) => { t[y * w + x] = b; };
-    for (let x = 1; x <= 9; x++) S_(x, 1, 0x10);
-    S_(4, 1, 0x18); S_(5, 1, 0x14); S_(6, 1, 0x18);
-    for (let y = 2; y < 2 + dl; y++) S_(xl, y, 0xD0);
-    for (let y = 2; y < 2 + dr; y++) S_(xr, y, 0xD0);
-    return { tiles: t, w, h };
   }
 
   function generate(s, seed) {

@@ -69,10 +69,23 @@ library FlowTracks {
     uint8 internal constant KIND_CJUNC = 19; // 1-2 segments: crate-row junctions / crate runs (down shots)
     uint8 internal constant KIND_CJOG = 20; // lead-in crate + a jog with 1-2 crates (EAST shots)
     uint8 internal constant KIND_CTRIAL2 = 21; // lead-in (+crate) + an east and a down crate segment
+    // ---- 2026-10-03 (owner ruling: build on each world, pets keep W1; research/campaign-trials.md
+    // s23): W5 DELIVERY and W6 FARM on the flow convention. W5: the item / the deposit sits on the
+    // HEAD of one lane of a fast/road junction (textures 20-23); the carry route sense lights only the
+    // live target, so "take the lit lane" is the skill and every choice is a W1 junction choice.
+    // W6: depth-1 PLOT pockets EAST of a down run (OP_RUNE), entered in the flow direction; the only
+    // anti-flow move is the exit from a dead end W1 never shows (ripenTicks 1: tend, step out, the
+    // plot is ripe and lit, step back in, harvest).
+    uint8 internal constant KIND_DSLOW = 22; // lead-in, item on a SLOW lane head, maybe a jog, deposit on a slow lane head
+    uint8 internal constant KIND_DLANE = 23; // the same, each head on the fast or slow lane at random
+    uint8 internal constant KIND_DTRIAL = 24; // lead-in, an item and a deposit junction (random lanes) + one W1 junction, 1-2 jogs
+    uint8 internal constant KIND_FFIELD = 25; // ("fe5") lead-in, a W1 junction, maybe a jog, a run with two east plot pockets
+    uint8 internal constant KIND_FTRIAL = 26; // ("ft6") lead-in, W1 junction, east-pocket run, jog, east-pocket run
 
     uint8 internal constant OP_J = 1;
     uint8 internal constant OP_JOG = 2;
     uint8 internal constant OP_RUN = 3;
+    uint8 internal constant OP_RUNE = 4; // a run (a = d) with PLOT pockets east of rows b and c (0 = none)
 
     uint8 internal constant WALL = 0x01;
     uint8 internal constant ROAD = 0x10;
@@ -83,6 +96,9 @@ library FlowTracks {
     uint8 internal constant HURDLE = 0xE0;
     uint8 internal constant CRATE = 0xF0;
     uint8 internal constant BOOST = 0x30;
+    uint8 internal constant ITEM = 0x90; // TileTable.PICKUP_ITEM
+    uint8 internal constant DEPOT = 0xA0; // TileTable.BELT
+    uint8 internal constant PLOT = 0xD0; // TileTable PLOT
 
     struct Prog {
         uint8 lead;
@@ -117,7 +133,13 @@ library FlowTracks {
         if (kind == KIND_CRUN) return "crun";
         if (kind == KIND_CJUNC) return "cjunc";
         if (kind == KIND_CJOG) return "cjog";
-        return "ctrial2";
+        if (kind == KIND_CTRIAL2) return "ctrial2";
+        if (kind == KIND_DSLOW) return "dslow";
+        if (kind == KIND_DLANE) return "dlane";
+        if (kind == KIND_DTRIAL) return "dtrial";
+        // the W6 families keep their research-harness names (the keccak stream is the format)
+        if (kind == KIND_FFIELD) return "fe5";
+        return "ft6";
     }
 
     function _push(Prog memory p, uint8 op, uint8 a, uint8 b, uint8 c) private pure {
@@ -233,6 +255,7 @@ library FlowTracks {
     /// part of the format.
     function _program2(uint8 kind, Rng memory g) private pure returns (Prog memory p) {
         if (kind <= KIND_STRIAL) return _speedProgram(kind, g);
+        if (kind >= KIND_DSLOW) return _workProgram(kind, g);
         bool hurdle = kind <= KIND_HTRIAL2;
         p.obByte = hurdle ? HURDLE : CRATE;
         uint8 fam = hurdle ? kind - KIND_HRUN : kind - KIND_CRUN; // 0 run, 1 junc, 2 jog, 3 trial
@@ -386,6 +409,81 @@ library FlowTracks {
         }
     }
 
+    // ------------------------------------------------ 2026-10-03 W5 / W6 families
+    /// A CARRY junction: stride 5/7, fast side, then (lane mode 2 = random) whether the content sits on
+    /// the fast lane head; texture 20 + 2 * isDeposit + onSlow (lanes FAST / ROAD).
+    function _carryJ(Prog memory p, Rng memory g, bool deposit, uint256 laneMode) private pure {
+        uint8 s = uint8(5 + 2 * _take(g, 2));
+        uint8 f = uint8(_take(g, 2));
+        uint256 onFast = laneMode == 2 ? _take(g, 2) : laneMode;
+        _push(p, OP_J, s, f, uint8(20 + (deposit ? 2 : 0) + (onFast == 1 ? 0 : 1)));
+    }
+
+    /// W5 / W6 programs (twin: scratch w56/fgen.js w5program / w6program; the ORDER of takes is the format).
+    function _workProgram(uint8 kind, Rng memory g) private pure returns (Prog memory p) {
+        p.lead = uint8(2 + _take(g, 5));
+        if (kind >= KIND_FFIELD) {
+            _w1Junction(p, g);
+            if (kind == KIND_FFIELD) {
+                if (_take(g, 2) == 1) _push(p, OP_JOG, uint8(2 + _take(g, 4)), 0, 0);
+                // a run of 5-7 with east pockets at rows 2 and 4..d-1
+                uint256 d = 5 + _take(g, 3);
+                _push(p, OP_RUNE, uint8(d), 2, uint8(4 + _take(g, d - 4)));
+            } else {
+                _pocketRun(p, g);
+                _push(p, OP_JOG, uint8(2 + _take(g, 4)), 0, 0);
+                _pocketRun(p, g);
+            }
+            return p;
+        }
+        if (kind != KIND_DTRIAL) {
+            uint256 lane = kind == KIND_DSLOW ? 0 : 2; // DLANE: fast or slow head at random
+            _carryJ(p, g, false, lane);
+            if (_take(g, 2) == 0) {
+                _push(p, OP_JOG, uint8(2 + _take(g, 4)), 0, 0);
+            }
+            _push(p, OP_RUN, 1, 0, 0);
+            _carryJ(p, g, true, lane);
+            return p;
+        }
+        uint256 nj = 1 + _take(g, 2);
+        uint256 jm;
+        for (uint256 i; i < nj; i++) jm |= uint256(1) << (1 + _take(g, 2));
+        uint256 wpos = _take(g, 3);
+        bool deposit;
+        for (uint256 j; j < 3; j++) {
+            if ((jm >> j) & 1 == 1) {
+                _push(p, OP_JOG, uint8(2 + _take(g, 4)), 0, 0);
+                _push(p, OP_RUN, 1, 0, 0);
+            } else if (j > 0) {
+                _push(p, OP_RUN, 1, 0, 0);
+            }
+            if (j == wpos) {
+                uint8 tex = uint8(_take(g, 2));
+                uint8 s = uint8(5 + 2 * _take(g, 3));
+                _push(p, OP_J, s, uint8(_take(g, 2)), tex);
+            } else {
+                _carryJ(p, g, deposit, 2);
+                deposit = true;
+            }
+        }
+    }
+
+    /// A W1 junction (stride 5/7, side, texture 0 fast/road or 1 road/goo) + a 1-cell spacer — W6's
+    /// takes order (stride, side, texture; fgen.js J5).
+    function _w1Junction(Prog memory p, Rng memory g) private pure {
+        uint8 s = uint8(5 + 2 * _take(g, 2));
+        uint8 f = uint8(_take(g, 2));
+        _push(p, OP_J, s, f, uint8(_take(g, 2)));
+        _push(p, OP_RUN, 1, 0, 0);
+    }
+
+    /// A run of 3-5 cells with ONE east plot pocket at row 2..d-1 (fgen.js runE).
+    function _pocketRun(Prog memory p, Rng memory g) private pure {
+        uint256 d = 3 + _take(g, 3);
+        _push(p, OP_RUNE, uint8(d), uint8(2 + _take(g, d - 2)), 0);
+    }
+
     /// Extent pass: final cursor row and the widest column the paint touches.
     function _extent(Prog memory p) private pure returns (uint256 maxX, uint256 y) {
         uint256 c;
@@ -405,6 +503,7 @@ library FlowTracks {
                 y += 2;
                 if (c > maxX) maxX = c;
             } else {
+                if (op == OP_RUNE && p.b[i] != 0 && c + 1 > maxX) maxX = c + 1;
                 y += p.a[i];
             }
         }
@@ -449,8 +548,10 @@ library FlowTracks {
                 y += 2;
             } else {
                 for (uint256 d = 1; d <= p.a[i]; d++) _set(t, W, c, y + d, ROAD);
-                if (p.b[i] != 0) _set(t, W, c, y + p.b[i], p.obByte);
-                if (p.c[i] != 0) _set(t, W, c, y + p.c[i], p.obByte);
+                // OP_RUN: obstacles on the run; OP_RUNE: plot pockets east of it
+                (uint256 ox, uint8 ob) = op == OP_RUNE ? (c + 1, PLOT) : (c, p.obByte);
+                if (p.b[i] != 0) _set(t, W, ox, y + p.b[i], ob);
+                if (p.c[i] != 0) _set(t, W, ox, y + p.c[i], ob);
                 y += p.a[i];
             }
         }
@@ -473,6 +574,8 @@ library FlowTracks {
         (uint8 fast, uint8 slow) = tex == 1 || tex == 2 || tex == 10
             ? (ROAD, GOO)
             : tex == 5 ? (BOOST, FAST) : tex == 6 ? (BOOST, ROAD) : tex == 8 ? (FAST, GOO) : (FAST, ROAD);
+        // 20-23 (W5 carry, lanes FAST / ROAD): ITEM (20, 21) or DEPOT (22, 23) on the fast (even) or
+        // slow (odd) lane HEAD — painted after the lanes, below
         uint256 R = y + 1;
         _set(t, W, c, R, ROAD);
         (uint256 fx, uint256 sx) = f == 1 ? (c - 1, c + 1) : (c + 1, c - 1);
@@ -489,6 +592,8 @@ library FlowTracks {
             _set(t, W, c + 1, mid, ob);
         } else if (tex == 3) {
             _set(t, W, fx, mid, CRATE);
+        } else if (tex >= 20) {
+            _set(t, W, tex % 2 == 0 ? fx : sx, R, tex < 22 ? ITEM : DEPOT);
         }
         _set(t, W, c - 1, R + S - 1, ROAD);
         _set(t, W, c, R + S - 1, ROAD);

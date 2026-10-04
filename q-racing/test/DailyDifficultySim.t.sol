@@ -91,7 +91,7 @@ contract DailyDifficultySim is Test {
         dm.setRoller(address(wl), true);
         wl.setDailyMaze(dm);
         r = WorldBuilder.build(tm, wc);
-        farm = ContentBuilder.buildFarm(tm, wc, ContentBuilder.FARM_TRIAL_BAR_X10);
+        farm = ContentBuilder.buildFarm(tm, wc, r.world1Id);
         W = [r.world1Id, r.world2Id, r.world3Id, r.world4Id, r.world5Id, farm.worldId];
         DailySpecs.registerAll(wl, W);
         for (uint256 i; i < 6; i++) {

@@ -132,13 +132,9 @@ library WorldBuilder {
         // opportunity, never a dead end. Trial = "delivery run", FRESH
         // geometry (never a rung) combining a fork-gated item, a second
         // on-line item (no fork), and a fork-gated deposit.
-        uint256 w5R0; // porter corridor (single item + single deposit)
-        uint256 w5R1; // shuttle (CarrySim M-CAR1 port)
-        uint256 w5R2; // fork (item fork then deposit fork)
-        uint256 w5Trial; // delivery run — Trial, never a rung
-        uint32 world5Id; // "Delivery" — not rootable; rungs R0 + w5Lane[0..3], Trial = lane ladder (2026-09-30, dailies-difficulty.md §5.2), bar 14 (NN #32 grind)
-        uint256[4] w5Lane; // 2026-09-30 NN curriculum: the four lane-ladder rungs
-        uint256 w5TrialV0; // the pre-2026-09-30 "delivery run" Trial (built, no longer registered)
+        uint256[2] w5Rungs; // 2026-10-03 W5 on the flow convention: DSLOW then DLANE carry lessons (FlowTracks)
+        uint256 w5TrialDraws; // pooled W5 Trial size (FlowTracks KIND_DTRIAL draws no rung has)
+        uint32 world5Id; // "Delivery" — not rootable; EVENT_COUNT / EV_DELIVER, pooled Trial, lineage retention armed
     }
 
     // ------------------------------------------------------- track builders
@@ -894,17 +890,25 @@ library WorldBuilder {
     /// draws (MEASURED on chain, §10); no lineage rehearsal (the head-only mask
     /// keeps the movement columns byte-exact)
     uint8 internal constant VERB_RETAIN_RACES = 3;
+    /// W5 / W6 on the flow convention (2026-10-03, research/campaign-trials.md s23):
+    /// the W2 values — W1 lineage rehearsal 1 race in 8, retain 8 W1 draws.
+    uint8 internal constant EV_PRIOR_EVERY = 8;
+    uint8 internal constant EV_RETAIN_RACES = 8;
 
-    /// Arm lineage retention on every branch-in world and restrict W3/W4 to W1
-    /// sources (skill stacking opens W2 -> W3/W4 once a W2 lineage measurably
-    /// keeps W1). Every certification below W5 then requires the bud to still
-    /// drive the worlds its lineage certified.
+    /// Arm lineage retention on every branch-in world and restrict W3/W4/W5 to
+    /// W1 sources (skill stacking opens W2 -> W3/W4/W5 once a W2 lineage
+    /// measurably keeps W1 through them). Every certification of a branch world
+    /// then requires the bud to still drive the worlds its lineage certified.
+    /// W6 is armed by ContentBuilder.buildFarm (built after this).
     function _armSkills(WorldCampaign wc, BuildResult memory r) internal {
         wc.setRetention(r.world2Id, W2_PRIOR_EVERY, W2_RETAIN_RACES);
         wc.setRetention(r.world3Id, 0, VERB_RETAIN_RACES);
         wc.setRetention(r.world4Id, 0, VERB_RETAIN_RACES);
-        wc.setSources(r.world3Id, uint64(1) << r.world1Id);
-        wc.setSources(r.world4Id, uint64(1) << r.world1Id);
+        wc.setRetention(r.world5Id, EV_PRIOR_EVERY, EV_RETAIN_RACES);
+        uint64 w1 = uint64(1) << r.world1Id;
+        wc.setSources(r.world3Id, w1);
+        wc.setSources(r.world4Id, w1);
+        wc.setSources(r.world5Id, w1);
     }
 
     /// World 4 "Shooting" v2 (NOT rootable): the same branch-in, promote to kind 3,
@@ -937,176 +941,70 @@ library WorldBuilder {
 
         _buildW3(tm, wc, r);
         _buildW4(tm, wc, r);
+        _buildW5(tm, wc, r);
         _armSkills(wc, r);
-
-        // ---- World 5 "Delivery" ------------------------------------------
-        // NOT rootable (a CARRY-verb world; branch-in from a certified
-        // movement bud, the same budFromBud path as W3/W4). Rungs = R0
-        // "porter corridor" (single item -> single deposit, no fork), R1
-        // "shuttle" (byte-for-byte CarrySim M-CAR1 port, the measured 24/24
-        // perfect loop), R2 "fork" (branching routes gated on carry state).
-        // Trial = "delivery run", FRESH geometry combining a fork-gated
-        // item, a second on-line item, and a fork-gated deposit — never a
-        // rung. carryEnabled=true, deliverReward=40 (CarrySim's measured
-        // DREWARD — the value that dominates the small finish-progress
-        // gradient), deliverTeam=false (individual credit, owner default
-        // per finding #47), winCondition=EVENT_COUNT, winEventClass=
-        // EV_DELIVER(3), winEventTeam=false. tileClasses declares the two
-        // CARRY tile bytes (0x90 item, 0xA0 deposit).
-        //
-        // [SUPERSEDED 2026-09-30 — the old Trial + tabular; bar 14 below]
-        // trialBarX10 = 12 MEASURED (2026-09-06, #32 grind protocol,
-        // test/W5DeliverySim.t.sol, 3 arms x 40 rotating-seed trials on the
-        // registered geometry: INTENDED 16-20 -> 40/40 at 12, BLIND max 2
-        // and MEMORIZER(R0-only) max 7 -> both 0/40; mid-gap of the perfect-
-        // separation window (7,16]). EVENT_COUNT scoring is INVERTED vs the
-        // finish-time worlds above: meanX10 = deliveries*10/8, certified
-        // when meanX10 >= trialBarX10 (higher is better) — 12 means
-        // "average >=1.2 deliveries/race" of the 2 on the trial track. NB
-        // the old 20 placeholder equaled the THEORETICAL CEILING
-        // (2 items x 8 races x 10/8 = 20, items don't respawn), at which
-        // even the fully-trained arm passed only 16/40.
-        r.w5R0 = _buildW5R0(tm);
-        r.w5R1 = _buildW5R1(tm);
-        r.w5R2 = _buildW5R2(tm);
-        r.w5TrialV0 = _buildW5Trial(tm);
-        // 2026-09-30 NN CURRICULUM (research/dailies-difficulty.md §5.2): the
-        // fork corridors above (R1 shuttle, R2 fork, the "delivery run" Trial)
-        // certified 0-1 of 12 NN buds in 2400 races even after the NN carry
-        // sense fix — a Genesis down-driver never meets a pure side choice, and
-        // R1's deposit-behind loop taught "holding -> go up". The world now
-        // trains on R0 + four LANE LADDERS (WorldFamilyGen.laneLadder: necked
-        // speed-ladder strides, the item / deposit on the fast or slow lane
-        // head, all four fast/slow x item/deposit combinations covered) and
-        // certifies on a fresh lane ladder whose layout defeats every fixed
-        // lane habit (always-fast 0 or 1 delivery, always-left / right 0,
-        // always-slow 1; the lit-lane reader 2). R1 / R2 / the old Trial stay
-        // built (track ids stable) but are no longer registered.
-        r.w5Lane[0] = _buildW5Lane(tm, 0x07050705, 5, 10);  // S 5,7,5,7  fast L,R,L,R  item slow / deposit fast
-        r.w5Lane[1] = _buildW5Lane(tm, 0x05070507, 10, 5);  // S 7,5,7,5  fast R,L,R,L  item fast / deposit slow
-        r.w5Lane[2] = _buildW5Lane(tm, 0x05050505, 3, 0);   // S 5x4      fast L,L,R,R  all on the slow lane
-        r.w5Lane[3] = _buildW5Lane(tm, 0x07070707, 12, 15); // S 7x4      fast R,R,L,L  all on the fast lane
-        r.w5Trial = _buildW5Lane(tm, 0x07050705, 9, 12);    // S 5,7,5,7  fast L,R,R,L  slow, slow, fast, fast
-        uint256[] memory rungs5 = new uint256[](5);
-        rungs5[0] = r.w5R0;
-        for (uint256 i; i < 4; i++) rungs5[1 + i] = r.w5Lane[i];
-        WorldRegistry.ModeSpec memory w5Mode;
-        // NB MS_WIN_EVENT_COUNT is the file-level constant (Solidity cannot resolve
-        // `WorldRegistry.WIN_EVENT_COUNT` — ContractName.publicConstant never compiles).
-        w5Mode.winCondition = MS_WIN_EVENT_COUNT;
-        w5Mode.winEventClass = 3; // QRaceEngine EV_DELIVER (no public constant to mirror)
-        w5Mode.winEventTeam = false;
-        w5Mode.carryEnabled = true;
-        w5Mode.deliverReward = 40; // CarrySim's measured DREWARD
-        w5Mode.deliverTeam = false; // individual credit (owner default, finding #47)
-        w5Mode.tileClasses = hex"90a0"; // PICKUP_ITEM (0x90), BELT (0xA0)
-        // trialBarX10 = 14 RE-MEASURED ON NN 2026-09-30 (research/dailies-difficulty.md
-        // §5.3, #32 grind, 40 rotating-seed Trials per arm on the lane-ladder
-        // Trial): every control (untrained branch-in, BLANK, R0-only MEM, W1/W6-
-        // certified off-world, fixed-budget TRN arms stuck on a lane habit) max
-        // 11-12 — a lane habit delivers exactly 1 of 2 per race (meanX10 10);
-        // every lit-lane reader min 17. Bar 14 = mid of the (12, 17] gap.
-        r.world5Id = wc.registerWorldMode(rungs5, r.w5Trial, false, 14, 100, 44, w5Mode);
-        _gateW5(tm, wc, r, rungs5);
     }
 
-    // ------------------------------------------- W5 EVENT_COUNT gate (2026-10-02)
-    /// Per-race minimum deliveries on every probe draw (the gate's probeMultBps on
-    /// an EVENT_COUNT world): every item of the draw (research/campaign-trials.md s18).
-    uint16 internal constant W5_MIN_DELIVERIES = 2;
+    // ------------------------------------------------- W5 "Delivery" (flow)
+    // 2026-10-03 (owner ruling: build on each world, pets keep W1; research/
+    // campaign-trials.md s23). NOT rootable: a CARRY-verb EVENT_COUNT world a
+    // certified W1 bud branches into. The content is the W1 FLOW convention
+    // (FlowTracks): a lead-in, fast/road junctions, jogs; the item and the deposit
+    // sit on the HEAD of one lane of a junction, and the carry route sense lights
+    // only the live target (the item while empty-handed, the deposit while
+    // holding), so "take the lit lane" is the whole skill and every decision is a
+    // W1 junction decision. Rungs: DSLOW (item and deposit on SLOW lane heads),
+    // then DLANE (each on the fast or the slow head at random). Picked on
+    // calibration seeds 0-7 per line (s23): DSLOW + DLANE certified 24/24 with
+    // retention armed; DSLOW + DFAST 20/24. Trial: 16 pooled DTRIAL draws (lead-in, an
+    // item junction and a deposit junction with random lanes, one unlit W1
+    // junction, 1-2 jogs), a race passes on >= W5_MIN_DELIVERIES deliveries, 6 of
+    // 8 certify. The 2026-09-30 lane ladders certified 8/24 once retention was
+    // armed and their certified buds kept W1 in 9/50 (s18); the flow content keeps
+    // W1 (s23). The ladder / corridor builders above stay (DemoParity's carry
+    // scenario races them).
+    uint256 internal constant W5_SLOW_SEED = 0;
+    uint256 internal constant W5_LANE_SEED = 0;
+    uint16 internal constant W5_MAX_TICKS = 44;
+    uint8 internal constant W5_TRIAL_NEED = 6;
+    /// The per-race event minimum (probe races AND pooled Trial races): every
+    /// draw carries ONE item, so a race passes only if it delivered it.
+    uint16 internal constant W5_MIN_DELIVERIES = 1;
 
-    /// W5 probe pools (owner ruling 2026-10-02 #3; the EVENT_COUNT gate the
-    /// curriculum lane put on chain): FRESH family draws, none a rung or the Trial.
-    /// R0 probes PORTER CORRIDORS (a 1-wide corridor, item / deposit / item / deposit
-    /// at gaps 1-3: carry with no choice); lane rung k probes 4-stride lane ladders
-    /// whose item / deposit sit on that rung's lane pattern (on-fast bits) at fresh
-    /// strides and fast sides. Every probe race must deliver both items. MEASURED
-    /// (s18): ungated, 36% of certified buds did not transfer to fresh ladders;
-    /// gated, every certified bud passes the Trial rule on >= 15 of 16 fresh
-    /// ladders. No lineage retention: with W1 rehearsal 1-in-8 + 8 retain draws
-    /// certification fell to 8/24 on calibration (owner flag).
-    function _gateW5(TrackManager tm, WorldCampaign wc, BuildResult memory r, uint256[] memory rungs5) internal {
-        bytes32[] memory trained = new bytes32[](6);
-        for (uint256 i; i < 5; i++) trained[i] = _tileHashOf(tm, rungs5[i]);
-        trained[5] = _tileHashOf(tm, r.w5Trial);
-        uint256[][] memory pools = new uint256[][](5);
-        pools[0] = _w5CorrPool(tm, trained);
-        uint8[4] memory pats = [10, 5, 0, 15];
-        for (uint256 k; k < 4; k++) pools[1 + k] = _w5LadderPool(tm, trained, k + 1, pats[k]);
+    /// W5's frozen creator mode: EVENT_COUNT on EV_DELIVER (3), CARRY armed,
+    /// deliverReward 40 (CarrySim's DREWARD), individual credit (finding #47),
+    /// the two CARRY tile bytes declared. NB MS_WIN_EVENT_COUNT is the file-level
+    /// constant (`WorldRegistry.WIN_EVENT_COUNT` never compiles).
+    function w5Mode() internal pure returns (WorldRegistry.ModeSpec memory m) {
+        m.winCondition = MS_WIN_EVENT_COUNT;
+        m.winEventClass = 3; // QRaceEngine EV_DELIVER (no public constant to mirror)
+        m.winEventTeam = false;
+        m.carryEnabled = true;
+        m.deliverReward = 40;
+        m.deliverTeam = false;
+        m.tileClasses = hex"90a0"; // PICKUP_ITEM (0x90), BELT (0xA0)
+    }
+
+    function _buildW5(TrackManager tm, WorldCampaign wc, BuildResult memory r) internal {
+        uint8[2] memory kinds = [FlowTracks.KIND_DSLOW, FlowTracks.KIND_DLANE];
+        uint256[2] memory seeds = [W5_SLOW_SEED, W5_LANE_SEED];
+        uint256[] memory rungs = new uint256[](2);
+        bytes32[] memory trained = new bytes32[](2);
+        for (uint256 i; i < 2; i++) {
+            (uint8 w, uint8 h, bytes memory t) = FlowTracks.tiles(kinds[i], seeds[i]);
+            rungs[i] = tm.addTrack(w, h, t);
+            r.w5Rungs[i] = rungs[i];
+            trained[i] = FlowTracks.hashOf(w, h, t);
+        }
+        uint256[][] memory pools = new uint256[][](2);
+        for (uint256 i; i < 2; i++) pools[i] = FlowTracks.distinctPool(tm, kinds[i], PROBE_SEED0, PROBE_POOL, trained, 64);
+        uint256[] memory trial = FlowTracks.distinctPool(tm, FlowTracks.KIND_DTRIAL, TRIAL_SEED0, TRIAL_POOL, trained, 64);
+        r.w5TrialDraws = trial.length;
+        // the legacy single-track bar (10 = one delivery a race) is unused once the pool is armed
+        r.world5Id = wc.registerWorldMode(rungs, trial[0], false, 10, 100, W5_MAX_TICKS, w5Mode());
         WorldCampaign.Gate memory g = gate();
         g.probeMultBps = W5_MIN_DELIVERIES;
         wc.setCurriculum(r.world5Id, pools, new uint64[](0), g);
-    }
-
-    function _tileHashOf(TrackManager tm, uint256 id) private view returns (bytes32) {
-        (uint8 w, uint8 h,, bytes memory t,,) = tm.getTrack(id);
-        return keccak256(abi.encodePacked(w, h, t));
-    }
-
-    function _fresh(bytes32[] memory seen, uint256 m, bytes32 hsh) private pure returns (bool) {
-        for (uint256 i; i < m; i++) if (seen[i] == hsh) return false;
-        return true;
-    }
-
-    /// 8 porter corridors: keccak256("w5corr.r0", uint256 s), gaps g_j = 1 + (r >> 4j) % 3.
-    function _w5CorrPool(TrackManager tm, bytes32[] memory trained) private returns (uint256[] memory ids) {
-        ids = new uint256[](PROBE_POOL);
-        bytes32[] memory seen = new bytes32[](trained.length + PROBE_POOL);
-        for (uint256 i; i < trained.length; i++) seen[i] = trained[i];
-        uint256 m = trained.length;
-        uint256 got;
-        for (uint256 s = PROBE_SEED0; got < PROBE_POOL; s++) {
-            uint256 rnd = uint256(keccak256(abi.encodePacked("w5corr.r0", s)));
-            uint256 h = 8;
-            for (uint256 j; j < 5; j++) h += 1 + (rnd >> (j * 4)) % 3;
-            bytes memory t = new bytes(7 * h);
-            for (uint256 i; i < t.length; i++) t[i] = bytes1(W5_WALL);
-            _set(t, 7, 3, 1, W5_START);
-            uint256 y = 2;
-            for (uint256 j; j < 5; j++) {
-                uint256 g = 1 + (rnd >> (j * 4)) % 3;
-                for (uint256 k; k < g; k++) _set(t, 7, 3, y++, W5_ROAD);
-                if (j < 4) _set(t, 7, 3, y++, j % 2 == 0 ? W5_ITEM : W5_DEPOT);
-            }
-            _set(t, 7, 3, y, W5_FIN);
-            bytes32 hsh = keccak256(abi.encodePacked(uint8(7), uint8(h), t));
-            if (!_fresh(seen, m, hsh)) continue;
-            seen[m++] = hsh;
-            ids[got++] = tm.addTrack(7, uint8(h), t);
-        }
-    }
-
-    /// 8 lane ladders for rung `tag`: keccak256("w5pool.r<tag>", uint256 s) -> strides
-    /// 5 + 2((r >> 4j) % 2), fast-left bit (r >> (100 + j)) & 1, the rung's on-fast pattern.
-    function _w5LadderPool(TrackManager tm, bytes32[] memory trained, uint256 tag, uint8 pat)
-        private
-        returns (uint256[] memory ids)
-    {
-        ids = new uint256[](PROBE_POOL);
-        bytes32[] memory seen = new bytes32[](trained.length + PROBE_POOL);
-        for (uint256 i; i < trained.length; i++) seen[i] = trained[i];
-        uint256 m = trained.length;
-        uint256 got;
-        string memory name = string.concat("w5pool.r", _digit(tag));
-        for (uint256 s = PROBE_SEED0; got < PROBE_POOL; s++) {
-            uint256 rnd = uint256(keccak256(abi.encodePacked(name, s)));
-            uint8[] memory S = new uint8[](4);
-            uint256 fl;
-            for (uint256 j; j < 4; j++) {
-                S[j] = uint8(5 + 2 * ((rnd >> (j * 4)) % 2));
-                fl |= ((rnd >> (100 + j)) & 1) << j;
-            }
-            (bytes memory t, uint8 w, uint8 h) = WorldFamilyGen.laneLadder(S, fl, hex"90a090a0", pat);
-            bytes32 hsh = keccak256(abi.encodePacked(w, h, t));
-            if (!_fresh(seen, m, hsh)) continue;
-            seen[m++] = hsh;
-            ids[got++] = tm.addTrack(w, h, t);
-        }
-    }
-
-    function _digit(uint256 d) private pure returns (string memory) {
-        bytes memory b = new bytes(1);
-        b[0] = bytes1(uint8(48 + d));
-        return string(b);
+        wc.setTrialPool(r.world5Id, trial, W5_MIN_DELIVERIES, W5_TRIAL_NEED);
     }
 }

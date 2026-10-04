@@ -71,8 +71,8 @@ library DailySpecs {
     function venturiFamily() internal pure returns (DailyMazeSpec memory) { return _fam(2, 0); }   // W2 SPEED Trial family (KIND_STRIAL, 2026-10-02)
     function jumpingFamily() internal pure returns (DailyMazeSpec memory) { return _fam(3, 40); }  // W3 v2 hurdle family (KIND_HTRIAL2), W3 ticks
     function shootingFamily() internal pure returns (DailyMazeSpec memory) { return _fam(4, 40); } // W4 v2 crate family (KIND_CTRIAL2), W4 ticks
-    function deliveryFamily() internal pure returns (DailyMazeSpec memory) { return _fam(5, 60); } // lane ladder
-    function farmFamily() internal pure returns (DailyMazeSpec memory) { return _fam(6, 30); }     // plot-lane field
+    function deliveryFamily() internal pure returns (DailyMazeSpec memory) { return _fam(5, 44); } // W5 flow carry family (KIND_DTRIAL), W5 ticks (2026-10-03)
+    function farmFamily() internal pure returns (DailyMazeSpec memory) { return _fam(6, 44); }     // W6 flow farm family (KIND_FTRIAL), W6 ticks (2026-10-03)
 
     /// Register the six FAMILY-DRAW presets on the campaign worlds (W1..W6 ids,
     /// in order). Content, not economics: registerDaily (the reward) and

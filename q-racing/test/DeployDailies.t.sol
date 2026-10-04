@@ -24,7 +24,7 @@ contract DailiesDeployHarness is DeployStack {
     /// then today's maze rolled for every world.
     function content() external returns (uint32[6] memory ids, bool[6] memory ok) {
         WorldBuilder.BuildResult memory r = WorldBuilder.build(tm, worldCampaign);
-        ContentBuilder.FarmResult memory f = ContentBuilder.buildFarm(tm, worldCampaign, ContentBuilder.FARM_TRIAL_BAR_X10);
+        ContentBuilder.FarmResult memory f = ContentBuilder.buildFarm(tm, worldCampaign, r.world1Id);
         ids = [r.world1Id, r.world2Id, r.world3Id, r.world4Id, r.world5Id, f.worldId];
         DailySpecs.registerAll(worldLoops, ids);
         for (uint256 i; i < 6; i++) (ok[i],) = worldLoops.rollDaily(ids[i]);

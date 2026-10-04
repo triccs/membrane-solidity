@@ -1422,3 +1422,277 @@ create that experience; the fix is lesson coverage (content lane).
   confirmation is, by construction, the previous learner.
 - On chain: 6 paths on calibration seeds 6-7 (log identity with the twin);
   the twin carries the statistics.
+
+## 23. W5 / W6 rebuilt on the flow convention, lineage retention armed (lane w5w6-flow, 2026-10-03) — PRE-REGISTRATION
+
+Written before any calibration-grid or held-out run of this lane (commit order
+is the audit trail). Owner ruling: build on each world; pets must keep W1.
+Harness: scratch `w56/` = the W2-W6 harness `w26/lib.js` (line-identical to
+`cw/lab.py` and to CampaignPathSim) + a pooled EVENT_COUNT Trial + the W5/W6
+flow generators (`fgen.js`) + the candidate engine rules below, pointed at this
+worktree's `demo/engine.js`.
+
+### 23.1 What the prototyping found (exploration, declared; calibration seeds 0-2 only)
+- Shipped W5 (lane ladders) with retention PE 8 / RR 8: lives fail rung
+  graduation (lane rungs L1-L3 never pass the review) and, when every rung
+  graduates, retain(W1) fails on the FIRST W1 draw (3 buds, 0 retains passed).
+- Shipped W6 (the field) with retention: the field graduates in 100-700 races,
+  then retain(W1) fails on the first W1 draw every time.
+- A W5 prototype on flow tracks (lead-in, an item and a deposit on the heads of
+  two fast/road junction lanes, a jog; the Trial adds an unlit W1 junction)
+  certified 3/3 and 8/9 buds with retention ARMED (PE 8, RR 8), KEEP 24/24,
+  every certified bud 8/8 on every fresh W1 family, fresh Trial draws 15-16/16.
+  Its lives fail the same two ways as above, less often.
+- W6 on flow tracks did not learn at all until two problems were fixed (both
+  prototyped in demo/engine.js, to be ported to QRulesV1 + the learners if
+  adopted):
+  1. **The EVENT_COUNT idle tail.** A farm race never finishes, so every race
+     ends in ~20-30 ticks of bumping at the anchor; the NN learns to oscillate
+     in corridors and loses W1 (the same pathology the 2026-09-30 CARRY WORK
+     DONE rule fixed for W5). Candidate rules: **HARVEST WORK DONE** (an
+     EVENT_COUNT car that harvests the field's last plot is done, like CARRY
+     WORK DONE) and **EVENT_COUNT PARK** (an EVENT_COUNT car that reaches the
+     finish anchor ends its race there with NO finish bonus — only WORK DONE
+     earns the bonus).
+  2. **Anti-flow aliasing.** Harvest needs a revisit, i.e. a move against the
+     flow. Pockets entered against the flow (north / west) or exited onto an
+     east corridor (south pockets) alias W1 observations: the south pocket's
+     post-harvest mouth (road W / E / S, wall N -> EAST) is the W1 merge-row
+     centre (-> SOUTH); trained buds then oscillate on every W1 merge row
+     (traced). Depth-1 **EAST pockets beside down runs** (ripenTicks 1) avoid
+     it: entry is lit (WORK column), the exit is a dead end W1 never shows, and
+     the post-harvest cell (road N / S / E, wall W -> SOUTH) occurs nowhere in
+     W1. Prototype (lesson: lead-in, maybe a W1 junction, a run with two east
+     pockets; Trial: lead-in, two W1 junctions, a jog and two east-pocket runs,
+     shuffled): 3/6 certified with retention, KEEP 8/9.
+
+### 23.2 Design search (CALIBRATION population only)
+Population: W1b-certified buds of PathSim seeds 0-39 per line
+(`w26/pop/calib.json`). The design search uses seeds 0-23 (up to 8 per line
+per candidate); the pick is then re-run on seeds 24-39 as a calibration check.
+Candidates: the engine rules (none / WORK DONE only / WORK DONE + PARK), the
+rung families, lesson seeds and order, priorEvery in {4, 8} (retainRaces 8),
+the per-race event minimum, the tick budget, the Trial need. Every candidate
+runs the documented player with retention ARMED (8 lives x 800, retain(W1) <= 5
+per life, <= 5 Trials). PICK RULE: the candidate with the highest
+min-over-lines certification; within 2 buds of it, the higher KEEP pass rate,
+then the fewer median training races. A candidate that needs an engine rule
+adopts it for every EVENT_COUNT world (rules v1 changed in place, nothing is
+deployed; DemoParity must stay byte-exact).
+
+### 23.3 Held-out confirmation (written now; the numbers do not move)
+Population: PathSim seeds **700-739** per line, W1 path generated for this
+study (never used by any lane). Arms per world (W5 and W6 separately), W1 ->
+Wx on the product path with retention armed:
+- **K1 certification >= 90% per line** (of the W1-certified parents).
+- **K2 keeps W1 >= 90% per line**: >= 90% of KEEP retain(W1) calls pass AND
+  >= 90% of certified buds pass an independent fresh probe of every W1 family
+  (8 draws per family, greedy, within 1.5x).
+- **K3 controls ~0 through the gate** (probe each rung <= 5 attempts in order,
+  retain(W1) <= 5, then 40 Trial attempts), 8 buds per line per arm:
+  single-rung memorizers (2,400 drill races on one rung, every rung), OFF
+  (W1-certified branch-in, untrained), BLANK (random kind 2), GEN (Genesis
+  starter budded in): certify in <= 1% of attempts per arm, pooled over lines.
+  The Trial grind with the lock OFF is reported, not judged.
+- **K4 fresh-draw transfer (reported)**: certified buds on 16 fresh
+  Trial-family draws (eps 4, the per-race minimum): median per line.
+- **K5 chain**: CampaignPathSim W1 -> W5 / W6 for >= 1 seed per line,
+  log-identical to the twin; probe, Trial and retain gas < 24M per call (a
+  call over 24M but under a 30M block is declared, not failed).
+A world that fails K1 or K2 on held-out ships with the measured numbers and an
+owner flag; it is not re-tuned on the held-out seeds.
+
+### 23.4 Addendum (written after the calibration search, BEFORE any held-out run)
+Calibration search done (seeds 0-7 per line unless noted; all with W1 lineage
+retention ARMED: rehearsal 1 in 8, retain 8 W1 draws; pick rule s23.2):
+
+| W5 candidate (rungs; Trial DTRIAL, >= 1 delivery, 6 of 8, 44 ticks) | cert l / r / b | KEEP retain(W1) | fresh W1 all families |
+|---|---|---|---|
+| DSLOW, DFAST | 8 / 7 / 5 of 8 | 56/60 | 16/20 |
+| DFAST, DSLOW (order) | 0 / 0 / 1 | | |
+| DSLOW, DFAST, PE 4 | 6 / 4 / 2 | 28/36 | 8/12 |
+| DSLOW only | 5 / 8 / 5 | 42/54 | 9/18 |
+| **DSLOW, DLANE (PICKED)** | **8 / 8 / 8** | 54/72 | 14/24 |
+| DSLOW, DLANE, DTRIAL | 7 / 7 / 6 | 53/60 | 14/20 |
+| DSLOW, DFAST, DTRIAL | 4 / 7 / 3 | 38/42 | 10/14 |
+
+| W6 candidate (FFIELD rung "fe5", FTRIAL "ft6" Trial, >= 2 harvests, 6 of 8, ripen 1, 44 ticks) | cert l / r / b |
+|---|---|
+| harvest 25 | 5 / 5 / 1 of 8 |
+| **harvest 60 (PICKED)** | **4 / 5 / 4** |
+| harvest 100 | 4 / 7 / 3 |
+| harvest 60, PE 4 | 0 / 6 / 2 |
+| harvest 60, FTRIAL as the rung | 4 / 5 / 0 |
+| harvest 60, rungs FFIELD + FTRIAL | 2 / 4 / 3 |
+| (seeds 0-3) harvest 150 / 200 | 5 / 6 of 12 |
+
+Other W6 designs measured on seeds 0-3 (12 buds each), every one at or below
+the pick: east pockets without the W1 junction (5-8/12), west pockets (3/12),
+north pockets (0/12), goo-backed pockets (0-2/12), loop pockets P/Q (0/12 in
+four settings), plots ON the route with a step-back harvest (0/12); the engine
+variants PARK (no bonus) 1-5/12, PARK with bonus 1/12, the EVENT_COUNT anchor
+masked in the observation 5/12, W1 rehearsal under the W1 mode 2-7/12, EV
+training at the world tick budget 2/12. Engine rule adopted: **HARVEST WORK
+DONE** only (EVENT_COUNT PARK measured worse for W5: 9/12 vs 11/12, and not
+better for W6). A post-graduation "W1 refresher" (train lineage lessons until
+retain() passes) was measured too and is NOT adopted: W5 14/24, W6 6/24 (buds
+that refresh W1 lose the world skill and fail the Trial).
+
+Calibration check of the picks on seeds 24-39 (16 per line):
+W5 16 / 16 / 14 of 16 certified, KEEP 110/138 (80%), fresh W1 all families
+29/46 (63%); W6 6 / 13 / 0 of 16, KEEP 51/57, fresh W1 16/19.
+PREDICTION for the held-out run (s23.3): W5 passes K1 and fails K2 (W1 kept
+~65-80%); W6 fails K1 (~40-50%). The held-out numbers are reported as measured.
+
+## 24. Results — W5 / W6 on the flow convention, retention armed (lane w5w6-flow, 2026-10-03)
+
+Pre-registration: §23 (commit 88cc843a) and the §23.4 pick addendum (commit
+8c3281de), both committed before the held-out run. Harness: the twin
+(`w56/`, byte-exact `demo/engine.js` with this lane's engine rule), checked
+log-for-log against CampaignPathSim (K5 below).
+
+### 24.1 What shipped
+- **W5 Delivery.** Rungs are two FlowTracks lessons, DSLOW then DLANE (seed
+  0 each): a lead-in, an item junction and a deposit junction, each item /
+  deposit on the HEAD of one lane of a fast / road junction (DSLOW: the slow
+  lane; DLANE: either lane), maybe a jog. Probes use the shared gate (6 races
+  on the rung's 8-draw fresh pool + 8 review races), >= 1 delivery per race.
+  The Trial is POOLED: 16 DTRIAL draws (an item junction, a deposit junction,
+  one unlit W1 junction, 1-2 jogs), >= 1 delivery in 6 of 8. 44 ticks. Sources W1 only; W1 retention
+  armed (rehearsal 1 in 8, retain 8 W1 draws).
+- **W6 Farm.** One rung, the FFIELD lesson "fe5" (a lead-in, a W1 junction,
+  maybe a jog, a down run with two 1-cell plot pockets EAST of it). Probes
+  use the shared gate on an 8-draw fresh FFIELD pool, >= 2 harvests per race.
+  The Trial is POOLED: 16 FTRIAL draws "ft6" (a lead-in, a W1 junction, a
+  pocket run, a jog, a pocket run), >= 2 harvests in 6 of 8. ripenTicks 1, harvestReward 60, 44 ticks,
+  team scoring with individual credit (unchanged). Sources W1 only; W1
+  retention armed (1 in 8, retain 8).
+- **Mechanism.** `WorldCampaign.setTrialPool` accepts EVENT_COUNT worlds:
+  `multBps` is the per-race event MINIMUM (the probe gate's convention) and
+  the pool draws are packed without an optimal time. A pooled EV Trial race
+  is within its bar when its event tally >= the minimum. WorldCampaign is
+  24,125 B (451 B margin).
+- **Engine rule (rules v1 changed in place, nothing deployed): HARVEST WORK
+  DONE.** An EVENT_COUNT car that harvests the field's last plot is done:
+  it stops like a finisher and earns the finish bonus, the twin of CARRY
+  WORK DONE. It removes the idle tail that taught W6 buds to oscillate.
+  `QRulesV1.fieldDone`, mirrored in `demo/engine.js`; DemoParity stays
+  byte-exact (the plot scenario included).
+- **Dailies.** WorldFamilyGen families 5 / 6 draw FlowTracks DTRIAL / FTRIAL
+  (the W5 / W6 Trial families); the daily tick budget is 44 for both (was 60 /
+  30). The lane-ladder generator `laneLadder` stays (DemoParity's carry
+  scenario races it).
+
+### 24.2 Held-out (seeds 700-739 per line, never used before)
+
+| criterion | W5 ladder / ring / balanced | W6 ladder / ring / balanced |
+|---|---|---|
+| **K1** certification >= 90% per line | 39/40, 40/40, 37/39 (97.5 / 100 / 94.9%) **PASS** | 22/40, 26/40, 6/39 (55 / 65 / 15%) **FAIL** |
+| **K2a** KEEP retain(W1) calls passed | 94/117, 101/120, 67/111 (80 / 84 / 60%) **FAIL** | 36/66, 68/78, 6/18 (55 / 87 / 33%) **FAIL** |
+| **K2b** certified buds passing every fresh W1 family | 27/39, 33/40, 16/37 (69 / 83 / 43%) **FAIL** | 11/22, 22/26, 1/6 (50 / 85 / 17%) **FAIL** |
+| **K4** fresh Trial-family draws (median of 16) | 16, 16, 16 | 15, 16, 15 |
+| median training races (certified buds) | 1,120 / 304 / 864 | 2,672 / 1,200 / 4,176 |
+
+The balanced line has 39 parents because one balanced W1 path (of 40) does
+not certify W1. Before this lane (§18 / §19, old content, no retention):
+W5 kept every W1 family in 9/50 certified buds (18%) and W6 in 1/60 (2%).
+Now W5 keeps 76/116 (66%) and W6 34/54 (63%).
+
+**K3 controls through the gate** (8 buds per line per arm, every rung probed
+<= 5 attempts in order, retain(W1) <= 5, then 40 Trial attempts; pooled over
+lines, 960 attempts per arm):
+
+| arm | W5: rung 1 / all rungs / retained / certified attempts | W6: rung / retained / certified attempts | lock OFF (reported) W5 / W6 |
+|---|---|---|---|
+| memorizer, rung 1 (2,400 drill races) | 5 / 1 / 1 / **35 (3.6%) FAIL** | 4 / 0 / 0 (0%) | 53 / 142 of 960 |
+| memorizer, rung 2 (W5 only) | 7 / 0 / 0 / 0 | — | 35 |
+| OFF (W1-certified, untrained) | 11 / 0 / 0 / 0 | 0 / 0 / 0 | 167 / 0 |
+| BLANK (random kind 2) | 0 / 0 / 0 / 0 | 0 / 0 / 0 | 0 / 0 |
+| GEN (Genesis starter) | 0 / 0 / 0 / 0 | 0 / 0 / 0 | 0 / 0 |
+
+- The one W5 control that certifies is a DSLOW driller (ladder line, seed
+  707). It graduated DLANE's fresh probes without training on DLANE, kept W1
+  (retain passed) and passes the pooled Trial, whose draws it never trained
+  on, in 35 of 40 attempts. It learned the skill from one lesson rather than
+  memorizing a track. By the pre-registered letter K3 fails on W5 (3.6% >
+  1%).
+- W6: four field drillers graduate the rung, and retain(W1) stops all four
+  (their W1 is gone). Without the lock (lock OFF), the W6 drillers pass the
+  pooled Trial in 142 of 960 attempts, so retention is what gates them.
+- W5 OFF: untrained W1 branch-ins pass DSLOW's probes in 11 of 24 buds and
+  the pooled Trial (lock OFF) in 167 of 960 attempts; the >= 1 delivery bar
+  is low. DLANE stops all of them (0 graduate both rungs). DSLOW is the
+  warm-up rung; DLANE is the one that gates.
+
+**Calibration vs held-out.**
+
+| | calibration (seeds 0-7 / 24-39) | held-out (700-739) |
+|---|---|---|
+| W5 certified | 8/8/8, 16/16/14 | 39/40, 40/40, 37/39 |
+| W5 KEEP / fresh W1 | 54/72, 110/138 (80%) / 14/24, 29/46 (63%) | 262/348 (75%) / 76/116 (66%) |
+| W6 certified | 4/5/4 of 8, 6/13/0 of 16 | 22/40, 26/40, 6/39 |
+| W6 KEEP / fresh W1 (seeds 24-39) | 51/57 (89%) / 16/19 (84%) | 110/162 (68%) / 34/54 (63%) |
+
+The §23.4 prediction (W5 passes K1 and fails K2 with W1 kept ~65-80%; W6
+fails K1 at ~40-50%) held: W5 K1 passed, W1 kept 66-75%; W6 certified 45%
+pooled (54/119).
+
+### 24.3 K5 — chain confirmation (CampaignPathSim, PS_WORLDS = 49)
+One held-out seed per line (700), W1 -> W5 and W1 -> W6 on the deployed
+contracts (PS_LINE 0 / 1 / 2, PS_SEED0 700, PS_WORLDS 49), diffed against the
+twin (`w56/cross56.js`) with the gas column stripped:
+
+| line | log lines | result | W5 | W6 |
+|---|---|---|---|---|
+| ladder | 414 | **identical** | certified, 1 life, 256 races, KEEP 3/3 | not certified (every life used, 4,928 races) |
+| ring | 380 | **identical** | certified, 6 lives, 1,600 races, KEEP 3/3 | not certified (every life used, 2,704 races) |
+| balanced | 309 | **identical** | certified, 2 lives, 848 races, KEEP 3/3 | certified, 4 lives, 2,528 races, KEEP 0/3 |
+
+Max gas per call (all three lines): W5 probe **25.64M**, retain 13.3M,
+pooled Trial 19.7M; W6 probe 14.4M, retain 12.2M, pooled Trial 19.3M (W1:
+probe 22.1M, Trial 20.4M). **9 of 169 W5 probes exceed 24M** (24.2-25.6M):
+every one is a graduating DLANE probe (6 current + 8 review races, all run
+to the 44-tick budget). Under a 30M block, so declared, not failed (§23.3).
+The twin script prints a world's DONE line before its KEEP lines and the
+sim prints them after; the diff normalizes that print order.
+
+### 24.4 Deviations (declared)
+1. **Calibration population.** The design search used CampaignPathSim seeds
+   0-23 of the W1b population (`w26/pop/calib.json`) and checked the pick on
+   seeds 24-39, as pre-registered; most W6 geometry variants were screened on
+   seeds 0-3 only (12 buds) and are reported as screens.
+2. **W5 K3.** One single-rung driller certified (3.6% of attempts). Not
+   re-tuned on held-out seeds (pre-registered rule).
+3. **W6 one-rung curriculum.** W6 has a single rung, so the only memorizer
+   arm drills the curriculum itself (as in §19).
+4. **The engine rule changes rules v1 in place.** Nothing is deployed, so no
+   rules version bump; DemoParity re-pinned nothing (still byte-exact).
+5. **This lane did not include the verb-learning lane's learner fix**
+   (BrainLearner / QBrainLib). Numbers will move after the merge and should
+   be re-measured on the merged learner.
+
+### 24.5 Owner flags (lane w5w6-flow)
+1. **W6 fails K1 on held-out: 55 / 65 / 15% per line** (balanced 6/39).
+   Without retention the old field certified 100% but kept W1 in 2%; with
+   the flow rebuild and retention armed, certification and W1 health trade
+   off. Every W6 geometry, mode and engine variant screened is at or below
+   the pick (§23.4).
+2. **W1 retention short of 90% on both worlds (K2 fails).** W5 keeps W1 in
+   60-84% of KEEP calls (fresh W1 43-83%); W6 33-87% (fresh 17-85%). Up
+   from 18% / 2% before this lane. Balanced is the weakest line on both.
+3. **W5 K3: one generalist driller certifies (3.6% of attempts).**
+4. **HARVEST WORK DONE is a rules v1 engine change** (in place; nothing
+   deployed). Mirrored in demo/engine.js; DemoParity byte-exact.
+5. **W5 / W6 lineage sources are W1 only** (`setSources(W1)`), retention
+   1 in 8, retain 8 W1 draws.
+6. **W5 / W6 daily ghosts must be re-picked.** The daily families 5 / 6
+   now draw the flow Trial families (44 ticks); `script/data/daily-ghosts.json`
+   W5 / W6 ghosts were picked on the old ladder / field families.
+7. **Interaction with the verb-learning lane's learner fix**: re-measure
+   after merge.
+8. **Negative results documented** (§23.4): W6 west / north / south /
+   goo-backed / loop pockets, on-route plots, EVENT_COUNT PARK, anchor mask,
+   W1-mode rehearsal, the W1 refresher.
+9. **A graduating W5 DLANE probe costs up to 25.6M gas** (9 of 169 W5
+   probes over 24M on chain; under a 30M block). Fewer W5 review races is
+   the obvious lever; not measured.

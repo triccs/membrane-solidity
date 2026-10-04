@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.26;
 
-// W6 CO-OP FARM WORLD — registration + smoke (DEFAULT profile). Owner ruling
-// 2026-09-27 #10 (co-op farming GO). The world is registered through
-// script/ContentBuilder.buildFarm (the same call RegisterWorlds.s.sol makes,
-// right after WorldBuilder.build's W1-W5), following the W5 Delivery pattern:
-// WorldCampaign.registerWorldMode with a frozen ModeSpec — Farm2Sim's measured
-// operating point (PLOT 0xD0, harvest 25, ripen 2, 30 ticks, EVENT_COUNT on
-// EV_HARVEST) with TEAM SCORING and individual credit (owner default, #47).
+// W6 FARM WORLD — registration + smoke (DEFAULT profile). Owner ruling
+// 2026-09-27 #10 (co-op farming GO); rebuilt 2026-10-03 on the W1 FLOW
+// convention (research/campaign-trials.md s23): plot pockets east of the flow
+// route's down runs, ripen 1, a pooled EVENT_COUNT Trial, W1 lineage retention.
+// The world is registered through script/ContentBuilder.buildFarm (the same call
+// RegisterWorlds.s.sol makes, right after WorldBuilder.build's W1-W5):
+// WorldCampaign.registerWorldMode with a frozen ModeSpec (PLOT 0xD0, EVENT_COUNT
+// on EV_HARVEST) with TEAM SCORING and individual credit (owner default, #47).
 
 import {Test} from "forge-std/Test.sol";
 import {TrackManager} from "../src/TrackManager.sol";
@@ -19,6 +20,7 @@ import {MockUSDC} from "../src/MockUSDC.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {WorldBuilder} from "../script/WorldBuilder.sol";
 import {ContentBuilder} from "../script/ContentBuilder.sol";
+import {FlowTracks} from "../script/FlowTracks.sol";
 
 contract FarmWorldTest is Test {
     TrackManager tm;
@@ -36,8 +38,8 @@ contract FarmWorldTest is Test {
         wc = new WorldCampaign(engine, IPetNFTView(address(petNFT)), IERC20(address(usdc)), address(0x7EA5));
         engine.setCaller(address(wc), true);
         engine.setCaller(address(this), true);
-        WorldBuilder.build(tm, wc); // W1..W5
-        f = ContentBuilder.buildFarm(tm, wc, ContentBuilder.FARM_TRIAL_BAR_X10);
+        WorldBuilder.BuildResult memory r = WorldBuilder.build(tm, wc); // W1..W5
+        f = ContentBuilder.buildFarm(tm, wc, r.world1Id);
         usdc.mint(address(this), 1e12);
         usdc.approve(address(wc), type(uint256).max);
     }
@@ -55,26 +57,29 @@ contract FarmWorldTest is Test {
         assertEq(bar, ContentBuilder.FARM_TRIAL_BAR_X10);
         assertGt(bar, 0);
         assertEq(dnf, 100);
-        assertEq(ticks, 30, "Farm2Sim TICKS");
+        assertEq(ticks, ContentBuilder.FARM_TICKS, "the W6 tick budget");
         WorldRegistry.ModeSpec memory m = wc.worldMode(f.worldId);
         assertEq(m.winCondition, MS_WIN_EVENT_COUNT);
         assertEq(m.winEventClass, 2, "EV_HARVEST");
         assertTrue(m.winEventTeam, "TEAM scoring (team-sum tally)");
-        assertEq(m.harvestReward, 25, "Farm2Sim HREWARD");
+        assertEq(m.harvestReward, ContentBuilder.FARM_HARVEST_REWARD, "harvest reward");
         assertFalse(m.harvestTeam, "individual credit (owner default post-#47)");
-        assertEq(m.ripenTicks, 2, "Farm2Sim RIPEN");
+        assertEq(m.ripenTicks, 1, "ripen 1: tend, step out, step back in");
         assertEq(m.tileClasses, hex"d0", "PLOT");
         assertFalse(m.carryEnabled);
-        // the field carries 10 plots (5 per lane), byte-identical to Farm2Sim
+        // the field lesson carries 2 plot pockets (FlowTracks KIND_FFIELD)
         (,,, bytes memory tiles,,) = tm.getTrack(f.field);
         uint256 plots;
         for (uint256 i; i < tiles.length; i++) if (uint8(tiles[i]) == 0xD0) plots++;
-        assertEq(plots, 10);
+        assertEq(plots, 2);
     }
 
-    /// Smoke: one CO-OP race — two pets on the registered field under the
-    /// world's frozen mode — tallies harvests as a TEAM and never "finishes".
+    /// Smoke: one CO-OP race — two pets under the world's frozen mode on the
+    /// two-lane co-op field (ContentBuilder.farmFieldTiles, the Farm2Sim field:
+    /// two starts, ten plots) — tallies harvests per car (the finish tile is an
+    /// anchor; only HARVEST WORK DONE — the field emptied — finishes a car).
     function test_farm_coop_race_smoke() public {
+        uint256 field = tm.addTrack(11, 8, ContentBuilder.farmFieldTiles());
         uint256[] memory ids = new uint256[](2);
         ids[0] = 0xF1;
         ids[1] = 0xF2;
@@ -90,7 +95,7 @@ contract FarmWorldTest is Test {
             t.alphaPpm = 100_000;
             t.maxTicks = 30;
             t = ModeCfgLib.applyMode(t, wc.worldMode(f.worldId));
-            engine.runRace(address(this), ids, f.field, t);
+            engine.runRace(address(this), ids, field, t);
         }
         QRaceEngine.RaceCfg memory cfg;
         cfg.raceEps = new uint8[](2);
@@ -99,8 +104,7 @@ contract FarmWorldTest is Test {
         cfg.maxTicks = 30;
         cfg.seed = 0xFA2;
         cfg = ModeCfgLib.applyMode(cfg, wc.worldMode(f.worldId));
-        (, bool fin,) = engine.runRace(address(this), ids, f.field, cfg);
-        assertFalse(fin, "EVENT_COUNT: finish tiles are BFS anchors only");
+        engine.runRace(address(this), ids, field, cfg);
         uint16[] memory h = engine.getLastRaceHarvest(address(this));
         assertEq(h.length, 2, "per-car harvest tally armed");
         assertGt(uint256(h[0]) + uint256(h[1]), 0, "the co-op pair harvests");
@@ -113,10 +117,11 @@ contract FarmWorldTest is Test {
     function test_farm_campaign_trial_scores_harvests() public {
         uint256[] memory rungs = new uint256[](1);
         rungs[0] = f.field;
-        // twin trial = a fresh-id copy of the field (isolates the SCORING path
-        // from the transfer question FarmWorldSim measures)
-        uint256 twinTrial = tm.addTrack(11, 8, ContentBuilder.farmTrialTiles()); // tiles never a rung
-        uint32 twin = wc.registerWorldMode(rungs, twinTrial, true, 1, 100, 30, ContentBuilder.farmMode());
+        // twin trial = a fresh FFIELD draw (tiles never a rung; isolates the
+        // SCORING path from the transfer question the twin measures)
+        (uint8 tw, uint8 th, bytes memory tt) = FlowTracks.tiles(FlowTracks.KIND_FFIELD, 7);
+        uint256 twinTrial = tm.addTrack(tw, th, tt);
+        uint32 twin = wc.registerWorldMode(rungs, twinTrial, true, 1, 100, ContentBuilder.FARM_TICKS, ContentBuilder.farmMode());
         uint256 pet = petNFT.mint(address(this));
         wc.budFromPet(twin, 0, pet, 0xFA);
         for (uint32 d; d < 480; d += 16) wc.train(twin, 0, 0, 16);

@@ -81,4 +81,25 @@ contract FlowTracksTest is Test {
         _pin(21, 7, 12, 15, 0x9712bea4b8f11d4d11db64ae16d899fe31ef5dd7283c4237f4eb7bdff4855860);
         _pin(21, 1003, 11, 17, 0x1c4e0bd638a17e407ff853a8b0e3dc3a7060884e8e7e161ea06b730dc969f572);
     }
+
+    /// The 2026-10-03 kinds (W5 carry / W6 field on the flow convention) pinned to
+    /// the research twin that measured them (research/campaign-trials.md s23;
+    /// scratch w56/fgen.js == demo/engine.js ENGINE.worldMaze.flowTiles).
+    function test_twin_hashes_2026_10_03() public pure {
+        _pin(22, 0, 11, 20, 0xf46021e6f275337e9d4df7db989465a0aab31285cb0ff0b9152c5909353ee4d2);
+        _pin(22, 7, 13, 20, 0x3d1a3ee8fc99a3a4fe63134ee2d29b353a2cde8a9aebbae1716726e9069b9071);
+        _pin(22, 1003, 10, 18, 0x3a6ededc66884eb553133bf09c9435dacc216cb44c6ce509dbb0041fad9a1cae);
+        _pin(23, 0, 9, 20, 0x2d960d21fe51a76a64b380432d3e6b127124a065deddecb6428a2a7941039985);
+        _pin(23, 7, 11, 18, 0x88b206e25042fdd6a3686fc7ed2e3d9b1eebcc6653b4f9840341fe78f8e669fe);
+        _pin(23, 1003, 13, 18, 0x6fc1aca1d2a69fa21183735f4c9b7349c6466dfaf4c4537c6e977c8f48bc2bc2);
+        _pin(24, 0, 14, 32, 0xb47965ca6af3c48e88f4a8743d8b0e4eab754da17cd508552779156abd4b15f2);
+        _pin(24, 7, 15, 24, 0xd9fdee461530f6d8ff7b84b215e437e49671df1122f87df9e891b9a7329dbd5e);
+        _pin(24, 1003, 18, 28, 0xa132f233314473399c1042e7fcf6a3f632b78a6a090bb3883066489f86235935);
+        _pin(25, 0, 10, 19, 0x84794698f99766149a05829cc8d22d1bcc8ec67fc6fa3f1e4cbac178a4ebfcf4);
+        _pin(25, 7, 11, 17, 0xa2bb7b228fe2411c6a196f15c3c37fe03ea24440cd7665f4d6e27b577729db06);
+        _pin(25, 1003, 14, 19, 0xc2d46b5ce1167211f0c36cdb521d913de948a9a5963289dc5f3269cab93f07a9);
+        _pin(26, 0, 13, 20, 0xfcd42b19b6a9124ce4f91c7db2de483069e5fb627663a748dfd5f972724aabf1);
+        _pin(26, 7, 12, 20, 0xb945510d6bb01613ae3269ada68a2687bb7abc148cd519b6efe8d896675209c6);
+        _pin(26, 1003, 15, 21, 0x56d243141887bc6fdf84a8ef3c1a6555db4a3482f356a567e0c104e37a09d3c8);
+    }
 }
