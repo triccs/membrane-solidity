@@ -145,6 +145,88 @@ contract QBrainKernelEquivTest is Test {
         }
     }
 
+    // ---------------------------------------------- packed-W1 hybrid kernels
+    uint256[] stored;
+
+    /// the hybrid's effective model: W1 + b1 (params 0..1167) from the packed
+    /// words, the rest from the unpacked model
+    function _merge(uint256[] memory w, int256[] memory m, uint8 kind) internal pure returns (int256[] memory r) {
+        int256[] memory fromW = QBrainLib.loadWords(w, kind);
+        r = _copy(m);
+        for (uint256 i; i < 1168; i++) r[i] = fromW[i];
+    }
+
+    function _hybrid(uint256 seed, bool wide, uint8 kind) internal {
+        uint256 out = kind == 2 ? 4 : (kind == 3 ? 9 : 10);
+        (uint256 nP,) = QBrainLib.paramsOf(kind);
+        Args memory x = _args(seed, out);
+        int256[] memory ref = _model(seed, nP, wide);
+        int256[] memory m = _copy(ref);
+        uint256[] memory w = QBrainLib.packWords(m, kind);
+        int256[10] memory q;
+        int256[10] memory qr;
+        int256[16] memory h;
+        int256[16] memory hr;
+        uint256 qp;
+        uint256 hp;
+        assembly ("memory-safe") {
+            qp := q
+            hp := h
+        }
+        (uint256 o, uint256 offB2) = QBrainLib.outOf(kind);
+        // forward
+        QBrainLib.forwardP(w, m, x.act, qp, hp, o, offB2);
+        if (kind == 2) {
+            int256[4] memory q4;
+            QBrainLibRef.forwardMLP(ref, x.act, q4, hr);
+            for (uint256 a; a < 4; a++) qr[a] = q4[a];
+        } else if (kind == 3) {
+            int256[9] memory q9;
+            QBrainLibRef.forwardMLP9(ref, x.act, q9, hr);
+            for (uint256 a; a < 9; a++) qr[a] = q9[a];
+        } else {
+            int256[10] memory q10;
+            QBrainLibRef.forwardMLP10(ref, x.act, q10, hr);
+            qr = q10;
+        }
+        assertEq(keccak256(abi.encode(q, h)), keccak256(abi.encode(qr, hr)), "fwdP");
+        // chained TD steps
+        for (uint256 s; s < 4; s++) {
+            QBrainLib.trainStepP(w, m, kind, x.act, x.action, x.reward, x.terminal, x.nxt, x.alpha, qp, hp, x.mask, x.ret);
+            if (kind == 2) {
+                int256[4] memory q4;
+                QBrainLibRef.trainStepMLP(ref, x.act, x.action, x.reward, x.terminal, x.nxt, x.alpha, q4, hr, x.mask);
+            } else if (kind == 3) {
+                int256[9] memory q9;
+                QBrainLibRef.trainStepMLP9(ref, x.act, x.action, x.reward, x.terminal, x.nxt, x.alpha, q9, hr, x.mask, x.ret);
+            } else {
+                int256[10] memory q10;
+                QBrainLibRef.trainStepMLP10(ref, x.act, x.action, x.reward, x.terminal, x.nxt, x.alpha, q10, hr, x.mask);
+            }
+            _eq(_merge(w, m, kind), ref);
+            x = _args(uint256(keccak256(abi.encode(seed, s))), out);
+            if (s == 0) x.mask = 0;
+        }
+        // flush: flushP == flush of the reference model, word for word
+        delete stored;
+        for (uint256 i; i < w.length; i++) stored.push(0);
+        QBrainLib.flushP(stored, w, m, kind);
+        uint256[] memory want = QBrainLib.packWords(ref, kind);
+        for (uint256 i; i < w.length; i++) assertEq(stored[i], want[i], "flushP");
+    }
+
+    function testFuzz_hybrid2(uint256 seed, bool wide) public {
+        _hybrid(seed, wide, 2);
+    }
+
+    function testFuzz_hybrid3(uint256 seed, bool wide) public {
+        _hybrid(seed, wide, 3);
+    }
+
+    function testFuzz_hybrid4(uint256 seed, bool wide) public {
+        _hybrid(seed, wide, 4);
+    }
+
     /// A masked JUMP lower-bound step and a masked verb-sense-only step, pinned.
     function test_td3_maskedPaths() public pure {
         for (uint256 seed; seed < 64; seed++) {

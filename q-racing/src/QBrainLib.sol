@@ -1125,6 +1125,312 @@ library QBrainLib {
     // assembly `bump` since the 2026-10-04 gas pass; same bounds, same order.)
 
     // ------------------------------------------------------------------
+    // PACKED-W1 HYBRID KERNELS (gas-opt, 2026-10-04; research/gas-
+    // optimization.md §2). The v1 race path (QRulesV1) and v1 learner
+    // (BrainLearner) for MLP kinds 2-4. W1 row c is EXACTLY storage word c
+    // (16 int16 lanes, lane j = hidden unit j) and b1 is word 72, so the
+    // hidden pre-activation is a SIMD sum of packed words: each word is
+    // sign-biased (x ^ 0x8000 per lane = x + 32768, unsigned) and split into
+    // even / odd lanes widened to 32 bits, so <= 28 rows sum without any
+    // carry crossing a lane (28 x 65535 < 2^32); the bias is removed per unit.
+    // W2 / b2 stay in the unpacked int256 model (the output layer is a dot
+    // product per action either way). The learner trains W1 rows in the packed
+    // words with a SIMD saturating add (same per-lane clamp-then-saturate as
+    // the scalar bump, lanes independent) and W2 in the unpacked model, then
+    // flushes words 0..72 from the packed rows and the rest from the model.
+    // Byte-exact with forwardMLP / forwardMLP9 / forwardMLP10 and trainStepMLP /
+    // 9 / 10 on the equivalent unpacked model (test/QBrainKernelEquiv.t.sol).
+    // ------------------------------------------------------------------
+
+    uint256 private constant LANE_SIGN = 0x8000800080008000800080008000800080008000800080008000800080008000;
+    uint256 private constant LO16_OF32 = 0x0000ffff0000ffff0000ffff0000ffff0000ffff0000ffff0000ffff0000ffff;
+    uint256 private constant ONE_OF32 = 0x0000000100000001000000010000000100000001000000010000000100000001;
+    uint256 private constant W1_WORDS = 73; // W1 rows 0..71 + b1
+
+    /// (OUT, b2 offset) of MLP kind 2 / 3 / 4.
+    function outOf(uint8 kind) internal pure returns (uint256 out, uint256 offB2) {
+        if (kind == 2) return (OUT, OFF_B2);
+        if (kind == 3) return (OUT9, OFF9_B2);
+        return (OUT10, OFF10_B2);
+    }
+
+    /// Hybrid forward: h from the packed W1 rows `w` (+ b1 word), leaky ReLU,
+    /// q[a] = (W2col_a . h) >> 15 + b2[a] from the unpacked model `m`. `q` / `h`
+    /// are memory pointers to int256[out] / int256[16] scratch.
+    function forwardP(uint256[] memory w, int256[] memory m, uint256[] memory active, uint256 q, uint256 h, uint256 out, uint256 offB2)
+        internal
+        pure
+    {
+        assembly ("memory-safe") {
+            let wData := add(w, 0x20)
+            let t := xor(mload(add(wData, 2304)), LANE_SIGN) // word 72 = b1
+            let accE := and(t, LO16_OF32)
+            let accO := and(shr(16, t), LO16_OF32)
+            let ap := add(active, 0x20)
+            let aEnd := add(ap, shl(5, mload(active)))
+            for {} lt(ap, aEnd) { ap := add(ap, 0x20) } {
+                t := xor(mload(add(wData, shl(5, mload(ap)))), LANE_SIGN)
+                accE := add(accE, and(t, LO16_OF32))
+                accO := add(accO, and(shr(16, t), LO16_OF32))
+            }
+            let bias := shl(15, add(mload(active), 1)) // rows x 32768
+            for { let k := 0 } lt(k, 8) { k := add(k, 1) } {
+                let e := sub(and(shr(shl(5, k), accE), 0xffffffff), bias)
+                if slt(e, 0) { e := sdiv(e, 8) } // leaky ReLU 1/8
+                mstore(add(h, shl(6, k)), e) // h[2k]
+                let o := sub(and(shr(shl(5, k), accO), 0xffffffff), bias)
+                if slt(o, 0) { o := sdiv(o, 8) }
+                mstore(add(h, add(shl(6, k), 0x20)), o) // h[2k+1]
+            }
+            let mData := add(m, 0x20)
+            let w2p := add(mData, 37376) // OFF_W2 * 32
+            let b2p := add(mData, shl(5, offB2))
+            let stride := shl(5, out)
+            for { let a := 0 } lt(a, out) { a := add(a, 1) } {
+                let wp := add(w2p, shl(5, a))
+                let acc := 0
+                for { let off := 0 } lt(off, 512) { off := add(off, 0x20) } {
+                    acc := add(acc, mul(mload(wp), mload(add(h, off))))
+                    wp := add(wp, stride)
+                }
+                mstore(add(q, shl(5, a)), add(sar(15, acc), mload(add(b2p, shl(5, a)))))
+            }
+        }
+    }
+
+    /// Typed forwardP entries: == forwardMLP / forwardMLP9 / forwardMLP10 on the
+    /// equivalent unpacked model (the race path; `w` = Car.modelW).
+    function forwardP4(uint256[] memory w, int256[] memory m, uint256[] memory active, int256[4] memory q, int256[16] memory h)
+        internal
+        pure
+    {
+        uint256 qp;
+        uint256 hp;
+        assembly ("memory-safe") {
+            qp := q
+            hp := h
+        }
+        forwardP(w, m, active, qp, hp, OUT, OFF_B2);
+    }
+
+    function forwardP9(uint256[] memory w, int256[] memory m, uint256[] memory active, int256[9] memory q, int256[16] memory h)
+        internal
+        pure
+    {
+        uint256 qp;
+        uint256 hp;
+        assembly ("memory-safe") {
+            qp := q
+            hp := h
+        }
+        forwardP(w, m, active, qp, hp, OUT9, OFF9_B2);
+    }
+
+    function forwardP10(uint256[] memory w, int256[] memory m, uint256[] memory active, int256[10] memory q, int256[16] memory h)
+        internal
+        pure
+    {
+        uint256 qp;
+        uint256 hp;
+        assembly ("memory-safe") {
+            qp := q
+            hp := h
+        }
+        forwardP(w, m, active, qp, hp, OUT10, OFF10_B2);
+    }
+
+    /// Hybrid TD step for MLP kinds 2/3/4: trainStepMLP (kind 2), trainStepMLP9
+    /// (kind 3, incl. the masked verb-sense rows and the lower-bound JUMP target
+    /// `ret`) and trainStepMLP10 (kind 4), with W1 in the packed words `w` and
+    /// W2 in `m`. `q` / `h` are scratch pointers (int256[out] / int256[16]).
+    function trainStepP(
+        uint256[] memory w,
+        int256[] memory m,
+        uint8 kind,
+        uint256[] memory active,
+        uint8 action,
+        int256 reward,
+        bool terminal,
+        uint256[] memory nextActive,
+        uint32 alphaPpm,
+        uint256 q,
+        uint256 h,
+        uint16 mask,
+        int256 ret
+    ) internal pure {
+        (uint256 out, uint256 offB2) = outOf(kind);
+        bool maskedOut = mask != 0 && (mask & (uint16(1) << action)) == 0;
+        // masked-out: kinds 2 / 4 train nothing; kind 3 trains only its verb-sense
+        // rows, and only when one is active (the reference's forwards are scratch)
+        if (maskedOut && (kind != 3 || !_anyVerb(active))) return;
+        int256 target = reward * QSCALE_MLP * SUB;
+        if (!terminal) {
+            forwardP(w, m, nextActive, q, h, out, offB2);
+            int256 mx;
+            assembly ("memory-safe") {
+                mx := mload(q)
+                for { let a := 1 } lt(a, out) { a := add(a, 1) } {
+                    let v := mload(add(q, shl(5, a)))
+                    if sgt(v, mx) { mx := v }
+                }
+            }
+            target += (GAMMA_PPM * mx) / 1e6;
+        }
+        forwardP(w, m, active, q, h, out, offB2);
+        int256 qa;
+        {
+            bool oob = action >= out;
+            assembly ("memory-safe") {
+                if oob { // the reference's q[action] bounds check: Panic(0x32)
+                    mstore(0, shl(224, 0x4e487b71))
+                    mstore(4, 0x32)
+                    revert(0, 0x24)
+                }
+                qa := mload(add(q, shl(5, action)))
+            }
+        }
+        unchecked {
+            if (maskedOut) {
+                // kind 3 _senseRowsOnly: verb rows only, fixed W2 column, masked clamp
+                _tdUpdP(w, m, active, action, 0, target - qa, h, out, alphaPpm, W1_SENSE_ONLY, 0, int256(4) * STEP_CLAMP * SUB);
+                return;
+            }
+            bool frozen = mask != 0;
+            if (kind == 3 && frozen && action == 8 && ret > target) target = ret; // lower-bound JUMP target
+            int256 delta = target - qa;
+            int256 upd = (int256(uint256(alphaPpm)) * delta) / 1e6;
+            if (kind == 2) {
+                _tdUpdP(w, m, active, action, upd, delta, h, out, alphaPpm, frozen ? W1_NONE : W1_ALL, STEP_CLAMP * SUB, 0);
+            } else {
+                if (frozen) upd *= 8; // MASKED-ALPHA x8
+                int256 clampQ = (frozen ? int256(4) * STEP_CLAMP : STEP_CLAMP) * SUB; // MASKED-STEP CLAMP x4
+                uint256 mode = frozen ? (kind == 3 ? W1_VERB : W1_VERB_DODGE) : W1_ALL;
+                _tdUpdP(w, m, active, action, upd, delta, h, out, alphaPpm, mode, clampQ, clampQ);
+            }
+        }
+    }
+
+    /// _tdUpd with W1 in packed words. Per unit j in order: w2 = W2[j][action]
+    /// (pre-update) in `m`, its bump (skipped in W1_SENSE_ONLY), then unit j's
+    /// clamped W1 step s_j (hupd / vupd exactly as _tdUpd, 0 when skipped) goes
+    /// into lane j of a step vector. The vector is then added to every selected
+    /// active row with a per-lane saturating add — W1 lanes are independent
+    /// and W1 / W2 disjoint, so this equals the reference's j-outer / row-inner
+    /// bump order (a duplicated row gets the vector twice, lane by lane the
+    /// same as two sequential bumps).
+    function _tdUpdP(
+        uint256[] memory w,
+        int256[] memory m,
+        uint256[] memory active,
+        uint256 action,
+        int256 upd,
+        int256 delta,
+        uint256 h,
+        uint256 out,
+        uint32 alphaPpm,
+        uint256 w1Mode,
+        int256 clampW2,
+        int256 clampW1
+    ) private pure {
+        assembly ("memory-safe") {
+            function clampS(step, c) -> r {
+                r := step
+                switch sgt(r, c)
+                case 1 { r := c }
+                default { if slt(r, sub(0, c)) { r := sub(0, c) } }
+            }
+            // 8 x 32-bit lanes: xh = biased int16 (0..65535), sh = step + 65536
+            function satAdd(xh, sh) -> r {
+                let l := add(xh, sh) // 61440 .. 135167, no carry out of a lane
+                let b17 := and(shr(17, l), ONE_OF32) // >= 2^17: saturate to 65535
+                let normal := and(and(shr(16, l), ONE_OF32), xor(b17, ONE_OF32))
+                r := or(and(and(l, LO16_OF32), mul(normal, 0xffff)), mul(b17, 0xffff))
+            }
+            let mData := add(m, 0x20)
+            let alpha := alphaPpm
+            let w2p := add(mData, shl(5, add(1168, action))) // OFF_W2 + action
+            let stride := shl(5, out)
+            let sE := 0
+            let sO := 0
+            let any := 0
+            let c1 := 1024 // STEP_CLAMP * SUB (W1_ALL)
+            if gt(w1Mode, 1) { c1 := clampW1 }
+            for { let j := 0 } lt(j, 16) { j := add(j, 1) } {
+                let w2 := mload(w2p)
+                let hj := mload(add(h, shl(5, j)))
+                if iszero(eq(w1Mode, 4)) {
+                    let s := clampS(sar(15, mul(upd, hj)), clampW2)
+                    let v := add(w2, s)
+                    switch sgt(v, 32767)
+                    case 1 { v := 32767 }
+                    default { if slt(v, sub(0, 32768)) { v := sub(0, 32768) } }
+                    mstore(w2p, v)
+                }
+                w2p := add(w2p, stride)
+                let g := 0
+                switch w1Mode
+                case 0 { g := sdiv(mul(alpha, sar(11, mul(delta, w2))), 1000000) }
+                case 1 {}
+                default { g := sdiv(mul(8, mul(alpha, sar(11, mul(delta, w2)))), 1000000) }
+                if iszero(sgt(hj, 0)) { g := sdiv(g, 8) }
+                g := clampS(g, c1)
+                if g { any := 1 }
+                let lane := add(g, 65536)
+                switch and(j, 1)
+                case 0 { sE := or(sE, shl(shl(4, j), lane)) } // even j: 32-bit lane j/2
+                default { sO := or(sO, shl(shl(4, sub(j, 1)), lane)) } // odd j: lane (j-1)/2
+            }
+            if any {
+                let wData := add(w, 0x20)
+                let ap := add(active, 0x20)
+                let aEnd := add(ap, shl(5, mload(active)))
+                let all := iszero(w1Mode)
+                let dodge := eq(w1Mode, 3)
+                for {} lt(ap, aEnd) { ap := add(ap, 0x20) } {
+                    let c := mload(ap)
+                    // W1_ALL: every row; else verb-sense cols 28..32 (+ col 56 for kind 4)
+                    if or(all, or(and(iszero(lt(c, 28)), iszero(gt(c, 32))), and(dodge, eq(c, 56)))) {
+                        let p := add(wData, shl(5, c))
+                        let x := xor(mload(p), LANE_SIGN)
+                        let rE := satAdd(and(x, LO16_OF32), sE)
+                        let rO := satAdd(and(shr(16, x), LO16_OF32), sO)
+                        mstore(p, xor(or(rE, shl(16, rO)), LANE_SIGN))
+                    }
+                }
+            }
+        }
+    }
+
+    /// Hybrid flush: storage words 0..72 = the packed W1 rows + b1 as trained,
+    /// words 73.. = W2 / b2 repacked (clamped) from the model — bit for bit
+    /// `flush` of the equivalent unpacked model.
+    function flushP(uint256[] storage dst, uint256[] memory w, int256[] memory m, uint8 kind) internal {
+        (uint256 nParams, uint256 nWords) = paramsOf(kind);
+        require(dst.length == nWords && w.length == nWords, "brain uninit");
+        assembly ("memory-safe") {
+            mstore(0x00, dst.slot)
+            let dataSlot := keccak256(0x00, 0x20)
+            let wData := add(w, 0x20)
+            for { let i := 0 } lt(i, 73) { i := add(i, 1) } {
+                sstore(add(dataSlot, i), mload(add(wData, shl(5, i))))
+            }
+            let p := add(add(m, 0x20), 37376) // param 1168 = word 73 lane 0
+            let end := add(add(m, 0x20), shl(5, nParams))
+            for { let i := 73 } lt(i, nWords) { i := add(i, 1) } {
+                let word := 0
+                for { let shift := 0 } and(lt(shift, 256), lt(p, end)) { shift := add(shift, 16) } {
+                    let v := mload(p)
+                    if sgt(v, 32767) { v := 32767 }
+                    if slt(v, not(32767)) { v := not(32767) }
+                    word := or(word, shl(shift, and(v, 0xffff)))
+                    p := add(p, 0x20)
+                }
+                sstore(add(dataSlot, i), word)
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------
     // breeding — weight-space crossover is meaningless (permutation
     // symmetry), so NN breeding is UNIT-GRANULAR: the child takes whole
     // hidden neurons (MLP) or whole input columns (linear) from one parent

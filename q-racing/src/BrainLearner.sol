@@ -176,11 +176,19 @@ library BrainLearner {
                 // NN brain: same reverse walk, same rewards, TD steps applied
                 // to the in-memory model, then one flat flush (vs one SSTORE
                 // per newly-seen state on the tabular path).
-                int256[4] memory qs;
-                int256[9] memory qs9;
-                int256[10] memory qs10;
+                int256[10] memory qs10; // kinds 2-4 hybrid scratch (int256[out], out <= 10)
                 int256[16] memory hs;
+                uint256 qp;
+                uint256 hp;
+                assembly ("memory-safe") {
+                    qp := qs10
+                    hp := hs
+                }
                 uint256[] memory noNext;
+                // GAS-OPT: step i's next-state columns are step i+1's own (the
+                // reverse walk decoded them one iteration earlier; activeFrom is
+                // pure and the kernels never write the list)
+                uint256[] memory later;
                 int256 ret; // realised return (kind 3: the lower-bound JUMP target)
                 for (uint256 ii = len; ii > 0; ii--) {
                     uint256 i = ii - 1;
@@ -223,20 +231,23 @@ library BrainLearner {
                     if (pc.length != 0) reward += pc[i];          // CARRY pickup (hindsight) credit
                     reward += defCredit(car, s.mode, i);          // S-DM2 dodge/took-hit credit
                     uint256[] memory active = QBrainLib.activeFrom(car.histHash[i], car.histExt[i]);
-                    uint256[] memory nextActive =
-                        terminal ? noNext : QBrainLib.activeFrom(car.histHash[i + 1], car.histExt[i + 1]);
+                    uint256[] memory nextActive = terminal ? noNext : later;
+                    later = active;
                     if (car.kind == 1) {
                         QBrainLib.trainStepLinear(car.model, active, car.histAct[i], reward, terminal, nextActive, s.cfg.alphaPpm);
-                    } else if (car.kind == 2) {
-                        QBrainLib.trainStepMLP(car.model, active, car.histAct[i], reward, terminal, nextActive, s.cfg.alphaPpm, qs, hs, s.cfg.nnTrainMask);
-                    } else if (car.kind == 3) {
-                        ret = QBrainLib.returnStep(reward, terminal, ret);
-                        QBrainLib.trainStepMLP9(car.model, active, car.histAct[i] & 0x0F, reward, terminal, nextActive, s.cfg.alphaPpm, qs9, hs, s.cfg.nnTrainMask, ret);
                     } else {
-                        QBrainLib.trainStepMLP10(car.model, active, car.histAct[i] & 0x0F, reward, terminal, nextActive, s.cfg.alphaPpm, qs10, hs, s.cfg.nnTrainMask);
+                        // kinds 2-4: the packed-W1 hybrid kernel (QBrainLib
+                        // .trainStepP == trainStepMLP / MLP9 / MLP10 byte for byte)
+                        uint8 act = car.kind == 2 ? car.histAct[i] : car.histAct[i] & 0x0F;
+                        if (car.kind == 3) ret = QBrainLib.returnStep(reward, terminal, ret);
+                        QBrainLib.trainStepP(
+                            car.modelW, car.model, car.kind, active, act, reward, terminal, nextActive,
+                            s.cfg.alphaPpm, qp, hp, s.cfg.nnTrainMask, ret
+                        );
                     }
                 }
-                QBrainLib.flush(b.nnW[car.id], car.model, car.kind);
+                if (car.kind == 1) QBrainLib.flush(b.nnW[car.id], car.model, car.kind);
+                else QBrainLib.flushP(b.nnW[car.id], car.modelW, car.model, car.kind);
                 continue;
             }
             for (uint256 ii = len; ii > 0; ii--) {

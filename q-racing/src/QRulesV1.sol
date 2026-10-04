@@ -349,7 +349,7 @@ library QRulesV1 {
             uint256[] memory active9 = QBrainLib.activeFrom(hash, ext9);
             int256[9] memory qu9;
             int256[16] memory hh9;
-            QBrainLib.forwardMLP9(car.model, active9, qu9, hh9);
+            QBrainLib.forwardP9(car.modelW, car.model, active9, qu9, hh9);
             int8[9] memory q9 = QBrainLib.toQRow9(qu9, legal);
             if (s.cfg.training) {
                 // masked-explore focus: practice the columns being raised where
@@ -378,7 +378,7 @@ library QRulesV1 {
             uint256[] memory active10 = QBrainLib.activeFrom(hash, ext10);
             int256[10] memory qu10;
             int256[16] memory hh10;
-            QBrainLib.forwardMLP10(car.model, active10, qu10, hh10);
+            QBrainLib.forwardP10(car.modelW, car.model, active10, qu10, hh10);
             int8[10] memory q10 = QBrainLib.toQRow10(qu10, legal);
             if (s.cfg.training) {
                 uint16 focus = s.cfg.nnTrainMask & legal;
@@ -410,7 +410,7 @@ library QRulesV1 {
                     qu = QBrainLib.forwardLinear(car.model, active);
                 } else {
                     int256[16] memory hh;
-                    QBrainLib.forwardMLP(car.model, active, qu, hh);
+                    QBrainLib.forwardP4(car.modelW, car.model, active, qu, hh);
                 }
                 q = QBrainLib.toQRow(qu, car.kind);
                 car.cacheExt[car.cacheLen] = ext;
