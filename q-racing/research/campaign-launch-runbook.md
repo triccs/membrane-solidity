@@ -490,7 +490,26 @@ probe; W2 98-99% of W1-certified buds.
 Hard facts for ops:
 - setCurriculum / setTrialPool / setBrainSpec are SET-ONCE per world; a
   world's gate cannot be retuned — register a new world instead.
-- Probe gas <= ~21M (14 races), pooled W1 Trial ~18-20M, W2 ~11M; keep new
+- Per-call gas (research/campaign-trials.md §25.6, 2026-10-04, on chain,
+  NN buds on the product path; 9,101 calls over calibration + held-out seeds
+  and the twin-predicted worst paths). Budget: 24M per player transaction.
+
+  | world (bud kind) | probe | retain | Trial |
+  |---|---|---|---|
+  | W1 (2) | 19.5M | - | 19.8M |
+  | W2 (2) | 17.1M | 11.3M | **22.2M** |
+  | W3 (3) | 9.1M | 7.3M | 13.3M |
+  | W4 (3) | 14.5M | 7.5M | 19.1M |
+  | W5 (2) | 21.4M | 11.7M | 17.9M |
+  | W6 (2) | 13.3M | 11.7M | 18.2M |
+
+  Daily loop (CallGasSim, every world, 10 days): rollDaily <= 5.4M,
+  claimDaily <= 3.6M, commitDailyWager <= 3.3M, settleDailyWager <= 6.1M,
+  challengeWorldGhost <= 3.3M, settleWorldGhost <= 13.5M. train(n) is NOT
+  bounded per call (W1 kind 2: 16M per race; W4 kind 3: 5M per race): the
+  UI submits 1 training race per transaction on kind-2 worlds, <= 4 on
+  kind-3 worlds. The W2 Trial has the least headroom (~23.6M modeled worst):
+  re-measure it after any W2 content or tick-budget change. Keep new
   pooled-Trial families <= ~40 optimal ticks per draw.
 - W2-certified buds are venturi specialists (their flow driving is gone):
   W3/W4 should be entered from W1-certified buds (the UI's branch modal

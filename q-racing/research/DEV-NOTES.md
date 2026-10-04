@@ -1148,7 +1148,7 @@ before WorldDailyMaze.
 **Flags.** See campaign-trials.md §21. The headline items:
 - W2 Trial-family transfer is 9/16 (east-side boost).
 - W3 / W4 certification is 59-92% per line.
-- The W4 Trial costs 25.4M gas.
+- The W4 Trial costs 25.4M gas. **Closed 2026-10-04** (campaign-trials.md §25.6: <= 19.1M).
 - W5 / W6 run without retention, and W5's balanced line certifies 65%.
 - Ghost band misses in W3, W4, W5 and W6.
 
@@ -1426,3 +1426,20 @@ log lines identical to the lane's chain logs, with gas within 4 per call.
 - verb-learning flag 3 ("W5 balanced lesson coverage hole") referred to the
   pre-flow W5. The flow W5 certifies 95-100% per line (§24.2), so it is
   superseded.
+
+## 2026-10-04 — lane w4-trial-gas: every player call under 24M (campaign-trials.md §25)
+
+- Gas only, no protocol change: QBrainLib's kind-2/3/4 MLP forward passes
+  share one unrolled assembly kernel (kind-3 forward 84k -> ~17k gas), and
+  the race prologue's tile-class scans (src/TileScan.sol, word-at-a-time) and
+  brain unpack (QBrainLib.loadWords) dropped a warm 1-tick race from 575k to
+  243k gas. Pinned bit-for-bit against the old code: test/ForwardKernel.t.sol,
+  test/TileScan.t.sol.
+- Chain logs are identical before/after on calibration seeds 0-1 and held-out
+  500-501 (all lines, all worlds). Max per call over 9,101 chain calls: W4
+  Trial 29.3M -> 19.1M, W5 probe 25.6M -> 21.4M, W2 Trial 22.2M (the tightest).
+  The per-call gas table is in research/campaign-launch-runbook.md.
+- Flags: the W2 Trial has ~1M headroom; protocol worst-case bounds stay over
+  24M for 14-race probes / W1-W2 Trials / W4 (unreached by sampled players);
+  train(n) must be batched by the UI (16M per kind-2 race); W3 / W6 ghosts have
+  a 33-36% per-bud tail above 50% (ghosts lane).

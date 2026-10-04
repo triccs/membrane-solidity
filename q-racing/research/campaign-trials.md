@@ -993,7 +993,8 @@ Notes:
    0. Single-rung memorizers certify through the gate at 10-33% of buds,
    and they generalize the verb.
 3. **The W4 Trial costs 25.4M gas** on chain (W4 probe 18.1M): over the
-   24M budget, under a 30M block.
+   24M budget, under a 30M block. **Closed 2026-10-04 (§25.6): <= 19.1M on
+   chain (gas-only kernel + prologue cuts; no protocol change).**
 4. **W5 / W6 lineage retention is infeasible** with the current content
    (8/24 and 9/24 certify with it), so it is not armed. Certified W5 / W6
    buds lose W1 (9/50, 1/60 keep every W1 family).
@@ -1704,7 +1705,8 @@ sim prints them after; the diff normalizes that print order.
    W1-mode rehearsal, the W1 refresher.
 9. **A graduating W5 DLANE probe costs up to 25.6M gas** (9 of 169 W5
    probes over 24M on chain; under a 30M block). Fewer W5 review races is
-   the obvious lever; not measured.
+   the obvious lever; not measured. **Closed 2026-10-04 (§25.6): <= 21.4M
+   on chain, review races unchanged.**
 
 ### 24.6 Integration with the verb-learning and audit-fixes lanes (2026-10-04)
 
@@ -1917,3 +1919,161 @@ grids and kind 3-4 brains; W5 / W6 draws are the largest grids). Predicted
 calibration worst: W5 probe ~19-20M, W2 Trial ~21-22M, W1 Trial / probe
 ~19-20M, W4 Trial ~17-18M. P1 and P2 PASS without L2 / L3; N1 holds (0
 differences); certification and arms unchanged by construction.
+
+### 25.6 Results (L1 + L1b, 2026-10-04)
+
+**Verdict: P1 PASS, P2 PASS, N1 PASS; P3 over 24M for 7 call types
+(reported). L2 and L3 were NOT adopted** (§25.5 rule: the L1 + L1b
+calibration census has every call under budget). No race, verdict, weight,
+event payload or log changed; the twin is untouched and DemoParity stays
+byte-exact. The skill test is the same test. Against the §25.5 prediction:
+the per-race saving was 0.2-0.35M as predicted, but the worst W5 probe is
+21.4M (predicted 19-20M) and the worst W2 Trial 22.2M (predicted 21-22M);
+W1 (19.8M) and W4 Trial (19.1M) are within or near their predictions.
+
+**N1 (chain, same seeds, base vs L1 + L1b, gas stripped).** Calibration
+seeds 0 / 1: 1,365 / 1,365 and 1,276 / 1,276 lines, 0 differences.
+Held-out seeds 500 / 501: 1,759 / 1,759 and 1,435 / 1,435, 0 differences.
+Every chain path of this section also equals the twin line for line (the 4
+full seeds above plus 26 single-path worst-call runs, 3,723 lines).
+
+**P1: chain max gas per call (L1 + L1b).** Calibration = seeds 0-1, all 3
+lines, all 6 worlds (2,504 calls). Held-out = seeds 500-501 plus the 26
+predicted-worst paths below (6,597 calls). Base column = base max over
+calibration seeds 0-1 and held-out seed 500.
+
+| call | base | calibration | held-out |
+|---|---|---|---|
+| W1 probe (kind 2) | 22.45M | 19.12M | 19.55M |
+| W1 Trial | 21.56M | 18.58M | 19.78M |
+| W2 probe | 20.79M | 16.94M | 17.07M |
+| W2 retain | 12.30M | 10.40M | 11.31M |
+| W2 Trial | 23.43M | 19.71M | **22.20M** |
+| W3 probe (kind 3) | 16.50M | 8.68M | 9.08M |
+| W3 retain | 13.81M | 7.29M | 7.24M |
+| W3 Trial | 22.81M | 12.02M | 13.34M |
+| W4 probe (kind 3) | 21.46M | 13.20M | 14.51M |
+| W4 retain | 13.90M | 7.26M | 7.46M |
+| **W4 Trial** | **29.29M** | **17.96M** | **19.09M** |
+| W5 probe (kind 2) | 25.57M | 20.55M | 21.41M |
+| W5 retain | 13.57M | 10.98M | 11.66M |
+| W5 Trial | 20.43M | 16.46M | 17.89M |
+| W6 probe | 13.30M | 11.67M | 13.33M |
+| W6 retain | 13.58M | 10.62M | 11.68M |
+| W6 Trial | 19.60M | 17.38M | 18.17M |
+
+The W4 Trial drops 29.3M -> 19.1M at worst (-35%); kind-3 calls drop
+40-50% (the forward kernel), kind-2 calls 12-20% (the prologue).
+
+**P2: model-predicted worst calls, re-run on chain.** The gas model was
+re-fitted on the L1 + L1b calibration chain logs (per world and call:
+gas = a x races + b x ticks, plus the largest calibration residual). The
+calibration twin census (seeds 0-39 x 3 lines, 56,827 call lines) predicts
+every call under budget; the largest are W2 Trial 23.07M (an uncertified
+Trial: 8 races, 483 ticks), W5 probe 21.30M, W1 Trial 20.76M. So by §25.5
+neither L2 nor L3 is adopted. On the held-out twin census (seeds 500-539
+x 3 lines) the worst passing AND the worst failing call of every (world,
+call type) were re-run on chain (26 paths):
+
+| call | predicted worst (held-out) | chain |
+|---|---|---|
+| W1 Trial (fail, balanced 514) | 21.81M | 19.59M |
+| W1 probe (pass, balanced 530) | 20.19M | 19.55M |
+| W2 Trial (pass, ladder 514) | 21.65M | **22.20M** |
+| W2 probe (pass, ladder 505) | 17.53M | 16.98M |
+| W5 probe (pass, balanced 529) | 21.43M | 21.41M |
+| W4 Trial (fail, ladder 527) | 19.22M | 19.09M |
+| W4 probe (pass, ladder 522) | 14.70M | 14.51M |
+| W6 Trial (pass, ring 533) | 18.26M | 18.17M |
+| W5 Trial (fail, ladder 509) | 18.20M | 17.87M |
+
+Every one is under 24M. **Deviation D2 (declared):** the model
+UNDER-predicted the held-out W2 Trial by 0.55M (22.20M on chain vs 21.65M):
+the calibration residual did not cover it. Applying that error to the
+calibration worst gives ~23.6M for the W2 Trial: under 24M, but the margin
+is the thinnest of any call (flag 1).
+
+**Daily loops and wagers (CallGasSim, real stack, the shipped certified
+ghosts in the player's buds, 10 days x 6 worlds).** Max per call over the
+days (base -> L1 + L1b): rollDaily <= 5.41M (unchanged: no race),
+claimDaily <= 5.55M -> 3.60M, commitDailyWager <= 3.28M,
+settleDailyWager <= 9.76M -> 6.09M, challengeWorldGhost <= 3.26M,
+settleWorldGhost <= 14.19M -> 13.52M (W2: two cars, 100-tick trial track).
+Every daily call is far under 24M. Reported only (out of scope): train(1)
+W1 kind 2 18.19M -> 16.36M, W4 kind 3 10.43M -> 5.04M; train(15) W1 262M
+-> 235M (players must split training into small batches: flag 3).
+
+**P3 / G3 protocol bound (reported).** Every race at its cap (passing races
+at their bar, the deciding races at the tick budget), with the fitted
+model: W1 probe 34.9M, W5 probe 35.1M, W2 probe 28.1M, W1 Trial 27.8M,
+W2 Trial 26.7M, W4 probe 26.7M, W4 Trial 26.5M are over 24M; every other
+call type is <= 22.3M. No sampled path comes near these bounds (the
+largest held-out chain call is 22.2M), because a real policy cannot sit
+exactly at the bar on every draw. Bar-capped eval races (L2) would cut the
+racing bounds by the DNF tail only (W1 probe 802 -> 756 ticks); it is not
+adopted because P1 / P2 pass without it (flag 2).
+
+**N2 (reported; unchanged by construction).** The twin (`demo/engine.js`)
+is untouched by L1 / L1b, so these are the shipped protocol's numbers on
+held-out seeds 500-539 (twin; W1-certified buds per line 39 / 40 / 37):
+
+| world | ladder | ring | balanced |
+|---|---|---|---|
+| W1 (of 40 paths) | 39 | 40 | 37 |
+| W2 (of W1-certified) | 39/39 | 36/40 | 36/37 |
+| W3 | 39/39 | 40/40 | 33/37 |
+| W4 | 34/39 | 36/40 | 30/37 |
+| W5 | 37/39 | 40/40 | 34/37 |
+| W6 | 15/39 | 28/40 | 9/37 |
+
+Control arms through the gate (10 buds per line per arm, 40 Trial attempts
+each): OFF-world (W1-certified, untrained branch-in), BLANK and Genesis
+(GEN) arms certify **0** buds on W3, W4 and W5, except one W4 OFF bud on
+the balanced line (1/30). Single-rung memorizers certify W3 2-7 / 10 and W4
+3-7 / 10 per line (the known verb generalists of §22 H4), W5 0-1 / 10.
+With the Trial lock forced off, the same arms pass far more Trial attempts
+(e.g. W5 OFF 112 / 123 / 10 of 400 per line, W5 mem1 55 / 160 / 13; through
+the gate 0 / 0 / 0 and 0 / 40 / 0): the gate is what holds them, as in
+§22-§24.
+
+**Wager economics (research/wager-house-edge.md).** This lane re-picks no
+ghost and changes no race, so the measured ghost-beat rates stand. The
+house-edge gate (`python3 scripts/wager-house-edge.py`, held-out) PASSES A1
+on every world: certified daily beat rate W1 24.5%, W2 31.8%, W3 47.9%,
+W4 32.5%, W5 28.9%, W6 44.7%. The per-bud tail (share of certified buds
+whose own daily rate is > 50%) is W1 0%, W2 1.8%, W3 36.2%, W4 7.1%,
+W5 4.0%, **W6 33.3%** (flag 4).
+
+**Sizes.** QRaceRunner 20,373 B; QRulesV1 24,069 (24,086 before the
+shared kernel; 507 B under); BrainStore 23,514; WorldCampaign 24,125 (untouched);
+PocketGP 24,164; WagerEscrow 24,089. Every runtime < 24,576.
+
+**Tests.** Default suite (sparse groups [A-B] / [C-D] / [E-F] / [G-Q] /
+[R-Z]): 532 tests, 0 failed (incl. the new test/ForwardKernel.t.sol 2 and
+test/TileScan.t.sol 3; both kill a planted mutant of the kernel / scan).
+DemoParity 8 / 8 + world maze, `node test/demo-parity.js`: "all 8 scenarios
+byte-exact", world maze 792 candidates byte-exact. Sims used:
+CampaignPathSim (PS_WORLDS 63 and per-world masks), CallGasSim, FlameSim,
+TrialGasSim, ForwardGasSim, KernelSizeSim.
+
+### 25.7 Owner flags (lane w4-trial-gas)
+1. **The W2 Trial is the tightest call**: 22.20M measured (held-out), ~23.6M
+   model worst with the observed model error. Any W2 content change that
+   lengthens Trial draws or the 100-tick budget must re-measure it. L2
+   (bar-capped eval races; verdict-identical on the 56,827-line calibration
+   twin census) is the ready lever: -27% eval ticks.
+2. **The protocol bounds (G3) are over 24M** for the 14-race kind-2 probes
+   (W1 / W5 ~35M, W2 28M), the W1 / W2 Trials (27-28M) and the W4 probe /
+   Trial (~26.5M). They are unreachable by sampled players (max 22.2M on
+   chain over 9,101 calls) but not provably so. A call that would exceed
+   the block reverts without state change: only its sender pays.
+3. **train(n) is not per-call bounded**: train(15) costs 235M on W1 (kind 2;
+   16M per race). The UI must batch training at <= 1 race per transaction on
+   kind-2 worlds and <= 4 on kind-3 worlds (5M per W4 race).
+4. **W3 and W6 ghost tails** (wager economics): 36% / 33% of certified buds
+   beat the W3 / W6 ghost more than half the time, although the population
+   rates (47.9% / 44.7%) pass A1. A selective bettor wins there (P3 / P4 of
+   the house-edge report). Re-picking those ghosts is the ghosts-dailies
+   lane's call; not changed here.
+5. **Closes** §21 flag 3 (W4 Trial 25.4M) and §24.5 flag 9 (W5 probes up to
+   25.6M).
