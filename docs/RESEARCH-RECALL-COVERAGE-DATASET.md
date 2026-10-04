@@ -4,56 +4,80 @@
 **Status:** 🔴 **NOT RATIFIED** — data and research spec only. No contract, test or deploy script changes.
 Every Membrane-mechanism claim cites `file:line` at `32056e97`. Line numbers in `Cdp.sol`,
 `LiquidationEngine.sol`, `CuratorVault.sol` and `Transmuter.sol` drift; the function name is the stable anchor.
-**The harness, its loaders and the E1 data live outside this repo** — see §8.1 and OQ-14.
+**The harness lives in membrane-app (TypeScript, branch `evm-migration`); the raw E1 pull is on the owner's
+machine** — see §8.1 and OQ-14.
 
 ---
 
 ## 0. Read this first — what the completion changed
 
-Grounding the Oct 3 draft in the contracts and the owner's rulings changed the facts below. Items 1–6
-change the draft's thesis. Items 7–11 change what an article or a curation input can claim. Appendix A
-lists the changes with their evidence; Appendix B lists repo defects found on the way.
+Grounding the Oct 3 draft in the contracts and the owner's rulings changed the facts below. Items 1–6 change
+the draft's thesis. Items 7–12 change what an article or a curation input can claim. The owner's answers of
+2026-10-04 are folded in (Appendix A, rows A39–A46). Appendix B lists repo defects found on the way.
 
-1. **A USD loop gets no 8h window on Membrane as deployed.** The launch USD collaterals carry the
-   **no-delay** cap (96%, delay buffer 0), owner ruling 2026-09-17 (`script/DeployFullSystem.s.sol:256-271`;
-   `contracts/Collateral.sol:424-432`). sUSDS and scrvUSD are listed; syrupUSDC is configured the same way
-   but not listed while its supply cap is 0 (`DeployFullSystem.s.sol:247-248,1119`). Recall and sale happen
-   in the **same transaction** at the first keeper call past max LTV. The 8h window applies only to the
-   delayed class (cap ≤ 90%: volatile assets, autonomous listings).
-2. **Recall is not a per-minute stream.** It runs once inside each keeper `Cdp.liquidate` call
-   (`LiquidationEngine` Step 1.5). In the delayed class a mid-window recall that neither cures nor leaves
-   the post-recall LTV above the immediate threshold is **rolled back** (`TimerActive`,
-   `LiquidationEngine.sol:1690`). Any call that sells collateral and would raise the position's LTV also
-   reverts, recall included (`LiquidationRaisedLtv`, `Cdp.sol:2474-2500`).
-3. **The exposed slice is a step, not a line.** If the recall reaches the cure amount `D − M·C`, nothing is
-   sold. If it misses by $1, the engine sells collateral to restore borrow LTV: about 43% of collateral at
-   M = 96%, B = 93%. Below the cure amount the draft's `X = R(1 − RC)` understates X by about 14×; between
-   the cure amount and R it shows a sale where the engine sells nothing (§4.3).
-4. **The recall venue is a `CuratorVault`, not Aave or Morpho directly.** Recall walks the vault's CDT
-   buffer → idle USDC → its withdraw queue (normally `DeploymentVault`s over external venues), then converts
-   USDC→CDT through the Transmuter (1–5% fee, two caps). There is no DEX or AMM leg
-   (`specs/AUTONOMOUS_COLLATERAL.md` §11.8.3). Pendle and DEX exits model **incumbent legs and Membrane's
-   collateral sale**, never recall.
-5. **Recall is first-come, not pro-rata.** Each breached position draws up to `min(claim, its full debt)`
-   in keeper-call order (`CuratorVault.retrievableCdt`, `CuratorVault.sol:1398`). Only losses are pro-rata
-   (through the share price).
-6. **No bond pays a borrower's negative spread.** Bonds were dropped from CS-3 v2 (owner, 2026-09-06,
-   `AGENT_BOARD.md` START HERE). The draft's claim rule "curator bonds pay first" is replaced (§14), and the
-   bond questions move to owner policy (OQ-5).
+Two code bases are in play. **master `32056e97`** is the dataset baseline. The **Carry branch**
+(`feat/curator-incentives-integration` @ `236cdf97`) holds the current Carry design: fee-free recall, the
+curator bond and lender bridge, and a stress surcharge. It forks from master on 2026-09-08 and lacks master's
+2026-09-17/19 liquidation changes (B18). Every Membrane line names the base it models.
+
+1. **No 8h window at the 96% line, by design.** The launch USD collaterals carry the **no-delay** cap (96%,
+   delay buffer 0), owner ruling 2026-09-17 (`script/DeployFullSystem.s.sol:256-271`;
+   `contracts/Collateral.sol:424-432`). Owner (2026-10-04): a delay at high LTV cannot be offered safely
+   because the keeper fee is too low. On record: at a 96% cap a 4% window puts the immediate threshold at
+   99.84% LTV, a 0.16% keeper buffer (`specs/CAPITAL_LOSS_SURFACE.md:296-303`), and the delayed-mode keeper
+   ramp is measured from that threshold (`LiquidationEngine.sol:1821-1823`). Recall and sale happen in the
+   **same transaction** at the first keeper call past max LTV. The 8h story lives in the delayed class: an
+   **autonomous listing** gets the 8h timer (owner, 2026-10-04), and so does an owner-listed segment at cap
+   ≤ 90%. Autonomous caveats: M ≤ 40% for the first 90 days, a keeper ramp of 0 below T = 1.95·M, and the
+   ruled "no delay inside the onboarding window" (Ruling E) is not built (§3.1, B12).
+2. **Recall is not a per-minute stream, and a partial recall mid-window is thrown away today.** Recall runs
+   once inside each keeper `Cdp.liquidate` call. In the delayed class a mid-window recall that neither cures
+   nor leaves the post-recall LTV above the immediate threshold is **rolled back** (`TimerActive`,
+   `LiquidationEngine.sol:1690`), on both code bases. **Owner (2026-10-04): it should commit, so users pay less
+   out of collateral.** Not built (OQ-2). A selling call that would raise the LTV also reverts with its recall
+   (`LiquidationRaisedLtv`, `Cdp.sol:2474-2500`); the owner keeps that check as a safety check (OQ-12).
+3. **The exposed slice is a step, and at 96% the step is large.** The cure line is M, but a sale restores LTV
+   to B = M − 3pp. Buying 3pp of LTV by selling collateral costs `(L − B)·C/(1 − B)`: the 1/(1 − B) factor is
+   about 14 at B = 93%. So a recall that misses the cure amount by $1 sells about 43% of collateral at
+   M = 96% (20% at 88%), where the same 3pp bought by recall would cost about 3% of collateral. Fees leave the
+   position at 94.4–95.6%, not 93%. The 3pp gap was sized on ETH/BTC data at a 90% ceiling and never re-checked
+   for 96%. Owner: needs fixing (OQ-15, options F1–F4). B is also not a borrow limit on master (OQ-16).
+4. **The recall venue is a `CuratorVault`, and the return leg depends on the code base.** Recall walks the
+   vault's CDT buffer → idle USDC → its withdraw queue (normally `DeploymentVault`s over external venues), then
+   converts USDC to CDT. **Owner (2026-10-04): no Transmuter fee on the way back.** The Carry branch does this
+   (`retireForVault` + `convertRecallForVault`, fee-free). Master still pays the 1–5% usage fee. No code base
+   has a DEX leg. The owner's design has one for a non-USDC deployed asset, but today such an asset has no
+   recall path at all (B3), so that leg is modeled as a counterfactual only. Pendle and DEX exits otherwise
+   model **incumbent legs and Membrane's collateral sale**.
+5. **Recall is per position, first-come.** It follows who is being liquidated (owner: reasonable). Each breached
+   position draws up to `min(claim, its full debt)` in keeper-call order (`CuratorVault.retrievableCdt`,
+   `CuratorVault.sol:1398`). Only losses are pro rata.
+6. **No bond pays a borrower's negative spread, but bonds exist.** The Carry design keeps two curator-funded
+   pools per paired `CuratorVault`: an **ordinary bond** (≥ 0.05% of tracked AUM) that pays φ charges and is
+   slashed on realized venue loss (pro rata in code, B17), and a **lender bridge** (≥ 14 days of carry) for
+   lender-yield shortfalls, whose vault debit is not wired (`specs/SPEC_MAP.md:623-625` @ `236cdf97`). Master has
+   neither on `CuratorVault`. An earlier version of this spec said "bonds were dropped"; that copied a stale
+   2026-09-06 board line (B19). The draft's "curator bonds pay first" is replaced (§14, OQ-5, OQ-11).
 7. **E1 barely touched USD loops on Aave:** Aave priced USDe and sUSDe from capped feeds, so USDe-family
-   collateral saw only 3 liquidations ($39.9K). Whether any Morpho USD loop breached is MQ-7 (§5).
+   collateral saw only a handful of liquidations (3 events, $39.9K per kaskad; 2 accounts, $19.9K in the
+   membrane-app census). Whether any Morpho USD loop breached is MQ-7 (§5).
 8. **In E4 the PT spot fell ~2.5–2.7%, but the oracle had moved only −0.51% at the first liquidation.**
    Borrowers sat at health factor 1.006–1.03 (§5).
-9. **Covered deployed debt accrues 0% on master; the designed charge `max(0, a − o_v)` is not built.** Every
-   Membrane line runs every rate scenario (MR-CODE, MR-DESIGN-a-seed, MR-DESIGN-a-track; §4.6).
-11. **Near the 96% line, partial liquidation can lock up.** The monotone check (`LiquidationRaisedLtv`) plus
-    the keeper ramp and `liqFee` block every partial sale of a no-delay position above about 97.5% LTV, even at
-    zero sale discount, until LTV reaches 100% (OQ-12).
+9. **Covered deployed debt accrues 0% on both code bases.** The 2026-09-06 charge `max(0, a − o_v)` is not built
+   anywhere. On the Carry branch, undeployed debt also pays a stress surcharge while the Transmuter is ≥ 90%
+   used and lenders were recently under-served. Every Membrane line runs every rate scenario (§4.6).
 10. **The shipped flagship rule vaults are CDT-denominated and cannot host recall.** Curation inputs apply to
     new USDC rule vaults and to Disco backing (§1, §10 P2).
+11. **Near the 96% line, partial liquidation can lock up.** The monotone check plus the keeper ramp and
+    `liqFee` block every partial sale of a no-delay position above about 97.5% LTV, even at zero sale
+    discount, until LTV reaches 100% (OQ-12). The owner keeps the check.
+12. **The harness is in membrane-app and is TypeScript.** The oct10 census (`lib/position-sim/curePath.ts`,
+    `scripts/build-evidence.ts`) on branch `evm-migration` @ `28c674d`. It has no version numbers ("v5" is a UI
+    stamp), credits no recall, and applies a 4%/8h window to every asset. The raw E1 pull is on the owner's
+    machine only, and no TheGraph user-base script exists (§8.1, OQ-14).
 
-The biggest open decision is **OQ-1** (§13.2): keep the no-delay class for USD loops (the dataset then
-measures atomic recall at the breach block), or list a delayed USD segment so the 8h story exists.
+The biggest open decisions are **OQ-15** (the restore size at 96%), **OQ-2** (who pays the keeper for a
+committed partial recall) and **OQ-5 / OQ-11** (bond slash pro rata or first-loss).
 
 ---
 
@@ -119,7 +143,7 @@ names.
 | C, D, L | Collateral value (USD), CDT debt (USD at CDT = $1), LTV = D/C | CDP gate uses raw D/C (`CdpInternal.sol:323-330`) | Engine's credit-price-scaled LTV (`Cdp.sol:5170-5171`), differs when CDT ≠ $1 |
 | L′ | Post-recall LTV at a call | `LiquidationEngine` Step 2 reads after Step 1.5 | venue liquidity (Λ) |
 | M | Max LTV = the liquidation line (value-weighted) | `avgMaxLTV` / `currentMaxLTV` | draft's "liq_LTV" (same quantity; dropped) |
-| B, g | Borrow LTV B = M − g; g = 0.03 absolute | `max_borrow_LTV`, `BORROW_LTV_GAP = 3e16` (`Constants.sol:34-39`) | draft's "borrowable_LTV" (same; dropped) |
+| B, g | Restore target of a partial sale: B = M − g; g = 0.03 absolute. **Not a borrow limit on master**: `increaseDebt` and `withdraw` check D/C ≤ M (`Cdp.sol:2008,1852`; OQ-16). Only the sale target and the recall-only fee base read B | `max_borrow_LTV`, `BORROW_LTV_GAP = 3e16` (`Constants.sol:34-39`) | draft's "borrowable_LTV" (dropped: B is not what a borrower can borrow) |
 | w | Per-asset delay buffer: 0 (no-delay class), 0.04 (owner-path volatile), 0.95 (autonomous listing) | `max_threshold_to_delay` (`Collateral.sol:50,348`; `DeployFullSystem.s.sol:254`) | the draft's constant "1.04" |
 | T | Immediate threshold T = M·(1 + w) | `LiquidationEngine._immediateThreshold` (`:2554-2557`) | draft's "hard trigger" |
 | W | The protocol delay: 8h, counted from the **arming call**; 0 in instant mode | `_liquidationDelay`, constructor arg `8 hours` (`DeployFullSystem.s.sol:199`) | onboarding window (90d), exclusion window (14d), `breach_to_sale_s` |
@@ -135,9 +159,10 @@ names.
 | `DeploymentVault` (DV) | Wrapper that deploys a `CuratorVault`'s USDC into one external venue | variants `DeploymentVaultAaveV3`, `…4626`, `…YearnV2`, `…USDe` | — |
 | External venue | Aave v3 reserve, MetaMorpho / Euler / Vault V2, sUSDe, Pendle market | — | the `CuratorVault` |
 | Exit model | Off-chain model of what a venue returns (was "exit adapter") | on-chain counterpart: each DV variant's `_venueLiquid()` (`specs/AUTONOMOUS_COLLATERAL.md` §11.8.1) | oracle adapters (`contracts/oracle/`) |
+| Return leg | How recalled USDC becomes CDT: `master` (public `transmute`, 1–5% fee), `carry` (fee-free `retireForVault` / `convertRecallForVault`), `dex_nonusdc` (counterfactual) | §3.3 | — |
 | Rule vault | Automated rule-based vault (HP-55), parameters immutable | `contracts/vaults/rulevaults/` | "Omakase selection" (human tier, HP-60) |
-| H0…H5 | Versions of the external oct10 harness (draft's "v0", "v5") | external, §8.1 | P0…P3 |
-| P0…P3 | Build phases of this dataset (draft's "v0"…"v3") | this spec | H0…H5 |
+| oct10 census | The external harness: membrane-app `lib/position-sim/curePath.ts` + `scripts/build-evidence.ts` at `evm-migration` @ `28c674d`. No version numbers; the draft's "v5" is a UI stamp (§8.1) | external, §8.1 | P0…P3 |
+| P0…P3 | Build phases of this dataset (draft's "v0"…"v3") | this spec | harness versions (none exist) |
 | EV-1…EV-4 | Events (draft's E1…E4; same order). EV-4s = E4's synthetic repricing path | this spec | informal adversarial labels "E4–E8" in `specs/CAPITAL_LOSS_SURFACE.md` |
 | Cell | One scored unit, keyed by `cell_key` (§7.1) | this spec | — |
 
@@ -159,8 +184,14 @@ while the Disco pool is below its supply floor. It is clamped to the cap and gli
 | --- | --- | --- | --- | --- | --- |
 | **No-delay** | cap > 90% (≤ 96%) | 0 | **0**: recall and sale in the first keeper call past M | bootstrap `temp_ltv` (sUSDS 88%, scrvUSD 86%) and the 96% cap | sUSDS, scrvUSD listed at cap 96%. syrupUSDC configured the same, not listed while its supply cap is 0 (`DeployFullSystem.s.sol:247-248,1119`) |
 | Delayed, owner path | cap ≤ 90% | 0.04 by convention | 8h from arming; T = 1.04·M | 86% and the 90% cap | WETH placeholder (`:272`, temp 80%), ATOM (core script) |
-| Delayed, autonomous | `maybeOnboard`, cap 90% default | 0.95 | 8h from arming; T = 1.95·M (above 100% for M > 51.3%, so no practical immediate threshold) | ≤ 40% (`temp_ltv`, `MAX_STARTING_LTV`, `Constants.sol:189`) for the 90-day onboarding window, then glided ≤ 5pp/14d toward the Disco target (≤ 90%) | any autonomously onboarded asset (`Collateral.sol:348`) |
+| Delayed, autonomous | `maybeOnboard`, cap 90% default | 0.95 | 8h from arming; T = 1.95·M. Above 100% for M > 51.3%: no practical immediate threshold, and the keeper ramp (measured from T, `LiquidationEngine.sol:1821-1823`) is 0 at every LTV below T, so the keeper gets the stipend only; an insolvent position only arms the timer (B12) | ≤ 40% (`temp_ltv`, `MAX_STARTING_LTV`, `Constants.sol:189`) for the 90-day onboarding window, then glided ≤ 5pp/14d toward the Disco target (≤ 90%; 86% at the earliest around day 230) | Any autonomously onboarded asset (`Collateral.sol:348,358`). A USD token qualifies if it is not already wired (`Cdp.sol:1132-1135` blocks sUSDS and scrvUSD; syrupUSDC is open while its launch listing is skipped), passes the fee-on-transfer probe, and has a Uniswap V3 TWAP route to USDC/USDT/DAI/WETH (`LtvDisco.sol:3074-3099,3135-3143`). No asset-type or Pendle gate in code. Collateral is locked for 90 days (`Cdp.sol:1747`); borrowing is capped at the Transmuter tranche stake (`Collateral.sol:841-855`). Ruling E (no delay inside the window, 2026-08-16) is not built (`docs/DISCO-FAMILY-KEYING-DESIGN.md:202`) |
 | Undetermined | not listed | — | — | run all three classes | sUSDe, PT-sUSDe, PT-reUSD (no deploy-script listing) |
+
+Why no delay at the 96% line (owner, 2026-10-04): a delay at high LTV cannot be offered safely because the
+keeper fee is too low. At a 96% cap a 4% window leaves a 0.16% keeper buffer before insolvency
+(`specs/CAPITAL_LOSS_SURFACE.md:296-303`; `Collateral.sol:64-68`), and the monotone check would lock partial
+sales above about 97.5% anyway (OQ-12). The 8h story lives in the delayed class: autonomous listings, and
+owner-listed segments at cap ≤ 90% with w = 4% (pre-renounce only, `Collateral.sol:279-283`).
 
 Opt-in: the owner of a **delayed-class** position can switch to instant mode while healthy
 (`setInstantLiquidationMode`, `LiquidationEngine.sol:890-901`; reverts while a timer is armed or L > M). A
@@ -184,48 +215,70 @@ no-delay position can never obtain a delay.
 
 ### 3.3 Return path and caps
 
+Two code bases define the return leg. Every Membrane line carries `return_leg = master | carry`:
+
+- **master `32056e97`**: the dataset baseline.
+- **carry**: `feat/curator-incentives-integration` @ `236cdf97`. It matches the owner ruling of 2026-10-04 (no
+  Transmuter fee on the way back). It forks from master at `3203e8f5` (2026-09-08), so the §3.2 rows are
+  master-only (B18).
+
 ```
 position.deployedTo[] ─► CuratorVault (ERC-4626; borrowers and lenders share one share price)
-                           │  CDT buffer (1:1) → idle USDC → withdrawQueue (≤ 10 ERC-4626 entries, venueCap each;
-                           │  a DeploymentVault by design, but any ERC-4626 is accepted)
+                           │  CDT buffer (1:1) → idle USDC → withdrawQueue (≤ 10 entries, venueCap each)
+                           │  master: any ERC-4626 accepted · carry: new entries must be DeploymentVaultFactory vaults
                            ▼
                          DeploymentVault (DV): pays from USDC idle, then its external venue
-                           │  (its CDT buffer half is paid as CDT, which a USDC CuratorVault does not credit — B7)
+                           │  (its CDT buffer half is paid as CDT, which a USDC CuratorVault does not credit — B7, both)
                            ▼
                          external venue (Aave v3 reserve, ERC-4626 vault, Yearn v2, sUSDe)
-   USDC gathered ─► Transmuter.transmute(false): 1:1, usage fee 1% → 5% by utilization
+   USDC gathered ─► master: Transmuter.transmute(false) — public path: usage fee 1% → 5%, LP floor, inventory;
+                            a failed conversion is caught → CDT buffer only
+                    carry:  Transmuter.retireForVault(≤ live draw exposure) + convertRecallForVault(rest) —
+                            fee-free, LP-floor-exempt, inventory only; a failed conversion is not caught → 12h ban
 ```
 
-| Bound on deliverable CDT | Rule | Evidence |
-| --- | --- | --- |
-| Owner claim | Ask capped at `depositPrincipal[owner]` (probe) and then at the owner's pooled share value; keyed by **owner**, shared across that owner's positions | `CuratorVault.sol:1398-1404,1590-1604` |
-| Probe haircut | The probe that bounds the ask converts at a fixed 5% (`MAX_USAGE_FEE`) haircut before the live fee is charged | `CuratorVault._liquidCdtBounded`, `:1525-1556` |
-| Gas | The probe skips the rest of the queue when less than 75k gas is left before an entry, and returns the CDT buffer alone when less than 40k is left for the Transmuter tail, all inside the engine's ≤ 150k view stipend. The 75k floor reserves only about 25k for the tail after a worst-case ~50k probe, so a walk that gas cuts short can collapse the ask to the buffer, not just drop late entries. The existing gas test (`test/CS3CoverageGas.t.sol:299`) builds CDT-denominated vaults, which skip the tail; measure a USDC `CuratorVault` over real DVs called with `{gas: 150_000}`. Until then run two bounds: every queue entry counted, and buffer only whenever more than one entry is queued | `CuratorVault.sol:220-240,1525-1537` |
-| DV instant liquidity | Aave: `min(aToken bal, USDC.balanceOf(aToken))` (B1); ERC-4626: `min(maxWithdraw, previewRedeem(bal))` (B2 for Vault V2); Yearn v2: idle only; sUSDe: **0 whenever the cooldown is on** | `DeploymentVaultAaveV3.sol:52-56`; `DeploymentVault4626.sol:51-53`; `DeploymentVaultYearnV2.sol:75-81`; `DeploymentVaultUSDe.sol:143-148` |
-| Transmuter LP floor | `cumulativePairedSwappedIn + (offered − fee) ≤ cumulativePairedDeposited`, enforced only once `cumulativePairedDeposited > 0`; the counter grows by the post-fee amount. Both counters only grow, so this is a **lifetime budget** shared with every public USDC→CDT swap. The `CuratorVault` probe applies the room to the gross USDC (slightly conservative) and reads it as 0 while nothing is deposited, which limits recall to the buffer | `Transmuter.sol:2005-2007,2019-2027,2135`; `CuratorVault.sol:1545` |
-| Transmuter inventory | `cdt.balanceOf(transmuter) − seniorRefillEscrow ≥ received` (checked on the post-fee amount) | `Transmuter.sol:2085-2087` |
-| Transmuter fee | `usage_fee + (MAX_USAGE_FEE − usage_fee)·u²`, u = swapped-in / deposited; deploy `usage_fee` 1%, `MAX_USAGE_FEE` 5%; borne by the liquidated borrower through the share burn | `Transmuter.sol:2385-2405`; `DeployFullSystem.s.sol:582`; `Constants.sol:43`; `CuratorVault.sol:1657-1687` |
+**No DEX or AMM leg on either code base, for any asset.** The DV factory accepts only USDC or CDT
+(`DeploymentVaultFactory.sol:322-324` master; `:148-149` carry). On carry a canonical `CuratorVault`'s asset must
+equal the Transmuter's paired asset (`CuratorVaultFactory.sol:329-352`). `specs/AUTONOMOUS_COLLATERAL.md` §11.8.3
+says "No DEX swaps in this path, ever" on both. A deployed asset other than USDC (USDe/sUSDe, USDT, USDS) has
+**no recall path today**: the DV factory refuses it (B3), and on master a `CuratorVault` over it fails its
+conversion and serves only its CDT buffer. The owner's DEX return leg for a non-USDC deployed asset is design
+intent: model it only as `return_leg = dex_nonusdc` (the §6.2 DEX model chained to the Transmuter), never as
+current behaviour.
+
+| Bound on deliverable CDT | master `32056e97` | carry `236cdf97` | Evidence |
+| --- | --- | --- | --- |
+| Owner claim | Ask capped at `depositPrincipal[owner]` (probe), then at the owner's pooled share value. Keyed by **owner**, shared across that owner's positions | Same; the probe first deducts the vault's senior fee liabilities (`owedProtocol` + unfunded curator fees) | master `CuratorVault.sol:1398-1404,1590-1604`; carry `CuratorVault.sol:662-668,1642-1650,1735-1745` |
+| Probe haircut | Fixed 5% (`MAX_USAGE_FEE`) before the live fee is charged | **Still 5%**, although execution is fee-free (B15) | master `CuratorVault._liquidCdtBounded`, `:1546-1551`; carry `CuratorIncentiveFacet.sol:489-491` |
+| Gas | The probe skips the rest of the queue when less than 75k gas is left before an entry, and returns the CDT buffer alone when less than 40k is left for the Transmuter tail, inside the engine's ≤ 150k view stipend. A gas-cut walk can collapse the ask to the buffer. The existing gas test (`test/CS3CoverageGas.t.sol:299`) uses CDT-denominated vaults, which skip the tail; measure a USDC vault over real DVs with `{gas: 150_000}`. Until then run two bounds: every entry counted, and buffer only whenever more than one entry is queued. Call stipend 500k | Same floors; call stipend 1.2M | master `CuratorVault.sol:220-240,1525-1537`, `LiquidationEngine.sol:412`; carry `CuratorIncentiveFacet.sol:479,483`, `LiquidationEngine.sol:354-355` |
+| DV instant liquidity | Aave: `min(aToken bal, USDC.balanceOf(aToken))` (B1). ERC-4626: `min(maxWithdraw, previewRedeem(bal))` (B2 for Vault V2). Yearn v2: idle only. sUSDe: **0 whenever the cooldown is on** | Same | `DeploymentVaultAaveV3.sol:52-56`; `DeploymentVault4626.sol:51-53`; `DeploymentVaultYearnV2.sol:75-81`; `DeploymentVaultUSDe.sol:143-148` |
+| Transmuter LP floor | `cumulativePairedSwappedIn + (offered − fee) ≤ cumulativePairedDeposited`, enforced once `cumulativePairedDeposited > 0`: a **lifetime budget** shared with every public USDC→CDT swap. The probe reads 0 room as buffer-only | **Execution exempt**; the probe still applies the public room and still reads 0 room as buffer-only (B15) | master `Transmuter.sol:2005-2007,2019-2027,2135`, `CuratorVault.sol:1545`; carry `Transmuter.sol:1874-1879,2286-2322`, `CuratorIncentiveFacet.sol:485-489` |
+| Transmuter inventory | `cdt.balanceOf(transmuter) − seniorRefillEscrow ≥ received` | Same; the only execution bound | master `Transmuter.sol:2085-2087`; carry `:1952-1954` |
+| Retire budget | — | `retireForVault` ≤ `drawnOf − redeemedOf − retiredOf`; the rest goes through `convertRecallForVault` (primary-factory vaults only) | carry `Transmuter.sol:2289-2296,2315-2322`; `CuratorVault.sol:1786-1792` |
+| Transmuter fee | `usage_fee + (MAX_USAGE_FEE − usage_fee)·u²`, u = swapped-in / deposited; deploy 1%, cap 5%; borne by the liquidated borrower through the share burn. A `swapAllowlist` exemption and a fee-free `retireForVault` exist, but recall uses neither | **0** (`feeExempt = true`); shares burned for the value delivered | master `Transmuter.sol:2385-2405,1993-1996,2359-2378`, `DeployFullSystem.s.sol:582`, `CuratorVault.sol:1641,1657-1687`; carry `Transmuter.sol:1853-1863`, `CuratorVault.sol:1775-1802,1819-1839` |
+| Fee paid on both | A DV pre-converts its CDT buffer half through the public fee path (`rebalanceBuffer`); the cost falls on the DV's depositors | Same | `DeploymentVaultBase.sol:711` master, `:709` carry |
 
 There is no Transmuter "band": the `CreditPriceController` bands were removed 2026-07-21
-(`CdpInternal.sol:465-469`). If the conversion reverts (LP floor or inventory), the call delivers the CDT
-buffer only (`CuratorVault.sol:1632-1651`).
+(`CdpInternal.sol:465-469`).
 
-Competing claimants on one `CuratorVault`: other breached positions (first-come), depositors who withdraw,
-and the RedemptionEngine walk. **No priority rule exists between them** (`docs/STRESS-ACTOR-MATRIX.md:84-96`).
-A lender redemption pays USDC out but leaves CDT in the vault buffer 1:1, less the fee the RedemptionEngine
-withholds (`CuratorVault.sol:1073-1086`), which recall uses first
-(`CuratorVault.serveRedemption`, `:1053-1103`).
+Competing claimants on one `CuratorVault`: other breached positions (first-come), depositors who withdraw, and
+the RedemptionEngine walk. **No priority rule exists between them** (`docs/STRESS-ACTOR-MATRIX.md:84-96`). A
+lender redemption pays USDC out but leaves CDT in the vault buffer 1:1, less the fee the RedemptionEngine
+withholds (`CuratorVault.sol:1073-1086`), which recall uses first (`CuratorVault.serveRedemption`,
+`:1053-1103`).
 
 ### 3.4 Failure handling (decided in code)
 
-| Venue behaviour at a call | Result | Evidence |
-| --- | --- | --- |
-| `retrievableCdt` = 0 (honestly illiquid, frozen, cooling) | Skipped, no ban, no event | `LiquidationEngine.sol:1438-1453` |
-| Partial delivery (0 < delta < ask) | Applied, no ban, next venue | `test/Stream4/VenueRecall_Partial.t.sol:25` |
-| View or call reverts, or delivers 0 after reporting liquidity | Pointer removed from the position, coverage stamp released, `CuratorVault` **banned for 1 day for every position**. A ban written in a call that then reverts (`TimerActive`, `PositionNotLiquidatable`, `InstantModeNotLiquidatable`, `AssetFrozen`, `LiquidationRaisedLtv`) rolls back with it | `Cdp.markVenueLiquidationFailed` (`Cdp.sol:3510-3538,249`); `Cdp.sol:2370`; `test/Stream4/VenueRecall_GlobalBan.t.sol` |
-| Aave reserve at 100% utilization | DV `_venueLiquid` = 0. `emergencyDivest` becomes callable 24h after a `pokeVenueProbe` first sees the failure; it withdraws only what is liquid then (0 at full utilization) and adds no recall | `DeploymentVaultBase.sol:758-808`; `test/DeploymentVault/AaveV3.t.sol:295,313` |
-| Venue loss (rug, write-down) on master | Vault depositors bear it pro-rata through the share price; the recall shortfall is sold from collateral; any residual goes to the per-asset bad-debt waterfall. The curator first-loss bridge is not ported to `CuratorVault` (OQ-11) | `specs/AUTONOMOUS_COLLATERAL.md` §11.8.5, §11.8.7; `specs/BAD_DEBT_WATERFALL.md:69-127`; `CuratorVault.sol:345-352` |
-| A frozen ERC-4626 venue that keeps quoting par | Stays at par in Membrane's books; coverage stays at principal (`coverageOf = depositPrincipal`) because exclusion-on-failure (T6/T10) is not built | `CuratorVault.sol:1441-1467,1501`; `DeploymentVaultBase.sol:308-314` |
+| Venue behaviour at a call | master `32056e97` | carry `236cdf97` | Evidence |
+| --- | --- | --- | --- |
+| `retrievableCdt` = 0 (honestly illiquid, frozen, cooling) | Skipped, no ban, no event | Same | master `LiquidationEngine.sol:1438-1453`; carry `:1235-1245` |
+| Partial delivery (0 < delta < ask) | Applied, no ban, next venue | Same | `test/Stream4/VenueRecall_Partial.t.sol:25`; carry `LiquidationEngine.sol:1282-1313` |
+| View or call reverts, or delivers 0 after reporting liquidity | Pointer removed, coverage stamp released, `CuratorVault` **banned for 1 day for every position** | Pointer **and** coverage kept; vault banned for **12h** for every position. A failed Transmuter conversion also lands here (B16) | master `Cdp.markVenueLiquidationFailed` (`Cdp.sol:3510-3538,249`), `test/Stream4/VenueRecall_GlobalBan.t.sol`; carry `Cdp.sol:285,3323-3344`, `LiquidationEngine.sol:1273-1291` |
+| Ban written in a call that then reverts | Rolls back with it (`TimerActive`, `PositionNotLiquidatable`, `InstantModeNotLiquidatable`, `AssetFrozen`, `LiquidationRaisedLtv`) | Same, without `LiquidationRaisedLtv` (absent on carry) | master `Cdp.sol:2370`; carry `LiquidationEngine.sol:1422,1441` |
+| Aave reserve at 100% utilization | DV `_venueLiquid` = 0. `emergencyDivest` becomes callable 24h after a `pokeVenueProbe` first sees the failure; it withdraws only what is liquid then (0 at full utilization) and adds no recall | Same | `DeploymentVaultBase.sol:758-808`; `test/DeploymentVault/AaveV3.t.sol:295,313` |
+| Realized venue loss (an exit returns less than the retired principal basis) | Vault depositors bear it pro rata through the share price; no loss bridge on `CuratorVault`. The recall shortfall is sold from collateral; any residual goes to the per-asset bad-debt waterfall | (1) Unfunded curator fee lots are cancelled up to the loss. (2) The **ordinary bond is slashed pro rata**, `bond × loss / tracked-AUM basis`, and paid into the vault's idle balance. (3) Depositor NAV takes the rest: at the 0.05% minimum bond, about 99.95% of the loss (B17). Recapitalization lands after a liquidated borrower's shares are burned (B20) | master `CuratorVault.sol:346-351`, `specs/AUTONOMOUS_COLLATERAL.md` §11.8.5, §11.8.7, `specs/BAD_DEBT_WATERFALL.md:69-127`; carry `CuratorRedemptionFacet.sol:277-307,354-367`, `CuratorIncentiveFacet.sol:571-644`, `CuratorRegistry.sol:618-640`, `CuratorBondEscrow.sol:536-575`, `test/CuratorVaultIncentivesIntegration.t.sol:690-729` |
+| A frozen ERC-4626 venue that keeps quoting par | Stays at par; coverage stays at principal (`coverageOf = depositPrincipal`) because exclusion-on-failure (T6/T10) is not built. No bond action | Coverage read from `CuratorAllocator.principalOf`; no exclusion; no bond action until a loss is realized | master `CuratorVault.sol:1441-1467,1501`, `DeploymentVaultBase.sol:308-314`; carry `Cdp.sol:3184-3191`, `test/CuratorVaultIncentivesIntegration.t.sol:1228` |
+| Lender-yield shortfall at the vault | Not covered | Lender bridge required (≥ 14 days of carry on redemption exposure) but **not debitable in production**: `debitBridgeForLenderYield` has no production caller | carry `CuratorBondEscrow.sol:188-231,376-416`; `specs/SPEC_MAP.md:624-625` |
 
 ### 3.5 Fees and the sale
 
@@ -236,7 +289,7 @@ withholds (`CuratorVault.sol:1073-1086`), which recall uses first
 | Protocol `liqFee` | 1% at deploy, cap 5% | `DeployFullSystem.s.sol:198`; `LiquidationEngine.sol:420` |
 | Fee base on a curing recall | `min(R_liq at the pre-recall LTV after the §4.3 minimum rule, E)`; **paid from collateral even when X = 0**. With the deploy 2,000 CDT minimum, a position with D < 4,000 CDT is billed on min(D, E) | `LiquidationEngine.sol:1645-1656,2713-2729`; `VenueRecall_InstantLane.t.sol:300-306` |
 | Fee base on a sale | `min(repay target, C)`, which includes the recalled part | `LiquidationEngine.sol:1791-1805` |
-| Transmuter usage fee | 1–5% on the recalled USDC (§3.3) | — |
+| Transmuter usage fee | Master: 1–5% on the recalled USDC, borne through the share burn. Carry: 0 (fee-free `retireForVault` / `convertRecallForVault`), the owner's rule of 2026-10-04. The probe still haircuts 5% on both (B15) | §3.3 |
 | Sale | LiqQueue bids first, then the sell wall, which swaps through the CDP's router (`Cdp.sellWallRouter`). **Pre-launch:** LiqQueue bids = 0, so all of X goes to the sell wall; its discount = the realized slippage of selling X of the collateral at the call block on the §6.2 model for that collateral (`fill_rule = back`, `proxy = bound_worst`) | `LiquidationEngine.sol:2013-2200`; `Cdp.sol:582` |
 
 ---
@@ -248,8 +301,9 @@ venue return before Membrane sells collateral?**
 
 ### 4.1 Keeper calls
 
-The recall step runs on a block clock from the breach block onward and forward-fills H5's per-minute prices
-within each minute.
+The recall step runs on a block clock from the breach block onward. It prices each block from the Chainlink round
+in force at that block (the §7.2 round-log rule), not from a minute cell. Minute cells serve only series with no
+round log (the Binance and Curve columns), forward-filled within the minute.
 
 - **Breach:** the first block with raw L = D/C > M on Membrane's oracle (§8.2 for the oracle per collateral).
 - **Keeper latency:** `k_first` from breach to the first call, `k_exp` from expiry to the liquidating call.
@@ -318,9 +372,16 @@ D and E_t below are the selling call's own starting debt and recall.
 | Cure margin | `E_t − R_cure` at each call. Negative means a sale at a selling call, and "arm" at a delayed arming call | — |
 
 **X is a step function of E.** At the cure point X jumps from about `C·(M − B)/(1 − B)` to 0. That is 42.9%
-of C at M = 96%, B = 93%, and 20% of C at M = 88%, B = 85%. Each recalled dollar below the cure point
-displaces about `1 + B/(L′(1 − B))` dollars of code-form sale (≈ $14.8 at L′ = 96.1%, B = 93%; the consistent
-form gives `1/(1 − B)` ≈ $14.3).
+of C at M = 96%, B = 93%, and 20% of C at M = 88%, B = 85%. Why: the cure line is M, but a sale aims at B. Selling
+collateral to repay debt lowers D − τC by only (1 − τ) per dollar sold at target LTV τ, so buying a fixed 3pp of
+LTV by sale costs 1/(1 − B) times what buying it by recall costs: about 14× at B = 93%. In the worked example below
+the same 3pp bought by recall costs (L − B)·C ≈ $32,000, against a $457,143 sale. The engine sizes the sale
+without fees (`LiquidationEngine.sol:2690-2709`), so fees and the sale discount leave the position above B: at
+M = 96%, a sale at L = 96.2% lands at 94.4% (discount 0.5%) to 95.6% (discount 2%), and a 0.4–1.7% price drop
+re-triggers it; at M = 88% it lands at 85.4–85.8%. The engine comment "lands marginally above B" does not hold at
+96% (B13). Each recalled dollar below the cure point displaces about `1 + B/(L′(1 − B))` dollars of code-form sale
+(≈ $14.8 at L′ = 96.1%, B = 93%; the consistent form gives `1/(1 − B)` ≈ $14.3). A committed partial recall
+(OQ-2) shrinks a later sale by that factor, but the step itself comes from the restore target (OQ-15).
 
 **Worked example** (no-delay, M = 96%, B = 93%, CDT = $1, fees ignored): C = $1,000,000, D = $962,000 at the
 call.
@@ -378,20 +439,36 @@ sell-wall discount; a larger discount reverts the call.
 
 ### 4.6 Membrane borrow-rate scenarios
 
-Run every scenario on every Membrane line and label it. Never quote MR-CODE's 0% as "Membrane's borrow cost".
+Run every scenario on every Membrane line and label it. Never quote a 0% as "Membrane's borrow cost".
 
-- **MR-CODE (master `32056e97`).** Covered deployed debt accrues 0 (`Cdp._accruePosition` STEP 1b,
-  `Cdp.sol:5975-5996`). Uncovered debt accrues the rate **struck when it was borrowed**: each borrow books a
-  segment at the position's smoothed adaptive rate at that moment, and nothing re-rates an existing segment
-  (`Cdp._increaseDebt`, `Cdp.sol:1986-2003`; accrual `:6032-6045`). The adaptive rate smooths toward
-  `CuratorRegistry.avoidanceRate()` (wired at deploy, `DeployFullSystem.s.sol:1462`), which holds its 1%
-  genesis seed until rate discovery runs (`CuratorRegistry.sol:163-167,437`), clamped to [0, 200%] at deploy
-  (`DeployFullSystem.s.sol:196,444`; `Cdp._refreshAdaptiveRate`, `:6151-6187`). An event's rate path reaches
-  only debt borrowed during the event. The vault's protocol leg is 0 (no `declareRate` call at deploy).
-- **MR-DESIGN (CS-3 v2, owner-ruled 2026-09-06, not implemented).** Deployed debt (P) pays `max(0, a − o_v)`;
-  undeployed debt (D − P) pays the smoothed `a`. `a` = depth-weighted average of the cheapest 9% of tracked
-  AUM; the genesis 1% is a seed, not a floor (`AGENT_BOARD.md` START HERE; `docs/CS3-PHI-APR-IMPLEMENTATION.md:74-80`
-  "APR/depth stage — Pending").
+- **MR-CODE (master `32056e97`, `return_leg = master`).** Covered deployed debt accrues 0
+  (`Cdp._accruePosition` STEP 1b, `Cdp.sol:5975-5996`). Uncovered debt accrues the rate **struck when it was
+  borrowed**: each borrow books a segment at the position's smoothed adaptive rate at that moment, and nothing
+  re-rates an existing segment (`Cdp._increaseDebt`, `Cdp.sol:1986-2003`; accrual `:6032-6045`). The adaptive
+  rate smooths toward `CuratorRegistry.avoidanceRate()` (wired at deploy, `DeployFullSystem.s.sol:1462`), which
+  holds its 1% genesis seed until rate discovery runs (`CuratorRegistry.sol:163-167,437`), clamped to [0, 200%]
+  at deploy (`DeployFullSystem.s.sol:196,444`; `Cdp._refreshAdaptiveRate`, `:6151-6187`). An event's rate path
+  reaches only debt borrowed during the event. The vault's protocol leg is 0 (no `declareRate` call at deploy).
+- **MR-CARRY (Carry branch @ `236cdf97`, `return_leg = carry`; work in progress: handoff snapshot `e6ebedc5`,
+  17 test failures recorded on that branch's board).**
+  - Covered debt accrues 0%, measured from `CuratorAllocator.principalOf` (`Cdp.sol:3184-3191,5079-5091`).
+  - Uncovered debt (D − P) accrues its borrow-time segment rate **plus the R16 stress surcharge**
+    `(D − P) × Δ∫s dt / YEAR`, charged at every accrual, on existing debt, from the first second of stress
+    (`Cdp.sol:5027-5040,5092-5111`; wired at deploy, `DeployFullSystem.s.sol:1297-1302`).
+  - s = 0 unless Transmuter utilization is ≥ 90% **and** a lender-redemption shortfall happened within 3 days.
+    After a lead of up to 2 days, s grows by K_P·(u − 0.90) per day to S_MAX, holds until release (no shortfall
+    for 3 days and u < 85%), then falls by 20% of its release level per day (`LiquidityStressController.sol:69-78,119-147,176-236`).
+    All parameters are `OWNER_TBD` placeholders (K_P = 1, S_MAX = 100% APR).
+  - The vault's protocol leg is `min(declaredApr·AUM·Δt/YEAR, realized gain)`; any unpaid part becomes senior
+    `owedProtocol` arrears (`CuratorVault.sol:959-1050`; `specs/SPEC_MAP.md:630`).
+  - Pre-launch data cannot observe u or redemption shortfalls, so run `stress_scenario = off | gate_u95 |
+    gate_u100`: the gate opens at the event's first block with u held at 95% or 100%.
+- **MR-DESIGN (board CS-3 v2, 2026-09-06; built on neither code base; labeled counterfactual).** Deployed debt
+  (P) pays `max(0, a − o_v)`; undeployed debt (D − P) pays the smoothed `a`. `a` is the depth-weighted average of
+  the cheapest 9% of tracked AUM; the genesis 1% is a seed, not a floor (`AGENT_BOARD.md` START HERE;
+  `docs/CS3-PHI-APR-IMPLEMENTATION.md:74-80`). The later Carry memo calls its primary design zero-interest
+  borrower carry, with a borrower APR as a fallback only (`docs/CS3-GAIN-CAP-ACCOUNTING-DESIGN.md:429-437,884-907`
+  @ `236cdf97`).
   - `o_v` = the vault's payment rate (APR on its AUM) = `min(declaredApr, the external venue's gross supply APR)`,
     with `declaredApr ∈ {0, a(t)}` (`ov_scenario = ov0 | ova`). Under MR-DESIGN the protocol leg = o_v.
   - Synthetic vaults are rule vaults: `curatorFeeWad = 0`.
@@ -409,16 +486,16 @@ Run every scenario on every Membrane line and label it. Never quote MR-CODE's 0%
 - Give a median and range across the cell's replays (cluster members × keeper-latency grid), not a point.
   The fill bound is part of the cell: report front, pro-rata and back side by side. Headlines and safe LTV use
   `back`.
-- Every Membrane line names its window class, M used, rate scenario, `ov_scenario`, Transmuter scenario and
-  P/D.
+- Every Membrane line names its code base (`return_leg`), window class, M used, rate scenario, `ov_scenario`,
+  Transmuter scenario and P/D.
 
 ---
 
 ## 5. Event set
 
 Four events cover the ways a USD loop breaks: a wick, a frozen venue, a utilization lock and an oracle dip.
-E1's calibrated data is reported to be in the external harness [U: not in this repo, OQ-14]; E4 is the
-cheapest pull.
+E1's committed data is in membrane-app `public/data/oct10-2025/` (`evm-migration` @ `28c674d`, §8.1); per-event
+Aave state and the Chainlink round log are in the owner's raw pull only (OQ-14). E4 is the cheapest pull.
 
 Tiers: **V** = read directly in the completion session from code, contract source or the Aave address book;
 **V, 3P** = read from a third-party dataset of chain reads (Wamia, kaskad) that was not re-queried; **L** =
@@ -430,7 +507,7 @@ unverified, or sources conflict. No news page and no RPC was reachable from the 
 | E4 (EV-4) | Morpho PT-reUSD-10DEC2026 oracle dip, Aug 25, 2026, Ethereum | A wallet bought YT-reUSD in 11 trades, 04:28:47–04:37:35 UTC [V, 3P], about 320,000 SY [L]. Implied yield went 10.6% → ~20% [V, 3P]. PT **spot** fell 2.45% by the last manipulation and ~2.7% after [V, 3P] (reports: 2.8–3% [L]). Two Morpho markets (USDC, USDT; LLTV 91.5% [V, 3P]) price PT with a market-creator oracle: min(900 s Pendle TWAP, 6%/yr discount to maturity) [L]. The TWAP leg was binding; the **oracle** had moved only −0.51% at the first liquidation [V, 3P]. Borrowers sat at HF 1.006–1.03 [V, 3P]. 33 liquidations repaid $36.14M, 04:37:47–04:51:23 UTC [L; USDC leg $35.19M V, 3P]. Pendle pool ~$8.97M [L]. Borrows: $52.2M reported vs ~$76.8M summed from a third-party snapshot [U: sources conflict, MQ-7]. No bad debt [L]. reUSD itself held its peg [L] | Whether the delay (W) absorbs a short oracle dip on the PT collateral being added, in each PT listing class (no-delay: W = 0, so the test reduces to the oracle choice; delayed 4%; autonomous 95%; OQ-7). Recall at breach from the `CuratorVault` | To pull: per block from ~25,822,650 (t0 − 24h) to ~25,837,000 (t0 + 24h), the draft's "about a day"; plus Pendle `UpdateImpliedRate` history since market creation |
 | E3 (EV-3) | KelpDAO rsETH exploit, from Apr 18, 2026 17:35 UTC, Ethereum | Forged LayerZero message released 116,500 rsETH (~$292M) [L]. DeFi TVL −$13.21B in 48h, Aave −$8.45B [L, DefiLlama via CoinDesk]. Aave v3 Core USDC at ~99.9% utilization for ≥ 4 days: variable borrow ~13.8%, supply ~12.4%, < $3M available on Apr 22 [L]. Off the peg by May 4; end date unknown [U] | Multi-day **buffer-only** recall from a pool venue under a `CuratorVault`; incumbent loops paying ~13.8% to stay open; the Membrane spread under each rate scenario | To pull: from ~24,909,750 to the end rule below (≤ ~25,026,270) |
 | E2 (EV-2) | Stream xUSD collapse, Nov 2–12, 2025, Ethereum, Arbitrum, Plasma, Avalanche, Sonic | xUSD slipped below $1 on Nov 2 [L]. Nov 3: Stream disclosed a $93M fund-manager loss and halted deposits and withdrawals [L]. xUSD −77% to ~$0.26 within 24h [L]. ~$285M of loans against xUSD, xBTC and xETH across Euler, Silo, Morpho, Gearbox on ≥ 7 networks [L]. Elixir deUSD (~$68M lent to Stream) −98% on Nov 6 [L]. MEV Capital's Ethereum Morpho USDC vault realized ~3.6% bad debt from sdeUSD/USDC on Nov 12 [L] | Recall from a frozen venue (skip vs 24h ban, §3.4); a debt venue with indirect exposure (Ethereum: MEV Capital USDC vault via sdeUSD); venue-failure loss (OQ-11) and sticky coverage (OQ-4) | To pull; multi-chain; venue ids not yet resolved (MQ-7) |
-| E1 (EV-1) | Oct 10–11, 2025 cascade, Ethereum on-chain; Binance off-chain | On CEXs, 70% of 14h liquidations ($6.93B of $9.89B) landed in 40 min, 20:50–21:30 UTC [L, Amberdata]. On Aave v3 Core, 799 liquidations repaid $117.35M; 99.1% of that debt fell in 40 min, 20:53–21:33 UTC [V, 3P]. ETH −13.81% to $3,456.70 at 21:20:59 UTC [V, 3P]. USDe hit ~$0.65 **on Binance only**, after 21:36 UTC [L] (the draft's $0.6567 has no pinned source [U]); on-chain USDe held ~$0.996–0.999 [L]. Aave priced USDe from Capped USDT/USD (flat at $1.0003) and sUSDe from Capped sUSDe/USDT/USD (~1.2020), so USDe-family collateral saw 3 liquidations, $39.9K [V, 3P]. sUSDe's cooldown was a fixed 7 days [L]; the draft says it pushed fast exits to DEX pools [U] (the repo cites 0.5–1.5% sUSDe DEX discounts, `docs/redteam/05-subsidy-and-rate-gaming.md:151-155`) | The delay (W) against a wick **for USD loops**. Aave USD loops saw only $39.9K of liquidations; whether any Morpho sUSDe/USDe loop breached is MQ-7 (if none did, E1 has no looper line and moves to rung 4). Recall from cooling venues is counterfactual only: no sUSDe DV over real sUSDe can be created today (B3); run it as `policy_scenario = susde_dv_fixed` with recall = the DV's USDC idle. A volatile, delayed-class line (ETH) is a cross-asset segment (rung 5, 8-Hour Carry): label it so and keep it out of looper articles | Reported in hand in the external harness [U]; cross-check against blocks 23,549,570–23,552,570 |
+| E1 (EV-1) | Oct 10–11, 2025 cascade, Ethereum on-chain; Binance off-chain | On CEXs, 70% of 14h liquidations ($6.93B of $9.89B) landed in 40 min, 20:50–21:30 UTC [L, Amberdata]. On Aave v3 Core, 799 liquidations repaid $117.35M; 99.1% of that debt fell in 40 min, 20:53–21:33 UTC [V, 3P]. ETH −13.81% to $3,456.70 at 21:20:59 UTC [V, 3P]. USDe hit ~$0.65 **on Binance only**, after 21:36 UTC [L] (the draft's $0.6567 has no pinned source [U]); on-chain USDe held ~$0.996–0.999 [L]. Aave priced USDe from Capped USDT/USD (flat at $1.0003) and sUSDe from Capped sUSDe/USDT/USD (~1.2020), so USDe-family collateral saw 3 liquidations, $39.9K [V, 3P]. sUSDe's cooldown was a fixed 7 days [L]; the draft says it pushed fast exits to DEX pools [U] (the repo cites 0.5–1.5% sUSDe DEX discounts, `docs/redteam/05-subsidy-and-rate-gaming.md:151-155`) | The delay (W) against a wick **for USD loops**. Aave USD loops saw only $39.9K of liquidations; whether any Morpho sUSDe/USDe loop breached is MQ-7 (if none did, E1 has no looper line and moves to rung 4). Recall from cooling venues is counterfactual only: no sUSDe DV over real sUSDe can be created today (B3); run it as `policy_scenario = susde_dv_fixed` with recall = the DV's USDC idle. A volatile, delayed-class line (ETH) is a cross-asset segment (rung 5, 8-Hour Carry): label it so and keep it out of looper articles | Committed (membrane-app, §8.1): a 1-minute grid for 2025-10-10T00:00Z–10-11T23:59Z (Chainlink ETH/USD, BTC/USD, stETH/ETH; Binance ETH, BTC, USDe; the Curve USDe 1-unit quote); Aave and Morpho params at block 23,543,615 (Aave: WETH, WBTC, wstETH, USDC, USDT only); repay distributions (Aave 3,111 events on 4 chains, Morpho 886); the Aave census (2,350 accounts, 2 with USDe-family collateral, $19.9K). Known defect: the round log matches 0 of 107 Aave per-block prices. Re-pull blocks 23,549,570–23,552,570 for Aave USDe/sUSDe params, Morpho per-event rows, USDe trades and Curve depth |
 
 Event classes for the `events` table: E1 `wick`, E2 `venue_freeze`, E3 `util_lock`, E4 `oracle_dip`.
 Cross-asset BTC events for the 8-Hour Carry join in P2. "8-Hour Carry" is not defined in the repo; this spec's
@@ -470,7 +547,9 @@ different things, which the draft blended:
 - **Membrane recall** (E_t, §4.2): the `CuratorVault` model in §6.1, with the external models supplying
   `venueLiquid_q` for each DV or direct queue entry.
 - **Incumbent exits and Membrane's collateral sale** (X's sale discount; incumbent unwinds): the external
-  models in §6.2, including the Pendle and DEX rows.
+  models in §6.2, including the Pendle and DEX rows. The DEX model also prices the counterfactual
+  `return_leg = dex_nonusdc` (§3.3). membrane-app's `scripts/lib/depthCurve.mjs` already builds slippage-bounded
+  depth for sUSDe, scrvUSD and sUSDS (§8.1).
 
 P0 needs §6.1, the pool, vault queue-walk, Vault V2, Pendle and cooldown rows of §6.2, and a DEX-depth model
 for the launch collateral (sUSDS, scrvUSD) so the sell wall can be priced (§3.5).
@@ -495,12 +574,15 @@ one USDC vault `cv-syn-<cluster>-<venue>`:
   2.5%·Σ, external position = 95%·Σ, and no other `CuratorVault` uses the DV.
 - Write these as `venue_state` rows with `layer = curator_vault | dv`.
 
-**Transmuter scenarios.** `TM-unbound`: caps never bind, fee 1%. `TM-launch-k`, k ∈ {1, 10}, until OQ-8 gives
-the owner's figures: LP floor room = CDT inventory − escrow = k·Σ at the start block, u₀ = 0, each
-conversion updates u.
+**Transmuter scenarios.**
+- `TM-unbound`: caps never bind. Fee 1% under `return_leg = master`, 0 under `carry`.
+- `TM-launch-k`, k ∈ {1, 10}, until OQ-8 gives the owner's figures. Under `master`: LP floor room = CDT
+  inventory − escrow = k·Σ at the start block, u₀ = 0, and each conversion updates u. Under `carry`: only
+  inventory (k·Σ) binds execution; no fee and no LP floor.
 
-**Probe defects.** Model each DV as the code does today (B1, B2, B7) under `policy_scenario = baseline`, and
-with corrected probes under `policy_scenario = probe_fixed`.
+**Probe defects.** Model each DV and the vault probe as the code does today (B1, B2, B7; on carry also the 5%
+haircut and public LP-floor room of B15) under `policy_scenario = baseline`, and with corrected probes under
+`policy_scenario = probe_fixed`.
 
 **P0 check of this model.** No on-chain vault exists to fork against, so P0 checks the model by reproducing
 exactly: (i) the §4.3 worked example (E = $1,000 → code-form X = $442,318); (ii)
@@ -617,17 +699,19 @@ exit_curves     venue_id, event_id, start_block, window_s (start_block to the ev
                 proxy, proxy_err_usd
 positions       position_key PK, event_id, protocol, chain_id, wallet_hash, collateral, debt_asset, ltv,
                 lltv_or_lt, size_usd (debt), deployed_usd (P, Membrane only), cluster_id, open_ts, close_ts
-replays         replay_id PK, cell_key, mechanism (spec | h5_compat), event_id, cluster_id, protocol (aave | morpho |
+replays         replay_id PK, cell_key, mechanism (spec | census_compat), return_leg (master | carry | dex_nonusdc), event_id, cluster_id, protocol (aave | morpho |
                 membrane), collateral, venue_id, curator_vault_id, ltv, ltv_map (same_ltv | same_buffer | own_safe_ltv, P2), infeasible,
                 venue_proxy, size_line (1x | 10x | 100x | cap), serve_rank (only | first | median | last), size_usd, p_over_d,
                 window_class (no_delay | delayed_w04 | delayed_w95 | delayed_optin_instant | n/a), m_used (temp_ltv |
-                cap), m_value, oracle_id, rate_scenario (MR-CODE | MR-DESIGN-a-seed | MR-DESIGN-a-track | n/a),
+                cap), m_value, oracle_id, rate_scenario (MR-CODE | MR-CARRY | MR-DESIGN-a-seed | MR-DESIGN-a-track | n/a), stress_scenario (off |
+                gate_u95 | gate_u100 | n/a), bond_scenario (none | carry_code | carry_design | n/a),
                 ov_scenario (ov0 | ova | n/a), tm_scenario, policy_scenario (baseline | probe_fixed |
+                commit_partial_recall | restore_to_M_nodelay | restore_gap_scaled | borrow_limit_at_B |
                 delayed_usd_segment | recall_to_cure | recall_to_B | bonded_spread_floor | curator_first_loss |
                 susde_dv_fixed), borrower_policy (none | self_repay_0.5pp | self_repay_1pp), fill_rule (front |
                 prorata | back), k_first_s, k_exp_s, t_breach_ts, t_arm_ts, t_sale_ts, breach_to_sale_s, n_calls,
                 cured, cure_margin_usd, r_cure_usd, r_liq_usd, recalled_usd, recall_rolled_back_usd,
-                raised_ltv_revert, exposed_usd (code form), exposed_consistent_usd, rc, keeper_fee_usd, stipend_usd,
+                raised_ltv_revert, conversion_revert_ban, landing_ltv, exposed_usd (code form), exposed_consistent_usd, rc, keeper_fee_usd, stipend_usd,
                 protocol_fee_usd, transmuter_fee_usd, cdt_stranded_usd, liq_discount_usd, bad_debt_usd, venue_banned, salr_bps,
                 calm_gap_bps_yr, holding_days_median, proxy, proxy_err_usd, bound (best | worst | none)
 hypotheses      hyp_id PK, ts, rung (0..7; 0 = baseline replay or mechanism correction), change, cell_key, result,
@@ -643,7 +727,7 @@ intents         wallet_hash, source (forecast | replay), venue_id, curator_vault
 funnel_events   wallet_hash, stage (connect | forecast | replay | alert | cohort | position), ts
 ```
 
-`cell_key` is the hash of (mechanism, event_id, cluster_id, protocol, collateral, venue_id, curator_vault_id,
+`cell_key` is the hash of (mechanism, return_leg, stress_scenario, bond_scenario, event_id, cluster_id, protocol, collateral, venue_id, curator_vault_id,
 ltv band, ltv_map, size_line, serve_rank, window_class, m_used, oracle_id, rate_scenario, ov_scenario,
 tm_scenario, policy_scenario, borrower_policy, fill_rule, bound). A cell's replays vary only over cluster
 members and the keeper-latency grid.
@@ -657,8 +741,27 @@ outside this repo (OQ-10).
 
 ### 7.2 Loader contract
 
-The existing price loaders' DataFrame contract lives with the harness (§8.1) and is not in this repo. Until it
-is quoted verbatim here, this table is the contract for the new loaders.
+The harness has no DataFrame contract. Its loader is TypeScript over committed columnar JSON (membrane-app
+`evm-migration` @ `28c674d`, `lib/position-sim/scenario.ts:10-27`, `types.ts` `PricePath`):
+
+```ts
+export interface Oct10Series { startTs: number; stepSeconds: number; count: number;
+  columns: Record<string, (number | null)[]>; carried: Record<string, number[]> }
+export interface Oct10Manifest { name: string; windowStartUtc: string; windowEndUtc: string;
+  resolution: string; sources: { series: string; source: string; file: string }[]; caveats: string[] }
+export interface PricePath { startTs: number; stepSeconds: number; count: number;
+  series: Record<string, (number | null)[]>; provenance: Provenance }
+```
+
+Index: minute i ↔ ts = `startTs + 60·i` (UTC s); `startTs = 1760054400`, `count = 2880`. An oracle cell is the
+last Chainlink round with `updated_at_ts ≤ startTs + 60·i` (minute-start in force; `main`'s file uses minute-end
+cells, a lookahead — do not use it). A null is a gap, never filled in storage; `priceAt` forward-fills on read.
+USDe is priced from Binance spot (`usdeSpot`), not from an oracle. A block-clock step reads `chainlink_rounds.csv`
+(`feed, updated_at_ts, block_number, log_index, answer_float`) with the harness rule: the price at an event in
+block N is the last round with block < N, or block = N and `log_index` < the event's (`scripts/build-evidence.ts:188-316`).
+That round log matches 0 of 107 Aave per-block prices (median |residual| 0.81%); carry it as `proxy_err_usd`.
+
+The new loaders below emit §7.1 rows and read prices only through this contract.
 
 | Loader | Returns | Index | Notes |
 | --- | --- | --- | --- |
@@ -685,29 +788,48 @@ differ only in `proxy` (`bound_best`, `bound_worst`), never a single guess.
 
 ### 8.1 Provenance
 
-The oct10 harness (versions H0–H5), its price loaders and the TheGraph user-base script are **not in
-`membrane-solidity`** or its git history. `docs/research-sims/`, cited by `docs/RESEARCH-LIQ-EXIT-MODEL-SIM.md:3`,
-is also absent.
+The oct10 harness is in **membrane-app** and is written in **TypeScript**, not in `membrane-solidity`. Use branch
+`evm-migration` at `28c674d` (2026-09-27). The default branch `main` (`0a1efd6`, 2026-09-07) is 110 commits
+behind and holds a superseded census that made one repay per account; do not calibrate against it. The harness
+has no version numbers: the draft's "v5" is the UI stamp "backtest v5" (`components/Defend/SimCannotSee.tsx:61`),
+whose code is in no repo, and "v0" has no match anywhere. No "flat venue capacity (%/hr)", "controller policy"
+or DataFrame exists. No TheGraph user-base script exists either: it was deferred pending an owner ruling
+(`docs/badass-audit.md:339`). `docs/research-sims/`, cited by `docs/RESEARCH-LIQ-EXIT-MODEL-SIM.md:3`, is absent
+from this repo.
 
-| Item | Location | Commit | Data vintage |
+| Item | Location (membrane-app) | Commit | Status |
 | --- | --- | --- | --- |
-| oct10 harness H5 | *owner to fill (OQ-14)* | | |
-| TheGraph user-base script | *owner to fill (OQ-14)* | | |
-| E1 calibrated data | *owner to fill (OQ-14)* | | |
+| Harness core: delay timer and walk | `lib/position-sim/curePath.ts` (`DelayTimer` :147, `cureWalk` :278) | `evm-migration` `28c674d` (added `5764f0d3`) | classifies each minute (arm / hold / save / sell) |
+| Membrane constants, repay-to-cap, $2,000 floor | `lib/position-sim/membrane.ts` | `28c674d` | constants drifted from `32056e97` (B9) |
+| E1 census (the gate 1 target) | `scripts/build-evidence.ts` → `public/data/oct10-2025/evidence.json` | `28c674d` | 2,350 account rows (1,751 included); Aave only; credits no recall |
+| Price loader | `lib/position-sim/scenario.ts` (`loadOct10`, `buildPricePath`, `priceAt`) | `28c674d` | contract in §7.2 |
+| Dataset builder | `scripts/build-oct10-dataset.ts` → `prices-1m.json`, `protocols.json`, `manifest.json` | `28c674d` | manifest `generatedAt` 2026-09-15T03:17:19Z; window 2025-10-10T00:00Z–10-11T23:59Z; params at block 23,543,615 |
+| Recall model (simulator only) | `lib/position-sim/compare.ts`, `membrane.ts:211-250`, `venues.ts` | `28c674d` | two fixed fractions (§8.2) |
+| Venue history and DEX depth | `scripts/backfill-venue-history.mjs`, `scripts/lib/venue-reads.mjs`, `scripts/lib/depthCurve.mjs` | `28c674d` | depth at 0.1–10% cost for sUSDe, scrvUSD, sUSDS: a base for the §6.2 DEX model. The Aave reader uses the B1 probe (B10) |
+| Raw E1 pull | `/Users/EBmic/Downloads/oct10_data` (`aave_liquidations_enriched.csv`, `chainlink_rounds.csv`, `fetch_chainlink.py`, `fetch_curve_depth.py`, `enrich_aave_positions.py`, `SOURCES.md`, `FINDINGS.md`, …) | not in any repo | owner to supply (OQ-14) |
+| TheGraph user-base script | does not exist | — | use (b) below |
 
-**If a row is still blank when P0 starts:**
-- (a) Harness: build the recall step as a standalone module on the §7.2 loaders, run every replay with
-  `mechanism = spec`, and log gate 1 as `waived: no H5` in `hypotheses`.
-- (b) Positions: build `positions` from chain. E4: every `MorphoBlue.position(id, user)` with
-  `borrowShares > 0` at block 25,829,822 for both market ids, with users from `SupplyCollateral` / `Borrow`
-  logs since market creation. E3: every Aave v3 Core user with USD-yielding collateral (sUSDe, USDe, PT-sUSDe,
-  PT-USDe, sUSDS) and USDC or USDT variable debt at the E3 start block, from `Supply` / `Borrow` logs plus
-  `getUserAccountData` at that block.
-- (c) E1: re-pull blocks 23,549,570–23,552,570 per §5.
+Two cautions on the census output. The landing figure "$67M kept" (`lib/position-sim/oct10Totals.ts`) sums the
+whole cohort, excluded rows included; on the 1,751 included rows Membrane closes **more** than Aave ($54.16M vs
+$47.45M). And the ETH/USD round log in the pull matches 0 of 107 Aave per-block prices (median residual 0.81%,
+`evidence.json meta.anchor`). Do not quote either number publicly without this context.
 
-The repo's own harness plan (`specs/SIMULATION_HARNESS_PROMPT.md`) is a different, unbuilt Foundry design and
-is stale (it says the delay defaults to 1h, `:74`). Do not cite it as harness authority. Public cross-checks
-used in this completion: kaskad PR #11 (Oct 10 Aave replay) and the Wamia repo (E4 chain reads), §15.
+**If an item is missing when P0 starts:**
+- (a) Harness: the engine and the committed files are enough for gate 1 at the committed-file tolerance (§8.2).
+  The unrounded tier needs `aave_liquidations_enriched.csv` and `chainlink_rounds.csv` from the owner. Without
+  them, log gate 1 as `tier: committed` in `hypotheses`.
+- (b) Positions: build `positions` from chain; no membrane-app script can. E4: every `MorphoBlue.position(id, user)`
+  with `borrowShares > 0` at block 25,829,822 for both market ids, with users from `SupplyCollateral` / `Borrow`
+  logs since market creation (membrane-app's Morpho adapter lists 129 markets and does not include E4's). E3:
+  every Aave v3 Core user with USD-yielding collateral (sUSDe, USDe, PT-sUSDe, PT-USDe, sUSDS) and USDC or USDT
+  variable debt at the E3 start block, from `Supply` / `Borrow` logs plus `getUserAccountData` at that block.
+- (c) E1: the committed files hold the 1-minute grid, Aave params for WETH, WBTC, wstETH, USDC and USDT only, the
+  Morpho market list, repay-distribution summaries and the Aave census. They hold no Aave USDe / sUSDe params, no
+  Morpho per-event rows, no USDe trades and no Curve depth curves. Re-pull blocks 23,549,570–23,552,570 for those.
+
+The repo's own harness plan (`specs/SIMULATION_HARNESS_PROMPT.md`) is a different, unbuilt Foundry design and is
+stale (it says the delay defaults to 1h, `:74`). Do not cite it as harness authority. Public cross-checks used in
+this completion: kaskad PR #11 (Oct 10 Aave replay) and the Wamia repo (E4 chain reads), §15.
 
 ### 8.2 Recall step
 
@@ -716,13 +838,13 @@ incumbent mechanisms stay as they are.
 
 ```mermaid
 flowchart TD
-    A["1 · Keeper call at block t<br/>first call after L > M, or a later<br/>cure, break or expiry call"] --> B["2 · Recall E_t<br/>CuratorVault buffer → idle → withdraw queue<br/>→ Transmuter (fee 1–5%); first-come; up to the whole debt"]
+    A["1 · Keeper call at block t<br/>first call after L > M, or a later<br/>cure, break or expiry call"] --> B["2 · Recall E_t<br/>CuratorVault buffer → idle → withdraw queue<br/>→ Transmuter (fee 1–5% master, 0 Carry); first-come; up to the whole debt"]
     B --> C{"Cured?<br/>(D − E_t) / C ≤ M"}
     C -- yes --> C1["Commit E_t · clear any timer<br/>keeper and protocol fee from collateral · X = 0"]
     C -- no --> D{"Sell now?<br/>instant mode (no-delay class or opt-in),<br/>or post-recall L′ > T,<br/>or timer expired, armed 8–16h ago"}
     D -- yes --> E["3 · Sell the exposed slice<br/>X = D·(L′ − B)/(L′·(1 − B)) − E_t (code form, §4.3) · commit E_t<br/>or revert LiquidationRaisedLtv if LTV would rise"]
     D -- "no: no timer, or timer 16h+ old (cleared)" --> F["Arm the 8h timer · commit E_t · nothing sold"]
-    D -- "no: timer active" --> G["Revert TimerActive<br/>E_t rolled back · nothing changes"]
+    D -- "no: timer active" --> G["Revert TimerActive<br/>E_t rolled back · nothing changes<br/>(owner: should commit, OQ-2)"]
     F -. next call .-> A
     G -. next call .-> A
 ```
@@ -733,7 +855,18 @@ delayed position keeps only the recall made at arming until a later call cures, 
 or W expires; that call then sells X from its own starting debt and E_t. Any selling call that would
 raise the LTV reverts with its recall.
 
-- **Replaces:** the flat venue capacity (%/hr) from H0. H5 does not model recall today.
+- **Replaces:** the harness's only recall model, two fixed fractions of deployed capital: `recallRate` (the share
+  returned at a call) and `fastRate` (the share that must cover the full repay-to-cap inside the window for a
+  cure) (membrane-app `lib/position-sim/membrane.ts:211-250`, values in `venues.ts:42-73`). No %/hr venue capacity
+  exists. The census and the multi-year corpus credit no recall (`scripts/build-evidence.ts:1950-1953`;
+  `scripts/scan-aave-liquidations.mjs:28`). The simulator differs from the contract in four ways: it caps recall
+  at the repay-to-cap amount (the contract pulls up to the whole debt); it cures only when recall reaches B (the
+  contract cures at L′ ≤ M); it discards a non-curing recall at arming (the contract commits it); and it has no
+  keeper latency.
+- **Committed partial recall (owner ruling 2026-10-04, not built):** under
+  `policy_scenario = commit_partial_recall`, a mid-window call whose recall neither cures nor breaks T keeps its
+  recall: no sale, timer unchanged, keeper unpaid (OQ-2 decides keeper pay). Cdp already skips the monotone check on
+  the timer-only lane (`Cdp.sol:2421-2427,2493`), and a recall only lowers LTV.
 - **Loader additions:** §7.2.
 - **Membrane oracle for non-PT collateral (P0 proxy):** price = `convertToAssets(1e18)` of the collateral
   token × the 3,600 s time-weighted mean USD price of its underlying on its deepest Curve or Uniswap pool at
@@ -754,15 +887,28 @@ raise the LTV reverts with its recall.
     first block where HF < 1; Aave v3 the collateral reserve's `liquidationBonus`, close factor 50%, or 100%
     when HF < 0.95 or either side is below $2,000 (read the constants from `LiquidationLogic` at the
     event-block implementation).
-- **Validation gate 1 (calibration):** run with `mechanism = h5_compat` (H5's own delay, trigger, keeper and
-  time-step rules) and E = 0 for every venue. Over H5's own cells, keyed by H5's key, every numeric output must
-  equal H5's within 1e-9 relative. Then run `mechanism = spec` with E = 0; the per-cell difference from H5 is
-  the "mechanism correction", logged in `hypotheses` with rung 0. That difference is a result, not a gate
-  failure.
-- **Validation gate 2 (contract parity, P2):** the Python recall step must match the contracts on the anvil
+- **Validation gate 1 (calibration against the oct10 census):** the target is
+  `public/data/oct10-2025/evidence.json` at membrane-app `evm-migration` @ `28c674d`. It covers Aave only (Morpho
+  has no census cells). A cell is one cohort row keyed by (chain, user) (`scripts/build-evidence.ts:468`): 2,350
+  rows, 1,751 included. Run `mechanism = census_compat`: 60 s grid; t0 = the account's first `LiquidationCall`,
+  priced by the §7.2 round-log rule; M = the line inverted from Aave's health factor at block N−1 (LT = hf·D/C),
+  kept only if 0.3 ≤ LT ≤ 0.95; band 4% multiplicative; W = 28,800 s = 480 steps; B = M − 3pp; repay
+  D·(L−B)/(L·(1−B)) with the $2,000 floor and the remainder guard; no fee; a call at every grid minute; a timer
+  clears at once on a return to ≤ M; up to 20 sales; a timer still armed at grid end sells; E = 0 for every venue.
+  Pass when (1) `outcome`, `closedAtIndex`, `breaches`, `sales` and `excluded` match on every row; (2)
+  `membraneClosedUsd` and `membraneOneRepayUsd` match within 1e-9 relative against an unrounded re-run on the raw
+  pull (`tier: raw`), or within ±0.005 USD of the published values with committed files only (`tier: committed`;
+  the file rounds dollars to cents, and a row whose outcome flips only on that rounding is logged, not failed);
+  (3) `meta` totals and every `meta.sensitivity` scalar match by the same rule. Then run `mechanism = spec` with
+  E = 0 on the same rows. The per-row difference is the mechanism correction, logged in `hypotheses` with rung 0.
+  Expect at least: the no-delay class for any line above 90%; keeper latency; `liqFee` 1% (the harness uses 0) plus
+  the keeper ramp and stipend; the monotone check; and timer clearing that needs a call (B9). That difference is a
+  result, not a gate failure.
+- **Validation gate 2 (contract parity, P2):** the recall step must match the contracts on the anvil
   sandbox (`tools/sensory/sandbox/`) for five paths: a recall-only cure, a non-curing sale, a `TimerActive`
   rollback, a `LiquidationRaisedLtv` rollback and a 24h ban. The sandbox has no venue or recall action yet
-  (`tools/sensory/sandbox/actions.ts`); adding them is part of P2.
+  (`tools/sensory/sandbox/actions.ts`); adding them is part of P2. The harness it extends is TypeScript; a recall
+  step written in another language must also pass gate 1 against `curePath.ts`.
 - **New outputs per cell:** the `replays` columns from `t_breach_ts` to `holding_days_median` (§7.1).
 
 ---
@@ -809,7 +955,7 @@ first; only the E1 calibration data is reported to be in hand.
 
 ```mermaid
 flowchart LR
-    P0["P0 · First looper article<br/>H5 + recall step · E4 and E3"] --> G1{"G1"}
+    P0["P0 · First looper article<br/>census + recall step · E4 and E3"] --> G1{"G1"}
     G1 --> P1["P1 · Wallet surfaces<br/>all four events · forecast, replay, alerts · intent log"]
     P1 --> G2{"G2"}
     G2 --> P2["P2 · Curation inputs<br/>rule-vault parameters · safe LTV and Disco backing<br/>contract parity · BTC events"]
@@ -819,7 +965,7 @@ flowchart LR
 
 | Phase | Scope | Gate to leave it |
 | --- | --- | --- |
-| **P0** | Gate 1; §6.1 model with its P0 check and its three Transmuter scenarios; pool, vault queue-walk, Vault V2, Pendle, sUSDe and launch-collateral DEX models; real positions and clusters; E4 under the §11 oracles on EV-4 and EV-4s; E3 under every rate scenario; score; first article | **G1:** gate 1 passes as defined in §8.2 (or is logged `waived: no H5`); every §6.2 model used by the passing cell passes §11 step 2, and the §6.1 model passes its P0 check; MQ-2 is ruled; one cell passes the clean-story test; the article passes the claim constraints (§14); the hypothesis log holds every tested cell |
+| **P0** | Gate 1; §6.1 model with its P0 check and its three Transmuter scenarios; pool, vault queue-walk, Vault V2, Pendle, sUSDe and launch-collateral DEX models; real positions and clusters; E4 under the §11 oracles on EV-4 and EV-4s; E3 under every rate scenario; score; first article | **G1:** gate 1 passes as defined in §8.2 (at `tier: raw` or `tier: committed`); every §6.2 model used by the passing cell passes §11 step 2, and the §6.1 model passes its P0 check; MQ-2 is ruled; one cell passes the clean-story test; the article passes the claim constraints (§14); the hypothesis log holds every tested cell |
 | **P1** | E1 and E2 replays; queued-vault model; wallet exit forecast, replay-your-loop and alerts; `intents` and `funnel_events` live | **G2:** all four events have a Membrane line, or the line is marked blocked by a named open question; every number shown on a wallet traces to `replays` / `exit_curves` keys and reproduces; the alert trigger is back-tested on E1–E4 (fires before the breach block for every breached cluster) with its calm-30-day false-alarm rate reported; per-wallet rows are internal only |
 | **P2** | Safe LTV per (collateral, `CuratorVault`) and per collateral for Disco backing; constructor parameters for new USDC-denominated rule vaults (the shipped flagship rule vault is CDT-denominated, so it cannot host recall, `DeployFullSystem.s.sol:900-904`); coverage allowlist inputs; the owner's Transmuter launch figures (OQ-8) replace `TM-launch-k`; gate 2; BTC events for the 8-Hour Carry | **G3:** gate 2 passes (§8.2); mainnet launch with at least one coverage-eligible `CuratorVault` allowlisted (pre-renounce ops step HP-A18, `DeployFullSystem.s.sol:900-906`); `recall_log` and `recall_legs` ingest the §7.3 events; Appendix B launch blockers fixed or waived by the owner |
 | **P3** | Measured recall curves replace modeled ones; intent aggregates; autonomous vault track record; curator pack | After P3, curators come in once TVL clears the threshold (OQ-6) |
@@ -837,7 +983,7 @@ Run P0 as a search for the wedge: every branch ends in a story to ship or a new 
 
 ```mermaid
 flowchart LR
-    S1["Steps 1–3 · Build<br/>calibrate H5 · exit models · real positions"] --> S2["Steps 4–5 · Replay<br/>E4 under the oracle set · E3 under every rate scenario"]
+    S1["Steps 1–3 · Build<br/>calibrate on the census · exit models · real positions"] --> S2["Steps 4–5 · Replay<br/>E4 under the oracle set · E3 under every rate scenario"]
     S2 --> S3["Step 6 · Score<br/>every cell vs the clean-story test"]
     S3 --> D{"A cell passes?"}
     D -- yes --> Ship["Ship the article · point the forecaster at that cluster"]
@@ -849,8 +995,8 @@ flowchart LR
 
 Each step has a done-when and a question to ask before moving on.
 
-1. **Calibrate.** Run gate 1 (§8.2) on E1. Done when H5 is reproduced under `h5_compat` and the mechanism
-   correction is logged. Ask: if they don't match, what changed besides recall?
+1. **Calibrate.** Run gate 1 (§8.2) on the oct10 census. Done when `census_compat` reproduces `evidence.json` at
+   the tier in use and the mechanism correction is logged. Ask: if they don't match, what changed besides recall?
 2. **Build the exit models** (pool, vault queue walk, Vault V2, Pendle, sUSDe, launch-collateral DEX; §6.1 by
    its P0 check). Done when each §6.2 model passes three blocks in every event whose address kit holds a venue
    of its type: `b₀ = events.start_block`; `b_min` = the block in [start, end] with the lowest `available_liq`
@@ -860,8 +1006,9 @@ Each step has a done-when and a question to ask before moving on.
    non-reverting withdrawal equals the model within 1 token unit. AMM and DEX: every swap in [b₀, b_end] replays
    exactly. Ask: does my "available" equal what a withdrawal actually got (Aave `Withdraw.amount`, MetaMorpho
    `Withdraw.assets`, Pendle `Swap.netSyOut`, Curve `TokenExchange.tokens_bought`)?
-3. **Pick real positions.** Run the TheGraph user-base script (or the §8.1 fallback) for looper positions open
-   at each event's start block.
+3. **Pick real positions.** No TheGraph user-base script exists (membrane-app `docs/badass-audit.md:339`,
+   deferred pending an owner ruling). Use the §8.1 (b) chain build for looper positions open at each event's start
+   block.
    - A looper position has collateral in the USD-yielding set (sUSDe, USDe, sUSDS, scrvUSD, syrupUSDC, PT-*)
      and debt in {USDC, USDT, USDS, DAI}, with debt ≥ $1,000 at the start block. `size_usd` = debt.
    - Cluster key = (event, protocol, collateral, debt asset, venue, LTV band, size band). LTV band = buffer to the
@@ -945,10 +1092,11 @@ end in a borrower position.
 | 4 | **Event:** add E2, utilization spikes, and E1's CEX vs on-chain marks | Which event do loopers still bring up unprompted? | A new replay |
 | 5 | **Segment shift:** rekt loopers (wallets liquidated in E1–E4), PT loopers, BTC holders for the 8-Hour Carry | Who lost money in these events and is still active on-chain? | A new target cluster |
 | 6 | **Offer:** one-click migration, unwind-fee rebate, alerts as the habit, a bonded spread floor for the cohort | What would make a looper move today if the mechanism edge were zero? What does staying cost them that they don't see? | An offer to test with the cohort |
-| 7 | **Mechanism:** the design change that would have flipped the worst cell. First candidates: a delayed USD segment at cap ≤ 90%, w = 4% (OQ-1); recall sized to the cure (§8.2) | Which single change flips it? Is it already designed? What does it cost lenders and curators? | A design change, plus the replay that justifies it |
+| 7 | **Mechanism:** the design change that would have flipped the worst cell. First candidates: restore only to M at the 96% line (OQ-15, F1); limit borrowing at B (OQ-16); a delayed USD segment at cap ≤ 90%, w = 4% (OQ-1); recall sized to the cure (§8.2) | Which single change flips it? Is it already designed? What does it cost lenders and curators? | A design change, plus the replay that justifies it |
 
-Rung 6's bonded spread floor and any rung-7 change are **new loss-bearing mechanisms**. Bonds were dropped from
-CS-3 v2 (owner, 2026-09-06). Each needs an owner ruling and a `specs/CAPITAL_LOSS_SURFACE.md` row before any
+Rung 6's bonded spread floor and any rung-7 change are **new loss-bearing mechanisms**. The Carry design's
+ordinary bond and lender bridge do not pay a borrower's spread (OQ-5), so a spread floor is a new pool. Each needs
+an owner ruling and a `specs/CAPITAL_LOSS_SURFACE.md` row before any
 handler (N2, `specs/README.md:233`). Test them as labeled counterfactual scenarios; never publish one as
 Membrane's behaviour.
 
@@ -978,8 +1126,8 @@ When stuck, ask:
 
 ## 13. Open questions
 
-Grounding answered two draft questions in code. Fourteen owner questions (OQ-1…OQ-14) and eight modeling
-questions (MQ-2…MQ-9) remain. Each has a scenario to run meanwhile, so none blocks running P0. MQ-2 needs a
+Grounding answered two draft questions in code, and the owner answered parts of six more on 2026-10-04. Sixteen
+owner questions (OQ-1…OQ-16) and eight modeling questions (MQ-2…MQ-9) stay open in whole or part. Each has a scenario to run meanwhile, so none blocks running P0. MQ-2 needs a
 call before G1: the draft required its modeling choices decided before the first article ships. Owner-policy
 items should also be filed on the board (`AGENT_BOARD.md`, via the `agent-board` skill), not in
 `specs/OPEN_QUESTIONS.md`.
@@ -997,20 +1145,22 @@ items should also be filed on the board (`AGENT_BOARD.md`, via the `agent-board`
 
 | ID | Question | Meanwhile run |
 | --- | --- | --- |
-| **OQ-1** | USD loops are no-delay (W = 0) under the 2026-09-17 ruling. The draft's premise was an 8h window. Keep no-delay (the dataset measures atomic recall at the breach block), or list a delayed USD segment (cap ≤ 90%, w = 4%) so the 8h story exists? | Baseline = no-delay. Counterfactual `policy_scenario = delayed_usd_segment`, never published as current behaviour |
-| **OQ-2** | With a timer armed, a recall that pulls a position from above T back under T without curing reverts (`TimerActive`), so a position past T cannot be liquidated until expiry (`LiquidationEngine.sol:1576,1690`). Intended, or a defect? | Model as code; report affected cells |
+| **OQ-1** | **Answered in part (owner, 2026-10-04):** keep no-delay at the 96% line, because a delay at high LTV cannot be offered safely with low keeper fees; the autonomous listing keeps the 8h story. Still open: the autonomous path has the same keeper-fee problem in a worse form. w = 0.95 makes T ≥ 100% once M > 51.3%, so its keeper ramp is 0 below T and an insolvent position only arms a timer (B12). Ruling E (no delay inside the 90-day window) is not built, and M ≤ 40% for those 90 days. Fix the w = 0.95 stamp (4% at graduation was recommended, `docs/DISCO-FAMILY-KEYING-DESIGN.md:364`) and build Ruling E? An owner-listed delayed USD segment (cap ≤ 90%, w = 4%, T ≤ 93.6%) is the other 8h route, pre-renounce only | No-delay for launch USD collateral; `window_class = delayed_w95` for USD collateral that can still be listed autonomously (sUSDe, syrupUSDC; not sUSDS or scrvUSD, already wired); `policy_scenario = delayed_usd_segment` as a counterfactual |
+| **OQ-2** | **Ruled (owner, 2026-10-04): a partial recall should not roll back, so users pay less out of collateral.** Today, with a timer armed, any call whose recall does not cure and leaves L′ ≤ T reverts `TimerActive` (`LiquidationEngine.sol:1690`) and the recall rolls back (`Cdp.sol:2370`, no try/catch), on both code bases. A position past T that the recall pulls back under T cannot be liquidated until expiry. Not built. Open: whether the committed partial recall pays the keeper (unpaid: nobody is paid to send it; paid on E from M: a fee on every mid-window poke) | `baseline` (code) beside `policy_scenario = commit_partial_recall` (recall commits, no sale, timer unchanged, keeper unpaid); public lines present the second as planned |
 | **OQ-3** | Is a 24h protocol-wide `CuratorVault` ban the right response when a venue freezes after its probe reported liquidity? One bad probe in a committing call zeroes recall for every position in that vault for a day | Model the ban; report positions hit inside the 24h |
 | **OQ-4** | Sticky coverage after venue loss: `coverageOf` is a principal ledger and exclusion-on-failure (T6/T10, static 14 days) is not built, so under MR-CODE debt stays zero-rated against lost capital | Show it on E2's MR-CODE line |
-| **OQ-5** | Negative spread and bonds. The draft said "curator bonds pay first", asked who posts the bond under autonomous curation, and noted "the looper hook needs a live bond-coverage number". The repo has no such seniority. Bonds were dropped from CS-3 v2. A `CuratorVault`'s bond is slashed only on redemption failure (`CuratorRegistry.slash`, `:835-875`, RedemptionEngine-only, ≤ 10% of bond); `slashOnLoss` (`:887-910`) never fires for a `CuratorVault`, which has no loss bridge; both pay `RevenueDistributor`, never a borrower. Rule vaults sit in the bond-free base tier or are deployer/protocol-seeded (HP-56, `docs/DEPLOYMENT-VAULT-HONEYPOT-DESIGN.md:367`); whether flagship bonds are protocol-seeded was left open (`:384-386`), and the deploy posts none. Re-open bonds for autonomous vaults, or keep them dropped? While they stay dropped the forecaster has no bond-coverage number: is the hook dropped, or re-based (for example on the cure margin or P/D)? | `policy_scenario = bonded_spread_floor`, counterfactual only |
+| **OQ-5** | Bonds and negative spread. **Answered in part (Carry branch @ `236cdf97`; owner via the curator agent, 2026-10-04).** Each paired `CuratorVault` gets one `CuratorBondEscrow` (`CuratorVaultFactory.sol:219-224`) with two separate curator-funded pools. (i) The **ordinary bond**, ≥ ceil(0.05% × tracked AUM) (`CuratorBondEscrow.sol:41,359-373`): one φ trip charges the whole required bond to the RevenueDistributor (`CuratorPhiFacet.sol:176-196`), and a realized venue loss slashes it **pro rata** into the vault (§3.4). (ii) The **lender bridge**, ≥ 14 days of carry on redemption exposure (`:376-416`), for lender-yield shortfalls; its debit `debitBridgeForLenderYield` (`:188-231`) has **no production caller** (`specs/SPEC_MAP.md:624-625`). Both floors gate AUM credit and Transmuter draws; the deploy funds neither. **Neither pays a borrower's negative spread.** Master has neither on `CuratorVault`, only the CDT reputation bond and its ≤ 10% redemption slash (`CuratorRegistry.sol:530-603,835-875`). Open: (a) the memo says the ordinary bond absorbs realized loss **first**, the code slashes it **pro rata** (B17) — which is intended? (b) wire the bridge debit before launch? (c) is the forecaster's "live bond-coverage number" bond/AUM (≥ 0.05%) plus bridge days (≥ 14)? (d) who posts both pools under autonomous curation? | Master lines: no bond. Carry lines: `bond_scenario = carry_code` (pro-rata slash, bridge dormant) and `carry_design` (bond absorbs first up to its balance; bridge funds lender yield) |
 | **OQ-6** | The curator TVL threshold: the number and its source (go-to-market, not a protocol gate) | Use none; report the autonomous vault track record against TVL |
 | **OQ-7** | The PT listing class (no-delay, delayed 4%, autonomous 95%) and the `ExpirySeriesAdapter` band parameters for PT-reUSD / PT-sUSDe; the PT liquidity gate sizes the cap from Pendle depth (`docs/PT-LIQUIDITY-GATE-ADDENDUM.md`) | All three classes and the §11 step 4 interim band |
 | **OQ-8** | Transmuter launch figures for the return leg: initial LP deposits (the LP floor budget), CDT inventory, `seniorRefillEscrow` | `TM-unbound`, `TM-launch-1`, `TM-launch-10` |
 | **OQ-9** | The venue classification source: where prongs 1–3 are defined (not in this repo) | §6.5 interim mapping |
 | **OQ-10** | Product-side: the exit forecaster's home (the App, outside this repo); @MembraneAlertBot platform and owner; wallet-data store and retention; the definition of "8-Hour Carry" (interim: carry on delayed-class collateral); the founding cohort's terms | Hash wallets; keep per-wallet rows internal; interim readings as stated |
-| **OQ-11** | Venue-failure loss: who takes it. On master, `CuratorVault` depositors (the borrower-depositor included) bear it pro-rata, the recall shortfall is sold from collateral, and any residual goes to the bad-debt waterfall. The curator first-loss bridge (fee buffer first, then a pro-rata bond slash, `AlignedVaultBase.sol:440-462`) was deferred from the `CuratorVault` port as points-coupled (`CuratorVault.sol:345-352`; `docs/CARRY-SPINE-DESIGN.md:22,26-30`), not rejected. Will it apply to coverage vaults? | E2 line as master, plus `policy_scenario = curator_first_loss` |
-| **OQ-12** | The monotone check (`LiquidationRaisedLtv`) blocks any partial sale whose total haircut per repaid dollar exceeds 1/L − 1, and the recall rolls back with it. The keeper ramp grows with L. With E = 0, ramp + the 1% `liqFee` reach the bound by themselves at L = (1 + ref)/(2 + liqFee): 97.5% for a no-delay position at M = 96%, 93.5% at M = 88%, 94.2% at a delayed break call with T = 89.4%. Above that LTV no partial sale can commit even at zero sale discount; the position becomes liquidatable again only at L ≥ 100%, where the seize-all close skips the check. Below it the sell-wall discount gets what is left (about 2.6% at L = 96.2%, M = 96%). Intended at the 96% line? | Model as code; report `raised_ltv_revert` cells and the call LTV of each revert |
+| **OQ-11** | Venue-failure loss: who takes it. **Master:** `CuratorVault` depositors (the borrower-depositor included) bear it pro rata; the recall shortfall is sold from collateral; any residual goes to the bad-debt waterfall; the loss bridge was excluded from the port (`CuratorVault.sol:346-351`). **Carry @ `236cdf97`:** on a realized loss, unfunded curator fee lots are cancelled first, then the ordinary bond is slashed pro rata (`bond × loss / tracked-AUM basis`, `CuratorIncentiveFacet.sol:584-600`; test-pinned at `test/CuratorVaultIncentivesIntegration.t.sol:690-729`) and paid into the vault; depositors keep the rest, about 99.95% at the minimum bond. The memo's order is "curator ordinary bond absorbs first" (`docs/CS3-GAIN-CAP-ACCOUNTING-DESIGN.md:871-878`). A lock or freeze realizes nothing. Open: (a) pro rata or first-loss up to the bond? (b) recapitalization lands after the liquidated borrower's shares are burned (B20) — should it reach that borrower? | E2 lines: master, `carry_code`, `carry_design`; report the bond/AUM ratio that would cover the E2 loss |
+| **OQ-12** | The monotone check (`LiquidationRaisedLtv`) blocks any partial sale whose total haircut per repaid dollar exceeds 1/L − 1, and the recall rolls back with it. The keeper ramp grows with L. With E = 0, ramp + the 1% `liqFee` reach the bound by themselves at L = (1 + ref)/(2 + liqFee): 97.5% for a no-delay position at M = 96%, 93.5% at M = 88%, 94.2% at a delayed break call with T = 89.4%. Above that LTV no partial sale can commit even at zero sale discount; the position becomes liquidatable again only at L ≥ 100%, where the seize-all close skips the check. **Owner (2026-10-04): keep the check — it is a safety check.** Retiring debt at a worse ratio would cut protocol risk but cost the user at liquidation. The check exists on master only, so a Carry merge must keep it (B18). Open: what to do with positions in the lock band without removing the check | Model as code; report `raised_ltv_revert` cells and the call LTV of each revert |
 | **OQ-13** | What "autonomous vaults and models" means operationally: an off-chain model that runs a `DiscoVault`, a `CuratorVault` allocator, or only rule-vault constructor choices | §1 interim reading |
-| **OQ-14** | Location and commit of H5, the TheGraph user-base script and the E1 data | §8.1 fallback (a)–(c) |
+| **OQ-14** | **Answered in part (owner, 2026-10-04; §8.1):** the harness and the committed E1 data are in membrane-app `evm-migration` @ `28c674d`; no TheGraph script exists. Still open: (i) share the raw pull `/Users/EBmic/Downloads/oct10_data` (needed for gate 1 `tier: raw` and for per-event rows); (ii) where the "backtest v5" code and its "27 files" live, and the "Morpho PT liquidation backtest" (521 liquidations) cited in membrane-app `docs/research/worst-carry-venues.md:139`; (iii) merge `evm-migration` to `main`, or name it the calibration branch; (iv) approve the TheGraph dependency, or confirm the chain build | §8.1 (a)–(c) |
+| **OQ-15** | **The restore target at high M (owner, 2026-10-04: "sounds wrong … something we need to fix").** The 3pp gap (owner-ruled 2026-08-12 on ETH/BTC data at a 90% ceiling, B14) costs a sale of `C·(L − B)/(1 − B)`: 45.7% of C at M = 96% against 21.3% at 88% (breach at M + 0.2pp, E = 0), and fees leave a 96% position at 94.4–95.6%, not 93% (B13). Options: **F1** split by class — no-delay sells only to M (sized with fees), delayed keeps B; **F2** gap = min(3pp, (1 − M)/4); **F3** recall first, then sell the rest to M in every class; **F4** limit borrowing at B (OQ-16). Rejected: F5, size with fees to land at B (59–80% of C at 96%); F6, cure at B. The analysis recommends F1 + F4: it keeps the 3pp restore where it was measured, cuts what the 96% class pays by 2–5×, and lets recall carry the buffer at 96% | `policy_scenario = restore_to_M_nodelay` (F1) and `restore_gap_scaled` (F2) beside `baseline`; never published as Membrane behaviour |
+| **OQ-16** | B limits no borrowing on master: `increaseDebt` and `withdraw` check D/C ≤ M (`Cdp.sol:2008,1852`). A borrower can open at 96% and be liquidated, with no window, on the next accrual tick. Commit `fc92ed4f` (2026-09-19) records this as "FILED, NOT FIXED". Limit borrowing at B (Rust parity), or keep M? | `policy_scenario = borrow_limit_at_B`; flag rows with L₀ > B |
 
 ### 13.3 Modeling
 
@@ -1021,7 +1171,7 @@ items should also be filed on the board (`AGENT_BOARD.md`, via the `agent-board`
 | MQ-3 | Incumbent LLTVs and liquidation rules | Pull at the event block: Morpho `market(id).lltv` (immutable; E4 = 91.5%), Aave reserve LT and e-mode LT via `getReserveData` / e-mode config; liquidation rules per §8.2 |
 | MQ-4 | Keeper latency | Grid §4.1; replace with the `recall_log` distribution after launch |
 | MQ-5 | M per class at the event | §3.1 table: no-delay {bootstrap `temp_ltv`, 96%}; delayed owner path {86%, 90%}; autonomous {≤ 40%, 90%}. Run every undetermined collateral under all three classes in every event |
-| MQ-6 | Rate scenario, `o_v` and the `a` path | §4.6: MR-CODE, MR-DESIGN with `a-seed` / `a-track` and `ov0` / `ova` |
+| MQ-6 | Rate scenario, `o_v`, the `a` path and the stress gate | §4.6: MR-CODE, MR-CARRY with `stress_scenario`, and MR-DESIGN with `a-seed` / `a-track` and `ov0` / `ova` |
 | MQ-7 | Data conflicts and gaps | E4 borrows: read `market(id).totalBorrowAssets` for both markets at block 25,829,822 ($52.2M reported vs ~$76.8M third-party). E3 end: the §5 end rule. E1 USD-loop exposure: which Morpho sUSDe/USDe markets used market-price oracles on Oct 10, 2025 (if none, E1's only on-chain USD-loop liquidations are Aave's 3 USDe-family ones, $39.9K). E2: resolve vault and market ids per chain |
 | MQ-8 | Alert thresholds | Tier 1: probe_v < P − 0.05·max(0, P − cdtBuffer_v). Tier 2: deliverable < R_cure at L = M + 2pp. Tune on the G2 back-test |
 | MQ-9 | Which cap "the venue's Membrane cap" means for safe LTV | Default `min(venue_cap_usd, aum_cap_usd)` (§4.5) |
@@ -1032,18 +1182,35 @@ items should also be filed on the board (`AGENT_BOARD.md`, via the `agent-board`
 
 Every public line follows these:
 
-- **Never say the spread cannot go negative.** Under the CS-3 v2 design the borrower bears negative carry when
-  the venue yields less than `a` (bounded, relative to the cheapest 9% slice; `docs/CARRY-SPINE-RISK-REVIEW.md:256-262`).
-  **No bond pays it first** (OQ-5). Under the code on master, covered debt accrues 0% and venue losses fall
-  pro-rata on vault depositors. Do not cite `docs/CARRY-SPINE-DESIGN.md:125` ("impossible by construction"): it
-  predates CS-3 v2.
-- **The exposed slice is sold from collateral; say so, in dollars.** A recall that cures still pays the keeper
-  and protocol fee from collateral; say that too.
-- **Borrow cost is not 0%.** Quote MR-DESIGN. If quoting the code, list what deploying costs: protocol and
-  curator legs out of venue yield, the 1–5% Transmuter fee on recall, liquidation fees.
+- **Name the code base.** Every Membrane line says master `32056e97` or Carry `236cdf97`. The no-delay class,
+  the paid recall-only lane and the monotone check exist on master only (B18).
+- **Never say the spread cannot go negative.** On master, covered debt accrues 0% and venue losses fall pro rata
+  on vault depositors. On the Carry branch, covered debt accrues 0% and the vault's protocol payment never
+  exceeds realized gain, but realized venue losses still reach depositor NAV after a small pro-rata bond slash,
+  and undeployed debt can pay the stress surcharge. Do not cite `docs/CARRY-SPINE-DESIGN.md:125` ("impossible by
+  construction").
+- **No bond pays a borrower's negative spread, on either code base.** The ordinary bond pays φ (to the
+  RevenueDistributor) and part of a realized venue loss (to the vault). The lender bridge, once wired, pays
+  lenders. Do not say "bonds were dropped": the Carry design keeps both pools (OQ-5).
+- **Never say the curator bond covers venue losses.** In code it returns about bond/AUM of a realized loss (pro
+  rata; minimum bond 0.05% of AUM). Say "partly, pro rata" unless the owner rules first-loss and the code changes
+  (OQ-11).
+- **Never say lender yield is guaranteed.** The lender bridge is required but its vault debit is not wired.
+- **The exposed slice is sold from collateral; say so, in dollars.** A recall that cures still pays the keeper and
+  protocol fee from collateral; say that too.
+- **Borrow cost is not 0%.** Quote the scenario (§4.6). If quoting the code, list what deploying costs: protocol
+  and curator legs out of venue yield (capped at realized gain on Carry), the Transmuter fee on recall (1–5% on
+  master, 0 on Carry), liquidation fees, and on Carry the stress surcharge on undeployed debt.
+- **Name the return-leg fee.** Master charges 1–5% on recall. Carry charges 0, which is the owner's rule
+  (2026-10-04). The recall probe still haircuts 5% on both (B15).
+- **No DEX return leg today.** A deployed asset other than USDC has no Membrane recall path in code. Describe a
+  DEX return leg only as planned design.
 - **Four events are scenarios, not probabilities.**
-- **Never promise a USD loop an 8h window on Membrane.** Launch USD collateral is no-delay. Any 8h line is
-  labeled with its class.
+- **Never promise an 8h window at the 96% line.** Launch USD collateral is no-delay. The 8h window exists on
+  delayed-class listings, including autonomous ones; say which, and give its M (≤ 40% for an autonomous
+  listing's first 90 days).
+- **Say what a partial recall does.** On today's code a mid-window partial recall is rolled back. Present the
+  committed version (owner ruling, OQ-2) only as a planned change.
 - **Say that recall closes the loop.** Recall pulls up to the whole debt at breach, so a cured position is
   de-levered, not restored.
 - **Name the venue chain:** the `CuratorVault`, then the external venue under it.
@@ -1060,6 +1227,16 @@ Every public line follows these:
 `repayUserDebt`), `contracts/vaults/DeploymentVault*.sol`, `contracts/Transmuter.sol` (`transmute`),
 `script/DeployFullSystem.s.sol` (launch listings and parameters), `specs/AUTONOMOUS_COLLATERAL.md` §11,
 `docs/CS3-CONTAINMENT-DESIGN.md`, `docs/DEPLOYMENT-VAULT-HONEYPOT-DESIGN.md`, `AGENT_BOARD.md` START HERE.
+
+**Carry branch** `feat/curator-incentives-integration` @ `236cdf97`: `contracts/vaults/CuratorBondEscrow.sol`,
+`CuratorVault.sol` (recall via `retireForVault` / `convertRecallForVault`), `CuratorIncentiveFacet.sol`,
+`CuratorPhiFacet.sol`, `contracts/Transmuter.sol`, `LiquidityStressController.sol`, `specs/SPEC_MAP.md:623-630`,
+`docs/CS3-GAIN-CAP-ACCOUNTING-DESIGN.md`.
+
+**membrane-app** (`The-Membrane/membrane-app`, branch `evm-migration` @ `28c674d`): `lib/position-sim/`
+(`curePath.ts`, `membrane.ts`, `scenario.ts`, `compare.ts`, `venues.ts`), `scripts/build-evidence.ts`,
+`scripts/build-oct10-dataset.ts`, `scripts/lib/depthCurve.mjs`, `scripts/lib/venue-reads.mjs`,
+`public/data/oct10-2025/`, `components/Defend/SimCannotSee.tsx`, `docs/badass-audit.md`.
 
 **External contract sources** (read at HEAD on 2026-10-04): aave-dao/aave-v3-origin `8305565ae3`;
 aave/protocol-subgraphs `85dae6bde6`; bgd-labs/aave-address-book (`src/AaveV3Ethereum.sol`); morpho-org/morpho-blue
@@ -1093,8 +1270,8 @@ session's egress proxy blocked news sites).
   The Block, "Analysts map $285M in potential exposure", https://theblock.co/post/377491/analysts-map-285m-in-potential-exposure-across-defi-after-stream-finances-93m-loss
   (indexed) · Arbitrum forum, https://forum.arbitrum.foundation/t/update-stream-finance-xusd-situation-and-impact-assessment/30206
   (indexed) · MEV Capital on X, https://x.com/MEVCapital/status/1988581694476071222 (indexed).
-- **E1:** the oct10 harness's calibrated data (Chainlink rounds, Aave and Morpho liquidation events, USDe trades,
-  Curve depth; location OQ-14) · Amberdata, https://blog.amberdata.io/how-3.21b-vanished-in-60-seconds-october-2025-crypto-crash-explained-through-7-charts
+- **E1:** membrane-app `public/data/oct10-2025/` (`evm-migration` @ `28c674d`; manifest `generatedAt`
+  2026-09-15T03:17:19Z; built from a raw pull that is not committed, OQ-14) · Amberdata, https://blog.amberdata.io/how-3.21b-vanished-in-60-seconds-october-2025-crypto-crash-explained-through-7-charts
   (indexed; source for the CEX 70%/40 min figure) · 21Shares, https://www.21shares.com/research/why-did-ethenas-stablecoin-remain-stable-onchain-but-depegged-on-binance
   (indexed) · kaskad Oct-10 Aave replay, https://github.com/mryavascann/kaskad/pull/11 @ `ae1a3e5` (fetched) ·
   Ethena dynamic cooldown, https://x.com/ethena/status/2032124964644798525 and
@@ -1124,7 +1301,7 @@ session's egress proxy blocked news sites).
 | A16 | "Negative spread is a seniority claim: curator bonds pay first"; bond-funding question | Claim rule replaced; bonds and the looper hook to OQ-5 | §14; `AGENT_BOARD.md` START HERE |
 | A17 | "Borrow cost is not 0%" with "Model Membrane's borrow rate as designed" | Labeled rate scenarios MR-CODE (fixed-rate segments, 200% clamp) and MR-DESIGN (o_v, a paths) | §4.6 |
 | A18 | Open questions "Frozen-venue recall", "Delay optionality" | Answered by code; residual policy in OQ-3 and OQ-1. "Venue-failure loss" stays open as OQ-11 | §13 |
-| A19 | "v0" for three things; "v5" | H0–H5 harness versions; P0–P3 phases | §2 |
+| A19 | "v0" for three things; "v5" | Harness named by repo and commit (the oct10 census, membrane-app `evm-migration` @ `28c674d`); it has no version numbers. P0–P3 phases | §2, §8.1 |
 | A20 | "Controller policy … front-loading" | No on-chain controller; borrower self-repay rule added; protocol recall sizing kept as counterfactuals `recall_to_cure` / `recall_to_B` | §8.2 |
 | A21 | Three embedded diagrams missing | Recall step (§8.2), build order (§10), P0 execution (§11) | — |
 | A22 | Schema: eight tables, no types | Thirteen tables with keys and units; loader contract; post-launch event sources | §7 |
@@ -1142,14 +1319,22 @@ session's egress proxy blocked news sites).
 | A34 | E4 data "about a day of Pendle and oracle state" | Kept as t0 ± 24h; EV-4s added for the synthetic path | §5 |
 | A35 | Undecided-policy example "with and without bond coverage" | Kept as a bonded-spread-floor scenario, alongside the window-class and rate scenarios | §12 |
 | A36 | "four modeling choices need a call before v0 ships" | MQ-2 must be ruled before G1; the others have defaults or are resolved | §13 |
-| A37 | "Venue-failure loss: who takes it" as open | Kept open (OQ-11): master behaviour stated, curator first-loss bridge deferred not rejected | §13.2 |
+| A37 | "Venue-failure loss: who takes it" as open | Kept open (OQ-11): master and Carry behaviour stated; Carry slashes the bond pro rata, the memo says first-loss | §13.2 |
 | A38 | "8-Hour Carry", "founding cohort" undefined | Interim readings stated; definitions to OQ-10 | §5, §9 |
+| A39 | Owner, 2026-10-04, on OQ-1 | No delay at the 96% line is by design (keeper fees too low); the autonomous listing keeps the 8h story, with its caveats | §0 item 1, §3.1, OQ-1 |
+| A40 | Owner: a mid-window partial recall "shouldn't roll back" | Recorded as a ruling; not built; `commit_partial_recall` scenario; keeper pay open | §8.2, OQ-2 |
+| A41 | Owner: the step function "sounds wrong … something we need to fix" | Explained (the cure line is M, the sale aims at B, and 1/(1 − B) ≈ 14 at 93%); fix options F1–F4; B not a borrow limit | §0 item 3, §4.3, OQ-15, OQ-16 |
+| A42 | Owner: "There should be no Transmuter fee on the way back" | Implemented on the Carry branch, not on master; `return_leg` is master or carry | §3.3, §4.6 |
+| A43 | Owner: no DEX leg only when the deployed asset is USDC | No code base has a DEX leg; a non-USDC deployed asset has no recall path today; `dex_nonusdc` counterfactual | §3.3 |
+| A44 | Owner (via the curator agent): "bonds were dropped" is false for the current Carry design | Ordinary bond and lender bridge described from the Carry branch; earlier text corrected | §0 item 6, §3.4, OQ-5, OQ-11, §14 |
+| A45 | Owner: keep the monotone check (removing it removes a safety check) | Recorded on OQ-12; lock band stays open | OQ-12 |
+| A46 | Owner: "the harness and stuff should be in membrane-app" | Found on `evm-migration` @ `28c674d` (TypeScript); loader contract quoted; gate 1 rebuilt on the census | §7.2, §8.1, §8.2 |
 
 ---
 
 ## Appendix B — Repo findings surfaced while grounding (not spec changes)
 
-A combined fix task covers B1, B2 and B7; a separate test-and-memo task covers B8.
+A combined fix task covers B1, B2 and B7; a separate task covers B8, B11 and B13 (liquidation at the 96% line).
 
 | # | Finding | Evidence | Effect on this dataset |
 | --- | --- | --- | --- |
@@ -1161,3 +1346,15 @@ A combined fix task covers B1, B2 and B7; a separate test-and-memo task covers B
 | B6 | Doc drift: `specs/SIMULATION_HARNESS_PROMPT.md:74` (delay 1h); `docs/research-sims/` absent though cited; `specs/CAPITAL_LOSS_SURFACE.md:272` says E4 had no bad debt "because the discount-curve leg held" (a min() leg cannot hold a price up, and it was not binding); board node 4.11 "containment flow has NOT been designed" is stale (`docs/CS3-CONTAINMENT-DESIGN.md` is implemented); `specs/verbose/01-credit-core.md:2347-2349` describes the recall-only fee base wrongly; `DEFAULT_LIQUIDATION_DELAY_S` (`LiquidationEngine.sol:401`) is unused; the gas figures at `CuratorVault.sol:1414-1426` measure the retired `coverageOf` walk | as cited | Do not cite these as authority |
 | B7 | A DV pays a withdrawal shortfall from its CDT buffer **in CDT**, but `CuratorVault._withdrawFromVenue` credits only the USDC balance change. The CDT is stranded outside `totalAssets` (a depositor loss), while the probe still counts it, so a DV liquid only in CDT can cause a zero-delta 24h ban | `DeploymentVaultBase.sol:452-457,726-756`; `CuratorVault.sol:644-646,1872-1884` | Excluded from `avail_q`; counted in the probe; the stranded amount updates later claimants' state and is reported as `cdt_stranded_usd` (§4.2) |
 | B8 | The monotone check plus the keeper ramp and `liqFee` appear to block every partial sale of a no-delay position above about 97.5% LTV (M = 96%), even at zero sale discount, until LTV reaches 100%. Derived from code; not yet test-pinned | `Cdp.sol:2474-2500`; `LiquidationEngine.sol:1821-1833`; §3.2 | OQ-12; report `raised_ltv_revert` |
+| B9 | The harness's contract constants drifted from `32056e97`: a 4%/8h window on every asset (launch USD assets are no-delay); a Membrane fee of 0 (`LIQ_FEE = 1e16`); stale line citations; a cited `saveByDelay` that does not exist | membrane-app `lib/position-sim/membrane.ts:39-55`, `curePath.ts:14-73`, `components/Simulator/Simulator.tsx:195-206` | Sources of the gate 1 mechanism correction |
+| B10 | membrane-app's venue recorder reads Aave instant liquidity as `underlying.balanceOf(aToken)`, the B1 probe | membrane-app `scripts/lib/venue-reads.mjs:246-297` | Do not load its snapshots as `available_liq` |
+| B11 | `max_borrow_LTV` limits nothing: borrow and withdraw check D/C ≤ M, so a 96% position is one accrual tick from a no-window liquidation that sells about 43% of C | `Cdp.sol:1852,2008`; `CdpInternal.sol:323-330`; commit `fc92ed4f` message | OQ-16 |
+| B12 | Autonomous listings stamp w = 0.95, so T ≥ 100% for M > 51.3%. The delayed keeper ramp, measured from T, is 0 below T, and an insolvent position only arms the 8h timer. Ruling E and the 4%-at-graduation fix are not built | `Collateral.sol:348`; `LiquidationEngine.sol:1572-1576,1690,1821-1830`; `docs/DISCO-FAMILY-KEYING-DESIGN.md:202,364`; `GAS_DECISIONS.md:90` | Autonomous cells: keeper pay = stipend only |
+| B13 | The engine sizes the restore without fees; "lands marginally above B" is false at 96% (it lands at 94.4–95.6%) | `LiquidationEngine.sol:2690-2709` | Report `landing_ltv`; OQ-15 |
+| B14 | The 2026-08-12 study's artifacts are in neither repo; its data were ETH/BTC at a 90% ceiling, before the 96% class existed | `audit/artifacts-2026-07/03-KNOWN-BY-DESIGN.md:482-485,499-505`; commit `6039d8c5` | Do not cite the study for the 96% class |
+| B15 | Carry: the recall probe still haircuts 5% and caps conversion at the public LP-floor room (0 room ⇒ buffer only), while execution is fee-free and floor-exempt | Carry `CuratorIncentiveFacet.sol:485-497` vs `Transmuter.sol:1874-1879,2286-2322` | `baseline` vs `probe_fixed` |
+| B16 | Carry: a failed recall conversion is not caught; it reverts the recall and bans the vault for 12h for every position (master catches it and serves the buffer) | Carry `CuratorVault.sol:1775-1781`; `LiquidationEngine.sol:1273-1279`; `Cdp.sol:285,3323-3344` | Report `conversion_revert_ban` |
+| B17 | Carry: the ordinary bond's loss debit is pro rata, not first-loss as the memo says; at the 0.05% minimum it returns about 0.05% of a realized loss | Carry `CuratorIncentiveFacet.sol:584-600`; `test/CuratorVaultIncentivesIntegration.t.sol:690-729`; `docs/CS3-GAIN-CAP-ACCOUNTING-DESIGN.md:871-878` | OQ-5, OQ-11 |
+| B18 | The Carry branch predates master's 2026-09-17/19 liquidation changes: no no-delay class, no paid recall-only lane, no monotone check; 12h ban with the pointer kept vs 1 day with it removed; 1.2M vs 500k call gas; stale §11.8.3 text | Carry `LiquidationEngine.sol:1422-1478`; `Cdp.sol:270,285,3323-3344`; master `LiquidationEngine.sol:1603-1657`, `Cdp.sol:2474-2500` | §3.2 rows are master-only; a merge must keep master's lane and check |
+| B19 | The repo board's "DROPPED: … bonds" (2026-09-06) is stale; the 2026-09-11 paired-bond rulings supersede it. The old reputation-bond curve is still in code on both bases | `AGENT_BOARD.md:25` master; Carry `specs/SPEC_MAP.md:623-625`, `CuratorRegistry.sol:693-709` | Do not cite the board line on bonds |
+| B20 | Carry: bond recapitalization lands after a liquidated borrower's shares are burned, so it never reaches that borrower | Carry `CuratorVault.sol:1708-1855,1186-1196`; `CuratorRedemptionFacet.sol:277-307` | OQ-11(b) |
