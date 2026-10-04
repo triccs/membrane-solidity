@@ -1009,8 +1009,10 @@ rootable W5 copy); RegisterGhosts imports the new ghosts byte-exact.
 
 ### 7.10 Verification (code, chain, invariants)
 
-- **C1 chain = twin, race for race:** CHAIN_C1_RESULT
-- **C2:** test/DailyTarget.t.sol 4/4 (above); gas: GAS_RESULT.
+- **C1 chain = twin, race for race:** run on the final ghost set, see §7.15
+  (972 / 972 races identical).
+- **C2:** test/DailyTarget.t.sol 4/4 (above); gas (final tree): the first timed W2 claim of
+  a day 5.60M, the max first W5 claim (roll + 64-tick race) 7.43M.
   test/RegisterGhosts.t.sol 3/3 (the new data imports byte-exact, every
   ghost is the §7.8 pick, a W1 daily wager races the imported ghost and
   leaves it unmutated).
@@ -1019,13 +1021,13 @@ rootable W5 copy); RegisterGhosts imports the new ghosts byte-exact.
   presets incl. the W2 SDAILY and W5 DMIX2 family draws, 40 days each).
   FlowTracks 6/6 (new pins for kinds 27 / 28 and the two family properties).
   `node test/demo-wager.js` / `node test/demo-fielding.js` pass.
-- **Default suite** (sparse groups): SUITE_RESULT.
-- **Sims:** WagerHouseEdgeSim WHE_RESULT (test/fixtures/wager-parity.json
-  regenerated for the new ghosts and families).
+- **Default suite** (sparse groups): see §7.15.
+- **Sims:** WagerHouseEdgeSim 2 / 2 on the final ghosts and re-measured
+  rates (§7.15).
 - **Sizes** (runtime bytes, the built artifacts): WorldLoops 19,674 (was
   17,903; 4,902 margin), WorldFamilyGen 21,840 (was 21,417; 2,736),
   FamilyTracks 13,671, WorldDailyMaze 12,197 (unchanged), CurriculumLib
-  4,012; untouched: WorldCampaign 24,125, PocketGP 24,164, QRulesV1 24,086,
+  4,012; untouched: WorldCampaign 24,167 (f609ae8a), PocketGP 24,164, QRulesV1 24,086,
   WagerEscrow 24,089, BrainStore 23,510. All < 24,576.
 
 ### 7.11 Deviations (declared) and owner flags
@@ -1056,10 +1058,11 @@ Owner flags:
    11.1%; 84% of those wins on days the bud cannot finish alone). No ghost
    fixes it; per-car crates in head-to-head races (the per-car items idiom)
    would — an engine rule (rules v1 in place or pinned v2), owner call.
-2. **W3 ghost is beaten 42.6%** (band 20-40): no certified W3 bud is
-   harder on HTRIAL2. A harder W3 ghost needs a harder W3 daily (a time
+2. **W3 ghost is beaten 42.6%** (band 20-40; wager p 41.9%, H1 FAIL,
+   §7.14): no certified W3 bud is harder on HTRIAL2, also out of 226 (§7.13). A harder W3 ghost needs a harder W3 daily (a time
    target, longer draws) — not measured here.
-3. **W5 ghost is a fallback** with untrained 5.2% (criterion 5).
+3. **W5 ghost is a fallback** with untrained 5.2% (criterion 5); re-picked
+   on f609ae8a as W5.CERT.ladder.39, same untrained rate (§7.14).
 4. **The W2 daily (SDAILY) puts every 13-stride boost-vs-road lane on the
    west**, the side the W2 lesson teaches, because certified W2 buds do not
    read the east side (campaign-trials.md §16 C4: 9/16 fresh draws). The
@@ -1068,11 +1071,9 @@ Owner flags:
 5. **Memorizers on the verb worlds:** single-rung W3 / W4 drillers pass the
    solo daily 38-89% and beat the ghost 19-32% (they learn the verb, §17 /
    §22.12 flag 5). Elsewhere memorizers are <= 20% solo and <= 5% G.
-6. **script/data/wager-rates.json and research/wager-house-edge.md predate
-   these ghosts** (and the flow W5 / W6 populations): re-measure the
-   per-bud rates before trusting the house edge. Every new ghost's certified
-   beat rate is below 50% (24.5-42.6), so the average certified bettor
-   still loses.
+6. ~~script/data/wager-rates.json predates these ghosts~~ — RESOLVED in
+   §7.14: re-measured on the shipped ghosts (certified p 26.6-41.9%, tail
+   <= 1.7%, the house-edge gate passes).
 7. The W5 daily is now 64 ticks (two deliveries): claimDaily / wager gas
    rises accordingly (C2 above).
 8. Training depth does not make a harder ghost (terciles within 6 points).
@@ -1243,3 +1244,56 @@ every other W2 / W6 number is unchanged (same arms, same ghosts).
   bettor who pre-simulates the public matchup (P4) wins 59% of the W1 daily
   wagers it chooses to place (19% of bud-days), and the W1 TRIAL-TRACK
   wager's best certified bud wins 93.8% (a fixed track).
+
+### 7.15 Verification on the final tree (f609ae8a + this lane)
+
+- **C1 chain = twin, race for race** (sims profile,
+  `DailyDifficultySim.test_confirm` on `cache/dd-confirm.json`: per world
+  the final ghost vs 2 CERT per line, 3 UNTR, 3 OFF, 1 MEM, 1 BLANK held-out
+  buds on 6 held-out days, solo + ghost race; then `confirm_check.js` replays
+  every chain race on the twin with the chain's car ids, seeds and track
+  ids): **972 / 972 races identical** (W1 132, W2-W6 168 each) and 36 / 36
+  day tracks tile-identical.
+- **WagerHouseEdgeSim 2 / 2** (sims profile): the A1 gate on the
+  re-measured script/data/wager-rates.json (not stale vs
+  daily-ghosts.json, every certified p < 50%) and I2 on the regenerated
+  test/fixtures/wager-parity.json (72 wagers on chain = twin: 48 daily on
+  W1-W6, 24 trial-track on W1-W4, held-out bettors incl. each world's P3 best
+  bud).
+- **Default suite** (10 sparse groups of explicit files, excluding
+  `*Sim.t.sol`): 81 suites, **538 tests, 0 failed** (529 in the groups +
+  DemoParity's 9 re-run after creating the missing `test/parity/out/`
+  directory; the first run failed only on vm.writeFile into the absent
+  directory). test/ForwardKernel.t.sol, an untracked file of another lane
+  left in this worktree, was not run.
+- **DemoParity 9 / 9**, then `node test/demo-parity.js`: all 8 scenarios
+  byte-exact, world maze 792 candidates byte-exact. `node
+  test/demo-wager.js`, `node test/demo-fielding.js` pass.
+- **test/DailyTarget.t.sol 4 / 4** (gas: first timed W2 claim 5.60M, max
+  first W5 claim 7.43M); **test/RegisterGhosts.t.sol** passes with the new
+  W5 tag.
+- **Sizes** (runtime bytes, built artifacts): WorldCampaign 24,167 (409
+  headroom), PocketGP 24,164, WagerEscrow 24,089, QRulesV1 24,086,
+  BrainStore 23,510, CommunityCampaign 22,223, CommunityLoops 22,206,
+  WorldFamilyGen 21,840, WorldRegistry 19,869, WorldLoops 19,674,
+  QRaceRunner 19,570, FamilyTracks 13,671, WorldDailyMaze 12,197,
+  CurriculumLib 4,012. All < 24,576; no Solidity source changed in this
+  resumption (data, tests, scripts, docs only).
+
+Deviations of the resumption (declared):
+1. The lane's held-out results, data and docs (§7.9-§7.11) were recovered
+   verbatim from the interrupted worktree's uncommitted files and committed
+   before any new run (commit fd562593).
+2. The W3 calibration h1 / h2 walk on the enlarged pool scored the first 15
+   of the union order afresh (round 1's scores were against the 115-bud
+   population); the last-resort choice is made within the union walk.
+3. Wager rates use this lane's days (cal 21000-21029, held 21100-21129) and
+   populations, not the wager memo's §6 sets; the W3 calibration rates use
+   the 226-bud union.
+4. A mis-pointed job script ran one W5 calibration screen in the OLD scratch
+   harness (`gd/`, killed, results discarded, the old `gd/r/pick_w5_*`
+   files overwritten); the shipped numbers come from `gd2/` only.
+5. demo/campaign-data.js: f609ae8a's dump with this lane's two patched
+   fields re-applied (W5 daily 64 ticks, dailyTarget) — still not re-dumped
+   from an anvil deploy; no anvil rehearsal in this resumption.
+
