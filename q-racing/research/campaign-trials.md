@@ -2409,3 +2409,37 @@ or 6. N2 passes: one fewer review race changes few graduations, and the
 gated Trial (unchanged) keeps the arms out as in §25.4, but the
 memorizer arms (already 3.6% / 4.2% in §25.4) are the likeliest to fail
 "no more buds".
+
+**Addendum (calibration result and the pick; written before any held-out
+N2, P1 or P2 result was read).** Run 1 on calibration seeds 0-1 (merged
+L1 + L1b, unchanged protocol): chain = twin line for line (1,506 / 1,506
+and 1,764 / 1,764 lines); seed 700 (PS_WORLDS 17) 1,077 / 1,077, and the
+ladder W5 probe costs 24,142,329 exactly as the review found. Calibration
+chain maxima: W5 probe **24,640,074** (ring seed 0, life 4, rung 2, a
+FAILED 14-race probe); every non-W5 call equals its §26.6 calibration
+value (W2 Trial 19.71M, W1 probe 19.13M, W4 Trial 17.96M). So the unchanged
+protocol fails P1 on calibration. Model (seeds 0-1, `a + b x races + c x
+ticks`; for the Trials and the 3-race retains, where races is constant,
+`a + c x ticks`): W5 probe -335,124 + 377,890 x races + 55,470 x ticks,
+max residual 313,288. Calibration twin census (seeds 0-39 x 3 lines, 26,286
+W5 probes): predicted worst **25.46M**; 96 probes predicted over 24M.
+W5 retain <= 12.03M, W5 Trial <= 18.05M.
+
+The pick, by the §26.8 rule (the calibration twin census re-run per gate):
+
+| W5 gate (probe, review) | worst predicted W5 probe | predicted > 23M |
+|---|---|---|
+| (6, 8) shipped | 25.46M | 316 |
+| (6, 7) | 23.71M | 22 |
+| (6, 6) | 23.71M (a failing 12-race probe, 346 ticks) | 1 |
+| **(6, 5)** | **21.61M** | 0 |
+| (6, 4) | 19.95M | 0 |
+
+**R\* = 5**: a W5 probe runs 6 rung races + 5 review races. Implemented as
+`WorldBuilder.W5_REVIEW_RACES = 5` (W5's gate only); the twin runs it as
+`W5GATE=6,5`. Held-out N2 / P1 / P2 / N1 follow, as pre-registered.
+Declared: (i) the held-out twin census at (6, 8) was run alongside the
+calibration candidates; it plays no part in the pick. (ii) Held-out chain
+runs under (6, 5) use PS_WORLDS 17 (W1 + W5): CampaignPathSim branches
+W2-W6 independently from the W1 bud, so the W1-W4 / W6 lines and gas are
+those of the (6, 8) runs of the same seed.
