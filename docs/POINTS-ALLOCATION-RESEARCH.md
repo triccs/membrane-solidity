@@ -570,7 +570,7 @@ lenders). The lever is requiring MBRN for **access to better terms**:
 | Disco depositors | Already: MBRN is the deposit asset for a pro-rata revenue share | Yes. This is the anchor |
 | Lenders (revenue + acquisition points) | **Boost**, Curve-style: points weight = `min(0.4·x + 0.6·X·m/M, x)`, where `m/M` is the share of MBRN staked | Partly. See below |
 | Curators | MBRN stake for points **boost** / listing priority. **Not** as first-loss bond: MBRN falls when the protocol fails, so it is wrong-way collateral. Keep bonds in CDT (R11 C-6) | Partly |
-| Borrowers | Rate discount by MBRN staked (SystemDiscounts is time-based today, so this would be new) | Yes, for borrowers without points |
+| ~~Borrowers~~ | ~~Rate discount by MBRN staked~~ — **withdrawn in R17-4** (threshold flip; already removed in Phase O Stream 7) | — |
 
 **Your caveat, made concrete.** A boost mostly **recycles** emissions: recipients stake the
 MBRN they were paid. Net buying happens only where the MBRN a boost requires exceeds what
@@ -598,6 +598,109 @@ So the honest ranking of demand sinks is:
   - Undeployed borrowers can always deploy instead of paying it.
   - The undeployed rate therefore converges to the opportunity cost of USDC, which is the
     right price for holding lender liquidity hostage.
+
+## 9. Round 6 — R17 (2026-10-04)
+
+### R17-wire — Transmuter and redemption-path checkpoints (built)
+
+- **Nine Transmuter liquidity entrypoints now checkpoint the gate:** `enterVault`,
+  `exitVault`, `transmute`, `drawForVault`, `drawCarryForVault`, `retireForVault`,
+  `convertRecallForVault`, `redeemTrancheShares` and `drawForLiquidation`.
+- **The checkpoint runs before and after.**
+  - *Before* closes the elapsed interval under the old utilization. Without it, the next
+    checkpoint would apply the new reading backwards over the whole interval.
+  - *After* sees the new utilization and shortfall stamp, so the gate opens in the same
+    transaction whichever condition arrives second. A test shows this: shortfall stamped
+    first, then a deposit pushes utilization to 100%, and the gate opens inside that deposit.
+- **Redemption path.** `RedemptionEngine.routeRedemption` has exactly one caller,
+  `Transmuter.redeemTrancheShares` (`msg.sender == transmuter`). That function's after-call
+  checkpoint already sees the stamp `_walk` just wrote, in the same transaction.
+  - A second call inside the engine would add nothing.
+  - It would also need a new ownerless setter (the engine has no owner) to break the
+    controller ↔ engine constructor cycle. So the hook lives at the redemption path's only
+    entrypoint.
+- **Best-effort.** It uses `try/catch`, so a reverting controller never bricks a lender or
+  vault flow (tested).
+- **Hardening found while testing.** `try/catch` cannot catch a call to a **codeless**
+  address, and both slots are SET-ONCE. An EOA set by mistake would have bricked every
+  Transmuter flow and every Cdp accrual permanently. Both setters now revert with
+  `StressControllerNotContract`.
+- **Size.** The Transmuter is in the known-red EIP-170 trio, and this grows it slightly: one
+  modifier, two internal jumps per entrypoint. Recorded rather than hidden.
+
+### R17-1 — surcharge cap at 100%
+
+Agreed. A cap below what clears the market leaves lenders stuck. One check that makes 100%
+safer than it looks:
+
+- Surcharge-driven liquidations are filled by **CDT** drawn from LQ-electing tranche
+  positions (`drawForLiquidation` debits the lender's own tranche CDT). They are not filled
+  from paired USDC.
+- So they **lower** `total_staked` without touching free USDC, and they hand electing
+  lenders collateral, which is a second exit for stuck lenders.
+
+The surcharge therefore cannot feed the USDC shortage it is pricing. The lever to tune is the
+growth speed `K_P` (how fast it climbs), not the ceiling.
+
+### R17-2 — per-stretch buckets, and the inflation variability worry
+
+The concern is right: event-driven emission, paid to lenders who sell (they have no sink),
+during stress, when MBRN is weakest. Three changes bound it without giving up "points first":
+
+1. **Fixed envelope, variable timing.**
+   - Per-stretch buckets draw from a rolling **50K / 30-day envelope**, and each stretch's
+     bucket is `min(per-stretch size, remaining envelope)`.
+   - Total inflation stays exactly what the value-flow table says; only *when* it lands
+     varies.
+   - Bucket size is also the dial between points-first and rates-first: a smaller bucket
+     fills sooner, so the surcharge starts sooner (R16b).
+2. **Pay acquisition points as vested MBRN.** Reuse `CuratorVestingLedger`, which mints on
+   release, so unvested points are not supply.
+   - Release starts **after the stretch is released**, over e.g. 30–60 days.
+   - The unvested part is forfeited if the lender exits during the stretch. Their job was to
+     stay liquid until it resolved.
+   - This moves the selling out of the stress window and into recovery, and pays only the
+     liquidity that stayed.
+3. **A sink that fires in the same window** (R17-4, lender exit priority). Emission and burn
+   then peak together.
+
+Not built: this is the spec for the acquisition contract.
+
+### R17-4 — time discounts, and sinks that don't create a threshold
+
+**What exists today.**
+- `SystemDiscounts` is a single **global timed promo window** (start, end, discount), the
+  same for everyone.
+- The MBRN-stake discount curve was **already removed** (Phase O Stream 7, comment at
+  `contracts/SystemDiscounts.sol` top), for essentially your reason.
+- So my R16e "borrower discount by MBRN staked" row is withdrawn.
+
+**Agreed on the mechanism.** A stake-for-discount is a revenue rebate with a break-even.
+Above it, every large borrower flips and protocol revenue falls on exactly the biggest
+accounts.
+
+**What works instead.** Sinks that **price something the protocol already rations**, sold by
+auction and paid in MBRN that is **burned**:
+- There is no fixed break-even, because the price is the clearing bid.
+- No existing revenue is rebated. The sink monetizes a queue that today is first-come, where
+  the race value leaks to gas and MEV.
+
+| Party | Rationed resource | Sink | When it bites |
+|---|---|---|---|
+| Lenders | **Exit liquidity while the gate is stressed.** Free USDC is partial-filled today, first-come | Per-window MBRN-bid priority for the stressed free-USDC allocation; bids burned | Only in stress, the same window as acquisition emission. Countercyclical to it, which answers R17-2's worry |
+| Borrowers | **Borrow capacity under binding caps** (deposit-voted supply caps / onboarding cap) | MBRN-bid priority for capped borrow capacity; bids burned | Only when demand exceeds caps (growth phases) |
+| Curators | Listing / ladder priority (already competitive via declared rates) | Optional: MBRN-bid tie-break for bucket placement | Rarely; low priority |
+
+**Risks to weigh:**
+1. The exit-priority auction makes "who gets out first in a crunch" explicitly pay-to-win.
+   That already happens via gas and MEV. The auction redirects that value to a burn and makes
+   it visible. It is still a design choice for you, not a technicality.
+2. Both sinks need a short auction window (per block or per hour), which adds a step to exits
+   and borrows during exactly the moments users are stressed. Keep the default path
+   (unprioritized, pro-rata partial fill) free, so the auction is opt-in.
+3. Neither sink is built. Both are **contract-sized** changes (a queue on the Transmuter
+   stress path; a cap-allocation auction on the Cdp), and the Transmuter and Cdp are
+   EIP-170 red.
 
 ## Sources
 
