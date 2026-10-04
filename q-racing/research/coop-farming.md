@@ -185,6 +185,16 @@ Full protocol, pre-registration and results: research/campaign-trials.md
      to bump at the anchor. New engine rule **HARVEST WORK DONE** (rules v1,
      in place): a car that harvests the field's last plot is done, like
      CARRY WORK DONE.
+     **Declared (2026-10-04, campaign-trials §24.6): multi-car races.** The
+     field is shared, so in a co-op or PvP farm race only the car that
+     harvests the LAST plot is marked done and earns the finish bonus; its
+     partners keep running to maxTicks although no plot is left to score
+     (wasted ticks / gas; asymmetric bonus under team scoring). This is a
+     rules v1 change for every multi-car EVENT_COUNT farm race, not just the
+     solo W6 campaign races. Pinned by FarmWorld.t.sol
+     `test_harvest_work_done_shared_field_only_the_harvester`. Ending the race
+     for every car when the shared field empties is the obvious alternative;
+     not built (an owner call: it changes multi-car race outcomes again).
   2. Anti-flow aliasing: a harvest needs a revisit. Pockets entered against
      the flow, or exited onto an east corridor, show observations that W1
      maps to a different move. 1-cell EAST pockets beside down runs avoid

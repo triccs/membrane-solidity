@@ -388,6 +388,10 @@ sides. The Trial unlocks only after every rung graduates.
 Full protocol, pre-registration and results: research/campaign-trials.md
 §22 / §23. Owner ruling: build on each world; pets must keep W1.
 
+- **2026-10-04 correction (campaign-trials §24).** The §22.2 pick rule
+  selects DSLOW, DLANE, DTRIAL, not DSLOW, DLANE; W5 now ships three rungs
+  (the third is the DTRIAL family's seed-0 lesson). The held-out numbers
+  below are the DSLOW, DLANE config; §24 has the shipped config's.
 - **Content.** The lane ladders are gone from the campaign. Rungs are two
   FlowTracks lessons on the W1 flow convention (down / east): DSLOW (the item
   and the deposit each on the head of a fast / road junction's SLOW lane)

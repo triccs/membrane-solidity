@@ -31,8 +31,8 @@ campaign goes live.
    retention 1-in-8 + 8 retain draws; campaign-trials.md §16), W3 Jumping /
    W4 Shooting (v2 must-use-verb hurdle / crate families, pooled Trials,
    setBrainSpec(3, 0x100 / 0x0F0): buds PROMOTE to kind 3 and train only the
-   verb head; §17), then W5 Delivery (2026-10-03, §22-§23: FlowTracks DSLOW + DLANE
-   lessons, the EVENT_COUNT gate with >= 1 delivery per probe race, a 16-draw
+   verb head; §17), then W5 Delivery (2026-10-03, §22-§24: FlowTracks DSLOW, DLANE, DTRIAL
+   lessons (the §22.2 pick rule's pick, §24), the EVENT_COUNT gate with >= 1 delivery per probe race, a 16-draw
    POOLED EVENT_COUNT Trial (`setTrialPool(w5, draws, 1, 6)`), sources W1,
    retention 1 in 8 + 8 retain draws). ContentBuilder.buildFarm(tm, wc,
    world1Id) registers W6 the same way (FFIELD lesson, >= 2 harvests per

@@ -1148,7 +1148,8 @@ before WorldDailyMaze.
 
 ## 2026-10-03 lane w5w6-flow: W5 / W6 on the W1 flow convention (campaign-trials.md §22-§23)
 
-- **W5.** FlowTracks DSLOW + DLANE lessons (kinds 22 / 23), pooled DTRIAL
+- **W5.** FlowTracks DSLOW + DLANE lessons (kinds 22 / 23) — superseded
+  2026-10-04 by DSLOW, DLANE, DTRIAL (the §22.2 rule's pick, §24) — pooled DTRIAL
   Trial (kind 24, >= 1 delivery in 6 of 8), probes >= 1 delivery. W1 sources,
   retention 1 in 8 + 8 retain draws.
 - **W6.** FlowTracks FFIELD lesson "fe5" (kind 25), pooled FTRIAL Trial "ft6"
@@ -1174,3 +1175,18 @@ before WorldDailyMaze.
   90% on both worlds; one W5 single-lesson driller certifies; the W5 probe
   gas; W5 / W6 daily ghosts must be re-picked; re-measure after the
   verb-learning lane's learner fix merges.
+
+## 2026-10-04 lane w5w6-flow-v2: W5 pick-rule correction (campaign-trials.md §24)
+
+- **W5 rungs are DSLOW, DLANE, DTRIAL** (the §22.2 rule's pick; the first
+  lane shipped DSLOW, DLANE without a reason). `WorldBuilder._buildW5` builds
+  three rungs and three 8-draw probe pools; the pooled DTRIAL Trial is
+  unchanged (16 draws, tile-distinct from all three rungs).
+- **Held-out:** K1 FAIL (72.5 / 67.5 / 79.5%), K2 FAIL (KEEP 74 / 93 / 71%,
+  fresh W1 55 / 89 / 55%), K3 FAIL on the DSLOW and DTRIAL-lesson driller
+  arms (3.6%, 4.2%). Chain (PS_WORLDS 17, seed 700) log-identical on every
+  line; a graduating DTRIAL-lesson probe costs up to 29.27M gas.
+- **Also:** FarmWorld.t.sol pins HARVEST WORK DONE (solo finish, whole-field
+  requirement, shared-field asymmetry); WorldCampaign's pooled-Trial `ok`
+  checks `pool.length != 0` again (24,167 B); demo/campaign-data.js
+  regenerated.
