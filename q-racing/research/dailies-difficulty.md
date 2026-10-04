@@ -877,3 +877,37 @@ four times:
   1.3x the longest). Reported but not eligible: the same families at >= 1.
 - If neither is feasible, the §7.3 fallback applies (the objective's best,
   owner flag).
+
+### 7.8 Addendum 2 — the picks (calibration; written before any held-out run)
+
+**W5 design (§7.7 candidates, calibration):** F5d DMIX2 >= 2: CERT 94.1 /
+UNTR 14.9 / OFF 14.3 / BLANK 0 — feasible (objective 79.2); F5e DLANE2
+>= 2: 94.6 / 18.6 / 18.2 — not feasible (UNTR). **W5 pick: DMIX2, minimum
+2 deliveries, 64 ticks.** (At >= 1 both are 60-68% for untrained buds.)
+Final solo designs: W1 / W3 / W4 unchanged; W2 SDAILY + 1.25x time target;
+W5 DMIX2 + 2 deliveries + 64 ticks; W6 FTRIAL + 2 harvests. Built in commit
+"feat(qracing): solo daily skill targets + W2 SDAILY / W5 DMIX2 daily
+families" (WorldLoops.dailyTarget, FlowTracks kinds 27 / 28).
+
+**Ghost picks** (§7.4 rule, calibration days 21000-21029, every certified
+calibration bud a candidate, CERT G excludes the candidate):
+
+| world | ghost | trained (races) | candidates / pass the filters | ghost solo | CERT G (l / r / b) | UNTR G | OFF G | MEM G | BLANK G | candidates' CERT G range | CERT G by depth tercile |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| W1 | W1.CERT.balanced.30 | 624 | 120 / 120 | 100 | **28.7** (27.3 / 30.5 / 28.4) | 0 | — | 2.1 | 0 | 21.5-79.9 | 42.6 / 39.8 / 42.4 |
+| W3 | W3.CERT.balanced.24 (kind 3) | 160 | 115 / 115 | 100 | **39.2** (40.6 / 39.7 / 37.3) | 0 | 0.1 | 30.8 | 0 | **39.2**-64.0 | 42.5 / 43.3 / 48.5 |
+| W4 | W4.CERT.ring.35 (kind 3) | 96 | 107 / **0 — declared FALLBACK** | 100 | **29.9** (28.6 / 27.3 / 33.7) | **11.3** | **10.4** | 20.0 | 0 | 29.3-81.0 | 44.7 / 47.3 / 45.4 |
+| W6 | W6.CERT.ring.23 | 1,856 | 53 / 53 | 96.7 | **29.8** (28.1 / 31.4 / 29.0) | 0 | 2.8 | 2.8 | 0 | 27.9-39.4 | 32.5 / 31.7 / 34.5 |
+
+- W3: the HARDEST of 115 certified W3 buds is beaten 39.2% of the time; no
+  W3 ghost reaches the band's centre (the certified population is uniform
+  on the short hurdle tracks). Picked by the rule; held-out may exceed 40.
+- W4: no candidate has UNTR G <= 3 (minimum 11.3) or OFF G <= 5 (minimum
+  10.4) while untrained buds finish the SOLO daily only 8.1% — the ghost's
+  shots open the crate rows for the bud behind it (crates are shared race
+  state). The fallback minimizes the excess. Predicted held-out G2 / G3
+  FAIL for W4.
+- Training depth does not make a harder ghost on any world (the terciles'
+  mean CERT G are within 6 points; W3's deepest tercile is the EASIEST).
+- W2 and W5 picks follow in the next addendum (their runs are still going);
+  the held-out runs of W1, W3, W4, W6 start after this commit.
