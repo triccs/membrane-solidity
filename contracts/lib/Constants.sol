@@ -60,7 +60,9 @@ library MembraneConstants {
     uint256 internal constant MAX_MAX_MGT_FEE = 1e18;
 
     /// @notice 10% — CDP liquidation-fee ceiling.
-    /// @dev    `quint/lib/access_control.qnt:55` MAX_LIQ_FEE.
+    /// @dev    `quint/lib/access_control.qnt:55` MAX_LIQ_FEE. Kept as the Quint
+    ///         mirror only: the port has no protocol liquidation fee since
+    ///         2026-10-04 (owner ruling), so no contract reads this.
     uint256 internal constant MAX_LIQ_FEE = 1e17;
 
     /// @notice 100%/yr — CDP base interest rate ceiling.

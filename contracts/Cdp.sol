@@ -418,8 +418,10 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
     ///         ≤ MAX_AFFILIATE_FEE.
     uint256 public affiliateFeeMax;
 
-    /// @notice Liquidation-fee bp (DECIMAL_FRACTIONAL). Must be ≤ MAX_LIQ_FEE.
-    uint256 public liqFee;
+    // PORT-ONLY (owner ruling 2026-10-04): the protocol liquidation fee
+    // (`liqFee`, config field `cdp.liq_fee`) is REMOVED. It was never read on
+    // the fee path (the engine charged its own copy), and the protocol takes no
+    // liquidation fee. The keeper fee lives in LiquidationEngine Step 9.
 
     /// @notice Liquidation-stat ring buffer length cap.
     uint256 public liquidationStatLimit;
@@ -781,7 +783,6 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
     error DebtCapExceeded();
     error AmountAboveDebt(uint256 amount, uint256 debt);
     error CollateralRateAssuranceFailed(bytes32 asset, uint256 expected, uint256 actual);
-    error LiqFeeAboveCap(uint256 attempted, uint256 cap);
     error AffiliateFeeAboveCap(uint256 attempted, uint256 cap);
     error AffiliateLimitReached();
     error AffiliateFeeAboveMax(uint256 attempted, uint256 cap);
@@ -993,7 +994,6 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
         address debtContract;
         address systemDiscounts;
         address oracle;
-        uint256 liqFee;
         uint256 affiliateFeeMax;
         uint256 debtMinimum;
         uint256 liquidationStatLimit;
@@ -1003,9 +1003,6 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
 
     constructor(ConstructorParams memory p) {
         _initAccessControl(p.owner, p.governance);
-        if (p.liqFee > MembraneConstants.MAX_LIQ_FEE) {
-            revert LiqFeeAboveCap(p.liqFee, MembraneConstants.MAX_LIQ_FEE);
-        }
         if (p.affiliateFeeMax > MembraneConstants.MAX_AFFILIATE_FEE) {
             revert AffiliateFeeAboveCap(p.affiliateFeeMax, MembraneConstants.MAX_AFFILIATE_FEE);
         }
@@ -1013,7 +1010,6 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
         debtContract = Debt(p.debtContract);
         systemDiscounts = SystemDiscounts(p.systemDiscounts);
         oracle = IOracleMin(p.oracle);
-        liqFee = p.liqFee;
         affiliateFeeMax = p.affiliateFeeMax;
         // Deploy default: 0 is the sentinel for "use the protocol default"
         // (MembraneDeploymentDefaults.DEBT_MINIMUM, ~$100 — sized above Ethereum
@@ -5468,7 +5464,7 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
         CdpInvariants.Config memory c;
         c.owner = owner;
         c.governance = governance;
-        c.liq_fee = liqFee;
+        c.liq_fee = 0; // protocol fee removed 2026-10-04; the Quint mirror keeps the field
         c.affiliate_fee_max = affiliateFeeMax;
         c.liquidation_stat_limit = liquidationStatLimit;
         // [/STEP 2]
@@ -6265,11 +6261,7 @@ contract Cdp is MembraneAccessControl, ReentrancyGuard, ICdpAuctionShortfallHand
     // -----------------------------------------------------------------
 
     function _applyConfigChange(bytes32 fieldId, bytes memory newValue) internal override {
-        if (fieldId == bytes32("cdp.liq_fee")) {
-            uint256 v = abi.decode(newValue, (uint256));
-            if (v > MembraneConstants.MAX_LIQ_FEE) revert LiqFeeAboveCap(v, MembraneConstants.MAX_LIQ_FEE);
-            liqFee = v;
-        } else if (fieldId == bytes32("cdp.affiliate_fee_max")) {
+        if (fieldId == bytes32("cdp.affiliate_fee_max")) {
             uint256 v = abi.decode(newValue, (uint256));
             if (v > MembraneConstants.MAX_AFFILIATE_FEE) {
                 revert AffiliateFeeAboveCap(v, MembraneConstants.MAX_AFFILIATE_FEE);

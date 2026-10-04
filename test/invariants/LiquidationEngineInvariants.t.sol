@@ -198,7 +198,7 @@ contract LiquidationEngineInvariants is Test {
 
     function setUp() public {
         vm.warp(1 days);
-        engine = new LiquidationEngine(OWNER, GOV, FIVE_PCT, DELAY, bytes32("cdt"));
+        engine = new LiquidationEngine(OWNER, GOV, DELAY, bytes32("cdt"));
         view_ = new MirrorView();
         lq = new NoopLq();
         sink = new NoopSink();
@@ -206,7 +206,7 @@ contract LiquidationEngineInvariants is Test {
         // Phase O Stream 3.A — fold per-sibling setters into `initialize`.
         vm.prank(OWNER);
         engine.initialize(
-            address(sink), address(auction), address(0), address(lq), address(view_), address(0), address(0)
+            address(sink), address(auction), address(0), address(lq), address(view_), address(0)
         );
 
         handler = new LiquidationEngineHandler(engine, view_);
@@ -221,7 +221,7 @@ contract LiquidationEngineInvariants is Test {
     function _liveConfig() internal view returns (LE.Config memory c) {
         c.owner = engine.owner();
         c.governance = engine.governance();
-        c.liq_fee = engine.liqFee();
+        c.liq_fee = 0; // protocol fee removed from the port 2026-10-04 (Quint mirror keeps the field)
         c.liquidation_delay_seconds = engine.liquidationDelay();
     }
 

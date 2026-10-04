@@ -7,6 +7,9 @@
 
 **Updated 2026-10-04 after owner input:** O3 is rejected. The recommendation is
 now O4 WITHOUT a fee cap. See [Owner input](#owner-input-2026-10-04).
+**Implementation status (2026-10-04):** the protocol fee is REMOVED from the
+code (see [Implementation](#implementation-2026-10-04)). The band switch is
+approved by the owner but NOT yet in the code.
 
 **This is a memo only. No contract code was changed.** Every option below is a
 PROPOSAL, not applied. The test pins TODAY's behaviour so that a ruling has a
@@ -38,6 +41,14 @@ Two things the derivation did not have:
    position reverts, the first tick past the line included. Test-pinned.
 
 ## Evidence
+
+> **Dated note (2026-10-04, later the same day).** The run and the tables in
+> this section were made at `liqFee` 1%, on commit `92765cf1`. After the
+> protocol fee was removed (see [Implementation](#implementation-2026-10-04)),
+> the same test file pins the `liqFee` 0 band instead: lower edges 98.0% /
+> 94.0% / 94.72%, full-close edge ~99.75% at a 96% line, and the
+> `liqFee`-at-cap case is gone. The 1% figures below stay as the record of the
+> original confirmation.
 
 Test: `test/integration/MonotoneCheckLockupBand.t.sol`. REAL `Cdp`, `Collateral`,
 `Debt`, `LiquidationEngine` (feeExtractor = the Cdp, so fees and seizures are
@@ -281,15 +292,41 @@ target the FULL debt when   ramp + s ≥ 1/L − 1     (s = stipend / D)
 Residual: if queue depth is short of D, the sell wall fills the rest at a
 discount `d`. That discount on the sell-wall part is extra bad debt.
 
+## Implementation (2026-10-04)
+
+**Done — protocol fee removed (owner input item 1).** `LiquidationEngine`:
+`_liqFee`, `liqFee()`, `MAX_LIQ_FEE_LE`, `LiqFeeAboveCap`, `LiqFeeUpdated`,
+`protocolFeeRecipient`, `ProtocolFeeRecipientUpdated`, `ProtocolFeePaid`, the
+`le.liq_fee` field and the protocol leg of Step 9 are gone. The constructor is
+`(owner, governance, liquidationDelay, creditDenom)` and `initialize` takes 6
+addresses. `_applyFeeCap` is caller-only. Step 9's ramp + stipend now live in
+`_callerRate(p, repayValue)`, so the band switch can share the exact formula
+(N13). `Cdp`: `liqFee`, `ConstructorParams.liqFee`, `LiqFeeAboveCap` and the
+`cdp.liq_fee` field are gone. Both deploy scripts no longer pass a fee. The
+invariant libraries keep `Config.liq_fee` (fed 0) and `MAX_LIQ_FEE` stays, as
+the Quint mirror. Registered PORT-ONLY in `03-KNOWN-BY-DESIGN.md`. Rows A7 and
+LMB-1 are retired.
+
+**The stipend is live.** `_gasStipendValue()` is `20e18 × basefee / 5 gwei`
+(`LiquidationEngine.sol` `STIPEND_REF_VALUE`, `STIPEND_REF_BASEFEE`). It is 0
+only at basefee 0, which is every test and anvil run. The band switch uses the
+same `_callerRate` Step 9 charges, so it is correct with or without it.
+
+**Not done — the band switch (owner input item 2, approved).** The engine edit
+was blocked by this session's permission policy. It is a design in this memo
+(see "Revised recommendation"), not code. `test/integration/MonotoneCheckLockupBand.t.sol`
+pins today's lockout at `liqFee` 0 (lower edge 98.0%, full-close edge ~99.75%
+at a 96% line). When the switch lands, every `_LockedOut` case there must flip
+to a full close.
+
 ## Decisions needed from the owner
 
 Open after the 2026-10-04 input (items on O3, the squeeze order and P1 are
 closed by it):
 
-1. Go-ahead to implement O4 without a fee cap (the full-debt switch at
-   `ramp + s ≥ 1/L − 1`).
-2. Go-ahead to remove the protocol fee from the engine, the Cdp and both deploy
-   scripts. That also retires rows A7 and LMB-1.
+1. ~~Go-ahead to implement O4 without a fee cap~~ — approved 2026-10-04. Pending
+   the permission to edit `LiquidationEngine.sol`.
+2. ~~Go-ahead to remove the protocol fee~~ — approved and done 2026-10-04.
 
 ## Correction to the OQ-12 derivation
 

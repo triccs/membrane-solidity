@@ -54,7 +54,8 @@ contract DeployLiquidationCore is Script {
     uint256 internal constant BORROW_LIMIT_PCT = 1e17; // daily mint quota = 10% of minted
 
     // Liquidation (engine + queue) (osmosis_deploy.sh:615-647, 713-745, 1649-1709)
-    uint256 internal constant LIQ_FEE = 1e16; // protocol liq fee 1% (sh instantiates 0, set later)
+    // No protocol liquidation fee: removed from the port (owner ruling
+    // 2026-10-04; the sh deploy instantiated 0). Keepers earn Step 9's ramp.
     uint256 internal constant LIQUIDATION_DELAY_S = 8 hours; // protective delay window
     uint64 internal constant LQ_WAITING_PERIOD_S = 60;
     uint256 internal constant LQ_MIN_BID = 5e18; // 5 CDT (sh "5000000" @ 6dp)
@@ -133,7 +134,6 @@ contract DeployLiquidationCore is Script {
         cp.debtContract = address(debt);
         cp.systemDiscounts = address(0); // optional organ
         cp.oracle = address(oracle);
-        cp.liqFee = LIQ_FEE;
         cp.affiliateFeeMax = AFFILIATE_FEE_MAX;
         cp.debtMinimum = DEBT_MINIMUM;
         cp.liquidationStatLimit = 100;
@@ -178,7 +178,7 @@ contract DeployLiquidationCore is Script {
 
         // [9] LiquidationEngine.
         LiquidationEngine engine =
-            new LiquidationEngine(owner, governance, LIQ_FEE, LIQUIDATION_DELAY_S, bytes32("CDT"));
+            new LiquidationEngine(owner, governance, LIQUIDATION_DELAY_S, bytes32("CDT"));
 
         // [10] Uniswap V3 sell-wall adapter (only if a SwapRouter is provided).
         address uniSwapRouter = vm.envOr("UNISWAP_V3_SWAP_ROUTER", address(0));
@@ -244,7 +244,6 @@ contract DeployLiquidationCore is Script {
             address(cdp), // feeExtractor  ← CDP seizes/sells collateral
             address(liqQueue), // liqQueue
             address(cdp), // positionView  ← CDP serves the snapshot
-            owner, // protocolFeeRecipient
             address(0) // transmuterAssign (optional)
         );
         engine.setCdtToken(IERC20(address(cdt)));

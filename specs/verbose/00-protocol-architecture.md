@@ -1069,7 +1069,8 @@ the codebase): `Cdp.setRevenueDistributor`, `Cdp.setLtvDisco`,
 `Staking.setRevenueDistributor`, `Governance.setStakingContract`,
 `Vesting.set{Neutron,Staking,Governance}{Proxy,Contract}`,
 `LiquidationEngine.set{LiqQueue,DebtAuction,BadDebtSink,
-TransmuterAssign,PositionView,FeeExtractor,ProtocolFeeRecipient}`,
+TransmuterAssign,PositionView,FeeExtractor}` (the `ProtocolFeeRecipient`
+leg was removed with the protocol fee, 2026-10-04),
 `LiqQueue.setPositionsContract`, `SystemDiscounts.setStaking`.
 Each contract's `initialize` is guarded by `_initialized` and emits
 `Initialized(msg.sender)`. Post-init, the deploy script calls

@@ -130,7 +130,7 @@ abstract contract Stream4LEFixture is Test {
     function setUp() public virtual {
         // Engine constructor params chosen so liqFee + delay + creditDenom
         // are valid.
-        engine = new LiquidationEngine(OWNER, GOV, 5e16, 28800, CDT_DENOM);
+        engine = new LiquidationEngine(OWNER, GOV, 28800, CDT_DENOM);
         view_ = new MockPositionAndVenueView();
         cdt = new MembraneToken("CDT", "CDT", OWNER);
 
@@ -141,7 +141,6 @@ abstract contract Stream4LEFixture is Test {
             address(0),         // feeExtractor
             address(0),         // liqQueue
             address(view_),     // positionView (implements both interfaces)
-            address(0),         // protocolFeeRecipient
             address(0)          // transmuterAssign
         );
         engine.setCdtToken(IERC20(address(cdt)));

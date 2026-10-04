@@ -204,7 +204,6 @@ contract Bug03_ResolvedDeltaTripleCount is Test {
         cp.debtContract = address(debt);
         cp.systemDiscounts = address(sysd);
         cp.oracle = address(0); // bad-debt regression doesn't need price reads
-        cp.liqFee = 5e16;
         cp.affiliateFeeMax = 5e16;
         cp.debtMinimum = 0;
         cp.liquidationStatLimit = 100;

@@ -489,7 +489,6 @@ contract CdpTest is Test {
         cp.debtContract = address(debt);
         cp.systemDiscounts = address(sysd);
         cp.oracle = address(mockOracle);
-        cp.liqFee = 5e16;
         cp.affiliateFeeMax = 5e16;
         // 1 wei = effectively no minimum (these tests use small debts). NOTE: 0
         // is now the sentinel for "use MembraneDeploymentDefaults.DEBT_MINIMUM"
@@ -618,15 +617,6 @@ contract CdpTest is Test {
     // -----------------------------------------------------------------
     // Constructor
     // -----------------------------------------------------------------
-
-    function test_Constructor_RejectsLiqFeeAboveCap() public {
-        Cdp.ConstructorParams memory badCp;
-        badCp.owner = OWNER;
-        badCp.governance = GOV;
-        badCp.liqFee = MembraneConstants.MAX_LIQ_FEE + 1;
-        vm.expectRevert();
-        new Cdp(badCp);
-    }
 
     function test_Constructor_RejectsAffiliateFeeAboveCap() public {
         Cdp.ConstructorParams memory badCp;
@@ -2155,9 +2145,6 @@ contract CdpTest is Test {
     }
 
     function test_ApplyConfigChange_AllFields() public {
-        _executeAfterTimelock(bytes32("cdp.liq_fee"), abi.encode(uint256(2e16)));
-        assertEq(cdp.liqFee(), 2e16);
-
         _executeAfterTimelock(bytes32("cdp.affiliate_fee_max"), abi.encode(uint256(3e16)));
         assertEq(cdp.affiliateFeeMax(), 3e16);
 
@@ -2168,12 +2155,16 @@ contract CdpTest is Test {
         assertEq(cdp.liquidationStatLimit(), 50);
     }
 
-    function test_ApplyConfigChange_RejectAboveLiqFeeCap() public {
+    /// @notice The protocol liquidation fee is removed (owner ruling
+    ///         2026-10-04): `cdp.liq_fee` is no longer a config field, so a
+    ///         timelocked change to it can never execute.
+    function test_ApplyConfigChange_LiqFeeFieldRemoved() public {
+        bytes32 fid = bytes32("cdp.liq_fee");
         vm.prank(OWNER);
-        cdp.requestConfigChange(bytes32("cdp.liq_fee"), abi.encode(MembraneConstants.MAX_LIQ_FEE + 1));
+        cdp.requestConfigChange(fid, abi.encode(uint256(1e16)));
         vm.warp(block.timestamp + MembraneConstants.DEFAULT_TIMELOCK_REQUEST_S + 1);
-        vm.expectRevert();
-        cdp.executeConfigChange(bytes32("cdp.liq_fee"));
+        vm.expectRevert(abi.encodeWithSelector(Cdp.UnknownConfigField.selector, fid));
+        cdp.executeConfigChange(fid);
     }
 
     function test_ApplyConfigChange_RejectAboveAffiliateCap() public {

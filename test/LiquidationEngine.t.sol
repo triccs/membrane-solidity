@@ -216,7 +216,7 @@ contract MockDebtAuction is IDebtAuctionStarter {
 
 /// @notice CL-3: records every `pullFee` invocation so tests can assert
 ///         (recipient, asset, amount) tuples for Step 3 (prefund) and
-///         Step 9 (caller / protocol fees). Optionally moves ERC20 tokens
+///         Step 9 (caller fees). Optionally moves ERC20 tokens
 ///         from a pre-funded `lockbox` address to `recipient` so tests can
 ///         observe actual `balanceOf(queue)` deltas for the M1-LE-1 /
 ///         M1-LE-2 prefund regression.
@@ -409,7 +409,7 @@ contract LiquidationEngineTest is Test {
     address internal constant POS_OWNER = address(0x2222);
 
     uint256 internal constant ONE = 1e18;
-    uint256 internal constant FIVE_PCT = 5e16; // matches MAX_LIQ_FEE_LE
+    uint256 internal constant FIVE_PCT = 5e16;
     uint256 internal constant DELAY = 28800;
 
     bytes32 internal constant ATOM = bytes32("ATOM");
@@ -417,7 +417,7 @@ contract LiquidationEngineTest is Test {
     bytes32 internal constant CDT = bytes32("cdt");
 
     function setUp() public {
-        engine = new LiquidationEngine(OWNER, GOV, FIVE_PCT, DELAY, CDT);
+        engine = new LiquidationEngine(OWNER, GOV, DELAY, CDT);
         view_ = new MockPositionView();
         lq = new MockLiqQueue();
         sink = new MockBadDebtSink();
@@ -425,8 +425,8 @@ contract LiquidationEngineTest is Test {
         da = new MockDebtAuction();
 
         // Phase O Stream 3.A — fold the per-sibling setters into `initialize`.
-        // `transmuterAssign`, `feeExtractor`, `protocolFeeRecipient` start
-        // zero — tests that exercise those paths set up a fresh engine.
+        // `transmuterAssign` and `feeExtractor` start zero — tests that
+        // exercise those paths set up a fresh engine.
         vm.prank(OWNER);
         engine.initialize(
             address(sink),     // badDebtSink
@@ -434,7 +434,6 @@ contract LiquidationEngineTest is Test {
             address(0),        // feeExtractor
             address(lq),       // liqQueue
             address(view_),    // positionView
-            address(0),        // protocolFeeRecipient
             address(0)         // transmuterAssign
         );
     }
@@ -446,7 +445,6 @@ contract LiquidationEngineTest is Test {
     function test_Constructor_HappyPath() public view {
         assertEq(engine.owner(), OWNER);
         assertEq(engine.governance(), GOV);
-        assertEq(engine.liqFee(), FIVE_PCT);
         assertEq(engine.liquidationDelay(), DELAY);
         assertEq(engine.creditDenom(), CDT);
     }
@@ -460,19 +458,13 @@ contract LiquidationEngineTest is Test {
         assertEq(engine.liqDebtMinimum(), 100e18, "~$100");
     }
 
-    function test_Constructor_RejectsLiqFeeAboveCap() public {
-        vm.expectRevert(abi.encodeWithSelector(LiquidationEngine.LiqFeeAboveCap.selector, FIVE_PCT + 1, FIVE_PCT));
-        new LiquidationEngine(OWNER, GOV, FIVE_PCT + 1, DELAY, CDT);
-    }
-
     function test_Constructor_RejectsZeroDelay() public {
         vm.expectRevert(LiquidationEngine.LiquidationDelayZero.selector);
-        new LiquidationEngine(OWNER, GOV, FIVE_PCT, 0, CDT);
+        new LiquidationEngine(OWNER, GOV, 0, CDT);
     }
 
-    function test_Constructor_AcceptsExactlyCap() public {
-        LiquidationEngine e = new LiquidationEngine(OWNER, GOV, FIVE_PCT, 1, CDT);
-        assertEq(e.liqFee(), FIVE_PCT);
+    function test_Constructor_AcceptsMinimumDelay() public {
+        LiquidationEngine e = new LiquidationEngine(OWNER, GOV, 1, CDT);
         assertEq(e.liquidationDelay(), 1);
     }
 
@@ -484,13 +476,13 @@ contract LiquidationEngineTest is Test {
         vm.expectRevert(
             abi.encodeWithSelector(LiquidationEngine.ConfigValueAboveCap.selector, over, uint256(type(uint64).max))
         );
-        new LiquidationEngine(OWNER, GOV, FIVE_PCT, over, CDT);
+        new LiquidationEngine(OWNER, GOV, over, CDT);
     }
 
     /// @notice PROPOSAL D14 — the boundary value is still ACCEPTED and reads
     ///         back exactly, i.e. the narrowing does not truncate at the edge.
     function test_Constructor_AcceptsDelayAtUint64Cap() public {
-        LiquidationEngine e = new LiquidationEngine(OWNER, GOV, FIVE_PCT, uint256(type(uint64).max), CDT);
+        LiquidationEngine e = new LiquidationEngine(OWNER, GOV, uint256(type(uint64).max), CDT);
         assertEq(e.liquidationDelay(), uint256(type(uint64).max));
     }
 
@@ -499,19 +491,19 @@ contract LiquidationEngineTest is Test {
     // -----------------------------------------------------------------
 
     function test_Initialize_OwnerOnly() public {
-        LiquidationEngine e = new LiquidationEngine(OWNER, GOV, FIVE_PCT, DELAY, CDT);
+        LiquidationEngine e = new LiquidationEngine(OWNER, GOV, DELAY, CDT);
         vm.prank(address(0xBAD));
         vm.expectRevert(MembraneAccessControl.NotOwner.selector);
         e.initialize(
-            address(sink), address(da), address(0), address(lq), address(view_), address(0), address(tm)
+            address(sink), address(da), address(0), address(lq), address(view_), address(tm)
         );
     }
 
     function test_Initialize_OwnerSucceeds() public {
-        LiquidationEngine e = new LiquidationEngine(OWNER, GOV, FIVE_PCT, DELAY, CDT);
+        LiquidationEngine e = new LiquidationEngine(OWNER, GOV, DELAY, CDT);
         vm.prank(OWNER);
         e.initialize(
-            address(sink), address(da), address(0), address(lq), address(view_), address(0), address(tm)
+            address(sink), address(da), address(0), address(lq), address(view_), address(tm)
         );
         assertEq(address(e.liqQueue()), address(lq));
         assertEq(address(e.debtAuction()), address(da));
@@ -524,7 +516,7 @@ contract LiquidationEngineTest is Test {
         vm.prank(OWNER);
         vm.expectRevert(MembraneAccessControl.AlreadyInitialized.selector);
         engine.initialize(
-            address(sink), address(da), address(0), address(lq), address(view_), address(0), address(tm)
+            address(sink), address(da), address(0), address(lq), address(view_), address(tm)
         );
     }
 
@@ -540,25 +532,15 @@ contract LiquidationEngineTest is Test {
     // ApplyConfigChange (timelocked path)
     // -----------------------------------------------------------------
 
-    function test_ConfigChange_LiqFee() public {
+    /// @notice The protocol liquidation fee is removed (owner ruling
+    ///         2026-10-04): `le.liq_fee` is no longer a config field, so a
+    ///         timelocked change to it can never execute.
+    function test_ConfigChange_LiqFeeFieldRemoved() public {
         bytes32 fid = bytes32("le.liq_fee");
-        bytes memory v = abi.encode(uint256(2e16));
-
         vm.prank(OWNER);
-        engine.requestConfigChange(fid, v);
+        engine.requestConfigChange(fid, abi.encode(uint256(2e16)));
         vm.warp(block.timestamp + MembraneConstants.DEFAULT_TIMELOCK_REQUEST_S + 1);
-        engine.executeConfigChange(fid);
-        assertEq(engine.liqFee(), 2e16);
-    }
-
-    function test_ConfigChange_LiqFee_RejectsAboveCap() public {
-        bytes32 fid = bytes32("le.liq_fee");
-        bytes memory v = abi.encode(uint256(FIVE_PCT + 1));
-
-        vm.prank(OWNER);
-        engine.requestConfigChange(fid, v);
-        vm.warp(block.timestamp + MembraneConstants.DEFAULT_TIMELOCK_REQUEST_S + 1);
-        vm.expectRevert(abi.encodeWithSelector(LiquidationEngine.LiqFeeAboveCap.selector, FIVE_PCT + 1, FIVE_PCT));
+        vm.expectRevert(abi.encodeWithSelector(LiquidationEngine.UnknownConfigField.selector, fid));
         engine.executeConfigChange(fid);
     }
 
@@ -681,33 +663,27 @@ contract LiquidationEngineTest is Test {
         assertEq(engine.immediateThreshold(0, 0), 0);
     }
 
+    // Caller leg only — the protocol leg was removed 2026-10-04.
+
     function test_ApplyFeeCap_Uncapped() public view {
-        // Total est = (5% + 5%) * 100 = 10. Collateral=1000. Uncapped path.
-        (uint256 c, uint256 p) = engine.applyFeeCap(FIVE_PCT, FIVE_PCT, 100, 1000);
-        assertEq(c, FIVE_PCT);
-        assertEq(p, FIVE_PCT);
+        // est = 5% * 100 = 5. Collateral=1000. Uncapped path.
+        assertEq(engine.applyFeeCap(FIVE_PCT, 100, 1000), FIVE_PCT);
     }
 
     function test_ApplyFeeCap_RepayZero_Uncapped() public view {
         // repayValue = 0 short-circuits the cap branch.
-        (uint256 c, uint256 p) = engine.applyFeeCap(FIVE_PCT, FIVE_PCT, 0, 0);
-        assertEq(c, FIVE_PCT);
-        assertEq(p, FIVE_PCT);
+        assertEq(engine.applyFeeCap(FIVE_PCT, 0, 0), FIVE_PCT);
     }
 
     function test_ApplyFeeCap_CapHit_FallsToOnePct() public view {
-        // (5% + 5%) * 1000 = 100. Collateral = 50 → capped path.
-        // maxRate = 50e18 / 1000 = 5e16 (5%); 1% ≤ 5% → returns (1%, 0).
-        (uint256 c, uint256 p) = engine.applyFeeCap(FIVE_PCT, FIVE_PCT, 1000, 50);
-        assertEq(c, 1e16);
-        assertEq(p, 0);
+        // 10% * 1000 = 100. Collateral = 50 → capped path.
+        // maxRate = 50e18 / 1000 = 5e16 (5%); 1% ≤ 5% → returns 1%.
+        assertEq(engine.applyFeeCap(2 * FIVE_PCT, 1000, 50), 1e16);
     }
 
     function test_ApplyFeeCap_CapHit_FallsToMaxRate() public view {
-        // (5% + 5%) * 1000 = 100. Collateral = 5 → maxRate = 5e15 (0.5%); 1% > 0.5% → returns (0.5%, 0).
-        (uint256 c, uint256 p) = engine.applyFeeCap(FIVE_PCT, FIVE_PCT, 1000, 5);
-        assertEq(c, 5e15);
-        assertEq(p, 0);
+        // 10% * 1000 = 100. Collateral = 5 → maxRate = 5e15 (0.5%); 1% > 0.5% → returns 0.5%.
+        assertEq(engine.applyFeeCap(2 * FIVE_PCT, 1000, 5), 5e15);
     }
 
     // -----------------------------------------------------------------
@@ -919,10 +895,10 @@ contract LiquidationEngineTest is Test {
     ///         in ADDITION to the sink, double-booking the same shortfall.)
     function test_Liquidate_BadDebt_AlsoCallsTransmuterAssign() public {
         // Wire transmuterAssign but NO primary sink → tm is the sink.
-        LiquidationEngine engineWithTm = new LiquidationEngine(OWNER, GOV, FIVE_PCT, DELAY, CDT);
+        LiquidationEngine engineWithTm = new LiquidationEngine(OWNER, GOV, DELAY, CDT);
         vm.prank(OWNER);
         engineWithTm.initialize(
-            address(0), address(da), address(0), address(lq), address(view_), address(0), address(tm)
+            address(0), address(da), address(0), address(lq), address(view_), address(tm)
         );
         engine = engineWithTm;
 
@@ -950,10 +926,10 @@ contract LiquidationEngineTest is Test {
 
     function test_Liquidate_NoDebtAuction_BadDebtSinkOnly() public {
         // Phase O Stream 3.A — build a fresh engine with no debt-auction.
-        LiquidationEngine engineNoDA = new LiquidationEngine(OWNER, GOV, FIVE_PCT, DELAY, CDT);
+        LiquidationEngine engineNoDA = new LiquidationEngine(OWNER, GOV, DELAY, CDT);
         vm.prank(OWNER);
         engineNoDA.initialize(
-            address(sink), address(0), address(0), address(lq), address(view_), address(0), address(0)
+            address(sink), address(0), address(0), address(lq), address(view_), address(0)
         );
         engine = engineNoDA;
 
@@ -1113,10 +1089,10 @@ contract LiquidationEngineTest is Test {
     ///         armed a timer for any caller. `msg.sender` is never
     ///         `address(0)`, so an unwired engine accepts nobody.
     function test_Liquidate_UnsetPositionView_FailsClosed() public {
-        LiquidationEngine engineNoView = new LiquidationEngine(OWNER, GOV, FIVE_PCT, DELAY, CDT);
+        LiquidationEngine engineNoView = new LiquidationEngine(OWNER, GOV, DELAY, CDT);
         vm.prank(OWNER);
         engineNoView.initialize(
-            address(sink), address(da), address(0), address(lq), address(0), address(0), address(0)
+            address(sink), address(da), address(0), address(lq), address(0), address(0)
         );
 
         vm.expectRevert(LiquidationEngine.NotCdp.selector);
@@ -1159,10 +1135,10 @@ contract LiquidationEngineTest is Test {
 
     function test_Liquidate_UnsetBadDebtSink_NoCallButAuctionFires() public {
         // Phase O Stream 3.A — fresh engine with no bad-debt sink.
-        LiquidationEngine engineNoSink = new LiquidationEngine(OWNER, GOV, FIVE_PCT, DELAY, CDT);
+        LiquidationEngine engineNoSink = new LiquidationEngine(OWNER, GOV, DELAY, CDT);
         vm.prank(OWNER);
         engineNoSink.initialize(
-            address(0), address(da), address(0), address(lq), address(view_), address(0), address(0)
+            address(0), address(da), address(0), address(lq), address(view_), address(0)
         );
         engine = engineNoSink;
 
@@ -1427,10 +1403,9 @@ contract LiquidationEngineTest is Test {
     // -----------------------------------------------------------------
 
     /// @notice REMEDIATION (LE-D-01 / Finding #1): Step 9 calls
-    ///         `ICollateralFeeExtractor.pullFee` for every caller-fee
-    ///         leg (recipient = caller) and protocol-fee leg
-    ///         (recipient = protocolFeeRecipient). Asserts both legs are
-    ///         delivered to the right recipients with non-zero amounts.
+    ///         `ICollateralFeeExtractor.pullFee` for every caller-fee leg
+    ///         (recipient = caller). There is no protocol leg (removed by
+    ///         owner ruling 2026-10-04).
     /// @notice Min-2 fix: the 3-arg `liquidate(id, owner, caller)` routes the
     ///         CALLER fee to the passed `caller` (the real liquidator the CDP
     ///         forwards), NOT to `msg.sender`. N12: `msg.sender` must now be
@@ -1439,10 +1414,10 @@ contract LiquidationEngineTest is Test {
     ///         KEEPER, not on that Cdp-stand-in caller.
     function test_LE_Min2_CallerFeeRoutesToPassedCaller() public {
         MockFeeExtractor ext = new MockFeeExtractor();
-        LiquidationEngine e = new LiquidationEngine(OWNER, GOV, FIVE_PCT, DELAY, CDT);
+        LiquidationEngine e = new LiquidationEngine(OWNER, GOV, DELAY, CDT);
         vm.prank(OWNER);
         e.initialize(
-            address(sink), address(da), address(ext), address(lq), address(view_), address(0x9999), address(0)
+            address(sink), address(da), address(ext), address(lq), address(view_), address(0)
         );
 
         bytes32[] memory a = _arrB(ATOM);
@@ -1469,13 +1444,12 @@ contract LiquidationEngineTest is Test {
         assertEq(callerFeeRecipient, KEEPER, "caller fee routed to passed keeper, not msg.sender");
     }
 
-    function test_LE_FeeTransfer_DeliversToRecipients() public {
-        // Build a fresh engine wired with fee-extractor + protocol-fee
-        // recipient. We re-use `view_`, `lq`, `sink`, `da`.
+    function test_LE_FeeTransfer_DeliversCallerFeeOnly() public {
+        // Fresh engine wired with a fee-extractor. We re-use `view_`, `lq`,
+        // `sink`, `da`.
         MockFeeExtractor ext = new MockFeeExtractor();
-        address protoRecipient = address(0x9999);
 
-        LiquidationEngine e = new LiquidationEngine(OWNER, GOV, FIVE_PCT, DELAY, CDT);
+        LiquidationEngine e = new LiquidationEngine(OWNER, GOV, DELAY, CDT);
         vm.prank(OWNER);
         e.initialize(
             address(sink),
@@ -1483,7 +1457,6 @@ contract LiquidationEngineTest is Test {
             address(ext),
             address(lq),
             address(view_),
-            protoRecipient,
             address(0)
         );
 
@@ -1492,42 +1465,32 @@ contract LiquidationEngineTest is Test {
         uint256[] memory r = _arrU(1e18);
         uint256[] memory pr = _arrU(1e18);
 
-        // Immediate-path liquidation with currentLtv > avgMaxLtv so
-        // callerRate = currentLtv - avgMaxLtv > 0 AND protocolRate = liqFee > 0.
+        // Immediate-path liquidation with currentLtv above the threshold so
+        // callerRate > 0.
         view_.setDebt(60e18, 1e18, 0);
         view_.setCollateral(a, n, r, pr, 8e17, 8e17, 1e17, 1e18, false);
         lq.setReturn(ATOM, 60e18, 60e18);
 
-        // Expected fee amounts under the PORT-ONLY rebased ramp (owner-ruled
+        // Expected fee under the PORT-ONLY rebased ramp (owner-ruled
         // 2026-08-12/14; supersedes LE-D-06's `currentLtv - avgMaxLtv`):
         //   refLtv        = avgMaxLtv * (1 + thresholdToDelay)
         //                 = 8e17 * 1.1 = 88e16
         //   callerRate    = (currentLtv - refLtv) / currentLtv
         //                 = (1e18 - 88e16) / 1e18 = 12e16   (< FEE_RAMP_CAP)
         //   (gas stipend = 0: forge default block.basefee == 0)
-        //   protocolRate  = liqFee = 5e16
         //   repayValue    = creditPrice * repayTarget / 1e18 = 60e18
         //   callerFeeColl = (12e16 * 60e18 / 1e18) * 1e18 / 1e18 = 7.2e18
-        //   protoFeeColl  = (5e16  * 60e18 / 1e18) * 1e18 / 1e18 =   3e18
         uint256 expCaller = 7.2e18;
-        uint256 expProto = 3e18;
 
-        // Listen for the two fee events. `CallerFeePaid` topics:
-        // (positionId, caller, asset). `ProtocolFeePaid` topics:
-        // (positionId, recipient, asset).
         vm.expectEmit(true, true, true, true, address(e));
         emit LiquidationEngine.CallerFeePaid(104, LIQUIDATOR, ATOM, expCaller);
-        vm.expectEmit(true, true, true, true, address(e));
-        emit LiquidationEngine.ProtocolFeePaid(104, protoRecipient, ATOM, expProto);
 
         vm.prank(address(view_));
         e.liquidate(104, POS_OWNER, LIQUIDATOR);
 
-        // Step 9 makes 2 pullFee calls (caller + proto), Step 4 makes 1
-        // more (seize the CDT-budget-worth of collateral into the queue).
-        // Total: 3.
-        uint256 nCalls = ext.callsLength();
-        assertEq(nCalls, 3, "two fee legs + one bounded seizure");
+        // Step 9 makes 1 pullFee call (caller), Step 4 makes 1 more (seize
+        // the CDT-budget-worth of collateral into the queue). Total: 2.
+        assertEq(ext.callsLength(), 2, "one fee leg + one bounded seizure");
 
         // Caller fee → recipient == LIQUIDATOR.
         (uint256 pid0,, bytes32 a0, uint256 amt0, address r0) = ext.calls(0);
@@ -1536,23 +1499,15 @@ contract LiquidationEngineTest is Test {
         assertEq(amt0, expCaller);
         assertEq(r0, LIQUIDATOR);
 
-        // Protocol fee → recipient == protoRecipient.
-        (uint256 pid1,, bytes32 a1, uint256 amt1, address r1) = ext.calls(1);
-        assertEq(pid1, 104);
-        assertEq(a1, ATOM);
-        assertEq(amt1, expProto);
-        assertEq(r1, protoRecipient);
-
         // Step 4 seizure → recipient == address(liqQueue).
-        (,, , uint256 amt2, address r2) = ext.calls(2);
-        assertEq(r2, address(lq));
+        (,, , uint256 amt1, address r1) = ext.calls(1);
+        assertEq(r1, address(lq));
         // REGRESSION (C3): the seizure is bounded to the collateral worth the
         // CDT budget (repayTarget = 60e18 @ price 1:1 = 60e18), NOT the full
-        // post-fee collateral (85e18). The PRE-FIX code seized 85e18 and let
-        // the queue give it all away for 60e18 of CDT.
-        uint256 postFeeColl = 100e18 - expCaller - expProto; // 85e18
-        assertEq(amt2, 60e18, "C3: seizure == CDT-budget-worth of collateral");
-        assertLt(amt2, postFeeColl, "C3: seizure strictly below full post-fee collateral");
+        // post-fee collateral (92.8e18).
+        uint256 postFeeColl = 100e18 - expCaller; // 92.8e18
+        assertEq(amt1, 60e18, "C3: seizure == CDT-budget-worth of collateral");
+        assertLt(amt1, postFeeColl, "C3: seizure strictly below full post-fee collateral");
     }
 
     /// @notice REMEDIATION (LE-D-08 / Finding #6): `_feeAmountForAsset`
@@ -1563,10 +1518,10 @@ contract LiquidationEngineTest is Test {
     function test_LE_FeeAmount_ConvertsToCollateral() public {
         MockFeeExtractor ext = new MockFeeExtractor();
 
-        LiquidationEngine e = new LiquidationEngine(OWNER, GOV, FIVE_PCT, DELAY, CDT);
+        LiquidationEngine e = new LiquidationEngine(OWNER, GOV, DELAY, CDT);
         vm.prank(OWNER);
         e.initialize(
-            address(sink), address(da), address(ext), address(lq), address(view_), address(0), address(0)
+            address(sink), address(da), address(ext), address(lq), address(view_), address(0)
         );
 
         bytes32[] memory a = _arrB(ATOM);
@@ -1579,8 +1534,8 @@ contract LiquidationEngineTest is Test {
         view_.setDebt(60e18, 1e18, 0);
         view_.setCollateral(a, n, r, pr, 8e17, 8e17, 1e17, 1e18, false);
         // Pre-compute the LiqQueue return so the cascade can complete.
-        // Step 4 sees `maxAmount = collAmount * 2 / 1 = 170e18` after Step 9
-        // debits 15e18 of fees → collAmount becomes 85e18 → maxAmount = 170e18.
+        // Step 4 sees `maxAmount = collAmount * 2 / 1 = 192.8e18` after Step 9
+        // debits 3.6e18 of caller fee → collAmount 96.4e18.
         lq.setReturn(ATOM, 60e18, 60e18);
 
         vm.prank(address(view_));
@@ -1588,26 +1543,18 @@ contract LiquidationEngineTest is Test {
 
         // Math walk-through with price=2e18 (rebased ramp, see previous test):
         //   callerRate    = (1e18 - 88e16) / 1e18 = 12e16
-        //   protocolRate  = 5e16
         //   repayValue    = 1e18 * 60e18 / 1e18 = 60e18
         //   assetValue    = ratio * repayValue / 1e18 = 1e18 * 60e18 / 1e18 = 60e18
         //   callerFeeVal  = 12e16 * 60e18 / 1e18 = 7.2e18
         //   callerFeeColl = 7.2e18 * 1e18 / 2e18 = 3.6e18   ← KEY assertion
-        //   protoFeeVal   = 5e16 * 60e18 / 1e18 = 3e18
-        //   protoFeeColl  = 3e18  * 1e18 / 2e18 = 1.5e18 = 15e17
         //
-        // The buggy port (LE-D-08) would have passed 7.2e18 / 3e18 unchanged
-        // (the value-space amounts), NOT 3.6e18 / 1.5e18.
+        // The buggy port (LE-D-08) would have passed 7.2e18 unchanged (the
+        // value-space amount), NOT 3.6e18.
         uint256 expCallerColl = 3.6e18;
-        uint256 expProtoColl = 15e17;
 
         // First pullFee call is the caller leg.
         (,, , uint256 amt0,) = ext.calls(0);
         assertEq(amt0, expCallerColl, "caller fee converted to collateral units (value / price)");
-
-        // Second pullFee call is the protocol leg.
-        (,, , uint256 amt1,) = ext.calls(1);
-        assertEq(amt1, expProtoColl, "protocol fee converted to collateral units");
     }
 
     // -----------------------------------------------------------------
@@ -1635,10 +1582,10 @@ contract LiquidationEngineTest is Test {
         vm.prank(lockbox);
         atomToken.approve(address(ext), type(uint256).max);
 
-        LiquidationEngine e = new LiquidationEngine(OWNER, GOV, FIVE_PCT, DELAY, CDT);
+        LiquidationEngine e = new LiquidationEngine(OWNER, GOV, DELAY, CDT);
         vm.prank(OWNER);
         e.initialize(
-            address(sink), address(da), address(ext), address(lq), address(view_), address(0), address(0)
+            address(sink), address(da), address(ext), address(lq), address(view_), address(0)
         );
 
         bytes32[] memory a = _arrB(ATOM);
@@ -1716,10 +1663,10 @@ contract LiquidationEngineTest is Test {
         // so the post-fee value flows into Step 4. We replicate that
         // math below — the LE-D-02 property is about the SCALING by
         // (cAssetPrices[i] / creditPrice), not the raw posAmount.
-        LiquidationEngine e = new LiquidationEngine(OWNER, GOV, FIVE_PCT, DELAY, CDT);
+        LiquidationEngine e = new LiquidationEngine(OWNER, GOV, DELAY, CDT);
         vm.prank(OWNER);
         e.initialize(
-            address(sink), address(da), address(0), address(lqTracker), address(view_), address(0), address(0)
+            address(sink), address(da), address(0), address(lqTracker), address(view_), address(0)
         );
 
         bytes32[] memory a = _arrB(ATOM);
@@ -1777,11 +1724,11 @@ contract LiquidationEngineTest is Test {
         MockLiqQueueWithArgs lqTracker = new MockLiqQueueWithArgs();
         MockFeeExtractor ext = new MockFeeExtractor(); // records pullFee; no ERC20 move
 
-        // liqFee = 0 ⇒ no protocol fee; caller fee (currentLtv-maxLtv) is small.
-        LiquidationEngine e = new LiquidationEngine(OWNER, GOV, 0, DELAY, CDT);
+        // No protocol fee; caller fee (currentLtv-maxLtv) is small.
+        LiquidationEngine e = new LiquidationEngine(OWNER, GOV, DELAY, CDT);
         vm.prank(OWNER);
         e.initialize(
-            address(sink), address(da), address(ext), address(lqTracker), address(view_), address(0), address(0)
+            address(sink), address(da), address(ext), address(lqTracker), address(view_), address(0)
         );
 
         bytes32[] memory a = _arrB(ATOM);
@@ -1839,20 +1786,18 @@ contract LiquidationEngineTest is Test {
         return (a * b) / c;
     }
 
-    /// @dev Fresh engine wired with a recording fee-extractor so the caller /
-    ///      protocol fee legs surface as pullFee(recipient, amount) tuples.
-    ///      protocolFeeRecipient stays unset (fees pool on the engine).
+    /// @dev Fresh engine wired with a recording fee-extractor so the caller
+    ///      fee legs surface as pullFee(recipient, amount) tuples.
     function _engineWithExtractor() internal returns (LiquidationEngine e, MockFeeExtractor ext) {
         ext = new MockFeeExtractor();
-        e = new LiquidationEngine(OWNER, GOV, FIVE_PCT, DELAY, CDT);
+        e = new LiquidationEngine(OWNER, GOV, DELAY, CDT);
         vm.prank(OWNER);
-        e.initialize(address(sink), address(da), address(ext), address(lq), address(view_), address(0), address(0));
+        e.initialize(address(sink), address(da), address(ext), address(lq), address(view_), address(0));
     }
 
     /// @dev Sum every caller-fee pullFee leg (recipient == `caller_`) recorded
-    ///      on `ext`. Step 9 routes caller fees to `p.caller`; the protocol leg
-    ///      and the Step-4 seizure carry other recipients, so this isolates the
-    ///      caller fee.
+    ///      on `ext`. Step 9 routes caller fees to `p.caller`; the Step-4
+    ///      seizure carries another recipient, so this isolates the caller fee.
     function _sumCallerFee(MockFeeExtractor ext, address caller_) internal view returns (uint256 total) {
         uint256 n = ext.callsLength();
         for (uint256 i = 0; i < n; i++) {

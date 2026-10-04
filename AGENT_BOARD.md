@@ -123,6 +123,12 @@ a full close near 99.7% LTV. Test-pinned. No code changed.
   The memo now recommends O4 without a fee cap: target the full debt once the
   keeper fee reaches the borrower's equity.
 
+- **Implementation 2026-10-04.** The protocol fee is removed from the code.
+  The band switch is approved but not in the code yet. The edit to
+  `LiquidationEngine.sol` was blocked by the session permission policy.
+- **The gas stipend is live.** It is 0 only at basefee 0, so tests and anvil
+  never show it.
+
 **I was wrong about** the upper edge at first. I took "liquidatable again only
 at L ≥ 100%" from OQ-12. The restore-to-borrow-LTV sale plus fees exhausts the
 collateral first, so the full close starts near 99.69%. A 0.1 pp sweep on the

@@ -91,7 +91,6 @@ contract LiquidationQueueWiringTest is Test {
     address internal constant ALICE = address(0x1111);
     address internal constant BIDDER = address(0x2222);
     address internal constant LIQ = address(0x3333);
-    address internal constant PROTOCOL = address(0x7777);
 
     bytes32 internal constant ATOM = bytes32("ATOM");
     bytes32 internal constant CDT_DENOM = bytes32("CDT");
@@ -136,7 +135,6 @@ contract LiquidationQueueWiringTest is Test {
         cp.debtContract = address(debt);
         cp.systemDiscounts = address(sysd);
         cp.oracle = address(oracle);
-        cp.liqFee = 0;
         cp.affiliateFeeMax = 5e16;
         cp.debtMinimum = 1;
         cp.liquidationStatLimit = 100;
@@ -145,7 +143,7 @@ contract LiquidationQueueWiringTest is Test {
         cdp = new Cdp(cp);
         require(address(cdp) == predictedCdp, "cdp prediction");
 
-        engine = new LiquidationEngine(OWNER, GOV, 0, 1, CDT_DENOM);
+        engine = new LiquidationEngine(OWNER, GOV, 1, CDT_DENOM);
 
         // Real premium-slot queue. positionsContract = the ENGINE (the engine is
         // the caller of `liquidate`), NOT the CDP.
@@ -188,7 +186,6 @@ contract LiquidationQueueWiringTest is Test {
             address(cdp), // feeExtractor  (pullFee moves collateral CDP -> queue)
             address(queue), // liqQueue
             address(cdp), // positionView
-            PROTOCOL, // protocolFeeRecipient
             address(0) // transmuterAssign
         );
         engine.setCdtToken(IERC20(address(cdt)));

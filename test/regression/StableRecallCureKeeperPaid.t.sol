@@ -76,9 +76,6 @@ contract StableRecallCureKeeperPaidTest is RealWiringFixture {
     /// @dev THE liquidator. Holds zero of every collateral token at setUp, so
     ///      its post-call balance IS the caller fee.
     address internal constant KEEPER = address(0x4EE9);
-    /// @dev Dedicated protocol-fee sink (deliberately NOT `OWNER`, which mints
-    ///      in this fixture) so its delta is unambiguous.
-    address internal constant PROTO = address(0x9F0E);
     address internal constant BIDDER = address(0x5555);
     address internal constant SEEDER = address(0x5EED); // seeds the DeploymentVault
     address internal constant CURATOR = address(0xC0FFEE);
@@ -96,11 +93,8 @@ contract StableRecallCureKeeperPaidTest is RealWiringFixture {
     uint256 internal constant CV_TIMELOCK = 1 days; // CuratorVault MIN_TIMELOCK
     bytes32 internal constant IMPL_ID = bytes32("erc4626");
 
-    /// @dev The engine's static protocol rate. `RealWiringFixture` constructs
-    ///      `new LiquidationEngine(OWNER, GOV, 1e16, 8 hours, CDT_DENOM)`
-    ///      (RealWiringFixture.sol:244) — `liqFee_ = 1e16`. NOTE: `_step9_feeTransfer`
-    ///      reads the ENGINE's `liqFee`, not `Cdp.liqFee` (which is also 1e16).
-    uint256 internal constant ENGINE_LIQ_FEE = 1e16;
+    // No protocol fee: removed from the port (owner ruling 2026-10-04). The
+    // keeper's Step-9 caller fee is the only fee leg.
 
     // ---- organs -----------------------------------------------------
     MembraneToken internal usdsToken;
@@ -214,7 +208,6 @@ contract StableRecallCureKeeperPaidTest is RealWiringFixture {
             address(cdp), // feeExtractor  <- real fee settlement
             address(queue), // liqQueue
             address(cdp), // positionView
-            PROTO, // protocolFeeRecipient
             address(0) // transmuterAssign
         );
         engine.setCdtToken(IERC20(address(cdt)));
@@ -327,7 +320,6 @@ contract StableRecallCureKeeperPaidTest is RealWiringFixture {
     struct Snap {
         uint256 debt;
         uint256 keeperColl;
-        uint256 protoColl;
         uint256 cdpColl;
         uint256 posCollAmt;
         uint256 cvShares;
@@ -341,7 +333,6 @@ contract StableRecallCureKeeperPaidTest is RealWiringFixture {
     function _snap(uint256 pid, MembraneToken token) internal view returns (Snap memory s) {
         s.debt = cdp.positionDebt(pid);
         s.keeperColl = token.balanceOf(KEEPER);
-        s.protoColl = token.balanceOf(PROTO);
         s.cdpColl = token.balanceOf(address(cdp));
         (, uint256[] memory amts,,,,,,,) = cdp.positionCollateral(pid, ALICE);
         s.posCollAmt = amts.length == 0 ? 0 : amts[0];
@@ -385,7 +376,7 @@ contract StableRecallCureKeeperPaidTest is RealWiringFixture {
         }
     }
 
-    /// @notice The caller + protocol fee the ordinary Step-9 machinery owes for
+    /// @notice The caller fee the ordinary Step-9 machinery owes for
     ///         liquidating `recalled` of debt, in COLLATERAL units, written out
     ///         term-for-term against `LiquidationEngine._step9_feeTransfer`
     ///         (:1525-1584) and `_feeAmountForAsset` (:2336-2372).
@@ -401,17 +392,16 @@ contract StableRecallCureKeeperPaidTest is RealWiringFixture {
     ///           L_pre           = creditPrice * debtPre / collateralValue
     ///           callerRate      = (L_pre - refLtv) * 1e18 / L_pre   capped FEE_RAMP_CAP=2e17
     ///           stipend         = 20e18 * basefee / 5 gwei = 0      (vm.fee(0))
-    ///           protocolRate    = engine.liqFee = 1e16
     ///           ratio[0]        = 1e18                      (single-asset position)
     ///           feeColl         = (rate * recalled / 1e18) * 1e18 / price
     ///
-    ///         `_applyFeeCap` (:2304-2318) is a no-op here: total rate ~1.58%
+    ///         `_applyFeeCap` (:2304-2318) is a no-op here: total rate ~0.58%
     ///         against a repayValue two orders of magnitude under the collateral
     ///         value, so `totalEst <= collateralValue`.
     function _expectedFees(uint256 debtPre, uint256 collAmt, uint256 price, uint256 recalled)
         internal
         pure
-        returns (uint256 callerFeeColl, uint256 protoFeeColl)
+        returns (uint256 callerFeeColl)
     {
         uint256 D = MembraneConstants.DECIMAL_FRACTIONAL;
         uint256 collateralValue = price * collAmt / D;
@@ -429,7 +419,6 @@ contract StableRecallCureKeeperPaidTest is RealWiringFixture {
         uint256 base = target < recalled ? target : recalled;
         require(base < recalled, "scenario must exercise the cap (target < recall)");
         callerFeeColl = (callerRate * base / D) * D / price;
-        protoFeeColl = (ENGINE_LIQ_FEE * base / D) * D / price;
     }
 
     // =================================================================
@@ -465,8 +454,8 @@ contract StableRecallCureKeeperPaidTest is RealWiringFixture {
     ///   Post-recall       debt ~5,778.5 / $9,500 = ~60.8% <= 90%  ⇒ CURED,
     ///                     Step 2 classifies `TimerStarted`, and the recall-only
     ///                     lane fires (LiquidationEngine.sol:1428-1453).
-    ///   Post-FEE          fees ~47 USDS of 10,000 ⇒ collateral $9,455, LTV
-    ///                     ~61.1%: comfortably under 90%, so `Cdp.liquidate`
+    ///   Post-FEE          keeper fee ~17 USDS of 10,000 ⇒ collateral $9,484, LTV
+    ///                     ~60.9%: comfortably under 90%, so `Cdp.liquidate`
     ///                     STEP 6 `_assertPositionSolventPostOp` (Cdp.sol:2211)
     ///                     passes with ~29 points of LTV to spare. That margin
     ///                     is deliberate — see the finding note at the bottom of
@@ -478,7 +467,7 @@ contract StableRecallCureKeeperPaidTest is RealWiringFixture {
     ///      no rational keeper ever sends the cure and the position sits past
     ///      its line, un-recallable AND un-liquidatable. Both sides are pinned
     ///      by the EXACT equality on the keeper balance below (not `> 0`), plus
-    ///      the exact collateral-delta identity `seized == callerFee + protoFee`
+    ///      the exact collateral-delta identity `seized == callerFee`
     ///      that forbids anything leaking to a third party.
     function test_StableCarry_RecallCures_Commits_KeeperPaid_NoTimer_NoSeizure() public {
         uint256 pid = _open(USDS, COLLAT, BORROW);
@@ -502,7 +491,6 @@ contract StableRecallCureKeeperPaidTest is RealWiringFixture {
         Snap memory b = _snap(pid, usdsToken);
         assertEq(b.debt, BORROW, "precondition: ZERO interest accrued (same block as the borrow)");
         assertEq(b.keeperColl, 0, "precondition: the keeper holds no USDS");
-        assertEq(b.protoColl, 0, "precondition: the protocol sink holds no USDS");
         assertEq(b.posCollAmt, COLLAT, "precondition: full collateral on the position");
         {
             (,,,,,,, uint256 ltvPre,) = cdp.positionCollateral(pid, ALICE);
@@ -571,22 +559,18 @@ contract StableRecallCureKeeperPaidTest is RealWiringFixture {
         // (d) THE KEEPER IS PAID — exactly, in collateral, both directions;
         //     and NOTHING reached the LiqQueue / escrow.
         // ================================================================
-        (uint256 callerFee, uint256 protoFee) = _expectedFees(b.debt, COLLAT, DROP_PX, rRepaid);
+        uint256 callerFee = _expectedFees(b.debt, COLLAT, DROP_PX, rRepaid);
         assertGt(callerFee, 0, "vacuity guard: the Euler ramp pays at 90.5% against a 90% line");
-        assertGt(protoFee, 0, "vacuity guard: the static 1% protocol leg is non-zero");
 
         assertEq(a.keeperColl, callerFee, "KEEPER PAID: exactly the Step-9 caller fee, in collateral");
-        assertEq(a.protoColl, protoFee, "protocol fee recipient paid exactly the static liqFee leg");
         assertEq(
             b.posCollAmt - a.posCollAmt,
-            callerFee + protoFee,
-            "collateral seized == keeper fee + protocol fee, and NOT ONE WEI MORE"
+            callerFee,
+            "collateral seized == keeper fee, and NOT ONE WEI MORE"
         );
-        assertEq(
-            b.cdpColl - a.cdpColl, callerFee + protoFee, "the CDP's lockbox moved exactly the fee"
-        );
+        assertEq(b.cdpColl - a.cdpColl, callerFee, "the CDP's lockbox moved exactly the fee");
         assertEq(remAmounts.length, 1, "one surviving denom");
-        assertEq(remAmounts[0], COLLAT - callerFee - protoFee, "engine-reported remainder agrees");
+        assertEq(remAmounts[0], COLLAT - callerFee, "engine-reported remainder agrees");
 
         // Steps 3-5 were SKIPPED (`if (!p.recallOnly)`, LiquidationEngine.sol:960-964):
         // no collateral entered the queue and no bid was consumed.
@@ -623,7 +607,7 @@ contract StableRecallCureKeeperPaidTest is RealWiringFixture {
             cdp.positionCollateral(pid, ALICE);
         assertEq(assetsAfter.length, 1, "position still holds its single stable denom");
         assertEq(assetsAfter[0], USDS, "and it is still USDS");
-        assertEq(amtsAfter[0], COLLAT - callerFee - protoFee, "collateral reduced by the fee only");
+        assertEq(amtsAfter[0], COLLAT - callerFee, "collateral reduced by the fee only");
         assertLe(ltvAfter, STABLE_LTV, "cured: post-call LTV is back under max LTV");
         assertGt(ltvAfter, 0, "vacuity guard: there is still debt to be under the line with");
     }
@@ -673,11 +657,10 @@ contract StableRecallCureKeeperPaidTest is RealWiringFixture {
         assertEq(_countTimerLogs(logs), 0, "no timer events");
 
         // Keeper paid — exact, two-sided (keeper wants it UP, borrower wants 0).
-        (uint256 callerFee, uint256 protoFee) = _expectedFees(b.debt, COLLAT, DROP_PX, rRepaid);
+        uint256 callerFee = _expectedFees(b.debt, COLLAT, DROP_PX, rRepaid);
         assertGt(callerFee, 0, "vacuity guard");
         assertEq(a.keeperColl, callerFee, "KEEPER PAID exactly the Step-9 caller fee");
-        assertEq(a.protoColl, protoFee, "protocol leg exact");
-        assertEq(b.posCollAmt - a.posCollAmt, callerFee + protoFee, "and NOT ONE WEI MORE seized");
+        assertEq(b.posCollAmt - a.posCollAmt, callerFee, "and NOT ONE WEI MORE seized");
         assertEq(a.escrowCdt, b.escrowCdt, "LiqQueue bid NOT consumed");
         assertEq(engine.lastLiquidationTimestampForAsset(VOL90), 0, "no Disco stamp");
 
@@ -696,7 +679,7 @@ contract StableRecallCureKeeperPaidTest is RealWiringFixture {
 //      the POST-FEE position. The engine cured the position measured on the
 //      PRE-fee collateral (`_step2_collateralAssess` reads the snapshot before
 //      Step 9 debits it, LiquidationEngine.sol:1319-1335), then Step 9 debits
-//      `callerFee + protoFee` of collateral. A recall that cures the position by
+//      `callerFee` of collateral. A recall that cures the position by
 //      LESS than the fee's own LTV impact therefore passes Step 2, gets billed
 //      in Step 9, and is then reverted WHOLESALE by the CDP — reinstating
 //      exactly the failure this lane exists to remove (recall discarded, every

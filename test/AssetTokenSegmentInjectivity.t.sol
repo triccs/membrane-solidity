@@ -36,9 +36,10 @@ import {MembraneAccessControl} from "../contracts/lib/AccessControl.sol";
 ///         rates) is a bare assignment/cast with NO zero-address or
 ///         cross-organ check in the constructor body
 ///         (contracts/Cdp.sol:941-984) — confirmed by
-///         `test/Cdp.t.sol:622-629` (`test_Constructor_RejectsLiqFeeAboveCap`
-///         / `test_Constructor_RejectsAffiliateFeeAboveCap`), which each
-///         build a `ConstructorParams` with ONLY `owner`/`governance`/one fee
+///         `test/Cdp.t.sol` `test_Constructor_RejectsAffiliateFeeAboveCap`
+///         (its `RejectsLiqFeeAboveCap` twin was removed with the protocol
+///         fee, 2026-10-04), which builds a `ConstructorParams` with ONLY
+///         `owner`/`governance`/one fee
 ///         field set (everything else, including `collateral`, left at its
 ///         zero default) and only revert on the fee-cap check — proving
 ///         `collateral == address(0)` is constructor-legal. `setAssetToken`

@@ -290,8 +290,6 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
         uint256[] sellWallAmounts;
         bytes32[] callerFeeDenoms;
         uint256[] callerFeeAmounts;
-        bytes32[] protocolFeeDenoms;
-        uint256[] protocolFeeAmounts;
         uint256 totalRepaid;
         uint64 timerStartedAt;
         bool timerStartedAtSet;
@@ -412,13 +410,6 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
     uint256 internal constant VENUE_CALL_GAS_LIMIT = 500_000;
     uint256 internal constant VENUE_LIQ_MIN_RESERVE_GAS = 300_000;
 
-    /// @notice The invariants library uses 5e16 (5%) as the cap for
-    ///         `inv_liq_fee_capped`. This is stricter than the protocol-wide
-    ///         `MembraneConstants.MAX_LIQ_FEE = 1e17` (10%). The engine
-    ///         enforces the stricter library cap so the runtime invariant
-    ///         is always satisfied.
-    uint256 internal constant MAX_LIQ_FEE_LE = 5e16;
-
     /// @notice qnt:148 — 1% in DECIMAL_FRACTIONAL units.
     uint256 internal constant ONE_PERCENT_RAW = 1e16;
 
@@ -463,7 +454,7 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
     /// @notice F1 residual-collateral dust threshold (credit-VALUE units) — the
     ///         backing store for the `residualDustValue()` getter.
     /// @dev    PROPOSAL D14 (gas): declared here so it PACKS into `liqQueue`'s
-    ///         slot (address 20 B + uint96 12 B = 32 B). Unlike the shipped
+    ///         slot (address 20 B + uint96 12 B = 32 B). Unlike the former
     ///         `_liqFee` pack, this one is NOT free: the field had no ceiling,
     ///         so `setResidualDustValue` gains an explicit
     ///         `ConfigValueAboveCap` bound at `type(uint96).max`. Without that
@@ -504,22 +495,12 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
     mapping(bytes32 => IERC20) public collateralToken;
     ICollateralFeeExtractor public feeExtractor;
 
-    /// @notice qnt:54 liq_fee — the backing store for the `liqFee()` getter.
-    /// @dev    GAS (N2/C6): declared here so it PACKS into `feeExtractor`'s slot
-    ///         (address 20 B + uint96 12 B = 32 B), turning the second of the two
-    ///         cold config SLOADs on the fee path into a warm one.
-    ///
-    ///         The narrowing is safe WITHOUT adding any new bound: BOTH write
-    ///         paths already hard-cap the value at `MAX_LIQ_FEE_LE` (5e16) —
-    ///         the constructor at `:607` and the timelocked
-    ///         `_applyConfigChange("le.liq_fee")`. 5e16 is ~1.6e12x smaller than
-    ///         `type(uint96).max`, so no input that is accepted today can
-    ///         truncate. The set of accepted inputs is therefore unchanged.
-    ///
-    ///         The ABI is unchanged too: `liqFee()` below is an explicit getter
-    ///         with the same name, the same `uint256` return type and the same
-    ///         `view` mutability the `public` auto-getter generated.
-    uint96 internal _liqFee;
+    // PORT-ONLY (owner ruling 2026-10-04): the PROTOCOL liquidation fee
+    // (Rust/qnt:54 `liq_fee`) is REMOVED — "the protocol liqFee is 0 and
+    // always will be". The only fee a liquidation charges is the caller
+    // (keeper) fee in Step 9. Gone with it: `_liqFee` / `liqFee()`, the
+    // `le.liq_fee` config field, `MAX_LIQ_FEE_LE`, `protocolFeeRecipient`
+    // and the protocol fee leg. See docs/OQ12-MONOTONE-CHECK-LOCKUP-BAND.md.
 
     /// @notice The wired LtvDisco identity — the ONLY non-owner allowed to
     ///         `setCollateralToken` (autonomous STEP BA-7 self-wire, AAW-R3).
@@ -533,15 +514,9 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
     ///         tests that don't stand up a real token.
     IERC20 public cdtToken;
 
-    /// @notice REMEDIATION (LE-D-01): protocol-fee destination. Settable.
-    ///         Default address(0) ⇒ protocol fees stay in the engine
-    ///         (admin sweeps via `sweep`); production wiring will point
-    ///         this at the RevenueDistributor.
-    address public protocolFeeRecipient;
-
     /// @notice qnt:56 liquidation_delay — the backing store for the
     ///         `liquidationDelay()` getter.
-    /// @dev    PROPOSAL D14 (gas): packs into `protocolFeeRecipient`'s slot
+    /// @dev    PROPOSAL D14 (gas): packs into `cdtToken`'s slot
     ///         (address 20 B + uint64 8 B). Bounded at `type(uint64).max` on
     ///         BOTH write paths (constructor and
     ///         `_applyConfigChange("le.liquidation_delay")`); the existing
@@ -591,7 +566,6 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
     // Errors
     // -----------------------------------------------------------------
 
-    error LiqFeeAboveCap(uint256 attempted, uint256 cap);
     /// @notice `setCollateralToken` called for an already-wired asset
     ///         (create-once — AAW-R3).
     error CollateralTokenAlreadyWired(bytes32 asset);
@@ -642,8 +616,6 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
     event FeeExtractorUpdated(address indexed previous, address indexed current);
     event CollateralTokenUpdated(bytes32 indexed asset, address previous, address current);
     event LtvDiscoContractUpdated(address previous, address current);
-    event ProtocolFeeRecipientUpdated(address indexed previous, address indexed current);
-    event LiqFeeUpdated(uint256 previous, uint256 current);
     event LiqDebtMinimumUpdated(uint256 previous, uint256 current);
     event InstantLiquidationModeSet(uint256 indexed positionId, address indexed owner, bool instant);
     event ResidualDustValueUpdated(uint256 previous, uint256 current);
@@ -678,7 +650,6 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
     event StatsAppended(uint256 indexed positionId, address indexed owner, LiquidationOutcome outcome, uint256 debtRepaid);
     event FeeCapHit(uint256 indexed positionId, uint256 requestedCallerRate, uint256 cappedCallerRate);
     event CallerFeePaid(uint256 indexed positionId, address indexed caller, bytes32 indexed asset, uint256 amount);
-    event ProtocolFeePaid(uint256 indexed positionId, address indexed recipient, bytes32 indexed asset, uint256 amount);
     /// @notice A seizure transfer reported the asset issuer-frozen mid-cascade;
     ///         the asset was masked out of the remaining steps and reported
     ///         untouched in `remainingAmounts` (blacklist auction takes over).
@@ -690,24 +661,20 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
 
     /// @param owner_           access-control owner (timelock proposer)
     /// @param governance_      access-control governance (immediate-action multisig)
-    /// @param liqFee_          DECIMAL_FRACTIONAL; ≤ MAX_LIQ_FEE_LE (5e16 = 5%)
     /// @param liquidationDelay_   delay window seconds; > 0
     /// @param creditDenom_     CDT denom identifier; bytes32(0) means "use default" (qnt:706 fallback "cdt")
     constructor(
         address owner_,
         address governance_,
-        uint256 liqFee_,
         uint256 liquidationDelay_,
         bytes32 creditDenom_
     ) {
         _initAccessControl(owner_, governance_);
-        if (liqFee_ > MAX_LIQ_FEE_LE) revert LiqFeeAboveCap(liqFee_, MAX_LIQ_FEE_LE);
         if (liquidationDelay_ == 0) revert LiquidationDelayZero();
         // PROPOSAL D14: new upper bound so the packed uint64 cannot truncate.
         if (liquidationDelay_ > type(uint64).max) {
             revert ConfigValueAboveCap(liquidationDelay_, type(uint64).max);
         }
-        _liqFee = uint96(liqFee_); // cap-checked above; MAX_LIQ_FEE_LE << 2^96
         _liquidationDelay = uint64(liquidationDelay_); // cap-checked above
         creditDenom = creditDenom_;
         // F1 deploy defaults — applied at instantiation so the deployer need not
@@ -763,16 +730,6 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
         return _liquidationDelay;
     }
 
-    /// @notice qnt:54 liq_fee.
-    /// @dev    ABI-identical stand-in for the auto-getter that
-    ///         `uint256 public liqFee` used to generate (same name, same
-    ///         `uint256` return, same `view` mutability). The backing store is
-    ///         the packed `_liqFee` — see its declaration for why the narrowing
-    ///         accepts exactly the same inputs as before.
-    function liqFee() external view returns (uint256) {
-        return _liqFee;
-    }
-
     // -----------------------------------------------------------------
     // Owner-only setters for cross-organ wiring
     // -----------------------------------------------------------------
@@ -781,7 +738,8 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
     ///         callable exactly once. The legacy `setLiqQueue` / `setDebtAuction`
     ///         / `setBadDebtSink` / `setTransmuterAssign` / `setPositionView`
     ///         / `setFeeExtractor` / `setProtocolFeeRecipient` setters were
-    ///         deleted.
+    ///         deleted. The `protocolFeeRecipient_` argument went with the
+    ///         protocol fee (owner ruling 2026-10-04).
     /// @dev    Args alphabetical. All OPTIONAL — LE supports many partial
     ///         test graphs. NOTE: `setCollateralToken` (per-asset onboarding)
     ///         stays as a separate owner setter.
@@ -791,7 +749,6 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
         address feeExtractor_,
         address liqQueue_,
         address positionView_,
-        address protocolFeeRecipient_,
         address transmuterAssign_
     ) external onlyOwner {
         if (_initialized) revert AlreadyInitialized();
@@ -819,10 +776,6 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
         address prevExt = address(feeExtractor);
         feeExtractor = ICollateralFeeExtractor(feeExtractor_);
         emit FeeExtractorUpdated(prevExt, feeExtractor_);
-
-        address prevRecipient = protocolFeeRecipient;
-        protocolFeeRecipient = protocolFeeRecipient_;
-        emit ProtocolFeeRecipientUpdated(prevRecipient, protocolFeeRecipient_);
 
         _initialized = true;
         emit Initialized(msg.sender);
@@ -971,18 +924,12 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
     // -----------------------------------------------------------------
 
     /// @inheritdoc MembraneAccessControl
-    /// @dev Three timelocked fields:
-    ///      - `le.liq_fee`            (uint256, ≤ 5e16)
+    /// @dev Two timelocked fields (`le.liq_fee` removed with the protocol
+    ///      fee, owner ruling 2026-10-04 — it now reverts `UnknownConfigField`):
     ///      - `le.liquidation_delay`  (uint256, > 0)
     ///      - `le.credit_denom`       (bytes32)
     function _applyConfigChange(bytes32 fieldId, bytes memory newValue) internal override {
-        if (fieldId == bytes32("le.liq_fee")) {
-            uint256 v = abi.decode(newValue, (uint256));
-            if (v > MAX_LIQ_FEE_LE) revert LiqFeeAboveCap(v, MAX_LIQ_FEE_LE);
-            uint256 prev = _liqFee;
-            _liqFee = uint96(v); // cap-checked above; MAX_LIQ_FEE_LE << 2^96
-            emit LiqFeeUpdated(prev, v);
-        } else if (fieldId == bytes32("le.liquidation_delay")) {
+        if (fieldId == bytes32("le.liquidation_delay")) {
             uint256 v = abi.decode(newValue, (uint256));
             if (v == 0) revert LiquidationDelayZero();
             // PROPOSAL D14: new upper bound so the packed uint64 cannot truncate.
@@ -1020,12 +967,12 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
 
     /// @notice Public view of the chosen `apply_fee_cap` (qnt:140-151)
     ///         result for unit testing.
-    function applyFeeCap(uint256 callerFee, uint256 protocolFee, uint256 repayValue, uint256 collateralValue)
+    function applyFeeCap(uint256 callerFee, uint256 repayValue, uint256 collateralValue)
         external
         pure
-        returns (uint256, uint256)
+        returns (uint256)
     {
-        return _applyFeeCap(callerFee, protocolFee, repayValue, collateralValue);
+        return _applyFeeCap(callerFee, repayValue, collateralValue);
     }
 
     /// @notice Public view of the qnt:129 `immediate_threshold` helper.
@@ -1775,10 +1722,11 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
     /// @dev Applies the aggregate fee cap (qnt:140-151), expands per-asset
     ///      fee splits in COLLATERAL UNITS (qnt:334-350 build_fee_lists),
     ///      then PULLS the fee tokens from the position's lockbox and
-    ///      pushes them to caller / protocol.
+    ///      pushes them to the caller.
     /// @dev REMEDIATION (LE-D-06): `callerRate = max(0, currentLtv -
-    ///      avgMaxLtv)` per Rust `liquidations.rs:134-138`. The `protocol
-    ///      rate` remains the static `liqFee` config.
+    ///      avgMaxLtv)` per Rust `liquidations.rs:134-138`. PORT-ONLY (owner
+    ///      ruling 2026-10-04): there is NO protocol leg — Rust's static
+    ///      `liq_fee` protocol rate is removed.
     function _step9_feeTransfer(LiquidationPropagation memory p) internal returns (LiquidationPropagation memory) {
         // [STEP 1: compute aggregate values (qnt:329-330).
         //          repayValue is in (DECIMAL × debt) units;
@@ -1805,37 +1753,11 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
         if (repayValue > collateralValue) repayValue = collateralValue;
         // [/STEP 1]
 
-        // [STEP 2: derive caller + protocol rates.
-        //          PORT-ONLY (owner-ruled 2026-08-12/14; supersedes LE-D-06's
-        //          Rust-parity formula `currentLtv - avgMaxLtv`, rs:134-138):
-        //          the caller fee is a Dutch-auction ramp measured from the
-        //          LTV at which the position became LIQUIDATABLE — the
-        //          immediate threshold in delayed mode, avgMaxLtv in instant
-        //          mode — normalised by current LTV (Euler-v1 shape, bounded
-        //          at 100%) and hard-capped at FEE_RAMP_CAP. Measuring from
-        //          avgMaxLtv would let the delay window mint a hidden base
-        //          rate of `window×maxLtv` on every BrokeWindow fire.
-        //          A gas stipend (credit value, basefee-linear) rides on top
-        //          as an equivalent rate so the fee-cap machinery sees the
-        //          true total. protocolRate = static liqFee.]
-        uint256 refLtv = p.instantMode
-            ? p.avgMaxLtv
-            : _immediateThreshold(p.avgMaxLtv, p.avgMaxThresholdToDelay);
-        uint256 callerRate = 0;
-        if (p.currentLtv > refLtv) {
-            callerRate = MembraneMath.mulRatio(
-                p.currentLtv - refLtv, MembraneConstants.DECIMAL_FRACTIONAL, p.currentLtv
-            );
-            if (callerRate > FEE_RAMP_CAP) callerRate = FEE_RAMP_CAP;
-        }
-        uint256 stipend = _gasStipendValue();
-        if (stipend != 0 && repayValue != 0) {
-            callerRate += MembraneMath.mulRatio(stipend, MembraneConstants.DECIMAL_FRACTIONAL, repayValue);
-        }
-        uint256 protocolRate = _liqFee;
-
+        // [STEP 2: derive the caller rate (`_callerRate`), then apply the
+        //          aggregate fee cap. No protocol rate (owner 2026-10-04).]
+        uint256 callerRate = _callerRate(p, repayValue);
         uint256 requestedCallerRate = callerRate;
-        (callerRate, protocolRate) = _applyFeeCap(callerRate, protocolRate, repayValue, collateralValue);
+        callerRate = _applyFeeCap(callerRate, repayValue, collateralValue);
         if (callerRate != requestedCallerRate) {
             emit FeeCapHit(p.positionId, requestedCallerRate, callerRate);
         }
@@ -1857,17 +1779,10 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
         uint256 n = p.collateralAssets.length;
         bytes32[] memory callerDenoms = new bytes32[](n);
         uint256[] memory callerAmts = new uint256[](n);
-        bytes32[] memory protoDenoms = new bytes32[](n);
-        uint256[] memory protoAmts = new uint256[](n);
         uint256 callerCount;
-        uint256 protoCount;
         ICollateralFeeExtractor ext = feeExtractor;
-        // Protocol fees → protocolFeeRecipient (falls back to this engine if
-        // unset; admin sweeps via the legacy escape hatch).
-        address dest = protocolFeeRecipient == address(0) ? address(this) : protocolFeeRecipient;
         for (uint256 i = 0; i < n; i++) {
             uint256 callerAmt = _feeAmountForAsset(p, i, callerRate, repayValue);
-            uint256 protoAmt = _feeAmountForAsset(p, i, protocolRate, repayValue);
 
             // SETTLEMENT. When the extractor is unset the loop is
             // accounting-only (Phase C / unit tests) — tuples and debits are
@@ -1883,53 +1798,21 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
                     }
                     emit CallerFeePaid(p.positionId, p.caller, p.collateralAssets[i], callerAmt);
                 }
-                if (protoAmt > 0) {
-                    if (ext.pullFee(p.positionId, p.positionOwner, p.collateralAssets[i], protoAmt, dest)) {
-                        // Freeze discovered on the SECOND leg (the caller leg
-                        // above, if any, already moved — record and debit it),
-                        // then mask the asset.
-                        if (callerAmt > 0) {
-                            callerDenoms[callerCount] = p.collateralAssets[i];
-                            callerAmts[callerCount] = callerAmt;
-                            callerCount++;
-                            p.collateralAmounts[i] = callerAmt >= p.collateralAmounts[i]
-                                ? 0
-                                : p.collateralAmounts[i] - callerAmt;
-                        }
-                        p.frozenSkip[i] = true;
-                        emit FrozenAssetSkipped(p.positionId, p.collateralAssets[i]);
-                        continue;
-                    }
-                    emit ProtocolFeePaid(p.positionId, dest, p.collateralAssets[i], protoAmt);
-                }
             }
 
             if (callerAmt > 0) {
                 callerDenoms[callerCount] = p.collateralAssets[i];
                 callerAmts[callerCount] = callerAmt;
                 callerCount++;
-            }
-            if (protoAmt > 0) {
-                protoDenoms[protoCount] = p.collateralAssets[i];
-                protoAmts[protoCount] = protoAmt;
-                protoCount++;
-            }
-            // REMEDIATION (M1-LE-2): debit the in-memory snapshot by the fees
-            // Step 9 physically pulled above. Without this, Step 4 reads the
-            // PRE-FEE `collateralAmounts[i]` and tries to pull a quantity the
-            // lockbox no longer holds → revert on every liquidation where
-            // `callerAmt + protoAmt > 0`.
-            uint256 totalFee = callerAmt + protoAmt;
-            if (totalFee > 0) {
-                // Bounded subtraction: `_feeAmountForAsset` returns 0 when
-                // a single leg would exceed `posAmount = p.collateralAmounts[i]`,
-                // but the SUM of both legs (caller + protocol) can still
-                // exceed `posAmount` even when each leg individually is
-                // below it. We clamp the SUM so Step 4 reads a
-                // non-negative remaining amount.
-                p.collateralAmounts[i] = totalFee >= p.collateralAmounts[i]
+                // REMEDIATION (M1-LE-2): debit the in-memory snapshot by the
+                // fee Step 9 physically pulled above. Without this, Step 4
+                // reads the PRE-FEE `collateralAmounts[i]` and tries to pull
+                // a quantity the lockbox no longer holds. Bounded subtraction
+                // (defensive: `_feeAmountForAsset` already returns 0 when the
+                // fee would reach `posAmount`).
+                p.collateralAmounts[i] = callerAmt >= p.collateralAmounts[i]
                     ? 0
-                    : p.collateralAmounts[i] - totalFee;
+                    : p.collateralAmounts[i] - callerAmt;
             }
         }
         // Trim.
@@ -1939,16 +1822,8 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
             cd[i] = callerDenoms[i];
             ca[i] = callerAmts[i];
         }
-        bytes32[] memory pd = new bytes32[](protoCount);
-        uint256[] memory pa = new uint256[](protoCount);
-        for (uint256 i = 0; i < protoCount; i++) {
-            pd[i] = protoDenoms[i];
-            pa[i] = protoAmts[i];
-        }
         p.callerFeeDenoms = cd;
         p.callerFeeAmounts = ca;
-        p.protocolFeeDenoms = pd;
-        p.protocolFeeAmounts = pa;
         // [/STEP 3+4]
 
         return p;
@@ -2556,22 +2431,57 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
             + MembraneMath.mulRatio(avgMaxThresholdToDelay, avgMaxLtv, MembraneConstants.DECIMAL_FRACTIONAL);
     }
 
-    /// @notice qnt:140-151 apply_fee_cap. Returns (callerRate, protocolRate)
-    ///         capped if `(callerFee + protocolFee) * repayValue > collateralValue`.
-    function _applyFeeCap(uint256 callerFee, uint256 protocolFee, uint256 repayValue, uint256 collateralValue)
+    /// @notice Step 9's caller (keeper) rate for a fee base `repayValue`
+    ///         (credit-VALUE, already capped at collateral value), BEFORE the
+    ///         aggregate cap. Factored out of Step 9 so any gate that must
+    ///         mirror the fee Step 9 will charge reuses this exact formula
+    ///         (N13: a gate that mirrors a path uses its formula).
+    /// @dev    PORT-ONLY (owner-ruled 2026-08-12/14; supersedes LE-D-06's
+    ///         Rust-parity formula `currentLtv - avgMaxLtv`, rs:134-138): a
+    ///         Dutch-auction ramp measured from the LTV at which the position
+    ///         became LIQUIDATABLE — the immediate threshold in delayed mode,
+    ///         avgMaxLtv in instant mode — normalised by current LTV (Euler-v1
+    ///         shape, bounded at 100%) and hard-capped at FEE_RAMP_CAP.
+    ///         Measuring from avgMaxLtv would let the delay window mint a hidden
+    ///         base rate of `window×maxLtv` on every BrokeWindow fire. A gas
+    ///         stipend (credit value, basefee-linear) rides on top as an
+    ///         equivalent rate so the fee-cap machinery sees the true total.
+    function _callerRate(LiquidationPropagation memory p, uint256 repayValue)
+        internal
+        view
+        returns (uint256 callerRate)
+    {
+        uint256 refLtv = p.instantMode
+            ? p.avgMaxLtv
+            : _immediateThreshold(p.avgMaxLtv, p.avgMaxThresholdToDelay);
+        if (p.currentLtv > refLtv) {
+            callerRate = MembraneMath.mulRatio(
+                p.currentLtv - refLtv, MembraneConstants.DECIMAL_FRACTIONAL, p.currentLtv
+            );
+            if (callerRate > FEE_RAMP_CAP) callerRate = FEE_RAMP_CAP;
+        }
+        uint256 stipend = _gasStipendValue();
+        if (stipend != 0 && repayValue != 0) {
+            callerRate += MembraneMath.mulRatio(stipend, MembraneConstants.DECIMAL_FRACTIONAL, repayValue);
+        }
+    }
+
+    /// @notice qnt:140-151 apply_fee_cap, caller leg only (the protocol leg
+    ///         was removed 2026-10-04). Returns the caller rate, capped if
+    ///         `callerFee * repayValue > collateralValue`.
+    function _applyFeeCap(uint256 callerFee, uint256 repayValue, uint256 collateralValue)
         internal
         pure
-        returns (uint256, uint256)
+        returns (uint256)
     {
-        uint256 totalRate = callerFee + protocolFee;
-        uint256 totalEst = MembraneMath.mulRatio(totalRate, repayValue, MembraneConstants.DECIMAL_FRACTIONAL);
+        uint256 totalEst = MembraneMath.mulRatio(callerFee, repayValue, MembraneConstants.DECIMAL_FRACTIONAL);
         if (totalEst > collateralValue && repayValue > 0) {
             // qnt:146 maxRate = collateralValue / repayValue (in decimal units).
             uint256 maxRate = MembraneMath.mulRatio(collateralValue, MembraneConstants.DECIMAL_FRACTIONAL, repayValue);
             uint256 capped = ONE_PERCENT_RAW <= maxRate ? ONE_PERCENT_RAW : maxRate;
-            return (capped, 0);
+            return capped;
         }
-        return (callerFee, protocolFee);
+        return callerFee;
     }
 
     /// @notice qnt:313-321 fee_amount_for_asset, in COLLATERAL units.
@@ -2750,8 +2660,9 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
         return keccak256(abi.encode(owner_, positionId));
     }
 
-    /// @notice Admin escape hatch — when `protocolFeeRecipient` is unset,
-    ///         protocol fees pool here; admin sweeps to RevDist/Governance.
+    /// @notice Admin escape hatch — sweeps tokens stranded on the engine (e.g.
+    ///         a LiqQueue collateral residue refund, which is paid to the
+    ///         engine as the queue's caller).
     function sweep(IERC20 token, address to, uint256 amount) external onlyOwner nonReentrant {
         if (to == address(0)) revert ZeroAddress();
         token.safeTransfer(to, amount);

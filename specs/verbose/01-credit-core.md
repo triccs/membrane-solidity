@@ -59,8 +59,9 @@ boundary for the PORT-ONLY custody subsystem (`specs/FROZEN_COLLATERAL.md`).
   fixed-point. Rate fields are DECIMAL_FRACTIONAL per year.
 - `MembraneConstants` (see `lib/Constants.sol`):
   - `DECIMAL_FRACTIONAL = 1e18`
-  - `MAX_LIQ_FEE = 1e17` (10%; `LiquidationEngine` further restricts to
-    `MAX_LIQ_FEE_LE = 5e16` (5%) — see `LiquidationEngine.sol:256`).
+  - `MAX_LIQ_FEE = 1e17` (10%). [Unused since 2026-10-04: the port has no
+    protocol liquidation fee (owner ruling); kept as the Quint mirror of
+    `access_control.qnt:55`. `MAX_LIQ_FEE_LE` was deleted with it.]
   - `MAX_AFFILIATE_FEE`, `MAX_INTEREST_RATE_BPS` (the hard rate cap
     consumed by the rate engine),
     `MAX_DAILY_BORROW_PCT`, `MAX_LTV_HARD_CAP = 9e17` (90%),
@@ -176,7 +177,7 @@ BORROWING position is always custody-isolated. Consumed only by
 | ~~`repayPropagation`~~ | ~~`LiquidationPropagation`~~ | — | **REMOVED by PROPOSAL D2** (owner-ruled 2026-09-20, MERGED on `merge/gas-behavioral`). It was a WRITE-ONLY snapshot: set at the top of `liquidate` and cleared at the end, 5 storage slots per liquidation, and no contract, lens, script or test ever read the auto-getter. The public getter `repayPropagation()` therefore disappears from the ABI (the membrane-app ABI file lists it, with no functional use). The cascade is synchronous on EVM (Translation Rule 4), so `active` was never observable as `true` from outside the call frame; the target owner / position id / caller are already carried by the `liquidationEngine.liquidate(positionId, positionOwner, msg.sender)` arguments and the `PositionLiquidated` event. **PORT DIVERGENCE (ruling landed 2026-09-20; two-repo Quint follow-up open):** `cdp.qnt:144-156` still models `liquidation_propagation`. |
 | `collateralRateAssurance` | `mapping(bytes32 ⇒ uint256)` | empty | Cdp.sol:213. Per-asset accounting used by rate-assurance invariants. |
 | `affiliateFeeMax` | `uint256` | constructor | Cdp.sol:217. ≤ `MAX_AFFILIATE_FEE`. |
-| `liqFee` | `uint256` | constructor | Cdp.sol:220. ≤ `MAX_LIQ_FEE`. |
+| ~~`liqFee`~~ | — | — | **[removed 2026-10-04, owner ruling, PORT-ONLY]** The protocol liquidation fee is gone; the `ConstructorParams.liqFee` field and the `cdp.liq_fee` config field went with it (the latter now reverts `UnknownConfigField`). It was never read on the fee path. |
 | `liquidationStatLimit` | `uint256` | constructor | Cdp.sol:223. Ring-buffer cap. |
 | `liquidationStatsLength` | `uint256` | `0` | Cdp.sol:227. Ring-buffered counter (Parity M-9). |
 | `debtMinimum` | `uint256` | constructor | Cdp.sol:230. Minimum non-zero per-position debt. |
@@ -257,8 +258,8 @@ Participates in invariants: `inv_debt_under_cap`,
 ### 1.3 `LiquidationEngine`
 
 Constants: `DEFAULT_LIQUIDATION_DELAY_S = 28800` (LiquidationEngine.sol:248),
-`MAX_LIQ_FEE_LE = 5e16` (l.256,
-stricter than the protocol-wide cap), `ONE_PERCENT_RAW = 1e16` (l.259),
+`ONE_PERCENT_RAW = 1e16` (`MAX_LIQ_FEE_LE` was deleted 2026-10-04 with the
+protocol fee),
 `MAX_SELL_WALL_SPREAD = 9e17` (l.262).
 
 PORT-ONLY caller-fee-ramp + gas constants (liquidation fee + modes rework,
@@ -279,8 +280,8 @@ Rust analogue.
 | `collateralToken` | `mapping(bytes32 ⇒ IERC20)` | empty | Per-asset ERC20. Create-once via `setCollateralToken` (`CollateralTokenAlreadyWired`, AAW-R3). |
 | `ltvDiscoContract` | `address` | `0` | PORT-ONLY (autonomous adapter-wiring, AAW-R3; `LiquidationEngine.sol:412`). The wired LtvDisco identity — the ONLY non-owner allowed to `setCollateralToken` (STEP BA-7 self-wire). Owner-set via `setLtvDiscoContract` (`onlyOwner`, launch-window only — dies at renounce). See `specs/AUTONOMOUS_COLLATERAL.md` §12. |
 | `feeExtractor` | `ICollateralFeeExtractor` | `0` | LE-D-01: pulls fee tokens from lockbox. |
-| `protocolFeeRecipient` | `address` | `0` | LE-D-01; falls back to `this` then admin sweeps.  **PROPOSAL D14** (owner-ruled 2026-09-20, MERGED on `merge/gas-behavioral`): shares this slot with `_liquidationDelay` (`uint64`). |
-| `liqFee` | `uint256` | constructor | DECIMAL_FRACTIONAL; ≤ `MAX_LIQ_FEE_LE`. |
+| ~~`protocolFeeRecipient`~~ | — | — | **[removed 2026-10-04, owner ruling, PORT-ONLY]** with the protocol fee; `initialize` lost its `protocolFeeRecipient_` argument (now 6 args). `_liquidationDelay` (`uint64`) now packs into `cdtToken`'s slot. |
+| ~~`liqFee`~~ | — | — | **[removed 2026-10-04, owner ruling, PORT-ONLY]** "The protocol liqFee is 0 and always will be." Constructor is now `(owner, governance, liquidationDelay, creditDenom)`; `le.liq_fee` reverts `UnknownConfigField`. |
 | `liqDebtMinimum` | `uint256` | `DEBT_MINIMUM = 100e18` | F1: engine mirror of `Cdp.debtMinimum` (credit-value units) flooring the partial repay target in `_getRepayQuantities`. 0 = no floor. Constructor seeds `MembraneDeploymentDefaults.DEBT_MINIMUM = 100e18` (LiquidationEngine.sol:574, unchanged for test compatibility); `DeployFullSystem` overrides to `2000e18` post-deploy (`setLiqDebtMinimum`, script:347). The effective chunk floor is `max(liqDebtMinimum, CHUNK_GAS_MULT × gasStipend)` (see `_getRepayQuantities`). PORT-ONLY gas-indexing (rulings 2026-08-12..14). `setLiqDebtMinimum`.  **PROPOSAL D14** (owner-ruled 2026-09-20, MERGED on `merge/gas-behavioral`): stored as `uint96 _liqDebtMinimum` packed beside `positionView`, behind an ABI-identical `liqDebtMinimum()` getter. `setLiqDebtMinimum` gains a NEW upper bound at `type(uint96).max` (~7.9e28) and reverts `ConfigValueAboveCap(value, cap)` above it — before D14 the setter accepted any `uint256`. |
 | `residualDustValue` | `uint256` | `0` | F1: post-cascade dust threshold; a position whose remaining collateral value ≤ this is treated as fully liquidated (closed + uncovered debt → bad debt). Wires LE-D-12's "$1 residual". `setResidualDustValue`.  **PROPOSAL D14** (owner-ruled 2026-09-20, MERGED on `merge/gas-behavioral`): stored as `uint96 _residualDustValue` packed beside `liqQueue`, behind an ABI-identical `residualDustValue()` getter. `setResidualDustValue` gains the same NEW `type(uint96).max` bound and `ConfigValueAboveCap` revert. |
 | `_lastResult` | `LiquidationResult` | empty | F1: per-call settlement result (remaining per-asset collateral, `debtRepaid`, `fullyLiquidated`, `valid`) read by CDP after `liquidate()` returns via `lastLiquidationResult()`. `valid=false` on early-exit.  **PROPOSAL D3** (owner-ruled 2026-09-20, MERGED on `merge/gas-behavioral`): the struct is gone; the record lives in EIP-1153 TRANSIENT storage as `_lrPositionId / _lrOwner / _lrDebtRepaid / _lrFullyLiquidated / _lrValid / _lrTimerOnly / _lrRemLen` plus the two element arrays at the keccak-derived bases `_LR_DENOM_BASE` / `_LR_AMOUNT_BASE`. `lastLiquidationResult()`'s 8-tuple signature and its in-transaction values are UNCHANGED, and the CDP readback (`Cdp.sol:2122`, same transaction) is unaffected. Observable change: read in a LATER transaction the getter now returns the empty tuple (`valid == false`) instead of the last liquidation's record. Removing the 6 persistent slots shifts every engine storage variable declared after it down by six (`liqQueue` 10→4 … `lastLiquidationTimestampForAsset` 23→17); no proxy or upgrade path exists. |
@@ -1355,8 +1356,8 @@ The gate is declared AHEAD of `nonReentrant` so a static probe
 `setLiqQueue`, `setDebtAuction`, `setBadDebtSink`,
 `setTransmuterAssign`, `setPositionView`, `setFeeExtractor`,
 `setCollateralToken`, `setProtocolFeeRecipient`, `setLtvDiscoContract`. Plus
-`_applyConfigChange` for `le.liq_fee` (≤ `MAX_LIQ_FEE_LE`),
-`le.liquidation_delay` (> 0), `le.credit_denom` (`bytes32`).
+`_applyConfigChange` for `le.liquidation_delay` (> 0), `le.credit_denom`
+(`bytes32`). (`le.liq_fee` removed 2026-10-04 with the protocol fee.)
 
 **PORT-ONLY autonomous adapter-wiring (AAW-R3).**
 `setCollateralToken(asset, token)` (`LiquidationEngine.sol:660`) is NO LONGER
@@ -1370,8 +1371,9 @@ STEP BA-7 self-wire identity (event `LtvDiscoContractUpdated`). See
 #### 2.C.3 `sweep(IERC20 token, address to, uint256 amount)`
 
 (LiquidationEngine.sol:1305-1308.) `onlyOwner`, `nonReentrant`.
-Admin escape hatch for protocol fees pooled in the engine when
-`protocolFeeRecipient == 0`.
+Admin escape hatch for tokens stranded on the engine (e.g. a LiqQueue
+collateral residue refund, paid to the engine as the queue's caller). The
+protocol-fee pooling it used to serve is gone (2026-10-04).
 
 ### 2.D `LiqQueue`
 
@@ -2049,7 +2051,7 @@ clone recycling".
 | `inv_max_positions_per_user` | `forall u: count(userPositionIds[u]) ≤ MAX_POSITIONS_AMOUNT` | `deposit` rejects new id when count == max | ghost | log (write-site enforced) |
 | `inv_affiliate_limit` | `forall pid: |_affiliations[pid]| ≤ AFFILIATE_LIMIT_PER_POS` | `setAffiliate` rejects on cap | ghost | log |
 | `inv_affiliate_fees_capped` | `forall a in _affiliations: a.fee ≤ affiliateFeeMax` | `setAffiliate` rejects if fee > max | ghost | log |
-| `inv_liq_fee_capped` | `liqFee ≤ MAX_LIQ_FEE` (= 5e16 in invariants library) | constructor + `_applyConfigChange("cdp.liq_fee")` | cheap | revert |
+| `inv_liq_fee_capped` | `liqFee ≤ MAX_LIQ_FEE` (= 5e16 in invariants library) | **[trivial since 2026-10-04]** the port feeds `liq_fee = 0` (protocol fee removed); the predicate stays as the Quint mirror | cheap | revert |
 | `inv_max_ltv_capped` | `forall sc in supplyCaps: collateral.currentMaxLTV(sc.asset_denom) ≤ MAX_LTV_HARD_CAP` — this library's local `MAX_LTV_HARD_CAP` alias is bound to `MembraneConstants.NO_DELAY_LTV_HARD_CAP` (96e16, the absolute ceiling every asset must satisfy, owner-ruled 2026-09-19), NOT the 90% default; the tighter per-asset bound (`≤` the listing's own `max_ltv_cap`) is enforced by `Collateral.currentMaxLTV` itself | governance of `Collateral`; bound to `MembraneConstants.NO_DELAY_LTV_HARD_CAP` (`CdpInvariants.sol:74`) | expensive | revert |
 | `inv_position_debt_at_minimum_or_zero` | `forall p: totalDebt(p) == 0 ∨ totalDebt(p) ≥ debtMinimum` | enforced by `repay`, `increaseDebt`, `closePosition` | structural | no-op |
 | `inv_supply_caps_respected` | `forall sc: toCanonical(sc.current, decimals) ≤ sc.cap` (when cap is absolute) | `_enforceSupplyCap` on every increment (canonical 18-dec units) | expensive | circuit-breaker |
@@ -2089,10 +2091,10 @@ the integrated interest that was booked.
 | `inv_outcome_well_formed` | `finalized ⇒ totalDebt > 0 ∨ totalCollateral > 0` (stub `|| true` in current code) | cheap | revert (effectively log) |
 | `inv_timer_window_wellformed` | `windowStart ≤ windowEnd` | cheap | revert |
 | ~~`inv_stats_capped`~~ | ~~`_stats.length ≤ LIQUIDATION_STATS_CAP (500)`~~ | — | — | *(PROPOSAL D1: DELETED. `_stats` is gone, so there was no live length to feed the predicate; the Foundry `invariant_stats_capped`, the library function `LiquidationEngineInvariants.inv_stats_capped` and its `Config.stats_cap` field are all removed. Quint still models it — PORT-ONLY divergence pending the D1 ruling.)* |
-| `inv_liq_fee_capped` | `liqFee ≤ MAX_LIQ_FEE_LE (5e16)` | cheap | revert |
+| `inv_liq_fee_capped` | `liqFee ≤ 5e16` — **[trivial since 2026-10-04]** `liq_fee` is fed as 0 (protocol fee removed); Quint mirror only | cheap | revert |
 | `inv_liquidation_delay_positive` | `liquidationDelay > 0` | cheap | revert |
 | `inv_owner_governance_distinct` | `owner ≠ governance` | cheap | revert |
-| `inv_fee_cap_safety` | `liqFee ≤ MAX_LIQ_FEE_LE` (alias of above) | cheap | revert |
+| `inv_fee_cap_safety` | `liqFee ≤ 5e16` (alias of above; trivial since 2026-10-04) | cheap | revert |
 | `inv_chain_complete_structural` | every entry to `liquidate` reaches Step 8 (timer-only path included) | structural | no-op |
 | `inv_no_unilateral_capital_loss_path_LE` | composite | cheap | revert |
 
@@ -2415,7 +2417,9 @@ This supersedes LE-D-06's Rust-parity formula (`currentLtv − avgMaxLtv`, Rust
      STIPEND_REF_BASEFEE ≠ 0 ∧ repayValue ≠ 0`,
      `callerRate += mulRatio(stipend, 1e18, repayValue)` (credit value, no
      oracle; 0 at basefee 0 so tests/anvil are unaffected).
-  2. `protocolRate = liqFee`.
+  2. ~~`protocolRate = liqFee`~~ — removed 2026-10-04 (owner ruling,
+     PORT-ONLY): there is no protocol leg. Steps 1 + the stipend are
+     `_callerRate(p, repayValue)`.
   3. `repayValue = mulRatio(creditPrice, p.repayTarget, 1e18)` — F1 threads
      `repayTarget` (the FULL debt at insolvency, `baa080a`) through the fee
      base, not raw `totalDebt`.
@@ -2435,23 +2439,20 @@ This supersedes LE-D-06's Rust-parity formula (`currentLtv − avgMaxLtv`, Rust
      it to 300 (`test_SeizeAll_TargetsFullDebt_MaximizesRecovery`, retuned;
      `test_InsolvencyFees_NeverExceedSeizableCollateral`, new N1 class
      detector sweeping 4 insolvent LTV bands).
-  5. Apply `_applyFeeCap(callerRate, protocolRate, repayValue,
+  5. Apply `_applyFeeCap(callerRate, repayValue,
      collateralValue)` (using the now-capped `repayValue`): when
-     `(callerRate + protocolRate) * repayValue > collateralValue`,
-     collapse to `(min(1%, collateralValue/repayValue), 0)` (qnt:140-151).
+     `callerRate * repayValue > collateralValue`, collapse to
+     `min(1%, collateralValue/repayValue)` (qnt:140-151, caller leg only).
   6. For each asset i:
      - `callerAmt = _feeAmountForAsset(p, i, callerRate, repayValue)`
        (collateral-units, qnt:313-321 / LE-D-08).
-     - `protoAmt = _feeAmountForAsset(p, i, protocolRate, repayValue)`.
-     - **Debit `p.collateralAmounts[i]` by `callerAmt + protoAmt`**
-       (M1-LE-2). Clamp to zero on overflow.
+     - **Debit `p.collateralAmounts[i]` by `callerAmt`** (M1-LE-2). Clamp
+       to zero on overflow.
   7. Settlement loop: for each non-zero leg call
      `feeExtractor.pullFee(pid, owner, asset, amount, recipient)`
-     with `recipient = p.caller` for caller fees and
-     `recipient = protocolFeeRecipient || address(this)` for protocol
-     fees.
-- **Events:** `FeeCapHit` (if cap clamped), `CallerFeePaid`,
-  `ProtocolFeePaid`.
+     with `recipient = p.caller`.
+- **Events:** `FeeCapHit` (if cap clamped), `CallerFeePaid`.
+  (`ProtocolFeePaid` removed 2026-10-04.)
 
 ### Step 3 — LqQueueTransfer
 
@@ -3017,9 +3018,9 @@ Apalache) must prove. ID `V-ORG-N` where `ORG` ∈ {C, D, LE, LQ, X} and
 | V-CDP-RA | `_assertCollateralRateAlignment()` reverts the current transaction on rate-assurance breach. REMEDIATION (Stream 3.D revert): no persistent freeze flag; the assertion bubbles up directly to the caller and the next call is clean. | `_assertCollateralRateAlignment` | structural |
 | V-LE-01 | `liquidate(pid, owner)` always reaches Step 8 (terminal) or reverts | `liquidate` | structural |
 | V-LE-02 | If Step 2 returns `earlyExit = true`, only Step 8 runs after (no fee transfer, no queue, no debt update) | `liquidate` | structural |
-| V-LE-03 | `_applyFeeCap(c, p, r, v)` returns `(c', p')` with `(c' + p') * r ≤ v` whenever `r > 0` | `_applyFeeCap` | arithmetic (Lean `LiqFeeCap.liq_fee_cap_safe`) |
+| V-LE-03 | `_applyFeeCap(c, r, v)` returns `c'` with `c' * r ≤ v` whenever `r > 0` (caller leg only since 2026-10-04; the Lean theorem's `protoFee` argument is 0) | `_applyFeeCap` | arithmetic (Lean `LiqFeeCap.liq_fee_cap_safe`) |
 | V-LE-04 | `_feeAmountForAsset(p, i, rate, repayValue)` returns 0 when the computed `feeColl >= p.collateralAmounts[i]`; otherwise returns `feeColl` strictly less than `posAmount`. NOT a clamp — the leg is fully dropped on overflow (matches Rust `reply.rs:411-417`). | `_feeAmountForAsset` | arithmetic |
-| V-LE-05 | Step 9 debits `p.collateralAmounts[i]` by `callerAmt + protoAmt` (clamped to zero) before Step 3 reads it | `_step9_feeTransfer` | structural (M1-LE-2) |
+| V-LE-05 | Step 9 debits `p.collateralAmounts[i]` by `callerAmt` (clamped to zero) before Step 3 reads it | `_step9_feeTransfer` | structural (M1-LE-2) |
 | V-LE-06 | Step 3's `pullFee(..., recipient=address(liqQueue))` transfers exactly the (post-fee) `collateralAmounts[i]` | `_step3_lqQueueTransfer` | structural |
 | V-LE-07 | `maxAmount = mulRatio(collAmount, cAssetPrices[i], creditPrice)` in Step 4 (CDT-equivalent) | `_step4_lqQueue` | arithmetic |
 | V-LE-08 | Step 4 early-exits when `p.totalRepaid >= p.totalDebt` | `_step4_lqQueue` | trivial |
@@ -3028,7 +3029,7 @@ Apalache) must prove. ID `V-ORG-N` where `ORG` ∈ {C, D, LE, LQ, X} and
 | V-LE-11 | Step 7's `badDebt = max(0, totalDebt − totalRepaid)` is recorded via `badDebtSink.recordPendingBadDebt` | `_step7_claimUpdate` | trivial |
 | V-LE-12 | `_appendStat` ring-buffers at `LIQUIDATION_STATS_CAP (500)` | `_appendStat` | trivial |
 | V-LE-13 | `_step1_debtAccrue` reverts `CreditPriceZero` when `td > 0 ∧ cp == 0` | `_step1_debtAccrue` | trivial |
-| V-LE-14 | `liqFee ≤ MAX_LIQ_FEE_LE (5e16)` at every state | constructor, `_applyConfigChange("le.liq_fee")` | trivial |
+| V-LE-14 | [deprecated 2026-10-04 — protocol fee removed] ~~`liqFee ≤ MAX_LIQ_FEE_LE (5e16)` at every state~~ | — | — |
 | V-LE-15 | `liquidationDelay > 0` at every state | constructor, `_applyConfigChange("le.liquidation_delay")` | trivial |
 | V-LE-16 | `_timerKey(owner, pid)` is injective on `(owner, pid)` | `_timerKey` | trivial (keccak collision-resistance) |
 | V-LE-17 | Only one in-flight liquidation per position (Step 2 reverts `TimerActive`) | `_step2_collateralAssess` | structural |

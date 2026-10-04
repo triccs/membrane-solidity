@@ -208,7 +208,6 @@ contract RevenueDistributionIntegrationTest is Test {
         cp.debtContract = address(debt);
         cp.systemDiscounts = address(sysd);
         cp.oracle = address(oracle);
-        cp.liqFee = 0;
         cp.affiliateFeeMax = 5e16;
         cp.debtMinimum = 1;
         cp.liquidationStatLimit = 100;

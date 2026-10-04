@@ -9,45 +9,43 @@ import {Collateral} from "../../contracts/Collateral.sol";
 import {LiqQueue} from "../../contracts/LiqQueue.sol";
 import {LiquidationEscrow} from "../../contracts/LiquidationEscrow.sol";
 import {MembraneToken} from "../../contracts/lib/Tokenfactory.sol";
-import {MembraneConstants} from "../../contracts/lib/Constants.sol";
 
-/// @title  OQ-12 — the STEP 6 monotone check locks partial liquidation out of
-///         a band BELOW 100% LTV
+/// @title  OQ-12 / R19 — the STEP 6 monotone check locks partial liquidation
+///         out of a band BELOW 100% LTV
 ///
 /// @notice `Cdp.liquidate` STEP 6 (owner-ruled 2026-09-17) reverts
 ///         `LiquidationRaisedLtv` when post-call D/C > pre-call D/C. A partial
 ///         sale repays `R(1 - d)` of debt and removes `R(1 + f)` of collateral
-///         value, where `f = ramp + liqFee (+ stipend rate)` are the Step-9 fee
-///         legs and `d` is the sale discount. The check therefore passes only if
+///         value, where `f = ramp (+ stipend rate)` is the Step-9 keeper fee
+///         (the protocol fee was removed, owner ruling 2026-10-04) and `d` is
+///         the sale discount. The check therefore passes only if
 ///
 ///             (1 - d) >= L * (1 + f)
 ///
-///         With the Euler ramp `(L - ref) / L` (LiquidationEngine STEP 2 of
-///         `_step9_feeTransfer`) that is
+///         With the Euler ramp `(L - ref) / L` (`LiquidationEngine._callerRate`)
+///         that is
 ///
-///             L <= L* = (1 + ref - d) / (2 + liqFee)
+///             L <= L* = (1 + ref - d) / 2         (no stipend)
 ///
-///         Above L* no partial sale can commit. It stays that way until the
-///         restore-to-borrow-LTV target plus fees exhausts the collateral and
-///         the engine reports a FULL close (`exists = false`, STEP 6 skipped).
-///         That upper edge is BELOW 100%: `(L - B)(1 + f) >= 1 - B`, with
-///         `B = maxLtv - BORROW_LTV_GAP`.
+///         i.e. the point where the keeper fee on the debt equals the
+///         borrower's equity. Above L* no partial sale can commit. It stays
+///         that way until the restore-to-borrow-LTV target plus the fee
+///         exhausts the collateral and the engine reports a FULL close
+///         (`exists = false`, STEP 6 skipped). That upper edge is BELOW 100%:
+///         `(L - B)(1 + f) >= 1 - B`, with `B = maxLtv - BORROW_LTV_GAP`.
 ///
 ///         Every case below runs at ZERO sale discount: the LiqQueue path seizes
 ///         collateral worth exactly the CDT it consumes at the oracle price
 ///         (`LiquidationEngine._step4_lqQueue` STEP A; the bid premium is not
-///         priced — archaeology H6). So the lockup comes from the fee legs
+///         priced — archaeology H6). So the lockup comes from the keeper fee
 ///         alone.
 ///
-///         Predicted band (Python model of the same steps, `liqFee` = 1%):
+///         Band (Python model of the same steps, confirmed here at each edge):
 ///
 ///           listing                          ref      L* (lower)   full close (upper)
-///           no-delay, maxLtv 96%             96%      97.51%       ~99.69%
-///           no-delay, maxLtv 88% (bootstrap) 88%      93.53%       ~98.44%
-///           delayed, maxLtv 86%, window 4%   89.44%   94.25%       ~98.44%
-///
-///         and with `liqFee` = 5% (the engine cap) the 96% class has NO partial
-///         window: L* = 1.96 / 2.05 = 95.6% < 96%.
+///           no-delay, maxLtv 96%             96%      98.00%       ~99.75%
+///           no-delay, maxLtv 88% (bootstrap) 88%      94.00%       ~98.55%
+///           delayed, maxLtv 86%, window 4%   89.44%   94.72%       ~98.56%
 ///
 /// @dev    REAL: `Cdp`, `Collateral`, `Debt`, `LiquidationEngine` (feeExtractor
 ///         = the Cdp, so fees and seizures are real token transfers), `LiqQueue`,
@@ -56,10 +54,12 @@ import {MembraneConstants} from "../../contracts/lib/Constants.sol";
 ///         Borrow and liquidation happen at one `block.timestamp`, so no
 ///         interest accrues and the LTV is exactly the one the price sets.
 ///
-///         Status: PINS CURRENT BEHAVIOUR pending an owner ruling on OQ-12
-///         (`docs/OQ12-MONOTONE-CHECK-LOCKUP-BAND.md`). If the ruling changes
-///         the fee schedule or STEP 6, the `_LockedOut` cases are expected to
-///         flip — that flip is the fail-first evidence for the fix.
+///         Status: PINS CURRENT BEHAVIOUR. The owner ruled 2026-10-04 that the
+///         band should take a FULL liquidation instead
+///         (`docs/OQ12-MONOTONE-CHECK-LOCKUP-BAND.md`, "Revised
+///         recommendation"). When that switch lands, every `_LockedOut` case
+///         here must flip to a full close — that flip is its fail-first
+///         evidence.
 contract MonotoneCheckLockupBandTest is RealWiringFixture {
     // ---- listings ---------------------------------------------------
     /// @dev No-delay class at the 96% cap (the launch USD collateral once its
@@ -73,7 +73,6 @@ contract MonotoneCheckLockupBandTest is RealWiringFixture {
     // ---- actors -----------------------------------------------------
     /// @dev Holds zero collateral at setUp, so its balance IS the caller fee.
     address internal constant KEEPER = address(0x4EE9);
-    address internal constant PROTO = address(0x9F0E);
     address internal constant BIDDER = address(0x5555);
 
     uint256 internal constant COLLAT = 10_000e18;
@@ -88,7 +87,7 @@ contract MonotoneCheckLockupBandTest is RealWiringFixture {
     function setUp() public override {
         super.setUp();
         // Gas stipend = STIPEND_REF_VALUE * basefee / STIPEND_REF_BASEFEE. Pin
-        // basefee to 0 so the fee legs are exactly ramp + liqFee.
+        // basefee to 0 so the fee is exactly the ramp.
         vm.fee(0);
         tok[USD96] = _listAsset(USD96, "USD96", 96e16, 0, 96e16);
         tok[USD88] = _listAsset(USD88, "USD88", 88e16, 0, 96e16);
@@ -97,85 +96,62 @@ contract MonotoneCheckLockupBandTest is RealWiringFixture {
     }
 
     // =================================================================
-    // 1. The case named in OQ-12: no-delay, maxLtv 96%, liqFee 1%
+    // 1. No-delay, maxLtv 96% — the case named in OQ-12
     // =================================================================
 
-    /// @notice L = 97.8% > L* = 97.51%. Fee legs f = (97.8 - 96)/97.8 + 1%
-    ///         = 2.84%, and L(1 + f) = 1.0058 > 1: a zero-discount partial sale
-    ///         would leave the position at ~99.2% LTV. STEP 6 refuses it and the
-    ///         whole call reverts. Position, keeper, protocol and queue depth
-    ///         are all untouched — and the next call at the same price reverts
+    /// @notice L = 98.5% > L* = 98.0%. Keeper fee (98.5 - 96)/98.5 = 2.54% of
+    ///         the repay, equity only 1/0.985 - 1 = 1.52%: a zero-discount
+    ///         partial would leave the position at a HIGHER LTV. STEP 6 refuses
+    ///         it and the whole call reverts. Position, keeper and queue depth
+    ///         are untouched — and the next call at the same price reverts
     ///         identically.
-    function test_NoDelay96_L97_8_ZeroDiscount_LockedOut() public {
-        _assertLockedOut(USD96, BORROW_96, 978e15);
+    function test_NoDelay96_L98_5_ZeroDiscount_LockedOut() public {
+        _assertLockedOut(USD96, BORROW_96, 985e15);
     }
 
-    /// @notice Control for the case above, same harness: L = 97.0% < L*.
-    ///         f = (97.0 - 96)/97.0 + 1% = 2.03%, L(1 + f) = 0.9897 <= 1 ⇒ the
-    ///         partial commits and the LTV does not rise.
-    function test_NoDelay96_L97_0_ZeroDiscount_PartialCommits() public {
-        _assertPartialCommits(USD96, BORROW_96, 970e15);
+    /// @notice Control, same harness: L = 97.5% < L*. Fee 1.54%, equity 2.56%
+    ///         ⇒ the partial commits and the LTV does not rise.
+    function test_NoDelay96_L97_5_ZeroDiscount_PartialCommits() public {
+        _assertPartialCommits(USD96, BORROW_96, 975e15);
     }
 
     /// @notice The lower edge is where the closed form puts it:
-    ///         L* = (1 + 0.96) / (2 + 0.01) = 97.512%.
+    ///         L* = (1 + 0.96) / 2 = 98.0%.
     function test_NoDelay96_LowerEdge_MatchesClosedForm() public {
-        _assertPartialCommits(USD96, BORROW_96, 9746e14);
-        _assertLockedOut(USD96, BORROW_96, 9756e14);
+        _assertPartialCommits(USD96, BORROW_96, 9795e14);
+        _assertLockedOut(USD96, BORROW_96, 9805e14);
     }
 
-    /// @notice The upper edge is BELOW 100%. From ~99.69% the restore-to-B
-    ///         target plus fees exhausts the collateral, the engine reports a
-    ///         full close, `exists = false`, and STEP 6 is skipped. Just under
-    ///         it the call still reverts.
-    ///         The cost of waiting: at 99.74% the restore-to-B target is
-    ///         8,688.3 CDT, the fee legs take 412.7 of the 9,023.5 collateral,
-    ///         the queue repays the 8,610.8 left, and 389.2 CDT (4.3% of the
-    ///         debt) is bad debt. At 97.5% the same position took a clean
-    ///         partial.
+    /// @notice The upper edge is BELOW 100%. From ~99.75% the restore-to-B
+    ///         target plus the fee exhausts the collateral, the engine reports
+    ///         a full close, `exists = false`, and STEP 6 is skipped. Just
+    ///         under it the call still reverts.
+    ///         The cost of waiting: at 99.80% the restore-to-B target is
+    ///         8,760.4 CDT, the keeper fee takes 333.6 of the 9,018.0
+    ///         collateral, the queue repays the 8,684.5 left, and 315.5 CDT
+    ///         (3.5% of the debt) is bad debt. Closed at L* = 98.0% the same
+    ///         position would have left none.
     function test_NoDelay96_UpperEdge_FullCloseBelow100() public {
-        _assertLockedOut(USD96, BORROW_96, 9964e14);
-        _assertFullClose(USD96, BORROW_96, 9974e14, 3892e17);
+        _assertLockedOut(USD96, BORROW_96, 9970e14);
+        _assertFullClose(USD96, BORROW_96, 9980e14, 3155e17);
     }
 
     // =================================================================
-    // 2. The other two figures in OQ-12
+    // 2. The other two classes
     // =================================================================
 
-    /// @notice No-delay at the 88% bootstrap LTV: L* = 1.88 / 2.01 = 93.53%.
+    /// @notice No-delay at the 88% bootstrap LTV: L* = 1.88 / 2 = 94.0%.
     function test_NoDelay88_LowerEdge_MatchesClosedForm() public {
-        _assertPartialCommits(USD88, BORROW_LOW, 9348e14);
-        _assertLockedOut(USD88, BORROW_LOW, 9358e14);
+        _assertPartialCommits(USD88, BORROW_LOW, 9395e14);
+        _assertLockedOut(USD88, BORROW_LOW, 9405e14);
     }
 
     /// @notice Delayed class, Immediate outcome above the threshold (no timer):
     ///         the ramp is referenced to T = 0.86 × 1.04 = 89.44%, so
-    ///         L* = 1.8944 / 2.01 = 94.25%.
+    ///         L* = 1.8944 / 2 = 94.72%.
     function test_Delayed86_LowerEdge_MatchesClosedForm() public {
-        _assertPartialCommits(DLY86, BORROW_LOW, 9420e14);
-        _assertLockedOut(DLY86, BORROW_LOW, 9430e14);
-    }
-
-    // =================================================================
-    // 3. liqFee inside its own cap removes the 96% window entirely
-    // =================================================================
-
-    /// @notice `le.liq_fee` is capped at `MAX_LIQ_FEE_LE` = 5% and moves only
-    ///         through the 14d + 2d timelock. Any value above
-    ///         1/0.96 - 1 = 4.17% puts L* below the 96% line, so EVERY partial
-    ///         liquidation of a 96% position reverts — the first tick past the
-    ///         line included. Attacker direction (N10): a governance actor (or a
-    ///         mistaken proposal) wants liqFee UP; the CAP that bounds A7 does
-    ///         not bound this interaction.
-    function test_LiqFeeAtEngineCap_NoPartialWindowAt96() public {
-        vm.prank(OWNER);
-        engine.requestConfigChange(bytes32("le.liq_fee"), abi.encode(uint256(5e16)));
-        skip(MembraneConstants.DEFAULT_TIMELOCK_REQUEST_S + 1); // the ONE time advance in this test
-        engine.executeConfigChange(bytes32("le.liq_fee"));
-        assertEq(engine.liqFee(), 5e16, "precondition: liqFee at the engine cap");
-
-        _assertLockedOut(USD96, BORROW_96, 9610e14); // 0.1 pp past the line
-        _assertLockedOut(USD96, BORROW_96, 970e15); // the 1% control above commits
+        _assertPartialCommits(DLY86, BORROW_LOW, 9467e14);
+        _assertLockedOut(DLY86, BORROW_LOW, 9477e14);
     }
 
     // =================================================================
@@ -186,7 +162,6 @@ contract MonotoneCheckLockupBandTest is RealWiringFixture {
         uint256 debt;
         uint256 coll;
         uint256 keeper;
-        uint256 proto;
         uint256 escrow;
         uint256 bids;
     }
@@ -196,7 +171,6 @@ contract MonotoneCheckLockupBandTest is RealWiringFixture {
         (, uint256[] memory amts,,,,,,,) = cdp.positionCollateral(pid, ALICE);
         s.coll = amts.length == 0 ? 0 : amts[0];
         s.keeper = tok[denom].balanceOf(KEEPER);
-        s.proto = tok[denom].balanceOf(PROTO);
         s.escrow = tok[denom].balanceOf(address(esc));
         s.bids = queue.totalBidSupply(denom);
     }
@@ -231,7 +205,6 @@ contract MonotoneCheckLockupBandTest is RealWiringFixture {
         assertEq(b.debt, a.debt, "locked out: debt untouched");
         assertEq(b.coll, a.coll, "locked out: collateral untouched");
         assertEq(b.keeper, a.keeper, "locked out: keeper unpaid");
-        assertEq(b.proto, a.proto, "locked out: protocol unpaid");
         assertEq(b.escrow, a.escrow, "locked out: nothing seized");
         assertEq(b.bids, a.bids, "locked out: queue depth untouched");
     }
@@ -253,11 +226,9 @@ contract MonotoneCheckLockupBandTest is RealWiringFixture {
         assertEq(a.bids - b.bids, repaid, "every repaid CDT came from the queue");
 
         uint256 keeperFee = b.keeper - a.keeper;
-        uint256 protoFee = b.proto - a.proto;
         uint256 sold = b.escrow - a.escrow;
         assertGt(keeperFee, 0, "keeper paid the ramp");
-        assertGt(protoFee, 0, "protocol paid liqFee");
-        assertEq(a.coll - b.coll, keeperFee + protoFee + sold, "collateral conserved across the three legs");
+        assertEq(a.coll - b.coll, keeperFee + sold, "collateral conserved across keeper + queue");
         // Zero sale discount: the seized collateral is worth the CDT consumed
         // at the oracle price (floored in collateral units, so <= by < 1 unit).
         assertApproxEqAbs(sold * price / 1e18, repaid, 1e6, "sale at par: d = 0");
@@ -339,7 +310,6 @@ contract MonotoneCheckLockupBandTest is RealWiringFixture {
             address(cdp), // feeExtractor  <- real fee settlement
             address(queue), // liqQueue
             address(cdp), // positionView
-            PROTO, // protocolFeeRecipient
             address(0) // transmuterAssign
         );
         engine.setCdtToken(IERC20(address(cdt)));

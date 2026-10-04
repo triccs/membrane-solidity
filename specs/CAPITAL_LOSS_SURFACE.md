@@ -31,7 +31,7 @@ A row is **violating** the top-level invariant if it lists no mitigation, or onl
 | A4 | Collateral | `AddAssetAutonomous` | Adds toxic collateral post-instantiate | **WIN** (`onboarding_window_end > now`) + **CAP** (max_ltv ≤ the listing's `max_ltv_cap` ≤ NO_DELAY_LTV_HARD_CAP (96%); `maybeOnboard` always stamps the 90% default cap today) — no GOV required because the WIN bounds blast radius | `COL.inv_autonomous_window_set` (already), `COL.inv_max_ltv_hard_cap` |
 | A5 | Collateral | `UpdateAsset` raises `max_ltv` | Existing positions become under-collateralized at next liquidation pass | **TL** + **CAP** | `COL.inv_max_ltv_increase_timelocked` |
 | A6 | Collateral | `UpdateAsset` switches `oracle_source` | Reroutes price feed to attacker oracle | **GOV** + **TL** | `COL.inv_oracle_switch_governance_and_timelocked` |
-| A7 | Liquidation Engine | Update `liq_fee` upward | Liquidators / protocol siphon more on each liquidation | **TL** + **CAP** | `LE.inv_liq_fee_increase_timelocked`, `LE.inv_liq_fee_capped` |
+| ~~A7~~ | Liquidation Engine | ~~Update `liq_fee` upward~~ **RETIRED 2026-10-04 (owner ruling, PORT-ONLY):** the protocol liquidation fee and its `le.liq_fee` / `cdp.liq_fee` config fields were removed from the port, so there is no lever left. The Quint mirror (`access_control.qnt:55`) still models it. | Liquidators / protocol siphon more on each liquidation | **TL** + **CAP** (historical) | `LE.inv_liq_fee_increase_timelocked`, `LE.inv_liq_fee_capped` |
 | A8 | Debt | Update interest-rate base upward | Existing debt accrues at higher rate, faster insolvency | **TL** + **CAP** (100%/yr — Amendment 5 raised from 50%) | `DBT.inv_rate_increase_timelocked`, `DBT.inv_interest_rate_capped` |
 | A8b | Debt | Update comparative-rate base upward | Same loss mechanism applied via cross-asset spread | **TL** + **CAP** (100%/yr) | `DBT.inv_comparative_rate_capped` (Amendment 5) |
 | A8c | Debt | Update `borrow_limit_pct` upward | Faster mint flow → less time for liquidations / risk teams to react | **TL** + **CAP** (≤ 10%/day, code-immutable) | `DBT.inv_borrow_limit_pct_capped` (Amendment 5) |
@@ -423,6 +423,12 @@ tranche entries. **No new governance or admin parameter**: the half-life
 | GS-A3 | Transmuter | Senior refill snapshot pinned BEFORE any senior share mint (`_materializeBeforeMint` on `enterVault` and `requestTrancheUpdate`'s add leg) + per-epoch payout clamp (`_epochPaidTotal`) | Pre-existing (found by the GS review): a pre-haircut holder who topped up before claiming was snapshotted lazily at the inflated balance and paid refill it never lost, draining escrow owed to other claims until an honest `claimRefill` reverted. Now: one epoch can never pay out more than it consumed; the top-up is excluded. | **CAP** (structural — escrow is an exact ledger: `invariant_gs_escrowIsLedger` asserts `seniorRefillEscrow == refilled − claimed`). | `Transmuter.claimRefill`, `_materializeBeforeMint`; regressions `test_explicitTopUpAfterHaircutCannotInflateRefill`, `test_gs_topUpAfterHaircutCannotInflateRefill` |
 
 ## LMB. Liquidation monotone-check band (PROPOSED pre-code row, 2026-10-04 — pending owner ruling on OQ-12)
+
+**RETIRED 2026-10-04, same day:** the owner ruled the protocol `liqFee` is 0
+forever and it was removed from the code (row A7 retired). LMB-1's lever no
+longer exists. The band itself remains (the keeper ramp alone produces it);
+the owner's chosen remedy — a full liquidation in the band — adds no
+parameter, so it needs no row here. Kept for the record.
 
 NOT A RULING. Memo: `docs/OQ12-MONOTONE-CHECK-LOCKUP-BAND.md` (option P1);
 test: `test/integration/MonotoneCheckLockupBand.t.sol`. The `Cdp.liquidate`

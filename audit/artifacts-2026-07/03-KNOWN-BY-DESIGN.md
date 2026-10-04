@@ -546,6 +546,16 @@ parity audits MUST NOT flag any of them as drift from `membrane-core`.
   both inside the keeper window) is bounded to one delay period and covered by
   `clearRecoveredTimer`. `LiquidationEngine._step2_collateralAssess` amnesty block; regression
   `test_N1_StaleTimerAmnesty_RestartsWindow`.
+- **No protocol liquidation fee (PORT-ONLY; owner ruling 2026-10-04).** Rust charges a static
+  protocol `liq_fee` on every liquidation (qnt:54, `access_control.qnt:55` `MAX_LIQ_FEE`). The
+  port has NONE: owner — "the protocol liqFee is 0 and always will be", removed from the code "to
+  stop the confusion". Gone: `LiquidationEngine._liqFee` / `liqFee()` / `MAX_LIQ_FEE_LE` /
+  `protocolFeeRecipient` / `ProtocolFeePaid` / the `le.liq_fee` config field, the engine
+  constructor's `liqFee_` and `initialize`'s `protocolFeeRecipient_` arguments, `Cdp.liqFee` and
+  its `cdp.liq_fee` field. The only liquidation fee is the Step-9 keeper fee
+  (`LiquidationEngine._callerRate`). The invariant libraries keep `Config.liq_fee` (fed `0`) and
+  `MembraneConstants.MAX_LIQ_FEE` stays, as the Quint mirror. Parity audits must NOT flag the
+  missing protocol leg as drift. CAPITAL_LOSS_SURFACE A7 retired.
 
 ## Credit-price source signal — D7 (SOLIDITY-ONLY; added 2026-08-15)
 

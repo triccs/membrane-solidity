@@ -63,13 +63,12 @@ contract VenueRecallInstantLaneTest is Stream4LEFixture {
 
     /// @dev The caller fee the ordinary Step-9 machinery owes for liquidating
     ///      `RECALL` of debt at the PRE-recall LTV (95%), instant-lane reference
-    ///      = max LTV (90%): Euler ramp (L − M)/L on the repaid amount, plus the
-    ///      fixture's 5% protocol liqFee (basefee is 0 in tests).
-    function _expectedFees() internal pure returns (uint256 callerFee, uint256 protoFee) {
+    ///      = max LTV (90%): Euler ramp (L − M)/L on the repaid amount (basefee
+    ///      is 0 in tests; no protocol fee since 2026-10-04).
+    function _expectedFees() internal pure returns (uint256 callerFee) {
         uint256 lPre = DEBT * 1e18 / COLLATERAL; // 95e16
         uint256 ramp = (lPre - MAX_LTV) * 1e18 / lPre;
         callerFee = RECALL * ramp / 1e18;
-        protoFee = RECALL * 5e16 / 1e18;
     }
 
     function _remaining0() internal view returns (uint256) {
@@ -113,10 +112,10 @@ contract VenueRecallInstantLaneTest is Stream4LEFixture {
         assertEq(repaid, RECALL, "debtRepaid is exactly the recall");
 
         // KEEPER PAY — exact, both directions.
-        (uint256 callerFee, uint256 protoFee) = _expectedFees();
+        uint256 callerFee = _expectedFees();
         assertGt(callerFee, 0, "vacuity guard: the ramp pays at 95% vs a 90% line");
         assertApproxEqAbs(
-            _remaining0(), COLLATERAL - callerFee - protoFee, 1e6, "collateral debited by EXACTLY the Step-9 fee on the recall"
+            _remaining0(), COLLATERAL - callerFee, 1e6, "collateral debited by EXACTLY the Step-9 fee on the recall"
         );
 
         // No timer lane, and no Disco lockout stamp (nothing was seized into
@@ -141,8 +140,8 @@ contract VenueRecallInstantLaneTest is Stream4LEFixture {
 
         assertEq(view_.recallHistoryLength(), 1, "recall committed");
         assertFalse(engine.hasArmedTimer(POS_OWNER, 1), "no timer armed");
-        (uint256 callerFee, uint256 protoFee) = _expectedFees();
-        assertApproxEqAbs(_remaining0(), COLLATERAL - callerFee - protoFee, 1e6, "keeper paid on the recall");
+        uint256 callerFee = _expectedFees();
+        assertApproxEqAbs(_remaining0(), COLLATERAL - callerFee, 1e6, "keeper paid on the recall");
     }
 
     /// @notice The OTHER side (N10): with NO recall there is nothing to commit,
@@ -195,8 +194,8 @@ contract VenueRecallInstantLaneTest is Stream4LEFixture {
         (,, uint256 repaid,, bool valid, bool timerOnly,,) = engine.lastLiquidationResult();
         assertTrue(valid && !timerOnly, "settleable result");
         assertEq(repaid, RECALL);
-        (uint256 callerFee, uint256 protoFee) = _expectedFees();
-        assertApproxEqAbs(_remaining0(), COLLATERAL - callerFee - protoFee, 1e6, "keeper paid on the recall, exactly");
+        uint256 callerFee = _expectedFees();
+        assertApproxEqAbs(_remaining0(), COLLATERAL - callerFee, 1e6, "keeper paid on the recall, exactly");
         assertEq(engine.lastLiquidationTimestampForAsset(ATOM), 0, "no Disco stamp");
     }
 
@@ -238,8 +237,8 @@ contract VenueRecallInstantLaneTest is Stream4LEFixture {
         assertFalse(engine.hasArmedTimer(POS_OWNER, 1), "stale timer cleared");
         (,,,, bool valid, bool timerOnly,,) = engine.lastLiquidationResult();
         assertTrue(valid && !timerOnly, "NOT the SavedByDelay lane");
-        (uint256 callerFee, uint256 protoFee) = _expectedFees();
-        assertApproxEqAbs(_remaining0(), COLLATERAL - callerFee - protoFee, 1e6, "keeper paid despite the stale timer");
+        uint256 callerFee = _expectedFees();
+        assertApproxEqAbs(_remaining0(), COLLATERAL - callerFee, 1e6, "keeper paid despite the stale timer");
     }
 
     /// @notice SavedByDelay with NO recall stays unpaid (owner 2026-09-17:
@@ -303,8 +302,7 @@ contract VenueRecallInstantLaneTest is Stream4LEFixture {
         assertLt(target, DEBT, "scenario: target < recall");
         uint256 ramp = (lPre - MAX_LTV) * 1e18 / lPre;
         uint256 callerFee = target * ramp / 1e18;
-        uint256 protoFee = target * 5e16 / 1e18;
-        assertApproxEqAbs(_remaining0(), COLLATERAL - callerFee - protoFee, 1e6, "fee on the TARGET, not on the whole recall");
+        assertApproxEqAbs(_remaining0(), COLLATERAL - callerFee, 1e6, "fee on the TARGET, not on the whole recall");
     }
 
     /// @notice A keeper is NEVER paid on a position that was SOLVENT when they

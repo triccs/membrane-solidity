@@ -11,8 +11,8 @@ import {StatsAppendedProbe} from "../StatsAppendedProbe.sol";
 /// @dev Harness exposing the internal partial-liquidation repay-quantity math
 ///      (`_getRepayQuantities`) for direct unit testing against Rust parity.
 contract LEPartialHarness is LiquidationEngine {
-    constructor(address owner_, address gov_, uint256 fee_, uint256 delay_, bytes32 denom_)
-        LiquidationEngine(owner_, gov_, fee_, delay_, denom_)
+    constructor(address owner_, address gov_, uint256 delay_, bytes32 denom_)
+        LiquidationEngine(owner_, gov_, delay_, denom_)
     {}
 
     function repayQuantities(
@@ -43,7 +43,7 @@ contract PartialLiquidationRepayQuantitiesTest is Test {
     LEPartialHarness internal h;
 
     function setUp() public {
-        h = new LEPartialHarness(address(this), address(0xBEEF), 5e16, 28800, bytes32("cdt"));
+        h = new LEPartialHarness(address(this), address(0xBEEF), 28800, bytes32("cdt"));
     }
 
     function _one(bytes32 a, uint256 amt, uint256 px)
@@ -185,7 +185,7 @@ contract PartialLiquidationCascadeTest is Test {
     bytes32 internal constant ATOM = bytes32("ATOM");
 
     function setUp() public {
-        engine = new LiquidationEngine(address(this), address(0xBEEF), 5e16, 28800, bytes32("cdt"));
+        engine = new LiquidationEngine(address(this), address(0xBEEF), 28800, bytes32("cdt"));
         view_ = new MockPositionView();
         queue = new MockCapQueue();
         sink = new MockBadDebtSink();
@@ -195,7 +195,6 @@ contract PartialLiquidationCascadeTest is Test {
             address(0),     // feeExtractor
             address(queue), // liqQueue
             address(view_), // positionView
-            address(0),     // protocolFeeRecipient
             address(0)      // transmuterAssign
         );
     }
