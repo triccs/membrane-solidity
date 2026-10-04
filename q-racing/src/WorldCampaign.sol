@@ -864,10 +864,10 @@ contract WorldCampaign {
         // minimum (trialMultBps); racing -> finished within the draw's bar
         if (w.mode.winCondition == MS_WIN_EVENT_COUNT) {
             score = eventTally(engine, msg.sender, w.mode.winEventClass);
-            ok = score >= w.trialMultBps;
+            ok = pool.length != 0 && score >= w.trialMultBps;
         } else {
             score = fin ? steps : w.trialDnf;
-            ok = fin && steps <= CampaignLib.barTicksOf(uint16(e), w.trialMultBps);
+            ok = fin && pool.length != 0 && steps <= CampaignLib.barTicksOf(uint16(e), w.trialMultBps);
         }
     }
 

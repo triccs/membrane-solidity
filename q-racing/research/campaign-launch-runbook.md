@@ -42,8 +42,9 @@ deployer IS the owner (no transferOwnership on the stack).
    W2 SPEED, W3 / W4 promoted kind-3 verb worlds, W5 Delivery), the three
    8-pet venues + their write-once escrow presets, and W6 Farm
    (ContentBuilder.buildFarm(tm, wc, world1Id)). W5 / W6 are on the W1 flow
-   convention since 2026-10-03 (campaign-trials.md §23-§24): W5 = FlowTracks
-   DSLOW + DLANE lessons, the EVENT_COUNT gate with >= 1 delivery per probe
+   convention since 2026-10-03 (campaign-trials.md §23-§25): W5 = FlowTracks
+   DSLOW, DLANE, DTRIAL lessons (the §23.2 pick rule's pick, shipped
+   2026-10-04, §25; three 8-draw probe pools), the EVENT_COUNT gate with >= 1 delivery per probe
    race, a 16-draw POOLED EVENT_COUNT Trial (`setTrialPool(w5, draws, 1,
    6)`), sources W1, retention 1 in 8 + 8 retain draws; W6 = the FFIELD
    lesson, >= 2 harvests per probe race, a 16-draw pooled FTRIAL Trial

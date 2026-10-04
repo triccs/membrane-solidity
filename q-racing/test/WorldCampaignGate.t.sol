@@ -161,11 +161,12 @@ contract WorldCampaignGateTest is Test {
         wc.setTrialPool(r.world1Id, new uint256[](1), 13_000, 7);
         vm.expectRevert(WorldCampaign.AlreadySet.selector);
         wc.setBrainSpec(r.world3Id, 3, 0x100);
-        // a pool per rung (W5 has 2 rungs); EVENT_COUNT worlds take the gate
+        // a pool per rung (W5 has 3 rungs, so 4 pools is the wrong count);
+        // EVENT_COUNT worlds take the gate
         // (test_event_count_gate) and, since 2026-10-03, a POOLED event Trial
         // (test_event_count_trial_pool) — W5's is set once, at build
-        uint256[][] memory p5 = new uint256[][](3);
-        for (uint256 i; i < 3; i++) p5[i] = new uint256[](1);
+        uint256[][] memory p5 = new uint256[][](4);
+        for (uint256 i; i < 4; i++) p5[i] = new uint256[](1);
         vm.expectRevert(WorldCampaign.BadWorld.selector);
         wc.setCurriculum(w5, p5, new uint64[](0), WorldBuilder.gate());
         uint256[] memory one5 = new uint256[](1);

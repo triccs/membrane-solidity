@@ -128,4 +128,59 @@ contract FarmWorldTest is Test {
         (uint32 meanX10,) = wc.trial(twin, 0);
         assertGt(meanX10, 0, "a raised farm bud's Trial counts harvests");
     }
+
+    // ---------------------------------------------- HARVEST WORK DONE (rules v1)
+    // QRulesV1.fieldDone (2026-10-03, research/campaign-trials.md s23-s25): an
+    // EVENT_COUNT car that harvests the field's LAST plot is done (stops like a
+    // finisher, earns the finish bonus); the finish tile stays an anchor only.
+
+    /// one random-walking car in a 1-wide corridor: start, ONE plot, road, the
+    /// finish anchor. ripen 1: enter (tend), step out, step back in (harvest).
+    function _corridor(bool extraUnreachablePlot) internal returns (uint256) {
+        // row 1: # S D . F # [D #]   (the extra plot is walled off on every side)
+        bytes memory t = extraUnreachablePlot
+            ? bytes(hex"1111111111111111" hex"1118D0101411D011" hex"1111111111111111")
+            : bytes(hex"111111111111" hex"1118D0101411" hex"111111111111");
+        return tm.addTrack(extraUnreachablePlot ? 8 : 6, 3, t);
+    }
+
+    function _walk(uint256 track, uint256 nCars) internal returns (bool fin, uint16 steps, uint16[] memory h) {
+        uint256[] memory ids = new uint256[](nCars);
+        QRaceEngine.RaceCfg memory cfg;
+        cfg.raceEps = new uint8[](nCars);
+        for (uint256 i; i < nCars; i++) {
+            ids[i] = 0xAB00 + i;
+            cfg.raceEps[i] = 100; // a pure random walk
+        }
+        cfg.maxTicks = 100;
+        cfg.seed = 0x5EED;
+        cfg = ModeCfgLib.applyMode(cfg, wc.worldMode(f.worldId));
+        (, fin, steps) = engine.runRace(address(this), ids, track, cfg);
+        h = engine.getLastRaceHarvest(address(this));
+    }
+
+    function test_harvest_work_done_finishes_the_car() public {
+        (bool fin, uint16 steps, uint16[] memory h) = _walk(_corridor(false), 1);
+        assertEq(h[0], 1, "the one plot harvested");
+        assertTrue(fin, "emptying the field finishes the car (HARVEST WORK DONE)");
+        assertLt(steps, 100, "the race ends early: no idle tail to the tick budget");
+    }
+
+    function test_harvest_work_done_needs_the_whole_field() public {
+        // the same corridor plus a walled-off plot: the field is never empty
+        (bool fin, uint16 steps, uint16[] memory h) = _walk(_corridor(true), 1);
+        assertEq(h[0], 1, "the reachable plot harvested");
+        assertFalse(fin, "a plot left: not done; the finish tile is an anchor only");
+        assertEq(steps, 100, "runs to the tick budget");
+    }
+
+    /// Shared field, two cars (co-op): only the car that harvests the LAST plot
+    /// is marked done; its partner keeps running (declared, campaign-trials s25).
+    function test_harvest_work_done_shared_field_only_the_harvester() public {
+        // row 1: # S D S . F #   two starts beside one shared plot
+        bytes memory t = hex"11111111111111" hex"1118D018101411" hex"11111111111111";
+        (bool fin,, uint16[] memory h) = _walk(tm.addTrack(7, 3, t), 2);
+        assertEq(uint256(h[0]) + uint256(h[1]), 1, "the one shared plot is harvested once");
+        assertEq(fin, h[0] == 1, "the subject is done iff it harvested the last plot");
+    }
 }
