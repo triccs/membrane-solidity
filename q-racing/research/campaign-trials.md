@@ -1740,3 +1740,108 @@ Integration fixes that touch this lane's content:
   DTRIAL and FFIELD / FTRIAL, so a community world can use the W5 / W6
   lessons tile for tile. Kind 0 (the daily family) now draws DTRIAL /
   FTRIAL through WorldFamilyGen.
+
+## 25. Per-call gas budget: every Trial / probe / retain / daily call under 24M (lane w4-trial-gas, 2026-10-04) — PRE-REGISTRATION
+
+Written and committed before any population run of this lane (commit order is
+the audit trail). Base: the 2026-10-04 integration (bcbb737a).
+
+**Problem.** §17 / §21 flag 3: the W4 Trial costs 25.4M gas on chain (up to
+28.2M, §22.11 H6). §24.5 flag 9: a graduating W5 DLANE probe costs up to
+25.6M. Verb-world probes reach 23.5-24.6M (§14, §22.11). The budget is
+**24,000,000 gas per player transaction** (80% of a 30M block).
+
+**Calls in scope.** WorldCampaign `probe`, `retain`, `trial`; WorldLoops
+`rollDaily`, `claimDaily`, `commitDailyWager`, `settleDailyWager`,
+`challengeWorldGhost`, `settleWorldGhost`. Reported but out of scope:
+`train(n)` (per training race) and budding.
+
+### 25.1 Exploration so far (declared; engine-direct races, no population)
+`test/TrialGasSim.t.sol` (sims) races a Genesis founder (kind 2) and the same
+brain promoted to kind 3 on each world's first Trial-pool draw at tick
+budgets 1-40:
+- A kind-3 eval race costs about **125-130k gas per tick** (110-160k by
+  content and nerves) plus ~0.4-0.5M per race. A kind-2 eval race costs
+  about 28-45k per tick.
+- `test/ForwardGasSim.t.sol` (sims): `QBrainLib.forwardMLP9`, the kind-3
+  forward pass, is a plain-Solidity "reference kernel" (its own comment
+  defers the assembly pass). It costs **84k gas per call**, about 2/3 of a
+  kind-3 tick. The kind-2 assembly kernel costs 23k.
+- An unrolled assembly kernel shared by kinds 2 / 3 / 4 computes
+  bit-identical q columns and hidden units for **13k** (kind 3) and **10k**
+  (kind 2). It is checked on random models and observations against the old
+  kernels kept verbatim in `test/ForwardKernel.t.sol`.
+- Training races are far larger (reported, out of scope): kind-2 W1 training
+  race 14M at 74 ticks; kind-3 W3 training race 28.8M at 100 ticks.
+
+### 25.2 Levers (smallest behavioral change first)
+- **L1 (behavior-identical).** The shared assembly MLP kernel for kinds
+  2 / 3 / 4. No race, weight, event or log changes except gas.
+- **L2 (verdict-preserving).** Adopted only if, after L1, a call fails P1 or
+  P2 on the CALIBRATION census. Bar-capped eval races in `probe` and the
+  pooled `trial` on racing worlds: a race stops at min(its bar, the world's
+  tick budget), as `retain` already does. Every race's pass/fail is the same,
+  so graduation and certification are the same. Only the payload of races
+  over their bar changes (steps 0, the Trial's meanX10).
+- **L3 (behavior-changing).** Adopted only if L1 + L2 still leave a call over
+  budget on calibration, and only for that call type. It is the smallest of:
+  fewer review races, a two-call (commit / continue) Trial or probe, a
+  shorter tick budget, smaller draws. An L3 lever needs criterion N2.
+- Any lever touching WorldCampaign goes into a library (WorldCampaign has
+  451 B of EIP-170 headroom).
+
+### 25.3 Measurement protocol
+- **G1, chain census.** `test/CampaignPathSim.t.sol` (PS_WORLDS 63: W1, then
+  W2-W6 branched from the W1 bud; every probe / retain / Trial gas logged)
+  and `test/CallGasSim.t.sol` (the real stack via StackHarness; the shipped
+  certified daily-ghost brains loaded into the player's own buds; every rung
+  probed, retain(W1), Trial; rollDaily / claimDaily / both wagers over 10
+  days; train(1) / train(15) reported).
+- **G2, twin tick census.** Scratch `tg/cross.js` is the CampaignPathSim twin on
+  the byte-exact JS engine (`demo/engine.js`, untouched by L1). It prints the
+  chain's PROBE / RETAIN / LIFE / TRIAL / KEEP / DONE lines plus the ticks of
+  every race of every call. On every chain-run path, its lines must equal
+  the chain's (gas set aside). Per (world, call type), a gas model
+  `gas = a + b x total ticks` is fitted on the chain calibration logs. Its
+  largest residual is added as a margin. It then ranks every call of the
+  twin populations, and the predicted worst calls are re-run on chain.
+- **G3, protocol bound.** Per world and call type: every race at its cap
+  (passing races at their bar, the deciding race at the tick budget) times
+  the measured worst per-tick gas. Reported, not judged.
+
+**Populations.**
+- CALIBRATION: chain PathSim seeds 0-1 per line; twin seeds 0-39 per line (cross.js regenerates each W1 path; the arms start from
+  the W1b population `w26/pop/calib.json`).
+- HELD-OUT: twin seeds 500-539 per line (`w26/pop/k.json`, W1-certified
+  39 / 40 / 37). No W3-W6 study has used them; the W2 lane used them for its
+  confirmation #3. Chain: seeds 500-501 per line, plus the twin-predicted
+  worst-call seeds of 500-539.
+
+### 25.4 PASS criteria (held-out unless stated)
+- **P1** Every chain-measured call on the calibration AND held-out paths is
+  <= 24,000,000 gas, on every world.
+- **P2** The model-predicted worst call of every (world, call type) on the
+  held-out twin population, re-run on chain, is <= 24,000,000 gas.
+- **P3** (reported; flagged if over 24M) the G3 bound per call type.
+- **N1 (not weakened, L1 / L2).** For every chain path run before and after
+  the change on the same seeds, the PROBE (passed, graduated, n), RETAIN
+  (passed, recorded, n), LIFE, TRIAL (certified, meanX10), KEEP and DONE
+  lines are identical. For L2, n of a failed probe and meanX10 are exempt.
+  For L2, the twin must also show identical probe and Trial verdicts, capped
+  vs uncapped, over the whole held-out population (curriculum and arms).
+- **N2 (reported for L1 / L2; judged for L3).** On held-out seeds 500-539
+  (twin), per line: W3 / W4 certification, and the control arms through the
+  gate (OFF = W1-certified untrained branch-in, BLANK, GEN, single-rung
+  memorizers mem0-mem2; 10 per line per arm). W5 is the same with its own
+  arms. For an L3 lever: certification must be >= the unchanged protocol's
+  on the same seeds minus 3 pp per line, and no arm may certify more buds
+  than under the unchanged protocol.
+- **Invariants.** DemoParity byte-exact (`node test/demo-parity.js`: "all 8
+  scenarios byte-exact" + the world maze); every runtime < 24,576 B; the
+  default suite green.
+
+**PREDICTION.** L1 alone cuts every kind-3 call to ~45-55% of its gas (W4
+Trial ~12-14M), W5 probes to ~18-20M, and W1 / W2 probes by ~10-20%. P1 and
+P2 PASS with L1 only. The P3 bound stays over 24M for the kind-2 W1 / W2
+probes (13 passing races at the bar, then a 100-tick DNF) and possibly for
+the W5 probe. Certification and arms are unchanged by construction (N1).
