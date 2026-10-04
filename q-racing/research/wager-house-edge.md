@@ -370,3 +370,98 @@ x R per wager, was +0.042 / +0.106); <= 1.7% of certified buds beat their
 ghost > 50% (was 33-36% on W3 / W6). Flags 2-3 above stand: P4 still beats
 the house on W1's daily (59% on the 19% of bud-days it bets), and the W1
 trial-track wager's best certified bud wins 93.8%.
+
+## 7. Owner rulings 2026-10-04: the track is drawn at settle; the trial-track wager is retired
+
+Rulings: (a) "draw the daily ghost wager's track at settle": with the day's
+maze, the ghost and the frozen bud public at commit, a bettor simulates the
+matchup offline and bets only when p > 50% (§1.3 arm P4; on the §6 ghosts it
+still beats the house on W1's daily: 59.0% on 19.4% of bud-days, P4b 61.3%).
+The race track is now a FRESH draw of the world's daily family generator
+(WorldFamilyGen via `WorldDailyMaze.draw`), keyed by the settle key
+`k = keccak(blockhash(target), player, world, day)`, so the matchup is
+unknown at commit. Stake <= dailyReward, double-or-nothing, one attempt per
+wallet per world per day and forfeit-when-aged-out are unchanged. (b) Retire
+the trial-track wager (§4 flag 3): `challengeWorldGhost` / `settleWorldGhost`
+/ `registerWorldGhost` and their state are gone; the daily ghost wager is
+the only ghost wager.
+
+### 7.0 Pre-registration (written BEFORE the DRAW-mode measurement)
+
+What had run when this was written: a 2-seed smoke of the new twin mode on
+W1 calibration (instrument check only: 11,880 draws, 0 fallbacks, 11,706
+distinct layouts; its rates are not used). Nothing else.
+
+**Contract (READ FROM CODE, this lane).** `commitDailyWager` snapshots the
+bud clone, the ghost, the world's daily FAMILY id and tick budget (no track,
+no roll). `settleDailyWager` computes `k`, races with seed `uint32(k)` (the
+same seed formula as before) on `WorldDailyMaze.draw(spec, k)`: the daily
+roll's candidate rule (placed + solvable by addTrack's BFS; a family keeps
+its first valid candidate) with candidate seeds
+`drawSeed(k, a) = uint32(keccak("maze-runners-wager-draw", k, a))`; no
+valid candidate (or no daily spec) -> a rung picked by `k`. The drawn track
+is registered on the TrackManager and reported in `DailyWagerSettled`.
+
+**Instrument.** `scripts/wager-rates.js` in DRAW mode (default; `DRAW=0`
+reproduces §6) on the §6 harness (`WAGER_HARNESS` = the ghosts-dailies
+`gd2/`: same populations, arms, days, K = 32 / KC = 16). Per wager the twin
+draws `k` uniformly (`keccak("WR.k", bud, day, salt)` stands in for the
+blockhash key), the track by `demo/engine.js worldMaze.draw` (the JS port of
+`WorldDailyMaze.draw`) and races with seed `uint32(k)`. Checks:
+- I1': `test/DemoParity.t.sol` dumps `WorldDailyMaze.draw` for every
+  DailySpecs preset x 12 keys; `node test/demo-parity.js` must report every
+  draw byte-exact.
+- I2': `test/WagerHouseEdgeSim.t.sol` replays a regenerated fixture
+  (`scripts/wager-parity-fixture.js`, the settle-drawn track) through the
+  REAL WorldLoops: 100% of outcomes equal the twin's.
+
+**Acceptance (owner: "with the track hidden, the selective-betting edge must
+vanish; house wins on every world under A1 and A5"), held-out:**
+- A1: P1 pooled CERT p < 50% on every world.
+- A5 (restated for a hidden track): the pre-simulating bettor knows its bud
+  and the ghost (and the day, which no longer selects the track). Its
+  selective strategies, each estimated on the SELECT half and scored on the
+  EVAL half: P4 (bet on (bud, day) whose SELECT rate > 50%), P4b (a 9-bud
+  wallet bets its best bud of the day), P4h (bet a bud iff its SELECT mean
+  over all days > 50%). PASS on a world iff every strategy that places any
+  bet has EVAL p < 50% (a strategy that places none passes: the edge is gone).
+
+**Predictions.**
+- A1 PASS on all six worlds, CERT p within 3 points of §6 (W1 29.2, W2 26.6,
+  W3 41.9, W4 33.3, W5 27.3, W6 30.1%): the day's maze was itself one draw of
+  the same family, so a race's distribution is unchanged; only the per-day
+  correlation goes.
+- A5 PASS on all six. P4 / P4b bet shares collapse to binomial noise (a
+  (bud, day) cell is now 16 independent draws: its SELECT half says nothing
+  about its EVAL half beyond the bud's mean) and their EVAL p falls to about
+  the bettors' bud means (< 50%). P4h (bud-level selection) is the only
+  information left: PASS where no certified bud's mean exceeds 50% (§6: W2,
+  W4, W5, W6); W1 and W3 (§6 tail 1.7% / 0.9% of buds > 50%, P4h EVAL 48.6%
+  / 49.6%) are predicted PASS but marginal — a FAIL there would be a
+  ghost-tail problem (re-pick), not a draw problem.
+- Calibration phase agrees (all < 50%).
+
+### 7.1 The commit -> target delay: + 1 (was + 4)
+
+Owner: racing should feel quick on mainnet. Picked `GHOST_SETTLE_DELAY = 1`
+(earliest settle at block N + 2, ~24 s at 12 s blocks; was ~60 s).
+Argument (no offline measurement captures validator behaviour; this is the
+threat model, READ FROM the EVM / Ethereum PoS rules):
+- What a delay buys: the seed must not be computable while the commit
+  executes. `blockhash(N + 1)` is unknowable inside block N for any d >= 1.
+- Who can bias the seed: only whoever BUILDS the target block (it can grind
+  the block hash through block contents: ordering, extraData). Every d >= 1
+  hands that power to exactly one block's builder; d changes WHICH block,
+  not how much power. A proposer knows its slots an epoch ahead and can
+  time its own commit for any d (d = 1: the block before its slot; d = 4:
+  four blocks before); missed slots shift block numbers, which makes a
+  larger d slightly less predictable, not safer in a way that matters.
+- Reorgs: a 1-block reorg of the target re-draws k; the bettor cannot
+  trigger one, and the settle reads whatever hash the canonical chain has.
+- Bound: stake <= dailyReward, one attempt per wallet per world per day.
+  The residual (any d, pre-existing since PocketGP) is a block builder /
+  proposer who bets and grinds its own target block: it wins every such
+  wager. FLAGGED (owner): the defence is the stake cap and the 1-per-day
+  limit, not the delay. A RANDAO-based seed would not remove it (the
+  proposer still chooses whether to publish).
+- The 256-block forfeit window is unchanged (~51 min at 12 s).
