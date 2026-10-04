@@ -60,6 +60,7 @@ DROPPED:  κ · 30d trailing window · T_BASE · declaredApr bounds · open fee 
 | **R16** | bucket-membership manipulation | likely moot under T2's depth-average — verify |
 | **R18** | queue shield | closed by φ (T9/T13/T16) |
 | **R17** | free-rider capture | **DEAD** (T8) — do not re-derive |
+| **R19** | partial liquidation locked out of a band below 100% LTV | open, needs an owner ruling (OQ-12) |
 
 ### Corrections I made this session (do not repeat them)
 
@@ -93,6 +94,33 @@ economics, vault accounting, subsidy gaming).
 
 Cross-session board. Append only. Do not rewrite the entries of other
 sessions. The newest chapter goes at the top. Every load-bearing claim carries a `file:line` or a URL.
+
+---
+
+## 2026-10-04 — 🟡 OPEN DEFECT R19: the monotone check locks partial liquidation out of a band below 100% LTV
+
+**Claim:** `Cdp.liquidate` STEP 6 (`Cdp.sol:2474-2500`) blocks every partial
+liquidation above `L* = (1 + ref − d)/(2 + liqFee + s)`. The block lasts until
+a full close near 99.7% LTV. Test-pinned. No code changed.
+
+- **Evidence.** `test/integration/MonotoneCheckLockupBand.t.sol`, real `Cdp`,
+  `LiquidationEngine`, `LiqQueue` and `Collateral`. At max LTV 96% and
+  `liqFee` 1%, every call from 97.6% to 99.6% reverts `LiquidationRaisedLtv`.
+- **Cause.** The fee legs (Euler ramp + `liqFee` + stipend) ask for more than
+  the equity cushion `1/L − 1`. The check is correct. The fee schedule is the
+  defect.
+- **Zero discount is the normal case.** The LiqQueue seizes collateral at the
+  oracle price (archaeology H6). So the fee legs alone cause the lockup.
+- **`liqFee` interaction.** At `liqFee` ≥ 4.17% (cap 5%) the 96% class has no
+  partial window. Proposed row: `specs/CAPITAL_LOSS_SURFACE.md` LMB-1.
+- **Memo and options:** `docs/OQ12-MONOTONE-CHECK-LOCKUP-BAND.md`. It
+  recommends O3 (cap the fee legs at the cushion) and O4 (seize-all in the
+  band).
+
+**I was wrong about** the upper edge at first. I took "liquidatable again only
+at L ≥ 100%" from OQ-12. The restore-to-borrow-LTV sale plus fees exhausts the
+collateral first, so the full close starts near 99.69%. A 0.1 pp sweep on the
+real engine showed it.
 
 ---
 
