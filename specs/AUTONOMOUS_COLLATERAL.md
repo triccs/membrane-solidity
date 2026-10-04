@@ -779,9 +779,9 @@ deploy), push them into ONE external yield venue, and satisfy
 
   | implId | Variant | Venue |
   |---|---|---|
-  | `bytes32("erc4626")` | `DeploymentVault4626` | any external ERC-4626 — **including Yearn V3** |
+  | `bytes32("erc4626")` | `DeploymentVault4626` | any external ERC-4626 — **including Yearn V3** (`_venueLiquid = min(venue.maxWithdraw(this), previewRedeem(shares))`; the venue's `maxWithdraw` must be an honest liquidity read, so **Morpho Vault V2 is refused** at `initialize` — it hard-codes `max*` to 0, B2) |
   | `bytes32("yearn-v2")` | `DeploymentVaultYearnV2` | Yearn V2 (Vyper API: share-denominated `withdraw`, `pricePerShare` valuation; `_venueLiquid` = yVault IDLE funds only — beyond idle forces strategy unwinds) |
-  | `bytes32("aave-v3")` | `DeploymentVaultAaveV3` | Aave V3 Pool (`_venueLiquid = min(aTokenBal, reserve available liquidity)`) |
+  | `bytes32("aave-v3")` | `DeploymentVaultAaveV3` | Aave V3 Pool, **>= 3.1** (`_venueLiquid = 0` if the reserve is paused or inactive, else `min(aTokenBal, pool.getVirtualUnderlyingBalance(asset))` — the booked liquidity `withdraw` debits with a checked subtraction; `underlying.balanceOf(aToken)` is NOT the bound, a donation lifts it, B1) |
   | `bytes32("susde")` | `DeploymentVaultUSDe` | Ethena sUSDe (cooldown ⇒ `_venueLiquid = 0` while cooling — buffer-only recall, no special-casing; a shortfall withdrawal AUTO-starts the cooldown via `_onBufferShortfall`, §11.8.4) |
 - **Non-transferable shares**: mint/burn only, `deposit/mint` require
   `receiver == msg.sender`, no approvals, `withdraw/redeem` owner-of-shares
@@ -884,6 +884,28 @@ structurally-illiquid, reading each venue's public `coolingAssets` field
 behind a `code.length` pre-check + try/catch (venues lacking the surface
 contribute 0 without reverting); the queue is enumerated via the vault's
 `withdrawQueueLength()` companion getter.
+
+**CuratorVault over a DeploymentVault venue — CDT answers (B7).** A
+DeploymentVault's `maxWithdraw` counts its CDT buffer slice, and its
+`_payout` pays any deposit-token shortfall from that slice IN CDT. A
+paired-asset CuratorVault therefore books every CDT receipt from a venue
+withdraw into its own `cdtBufferLedger` (1:1, `_withdrawFromVenue`), so the
+value stays inside `totalAssets`, and `repayUserDebt` serves CDT that
+arrived during its queue pull 1:1, ahead of any Transmuter conversion.
+Without both, a DV liquid only in CDT (e.g. Aave at 100% utilization)
+makes the recall probe positive (it counts the slice through
+`maxWithdraw`) while the deposit-token delta is 0 ⇒ zero delivery ⇒ the
+§11.5 1-day ban, and the CDT strands outside `totalAssets` (depositor
+loss). Residual (follow-up): `CuratorVault.maxWithdraw` for a USER exit
+still counts the slice as deposit asset, so an exit only the slice could
+fund reverts — fail-closed, no loss.
+
+**CuratorVault venue admission (B2).** Every CuratorVault exit, refill,
+reallocation and recall probe is `maxWithdraw`-gated, while supply does not
+check `maxDeposit`. `submitCap` therefore refuses a cap RAISE on a Morpho
+Vault V2 (recognised by its `liquidityAdapter()` view, `VenueAdmission`):
+V2 hard-codes `maxWithdraw` to 0 but accepts deposits, so admitting it would
+lock the capital. Lowering a cap is never refused.
 
 #### 11.8.5 Emergency divest
 

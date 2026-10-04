@@ -433,6 +433,7 @@
     "IExternalVenue4626": "Any third-party ERC-4626 venue a DeploymentVault deploys into.",
     "IFiatTokenBlacklist": "Circle FiatTokenV2 (USDC) blacklist surface.",
     "IMintableBurnableERC20": "Protocol-controlled ERC20s. MembraneToken implements it, but Tokenfactory casts arbitrary IERC20 handles.",
+    "IMorphoVaultV2Marker": "Morpho Vault V2 \u2014 third-party ERC-4626. Called ONLY as an admission marker (VenueAdmission.isMorphoVaultV2, raw staticcall) to REFUSE V2 venues (B2); never a call target for value.",
     "IPMarketMinimal": "Pendle PMarket. readTokens() is read by ExpirySeriesAdapter (constructor + realizability probe); the market address is curated/deploy-supplied, not an in-repo contract.",
     "IPPYLpOracle": "Pendle PendlePYLpOracle (template-fixed address). getPtToAssetRate/getOracleState read by ExpirySeriesAdapter; third-party infra, not an in-repo contract.",
     "IPPrincipalTokenMinimal": "Pendle PrincipalToken. expiry()/isExpired() (and SY()/factory() via low-level staticcall) consumed by ExpirySeriesAdapter; the PT is a Pendle-minted token, not an in-repo contract.",

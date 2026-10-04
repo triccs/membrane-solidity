@@ -60,6 +60,12 @@ DROPPED:  κ · 30d trailing window · T_BASE · declaredApr bounds · open fee 
 | **R16** | bucket-membership manipulation | likely moot under T2's depth-average — verify |
 | **R18** | queue shield | closed by φ (T9/T13/T16) |
 | **R17** | free-rider capture | **DEAD** (T8) — do not re-derive |
+| **R19** | venue probe promised CDT that delivery could not pay (B1/B2/B7) | fixed on `claude/funny-galileo-feqjae`. The fork test did not run. |
+| **O8** | CuratorVault user exit counts a DV CDT slice as USDC | open. The exit reverts, no loss. |
+| **O9** | `L0Conformance.t.sol` pins never run in CI | open |
+| **O10** | `test/CuratorAprRate.t.sol` does not compile | open. It breaks whole-project builds. |
+| **O11** | `Collateral.pokeLtv` unclassified unguarded mutator | open. The gate is red on HEAD. |
+| **O12** | selector map names `VenueVaultFactory` and `IFrontendLensSkin` | open. The gate is red on HEAD. |
 
 ### Corrections I made this session (do not repeat them)
 
@@ -93,6 +99,68 @@ economics, vault accounting, subsidy gaming).
 
 Cross-session board. Append only. Do not rewrite the entries of other
 sessions. The newest chapter goes at the top. Every load-bearing claim carries a `file:line` or a URL.
+
+---
+
+## 2026-10-04 — 🟢 LANDED R19: venue recall probes promised CDT the delivery path could not pay (B1/B2/B7)
+
+**Claim:** three venue probes disagreed with delivery. A positive probe with a
+zero delta bans the venue for 1 day for every position
+(`Cdp.markVenueLiquidationFailed`, `contracts/Cdp.sol:3510-3538`). All three are
+fixed on `claude/funny-galileo-feqjae`, with RED-before / GREEN-after evidence.
+Source: `docs/RESEARCH-RECALL-COVERAGE-DATASET.md` Appendix B rows B1, B2, B7.
+
+### What landed
+
+| Row | Defect | Fix | Pre-fix RED (balance deltas) |
+|---|---|---|---|
+| B1 | `DeploymentVaultAaveV3._venueLiquid` read `underlying.balanceOf(aToken)`. Aave >= 3.1 bounds `withdraw` by the booked virtual balance. | `0` if paused/inactive, else `min(position, getVirtualUnderlyingBalance)`. | Recall: `0 != 51000e18` (zero after a positive probe = ban). User withdraw at `maxWithdraw`: paid `5250e18` of `56250e18`. |
+| B2 | Morpho Vault V2 hard-codes `max*` to 0. `CuratorVault` supplies it without a `maxDeposit` check, then can never exit it. | `VenueAdmission.isMorphoVaultV2` refuses V2 at `submitCap` (raise) and `DeploymentVault4626.initialize`. | `submitCap(V2)` did not revert. |
+| B7 | A DV pays a USDC CuratorVault IN CDT. The CV measured USDC only. | `_withdrawFromVenue` books the CDT into `cdtBufferLedger`. `repayUserDebt` serves it 1:1. | CV banned (`bannedUntil = 172801`). `reallocate`: `totalAssets` 50000e18 → 49500e18. |
+
+Class detector: `test/regression/RecallProbeSoundness.t.sol`. It runs the LE
+Step 1.5 procedure verbatim under fuzzed stress and asserts
+`probe > 0 ⇒ delta > 0` and `delta == ask`. Wired in the `dv-regr-diff` chunk.
+Real-bytecode evidence: the hooks ran against aave-v3-origin (`8305565`) in a
+scratch harness. Old probe 31,000 USDX → 0 delivered. New probe 1,000 → 1,000
+delivered. Cold gas 30.4k (cap `EXT_VIEW_GAS` = 40k). The block-pinned fork
+test `L0Conformance.t.sol::test_ForkConformance_AaveV3_B1_probeReadsBookedLiquidity`
+is FORK_URL-gated. **It did NOT run** — every public RPC was blocked by the
+session's egress policy.
+
+### Wrong turns (N11)
+
+- **I was wrong that a DeploymentVault over Morpho V2 "never recalls".** It
+  cannot be created. V2 `maxDeposit == 0` makes the DV's `maxDeposit` 0, so
+  the factory's funded probe reverts `ERC4626ExceededMaxDeposit`. The live
+  half of B2 is the CuratorVault, which supplies without `maxDeposit`. The DV
+  check stays, so the refusal is explicit and not an accident.
+- **I was wrong to keep `min(position, booked, held)` "for safety".** On real
+  Aave code the extra token read cost ~3k with a plain ERC20. Mainnet USDC's
+  proxy adds ~7.5k. That breaches the 40k cap, the probe degrades to 0, and the
+  DV never withdraws. Since 3.1 every outflow debits the virtual balance first
+  (`FlashLoanLogic` v3.1 `:203-207`), and `held == booked` measured
+  mid-flashloan. So `held` is redundant. The shipped formula drops it.
+- **The old `MockAaveV3` modelled pre-3.1 Aave.** Every green `_venueLiquid`
+  test was circular. `test_pokeVenueProbe_clearsOnceReserveRecovers` called a
+  bare transfer to the aToken "borrowers repay". Since 3.1 that is a donation.
+  Rule added: `membrane-validation-and-qa` §7.5.
+
+### Filed, not fixed
+
+- **O8** — `CuratorVault.maxWithdraw` for a USER exit still counts a DV's CDT
+  slice as deposit asset. An exit only that slice can fund reverts. Fail-closed,
+  no loss. Fix needs a CDT-fallback exit leg or a DV asset-only liquidity view.
+- **O9** — `scripts/test-chunked.sh` excludes ALL of `L0Conformance.t.sol`
+  (FORK_ONLY_FILES), so its pure selector pins never run in CI either.
+- **O10** — `test/CuratorAprRate.t.sol` (`d76438a0`) does not compile. Any
+  whole-project `forge build` / `forge test` fails on it.
+- **O11** — `scripts/check-unguarded-mutators.py` is red on HEAD:
+  `Collateral.pokeLtv(bytes32)` (`contracts/Collateral.sol:608`) is unclassified.
+- **O12** — `scripts/check-selector-conformance.py` is red on HEAD. The map
+  names target `VenueVaultFactory` (no such contract) and `IFrontendLensSkin`
+  (no longer declared). With both patched in a scratch copy the gate PASSES,
+  including the new `IMorphoVaultV2Marker` row.
 
 ---
 

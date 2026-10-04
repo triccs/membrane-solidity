@@ -1697,6 +1697,14 @@ and are slashed on failed redemptions.
   principal remain with the user. Every ordinary or LE-driven share burn
   atomically debits routed principal and `trackedAum`; no venue mark or
   arbitrary AUM level reaches the ranking path.
+  **Recall probe soundness (B1/B2/B7, 2026-10-04 — `01-credit-core.md`
+  V-LE-22):** a venue's `retrievableCdt` must never promise what its
+  `repayUserDebt` cannot deliver, because Step 1.5 bans a venue GLOBALLY for a
+  day on a zero delta after a positive probe. A CDT answer from a
+  DeploymentVault venue is booked into `cdtBufferLedger` and served 1:1 by the
+  recall (B7); Morpho Vault V2 (`maxWithdraw` hard-coded 0) is refused at
+  `submitCap` (B2, `04-infrastructure.md` §4.7); the Aave variant's probe reads
+  booked liquidity (B1, `AUTONOMOUS_COLLATERAL.md` §11.8.1).
   **Owed-protocol arrears ledger (R11, owner ruling 2026-09-06 — carry-spine
   risk review):** the settle gathers both legs from INSTANT liquidity only, so
   under engineered illiquidity the intended `declaredRate x gain` can exceed

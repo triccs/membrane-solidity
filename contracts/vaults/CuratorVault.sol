@@ -16,6 +16,7 @@ import {ITransmuterDrawTracker} from "../interfaces/ITransmuterDrawTracker.sol";
 import {ICarryCoverage} from "../interfaces/ICarryCoverage.sol";
 import {IDeployableVenue} from "../interfaces/IDeployableVenue.sol";
 import {MembraneConstants} from "../lib/Constants.sol";
+import {VenueAdmission} from "../lib/VenueAdmission.sol";
 
 /// @dev Local extension seam: the vault needs the registry's *declared*
 ///      payment rate (WAD) to compute `settleProtocolPayment`. The committed
@@ -465,6 +466,7 @@ contract CuratorVault is
     error NotLiquidationEngine();
     error OnlySelf();
     error CdpContractAlreadyWired();
+    error UnsupportedVenue(address venue);
 
     // =================================================================
     // Modifiers
@@ -1201,6 +1203,12 @@ contract CuratorVault is
             _setCap(venue, newCap);
             delete pendingCap[venue];
         } else {
+            // B2: every exit and recall probe here is `maxWithdraw`-gated
+            // (`_venueMaxWithdraw`) while `_supplyToVenue` deposits without a
+            // `maxDeposit` check. Morpho Vault V2 hard-codes `maxWithdraw` to
+            // 0 but accepts deposits, so admitting it would lock the capital:
+            // no withdraw, no recall, no reallocation could pull it back.
+            if (VenueAdmission.isMorphoVaultV2(venue)) revert UnsupportedVenue(venue);
             uint64 validAt = uint64(block.timestamp + timelock);
             pendingCap[venue] = PendingUint192({value: uint192(newCap), validAt: validAt});
             emit PendingCapSubmitted(venue, newCap, validAt);
@@ -1621,6 +1629,23 @@ contract CuratorVault is
                 // burns 63/64 of the remaining gas, and without the external
                 // shim there would be nothing left to burn shares and deliver.
                 try this.extRecallPull{gas: gasleft() - REPAY_RESERVE_GAS}(stillNeeded) {} catch {}
+                // B7: a DeploymentVault venue answers a deposit-token
+                // shortfall IN CDT (`DeploymentVaultBase._payout`), which
+                // `_withdrawFromVenue` books into `cdtBufferLedger`. STEP 1
+                // already reserved the whole pre-pull buffer (stillNeeded > 0
+                // ⇒ fromBuffer == the old ledger), so anything above
+                // `fromBuffer` arrived in this pull. Serve it 1:1 — it is
+                // already CDT: no conversion, no usage fee, no Transmuter
+                // bound. Without this the probe (which counts the DV's CDT
+                // slice through `maxWithdraw`) is positive, the deposit-token
+                // delta is 0, `sent == 0`, and the LE bans this vault.
+                if (cdtBufferLedger > fromBuffer) {
+                    uint256 arrived = cdtBufferLedger - fromBuffer;
+                    if (arrived > stillNeeded) arrived = stillNeeded;
+                    fromBuffer += arrived;
+                    valueSpent += arrived;
+                    stillNeeded -= arrived;
+                }
             }
             uint256 gathered = stillNeeded < idleLedger ? stillNeeded : idleLedger;
             if (_isCdtVault()) {
@@ -1870,17 +1895,37 @@ contract CuratorVault is
 
     /// @dev Withdraw up to `amount` deposit-asset from `venue` into the vault;
     ///      measured by asset-balance delta. Best-effort (try/catch skip).
+    ///      Returns the DEPOSIT-ASSET received; the caller credits idle.
+    ///
+    ///      B7: on a paired-asset instance a DeploymentVault venue can answer
+    ///      part of the withdraw IN CDT — `DeploymentVaultBase.maxWithdraw`
+    ///      counts its CDT buffer and `_payout` pays the deposit-token
+    ///      shortfall from it. That CDT is booked here into `cdtBufferLedger`
+    ///      (1:1 peg-book, the same valuation `totalAssets` gives the buffer)
+    ///      so the venue's lost position value reappears in `totalAssets`
+    ///      instead of stranding on the balance sheet, and `repayUserDebt` /
+    ///      `rebalanceBuffer` can spend it. Every caller (withdraw/redeem,
+    ///      refill, reallocate, recall, redemption) is `nonReentrant`, and the
+    ///      credit is a balance delta on our own CDT balance, so it is always
+    ///      backed (`_checkHeldLedgers`). On a CDT instance the deposit asset
+    ///      IS CDT and the asset delta already counts it.
     function _withdrawFromVenue(address venue, uint256 amount) internal returns (uint256 got) {
         if (amount == 0) return 0;
         uint256 max = _venueMaxWithdraw(venue);
         uint256 amt = amount < max ? amount : max;
         if (amt == 0) return 0;
         IERC20 a = IERC20(asset());
+        bool paired = address(a) != address(cdt);
         uint256 pre = a.balanceOf(address(this));
+        uint256 preCdt = paired ? cdt.balanceOf(address(this)) : 0;
         try IERC4626(venue).withdraw(amt, address(this), address(this)) {} catch {
             return 0;
         }
         got = a.balanceOf(address(this)) - pre;
+        if (paired) {
+            uint256 postCdt = cdt.balanceOf(address(this));
+            if (postCdt > preCdt) cdtBufferLedger += postCdt - preCdt;
+        }
     }
 
     /// @dev idle + Σ venue instant maxWithdraw (+ CDT buffer on a CDT vault).

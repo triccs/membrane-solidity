@@ -5,16 +5,21 @@ import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 
 import {DeploymentVaultBase} from "./DeploymentVaultBase.sol";
 import {IExternalVenue4626} from "../interfaces/IExternalVenue4626.sol";
+import {VenueAdmission} from "../lib/VenueAdmission.sol";
 
 /// @title  DeploymentVault4626
 /// @notice DeploymentVault variant over a generic EXTERNAL ERC-4626 yield
 ///         venue (§11.8.1). One immutable venue per vault instance.
 /// @dev    L0: `IExternalVenue4626` is a hand-declared boundary — pinned
 ///         selectors + per-venue fork conformance are mandatory gates.
+///         B2: the venue's `maxWithdraw` must be an honest liquidity read —
+///         it IS the recall probe (`_venueLiquid`). Morpho Vault V2 hard-codes
+///         it to 0 and is refused at initialize (`VenueAdmission`).
 contract DeploymentVault4626 is DeploymentVaultBase {
     IExternalVenue4626 public venue;
 
     error VenueAssetMismatch(address venueAsset, address vaultAsset);
+    error UnsupportedVenue(address venue);
 
     constructor() {
         _disableInitializers();
@@ -24,6 +29,11 @@ contract DeploymentVault4626 is DeploymentVaultBase {
         __DeploymentVaultBase_init(p);
         address venue_ = abi.decode(venueData, (address));
         if (venue_ == address(0)) revert ZeroAddress();
+        // B2: refuse a venue whose `maxWithdraw` is hard-coded to 0. Today a
+        // V2 venue also fails the factory's funded probe (`maxDeposit` == 0
+        // ⇒ ERC4626ExceededMaxDeposit), but only by accident of the
+        // `_venueDepositCapacity` override; this makes the refusal explicit.
+        if (VenueAdmission.isMorphoVaultV2(venue_)) revert UnsupportedVenue(venue_);
         address vAsset = IExternalVenue4626(venue_).asset();
         if (vAsset != p.asset) revert VenueAssetMismatch(vAsset, p.asset);
         venue = IExternalVenue4626(venue_);

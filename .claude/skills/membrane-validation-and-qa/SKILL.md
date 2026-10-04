@@ -338,6 +338,37 @@ run. And note `fail_on_revert = false` plus handler `try/catch` makes
 `afterInvariant()` (NOT from a temp invariant, which aborts on first failure and
 reports one sequence as if it were the aggregate).
 
+### 7.5 A probe is a promise — test it together with the path that keeps it
+
+Any view that another organ ACTS ON before calling a value-moving function
+(`retrievableCdt`, `maxWithdraw`, `_venueLiquid`, `instantLiquidity`) is a
+promise. Test the pair, never the view alone: drive the caller's procedure
+verbatim (read the probe, ask for what it reported, measure the BALANCE delta)
+and assert `probe > 0 ⇒ delta > 0` plus `delta == ask` where the leg is 1:1.
+Fuzz the venue's stress state (utilization, donation, pause, a CDT-only
+buffer), because a probe is only wrong under stress, which is when it matters.
+Template: `test/regression/RecallProbeSoundness.t.sol`.
+
+A mock of an EXTERNAL venue (§7.2 says that is fine) must model the venue's
+REAL binding constraint on the delivery path. Check it once against real
+bytecode. The B1 mock of Aave V3 modelled the pre-3.1 pool: `withdraw` bounded
+by the aToken's token balance. Since 3.1 the bound is the booked
+`virtualUnderlyingBalance`, a checked subtraction that a donation cannot lift.
+So the mock encoded the defect's own assumption, and every green test of
+`_venueLiquid` was circular.
+
+> **Incident (2026-10-04, B1/B2/B7, docs/RESEARCH-RECALL-COVERAGE-DATASET.md
+> App. B).** Three venue probes disagreed with delivery, and a positive probe
+> with a zero delta bans the venue for 1 day for EVERY position.
+> B1: the Aave probe read `underlying.balanceOf(aToken)`. Against
+> aave-v3-origin bytecode, a donation took the probe to 31,000 while the pool
+> paid 0. B2: Morpho Vault V2 hard-codes `maxWithdraw` to 0, so a
+> CuratorVault would supply it and never get the capital back. B7: a
+> DeploymentVault pays a USDC CuratorVault in CDT, and the CuratorVault
+> measured only USDC. The CDT stranded outside `totalAssets`, and the recall
+> sent 0 after a positive probe. The detector is the probe-and-delivery fuzz
+> above, not a per-venue fix.
+
 ## 8. HOW TO ADD a test — checklist per kind
 
 **Unit** (`test/<Organ>.t.sol`)

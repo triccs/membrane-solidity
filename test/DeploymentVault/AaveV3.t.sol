@@ -317,9 +317,100 @@ contract DeploymentVaultAaveV3Test is DVFixture {
         vaultAave.pokeVenueProbe();
         assertGt(vaultAave.probeFailedSince(), 0);
 
-        // Borrowers repay: the reserve refills, the clock clears.
+        // Borrowers repay THROUGH the pool: the reserve refills and the pool
+        // books it, the clock clears. (A bare transfer to the aToken would be
+        // a donation the pool never books — see the B1 tests below.)
         cdt.transfer(address(aToken), drained);
+        pool.noteRepay(drained);
         vaultAave.pokeVenueProbe();
         assertEq(vaultAave.probeFailedSince(), 0, "probe clock not cleared");
+    }
+
+    // =================================================================
+    // B1 — the probe must read BOOKED liquidity (Aave >= 3.1 virtual
+    // accounting), not the aToken's token balance. `Pool.withdraw` is
+    // bounded by `virtualUnderlyingBalance` through a checked subtraction,
+    // so a donation to the aToken lifts the token balance above what any
+    // withdraw can pay. A probe above that bound makes `_venueWithdraw` ask
+    // for too much, the pool reverts, the try/catch returns 0, and:
+    //   - the LE sees a zero delta after a positive probe ⇒ 1-day GLOBAL ban
+    //     of the venue for every position (Cdp.markVenueLiquidationFailed);
+    //   - a user withdraw at `maxWithdraw` burns shares for value it never
+    //     delivers (H11 breach — the shortfall is forfeited to the pool).
+    // Attacker direction: probe ABOVE delivery. A donation of any size
+    // pushes it there once utilization puts the position above booked
+    // liquidity. Every test asserts a BALANCE delta.
+    // =================================================================
+
+    uint256 internal constant B1_KEEP = 1_000e18; // booked liquidity left
+    uint256 internal constant B1_DONATION = 50_000e18;
+
+    /// @dev High utilization (borrowers take all but `B1_KEEP` of the booked
+    ///      liquidity), then a plain transfer to the aToken that the pool
+    ///      never books.
+    function _b1StressReserve() internal {
+        aToken.borrowOut(address(0xdead), pool.virtualUnderlyingBalance() - B1_KEEP);
+        vm.prank(OWNER);
+        cdt.mint(address(aToken), B1_DONATION);
+        assertGt(
+            cdt.balanceOf(address(aToken)),
+            pool.virtualUnderlyingBalance(),
+            "fixture: the aToken holds more than the pool booked"
+        );
+    }
+
+    function test_B1_donatedReserve_recallDeliversWhatTheProbePromised() public {
+        _deposit(vaultAave, ALICE, 100_000e18);
+        _b1StressReserve();
+
+        // Spend the DV's idle first so the venue is the only remaining source
+        // — the shape where a zero venue leg is a zero delta, i.e. a ban.
+        uint256 idle = vaultAave.idleLedger();
+        vm.prank(LE);
+        vaultAave.repayUserDebt(ALICE, idle);
+        assertEq(vaultAave.idleLedger(), 0, "fixture: idle spent");
+
+        // LE Step 1.5: probe, ask for what the probe reported, measure delta.
+        uint256 probe = vaultAave.retrievableCdt(ALICE);
+        assertGt(probe, 0, "booked liquidity is still recallable");
+        uint256 pre = cdt.balanceOf(LE);
+        vm.prank(LE);
+        vaultAave.repayUserDebt(ALICE, probe);
+        uint256 delta = cdt.balanceOf(LE) - pre;
+
+        assertEq(delta, probe, "B1: probe promised more than the pool can pay");
+        assertEq(probe, B1_KEEP, "B1: the probe must read booked (virtual) liquidity");
+    }
+
+    function test_B1_donatedReserve_withdrawAtMaxWithdraw_deliversInFull() public {
+        _deposit(vaultAave, ALICE, 100_000e18);
+        _b1StressReserve();
+
+        uint256 maxW = vaultAave.maxWithdraw(ALICE);
+        uint256 pre = cdt.balanceOf(ALICE);
+        vm.prank(ALICE);
+        vaultAave.withdraw(maxW, ALICE, ALICE);
+
+        assertEq(
+            cdt.balanceOf(ALICE) - pre, maxW, "B1: shares burned for value never delivered"
+        );
+    }
+
+    function test_B1_pausedReserve_probeReadsZero_recallMatchesProbe() public {
+        _deposit(vaultAave, ALICE, 100_000e18);
+        pool.setReservePaused(true);
+
+        assertEq(vaultAave.extVenueLiquid(), 0, "B1: a paused reserve pays no withdraw");
+        uint256 probe = vaultAave.retrievableCdt(ALICE);
+        uint256 pre = cdt.balanceOf(LE);
+        vm.prank(LE);
+        vaultAave.repayUserDebt(ALICE, probe);
+        assertEq(cdt.balanceOf(LE) - pre, probe, "B1: probe/delivery disagree on pause");
+    }
+
+    function test_B1_inactiveReserve_probeReadsZero() public {
+        _deposit(vaultAave, ALICE, 100_000e18);
+        pool.setReserveInactive(true);
+        assertEq(vaultAave.extVenueLiquid(), 0, "B1: an inactive reserve pays no withdraw");
     }
 }

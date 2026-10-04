@@ -9,12 +9,19 @@ import {IAaveV3PoolMinimal} from "../interfaces/IAaveV3PoolMinimal.sol";
 /// @title  DeploymentVaultAaveV3
 /// @notice DeploymentVault variant supplying into an Aave V3 Pool
 ///         (§11.8.1). The aToken rebases 1:1 with the underlying, so the
-///         venue position is simply `aToken.balanceOf(vault)` and available
-///         reserve liquidity is `underlying.balanceOf(aToken)` — both
-///         plain ERC-20 reads, no `getReserveData` struct-ABI hazard.
+///         venue position is simply `aToken.balanceOf(vault)`. Available
+///         reserve liquidity is the pool's BOOKED liquidity,
+///         `getVirtualUnderlyingBalance(asset)` (Aave >= 3.1), and a
+///         paused or inactive reserve is illiquid. No `getReserveData`
+///         struct-ABI hazard.
 /// @dev    L0: `IAaveV3PoolMinimal` is a hand-declared boundary — pinned
-///         selectors (supply/withdraw) + fork conformance are mandatory.
+///         selectors (supply/withdraw/getVirtualUnderlyingBalance/
+///         getConfiguration) + fork conformance are mandatory.
 contract DeploymentVaultAaveV3 is DeploymentVaultBase {
+    /// @dev `ReserveConfiguration` bitmap (aave-v3-origin, stable since v3.0).
+    uint256 internal constant AAVE_ACTIVE_MASK = 1 << 56;
+    uint256 internal constant AAVE_PAUSED_MASK = 1 << 60;
+
     IAaveV3PoolMinimal public pool;
     IERC20 public aToken;
 
@@ -49,10 +56,28 @@ contract DeploymentVaultAaveV3 is DeploymentVaultBase {
         received = IERC20(asset()).balanceOf(address(this)) - pre;
     }
 
+    /// @dev B1: what `pool.withdraw` can actually pay, so the recall probe
+    ///      (`retrievableCdt`, `maxWithdraw`) and `_venueWithdraw` agree.
+    ///      - `withdraw` requires the reserve ACTIVE and not PAUSED
+    ///        (`ValidationLogic.validateWithdraw`) ⇒ 0 otherwise.
+    ///      - Aave >= 3.1 debits `virtualUnderlyingBalance` with a CHECKED
+    ///        subtraction on every withdraw, so that, not
+    ///        `underlying.balanceOf(aToken)`, is the ceiling. The token balance
+    ///        can only be HIGHER (donations are never booked; every outflow
+    ///        debits the virtual balance first), so it is not read: reading it
+    ///        let a 1-wei donation lift the probe above the ceiling, the pool
+    ///        revert the over-ask, the try/catch return 0, and the LE ban the
+    ///        venue after a positive probe.
+    ///      Measured on aave-v3-origin bytecode: ~30.4k gas cold, inside
+    ///      `EXT_VIEW_GAS` (40k), and no token-proxy read (mainnet USDC's
+    ///      proxy made the old formula's balance read the costlier one).
     function _venueLiquid() internal view override returns (uint256) {
+        address a = asset();
+        uint256 cfg = pool.getConfiguration(a);
+        if (cfg & AAVE_ACTIVE_MASK == 0 || cfg & AAVE_PAUSED_MASK != 0) return 0;
         uint256 position = aToken.balanceOf(address(this));
-        uint256 reserveLiquidity = IERC20(asset()).balanceOf(address(aToken));
-        return position < reserveLiquidity ? position : reserveLiquidity;
+        uint256 booked = pool.getVirtualUnderlyingBalance(a);
+        return position < booked ? position : booked;
     }
 
     function _venueTotal() internal view override returns (uint256) {
