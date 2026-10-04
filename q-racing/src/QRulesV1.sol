@@ -191,6 +191,52 @@ library QRulesV1 {
     /// NN extended observation word (research/sensor-abi-v1.md). Zero when no
     /// extended sense applies — QBrainLib.activeFrom(hash, 0) is then the
     /// v1 flags-only observation, bit-exact.
+    /// No raceStateHash overlay and no nnObserve world / Tier-C sense can apply
+    /// this race (the fused-scan precondition, see simulateTick).
+    function _plainSenses(QRaceEngine.Sim memory s) internal pure returns (bool) {
+        return s.crateIntact.length == 0 && s.plotState.length == 0 && !s.mode.carryEnabled && !s.cfg.opponentSense
+            && s.trk.ext.length == 0;
+    }
+
+    /// (raceStateHash, nnObserve) of a kind-0/1/2 car under _plainSenses: the
+    /// stateHash flags and, when Tier A is on (NN kinds with nnExtInputs), the
+    /// Tier-A tile-speed buckets of the same 4 cells + own speed + the Tier-A
+    /// bit. Kind 0 gets ext 0 (simulateTick leaves extA 0 for it), as do NN
+    /// cars without nnExtInputs (nnObserve's early return).
+    function _plainSense(QRaceEngine.Sim memory s, QRaceEngine.Car memory car)
+        internal
+        pure
+        returns (uint32 key, uint32 ext)
+    {
+        bool tierA = car.kind != 0 && s.cfg.nnExtInputs;
+        bytes memory tiles = s.trk.tiles;
+        unchecked {
+            int256 spd = int256(uint256(car.speed));
+            int256 tw = int256(uint256(s.trk.w));
+            int256 th = int256(uint256(s.trk.h));
+            for (uint256 i; i < 4; i++) {
+                int256 tx = car.x;
+                int256 ty = car.y;
+                if (i == 0) ty -= spd;
+                else if (i == 1) ty += spd;
+                else if (i == 2) tx -= spd;
+                else tx += spd;
+                if (tx < 0 || ty < 0 || tx >= tw || ty >= th) continue; // OOB: Wall, no bucket
+                uint8 b = tileAt(tiles, uint256(ty * tw + tx));
+                key |= tileFlag(b) << (i * 4);
+                if (tierA && !isCrate(b) && !isHurdle(b) && !isPlot(b) && !TileTable.isWall(b)) {
+                    uint32 sp = tileSpeed(b); // 1..15
+                    ext |= (sp >= 4 ? 3 : sp - 1) << uint32(i * 2);
+                }
+            }
+            if (tierA) {
+                uint32 mysp = car.speed;
+                ext |= (mysp >= 4 ? 3 : mysp - 1) << 8;
+                ext |= uint32(1) << 26; // EXT_TIERA
+            }
+        }
+    }
+
     function nnObserve(QRaceEngine.Sim memory s, uint256 carIdx) internal pure returns (uint32 ext) {
         QRaceEngine.Car memory car = s.cars[carIdx];
         bool tierA = s.cfg.nnExtInputs;
@@ -863,8 +909,16 @@ library QRulesV1 {
             // A finished OR eliminated (dmOut) car freezes in place and takes no
             // turn. dmOut is only ever set in dmMode, so this is byte-exact legacy.
             if (car.finished || car.dmOut) { nxA[i] = car.x; nyA[i] = car.y; continue; }
-            obsA[i] = raceStateHash(s, i);
-            if (car.kind != 0) extA[i] = nnObserve(s, i);
+            if (car.kind != 0 && car.kind <= 2 && _plainSenses(s)) {
+                // GAS-OPT (2026-10-04): no overlay can apply (no crates, plots,
+                // carry, opponent sense, world plane) and NN kinds 1-2 add no verb
+                // senses, so raceStateHash == stateHash and nnObserve is the
+                // Tier-A speed buckets of the SAME four cells — one fused scan.
+                (obsA[i], extA[i]) = _plainSense(s, car);
+            } else {
+                obsA[i] = raceStateHash(s, i);
+                if (car.kind != 0) extA[i] = nnObserve(s, i);
+            }
             if (car.stuck) { nxA[i] = car.x; nyA[i] = car.y; continue; }
             // S-DM2 STUN: the tick after a DODGE, the car cannot move or fire (the
             // mandatory tradeoff). It still records history (as a dodge step, so

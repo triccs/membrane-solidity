@@ -21,6 +21,7 @@ import {MockUSDC} from "../src/MockUSDC.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {CampaignLib} from "../src/CampaignLib.sol";
 import {WorldBuilder} from "../script/WorldBuilder.sol";
+import {ContentBuilder} from "../script/ContentBuilder.sol";
 
 contract GasProfileSim is Test {
     TrackManager tm;
@@ -31,6 +32,7 @@ contract GasProfileSim is Test {
     WorldBuilder.BuildResult r;
     string json;
     uint256 nRaces;
+    uint32 world6Id;
 
     function setUp() public {
         tm = new TrackManager();
@@ -41,6 +43,7 @@ contract GasProfileSim is Test {
         engine.setCaller(address(this), true);
         engine.setCaller(address(wc), true);
         r = WorldBuilder.build(tm, wc);
+        world6Id = ContentBuilder.buildFarm(tm, wc, r.world1Id).worldId;
         json = vm.readFile("script/data/genesis-stars.json");
         nRaces = vm.envOr("GP_RACES", uint256(8));
     }
@@ -97,6 +100,8 @@ contract GasProfileSim is Test {
         _rows(r.world2Id, 2, 1, "W2");
         _rows(r.world3Id, 3, 1, "W3");
         _rows(r.world4Id, 3, 1, "W4");
+        _rows(r.world5Id, 2, 1, "W5");
+        _rows(world6Id, 2, 1, "W6");
     }
 
     function _car(uint256 tag, uint8 kind, uint256 i) internal returns (uint256 id) {
