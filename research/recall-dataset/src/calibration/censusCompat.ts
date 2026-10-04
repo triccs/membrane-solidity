@@ -174,7 +174,11 @@ export interface LineEstimate {
   agreesWithLiqLine: boolean;
 }
 
-export function estimateLine(row: EvidenceRow, mode: LineMode = 'hf'): LineEstimate {
+/** The evidence.json fields estimateLine reads. */
+export type LineInputFields = Pick<EvidenceRow, 'healthFactor' | 'snapshotDebtUsd' | 'snapshotCollateralUsd' | 'rebaseColl' |
+  'rebaseDebt' | 'debtUsd' | 'collateralUsd' | 'liqLine'>;
+
+export function estimateLine(row: LineInputFields, mode: LineMode = 'hf'): LineEstimate {
   const hf = row.healthFactor;
   const d = row.snapshotDebtUsd;
   const c = row.snapshotCollateralUsd;
@@ -206,7 +210,15 @@ export function estimateLine(row: EvidenceRow, mode: LineMode = 'hf'): LineEstim
 
 // ------------------------------------------------------------------------------------------ row → input
 
-export interface CensusInputOptions {
+/**
+ * The evidence.json fields buildCensusInput reads (the walk-input stage). A committed-tier row is an EvidenceRow (the
+ * published, rounded values); a raw-tier row (calibration/rawCensus.ts) supplies the same fields unrounded, rebuilt
+ * from the owner's raw pull.
+ */
+export type CensusInputFields = LineInputFields & Pick<EvidenceRow, 'chain' | 'user' | 't0Index' | 't0Ts' | 'collSymbol' |
+  'debtSymbol' | 'pStateColl' | 'pLiqColl' | 'pStateDebt' | 'pLiqDebt' | 'aaveImpliedColl'>;
+
+export interface CensusInputOptions<R extends CensusInputFields = EvidenceRow> {
   /** How to rebuild LT from the committed digits. Default 'hf' (see LineEstimate). */
   lineMode?: LineMode;
   /**
@@ -220,15 +232,15 @@ export interface CensusInputOptions {
    * `impliedDebtPx` to supply one (null = none exists, undefined = unknown → the input is flagged).
    */
   anchor?: 'chainlink' | 'aaveImplied';
-  impliedDebtPx?: (row: EvidenceRow) => number | null | undefined;
+  impliedDebtPx?: (row: R) => number | null | undefined;
   /** Per-sale USD cap (build-evidence.ts:688 maxRepayPerSaleUsd; the liquidityBound sensitivity). */
   maxRepayPerSaleUsd?: number;
 }
 
 /** What one census row's walk needs, rebuilt from committed files, plus where each input came from. */
-export interface CensusRowInput {
+export interface CensusRowInput<R extends CensusInputFields = EvidenceRow> {
   key: string;
-  row: EvidenceRow;
+  row: R;
   i0: number;
   t0Ts: number;
   stepSeconds: number;
@@ -264,7 +276,8 @@ export function buildRatios(
   return ratios;
 }
 
-export function buildCensusInput(row: EvidenceRow, prices: Oct10Prices, opts: CensusInputOptions = {}): CensusRowInput {
+export function buildCensusInput<R extends CensusInputFields = EvidenceRow>(row: R, prices: Oct10Prices,
+  opts: CensusInputOptions<R> = {}): CensusRowInput<R> {
   if (prices.stepSeconds !== CENSUS_STEP_S) {
     throw new Error(`prices-1m.json stepSeconds ${prices.stepSeconds} != ${CENSUS_STEP_S}`);
   }
@@ -395,7 +408,7 @@ export interface CensusCompatResult extends CensusEngineOutput {
  * Run the census mechanism (vendored cureWalk) on one rebuilt input. `over` overrides walk fields the same way the
  * census sweeps do (build-evidence.ts:1476-1481: `cureWalk({ ...w, ...over })`).
  */
-export function censusCompatRun(input: CensusRowInput, over: Partial<CureWalkInput> = {}): CensusCompatResult {
+export function censusCompatRun(input: CensusRowInput<CensusInputFields>, over: Partial<CureWalkInput> = {}): CensusCompatResult {
   const w: CureWalkInput = { ...input.walk, ...over };
   const walk: CureWalkResult = cureWalk(w);
   const ltv0 = w.debtUsd / w.collateralUsd;
@@ -422,7 +435,7 @@ export const censusCompatEngine: CensusEngine = (input) => censusCompatRun(input
  * The per-row `cure` diagnostic (build-evidence.ts:694-719): best LTV over a fixed 8 h look-ahead. Not the walk.
  * Returned unrounded except where the census rounds (bestLtv / endLtv at 5 dp).
  */
-export function censusCureDiagnostic(input: CensusRowInput): EvidenceCure | null {
+export function censusCureDiagnostic(input: CensusRowInput<CensusInputFields>): EvidenceCure | null {
   const ratios = input.walk.ratios;
   if (!ratios) return null;
   const ltv0 = input.walk.debtUsd / input.walk.collateralUsd;

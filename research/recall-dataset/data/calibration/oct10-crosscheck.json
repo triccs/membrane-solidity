@@ -1,0 +1,517 @@
+{
+ "version": 1,
+ "inputs": {
+  "owner": [
+   {
+    "file": "inputs/oct10/aave_liquidations_enriched.csv",
+    "sha256": "6c103a21d83956dad9917a125697a31f59d40ca639d07d4b6cd5e2b9f7a209c2",
+    "rows": 3111,
+    "verified": true
+   },
+   {
+    "file": "inputs/oct10/chainlink_rounds.csv",
+    "sha256": "a87b9f193ce0d1263ff6f3c288fe7e054ecb912daf7f77b9a4baa44278f0e922",
+    "rows": 343,
+    "verified": true
+   },
+   {
+    "file": "inputs/oct10/morpho_liquidations.csv",
+    "sha256": "8e5b0bc2062554ed82ff53de6413c242c1e650ab3333f09a6cdee83e9bf51f5e",
+    "rows": 886,
+    "verified": true
+   }
+  ],
+  "chain": [
+   {
+    "table": "data/chain/e1/aave_liquidations.jsonl.gz",
+    "rows": 902,
+    "sha256": "be58673d081352620719a15757ec8a1fb0a5ae1b9f8f33a7da0d9a837a7552ce",
+    "blocks": {
+     "from": 23543616,
+     "to": 23557920
+    }
+   },
+   {
+    "table": "data/chain/e1/morpho_liquidations.jsonl",
+    "rows": 247,
+    "sha256": "49ac73f5072668cb20365110f81733cd14ef884e1411264e8156e93e8e73e31e",
+    "blocks": {
+     "from": 23549570,
+     "to": 23552570
+    }
+   },
+   {
+    "table": "data/chain/e1/chainlink_rounds.jsonl",
+    "rows": 1962,
+    "sha256": "19e9201f19652784b9a3308264d2ede6de37e842d99bab1b739074ed6b159c14",
+    "blocks": {
+     "from": 23543615,
+     "to": 23557920
+    }
+   }
+  ]
+ },
+ "salt": {
+  "source": "dev",
+  "walletsCompared": true,
+  "note": "owner addresses hashed with the chain pull's salt (dev) and compared with user_hash / liquidator_hash / borrower_hash / caller_hash"
+ },
+ "aave": {
+  "ownerRows": 3111,
+  "ownerByChain": {
+   "arbitrum": 938,
+   "base": 470,
+   "mainnet": 902,
+   "optimism": 801
+  },
+  "ownerMainnetBlocks": {
+   "from": 23545088,
+   "to": 23557306
+  },
+  "chainWindow": {
+   "from": 23543616,
+   "to": 23557920
+  },
+  "join": {
+   "owner": 902,
+   "chain": 902,
+   "matched": 902,
+   "ownerOnly": {
+    "count": 0,
+    "byReason": {},
+    "blocks": {
+     "min": null,
+     "max": null
+    }
+   },
+   "chainOnly": {
+    "count": 0,
+    "byReason": {},
+    "blocks": {
+     "min": null,
+     "max": null
+    }
+   }
+  },
+  "fields": {
+   "block_number": {
+    "compared": 902,
+    "equal": 902,
+    "explained": {},
+    "unexplained": 0,
+    "firstUnexplained": []
+   },
+   "ts": {
+    "compared": 902,
+    "equal": 902,
+    "explained": {},
+    "unexplained": 0,
+    "firstUnexplained": []
+   },
+   "user": {
+    "compared": 902,
+    "equal": 902,
+    "explained": {},
+    "unexplained": 0,
+    "firstUnexplained": []
+   },
+   "liquidator": {
+    "compared": 902,
+    "equal": 902,
+    "explained": {},
+    "unexplained": 0,
+    "firstUnexplained": []
+   },
+   "collateral_asset": {
+    "compared": 902,
+    "equal": 902,
+    "explained": {},
+    "unexplained": 0,
+    "firstUnexplained": []
+   },
+   "debt_asset": {
+    "compared": 902,
+    "equal": 902,
+    "explained": {},
+    "unexplained": 0,
+    "firstUnexplained": []
+   },
+   "collateral_symbol": {
+    "compared": 902,
+    "equal": 902,
+    "explained": {},
+    "unexplained": 0,
+    "firstUnexplained": []
+   },
+   "debt_symbol": {
+    "compared": 902,
+    "equal": 902,
+    "explained": {},
+    "unexplained": 0,
+    "firstUnexplained": []
+   },
+   "debt_to_cover_raw": {
+    "compared": 902,
+    "equal": 902,
+    "explained": {},
+    "unexplained": 0,
+    "firstUnexplained": []
+   },
+   "liquidated_collateral_raw": {
+    "compared": 902,
+    "equal": 902,
+    "explained": {},
+    "unexplained": 0,
+    "firstUnexplained": []
+   },
+   "receive_atoken": {
+    "compared": 902,
+    "equal": 902,
+    "explained": {},
+    "unexplained": 0,
+    "firstUnexplained": []
+   },
+   "total_collateral_base_usd": {
+    "compared": 902,
+    "equal": 902,
+    "explained": {},
+    "unexplained": 0,
+    "firstUnexplained": []
+   },
+   "total_debt_base_usd": {
+    "compared": 902,
+    "equal": 902,
+    "explained": {},
+    "unexplained": 0,
+    "firstUnexplained": []
+   },
+   "health_factor": {
+    "compared": 902,
+    "equal": 852,
+    "explained": {
+     "float_formatting_of_the_same_wad": 50
+    },
+    "unexplained": 0,
+    "firstUnexplained": []
+   },
+   "prior_same_block_seized_raw (chain) = Σ earlier same-block seizures": {
+    "compared": 902,
+    "equal": 902,
+    "explained": {},
+    "unexplained": 0,
+    "firstUnexplained": []
+   },
+   "pre_debt_raw": {
+    "compared": 902,
+    "equal": 865,
+    "explained": {
+     "owner_nets_earlier_same_block_repaid_debt": 37
+    },
+    "unexplained": 0,
+    "firstUnexplained": []
+   },
+   "pre_collateral_raw": {
+    "compared": 902,
+    "equal": 866,
+    "explained": {
+     "owner_nets_earlier_same_block_seized_collateral": 36
+    },
+    "unexplained": 0,
+    "firstUnexplained": []
+   },
+   "intra_block_seq": {
+    "compared": 902,
+    "equal": 894,
+    "explained": {
+     "definition: owner counts earlier same-block LiquidationCalls of the user with the same debt asset, the chain pull of the user": 8
+    },
+    "unexplained": 0,
+    "firstUnexplained": []
+   }
+  },
+  "intraBlockSeq": {
+   "ownerPerBlockUserDebtAsset": 3111,
+   "ownerRows": 3111,
+   "chainPerBlockUser": 902,
+   "chainRows": 902
+  }
+ },
+ "morpho": {
+  "ownerRows": 886,
+  "ownerByChain": {
+   "base": 618,
+   "mainnet": 268
+  },
+  "ownerMainnetBlocks": {
+   "from": 23546538,
+   "to": 23557068
+  },
+  "chainWindow": {
+   "from": 23549570,
+   "to": 23552570
+  },
+  "join": {
+   "owner": 268,
+   "chain": 247,
+   "matched": 247,
+   "ownerOnly": {
+    "count": 21,
+    "byReason": {
+     "outside_chain_pull_block_window": 21
+    },
+    "blocks": {
+     "min": 23546538,
+     "max": 23557068
+    }
+   },
+   "chainOnly": {
+    "count": 0,
+    "byReason": {},
+    "blocks": {
+     "min": null,
+     "max": null
+    }
+   }
+  },
+  "fields": {
+   "block_number": {
+    "compared": 247,
+    "equal": 247,
+    "explained": {},
+    "unexplained": 0,
+    "firstUnexplained": []
+   },
+   "ts": {
+    "compared": 247,
+    "equal": 247,
+    "explained": {},
+    "unexplained": 0,
+    "firstUnexplained": []
+   },
+   "market_id": {
+    "compared": 247,
+    "equal": 247,
+    "explained": {},
+    "unexplained": 0,
+    "firstUnexplained": []
+   },
+   "borrower": {
+    "compared": 247,
+    "equal": 247,
+    "explained": {},
+    "unexplained": 0,
+    "firstUnexplained": []
+   },
+   "caller": {
+    "compared": 247,
+    "equal": 247,
+    "explained": {},
+    "unexplained": 0,
+    "firstUnexplained": []
+   },
+   "repaid_assets": {
+    "compared": 247,
+    "equal": 247,
+    "explained": {},
+    "unexplained": 0,
+    "firstUnexplained": []
+   },
+   "repaid_shares": {
+    "compared": 247,
+    "equal": 247,
+    "explained": {},
+    "unexplained": 0,
+    "firstUnexplained": []
+   },
+   "seized_assets": {
+    "compared": 247,
+    "equal": 247,
+    "explained": {},
+    "unexplained": 0,
+    "firstUnexplained": []
+   },
+   "bad_debt_assets": {
+    "compared": 247,
+    "equal": 247,
+    "explained": {},
+    "unexplained": 0,
+    "firstUnexplained": []
+   },
+   "bad_debt_shares": {
+    "compared": 247,
+    "equal": 247,
+    "explained": {},
+    "unexplained": 0,
+    "firstUnexplained": []
+   },
+   "collateral_symbol": {
+    "compared": 247,
+    "equal": 247,
+    "explained": {},
+    "unexplained": 0,
+    "firstUnexplained": []
+   },
+   "loan_symbol": {
+    "compared": 247,
+    "equal": 247,
+    "explained": {},
+    "unexplained": 0,
+    "firstUnexplained": []
+   },
+   "lltv": {
+    "compared": 247,
+    "equal": 247,
+    "explained": {},
+    "unexplained": 0,
+    "firstUnexplained": []
+   }
+  }
+ },
+ "chainlink": {
+  "ownerRows": 343,
+  "ownerByFeed": {
+   "BTC/USD": 124,
+   "ETH/USD": 195,
+   "wstETH/ETH": 24
+  },
+  "roundIdDecomposes": {
+   "rows": 343,
+   "ok": 343
+  },
+  "feedLabel": {
+   "rows": 343,
+   "ok": 343,
+   "labels": {
+    "BTC/USD": "BTC / USD",
+    "ETH/USD": "ETH / USD",
+    "wstETH/ETH": "STETH / ETH"
+   }
+  },
+  "aggregators": [
+   "0x4a3411ac2948b33c69666b35cc6d055b27ea84f1",
+   "0x7d4e742018fb52e48b08be73d041c18b21de6fb5",
+   "0xc9c8efa84eab332d1950e5ba0a913b090775825c"
+  ],
+  "chainWindow": {
+   "from": 23543615,
+   "to": 23557920
+  },
+  "join": {
+   "owner": 343,
+   "chain": 343,
+   "matched": 343,
+   "ownerOnly": {
+    "count": 0,
+    "byReason": {},
+    "blocks": {
+     "min": null,
+     "max": null
+    }
+   },
+   "chainOnly": {
+    "count": 0,
+    "byReason": {},
+    "blocks": {
+     "min": null,
+     "max": null
+    }
+   }
+  },
+  "fields": {
+   "block_number": {
+    "compared": 343,
+    "equal": 343,
+    "explained": {},
+    "unexplained": 0,
+    "firstUnexplained": []
+   },
+   "log_index": {
+    "compared": 343,
+    "equal": 343,
+    "explained": {},
+    "unexplained": 0,
+    "firstUnexplained": []
+   },
+   "tx_hash": {
+    "compared": 343,
+    "equal": 343,
+    "explained": {},
+    "unexplained": 0,
+    "firstUnexplained": []
+   },
+   "updated_at_ts (= chain updatedAt)": {
+    "compared": 343,
+    "equal": 343,
+    "explained": {},
+    "unexplained": 0,
+    "firstUnexplained": []
+   },
+   "updated_at_ts (= chain block ts)": {
+    "compared": 343,
+    "equal": 343,
+    "explained": {},
+    "unexplained": 0,
+    "firstUnexplained": []
+   },
+   "answer (raw int)": {
+    "compared": 343,
+    "equal": 343,
+    "explained": {},
+    "unexplained": 0,
+    "firstUnexplained": []
+   },
+   "decimals": {
+    "compared": 343,
+    "equal": 343,
+    "explained": {},
+    "unexplained": 0,
+    "firstUnexplained": []
+   },
+   "answer_float": {
+    "compared": 343,
+    "equal": 340,
+    "explained": {
+     "float_formatting_of_the_same_answer": 3
+    },
+    "unexplained": 0,
+    "firstUnexplained": []
+   }
+  },
+  "seeds": [
+   {
+    "feed": "BTC/USD",
+    "census": 121566.15,
+    "chainSeed": 121566.15,
+    "gridDecimals": 2,
+    "equal": true,
+    "equalAtGridDecimals": true
+   },
+   {
+    "feed": "ETH/USD",
+    "census": 4370.37,
+    "chainSeed": 4370.37092834,
+    "gridDecimals": 2,
+    "equal": false,
+    "equalAtGridDecimals": true
+   },
+   {
+    "feed": "wstETH/ETH",
+    "census": 0.999667,
+    "chainSeed": 0.9996673844645363,
+    "gridDecimals": 6,
+    "equal": false,
+    "equalAtGridDecimals": true
+   }
+  ]
+ },
+ "unexplained": 0,
+ "conclusion": [
+  "Aave mainnet LiquidationCalls, key (tx_hash, log_index): owner 902 rows (of 3111; arbitrum 938, base 470, optimism 801 have no chain counterpart in the mainnet-only E1 pull) vs chain 902 (blocks 23543616…23557920): 902 matched, 0 owner-only (none), 0 chain-only (none).",
+  "Aave fields on the matched rows: block_number 902/902; ts 902/902; user 902/902; liquidator 902/902; collateral_asset 902/902; debt_asset 902/902; collateral_symbol 902/902; debt_symbol 902/902; debt_to_cover_raw 902/902; liquidated_collateral_raw 902/902; receive_atoken 902/902; total_collateral_base_usd 902/902; total_debt_base_usd 902/902; health_factor 852/902 (+50 float_formatting_of_the_same_wad); prior_same_block_seized_raw (chain) = Σ earlier same-block seizures 902/902; pre_debt_raw 865/902 (+37 owner_nets_earlier_same_block_repaid_debt); pre_collateral_raw 866/902 (+36 owner_nets_earlier_same_block_seized_collateral); intra_block_seq 894/902 (+8 definition: owner counts earlier same-block LiquidationCalls of the user with the same debt asset, the chain pull of the user).",
+  "The owner's pre_debt_raw / pre_collateral_raw net the same user's EARLIER same-block liquidations out of the N-1 read (debt: the repaid amount on the same debt asset; collateral: the seized amount of the same collateral asset), where the chain pull keeps the N-1 read and records the earlier seizures in prior_same_block_seized_raw; the owner's intra_block_seq counts earlier same-block calls of the user on the same DEBT asset (holds on 3111/3111 owner rows, all chains), the chain's of the user (902/902). The census reads intra_block_seq = 0 for its Aave-implied prices (build-evidence.ts:437), so meta.anchor depends on the owner's definition.",
+  "Morpho mainnet Liquidates, key (tx_hash, log_index): owner 268 rows (of 886; base 618 not on mainnet) vs chain 247 (the E1 pull's window, blocks 23549570…23552570; the owner's mainnet rows span 23546538…23557068): 247 matched, 21 owner-only (21 outside_chain_pull_block_window; blocks 23546538…23557068), 0 chain-only (none). Fields: block_number 247/247; ts 247/247; market_id 247/247; borrower 247/247; caller 247/247; repaid_assets 247/247; repaid_shares 247/247; seized_assets 247/247; bad_debt_assets 247/247; bad_debt_shares 247/247; collateral_symbol 247/247; loan_symbol 247/247; lltv 247/247.",
+  "Chainlink rounds, key (feed, round_id) = (aggregator, agg_round_id): owner 343 rounds (BTC/USD 124, ETH/USD 195, wstETH/ETH 24) vs chain 343 rounds of the same 3 aggregators: 343 matched, 0 owner-only (none), 0 chain-only (none); round_id = phase_id << 64 | agg_round_id on 343/343; feed labels name the chain description on 343/343 (BTC/USD = \"BTC / USD\", ETH/USD = \"ETH / USD\", wstETH/ETH = \"STETH / ETH\"). Fields: block_number 343/343; log_index 343/343; tx_hash 343/343; updated_at_ts (= chain updatedAt) 343/343; updated_at_ts (= chain block ts) 343/343; answer (raw int) 343/343; decimals 343/343; answer_float 340/343 (+3 float_formatting_of_the_same_answer).",
+  "Census seeds (prices-1m.json minute 0, the price in force before the first in-window round) vs the chain's latestRoundData before the window: BTC/USD 121566.15 vs 121566.15 (equal); ETH/USD 4370.37 vs 4370.37092834 (equal at the grid's 2 decimals); wstETH/ETH 0.999667 vs 0.9996673844645363 (equal at the grid's 6 decimals). The census prices a leg from the seed only before its feed's first in-window round (gate1-raw-report.json censusAudits.seedPricedRows).",
+  "Unexplained differences: 0. Every matched raw integer, user, asset and round is identical; every other difference is a named, row-checked rule."
+ ]
+}

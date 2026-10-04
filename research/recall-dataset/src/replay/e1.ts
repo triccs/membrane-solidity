@@ -23,9 +23,12 @@
 //   usd_loop      USD-yielding collateral against USD debt (sources/clusters.ts looper filter): E1 looper cells;
 //   cross_asset   volatile collateral (ETH, BTC, ARB, …): labeled cross-asset (rung 5), kept out of looper scoring;
 //   stable_other  non-yielding stable collateral (USDC, USDT, DAI, …): not a loop, not scored.
+//
+// The Morpho per-event rows (spec §8.1 (c), MQ-7: the observed Liquidate logs of the USD loops and their Membrane
+// counterparts) are built by e1morpho.ts on the same config and engine call (e1SpecConfig, runE1SpecEngine).
 
-import type { MembranePositionInit, PricePath } from '../common/contracts.ts';
-import type { HypothesisRow, PositionRow, ReplayRow } from '../schema.ts';
+import type { MembraneConfig, MembranePositionInit, PricePath } from '../common/contracts.ts';
+import type { HypothesisRow, PositionRow, ReplayRow, WindowClass } from '../schema.ts';
 import { makeConfig, MAX_LTV_HARD_CAP, ONE_BLOCK_S } from '../membrane/params.ts';
 import { runEpisodes } from '../membrane/episode.ts';
 import type { EpisodeResult, ReplayOutcomeFields } from '../membrane/episode.ts';
@@ -159,14 +162,30 @@ export function makeSpecCensusEngine(gridCount: number): CensusEngine {
   return (input: CensusEngineInput): CensusEngineOutput => specCensusRun(input, gridCount);
 }
 
+/** Window classes an E1 spec run can take (the census rows use e1WindowClass; the Morpho rows also run the MQ-5 points). */
+export type E1SpecWindowClass = Exclude<WindowClass, 'n/a' | 'delayed_optin_instant'>;
+
+/**
+ * The E1 spec engine config for one (window class, M): master return leg, E1_TM, one-block keeper latencies
+ * (E1_K_FIRST_S / E1_K_EXP_S), baseline policy, every other field the master deploy value (membrane/params.ts). Every
+ * EV-1 `mechanism = spec` row (the census rows here and the Morpho per-event rows, e1morpho.ts) is built on it.
+ */
+export function e1SpecConfig(windowClass: E1SpecWindowClass, M: number): MembraneConfig {
+  return makeConfig({ windowClass, M, returnLeg: 'master', tm: E1_TM, kFirstS: E1_K_FIRST_S, kExpS: E1_K_EXP_S, policy: 'baseline' });
+}
+
+/** One E1 spec engine run: E = 0 (no venue), the sale at the oracle value (E1_SALE_DISCOUNT, proxy E1_SALE_PROXY). */
+export function runE1SpecEngine(pos: MembranePositionInit, path: PricePath, cfg: MembraneConfig): EpisodeResult {
+  return runEpisodes([pos], path, cfg, [], constantSale(E1_SALE_DISCOUNT))[0]!;
+}
+
 export function specCensusRun(input: CensusEngineInput, gridCount: number): CensusEngineOutput {
   const line = input.walk.line;
   const windowClass = e1WindowClass(line);
   const path = input.path ?? flatPathToGridEnd(input, gridCount);
   const pos: MembranePositionInit = { ...input.position };
-  const cfg = makeConfig({ windowClass, M: line, returnLeg: 'master', tm: E1_TM, kFirstS: E1_K_FIRST_S, kExpS: E1_K_EXP_S,
-    policy: 'baseline' });
-  const r = runEpisodes([pos], path, cfg, [], constantSale(E1_SALE_DISCOUNT))[0];
+  const cfg = e1SpecConfig(windowClass, line);
+  const r = runE1SpecEngine(pos, path, cfg);
   const ltv0 = input.walk.debtUsd / input.walk.collateralUsd;
   const out = specOutcomeToCensus(r, input.t0Ts, input.stepSeconds, ltv0, line);
   const extra: SpecCensusExtra = {

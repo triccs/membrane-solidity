@@ -1,0 +1,3712 @@
+{
+ "reportVersion": 1,
+ "gate": "gate1",
+ "mechanism": "census_compat",
+ "tier": "raw",
+ "source": {
+  "repo": "github.com/The-Membrane/membrane-app",
+  "branch": "evm-migration",
+  "commit": "28c674d10b80f9e3350782fa013a44890a7184e1",
+  "checkoutHead": "28c674d10b80f9e3350782fa013a44890a7184e1",
+  "evidenceSha256": "85603cacb2adeba0511823ace73a8b8677f3df545e6367ece5ea2c6ee6376454",
+  "pricesSha256": "f539e615784bf882c6b9b08937f2a99a9b76b5dd00872b8343273da0c775adcb",
+  "buildEvidenceSha256": "db2883265ddf27442ced0e8de53584ffe9a1ed3faf7a25d926eb609161c7e0bb",
+  "buildEvidenceCheckoutSha256": "db2883265ddf27442ced0e8de53584ffe9a1ed3faf7a25d926eb609161c7e0bb"
+ },
+ "inputs": [
+  {
+   "file": "inputs/oct10/aave_liquidations_enriched.csv",
+   "sha256": "6c103a21d83956dad9917a125697a31f59d40ca639d07d4b6cd5e2b9f7a209c2",
+   "rows": 3111,
+   "provenanceSha256": "6c103a21d83956dad9917a125697a31f59d40ca639d07d4b6cd5e2b9f7a209c2",
+   "provenanceRows": 3111,
+   "verified": true
+  },
+  {
+   "file": "inputs/oct10/chainlink_rounds.csv",
+   "sha256": "a87b9f193ce0d1263ff6f3c288fe7e054ecb912daf7f77b9a4baa44278f0e922",
+   "rows": 343,
+   "provenanceSha256": "a87b9f193ce0d1263ff6f3c288fe7e054ecb912daf7f77b9a4baa44278f0e922",
+   "provenanceRows": 343,
+   "verified": true
+  }
+ ],
+ "rule": {
+  "categorical": [
+   "outcome",
+   "closedAtIndex",
+   "breaches",
+   "sales",
+   "excluded"
+  ],
+  "usd": [
+   "membraneClosedUsd",
+   "membraneOneRepayUsd"
+  ],
+  "literalUsdTol": 0.005,
+  "rawRelTol": 1e-9
+ },
+ "reproduction": {
+  "rerunDocSha256": "85603cacb2adeba0511823ace73a8b8677f3df545e6367ece5ea2c6ee6376454",
+  "committedSha256": "85603cacb2adeba0511823ace73a8b8677f3df545e6367ece5ea2c6ee6376454",
+  "byteIdentical": true,
+  "leaves": {
+   "total": 96960,
+   "equal": 96960,
+   "differ": 0,
+   "firstDiffer": []
+  },
+  "cohort": {
+   "rerunRows": 2350,
+   "publishedRows": 2350,
+   "keysEqual": true,
+   "unroundedRows": 2350
+  },
+  "sourceEvents": 3111,
+  "unpricedDebtEvents": 118
+ },
+ "rows": {
+  "total": 2350,
+  "includedPublished": 1751,
+  "literalPass": 2350,
+  "rawRulePass": 2350,
+  "verdictPass": 2350,
+  "categoricalAllMatch": 2350,
+  "maxAbsDiffPublished": {
+   "membraneClosedUsd": 0.004994740000029196,
+   "membraneOneRepayUsd": 0.004995931554731214
+  },
+  "maxRelDiffRerun": {
+   "membraneClosedUsd": 0,
+   "membraneOneRepayUsd": 0
+  },
+  "residuals": {}
+ },
+ "rowsIncluded": {
+  "total": 1751,
+  "literalPass": 1751,
+  "rawRulePass": 1751,
+  "verdictPass": 1751
+ },
+ "fields": {
+  "outcome": {
+   "matchedPublished": 2350,
+   "matchedRerun": 2350,
+   "residuals": {}
+  },
+  "closedAtIndex": {
+   "matchedPublished": 2350,
+   "matchedRerun": 2350,
+   "residuals": {}
+  },
+  "breaches": {
+   "matchedPublished": 2350,
+   "matchedRerun": 2350,
+   "residuals": {}
+  },
+  "sales": {
+   "matchedPublished": 2350,
+   "matchedRerun": 2350,
+   "residuals": {}
+  },
+  "excluded": {
+   "matchedPublished": 2350,
+   "matchedRerun": 2350,
+   "residuals": {}
+  },
+  "membraneClosedUsd": {
+   "matchedPublished": 2350,
+   "matchedRerun": 2350,
+   "residuals": {}
+  },
+  "membraneOneRepayUsd": {
+   "matchedPublished": 2350,
+   "matchedRerun": 2350,
+   "residuals": {}
+  }
+ },
+ "modes": {
+  "headline": {
+   "rows": 2350,
+   "rerunRows": 2350,
+   "missingInRerun": 0,
+   "missingInOurs": 0,
+   "categoricalMismatches": 0,
+   "maxRelDiff": 0,
+   "worst": null,
+   "withinRawTol": true
+  },
+  "alignmentBlockNMinus1": {
+   "rows": 2350,
+   "rerunRows": 2350,
+   "missingInRerun": 0,
+   "missingInOurs": 0,
+   "categoricalMismatches": 0,
+   "maxRelDiff": 0,
+   "worst": null,
+   "withinRawTol": true
+  },
+  "aaveAnchored": {
+   "rows": 2350,
+   "rerunRows": 2350,
+   "missingInRerun": 0,
+   "missingInOurs": 0,
+   "categoricalMismatches": 0,
+   "maxRelDiff": 0,
+   "worst": null,
+   "withinRawTol": true
+  },
+  "wstethMarket": {
+   "rows": 2350,
+   "rerunRows": 2350,
+   "missingInRerun": 0,
+   "missingInOurs": 0,
+   "categoricalMismatches": 0,
+   "maxRelDiff": 0,
+   "worst": null,
+   "withinRawTol": true
+  },
+  "liquidityBound": {
+   "rows": 2350,
+   "rerunRows": 2350,
+   "missingInRerun": 0,
+   "missingInOurs": 0,
+   "categoricalMismatches": 0,
+   "maxRelDiff": 0,
+   "worst": null,
+   "withinRawTol": true
+  }
+ },
+ "walkInputs": {
+  "rows": 2350,
+  "identical": 2350,
+  "maxRelDiff": 0,
+  "ratioCells": 1741434,
+  "ratioCellsEqual": 1741434
+ },
+ "totals": {
+  "checks": [
+   {
+    "path": "meta.sourceEvents",
+    "published": 3111,
+    "rerun": 3111,
+    "ours": 3111,
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.accounts",
+    "published": 1751,
+    "rerun": 1751,
+    "ours": 1751,
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.cohortRows",
+    "published": 2350,
+    "rerun": 2350,
+    "ours": 2350,
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.unpricedEventsDropped",
+    "published": 118,
+    "rerun": 118,
+    "ours": 118,
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.excluded.accounts",
+    "published": 599,
+    "rerun": 599,
+    "ours": 599,
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.excluded.aaveClosedUsd",
+    "published": 96785886.55,
+    "rerun": 96785886.55,
+    "ours": 96785886.55,
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.excluded.membraneOneRepayUsd",
+    "published": 22902854.26,
+    "rerun": 22902854.26,
+    "ours": 22902854.26,
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.excluded.rebasedIntoBreach",
+    "published": 4,
+    "rerun": 4,
+    "ours": 4,
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.excluded.rebasedOutOfBreach",
+    "published": 2,
+    "rerun": 2,
+    "ours": 2,
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.excluded.healthFactorAtSnapshotAtLeast1",
+    "published": 597,
+    "rerun": 597,
+    "ours": 597,
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.cureModel.outcomes.sold-at-expiry",
+    "published": 116,
+    "rerun": 116,
+    "ours": 116,
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.cureModel.outcomes.sold-at-band",
+    "published": 393,
+    "rerun": 393,
+    "ours": 393,
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.cureModel.outcomes.sold-immediately-no-series",
+    "published": 599,
+    "rerun": 599,
+    "ours": 599,
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.cureModel.outcomes.sold-at-t0",
+    "published": 467,
+    "rerun": 467,
+    "ours": 467,
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.cureModel.outcomes.cured-then-held",
+    "published": 134,
+    "rerun": 134,
+    "ours": 134,
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.cureModel.outcomes.sold-at-grid-end",
+    "published": 42,
+    "rerun": 42,
+    "ours": 42,
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.cureModel.membraneOneRepayUsd",
+    "published": 77784962.79,
+    "rerun": 77784962.79,
+    "ours": 77784962.79,
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.cureModel.delayCreditUsd",
+    "published": 23623777.66,
+    "rerun": 23623777.66,
+    "ours": 23623777.66,
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.cureModel.cureCreditGrossUsd",
+    "published": 29883860.54,
+    "rerun": 29883860.54,
+    "ours": 29883860.54,
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.cureModel.counterCreditUsd",
+    "published": 6260082.88,
+    "rerun": 6260082.88,
+    "ours": 6260082.88,
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.cureModel.counterCreditAccounts",
+    "published": 188,
+    "rerun": 188,
+    "ours": 188,
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.cureModel.cureCreditUsd",
+    "published": 29883860.54,
+    "rerun": 29883860.54,
+    "ours": 29883860.54,
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.cureModel.cureCreditShareWithin2min",
+    "published": 1.95,
+    "rerun": 1.95,
+    "ours": 1.95,
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.cureModel.cureCreditShareWithin1h",
+    "published": 100,
+    "rerun": 100,
+    "ours": 100,
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.cureModel.cureCreditShareWithin8h",
+    "published": 100,
+    "rerun": 100,
+    "ours": 100,
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.cureModel.fastCureAccounts",
+    "published": 64,
+    "rerun": 64,
+    "ours": 64,
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.cureModel.gapByOutcome.sold-at-expiry.accounts",
+    "published": 116,
+    "rerun": 116,
+    "ours": 116,
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.cureModel.gapByOutcome.sold-at-expiry.aaveClosedUsd",
+    "published": 1439972.77,
+    "rerun": 1439972.77,
+    "ours": 1439972.77,
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.cureModel.gapByOutcome.sold-at-expiry.membraneClosedUsd",
+    "published": 1477670.21,
+    "rerun": 1477670.21,
+    "ours": 1477670.21,
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.cureModel.gapByOutcome.sold-at-expiry.gapUsd",
+    "published": -37697.44,
+    "rerun": -37697.44,
+    "ours": -37697.44,
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.cureModel.gapByOutcome.sold-at-band.accounts",
+    "published": 393,
+    "rerun": 393,
+    "ours": 393,
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.cureModel.gapByOutcome.sold-at-band.aaveClosedUsd",
+    "published": 13567583.64,
+    "rerun": 13567583.64,
+    "ours": 13567583.64,
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.cureModel.gapByOutcome.sold-at-band.membraneClosedUsd",
+    "published": 14552585.76,
+    "rerun": 14552585.76,
+    "ours": 14552585.76,
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.cureModel.gapByOutcome.sold-at-band.gapUsd",
+    "published": -985002.12,
+    "rerun": -985002.12,
+    "ours": -985002.12,
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.cureModel.gapByOutcome.sold-immediately-no-series.accounts",
+    "published": 599,
+    "rerun": 599,
+    "ours": 599,
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.cureModel.gapByOutcome.sold-immediately-no-series.aaveClosedUsd",
+    "published": 6460683.58,
+    "rerun": 6460683.58,
+    "ours": 6460683.58,
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.cureModel.gapByOutcome.sold-immediately-no-series.membraneClosedUsd",
+    "published": 4150502.64,
+    "rerun": 4150502.64,
+    "ours": 4150502.64,
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.cureModel.gapByOutcome.sold-immediately-no-series.gapUsd",
+    "published": 2310180.94,
+    "rerun": 2310180.94,
+    "ours": 2310180.94,
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.cureModel.gapByOutcome.sold-at-t0.accounts",
+    "published": 467,
+    "rerun": 467,
+    "ours": 467,
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.cureModel.gapByOutcome.sold-at-t0.aaveClosedUsd",
+    "published": 11536667.06,
+    "rerun": 11536667.06,
+    "ours": 11536667.06,
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.cureModel.gapByOutcome.sold-at-t0.membraneClosedUsd",
+    "published": 33960178.85,
+    "rerun": 33960178.85,
+    "ours": 33960178.85,
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.cureModel.gapByOutcome.sold-at-t0.gapUsd",
+    "published": -22423511.79,
+    "rerun": -22423511.79,
+    "ours": -22423511.79,
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.cureModel.gapByOutcome.cured-then-held.accounts",
+    "published": 134,
+    "rerun": 134,
+    "ours": 134,
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.cureModel.gapByOutcome.cured-then-held.aaveClosedUsd",
+    "published": 14421441.5,
+    "rerun": 14421441.5,
+    "ours": 14421441.5,
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.cureModel.gapByOutcome.cured-then-held.membraneClosedUsd",
+    "published": 0,
+    "rerun": 0,
+    "ours": 0,
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.cureModel.gapByOutcome.cured-then-held.gapUsd",
+    "published": 14421441.5,
+    "rerun": 14421441.5,
+    "ours": 14421441.5,
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.cureModel.gapByOutcome.sold-at-grid-end.accounts",
+    "published": 42,
+    "rerun": 42,
+    "ours": 42,
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.cureModel.gapByOutcome.sold-at-grid-end.aaveClosedUsd",
+    "published": 27308.74,
+    "rerun": 27308.74,
+    "ours": 27308.74,
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.cureModel.gapByOutcome.sold-at-grid-end.membraneClosedUsd",
+    "published": 20247.67,
+    "rerun": 20247.67,
+    "ours": 20247.67,
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.cureModel.gapByOutcome.sold-at-grid-end.gapUsd",
+    "published": 7061.07,
+    "rerun": 7061.07,
+    "ours": 7061.07,
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.cureModel.priced.accounts",
+    "published": 748,
+    "rerun": 748,
+    "ours": 748,
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.cureModel.priced.aaveClosedUsd",
+    "published": 34685232.67,
+    "rerun": 34685232.67,
+    "ours": 34685232.67,
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.cureModel.priced.membraneOneRepayUsd",
+    "published": 45815023.96,
+    "rerun": 45815023.96,
+    "ours": 45815023.96,
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.cureModel.priced.membraneClosedUsd",
+    "published": 22191246.3,
+    "rerun": 22191246.3,
+    "ours": 22191246.3,
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.cureModel.priced.gapUsd",
+    "published": 12493986.37,
+    "rerun": 12493986.37,
+    "ours": 12493986.37,
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.cureModel.priced.gapPct",
+    "published": 36.02,
+    "rerun": 36.02,
+    "ours": 36.02,
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.cureModel.priced.delayCreditUsd",
+    "published": 23623777.66,
+    "rerun": 23623777.66,
+    "ours": 23623777.66,
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.cureModel.priced.membraneClosesLess",
+    "published": 347,
+    "rerun": 347,
+    "ours": 347,
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.cureModel.priced.membraneClosesMore",
+    "published": 401,
+    "rerun": 401,
+    "ours": 401,
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.cureModel.priced.aaveMedianFrac",
+    "published": 0.50821,
+    "rerun": 0.50821,
+    "ours": 0.50821,
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.cureModel.priced.membraneMedianFrac",
+    "published": 0.49468,
+    "rerun": 0.49468,
+    "ours": 0.49468,
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.cureModel.allIncluded.accounts",
+    "published": 1751,
+    "rerun": 1751,
+    "ours": 1751,
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.cureModel.allIncluded.aaveClosedUsd",
+    "published": 47453657.29,
+    "rerun": 47453657.29,
+    "ours": 47453657.29,
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.cureModel.allIncluded.membraneOneRepayUsd",
+    "published": 77784962.79,
+    "rerun": 77784962.79,
+    "ours": 77784962.79,
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.cureModel.allIncluded.membraneClosedUsd",
+    "published": 54161185.13,
+    "rerun": 54161185.13,
+    "ours": 54161185.13,
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.cureModel.allIncluded.gapUsd",
+    "published": -6707527.84,
+    "rerun": -6707527.84,
+    "ours": -6707527.84,
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.cureModel.allIncluded.gapPct",
+    "published": -14.13,
+    "rerun": -14.13,
+    "ours": -14.13,
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.cureModel.allIncluded.delayCreditUsd",
+    "published": 23623777.66,
+    "rerun": 23623777.66,
+    "ours": 23623777.66,
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.cureModel.allIncluded.membraneClosesLess",
+    "published": 612,
+    "rerun": 612,
+    "ours": 612,
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.cureModel.allIncluded.membraneClosesMore",
+    "published": 1139,
+    "rerun": 1139,
+    "ours": 1139,
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.cureModel.allIncluded.aaveMedianFrac",
+    "published": 0.75519,
+    "rerun": 0.75519,
+    "ours": 0.75519,
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.cureModel.allIncluded.membraneMedianFrac",
+    "published": 1,
+    "rerun": 1,
+    "ours": 1,
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.cureModel.headline.accounts",
+    "published": 1751,
+    "rerun": 1751,
+    "ours": 1751,
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.cureModel.headline.aaveClosedUsd",
+    "published": 47453657.29,
+    "rerun": 47453657.29,
+    "ours": 47453657.29,
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.cureModel.headline.membraneOneRepayUsd",
+    "published": 77784962.79,
+    "rerun": 77784962.79,
+    "ours": 77784962.79,
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.cureModel.headline.membraneClosedUsd",
+    "published": 54161185.13,
+    "rerun": 54161185.13,
+    "ours": 54161185.13,
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.cureModel.headline.gapUsd",
+    "published": -6707527.84,
+    "rerun": -6707527.84,
+    "ours": -6707527.84,
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.cureModel.headline.gapPct",
+    "published": -14.13,
+    "rerun": -14.13,
+    "ours": -14.13,
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.cureModel.withExcludedKept.accounts",
+    "published": 2350,
+    "rerun": 2350,
+    "ours": 2350,
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.cureModel.withExcludedKept.aaveClosedUsd",
+    "published": 144239543.84,
+    "rerun": 144239543.84,
+    "ours": 144239543.84,
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.cureModel.withExcludedKept.membraneOneRepayUsd",
+    "published": 100687817.05,
+    "rerun": 100687817.05,
+    "ours": 100687817.05,
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.cureModel.withExcludedKept.membraneClosedUsd",
+    "published": 77064039.39,
+    "rerun": 77064039.39,
+    "ours": 77064039.39,
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.cureModel.heldWholeDay.accounts",
+    "published": 134,
+    "rerun": 134,
+    "ours": 134,
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.cureModel.heldWholeDay.debtUsd",
+    "published": 110721966.84,
+    "rerun": 110721966.84,
+    "ours": 110721966.84,
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.cureModel.heldWholeDay.aaveClosedUsd",
+    "published": 14421441.5,
+    "rerun": 14421441.5,
+    "ours": 14421441.5,
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.cureModel.soldAtT0.accounts",
+    "published": 467,
+    "rerun": 467,
+    "ours": 467,
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.cureModel.soldAtT0.debtUsd",
+    "published": 50453688.96,
+    "rerun": 50453688.96,
+    "ours": 50453688.96,
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.cureModel.soldAtT0.membraneClosedUsd",
+    "published": 33960178.85,
+    "rerun": 33960178.85,
+    "ours": 33960178.85,
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.cureModel.soldAtT0.aaveClosedUsd",
+    "published": 11536667.06,
+    "rerun": 11536667.06,
+    "ours": 11536667.06,
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.cureModel.medians.debtAtLeastFloor.accounts",
+    "published": 819,
+    "rerun": 819,
+    "ours": 819,
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.cureModel.medians.debtAtLeastFloor.membraneMedianFrac",
+    "published": 0.36412,
+    "rerun": 0.36412,
+    "ours": 0.36412,
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.cureModel.medians.allIncluded.membraneMedianFrac",
+    "published": 1,
+    "rerun": 1,
+    "ours": 1,
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.cureModel.bandSensitivity.0.membraneClosedUsd",
+    "published": 80772993,
+    "rerun": 80772993,
+    "ours": 80772993,
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.cureModel.bandSensitivityPriced.0.membraneClosedUsd",
+    "published": 48803054.32,
+    "rerun": 48803054.32,
+    "ours": 48803054.32,
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.cureModel.bandSensitivity.1.membraneClosedUsd",
+    "published": 54161184.99,
+    "rerun": 54161184.99,
+    "ours": 54161184.99,
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.cureModel.bandSensitivityPriced.1.membraneClosedUsd",
+    "published": 22191246.32,
+    "rerun": 22191246.32,
+    "ours": 22191246.32,
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.cureModel.bandSensitivity.2.membraneClosedUsd",
+    "published": 46704438.87,
+    "rerun": 46704438.87,
+    "ours": 46704438.87,
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.cureModel.bandSensitivityPriced.2.membraneClosedUsd",
+    "published": 14734500.19,
+    "rerun": 14734500.19,
+    "ours": 14734500.19,
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.sensitivity.noDebtFloorMembraneClosedUsd",
+    "published": 53515003.77,
+    "rerun": 53515003.77,
+    "ours": 53515003.77,
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.sensitivity.debtFloorDeltaUsd",
+    "published": 646181.36,
+    "rerun": 646181.36,
+    "ours": 646181.36,
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.sensitivity.debtFloorAccountsChanged",
+    "published": 1168,
+    "rerun": 1168,
+    "ours": 1168,
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.sensitivity.debtFloorOneRepayAccountsChanged",
+    "published": 1264,
+    "rerun": 1264,
+    "ours": 1264,
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.sensitivity.singleSaleMembraneClosedUsd",
+    "published": 53987959.67,
+    "rerun": 53987959.67,
+    "ours": 53987959.67,
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.sensitivity.repeatSaleDeltaUsd",
+    "published": 173225.46,
+    "rerun": 173225.46,
+    "ours": 173225.46,
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.sensitivity.repeatSaleAccounts",
+    "published": 5,
+    "rerun": 5,
+    "ours": 5,
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.sensitivity.maxSalesSeen",
+    "published": 2,
+    "rerun": 2,
+    "ours": 2,
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.sensitivity.noEarlyClearMembraneClosedUsd",
+    "published": 54270724.63,
+    "rerun": 54270724.63,
+    "ours": 54270724.63,
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.sensitivity.noEarlyClearDeltaUsd",
+    "published": 109539.5,
+    "rerun": 109539.5,
+    "ours": 109539.5,
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.sensitivity.withExcludedAaveClosedUsd",
+    "published": 144239543.84,
+    "rerun": 144239543.84,
+    "ours": 144239543.84,
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.sensitivity.withExcludedMembraneClosedUsd",
+    "published": 77064039.39,
+    "rerun": 77064039.39,
+    "ours": 77064039.39,
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.sensitivity.alignment.blockNMinus1.accounts",
+    "published": 1751,
+    "rerun": 1751,
+    "ours": 1751,
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.sensitivity.alignment.blockNMinus1.excludedAccounts",
+    "published": 599,
+    "rerun": 599,
+    "ours": 599,
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.sensitivity.alignment.blockNMinus1.aaveClosedUsd",
+    "published": 49984555.01,
+    "rerun": 49984555.01,
+    "ours": 49984555.01,
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.sensitivity.alignment.blockNMinus1.membraneClosedUsd",
+    "published": 54154757.12,
+    "rerun": 54154757.12,
+    "ours": 54154757.12,
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.sensitivity.wstethMarketFeedMembraneClosedUsd.priced",
+    "published": 54263951.31,
+    "rerun": 54263951.31,
+    "ours": 54263951.31,
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.sensitivity.wstethMarketFeedMembraneClosedUsd.allIncluded",
+    "published": 86233890.14,
+    "rerun": 86233890.14,
+    "ours": 86233890.14,
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.sensitivity.wstethMarketFeedMembraneClosedUsd.pricedDeltaUsd",
+    "published": 32072705.01,
+    "rerun": 32072705.01,
+    "ours": 32072705.01,
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.sensitivity.wstethMarketFeedMembraneClosedUsd.allIncludedDeltaUsd",
+    "published": 32072705.01,
+    "rerun": 32072705.01,
+    "ours": 32072705.01,
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.sensitivity.wstethMarketFeedMembraneClosedUsd.pricedAccounts",
+    "published": 749,
+    "rerun": 749,
+    "ours": 749,
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.sensitivity.wstethMarketFeedMembraneClosedUsd.allIncludedAccounts",
+    "published": 1752,
+    "rerun": 1752,
+    "ours": 1752,
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.sensitivity.wstethMarketFeedMembraneClosedUsd.movers.0.account",
+    "published": "mainnet:0xa740c1d26d690a34223b06d41b1268b2d0d7b5b6",
+    "rerun": "mainnet:0xa740c1d26d690a34223b06d41b1268b2d0d7b5b6",
+    "ours": "mainnet:0xa740c1d26d690a34223b06d41b1268b2d0d7b5b6",
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.sensitivity.wstethMarketFeedMembraneClosedUsd.movers.0.collSymbol",
+    "published": "wstETH",
+    "rerun": "wstETH",
+    "ours": "wstETH",
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.sensitivity.wstethMarketFeedMembraneClosedUsd.movers.0.deltaUsd",
+    "published": 24452675.76,
+    "rerun": 24452675.76,
+    "ours": 24452675.76,
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.sensitivity.wstethMarketFeedMembraneClosedUsd.movers.0.outcomeWrap",
+    "published": "cured-then-held",
+    "rerun": "cured-then-held",
+    "ours": "cured-then-held",
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.sensitivity.wstethMarketFeedMembraneClosedUsd.movers.0.outcomeMarketFeed",
+    "published": "sold-at-band",
+    "rerun": "sold-at-band",
+    "ours": "sold-at-band",
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.sensitivity.wstethMarketFeedMembraneClosedUsd.movers.1.account",
+    "published": "mainnet:0xc7218ace51373b6716b7ff3aeb36fbfa75f2c8a7",
+    "rerun": "mainnet:0xc7218ace51373b6716b7ff3aeb36fbfa75f2c8a7",
+    "ours": "mainnet:0xc7218ace51373b6716b7ff3aeb36fbfa75f2c8a7",
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.sensitivity.wstethMarketFeedMembraneClosedUsd.movers.1.collSymbol",
+    "published": "wstETH",
+    "rerun": "wstETH",
+    "ours": "wstETH",
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.sensitivity.wstethMarketFeedMembraneClosedUsd.movers.1.deltaUsd",
+    "published": 7430647.02,
+    "rerun": 7430647.02,
+    "ours": 7430647.02,
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.sensitivity.wstethMarketFeedMembraneClosedUsd.movers.1.outcomeWrap",
+    "published": "cured-then-held",
+    "rerun": "cured-then-held",
+    "ours": "cured-then-held",
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.sensitivity.wstethMarketFeedMembraneClosedUsd.movers.1.outcomeMarketFeed",
+    "published": "sold-at-band",
+    "rerun": "sold-at-band",
+    "ours": "sold-at-band",
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.sensitivity.wstethMarketFeedMembraneClosedUsd.movers.2.account",
+    "published": "mainnet:0x4d43aadee75419a4535400dee43690b5fe8c64e9",
+    "rerun": "mainnet:0x4d43aadee75419a4535400dee43690b5fe8c64e9",
+    "ours": "mainnet:0x4d43aadee75419a4535400dee43690b5fe8c64e9",
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.sensitivity.wstethMarketFeedMembraneClosedUsd.movers.2.collSymbol",
+    "published": "wstETH",
+    "rerun": "wstETH",
+    "ours": "wstETH",
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.sensitivity.wstethMarketFeedMembraneClosedUsd.movers.2.deltaUsd",
+    "published": -2490857.18,
+    "rerun": -2490857.18,
+    "ours": -2490857.18,
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.sensitivity.wstethMarketFeedMembraneClosedUsd.movers.2.outcomeWrap",
+    "published": "sold-immediately-unlocated-line",
+    "rerun": "sold-immediately-unlocated-line",
+    "ours": "sold-immediately-unlocated-line",
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.sensitivity.wstethMarketFeedMembraneClosedUsd.movers.2.outcomeMarketFeed",
+    "published": "cured-then-held",
+    "rerun": "cured-then-held",
+    "ours": "cured-then-held",
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.sensitivity.wstethMarketFeedMembraneClosedUsd.movers.length",
+    "published": 3,
+    "rerun": 3,
+    "ours": 3,
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.sensitivity.aaveAnchored.priced.accounts",
+    "published": 748,
+    "rerun": 748,
+    "ours": 748,
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.sensitivity.aaveAnchored.priced.aaveClosedUsd",
+    "published": 34685232.67,
+    "rerun": 34685232.67,
+    "ours": 34685232.67,
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.sensitivity.aaveAnchored.priced.membraneClosedUsd",
+    "published": 17489009.25,
+    "rerun": 17489009.25,
+    "ours": 17489009.25,
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.sensitivity.aaveAnchored.priced.membraneOneRepayUsd",
+    "published": 45815023.96,
+    "rerun": 45815023.96,
+    "ours": 45815023.96,
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.sensitivity.aaveAnchored.allIncluded.accounts",
+    "published": 1751,
+    "rerun": 1751,
+    "ours": 1751,
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.sensitivity.aaveAnchored.allIncluded.aaveClosedUsd",
+    "published": 47453657.29,
+    "rerun": 47453657.29,
+    "ours": 47453657.29,
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.sensitivity.aaveAnchored.allIncluded.membraneClosedUsd",
+    "published": 49458948.08,
+    "rerun": 49458948.08,
+    "ours": 49458948.08,
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.sensitivity.aaveAnchored.allIncluded.membraneOneRepayUsd",
+    "published": 77784962.79,
+    "rerun": 77784962.79,
+    "ours": 77784962.79,
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.sensitivity.aaveAnchored.pricedDeltaUsd",
+    "published": -4702237.05,
+    "rerun": -4702237.05,
+    "ours": -4702237.05,
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.sensitivity.aaveAnchored.allIncludedDeltaUsd",
+    "published": -4702237.05,
+    "rerun": -4702237.05,
+    "ours": -4702237.05,
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.sensitivity.liquidityBound.priced.accounts",
+    "published": 748,
+    "rerun": 748,
+    "ours": 748,
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.sensitivity.liquidityBound.priced.aaveClosedUsd",
+    "published": 34685232.67,
+    "rerun": 34685232.67,
+    "ours": 34685232.67,
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.sensitivity.liquidityBound.priced.membraneClosedUsd",
+    "published": 20805681.92,
+    "rerun": 20805681.92,
+    "ours": 20805681.92,
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.sensitivity.liquidityBound.priced.membraneOneRepayUsd",
+    "published": 45815023.96,
+    "rerun": 45815023.96,
+    "ours": 45815023.96,
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.sensitivity.liquidityBound.allIncluded.accounts",
+    "published": 1751,
+    "rerun": 1751,
+    "ours": 1751,
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.sensitivity.liquidityBound.allIncluded.aaveClosedUsd",
+    "published": 47453657.29,
+    "rerun": 47453657.29,
+    "ours": 47453657.29,
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.sensitivity.liquidityBound.allIncluded.membraneClosedUsd",
+    "published": 27531317.37,
+    "rerun": 27531317.37,
+    "ours": 27531317.37,
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.sensitivity.liquidityBound.allIncluded.membraneOneRepayUsd",
+    "published": 77784962.79,
+    "rerun": 77784962.79,
+    "ours": 77784962.79,
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.sensitivity.liquidityBound.pricedDeltaUsd",
+    "published": -1385564.38,
+    "rerun": -1385564.38,
+    "ours": -1385564.38,
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.sensitivity.liquidityBound.allIncludedDeltaUsd",
+    "published": -26629867.76,
+    "rerun": -26629867.76,
+    "ours": -26629867.76,
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.sensitivity.liquidityBound.capTable.0.symbol",
+    "published": "WBTC",
+    "rerun": "WBTC",
+    "ours": "WBTC",
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.sensitivity.liquidityBound.capTable.0.largestSingleAaveRepayUsd",
+    "published": 11241468.85,
+    "rerun": 11241468.85,
+    "ours": 11241468.85,
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.sensitivity.liquidityBound.capTable.1.symbol",
+    "published": "cbBTC",
+    "rerun": "cbBTC",
+    "ours": "cbBTC",
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.sensitivity.liquidityBound.capTable.1.largestSingleAaveRepayUsd",
+    "published": 3913542.49,
+    "rerun": 3913542.49,
+    "ours": 3913542.49,
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.sensitivity.liquidityBound.capTable.2.symbol",
+    "published": "wstETH",
+    "rerun": "wstETH",
+    "ours": "wstETH",
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.sensitivity.liquidityBound.capTable.2.largestSingleAaveRepayUsd",
+    "published": 2595695.54,
+    "rerun": 2595695.54,
+    "ours": 2595695.54,
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.sensitivity.liquidityBound.capTable.3.symbol",
+    "published": "WETH",
+    "rerun": "WETH",
+    "ours": "WETH",
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.sensitivity.liquidityBound.capTable.3.largestSingleAaveRepayUsd",
+    "published": 2509315.51,
+    "rerun": 2509315.51,
+    "ours": 2509315.51,
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.sensitivity.liquidityBound.capTable.4.symbol",
+    "published": "AAVE",
+    "rerun": "AAVE",
+    "ours": "AAVE",
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.sensitivity.liquidityBound.capTable.4.largestSingleAaveRepayUsd",
+    "published": 1650002.16,
+    "rerun": 1650002.16,
+    "ours": 1650002.16,
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.sensitivity.liquidityBound.capTable.5.symbol",
+    "published": "LINK",
+    "rerun": "LINK",
+    "ours": "LINK",
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.sensitivity.liquidityBound.capTable.5.largestSingleAaveRepayUsd",
+    "published": 762224.1,
+    "rerun": 762224.1,
+    "ours": 762224.1,
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.sensitivity.liquidityBound.capTable.6.symbol",
+    "published": "tETH",
+    "rerun": "tETH",
+    "ours": "tETH",
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.sensitivity.liquidityBound.capTable.6.largestSingleAaveRepayUsd",
+    "published": 718073.42,
+    "rerun": 718073.42,
+    "ours": 718073.42,
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.sensitivity.liquidityBound.capTable.7.symbol",
+    "published": "LBTC",
+    "rerun": "LBTC",
+    "ours": "LBTC",
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.sensitivity.liquidityBound.capTable.7.largestSingleAaveRepayUsd",
+    "published": 597420.35,
+    "rerun": 597420.35,
+    "ours": 597420.35,
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.sensitivity.liquidityBound.capTable.8.symbol",
+    "published": "USDT",
+    "rerun": "USDT",
+    "ours": "USDT",
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.sensitivity.liquidityBound.capTable.8.largestSingleAaveRepayUsd",
+    "published": 589458.64,
+    "rerun": 589458.64,
+    "ours": 589458.64,
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.sensitivity.liquidityBound.capTable.9.symbol",
+    "published": "weETH",
+    "rerun": "weETH",
+    "ours": "weETH",
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.sensitivity.liquidityBound.capTable.9.largestSingleAaveRepayUsd",
+    "published": 548915.71,
+    "rerun": 548915.71,
+    "ours": 548915.71,
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.sensitivity.liquidityBound.capTable.10.symbol",
+    "published": "UNI",
+    "rerun": "UNI",
+    "ours": "UNI",
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.sensitivity.liquidityBound.capTable.10.largestSingleAaveRepayUsd",
+    "published": 382880.19,
+    "rerun": 382880.19,
+    "ours": 382880.19,
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.sensitivity.liquidityBound.capTable.11.symbol",
+    "published": "LDO",
+    "rerun": "LDO",
+    "ours": "LDO",
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.sensitivity.liquidityBound.capTable.11.largestSingleAaveRepayUsd",
+    "published": 151171.13,
+    "rerun": 151171.13,
+    "ours": 151171.13,
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.sensitivity.liquidityBound.capTable.12.symbol",
+    "published": "CRV",
+    "rerun": "CRV",
+    "ours": "CRV",
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.sensitivity.liquidityBound.capTable.12.largestSingleAaveRepayUsd",
+    "published": 130733.87,
+    "rerun": 130733.87,
+    "ours": 130733.87,
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.sensitivity.liquidityBound.capTable.13.symbol",
+    "published": "rETH",
+    "rerun": "rETH",
+    "ours": "rETH",
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.sensitivity.liquidityBound.capTable.13.largestSingleAaveRepayUsd",
+    "published": 91279.71,
+    "rerun": 91279.71,
+    "ours": 91279.71,
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.sensitivity.liquidityBound.capTable.14.symbol",
+    "published": "1INCH",
+    "rerun": "1INCH",
+    "ours": "1INCH",
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.sensitivity.liquidityBound.capTable.14.largestSingleAaveRepayUsd",
+    "published": 82149.86,
+    "rerun": 82149.86,
+    "ours": 82149.86,
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.sensitivity.liquidityBound.capTable.15.symbol",
+    "published": "ETHx",
+    "rerun": "ETHx",
+    "ours": "ETHx",
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.sensitivity.liquidityBound.capTable.15.largestSingleAaveRepayUsd",
+    "published": 58235.29,
+    "rerun": 58235.29,
+    "ours": 58235.29,
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.sensitivity.liquidityBound.capTable.16.symbol",
+    "published": "OP",
+    "rerun": "OP",
+    "ours": "OP",
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.sensitivity.liquidityBound.capTable.16.largestSingleAaveRepayUsd",
+    "published": 43814.29,
+    "rerun": 43814.29,
+    "ours": 43814.29,
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.sensitivity.liquidityBound.capTable.17.symbol",
+    "published": "ARB",
+    "rerun": "ARB",
+    "ours": "ARB",
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.sensitivity.liquidityBound.capTable.17.largestSingleAaveRepayUsd",
+    "published": 39766.82,
+    "rerun": 39766.82,
+    "ours": 39766.82,
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.sensitivity.liquidityBound.capTable.18.symbol",
+    "published": "USDC",
+    "rerun": "USDC",
+    "ours": "USDC",
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.sensitivity.liquidityBound.capTable.18.largestSingleAaveRepayUsd",
+    "published": 35339.13,
+    "rerun": 35339.13,
+    "ours": 35339.13,
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.sensitivity.liquidityBound.capTable.19.symbol",
+    "published": "ENS",
+    "rerun": "ENS",
+    "ours": "ENS",
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.sensitivity.liquidityBound.capTable.19.largestSingleAaveRepayUsd",
+    "published": 22042.77,
+    "rerun": 22042.77,
+    "ours": 22042.77,
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.sensitivity.liquidityBound.capTable.20.symbol",
+    "published": "cbETH",
+    "rerun": "cbETH",
+    "ours": "cbETH",
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.sensitivity.liquidityBound.capTable.20.largestSingleAaveRepayUsd",
+    "published": 20965.96,
+    "rerun": 20965.96,
+    "ours": 20965.96,
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.sensitivity.liquidityBound.capTable.21.symbol",
+    "published": "tBTC",
+    "rerun": "tBTC",
+    "ours": "tBTC",
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.sensitivity.liquidityBound.capTable.21.largestSingleAaveRepayUsd",
+    "published": 20348.56,
+    "rerun": 20348.56,
+    "ours": 20348.56,
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.sensitivity.liquidityBound.capTable.22.symbol",
+    "published": "sUSDe",
+    "rerun": "sUSDe",
+    "ours": "sUSDe",
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.sensitivity.liquidityBound.capTable.22.largestSingleAaveRepayUsd",
+    "published": 19845.98,
+    "rerun": 19845.98,
+    "ours": 19845.98,
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.sensitivity.liquidityBound.capTable.23.symbol",
+    "published": "DAI",
+    "rerun": "DAI",
+    "ours": "DAI",
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.sensitivity.liquidityBound.capTable.23.largestSingleAaveRepayUsd",
+    "published": 19197.74,
+    "rerun": 19197.74,
+    "ours": 19197.74,
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.sensitivity.liquidityBound.capTable.24.symbol",
+    "published": "USD₮0",
+    "rerun": "USD₮0",
+    "ours": "USD₮0",
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.sensitivity.liquidityBound.capTable.24.largestSingleAaveRepayUsd",
+    "published": 8185.73,
+    "rerun": 8185.73,
+    "ours": 8185.73,
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.sensitivity.liquidityBound.capTable.25.symbol",
+    "published": "BAL",
+    "rerun": "BAL",
+    "ours": "BAL",
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.sensitivity.liquidityBound.capTable.25.largestSingleAaveRepayUsd",
+    "published": 6900,
+    "rerun": 6900,
+    "ours": 6900,
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.sensitivity.liquidityBound.capTable.26.symbol",
+    "published": "MKR",
+    "rerun": "MKR",
+    "ours": "MKR",
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.sensitivity.liquidityBound.capTable.26.largestSingleAaveRepayUsd",
+    "published": 3285.78,
+    "rerun": 3285.78,
+    "ours": 3285.78,
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.sensitivity.liquidityBound.capTable.27.symbol",
+    "published": "USDe",
+    "rerun": "USDe",
+    "ours": "USDe",
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.sensitivity.liquidityBound.capTable.27.largestSingleAaveRepayUsd",
+    "published": 16.8,
+    "rerun": 16.8,
+    "ours": 16.8,
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.anchor.recoveredPrices",
+    "published": 627,
+    "rerun": 627,
+    "ours": 627,
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.anchor.pointsWithAFeed",
+    "published": 107,
+    "rerun": 107,
+    "ours": 107,
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.anchor.residualByBlockRule.N-2.points",
+    "published": 107,
+    "rerun": 107,
+    "ours": 107,
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.anchor.residualByBlockRule.N-2.medianAbsPct",
+    "published": 0.8173,
+    "rerun": 0.8173,
+    "ours": 0.8173,
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.anchor.residualByBlockRule.N-2.p90AbsPct",
+    "published": 3.1107,
+    "rerun": 3.1107,
+    "ours": 3.1107,
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.anchor.residualByBlockRule.N-2.maxAbsPct",
+    "published": 13.1614,
+    "rerun": 13.1614,
+    "ours": 13.1614,
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.anchor.residualByBlockRule.N-2.over1Pct",
+    "published": 49,
+    "rerun": 49,
+    "ours": 49,
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.anchor.residualByBlockRule.N-2.medianSignedPct",
+    "published": -0.2091,
+    "rerun": -0.2091,
+    "ours": -0.2091,
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.anchor.residualByBlockRule.N-1.points",
+    "published": 107,
+    "rerun": 107,
+    "ours": 107,
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.anchor.residualByBlockRule.N-1.medianAbsPct",
+    "published": 0.8147,
+    "rerun": 0.8147,
+    "ours": 0.8147,
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.anchor.residualByBlockRule.N-1.p90AbsPct",
+    "published": 3.2254,
+    "rerun": 3.2254,
+    "ours": 3.2254,
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.anchor.residualByBlockRule.N-1.maxAbsPct",
+    "published": 13.1614,
+    "rerun": 13.1614,
+    "ours": 13.1614,
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.anchor.residualByBlockRule.N-1.over1Pct",
+    "published": 49,
+    "rerun": 49,
+    "ours": 49,
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.anchor.residualByBlockRule.N-1.medianSignedPct",
+    "published": -0.2091,
+    "rerun": -0.2091,
+    "ours": -0.2091,
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.anchor.residualByBlockRule.N.points",
+    "published": 107,
+    "rerun": 107,
+    "ours": 107,
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.anchor.residualByBlockRule.N.medianAbsPct",
+    "published": 0.8147,
+    "rerun": 0.8147,
+    "ours": 0.8147,
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.anchor.residualByBlockRule.N.p90AbsPct",
+    "published": 3.5477,
+    "rerun": 3.5477,
+    "ours": 3.5477,
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.anchor.residualByBlockRule.N.maxAbsPct",
+    "published": 13.1614,
+    "rerun": 13.1614,
+    "ours": 13.1614,
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.anchor.residualByBlockRule.N.over1Pct",
+    "published": 48,
+    "rerun": 48,
+    "ours": 48,
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.anchor.residualByBlockRule.N.medianSignedPct",
+    "published": -0.1702,
+    "rerun": -0.1702,
+    "ours": -0.1702,
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.anchor.residualByBlockRule.N-logIndexFilter.points",
+    "published": 107,
+    "rerun": 107,
+    "ours": 107,
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.anchor.residualByBlockRule.N-logIndexFilter.medianAbsPct",
+    "published": 0.8147,
+    "rerun": 0.8147,
+    "ours": 0.8147,
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.anchor.residualByBlockRule.N-logIndexFilter.p90AbsPct",
+    "published": 3.5477,
+    "rerun": 3.5477,
+    "ours": 3.5477,
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.anchor.residualByBlockRule.N-logIndexFilter.maxAbsPct",
+    "published": 13.1614,
+    "rerun": 13.1614,
+    "ours": 13.1614,
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.anchor.residualByBlockRule.N-logIndexFilter.over1Pct",
+    "published": 49,
+    "rerun": 49,
+    "ours": 49,
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.anchor.residualByBlockRule.N-logIndexFilter.medianSignedPct",
+    "published": -0.2091,
+    "rerun": -0.2091,
+    "ours": -0.2091,
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.anchor.residualByPriceClass.exact.points",
+    "published": 100,
+    "rerun": 100,
+    "ours": 100,
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.anchor.residualByPriceClass.exact.medianAbsPct",
+    "published": 0.8009,
+    "rerun": 0.8009,
+    "ours": 0.8009,
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.anchor.residualByPriceClass.exact.p90AbsPct",
+    "published": 3.2254,
+    "rerun": 3.2254,
+    "ours": 3.2254,
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.anchor.residualByPriceClass.exact.maxAbsPct",
+    "published": 5.7209,
+    "rerun": 5.7209,
+    "ours": 5.7209,
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.anchor.residualByPriceClass.exact.over1Pct",
+    "published": 45,
+    "rerun": 45,
+    "ours": 45,
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.anchor.residualByPriceClass.exact.medianSignedPct",
+    "published": -0.2091,
+    "rerun": -0.2091,
+    "ours": -0.2091,
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.anchor.residualByPriceClass.proxied.points",
+    "published": 7,
+    "rerun": 7,
+    "ours": 7,
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.anchor.residualByPriceClass.proxied.medianAbsPct",
+    "published": 1.7049,
+    "rerun": 1.7049,
+    "ours": 1.7049,
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.anchor.residualByPriceClass.proxied.p90AbsPct",
+    "published": 13.1614,
+    "rerun": 13.1614,
+    "ours": 13.1614,
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.anchor.residualByPriceClass.proxied.maxAbsPct",
+    "published": 13.1614,
+    "rerun": 13.1614,
+    "ours": 13.1614,
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.anchor.residualByPriceClass.proxied.over1Pct",
+    "published": 4,
+    "rerun": 4,
+    "ours": 4,
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.anchor.residualByPriceClass.proxied.medianSignedPct",
+    "published": 0.0255,
+    "rerun": 0.0255,
+    "ours": 0.0255,
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.anchor.exactMatchToAnyRound",
+    "published": 0,
+    "rerun": 0,
+    "ours": 0,
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.anchor.coverage.priced.accounts",
+    "published": 748,
+    "rerun": 748,
+    "ours": 748,
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.anchor.coverage.priced.accountsAnchored",
+    "published": 231,
+    "rerun": 231,
+    "ours": 231,
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.anchor.coverage.priced.anchoredDebtUsd",
+    "published": 119347413.73,
+    "rerun": 119347413.73,
+    "ours": 119347413.73,
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.anchor.coverage.priced.anchoredShareOfDebt",
+    "published": 0.7107,
+    "rerun": 0.7107,
+    "ours": 0.7107,
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.anchor.coverage.allIncluded.accounts",
+    "published": 1751,
+    "rerun": 1751,
+    "ours": 1751,
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.anchor.coverage.allIncluded.accountsAnchored",
+    "published": 231,
+    "rerun": 231,
+    "ours": 231,
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.anchor.coverage.allIncluded.anchoredDebtUsd",
+    "published": 119347413.73,
+    "rerun": 119347413.73,
+    "ours": 119347413.73,
+    "matchRerun": true,
+    "matchPublished": true
+   },
+   {
+    "path": "meta.anchor.coverage.allIncluded.anchoredShareOfDebt",
+    "published": 0.5244,
+    "rerun": 0.5244,
+    "ours": 0.5244,
+    "matchRerun": true,
+    "matchPublished": true
+   }
+  ],
+  "recomputed": 259,
+  "matchRerun": 259,
+  "matchPublished": 259,
+  "exactPublished": 259,
+  "metaLeavesNotRecomputed": 306
+ },
+ "committedGaps": [
+  {
+   "path": "meta.sensitivity.alignment.blockNMinus1.aaveClosedUsd",
+   "published": 49984555.01,
+   "rerun": 49984555.01,
+   "ours": 49984555.01,
+   "matchRerun": true,
+   "matchPublished": true
+  },
+  {
+   "path": "meta.sensitivity.wstethMarketFeedMembraneClosedUsd.priced",
+   "published": 54263951.31,
+   "rerun": 54263951.31,
+   "ours": 54263951.31,
+   "matchRerun": true,
+   "matchPublished": true
+  },
+  {
+   "path": "meta.sensitivity.wstethMarketFeedMembraneClosedUsd.allIncluded",
+   "published": 86233890.14,
+   "rerun": 86233890.14,
+   "ours": 86233890.14,
+   "matchRerun": true,
+   "matchPublished": true
+  },
+  {
+   "path": "meta.sensitivity.wstethMarketFeedMembraneClosedUsd.pricedDeltaUsd",
+   "published": 32072705.01,
+   "rerun": 32072705.01,
+   "ours": 32072705.01,
+   "matchRerun": true,
+   "matchPublished": true
+  },
+  {
+   "path": "meta.sensitivity.wstethMarketFeedMembraneClosedUsd.allIncludedDeltaUsd",
+   "published": 32072705.01,
+   "rerun": 32072705.01,
+   "ours": 32072705.01,
+   "matchRerun": true,
+   "matchPublished": true
+  },
+  {
+   "path": "meta.sensitivity.wstethMarketFeedMembraneClosedUsd.pricedAccounts",
+   "published": 749,
+   "rerun": 749,
+   "ours": 749,
+   "matchRerun": true,
+   "matchPublished": true
+  },
+  {
+   "path": "meta.sensitivity.wstethMarketFeedMembraneClosedUsd.allIncludedAccounts",
+   "published": 1752,
+   "rerun": 1752,
+   "ours": 1752,
+   "matchRerun": true,
+   "matchPublished": true
+  },
+  {
+   "path": "meta.sensitivity.wstethMarketFeedMembraneClosedUsd.movers.0.account",
+   "published": "mainnet:0xa740c1d26d690a34223b06d41b1268b2d0d7b5b6",
+   "rerun": "mainnet:0xa740c1d26d690a34223b06d41b1268b2d0d7b5b6",
+   "ours": "mainnet:0xa740c1d26d690a34223b06d41b1268b2d0d7b5b6",
+   "matchRerun": true,
+   "matchPublished": true
+  },
+  {
+   "path": "meta.sensitivity.wstethMarketFeedMembraneClosedUsd.movers.0.collSymbol",
+   "published": "wstETH",
+   "rerun": "wstETH",
+   "ours": "wstETH",
+   "matchRerun": true,
+   "matchPublished": true
+  },
+  {
+   "path": "meta.sensitivity.wstethMarketFeedMembraneClosedUsd.movers.0.deltaUsd",
+   "published": 24452675.76,
+   "rerun": 24452675.76,
+   "ours": 24452675.76,
+   "matchRerun": true,
+   "matchPublished": true
+  },
+  {
+   "path": "meta.sensitivity.wstethMarketFeedMembraneClosedUsd.movers.0.outcomeWrap",
+   "published": "cured-then-held",
+   "rerun": "cured-then-held",
+   "ours": "cured-then-held",
+   "matchRerun": true,
+   "matchPublished": true
+  },
+  {
+   "path": "meta.sensitivity.wstethMarketFeedMembraneClosedUsd.movers.0.outcomeMarketFeed",
+   "published": "sold-at-band",
+   "rerun": "sold-at-band",
+   "ours": "sold-at-band",
+   "matchRerun": true,
+   "matchPublished": true
+  },
+  {
+   "path": "meta.sensitivity.wstethMarketFeedMembraneClosedUsd.movers.1.account",
+   "published": "mainnet:0xc7218ace51373b6716b7ff3aeb36fbfa75f2c8a7",
+   "rerun": "mainnet:0xc7218ace51373b6716b7ff3aeb36fbfa75f2c8a7",
+   "ours": "mainnet:0xc7218ace51373b6716b7ff3aeb36fbfa75f2c8a7",
+   "matchRerun": true,
+   "matchPublished": true
+  },
+  {
+   "path": "meta.sensitivity.wstethMarketFeedMembraneClosedUsd.movers.1.collSymbol",
+   "published": "wstETH",
+   "rerun": "wstETH",
+   "ours": "wstETH",
+   "matchRerun": true,
+   "matchPublished": true
+  },
+  {
+   "path": "meta.sensitivity.wstethMarketFeedMembraneClosedUsd.movers.1.deltaUsd",
+   "published": 7430647.02,
+   "rerun": 7430647.02,
+   "ours": 7430647.02,
+   "matchRerun": true,
+   "matchPublished": true
+  },
+  {
+   "path": "meta.sensitivity.wstethMarketFeedMembraneClosedUsd.movers.1.outcomeWrap",
+   "published": "cured-then-held",
+   "rerun": "cured-then-held",
+   "ours": "cured-then-held",
+   "matchRerun": true,
+   "matchPublished": true
+  },
+  {
+   "path": "meta.sensitivity.wstethMarketFeedMembraneClosedUsd.movers.1.outcomeMarketFeed",
+   "published": "sold-at-band",
+   "rerun": "sold-at-band",
+   "ours": "sold-at-band",
+   "matchRerun": true,
+   "matchPublished": true
+  },
+  {
+   "path": "meta.sensitivity.wstethMarketFeedMembraneClosedUsd.movers.2.account",
+   "published": "mainnet:0x4d43aadee75419a4535400dee43690b5fe8c64e9",
+   "rerun": "mainnet:0x4d43aadee75419a4535400dee43690b5fe8c64e9",
+   "ours": "mainnet:0x4d43aadee75419a4535400dee43690b5fe8c64e9",
+   "matchRerun": true,
+   "matchPublished": true
+  },
+  {
+   "path": "meta.sensitivity.wstethMarketFeedMembraneClosedUsd.movers.2.collSymbol",
+   "published": "wstETH",
+   "rerun": "wstETH",
+   "ours": "wstETH",
+   "matchRerun": true,
+   "matchPublished": true
+  },
+  {
+   "path": "meta.sensitivity.wstethMarketFeedMembraneClosedUsd.movers.2.deltaUsd",
+   "published": -2490857.18,
+   "rerun": -2490857.18,
+   "ours": -2490857.18,
+   "matchRerun": true,
+   "matchPublished": true
+  },
+  {
+   "path": "meta.sensitivity.wstethMarketFeedMembraneClosedUsd.movers.2.outcomeWrap",
+   "published": "sold-immediately-unlocated-line",
+   "rerun": "sold-immediately-unlocated-line",
+   "ours": "sold-immediately-unlocated-line",
+   "matchRerun": true,
+   "matchPublished": true
+  },
+  {
+   "path": "meta.sensitivity.wstethMarketFeedMembraneClosedUsd.movers.2.outcomeMarketFeed",
+   "published": "cured-then-held",
+   "rerun": "cured-then-held",
+   "ours": "cured-then-held",
+   "matchRerun": true,
+   "matchPublished": true
+  },
+  {
+   "path": "meta.sensitivity.wstethMarketFeedMembraneClosedUsd.movers.length",
+   "published": 3,
+   "rerun": 3,
+   "ours": 3,
+   "matchRerun": true,
+   "matchPublished": true
+  },
+  {
+   "path": "meta.sensitivity.aaveAnchored.priced.accounts",
+   "published": 748,
+   "rerun": 748,
+   "ours": 748,
+   "matchRerun": true,
+   "matchPublished": true
+  },
+  {
+   "path": "meta.sensitivity.aaveAnchored.priced.aaveClosedUsd",
+   "published": 34685232.67,
+   "rerun": 34685232.67,
+   "ours": 34685232.67,
+   "matchRerun": true,
+   "matchPublished": true
+  },
+  {
+   "path": "meta.sensitivity.aaveAnchored.priced.membraneClosedUsd",
+   "published": 17489009.25,
+   "rerun": 17489009.25,
+   "ours": 17489009.25,
+   "matchRerun": true,
+   "matchPublished": true
+  },
+  {
+   "path": "meta.sensitivity.aaveAnchored.priced.membraneOneRepayUsd",
+   "published": 45815023.96,
+   "rerun": 45815023.96,
+   "ours": 45815023.96,
+   "matchRerun": true,
+   "matchPublished": true
+  },
+  {
+   "path": "meta.sensitivity.aaveAnchored.allIncluded.accounts",
+   "published": 1751,
+   "rerun": 1751,
+   "ours": 1751,
+   "matchRerun": true,
+   "matchPublished": true
+  },
+  {
+   "path": "meta.sensitivity.aaveAnchored.allIncluded.aaveClosedUsd",
+   "published": 47453657.29,
+   "rerun": 47453657.29,
+   "ours": 47453657.29,
+   "matchRerun": true,
+   "matchPublished": true
+  },
+  {
+   "path": "meta.sensitivity.aaveAnchored.allIncluded.membraneClosedUsd",
+   "published": 49458948.08,
+   "rerun": 49458948.08,
+   "ours": 49458948.08,
+   "matchRerun": true,
+   "matchPublished": true
+  },
+  {
+   "path": "meta.sensitivity.aaveAnchored.allIncluded.membraneOneRepayUsd",
+   "published": 77784962.79,
+   "rerun": 77784962.79,
+   "ours": 77784962.79,
+   "matchRerun": true,
+   "matchPublished": true
+  },
+  {
+   "path": "meta.sensitivity.aaveAnchored.pricedDeltaUsd",
+   "published": -4702237.05,
+   "rerun": -4702237.05,
+   "ours": -4702237.05,
+   "matchRerun": true,
+   "matchPublished": true
+  },
+  {
+   "path": "meta.sensitivity.aaveAnchored.allIncludedDeltaUsd",
+   "published": -4702237.05,
+   "rerun": -4702237.05,
+   "ours": -4702237.05,
+   "matchRerun": true,
+   "matchPublished": true
+  },
+  {
+   "path": "meta.sensitivity.liquidityBound.priced.accounts",
+   "published": 748,
+   "rerun": 748,
+   "ours": 748,
+   "matchRerun": true,
+   "matchPublished": true
+  },
+  {
+   "path": "meta.sensitivity.liquidityBound.priced.aaveClosedUsd",
+   "published": 34685232.67,
+   "rerun": 34685232.67,
+   "ours": 34685232.67,
+   "matchRerun": true,
+   "matchPublished": true
+  },
+  {
+   "path": "meta.sensitivity.liquidityBound.priced.membraneClosedUsd",
+   "published": 20805681.92,
+   "rerun": 20805681.92,
+   "ours": 20805681.92,
+   "matchRerun": true,
+   "matchPublished": true
+  },
+  {
+   "path": "meta.sensitivity.liquidityBound.priced.membraneOneRepayUsd",
+   "published": 45815023.96,
+   "rerun": 45815023.96,
+   "ours": 45815023.96,
+   "matchRerun": true,
+   "matchPublished": true
+  },
+  {
+   "path": "meta.sensitivity.liquidityBound.allIncluded.accounts",
+   "published": 1751,
+   "rerun": 1751,
+   "ours": 1751,
+   "matchRerun": true,
+   "matchPublished": true
+  },
+  {
+   "path": "meta.sensitivity.liquidityBound.allIncluded.aaveClosedUsd",
+   "published": 47453657.29,
+   "rerun": 47453657.29,
+   "ours": 47453657.29,
+   "matchRerun": true,
+   "matchPublished": true
+  },
+  {
+   "path": "meta.sensitivity.liquidityBound.allIncluded.membraneClosedUsd",
+   "published": 27531317.37,
+   "rerun": 27531317.37,
+   "ours": 27531317.37,
+   "matchRerun": true,
+   "matchPublished": true
+  },
+  {
+   "path": "meta.sensitivity.liquidityBound.allIncluded.membraneOneRepayUsd",
+   "published": 77784962.79,
+   "rerun": 77784962.79,
+   "ours": 77784962.79,
+   "matchRerun": true,
+   "matchPublished": true
+  },
+  {
+   "path": "meta.sensitivity.liquidityBound.pricedDeltaUsd",
+   "published": -1385564.38,
+   "rerun": -1385564.38,
+   "ours": -1385564.38,
+   "matchRerun": true,
+   "matchPublished": true
+  },
+  {
+   "path": "meta.sensitivity.liquidityBound.allIncludedDeltaUsd",
+   "published": -26629867.76,
+   "rerun": -26629867.76,
+   "ours": -26629867.76,
+   "matchRerun": true,
+   "matchPublished": true
+  },
+  {
+   "path": "meta.sensitivity.liquidityBound.capTable.0.symbol",
+   "published": "WBTC",
+   "rerun": "WBTC",
+   "ours": "WBTC",
+   "matchRerun": true,
+   "matchPublished": true
+  },
+  {
+   "path": "meta.sensitivity.liquidityBound.capTable.0.largestSingleAaveRepayUsd",
+   "published": 11241468.85,
+   "rerun": 11241468.85,
+   "ours": 11241468.85,
+   "matchRerun": true,
+   "matchPublished": true
+  },
+  {
+   "path": "meta.sensitivity.liquidityBound.capTable.1.symbol",
+   "published": "cbBTC",
+   "rerun": "cbBTC",
+   "ours": "cbBTC",
+   "matchRerun": true,
+   "matchPublished": true
+  },
+  {
+   "path": "meta.sensitivity.liquidityBound.capTable.1.largestSingleAaveRepayUsd",
+   "published": 3913542.49,
+   "rerun": 3913542.49,
+   "ours": 3913542.49,
+   "matchRerun": true,
+   "matchPublished": true
+  },
+  {
+   "path": "meta.sensitivity.liquidityBound.capTable.2.symbol",
+   "published": "wstETH",
+   "rerun": "wstETH",
+   "ours": "wstETH",
+   "matchRerun": true,
+   "matchPublished": true
+  },
+  {
+   "path": "meta.sensitivity.liquidityBound.capTable.2.largestSingleAaveRepayUsd",
+   "published": 2595695.54,
+   "rerun": 2595695.54,
+   "ours": 2595695.54,
+   "matchRerun": true,
+   "matchPublished": true
+  },
+  {
+   "path": "meta.sensitivity.liquidityBound.capTable.3.symbol",
+   "published": "WETH",
+   "rerun": "WETH",
+   "ours": "WETH",
+   "matchRerun": true,
+   "matchPublished": true
+  },
+  {
+   "path": "meta.sensitivity.liquidityBound.capTable.3.largestSingleAaveRepayUsd",
+   "published": 2509315.51,
+   "rerun": 2509315.51,
+   "ours": 2509315.51,
+   "matchRerun": true,
+   "matchPublished": true
+  },
+  {
+   "path": "meta.sensitivity.liquidityBound.capTable.4.symbol",
+   "published": "AAVE",
+   "rerun": "AAVE",
+   "ours": "AAVE",
+   "matchRerun": true,
+   "matchPublished": true
+  },
+  {
+   "path": "meta.sensitivity.liquidityBound.capTable.4.largestSingleAaveRepayUsd",
+   "published": 1650002.16,
+   "rerun": 1650002.16,
+   "ours": 1650002.16,
+   "matchRerun": true,
+   "matchPublished": true
+  },
+  {
+   "path": "meta.sensitivity.liquidityBound.capTable.5.symbol",
+   "published": "LINK",
+   "rerun": "LINK",
+   "ours": "LINK",
+   "matchRerun": true,
+   "matchPublished": true
+  },
+  {
+   "path": "meta.sensitivity.liquidityBound.capTable.5.largestSingleAaveRepayUsd",
+   "published": 762224.1,
+   "rerun": 762224.1,
+   "ours": 762224.1,
+   "matchRerun": true,
+   "matchPublished": true
+  },
+  {
+   "path": "meta.sensitivity.liquidityBound.capTable.6.symbol",
+   "published": "tETH",
+   "rerun": "tETH",
+   "ours": "tETH",
+   "matchRerun": true,
+   "matchPublished": true
+  },
+  {
+   "path": "meta.sensitivity.liquidityBound.capTable.6.largestSingleAaveRepayUsd",
+   "published": 718073.42,
+   "rerun": 718073.42,
+   "ours": 718073.42,
+   "matchRerun": true,
+   "matchPublished": true
+  },
+  {
+   "path": "meta.sensitivity.liquidityBound.capTable.7.symbol",
+   "published": "LBTC",
+   "rerun": "LBTC",
+   "ours": "LBTC",
+   "matchRerun": true,
+   "matchPublished": true
+  },
+  {
+   "path": "meta.sensitivity.liquidityBound.capTable.7.largestSingleAaveRepayUsd",
+   "published": 597420.35,
+   "rerun": 597420.35,
+   "ours": 597420.35,
+   "matchRerun": true,
+   "matchPublished": true
+  },
+  {
+   "path": "meta.sensitivity.liquidityBound.capTable.8.symbol",
+   "published": "USDT",
+   "rerun": "USDT",
+   "ours": "USDT",
+   "matchRerun": true,
+   "matchPublished": true
+  },
+  {
+   "path": "meta.sensitivity.liquidityBound.capTable.8.largestSingleAaveRepayUsd",
+   "published": 589458.64,
+   "rerun": 589458.64,
+   "ours": 589458.64,
+   "matchRerun": true,
+   "matchPublished": true
+  },
+  {
+   "path": "meta.sensitivity.liquidityBound.capTable.9.symbol",
+   "published": "weETH",
+   "rerun": "weETH",
+   "ours": "weETH",
+   "matchRerun": true,
+   "matchPublished": true
+  },
+  {
+   "path": "meta.sensitivity.liquidityBound.capTable.9.largestSingleAaveRepayUsd",
+   "published": 548915.71,
+   "rerun": 548915.71,
+   "ours": 548915.71,
+   "matchRerun": true,
+   "matchPublished": true
+  },
+  {
+   "path": "meta.sensitivity.liquidityBound.capTable.10.symbol",
+   "published": "UNI",
+   "rerun": "UNI",
+   "ours": "UNI",
+   "matchRerun": true,
+   "matchPublished": true
+  },
+  {
+   "path": "meta.sensitivity.liquidityBound.capTable.10.largestSingleAaveRepayUsd",
+   "published": 382880.19,
+   "rerun": 382880.19,
+   "ours": 382880.19,
+   "matchRerun": true,
+   "matchPublished": true
+  },
+  {
+   "path": "meta.sensitivity.liquidityBound.capTable.11.symbol",
+   "published": "LDO",
+   "rerun": "LDO",
+   "ours": "LDO",
+   "matchRerun": true,
+   "matchPublished": true
+  },
+  {
+   "path": "meta.sensitivity.liquidityBound.capTable.11.largestSingleAaveRepayUsd",
+   "published": 151171.13,
+   "rerun": 151171.13,
+   "ours": 151171.13,
+   "matchRerun": true,
+   "matchPublished": true
+  },
+  {
+   "path": "meta.sensitivity.liquidityBound.capTable.12.symbol",
+   "published": "CRV",
+   "rerun": "CRV",
+   "ours": "CRV",
+   "matchRerun": true,
+   "matchPublished": true
+  },
+  {
+   "path": "meta.sensitivity.liquidityBound.capTable.12.largestSingleAaveRepayUsd",
+   "published": 130733.87,
+   "rerun": 130733.87,
+   "ours": 130733.87,
+   "matchRerun": true,
+   "matchPublished": true
+  },
+  {
+   "path": "meta.sensitivity.liquidityBound.capTable.13.symbol",
+   "published": "rETH",
+   "rerun": "rETH",
+   "ours": "rETH",
+   "matchRerun": true,
+   "matchPublished": true
+  },
+  {
+   "path": "meta.sensitivity.liquidityBound.capTable.13.largestSingleAaveRepayUsd",
+   "published": 91279.71,
+   "rerun": 91279.71,
+   "ours": 91279.71,
+   "matchRerun": true,
+   "matchPublished": true
+  },
+  {
+   "path": "meta.sensitivity.liquidityBound.capTable.14.symbol",
+   "published": "1INCH",
+   "rerun": "1INCH",
+   "ours": "1INCH",
+   "matchRerun": true,
+   "matchPublished": true
+  },
+  {
+   "path": "meta.sensitivity.liquidityBound.capTable.14.largestSingleAaveRepayUsd",
+   "published": 82149.86,
+   "rerun": 82149.86,
+   "ours": 82149.86,
+   "matchRerun": true,
+   "matchPublished": true
+  },
+  {
+   "path": "meta.sensitivity.liquidityBound.capTable.15.symbol",
+   "published": "ETHx",
+   "rerun": "ETHx",
+   "ours": "ETHx",
+   "matchRerun": true,
+   "matchPublished": true
+  },
+  {
+   "path": "meta.sensitivity.liquidityBound.capTable.15.largestSingleAaveRepayUsd",
+   "published": 58235.29,
+   "rerun": 58235.29,
+   "ours": 58235.29,
+   "matchRerun": true,
+   "matchPublished": true
+  },
+  {
+   "path": "meta.sensitivity.liquidityBound.capTable.16.symbol",
+   "published": "OP",
+   "rerun": "OP",
+   "ours": "OP",
+   "matchRerun": true,
+   "matchPublished": true
+  },
+  {
+   "path": "meta.sensitivity.liquidityBound.capTable.16.largestSingleAaveRepayUsd",
+   "published": 43814.29,
+   "rerun": 43814.29,
+   "ours": 43814.29,
+   "matchRerun": true,
+   "matchPublished": true
+  },
+  {
+   "path": "meta.sensitivity.liquidityBound.capTable.17.symbol",
+   "published": "ARB",
+   "rerun": "ARB",
+   "ours": "ARB",
+   "matchRerun": true,
+   "matchPublished": true
+  },
+  {
+   "path": "meta.sensitivity.liquidityBound.capTable.17.largestSingleAaveRepayUsd",
+   "published": 39766.82,
+   "rerun": 39766.82,
+   "ours": 39766.82,
+   "matchRerun": true,
+   "matchPublished": true
+  },
+  {
+   "path": "meta.sensitivity.liquidityBound.capTable.18.symbol",
+   "published": "USDC",
+   "rerun": "USDC",
+   "ours": "USDC",
+   "matchRerun": true,
+   "matchPublished": true
+  },
+  {
+   "path": "meta.sensitivity.liquidityBound.capTable.18.largestSingleAaveRepayUsd",
+   "published": 35339.13,
+   "rerun": 35339.13,
+   "ours": 35339.13,
+   "matchRerun": true,
+   "matchPublished": true
+  },
+  {
+   "path": "meta.sensitivity.liquidityBound.capTable.19.symbol",
+   "published": "ENS",
+   "rerun": "ENS",
+   "ours": "ENS",
+   "matchRerun": true,
+   "matchPublished": true
+  },
+  {
+   "path": "meta.sensitivity.liquidityBound.capTable.19.largestSingleAaveRepayUsd",
+   "published": 22042.77,
+   "rerun": 22042.77,
+   "ours": 22042.77,
+   "matchRerun": true,
+   "matchPublished": true
+  },
+  {
+   "path": "meta.sensitivity.liquidityBound.capTable.20.symbol",
+   "published": "cbETH",
+   "rerun": "cbETH",
+   "ours": "cbETH",
+   "matchRerun": true,
+   "matchPublished": true
+  },
+  {
+   "path": "meta.sensitivity.liquidityBound.capTable.20.largestSingleAaveRepayUsd",
+   "published": 20965.96,
+   "rerun": 20965.96,
+   "ours": 20965.96,
+   "matchRerun": true,
+   "matchPublished": true
+  },
+  {
+   "path": "meta.sensitivity.liquidityBound.capTable.21.symbol",
+   "published": "tBTC",
+   "rerun": "tBTC",
+   "ours": "tBTC",
+   "matchRerun": true,
+   "matchPublished": true
+  },
+  {
+   "path": "meta.sensitivity.liquidityBound.capTable.21.largestSingleAaveRepayUsd",
+   "published": 20348.56,
+   "rerun": 20348.56,
+   "ours": 20348.56,
+   "matchRerun": true,
+   "matchPublished": true
+  },
+  {
+   "path": "meta.sensitivity.liquidityBound.capTable.22.symbol",
+   "published": "sUSDe",
+   "rerun": "sUSDe",
+   "ours": "sUSDe",
+   "matchRerun": true,
+   "matchPublished": true
+  },
+  {
+   "path": "meta.sensitivity.liquidityBound.capTable.22.largestSingleAaveRepayUsd",
+   "published": 19845.98,
+   "rerun": 19845.98,
+   "ours": 19845.98,
+   "matchRerun": true,
+   "matchPublished": true
+  },
+  {
+   "path": "meta.sensitivity.liquidityBound.capTable.23.symbol",
+   "published": "DAI",
+   "rerun": "DAI",
+   "ours": "DAI",
+   "matchRerun": true,
+   "matchPublished": true
+  },
+  {
+   "path": "meta.sensitivity.liquidityBound.capTable.23.largestSingleAaveRepayUsd",
+   "published": 19197.74,
+   "rerun": 19197.74,
+   "ours": 19197.74,
+   "matchRerun": true,
+   "matchPublished": true
+  },
+  {
+   "path": "meta.sensitivity.liquidityBound.capTable.24.symbol",
+   "published": "USD₮0",
+   "rerun": "USD₮0",
+   "ours": "USD₮0",
+   "matchRerun": true,
+   "matchPublished": true
+  },
+  {
+   "path": "meta.sensitivity.liquidityBound.capTable.24.largestSingleAaveRepayUsd",
+   "published": 8185.73,
+   "rerun": 8185.73,
+   "ours": 8185.73,
+   "matchRerun": true,
+   "matchPublished": true
+  },
+  {
+   "path": "meta.sensitivity.liquidityBound.capTable.25.symbol",
+   "published": "BAL",
+   "rerun": "BAL",
+   "ours": "BAL",
+   "matchRerun": true,
+   "matchPublished": true
+  },
+  {
+   "path": "meta.sensitivity.liquidityBound.capTable.25.largestSingleAaveRepayUsd",
+   "published": 6900,
+   "rerun": 6900,
+   "ours": 6900,
+   "matchRerun": true,
+   "matchPublished": true
+  },
+  {
+   "path": "meta.sensitivity.liquidityBound.capTable.26.symbol",
+   "published": "MKR",
+   "rerun": "MKR",
+   "ours": "MKR",
+   "matchRerun": true,
+   "matchPublished": true
+  },
+  {
+   "path": "meta.sensitivity.liquidityBound.capTable.26.largestSingleAaveRepayUsd",
+   "published": 3285.78,
+   "rerun": 3285.78,
+   "ours": 3285.78,
+   "matchRerun": true,
+   "matchPublished": true
+  },
+  {
+   "path": "meta.sensitivity.liquidityBound.capTable.27.symbol",
+   "published": "USDe",
+   "rerun": "USDe",
+   "ours": "USDe",
+   "matchRerun": true,
+   "matchPublished": true
+  },
+  {
+   "path": "meta.sensitivity.liquidityBound.capTable.27.largestSingleAaveRepayUsd",
+   "published": 16.8,
+   "rerun": 16.8,
+   "ours": 16.8,
+   "matchRerun": true,
+   "matchPublished": true
+  },
+  {
+   "path": "meta.anchor.recoveredPrices",
+   "published": 627,
+   "rerun": 627,
+   "ours": 627,
+   "matchRerun": true,
+   "matchPublished": true
+  },
+  {
+   "path": "meta.anchor.pointsWithAFeed",
+   "published": 107,
+   "rerun": 107,
+   "ours": 107,
+   "matchRerun": true,
+   "matchPublished": true
+  },
+  {
+   "path": "meta.anchor.residualByBlockRule.N-2.points",
+   "published": 107,
+   "rerun": 107,
+   "ours": 107,
+   "matchRerun": true,
+   "matchPublished": true
+  },
+  {
+   "path": "meta.anchor.residualByBlockRule.N-2.medianAbsPct",
+   "published": 0.8173,
+   "rerun": 0.8173,
+   "ours": 0.8173,
+   "matchRerun": true,
+   "matchPublished": true
+  },
+  {
+   "path": "meta.anchor.residualByBlockRule.N-2.p90AbsPct",
+   "published": 3.1107,
+   "rerun": 3.1107,
+   "ours": 3.1107,
+   "matchRerun": true,
+   "matchPublished": true
+  },
+  {
+   "path": "meta.anchor.residualByBlockRule.N-2.maxAbsPct",
+   "published": 13.1614,
+   "rerun": 13.1614,
+   "ours": 13.1614,
+   "matchRerun": true,
+   "matchPublished": true
+  },
+  {
+   "path": "meta.anchor.residualByBlockRule.N-2.over1Pct",
+   "published": 49,
+   "rerun": 49,
+   "ours": 49,
+   "matchRerun": true,
+   "matchPublished": true
+  },
+  {
+   "path": "meta.anchor.residualByBlockRule.N-2.medianSignedPct",
+   "published": -0.2091,
+   "rerun": -0.2091,
+   "ours": -0.2091,
+   "matchRerun": true,
+   "matchPublished": true
+  },
+  {
+   "path": "meta.anchor.residualByBlockRule.N-1.points",
+   "published": 107,
+   "rerun": 107,
+   "ours": 107,
+   "matchRerun": true,
+   "matchPublished": true
+  },
+  {
+   "path": "meta.anchor.residualByBlockRule.N-1.medianAbsPct",
+   "published": 0.8147,
+   "rerun": 0.8147,
+   "ours": 0.8147,
+   "matchRerun": true,
+   "matchPublished": true
+  },
+  {
+   "path": "meta.anchor.residualByBlockRule.N-1.p90AbsPct",
+   "published": 3.2254,
+   "rerun": 3.2254,
+   "ours": 3.2254,
+   "matchRerun": true,
+   "matchPublished": true
+  },
+  {
+   "path": "meta.anchor.residualByBlockRule.N-1.maxAbsPct",
+   "published": 13.1614,
+   "rerun": 13.1614,
+   "ours": 13.1614,
+   "matchRerun": true,
+   "matchPublished": true
+  },
+  {
+   "path": "meta.anchor.residualByBlockRule.N-1.over1Pct",
+   "published": 49,
+   "rerun": 49,
+   "ours": 49,
+   "matchRerun": true,
+   "matchPublished": true
+  },
+  {
+   "path": "meta.anchor.residualByBlockRule.N-1.medianSignedPct",
+   "published": -0.2091,
+   "rerun": -0.2091,
+   "ours": -0.2091,
+   "matchRerun": true,
+   "matchPublished": true
+  },
+  {
+   "path": "meta.anchor.residualByBlockRule.N.points",
+   "published": 107,
+   "rerun": 107,
+   "ours": 107,
+   "matchRerun": true,
+   "matchPublished": true
+  },
+  {
+   "path": "meta.anchor.residualByBlockRule.N.medianAbsPct",
+   "published": 0.8147,
+   "rerun": 0.8147,
+   "ours": 0.8147,
+   "matchRerun": true,
+   "matchPublished": true
+  },
+  {
+   "path": "meta.anchor.residualByBlockRule.N.p90AbsPct",
+   "published": 3.5477,
+   "rerun": 3.5477,
+   "ours": 3.5477,
+   "matchRerun": true,
+   "matchPublished": true
+  },
+  {
+   "path": "meta.anchor.residualByBlockRule.N.maxAbsPct",
+   "published": 13.1614,
+   "rerun": 13.1614,
+   "ours": 13.1614,
+   "matchRerun": true,
+   "matchPublished": true
+  },
+  {
+   "path": "meta.anchor.residualByBlockRule.N.over1Pct",
+   "published": 48,
+   "rerun": 48,
+   "ours": 48,
+   "matchRerun": true,
+   "matchPublished": true
+  },
+  {
+   "path": "meta.anchor.residualByBlockRule.N.medianSignedPct",
+   "published": -0.1702,
+   "rerun": -0.1702,
+   "ours": -0.1702,
+   "matchRerun": true,
+   "matchPublished": true
+  },
+  {
+   "path": "meta.anchor.residualByBlockRule.N-logIndexFilter.points",
+   "published": 107,
+   "rerun": 107,
+   "ours": 107,
+   "matchRerun": true,
+   "matchPublished": true
+  },
+  {
+   "path": "meta.anchor.residualByBlockRule.N-logIndexFilter.medianAbsPct",
+   "published": 0.8147,
+   "rerun": 0.8147,
+   "ours": 0.8147,
+   "matchRerun": true,
+   "matchPublished": true
+  },
+  {
+   "path": "meta.anchor.residualByBlockRule.N-logIndexFilter.p90AbsPct",
+   "published": 3.5477,
+   "rerun": 3.5477,
+   "ours": 3.5477,
+   "matchRerun": true,
+   "matchPublished": true
+  },
+  {
+   "path": "meta.anchor.residualByBlockRule.N-logIndexFilter.maxAbsPct",
+   "published": 13.1614,
+   "rerun": 13.1614,
+   "ours": 13.1614,
+   "matchRerun": true,
+   "matchPublished": true
+  },
+  {
+   "path": "meta.anchor.residualByBlockRule.N-logIndexFilter.over1Pct",
+   "published": 49,
+   "rerun": 49,
+   "ours": 49,
+   "matchRerun": true,
+   "matchPublished": true
+  },
+  {
+   "path": "meta.anchor.residualByBlockRule.N-logIndexFilter.medianSignedPct",
+   "published": -0.2091,
+   "rerun": -0.2091,
+   "ours": -0.2091,
+   "matchRerun": true,
+   "matchPublished": true
+  },
+  {
+   "path": "meta.anchor.residualByPriceClass.exact.points",
+   "published": 100,
+   "rerun": 100,
+   "ours": 100,
+   "matchRerun": true,
+   "matchPublished": true
+  },
+  {
+   "path": "meta.anchor.residualByPriceClass.exact.medianAbsPct",
+   "published": 0.8009,
+   "rerun": 0.8009,
+   "ours": 0.8009,
+   "matchRerun": true,
+   "matchPublished": true
+  },
+  {
+   "path": "meta.anchor.residualByPriceClass.exact.p90AbsPct",
+   "published": 3.2254,
+   "rerun": 3.2254,
+   "ours": 3.2254,
+   "matchRerun": true,
+   "matchPublished": true
+  },
+  {
+   "path": "meta.anchor.residualByPriceClass.exact.maxAbsPct",
+   "published": 5.7209,
+   "rerun": 5.7209,
+   "ours": 5.7209,
+   "matchRerun": true,
+   "matchPublished": true
+  },
+  {
+   "path": "meta.anchor.residualByPriceClass.exact.over1Pct",
+   "published": 45,
+   "rerun": 45,
+   "ours": 45,
+   "matchRerun": true,
+   "matchPublished": true
+  },
+  {
+   "path": "meta.anchor.residualByPriceClass.exact.medianSignedPct",
+   "published": -0.2091,
+   "rerun": -0.2091,
+   "ours": -0.2091,
+   "matchRerun": true,
+   "matchPublished": true
+  },
+  {
+   "path": "meta.anchor.residualByPriceClass.proxied.points",
+   "published": 7,
+   "rerun": 7,
+   "ours": 7,
+   "matchRerun": true,
+   "matchPublished": true
+  },
+  {
+   "path": "meta.anchor.residualByPriceClass.proxied.medianAbsPct",
+   "published": 1.7049,
+   "rerun": 1.7049,
+   "ours": 1.7049,
+   "matchRerun": true,
+   "matchPublished": true
+  },
+  {
+   "path": "meta.anchor.residualByPriceClass.proxied.p90AbsPct",
+   "published": 13.1614,
+   "rerun": 13.1614,
+   "ours": 13.1614,
+   "matchRerun": true,
+   "matchPublished": true
+  },
+  {
+   "path": "meta.anchor.residualByPriceClass.proxied.maxAbsPct",
+   "published": 13.1614,
+   "rerun": 13.1614,
+   "ours": 13.1614,
+   "matchRerun": true,
+   "matchPublished": true
+  },
+  {
+   "path": "meta.anchor.residualByPriceClass.proxied.over1Pct",
+   "published": 4,
+   "rerun": 4,
+   "ours": 4,
+   "matchRerun": true,
+   "matchPublished": true
+  },
+  {
+   "path": "meta.anchor.residualByPriceClass.proxied.medianSignedPct",
+   "published": 0.0255,
+   "rerun": 0.0255,
+   "ours": 0.0255,
+   "matchRerun": true,
+   "matchPublished": true
+  },
+  {
+   "path": "meta.anchor.exactMatchToAnyRound",
+   "published": 0,
+   "rerun": 0,
+   "ours": 0,
+   "matchRerun": true,
+   "matchPublished": true
+  },
+  {
+   "path": "meta.anchor.coverage.priced.accounts",
+   "published": 748,
+   "rerun": 748,
+   "ours": 748,
+   "matchRerun": true,
+   "matchPublished": true
+  },
+  {
+   "path": "meta.anchor.coverage.priced.accountsAnchored",
+   "published": 231,
+   "rerun": 231,
+   "ours": 231,
+   "matchRerun": true,
+   "matchPublished": true
+  },
+  {
+   "path": "meta.anchor.coverage.priced.anchoredDebtUsd",
+   "published": 119347413.73,
+   "rerun": 119347413.73,
+   "ours": 119347413.73,
+   "matchRerun": true,
+   "matchPublished": true
+  },
+  {
+   "path": "meta.anchor.coverage.priced.anchoredShareOfDebt",
+   "published": 0.7107,
+   "rerun": 0.7107,
+   "ours": 0.7107,
+   "matchRerun": true,
+   "matchPublished": true
+  },
+  {
+   "path": "meta.anchor.coverage.allIncluded.accounts",
+   "published": 1751,
+   "rerun": 1751,
+   "ours": 1751,
+   "matchRerun": true,
+   "matchPublished": true
+  },
+  {
+   "path": "meta.anchor.coverage.allIncluded.accountsAnchored",
+   "published": 231,
+   "rerun": 231,
+   "ours": 231,
+   "matchRerun": true,
+   "matchPublished": true
+  },
+  {
+   "path": "meta.anchor.coverage.allIncluded.anchoredDebtUsd",
+   "published": 119347413.73,
+   "rerun": 119347413.73,
+   "ours": 119347413.73,
+   "matchRerun": true,
+   "matchPublished": true
+  },
+  {
+   "path": "meta.anchor.coverage.allIncluded.anchoredShareOfDebt",
+   "published": 0.5244,
+   "rerun": 0.5244,
+   "ours": 0.5244,
+   "matchRerun": true,
+   "matchPublished": true
+  }
+ ],
+ "publishedRounding": {
+  "pStateColl": {
+   "decimals": 6,
+   "rows": 2350,
+   "rerunRoundsToPublished": 2350,
+   "oursRoundsToPublished": 2350
+  },
+  "pLiqColl": {
+   "decimals": 6,
+   "rows": 2350,
+   "rerunRoundsToPublished": 2350,
+   "oursRoundsToPublished": 2350
+  },
+  "pStateDebt": {
+   "decimals": 6,
+   "rows": 2350,
+   "rerunRoundsToPublished": 2350,
+   "oursRoundsToPublished": 2350
+  },
+  "pLiqDebt": {
+   "decimals": 6,
+   "rows": 2350,
+   "rerunRoundsToPublished": 2350,
+   "oursRoundsToPublished": 2350
+  },
+  "aaveImpliedColl": {
+   "decimals": 8,
+   "rows": 2350,
+   "rerunRoundsToPublished": 2350,
+   "oursRoundsToPublished": 2350
+  },
+  "anchorResidual": {
+   "decimals": 6,
+   "rows": 2350,
+   "rerunRoundsToPublished": 2350,
+   "oursRoundsToPublished": 2350
+  },
+  "collateralUsd": {
+   "decimals": 2,
+   "rows": 2350,
+   "rerunRoundsToPublished": 2350,
+   "oursRoundsToPublished": 2350
+  },
+  "debtUsd": {
+   "decimals": 2,
+   "rows": 2350,
+   "rerunRoundsToPublished": 2350,
+   "oursRoundsToPublished": 2350
+  },
+  "snapshotCollateralUsd": {
+   "decimals": 2,
+   "rows": 2350,
+   "rerunRoundsToPublished": 2350,
+   "oursRoundsToPublished": 2350
+  },
+  "snapshotDebtUsd": {
+   "decimals": 2,
+   "rows": 2350,
+   "rerunRoundsToPublished": 2350,
+   "oursRoundsToPublished": 2350
+  },
+  "rebaseColl": {
+   "decimals": 6,
+   "rows": 2350,
+   "rerunRoundsToPublished": 2350,
+   "oursRoundsToPublished": 2350
+  },
+  "rebaseDebt": {
+   "decimals": 6,
+   "rows": 2350,
+   "rerunRoundsToPublished": 2350,
+   "oursRoundsToPublished": 2350
+  },
+  "healthFactor": {
+   "decimals": 6,
+   "rows": 2350,
+   "rerunRoundsToPublished": 2350,
+   "oursRoundsToPublished": 2350
+  },
+  "liqLine": {
+   "decimals": 5,
+   "rows": 2350,
+   "rerunRoundsToPublished": 2350,
+   "oursRoundsToPublished": 2350
+  },
+  "ltv0": {
+   "decimals": 5,
+   "rows": 2350,
+   "rerunRoundsToPublished": 2350,
+   "oursRoundsToPublished": 2350
+  },
+  "ltv0Snapshot": {
+   "decimals": 5,
+   "rows": 2350,
+   "rerunRoundsToPublished": 2350,
+   "oursRoundsToPublished": 2350
+  },
+  "aaveClosedUsd": {
+   "decimals": 2,
+   "rows": 2350,
+   "rerunRoundsToPublished": 2350,
+   "oursRoundsToPublished": 2350
+  },
+  "membraneClosedUsd": {
+   "decimals": 2,
+   "rows": 2350,
+   "rerunRoundsToPublished": 2350,
+   "oursRoundsToPublished": 2350
+  },
+  "membraneOneRepayUsd": {
+   "decimals": 2,
+   "rows": 2350,
+   "rerunRoundsToPublished": 2350,
+   "oursRoundsToPublished": 2350
+  },
+  "aaveClosedFrac": {
+   "decimals": 5,
+   "rows": 2350,
+   "rerunRoundsToPublished": 2350,
+   "oursRoundsToPublished": 2350
+  },
+  "membraneClosedFrac": {
+   "decimals": 5,
+   "rows": 2350,
+   "rerunRoundsToPublished": 2350,
+   "oursRoundsToPublished": 2350
+  }
+ },
+ "roundingOfTotals": [
+  {
+   "path": "meta.cureModel.headline.aaveClosedUsd",
+   "published": 47453657.29,
+   "unroundedSum": 47453657.177344,
+   "diff": -0.112656,
+   "rows": 1751,
+   "maxRowRounding": 0.004997
+  },
+  {
+   "path": "meta.cureModel.headline.membraneClosedUsd",
+   "published": 54161185.13,
+   "unroundedSum": 54161184.994868,
+   "diff": -0.135132,
+   "rows": 1751,
+   "maxRowRounding": 0.00499474
+  },
+  {
+   "path": "meta.cureModel.headline.membraneOneRepayUsd",
+   "published": 77784962.79,
+   "unroundedSum": 77784962.709483,
+   "diff": -0.080517,
+   "rows": 1751,
+   "maxRowRounding": 0.004995932
+  },
+  {
+   "path": "meta.cureModel.priced.aaveClosedUsd",
+   "published": 34685232.67,
+   "unroundedSum": 34685232.642016,
+   "diff": -0.027984,
+   "rows": 748,
+   "maxRowRounding": 0.004997
+  },
+  {
+   "path": "meta.cureModel.priced.membraneClosedUsd",
+   "published": 22191246.3,
+   "unroundedSum": 22191246.316883,
+   "diff": 0.016883,
+   "rows": 748,
+   "maxRowRounding": 0.00498611
+  },
+  {
+   "path": "meta.cureModel.priced.membraneOneRepayUsd",
+   "published": 45815023.96,
+   "unroundedSum": 45815024.031498,
+   "diff": 0.071498,
+   "rows": 748,
+   "maxRowRounding": 0.004995932
+  }
+ ],
+ "censusAudits": {
+  "csvNaiveSplitAgrees": {
+   "aave_liquidations_enriched.csv": {
+    "lines": 3112,
+    "differ": 0
+   },
+   "chainlink_rounds.csv": {
+    "lines": 344,
+    "differ": 0
+   }
+  },
+  "roundSortAgreesWithBlockOrder": true,
+  "pricingEqual": {
+   "rows": 2350,
+   "equal": 2350
+  },
+  "cureDiagnosticEqual": {
+   "rows": 2350,
+   "equal": 2350
+  },
+  "seedPricedRows": 0
+ },
+ "committedAudit": {
+  "mismatchRows": 695,
+  "mismatchFields": 1296,
+  "resolvedByRaw": 1296,
+  "inputsInsideBox": 2350,
+  "rows": 2350,
+  "boxViolations": [],
+  "attribution": {
+   "rounding_hf_6dp": {
+    "line+usd": 883,
+    "line": 297,
+    "line+usd+px": 1,
+    "usd": 81,
+    "combined": 11
+   },
+   "rounding_usd_cents": {
+    "line+usd": 5,
+    "usd": 5
+   },
+   "rounding_combined": {
+    "line+usd": 10
+   },
+   "missing_raw_input": {
+    "usd": 3
+   }
+  },
+  "labelAgrees": 1204,
+  "labelOtherCause": {
+   "rounding_hf_6dp -> usd": 81,
+   "rounding_hf_6dp -> combined": 11
+  },
+  "committedLiteralMissRows": 691,
+  "committedLiteralMissRowsPassingRaw": 691
+ },
+ "mechanismCorrection": {
+  "rows": 2350,
+  "includedRows": 1751,
+  "censusClosedUsd": 54161184.99,
+  "engineClosedUsd": 28643162.85,
+  "deltaClosedUsd": -25518022.15,
+  "rowsClosedChanged": 268,
+  "rowsFirstSaleMoved": 1231,
+  "rowsSoldOnlyByOne": 70
+ },
+ "verdicts": {
+  "rawRule": {
+   "rowsPass": 2350,
+   "rows": 2350,
+   "totalsUnmatched": 0,
+   "modesOutsideTol": 0,
+   "gate": "pass"
+  },
+  "literal": {
+   "rowsPass": 2350,
+   "rows": 2350,
+   "totalsUnmatched": 0,
+   "gate": "pass"
+  }
+ },
+ "firstResiduals": [],
+ "conclusion": [
+  "The census re-run on the owner's raw pull (membrane-app build-evidence.ts @ 28c674d1, vendored, adapted only in paths and imports) reproduces evidence.json byte for byte (sha256 85603cacb2adeba0…, 96960 JSON leaves): inputs/oct10/aave_liquidations_enriched.csv and chainlink_rounds.csv are the files the census read.",
+  "census_compat at tier = raw (the census input stage ported onto the typed loaders, the census_compat walk): spec tier = raw rule (categorical exactly; USD within 1e-9 relative of the unrounded re-run): 2350/2350 rows pass (1751/1751 census-included); max relative USD difference 0.00e+0. Gate 1 at tier = raw PASSES.",
+  "Spec literal rule against the published evidence.json (categorical exactly; USD within ±0.005): 2350/2350 rows pass (1751/1751 census-included); categorical fields match on 2350/2350; max |ours − published| membraneClosedUsd $0.004995, membraneOneRepayUsd $0.004996 (the cents rounding of evidence.json itself, ≤ 0.005).",
+  "Residual mismatches: none (0 evidence_rounding, 0 input_drift, 0 census_bug, 0 logic_difference).",
+  "Whole-cohort rebuilds against the re-run's unrounded rows: headline exact (2350 rows, max rel 0.0e+0); alignmentBlockNMinus1 exact (2350 rows, max rel 0.0e+0); aaveAnchored exact (2350 rows, max rel 0.0e+0); wstethMarket exact (2350 rows, max rel 0.0e+0); liquidityBound exact (2350 rows, max rel 0.0e+0); headline walk inputs identical on 2350/2350 rows (1741434/1741434 ratio cells equal).",
+  "Meta totals and sensitivity scalars recomputed by census_compat with the census's arithmetic: 259/259 equal the re-run and 259/259 the published meta within 1e-9 relative (259 of them exactly); the other 306 meta leaves (texts, concentration and wallet tables, per-asset medians) are covered by the re-run's byte identity.",
+  "Values the committed tier could not reproduce, now reproduced: 146/146 (meta.anchor residuals by block rule and price class, exactMatchToAnyRound, coverage; meta.sensitivity.wstethMarketFeedMembraneClosedUsd priced/allIncluded/deltas/movers; aaveAnchored; liquidityBound with the unrounded cap table; the alignment corner's Aave side).",
+  "Committed-tier audit: the raw inputs lie inside the committed rounding box on 2350/2350 rows; of the 1296 committed-tier field mismatches on 695 rows the raw tier resolves 1296; 691/691 committed literal misses pass at tier = raw: the committed misses were input rounding, not mechanism. The committed cause label (the first rounding corner that reproduces the published value) names an input that alone breaks the match on 1204/1296 fields; on the rest the label was a sufficient corner but the cause is another input alone or only the joint rounding (rounding_hf_6dp -> usd 81, rounding_hf_6dp -> combined 11).",
+  "Census code audits: its naive CSV split equals the RFC 4180 parse on every line (aave_liquidations_enriched.csv 3112/3112, chainlink_rounds.csv 344/344); the round log's (ts, block, log) order is its (block, log) order, so its early stop is exact; the documented in-force rule gives the census's p_state / p_liq on 2350/2350 rows; 0 rows price a leg from the seed (prices-1m.json minute 0, rounded to the grid's decimals) because no in-window round precedes them.",
+  "Mechanism correction on the raw inputs (mechanism = spec, E = 0; written as change = spec rows, verdict n/a, a result and not a gate failure): over the 1751 census-included rows the census closes $54161184.99 and the spec mechanism $28643162.85 (Δ $-25518022.15); 268 rows change their closed amount, 1231 move their first sale, 70 sell under one mechanism only.",
+  "Every published per-row number is the census's own rounding of the unrounded value (2 / 5 / 6 / 8 decimals by field, build-evidence.ts:731-768): the re-run's on 49350/49350 field-rows, census_compat's on 49350/49350; the 5 dp liqLine / ltv0 / fractions and the 6 dp healthFactor / prices in evidence.json are rounding, not a different computation.",
+  "evidence.json rounds each row to cents before summing: the unrounded headline membraneClosedUsd over 1751 included rows is $54161184.994868 vs the published $54161185.13 (Δ $-0.135132); census_compat reproduces the census's rounded-sum arithmetic, so this is reported, not a mismatch."
+ ]
+}

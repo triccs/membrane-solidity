@@ -1223,6 +1223,13 @@ export interface Gate1HypothesisOptions {
   specExtra?: (r: CensusRunRow) => Record<string, unknown>;
   /** Extra text appended to each `change = spec` row's notes. */
   specNotes?: (r: CensusRunRow) => string;
+  /**
+   * The tier of the `change = spec` rows mechanismCorrectionRows writes (spec §7.1): the tier of the inputs the runs were
+   * built from. Default GATE1_TIER ('committed'); gate1Raw.ts passes 'raw' for runs on the owner's raw pull. It is also
+   * the hyp_id prefix, so committed and raw rows of one census row never collide. The census_compat rows of this file
+   * (censusCompatHypothesisRow, gate1HypothesisRows) are always GATE1_TIER: a Gate1Row is built from committed files.
+   */
+  tier?: HypothesisTier;
 }
 
 const defaultKey = (chain: string, user: string): string => `${chain}:${user}`;
@@ -1234,20 +1241,21 @@ const defaultKey = (chain: string, user: string): string => `${chain}:${user}`;
  */
 export function censusCompatHypothesisRow(r: Gate1Row, ts: number, opts: Gate1HypothesisOptions = {}): Gate1HypothesisRow {
   const key = (opts.keyOf ?? defaultKey)(r.chain, r.user);
+  const tier = GATE1_TIER;
   const fields: Record<string, unknown> = {};
   for (const f of GATE1_FIELDS) fields[f] = { published: r.fields[f].published, ours: r.fields[f].ours, match: r.fields[f].match, cause: r.fields[f].cause ?? null };
   const notes = r.strictPass
     ? 'strict match'
     : `mismatch causes: ${[...new Set(r.causes)].join(', ')}${r.loggedFlip ? ' (rounding flip logged, not failed)' : ''}`;
   return {
-    hyp_id: `gate1:${GATE1_TIER}:census_compat:${key}`,
+    hyp_id: `gate1:${tier}:census_compat:${key}`,
     ts,
     rung: 0,
     change: 'census_compat',
     cell_key: `census:${key}`,
     result: JSON.stringify({ fields, verdict_literal: r.verdict, verdict_envelope: r.verdictEnvelope }),
     verdict: r.verdict,
-    tier: GATE1_TIER,
+    tier,
     notes: `${notes}; rounding-envelope verdict ${r.verdictEnvelope}`,
   };
 }
@@ -1261,18 +1269,19 @@ export function mechanismCorrectionRows(rows: readonly CensusRunRow[], ts: numbe
   Gate1HypothesisRow[] {
   const change = opts.change ?? 'spec';
   const keyOf = opts.keyOf ?? defaultKey;
+  const tier = opts.tier ?? GATE1_TIER;
   return rows.map((r) => {
     const key = keyOf(r.row.chain, r.row.user);
     const extra = opts.specExtra ? opts.specExtra(r) : {};
     return {
-      hyp_id: `gate1:${GATE1_TIER}:${change}:${key}`,
+      hyp_id: `gate1:${tier}:${change}:${key}`,
       ts,
       rung: 0,
       change,
       cell_key: `census:${key}`,
       result: JSON.stringify({ ...extra, [change]: comparedFields(r.engine), census_compat: comparedFields(r.census), delta: r.delta }),
       verdict: 'n/a',
-      tier: GATE1_TIER,
+      tier,
       notes: 'mechanism correction (spec §8.2): a difference is a result, not a gate failure' + (opts.specNotes ? opts.specNotes(r) : ''),
     };
   });
@@ -1292,7 +1301,7 @@ export function gate1HypothesisRows(result: Gate1Result, ts: number, spec: reado
   for (const g of result.rows) {
     const sr = byKey.get(censusKey(g));
     if (!sr) throw new Error(`gate1HypothesisRows: census row ${g.key} has no mechanism = spec run`);
-    out.push(censusCompatHypothesisRow(g, ts, opts), ...mechanismCorrectionRows([sr], ts, opts));
+    out.push(censusCompatHypothesisRow(g, ts, opts), ...mechanismCorrectionRows([sr], ts, { ...opts, tier: GATE1_TIER }));
   }
   return out;
 }
