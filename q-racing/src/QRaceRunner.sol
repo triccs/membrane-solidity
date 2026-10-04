@@ -496,7 +496,7 @@ library QRaceRunner {
             } else if (car.kind != 0) {
                 (, uint256[] memory words) = IBrainView(bs).getNNBrain(car.id);
                 car.model = QBrainLib.loadWords(words, car.kind);
-                if (car.kind >= 2) car.modelW = words; // packed twin (kinds 2-4; loadWords checked the length)
+                if (car.kind >= 2) car.modelW = QBrainLib.kernelWords(words, car.model, car.kind); // kinds 2-4 (loadWords checked the length)
             }
             if (car.kind != 0) {
                 if (s.cfg.training) { // (training-only history + cache, see above)

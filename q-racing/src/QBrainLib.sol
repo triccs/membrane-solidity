@@ -1182,18 +1182,64 @@ library QBrainLib {
                 if slt(o, 0) { o := sdiv(o, 8) }
                 mstore(add(h, add(shl(6, k), 0x20)), o) // h[2k+1]
             }
-            let mData := add(m, 0x20)
-            let w2p := add(mData, 37376) // OFF_W2 * 32
-            let b2p := add(mData, shl(5, offB2))
-            let stride := shl(5, out)
-            for { let a := 0 } lt(a, out) { a := add(a, 1) } {
-                let wp := add(w2p, shl(5, a))
-                let acc := 0
-                for { let off := 0 } lt(off, 512) { off := add(off, 0x20) } {
-                    acc := add(acc, mul(mload(wp), mload(add(h, off))))
-                    wp := add(wp, stride)
+            // Output layer on the SPREAD W2 (see kernelWords): per unit j one
+            // multiply per 4 actions — lane (j, a) holds W2[j][a] + 2^15 in 64
+            // bits, times hb_j = h_j + 2^20 (>= 0: |h| < 2^20). Exactly
+            //   lane_a = sum_j W2[j][a]*h_j + 2^20*colsum_a + 2^15*sum_j h_j + 16*2^35
+            // (every term < 2^41: no carry crosses a 64-bit lane), so the
+            // reference's sum_j W2[j][a]*h_j is recovered exactly.
+            let g := shr(2, add(out, 3))
+            let sp := add(wData, 2336) // word 73
+            let accs := mload(0x40) // scratch: g accumulators (not allocated)
+            for { let k := 0 } lt(k, g) { k := add(k, 1) } { mstore(add(accs, shl(5, k)), 0) }
+            let hsum := 0
+            for { let j := 0 } lt(j, 16) { j := add(j, 1) } {
+                let hj := mload(add(h, shl(5, j)))
+                hsum := add(hsum, hj)
+                let hb := add(hj, 0x100000)
+                for { let k := 0 } lt(k, g) { k := add(k, 1) } {
+                    let ap2 := add(accs, shl(5, k))
+                    mstore(ap2, add(mload(ap2), mul(mload(sp), hb)))
+                    sp := add(sp, 0x20)
                 }
-                mstore(add(q, shl(5, a)), add(sar(15, acc), mload(add(b2p, shl(5, a)))))
+            }
+            // sp now points at the colsum words
+            let corr := add(shl(15, hsum), 0x8000000000) // 2^15*sum h + 16*2^35 (= 2^39)
+            let b2p := add(add(m, 0x20), shl(5, offB2))
+            for { let a := 0 } lt(a, out) { a := add(a, 1) } {
+                let lane := and(shr(shl(6, and(a, 3)), mload(add(accs, shl(3, and(a, not(3)))))), 0xffffffffffffffff)
+                let dot := sub(sub(lane, shl(20, mload(add(sp, shl(5, a))))), corr)
+                mstore(add(q, shl(5, a)), add(sar(15, dot), mload(add(b2p, shl(5, a)))))
+            }
+        }
+    }
+
+    /// The v1 KERNEL WORDS of an MLP brain (Car.modelW): words 0..72 = the
+    /// stored packed W1 rows + b1 (16 int16 lanes / word, untouched); then the
+    /// SPREAD W2 — for unit j and action group k (4 actions), word
+    /// 73 + j*G + k holds W2[j][4k+l] + 2^15 in 64-bit lane l (G = ceil(out/4));
+    /// then colsum_a = sum_j W2[j][a] (int256) at 73 + 16*G + a. Built from the
+    /// stored words + the unpacked model at race setup; forwardP reads it, the
+    /// learner keeps it in step with every W2 bump.
+    function kernelWords(uint256[] memory words, int256[] memory m, uint8 kind) internal pure returns (uint256[] memory kw) {
+        (uint256 out,) = outOf(kind);
+        uint256 g = (out + 3) / 4;
+        kw = new uint256[](73 + 16 * g + out);
+        assembly ("memory-safe") {
+            let src := add(words, 0x20)
+            let dst := add(kw, 0x20)
+            for { let i := 0 } lt(i, 73) { i := add(i, 1) } { mstore(add(dst, shl(5, i)), mload(add(src, shl(5, i)))) }
+            let w2 := add(add(m, 0x20), 37376) // OFF_W2
+            let sp := add(dst, 2336)
+            let cs := add(sp, shl(9, g)) // 16 * g words later
+            for { let j := 0 } lt(j, 16) { j := add(j, 1) } {
+                for { let a := 0 } lt(a, out) { a := add(a, 1) } {
+                    let v := mload(add(w2, shl(5, add(mul(j, out), a))))
+                    let p := add(sp, shl(5, add(mul(j, g), shr(2, a))))
+                    mstore(p, or(mload(p), shl(shl(6, and(a, 3)), add(v, 32768))))
+                    let c := add(cs, shl(5, a))
+                    mstore(c, add(mload(c), v))
+                }
             }
         }
     }
@@ -1264,19 +1310,22 @@ library QBrainLib {
         // rows, and only when one is active (the reference's forwards are scratch)
         if (maskedOut && (kind != 3 || !_anyVerb(active))) return;
         int256 target = reward * QSCALE_MLP * SUB;
-        if (!terminal) {
-            forwardP(w, m, nextActive, q, h, out, offB2);
-            int256 mx;
-            assembly ("memory-safe") {
-                mx := mload(q)
-                for { let a := 1 } lt(a, out) { a := add(a, 1) } {
-                    let v := mload(add(q, shl(5, a)))
-                    if sgt(v, mx) { mx := v }
+        // the bootstrap forward (next state; skipped at the terminal step) then
+        // the current state's — ONE forwardPU call site (code size)
+        for (uint256 pass = terminal ? 1 : 0; pass < 2; pass++) {
+            forwardPU(w, m, pass == 0 ? nextActive : active, q, h, out, offB2);
+            if (pass == 0) {
+                int256 mx;
+                assembly ("memory-safe") {
+                    mx := mload(q)
+                    for { let a := 1 } lt(a, out) { a := add(a, 1) } {
+                        let v := mload(add(q, shl(5, a)))
+                        if sgt(v, mx) { mx := v }
+                    }
                 }
+                target += (GAMMA_PPM * mx) / 1e6;
             }
-            target += (GAMMA_PPM * mx) / 1e6;
         }
-        forwardP(w, m, active, q, h, out, offB2);
         int256 qa;
         {
             bool oob = action >= out;
@@ -1290,35 +1339,391 @@ library QBrainLib {
             }
         }
         unchecked {
+            int256 upd;
+            int256 delta;
+            uint256 mode;
+            int256 clampW2 = STEP_CLAMP * SUB;
+            int256 clampW1;
             if (maskedOut) {
                 // kind 3 _senseRowsOnly: verb rows only, fixed W2 column, masked clamp
-                _tdUpdP(w, m, active, action, 0, target - qa, h, out, alphaPpm, W1_SENSE_ONLY, 0, int256(4) * STEP_CLAMP * SUB);
-                return;
-            }
-            bool frozen = mask != 0;
-            if (kind == 3 && frozen && action == 8 && ret > target) target = ret; // lower-bound JUMP target
-            int256 delta = target - qa;
-            int256 upd = (int256(uint256(alphaPpm)) * delta) / 1e6;
-            if (kind == 2) {
-                _tdUpdP(w, m, active, action, upd, delta, h, out, alphaPpm, frozen ? W1_NONE : W1_ALL, STEP_CLAMP * SUB, 0);
+                delta = target - qa;
+                mode = W1_SENSE_ONLY;
+                clampW2 = 0;
+                clampW1 = int256(4) * STEP_CLAMP * SUB;
             } else {
-                if (frozen) upd *= 8; // MASKED-ALPHA x8
-                int256 clampQ = (frozen ? int256(4) * STEP_CLAMP : STEP_CLAMP) * SUB; // MASKED-STEP CLAMP x4
-                uint256 mode = frozen ? (kind == 3 ? W1_VERB : W1_VERB_DODGE) : W1_ALL;
-                _tdUpdP(w, m, active, action, upd, delta, h, out, alphaPpm, mode, clampQ, clampQ);
+                bool frozen = mask != 0;
+                if (kind == 3 && frozen && action == 8 && ret > target) target = ret; // lower-bound JUMP target
+                delta = target - qa;
+                upd = (int256(uint256(alphaPpm)) * delta) / 1e6;
+                if (kind == 2) {
+                    mode = frozen ? W1_NONE : W1_ALL;
+                } else {
+                    if (frozen) upd *= 8; // MASKED-ALPHA x8
+                    clampW2 = (frozen ? int256(4) * STEP_CLAMP : STEP_CLAMP) * SUB; // MASKED-STEP CLAMP x4
+                    clampW1 = clampW2;
+                    mode = frozen ? (kind == 3 ? W1_VERB : W1_VERB_DODGE) : W1_ALL;
+                }
+            }
+            _tdUpdPU(w, m, active, action, upd, delta, h, out, alphaPpm, mode, clampW2, clampW1);
+        }
+    }
+
+    /// _tdUpd with W1 in packed words (implemented UNROLLED as _tdUpdPU below).
+    /// Per unit j in order: w2 = W2[j][action] (pre-update) in `m`, its bump
+    /// (skipped in W1_SENSE_ONLY) kept in step in the kernel words' spread lane
+    /// and colsum, then unit j's clamped W1 step s_j (hupd / vupd exactly as
+    /// _tdUpd, 0 when skipped) goes into lane j of a step vector. The vector is
+    /// then added to every selected active row with a per-lane saturating add
+    /// (8 x 32-bit lanes: biased x + s + 65536 in 61440..135167, no carry out of
+    /// a lane; >= 2^17 saturates to 65535, < 2^16 to 0) — W1 lanes are
+    /// independent and W1 / W2 disjoint, so this equals the reference's
+    /// j-outer / row-inner bump order (a duplicated row gets the vector twice,
+    /// lane by lane the same as two sequential bumps).
+
+    /// forwardP, UNROLLED (learner only — QRulesV1 keeps the compact loop form
+    /// for code size): the same row sums, the same per-unit unpack / leaky ReLU
+    /// and the same spread-W2 dot products, straight-line per hidden unit. The
+    /// blocks between the GEN markers are generated by
+    /// scripts/gen-qbrain-unroll.py — edit the generator, not the expansion.
+    /// trainStepP calls it from ONE site (a two-pass loop) so it is emitted once.
+    function forwardPU(uint256[] memory w, int256[] memory m, uint256[] memory active, uint256 q, uint256 h, uint256 out, uint256 offB2)
+        internal
+        pure
+    {
+        assembly ("memory-safe") {
+            let wData := add(w, 0x20)
+            let t := xor(mload(add(wData, 2304)), LANE_SIGN) // word 72 = b1
+            let accE := and(t, LO16_OF32)
+            let accO := and(shr(16, t), LO16_OF32)
+            let ap := add(active, 0x20)
+            let aEnd := add(ap, shl(5, mload(active)))
+            for {} lt(ap, aEnd) { ap := add(ap, 0x20) } {
+                t := xor(mload(add(wData, shl(5, mload(ap)))), LANE_SIGN)
+                accE := add(accE, and(t, LO16_OF32))
+                accO := add(accO, and(shr(16, t), LO16_OF32))
+            }
+            let bias := shl(15, add(mload(active), 1)) // rows x 32768
+            // <<GEN-FWD>>
+            {
+                let e := sub(and(shr(0, accE), 0xffffffff), bias)
+                if slt(e, 0) { e := sdiv(e, 8) }
+                mstore(add(h, 0), e)
+                let o := sub(and(shr(0, accO), 0xffffffff), bias)
+                if slt(o, 0) { o := sdiv(o, 8) }
+                mstore(add(h, 32), o)
+            }
+            {
+                let e := sub(and(shr(32, accE), 0xffffffff), bias)
+                if slt(e, 0) { e := sdiv(e, 8) }
+                mstore(add(h, 64), e)
+                let o := sub(and(shr(32, accO), 0xffffffff), bias)
+                if slt(o, 0) { o := sdiv(o, 8) }
+                mstore(add(h, 96), o)
+            }
+            {
+                let e := sub(and(shr(64, accE), 0xffffffff), bias)
+                if slt(e, 0) { e := sdiv(e, 8) }
+                mstore(add(h, 128), e)
+                let o := sub(and(shr(64, accO), 0xffffffff), bias)
+                if slt(o, 0) { o := sdiv(o, 8) }
+                mstore(add(h, 160), o)
+            }
+            {
+                let e := sub(and(shr(96, accE), 0xffffffff), bias)
+                if slt(e, 0) { e := sdiv(e, 8) }
+                mstore(add(h, 192), e)
+                let o := sub(and(shr(96, accO), 0xffffffff), bias)
+                if slt(o, 0) { o := sdiv(o, 8) }
+                mstore(add(h, 224), o)
+            }
+            {
+                let e := sub(and(shr(128, accE), 0xffffffff), bias)
+                if slt(e, 0) { e := sdiv(e, 8) }
+                mstore(add(h, 256), e)
+                let o := sub(and(shr(128, accO), 0xffffffff), bias)
+                if slt(o, 0) { o := sdiv(o, 8) }
+                mstore(add(h, 288), o)
+            }
+            {
+                let e := sub(and(shr(160, accE), 0xffffffff), bias)
+                if slt(e, 0) { e := sdiv(e, 8) }
+                mstore(add(h, 320), e)
+                let o := sub(and(shr(160, accO), 0xffffffff), bias)
+                if slt(o, 0) { o := sdiv(o, 8) }
+                mstore(add(h, 352), o)
+            }
+            {
+                let e := sub(and(shr(192, accE), 0xffffffff), bias)
+                if slt(e, 0) { e := sdiv(e, 8) }
+                mstore(add(h, 384), e)
+                let o := sub(and(shr(192, accO), 0xffffffff), bias)
+                if slt(o, 0) { o := sdiv(o, 8) }
+                mstore(add(h, 416), o)
+            }
+            {
+                let e := sub(and(shr(224, accE), 0xffffffff), bias)
+                if slt(e, 0) { e := sdiv(e, 8) }
+                mstore(add(h, 448), e)
+                let o := sub(and(shr(224, accO), 0xffffffff), bias)
+                if slt(o, 0) { o := sdiv(o, 8) }
+                mstore(add(h, 480), o)
+            }
+            let sp := add(wData, 2336) // word 73: the spread W2
+            let hsum := 0
+            let a0 := 0
+            let a1 := 0
+            let a2 := 0
+            switch out
+            case 4 {
+                { // unit 0
+                    let hj := mload(add(h, 0))
+                    hsum := add(hsum, hj)
+                    let hb := add(hj, 0x100000)
+                    a0 := add(a0, mul(mload(add(sp, 0)), hb))
+                }
+                { // unit 1
+                    let hj := mload(add(h, 32))
+                    hsum := add(hsum, hj)
+                    let hb := add(hj, 0x100000)
+                    a0 := add(a0, mul(mload(add(sp, 32)), hb))
+                }
+                { // unit 2
+                    let hj := mload(add(h, 64))
+                    hsum := add(hsum, hj)
+                    let hb := add(hj, 0x100000)
+                    a0 := add(a0, mul(mload(add(sp, 64)), hb))
+                }
+                { // unit 3
+                    let hj := mload(add(h, 96))
+                    hsum := add(hsum, hj)
+                    let hb := add(hj, 0x100000)
+                    a0 := add(a0, mul(mload(add(sp, 96)), hb))
+                }
+                { // unit 4
+                    let hj := mload(add(h, 128))
+                    hsum := add(hsum, hj)
+                    let hb := add(hj, 0x100000)
+                    a0 := add(a0, mul(mload(add(sp, 128)), hb))
+                }
+                { // unit 5
+                    let hj := mload(add(h, 160))
+                    hsum := add(hsum, hj)
+                    let hb := add(hj, 0x100000)
+                    a0 := add(a0, mul(mload(add(sp, 160)), hb))
+                }
+                { // unit 6
+                    let hj := mload(add(h, 192))
+                    hsum := add(hsum, hj)
+                    let hb := add(hj, 0x100000)
+                    a0 := add(a0, mul(mload(add(sp, 192)), hb))
+                }
+                { // unit 7
+                    let hj := mload(add(h, 224))
+                    hsum := add(hsum, hj)
+                    let hb := add(hj, 0x100000)
+                    a0 := add(a0, mul(mload(add(sp, 224)), hb))
+                }
+                { // unit 8
+                    let hj := mload(add(h, 256))
+                    hsum := add(hsum, hj)
+                    let hb := add(hj, 0x100000)
+                    a0 := add(a0, mul(mload(add(sp, 256)), hb))
+                }
+                { // unit 9
+                    let hj := mload(add(h, 288))
+                    hsum := add(hsum, hj)
+                    let hb := add(hj, 0x100000)
+                    a0 := add(a0, mul(mload(add(sp, 288)), hb))
+                }
+                { // unit 10
+                    let hj := mload(add(h, 320))
+                    hsum := add(hsum, hj)
+                    let hb := add(hj, 0x100000)
+                    a0 := add(a0, mul(mload(add(sp, 320)), hb))
+                }
+                { // unit 11
+                    let hj := mload(add(h, 352))
+                    hsum := add(hsum, hj)
+                    let hb := add(hj, 0x100000)
+                    a0 := add(a0, mul(mload(add(sp, 352)), hb))
+                }
+                { // unit 12
+                    let hj := mload(add(h, 384))
+                    hsum := add(hsum, hj)
+                    let hb := add(hj, 0x100000)
+                    a0 := add(a0, mul(mload(add(sp, 384)), hb))
+                }
+                { // unit 13
+                    let hj := mload(add(h, 416))
+                    hsum := add(hsum, hj)
+                    let hb := add(hj, 0x100000)
+                    a0 := add(a0, mul(mload(add(sp, 416)), hb))
+                }
+                { // unit 14
+                    let hj := mload(add(h, 448))
+                    hsum := add(hsum, hj)
+                    let hb := add(hj, 0x100000)
+                    a0 := add(a0, mul(mload(add(sp, 448)), hb))
+                }
+                { // unit 15
+                    let hj := mload(add(h, 480))
+                    hsum := add(hsum, hj)
+                    let hb := add(hj, 0x100000)
+                    a0 := add(a0, mul(mload(add(sp, 480)), hb))
+                }
+                sp := add(sp, 512)
+            }
+            default {
+                { // unit 0
+                    let hj := mload(add(h, 0))
+                    hsum := add(hsum, hj)
+                    let hb := add(hj, 0x100000)
+                    a0 := add(a0, mul(mload(add(sp, 0)), hb))
+                    a1 := add(a1, mul(mload(add(sp, 32)), hb))
+                    a2 := add(a2, mul(mload(add(sp, 64)), hb))
+                }
+                { // unit 1
+                    let hj := mload(add(h, 32))
+                    hsum := add(hsum, hj)
+                    let hb := add(hj, 0x100000)
+                    a0 := add(a0, mul(mload(add(sp, 96)), hb))
+                    a1 := add(a1, mul(mload(add(sp, 128)), hb))
+                    a2 := add(a2, mul(mload(add(sp, 160)), hb))
+                }
+                { // unit 2
+                    let hj := mload(add(h, 64))
+                    hsum := add(hsum, hj)
+                    let hb := add(hj, 0x100000)
+                    a0 := add(a0, mul(mload(add(sp, 192)), hb))
+                    a1 := add(a1, mul(mload(add(sp, 224)), hb))
+                    a2 := add(a2, mul(mload(add(sp, 256)), hb))
+                }
+                { // unit 3
+                    let hj := mload(add(h, 96))
+                    hsum := add(hsum, hj)
+                    let hb := add(hj, 0x100000)
+                    a0 := add(a0, mul(mload(add(sp, 288)), hb))
+                    a1 := add(a1, mul(mload(add(sp, 320)), hb))
+                    a2 := add(a2, mul(mload(add(sp, 352)), hb))
+                }
+                { // unit 4
+                    let hj := mload(add(h, 128))
+                    hsum := add(hsum, hj)
+                    let hb := add(hj, 0x100000)
+                    a0 := add(a0, mul(mload(add(sp, 384)), hb))
+                    a1 := add(a1, mul(mload(add(sp, 416)), hb))
+                    a2 := add(a2, mul(mload(add(sp, 448)), hb))
+                }
+                { // unit 5
+                    let hj := mload(add(h, 160))
+                    hsum := add(hsum, hj)
+                    let hb := add(hj, 0x100000)
+                    a0 := add(a0, mul(mload(add(sp, 480)), hb))
+                    a1 := add(a1, mul(mload(add(sp, 512)), hb))
+                    a2 := add(a2, mul(mload(add(sp, 544)), hb))
+                }
+                { // unit 6
+                    let hj := mload(add(h, 192))
+                    hsum := add(hsum, hj)
+                    let hb := add(hj, 0x100000)
+                    a0 := add(a0, mul(mload(add(sp, 576)), hb))
+                    a1 := add(a1, mul(mload(add(sp, 608)), hb))
+                    a2 := add(a2, mul(mload(add(sp, 640)), hb))
+                }
+                { // unit 7
+                    let hj := mload(add(h, 224))
+                    hsum := add(hsum, hj)
+                    let hb := add(hj, 0x100000)
+                    a0 := add(a0, mul(mload(add(sp, 672)), hb))
+                    a1 := add(a1, mul(mload(add(sp, 704)), hb))
+                    a2 := add(a2, mul(mload(add(sp, 736)), hb))
+                }
+                { // unit 8
+                    let hj := mload(add(h, 256))
+                    hsum := add(hsum, hj)
+                    let hb := add(hj, 0x100000)
+                    a0 := add(a0, mul(mload(add(sp, 768)), hb))
+                    a1 := add(a1, mul(mload(add(sp, 800)), hb))
+                    a2 := add(a2, mul(mload(add(sp, 832)), hb))
+                }
+                { // unit 9
+                    let hj := mload(add(h, 288))
+                    hsum := add(hsum, hj)
+                    let hb := add(hj, 0x100000)
+                    a0 := add(a0, mul(mload(add(sp, 864)), hb))
+                    a1 := add(a1, mul(mload(add(sp, 896)), hb))
+                    a2 := add(a2, mul(mload(add(sp, 928)), hb))
+                }
+                { // unit 10
+                    let hj := mload(add(h, 320))
+                    hsum := add(hsum, hj)
+                    let hb := add(hj, 0x100000)
+                    a0 := add(a0, mul(mload(add(sp, 960)), hb))
+                    a1 := add(a1, mul(mload(add(sp, 992)), hb))
+                    a2 := add(a2, mul(mload(add(sp, 1024)), hb))
+                }
+                { // unit 11
+                    let hj := mload(add(h, 352))
+                    hsum := add(hsum, hj)
+                    let hb := add(hj, 0x100000)
+                    a0 := add(a0, mul(mload(add(sp, 1056)), hb))
+                    a1 := add(a1, mul(mload(add(sp, 1088)), hb))
+                    a2 := add(a2, mul(mload(add(sp, 1120)), hb))
+                }
+                { // unit 12
+                    let hj := mload(add(h, 384))
+                    hsum := add(hsum, hj)
+                    let hb := add(hj, 0x100000)
+                    a0 := add(a0, mul(mload(add(sp, 1152)), hb))
+                    a1 := add(a1, mul(mload(add(sp, 1184)), hb))
+                    a2 := add(a2, mul(mload(add(sp, 1216)), hb))
+                }
+                { // unit 13
+                    let hj := mload(add(h, 416))
+                    hsum := add(hsum, hj)
+                    let hb := add(hj, 0x100000)
+                    a0 := add(a0, mul(mload(add(sp, 1248)), hb))
+                    a1 := add(a1, mul(mload(add(sp, 1280)), hb))
+                    a2 := add(a2, mul(mload(add(sp, 1312)), hb))
+                }
+                { // unit 14
+                    let hj := mload(add(h, 448))
+                    hsum := add(hsum, hj)
+                    let hb := add(hj, 0x100000)
+                    a0 := add(a0, mul(mload(add(sp, 1344)), hb))
+                    a1 := add(a1, mul(mload(add(sp, 1376)), hb))
+                    a2 := add(a2, mul(mload(add(sp, 1408)), hb))
+                }
+                { // unit 15
+                    let hj := mload(add(h, 480))
+                    hsum := add(hsum, hj)
+                    let hb := add(hj, 0x100000)
+                    a0 := add(a0, mul(mload(add(sp, 1440)), hb))
+                    a1 := add(a1, mul(mload(add(sp, 1472)), hb))
+                    a2 := add(a2, mul(mload(add(sp, 1504)), hb))
+                }
+                sp := add(sp, 1536)
+            }
+            // <</GEN-FWD>>
+            // sp now points at the colsum words
+            let corr := add(shl(15, hsum), 0x8000000000) // 2^15*sum h + 16*2^35 (= 2^39)
+            let b2p := add(add(m, 0x20), shl(5, offB2))
+            for { let a := 0 } lt(a, out) { a := add(a, 1) } {
+                let acc := a0
+                if eq(shr(2, a), 1) { acc := a1 }
+                if eq(shr(2, a), 2) { acc := a2 }
+                let lane := and(shr(shl(6, and(a, 3)), acc), 0xffffffffffffffff)
+                let dot := sub(sub(lane, shl(20, mload(add(sp, shl(5, a))))), corr)
+                mstore(add(q, shl(5, a)), add(sar(15, dot), mload(add(b2p, shl(5, a)))))
             }
         }
     }
 
-    /// _tdUpd with W1 in packed words. Per unit j in order: w2 = W2[j][action]
-    /// (pre-update) in `m`, its bump (skipped in W1_SENSE_ONLY), then unit j's
-    /// clamped W1 step s_j (hupd / vupd exactly as _tdUpd, 0 when skipped) goes
-    /// into lane j of a step vector. The vector is then added to every selected
-    /// active row with a per-lane saturating add — W1 lanes are independent
-    /// and W1 / W2 disjoint, so this equals the reference's j-outer / row-inner
-    /// bump order (a duplicated row gets the vector twice, lane by lane the
-    /// same as two sequential bumps).
-    function _tdUpdP(
+    /// _tdUpdP's weight updates (see its doc above). W1_ALL — every full-TD
+    /// step of every kind — runs UNROLLED per hidden unit (generated block);
+    /// the masked modes (W1_NONE / W1_VERB / W1_VERB_DODGE / W1_SENSE_ONLY,
+    /// rare per race) run the compact per-unit loop. One call site.
+    function _tdUpdPU(
         uint256[] memory w,
         int256[] memory m,
         uint256[] memory active,
@@ -1335,9 +1740,8 @@ library QBrainLib {
         assembly ("memory-safe") {
             function clampS(step, c) -> r {
                 r := step
-                switch sgt(r, c)
-                case 1 { r := c }
-                default { if slt(r, sub(0, c)) { r := sub(0, c) } }
+                if sgt(r, c) { r := c }
+                if slt(r, sub(0, c)) { r := sub(0, c) }
             }
             // 8 x 32-bit lanes: xh = biased int16 (0..65535), sh = step + 65536
             function satAdd(xh, sh) -> r {
@@ -1346,39 +1750,373 @@ library QBrainLib {
                 let normal := and(and(shr(16, l), ONE_OF32), xor(b17, ONE_OF32))
                 r := or(and(and(l, LO16_OF32), mul(normal, 0xffff)), mul(b17, 0xffff))
             }
-            let mData := add(m, 0x20)
             let alpha := alphaPpm
-            let w2p := add(mData, shl(5, add(1168, action))) // OFF_W2 + action
+            let w2p := add(add(m, 0x20), shl(5, add(1168, action))) // OFF_W2 + action
             let stride := shl(5, out)
             let sE := 0
             let sO := 0
             let any := 0
-            let c1 := 1024 // STEP_CLAMP * SUB (W1_ALL)
-            if gt(w1Mode, 1) { c1 := clampW1 }
-            for { let j := 0 } lt(j, 16) { j := add(j, 1) } {
-                let w2 := mload(w2p)
-                let hj := mload(add(h, shl(5, j)))
-                if iszero(eq(w1Mode, 4)) {
-                    let s := clampS(sar(15, mul(upd, hj)), clampW2)
-                    let v := add(w2, s)
-                    switch sgt(v, 32767)
-                    case 1 { v := 32767 }
-                    default { if slt(v, sub(0, 32768)) { v := sub(0, 32768) } }
-                    mstore(w2p, v)
+            // kernel words: spread lane (j, action) at word 73 + j*G + action/4,
+            // lane action%4 (64 bits); colsum_action at word 73 + 16*G + action
+            let gW := shr(2, add(out, 3))
+            let spStride := shl(5, gW)
+            let laneSh := shl(6, and(action, 3))
+            let spp := add(add(w, 0x20), shl(5, add(73, shr(2, action))))
+            let csp := add(add(w, 0x20), shl(5, add(add(73, shl(4, gW)), action)))
+            switch w1Mode
+            case 0 {
+                // <<GEN-TDUPD>>
+                { // unit 0
+                    let w2 := mload(w2p)
+                    let hj := mload(add(h, 0))
+                    let v := add(w2, clampS(sar(15, mul(upd, hj)), clampW2))
+                    if sgt(v, 32767) { v := 32767 }
+                    if slt(v, sub(0, 32768)) { v := sub(0, 32768) }
+                    if iszero(eq(v, w2)) {
+                        mstore(w2p, v)
+                        let d := sub(v, w2)
+                        mstore(spp, add(mload(spp), shl(laneSh, d)))
+                        mstore(csp, add(mload(csp), d))
+                    }
+                    let g := sdiv(mul(alpha, sar(11, mul(delta, w2))), 1000000)
+                    if iszero(sgt(hj, 0)) { g := sdiv(g, 8) }
+                    g := clampS(g, 1024)
+                    if g { any := 1 }
+                    sE := or(sE, shl(0, add(g, 65536)))
                 }
                 w2p := add(w2p, stride)
-                let g := 0
-                switch w1Mode
-                case 0 { g := sdiv(mul(alpha, sar(11, mul(delta, w2))), 1000000) }
-                case 1 {}
-                default { g := sdiv(mul(8, mul(alpha, sar(11, mul(delta, w2)))), 1000000) }
-                if iszero(sgt(hj, 0)) { g := sdiv(g, 8) }
-                g := clampS(g, c1)
-                if g { any := 1 }
-                let lane := add(g, 65536)
-                switch and(j, 1)
-                case 0 { sE := or(sE, shl(shl(4, j), lane)) } // even j: 32-bit lane j/2
-                default { sO := or(sO, shl(shl(4, sub(j, 1)), lane)) } // odd j: lane (j-1)/2
+                spp := add(spp, spStride)
+                { // unit 1
+                    let w2 := mload(w2p)
+                    let hj := mload(add(h, 32))
+                    let v := add(w2, clampS(sar(15, mul(upd, hj)), clampW2))
+                    if sgt(v, 32767) { v := 32767 }
+                    if slt(v, sub(0, 32768)) { v := sub(0, 32768) }
+                    if iszero(eq(v, w2)) {
+                        mstore(w2p, v)
+                        let d := sub(v, w2)
+                        mstore(spp, add(mload(spp), shl(laneSh, d)))
+                        mstore(csp, add(mload(csp), d))
+                    }
+                    let g := sdiv(mul(alpha, sar(11, mul(delta, w2))), 1000000)
+                    if iszero(sgt(hj, 0)) { g := sdiv(g, 8) }
+                    g := clampS(g, 1024)
+                    if g { any := 1 }
+                    sO := or(sO, shl(0, add(g, 65536)))
+                }
+                w2p := add(w2p, stride)
+                spp := add(spp, spStride)
+                { // unit 2
+                    let w2 := mload(w2p)
+                    let hj := mload(add(h, 64))
+                    let v := add(w2, clampS(sar(15, mul(upd, hj)), clampW2))
+                    if sgt(v, 32767) { v := 32767 }
+                    if slt(v, sub(0, 32768)) { v := sub(0, 32768) }
+                    if iszero(eq(v, w2)) {
+                        mstore(w2p, v)
+                        let d := sub(v, w2)
+                        mstore(spp, add(mload(spp), shl(laneSh, d)))
+                        mstore(csp, add(mload(csp), d))
+                    }
+                    let g := sdiv(mul(alpha, sar(11, mul(delta, w2))), 1000000)
+                    if iszero(sgt(hj, 0)) { g := sdiv(g, 8) }
+                    g := clampS(g, 1024)
+                    if g { any := 1 }
+                    sE := or(sE, shl(32, add(g, 65536)))
+                }
+                w2p := add(w2p, stride)
+                spp := add(spp, spStride)
+                { // unit 3
+                    let w2 := mload(w2p)
+                    let hj := mload(add(h, 96))
+                    let v := add(w2, clampS(sar(15, mul(upd, hj)), clampW2))
+                    if sgt(v, 32767) { v := 32767 }
+                    if slt(v, sub(0, 32768)) { v := sub(0, 32768) }
+                    if iszero(eq(v, w2)) {
+                        mstore(w2p, v)
+                        let d := sub(v, w2)
+                        mstore(spp, add(mload(spp), shl(laneSh, d)))
+                        mstore(csp, add(mload(csp), d))
+                    }
+                    let g := sdiv(mul(alpha, sar(11, mul(delta, w2))), 1000000)
+                    if iszero(sgt(hj, 0)) { g := sdiv(g, 8) }
+                    g := clampS(g, 1024)
+                    if g { any := 1 }
+                    sO := or(sO, shl(32, add(g, 65536)))
+                }
+                w2p := add(w2p, stride)
+                spp := add(spp, spStride)
+                { // unit 4
+                    let w2 := mload(w2p)
+                    let hj := mload(add(h, 128))
+                    let v := add(w2, clampS(sar(15, mul(upd, hj)), clampW2))
+                    if sgt(v, 32767) { v := 32767 }
+                    if slt(v, sub(0, 32768)) { v := sub(0, 32768) }
+                    if iszero(eq(v, w2)) {
+                        mstore(w2p, v)
+                        let d := sub(v, w2)
+                        mstore(spp, add(mload(spp), shl(laneSh, d)))
+                        mstore(csp, add(mload(csp), d))
+                    }
+                    let g := sdiv(mul(alpha, sar(11, mul(delta, w2))), 1000000)
+                    if iszero(sgt(hj, 0)) { g := sdiv(g, 8) }
+                    g := clampS(g, 1024)
+                    if g { any := 1 }
+                    sE := or(sE, shl(64, add(g, 65536)))
+                }
+                w2p := add(w2p, stride)
+                spp := add(spp, spStride)
+                { // unit 5
+                    let w2 := mload(w2p)
+                    let hj := mload(add(h, 160))
+                    let v := add(w2, clampS(sar(15, mul(upd, hj)), clampW2))
+                    if sgt(v, 32767) { v := 32767 }
+                    if slt(v, sub(0, 32768)) { v := sub(0, 32768) }
+                    if iszero(eq(v, w2)) {
+                        mstore(w2p, v)
+                        let d := sub(v, w2)
+                        mstore(spp, add(mload(spp), shl(laneSh, d)))
+                        mstore(csp, add(mload(csp), d))
+                    }
+                    let g := sdiv(mul(alpha, sar(11, mul(delta, w2))), 1000000)
+                    if iszero(sgt(hj, 0)) { g := sdiv(g, 8) }
+                    g := clampS(g, 1024)
+                    if g { any := 1 }
+                    sO := or(sO, shl(64, add(g, 65536)))
+                }
+                w2p := add(w2p, stride)
+                spp := add(spp, spStride)
+                { // unit 6
+                    let w2 := mload(w2p)
+                    let hj := mload(add(h, 192))
+                    let v := add(w2, clampS(sar(15, mul(upd, hj)), clampW2))
+                    if sgt(v, 32767) { v := 32767 }
+                    if slt(v, sub(0, 32768)) { v := sub(0, 32768) }
+                    if iszero(eq(v, w2)) {
+                        mstore(w2p, v)
+                        let d := sub(v, w2)
+                        mstore(spp, add(mload(spp), shl(laneSh, d)))
+                        mstore(csp, add(mload(csp), d))
+                    }
+                    let g := sdiv(mul(alpha, sar(11, mul(delta, w2))), 1000000)
+                    if iszero(sgt(hj, 0)) { g := sdiv(g, 8) }
+                    g := clampS(g, 1024)
+                    if g { any := 1 }
+                    sE := or(sE, shl(96, add(g, 65536)))
+                }
+                w2p := add(w2p, stride)
+                spp := add(spp, spStride)
+                { // unit 7
+                    let w2 := mload(w2p)
+                    let hj := mload(add(h, 224))
+                    let v := add(w2, clampS(sar(15, mul(upd, hj)), clampW2))
+                    if sgt(v, 32767) { v := 32767 }
+                    if slt(v, sub(0, 32768)) { v := sub(0, 32768) }
+                    if iszero(eq(v, w2)) {
+                        mstore(w2p, v)
+                        let d := sub(v, w2)
+                        mstore(spp, add(mload(spp), shl(laneSh, d)))
+                        mstore(csp, add(mload(csp), d))
+                    }
+                    let g := sdiv(mul(alpha, sar(11, mul(delta, w2))), 1000000)
+                    if iszero(sgt(hj, 0)) { g := sdiv(g, 8) }
+                    g := clampS(g, 1024)
+                    if g { any := 1 }
+                    sO := or(sO, shl(96, add(g, 65536)))
+                }
+                w2p := add(w2p, stride)
+                spp := add(spp, spStride)
+                { // unit 8
+                    let w2 := mload(w2p)
+                    let hj := mload(add(h, 256))
+                    let v := add(w2, clampS(sar(15, mul(upd, hj)), clampW2))
+                    if sgt(v, 32767) { v := 32767 }
+                    if slt(v, sub(0, 32768)) { v := sub(0, 32768) }
+                    if iszero(eq(v, w2)) {
+                        mstore(w2p, v)
+                        let d := sub(v, w2)
+                        mstore(spp, add(mload(spp), shl(laneSh, d)))
+                        mstore(csp, add(mload(csp), d))
+                    }
+                    let g := sdiv(mul(alpha, sar(11, mul(delta, w2))), 1000000)
+                    if iszero(sgt(hj, 0)) { g := sdiv(g, 8) }
+                    g := clampS(g, 1024)
+                    if g { any := 1 }
+                    sE := or(sE, shl(128, add(g, 65536)))
+                }
+                w2p := add(w2p, stride)
+                spp := add(spp, spStride)
+                { // unit 9
+                    let w2 := mload(w2p)
+                    let hj := mload(add(h, 288))
+                    let v := add(w2, clampS(sar(15, mul(upd, hj)), clampW2))
+                    if sgt(v, 32767) { v := 32767 }
+                    if slt(v, sub(0, 32768)) { v := sub(0, 32768) }
+                    if iszero(eq(v, w2)) {
+                        mstore(w2p, v)
+                        let d := sub(v, w2)
+                        mstore(spp, add(mload(spp), shl(laneSh, d)))
+                        mstore(csp, add(mload(csp), d))
+                    }
+                    let g := sdiv(mul(alpha, sar(11, mul(delta, w2))), 1000000)
+                    if iszero(sgt(hj, 0)) { g := sdiv(g, 8) }
+                    g := clampS(g, 1024)
+                    if g { any := 1 }
+                    sO := or(sO, shl(128, add(g, 65536)))
+                }
+                w2p := add(w2p, stride)
+                spp := add(spp, spStride)
+                { // unit 10
+                    let w2 := mload(w2p)
+                    let hj := mload(add(h, 320))
+                    let v := add(w2, clampS(sar(15, mul(upd, hj)), clampW2))
+                    if sgt(v, 32767) { v := 32767 }
+                    if slt(v, sub(0, 32768)) { v := sub(0, 32768) }
+                    if iszero(eq(v, w2)) {
+                        mstore(w2p, v)
+                        let d := sub(v, w2)
+                        mstore(spp, add(mload(spp), shl(laneSh, d)))
+                        mstore(csp, add(mload(csp), d))
+                    }
+                    let g := sdiv(mul(alpha, sar(11, mul(delta, w2))), 1000000)
+                    if iszero(sgt(hj, 0)) { g := sdiv(g, 8) }
+                    g := clampS(g, 1024)
+                    if g { any := 1 }
+                    sE := or(sE, shl(160, add(g, 65536)))
+                }
+                w2p := add(w2p, stride)
+                spp := add(spp, spStride)
+                { // unit 11
+                    let w2 := mload(w2p)
+                    let hj := mload(add(h, 352))
+                    let v := add(w2, clampS(sar(15, mul(upd, hj)), clampW2))
+                    if sgt(v, 32767) { v := 32767 }
+                    if slt(v, sub(0, 32768)) { v := sub(0, 32768) }
+                    if iszero(eq(v, w2)) {
+                        mstore(w2p, v)
+                        let d := sub(v, w2)
+                        mstore(spp, add(mload(spp), shl(laneSh, d)))
+                        mstore(csp, add(mload(csp), d))
+                    }
+                    let g := sdiv(mul(alpha, sar(11, mul(delta, w2))), 1000000)
+                    if iszero(sgt(hj, 0)) { g := sdiv(g, 8) }
+                    g := clampS(g, 1024)
+                    if g { any := 1 }
+                    sO := or(sO, shl(160, add(g, 65536)))
+                }
+                w2p := add(w2p, stride)
+                spp := add(spp, spStride)
+                { // unit 12
+                    let w2 := mload(w2p)
+                    let hj := mload(add(h, 384))
+                    let v := add(w2, clampS(sar(15, mul(upd, hj)), clampW2))
+                    if sgt(v, 32767) { v := 32767 }
+                    if slt(v, sub(0, 32768)) { v := sub(0, 32768) }
+                    if iszero(eq(v, w2)) {
+                        mstore(w2p, v)
+                        let d := sub(v, w2)
+                        mstore(spp, add(mload(spp), shl(laneSh, d)))
+                        mstore(csp, add(mload(csp), d))
+                    }
+                    let g := sdiv(mul(alpha, sar(11, mul(delta, w2))), 1000000)
+                    if iszero(sgt(hj, 0)) { g := sdiv(g, 8) }
+                    g := clampS(g, 1024)
+                    if g { any := 1 }
+                    sE := or(sE, shl(192, add(g, 65536)))
+                }
+                w2p := add(w2p, stride)
+                spp := add(spp, spStride)
+                { // unit 13
+                    let w2 := mload(w2p)
+                    let hj := mload(add(h, 416))
+                    let v := add(w2, clampS(sar(15, mul(upd, hj)), clampW2))
+                    if sgt(v, 32767) { v := 32767 }
+                    if slt(v, sub(0, 32768)) { v := sub(0, 32768) }
+                    if iszero(eq(v, w2)) {
+                        mstore(w2p, v)
+                        let d := sub(v, w2)
+                        mstore(spp, add(mload(spp), shl(laneSh, d)))
+                        mstore(csp, add(mload(csp), d))
+                    }
+                    let g := sdiv(mul(alpha, sar(11, mul(delta, w2))), 1000000)
+                    if iszero(sgt(hj, 0)) { g := sdiv(g, 8) }
+                    g := clampS(g, 1024)
+                    if g { any := 1 }
+                    sO := or(sO, shl(192, add(g, 65536)))
+                }
+                w2p := add(w2p, stride)
+                spp := add(spp, spStride)
+                { // unit 14
+                    let w2 := mload(w2p)
+                    let hj := mload(add(h, 448))
+                    let v := add(w2, clampS(sar(15, mul(upd, hj)), clampW2))
+                    if sgt(v, 32767) { v := 32767 }
+                    if slt(v, sub(0, 32768)) { v := sub(0, 32768) }
+                    if iszero(eq(v, w2)) {
+                        mstore(w2p, v)
+                        let d := sub(v, w2)
+                        mstore(spp, add(mload(spp), shl(laneSh, d)))
+                        mstore(csp, add(mload(csp), d))
+                    }
+                    let g := sdiv(mul(alpha, sar(11, mul(delta, w2))), 1000000)
+                    if iszero(sgt(hj, 0)) { g := sdiv(g, 8) }
+                    g := clampS(g, 1024)
+                    if g { any := 1 }
+                    sE := or(sE, shl(224, add(g, 65536)))
+                }
+                w2p := add(w2p, stride)
+                spp := add(spp, spStride)
+                { // unit 15
+                    let w2 := mload(w2p)
+                    let hj := mload(add(h, 480))
+                    let v := add(w2, clampS(sar(15, mul(upd, hj)), clampW2))
+                    if sgt(v, 32767) { v := 32767 }
+                    if slt(v, sub(0, 32768)) { v := sub(0, 32768) }
+                    if iszero(eq(v, w2)) {
+                        mstore(w2p, v)
+                        let d := sub(v, w2)
+                        mstore(spp, add(mload(spp), shl(laneSh, d)))
+                        mstore(csp, add(mload(csp), d))
+                    }
+                    let g := sdiv(mul(alpha, sar(11, mul(delta, w2))), 1000000)
+                    if iszero(sgt(hj, 0)) { g := sdiv(g, 8) }
+                    g := clampS(g, 1024)
+                    if g { any := 1 }
+                    sO := or(sO, shl(224, add(g, 65536)))
+                }
+                w2p := add(w2p, stride)
+                spp := add(spp, spStride)
+                // <</GEN-TDUPD>>
+            }
+            default {
+                let c1 := clampW1
+                for { let j := 0 } lt(j, 16) { j := add(j, 1) } {
+                    let w2 := mload(w2p)
+                    let hj := mload(add(h, shl(5, j)))
+                    if iszero(eq(w1Mode, 4)) {
+                        let v := add(w2, clampS(sar(15, mul(upd, hj)), clampW2))
+                        if sgt(v, 32767) { v := 32767 }
+                        if slt(v, sub(0, 32768)) { v := sub(0, 32768) }
+                        if iszero(eq(v, w2)) {
+                            mstore(w2p, v)
+                            let d := sub(v, w2)
+                            mstore(spp, add(mload(spp), shl(laneSh, d))) // lane holds w + 2^15 > 0: no borrow
+                            mstore(csp, add(mload(csp), d))
+                        }
+                    }
+                    w2p := add(w2p, stride)
+                    spp := add(spp, spStride)
+                    if gt(w1Mode, 1) { // W1_VERB / W1_VERB_DODGE / W1_SENSE_ONLY (W1_NONE: no W1 step)
+                        let g := sdiv(mul(8, mul(alpha, sar(11, mul(delta, w2)))), 1000000)
+                        if iszero(sgt(hj, 0)) { g := sdiv(g, 8) }
+                        g := clampS(g, c1)
+                        if g { any := 1 }
+                        let lane := add(g, 65536)
+                        switch and(j, 1)
+                        case 0 { sE := or(sE, shl(shl(4, j), lane)) } // even j: 32-bit lane j/2
+                        default { sO := or(sO, shl(shl(4, sub(j, 1)), lane)) } // odd j: lane (j-1)/2
+                    }
+                }
             }
             if any {
                 let wData := add(w, 0x20)
@@ -1406,7 +2144,7 @@ library QBrainLib {
     /// `flush` of the equivalent unpacked model.
     function flushP(uint256[] storage dst, uint256[] memory w, int256[] memory m, uint8 kind) internal {
         (uint256 nParams, uint256 nWords) = paramsOf(kind);
-        require(dst.length == nWords && w.length == nWords, "brain uninit");
+        require(dst.length == nWords, "brain uninit");
         assembly ("memory-safe") {
             mstore(0x00, dst.slot)
             let dataSlot := keccak256(0x00, 0x20)

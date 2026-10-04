@@ -47,7 +47,7 @@ contract KernelBenchSim is Test {
         uint256[9] memory cols = [uint256(4), 11, 18, 25, 36, 41, 46, 51, 53];
         for (uint256 i; i < 9; i++) act[i] = cols[i];
         int256[] memory m2 = _model(QBrainLib.MLP_PARAMS);
-        uint256[] memory w2 = QBrainLib.packWords(m2, 2);
+        uint256[] memory w2 = QBrainLib.kernelWords(QBrainLib.packWords(m2, 2), m2, 2);
         int256[10] memory q;
         int256[16] memory h;
         uint256 qp;
@@ -59,6 +59,20 @@ contract KernelBenchSim is Test {
         uint256 g = gasleft();
         QBrainLib.forwardP(w2, m2, act, qp, hp, 4, 1232);
         console2.log("fwdP2", g - gasleft());
+        g = gasleft();
+        for (uint256 r; r < 10; r++) QBrainLib.forwardPU(w2, m2, act, qp, hp, 4, 1232);
+        console2.log("fwdP2.x10", g - gasleft());
+        uint256[] memory act4 = new uint256[](4);
+        for (uint256 i; i < 4; i++) act4[i] = cols[i];
+        g = gasleft();
+        for (uint256 r; r < 10; r++) QBrainLib.forwardP(w2, m2, act4, qp, hp, 4, 1232);
+        console2.log("fwdP2.4rows.x10", g - gasleft());
+        g = gasleft();
+        uint256 z;
+        assembly ("memory-safe") {
+            for { let i := 0 } lt(i, 1000) { i := add(i, 1) } { z := add(z, mload(add(hp, shl(5, and(i, 15))))) }
+        }
+        console2.log("emptyloop.x1000", g - gasleft(), z);
         g = gasleft();
         QBrainLib.trainStepP(w2, m2, 2, act, 1, 5, false, act, 6250, qp, hp, 0, 0);
         console2.log("tdP2", g - gasleft());
