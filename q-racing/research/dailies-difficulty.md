@@ -1076,3 +1076,71 @@ Owner flags:
 7. The W5 daily is now 64 ticks (two deliveries): claimDaily / wager gas
    rises accordingly (C2 above).
 8. Training depth does not make a harder ghost (terciles within 6 points).
+
+### 7.12 Addendum 5 — rebase onto f609ae8a + the wager house-edge constraints (PRE-REGISTRATION, written before any run of this addendum)
+
+**Why.** §7.0-§7.11 ran on bcbb737a. This lane's base is now f609ae8a
+(merged into the lane branch): W5's rungs became DSLOW, DLANE, DTRIAL
+(campaign-trials.md §25); the diff bcbb737a..f609ae8a touches no engine,
+learner or other world (WorldBuilder W5 rung list, WorldCampaign's
+`pool.length != 0` check, docs). So the W1-W4 and W6 populations, arms and
+results of §7.9 stand; STALE: the W5 population, every W5 arm, the W5
+ghost, the W5 solo numbers, and the OFF arms of W2 (sources W5 + W6) and W6
+(source W5). Separately, research/wager-house-edge.md (now on this branch)
+makes both ghost wagers double-or-nothing: the house wins only while the
+certified bettors' win rate is < 50%, and it flags the per-bud TAIL
+(`budMeans.over50`, P3) as well as the mean.
+
+What had run when this was written: nothing on f609ae8a; no per-bud
+multi-seed wager rate on any of this lane's ghosts. Known: §7.8 / §7.9's
+single-seed CERT G (cal / held) per world.
+
+**Instrument.** The `gd` twin (scratch `gd2/`, this worktree's
+demo/engine.js) with W5 configured as shipped (`W5CFG
+dslow:0,dlane:0,dtrial:0`). Check I-W5: the re-raised held-out W5
+population (seeds 700-739) certifies exactly §25.4's 29 / 27 / 31 per line;
+otherwise stop and report. Wager rates: `scripts/wager-rates.js` gains a
+`gd` harness mode (this lane's arms and days); per (bud, day) K = 32 seeds
+for CERT (16 SELECT / 16 EVAL), 16 for controls; arms CERT, PART (3 per
+line, held-out only, as the wager memo), UNTR, OFF, MEM, BLANK; trial-track
+wager on W1-W4 as the wager memo.
+
+**New pass criteria (judged on HELD-OUT, every world, on top of §7.2):**
+- **H1** pooled CERT daily-wager p <= 40% and its bud-cluster bootstrap 95%
+  upper bound < 45% ("comfortably below 50": the G1 band top).
+- **H2** per-bud tail: <= 5% of certified buds have an EVAL-half mean > 50%
+  (`budMeans.over50`).
+- **H3** `scripts/wager-house-edge.py` exits 0 on the held-out rates (A1,
+  not stale) and `test/WagerHouseEdgeSim.t.sol` passes on the regenerated
+  fixture (I2 + the A1 gate).
+- Reported, not gating: P3, P4, P4b, P4h, the trial-track wager (W1-W4).
+
+**Pick rule extension (CALIBRATION only).** For each world, walk the §7.4
+order (the filtered candidates by |CERT G - 30| with its tie rule; the
+fallback order where §7.4 fell back) and score each candidate with K = 16
+seeds per (bud, day) against every certified calibration bud: **h1** pooled
+p <= 38%, **h2** over50 <= 3% (2-point margins under H1 / H2). The first
+candidate passing both is the ghost; at most the first 15 in order are
+scored. If the §7.8 ghost passes, it stays and its held-out §7.9 numbers
+stand (only the wager rates are new). If none of 15 passes: ENLARGE the pool
+(owner ask: a larger candidate pool) with a second calibration population,
+PathSim seeds 40-79 per line (W1 path, then the world's path, as §7.0),
+re-run the §7.4 screen on the union and walk again (15 more). If still none:
+the scored candidate with the lowest over50, then the lowest p, ships with
+an owner flag. Certified buds cannot train further (WorldCampaign.train
+reverts `BudIsCertified`), so "training depth" stays depth-to-certify.
+
+**W5 (stale world) protocol:** re-raise calibration (0-39) and held-out
+(700-739) W5 populations; rebuild W5 arms (MEM per rung: now 3 rungs); the
+§7.3 feasibility check of the shipped solo design (DMIX2, >= 2 deliveries,
+64 ticks) on calibration — kept if feasible, otherwise kept AND flagged (no
+new design search in this addendum); the §7.4 screen of every certified
+calibration W5 bud, then the extension above; held-out S1-S3, G1-G5,
+H1-H3. W2 / W6: OFF arms rebuilt with the new W5 buds (same construction),
+held-out OFF S / G re-reported against S2 / G3.
+
+**Predictions:** I-W5 holds. W1, W2, W4, W6: the §7.8 ghost passes h1 / h2
+(CERT G 22-31 single-seed). W3: no candidate passes h1 (§7.8's minimum is
+39.2 over 115) and the enlarged pool does not reach 38 on held-out either:
+W3 FAILS H1 (flag), passes H2 marginally. W5: a filtered candidate still
+does not exist (UNTR G >= 5); the fallback ghost passes h1 / h2.
