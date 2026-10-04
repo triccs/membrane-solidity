@@ -41,4 +41,29 @@ contract KernelBenchSim is Test {
         uint256[] memory a = QBrainLib.activeFrom(0x4444, (uint32(1) << 26) | 0x55);
         console2.log("activeFrom", g - gasleft(), a.length);
     }
+
+    function test_benchP() public {
+        uint256[] memory act = new uint256[](9);
+        uint256[9] memory cols = [uint256(4), 11, 18, 25, 36, 41, 46, 51, 53];
+        for (uint256 i; i < 9; i++) act[i] = cols[i];
+        int256[] memory m2 = _model(QBrainLib.MLP_PARAMS);
+        uint256[] memory w2 = QBrainLib.packWords(m2, 2);
+        int256[10] memory q;
+        int256[16] memory h;
+        uint256 qp;
+        uint256 hp;
+        assembly ("memory-safe") {
+            qp := q
+            hp := h
+        }
+        uint256 g = gasleft();
+        QBrainLib.forwardP(w2, m2, act, qp, hp, 4, 1232);
+        console2.log("fwdP2", g - gasleft());
+        g = gasleft();
+        QBrainLib.trainStepP(w2, m2, 2, act, 1, 5, false, act, 6250, qp, hp, 0, 0);
+        console2.log("tdP2", g - gasleft());
+        g = gasleft();
+        QBrainLib.trainStepP(w2, m2, 2, act, 1, 5, true, act, 6250, qp, hp, 0, 0);
+        console2.log("tdP2.terminal", g - gasleft());
+    }
 }

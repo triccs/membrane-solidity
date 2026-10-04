@@ -198,14 +198,22 @@ library QRulesV1 {
         bool world = s.trk.ext.length != 0;
         if (!tierA && !tierC && !world) return 0;
         unchecked {
+            // GAS-OPT (2026-10-04): unchecked int256 coordinates + one checked
+            // byte read (QRaceBase.tileAt) — the same cells, the same values.
+            int256 spd = int256(uint256(car.speed));
+            int256 tw = int256(uint256(s.trk.w));
+            int256 th = int256(uint256(s.trk.h));
             for (uint256 i; i < 4; i++) {
-                (int32 dx, int32 dy) = dirDelta(i);
-                int32 sx = car.x + dx * int32(uint32(car.speed));
-                int32 sy = car.y + dy * int32(uint32(car.speed));
-                if (!inBounds(s.trk, sx, sy)) continue;
-                uint256 cell = uint256(int256(sy)) * s.trk.w + uint256(int256(sx));
+                int256 sx = car.x;
+                int256 sy = car.y;
+                if (i == 0) sy -= spd;
+                else if (i == 1) sy += spd;
+                else if (i == 2) sx -= spd;
+                else sx += spd;
+                if (sx < 0 || sy < 0 || sx >= tw || sy >= th) continue;
+                uint256 cell = uint256(sy * tw + sx);
                 if (tierA) {
-                    uint8 b = uint8(s.trk.tiles[cell]);
+                    uint8 b = tileAt(s.trk.tiles, cell);
                     // P2: a crate emits column 0 either way (intact = wall = skip;
                     // smashed = speed-1 road = sp-1 = 0), so skip it. Crate-
                     // specific NN sense columns are S2 scope, not added here.
@@ -308,15 +316,29 @@ library QRulesV1 {
 
     /// NN cars key the cache on (hash, ext) so states sharing flags but
     /// differing in extended senses never alias.
-    function cacheFindNN(QRaceEngine.Car memory car, uint32 hash, uint32 ext) internal pure returns (uint256) {
-        for (uint256 i; i < car.cacheLen; i++) {
-            if (car.cacheHash[i] == hash && car.cacheExt[i] == ext) return i;
+    function cacheFindNN(QRaceEngine.Car memory car, uint32 hash, uint32 ext) internal pure returns (uint256 idx) {
+        // GAS-OPT (2026-10-04): the same first-match linear scan in assembly
+        // (cacheLen never exceeds either array's length: both are allocated at
+        // 2 x maxTicks and the cache gains at most one entry per tick).
+        uint32[] memory ch = car.cacheHash;
+        uint32[] memory ce = car.cacheExt;
+        uint256 len = car.cacheLen;
+        assembly ("memory-safe") {
+            idx := not(0)
+            let hd := add(ch, 0x20)
+            let ed := add(ce, 0x20)
+            for { let i := 0 } lt(i, len) { i := add(i, 1) } {
+                let o := shl(5, i)
+                if and(eq(mload(add(hd, o)), hash), eq(mload(add(ed, o)), ext)) {
+                    idx := i
+                    break
+                }
+            }
         }
-        return type(uint256).max;
     }
 
     /// contract.rs:1127-1286
-    function chooseAction(QRaceEngine.Sim memory s, uint256 carIdx)
+    function chooseAction(QRaceEngine.Sim memory s, uint256 carIdx, uint32 hash, uint32 obsExt)
         internal view returns (uint8)
     {
         QRaceEngine.Car memory car = s.cars[carIdx];
@@ -332,7 +354,10 @@ library QRulesV1 {
         unchecked { carIdU32 = uint32(car.id % 0xFFFFFFFF); } // Rust: car_id % u32::MAX
         uint32 baseSeed;
         unchecked { baseSeed = s.cfg.seed * (carIdU32 + uint32(s.tick)); }
-        uint32 hash = raceStateHash(s, carIdx);
+        // GAS-OPT (2026-10-04): `hash` / `obsExt` are simulateTick's obsA[i] / extA[i],
+        // computed for this car immediately before this call with no state change
+        // in between — the raceStateHash / nnObserve values this body used to
+        // recompute (extA is nnObserve for NN kinds, 0 for kind 0).
         uint32 seed = mixSeed(baseSeed, hash);
 
         if (car.kind == 3) {
@@ -345,7 +370,7 @@ library QRulesV1 {
             // (legalMask9): quantization span, greedy scan, and explore draw all
             // ignore illegal verbs. Only kind-3 cars can ever return 4..8.
             uint16 legal = legalMask9(s, carIdx);
-            uint32 ext9 = nnObserve(s, carIdx);
+            uint32 ext9 = obsExt;
             uint256[] memory active9 = QBrainLib.activeFrom(hash, ext9);
             int256[9] memory qu9;
             int256[16] memory hh9;
@@ -374,7 +399,7 @@ library QRulesV1 {
             // per-decision legal set (legalMask10 — dodge is legal ONLY when an
             // enemy has this car in its cone this tick). Only kind-4 cars return 9.
             uint16 legal = legalMask10(s, carIdx);
-            uint32 ext10 = nnObserve(s, carIdx);
+            uint32 ext10 = obsExt;
             uint256[] memory active10 = QBrainLib.activeFrom(hash, ext10);
             int256[10] memory qu10;
             int256[16] memory hh10;
@@ -396,7 +421,7 @@ library QRulesV1 {
         }
 
         int8[4] memory q;
-        uint32 ext = car.kind != 0 ? nnObserve(s, carIdx) : 0;
+        uint32 ext = obsExt;
         uint256 ci = car.kind != 0 ? cacheFindNN(car, hash, ext) : cacheFind(car, hash);
         if (ci != type(uint256).max) {
             q = _unpackQ(car.cacheQ[ci]); // packed row (see Car.cacheQ)
@@ -916,7 +941,7 @@ library QRulesV1 {
                 nxA[i] = car.x; nyA[i] = car.y;
                 continue;
             }
-            uint8 act = chooseAction(s, i);
+            uint8 act = chooseAction(s, i, obsA[i], extA[i]);
             actions[i] = act;
             car.lastAction = act;
             if (act == 8) {
