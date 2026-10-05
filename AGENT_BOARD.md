@@ -120,6 +120,12 @@ Step 1.5 now asks the venues for the debt that lands the position at borrow LTV 
 - `_rampRate` is shared by Step 9 and `_recallAsk`, so the ask uses the exact Step-9 rate (N13.2).
 - The lane a call takes does not change. If the venues cover the ask, the old full-debt ask also cured. If they cannot, both asks recall the same amount.
 
+### Evidence (2026-10-05)
+
+- **Full suite** `forge test --skip CuratorAprRate`: 4694 passed, 1 failed, 4 skipped (186 suites). The failure was `LEIntegration` pinning the old ask. It was updated and re-run green with the 7 other touched suites (46 of 46). R19 baseline: 4687.
+- **Negative control:** with R19's `LiquidationEngine.sol` swapped back in, 17 of 31 tests in the three touched suites fail. The instance test recalls 3,800 against an ask of 384. The class detector `testFuzz_RecallAsk_LandsAtB_AfterFees` fails on its first run. `test_PartialVenue_ShortfallSoldByStep2` passes on both engines, because the shortfall lane does not change.
+- **Gates:** `scripts/check-sizes.sh` passes after the LiquidationEngine row moves 21,997 → 22,575 B (+578 B, 2,001 B under EIP-170). Both deploy-conformance sims pass. `check_drift.sh` is clean.
+
 ### Branch scan (the owner asked for it first)
 
 All 25 remote branches were scanned on 2026-10-05. None changed the ask. `feat/curator-incentives-integration` (Carry, B18) still asks for the full debt. Port T18 when Carry merges. `claude/sharp-planck-n89k87` (liqFee removal) edits the same recall-only lane, so expect a merge conflict there.
