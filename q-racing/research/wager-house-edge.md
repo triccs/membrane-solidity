@@ -1,5 +1,10 @@
 # Ghost wagers: double-or-nothing, and does the house win? (2026-10-03)
 
+> **Current state (2026-10-04, §7):** the trial-track wager is RETIRED and
+> the daily ghost wager's track is DRAWN AT SETTLE from the settle key;
+> commit -> target delay + 1. §1-§6 describe the 2026-10-03 contract and are
+> kept as the measurement history.
+
 Owner rulings 2026-10-03 on the two BYTES ghost wagers in `src/WorldLoops.sol`
 (the DAILY wager `commitDailyWager` / `settleDailyWager` on the day's maze, and
 the older TRIAL-TRACK wager `challengeWorldGhost` / `settleWorldGhost`):
@@ -465,3 +470,60 @@ threat model, READ FROM the EVM / Ethereum PoS rules):
   limit, not the delay. A RANDAO-based seed would not remove it (the
   proposer still chooses whether to publish).
 - The 256-block forfeit window is unchanged (~51 min at 12 s).
+
+### 7.2 Results (DRAW mode, held-out; run after §7.0 was committed)
+
+`node scripts/wager-rates.js <w> {held,cal}` on the §6 harness (`gd2/`),
+merged into `script/data/wager-rates.json`;
+`python3 scripts/wager-house-edge.py [--phase cal]`. Every settle drew its
+own track: 0 fallbacks in 882,240 held-out draws (W3 1,816 distinct layouts, W1 134,469).
+
+Instruments: I1' `node test/demo-parity.js` after `forge test --match-path
+test/DemoParity.t.sol`: "wager draw: 144 draws byte-exact (144 drawn)"
+(every DailySpecs preset x 12 keys), the 8 scenarios and the world-maze
+candidates byte-exact. I2' `test/WagerHouseEdgeSim.t.sol` on the regenerated
+fixture (`node scripts/wager-parity-fixture.js`: the P3 best and the first
+certified bud of every world, 3 held-out days x 2 hashes): 72 / 72 settles
+match the twin (38 wins), each on the twin's settle-drawn track tile for
+tile, and the BYTES flow is exactly double-or-nothing.
+
+| world | CERT p [95% CI] | §6 (day's maze) | P1 net x R | P4 share / EVAL p | P4b share / EVAL p | P4h share / EVAL p | A1 | A5 |
+|---|---|---|---|---|---|---|---|---|
+| W1 | 32.0% [30.2, 33.9] | 29.2% | +0.359 | 10.3% / 47.8% | 63.0% / 48.3% | 9.2% / 49.8% | PASS | PASS (marginal) |
+| W2 | 29.5% [28.8, 30.2] | 26.6% | +0.409 | 2.4% / 31.4% | 19.7% / 31.2% | 0 / — | PASS | PASS |
+| W3 | 41.0% [40.2, 41.8] | 41.9% | +0.180 | 17.3% / 42.4% | 81.5% / 43.2% | 0 / — | PASS | PASS |
+| W4 | 32.3% [30.5, 33.9] | 33.3% | +0.355 | 7.6% / 38.5% | 50.6% / 38.5% | **1.0% / 50.2%** | PASS | **FAIL** |
+| W5 | 28.0% [26.2, 29.9] | 27.3% | +0.439 | 3.7% / 36.7% | 29.3% / 36.6% | 0 / — | PASS | PASS |
+| W6 | 29.4% [28.5, 30.3] | 30.1% | +0.412 | 3.1% / 32.4% | 24.6% / 32.8% | 0 / — | PASS | PASS |
+
+Calibration phase (§6 calibration populations and days): A1 and A5 PASS on all six
+(CERT p 32.2 / 29.5 / 41.5 / 31.7 / 30.3 / 29.4%; the largest selective EVAL
+p is W1 P4h 48.2%).
+
+**Against the pre-registration.**
+- A1: PASS on all six, CERT p within 3 points of §6 (largest shifts W2 +2.9,
+  W1 +2.8) — as predicted.
+- A5: PASS on five worlds, **FAIL on W4 (held-out)** — the pre-registered
+  verdict stands; the gate script exits 1. What fails: P4h (bet a bud iff its
+  SELECT-half mean > 50%) selects ONE of 104 certified buds
+  (`W4.CERT.ladder.731`, SELECT > 50%) and it wins 241 of 480 EVAL races
+  (50.2%, binomial 95% CI ~[45.7, 54.7]); P3 (the same bud) is 50.2%. Net
+  for that bettor: -0.004 x S per wager on 1% of bud-days; the house still
+  burns +0.355 x S per certified wager on W4. P4 / P4b collapsed as
+  predicted (W1's P4 59.0% -> 47.8%; every P4 / P4b EVAL p < 50%): the
+  per-day edge is gone. What is left is bud-level skill, the "ghost-tail"
+  case §7.0 named for W1 / W3 (W1 P4h 49.8% held, PASS by 0.2 points; W3
+  bets 0%) — it surfaced on W4 instead. Prediction "P4h PASS where no
+  certified bud's mean exceeds 50%" was wrong for W4: §6 measured 0% of W4
+  buds > 50% on the day's maze, the drawn tracks give 1.0% (one bud).
+- W1's bud-mean tail widens under the draw (8.4% of certified buds > 50% on
+  their EVAL half, §6 1.7%) without pushing the pooled or selective p over.
+
+**Flags (owner).**
+1. W4 A5 FAIL (one bud at 50.2%): the remedy the pre-registration names is a
+   stronger W4 daily ghost (the shipped `W4.CERT.ring.35` is already the
+   declared fallback pick), then re-measure; NOT done in this lane (a ghost
+   re-pick is a new pre-registered study). Magnitude if shipped as is: a
+   bettor who finds that bud breaks even (p 50.2%, -0.004 S / wager).
+2. W1 P4h at 49.8% passes by 0.2 points: the same remedy applies.
+3. The residual block-builder bias of §7.1 is unchanged by the draw.

@@ -373,6 +373,51 @@ not shrink 30x because it is (races) x (cost per race), the per-race cost
 fell 3x and the race count is set by the curriculum gate, which the learner
 levers above could not move without a certification loss.
 
+### 5.3 Re-measured after the merge into lane/rulings-1004 (2026-10-04)
+
+The gas-opt lane (bc4b7333) merged into the integrated tree as 1e9195cf on
+top of d1c133b5 (ghosts-dailies + w4-trial-gas-v2: W5 3 rungs, re-picked
+daily ghosts, solo-daily targets). Same harnesses on both trees
+(`FOUNDRY_PROFILE=sims`, `GP_RACES=8`): GasProfileSim (engine-direct, 8
+races per row), CallGasSim (the REAL stack, certified NN buds, every player
+call; 8 days of dailies per world) and the CampaignPathSim W1 / W3 product
+path (ladder seed 1; its outcome lines are identical on both trees, gas
+aside — 442 lines, 132 W1 + 281 W3 probes).
+
+| call | before merge (d1c133b5) | after merge (1e9195cf) | x |
+|---|---|---|---|
+| W1 kind-2 training race (mean, 95 ticks) | 16.01M | 5.76M | 2.78 |
+| W2 / W5 / W6 training race | 14.78 / 17.14 / 16.27M | 5.52 / 6.84 / 6.62M | 2.7 / 2.5 / 2.5 |
+| W3 / W4 kind-3 training race (head-only) | 5.38 / 7.74M | 2.62 / 3.93M | 2.1 / 2.0 |
+| W1 tabular training race | 3.56M | 2.58M | 1.38 |
+| W1 4-car kind-2 training / eval race | 67.15 / 16.62M | 23.89 / 8.54M | 2.8 / 1.9 |
+| W1 eval race (100 ticks) | 4.22M | 2.20M | 1.91 |
+| W2 / W3 / W4 / W5 / W6 eval race | 4.13 / 1.09 / 2.62 / 4.72 / 4.46M | 2.16 / 0.83 / 1.83 / 2.77 / 2.70M | 1.3-1.9 |
+| `train(1)` max, W1 kind 2 / W4 kind 3 | 16.36 / 5.02M | 5.91 / 2.63M | 2.8 / 1.9 |
+| `train(16)` W1 / W4 | 235.2 / 44.1M | 85.2 / 23.8M | 2.8 / 1.9 |
+| probe max per call (CallGasSim) W1 / W2 / W3 / W4 / W5 / W6 | 18.6 / 16.0 / 5.9 / 11.1 / 19.9 / 11.7M | 11.4 / 10.4 / 4.8 / 8.2 / 13.3 / 7.7M | 1.2-1.6 |
+| probe mean / max, CampaignPathSim W1 (132) / W3 (281) | 5.71 / 18.85M, 3.42 / 8.45M | 3.16 / 11.34M, 2.45 / 6.30M | 1.7 / 1.4 |
+| Trial max (CallGasSim) W1 / W2 / W3 / W4 / W5 / W6 | 18.5 / 17.1 / 9.8 / 15.1 / 15.2 / 18.0M | 10.7 / 10.4 / 7.4 / 10.8 / 10.2 / 11.6M | 1.3-1.7 |
+| Trial max, CampaignPathSim W1 / W3 | 17.17 / 12.02M | 10.12 / 8.88M | 1.7 / 1.4 |
+| retain max W2-W6 | 10.3 / 5.8 / 6.1 / 11.2 / 10.7M | 6.3 / 4.2 / 4.4 / 6.7 / 6.4M | 1.4-1.7 |
+| claimDaily max (W1-W6, 8 days) | 2.5 / 4.0 / 1.6 / 3.0 / 3.4 / 2.7M | 1.4 / 2.9 / 1.2 / 2.1 / 2.2 / 1.7M | 1.3-1.8 |
+| settleDailyWager max (the day's maze, pre-ruling) | 6.0 / 6.0 / 3.1 / 6.1 / 6.9 / 5.4M | 3.8 / 3.6 / 2.3 / 4.2 / 4.5 / 3.5M | 1.5-1.6 |
+| rollDaily / commitDailyWager max | 5.2 / 3.3M | 5.2 / 3.3M | 1.0 (off the race path) |
+
+The merge is byte-exact on the product path (CampaignPathSim outcome lines
+identical), so these are pure cost changes. Every player call now fits
+under ~13.3M (the W5 probe); the per-call budget (24M) has >= 10M headroom
+on every world.
+
+**After the 2026-10-04 rulings (this lane's final tree, the wager track drawn
+at settle):** `settleDailyWager` max W1-W6
+6.85 / 7.26 / 3.98 / 5.39 / 8.20 / 5.12M (mean 5.29 / 6.20 / 2.97 / 4.42 /
+6.89 / 4.69M): the race plus the settle-time family draw (WorldFamilyGen +
+addTrack, ~1.5-3.7M over the pre-ruling settle on the day's maze).
+`commitDailyWager` max 3.25M (W1; no track work at commit). Probe, Trial,
+retain, claim and train rows are unchanged (identical CallGasSim lines).
+Every player call stays under ~13.3M.
+
 ## 6. What a further 10x would take (not done here)
 
 1. **Per race, ~3x more (a new rules version + a fused learner).** A

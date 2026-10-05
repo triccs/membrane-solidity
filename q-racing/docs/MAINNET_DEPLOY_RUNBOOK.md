@@ -206,6 +206,14 @@ rehearsed build): QRulesV1 24,069 (-17, shared forward kernel), QRaceRunner
 20,373 (+803, TileScan prologue), BrainStore 23,514, WorldLoops 19,674 (+1,771,
 solo daily targets), WorldFamilyGen 21,840 (+423, SDAILY / DMIX2); WorldCampaign
 24,167 is still the tightest (409 B). The anvil enforced EIP-170 on every CREATE.
+Lane rulings-1004 (2026-10-04: the gas-opt merge + owner rulings a/b/c),
+rehearsed on the same EIP-170 anvil: DeployMainnet 95 txs / 103.0M,
+RegisterWorlds 287 / 303.6M (max 22.4M), RegisterStarters 10 / 8.3M,
+RegisterDailies 37 / 18.2M, RegisterGhosts 19 / 8.1M, every tx succeeded.
+Sizes moved: WorldLoops 17,411 (-2,263, the trial-track wager retired),
+WorldRegistry 22,019 (+2,150, the atomic gate arming), CommunityCampaign
+22,756 (+533), WorldDailyMaze 13,114 (+917, the settle-time keyed draw);
+WorldCampaign 24,167 and WagerEscrow 24,089 unchanged (tightest).
 
 ### Local rehearsal (reproduce every number above)
 
@@ -285,7 +293,10 @@ The script sums to **5,280 races** (`BUDGETS`):
 
 Measured (2026-09-28, `cast estimate` of a 10-race `trainRival` batch): tier 0
 ≈ 2.76M, tier 2 ≈ 1.93M, tier 4 ≈ 2.87M gas/race; blended ≈ 2.5M, conservative
-3.0M. Total ≈ 13.2B gas (15.84B conservative):
+3.0M. Total ≈ 13.2B gas (15.84B conservative). 2026-10-04: the gas-opt
+merge cut a W1 TABULAR training race 3.56M -> 2.58M (x0.72, GasProfileSim;
+research/gas-optimization.md §5.3) — the table below is the pre-merge bill,
+an upper bound; re-run the `cast estimate` before launch:
 
 | Gas price | @2.5M/race (13.2B gas) | @3.0M/race (15.84B gas) |
 | --- | --- | --- |
@@ -328,15 +339,13 @@ trained tabular rivals — measure first (owner flag).
    setNNBrainWeights into 0x57A00001..3) and points Genesis at them.
 3. **`RegisterDailies.s.sol`** — env `ENGINE`, `WORLD_LOOPS` (+ optional
    `WORLD_IDS` "1,2,3,4,5,6", `DAILY_REWARDS` "40,40,40,40,40,40",
-   `TRIAL_WAGERS` true, `GHOST_CAR_BASE`). Per W1-W6: the family-draw daily
-   maze, the certified NN daily ghost from `script/data/daily-ghosts.json`
-   (0x6D6C0001..6), `registerDaily(world, reward, true)` (also the max stake of
-   both ghost wagers), and the trial-track wager ghost on W1-W4 (W5/W6 refuse
-   it in code). Supersedes `RegisterGhosts.s.sol` (kept as a ghost-only
-   re-import). OWNER FLAG: 40 BYTES is the uncalibrated default; the
-   trial-track wager is the largest measured leak
-   (research/wager-house-edge.md §4) — `TRIAL_WAGERS=false` registers the
-   daily wager only. OWNER FLAG (2026-10-04 integration): the W5 / W6 daily
+   `GHOST_CAR_BASE`). Per W1-W6: the family-draw daily maze, the certified NN
+   daily ghost from `script/data/daily-ghosts.json` (0x6D6C0001..6),
+   `registerDaily(world, reward, true)` (also the max stake of the daily
+   ghost wager — the only ghost wager since 2026-10-04: the trial-track
+   wager is retired, and the daily wager's track is drawn at settle).
+   Supersedes `RegisterGhosts.s.sol` (kept as a ghost-only re-import). OWNER
+   FLAG: 40 BYTES is the uncalibrated default. OWNER FLAG (2026-10-04 integration): the W5 / W6 daily
    ghosts in daily-ghosts.json were picked on the pre-flow W5 / W6 daily
    families; the families are now the flow DTRIAL / FTRIAL draws (44 ticks).
    Re-pick them (research/campaign-trials.md §24.5 flag 6) and re-run this

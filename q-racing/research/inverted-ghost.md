@@ -107,6 +107,10 @@ Status: BUILT and WIRED into both deploy scripts (script/DeployStack.sol,
 > - **B. The probe-gated curriculum on community + entry worlds (§12).**
 >   Family rungs (`src/FamilyTracks.sol`), `CommunityCampaign.armCurriculum`,
 >   the campaign's gate semantics, MEASURED on Genesis NN starters.
+> - **2026-10-04: the gate is MANDATORY on IG entries and armed atomically at
+>   registration (§13)** — `armCurriculum` is gone (it could be front-run into
+>   a permanently ungated entry); plain community worlds opt in at
+>   registration (`registerWorldFull`).
 
 Sources:
 - evolution-tree.md: "After the campaign: the open environment" and
@@ -802,8 +806,9 @@ to bet only on winning SEEDS), settle is permissionless, a loss mints nothing
 double-or-nothing — a win mints 2x stake (a max-stake win = 2x the daily
 reward; no `+ dailyReward`), no per-world double budget, an aged-out target
 is FORFEITED (a re-arm was a free reroll), and the older trial-track wager
-(`challengeWorldGhost` / `settleWorldGhost`) follows the same model (no
-decay, no reveal, one try a day). The simulation: rational certified
+(`challengeWorldGhost` / `settleWorldGhost`) followed the same model (no
+decay, no reveal, one try a day) until it was RETIRED 2026-10-04; since then
+the daily wager's track is drawn at settle (wager-house-edge.md §7). The simulation: rational certified
 bettors burn BYTES on every world; pre-simulating and best-bud bettors do
 not (the day's matchup is public at commit, only the seed is hidden).
 
@@ -1361,7 +1366,8 @@ drop) by trial and error.
 - `WorldRegistry`: a RUNG may be a FamilyTracks draw (public content, no
   author) instead of the registrant's own Workshop track (`setFamilyTracks`,
   set-once by the deployer). Trials stay Workshop tracks.
-- `CommunityCampaign.armCurriculum(world, families[], Gate)`: the world's
+- `CommunityCampaign.armCurriculum(world, families[], Gate)` (superseded
+  2026-10-04 by arming at registration, §13): the world's
   CREATOR arms the gate once, before any training race in the world. Each
   rung declares its probe source: `family << 8 | kind` (the canonical pool,
   minus any draw whose tiles equal a rung — CurriculumLib's tile guard; packed
@@ -1510,3 +1516,81 @@ Calibration (seeds 0-29) chose the trial among 56 two-junction mini-trials
 and the 1.30x multiple before the held-out run. The `health` metric is a
 coarse greedy check (each family passes 8/8 or fails as a block on most
 buds), so it is reported as a rate, not per-draw.
+
+## 13. The probe gate is MANDATORY on IG entries, armed atomically at registration (owner ruling 2026-10-04)
+
+**Ruling.** "Make the probe gate mandatory for inverted-ghost entries, armed
+ATOMICALLY at entry registration: entry registration must take the curriculum
+(family rungs + gate settings) and arm it in the same tx; ungated IG entries
+impossible." Plain community worlds: decide.
+
+**The bug it fixes (a front-run grief, READ FROM CODE at d1c133b5).**
+`CommunityCampaign.armCurriculum` was a SEPARATE creator tx and refused to arm
+a world that had trained (`WorldInPlay`: "rules never change under
+players"). Budding is free on community worlds, so anyone could bud into a
+freshly registered entry and train ONE race before the creator's arm tx
+landed (same block via the mempool, or any block before it): the arm then
+reverted forever and the entry stayed ungated — the §12 failure mode (3-7%
+of ungated NN buds keep every lesson vs 96% gated) forced on its author.
+
+**Mechanism (code, this lane).**
+- `src/CurriculumGate.sol` (new): the shared `CurriculumGate` struct (same
+  six fields as `WorldCampaign.Gate`) and the `ICurriculumArm` hook, so
+  WorldRegistry and CommunityCampaign need not import each other.
+- `WorldRegistry.registerEntryWorld(openWorldId, rungs, name, families,
+  gate)`: after writing the entry, `_arm(worldId, families, gate, true)`
+  calls `curriculumArm.armAtRegistration` IN THE SAME TX. `gate.probeRaces
+  == 0` reverts `BadCurriculum` (ungated entries are impossible); a refused
+  curriculum (`BadGate`, `NoPool`, a families/rungs length mismatch) reverts
+  the whole registration — the entry never exists ungated, not even for one
+  block.
+- `WorldRegistry.registerWorldFull(..., dailies, families, gate)` (plain
+  community worlds): the DECISION — the gate stays OPT-IN (an authored world
+  may be a sandbox, a speed-run course or a non-NN world where the probe
+  rules do not fit), but it is armed the same way, atomically at
+  registration; `probeRaces == 0` with no families = ungated (families
+  without a gate revert `BadCurriculum`). There is no separate arm tx left to
+  front-run. `registerWorld` / `registerModeWorld` remain the ungated
+  shortcuts. Open worlds have no curriculum to gate.
+- `WorldRegistry.setCurriculumArm` (deployer, set-once; DeployStack wires
+  CommunityCampaign). A registry without the hook refuses entries and gated
+  worlds (`BadCurriculum`).
+- `CommunityCampaign.armCurriculum` is REMOVED; `armAtRegistration` (callable
+  only by the registry: `NotRegistry`) runs the unchanged validation and pool
+  building (tile guard, SELF rungs). `NotCreator` / `WorldInPlay` are gone
+  (the world is in the middle of its registration tx: no player can have
+  touched it).
+- InvertedGhost: unchanged code (enrolment already reads the entry from the
+  registry; every enrollable entry is now gated by construction).
+- UI (`ui/campaign.js`) + demo mirror (`demo/net-campaign.js`): the entry
+  form's gate checkbox is forced on ("required for entries"); both forms send
+  the families + gate inside the registration call (pools built first); the
+  arm call is gone.
+
+**Tests.** `test/CommunityGate.t.sol`: `test_gate_armed_at_registration_guards`
+(BadGate / NoPool / BadCurriculum unwind the registration; only the registry
+arms, once; an entry cannot register ungated; a registry without the hook
+refuses; an opted-out plain world trains ungated as before),
+`test_entry_gated_from_its_first_block` (the griefer's very next tx is under
+the stop rule and the Trial lock), and the §12 NN end-to-end (unchanged
+numbers: 16 / 176 / 48). Every IG test registers its entries through the
+shared `_regEntry` helper (a lenient SELF gate: one held-out race within 5x
+the rung's optimum) and trains by the documented protocol (`_train`: 16
+races, probe, stop at graduation). Consequences pinned in the IG suites
+(final pass of this lane): a bud must graduate the entry's rung before its
+ghost Trial opens (`TrialLocked` otherwise), so the scripted-ghost and
+pending-freeze tests graduate first (`IGBase._graduate`: probe, train 16 on
+a failed probe); the end-to-end leaderboard reads the gate's race counts
+back (16 / 16 per certifying bud, 16 / 48 per entry) instead of the
+pre-gate hard-coded 96 / 80 / 112. `test/RulesPinning.t.sol`'s v2 entry
+(a test rules module that cuts every race at 6 ticks) now shows the other
+side: its probes run v2 and cannot finish the rung, so the Trial stays
+locked — an entry whose rungs are unfinishable under its own rules can never
+open its Trial (the gate refuses nothing at registration; the probe bar is
+per rung, measured at arm time).
+
+**Sizes** (runtime bytes, `forge build --sizes`, EIP-170 24,576): WorldRegistry
+19,869 -> 22,019 (+2,150: the arming hook + the two widened registration
+signatures), CommunityCampaign 22,223 -> 22,756 (+533), InvertedGhost 16,472
+(unchanged); WorldLoops 19,674 -> 17,411 (-2,263, the retired trial-track
+wager), WorldDailyMaze 12,197 -> 13,114 (+917, the keyed draw).

@@ -1581,3 +1581,42 @@ worktree):**
   §26.11 flag 7); train(n) must be UI-batched (§26.7 flag 3); W3 ghost fails
   the H1 40% band (41.9%) and W4 / W5 ghosts are declared fallbacks
   (dailies-difficulty §7.11 / §7.15); §25.7 flags 10, 11, 13 stand.
+
+## 2026-10-04 — lane rulings-1004: gas-opt merge + owner rulings (a) (b) (c)
+
+- **gas-opt merged** (1e9195cf): byte-exact on the CampaignPathSim W1 / W3
+  product path (outcome lines identical, gas aside), DemoParity + node
+  parity byte-exact. Per-call gas ~1.3-2.8x lower (research/gas-optimization.md
+  §5.3): W1 training race 16.0M -> 5.8M, eval 4.2M -> 2.2M, W5 probe max
+  19.9M -> 13.3M, every player call <= ~13.3M.
+- **(a) the daily ghost wager's track is DRAWN AT SETTLE** (WorldLoops):
+  `commitDailyWager` snapshots the frozen bud clone, the ghost, the world's
+  daily FAMILY + tick budget (no track); `settleDailyWager` computes
+  `k = keccak(blockhash(target), player, world, day)`, races with seed
+  `uint32(k)` on `WorldDailyMaze.draw(spec, k)` (a fresh, unstored draw of the
+  family, the roll's candidate rule with seeds `drawSeed(k, a)`; no valid
+  candidate / no spec -> the rung picked by k) and reports the drawn track in
+  `DailyWagerSettled(..., track)`. Stake <= dailyReward, double-or-nothing,
+  one attempt / wallet / world / day, forfeit-when-aged-out: unchanged.
+  `GHOST_SETTLE_DELAY` 4 -> 1 (earliest settle N + 2, ~24 s; argument in
+  wager-house-edge.md §7.1: the delay changes WHICH builder can grind the
+  seed, not how much). House edge §7.2: A1 PASS on every world; **A5 FAIL on
+  W4 held-out** (one certified bud at 50.2% under bud-level selection, P4h;
+  pre-registered, not re-argued; remedy = a stronger W4 ghost, a new study).
+- **(b) trial-track wager RETIRED**: `challengeWorldGhost`,
+  `settleWorldGhost`, `registerWorldGhost`, `worldGhost(Live)`,
+  `ghostCommits`, `ghostWagered`, `ghostWins/Losses`, `frozenCarId(For)`,
+  `ModeGhostUnsupported` and both events are gone; `dailyGhostOf` no longer
+  falls back to a wager ghost. UI (ui/campaign.js), demo mirror
+  (demo/net-campaign.js), scripts (RegisterDailies TRIAL_WAGERS gone,
+  register-local-loops.sh), tests and docs follow.
+- **(c) probe gate armed ATOMICALLY at registration**: `CommunityCampaign.
+  armCurriculum` (creator, separate tx, refused after any training =
+  front-run grief) is replaced by `armAtRegistration`, callable only by
+  WorldRegistry inside `registerEntryWorld(open, rungs, name, families, gate)`
+  (gate MANDATORY: probeRaces 0 reverts BadCurriculum) and
+  `registerWorldFull(..., families, gate)` (opt-in: probeRaces 0 + no
+  families = ungated; `registerWorld` / `registerModeWorld` stay the
+  ungated shortcuts). `WorldRegistry.setCurriculumArm` is SET-ONCE by the
+  deployer (DeployStack wires it). Shared `CurriculumGate` struct in
+  src/CurriculumGate.sol. research/inverted-ghost.md §13.

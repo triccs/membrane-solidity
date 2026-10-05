@@ -10,7 +10,9 @@ Rehearsed end to end on an EIP-170-enforcing anvil (stub CDT 18 dec, stub
 USDC 6 dec) on 2026-10-03, and again on 2026-10-04 on the merged tree
 (verb-learning + W5 / W6 flow + audit fixes: 405 txs, 416.7M gas; after the
 w5w6-flow-v2 merge 414 txs, 429.5M gas; after the ghosts-dailies and
-w4-trial-gas-v2 merges 420 txs, 430.7M gas (+ RegisterGhosts 19 txs), every
+w4-trial-gas-v2 merges 420 txs, 430.7M gas (+ RegisterGhosts 19 txs); lane
+rulings-1004 (gas-opt merge + rulings a/b/c) 429 txs, 433.1M gas (+
+RegisterGhosts 19 txs, 8.1M), largest tx 22.4M (W2 setTrialPool), every
 runtime under 24,576); gas, sizes and the post-deploy checks are in
 docs/MAINNET_DEPLOY_RUNBOOK.md (§1, §3). One key does everything below: the
 deployer IS the owner (no transferOwnership on the stack).
@@ -63,14 +65,15 @@ deployer IS the owner (no transferOwnership on the stack).
    Genesis' lines at them. The engine owner self-registers as an engine
    caller inside the broadcast (owner != caller). Re-runnable.
 4. **RegisterDailies.s.sol** (ENGINE, WORLD_LOOPS; WORLD_IDS default
-   "1,2,3,4,5,6", DAILY_REWARDS default 40 each, TRIAL_WAGERS default true)
+   "1,2,3,4,5,6", DAILY_REWARDS default 40 each)
    — NEW 2026-10-03 (audit item 9; core script/DailiesSetup.sol). Per W1-W6:
    the family-draw DAILY-MAZE spec, the certified NN DAILY GHOST imported from
    script/data/daily-ghosts.json into 0x6D6C0001..6 (registerDailyGhost),
    `registerDaily(world, reward, true)` (the solo daily's BYTES AND the max
-   stake of both ghost wagers), and on the racing worlds W1-W4 the
-   TRIAL-TRACK wager ghost (registerWorldGhost, the same brain; W5/W6 refuse
-   it in code). It supersedes running RegisterGhosts.s.sol, which stays as
+   stake of the daily ghost wager — the ONLY ghost wager: the trial-track
+   wager and its registerWorldGhost step were retired 2026-10-04, and the
+   daily wager's race track is drawn at settle, research/wager-house-edge.md
+   §7). It supersedes running RegisterGhosts.s.sol, which stays as
    the ghost-only re-import. 2026-10-04 (lane ghosts-dailies,
    research/dailies-difficulty.md §7): the six daily ghosts in
    daily-ghosts.json were RE-PICKED on the integrated content / learner
@@ -85,12 +88,15 @@ deployer IS the owner (no transferOwnership on the stack).
    beaten 41.9% (band 20-40). script/data/wager-rates.json is re-measured on
    these ghosts (dailies-difficulty §7.14): every certified pooled win rate
    is < 50% (26.6-41.9%) and <= 1.7% of certified buds beat their ghost more
-   often than not; `python3 scripts/wager-house-edge.py` exits 0. test/RegisterDailies.t.sol runs steps 1-4 and a
-   player's Genesis -> W1 -> certify -> claimDaily -> both wagers.
-   Owner flags: the 40-BYTES default is NOT calibrated against a BYTES
-   budget; the trial-track wager is the largest measured leak
-   (research/wager-house-edge.md §4 flag 3) — set TRIAL_WAGERS=false to keep
-   only the daily wager.
+   often than not. 2026-10-04 (track drawn at settle, wager-house-edge.md
+   §7.2): A1 PASS on every world, A5 FAIL on W4 held-out (one certified bud
+   at 50.2% under bud-level selection), so `python3
+   scripts/wager-house-edge.py` now EXITS 1 — OWNER FLAG: a stronger W4
+   daily ghost before launch, or accept a break-even bud (-0.004 x stake per
+   wager). test/RegisterDailies.t.sol runs steps 1-4 and a
+   player's Genesis -> W1 -> certify -> claimDaily -> the daily wager.
+   Owner flag: the 40-BYTES default is NOT calibrated against a BYTES
+   budget.
 5. `scripts/train-rivals.sh` (tier rivals, tabular, post-deploy; see the
    mainnet runbook §2 for the bill) and one `DailyMaze.rollDailyMaze()`.
 6. mintStarter opens (3 USDC; every budding 1 USDC; breeding 2 USDC, NN
@@ -256,9 +262,10 @@ deployer IS the owner (no transferOwnership on the stack).
   measurement protocol. Its EVENT_COUNT bar is INVERTED vs every
   other campaign world (higher deliveries certifies, not lower
   finish-time), so do not copy the W3/W4 grind-hardening number
-  convention when reading it. Launch flag: racing-only wagered ghosts
-  is now ENFORCED in code (WorldLoops.registerWorldGhost reverts
-  ModeGhostUnsupported for W5/any mode world) and W5's daily IS
+  convention when reading it. Launch flag (superseded 2026-10-04): the
+  racing-only trial-track wager ghost is RETIRED (registerWorldGhost is
+  gone); the daily ghost wager runs on mode worlds too (DailyRaceLib scores
+  by the world's objective), and W5's daily IS
   supported (mode-aware claimDaily pays on >=1 delivery, never on the
   structurally-false `fin`) — no separate operational gate needed.
 - Sensors/conformance: q-racing is q-racing-scoped — none of the
@@ -290,11 +297,10 @@ the step-4 lane:
    WorldCampaign.worldMode view).
 3. Wager lane: price/permit mode worlds off worldModeSpec(worldId)
    (hasMode + winCondition tell you the game type; the spec is
-   immutable so a pot can cache it). Racing-only wagered ghosts at
-   launch is now ENFORCED in WorldLoops.registerWorldGhost (reverts
-   ModeGhostUnsupported for non-FINISH_ORDER worlds); flip mode worlds
-   on by lifting that guard together with a measured mode-duel settle
-   design.
+   immutable so a pot can cache it). (2026-10-04: the racing-only
+   trial-track wager and its registerWorldGhost guard are retired; the
+   daily ghost wager — DailyRaceLib-scored, mode-aware — is the only
+   ghost wager.)
 4. UI/app: worldModeSpec is the single read for rendering a world's
    mode badge (FINISH_ORDER/ELIMINATION/EVENT_COUNT), HP, rewards, and
    declared tile classes; reserved classes (0x50..0xC0) should render
@@ -428,10 +434,15 @@ community side: research/inverted-ghost.md §9.1.
      the SOLO daily, once per day per (player, world). The ghost race is the
      daily WAGER, double-or-nothing: a win mints 2x stake, a loss burns the
      stake. Stake cap = the world's `dailyReward` (`wagerMaxStake`); no
-     budget, uncapped. Watch `wagerBurnedTotal` / `wagerMintedTotal` (both
-     wagers). research/wager-house-edge.md: the house wins against rational
-     certified bettors on every world, not against pre-simulating or
-     best-bud bettors. The old "ghost tier = 2x reward" path is gone.
+     budget, uncapped. Watch `wagerBurnedTotal` / `wagerMintedTotal`.
+     2026-10-04: the wager's race TRACK is drawn at settle (a fresh draw of
+     the world's daily family keyed by keccak(blockhash(commit + 1), player,
+     world, day)), so a bettor cannot pre-simulate the matchup; commit ->
+     seed block is + 1 (settle from ~24 s after the commit; forfeit after
+     256 blocks, ~51 min). The trial-track wager is retired.
+     research/wager-house-edge.md §7: the house-edge gate (A1 + A5; §7.2:
+     A1 PASS everywhere, A5 FAIL on W4 by one bud at 50.2%). The
+     old "ghost tier = 2x reward" path is gone.
 3. Community worlds (creator, at creation, immutable): the dailies terms
    carry `maze`, `ghostKind` (NONE | WORLD | BRAIN) and `ghostMultBps`
    (10_001..30_000).
@@ -445,8 +456,8 @@ community side: research/inverted-ghost.md §9.1.
    - Every roll is under 15M gas (worst case measured 13.35M at the 13x13
      bound).
    - The daily ghost is never mutated (noLearnMask 3), and solo-daily
-     retries replay identically. The daily WAGER's seed is a future
-     blockhash (not pre-simulable); its bud is an exact frozen clone taken
+     retries replay identically. The daily WAGER's seed AND track come
+     from a future blockhash (not pre-simulable); its bud is an exact frozen clone taken
      at commit (a certified bud can still be REBORN mid-flight, so the clone
      is the freeze).
 5. Open before go-live (owner flags, DEV-NOTES list):
@@ -515,9 +526,12 @@ Hard facts for ops:
 - Per-call gas (research/campaign-trials.md §26.6 and, for the shipped 3-rung
   W5, §26.9; 2026-10-04, on chain, NN buds on the product path; calibration +
   held-out seeds and the twin-predicted worst paths). Budget: 24M per player
-  transaction.
+  transaction. RE-MEASURED after the gas-opt merge (research/
+  gas-optimization.md §5.3, lane rulings-1004): the same CallGasSim path
+  (max per call) before -> after; the worst-path numbers of the first table
+  scale by about the same factor (byte-exact merge).
 
-  | world (bud kind) | probe | retain | Trial |
+  | world (bud kind) | probe (worst path, pre-merge) | retain | Trial |
   |---|---|---|---|
   | W1 (2) | 19.5M | - | 19.8M |
   | W2 (2) | 17.1M | 11.3M | **22.2M** |
@@ -526,16 +540,25 @@ Hard facts for ops:
   | W5 (2) | 21.0M (5 review races; 24.6M with 8) | 11.7M | 18.9M |
   | W6 (2) | 13.3M | 11.7M | 18.2M |
 
-  Daily loop (CallGasSim, every world, 10 days): rollDaily <= 5.4M,
-  claimDaily <= 3.6M, commitDailyWager <= 3.3M, settleDailyWager <= 6.1M,
-  challengeWorldGhost <= 3.3M, settleWorldGhost <= 13.5M. train(n) is NOT
-  bounded per call (W1 kind 2: 16M per race; W4 kind 3: 5M per race): the
-  UI submits 1 training race per transaction on kind-2 worlds, <= 4 on
-  kind-3 worlds. The W2 Trial has the least headroom (~23.6M modeled worst),
-  then the W5 probe (21.6M modeled worst): re-measure them after any W2 / W5
-  content, rung or tick-budget change. W5's gate reviews 5 graduated-rung
-  races, not 8 (`WorldBuilder.W5_REVIEW_RACES`, §26.9): with 8, a graduating
-  third-rung probe costs up to 24.6M. Keep new
+  | world | probe (CallGasSim max) | retain | Trial |
+  |---|---|---|---|
+  | W1 | 18.6M -> 11.4M | - | 18.5M -> 10.7M |
+  | W2 | 16.0M -> 10.4M | 10.3M -> 6.3M | 17.1M -> 10.4M |
+  | W3 | 5.9M -> 4.8M | 5.8M -> 4.2M | 9.8M -> 7.4M |
+  | W4 | 11.1M -> 8.2M | 6.1M -> 4.4M | 15.1M -> 10.8M |
+  | W5 | 19.9M -> 13.3M | 11.2M -> 6.7M | 15.2M -> 10.2M |
+  | W6 | 11.7M -> 7.7M | 10.7M -> 6.4M | 18.0M -> 11.6M |
+
+  Daily loop (CallGasSim, every world, 8 days, final tree of lane
+  rulings-1004): rollDaily <= 5.2M, claimDaily <= 3.0M (was 4.0M),
+  commitDailyWager <= 3.3M, settleDailyWager <= 8.2M (W5; the race plus the
+  settle-time track draw; 6.9M before the merge on the day's maze). The
+  trial-track wager is retired. train(n) is NOT bounded per call (W1 kind 2:
+  ~5.9M per race, was 16M; W4 kind 3: ~2.6M, was 5M): `train(4)` fits a 30M
+  block on W1-W4. The W2 Trial and the W5 probe keep the least headroom of
+  the modeled worst paths: re-measure them after any W2 / W5 content, rung
+  or tick-budget change. W5's gate reviews 5 graduated-rung races, not 8
+  (`WorldBuilder.W5_REVIEW_RACES`, §26.9). Keep new
   pooled-Trial families <= ~40 optimal ticks per draw.
 - W2-certified buds are venturi specialists (their flow driving is gone):
   W3/W4 should be entered from W1-certified buds (the UI's branch modal

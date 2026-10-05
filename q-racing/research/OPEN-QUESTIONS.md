@@ -37,6 +37,23 @@ pre-simulate the public day's matchup and to best-bud populations
 fixed track gives static per-bud odds (one W1 bud wins 94%): retire it after
 all, or a much stronger ghost? (d) re-pick the W3 / W6 ghosts (thin margins).
 
+RULINGS RECEIVED 2026-10-04 (research/wager-house-edge.md §7,
+research/inverted-ghost.md §13): (b) RETIRED: the trial-track wager is gone
+(challengeWorldGhost / settleWorldGhost / registerWorldGhost + state); the
+daily ghost wager is the only ghost wager. Open (b) above -> YES: the daily
+wager's race TRACK is drawn at settle (a fresh draw of the world's daily
+family keyed by keccak(blockhash(target), player, world, day)); commit ->
+seed block cut to + 1 (the builder-grind residual is independent of the
+delay: flagged in §7.1). (a) stands as built (forfeit). The probe gate is
+MANDATORY on IG entries and armed atomically in the registration tx (the
+separate armCurriculum tx could be front-run into a permanently ungated
+entry); plain community worlds keep it opt-in, also armed at registration.
+OPEN (owner), from the settle-drawn re-run (wager-house-edge.md §7.2): A1
+passes on every world, but A5 FAILS on W4 held-out — one certified bud
+(1% of buds) wins 50.2% on drawn tracks, so a bettor holding it breaks even
+(-0.004 x stake per wager). Re-pick a stronger W4 daily ghost (a new
+pre-registered study) or accept? W1's P4h passes by 0.2 points (49.8%).
+
 RULINGS RECEIVED 2026-09-27: #3 genesis = the contract instantiator
 (owner) registers the three starter LINES; the lines are unowned brains,
 not pets — players mint their own bud of a line (Genesis.sol as built).
