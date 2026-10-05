@@ -70,6 +70,25 @@ npm run build -- --no-gate1           # skip gate 1 at both tiers (saves ~10 s):
                                       # the tier = raw spec rows (the mechanism correction on the replay inputs) are still written
 ```
 
+### The two generated tables are not in git
+
+`data/replays.csv.gz` (~55 MB) and `data/hypotheses.csv.gz` (~11 MB) are not committed (owner decision, 2026-10-05):
+each rebuild would add them to the git history again. Everything they are built from is committed (the code,
+`data/chain/`, `inputs/oct10/`; the pinned `.cache/` sources come from `npm run fetch-sources`), and the build is
+deterministic, so one command recreates them byte for byte. `data/MANIFEST.json` (committed) records each file's size
+and sha256.
+
+```sh
+npm run fetch-sources && npm run build -- --ts=1791144000   # recreates both tables (~9 min)
+npm run verify       # rebuild, then fail if anything under data/ differs from the commit (MANIFEST holds the hashes)
+npm run test:full    # rebuild, then the whole suite
+```
+
+Without them, `npm test` still runs: the tests that read them (the replay-row recomputations in
+`test/site.conclusions.test.ts` and one in `test/replay.e1.raw.test.ts`) skip with "run npm run build first", and
+`test/release.generated.test.ts` checks any present copy against MANIFEST. `site/conclusions.ts` and
+`analysis/scripts/e3Q2.ts` also read them, so build before rerunning those.
+
 ## Gate 1 and the owner's raw pull
 
 `inputs/oct10/` holds the owner's raw Oct 10 pull (uploaded 2026-10-04, read-only here): `aave_liquidations_enriched.csv`

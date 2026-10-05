@@ -10,12 +10,16 @@ import { join } from 'node:path';
 import { buildE3Mechanism, CHAIN_READS_FILE, MECHANISM_JSON, ANALYSIS_DIR } from '../analysis/scripts/e3Mechanism.ts';
 import { serialize } from '../analysis/scripts/buildE3Mechanism.ts';
 import { createFill } from '../src/venues/fill.ts';
+import { generatedMissing } from './_generated.ts';
 
 const committedText = readFileSync(MECHANISM_JSON, 'utf8');
 const committed = JSON.parse(committedText) as Record<string, any>;
-const built = await buildE3Mechanism();
+// buildE3Mechanism reads the generated data/replays.csv.gz; a fresh clone runs npm run build first.
+const GENERATED = generatedMissing();
+const built = (GENERATED ? null : await buildE3Mechanism()) as Awaited<ReturnType<typeof buildE3Mechanism>>;
+const dtest = (GENERATED ? (name: string) => test(name, { skip: GENERATED }) : test) as typeof test;
 
-test('the scripts rebuild analysis/e3-mechanism.json byte for byte from committed files and the recorded reads', () => {
+dtest('the scripts rebuild analysis/e3-mechanism.json byte for byte from committed files and the recorded reads', () => {
   assert.equal(serialize(built), committedText);
   const sha = createHash('sha256').update(readFileSync(CHAIN_READS_FILE)).digest('hex');
   assert.equal(committed.inputs.chain_reads.sha256, sha);
@@ -118,7 +122,7 @@ test('Q2: front < back at the lock call is the §6.3 position semantics plus B1,
   assert.equal(createFill('prorata', flows).request(1, 2000).filled, 1100);
 });
 
-test('the page quotes only JSON values, and every conclusion states claim, mechanism, evidence, refutation and scope', () => {
+dtest('the page quotes only JSON values, and every conclusion states claim, mechanism, evidence, refutation and scope', () => {
   const md = readFileSync(join(ANALYSIS_DIR, 'e3-mechanism.md'), 'utf8');
   const nums = new Set<string>();
   const walk = (x: unknown): void => {

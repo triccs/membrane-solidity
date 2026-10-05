@@ -19,6 +19,7 @@ import type { CensusRunRow } from '../src/calibration/gate1.ts';
 import { parseCsv } from '../src/sources/oct10.ts';
 import { resolveSalt, walletHash } from '../src/sources/util.ts';
 import { fmtNum } from '../src/replay/io.ts';
+import { generatedMissing } from './_generated.ts';
 
 const files = loadCensus();
 const gridCount = files.prices.columns.ethOracle.length;
@@ -214,7 +215,7 @@ async function committedCensusCompatRows(): Promise<Map<string, Record<string, s
   return out;
 }
 
-test('the committed release: MANIFEST says raw, and every committed census_compat row rounds to evidence.json\'s cents', { timeout: 120_000 }, async () => {
+test('the committed release: MANIFEST says raw, and every committed census_compat row rounds to evidence.json\'s cents', { timeout: 120_000, skip: generatedMissing() }, async () => {
   const m = JSON.parse(readFileSync(join(DATA, 'MANIFEST.json'), 'utf8')) as {
     release: string; stats: { e1: { replay_input_tier: string } }; validations: { e1_census_parity: { rowsEqual: number; excludedFlagFlips: number } };
   };

@@ -23,8 +23,12 @@ import {
 import type { Conclusions, NumRec } from '../site/conclusions.ts';
 import { loadChainTable } from '../src/sources/chain.ts';
 import { parseCsv } from '../src/sources/oct10.ts';
+import { generatedMissing } from './_generated.ts';
 
-const built = await buildConclusions();
+// buildConclusions reads the generated tables (data/replays.csv.gz, hypotheses.csv.gz); a fresh clone runs npm run build first.
+const GENERATED = generatedMissing();
+const built = (GENERATED ? null : await buildConclusions()) as Awaited<ReturnType<typeof buildConclusions>>;
+const dtest = (GENERATED ? (name: string) => test(name, { skip: GENERATED }) : test) as typeof test;
 const committedText = readFileSync(join(SITE_DATA_DIR, 'conclusions.json'), 'utf8');
 const committed = JSON.parse(committedText) as Conclusions;
 const md = readFileSync(CONCLUSIONS_MD, 'utf8');
@@ -55,7 +59,7 @@ function unrecorded(text: string, j: Conclusions): string[] {
   return [...new Set(quotedTokens(text).filter((t) => !rec.has(t) && !rec.has(t.replace(/^[+]/, ''))))];
 }
 
-test('the script rebuilds site/data/*.json and CONCLUSIONS.md byte for byte from the committed tables', () => {
+dtest('the script rebuilds site/data/*.json and CONCLUSIONS.md byte for byte from the committed tables', () => {
   const want = [...built.files.keys()].map((p) => p.split('/').pop()).sort();
   const have = readdirSync(SITE_DATA_DIR).filter((f) => f.endsWith('.json')).sort();
   assert.deepEqual(have, want.filter((f) => f !== 'CONCLUSIONS.md'), 'site/data holds exactly the files the script writes');
@@ -66,7 +70,7 @@ test('CONCLUSIONS.md is the rendering of site/data/conclusions.json', () => {
   assert.equal(renderMarkdown(committed), md);
 });
 
-test('every claim states claim, how and why, evidence, refutation and scope, with a filter and a code base', () => {
+dtest('every claim states claim, how and why, evidence, refutation and scope, with a filter and a code base', () => {
   assert.ok(committed.claims.length >= 20);
   const ids = new Set(committed.claims.map((c) => c.id));
   assert.equal(ids.size, committed.claims.length, 'claim ids are unique');
@@ -124,7 +128,7 @@ test('negative controls: a changed number, a dropped part or a dangling value is
   assert.notEqual(renderMarkdown(noRefute), md);
 });
 
-test('independent recomputation from the raw tables (not through the script\'s helpers)', async () => {
+dtest('independent recomputation from the raw tables (not through the script\'s helpers)', async () => {
   // E4-1: the Morpho Liquidate logs
   const liq = loadChainTable('e4', 'liquidations');
   const e41 = committed.claims.find((c) => c.id === 'E4-1')!.numbers;
@@ -186,7 +190,7 @@ test('independent recomputation from the raw tables (not through the script\'s h
   assert.ok(results.includes(`| master | MR-CODE | n/a | 3681 | −24 bps | ${e49.code_med!.text} |`), 'E4 MR-CODE median ΔSALR matches RESULTS.md');
 });
 
-test('the story drafts meet the One-sentence form and point at near_miss cells of the hypotheses table', async () => {
+dtest('the story drafts meet the One-sentence form and point at near_miss cells of the hypotheses table', async () => {
   const items = committed.stories.items;
   assert.equal(items.length, 6);
   const want = new Map(items.map((s) => [s.hyp_id, s]));
@@ -229,7 +233,7 @@ test('the story drafts meet the One-sentence form and point at near_miss cells o
   assert.ok(md.includes('drafts for the owner to sign or reject'));
 });
 
-test('chart datasets: title, units, source filter and code base; rows match columns; outcome classes add up; under 2 MB', () => {
+dtest('chart datasets: title, units, source filter and code base; rows match columns; outcome classes add up; under 2 MB', () => {
   let bytes = 0;
   for (const d of built.datasets) {
     const path = join(SITE_DATA_DIR, `${d.id}.json`);
@@ -252,7 +256,7 @@ test('chart datasets: title, units, source filter and code base; rows match colu
   for (const d of ['outcomes', 'rc_histogram', 'sold_per_1m', 'delta_salr', 'recall_ask']) assert.ok(built.datasets.find((x) => x.id === d)!.columns.includes('ask'), `${d} has an ask column`);
 });
 
-test('spec §14 constraints are stated on the page', () => {
+dtest('spec §14 constraints are stated on the page', () => {
   for (const q of [`master \`${MASTER}\``, `Carry \`${CARRY}\``, 'de-levered, not restored', 'mid-window partial recall is rolled back', 'not a borrow limit', 'planned change that is not built',
     'Never say the spread cannot go negative', 'no bond pays', 'No DEX return leg', 'scenarios, not probabilities', '1–5% on the recall conversion', 'CuratorVault`, its DeploymentVault']) {
     assert.ok(md.includes(q), q);
@@ -296,7 +300,7 @@ test('audit 4: E1 conclusions are conditional where the evidence is, and prices 
   assert.match(e1g[1]![4]!, /none on the 3 still armed/);
 });
 
-test('audit 4: E4 claims state the mechanism the rows show, with the worst side and the dollars beside each headline', async () => {
+dtest('audit 4: E4 claims state the mechanism the rows show, with the worst side and the dollars beside each headline', async () => {
   const c = (id: string) => committed.claims.find((x) => x.id === id)!;
   // E4-1: the lag from the first block with HF (before interest) < 1 to the first Liquidate, recomputed from the raw tables
   const liq = loadChainTable('e4', 'liquidations');
@@ -364,7 +368,7 @@ function toBUnlabeled(j: Conclusions): string[] {
   return bad;
 }
 
-test('0.2.3: every to-B figure is labeled the owner\'s direction, not built; OQ-18 (a) and (b) stay open', () => {
+dtest('0.2.3: every to-B figure is labeled the owner\'s direction, not built; OQ-18 (a) and (b) stay open', () => {
   assert.deepEqual(toBUnlabeled(committed), []);
   for (const id of ['RA-1', 'RA-2', 'RA-3', 'RA-4']) {
     const c = committed.claims.find((x) => x.id === id)!;
@@ -382,7 +386,7 @@ test('0.2.3: every to-B figure is labeled the owner\'s direction, not built; OQ-
   assert.ok(toBUnlabeled(bad).some((w) => w.startsWith('RA-1.')));
 });
 
-test('0.2.3: the recall-ask claims recompute from the raw rows (each recall_to_B row paired with its baseline twin)', async () => {
+dtest('0.2.3: the recall-ask claims recompute from the raw rows (each recall_to_B row paired with its baseline twin)', async () => {
   const rl = createInterface({ input: createReadStream(join(DATA_DIR, 'replays.csv.gz')).pipe(createGunzip({ chunkSize: 1 << 20 })), crlfDelay: Infinity });
   let ix: Record<string, number> | null = null;
   const dims = ['mechanism', 'return_leg', 'event_id', 'cluster_id', 'collateral', 'venue_id', 'curator_vault_id', 'ltv', 'ltv_map', 'size_line', 'serve_rank', 'size_usd',
@@ -431,7 +435,7 @@ test('0.2.3: the recall-ask claims recompute from the raw rows (each recall_to_B
   assert.equal(committed.claims.find((c) => c.id === 'E4-2')!.numbers.calls!.value, curedB);
 });
 
-test('0.2.3: the recall-ask dataset carries both asks over the same call-replays, and the E3 to-B calls match the analysis', () => {
+dtest('0.2.3: the recall-ask dataset carries both asks over the same call-replays, and the E3 to-B calls match the analysis', () => {
   const d = built.datasets.find((x) => x.id === 'recall_ask')!;
   const c = (n: string): number => d.columns.indexOf(n);
   const ref = d.rows.filter((r) => r[c('event')] === 'EV-4' && r[c('window_class')] === 'all');
@@ -450,7 +454,7 @@ test('0.2.3: the recall-ask dataset carries both asks over the same call-replays
   assert.ok(e3m.q2.calls_to_b.some((x: any) => Math.abs(x.step15_target - ra3.ask!.value) < 1e-9));
 });
 
-test('audit 5: the small-position band, the to-cure legs and the worst-side splits recompute from the raw rows, and the text states them', async () => {
+dtest('audit 5: the small-position band, the to-cure legs and the worst-side splits recompute from the raw rows, and the text states them', async () => {
   // one pass: EV-4 / EV-4s membrane rows, 1x, back, TM-unbound, one row per engine run (MR-CODE or MR-CARRY ov0), feasible, called
   const rl = createInterface({ input: createReadStream(join(DATA_DIR, 'replays.csv.gz')).pipe(createGunzip({ chunkSize: 1 << 20 })), crlfDelay: Infinity });
   let ix: Record<string, number> | null = null;

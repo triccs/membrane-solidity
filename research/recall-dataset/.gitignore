@@ -3,3 +3,8 @@
 .cache/
 # temp files of interrupted atomic writes (src/sources/chainStore.ts, rpc.ts cache)
 *.tmp
+
+# generated bulk tables: npm run build regenerates them byte for byte from committed inputs; MANIFEST.json records
+# their size and sha256 (owner decision 2026-10-05: do not commit them)
+data/replays.csv.gz
+data/hypotheses.csv.gz
