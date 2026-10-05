@@ -218,7 +218,7 @@ test('the committed release: MANIFEST says raw, and every committed census_compa
   const m = JSON.parse(readFileSync(join(DATA, 'MANIFEST.json'), 'utf8')) as {
     release: string; stats: { e1: { replay_input_tier: string } }; validations: { e1_census_parity: { rowsEqual: number; excludedFlagFlips: number } };
   };
-  assert.equal(m.release, '0.2.2');
+  assert.equal(m.release, JSON.parse(readFileSync(join(DATA, '..', 'package.json'), 'utf8')).version);
   assert.equal(m.stats.e1.replay_input_tier, 'raw');
   assert.equal(m.validations.e1_census_parity.rowsEqual, 2_350);
   assert.equal(m.validations.e1_census_parity.excludedFlagFlips, 0);

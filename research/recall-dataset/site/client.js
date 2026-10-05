@@ -10,6 +10,27 @@ const SVGNS = 'http://www.w3.org/2000/svg';
 const MINUS = '−';
 
 // ---------------------------------------------------------------------------------------------------------------
+// the recall ask the charts show: master's full-debt ask (today) or the to-B ask (owner direction 2026-10-05, OQ-18;
+// not built). The choice is a per-viewer convenience: remembered in localStorage when it is available, never required.
+// ---------------------------------------------------------------------------------------------------------------
+
+const ASK_KEY = 'recall-coverage:ask';
+let ASK = 'full_debt';
+try { const v = window.localStorage.getItem(ASK_KEY); if (v === 'full_debt' || v === 'to_B') ASK = v; } catch (e) { /* storage unavailable: default */ }
+const askListeners = [];
+function onAsk(f) { askListeners.push(f); }
+function setAsk(a, remember) {
+  if (a !== 'full_debt' && a !== 'to_B') return;
+  ASK = a;
+  for (const el of document.querySelectorAll('input[name="recall-ask"]')) el.checked = el.value === a;
+  for (const el of document.querySelectorAll('[data-ask]')) el.hidden = el.getAttribute('data-ask') !== a;
+  document.documentElement.setAttribute('data-recall-ask', a);
+  if (remember) { try { window.localStorage.setItem(ASK_KEY, a); } catch (e) { /* storage unavailable */ } }
+  for (const f of askListeners) { try { f(a); } catch (e) { console.error('recall-coverage: ask listener failed', e); } }
+}
+const askLabel = (a) => (a === 'to_B' ? 'to-B ask (owner direction, not built)' : 'full-debt ask (master today)');
+
+// ---------------------------------------------------------------------------------------------------------------
 // helpers
 // ---------------------------------------------------------------------------------------------------------------
 
@@ -136,8 +157,10 @@ document.addEventListener('scroll', () => {
 /**
  * groups: [{label, rows: [{label, n, empty, parts: [{key, count}], extra: [{l, v}]}]}]; classes: [{key, label, color, hatch}]
  */
-function stackedRows(host, groups, classes, unit) {
+function stackedRows(host, groups, classes, unit, valueText) {
   const byKey = Object.fromEntries(classes.map((c) => [c.key, c]));
+  const vt = valueText ?? ((count, n) => `${int(count)} of ${int(n)} (${pct(count / n, 1)})`);
+  const vs = valueText ?? ((count, n) => `${int(count)} (${pct(count / n, 1)})`);
   const wrap = h('div', { class: 'bars' });
   for (const g of groups) {
     const gEl = h('div', { class: 'bar-group' }, h('div', { class: 'gl' }, g.label));
@@ -148,19 +171,19 @@ function stackedRows(host, groups, classes, unit) {
       for (const p of parts) {
         const c = byKey[p.key];
         const seg = h('div', { class: c.hatch ? 'seg hatch' : 'seg', style: `flex:${p.count} 1 0px;min-width:3px;${c.hatch ? '' : `background:${c.color}`}` });
-        const rows = [{ v: `${int(p.count)} of ${int(r.n)} (${pct(p.count / r.n, 1)})`, l: c.label, color: c.color }];
+        const rows = [{ v: vt(p.count, r.n), l: c.label, color: c.color }];
         for (const e of r.extra ?? []) rows.push({ v: e.v, l: e.l });
         const show = (ev) => showTip(ev.clientX, ev.clientY, `${g.label} · ${r.label}`, rows);
         seg.addEventListener('pointermove', show);
         seg.addEventListener('pointerleave', hideTip);
         track.append(seg);
       }
-      const summary = parts.map((p) => `${byKey[p.key].label} ${int(p.count)}`).join(', ');
-      const row = h('div', { class: 'bar-row', tabindex: '0', 'aria-label': `${g.label}, ${r.label}: ${r.n > 0 ? `${int(r.n)} ${unit}; ${summary}` : (r.empty ?? 'none')}` },
-        h('div', { class: 'bl' }, r.label), track, h('div', { class: 'bv' }, r.n > 0 ? `n = ${int(r.n)}` : ''));
+      const summary = parts.map((p) => `${byKey[p.key].label} ${valueText ? vs(p.count, r.n) : int(p.count)}`).join(', ');
+      const row = h('div', { class: 'bar-row', tabindex: '0', 'aria-label': `${g.label}, ${r.label}: ${r.n > 0 ? `${valueText ? usd(r.n) : int(r.n)} ${unit}; ${summary}` : (r.empty ?? 'none')}` },
+        h('div', { class: 'bl' }, r.label), track, h('div', { class: 'bv' }, r.n > 0 ? (r.nText ?? `n = ${int(r.n)}`) : ''));
       row.addEventListener('focus', () => {
         if (!(r.n > 0)) return;
-        tipAtElement(track, `${g.label} · ${r.label}`, [...parts.map((p) => ({ v: `${int(p.count)} (${pct(p.count / r.n, 1)})`, l: byKey[p.key].label, color: byKey[p.key].color })), ...(r.extra ?? []).map((e) => ({ v: e.v, l: e.l }))]);
+        tipAtElement(track, `${g.label} · ${r.label}`, [...parts.map((p) => ({ v: vs(p.count, r.n), l: byKey[p.key].label, color: byKey[p.key].color })), ...(r.extra ?? []).map((e) => ({ v: e.v, l: e.l }))]);
       });
       row.addEventListener('blur', hideTip);
       gEl.append(row);
@@ -182,7 +205,7 @@ function drawOutcomes() {
   const D = DATA.outcomes;
   const sel = document.getElementById('outcomes-oracle');
   const render = () => {
-    const groups = D.groups[sel.value];
+    const groups = D.groups[ASK][sel.value];
     stackedRows(host, groups.map((g) => ({
       label: g.label,
       rows: g.rows.map((r) => ({ label: r.label, n: r.calls, empty: `no call in ${int(r.replays)} replays`, parts: D.classes.map((c) => ({ key: c.key, count: r[c.key] })),
@@ -193,8 +216,11 @@ function drawOutcomes() {
       ...D.classes.map((c) => h('td', { class: 'n' }, int(r[c.key]))), h('td', { class: 'n' }, usd(r.x_usd)), h('td', { class: 'n' }, usd(r.fees_usd))))));
     const cap = document.getElementById('outcomes-oracle-name');
     if (cap) cap.textContent = sel.options[sel.selectedIndex].text;
+    const capA = document.getElementById('outcomes-ask-name');
+    if (capA) capA.textContent = askLabel(ASK);
   };
   sel.addEventListener('change', render);
+  onAsk(render);
   legend(document.querySelector('[data-legend="outcomes"]'), D.classes);
   render();
 }
@@ -204,8 +230,10 @@ function drawRc() {
   const host = document.querySelector('[data-chart="rc"]');
   if (!host) return;
   const D = DATA.rc;
-  stackedRows(host, D.groups.map((g) => ({ label: g.label, rows: g.rows.map((r) => ({ label: r.label, n: r.n, parts: D.classes.map((c) => ({ key: c.key, count: r[c.key] })) })) })), D.classes, 'call-replays');
+  const render = () => stackedRows(host, D.groups[ASK].map((g) => ({ label: g.label, rows: g.rows.map((r) => ({ label: r.label, n: r.n, parts: D.classes.map((c) => ({ key: c.key, count: r[c.key] })) })) })), D.classes, 'call-replays');
   legend(document.querySelector('[data-legend="rc"]'), D.classes);
+  render();
+  onAsk(render);
 }
 
 // ---- sold and cost per $1M ----------------------------------------------------------------------------------------
@@ -214,11 +242,12 @@ function drawSold() {
   if (!host) return;
   const D = DATA.sold;
   const panel = (key, title) => {
-    const max = Math.max(...D.rows.map((r) => r[key]));
+    const rowsNow = D.rows.filter((r) => r.ask === 'both' || r.ask === ASK);
+    const max = Math.max(...rowsNow.map((r) => r[key]));
     const box = h('div', { class: 'bars' }, h('div', { class: 'panel-title' }, title));
     let lastEvent = null;
     let gEl = null;
-    for (const r of D.rows) {
+    for (const r of rowsNow) {
       if (r.event !== lastEvent) { gEl = h('div', { class: 'bar-group' }, h('div', { class: 'gl' }, r.eventLabel)); box.append(gEl); lastEvent = r.event; }
       const color = r.kind === 'membrane' ? 'var(--c-recall)' : 'var(--c-incumbent)';
       const v = r[key];
@@ -237,12 +266,16 @@ function drawSold() {
     }
     return box;
   };
-  host.replaceChildren(h('div', { class: 'two' }, panel('sold', 'Collateral sold or seized'), panel('cost', 'Cost to the borrower')));
-  legend(document.querySelector('[data-legend="sold"]'), [
-    { color: 'var(--c-incumbent)', label: 'Incumbent (Aave or Morpho)' },
-    { color: 'var(--c-recall)', label: 'Membrane counterpart (master 32056e97)' },
-    { hatch: true, label: 'Census mechanism (reference)' },
-  ]);
+  const render = () => {
+    host.replaceChildren(h('div', { class: 'two' }, panel('sold', 'Collateral sold or seized'), panel('cost', 'Cost to the borrower')));
+    legend(document.querySelector('[data-legend="sold"]'), [
+      { color: 'var(--c-incumbent)', label: 'Incumbent (Aave or Morpho)' },
+      { color: 'var(--c-recall)', label: ASK === 'to_B' ? 'Membrane counterpart, to-B ask (master 32056e97 liquidation; owner direction, not built)' : 'Membrane counterpart (master 32056e97, full-debt ask)' },
+      { hatch: true, label: 'Census mechanism (reference)' },
+    ]);
+  };
+  render();
+  onAsk(render);
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -257,14 +290,16 @@ function responsive(host, draw) {
   };
   if ('ResizeObserver' in window) new ResizeObserver(run).observe(host);
   run();
+  // redraw at the current width (a data change, such as the recall ask)
+  return () => { const w = Math.round(host.clientWidth); if (w > 0) { lastW = w; draw(w); } };
 }
 
 /** ΔSALR: one panel per event; median dot, IQR bar, p10–p90 whisker; zero line. */
 function drawDsalr() {
   const host = document.querySelector('[data-chart="dsalr"]');
   if (!host) return;
-  const D = DATA.dsalr;
-  responsive(host, (W) => {
+  const redraw = responsive(host, (W) => {
+    const D = DATA.dsalr[ASK];
     host.replaceChildren();
     const narrow = W < 520;
     const labelW = narrow ? 0 : 220;
@@ -304,6 +339,7 @@ function drawDsalr() {
       host.append(svg);
     }
   });
+  onAsk(redraw);
 }
 
 /**
@@ -311,7 +347,7 @@ function drawDsalr() {
  * spec: {x: {min, max, ticks, fmt, tipFmt}, snap: [x], panels: [{title, h, y: {min, max, ticks, fmt}, layers: [...]}], tip: (x) => {title, rows}}
  */
 function tsChart(host, spec) {
-  responsive(host, (W) => {
+  return responsive(host, (W) => {
     host.replaceChildren();
     const L = 58, R = W - 14;
     const X = (v) => L + ((v - spec.x.min) / (spec.x.max - spec.x.min)) * (R - L);
@@ -373,7 +409,7 @@ function tsChart(host, spec) {
         } else if (l.type === 'rug') {
           for (const px of l.xs) s('line', { x1: X(px), x2: X(px), y1: b - 10, y2: b, style: `stroke:${l.color};stroke-width:2` }, svg);
         } else if (l.type === 'hline') {
-          s('line', { x1: L, x2: R, y1: Y(l.y), y2: Y(l.y), style: `stroke:${l.color};stroke-width:1` }, svg);
+          s('line', { x1: L, x2: R, y1: Y(l.y), y2: Y(l.y), style: `stroke:${l.color};stroke-width:${l.dashed ? 1.5 : 1}${l.dashed ? ';stroke-dasharray:5 3' : ''}` }, svg);
           if (l.label) s('text', { x: W < 520 ? L + 4 : R, y: Y(l.y) - 5, 'text-anchor': W < 520 ? 'start' : 'end', class: 't-ink2 halo', text: l.label }, svg);
         } else if (l.type === 'vline') {
           s('line', { x1: X(l.x), x2: X(l.x), y1: t, y2: b, style: `stroke:${l.color};stroke-width:1` }, svg);
@@ -441,8 +477,10 @@ function drawE4() {
   const D = DATA.e4;
   const oracle = D.rows.map((r) => [r[0], r[1]]);
   const walk = D.rows.filter((r) => r[2] !== null).map((r) => [r[0], r[2]]);
-  const asks = D.asks.map((r) => [r[0], r[3]]);
-  const askAt = new Map(D.asks.map((r) => [r[0], r]));
+  // the asks of the recall ask the switch selects (read at each draw)
+  let asks = []; let askAt = new Map();
+  const pickAsks = () => { asks = D.asks[ASK].map((r) => [r[0], r[3]]); askAt = new Map(D.asks[ASK].map((r) => [r[0], r])); };
+  pickAsks();
   const liqX = D.liquidations.map((r) => r[1]);
   const fmtT = (v) => `${Math.round(v / 60)}m`;
   const pxLo = Math.min(...oracle.map((p) => p[1])), pxHi = Math.max(...oracle.map((p) => p[1]));
@@ -450,8 +488,8 @@ function drawE4() {
   const xTicks = [];
   for (let t = 0; t <= D.xmax; t += 600) xTicks.push(t);
   const low = oracle.reduce((a, p) => (p[1] < a[1] ? p : a), oracle[0]);
-  tsChart(host, {
-    label: 'E4: the PT market oracle and bbqUSDC withdraw-queue liquidity against the summed recall asks, first hour after t0',
+  const spec = {
+    label: 'E4: the PT market oracle and bbqUSDC withdraw-queue liquidity against the summed recall committed (E + Transmuter fee), first hour after t0',
     x: { min: 0, max: D.xmax, ticks: xTicks, fmt: (v) => (v === 0 ? 't0' : `+${fmtT(v)}`) },
     snap: oracle.map((p) => p[0]),
     panels: [
@@ -462,7 +500,7 @@ function drawE4() {
           { type: 'rug', xs: liqX, color: 'var(--c-sale)' },
           { type: 'dot', x: low[0], y: low[1], color: 'var(--c-context)', label: `low ${spct(low[1] / oracle[0][1] - 1)} at +${fmtT(low[0])}`, dy: 18 },
         ] },
-      { title: 'USD: bbqUSDC withdraw-queue liquidity (line) and the summed 1x recall ask in each tick (blue columns)', short: 'bbqUSDC liquidity and recall asks, USD', h: 170,
+      { title: 'USD: bbqUSDC withdraw-queue liquidity (line) and the 1x recall committed in each tick, E + Transmuter fee, summed (blue columns; a rolled-back recall counts $0)', short: 'bbqUSDC liquidity and recall committed, USD', h: 170,
         y: { ...niceDomain(0, D.ymax, 4), fmt: axisUsd },
         layers: [
           { type: 'step', pts: walk, color: 'var(--c-context)', width: 2 },
@@ -474,17 +512,21 @@ function drawE4() {
       const w = stepAt(walk, x);
       if (w !== null) rows.push({ v: usd(w), l: 'bbqUSDC queue liquidity', color: 'var(--c-context)', kind: 'line' });
       const a = askAt.get(x);
-      if (a) rows.push({ v: usd(a[3]), l: `recall asked in this tick (${a[1]} call-replays, largest ${usd(a[2])})`, color: 'var(--c-recall)' });
+      if (a) rows.push({ v: usd(a[3]), l: `recall committed in this tick (E + Transmuter fee), ${askLabel(ASK)} (${a[1]} call-replays, largest ${usd(a[2])})`, color: 'var(--c-recall)' });
       const lq = D.liquidations.filter((r) => r[1] === x);
       if (lq.length) rows.push({ v: usd(lq.reduce((q, r) => q + r[3], 0)), l: `Morpho repaid in ${lq.length} Liquidate log${lq.length > 1 ? 's' : ''}`, color: 'var(--c-sale)' });
       return { title: `t0 + ${int(x)} s (block ${int(D.block0 + Math.round(x / 12))})`, rows };
     },
-  });
-  legend(document.querySelector('[data-legend="e4ts"]'), [
+  };
+  const askPanel = spec.panels[1];
+  const lg = () => legend(document.querySelector('[data-legend="e4ts"]'), [
     { color: 'var(--c-context)', kind: 'line', label: 'Oracle price; bbqUSDC queue liquidity' },
-    { color: 'var(--c-recall)', label: 'Summed recall ask per tick (base case)' },
+    { color: 'var(--c-recall)', label: `Summed recall committed per tick (E + Transmuter fee), ${askLabel(ASK)}` },
     { color: 'var(--c-sale)', label: 'Morpho Liquidate log' },
   ]);
+  const redraw = tsChart(host, spec);
+  lg();
+  onAsk(() => { pickAsks(); askPanel.layers[1].pts = asks; lg(); redraw(); });
 }
 
 function drawE3() {
@@ -521,7 +563,7 @@ function drawE3() {
       const rows = [{ v: usd(r[1]), l: 'lowest available liquidity in the hour', color: 'var(--c-context)', kind: 'line' }, { v: pct(r[2], 2), l: 'highest utilization in the hour' },
         { v: pct(r[3], 2), l: 'borrow APR at the hour\'s last change' }];
       if (r[4] !== null) rows.push({ v: `$${r[4].toFixed(6)}`, l: 'USDe TWAP' });
-      for (const c of D.calls) if (c.ts >= x && c.ts < x + 3600) rows.push({ v: `R_cure ${usdc(c.r_cure)}`, l: `Membrane call, counterpart ${c.member}; cured`, color: 'var(--c-recall)' });
+      for (const c of D.calls) if (c.ts >= x && c.ts < x + 3600) rows.push({ v: `R_cure ${usdc(c.r_cure)}`, l: `Membrane call, counterpart ${c.member}; ${askLabel(ASK)} asked ${usdc(c.ask[ASK])}, delivered ${usdc(c.delivered[ASK])}; cured`, color: 'var(--c-recall)' });
       return { title: `${isoMin(x)} (hour start)`, rows };
     },
   });
@@ -532,19 +574,37 @@ function drawE3() {
   ]);
 }
 
+/** The recall ask, paired: where the deployed principal goes under each ask, per slice (always both asks). */
+function drawRecallAsk() {
+  const host = document.querySelector('[data-chart="recall-ask"]');
+  if (!host) return;
+  const D = DATA.recallAsk;
+  stackedRows(host, D.groups.map((g) => ({
+    label: g.label,
+    rows: g.rows.map((r) => ({
+      label: r.label, n: r.p, nText: `P ${usd(r.p)}`,
+      parts: D.parts.map((c) => ({ key: c.key, count: r.parts[c.key] })),
+      extra: [{ v: `${int(r.cured)} of ${int(r.n)}`, l: 'call-replays cured' }, { v: usd(r.x), l: 'collateral sold (X)' }, { v: usd(r.fees), l: 'fees from collateral' },
+        { v: r.landing === null ? 'n/a' : r.landing.toFixed(4), l: 'landing LTV, median' }, { v: int(r.calls), l: 'keeper calls' }],
+    })),
+  })), D.parts, 'of deployed principal', (count, n) => `${usd(count)} (${pct(count / n, 1)} of P)`);
+  legend(document.querySelector('[data-legend="recall-ask"]'), D.parts);
+}
+
 function drawE3Block() {
   const host = document.querySelector('[data-chart="e3block"]');
   if (!host) return;
   const D = DATA.e3block;
   const pts = D.path.map((r) => [r.dt, r.vub]);
-  const max = Math.max(...pts.map((p) => p[1]), D.request);
+  const max = Math.max(...pts.map((p) => p[1]), D.request, D.requestToB);
   tsChart(host, {
     label: 'Aave Core USDC available liquidity at the end of each block around the in-lock Membrane call',
     x: { min: pts[0][0], max: pts[pts.length - 1][0], ticks: niceTicks(pts[0][0], pts[pts.length - 1][0], 6), fmt: (v) => (v === 0 ? 'call' : `${v > 0 ? '+' : MINUS}${Math.abs(v)}s`) },
     snap: pts.map((p) => p[0]),
     panels: [{ title: 'Core USDC available at the block end (USD)', short: 'Available at block end, USD', h: 170, y: { ...niceDomain(0, max, 4), fmt: axisUsd },
       layers: [
-        { type: 'hline', y: D.request, color: 'var(--c-recall)', label: `the vault's venue request ${usdc(D.request)}` },
+        { type: 'hline', y: D.request, color: 'var(--c-recall)', label: `full-debt venue request ${usdc(D.request)}` },
+        { type: 'hline', y: D.requestToB, color: 'var(--c-both)', label: `to-B venue request (not built) ${usdc(D.requestToB)}`, dashed: true },
         { type: 'step', pts, color: 'var(--c-context)', width: 2, fill: 'var(--c-context)' },
         { type: 'vline', x: 0, color: 'var(--c-recall)', label: 'call block', dy: 14 },
       ] }],
@@ -582,7 +642,7 @@ function pill(outcome) {
 }
 
 const F = {};
-for (const id of ['preset', 'collateral', 'ltv', 'class', 'm', 'leg', 'venue', 'kfirst', 'tm', 'deployed']) F[id] = document.getElementById(`est-${id}`);
+for (const id of ['preset', 'collateral', 'ltv', 'class', 'm', 'leg', 'venue', 'kfirst', 'tm', 'deployed', 'ask']) F[id] = document.getElementById(`est-${id}`);
 let exact = {};
 
 function fillFromPreset(p) {
@@ -623,6 +683,7 @@ function readInput(p) {
     returnLeg: F.leg.value,
     transmuter: F.tm.value,
     keeper: { kFirstS: num(F.kfirst, 'First keeper call delay') },
+    askSizing: F.ask ? F.ask.value : 'full_debt',
   };
   if (F.deployed.value.trim() !== '') input.deployedUsd = num(F.deployed, 'Deployed principal');
   if (F.venue.value === 'frozen') input.venue = { liquidUsd: 0, series: undefined, atBreachUsd: undefined, atExpiryUsd: undefined, probeExcessUsd: 0 };
@@ -684,7 +745,7 @@ function incTable(out) {
 }
 
 function cfTable(out) {
-  const names = { noRecall: 'No recall (P = 0)', zeroVenue: 'External venue pays $0', otherLeg: out.input.returnLeg === 'master' ? 'Carry return leg instead' : 'Master return leg instead', feeFree: 'Fee legs at 0 (after a lock)' };
+  const names = { noRecall: 'No recall (P = 0)', zeroVenue: 'External venue pays $0', otherLeg: out.input.returnLeg === 'master' ? 'Carry return leg instead' : 'Master return leg instead', feeFree: 'Fee legs at 0 (after a lock)', fullDebtAsk: 'Master\'s full-debt ask instead (today)' };
   const ent = Object.entries(out.counterfactuals ?? {});
   if (!ent.length) return h('p', { class: 'small muted' }, 'No counterfactuals: the position never called, or it had no recall to remove.');
   return h('div', { class: 'scroll' }, h('table', {}, h('caption', {}, 'The same run with one input changed.'),
@@ -713,11 +774,12 @@ function runEstimate() {
   const live = document.getElementById('est-live');
   if (live) {
     const sm = res.membrane.summary;
-    live.textContent = `${OUTCOME[sm.outcome]?.label ?? sm.outcome}. E recalled ${usd(sm.recalledUsd)}, X sold ${usd(sm.exposedUsd)}, fees from collateral ${usd(sm.fees.fromCollateralUsd)}; code base ${res.codeBase}.`;
+    live.textContent = `${OUTCOME[sm.outcome]?.label ?? sm.outcome}. E recalled ${usd(sm.recalledUsd)}, X sold ${usd(sm.exposedUsd)}, fees from collateral ${usd(sm.fees.fromCollateralUsd)}; recall ask ${res.input.askSizing}; code base ${res.codeBase}.`;
   }
   const m = res.membrane.summary;
   const anchor = res.input.clock.anchorTs;
-  const head = h('div', { class: 'est-head' }, pill(m.outcome), h('span', { class: 'base' }, `Code base: ${res.codeBase}`), p.hypothetical ? h('span', { class: 'hyp' }, 'HYPOTHETICAL PRESET') : '');
+  const askTag = res.input.askSizing === 'full_debt' ? '' : h('span', { class: 'hyp' }, res.input.askSizing === 'to_B' ? 'TO-B ASK · OWNER DIRECTION, NOT BUILT' : 'TO-CURE ASK · COUNTERFACTUAL, NOT BUILT');
+  const head = h('div', { class: 'est-head' }, pill(m.outcome), h('span', { class: 'base' }, `Code base: ${res.codeBase}`), askTag, p.hypothetical ? h('span', { class: 'hyp' }, 'HYPOTHETICAL PRESET') : '');
   const stats = h('dl', { class: 'stats' },
     stat('Start', `L0 ${ltv(res.input.ltv0)}`, `C ${usd(res.input.collateralUsd)}, D ${usd(res.input.debtUsd)}; M ${ltv(res.input.M)}, B ${ltv(res.input.B)}`),
     (() => {
@@ -733,7 +795,8 @@ function runEstimate() {
     stat('RC = E/(E + X)', m.rc === null ? 'n/a' : m.rc.toFixed(4), m.rc === null ? 'no recall or sale committed' : ''),
     stat('Fees from collateral', usd(m.fees.fromCollateralUsd), `keeper ${usd(m.fees.keeperRampUsd)}, stipend ${usd(m.fees.stipendUsd)}, protocol ${usd(m.fees.protocolUsd)}`),
     stat('Transmuter fee', usd(m.fees.transmuterUsd), res.input.returnLeg === 'carry' ? 'carry: 0 on the recall conversion' : 'master: 1–5% on the recall conversion'),
-    stat('Landing LTV', ltv(m.landingLtv), m.cured ? 'de-levered, not restored' : ''),
+    // the sub-label reads what the curing call delivered (RecallEstimator.landingLabel), not the ask alone
+    stat('Landing LTV', ltv(m.landingLtv), RE.landingLabel(res)),
     stat('Bad debt', usd(m.badDebtUsd), m.cdtStrandedUsd > 0 ? `DV CDT stranded ${usd(m.cdtStrandedUsd)}` : ''),
   );
   const why = h('ol', { class: 'whysteps' }, ...res.why.map((w) => h('li', {}, w)));
@@ -759,7 +822,9 @@ function initEstimator() {
   let timer = 0;
   const rerun = () => { clearTimeout(timer); timer = setTimeout(runEstimate, 120); };
   F.preset.addEventListener('change', () => { fillFromPreset(PRESETS.find((p) => p.id === F.preset.value)); runEstimate(); });
-  for (const id of ['collateral', 'ltv', 'class', 'm', 'leg', 'venue', 'kfirst', 'tm', 'deployed']) F[id].addEventListener(F[id].tagName === 'SELECT' ? 'change' : 'input', rerun);
+  for (const id of ['collateral', 'ltv', 'class', 'm', 'leg', 'venue', 'kfirst', 'tm', 'deployed', 'ask']) if (F[id]) F[id].addEventListener(F[id].tagName === 'SELECT' ? 'change' : 'input', rerun);
+  // the page's Recall ask switch sets the estimator's ask too (the estimator alone also offers to_cure)
+  if (F.ask) { F.ask.value = ASK; onAsk((a) => { F.ask.value = a; runEstimate(); }); }
   F.class.addEventListener('change', () => { F.m.value = String(RE.WINDOW_CLASSES[F.class.value].defaultM); });
   document.getElementById('est-reset').addEventListener('click', () => { fillFromPreset(PRESETS.find((p) => p.id === F.preset.value)); runEstimate(); });
   document.getElementById('est-form').addEventListener('submit', (ev) => { ev.preventDefault(); runEstimate(); });
@@ -769,6 +834,12 @@ function initEstimator() {
 // ---------------------------------------------------------------------------------------------------------------
 // page controls
 // ---------------------------------------------------------------------------------------------------------------
+
+function initAsk() {
+  for (const el of document.querySelectorAll('input[name="recall-ask"]')) el.addEventListener('change', () => { if (el.checked) setAsk(el.value, true); });
+  // apply the remembered (or default) ask to every [data-ask] element and chart
+  setAsk(ASK, false);
+}
 
 function initToggles() {
   for (const b of document.querySelectorAll('[data-toggle-details]')) {
@@ -782,6 +853,6 @@ function initToggles() {
   }
 }
 
-for (const f of [drawOutcomes, drawRc, drawSold, drawDsalr, drawE4, drawE3, drawE3Block, initEstimator, initToggles]) {
+for (const f of [drawOutcomes, drawRc, drawSold, drawDsalr, drawRecallAsk, drawE4, drawE3, drawE3Block, initEstimator, initToggles, initAsk]) {
   try { f(); } catch (e) { console.error(`recall-coverage: ${f.name} failed`, e); }
 }

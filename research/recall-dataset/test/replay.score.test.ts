@@ -2,7 +2,7 @@
 // MR-DESIGN siblings with and without holding days, the verdict ladder, and the hypothesis rows on real E4 cells.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { aggregateCells, cellDimsOfRow, cellHypothesis, cleanStory, families, familyKey, materialNearMiss, siblingMaterial } from '../src/replay/score.ts';
+import { aggregateCells, cellDimsOfRow, cellHypothesis, cleanStory, families, familyKey, materialNearMiss, siblingMaterial, POLICY_STATUS_NOTE } from '../src/replay/score.ts';
 import type { CellAggregate } from '../src/replay/score.ts';
 import { cellKeyHash } from '../src/replay/rows.ts';
 import { E4_CLASS_POINTS } from '../src/replay/grid.ts';
@@ -83,4 +83,27 @@ test('real E4 cells: families group the rate siblings; hypothesis rows test each
     }
     if (a.replays > 0) assert.ok(a.salrBps.median !== null && a.calmGapBpsYr.median !== null && a.holdingDays !== null);
   }
+});
+
+test('recall_to_B cells (OQ-18 owner direction, not built) score with their own MR-DESIGN siblings and say what they are on every hypothesis row', () => {
+  const inputs = loadE4Inputs({ clusterFilter: (id) => id.includes('/USDC/') && id.includes('/d0-1pp/') });
+  const inc = incumbentRows(inputs);
+  const spec: CellSpec = { block: 't', event: 'EV-4', oracle: 'incumbent', cls: E4_CLASS_POINTS[1]!, ltvMap: 'same_buffer', leg: 'master',
+    policy: 'recall_to_B', size: { size: '1x', rank: 'only' }, fill: 'back', tm: 'TM-unbound', rates: RATE_VARIANTS.master, kFirst: [12], kExp: [3600] };
+  const out = runMembraneCells(inputs, inc, [{ ...spec, policy: 'baseline' }, spec]);
+  const aggs = aggregateCells(out.rows, out.delta);
+  const fams = families(aggs);
+  let n = 0;
+  for (const a of aggs.values()) {
+    if (a.first.policy_scenario !== 'recall_to_B') continue;
+    const fam = fams.get(a.family)!;
+    assert.equal(fam.length, 5, 'recall_to_B has its own MR-CODE + 4 MR-DESIGN siblings (the grid writes every rate for it)');
+    const h = cellHypothesis(a, fam, 1, 'e4');
+    assert.equal(h.rung, 7);
+    assert.equal(h.change, 'policy:recall_to_B');
+    assert.ok(h.notes.startsWith(POLICY_STATUS_NOTE.recall_to_B!), h.notes);
+    assert.match(h.notes, /owner direction 2026-10-05 \(OQ-18\), not built/);
+    n++;
+  }
+  assert.equal(n, 5);
 });

@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   E3_AAVE_USDC_VENUE, E3_END, E3_K_FIRST_S, E3_RELEASE_GRID, E3_START, E3_STEAK_VENUE, E3_UNDERLYING_TWAP_S, basketPath, basketRatio, e3CalmPoints,
-  e3IncumbentRows, e3Marks, e3OraclePathRows, e3RateDrift, expandE3Grid, isE3UsdFamily, legNavRatio, loadE3Inputs, runE3Cells, underlyingRatio,
+  e3IncumbentRows, e3Marks, e3OraclePathRows, e3PairingFamilyKey, e3RateDrift, expandE3Grid, isE3UsdFamily, legNavRatio, loadE3Inputs, runE3Cells, underlyingRatio,
 } from '../src/replay/e3.ts';
 import { twap } from '../src/replay/paths.ts';
 import { RATE_VARIANTS, variantKey } from '../src/replay/rates.ts';
@@ -99,4 +99,23 @@ test('E3 Membrane: membrane_core follows the pulled USDe TWAP (it can fall); SAL
   assert.equal(code.length, seed.length);
   for (let i = 0; i < code.length; i++) assert.ok(seed[i]!.salr_bps! < code[i]!.salr_bps!);
   assert.ok(e3RateDrift(inp) > 0 && e3RateDrift(inp) < 0.01);
+});
+
+test('E3 grid: baseline, recall_to_B (owner direction 2026-10-05, not built) and recall_to_cure in every block, every venue, leg, fill and rate', () => {
+  const cells = expandE3Grid(E3_RELEASE_GRID);
+  for (const b of E3_RELEASE_GRID) assert.deepEqual(b.policies, ['baseline', 'recall_to_B', 'recall_to_cure'], b.id);
+  const key = (c: (typeof cells)[number]): string => [c.cls.windowClass, c.cls.M, c.ltvMap, c.leg, c.venue, c.fill].join('|');
+  const base = cells.filter((c) => c.policy === 'baseline');
+  for (const pol of ['recall_to_B', 'recall_to_cure'] as const) {
+    const twins = new Map(cells.filter((c) => c.policy === pol).map((c) => [key(c), c]));
+    assert.equal(twins.size, base.length, pol);
+    for (const c of base) {
+      const t = twins.get(key(c))!;
+      assert.ok(t, `${pol} twin of ${key(c)}`);
+      assert.equal(t.rates.map(variantKey).join(), c.rates.map(variantKey).join());
+      assert.equal(e3PairingFamilyKey(t), e3PairingFamilyKey(c));
+    }
+  }
+  for (const v of ['aave_usdc', 'steakusdc'] as const) assert.ok(cells.some((c) => c.venue === v && c.policy === 'recall_to_B'));
+  assert.ok(cells.some((c) => c.leg === 'carry' && c.policy === 'recall_to_B'));
 });

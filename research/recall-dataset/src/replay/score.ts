@@ -224,6 +224,12 @@ export function materialTest(a: CellAggregate, family: readonly CellAggregate[])
     reason: pass ? 'Material passes in every MR-DESIGN sibling' : `Material fails (worst sibling margin ${worst.toFixed(1)} bps)` };
 }
 
+/** The status note a policy's hypothesis rows carry first (spec §14): what it is and that it is not built. */
+export const POLICY_STATUS_NOTE: Readonly<Partial<Record<ReplayRow['policy_scenario'], string>>> = {
+  recall_to_B: 'recall_to_B: owner direction 2026-10-05 (OQ-18), not built; the ask D − B·C, pre-fee, no dMin floor',
+  recall_to_cure: 'recall_to_cure: counterfactual lower bound, not built; the ask sized to land at M after the cure-lane fees',
+};
+
 /** Score one Membrane cell against the clean-story test. */
 export function cleanStory(a: CellAggregate, family: readonly CellAggregate[]): CleanStory {
   const real: TestResult = a.replays > 0 ? 'pass' : 'fail';
@@ -300,6 +306,9 @@ export function cellHypothesis(a: CellAggregate, fam: readonly CellAggregate[], 
     const s = cs.material.siblings.find((x) => x.cell_key === seed);
     notes = `unsigned: no owner-signed sentence. Candidate numbers (master/carry per return_leg, MR-DESIGN a-seed): ΔSALR ${s?.deltaMedian?.toFixed(0)} bps over ${r.event_id}, calm gap ${s?.gapMedian?.toFixed(0)} bps/yr, Material margin ${cs.material.marginBps?.toFixed(0)} bps (worst sibling); exposed slice median ${a.exposedUsd.median?.toFixed(0)} USD, fees median ${(a.feesUsd.median ?? 0).toFixed(0)} USD`;
   } else notes = `no story: ${cs.reason}`;
+  // spec §14: a recall_to_B row is the owner's direction (OQ-18), never today's Membrane behaviour; say so on every row.
+  const status = POLICY_STATUS_NOTE[r.policy_scenario];
+  if (status) notes = `${status}; ${notes}`;
   // Policy counterfactuals are rung-7 mechanism candidates (spec §8.2, §12); every other cell is a rung-0 replay.
   const counterfactual = r.policy_scenario !== 'baseline';
   return {

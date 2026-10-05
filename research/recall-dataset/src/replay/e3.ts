@@ -40,13 +40,15 @@ import { makeStepPath, twap, valueAt } from './paths.ts';
 import type { StepPath } from './paths.ts';
 import { ETHENA_FAMILY_RE, USD_YIELDING_BEYOND_SPEC } from '../sources/pull/e3/constants.ts';
 import type { AaveSeriesCheck, VenueSeries } from './liquidity.ts';
-import { CLASS_POINTS } from './grid.ts';
+import { CLASS_POINTS, RECALL_ASK_FAMILY, RECALL_TO_B, RECALL_TO_CURE } from './grid.ts';
 import type { ClassPoint, RateSet } from './grid.ts';
+import type { PolicyScenario } from '../schema.ts';
 import { ratesFor } from './grid.ts';
 import {
   CV_VARIANT, PROXY_SIDES_MIXED, canBreach, lineCoverage, membraneCounterpart, minPriceablePx, rowsForRun, runMembraneOnce,
 } from './membraneRun.ts';
-import type { Counterpart, Member, MembraneRun, RowsOut } from './membraneRun.ts';
+import type { Counterpart, Member, MembraneRun, PairedBy, RowDiag, RowsOut } from './membraneRun.ts';
+import { assertSameOutcome } from './membraneRun.ts';
 import { CARRY_BRIDGE_PROXY } from '../membrane/carryCoverage.ts';
 import { RATE_NOT_IN_ENGINE, incumbentSalrBps, scenarioIntegrals, variantKey } from './rates.ts';
 import type { AprStep, CalmPoint, RateVariant, ScenarioIntegrals } from './rates.ts';
@@ -457,35 +459,55 @@ export interface E3GridBlock {
   venues: readonly E3VenueKind[];
   fills: readonly FillBound[];
   rates: RateSet;
+  /** baseline and the recall-ask scenarios (grid.ts RECALL_ASK_FAMILY); omitted = baseline only. */
+  policies?: readonly PolicyScenario[];
 }
 
+/**
+ * E3 runs the recall ask in every block: baseline (master today: up to the whole debt), recall_to_B (the owner's
+ * direction of 2026-10-05, OQ-18, not built: up to D − B·C) and recall_to_cure (the lower bound). Every venue, leg, fill
+ * bound and rate scenario of the baseline grid; cheap, because most E3 counterparts never breach (no engine run).
+ */
+export const E3_POLICIES: readonly PolicyScenario[] = ['baseline', RECALL_TO_B, RECALL_TO_CURE];
+
 export const E3_RELEASE_GRID: readonly E3GridBlock[] = [
-  { id: 'e3_core', description: 'Aave Core USDC venue, every class/M point and LTV map, master and carry, every rate scenario, back',
-    classes: CLASS_POINTS, ltvMaps: ['same_ltv', 'same_buffer'], legs: ['master', 'carry'], venues: ['aave_usdc'], fills: ['back'], rates: 'all' },
-  { id: 'e3_venue_steakusdc', description: 'venue sensitivity: steakUSDC (largest MetaMorpho USDC vault), master, every rate scenario, back',
-    classes: CLASS_POINTS, ltvMaps: ['same_ltv', 'same_buffer'], legs: ['master'], venues: ['steakusdc'], fills: ['back'], rates: 'all' },
-  { id: 'e3_fill_bounds', description: 'the other §6.3 fill bounds on Aave Core USDC, master, every rate scenario',
-    classes: CLASS_POINTS, ltvMaps: ['same_ltv', 'same_buffer'], legs: ['master'], venues: ['aave_usdc'], fills: ['front', 'prorata'], rates: 'all' },
+  { id: 'e3_core', description: 'Aave Core USDC venue, every class/M point and LTV map, master and carry, every rate scenario, back; baseline, recall_to_B (owner direction 2026-10-05, not built), recall_to_cure',
+    classes: CLASS_POINTS, ltvMaps: ['same_ltv', 'same_buffer'], legs: ['master', 'carry'], venues: ['aave_usdc'], fills: ['back'], rates: 'all', policies: E3_POLICIES },
+  { id: 'e3_venue_steakusdc', description: 'venue sensitivity: steakUSDC (largest MetaMorpho USDC vault), master, every rate scenario, back; baseline, recall_to_B, recall_to_cure',
+    classes: CLASS_POINTS, ltvMaps: ['same_ltv', 'same_buffer'], legs: ['master'], venues: ['steakusdc'], fills: ['back'], rates: 'all', policies: E3_POLICIES },
+  { id: 'e3_fill_bounds', description: 'the other §6.3 fill bounds on Aave Core USDC, master, every rate scenario; baseline, recall_to_B, recall_to_cure',
+    classes: CLASS_POINTS, ltvMaps: ['same_ltv', 'same_buffer'], legs: ['master'], venues: ['aave_usdc'], fills: ['front', 'prorata'], rates: 'all', policies: E3_POLICIES },
 ];
 
-export interface E3CellSpec { block: string; cls: ClassPoint; ltvMap: 'same_ltv' | 'same_buffer'; leg: 'master' | 'carry'; venue: E3VenueKind; fill: FillBound; rates: readonly RateVariant[] }
+export interface E3CellSpec { block: string; cls: ClassPoint; ltvMap: 'same_ltv' | 'same_buffer'; leg: 'master' | 'carry'; venue: E3VenueKind; fill: FillBound; policy: PolicyScenario; rates: readonly RateVariant[] }
 
 export function expandE3Grid(blocks: readonly E3GridBlock[]): E3CellSpec[] {
   const out: E3CellSpec[] = [];
   const seen = new Set<string>();
   for (const b of blocks) for (const cls of b.classes) for (const ltvMap of b.ltvMaps) for (const leg of b.legs) for (const venue of b.venues)
-    for (const fill of b.fills) {
-      const k = [cls.windowClass, cls.M, ltvMap, leg, venue, fill].join('|');
+    for (const fill of b.fills) for (const policy of b.policies ?? ['baseline' as const]) {
+      if (!RECALL_ASK_FAMILY.has(policy)) throw new Error(`expandE3Grid: policy ${policy} is not an E3 policy`);
+      const k = [cls.windowClass, cls.M, ltvMap, leg, venue, fill, policy].join('|');
       if (seen.has(k)) continue;
       seen.add(k);
-      out.push({ block: b.id, cls, ltvMap, leg, venue, fill, rates: ratesFor(b.rates, leg) });
+      out.push({ block: b.id, cls, ltvMap, leg, venue, fill, policy, rates: ratesFor(b.rates, leg) });
     }
   return out;
 }
 
+/** The E3 bound-pairing family: every E3 policy is in RECALL_ASK_FAMILY, so the family is the spec without its policy. */
+export function e3PairingFamilyKey(c: E3CellSpec): string {
+  return [c.cls.windowClass, c.cls.M, c.ltvMap, c.leg, c.venue, c.fill].join('|');
+}
+
 export interface E3MembraneOutput {
   rows: ReplayRow[]; delta: Map<string, number>; labelCounts: Map<string, number>;
-  stats: { cells: number; replays: number; infeasibleRows: number; engineRuns: number; shortcutRuns: number; worstRuns: number; pairedGroups: number; mixedSideRows: number };
+  /** replay_id → the run's diagnostic (call rows only; RESULTS "Recall ask"). */
+  diag: Map<string, RowDiag>;
+  /** cell_key of every row (both sides) whose (spec, cluster) group is paired only by a recall-ask sibling (PairedBy 'sibling'). */
+  siblingPairedCells: Set<string>;
+  stats: { cells: number; replays: number; infeasibleRows: number; engineRuns: number; shortcutRuns: number; worstRuns: number; pairedGroups: number; mixedSideRows: number;
+    siblingPairedGroups: Record<string, number>; ownPairedGroups: Record<string, number> };
 }
 
 /** The membrane_core price path of one basket (start price 1 per basket unit). */
@@ -526,9 +548,11 @@ export function e3CalmPoints(inp: E3Inputs, s: E3Subject, venue: E3VenueKind): C
 }
 
 export function runE3Cells(inp: E3Inputs, inc: E3IncumbentOut, cells: readonly E3CellSpec[]): E3MembraneOutput {
-  const out: RowsOut = { rows: [], delta: new Map() };
+  const out: RowsOut = { rows: [], delta: new Map(), diag: new Map() };
   const labelCounts = new Map<string, number>();
-  const stats = { cells: 0, replays: 0, infeasibleRows: 0, engineRuns: 0, shortcutRuns: 0, worstRuns: 0, pairedGroups: 0, mixedSideRows: 0 };
+  const stats: E3MembraneOutput['stats'] = { cells: 0, replays: 0, infeasibleRows: 0, engineRuns: 0, shortcutRuns: 0, worstRuns: 0, pairedGroups: 0, mixedSideRows: 0,
+    siblingPairedGroups: {}, ownPairedGroups: {} };
+  const bump = (m: Record<string, number>, k: string): void => { m[k] = (m[k] ?? 0) + 1; };
   const add = (ls: Iterable<string>): void => { for (const l of new Set(ls)) labelCounts.set(l, (labelCounts.get(l) ?? 0) + 1); };
   const integralCache = new Map<string, ScenarioIntegrals>();
   const integralsFor = (venue: E3VenueKind) => (v: RateVariant): ScenarioIntegrals => {
@@ -554,83 +578,112 @@ export function runE3Cells(inp: E3Inputs, inc: E3IncumbentOut, cells: readonly E
     membersOf.set(s.row.cluster_id, a);
   }
   const cellSet = new Set<string>();
+  const siblingPairedCells = new Set<string>();
   const sale: SaleModel = constantSale(E3_SALE_DISCOUNT_PROXY);
   const saleWorst: SaleModel = constantSale(E3_SALE_DISCOUNT_WORST);
   const worstSeries = { aave_usdc: heldWorstSeries(inp.venueSeries.aave_usdc), steakusdc: heldWorstSeries(inp.venueSeries.steakusdc) };
+  // Pairing families (e3PairingFamilyKey): baseline, recall_to_B and recall_to_cure of the same cell share one bound
+  // decision per cluster, so their cell keys differ only in policy_scenario (spec §7.2; grid.ts RECALL_ASK_FAMILY).
+  const familyOrder: E3CellSpec[][] = [];
+  const familyBy = new Map<string, E3CellSpec[]>();
   for (const spec of cells) {
-    const venueId = E3_VENUE_ID[spec.venue];
-    const series = inp.venueSeries[spec.venue];
+    const k = e3PairingFamilyKey(spec);
+    let f = familyBy.get(k);
+    if (!f) { f = []; familyBy.set(k, f); familyOrder.push(f); }
+    f.push(spec);
+  }
+  interface Item { s: E3Subject; member: Member; path: PricePath; cp: Counterpart; cov: ReturnType<typeof lineCoverage>; best: MembraneRun | null; worst: MembraneRun | null; kf: number | null; ke: number | null }
+  for (const family of familyOrder) {
+    const spec0 = family[0]!;
+    const venueId = E3_VENUE_ID[spec0.venue];
+    const series = inp.venueSeries[spec0.venue];
     for (const [clusterId, members] of membersOf) {
-      const runSpec = { cls: spec.cls, ltvMap: spec.ltvMap, leg: spec.leg, policy: 'baseline' as const, size: SIZE_1X, fill: spec.fill, tm: 'TM-unbound' as const };
-      interface Item { s: E3Subject; member: Member; path: PricePath; cp: Counterpart; cov: ReturnType<typeof lineCoverage>; best: MembraneRun | null; worst: MembraneRun | null; kf: number | null; ke: number | null }
-      const items: Item[] = [];
-      let paired = false;
-      const runOne = (it: Item, side: 'best' | 'worst'): MembraneRun => runMembraneOnce(it.s.key, clusterId, it.cp, runSpec, it.kf!, it.ke!, null, {
-        path: it.path, px0: 1, coarseFromTs: inp.startTs, venueSeries: side === 'best' ? series : worstSeries[spec.venue], venueId,
-        sale: side === 'best' ? sale : saleWorst, probeExcess: spec.venue === 'aave_usdc' ? inp.b1Excess : undefined,
+      const groups = family.map((spec) => ({
+        spec, items: [] as Item[], own: false,
+        runSpec: { cls: spec.cls, ltvMap: spec.ltvMap, leg: spec.leg, policy: spec.policy, size: SIZE_1X, fill: spec.fill, tm: 'TM-unbound' as const },
+      }));
+      const runOne = (g: (typeof groups)[number], it: Item, side: 'best' | 'worst'): MembraneRun => runMembraneOnce(it.s.key, clusterId, it.cp, g.runSpec, it.kf!, it.ke!, null, {
+        path: it.path, px0: 1, coarseFromTs: inp.startTs, venueSeries: side === 'best' ? series : worstSeries[g.spec.venue], venueId,
+        sale: side === 'best' ? sale : saleWorst, probeExcess: g.spec.venue === 'aave_usdc' ? inp.b1Excess : undefined,
       });
-      for (const { s, m, path, calm } of members) {
-        const member: Member = { ...m, calm: calm[spec.venue] };
-        const cp = membraneCounterpart(member.lltvI, member.ltvI, member.equityUsd, spec.ltvMap, spec.cls.M);
-        const cov = lineCoverage(spec.leg, cp, SIZE_1X, null);
-        if (!cp.feasible) { items.push({ s, member, path, cp, cov, best: null, worst: null, kf: null, ke: null }); continue; }
-        const breach = canBreach(cp, spec.cls.M, 1, minPriceablePx(path));
-        for (const kf of E3_K_FIRST_S) for (const ke of E3_K_EXP_S) {
-          const it: Item = { s, member, path, cp, cov, best: null, worst: null, kf, ke };
-          if (breach) {
-            it.best = runOne(it, 'best');
-            stats.engineRuns++;
-            if (it.best.usedHeldLiquidity || it.best.saleRead) paired = true;
-          } else stats.shortcutRuns++;
-          items.push(it);
+      for (const g of groups) {
+        const spec = g.spec;
+        for (const { s, m, path, calm } of members) {
+          const member: Member = { ...m, calm: calm[spec.venue] };
+          const cp = membraneCounterpart(member.lltvI, member.ltvI, member.equityUsd, spec.ltvMap, spec.cls.M);
+          const cov = lineCoverage(spec.leg, cp, SIZE_1X, null);
+          if (!cp.feasible) { g.items.push({ s, member, path, cp, cov, best: null, worst: null, kf: null, ke: null }); continue; }
+          const breach = canBreach(cp, spec.cls.M, 1, minPriceablePx(path));
+          for (const kf of E3_K_FIRST_S) for (const ke of E3_K_EXP_S) {
+            const it: Item = { s, member, path, cp, cov, best: null, worst: null, kf, ke };
+            if (breach) {
+              it.best = runOne(g, it, 'best');
+              stats.engineRuns++;
+              if (it.best.usedHeldLiquidity || it.best.saleRead) g.own = true;
+            } else stats.shortcutRuns++;
+            g.items.push(it);
+          }
         }
       }
-      if (paired) {
-        stats.pairedGroups++;
-        for (const it of items) if (it.best) { it.worst = runOne(it, 'worst'); stats.worstRuns++; }
-      }
-      for (const it of items) {
-        const isUsdt = it.s.row.debt_asset !== 'USDC';
-        const ctx = {
-          event: 'EV-3' as const, oracle: 'membrane_core' as const, collateral: it.s.row.collateral, venueId, venueProxy: isUsdt,
-          curatorVaultId: syntheticVaultId(clusterId, venueId, CV_VARIANT), startTs: inp.startTs, endTs: inp.endTs,
-          integrals: integralsFor(spec.venue), y0: inp.y0[spec.venue],
-        };
-        const base = {
-          member: it.member, cp: it.cp, spec: runSpec, rates: spec.rates, pathProxy: it.path.proxy, venueProxy: series.proxy,
-          px0: 1, bond: it.cov.bond, bridge: it.cov.bridge, bridgeProxy: CARRY_BRIDGE_PROXY, ctx, out, kFirstS: it.kf, kExpS: it.ke,
-        };
-        const sides: { bound: 'none' | 'best' | 'worst'; run: MembraneRun | null }[] = paired
-          ? [{ bound: 'best', run: it.best }, { bound: 'worst', run: it.worst }] : [{ bound: 'none', run: it.best }];
-        const outside = it.s.basket.some((b) => USD_YIELDING_BEYOND_SPEC.includes(b.symbol));
-        for (const side of sides) {
-          const worst = side.bound === 'worst';
-          const b2 = out.rows.length;
-          const r = rowsForRun({
-            ...base, run: side.run, bound: side.bound, heldProxy: worst ? HELD_WORST_PROXY : HELD_PROXY,
-            saleProxies: [worst ? 'bound_worst' : 'bound_best'],
-          });
-          const n = out.rows.length - b2;
-          if (!it.cp.feasible) stats.infeasibleRows += n; else stats.replays += n;
-          if (r.mixedSides) stats.mixedSideRows += n;
-          for (const row of out.rows.slice(b2)) cellSet.add(row.cell_key);
-          if (worst) continue; // label counts: one per run of the best / none side
-          if (!it.cp.feasible) { add([`infeasible:${it.cp.reason}`, ...(outside ? [USD_YIELDING_OUTSIDE_SPEC_LIST] : [])]); continue; }
-          const ls = [`fill_rule:${spec.fill}`, RATE_NOT_IN_ENGINE, E3_USDE_TWAP_BASIS, VAULT_RATE_BASIS, `venue:${spec.venue}`];
-          if (it.s.basket.some((b) => b.symbol.startsWith('PT-'))) ls.push(PT_LINEAR_BASIS);
-          if (it.s.basket.some((b) => !usdeUnderlying(b.symbol))) ls.push('membrane_core_stable_underlying_at_1');
-          if (outside) ls.push(USD_YIELDING_OUTSIDE_SPEC_LIST);
-          if (isUsdt) ls.push('venue_substituted:usdt_debt_on_usdc_venue (B3)');
-          if (side.run) { ls.push(...side.run.labels); if (side.run.usedHeldLiquidity) ls.push(HELD_AFTER_LAST_ROW); if (side.run.saleRead) ls.push('sale:e3_constant_discount'); }
-          if (it.cp.aboveB) ls.push('ltv_above_B_feasible_on_master');
-          if (r.mixedSides) ls.push(PROXY_SIDES_MIXED);
-          add(ls);
+      const paired = groups.some((g) => g.own);
+      for (const g of groups) {
+        const spec = g.spec;
+        const runSpec = g.runSpec;
+        const items = g.items;
+        const pairedBy: PairedBy = paired ? (g.own ? 'own' : 'sibling') : null;
+        if (paired) {
+          stats.pairedGroups++;
+          bump(g.own ? stats.ownPairedGroups : stats.siblingPairedGroups, spec.policy);
+          for (const it of items) {
+            if (!it.best) continue;
+            it.worst = runOne(g, it, 'worst');
+            stats.worstRuns++;
+            if (!g.own) assertSameOutcome(it.best, it.worst, `E3 ${spec.policy} ${clusterId} ${it.s.key}`);
+          }
+        }
+        for (const it of items) {
+          const isUsdt = it.s.row.debt_asset !== 'USDC';
+          const ctx = {
+            event: 'EV-3' as const, oracle: 'membrane_core' as const, collateral: it.s.row.collateral, venueId, venueProxy: isUsdt,
+            curatorVaultId: syntheticVaultId(clusterId, venueId, CV_VARIANT), startTs: inp.startTs, endTs: inp.endTs,
+            integrals: integralsFor(spec.venue), y0: inp.y0[spec.venue],
+          };
+          const base = {
+            member: it.member, cp: it.cp, spec: runSpec, rates: spec.rates, pathProxy: it.path.proxy, venueProxy: series.proxy,
+            px0: 1, bond: it.cov.bond, bridge: it.cov.bridge, bridgeProxy: CARRY_BRIDGE_PROXY, ctx, out, kFirstS: it.kf, kExpS: it.ke,
+          };
+          const sides: { bound: 'none' | 'best' | 'worst'; run: MembraneRun | null }[] = paired
+            ? [{ bound: 'best', run: it.best }, { bound: 'worst', run: it.worst }] : [{ bound: 'none', run: it.best }];
+          const outside = it.s.basket.some((b) => USD_YIELDING_BEYOND_SPEC.includes(b.symbol));
+          for (const side of sides) {
+            const worst = side.bound === 'worst';
+            const b2 = out.rows.length;
+            const r = rowsForRun({
+              ...base, run: side.run, bound: side.bound, pairedBy, heldProxy: worst ? HELD_WORST_PROXY : HELD_PROXY,
+              saleProxies: [worst ? 'bound_worst' : 'bound_best'],
+            });
+            const n = out.rows.length - b2;
+            if (!it.cp.feasible) stats.infeasibleRows += n; else stats.replays += n;
+            if (r.mixedSides) stats.mixedSideRows += n;
+            for (const row of out.rows.slice(b2)) { cellSet.add(row.cell_key); if (pairedBy === 'sibling') siblingPairedCells.add(row.cell_key); }
+            if (worst) continue; // label counts: one per run of the best / none side
+            if (!it.cp.feasible) { add([`infeasible:${it.cp.reason}`, ...(outside ? [USD_YIELDING_OUTSIDE_SPEC_LIST] : [])]); continue; }
+            const ls = [`fill_rule:${spec.fill}`, RATE_NOT_IN_ENGINE, E3_USDE_TWAP_BASIS, VAULT_RATE_BASIS, `venue:${spec.venue}`];
+            if (it.s.basket.some((b) => b.symbol.startsWith('PT-'))) ls.push(PT_LINEAR_BASIS);
+            if (it.s.basket.some((b) => !usdeUnderlying(b.symbol))) ls.push('membrane_core_stable_underlying_at_1');
+            if (outside) ls.push(USD_YIELDING_OUTSIDE_SPEC_LIST);
+            if (isUsdt) ls.push('venue_substituted:usdt_debt_on_usdc_venue (B3)');
+            if (side.run) { ls.push(...side.run.labels); if (side.run.usedHeldLiquidity) ls.push(HELD_AFTER_LAST_ROW); if (side.run.saleRead) ls.push('sale:e3_constant_discount'); }
+            if (it.cp.aboveB) ls.push('ltv_above_B_feasible_on_master');
+            if (r.mixedSides) ls.push(PROXY_SIDES_MIXED);
+            add(ls);
+          }
         }
       }
     }
   }
   stats.cells = cellSet.size;
-  return { rows: out.rows, delta: out.delta, labelCounts, stats };
+  return { rows: out.rows, delta: out.delta, diag: out.diag!, siblingPairedCells, labelCounts, stats };
 }
 
 /**

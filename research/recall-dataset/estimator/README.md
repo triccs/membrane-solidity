@@ -7,6 +7,25 @@
    `CuratorVault` → its `DeploymentVault` (DV) → the external venue.
 2. The incumbent rule liquidators, **Aave v3** and **Morpho Blue**, on the same position and the same price path.
 
+The recall ask is an input, `askSizing` (spec OQ-18, §8.2 "Recall sizing"):
+
+| `askSizing` | What Step 1.5 asks each venue for | Status | Package engine policy |
+| --- | --- | --- | --- |
+| `full_debt` (default) | min(retrievable, D − repaid): up to the whole debt (LiquidationEngine.sol:1314-1320, :1451-1454) | master `32056e97` today | `baseline` |
+| `to_B` | min(retrievable, (D − B·C) − repaid) at the call's pre-recall state: the debt a recall must repay to bring L down to B with C unchanged; pre-fee, no dMin floor | **the owner's direction of 2026-10-05 (OQ-18), not built** | `recall_to_B` |
+| `to_cure` | the least recall that lands the position at M after the recall-only lane's fees, in CDT before the Transmuter fee (on master the vault delivers about 1% less, so the cure lands just above M) | counterfactual lower bound, not built. Spec §8.2 sizes `recall_to_cure` to R_cure; this target is larger, so it is not the smallest ask that cures at the call (a recorded deviation, data/MANIFEST.json `shared_schema_gaps`) | `recall_to_cure` |
+
+Only the Step 1.5 target changes. Everything after it is master's code: the recall-only cure lane when L′ ≤ M, its fee
+base min(R_liq, E) (:1653-1654), TimerActive, the sale lane on the post-recall state, the monotone check. A recall leaves
+C in place, so landing at B needs D − B·C = D(L − B)/L; a sale needs D(L − B)/(L(1 − B)) because it sells collateral as
+it repays. The `to_B` target adds no fee and has no dMin floor because OQ-18 (a) and (b) are open. This is a labelled
+modelling choice, not a ruling. It matches master's sale target, which ignores fees (:2700-2702). The cure test reads
+L′ = (D − E)/C before the fees (:1623) and Step 9 then takes them from collateral (:1922-1931), so a delivered to-B
+target lands at B·C/(C − fees): about B on a large position, but above M (still liquidatable, called again) once the
+fees exceed C(M − B)/M, which the $20 stipend alone does below about M × $20/(M − B) of collateral ($587 at M = 0.88).
+When the vault delivers less than the ask (DV CDT stranded, B7; a venue over-ask paying $0, B1) the cure text and the
+page's landing label name that shortfall instead (`landingLabel`).
+
 It is one plain-JavaScript ES module with no imports and no dependencies. The same file runs in Node and in a browser.
 The spec is `docs/RESEARCH-RECALL-COVERAGE-DATASET.md` (§3.2, §4.1–§4.3 are the rules it follows).
 
@@ -25,6 +44,10 @@ console.log(out.membrane.summary, out.incumbent, out.why, out.conclusions);
 const presets = resolvePresets(JSON.parse(readFileSync('./estimator/presets.json', 'utf8')));
 const e3 = presets.find((p) => p.id === 'E3-USDe');
 const out2 = estimate(withPreset(e3, { collateralUsd: 500_000, ltv: 0.895, windowClass: 'delayed_w04', M: 0.9 }));
+
+// 3. The same position with the owner's to-B ask (OQ-18, not built); counterfactuals.fullDebtAsk is master's ask.
+const out3 = estimate({ collateralUsd: 1_000_000, ltv: 0.95, price: { dropPct: 2, atS: 60 }, askSizing: 'to_B' });
+console.log(out3.why[1], out3.counterfactuals.fullDebtAsk);
 ```
 
 ```html
@@ -39,8 +62,10 @@ const out2 = estimate(withPreset(e3, { collateralUsd: 500_000, ltv: 0.895, windo
 
 Exports: `estimate(input, {counterfactuals})`, `simulate(input)` (the engine and incumbents with no explanation
 layer), `resolvePresets(file)`, `withPreset(preset, input)`, `resolveInput`, the rule helpers (`repayQuantities`,
-`rLiq`, `rCure`, `rampRate`, `computeFees`, `lockBandLtv`, `morphoLif`, `morphoRule`, `aaveRule`) and the constant
-tables (`PARAMS`, `WINDOW_CLASSES`, `INCUMBENT_PARAMS`, `DEFAULTS`, `CLAIM_CONSTRAINTS`, `PRESET_FORM_GROUPS`).
+`rLiq`, `rCure`, `rampRate`, `computeFees`, `recallToBTarget`, `recallToCureSize`, `lockBandLtv`, `morphoLif`,
+`morphoRule`, `aaveRule`), `landingLabel(result)` (the page's landing-LTV label for a cured run, read from what the curing
+call delivered) and the constant tables (`PARAMS`, `WINDOW_CLASSES`, `ASK_SIZING`, `INCUMBENT_PARAMS`,
+`DEFAULTS`, `CLAIM_CONSTRAINTS`, `PRESET_FORM_GROUPS`). `ESTIMATOR_VERSION` is `1.2.0` (1.2.0 added `askSizing`).
 
 `withPreset(preset, overrides)` merges nested objects one level deep, with one exception: a venue, sale or price
 override that names any key of a competing form replaces the preset's form (`PRESET_FORM_GROUPS`). So
@@ -62,6 +87,7 @@ source. Money is USD at CDT = $1. LTVs are fractions. Times are seconds from the
 | `M` | the liquidation line | the class's headline point: no_delay 0.96 (0.88 is the other grid point), delayed_w04 0.90 (0.86), delayed_w95 0.40 (`MAX_STARTING_LTV`, Constants.sol:189) |
 | `deployedUsd` | P, the owner's principal in the CuratorVault | D (spec §11 step 3) |
 | `returnLeg` | `master` or `carry` | `master` |
+| `askSizing` | `full_debt`, `to_B` or `to_cure`: the Step 1.5 recall ask (table above) | `full_debt` (master `32056e97` today; LiquidationEngine.sol:1314-1320, :1451-1454). `to_B` is the owner's direction of 2026-10-05 (OQ-18) and `to_cure` a counterfactual: neither is built |
 | `dv` | `{usdcIdleUsd, cdtBufferUsd}`: the DV's buffer | 2.5% of P each (`bufferBps = 500`, half pre-converted to CDT, DeploymentVaultBase.sol:254-255) |
 | `cvUsdcIdleUsd` | the CuratorVault's own idle USDC | 0 (synthetic vault variant b0, spec §6.1) |
 | `venue` | `{liquidUsd}` constant, `{atBreachUsd, atExpiryUsd}`, or `{series: [{t, usd}]}`; `shareOfVenue`; `probeExcessUsd` (number or series) | unlimited liquidity, share 1, excess 0. `atExpiryUsd` applies from the first episode's t_breach + k_first + W (the expiry of a timer armed by the first call; a recovered wick before that breach does not count) |
@@ -77,15 +103,15 @@ source. Money is USD at CDT = $1. LTVs are fractions. Times are seconds from the
 
 | Field | Content |
 | --- | --- |
-| `codeBase` | the code base the Membrane line models (always quote it) |
-| `input` | the resolved inputs: L0, M, B = M − gap, T = M(1 + w), dMin, the lock band `lockBandLtv` (with E = 0, the smallest L where ramp + liqFee per repaid dollar reach 1/L − 1: (1 + ref)/(2 + liqFee) while the ramp is below its cap, 1/(1 + rampCap + liqFee) once the cap binds, 1/(1 + liqFee) when ref is above that; the stipend and the sale discount lower it further), `startsAboveB`, `startsAboveM`, the vault split |
+| `codeBase` | the code base the Membrane line models (always quote it). Under `to_B` or `to_cure` it adds the ask and "not built" |
+| `input` | the resolved inputs: `askSizing` and `askSizingDetail` (the `ASK_SIZING` row: engine policy, rule, status, label), L0, M, B = M − gap, T = M(1 + w), dMin, the lock band `lockBandLtv` (with E = 0, the smallest L where ramp + liqFee per repaid dollar reach 1/L − 1: (1 + ref)/(2 + liqFee) while the ramp is below its cap, 1/(1 + rampCap + liqFee) once the cap binds, 1/(1 + liqFee) when ref is above that; the stipend and the sale discount lower it further), `startsAboveB`, `startsAboveM`, the vault split |
 | `membrane.summary` | `outcome`: `no_breach` (L ≤ M at every tick), `no_call` (a breach, but no keeper call: the price recovered by t_breach + k_first, a recovered wick, or the clock ended first), `cured`, `sold`, `full_close`, `locked` (every attempt reverted LiquidationRaisedLtv and L > M at the horizon), `locked_recovered` (the same lock, then the price recovered to L ≤ M), `armed_open`, `open`; `breachT` (the first episode's breach, null with no call) and `firstBreachT` (the first tick with L > M, earlier when a recovered wick comes first), arm / sale times, calls, E recalled, recall rolled back, cured, X sold (code form, spec §4.3) and the consistent form, RC = E/(E + X), fees (keeper ramp, stipend, protocol, Transmuter), sale discount cost, landing LTV, the monotone-lock flag, bad debt, stranded DV CDT, the end state and the owner's remaining vault claim |
 | `membrane.replay` | the spec §7.1 `replays` outcome columns, with the same names as `src/membrane/episode.ts` |
-| `membrane.calls` | every sent call: why it was sent, who sent it, the lane, the probe and its parts, the vault flows (DV idle, venue, stranded CDT, Transmuter fee), L′, the sale, the fees, the monotone check |
+| `membrane.calls` | every sent call: why it was sent, who sent it, the lane, the Step 1.5 target `recallTargetUsd` (D under `full_debt`), the ask, the probe and its parts, the vault flows (DV idle, venue, stranded CDT, Transmuter fee), L′, the sale, the fees, the monotone check |
 | `incumbent.morpho`, `incumbent.aave` | liquidated?, the first time, repaid, seized, the incentive or bonus cost `bonusCostOracleUsd` (seized − repaid, gross of bad debt), bad debt, every event. `borrowerLossOracleUsd` is seized − repaid − bad debt (the package field): it is negative on an underwater close, so the text never calls it an incentive; the borrower_cost conclusion puts every line on the gross basis with bad debt as its own leg |
-| `counterfactuals` | the same run with no recall (P = 0), with the external venue at $0, on the other return leg, and (after a lock) with the fee legs at 0 |
-| `why` | the run step by step, in plain words |
-| `conclusions` | each as `{claim, how, evidence, refute, scope}`: the claim, the mechanism with its contract lines, the call that shows it, what would show it false, what it does not show. Where a refutation depends on what a shortfall would do (a cure's "less recall", a refused sale), the estimator re-runs that call as a dry run from the same state with the changed input and quotes the result, instead of assuming a sale |
+| `counterfactuals` | the same run with no recall (P = 0), with the external venue at $0, on the other return leg, under `to_B` or `to_cure` with master's full-debt ask (`fullDebtAsk`), and (after a lock) with the fee legs at 0. Each keeps the run's own `askSizing` unless it is `fullDebtAsk` |
+| `why` | the run step by step, in plain words. Under `to_B` or `to_cure` the second step states the ask, master's rule, and why the ask is smaller; each call states its target and ask; the last Membrane step puts the full-debt ask beside this run in dollars (E, X, fees, Transmuter fee, landing LTV, the owner's vault claim) |
+| `conclusions` | each as `{claim, how, evidence, refute, scope}`: the claim, the mechanism with its contract lines, the call that shows it, what would show it false, what it does not show. Where a refutation depends on what a shortfall would do (a cure's "less recall", a refused sale), the estimator re-runs that call as a dry run from the same state with the changed input and quotes the result, instead of assuming a sale. Under `to_B` or `to_cure`, `ask_sizing` compares the ask with master's full-debt ask from the same first-call state, and names a B1 over-ask or B7 stranding that only the larger ask meets. `later_episodes` names a lock that ends a later episode |
 | `claimConstraints` | the spec §14 rules for any sentence quoted from the output |
 
 Unlimited values (an unlimited venue) are `Infinity` in the object and `null` after `JSON.stringify`.
@@ -96,8 +122,10 @@ The engine, the keeper schedule and the vault are a line-by-line port of the pac
 master `32056e97` in that code:
 
 - the Cdp gate L > M (strict) and unpriceable ticks (`src/membrane/engine.ts`; CdpInternal.sol:323-330);
-- recall up to the whole debt, capped by the probe `min(principal, CDT buffer + min(0.95 × min(Ĝ, LP room), TM CDT))`,
-  with the 5% haircut on both return legs (B15) and a DV view that counts its CDT buffer (B7);
+- recall up to the Step 1.5 target (the whole debt under `full_debt`; D − B·C under `to_B`; the cure-after-fees size under
+  `to_cure`, engine.ts `recallToBTarget` / `recallToCureSize`), capped by the probe
+  `min(principal, CDT buffer + min(0.95 × min(Ĝ, LP room), TM CDT))`, with the 5% haircut on both return legs (B15) and a
+  DV view that counts its CDT buffer (B7);
 - the DV's payout order (idle USDC, then the venue, then its CDT buffer, which the USDC vault does not credit) and the
   all-or-nothing venue withdraw capped at the DV's own view (B1);
 - the master Transmuter fee `usage_fee + (5% − usage_fee)·u²` and the LP floor; carry's fee-free conversion and its
@@ -126,7 +154,10 @@ master `32056e97` in that code:
 - **The sale discount is a model** (a constant or a size curve), not an order book.
 - **Not modelled**: the DV's buffer pre-conversion fee (`rebalanceBuffer`, DeploymentVaultBase.sol:711), carry bonds
   and fee liabilities (taken as 0), SALR and borrow-rate scenarios (spec §4.5, §4.6), the policy counterfactuals of
-  spec §8.2 (committed partial recall, recall to cure, …), the 12 h carry ban.
+  spec §8.2 other than the two recall asks (committed partial recall, restore to M, …), the 12 h carry ban.
+- **The open OQ-18 variants.** The `to_B` ask is pre-fee and has no dMin floor. A fee-inclusive ask (OQ-18 (a)) and a
+  dMin-floored ask (OQ-18 (b)) are not modelled. A ruling on either raises the ask; on a small position a floor would
+  remove the cure-lane lock that a $16 ask meets (see "How it is checked").
 - **The incumbent sees the same (C, D).** The estimator runs the same position through each protocol. A position above
   the incumbent's own line is liquidated at once there. The dataset's `same_buffer` map compares the same distance to
   each line instead (spec §11 step 3).
@@ -136,25 +167,62 @@ master `32056e97` in that code:
 ## How it is checked
 
 **Claim.** `estimate` returns what the package engine (`runEpisode` with a `CuratorVault`) and the incumbent rule
-liquidators return, for the same inputs.
+liquidators return, for the same inputs, under each of the three recall asks (`askSizing` = engine policy `baseline`,
+`recall_to_B`, `recall_to_cure`).
 
 - **How / why.** The core is a port of `src/membrane/engine.ts`, `episode.ts`, `curatorVault.ts` and `transmuter.ts`
   with the same order of float operations, and of `src/incumbents/morphoBlue.ts` `morphoRuleLiquidator` and
   `aaveV3.ts` `aaveRuleLiquidator`. `test/estimator.engine.test.ts` builds every case twice from the same numbers: the
   estimator input, and the package objects (a `CuratorVault` with one DV entry, a venue function and a sale model
-  written in the test itself, not taken from the estimator).
-- **Evidence.** 2,000 seeded random cases (all four window classes, both legs, the three Transmuter scenarios and
-  custom ones, constant / two-point / series venues, probe excess, share of venue, drops and random walks, sale curves
-  and refusals, fee overrides). Every `replays` field, every call's reason, kind, time, X and recall, the episode
-  count, the end state and the incumbents' totals and events agree within 1e-9 × max(1, |a|, |b|). The cases reach
-  every lane at least 20 times (cure, sale, lock, bad debt, rollback, arm, ban, stranded CDT). Named cases: exactly at
-  M, a cure by $1 (and a sale at −$1), a sale at the 2,000 minimum (and all of D below 4,000), the lock band
-  (1 + M)/(2 + liqFee), L ≥ 1 full close, zero venue, carry vs master fee, the TimerActive rollback, the B1 over-ask, the
-  Aave close factor and the Morpho LIF. Mutants die: the comparison fails when the estimator runs a $21 stipend, a 1.1%
-  liqFee, $1 more venue, a 0.6% discount, another class, the other leg or another Aave bonus.
+  written in the test itself, not taken from the estimator). The engine side runs the case's policy through
+  `makeConfig` and the `CuratorVault`, as the replay grid does (src/replay/membraneRun.ts).
+- **Evidence.** 2,000 seeded random cases for each ask, 6,000 in all (all four window classes, both legs, the three
+  Transmuter scenarios and custom ones, constant / two-point / series venues, probe excess, share of venue, drops and
+  random walks, sale curves and refusals, fee overrides; the same seed for each ask, so every sized-ask case is paired
+  with the full-debt case). Every `replays` field, every call's reason, kind, time, lane, Step 1.5 target, venue ask
+  and skip, E, rollback, X (both forms), landing LTV, bad debt, Transmuter fee, stranded CDT and fee legs, the episode
+  count, the end state and the incumbents' totals and events agree within 1e-9 × max(1, |a|, |b|). Each ask reaches
+  every lane at least 20 times (cure, sale, lock, bad debt, rollback, arm, ban, stranded CDT). On every call the target
+  equals the engine helper at the call's pre-recall state and the ask equals min(probe, target). Paired with the
+  full-debt ask, the sized ask's first ask is never larger; where the probe is at or below the sized target, the first
+  call is the full-debt call field for field. Under `to_B` the cases reach a target below dMin 739 times, a cure-lane
+  lock 24 times and a different outcome from the full-debt ask 49 times (`RCD_ESTIMATOR_TALLY=1` prints the tallies).
+  Named cases (baseline): exactly at M, a cure by $1 (and a sale at −$1), a sale at the 2,000 minimum (and all of D
+  below 4,000), the lock band (1 + M)/(2 + liqFee), L ≥ 1 full close, zero venue, carry vs master fee, the TimerActive
+  rollback, the B1 over-ask, the Aave close factor and the Morpho LIF. Named ask cases, each against the engine with
+  hand-derived numbers:
+  - **Worked example** (spec §4.3; C $1M, D $962,000, M 0.96). `to_B` asks $32,000 and lands at B before fees, with
+    fees $406.53 against $5,541.83 under the full-debt ask. On master the 1% Transmuter fee leaves E at $31,680.
+    `to_cure` lands at M after fees.
+  - **Partial venues.** A probe below D − B·C makes the run the full-debt run (a sale or a cure). Behind the
+    DeploymentVault, the smaller ask strands $17,000 of DV CDT against $27,750 (B7). With the B1 probe excess, the
+    full-debt ask over-asks the venue and gets $0, while the to-B need of $4,150 is paid.
+  - **The dMin floor.** A $1,600 to-B ask below the $2,000 dMin is not floored. On a $500 position the $16 ask's $20.19
+    fee exceeds E/L = $16.63, so the cure reverts LiquidationRaisedLtv where the full-debt ask cures. A sale after a
+    partial recall keeps master's dMin rule.
+  - **Delayed class.** A partial to-B recall arms, the mid-window pokes revert TimerActive and roll back, and expiry
+    sells, all identical to the full-debt run. When the venue refills inside the window, the cure call asks
+    D − B·C and lands at B.
+  - **`to_cure` on master.** E falls 1% short of the CDT target, so each cure lands just above M. The position
+    re-breaches five times, and then the ~$19.58 ask locks on the $20 stipend.
+
+  Mutants die. The comparison fails when the estimator runs a $21 stipend, a 1.1% liqFee, $1 more venue, a 0.6%
+  discount, another class, the other leg, another Aave bonus, or any other ask than the engine's. Code mutants of
+  `estimator.js` also fail the file: a to-B ask set back to the full debt (8 tests fail), a dMin floor added to the
+  to-B ask (3), and to-cure without the stipend (7). `ASK_SIZING` equals the engine's policies and its
+  `RECALL_TO_B_SIZING`, `RECALL_TO_B_STATUS` and `RECALL_TO_CURE_SIZING` labels. `recallToBTarget` and `recallToCureSize`
+  equal the engine helpers exactly on 5,000 random points, over both branches and both clamps.
 - **Refuted if.** Any seed or named case where a field differs by more than the tolerance (`npm test` fails).
 - **Scope.** It shows that the estimator and the package engine agree. It does not show that the package engine
   matches the contracts (that is the dataset's own tests and audits).
+
+`test/estimator.asksizing.test.ts` checks the explanation layer under each ask:
+
+- The default output has no ask step, no `fullDebtAsk` counterfactual and no `ask_sizing` conclusion.
+- Under a sized ask, `why` states the target, master's rule and why the ask is smaller. Every call states its ask.
+- Every preset under `to_B` and `to_cure` keeps the five-part claim form and the §14 phrasing. Its code base and every
+  Membrane scope say "not built".
+- 600 seeded `estimate` runs (200 per ask) produce no exception and no `undefined` or `NaN` in the text.
 
 `PARAMS` equals `src/membrane/params.ts` value by value (tested), so a change of a deploy constant there fails the test
 until it is made here too.
@@ -188,8 +256,9 @@ tables (with sha256), the filter and the reduction in `sources`, and an example 
 
 ## What the presets show
 
-Each finding below is checked by `test/estimator.presets.test.ts` (named in brackets). Every Membrane line is
-master `32056e97`. Every event is a scenario, not a probability.
+Each finding below is checked by `test/estimator.presets.test.ts` (findings 1–4) or `test/estimator.asksizing.test.ts`
+(findings 5–6), named in brackets. Every Membrane line is master `32056e97`; findings 5 and 6 change only the Step 1.5
+ask, to the owner's not-built direction. Every event is a scenario, not a probability.
 
 ### 1. In the E3 lock, recall cured the sUSDe/USDe member from the DeploymentVault's idle USDC
 
@@ -260,6 +329,43 @@ master `32056e97`. Every event is a scenario, not a probability.
 - **Scope.** E = 0: it tests the liquidation path alone (no venue was pulled for E1). The sale at the oracle value is
   bound_best.
 
+### 5. Under the to-B ask (owner direction, not built), the E3 sUSDe/USDe member cures with 3.5% of the recall
+
+- **Claim.** On the same call as finding 1 (2026-04-22T07:35:35Z), the to-B ask (the owner's direction of 2026-10-05,
+  OQ-18; not built) asks the vault for $6,745.23. Master's full-debt ask asks for $191,760 from the same state. Both
+  cure with X = $0. Under the to-B ask the run pays $87.35 of fees from collateral and $67.45 of Transmuter fee and
+  lands at LTV 0.8706. The full-debt ask pays $543.33 and $1,917.60 and lands at 0.0537. The owner's vault claim ends at
+  $195,107.60 of P $201,852.83, against $10,092.64.
+- **How / why.** The to-B target is D − B·C = $201,852.83 − 0.87 × $224,261.61 = $6,745.23 (B = M − 0.03 = 0.87). The DV
+  pays its $5,046.32 of idle USDC, then $1,698.91 from Aave. The Transmuter converts $6,745.23 at 1%, so E = $6,677.78
+  and L′ = 0.8703 ≤ M. The recall-only lane cures on the fee base min(R_liq, E) = E (LiquidationEngine.sol:1653-1654), so
+  the protocol fee is 1% of $6,677.78 and not 1% of $51,886. Only the Step 1.5 target differs from master
+  (:1314-1320).
+- **Evidence.** Preset `E3-member-sUSDe+USDe` with `askSizing: 'to_B'`: `membrane.calls[0]` (target, ask, vault flows,
+  fees, landing), `summary.final.claimUsd`, and `counterfactuals.fullDebtAsk`. [README finding 5]
+- **Refuted if.** The to-B call asks more than D − B·C, or does not cure, or the full-debt run of the same input differs
+  from finding 1 (E $189,842.59, fees $543.33).
+- **Scope.** The ask is not built; it is pre-fee and has no dMin floor (OQ-18 (a), (b) open). The scope of finding 1
+  applies. The principal left deployed earns nothing in this run (SALR, spec §4.5, is not computed here).
+
+### 6. In the hypothetical 3% stress, the to-B ask stays inside executable liquidity, so B1 does not fire
+
+- **Claim.** In the HYPOTHETICAL `E3-stress-USDe-3pct-at-lock` (finding 2), the to-B ask (not built) is $36,596.30. The
+  DV pays $22,000 of idle USDC and asks Aave for $14,596.30, which Aave pays. E = $36,230.34, nothing is stranded, fees
+  are $691.64 from collateral and $365.96 of Transmuter fee, and the landing LTV is 0.8710. Master's full-debt ask asks
+  for $208,577 and over-asks Aave (B1). It gets only the DV's $22,000 of idle USDC (E = $21,780 after the 1% fee), and
+  the DV strands $22,000 of its CDT buffer. Under the smaller ask the owner's vault claim ends at $843,403.70 instead of
+  $836,000.
+- **How / why.** The DV caps its venue withdraw at its own view, then withdraws all or nothing
+  (DeploymentVaultAaveV3.sol:43-56). The view exceeds executable liquidity by $6,401.98 (B1). The full-debt need sends
+  $175,554.47 to the venue, above the $169,152.49 it can pay, so it gets $0. The to-B need of $14,596.30 is inside what
+  Aave can pay. Fees are higher under the to-B ask here because E is larger.
+- **Evidence.** Preset `E3-stress-USDe-3pct-at-lock` with `askSizing: 'to_B'`: `membrane.calls[0].vault`,
+  `counterfactuals.fullDebtAsk`, and the `ask_sizing` conclusion. [README finding 6]
+- **Refuted if.** The to-B call's venue request reverts, or the full-debt run is paid by Aave with the B1 excess in
+  place. (With `probeExcessUsd: 0` the full-debt ask is paid, as finding 2 shows.)
+- **Scope.** The 3% drop is hypothetical, and the ask is not built. This shows the code path, not how often it occurs.
+
 ## Claim constraints (spec §14) for anything quoted from the estimator
 
 `output.claimConstraints` carries them; `test/estimator.presets.test.ts` checks the generated text against them.
@@ -272,4 +378,7 @@ master `32056e97`. Every event is a scenario, not a probability.
 - On today's code a mid-window partial recall is rolled back (TimerActive). A committed partial recall is not built.
 - B = M − 3pp (93% at M = 96%) is the sale's restore target, not a borrow limit (OQ-16).
 - There is no DEX return leg on either code base.
-- Events are scenarios, not probabilities. Recall de-levers rather than restores.
+- Events are scenarios, not probabilities. On master `32056e97` today recall de-levers rather than restores.
+- `askSizing: 'to_B'` is the owner's direction of 2026-10-05 (OQ-18), not built. `to_cure` is a counterfactual lower
+  bound (spec §8.2), not built. Never quote either as today's Membrane behaviour. The to-B ask is pre-fee with no dMin
+  floor (OQ-18 (a), (b) open).

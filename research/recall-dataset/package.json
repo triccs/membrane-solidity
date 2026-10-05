@@ -1,6 +1,6 @@
 {
   "name": "recall-coverage-dataset",
-  "version": "0.2.2",
+  "version": "0.2.3",
   "private": true,
   "description": "Builds the Recall Coverage Dataset (docs/RESEARCH-RECALL-COVERAGE-DATASET.md). Zero dependencies; Node >= 22.6 with type stripping. Live pulls need NODE_USE_ENV_PROXY=1 behind the container proxy.",
   "type": "module",

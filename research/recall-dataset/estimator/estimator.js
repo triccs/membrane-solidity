@@ -9,6 +9,10 @@
 //      236cdf97 return leg; not one system on any branch yet), with recall from a CuratorVault -> DeploymentVault ->
 //      external venue, and
 //   2. the incumbent rule liquidators (Aave v3 and Morpho Blue) on the same position and the same path.
+// The recall ask is an input (`askSizing`, spec OQ-18, §8.2 "Recall sizing"): 'full_debt' is master today (up to the whole
+// debt, the default); 'to_B' is the owner's direction of 2026-10-05 (D − B·C; not built); 'to_cure' is the spec §8.2
+// lower bound (land at M after the cure lane's fees; not built). They are the package engine's policy_scenario baseline,
+// recall_to_B and recall_to_cure.
 // It returns the replay fields of spec §7.1 (breach time, calls, E recalled, cure flag, X sold, RC, fees, landing LTV,
 // the monotone-lock flag, bad debt), the incumbent outcome, a plain-language list of steps (`why`) and conclusions
 // written as claim / how / evidence / what would refute it / scope.
@@ -86,6 +90,39 @@ export const PARAMS = Object.freeze({
 export const LTV_REL_EPS = 1e-12;
 
 /**
+ * The Step 1.5 recall ask (spec §3.2, §8.2 "Recall sizing", OQ-18): the target every venue is asked against,
+ * ask_v = min(retrievable_v, target − repaid) (LiquidationEngine.sol:1451-1454). Each maps to the package engine's
+ * `policy_scenario` (src/membrane/engine.ts liquidateCall `recallTarget`); everything after Step 1.5 is master's code
+ * under all three. `rule` and `status` equal engine.ts RECALL_TO_B_SIZING / RECALL_TO_B_STATUS and RECALL_TO_CURE_SIZING
+ * (tested).
+ *  - full_debt: master 32056e97 today. Step 1.5 runs with `p.repayTarget = td`, the whole debt (:1314-1320); Step 2
+ *    narrows the target to _getRepayQuantities (L down to B) only after the recall (:1748-1761, :2700-2737).
+ *  - to_B: the owner's direction of 2026-10-05, verbatim: "The engine needs to only ask for what needs to be liquidated,
+ *    not full debt." and "I should ask for the liquidation amount which is current LTV down to borrowable LTV." NOT
+ *    BUILT. Target D − B·C at the call's pre-recall state. A recall leaves C in place, so landing at B needs
+ *    D − B·C = D(L − B)/L; a sale needs D(L − B)/(L(1 − B)) because it sells collateral as it repays. `pre_fee_no_dmin`:
+ *    the target adds no fee and has no dMin floor; OQ-18 (a) and (b) are open, so this is a labelled modelling choice,
+ *    not a ruling (it matches master's sale target, which ignores fees, :2700-2702). The cure test reads L′ before the
+ *    fees (:1623), so a delivered target lands at B·C/(C − fees): about B on a large position, above M on a small one.
+ *  - to_cure: the spec §8.2 counterfactual lower bound (`recall_to_cure`), NOT BUILT: the least recall that lands the
+ *    position at M after the recall-only lane's fees (`cure_after_fees`), in CDT before the Transmuter fee. Spec §8.2
+ *    sizes recall_to_cure to R_cure; this target is larger, so it is not the smallest ask that cures at the call (a
+ *    recorded deviation: data/MANIFEST.json shared_schema_gaps); on master the delivered E falls short of it by the
+ *    Transmuter fee and the cure lands just above M.
+ */
+export const ASK_SIZING = Object.freeze({
+  full_debt: Object.freeze({ policy: 'baseline', rule: 'full_debt', status: 'master_32056e97_today',
+    label: 'up to the whole debt (master 32056e97 today)',
+    source: 'Step 1.5 runs with repayTarget = the whole debt (LiquidationEngine.sol:1314-1320) and asks each venue min(retrievable, D − repaid) (:1451-1454); Step 2 narrows the target to L → B only after the recall (:1748-1761, :2700-2737)' }),
+  to_B: Object.freeze({ policy: 'recall_to_B', rule: 'pre_fee_no_dmin', status: 'owner_direction_2026-10-05_not_built',
+    label: 'down to B, D − B·C (the owner\'s direction of 2026-10-05, OQ-18; not built)',
+    source: 'spec OQ-18 and §8.2 "Recall sizing"; src/membrane/engine.ts recallToBTarget = max(0, D − B·C) at the pre-recall state; pre-fee, no dMin floor (OQ-18 (a), (b) open)' }),
+  to_cure: Object.freeze({ policy: 'recall_to_cure', rule: 'cure_after_fees', status: 'counterfactual_lower_bound_not_built',
+    label: 'to the cure: land at M after the cure lane\'s fees (recall_to_cure, a counterfactual lower bound; not built)',
+    source: 'spec §8.2 "Recall sizing" (which sizes recall_to_cure to R_cure; this target, sized after the cure-lane fees and before the Transmuter fee, is a recorded deviation: data/MANIFEST.json shared_schema_gaps); src/membrane/engine.ts recallToCureSize (RECALL_TO_CURE_SIZING cure_after_fees)' }),
+});
+
+/**
  * Window classes (spec §3.1; params.ts WINDOW_PRESETS). `defaultM` is the class's headline line point of the dataset grid
  * (spec MQ-5): no-delay 0.96 (the cap; 0.88 is the other point), owner-path delayed 0.90 (0.86 the other), autonomous
  * 0.40 (MAX_STARTING_LTV, the onboarding temp_ltv).
@@ -124,6 +161,7 @@ export const INCUMBENT_PARAMS = Object.freeze({
 export const DEFAULTS = Object.freeze({
   windowClass: { value: 'no_delay', source: 'spec §3.1: USD collateral is listed no-delay at the 96% cap on master launch' },
   returnLeg: { value: 'master', source: 'spec §3.3: master 32056e97 is the dataset baseline' },
+  askSizing: { value: 'full_debt', source: 'master 32056e97 today: Step 1.5 asks up to the whole debt (LiquidationEngine.sol:1314-1320, :1451-1454); to_B (owner direction 2026-10-05, OQ-18) and to_cure (spec §8.2) are not built' },
   deployedUsd: { value: 'D', source: 'spec §11 step 3: the counterpart deploys its whole debt (P = D)' },
   dv: { value: '2.5% of P USDC idle + 2.5% of P CDT buffer', source: 'DeploymentVaultBase.sol:254-255 (bufferBps 500, half pre-converted); curatorVault.ts buildSyntheticCuratorVault (b0)' },
   cvUsdcIdleUsd: { value: 0, source: 'spec §6.1 synthetic vault, variant b0 (bufferTargetWad 0)' },
@@ -261,7 +299,7 @@ function fmtLtv(x) {
  * @property {string} windowClass @property {number} M @property {number} gap @property {number} w @property {number} delayS
  * @property {number} liqFee @property {number} rampCap @property {number} stipendUsd @property {number} liqDebtMinimum
  * @property {number} chunkGasMult @property {'master'|'carry'} returnLeg @property {number} kFirstS @property {number} kExpS
- * @property {number} banS
+ * @property {number} banS @property {'full_debt'|'to_B'|'to_cure'} askSizing  the Step 1.5 ask (ASK_SIZING)
  */
 
 /** @param {Cfg} cfg */
@@ -280,6 +318,7 @@ function validateCfg(cfg) {
   if (!(cfg.delayS > 0)) bad('delayS must be > 0');
   if (!(cfg.kFirstS >= 0 && Number.isFinite(cfg.kFirstS)) || !(cfg.kExpS >= 0 && Number.isFinite(cfg.kExpS))) bad('keeper latencies must be finite and >= 0');
   if (cfg.returnLeg !== 'master' && cfg.returnLeg !== 'carry') bad(`returnLeg must be master | carry, got ${cfg.returnLeg}`);
+  if (!Object.prototype.hasOwnProperty.call(ASK_SIZING, cfg.askSizing)) bad(`askSizing must be full_debt | to_B | to_cure, got ${cfg.askSizing}`);
 }
 
 /** @param {Cfg} cfg */
@@ -356,6 +395,29 @@ export function computeFees(repayTarget, C, L, ref, cfg, units, px) {
   else { stipUsd = Math.min(cfg.stipendUsd, callerUsd); rampUsd = callerUsd - stipUsd; }
   return { baseUsd: base, rampLtv: L, rampRef: ref, rampRate: rr, keeperRampUsd: rampUsd, stipendUsd: stipUsd,
     protocolUsd: protoUsd, feeCapHit: capHit, transmuterUsd: 0, totalUsd, units: px > 0 ? totalUsd / px : 0 };
+}
+
+/**
+ * askSizing 'to_B' (owner direction 2026-10-05, OQ-18; not built): the Step 1.5 target T_B = max(0, D − B·C) at the
+ * pre-recall state, pre-fee and with no dMin floor (engine.ts recallToBTarget, RECALL_TO_B_SIZING pre_fee_no_dmin).
+ * @param {number} D @param {number} C @param {number} B
+ */
+export function recallToBTarget(D, C, B) { return Math.max(0, D - B * C); }
+
+/**
+ * askSizing 'to_cure' (spec §8.2 recall_to_cure; not built): E* with (D − E*)/(C − fee(E*)) = M on the recall-only lane,
+ * fee(E) = (ramp at the pre-recall L from M + liqFee)·min(R_liq, E) + stipend; at least R_cure, at most D
+ * (engine.ts recallToCureSize, RECALL_TO_CURE_SIZING cure_after_fees; same float order).
+ * @param {number} D @param {number} C @param {number} M @param {number} B @param {Cfg} cfg
+ */
+export function recallToCureSize(D, C, M, B, cfg) {
+  const L = C > 0 ? D / C : Infinity;
+  const phi = rampRate(L, M, cfg.rampCap) + cfg.liqFee;
+  const s = cfg.stipendUsd;
+  const tgt = rLiq(D, C, B, effectiveDebtMinimum(cfg));
+  let e = (D - M * C + M * s) / (1 - M * phi);
+  if (e > tgt) e = D - M * C + M * (phi * tgt + s);
+  return Math.min(D, Math.max(rCure(D, C, M), e));
 }
 
 // =====================================================================================================================
@@ -713,7 +775,7 @@ class Vault {
 function tmCounters(tm) { return { lpSwappedIn: tm.lpSwappedIn, cdtInventory: tm.cdtInventory, recallFeesTaken: tm.recallFeesTaken }; }
 
 // =====================================================================================================================
-// One keeper call (engine.ts liquidateCall, baseline policy)
+// One keeper call (engine.ts liquidateCall: policies baseline, recall_to_B and recall_to_cure = askSizing)
 // =====================================================================================================================
 
 function emptyOutcome(state, tick, cfg, dry, reason, C, D) {
@@ -760,8 +822,12 @@ function liquidateCall(state, tick, cfg, venues, saleModel, opts) {
   const T = immediateThreshold(cfg);
   out.rLiq = rLiq(D, C, B, dMin);
 
-  // ---- Step 1.5: venue recall, up to the whole debt (LiquidationEngine._step1_5_venueRecall :1364-1520) ----
-  const recallTarget = D;
+  // ---- Step 1.5: venue recall (LiquidationEngine._step1_5_venueRecall :1364-1520) ----
+  // full_debt (master today): p.repayTarget = td, the whole debt (:1314-1320). to_B (owner direction 2026-10-05, OQ-18;
+  // not built): D − B·C at this pre-recall state. to_cure (spec §8.2; not built): land at M after the cure lane's fees.
+  let recallTarget = D;
+  if (cfg.askSizing === 'to_cure') recallTarget = recallToCureSize(D, C, M, B, cfg);
+  else if (cfg.askSizing === 'to_B') recallTarget = recallToBTarget(D, C, B);
   out.recallTarget = recallTarget;
   const localBans = new Map();
   const pointer = [...state.deployedTo];
@@ -1371,6 +1437,7 @@ export function aaveRule(ticks, start, a) {
  * @property {number} [M]                          the liquidation line (default: the class's headline point)
  * @property {number} [deployedUsd]                P, the owner's principal in the CuratorVault (default D)
  * @property {'master'|'carry'} [returnLeg]
+ * @property {'full_debt'|'to_B'|'to_cure'} [askSizing]  the Step 1.5 recall ask (ASK_SIZING; default full_debt = master today)
  * @property {{usdcIdleUsd?:number, cdtBufferUsd?:number}} [dv]  the DeploymentVault's buffer shares (USD)
  * @property {number} [cvUsdcIdleUsd]              the CuratorVault's own idle USDC
  * @property {Object} [venue]                      {liquidUsd} | {atBreachUsd, atExpiryUsd} | {series:[{t,usd}]}; shareOfVenue; probeExcessUsd (number or [{t,usd}])
@@ -1428,6 +1495,8 @@ export function resolveInput(input) {
   let M = input.M;
   if (M === undefined) { M = cls.defaultM; used.push({ key: 'M', value: M, source: cls.source }); }
   const returnLeg = input.returnLeg ?? def('returnLeg');
+  const askSizing = input.askSizing ?? def('askSizing');
+  if (!Object.prototype.hasOwnProperty.call(ASK_SIZING, askSizing)) throw new Error(`estimator: askSizing must be full_debt | to_B | to_cure, got ${askSizing}`);
   let P = input.deployedUsd;
   if (P === undefined) { def('deployedUsd'); P = D; }
   P = Number(P);
@@ -1461,7 +1530,7 @@ export function resolveInput(input) {
     delayS: Number(pin.delayS ?? PARAMS.LIQUIDATION_DELAY_S), liqFee: Number(pin.liqFee ?? PARAMS.LIQ_FEE_DEPLOY),
     rampCap: Number(pin.rampCap ?? PARAMS.FEE_RAMP_CAP), stipendUsd: Number(stipendUsd ?? PARAMS.STIPEND_REF_USD),
     liqDebtMinimum: Number(pin.liqDebtMinimum ?? PARAMS.LIQ_DEBT_MINIMUM_DEPLOY), chunkGasMult: Number(pin.chunkGasMult ?? PARAMS.CHUNK_GAS_MULT),
-    returnLeg, kFirstS: Number(kFirstS), kExpS: Number(kExpS), banS: PARAMS.BAN_S_MASTER,
+    returnLeg, kFirstS: Number(kFirstS), kExpS: Number(kExpS), banS: PARAMS.BAN_S_MASTER, askSizing,
   };
   validateCfg(cfg);
 
@@ -1651,7 +1720,7 @@ export function resolveInput(input) {
   if (aave) aave.accrualSteps = accrualSteps;
 
   return {
-    input, defaultsUsed: used, C, D, L0: D / C, P, windowClass, cls, cfg, returnLeg,
+    input, defaultsUsed: used, C, D, L0: D / C, P, windowClass, cls, cfg, returnLeg, askSizing,
     B: cfg.M - cfg.gap, T: immediateThreshold(cfg), dMin: effectiveDebtMinimum(cfg), instant: isInstantMode(cfg),
     dv: { cvUsdcIdle, dvUsdcIdle, dvCdtBuffer, externalUsd: Math.max(0, externalUsd) },
     venue: { mode: venueMode, desc: venueDesc, share, lambdaAt, memLambda, excessAt },
@@ -1732,7 +1801,7 @@ function summarize(r, run) {
   return {
     // breachT: the first episode's breach (the replay's t_breach_ts; null when no call is sent). firstBreachT: the first
     // tick on the path with L > M, which is earlier when a recovered wick (or an uncalled breach) comes first.
-    outcome, breachT: rp.t_breach_ts, firstBreachT: r.tBreach, armT: rp.t_arm_ts, saleT: rp.t_sale_ts, breachToSaleS: rp.breach_to_sale_s, nCalls: rp.n_calls,
+    outcome, askSizing: r.askSizing, breachT: rp.t_breach_ts, firstBreachT: r.tBreach, armT: rp.t_arm_ts, saleT: rp.t_sale_ts, breachToSaleS: rp.breach_to_sale_s, nCalls: rp.n_calls,
     nEpisodes: eps.length, recalledUsd: rp.recalled_usd, rolledBackUsd: rp.recall_rolled_back_usd, cured: rp.cured,
     exposedUsd: rp.exposed_usd, exposedConsistentUsd: rp.exposed_consistent_usd, rc: rp.rc,
     fees: { keeperRampUsd: rp.keeper_fee_usd, stipendUsd: rp.stipend_usd, protocolUsd: rp.protocol_fee_usd, transmuterUsd: rp.transmuter_fee_usd,
@@ -1751,7 +1820,7 @@ function compactCall(c, r) {
   return {
     t: o.ts, reason: c.reason, sender: c.sender, kind: o.kind, lane: o.lane, reverted: o.reverted, revertReason: o.revertReason,
     collateralUsd: o.collateralUsdPre, debtUsd: o.debtPre, ltv: o.ltvPre, rCureUsd: o.rCure, rLiqUsd: o.rLiq,
-    probeUsd: v ? v.probe : null, askUsd: v ? v.ask : 0, recallPulledUsd: o.recallPulled, committedRecallUsd: o.E, rolledBackUsd: o.rolledBack,
+    recallTargetUsd: o.recallTarget, probeUsd: v ? v.probe : null, askUsd: v ? v.ask : 0, recallPulledUsd: o.recallPulled, committedRecallUsd: o.E, rolledBackUsd: o.rolledBack,
     ltvPostRecall: o.ltvPostRecall, cureMarginUsd: o.cureMargin,
     vault: pd ? { fromCvCdtBuffer: pd.fromBuffer, cvIdleUsed: pd.cvIdleUsed, dvIdleUsed: pd.dvIdleUsed, venueRequested: pd.venueRequested, venuePaid: pd.venuePaid,
       venueOverAskReverted: pd.venueOverAskReverted, strandedDvCdt: pd.stranded, converted: pd.converted, transmuterFee: pd.fee, delivered: pd.delivered,
@@ -1797,7 +1866,38 @@ export function fmtT(t, anchorTs = null) {
   return `t = ${rel} (${new Date((anchorTs + t) * 1000).toISOString().replace('.000Z', 'Z')})`;
 }
 
-function legText(r) { return r.returnLeg === 'carry' ? CODE_BASE.carry : CODE_BASE.master; }
+/** The code base; when the ask is not master's, the ask this run models instead, labelled not built (spec §14). */
+function legText(r) {
+  const base = r.returnLeg === 'carry' ? CODE_BASE.carry : CODE_BASE.master;
+  if (r.askSizing === 'to_B') return `${base}, with the Step 1.5 recall ask sized down to B (D − B·C): the owner's direction of 2026-10-05 (OQ-18), not built`;
+  if (r.askSizing === 'to_cure') return `${base}, with the Step 1.5 recall ask sized to the cure (recall_to_cure, spec §8.2): a counterfactual lower bound, not built`;
+  return base;
+}
+
+/** Short name of the ask (ASK_SIZING). */
+function askName(s) { return s === 'to_B' ? 'to-B ask' : s === 'to_cure' ? 'to-cure ask' : 'full-debt ask'; }
+
+/** The status clause of a sized ask (spec §14: never today's behaviour). */
+function askStatus(s) {
+  return s === 'to_B' ? 'this ask is the owner\'s direction of 2026-10-05 (OQ-18), not built'
+    : s === 'to_cure' ? 'this ask is the spec §8.2 counterfactual lower bound (recall_to_cure), not built' : 'this ask is master 32056e97 today';
+}
+
+/** Master's Step 1.5 rule, for the text of a run that models another ask. */
+const MASTER_ASK_TEXT = 'Master 32056e97 asks every venue for min(retrievable, D − repaid): Step 1.5 runs with the repay target set to the whole debt (LiquidationEngine.sol:1314-1320, :1451-1454), and Step 2 narrows the target to "L down to B" only after the recall (:1748-1761, :2700-2737).';
+
+/** What the engine asked at one call and why it is that amount (ASK_SIZING). */
+function askClause(c, r) {
+  if (r.askSizing === 'full_debt') return 'up to the whole debt';
+  const tgt = c.recallTargetUsd;
+  const whole = !(tgt < c.debtUsd);
+  const what = r.askSizing === 'to_B'
+    ? `the to-B ask: target D − B·C = ${fmtUsd(c.debtUsd)} − ${fmtLtv(r.B)} × ${fmtUsd(c.collateralUsd)} = ${fmtUsd(tgt)}, the debt a recall must repay to bring L down to B with C unchanged`
+    : `the to-cure ask: target ${fmtUsd(tgt)} = R_cure ${fmtUsd(c.rCureUsd)} + ${fmtUsd(tgt - c.rCureUsd)} for the cure lane's fees, sized so a full delivery lands the position at M after them`;
+  const capped = c.probeUsd !== null && c.probeUsd !== undefined && c.askUsd < tgt * (1 - 1e-12);
+  return what + (whole ? ' (here the whole debt)' : `, not the whole debt ${fmtUsd(c.debtUsd)}`) +
+    (capped ? `; the probe ${fmtUsd(c.probeUsd)} is below the target, so the ask is the probe, the ask the full-debt rule would send from this state` : '');
+}
 
 function feeRateOf(c) {
   const v = c.vault;
@@ -1868,7 +1968,7 @@ function describeCall(c, r) {
   const who = c.sender === 'keeper' ? `keeper call (${c.reason})` : `mid-window call (${c.reason}; sent by the borrower or a bot, since no keeper is paid for it)`;
   const head = `${T}: ${who} at L = ${fmtLtv(c.ltv)} (C ${fmtUsd(c.collateralUsd)}, D ${fmtUsd(c.debtUsd)}, R_cure ${fmtUsd(c.rCureUsd)}).`;
   let recall;
-  if (c.askUsd > 0) recall = ` Recall: ${probeText(c)}; the engine asked ${fmtUsd(c.askUsd)} (up to the whole debt); ${vaultFlowText(c, r)}. L′ = ${fmtLtv(c.ltvPostRecall)}.`;
+  if (c.askUsd > 0) recall = ` Recall: ${probeText(c)}; the engine asked ${fmtUsd(c.askUsd)} (${askClause(c, r)}); ${vaultFlowText(c, r)}. L′ = ${fmtLtv(c.ltvPostRecall)}.`;
   else if (c.probeUsd !== null && c.probeUsd !== undefined) recall = ` Recall: ${probeText(c)}; ${vaultFlowText(c, r)}. L′ = L.`;
   else recall = ' No recall venue (P = 0).';
   let tail = '';
@@ -1935,8 +2035,8 @@ function altText(o) {
 /** An LTV printed with enough decimals to differ from `ref` when it does (0.9600157 against 0.96, not 0.9600). */
 function fmtLtvVs(x, ref) {
   if (x === null || x === undefined || !Number.isFinite(x) || x === ref) return fmtLtv(x);
-  for (let dp = 4; dp <= 9; dp++) if (x.toFixed(dp) !== ref.toFixed(dp)) return x.toFixed(dp);
-  return x.toFixed(9);
+  for (let dp = 4; dp <= 12; dp++) if (x.toFixed(dp) !== ref.toFixed(dp)) return x.toFixed(dp);
+  return x.toFixed(12);
 }
 
 /** The class name a reader can check against WINDOW_CLASSES. */
@@ -2074,23 +2174,78 @@ function buildConclusions(r, run, sum, calls, inc, cf) {
       const shortRun = rerunCall(r, c, shortE);
       const zeroRun = rerunCall(r, c, 0);
       const band = lockBandLtv(r.instant ? M : r.T, r.cfg.liqFee, r.cfg.rampCap);
+      const ask = r.askSizing;
+      // Under a sized ask (to_B, to_cure): the vault was asked for the whole target, or the probe capped the ask.
+      const askedTarget = c.askUsd >= c.recallTargetUsd * (1 - 1e-12);
+      // ... and whether the vault DELIVERED the ask: E = ask less the Transmuter fee on the converted USDC, unless the DV paid part
+      // of it from its CDT buffer (stranded, B7) or its venue withdraw over-asked and paid $0 (B1). Then the shortfall, not the
+      // fees, leaves L′ above the target's landing.
+      const tmFeeC = c.vault ? c.vault.transmuterFee : 0;
+      const shortUsd = c.vault ? c.askUsd - c.committedRecallUsd - tmFeeC : 0;
+      const shortDelivered = ask !== 'full_debt' && askedTarget && c.vault !== null && shortUsd > Math.max(0.005, 1e-9 * c.askUsd) &&
+        (c.vault.strandedDvCdt > 0 || c.vault.venueOverAskReverted);
+      // The full-debt ask lands above B only when the vault fell short of it the same way (landingLabel's "above B" case):
+      // then the position is lower than L0 but neither de-levered to near 0 nor restored to B.
+      const shortFull = ask === 'full_debt' && c.vault !== null && c.landingLtv !== null && c.landingLtv > r.B * (1 + 1e-12) &&
+        shortUsd > Math.max(0.005, 1e-9 * c.askUsd) && (c.vault.strandedDvCdt > 0 || c.vault.venueOverAskReverted);
+      const shortCause = !c.vault ? '' : [
+        c.vault.strandedDvCdt > 0 ? `the DeploymentVault paid ${fmtUsd(c.vault.strandedDvCdt)} of it from its CDT buffer, which the USDC vault does not credit (stranded, B7)` : '',
+        c.vault.venueOverAskReverted ? `the DeploymentVault asked the external venue for ${fmtUsd(c.vault.venueRequested)}, more than it could pay, so the all-or-nothing withdraw paid $0 (B1)` : '',
+      ].filter(Boolean).join('; and ');
+      // the full-debt ask on the same input (counterfactuals.fullDebtAsk): its first landing, the comparison the text makes
+      const fdLand = cf.fullDebtAsk ? cf.fullDebtAsk.summary.landingLtv : null;
+      const fdText = fdLand === null || fdLand === undefined ? ''
+        : ` Master's full-debt ask on the same input lands at ${fmtLtvVs(fdLand, c.landingLtv)} (counterfactuals.fullDebtAsk)` +
+          (c.landingLtv !== null && Math.abs(fdLand - c.landingLtv) < 1e-6 ? ', the same landing: here the ask size does not change where the position lands.' : '.');
+      const shortText = shortDelivered
+        ? `the vault delivered E = ${fmtUsd(c.committedRecallUsd)} of the ${fmtUsd(c.askUsd)} ${askName(ask)}${tmFeeC > 0 ? ` (${fmtUsd(tmFeeC)} of the gap is the Transmuter fee)` : ''}, because ${shortCause}; that ${fmtUsd(shortUsd)} shortfall, not the fees, leaves L′ = ${fmtLtv(c.ltvPostRecall)} above ${ask === 'to_B' ? `B = ${fmtLtv(r.B)}` : 'the to-cure target'}`
+        : '';
+      const shortFullText = shortFull
+        ? `the vault delivered E = ${fmtUsd(c.committedRecallUsd)} of the ${fmtUsd(c.askUsd)} full-debt ask${tmFeeC > 0 ? ` (${fmtUsd(tmFeeC)} of the gap is the Transmuter fee)` : ''}, because ${shortCause}`
+        : '';
+      const landingText = ask === 'full_debt'
+        ? (shortFull
+          ? `, and it left the position at LTV ${fmtLtvVs(c.landingLtv, r.B)} (from ${fmtLtv(c.ltv)} at the call; L0 ${fmtLtv(r.L0)}), above B = ${fmtLtv(r.B)}: ${shortFullText}.`
+          : c.landingLtv < r.L0 ? `, and it de-levered the position to LTV ${fmtLtvVs(c.landingLtv, r.L0)} (from L0 ${fmtLtv(r.L0)}).` : `, and it left the position at LTV ${fmtLtvVs(c.landingLtv, r.L0)}, above its start L0 ${fmtLtv(r.L0)}: the vault could deliver only ${fmtUsd(c.committedRecallUsd)}.`)
+        : !askedTarget
+          ? `, and it left the position at LTV ${fmtLtvVs(c.landingLtv, M)}: the probe capped the ${askName(ask)} at ${fmtUsd(c.askUsd)} of its ${fmtUsd(c.recallTargetUsd)} target.`
+          : shortDelivered
+            ? `, and it left the position at LTV ${fmtLtvVs(c.landingLtv, ask === 'to_B' ? r.B : M)}: ${shortText}.${fdText}`
+            : ask === 'to_B'
+              ? `, and it brought the position to LTV ${fmtLtvVs(c.landingLtv, r.B)}, B = ${fmtLtv(r.B)} plus the fees: the to-B ask (the owner's direction of 2026-10-05, OQ-18; not built) stops at D − B·C = ${fmtUsd(c.recallTargetUsd)}, not at the whole debt ${fmtUsd(c.debtUsd)}.${fdText}`
+              : `, and it left the position at LTV ${fmtLtvVs(c.landingLtv, M)} against M = ${fmtLtv(M)}: the to-cure ask (a counterfactual, not built) is the least recall that lands at M after the cure's fees, ${fmtUsd(c.recallTargetUsd)} of the ${fmtUsd(c.debtUsd)} debt.`;
+      const step1 = ask === 'full_debt'
+        ? `1) Step 1.5 asks the CuratorVault for up to the whole debt, not for R_cure: ask = min(probe, D) (LiquidationEngine.sol:1314-1320, :1451-1454); here ${probeText(c)} (CuratorVault.sol:1398-1404, :1525-1556; a DV's maxWithdraw counts its CDT buffer, DeploymentVaultBase.sol:452-457), so the ask was ${fmtUsd(c.askUsd)}.`
+        : `1) Step 1.5 asks the CuratorVault for min(probe, target) (LiquidationEngine.sol:1451-1454) with ${askClause(c, r)}; master's target is the whole debt (:1314-1320), and ${askStatus(ask)}; here ${probeText(c)} (CuratorVault.sol:1398-1404, :1525-1556; a DV's maxWithdraw counts its CDT buffer, DeploymentVaultBase.sol:452-457), so the ask was ${fmtUsd(c.askUsd)}.`;
+      const step5sized = ask === 'to_B'
+        ? (shortDelivered
+          ? `5) The to-B ask stops at D − B·C = ${fmtUsd(c.recallTargetUsd)}, but ${shortText}; the cure's fees then leave collateral and the position lands at ${fmtLtvVs(c.landingLtv, r.B)}.${fdText} Master's full-debt ask would have asked for up to ${fmtUsd(c.debtUsd)} from this state.`
+          : `5) The to-B ask stops at D − B·C, so the recall alone puts L′ at ${fmtLtvVs(c.ltvPostRecall, r.B)}` +
+            (!askedTarget ? ` (the probe capped the ask below the target)` : c.ltvPostRecall > r.B * (1 + 1e-12) && tmFeeC > 0 ? ` (above B = ${fmtLtv(r.B)} by the ${fmtUsd(tmFeeC)} Transmuter fee: the vault converts USDC at a fee and the ask is pre-fee, OQ-18 (a) open)` : ` (B = ${fmtLtv(r.B)})`) +
+            `; the cure's fees then leave collateral and the position lands at ${fmtLtvVs(c.landingLtv, r.B)} = B·C/(C − fees) when the ask is delivered: about B on a large position, above M once the fees exceed C(M − B)/M.${fdText} Master's full-debt ask would have asked for up to ${fmtUsd(c.debtUsd)} from this state.`)
+        : `5) The to-cure ask stops at the least recall that lands at M after the cure's fees (sized in CDT before the Transmuter fee): L′ = ${fmtLtvVs(c.ltvPostRecall, M)}` + (shortDelivered ? `, because ${shortText}` : '') +
+          `, and after the fees the position lands at ${fmtLtvVs(c.landingLtv, M)} against M = ${fmtLtv(M)}${c.landingLtv !== null && c.landingLtv >= M * 0.99 ? (1 - c.landingLtv / M < 5e-6 ? ', so any further price fall breaches again' : `, so a price fall of more than ${fmtPct(1 - c.landingLtv / M, 3)} breaches again`) : ''}. Master's full-debt ask would have asked for up to ${fmtUsd(c.debtUsd)} from this state.`;
       out.push(cOut('cure',
         landsAbove
           ? `The recall-only lane committed at ${fmtT(c.t, r.anchorTs)}: the vault delivered E = ${fmtUsd(c.committedRecallUsd)}, at least the cure need R_cure = ${fmtUsd(need)}, so this call sold $0 (X = $0 at this call). But its ${fmtUsd(feeC)} of keeper and protocol fees left the collateral, and the landing LTV ${fmtLtvVs(c.landingLtv, M)} is above M = ${fmtLtv(M)}: ${nextText}.`
           : `Recall cured the position at ${fmtT(c.t, r.anchorTs)}: the vault delivered E = ${fmtUsd(c.committedRecallUsd)}, at least the cure need R_cure = ${fmtUsd(need)}, so Membrane sold $0 of collateral (X = $0). The cure still paid ${fmtUsd(feeC)} of keeper and protocol fees from collateral` +
-            (c.vault && c.vault.transmuterFee > 0 ? ` and ${fmtUsd(c.vault.transmuterFee)} of Transmuter fee` : '') + (c.landingLtv < r.L0 ? `, and it de-levered the position to LTV ${fmtLtvVs(c.landingLtv, r.L0)} (from L0 ${fmtLtv(r.L0)}).` : `, and it left the position at LTV ${fmtLtvVs(c.landingLtv, r.L0)}, above its start L0 ${fmtLtv(r.L0)}: the vault could deliver only ${fmtUsd(c.committedRecallUsd)}.`),
+            (c.vault && c.vault.transmuterFee > 0 ? ` and ${fmtUsd(c.vault.transmuterFee)} of Transmuter fee` : '') + landingText,
         [
-          `1) Step 1.5 asks the CuratorVault for up to the whole debt, not for R_cure: ask = min(probe, D) (LiquidationEngine.sol:1314-1320, :1451-1454); here ${probeText(c)} (CuratorVault.sol:1398-1404, :1525-1556; a DV's maxWithdraw counts its CDT buffer, DeploymentVaultBase.sol:452-457), so the ask was ${fmtUsd(c.askUsd)}.`,
+          step1,
           `2) repayUserDebt fills the ask from the vault's CDT buffer, then its idle USDC, then the DV (idle first, then the venue, then the DV's CDT buffer) (CuratorVault.sol:1568-1700; DeploymentVaultBase._payout :729-756): ${vaultFlowText(c, r)}.`,
           `3) L′ = (D − E)/C = ${fmtLtv(c.ltvPostRecall)} ≤ M = ${fmtLtv(M)}, so the recall-only lane commits the recall, clears any timer and seizes nothing else (LiquidationEngine.sol:1603-1657).`,
           `4) The lane still pays the keeper and the protocol from collateral on the fee base min(R_liq at the pre-recall LTV, E) (LiquidationEngine.sol:1645-1656; ramp :1821-1835, measured from M): ${feeText(c.fees)}.`,
           landsAbove
             ? `5) The lane's test is D − E ≤ M·C before fees (LiquidationEngine.sol:1603); the fees then leave collateral, so the landing LTV (D − E)/(C − fees) = ${fmtLtvVs(c.landingLtv, M)} is above M because the cure margin E − R_cure = ${fmtUsd(c.cureMarginUsd)} is below M × fees = ${fmtUsd(M * feeC)}.`
-            : c.landingLtv < r.L0
-              ? `5) Recall pulls up to the whole debt, so a cured position is de-levered, not restored: landing LTV ${fmtLtvVs(c.landingLtv, r.L0)} against L0 ${fmtLtv(r.L0)}.`
-              : `5) Recall asked for up to the whole debt but the vault delivered only ${fmtUsd(c.committedRecallUsd)}, so the position lands at ${fmtLtvVs(c.landingLtv, M)}, ${fmtPct(1 - c.landingLtv / M)} of price below a new breach of M.`,
+            : ask !== 'full_debt'
+              ? step5sized
+              : shortFull
+                ? `5) Recall asks for up to the whole debt, but ${shortFullText}; the cure's fees then leave collateral and the position lands at ${fmtLtvVs(c.landingLtv, r.B)}, above B = ${fmtLtv(r.B)}: below the calling LTV ${fmtLtv(c.ltv)}, but neither de-levered to near 0 (what a delivered full-debt ask does) nor restored to B.`
+              : c.landingLtv < r.L0
+                ? `5) Recall pulls up to the whole debt, so a cured position is de-levered, not restored: landing LTV ${fmtLtvVs(c.landingLtv, r.L0)} against L0 ${fmtLtv(r.L0)}.`
+                : `5) Recall asked for up to the whole debt but the vault delivered only ${fmtUsd(c.committedRecallUsd)}, so the position lands at ${fmtLtvVs(c.landingLtv, M)}, ${fmtPct(1 - c.landingLtv / M)} of price below a new breach of M.`,
         ].join(' '),
-        `calls[${calls.indexOf(c)}]: C ${fmtUsd(c.collateralUsd)}, D ${fmtUsd(c.debtUsd)}, L ${fmtLtv(c.ltv)}, R_cure ${fmtUsd(need)}, probe ${fmtUsd(c.probeUsd)}, ask ${fmtUsd(c.askUsd)}, E ${fmtUsd(c.committedRecallUsd)}, cure margin ${fmtUsd(c.cureMarginUsd)}, fees from collateral ${fmtUsd(feeC)}, landing LTV ${fmtLtvVs(c.landingLtv, M)}; venue liquidity for Membrane at the call ${fmtUsd(c.venueLiquidUsd)}.` + midText,
+        `calls[${calls.indexOf(c)}]: C ${fmtUsd(c.collateralUsd)}, D ${fmtUsd(c.debtUsd)}, L ${fmtLtv(c.ltv)}, R_cure ${fmtUsd(need)}, ${ask !== 'full_debt' ? `${askName(ask)} target ${fmtUsd(c.recallTargetUsd)}, ` : ''}probe ${fmtUsd(c.probeUsd)}, ask ${fmtUsd(c.askUsd)}, E ${fmtUsd(c.committedRecallUsd)}, cure margin ${fmtUsd(c.cureMarginUsd)}, fees from collateral ${fmtUsd(feeC)}, landing LTV ${fmtLtvVs(c.landingLtv, M)}; venue liquidity for Membrane at the call ${fmtUsd(c.venueLiquidUsd)}.` + midText,
         `If the vault had delivered less than ${fmtUsd(need)} at this call, it would not cure` + (r.returnLeg === 'master' && f !== null ? ` (on master: less than ${fmtUsd(usdcNeed)} of USDC gathered before the ${fmtPct(f)} Transmuter fee)` : '') +
           `. Re-running this call from the same state (a dry run) with the vault delivering ${fmtUsd(shortE)}, just under R_cure, it ${altText(shortRun)}; delivering $0, it ${altText(zeroRun)}` +
           (zeroRun && zeroRun.kind === 'raised_ltv_revert' ? ` (L ${fmtLtv(c.ltv)} is above the lock band ${fmtLtv(band)}, where with E = 0 the fees per repaid dollar exceed 1/L − 1)` : '') +
@@ -2117,7 +2272,11 @@ function buildConclusions(r, run, sum, calls, inc, cf) {
           ? `Recall did not reach the cure need, so Membrane sold collateral at ${fmtT(c.t, r.anchorTs)} (${via}): X = ${fmtUsd(c.X)} of debt repaid by selling collateral (consistent form ${fmtUsd(c.Xconsistent)}), with recall E = ${fmtUsd(c.committedRecallUsd)}, fees ${fmtUsd(c.fees ? c.fees.fromCollateralUsd : 0)} from collateral and a sale discount cost of ${fmtUsd(c.liqDiscountUsd)}.`
           : `Membrane sold all the collateral at ${fmtT(c.t, r.anchorTs)} (a full close; ${via}): X = ${fmtUsd(c.X)}, recall E = ${fmtUsd(c.committedRecallUsd)}, fees ${fmtUsd(c.fees ? c.fees.fromCollateralUsd : 0)}, bad debt ${fmtUsd(c.badDebtUsd)}.`),
         [
-          `1) ${c.probeUsd !== null && c.probeUsd !== undefined ? `Recall asked for up to the whole debt (LiquidationEngine.sol:1314-1320); ${probeText(c)}; ${vaultFlowText(c, r)}.` : 'No recall venue (P = 0): E = 0.'}`,
+          `1) ${c.probeUsd !== null && c.probeUsd !== undefined
+            ? (r.askSizing === 'full_debt'
+              ? `Recall asked for up to the whole debt (LiquidationEngine.sol:1314-1320); ${probeText(c)}; ${vaultFlowText(c, r)}.`
+              : `Recall asked for min(probe, target) with ${askClause(c, r)}; master's target is the whole debt (LiquidationEngine.sol:1314-1320), and ${askStatus(r.askSizing)}; ${probeText(c)}; ${vaultFlowText(c, r)}.`)
+            : 'No recall venue (P = 0): E = 0.'}`,
           `2) L′ = (D − E)/C = ${fmtLtv(c.ltvPostRecall)} > M = ${fmtLtv(M)}: E < R_cure = ${fmtUsd(c.rCureUsd)}, so there is no cure lane (LiquidationEngine.sol:1603-1657). ${r.instant ? `In instant mode (${classText(r)}) a call that finds no cure sells at once; this sale is ${c.reason === 'first' ? 'the first call' : `a ${c.reason} call at ${fmtT(c.t, r.anchorTs)}${priorText}`}.` : c.lane === 'Immediate' ? `L′ > T = ${fmtLtv(r.T)}, so the delayed class sells at once (Immediate, :1692-1703).` : c.lane === 'DelayExpired' ? `The timer expired (t ≥ t_arm + W = ${fmtT((armC ? armC.t : 0) + r.cfg.delayS, r.anchorTs)}) and the expiry call sells (DelayExpired, :1590-1596).` : `L′ rose above T = ${fmtLtv(r.T)} inside the window: the call breaks the window and sells (BrokeWindow).`}`,
           ep0.outcome === 'sale'
             ? `3) The sale target keeps the pre-recall debt in the code form: target = D·(L′ − B)/(L′·(1 − B)) = ${fmtUsd(c.repayTargetUsd)} with B = ${fmtLtv(r.B)} (LiquidationEngine.sol:1758-1761, :2663-2737; then the ${fmtUsd(r.dMin)} minimum), and X = target − E (spec §4.3). B is the sale's restore target, not a borrow limit on master (OQ-16).`
@@ -2156,11 +2315,19 @@ function buildConclusions(r, run, sum, calls, inc, cf) {
         const f = c.fees;
         const F = f ? f.fromCollateralUsd : 0;
         const eOverL = c.recallPulledUsd / c.ltv;
+        // Under a sized ask the whole ask can be small in dollars: the to-B ask is pre-fee with no dMin floor (OQ-18 (a), (b)).
+        const fdl = cf.fullDebtAsk ? cf.fullDebtAsk.summary : null;
+        const sizedHow = r.askSizing === 'to_B'
+          ? ` Under the to-B ask (the owner's direction of 2026-10-05, OQ-18; not built) the whole ask is D − B·C = ${fmtUsd(c.recallTargetUsd)} here; it adds no fee and has no dMin floor (OQ-18 (a), (b) open: a labelled modelling choice, not a ruling), so on a position this small the flat stipend alone can exceed E/L; master's full-debt ask asks for up to ${fmtUsd(c.debtUsd)} from the same state.`
+          : r.askSizing === 'to_cure'
+            ? ` Under the to-cure ask (spec §8.2, not built) the whole ask is ${fmtUsd(c.recallTargetUsd)}, sized to land at M after these same fees.`
+            : '';
         out.push(cOut('monotone_lock',
           `The recall-only cure at ${fmtT(c.t, r.anchorTs)} reverted LiquidationRaisedLtv (${cureLocks.length} call(s)): the vault delivered E = ${fmtUsd(c.recallPulledUsd)} ≥ R_cure = ${fmtUsd(c.rCureUsd)}, but the cure's fee from collateral, ${fmtUsd(F)}, exceeds E/L = ${fmtUsd(eOverL)}, so D/C would rise; the recall rolled back, Membrane sold nothing (X = $0, fees $0), and ${endText(locks[locks.length - 1].t)}.`,
-          `The cure lane commits the recall and takes its fee F = stipend + (ramp + liqFee) × base from collateral (LiquidationEngine.sol:1603-1657, :1645-1656). The monotone check (Cdp.sol:2474-2500) reverts when (D − E)/(C − F) > D/C, which holds exactly when F > E·C/D = E/L. The stipend is a flat ${fmtUsd(r.cfg.stipendUsd)} per call (LiquidationEngine.sol:447-448), so a cure whose E is close to R_cure and below about stipend × L reverts. ${retryText}`,
-          `calls[${calls.indexOf(c)}] at ${fmtT(c.t, r.anchorTs)}: lane recall_only, L ${fmtLtv(c.ltv)}, E ${fmtUsd(c.recallPulledUsd)}, R_cure ${fmtUsd(c.rCureUsd)}; F = ${feeText(f)}; E/L = ${fmtUsd(eOverL)}; D/C would go from ${fmtLtvVs(c.monotone.pre, c.monotone.post)} to ${fmtLtvVs(c.monotone.post, c.monotone.pre)}.`,
-          `If F ≤ E/L at this call (for example with params.stipendUsd 0), the cure commits. ${cf.feeFree ? `Negative control: the same run with liqFee, stipend and keeper ramp set to 0 ends ${cf.feeFree.summary.outcome} (E ${fmtUsd(cf.feeFree.summary.recalledUsd)}, X ${fmtUsd(cf.feeFree.summary.exposedUsd)}); if it still locked, this conclusion would be refuted.` : ''}`,
+          `The cure lane commits the recall and takes its fee F = stipend + (ramp + liqFee) × base from collateral (LiquidationEngine.sol:1603-1657, :1645-1656). The monotone check (Cdp.sol:2474-2500) reverts when (D − E)/(C − F) > D/C, which holds exactly when F > E·C/D = E/L. The stipend is a flat ${fmtUsd(r.cfg.stipendUsd)} per call (LiquidationEngine.sol:447-448), so a cure whose E is close to R_cure and below about stipend × L reverts.${sizedHow} ${retryText}`,
+          `calls[${calls.indexOf(c)}] at ${fmtT(c.t, r.anchorTs)}: lane recall_only, L ${fmtLtv(c.ltv)}, E ${fmtUsd(c.recallPulledUsd)}, R_cure ${fmtUsd(c.rCureUsd)}${r.askSizing !== 'full_debt' ? `, ${askName(r.askSizing)} target ${fmtUsd(c.recallTargetUsd)}` : ''}; F = ${feeText(f)}; E/L = ${fmtUsd(eOverL)}; D/C would go from ${fmtLtvVs(c.monotone.pre, c.monotone.post)} to ${fmtLtvVs(c.monotone.post, c.monotone.pre)}.`,
+          `If F ≤ E/L at this call (for example with params.stipendUsd 0), the cure commits. ${cf.feeFree ? `Negative control: the same run with liqFee, stipend and keeper ramp set to 0 ends ${cf.feeFree.summary.outcome} (E ${fmtUsd(cf.feeFree.summary.recalledUsd)}, X ${fmtUsd(cf.feeFree.summary.exposedUsd)}); if it still locked, this conclusion would be refuted.` : ''}` +
+            (fdl ? ` The same run with the full-debt ask (master 32056e97 today) ends ${fdl.outcome}: E ${fmtUsd(fdl.recalledUsd)}, X ${fmtUsd(fdl.exposedUsd)}, fees ${fmtUsd(fdl.fees.fromCollateralUsd)} from collateral.` : ''),
           scopeText(r, 'the monotone check exists on master only; the Carry branch has none (B18), and a carry line runs master\'s check')));
       } else if (locks.length > 0) {
         const c = saleLocks[0];
@@ -2233,25 +2400,86 @@ function buildConclusions(r, run, sum, calls, inc, cf) {
       const restFees = rs((e) => e.keeperRampUsd + e.stipendUsd + e.protocolFeeUsd);
       const restTm = rs((e) => e.transmuterFeeUsd);
       const restBad = rs((e) => e.badDebtUsd);
+      // A later episode left open by a monotone-check revert: the run ends locked although the first episode cured.
+      const lastEp = rest[rest.length - 1];
+      const lateLock = lastEp.outcome === 'open' ? calls.filter((k) => k.episode === lastEp.index && k.kind === 'raised_ltv_revert').pop() ?? null : null;
+      const lockClaim = lateLock
+        ? ` The last episode stays open: its call at ${fmtT(lateLock.t, r.anchorTs)} reverted LiquidationRaisedLtv, so the run ends ${sum.outcome === 'locked_recovered' ? 'locked until the price recovered' : 'locked'} with nothing more recalled or sold.`
+        : '';
+      const lockHow = lateLock
+        ? ` A call that raises D/C reverts with its recall (Cdp.sol:2474-2500): on the ${lateLock.lane === 'recall_only' ? 'cure lane that happens when its fee from collateral exceeds E/L' : 'sale lane that happens when the haircut per repaid dollar exceeds the bound of spec §3.2'}, and the keeper sends no retry while a dry run would revert the same way (episode.ts KEEPER_RULES).`
+        : '';
+      const lockEv = lateLock
+        ? ` The locking call: L ${fmtLtvVs(lateLock.ltv, M)}, lane ${lateLock.lane}, E ${fmtUsd(lateLock.recallPulledUsd)} (E/L ${fmtUsd(lateLock.recallPulledUsd / lateLock.ltv)}), fees ${fmtUsd(lateLock.fees ? lateLock.fees.fromCollateralUsd : 0)}, D/C ${fmtLtvVs(lateLock.monotone.pre, lateLock.monotone.post)} → ${fmtLtvVs(lateLock.monotone.post, lateLock.monotone.pre)}.`
+        : '';
       out.push(cOut('later_episodes',
-        `The position breached again after the first episode ended: ${rest.length} more episode(s) (${Object.entries(tally).map(([k, v]) => `${v} ${k}`).join(', ')}), which recalled E = ${fmtUsd(restE)}, sold X = ${fmtUsd(restX)} and paid ${fmtUsd(restFees)} of fees from collateral` + (restTm > 0 ? ` plus ${fmtUsd(restTm)} of Transmuter fee` : '') + (restBad > 0 ? `; bad debt ${fmtUsd(restBad)}` : '') + '.',
-        'After an episode ends, the fees have left the collateral and the vault has burned the owner\'s claim for the value it delivered (CuratorVault.repayUserDebt STEP 3, :1610-1687); if L > M again at a later tick, a new episode starts with the same rules (spec §4.1 "Repeat breaches"). A cure that delivers about R_cure can land above M once its fee leaves collateral (the cure test D − E ≤ M·C is before fees, LiquidationEngine.sol:1603), so the next tick re-breaches.',
-        `episodes[1..]: ${rest.slice(0, 4).map((e) => `breach ${fmtT(e.tBreachTs, r.anchorTs)} → ${e.outcome} (E ${fmtUsd(e.recalledUsd)}, X ${fmtUsd(e.exposedUsd)}, fees ${fmtUsd(e.keeperRampUsd + e.stipendUsd + e.protocolFeeUsd)})`).join('; ')}${rest.length > 4 ? `; and ${rest.length - 4} more` : ''}. Totals over all episodes: E ${fmtUsd(sum.recalledUsd)}, X ${fmtUsd(sum.exposedUsd)}, fees ${fmtUsd(sum.fees.fromCollateralUsd)}.`,
+        `The position breached again after the first episode ended: ${rest.length} more episode(s) (${Object.entries(tally).map(([k, v]) => `${v} ${k}`).join(', ')}), which recalled E = ${fmtUsd(restE)}, sold X = ${fmtUsd(restX)} and paid ${fmtUsd(restFees)} of fees from collateral` + (restTm > 0 ? ` plus ${fmtUsd(restTm)} of Transmuter fee` : '') + (restBad > 0 ? `; bad debt ${fmtUsd(restBad)}` : '') + '.' + lockClaim,
+        'After an episode ends, the fees have left the collateral and the vault has burned the owner\'s claim for the value it delivered (CuratorVault.repayUserDebt STEP 3, :1610-1687); if L > M again at a later tick, a new episode starts with the same rules (spec §4.1 "Repeat breaches"). A cure that delivers about R_cure can land above M once its fee leaves collateral (the cure test D − E ≤ M·C is before fees, LiquidationEngine.sol:1603), so the next tick re-breaches.' + lockHow,
+        `episodes[1..]: ${rest.slice(0, 4).map((e) => `breach ${fmtT(e.tBreachTs, r.anchorTs)} → ${e.outcome} (E ${fmtUsd(e.recalledUsd)}, X ${fmtUsd(e.exposedUsd)}, fees ${fmtUsd(e.keeperRampUsd + e.stipendUsd + e.protocolFeeUsd)})`).join('; ')}${rest.length > 4 ? `; and ${rest.length - 4} more` : ''}. Totals over all episodes: E ${fmtUsd(sum.recalledUsd)}, X ${fmtUsd(sum.exposedUsd)}, fees ${fmtUsd(sum.fees.fromCollateralUsd)}.` + lockEv,
         `If the first episode's landing LTV (${fmtLtvVs(ep0.landingLtv, M)}) were at or below M and the price did not fall further, the run would show one episode.`,
         scope));
     }
   }
 
+  // ---- the recall ask: a sized ask (to_B, to_cure) against master's full-debt ask, from the same first-call state ----
+  if (r.askSizing !== 'full_debt' && sum.nCalls > 0 && r.P > 0) {
+    const s = r.askSizing;
+    const c = calls.find((k) => k.probeUsd !== null && k.probeUsd !== undefined) ?? calls[0];
+    const fdRun = cf.fullDebtAsk ?? null;
+    const fd = fdRun ? fdRun.summary : null;
+    const f0 = fdRun ? fdRun.calls.find((k) => k.t === c.t && k.probeUsd !== null && k.probeUsd !== undefined) ?? null : null;
+    const sameState = f0 !== null && f0.debtUsd === c.debtUsd && f0.collateralUsd === c.collateralUsd;
+    const status = s === 'to_B' ? 'the owner\'s direction of 2026-10-05, OQ-18; not built' : 'the spec §8.2 counterfactual lower bound, recall_to_cure; not built';
+    const line = (x) => `${x.outcome}: E ${fmtUsd(x.recalledUsd)}, X ${fmtUsd(x.exposedUsd)}, fees ${fmtUsd(x.fees.fromCollateralUsd)} from collateral and ${fmtUsd(x.fees.transmuterUsd)} of Transmuter fee, landing LTV ${fmtLtv(x.landingLtv)}, the owner's vault claim at the end ${fmtUsd(x.final.claimUsd)} of P ${fmtUsd(r.P)}`;
+    const cE = c.committedRecallUsd || c.recallPulledUsd;
+    const fE = f0 ? (f0.committedRecallUsd || f0.recallPulledUsd) : 0;
+    // How the vault paid each ask from the same state: a larger ask can over-ask the venue (B1) or strand more DV CDT (B7).
+    let vaultHow = '';
+    if (sameState && f0.vault && c.vault) {
+      if (f0.vault.venueOverAskReverted && !c.vault.venueOverAskReverted && c.vault.venuePaid > 0) {
+        vaultHow = ` Here the full-debt ask over-asks the venue (B1): its DeploymentVault asked the venue for ${fmtUsd(f0.vault.venueRequested)}, above the ${fmtUsd(f0.venueLiquidUsd)} it could pay, so the all-or-nothing withdraw paid $0 (DeploymentVaultAaveV3.sol:43-56) and the DV paid ${fmtUsd(f0.vault.strandedDvCdt)} of the ask from its CDT buffer, which the USDC vault does not credit (B7). The ${askName(s)} needed only ${fmtUsd(c.vault.venueRequested)} from the venue, inside what it could pay, so the venue paid it` +
+          (cE > fE ? `: E is larger under the smaller ask (${fmtUsd(cE)} against ${fmtUsd(fE)}).` : '.');
+      } else if (f0.vault.strandedDvCdt > c.vault.strandedDvCdt) {
+        vaultHow = ` The DV paid ${fmtUsd(f0.vault.strandedDvCdt)} of the full-debt ask from its CDT buffer, which the USDC vault does not credit (B7), against ${fmtUsd(c.vault.strandedDvCdt)} of the ${askName(s)}: the stranded amount grows with the ask.`;
+      }
+    }
+    out.push(cOut('ask_sizing',
+      `With the recall ask sized ${s === 'to_B' ? 'down to B' : 'to the cure'} (${status}), the call at ${fmtT(c.t, r.anchorTs)} asked the vault for ${fmtUsd(c.askUsd)}` +
+        (sameState ? ` where master's full-debt ask, from the same state, asks for ${fmtUsd(f0.askUsd)}` : '') +
+        `. This run ends ${line(sum)}` + (fd ? `; with the full-debt ask (master 32056e97 today) it ends ${line(fd)}.` : '.'),
+      [
+        `${MASTER_ASK_TEXT} This run replaces only that Step 1.5 target.`,
+        s === 'to_B'
+          ? 'The to-B target is D − B·C at the call\'s pre-recall state: a recall leaves C in place, so landing at B needs D − B·C = D(L − B)/L of debt repaid, while master\'s sale needs D(L − B)/(L(1 − B)) because it sells collateral as it repays (spec OQ-18; src/membrane/engine.ts recallToBTarget). It adds no fee and has no dMin floor: OQ-18 (a) and (b) are open, so this is a labelled modelling choice, not a ruling (master\'s sale target also ignores fees, LiquidationEngine.sol:2700-2702). The cure test reads L′ before the fees (:1623) and Step 9 then takes them from collateral (:1922-1931), so a delivered target lands at B·C/(C − fees): about B on a large position, but above M, still liquidatable at the same price, once the fees exceed C(M − B)/M (with the stipend alone, collateral below about M × stipend/(M − B)).'
+          : 'The to-cure target is the least recall E* with (D − E*)/(C − fee(E*)) = M on the recall-only lane, fee(E) = (ramp at the pre-recall L, from M, + liqFee) × min(R_liq, E) + stipend, and E* ≥ R_cure = D − M·C (spec §8.2; src/membrane/engine.ts recallToCureSize, cure_after_fees).',
+        'Everything after Step 1.5 is master\'s: when L′ ≤ M the recall-only lane cures on the fee base min(R_liq at the pre-recall L, E) (LiquidationEngine.sol:1603-1657, :1653-1654), so a smaller E pays a smaller keeper and protocol fee; a mid-window call that does not cure still reverts TimerActive (:1690); a delivery below R_cure is sold by master\'s rule on the post-recall state (:1748-1761). The vault converts only the USDC it gathers, so on master the Transmuter fee is f(u) × the converted USDC (CuratorVault.sol:1641), and the principal not asked for stays deployed.' + vaultHow,
+      ].join(' '),
+      `calls[${calls.indexOf(c)}] at ${fmtT(c.t, r.anchorTs)}: C ${fmtUsd(c.collateralUsd)}, D ${fmtUsd(c.debtUsd)}, L ${fmtLtv(c.ltv)}, B ${fmtLtv(r.B)}, R_cure ${fmtUsd(c.rCureUsd)}, ${askName(s)} target ${fmtUsd(c.recallTargetUsd)}, probe ${fmtUsd(c.probeUsd)}, ask ${fmtUsd(c.askUsd)}, E ${fmtUsd(cE)}, ${c.kind}${c.revertReason ? ` (${c.revertReason})` : ''}, fees ${fmtUsd(c.fees ? c.fees.fromCollateralUsd : 0)} from collateral, Transmuter fee ${fmtUsd(c.vault ? c.vault.transmuterFee : 0)}, landing LTV ${fmtLtv(c.landingLtv)}.` +
+        (f0 ? ` counterfactuals.fullDebtAsk, the same call (${sameState ? 'same state' : 'state differs'}): ask ${fmtUsd(f0.askUsd)}, E ${fmtUsd(fE)}, ${f0.kind}${f0.revertReason ? ` (${f0.revertReason})` : ''}, fees ${fmtUsd(f0.fees ? f0.fees.fromCollateralUsd : 0)} from collateral, Transmuter fee ${fmtUsd(f0.vault ? f0.vault.transmuterFee : 0)}, landing LTV ${fmtLtv(f0.landingLtv)}.` : fdRun ? ' The full-debt run sends no call at this tick.' : ' The full-debt counterfactual was not run (options.counterfactuals false).'),
+      `The port is refuted if a call under the ${askName(s)} asks more than min(probe, target) or a full-debt call asks other than min(probe, D) (test/estimator.engine.test.ts checks both against src/membrane/engine.ts on seeded cases). If master 32056e97 already sized its Step 1.5 ask this way, this run would be today's behaviour; it does not: LiquidationEngine.sol:1314-1320 sets the target to the whole debt.` +
+        (s === 'to_B' ? ' A ruling on OQ-18 (a) (add the call\'s fees to the ask) or (b) (floor the ask at dMin) raises the ask and changes these numbers.' : ''),
+      scopeText(r, s === 'to_B'
+        ? 'the to-B ask is the owner\'s direction of 2026-10-05 (OQ-18), not built: never today\'s Membrane behaviour; it is pre-fee with no dMin floor because OQ-18 (a) and (b) are open; the principal left deployed earns nothing in this run (SALR, spec §4.5, is not computed here)'
+        : 'the to-cure ask is a counterfactual lower bound (spec §8.2), not built; the principal left deployed earns nothing in this run (SALR, spec §4.5, is not computed here)')));
+  }
+
   // ---- RC and what recall replaced ----
   if (sum.nCalls > 0 && r.P > 0) {
     const nr = cf.noRecall ? cf.noRecall.summary : null;
+    const askHow = r.askSizing === 'to_B'
+      ? 'This run asks only D − B·C (the to-B ask: the owner\'s direction of 2026-10-05, OQ-18; not built), so a delivered ask is (L − B)/(L − M) times the cure need at that call, not up to the whole debt as on master'
+      : r.askSizing === 'to_cure'
+        ? 'This run asks only the cure need plus what the cure lane\'s fees need (the to-cure ask, spec §8.2; not built), not up to the whole debt as on master'
+        : 'The engine asks for up to the whole debt at the breach, so E can exceed the cure need many times over';
     out.push(cOut('recall_coverage',
       `Recall coverage RC = E/(E + X) = ${sum.rc === null ? 'n/a' : sum.rc.toFixed(4)}: recall wrote off ${fmtUsd(sum.recalledUsd)} of debt and sales repaid ${fmtUsd(sum.exposedUsd)} (exposed slice, code form); fees ${fmtUsd(sum.fees.fromCollateralUsd)} from collateral` + (sum.fees.transmuterUsd > 0 ? ` plus ${fmtUsd(sum.fees.transmuterUsd)} Transmuter fee` : '') + '.',
-      'RC is the share of the liquidation repayment funded by recall over the run (spec §4.3); it is 1 when every episode cures, even though a cure still pays fees from collateral. The engine asks for up to the whole debt at the breach, so E can exceed the cure need many times over; RC measures who repaid the debt, not what the borrower lost.',
+      `RC is the share of the liquidation repayment funded by recall over the run (spec §4.3); it is 1 when every episode cures, even though a cure still pays fees from collateral. ${askHow}; RC measures who repaid the debt, not what the borrower lost.`,
       `Over ${sum.nCalls} call(s): E ${fmtUsd(sum.recalledUsd)}, X ${fmtUsd(sum.exposedUsd)}, rolled back ${fmtUsd(sum.rolledBackUsd)}, stranded DV CDT ${fmtUsd(sum.cdtStrandedUsd)}.` +
         (nr ? ` The same run with no recall (P = 0): ${nr.outcome}, X = ${fmtUsd(nr.exposedUsd)}, fees ${fmtUsd(nr.fees.fromCollateralUsd)}, sale discount ${fmtUsd(nr.saleDiscountCostUsd)}, bad debt ${fmtUsd(nr.badDebtUsd)}.` : ''),
       nr ? `If recall did not displace a sale, the no-recall run would sell the same X; it sells ${fmtUsd(nr.exposedUsd)} against ${fmtUsd(sum.exposedUsd)} with recall.` : 'Re-run with deployedUsd: 0 and compare X.',
-      scopeText(r, 'recall de-levers rather than restores: it pulls up to the whole debt, so the borrower\'s deployed principal leaves the venue and stops earning')));
+      scopeText(r, r.askSizing === 'full_debt'
+        ? 'recall de-levers rather than restores: it pulls up to the whole debt, so the borrower\'s deployed principal leaves the venue and stops earning'
+        : `the ${askName(r.askSizing)} pulls only its target, so the rest of the owner's principal stays deployed (vault claim at the end ${fmtUsd(sum.final.claimUsd)} of P ${fmtUsd(r.P)}); on master 32056e97 today recall pulls up to the whole debt and de-levers rather than restores`)));
   }
 
   // ---- return leg ----
@@ -2346,9 +2574,32 @@ function buildConclusions(r, run, sum, calls, inc, cf) {
   return out;
 }
 
-function buildWhy(r, run, sum, calls, inc) {
+/**
+ * The why step for a sized ask (to_B, to_cure): what the engine asks, and why it is smaller than master's full-debt ask.
+ * Null under full_debt (master today).
+ */
+function askWhyStep(r, calls) {
+  if (r.askSizing === 'full_debt') return null;
+  const c = calls.find((k) => k.recallTargetUsd > 0) ?? null;
+  if (r.askSizing === 'to_B') {
+    const at = c
+      ? ` At the first call (${fmtT(c.t, r.anchorTs)}, L ${fmtLtv(c.ltv)}): D − B·C = ${fmtUsd(c.debtUsd)} − ${fmtLtv(r.B)} × ${fmtUsd(c.collateralUsd)} = ${fmtUsd(c.recallTargetUsd)}, against the whole debt ${fmtUsd(c.debtUsd)}; master's sale target from that state, R_liq, is ${fmtUsd(c.rLiqUsd)}.`
+      : (r.P > 0 ? ' No call was sent, so nothing was asked.' : ' P = 0: there is no vault to ask.');
+    return `Recall ask: askSizing 'to_B', the owner's direction of 2026-10-05 (OQ-18), not built. ${MASTER_ASK_TEXT} This run asks min(retrievable, (D − B·C) − repaid) at each call's pre-recall state, with B = ${fmtLtv(r.B)}. It is smaller because a recall leaves the collateral in place: landing at B needs only D − B·C = D·(L − B)/L of debt repaid, while a sale must repay D·(L − B)/(L·(1 − B)), 1/(1 − B) = ${(1 / (1 - r.B)).toFixed(1)}× as much, because it sells collateral as it repays; the whole debt is larger again by B·C.${at} The ask adds no fee and has no dMin floor (OQ-18 (a) and (b) are open: a labelled modelling choice, not a ruling), so the call's fees from collateral, and on master the Transmuter fee on the converted USDC, leave the position slightly above B. Everything after Step 1.5 is master's code.`;
+  }
+  const at = c
+    ? ` At the first call (${fmtT(c.t, r.anchorTs)}, L ${fmtLtv(c.ltv)}): target ${fmtUsd(c.recallTargetUsd)} = R_cure ${fmtUsd(c.rCureUsd)} + ${fmtUsd(c.recallTargetUsd - c.rCureUsd)} for the fees, against the whole debt ${fmtUsd(c.debtUsd)}.`
+    : (r.P > 0 ? ' No call was sent, so nothing was asked.' : ' P = 0: there is no vault to ask.');
+  return `Recall ask: askSizing 'to_cure', the spec §8.2 counterfactual lower bound (recall_to_cure), not built. ${MASTER_ASK_TEXT} This run asks for the least recall E* that cures on the recall-only lane and lands the position at M after that lane's fees: (D − E*)/(C − fee(E*)) = M with fee(E) = (ramp at the pre-recall L, from M, + liqFee) × min(R_liq, E) + stipend, and E* ≥ R_cure = D − M·C. It is smaller because it pays only for the cure, not for de-levering: the rest of P stays deployed, and the position sits at M after the call.${at} ${r.returnLeg === 'master'
+    ? 'On master the vault converts the USDC it gathers at the Transmuter fee while the target counts CDT, so a delivery that needs conversion falls short of the target by that fee and the position lands just above M after the cure\'s fees, where the next tick breaches again.'
+    : 'On the carry line the conversion is fee-free, so a full delivery lands at M after the cure\'s fees.'} Everything after Step 1.5 is master's code.`;
+}
+
+function buildWhy(r, run, sum, calls, inc, cf = {}) {
   const steps = [];
   steps.push(`Start: C ${fmtUsd(r.C)}, D ${fmtUsd(r.D)}, L0 ${fmtLtv(r.L0)}. Membrane line on ${legText(r)}: ${lineText(r)}. Deployed P ${fmtUsd(r.P)} in a CuratorVault (idle ${fmtUsd(r.dv.cvUsdcIdle)}) → its DeploymentVault (idle USDC ${fmtUsd(r.dv.dvUsdcIdle)}, CDT buffer ${fmtUsd(r.dv.dvCdtBuffer)}) → the external venue (${fmtUsd(r.dv.externalUsd)} deposited; liquidity ${r.venue.desc}).`);
+  const askStep = askWhyStep(r, calls);
+  if (askStep) steps.push(askStep);
   if (r.tBreach === null) steps.push(`No breach: the lowest oracle ratio ${r.minPx.toFixed(6)} keeps L at or below M (breach ratio ${(r.D / (r.cfg.M * r.C)).toFixed(6)}).`);
   else {
     steps.push(`${fmtT(r.tBreach, r.anchorTs)}: the oracle ratio ${r.pxAt(r.tBreach).toFixed(6)} puts L at ${fmtLtv(r.D / (r.C * r.pxAt(r.tBreach)))} > M: breach.`);
@@ -2370,6 +2621,12 @@ function buildWhy(r, run, sum, calls, inc) {
   const f = run.finalState;
   const claimText = !(r.P > 0) ? '' : Math.abs(r.P - f.claimUsd) <= 1e-9 * r.P ? `; the owner's vault claim is unchanged at ${fmtUsd(r.P)}` : `; the owner's vault claim fell from ${fmtUsd(r.P)} to ${fmtUsd(f.claimUsd)}: ${fmtUsd(sum.recalledUsd)} of debt written off + ${fmtUsd(sum.fees.transmuterUsd)} Transmuter fee + ${fmtUsd(sum.cdtStrandedUsd)} of DV CDT stranded (B7: a loss to the vault's depositors, here only the owner)`;
   steps.push(`End (${fmtT(f.atTs, r.anchorTs)}): collateral ${fmtUsd(f.collateralUsd)}, debt ${fmtUsd(f.debtUsd)}, LTV ${f.ltv === null ? 'n/a' : fmtLtv(f.ltv)}${f.closed ? ' (closed)' : ''}${claimText}. Totals: E ${fmtUsd(sum.recalledUsd)}, X ${fmtUsd(sum.exposedUsd)}, RC ${sum.rc === null ? 'n/a' : sum.rc.toFixed(4)}, fees from collateral ${fmtUsd(sum.fees.fromCollateralUsd)}, Transmuter fee ${fmtUsd(sum.fees.transmuterUsd)}, bad debt ${fmtUsd(sum.badDebtUsd)}.`);
+  const fd = cf.fullDebtAsk ? cf.fullDebtAsk.summary : null;
+  if (fd) {
+    const pair = (a, b, fmt) => `${fmt(a)} → ${fmt(b)}`;
+    const nm = askName(r.askSizing);
+    steps.push(`Full-debt ask (the same run with askSizing 'full_debt', master 32056e97 today) → this run's ${nm}: outcome ${fd.outcome} → ${sum.outcome}; E ${pair(fd.recalledUsd, sum.recalledUsd, fmtUsd)}; X ${pair(fd.exposedUsd, sum.exposedUsd, fmtUsd)}; fees from collateral ${pair(fd.fees.fromCollateralUsd, sum.fees.fromCollateralUsd, fmtUsd)}; Transmuter fee ${pair(fd.fees.transmuterUsd, sum.fees.transmuterUsd, fmtUsd)}; landing LTV ${pair(fd.landingLtv, sum.landingLtv, fmtLtv)}; the owner's vault claim at the end ${pair(fd.final.claimUsd, sum.final.claimUsd, fmtUsd)} of P ${fmtUsd(r.P)}.`);
+  }
   if (inc.morpho) {
     const m = inc.morpho;
     steps.push(m.events.length ? `Morpho Blue (LLTV ${r.incumbent.morpho.lltv}): first liquidation ${fmtT(m.events[0].ts, r.anchorTs)}, repaid ${fmtUsd(m.totals.repaidUsd)}, seized ${fmtUsd(m.totals.seizedValueOracleUsd)}, incentive (seized − repaid) ${fmtUsd(m.totals.bonusCostOracleUsd)}, bad debt ${fmtUsd(m.totals.badDebtUsd)}.` : `Morpho Blue (LLTV ${r.incumbent.morpho.lltv}): no liquidation.`);
@@ -2390,7 +2647,8 @@ export const CLAIM_CONSTRAINTS = Object.freeze([
   'B = M − 3pp (93% at M = 96%) is the sale\'s restore target, not a borrow limit (OQ-16).',
   'There is no DEX return leg on either code base (spec §3.3).',
   'Events are scenarios, not probabilities.',
-  'Recall de-levers rather than restores: it pulls up to the whole debt at the breach.',
+  'On master 32056e97 today recall de-levers rather than restores: it pulls up to the whole debt at the breach.',
+  'askSizing to_B (ask only D − B·C) is the owner\'s direction of 2026-10-05 (OQ-18), not built, and to_cure is a counterfactual lower bound (spec §8.2), not built: never quote either as today\'s Membrane behaviour. The to-B ask is pre-fee with no dMin floor (OQ-18 (a), (b) open).',
   'The venue chain is CuratorVault → DeploymentVault → external venue.',
 ]);
 
@@ -2412,18 +2670,20 @@ export function estimate(input, options = {}) {
       cf.noRecall = counterfactual(input, () => ({ deployedUsd: 0, dv: { usdcIdleUsd: 0, cdtBufferUsd: 0 }, cvUsdcIdleUsd: 0 }));
       cf.zeroVenue = counterfactual(input, (i) => ({ venue: { ...(i.venue ?? {}), liquidUsd: 0, series: undefined, atBreachUsd: undefined, atExpiryUsd: undefined, probeExcessUsd: 0 } }));
       cf.otherLeg = counterfactual(input, () => ({ returnLeg: r.returnLeg === 'master' ? 'carry' : 'master' }));
+      // A sized ask (to_B, to_cure; not built) beside master's full-debt ask on the same run (spec §8.2: report beside baseline).
+      if (r.askSizing !== 'full_debt') cf.fullDebtAsk = counterfactual(input, () => ({ askSizing: 'full_debt' }));
     }
     if (sum.monotoneLock) cf.feeFree = counterfactual(input, (i) => ({ params: { ...(i.params ?? {}), liqFee: 0, stipendUsd: 0, rampCap: 0, basefeeGwei: undefined } }));
   }
   const conclusions = buildConclusions(r, run, sum, calls, inc, cf);
-  const why = buildWhy(r, run, sum, calls, inc);
+  const why = buildWhy(r, run, sum, calls, inc, cf);
   const lockBandRef = r.instant ? r.cfg.M : r.T;
   return {
     estimatorVersion: ESTIMATOR_VERSION,
     codeBase: legText(r),
     input: {
       collateralUsd: r.C, debtUsd: r.D, ltv0: r.L0, deployedUsd: r.P, windowClass: r.windowClass, M: r.cfg.M, B: r.B, T: r.T, w: r.cfg.w,
-      returnLeg: r.returnLeg, startsAboveB: r.L0 > r.B, startsAboveM: r.L0 > r.cfg.M,
+      returnLeg: r.returnLeg, askSizing: r.askSizing, askSizingDetail: ASK_SIZING[r.askSizing], startsAboveB: r.L0 > r.B, startsAboveM: r.L0 > r.cfg.M,
       lockBandLtv: lockBandLtv(lockBandRef, r.cfg.liqFee, r.cfg.rampCap), dMinUsd: r.dMin,
       vault: { cvUsdcIdleUsd: r.dv.cvUsdcIdle, dvUsdcIdleUsd: r.dv.dvUsdcIdle, dvCdtBufferUsd: r.dv.dvCdtBuffer, externalUsd: r.dv.externalUsd },
       venue: r.venue.desc, shareOfVenue: r.venue.share, transmuter: typeof r.tmSpec === 'string' ? r.tmSpec : 'custom', sale: r.sale.desc,
@@ -2449,8 +2709,47 @@ export function estimate(input, options = {}) {
   };
 }
 
-/** Estimator release; bump when an output field or a rule changes. */
-export const ESTIMATOR_VERSION = '1.1.0';
+/**
+ * The page's sub-label for a cured run's landing LTV, read from what the curing call delivered (not from the ask alone).
+ * A sized ask (to_B, to_cure; not built) "restores to about B" / "leaves at about M" only when the vault delivered the ask
+ * (E = ask less the Transmuter fee on the converted USDC); when the DeploymentVault paid part of it in CDT the USDC vault
+ * cannot credit (B7) or its venue withdraw over-asked and paid $0 (B1), the label names that shortfall. A cure that lands
+ * above M is still liquidatable (the cure test is before the fees). Returns '' for a run that does not cure.
+ * @param {ReturnType<typeof estimate>} res
+ */
+export function landingLabel(res) {
+  const m = res.membrane.summary;
+  if (!m.cured || m.landingLtv === null || m.landingLtv === undefined) return '';
+  const ask = res.input.askSizing;
+  const tag = ask === 'to_B' ? 'to-B ask, not built' : ask === 'to_cure' ? 'to-cure ask, not built' : 'full-debt ask, master today';
+  const ep0 = res.membrane.calls.filter((c) => c.episode === 0 && !c.reverted);
+  const c = ep0[ep0.length - 1] ?? null;
+  const v = c ? c.vault : null;
+  const tm = v ? v.transmuterFee : 0;
+  const short = c && v ? c.askUsd - c.committedRecallUsd - tm : 0;
+  const shortfall = c !== null && v !== null && short > Math.max(0.005, 1e-9 * c.askUsd) && (v.strandedDvCdt > 0 || v.venueOverAskReverted);
+  const why = shortfall ? `${v.strandedDvCdt > 0 ? 'DV CDT stranded (B7)' : ''}${v.strandedDvCdt > 0 && v.venueOverAskReverted ? ', ' : ''}${v.venueOverAskReverted ? 'venue over-ask paid $0 (B1)' : ''}` : '';
+  const fd = res.counterfactuals && res.counterfactuals.fullDebtAsk ? res.counterfactuals.fullDebtAsk.landingLtv : null;
+  const sameAsFull = fd !== null && fd !== undefined && Math.abs(fd - m.landingLtv) < 1e-6;
+  if (m.landingLtv > res.input.M * (1 + LTV_REL_EPS)) return `above M: still liquidatable at this price (${tag})`;
+  const delivered = c ? `the vault delivered ${fmtUsd(c.committedRecallUsd)} of the ${fmtUsd(c.askUsd)} ${askName(ask)}` : `the vault delivered ${fmtUsd(m.recalledUsd)}`;
+  if (ask === 'full_debt') {
+    // de-levered only when the full-debt ask took the position below B; otherwise the vault fell short of it
+    return m.landingLtv <= res.input.B * (1 + LTV_REL_EPS) ? 'de-levered, not restored' : `above B: ${delivered} (${why ? `${why}; ` : ''}${tag})`;
+  }
+  if (shortfall) {
+    return `above ${ask === 'to_B' ? 'B' : 'the to-cure target'}: ${delivered} (${why}; ${tag})` + (sameAsFull ? '; the full-debt ask lands at the same LTV' : '');
+  }
+  if (ask === 'to_B') return `restored to about B (${tag})`;
+  return `left at about M (${tag})`;
+}
+
+/**
+ * Estimator release; bump when an output field or a rule changes. 1.2.0: the askSizing input (full_debt | to_B | to_cure,
+ * spec OQ-18, §8.2), input.askSizing / askSizingDetail, summary.askSizing, calls[].recallTargetUsd,
+ * counterfactuals.fullDebtAsk, the ask_sizing conclusion, the ask why-step.
+ */
+export const ESTIMATOR_VERSION = '1.2.0';
 
 /**
  * Keys that give the same input in competing forms; resolveInput reads only the highest-priority form present

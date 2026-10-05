@@ -2,11 +2,17 @@
 // (analysis/e3-mechanism.md §Q2). Pure functions over committed files (data/chain/e3, data/replays.csv.gz) and the
 // package's own engine (src/membrane, src/replay); no RPC.
 //
-// For every E3 engine run that called (2 members × 5 run specs = 10 runs, 52 replay rows over rate scenarios), the
-// call is re-run with the vault and the fill kept in reach, so the delivery splits by source:
+// For every E3 engine run that called (2 members × 5 run specs = 10 runs, 52 baseline replay rows over rate scenarios),
+// the call is re-run with the vault and the fill kept in reach, so the delivery splits by source:
 //   CuratorVault CDT buffer → CuratorVault idle USDC → DV idle USDC → DV external venue fill → DV CDT buffer (stranded)
 // (src/membrane/curatorVault.ts pull/drainQueue; master CuratorVault.sol:1590-1700, DeploymentVaultBase._payout
 // :729-756). Each re-run is checked against its committed replay rows.
+//
+// Release 0.2.3 adds the recall ask (spec §8.2 "Recall sizing", OQ-18): each of the 10 calls is re-run a second time with
+// policy_scenario = recall_to_B, the owner's direction of 2026-10-05 (NOT BUILT): Step 1.5 asks min(retrievable,
+// (D − B·C) − repaid) at the pre-recall state (src/membrane/engine.ts recallToBTarget; pre-fee, no dMin floor, OQ-18 (a)
+// and (b) open) instead of master's full debt (LiquidationEngine.sol:1314-1320, :1451-1454). Those re-runs are checked
+// against the committed recall_to_B rows (q2.calls_to_b, q2.committed_rows_to_b).
 
 import { createHash } from 'node:crypto';
 import { createReadStream } from 'node:fs';
@@ -73,11 +79,23 @@ function parseCsv(text: string): CsvRow[] {
   return rows.slice(1).map((r) => Object.fromEntries(head.map((h, i) => [h, r[i] ?? ''])));
 }
 
+/** The rows of one policy and the content hash of exactly those rows (sorted by replay_id). */
+export type CallRows = CsvRow[] & { sha256?: string };
+
+/** A content hash of exactly the rows used (sorted by replay_id), stable across rebuilds that leave those rows unchanged. */
+function rowsSha(rows: CsvRow[]): string {
+  const cols = Object.keys(rows[0] ?? {});
+  const canon = [...rows].sort((a, b) => a.replay_id!.localeCompare(b.replay_id!)).map((r) => cols.map((c) => r[c]).join(',')).join('\n');
+  return createHash('sha256').update(cols.join(',') + '\n' + canon).digest('hex');
+}
+
 /**
- * EV-3 replay rows with n_calls > 0 (data/replays.csv.gz; filter: event_id = EV-3, n_calls > 0). The CSV is about 0.6 GB
- * unpacked, so it is streamed and only the lines naming EV-3 are parsed.
+ * EV-3 replay rows with n_calls > 0, by policy (data/replays.csv.gz; filter: event_id = EV-3, n_calls > 0, policy_scenario =
+ * baseline | recall_to_B). Since release 0.2.3 E3 has a policy dimension (baseline, recall_to_B, recall_to_cure), so the
+ * policy is filtered: the baseline rows are master's full-debt ask, the same 52 rows as release 0.2.2. The CSV is about
+ * 1.2 GB unpacked, so it is streamed and only the lines naming EV-3 are parsed.
  */
-export async function e3CallRows(dataDir: string): Promise<CsvRow[] & { sha256?: string }> {
+export async function e3CallRowsByPolicy(dataDir: string): Promise<{ baseline: CallRows; recall_to_B: CallRows }> {
   const rl = createInterface({ input: createReadStream(join(dataDir, 'replays.csv.gz')).pipe(createGunzip()), crlfDelay: Infinity });
   let head: string | null = null;
   const keep: string[] = [];
@@ -86,12 +104,17 @@ export async function e3CallRows(dataDir: string): Promise<CsvRow[] & { sha256?:
     if (line.includes(',EV-3,')) keep.push(line);
   }
   if (head === null) throw new Error('e3Q2: replays.csv.gz is empty');
-  const rows: CsvRow[] & { sha256?: string } = parseCsv([head, ...keep].join('\n')).filter((r) => r.event_id === 'EV-3' && Number(r.n_calls) > 0);
-  // A content hash of exactly the rows used (sorted by replay_id), stable across rebuilds that leave EV-3 unchanged.
-  const cols = Object.keys(rows[0] ?? {});
-  const canon = [...rows].sort((a, b) => a.replay_id!.localeCompare(b.replay_id!)).map((r) => cols.map((c) => r[c]).join(',')).join('\n');
-  rows.sha256 = createHash('sha256').update(cols.join(',') + '\n' + canon).digest('hex');
-  return rows;
+  const all = parseCsv([head, ...keep].join('\n')).filter((r) => r.event_id === 'EV-3' && Number(r.n_calls) > 0);
+  const baseline: CallRows = all.filter((r) => r.policy_scenario === 'baseline');
+  const toB: CallRows = all.filter((r) => r.policy_scenario === 'recall_to_B');
+  baseline.sha256 = rowsSha(baseline);
+  toB.sha256 = rowsSha(toB);
+  return { baseline, recall_to_B: toB };
+}
+
+/** EV-3 baseline replay rows with n_calls > 0 (master's full-debt ask; filter: event_id = EV-3, n_calls > 0, policy_scenario = baseline). */
+export async function e3CallRows(dataDir: string): Promise<CallRows> {
+  return (await e3CallRowsByPolicy(dataDir)).baseline;
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -156,7 +179,14 @@ export interface CallRecon {
   r_liq_pre: number;
   debt_pre: number;
   collateral_usd_pre: number;
-  /** retrievableCdt (CuratorVault.probe) = the engine's ask: min(owner principal, 0.95 × Ĝ) (B15 haircut; Ĝ counts the DV CDT buffer). */
+  /**
+   * The Step 1.5 target (engine.ts liquidateCall recallTarget): the whole debt under baseline (master,
+   * LiquidationEngine.sol:1314-1320); max(0, D − B·C) at the pre-recall state under recall_to_B (owner direction
+   * 2026-10-05, OQ-18; not built).
+   */
+  step15_target: number;
+  /** The venue ask: min(retrievableCdt, Step 1.5 target − repaid) (LiquidationEngine.sol:1451-1454). Under baseline retrievableCdt
+   *  (CuratorVault.probe: min(owner principal, 0.95 × Ĝ), B15 haircut; Ĝ counts the DV CDT buffer) is the smaller. */
   probe_ask: number;
   target: number;
   sources: { cv_cdt_buffer: number; cv_idle_usdc: number; dv_idle_usdc: number; external_venue: number; dv_cdt_buffer_stranded: number };
@@ -169,6 +199,9 @@ export interface CallRecon {
   kind: string;
   fees: { base: number; ramp_rate: number; keeper_ramp: number; stipend: number; protocol: number; from_collateral: number; transmuter: number; total: number; total_over_r_cure: number };
   landing_ltv: number | null;
+  /** The deployed principal P (= D at 1x, spec §11 step 3) and the borrower's vault claim after the call (CuratorVault.owner claimUsd): the P left deployed. */
+  p: number;
+  vault_claim_end: number;
   /**
    * The DV's one external withdraw in this call (DeploymentVaultAaveV3.sol:43-50 / DeploymentVault4626.sol:42-49): the
    * remaining pull after its idle USDC, the DV's own view of venue liquidity (Aave: + the B1 excess), the fixed amount it
@@ -255,13 +288,14 @@ export function reconstructRun(c: RunCtx, anchors: { exploit: number; lockOnset:
     block: o.block, ts: o.ts, iso: iso(o.ts), hours_after_exploit: hours(o.ts - anchors.exploit), hours_after_lock_onset: hours(o.ts - anchors.lockOnset),
     hours_after_full_lock: hours(o.ts - anchors.fullLock), reserve_utilization_at_block_end: utilEnd(o.block),
     ltv_pre: round(o.ltvPre, 12), r_cure: usd(o.rCure), r_liq_pre: usd(o.rLiq), debt_pre: usd(o.debtPre), collateral_usd_pre: usd(o.collateralUsdPre),
-    probe_ask: usd(o.venues[0]?.ask ?? 0), target: usd(lp?.target ?? 0),
+    step15_target: usd(o.recallTarget), probe_ask: usd(o.venues[0]?.ask ?? 0), target: usd(lp?.target ?? 0),
     sources: { cv_cdt_buffer: usd(pull?.fromBuffer ?? 0), cv_idle_usdc: usd(cv0.idle - vault.state.cvIdle - 0), dv_idle_usdc: usd(e0.usdcIdle - e1.usdcIdle),
       external_venue: usd(ext), dv_cdt_buffer_stranded: usd(e0.cdtBuffer - e1.cdtBuffer) },
     usdc_converted: usd(pull?.converted ?? 0), transmuter_fee: usd(pull?.transmuterFee ?? 0), delivered_cdt: usd(o.E), cure_margin: usd(o.cureMargin),
     cured: o.kind === 'cure', lane: o.lane, kind: o.kind,
     fees: feeBlock(o),
     landing_ltv: o.landingLtv === null ? null : round(o.landingLtv, 12),
+    p: usd(c.cp.P), vault_claim_end: usd(vault.owner(positions[0]!.owner).claimUsd),
     dv_withdraw: { after_idle: usd(afterIdle), dv_view: usd(view), attempt: usd(attempt), venue_can_pay: usd(canPay), paid: usd(ext), over_ask_reverted: attempt > 0 && ext === 0 },
     venue_block: venueBlock(series, o.block, Math.min(e0.positionUsd, fullP), probeExcess),
     committed: null,
@@ -315,8 +349,12 @@ export const OUTCOME_COLUMNS = ['t_breach_ts', 'n_calls', 'r_cure_usd', 'r_liq_u
 
 export interface Q2Out {
   committed_rows: { total: number; engine_runs: number; members: number; filter: string; sha256: string };
+  /** The committed recall_to_B rows (owner direction 2026-10-05, OQ-18; not built) that the to-B re-runs are checked against. */
+  committed_rows_to_b: { total: number; engine_runs: number; filter: string; sha256: string };
   members: MemberInfo[];
   calls: CallRecon[];
+  /** The same 10 calls under recall_to_B (owner direction 2026-10-05, OQ-18; not built), in the order of `calls`. */
+  calls_to_b: CallRecon[];
   fill_rule_block: {
     block: number;
     ts: number;
@@ -342,8 +380,11 @@ export interface Q2Out {
 }
 
 export async function q2(inp: E3Inputs, dataDir: string): Promise<Q2Out> {
-  const rows = await e3CallRows(dataDir);
+  const byPolicy = await e3CallRowsByPolicy(dataDir);
+  const rows = byPolicy.baseline;
+  const rowsToB = byPolicy.recall_to_B;
   const runsKey = new Set(rows.map((r) => [r.cluster_id, r.ltv, r.venue_id, r.return_leg, r.fill_rule].join('|')));
+  const runsKeyToB = new Set(rowsToB.map((r) => [r.cluster_id, r.ltv, r.venue_id, r.return_leg, r.fill_rule].join('|')));
   const anchors = loadChainTable('e3', 'anchors');
   const lockOnset = anchors.find((a) => a.name === 'lock_onset')!;
   const fullLock = inp.fullLock!;
@@ -360,6 +401,7 @@ export async function q2(inp: E3Inputs, dataDir: string): Promise<Q2Out> {
   const emodes = new Map(loadChainTable('e3', 'emodes_start').map((e) => [e.id, e.label]));
   const members: MemberInfo[] = [];
   const calls: CallRecon[] = [];
+  const callsToB: CallRecon[] = [];
   const cures: Q2Out['cure_dependence'] = [];
   const sens: Q2Out['sensitivity'] = [];
   const zeroBuf: Q2Out['dv_buffer_zero'] = [];
@@ -379,11 +421,10 @@ export async function q2(inp: E3Inputs, dataDir: string): Promise<Q2Out> {
       breach: oraclePoint(inp, s, cp, breachTick.block, breachTick.ts),
       call: oraclePoint(inp, s, cp, first.block, first.ts),
     });
-    for (const run of E3_CALL_RUNS) {
-      const ctx: RunCtx = { ...base, venue: run.venue, leg: run.leg, fill: run.fill };
-      const rc = run.venue === 'aave_usdc' && run.leg === 'master' && run.fill === 'back' ? first : reconstructRun(ctx, anch, utilEnd);
+    /** Compare a re-run with its committed rows (every rate scenario) on the outcome columns. */
+    const check = (rc: CallRecon, run: (typeof E3_CALL_RUNS)[number], from: CsvRow[]): void => {
       const venueId = E3_VENUE_ID[run.venue];
-      const mine = rows.filter((r) => r.cluster_id === s.row.cluster_id && Math.abs(Number(r.ltv) - s.row.ltv) < 1e-9 && r.venue_id === venueId
+      const mine = from.filter((r) => r.cluster_id === s.row.cluster_id && Math.abs(Number(r.ltv) - s.row.ltv) < 1e-9 && r.venue_id === venueId
         && r.return_leg === run.leg && r.fill_rule === run.fill);
       let maxRel = 0;
       const want: Record<string, number> = {
@@ -398,7 +439,18 @@ export async function q2(inp: E3Inputs, dataDir: string): Promise<Q2Out> {
         if (rel > maxRel) maxRel = rel;
       }
       rc.committed = { rows: mine.length, max_rel_diff: Number(maxRel.toPrecision(3)), columns: [...OUTCOME_COLUMNS] };
+    };
+    for (const run of E3_CALL_RUNS) {
+      const ctx: RunCtx = { ...base, venue: run.venue, leg: run.leg, fill: run.fill };
+      const rc = run.venue === 'aave_usdc' && run.leg === 'master' && run.fill === 'back' ? first : reconstructRun(ctx, anch, utilEnd);
+      check(rc, run, rows);
       calls.push(rc);
+    }
+    // The same calls under the to-B ask (owner direction 2026-10-05, OQ-18; not built): only the Step 1.5 target changes.
+    for (const run of E3_CALL_RUNS) {
+      const rc = reconstructRun({ ...base, venue: run.venue, leg: run.leg, fill: run.fill, policy: 'recall_to_B' }, anch, utilEnd);
+      check(rc, run, rowsToB);
+      callsToB.push(rc);
     }
     // Cure dependence: DV idle USDC against R_cure, the buffer-only LTV threshold, and a zero-liquidity venue.
     const dvIdle = cp.P * (DV_BUFFER_BPS / 10_000) * (1 - DV_BUFFER_CDT_SHARE);
@@ -472,8 +524,9 @@ export async function q2(inp: E3Inputs, dataDir: string): Promise<Q2Out> {
     return Math.min(req, (V * req) / (req + Q)) >= req * (1 - 1e-12);
   }).length;
   return {
-    committed_rows: { total: rows.length, engine_runs: runsKey.size, members: subjects.length, filter: 'data/replays.csv.gz: event_id = EV-3 and n_calls > 0', sha256: rows.sha256! },
-    members, calls,
+    committed_rows: { total: rows.length, engine_runs: runsKey.size, members: subjects.length, filter: 'data/replays.csv.gz: event_id = EV-3, n_calls > 0, policy_scenario = baseline (master\'s full-debt ask)', sha256: rows.sha256! },
+    committed_rows_to_b: { total: rowsToB.length, engine_runs: runsKeyToB.size, filter: 'data/replays.csv.gz: event_id = EV-3, n_calls > 0, policy_scenario = recall_to_B (owner direction 2026-10-05, OQ-18; not built)', sha256: rowsToB.sha256! },
+    members, calls, calls_to_b: callsToB,
     fill_rule_block: {
       block: diff.block, ts: diff.ts, iso: diff.iso,
       usdc_events: flows.map((f) => ({ kind: f.kind, tx_index: f.tx_index, log_index: f.log_index, amount: usd(f.amount_raw === null ? 0 : Number(BigInt(f.amount_raw)) / 1e6) })),

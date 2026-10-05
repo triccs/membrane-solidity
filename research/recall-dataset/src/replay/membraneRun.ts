@@ -14,7 +14,7 @@ import type { CuratorVault } from '../membrane/curatorVault.ts';
 import { makeConfig, BORROW_LTV_GAP } from '../membrane/params.ts';
 import { carryCoverageRequired } from '../membrane/carryCoverage.ts';
 import { runEpisodes } from '../membrane/episode.ts';
-import type { ReplayOutcomeFields } from '../membrane/episode.ts';
+import type { EpisodeResult, ReplayOutcomeFields } from '../membrane/episode.ts';
 import { median } from '../sources/util.ts';
 import { ltvBand } from '../sources/clusters.ts';
 import { FillLiquidity } from './liquidity.ts';
@@ -191,8 +191,67 @@ export interface RunContext {
   probeExcess?: (block: number) => number;
 }
 
+/**
+ * What one engine run did beyond the §7.1 outcome columns, for the recall-ask comparison (RESULTS "Recall ask"). Kept in
+ * memory by the build for call rows only (RowsOut.diag), never written as a table.
+ */
+export interface RunDiag {
+  /** The subject's vault claim at the path end (USD): the P left deployed (spec §4.4: P = D at the start). */
+  claimEndUsd: number;
+  /** One entry per episode, in order. */
+  episodes: { outcome: 'cure' | 'sale' | 'full_close' | 'open'; calls: number; recalledUsd: number; exposedUsd: number; tBreachTs: number }[];
+  /** Calls on the recall-only cure lane that reverted LiquidationRaisedLtv: the fees left collateral above E·C/D (Cdp.sol:2494-2499). */
+  cureLaneRaisedLtvCalls: number;
+  /** Sent calls whose recall fell short of R_cure (E_t < R_cure > 0): the vault could not deliver what a cure needed. */
+  shortCalls: number;
+  /** The first (≤ 3) of those calls: the ask, the recall delivered, R_cure, the pre-call D and C, and the fees from collateral. */
+  cureLaneReverts: { ts: number; ask: number; E: number; rCure: number; D: number; C: number; feesUsd: number }[];
+  /** Recall rolled back by reverting calls, summed over the calls, by revert reason (TimerActive: Cdp.sol:2370; LiquidationRaisedLtv on
+   *  the cure lane or after a sale: Cdp.sol:2494-2499; SellWallReverted). The row's recall_rolled_back_usd is the per-episode largest. */
+  rollbacks: { timerActive: { calls: number; usd: number }; cureLaneRaisedLtv: { calls: number; usd: number }; saleRaisedLtv: { calls: number; usd: number }; sellWall: { calls: number; usd: number } };
+  /** The first sent call: its Step 1.5 ask target (recallTarget) and its pre-recall LTV. */
+  firstAskUsd: number | null;
+  firstLtvPre: number | null;
+  /** Every committed sale: the call's ts, its recall E_t, R_cure, pre-recall LTV, and why the venue fell short of R_cure. */
+  sales: { ts: number; episode: number; E: number; rCure: number; ltvPre: number; probe: number | null; skip: string | null; bannedBefore: boolean }[];
+}
+
+export function runDiag(r: EpisodeResult, claimEndUsd: number): RunDiag {
+  const sent = r.calls.filter((c) => !c.outcome.dryRun);
+  const first = sent[0] ?? null;
+  return {
+    claimEndUsd,
+    episodes: r.episodes.map((e) => ({ outcome: e.outcome, calls: e.nCalls, recalledUsd: e.recalledUsd, exposedUsd: e.exposedUsd, tBreachTs: e.tBreachTs })),
+    cureLaneRaisedLtvCalls: sent.filter((c) => c.outcome.lane === 'recall_only' && c.outcome.kind === 'raised_ltv_revert').length,
+    shortCalls: sent.filter((c) => c.outcome.kind !== 'noop' && c.outcome.rCure > 0 && c.outcome.recallPulled < c.outcome.rCure).length,
+    cureLaneReverts: sent.filter((c) => c.outcome.lane === 'recall_only' && c.outcome.kind === 'raised_ltv_revert').slice(0, 3).map((c) => ({
+      ts: c.outcome.ts, ask: c.outcome.recallTarget, E: c.outcome.recallPulled, rCure: c.outcome.rCure, D: c.outcome.debtPre, C: c.outcome.collateralUsdPre,
+      feesUsd: c.outcome.fees ? c.outcome.fees.keeperRampUsd + c.outcome.fees.stipendUsd + c.outcome.fees.protocolUsd : 0,
+    })),
+    rollbacks: (() => {
+      const rb = { timerActive: { calls: 0, usd: 0 }, cureLaneRaisedLtv: { calls: 0, usd: 0 }, saleRaisedLtv: { calls: 0, usd: 0 }, sellWall: { calls: 0, usd: 0 } };
+      for (const c of sent) {
+        const o = c.outcome;
+        if (!o.reverted) continue;
+        const k = o.revertReason === 'TimerActive' ? 'timerActive' : o.revertReason === 'SellWallReverted' ? 'sellWall' : o.lane === 'recall_only' ? 'cureLaneRaisedLtv' : 'saleRaisedLtv';
+        rb[k].calls++;
+        rb[k].usd += o.rolledBack;
+      }
+      return rb;
+    })(),
+    firstAskUsd: first ? first.outcome.recallTarget : null,
+    firstLtvPre: first ? first.outcome.ltvPre : null,
+    sales: sent.filter((c) => !c.outcome.reverted && (c.outcome.kind === 'sell' || c.outcome.kind === 'full_close')).map((c) => {
+      const v = c.outcome.venues[0] ?? null;
+      return { ts: c.outcome.ts, episode: c.episode, E: c.outcome.E, rCure: c.outcome.rCure, ltvPre: c.outcome.ltvPre,
+        probe: v ? v.probe : null, skip: v ? (v.skip ?? v.ban) : 'no_venue', bannedBefore: v ? v.skip === 'banned' : false };
+    }),
+  };
+}
+
 export interface MembraneRun {
   outcome: ReplayOutcomeFields;
+  diag: RunDiag;
   labels: string[];
   coarseCall: boolean;
   engineRun: boolean;
@@ -237,9 +296,10 @@ export function runMembraneOnce(subjectKey: string, clusterId: string, cp: Count
   if (mid.length > 0) labels.push('mid_window_call');
   if (mid.some((c) => c.outcome.kind === 'partial_recall')) labels.push('mid_window_partial_recall_committed');
   const change = r.calls.find((c) => !c.outcome.reverted && !c.outcome.dryRun && (c.outcome.E > 0 || c.outcome.sale !== null || c.outcome.fees !== null));
+  const claimEnd = vault.owner(subjectKey).claimUsd;
   return {
-    outcome: pickOutcome(r), labels, coarseCall, engineRun: true,
-    end: { units: r.finalState.collateralUnits, debt: r.finalState.debtUsd, claim: vault.owner(subjectKey).claimUsd,
+    outcome: pickOutcome(r), diag: runDiag(r, claimEnd), labels, coarseCall, engineRun: true,
+    end: { units: r.finalState.collateralUnits, debt: r.finalState.debtUsd, claim: claimEnd,
       changeTs: change ? change.outcome.ts : null },
     usedHeldLiquidity: liq.usedAfterLastRow,
     saleRead: saleQueries > 0,
@@ -266,10 +326,22 @@ export interface RowContext {
   y0: number;
 }
 
+/**
+ * Why a row's (spec, cluster) group is written on both sides (spec §7.2): 'own' when a run of this spec read a paired
+ * input; 'sibling' when only a run of another policy in its pairing family did (grid.ts RECALL_ASK_FAMILY), so its
+ * worst twin equals its best side; null for bound = none.
+ */
+export type PairedBy = 'own' | 'sibling' | null;
+
+/** The in-memory diagnostic of one call row (RowsOut.diag): the run's RunDiag and why its group is paired. */
+export interface RowDiag extends RunDiag { pairedBy: PairedBy }
+
 export interface RowsOut {
   rows: ReplayRow[];
   /** replay_id → ΔSALR (Membrane − the member's incumbent), bps; for the Material test. */
   delta: Map<string, number>;
+  /** replay_id → the run's diagnostic, for rows with a keeper call (n_calls > 0) when present. */
+  diag?: Map<string, RowDiag>;
 }
 
 /** Inputs of the rows of one (spec, member, latency) run. */
@@ -295,6 +367,8 @@ export interface RowsForRun {
   bridgeProxy: Proxy;
   /** Which side of a paired input this row ran (spec §7.1 `bound`); 'none' when no paired input was read. */
   bound: Bound;
+  /** Why the group is paired (PairedBy); omit for null. */
+  pairedBy?: PairedBy;
   ctx: RowContext;
   out: RowsOut;
 }
@@ -313,6 +387,18 @@ export function rowProxy(o: Pick<RowsForRun, 'cp' | 'run' | 'pathProxy' | 'venue
   if (o.bridge !== null) inputs.push(o.bridgeProxy);
   const proxy = inputs.length ? maxProxy(...inputs) : 'none';
   return { proxy, inputs, mixedSides: inputs.includes('bound_best') && inputs.includes('bound_worst') };
+}
+
+/**
+ * A group paired only by a family sibling read neither paired input, so its worst-side run must equal its best run on
+ * every outcome column and on the end state (the worst series equals the best before the pull end; the worst sale model is
+ * never asked). A difference is a model bug: the build stops.
+ */
+export function assertSameOutcome(best: MembraneRun | null, worst: MembraneRun | null, what: string): void {
+  if (best === null || worst === null) return;
+  const a = JSON.stringify(best.outcome) + JSON.stringify(best.end);
+  const b = JSON.stringify(worst.outcome) + JSON.stringify(worst.end);
+  if (a !== b) throw new Error(`sibling-paired worst twin differs from its best side (${what})`);
 }
 
 /** Label on a row whose inputs sit on both proxy sides (spec §7.1 gives no rule for it; MANIFEST label count). */
@@ -359,6 +445,7 @@ export function rowsForRun(o: RowsForRun): { mixedSides: boolean } {
       holding_days_median: member.holdingDaysMedian, proxy, proxy_err_usd: null, bound: o.bound,
     });
     if (salr !== null && member.incumbentSalrBps !== null) o.out.delta.set(rid, salr - member.incumbentSalrBps);
+    if (o.out.diag && o.run && outcome.n_calls > 0) o.out.diag.set(rid, { ...o.run.diag, pairedBy: o.pairedBy ?? null });
   }
   return { mixedSides };
 }

@@ -36,6 +36,11 @@ export const WHY: Readonly<Record<string, string>> = {
   'G-2': 'The fee base is lifted to the {{G-2:dmin}} CDT minimum and the stipend is a fixed {{G-2:stip}}, so a small cure pays a floor of about {{G-2:min_fee}} before the keeper ramp.',
   'G-3': 'Master checks borrows and withdrawals against M, not against B, so a same-LTV counterpart can start between B and M and breach on a small move.',
   'G-4': 'E2 is not pulled, E1 has no recall venue, E3\'s collateral price did not move, and the clean-story test needs a sentence the owner signs.',
+  'RA-1': 'Master asks each vault for up to the whole debt; the to-B ask (owner direction, not built) asks only D − B·C, which still exceeds R_cure, so the recall-only lane cures {{RA-1:cured_t}} of {{RA-1:n}} call-replays, lands at about B ({{RA-1:land_t}} median) and charges its fees on E instead of R_liq. The cure test is before the fees, so on {{RA-1:above}} small positions the fixed fees push the landing above M and the keeper calls again.',
+  'RA-2': 'A to-B cure keeps the position\'s leverage: at about B a further fall breaches it again, and a small position whose fees left it above M is called again at once. Where bbqUSDC pays nothing the second call meets only DeploymentVault CDT that a USDC vault cannot credit, so it sells ({{RA-2:w_x_t}} against {{RA-2:w_x_b}}).',
+  'RA-3': 'The DeploymentVault pays its idle USDC first, so the to-B ask of {{RA-3:ask}} needs only {{RA-3:aave}} from the locked pool, which Aave could pay under every fill rule.',
+  'RA-4': 'With E = D − B·C a small position cannot carry the fixed {{const:stipend}} stipend on the cure lane, so its call reverts; a re-breach on the worst side sells; in a crowded vault each to-B clone takes less, so the last position still cures.',
+  'RA-5': 'A to-cure position sits at M (on master just above it, because the CDT ask is sized before the Transmuter fee), so the keeper calls it again: {{RA-5:calls_c}} keeper calls against {{RA-5:calls_b}} for the full-debt ask, and {{RA-5:m_miss}} master runs lock on a LiquidationRaisedLtv revert.',
 };
 
 /**
@@ -48,9 +53,17 @@ export const SUMMARY: readonly SummaryItem[] = [
     head: 'Aug 25 2026, PT-reUSD dip: Morpho liquidated {{E4-1:pairs}} loops; every breached Membrane counterpart was cured by recall',
     claim: 'Liquidators repaid {{E4-1:repaid}} and took {{E4-1:incentive}} of incentive, a median {{E4-1:inc_eq_med}} of each liquidated loop\'s equity. On the same oracle path, {{E4-2:calls}} of {{E4-2:calls}} Membrane call-replays were cured by recall alone and sold no collateral.',
     why: 'The keeper\'s recall runs before any sale and asks for up to the whole debt; the cure needed at most {{E4-5:rc_max}} of the debt, and the DeploymentVault\'s idle USDC alone delivers {{E4-5:idle_net}}.',
-    dollars: 'Collateral sold X = {{E4-2:x}}. Fees from collateral a median {{E4-2:fees_med}} per call, plus the master Transmuter fee a median {{E4-2:tm_med}}. Landing LTV median {{E4-2:landing}}: recall de-levers the position rather than restoring it.',
+    dollars: 'Collateral sold X = {{E4-2:x}}. Fees from collateral a median {{E4-2:fees_med}} per call, plus the master Transmuter fee a median {{E4-2:tm_med}}. Landing LTV median {{E4-2:landing}}: recall de-levers the position rather than restoring it. Under the to-B ask (owner direction, not built) {{E4-2:tb_cured}} of {{E4-2:tb_n}} cure and land at a median {{E4-2:tb_land}}, with fees from collateral a median {{E4-2:tb_fees_med}} per cure.',
     base: 'master 32056e97',
     refs: ['E4-1', 'E4-2', 'E4-5'],
+  },
+  {
+    head: 'The recall ask: master asks for up to the whole debt; the owner\'s direction (2026-10-05, not built) asks only down to B',
+    claim: 'On the same E4 call-replays the to-B ask cures {{RA-1:cured_t}} of {{RA-1:n}} against {{RA-1:cured_b}} for master\'s full-debt ask, recalls {{RA-1:rec_t}} instead of {{RA-1:rec_b}}, and leaves {{RA-1:pl_t}} of {{RA-1:p}} deployed instead of {{RA-1:pl_b}}. Over every block it loses {{RA-4:fewer}} cures (small positions, and re-breaches where the venue pays nothing) and gains {{RA-4:more}} (late positions in a crowded vault), and sells X = {{RA-4:x_t}} against {{RA-4:x_b}} with {{RA-4:fees_t}} against {{RA-4:fees_b}} of fees from collateral.',
+    why: 'A recall leaves the collateral in place, so landing at B needs only D − B·C; master computes that target in Step 2, after the recall has already asked for the whole debt (LiquidationEngine.sol:1314-1320, 1748-1761). The ask is modelled pre-fee with no dMin floor; OQ-18 (a) and (b) are open.',
+    dollars: 'X = {{RA-1:x_t}} under both asks on the E4 base side ({{RA-2:w_x_t}} against {{RA-2:w_x_b}} on the worst side). Fees from collateral {{RA-1:fees_t}} against {{RA-1:fees_b}}; master Transmuter fee {{RA-1:tm_t}} against {{RA-1:tm_b}}. Landing LTV median {{RA-1:land_t}} (restored to about B; {{RA-1:above}} small positions land above M and are called again) against {{RA-1:land_b}} (de-levered); keeper calls {{RA-1:calls_t}} against {{RA-1:calls_b}}.',
+    base: 'master 32056e97 liquidation; the to-B ask is recall_to_B, the owner\'s direction of 2026-10-05 (OQ-18), not built',
+    refs: ['RA-1', 'RA-2', 'RA-4'],
   },
   {
     head: 'Those E4 breaches exist only because B is not a borrow limit on master',
@@ -64,7 +77,7 @@ export const SUMMARY: readonly SummaryItem[] = [
     head: 'Apr 2026 Aave USDC lock: no Aave USD loop came near liquidation, and the one in-lock recall cured from the vault\'s idle cash',
     claim: 'The lowest health factor of the {{E3-1:loops}} loops was {{E3-1:hf_min}} and {{E3-1:lc_on}} of {{E3-1:lc}} LiquidationCalls hit a loop. Membrane recall ran {{E3-2:runs}} engine runs from {{E3-2:members}} counterparts; all cured. The call inside the lock needed {{E3-2:rcure}}, and its DeploymentVault held {{E3-2:idle}} of idle USDC outside the frozen pool.',
     why: 'Aave prices USD collateral from Chainlink USD feeds and contract rates, which barely moved; the DeploymentVault pays its idle USDC before it asks Aave, so a small breach cures without the locked pool.',
-    dollars: 'X = {{E3-2:x}} in every call. Per counterpart, fees from collateral plus the master Transmuter fee: the PT member {{E3-2:pt_fees}} + {{E3-2:pt_tm}}; the sUSDe member {{E3-2:su_fees}} + {{E3-2:su_tm}} under back ({{E3-2:su_fees_f}} + {{E3-2:su_tm_f}} under front).',
+    dollars: 'X = {{E3-2:x}} in every call. Per counterpart, fees from collateral plus the master Transmuter fee: the PT member {{E3-2:pt_fees}} + {{E3-2:pt_tm}}; the sUSDe member {{E3-2:su_fees}} + {{E3-2:su_tm}} under back ({{E3-2:su_fees_f}} + {{E3-2:su_tm_f}} under front). Under the to-B ask (owner direction, not built): {{E3-2:tb_pt_fees}} + {{E3-2:tb_pt_tm}} and {{E3-2:tb_su_fees}} + {{E3-2:tb_su_tm}}.',
     base: 'master 32056e97 (carry runs: master 32056e97 liquidation with the Carry 236cdf97 return leg)',
     refs: ['E3-1', 'E3-2'],
   },
@@ -115,6 +128,7 @@ export const E3_EXPLAINED: readonly E3Answer[] = [
       'The synthetic DeploymentVault keeps 5% of the principal as a buffer, half of it idle USDC (DeploymentVaultBase.sol:254-255): {{E3-2:idle}} for this counterpart. A cure needs only E ≥ R_cure = D − M·C (LiquidationEngine.sol:1623), and the oracle dip that breached it was small, so R_cure was {{E3-2:rcure}}.',
       'Full utilization does not mean no withdrawal can succeed. In the lock, liquidity arrives as repays and supplies and leaves within a few blocks. In the call block a {{e3:q2.calls.5.venue_block.inflows|usdc}} repay raised Core USDC\'s available liquidity from {{e3:q2.calls.5.venue_block.observed_start|usdc}} to {{e3:q2.calls.5.venue_block.observed_end|usdc}}, and other withdrawers took it within {{e3dt}} s.',
       'Placed after that repay (fill rule back), the vault withdrew {{e3:q2.calls.5.sources.external_venue|usdc}} from Aave and the recall delivered {{E3-2:back_e}}. Placed before it (front), Aave paid $0: the vault\'s probe over-asked (B1) and Aave\'s fixed-amount withdraw paid nothing. The idle cash still delivered {{E3-2:front_e}}, and the call cured either way.',
+      'Under the to-B ask (the owner\'s direction of 2026-10-05, OQ-18; not built) the same call asks only {{e3:q2.calls_to_b.5.step15_target|usdc}}, the debt that brings the LTV down to B: {{e3:q2.calls_to_b.5.sources.dv_idle_usdc|usdc}} from the idle cash and {{e3:q2.calls_to_b.5.sources.external_venue|usdc}} from Aave, which Aave pays whether the call sits before or after the repay. It lands at LTV {{e3:q2.calls_to_b.5.landing_ltv|dec:4}} instead of {{E3-2:land_back}} (analysis/e3-mechanism.md C13).',
     ],
     evidence: 'The {{E3-2:runs}} calls re-run with the vault and venue in reach, each equal to its committed replays rows; a re-run with zero Aave liquidity cures both counterparts (analysis/e3-mechanism.json q2.cure_dependence[*].zero_venue). The figure below plots Core USDC\'s available liquidity at the end of each block around the call (q2.fill_rule_block.vub_path). Filter: data/replays.csv.gz event_id = EV-3, protocol = membrane, n_calls > 0.',
     refute: 'A call whose R_cure exceeds the DeploymentVault\'s idle USDC net of the fee; a zero-liquidity re-run of a call that does not cure; or a Core USDC event in the call block other than the repay.',

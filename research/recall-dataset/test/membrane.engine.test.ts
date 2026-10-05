@@ -4,8 +4,10 @@ import assert from 'node:assert/strict';
 
 import type { MembraneConfig, Tick } from '../src/common/contracts.ts';
 import { makeConfig, LIQ_DEBT_MINIMUM_LIBRARY } from '../src/membrane/params.ts';
-import { initEngineState, liquidateCall, repayQuantities, rLiq } from '../src/membrane/engine.ts';
+import { initEngineState, liquidateCall, repayQuantities, rLiq, recallToBTarget, recallToCureSize, RECALL_TO_B_SIZING } from '../src/membrane/engine.ts';
 import { FixedVenue, constantSale } from '../src/membrane/mocks.ts';
+import { CuratorVault } from '../src/membrane/curatorVault.ts';
+import { makeTransmuter } from '../src/membrane/transmuter.ts';
 
 const close = (a: number, b: number, tol: number, msg?: string): void => {
   assert.ok(Math.abs(a - b) <= tol, `${msg ?? ''} expected ${b} ± ${tol}, got ${a}`);
@@ -514,4 +516,240 @@ test('spec cross-checks: OQ-15 sale share of C, B13 landing at M = 88%, OQ-12 lo
   close(at(0.96, 0).X / 1e6, 0.457, 0.0005);   // OQ-15: 45.7% at 96%
   close(at(0.88, 0.005).landingLtv!, 0.854, 0.0005); // §4.3: 85.4–85.8% at M = 88%
   close(at(0.88, 0.02).landingLtv!, 0.858, 0.0005);
+});
+
+// ---------------------------------------------------------------------------------------------------------
+// recall_to_B: the owner's direction of 2026-10-05 (spec OQ-18, §8.2 "Recall sizing"), NOT BUILT. Master today sends every
+// venue min(retrievable, D − repaid) (LiquidationEngine.sol:1314-1320, :1451-1454); recall_to_B sends
+// min(retrievable, (D − B·C) − repaid) at the call's pre-recall state, pre-fee and without the dMin floor
+// (engine.ts RECALL_TO_B_SIZING; OQ-18 (a), (b) open). Everything after Step 1.5 is master's. Hand-derived numbers on the
+// §4.3 worked example: no-delay, M = 96%, B = 93%, C = $1,000,000, D = $962,000, liqFee 1%, stipend $20.
+// ---------------------------------------------------------------------------------------------------------
+
+/** ramp at L = 0.962, ref M = 0.96: (0.962 − 0.96)/0.962 (LiquidationEngine.sol:1821-1830). */
+const RAMP_962 = 0.002 / 0.962;
+
+test('recall_to_B ask on the worked example: $32,000 = D − B·C; it lands at B before fees and cures on the recall-only lane', () => {
+  assert.equal(RECALL_TO_B_SIZING, 'pre_fee_no_dmin');
+  close(recallToBTarget(962_000, 1_000_000, 0.93), 32_000, 1e-9);
+  const v = new FixedVenue({ id: 'v', balance: 1_000_000 });
+  const st = initEngineState({ owner: 'a', collateralUnits: 1_000_000, debtUsd: 962_000, deployedUsd: 962_000 }, ['v']);
+  const o = liquidateCall(st, tick(1), noDelay96({ policy: 'recall_to_B' }), [v], constantSale(0));
+  close(o.recallTarget, 32_000, 1e-9);
+  assert.equal(v.asks.length, 1);
+  close(v.asks[0]!, 32_000, 1e-9);                       // min(retrievable 1,000,000, 32,000 − 0)
+  close(o.E, 32_000, 1e-9);
+  close(o.ltvPostRecall, 0.93, 1e-12);                   // (962,000 − 32,000)/1,000,000 = B, before fees
+  assert.equal(o.lane, 'recall_only');                   // L′ = 0.93 ≤ M (LiquidationEngine.sol:1603-1657)
+  assert.equal(o.kind, 'cure');
+  assert.equal(o.X, 0);
+  // fee base min(R_liq at the pre-recall LTV, E) (:1653-1654): R_liq = 32,000/0.07 = $457,142.86 > E, so the base is E.
+  close(o.fees!.baseUsd, 32_000, 1e-9);
+  close(o.fees!.keeperRampUsd, 32_000 * RAMP_962, 1e-9);  // $66.53
+  close(o.fees!.stipendUsd, 20, 1e-12);
+  close(o.fees!.protocolUsd, 320, 1e-9);                 // liqFee 1% × 32,000
+  const fee = 32_000 * RAMP_962 + 20 + 320;              // $406.53, from collateral
+  close(o.landingLtv!, 930_000 / (1_000_000 - fee), 1e-12); // 0.930378: above B by the fees only
+  assert.ok(o.monotone.checked && o.monotone.passed);
+  close(st.debtUsd, 930_000, 1e-9);
+  assert.ok(o.labels.includes('recall_to_B_sizing:pre_fee_no_dmin') && o.labels.includes('owner_direction_2026-10-05_not_built'));
+  // baseline (master today) on the same venue: the ask is the whole debt, the fee base is R_liq = $457,142.86.
+  const v0 = new FixedVenue({ id: 'v', balance: 1_000_000 });
+  const s0 = initEngineState({ owner: 'a', collateralUnits: 1_000_000, debtUsd: 962_000, deployedUsd: 962_000 }, ['v']);
+  const b = liquidateCall(s0, tick(1), noDelay96(), [v0], constantSale(0));
+  assert.deepEqual(v0.asks, [962_000]);
+  assert.equal(b.kind, 'cure');
+  close(b.fees!.baseUsd, 32_000 / 0.07, 1e-6);
+  const fee0 = (32_000 / 0.07) * (RAMP_962 + 0.01) + 20; // $5,541.85
+  close(b.fees!.keeperRampUsd + b.fees!.stipendUsd + b.fees!.protocolUsd, fee0, 1e-6);
+  assert.ok(fee0 / fee > 13, 'the full-debt ask pays ~13.6x the to-B fee on this breach');
+  assert.equal(s0.debtUsd, 0);                           // de-levered, not restored (spec §14)
+});
+
+test('recall_to_B on master: the Transmuter fee is f(u) × the converted USDC only; a single venue lands above B by that fee', () => {
+  // CuratorVault with 2,000 CDT buffer (fee-free, :1609-1610) and 1,000,000 USDC idle; TM-unbound: u = 0, f = usage_fee 1%.
+  const mk = (leg: 'master' | 'carry', policy: 'baseline' | 'recall_to_B'): CuratorVault => new CuratorVault({
+    id: 'cv', returnLeg: leg, policy, transmuter: makeTransmuter('TM-unbound', 1), owners: [{ owner: 'a', principalUsd: 962_000 }],
+    cvUsdcIdle: 1_000_000, cvCdtBuffer: 2_000, queue: [], probeGasBound: 'all_entries',
+    carryFeeLiabilitiesUsd: leg === 'carry' ? 0 : undefined,
+  });
+  const cv = mk('master', 'recall_to_B');
+  // retrievableCdt = min(principal 962,000, 2,000 + 0.95 × 1,000,000) = 952,000 (CuratorVault.sol:1398-1404, 1546-1551)
+  assert.equal(cv.probe(1, 'a'), 952_000);
+  const st = initEngineState({ owner: 'a', collateralUnits: 1_000_000, debtUsd: 962_000, deployedUsd: 962_000 }, ['cv']);
+  const o = liquidateCall(st, tick(1), noDelay96({ policy: 'recall_to_B' }), [cv], constantSale(0));
+  // ask 32,000: 2,000 from the CDT buffer, 30,000 USDC converted at 1% → 29,700 CDT; E = 31,700
+  close(cv.lastPull!.ask, 32_000, 1e-9);
+  close(o.transmuterFee, 300, 1e-9);                     // 1% × 30,000 converted, nothing on the 2,000 buffer
+  close(o.E, 31_700, 1e-9);
+  close(o.ltvPostRecall, 0.9303, 1e-12);                 // above B = 0.93 by the Transmuter fee (pre-fee ask, OQ-18 (a))
+  assert.equal(o.kind, 'cure');
+  close(o.fees!.baseUsd, 31_700, 1e-9);
+  // carry: fee-free conversion (carry Transmuter.sol:2286-2322), so E = the ask and L′ = B exactly
+  const cc = mk('carry', 'recall_to_B');
+  const sc = initEngineState({ owner: 'a', collateralUnits: 1_000_000, debtUsd: 962_000, deployedUsd: 962_000 }, ['cv']);
+  const oc = liquidateCall(sc, tick(1), noDelay96({ policy: 'recall_to_B', returnLeg: 'carry' }), [cc], constantSale(0));
+  close(oc.E, 32_000, 1e-9);
+  assert.equal(oc.transmuterFee, 0);
+  close(oc.ltvPostRecall, 0.93, 1e-12);
+  // baseline on master: ask min(952,000, 962,000) = 952,000 → 2,000 buffer + 950,000 converted → fee $9,500, E = $942,500
+  const cb = mk('master', 'baseline');
+  const sb = initEngineState({ owner: 'a', collateralUnits: 1_000_000, debtUsd: 962_000, deployedUsd: 962_000 }, ['cv']);
+  const ob = liquidateCall(sb, tick(1), noDelay96(), [cb], constantSale(0));
+  close(ob.transmuterFee, 9_500, 1e-6);
+  close(ob.E, 942_500, 1e-6);
+  // P left deployed (the owner's claim): 1,002,000 − 32,000 = 970,000 under recall_to_B; 1,002,000 − 952,000 = 50,000 under baseline
+  close(cv.owner('a').claimUsd, 970_000, 1e-6);
+  close(cb.owner('a').claimUsd, 50_000, 1e-6);
+});
+
+test('recall_to_B across two venues in deployedTo[] order: the ask continues with the remainder (LiquidationEngine.sol:1452-1453)', () => {
+  const v1 = new FixedVenue({ id: 'v1', balance: 20_000 });
+  const v2 = new FixedVenue({ id: 'v2', balance: 1_000_000 });
+  const st = initEngineState({ owner: 'a', collateralUnits: 1_000_000, debtUsd: 962_000, deployedUsd: 962_000 }, ['v1', 'v2']);
+  const o = liquidateCall(st, tick(1), noDelay96({ policy: 'recall_to_B' }), [v1, v2], constantSale(0));
+  assert.deepEqual(v1.asks, [20_000]);
+  close(v2.asks[0]!, 12_000, 1e-9);                      // 32,000 − 20,000
+  close(o.E, 32_000, 1e-9);
+  assert.equal(o.kind, 'cure');
+  const w1 = new FixedVenue({ id: 'v1', balance: 20_000 });
+  const w2 = new FixedVenue({ id: 'v2', balance: 1_000_000 });
+  const s0 = initEngineState({ owner: 'a', collateralUnits: 1_000_000, debtUsd: 962_000, deployedUsd: 962_000 }, ['v1', 'v2']);
+  liquidateCall(s0, tick(1), noDelay96(), [w1, w2], constantSale(0));
+  assert.deepEqual([w1.asks, w2.asks], [[20_000], [942_000]]);
+});
+
+test('recall_to_B at a venue that delivers less than R_cure: the same call as baseline (same E, the sale by master\'s rule, code and consistent X)', () => {
+  const run = (policy: 'baseline' | 'recall_to_B') => {
+    const v = new FixedVenue({ id: 'v', balance: 1000 });
+    const st = initEngineState({ owner: 'a', collateralUnits: 1_000_000, debtUsd: 962_000, deployedUsd: 1000 }, ['v']);
+    return liquidateCall(st, tick(1), noDelay96({ policy }), [v], constantSale(0));
+  };
+  const b = run('baseline');
+  const t = run('recall_to_B');
+  assert.equal(t.kind, 'sell');
+  assert.equal(t.E, 1000);                               // min(retrievable 1,000, 32,000) = min(1,000, 962,000)
+  close(t.X, (962_000 * 0.031) / (0.961 * 0.07) - 1000, 1e-6); // code form, pre-recall D (LiquidationEngine.sol:1748-1761)
+  close(t.Xconsistent, 31_000 / 0.07, 1e-6);             // consistent form R_liq(D − E, C): the proposed R19 fix
+  for (const k of ['X', 'Xconsistent', 'E', 'landingLtv', 'badDebtUsd'] as const) assert.equal(t[k], b[k], k);
+  assert.deepEqual({ ...t.fees, transmuterUsd: 0 }, { ...b.fees, transmuterUsd: 0 });
+});
+
+test('recall_to_B on a small position: the stipend from collateral exceeds E·C/D, so the curing recall reverts LiquidationRaisedLtv (baseline cures)', () => {
+  // C = $500, D = $481 (L = 0.962). Ask = 481 − 0.93 × 500 = $16. Cure lane: base = min(R_liq, E) = 16 (R_liq = D = 481 under
+  // the dMin rule, D < 2,000). Fees = 16 × (ramp + 1%) + $20 = $20.19 from collateral, so D/C goes 0.962 → 465/479.81 = 0.9691:
+  // raised (Cdp.sol:2494-2499); the call reverts with its recall. The revert holds while (φE + s)·D > E·C.
+  const v = new FixedVenue({ id: 'v', balance: 10_000 });
+  const st = initEngineState({ owner: 'a', collateralUnits: 500, debtUsd: 481, deployedUsd: 481 }, ['v']);
+  const o = liquidateCall(st, tick(1), noDelay96({ policy: 'recall_to_B' }), [v], constantSale(0));
+  close(o.recallPulled, 16, 1e-9);
+  assert.equal(o.lane, 'recall_only');
+  assert.equal(o.kind, 'raised_ltv_revert');
+  assert.equal(o.revertReason, 'LiquidationRaisedLtv');
+  close(o.rolledBack, 16, 1e-9);
+  const fee = 16 * (RAMP_962 + 0.01) + 20;
+  close(o.monotone.post!, 465 / (500 - fee), 1e-12);
+  assert.equal(st.debtUsd, 481);
+  assert.equal(v.balance, 10_000);                       // the recall rolled back
+  const v0 = new FixedVenue({ id: 'v', balance: 10_000 });
+  const s0 = initEngineState({ owner: 'a', collateralUnits: 500, debtUsd: 481, deployedUsd: 481 }, ['v']);
+  const b = liquidateCall(s0, tick(1), noDelay96(), [v0], constantSale(0));
+  assert.equal(b.kind, 'cure');                          // E = D: debt 0 after fees, the LTV falls
+  assert.equal(s0.debtUsd, 0);
+});
+
+test('recall_to_B, delayed class: arm on a partial recall, then a mid-window call that does not cure reverts TimerActive (unchanged)', () => {
+  const cfg = makeConfig({ windowClass: 'delayed_w04', M: 0.9, returnLeg: 'master', tm: 'TM-unbound', kFirstS: 12, kExpS: 3600, policy: 'recall_to_B' });
+  // C = 1,000,000, D = 905,000, B = 0.87 → ask 35,000; the venue holds 1,000 → E = 1,000, L′ = 0.904 ∈ (M, T = 0.936]: arm
+  const v = new FixedVenue({ id: 'v', balance: 1000 });
+  const st = initEngineState({ owner: 'a', collateralUnits: 1_000_000, debtUsd: 905_000, deployedUsd: 905_000 }, ['v']);
+  const a = liquidateCall(st, tick(100), cfg, [v], constantSale(0));
+  close(a.recallTarget, 35_000, 1e-9);
+  assert.equal(a.kind, 'arm');
+  assert.equal(a.E, 1000);
+  v.balance = 1000;
+  const m = liquidateCall(st, tick(3700), cfg, [v], constantSale(0));
+  close(m.recallTarget, 904_000 - 870_000, 1e-9);
+  assert.equal(m.kind, 'timer_active');
+  assert.equal(m.revertReason, 'TimerActive');
+  assert.equal(m.rolledBack, 1000);
+  assert.equal(st.debtUsd, 904_000);
+});
+
+// ---------------------------------------------------------------------------------------------------------
+// Audit 5 regressions: what the pre-fee to-B ask and the to-cure ask do once the fees leave collateral
+// ---------------------------------------------------------------------------------------------------------
+
+test('recall_to_B on a small position in the above-M band: the cure commits, lands at B·C/(C − fees) > M, and the next call at the same price reverts LiquidationRaisedLtv', () => {
+  // M = 0.88, B = 0.85, C = $580, D = $510.98 (L = 0.881). Ask = D − B·C = $17.98 (fee-free venue: E = the ask), L′ = 0.85 ≤ M:
+  // the recall-only lane commits (the cure test is before the fees, LiquidationEngine.sol:1623). Fees = 17.98 × (ramp + 1%) + $20 =
+  // $20.20 > C(M − B)/M = $19.77, so the landing 493/(580 − 20.20) = 0.88067 is ABOVE M; it still commits because the fees are
+  // below C(L − B)/L = $20.39 (the monotone check, Cdp.sol:2494-2499). The edges: commit but land above M while
+  // L·fees/(L − B) ≤ C < M·fees/(M − B); with fees ≥ the $20 stipend the upper edge is M·20/(M − B) = $586.67 at M = 0.88.
+  const cfg = (policy: 'recall_to_B' | 'baseline') => makeConfig({ windowClass: 'no_delay', M: 0.88, returnLeg: 'carry', tm: 'TM-unbound', kFirstS: 0, kExpS: 0, policy });
+  const v = new FixedVenue({ id: 'v', balance: 10_000 });
+  const st = initEngineState({ owner: 'a', collateralUnits: 580, debtUsd: 510.98, deployedUsd: 510.98 }, ['v']);
+  const o1 = liquidateCall(st, tick(1), cfg('recall_to_B'), [v], constantSale(0));
+  close(o1.E, 510.98 - 0.85 * 580, 1e-9);
+  close(o1.ltvPostRecall, 0.85, 1e-12);
+  assert.equal(o1.kind, 'cure');
+  const f1 = o1.fees!.keeperRampUsd + o1.fees!.stipendUsd + o1.fees!.protocolUsd;
+  assert.ok(f1 > 580 * (0.88 - 0.85) / 0.88 && f1 <= 580 * (510.98 / 580 - 0.85) / (510.98 / 580), 'fees inside the band');
+  close(o1.landingLtv!, (0.85 * 580) / (580 - f1), 1e-12);
+  assert.ok(o1.landingLtv! > 0.88, `lands above M (${o1.landingLtv})`);
+  // the same price on the next tick: still liquidatable; the ask is B·fees ≈ $17.17, the stipend again exceeds E·C/D: locked
+  const o2 = liquidateCall(st, tick(37), cfg('recall_to_B'), [v], constantSale(0));
+  assert.equal(o2.kind, 'raised_ltv_revert');
+  assert.equal(o2.revertReason, 'LiquidationRaisedLtv');
+  close(o2.rolledBack, 0.85 * f1, 1e-9);
+  // the full-debt ask on the same position recalls the whole debt and lands at 0 (de-levered, not locked)
+  const w = new FixedVenue({ id: 'v', balance: 10_000 });
+  const s0 = initEngineState({ owner: 'a', collateralUnits: 580, debtUsd: 510.98, deployedUsd: 510.98 }, ['v']);
+  const b1 = liquidateCall(s0, tick(1), cfg('baseline'), [w], constantSale(0));
+  assert.equal(b1.kind, 'cure');
+  assert.equal(b1.landingLtv, 0);
+});
+
+test('recall_to_cure sizes E* in CDT before the Transmuter fee: on master the cure lands just above M (still liquidatable); on carry at M', () => {
+  // C = $1M, D = $962,000, M = 0.96: E* = $2,042.89 (engine.ts recallToCureSize). Master converts the USDC at 1% (TM-unbound, u = 0):
+  // E = 0.99 × 2,042.89 = $2,022.46 ≥ R_cure = $2,000, so the cure lane runs, but the landing (962,000 − 2,022.46)/(C − fees) = 0.9600202 > M.
+  const mk = (leg: 'master' | 'carry'): CuratorVault => new CuratorVault({
+    id: 'cv', returnLeg: leg, policy: 'recall_to_cure', transmuter: makeTransmuter('TM-unbound', 1), owners: [{ owner: 'a', principalUsd: 962_000 }],
+    cvUsdcIdle: 1_000_000, cvCdtBuffer: 0, queue: [], probeGasBound: 'all_entries', carryFeeLiabilitiesUsd: leg === 'carry' ? 0 : undefined,
+  });
+  const run = (leg: 'master' | 'carry') => {
+    const cv = mk(leg);
+    const cfg = makeConfig({ windowClass: 'no_delay', M: 0.96, returnLeg: leg, tm: 'TM-unbound', kFirstS: 0, kExpS: 0, policy: 'recall_to_cure' });
+    const st = initEngineState({ owner: 'a', collateralUnits: 1_000_000, debtUsd: 962_000, deployedUsd: 962_000 }, ['cv']);
+    return { o1: liquidateCall(st, tick(1), cfg, [cv], constantSale(0)), o2: liquidateCall(st, tick(2), cfg, [cv], constantSale(0)) };
+  };
+  const m = run('master');
+  close(m.o1.recallTarget, 2042.889018, 1e-6);
+  close(m.o1.E, 0.99 * m.o1.recallTarget, 1e-9);
+  assert.equal(m.o1.kind, 'cure');
+  close(m.o1.landingLtv!, 0.9600202, 1e-7);
+  assert.ok(m.o1.landingLtv! > 0.96, 'master lands above M');
+  assert.notEqual(m.o2.kind, 'noop', 'the next call at the same price is a liquidation call again');
+  const c = run('carry');
+  close(c.o1.E, c.o1.recallTarget, 1e-9);
+  close(c.o1.landingLtv!, 0.96, 1e-12);
+  assert.equal(c.o2.kind, 'noop');
+  assert.equal(c.o2.noopReason, 'not_liquidatable');
+});
+
+test('a bare R_cure recall cures at the call: the cure test is before the fees, so recall_to_cure\'s E* is not the smallest ask that cures', () => {
+  // C = $1M, D = $962,000, M = 0.96: R_cure = $2,000. A venue that holds exactly R_cure: L′ = 0.96 ≤ M, the cure lane commits and
+  // lands at 960,000/(C − fees) = 0.96004 > M but below the pre-call 0.962, so the monotone check passes. E* = $2,042.89 > R_cure.
+  const cfg = makeConfig({ windowClass: 'no_delay', M: 0.96, returnLeg: 'carry', tm: 'TM-unbound', kFirstS: 0, kExpS: 0 });
+  const v = new FixedVenue({ id: 'v', balance: 2000 });
+  const st = initEngineState({ owner: 'a', collateralUnits: 1_000_000, debtUsd: 962_000, deployedUsd: 2000 }, ['v']);
+  const o = liquidateCall(st, tick(1), cfg, [v], constantSale(0));
+  assert.equal(o.kind, 'cure');
+  close(o.E, 2000, 1e-9);
+  close(o.rCure, 2000, 1e-6);
+  close(o.landingLtv!, 0.9600424, 1e-7);
+  assert.ok(o.monotone.passed && o.monotone.post! < 0.962);
+  const eStar = recallToCureSize(962_000, 1_000_000, 0.96, 0.93, cfg);
+  close(eStar, 2042.889018, 1e-6);
+  assert.ok(eStar > o.rCure);
 });

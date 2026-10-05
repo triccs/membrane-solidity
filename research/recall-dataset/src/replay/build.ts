@@ -58,9 +58,9 @@ import { EXIT_CURVE_COLUMNS, EXIT_NEEDS_USD, EXIT_NEEDS_USD_E3, curveExitCurves,
 import { hourlySeries, HELD_PROXY } from './liquidity.ts';
 import { largestOracleGap, LOAN_ASSET_USD, PT_ASSET_USD } from './paths.ts';
 import type { PathValidation } from './paths.ts';
-import { renderResults } from './results.ts';
+import { recallAskManifest, renderResults } from './results.ts';
 
-export const DATASET_RELEASE = '0.2.2';
+export const DATASET_RELEASE = '0.2.3';
 
 /** The measured bound on the stored-totals walk (D6): the vaults' accrual gap, max over the pulled rows. */
 function walkAccrualNote(): string {
@@ -489,6 +489,7 @@ export async function buildDataset(o: BuildOptions): Promise<BuildResult> {
       e1_tier_change: e1.tierChange,
       oct10_crosscheck: crosscheckManifest(crosscheck),
       e1_morpho: e1MorphoManifest(e1m),
+      recall_ask: recallAskManifest({ replays, e4: { membrane: e4m }, e3: { membrane: e3m } }),
     },
     stats: {
       e4: { ...e4m.stats, incumbent_rows: e4inc.rows.length, subjects: e4in.subjects.length, clusters: e4in.clusters.length, excluded_positions: e4in.excluded, calm_cap: e4in.paths.caps, venue_apr: e4in.y0 },
@@ -511,6 +512,7 @@ export async function buildDataset(o: BuildOptions): Promise<BuildResult> {
     shared_schema_gaps: [
       'EV-1 Morpho line-point rows (M = the market LLTV, the incumbent line) carry m_used = n/a: spec §7.1 names n/a for the E1 census line only; spec-change request (an m_used value for an incumbent line)',
       'oracle_paths PK (event_id, oracle_id, block) has no oracle-address column: EV-1 holds one incumbent oracle (the sUSDe/USDT market oracle of the Morpho rows), so a second EV-1 incumbent oracle would collide (e1morpho.ts refuses it); spec-change request',
+      'policy_scenario = recall_to_cure: spec §8.2 sizes it to R_cure = D − M·C; this release sizes it to E* with (D − E*)/(C − fee(E*)) = M after the recall-only lane\'s fees (keeper ramp, stipend, liqFee), in CDT before the Transmuter fee (src/membrane/engine.ts RECALL_TO_CURE_SIZING = cure_after_fees). E* > R_cure, so it is not the smallest ask that cures at the call (the cure test is before the fees, LiquidationEngine.sol:1623); on carry it lands at M, on master about 1% short of E* and just above M. Deviation from the spec, recorded here; spec-change request (or re-run at R_cure)',
     ],
     shared_schema_gaps_closed: [
       'hypotheses.verdict "incomplete", positions.venue_id, venue_state.active / borrowing_enabled / accrued_to_treasury, provenance fork_replay / slot_estimated as labels, the mixed-proxy-sides rule and m_used = n/a on E1 census rows: spec §7.1 as amended (appendix A57); release 0.2.0 listed them here as spec-change requests',

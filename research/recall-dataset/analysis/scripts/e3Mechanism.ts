@@ -141,13 +141,13 @@ export async function buildE3Mechanism(o: { chainReadsPath?: string; dataDir?: s
   return {
     schema: 'e3-mechanism/1',
     generated_by: 'analysis/scripts/buildE3Mechanism.ts (node --experimental-strip-types); no RPC',
-    code_basis: { master: '32056e97', carry: '236cdf97', package_release: '0.2.1' },
+    code_basis: { master: '32056e97', carry: '236cdf97', package_release: '0.2.3' },
     inputs: {
       chain_reads: { file: 'analysis/e3-chain-reads.json.gz', sha256: sha256File(readsPath), created_at: r.created_at, reader: r.reader, reader_sha256: r.reader_sha256,
         client: r.client, endpoint_hosts: r.series_hosts, blocks: { start: r.blocks.start, end: r.blocks.end, ticks: r.blocks.ticks.length },
         calls: { static: r.static.length, static_ok: staticOk.length, series: Object.values(r.series_hosts).reduce((a, b) => a + b, 0), liquidation_logs: r.liquidation_calls.rows.length } },
       data_chain_e3_provenance_sha256: sha256File(join(dataDir, 'chain', 'e3', 'provenance.json')),
-      replays_ev3_call_rows: 'sha256 in q2.committed_rows (the 52 EV-3 rows with n_calls > 0, sorted by replay_id; stable across rebuilds that leave EV-3 unchanged)',
+      replays_ev3_call_rows: 'sha256 in q2.committed_rows (the 52 EV-3 baseline rows with n_calls > 0, sorted by replay_id; stable across rebuilds that leave them unchanged) and q2.committed_rows_to_b (the recall_to_B rows, release 0.2.3: owner direction 2026-10-05, OQ-18; not built)',
     },
     oracle_reads: staticOk.filter((x) => x.sig === 'getSourceOfAsset(address)' || x.sig === 'getAssetPrice(address)' || x.to !== r.contracts.aave_oracle)
       .map((x) => ({ block: x.block, to: x.to, sig: x.sig, arg: x.arg, values: x.values, host: x.host })),

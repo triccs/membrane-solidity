@@ -47,6 +47,16 @@ position (landing LTV 0.054 with it, 0.878 without it) and how large the fees we
 collateral (X = $0) and still paid fees from collateral: $10,545.90 or $543.33 per call on the back runs, plus the master
 Transmuter fee.
 
+**Q2 under the to-B ask** (the owner's direction of 2026-10-05, OQ-18; **not built**). Master asks each vault for up to the
+whole debt. Re-run with the ask sized down to B (D − B·C at the pre-recall state, B = 87%), the PT member's call asks
+$132,886.64 instead of up to $3,952,527.16, and the sUSDe member's asks $6,745.23 instead of up to $201,852.83. Both still
+cure from the same sources (the DV's idle USDC first, then Aave), sell $0, pay $1,374.68 and $87.35 of fees from
+collateral plus $1,328.87 and $67.45 of master Transmuter fee, land at LTV 0.8706 (about B) instead of 0.0537, and leave
+$3,819,640.52 and $195,107.60 of the borrower's principal deployed instead of $197,626.36 and $10,092.64. Under the to-B
+ask the fill rule no longer matters at the lock call: the $1,698.91 the DV needs from Aave is inside what Aave held before
+the repay, so front pays the same as back; that is the one call where the to-B ask recalls and pays more than the
+full-debt ask, whose front run B1 cut to the idle cash (C13, T5).
+
 ## Conclusions
 
 ### C1. Aave priced every USD-loop collateral from a Chainlink USD feed and contract values; no market price of USDe, sUSDe or a PT is an input
@@ -256,7 +266,9 @@ Transmuter fee.
   `stipend_usd`, `protocol_fee_usd`, `transmuter_fee_usd` match.
 - **What would refute it.** A fee base other than min(R_liq, E) in the engine's cure lane (`engine.ts:533`).
 - **Scope.** Recall de-levers rather than restores: the position lands at LTV 0.0537 (master) or 0.0451 (carry), not at
-  M. Front lands at 0.8781 because it recalled only $4,995.86.
+  M. Front lands at 0.8781 because it recalled only $4,995.86. Under the to-B ask (the owner's direction of 2026-10-05,
+  OQ-18; not built) the same calls ask only D − B·C and pay $1,374.68 + $1,328.87 and $87.35 + $67.45 on master, back
+  (C13).
 
 ### C11. The Membrane calls came from a 0.007% to 0.09% dip in the Curve USDe TWAP, against counterparts that started 0.003 to 0.056 points below M
 
@@ -293,6 +305,47 @@ Transmuter fee.
   today's code, and the expiry sale is the exposed slice X, reported in dollars with its fees.
 - **What would refute the prediction.** A buffer-only cure above 1.0254·M, or a front-rule cure in a block whose start
   liquidity is below the shortfall.
+
+### C13. Under the to-B ask (owner direction 2026-10-05, not built), both calls ask only D − B·C, cure from the same sources, and land at about B
+
+- **Claim.** Re-run with `policy_scenario = recall_to_B` (the owner's direction of 2026-10-05, OQ-18; **not built**), the
+  PT member's call asks $132,886.64 instead of up to its whole debt of $3,952,527.16, and the sUSDe member's asks
+  $6,745.23 instead of up to $201,852.83. Both cure on the recall-only lane and sell $0 (X = $0). On master, back:
+  - PT member `473e5c7b`: the DV pays its $98,813.18 of idle USDC and withdraws $34,073.46 from Aave Core USDC; E =
+    $131,557.77 after the Transmuter fee; fees $1,374.68 from collateral plus $1,328.87 of Transmuter fee (full-debt ask:
+    $10,545.90 + $37,549.01); landing LTV 0.8706 (full-debt ask: 0.0537); the borrower's vault claim after the call is
+    $3,819,640.52 of P $3,952,527.16 (full-debt ask: $197,626.36).
+  - sUSDe member `50835ba8`: the DV pays its $5,046.32 of idle USDC and withdraws $1,698.91 from Aave; E = $6,677.78;
+    fees $87.35 + $67.45 (full-debt ask: $543.33 + $1,917.60); landing LTV 0.8706 (full-debt ask: 0.0537); claim
+    $195,107.60 of P $201,852.83 (full-debt ask: $10,092.64).
+  Under the to-B ask the three fill rules give the same call for both members. At the lock call the full-debt front run
+  was cut to the DV's idle USDC by the B1 over-ask (C8), so there the to-B call recalls more ($6,677.78 against
+  $4,995.86) and pays more ($87.35 + $67.45 against $70.39 + $50.46); its vault claim left is still larger ($195,107.60
+  against $191,760.19, because the full-debt front run also spends the DV's stranded CDT).
+- **How and why.** Master's Step 1.5 runs with the target set to the whole debt (`LiquidationEngine.sol:1314-1320`) and
+  sends each venue min(retrievable, target − repaid) (`:1451-1454`); the vault probe (95% of what the vault can gather,
+  B15) is then the binding cap. recall_to_B sets the target to D − B·C at the pre-recall state (`src/membrane/engine.ts`
+  `recallToBTarget`; spec §8.2 "Recall sizing", OQ-18), with B = M − 3 points = 87%: a recall leaves C in place, so
+  landing at B needs D − B·C = D·(L − B)/L of debt repaid (a sale needs 1/(1 − B) times as much, because it sells
+  collateral as it repays). That target is below the probe, so the ask equals it. It exceeds R_cure = D − M·C because
+  B < M, so a vault that delivers it leaves L′ ≤ M and the recall-only lane cures (`:1603-1657`) on the fee base
+  min(R_liq, E) = E (`:1653-1654`): $6,677.78 instead of R_liq $51,886.39 for the sUSDe member. The master Transmuter fee
+  is 1% of the converted USDC (`Transmuter.sol:2385-2405`), so it shrinks with the ask. The DV pays its idle USDC first
+  (`DeploymentVaultBase._payout :729-756`), so only the remainder reaches Aave: at the lock call the remainder
+  ($1,698.91) is below the $7,484.09 Aave held before the repay, so under front the DV's fixed-amount withdraw no longer
+  over-asks (B1, `DeploymentVaultAaveV3.sol:43-56`) and Aave pays it.
+- **Evidence.** `q2.calls_to_b` (10 re-runs, in the order of `q2.calls`): `step15_target`, `probe_ask`, `sources`,
+  `dv_withdraw`, `fees`, `landing_ltv`, `vault_claim_end`. Each equals its committed `recall_to_B` rows
+  (`q2.committed_rows_to_b`: 52 rows, 10 engine runs; largest relative difference 1.2e-8 for the PT member and 6.7e-7
+  for the sUSDe member, where the JSON's 6 decimals round its $0.58 keeper ramp). Table T5 lists the 10 calls.
+- **What would refute it.** A to-B re-run whose Step 1.5 target differs from D − B·C at the pre-recall state; one that
+  does not equal its committed recall_to_B rows; or a to-B cure whose landing LTV is below B (its ask would have exceeded
+  D − B·C).
+- **Scope.** recall_to_B is the owner's direction of 2026-10-05 (OQ-18), not built: it is never today's Membrane
+  behaviour. The ask is pre-fee with no dMin floor; OQ-18 (a) fees in the ask and (b) dMin on the ask are open and are not
+  ruled here, so the call's fees and the Transmuter fee leave the position slightly above B (0.8706 against 0.87). The
+  position keeps its leverage, 3 points under M: a further fall of the USDe TWAP would breach M again, which E3 did not
+  have. The cures still did not need the locked pool (C9): the DV idle USDC covers R_cure under either ask.
 
 ## Evidence tables
 
@@ -353,7 +406,7 @@ Source: `q1.accounts.closest_read` (also `closest_held`: the lowest HFs of the h
 Only the front row asks less ($22,779.77): under front the DV's view of the venue is $13,886.07, so the vault probe is
 0.95 × ($5,046.32 + $5,046.32 + $13,886.07). In every row the CuratorVault CDT buffer and idle USDC are $0.00 (variant
 b0) and X, the collateral sold, is $0. Columns: `q2.calls[*]`. Filter for the committed rows: `data/replays.csv.gz`, `event_id = EV-3`,
-`n_calls > 0` (52 rows, 10 engine runs, 2 members).
+`n_calls > 0`, `policy_scenario = baseline` (52 rows, 10 engine runs, 2 members).
 
 ### T4. Core USDC around block 24,934,010 (`q2.fill_rule_block.vub_path`, end-of-block available liquidity)
 
@@ -369,6 +422,27 @@ b0) and X, the collateral sold, is $0. Columns: `q2.calls[*]`. Filter for the co
 
 In the lock, liquidity arrives as repays and supplies and leaves within a few blocks as withdrawals. A withdrawal
 succeeds only if it lands between the two.
+
+### T5. The same 10 calls under the to-B ask (`q2.calls_to_b`; recall_to_B, the owner's direction of 2026-10-05, OQ-18; not built)
+
+| member | venue | leg | fill | Step 1.5 target: full debt → to B | asked | DV idle USDC | venue paid | delivered E | fees from collateral + Transmuter | landing LTV | vault claim left (full-debt ask) |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `473e5c7b` | Aave Core USDC | master | back | $3,952,527.16 → $132,886.64 | $132,886.64 | $98,813.18 | $34,073.46 | $131,557.77 | $1,374.68 + $1,328.87 | 0.8706 | $3,819,640.52 ($197,626.36) |
+| `473e5c7b` | Aave Core USDC | carry | back | same | $132,886.64 | $98,813.18 | $34,073.46 | $132,886.64 | $1,388.37 + $0.00 | 0.8703 | $3,819,640.52 ($197,626.36) |
+| `473e5c7b` | steakUSDC | master | back | same | $132,886.64 | $98,813.18 | $34,073.46 | $131,557.77 | $1,374.68 + $1,328.87 | 0.8706 | $3,819,640.52 ($197,626.36) |
+| `473e5c7b` | Aave Core USDC | master | front | same | $132,886.64 | $98,813.18 | $34,073.46 | $131,557.77 | $1,374.68 + $1,328.87 | 0.8706 | $3,819,640.52 ($197,626.36) |
+| `473e5c7b` | Aave Core USDC | master | prorata | same | $132,886.64 | $98,813.18 | $34,073.46 | $131,557.77 | $1,374.68 + $1,328.87 | 0.8706 | $3,819,640.52 ($197,626.36) |
+| `50835ba8` | Aave Core USDC | master | back | $201,852.83 → $6,745.23 | $6,745.23 | $5,046.32 | $1,698.91 | $6,677.78 | $87.35 + $67.45 | 0.8706 | $195,107.60 ($10,092.64) |
+| `50835ba8` | Aave Core USDC | carry | back | same | $6,745.23 | $5,046.32 | $1,698.91 | $6,745.23 | $88.03 + $0.00 | 0.8703 | $195,107.60 ($10,092.64) |
+| `50835ba8` | steakUSDC | master | back | same | $6,745.23 | $5,046.32 | $1,698.91 | $6,677.78 | $87.35 + $67.45 | 0.8706 | $195,107.60 ($10,092.64) |
+| `50835ba8` | Aave Core USDC | master | front | same | $6,745.23 | $5,046.32 | $1,698.91 | $6,677.78 | $87.35 + $67.45 | 0.8706 | $195,107.60 ($191,760.19) |
+| `50835ba8` | Aave Core USDC | master | prorata | same | $6,745.23 | $5,046.32 | $1,698.91 | $6,677.78 | $87.35 + $67.45 | 0.8706 | $195,107.60 ($10,092.64) |
+
+No DV CDT is stranded and X = $0 in every row. The vault claim left is the borrower's claim on the CuratorVault after
+the call (CuratorVault.owner claimUsd): the principal still deployed; under the full-debt ask (in brackets) the call
+spends almost all of it. Columns: `q2.calls_to_b[*]`, and `q2.calls[*].vault_claim_end` in brackets. Filter for the
+committed rows: `data/replays.csv.gz`, `event_id = EV-3`, `n_calls > 0`, `policy_scenario = recall_to_B` (52 rows, 10
+engine runs, 2 members).
 
 ## Reproduce
 
@@ -390,8 +464,8 @@ file for each static read, and as counts for the series. Wallets are recorded by
 
 The scripts: `analysis/scripts/e3Common.ts` (assets, ticks), `e3ChainReads.ts` (live reader), `e3Q1.ts` (oracle
 structure, formula check, HF paths and decomposition, drops, lock mechanics), `e3Q2.ts` (the 10 calls re-run with the
-vault and fill in reach, the fill-rule block, the sensitivity and the counterfactuals), `e3Mechanism.ts` and
-`buildE3Mechanism.ts` (assembly, stress proposal).
+vault and fill in reach, the same calls under recall_to_B, the fill-rule block, the sensitivity and the
+counterfactuals), `e3Mechanism.ts` and `buildE3Mechanism.ts` (assembly, stress proposal).
 
 ## Claim constraints applied (spec §14)
 
@@ -399,7 +473,9 @@ vault and fill in reach, the fill-rule block, the sensitivity and the counterfac
   `236cdf97` return leg, bonds and rates (not one system on any branch yet).
 - Exposed slice and fees in dollars beside each result: X = $0 in all 10 calls; fees per call in T3 and C10.
 - A recall that cures still pays the keeper and protocol fee from collateral (C10).
-- Recall de-levers rather than restores: landing LTV 0.0537 / 0.0451, not M (C10).
+- Recall de-levers rather than restores: landing LTV 0.0537 / 0.0451, not M (C10). The to-B ask (C13, T5) is the
+  owner's direction of 2026-10-05 (OQ-18), not built: it restores to about B (0.8706) and is pre-fee with no dMin floor
+  (OQ-18 (a), (b) open). Never quote it as today's Membrane behaviour.
 - A mid-window partial recall is rolled back on today's code. No call here was mid-window: each cured on its first call.
 - B = M − 3 points is not a borrow limit on master; both members start above it (C11).
 - The Transmuter fee is named: master 1–5% on the recall conversion (1% here), carry 0; the DV buffer pre-conversion

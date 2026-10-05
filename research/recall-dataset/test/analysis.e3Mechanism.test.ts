@@ -134,11 +134,62 @@ test('the page quotes only JSON values, and every conclusion states claim, mecha
   }
   assert.deepEqual(missing, []);
   const sections = md.split(/\n### /).filter((s) => /^C\d+\./.test(s));
-  assert.equal(sections.length, 12);
+  assert.equal(sections.length, 13);
   for (const s of sections) {
     const id = s.slice(0, s.indexOf('.'));
     for (const part of ['**Claim.**', '**How and why.**', '**What would refute']) assert.ok(s.includes(part), `${id} ${part}`);
     if (id !== 'C12') for (const part of ['**Evidence.**', '**Scope.**']) assert.ok(s.includes(part), `${id} ${part}`);
   }
   assert.ok(md.includes('32056e97') && md.includes('236cdf97'));
+  // the to-B conclusion and table say what it is: the owner's direction, not built, with OQ-18 (a) and (b) open
+  const c13 = sections.find((x) => x.startsWith('C13.'))!;
+  assert.match(c13, /owner's direction of 2026-10-05/);
+  assert.match(c13, /not built/);
+  assert.match(c13, /OQ-18 \(a\) fees in the ask and \(b\) dMin on the ask are open/);
+  assert.match(md, /### T5\. The same 10 calls under the to-B ask/);
 });
+
+// ---- Release 0.2.3: the recall ask (spec §8.2 "Recall sizing", OQ-18) ------------------------------------------------
+test('Q2 to B: the 10 calls re-run under recall_to_B to their committed rows; the ask is D − B·C; all cure at about B', () => {
+  const q = committed.q2;
+  // the baseline rows are the 0.2.2 rows: the policy filter keeps master's full-debt ask only
+  assert.match(q.committed_rows.filter, /policy_scenario = baseline/);
+  assert.equal(q.committed_rows_to_b.total, 52);
+  assert.equal(q.committed_rows_to_b.engine_runs, 10);
+  assert.equal(q.calls_to_b.length, q.calls.length);
+  const B = 0.9 - 0.03;
+  for (let i = 0; i < q.calls.length; i++) {
+    const f = q.calls[i];
+    const t = q.calls_to_b[i];
+    const tag = `${t.member_key8} ${t.venue} ${t.leg} ${t.fill}`;
+    assert.deepEqual([t.member_key8, t.venue, t.leg, t.fill, t.block], [f.member_key8, f.venue, f.leg, f.fill, f.block], `${tag}: same call`);
+    assert.equal(f.policy, 'baseline');
+    assert.equal(t.policy, 'recall_to_B');
+    // the committed rows (6 decimals in the JSON: a $0.58 keeper ramp rounds at 7e-7 relative)
+    assert.ok(t.committed.rows >= 5 && t.committed.max_rel_diff < 1e-6, `${tag}: committed rows`);
+    // the Step 1.5 target: the whole debt under baseline, D − B·C at the pre-recall state under recall_to_B
+    assert.ok(Math.abs(f.step15_target - f.debt_pre) < 1e-5, `${tag}: master asks up to the whole debt`);
+    assert.ok(Math.abs(t.step15_target - (t.debt_pre - B * t.collateral_usd_pre)) < 1e-5, `${tag}: to-B target = D − B·C`);
+    assert.ok(t.step15_target > t.r_cure && t.step15_target < f.probe_ask, `${tag}: R_cure < the to-B ask < the full-debt ask`);
+    assert.ok(Math.abs(t.probe_ask - t.step15_target) < 1e-5, `${tag}: the probe does not bind`);
+    // cures on the recall-only lane at about B, never below it; X = 0; fees and the Transmuter fee smaller
+    assert.equal(t.cured, true);
+    assert.equal(t.lane, 'recall_only');
+    assert.ok(t.landing_ltv >= B && t.landing_ltv < B + 0.001, `${tag}: lands at about B (${t.landing_ltv})`);
+    if (f.dv_withdraw.over_ask_reverted) {
+      // the full-debt front call at the lock was cut to the DV's idle USDC by the B1 over-ask (C8): the to-B call recalls more and pays more
+      assert.ok(t.delivered_cdt > f.delivered_cdt && t.fees.from_collateral > f.fees.from_collateral, `${tag}: B1 cut the full-debt call`);
+    } else {
+      assert.ok(t.fees.from_collateral < f.fees.from_collateral && t.transmuter_fee <= f.transmuter_fee, `${tag}: fees`);
+    }
+    assert.ok(Math.abs(t.fees.base - t.delivered_cdt) < 1e-5, `${tag}: fee base min(R_liq, E) = E`);
+    assert.ok(t.vault_claim_end > f.vault_claim_end, `${tag}: more principal stays deployed`);
+    assert.equal(t.sources.dv_cdt_buffer_stranded, 0);
+    assert.equal(t.dv_withdraw.over_ask_reverted, false);
+  }
+  // the fill rule no longer changes the lock call: front delivers what back delivers
+  const lock = q.calls_to_b.filter((c: any) => c.block === q.fill_rule_block.block && c.venue === 'aave_usdc' && c.leg === 'master');
+  assert.equal(lock.length, 3);
+  assert.equal(new Set(lock.map((c: any) => c.delivered_cdt)).size, 1);
+});
+

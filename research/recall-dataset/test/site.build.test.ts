@@ -11,14 +11,16 @@
 //   5. every number in the hand-written text (site/copy.ts) comes from conclusions.json or analysis/e3-mechanism.md, with
 //      negative controls (a hand-typed number and a missing placeholder are caught);
 //   6. chart takeaways recompute independently from the raw site/data rows, and agree with the claims where both state them;
-//   7. the default estimator example runs and cures (the page opens on a realistic working state), and §14 phrasing holds.
+//   7. the default estimator example runs and cures (the page opens on a realistic working state), and §14 phrasing holds;
+//   8. (release 0.2.3) the Recall ask switch: both asks in the chart data, every to-B variant hidden at load and labeled
+//      "not built", the estimator's ask control, and the paired recall-ask figure.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { createHash } from 'node:crypto';
 import {
-  buildSite, loadSiteInputs, resolveText, md, OUT_HTML, ESTIMATOR_JS, PRESETS_JSON, ESTIMATOR_EXPOSE, PKG_DIR, ESTIMATOR_DEFAULT_PRESET,
+  buildSite, loadSiteInputs, resolveText, md, OUT_HTML, ESTIMATOR_JS, PRESETS_JSON, ESTIMATOR_EXPOSE, PKG_DIR, ESTIMATOR_DEFAULT_PRESET, ASKS, RELEASE_COMMITS, RELEASE_BASE,
 } from '../site/build-site.ts';
 import type { Ctx } from '../site/build-site.ts';
 import { E3_EXPLAINED, SUMMARY, WHY } from '../site/copy.ts';
@@ -123,7 +125,7 @@ test('the page follows the Artifact page contract', () => {
 });
 
 test('every claim is on the page with its claim, why, code base and the four further parts', () => {
-  assert.equal(C.claims.length, 21);
+  assert.equal(C.claims.length, 26);
   const ctx = ctxOf();
   for (const c of C.claims) {
     const at = html.indexOf(`<article class="claim" id="${c.id}">`);
@@ -201,7 +203,7 @@ test('negative controls: a hand-typed number and a missing placeholder are caugh
 
 test('summary items name the code base and give the exposed slice and fees in dollars (spec §14)', () => {
   const ctx = ctxOf();
-  assert.ok(SUMMARY.length >= 3 && SUMMARY.length <= 5);
+  assert.ok(SUMMARY.length >= 3 && SUMMARY.length <= 6);
   for (const it of SUMMARY) {
     assert.match(it.base, /32056e97/);
     const dollars = resolveText(it.dollars, ctx);
@@ -214,10 +216,14 @@ test('summary items name the code base and give the exposed slice and fees in do
 // ---- chart takeaways, recomputed from the raw rows ------------------------------------------------------------
 
 const ds = (id: string): any => JSON.parse(readFileSync(join(PKG_DIR, 'site', 'data', `${id}.json`), 'utf8'));
-const figTake = (id: string): string => {
+/** The take of a figure as the page opens: the full-debt variant when the figure has one per recall ask. */
+const figTake = (id: string, ask: 'full_debt' | 'to_B' = 'full_debt'): string => {
   const at = html.indexOf(`id="fig-${id}"`);
-  const p = html.indexOf('<p class="take">', at);
-  return html.slice(p, html.indexOf('</p>', p));
+  const end = html.indexOf('</figure>', at);
+  const fig = html.slice(at, end);
+  const variant = fig.indexOf(`<p class="take" data-ask="${ask}"`);
+  const p = variant >= 0 ? variant : fig.indexOf('<p class="take">');
+  return fig.slice(p, fig.indexOf('</p>', p));
 };
 
 test('E4 figure: the queue walk minimum and the largest asks recompute from e4_timeseries and agree with E4-4', () => {
@@ -241,7 +247,7 @@ test('outcome figure: the market-oracle EV-4 base rows give 532 of 532 cures, as
   const ix = Object.fromEntries((d.columns as string[]).map((c, i) => [c, i]));
   let calls = 0, cured = 0, x = 0;
   for (const r of d.rows) {
-    if (r[ix.event] !== 'EV-4' || r[ix.oracle] !== 'incumbent' || r[ix.side] !== 'base') continue;
+    if (r[ix.event] !== 'EV-4' || r[ix.oracle] !== 'incumbent' || r[ix.side] !== 'base' || r[ix.ask] !== 'full_debt') continue;
     calls += r[ix.replays] - r[ix.never_breached]; cured += r[ix.cured_recall_alone]; x += r[ix.x_usd];
   }
   const e42 = C.claims.find((c) => c.id === 'E4-2')!.numbers;
@@ -251,7 +257,7 @@ test('outcome figure: the market-oracle EV-4 base rows give 532 of 532 cures, as
   assert.ok(figTake('outcomes').includes(`<b>${cured} of ${calls}</b>`));
   // the chart data's groups add up to the dataset (every class, every oracle)
   const chart = JSON.parse(scriptById(html, 'chart-data'));
-  for (const g of chart.outcomes.groups.incumbent) for (const r of g.rows) {
+  for (const ask of ['full_debt', 'to_B']) for (const g of chart.outcomes.groups[ask].incumbent) for (const r of g.rows) {
     const parts = ['cured_recall_alone', 'recall_then_sale', 'sold_without_recall', 'monotone_lock', 'armed_open'].reduce((a, k) => a + r[k], 0);
     assert.equal(parts, r.calls, `${g.label} ${r.label}`);
   }
@@ -268,7 +274,7 @@ test('E3 figure: the USDe range recomputes from e3_timeseries and equals E3-4; �
   assert.ok(figTake('e3ts').includes(e34.lo.text) && figTake('e3ts').includes(e34.hi.text));
   const dsalr = ds('delta_salr');
   const ix = Object.fromEntries((dsalr.columns as string[]).map((c, i) => [c, i]));
-  const med = (ev: string): number => dsalr.rows.find((r: any[]) => r[ix.event] === ev && r[ix.leg] === 'master' && r[ix.rate_scenario] === 'MR-DESIGN-a-seed' && r[ix.ov] === 'ov0')[ix.median_bps];
+  const med = (ev: string): number => dsalr.rows.find((r: any[]) => r[ix.event] === ev && r[ix.leg] === 'master' && r[ix.rate_scenario] === 'MR-DESIGN-a-seed' && r[ix.ov] === 'ov0' && r[ix.ask] === 'full_debt')[ix.median_bps];
   assert.equal(fmtNum('bps', 0, med('EV-4')), C.claims.find((c) => c.id === 'E4-9')!.numbers.seed_med.text);
   assert.equal(fmtNum('bps', 0, med('EV-3')), C.claims.find((c) => c.id === 'E3-3')!.numbers.seed.text);
   assert.ok(figTake('dsalr').includes(fmtNum('bps', 0, med('EV-3'))) && figTake('dsalr').includes('can go negative'));
@@ -282,9 +288,12 @@ test('per $1M figure and RC figure carry the dataset values', () => {
   const chart = JSON.parse(scriptById(html, 'chart-data'));
   assert.equal(chart.sold.rows.length, s.rows.length);
   const rc = ds('rc_histogram');
-  const n = chart.rc.groups.reduce((a: number, g: any) => a + g.rows.reduce((b: number, r: any) => b + r.rc1 + r.both + r.rc0 + r.none, 0), 0);
   const ri = Object.fromEntries((rc.columns as string[]).map((c, i) => [c, i]));
-  assert.equal(n, rc.rows.reduce((a: number, r: any[]) => a + r[ri.call_replays], 0));
+  for (const ask of ['full_debt', 'to_B']) {
+    const n = chart.rc.groups[ask].reduce((a: number, g: any) => a + g.rows.reduce((b: number, r: any) => b + r.rc1 + r.both + r.rc0 + r.none, 0), 0);
+    // E1 has E = 0: its rows are written once (full_debt) and shown under both asks
+    assert.equal(n, rc.rows.reduce((a: number, r: any[]) => a + (r[ri.ask] === ask || (String(r[ri.event]).startsWith('EV-1') && ask === 'to_B') ? r[ri.call_replays] : 0), 0), `rc ${ask}`);
+  }
 });
 
 test('the estimator opens on a realistic E4 example that runs and cures', async () => {
@@ -343,4 +352,92 @@ test('audit 4: the estimator panel labels every outcome, keeps its live region s
   assert.match(html, /venue_id <code>dv-metamorpho:1:0xbeefff209270748ddd194831b3fa287a5386f5bc<\/code>/);
   // the incumbent cost on the estimator panel is seized − repaid (gross of bad debt), never the netted borrowerLoss
   assert.doesNotMatch(page, /borrowerLossOracleUsd/);
+});
+
+// ---- Release 0.2.3: the recall ask (spec §8.2 "Recall sizing", OQ-18) ----------------------------------------------------
+test('0.2.3: the Recall ask switch, its to-B variants (hidden at load, labeled not built) and the paired figure', () => {
+  // the switch: one radio per ask, each with its label; full debt checked at load
+  assert.deepEqual(ASKS.map((a) => a.id), ['full_debt', 'to_B']);
+  assert.match(html, /<input type="radio" name="recall-ask" id="ask-full_debt" value="full_debt" checked><label for="ask-full_debt">Full debt <small>master today<\/small><\/label>/);
+  assert.match(html, /<input type="radio" name="recall-ask" id="ask-to_B" value="to_B"><label for="ask-to_B">To B <small>owner direction, not built<\/small><\/label>/);
+  // every to-B variant starts hidden, every full-debt variant visible; each to-B take names "not built"
+  const body = html.replace(/<script[\s\S]*?<\/script>/g, '');
+  const toB = [...body.matchAll(/<(\w+) class="[^"]*" data-ask="to_B"( hidden)?>/g)];
+  const full = [...body.matchAll(/<(\w+) class="[^"]*" data-ask="full_debt"( hidden)?>/g)];
+  assert.ok(toB.length >= 6 && full.length >= 6, `${toB.length} to-B and ${full.length} full-debt variants`);
+  for (const m of toB) assert.equal(m[2], ' hidden', 'a to-B variant is visible at load');
+  for (const m of full) assert.equal(m[2], undefined, 'a full-debt variant is hidden at load');
+  assert.match(body, /<p class="askflag" data-ask="to_B" hidden>[^<]*not built/);
+  for (const id of ['outcomes', 'rc', 'sold', 'e4ts', 'e3ts', 'dsalr']) {
+    const t = figTake(id, 'to_B');
+    assert.ok(t.startsWith('<p class="take" data-ask="to_B" hidden>'), `${id}: no to-B take`);
+    assert.match(t, /not built/, `${id}: the to-B take is not labeled`);
+  }
+  // the chart data carries both asks
+  const chart = JSON.parse(scriptById(html, 'chart-data'));
+  for (const k of ['outcomes', 'rc']) for (const a of ['full_debt', 'to_B']) assert.ok(chart[k].groups[a], `${k} ${a}`);
+  for (const a of ['full_debt', 'to_B']) { assert.ok(chart.dsalr[a].panels.length === 3); assert.ok(chart.e4.asks[a].length > 0); }
+  // the paired figure: per slice, both asks, and the parts add up to P
+  assert.match(html, /<figure class="fig wide" id="fig-recall-ask">/);
+  for (const g of chart.recallAsk.groups) {
+    assert.deepEqual(g.rows.map((r: any) => r.ask), ['full_debt', 'to_B']);
+    for (const r of g.rows) assert.ok(Math.abs(r.parts.rec + r.parts.tm + r.parts.strand + r.parts.left - r.p) < 0.02, `${g.label} ${r.ask}: parts add up to P`);
+  }
+  const ra = C.claims.find((c) => c.id === 'RA-1')!.numbers;
+  const ev4 = chart.recallAsk.groups[0].rows;
+  assert.equal(ev4[1].cured, ra.cured_t.value);
+  assert.ok(Math.abs(ev4[1].parts.left - ra.pl_t.value) < 0.01);
+  // the recall-ask section and its claims are on the page, linked from the section bar
+  assert.match(html, /<div class="sub" id="recall-ask">/);
+  assert.match(html, /<a href="#recall-ask">Recall ask<\/a>/);
+  for (const id of ['RA-1', 'RA-2', 'RA-3', 'RA-4', 'RA-5']) assert.ok(html.includes(`<article class="claim" id="${id}">`), id);
+});
+
+test('0.2.3: the estimator\'s ask control runs all three asks, and the release is named as not yet committed', async () => {
+  for (const [v, l] of [['full_debt', 'Full debt: master 32056e97 today'], ['to_B', 'To B: owner direction 2026-10-05, not built'], ['to_cure', 'To cure: lower bound, not built']]) {
+    assert.ok(html.includes(`<option value="${v}">${l}</option>`), v);
+  }
+  assert.match(html, /<label for="est-ask">Recall ask \(Step 1\.5\)<\/label>/);
+  const page = scriptById(html, 'page-js');
+  assert.match(page, /askSizing: F\.ask \? F\.ask\.value : 'full_debt'/);
+  assert.match(page, /fullDebtAsk: 'Master\\'s full-debt ask instead \(today\)'/);
+  // the default example under each ask: to B cures and lands at about B, and its counterfactual is the full-debt ask
+  const { estimate, resolvePresets, withPreset } = await import('../estimator/estimator.js') as any;
+  const p = resolvePresets(JSON.parse(readFileSync(PRESETS_JSON, 'utf8'))).find((q: any) => q.id === ESTIMATOR_DEFAULT_PRESET);
+  const { note, ...ex } = p.example;
+  assert.ok(note);
+  const tb = estimate(withPreset(p, { ...ex, askSizing: 'to_B' }));
+  assert.equal(tb.input.askSizing, 'to_B');
+  assert.match(tb.codeBase, /not built/);
+  assert.ok(tb.counterfactuals.fullDebtAsk, 'the to-B run carries the full-debt counterfactual');
+  // release 0.2.3 is not committed yet: the page says what it was built on instead of naming a commit
+  if (RELEASE_COMMITS[inputs.version] === null) {
+    assert.ok(html.includes(`not committed yet (built on ${RELEASE_BASE[inputs.version]}`));
+    assert.ok(html.includes(`(built on ${RELEASE_BASE[inputs.version]})`));
+  }
+});
+
+test('audit 5: the E4 series is the recall committed (E + Transmuter fee), not the ask; the estimator\'s landing label reads what was delivered', async () => {
+  // a rolled-back to-B call commits $0, so the series cannot be labelled as the ask
+  assert.ok(html.includes('Largest recall committed (E + Transmuter fee)') && html.includes('Summed recall committed (E + Transmuter fee)'));
+  assert.ok(!html.includes('>Largest ask<') && !html.includes('>Summed ask<'), 'the old "ask" headers are gone');
+  const page = scriptById(html, 'page-js');
+  assert.match(page, /recall committed in each tick, E \+ Transmuter fee/);
+  assert.doesNotMatch(page, /summed 1x recall ask in each tick/);
+  assert.match(page, /stat\('Landing LTV', ltv\(m\.landingLtv\), RE\.landingLabel\(res\)\)/);
+  assert.doesNotMatch(page, /'restored to about B \(to-B ask, not built\)' :/, 'no fixed label by ask');
+  assert.match(ESTIMATOR_EXPOSE, /\blandingLabel\b/);
+  const ds = JSON.parse(readFileSync(join(PKG_DIR, 'site', 'data', 'e4_timeseries.json'), 'utf8'));
+  assert.match(ds.description, /committed amounts, not the asks/);
+  // a to-B call that rolled back shows $0 in the series (the case the label must not call an ask)
+  assert.ok((ds.extra.recall_asks_to_b.rows as number[][]).some((r) => r[1] > 0 && r[3] === 0), 'a to-B tick whose recall rolled back commits $0');
+  // the stress preset whose vault strands DV CDT: the label names the shortfall under both asks
+  const { estimate, resolvePresets, withPreset, landingLabel } = await import('../estimator/estimator.js') as any;
+  const p = resolvePresets(JSON.parse(readFileSync(PRESETS_JSON, 'utf8'))).find((q: any) => q.id === 'E3-stress-frozen-3pct');
+  const { note: _n, ...ex } = p.example;
+  for (const askSizing of ['to_B', 'full_debt']) {
+    const lab = landingLabel(estimate(withPreset(p, { ...ex, askSizing })));
+    assert.match(lab, /^above B: the vault delivered \$21,780 of the \$[\d,]+ (to-B|full-debt) ask \(DV CDT stranded \(B7\)/, askSizing);
+    assert.doesNotMatch(lab, /restored to about B|de-levered/);
+  }
 });

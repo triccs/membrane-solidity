@@ -4,6 +4,7 @@
 // Call shape (one transaction; any revert rolls back the recall, the bans and the pointer removals):
 //   Cdp gate      raw D/C > M at the Membrane oracle, prices safe            (Cdp.sol:2256-2352; CdpInternal.sol:323-330)
 //   Step 1.5      recall up to the full debt across deployedTo[]              (LiquidationEngine.sol:1320, :1364-1520)
+//                 (policy recall_to_B, owner direction 2026-10-05, not built: up to D − B·C, RECALL_TO_B_SIZING)
 //   Step 2        recall-only cure lane / TimerActive / classify / arm         (:1536-1763)
 //   Step 9        keeper ramp + stipend + liqFee on min(repay target, C)      (:1782-1955)
 //   Steps 3-5     sell wall for repay target − recall (LiqQueue bids = 0 pre-launch, spec §3.5)  (:2150-2320)
@@ -37,8 +38,46 @@ export const LTV_REL_EPS = 1e-12;
  * recall-only lane's fees (keeper ramp at the pre-recall LTV, stipend, liqFee), not at a bare R_cure. A bare
  * R_cure leaves the position above M once the fee leaves collateral, and the next call re-breaches for a stipend
  * forever. MODELING ASSUMPTION; outputs carry the label.
+ *
+ * Two consequences the outputs must state (MANIFEST shared_schema_gaps): (1) spec §8.2 sizes recall_to_cure to R_cure;
+ * this E* is larger, so it is NOT the smallest ask that cures at the call (the cure test is on L′ before the fees,
+ * LiquidationEngine.sol:1623, so a bare R_cure recall cures whenever the monotone check passes); it is the smallest ask
+ * that lands at or below M after the cure-lane fees. (2) E* is a CDT amount before the Transmuter fee: on carry the
+ * conversion is fee-free and the position lands at M; on master the vault delivers about (1 − f(u))·E* of converted USDC,
+ * so the cure lands just above M and the next call (a few dollars of ask against the stipend) can revert LiquidationRaisedLtv.
  */
 export const RECALL_TO_CURE_SIZING = 'cure_after_fees' as const;
+
+/**
+ * Policy `recall_to_B`: the owner's direction of 2026-10-05 (spec OQ-18, §8.2 "Recall sizing"), NOT BUILT. Verbatim:
+ * "The engine needs to only ask for what needs to be liquidated, not full debt." and "I should ask for the liquidation
+ * amount which is current LTV down to borrowable LTV." Master today asks every venue for min(retrievable, D − repaid)
+ * because Step 1.5 runs with `p.repayTarget = td` (the full debt, LiquidationEngine.sol:1314-1320, :1451-1454); Step 2
+ * narrows the target to `_getRepayQuantities` (L down to B) only afterwards (:1748-1761, :2700-2737).
+ *
+ * The modeled change replaces only that Step 1.5 target: ask_v = min(retrievable_v, T_B − repaid) with
+ * T_B = max(0, D − B·C) at the call's PRE-recall state (D, C at the Membrane oracle, B = M − 3pp). A recall leaves C
+ * in place, so landing at B needs D − B·C = D(L − B)/L; a sale needs D(L − B)/(L(1 − B)) because it removes collateral
+ * as it repays. Everything after Step 1.5 is master's: the recall-only cure lane when L′ ≤ M (always, once T_B is
+ * delivered, because B < M), its fee base min(R_liq, E) (:1653-1654), the TimerActive rollback, the sale lane sized by
+ * master's rule on the post-recall state, the monotone check.
+ *
+ * `pre_fee_no_dmin`: T_B adds neither the call's keeper / protocol fees nor the Transmuter fee (OQ-18 (a) is open; it
+ * matches master's sale target, which ignores fees, :2700-2702), and the dMin floor is not applied to the ask (OQ-18 (b)
+ * is open). A labeled modeling choice, not a ruling. Consequence: the cure test is on L′ = (D − E)/C before the fees
+ * (:1623) and Step 9 then takes the fees from collateral (:1922-1931), so a delivered T_B lands at B·C/(C − fees): about
+ * B on a large position, above M once fees > C(M − B)/M (with the stipend alone, C < M·stipend/(M − B): $587 at
+ * M = 0.88). Such a cure still commits while fees ≤ C(L − B)/L (Cdp.sol:2494-2499), so the position stays liquidatable
+ * at the same price and is called again until a call reverts LiquidationRaisedLtv.
+ */
+export const RECALL_TO_B_SIZING = 'pre_fee_no_dmin' as const;
+/** Label on every recall_to_B output: the scenario is the owner's direction, never today's Membrane behaviour (spec §14). */
+export const RECALL_TO_B_STATUS = 'owner_direction_2026-10-05_not_built' as const;
+
+/** The recall_to_B ask target T_B = max(0, D − B·C) at the pre-recall state (RECALL_TO_B_SIZING). */
+export function recallToBTarget(D: number, C: number, B: number): number {
+  return Math.max(0, D - B * C);
+}
 
 /**
  * Sale price when a tick has no market price: the sell wall is priced at the Membrane oracle. Outputs carry the
@@ -344,6 +383,7 @@ function baseLabels(cfg: MembraneConfig): string[] {
   if (cfg.returnLeg === 'carry') l.push(CARRY_ENGINE_LANES);
   if (cfg.policy !== 'baseline') l.push(`policy:${cfg.policy}`);
   if (cfg.policy === 'recall_to_cure') l.push(`recall_to_cure_sizing:${RECALL_TO_CURE_SIZING}`);
+  if (cfg.policy === 'recall_to_B') l.push(`recall_to_B_sizing:${RECALL_TO_B_SIZING}`, RECALL_TO_B_STATUS);
   return l;
 }
 
@@ -393,7 +433,7 @@ export function liquidateCall(state: MembraneEngineState, tick: Tick, cfg: Membr
   // ---- Step 1.5: venue recall (LiquidationEngine._step1_5_venueRecall :1364-1520) ----
   let recallTarget = D;                                                           // p.repayTarget = td, :1320
   if (cfg.policy === 'recall_to_cure') recallTarget = recallToCureSize(D, C, M, B, cfg);
-  else if (cfg.policy === 'recall_to_B') recallTarget = Math.max(0, D - B * C);
+  else if (cfg.policy === 'recall_to_B') recallTarget = recallToBTarget(D, C, B);  // OQ-18 owner direction, not built
   out.recallTarget = recallTarget;
 
   const localBans = new Map<string, number>();

@@ -49,10 +49,12 @@ import {
 } from './paths.ts';
 import type { E4Event, E4Paths } from './paths.ts';
 import type { CellSpec } from './grid.ts';
+import { pairingFamilyKey } from './grid.ts';
 import {
   CV_VARIANT, PROXY_SIDES_MIXED, canBreach, clusterPMed, lineCoverage, membraneCounterpart, minPriceablePx, rowsForRun, runMembraneOnce,
 } from './membraneRun.ts';
-import type { Counterpart, Member, MembraneRun, RowsOut } from './membraneRun.ts';
+import type { Counterpart, Member, MembraneRun, PairedBy, RowDiag, RowsOut } from './membraneRun.ts';
+import { assertSameOutcome } from './membraneRun.ts';
 import { RATE_NOT_IN_ENGINE, scenarioIntegrals, variantKey, incumbentSalrBps } from './rates.ts';
 import type { AprStep, CalmPoint, RateVariant, ScenarioIntegrals } from './rates.ts';
 import { cellKeyHash, replayId } from './rows.ts';
@@ -538,11 +540,20 @@ export interface E4MembraneStats {
   /** Rows whose inputs sit on both proxy sides (PROXY_SIDES_MIXED). */
   mixedSideRows: number;
   worstSaleRefusals: number;
+  /** (spec, cluster) groups written on both sides only because another policy of their pairing family read a paired
+   *  input (grid.ts RECALL_ASK_FAMILY); per policy. Their worst twin equals their best side (checked). */
+  siblingPairedGroups: Record<string, number>;
+  /** Of pairedGroups, those paired by their own runs, per policy. */
+  ownPairedGroups: Record<string, number>;
 }
 
 export interface E4MembraneOutput {
   rows: ReplayRow[];
   delta: Map<string, number>;
+  /** replay_id → the run's diagnostic (call rows only; RESULTS "Recall ask"). */
+  diag: Map<string, RowDiag>;
+  /** cell_key of every row (both sides) whose (spec, cluster) group is paired only by a recall-ask sibling (PairedBy 'sibling'). */
+  siblingPairedCells: Set<string>;
   labelCounts: Map<string, number>;
   stats: E4MembraneStats;
 }
@@ -564,11 +575,12 @@ export function clusterHoldingDays(inputs: E4Inputs, markets: Iterable<E4Market>
 /** Every replay of every cell spec, for every cluster member, one row per rate variant. */
 export function runMembraneCells(inputs: E4Inputs, incumbent: IncumbentOut, cells: readonly CellSpec[],
   onProgress?: (done: number, total: number) => void): E4MembraneOutput {
-  const out: RowsOut = { rows: [], delta: new Map() };
+  const out: RowsOut = { rows: [], delta: new Map(), diag: new Map() };
   const labelCounts = new Map<string, number>();
   const stats: E4MembraneStats = {
     cells: 0, replays: 0, infeasibleRows: 0, engineRuns: 0, shortcutRuns: 0, coarseCalls: 0, heldLiquidityRuns: 0, saleRefusals: 0,
     worstRuns: 0, pairedGroups: 0, saleReadRuns: 0, saleAttemptRuns: 0, mixedSideRows: 0, worstSaleRefusals: 0,
+    siblingPairedGroups: {}, ownPairedGroups: {},
   };
   const t0 = E4_ANCHORS.t0.ts;
   const sales = { 'EV-4': pendleSaleModel(inputs, 'EV-4'), 'EV-4s': pendleSaleModel(inputs, 'EV-4s') } as const;
@@ -608,112 +620,138 @@ export function runMembraneCells(inputs: E4Inputs, incumbent: IncumbentOut, cell
   }
   const minPxCache = new Map<string, number>();
   const cellSet = new Set<string>();
+  const siblingPairedCells = new Set<string>();
   let done = 0;
+  // Pairing families (grid.ts pairingFamilyKey): baseline and its recall_to_B / recall_to_cure twins share one bound
+  // decision per cluster, so their cell keys differ only in policy_scenario (spec §7.2: a group is written on both sides
+  // when any run of the family reads a paired input). Every other policy is a family of its own.
+  const familyOrder: CellSpec[][] = [];
+  const familyBy = new Map<string, CellSpec[]>();
   for (const spec of cells) {
-    const sk = seriesKey(spec.event, spec.oracle);
+    const k = pairingFamilyKey(spec);
+    let f = familyBy.get(k);
+    if (!f) { f = []; familyBy.set(k, f); familyOrder.push(f); }
+    f.push(spec);
+  }
+  const bump = (m: Record<string, number>, k: string): void => { m[k] = (m[k] ?? 0) + 1; };
+  for (const family of familyOrder) {
+    const spec0 = family[0]!;
+    const sk = seriesKey(spec0.event, spec0.oracle);
     const series = inputs.paths.series.get(sk);
     if (!series) throw new Error(`runMembraneCells: no path ${sk}`);
     let minPx = minPxCache.get(sk);
     if (minPx === undefined) { minPx = minPriceablePx(series.path); minPxCache.set(sk, minPx); }
-    const M = spec.cls.M;
-    const nav = inputs.paths.nav[spec.event];
+    const M = spec0.cls.M;
+    const nav = inputs.paths.nav[spec0.event];
     const endTs = nav.ts[nav.ts.length - 1]!;
-    for (const [clusterId, members] of membersBy.get(spec.event)!) {
-      const pMed = spec.size.size === '10x' ? clusterPMed(members, spec.ltvMap, M) : null;
-      // Pass 1: the best side (held walk, SY at NAV) for every member and latency.
+    for (const [clusterId, members] of membersBy.get(spec0.event)!) {
+      const pMed = spec0.size.size === '10x' ? clusterPMed(members, spec0.ltvMap, M) : null;
       interface Item { s: Member; cp: Counterpart; cov: ReturnType<typeof lineCoverage>; kf: number | null; ke: number | null; best: MembraneRun | null; worst: MembraneRun | null }
-      const items: Item[] = [];
-      let paired = false;
-      for (const s of members) {
-        const cp = membraneCounterpart(s.lltvI, s.ltvI, s.equityUsd, spec.ltvMap, M);
-        const cov = lineCoverage(spec.leg, cp, spec.size, pMed);
-        if (!cp.feasible) { items.push({ s, cp, cov, kf: null, ke: null, best: null, worst: null }); continue; }
-        const breach = canBreach(cp, M, series.px0, minPx);
-        if (spec.size.size === '10x' && breach && (pMed === null || !(pMed > 0))) throw new Error('runMembraneCells: no P_med');
-        for (const kf of spec.kFirst) for (const ke of spec.kExp) {
-          let run: MembraneRun | null = null;
-          if (breach) {
-            run = runMembraneOnce(s.key, clusterId, cp, spec, kf, ke, pMed, {
-              path: series.path, px0: series.px0, coarseFromTs: t0 + coarseFromS(spec.event), venueSeries: inputs.walk,
-              venueId: E4_MEMBRANE_VENUE_ID, sale: sales[spec.event],
-            });
-            stats.engineRuns++;
-            if (run.coarseCall) stats.coarseCalls++;
-            if (run.usedHeldLiquidity) stats.heldLiquidityRuns++;
-            if (run.saleRead) stats.saleReadRuns++;
-            if (run.saleAttempted) stats.saleAttemptRuns++;
-            if (run.usedHeldLiquidity || run.saleRead) paired = true;
-          } else stats.shortcutRuns++;
-          items.push({ s, cp, cov, kf, ke, best: run, worst: null });
-        }
-      }
-      // Pass 2: the worst side (venue pays 0 past the walk; SY leg via Curve) when any best run read either input.
-      if (paired) {
-        stats.pairedGroups++;
-        for (const it of items) {
-          if (!it.best) continue;
-          it.worst = runMembraneOnce(it.s.key, clusterId, it.cp, spec, it.kf!, it.ke!, pMed, {
-            path: series.path, px0: series.px0, coarseFromTs: t0 + coarseFromS(spec.event), venueSeries: walkWorst,
-            venueId: E4_MEMBRANE_VENUE_ID, sale: salesWorst[spec.event],
-          });
-          stats.worstRuns++;
-        }
-      }
-      // Rows: bound none, or best and worst for every member of the group.
-      for (const it of items) {
-        const isUsdt = marketOfKey.get(it.s.key) === 'usdt';
-        const ctx = {
-          event: spec.event, oracle: spec.oracle, collateral: E4_COLLATERAL, venueId: E4_MEMBRANE_VENUE_ID, venueProxy: isUsdt,
-          curatorVaultId: syntheticVaultId(clusterId, E4_MEMBRANE_VENUE_ID, CV_VARIANT), startTs: t0, endTs, integrals, y0: inputs.y0,
-        };
-        const base = {
-          member: it.s, cp: it.cp, spec, rates: spec.rates, pathProxy: series.path.proxy, venueProxy: inputs.walk.proxy,
-          px0: series.px0, bond: it.cov.bond, bridge: it.cov.bridge, bridgeProxy: CARRY_BRIDGE_PROXY, ctx, out, kFirstS: it.kf, kExpS: it.ke,
-        };
-        const sides: { bound: 'none' | 'best' | 'worst'; run: MembraneRun | null }[] = paired
-          ? [{ bound: 'best', run: it.best }, { bound: 'worst', run: it.worst }] : [{ bound: 'none', run: it.best }];
-        for (const side of sides) {
-          const worst = side.bound === 'worst';
-          const b2 = out.rows.length;
-          const r = rowsForRun({
-            ...base, run: side.run, bound: side.bound, heldProxy: worst ? HELD_WORST_PROXY : HELD_PROXY,
-            saleProxies: worst ? [PENDLE_AMM_ONLY_PROXY, SY_EXIT_LEG_WORST_PROXY] : [PENDLE_AMM_ONLY_PROXY, 'bound_best'],
-          });
-          const n = out.rows.length - b2;
-          if (!it.cp.feasible) stats.infeasibleRows += n; else stats.replays += n;
-          if (r.mixedSides) stats.mixedSideRows += n;
-          for (const row of out.rows.slice(b2)) cellSet.add(row.cell_key);
-          if (!it.cp.feasible) { if (!worst) addLabels(labelCounts, [`infeasible:${it.cp.reason}`]); continue; }
-          // Label counts: one per engine run (best / none side); the worst side counts only its own side labels.
-          const ls: string[] = [];
-          const run = side.run;
-          if (!worst) {
-            ls.push(...series.labels, ...it.cov.labels, `fill_rule:${spec.fill}`, RATE_NOT_IN_ENGINE);
-            if (run) {
-              ls.push(...run.labels);
-              if (run.saleRead) ls.push('sale:pendle_amm', SY_EXIT_LEG_AT_NAV);
-              if (run.coarseCall) ls.push('coarse_tick_call');
-              if (run.usedHeldLiquidity) ls.push(HELD_AFTER_LAST_ROW);
-            }
-            if (isUsdt) ls.push(USDT_VENUE_SUBSTITUTION);
-            if (it.cp.aboveB) ls.push('ltv_above_B_feasible_on_master');
-          } else if (run) {
-            if (run.usedHeldLiquidity) ls.push(`worst_side:${HELD_AFTER_LAST_ROW}`);
-            if (run.saleRead) ls.push(`worst_side:${SY_EXIT_LEG_CURVE_WORST}`);
-            for (const l of run.labels) if (l === 'sell_wall_reverted') ls.push('worst_side:sell_wall_reverted');
+      // Pass 1: the best side (held walk, SY at NAV) for every policy of the family, member and latency.
+      const groups: { spec: CellSpec; items: Item[]; own: boolean }[] = family.map((spec) => ({ spec, items: [], own: false }));
+      for (const g of groups) {
+        const spec = g.spec;
+        const items = g.items;
+        for (const s of members) {
+          const cp = membraneCounterpart(s.lltvI, s.ltvI, s.equityUsd, spec.ltvMap, M);
+          const cov = lineCoverage(spec.leg, cp, spec.size, pMed);
+          if (!cp.feasible) { items.push({ s, cp, cov, kf: null, ke: null, best: null, worst: null }); continue; }
+          const breach = canBreach(cp, M, series.px0, minPx);
+          if (spec.size.size === '10x' && breach && (pMed === null || !(pMed > 0))) throw new Error('runMembraneCells: no P_med');
+          for (const kf of spec.kFirst) for (const ke of spec.kExp) {
+            let run: MembraneRun | null = null;
+            if (breach) {
+              run = runMembraneOnce(s.key, clusterId, cp, spec, kf, ke, pMed, {
+                path: series.path, px0: series.px0, coarseFromTs: t0 + coarseFromS(spec.event), venueSeries: inputs.walk,
+                venueId: E4_MEMBRANE_VENUE_ID, sale: sales[spec.event],
+              });
+              stats.engineRuns++;
+              if (run.coarseCall) stats.coarseCalls++;
+              if (run.usedHeldLiquidity) stats.heldLiquidityRuns++;
+              if (run.saleRead) stats.saleReadRuns++;
+              if (run.saleAttempted) stats.saleAttemptRuns++;
+              if (run.usedHeldLiquidity || run.saleRead) g.own = true;
+            } else stats.shortcutRuns++;
+            items.push({ s, cp, cov, kf, ke, best: run, worst: null });
           }
-          if (r.mixedSides) ls.push(PROXY_SIDES_MIXED);
-          addLabels(labelCounts, ls);
+        }
+      }
+      const paired = groups.some((g) => g.own);
+      for (const g of groups) {
+        const spec = g.spec;
+        const items = g.items;
+        const pairedBy: PairedBy = paired ? (g.own ? 'own' : 'sibling') : null;
+        // Pass 2: the worst side (venue pays 0 past the walk; SY leg via Curve) when any best run of the family read either input.
+        if (paired) {
+          stats.pairedGroups++;
+          bump(g.own ? stats.ownPairedGroups : stats.siblingPairedGroups, spec.policy);
+          for (const it of items) {
+            if (!it.best) continue;
+            it.worst = runMembraneOnce(it.s.key, clusterId, it.cp, spec, it.kf!, it.ke!, pMed, {
+              path: series.path, px0: series.px0, coarseFromTs: t0 + coarseFromS(spec.event), venueSeries: walkWorst,
+              venueId: E4_MEMBRANE_VENUE_ID, sale: salesWorst[spec.event],
+            });
+            stats.worstRuns++;
+            if (!g.own) assertSameOutcome(it.best, it.worst, `E4 ${spec.policy} ${clusterId} ${it.s.key}`);
+          }
+        }
+        // Rows: bound none, or best and worst for every member of the group.
+        for (const it of items) {
+          const isUsdt = marketOfKey.get(it.s.key) === 'usdt';
+          const ctx = {
+            event: spec.event, oracle: spec.oracle, collateral: E4_COLLATERAL, venueId: E4_MEMBRANE_VENUE_ID, venueProxy: isUsdt,
+            curatorVaultId: syntheticVaultId(clusterId, E4_MEMBRANE_VENUE_ID, CV_VARIANT), startTs: t0, endTs, integrals, y0: inputs.y0,
+          };
+          const base = {
+            member: it.s, cp: it.cp, spec, rates: spec.rates, pathProxy: series.path.proxy, venueProxy: inputs.walk.proxy,
+            px0: series.px0, bond: it.cov.bond, bridge: it.cov.bridge, bridgeProxy: CARRY_BRIDGE_PROXY, ctx, out, kFirstS: it.kf, kExpS: it.ke,
+          };
+          const sides: { bound: 'none' | 'best' | 'worst'; run: MembraneRun | null }[] = paired
+            ? [{ bound: 'best', run: it.best }, { bound: 'worst', run: it.worst }] : [{ bound: 'none', run: it.best }];
+          for (const side of sides) {
+            const worst = side.bound === 'worst';
+            const b2 = out.rows.length;
+            const r = rowsForRun({
+              ...base, run: side.run, bound: side.bound, pairedBy, heldProxy: worst ? HELD_WORST_PROXY : HELD_PROXY,
+              saleProxies: worst ? [PENDLE_AMM_ONLY_PROXY, SY_EXIT_LEG_WORST_PROXY] : [PENDLE_AMM_ONLY_PROXY, 'bound_best'],
+            });
+            const n = out.rows.length - b2;
+            if (!it.cp.feasible) stats.infeasibleRows += n; else stats.replays += n;
+            if (r.mixedSides) stats.mixedSideRows += n;
+            for (const row of out.rows.slice(b2)) { cellSet.add(row.cell_key); if (pairedBy === 'sibling') siblingPairedCells.add(row.cell_key); }
+            if (!it.cp.feasible) { if (!worst) addLabels(labelCounts, [`infeasible:${it.cp.reason}`]); continue; }
+            // Label counts: one per engine run (best / none side); the worst side counts only its own side labels.
+            const ls: string[] = [];
+            const run = side.run;
+            if (!worst) {
+              ls.push(...series.labels, ...it.cov.labels, `fill_rule:${spec.fill}`, RATE_NOT_IN_ENGINE);
+              if (run) {
+                ls.push(...run.labels);
+                if (run.saleRead) ls.push('sale:pendle_amm', SY_EXIT_LEG_AT_NAV);
+                if (run.coarseCall) ls.push('coarse_tick_call');
+                if (run.usedHeldLiquidity) ls.push(HELD_AFTER_LAST_ROW);
+              }
+              if (isUsdt) ls.push(USDT_VENUE_SUBSTITUTION);
+              if (it.cp.aboveB) ls.push('ltv_above_B_feasible_on_master');
+            } else if (run) {
+              if (run.usedHeldLiquidity) ls.push(`worst_side:${HELD_AFTER_LAST_ROW}`);
+              if (run.saleRead) ls.push(`worst_side:${SY_EXIT_LEG_CURVE_WORST}`);
+              for (const l of run.labels) if (l === 'sell_wall_reverted') ls.push('worst_side:sell_wall_reverted');
+            }
+            if (r.mixedSides) ls.push(PROXY_SIDES_MIXED);
+            if (worst && pairedBy === 'sibling') ls.push('worst_side:paired_by_recall_ask_sibling');
+            addLabels(labelCounts, ls);
+          }
         }
       }
     }
-    done++;
+    done += family.length;
     if (onProgress) onProgress(done, cells.length);
   }
   stats.cells = cellSet.size;
   stats.saleRefusals = sales['EV-4'].refused + sales['EV-4s'].refused;
   stats.worstSaleRefusals = salesWorst['EV-4'].refused + salesWorst['EV-4s'].refused;
-  return { rows: out.rows, delta: out.delta, labelCounts, stats };
+  return { rows: out.rows, delta: out.delta, diag: out.diag!, siblingPairedCells, labelCounts, stats };
 }
 
 // ---------------------------------------------------------------------------------------------------------------

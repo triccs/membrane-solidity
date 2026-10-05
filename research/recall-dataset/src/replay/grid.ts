@@ -89,35 +89,54 @@ export const E4_POLICIES: readonly PolicyScenario[] = [
 ];
 const REF = { kFirst: RELEASE_K_FIRST_S, kExp: RELEASE_K_EXP_S } as const;
 
+/**
+ * The recall-ask scenarios (spec §8.2 "Recall sizing", OQ-18). `recall_to_B` is the owner's direction of 2026-10-05
+ * (ask only D − B·C, the amount from the current LTV down to B; engine.ts RECALL_TO_B_SIZING), NOT BUILT: it runs beside
+ * `baseline` in every release block that has baseline, so every baseline cell has its recall_to_B twin. `recall_to_cure`
+ * (the ask sized to land at M after the cure-lane fees) is the lower bound; it runs in the policies block only (the
+ * reference cells: incumbent oracle, 1x, back, TM-unbound, both legs).
+ */
+export const RECALL_TO_B: PolicyScenario = 'recall_to_B';
+export const RECALL_TO_CURE: PolicyScenario = 'recall_to_cure';
+/** baseline and its recall_to_B twin: the policies of every block that has baseline. */
+export const WITH_RECALL_TO_B: readonly PolicyScenario[] = ['baseline', RECALL_TO_B];
+/**
+ * Policies whose (spec, cluster) groups share ONE bound pairing (spec §7.2): when any run of the family reads a paired
+ * input (the venue past its pull end, or the sale model), every member of the family is written on both sides. A baseline
+ * row and its recall_to_B / recall_to_cure twin then have cell keys that differ only in policy_scenario. A baseline group
+ * paired by a sibling only has a worst twin equal to its best side (it read neither input; checked by the build).
+ */
+export const RECALL_ASK_FAMILY: ReadonlySet<PolicyScenario> = new Set<PolicyScenario>(['baseline', RECALL_TO_B, RECALL_TO_CURE]);
+
 export const RELEASE_GRID: readonly GridBlock[] = [
   {
-    id: 'core', description: 'every oracle × every class/M point × both LTV maps; master baseline 1x back TM-unbound; every master rate scenario (MR-CODE and its MR-DESIGN siblings)',
-    events: BOTH, oracles: E4_ORACLES, classes: CLASS_POINTS, ltvMaps: LTV_MAPS, legs: ['master'], policies: ['baseline'],
+    id: 'core', description: 'every oracle × every class/M point × both LTV maps; master baseline and recall_to_B (owner direction 2026-10-05, not built) 1x back TM-unbound; every master rate scenario (MR-CODE and its MR-DESIGN siblings)',
+    events: BOTH, oracles: E4_ORACLES, classes: CLASS_POINTS, ltvMaps: LTV_MAPS, legs: ['master'], policies: WITH_RECALL_TO_B,
     sizes: [SIZE_1X], fills: ['back'], tms: ['TM-unbound'], rates: 'all', ...REF,
   },
   {
-    id: 'carry', description: 'carry return leg: incumbent oracle, baseline 1x back TM-unbound; every carry rate scenario (MR-CARRY ov0/ova and the MR-DESIGN siblings)',
-    events: BOTH, oracles: ['incumbent'], classes: CLASS_POINTS, ltvMaps: LTV_MAPS, legs: ['carry'], policies: ['baseline'],
+    id: 'carry', description: 'carry return leg: incumbent oracle, baseline and recall_to_B 1x back TM-unbound; every carry rate scenario (MR-CARRY ov0/ova and the MR-DESIGN siblings)',
+    events: BOTH, oracles: ['incumbent'], classes: CLASS_POINTS, ltvMaps: LTV_MAPS, legs: ['carry'], policies: WITH_RECALL_TO_B,
     sizes: [SIZE_1X], fills: ['back'], tms: ['TM-unbound'], rates: 'all', ...REF,
   },
   {
-    id: 'policies', description: 'F1 restore_to_M_nodelay, F2 restore_gap_scaled, commit_partial_recall_unpaid / _paid (master) and carry_ban_12h (carry), incumbent oracle, 1x back',
-    events: BOTH, oracles: ['incumbent'], classes: CLASS_POINTS, ltvMaps: LTV_MAPS, legs: ['master', 'carry'], policies: E4_POLICIES,
+    id: 'policies', description: 'F1 restore_to_M_nodelay, F2 restore_gap_scaled, commit_partial_recall_unpaid / _paid (master), carry_ban_12h (carry), recall_to_cure (both legs, the recall-ask lower bound), incumbent oracle, 1x back',
+    events: BOTH, oracles: ['incumbent'], classes: CLASS_POINTS, ltvMaps: LTV_MAPS, legs: ['master', 'carry'], policies: [...E4_POLICIES, RECALL_TO_CURE],
     sizes: [SIZE_1X], fills: ['back'], tms: ['TM-unbound'], rates: 'all', ...REF,
   },
   {
-    id: 'transmuter', description: 'TM-launch-1 and TM-launch-10 (spec §6.1), master and carry, incumbent oracle, baseline 1x back',
-    events: BOTH, oracles: ['incumbent'], classes: CLASS_POINTS, ltvMaps: LTV_MAPS, legs: ['master', 'carry'], policies: ['baseline'],
+    id: 'transmuter', description: 'TM-launch-1 and TM-launch-10 (spec §6.1), master and carry, incumbent oracle, baseline and recall_to_B 1x back',
+    events: BOTH, oracles: ['incumbent'], classes: CLASS_POINTS, ltvMaps: LTV_MAPS, legs: ['master', 'carry'], policies: WITH_RECALL_TO_B,
     sizes: [SIZE_1X], fills: ['back'], tms: ['TM-launch-1', 'TM-launch-10'], rates: 'all', ...REF,
   },
   {
-    id: 'fill_bounds', description: 'the other §6.3 fill bounds (front, prorata), master baseline 1x, incumbent oracle',
-    events: BOTH, oracles: ['incumbent'], classes: CLASS_POINTS, ltvMaps: LTV_MAPS, legs: ['master'], policies: ['baseline'],
+    id: 'fill_bounds', description: 'the other §6.3 fill bounds (front, prorata), master baseline and recall_to_B 1x, incumbent oracle',
+    events: BOTH, oracles: ['incumbent'], classes: CLASS_POINTS, ltvMaps: LTV_MAPS, legs: ['master'], policies: WITH_RECALL_TO_B,
     sizes: [SIZE_1X], fills: ['front', 'prorata'], tms: ['TM-unbound'], rates: 'all', ...REF,
   },
   {
-    id: 'size_10x', description: '10x line (subject + 9 cluster-median clones) at serve rank first/median/last, master baseline back, incumbent oracle',
-    events: BOTH, oracles: ['incumbent'], classes: CLASS_POINTS, ltvMaps: LTV_MAPS, legs: ['master'], policies: ['baseline'],
+    id: 'size_10x', description: '10x line (subject + 9 cluster-median clones) at serve rank first/median/last, master baseline and recall_to_B back, incumbent oracle',
+    events: BOTH, oracles: ['incumbent'], classes: CLASS_POINTS, ltvMaps: LTV_MAPS, legs: ['master'], policies: WITH_RECALL_TO_B,
     sizes: SIZE_10X, fills: ['back'], tms: ['TM-unbound'], rates: 'all', ...REF,
   },
 ];
@@ -127,7 +146,7 @@ export const FULL_GRID: readonly GridBlock[] = [
   {
     id: 'full_factorial', description: 'every requested dimension crossed',
     events: BOTH, oracles: E4_ORACLES, classes: CLASS_POINTS, ltvMaps: LTV_MAPS, legs: ['master', 'carry'],
-    policies: ['baseline', ...E4_POLICIES], sizes: [SIZE_1X, ...SIZE_10X], fills: ['back', 'front', 'prorata'],
+    policies: [...WITH_RECALL_TO_B, ...E4_POLICIES, RECALL_TO_CURE], sizes: [SIZE_1X, ...SIZE_10X], fills: ['back', 'front', 'prorata'],
     tms: ['TM-unbound', 'TM-launch-1', 'TM-launch-10'], rates: 'full', kFirst: K_FIRST_GRID_S, kExp: K_EXP_GRID_S,
   },
 ];
@@ -137,7 +156,7 @@ export const SMOKE_GRID: readonly GridBlock[] = [
   {
     id: 'smoke', description: 'test grid',
     events: BOTH, oracles: ['incumbent', 'fixed_curve'], classes: [CLASS_POINTS[1]!, CLASS_POINTS[3]!], ltvMaps: LTV_MAPS,
-    legs: ['master', 'carry'], policies: ['baseline', ...E4_POLICIES], sizes: [SIZE_1X, SIZE_10X[0]!], fills: ['back'],
+    legs: ['master', 'carry'], policies: [...WITH_RECALL_TO_B, ...E4_POLICIES, RECALL_TO_CURE], sizes: [SIZE_1X, SIZE_10X[0]!], fills: ['back'],
     tms: ['TM-unbound'], rates: 'all', kFirst: [ONE_BLOCK_S, 600], kExp: RELEASE_K_EXP_S,
   },
 ];
@@ -151,8 +170,10 @@ export const GRIDS: Readonly<Record<'release' | 'full' | 'smoke', readonly GridB
  *  - restore_to_M_nodelay (OQ-15 F1) changes only a no-delay sale (engine.ts restoreToMTarget);
  *  - commit_partial_recall_unpaid / _paid (OQ-2) change only a delayed-class §4.1 mid-window call;
  *  - restore_gap_scaled (OQ-15 F2) changes B only where (1 − M)/4 < BORROW_LTV_GAP, i.e. M > 0.88;
- *  - carry_ban_12h (spec §3.3, §3.4) is a carry-line sensitivity: every class, carry legs only.
- * F1 / F2 / commit_partial_recall run on master only in the release (the policies block); carry_ban_12h on carry only.
+ *  - carry_ban_12h (spec §3.3, §3.4) is a carry-line sensitivity: every class, carry legs only;
+ *  - recall_to_B and recall_to_cure (spec §8.2 recall sizing, OQ-18) change the Step 1.5 ask: every class, both legs.
+ * F1 / F2 / commit_partial_recall run on master only in the release (the policies block); carry_ban_12h on carry only;
+ * recall_to_cure on both legs.
  */
 export function applicablePolicies(cls: ClassPoint, leg: 'master' | 'carry', requested: readonly PolicyScenario[]): PolicyScenario[] {
   const instant = WINDOW_PRESETS[cls.windowClass].instant;
@@ -162,6 +183,7 @@ export function applicablePolicies(cls: ClassPoint, leg: 'master' | 'carry', req
     if (p === 'commit_partial_recall_unpaid' || p === 'commit_partial_recall_paid') return !instant;
     if (p === 'restore_gap_scaled') return (1 - cls.M) / 4 < BORROW_LTV_GAP;
     if (p === 'carry_ban_12h') return leg === 'carry';
+    if (p === RECALL_TO_B || p === RECALL_TO_CURE) return true;
     throw new Error(`applicablePolicies: policy ${p} is not part of the grid`);
   });
 }
@@ -194,6 +216,11 @@ export function cellSpecKey(c: Pick<CellSpec, 'event' | 'oracle' | 'cls' | 'ltvM
   return [c.event, c.oracle, c.cls.windowClass, c.cls.M, c.ltvMap, c.leg, c.policy, c.size.size, c.size.rank, c.fill, c.tm].join('|');
 }
 
+/** The bound-pairing family of a spec: its cellSpecKey with the policy folded to 'recall_ask' for RECALL_ASK_FAMILY. */
+export function pairingFamilyKey(c: Pick<CellSpec, 'event' | 'oracle' | 'cls' | 'ltvMap' | 'leg' | 'policy' | 'size' | 'fill' | 'tm'>): string {
+  return cellSpecKey({ ...c, policy: (RECALL_ASK_FAMILY.has(c.policy) ? 'recall_ask' : c.policy) as PolicyScenario });
+}
+
 /**
  * Expand a grid into unique run specs. A spec named by two blocks holds the union of their latency grids and rate
  * variants (the first block that names it owns its `block` id). Non-baseline policies, Transmuter launch scenarios,
@@ -205,7 +232,7 @@ export function expandGrid(blocks: readonly GridBlock[]): CellSpec[] {
     for (const event of b.events) for (const oracle of b.oracles) for (const cls of b.classes) for (const ltvMap of b.ltvMaps)
       for (const leg of b.legs) for (const policy of applicablePolicies(cls, leg, b.policies)) for (const size of b.sizes)
         for (const fill of b.fills) for (const tm of b.tms) {
-          if (b.id === 'policies' && leg === 'carry' && policy !== 'carry_ban_12h' && policy !== 'baseline') continue;
+          if (b.id === 'policies' && leg === 'carry' && policy !== 'carry_ban_12h' && policy !== RECALL_TO_CURE && policy !== 'baseline') continue;
           if (b.id === 'policies' && policy === 'baseline') continue;
           const c: CellSpec = { block: b.id, event, oracle, cls, ltvMap, leg, policy, size, fill, tm, rates: [...ratesFor(b.rates, leg)],
             kFirst: b.kFirst, kExp: b.kExp };

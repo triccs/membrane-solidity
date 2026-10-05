@@ -11,6 +11,8 @@ import { csvCell, estimateTableBytes, fileSha256, fmtNum, writeTable, GZIP_ABOVE
 import { buildDataset, parseArgs } from '../src/replay/build.ts';
 import type { GridBlock } from '../src/replay/grid.ts';
 import { E4_CLASS_POINTS } from '../src/replay/grid.ts';
+import { cellKeyHash } from '../src/replay/rows.ts';
+import { cellDimsOfRow } from '../src/replay/score.ts';
 import type { E3GridBlock } from '../src/replay/e3.ts';
 
 test('io formatting: nulls empty, quotes escaped, 12 significant digits, non-finite refused', () => {
@@ -64,12 +66,12 @@ test('parseArgs: --ts is unix seconds; without it the CLI clock is used and reco
 const TINY: readonly GridBlock[] = [{
   id: 'tiny', description: 'test', events: ['EV-4', 'EV-4s'], oracles: ['incumbent', 'membrane_esa_max15'],
   classes: [E4_CLASS_POINTS[1]!, E4_CLASS_POINTS[3]!], ltvMaps: ['same_buffer'], legs: ['master', 'carry'],
-  policies: ['baseline', 'commit_partial_recall_unpaid', 'carry_ban_12h'], sizes: [{ size: '1x', rank: 'only' }, { size: '10x', rank: 'last' }],
+  policies: ['baseline', 'recall_to_B', 'commit_partial_recall_unpaid', 'carry_ban_12h'], sizes: [{ size: '1x', rank: 'only' }, { size: '10x', rank: 'last' }],
   fills: ['back'], tms: ['TM-unbound', 'TM-launch-1'], rates: 'all', kFirst: [12], kExp: [3600],
 }];
 const TINY_E3: readonly E3GridBlock[] = [{
   id: 'tiny_e3', description: 'test', classes: [E4_CLASS_POINTS[1]!], ltvMaps: ['same_buffer'], legs: ['master'], venues: ['aave_usdc', 'steakusdc'],
-  fills: ['back'], rates: 'all',
+  fills: ['back'], rates: 'all', policies: ['baseline', 'recall_to_B'],
 }];
 const FILTER = (id: string): boolean => id.includes('/d0-1pp/') || id.includes('/d1-2pp/') || (id.startsWith('EV-3/') && id.endsWith('/d2-5pp/s1m-10m'));
 
@@ -87,7 +89,7 @@ test('buildDataset on a tiny grid: chain inputs only, tables match MANIFEST, key
       blocks: TINY, e3Blocks: TINY_E3, clusterFilter: FILTER, env: {} };
     const r = await buildDataset({ ...opts, outDir: a });
     const m = r.manifest;
-    assert.equal(m.release, '0.2.2');
+    assert.equal(m.release, '0.2.3');
     assert.equal(m.release, JSON.parse(readFileSync(join(import.meta.dirname, '..', 'package.json'), 'utf8')).version, 'DATASET_RELEASE = package.json version');
     assert.equal(m.build_ts, 1_791_158_400);
     assert.equal(m.grid.name, 'custom');
@@ -152,8 +154,12 @@ test('buildDataset on a tiny grid: chain inputs only, tables match MANIFEST, key
     // The owner's files against data/chain/e1 (calibration/oct10Crosscheck.ts): no unexplained difference.
     assert.equal((m.validations.oct10_crosscheck as { unexplained: number }).unexplained, 0);
     assert.ok(m.inputs.owner['inputs/oct10']!.files.length === 3 && m.inputs.owner['inputs/oct10']!.files.every((f) => f.verified));
-    // The spec now names release 0.2.0's schema extensions (A57); two gaps remain, both from the E1 Morpho rows.
-    assert.equal(m.shared_schema_gaps.length, 2);
+    // The spec now names release 0.2.0's schema extensions (A57); three gaps remain: two from the E1 Morpho rows, and (audit 5)
+    // recall_to_cure sized after the cure-lane fees where spec §8.2 sizes it to R_cure, a recorded deviation.
+    assert.equal(m.shared_schema_gaps.length, 3);
+    assert.equal(m.shared_schema_gaps.filter((g) => /^EV-1 Morpho|^oracle_paths PK/.test(g)).length, 2);
+    assert.ok(m.shared_schema_gaps.some((g) => g.startsWith('policy_scenario = recall_to_cure: spec §8.2 sizes it to R_cure') && /not the smallest ask that cures at the call/.test(g)),
+      'the recall_to_cure sizing deviation is recorded');
     assert.ok(m.shared_schema_gaps_closed.length > 0);
     // No clear wallet address in any written table or in MANIFEST (the owner's CSVs carry them; the tables must not).
     const clear = new Set(r.e1m.events.flatMap((e) => [e.csv.borrower.toLowerCase(), e.csv.caller.toLowerCase()]));
@@ -165,7 +171,8 @@ test('buildDataset on a tiny grid: chain inputs only, tables match MANIFEST, key
     assert.ok(r.replays.filter((x) => x.return_leg === 'carry' && !x.infeasible).every((x) => x.bond_required_usd !== null));
     assert.ok(m.proxies.some((p) => p.id === 'venue_liquidity_held') && m.proxies.some((p) => p.id === 'provenance_slot_estimated'));
     const res = readFileSync(join(a, 'RESULTS.md'), 'utf8');
-    for (const h of ['## What changed from 0.2.1', '## What changed from 0.2.0 to 0.2.1', '## What changed from 0.1.0', '## E3 ', '## Clean-story test', '## E1 ', '### Morpho USD loops',
+    for (const h of ['## What changed from 0.2.2', '## What changed from 0.2.1 to 0.2.2', '## What changed from 0.2.0 to 0.2.1',
+      '## Recall ask: full debt (master today) vs to B (owner direction, not built)', '### Where the two asks cure differently', '## What changed from 0.1.0', '## E3 ', '## Clean-story test', '## E1 ', '### Morpho USD loops',
       '### The owner\'s raw pull against the E1 chain pull', '## What is proxied', '## What is still missing']) assert.ok(res.includes(h), h);
     assert.ok(!res.includes('E1 `tier = raw`:'), 'the raw tier is no longer missing');
     // E1 replays are on the raw inputs and every E1 conclusion is in claim form (owner, 2026-10-05).
@@ -181,6 +188,14 @@ test('buildDataset on a tiny grid: chain inputs only, tables match MANIFEST, key
     assert.ok(res.includes('price() at every block of EV-1'));
     assert.ok(!res.includes('22:05:59Z') && !res.includes('0.8548'));
     assert.ok(!/FORK_URL/.test(res));
+    // recall_to_B (OQ-18, owner direction 2026-10-05, not built): every recall_to_B row has a baseline twin whose cell_key
+    // differs only in policy_scenario (score.ts cellDimsOfRow → rows.ts cellKeyHash), on E4 and E3, both sides.
+    const toB = r.replays.filter((x) => x.policy_scenario === 'recall_to_B');
+    assert.ok(toB.some((x) => x.event_id === 'EV-3') && toB.some((x) => x.event_id === 'EV-4s') && toB.some((x) => x.size_line === '10x'));
+    const baseCells = new Set(r.replays.filter((x) => x.policy_scenario === 'baseline').map((x) => x.cell_key));
+    for (const x of toB) assert.ok(baseCells.has(cellKeyHash(cellDimsOfRow({ ...x, policy_scenario: 'baseline' }))), x.replay_id);
+    assert.ok(res.includes('owner direction 2026-10-05') && res.includes('not built'));
+    assert.ok(m.label_counts['owner_direction_2026-10-05_not_built']! > 0);
     // Same inputs, same timestamp → byte-identical files.
     const r2 = await buildDataset({ ...opts, outDir: b });
     for (const [name, t] of Object.entries(r2.manifest.tables)) {

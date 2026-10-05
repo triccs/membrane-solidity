@@ -17,9 +17,13 @@ import type { Gate1RawManifest, CommittedAudit, RawTotalCheck } from '../calibra
 import type { CellAggregate } from './score.ts';
 import { CLASS_POINTS, E4_POLICIES } from './grid.ts';
 import { E4_ORACLES } from './paths.ts';
-import { BORROW_LTV_GAP, LIQ_DEBT_MINIMUM_DEPLOY, TM_USAGE_FEE_DEPLOY, DV_BUFFER_BPS, DV_BUFFER_CDT_SHARE, PROBE_HAIRCUT } from '../membrane/params.ts';
+import { BORROW_LTV_GAP, LIQ_DEBT_MINIMUM_DEPLOY, TM_USAGE_FEE_DEPLOY, DV_BUFFER_BPS, DV_BUFFER_CDT_SHARE, PROBE_HAIRCUT, STIPEND_REF_USD } from '../membrane/params.ts';
 import { e3UsdeRange } from './e3.ts';
 import { PROXY_SIDES_MIXED } from './membraneRun.ts';
+import type { RowDiag } from './membraneRun.ts';
+import { cellKeyHash } from './rows.ts';
+import { cellDimsOfRow } from './score.ts';
+import { RECALL_TO_B_SIZING, RECALL_TO_B_STATUS } from '../membrane/engine.ts';
 
 const PROXY_SIDES_MIXED_LABEL = PROXY_SIDES_MIXED;
 import { median } from '../sources/util.ts';
@@ -146,6 +150,30 @@ function sameUsd(a: number, b: number): boolean {
   return Math.abs(a - b) <= 1e-6;
 }
 
+/**
+ * A paired row (bound best / worst) whose group was written on both sides only because a recall-ask sibling of its pairing
+ * family read a paired input (grid.ts RECALL_ASK_FAMILY; membraneRun.ts PairedBy = 'sibling'). Such a row's worst twin equals
+ * its best side. Exact per cell (every row of a cell comes from one group): MANIFEST validations.recall_ask.sibling_paired_cells.
+ */
+function siblingPaired(ctx: AskCtx, r: ReplayRow): boolean {
+  if (r.bound === 'none') return false;
+  return ctx.e4.membrane.siblingPairedCells.has(r.cell_key) || ctx.e3.membrane.siblingPairedCells.has(r.cell_key);
+}
+
+const sibWorstCache = new WeakMap<object, Set<string>>();
+/** cell_keys of the bound = worst cells of groups paired by a recall-ask sibling only (their worst side equals their best). */
+function siblingWorstCells(ctx: AskCtx): Set<string> {
+  let s = sibWorstCache.get(ctx.replays);
+  if (!s) {
+    s = new Set();
+    for (const r of ctx.replays) if (r.bound === 'worst' && siblingPaired(ctx, r)) s.add(r.cell_key);
+    sibWorstCache.set(ctx.replays, s);
+  }
+  return s;
+}
+/** The tested cell of a clean-story hypothesis row: the last segment of its hyp_id (score.ts cellHypothesis). */
+function testedCell(h: HypothesisRow): string { return h.hyp_id.slice(h.hyp_id.lastIndexOf(':') + 1); }
+
 function pairKey(r: ReplayRow): string {
   return [r.event_id, r.oracle_id, r.window_class, r.m_value, r.ltv_map, r.size_usd, r.ltv, r.k_first_s, r.k_exp_s, r.venue_id].join('|');
 }
@@ -235,6 +263,58 @@ function changedSection(ctx: ResultsContext): string {
   ].join('\n');
 }
 
+/** The In-short line of the recall ask (spec §8.2 "Recall sizing", OQ-18): every event, both asks, the differences by rule. */
+function recallAskInShort(ctx: ResultsContext): string {
+  const pairs = askPairs(ctx, 'recall_to_B');
+  const per = (['EV-4', 'EV-4s', 'EV-3'] as const).map((ev) => ({ ev, a: askStat(ctx, pairs.filter(ev === 'EV-3' ? askRefE3() : askRefE4(ev))) }));
+  const all = callPairs(pairs);
+  const fewer = all.filter((p) => p.b.cured === true && p.t.cured !== true);
+  const more = all.filter((p) => p.b.cured !== true && p.t.cured === true);
+  const why = (ps: AskPair[], dir: 'fewer' | 'more'): string => {
+    const m = new Map<string, number>();
+    for (const p of ps) { const w = askWhy(ctx, p, dir); m.set(w, (m.get(w) ?? 0) + 1); }
+    return [...m].sort((a, b) => b[1] - a[1]).map(([w, n]) => `${w} ${n}`).join(', ') || 'none';
+  };
+  const a = askStat(ctx, pairs);
+  const S = (ps: AskPair[], side: 'b' | 't', f: (r: ReplayRow) => number): number => sum(ps.map((p) => f(p[side])));
+  return `- **Recall ask (spec §8.2, OQ-18): full debt (master \`32056e97\` today) vs ${TO_B_NAME}:** on the reference rows (market oracle for E4, Aave Core USDC for E3; master, MR-CODE, 1x, back) ` +
+    per.map(({ ev, a }) => `${ev} cures ${a.curedB} / ${a.curedT} of ${a.n} call-replays, recalls ${usd(a.recB)} / ${usd(a.recT)}, sells X ${usd(a.xB)} / ${usd(a.xT)}, pays fees from collateral ${usd(a.feesB)} / ${usd(a.feesT)} and Transmuter fee ${usd(a.tmB)} / ${usd(a.tmT)} over ${a.callsB} / ${a.callsT} keeper calls`).join('; ') +
+    `. Over every block that has baseline (${all.length} call-replays, worst sides and 10x lines included; full / to B: X sold ${usd(a.xB)} / ${usd(a.xT)}, fees from collateral ${usd(a.feesB)} / ${usd(a.feesT)}, ` +
+    `Transmuter fee ${usd(a.tmB)} / ${usd(a.tmT)}, keeper calls ${a.callsB} / ${a.callsT}) the to-B ask cures fewer in ${fewer.length} (${why(fewer, 'fewer')}; on them it sells X ${usd(S(fewer, 't', (r) => r.exposed_usd))} and takes ` +
+    `${usd(S(fewer, 't', fees))} of fees from collateral against ${usd(S(fewer, 'b', fees))}) and more in ${more.length} (${why(more, 'more')}; on them the full-debt ask sells X ${usd(S(more, 'b', (r) => r.exposed_usd))}). ` +
+    `A delivered to-B ask lands at B·C/(C − fees): about B on a large position (restored, not de-levered, the rest of P deployed), above B by about B·fees/C on a small one, and above M, ` +
+    `still liquidatable at the same price, when the fees exceed C(M − B)/M (with the $${STIPEND_REF_USD} stipend alone: collateral below ${usd(aboveMEdgeUsd(0.88))} at M = 0.88, ${usd(aboveMEdgeUsd(0.96))} at 0.96): ` +
+    `${a.aboveMT} of the ${all.length} to-B first landings are above M, and ${a.moreFeesT.length} to-B runs pay more fees from collateral than their full-debt twin (section "Recall ask"). ` +
+    'E1: n/a (E = 0, no venue). The ask is pre-fee with no dMin floor; OQ-18 (a) and (b) are open.';
+}
+
+/** What release 0.2.3 changed against 0.2.2: recall_to_B (OQ-18) beside baseline in every block, one bound pairing per family. */
+function changed023Section(ctx: ResultsContext): string {
+  const m = ctx.manifest;
+  const st = m.stats as { e4: Record<string, unknown>; e3: Record<string, unknown> };
+  const sib = (x: Record<string, unknown>, pol: string): number => ((x.siblingPairedGroups as Record<string, number> | undefined) ?? {})[pol] ?? 0;
+  const baseRows = ctx.replays.filter((r) => r.protocol === 'membrane' && r.policy_scenario === 'baseline' && r.event_id !== 'EV-1');
+  const sibBase = baseRows.filter((r) => r.bound === 'best' && r.n_calls > 0 && !r.infeasible && siblingPaired(ctx, r) && oneRate(r)).length;
+  const pairs = askPairs(ctx, 'recall_to_B');
+  const cure = askPairs(ctx, 'recall_to_cure');
+  return [
+    '## What changed from 0.2.2',
+    '',
+    table(['0.2.2', '0.2.3'], [
+      ['recall_to_B (spec §8.2 recall sizing) defined in the engine, run in no grid block', `the owner's direction of 2026-10-05 (OQ-18, not built) runs beside baseline in every block that has baseline: E4 core (every oracle), carry, transmuter, fill_bounds, size_10x; E3 every block, venue, leg, fill and rate scenario: ` +
+        `${pairs.length.toLocaleString('en-US')} recall_to_B rows, each joined to its baseline twin on cell_key (only policy_scenario differs; the build stops if one has no twin)`],
+      ['recall_to_cure: not run', `run as the lower bound in the E4 policies block (market oracle, both legs) and every E3 block: ${cure.length.toLocaleString('en-US')} rows`],
+      ['the bound pairing (spec §7.2) decided per (spec, cluster)', 'decided per pairing family (baseline, recall_to_B, recall_to_cure of the same cell): when a run of any of them reads a paired input, all are written on both sides, so a pair\'s cell keys differ in policy_scenario alone. ' +
+        `E4: ${sib(st.e4, 'baseline')} baseline (spec, cluster) groups, E3: ${sib(st.e3, 'baseline')}, are paired by a sibling only; their worst twin equals their best side on every outcome column (the build checks it), and the 0.2.2 worst-side counts in this file leave them out (${sibBase} such baseline call-replays on the best side, one row per engine run)`],
+      ['RESULTS: the recall question answered for the full-debt ask only', 'section "Recall ask: full debt (master today) vs to B (owner direction, not built)": per event and class, cures, X sold (code and consistent form), recall, landing LTV, fees split, Transmuter fee, P left deployed, ΔSALR; where the asks cure differently, by rule, with replay ids'],
+      ['replays / hypotheses carry baseline and the 0.2.2 counterfactuals', `replays ${ctx.replays.length.toLocaleString('en-US')} rows, hypotheses ${ctx.hyps.length.toLocaleString('en-US')} rows (recall_to_B cells score as rung 7, change policy:recall_to_B, counted apart in the clean-story line)`],
+    ]),
+    '',
+    `- Every 0.2.2 number in the sections below is unchanged: baseline statements read baseline rows; the worst-side, L₀ > B and clean-story counts leave out the recall-ask rows and the ${siblingWorstCells(ctx).size.toLocaleString('en-US')} worst-twin cells of groups paired only by a recall-ask sibling ` +
+      '(MANIFEST `validations.recall_ask.sibling_paired_cells` lists every such cell, both sides, by policy; read their best side as bound = none to reproduce 0.2.2). Table-wide totals (rows per table, MANIFEST `verdict_counts`, `bound_counts`, `label_counts`) include the new rows.',
+  ].join('\n');
+}
+
 /** What release 0.2.2 changed against 0.2.1: the EV-1 replays on the raw inputs, every figure from the rows. */
 function changed022Section(ctx: ResultsContext): string {
   const t = ctx.e1.tierChange;
@@ -252,7 +332,7 @@ function changed022Section(ctx: ResultsContext): string {
   ];
   const tc = e1TierChangeClaim(ctx);
   return [
-    '## What changed from 0.2.1',
+    '## What changed from 0.2.1 to 0.2.2',
     '',
     table(['0.2.1', '0.2.2'], rows),
     '',
@@ -280,7 +360,7 @@ function changed021Section(ctx: ResultsContext): string {
       [g1 ? `gate 1 census_compat verdict at tier = committed: the literal ±0.005 rule (${g1.verdicts.literal.rowsPass.toLocaleString('en-US')} pass, ${(g1.verdicts.literal.rows - g1.verdicts.literal.rowsPass).toLocaleString('en-US')} miss)` : 'gate 1 census_compat verdict at tier = committed: the literal ±0.005 rule', g1 ? `the rounding-envelope rule, as the amended spec §7.1 / §8.2 say: ${frac(g1.verdicts.envelope.rowsPass, g1.verdicts.envelope.rows)} pass; the literal verdict (${frac(g1.verdicts.literal.rowsPass, g1.verdicts.literal.rows)}) stays in each row's \`result\`` : 'not run'],
       ['E1 Morpho: MQ-7 market counts from \`data/chain/e1\` only', `per-event rows from \`morpho_liquidations.csv\`: ${ctx.e1m.positionRows.length} positions, ${inc.length} observed incumbent rows, ${mem.length} Membrane counterpart rows (${mem.filter((r) => r.infeasible).length} infeasible), ${ctx.e1m.usdLoopCells.length} looper cells, ${e1mPaths} EV-1 oracle_paths rows (the sUSDe/USDT market oracle's price() at every block)`],
       ['the owner\'s files: not cross-checked', `joined to \`data/chain/e1\` on every mainnet row (MANIFEST \`validations.oct10_crosscheck\`): ${x.unexplained} unexplained differences`],
-      ['spec-change requests in MANIFEST \`shared_schema_gaps\` (verdict \`incomplete\`, \`positions.venue_id\`, the Aave reserve flags, provenance labels, the mixed-proxy-sides rule, E1 \`m_used = n/a\`)', `spec text now (spec appendix A57; MANIFEST \`shared_schema_gaps_closed\`); ${m.shared_schema_gaps.length} gaps remain, both from the E1 Morpho rows`],
+      ['spec-change requests in MANIFEST \`shared_schema_gaps\` (verdict \`incomplete\`, \`positions.venue_id\`, the Aave reserve flags, provenance labels, the mixed-proxy-sides rule, E1 \`m_used = n/a\`)', `spec text now (spec appendix A57; MANIFEST \`shared_schema_gaps_closed\`); ${m.shared_schema_gaps.length} gaps remain: ${m.shared_schema_gaps.filter((g: string) => g.includes('EV-1')).length} from the E1 Morpho rows${m.shared_schema_gaps.some((g: string) => g.startsWith('policy_scenario = recall_to_cure')) ? ', and the recall_to_cure sizing against spec §8.2 (release 0.2.3)' : ''}`],
     ]),
   ].join('\n');
 }
@@ -457,22 +537,33 @@ function bluntSummary(ctx: ResultsContext): string[] {
   const anyE4 = sel(rows, { protocol: 'membrane', event_id: 'EV-4', fill_rule: 'back', tm_scenario: 'TM-unbound', policy_scenario: 'baseline', size_line: '1x' })
     .filter((r) => !r.infeasible && r.n_calls > 0 && oneRate(r));
   const anyE4Worst = sel(rows, { protocol: 'membrane', event_id: 'EV-4', fill_rule: 'back', tm_scenario: 'TM-unbound', policy_scenario: 'baseline', size_line: '1x', bound: 'worst' })
-    .filter((r) => !r.infeasible && r.n_calls > 0 && oneRate(r));
-  const pairedBest = anyE4.filter((r) => r.bound === 'best');
-  const e3 = sel(rows, { protocol: 'membrane', event_id: 'EV-3' }).filter((r) => !r.infeasible);
+    .filter((r) => !r.infeasible && r.n_calls > 0 && oneRate(r) && !siblingPaired(ctx, r));
+  // Paired groups whose OWN runs read a paired input (a group paired only by its recall_to_B / recall_to_cure sibling has a
+  // worst twin equal to its best side: membraneRun.ts PairedBy), so these counts are the 0.2.2 ones.
+  const pairedBest = anyE4.filter((r) => r.bound === 'best' && !siblingPaired(ctx, r));
+  const e3 = sel(rows, { protocol: 'membrane', event_id: 'EV-3', policy_scenario: 'baseline' }).filter((r) => !r.infeasible);
   const e3inc = sel(rows, { protocol: 'aave', event_id: 'EV-3' });
-  const hv = ctx.hyps.filter((h) => h.change !== 'census_compat' && h.change !== 'spec');
+  const hvAll = ctx.hyps.filter((h) => h.change !== 'census_compat' && h.change !== 'spec');
+  // the 0.2.2 cells (baseline and the other counterfactuals); the recall-ask cells are counted apart below
+  const sibW = siblingWorstCells(ctx);
+  const hv = hvAll.filter((h) => !RECALL_ASK_CHANGES.has(h.change) && !sibW.has(testedCell(h)));
+  const hvSib = hvAll.filter((h) => !RECALL_ASK_CHANGES.has(h.change) && sibW.has(testedCell(h)));
+  // recall_to_B cells on the same footing as baseline: the worst cells of groups paired only by a sibling (worst = best) left out
+  const hvB = hvAll.filter((h) => h.change === 'policy:recall_to_B' && !sibW.has(testedCell(h)));
+  const hvSibB = hvAll.filter((h) => h.change === 'policy:recall_to_B' && sibW.has(testedCell(h)));
   const cnt = (ev: string, v: string): number => hv.filter((h) => h.hyp_id.startsWith(`${ev}:`) && h.verdict === v).length;
+  const cntB = (ev: string, v: string): number => hvB.filter((h) => h.hyp_id.startsWith(`${ev}:`) && h.verdict === v).length;
   const e3Seed = sel(e3, { rate_scenario: 'MR-DESIGN-a-seed', ov_scenario: 'ov0', venue_id: E3_AAVE_USDC_VENUE, return_leg: 'master', fill_rule: 'back' });
   const dE3 = e3Seed.map((r) => ctx.e3.membrane.delta.get(r.replay_id)).filter((x): x is number => x !== undefined);
   const g1 = g1Committed(ctx);
   const ev4Obs = sel(rows, { protocol: 'morpho', event_id: 'EV-4', bound: 'none' });
   const landing = calls.filter((r) => r.landing_ltv !== null).map((r) => r.landing_ltv as number);
-  const memFeas = sel(rows, { protocol: 'membrane' }).filter((r) => !r.infeasible && r.m_value !== null && r.event_id !== 'EV-1');
+  // baseline and the 0.2.2 counterfactuals (the recall-ask twins start at the same LTVs; counted apart in their section)
+  const memFeas = sel(rows, { protocol: 'membrane' }).filter((r) => !r.infeasible && r.m_value !== null && r.event_id !== 'EV-1' && !RECALL_ASK_POLICIES.has(r.policy_scenario));
   const memAbove = memFeas.filter(aboveB);
   const ur = e3UsdeRange(ctx.e3.inputs);
   const e3Calls = e3.filter((r) => r.n_calls > 0);
-  const e3Worst = sel(rows, { protocol: 'membrane', event_id: 'EV-3', bound: 'worst' }).filter((r) => !r.infeasible);
+  const e3Worst = sel(rows, { protocol: 'membrane', event_id: 'EV-3', policy_scenario: 'baseline', bound: 'worst' }).filter((r) => !r.infeasible && !siblingPaired(ctx, r));
   const mixed = ctx.manifest.label_counts[PROXY_SIDES_MIXED_LABEL] ?? 0;
   return [
     `- **E4, incumbent (observed on chain):** ${c.observedLiquidated} borrower-market pairs liquidated, all of them loopers, in ${c.logs} Liquidate logs: ` +
@@ -491,10 +582,29 @@ function bluntSummary(ctx: ResultsContext): string[] {
       `On the market's own oracle (master, baseline, MR-CODE, 1x, back) ${calls.length} EV-4 replays call and ${calls.filter((r) => r.cured).length} cure; ` +
       `${calls.filter((r) => r.exposed_usd > 0).length} sell collateral (X = ${usd(sum(calls.map((r) => r.exposed_usd)))} sold). A cure still pays the keeper and protocol fee from collateral ` +
       `(median ${usd(med(calls.map(fees)))} per call-replay) and de-levers the position: recall pulls up to the whole debt, landing LTV median ${landing.length ? (med(landing) as number).toFixed(4) : 'n/a'}. ` +
+      (() => {
+        const h = askHeadline(ctx, 'EV-4');
+        const tc = callPairs(askPairs(ctx, 'recall_to_B').filter(askRefE4('EV-4')));
+        return `${TO_B_NAME[0]!.toUpperCase()}${TO_B_NAME.slice(1)}, the ask D − B·C on the same rows: ${h.curedT} of ${h.n} cure (${h.fewer.length} fewer, ${h.more.length} more; section "Recall ask"), ` +
+          `X = ${usd(h.xT)} sold, recalled ${usd(h.recT)} instead of ${usd(h.recB)}, landing LTV median ${ltv4(h.landT)}, fees from collateral median ${usd(med(tc.map((p) => fees(p.t))))} per call-replay ` +
+          `(${usd(h.feesT)} in all against ${usd(h.feesB)}, over ${h.callsT} keeper calls against ${h.callsB}), master Transmuter fee ${usd(h.tmT)} instead of ${usd(h.tmB)}; ` +
+          `${h.aboveMT} of the ${h.n} first landings are above M (small positions whose fees exceed C(M − B)/M: still liquidatable, so they are called again). `;
+      })() +
       `Over every oracle, class and leg of the baseline cells, ${anyE4.filter((r) => r.cured).length} of ${anyE4.length} EV-4 call-replays cure (one row per engine run; ` +
       `carry rows: master \`32056e97\` liquidation with the Carry \`236cdf97\` return leg, bonds and rates, not one system on any branch yet). ` +
       `${pairedBest.length} of them read bbqUSDC past the pull end or the sale model; on their worst side (bbqUSDC pays nothing after t0 + 600, the SY leg sold on Curve) ` +
-      `${anyE4Worst.filter((r) => r.cured).length} of ${anyE4Worst.length} cure.`,
+      `${anyE4Worst.filter((r) => r.cured).length} of ${anyE4Worst.length} cure. ` +
+      (() => {
+        // the same cells under the to-B ask; the worst side counts every written worst pair, including the cells whose full-debt
+        // worst twin equals its best side (paired only because the to-B or to-cure sibling read a paired input)
+        const e4p = callPairs(askPairs(ctx, 'recall_to_B').filter((p) => p.t.event_id === 'EV-4' && p.t.size_line === '1x' && p.t.fill_rule === 'back' && p.t.tm_scenario === 'TM-unbound'));
+        const best = askStat(ctx, e4p.filter((p) => p.t.bound !== 'worst'));
+        const worst = askStat(ctx, e4p.filter((p) => p.t.bound === 'worst'));
+        const sibN = e4p.filter((p) => p.t.bound === 'worst' && siblingPaired(ctx, p.b)).length;
+        return `${TO_B_NAME[0]!.toUpperCase()}${TO_B_NAME.slice(1)} on the same cells: ${best.curedT} of ${best.n} cure (full debt ${best.curedB}), X ${usd(best.xB)} / ${usd(best.xT)} sold; ` +
+          `on the worst side, counting the ${sibN} pairs whose full-debt worst twin equals its best side (written on both sides because the to-B or to-cure sibling read a paired input), ` +
+          `full debt / to B cure ${worst.curedB} / ${worst.curedT} of ${worst.n} and sell X ${usd(worst.xB)} / ${usd(worst.xT)}, fees from collateral ${usd(worst.feesB)} / ${usd(worst.feesT)}.`;
+      })(),
     `- **E3, incumbent:** ${e3inc.length} pure USD loops on Aave Core (${usd(sum(e3inc.map((r) => r.size_usd)))} of USDC/USDT debt) paid the observed variable rate through the lock ` +
       `(USDC borrow index +${pct(ctx.e3.incumbent.check.borrowGrowth.usdc, 3)}, USDT +${pct(ctx.e3.incumbent.check.borrowGrowth.usdt, 3)} over the window); none reached HF < 1 ` +
       `(lowest ${ctx.e3.incumbent.check.minHf.toFixed(4)}) and no LiquidationCall hit them. Median loop SALR ${bps(med(e3inc.map((r) => r.salr_bps as number)))} over the window.`,
@@ -503,12 +613,20 @@ function bluntSummary(ctx: ResultsContext): string[] {
       (e3Calls.length === 0 ? `0 of ${e3.length} feasible replays call, so on this oracle the E3 result is the spread, not recall. `
         : `Of ${e3.length} feasible replays, ${e3CallText(e3, e3Worst)}`) +
       'The P0 oracle is always safe by spec, so a halt or a deeper DEX price is not tested. ' +
-      `Under MR-DESIGN-a-seed (ov0, master, Aave Core USDC venue) the median ΔSALR is ${bps(med(dE3))} over the ${days(ctx)} days.`,
-    `- **L₀ > B:** ${memAbove.length} of ${memFeas.length} feasible E4/E3 Membrane replays start above B = M − 3pp: they are feasible only because 93% (B) is not a borrow limit on master; ` +
+      `Under MR-DESIGN-a-seed (ov0, master, Aave Core USDC venue) the median ΔSALR is ${bps(med(dE3))} over the ${days(ctx)} days. ` +
+      (() => {
+        const h = askHeadline(ctx, 'EV-3');
+        return h.n ? `${TO_B_NAME[0]!.toUpperCase()}${TO_B_NAME.slice(1)} on the Aave Core USDC rows: ${h.curedT} of ${h.n} cure, recalled ${usd(h.recT)} instead of ${usd(h.recB)}, landing LTV median ${ltv4(h.landT)}, X = ${usd(h.xT)} sold.` : '';
+      })(),
+    recallAskInShort(ctx),
+    `- **L₀ > B:** ${memAbove.length} of ${memFeas.length} feasible E4/E3 Membrane replays (baseline and the 0.2.2 counterfactuals) start above B = M − 3pp: they are feasible only because 93% (B) is not a borrow limit on master; ` +
       'a borrower can borrow up to M and be liquidated on the next accrual tick (OQ-16).',
     `- **Clean-story test:** E4 cells: ${cnt('e4', 'near_miss')} near_miss, ${cnt('e4', 'miss')} miss, ${cnt('e4', 'incomplete')} incomplete; E3 cells: ${cnt('e3', 'near_miss')} near_miss, ` +
       `${cnt('e3', 'miss')} miss, ${cnt('e3', 'incomplete')} incomplete; E1 cells: ${cnt('e1', 'incomplete')} incomplete (no E1 SALR or calm history), ${cnt('e1', 'miss')} miss (every member infeasible). ` +
-      'No cell can pass before the owner signs a one-sentence story: a near_miss is a cell whose Real, Material and Honest tests pass.',
+      'No cell can pass before the owner signs a one-sentence story: a near_miss is a cell whose Real, Material and Honest tests pass. ' +
+      `recall_to_B cells (owner direction 2026-10-05, not built; counted apart): E4 ${cntB('e4', 'near_miss')} near_miss, ${cntB('e4', 'miss')} miss, ${cntB('e4', 'incomplete')} incomplete; ` +
+      `E3 ${cntB('e3', 'near_miss')} near_miss, ${cntB('e3', 'miss')} miss, ${cntB('e3', 'incomplete')} incomplete. ` +
+      `The worst-side cells of groups paired only by a sibling of their recall-ask family (baseline ${hvSib.length}, recall_to_B ${hvSibB.length}) are scored in \`hypotheses\` too and left out of both tallies here (their worst side equals their best; MANIFEST \`validations.recall_ask.sibling_paired_cells\`).`,
     claimLine('E1, Aave census replays on the owner\'s raw pull (gate 1, spec §8.2)', e1ParityClaim(ctx)),
     (() => {
       const gr = g1Raw(ctx);
@@ -596,8 +714,9 @@ function e4Section(ctx: ResultsContext): string {
     const f = base.filter((r) => !r.infeasible);
     const wc = f.filter((r) => r.n_calls > 0);
     const landing = wc.filter((r) => r.landing_ltv !== null).map((r) => r.landing_ltv as number);
-    const paired = wc.filter((r) => r.bound === 'best');
-    const worst = wc.map((r) => (r.bound === 'best' ? worstOf.get(twinKey(r)) ?? null : r)).filter((r): r is ReplayRow => r !== null && r.n_calls > 0);
+    // own-paired groups only (a sibling-paired worst twin equals its best side; membraneRun.ts PairedBy)
+    const paired = wc.filter((r) => r.bound === 'best' && !siblingPaired(ctx, r));
+    const worst = wc.map((r) => (r.bound === 'best' && !siblingPaired(ctx, r) ? worstOf.get(twinKey(r)) ?? null : r)).filter((r): r is ReplayRow => r !== null && r.n_calls > 0);
     out.push([ev, cp.windowClass, cp.M, lm, new Set(f.map(memberKey)).size, new Set(f.filter(aboveB).map(memberKey)).size, new Set(wc.map(memberKey)).size,
       `${wc.filter((r) => r.cured).length}/${wc.length}`, paired.length, `${worst.filter((r) => r.cured).length}/${worst.length}`, wc.filter((r) => r.exposed_usd > 0).length,
       range(wc.filter((r) => r.exposed_usd > 0).map((r) => r.exposed_usd)), usd(med(wc.map((r) => r.recalled_usd))),
@@ -776,8 +895,9 @@ function e3Section(ctx: ResultsContext): string {
   const ur = e3UsdeRange(inp);
   const outside = new Set(['syrupUSDT', 'sDAI', 'eUSDe']);
   const outsideSubs = inp.subjects.filter((x) => x.basket.some((b) => outside.has(b.symbol)));
-  const memAll = sel(rows, { protocol: 'membrane', event_id: 'EV-3' }).filter((r) => !r.infeasible);
-  const memWorst = sel(rows, { protocol: 'membrane', event_id: 'EV-3', bound: 'worst' }).filter((r) => !r.infeasible);
+  // Baseline (the full-debt ask of master today); recall_to_B / recall_to_cure have their own section (Recall ask).
+  const memAll = sel(rows, { protocol: 'membrane', event_id: 'EV-3', policy_scenario: 'baseline' }).filter((r) => !r.infeasible);
+  const memWorst = sel(rows, { protocol: 'membrane', event_id: 'EV-3', policy_scenario: 'baseline', bound: 'worst' }).filter((r) => !r.infeasible && !siblingPaired(ctx, r));
   const byColl = (sym: string): string => {
     const r = inc.filter((x) => x.collateral === sym);
     return `${sym} ${r.length} (SALR median ${bps(med(r.map((x) => x.salr_bps as number)))})`;
@@ -849,24 +969,39 @@ export const CLAIM_CONSTRAINTS: readonly string[] = [
     'give M, and say that while w = 0.95 the keeper gets only the stipend below T on master (B12).',
   '93% is not a borrow limit: on master a borrower can borrow up to the 96% line and be liquidated on the next accrual tick (OQ-16); never present B = M − 3pp as the borrow limit.',
   'Say what a partial recall does: on today\'s code a mid-window partial recall is rolled back; a committed partial recall is an owner-proposed change that is not built (OQ-2).',
-  'Say that recall closes the loop: recall pulls up to the whole debt at breach, so a cured position is de-levered, not restored.',
+  'Say that recall closes the loop: recall pulls up to the whole debt at breach, so a cured position is de-levered, not restored. The owner\'s direction (2026-10-05, OQ-18) is to ask only down to B: ' +
+    'describe it only as a planned change that is not built, and quote it from recall_to_B rows.',
   'Name the venue chain: the `CuratorVault`, its DeploymentVault, then the external venue under it.',
 ];
 
+/** The verdict-table name of a hypothesis change: recall_to_B and recall_to_cure apart from the other counterfactuals. */
+function changeLabel(change: string): string {
+  if (change === 'policy:recall_to_B') return 'recall_to_B (owner direction 2026-10-05, not built)';
+  if (change === 'policy:recall_to_cure') return 'recall_to_cure (lower bound, counterfactual)';
+  return change.startsWith('policy:') ? 'policy counterfactual' : change;
+}
+const RECALL_ASK_CHANGES: ReadonlySet<string> = new Set(['policy:recall_to_B', 'policy:recall_to_cure']);
+const RECALL_ASK_POLICIES: ReadonlySet<string> = new Set(['recall_to_B', 'recall_to_cure']);
+
 function scoringSection(ctx: ResultsContext): string {
-  const hv = ctx.hyps.filter((h) => h.change !== 'census_compat' && h.change !== 'spec');
+  const sibW = siblingWorstCells(ctx);
+  // the worst-side cells of groups paired only by a recall-ask sibling duplicate their best side: counted on a line of their own
+  const hvAll = ctx.hyps.filter((h) => h.change !== 'census_compat' && h.change !== 'spec');
+  const hv = hvAll.filter((h) => !sibW.has(testedCell(h)));
   const by = new Map<string, number>();
-  for (const h of hv) {
-    const k = `${h.hyp_id.split(':')[0]} / ${h.change.startsWith('policy:') ? 'policy counterfactual' : h.change} / ${h.verdict}`;
+  for (const h of hvAll) {
+    const sib = sibW.has(testedCell(h)) ? ', worst twin of a sibling-paired group' : '';
+    const k = `${h.hyp_id.split(':')[0]} / ${changeLabel(h.change)}${sib} / ${h.verdict}`;
     by.set(k, (by.get(k) ?? 0) + 1);
   }
   const reasons = new Map<string, number>();
   for (const h of hv) {
-    if (h.verdict === 'near_miss') continue;
+    if (h.verdict === 'near_miss' || RECALL_ASK_CHANGES.has(h.change)) continue;
     const k = h.notes.replace(/^no story: /, '').replace(/\(worst sibling margin [^)]*\)/, '(margin < 0)').replace(/MR-DESIGN sibling \S+ is/, 'an MR-DESIGN sibling is');
     reasons.set(k, (reasons.get(k) ?? 0) + 1);
   }
-  const near = hv.filter((h) => h.verdict === 'near_miss').map((h) => ({ h, r: JSON.parse(h.result) as Record<string, unknown> }));
+  // near_miss cells of the 0.2.2 set (baseline and the other counterfactuals); the recall-ask cells are in the verdict table only
+  const near = hv.filter((h) => h.verdict === 'near_miss' && !RECALL_ASK_CHANGES.has(h.change)).map((h) => ({ h, r: JSON.parse(h.result) as Record<string, unknown> }));
   // Strongest candidates: base-scenario baseline cells (1x, back, TM-unbound) by their worst-sibling Material margin.
   type R = { event: string; cluster: string; oracle: string; window_class: string; m_value: number; ltv_map: string; return_leg: string;
     policy: string; size_line: string; fill_rule: string; tm: string; rate_scenario: string; ov_scenario: string; replays: number; venue: string;
@@ -977,7 +1112,7 @@ function e1Section(ctx: ResultsContext): string {
     }
     if (g1) {
       settled.push(`the categorical flips of the committed rebuild do not occur: categorical fields equal on ${frac(gr.rows.categoricalAllMatch, gr.rows.total)} rows (committed tier: ${frac(g1.rows.total - g1.rows.loggedFlips, g1.rows.total)}), ` +
-        `and census_compat includes ${gr.rowsIncluded.total.toLocaleString('en-US')} rows, as evidence.json does (the committed rebuild: ${e.tierChange ? e.tierChange.committed.includedRows.toLocaleString('en-US') : 'n/a'}; the replays now run on these raw rows, What changed from 0.2.1)`);
+        `and census_compat includes ${gr.rowsIncluded.total.toLocaleString('en-US')} rows, as evidence.json does (the committed rebuild: ${e.tierChange ? e.tierChange.committed.includedRows.toLocaleString('en-US') : 'n/a'}; the replays now run on these raw rows, What changed from 0.2.1 to 0.2.2)`);
     }
     const anchor = rawGap(ctx, 'meta.anchor.residualByBlockRule.N-1.medianAbsPct');
     const anchorP90 = rawGap(ctx, 'meta.anchor.residualByBlockRule.N-1.p90AbsPct');
@@ -1060,7 +1195,7 @@ function e1Section(ctx: ResultsContext): string {
   }
   if (e.tierChange) {
     const c = e.tierChange.committed;
-    lines.push(`- **tier = committed spec rows (\`hypotheses\` only, the evidence.json rebuild):** on the ${c.includedRows.toLocaleString('en-US')} rows census_compat includes on the rounded inputs (${c.excludedFlagFlips} rows flip evidence.json's excluded flag, What changed from 0.2.1) ` +
+    lines.push(`- **tier = committed spec rows (\`hypotheses\` only, the evidence.json rebuild):** on the ${c.includedRows.toLocaleString('en-US')} rows census_compat includes on the rounded inputs (${c.excludedFlagFlips} rows flip evidence.json's excluded flag, What changed from 0.2.1 to 0.2.2) ` +
       `the census closes ${usdc(c.censusClosedUsd)} and the spec ${usdc(c.engineClosedUsd)} (Δ ${usdc(c.deltaClosedUsd)}). No replay row is built on these inputs.`);
   }
   lines.push('- E1 M is each account\'s census line (LT = hf·D/C), so an E1 census cell mixes members with different M (m_used = n/a, spec §7.1).');
@@ -1220,6 +1355,538 @@ function missingSection(ctx: ResultsContext): string {
   ].join('\n');
 }
 
+// ---------------------------------------------------------------------------------------------------------------
+// Recall ask (spec §8.2 "Recall sizing", OQ-18): master's full-debt ask against recall_to_B, the owner's direction of
+// 2026-10-05 (NOT BUILT), and recall_to_cure, the lower bound. Every figure from the written rows; the reasons a to-B row
+// cures where its baseline twin does not (or the reverse) come from the build's run diagnostics (membraneRun.ts RowDiag).
+// ---------------------------------------------------------------------------------------------------------------
+
+/** A baseline row (master today: the full-debt ask) and its policy twin: same cell_key but policy_scenario, same member and latency. */
+export interface AskPair { b: ReplayRow; t: ReplayRow }
+/** What the recall-ask figures read: the rows and the build's run diagnostics (ResultsContext satisfies it). */
+export interface AskCtx {
+  replays: readonly ReplayRow[];
+  e4: { membrane: { diag: ReadonlyMap<string, RowDiag>; siblingPairedCells: ReadonlySet<string> } };
+  e3: { membrane: { diag: ReadonlyMap<string, RowDiag>; siblingPairedCells: ReadonlySet<string> } };
+}
+/** How every recall_to_B figure is named in text (spec §14: never today's Membrane behaviour). */
+const TO_B_NAME = 'to B (owner direction 2026-10-05, OQ-18; not built)';
+const askPairCache = new WeakMap<object, Map<string, AskPair[]>>();
+function inCellKey(r: ReplayRow): string { return `${r.size_usd}|${r.ltv}|${r.k_first_s}|${r.k_exp_s}`; }
+
+/**
+ * Every (baseline, policy) pair of Membrane rows. The twin's cell_key is recomputed from the policy row's own dims with
+ * policy_scenario := baseline (score.ts cellDimsOfRow), so a pair exists only when the two cell keys differ in
+ * policy_scenario alone (grid.ts WITH_RECALL_TO_B, RECALL_ASK_FAMILY). Throws when a policy row has no such twin.
+ */
+export function askPairs(ctx: Pick<AskCtx, 'replays'>, policy: 'recall_to_B' | 'recall_to_cure'): AskPair[] {
+  let cache = askPairCache.get(ctx.replays);
+  if (!cache) { cache = new Map(); askPairCache.set(ctx.replays, cache); }
+  const hit = cache.get(policy);
+  if (hit) return hit;
+  const pol = ctx.replays.filter((r) => r.protocol === 'membrane' && r.policy_scenario === policy);
+  const twinCell = new Map<string, string>();
+  for (const r of pol) if (!twinCell.has(r.cell_key)) twinCell.set(r.cell_key, cellKeyHash(cellDimsOfRow({ ...r, policy_scenario: 'baseline' })));
+  const wanted = new Set(twinCell.values());
+  const base = new Map<string, ReplayRow>();
+  for (const r of ctx.replays) {
+    if (r.policy_scenario !== 'baseline' || r.protocol !== 'membrane' || !wanted.has(r.cell_key)) continue;
+    const k = `${r.cell_key}|${inCellKey(r)}`;
+    if (base.has(k)) throw new Error(`results: two baseline rows share cell, member and latency (${k})`);
+    base.set(k, r);
+  }
+  const out: AskPair[] = [];
+  for (const t of pol) {
+    const b = base.get(`${twinCell.get(t.cell_key)!}|${inCellKey(t)}`);
+    if (!b) throw new Error(`results: ${policy} row ${t.replay_id} has no baseline twin whose cell_key differs only in policy_scenario`);
+    out.push({ b, t });
+  }
+  cache.set(policy, out);
+  return out;
+}
+
+function diagOf(ctx: AskCtx, r: ReplayRow): RowDiag | undefined {
+  return ctx.e4.membrane.diag.get(r.replay_id) ?? ctx.e3.membrane.diag.get(r.replay_id);
+}
+
+/** The pairs of one engine run each (master MR-CODE, carry MR-CARRY ov0), feasible, with a keeper call under either ask. */
+function callPairs(ps: readonly AskPair[]): AskPair[] {
+  return ps.filter((p) => !p.t.infeasible && oneRate(p.t) && (p.b.n_calls > 0 || p.t.n_calls > 0));
+}
+
+interface AskStat {
+  n: number; curedB: number; curedT: number; soldB: number; soldT: number; xB: number; xT: number; xcB: number; xcT: number;
+  recB: number; recT: number; landB: number | null; landT: number | null; rampB: number; rampT: number; stipB: number; stipT: number;
+  protB: number; protT: number; tmB: number; tmT: number; claimB: number; claimT: number; p: number;
+  fewer: AskPair[]; more: AskPair[]; multiEpisodeT: number; multiEpisodeB: number; rolledB: number; rolledT: number; callsB: number; callsT: number;
+  /** Fees from collateral (keeper ramp + stipend + protocol fee) per side. */
+  feesB: number; feesT: number;
+  /** Rows whose first episode landed above M (landsAboveM), per side; pairs where the to-B row pays more fees from collateral. */
+  aboveMB: number; aboveMT: number; moreFeesT: AskPair[];
+}
+function askStat(ctx: AskCtx, ps: readonly AskPair[]): AskStat {
+  const c = callPairs(ps);
+  const claim = (r: ReplayRow): number => {
+    const d = diagOf(ctx, r);
+    if (r.n_calls === 0) return r.size_usd;
+    if (!d) throw new Error(`results: call row ${r.replay_id} has no run diagnostic`);
+    return d.claimEndUsd;
+  };
+  const eps = (r: ReplayRow): number => diagOf(ctx, r)?.episodes.length ?? 0;
+  const land = (rs: ReplayRow[]): number | null => med(rs.filter((r) => r.landing_ltv !== null).map((r) => r.landing_ltv as number));
+  const S = (f: (r: ReplayRow) => number, side: 'b' | 't'): number => sum(c.map((p) => f(p[side])));
+  return {
+    n: c.length, curedB: c.filter((p) => p.b.cured === true).length, curedT: c.filter((p) => p.t.cured === true).length,
+    soldB: c.filter((p) => p.b.exposed_usd > 0).length, soldT: c.filter((p) => p.t.exposed_usd > 0).length,
+    xB: S((r) => r.exposed_usd, 'b'), xT: S((r) => r.exposed_usd, 't'), xcB: S((r) => r.exposed_consistent_usd ?? 0, 'b'), xcT: S((r) => r.exposed_consistent_usd ?? 0, 't'),
+    recB: S((r) => r.recalled_usd, 'b'), recT: S((r) => r.recalled_usd, 't'), landB: land(c.map((p) => p.b)), landT: land(c.map((p) => p.t)),
+    rampB: S((r) => r.keeper_fee_usd, 'b'), rampT: S((r) => r.keeper_fee_usd, 't'), stipB: S((r) => r.stipend_usd, 'b'), stipT: S((r) => r.stipend_usd, 't'),
+    protB: S((r) => r.protocol_fee_usd, 'b'), protT: S((r) => r.protocol_fee_usd, 't'), tmB: S((r) => r.transmuter_fee_usd, 'b'), tmT: S((r) => r.transmuter_fee_usd, 't'),
+    claimB: S(claim, 'b'), claimT: S(claim, 't'), p: S((r) => r.size_usd, 'b'),
+    fewer: c.filter((p) => p.b.cured === true && p.t.cured !== true), more: c.filter((p) => p.b.cured !== true && p.t.cured === true),
+    multiEpisodeT: c.filter((p) => eps(p.t) > 1).length, multiEpisodeB: c.filter((p) => eps(p.b) > 1).length,
+    rolledB: S((r) => r.recall_rolled_back_usd, 'b'), rolledT: S((r) => r.recall_rolled_back_usd, 't'),
+    callsB: S((r) => r.n_calls, 'b'), callsT: S((r) => r.n_calls, 't'),
+    feesB: S(fees, 'b'), feesT: S(fees, 't'),
+    aboveMB: c.filter((p) => landsAboveM(p.b)).length, aboveMT: c.filter((p) => landsAboveM(p.t)).length,
+    moreFeesT: c.filter((p) => fees(p.t) > fees(p.b) + 1e-6),
+  };
+}
+/**
+ * The first episode landed above M (landing_ltv > m_value): a cure that leaves the position still liquidatable at the same price.
+ * A recall-only cure tests L′ = (D − E)/C ≤ M before the fees (LiquidationEngine.sol:1623), then Step 9 takes the fees from
+ * collateral (:1922-1931); a delivered to-B ask (E = D − B·C) lands at B·C/(C − fees), above M once fees > C(M − B)/M.
+ */
+function landsAboveM(r: ReplayRow): boolean {
+  return r.landing_ltv !== null && r.m_value !== null && r.landing_ltv > r.m_value + 1e-12;
+}
+/** Collateral below which a delivered to-B ask lands above M on the stipend alone: fees ≥ s > C(M − B)/M ⇔ C < M·s/(M − B). */
+function aboveMEdgeUsd(M: number): number { return (M * STIPEND_REF_USD) / BORROW_LTV_GAP; }
+/** Dollars with cents below $1,000 (small recalls and R_cure read as $0 otherwise), compact above. */
+function money(x: number): string { return Math.abs(x) < 1000 ? usdc(x) : usd(x); }
+/** The venue state of a selling call, in words (VenueRecallRecord.skip / .ban of the call's first venue). */
+const VENUE_STATE_TEXT: Readonly<Record<string, string>> = {
+  zero_delta: 'the vault reported liquidity and delivered 0, so the call banned it',
+  zero_retrievable: 'the vault reported 0',
+  banned: 'the vault was banned by an earlier call',
+  no_venue: 'no venue left in deployedTo[] (an earlier ban removed the pointer)',
+  view_revert: 'the vault view reverted',
+  call_revert: 'the vault call reverted',
+  target_covered: 'target covered',
+  delivered: 'the vault delivered less than R_cure',
+};
+/** "full / to B" in one cell. */
+function ft(b: number | null, t: number | null, f: (x: number | null) => string = usd): string { return `${f(b)} / ${f(t)}`; }
+function ltv4(x: number | null): string { return x === null ? 'n/a' : x.toFixed(4); }
+
+type AskWhy = 'cure_lane_raised_ltv' | 'rebreach' | 'clones_drain_vault' | 'other';
+/** A cure-lane revert whose venue delivered the whole ask (net of the Transmuter fee and the probe haircut): the fee, not the venue, raised D/C. */
+const ASK_DELIVERED_SHARE = 0.94;
+/**
+ * Why the losing row of a pair does not cure (`fewer`: the to-B row; `more`: the full-debt row), by rule:
+ *  cure_lane_raised_ltv  a curing recall that delivered its whole ask reverted LiquidationRaisedLtv: the fees from collateral
+ *                      exceeded E·C/D (a small ask: the to-B mechanism);
+ *  clones_drain_vault  10x at serve rank median / last, and a call of the losing run got less than it needed from the vault
+ *                      (a call with E_t < R_cure, a cure-lane revert with E_t < the ask, or a ban): positions served earlier
+ *                      took the vault's liquidity (first-come, spec §4.4);
+ *  rebreach            the first episode cured and a later one did not (sold, or still open at the path end);
+ *  other               none of these.
+ * First match, in the order of the losing ask's own mechanism: for `fewer` cure_lane_raised_ltv, rebreach, clones_drain_vault
+ * (a to-B position that re-breaches can find the vault banned by another position's re-breach call: the ban is global,
+ * Cdp.sol:3534-3536); for `more` (the full-debt ask loses) clones_drain_vault, cure_lane_raised_ltv, rebreach.
+ */
+function askWhy(ctx: AskCtx, p: AskPair, dir: 'fewer' | 'more'): AskWhy {
+  const lose = dir === 'fewer' ? p.t : p.b;
+  const d = diagOf(ctx, lose);
+  if (!d) return 'other';
+  const short = d.shortCalls > 0 || d.cureLaneReverts.some((x) => x.E < ASK_DELIVERED_SHARE * x.ask) || lose.venue_banned;
+  const clones = lose.size_line === '10x' && lose.serve_rank !== 'first' && short;
+  const stipend = d.cureLaneReverts.some((x) => x.E >= ASK_DELIVERED_SHARE * x.ask);
+  const rebreach = d.episodes.length >= 2 && d.episodes[0]!.outcome === 'cure';
+  const order: [boolean, AskWhy][] = dir === 'fewer'
+    ? [[stipend, 'cure_lane_raised_ltv'], [rebreach, 'rebreach'], [clones, 'clones_drain_vault']]
+    : [[clones, 'clones_drain_vault'], [stipend, 'cure_lane_raised_ltv'], [rebreach, 'rebreach']];
+  for (const [hit, why] of order) if (hit) return why;
+  return 'other';
+}
+const ASK_WHY_TEXT: Readonly<Record<AskWhy, string>> = {
+  cure_lane_raised_ltv: 'the curing recall reverts LiquidationRaisedLtv: on the recall-only lane the keeper ramp, the $20 stipend and liqFee leave collateral (LiquidationEngine.sol:1645-1656), and with a small E the fee exceeds E·C/D, so D/C rises (Cdp.sol:2494-2499) and the call rolls back with its recall',
+  rebreach: 'the position keeps its leverage: the first call cures, then either a later price fall breaches M again (the cure landed at or below M) or the fees of a small position left it above M at its first cure, so the keeper calls again at once; a later call\'s recall falls short of R_cure, so it sells',
+  clones_drain_vault: 'first-come inside one vault (10x line): the full-debt clones served earlier take the DV\'s USDC, the subject\'s call gets less than R_cure (0 and a ban when only the DV\'s CDT buffer is left, B7) and sells',
+  other: 'not attributed by rule',
+};
+
+/** One pair as evidence text: both replay ids and what each run did. */
+function pairText(ctx: AskCtx, p: AskPair): string {
+  const db = diagOf(ctx, p.b);
+  const dt = diagOf(ctx, p.t);
+  const run = (r: ReplayRow, d: RowDiag | undefined, name: string): string => {
+    const eps = d ? d.episodes.map((e) => e.outcome).join(' → ') || 'none closed' : 'n/a';
+    const s0 = d && d.sales.length ? d.sales[0]! : null;
+    const sale = s0 ? `; selling call at ${utc(s0.ts, true)} recalls ${money(s0.E)} against R_cure ${money(s0.rCure)} (${VENUE_STATE_TEXT[s0.skip ?? 'delivered'] ?? s0.skip})` : '';
+    const r0 = d && d.cureLaneReverts.length ? d.cureLaneReverts[0]! : null;
+    const rv = r0 ? `; ${d!.cureLaneRaisedLtvCalls} curing call${d!.cureLaneRaisedLtvCalls > 1 ? 's' : ''} reverted LiquidationRaisedLtv (first at ${utc(r0.ts, true)}: ` +
+      `D ${usdc(r0.D)}, C ${usdc(r0.C)}, ask ${usdc(r0.ask)}, recalled ${usdc(r0.E)}, fees from collateral ${usdc(r0.feesUsd)} > E·C/D ${usdc(r0.E * r0.C / r0.D)})` : '';
+    return `${name} \`${r.replay_id}\`: ${r.n_calls} call${r.n_calls === 1 ? '' : 's'}, episodes ${eps}, recalled ${money(r.recalled_usd)}, X ${money(r.exposed_usd)}, landing ${ltv4(r.landing_ltv)}${sale}${rv}`;
+  };
+  return `${p.t.event_id} ${p.t.window_class} ${p.t.m_value} ${p.t.ltv_map}, ${p.t.oracle_id === 'incumbent' ? 'market oracle' : p.t.oracle_id}, ${p.t.return_leg}, ${p.t.size_line}${p.t.size_line === '10x' ? ` ${p.t.serve_rank}` : ''}, ${p.t.fill_rule}, ${p.t.tm_scenario}, bound ${p.t.bound}, D ${usd(p.t.size_usd)} at L₀ ${p.t.ltv.toFixed(4)}: ` +
+    `${run(p.b, db, 'full-debt ask')}; ${run(p.t, dt, 'to-B ask')}`;
+}
+
+function askRefE4(ev: 'EV-4' | 'EV-4s', rate = 'MR-CODE', ov = 'n/a') {
+  return (p: AskPair): boolean => p.t.event_id === ev && p.t.oracle_id === 'incumbent' && p.t.return_leg === 'master' && p.t.rate_scenario === rate &&
+    p.t.ov_scenario === ov && p.t.size_line === '1x' && p.t.fill_rule === 'back' && p.t.tm_scenario === 'TM-unbound' && p.t.bound !== 'worst';
+}
+function askRefE3(rate = 'MR-CODE', ov = 'n/a') {
+  return (p: AskPair): boolean => p.t.event_id === 'EV-3' && p.t.venue_id === E3_AAVE_USDC_VENUE && p.t.return_leg === 'master' && p.t.rate_scenario === rate &&
+    p.t.ov_scenario === ov && p.t.fill_rule === 'back' && p.t.bound !== 'worst';
+}
+/** Median of (to-B SALR − full-debt SALR) over the call pairs of a slice on MR-DESIGN-a-seed ov0 (bps of starting equity). */
+function askDSalr(ps: readonly AskPair[]): { med: number | null; n: number; p10: number | null; p90: number | null } {
+  const d = ps.filter((p) => !p.t.infeasible && (p.b.n_calls > 0 || p.t.n_calls > 0) && p.t.salr_bps !== null && p.b.salr_bps !== null)
+    .map((p) => (p.t.salr_bps as number) - (p.b.salr_bps as number));
+  return { med: med(d), n: d.length, p10: q(d, 0.1), p90: q(d, 0.9) };
+}
+const FILTER_REF_E4 = 'protocol = membrane, oracle_id = incumbent, return_leg = master, rate_scenario = MR-CODE, size_line = 1x, fill_rule = back, tm_scenario = TM-unbound, bound ∈ {none, best}, infeasible = false, n_calls > 0';
+const FILTER_REF_E3 = `protocol = membrane, event_id = EV-3, venue_id = ${E3_AAVE_USDC_VENUE}, return_leg = master, rate_scenario = MR-CODE, fill_rule = back, bound ∈ {none, best}, infeasible = false, n_calls > 0`;
+
+/** The headline figures of one slice for the In-short lines (one row per engine run). */
+export function askHeadline(ctx: AskCtx, ev: 'EV-4' | 'EV-3'): AskStat {
+  return askStat(ctx, askPairs(ctx, 'recall_to_B').filter(ev === 'EV-3' ? askRefE3() : askRefE4('EV-4')));
+}
+
+/**
+ * MANIFEST `validations.recall_ask`: the join (every recall_to_B / recall_to_cure row has its baseline twin), the reference
+ * figures per event (full / to B), and the pairs that cure differently, by rule, with their replay ids.
+ */
+export function recallAskManifest(ctx: AskCtx): Record<string, unknown> {
+  const pairs = askPairs(ctx, 'recall_to_B');
+  const cure = askPairs(ctx, 'recall_to_cure');
+  const ref = (ev: 'EV-4' | 'EV-4s' | 'EV-3'): Record<string, unknown> => {
+    const a = askStat(ctx, pairs.filter(ev === 'EV-3' ? askRefE3() : askRefE4(ev)));
+    const r2 = (x: number): number => Number(x.toFixed(2));
+    return { call_replays: a.n, cured: { full: a.curedB, to_b: a.curedT }, sold: { full: a.soldB, to_b: a.soldT },
+      x_sold_usd: { full: r2(a.xB), to_b: r2(a.xT), to_b_consistent: r2(a.xcT) }, recalled_usd: { full: r2(a.recB), to_b: r2(a.recT) },
+      landing_ltv_median: { full: a.landB, to_b: a.landT },
+      fees_usd: { keeper_ramp: { full: r2(a.rampB), to_b: r2(a.rampT) }, stipend: { full: r2(a.stipB), to_b: r2(a.stipT) }, protocol: { full: r2(a.protB), to_b: r2(a.protT) },
+        transmuter: { full: r2(a.tmB), to_b: r2(a.tmT) } },
+      p_left_deployed_usd: { full: r2(a.claimB), to_b: r2(a.claimT), p: r2(a.p) } };
+  };
+  const all = callPairs(pairs);
+  const group = (dir: 'fewer' | 'more'): Record<string, { count: number; examples: { full: string; to_b: string }[] }> => {
+    const ps = all.filter((p) => dir === 'fewer' ? (p.b.cured === true && p.t.cured !== true) : (p.b.cured !== true && p.t.cured === true));
+    const out: Record<string, { count: number; examples: { full: string; to_b: string }[] }> = {};
+    for (const p of ps) {
+      const w = askWhy(ctx, p, dir);
+      const g = out[w] ?? (out[w] = { count: 0, examples: [] });
+      g.count++;
+      if (g.examples.length < 5) g.examples.push({ full: p.b.replay_id, to_b: p.t.replay_id });
+    }
+    return out;
+  };
+  return {
+    status: RECALL_TO_B_STATUS, sizing: RECALL_TO_B_SIZING, spec: 'docs/RESEARCH-RECALL-COVERAGE-DATASET.md §8.2 recall sizing, OQ-18',
+    join: { recall_to_b_rows: pairs.length, recall_to_cure_rows: cure.length, unjoined: 0, rule: 'cell_key recomputed with policy_scenario := baseline, plus size_usd, ltv, k_first_s, k_exp_s' },
+    reference: { 'EV-4': ref('EV-4'), 'EV-4s': ref('EV-4s'), 'EV-3': ref('EV-3') },
+    call_replays_all_blocks: all.length, to_b_cures_fewer: (() => {
+      const g = group('fewer');
+      // the cure-lane reverts: the collateral at the first reverting call (the edge L·fees/(L − B) applies there) and how many
+      // committed a to-B cure first (its fees shrank the collateral before the revert)
+      const lane = all.filter((p) => p.b.cured === true && p.t.cured !== true && askWhy(ctx, p, 'fewer') === 'cure_lane_raised_ltv');
+      const c0 = lane.flatMap((p) => { const r0 = diagOf(ctx, p.t)?.cureLaneReverts[0]; return r0 ? [r0.C] : []; });
+      if (g.cure_lane_raised_ltv && c0.length) {
+        Object.assign(g.cure_lane_raised_ltv, {
+          collateral_at_first_revert_usd: { min: Number(Math.min(...c0).toFixed(2)), max: Number(Math.max(...c0).toFixed(2)) },
+          committed_cure_first: lane.filter((p) => p.t.recalled_usd > 0).length,
+        });
+      }
+      return g;
+    })(), to_b_cures_more: group('more'),
+    to_b_first_landing_above_m: (() => {
+      const ab = all.filter((p) => landsAboveM(p.t));
+      return { rows: ab.length, rule: 'landing_ltv > m_value on the recall_to_B row: a delivered to-B ask lands at B·C/(C − fees), above M once fees > C(M − B)/M', debt_usd_max: ab.length ? Number(Math.max(...ab.map((p) => p.t.size_usd)).toFixed(2)) : null,
+        full_debt_rows: all.filter((p) => landsAboveM(p.b)).length };
+    })(),
+    to_b_more_fees_from_collateral: (() => {
+      const mf = all.filter((p) => fees(p.t) > fees(p.b) + 1e-6);
+      return { rows: mf.length, to_b_usd: Number(sum(mf.map((p) => fees(p.t))).toFixed(2)), full_usd: Number(sum(mf.map((p) => fees(p.b))).toFixed(2)) };
+    })(),
+    sibling_paired_cells: (() => {
+      // cells (both sides) written on both proxy sides only because a recall-ask sibling read a paired input: their worst
+      // twin equals their best side; leave them out (and read their best side as bound none) to reproduce the 0.2.2 counts
+      const by: Record<string, string[]> = {};
+      const seen = new Set<string>();
+      for (const r of ctx.replays) {
+        if (r.protocol !== 'membrane' || seen.has(r.cell_key) || !siblingPaired(ctx, r)) continue;
+        seen.add(r.cell_key);
+        (by[r.policy_scenario] ??= []).push(r.cell_key);
+      }
+      for (const k of Object.keys(by)) by[k]!.sort();
+      return { rule: 'a (spec, cluster) group is written on both sides when a run of its pairing family (baseline, recall_to_B, recall_to_cure) reads a paired input; these cells are paired by a sibling only (src/replay/grid.ts RECALL_ASK_FAMILY)', by_policy: by };
+    })(),
+    e1: 'n/a: E = 0 on every E1 row (no deployedTo venue), so the ask is never sent',
+  };
+}
+
+function recallAskSection(ctx: ResultsContext): string {
+  const pairs = askPairs(ctx, 'recall_to_B');
+  const cure = askPairs(ctx, 'recall_to_cure');
+  const lines: string[] = ['## Recall ask: full debt (master today) vs to B (owner direction, not built)', ''];
+  lines.push(
+    'Master `32056e97` asks every `CuratorVault` in `deployedTo[]` for min(retrievable, D − repaid): Step 1.5 runs with the target set to the full debt ' +
+      '(LiquidationEngine.sol:1314-1320, :1451-1454), and Step 2 narrows it to the restore target (current LTV L down to B = M − 3pp, `_getRepayQuantities`) only after the recall ' +
+      '(:1748-1761, :2700-2737). The owner\'s direction of 2026-10-05 (spec OQ-18), verbatim: "The engine needs to only ask for what needs to be liquidated, not full debt." and ' +
+      '"I should ask for the liquidation amount which is current LTV down to borrowable LTV." It is **not built**. `policy_scenario = recall_to_B` models it: the ask is ' +
+      `min(retrievable, (D − B·C) − repaid) at the call's pre-recall state (a recall leaves C in place, so landing at B needs D − B·C = D(L − B)/L; a sale needs D(L − B)/(L(1 − B))). ` +
+      `It is pre-fee and has no dMin floor (\`${RECALL_TO_B_SIZING}\`, engine.ts RECALL_TO_B_SIZING; label \`${RECALL_TO_B_STATUS}\`): OQ-18 (a) whether the ask adds the call's fees and (b) whether dMin applies to it are open, ` +
+      'and this release does not rule them; pre-fee matches master\'s sale target, which ignores fees (:2700-2702). The cure test is on L′ = (D − E)/C before the fees (:1623), and Step 9 then takes the fees from collateral ' +
+      '(:1922-1931), so a delivered to-B ask lands at B·C/(C − fees): marginally above B on a large position, well above B on a small one, and above M (still liquidatable) once the fees exceed C(M − B)/M. Every step after Step 1.5 is master\'s: ' +
+      'the recall-only cure lane when L′ ≤ M (:1603-1657) with its fee base min(R_liq, E) (:1653-1654), the TimerActive rollback of a non-curing mid-window recall (Cdp.sol:2370), ' +
+      'the sale lane sized by master\'s rule on the post-recall state, and the monotone check (Cdp.sol:2494-2499). X sold is the **code form** (`exposed_usd`: the target D_pre·(L′ − B)/(L′(1 − B)) minus E, ' +
+      'with the pre-recall D, :1748-1761, spec §4.3); the **consistent form** (`exposed_consistent_usd`: R_liq(D − E, C), the sale sized on post-recall debt, as the proposed R19 fix on ' +
+      '`fix/le-partial-recall-sale-sizing` @ `c6bf2110` does, not merged) is given beside it. `recall_to_cure` (the ask sized in CDT to land at M after the cure-lane fees, before the Transmuter fee; ' +
+      'spec §8.2 sizes it to R_cure, a deviation recorded in MANIFEST `shared_schema_gaps`) is the lower-bound counterfactual. ' +
+      'Each recall_to_B cell has a baseline twin whose cell_key differs only in policy_scenario (a group is written on both proxy sides when a run of either reads a paired input, spec §7.2). ' +
+      '**E1:** E = 0 (no deployedTo venue on any E1 row), so the ask is never sent and recall_to_B equals baseline by construction; no E1 recall_to_B rows are written (n/a). The events are scenarios, not probabilities.',
+    '');
+  // ---- Tables A and B: the reference slices, per event and class (both LTV maps pooled)
+  const classRows: { ev: 'EV-4' | 'EV-4s' | 'EV-3'; cp: (typeof CLASS_POINTS)[number]; ps: AskPair[]; seed: AskPair[] }[] = [];
+  for (const ev of ['EV-4', 'EV-4s', 'EV-3'] as const) for (const cp of CLASS_POINTS) {
+    const ref = ev === 'EV-3' ? askRefE3() : askRefE4(ev);
+    const refSeed = ev === 'EV-3' ? askRefE3('MR-DESIGN-a-seed', 'ov0') : askRefE4(ev, 'MR-DESIGN-a-seed', 'ov0');
+    const inCls = (p: AskPair): boolean => p.t.window_class === cp.windowClass && p.t.m_value === cp.M;
+    classRows.push({ ev, cp, ps: pairs.filter((p) => ref(p) && inCls(p)), seed: pairs.filter((p) => refSeed(p) && inCls(p)) });
+  }
+  const outA: (string | number)[][] = [];
+  const outB: (string | number)[][] = [];
+  for (const c of classRows) {
+    const a = askStat(ctx, c.ps);
+    if (a.n === 0) continue;
+    outA.push([c.ev, c.cp.windowClass, c.cp.M, a.n, ft(a.curedB, a.curedT, (x) => String(x)), ft(a.soldB, a.soldT, (x) => String(x)), ft(a.xB, a.xT), usd(a.xcT),
+      ft(a.recB, a.recT), ft(a.landB, a.landT, ltv4), `${a.fewer.length} / ${a.more.length}`]);
+    const ds = askDSalr(c.seed);
+    outB.push([c.ev, c.cp.windowClass, c.cp.M, ft(a.rampB, a.rampT), ft(a.stipB, a.stipT), ft(a.protB, a.protT), ft(a.tmB, a.tmT),
+      `${ft(a.claimB, a.claimT)} (P ${usd(a.p)})`, ds.n ? `${bps(ds.med)} (n ${ds.n})` : 'n/a']);
+  }
+  lines.push(`### Reference cells: EV-4 / EV-4s on the market oracle, EV-3 on Aave Core USDC (master \`32056e97\` engine, MR-CODE, 1x, back, TM-unbound, bound none or best; one row per engine run; both LTV maps pooled)`, '',
+    'Each cell reads "full-debt ask (master today) / to-B ask (owner direction, not built)". X is collateral **sold**, in dollars (code form; the to-B consistent form beside it). ' +
+      'A cure still pays the keeper and protocol fee from collateral. Landing LTV is the first episode\'s. "fewer / more": pairs where only the full-debt ask cures / only the to-B ask cures.', '',
+    outA.length ? table(['event', 'class', 'M', 'call-replays', 'cured', 'sold', 'X sold (code form)', 'X to B, consistent form (R19)', 'recalled', 'landing LTV, median', 'to B cures fewer / more'], outA) : '_no call_', '',
+    'Fees from collateral (keeper ramp, gas stipend, protocol liqFee), the master Transmuter fee on the recall conversion (1% usage fee at u = 0 under TM-unbound; f(u)·converted USDC only, Transmuter.sol:2385-2405, ' +
+      'CuratorVault.sol:1641; the CDT buffer part pays none), and P left deployed: the borrower\'s vault claim at the event end (P = D at the start, spec §11 step 3), summed over the call-replays. ' +
+      'ΔSALR is the to-B SALR minus the full-debt SALR of the same run under MR-DESIGN-a-seed ov0 (a design scenario, not code: MR-CODE accrues 0% on covered debt), median over the call-replays, in bps of the starting equity.', '',
+    outB.length ? table(['event', 'class', 'M', 'keeper ramp', 'stipend', 'protocol fee', 'Transmuter fee', 'P left deployed at the end', 'ΔSALR to B − full, median'], outB) : '_no call_');
+  // ---- the headline claim (EV-4 market oracle)
+  const e4 = askStat(ctx, pairs.filter(askRefE4('EV-4')));
+  const e4s = askStat(ctx, pairs.filter(askRefE4('EV-4s')));
+  const e3 = askStat(ctx, pairs.filter(askRefE3()));
+  const e4Seed = askDSalr(pairs.filter(askRefE4('EV-4', 'MR-DESIGN-a-seed', 'ov0')));
+  const singleCured = callPairs(pairs.filter((p) => askRefE4('EV-4')(p) || askRefE4('EV-4s')(p) || askRefE3()(p))).filter((p) => {
+    const d = diagOf(ctx, p.t);
+    return p.t.cured === true && d !== undefined && d.episodes.length === 1 && p.t.return_leg === 'master';
+  });
+  const belowB = singleCured.filter((p) => p.t.landing_ltv !== null && p.t.landing_ltv < (p.t.m_value as number) - BORROW_LTV_GAP - 1e-9);
+  // one-call cures under both asks: the same first call (same tick, same pre-recall state), so the to-B fee base min(R_liq, E) ≤ the full one
+  const oneCall = callPairs(pairs.filter((p) => askRefE4('EV-4')(p) || askRefE4('EV-4s')(p) || askRefE3()(p)))
+    .filter((p) => p.b.n_calls === 1 && p.t.n_calls === 1 && p.b.cured === true && p.t.cured === true);
+  const feeAbove = oneCall.filter((p) => fees(p.t) > fees(p.b) + 1e-6);
+  const ex = callPairs(pairs.filter(askRefE4('EV-4'))).find((p) => p.b.cured && p.t.cured) ?? null;
+  const feesOf = (a: AskStat, side: 'B' | 'T'): number => side === 'B' ? a.feesB : a.feesT;
+  // the small-position band: the first to-B landing above M (fees > C(M − B)/M), and the runs that pay more fees than their twin
+  const refPairs = callPairs(pairs.filter((p) => askRefE4('EV-4')(p) || askRefE4('EV-4s')(p) || askRefE3()(p)));
+  const aboveRef = refPairs.filter((p) => landsAboveM(p.t));
+  const aboveDMax = aboveRef.length ? Math.max(...aboveRef.map((p) => p.t.size_usd)) : null;
+  const aboveLocked = aboveRef.filter((p) => p.t.cured !== true && p.t.raised_ltv_revert && p.t.exposed_usd === 0);
+  const moreFeesRef = refPairs.filter((p) => fees(p.t) > fees(p.b) + 1e-6);
+  const worstMore = [...moreFeesRef].sort((x, y) => (fees(y.t) - fees(y.b)) - (fees(x.t) - fees(x.b)) || x.t.replay_id.localeCompare(y.t.replay_id))[0] ?? null;
+  lines.push('',
+    ...claimBlock({
+      claim: `On EV-4 (the market oracle, master \`32056e97\` liquidation, ${e4.n} call-replays), the to-B ask cures ${e4.curedT} where the full-debt ask cures ${e4.curedB}; ` +
+        `it recalls ${usd(e4.recT)} instead of ${usd(e4.recB)} and lands at LTV median ${ltv4(e4.landT)} instead of ${ltv4(e4.landB)} (restored to about B, not de-levered, on most positions; ` +
+        `${e4.aboveMT} small positions land above M at their first cure and are called again); ` +
+        `fees from collateral fall from ${usd(feesOf(e4, 'B'))} to ${usd(feesOf(e4, 'T'))} over ${e4.callsB} / ${e4.callsT} keeper calls (keeper ramp ${ft(e4.rampB, e4.rampT)}, stipend ${ft(e4.stipB, e4.stipT)}, protocol ${ft(e4.protB, e4.protT)}; ` +
+        `${e4.moreFeesT.length} of the ${e4.n} to-B runs pay more than their full-debt twin) ` +
+        `and the master Transmuter fee from ${usd(e4.tmB)} to ${usd(e4.tmT)}; ${usd(e4.claimT)} of the ${usd(e4.p)} P stays deployed at the end against ${usd(e4.claimB)}; X sold ${ft(e4.xB, e4.xT)} ` +
+        `(to B, consistent form ${usd(e4.xcT)}); ΔSALR (to B − full, MR-DESIGN-a-seed ov0) median ${bps(e4Seed.med)}. On EV-4s: cured ${ft(e4s.curedB, e4s.curedT, String)} of ${e4s.n}, X sold ${ft(e4s.xB, e4s.xT)}; ` +
+        `on EV-3 (Aave Core USDC): cured ${ft(e3.curedB, e3.curedT, String)} of ${e3.n}, recalled ${ft(e3.recB, e3.recT)}, X sold ${ft(e3.xB, e3.xT)}.`,
+      how: 'master\'s Step 1.5 sends each venue min(retrievable, repayTarget − totalRepaid) with repayTarget = the full debt (LiquidationEngine.sol:1314-1320, :1451-1454); recall_to_B sends ' +
+        'min(retrievable, (D − B·C) − totalRepaid) (engine.ts recallToBTarget). D − B·C exceeds R_cure = D − M·C because B < M, so a vault that delivers the to-B ask leaves L′ = B ≤ M and the ' +
+        'recall-only lane commits with no sale (:1603-1657), exactly where a full-debt ask does. The cure-lane fee base is min(R_liq, E) (:1653-1654): R_liq = (D − B·C)/(1 − B) under the full-debt ask ' +
+        '(E ≥ R_liq), E = D − B·C under the to-B ask, so the fee falls by about 1/(1 − B) (≈ 14× at B = 93%) less the fixed stipend. The Transmuter fee is f(u) × the USDC converted ' +
+        '(Transmuter.sol:2385-2405; CuratorVault.sol:1641), so it scales with the ask. The vault burns the borrower\'s shares for the value spent (CuratorVault.sol:1659-1668), so the claim ' +
+        'not asked for stays deployed. At a call where the vault delivers less than R_cure, both asks take the same E and sell by the same rule: the same call (test/membrane.engine.test.ts, ' +
+        '"recall_to_B at a venue that delivers less than R_cure"). The cure test is on L′ before the fees (:1623); Step 9 takes the fees from collateral (:1922-1931) and Cdp.sol:2494-2499 only checks ' +
+        'that D/C did not rise, so a delivered to-B ask lands at B·C/(C − fees) (on master a little higher: the Transmuter fee leaves E 1% short of the ask). That is above M once fees > C(M − B)/M: ' +
+        `with the $${STIPEND_REF_USD} stipend alone below ${usd(aboveMEdgeUsd(0.88))} of collateral at M = 0.88 and ${usd(aboveMEdgeUsd(0.96))} at 0.96. The call still commits while fees ≤ C(L − B)/L (the monotone check), ` +
+        'so between the two edges the cure commits, leaves the position above M at the same price, the keeper calls again, and each committed call pays the stipend again until one reverts ' +
+        'LiquidationRaisedLtv and the position locks (test/membrane.engine.test.ts, "recall_to_B on a small position in the above-M band"). The full-debt ask has E up to D and lands near 0.',
+      evidence: `filter \`replays\`: event_id = EV-4, ${FILTER_REF_E4}, policy_scenario ∈ {baseline, recall_to_B}, joined on cell_key with policy_scenario := baseline, member (size_usd, ltv) and k_first_s. ` +
+        (ex ? `Example: ${pairText(ctx, ex)}. ` : '') +
+        `Of the ${singleCured.length} single-episode to-B cures on master in the three reference slices, ${belowB.length} land below B (the ask never exceeds D − B·C; fees and the Transmuter fee only push the landing up). ` +
+        `Of the ${oneCall.length} pairs that cure in one call under both asks, ${feeAbove.length} pay more fees from collateral under the to-B ask. ` +
+        `Small positions: ${aboveRef.length} to-B first landings in the three reference slices are above M (debt ${aboveDMax === null ? 'n/a' : `≤ ${usdc(aboveDMax)}`}); ${aboveLocked.length} of them are called again and end locked by a LiquidationRaisedLtv revert, X $0. ` +
+        `${moreFeesRef.length} of the ${refPairs.length} reference pairs pay more fees from collateral under the to-B ask (${usd(sum(moreFeesRef.map((p) => fees(p.t))))} against ${usd(sum(moreFeesRef.map((p) => fees(p.b))))})` +
+        (worstMore ? `; the largest gap: ${pairText(ctx, worstMore)}, fees from collateral ${usdc(fees(worstMore.t))} against ${usdc(fees(worstMore.b))}.` : '.'),
+      refute: 'a recall_to_B single-episode cure on master whose landing_ltv is below B = M − 3pp (its ask would have exceeded D − B·C); or a pair where the vault delivered more than D − B·C to the ' +
+        'full-debt ask at its first call and the to-B call did not take the recall-only lane; or a pair that cures in one call under both asks where the to-B call pays more fees from collateral (the same call, and the fee base min(R_liq, E) cannot grow when E shrinks); ' +
+        'or a single-call to-B cure that lands above M on a position whose collateral at the call, C = (D − r_cure_usd)/M, is at least (M·fees + Transmuter fee)/(M − B) (then (D − E)/(C − fees) ≤ M: the fees and the Transmuter shortfall could not lift it above M). ' +
+        'A run with several calls can pay more in all (each committed call pays the stipend again): the small-position band above is that case, not a refutation.',
+      scope: 'today\'s Membrane behaviour: recall_to_B is the owner\'s direction of 2026-10-05, not built (OQ-18). The ask is pre-fee with no dMin floor; OQ-18 (a) fees in the ask and (b) dMin on the ask are open and not ruled here. ' +
+        'X is master\'s code-form sale; the consistent form is the unmerged R19 proposal. EV-4 holds bbqUSDC\'s walk past t0 + 600 on this side (bound best); the worst side is below. The event is a scenario, not a probability.',
+    }));
+  // ---- other blocks, full / to B
+  const blk = (f: (p: AskPair) => boolean): AskStat => askStat(ctx, pairs.filter(f));
+  const evE4 = (p: AskPair): boolean => p.t.event_id === 'EV-4' || p.t.event_id === 'EV-4s';
+  const ref1 = (p: AskPair): boolean => p.t.size_line === '1x' && p.t.fill_rule === 'back' && p.t.tm_scenario === 'TM-unbound';
+  const worstRef = blk((p) => evE4(p) && p.t.oracle_id === 'incumbent' && p.t.return_leg === 'master' && p.t.rate_scenario === 'MR-CODE' && ref1(p) && p.t.bound === 'worst');
+  const otherOr = blk((p) => evE4(p) && p.t.oracle_id !== 'incumbent' && p.t.return_leg === 'master' && ref1(p) && p.t.bound !== 'worst');
+  const carry = blk((p) => evE4(p) && p.t.return_leg === 'carry' && ref1(p) && p.t.bound !== 'worst');
+  const tms = (['TM-launch-1', 'TM-launch-10'] as const).map((tm) => ({ tm, a: blk((p) => evE4(p) && p.t.tm_scenario === tm && p.t.size_line === '1x' && p.t.bound !== 'worst') }));
+  const fills = (['front', 'prorata'] as const).map((f) => ({ f, a: blk((p) => evE4(p) && p.t.fill_rule === f && p.t.size_line === '1x' && p.t.bound !== 'worst') }));
+  const ranks = (['first', 'median', 'last'] as const).map((r) => ({ r, a: blk((p) => evE4(p) && p.t.size_line === '10x' && p.t.serve_rank === r && p.t.bound !== 'worst') }));
+  const e3o = (['steak', 'carry', 'fills'] as const).map((k) => ({ k, a: blk((p) => p.t.event_id === 'EV-3' && p.t.bound !== 'worst' && (k === 'steak' ? p.t.venue_id === E3_STEAK_VENUE : k === 'carry' ? p.t.return_leg === 'carry' : p.t.fill_rule !== 'back')) }));
+  const cf = (a: AskStat): string => `cured ${a.curedB} / ${a.curedT} of ${a.n}`;
+  const feeT = (a: AskStat): string => `fees from collateral ${ft(a.rampB + a.stipB + a.protB, a.rampT + a.stipT + a.protT)}`;
+  lines.push('', '### Every other block that has baseline (full-debt ask / to-B ask, one row per engine run, feasible call-replays)', '',
+    `- **E4 worst side** (bbqUSDC pays nothing after t0 + 600, the SY leg sold on Curve; market oracle, master, 1x, back, TM-unbound): ${cf(worstRef)}; sold ${worstRef.soldB} / ${worstRef.soldT}; X sold ${ft(worstRef.xB, worstRef.xT)}; ` +
+      `recalled ${ft(worstRef.recB, worstRef.recT)}; ${feeT(worstRef)}. A group whose own runs read neither paired input but whose sibling did has a worst twin equal to its best side (checked by the build).`,
+    `- **E4, the six other oracles** (core block, master, 1x, back, TM-unbound): ${cf(otherOr)}; X sold ${ft(otherOr.xB, otherOr.xT)}; recalled ${ft(otherOr.recB, otherOr.recT)}; Transmuter fee ${ft(otherOr.tmB, otherOr.tmT)}.`,
+    `- **E4 carry** (master \`32056e97\` liquidation with the Carry \`236cdf97\` return leg, bonds and rates; not one system on any branch yet; MR-CARRY ov0): ${cf(carry)}; recalled ${ft(carry.recB, carry.recT)}; ` +
+      `Transmuter fee ${ft(carry.tmB, carry.tmT)} (fee-free conversion on carry); ${feeT(carry)}; P left deployed ${ft(carry.claimB, carry.claimT)}.`,
+    ...tms.map(({ tm, a }) => `- **E4 ${tm}** (master and carry): ${cf(a)}; Transmuter fee ${ft(a.tmB, a.tmT)}; recalled ${ft(a.recB, a.recT)}.`),
+    ...fills.map(({ f, a }) => `- **E4 fill_rule ${f}** (master): ${cf(a)}; recalled ${ft(a.recB, a.recT)}.`),
+    `- **E4 10x line by serve rank** (subject + 9 cluster-median clones in one vault; the clones run the same ask as the subject): ${ranks.map(({ r, a }) => `${r} ${cf(a)}`).join('; ')}.`,
+    `- **E3, the other blocks:** steakUSDC venue ${cf(e3o[0]!.a)}; carry ${cf(e3o[1]!.a)}; fill bounds front and prorata ${cf(e3o[2]!.a)}.`,
+    (() => {
+      // rolled-back recall over the reference slices, by the revert that rolled it back (RunDiag.rollbacks)
+      const refP = callPairs(pairs.filter((p) => askRefE4('EV-4')(p) || askRefE4('EV-4s')(p) || askRefE3()(p)));
+      const rb = (side: 'b' | 't', k: keyof RowDiag['rollbacks']): { calls: number; usd: number } => {
+        const o = { calls: 0, usd: 0 };
+        for (const p of refP) { const d = diagOf(ctx, p[side]); if (d) { o.calls += d.rollbacks[k].calls; o.usd += d.rollbacks[k].usd; } }
+        return o;
+      };
+      const rolled = (side: 'b' | 't', cls: string): number => sum(refP.filter((p) => p.t.window_class === cls).map((p) => p[side].recall_rolled_back_usd));
+      const classes = [...new Set(refP.map((p) => p.t.window_class))].sort();
+      const ta = { b: rb('b', 'timerActive'), t: rb('t', 'timerActive') };
+      const cl = { b: rb('b', 'cureLaneRaisedLtv'), t: rb('t', 'cureLaneRaisedLtv') };
+      const sl = { b: rb('b', 'saleRaisedLtv'), t: rb('t', 'saleRaisedLtv') };
+      return `- **Rolled-back recall over the reference slices** (\`recall_rolled_back_usd\`, §4.1: the largest per episode, summed over episodes): ${ft(e4.rolledB + e4s.rolledB + e3.rolledB, e4.rolledT + e4s.rolledT + e3.rolledT)}, ` +
+        `by class ${classes.map((c) => `${c} ${ft(rolled('b', c), rolled('t', c), money)}`).join(', ')}. By the revert that rolled it back (summed over the reverting calls): ` +
+        `cure-lane LiquidationRaisedLtv ${cl.b.calls} / ${cl.t.calls} calls, ${ft(cl.b.usd, cl.t.usd, money)} (the small-position mechanism above; LiquidationEngine.sol:1603-1657, Cdp.sol:2494-2499); ` +
+        `LiquidationRaisedLtv after a sale ${sl.b.calls} / ${sl.t.calls} calls, ${ft(sl.b.usd, sl.t.usd, money)}; ` +
+        `TimerActive (master Cdp.sol:2370, a mid-window call that does not cure; unchanged under the to-B ask) ${ta.b.calls} / ${ta.t.calls} calls, ${ft(ta.b.usd, ta.t.usd, money)}. ` +
+        `Runs with more than one episode (a second breach after a cure): full ${e4.multiEpisodeB + e4s.multiEpisodeB + e3.multiEpisodeB}, to B ${e4.multiEpisodeT + e4s.multiEpisodeT + e3.multiEpisodeT}.`;
+    })());
+  // ---- where the asks cure differently, by mechanism, over every block
+  const all = callPairs(pairs);
+  const diff: { key: string; fewer: AskPair[]; more: AskPair[]; n: number }[] = [];
+  const keyOf = (p: AskPair): string => `${p.t.event_id}|${p.t.bound === 'worst' ? 'worst' : 'best / none'}|${p.t.size_line === '10x' ? `10x ${p.t.serve_rank}` : '1x'}`;
+  const dm = new Map<string, { key: string; fewer: AskPair[]; more: AskPair[]; n: number }>();
+  for (const p of all) {
+    const k = keyOf(p);
+    let g = dm.get(k);
+    if (!g) { g = { key: k, fewer: [], more: [], n: 0 }; dm.set(k, g); diff.push(g); }
+    g.n++;
+    if (p.b.cured === true && p.t.cured !== true) g.fewer.push(p);
+    if (p.b.cured !== true && p.t.cured === true) g.more.push(p);
+  }
+  const whyCount = (ps: AskPair[], dir: 'fewer' | 'more'): string => {
+    const m = new Map<AskWhy, number>();
+    for (const p of ps) { const w = askWhy(ctx, p, dir); m.set(w, (m.get(w) ?? 0) + 1); }
+    return [...m].sort((a, b) => b[1] - a[1]).map(([w, n]) => `${w} ${n}`).join(', ') || '—';
+  };
+  const dRows = diff.sort((a, b) => a.key.localeCompare(b.key)).map((g) => [...g.key.split('|'), g.n, g.fewer.length, whyCount(g.fewer, 'fewer'), g.more.length, whyCount(g.more, 'more')]);
+  const fewerAll = all.filter((p) => p.b.cured === true && p.t.cured !== true);
+  const moreAll = all.filter((p) => p.b.cured !== true && p.t.cured === true);
+  const byWhy = (ps: AskPair[], dir: 'fewer' | 'more', w: AskWhy): AskPair[] => ps.filter((p) => askWhy(ctx, p, dir) === w);
+  const exOf = (ps: AskPair[], n: number): string => ps.slice(0, n).map((p) => pairText(ctx, p)).join(' | ');
+  const reb = byWhy(fewerAll, 'fewer', 'rebreach');
+  const rlt = byWhy(fewerAll, 'fewer', 'cure_lane_raised_ltv');
+  const oth = byWhy(fewerAll, 'fewer', 'other');
+  const cln = byWhy(fewerAll, 'fewer', 'clones_drain_vault');
+  const rebSkip = new Map<string, number>();
+  for (const p of reb) {
+    const d = diagOf(ctx, p.t)!;
+    const s0 = d.sales[0];
+    const k = s0 ? (VENUE_STATE_TEXT[s0.skip ?? 'delivered'] ?? s0.skip!) : 'no sale yet: the episode is open at the path end';
+    rebSkip.set(k, (rebSkip.get(k) ?? 0) + 1);
+  }
+  const rebAbove = reb.filter((p) => landsAboveM(p.t));
+  const soldLost = fewerAll.filter((p) => p.t.exposed_usd > 0);
+  const soldAbove = soldLost.filter((p) => landsAboveM(p.t));
+  const rltCommitted = rlt.filter((p) => p.t.recalled_usd > 0);
+  const rltD = rlt.map((p) => p.t.size_usd);
+  const rltC = rlt.flatMap((p) => { const r0 = diagOf(ctx, p.t)?.cureLaneReverts[0]; return r0 ? [r0.C] : []; });
+  lines.push('', '### Where the two asks cure differently (every block; one row per engine run; feasible call-replays)', '',
+    table(['event', 'side', 'line', 'call-replays', 'to B cures fewer', 'why (fewer)', 'to B cures more', 'why (more)'], dRows), '',
+    ...(fewerAll.length ? claimBlock({
+      claim: `The to-B ask cures fewer than the full-debt ask in ${fewerAll.length} of ${all.length} call-replays: ${rlt.length} revert LiquidationRaisedLtv on the curing recall (small positions), ${reb.length} re-breach a venue that pays less, ` +
+        `${cln.length} lose the vault's liquidity to positions served earlier in the 10x line, ${oth.length} other. ` +
+        `It cures more in ${moreAll.length}${moreAll.length ? ` (${whyCount(moreAll, 'more')})` : ''}.`,
+      how: `**re-breach** (${reb.length}): ${ASK_WHY_TEXT.rebreach}. Two cases, by the first to-B landing: (i) ${reb.length - rebAbove.length} of the ${reb.length} landed at or below M (at about B on a large position, ` +
+        'above B by about B·fees/C on a small one) and a later price fall breached M again; (ii) ' +
+        `${rebAbove.length} landed above M at their first cure, because the fees exceeded C(M − B)/M (B·C/(C − fees) > M; the cure test is before the fees, LiquidationEngine.sol:1623, :1922-1931), so the next tick called again with no fall needed. ` +
+        `Row by row (any attribution), ${soldLost.length} lost cures sold at a later call; ${soldAbove.length} of them (EV-4 ${soldAbove.filter((p) => p.t.event_id === 'EV-4').length}, EV-4s ${soldAbove.filter((p) => p.t.event_id === 'EV-4s').length}) had a first to-B landing above M, ` +
+        `and the rule above files ${soldAbove.filter((p) => askWhy(ctx, p, 'fewer') === 'cure_lane_raised_ltv').length} of those under cure-lane LiquidationRaisedLtv, because a curing call reverted before the sale. ` +
+        'The full-debt ask pulled up to the whole debt at the first breach, so its position sits near LTV 0 and never breaches again. On the worst side bbqUSDC pays nothing after t0 + 600, and the first call took the DV\'s idle USDC ' +
+        '(the DV pays idle first, then its venue, then its CDT buffer, DeploymentVaultBase._payout :729-756). At the second call the vault\'s probe still counts the DV\'s CDT buffer (maxWithdraw, DeploymentVaultBase.sol:452-457), ' +
+        'which a USDC vault cannot credit (B7), so the call delivers 0 and bans the vault for 1 day with its pointer (Cdp.sol:3510-3538); that call and every later one sell by master\'s rule (below dMin = $2,000 of debt the rule repays the whole debt). ' +
+        'The ban is global (Cdp.sol:3534-3536): on a 10x line the first position whose re-breach call meets the empty DV bans the vault for every position in it. ' +
+        `Selling-call venue state: ${[...rebSkip].map(([k, n]) => `${k} ${n}`).join('; ') || '—'}. ` +
+        `**cure-lane LiquidationRaisedLtv** (${rlt.length}; debt ${rltD.length ? `${money(Math.min(...rltD))}–${money(Math.max(...rltD))}` : 'n/a'}, collateral at the first revert ${rltC.length ? `${money(Math.min(...rltC))}–${money(Math.max(...rltC))}` : 'n/a'}): ${ASK_WHY_TEXT.cure_lane_raised_ltv}. ` +
+        'With E = D − B·C delivered, the call reverts while fees > C(L − B)/L at the calling LTV L (equivalently (φ·E + stipend)·D > E·C, φ = ramp + liqFee), that is with the $20 stipend below about ' +
+        `L·$20/(L − B) of collateral at that call (${usd(aboveMEdgeUsd(0.88))} at L = M = 0.88, ${usd(aboveMEdgeUsd(0.96))} at 0.96, less when L is further above M); between that edge and M·fees/(M − B) the cure commits but lands above M, so the position is called again at the same price (the headline claim above). ` +
+        `The edge applies at the reverting call: ${rltCommitted.length} of the ${rlt.length} committed at least one to-B cure before it, whose fees shrank the collateral ` +
+        `(${usd(sum(rlt.map((p) => fees(p.t))))} from collateral over the ${rlt.length} rows against ${usd(sum(rlt.map((p) => fees(p.b))))} for their full-debt twins). ` +
+        'The full-debt ask has E up to D, far above the stipend, so its recall cures. A dMin floor on the ask (OQ-18 (b), open) would make the ask min(D, 2,000) for such positions and remove this mechanism. ' +
+        (cln.length ? `**10x first-come** (${cln.length}): ${ASK_WHY_TEXT.clones_drain_vault.replace('the full-debt clones', 'the positions')}; under the to-B ask the clones stay levered at about B, so on a falling path they breach and recall again, and a subject served after them can find the DV's USDC gone.` : ''),
+      evidence: `${rlt.length ? `cure-lane revert: ${exOf(rlt, 2)}. ` : ''}${reb.length ? `re-breach: ${exOf(reb, 2)}. ` : ''}${cln.length ? `10x first-come: ${exOf(cln, 1)}. ` : ''}${oth.length ? `other: ${exOf(oth, 1)}. ` : ''}` +
+        'Filter `replays`: protocol = membrane, policy_scenario ∈ {baseline, recall_to_B}, rate_scenario = MR-CODE or (MR-CARRY and ov0), infeasible = false, n_calls > 0, baseline cured = true and recall_to_B cured = false, joined on cell_key with policy_scenario := baseline, size_usd, ltv, k_first_s.',
+      refute: 'a re-breach pair whose to-B row has one episode (n_calls = 1 and cured = false would be a first-call sale, which the full-debt ask would share); or a cure-lane revert pair where the to-B recall\'s fees from collateral are at most E·C/D; ' +
+        'or a pair on the best side whose later to-B call found the vault holding more than R_cure.',
+      scope: 'a forecast: these are replays of scenario paths; the to-B ask is the owner\'s direction, not built, pre-fee and with no dMin floor; the worst side is a bound (zero venue liquidity past the pull), not an observation.',
+    }) : ['- The to-B ask cures in every call-replay where the full-debt ask cures.']),
+    ...(moreAll.length ? ['', ...claimBlock({
+      claim: `The to-B ask cures in ${moreAll.length} call-replays where the full-debt ask does not (${whyCount(moreAll, 'more')}).`,
+      how: `${ASK_WHY_TEXT.clones_drain_vault[0]!.toUpperCase()}${ASK_WHY_TEXT.clones_drain_vault.slice(1)}; under the to-B ask each clone takes only D − B·C, so the vault still holds the subject's cure.` +
+        (moreAll.some((p) => askWhy(ctx, p, 'more') !== 'clones_drain_vault') ? ' The other rows are attributed by rule under "why (more)".' : ''),
+      evidence: `${exOf(moreAll, 2)}. Filter: the pairs of the table above with baseline cured = false and recall_to_B cured = true.`,
+      refute: 'a 10x pair where the subject\'s to-B call is banned out as the full-debt one is (the clones would then not have left liquidity).',
+      scope: 'the 10x clones are synthetic (spec §4.4: nine cluster-median positions in one vault); a forecast of the owner\'s direction, not built.',
+    })] : []));
+  // ---- recall_to_cure, the lower bound
+  const cRef = askStat(ctx, cure.filter((p) => evE4(p) && p.t.oracle_id === 'incumbent' && ref1(p) && p.t.bound !== 'worst'));
+  const tRef = askStat(ctx, pairs.filter((p) => evE4(p) && p.t.oracle_id === 'incumbent' && ref1(p) && p.t.bound !== 'worst'));
+  const c3 = askStat(ctx, cure.filter((p) => p.t.event_id === 'EV-3' && p.t.bound !== 'worst'));
+  const cRefPairs = callPairs(cure.filter((p) => evE4(p) && p.t.oracle_id === 'incumbent' && ref1(p) && p.t.bound !== 'worst'));
+  const byLeg = (leg: string): { a: AskStat; cured: AskPair[]; above: AskPair[]; atM: AskPair[]; miss: AskPair[]; rev: AskPair[]; sold: AskPair[] } => {
+    const ps = cRefPairs.filter((p) => p.t.return_leg === leg);
+    const cured = ps.filter((p) => p.t.cured === true);
+    const miss = ps.filter((p) => p.t.cured !== true);
+    return { a: askStat(ctx, ps), cured, above: cured.filter((p) => landsAboveM(p.t)), atM: cured.filter((p) => Math.abs((p.t.landing_ltv as number) - (p.t.m_value as number)) <= 1e-9),
+      miss, rev: miss.filter((p) => p.t.raised_ltv_revert), sold: miss.filter((p) => p.t.exposed_usd > 0) };
+  };
+  const cm = byLeg('master'); const cc = byLeg('carry');
+  const c3Above = callPairs(cure.filter((p) => p.t.event_id === 'EV-3' && p.t.bound !== 'worst')).filter((p) => p.t.cured === true && landsAboveM(p.t));
+  const maxOver = cm.above.length ? Math.max(...cm.above.map((p) => (p.t.landing_ltv as number) / (p.t.m_value as number) - 1)) : 0;
+  lines.push('', '### recall_to_cure, the lower bound (counterfactual, not built: the ask sized in CDT to land at M after the cure-lane fees)', '',
+    `- **E4 reference** (market oracle, master and carry, 1x, back, TM-unbound): full-debt ask / to cure: ${cf(cRef)}; recalled ${ft(cRef.recB, cRef.recT)}; landing LTV median ${ft(cRef.landB, cRef.landT, ltv4)}; ` +
+      `keeper calls ${ft(cRef.callsB, cRef.callsT, (x) => String(x))}; ` +
+      `${feeT(cRef)}; Transmuter fee ${ft(cRef.tmB, cRef.tmT)}. The to-B ask on the same slice: cured ${tRef.curedT} of ${tRef.n}, recalled ${usd(tRef.recT)}, landing LTV median ${ltv4(tRef.landT)}.`,
+    `- **By leg.** Carry (fee-free conversion): to cure cures ${cc.cured.length} of ${cc.a.n}, ${cc.atM.length} of them landing exactly at M; the other ${cc.miss.length} revert LiquidationRaisedLtv (${cc.sold.length} after a sale); keeper calls ${cc.a.callsT}. ` +
+      `Master: ${cm.cured.length} of ${cm.a.n} cure and all ${cm.above.length} of those land above M (by at most ${pct(maxOver, 3)}); the other ${cm.miss.length} revert LiquidationRaisedLtv (${cm.sold.length} after a sale); keeper calls ${cm.a.callsT}. ` +
+      `So ${cm.miss.length} of the ${cm.miss.length + cc.miss.length} non-cures are master rows. On E3, ${c3Above.length} of the ${c3.curedT} to-cure cures land above M, all master.`,
+    `- **How / why.** The ask E* solves (D − E*)/(C − fee(E*)) = M with the cure lane's fees (keeper ramp, $${STIPEND_REF_USD} stipend, liqFee; engine.ts recallToCureSize), in CDT and before the Transmuter fee. ` +
+      'On carry the conversion is fee-free, so E = E* and the position lands at M. On master the vault converts the USDC at f(u) = 1% (TM-unbound; Transmuter.sol:2385-2405) and delivers about 0.99·E* ' +
+      '(the CDT buffer part pays none), so the call still passes the pre-fee cure test (L′ ≤ M, LiquidationEngine.sol:1623) but lands just above M, still liquidatable at the same price: ' +
+      'the next call asks a few dollars, pays the stipend from collateral, and once the stipend exceeds E·C/D it reverts LiquidationRaisedLtv (Cdp.sol:2494-2499) and the position locks until the price moves. ' +
+      'On both legs a position at M is called again on any later tick with a lower price, and each committed call pays the stipend and the ramp again; its fees from collateral can exceed the full-debt ask\'s.',
+    '- It is **not** the smallest ask that cures at the call: the cure test is before the fees, so a bare R_cure = D − M·C recall cures whenever the monotone check passes (test/membrane.engine.test.ts, "a bare R_cure recall cures at the call"). ' +
+      'It is the smallest ask that lands at or below M after the cure lane\'s fees, on carry. Spec §8.2 sizes recall_to_cure to R_cure; this package sizes it after the fees (RECALL_TO_CURE_SIZING = cure_after_fees), ' +
+      'a deviation recorded in MANIFEST `shared_schema_gaps`. Not a policy anyone proposed; the owner\'s direction is the to-B ask (OQ-18).');
+  return lines.join('\n');
+}
+
 export function renderResults(ctx: ResultsContext): string {
   return [
     header(ctx),
@@ -1227,6 +1894,8 @@ export function renderResults(ctx: ResultsContext): string {
     '## In short',
     '',
     ...bluntSummary(ctx),
+    '',
+    changed023Section(ctx),
     '',
     changed022Section(ctx),
     '',
@@ -1245,6 +1914,8 @@ export function renderResults(ctx: ResultsContext): string {
     legTmFillSection(ctx),
     '',
     e3Section(ctx),
+    '',
+    recallAskSection(ctx),
     '',
     scoringSection(ctx),
     '',

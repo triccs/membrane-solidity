@@ -5,7 +5,7 @@ The dataset measures how much of a position its venue returns before Membrane se
 that matters. It replays real loop positions through the Membrane liquidation mechanism, with recall from a
 `CuratorVault`, beside the incumbent protocol's own liquidation.
 
-Release `0.2.2` is built from block-pinned chain tables committed under `data/chain/` (pulled 2026-10-04 from an
+Release `0.2.3` is built from block-pinned chain tables committed under `data/chain/` (pulled 2026-10-04 from an
 Ethereum archive node), from the owner's raw Oct 10 pull committed under `inputs/oct10/`, and from the pinned offline
 sources:
 
@@ -23,10 +23,30 @@ sources:
   owner's files against the E1 chain pull.
 - **EV-2** is not pulled (vault and market ids per chain, MQ-7).
 
+**The recall ask (since 0.2.3).** Master `32056e97` asks each `CuratorVault` for up to the full debt
+(`LiquidationEngine.sol:1314-1320,1451-1454`). The owner's direction of 2026-10-05 (spec OQ-18) is to ask only for the
+amount from the current LTV down to B; it is **not built**. `policy_scenario = recall_to_B` models it (ask
+min(retrievable, D − B·C) at the call's pre-recall state, pre-fee, no dMin floor: `src/membrane/engine.ts`
+`RECALL_TO_B_SIZING`; OQ-18 (a) and (b) stay open) and runs beside `baseline` in every grid block that has baseline: E4
+core (every oracle), carry, TM-launch, fill bounds and the 10x serve ranks, and every E3 block, venue, leg and rate
+scenario. `recall_to_cure` (the lower bound) runs in the E4 policies block and every E3 block. Each recall_to_B row has a
+baseline twin whose `cell_key` differs only in `policy_scenario` (one bound pairing per family, `src/replay/grid.ts`
+`RECALL_ASK_FAMILY`); E1 has E = 0, so the ask never applies there. The cure test reads L′ = (D − E)/C before the call's
+fees (LiquidationEngine.sol:1623) and Step 9 then takes them from collateral (:1922-1931), so a delivered to-B ask lands
+at B·C/(C − fees): about B on a large position, above M (still liquidatable, called again until a call reverts
+LiquidationRaisedLtv) once the fees exceed C(M − B)/M, which the $20 stipend alone does below about M × $20/(M − B) of
+collateral ($587 at M = 0.88). RESULTS and CONCLUSIONS (RA-1, RA-4) count these rows; they bear on OQ-18 (a) without
+ruling it. `recall_to_cure` deviates from spec §8.2, which sizes it to R_cure: this release sizes it so a full delivery
+lands at M after the cure lane's fees, in CDT before the Transmuter fee (`RECALL_TO_CURE_SIZING = cure_after_fees`). That
+target exceeds R_cure, so it is not the smallest ask that cures at the call, and on master the delivered E falls short of
+it by the Transmuter fee, so the cure lands just above M. MANIFEST `shared_schema_gaps` records the deviation. `data/RESULTS.md` section "Recall ask: full debt
+(master today) vs to B (owner direction, not built)" compares them; MANIFEST `validations.recall_ask` holds the figures
+and the replay ids. Never quote a recall_to_B row as today's Membrane behaviour (spec §14).
+
 The build itself makes **no RPC call**: it reads only `data/chain/`, `inputs/oct10/` and
 `.cache/{wamia,kaskad,membrane-app}`. The results are in [`data/RESULTS.md`](data/RESULTS.md). The sections after "In short"
-say what changed: from 0.2.1, from 0.2.0 to 0.2.1, and from 0.1.0 to 0.2.0. Its E1 conclusions are written as the
-claim, how / why, the evidence, what would refute it, and what it does not show.
+say what changed: from 0.2.2, from 0.2.1 to 0.2.2, from 0.2.0 to 0.2.1, and from 0.1.0 to 0.2.0. Its E1 and recall-ask
+conclusions are written as the claim, how / why, the evidence, what would refute it, and what it does not show.
 
 ## Run it
 
@@ -36,14 +56,14 @@ dependencies.
 ```sh
 npm run fetch-sources   # clones the three pinned sources into .cache/ (scripts/fetch-sources.sh)
 npm test                # node:test, every test/*.test.ts (the *.live.test.ts files skip unless RCD_LIVE=1)
-npm run build           # writes data/: the §7.1 tables, MANIFEST.json, RESULTS.md (~4 min, ~38 MB; no RPC)
+npm run build           # writes data/: the §7.1 tables, MANIFEST.json, RESULTS.md (~9 min, ~85 MB; no RPC)
 ```
 
 You can pass these options to the build:
 
 ```sh
 npm run build -- --ts=1791144000      # build timestamp (unix s); without it the CLI reads the clock and records that
-npm run build -- --grid=full          # the full factorial: 35,280 E4 run specs, up to ~430 M replay rows (impractical; edit a grid block instead)
+npm run build -- --grid=full          # the full factorial: 55,440 E4 run specs, up to ~680 M replay rows (impractical; edit a grid block instead)
 npm run build -- --grid=smoke         # a small grid for checks
 npm run build -- --out=/tmp/rcd       # write somewhere other than data/
 npm run build -- --no-gate1           # skip gate 1 at both tiers (saves ~10 s): no census_compat rows and no tier = committed rows;
@@ -127,7 +147,7 @@ npm run pull:e4 -- --only=pendle,curve --created-at=2026-10-04T00:00:00Z
 
 Every table is written as `<table>.csv` and `<table>.jsonl`. A table whose CSV or JSONL is larger than 4 MB is written
 gzip-compressed (`.csv.gz` / `.jsonl.gz`). When a table's compressed JSONL is still above 4 MiB, the JSONL duplicate is
-**dropped** and the CSV holds the same rows (`MANIFEST.json` `tables.<name>.dropped_jsonl`; in 0.2.2: `replays` and
+**dropped** and the CSV holds the same rows (`MANIFEST.json` `tables.<name>.dropped_jsonl`; in 0.2.3: `replays` and
 `hypotheses`).
 
 | Table | Content |
@@ -139,7 +159,7 @@ gzip-compressed (`.csv.gz` / `.jsonl.gz`). When a table's compressed JSONL is st
 | `oracle_paths` | The 7 E4 oracles on EV-4 (the pulled grid blocks) and EV-4s, one row per keeper tick; EV-3: the USDe/USD mid and its 1 h TWAP from the pulled Curve pool; EV-1: the sUSDe/USDT Morpho market oracle, price() at every block (`e1morpho.ts` `E1M_BLOCK_READS`) |
 | `exit_curves` | What a DV request gets from each external venue over a window (§6.3 fill bounds for par venues; Pendle and Curve depth at 10/50/200 bps vs mid and NAV) |
 | `positions` | The E4 t0 positions, the E3 start positions (pure loops clustered, mixed collateral labeled), the E1 census accounts and the E1 Morpho USD-loop positions. Wallets appear as salted hashes only |
-| `replays` | Incumbent rows (E4: the observed `Liquidate` logs and the rule line; E3: the observed borrow index; E1 Morpho: the observed `Liquidate` logs), Membrane rows (one per member × latency × rate scenario; a run that read the held venue walk or a sale model is written twice, `bound = best` and `bound = worst`, §7.2), E1 census rows under `mechanism = spec` and `census_compat`, and the E1 Morpho counterparts (E = 0) |
+| `replays` | Incumbent rows (E4: the observed `Liquidate` logs and the rule line; E3: the observed borrow index; E1 Morpho: the observed `Liquidate` logs), Membrane rows (one per member × latency × rate scenario × policy; a group whose runs, or the runs of its recall-ask siblings, read the held venue walk or a sale model is written twice, `bound = best` and `bound = worst`, §7.2), E1 census rows under `mechanism = spec` and `census_compat`, and the E1 Morpho counterparts (E = 0) |
 | `hypotheses` | One row per tested cell with its clean-story verdict (§11), the policy counterfactuals (rung 7), and the gate 1 rows at `tier = committed` and `tier = raw` |
 
 The build also writes `MANIFEST.json` (inputs and their provenance, the owner's files with their sha256,
@@ -155,6 +175,7 @@ proxy register in `MANIFEST.json` lists each constant that an output depends on.
 | To change | Edit |
 | --- | --- |
 | Which cells run (events, oracles, class/M points, LTV maps, legs, policies, size lines, fill bounds, Transmuter scenarios, rate scenarios, latencies) | `src/replay/grid.ts` `RELEASE_GRID`; E3: `src/replay/e3.ts` `E3_RELEASE_GRID`. `--grid=full` runs the factorial |
+| The recall ask: recall_to_B sizing (owner direction 2026-10-05, not built), where it runs, the bound-pairing family | `src/membrane/engine.ts` `RECALL_TO_B_SIZING`, `recallToBTarget`; `src/replay/grid.ts` `WITH_RECALL_TO_B`, `RECALL_ASK_FAMILY`; `src/replay/e3.ts` `E3_POLICIES` |
 | Rate scenarios (a-seed, a-track slope, MR-CARRY ova rate, the DV's yielding share), SALR and the calm gap | `src/replay/rates.ts` |
 | External liquidity: the venue series, the held-state proxy side and its worst twin (`HELD_WORST_LIQUIDITY_USD`), exit curves | `src/replay/liquidity.ts`, `src/replay/exitCurves.ts` |
 | The E4 inputs (venue, sale model and its worst-side Curve exit, incumbent lines, holding days) | `src/replay/e4.ts` |

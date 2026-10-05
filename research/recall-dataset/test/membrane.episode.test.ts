@@ -400,3 +400,34 @@ test('carry line: master\'s 1-day ban with the pointer removed by default; carry
     assert.ok(r.labels.includes('master_lanes_and_ban_with_carry_return_leg'));
   }
 });
+
+test('recall_to_B (owner direction 2026-10-05, not built): the position lands at B, a later fall re-breaches it, and a venue that pays less then sells', () => {
+  // D = 950,000 on 1,000,000 units. Blocks 10–29 at L = 0.962; from block 30 the price falls to 0.95 (L ≈ 0.967 after the
+  // first cure's fees). The venue pays up to $2M until block 25 and nothing after (the worst side of a pull end).
+  const path = mkPath(50, (i) => (i >= 30 ? 0.95 : i >= 10 ? PX962 : 1));
+  const run = (policy: 'baseline' | 'recall_to_B') => {
+    const v = new ScheduledVenue('v', 0, 2_000_000, 25);
+    return runEpisode({ ...POS, deployedUsd: 950_000 }, path, noDelay({ policy }), [v], constantSale(0));
+  };
+  const b = run('baseline');
+  const t = run('recall_to_B');
+  // baseline (master today): the call at block 15 asks the whole debt, gets it, and the position is closed out of debt.
+  assert.equal(b.episodes.length, 1);
+  assert.equal(b.cured, true);
+  close(b.recalled_usd, 950_000, 1e-6);
+  assert.equal(b.exposed_usd, 0);
+  // recall_to_B: the call at block 15 asks D − B·C = 950,000 − 0.93 × 987,525.99 = $31,600.83 and lands at 0.930378 after fees
+  const C15 = 1_000_000 * PX962;
+  const ask = 950_000 - 0.93 * C15;
+  close(t.calls[0]!.outcome.recallTarget, ask, 1e-6);
+  const fee = ask * ((0.962 - 0.96) / 0.962 + 0.01) + 20;
+  close(t.episodes[0]!.landingLtv!, (950_000 - ask) / (C15 - fee), 1e-9);
+  assert.deepEqual(t.episodes.map((e) => e.outcome), ['cure', 'sale']);
+  assert.equal(t.cured, false);                          // a second breach at block 30 meets a venue that pays 0
+  const sale = t.calls.find((c) => c.outcome.kind === 'sell')!;
+  assert.equal(sale.outcome.E, 0);
+  assert.equal(sale.outcome.venues[0]!.skip, 'zero_retrievable');
+  assert.ok(t.exposed_usd > 400_000, `X ${t.exposed_usd}`);
+  close(t.recalled_usd, ask, 1e-6);
+  assert.equal(t.landing_ltv, t.episodes[0]!.landingLtv); // landing_ltv is the first episode's
+});

@@ -12,17 +12,22 @@ import {
   E4_MEMBRANE_VENUE_ID, E4_MARKET_VENUE, BASE_CAP_USD, e4VenueRows, incumbentRows, loadE4Inputs, pendleSaleModel, runMembraneCells,
   subjectHf, transmuterRows,
 } from '../src/replay/e4.ts';
-import { E4_CLASS_POINTS, E4_POLICIES, RELEASE_GRID, FULL_GRID, applicablePolicies, cellSpecKey, expandGrid } from '../src/replay/grid.ts';
+import { E4_CLASS_POINTS, E4_POLICIES, RELEASE_GRID, FULL_GRID, applicablePolicies, cellSpecKey, expandGrid, pairingFamilyKey } from '../src/replay/grid.ts';
+import { E4_ORACLES } from '../src/replay/paths.ts';
+import { cellDimsOfRow } from '../src/replay/score.ts';
 import type { CellSpec } from '../src/replay/grid.ts';
 import { RATE_VARIANTS, BASE_VARIANT, variantKey } from '../src/replay/rates.ts';
 import type { VenueSeries } from '../src/replay/liquidity.ts';
-import { noCallOutcome } from '../src/replay/rows.ts';
+import { cellKeyHash, noCallOutcome } from '../src/replay/rows.ts';
 import { repayQuantities } from '../src/membrane/engine.ts';
 import { liquidationIncentiveFactor } from '../src/incumbents/morphoBlue.ts';
 import { E4_CHAIN_ANCHORS } from '../src/sources/events.ts';
 import { loadChainTable } from '../src/sources/chain.ts';
 
 const NO_DELAY_96 = E4_CLASS_POINTS[1]!;
+const close = (a: number, b: number, tol: number, msg?: string): void => {
+  assert.ok(Math.abs(a - b) <= tol, `${msg ?? ''} expected ${b} ± ${tol}, got ${a}`);
+};
 const T0 = E4_CHAIN_ANCHORS.t0.ts;
 const B0 = E4_CHAIN_ANCHORS.t0.block;
 
@@ -352,4 +357,87 @@ test('audit 0.2.0 R10: venue_proxy is per member and every member of a cluster s
     assert.equal(vp.get(Math.max(0, cp.D)), s.market === 'usdt', `${s.key}`);
   }
   assert.ok(marketOf.size > 0);
+});
+
+test('recall_to_B (OQ-18 owner direction, not built) runs beside baseline in every release block that has baseline; recall_to_cure in the policies block', () => {
+  for (const b of RELEASE_GRID) {
+    if (b.policies.includes('baseline')) assert.ok(b.policies.includes('recall_to_B'), `${b.id} has baseline but not recall_to_B`);
+  }
+  const cells = expandGrid(RELEASE_GRID);
+  const toB = new Map(cells.filter((c) => c.policy === 'recall_to_B').map((c) => [cellSpecKey({ ...c, policy: 'baseline' }), c]));
+  const base = cells.filter((c) => c.policy === 'baseline');
+  assert.ok(base.length > 0);
+  assert.equal(toB.size, base.length, 'one recall_to_B spec per baseline spec');
+  for (const c of base) {
+    const t = toB.get(cellSpecKey(c));
+    assert.ok(t, `no recall_to_B twin for ${cellSpecKey(c)}`);
+    // the twin differs only in its policy: same rates, latencies, block and pairing family
+    assert.deepEqual([t.rates.map(variantKey), t.kFirst, t.kExp, t.block], [c.rates.map(variantKey), c.kFirst, c.kExp, c.block]);
+    assert.equal(pairingFamilyKey(t), pairingFamilyKey(c));
+  }
+  // every class, both legs, every oracle (core), TM-launch, fill bounds and the 10x serve ranks carry recall_to_B
+  for (const r of ['first', 'median', 'last'] as const) assert.ok([...toB.values()].some((c) => c.size.size === '10x' && c.size.rank === r));
+  for (const o of E4_ORACLES) assert.ok([...toB.values()].some((c) => c.oracle === o));
+  assert.ok([...toB.values()].some((c) => c.leg === 'carry') && [...toB.values()].some((c) => c.tm === 'TM-launch-10'));
+  const cure = cells.filter((c) => c.policy === 'recall_to_cure');
+  assert.equal(cure.length, 2 * E4_CLASS_POINTS.length * 2 * 2, 'recall_to_cure: both events, every class, both maps, both legs');
+  assert.ok(cure.every((c) => c.oracle === 'incumbent' && c.size.size === '1x' && c.fill === 'back' && c.tm === 'TM-unbound'));
+  // other policies keep their own pairing family
+  const f1 = cells.find((c) => c.policy === 'restore_to_M_nodelay')!;
+  assert.notEqual(pairingFamilyKey(f1), pairingFamilyKey({ ...f1, policy: 'baseline' }));
+});
+
+test('recall_to_B rows join their baseline twin on cell_key: one bound pairing per family, a sibling-paired worst twin equals its best side', () => {
+  const id = inputs.subjects.find((s) => s.row.cluster_id.includes('/USDC/') && s.row.cluster_id.includes('/d0-1pp/'))!.row.cluster_id;
+  const small = { ...inputs, subjects: inputs.subjects.filter((s) => s.row.cluster_id === id) };
+  const mk = (event: 'EV-4' | 'EV-4s', policy: 'baseline' | 'recall_to_B'): CellSpec => ({ block: 'test', event, oracle: 'incumbent', cls: NO_DELAY_96,
+    ltvMap: 'same_buffer', leg: 'master', policy, size: { size: '1x', rank: 'only' }, fill: 'back', tm: 'TM-unbound',
+    rates: [RATE_VARIANTS.master[0]!], kFirst: [12, 600], kExp: [3600] });
+  const out = runMembraneCells(small, incumbent, [mk('EV-4', 'baseline'), mk('EV-4', 'recall_to_B'), mk('EV-4s', 'baseline'), mk('EV-4s', 'recall_to_B')]);
+  const base = out.rows.filter((r) => r.policy_scenario === 'baseline');
+  const toB = out.rows.filter((r) => r.policy_scenario === 'recall_to_B');
+  assert.equal(base.length, toB.length);
+  const baseCells = new Set(base.map((r) => r.cell_key));
+  for (const r of toB) {
+    const twinCell = cellKeyHash(cellDimsOfRow({ ...r, policy_scenario: 'baseline' }));
+    assert.ok(baseCells.has(twinCell), `recall_to_B row ${r.replay_id} has no baseline cell with the same key but policy`);
+    assert.equal(cellKeyHash(cellDimsOfRow(r)), r.cell_key);
+  }
+  // the bound of a baseline row and its twin agree (per event): the family shares one pairing decision
+  for (const ev of ['EV-4', 'EV-4s'] as const) {
+    const b = new Set(base.filter((r) => r.event_id === ev).map((r) => r.bound));
+    const t = new Set(toB.filter((r) => r.event_id === ev).map((r) => r.bound));
+    assert.deepEqual([...b].sort(), [...t].sort(), ev);
+  }
+  // a group paired only by its sibling read neither input: its worst-side rows equal its best side on every outcome column
+  const sib = Object.values(out.stats.siblingPairedGroups).reduce((a, x) => a + x, 0);
+  // the sibling-paired cells (MANIFEST validations.recall_ask.sibling_paired_cells) are paired cells, and every call row in
+  // them carries the 'sibling' diagnostic
+  for (const r of out.rows.filter((x) => out.siblingPairedCells.has(x.cell_key))) {
+    assert.notEqual(r.bound, 'none');
+    if (r.n_calls > 0) assert.equal(out.diag.get(r.replay_id)!.pairedBy, 'sibling');
+  }
+  assert.equal(sib > 0, out.siblingPairedCells.size > 0);
+  const own = Object.values(out.stats.ownPairedGroups).reduce((a, x) => a + x, 0);
+  assert.equal(sib + own, out.stats.pairedGroups);
+  for (const r of out.rows.filter((x) => x.bound === 'worst' && x.n_calls > 0)) {
+    const d = out.diag.get(r.replay_id)!;
+    assert.ok(d, 'every call row carries its run diagnostic');
+    if (d.pairedBy !== 'sibling') continue;
+    const best = out.rows.find((x) => x.bound === 'best' && x.policy_scenario === r.policy_scenario && x.event_id === r.event_id && x.size_usd === r.size_usd && x.k_first_s === r.k_first_s)!;
+    for (const k of ['n_calls', 'cured', 'recalled_usd', 'exposed_usd', 'keeper_fee_usd', 'landing_ltv'] as const) assert.equal(r[k], best[k], k);
+  }
+  // recall_to_B asks less: on every pair with a call, the first ask is D − B·C at the call (diag) and recalls no more than baseline
+  const key = (r: typeof base[number]): string => `${r.event_id}|${r.size_usd}|${r.k_first_s}|${r.bound}`;
+  const bOf = new Map(base.map((r) => [key(r), r]));
+  let calls = 0;
+  for (const r of toB.filter((x) => x.n_calls > 0)) {
+    const b = bOf.get(key(r))!;
+    const d = out.diag.get(r.replay_id)!;
+    const L = d.firstLtvPre!;
+    close(d.firstAskUsd!, r.size_usd - 0.93 * (r.size_usd / L), 1e-6 * r.size_usd, 'first ask = D − B·C');
+    if (b.n_calls > 0 && d.episodes.length === 1) assert.ok(r.recalled_usd <= b.recalled_usd + 1e-6);
+    calls++;
+  }
+  assert.ok(calls > 0);
 });
