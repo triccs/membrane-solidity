@@ -1,6 +1,7 @@
 // RESULTS.md: a short, blunt summary of the release, rendered from the rows the build just wrote (no hand-typed numbers;
-// the only fixed text is wording and the 0.1.0 → 0.2.0 → 0.2.1 ledgers, whose figures are also read from the rows and
-// from MANIFEST.json validations).
+// the only fixed text is wording and the 0.1.0 → 0.2.0 → 0.2.1 → 0.2.2 ledgers, whose figures are also read from the
+// rows and from MANIFEST.json validations). E1 conclusions are written in the owner's claim form (claimBlock): the
+// claim, how / why, the evidence rows, what would refute it, and what it does not show.
 
 import type { ExitCurveRow, HypothesisRow, Proxy, ReplayRow } from '../schema.ts';
 import type { Manifest } from './build.ts';
@@ -172,7 +173,7 @@ function header(ctx: ResultsContext): string {
   return [
     `# Recall Coverage Dataset — results, release ${m.release}`,
     '',
-    `Built ${new Date(m.build_ts * 1000).toISOString()} (${m.build_ts_source}) by \`${m.generator}\` from committed inputs only, with no RPC call: ` +
+    `Built ${new Date(m.build_ts * 1000).toISOString()} (${m.build_ts_source}) by \`${m.generator}\` from files committed to this repository only, with no RPC call: ` +
       `${evs.join(', ')}, ${ownerText}, and the pinned membrane-app census \`${(m.inputs.offline['membrane-app']!.commit ?? '?').slice(0, 8)}\` (E1). ` +
       `Code basis: master \`${m.code_bases.master.slice(0, 8)}\`; carry lines add the Carry \`236cdf97\` return leg, bonds and rates ` +
       '(master `32056e97` liquidation with the Carry `236cdf97` return leg; not one system on any branch yet). ' +
@@ -195,7 +196,7 @@ function contents(ctx: ResultsContext): string {
       `(${st.e4.engineRuns} engine runs; the others never breach on their oracle path).`,
     `- **E3:** ${ctx.e3.inputs.subjects.length} pure USD loops on Aave v3 Core (USD-family collateral only) in ${ctx.e3.inputs.clusters.length} clusters; ` +
       `${ctx.e3.inputs.mixed} accounts that also post volatile collateral are listed, not scored. ${ctx.e3.incumbent.rows.length} incumbent rows, ${ctx.e3.membrane.rows.length} Membrane rows in ${st.e3.cells} cells.`,
-    `- **E1:** ${ctx.e1.replays.length} census rows: every census account (${ctx.e1.runRows.length}) under mechanism = spec and census_compat, on the committed inputs; ` +
+    `- **E1:** ${ctx.e1.replays.length} census rows: every census account (${ctx.e1.runRows.length}) under mechanism = spec and census_compat, on the owner's raw pull (\`inputs/oct10\`, \`E1_REPLAY_INPUT_TIER = raw\`; its census_compat rows equal evidence.json on ${frac(ctx.e1.parity.rowsEqual, ctx.e1.parity.rows)} rows); ` +
       `${e1mRows(ctx).inc.length + e1mRows(ctx).mem.length} Morpho rows: the observed Liquidate line of ${ctx.e1m.positionRows.length} USD-loop positions and their Membrane counterparts.`,
     `- **Grid:** \`${m.grid.name}\` (${m.grid.cell_specs} E4 run specs, ${m.grid.e3_cell_specs} E3 run specs; blocks in MANIFEST.json \`grid\`). One engine run writes one row per rate scenario. ` +
       '`--grid=full` runs the factorial.',
@@ -234,6 +235,31 @@ function changedSection(ctx: ResultsContext): string {
   ].join('\n');
 }
 
+/** What release 0.2.2 changed against 0.2.1: the EV-1 replays on the raw inputs, every figure from the rows. */
+function changed022Section(ctx: ResultsContext): string {
+  const t = ctx.e1.tierChange;
+  const p = ctx.e1.parity;
+  const s = ctx.e1.summary;
+  const rows: string[][] = [
+    ['EV-1 census `replays` and `positions` built on the committed rebuild (evidence.json\'s rounded fields; `E1_REPLAY_INPUT_TIER = committed`)',
+      `built on the owner's raw pull (\`E1_REPLAY_INPUT_TIER = raw\`, through the census input-stage port \`src/calibration/rawCensus.ts\`): every census_compat row equals evidence.json (${frac(p.rowsEqual, p.rows)} rows)`],
+    [t ? `census_compat includes ${t.committed.includedRows.toLocaleString('en-US')} rows; ${t.committed.excludedFlagFlips} rows flip evidence.json's excluded flag` : 'census_compat included rows on the committed rebuild: not recomputed (--no-gate1)',
+      `${s.includedRows.toLocaleString('en-US')} rows, as evidence.json (${s.publishedIncludedRows.toLocaleString('en-US')}); ${s.excludedFlagFlips} flips`],
+    [t ? `census closes ${usdc(t.committed.censusClosedUsd)}, the spec mechanism ${usdc(t.committed.engineClosedUsd)} (Δ ${usdc(t.committed.deltaClosedUsd)}); ${t.committed.rowsClosedChanged} rows change their closed amount` : '0.2.1 totals: not recomputed (the committed run needs gate 1; this build ran --no-gate1)',
+      `census ${usdc(s.censusClosedUsd)}, spec ${usdc(s.engineClosedUsd)} (Δ ${usdc(s.deltaClosedUsd)}); ${s.rowsClosedChanged} rows change`],
+    ['the mechanism correction reported as totals', `split by the contract rule that produces it (MANIFEST \`validations.e1_correction_buckets\`; E1 section)`],
+    ['`--no-gate1` writes the tier = committed spec rows', '`--no-gate1` writes the tier = raw spec rows (the replay inputs); the committed tier is written only with gate 1, for its tier = committed hypotheses rows'],
+  ];
+  const tc = e1TierChangeClaim(ctx);
+  return [
+    '## What changed from 0.2.1',
+    '',
+    table(['0.2.1', '0.2.2'], rows),
+    '',
+    ...(tc ? claimBlock(tc) : ['- The 0.2.1 → 0.2.2 comparison needs the committed run (gate 1); this build skipped it (--no-gate1).']),
+  ].join('\n');
+}
+
 /** What release 0.2.1 changed against 0.2.0 (inputs, rows, rules), every figure from MANIFEST.json and the rows. */
 function changed021Section(ctx: ResultsContext): string {
   const m = ctx.manifest;
@@ -246,7 +272,7 @@ function changed021Section(ctx: ResultsContext): string {
   const e1mPaths = ctx.e1m.paths.reduce((a, p) => a + p.path.ticks.length, 0);
   const x = ctx.crosscheck;
   return [
-    '## What changed from 0.2.0',
+    '## What changed from 0.2.0 to 0.2.1',
     '',
     table(['0.2.0', '0.2.1'], [
       ['the owner\'s raw Oct 10 pull (\`inputs/oct10/\`, OQ-14 (i)): in the repo, not read by the build', owner ? `read by the build (${owner.files.map((f) => `\`${f.file.split('/').pop()}\` ${f.rows.toLocaleString('en-US')} rows`).join(', ')}), each file's sha256 checked against \`${owner.provenance}\`` : 'not read'],
@@ -319,6 +345,110 @@ function afterPullRows(ctx: ResultsContext): AfterPullRow[] {
   return v?.after_pull ?? [];
 }
 
+// ---------------------------------------------------------------------------------------------------------------
+// E1 conclusions in the owner's claim form (2026-10-05: "make sure the conclusions state how and why so they can be
+// refuted"): the claim, the mechanism that produces it, the rows that show it, what would refute it, and its scope.
+// ---------------------------------------------------------------------------------------------------------------
+
+interface Claim { claim: string; how: string; evidence: string; refute: string; scope: string }
+
+/** A conclusion as a Markdown block: the claim, then How / why, Evidence, Refuted if, Does not show. */
+function claimBlock(c: Claim): string[] {
+  return [`- **Claim.** ${c.claim}`, `  - **How / why:** ${c.how}`, `  - **Evidence:** ${c.evidence}`,
+    `  - **Refuted if:** ${c.refute}`, `  - **Does not show:** ${c.scope}`];
+}
+/** The same conclusion on one line (the In-short list). */
+function claimLine(title: string, c: Claim): string {
+  return `- **${title}:** ${c.claim} **How:** ${c.how} **Evidence:** ${c.evidence} **Refuted if:** ${c.refute} **Does not show:** ${c.scope}`;
+}
+/** A salted wallet key shortened for text: `<chain>:<first 12 hex>…` (never a clear address). */
+function shortKey(k: string): string {
+  const i = k.indexOf(':');
+  return `${k.slice(0, i)}:${k.slice(i + 1, i + 13)}…`;
+}
+function ltvTxt(x: number, d = 4): string { return x.toFixed(d); }
+
+/** C-E1.1: the EV-1 census_compat replay rows equal evidence.json (the replays run on the owner's raw pull). */
+function e1ParityClaim(ctx: ResultsContext): Claim {
+  const p = ctx.e1.parity;
+  const gr = g1Raw(ctx);
+  const owner = ctx.manifest.inputs.owner['inputs/oct10'];
+  const files = owner ? owner.files.filter((f) => !f.file.endsWith('morpho_liquidations.csv')).map((f) => `\`${f.file.split('/').pop()}\``).join(' + ') : '`inputs/oct10`';
+  return {
+    claim: `All ${p.rows.toLocaleString('en-US')} EV-1 census replays run on the owner's raw pull (\`E1_REPLAY_INPUT_TIER = raw\`), and every census_compat replay row equals membrane-app's evidence.json row for the same account ` +
+      `(${frac(p.rowsEqual, p.rows)} rows, ${frac(p.includedRowsEqual, p.publishedIncludedRows)} included rows, ${p.excludedFlagFlips} excluded-flag flips).`,
+    how: `\`src/replay/e1.ts\` rebuilds each account from ${files} (sha256 checked against \`inputs/oct10/PROVENANCE.md\`) through \`src/calibration/rawCensus.ts\`, a port of the census input stage ` +
+      '(build-evidence.ts:425-512 parse, :567-622 per account), with no rounding, then walks census_compat (the vendored cureWalk). These files are the census\'s own inputs: ' +
+      `membrane-app's build-evidence.ts re-run on them ${gr?.reproduction.byteIdentical ? 'reproduces evidence.json byte for byte' : 'is not run here (--no-gate1)'}. So each row's walk is the census's unrounded walk, and the census's own \`toFixed(2)\` of it is the published cent.`,
+    evidence: `on every row sales, first-sale minute, outcome, breaches and the excluded flag are equal (mismatches: ${Object.entries(p.mismatches).map(([f, n]) => `${f} ${n}`).join(', ')}); ` +
+      `closed and one-repay USD are equal after \`toFixed(2)\` (largest distance from the published cent $${p.maxCentDistanceUsd.toFixed(6)}). Σ of the rows' cents over the ${p.includedRows.toLocaleString('en-US')} included rows is ${usdc(p.centsSumUsd)}, ` +
+      `evidence.json \`meta.cureModel.headline.membraneClosedUsd\` is ${usdc(p.publishedHeadlineUsd)}; Σ unrounded is $${p.unroundedSumUsd.toLocaleString('en-US', { minimumFractionDigits: 6, maximumFractionDigits: 6 })} ` +
+      `(the ${usdc(p.centsSumUsd - p.unroundedSumUsd)} is evidence.json summing cent-rounded rows). Filter: \`replays\` with event_id = EV-1 and mechanism = census_compat; MANIFEST \`validations.e1_census_parity\`.`,
+    refute: 'a census_compat row of `replays.csv.gz` whose exposed_usd rounds to a cent other than evidence.json\'s membraneClosedUsd for that account, or whose n_calls differs from its sales (`test/replay.e1.raw.test.ts` checks every committed row); ' +
+      'or an owner file whose sha256 differs from PROVENANCE.md (the loader refuses to read it).',
+    scope: 'that the census models Aave\'s or Membrane\'s liquidation correctly (it sells at the oracle value, with no fee, every minute); it certifies the replay inputs and the walk only.',
+  };
+}
+
+/** C-E1.2: what moved between release 0.2.1 (committed rebuild) and 0.2.2 (raw inputs), and why. */
+function e1TierChangeClaim(ctx: ResultsContext): Claim | null {
+  const t = ctx.e1.tierChange;
+  if (!t) return null;
+  const add = t.flips.filter((f) => f.includedRaw && !f.includedCommitted);
+  const fc = sum(add.map((f) => f.censusClosedUsd)), fs = sum(add.map((f) => f.specClosedUsd));
+  const dC = t.raw.censusClosedUsd - t.committed.censusClosedUsd, dS = t.raw.engineClosedUsd - t.committed.engineClosedUsd;
+  // The HF-rounding explanation holds only when every added row was published at HF = 1 with no rebase on either leg
+  // (then LT = HF·D/C = D/C = ltv0 exactly); otherwise the text falls back to the measured values alone.
+  const hfOne = add.length > 0 && add.every((f) => f.hfPublished === 1 && f.hfRaw < 1 && f.rebaseColl === 1 && f.rebaseDebt === 1);
+  const sameSign = Math.sign(t.raw.deltaClosedUsd) === Math.sign(t.committed.deltaClosedUsd);
+  return {
+    claim: `Moving the replays from evidence.json's rounded fields (0.2.1) to the raw pull (0.2.2) adds ${add.length} included accounts (${t.committed.includedRows.toLocaleString('en-US')} → ${t.raw.includedRows.toLocaleString('en-US')}) ` +
+      `and moves the census total by ${usdc(dC)} (${usdc(t.committed.censusClosedUsd)} → ${usdc(t.raw.censusClosedUsd)}) and the spec total by ${usdc(dS)} (${usdc(t.committed.engineClosedUsd)} → ${usdc(t.raw.engineClosedUsd)}); ` +
+      `the mechanism correction ${sameSign ? 'keeps its sign' : 'CHANGES SIGN'} (Δ ${usdc(t.committed.deltaClosedUsd)} → ${usdc(t.raw.deltaClosedUsd)}).`,
+    how: 'the census line is LT = HF·D/C (build-evidence.ts:570) and it excludes an account when ltv0 ≤ LT (:615-617). evidence.json writes HF at 6 dp. ' +
+      (add.length === 0 ? 'No account joins the included set. '
+        : hfOne ? `${add.length} account${add.length > 1 ? 's' : ''} (${[...new Set(add.map((f) => f.chain))].join(', ')}; rebase 1 on both legs) ${add.length > 1 ? 'have' : 'has'} a raw HF of ${add.map((f) => f.hfRaw.toFixed(10)).join(' and ')}, ` +
+          `which evidence.json writes as 1.000000: with HF = 1, LT = D/C = ltv0 and the committed rebuild excluded ${add.length > 1 ? 'them' : 'it'}; with the raw HF < 1, ltv0 > LT and the census includes ${add.length > 1 ? 'them' : 'it'}, as evidence.json does. `
+        : `${add.length} account${add.length > 1 ? 's' : ''} ${add.length > 1 ? 'have' : 'has'} ltv0 ≤ LT on the rounded inputs and ltv0 > LT on the raw ones (values under Evidence). `) +
+      'On every other row the raw inputs lie inside the committed rounding box, so the totals move by input rounding only.',
+    evidence: `${add.map((f) => `${shortKey(f.key)} (${f.collSymbol}/${f.debtSymbol}, ${usdc(f.debtUsd)} debt: committed ltv0 ${f.ltv0Committed.toFixed(7)} = LT ${f.lineCommitted.toFixed(7)}; raw ltv0 ${f.ltv0Raw.toFixed(10)} > LT ${f.lineRaw.toFixed(10)}; census ${usdc(f.censusClosedUsd)}, spec ${usdc(f.specClosedUsd)})`).join('; ')}. ` +
+      `Census ${usdc(dC)} = ${usdc(fc)} on the ${add.length} added rows + ${usdc(t.common.censusDeltaUsd)} of input rounding on the ${t.common.rows.toLocaleString('en-US')} rows both tiers include; spec ${usdc(dS)} = ${usdc(fs)} + ${usdc(t.common.specDeltaUsd)} ` +
+      `(largest single-row move ${usdc(t.common.maxAbsSpecDeltaUsd)}). Rows whose closed amount differs between the mechanisms: ${t.committed.rowsClosedChanged} → ${t.raw.rowsClosedChanged} (${t.closedChangedOnlyRaw} only on the raw inputs, ${t.closedChangedOnlyCommitted} only on the committed). ` +
+      `Spec replay rows that sell at one tier only: ${t.specSellsOnlyRaw} on the raw inputs, ${t.specSellsOnlyCommitted} on the committed; a selling spec row is bound_best (the sale at the oracle value), so the replay proxy counts move by that many rows. MANIFEST \`validations.e1_tier_change\`.`,
+    refute: 'a raw HF ≥ 1 on either added account (the census would exclude it on the raw inputs too), or a row both tiers include whose raw input lies outside its committed rounding box (gate1-raw-report.json `committedAudit.inputsInsideBox` < rows).',
+    scope: 'anything about the mechanism; it accounts for the release-to-release change only.',
+  };
+}
+
+/** C-E1.3: the mechanism correction on the replay inputs and the rule that produces most of it. */
+function e1CorrectionClaim(ctx: ResultsContext): Claim {
+  const c = ctx.e1.correction;
+  const lock = c.lock;
+  const b = (id: string) => c.buckets.find((x) => x.bucket === id)!;
+  const lk = b('monotone_lock'), ff = b('fee_first_bad_debt'), xs = b('extra_sales'), tm = b('timer_open_at_grid_end'), ot = b('other');
+  const big = lock?.largest ?? null;
+  return {
+    claim: `On the ${c.includedRows.toLocaleString('en-US')} accounts the census includes, the spec mechanism (master \`${ctx.manifest.code_bases.master.slice(0, 8)}\`, E = 0: no recall venue, so this tests the liquidation path alone) ` +
+      `sells ${usd(c.specClosedUsd)} of collateral (X, at the oracle value with no slippage: bound_best) where the census sells ${usd(c.censusClosedUsd)} (Δ ${usd(c.deltaUsd)}); ` +
+      `it also pays ${usd(c.specFeesUsd)} of keeper and protocol fees from collateral and writes ${usd(c.specBadDebtUsd)} of bad debt. ${lock ? `${lock.rows} accounts held by the monotone check account for ${usd(lk.deltaUsd)} of Δ, more than all of it.` : ''}`,
+    how: 'a liquidation call reverts LiquidationRaisedLtv when it would raise D/C (Cdp.sol:2494-2499). With E = 0 a sale raises D/C when its haircut per repaid dollar (keeper ramp min((L − T)/L, 20%) with T = M·1.04 on the delayed class and M on no-delay, + liqFee 1% + stipend, LiquidationEngine.sol:1821-1835) exceeds 1/L − 1. ' +
+      (lock ? `The ${lock.rows} accounts start at LTV ${ltvTxt(lock.ltv0Min, 3)}–${ltvTxt(lock.ltv0Max, 3)} against census lines ${ltvTxt(lock.lineMin, 2)}–${ltvTxt(lock.lineMax, 2)}, so on ${frac(lock.haircutAboveBoundRows, lock.rows)} of them the ramp + liqFee alone exceed the bound at the first call. ` +
+        `${lock.flatPathRows} of ${lock.rows} have no price series and run on a held price (E1_NO_SERIES_PATH), so they never reach L ≥ 1, where the seize-all close skips the check (OQ-12); none of the ${lock.rows} is ever sold. ` +
+        `The census has no such check and sells ${lock.censusSoldAtT0Rows === lock.rows ? 'each' : `${lock.censusSoldAtT0Rows} of them`} at t0.` : ''),
+    evidence: (big ? `the largest, ${shortKey(big.key)} (${big.collSymbol}/${big.debtSymbol}, ${usd(big.debtUsd)} debt, LTV ${ltvTxt(big.ltv0)}, line ${ltvTxt(big.line, 2)}, no price series): ramp ${pct(big.rampRate)} + liqFee 1% > bound ${pct(big.haircutBound, 2)}; ` +
+      `the census sold ${usd(big.censusClosedUsd)} at t0, ${pct(big.censusClosedUsd / -lk.deltaUsd)} of the ${lock!.rows} rows' ${usd(-lk.deltaUsd)}. ` : '') +
+      (lock ? `Negative control (the same runs with liqFee, stipend and keeper ramp set to 0, e1.ts feeFreeSpecRun): ${frac(lock.feeFreeSellRows, lock.rows)} lock rows sell, ${usd(lock.feeFreeClosedUsd)} against the census's ${usd(lk.censusClosedUsd)} ` +
+        `(${lock.feeFreeCensusAmountRows} of them the census amount to 1e-6), so the fee legs are what trips the check. ` : '') +
+      `The rest of Δ by mechanism (the E1 section's table): fee-first sales that exhaust collateral ${usd(ff.deltaUsd)} (${ff.rows} rows), extra sales ${signedUsd(xs.deltaUsd)} (${xs.rows} rows), ` +
+      `timers still armed when the census grid ends ${usd(tm.deltaUsd)} (${tm.rows} rows), ${ot.rows} rows ${signedUsd(ot.deltaUsd)} not attributed. Filter: \`hypotheses\` with tier = raw, change = spec, and result.spec.outcome = held-raised-ltv-lock; MANIFEST \`validations.e1_correction_buckets\`.`,
+    refute: big ? `the ${big.collSymbol}/${big.debtSymbol} account's call at LTV ${ltvTxt(big.ltv0)} does not raise D/C (ramp + liqFee ≤ ${pct(big.haircutBound, 2)}), or a price series for ${big.collSymbol} on Oct 10 takes it to L ≥ 1 inside the grid; either lets it sell and shrinks Δ by up to ${usd(big.censusClosedUsd)}.`
+      : 'a lock row whose first call does not raise D/C.',
+    scope: 'recall (E = 0); a sale price (bound_best); what the no-series accounts would do on a real price path (the held price is an assumption); any rate or frequency: the event is a scenario, not a probability.',
+  };
+}
+/** Signed compact dollars with a leading + for gains (usd() writes a typographic minus for losses). */
+function signedUsd(x: number): string { return x >= 0 ? `+${usd(x)}` : usd(x); }
+
 function bluntSummary(ctx: ResultsContext): string[] {
   const rows = ctx.replays;
   const c = ctx.e4.incumbent.check;
@@ -335,7 +465,6 @@ function bluntSummary(ctx: ResultsContext): string[] {
   const cnt = (ev: string, v: string): number => hv.filter((h) => h.hyp_id.startsWith(`${ev}:`) && h.verdict === v).length;
   const e3Seed = sel(e3, { rate_scenario: 'MR-DESIGN-a-seed', ov_scenario: 'ov0', venue_id: E3_AAVE_USDC_VENUE, return_leg: 'master', fill_rule: 'back' });
   const dE3 = e3Seed.map((r) => ctx.e3.membrane.delta.get(r.replay_id)).filter((x): x is number => x !== undefined);
-  const s = ctx.e1.summary;
   const g1 = g1Committed(ctx);
   const ev4Obs = sel(rows, { protocol: 'morpho', event_id: 'EV-4', bound: 'none' });
   const landing = calls.filter((r) => r.landing_ltv !== null).map((r) => r.landing_ltv as number);
@@ -380,23 +509,22 @@ function bluntSummary(ctx: ResultsContext): string[] {
     `- **Clean-story test:** E4 cells: ${cnt('e4', 'near_miss')} near_miss, ${cnt('e4', 'miss')} miss, ${cnt('e4', 'incomplete')} incomplete; E3 cells: ${cnt('e3', 'near_miss')} near_miss, ` +
       `${cnt('e3', 'miss')} miss, ${cnt('e3', 'incomplete')} incomplete; E1 cells: ${cnt('e1', 'incomplete')} incomplete (no E1 SALR or calm history), ${cnt('e1', 'miss')} miss (every member infeasible). ` +
       'No cell can pass before the owner signs a one-sentence story: a near_miss is a cell whose Real, Material and Honest tests pass.',
+    claimLine('E1, Aave census replays on the owner\'s raw pull (gate 1, spec §8.2)', e1ParityClaim(ctx)),
     (() => {
       const gr = g1Raw(ctx);
-      const mc = gr?.mechanismCorrection ?? null;
       const au = gr?.committed_audit ?? null;
       const resid = gr ? sum(Object.values(gr.rows.residuals).map((x) => x ?? 0)) : 0;
-      const x = ctx.crosscheck;
-      return `- **E1, Aave census (gate 1, spec §8.2):** ` +
+      return `- **E1, gate 1 at both tiers:** ` +
         (g1 ? `at tier = committed (evidence.json's own rounded fields) gate 1 ${g1.verdicts.envelope.gate === 'pass' ? 'passes' : 'does NOT pass'} on the spec's rounding-envelope rule ` +
-          `(${frac(g1.verdicts.envelope.rowsPass, g1.verdicts.envelope.rows)} rows); the literal ±0.005 USD rule passes ${frac(g1.verdicts.literal.rowsPass, g1.verdicts.literal.rows)} rows, because the committed inputs are rounded too. ` : 'gate 1 not run (--no-gate1). ') +
-        (gr ? `At tier = raw (the owner's raw pull) membrane-app's census re-run ${gr.reproduction.byteIdentical ? 'reproduces evidence.json byte for byte' : 'does NOT reproduce evidence.json'}, and census_compat passes ` +
-          `${frac(gr.verdicts.rawRule.rowsPass, gr.verdicts.rawRule.rows)} rows on the spec's 1e-9 rule and ${frac(gr.verdicts.literal.rowsPass, gr.verdicts.literal.rows)} on the literal ±0.005 rule (${resid} residuals): ` +
-          `gate 1 at tier = raw ${gr.verdicts.rawRule.gate === 'pass' ? 'PASSES' : 'does NOT pass'}` +
-          (au ? `; ${frac(au.committedLiteralMissRowsPassingRaw, au.committedLiteralMissRows)} committed-tier literal misses pass at tier = raw, so they were input rounding. ` : '. ') : '') +
-        `Mechanism correction (E = 0; the spec rows sell at the oracle value with no slippage, census parity, proxy bound_best): the spec mechanism closes ${usd(s.engineClosedUsd)} where the census closes ` +
-        `${usd(s.censusClosedUsd)} (Δ ${usd(s.deltaClosedUsd)}) on the ${s.includedRows.toLocaleString('en-US')} included rows of the committed inputs (the replays)` +
-        (mc ? `, and ${usdc(mc.engineClosedUsd)} vs ${usdc(mc.censusClosedUsd)} on the ${mc.includedRows.toLocaleString('en-US')} included rows of the raw inputs. ` : '. ') +
-        `The owner's files match the E1 chain pull on every mainnet row both hold (Aave ${frac(x.aave.join.matched, x.aave.join.chain)}, Morpho ${frac(x.morpho.join.matched, x.morpho.join.chain)} in EV-1, ` +
+          `(${frac(g1.verdicts.envelope.rowsPass, g1.verdicts.envelope.rows)} rows); the literal ±0.005 USD rule passes ${frac(g1.verdicts.literal.rowsPass, g1.verdicts.literal.rows)} rows, because evidence.json's fields round the inputs too. ` : 'gate 1 not run (--no-gate1). ') +
+        (gr ? `At tier = raw (the owner's raw pull, the replay inputs) census_compat passes ${frac(gr.verdicts.rawRule.rowsPass, gr.verdicts.rawRule.rows)} rows on the spec's 1e-9 rule and ` +
+          `${frac(gr.verdicts.literal.rowsPass, gr.verdicts.literal.rows)} on the literal ±0.005 rule (${resid} residuals): gate 1 at tier = raw ${gr.verdicts.rawRule.gate === 'pass' ? 'PASSES' : 'does NOT pass'}` +
+          (au ? `; ${frac(au.committedLiteralMissRowsPassingRaw, au.committedLiteralMissRows)} committed-tier literal misses pass at tier = raw, so they were input rounding.` : '.') : '');
+    })(),
+    claimLine('E1, mechanism correction on the replay inputs', e1CorrectionClaim(ctx)),
+    (() => {
+      const x = ctx.crosscheck;
+      return `- **E1, the owner's files against the E1 chain pull:** they match on every mainnet row both hold (Aave ${frac(x.aave.join.matched, x.aave.join.chain)}, Morpho ${frac(x.morpho.join.matched, x.morpho.join.chain)} in EV-1, ` +
         `Chainlink rounds ${frac(x.chainlink.join.matched, x.chainlink.join.owner)}), and every field is equal or differs by a named, row-checked rule: ` +
         `${crosscheckRowsLine('Aave', x.aave)}; ${crosscheckRowsLine('Morpho', x.morpho)}; ${crosscheckRowsLine('Chainlink', x.chainlink)}; ${x.unexplained} unexplained differences.`;
     })(),
@@ -795,7 +923,6 @@ function scoringSection(ctx: ResultsContext): string {
 
 function e1Section(ctx: ResultsContext): string {
   const e = ctx.e1;
-  const s = e.summary;
   const g1 = g1Committed(ctx);
   const gr = g1Raw(ctx);
   const lines = ['## E1 (Oct 10–11 2025: the Aave census, the owner\'s raw pull, the E1 chain pull, Morpho USD loops)', ''];
@@ -850,7 +977,7 @@ function e1Section(ctx: ResultsContext): string {
     }
     if (g1) {
       settled.push(`the categorical flips of the committed rebuild do not occur: categorical fields equal on ${frac(gr.rows.categoricalAllMatch, gr.rows.total)} rows (committed tier: ${frac(g1.rows.total - g1.rows.loggedFlips, g1.rows.total)}), ` +
-        `and census_compat includes ${gr.rowsIncluded.total.toLocaleString('en-US')} rows, as evidence.json does (the committed rebuild: ${s.includedRows.toLocaleString('en-US')})`);
+        `and census_compat includes ${gr.rowsIncluded.total.toLocaleString('en-US')} rows, as evidence.json does (the committed rebuild: ${e.tierChange ? e.tierChange.committed.includedRows.toLocaleString('en-US') : 'n/a'}; the replays now run on these raw rows, What changed from 0.2.1)`);
     }
     const anchor = rawGap(ctx, 'meta.anchor.residualByBlockRule.N-1.medianAbsPct');
     const anchorP90 = rawGap(ctx, 'meta.anchor.residualByBlockRule.N-1.p90AbsPct');
@@ -868,20 +995,75 @@ function e1Section(ctx: ResultsContext): string {
     lines.push('- **What tier = raw settled that tier = committed could not:**', ...settled.map((x) => `  - ${x}.`));
   }
 
+  // ---- the replay inputs ----
+  lines.push('', '### Replay inputs: the owner\'s raw pull (`E1_REPLAY_INPUT_TIER = raw`, since release 0.2.2)', '');
+  lines.push(...claimBlock(e1ParityClaim(ctx)));
+
   // ---- mechanism correction ----
   const mc = gr?.mechanismCorrection ?? null;
-  lines.push('', '### Mechanism correction (spec engine, E = 0, deploy fees, no_delay above a 90% line else delayed 4%; the sale clears at the oracle value with no slippage, census parity, so the spec rows are bound_best)', '');
-  lines.push(`- **Committed inputs (the EV-1 replays and positions, \`E1_REPLAY_INPUT_TIER\`; the tier = committed spec rows):** on the ${s.includedRows.toLocaleString('en-US')} rows census_compat includes on the rebuilt inputs ` +
-    `(evidence.json itself includes ${s.publishedIncludedRows.toLocaleString('en-US')}; ${s.excludedFlagFlips} rows flip the excluded flag on input rounding, logged in gate 1) ` +
-    `the census closes ${usdc(s.censusClosedUsd)}; the spec mechanism closes ${usdc(s.engineClosedUsd)} (Δ ${usdc(s.deltaClosedUsd)}). ${s.rowsClosedChanged} rows change their closed amount.`);
+  const cr = e.correction;
+  lines.push('', `### Mechanism correction on the replay inputs (spec engine on master \`${ctx.manifest.code_bases.master.slice(0, 8)}\`, E = 0, deploy fees, no_delay above a 90% line else delayed 4%; the sale clears at the oracle value with no slippage, census parity, so the spec rows are bound_best)`, '');
+  lines.push(...claimBlock(e1CorrectionClaim(ctx)), '');
+  const RULE: Record<string, string> = {
+    monotone_lock: 'every sale reverts LiquidationRaisedLtv (Cdp.sol:2494-2499); the census has no such check',
+    timer_open_at_grid_end: 'the delayed-class timer is armed and has not expired when the census grid ends (LiquidationEngine.sol:1712-1720)',
+    fee_first_bad_debt: 'fees leave the collateral before the sale (LiquidationEngine.sol:1922-1928); the sale takes what is left (:2275); the rest is bad debt (Cdp.sol:2428-2436)',
+    extra_sales: 'the spec sells more times: after a sale sized for B (LiquidationEngine.sol:2700-2710) the fee legs land the position above B, on most rows above M, and the keeper sells again',
+    equal: 'both close the same amount (|Δ| ≤ $0.005) or neither sells',
+    other: 'not attributed row by row in this release',
+  };
+  lines.push(table(['bucket (first test met)', 'why the spec differs (contract rule)', 'rows', 'census sold', 'spec sold (X)', 'Δ', 'spec fees', 'spec bad debt'],
+    [...cr.buckets.map((b) => [b.bucket, RULE[b.bucket] ?? '', b.rows.toLocaleString('en-US'), usdc(b.censusClosedUsd), usdc(b.specClosedUsd), usdc(b.deltaUsd), usdc(b.specFeesUsd), usdc(b.specBadDebtUsd)]),
+      ['**all included**', '', cr.includedRows.toLocaleString('en-US'), usdc(cr.censusClosedUsd), usdc(cr.specClosedUsd), usdc(cr.deltaUsd), usdc(cr.specFeesUsd), usdc(cr.specBadDebtUsd)]]), '');
+  if (cr.feeFirst) {
+    const f = cr.feeFirst, w = f.largest, b = cr.buckets.find((x) => x.bucket === 'fee_first_bad_debt')!;
+    lines.push(...claimBlock({
+      claim: `On ${f.rows} accounts the spec sells ${usd(-b.deltaUsd)} less than the census and ends each in a full close with bad debt (${usd(b.specBadDebtUsd)} in all), because its fees come out of the collateral before the sale.`,
+      how: 'a call takes the keeper ramp, the $20 stipend and liqFee 1% from the collateral (LiquidationEngine.sol:1831-1835, deducted at :1922-1928) before the sell wall reads it; the sale sells at most the collateral left (:2275), so when the repay target plus the fees exceeds the collateral the call sells all of it and the rest of the debt is bad debt at the full close (Cdp.sol:2428-2436). ' +
+        'The census charges no fee and, at L ≥ 1, sells the whole collateral value (calibration/vendor/membrane.ts:153-154).',
+      evidence: `${f.debtBelowFloorRows} of the ${f.rows} rows carry less than $2,000 of debt, where the $20 stipend is a large share of the collateral; ${f.underwaterRows} start underwater (L ≥ 1). The largest, ${shortKey(w.key)} (${w.collSymbol}/${w.debtSymbol}, ${usdc(w.debtUsd)} debt, LTV ${ltvTxt(w.ltv0)}): ` +
+        `fees ${usdc(w.specFeesUsd)}, the sale ${usdc(w.specClosedUsd)} = the census's ${usdc(w.censusClosedUsd)} − the fees, bad debt ${usdc(w.specBadDebtUsd)}. ` +
+        `Negative control (fee legs set to 0): the spec sells ${usd(f.feeFreeClosedUsd)} on these rows against the census's ${usd(b.censusClosedUsd)} (${frac(f.feeFreeCensusAmountRows, f.rows)} rows the census amount to 1e-6), ` +
+        `and the bad debt falls to ${usd(f.feeFreeBadDebtUsd)}: the debt above the collateral value of the underwater rows, which no sale can cover.`,
+      refute: 'a row in this bucket whose spec fees plus its census sale are less than its collateral at the call (the collateral would cover both and the sale would not be cut short), or a fee-free run that still sells less than the census on most rows.',
+      scope: 'what the bad debt costs anyone (it is before any waterfall), or fees other than master\'s deploy values (liqFee 1%, $20 stipend, ramp cap 20%).',
+    }), '');
+  }
+  if (cr.extraSales) {
+    const x = cr.extraSales, w = x.largest, b = cr.buckets.find((y) => y.bucket === 'extra_sales')!;
+    lines.push(...claimBlock({
+      claim: `On ${x.rows} accounts the spec sells more times than the census and sells ${usd(b.deltaUsd)} more; on ${x.firstLandingAboveLineRows} of them the fee legs leave the position above its line after a sale sized to land at B, so the keeper sells again.`,
+      how: 'the repay is sized to land at B = M − 3pp as if only the repaid collateral left: R = D·(L − B)/(L·(1 − B)) (LiquidationEngine.sol:2703-2710). The fee legs take more collateral, so the call lands at (D − R)/(C − R − fees) > B. ' +
+        `The contract expects this to stay "marginally above B … still below maxLtv" (LiquidationEngine.sol:2700-2701); when the fee legs are a large share of the repay (${pct(x.largest.firstSale.feesUsd / x.largest.firstSale.repaidUsd)} on the largest row below) it lands above M, the position is liquidatable again, and the keeper sells again. The census lands at B exactly and stops.`,
+      evidence: `${frac(x.firstLandingAboveLineRows, x.rows)} rows land above M after the first spec sale; the other ${x.rows - x.firstLandingAboveLineRows} land at or below M and sell again after the price falls further (the engine holds debt flat inside the event, so only a price move re-breaches). ` +
+        `The largest, ${shortKey(w.key)} (${w.collSymbol}/${w.debtSymbol}, ${usdc(w.debtUsd)} debt; at its first sale D ${usdc(w.firstSale.debtPreUsd)}, C ${usdc(w.firstSale.collateralPreUsd)}, LTV ${ltvTxt(w.firstSale.ltvPre)}, M ${ltvTxt(w.firstSale.M)}, B ${ltvTxt(w.firstSale.B)}): ` +
+        `the sale repays R = ${usdc(w.firstSale.repaidUsd)} (the census's single sale: ${usdc(w.censusClosedUsd)}); without the fee collateral it would land at (D − R)/(C − R) = ${ltvTxt(w.firstSale.landingNoFeeLtv)} = B; ` +
+        `the fee legs take ${usdc(w.firstSale.feesUsd)} more, so it lands at (D − R)/(C − R − fees) = ${ltvTxt(w.firstSale.landingLtv)} > M; the spec sells ${w.specSales} times, ${usdc(w.specClosedUsd)} in all, with ${usdc(w.specFeesUsd)} of fees. ` +
+        `Negative control (fee legs set to 0): ${frac(x.feeFreeSameSalesRows, x.rows)} rows sell no more times than the census, ${x.feeFreeCensusAmountRows} the census amount to 1e-6, ${usd(x.feeFreeClosedUsd)} in all against the census's ${usd(b.censusClosedUsd)}.`,
+      refute: 'the largest row\'s first sale without the fee collateral, (D − R)/(C − R), lands anywhere but B, or with the fees it lands at or below M (then a held price would not re-breach it).',
+      scope: 'whether the extra sales help the borrower (they retire more debt and sell more collateral, at the oracle value: bound_best).',
+    }), '');
+  }
+  if (cr.timer) {
+    const t = cr.timer, b = cr.buckets.find((y) => y.bucket === 'timer_open_at_grid_end')!;
+    lines.push(...claimBlock({
+      claim: `On ${t.rows} accounts the spec sells nothing where the census sells ${usdc(b.censusClosedUsd)}: all ${t.armedRows === t.rows ? t.rows : `${t.armedRows} of ${t.rows}`} are armed when the census grid ends, and on ${t.gridMinutesBelowWindowRows} the grid ends before the delay window can expire.`,
+      how: `a line at or below 90% runs the delayed class (w = 4%): a breach below T = M·1.04 arms a timer of ${t.windowMinutes / 60} h (LiquidationEngine.sol:1712-1720) and the sale waits for its expiry plus the keeper's latency; when the census grid ends first, the spec holds. The census sells at the grid end or, with no price series, at t0.`,
+      evidence: `${frac(t.armedRows, t.rows)} rows are armed when the grid ends; on ${t.gridMinutesBelowWindowRows} of them the grid holds fewer than ${t.windowMinutes + 2} minutes after t0 (the ${t.windowMinutes}-minute window plus two keeper steps); the other ${t.rows - t.gridMinutesBelowWindowRows} are not attributed row by row.`,
+      refute: `one of the ${t.gridMinutesBelowWindowRows} rows whose grid ends within ${t.windowMinutes + 2} minutes of t0 is not armed at the grid end.`,
+      scope: 'what happens after the grid (no prices past it); the census grid end is its own convention, not a market event.',
+    }), '');
+  }
   if (mc) {
-    lines.push(`- **Raw inputs (the tier = raw spec rows in hypotheses):** on the ${mc.includedRows.toLocaleString('en-US')} included rows the census closes ${usdc(mc.censusClosedUsd)}; the spec mechanism closes ` +
-      `${usdc(mc.engineClosedUsd)} (Δ ${usdc(mc.deltaClosedUsd)}). ${mc.rowsClosedChanged} rows change their closed amount, ${mc.rowsFirstSaleMoved.toLocaleString('en-US')} move their first sale, ` +
-      `${mc.rowsSoldOnlyByOne} sell under one mechanism only.`);
+    lines.push(`- **The tier = raw spec rows in \`hypotheses\` are these runs:** their summary (gate 1 tier = raw) is ${usdc(mc.censusClosedUsd)} census, ${usdc(mc.engineClosedUsd)} spec on ${mc.includedRows.toLocaleString('en-US')} included rows, ` +
+      `${mc.rowsClosedChanged} rows changed, ${mc.rowsFirstSaleMoved.toLocaleString('en-US')} first sales moved, ${mc.rowsSoldOnlyByOne} sold under one mechanism only${mc.engineClosedUsd === e.summary.engineClosedUsd && mc.censusClosedUsd === e.summary.censusClosedUsd ? ', equal to the replays' : ', NOT equal to the replays'}.`);
+  }
+  if (e.tierChange) {
+    const c = e.tierChange.committed;
+    lines.push(`- **tier = committed spec rows (\`hypotheses\` only, the evidence.json rebuild):** on the ${c.includedRows.toLocaleString('en-US')} rows census_compat includes on the rounded inputs (${c.excludedFlagFlips} rows flip evidence.json's excluded flag, What changed from 0.2.1) ` +
+      `the census closes ${usdc(c.censusClosedUsd)} and the spec ${usdc(c.engineClosedUsd)} (Δ ${usdc(c.deltaClosedUsd)}). No replay row is built on these inputs.`);
   }
   lines.push('- E1 M is each account\'s census line (LT = hf·D/C), so an E1 census cell mixes members with different M (m_used = n/a, spec §7.1).');
-  const lock = e.runRows.filter((r) => !r.census.excluded && r.engine.outcome === 'held-raised-ltv-lock');
-  if (lock.length) lines.push(`- **Monotone-check lock (OQ-12):** ${lock.length} included rows never sell under the spec mechanism; the census sold ${usd(sum(lock.map((r) => r.census.closedUsd)))} on them.`);
 
   // ---- the owner's files against the chain pull ----
   const x = ctx.crosscheck;
@@ -1024,7 +1206,8 @@ function missingSection(ctx: ResultsContext): string {
     '',
     '- **EV-2:** not pulled (vault and market ids per chain, MQ-7).',
     `- **Owner rows off mainnet:** ${offAave.toLocaleString('en-US')} Aave rows (Arbitrum, Optimism, Base) and ${offMorpho} Morpho Base rows of the owner's files have no chain counterpart (the E1 pull is mainnet only), ` +
-      `and ${x.morpho.join.ownerOnly.count} owner-only Morpho mainnet rows lie outside the chain pull's blocks: they rest on the owner's pull alone. The E1 census replays stay on the committed inputs (\`E1_REPLAY_INPUT_TIER\`); the raw inputs carry gate 1 and the mechanism correction in hypotheses.`,
+      `and ${x.morpho.join.ownerOnly.count} owner-only Morpho mainnet rows lie outside the chain pull's blocks: they rest on the owner's pull alone. The E1 census replays run on the raw inputs (\`E1_REPLAY_INPUT_TIER = raw\`); the committed rebuild is kept for the tier = committed gate 1 hypotheses rows only.`,
+    `- **E1 mechanism correction:** ${(() => { const o = ctx.e1.correction.buckets.find((b) => b.bucket === 'other'); return o ? `${o.rows} included rows (${signedUsd(o.deltaUsd)} of Δ) are not attributed to a contract rule row by row` : 'every row is attributed'; })()}; the ${ctx.e1.correction.lock?.flatPathRows ?? 0} no-series lock accounts run on a held price (no Oct 10 price series for their collateral in the census grid).`,
     `- **E1 Morpho:** ${armed} delayed-class counterpart runs are still armed when EV-1 ends and are written open (their expiry past the pull is a MANIFEST diagnostic, not a row; spec-change request for a rule); ` +
       'no Base counterpart (no Base pull); no membrane_core sUSDe path; no recall (E = 0); no E1 SALR, calm gap or holding days, so E1 looper cells stay `incomplete`.',
     '- **E3 holding days:** no closed-position history before the start block; Material on E3 is decided only where ΔSALR and the calm gap share a sign.',
@@ -1044,6 +1227,8 @@ export function renderResults(ctx: ResultsContext): string {
     '## In short',
     '',
     ...bluntSummary(ctx),
+    '',
+    changed022Section(ctx),
     '',
     changed021Section(ctx),
     '',

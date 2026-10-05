@@ -60,7 +60,7 @@ import { largestOracleGap, LOAN_ASSET_USD, PT_ASSET_USD } from './paths.ts';
 import type { PathValidation } from './paths.ts';
 import { renderResults } from './results.ts';
 
-export const DATASET_RELEASE = '0.2.1';
+export const DATASET_RELEASE = '0.2.2';
 
 /** The measured bound on the stored-totals walk (D6): the vaults' accrual gap, max over the pulled rows. */
 function walkAccrualNote(): string {
@@ -412,7 +412,7 @@ export async function buildDataset(o: BuildOptions): Promise<BuildResult> {
   const pv: PathValidation = e4in.paths.validation;
   const proxies: ProxyEntry[] = [
     ...e4ProxyEntries(e4in), ...e3ProxyEntries(e3in, drift), ...e1ProxyEntries(e1.residualRel), ...e1MorphoProxyEntries(e1m),
-    { id: 'gate1_raw_inputs', side: 'label', value: `the owner's raw pull, ${oct10InputsSummary().filter((f) => !f.file.endsWith('morpho_liquidations.csv')).map((f) => `${f.file} (${f.rows} rows, sha256 ${f.sha256.slice(0, 12)}…)`).join(', ')}, verified against inputs/oct10/${OCT10_PROVENANCE_FILE}; read by membrane-app's build-evidence.ts @ ${CENSUS_COMMIT.slice(0, 8)} (vendored, paths and imports adapted)`, appliesTo: 'gate 1 tier = raw hypotheses rows (MANIFEST validations.gate1_raw)', source: 'calibration/gate1Raw.ts, rawCensus.ts, vendor/buildEvidence.ts; sources/oct10.ts' },
+    { id: 'gate1_raw_inputs', side: 'label', value: `the owner's raw pull, ${oct10InputsSummary().filter((f) => !f.file.endsWith('morpho_liquidations.csv')).map((f) => `${f.file} (${f.rows} rows, sha256 ${f.sha256.slice(0, 12)}…)`).join(', ')}, verified against inputs/oct10/${OCT10_PROVENANCE_FILE}; read by membrane-app's build-evidence.ts @ ${CENSUS_COMMIT.slice(0, 8)} (vendored, paths and imports adapted)`, appliesTo: 'every EV-1 census replay and position (E1_REPLAY_INPUT_TIER = raw, through the census input-stage port calibration/rawCensus.ts) and the gate 1 tier = raw hypotheses rows (MANIFEST validations.gate1_raw)', source: 'replay/e1.ts e1RawRunRows; calibration/gate1Raw.ts, rawCensus.ts, vendor/buildEvidence.ts; sources/oct10.ts' },
     { id: 'provenance_slot_estimated', side: 'label', value: PROVENANCE_LABELS.slot_estimated, appliesTo: `events: ${resolvedNonExactEventValues().join(', ')}; EV-4s tick blocks`, source: 'sources/events.ts RESOLVED_EVENT_VALUE_TIERS' },
     { id: 'salr_nav_pt', side: 'label', value: 'PT NAV mark = the market oracle (EV-4: observed price(); EV-4s: the model) on both sides', appliesTo: 'every E4 salr_bps', source: 'spec §6.4; e4.ts' },
     { id: 'rate_scenario_in_salr_only', side: 'label', value: 'the engine holds debt flat inside an event; rate scenarios enter salr_bps and calm_gap_bps_yr', appliesTo: 'every Membrane replay', source: 'rates.ts RATE_NOT_IN_ENGINE' },
@@ -440,14 +440,14 @@ export async function buildDataset(o: BuildOptions): Promise<BuildResult> {
     inputs: {
       chain: { e1: chainSummary('e1'), e3: chainSummary('e3'), e4: chainSummary('e4') },
       offline: {
-        'membrane-app': { repo: 'github.com/The-Membrane/membrane-app (branch evm-migration)', commit: cacheCommit('membrane-app') ?? CENSUS_COMMIT, licence: 'owner\'s repo; no licence file at the pinned commit', used_for: 'E1 oct10 census and minute grid (gate 1 at both tiers, mechanism correction); its build-evidence.ts is vendored (calibration/vendor/buildEvidence.ts) for the tier = raw re-run' },
+        'membrane-app': { repo: 'github.com/The-Membrane/membrane-app (branch evm-migration)', commit: cacheCommit('membrane-app') ?? CENSUS_COMMIT, licence: 'owner\'s repo; no licence file at the pinned commit', used_for: 'E1 oct10 census: evidence.json (the cohort and its order, the parity check of every census_compat replay row, gate 1 at tier = committed) and its minute grid prices-1m.json (every E1 census replay); its build-evidence.ts is vendored (calibration/vendor/buildEvidence.ts) for the tier = raw re-run' },
         wamia: { repo: 'github.com/HediKharouf0/Wamia', commit: cacheCommit('wamia'), licence: 'ISC (package.json; no LICENSE file)', used_for: 'cross-check only: Wamia\'s fork replay vs the chain pull (validations.wamia_vs_chain)' },
         kaskad: { repo: 'github.com/mryavascann/kaskad (PR #11 head)', commit: cacheCommit('kaskad'), licence: 'MIT', used_for: 'E1 cross-checks (data/chain/e1/kaskad_compare was built by the E1 pull)' },
       },
       owner: {
         'inputs/oct10': {
           files: oct10InputsSummary(), provenance: `inputs/oct10/${OCT10_PROVENANCE_FILE}`,
-          used_for: 'gate 1 at tier = raw (aave_liquidations_enriched.csv, chainlink_rounds.csv: the files membrane-app\'s census read); the E1 Morpho per-event rows (morpho_liquidations.csv); all three cross-checked against data/chain/e1 (validations.oct10_crosscheck). Raw addresses stay in these inputs; the tables carry salted hashes only',
+          used_for: 'the EV-1 census replays and positions (E1_REPLAY_INPUT_TIER = raw) and gate 1 at tier = raw (aave_liquidations_enriched.csv, chainlink_rounds.csv: the files membrane-app\'s census read); the E1 Morpho per-event rows (morpho_liquidations.csv); all three cross-checked against data/chain/e1 (validations.oct10_crosscheck). Raw addresses stay in these inputs; the tables carry salted hashes only',
         },
       },
     },
@@ -484,6 +484,9 @@ export async function buildDataset(o: BuildOptions): Promise<BuildResult> {
         walk_inputs: e1.gate1Raw.report.walkInputs,
       } : null,
       e1_mechanism_correction: e1.summary,
+      e1_census_parity: e1.parity,
+      e1_correction_buckets: e1.correction,
+      e1_tier_change: e1.tierChange,
       oct10_crosscheck: crosscheckManifest(crosscheck),
       e1_morpho: e1MorphoManifest(e1m),
     },

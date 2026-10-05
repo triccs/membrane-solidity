@@ -5,7 +5,7 @@ The dataset measures how much of a position its venue returns before Membrane se
 that matters. It replays real loop positions through the Membrane liquidation mechanism, with recall from a
 `CuratorVault`, beside the incumbent protocol's own liquidation.
 
-Release `0.2.1` is built from block-pinned chain tables committed under `data/chain/` (pulled 2026-10-04 from an
+Release `0.2.2` is built from block-pinned chain tables committed under `data/chain/` (pulled 2026-10-04 from an
 Ethereum archive node), from the owner's raw Oct 10 pull committed under `inputs/oct10/`, and from the pinned offline
 sources:
 
@@ -15,7 +15,8 @@ sources:
   plus syrupUSDT, sDAI and eUSDe, which are labeled as beyond the list), the Core USDC reserve at every
   state-changing block through the end of the lock, steakUSDC hourly, the USDe/USDC Curve price and the underlying
   vault rates per hour (`underlying_prices`), and 30 calm days.
-- **E1 (EV-1):** the 2,350-account Aave census of Oct 10, 2025 (membrane-app), with validation gate 1 at both tiers:
+- **E1 (EV-1):** the 2,350-account Aave census of Oct 10, 2025 (membrane-app), replayed on the owner's raw pull since
+  0.2.2 (`E1_REPLAY_INPUT_TIER = 'raw'`: every census_compat replay row equals evidence.json), with validation gate 1 at both tiers:
   `tier = committed` on evidence.json's own rounded fields and `tier = raw` on the owner's raw pull (membrane-app's
   census re-run on it reproduces evidence.json byte for byte); the Morpho USD-loop liquidations of EV-1 from the
   owner's `morpho_liquidations.csv` with their Membrane counterparts (MQ-7); and a row-by-row cross-check of the
@@ -23,8 +24,9 @@ sources:
 - **EV-2** is not pulled (vault and market ids per chain, MQ-7).
 
 The build itself makes **no RPC call**: it reads only `data/chain/`, `inputs/oct10/` and
-`.cache/{wamia,kaskad,membrane-app}`. The results are in [`data/RESULTS.md`](data/RESULTS.md); what changed from 0.2.0
-is its second section, and from 0.1.0 to 0.2.0 its third.
+`.cache/{wamia,kaskad,membrane-app}`. The results are in [`data/RESULTS.md`](data/RESULTS.md). The sections after "In short"
+say what changed: from 0.2.1, from 0.2.0 to 0.2.1, and from 0.1.0 to 0.2.0. Its E1 conclusions are written as the
+claim, how / why, the evidence, what would refute it, and what it does not show.
 
 ## Run it
 
@@ -44,8 +46,8 @@ npm run build -- --ts=1791144000      # build timestamp (unix s); without it the
 npm run build -- --grid=full          # the full factorial: 35,280 E4 run specs, up to ~430 M replay rows (impractical; edit a grid block instead)
 npm run build -- --grid=smoke         # a small grid for checks
 npm run build -- --out=/tmp/rcd       # write somewhere other than data/
-npm run build -- --no-gate1           # skip gate 1 at both tiers (saves ~10 s): no census_compat rows and no tier = raw rows;
-                                      # the tier = committed spec rows (the mechanism correction) are still written
+npm run build -- --no-gate1           # skip gate 1 at both tiers (saves ~10 s): no census_compat rows and no tier = committed rows;
+                                      # the tier = raw spec rows (the mechanism correction on the replay inputs) are still written
 ```
 
 ## Gate 1 and the owner's raw pull
@@ -75,8 +77,15 @@ owner's files, and `src/calibration/rawCensus.ts` ports the census input stage o
 row through census_compat. The verdict is the spec's tier = raw rule (categorical fields exact, USD within 1e-9
 relative of the unrounded re-run); the literal ±0.005 USD rule against the published cents is reported beside it. At
 `tier = committed` the verdict is the rounding-envelope rule (the committed files round the inputs too), with the
-literal verdict in each row's `result`. The EV-1 census `replays` and `positions` are built on the committed inputs
-(`src/replay/e1.ts` `E1_REPLAY_INPUT_TIER`).
+literal verdict in each row's `result`.
+
+The EV-1 census `replays` and `positions` are built on the raw inputs (`src/replay/e1.ts` `E1_REPLAY_INPUT_TIER = 'raw'`,
+since 0.2.2; owner instruction 2026-10-05): `rawCensus.ts` rebuilds each account from the owner's files, unrounded, in
+evidence.json's cohort order, and every census_compat replay row equals evidence.json (counts and sale minute exactly,
+USD to the published cent; MANIFEST `validations.e1_census_parity`). The committed rebuild is kept only for the
+tier = committed hypotheses rows; MANIFEST `validations.e1_tier_change` records what moved from 0.2.1 (two Arbitrum
+accounts whose health factor evidence.json rounds to 1.000000 rejoin the included set) and
+`validations.e1_correction_buckets` splits the mechanism correction by the contract rule that produces it.
 
 ## Pulling the chain inputs
 
@@ -118,7 +127,7 @@ npm run pull:e4 -- --only=pendle,curve --created-at=2026-10-04T00:00:00Z
 
 Every table is written as `<table>.csv` and `<table>.jsonl`. A table whose CSV or JSONL is larger than 4 MB is written
 gzip-compressed (`.csv.gz` / `.jsonl.gz`). When a table's compressed JSONL is still above 4 MiB, the JSONL duplicate is
-**dropped** and the CSV holds the same rows (`MANIFEST.json` `tables.<name>.dropped_jsonl`; in 0.2.1: `replays` and
+**dropped** and the CSV holds the same rows (`MANIFEST.json` `tables.<name>.dropped_jsonl`; in 0.2.2: `replays` and
 `hypotheses`).
 
 | Table | Content |
@@ -172,7 +181,7 @@ proxy register in `MANIFEST.json` lists each constant that an output depends on.
 | `src/incumbents/` | Morpho Blue and Aave v3 liquidation (exact ports plus rule liquidators), SALR |
 | `src/membrane/` | The Membrane engine: one keeper call (`engine.ts`), the keeper schedule (`episode.ts`), the synthetic `CuratorVault` and the Transmuter return leg |
 | `src/calibration/` | Gate 1 against the oct10 census: `censusCompat.ts` (the census walk), `gate1.ts` (tier = committed), `rawCensus.ts` and `gate1Raw.ts` (tier = raw on `inputs/oct10/`), `oct10Crosscheck.ts` (the owner's files vs `data/chain/e1`); `vendor/` (the census engine and the adapted `buildEvidence.ts`, generated by `vendor/vendorBuildEvidence.ts`) |
-| `src/replay/` | The integration: `paths.ts` (E4 oracles), `liquidity.ts`, `rates.ts`, `membraneRun.ts` (one counterpart replay and its rows), `e4.ts`, `e3.ts`, `e1.ts` (census rows, gate 1 at both tiers), `e1morpho.ts` (E1 Morpho USD loops, MQ-7), `exitCurves.ts`, `grid.ts`, `score.ts`, `io.ts`, `results.ts`, `build.ts` (CLI) |
+| `src/replay/` | The integration: `paths.ts` (E4 oracles), `liquidity.ts`, `rates.ts`, `membraneRun.ts` (one counterpart replay and its rows), `e4.ts`, `e3.ts`, `e1.ts` (census rows on the raw inputs, gate 1 at both tiers, the mechanism buckets with their fee-free negative control), `e1morpho.ts` (E1 Morpho USD loops, MQ-7), `exitCurves.ts`, `grid.ts`, `score.ts`, `io.ts`, `results.ts`, `build.ts` (CLI) |
 | `test/` | `<module>*.test.ts`, run by `npm test` |
 
 ## Sources and licences

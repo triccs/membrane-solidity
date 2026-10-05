@@ -87,7 +87,7 @@ test('buildDataset on a tiny grid: chain inputs only, tables match MANIFEST, key
       blocks: TINY, e3Blocks: TINY_E3, clusterFilter: FILTER, env: {} };
     const r = await buildDataset({ ...opts, outDir: a });
     const m = r.manifest;
-    assert.equal(m.release, '0.2.1');
+    assert.equal(m.release, '0.2.2');
     assert.equal(m.release, JSON.parse(readFileSync(join(import.meta.dirname, '..', 'package.json'), 'utf8')).version, 'DATASET_RELEASE = package.json version');
     assert.equal(m.build_ts, 1_791_158_400);
     assert.equal(m.grid.name, 'custom');
@@ -124,13 +124,17 @@ test('buildDataset on a tiny grid: chain inputs only, tables match MANIFEST, key
       if (res.replays > 0) assert.ok(['near_miss', 'miss'].includes(h.verdict), `${h.hyp_id} ${h.verdict} ${h.notes}`);
       else assert.equal(h.verdict, 'miss');
     }
-    // --no-gate1: the spec rows of the mechanism correction alone, verdict n/a, tier committed (spec §7.1); no tier = raw row.
+    // --no-gate1: the spec rows of the mechanism correction alone, verdict n/a, on the replay inputs (tier raw, spec §7.1;
+    // E1_REPLAY_INPUT_TIER = raw since 0.2.2); no census_compat row and no tier = committed row (that tier is gate 1's).
     const specRows = r.hypotheses.filter((h) => h.change === 'spec');
     assert.equal(specRows.length, 2350);
-    assert.ok(specRows.every((h) => h.verdict === 'n/a' && h.tier === 'committed' && h.cell_key.startsWith('census:')));
-    assert.ok(!r.hypotheses.some((h) => h.tier === 'raw' || h.change === 'census_compat'));
+    assert.ok(specRows.every((h) => h.verdict === 'n/a' && h.tier === 'raw' && h.cell_key.startsWith('census:')));
+    assert.ok(!r.hypotheses.some((h) => h.tier === 'committed' || h.change === 'census_compat'));
     assert.equal(m.validations.gate1_raw, null);
-    assert.deepEqual(Object.keys(m.verdict_counts).filter((k) => k.startsWith('gate1:')), ['gate1:committed:spec']);
+    assert.equal(m.validations.e1_tier_change, null, 'the 0.2.1 comparison needs the committed run (gate 1)');
+    assert.equal((m.validations.e1_census_parity as { rowsEqual: number }).rowsEqual, 2350, 'parity is a replay check: it runs without gate 1');
+    assert.equal((m.stats.e1 as { replay_input_tier: string }).replay_input_tier, 'raw');
+    assert.deepEqual(Object.keys(m.verdict_counts).filter((k) => k.startsWith('gate1:')), ['gate1:raw:spec']);
     // E1 Morpho (e1morpho.ts): observed Liquidate rows and E = 0 counterparts, their positions, venues and EV-1 oracle path.
     const e1mInc = r.replays.filter((x) => x.event_id === 'EV-1' && x.protocol === 'morpho');
     const e1mMem = r.replays.filter((x) => x.event_id === 'EV-1' && x.protocol === 'membrane' && x.cluster_id.startsWith('EV-1/morpho/'));
@@ -161,9 +165,13 @@ test('buildDataset on a tiny grid: chain inputs only, tables match MANIFEST, key
     assert.ok(r.replays.filter((x) => x.return_leg === 'carry' && !x.infeasible).every((x) => x.bond_required_usd !== null));
     assert.ok(m.proxies.some((p) => p.id === 'venue_liquidity_held') && m.proxies.some((p) => p.id === 'provenance_slot_estimated'));
     const res = readFileSync(join(a, 'RESULTS.md'), 'utf8');
-    for (const h of ['## What changed from 0.2.0', '## What changed from 0.1.0', '## E3 ', '## Clean-story test', '## E1 ', '### Morpho USD loops',
+    for (const h of ['## What changed from 0.2.1', '## What changed from 0.2.0 to 0.2.1', '## What changed from 0.1.0', '## E3 ', '## Clean-story test', '## E1 ', '### Morpho USD loops',
       '### The owner\'s raw pull against the E1 chain pull', '## What is proxied', '## What is still missing']) assert.ok(res.includes(h), h);
     assert.ok(!res.includes('E1 `tier = raw`:'), 'the raw tier is no longer missing');
+    // E1 replays are on the raw inputs and every E1 conclusion is in claim form (owner, 2026-10-05).
+    assert.ok(!res.includes('on the committed inputs'), 'no E1 sentence puts the replays on the committed inputs');
+    assert.ok(res.includes('### Replay inputs: the owner\'s raw pull'));
+    for (const label of ['**Claim.**', '**How / why:**', '**Evidence:**', '**Refuted if:**', '**Does not show:**']) assert.ok(res.includes(label), label);
     // Matched is not equal (regression: 0.2.1 said the owner's files "equal" the chain pull on every row both hold).
     assert.ok(!res.includes('The owner\'s files equal the E1 chain pull'));
     assert.ok(res.includes('Aave 808/902 rows equal in every field, 94 differ by rule'), 'the In-short line counts rows by field equality');

@@ -1,0 +1,2195 @@
+// Membrane recall coverage estimator: one position, one stress scenario.
+//
+// Plain JavaScript ES module. No imports, no dependencies; it runs unchanged in Node (`import { estimate } from
+// './estimator.js'`) and in a browser (`<script type="module">`). Types are JSDoc only.
+//
+// What it does. Given one position (collateral C, debt D, deployed principal P) and one scenario (a price path, the
+// external venue's liquidity, a sale discount, keeper latencies), it runs the position through:
+//   1. Membrane's liquidation path on master 32056e97 (or a `carry` line: master 32056e97 liquidation with the Carry
+//      236cdf97 return leg; not one system on any branch yet), with recall from a CuratorVault -> DeploymentVault ->
+//      external venue, and
+//   2. the incumbent rule liquidators (Aave v3 and Morpho Blue) on the same position and the same path.
+// It returns the replay fields of spec §7.1 (breach time, calls, E recalled, cure flag, X sold, RC, fees, landing LTV,
+// the monotone-lock flag, bad debt), the incumbent outcome, a plain-language list of steps (`why`) and conclusions
+// written as claim / how / evidence / what would refute it / scope.
+//
+// How it is built. The core is a line-by-line port of the dataset package's engine, so it can be cross-checked:
+//   src/membrane/engine.ts       liquidateCall (Cdp gate, Step 1.5 recall, Step 2 lanes, Step 9 fees, sell wall, monotone check)
+//   src/membrane/episode.ts      the keeper schedule of spec §4.1 (breach, k_first, arm, mid-window calls, expiry, retries)
+//   src/membrane/curatorVault.ts the CuratorVault probe and repayUserDebt, one DeploymentVault queue entry (B1, B7, B15, B16)
+//   src/membrane/transmuter.ts   the master / carry return leg
+//   src/incumbents/morphoBlue.ts morphoRuleLiquidator (full close at the first HF < 1, LIF)
+//   src/incumbents/aaveV3.ts     aaveRuleLiquidator (close factor, bonus, dust rule)
+// test/estimator.engine.test.ts runs seeded random cases and named edge cases through both and requires every output
+// field to agree within 1e-9 relative. Contract citations are to master @ 32056e97 unless marked carry @ 236cdf97.
+// Spec = docs/RESEARCH-RECALL-COVERAGE-DATASET.md.
+
+// =====================================================================================================================
+// Parameters (each value is read from code; the file:line is the source; src/membrane/params.ts holds the same values)
+// =====================================================================================================================
+
+/** Code bases a line can name (spec §3.3). */
+export const CODE_BASE = Object.freeze({
+  master: 'master 32056e97',
+  carry: 'master 32056e97 liquidation with the Carry 236cdf97 return leg, bonds and rates (not one system on any branch yet)',
+});
+
+/** Protocol constants, master @ 32056e97. Each one equals the same-named export of src/membrane/params.ts (tested). */
+export const PARAMS = Object.freeze({
+  /** `LIQ_FEE = 1e16` (script/DeployFullSystem.s.sol:198); cap `MAX_LIQ_FEE_LE = 5e16` (LiquidationEngine.sol:420). */
+  LIQ_FEE_DEPLOY: 0.01,
+  LIQ_FEE_CAP: 0.05,
+  /** `setLiqDebtMinimum(2000e18)` (script/DeployFullSystem.s.sol:486). */
+  LIQ_DEBT_MINIMUM_DEPLOY: 2000,
+  /** `STIPEND_REF_VALUE = 20e18` at 5 gwei, linear in basefee (LiquidationEngine.sol:447-448, :953-955). */
+  STIPEND_REF_USD: 20,
+  STIPEND_REF_BASEFEE_GWEI: 5,
+  /** dMin = max(liqDebtMinimum, 50 × stipend) (LiquidationEngine.sol:454, :2718-2720). */
+  CHUNK_GAS_MULT: 50,
+  /** `FEE_RAMP_CAP = 2e17` (LiquidationEngine.sol:440). */
+  FEE_RAMP_CAP: 0.2,
+  /** `_applyFeeCap`: caller rate → min(1%, C/base), protocol → 0 when the fees exceed C (LiquidationEngine.sol:423, :2561-2574). */
+  FEE_CAP_CALLER_RATE: 0.01,
+  /** `BORROW_LTV_GAP = 3e16` (contracts/lib/Constants.sol:39): B = M − 0.03, the sale's restore target. Not a borrow limit (OQ-16). */
+  BORROW_LTV_GAP: 0.03,
+  /** One USDC unit (USDC.decimals() = 6): a smaller float residue never moves on chain (params.ts USDC_UNIT_USD). */
+  USDC_UNIT_USD: 1e-6,
+  /** `LIQUIDATION_DELAY_S = 8 hours` (script/DeployFullSystem.s.sol:199). */
+  LIQUIDATION_DELAY_S: 28_800,
+  /** `RESIDUAL_DUST_VALUE = 1e18` (~$1) (contracts/lib/DeploymentDefaults.sol:35; LiquidationEngine.sol:1158). */
+  RESIDUAL_DUST_USD: 1,
+  /** `VENUE_BAN_DURATION = 1 days` (Cdp.sol:249): master's ban, used on every line (spec §3.3, §3.4). */
+  BAN_S_MASTER: 86_400,
+  /** Delay buffers w: 0 no-delay (DeployFullSystem.s.sol:1127), 4% owner-path (:254), 95% autonomous (Collateral.sol:348). */
+  W_NO_DELAY: 0,
+  W_OWNER_DELAYED: 0.04,
+  W_AUTONOMOUS: 0.95,
+  /** Transmuter `usage_fee: 1e16` (DeployFullSystem.s.sol:582) and `MAX_USAGE_FEE = 5e16` (Constants.sol:43). */
+  TM_USAGE_FEE_DEPLOY: 0.01,
+  MAX_USAGE_FEE: 0.05,
+  /** The CuratorVault probe haircut = MAX_USAGE_FEE (CuratorVault.sol:1545-1551; carry CuratorIncentiveFacet.sol:489-491, B15). */
+  PROBE_HAIRCUT: 0.05,
+  /** DeploymentVault buffer `bufferBps = 500`, `bufferCdtBps = 5000` (DeploymentVaultBase.sol:254-255). */
+  DV_BUFFER_BPS: 500,
+  DV_BUFFER_CDT_SHARE: 0.5,
+  /** Slot time; the keeper grid's "1 block" (params.ts ONE_BLOCK_S, a modeling value). */
+  ONE_BLOCK_S: 12,
+  /** Mid-window call spacing k_poke (spec §4.1). */
+  K_POKE_S: 3600,
+  /** Ceilings: MAX_LTV_HARD_CAP 0.9, NO_DELAY_LTV_HARD_CAP 0.96, MAX_STARTING_LTV 0.4 (Constants.sol:23, :32, :189). */
+  MAX_LTV_HARD_CAP: 0.9,
+  NO_DELAY_LTV_HARD_CAP: 0.96,
+  MAX_STARTING_LTV: 0.4,
+});
+
+/** Float tolerance on "L′ ≤ M" and the monotone check (engine.ts LTV_REL_EPS); not a protocol value. */
+export const LTV_REL_EPS = 1e-12;
+
+/**
+ * Window classes (spec §3.1; params.ts WINDOW_PRESETS). `defaultM` is the class's headline line point of the dataset grid
+ * (spec MQ-5): no-delay 0.96 (the cap; 0.88 is the other point), owner-path delayed 0.90 (0.86 the other), autonomous
+ * 0.40 (MAX_STARTING_LTV, the onboarding temp_ltv).
+ */
+export const WINDOW_CLASSES = Object.freeze({
+  no_delay: { w: PARAMS.W_NO_DELAY, instant: true, defaultM: 0.96, otherM: [0.88],
+    source: 'cap > 90% stamps max_threshold_to_delay = 0 (DeployFullSystem.s.sol:1127; Collateral.sol:424-432); a zero window rides instant mode (LiquidationEngine.sol:1572)' },
+  delayed_w04: { w: PARAMS.W_OWNER_DELAYED, instant: false, defaultM: 0.9, otherM: [0.86],
+    source: 'owner-path delayed listing, LAUNCH_THRESHOLD_TO_DELAY = 4e16 (DeployFullSystem.s.sol:254); T = M(1 + w) (LiquidationEngine._immediateThreshold :2554-2557)' },
+  delayed_w95: { w: PARAMS.W_AUTONOMOUS, instant: false, defaultM: 0.4, otherM: [],
+    source: 'autonomous maybeOnboard stamps max_threshold_to_delay = 95e16 (Collateral.sol:348); M = MAX_STARTING_LTV 0.40 in the 90-day onboarding window (Constants.sol:189)' },
+  delayed_optin_instant: { w: PARAMS.W_OWNER_DELAYED, instant: true, defaultM: 0.9, otherM: [0.86],
+    source: 'delayed-class owner opt-in setInstantLiquidationMode (LiquidationEngine.sol:890-901); instant mode reads _instantMode[key] (:1572)' },
+});
+
+/** Incumbent rule constants (src/incumbents/aaveV3.ts, morphoBlue.ts). */
+export const INCUMBENT_PARAMS = Object.freeze({
+  /** Aave v3.3+ `DEFAULT_LIQUIDATION_CLOSE_FACTOR = 0.5e4` (aave-v3-origin@8305565ae3 LiquidationLogic.sol:43). */
+  AAVE_DEFAULT_CLOSE_FACTOR: 0.5,
+  /** `CLOSE_FACTOR_HF_THRESHOLD = 0.95e18` (LiquidationLogic.sol:49). */
+  AAVE_CLOSE_FACTOR_HF_THRESHOLD: 0.95,
+  /** `MIN_BASE_MAX_CLOSE_FACTOR_THRESHOLD = 2000e8` (LiquidationLogic.sol:56) and `MIN_LEFTOVER_BASE` = half (:64). */
+  AAVE_MIN_BASE_MAX_CLOSE_FACTOR_THRESHOLD_USD: 2000,
+  AAVE_MIN_LEFTOVER_BASE_USD: 1000,
+  AAVE_FLOAT_REL_TOL: 1e-12,
+  /** Morpho Blue `LIQUIDATION_CURSOR = 0.3e18`, `MAX_LIQUIDATION_INCENTIVE_FACTOR = 1.15e18` (morpho-blue@8e26ca6a8d ConstantsLib.sol:11,14). */
+  MORPHO_LIQUIDATION_CURSOR: 0.3,
+  MORPHO_MAX_LIF: 1.15,
+  SECONDS_PER_YEAR: 365 * 86_400,
+});
+
+/**
+ * Defaults for every input the caller leaves out, with where each comes from. `estimate` lists the ones it used in
+ * `output.defaultsUsed`.
+ */
+export const DEFAULTS = Object.freeze({
+  windowClass: { value: 'no_delay', source: 'spec §3.1: USD collateral is listed no-delay at the 96% cap on master launch' },
+  returnLeg: { value: 'master', source: 'spec §3.3: master 32056e97 is the dataset baseline' },
+  deployedUsd: { value: 'D', source: 'spec §11 step 3: the counterpart deploys its whole debt (P = D)' },
+  dv: { value: '2.5% of P USDC idle + 2.5% of P CDT buffer', source: 'DeploymentVaultBase.sol:254-255 (bufferBps 500, half pre-converted); curatorVault.ts buildSyntheticCuratorVault (b0)' },
+  cvUsdcIdleUsd: { value: 0, source: 'spec §6.1 synthetic vault, variant b0 (bufferTargetWad 0)' },
+  venue: { value: 'unlimited liquidity', source: 'no venue input: the external venue never binds (state this when quoting)' },
+  shareOfVenue: { value: 1, source: 'one position; no other claimant on the venue' },
+  probeExcessUsd: { value: 0, source: 'a correct probe (ERC-4626 maxWithdraw over MetaMorpho is executable); Aave B1 adds USDC.balanceOf(aToken) − virtualUnderlyingBalance' },
+  transmuter: { value: 'TM-unbound', source: 'spec §6.1: caps never bind; master fee = usage_fee 1% at u = 0' },
+  saleDiscountPct: { value: 0.5, source: 'src/replay/e3.ts E3_SALE_DISCOUNT_PROXY (constant 50 bps sell-wall discount, bound_best)' },
+  kFirstS: { value: 12, source: 'spec §4.1 grid: k_first = 1 block (params.ts ONE_BLOCK_S)' },
+  kExpS: { value: 12, source: 'spec §4.1 grid: k_exp = 1 block' },
+  tickS: { value: 12, source: 'one block per tick (params.ts ONE_BLOCK_S)' },
+  morphoLltv: { value: 0.915, source: 'E4 PT-reUSD-10DEC2026/USDC market LLTV (data/chain/e4/morpho_markets.jsonl)' },
+  aaveLt: { value: 0.92, source: 'Aave Core e-mode 2 "sUSDe Stablecoins" lt_bps 9200 (data/chain/e3/emodes_start.jsonl)' },
+  aaveBonus: { value: 1.04, source: 'Aave Core e-mode 2 bonus_bps 10400 (data/chain/e3/emodes_start.jsonl)' },
+  aaveProtocolFee: { value: 0.1, source: 'sUSDe liquidation_protocol_fee_bps 1000 (data/chain/e1/aave_params.jsonl)' },
+  aaveCallsPerTick: { value: 1, source: 'modeling choice: one liquidation call per tick while HF < 1 (aaveV3.ts AaveRuleConfig.maxCallsPerTick)' },
+  borrowAprPct: { value: 0, source: 'no interest inside the event (state this when quoting)' },
+});
+
+// =====================================================================================================================
+// Small helpers
+// =====================================================================================================================
+
+/** @param {number} x @param {number} [unit] */
+function subUnitZero(x, unit = PARAMS.USDC_UNIT_USD) { return x >= unit ? x : 0; }
+
+/** @param {number} x @param {number} lo @param {number} hi */
+function clamp(x, lo, hi) {
+  if (!(x > lo)) return lo;
+  return x > hi ? hi : x;
+}
+
+/**
+ * Value of a step series at t: the last point with t_i ≤ t; before the first point, `before`.
+ * @param {{t:number, v:number}[]} pts sorted by t
+ * @param {number} t @param {number} before
+ */
+function stepAt(pts, t, before) {
+  if (pts.length === 0 || t < pts[0].t) return before;
+  let lo = 0;
+  let hi = pts.length - 1;
+  while (lo < hi) {
+    const mid = (lo + hi + 1) >> 1;
+    if (pts[mid].t <= t) lo = mid; else hi = mid - 1;
+  }
+  return pts[lo].v;
+}
+
+/** @param {number} x */
+export function fmtUsd(x) {
+  if (x === null || x === undefined || Number.isNaN(x)) return 'n/a';
+  if (x === Infinity) return 'unlimited';
+  const s = x < 0 ? '−' : '';
+  const a = Math.abs(x);
+  if (a >= 1e6) return `${s}$${(a / 1e6).toFixed(2)}M`;
+  if (a >= 1e4) return `${s}$${Math.round(a).toLocaleString('en-US')}`;
+  if (a >= 100) return `${s}$${a.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+  return `${s}$${a.toFixed(2)}`;
+}
+
+/** @param {number} x fraction @param {number} [dp] */
+export function fmtPct(x, dp = 2) {
+  if (x === null || x === undefined || Number.isNaN(x)) return 'n/a';
+  return `${(x * 100).toFixed(dp)}%`;
+}
+
+/** @param {number} x */
+function fmtLtv(x) {
+  if (x === null || x === undefined || Number.isNaN(x)) return 'n/a';
+  if (x === Infinity) return '∞';
+  return x.toFixed(4);
+}
+
+// =====================================================================================================================
+// Config (params.ts makeConfig, baseline policy)
+// =====================================================================================================================
+
+/**
+ * @typedef {Object} Cfg
+ * @property {string} windowClass @property {number} M @property {number} gap @property {number} w @property {number} delayS
+ * @property {number} liqFee @property {number} rampCap @property {number} stipendUsd @property {number} liqDebtMinimum
+ * @property {number} chunkGasMult @property {'master'|'carry'} returnLeg @property {number} kFirstS @property {number} kExpS
+ * @property {number} banS
+ */
+
+/** @param {Cfg} cfg */
+function validateCfg(cfg) {
+  const bad = (m) => { throw new Error(`estimator config: ${m}`); };
+  if (!(cfg.M > 0 && cfg.M < 1)) bad(`M must be in (0,1), got ${cfg.M}`);
+  if (!(cfg.gap >= 0 && cfg.gap < cfg.M)) bad(`gap must be in [0, M), got ${cfg.gap}`);
+  if (!(cfg.w >= 0)) bad(`w must be >= 0, got ${cfg.w}`);
+  if (cfg.windowClass === 'no_delay' && cfg.w !== 0) bad('no_delay requires w = 0');
+  if (!(cfg.liqFee >= 0 && cfg.liqFee <= PARAMS.LIQ_FEE_CAP)) bad(`liqFee must be in [0, ${PARAMS.LIQ_FEE_CAP}]`);
+  if (!(cfg.rampCap >= 0 && cfg.rampCap <= 1)) bad('rampCap must be in [0,1]');
+  if (!(cfg.stipendUsd >= 0)) bad('stipendUsd must be >= 0');
+  if (!(cfg.liqDebtMinimum >= 0)) bad('liqDebtMinimum must be >= 0');
+  if (!(cfg.delayS > 0)) bad('delayS must be > 0');
+  if (!(cfg.kFirstS >= 0) || !(cfg.kExpS >= 0)) bad('keeper latencies must be >= 0');
+  if (cfg.returnLeg !== 'master' && cfg.returnLeg !== 'carry') bad(`returnLeg must be master | carry, got ${cfg.returnLeg}`);
+}
+
+/** @param {Cfg} cfg */
+function isInstantMode(cfg) { return cfg.w === 0 || cfg.windowClass === 'delayed_optin_instant'; }
+/** @param {Cfg} cfg */
+function immediateThreshold(cfg) { return isInstantMode(cfg) ? cfg.M : cfg.M * (1 + cfg.w); }
+/** @param {Cfg} cfg */
+function effectiveDebtMinimum(cfg) { return Math.max(cfg.liqDebtMinimum, cfg.chunkGasMult * cfg.stipendUsd); }
+
+// =====================================================================================================================
+// Engine math (engine.ts)
+// =====================================================================================================================
+
+/**
+ * `_getRepayQuantities` (LiquidationEngine.sol:2663-2737) at CDT = $1: D·(L − B)/(L·(1 − B)) for L < 1 (clamped to D),
+ * D for L ≥ 1; then the dMin rule (below dMin repay dMin if D − dMin ≥ dMin, else all of D).
+ * @param {number} D @param {number} L @param {number} B @param {number} dMin
+ */
+export function repayQuantities(D, L, B, dMin) {
+  if (!(D > 0)) return 0;
+  if (L >= 1) return D;
+  const gap = L > B ? L - B : 0;
+  let frac = L > 0 ? gap / L : 0;
+  frac = frac / (B < 1 ? 1 - B : 1);
+  if (frac > 1) frac = 1;
+  let rv = frac * D;
+  if (dMin !== 0 && rv < dMin) {
+    if (D < dMin) rv = D;
+    else if (D - dMin >= dMin) rv = dMin;
+    else rv = D;
+  }
+  return rv > D ? D : rv;
+}
+
+/** R_liq(D, C) with the dMin rule (spec §4.3). */
+export function rLiq(D, C, B, dMin) { return repayQuantities(D, C > 0 ? D / C : Infinity, B, dMin); }
+/** R_cure = max(0, D − M·C) (LiquidationEngine.sol:1623). */
+export function rCure(D, C, M) { return Math.max(0, D - M * C); }
+/** Keeper ramp min((L − ref)/L, cap), 0 at or below ref (LiquidationEngine.sol:1821-1830). */
+export function rampRate(L, ref, cap) {
+  if (!(L > ref)) return 0;
+  if (!Number.isFinite(L)) return cap;
+  return Math.min((L - ref) / L, cap);
+}
+
+/**
+ * Step 9 fees (LiquidationEngine._step9_feeTransfer :1781-1955) for one collateral asset.
+ * @param {number} repayTarget @param {number} C @param {number} L @param {number} ref @param {Cfg} cfg
+ * @param {number} units @param {number} px
+ */
+export function computeFees(repayTarget, C, L, ref, cfg, units, px) {
+  const base = Math.min(repayTarget, C);
+  const rr = rampRate(L, ref, cfg.rampCap);
+  let callerRate = rr;
+  if (cfg.stipendUsd !== 0 && base !== 0) callerRate += cfg.stipendUsd / base;
+  let protocolRate = cfg.liqFee;
+  let capHit = false;
+  if ((callerRate + protocolRate) * base > C && base > 0) {
+    callerRate = Math.min(PARAMS.FEE_CAP_CALLER_RATE, C / base);
+    protocolRate = 0;
+    capHit = true;
+  }
+  const holdingUsd = units * px;
+  let callerUsd = callerRate * base;
+  let protoUsd = protocolRate * base;
+  if (callerUsd >= holdingUsd) callerUsd = 0;
+  if (protoUsd >= holdingUsd) protoUsd = 0;
+  let totalUsd = callerUsd + protoUsd;
+  if (totalUsd > holdingUsd) totalUsd = holdingUsd;
+  let rampUsd;
+  let stipUsd;
+  if (callerUsd === 0) { rampUsd = 0; stipUsd = 0; }
+  else if (!capHit) { rampUsd = rr * base; stipUsd = callerUsd - rampUsd; }
+  else { stipUsd = Math.min(cfg.stipendUsd, callerUsd); rampUsd = callerUsd - stipUsd; }
+  return { baseUsd: base, rampLtv: L, rampRef: ref, rampRate: rr, keeperRampUsd: rampUsd, stipendUsd: stipUsd,
+    protocolUsd: protoUsd, feeCapHit: capHit, transmuterUsd: 0, totalUsd, units: px > 0 ? totalUsd / px : 0 };
+}
+
+// =====================================================================================================================
+// Transmuter (transmuter.ts)
+// =====================================================================================================================
+
+/**
+ * @param {'TM-unbound'|'TM-launch-1'|'TM-launch-10'|Object} spec @param {number} sigma
+ */
+function makeTransmuter(spec, sigma) {
+  const usage = PARAMS.TM_USAGE_FEE_DEPLOY;
+  if (spec === 'TM-unbound') {
+    return { scenario: spec, usageFee: usage, lpDeposited: Infinity, lpSwappedIn: 0, cdtInventory: Infinity, seniorRefillEscrow: 0, recallFeesTaken: 0 };
+  }
+  if (spec === 'TM-launch-1' || spec === 'TM-launch-10') {
+    if (!(sigma > 0)) throw new Error(`estimator: ${spec} needs P > 0`);
+    const k = spec === 'TM-launch-1' ? 1 : 10;
+    return { scenario: spec, usageFee: usage, lpDeposited: k * sigma, lpSwappedIn: 0, cdtInventory: k * sigma, seniorRefillEscrow: 0, recallFeesTaken: 0 };
+  }
+  if (spec !== null && typeof spec === 'object') {
+    const num = (v, d) => (v === undefined ? d : v);
+    return { scenario: 'custom', usageFee: num(spec.usageFee, usage), lpDeposited: num(spec.lpDepositedUsd, Infinity),
+      lpSwappedIn: num(spec.lpSwappedInUsd, 0), cdtInventory: num(spec.cdtInventoryUsd, Infinity),
+      seniorRefillEscrow: num(spec.seniorRefillEscrowUsd, 0), recallFeesTaken: 0 };
+  }
+  throw new Error(`estimator: unknown transmuter ${String(spec)}`);
+}
+
+function tmUtilization(tm) {
+  if (!(tm.lpDeposited > 0) || !Number.isFinite(tm.lpDeposited)) return 0;
+  return Math.min(1, Math.max(0, tm.lpSwappedIn / tm.lpDeposited));
+}
+/** usage_fee + (MAX_USAGE_FEE − usage_fee)·u² (Transmuter.sol:2394-2405). */
+function publicFeeRate(tm) {
+  if (PARAMS.MAX_USAGE_FEE <= tm.usageFee) return tm.usageFee;
+  const u = tmUtilization(tm);
+  return tm.usageFee + (PARAMS.MAX_USAGE_FEE - tm.usageFee) * u * u;
+}
+function probeLpRoom(tm) {
+  if (tm.lpDeposited === Infinity) return Infinity;
+  return tm.lpDeposited > tm.lpSwappedIn ? tm.lpDeposited - tm.lpSwappedIn : 0;
+}
+function executionLpRoom(tm) {
+  if (!(tm.lpDeposited > 0)) return Infinity;
+  return probeLpRoom(tm);
+}
+function instantCdt(tm) { return Math.max(0, tm.cdtInventory - tm.seniorRefillEscrow); }
+function applyTmDelta(tm, d) {
+  tm.lpSwappedIn += d.lpSwappedIn;
+  if (tm.cdtInventory !== Infinity) tm.cdtInventory += d.cdtInventory;
+  tm.recallFeesTaken += d.recallFeesTaken;
+}
+function undoTmDelta(tm, d) {
+  tm.lpSwappedIn -= d.lpSwappedIn;
+  if (tm.cdtInventory !== Infinity) tm.cdtInventory -= d.cdtInventory;
+  tm.recallFeesTaken -= d.recallFeesTaken;
+}
+const ZERO_DELTA = Object.freeze({ lpSwappedIn: 0, cdtInventory: 0, recallFeesTaken: 0 });
+
+/** Convert gathered USDC for a recall (master: public fee + LP floor + inventory; carry: fee-free, inventory only). */
+function convertForRecall(tm, leg, gathered) {
+  if (!(gathered > 0)) return { ok: false, received: 0, fee: 0, failure: null, delta: ZERO_DELTA };
+  if (leg === 'master') {
+    const fee = gathered * publicFeeRate(tm);
+    const effective = gathered - fee;
+    if (effective > executionLpRoom(tm)) return { ok: false, received: 0, fee: 0, failure: 'ExceedsUsdcLpFloor', delta: ZERO_DELTA };
+    const received = effective;
+    if (instantCdt(tm) < received) return { ok: false, received: 0, fee: 0, failure: 'InsufficientPairedBalance', delta: ZERO_DELTA };
+    const delta = { lpSwappedIn: effective, cdtInventory: -received, recallFeesTaken: fee };
+    applyTmDelta(tm, delta);
+    return { ok: true, received, fee, failure: null, delta };
+  }
+  const received = gathered;
+  if (instantCdt(tm) < received) return { ok: false, received: 0, fee: 0, failure: 'InsufficientPairedBalance', delta: ZERO_DELTA };
+  const delta = { lpSwappedIn: 0, cdtInventory: -received, recallFeesTaken: 0 };
+  applyTmDelta(tm, delta);
+  return { ok: true, received, fee: 0, failure: null, delta };
+}
+
+// =====================================================================================================================
+// CuratorVault with one DeploymentVault queue entry (curatorVault.ts, baseline policy, one owner)
+// =====================================================================================================================
+
+const ZERO_PULL = Object.freeze({ delivered: 0, fromBuffer: 0, converted: 0, transmuterFee: 0, strandedCdt: 0, reverted: false });
+
+/**
+ * The recall venue: CuratorVault (USDC) → one DeploymentVault → the external venue (spec §4.2, §6.1).
+ * `exec(block, cumulativeRequest, ctx)` and `probeFn(block, ctx)` are the venue's execution and probe views.
+ */
+class Vault {
+  constructor(o) {
+    this.id = o.id;
+    this.returnLeg = o.returnLeg;
+    this.transmuter = o.transmuter;
+    this.exec = o.exec;
+    this.probeFn = o.probeFn;
+    this.state = {
+      owners: new Map([[o.owner, { shares: o.principalUsd, principal: o.principalUsd }]]),
+      totalSupply: o.principalUsd,
+      cvIdle: o.cvUsdcIdle,
+      cvCdtBuffer: o.cvCdtBuffer,
+      entries: [{ id: o.entryId, kind: 'dv', usdcIdle: o.dvUsdcIdle, cdtBuffer: o.dvCdtBuffer, positionUsd: o.externalUsd,
+        takenBlock: -1, takenInBlockUsd: 0, takenTotalUsd: 0, strandedTotalUsd: 0 }],
+      strandedTotalUsd: 0, transmuterFeeTotalUsd: 0, deliveredTotalUsd: 0,
+    };
+    this.journal = [];
+    this.lastProbe = null;
+    this.lastPull = null;
+  }
+
+  snapshot(owner) {
+    const s = this.state;
+    const a = s.owners.get(owner);
+    return { owner, acct: a ? { shares: a.shares, principal: a.principal } : null, totalSupply: s.totalSupply, cvIdle: s.cvIdle,
+      cvCdtBuffer: s.cvCdtBuffer, entries: s.entries.map((e) => ({ ...e })), strandedTotalUsd: s.strandedTotalUsd,
+      transmuterFeeTotalUsd: s.transmuterFeeTotalUsd, deliveredTotalUsd: s.deliveredTotalUsd };
+  }
+
+  restore(b) {
+    const s = this.state;
+    const a = s.owners.get(b.owner);
+    if (a && b.acct) { a.shares = b.acct.shares; a.principal = b.acct.principal; }
+    s.totalSupply = b.totalSupply;
+    s.cvIdle = b.cvIdle;
+    s.cvCdtBuffer = b.cvCdtBuffer;
+    s.entries = b.entries.map((e) => ({ ...e }));
+    s.strandedTotalUsd = b.strandedTotalUsd;
+    s.transmuterFeeTotalUsd = b.transmuterFeeTotalUsd;
+    s.deliveredTotalUsd = b.deliveredTotalUsd;
+  }
+
+  totalAssets() {
+    const s = this.state;
+    let sum = s.cvIdle + s.cvCdtBuffer;
+    for (const e of s.entries) sum += e.usdcIdle + e.cdtBuffer + e.positionUsd;
+    return sum;
+  }
+
+  claimOf(owner) {
+    const a = this.state.owners.get(owner);
+    if (!a) return 0;
+    const sup = this.state.totalSupply;
+    return sup > 0 ? (a.shares * this.totalAssets()) / sup : 0;
+  }
+
+  ctxOf(e, block) {
+    return { entryId: e.id, takenInBlockUsd: e.takenBlock === block ? e.takenInBlockUsd : 0, takenTotalUsd: e.takenTotalUsd, positionUsd: e.positionUsd };
+  }
+
+  execVenueLiquid(e, block) {
+    if (!(e.positionUsd > 0)) return 0;
+    const ctx = this.ctxOf(e, block);
+    const cum = this.exec(block, ctx.takenInBlockUsd + e.positionUsd, ctx);
+    return clamp(cum - ctx.takenInBlockUsd, 0, e.positionUsd);
+  }
+
+  probeVenueLiquid(e, block) {
+    if (this.probeFn === null) return this.execVenueLiquid(e, block);
+    const ctx = this.ctxOf(e, block);
+    return clamp(this.probeFn(block, ctx) - ctx.takenInBlockUsd, 0, e.positionUsd);
+  }
+
+  /** DV.maxWithdraw = min(claim, idle + CDT buffer + venueLiquidSafe) (DeploymentVaultBase.sol:452-457). */
+  maxWithdraw(e, block) {
+    const venueLiquid = this.probeVenueLiquid(e, block);
+    if (e.kind === 'direct') return Math.min(e.positionUsd, venueLiquid);
+    const claim = e.usdcIdle + e.cdtBuffer + e.positionUsd;
+    const liquid = e.usdcIdle + e.cdtBuffer + venueLiquid;
+    return Math.min(claim, liquid);
+  }
+
+  /** retrievableCdt(owner) (CuratorVault.sol:1398-1404 → _liquidCdtBounded :1525-1556; carry :1642-1650). */
+  probe(block, owner) {
+    const s = this.state;
+    const acct = s.owners.get(owner);
+    const principal = acct ? acct.principal : 0;
+    this.lastProbe = null;
+    if (!(principal > 0)) return 0;
+    let depositLiquid = s.cvIdle;
+    const parts = [];
+    for (const e of s.entries) {
+      const mw = this.maxWithdraw(e, block);
+      parts.push({ id: e.id, maxWithdraw: mw, usdcIdle: e.usdcIdle, cdtBuffer: e.cdtBuffer, venueLiquidProbe: this.probeVenueLiquid(e, block),
+        venueLiquidExec: this.execVenueLiquid(e, block) });
+      depositLiquid += mw;
+    }
+    const tm = this.transmuter;
+    const room = probeLpRoom(tm);
+    const haircut = PARAMS.PROBE_HAIRCUT;
+    const convertible = Math.min(depositLiquid, room);
+    const net = Math.min(convertible * (1 - haircut), instantCdt(tm));
+    let liquid = s.cvCdtBuffer + net;
+    // carry deducts the vault's fee liabilities here (carry CuratorVault.sol:1642-1650); a synthetic rule vault owes none
+    // (curatorVault.ts SYNTHETIC_CARRY_FEE_LIABILITIES_USD = 0), so the deduction is 0.
+    if (this.returnLeg === 'carry') liquid = Math.max(0, liquid - 0);
+    const out = Math.min(principal, liquid);
+    this.lastProbe = { principal, cvIdle: s.cvIdle, cvCdtBuffer: s.cvCdtBuffer, depositLiquid, room, haircut, net, liquid, value: out, entries: parts };
+    return out;
+  }
+
+  /** repayUserDebt(owner, ask) (CuratorVault.sol:1568-1700). */
+  pull(block, owner, ask) {
+    const before = this.snapshot(owner);
+    const tmBefore = tmCounters(this.transmuter);
+    const s = this.state;
+    const acct = s.owners.get(owner);
+    const detail = { ask, claimUsd: 0, target: 0, fromBuffer: 0, gathered: 0, cvIdleUsed: 0, dvIdleUsed: 0, venueRequested: 0,
+      venuePaid: 0, venueOverAskReverted: false, stranded: 0, converted: 0, fee: 0, delivered: 0, conversionFailure: null };
+    this.lastPull = detail;
+    if (!acct || !(ask > 0)) return { ...ZERO_PULL };
+    const taPre = this.totalAssets();
+    const supply = s.totalSupply;
+    const sharesBefore = acct.shares;
+    const claim = supply > 0 ? (sharesBefore * taPre) / supply : 0;
+    const target = Math.min(ask, claim);
+    detail.claimUsd = claim;
+    detail.target = target;
+    if (!(target > 0) || !(taPre > 0)) return { ...ZERO_PULL };
+    const fromBuffer = Math.min(target, s.cvCdtBuffer);
+    detail.fromBuffer = fromBuffer;
+    let valueSpent = fromBuffer;
+    const stillNeeded = subUnitZero(target - fromBuffer);
+    let cdtFromConversion = 0;
+    let fee = 0;
+    let converted = 0;
+    let stranded = 0;
+    let tmDelta = null;
+    if (stillNeeded > 0) {
+      const cvIdle0 = s.cvIdle;
+      if (s.cvIdle < stillNeeded) stranded = this.drainQueue(block, stillNeeded - s.cvIdle, detail);
+      detail.cvIdleUsed = Math.min(stillNeeded, cvIdle0);
+      const gathered = subUnitZero(Math.min(stillNeeded, s.cvIdle));
+      detail.gathered = gathered;
+      if (gathered > 0) {
+        const res = convertForRecall(this.transmuter, this.returnLeg, gathered);
+        if (res.ok) {
+          s.cvIdle -= gathered;
+          cdtFromConversion = res.received;
+          valueSpent += gathered;
+          fee = res.fee;
+          converted = gathered;
+          tmDelta = res.delta;
+        } else if (this.returnLeg === 'master') {
+          detail.conversionFailure = res.failure;
+        } else {
+          this.restore(before);
+          detail.conversionFailure = res.failure;
+          return { ...ZERO_PULL, reverted: true };
+        }
+      }
+    }
+    detail.stranded = stranded;
+    detail.converted = converted;
+    detail.fee = fee;
+    const sent = fromBuffer + cdtFromConversion;
+    detail.delivered = sent;
+    if (!(sent > 0)) {
+      this.journal.push({ before, tmDelta, tmBefore, tmAfter: tmDelta ? tmCounters(this.transmuter) : null });
+      s.strandedTotalUsd += stranded;
+      return { ...ZERO_PULL, strandedCdt: stranded };
+    }
+    s.cvCdtBuffer -= fromBuffer;
+    let burn = taPre > 0 ? (valueSpent * supply) / taPre : sharesBefore;
+    if (burn > sharesBefore) burn = sharesBefore;
+    const principalBefore = acct.principal;
+    if (burn >= sharesBefore) acct.principal = 0;
+    else acct.principal = Math.max(0, principalBefore - (principalBefore * burn) / sharesBefore);
+    acct.shares = sharesBefore - burn;
+    s.totalSupply = supply - burn;
+    s.strandedTotalUsd += stranded;
+    s.transmuterFeeTotalUsd += fee;
+    s.deliveredTotalUsd += sent;
+    this.journal.push({ before, tmDelta, tmBefore, tmAfter: tmDelta ? tmCounters(this.transmuter) : null });
+    return { delivered: sent, fromBuffer, converted, transmuterFee: fee, strandedCdt: stranded, reverted: false };
+  }
+
+  rollback() {
+    const tm = this.transmuter;
+    for (let i = this.journal.length - 1; i >= 0; i--) {
+      const j = this.journal[i];
+      this.restore(j.before);
+      if (j.tmDelta === null) continue;
+      const now = tmCounters(tm);
+      if (j.tmAfter !== null && now.lpSwappedIn === j.tmAfter.lpSwappedIn && now.cdtInventory === j.tmAfter.cdtInventory
+        && now.recallFeesTaken === j.tmAfter.recallFeesTaken) {
+        tm.lpSwappedIn = j.tmBefore.lpSwappedIn;
+        tm.cdtInventory = j.tmBefore.cdtInventory;
+        tm.recallFeesTaken = j.tmBefore.recallFeesTaken;
+      } else {
+        undoTmDelta(tm, j.tmDelta);
+      }
+    }
+    this.journal = [];
+  }
+
+  commit() { this.journal = []; }
+
+  /** _drainQueueInto(need): DV pays idle, then its venue, then its CDT buffer (stranded, B7) (DeploymentVaultBase._payout :729-756). */
+  drainQueue(block, need, detail) {
+    const s = this.state;
+    let stranded = 0;
+    for (const e of s.entries) {
+      if (!(need > 0)) break;
+      const maxW = this.maxWithdraw(e, block);
+      const amt = subUnitZero(Math.min(need, maxW));
+      if (!(amt > 0)) continue;
+      let usdc = 0;
+      let rem = amt;
+      if (e.kind === 'dv') {
+        const fromIdle = Math.min(rem, e.usdcIdle);
+        e.usdcIdle -= fromIdle;
+        usdc += fromIdle;
+        rem -= fromIdle;
+        detail.dvIdleUsed += fromIdle;
+      }
+      rem = subUnitZero(rem);
+      if (rem > 0) {
+        const got = this.externalPay(e, block, rem, detail);
+        usdc += got;
+        rem = subUnitZero(rem - got);
+      }
+      if (rem > 0 && e.kind === 'dv') {
+        const s7 = Math.min(rem, e.cdtBuffer);
+        e.cdtBuffer -= s7;
+        e.strandedTotalUsd += s7;
+        stranded += s7;
+      }
+      s.cvIdle += usdc;
+      need = usdc >= need ? 0 : subUnitZero(need - usdc);
+    }
+    return stranded;
+  }
+
+  /** The DV's _venueWithdraw: capped at its own venue view (the probe), then all-or-nothing (DeploymentVaultAaveV3.sol:43-50). */
+  externalPay(e, block, rem, detail) {
+    if (!(e.positionUsd > 0) || !(rem > 0)) return 0;
+    const req = subUnitZero(Math.min(rem, e.positionUsd, this.probeVenueLiquid(e, block)));
+    if (!(req > 0)) return 0;
+    detail.venueRequested += req;
+    const ctx = this.ctxOf(e, block);
+    const cum = this.exec(block, ctx.takenInBlockUsd + req, ctx);
+    let got = subUnitZero(clamp(cum - ctx.takenInBlockUsd, 0, req));
+    if (got < req * (1 - 1e-12)) { if (got < req) detail.venueOverAskReverted = true; got = 0; }
+    if (got > 0) {
+      e.positionUsd -= got;
+      if (e.takenBlock !== block) { e.takenBlock = block; e.takenInBlockUsd = 0; }
+      e.takenInBlockUsd += got;
+      e.takenTotalUsd += got;
+      detail.venuePaid += got;
+    }
+    return got;
+  }
+}
+
+function tmCounters(tm) { return { lpSwappedIn: tm.lpSwappedIn, cdtInventory: tm.cdtInventory, recallFeesTaken: tm.recallFeesTaken }; }
+
+// =====================================================================================================================
+// One keeper call (engine.ts liquidateCall, baseline policy)
+// =====================================================================================================================
+
+function emptyOutcome(state, tick, cfg, dry, reason, C, D) {
+  const B = cfg.M - cfg.gap;
+  return {
+    kind: 'noop', lane: null, reverted: false, revertReason: null, noopReason: reason, dryRun: dry,
+    block: tick.block, ts: tick.ts, collateralUsdPre: C, debtPre: D, ltvPre: C > 0 ? D / C : (D > 0 ? Infinity : 0),
+    M: cfg.M, B, T: immediateThreshold(cfg), rCure: rCure(D, C, cfg.M), rLiq: C > 0 ? rLiq(D, C, B, effectiveDebtMinimum(cfg)) : 0,
+    recallTarget: 0, recallPulled: 0, E: 0, rolledBack: 0, venues: [], ltvPostRecall: C > 0 ? D / C : 0, cureMargin: 0,
+    repayTarget: null, X: 0, Xconsistent: 0, sale: null, fees: null, liqDiscountUsd: 0, badDebtUsd: 0, landingLtv: null,
+    monotone: { checked: false, passed: true, pre: C > 0 ? D / C : 0, post: null }, banned: false,
+    conversionRevertBan: false, strandedCdt: 0, transmuterFee: 0,
+    timer: { before: state.timerStartTs, after: state.timerStartTs, amnesty: false, armed: false, cleared: false },
+    collateralUnitsAfter: state.collateralUnits, debtAfter: state.debtUsd,
+  };
+}
+
+/**
+ * One permissionless `Cdp.liquidate` call. Mutates `state` and commits the venue only when the call succeeds and is not
+ * a dry run; a reverting call rolls back every pull, ban and pointer removal.
+ */
+function liquidateCall(state, tick, cfg, venues, saleModel, opts) {
+  const dry = opts !== undefined && opts.dryRun === true;
+  const px = tick.collateralPx;
+  const units0 = state.collateralUnits;
+  const D = state.debtUsd;
+  const C = units0 * (px > 0 ? px : 0);
+
+  // ---- Cdp gate (Cdp.sol:2256-2352) ----
+  if (state.closed) return emptyOutcome(state, tick, cfg, dry, 'closed', C, D);
+  if (tick.unpriceable === true || !(px > 0) || !Number.isFinite(px)) return emptyOutcome(state, tick, cfg, dry, 'unpriceable', C, D);
+  if (!(D > 0)) return emptyOutcome(state, tick, cfg, dry, 'zero_debt', C, D);
+  const L = C > 0 ? D / C : Infinity;
+  const insolvent = C === 0 ? D > 0 : L > cfg.M;
+  if (!insolvent) return emptyOutcome(state, tick, cfg, dry, 'not_liquidatable', C, D);
+
+  const out = emptyOutcome(state, tick, cfg, dry, 'not_liquidatable', C, D);
+  out.kind = 'noop';
+  out.noopReason = null;
+  const M = cfg.M;
+  const B = M - cfg.gap;
+  const dMin = effectiveDebtMinimum(cfg);
+  const instant = isInstantMode(cfg);
+  const T = immediateThreshold(cfg);
+  out.rLiq = rLiq(D, C, B, dMin);
+
+  // ---- Step 1.5: venue recall, up to the whole debt (LiquidationEngine._step1_5_venueRecall :1364-1520) ----
+  const recallTarget = D;
+  out.recallTarget = recallTarget;
+  const localBans = new Map();
+  const pointer = [...state.deployedTo];
+  const touched = [];
+  let totalRepaid = 0;
+  let strandedCommitted = 0;
+  let tmFee = 0;
+  let anyBan = false;
+  let convBan = false;
+  const ban = (id, rec, why) => {
+    const until = tick.ts + cfg.banS;
+    localBans.set(id, until);
+    rec.ban = why;
+    rec.bannedUntil = until;
+    anyBan = true;
+    const i = pointer.indexOf(id);
+    if (i >= 0) {
+      const last = pointer.length - 1;
+      if (i !== last) pointer[i] = pointer[last];
+      pointer.pop();
+      rec.pointerRemoved = true;
+    }
+  };
+  if (recallTarget > 0 && totalRepaid < recallTarget) {
+    for (const id of [...state.deployedTo]) {
+      const rec = { venueId: id, skip: null, probe: null, probeDetail: null, ask: 0, pull: null, pullDetail: null, applied: 0, ban: null,
+        bannedUntil: null, pointerRemoved: false };
+      out.venues.push(rec);
+      const bannedUntil = localBans.get(id) ?? state.bans.get(id) ?? 0;
+      if (bannedUntil > tick.ts) { rec.skip = 'banned'; continue; }
+      const venue = venues.get(id);
+      if (!venue) throw new Error(`estimator: no venue ${id}`);
+      const retrievable = venue.probe(tick.block, state.owner);
+      rec.probe = retrievable;
+      rec.probeDetail = venue.lastProbe;
+      if (retrievable === null) { ban(id, rec, 'view_revert'); continue; }
+      if (!(retrievable > 0)) { rec.skip = 'zero_retrievable'; continue; }
+      const outstanding = recallTarget - totalRepaid;
+      const send = Math.min(retrievable, outstanding);
+      if (!(send > 0)) { rec.skip = 'target_covered'; break; }
+      rec.ask = send;
+      const pull = venue.pull(tick.block, state.owner, send);
+      touched.push(venue);
+      rec.pull = pull;
+      rec.pullDetail = venue.lastPull ? { ...venue.lastPull } : null;
+      if (pull.reverted) { ban(id, rec, 'call_revert'); convBan = true; continue; }
+      strandedCommitted += pull.strandedCdt;
+      tmFee += pull.transmuterFee;
+      const delta = pull.delivered;
+      if (!(delta >= PARAMS.USDC_UNIT_USD)) { ban(id, rec, 'zero_delta'); continue; }
+      const applied = Math.min(delta, outstanding);
+      rec.applied = applied;
+      totalRepaid += applied;
+      if (totalRepaid >= recallTarget) break;
+    }
+  }
+
+  const E = totalRepaid;
+  const Dpost = D - E;
+  const Lp = C > 0 ? Dpost / C : Infinity;
+  out.recallPulled = E;
+  out.ltvPostRecall = Lp;
+  out.cureMargin = E - out.rCure;
+
+  // ---- Step 2: thresholds and timer (:1536-1763) ----
+  const above = Lp > T;
+  let hasTimer = state.timerStartTs !== null;
+  let amnesty = false;
+  if (hasTimer && tick.ts >= state.timerStartTs + 2 * cfg.delayS) { hasTimer = false; amnesty = true; }
+  const tStart = hasTimer ? state.timerStartTs : null;
+  const expired = hasTimer && tick.ts >= tStart + cfg.delayS;
+  const active = hasTimer && tick.ts < tStart + cfg.delayS;
+  out.timer.amnesty = amnesty;
+
+  const finish = (commit) => {
+    if (!commit || dry) { for (let i = touched.length - 1; i >= 0; i--) touched[i].rollback(); }
+    else { for (const v of touched) v.commit(); }
+    if (commit) {
+      out.E = E;
+      out.rolledBack = 0;
+      out.banned = anyBan;
+      out.conversionRevertBan = convBan;
+      out.strandedCdt = strandedCommitted;
+      out.transmuterFee = tmFee;
+      if (out.fees) out.fees.transmuterUsd = tmFee;
+    } else {
+      out.E = 0;
+      out.rolledBack = E;
+      out.banned = false;
+      out.conversionRevertBan = false;
+      out.strandedCdt = 0;
+      out.transmuterFee = 0;
+      out.collateralUnitsAfter = state.collateralUnits;
+      out.debtAfter = state.debtUsd;
+      out.timer.after = state.timerStartTs;
+      out.timer.armed = false;
+      out.timer.cleared = false;
+      out.landingLtv = null;
+    }
+    if (commit && !dry) {
+      for (const [k, v] of localBans) state.bans.set(k, v);
+      state.deployedTo = pointer;
+      state.collateralUnits = out.collateralUnitsAfter;
+      state.debtUsd = out.debtAfter;
+      state.timerStartTs = out.timer.after;
+      if (out.kind === 'full_close') state.closed = true;
+    }
+    return out;
+  };
+  const timerAfterClear = () => { out.timer.after = null; out.timer.cleared = state.timerStartTs !== null; };
+
+  // [STEP 2.5] recall-only cure lane (:1603-1657).
+  if (E > 0 && Dpost <= M * C * (1 + LTV_REL_EPS)) {
+    timerAfterClear();
+    out.lane = 'recall_only';
+    const tgt = repayQuantities(D, L, B, dMin);
+    const base = (tgt !== 0 && tgt < E) ? tgt : E;
+    const fees = computeFees(base, C, L, M, cfg, units0, px);
+    out.fees = fees;
+    const unitsAfter = Math.max(0, units0 - fees.units);
+    return settle(out, px, C, D, Dpost, unitsAfter, 'cure', finish);
+  }
+
+  // [STEP 4] TimerActive (:1690): a mid-window call that does not cure and leaves L′ ≤ T reverts; its recall rolls back.
+  if (active && !above && !expired) {
+    out.lane = 'TimerActive';
+    out.kind = 'timer_active';
+    out.reverted = true;
+    out.revertReason = 'TimerActive';
+    return finish(false);
+  }
+
+  // [STEP 5] classify (:1692-1703).
+  let lane;
+  if (above && hasTimer) lane = 'BrokeWindow';
+  else if (above) lane = 'Immediate';
+  else if (expired) lane = 'DelayExpired';
+  else lane = 'TimerStarted';
+  out.lane = lane;
+
+  if (lane === 'TimerStarted') {
+    if (instant) throw new Error('estimator: instant-mode TimerStarted reached (model invariant broken)');
+    out.kind = 'arm';
+    out.timer.after = tick.ts;
+    out.timer.armed = true;
+    out.timer.cleared = false;
+    out.collateralUnitsAfter = units0;
+    out.debtAfter = Dpost;
+    out.landingLtv = C > 0 ? Dpost / C : null;
+    return finish(true);
+  }
+
+  // Sale lanes: Immediate / BrokeWindow / DelayExpired (:1724-1761).
+  timerAfterClear();
+  const tgt = repayQuantities(D, Lp, B, dMin);
+  const target = tgt > 0 ? tgt : D;
+  out.repayTarget = target;
+  out.X = Math.max(0, target - E);
+  out.Xconsistent = rLiq(Dpost, C, B, dMin);
+  const ref = instant ? M : T;
+  const fees = computeFees(target, C, Lp, ref, cfg, units0, px);
+  out.fees = fees;
+  let units = Math.max(0, units0 - fees.units);
+  let realized = 0;
+  const remaining = target - E;
+  if (remaining > 0 && units > 0) {
+    const unitsToSell = Math.min(remaining / px, units);
+    const mktPx = tick.marketPx ?? px;
+    const soldMarketUsd = unitsToSell * mktPx;
+    const discount = saleModel.discount(tick.block, soldMarketUsd);
+    if (discount === null) {
+      out.kind = 'sale_revert';
+      out.reverted = true;
+      out.revertReason = 'SellWallReverted';
+      return finish(false);
+    }
+    if (!(discount >= 0 && discount < 1)) throw new Error(`estimator: sale discount ${discount} outside [0, 1)`);
+    const proceeds = soldMarketUsd * (1 - discount);
+    realized = Math.min(proceeds, remaining);
+    const soldOracleUsd = unitsToSell * px;
+    out.sale = { unitsSold: unitsToSell, soldOracleUsd, soldMarketUsd, discount, proceedsUsd: proceeds, realizedUsd: realized,
+      discountCostUsd: soldMarketUsd * discount, oracleGapUsd: soldOracleUsd - soldMarketUsd };
+    out.liqDiscountUsd = soldOracleUsd - realized;
+    units -= unitsToSell;
+  }
+  return settle(out, px, C, D, Dpost - realized, units, 'sell', finish);
+}
+
+/** Cdp STEP 4.5 full close (Cdp.sol:2428-2436) else the monotone check (Cdp.sol:2494-2499). */
+function settle(out, px, Cpre, Dpre, debtAfter, unitsAfter, kind, finish) {
+  const cvPost = unitsAfter * px;
+  if (cvPost <= PARAMS.RESIDUAL_DUST_USD) {
+    out.kind = 'full_close';
+    out.badDebtUsd = Math.max(0, debtAfter);
+    out.collateralUnitsAfter = 0;
+    out.debtAfter = 0;
+    out.landingLtv = null;
+    out.monotone = { checked: false, passed: true, pre: Dpre / Cpre, post: null };
+    return finish(true);
+  }
+  const post = debtAfter / cvPost;
+  const raises = debtAfter * Cpre > Dpre * cvPost * (1 + LTV_REL_EPS);
+  out.monotone = { checked: true, passed: !raises, pre: Dpre / Cpre, post };
+  if (raises) {
+    out.kind = 'raised_ltv_revert';
+    out.reverted = true;
+    out.revertReason = 'LiquidationRaisedLtv';
+    return finish(false);
+  }
+  out.kind = kind;
+  out.collateralUnitsAfter = unitsAfter;
+  out.debtAfter = Math.max(0, debtAfter);
+  out.landingLtv = post;
+  return finish(true);
+}
+
+// =====================================================================================================================
+// Keeper schedule (episode.ts, one position)
+// =====================================================================================================================
+
+function newEpisode(index, ts) {
+  return { index, tBreachTs: ts, tArmTs: null, tSaleTs: null, tEndTs: null, outcome: 'open', nCalls: 0, nCommitted: 0,
+    recalledUsd: 0, rolledBackUsd: 0, midWindowCalls: 0, exposedUsd: 0, exposedConsistentUsd: 0, rCureUsd: null, rLiqUsd: null,
+    cureMarginUsd: null, landingLtv: null, keeperRampUsd: 0, stipendUsd: 0, protocolFeeUsd: 0, transmuterFeeUsd: 0,
+    cdtStrandedUsd: 0, liqDiscountUsd: 0, badDebtUsd: 0 };
+}
+function commits(o) { return !o.reverted && (o.kind === 'cure' || o.kind === 'sell' || o.kind === 'full_close' || o.kind === 'arm'); }
+function paidInWindow(o) { return !o.reverted && (o.kind === 'cure' || o.kind === 'sell' || o.kind === 'full_close'); }
+
+function startCursor(pos, venueIds) {
+  return {
+    pos,
+    state: { owner: pos.owner, collateralUnits: pos.collateralUnits, debtUsd: pos.debtUsd, deployedTo: [...venueIds], timerStartTs: null,
+      bans: new Map(), closed: false },
+    breachTs: null, firstSent: false, aboveT: false, expirySentFor: null, pokeTimer: null, pokeDone: 0, current: null,
+    episodes: [], calls: [], raisedLtvs: [], unpriceable: 0, convBan: false, banned: false,
+  };
+}
+
+function stepCursor(cur, tick, cfg, venues, sale) {
+  const st = cur.state;
+  if (st.closed || !(st.debtUsd > 0)) { resetBreach(cur); return; }
+  const px = tick.collateralPx;
+  if (tick.unpriceable === true || !(px > 0) || !Number.isFinite(px)) { cur.unpriceable++; return; }
+  const C = st.collateralUnits * px;
+  const L = C > 0 ? st.debtUsd / C : Infinity;
+  const T = immediateThreshold(cfg);
+  const pokeDue = takePoke(cur, tick.ts, cfg.delayS);
+  if (!(L > cfg.M)) {
+    cur.aboveT = false;
+    if (cur.breachTs !== null && !cur.firstSent && tick.ts < cur.breachTs + cfg.kFirstS) return;
+    resetBreach(cur);
+    return;
+  }
+  if (cur.breachTs === null) { cur.breachTs = tick.ts; cur.firstSent = false; }
+  if (cur.current === null) cur.current = newEpisode(cur.episodes.length, cur.breachTs);
+  const crossedT = L > T && !cur.aboveT;
+  cur.aboveT = L > T;
+  const W = cfg.delayS;
+  const timer = st.timerStartTs;
+  const live = timer !== null && tick.ts < timer + 2 * W;
+  const sim = () => liquidateCall(st, tick, cfg, venues, sale, { dryRun: true });
+  let reason = null;
+  if (!live) {
+    if (!cur.firstSent) {
+      if (tick.ts >= cur.breachTs + cfg.kFirstS) reason = 'first';
+    } else if (commits(sim())) {
+      reason = 'retry';
+    }
+  } else if (tick.ts < timer + W) {
+    const o = sim();
+    if (paidInWindow(o)) reason = o.kind === 'cure' ? 'cure' : 'break';
+    else if (o.lane === 'TimerActive' && o.recallPulled > 0 && (pokeDue || L > T)) reason = pokeDue ? 'poke' : 'mid_window_above_T';
+    else if (crossedT) reason = 'break_attempt';
+  } else if (tick.ts >= timer + W + cfg.kExpS) {
+    if (cur.expirySentFor !== timer) reason = 'expiry';
+    else if (commits(sim())) reason = 'retry';
+  } else {
+    const o = sim();
+    if (paidInWindow(o) && o.lane !== 'DelayExpired') reason = o.kind === 'cure' ? 'cure' : 'break';
+  }
+  if (reason === null) return;
+  if (reason === 'first') cur.firstSent = true;
+  if (reason === 'expiry') cur.expirySentFor = timer;
+  const midWindow = reason === 'poke' || reason === 'mid_window_above_T';
+  const sender = midWindow ? 'borrower_or_bot' : 'keeper';
+  const out = liquidateCall(st, tick, cfg, venues, sale);
+  record(cur, tick, reason, sender, out);
+}
+
+function takePoke(cur, ts, W) {
+  const timer = cur.state.timerStartTs;
+  if (timer === null || !(ts > timer) || !(ts < timer + W)) return false;
+  if (cur.pokeTimer !== timer) { cur.pokeTimer = timer; cur.pokeDone = 0; }
+  const n = Math.floor((ts - timer) / PARAMS.K_POKE_S);
+  if (n < 1 || !(n * PARAMS.K_POKE_S < W) || n <= cur.pokeDone) return false;
+  cur.pokeDone = n;
+  return true;
+}
+
+function resetBreach(cur) {
+  cur.breachTs = null;
+  cur.firstSent = false;
+  cur.aboveT = false;
+  if (cur.current !== null && cur.current.nCalls === 0) cur.current = null;
+}
+
+function record(cur, tick, reason, sender, out) {
+  const ep = cur.current;
+  cur.calls.push({ episode: ep.index, reason, sender, outcome: out });
+  if (ep.nCalls === 0) { ep.rCureUsd = out.rCure; ep.rLiqUsd = out.rLiq; }
+  ep.nCalls++;
+  if (reason === 'poke' || reason === 'mid_window_above_T') ep.midWindowCalls++;
+  ep.cureMarginUsd = out.cureMargin;
+  if (out.rolledBack > ep.rolledBackUsd) ep.rolledBackUsd = out.rolledBack;
+  if (out.kind === 'raised_ltv_revert') cur.raisedLtvs.push(out.ltvPre);
+  if (out.reverted) return;
+  ep.nCommitted++;
+  ep.recalledUsd += out.E;
+  ep.transmuterFeeUsd += out.transmuterFee;
+  ep.cdtStrandedUsd += out.strandedCdt;
+  if (out.banned) cur.banned = true;
+  if (out.conversionRevertBan) cur.convBan = true;
+  if (out.fees) {
+    ep.keeperRampUsd += out.fees.keeperRampUsd;
+    ep.stipendUsd += out.fees.stipendUsd;
+    ep.protocolFeeUsd += out.fees.protocolUsd;
+  }
+  ep.liqDiscountUsd += out.liqDiscountUsd;
+  ep.badDebtUsd += out.badDebtUsd;
+  if (out.kind === 'arm' && ep.tArmTs === null) ep.tArmTs = tick.ts;
+  if (out.kind === 'sell' || out.kind === 'full_close') {
+    ep.exposedUsd += out.X;
+    ep.exposedConsistentUsd += out.Xconsistent;
+    if (ep.tSaleTs === null) ep.tSaleTs = tick.ts;
+    closeEpisode(cur, tick, out.kind === 'sell' ? 'sale' : 'full_close', out.landingLtv);
+  } else if (out.kind === 'cure') {
+    closeEpisode(cur, tick, 'cure', out.landingLtv);
+  }
+}
+
+function closeEpisode(cur, tick, outcome, landing) {
+  const ep = cur.current;
+  ep.outcome = outcome;
+  ep.tEndTs = tick.ts;
+  ep.landingLtv = landing;
+  cur.episodes.push(ep);
+  cur.current = null;
+  cur.breachTs = null;
+  cur.firstSent = false;
+  cur.aboveT = false;
+}
+
+/** The spec §7.1 `replays` outcome columns (episode.ts finishCursor). */
+function finishCursor(cur) {
+  if (cur.current !== null && cur.current.nCalls > 0) cur.episodes.push(cur.current);
+  cur.current = null;
+  const eps = cur.episodes;
+  const first = eps.length > 0 ? eps[0] : null;
+  const sum = (f) => eps.reduce((a, e) => a + f(e), 0);
+  const nCalls = sum((e) => e.nCalls);
+  const E = sum((e) => e.recalledUsd);
+  const X = sum((e) => e.exposedUsd);
+  const allCured = eps.length > 0 && eps.every((e) => e.outcome === 'cure');
+  let rc = null;
+  if (nCalls > 0) rc = allCured ? 1 : (E + X > 0 ? E / (E + X) : null);
+  return {
+    t_breach_ts: first ? first.tBreachTs : null,
+    t_arm_ts: first ? first.tArmTs : null,
+    t_sale_ts: first ? first.tSaleTs : null,
+    breach_to_sale_s: first && first.tSaleTs !== null ? first.tSaleTs - first.tBreachTs : null,
+    n_calls: nCalls,
+    cured: nCalls > 0 ? allCured : null,
+    cure_margin_usd: first ? first.cureMarginUsd : null,
+    r_cure_usd: first ? first.rCureUsd : null,
+    r_liq_usd: first ? first.rLiqUsd : null,
+    recalled_usd: E,
+    recall_rolled_back_usd: sum((e) => e.rolledBackUsd),
+    raised_ltv_revert: cur.raisedLtvs.length > 0,
+    conversion_revert_ban: cur.convBan,
+    landing_ltv: first ? first.landingLtv : null,
+    exposed_usd: X,
+    exposed_consistent_usd: sum((e) => e.exposedConsistentUsd),
+    rc,
+    keeper_fee_usd: sum((e) => e.keeperRampUsd),
+    stipend_usd: sum((e) => e.stipendUsd),
+    protocol_fee_usd: sum((e) => e.protocolFeeUsd),
+    transmuter_fee_usd: sum((e) => e.transmuterFeeUsd),
+    cdt_stranded_usd: sum((e) => e.cdtStrandedUsd),
+    liq_discount_usd: sum((e) => e.liqDiscountUsd),
+    bad_debt_usd: sum((e) => e.badDebtUsd),
+    venue_banned: cur.banned,
+  };
+}
+
+// =====================================================================================================================
+// Incumbents (morphoBlue.ts morphoRuleLiquidator; aaveV3.ts aaveRuleLiquidator)
+// =====================================================================================================================
+
+/** LIF = min(1.15, 1/(1 − 0.3·(1 − LLTV))) (morpho-blue Morpho.sol:365-369). */
+export function morphoLif(lltv) {
+  return Math.min(INCUMBENT_PARAMS.MORPHO_MAX_LIF, 1 / (1 - INCUMBENT_PARAMS.MORPHO_LIQUIDATION_CURSOR * (1 - lltv)));
+}
+
+/** growthFactor 'morpho_taylor' / 'aave_compounded' (venues/math.ts): 1 + x + x²/2 + x³/6, x = apr·dt/yr. */
+function growthTaylor(apr, dtS) {
+  const x = (apr * dtS) / INCUMBENT_PARAMS.SECONDS_PER_YEAR;
+  return 1 + x + (x * x) / 2 + (x * x * x) / 6;
+}
+
+function rateAtSteps(steps, ts) {
+  let best = null;
+  for (const s of steps) if (s.ts <= ts && (best === null || s.ts >= best.ts)) best = s;
+  return best === null ? null : best.apr;
+}
+
+function accrue(debt, fromTs, toTs, steps) {
+  if (steps === null || debt <= 0 || toTs <= fromTs) return debt;
+  const apr = rateAtSteps(steps, fromTs);
+  if (apr === null) throw new Error(`estimator accrual: no borrow-rate step at or before ${fromTs}`);
+  return debt * growthTaylor(apr, toTs - fromTs);
+}
+
+function sumEvents(events) {
+  const t = { repaidUsd: 0, seizedUnits: 0, seizedValueOracleUsd: 0, seizedValueMarketUsd: 0, bonusCostOracleUsd: 0, protocolFeeUsd: 0,
+    badDebtUsd: 0, borrowerLossOracleUsd: 0, borrowerLossMarketUsd: 0 };
+  for (const e of events) {
+    t.repaidUsd += e.repaidUsd;
+    t.seizedUnits += e.seizedUnits;
+    t.seizedValueOracleUsd += e.seizedValueOracleUsd;
+    t.bonusCostOracleUsd += e.bonusCostOracleUsd;
+    t.protocolFeeUsd += e.protocolFeeUsd;
+    t.badDebtUsd += e.badDebtUsd;
+    t.borrowerLossOracleUsd += e.borrowerLossOracleUsd;
+    t.seizedValueMarketUsd = t.seizedValueMarketUsd === null || e.seizedValueMarketUsd === null ? null : t.seizedValueMarketUsd + e.seizedValueMarketUsd;
+    t.borrowerLossMarketUsd = t.borrowerLossMarketUsd === null || e.borrowerLossMarketUsd === null ? null : t.borrowerLossMarketUsd + e.borrowerLossMarketUsd;
+  }
+  return t;
+}
+
+function morphoLiquidateUsd(col, debt, px, lltv, repayUsd) {
+  const lif = morphoLif(lltv);
+  const want = Math.min(repayUsd, debt);
+  const seizeWanted = (want * lif) / px;
+  if (seizeWanted < col) return { repaidUsd: want, seizedUnits: seizeWanted, badDebtUsd: 0, collateralAfter: col - seizeWanted, debtAfter: debt - want };
+  const repaid = (col * px) / lif;
+  const badDebt = Math.max(0, debt - repaid);
+  return { repaidUsd: repaid, seizedUnits: col, badDebtUsd: badDebt, collateralAfter: 0, debtAfter: 0 };
+}
+
+/**
+ * Morpho Blue rule liquidator (spec §8.2): close the whole position at the first tick with HF = C·LLTV/D < 1 (or repay
+ * `fraction` of the debt per tick), priced at the tick's oracle.
+ */
+export function morphoRule(ticks, start, cfg) {
+  const lif = morphoLif(cfg.lltv);
+  let col = start.collateralUnits;
+  let debt = start.debtUsd;
+  let interest = 0;
+  let lastTs = null;
+  const events = [];
+  for (const t of ticks) {
+    if (lastTs !== null) {
+      const d2 = accrue(debt, lastTs, t.ts, cfg.accrualSteps);
+      interest += d2 - debt;
+      debt = d2;
+    }
+    lastTs = t.ts;
+    if (debt <= 0 || col <= 0) continue;
+    const hf = debt <= 0 ? Infinity : (col * t.collateralPx * cfg.lltv) / debt;
+    if (!(hf < 1)) continue;
+    const repayUsd = cfg.fraction === null ? Infinity : cfg.fraction * debt;
+    const r = morphoLiquidateUsd(col, debt, t.collateralPx, cfg.lltv, repayUsd);
+    const seizedValueOracleUsd = r.seizedUnits * t.collateralPx;
+    const seizedValueMarketUsd = t.marketPx === null ? null : r.seizedUnits * t.marketPx;
+    events.push({ block: t.block, ts: t.ts, oraclePx: t.collateralPx, marketPx: t.marketPx, hfBefore: hf, repaidUsd: r.repaidUsd,
+      seizedUnits: r.seizedUnits, seizedValueOracleUsd, seizedValueMarketUsd, bonusCostOracleUsd: seizedValueOracleUsd - r.repaidUsd,
+      protocolFeeUsd: 0, badDebtUsd: r.badDebtUsd, borrowerLossOracleUsd: seizedValueOracleUsd - r.repaidUsd - r.badDebtUsd,
+      borrowerLossMarketUsd: seizedValueMarketUsd === null ? null : seizedValueMarketUsd - r.repaidUsd - r.badDebtUsd });
+    col = r.collateralAfter;
+    debt = r.debtAfter;
+  }
+  return { lif, events, totals: sumEvents(events), firstLiquidation: events.length ? { block: events[0].block, ts: events[0].ts } : null,
+    end: { collateralUnits: col, debtUsd: debt }, interestUsd: interest };
+}
+
+/** Aave `executeLiquidationCall` (LiquidationLogic.sol:166-460) for one collateral and one $1 debt reserve. */
+function aaveCall(col, debt, colPx, a, debtToCover) {
+  const P = INCUMBENT_PARAMS;
+  const totalDebtUsd = debt;
+  const hf = debt === 0 ? Infinity : (col * colPx * a.lt) / debt;
+  if (!(hf < 1)) return { ok: false, reason: 'HealthFactorNotBelowThreshold' };
+  if (col <= 0) return { ok: false, reason: 'CollateralCannotBeLiquidated' };
+  if (debt <= 0) return { ok: false, reason: 'SpecifiedCurrencyNotBorrowedByUser' };
+  const totalCollateralUsd = col * colPx;
+  const reserveDebtUsd = debt;
+  const reserveCollateralUsd = col * colPx;
+  let maxLiquidatable = debt;
+  let closeFactorApplied = 1;
+  if (reserveCollateralUsd >= P.AAVE_MIN_BASE_MAX_CLOSE_FACTOR_THRESHOLD_USD && reserveDebtUsd >= P.AAVE_MIN_BASE_MAX_CLOSE_FACTOR_THRESHOLD_USD
+    && hf > P.AAVE_CLOSE_FACTOR_HF_THRESHOLD) {
+    const capUsd = totalDebtUsd * P.AAVE_DEFAULT_CLOSE_FACTOR;
+    closeFactorApplied = P.AAVE_DEFAULT_CLOSE_FACTOR;
+    if (reserveDebtUsd > capUsd) maxLiquidatable = capUsd / 1;
+  }
+  let actualDebt = Math.min(debtToCover, maxLiquidatable);
+  const bonus = a.bonus;
+  const base = (1 * actualDebt) / colPx;
+  const maxCollateral = base * bonus;
+  let collateralAmount;
+  if (maxCollateral > col) {
+    collateralAmount = col;
+    actualDebt = (colPx * collateralAmount) / 1 / bonus;
+  } else {
+    collateralAmount = maxCollateral;
+  }
+  let protocolFee = 0;
+  if (a.protocolFee !== 0) {
+    const bonusCollateral = collateralAmount - collateralAmount / bonus;
+    protocolFee = bonusCollateral * a.protocolFee;
+  }
+  const toLiquidator = collateralAmount - protocolFee;
+  const consumed = toLiquidator + protocolFee;
+  if (actualDebt < debt && consumed < col) {
+    const debtLeftUsd = (debt - actualDebt) * 1;
+    const colLeftUsd = (col - consumed) * colPx;
+    if (!(debtLeftUsd >= P.AAVE_MIN_LEFTOVER_BASE_USD && colLeftUsd >= P.AAVE_MIN_LEFTOVER_BASE_USD)) return { ok: false, reason: 'MustNotLeaveDust' };
+  }
+  const hasNoCollateralLeft = consumed * colPx >= totalCollateralUsd * (1 - P.AAVE_FLOAT_REL_TOL);
+  const colAfter = Math.max(0, col - consumed);
+  let debtAfter = Math.max(0, debt - actualDebt);
+  let deficitUsd = 0;
+  if (hasNoCollateralLeft) { deficitUsd += debtAfter * 1; debtAfter = 0; }
+  return { ok: true, hf, closeFactorApplied, actualDebtToLiquidate: actualDebt, collateralToLiquidator: toLiquidator, protocolFeeUnits: protocolFee,
+    hasNoCollateralLeft, deficitUsd, colAfter, debtAfter };
+}
+
+function aaveMaxNonRevertingCover(col, debt, colPx, a) {
+  const full = aaveCall(col, debt, colPx, a, Infinity);
+  if (full.ok) return full.actualDebtToLiquidate;
+  if (full.reason !== 'MustNotLeaveDust') return null;
+  const byCollateral = (col * colPx - INCUMBENT_PARAMS.AAVE_MIN_LEFTOVER_BASE_USD) / a.bonus / 1;
+  const byDebt = debt - INCUMBENT_PARAMS.AAVE_MIN_LEFTOVER_BASE_USD / 1;
+  const cover = Math.min(byCollateral, byDebt);
+  if (!(cover > 0)) return null;
+  const r = aaveCall(col, debt, colPx, a, cover * (1 - INCUMBENT_PARAMS.AAVE_FLOAT_REL_TOL));
+  return r.ok ? r.actualDebtToLiquidate : null;
+}
+
+/**
+ * Aave rule liquidator (spec §8.2): at each tick with HF = C·LT/D < 1, up to `maxCallsPerTick` calls, each covering the
+ * largest amount under the close factor that passes the dust rule.
+ */
+export function aaveRule(ticks, start, a) {
+  let col = start.collateralUnits;
+  let debt = start.debtUsd;
+  let interest = 0;
+  let lastTs = null;
+  const events = [];
+  for (const t of ticks) {
+    if (lastTs !== null) {
+      const d2 = accrue(debt, lastTs, t.ts, a.accrualSteps);
+      interest += d2 - debt;
+      debt = d2;
+    }
+    lastTs = t.ts;
+    for (let k = 0; k < a.maxCallsPerTick; k++) {
+      if (debt <= 0 || col <= 0) break;
+      const hf = (col * t.collateralPx * a.lt) / debt;
+      if (!(hf < 1)) break;
+      const cover = aaveMaxNonRevertingCover(col, debt, t.collateralPx, a);
+      if (cover === null) break;
+      const r = aaveCall(col, debt, t.collateralPx, a, cover);
+      if (!r.ok) break;
+      const seizedUnits = r.collateralToLiquidator + r.protocolFeeUnits;
+      const seizedValueOracleUsd = seizedUnits * t.collateralPx;
+      const seizedValueMarketUsd = t.marketPx === null ? null : seizedUnits * t.marketPx;
+      events.push({ block: t.block, ts: t.ts, oraclePx: t.collateralPx, marketPx: t.marketPx, hfBefore: hf, repaidUsd: r.actualDebtToLiquidate,
+        seizedUnits, seizedValueOracleUsd, seizedValueMarketUsd, bonusCostOracleUsd: seizedValueOracleUsd - r.actualDebtToLiquidate,
+        protocolFeeUsd: r.protocolFeeUnits * t.collateralPx, badDebtUsd: r.deficitUsd, closeFactorApplied: r.closeFactorApplied,
+        borrowerLossOracleUsd: seizedValueOracleUsd - r.actualDebtToLiquidate - r.deficitUsd,
+        borrowerLossMarketUsd: seizedValueMarketUsd === null ? null : seizedValueMarketUsd - r.actualDebtToLiquidate - r.deficitUsd });
+      col = r.colAfter;
+      debt = r.debtAfter;
+    }
+  }
+  return { bonus: a.bonus, events, totals: sumEvents(events), firstLiquidation: events.length ? { block: events[0].block, ts: events[0].ts } : null,
+    end: { collateralUnits: col, debtUsd: debt }, interestUsd: interest };
+}
+
+// =====================================================================================================================
+// Input resolution
+// =====================================================================================================================
+
+/**
+ * @typedef {Object} PathPoint
+ * @property {number} t           seconds from the scenario start
+ * @property {number} pxRatio     Membrane oracle price / the start price (C is the collateral value at pxRatio = 1)
+ * @property {number} [mktRatio]  market price / oracle price at this point (the sell wall sells at the market), default 1
+ */
+/**
+ * @typedef {Object} EstimateInput
+ * @property {number} collateralUsd                C, collateral value at the start price
+ * @property {number} [debtUsd]                    D (give D or ltv)
+ * @property {number} [ltv]                        L0 = D/C
+ * @property {'no_delay'|'delayed_w04'|'delayed_w95'|'delayed_optin_instant'} [windowClass]
+ * @property {number} [M]                          the liquidation line (default: the class's headline point)
+ * @property {number} [deployedUsd]                P, the owner's principal in the CuratorVault (default D)
+ * @property {'master'|'carry'} [returnLeg]
+ * @property {{usdcIdleUsd?:number, cdtBufferUsd?:number}} [dv]  the DeploymentVault's buffer shares (USD)
+ * @property {number} [cvUsdcIdleUsd]              the CuratorVault's own idle USDC
+ * @property {Object} [venue]                      {liquidUsd} | {atBreachUsd, atExpiryUsd} | {series:[{t,usd}]}; shareOfVenue; probeExcessUsd (number or [{t,usd}])
+ * @property {'TM-unbound'|'TM-launch-1'|'TM-launch-10'|Object} [transmuter]
+ * @property {Object} price                        {dropPct, atS} | {path: PathPoint[]}; incumbentPath: [{t, pxRatio}]
+ * @property {Object} [sale]                       {discountPct} | {curve:[{usd, discountPct}]}; refuseWindows: [{fromS, toS}]
+ * @property {{kFirstS?:number, kExpS?:number}} [keeper]
+ * @property {Object} [params]                     overrides: liqFee, stipendUsd | basefeeGwei, liqDebtMinimum, rampCap, gap, w, delayS, chunkGasMult
+ * @property {{tickS?:number, horizonS?:number, anchorTs?:number}} [clock]
+ * @property {Object} [incumbent]                  {morpho: {lltv, fraction} | false, aave: {lt, bonus, protocolFee, maxCallsPerTick} | false, borrowAprPct: number | [{t, aprPct}]}
+ */
+
+/** Hard cap on the tick count of one run (a browser must not hang). */
+export const MAX_TICKS = 400_000;
+
+function sortedPoints(pts, key, where) {
+  if (!Array.isArray(pts) || pts.length === 0) throw new Error(`estimator: ${where} must be a non-empty array`);
+  const out = pts.map((p) => {
+    const t = Number(p.t);
+    const v = Number(p[key]);
+    if (!Number.isFinite(t)) throw new Error(`estimator: ${where} point with bad t ${p.t}`);
+    if (!(v >= 0) || !(v < Infinity || key === 'usd')) throw new Error(`estimator: ${where} point at t=${t} has bad ${key} ${p[key]}`);
+    return { t, v, raw: p };
+  });
+  out.sort((a, b) => a.t - b.t);
+  return out;
+}
+
+/**
+ * Resolve an input: apply every default, check ranges, build the tick clock and the venue / sale functions.
+ * @param {EstimateInput} input
+ */
+export function resolveInput(input) {
+  if (input === null || typeof input !== 'object') throw new Error('estimator: input must be an object');
+  const used = [];
+  const def = (key) => { used.push({ key, value: DEFAULTS[key].value, source: DEFAULTS[key].source }); return DEFAULTS[key].value; };
+  const C = Number(input.collateralUsd);
+  if (!(C > 0) || !Number.isFinite(C)) throw new Error('estimator: collateralUsd must be > 0');
+  let D;
+  if (input.debtUsd !== undefined) D = Number(input.debtUsd);
+  else if (input.ltv !== undefined) D = Number(input.ltv) * C;
+  else throw new Error('estimator: give debtUsd or ltv');
+  if (!(D > 0) || !Number.isFinite(D)) throw new Error('estimator: debt must be > 0');
+  const windowClass = input.windowClass ?? def('windowClass');
+  const cls = WINDOW_CLASSES[windowClass];
+  if (!cls) throw new Error(`estimator: unknown windowClass ${windowClass}`);
+  let M = input.M;
+  if (M === undefined) { M = cls.defaultM; used.push({ key: 'M', value: M, source: cls.source }); }
+  const returnLeg = input.returnLeg ?? def('returnLeg');
+  let P = input.deployedUsd;
+  if (P === undefined) { def('deployedUsd'); P = D; }
+  P = Number(P);
+  if (!(P >= 0)) throw new Error('estimator: deployedUsd must be >= 0');
+  const dvIn = input.dv ?? {};
+  if (input.dv === undefined) def('dv');
+  const dvBuf = P * (PARAMS.DV_BUFFER_BPS / 10_000);
+  const dvUsdcIdle = Number(dvIn.usdcIdleUsd ?? dvBuf * (1 - PARAMS.DV_BUFFER_CDT_SHARE));
+  const dvCdtBuffer = Number(dvIn.cdtBufferUsd ?? dvBuf * PARAMS.DV_BUFFER_CDT_SHARE);
+  let cvUsdcIdle = input.cvUsdcIdleUsd;
+  if (cvUsdcIdle === undefined) cvUsdcIdle = def('cvUsdcIdleUsd');
+  cvUsdcIdle = Number(cvUsdcIdle);
+  if (!(dvUsdcIdle >= 0) || !(dvCdtBuffer >= 0) || !(cvUsdcIdle >= 0)) throw new Error('estimator: buffers must be >= 0');
+  const externalUsd = P - cvUsdcIdle - dvUsdcIdle - dvCdtBuffer;
+  if (externalUsd < -1e-9 * Math.max(1, P)) throw new Error(`estimator: CuratorVault idle + DV idle + DV CDT buffer (${cvUsdcIdle + dvUsdcIdle + dvCdtBuffer}) exceed P (${P})`);
+
+  // ---- params ----
+  const pin = input.params ?? {};
+  let stipendUsd = pin.stipendUsd;
+  if (stipendUsd === undefined && pin.basefeeGwei !== undefined) stipendUsd = (PARAMS.STIPEND_REF_USD * Number(pin.basefeeGwei)) / PARAMS.STIPEND_REF_BASEFEE_GWEI;
+  const keeper = input.keeper ?? {};
+  let kFirstS = keeper.kFirstS;
+  if (kFirstS === undefined) kFirstS = def('kFirstS');
+  let kExpS = keeper.kExpS;
+  if (kExpS === undefined) kExpS = def('kExpS');
+  /** @type {Cfg} */
+  const cfg = {
+    windowClass, M: Number(M), gap: Number(pin.gap ?? PARAMS.BORROW_LTV_GAP), w: Number(pin.w ?? cls.w),
+    delayS: Number(pin.delayS ?? PARAMS.LIQUIDATION_DELAY_S), liqFee: Number(pin.liqFee ?? PARAMS.LIQ_FEE_DEPLOY),
+    rampCap: Number(pin.rampCap ?? PARAMS.FEE_RAMP_CAP), stipendUsd: Number(stipendUsd ?? PARAMS.STIPEND_REF_USD),
+    liqDebtMinimum: Number(pin.liqDebtMinimum ?? PARAMS.LIQ_DEBT_MINIMUM_DEPLOY), chunkGasMult: Number(pin.chunkGasMult ?? PARAMS.CHUNK_GAS_MULT),
+    returnLeg, kFirstS: Number(kFirstS), kExpS: Number(kExpS), banS: PARAMS.BAN_S_MASTER,
+  };
+  validateCfg(cfg);
+
+  // ---- price path ----
+  const price = input.price;
+  if (!price || typeof price !== 'object') throw new Error('estimator: price is required ({dropPct, atS} or {path})');
+  let path;
+  if (Array.isArray(price.path)) {
+    path = sortedPoints(price.path.map((p) => ({ t: p.t, pxRatio: p.pxRatio ?? p.px, mktRatio: p.mktRatio ?? 1 })), 'pxRatio', 'price.path');
+  } else if (price.dropPct !== undefined) {
+    const d = Number(price.dropPct);
+    if (!(d >= 0 && d < 100)) throw new Error('estimator: price.dropPct must be in [0, 100)');
+    const atS = Number(price.atS ?? 0);
+    path = sortedPoints([{ t: 0, pxRatio: 1, mktRatio: 1 }, { t: atS, pxRatio: 1 - d / 100, mktRatio: 1 }], 'pxRatio', 'price');
+  } else {
+    throw new Error('estimator: price needs dropPct or path');
+  }
+  const pxPts = path.map((p) => ({ t: p.t, v: p.v }));
+  const mktPts = path.map((p) => ({ t: p.t, v: Number(p.raw.mktRatio ?? 1) }));
+  const pxAt = (t) => stepAt(pxPts, t, pxPts[0].v);
+  const mktAt = (t) => stepAt(mktPts, t, mktPts[0].v);
+  let incPxAt = pxAt;
+  let incumbentPathGiven = false;
+  if (Array.isArray(price.incumbentPath)) {
+    const ip = sortedPoints(price.incumbentPath.map((p) => ({ t: p.t, pxRatio: p.pxRatio ?? p.px })), 'pxRatio', 'price.incumbentPath').map((p) => ({ t: p.t, v: p.v }));
+    incPxAt = (t) => stepAt(ip, t, ip[0].v);
+    incumbentPathGiven = true;
+  }
+
+  // ---- clock ----
+  const clock = input.clock ?? {};
+  let tickS = clock.tickS;
+  if (tickS === undefined) tickS = def('tickS');
+  tickS = Number(tickS);
+  if (!(tickS >= 0)) throw new Error('estimator: clock.tickS must be >= 0 (0 = the path points only)');
+  const lastT = Math.max(0, pxPts[pxPts.length - 1].t);
+  const horizonS = clock.horizonS !== undefined ? Number(clock.horizonS)
+    : (tickS > 0 ? lastT + cfg.kFirstS + 2 * cfg.delayS + cfg.kExpS + 2 * tickS : lastT);
+  if (!(horizonS >= 0)) throw new Error('estimator: clock.horizonS must be >= 0');
+  if (tickS > 0 && horizonS / tickS > MAX_TICKS) throw new Error(`estimator: ${Math.ceil(horizonS / tickS)} ticks exceed MAX_TICKS ${MAX_TICKS}; raise clock.tickS or lower clock.horizonS`);
+  const times = new Set([0]);
+  if (tickS > 0) for (let k = 1; k * tickS <= horizonS; k++) times.add(k * tickS);
+  for (const p of pxPts) if (p.t >= 0 && p.t <= horizonS) times.add(p.t);
+  const ts = [...times].sort((a, b) => a - b);
+  const ticks = ts.map((t, i) => { const px = pxAt(t); return { block: i, ts: t, collateralPx: px, marketPx: px * mktAt(t), unpriceable: false }; });
+  const incumbentTicks = ts.map((t, i) => { const px = incPxAt(t); return { block: i, ts: t, collateralPx: px, marketPx: incumbentPathGiven ? null : px * mktAt(t) }; });
+
+  // ---- breach time on the price path alone (debt flat, units = C at pxRatio 1) ----
+  let tBreach = null;
+  for (const tk of ticks) if (D / (C * tk.collateralPx) > cfg.M) { tBreach = tk.ts; break; }
+
+  // ---- venue ----
+  const vIn = input.venue;
+  let venueMode;
+  let lambdaAt;
+  let venueDesc;
+  if (vIn === undefined || vIn === null) {
+    def('venue');
+    venueMode = 'unlimited';
+    lambdaAt = () => Infinity;
+    venueDesc = 'unlimited (no venue input)';
+  } else if (Array.isArray(vIn.series)) {
+    const sp = sortedPoints(vIn.series, 'usd', 'venue.series').map((p) => ({ t: p.t, v: p.v }));
+    venueMode = 'series';
+    lambdaAt = (t) => stepAt(sp, t, sp[0].v);
+    venueDesc = `a step series of ${sp.length} points`;
+  } else if (vIn.atBreachUsd !== undefined || vIn.atExpiryUsd !== undefined) {
+    const a = Number(vIn.atBreachUsd ?? Infinity);
+    const b = Number(vIn.atExpiryUsd ?? a);
+    if (!(a >= 0) || !(b >= 0)) throw new Error('estimator: venue liquidity must be >= 0');
+    const switchT = tBreach === null ? Infinity : tBreach + cfg.kFirstS + cfg.delayS;
+    venueMode = 'two_point';
+    lambdaAt = (t) => (t < switchT ? a : b);
+    venueDesc = `${fmtUsd(a)} until t_breach + k_first + W (t = ${switchT === Infinity ? 'never' : switchT} s), then ${fmtUsd(b)}`;
+  } else {
+    const l = vIn.liquidUsd === undefined ? Infinity : Number(vIn.liquidUsd);
+    if (!(l >= 0)) throw new Error('estimator: venue.liquidUsd must be >= 0');
+    if (vIn.liquidUsd === undefined) def('venue');
+    venueMode = 'constant';
+    lambdaAt = () => l;
+    venueDesc = `constant ${fmtUsd(l)}`;
+  }
+  let share = vIn && vIn.shareOfVenue !== undefined ? Number(vIn.shareOfVenue) : def('shareOfVenue');
+  if (!(share > 0 && share <= 1)) throw new Error('estimator: venue.shareOfVenue must be in (0, 1]');
+  let excessAt;
+  const ex = vIn ? vIn.probeExcessUsd : undefined;
+  if (ex === undefined) { def('probeExcessUsd'); excessAt = () => 0; }
+  else if (Array.isArray(ex)) { const ep = sortedPoints(ex, 'usd', 'venue.probeExcessUsd').map((p) => ({ t: p.t, v: p.v })); excessAt = (t) => stepAt(ep, t, ep[0].v); }
+  else { const e = Number(ex); if (!(e >= 0)) throw new Error('estimator: venue.probeExcessUsd must be >= 0'); excessAt = () => e; }
+  const tsOf = (block) => ticks[block].ts;
+  /** Membrane's share of the venue at t: share × Λ(t). */
+  const memLambda = (t) => share * lambdaAt(t);
+
+  // ---- transmuter ----
+  let tmSpec = input.transmuter;
+  if (tmSpec === undefined) tmSpec = def('transmuter');
+
+  // ---- sale ----
+  const sIn = input.sale ?? {};
+  let discountAt;
+  let saleDesc;
+  if (Array.isArray(sIn.curve)) {
+    const cv = sIn.curve.map((p) => ({ usd: Number(p.usd), d: Number(p.discountPct) / 100 })).sort((a, b) => a.usd - b.usd);
+    for (const p of cv) if (!(p.usd >= 0) || !(p.d >= 0 && p.d < 1)) throw new Error('estimator: sale.curve needs usd >= 0 and discountPct in [0, 100)');
+    discountAt = (usd) => {
+      if (usd <= cv[0].usd) return cv[0].d;
+      for (let i = 1; i < cv.length; i++) {
+        if (usd <= cv[i].usd) {
+          const a = cv[i - 1];
+          const b = cv[i];
+          return a.d + ((b.d - a.d) * (usd - a.usd)) / (b.usd - a.usd);
+        }
+      }
+      return cv[cv.length - 1].d;
+    };
+    saleDesc = `a size curve of ${cv.length} points (${cv.map((p) => `${fmtUsd(p.usd)}: ${fmtPct(p.d)}`).join(', ')})`;
+  } else {
+    let pct = sIn.discountPct;
+    if (pct === undefined) pct = def('saleDiscountPct');
+    const d = Number(pct) / 100;
+    if (!(d >= 0 && d < 1)) throw new Error('estimator: sale.discountPct must be in [0, 100)');
+    discountAt = () => d;
+    saleDesc = `constant ${fmtPct(d)}`;
+  }
+  const refuse = Array.isArray(sIn.refuseWindows) ? sIn.refuseWindows.map((w) => ({ from: Number(w.fromS), to: Number(w.toS) })) : [];
+  const saleDiscount = (t, usd) => {
+    for (const w of refuse) if (t >= w.from && t < w.to) return null;
+    return discountAt(usd);
+  };
+
+  // ---- incumbent ----
+  const iIn = input.incumbent ?? {};
+  let morpho = null;
+  if (iIn.morpho !== false) {
+    const m = iIn.morpho ?? {};
+    let lltv = m.lltv;
+    if (lltv === undefined) lltv = def('morphoLltv');
+    morpho = { lltv: Number(lltv), fraction: m.fraction === undefined || m.fraction === null ? null : Number(m.fraction) };
+    if (!(morpho.lltv > 0 && morpho.lltv < 1)) throw new Error('estimator: incumbent.morpho.lltv must be in (0, 1)');
+  }
+  let aave = null;
+  if (iIn.aave !== false) {
+    const a = iIn.aave ?? {};
+    aave = {
+      lt: Number(a.lt ?? def('aaveLt')), bonus: Number(a.bonus ?? def('aaveBonus')), protocolFee: Number(a.protocolFee ?? def('aaveProtocolFee')),
+      maxCallsPerTick: Number(a.maxCallsPerTick ?? def('aaveCallsPerTick')),
+    };
+    if (!(aave.lt > 0 && aave.lt < 1) || !(aave.bonus >= 1) || !(aave.protocolFee >= 0 && aave.protocolFee <= 1)
+      || !(Number.isInteger(aave.maxCallsPerTick) && aave.maxCallsPerTick >= 1)) throw new Error('estimator: bad incumbent.aave parameters');
+  }
+  let accrualSteps = null;
+  let aprDesc;
+  if (Array.isArray(iIn.borrowAprPct)) {
+    const st = iIn.borrowAprPct.map((p) => ({ ts: Number(p.t), apr: Number(p.aprPct) / 100 })).sort((a, b) => a.ts - b.ts);
+    if (st[0].ts > 0) st.unshift({ ts: 0, apr: st[0].apr });
+    accrualSteps = st;
+    aprDesc = `a step series of ${st.length} points`;
+  } else {
+    let apr = iIn.borrowAprPct;
+    if (apr === undefined) apr = def('borrowAprPct');
+    apr = Number(apr);
+    if (!(apr >= 0)) throw new Error('estimator: incumbent.borrowAprPct must be >= 0');
+    accrualSteps = apr > 0 ? [{ ts: 0, apr: apr / 100 }] : null;
+    aprDesc = apr > 0 ? `constant ${apr}%/yr` : 'none';
+  }
+  if (morpho) morpho.accrualSteps = accrualSteps;
+  if (aave) aave.accrualSteps = accrualSteps;
+
+  return {
+    input, defaultsUsed: used, C, D, L0: D / C, P, windowClass, cls, cfg, returnLeg,
+    B: cfg.M - cfg.gap, T: immediateThreshold(cfg), dMin: effectiveDebtMinimum(cfg), instant: isInstantMode(cfg),
+    dv: { cvUsdcIdle, dvUsdcIdle, dvCdtBuffer, externalUsd: Math.max(0, externalUsd) },
+    venue: { mode: venueMode, desc: venueDesc, share, lambdaAt, memLambda, excessAt },
+    tmSpec, sale: { desc: saleDesc, saleDiscount, refuse }, ticks, incumbentTicks, incumbentPathGiven, tsOf, tickS, horizonS, tBreach,
+    pxAt, minPx: Math.min(...ticks.map((t) => t.collateralPx)), anchorTs: clock.anchorTs === undefined ? null : Number(clock.anchorTs),
+    incumbent: { morpho, aave, aprDesc },
+  };
+}
+
+// =====================================================================================================================
+// The Membrane run
+// =====================================================================================================================
+
+/** Venue execution view for the resolved input: min(cumulative request, max(0, share·Λ(t) − Membrane's takes in earlier blocks)). */
+function makeVenueFns(r) {
+  const exec = (block, cum, ctx) => {
+    const lam = r.venue.memLambda(r.tsOf(block));
+    const prior = ctx.takenTotalUsd - ctx.takenInBlockUsd;
+    const avail = Math.max(0, lam - prior);
+    return Math.min(cum, avail);
+  };
+  const probeFn = (block, ctx) => exec(block, ctx.takenInBlockUsd + ctx.positionUsd, ctx) + r.venue.excessAt(r.tsOf(block));
+  return { exec, probeFn };
+}
+
+export const VAULT_ID = 'cv';
+export const DV_ID = 'dv';
+export const OWNER = 'position';
+
+function runMembrane(r) {
+  const venues = new Map();
+  let vault = null;
+  if (r.P > 0) {
+    const { exec, probeFn } = makeVenueFns(r);
+    vault = new Vault({ id: VAULT_ID, returnLeg: r.returnLeg, transmuter: makeTransmuter(r.tmSpec, r.P), owner: OWNER, principalUsd: r.P,
+      cvUsdcIdle: r.dv.cvUsdcIdle, cvCdtBuffer: 0, entryId: DV_ID, dvUsdcIdle: r.dv.dvUsdcIdle, dvCdtBuffer: r.dv.dvCdtBuffer,
+      externalUsd: r.dv.externalUsd, exec, probeFn });
+    venues.set(VAULT_ID, vault);
+  }
+  const sale = { discount: (block, usd) => r.sale.saleDiscount(r.tsOf(block), usd) };
+  const cur = startCursor({ owner: OWNER, collateralUnits: r.C, debtUsd: r.D, deployedUsd: r.P }, vault ? [VAULT_ID] : []);
+  for (const tick of r.ticks) stepCursor(cur, tick, r.cfg, venues, sale);
+  const replay = finishCursor(cur);
+  const last = r.ticks[r.ticks.length - 1];
+  const st = cur.state;
+  return {
+    replay, episodes: cur.episodes, calls: cur.calls, raisedLtvRevertLtvs: cur.raisedLtvs,
+    finalState: { collateralUnits: st.collateralUnits, debtUsd: st.debtUsd, closed: st.closed, timerStartTs: st.timerStartTs, deployedTo: [...st.deployedTo],
+      collateralUsd: st.collateralUnits * last.collateralPx, ltv: st.collateralUnits * last.collateralPx > 0 ? st.debtUsd / (st.collateralUnits * last.collateralPx) : null,
+      claimUsd: vault ? vault.claimOf(OWNER) : 0, atTs: last.ts },
+    transmuter: vault ? { ...vault.transmuter } : null,
+  };
+}
+
+function runIncumbents(r) {
+  const start = { collateralUnits: r.C, debtUsd: r.D };
+  return {
+    morpho: r.incumbent.morpho ? morphoRule(r.incumbentTicks, start, r.incumbent.morpho) : null,
+    aave: r.incumbent.aave ? aaveRule(r.incumbentTicks, start, r.incumbent.aave) : null,
+  };
+}
+
+function summarize(r, run) {
+  const rp = run.replay;
+  const eps = run.episodes;
+  let outcome;
+  if (rp.n_calls === 0) outcome = r.tBreach === null ? 'no_breach' : 'no_call';
+  else if (eps.some((e) => e.outcome === 'full_close')) outcome = 'full_close';
+  else if (eps.some((e) => e.outcome === 'sale')) outcome = 'sold';
+  else if (eps.length > 0 && eps.every((e) => e.outcome === 'cure')) outcome = 'cured';
+  else if (rp.raised_ltv_revert) outcome = 'locked';
+  else if (run.finalState.timerStartTs !== null) outcome = 'armed_open';
+  else outcome = 'open';
+  const fromCollateral = rp.keeper_fee_usd + rp.stipend_usd + rp.protocol_fee_usd;
+  return {
+    outcome, breachT: rp.t_breach_ts, armT: rp.t_arm_ts, saleT: rp.t_sale_ts, breachToSaleS: rp.breach_to_sale_s, nCalls: rp.n_calls,
+    nEpisodes: eps.length, recalledUsd: rp.recalled_usd, rolledBackUsd: rp.recall_rolled_back_usd, cured: rp.cured,
+    exposedUsd: rp.exposed_usd, exposedConsistentUsd: rp.exposed_consistent_usd, rc: rp.rc,
+    fees: { keeperRampUsd: rp.keeper_fee_usd, stipendUsd: rp.stipend_usd, protocolUsd: rp.protocol_fee_usd, transmuterUsd: rp.transmuter_fee_usd,
+      fromCollateralUsd: fromCollateral, totalUsd: fromCollateral + rp.transmuter_fee_usd },
+    saleDiscountCostUsd: rp.liq_discount_usd, landingLtv: rp.landing_ltv, monotoneLock: rp.raised_ltv_revert,
+    badDebtUsd: rp.bad_debt_usd, cdtStrandedUsd: rp.cdt_stranded_usd, venueBanned: rp.venue_banned,
+    borrowerCostUsd: fromCollateral + rp.transmuter_fee_usd + rp.liq_discount_usd,
+    final: run.finalState,
+  };
+}
+
+function compactCall(c, r) {
+  const o = c.outcome;
+  const v = o.venues[0] ?? null;
+  const pd = v && v.pullDetail ? v.pullDetail : null;
+  return {
+    t: o.ts, reason: c.reason, sender: c.sender, kind: o.kind, lane: o.lane, reverted: o.reverted, revertReason: o.revertReason,
+    collateralUsd: o.collateralUsdPre, debtUsd: o.debtPre, ltv: o.ltvPre, rCureUsd: o.rCure, rLiqUsd: o.rLiq,
+    probeUsd: v ? v.probe : null, askUsd: v ? v.ask : 0, recallPulledUsd: o.recallPulled, committedRecallUsd: o.E, rolledBackUsd: o.rolledBack,
+    ltvPostRecall: o.ltvPostRecall, cureMarginUsd: o.cureMargin,
+    vault: pd ? { fromCvCdtBuffer: pd.fromBuffer, cvIdleUsed: pd.cvIdleUsed, dvIdleUsed: pd.dvIdleUsed, venueRequested: pd.venueRequested, venuePaid: pd.venuePaid,
+      venueOverAskReverted: pd.venueOverAskReverted, strandedDvCdt: pd.stranded, converted: pd.converted, transmuterFee: pd.fee, delivered: pd.delivered,
+      conversionFailure: pd.conversionFailure } : null,
+    probe: v && v.probeDetail ? v.probeDetail : null,
+    venueLiquidUsd: r.venue.memLambda(o.ts), probeExcessUsd: r.venue.excessAt(o.ts),
+    repayTargetUsd: o.repayTarget, X: o.X, Xconsistent: o.Xconsistent,
+    sale: o.sale, fees: o.fees ? { baseUsd: o.fees.baseUsd, rampLtv: o.fees.rampLtv, rampRef: o.fees.rampRef, rampRate: o.fees.rampRate,
+      keeperRampUsd: o.fees.keeperRampUsd, stipendUsd: o.fees.stipendUsd, protocolUsd: o.fees.protocolUsd, feeCapHit: o.fees.feeCapHit,
+      transmuterUsd: o.fees.transmuterUsd, fromCollateralUsd: o.fees.totalUsd } : null,
+    liqDiscountUsd: o.liqDiscountUsd, badDebtUsd: o.badDebtUsd, landingLtv: o.landingLtv, monotone: o.monotone,
+    timer: o.timer, banned: o.banned, collateralUsdAfter: o.collateralUnitsAfter * r.pxAt(o.ts),
+    debtUsdAfter: o.debtAfter,
+  };
+}
+
+/**
+ * Run the engine and the incumbents with no explanation layer. `estimate` builds on it; the cross-check test calls it.
+ * @param {EstimateInput} input
+ */
+export function simulate(input) {
+  const r = resolveInput(input);
+  const run = runMembrane(r);
+  const inc = runIncumbents(r);
+  return { resolved: r, run, incumbent: inc };
+}
+
+// =====================================================================================================================
+// Explanations: `why` steps and conclusions (claim / how / evidence / refute / scope)
+// =====================================================================================================================
+
+/** @param {number|null} t @param {number|null} anchorTs */
+export function fmtT(t, anchorTs = null) {
+  if (t === null || t === undefined) return 'n/a';
+  const sgn = t < 0 ? '−' : '';
+  const a = Math.abs(t);
+  const h = Math.floor(a / 3600);
+  const m = Math.floor((a % 3600) / 60);
+  const s = Math.round(a % 60);
+  const pad = (x) => String(x).padStart(2, '0');
+  const rel = h > 0 ? `${sgn}${h}h${pad(m)}m${pad(s)}s` : m > 0 ? `${sgn}${m}m${pad(s)}s` : `${sgn}${s}s`;
+  if (anchorTs === null || anchorTs === undefined) return `t = ${rel}`;
+  return `t = ${rel} (${new Date((anchorTs + t) * 1000).toISOString().replace('.000Z', 'Z')})`;
+}
+
+function legText(r) { return r.returnLeg === 'carry' ? CODE_BASE.carry : CODE_BASE.master; }
+
+function feeRateOf(c) {
+  const v = c.vault;
+  if (!v || !(v.converted > 0)) return null;
+  return v.transmuterFee / v.converted;
+}
+
+function lineText(r) {
+  const cls = r.windowClass === 'no_delay' ? 'no-delay class' : r.windowClass === 'delayed_optin_instant' ? 'delayed class in opt-in instant mode'
+    : `delayed class (w = ${r.cfg.w}, T = M·(1 + w) = ${fmtLtv(r.T)}, an 8 h timer of ${r.cfg.delayS} s)`;
+  return `M = ${fmtLtv(r.cfg.M)}, ${cls}, B = M − ${r.cfg.gap} = ${fmtLtv(r.B)}`;
+}
+
+function scopeText(r, extra) {
+  const parts = [
+    `Code base: ${legText(r)}`,
+    r.P > 0
+      ? `one position; the CuratorVault holds only this position's principal ${fmtUsd(r.P)} (no other depositor, lender or breached position draws on it)` +
+        (r.venue.share < 1 ? `, and other withdrawers take ${fmtPct(1 - r.venue.share, 0)} of the venue's liquidity in each block before this call` : '')
+      : 'one position with no recall venue (P = 0: the liquidation path alone)',
+    'debt is flat inside the event (the engine accrues no interest)',
+    `the sell wall clears at ${r.sale.desc} below the market price (a model, not an order book; LiqQueue bids are 0 before launch, spec §3.5)`,
+    ...(r.P > 0 ? [`the venue liquidity is ${r.venue.desc}`] : []),
+    'the event is a scenario, not a probability',
+  ];
+  if (extra) parts.push(extra);
+  return parts.join('; ') + '.';
+}
+
+function probeText(c) {
+  const p = c.probe;
+  if (!p) return c.probeUsd === null ? 'the probe reverted' : `the probe read ${fmtUsd(c.probeUsd)}`;
+  const e = p.entries[0];
+  const venue = e ? `${fmtUsd(e.venueLiquidProbe)} venue view` : '';
+  const g = e ? `${fmtUsd(e.usdcIdle)} DV idle USDC + ${fmtUsd(e.cdtBuffer)} DV CDT buffer + ${venue}` : fmtUsd(p.depositLiquid);
+  const cv = p.cvIdle > 0 ? ` + ${fmtUsd(p.cvIdle)} CuratorVault idle` : '';
+  return `the probe (retrievableCdt) read ${fmtUsd(p.value)} = min(principal ${fmtUsd(p.principal)}, ${fmtUsd(p.cvCdtBuffer)} vault CDT buffer + 0.95 × (${g}${cv}))`;
+}
+
+function vaultFlowText(c, r) {
+  const v = c.vault;
+  if (!v) return c.probeUsd === 0 ? 'the probe read $0, so the engine skipped the vault (0 retrievable: no ask, no ban; LiquidationEngine.sol:1445-1448)' : 'no venue was asked';
+  const bits = [];
+  if (v.fromCvCdtBuffer > 0) bits.push(`${fmtUsd(v.fromCvCdtBuffer)} from the vault's CDT buffer`);
+  if (v.cvIdleUsed > 0) bits.push(`${fmtUsd(v.cvIdleUsed)} vault idle USDC`);
+  bits.push(`${fmtUsd(v.dvIdleUsed)} DV idle USDC`);
+  bits.push(`${fmtUsd(v.venuePaid)} from the external venue` + (v.venueOverAskReverted ? ` (the DV asked the venue for ${fmtUsd(v.venueRequested)}, more than it could pay, so the all-or-nothing withdraw paid $0: B1)` : ''));
+  let s = `the vault gathered ${bits.join(', ')}`;
+  if (v.strandedDvCdt > 0) s += `; the DV paid ${fmtUsd(v.strandedDvCdt)} of the ask from its CDT buffer, which the USDC vault does not credit (stranded, B7)`;
+  if (v.converted > 0) {
+    s += r.returnLeg === 'master'
+      ? `; the Transmuter converted ${fmtUsd(v.converted)} at a ${fmtPct(feeRateOf(c))} fee (${fmtUsd(v.transmuterFee)}), so E = ${fmtUsd(c.committedRecallUsd || c.recallPulledUsd)}`
+      : `; the carry return leg converted ${fmtUsd(v.converted)} fee-free, so E = ${fmtUsd(c.committedRecallUsd || c.recallPulledUsd)}`;
+  }
+  if (v.conversionFailure) s += `; the conversion failed (${v.conversionFailure})`;
+  return s;
+}
+
+function feeText(f) {
+  if (!f) return 'no fee';
+  return `keeper ramp ${fmtUsd(f.keeperRampUsd)} (${fmtPct(f.rampRate)} of the ${fmtUsd(f.baseUsd)} fee base, ramp measured from ${fmtLtv(f.rampRef)}) + stipend ${fmtUsd(f.stipendUsd)} + protocol ${fmtUsd(f.protocolUsd)} = ${fmtUsd(f.fromCollateralUsd)} from collateral` + (f.feeCapHit ? ' (the fee cap fired)' : '');
+}
+
+function describeCall(c, r) {
+  const T = fmtT(c.t, r.anchorTs);
+  const who = c.sender === 'keeper' ? `keeper call (${c.reason})` : `mid-window call (${c.reason}; sent by the borrower or a bot, since no keeper is paid for it)`;
+  const head = `${T}: ${who} at L = ${fmtLtv(c.ltv)} (C ${fmtUsd(c.collateralUsd)}, D ${fmtUsd(c.debtUsd)}, R_cure ${fmtUsd(c.rCureUsd)}).`;
+  let recall;
+  if (c.askUsd > 0) recall = ` Recall: ${probeText(c)}; the engine asked ${fmtUsd(c.askUsd)} (up to the whole debt); ${vaultFlowText(c, r)}. L′ = ${fmtLtv(c.ltvPostRecall)}.`;
+  else if (c.probeUsd !== null && c.probeUsd !== undefined) recall = ` Recall: ${probeText(c)}; ${vaultFlowText(c, r)}. L′ = L.`;
+  else recall = ' No recall venue (P = 0).';
+  let tail = '';
+  switch (c.kind) {
+    case 'cure': tail = ` L′ ≤ M: the recall-only lane cures; nothing is sold; ${feeText(c.fees)}; landing LTV ${fmtLtv(c.landingLtv)}.`; break;
+    case 'arm': tail = ` L′ ≤ T = ${fmtLtv(r.T)} and no cure: the call arms the timer (nothing sold, no fee); the recall ${fmtUsd(c.committedRecallUsd)} commits.`; break;
+    case 'timer_active': tail = ` No cure and L′ ≤ T inside the window: the call reverts TimerActive and its recall ${fmtUsd(c.rolledBackUsd)} rolls back (LiquidationEngine.sol:1690; Cdp.sol:2370).`; break;
+    case 'sell': tail = ` L′ > M (${c.lane}): sale target ${fmtUsd(c.repayTargetUsd)}, X = ${fmtUsd(c.X)} sold (consistent form ${fmtUsd(c.Xconsistent)}) at ${fmtPct(c.sale ? c.sale.discount : 0)} below market (cost ${fmtUsd(c.liqDiscountUsd)}); ${feeText(c.fees)}; landing LTV ${fmtLtv(c.landingLtv)}.`; break;
+    case 'full_close': tail = ` The call sells all the collateral (sale target ${fmtUsd(c.repayTargetUsd)}); ${feeText(c.fees)}; bad debt ${fmtUsd(c.badDebtUsd)}.`; break;
+    case 'raised_ltv_revert': tail = ` The ${c.lane === 'recall_only' ? 'cure' : 'sale'} would raise D/C from ${fmtLtv(c.monotone.pre)} to ${fmtLtv(c.monotone.post)}: the call reverts LiquidationRaisedLtv (Cdp.sol:2494-2499)${c.rolledBackUsd > 0 ? ` and its recall ${fmtUsd(c.rolledBackUsd)} rolls back` : ''}.`; break;
+    case 'sale_revert': tail = ' The sell wall refused the swap (no try/catch, Cdp.sol:5321): the call reverts and its recall rolls back.'; break;
+    default: tail = ` Outcome: ${c.kind}.`;
+  }
+  return head + recall + tail;
+}
+
+function summaryOf(r, run) { return summarize(r, run); }
+
+/** Run the same input with changes; return the summary (no explanations). */
+function counterfactual(input, change) {
+  const inp = { ...input, ...change(input) };
+  const r = resolveInput(inp);
+  const run = runMembrane(r);
+  return { summary: summaryOf(r, run), calls: run.calls.map((c) => compactCall(c, r)) };
+}
+
+/** The highest sale discount at which this selling call still passes the monotone check (sale size fixed). */
+function maxDiscountPassing(c, r) {
+  if (!c.sale || !c.fees) return null;
+  const px = r.pxAt(c.t);
+  const units0 = c.collateralUsd / px;
+  const unitsAfterFees = Math.max(0, units0 - c.fees.fromCollateralUsd / px);
+  const cvPost = (unitsAfterFees - c.sale.unitsSold) * px;
+  const dpost = c.debtUsd - c.recallPulledUsd;
+  const realizedMin = dpost - (c.debtUsd * cvPost) / c.collateralUsd;
+  if (!(c.sale.soldMarketUsd > 0)) return null;
+  const d = 1 - realizedMin / c.sale.soldMarketUsd;
+  return d >= 0 && d < 1 ? d : null;
+}
+
+function cOut(id, claim, how, evidence, refute, scope) { return { id, claim, how, evidence, refute, scope }; }
+
+function buildConclusions(r, run, sum, calls, inc, cf) {
+  const out = [];
+  const M = r.cfg.M;
+  const pxBreach = r.D / (M * r.C);
+  const minPx = r.minPx;
+  const maxL = r.D / (r.C * minPx);
+  const scope = scopeText(r);
+
+  // ---- start state ----
+  if (r.L0 > r.B) {
+    out.push(cOut('start_above_B',
+      r.L0 > M ? `The position starts above its liquidation line: L0 = ${fmtLtv(r.L0)} > M = ${fmtLtv(M)}, so the first tick is a breach.`
+        : `The position starts between B and M (L0 = ${fmtLtv(r.L0)}, B = ${fmtLtv(r.B)}, M = ${fmtLtv(M)}); master lets a borrower hold it, because B is not a borrow limit.`,
+      `B = M − ${r.cfg.gap} is the restore target of a partial sale (BORROW_LTV_GAP, Constants.sol:39). It is not a borrow limit on master: increaseDebt and withdraw check D/C ≤ M (Cdp.sol:2008,1852; OQ-16), so a borrower can sit anywhere up to M and is liquidated on the first tick above it.`,
+      `Input: C ${fmtUsd(r.C)}, D ${fmtUsd(r.D)}.`,
+      'If Cdp.increaseDebt or Cdp.withdraw on master 32056e97 checked D/C ≤ B (they check D/C ≤ M at Cdp.sol:2008 and :1852), a borrower could not reach this start by borrowing or withdrawing (the borrow_limit_at_B counterfactual of spec §8.2 is that change; it is not built).',
+      scope));
+  }
+
+  // ---- breach ----
+  if (r.tBreach === null) {
+    out.push(cOut('no_breach',
+      `The position does not breach M = ${fmtLtv(M)} on this path, so no keeper call is made and nothing is recalled or sold.`,
+      `A liquidation call passes the Cdp gate only while raw D/C > M at the Membrane oracle (CdpInternal.sol:323-330; Cdp.sol:2256-2352). Debt stays ${fmtUsd(r.D)}, so L rises only when the price falls: L(t) = D / (C × pxRatio(t)).`,
+      `The lowest oracle ratio on the path is ${minPx.toFixed(6)}, so the highest LTV is ${fmtLtv(maxL)} ≤ M. The breach price is pxRatio* = D / (M × C) = ${pxBreach.toFixed(6)} (a ${fmtPct(1 - pxBreach)} fall from the start).`,
+      `A path point below pxRatio ${pxBreach.toFixed(6)}, or interest that raises D above M × C × ${minPx.toFixed(6)} = ${fmtUsd(M * r.C * minPx)}, breaches.`,
+      scope));
+  } else {
+    const firstCall = calls[0] ?? null;
+    out.push(cOut('breach',
+      `The position breaches M = ${fmtLtv(M)} at ${fmtT(r.tBreach, r.anchorTs)}` + (firstCall ? `, and the first keeper call is at ${fmtT(firstCall.t, r.anchorTs)}.` : ', but the price recovers before a keeper call (a recovered wick).'),
+      `L(t) = D / (C × pxRatio(t)) with D flat at ${fmtUsd(r.D)}. The breach is the first tick with L > M (spec §4.1). The first call is at the first tick at or after t_breach + k_first (${r.cfg.kFirstS} s) where L > M still holds; a dip back to L ≤ M at that tick clears the breach (spec §4.1; episode.ts).`,
+      `pxRatio at the breach ${r.pxAt(r.tBreach).toFixed(6)} < the breach price ${pxBreach.toFixed(6)}; L = ${fmtLtv(r.D / (r.C * r.pxAt(r.tBreach)))}. ${firstCall ? `calls[0]: L = ${fmtLtv(firstCall.ltv)}.` : ''}`,
+      `If the oracle stayed at or above pxRatio ${pxBreach.toFixed(6)} at ${fmtT(r.tBreach, r.anchorTs)}, there is no breach there.`,
+      scope));
+  }
+
+  // ---- first episode ----
+  const ep0 = run.episodes[0] ?? null;
+  if (ep0) {
+    const epCalls = calls.filter((c) => c.episode === 0);
+    const last = epCalls[epCalls.length - 1];
+    const firstC = epCalls[0];
+    const armC = epCalls.find((c) => c.kind === 'arm') ?? null;
+    const mid = epCalls.filter((c) => c.sender === 'borrower_or_bot');
+    const locks = epCalls.filter((c) => c.kind === 'raised_ltv_revert');
+    const midText = mid.length > 0
+      ? ` ${mid.length} mid-window call(s) reverted TimerActive; the largest recall they rolled back is ${fmtUsd(ep0.rolledBackUsd)}. On today's code a mid-window partial recall is rolled back; a committed partial recall is an owner-proposed change that is not built (OQ-2).`
+      : '';
+    if (ep0.outcome === 'cure') {
+      const c = last;
+      const need = c.rCureUsd;
+      const f = feeRateOf(c);
+      const zv = cf.zeroVenue ? cf.zeroVenue.summary : null;
+      const idle = c.vault ? c.vault.dvIdleUsed : 0;
+      const usdcNeed = r.returnLeg === 'master' && f !== null ? need / (1 - f) : need;
+      out.push(cOut('cure',
+        `Recall cured the position at ${fmtT(c.t, r.anchorTs)}: the vault delivered E = ${fmtUsd(c.committedRecallUsd)}, at least the cure need R_cure = ${fmtUsd(need)}, so Membrane sold $0 of collateral (X = $0). The cure still paid ${fmtUsd(c.fees ? c.fees.fromCollateralUsd : 0)} of keeper and protocol fees from collateral` +
+          (c.vault && c.vault.transmuterFee > 0 ? ` and ${fmtUsd(c.vault.transmuterFee)} of Transmuter fee` : '') + (c.landingLtv < r.L0 ? `, and it de-levered the position to LTV ${fmtLtv(c.landingLtv)} (from L0 ${fmtLtv(r.L0)}).` : `, and it left the position at LTV ${fmtLtv(c.landingLtv)}, above its start L0 ${fmtLtv(r.L0)}: the vault could deliver only ${fmtUsd(c.committedRecallUsd)}.`),
+        [
+          `1) Step 1.5 asks the CuratorVault for up to the whole debt, not for R_cure: ask = min(probe, D) (LiquidationEngine.sol:1314-1320, :1451-1454); here ${probeText(c)} (CuratorVault.sol:1398-1404, :1525-1556; a DV's maxWithdraw counts its CDT buffer, DeploymentVaultBase.sol:452-457), so the ask was ${fmtUsd(c.askUsd)}.`,
+          `2) repayUserDebt fills the ask from the vault's CDT buffer, then its idle USDC, then the DV (idle first, then the venue, then the DV's CDT buffer) (CuratorVault.sol:1568-1700; DeploymentVaultBase._payout :729-756): ${vaultFlowText(c, r)}.`,
+          `3) L′ = (D − E)/C = ${fmtLtv(c.ltvPostRecall)} ≤ M = ${fmtLtv(M)}, so the recall-only lane commits the recall, clears any timer and seizes nothing else (LiquidationEngine.sol:1603-1657).`,
+          `4) The lane still pays the keeper and the protocol from collateral on the fee base min(R_liq at the pre-recall LTV, E) (LiquidationEngine.sol:1645-1656; ramp :1821-1835, measured from M): ${feeText(c.fees)}.`,
+          c.landingLtv < r.L0
+            ? `5) Recall pulls up to the whole debt, so a cured position is de-levered, not restored: landing LTV ${fmtLtv(c.landingLtv)} against L0 ${fmtLtv(r.L0)}.`
+            : `5) Recall asked for up to the whole debt but the vault delivered only ${fmtUsd(c.committedRecallUsd)}, so the position lands at ${fmtLtv(c.landingLtv)}, ${fmtPct(1 - c.landingLtv / M)} of price below a new breach of M.`,
+        ].join(' '),
+        `calls[${calls.indexOf(c)}]: C ${fmtUsd(c.collateralUsd)}, D ${fmtUsd(c.debtUsd)}, L ${fmtLtv(c.ltv)}, R_cure ${fmtUsd(need)}, probe ${fmtUsd(c.probeUsd)}, ask ${fmtUsd(c.askUsd)}, E ${fmtUsd(c.committedRecallUsd)}, cure margin ${fmtUsd(c.cureMarginUsd)}; venue liquidity for Membrane at the call ${fmtUsd(c.venueLiquidUsd)}.` + midText,
+        `If the vault had delivered less than ${fmtUsd(need)} at this call, it would not cure` + (r.returnLeg === 'master' && f !== null ? ` (on master: less than ${fmtUsd(usdcNeed)} of USDC gathered before the ${fmtPct(f)} Transmuter fee)` : '') +
+          `: ${r.instant ? 'the no-delay call would sell instead' : `the delayed call would arm the timer (L′ ≤ T = ${fmtLtv(r.T)}) or sell at once (L′ > T)`}. The DV paid its idle USDC first: ${fmtUsd(idle)} here, ` +
+          (idle >= usdcNeed ? `${(idle / usdcNeed).toFixed(1)}× the USDC the cure needed` : `short of the ${fmtUsd(usdcNeed)} the cure needed`) +
+          (zv ? `. Counterfactual run with the external venue at $0 (same buffers, same path): ${zv.outcome === 'cured'
+            ? `it still cures (E ${fmtUsd(zv.recalledUsd)}, landing LTV ${fmtLtv(zv.landingLtv)}), so the cure does not need the external venue; the venue decides only how far the recall de-levers the position and how large the fees are`
+            : `${zv.outcome}: X = ${fmtUsd(zv.exposedUsd)} sold, fees ${fmtUsd(zv.fees.fromCollateralUsd)}, so the cure needed the external venue`}.` : '.'),
+        scope));
+    } else if (ep0.outcome === 'sale' || ep0.outcome === 'full_close') {
+      const c = epCalls.find((k) => k.kind === 'sell' || k.kind === 'full_close');
+      const dStar = maxDiscountPassing(c, r);
+      const via = r.instant ? 'in the no-delay class, which sells in the call that finds no cure'
+        : c.lane === 'Immediate' ? `because L′ > T = ${fmtLtv(r.T)}, so the delayed class sells at once (Immediate)`
+          : c.lane === 'DelayExpired' ? `at the expiry call; the first call armed the timer at ${fmtT(armC ? armC.t : null, r.anchorTs)}`
+            : c.lane === 'BrokeWindow' ? `because L′ broke above T = ${fmtLtv(r.T)} inside the window armed at ${fmtT(armC ? armC.t : null, r.anchorTs)}` : c.lane;
+      const lockText = locks.length > 0 ? ` Before this sale, ${locks.length} call(s) reverted LiquidationRaisedLtv (the monotone check, Cdp.sol:2494-2499).` : '';
+      out.push(cOut(ep0.outcome === 'sale' ? 'sale' : 'full_close',
+        (ep0.outcome === 'sale'
+          ? `Recall did not reach the cure need, so Membrane sold collateral at ${fmtT(c.t, r.anchorTs)} (${via}): X = ${fmtUsd(c.X)} of debt repaid by selling collateral (consistent form ${fmtUsd(c.Xconsistent)}), with recall E = ${fmtUsd(c.committedRecallUsd)}, fees ${fmtUsd(c.fees ? c.fees.fromCollateralUsd : 0)} from collateral and a sale discount cost of ${fmtUsd(c.liqDiscountUsd)}.`
+          : `Membrane sold all the collateral at ${fmtT(c.t, r.anchorTs)} (a full close; ${via}): X = ${fmtUsd(c.X)}, recall E = ${fmtUsd(c.committedRecallUsd)}, fees ${fmtUsd(c.fees ? c.fees.fromCollateralUsd : 0)}, bad debt ${fmtUsd(c.badDebtUsd)}.`),
+        [
+          `1) ${c.probeUsd !== null && c.probeUsd !== undefined ? `Recall asked for up to the whole debt (LiquidationEngine.sol:1314-1320); ${probeText(c)}; ${vaultFlowText(c, r)}.` : 'No recall venue (P = 0): E = 0.'}`,
+          `2) L′ = (D − E)/C = ${fmtLtv(c.ltvPostRecall)} > M = ${fmtLtv(M)}: E < R_cure = ${fmtUsd(c.rCureUsd)}, so there is no cure lane (LiquidationEngine.sol:1603-1657). ${r.instant ? 'The no-delay class (instant mode) sells in the first call.' : c.lane === 'Immediate' ? `L′ > T = ${fmtLtv(r.T)}, so the delayed class sells at once (Immediate, :1692-1703).` : c.lane === 'DelayExpired' ? `The timer expired (t ≥ t_arm + W = ${fmtT((armC ? armC.t : 0) + r.cfg.delayS, r.anchorTs)}) and the expiry call sells (DelayExpired, :1590-1596).` : `L′ rose above T = ${fmtLtv(r.T)} inside the window: the call breaks the window and sells (BrokeWindow).`}`,
+          ep0.outcome === 'sale'
+            ? `3) The sale target keeps the pre-recall debt in the code form: target = D·(L′ − B)/(L′·(1 − B)) = ${fmtUsd(c.repayTargetUsd)} with B = ${fmtLtv(r.B)} (LiquidationEngine.sol:1758-1761, :2663-2737; then the ${fmtUsd(r.dMin)} minimum), and X = target − E (spec §4.3). B is the sale's restore target, not a borrow limit on master (OQ-16).`
+            : `3) At L′ ≥ 1 (or when fees and the sale exhaust the collateral) the target is the whole debt (LiquidationEngine.sol:2673-2690); fees leave first (:1922-1928); the sale takes what is left (:2275); collateral at or below $1 closes the position and the residual debt is bad debt (Cdp.sol:2428-2436).`,
+          `4) Fees on min(target, C): ${feeText(c.fees)} (LiquidationEngine.sol:1781-1955; ramp measured from ${r.instant ? 'M in instant mode' : 'T in delayed mode, so 0 after expiry inside the band'}).`,
+          `5) The sell wall sold at ${fmtPct(c.sale ? c.sale.discount : 0)} below the market price (spec §3.5); post-call D/C ${fmtLtv(c.monotone.post)} ≤ pre-call ${fmtLtv(c.monotone.pre)}, so the monotone check passes (Cdp.sol:2474-2500)${c.kind === 'full_close' ? ' (a full close skips it)' : ''}.`,
+        ].join(' '),
+        `calls[${calls.indexOf(c)}]: C ${fmtUsd(c.collateralUsd)}, D ${fmtUsd(c.debtUsd)}, L ${fmtLtv(c.ltv)}, R_cure ${fmtUsd(c.rCureUsd)}, E ${fmtUsd(c.committedRecallUsd)}, L′ ${fmtLtv(c.ltvPostRecall)}, target ${fmtUsd(c.repayTargetUsd)}, X ${fmtUsd(c.X)}, landing LTV ${fmtLtv(c.landingLtv)}; venue liquidity for Membrane at the call ${fmtUsd(c.venueLiquidUsd)}.` + midText + lockText,
+        `If E had reached R_cure = ${fmtUsd(c.rCureUsd)} at this call (${fmtUsd(Math.max(0, c.rCureUsd - c.recallPulledUsd))} more recall), it would cure and sell $0: X is a step function of E (spec §4.3).` +
+          (dStar !== null ? ` If the sale discount were above ${fmtPct(dStar)} (the same sale size), post-call D/C would exceed pre-call D/C and the call would revert LiquidationRaisedLtv.` : '') +
+          (cf.noRecall && r.P > 0 ? ` Counterfactual with no recall (P = 0): ${cf.noRecall.summary.outcome}, X = ${fmtUsd(cf.noRecall.summary.exposedUsd)}.` : ''),
+        scope));
+    } else {
+      // open at the horizon: armed, locked, or refused
+      if (locks.length > 0) {
+        const c = locks[0];
+        const f = c.fees;
+        const ff = cf.feeFree ? cf.feeFree.summary : null;
+        const bound = c.X > 0 ? (1 + c.recallPulledUsd / c.X) / c.ltv - 1 : 1 / c.ltv - 1;
+        const disc = c.sale ? c.sale.discount : 0;
+        const stipShare = f && f.baseUsd > 0 ? f.stipendUsd / f.baseUsd : 0;
+        out.push(cOut('monotone_lock',
+          `Every sale attempt reverted LiquidationRaisedLtv (${locks.length} call(s)), so Membrane sold nothing and the position stayed above M at the horizon ${fmtT(r.horizonS, r.anchorTs)}: X = $0, fees $0, and the debt is still ${fmtUsd(run.finalState.debtUsd)}.`,
+          `A call that raises D/C reverts and its recall rolls back with it (Cdp.sol:2474-2500, owner-ruled 2026-09-17). The sale takes fees and a discount from collateral for each dollar of debt it repays; that raises D/C when the haircut per repaid dollar exceeds (1 + E/X)/L − 1 (spec §3.2). The keeper ramp grows with L, so with E = 0 the ramp and liqFee alone reach the bound at L = (1 + ref)/(2 + liqFee) = ${fmtLtv((1 + (r.instant ? M : r.T)) / (2 + r.cfg.liqFee))} (ref = ${r.instant ? 'M' : 'T'}); above it no partial sale commits until L ≥ 1, where the seize-all close skips the check (OQ-12).`,
+          `calls[${calls.indexOf(c)}] at ${fmtT(c.t, r.anchorTs)}: L ${fmtLtv(c.ltv)}, E ${fmtUsd(c.recallPulledUsd)}, sale target ${fmtUsd(c.repayTargetUsd)}; haircut per repaid dollar = ramp ${fmtPct(f ? f.rampRate : 0)} + liqFee ${fmtPct(r.cfg.liqFee)} + stipend ${fmtPct(stipShare, 3)} + discount ${fmtPct(disc)} against a bound of ${fmtPct(bound)}; D/C would go from ${fmtLtv(c.monotone.pre)} to ${fmtLtv(c.monotone.post)}.`,
+          `Negative control: the same run with liqFee, stipend and keeper ramp set to 0 ${ff ? (ff.monotoneLock && ff.exposedUsd === 0 ? 'still locks, so the fees are not what trips the check (this conclusion would be refuted)' : `sells X = ${fmtUsd(ff.exposedUsd)} (outcome ${ff.outcome}), so the fee legs are what trips the check`) : 'was not run'}. A price path that takes L to 1 or above inside the horizon lets the seize-all close sell.`,
+          scopeText(r, 'the monotone check exists on master only; the Carry branch has none (B18), and a carry line runs master\'s check')));
+      } else if (armC) {
+        const fl = run.finalState.ltv;
+        const recovered = fl !== null && fl <= M;
+        out.push(cOut('armed_open',
+          recovered
+            ? `The first call armed the ${r.cfg.delayS / 3600} h timer at ${fmtT(armC.t, r.anchorTs)}, and the price recovered to L = ${fmtLtv(fl)} ≤ M before a sale, so nothing is sold (X = $0); the recall of ${fmtUsd(armC.committedRecallUsd)} at the arming call stays committed.`
+            : `The first call armed the ${r.cfg.delayS / 3600} h timer at ${fmtT(armC.t, r.anchorTs)} and the episode is still open at the horizon ${fmtT(r.horizonS, r.anchorTs)}: nothing is sold yet (X = $0).`,
+          `A delayed-class first call that does not cure and leaves L′ ≤ T arms the timer; its recall commits; nothing is seized (LiquidationEngine.sol:1111-1131, :1695-1723). Liquidation opens at t_arm + W (spec §3.2).` +
+            (recovered ? ' A call needs L > M to pass the Cdp gate; at L ≤ M a call only clears the timer and pays no one (Cdp.sol:2330-2343), so no keeper sends one.' : '') + midText,
+          `calls[${calls.indexOf(armC)}]: L ${fmtLtv(armC.ltv)}, E ${fmtUsd(armC.committedRecallUsd)}, L′ ${fmtLtv(armC.ltvPostRecall)} ≤ T ${fmtLtv(r.T)}.`,
+          (() => {
+            const tExp = armC.t + r.cfg.delayS + r.cfg.kExpS;
+            const fs = run.finalState;
+            const lExp = fs.collateralUnits > 0 ? fs.debtUsd / (fs.collateralUnits * r.pxAt(tExp)) : null;
+            const head = tExp <= r.horizonS && lExp !== null
+              ? `If L had stayed above M at the expiry time ${fmtT(tExp, r.anchorTs)} (it was ${fmtLtv(lExp)}), the expiry call would sell there (DelayExpired).`
+              : `The expiry time ${fmtT(tExp, r.anchorTs)} is past the horizon: a longer clock.horizonS shows the expiry call.`;
+            return `${head} If the recall at the first call had reached R_cure = ${fmtUsd(armC.rCureUsd)}, it would cure at once and no timer is armed.`;
+          })(),
+          scope));
+      } else {
+        out.push(cOut('open', `The episode is still open at the horizon (${calls.length} call(s); last outcome ${last ? last.kind : 'n/a'}).`,
+          'See the call list: no call cured or sold.', last ? describeCall(last, r) : 'no call', 'A longer horizon or a different path may close it.', scope));
+      }
+    }
+    if (run.episodes.length > 1) {
+      const rest = run.episodes.slice(1);
+      const tally = {};
+      for (const e of rest) tally[e.outcome] = (tally[e.outcome] ?? 0) + 1;
+      out.push(cOut('later_episodes',
+        `The position breached again after the first episode ended: ${rest.length} more episode(s) (${Object.entries(tally).map(([k, v]) => `${v} ${k}`).join(', ')}).`,
+        'After an episode ends, the fees have left the collateral and the vault has burned the owner\'s claim for the value it delivered (CuratorVault.repayUserDebt STEP 3, :1610-1687); if L > M again at a later tick, a new episode starts with the same rules (spec §4.1 "Repeat breaches"). A cure that delivers about R_cure can land above M once its fee leaves collateral, so the next tick re-breaches.',
+        `episodes[1..]: first at ${fmtT(rest[0].tBreachTs, r.anchorTs)}; totals over all episodes: E ${fmtUsd(sum.recalledUsd)}, X ${fmtUsd(sum.exposedUsd)}, fees ${fmtUsd(sum.fees.fromCollateralUsd)}.`,
+        'A run whose first episode lands at or below M and whose price does not fall further would show one episode.',
+        scope));
+    }
+  }
+
+  // ---- RC and what recall replaced ----
+  if (sum.nCalls > 0 && r.P > 0) {
+    const nr = cf.noRecall ? cf.noRecall.summary : null;
+    out.push(cOut('recall_coverage',
+      `Recall coverage RC = E/(E + X) = ${sum.rc === null ? 'n/a' : sum.rc.toFixed(4)}: recall wrote off ${fmtUsd(sum.recalledUsd)} of debt and sales repaid ${fmtUsd(sum.exposedUsd)} (exposed slice, code form); fees ${fmtUsd(sum.fees.fromCollateralUsd)} from collateral` + (sum.fees.transmuterUsd > 0 ? ` plus ${fmtUsd(sum.fees.transmuterUsd)} Transmuter fee` : '') + '.',
+      'RC is the share of the liquidation repayment funded by recall over the run (spec §4.3); it is 1 when every episode cures, even though a cure still pays fees from collateral. The engine asks for up to the whole debt at the breach, so E can exceed the cure need many times over; RC measures who repaid the debt, not what the borrower lost.',
+      `Over ${sum.nCalls} call(s): E ${fmtUsd(sum.recalledUsd)}, X ${fmtUsd(sum.exposedUsd)}, rolled back ${fmtUsd(sum.rolledBackUsd)}, stranded DV CDT ${fmtUsd(sum.cdtStrandedUsd)}.` +
+        (nr ? ` The same run with no recall (P = 0): ${nr.outcome}, X = ${fmtUsd(nr.exposedUsd)}, fees ${fmtUsd(nr.fees.fromCollateralUsd)}, sale discount ${fmtUsd(nr.saleDiscountCostUsd)}, bad debt ${fmtUsd(nr.badDebtUsd)}.` : ''),
+      nr ? `If recall did not displace a sale, the no-recall run would sell the same X; it sells ${fmtUsd(nr.exposedUsd)} against ${fmtUsd(sum.exposedUsd)} with recall.` : 'Re-run with deployedUsd: 0 and compare X.',
+      scopeText(r, 'recall de-levers rather than restores: it pulls up to the whole debt, so the borrower\'s deployed principal leaves the venue and stops earning')));
+  }
+
+  // ---- return leg ----
+  if (sum.nCalls > 0 && r.P > 0 && cf.otherLeg) {
+    const o = cf.otherLeg.summary;
+    const master = r.returnLeg === 'master' ? sum : o;
+    const carry = r.returnLeg === 'master' ? o : sum;
+    out.push(cOut('return_leg',
+      `On this run the master return leg pays ${fmtUsd(master.fees.transmuterUsd)} of Transmuter fee on the recall conversion; the carry line pays ${fmtUsd(carry.fees.transmuterUsd)} there (outcomes: master ${master.outcome}, carry ${carry.outcome}).`,
+      'master 32056e97 converts recalled USDC through the public transmute at usage_fee + (5% − usage_fee)·u², 1% at u = 0 (Transmuter.sol:2394-2405; CuratorVault.sol:1641). The carry line (master 32056e97 liquidation with the Carry 236cdf97 return leg; not one system on any branch yet) converts fee-free (carry Transmuter.sol:2286-2322). On both, the probe still haircuts 5% (B15), and each DV pays the public fee when it pre-converts half its buffer (rebalanceBuffer, DeploymentVaultBase.sol:711), a cost to the DV\'s depositors that this run does not charge. Neither code base has a DEX return leg (spec §3.3).',
+      `master: E ${fmtUsd(master.recalledUsd)}, Transmuter fee ${fmtUsd(master.fees.transmuterUsd)}; carry: E ${fmtUsd(carry.recalledUsd)}, Transmuter fee ${fmtUsd(carry.fees.transmuterUsd)}.`,
+      'A carry run with a Transmuter fee above $0 on the recall conversion would refute the carry side.',
+      scope));
+  }
+
+  // ---- incumbents ----
+  const incT = r.incumbentPathGiven ? 'the incumbent oracle path given in price.incumbentPath' : 'the same oracle path';
+  if (inc.morpho) {
+    const m = inc.morpho;
+    const lltv = r.incumbent.morpho.lltv;
+    const pxLiq = r.D / (r.C * lltv);
+    const scopeM = `A rule liquidator (spec §8.2): it takes every liquidatable tick at once (no gas, MEV or partial strategy), on ${incT}; debt accrues at ${r.incumbent.aprDesc}; the event is a scenario, not a probability.`;
+    if (m.events.length === 0) {
+      out.push(cOut('incumbent_morpho', `Morpho Blue at LLTV ${lltv} would not liquidate this position on this path.`,
+        'Morpho liquidates when HF = C × LLTV / D < 1 (Morpho.sol:527-539).',
+        `The lowest HF on the path is ${(Math.min(...r.incumbentTicks.map((t) => (r.C * t.collateralPx * lltv) / r.D))).toFixed(4)} (debt held at ${fmtUsd(r.D)}${m.interestUsd > 0 ? ` plus ${fmtUsd(m.interestUsd)} interest` : ''}).`,
+        `An oracle ratio below ${pxLiq.toFixed(6)} would make HF < 1.`, scopeM));
+    } else {
+      const e = m.events[0];
+      const startNote = r.L0 >= lltv ? ` This position starts at or above the Morpho line (L0 ${fmtLtv(r.L0)} ≥ LLTV ${lltv}), so a Morpho borrower could not hold it: this compares the same LTV, not the same distance to each line (the dataset's same_buffer map, spec §11 step 3, compares the distance).` : '';
+      out.push(cOut('incumbent_morpho',
+        `Morpho Blue at LLTV ${lltv} would liquidate ${m.events.length === 1 && m.end.debtUsd === 0 ? 'the whole position' : `${m.events.length} time(s)`} from ${fmtT(e.ts, r.anchorTs)}: it repays ${fmtUsd(m.totals.repaidUsd)} by seizing ${fmtUsd(m.totals.seizedValueOracleUsd)} of collateral, so the borrower loses ${fmtUsd(m.totals.borrowerLossOracleUsd)} to the liquidation incentive (LIF ${m.lif.toFixed(6)}); bad debt ${fmtUsd(m.totals.badDebtUsd)}.`,
+        `HF = C × LLTV / D (Morpho.sol:527-539). The rule closes the whole position at the first tick with HF < 1 (${r.incumbent.morpho.fraction === null ? 'full close' : `repaying ${r.incumbent.morpho.fraction} of the debt per tick`}); the liquidator seizes repaid × LIF / price, LIF = min(1.15, 1/(0.3·LLTV + 0.7)) (Morpho.sol:365-369); if the collateral cannot cover that, it seizes all and the rest is bad debt (:390-403).`,
+        `First liquidation at ${fmtT(e.ts, r.anchorTs)}: HF ${e.hfBefore.toFixed(6)}, oracle ratio ${e.oraclePx.toFixed(6)}, repaid ${fmtUsd(e.repaidUsd)}, seized ${fmtUsd(e.seizedValueOracleUsd)}.` + startNote,
+        `If the oracle ratio stayed at or above ${pxLiq.toFixed(6)} (HF ≥ 1), nothing is liquidated. Observed liquidators can act later or repay less than the rule (on EV-4 the observed logs repaid 99.2% of the rule amount on USDC, 50.7% on USDT; data/RESULTS.md).`,
+        scopeM));
+    }
+  }
+  if (inc.aave) {
+    const a = inc.aave;
+    const A = r.incumbent.aave;
+    const pxLiq = r.D / (r.C * A.lt);
+    const scopeA = `A rule liquidator (spec §8.2): ${A.maxCallsPerTick} liquidation call(s) per tick while HF < 1, each the largest amount the close factor and the dust rule allow, on ${incT}; debt accrues at ${r.incumbent.aprDesc}; the event is a scenario, not a probability.`;
+    if (a.events.length === 0) {
+      out.push(cOut('incumbent_aave', `Aave v3 at LT ${A.lt} would not liquidate this position on this path.`,
+        'Aave liquidates when HF = C × LT / D < 1 (aave-v3-origin@8305565ae3 ValidationLogic.sol:32; GenericLogic.sol:135-164).',
+        `The lowest HF on the path is ${(Math.min(...r.incumbentTicks.map((t) => (r.C * t.collateralPx * A.lt) / r.D))).toFixed(4)}${a.interestUsd > 0 ? ` (before ${fmtUsd(a.interestUsd)} of interest)` : ''}.`,
+        `An oracle ratio below ${pxLiq.toFixed(6)} would make HF < 1.`, scopeA));
+    } else {
+      const e = a.events[0];
+      const startNote = r.L0 >= A.lt ? ` This position starts at or above the Aave line (L0 ${fmtLtv(r.L0)} ≥ LT ${A.lt}), so an Aave borrower could not hold it: this compares the same LTV, not the same distance to each line.` : '';
+      out.push(cOut('incumbent_aave',
+        `Aave v3 at LT ${A.lt} (bonus ${A.bonus}) would liquidate ${a.events.length} time(s) from ${fmtT(e.ts, r.anchorTs)}: it repays ${fmtUsd(a.totals.repaidUsd)} by seizing ${fmtUsd(a.totals.seizedValueOracleUsd)} of collateral, so the borrower loses ${fmtUsd(a.totals.borrowerLossOracleUsd)} to the bonus (of which ${fmtUsd(a.totals.protocolFeeUsd)} goes to the Aave treasury); bad debt ${fmtUsd(a.totals.badDebtUsd)}; debt left ${fmtUsd(a.end.debtUsd)}.`,
+        `HF = C × LT / D. A call may repay 50% of the debt while HF > 0.95 and both sides hold ≥ $2,000, else 100% (LiquidationLogic.sol:259-278); it seizes repaid × bonus / price (:583-625), takes the protocol fee out of the bonus, and must leave ≥ $1,000 of debt and collateral or close fully (:303-325).`,
+        `First call at ${fmtT(e.ts, r.anchorTs)}: HF ${e.hfBefore.toFixed(6)}, close factor ${e.closeFactorApplied}, repaid ${fmtUsd(e.repaidUsd)}, seized ${fmtUsd(e.seizedValueOracleUsd)}.` + startNote,
+        `If the oracle ratio stayed at or above ${pxLiq.toFixed(6)} (HF ≥ 1), nothing is liquidated. More calls per tick (incumbent.aave.maxCallsPerTick) liquidate faster.`,
+        scopeA));
+    }
+  }
+
+  // ---- borrower cost side by side ----
+  {
+    const parts = [`Membrane (${legText(r)}): ${fmtUsd(sum.borrowerCostUsd)} = keeper ramp ${fmtUsd(sum.fees.keeperRampUsd)} + stipend ${fmtUsd(sum.fees.stipendUsd)} + protocol ${fmtUsd(sum.fees.protocolUsd)} + Transmuter ${fmtUsd(sum.fees.transmuterUsd)} + sale discount ${fmtUsd(sum.saleDiscountCostUsd)}; X = ${fmtUsd(sum.exposedUsd)} sold; bad debt ${fmtUsd(sum.badDebtUsd)}`];
+    if (inc.morpho) parts.push(inc.morpho.events.length ? `Morpho: ${fmtUsd(inc.morpho.totals.borrowerLossOracleUsd)} incentive on ${fmtUsd(inc.morpho.totals.repaidUsd)} repaid` : 'Morpho: no liquidation, $0');
+    if (inc.aave) parts.push(inc.aave.events.length ? `Aave: ${fmtUsd(inc.aave.totals.borrowerLossOracleUsd)} bonus on ${fmtUsd(inc.aave.totals.repaidUsd)} repaid` : 'Aave: no liquidation, $0');
+    out.push(cOut('borrower_cost',
+      `Borrower cost of the liquidation path on this run, in dollars: ${parts.join('; ')}.`,
+      'Membrane charges the keeper ramp, the stipend and liqFee on each committing call from collateral (LiquidationEngine.sol:1781-1955), the Transmuter fee on the recall conversion on master (Transmuter.sol:2394-2405), and the sale discount on X. The incumbents charge their incentive on what they repay (Morpho LIF, Aave bonus). Collateral sold to repay debt is not itself a loss: the debt falls by the same amount.',
+      'membrane.summary.fees, membrane.summary.saleDiscountCostUsd, incumbent.*.totals.borrowerLossOracleUsd (at the oracle price).',
+      'A replay whose fees differ from these legs (for example a sale lane with no liqFee) would refute the Membrane side; an observed incumbent liquidation can cost less than the rule (partial or late).',
+      scopeText(r, 'interest, venue yield and the forgone carry after a recall unwinds P are not in these numbers (SALR, spec §4.5, is not computed here); covered debt on master accrues 0% (MR-CODE), which is not Membrane\'s borrow cost')));
+  }
+  return out;
+}
+
+function buildWhy(r, run, sum, calls, inc) {
+  const steps = [];
+  steps.push(`Start: C ${fmtUsd(r.C)}, D ${fmtUsd(r.D)}, L0 ${fmtLtv(r.L0)}. Membrane line on ${legText(r)}: ${lineText(r)}. Deployed P ${fmtUsd(r.P)} in a CuratorVault (idle ${fmtUsd(r.dv.cvUsdcIdle)}) → its DeploymentVault (idle USDC ${fmtUsd(r.dv.dvUsdcIdle)}, CDT buffer ${fmtUsd(r.dv.dvCdtBuffer)}) → the external venue (${fmtUsd(r.dv.externalUsd)} deposited; liquidity ${r.venue.desc}).`);
+  if (r.tBreach === null) steps.push(`No breach: the lowest oracle ratio ${r.minPx.toFixed(6)} keeps L at or below M (breach ratio ${(r.D / (r.cfg.M * r.C)).toFixed(6)}).`);
+  else steps.push(`${fmtT(r.tBreach, r.anchorTs)}: the oracle ratio ${r.pxAt(r.tBreach).toFixed(6)} puts L at ${fmtLtv(r.D / (r.C * r.pxAt(r.tBreach)))} > M: breach.`);
+  const show = calls.length <= 12 ? calls.map((c, i) => [i, c]) : [...calls.slice(0, 6).map((c, i) => [i, c]), null, ...calls.slice(-4).map((c, i) => [calls.length - 4 + i, c])];
+  for (const x of show) {
+    if (x === null) {
+      const mid = calls.slice(6, -4);
+      const tally = {};
+      for (const c of mid) tally[c.kind] = (tally[c.kind] ?? 0) + 1;
+      steps.push(`… ${mid.length} more calls (${Object.entries(tally).map(([k, v]) => `${v} ${k}`).join(', ')}) …`);
+    } else steps.push(describeCall(x[1], r));
+  }
+  const f = run.finalState;
+  const claimText = !(r.P > 0) ? '' : Math.abs(r.P - f.claimUsd) <= 1e-9 * r.P ? `; the owner's vault claim is unchanged at ${fmtUsd(r.P)}` : `; the owner's vault claim fell from ${fmtUsd(r.P)} to ${fmtUsd(f.claimUsd)}: ${fmtUsd(sum.recalledUsd)} of debt written off + ${fmtUsd(sum.fees.transmuterUsd)} Transmuter fee + ${fmtUsd(sum.cdtStrandedUsd)} of DV CDT stranded (B7: a loss to the vault's depositors, here only the owner)`;
+  steps.push(`End (${fmtT(f.atTs, r.anchorTs)}): collateral ${fmtUsd(f.collateralUsd)}, debt ${fmtUsd(f.debtUsd)}, LTV ${f.ltv === null ? 'n/a' : fmtLtv(f.ltv)}${f.closed ? ' (closed)' : ''}${claimText}. Totals: E ${fmtUsd(sum.recalledUsd)}, X ${fmtUsd(sum.exposedUsd)}, RC ${sum.rc === null ? 'n/a' : sum.rc.toFixed(4)}, fees from collateral ${fmtUsd(sum.fees.fromCollateralUsd)}, Transmuter fee ${fmtUsd(sum.fees.transmuterUsd)}, bad debt ${fmtUsd(sum.badDebtUsd)}.`);
+  if (inc.morpho) {
+    const m = inc.morpho;
+    steps.push(m.events.length ? `Morpho Blue (LLTV ${r.incumbent.morpho.lltv}): first liquidation ${fmtT(m.events[0].ts, r.anchorTs)}, repaid ${fmtUsd(m.totals.repaidUsd)}, incentive ${fmtUsd(m.totals.borrowerLossOracleUsd)}, bad debt ${fmtUsd(m.totals.badDebtUsd)}.` : `Morpho Blue (LLTV ${r.incumbent.morpho.lltv}): no liquidation.`);
+  }
+  if (inc.aave) {
+    const a = inc.aave;
+    steps.push(a.events.length ? `Aave v3 (LT ${r.incumbent.aave.lt}, bonus ${r.incumbent.aave.bonus}): ${a.events.length} call(s) from ${fmtT(a.events[0].ts, r.anchorTs)}, repaid ${fmtUsd(a.totals.repaidUsd)}, bonus ${fmtUsd(a.totals.borrowerLossOracleUsd)}, bad debt ${fmtUsd(a.totals.badDebtUsd)}.` : `Aave v3 (LT ${r.incumbent.aave.lt}): no liquidation.`);
+  }
+  return steps;
+}
+
+/** The §14 claim constraints a reader of any estimate must keep (spec §14; data/RESULTS.md "Claim constraints"). */
+export const CLAIM_CONSTRAINTS = Object.freeze([
+  'Name the code base: a master line is master 32056e97; a carry line is master 32056e97 liquidation with the Carry 236cdf97 return leg, bonds and rates (not one system on any branch yet).',
+  'Give the exposed slice X and the fees in dollars beside any headline; a cure still pays the keeper and protocol fee from collateral.',
+  'Never say the spread cannot go negative; no bond pays a borrower\'s negative spread, on either code base.',
+  'On today\'s code a mid-window partial recall is rolled back (TimerActive); a committed partial recall is not built (OQ-2).',
+  'B = M − 3pp (93% at M = 96%) is the sale\'s restore target, not a borrow limit (OQ-16).',
+  'There is no DEX return leg on either code base (spec §3.3).',
+  'Events are scenarios, not probabilities.',
+  'Recall de-levers rather than restores: it pulls up to the whole debt at the breach.',
+  'The venue chain is CuratorVault → DeploymentVault → external venue.',
+]);
+
+/**
+ * Estimate one position under one scenario. See the file header and estimator/README.md.
+ * @param {EstimateInput} input
+ * @param {{counterfactuals?: boolean}} [options]
+ */
+export function estimate(input, options = {}) {
+  const r = resolveInput(input);
+  const run = runMembrane(r);
+  const inc = runIncumbents(r);
+  const sum = summarize(r, run);
+  const calls = run.calls.map((c) => ({ episode: c.episode, ...compactCall(c, r) }));
+  const cf = {};
+  if (options.counterfactuals !== false) {
+    if (r.P > 0 && sum.nCalls > 0) {
+      cf.noRecall = counterfactual(input, () => ({ deployedUsd: 0 }));
+      cf.zeroVenue = counterfactual(input, (i) => ({ venue: { ...(i.venue ?? {}), liquidUsd: 0, series: undefined, atBreachUsd: undefined, atExpiryUsd: undefined, probeExcessUsd: 0 } }));
+      cf.otherLeg = counterfactual(input, () => ({ returnLeg: r.returnLeg === 'master' ? 'carry' : 'master' }));
+    }
+    if (sum.monotoneLock) cf.feeFree = counterfactual(input, (i) => ({ params: { ...(i.params ?? {}), liqFee: 0, stipendUsd: 0, rampCap: 0, basefeeGwei: undefined } }));
+  }
+  const conclusions = buildConclusions(r, run, sum, calls, inc, cf);
+  const why = buildWhy(r, run, sum, calls, inc);
+  const lockBandRef = r.instant ? r.cfg.M : r.T;
+  return {
+    estimatorVersion: ESTIMATOR_VERSION,
+    codeBase: legText(r),
+    input: {
+      collateralUsd: r.C, debtUsd: r.D, ltv0: r.L0, deployedUsd: r.P, windowClass: r.windowClass, M: r.cfg.M, B: r.B, T: r.T, w: r.cfg.w,
+      returnLeg: r.returnLeg, startsAboveB: r.L0 > r.B, startsAboveM: r.L0 > r.cfg.M,
+      lockBandLtv: (1 + lockBandRef) / (2 + r.cfg.liqFee), dMinUsd: r.dMin,
+      vault: { cvUsdcIdleUsd: r.dv.cvUsdcIdle, dvUsdcIdleUsd: r.dv.dvUsdcIdle, dvCdtBufferUsd: r.dv.dvCdtBuffer, externalUsd: r.dv.externalUsd },
+      venue: r.venue.desc, shareOfVenue: r.venue.share, transmuter: typeof r.tmSpec === 'string' ? r.tmSpec : 'custom', sale: r.sale.desc,
+      keeper: { kFirstS: r.cfg.kFirstS, kExpS: r.cfg.kExpS }, params: { liqFee: r.cfg.liqFee, stipendUsd: r.cfg.stipendUsd, liqDebtMinimum: r.cfg.liqDebtMinimum,
+        rampCap: r.cfg.rampCap, gap: r.cfg.gap, delayS: r.cfg.delayS, chunkGasMult: r.cfg.chunkGasMult },
+      clock: { tickS: r.tickS, horizonS: r.horizonS, ticks: r.ticks.length, anchorTs: r.anchorTs },
+      incumbent: { morpho: r.incumbent.morpho ? { lltv: r.incumbent.morpho.lltv, lif: morphoLif(r.incumbent.morpho.lltv), fraction: r.incumbent.morpho.fraction } : null,
+        aave: r.incumbent.aave ? { lt: r.incumbent.aave.lt, bonus: r.incumbent.aave.bonus, protocolFee: r.incumbent.aave.protocolFee, maxCallsPerTick: r.incumbent.aave.maxCallsPerTick } : null,
+        borrowApr: r.incumbent.aprDesc },
+    },
+    defaultsUsed: r.defaultsUsed,
+    membrane: { summary: sum, replay: run.replay, calls, episodes: run.episodes.map((e) => ({ ...e })) },
+    incumbent: {
+      morpho: inc.morpho ? { lif: inc.morpho.lif, liquidated: inc.morpho.events.length > 0, firstT: inc.morpho.firstLiquidation ? inc.morpho.firstLiquidation.ts : null,
+        totals: inc.morpho.totals, end: inc.morpho.end, interestUsd: inc.morpho.interestUsd, events: inc.morpho.events } : null,
+      aave: inc.aave ? { bonus: inc.aave.bonus, liquidated: inc.aave.events.length > 0, firstT: inc.aave.firstLiquidation ? inc.aave.firstLiquidation.ts : null,
+        totals: inc.aave.totals, end: inc.aave.end, interestUsd: inc.aave.interestUsd, events: inc.aave.events } : null,
+    },
+    counterfactuals: Object.fromEntries(Object.entries(cf).map(([k, v]) => [k, v.summary])),
+    why,
+    conclusions,
+    claimConstraints: CLAIM_CONSTRAINTS,
+  };
+}
+
+/** Estimator release; bump when an output field or a rule changes. */
+export const ESTIMATOR_VERSION = '1.0.0';
+
+/**
+ * Merge a preset's input with a caller's position and overrides (nested objects merge one level deep).
+ * @param {{input: Object}} preset @param {Object} input
+ */
+export function withPreset(preset, input) {
+  const base = preset && preset.input ? preset.input : {};
+  const out = { ...base };
+  for (const [k, v] of Object.entries(input ?? {})) {
+    if (v !== null && typeof v === 'object' && !Array.isArray(v) && base[k] !== null && typeof base[k] === 'object' && !Array.isArray(base[k])) out[k] = { ...base[k], ...v };
+    else out[k] = v;
+  }
+  return out;
+}
+
+/**
+ * Resolve a parsed presets.json: every {"$series": name} becomes the shared array it names. Returns the presets list.
+ * Browser: `resolvePresets(await (await fetch('presets.json')).json())`. Node: `resolvePresets(JSON.parse(readFileSync(path, 'utf8')))`.
+ * @param {{series: Object<string, Array>, presets: Array}} file
+ */
+export function resolvePresets(file) {
+  if (!file || !Array.isArray(file.presets)) throw new Error('resolvePresets: not a presets file');
+  const series = file.series ?? {};
+  const walk = (v) => {
+    if (Array.isArray(v)) return v.map(walk);
+    if (v !== null && typeof v === 'object') {
+      if (typeof v.$series === 'string' && Object.keys(v).length === 1) {
+        const s = series[v.$series];
+        if (!Array.isArray(s)) throw new Error(`resolvePresets: unknown series ${v.$series}`);
+        return s.map(walk);
+      }
+      const o = {};
+      for (const [k, x] of Object.entries(v)) o[k] = walk(x);
+      return o;
+    }
+    return v;
+  };
+  return file.presets.map(walk);
+}

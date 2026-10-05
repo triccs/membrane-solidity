@@ -1036,8 +1036,11 @@ export function rawCensusCompatHypothesisRow(r: Gate1RawRow, ts: number, opts: G
   };
 }
 
-/** One census row at tier = raw through an engine, as a CensusRunRow (runCensusRows' shape, raw inputs). */
-export function rawCensusRunRow(r: Gate1RawRow, prices: Oct10Prices, engineFn: CensusEngine): CensusRunRow {
+/**
+ * One census row at tier = raw through an engine, as a CensusRunRow (runCensusRows' shape, raw inputs). Only the key and
+ * the port's row are read, so src/replay/e1.ts also calls it on rawCensus.ts rows without a gate 1 run (--no-gate1).
+ */
+export function rawCensusRunRow(r: Pick<Gate1RawRow, 'key' | 'ours'>, prices: Oct10Prices, engineFn: CensusEngine): CensusRunRow {
   const input = toEngineInput(buildCensusInput(r.ours, prices));
   const census = censusCompatRun(input);
   const engine = engineFn(input);

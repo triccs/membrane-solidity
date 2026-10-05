@@ -1,6 +1,6 @@
 {
   "dataset": "Recall Coverage Dataset",
-  "release": "0.2.1",
+  "release": "0.2.2",
   "spec": "docs/RESEARCH-RECALL-COVERAGE-DATASET.md",
   "build_ts": 1791144000,
   "build_ts_source": "argument",
@@ -61,7 +61,7 @@
         "repo": "github.com/The-Membrane/membrane-app (branch evm-migration)",
         "commit": "28c674d10b80f9e3350782fa013a44890a7184e1",
         "licence": "owner's repo; no licence file at the pinned commit",
-        "used_for": "E1 oct10 census and minute grid (gate 1 at both tiers, mechanism correction); its build-evidence.ts is vendored (calibration/vendor/buildEvidence.ts) for the tier = raw re-run"
+        "used_for": "E1 oct10 census: evidence.json (the cohort and its order, the parity check of every census_compat replay row, gate 1 at tier = committed) and its minute grid prices-1m.json (every E1 census replay); its build-evidence.ts is vendored (calibration/vendor/buildEvidence.ts) for the tier = raw re-run"
       },
       "wamia": {
         "repo": "github.com/HediKharouf0/Wamia",
@@ -99,7 +99,7 @@
           }
         ],
         "provenance": "inputs/oct10/PROVENANCE.md",
-        "used_for": "gate 1 at tier = raw (aave_liquidations_enriched.csv, chainlink_rounds.csv: the files membrane-app's census read); the E1 Morpho per-event rows (morpho_liquidations.csv); all three cross-checked against data/chain/e1 (validations.oct10_crosscheck). Raw addresses stay in these inputs; the tables carry salted hashes only"
+        "used_for": "the EV-1 census replays and positions (E1_REPLAY_INPUT_TIER = raw) and gate 1 at tier = raw (aave_liquidations_enriched.csv, chainlink_rounds.csv: the files membrane-app's census read); the E1 Morpho per-event rows (morpho_liquidations.csv); all three cross-checked against data/chain/e1 (validations.oct10_crosscheck). Raw addresses stay in these inputs; the tables carry salted hashes only"
       }
     }
   },
@@ -912,14 +912,14 @@
       "files": [
         {
           "path": "positions.csv",
-          "bytes": 797869,
-          "sha256": "e1076a69fff9015f0672e1b4ea480722737dd7af56ce2c836657e86b58aeec02",
+          "bytes": 819195,
+          "sha256": "476ba3326236fe23538c98a53c3ceaf033ecb5dae33230af4a4a34e4aa228393",
           "gzip": false
         },
         {
           "path": "positions.jsonl",
-          "bytes": 1400149,
-          "sha256": "516ff1173a5a03e765a5d7060357b42021d93dd1d23e4b200f02bb010fa93e3a",
+          "bytes": 1421475,
+          "sha256": "5a30e5ffc6a417906366432b50989fa5dd2359246d05b5a1556cf165da6f7561",
           "gzip": false
         }
       ],
@@ -947,8 +947,8 @@
       "files": [
         {
           "path": "replays.csv.gz",
-          "bytes": 27618283,
-          "sha256": "7a717c28fd2b193b1d5c69dc887af4c8a0c12d9aa534a62e2a4ef872d9a4f8b2",
+          "bytes": 27628594,
+          "sha256": "f03345da5ef1033704e2ffb52f619c3792e8f05ad2f59efc7389f67362e30e07",
           "gzip": true
         }
       ],
@@ -1027,7 +1027,7 @@
         {
           "path": "hypotheses.csv.gz",
           "bytes": 5894044,
-          "sha256": "27c970197fd558b6b1f4847a4fcb80d26b398faccc6e4fe89acbc499462efcfc",
+          "sha256": "3852361c3488d30b19eaf603648cc2b9ad26f8bc78676606da760da7b110569d",
           "gzip": true
         }
       ],
@@ -1047,9 +1047,9 @@
   },
   "proxy_counts": {
     "replays": {
-      "none": 604136,
+      "none": 604133,
       "bound_worst": 324850,
-      "bound_best": 61236
+      "bound_best": 61239
     },
     "oracle_paths": {
       "none": 38986,
@@ -1398,9 +1398,9 @@
     {
       "id": "e1_replay_input_tier",
       "side": "label",
-      "value": "committed: the EV-1 census replays and positions are built on the evidence.json rebuild (rounded inputs); gate 1 is written at tier = committed and tier = raw (the owner's raw pull, inputs/oct10), and the tier = raw spec rows in hypotheses carry the mechanism correction on the raw inputs",
+      "value": "raw: the EV-1 census replays and positions are built on the owner's raw pull (inputs/oct10/aave_liquidations_enriched.csv + chainlink_rounds.csv) through the census input-stage port, unrounded; every census_compat replay row equals evidence.json (counts and sale minute exactly, USD to the published cent; MANIFEST validations.e1_census_parity). The committed rebuild (evidence.json's rounded fields) is kept only for the tier = committed gate 1 hypotheses rows",
       "appliesTo": "every EV-1 census replay and position",
-      "source": "e1.ts E1_REPLAY_INPUT_TIER; calibration/gate1Raw.ts"
+      "source": "e1.ts E1_REPLAY_INPUT_TIER, e1RawRunRows; calibration/rawCensus.ts, gate1Raw.ts"
     },
     {
       "id": "e1m_source",
@@ -1462,8 +1462,8 @@
       "id": "gate1_raw_inputs",
       "side": "label",
       "value": "the owner's raw pull, inputs/oct10/aave_liquidations_enriched.csv (3111 rows, sha256 6c103a21d839…), inputs/oct10/chainlink_rounds.csv (343 rows, sha256 a87b9f193ce0…), verified against inputs/oct10/PROVENANCE.md; read by membrane-app's build-evidence.ts @ 28c674d1 (vendored, paths and imports adapted)",
-      "appliesTo": "gate 1 tier = raw hypotheses rows (MANIFEST validations.gate1_raw)",
-      "source": "calibration/gate1Raw.ts, rawCensus.ts, vendor/buildEvidence.ts; sources/oct10.ts"
+      "appliesTo": "every EV-1 census replay and position (E1_REPLAY_INPUT_TIER = raw, through the census input-stage port calibration/rawCensus.ts) and the gate 1 tier = raw hypotheses rows (MANIFEST validations.gate1_raw)",
+      "source": "replay/e1.ts e1RawRunRows; calibration/gate1Raw.ts, rawCensus.ts, vendor/buildEvidence.ts; sources/oct10.ts"
     },
     {
       "id": "provenance_slot_estimated",
@@ -2126,15 +2126,281 @@
     },
     "e1_mechanism_correction": {
       "rows": 2350,
-      "includedRows": 1749,
+      "includedRows": 1751,
       "publishedIncludedRows": 1751,
-      "excludedFlagFlips": 2,
-      "censusClosedUsd": 54161136.76,
-      "engineClosedUsd": 28643122.91,
-      "deltaClosedUsd": -25518013.85,
-      "rowsClosedChanged": 266,
-      "rowsFirstSaleMoved": 1230,
-      "rowsSoldOnlyByOne": 71
+      "excludedFlagFlips": 0,
+      "censusClosedUsd": 54161184.99,
+      "engineClosedUsd": 28643162.85,
+      "deltaClosedUsd": -25518022.15,
+      "rowsClosedChanged": 268,
+      "rowsFirstSaleMoved": 1231,
+      "rowsSoldOnlyByOne": 70
+    },
+    "e1_census_parity": {
+      "rows": 2350,
+      "includedRows": 1751,
+      "publishedIncludedRows": 1751,
+      "excludedFlagFlips": 0,
+      "rowsEqual": 2350,
+      "includedRowsEqual": 1751,
+      "mismatches": {
+        "sales": 0,
+        "closedAtIndex": 0,
+        "outcome": 0,
+        "breaches": 0,
+        "excluded": 0,
+        "membraneClosedUsd": 0,
+        "membraneOneRepayUsd": 0
+      },
+      "centsSumUsd": 54161185.13,
+      "publishedHeadlineUsd": 54161185.13,
+      "unroundedSumUsd": 54161184.994868,
+      "maxCentDistanceUsd": 0.004995931554731214
+    },
+    "e1_correction_buckets": {
+      "includedRows": 1751,
+      "censusClosedUsd": 54161184.99,
+      "specClosedUsd": 28643162.85,
+      "deltaUsd": -25518022.15,
+      "specFeesUsd": 1106449.8,
+      "specBadDebtUsd": 307582.49,
+      "buckets": [
+        {
+          "bucket": "monotone_lock",
+          "rows": 22,
+          "censusClosedUsd": 26438397.57,
+          "specClosedUsd": 0,
+          "deltaUsd": -26438397.57,
+          "specFeesUsd": 0,
+          "specBadDebtUsd": 0
+        },
+        {
+          "bucket": "timer_open_at_grid_end",
+          "rows": 48,
+          "censusClosedUsd": 3370.47,
+          "specClosedUsd": 0,
+          "deltaUsd": -3370.47,
+          "specFeesUsd": 0,
+          "specBadDebtUsd": 0
+        },
+        {
+          "bucket": "fee_first_bad_debt",
+          "rows": 145,
+          "censusClosedUsd": 1116902.85,
+          "specClosedUsd": 890548.37,
+          "deltaUsd": -226354.48,
+          "specFeesUsd": 233443.33,
+          "specBadDebtUsd": 307582.49
+        },
+        {
+          "bucket": "extra_sales",
+          "rows": 40,
+          "censusClosedUsd": 4123868.63,
+          "specClosedUsd": 5256008.74,
+          "deltaUsd": 1132140.11,
+          "specFeesUsd": 436253,
+          "specBadDebtUsd": 0
+        },
+        {
+          "bucket": "equal",
+          "rows": 1481,
+          "censusClosedUsd": 21783886.25,
+          "specClosedUsd": 21783886.25,
+          "deltaUsd": 0,
+          "specFeesUsd": 421013.4,
+          "specBadDebtUsd": 0
+        },
+        {
+          "bucket": "other",
+          "rows": 15,
+          "censusClosedUsd": 694759.21,
+          "specClosedUsd": 712719.48,
+          "deltaUsd": 17960.27,
+          "specFeesUsd": 15740.08,
+          "specBadDebtUsd": 0
+        }
+      ],
+      "lock": {
+        "feeFreeSellRows": 22,
+        "feeFreeCensusAmountRows": 12,
+        "feeFreeClosedUsd": 26429067.2,
+        "censusSoldAtT0Rows": 22,
+        "noDelayRows": 0,
+        "rows": 22,
+        "flatPathRows": 20,
+        "ltv0Min": 0.834465454218942,
+        "ltv0Max": 0.9393141858784854,
+        "lineMin": 0.49000000000000005,
+        "lineMax": 0.7681750709530238,
+        "haircutAboveBoundRows": 22,
+        "largest": {
+          "key": "mainnet:a557bb7df33bbb350903a942cdbc0f905a9b5eec8e5070a6c87b4347cf92097d",
+          "chain": "mainnet",
+          "collSymbol": "AAVE",
+          "debtSymbol": "USDC",
+          "debtUsd": 34858479.27399964,
+          "ltv0": 0.9117979337186143,
+          "line": 0.7599999999999999,
+          "windowClass": "delayed_w04",
+          "flatPath": true,
+          "censusClosedUsd": 25741568.836992763,
+          "censusSales": 1,
+          "censusClosedAtIndex": 0,
+          "specClosedUsd": 0,
+          "specSales": 0,
+          "specFeesUsd": 0,
+          "specBadDebtUsd": 0,
+          "revertLtv": 0.9117979337186143,
+          "rampRate": 0.133141268727725,
+          "haircutBound": 0.09673422478779758
+        }
+      },
+      "timer": {
+        "rows": 48,
+        "armedRows": 48,
+        "gridMinutesBelowWindowRows": 40,
+        "windowMinutes": 480
+      },
+      "feeFirst": {
+        "rows": 145,
+        "debtBelowFloorRows": 121,
+        "underwaterRows": 18,
+        "feeFreeCensusAmountRows": 125,
+        "feeFreeBadDebtUsd": 83468.86,
+        "feeFreeClosedUsd": 1103156.43,
+        "largest": {
+          "key": "mainnet:2c4179f7df265781031fee366826818c2cf2a5123b6ef952fdf1697c64cf161a",
+          "chain": "mainnet",
+          "collSymbol": "USDC",
+          "debtSymbol": "USDC",
+          "debtUsd": 518202.59450213,
+          "ltv0": 1.0712980911562715,
+          "line": 0.7100146260789215,
+          "windowClass": "delayed_w04",
+          "flatPath": false,
+          "censusClosedUsd": 483714.66240813,
+          "censusSales": 1,
+          "censusClosedAtIndex": 0,
+          "specClosedUsd": 382114.5833024227,
+          "specSales": 1,
+          "specFeesUsd": 101600.07910570731,
+          "specBadDebtUsd": 136088.01119970728
+        }
+      },
+      "extraSales": {
+        "rows": 40,
+        "firstLandingAboveLineRows": 34,
+        "feeFreeSameSalesRows": 39,
+        "feeFreeCensusAmountRows": 33,
+        "feeFreeClosedUsd": 4128473.69,
+        "largest": {
+          "key": "mainnet:f61a08a530da3bea3a2cebdd996e3b133b17edad60ea22476c22e0b4e84c050b",
+          "chain": "mainnet",
+          "collSymbol": "WBTC",
+          "debtSymbol": "USDC",
+          "debtUsd": 1683825.76655147,
+          "ltv0": 0.8499817791492309,
+          "line": 0.7250280868624666,
+          "windowClass": "delayed_w04",
+          "flatPath": false,
+          "censusClosedUsd": 1006536.7126536544,
+          "censusSales": 1,
+          "censusClosedAtIndex": 0,
+          "specClosedUsd": 1298483.3538031098,
+          "specSales": 2,
+          "specFeesUsd": 143504.00084419595,
+          "specBadDebtUsd": 0,
+          "firstSale": {
+            "ltvPre": 0.8499817459713626,
+            "debtPreUsd": 1683825.76655147,
+            "collateralPreUsd": 1981014.032986305,
+            "repaidUsd": 1006536.5364280832,
+            "feesUsd": 123711.02066416825,
+            "B": 0.6950280868624665,
+            "M": 0.7250280868624666,
+            "landingLtv": 0.7960929929821658,
+            "landingNoFeeLtv": 0.6950280868624665
+          }
+        }
+      }
+    },
+    "e1_tier_change": {
+      "committed": {
+        "rows": 2350,
+        "includedRows": 1749,
+        "publishedIncludedRows": 1751,
+        "excludedFlagFlips": 2,
+        "censusClosedUsd": 54161136.76,
+        "engineClosedUsd": 28643122.91,
+        "deltaClosedUsd": -25518013.85,
+        "rowsClosedChanged": 266,
+        "rowsFirstSaleMoved": 1230,
+        "rowsSoldOnlyByOne": 71
+      },
+      "raw": {
+        "rows": 2350,
+        "includedRows": 1751,
+        "publishedIncludedRows": 1751,
+        "excludedFlagFlips": 0,
+        "censusClosedUsd": 54161184.99,
+        "engineClosedUsd": 28643162.85,
+        "deltaClosedUsd": -25518022.15,
+        "rowsClosedChanged": 268,
+        "rowsFirstSaleMoved": 1231,
+        "rowsSoldOnlyByOne": 70
+      },
+      "flips": [
+        {
+          "key": "arbitrum:3ef6e5b94c2a3a6c2e9d5a8fe6d7021e56d70ab58c061123af04173fec4d9db4",
+          "chain": "arbitrum",
+          "collSymbol": "USDC",
+          "debtSymbol": "USDC",
+          "debtUsd": 29.73993565,
+          "hfPublished": 1,
+          "hfRaw": 0.9999999997848011,
+          "ltv0Committed": 0.7799632835038027,
+          "lineCommitted": 0.7799632835038027,
+          "ltv0Raw": 0.7800000001678551,
+          "lineRaw": 0.78,
+          "rebaseColl": 1,
+          "rebaseDebt": 1,
+          "includedRaw": true,
+          "includedCommitted": false,
+          "censusClosedUsd": 29.73993565,
+          "specClosedUsd": 17.830723263499998
+        },
+        {
+          "key": "arbitrum:4085476383911d59a1e953a0505aec6659f813f7cd34110b408a7b596fab8dda",
+          "chain": "arbitrum",
+          "collSymbol": "USD₮0",
+          "debtSymbol": "USD₮0",
+          "debtUsd": 8.9900669,
+          "hfPublished": 1,
+          "hfRaw": 0.9999999943715658,
+          "ltv0Committed": 0.779705117085863,
+          "lineCommitted": 0.779705117085863,
+          "ltv0Raw": 0.7800000043901787,
+          "lineRaw": 0.7800000000000001,
+          "rebaseColl": 1,
+          "rebaseDebt": 1,
+          "includedRaw": true,
+          "includedCommitted": false,
+          "censusClosedUsd": 8.9900669,
+          "specClosedUsd": 8.9900669
+        }
+      ],
+      "common": {
+        "rows": 1749,
+        "censusDeltaUsd": 9.51,
+        "specDeltaUsd": 13.12,
+        "rowsCensusMoved": 366,
+        "rowsSpecMoved": 363,
+        "maxAbsSpecDeltaUsd": 7.99
+      },
+      "closedChangedOnlyRaw": 2,
+      "closedChangedOnlyCommitted": 0,
+      "specSellsOnlyRaw": 3,
+      "specSellsOnlyCommitted": 0
     },
     "oct10_crosscheck": {
       "version": 2,
@@ -3141,7 +3407,7 @@
       "morpho_replays": 25,
       "morpho_membrane_runs": 22,
       "morpho_looper_cells": 11,
-      "replay_input_tier": "committed"
+      "replay_input_tier": "raw"
     },
     "membrane_rows": 984836,
     "cells_scored": 69608
