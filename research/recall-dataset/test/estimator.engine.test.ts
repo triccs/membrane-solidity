@@ -106,9 +106,18 @@ function srcRun(c: Case, ticks: readonly Tick[]): EpisodeResult {
     liqFee: c.params.liqFee, stipendUsd: c.params.stipendUsd, liqDebtMinimum: c.params.liqDebtMinimum, rampCap: c.params.rampCap,
     gap: c.params.gap, delayS: c.params.delayS });
   const tsOf = (block: number): number => ticks[block]!.ts;
-  // breach on the price path alone (the two-point venue switches at t_breach + k_first + W)
+  // the first episode's breach on the price path alone (the two-point venue switches at that t_breach + k_first + W): a
+  // breach that is back at L ≤ M at the first tick at or after t_breach + k_first is a recovered wick and does not count
   let tBreach: number | null = null;
-  for (const tk of ticks) if (c.D / (c.C * tk.collateralPx) > c.M) { tBreach = tk.ts; break; }
+  let open: number | null = null;
+  for (const tk of ticks) {
+    const above = c.D / (c.C * tk.collateralPx) > c.M;
+    if (above && open === null) open = tk.ts;
+    if (open !== null && tk.ts >= open + c.kFirstS) {
+      if (above) { tBreach = open; break; }
+      open = null;
+    }
+  }
   const lam = (t: number): number => {
     const v = c.venue;
     if (v.kind === 'none') return Infinity;

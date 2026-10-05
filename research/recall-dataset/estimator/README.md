@@ -39,8 +39,15 @@ const out2 = estimate(withPreset(e3, { collateralUsd: 500_000, ltv: 0.895, windo
 
 Exports: `estimate(input, {counterfactuals})`, `simulate(input)` (the engine and incumbents with no explanation
 layer), `resolvePresets(file)`, `withPreset(preset, input)`, `resolveInput`, the rule helpers (`repayQuantities`,
-`rLiq`, `rCure`, `rampRate`, `computeFees`, `morphoLif`, `morphoRule`, `aaveRule`) and the constant tables
-(`PARAMS`, `WINDOW_CLASSES`, `INCUMBENT_PARAMS`, `DEFAULTS`, `CLAIM_CONSTRAINTS`).
+`rLiq`, `rCure`, `rampRate`, `computeFees`, `lockBandLtv`, `morphoLif`, `morphoRule`, `aaveRule`) and the constant
+tables (`PARAMS`, `WINDOW_CLASSES`, `INCUMBENT_PARAMS`, `DEFAULTS`, `CLAIM_CONSTRAINTS`, `PRESET_FORM_GROUPS`).
+
+`withPreset(preset, overrides)` merges nested objects one level deep, with one exception: a venue, sale or price
+override that names any key of a competing form replaces the preset's form (`PRESET_FORM_GROUPS`). So
+`{venue: {liquidUsd: 0}}` drops the preset's venue `series` (otherwise the series, which `resolveInput` reads first,
+would still run), `{sale: {discountPct: 5}}` drops a preset `curve`, and `{price: {dropPct: 10, atS: 60}}` drops the
+preset `path` and its `incumbentPath`. An override that names no form key (for example `{venue: {shareOfVenue: 0.5}}`)
+keeps the preset's form.
 
 ## Inputs
 
@@ -57,28 +64,28 @@ source. Money is USD at CDT = $1. LTVs are fractions. Times are seconds from the
 | `returnLeg` | `master` or `carry` | `master` |
 | `dv` | `{usdcIdleUsd, cdtBufferUsd}`: the DV's buffer | 2.5% of P each (`bufferBps = 500`, half pre-converted to CDT, DeploymentVaultBase.sol:254-255) |
 | `cvUsdcIdleUsd` | the CuratorVault's own idle USDC | 0 (synthetic vault variant b0, spec §6.1) |
-| `venue` | `{liquidUsd}` constant, `{atBreachUsd, atExpiryUsd}`, or `{series: [{t, usd}]}`; `shareOfVenue`; `probeExcessUsd` (number or series) | unlimited liquidity, share 1, excess 0. `atExpiryUsd` applies from t_breach + k_first + W (the expiry of a timer armed by the first call) |
+| `venue` | `{liquidUsd}` constant, `{atBreachUsd, atExpiryUsd}`, or `{series: [{t, usd}]}`; `shareOfVenue`; `probeExcessUsd` (number or series) | unlimited liquidity, share 1, excess 0. `atExpiryUsd` applies from the first episode's t_breach + k_first + W (the expiry of a timer armed by the first call; a recovered wick before that breach does not count) |
 | `transmuter` | `TM-unbound`, `TM-launch-1`, `TM-launch-10`, or `{usageFee, lpDepositedUsd, lpSwappedInUsd, cdtInventoryUsd, seniorRefillEscrowUsd}` | `TM-unbound` (spec §6.1: caps never bind; the master fee is 1% at u = 0) |
-| `price` | `{dropPct, atS}` or `{path: [{t, pxRatio, mktRatio}]}`; optional `incumbentPath: [{t, pxRatio}]` | required. pxRatio is the oracle price over its start value; mktRatio is the market price over the oracle (the sell wall sells at the market); a path is a step function |
-| `sale` | `{discountPct}` or `{curve: [{usd, discountPct}]}` (linear in size); `refuseWindows: [{fromS, toS}]` | 0.5% (src/replay/e3.ts `E3_SALE_DISCOUNT_PROXY`, bound_best) |
+| `price` | `{dropPct, atS}` or `{path: [{t, pxRatio, mktRatio}]}`; optional `incumbentPath: [{t, pxRatio}]` | required. pxRatio is the oracle price over its start value (> 0 and finite: a zero price is refused, since Membrane treats it as unpriceable but the incumbents would liquidate at it); mktRatio is the market price over the oracle (> 0; the sell wall sells at the market); a path is a step function; `atS` ≥ 0 (the path starts at pxRatio 1 at t = 0) |
+| `sale` | `{discountPct}` or `{curve: [{usd, discountPct}]}` (linear in size); `refuseWindows: [{fromS, toS}]` (finite fromS, toS > fromS) | 0.5% (src/replay/e3.ts `E3_SALE_DISCOUNT_PROXY`, bound_best) |
 | `keeper` | `{kFirstS, kExpS}` | 12 s and 12 s (spec §4.1 grid: one block) |
 | `params` | overrides: `liqFee`, `stipendUsd` or `basefeeGwei`, `liqDebtMinimum`, `rampCap`, `gap`, `w`, `delayS`, `chunkGasMult` | master deploy values: liqFee 1%, stipend $20 at 5 gwei, liqDebtMinimum 2,000, ramp cap 20%, gap 0.03, delay 8 h (params.ts cites each line) |
-| `clock` | `{tickS, horizonS, anchorTs}` | tickS 12; `tickS: 0` evaluates only at the path points. Horizon: the last path point + k_first + 2·W + k_exp + 2 ticks. `anchorTs` (unix s) adds UTC times to the text |
-| `incumbent` | `{morpho: {lltv, fraction} \| false, aave: {lt, bonus, protocolFee, maxCallsPerTick} \| false, borrowAprPct}` | Morpho LLTV 0.915 (the E4 market); Aave LT 0.92, bonus 1.04 (e-mode 2 "sUSDe Stablecoins", data/chain/e3/emodes_start.jsonl), protocol fee 10% (data/chain/e1/aave_params.jsonl), 1 call per tick; borrow APR 0 |
+| `clock` | `{tickS, horizonS, anchorTs}` | tickS 12; `tickS: 0` evaluates only at the path points (a breach at the last point then gets no call: the `no_call` outcome says so). Horizon: the last path point + k_first + 2·W + k_exp + 2 ticks. At most `MAX_TICKS` = 400,000 ticks per run. `anchorTs` (unix s) adds UTC times to the text |
+| `incumbent` | `{morpho: {lltv, fraction} \| false, aave: {lt, bonus, protocolFee, maxCallsPerTick} \| false, borrowAprPct}` | Morpho LLTV 0.915 (the E4 market), fraction null (full close; else in (0, 1], as morphoBlue.ts requires); Aave LT 0.92, bonus 1.04 (e-mode 2 "sUSDe Stablecoins", data/chain/e3/emodes_start.jsonl), protocol fee 10% (data/chain/e1/aave_params.jsonl), 1 call per tick; borrow APR 0 (a number, or a non-empty `[{t, aprPct}]` series; finite and ≥ 0) |
 
 ## Outputs
 
 | Field | Content |
 | --- | --- |
 | `codeBase` | the code base the Membrane line models (always quote it) |
-| `input` | the resolved inputs: L0, M, B = M − gap, T = M(1 + w), dMin, the lock band (1 + ref)/(2 + liqFee), `startsAboveB`, `startsAboveM`, the vault split |
-| `membrane.summary` | `outcome` (no_breach, cured, sold, full_close, locked, armed_open, open), breach / arm / sale times, calls, E recalled, recall rolled back, cured, X sold (code form, spec §4.3) and the consistent form, RC = E/(E + X), fees (keeper ramp, stipend, protocol, Transmuter), sale discount cost, landing LTV, the monotone-lock flag, bad debt, stranded DV CDT, the end state and the owner's remaining vault claim |
+| `input` | the resolved inputs: L0, M, B = M − gap, T = M(1 + w), dMin, the lock band `lockBandLtv` (with E = 0, the smallest L where ramp + liqFee per repaid dollar reach 1/L − 1: (1 + ref)/(2 + liqFee) while the ramp is below its cap, 1/(1 + rampCap + liqFee) once the cap binds, 1/(1 + liqFee) when ref is above that; the stipend and the sale discount lower it further), `startsAboveB`, `startsAboveM`, the vault split |
+| `membrane.summary` | `outcome`: `no_breach` (L ≤ M at every tick), `no_call` (a breach, but no keeper call: the price recovered by t_breach + k_first, a recovered wick, or the clock ended first), `cured`, `sold`, `full_close`, `locked` (every attempt reverted LiquidationRaisedLtv and L > M at the horizon), `locked_recovered` (the same lock, then the price recovered to L ≤ M), `armed_open`, `open`; `breachT` (the first episode's breach, null with no call) and `firstBreachT` (the first tick with L > M, earlier when a recovered wick comes first), arm / sale times, calls, E recalled, recall rolled back, cured, X sold (code form, spec §4.3) and the consistent form, RC = E/(E + X), fees (keeper ramp, stipend, protocol, Transmuter), sale discount cost, landing LTV, the monotone-lock flag, bad debt, stranded DV CDT, the end state and the owner's remaining vault claim |
 | `membrane.replay` | the spec §7.1 `replays` outcome columns, with the same names as `src/membrane/episode.ts` |
 | `membrane.calls` | every sent call: why it was sent, who sent it, the lane, the probe and its parts, the vault flows (DV idle, venue, stranded CDT, Transmuter fee), L′, the sale, the fees, the monotone check |
-| `incumbent.morpho`, `incumbent.aave` | liquidated?, the first time, repaid, seized, the incentive or bonus cost, bad debt, every event |
+| `incumbent.morpho`, `incumbent.aave` | liquidated?, the first time, repaid, seized, the incentive or bonus cost `bonusCostOracleUsd` (seized − repaid, gross of bad debt), bad debt, every event. `borrowerLossOracleUsd` is seized − repaid − bad debt (the package field): it is negative on an underwater close, so the text never calls it an incentive; the borrower_cost conclusion puts every line on the gross basis with bad debt as its own leg |
 | `counterfactuals` | the same run with no recall (P = 0), with the external venue at $0, on the other return leg, and (after a lock) with the fee legs at 0 |
 | `why` | the run step by step, in plain words |
-| `conclusions` | each as `{claim, how, evidence, refute, scope}`: the claim, the mechanism with its contract lines, the call that shows it, what would show it false, what it does not show |
+| `conclusions` | each as `{claim, how, evidence, refute, scope}`: the claim, the mechanism with its contract lines, the call that shows it, what would show it false, what it does not show. Where a refutation depends on what a shortfall would do (a cure's "less recall", a refused sale), the estimator re-runs that call as a dry run from the same state with the changed input and quotes the result, instead of assuming a sale |
 | `claimConstraints` | the spec §14 rules for any sentence quoted from the output |
 
 Unlimited values (an unlimited venue) are `Infinity` in the object and `null` after `JSON.stringify`.

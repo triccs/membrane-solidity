@@ -126,9 +126,13 @@ Transmuter fee.
   changed 12; `q1.accounts.closures_in_lock_days`; `q1.accounts.liquidation_calls`: 212 Pool LiquidationCall logs in
   blocks 24,908,285 to 25,061,022, 0 with a loop's user, mostly WETH collateral (WETH→USDC 43, WETH→USDT 33), as ETH/USD
   fell up to 5.5% (`q1.input_moves`).
-- **What would refute it.** A LiquidationCall log in the window whose user is one of the 214 loops (the reads list every
-  LiquidationCall of the Pool, any asset); or a closest account whose residual is near 0 at its lowest hour while its HF
-  is below its held model by more than 1 bp.
+- **What would refute it.** A row of `data/chain/e3/flows` with kind = liquidation in the window whose user is one of the
+  214 loops: that covers the 86 of the 212 LiquidationCalls that touch Core USDC (`q1.lock.not_touched`), and it can be
+  re-checked offline from committed files. For the other 126, `analysis/e3-chain-reads.json.gz` keeps only the live
+  reader's loop match (`liquidation_calls.rows[].loop_key`, null on every row), not the user, so that part rests on the
+  reader: a re-read of those logs (`analysis/scripts/e3ChainReads.ts`, an RPC pull) that finds a loop's user would refute
+  it. Or a closest account whose residual is near 0 at its lowest hour while its HF is below its held model by more than
+  1 bp.
 - **Scope.** The analysis does not say why an owner acted, and hourly reads miss intra-hour lows. The release's own
   incumbent model (`src/replay/e3.ts` `e3IncumbentRows`) gives a lower minimum, 1.0065, because it leaves out aToken
   income on USDe, USDC and USDT collateral and holds non-USDC/USDT debt flat (`q1.accounts.aggregate.release_model_min`).

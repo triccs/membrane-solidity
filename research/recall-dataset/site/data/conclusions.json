@@ -1,0 +1,5438 @@
+{
+ "schema": "historical-coverage-conclusions/1",
+ "title": "Historical coverage: what the event replays show",
+ "release": "0.2.2",
+ "generated_by": "site/conclusions.ts (node --experimental-strip-types); no RPC",
+ "code_bases": {
+  "master": "32056e97",
+  "carry": "236cdf97",
+  "master_phrase": "master `32056e97`",
+  "carry_phrase": "master `32056e97` liquidation with the Carry `236cdf97` return leg, bonds and rates (not one system on any branch yet)"
+ },
+ "claim_standard": "Owner, 2026-10-05: \"Claims need evidence with reasoning and not just numbers otherwise they cant be communicated\"; \"make sure the conclusions state how and why so they can be refuted\". Each claim: (1) the claim; (2) how and why: the mechanism, with the spec section and the contract or package file:line; (3) evidence: rows, blocks or tables and the filter that reproduces them; (4) what would refute it; (5) scope: what it does not show.",
+ "inputs": [
+  {
+   "file": "data/replays.csv.gz",
+   "sha256": "f03345da5ef1033704e2ffb52f619c3792e8f05ad2f59efc7389f67362e30e07"
+  },
+  {
+   "file": "data/positions.csv",
+   "sha256": "476ba3326236fe23538c98a53c3ceaf033ecb5dae33230af4a4a34e4aa228393"
+  },
+  {
+   "file": "data/hypotheses.csv.gz",
+   "sha256": "3852361c3488d30b19eaf603648cc2b9ad26f8bc78676606da760da7b110569d"
+  },
+  {
+   "file": "data/venue_state.jsonl.gz",
+   "sha256": "fae9fa92f7de5f55d8e7330b8463e069a61af87cbc9b6aac60f87c322f8510d2"
+  },
+  {
+   "file": "data/oracle_paths.jsonl.gz",
+   "sha256": "934568d18df5198abe88ec49f4d3e32e350376ac4ee6d42a5647d01242027480"
+  },
+  {
+   "file": "data/exit_curves.jsonl",
+   "sha256": "8ee98fcf2a835f31915e713fb1c3923b7eb0cd20fff19618809e0f85d8e194fb"
+  },
+  {
+   "file": "data/MANIFEST.json",
+   "sha256": "4f90d037c6e575207c703617b5adf734f3cda230aacc4578c11da7c6157428da"
+  },
+  {
+   "file": "analysis/e3-mechanism.json",
+   "sha256": "158afd12c29c498cc19903959d1d356e21a64a6cd5b5a1ffb7a80ea216185812"
+  },
+  {
+   "file": "data/chain/e4/provenance.json",
+   "sha256": "cb3c2afc7c617d01e57437853644de7a0b091c0b53deacdd47bf200e86095c1e"
+  },
+  {
+   "file": "data/chain/e3/provenance.json",
+   "sha256": "a53f62b5b0d0f6504263ab37edc01faf777ef441fc444a5ac7b4240e201e5b9d"
+  },
+  {
+   "file": "data/chain/e1/provenance.json",
+   "sha256": "3695d4ecc1341e5c5b861af0048ad9dc2e9bbf1ae89141b05b8eaa3148b49043"
+  }
+ ],
+ "sections": [
+  {
+   "id": "tested",
+   "title": "What we tested",
+   "claims": [],
+   "paragraphs": [
+    "Three real events, each a scenario, not a probability:",
+    "- **E4, Aug 25 2026: the Morpho PT-reUSD oracle dip.** A wallet bought YT-reUSD in 11 trades; the PT market's oracle (min of a 900 s Pendle TWAP and a 6%/yr linear discount) fell 2.79% within minutes, and Morpho liquidated 20 of 149 PT loops. Membrane's recall venue: bbqUSDC, the largest MetaMorpho vault in the USDC market.",
+    "- **E3, Apr 18 – May 10 2026: the KelpDAO rsETH exploit and the Aave USDC lock.** Aave Core USDC sat at 99.9% utilization or more on five UTC days and the borrow rate reached 14%; none of the 214 pure USD loops was liquidated. Membrane's recall venues: Aave Core USDC itself, and steakUSDC.",
+    "- **E1, Oct 10–11 2025: the crash.** Aave v3 mainnet ran 799 liquidations, 3 on USD-yielding collateral; one Morpho USD loop broke. E1 has no recall venue in this release (E = 0), and its 2,350-account Aave census is almost all volatile collateral. E2 (the Stream xUSD collapse, a venue that froze and lost money) is not built.",
+    "\"Incumbent\" is what actually happened on Aave or Morpho, read on chain. The **Membrane counterpart** of a real loop is the position a looper would hold on Membrane instead: the loop's equity (collateral minus debt) posted as collateral, a CDT debt at the loop's own LTV (`same_ltv`) or at the same distance below the line (`same_buffer`), and that debt deployed (P = D) through a synthetic `CuratorVault`, its DeploymentVault, then the external venue. It runs through Membrane's liquidation engine on the event's real prices. The counterpart does not loop, so it holds about 1/(1 − L) times less collateral than the loop.",
+    "**Base case** on this page: master `32056e97`, policy baseline, one row per engine run (MR-CODE), one position per vault (1x), fill rule back, Transmuter unbound, the market's own oracle for E4 and the spec's P0 oracle (`membrane_core`) for E3. Class lines: no_delay at M = 0.88 and 0.96 (no timer), delayed_w04 at 0.86 and 0.90 (an 8 h timer, owner-listed segments at cap ≤ 90%), delayed_w95 at 0.40 (autonomous listings). The delayed_w95 line at M = 0.40 is an autonomous listing inside its 90-day onboarding window (spec §3.1): owner Ruling E (DFK-14) removes the delay there (not built), so its 8 h timer is today's code, not a promised window; and while w = 0.95 the keeper gets only the stipend below T on master (B12). The **worst venue side** is the spec §7.2 bound where the external venue pays nothing after its last pulled block.",
+    "Every conclusion below is written as the claim, how and why it happens (the mechanism, with the contract rule or market fact and its file:line), the evidence (rows, blocks and the filter that reproduces them), what would refute it, and what it does not show."
+   ]
+  },
+  {
+   "id": "e4",
+   "title": "What we found: E4, the PT-reUSD oracle dip",
+   "claims": [
+    "E4-1",
+    "E4-2",
+    "E4-3",
+    "E4-4",
+    "E4-5",
+    "E4-6",
+    "E4-7",
+    "E4-8",
+    "E4-9"
+   ],
+   "paragraphs": [
+    "At a glance (EV-4, the real path; the incumbent row is observed on chain):"
+   ],
+   "table": {
+    "columns": [
+     "line",
+     "positions",
+     "liquidated or breached",
+     "cured by recall",
+     "RC",
+     "collateral sold (X)",
+     "liquidation cost to the borrower",
+     "landing LTV"
+    ],
+    "rows": [
+     [
+      "Morpho Blue, observed (incumbent)",
+      "149",
+      "20 liquidated",
+      "n/a",
+      "RC 0 (no recall)",
+      "$37.09M seized",
+      "$945.8K incentive, in all ($12,312 per million dollars of the loopers' debt)",
+      "16 closed in full"
+     ],
+     [
+      "Membrane counterparts, base case (master `32056e97`, market oracle, every class line)",
+      "149 counterparts",
+      "532 call-replays",
+      "532",
+      "1 on all",
+      "$0",
+      "$322.4K fees from collateral + $565.8K Transmuter fee, summed over 532 call-replays of 90 members under alternative scenarios (class lines × LTV maps × keeper latencies), so not comparable to the incumbent total; per million dollars of the replays' debt: $4,333",
+      "median 0.0536"
+     ],
+     [
+      "Membrane, EV-4s (7-day synthetic repricing), every oracle, worst venue side (bound = worst: bbqUSDC pays nothing after t0 + 600 blocks)",
+      "",
+      "2,759 call-replays",
+      "2,452",
+      "0.025–1.000; none on the 204 still armed or locked",
+      "$155.4K",
+      "$681.0K summed over the 2,759 call-replays of alternative scenarios (median $38.99 per call-replay)",
+      ""
+     ]
+    ]
+   }
+  },
+  {
+   "id": "e3",
+   "title": "What we found: E3, the rsETH exploit and the Aave USDC lock",
+   "claims": [
+    "E3-1",
+    "E3-2",
+    "E3-3"
+   ],
+   "table": {
+    "columns": [
+     "line",
+     "positions",
+     "liquidated or breached",
+     "cured by recall",
+     "RC",
+     "collateral sold (X)",
+     "liquidation cost to the borrower",
+     "landing LTV"
+    ],
+    "rows": [
+     [
+      "Aave v3 Core, observed (incumbent)",
+      "214",
+      "0 liquidated",
+      "n/a",
+      "n/a",
+      "$0",
+      "$0; loop SALR median −131 bps per loop",
+      ""
+     ],
+     [
+      "Membrane counterparts (master `32056e97`, P0 oracle, every venue, class line and fill rule)",
+      "",
+      "8 engine runs call",
+      "8",
+      "1 on all",
+      "$0",
+      "per counterpart (fees incl. Transmuter, back, Aave venue): PT member $48,094.91, sUSDe member $2,460.93; $199.9K summed over the 8 alternative runs (venues and fill rules), not comparable to an incumbent total",
+      "median 0.0537"
+     ]
+    ]
+   },
+   "paragraphs": [
+    "In one line: no Aave USD loop came near liquidation (0 of 212 LiquidationCalls hit one; the 86 on Core USDC re-check offline, E3-1), recall was barely exercised, and the result is the spread. analysis/e3-mechanism.md holds the full mechanism (C1–C12); the claims below use its numbers. At a glance (EV-3, 21.3 days):"
+   ]
+  },
+  {
+   "id": "e1",
+   "title": "What we found: E1, the Oct 10 crash",
+   "claims": [
+    "E1-1",
+    "E1-2",
+    "E1-3",
+    "E1-4"
+   ],
+   "table": {
+    "columns": [
+     "line",
+     "positions",
+     "liquidated or breached",
+     "cured by recall",
+     "RC",
+     "collateral sold (X)",
+     "liquidation cost to the borrower",
+     "landing LTV"
+    ],
+    "rows": [
+     [
+      "Morpho sUSDe/USDT looper, observed (incumbent)",
+      "1",
+      "1 liquidated",
+      "n/a",
+      "RC 0 (no recall)",
+      "$205.1K seized ($199.8K repaid)",
+      "$5,229 incentive ($26,168 per million dollars of its debt)",
+      "closed"
+     ],
+     [
+      "its Membrane counterparts (master `32056e97`, E = 0, every class line)",
+      "",
+      "6 call-replays",
+      "0",
+      "0 on the 3 with a committed recall or sale; none on the 3 still armed or locked",
+      "$18,060",
+      "$274 fees, summed over 6 alternative class lines, not comparable to the incumbent total; per million dollars of the replays' debt: $2,446",
+      "3 sold; 3 armed at the end"
+     ],
+     [
+      "Aave census, spec mechanism (master `32056e97`, E = 0)",
+      "1,751 accounts",
+      "all liquidated on Aave",
+      "0",
+      "RC 0 where it sold",
+      "$28.64M on held prices; its −$26.44M lock bucket against the census is not established (E1-4)",
+      "$1.11M fees, $307.6K bad debt",
+      ""
+     ]
+    ]
+   },
+   "paragraphs": [
+    "E1 tests the liquidation path without recall. The one USD loop that broke is the looper comparison; the Aave census is a cross-asset test of the mechanism (rung 5). At a glance:"
+   ]
+  },
+  {
+   "id": "e3_limits",
+   "title": "What E3 does and does not show",
+   "claims": [
+    "E3-4"
+   ],
+   "paragraphs": [
+    "E3 is a venue-freeze test in which no USD collateral moved, so recall was barely exercised and never needed the frozen pool. Its story is borrowing cost: the spread (E3-3), quoted under MR-DESIGN-a-seed, a design scenario that neither code base implements."
+   ]
+  },
+  {
+   "id": "gaps",
+   "title": "Where Membrane loses or is untested",
+   "claims": [
+    "G-1",
+    "G-2",
+    "G-3",
+    "G-4"
+   ],
+   "paragraphs": [
+    "The mechanisms that cost a Membrane position, or that the data cannot settle, beyond those above: the worst-side failures (E4-6), ten positions in one vault (E4-8), and the Oct 10 mechanism correction (E1-3), whose largest part rests on a held price (E1-4)."
+   ]
+  }
+ ],
+ "claims": [
+  {
+   "id": "E4-1",
+   "section": "e4",
+   "title": "Morpho liquidated the 20 loops whose health factor the oracle dip took below 1, and its incentive took 2.6% of every repaid dollar",
+   "claim": "On Aug 25, 2026 Morpho Blue liquidated 20 borrower-market pairs (19 borrowers), all PT-reUSD loops. Liquidators repaid $36.14M and took $945.8K of extra collateral as the liquidation incentive, 2.617% of every repaid dollar and a median 24.4% of each liquidated loop's equity.",
+   "how_why": "Morpho's `liquidate` (morpho-org/morpho-blue@8e26ca6a8d src/Morpho.sol:347-417) is open only on an unhealthy position (`_isHealthy`, :527-539: debt above collateral × oracle price × LLTV, that is HF < 1), has no close factor (a liquidator may repay the whole borrow in one call), and pays the liquidator repaid × LIF in collateral, with LIF = min(1.15, 1/(0.3·LLTV + 0.7)) = 1.026167 at LLTV 91.5% (:365-369). The market's oracle is min(900 s Pendle TWAP, 6%/yr linear discount) (spec §5 E4), so the 11 YT buys moved it within minutes: from 0.970991 at t0 it fell −0.54% by the first liquidation and −2.79% at its low (block 25,829,942). A loop at LTV L₀ has HF₀ = 0.915/L₀ and becomes liquidatable once the oracle falls by 1 − 1/HF₀; the 20 started at HF 1.0053–1.0238, so a fall of at most 2.33% liquidated them. A liquidated loop owed a median 9.5× its equity, so an incentive of 2.62% of the debt is about a quarter of the equity.",
+   "evidence": "`data/chain/e4/liquidations`: 33 Liquidate logs, seized value / repaid = 1.026167–1.026167 on every log (the LIF). Timing, on the market oracle at every block from t0 (HF before interest = 0.915 × price/price₀ / L₀; the minutes of interest only lower it): 11 of the 20 were liquidated in the block their HF first fell below 1, the other 9 within 1–7 blocks (≤ 84 s); none before. HF at the first Liquidate block is at most 0.9999992. They were taken in near order of starting HF (the first, HF₀ 1.0053, at 04:37:47Z; the last, HF₀ 1.0238, at 04:49:23Z), with 2 inversions, at most 1 block apart: HF₀ 1.0100018 at block 25,829,882 before HF₀ 1.0098006 at 25,829,883; HF₀ 1.0215103 at block 25,829,915 before HF₀ 1.0211659 at 25,829,916. 16 of the 20 were closed in full (repaid ≥ 99.9% of the t0 debt). Of the 149 loopers, 20 started above the LTV the oracle low reaches the line from (0.8894), and 20 of them were liquidated.",
+   "refute": "A Liquidate log whose seized value differs from repaid × 1.026167; a liquidated pair whose HF at its first Liquidate block, at that block's oracle price, is 1 or more; a pair whose first Liquidate block comes before the first block its HF (before interest) fell below 1, or more than the stated number of blocks after it (re-run: oracle_paths EV-4 incumbent, block by block from t0, against data/chain/e4/liquidations); or a looper above LTV 0.8894 at t0 that kept its position through the oracle low without repaying.",
+   "scope": "The incentive is a transfer from the borrower to the liquidator, not a protocol loss (bad debt was $0). It is the loss on the liquidation itself; the liquidated loops' SALR (E4-9) also carries the PT price move on about 10 times their equity. The event is a scenario, not a probability.",
+   "code_base": "incumbent: Morpho Blue (morpho-org/morpho-blue@8e26ca6a8d), observed on chain",
+   "filters": [
+    {
+     "what": "the 20 liquidated pairs",
+     "table": "data/replays.csv.gz",
+     "filter": "protocol = morpho, event_id = EV-4, bound = none, n_calls > 0"
+    },
+    {
+     "what": "the Liquidate logs",
+     "table": "data/chain/e4/liquidations",
+     "filter": "all rows (blocks 25,829,868–25,829,936)"
+    },
+    {
+     "what": "the oracle path",
+     "table": "data/oracle_paths.jsonl.gz",
+     "filter": "event_id = EV-4, oracle_id = incumbent"
+    }
+   ],
+   "numbers": {
+    "pairs_t": {
+     "value": 20,
+     "fmt": "int",
+     "d": 0,
+     "text": "20",
+     "source": "liquidated pairs"
+    },
+    "inc_share_t": {
+     "value": 0.02616726526245627,
+     "fmt": "pct",
+     "d": 1,
+     "text": "2.6%",
+     "source": "incentive / repaid"
+    },
+    "pairs": {
+     "value": 20,
+     "fmt": "int",
+     "d": 0,
+     "text": "20",
+     "source": "replays: morpho EV-4 bound none, n_calls > 0"
+    },
+    "borrowers": {
+     "value": 19,
+     "fmt": "int",
+     "d": 0,
+     "text": "19",
+     "source": "distinct borrower_hash in data/chain/e4/liquidations"
+    },
+    "repaid": {
+     "value": 36144246.11497701,
+     "fmt": "usd",
+     "d": 0,
+     "text": "$36.14M",
+     "source": "Σ liquidations.repaid_usd"
+    },
+    "incentive": {
+     "value": 945796.0758021079,
+     "fmt": "usd",
+     "d": 0,
+     "text": "$945.8K",
+     "source": "Σ liquidations.incentive_usd"
+    },
+    "inc_share": {
+     "value": 0.02616726526245627,
+     "fmt": "pct",
+     "d": 3,
+     "text": "2.617%",
+     "source": "incentive / repaid"
+    },
+    "inc_eq_med": {
+     "value": 0.24403959918736667,
+     "fmt": "pct",
+     "d": 1,
+     "text": "24.4%",
+     "source": "median over the 20 pairs of incentive / equity at t0"
+    },
+    "lif": {
+     "value": 1.026167265264238,
+     "fmt": "dec",
+     "d": 6,
+     "text": "1.026167",
+     "source": "src/incumbents/morphoBlue.ts liquidationIncentiveFactor(0.915)"
+    },
+    "lltv": {
+     "value": 0.915,
+     "fmt": "pct",
+     "d": 1,
+     "text": "91.5%",
+     "source": "data/chain/e4/morpho_markets lltv"
+    },
+    "px0": {
+     "value": 0.970990973037,
+     "fmt": "dec",
+     "d": 6,
+     "text": "0.970991",
+     "source": "oracle_paths EV-4 incumbent at t0"
+    },
+    "fall_first": {
+     "value": -0.005423560690128726,
+     "fmt": "spct",
+     "d": 2,
+     "text": "−0.54%",
+     "source": "oracle at the first Liquidate block / t0 − 1"
+    },
+    "fall_low": {
+     "value": -0.027943378382948247,
+     "fmt": "spct",
+     "d": 2,
+     "text": "−2.79%",
+     "source": "oracle low / t0 − 1"
+    },
+    "hf0_min": {
+     "value": 1.0053471040839688,
+     "fmt": "dec",
+     "d": 4,
+     "text": "1.0053",
+     "source": "0.915 / ltv over the 20"
+    },
+    "hf0_max": {
+     "value": 1.0238084108589964,
+     "fmt": "dec",
+     "d": 4,
+     "text": "1.0238",
+     "source": "0.915 / ltv over the 20"
+    },
+    "need_max": {
+     "value": 0.02325475216502737,
+     "fmt": "pct",
+     "d": 2,
+     "text": "2.33%",
+     "source": "1 − 1/HF₀ max"
+    },
+    "d_over_e": {
+     "value": 9.488032056327793,
+     "fmt": "mult",
+     "d": 1,
+     "text": "9.5×",
+     "source": "median debt / equity over the 20 pairs"
+    },
+    "inc_share2": {
+     "value": 0.02616726526245627,
+     "fmt": "pct",
+     "d": 2,
+     "text": "2.62%",
+     "source": "incentive / repaid"
+    },
+    "logs": {
+     "value": 33,
+     "fmt": "int",
+     "d": 0,
+     "text": "33",
+     "source": "rows of data/chain/e4/liquidations"
+    },
+    "ratio_min": {
+     "value": 1.0261672158703437,
+     "fmt": "dec",
+     "d": 6,
+     "text": "1.026167",
+     "source": "min over the logs"
+    },
+    "ratio_max": {
+     "value": 1.02616726526411,
+     "fmt": "dec",
+     "d": 6,
+     "text": "1.026167",
+     "source": "max over the logs"
+    },
+    "lag0": {
+     "value": 11,
+     "fmt": "int",
+     "d": 0,
+     "text": "11",
+     "source": "pairs whose first Liquidate block is the first block with HF (before interest) < 1"
+    },
+    "lag_n": {
+     "value": 20,
+     "fmt": "int",
+     "d": 0,
+     "text": "20",
+     "source": "liquidated pairs"
+    },
+    "lag_late": {
+     "value": 9,
+     "fmt": "int",
+     "d": 0,
+     "text": "9",
+     "source": "pairs liquidated later"
+    },
+    "lag_max": {
+     "value": 7,
+     "fmt": "int",
+     "d": 0,
+     "text": "7",
+     "source": "max first-Liquidate block − first HF < 1 block"
+    },
+    "lag_max_s": {
+     "value": 84,
+     "fmt": "int",
+     "d": 0,
+     "text": "84",
+     "source": "max lag in seconds"
+    },
+    "hf_at_liq_max": {
+     "value": 0.9999992233847717,
+     "fmt": "dec",
+     "d": 7,
+     "text": "0.9999992",
+     "source": "max over the 20"
+    },
+    "first_hf0": {
+     "value": 1.0053471040839688,
+     "fmt": "dec",
+     "d": 4,
+     "text": "1.0053",
+     "source": "first pair"
+    },
+    "last_hf0": {
+     "value": 1.0238084108589964,
+     "fmt": "dec",
+     "d": 4,
+     "text": "1.0238",
+     "source": "last pair"
+    },
+    "inversions": {
+     "value": 2,
+     "fmt": "int",
+     "d": 0,
+     "text": "2",
+     "source": "pairs liquidated before a pair with a lower HF₀"
+    },
+    "inv_gap": {
+     "value": 1,
+     "fmt": "int",
+     "d": 0,
+     "text": "1",
+     "source": "max block gap of an inversion"
+    },
+    "inv0_a": {
+     "value": 1.0100018381459575,
+     "fmt": "dec",
+     "d": 7,
+     "text": "1.0100018",
+     "source": "earlier pair HF₀"
+    },
+    "inv0_b": {
+     "value": 1.0098006106568578,
+     "fmt": "dec",
+     "d": 7,
+     "text": "1.0098006",
+     "source": "later pair HF₀"
+    },
+    "inv1_a": {
+     "value": 1.0215102597563226,
+     "fmt": "dec",
+     "d": 7,
+     "text": "1.0215103",
+     "source": "earlier pair HF₀"
+    },
+    "inv1_b": {
+     "value": 1.0211659036915577,
+     "fmt": "dec",
+     "d": 7,
+     "text": "1.0211659",
+     "source": "later pair HF₀"
+    },
+    "full": {
+     "value": 16,
+     "fmt": "int",
+     "d": 0,
+     "text": "16",
+     "source": "pairs with repaid ≥ 99.9% of t0 debt"
+    },
+    "loopers": {
+     "value": 149,
+     "fmt": "int",
+     "d": 0,
+     "text": "149",
+     "source": "EV-4 morpho incumbent rows"
+    },
+    "crossed": {
+     "value": 20,
+     "fmt": "int",
+     "d": 0,
+     "text": "20",
+     "source": "loopers with ltv > 0.915 × low / t0"
+    },
+    "line_l": {
+     "value": 0.8894318087796024,
+     "fmt": "dec",
+     "d": 4,
+     "text": "0.8894",
+     "source": "0.915 × low/t0"
+    },
+    "crossed_liq": {
+     "value": 20,
+     "fmt": "int",
+     "d": 0,
+     "text": "20",
+     "source": "of those, liquidated"
+    }
+   }
+  },
+  {
+   "id": "E4-2",
+   "section": "e4",
+   "title": "On the market's own oracle every Membrane counterpart that breached was cured by recall alone, with $0 of collateral sold",
+   "claim": "On the PT market's own oracle (master `32056e97`, baseline, MR-CODE, 1x, back), 532 of 532 Membrane call-replays (the counterparts of 90 of the 149 loopers, breached in at least one class line) were cured by recall alone: $0 of collateral sold. Each cure still paid the keeper and protocol fee from collateral (median $103 per call) and the master Transmuter fee on the recall conversion (median $215), and it de-levered the position rather than restoring it: landing LTV median 0.0536. The counterparts of the 20 loops Morpho liquidated breach in every same-buffer line at M ≥ 0.86 (11 of 20 at M = 0.40), and every breached counterpart cures.",
+   "how_why": "A keeper call runs the recall before any sale (LiquidationEngine Step 1.5): it asks every `CuratorVault` in `deployedTo[]` for up to the whole debt (LiquidationEngine.sol:1314-1320, 1451-1454; spec §3.2), and when the post-recall LTV is at or below M the recall-only lane commits, clears any timer, sells nothing and pays the keeper from collateral (LiquidationEngine.sol:1603-1657). The delayed class takes the same lane on its first call when the recall cures, so no 8 h timer is armed (:1111-1131). Here the recall delivered 94.05% of the debt (E4-3), against an R_cure of at most 1.82% of it (E4-5).",
+   "evidence": "Every base call-replay has n_calls = 1, cured = true and exposed_usd = 0. For the 20 Morpho-liquidated loops (joined by replay_id): no_delay 0.88: 20 of 20 breach and 20 cure; no_delay 0.96: 20 of 20 breach and 20 cure; delayed_w04 0.86: 20 of 20 breach and 20 cure; delayed_w04 0.9: 20 of 20 breach and 20 cure; delayed_w95 0.4: 11 of 20 breach (at M = 0.40 the same price fall moves LTV by under half as many points) and all 11 cure (same_buffer). Under same_ltv the counterpart copies the loop's LTV, 0.89–0.91, which is above M at 0.86, 0.88 and 0.40 (infeasible: no Membrane position) and below the 0.96 line by more than the dip; at delayed_w04 0.90 7 of the 20 are feasible and 7 cure. Over every oracle, class and both legs (master `32056e97` and master `32056e97` liquidation with the Carry `236cdf97` return leg, bonds and rates (not one system on any branch yet)), 1,859 of 1,859 EV-4 call-replays cure on the base side.",
+   "refute": "A base call-replay with cured = false or exposed_usd > 0; or one whose recalled_usd is below its r_cure_usd (the lane would then sell).",
+   "scope": "One counterpart per vault (the 1x line); 10 positions in one vault lose cures (E4-8). The counterpart posts the loop's equity as collateral (spec §11 step 3), so it is about 1/(1 − L) times smaller than the loop. It does not show the venue frozen (the worst side, E4-6). A cure de-levers the position to about 5% LTV; to keep the carry the borrower must borrow and deploy again. The delayed_w95 line at M = 0.40 is an autonomous listing inside its 90-day onboarding window (spec §3.1): owner Ruling E (DFK-14) removes the delay there (not built), so its 8 h timer is today's code, not a promised window; and while w = 0.95 the keeper gets only the stipend below T on master (B12).",
+   "code_base": "master `32056e97`",
+   "filters": [
+    {
+     "what": "base call-replays",
+     "table": "data/replays.csv.gz",
+     "filter": "event_id = EV-4, protocol = membrane, oracle_id = incumbent, return_leg = master, policy_scenario = baseline, rate_scenario = MR-CODE, size_line = 1x, fill_rule = back, tm_scenario = TM-unbound, bound ∈ {none, best}, infeasible = false, n_calls > 0"
+    },
+    {
+     "what": "every oracle and leg",
+     "table": "data/replays.csv.gz",
+     "filter": "event_id = EV-4, protocol = membrane, policy_scenario = baseline, size_line = 1x, fill_rule = back, tm_scenario = TM-unbound, (rate_scenario = MR-CODE or (MR-CARRY and ov0)), bound ∈ {none, best}, infeasible = false, n_calls > 0"
+    },
+    {
+     "what": "member join",
+     "table": "data/positions.csv",
+     "filter": "replay_id = r- + sha256(cell_key|position_key|k_first_s|k_exp_s)[0:20]; the liquidated set is E4-1's 20 incumbent rows"
+    }
+   ],
+   "numbers": {
+    "x_t": {
+     "value": 0,
+     "fmt": "usd",
+     "d": 0,
+     "text": "$0",
+     "source": "Σ exposed_usd"
+    },
+    "calls": {
+     "value": 532,
+     "fmt": "int",
+     "d": 0,
+     "text": "532",
+     "source": "base call-replays"
+    },
+    "calls_d": {
+     "value": 532,
+     "fmt": "int",
+     "d": 0,
+     "text": "532",
+     "source": "base call-replays"
+    },
+    "members": {
+     "value": 90,
+     "fmt": "int",
+     "d": 0,
+     "text": "90",
+     "source": "distinct breached members"
+    },
+    "loopers149": {
+     "value": 149,
+     "fmt": "int",
+     "d": 0,
+     "text": "149",
+     "source": "EV-4 loopers"
+    },
+    "x": {
+     "value": 0,
+     "fmt": "usd",
+     "d": 0,
+     "text": "$0",
+     "source": "Σ exposed_usd"
+    },
+    "fees_med": {
+     "value": 103.26228233820001,
+     "fmt": "usd",
+     "d": 0,
+     "text": "$103",
+     "source": "median keeper + stipend + protocol fee"
+    },
+    "tm_med": {
+     "value": 215.379401159,
+     "fmt": "usd",
+     "d": 0,
+     "text": "$215",
+     "source": "median transmuter_fee_usd"
+    },
+    "landing": {
+     "value": 0.0536499743517,
+     "fmt": "dec",
+     "d": 4,
+     "text": "0.0536",
+     "source": "median landing_ltv"
+    },
+    "liq20": {
+     "value": 20,
+     "fmt": "int",
+     "d": 0,
+     "text": "20",
+     "source": "Morpho-liquidated pairs"
+    },
+    "full_m_min": {
+     "value": 0.86,
+     "fmt": "dec",
+     "d": 2,
+     "text": "0.86",
+     "source": "lowest M of the same-buffer lines where all 20 breach"
+    },
+    "sbc_delayed_w95 0.4 same_buffer_br": {
+     "value": 11,
+     "fmt": "int",
+     "d": 0,
+     "text": "11",
+     "source": "breached, delayed_w95 0.4 same_buffer"
+    },
+    "sbc_delayed_w95 0.4 same_buffer_f": {
+     "value": 20,
+     "fmt": "int",
+     "d": 0,
+     "text": "20",
+     "source": "feasible, delayed_w95 0.4 same_buffer"
+    },
+    "sbc_delayed_w95 0.4 same_buffer_m": {
+     "value": 0.4,
+     "fmt": "dec",
+     "d": 2,
+     "text": "0.40",
+     "source": "M of delayed_w95 0.4 same_buffer"
+    },
+    "rec_d": {
+     "value": 0.9404999999999467,
+     "fmt": "pct",
+     "d": 2,
+     "text": "94.05%",
+     "source": "median recalled_usd / size_usd"
+    },
+    "rcure_max": {
+     "value": 0.018197588231631506,
+     "fmt": "pct",
+     "d": 2,
+     "text": "1.82%",
+     "source": "max r_cure_usd / size_usd"
+    },
+    "sb_no_delay 0.88 same_buffer_br": {
+     "value": 20,
+     "fmt": "int",
+     "d": 0,
+     "text": "20",
+     "source": "liquidated members that breach, no_delay 0.88 same_buffer"
+    },
+    "sb_no_delay 0.88 same_buffer_f": {
+     "value": 20,
+     "fmt": "int",
+     "d": 0,
+     "text": "20",
+     "source": "feasible liquidated members, no_delay 0.88 same_buffer"
+    },
+    "sb_no_delay 0.88 same_buffer_c": {
+     "value": 20,
+     "fmt": "int",
+     "d": 0,
+     "text": "20",
+     "source": "liquidated members cured, no_delay 0.88 same_buffer"
+    },
+    "sb_no_delay 0.96 same_buffer_br": {
+     "value": 20,
+     "fmt": "int",
+     "d": 0,
+     "text": "20",
+     "source": "liquidated members that breach, no_delay 0.96 same_buffer"
+    },
+    "sb_no_delay 0.96 same_buffer_f": {
+     "value": 20,
+     "fmt": "int",
+     "d": 0,
+     "text": "20",
+     "source": "feasible liquidated members, no_delay 0.96 same_buffer"
+    },
+    "sb_no_delay 0.96 same_buffer_c": {
+     "value": 20,
+     "fmt": "int",
+     "d": 0,
+     "text": "20",
+     "source": "liquidated members cured, no_delay 0.96 same_buffer"
+    },
+    "sb_delayed_w04 0.86 same_buffer_br": {
+     "value": 20,
+     "fmt": "int",
+     "d": 0,
+     "text": "20",
+     "source": "liquidated members that breach, delayed_w04 0.86 same_buffer"
+    },
+    "sb_delayed_w04 0.86 same_buffer_f": {
+     "value": 20,
+     "fmt": "int",
+     "d": 0,
+     "text": "20",
+     "source": "feasible liquidated members, delayed_w04 0.86 same_buffer"
+    },
+    "sb_delayed_w04 0.86 same_buffer_c": {
+     "value": 20,
+     "fmt": "int",
+     "d": 0,
+     "text": "20",
+     "source": "liquidated members cured, delayed_w04 0.86 same_buffer"
+    },
+    "sb_delayed_w04 0.9 same_buffer_br": {
+     "value": 20,
+     "fmt": "int",
+     "d": 0,
+     "text": "20",
+     "source": "liquidated members that breach, delayed_w04 0.9 same_buffer"
+    },
+    "sb_delayed_w04 0.9 same_buffer_f": {
+     "value": 20,
+     "fmt": "int",
+     "d": 0,
+     "text": "20",
+     "source": "feasible liquidated members, delayed_w04 0.9 same_buffer"
+    },
+    "sb_delayed_w04 0.9 same_buffer_c": {
+     "value": 20,
+     "fmt": "int",
+     "d": 0,
+     "text": "20",
+     "source": "liquidated members cured, delayed_w04 0.9 same_buffer"
+    },
+    "sbp_delayed_w95 0.4 same_buffer_br": {
+     "value": 11,
+     "fmt": "int",
+     "d": 0,
+     "text": "11",
+     "source": "breached, delayed_w95 0.4 same_buffer"
+    },
+    "sbp_delayed_w95 0.4 same_buffer_f": {
+     "value": 20,
+     "fmt": "int",
+     "d": 0,
+     "text": "20",
+     "source": "feasible, delayed_w95 0.4 same_buffer"
+    },
+    "sbp_delayed_w95 0.4 same_buffer_c": {
+     "value": 11,
+     "fmt": "int",
+     "d": 0,
+     "text": "11",
+     "source": "cured, delayed_w95 0.4 same_buffer"
+    },
+    "sl90_f": {
+     "value": 7,
+     "fmt": "int",
+     "d": 0,
+     "text": "7",
+     "source": "feasible liquidated members, delayed_w04 0.9 same_ltv"
+    },
+    "sl90_c": {
+     "value": 7,
+     "fmt": "int",
+     "d": 0,
+     "text": "7",
+     "source": "cured, delayed_w04 0.9 same_ltv"
+    },
+    "all_c": {
+     "value": 1859,
+     "fmt": "int",
+     "d": 0,
+     "text": "1,859",
+     "source": "EV-4 base call-replays cured, every oracle, both legs"
+    },
+    "all_n": {
+     "value": 1859,
+     "fmt": "int",
+     "d": 0,
+     "text": "1,859",
+     "source": "EV-4 base call-replays, every oracle, both legs"
+    }
+   }
+  },
+  {
+   "id": "E4-3",
+   "section": "e4",
+   "title": "Each cure was paid 2.5% of P from the DeploymentVault's idle USDC and 92.5% of P from bbqUSDC; nothing came from a CuratorVault buffer",
+   "claim": "On every base call the recall converted exactly 95% of the deployed principal P (= the debt on a 1x line): 2.5% of P from the DeploymentVault's idle USDC and 92.5% of P withdrawn from bbqUSDC, the external venue. The `CuratorVault` held no buffer of its own (variant b0), and no DV CDT was stranded. Master then paid 1.00% Transmuter fee on the conversion, so 94.05% of the debt was written off.",
+   "how_why": "The vault chain is the synthetic `CuratorVault`, its DeploymentVault, then bbqUSDC (spec §6.1). The engine asks for up to the whole debt; the vault probe caps it at depositPrincipal and at 95% of what the vault can gather (`retrievableCdt`, CuratorVault.sol:1546-1551, the fixed 5% haircut of B15). The DV pays its idle USDC first, then its venue, then its CDT buffer (DeploymentVaultBase._payout :729-756); at init it keeps a 5% buffer, half pre-converted to CDT (DeploymentVaultBase.sol:254-255). Master converts the gathered USDC through the public Transmuter path at the 1% usage fee (1%–5% by utilization, Transmuter.sol:2385-2405); carry charges 0 there. On both code bases each DV also pays the public fee when it pre-converts half its buffer (`rebalanceBuffer`, DeploymentVaultBase.sol:711), a cost to the DV's depositors that these rows do not charge.",
+   "evidence": "(recalled_usd + transmuter_fee_usd) / size_usd lies between 0.950000000 and 0.950000000 (9 decimals) on all 532 base call-replays, and cdt_stranded_usd = 0 on all. The DV reference row (`venue_state`, venue_id `dv-metamorpho:1:0xbeefff209270748ddd194831b3fa287a5386f5bc`) holds $2,500 idle USDC and $2,500 CDT per $100.0K of principal (2.5% each). The worst-side twins isolate the venue's part: when bbqUSDC pays nothing (after t0 + 600 blocks), 2,636 of the 3,356 worst-side call-replays convert exactly 2.5% of D (the DV idle alone), 474 still convert 95% (their call came before t0 + 600) and 246 recall nothing (E4-6). The difference, 92.5% of P, is what bbqUSDC paid.",
+   "refute": "A base call-replay whose converted share of the debt differs from 0.95 by more than 1e-9 (the venue or the buffer then paid a different amount); or a worst-side buffer-only call that converts more than the DV idle share.",
+   "scope": "The DV layout is the spec §6.1 synthetic vault (bufferBps 500, half CDT), not an observed vault; a real DV may hold a different buffer. The per-call split follows from the row identity and the reference row; the calls were not re-run leg by leg here.",
+   "code_base": "master `32056e97`",
+   "filters": [
+    {
+     "what": "base calls",
+     "table": "data/replays.csv.gz",
+     "filter": "event_id = EV-4, protocol = membrane, oracle_id = incumbent, return_leg = master, policy_scenario = baseline, rate_scenario = MR-CODE, size_line = 1x, fill_rule = back, tm_scenario = TM-unbound, bound ∈ {none, best}, infeasible = false, n_calls > 0"
+    },
+    {
+     "what": "the DV layout",
+     "table": "data/venue_state.jsonl.gz",
+     "filter": "venue_id = dv-metamorpho:1:0xbeefff209270748ddd194831b3fa287a5386f5bc"
+    },
+    {
+     "what": "worst-side twins",
+     "table": "data/replays.csv.gz",
+     "filter": "event_id ∈ {EV-4, EV-4s}, protocol = membrane, policy_scenario = baseline, size_line = 1x, fill_rule = back, tm_scenario = TM-unbound, (MR-CODE or MR-CARRY ov0), bound = worst, infeasible = false, n_calls > 0"
+    }
+   ],
+   "numbers": {
+    "idle_t": {
+     "value": 0.025,
+     "fmt": "pct",
+     "d": 1,
+     "text": "2.5%",
+     "source": "idle share"
+    },
+    "venue_t": {
+     "value": 0.9249999999999999,
+     "fmt": "pct",
+     "d": 1,
+     "text": "92.5%",
+     "source": "0.95 − idle"
+    },
+    "ask": {
+     "value": 0.95,
+     "fmt": "pct",
+     "d": 0,
+     "text": "95%",
+     "source": "1 − PROBE_HAIRCUT"
+    },
+    "idle": {
+     "value": 0.025,
+     "fmt": "pct",
+     "d": 1,
+     "text": "2.5%",
+     "source": "venue_state dv row usdc_idle / supply"
+    },
+    "venue": {
+     "value": 0.9249999999999999,
+     "fmt": "pct",
+     "d": 1,
+     "text": "92.5%",
+     "source": "0.95 − idle share"
+    },
+    "tm": {
+     "value": 0.010000000000000824,
+     "fmt": "pct",
+     "d": 2,
+     "text": "1.00%",
+     "source": "median transmuter_fee_usd / converted"
+    },
+    "e": {
+     "value": 0.9404999999999467,
+     "fmt": "pct",
+     "d": 2,
+     "text": "94.05%",
+     "source": "median recalled / D"
+    },
+    "haircut": {
+     "value": 0.95,
+     "fmt": "pct",
+     "d": 0,
+     "text": "95%",
+     "source": "1 − PROBE_HAIRCUT"
+    },
+    "probe": {
+     "value": 0.05,
+     "fmt": "pct",
+     "d": 0,
+     "text": "5%",
+     "source": "PROBE_HAIRCUT = MAX_USAGE_FEE"
+    },
+    "buf": {
+     "value": 0.05,
+     "fmt": "pct",
+     "d": 0,
+     "text": "5%",
+     "source": "DV_BUFFER_BPS"
+    },
+    "usage": {
+     "value": 0.01,
+     "fmt": "pct",
+     "d": 0,
+     "text": "1%",
+     "source": "TM_USAGE_FEE_DEPLOY"
+    },
+    "usage_lo": {
+     "value": 0.01,
+     "fmt": "pct",
+     "d": 0,
+     "text": "1%",
+     "source": "TM_USAGE_FEE_DEPLOY"
+    },
+    "usage_hi": {
+     "value": 0.05,
+     "fmt": "pct",
+     "d": 0,
+     "text": "5%",
+     "source": "MAX_USAGE_FEE"
+    },
+    "r_min": {
+     "value": 0.9499999999952321,
+     "fmt": "dec",
+     "d": 9,
+     "text": "0.950000000",
+     "source": "min over base calls"
+    },
+    "r_max": {
+     "value": 0.9500000000063751,
+     "fmt": "dec",
+     "d": 9,
+     "text": "0.950000000",
+     "source": "max over base calls"
+    },
+    "n": {
+     "value": 532,
+     "fmt": "int",
+     "d": 0,
+     "text": "532",
+     "source": "base calls"
+    },
+    "dv_idle": {
+     "value": 2500,
+     "fmt": "usd",
+     "d": 0,
+     "text": "$2,500",
+     "source": "venue_state usdc_idle"
+    },
+    "dv_cdt": {
+     "value": 2500,
+     "fmt": "usd",
+     "d": 0,
+     "text": "$2,500",
+     "source": "venue_state cdt_buffer"
+    },
+    "dv_supply": {
+     "value": 100000,
+     "fmt": "usd",
+     "d": 0,
+     "text": "$100.0K",
+     "source": "venue_state supply"
+    },
+    "cdt_share": {
+     "value": 0.025,
+     "fmt": "pct",
+     "d": 1,
+     "text": "2.5%",
+     "source": "cdt_buffer / supply"
+    },
+    "buf_n": {
+     "value": 2636,
+     "fmt": "int",
+     "d": 0,
+     "text": "2,636",
+     "source": "worst-side calls with converted / D = idle share"
+    },
+    "worst_n": {
+     "value": 3356,
+     "fmt": "int",
+     "d": 0,
+     "text": "3,356",
+     "source": "EV-4 and EV-4s worst-side calls, both legs"
+    },
+    "idle2": {
+     "value": 0.025,
+     "fmt": "pct",
+     "d": 1,
+     "text": "2.5%",
+     "source": "idle share"
+    },
+    "full_n": {
+     "value": 474,
+     "fmt": "int",
+     "d": 0,
+     "text": "474",
+     "source": "worst-side calls with converted / D = 0.95"
+    },
+    "ask2": {
+     "value": 0.95,
+     "fmt": "pct",
+     "d": 0,
+     "text": "95%",
+     "source": "0.95"
+    },
+    "zero_n": {
+     "value": 246,
+     "fmt": "int",
+     "d": 0,
+     "text": "246",
+     "source": "worst-side calls with recalled 0"
+    },
+    "venue2": {
+     "value": 0.9249999999999999,
+     "fmt": "pct",
+     "d": 1,
+     "text": "92.5%",
+     "source": "0.95 − idle"
+    }
+   }
+  },
+  {
+   "id": "E4-4",
+   "section": "e4",
+   "title": "bbqUSDC never limited a recall: its withdraw queue held at least $9.89M at every block, and the largest single ask was $1.22M",
+   "claim": "The DeploymentVault's withdrawals from bbqUSDC were never cut short on EV-4: bbqUSDC's withdraw queue held $9.89M–$11.09M at every block from t0 − 300 to t0 + 600, while the largest single 1x recall in any E4 replay converted $1.22M and the sum over every breached counterpart of one class line was at most $3.62M. So the fill rule and the Transmuter scenario change nothing at 1x.",
+   "how_why": "A DeploymentVault over an ERC-4626 vault withdraws through that vault (`DeploymentVault4626`, `maxWithdraw`, spec §3.3 table); a MetaMorpho vault serves a withdrawal by walking its whole withdraw queue (idle and 23 markets), not only the PT-reUSD market. Spec §6.3 fills a request r at min(r, Λ_start) (front), min(r, V·r/(r + Q)) (pro rata) or min(r, Λ_end) (back); whenever r is below Λ all three return r. bbqUSDC's own exit from the E4 USDC market at block 25,830,298 (06:03:59Z) moved its walk by under a dollar, because the walk counts liquidity in the other markets of its queue.",
+   "evidence": "`venue_state` holds 901 walk rows, one per block 25,829,522–25,830,422; at block 25,830,297 it held $9,887,582.69 and at 25,830,298 $9,887,582.84. Every EV-4 base call falls t0 + 108 s … t0 + 1,764 s (breach time + k_first), inside the pulled walk, whose last row is t0 + 7,212 s. The largest line sum is no_delay 0.96 same_buffer. At 1x the other bounds give the same cures: fill front 532 of 532; fill prorata 532 of 532; TM-launch-1 532 of 532; TM-launch-10 532 of 532 (back: 532 of 532).",
+   "refute": "A block from t0 − 300 to t0 + 600 where the walk held less than a class line's summed ask; or an EV-4 call outside the pulled blocks; or a fill-rule or Transmuter cell whose cure count differs from back.",
+   "scope": "The walk is at stored market totals (not accrued; label walk_accrual_basis). After t0 + 600 blocks the walk is not pulled: EV-4s calls read the held walk (best side) or zero (worst side, E4-6). Vault V2 adapters (82% of the USDC market's supply) are not reachable by a DV (B2). Every 1x line is replayed alone against the full walk; the line sums show that adding them up would still fit.",
+   "code_base": "master `32056e97`",
+   "filters": [
+    {
+     "what": "bbqUSDC queue walk",
+     "table": "data/venue_state.jsonl.gz",
+     "filter": "venue_id = metamorpho:1:0xbeefff209270748ddd194831b3fa287a5386f5bc"
+    },
+    {
+     "what": "asks",
+     "table": "data/replays.csv.gz",
+     "filter": "event_id = EV-4, protocol = membrane, oracle_id = incumbent, return_leg = master, policy_scenario = baseline, rate_scenario = MR-CODE, size_line = 1x, fill_rule = back, tm_scenario = TM-unbound, bound ∈ {none, best}, infeasible = false, n_calls > 0 (line sums: k_first_s = 12)"
+    },
+    {
+     "what": "other bounds",
+     "table": "data/replays.csv.gz",
+     "filter": "event_id = EV-4, oracle_id = incumbent, return_leg = master, rate_scenario = MR-CODE, policy_scenario = baseline, size_line = 1x, (fill_rule ≠ back or tm_scenario ≠ TM-unbound), bound ≠ worst, n_calls > 0"
+    }
+   ],
+   "numbers": {
+    "w_min_t": {
+     "value": 9887582.69097,
+     "fmt": "usd",
+     "d": 0,
+     "text": "$9.89M",
+     "source": "min walk"
+    },
+    "max_ask_t": {
+     "value": 1220308.04182,
+     "fmt": "usd",
+     "d": 0,
+     "text": "$1.22M",
+     "source": "max ask"
+    },
+    "f_front_c": {
+     "value": 532,
+     "fmt": "int",
+     "d": 0,
+     "text": "532",
+     "source": "cured, fill front"
+    },
+    "f_front_n": {
+     "value": 532,
+     "fmt": "int",
+     "d": 0,
+     "text": "532",
+     "source": "calls, fill front"
+    },
+    "f_prorata_c": {
+     "value": 532,
+     "fmt": "int",
+     "d": 0,
+     "text": "532",
+     "source": "cured, fill prorata"
+    },
+    "f_prorata_n": {
+     "value": 532,
+     "fmt": "int",
+     "d": 0,
+     "text": "532",
+     "source": "calls, fill prorata"
+    },
+    "t_TM-launch-1_c": {
+     "value": 532,
+     "fmt": "int",
+     "d": 0,
+     "text": "532",
+     "source": "cured, TM-launch-1"
+    },
+    "t_TM-launch-1_n": {
+     "value": 532,
+     "fmt": "int",
+     "d": 0,
+     "text": "532",
+     "source": "calls, TM-launch-1"
+    },
+    "t_TM-launch-10_c": {
+     "value": 532,
+     "fmt": "int",
+     "d": 0,
+     "text": "532",
+     "source": "cured, TM-launch-10"
+    },
+    "t_TM-launch-10_n": {
+     "value": 532,
+     "fmt": "int",
+     "d": 0,
+     "text": "532",
+     "source": "calls, TM-launch-10"
+    },
+    "w_min": {
+     "value": 9887582.69097,
+     "fmt": "usd",
+     "d": 0,
+     "text": "$9.89M",
+     "source": "min venue_state available_liq"
+    },
+    "w_max": {
+     "value": 11090209.1945,
+     "fmt": "usd",
+     "d": 0,
+     "text": "$11.09M",
+     "source": "max venue_state available_liq"
+    },
+    "max_ask": {
+     "value": 1220308.04182,
+     "fmt": "usd",
+     "d": 0,
+     "text": "$1.22M",
+     "source": "max recalled + transmuter fee over E4 1x rows"
+    },
+    "line_sum": {
+     "value": 3617995.3641365366,
+     "fmt": "usd",
+     "d": 0,
+     "text": "$3.62M",
+     "source": "max over lines of Σ asks, k_first 12 s"
+    },
+    "walk_n": {
+     "value": 901,
+     "fmt": "int",
+     "d": 0,
+     "text": "901",
+     "source": "bbqUSDC walk rows"
+    },
+    "w_pre": {
+     "value": 9887582.69097,
+     "fmt": "usdc",
+     "d": 2,
+     "text": "$9,887,582.69",
+     "source": "venue_state at exit − 1"
+    },
+    "w_exit": {
+     "value": 9887582.83977,
+     "fmt": "usdc",
+     "d": 2,
+     "text": "$9,887,582.84",
+     "source": "venue_state at exit"
+    },
+    "call_min": {
+     "value": 108,
+     "fmt": "int",
+     "d": 0,
+     "text": "108",
+     "source": "min t_breach + k_first − t0 (s)"
+    },
+    "call_max": {
+     "value": 1764,
+     "fmt": "int",
+     "d": 0,
+     "text": "1,764",
+     "source": "max t_breach + k_first − t0 (s)"
+    },
+    "walk_end": {
+     "value": 7212,
+     "fmt": "int",
+     "d": 0,
+     "text": "7,212",
+     "source": "last walk row ts − t0 (s)"
+    },
+    "v2": {
+     "value": 0.8169852785644384,
+     "fmt": "pct",
+     "d": 0,
+     "text": "82%",
+     "source": "data/chain/e4/market_suppliers_t0: vault_v2_adapter supply / USDC market supply"
+    }
+   }
+  },
+  {
+   "id": "E4-5",
+   "section": "e4",
+   "title": "The dip was small enough that the DeploymentVault's idle USDC covered R_cure on every base call: the cure needed at most 1.82% of the debt",
+   "claim": "On every EV-4 base call the cure needed at most 1.82% of the debt (median 0.190%), less than the 2.475% the DeploymentVault's idle USDC delivers net of the master Transmuter fee. With bbqUSDC frozen, a buffer-only recall would still have cured 486 of the 532 base call-replays; the other 46, all under $725 of debt, would trip the monotone check on the stipend (E4-6). So for all but the smallest positions the cures did not depend on bbqUSDC's depth: bbqUSDC decided how far each position de-levered and how large the fees were.",
+   "how_why": "R_cure = D − M·C at the call (LiquidationEngine.sol:1623). Since L_call = D/C, R_cure/D = 1 − M/L_call, and the DV idle USDC alone cures when L_call ≤ M / (1 − 0.02475) = 1.0254·M on master (1.0256·M on carry, no fee). Every feasible counterpart starts at or below M, and the market oracle fell at most 2.79% below t0 (E4-1); a same-LTV counterpart at 0.87 needed a fall of 1.14% of that 2.79% just to reach M = 0.88, so the overshoot past M was small when the keeper called (L_call/M ≤ 1.0185).",
+   "evidence": "L_call/M = D/(D − R_cure) over the 532 base calls: median 1.00190, largest 1.0185, below 1.0254. The worst side tests it directly: with bbqUSDC paying nothing, 61 EV-4 call-replays (2,520 with EV-4s) cure on the DV idle USDC alone, every one with debt of at least $771; they land at LTV median 0.8597 instead of 0.0536, and pay a master Transmuter fee median $8.77 (the 2,169 master rows; the 351 carry rows pay $0 there) instead of the master base median $215.38. The 532-call split above is a prediction from the stipend inequality of E4-6, which matches every worst-side row; the base calls were not re-run with bbqUSDC frozen.",
+   "refute": "A base call with R_cure/D above 2.475% (it would then need bbqUSDC to cure); or a worst-side buffer-only call whose stipend inequality ($20 + 1% × E > E/L_call, E = the DV idle net of the fee) predicts a cure but that reverts, or predicts a revert but that cures (the per-row bound of E4-6, not a fixed dollar threshold).",
+   "scope": "It holds for this dip and these starting LTVs. A deeper or longer fall pushes L_call past the threshold, and then the cure needs the external venue: E3 could not test that either (analysis/e3-mechanism.md C12). A buffer-only recall cannot pay the $20 stipend below about $20 / (2.475% × (1/L_call − 1%)) of debt, which depends on the line: about $325 at M = 0.40 and $783 at M = 0.96 (E4-6).",
+   "code_base": "master `32056e97`",
+   "filters": [
+    {
+     "what": "base calls",
+     "table": "data/replays.csv.gz",
+     "filter": "event_id = EV-4, protocol = membrane, oracle_id = incumbent, return_leg = master, policy_scenario = baseline, rate_scenario = MR-CODE, size_line = 1x, fill_rule = back, tm_scenario = TM-unbound, bound ∈ {none, best}, infeasible = false, n_calls > 0"
+    },
+    {
+     "what": "buffer-only cures",
+     "table": "data/replays.csv.gz",
+     "filter": "the E4-3 worst-side filter, cured = true, (recalled_usd + transmuter_fee_usd)/size_usd = 0.025"
+    }
+   ],
+   "numbers": {
+    "rc_max_t": {
+     "value": 0.018197588231631506,
+     "fmt": "pct",
+     "d": 2,
+     "text": "1.82%",
+     "source": "max r_cure / D"
+    },
+    "rc_max": {
+     "value": 0.018197588231631506,
+     "fmt": "pct",
+     "d": 2,
+     "text": "1.82%",
+     "source": "max r_cure / D"
+    },
+    "rc_med": {
+     "value": 0.0018958063390602038,
+     "fmt": "pct",
+     "d": 3,
+     "text": "0.190%",
+     "source": "median r_cure / D"
+    },
+    "idle_net": {
+     "value": 0.02475,
+     "fmt": "pct",
+     "d": 3,
+     "text": "2.475%",
+     "source": "2.5% × (1 − 1%)"
+    },
+    "buf_ok": {
+     "value": 486,
+     "fmt": "int",
+     "d": 0,
+     "text": "486",
+     "source": "base calls where the stipend bound holds"
+    },
+    "n_t": {
+     "value": 532,
+     "fmt": "int",
+     "d": 0,
+     "text": "532",
+     "source": "base calls"
+    },
+    "buf_rev": {
+     "value": 46,
+     "fmt": "int",
+     "d": 0,
+     "text": "46",
+     "source": "base calls where the stipend inequality predicts a revert"
+    },
+    "buf_rev_dmax": {
+     "value": 724.660840505,
+     "fmt": "usd",
+     "d": 0,
+     "text": "$725",
+     "source": "max D among them"
+    },
+    "thr_m": {
+     "value": 1.0253781081773905,
+     "fmt": "dec",
+     "d": 4,
+     "text": "1.0254",
+     "source": "1/(1 − idle net)"
+    },
+    "thr_c": {
+     "value": 1.0256410256410258,
+     "fmt": "dec",
+     "d": 4,
+     "text": "1.0256",
+     "source": "1/(1 − 2.5%)"
+    },
+    "fall_low": {
+     "value": 0.027943378382948247,
+     "fmt": "pct",
+     "d": 2,
+     "text": "2.79%",
+     "source": "1 − oracle low / t0 (E4-1)"
+    },
+    "fall_087": {
+     "value": 0.011363636363636354,
+     "fmt": "pct",
+     "d": 2,
+     "text": "1.14%",
+     "source": "1 − 0.87/0.88"
+    },
+    "fall_low2": {
+     "value": 0.027943378382948247,
+     "fmt": "pct",
+     "d": 2,
+     "text": "2.79%",
+     "source": "1 − oracle low / t0"
+    },
+    "l_max_how": {
+     "value": 1.0185348783151338,
+     "fmt": "dec",
+     "d": 4,
+     "text": "1.0185",
+     "source": "max L_call/M over base calls"
+    },
+    "n": {
+     "value": 532,
+     "fmt": "int",
+     "d": 0,
+     "text": "532",
+     "source": "base calls"
+    },
+    "l_med": {
+     "value": 1.0018994072650629,
+     "fmt": "dec",
+     "d": 5,
+     "text": "1.00190",
+     "source": "median"
+    },
+    "l_max": {
+     "value": 1.0185348783151338,
+     "fmt": "dec",
+     "d": 4,
+     "text": "1.0185",
+     "source": "max"
+    },
+    "bc4": {
+     "value": 61,
+     "fmt": "int",
+     "d": 0,
+     "text": "61",
+     "source": "EV-4 worst-side calls cured on the buffer alone"
+    },
+    "bc_all": {
+     "value": 2520,
+     "fmt": "int",
+     "d": 0,
+     "text": "2,520",
+     "source": "EV-4 and EV-4s worst-side buffer-only cures"
+    },
+    "bc_dmin": {
+     "value": 771.122169617,
+     "fmt": "usd",
+     "d": 0,
+     "text": "$771",
+     "source": "min size_usd of buffer-only cures"
+    },
+    "bc_land": {
+     "value": 0.8597219452880001,
+     "fmt": "dec",
+     "d": 4,
+     "text": "0.8597",
+     "source": "median landing_ltv of buffer-only cures"
+    },
+    "base_land": {
+     "value": 0.0536499743517,
+     "fmt": "dec",
+     "d": 4,
+     "text": "0.0536",
+     "source": "median landing_ltv base"
+    },
+    "bc_tm": {
+     "value": 8.76861369227,
+     "fmt": "usdc",
+     "d": 2,
+     "text": "$8.77",
+     "source": "median transmuter_fee_usd of master buffer-only cures"
+    },
+    "bc_master": {
+     "value": 2169,
+     "fmt": "int",
+     "d": 0,
+     "text": "2,169",
+     "source": "master buffer-only cures"
+    },
+    "bc_carry": {
+     "value": 351,
+     "fmt": "int",
+     "d": 0,
+     "text": "351",
+     "source": "carry buffer-only cures"
+    },
+    "base_tm": {
+     "value": 215.379401159,
+     "fmt": "usdc",
+     "d": 2,
+     "text": "$215.38",
+     "source": "median transmuter_fee_usd base"
+    },
+    "pred_n": {
+     "value": 532,
+     "fmt": "int",
+     "d": 0,
+     "text": "532",
+     "source": "base calls"
+    },
+    "stip": {
+     "value": 20,
+     "fmt": "usd",
+     "d": 0,
+     "text": "$20",
+     "source": "STIPEND_REF_USD"
+    },
+    "dstar_40": {
+     "value": 324.5304450123727,
+     "fmt": "usd",
+     "d": 0,
+     "text": "$325",
+     "source": "20 / (0.02475 × (1/0.40 − 0.01))"
+    },
+    "dstar_96": {
+     "value": 783.2770352964212,
+     "fmt": "usd",
+     "d": 0,
+     "text": "$783",
+     "source": "20 / (0.02475 × (1/0.96 − 0.01))"
+    }
+   }
+  },
+  {
+   "id": "E4-6",
+   "section": "e4",
+   "title": "When bbqUSDC pays nothing, cures fail on two mechanisms: the $20 stipend outweighs a buffer-only recall on small positions, and a second breach finds only uncreditable CDT",
+   "claim": "On the worst venue side (bbqUSDC pays nothing after t0 + 600 blocks; the SY leg is sold on Curve), EV-4: 93 of 102 cure; 9 fail on A, 0 on B; EV-4s: 2,901 of 3,254 cure; 237 fail on A, 116 on B. A: when a position with $205–$725 of debt is called, its buffer-only recall would cure it, but the call reverts and the recall rolls back. B: on the 7-day EV-4s path a position cured once from the DV's idle USDC breaches again, the vault delivers nothing, is banned, and $174.8K of collateral is sold.",
+   "how_why": "A. With bbqUSDC at zero the recall is the DV idle USDC only, 2.5% of P (net 2.475% on master). A recall-only cure still takes the keeper ramp, the $20 stipend and liqFee 1% from collateral (LiquidationEngine.sol:1645-1656). The call leaves D/C higher than before when fees/E > C/D, that is when the fees exceed E/L; then the monotone check reverts it with `LiquidationRaisedLtv` (Cdp.sol:2494-2499) and the recall rolls back with it (Cdp.sol:2370, no try/catch). With E = 2.475% of D the fixed stipend alone breaks the bound below roughly $20 / (0.02475 × (1/L − 0.01)), about $717–$783 at L = 0.88–0.96 and about $325 at L = 0.40. B. The first cure spends the DV's idle USDC. At the next breach the vault probe still counts the DV's CDT half, because the DV's maxWithdraw includes it (DeploymentVaultBase.sol:452-457), so the vault asks; the DV pays in CDT, which a USDC `CuratorVault` does not credit (B7), the engine's balance delta is 0, `markVenueLiquidationFailed` bans the vault for 1 day (Cdp.sol:3510-3538), and the call sells collateral.",
+   "evidence": "A: for all 246 rows the stipend inequality, $20 + 1% × E > E/L_call with E = 2.475% of D and L_call = M·D/(D − R_cure), predicts the revert (246 of 246); the same inequality predicts a revert for 0 of the 2,520 worst-side buffer-only cures, whose fees actually charged stay below E/L_call (2,520 of 2,520). The bound depends on L_call, so the observed gap between the largest A row ($724.66 of debt) and the smallest buffer-only cure ($771) is not itself the threshold: a row at M = 0.96 with debt just above that gap but below the bound there would revert. B: all 116 rows have venue_banned = true and cdt_stranded_usd > 0 (116), n_calls 2–3, and RC 0.02475–0.0509: the first episode's buffer recall against the later sale.",
+   "refute": "A worst-side row whose stipend inequality predicts a revert but that cures from the buffer alone, or one it predicts to cure that reverts (A); a B row whose vault was not banned or stranded no CDT (B).",
+   "scope": "The worst side is a bound, not an observation: bbqUSDC's walk after t0 + 600 blocks was not pulled, and zero is its floor. Mechanism B needs a second breach, so it appears only on the 7-day synthetic EV-4s path. Both mechanisms are code on master today; a fee base that excludes the stipend on a cure, or DV CDT that a USDC vault can credit, would change them (not built).",
+   "code_base": "master `32056e97`; carry rows: master `32056e97` liquidation with the Carry `236cdf97` return leg, bonds and rates (not one system on any branch yet)",
+   "filters": [
+    {
+     "what": "worst-side calls",
+     "table": "data/replays.csv.gz",
+     "filter": "event_id ∈ {EV-4, EV-4s}, protocol = membrane, policy_scenario = baseline, size_line = 1x, fill_rule = back, tm_scenario = TM-unbound, (MR-CODE or MR-CARRY ov0), bound = worst, infeasible = false, n_calls > 0"
+    },
+    {
+     "what": "A",
+     "table": "data/replays.csv.gz",
+     "filter": "the worst-side filter, cured = false, raised_ltv_revert = true, exposed_usd = 0"
+    },
+    {
+     "what": "B",
+     "table": "data/replays.csv.gz",
+     "filter": "the worst-side filter, cured = false, raised_ltv_revert = false, exposed_usd > 0"
+    }
+   ],
+   "numbers": {
+    "stipend_t": {
+     "value": 20,
+     "fmt": "usd",
+     "d": 0,
+     "text": "$20",
+     "source": "STIPEND_REF_USD"
+    },
+    "EV-4_cured": {
+     "value": 93,
+     "fmt": "int",
+     "d": 0,
+     "text": "93",
+     "source": "EV-4 worst-side calls cured"
+    },
+    "EV-4_n": {
+     "value": 102,
+     "fmt": "int",
+     "d": 0,
+     "text": "102",
+     "source": "EV-4 worst-side calls"
+    },
+    "EV-4_a": {
+     "value": 9,
+     "fmt": "int",
+     "d": 0,
+     "text": "9",
+     "source": "EV-4 mechanism A"
+    },
+    "EV-4_b": {
+     "value": 0,
+     "fmt": "int",
+     "d": 0,
+     "text": "0",
+     "source": "EV-4 mechanism B"
+    },
+    "EV-4s_cured": {
+     "value": 2901,
+     "fmt": "int",
+     "d": 0,
+     "text": "2,901",
+     "source": "EV-4s worst-side calls cured"
+    },
+    "EV-4s_n": {
+     "value": 3254,
+     "fmt": "int",
+     "d": 0,
+     "text": "3,254",
+     "source": "EV-4s worst-side calls"
+    },
+    "EV-4s_a": {
+     "value": 237,
+     "fmt": "int",
+     "d": 0,
+     "text": "237",
+     "source": "EV-4s mechanism A"
+    },
+    "EV-4s_b": {
+     "value": 116,
+     "fmt": "int",
+     "d": 0,
+     "text": "116",
+     "source": "EV-4s mechanism B"
+    },
+    "a_dmin": {
+     "value": 205.420185437,
+     "fmt": "usd",
+     "d": 0,
+     "text": "$205",
+     "source": "min D of A"
+    },
+    "a_dmax": {
+     "value": 724.660840505,
+     "fmt": "usd",
+     "d": 0,
+     "text": "$725",
+     "source": "max D of A"
+    },
+    "b_x": {
+     "value": 174834.70219550998,
+     "fmt": "usd",
+     "d": 0,
+     "text": "$174.8K",
+     "source": "Σ exposed_usd of B"
+    },
+    "stipend": {
+     "value": 20,
+     "fmt": "usd",
+     "d": 0,
+     "text": "$20",
+     "source": "STIPEND_REF_USD"
+    },
+    "liqfee": {
+     "value": 0.01,
+     "fmt": "pct",
+     "d": 0,
+     "text": "1%",
+     "source": "LIQ_FEE_DEPLOY"
+    },
+    "dstar_lo": {
+     "value": 717.4244462380054,
+     "fmt": "usd",
+     "d": 0,
+     "text": "$717",
+     "source": "20 / (0.02475 × (1/0.88 − 0.01))"
+    },
+    "dstar_hi": {
+     "value": 783.2770352964212,
+     "fmt": "usd",
+     "d": 0,
+     "text": "$783",
+     "source": "20 / (0.02475 × (1/0.96 − 0.01))"
+    },
+    "dstar_40": {
+     "value": 324.5304450123727,
+     "fmt": "usd",
+     "d": 0,
+     "text": "$325",
+     "source": "20 / (0.02475 × (1/0.40 − 0.01))"
+    },
+    "a_n": {
+     "value": 246,
+     "fmt": "int",
+     "d": 0,
+     "text": "246",
+     "source": "A rows"
+    },
+    "a_pred": {
+     "value": 246,
+     "fmt": "int",
+     "d": 0,
+     "text": "246",
+     "source": "A rows predicted"
+    },
+    "a_n2": {
+     "value": 246,
+     "fmt": "int",
+     "d": 0,
+     "text": "246",
+     "source": "A rows"
+    },
+    "bc_pred": {
+     "value": 0,
+     "fmt": "int",
+     "d": 0,
+     "text": "0",
+     "source": "buffer-only cures the stipend inequality predicts to revert"
+    },
+    "bc_n": {
+     "value": 2520,
+     "fmt": "int",
+     "d": 0,
+     "text": "2,520",
+     "source": "buffer-only cures"
+    },
+    "bc_ok": {
+     "value": 2520,
+     "fmt": "int",
+     "d": 0,
+     "text": "2,520",
+     "source": "buffer-only cures with fees < E/L"
+    },
+    "bc_n2": {
+     "value": 2520,
+     "fmt": "int",
+     "d": 0,
+     "text": "2,520",
+     "source": "buffer-only cures"
+    },
+    "a_dmax2": {
+     "value": 724.660840505,
+     "fmt": "usdc",
+     "d": 2,
+     "text": "$724.66",
+     "source": "max D of A"
+    },
+    "bc_dmin": {
+     "value": 771.122169617,
+     "fmt": "usd",
+     "d": 0,
+     "text": "$771",
+     "source": "min D of buffer-only cures"
+    },
+    "b_n": {
+     "value": 116,
+     "fmt": "int",
+     "d": 0,
+     "text": "116",
+     "source": "B rows"
+    },
+    "b_str": {
+     "value": 116,
+     "fmt": "int",
+     "d": 0,
+     "text": "116",
+     "source": "B rows with stranded CDT"
+    },
+    "b_rc_min": {
+     "value": 0.02475,
+     "fmt": "dec",
+     "d": 5,
+     "text": "0.02475",
+     "source": "min rc of B"
+    },
+    "b_rc_max": {
+     "value": 0.0508965371304,
+     "fmt": "dec",
+     "d": 4,
+     "text": "0.0509",
+     "source": "max rc of B"
+    }
+   }
+  },
+  {
+   "id": "E4-7",
+   "section": "e4",
+   "title": "Slower oracles breach fewer counterparts on the real spike, and the ones that follow the synthetic repricing breach as many; every base call cures on every oracle",
+   "claim": "Counting breached (counterpart, class line) pairs on the base case: EV-4 (the real 14-minute spike) market 184, esa_max15 75, esa_max25 75, esa_max50 75, fixed_curve 3, capped_max 26, capped_p99 13; EV-4s (a synthetic 6-hour repricing held 7 days) market 169, esa_max15 106, esa_max25 169, esa_max50 169, fixed_curve 0, capped_max 167, capped_p99 164. Over both paths and all seven oracles 4,152 of 4,152 base call-replays cure and 0 sell. But 2,861 of those 4,152 cures (EV-4 102, EV-4s 2,759) read bbqUSDC's walk held after t0 + 600 blocks (bound = best, a proxy). On their worst-side twins, where bbqUSDC pays nothing, 2,545 of 2,861 cure, 103 sell X = $155.4K and 213 revert LiquidationRaisedLtv (E4-6).",
+   "how_why": "The market oracle is min(900 s TWAP of Pendle's ln implied rate, 6%/yr linear discount) (spec §5 E4, §11 step 4 (1)): 15 minutes of TWAP follow a manipulation that holds for minutes. Membrane's ExpirySeriesAdapter (the esa paths, spec §11 step 4 (0); contracts/oracle/ExpirySeriesAdapter.sol:17-50) reads a 3,600 s TWAP inside a band and calls the asset unpriceable outside it, which halts borrows and liquidations; the fixed curve takes the underlying TWAP × (1 − 6%·τ) and ignores the implied rate; the capped discount moves at most the calm-window hourly cap. The real spike reversed within the hour, so a 3,600 s path saw part of it and the fixed curve almost none; the synthetic repricing holds, so every path that tracks the implied rate catches up, and esa_max15 halts instead (its band is too narrow).",
+   "evidence": "Largest oracle − market gap on EV-4 (oracle_paths, priceable ticks): market 2.09%, esa 2.66%, fixed curve 4.23%, capped 2.89%. On EV-4s esa_max15 is unpriceable on 4,027 of its ticks. The fixed curve's gap is the largest because it never follows the implied rate, in either direction.",
+   "refute": "A base call on any oracle that sells collateral (exposed_usd > 0) or does not cure; an EV-4 3,600 s path that breaches more pairs than the 900 s market oracle; or a worst-side twin whose outcome differs from the counts above.",
+   "scope": "The cure count holds on the base venue side only: most of the cures read bbqUSDC's walk held after its last pulled block (bound = best), and their worst-side twins show the two failure mechanisms of E4-6 (the counts above). The ESA band parameters are interim (OQ-7); the capped-discount caps are bound_worst (no swap-size filter). A halt (esa_max15 on EV-4s) delays liquidation; it is not a cure, and a long halt is a risk of its own that these rows do not price.",
+   "code_base": "master `32056e97`",
+   "filters": [
+    {
+     "what": "base rows per oracle",
+     "table": "data/replays.csv.gz",
+     "filter": "event_id = EV-4 | EV-4s, protocol = membrane, oracle_id = <each oracle>, return_leg = master, policy_scenario = baseline, rate_scenario = MR-CODE, size_line = 1x, fill_rule = back, tm_scenario = TM-unbound, bound ∈ {none, best}, infeasible = false"
+    },
+    {
+     "what": "oracle paths",
+     "table": "data/oracle_paths.jsonl.gz",
+     "filter": "event_id ∈ {EV-4, EV-4s}, unpriceable = false"
+    },
+    {
+     "what": "worst-side twins",
+     "table": "data/replays.csv.gz",
+     "filter": "event_id ∈ {EV-4, EV-4s}, protocol = membrane, the seven oracles, return_leg = master, rate_scenario = MR-CODE, baseline, 1x, back, TM-unbound, bound = worst, infeasible = false, n_calls > 0"
+    }
+   ],
+   "numbers": {
+    "EV-4_incumbent_br": {
+     "value": 184,
+     "fmt": "int",
+     "d": 0,
+     "text": "184",
+     "source": "EV-4 incumbent: breached (member, line) pairs"
+    },
+    "EV-4_membrane_esa_max15_br": {
+     "value": 75,
+     "fmt": "int",
+     "d": 0,
+     "text": "75",
+     "source": "EV-4 membrane_esa_max15: breached (member, line) pairs"
+    },
+    "EV-4_membrane_esa_max25_br": {
+     "value": 75,
+     "fmt": "int",
+     "d": 0,
+     "text": "75",
+     "source": "EV-4 membrane_esa_max25: breached (member, line) pairs"
+    },
+    "EV-4_membrane_esa_max50_br": {
+     "value": 75,
+     "fmt": "int",
+     "d": 0,
+     "text": "75",
+     "source": "EV-4 membrane_esa_max50: breached (member, line) pairs"
+    },
+    "EV-4_fixed_curve_br": {
+     "value": 3,
+     "fmt": "int",
+     "d": 0,
+     "text": "3",
+     "source": "EV-4 fixed_curve: breached (member, line) pairs"
+    },
+    "EV-4_capped_discount_max_br": {
+     "value": 26,
+     "fmt": "int",
+     "d": 0,
+     "text": "26",
+     "source": "EV-4 capped_discount_max: breached (member, line) pairs"
+    },
+    "EV-4_capped_discount_p99_br": {
+     "value": 13,
+     "fmt": "int",
+     "d": 0,
+     "text": "13",
+     "source": "EV-4 capped_discount_p99: breached (member, line) pairs"
+    },
+    "EV-4s_incumbent_br": {
+     "value": 169,
+     "fmt": "int",
+     "d": 0,
+     "text": "169",
+     "source": "EV-4s incumbent: breached (member, line) pairs"
+    },
+    "EV-4s_membrane_esa_max15_br": {
+     "value": 106,
+     "fmt": "int",
+     "d": 0,
+     "text": "106",
+     "source": "EV-4s membrane_esa_max15: breached (member, line) pairs"
+    },
+    "EV-4s_membrane_esa_max25_br": {
+     "value": 169,
+     "fmt": "int",
+     "d": 0,
+     "text": "169",
+     "source": "EV-4s membrane_esa_max25: breached (member, line) pairs"
+    },
+    "EV-4s_membrane_esa_max50_br": {
+     "value": 169,
+     "fmt": "int",
+     "d": 0,
+     "text": "169",
+     "source": "EV-4s membrane_esa_max50: breached (member, line) pairs"
+    },
+    "EV-4s_fixed_curve_br": {
+     "value": 0,
+     "fmt": "int",
+     "d": 0,
+     "text": "0",
+     "source": "EV-4s fixed_curve: breached (member, line) pairs"
+    },
+    "EV-4s_capped_discount_max_br": {
+     "value": 167,
+     "fmt": "int",
+     "d": 0,
+     "text": "167",
+     "source": "EV-4s capped_discount_max: breached (member, line) pairs"
+    },
+    "EV-4s_capped_discount_p99_br": {
+     "value": 164,
+     "fmt": "int",
+     "d": 0,
+     "text": "164",
+     "source": "EV-4s capped_discount_p99: breached (member, line) pairs"
+    },
+    "cured": {
+     "value": 4152,
+     "fmt": "int",
+     "d": 0,
+     "text": "4,152",
+     "source": "base calls cured, both paths, all oracles"
+    },
+    "calls": {
+     "value": 4152,
+     "fmt": "int",
+     "d": 0,
+     "text": "4,152",
+     "source": "base calls, both paths, all oracles"
+    },
+    "sold": {
+     "value": 0,
+     "fmt": "int",
+     "d": 0,
+     "text": "0",
+     "source": "base calls with a sale"
+    },
+    "held": {
+     "value": 2861,
+     "fmt": "int",
+     "d": 0,
+     "text": "2,861",
+     "source": "base calls with bound = best (read the held bbqUSDC walk)"
+    },
+    "calls2": {
+     "value": 4152,
+     "fmt": "int",
+     "d": 0,
+     "text": "4,152",
+     "source": "base calls, both paths, all oracles"
+    },
+    "held4": {
+     "value": 102,
+     "fmt": "int",
+     "d": 0,
+     "text": "102",
+     "source": "EV-4 bound = best calls"
+    },
+    "held4s": {
+     "value": 2759,
+     "fmt": "int",
+     "d": 0,
+     "text": "2,759",
+     "source": "EV-4s bound = best calls"
+    },
+    "tw_c": {
+     "value": 2545,
+     "fmt": "int",
+     "d": 0,
+     "text": "2,545",
+     "source": "worst twins cured"
+    },
+    "tw_n": {
+     "value": 2861,
+     "fmt": "int",
+     "d": 0,
+     "text": "2,861",
+     "source": "worst twins"
+    },
+    "tw_s": {
+     "value": 103,
+     "fmt": "int",
+     "d": 0,
+     "text": "103",
+     "source": "worst twins with a sale"
+    },
+    "tw_x": {
+     "value": 155404.17128005193,
+     "fmt": "usd",
+     "d": 0,
+     "text": "$155.4K",
+     "source": "Σ exposed_usd of worst twins"
+    },
+    "tw_r": {
+     "value": 213,
+     "fmt": "int",
+     "d": 0,
+     "text": "213",
+     "source": "worst twins reverting LiquidationRaisedLtv"
+    },
+    "gap4_inc": {
+     "value": 0.020933305424830625,
+     "fmt": "pct",
+     "d": 2,
+     "text": "2.09%",
+     "source": "max |price − market| / market, EV-4 incumbent"
+    },
+    "gap4_esa": {
+     "value": 0.0266456014730955,
+     "fmt": "pct",
+     "d": 2,
+     "text": "2.66%",
+     "source": "max |price − market| / market, EV-4 membrane_esa_max25"
+    },
+    "gap4_fix": {
+     "value": 0.042348696271957656,
+     "fmt": "pct",
+     "d": 2,
+     "text": "4.23%",
+     "source": "max |price − market| / market, EV-4 fixed_curve"
+    },
+    "gap4_cap": {
+     "value": 0.02888299485408242,
+     "fmt": "pct",
+     "d": 2,
+     "text": "2.89%",
+     "source": "max |price − market| / market, EV-4 capped_discount_max"
+    },
+    "unp15": {
+     "value": 4027,
+     "fmt": "int",
+     "d": 0,
+     "text": "4,027",
+     "source": "unpriceable EV-4s ticks esa_max15"
+    }
+   }
+  },
+  {
+   "id": "E4-8",
+   "section": "e4",
+   "title": "With 10 positions in one vault, the last one served loses its cure in 15% of call-replays: the vault is first-come and the DV's CDT half cannot pay a USDC vault",
+   "claim": "On the market oracle at the 10x line (the subject plus 9 clones of its cluster's median position in one synthetic vault), the first-served and median-served positions cure in 532 of 532 and 532 of 532 call-replays; the last-served cures in 453 of 532. Of the 79 lost cures, 37 sell collateral ($72,536 in all).",
+   "how_why": "Inside Membrane the order is first-come in keeper-call order (spec §6.3; code, not a model choice). At 1x the probe binds at 95% of what the vault can gather; with 10 owners in one vault each owner's ask is capped by its own depositPrincipal instead (CuratorVault.sol:1398-1404), so an earlier position recalls 100% of its principal. The DV's USDC (idle plus its bbqUSDC share) is 97.5% of the vault's principal; the other 2.5% is pre-converted CDT that a USDC `CuratorVault` does not credit (B7). When the earlier positions have taken the USDC, the last position's pull is paid in that CDT: the engine sees 0 delivered, bans the vault for 1 day (Cdp.sol:3510-3538), and the call sells or arms instead of curing.",
+   "evidence": "First-served rows convert (recalled + fee)/D = 1.000000 (range 1.000000–1.000000), 100% of their principal, not the 95% of a 1x line. Among the lost last-served cures, 78 have venue_banned = true, 79 strand DV CDT, and 72 recall nothing.",
+   "refute": "A first-served 10x row that converts less than 100% of its principal while the vault holds USDC; or a lost last-served cure with no stranded CDT and no ban.",
+   "scope": "The 9 clones are synthetic copies of the cluster median (spec §4.4), not observed positions; the line is a concentration stress. The release does not model a vault that keeps a reserve for later positions or a USDC-creditable DV buffer.",
+   "code_base": "master `32056e97`",
+   "filters": [
+    {
+     "what": "10x rows",
+     "table": "data/replays.csv.gz",
+     "filter": "event_id = EV-4, protocol = membrane, oracle_id = incumbent, return_leg = master, rate_scenario = MR-CODE, policy_scenario = baseline, size_line = 10x, fill_rule = back, tm_scenario = TM-unbound, bound ≠ worst, infeasible = false, n_calls > 0, by serve_rank"
+    }
+   ],
+   "numbers": {
+    "lost_t": {
+     "value": 0.14849624060150377,
+     "fmt": "pct",
+     "d": 0,
+     "text": "15%",
+     "source": "lost / last-served calls"
+    },
+    "first_c": {
+     "value": 532,
+     "fmt": "int",
+     "d": 0,
+     "text": "532",
+     "source": "10x first cured"
+    },
+    "first_n": {
+     "value": 532,
+     "fmt": "int",
+     "d": 0,
+     "text": "532",
+     "source": "10x first calls"
+    },
+    "med_c": {
+     "value": 532,
+     "fmt": "int",
+     "d": 0,
+     "text": "532",
+     "source": "10x median cured"
+    },
+    "med_n": {
+     "value": 532,
+     "fmt": "int",
+     "d": 0,
+     "text": "532",
+     "source": "10x median calls"
+    },
+    "last_c": {
+     "value": 453,
+     "fmt": "int",
+     "d": 0,
+     "text": "453",
+     "source": "10x last cured"
+    },
+    "last_n": {
+     "value": 532,
+     "fmt": "int",
+     "d": 0,
+     "text": "532",
+     "source": "10x last calls"
+    },
+    "lost": {
+     "value": 79,
+     "fmt": "int",
+     "d": 0,
+     "text": "79",
+     "source": "10x last not cured"
+    },
+    "lost_sold": {
+     "value": 37,
+     "fmt": "int",
+     "d": 0,
+     "text": "37",
+     "source": "lost with a sale"
+    },
+    "lost_x": {
+     "value": 72535.79016892001,
+     "fmt": "usd",
+     "d": 0,
+     "text": "$72,536",
+     "source": "Σ exposed_usd lost"
+    },
+    "first_r": {
+     "value": 0.999999999999901,
+     "fmt": "dec",
+     "d": 6,
+     "text": "1.000000",
+     "source": "median over first-served"
+    },
+    "first_rmin": {
+     "value": 0.9999999999942522,
+     "fmt": "dec",
+     "d": 6,
+     "text": "1.000000",
+     "source": "min"
+    },
+    "first_rmax": {
+     "value": 1.0000000000066949,
+     "fmt": "dec",
+     "d": 6,
+     "text": "1.000000",
+     "source": "max"
+    },
+    "lost_ban": {
+     "value": 78,
+     "fmt": "int",
+     "d": 0,
+     "text": "78",
+     "source": "lost with venue_banned"
+    },
+    "lost_str": {
+     "value": 79,
+     "fmt": "int",
+     "d": 0,
+     "text": "79",
+     "source": "lost with cdt stranded"
+    },
+    "lost_rec0": {
+     "value": 72,
+     "fmt": "int",
+     "d": 0,
+     "text": "72",
+     "source": "lost with recalled 0"
+    }
+   }
+  },
+  {
+   "id": "E4-9",
+   "section": "e4",
+   "title": "Over EV-4 the counterparts end a median +142 bps of equity ahead of the loops, mostly because they do not carry the loop's leverage and do not pay Morpho's incentive",
+   "claim": "Under MR-DESIGN-a-seed (ov0) the median ΔSALR over the 24 h of EV-4 is +142 bps (IQR +91 bps to +187 bps, 3,681 replays); under MR-CODE +143 bps. For the counterparts of the 20 liquidated loops it is +3,462 bps; for the rest +133 bps. The calm gap is negative (median −1,067 bps/yr): in calm days the loop earns more. Beside it (spec §14): over the same 3,681 replays X = $0 of collateral was sold; the 532 that called paid $322.4K of keeper and protocol fees from collateral (median $103.26 per call-replay) and $565.8K of master Transmuter fee (median $215.38; 1–5% on the recall conversion, 0 on carry): a cure still pays fees from collateral.",
+   "how_why": "SALR is the change in equity over the event as bps of the starting equity (spec §4.5), marked at the market oracle. The counterpart holds the loop's equity as collateral (spec §11 step 3), so it carries about 1/(1 − L) times less PT than the loop (median 6.9× over the 149 loopers, 10.5× for the 20 liquidated): a PT mark move costs the loop that many times what it costs the counterpart. A liquidated loop also paid the LIF on its whole debt (E4-1). The counterpart pays its cure fees and the Transmuter fee, and its deployed principal earns the venue yield net of the scenario's borrow charge (MR-DESIGN-a-seed: 1% on deployed debt, spec §4.6). MR-CODE accrues 0% on covered debt (Cdp._accruePosition STEP 1b) and is not Membrane's borrow cost.",
+   "evidence": "The liquidated loops' own SALR is a median −3,591 bps (per loop, the 20 pairs); their own counterparts' median SALR under the same scenario is −139 bps (381 replays); over all counterparts it is −24 bps. Each ΔSALR pairs a Membrane row with its own loop: the member join gives the loop's position_key, and the incumbent row (protocol = morpho, event_id = EV-4, bound = none) gives its SALR.",
+   "refute": "A re-run with the counterpart posting the loop's full collateral (C = C_i, same leverage) whose ΔSALR stays near the reported median would show the edge is not leverage; a member whose Δ differs from its two rows' SALR difference would show a join error.",
+   "scope": "This is not a recall effect: most of it is leverage and the LIF. Material (spec §11) adds the calm gap over the holding period (USDC market 2.62 days), which is why these cells are near_miss, not pass. MR-DESIGN is a design scenario, not today's code; the spread can go negative.",
+   "code_base": "master `32056e97`; rate scenario MR-DESIGN-a-seed (a counterfactual rate design, not code)",
+   "filters": [
+    {
+     "what": "Membrane rows",
+     "table": "data/replays.csv.gz",
+     "filter": "event_id = EV-4, protocol = membrane, oracle_id = incumbent, policy_scenario = baseline, size_line = 1x, fill_rule = back, tm_scenario = TM-unbound, bound ≠ worst, infeasible = false; by return_leg, rate_scenario, ov_scenario"
+    },
+    {
+     "what": "incumbent rows",
+     "table": "data/replays.csv.gz",
+     "filter": "protocol = morpho, event_id = EV-4, bound = none (salr_bps), joined by member"
+    }
+   ],
+   "numbers": {
+    "seed_t": {
+     "value": 142.4138642928,
+     "fmt": "bps",
+     "d": 0,
+     "text": "+142 bps",
+     "source": "median Δ"
+    },
+    "seed_med": {
+     "value": 142.4138642928,
+     "fmt": "bps",
+     "d": 0,
+     "text": "+142 bps",
+     "source": "median Δ, EV-4 master a-seed ov0"
+    },
+    "seed_p25": {
+     "value": 91.16762656860001,
+     "fmt": "bps",
+     "d": 0,
+     "text": "+91 bps",
+     "source": "p25"
+    },
+    "seed_p75": {
+     "value": 187.29023114749998,
+     "fmt": "bps",
+     "d": 0,
+     "text": "+187 bps",
+     "source": "p75"
+    },
+    "seed_n": {
+     "value": 3681,
+     "fmt": "int",
+     "d": 0,
+     "text": "3,681",
+     "source": "replays"
+    },
+    "code_med": {
+     "value": 142.643225464,
+     "fmt": "bps",
+     "d": 0,
+     "text": "+143 bps",
+     "source": "median Δ, EV-4 master MR-CODE"
+    },
+    "liq_med": {
+     "value": 3462.019086473,
+     "fmt": "bps",
+     "d": 0,
+     "text": "+3,462 bps",
+     "source": "median Δ of liquidated members"
+    },
+    "noliq_med": {
+     "value": 133.32337780954998,
+     "fmt": "bps",
+     "d": 0,
+     "text": "+133 bps",
+     "source": "median Δ of the others"
+    },
+    "gap": {
+     "value": -1066.69778472,
+     "fmt": "bps",
+     "d": 0,
+     "text": "−1,067 bps",
+     "source": "median calm_gap_bps_yr, EV-4 master a-seed ov0"
+    },
+    "seed_n2": {
+     "value": 3681,
+     "fmt": "int",
+     "d": 0,
+     "text": "3,681",
+     "source": "replays"
+    },
+    "seed_x": {
+     "value": 0,
+     "fmt": "usd",
+     "d": 0,
+     "text": "$0",
+     "source": "Σ exposed_usd of the a-seed replays"
+    },
+    "seed_calls": {
+     "value": 532,
+     "fmt": "int",
+     "d": 0,
+     "text": "532",
+     "source": "a-seed replays that call"
+    },
+    "seed_fees": {
+     "value": 322401.61004388996,
+     "fmt": "usd",
+     "d": 0,
+     "text": "$322.4K",
+     "source": "Σ keeper + stipend + protocol fee"
+    },
+    "seed_fees_med": {
+     "value": 103.26228233820001,
+     "fmt": "usdc",
+     "d": 2,
+     "text": "$103.26",
+     "source": "median per call-replay"
+    },
+    "seed_tm": {
+     "value": 565779.0945533541,
+     "fmt": "usd",
+     "d": 0,
+     "text": "$565.8K",
+     "source": "Σ transmuter_fee_usd"
+    },
+    "seed_tm_med": {
+     "value": 215.379401159,
+     "fmt": "usdc",
+     "d": 2,
+     "text": "$215.38",
+     "source": "median transmuter_fee_usd"
+    },
+    "lev": {
+     "value": 6.930549407931354,
+     "fmt": "mult",
+     "d": 1,
+     "text": "6.9×",
+     "source": "median 1/(1 − ltv) over the 149 loopers"
+    },
+    "lev_liq": {
+     "value": 10.488032056327793,
+     "fmt": "mult",
+     "d": 1,
+     "text": "10.5×",
+     "source": "median 1/(1 − ltv) over the 20 liquidated"
+    },
+    "inc_liq": {
+     "value": -3591.327356355,
+     "fmt": "bps",
+     "d": 0,
+     "text": "−3,591 bps",
+     "source": "median incumbent salr of liquidated pairs"
+    },
+    "mem_liq": {
+     "value": -139.084039549,
+     "fmt": "bps",
+     "d": 0,
+     "text": "−139 bps",
+     "source": "median membrane salr of the liquidated loops' counterparts"
+    },
+    "mem_liq_n": {
+     "value": 381,
+     "fmt": "int",
+     "d": 0,
+     "text": "381",
+     "source": "replays of the liquidated loops' counterparts"
+    },
+    "mem_med": {
+     "value": -24.4151657769,
+     "fmt": "bps",
+     "d": 0,
+     "text": "−24 bps",
+     "source": "median membrane salr"
+    }
+   }
+  },
+  {
+   "id": "E3-1",
+   "section": "e3",
+   "title": "No Aave USD loop came near liquidation: the lowest health factor read over the 21-day window was 1.0074",
+   "claim": "None of the 214 pure USD loops on Aave Core ($1.44B of USDC/USDT debt) was liquidated: 0 of the 212 LiquidationCalls on Aave Core in the window hit one. The lowest hourly health factor of any loop was 1.007405.",
+   "how_why": "Aave priced every USD-loop collateral from a Chainlink USD feed and contract values: USDe at Chainlink USDT/USD, sUSDe at USDT/USD × the vault's own exchange rate, each PT at USDT/USD × a fixed linear discount, USDtb at a constant $1 (analysis/e3-mechanism.md C1). No USDe, sUSDe or PT market price is an input, and USDT/USD moved at most −0.078%; for loops that owe USDT the same feed prices the debt and it cancels. The input that moved against the loops was the borrow rate: Core USDC and USDT sat at 100% utilization, where the curve (base 0, slope1 4%, slope2 10%) gives 14%. A loop that kept its start balances saw its HF change by a median −17.7 bps over the window (C2).",
+   "evidence": "AaveOracle prices equal their source formula rebuilt from the recorded parts at 8,192 of 8,192 (tick, asset) points. The closest loop (7f0470dd) needed USDT/USD to fall 0.735%, 9.4× the worst move. 109 of the 214 loops repaid all their debt in the window, 86 of them on the five lock days. The loops' median SALR over the window is −131 bps (per loop, over the 214 loops). The release's own HF model is more cautious: its minimum is 1.0065. Which LiquidationCalls can be re-checked offline: the 86 of the 212 that touch Core USDC are rows of data/chain/e3/flows with their user, and 0 of them hit a loop; for the other 126 the committed reads keep only the live reader's loop match (analysis/e3-chain-reads.json.gz liquidation_calls.rows[].loop_key, null on every row), so that part rests on the reader and cannot be re-derived from committed files.",
+   "refute": "A row of data/chain/e3/flows with kind = liquidation in the window whose user is one of the 214 loops (checkable offline); a re-read of the other LiquidationCall logs (analysis/scripts/e3ChainReads.ts, an RPC pull) that finds a loop's user; one tick where an AaveOracle price differs from its rebuilt formula; or a block between two hourly ticks where USDT/USD fell by the 0.735% the closest loop needed.",
+   "scope": "Hourly reads only; the window had no USDT depeg, so it does not say how one would go. It says nothing about the DEX price of USDe, which the Membrane oracle does read (E3-2).",
+   "code_base": "incumbent: Aave v3 Core, observed on chain (hourly getUserAccountData reads)",
+   "filters": [
+    {
+     "what": "the loops",
+     "table": "data/replays.csv.gz",
+     "filter": "protocol = aave, event_id = EV-3"
+    },
+    {
+     "what": "oracle, HF and LiquidationCall reads",
+     "table": "analysis/e3-mechanism.json",
+     "filter": "q1.formula_check, q1.accounts, q1.drop_needed (rebuilt by analysis/scripts/buildE3Mechanism.ts from committed files and analysis/e3-chain-reads.json.gz)"
+    }
+   ],
+   "numbers": {
+    "hf_min_t": {
+     "value": 1.007405292,
+     "fmt": "dec",
+     "d": 4,
+     "text": "1.0074",
+     "source": "analysis/e3-mechanism.json:q1.accounts.aggregate.hf_min_read.min"
+    },
+    "loops": {
+     "value": 214,
+     "fmt": "int",
+     "d": 0,
+     "text": "214",
+     "source": "replays: aave EV-3 rows"
+    },
+    "debt": {
+     "value": 1440782696.8129694,
+     "fmt": "usd",
+     "d": 0,
+     "text": "$1.44B",
+     "source": "Σ size_usd of aave EV-3 rows"
+    },
+    "lc_on": {
+     "value": 0,
+     "fmt": "int",
+     "d": 0,
+     "text": "0",
+     "source": "analysis/e3-mechanism.json:q1.accounts.liquidation_calls.on_loops"
+    },
+    "lc": {
+     "value": 212,
+     "fmt": "int",
+     "d": 0,
+     "text": "212",
+     "source": "analysis/e3-mechanism.json:q1.accounts.liquidation_calls.in_window"
+    },
+    "hf_min": {
+     "value": 1.007405292,
+     "fmt": "dec",
+     "d": 6,
+     "text": "1.007405",
+     "source": "analysis/e3-mechanism.json:q1.accounts.aggregate.hf_min_read.min"
+    },
+    "usdt_worst": {
+     "value": -0.00078292,
+     "fmt": "spct",
+     "d": 3,
+     "text": "−0.078%",
+     "source": "analysis/e3-mechanism.json:q1.drop_needed.0.quantities[USDT].observed_worst_pct"
+    },
+    "decomp": {
+     "value": -17.6626,
+     "fmt": "bps",
+     "d": 1,
+     "text": "−17.7 bps",
+     "source": "analysis/e3-mechanism.json:q1.accounts.aggregate.held_end_decomp_median_bps.model_total_bps"
+    },
+    "fc": {
+     "value": 8192,
+     "fmt": "int",
+     "d": 0,
+     "text": "8,192",
+     "source": "analysis/e3-mechanism.json:q1.formula_check.exact"
+    },
+    "fc_n": {
+     "value": 8192,
+     "fmt": "int",
+     "d": 0,
+     "text": "8,192",
+     "source": "analysis/e3-mechanism.json:q1.formula_check.checked"
+    },
+    "need": {
+     "value": 0.00735086,
+     "fmt": "pct",
+     "d": 3,
+     "text": "0.735%",
+     "source": "analysis/e3-mechanism.json:q1.drop_needed.0 move_needed_pct"
+    },
+    "ratio": {
+     "value": 9.389,
+     "fmt": "mult",
+     "d": 1,
+     "text": "9.4×",
+     "source": "analysis/e3-mechanism.json:q1.drop_needed.0 ratio_needed_to_observed"
+    },
+    "closed": {
+     "value": 109,
+     "fmt": "int",
+     "d": 0,
+     "text": "109",
+     "source": "analysis/e3-mechanism.json:q1.accounts.ever_closed"
+    },
+    "closed_lock": {
+     "value": 86,
+     "fmt": "int",
+     "d": 0,
+     "text": "86",
+     "source": "analysis/e3-mechanism.json:q1.accounts.closures_in_lock_days.loops"
+    },
+    "salr": {
+     "value": -130.5733544915,
+     "fmt": "bps",
+     "d": 0,
+     "text": "−131 bps",
+     "source": "median salr_bps of aave EV-3 rows"
+    },
+    "loops_s": {
+     "value": 214,
+     "fmt": "int",
+     "d": 0,
+     "text": "214",
+     "source": "aave EV-3 loops"
+    },
+    "rel_min": {
+     "value": 1.006506339,
+     "fmt": "dec",
+     "d": 4,
+     "text": "1.0065",
+     "source": "analysis/e3-mechanism.json:q1.accounts.aggregate.release_model_min"
+    },
+    "lc_usdc": {
+     "value": 86,
+     "fmt": "int",
+     "d": 0,
+     "text": "86",
+     "source": "analysis/e3-mechanism.json:q1.lock.not_touched.liquidation_calls_on_core_usdc_in_window"
+    },
+    "lc2": {
+     "value": 212,
+     "fmt": "int",
+     "d": 0,
+     "text": "212",
+     "source": "analysis/e3-mechanism.json:q1.accounts.liquidation_calls.in_window"
+    },
+    "lc_usdc_loops": {
+     "value": 0,
+     "fmt": "int",
+     "d": 0,
+     "text": "0",
+     "source": "analysis/e3-mechanism.json:q1.lock.not_touched.liquidation_calls_on_loops"
+    },
+    "lc_other": {
+     "value": 126,
+     "fmt": "int",
+     "d": 0,
+     "text": "126",
+     "source": "in_window − on Core USDC"
+    },
+    "need2": {
+     "value": 0.00735086,
+     "fmt": "pct",
+     "d": 3,
+     "text": "0.735%",
+     "source": "analysis/e3-mechanism.json:q1.drop_needed.0 move_needed_pct"
+    }
+   }
+  },
+  {
+   "id": "E3-2",
+   "section": "e3",
+   "title": "Recall was barely exercised in E3, and where it was, the cure came from the DeploymentVault's idle USDC, not from the locked Aave pool",
+   "claim": "On the Membrane P0 oracle, 52 of 45,318 feasible E3 replays called: 10 engine runs from 2 members. All 10 cured and sold $0 of collateral; each still paid fees from collateral and, on master, the Transmuter fee on the recall conversion: the PT member $10,545.90 + $37,549.01 on every run (it called before the lock, so the fill rule did not change its recall); the sUSDe member $543.33 + $1,917.60 under back and pro rata, $70.39 + $50.46 under front, where Aave paid $0. Carry runs pay the same fees from collateral and $0 of Transmuter fee. The one call inside the lock needed $17.38 and its DeploymentVault already held $5,046.32 of idle USDC outside Aave.",
+   "how_why": "The counterparts start at the loops' LTV (same_ltv), 0.003–0.056 points below M = 0.90, and membrane_core (vault rate × the 3,600 s Curve USDe TWAP, spec §8.2 P0, bound_best) dipped just enough to cross M (C11). The recall-only lane cures when the recall reaches R_cure = D − M·C (LiquidationEngine.sol:1603-1657, :1623); the DeploymentVault pays its idle USDC first (DeploymentVaultBase._payout :729-756), so a call cures from that buffer alone whenever R_cure is below it, which holds while L_call ≤ 1.0254·M on master. The PT member called 3.6 h before the lock began, when Core USDC still held $510.22M.",
+   "evidence": "DV idle USDC net of the 1% fee was 83× and 287× the two members' R_cure; a re-run with zero Aave liquidity cures both (q2.cure_dependence[*].zero_venue). Aave liquidity decided only how far the recall de-levered: the lock call delivered $189,842.59 when it sat after a same-block repay (back) and $4,995.86 before it (front, where the B1 probe over-asked and the fixed Aave withdraw paid $0), landing at LTV 0.0537 against 0.8781.",
+   "refute": "A call whose R_cure exceeds the DeploymentVault's idle USDC net of the fee, or a zero-liquidity re-run of a call that does not cure (analysis/e3-mechanism.md C9).",
+   "scope": "The DeploymentVault buffer is the §6.1 synthetic layout, not an observed vault. Under back, the liquidity Membrane takes was taken by real withdrawers in the next blocks; their cost is not priced. A deeper price fall would push R_cure past the buffer; E3 has none (E3-4).",
+   "code_base": "master `32056e97`; carry rows: master `32056e97` liquidation with the Carry `236cdf97` return leg, bonds and rates (not one system on any branch yet)",
+   "filters": [
+    {
+     "what": "calling rows",
+     "table": "data/replays.csv.gz",
+     "filter": "event_id = EV-3, protocol = membrane, n_calls > 0 (engine runs: rate_scenario = MR-CODE or (MR-CARRY and ov0))"
+    },
+    {
+     "what": "feasible replays (the denominator)",
+     "table": "data/replays.csv.gz",
+     "filter": "event_id = EV-3, protocol = membrane, infeasible = false (every scenario)"
+    },
+    {
+     "what": "call re-runs and sources",
+     "table": "analysis/e3-mechanism.json",
+     "filter": "q2.calls, q2.cure_dependence"
+    }
+   ],
+   "numbers": {
+    "rows_c": {
+     "value": 52,
+     "fmt": "int",
+     "d": 0,
+     "text": "52",
+     "source": "EV-3 Membrane rows with n_calls > 0"
+    },
+    "feasible": {
+     "value": 45318,
+     "fmt": "int",
+     "d": 0,
+     "text": "45,318",
+     "source": "feasible EV-3 Membrane rows, every scenario"
+    },
+    "runs": {
+     "value": 10,
+     "fmt": "int",
+     "d": 0,
+     "text": "10",
+     "source": "EV-3 engine runs with a call (oneRate)"
+    },
+    "members": {
+     "value": 2,
+     "fmt": "int",
+     "d": 0,
+     "text": "2",
+     "source": "analysis/e3-mechanism.json:q2.committed_rows.members"
+    },
+    "cured": {
+     "value": 10,
+     "fmt": "int",
+     "d": 0,
+     "text": "10",
+     "source": "cured runs"
+    },
+    "x": {
+     "value": 0,
+     "fmt": "usd",
+     "d": 0,
+     "text": "$0",
+     "source": "Σ exposed_usd"
+    },
+    "pt_fees": {
+     "value": 10545.90068999,
+     "fmt": "usdc",
+     "d": 2,
+     "text": "$10,545.90",
+     "source": "PT member, keeper + stipend + protocol fee"
+    },
+    "pt_tm": {
+     "value": 37549.0080069,
+     "fmt": "usdc",
+     "d": 2,
+     "text": "$37,549.01",
+     "source": "PT member, transmuter_fee_usd (master)"
+    },
+    "su_fees": {
+     "value": 543.3318677241499,
+     "fmt": "usdc",
+     "d": 2,
+     "text": "$543.33",
+     "source": "sUSDe member, back"
+    },
+    "su_tm": {
+     "value": 1917.6019166,
+     "fmt": "usdc",
+     "d": 2,
+     "text": "$1,917.60",
+     "source": "sUSDe member, back, transmuter_fee_usd"
+    },
+    "su_fees_f": {
+     "value": 70.38877622963,
+     "fmt": "usdc",
+     "d": 2,
+     "text": "$70.39",
+     "source": "sUSDe member, front"
+    },
+    "su_tm_f": {
+     "value": 50.4632083317,
+     "fmt": "usdc",
+     "d": 2,
+     "text": "$50.46",
+     "source": "sUSDe member, front, transmuter_fee_usd"
+    },
+    "rcure": {
+     "value": 17.381817,
+     "fmt": "usdc",
+     "d": 2,
+     "text": "$17.38",
+     "source": "analysis/e3-mechanism.json:q2.cure_dependence.1.r_cure"
+    },
+    "idle": {
+     "value": 5046.320833,
+     "fmt": "usdc",
+     "d": 2,
+     "text": "$5,046.32",
+     "source": "analysis/e3-mechanism.json:q2.cure_dependence.1.dv_idle_usdc"
+    },
+    "m_lo": {
+     "value": 0.0031817857999993926,
+     "fmt": "dec",
+     "d": 3,
+     "text": "0.003",
+     "source": "min (M − ltv) × 100 over call runs"
+    },
+    "m_hi": {
+     "value": 0.05572832910000214,
+     "fmt": "dec",
+     "d": 3,
+     "text": "0.056",
+     "source": "max (M − ltv) × 100 over call runs"
+    },
+    "thr": {
+     "value": 1.025378108,
+     "fmt": "dec",
+     "d": 4,
+     "text": "1.0254",
+     "source": "analysis/e3-mechanism.json:stress_proposal.buffer_only_threshold.master"
+    },
+    "avail_pt": {
+     "value": 510222263.933096,
+     "fmt": "usd",
+     "d": 0,
+     "text": "$510.22M",
+     "source": "analysis/e3-mechanism.json:q2.calls[PT back].venue_block.observed_start"
+    },
+    "x_pt": {
+     "value": 83.26287506643004,
+     "fmt": "mult",
+     "d": 0,
+     "text": "83×",
+     "source": "analysis/e3-mechanism.json:q2.cure_dependence.0 idle net / r_cure"
+    },
+    "x_lock": {
+     "value": 287.42,
+     "fmt": "mult",
+     "d": 0,
+     "text": "287×",
+     "source": "analysis/e3-mechanism.json:q2.cure_dependence.1.idle_over_r_cure"
+    },
+    "back_e": {
+     "value": 189842.589744,
+     "fmt": "usdc",
+     "d": 2,
+     "text": "$189,842.59",
+     "source": "analysis/e3-mechanism.json:q2.calls[lock back].delivered_cdt"
+    },
+    "front_e": {
+     "value": 4995.857625,
+     "fmt": "usdc",
+     "d": 2,
+     "text": "$4,995.86",
+     "source": "analysis/e3-mechanism.json:q2.calls[lock front].delivered_cdt"
+    },
+    "land_back": {
+     "value": 0.053684676699,
+     "fmt": "dec",
+     "d": 4,
+     "text": "0.0537",
+     "source": "analysis/e3-mechanism.json:q2.calls[lock back].landing_ltv"
+    },
+    "land_front": {
+     "value": 0.87807618951,
+     "fmt": "dec",
+     "d": 4,
+     "text": "0.8781",
+     "source": "analysis/e3-mechanism.json:q2.calls[lock front].landing_ltv"
+    }
+   }
+  },
+  {
+   "id": "E3-3",
+   "section": "e3",
+   "title": "E3's result is the spread: under MR-DESIGN-a-seed the median counterpart ended +153 bps of equity ahead of its Aave loop over the 21.3 days",
+   "claim": "Under MR-DESIGN-a-seed (ov0, master `32056e97`, venue Aave Core USDC) the median ΔSALR over the window is +153 bps (IQR +73 bps to +245 bps; 1,743 replays, 15 below zero). The loops' median SALR is −131 bps per loop (214 loops) and −120 bps weighted by replay (each of the 1,743 pairs counts its loop once, as the ΔSALR does); the counterparts' +36 bps. MR-CODE gives +158 bps, but covered debt accrues 0% there and that is not Membrane's borrow cost. Beside it (spec §14): over the same replays X = $0 of collateral was sold; the 2 that called paid $11,089.23 of keeper and protocol fees from collateral and $39,466.61 of master Transmuter fee (1–5% on the recall conversion, 0 on carry): a cure still pays fees from collateral.",
+   "how_why": "SALR is the change in equity over the window as bps of the starting equity (spec §4.5). A loop at LTV 0.9 owes about 9 times its equity at the variable rate; the lock held Core USDC and USDT at 100% utilization, where the rate curve gives up to 14%. Time-weighted over the window the Core USDC borrow rate averaged 7.14% (peak 14.00%) and the supply rate 6.17%; the loops' collateral accrued less than their debt (sUSDe rate +0.245% against the USDC borrow index +0.417% over the window, analysis/e3-mechanism.md C2), while a USDC deposit in Aave Core earned +0.360%. The counterpart posts only the equity as collateral and deploys its debt P into a `CuratorVault` → DeploymentVault → Aave Core USDC, where P earned that supply income; under MR-DESIGN-a-seed it pays a = 1% a year on deployed debt (spec §4.6). So the lock that cost the loop its spread paid the counterpart's deposit.",
+   "evidence": "Per-replay pairs: each Membrane row (venue Aave Core USDC, baseline, 1x, back) joined by member to its loop's incumbent row (protocol = aave). The calm gap over the 30 calm days before the event is +779 bps/yr, the same sign, so Material holds for any holding period.",
+   "refute": "A majority of replays with ΔSALR below zero under MR-DESIGN-a-seed; or a time-weighted Core USDC supply rate over the window below the 1% a-seed charge (the deposit would then cost more than it earned).",
+   "scope": "MR-DESIGN is a design scenario, built on neither code base. The spread can go negative: venue losses reach depositors on both code bases, and no bond pays a borrower's negative spread. Recall barely ran (E3-2), so this is a carry result, not a recall result. Holding days are not pulled for E3.",
+   "code_base": "master `32056e97`; rate scenario MR-DESIGN-a-seed (a counterfactual rate design, not code)",
+   "filters": [
+    {
+     "what": "Membrane rows",
+     "table": "data/replays.csv.gz",
+     "filter": "event_id = EV-3, protocol = membrane, venue_id = aave-v3:1:0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48, policy_scenario = baseline, size_line = 1x, fill_rule = back, tm_scenario = TM-unbound, infeasible = false, return_leg = master, rate_scenario = MR-DESIGN-a-seed, ov_scenario = ov0"
+    },
+    {
+     "what": "incumbent rows",
+     "table": "data/replays.csv.gz",
+     "filter": "protocol = aave, event_id = EV-3 (salr_bps), joined by member"
+    },
+    {
+     "what": "rates",
+     "table": "data/chain/e3/usdc_utilization",
+     "filter": "ts ∈ [1776533735, 1778371895], time-weighted"
+    }
+   ],
+   "numbers": {
+    "seed_t": {
+     "value": 153.2192434731,
+     "fmt": "bps",
+     "d": 0,
+     "text": "+153 bps",
+     "source": "median Δ, EV-3 master a-seed ov0"
+    },
+    "seed": {
+     "value": 153.2192434731,
+     "fmt": "bps",
+     "d": 0,
+     "text": "+153 bps",
+     "source": "median Δ, EV-3 master a-seed ov0"
+    },
+    "p25": {
+     "value": 73.2041652294,
+     "fmt": "bps",
+     "d": 0,
+     "text": "+73 bps",
+     "source": "p25"
+    },
+    "p75": {
+     "value": 244.5828062761,
+     "fmt": "bps",
+     "d": 0,
+     "text": "+245 bps",
+     "source": "p75"
+    },
+    "n": {
+     "value": 1743,
+     "fmt": "int",
+     "d": 0,
+     "text": "1,743",
+     "source": "replays"
+    },
+    "neg": {
+     "value": 15,
+     "fmt": "int",
+     "d": 0,
+     "text": "15",
+     "source": "replays with Δ < 0"
+    },
+    "inc": {
+     "value": -130.5733544915,
+     "fmt": "bps",
+     "d": 0,
+     "text": "−131 bps",
+     "source": "median aave salr, per loop"
+    },
+    "inc_n": {
+     "value": 214,
+     "fmt": "int",
+     "d": 0,
+     "text": "214",
+     "source": "aave EV-3 loops"
+    },
+    "inc_rep": {
+     "value": -120.107453421,
+     "fmt": "bps",
+     "d": 0,
+     "text": "−120 bps",
+     "source": "median loop salr over the replay pairs"
+    },
+    "n2": {
+     "value": 1743,
+     "fmt": "int",
+     "d": 0,
+     "text": "1,743",
+     "source": "replays"
+    },
+    "mem": {
+     "value": 35.7748848468,
+     "fmt": "bps",
+     "d": 0,
+     "text": "+36 bps",
+     "source": "median membrane salr a-seed"
+    },
+    "code": {
+     "value": 157.7686270625,
+     "fmt": "bps",
+     "d": 0,
+     "text": "+158 bps",
+     "source": "median Δ MR-CODE"
+    },
+    "seed_x": {
+     "value": 0,
+     "fmt": "usd",
+     "d": 0,
+     "text": "$0",
+     "source": "Σ exposed_usd of the a-seed replays"
+    },
+    "seed_calls": {
+     "value": 2,
+     "fmt": "int",
+     "d": 0,
+     "text": "2",
+     "source": "a-seed replays that call"
+    },
+    "seed_fees": {
+     "value": 11089.23255771415,
+     "fmt": "usdc",
+     "d": 2,
+     "text": "$11,089.23",
+     "source": "Σ keeper + stipend + protocol fee"
+    },
+    "seed_tm": {
+     "value": 39466.6099235,
+     "fmt": "usdc",
+     "d": 2,
+     "text": "$39,466.61",
+     "source": "Σ transmuter_fee_usd"
+    },
+    "bor": {
+     "value": 0.07142931207362534,
+     "fmt": "pct",
+     "d": 2,
+     "text": "7.14%",
+     "source": "time-weighted variable_borrow_rate_ray / 1e27, data/chain/e3/usdc_utilization"
+    },
+    "peak": {
+     "value": 0.13999999999999999,
+     "fmt": "pct",
+     "d": 2,
+     "text": "14.00%",
+     "source": "max variable borrow rate in the window"
+    },
+    "sup": {
+     "value": 0.061710141980179684,
+     "fmt": "pct",
+     "d": 2,
+     "text": "6.17%",
+     "source": "time-weighted liquidity_rate_ray / 1e27"
+    },
+    "susde": {
+     "value": 0.00245092,
+     "fmt": "spct",
+     "d": 3,
+     "text": "+0.245%",
+     "source": "analysis/e3-mechanism.json:q1.input_moves[ratio capped susde / usdt / usd].end_rel_pct"
+    },
+    "usdc_idx": {
+     "value": 0.00417213,
+     "fmt": "spct",
+     "d": 3,
+     "text": "+0.417%",
+     "source": "analysis/e3-mechanism.json:q1.input_moves[variable debt index USDC].end_rel_pct"
+    },
+    "usdc_sup": {
+     "value": 0.00360342,
+     "fmt": "spct",
+     "d": 3,
+     "text": "+0.360%",
+     "source": "analysis/e3-mechanism.json:q1.input_moves[aToken income index USDC].end_rel_pct"
+    },
+    "gap": {
+     "value": 778.574418295,
+     "fmt": "bps",
+     "d": 0,
+     "text": "+779 bps",
+     "source": "median calm_gap_bps_yr, EV-3 a-seed"
+    }
+   }
+  },
+  {
+   "id": "E3-4",
+   "section": "e3",
+   "title": "What E3 does not show: a frozen venue together with a fall in the USD collateral's price",
+   "claim": "E3 is a venue-freeze test in which no USD collateral moved: the Membrane oracle's USDe leg stayed within −0.109% to +0.034% of its start, so R_cure stayed below the DeploymentVault buffer in every call and recall never needed the locked pool. Whether recall cures when it needs a frozen venue is untested.",
+   "how_why": "A cure needs the venue only when R_cure exceeds the DeploymentVault's idle USDC, which needs L_call above about 1.025·M (E3-2); that takes a collateral price fall during the lock. The P0 oracle is always safe by spec §8.2 (bound_best), so a halt or a deeper DEX price is not modeled either.",
+   "evidence": "oracle_paths EV-3 membrane_core, 512 hourly ticks. What the locked pool could pay, from `exit_curves` (Aave Core USDC, start at the full lock, block 24,911,858, fill back): a $10.00M request got $2.34M in the same block, $10.00M within a day.",
+   "refute": "An EV-3 call whose R_cure exceeds its DeploymentVault idle USDC (none exists; analysis/e3-mechanism.json q2.cure_dependence).",
+   "scope": "The stress that would test it, EV-3x-freeze-usd-drop (analysis/e3-mechanism.md C12), is proposed with predictions written before running; it has not been run. E3 calls run on hourly ticks (src/replay/e3.ts:84), so latency is up to 3,600 s, not the k_first in the rows.",
+   "code_base": "master `32056e97`",
+   "filters": [
+    {
+     "what": "USDe leg",
+     "table": "data/oracle_paths.jsonl.gz",
+     "filter": "event_id = EV-3, oracle_id = membrane_core"
+    },
+    {
+     "what": "lock capacity",
+     "table": "data/exit_curves.jsonl",
+     "filter": "venue_id = aave-v3:1:0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48, event_id = EV-3, start_block = 24911858, fill_rule = back, aggregate_need_usd = 10000000"
+    }
+   ],
+   "numbers": {
+    "lo": {
+     "value": -0.0010901522599251479,
+     "fmt": "spct",
+     "d": 3,
+     "text": "−0.109%",
+     "source": "min membrane_core / start − 1"
+    },
+    "hi": {
+     "value": 0.0003422398580581465,
+     "fmt": "spct",
+     "d": 3,
+     "text": "+0.034%",
+     "source": "max membrane_core / start − 1"
+    },
+    "ticks": {
+     "value": 512,
+     "fmt": "int",
+     "d": 0,
+     "text": "512",
+     "source": "EV-3 membrane_core ticks"
+    },
+    "need": {
+     "value": 10000000,
+     "fmt": "usd",
+     "d": 0,
+     "text": "$10.00M",
+     "source": "aggregate_need_usd"
+    },
+    "same": {
+     "value": 2336565.40809,
+     "fmt": "usd",
+     "d": 0,
+     "text": "$2.34M",
+     "source": "exit_curves window_s 0"
+    },
+    "d1": {
+     "value": 10000000,
+     "fmt": "usd",
+     "d": 0,
+     "text": "$10.00M",
+     "source": "exit_curves window_s 86400"
+    }
+   }
+  },
+  {
+   "id": "E1-1",
+   "section": "e1",
+   "title": "On Oct 10 Aave liquidated almost no USD loops; the one Morpho USD loop that broke lost 27.1% of its equity to Morpho's incentive",
+   "claim": "In EV-1 Aave v3 mainnet saw 799 LiquidationCalls repaying $117.35M with $9.88M of liquidation bonus, but only 3 of them had USD-yielding collateral ($39,863 repaid). On Morpho, one USD loop of at least $1,000 debt broke: sUSDe/USDT at LLTV 91.5%, $199.8K of debt at LTV 0.9119. It was liquidated at 22:01:35Z in full ($199.8K repaid) and lost $5,229 to the incentive, 27.1% of its $19,295 equity.",
+   "how_why": "Aave priced USDe from Capped USDT/USD and sUSDe from that feed × the vault rate, and every PT-USDe family reserve from USDT/USD × a linear discount (data/chain/e1/findings, aave.usde_family_pricing): no USDe market price, on any venue, is an input to an Aave price, so whatever USDe traded at, Aave's USD loops did not break. The Morpho sUSDe/USDT market priced sUSDe with a market feed, which fell −0.81% (oracle_paths EV-1). At LTV 0.9119 against LLTV 0.915 that is enough for HF < 1; Morpho then lets a liquidator repay the whole borrow and take repaid × 1.026167 in collateral (src/Morpho.sol:347-417, :365-369). Its debt was 10.4× its equity, so an incentive of 2.62% of the debt cost over a quarter of the equity.",
+   "evidence": "The incumbent row (replays: protocol = morpho, event_id = EV-1, size_usd ≥ 1,000) shows n_calls = 1, exposed_usd $199,825.18, liq_discount_usd $5,228.88, bad debt $0; the row was liquidated in the block where it first reached HF < 1 on the oracle's price() at every block (breach_to_sale_s = 0). On chain the USDe price barely moved in EV-1 anyway (data/chain/e1/usde_price_path, 224 block-pinned reads): the deepest Curve pool's low was 0.99897, the kit pool's 0.99690 and Chainlink USDe/USD's 0.99866; an off-chain exchange price is not in this dataset. data/chain/e1/morpho_liquidations holds its Liquidate log; the owner's CSV equals the chain on 247 of 247 mainnet EV-1 rows (MANIFEST validations.e1_morpho).",
+   "refute": "A Morpho Liquidate in EV-1 on another USD loop with at least $1,000 of debt in the 10 market-priced USDe-family markets; or an Aave USD-yielding LiquidationCall in EV-1 beyond the three listed.",
+   "scope": "Mainnet only for Aave (the E1 chain pull); Base Morpho rows have no chain counterpart. One looper is a thin sample. The census accounts (E1-3) are almost all volatile collateral, not USD loops.",
+   "code_base": "incumbents: Aave v3 and Morpho Blue (morpho-org/morpho-blue@8e26ca6a8d), observed on chain",
+   "filters": [
+    {
+     "what": "Aave liquidations",
+     "table": "data/chain/e1/aave_liquidations",
+     "filter": "in_ev1_window = true"
+    },
+    {
+     "what": "the Morpho looper",
+     "table": "data/replays.csv.gz",
+     "filter": "event_id = EV-1, protocol = morpho, size_usd ≥ 1000"
+    },
+    {
+     "what": "its oracle",
+     "table": "data/oracle_paths.jsonl.gz",
+     "filter": "event_id = EV-1, oracle_id = incumbent"
+    }
+   ],
+   "numbers": {
+    "eq_t": {
+     "value": 0.27099840747541254,
+     "fmt": "pct",
+     "d": 1,
+     "text": "27.1%",
+     "source": "liq_discount_usd / equity"
+    },
+    "aave_n": {
+     "value": 799,
+     "fmt": "int",
+     "d": 0,
+     "text": "799",
+     "source": "data/chain/e1/aave_liquidations, in_ev1_window"
+    },
+    "aave_rep": {
+     "value": 117351649.74087782,
+     "fmt": "usd",
+     "d": 0,
+     "text": "$117.35M",
+     "source": "Σ repaid_usd_oracle_pre"
+    },
+    "aave_bonus": {
+     "value": 9880595.661961628,
+     "fmt": "usd",
+     "d": 0,
+     "text": "$9.88M",
+     "source": "Σ seized − repaid at the pre-call AaveOracle price"
+    },
+    "aave_y": {
+     "value": 3,
+     "fmt": "int",
+     "d": 0,
+     "text": "3",
+     "source": "rows with usd_yielding_collateral"
+    },
+    "aave_y_rep": {
+     "value": 39863.22724313053,
+     "fmt": "usd",
+     "d": 0,
+     "text": "$39,863",
+     "source": "Σ repaid of those"
+    },
+    "floor": {
+     "value": 1000,
+     "fmt": "usd",
+     "d": 0,
+     "text": "$1,000",
+     "source": "spec §11 step 3 looper floor"
+    },
+    "lltv": {
+     "value": 0.915,
+     "fmt": "pct",
+     "d": 1,
+     "text": "91.5%",
+     "source": "morpho_markets lltv"
+    },
+    "debt": {
+     "value": 199821.441347,
+     "fmt": "usd",
+     "d": 0,
+     "text": "$199.8K",
+     "source": "positions size_usd"
+    },
+    "ltv": {
+     "value": 0.911942346849,
+     "fmt": "dec",
+     "d": 4,
+     "text": "0.9119",
+     "source": "positions ltv"
+    },
+    "rep": {
+     "value": 199825.180042,
+     "fmt": "usd",
+     "d": 0,
+     "text": "$199.8K",
+     "source": "exposed_usd of the incumbent row"
+    },
+    "inc": {
+     "value": 5228.878491,
+     "fmt": "usd",
+     "d": 0,
+     "text": "$5,229",
+     "source": "liq_discount_usd"
+    },
+    "eq": {
+     "value": 0.27099840747541254,
+     "fmt": "pct",
+     "d": 1,
+     "text": "27.1%",
+     "source": "liq_discount_usd / equity"
+    },
+    "equity": {
+     "value": 19294.86796513523,
+     "fmt": "usd",
+     "d": 0,
+     "text": "$19,295",
+     "source": "size / ltv − size"
+    },
+    "oracle_low": {
+     "value": -0.008086647366615907,
+     "fmt": "spct",
+     "d": 2,
+     "text": "−0.81%",
+     "source": "min oracle_paths EV-1 / start − 1"
+    },
+    "lev": {
+     "value": 10.356196357915817,
+     "fmt": "mult",
+     "d": 1,
+     "text": "10.4×",
+     "source": "debt / equity"
+    },
+    "lif_pct": {
+     "value": 0.02616726526423796,
+     "fmt": "pct",
+     "d": 2,
+     "text": "2.62%",
+     "source": "LIF − 1"
+    },
+    "rep_c": {
+     "value": 199825.180042,
+     "fmt": "usdc",
+     "d": 2,
+     "text": "$199,825.18",
+     "source": "exposed_usd"
+    },
+    "inc_c": {
+     "value": 5228.878491,
+     "fmt": "usdc",
+     "d": 2,
+     "text": "$5,228.88",
+     "source": "liq_discount_usd"
+    },
+    "bad": {
+     "value": 0,
+     "fmt": "usd",
+     "d": 0,
+     "text": "$0",
+     "source": "bad_debt_usd"
+    },
+    "up_n": {
+     "value": 224,
+     "fmt": "int",
+     "d": 0,
+     "text": "224",
+     "source": "usde_price_path rows in EV-1"
+    },
+    "up_deep": {
+     "value": 0.9989727625711398,
+     "fmt": "dec",
+     "d": 5,
+     "text": "0.99897",
+     "source": "min usde_usd_deepest"
+    },
+    "up_kit": {
+     "value": 0.9969006951835999,
+     "fmt": "dec",
+     "d": 5,
+     "text": "0.99690",
+     "source": "min usde_usd_kit"
+    },
+    "up_cl": {
+     "value": 0.99865662,
+     "fmt": "dec",
+     "d": 5,
+     "text": "0.99866",
+     "source": "min chainlink_usde_usd"
+    },
+    "csv_m": {
+     "value": 247,
+     "fmt": "int",
+     "d": 0,
+     "text": "247",
+     "source": "MANIFEST validations.e1_morpho.csv_vs_chain.matched"
+    },
+    "csv_n": {
+     "value": 247,
+     "fmt": "int",
+     "d": 0,
+     "text": "247",
+     "source": "MANIFEST validations.e1_morpho.csv_vs_chain.chainRows"
+    }
+   }
+  },
+  {
+   "id": "E1-2",
+   "section": "e1",
+   "title": "Its Membrane counterpart, with no recall venue in E1, sold collateral one block after breaching and paid a small fee; E1 tests the liquidation path, not recall",
+   "claim": "At the E1 line point (M = LLTV 0.915, no_delay, same LTV, master `32056e97`), the counterpart posts the loop's equity as collateral and owes $17,596. It breached at 22:04:23Z, sold $5,285 of collateral at 22:04:35Z and paid $82 of keeper and protocol fees, 0.43% of the same equity that lost 27.1% on Morpho; it landed at LTV 0.8903. No recall ran (E = 0).",
+   "how_why": "The E1 build gives the counterpart no recall venue (label e1_recall: E = 0). A sUSDe DeploymentVault over real sUSDe cannot be created today (the DV factory takes only USDC or CDT, B3), and the release built no USDC CuratorVault for E1. With E = 0 a no-delay call sells at once: it repays R_liq = (D − B·C)/(1 − B) to aim at B = M − 3pp (LiquidationEngine.sol:2663-2737) and takes the keeper ramp, the $20 stipend and liqFee 1% from collateral; the sale clears at the oracle value with no slippage (bound_best). The counterpart's fees are small against the loop's because it holds only the equity: there is no 10.4× debt to pay an incentive on.",
+   "evidence": "The counterpart rows (replays: event_id = EV-1, protocol = membrane, member = the looper): the line-point row above; 3 delayed-class rows (delayed_w04 0.86, delayed_w04 0.9, delayed_w95 0.4) are still armed when EV-1 ends (their 8 h timer had not expired), so they hold no sale; 4 rows are infeasible (the loop's LTV is above their M).",
+   "refute": "A counterpart row at the line point that cures, or sells more than R_liq; or a re-run with a USDC CuratorVault under the counterpart that still sells at the same block (then recall would not have mattered here either).",
+   "scope": "Recall in E1 is untested. A sale is X (debt repaid from collateral) at the oracle value: the real sell-wall slippage for sUSDe on Oct 10 is not modeled. The counterpart starts above B = M − 3pp, which is feasible only because B is not a borrow limit on master (OQ-16): a borrower can borrow up to M and be liquidated on the next accrual tick. The delayed_w95 line at M = 0.40 is an autonomous listing inside its 90-day onboarding window (spec §3.1): owner Ruling E (DFK-14) removes the delay there (not built), so its 8 h timer is today's code, not a promised window; and while w = 0.95 the keeper gets only the stipend below T on master (B12).",
+   "code_base": "master `32056e97`",
+   "filters": [
+    {
+     "what": "counterpart rows",
+     "table": "data/replays.csv.gz",
+     "filter": "event_id = EV-1, protocol = membrane, cluster_id = EV-1/morpho/sUSDe/other, member = the looper (replay_id join)"
+    }
+   ],
+   "numbers": {
+    "d": {
+     "value": 17595.8071743,
+     "fmt": "usd",
+     "d": 0,
+     "text": "$17,596",
+     "source": "size_usd"
+    },
+    "x": {
+     "value": 5285.01624828,
+     "fmt": "usd",
+     "d": 0,
+     "text": "$5,285",
+     "source": "exposed_usd"
+    },
+    "fees": {
+     "value": 82.43497140632,
+     "fmt": "usd",
+     "d": 0,
+     "text": "$82",
+     "source": "keeper + stipend + protocol fee"
+    },
+    "fees_eq": {
+     "value": 0.004272378103611566,
+     "fmt": "pct",
+     "d": 2,
+     "text": "0.43%",
+     "source": "fees / equity"
+    },
+    "inc_eq": {
+     "value": 0.27099840747541254,
+     "fmt": "pct",
+     "d": 1,
+     "text": "27.1%",
+     "source": "incumbent incentive / equity"
+    },
+    "land": {
+     "value": 0.89027586173,
+     "fmt": "dec",
+     "d": 4,
+     "text": "0.8903",
+     "source": "landing_ltv"
+    },
+    "stip": {
+     "value": 20,
+     "fmt": "usd",
+     "d": 0,
+     "text": "$20",
+     "source": "STIPEND_REF_USD"
+    },
+    "liqfee": {
+     "value": 0.01,
+     "fmt": "pct",
+     "d": 0,
+     "text": "1%",
+     "source": "LIQ_FEE_DEPLOY"
+    },
+    "lev2": {
+     "value": 10.356196357915817,
+     "fmt": "mult",
+     "d": 1,
+     "text": "10.4×",
+     "source": "loop debt / equity"
+    },
+    "armed": {
+     "value": 3,
+     "fmt": "int",
+     "d": 0,
+     "text": "3",
+     "source": "delayed rows armed at the end"
+    },
+    "infeasible": {
+     "value": 4,
+     "fmt": "int",
+     "d": 0,
+     "text": "4",
+     "source": "infeasible rows"
+    }
+   }
+  },
+  {
+   "id": "E1-3",
+   "section": "e1",
+   "title": "On the Oct 10 Aave census the spec mechanism sells $28.64M where the census sells $54.16M on held prices; the lock bucket (−$26.44M) is not established (E1-4), and the established buckets net +$920.4K",
+   "claim": "On the 1,751 accounts the census includes (1,667 of them post volatile collateral), the spec mechanism (master `32056e97`, E = 0) sells $28,643,162.85 of collateral where the census sells $54,161,184.99, on the census's own price inputs; it sells on 1,547 accounts, the census on 1,617. It also pays $1.11M of fees from collateral and leaves $307.6K of bad debt. The size and sign of the gap (Δ −$25.52M) are not established: the monotone-lock bucket alone is −$26.44M on 22 accounts, more than the whole gap, and it runs on held prices that the chain's own prices contradict (E1-4). The established part is the other buckets: fees first −$226.4K, extra sales +$1.13M, timer −$3,370, and +$17,960 not attributed.",
+   "how_why": "Monotone check: a call that would raise D/C reverts `LiquidationRaisedLtv` (Cdp.sol:2494-2499); with E = 0 the keeper ramp + liqFee exceed the bound 1/L − 1 on 22 accounts at LTV 0.83–0.94, which the spec then holds (−$26.44M), but only because their price is held: at L ≥ 1 the seize-all close skips the check (E1-4). Fees first: fees leave the collateral before the sale (LiquidationEngine.sol:1922-1928) and the sale takes only what is left, so 145 accounts sell less and end in bad debt (−$226.4K), for three reasons: 121 carry less than $2,000 of debt, where the minimum rule repays the whole debt and the fixed fees eat the margin (4 of them also start at LTV ≥ 1); 14 more start at LTV ≥ 1, underwater before any fee; and 10 are neither ($2,751–$78,817 of debt at LTV 0.844–0.996): there the keeper ramp, capped at 20% (LiquidationEngine.sol:1821-1830, :440), plus liqFee exceeds the collateral margin C − D. Extra sales: the sale is sized to land at B as if no fee left the collateral (:2700-2710); the fees then leave 34 of the 40 accounts above their line after the first sale, so the keeper sells again; the other 6 land at or below it and sell again after a further price fall ($1.13M, a positive Δ). Timer: 48 delayed-class accounts are still armed when the census grid ends (−$3,370). 15 accounts ($17,960) are not attributed row by row.",
+   "evidence": "data/RESULTS.md (E1 section) gives the worked accounts. Fee-free re-runs (liqFee, stipend and keeper ramp set to 0) make the lock accounts sell (22 of 22), the fee-first accounts sell the census amount on 125 of 145, and the extra-sale accounts sell no more often than the census on 39 of 40: the fee legs drive all three. The largest fee-first account that is neither small nor underwater (mainnet:479af4c2c7ec…) owes $78,817 at LTV 0.9751, a collateral margin of $2,011, and pays $15,674 of fees, leaving $13,663 of bad debt. The 22 lock accounts carry $26.44M of census sales and 20 of them run on a held price (E1-4).",
+   "refute": "For the established buckets: a bucket row whose fee-free re-run still differs from the census the same way, or a fee-first row that is not small, not underwater and whose fees stay below its collateral margin. For the gap as a whole, its own test is already met: lock accounts reach L ≥ 1 on the chain's prices (E1-4), so a re-run of the spec engine on those prices is what decides its size and sign.",
+   "scope": "The census is a cross-asset population (rung 5, the 8-Hour Carry segment), not a looper test. E = 0: no recall. Sales at the oracle value (bound_best). The lock bucket is not established; until the lock accounts are re-run on the chain's prices, quote only the established buckets. The event is a scenario, not a probability.",
+   "code_base": "master `32056e97`",
+   "filters": [
+    {
+     "what": "per account",
+     "table": "data/hypotheses.csv.gz",
+     "filter": "hyp_id starts gate1:raw:spec:, result.census_compat.excluded = false"
+    },
+    {
+     "what": "buckets",
+     "table": "data/MANIFEST.json",
+     "filter": "validations.e1_correction_buckets"
+    },
+    {
+     "what": "fee-first split",
+     "table": "data/positions.csv",
+     "filter": "position_key = EV-1:aave:<chain id>:<hash of cell_key>; size_usd < 2,000 (small), ltv ≥ 1 (underwater)"
+    }
+   ],
+   "numbers": {
+    "spec_t": {
+     "value": 28643162.84671851,
+     "fmt": "usd",
+     "d": 0,
+     "text": "$28.64M",
+     "source": "Σ spec.membraneClosedUsd, included"
+    },
+    "census_t": {
+     "value": 54161184.99486828,
+     "fmt": "usd",
+     "d": 0,
+     "text": "$54.16M",
+     "source": "Σ census_compat.membraneClosedUsd, included"
+    },
+    "lock_t": {
+     "value": -26438397.57,
+     "fmt": "usd",
+     "d": 0,
+     "text": "−$26.44M",
+     "source": "bucket monotone_lock deltaUsd"
+    },
+    "est_t": {
+     "value": 920375.4300000002,
+     "fmt": "usd",
+     "d": 0,
+     "text": "$920.4K",
+     "source": "Σ deltaUsd of fee_first, extra_sales, timer and other buckets"
+    },
+    "inc": {
+     "value": 1751,
+     "fmt": "int",
+     "d": 0,
+     "text": "1,751",
+     "source": "tier = raw spec rows with census_compat.excluded = false"
+    },
+    "cross": {
+     "value": 1667,
+     "fmt": "int",
+     "d": 0,
+     "text": "1,667",
+     "source": "group = cross_asset"
+    },
+    "spec": {
+     "value": 28643162.84671851,
+     "fmt": "usdc",
+     "d": 2,
+     "text": "$28,643,162.85",
+     "source": "Σ spec closed"
+    },
+    "census": {
+     "value": 54161184.99486828,
+     "fmt": "usdc",
+     "d": 2,
+     "text": "$54,161,184.99",
+     "source": "Σ census closed"
+    },
+    "spec_sales": {
+     "value": 1547,
+     "fmt": "int",
+     "d": 0,
+     "text": "1,547",
+     "source": "included accounts with spec.sales > 0"
+    },
+    "census_sales": {
+     "value": 1617,
+     "fmt": "int",
+     "d": 0,
+     "text": "1,617",
+     "source": "included accounts with census_compat.sales > 0"
+    },
+    "fees": {
+     "value": 1106449.8,
+     "fmt": "usd",
+     "d": 0,
+     "text": "$1.11M",
+     "source": "MANIFEST validations.e1_correction_buckets.specFeesUsd"
+    },
+    "bad": {
+     "value": 307582.49,
+     "fmt": "usd",
+     "d": 0,
+     "text": "$307.6K",
+     "source": "MANIFEST validations.e1_correction_buckets.specBadDebtUsd"
+    },
+    "delta": {
+     "value": -25518022.15,
+     "fmt": "usd",
+     "d": 0,
+     "text": "−$25.52M",
+     "source": "MANIFEST validations.e1_correction_buckets.deltaUsd"
+    },
+    "lock_d0": {
+     "value": -26438397.57,
+     "fmt": "usd",
+     "d": 0,
+     "text": "−$26.44M",
+     "source": "bucket monotone_lock deltaUsd"
+    },
+    "lock_n0": {
+     "value": 22,
+     "fmt": "int",
+     "d": 0,
+     "text": "22",
+     "source": "bucket monotone_lock rows"
+    },
+    "fb_d0": {
+     "value": -226354.48,
+     "fmt": "usd",
+     "d": 0,
+     "text": "−$226.4K",
+     "source": "bucket fee_first_bad_debt deltaUsd"
+    },
+    "ex_d0": {
+     "value": 1132140.11,
+     "fmt": "usd",
+     "d": 0,
+     "text": "$1.13M",
+     "source": "bucket extra_sales deltaUsd"
+    },
+    "tm_d0": {
+     "value": -3370.47,
+     "fmt": "usd",
+     "d": 0,
+     "text": "−$3,370",
+     "source": "bucket timer deltaUsd"
+    },
+    "ot_d0": {
+     "value": 17960.27,
+     "fmt": "usd",
+     "d": 0,
+     "text": "$17,960",
+     "source": "bucket other deltaUsd"
+    },
+    "lock": {
+     "value": 22,
+     "fmt": "int",
+     "d": 0,
+     "text": "22",
+     "source": "spec.outcome = held-raised-ltv-lock"
+    },
+    "lock_d": {
+     "value": -26438397.57,
+     "fmt": "usd",
+     "d": 0,
+     "text": "−$26.44M",
+     "source": "bucket monotone_lock deltaUsd"
+    },
+    "fb": {
+     "value": 145,
+     "fmt": "int",
+     "d": 0,
+     "text": "145",
+     "source": "bucket fee_first_bad_debt rows"
+    },
+    "fb_d": {
+     "value": -226354.48,
+     "fmt": "usd",
+     "d": 0,
+     "text": "−$226.4K",
+     "source": "bucket deltaUsd"
+    },
+    "fb_small": {
+     "value": 121,
+     "fmt": "int",
+     "d": 0,
+     "text": "121",
+     "source": "feeFirst.debtBelowFloorRows"
+    },
+    "floor": {
+     "value": 2000,
+     "fmt": "usd",
+     "d": 0,
+     "text": "$2,000",
+     "source": "LIQ_DEBT_MINIMUM_DEPLOY"
+    },
+    "fb_both": {
+     "value": 4,
+     "fmt": "int",
+     "d": 0,
+     "text": "4",
+     "source": "fee-first rows both small and LTV ≥ 1"
+    },
+    "fb_under_only": {
+     "value": 14,
+     "fmt": "int",
+     "d": 0,
+     "text": "14",
+     "source": "fee-first rows at LTV ≥ 1 and not small"
+    },
+    "fb_neither": {
+     "value": 10,
+     "fmt": "int",
+     "d": 0,
+     "text": "10",
+     "source": "fee-first rows neither small nor at LTV ≥ 1"
+    },
+    "fbn_dmin": {
+     "value": 2750.67619728,
+     "fmt": "usd",
+     "d": 0,
+     "text": "$2,751",
+     "source": "min debt of those"
+    },
+    "fbn_dmax": {
+     "value": 78817.213404,
+     "fmt": "usd",
+     "d": 0,
+     "text": "$78,817",
+     "source": "max debt of those"
+    },
+    "fbn_lmin": {
+     "value": 0.844091363278,
+     "fmt": "dec",
+     "d": 3,
+     "text": "0.844",
+     "source": "min ltv of those"
+    },
+    "fbn_lmax": {
+     "value": 0.995574413138,
+     "fmt": "dec",
+     "d": 3,
+     "text": "0.996",
+     "source": "max ltv of those"
+    },
+    "ramp_cap": {
+     "value": 0.2,
+     "fmt": "pct",
+     "d": 0,
+     "text": "20%",
+     "source": "FEE_RAMP_CAP"
+    },
+    "ex_above": {
+     "value": 34,
+     "fmt": "int",
+     "d": 0,
+     "text": "34",
+     "source": "extraSales.firstLandingAboveLineRows"
+    },
+    "ex": {
+     "value": 40,
+     "fmt": "int",
+     "d": 0,
+     "text": "40",
+     "source": "bucket extra_sales rows"
+    },
+    "ex_below": {
+     "value": 6,
+     "fmt": "int",
+     "d": 0,
+     "text": "6",
+     "source": "extra-sale rows landing at or below the line"
+    },
+    "ex_d": {
+     "value": 1132140.11,
+     "fmt": "usd",
+     "d": 0,
+     "text": "$1.13M",
+     "source": "bucket deltaUsd"
+    },
+    "tm": {
+     "value": 48,
+     "fmt": "int",
+     "d": 0,
+     "text": "48",
+     "source": "bucket timer rows"
+    },
+    "tm_d": {
+     "value": -3370.47,
+     "fmt": "usd",
+     "d": 0,
+     "text": "−$3,370",
+     "source": "bucket deltaUsd"
+    },
+    "ot": {
+     "value": 15,
+     "fmt": "int",
+     "d": 0,
+     "text": "15",
+     "source": "bucket other rows"
+    },
+    "ot_d": {
+     "value": 17960.27,
+     "fmt": "usd",
+     "d": 0,
+     "text": "$17,960",
+     "source": "bucket deltaUsd"
+    },
+    "ff_lock": {
+     "value": 22,
+     "fmt": "int",
+     "d": 0,
+     "text": "22",
+     "source": "validations.e1_correction_buckets.lock.feeFreeSellRows"
+    },
+    "lock2": {
+     "value": 22,
+     "fmt": "int",
+     "d": 0,
+     "text": "22",
+     "source": "lock rows"
+    },
+    "ff_fb": {
+     "value": 125,
+     "fmt": "int",
+     "d": 0,
+     "text": "125",
+     "source": "feeFirst.feeFreeCensusAmountRows"
+    },
+    "fb2": {
+     "value": 145,
+     "fmt": "int",
+     "d": 0,
+     "text": "145",
+     "source": "feeFirst.rows"
+    },
+    "ff_ex": {
+     "value": 39,
+     "fmt": "int",
+     "d": 0,
+     "text": "39",
+     "source": "extraSales.feeFreeSameSalesRows"
+    },
+    "ex2": {
+     "value": 40,
+     "fmt": "int",
+     "d": 0,
+     "text": "40",
+     "source": "extraSales.rows"
+    },
+    "fbn_big_d": {
+     "value": 78817.213404,
+     "fmt": "usd",
+     "d": 0,
+     "text": "$78,817",
+     "source": "its debt"
+    },
+    "fbn_big_l": {
+     "value": 0.975121218775,
+     "fmt": "dec",
+     "d": 4,
+     "text": "0.9751",
+     "source": "its ltv"
+    },
+    "fbn_big_m": {
+     "value": 2010.905076504851,
+     "fmt": "usd",
+     "d": 0,
+     "text": "$2,011",
+     "source": "D × (1/L − 1)"
+    },
+    "fbn_big_f": {
+     "value": 15674.248424447676,
+     "fmt": "usd",
+     "d": 0,
+     "text": "$15,674",
+     "source": "spec_costs.feesUsd"
+    },
+    "fbn_big_b": {
+     "value": 13663.34334794768,
+     "fmt": "usd",
+     "d": 0,
+     "text": "$13,663",
+     "source": "spec_costs.badDebtUsd"
+    },
+    "lock3": {
+     "value": 22,
+     "fmt": "int",
+     "d": 0,
+     "text": "22",
+     "source": "bucket monotone_lock rows"
+    },
+    "lock_census": {
+     "value": 26438397.57,
+     "fmt": "usd",
+     "d": 0,
+     "text": "$26.44M",
+     "source": "bucket monotone_lock censusClosedUsd"
+    },
+    "lock_flat": {
+     "value": 20,
+     "fmt": "int",
+     "d": 0,
+     "text": "20",
+     "source": "lock.flatPathRows"
+    }
+   }
+  },
+  {
+   "id": "E1-4",
+   "section": "e1",
+   "title": "The monotone-lock part of the gap rests on a held price: on the chain's own prices in force at each block, 3 of the 10 mainnet lock accounts go underwater inside EV-1",
+   "claim": "3 of the 10 mainnet accounts the spec holds in the monotone lock reach L ≥ 1 on the Chainlink round in force at each block inside EV-1; they carry $25.76M of the lock bucket's $26.44M of census sales. At L ≥ 1 the seize-all close skips the monotone check, so on those prices the spec would close them, not hold them. RESULTS.md's own refutation test for the lock (\"a price series for AAVE on Oct 10 takes it to L ≥ 1 inside the grid\") is met.",
+   "how_why": "The census minute grid carries prices for ETH, BTC and stETH only, so 20 of the 22 lock accounts run on a held price (E1_NO_SERIES_PATH): their LTV never moves, so the lock never ends. The monotone check blocks partial sales only below L = 1; at L ≥ 1 the seize-all close skips it (spec §3.2, OQ-12). A block's price is the round in force at its end (spec §4.1, §7.2): a round that a later round replaces inside the same block never priced anything Aave or a keeper could act on, so it is not used. The largest account (AAVE/USDC, $34.86M of debt, LTV 0.9118 at its first Aave liquidation): the AAVE/USD round in force at that call, posted at block 23,549,971, was $118.02, which puts the held position at LTV 1.0386, and no later price in force inside EV-1 was lower; 24 s after the first call Aave's own oracle read the same $118.02 (block 23,549,978), LTV 1.0386.",
+   "evidence": "mainnet:a557bb7df33b… (AAVE/USDC): L ≥ 1 first at block 23,549,976 (21:21:35Z), Chainlink AAVE / USD in force $118.02, highest LTV 1.0386, census sold $25.74M; mainnet:840b2fa6bf42… (UNI/DAI): L ≥ 1 first at block 23,549,977 (21:21:47Z), Chainlink UNI / USD in force $2.68, highest LTV 1.1059, census sold $10,468; mainnet:e5b10df9965e… (UNI/USDC): L ≥ 1 first at block 23,549,977 (21:21:47Z), Chainlink UNI / USD in force $2.68, highest LTV 1.0684, census sold $6,209. The other 7 mainnet accounts stay below L = 1 on the prices in force (stable collateral, or a price that rose after the call); mainnet:d9248e040648… (UNI) touches L ≥ 1 only on a round replaced inside its block ($2.48 at block 23,549,988, replaced by $2.84), so it stays at LTV 0.9393; the 12 on Arbitrum and Optimism have no chain prices in this repo.",
+   "refute": "A re-run of the spec engine on these Chainlink rounds (in force at each block) in which the AAVE/USDC account is still held at the grid end; or Aave's own AAVE price at blocks after its first call staying above the level that gives L = 1.",
+   "scope": "This does not re-run the spec engine on the real path; it shows the held-price assumption fails for the accounts that carry most of the lock bucket. On a real path those accounts would be closed whole, with bad debt where L > 1, so the E1 mechanism correction could change sign. Treat E1-3's lock bucket as not established.",
+   "code_base": "master `32056e97`",
+   "filters": [
+    {
+     "what": "lock accounts",
+     "table": "data/hypotheses.csv.gz",
+     "filter": "gate1:raw:spec rows, census_compat.excluded = false, spec.outcome = held-raised-ltv-lock"
+    },
+    {
+     "what": "Aave calls",
+     "table": "data/chain/e1/aave_liquidations",
+     "filter": "user_hash = the account hash (dev salt), all rows"
+    },
+    {
+     "what": "prices in force",
+     "table": "data/chain/e1/chainlink_rounds",
+     "filter": "feed = <collateral> / USD, kind ∈ {seed, round}; per block the last log; from the round in force at the account's first Aave call to ts ≤ 1760162615"
+    }
+   ],
+   "numbers": {
+    "hit_t": {
+     "value": 3,
+     "fmt": "int",
+     "d": 0,
+     "text": "3",
+     "source": "mainnet lock accounts reaching L ≥ 1"
+    },
+    "main_t": {
+     "value": 10,
+     "fmt": "int",
+     "d": 0,
+     "text": "10",
+     "source": "mainnet lock accounts"
+    },
+    "hit": {
+     "value": 3,
+     "fmt": "int",
+     "d": 0,
+     "text": "3",
+     "source": "mainnet lock accounts reaching L ≥ 1 on the Chainlink round in force at each block"
+    },
+    "main": {
+     "value": 10,
+     "fmt": "int",
+     "d": 0,
+     "text": "10",
+     "source": "mainnet lock accounts"
+    },
+    "hit_census": {
+     "value": 25758245.088815384,
+     "fmt": "usd",
+     "d": 0,
+     "text": "$25.76M",
+     "source": "Σ census closed of those"
+    },
+    "lock_census": {
+     "value": 26438397.56749715,
+     "fmt": "usd",
+     "d": 0,
+     "text": "$26.44M",
+     "source": "Σ census closed of the lock accounts"
+    },
+    "flat": {
+     "value": 20,
+     "fmt": "int",
+     "d": 0,
+     "text": "20",
+     "source": "lock rows with result.flat_path = true"
+    },
+    "lock_n": {
+     "value": 22,
+     "fmt": "int",
+     "d": 0,
+     "text": "22",
+     "source": "lock accounts"
+    },
+    "big_debt": {
+     "value": 34858479.274,
+     "fmt": "usd",
+     "d": 0,
+     "text": "$34.86M",
+     "source": "positions size_usd"
+    },
+    "big_ltv": {
+     "value": 0.9117979337186143,
+     "fmt": "dec",
+     "d": 4,
+     "text": "0.9118",
+     "source": "pre_total_debt / pre_total_collateral at its first call"
+    },
+    "big_px": {
+     "value": 118.01837104,
+     "fmt": "usdc",
+     "d": 2,
+     "text": "$118.02",
+     "source": "round in force at the first call"
+    },
+    "big_lmax": {
+     "value": 1.038580851678864,
+     "fmt": "dec",
+     "d": 4,
+     "text": "1.0386",
+     "source": "ltv0 × p0 / the lowest price in force"
+    },
+    "big_dt": {
+     "value": 24,
+     "fmt": "int",
+     "d": 0,
+     "text": "24",
+     "source": "seconds from its first to its later Aave call"
+    },
+    "big_aave_px": {
+     "value": 118.01837104,
+     "fmt": "usdc",
+     "d": 2,
+     "text": "$118.02",
+     "source": "coll_price_pre_raw / 1e8 at that call"
+    },
+    "big_aave": {
+     "value": 1.038580851678864,
+     "fmt": "dec",
+     "d": 4,
+     "text": "1.0386",
+     "source": "ltv0 × p0/p × d/d0"
+    },
+    "hit0_px": {
+     "value": 118.01837104,
+     "fmt": "usdc",
+     "d": 2,
+     "text": "$118.02",
+     "source": "round answer in force"
+    },
+    "hit0_l": {
+     "value": 1.038580851678864,
+     "fmt": "dec",
+     "d": 4,
+     "text": "1.0386",
+     "source": "ltv0 × p0 / lowest price in force"
+    },
+    "hit0_c": {
+     "value": 25741568.836992763,
+     "fmt": "usd",
+     "d": 0,
+     "text": "$25.74M",
+     "source": "census closed"
+    },
+    "hit1_px": {
+     "value": 2.6775771,
+     "fmt": "usdc",
+     "d": 2,
+     "text": "$2.68",
+     "source": "round answer in force"
+    },
+    "hit1_l": {
+     "value": 1.1058985884226886,
+     "fmt": "dec",
+     "d": 4,
+     "text": "1.1059",
+     "source": "ltv0 × p0 / lowest price in force"
+    },
+    "hit1_c": {
+     "value": 10467.646126018275,
+     "fmt": "usd",
+     "d": 0,
+     "text": "$10,468",
+     "source": "census closed"
+    },
+    "hit2_px": {
+     "value": 2.6775771,
+     "fmt": "usdc",
+     "d": 2,
+     "text": "$2.68",
+     "source": "round answer in force"
+    },
+    "hit2_l": {
+     "value": 1.0684172509636425,
+     "fmt": "dec",
+     "d": 4,
+     "text": "1.0684",
+     "source": "ltv0 × p0 / lowest price in force"
+    },
+    "hit2_c": {
+     "value": 6208.60569660517,
+     "fmt": "usd",
+     "d": 0,
+     "text": "$6,209",
+     "source": "census closed"
+    },
+    "rest": {
+     "value": 7,
+     "fmt": "int",
+     "d": 0,
+     "text": "7",
+     "source": "mainnet lock accounts that stay below 1"
+    },
+    "tr0_px": {
+     "value": 2.47943508,
+     "fmt": "usdc",
+     "d": 2,
+     "text": "$2.48",
+     "source": "transient round answer"
+    },
+    "tr0_rep": {
+     "value": 2.83979852,
+     "fmt": "usdc",
+     "d": 2,
+     "text": "$2.84",
+     "source": "the block's last round"
+    },
+    "tr0_l": {
+     "value": 0.9393141858784854,
+     "fmt": "dec",
+     "d": 4,
+     "text": "0.9393",
+     "source": "highest LTV on prices in force"
+    },
+    "off": {
+     "value": 12,
+     "fmt": "int",
+     "d": 0,
+     "text": "12",
+     "source": "non-mainnet lock accounts"
+    }
+   }
+  },
+  {
+   "id": "G-1",
+   "section": "gaps",
+   "title": "The monotone check locks partial sales in a band below 100% LTV, and on small positions it also blocks a cure that would pay the stipend",
+   "claim": "With no recall (E = 0), no partial sale can commit above L = (1 + ref)/(2 + liqFee): 97.5% at the 96% no-delay line and 93.5% at 88%. A position in that band cannot be partly liquidated until L ≥ 1, where the seize-all close skips the check. In the data the check holds 22 Oct 10 census accounts (E1-3, but see E1-4) and reverts 246 small-position buffer-only cures on the E4 worst side (E4-6); it trips 0 base-side E4 or E3 replays.",
+   "how_why": "Any call that changes the position reverts `LiquidationRaisedLtv` if post-call D/C exceeds pre-call D/C (Cdp.sol:2494-2499; owner-ruled 2026-09-17), and the recall rolls back with it (Cdp.sol:2370). With E = 0 a sale raises D/C when its haircut per repaid dollar (keeper ramp min((L − ref)/L, 20%), + liqFee 1% + stipend, LiquidationEngine.sol:1821-1835) exceeds 1/L − 1; the ramp grows with L, so ramp + liqFee alone reach the bound at (1 + ref)/(2 + liqFee) (spec §3.2) while the ramp is below its cap, which holds at both lines here (the cap binds only above L = ref/(1 − cap)). A recall relaxes the bound, but on today's code a mid-window partial recall is rolled back (OQ-2), so it helps only inside the selling call.",
+   "evidence": "E1: hypotheses gate1:raw:spec rows with spec.outcome = held-raised-ltv-lock (LTV 0.83–0.94 against census lines 0.49–0.77, MANIFEST validations.e1_correction_buckets.lock). E4 worst side: the 246 rows of E4-6 mechanism A.",
+   "refute": "A selling call above the band that commits with E = 0 and zero slippage; or a fee-free re-run of a lock account that still reverts (MANIFEST shows all 22 sell fee-free).",
+   "scope": "Owner (2026-10-04, OQ-12): \"removing that invariant removes a safety check\"; the check stays. What to do with positions in the band, and whether to commit the recall alone when the sale fails the check, are open (OQ-12 (a), (b)). The check exists on master only; a carry line keeps it (B18).",
+   "code_base": "master `32056e97`",
+   "filters": [
+    {
+     "what": "base-side reverts",
+     "table": "data/replays.csv.gz",
+     "filter": "protocol = membrane, event_id ∈ {EV-4, EV-4s, EV-3}, baseline, 1x, back, TM-unbound, return_leg = master, rate_scenario = MR-CODE, bound ≠ worst, raised_ltv_revert = true"
+    },
+    {
+     "what": "E1 lock",
+     "table": "data/hypotheses.csv.gz",
+     "filter": "gate1:raw:spec, census_compat.excluded = false, spec.outcome = held-raised-ltv-lock"
+    }
+   ],
+   "numbers": {
+    "b96": {
+     "value": 0.9751243781094528,
+     "fmt": "pct",
+     "d": 1,
+     "text": "97.5%",
+     "source": "(1 + 0.96)/(2 + 0.01)"
+    },
+    "b88": {
+     "value": 0.9353233830845772,
+     "fmt": "pct",
+     "d": 1,
+     "text": "93.5%",
+     "source": "(1 + 0.88)/(2 + 0.01)"
+    },
+    "e1": {
+     "value": 22,
+     "fmt": "int",
+     "d": 0,
+     "text": "22",
+     "source": "E1 included lock accounts"
+    },
+    "worst": {
+     "value": 246,
+     "fmt": "int",
+     "d": 0,
+     "text": "246",
+     "source": "E4/EV-4s worst-side uncured raised_ltv_revert rows"
+    },
+    "base": {
+     "value": 0,
+     "fmt": "int",
+     "d": 0,
+     "text": "0",
+     "source": "base-side raised_ltv_revert rows, master MR-CODE"
+    },
+    "cap": {
+     "value": 0.2,
+     "fmt": "pct",
+     "d": 0,
+     "text": "20%",
+     "source": "FEE_RAMP_CAP"
+    },
+    "liq": {
+     "value": 0.01,
+     "fmt": "pct",
+     "d": 0,
+     "text": "1%",
+     "source": "LIQ_FEE_DEPLOY"
+    }
+   }
+  },
+  {
+   "id": "G-2",
+   "section": "gaps",
+   "title": "Small positions pay a much larger share in fees: a median 4.63% of debt under $4,000, against 1.26% above $100.0K",
+   "claim": "On the EV-4 base cures, fees (keeper, stipend, protocol and the master Transmuter fee) are a median 4.63% of the debt for the 119 call-replays under $4,000 of debt and 1.26% for the 83 at $100.0K or more. On Oct 10, 121 of the 145 census accounts that ended in bad debt because fees came first carried less than $2,000 of debt.",
+   "how_why": "On a curing recall the fee base is min(R_liq after the minimum rule, E) (LiquidationEngine.sol:1645-1656, 2713-2729). The minimum rule lifts R_liq to dMin = max(2,000 CDT, 50 × stipend) (DeployFullSystem.s.sol:486), and repays the whole debt below twice that; the protocol fee is 1% of that base and the stipend is a fixed $20 at 5 gwei (LiquidationEngine.sol:447-454). So a cure of a few dollars still pays about $40 before the keeper ramp, and the Transmuter fee is 1% of the whole recall, not of R_cure.",
+   "evidence": "72 of the 532 base call-replays have r_liq_usd = 2000 (the minimum rule set the fee base). Worked row (the smallest R_cure among them, replay r-390082116e8974dac78b): $6,967.60 of debt, R_cure $0.36, $40.10 from collateral plus $66.19 of Transmuter fee.",
+   "refute": "A base cure with debt under twice the minimum whose protocol fee is below liqFee times the smaller of its debt and its recall; or a fee base above min(R_liq, E) on a cure.",
+   "scope": "Deploy values on master (src/membrane/params.ts: LIQ_FEE_DEPLOY, STIPEND_REF_USD at 5 gwei basefee, LIQ_DEBT_MINIMUM_DEPLOY). The owner's 2026-09-17 fee ruling (keeper fee from M on every path, stipend removed, D16) is on an unmerged branch and would change these numbers.",
+   "code_base": "master `32056e97`",
+   "filters": [
+    {
+     "what": "base calls",
+     "table": "data/replays.csv.gz",
+     "filter": "event_id = EV-4, protocol = membrane, oracle_id = incumbent, return_leg = master, policy_scenario = baseline, rate_scenario = MR-CODE, size_line = 1x, fill_rule = back, tm_scenario = TM-unbound, bound ∈ {none, best}, infeasible = false, n_calls > 0; size bands on size_usd"
+    }
+   ],
+   "numbers": {
+    "small_t": {
+     "value": 0.04634052935098263,
+     "fmt": "pct",
+     "d": 2,
+     "text": "4.63%",
+     "source": "median fee share, D < 4,000"
+    },
+    "cut_t": {
+     "value": 4000,
+     "fmt": "usd",
+     "d": 0,
+     "text": "$4,000",
+     "source": "2 × liqDebtMinimum"
+    },
+    "big_t": {
+     "value": 0.012578452909598189,
+     "fmt": "pct",
+     "d": 2,
+     "text": "1.26%",
+     "source": "median fee share, D ≥ 100,000"
+    },
+    "big_cut_t": {
+     "value": 100000,
+     "fmt": "usd",
+     "d": 0,
+     "text": "$100.0K",
+     "source": "size band edge"
+    },
+    "small": {
+     "value": 0.04634052935098263,
+     "fmt": "pct",
+     "d": 2,
+     "text": "4.63%",
+     "source": "median fee share, D < 4,000"
+    },
+    "small_n": {
+     "value": 119,
+     "fmt": "int",
+     "d": 0,
+     "text": "119",
+     "source": "base calls with D < 4,000"
+    },
+    "cut": {
+     "value": 4000,
+     "fmt": "usd",
+     "d": 0,
+     "text": "$4,000",
+     "source": "2 × liqDebtMinimum"
+    },
+    "big": {
+     "value": 0.012578452909598189,
+     "fmt": "pct",
+     "d": 2,
+     "text": "1.26%",
+     "source": "median fee share, D ≥ 100,000"
+    },
+    "big_n": {
+     "value": 83,
+     "fmt": "int",
+     "d": 0,
+     "text": "83",
+     "source": "base calls with D ≥ 100,000"
+    },
+    "big_cut": {
+     "value": 100000,
+     "fmt": "usd",
+     "d": 0,
+     "text": "$100.0K",
+     "source": "size band edge"
+    },
+    "e1_small": {
+     "value": 121,
+     "fmt": "int",
+     "d": 0,
+     "text": "121",
+     "source": "validations.e1_correction_buckets.feeFirst.debtBelowFloorRows"
+    },
+    "e1_fb": {
+     "value": 145,
+     "fmt": "int",
+     "d": 0,
+     "text": "145",
+     "source": "feeFirst.rows"
+    },
+    "floor": {
+     "value": 2000,
+     "fmt": "usd",
+     "d": 0,
+     "text": "$2,000",
+     "source": "LIQ_DEBT_MINIMUM_DEPLOY"
+    },
+    "dmin": {
+     "value": 2000,
+     "fmt": "int",
+     "d": 0,
+     "text": "2,000",
+     "source": "LIQ_DEBT_MINIMUM_DEPLOY"
+    },
+    "liq": {
+     "value": 0.01,
+     "fmt": "pct",
+     "d": 0,
+     "text": "1%",
+     "source": "LIQ_FEE_DEPLOY"
+    },
+    "stip": {
+     "value": 20,
+     "fmt": "usd",
+     "d": 0,
+     "text": "$20",
+     "source": "STIPEND_REF_USD"
+    },
+    "min_fee": {
+     "value": 40,
+     "fmt": "usd",
+     "d": 0,
+     "text": "$40",
+     "source": "stipend + liqFee × 2,000"
+    },
+    "tmf": {
+     "value": 0.01,
+     "fmt": "pct",
+     "d": 0,
+     "text": "1%",
+     "source": "TM_USAGE_FEE_DEPLOY"
+    },
+    "floor_n": {
+     "value": 72,
+     "fmt": "int",
+     "d": 0,
+     "text": "72",
+     "source": "base calls with r_liq_usd = 2000"
+    },
+    "n": {
+     "value": 532,
+     "fmt": "int",
+     "d": 0,
+     "text": "532",
+     "source": "base calls"
+    },
+    "w_d": {
+     "value": 6967.60267086,
+     "fmt": "usdc",
+     "d": 2,
+     "text": "$6,967.60",
+     "source": "size_usd"
+    },
+    "w_rc": {
+     "value": 0.356275965265,
+     "fmt": "usdc",
+     "d": 2,
+     "text": "$0.36",
+     "source": "r_cure_usd"
+    },
+    "w_fees": {
+     "value": 40.102266441442,
+     "fmt": "usdc",
+     "d": 2,
+     "text": "$40.10",
+     "source": "keeper + stipend + protocol"
+    },
+    "w_tm": {
+     "value": 66.1922253732,
+     "fmt": "usdc",
+     "d": 2,
+     "text": "$66.19",
+     "source": "transmuter_fee_usd"
+    }
+   }
+  },
+  {
+   "id": "G-3",
+   "section": "gaps",
+   "title": "153,102 of 811,476 feasible E4 and E3 replays start above B = M − 3pp, which is feasible only because B is not a borrow limit on master",
+   "claim": "153,102 of the 811,476 feasible E4 and E3 Membrane replays start at an LTV above B = M − 3pp, and 532 of the 532 EV-4 base cures (E4-2) are among them. They exist only because on master a borrower can borrow up to M and be liquidated on the next accrual tick. With borrowing limited at B none of the E4 counterparts would have breached on the market oracle: from B a position reaches M only after a fall of 0.03/M, at least 3.13%, and the oracle fell at most 2.79%.",
+   "how_why": "`increaseDebt` and `withdraw` check D/C ≤ M, not B (Cdp.sol:2008, 1852; OQ-16, filed as \"FILED, NOT FIXED\" in commit fc92ed4f). B is only the sale target and the recall-only fee base. A same_ltv counterpart copies the loop's LTV, so a loop near its own line becomes a counterpart between B and M.",
+   "evidence": "Counted while streaming data/replays.csv.gz: protocol = membrane, event_id ∈ {EV-4, EV-4s, EV-3}, infeasible = false, bound ≠ worst, m_value set; above when ltv > m_value − 0.03 (the RESULTS.md L₀ > B rule).",
+   "refute": "A borrow or withdrawal that master 32056e97 rejects while D/C stays at or below M but above B (Cdp.increaseDebt / Cdp.withdraw at Cdp.sol:2008, :1852 check D/C ≤ M); such a check would make these rows infeasible. No replay in this release models a borrow limit at B (its policy_scenario is not built).",
+   "scope": "If the owner limits borrowing at B (OQ-16), these rows become infeasible and the cure counts shrink to the counterparts that start at or below B. 93% (B at the 96% line) is not a borrow limit today; do not present it as one.",
+   "code_base": "master `32056e97`",
+   "filters": [
+    {
+     "what": "feasible rows",
+     "table": "data/replays.csv.gz",
+     "filter": "protocol = membrane, event_id ≠ EV-1, infeasible = false, bound ≠ worst, m_value ≠ null"
+    }
+   ],
+   "numbers": {
+    "above_t": {
+     "value": 153102,
+     "fmt": "int",
+     "d": 0,
+     "text": "153,102",
+     "source": "feasible E4/E3 Membrane rows with ltv > m − 0.03"
+    },
+    "rows_t": {
+     "value": 811476,
+     "fmt": "int",
+     "d": 0,
+     "text": "811,476",
+     "source": "feasible E4/E3 Membrane rows"
+    },
+    "above": {
+     "value": 153102,
+     "fmt": "int",
+     "d": 0,
+     "text": "153,102",
+     "source": "feasible E4/E3 Membrane rows with ltv > m − 0.03"
+    },
+    "rows": {
+     "value": 811476,
+     "fmt": "int",
+     "d": 0,
+     "text": "811,476",
+     "source": "feasible E4/E3 Membrane rows, bound ≠ worst"
+    },
+    "base_above": {
+     "value": 532,
+     "fmt": "int",
+     "d": 0,
+     "text": "532",
+     "source": "EV-4 base calls above B"
+    },
+    "base_n": {
+     "value": 532,
+     "fmt": "int",
+     "d": 0,
+     "text": "532",
+     "source": "EV-4 base calls"
+    },
+    "need": {
+     "value": 0.03125,
+     "fmt": "pct",
+     "d": 2,
+     "text": "3.13%",
+     "source": "0.03 / 0.96"
+    },
+    "fall": {
+     "value": 0.027943378382948247,
+     "fmt": "pct",
+     "d": 2,
+     "text": "2.79%",
+     "source": "1 − oracle low / t0"
+    }
+   }
+  },
+  {
+   "id": "G-4",
+   "section": "gaps",
+   "title": "What the dataset cannot show yet, and what may not be published",
+   "claim": "Five things are untested: a venue that freezes and loses money (E2, the Stream xUSD collapse, is not pulled); recall on Oct 10 (every E1 replay has E = 0); a frozen venue during a USD price fall (E3-4); bbqUSDC after t0 + 600 blocks (only a best/worst pair, E4-6); and a real DeploymentVault (the buffer is the §6.1 synthetic layout). No cell passes the clean-story test: E4 has 46,719 near_miss cells and E3 9,672, but none can pass until the owner signs a one-sentence story.",
+   "how_why": "E2 needs vault and market ids per chain (MQ-7). E1 builds no recall venue (no sUSDe DV can exist, B3; no USDC CuratorVault was built for E1). E3's P0 oracle is always safe by spec (§8.2) and the USD collateral did not move. The clean-story test (spec §11) needs Real, Material, Honest and an owner-signed One sentence; the release drafts none, so the best a cell can reach is near_miss.",
+   "evidence": "data/events.csv: EV-2 blocks are slot-time estimates and no EV-2 replay exists. MANIFEST wallet_hash_salt: source \"dev\", publishable false. Hypotheses verdict counts per event (E1: 8 incomplete, 4 miss).",
+   "refute": "An EV-2 replay row, an E1 row with recalled_usd > 0, or a hypotheses row with verdict = pass in this release.",
+   "scope": "Every wallet hash in data/ and site/data/ uses the repo's dev salt, which is not private: rebuild with RCD_SALT before publishing anything per wallet (OQ-10). The page publishes aggregates and the short hash prefixes of a few worked rows only for review.",
+   "code_base": "master `32056e97`; carry rows: master `32056e97` liquidation with the Carry `236cdf97` return leg, bonds and rates (not one system on any branch yet)",
+   "filters": [
+    {
+     "what": "verdicts",
+     "table": "data/hypotheses.csv.gz",
+     "filter": "hyp_id not starting gate1:, by verdict"
+    },
+    {
+     "what": "salt",
+     "table": "data/MANIFEST.json",
+     "filter": "wallet_hash_salt"
+    }
+   ],
+   "numbers": {
+    "e4_nm": {
+     "value": 46719,
+     "fmt": "int",
+     "d": 0,
+     "text": "46,719",
+     "source": "hypotheses e4 near_miss"
+    },
+    "e3_nm": {
+     "value": 9672,
+     "fmt": "int",
+     "d": 0,
+     "text": "9,672",
+     "source": "hypotheses e3 near_miss"
+    },
+    "e1_inc": {
+     "value": 8,
+     "fmt": "int",
+     "d": 0,
+     "text": "8",
+     "source": "hypotheses e1 incomplete"
+    },
+    "e1_miss": {
+     "value": 4,
+     "fmt": "int",
+     "d": 0,
+     "text": "4",
+     "source": "hypotheses e1 miss"
+    }
+   }
+  }
+ ],
+ "stories": {
+  "intro": [
+   "The owner asked for options. These are drafts for the owner to sign or reject; none is signed, so no cell passes the clean-story test yet (spec §11).",
+   "Each draft meets the One sentence test as written: at most 25 words, exactly one number a looper would repeat, tied to a near_miss cell (its cell_key and hyp_id) and that cell's numbers. The lines under each draft are the Honest part (spec §11) and the §14 qualifiers that must sit beside it wherever it is used."
+  ],
+  "items": [
+   {
+    "id": "S1",
+    "sentence": "When August's PT-reUSD oracle dip liquidated Morpho loops, Membrane's recall cured every breached counterpart in this cluster, selling $0 of collateral.",
+    "number_text": "$0",
+    "number_source": "hypotheses e4:rung0:c-851a2d9ef3a8b198529c result.exposed_usd.max (and cured_replays = breached_replays = 21)",
+    "mechanism": "The cell's 7 breached members include 7 that Morpho liquidated; each recall converted 95% of its debt (E4-3) against an R_cure of at most 1.81% (E4-5), so the recall-only lane cured on the first call (E4-2). No class line on this oracle sold.",
+    "evidence": "Cell c-851a2d9ef3a8b198529c: 21 of 21 breached replays cured, exposed_usd max $0, landing LTV median 0.0583.",
+    "refute": "A replay in this cell with exposed_usd > 0, or a base-side call in it whose recall falls short of its R_cure.",
+    "beside": "Beside it (spec §11 Honest; §14): exposed slice X median $0; fees from collateral median $116 plus the master Transmuter fee median $157 (1–5% on the recall conversion; 0 on carry); calm gap −2,883 bps/yr; ΔSALR +3,247 bps under MR-DESIGN-a-seed (a design scenario, not code). Code base master `32056e97`. Recall pulls up to the whole debt, so a cured position is de-levered, not restored. 21 of 21 replays start above B, feasible only because B is not a borrow limit on master. The event is a scenario, not a probability. The sentence holds on the base venue side only: with bbqUSDC frozen (the worst side, E4-6) a buffer-only recall cannot pay the stipend on small positions, and the stipend inequality predicts a revert for 3 of this cell's 21 call-replays (debt up to $724.66).",
+    "words": 21,
+    "hyp_id": "e4:rung0:c-851a2d9ef3a8b198529c",
+    "cell_key": "c-851a2d9ef3a8b198529c",
+    "tested_cell_key": "c-851a2d9ef3a8b198529c",
+    "verdict": "near_miss",
+    "cell": "EV-4 EV-4/morpho/PT-reUSD-10DEC2026/other · no_delay 0.96 same_buffer · incumbent oracle · master · MR-DESIGN-a-seed ov0 · venue metamorpho",
+    "code_base": "master `32056e97`",
+    "numbers": {
+     "x": {
+      "value": 0,
+      "fmt": "usd",
+      "d": 0,
+      "text": "$0",
+      "source": "cell result exposed_usd.max"
+     },
+     "br": {
+      "value": 7,
+      "fmt": "int",
+      "d": 0,
+      "text": "7",
+      "source": "breached_members"
+     },
+     "liq": {
+      "value": 7,
+      "fmt": "int",
+      "d": 0,
+      "text": "7",
+      "source": "members Morpho liquidated"
+     },
+     "rc_max": {
+      "value": 0.018092185090727766,
+      "fmt": "pct",
+      "d": 2,
+      "text": "1.81%",
+      "source": "max r_cure / D over the cell's call-replays"
+     },
+     "cur": {
+      "value": 21,
+      "fmt": "int",
+      "d": 0,
+      "text": "21",
+      "source": "cured_replays"
+     },
+     "brr": {
+      "value": 21,
+      "fmt": "int",
+      "d": 0,
+      "text": "21",
+      "source": "breached_replays"
+     },
+     "land": {
+      "value": 0.058315,
+      "fmt": "dec",
+      "d": 4,
+      "text": "0.0583",
+      "source": "landing_ltv.median"
+     },
+     "h_x": {
+      "value": 0,
+      "fmt": "usd",
+      "d": 0,
+      "text": "$0",
+      "source": "cell result exposed_usd.median"
+     },
+     "h_fees": {
+      "value": 116.33,
+      "fmt": "usd",
+      "d": 0,
+      "text": "$116",
+      "source": "cell result fees_usd.median"
+     },
+     "h_tm": {
+      "value": 157.03,
+      "fmt": "usd",
+      "d": 0,
+      "text": "$157",
+      "source": "cell result transmuter_fee_usd.median"
+     },
+     "h_gap": {
+      "value": -2882.51,
+      "fmt": "bps",
+      "d": 0,
+      "text": "−2,883 bps",
+      "source": "cell result calm_gap_bps_yr.median"
+     },
+     "h_ds": {
+      "value": 3246.99,
+      "fmt": "bps",
+      "d": 0,
+      "text": "+3,247 bps",
+      "source": "cell result delta_salr_bps.median"
+     },
+     "h_ab": {
+      "value": 21,
+      "fmt": "int",
+      "d": 0,
+      "text": "21",
+      "source": "cell result l0_above_b_replays"
+     },
+     "h_rep": {
+      "value": 21,
+      "fmt": "int",
+      "d": 0,
+      "text": "21",
+      "source": "cell result replays"
+     },
+     "s1_rev": {
+      "value": 3,
+      "fmt": "int",
+      "d": 0,
+      "text": "3",
+      "source": "call-replays of the cell the stipend inequality predicts to revert with bbqUSDC frozen"
+     },
+     "s1_calls": {
+      "value": 21,
+      "fmt": "int",
+      "d": 0,
+      "text": "21",
+      "source": "call-replays of the cell"
+     },
+     "s1_rev_d": {
+      "value": 724.660840505,
+      "fmt": "usdc",
+      "d": 2,
+      "text": "$724.66",
+      "source": "max size_usd among them"
+     }
+    }
+   },
+   {
+    "id": "S2",
+    "sentence": "In August's PT-reUSD dip, Morpho's liquidation bonus took a median 25% of this cluster's liquidated loops' equity; their Membrane counterparts were cured by recall instead.",
+    "number_text": "25%",
+    "number_source": "median over the 7 liquidated members of cell c-851a2d9ef3a8b198529c: Σ incentive_usd / (size/ltv − size)",
+    "mechanism": "Morpho pays the liquidator 2.6167% of the repaid debt in collateral and allows a full close at HF < 1 (E4-1); a loop owes about 9 times its equity, so the bonus is about a quarter of the equity. The counterpart holds only the equity and was cured by recall with no sale (E4-2).",
+    "evidence": "The cell's liquidated members: 7; their Liquidate logs repaid $24.77M with $648.1K of incentive.",
+    "refute": "A liquidated member whose incentive / equity differs from LIF − 1 times its debt / equity; or a counterpart in the cell that sold collateral.",
+    "beside": "Beside it (spec §11 Honest; §14): exposed slice X median $0; fees from collateral median $116 plus the master Transmuter fee median $157 (1–5% on the recall conversion; 0 on carry); calm gap −2,883 bps/yr; ΔSALR +3,247 bps under MR-DESIGN-a-seed (a design scenario, not code). Code base master `32056e97`. Recall pulls up to the whole debt, so a cured position is de-levered, not restored. 21 of 21 replays start above B, feasible only because B is not a borrow limit on master. The event is a scenario, not a probability. The counterpart pays fees on a cure; the bonus is a liquidation cost, the fees are not zero.",
+    "words": 25,
+    "hyp_id": "e4:rung0:c-851a2d9ef3a8b198529c",
+    "cell_key": "c-851a2d9ef3a8b198529c",
+    "tested_cell_key": "c-851a2d9ef3a8b198529c",
+    "verdict": "near_miss",
+    "cell": "EV-4 EV-4/morpho/PT-reUSD-10DEC2026/other · no_delay 0.96 same_buffer · incumbent oracle · master · MR-DESIGN-a-seed ov0 · venue metamorpho",
+    "code_base": "master `32056e97`",
+    "numbers": {
+     "share": {
+      "value": 0.2532238492863593,
+      "fmt": "pct",
+      "d": 0,
+      "text": "25%",
+      "source": "median incentive / equity of the cell's liquidated members (data/chain/e4/liquidations, positions)"
+     },
+     "n": {
+      "value": 7,
+      "fmt": "int",
+      "d": 0,
+      "text": "7",
+      "source": "liquidated members in the cell"
+     },
+     "rep": {
+      "value": 24768225.486733,
+      "fmt": "usd",
+      "d": 0,
+      "text": "$24.77M",
+      "source": "Σ repaid"
+     },
+     "inc": {
+      "value": 648116.7264209706,
+      "fmt": "usd",
+      "d": 0,
+      "text": "$648.1K",
+      "source": "Σ incentive"
+     },
+     "h_x": {
+      "value": 0,
+      "fmt": "usd",
+      "d": 0,
+      "text": "$0",
+      "source": "cell result exposed_usd.median"
+     },
+     "h_fees": {
+      "value": 116.33,
+      "fmt": "usd",
+      "d": 0,
+      "text": "$116",
+      "source": "cell result fees_usd.median"
+     },
+     "h_tm": {
+      "value": 157.03,
+      "fmt": "usd",
+      "d": 0,
+      "text": "$157",
+      "source": "cell result transmuter_fee_usd.median"
+     },
+     "h_gap": {
+      "value": -2882.51,
+      "fmt": "bps",
+      "d": 0,
+      "text": "−2,883 bps",
+      "source": "cell result calm_gap_bps_yr.median"
+     },
+     "h_ds": {
+      "value": 3246.99,
+      "fmt": "bps",
+      "d": 0,
+      "text": "+3,247 bps",
+      "source": "cell result delta_salr_bps.median"
+     },
+     "h_ab": {
+      "value": 21,
+      "fmt": "int",
+      "d": 0,
+      "text": "21",
+      "source": "cell result l0_above_b_replays"
+     },
+     "h_rep": {
+      "value": 21,
+      "fmt": "int",
+      "d": 0,
+      "text": "21",
+      "source": "cell result replays"
+     }
+    }
+   },
+   {
+    "id": "S3",
+    "sentence": "Through August's PT-reUSD dip, this cluster's Membrane counterparts ended a median 33% of equity ahead of the same Morpho loops.",
+    "number_text": "33%",
+    "number_source": "hypotheses e4:rung0:c-592d49b0be8f876f72b1 result.delta_salr_bps.median (+3,331 bps), as a share of equity",
+    "mechanism": "Mostly leverage and the liquidation bonus, not recall (E4-9): the loop carries about 1/(1 − L) times the PT exposure and paid the LIF on its whole debt when liquidated; the counterpart holds the equity only.",
+    "evidence": "Material margin +3,309 bps (worst MR-DESIGN sibling) over the cluster's holding period; 7 members, 7 of them liquidated by Morpho. Class: the owner-path delayed class at M = 90% (8 h timer), where every breach here cured on the first call, so no timer was armed.",
+    "refute": "A re-run at equal leverage (the counterpart posting the loop's whole collateral) that keeps the median near this value would show the gap is not leverage; a sibling scenario with a negative median would fail Material.",
+    "beside": "Beside it (spec §11 Honest; §14): exposed slice X median $0; fees from collateral median $121 plus the master Transmuter fee median $147 (1–5% on the recall conversion; 0 on carry); calm gap −2,904 bps/yr; ΔSALR +3,331 bps under MR-DESIGN-a-seed (a design scenario, not code). Code base master `32056e97`. Recall pulls up to the whole debt, so a cured position is de-levered, not restored. 21 of 21 replays start above B, feasible only because B is not a borrow limit on master. The event is a scenario, not a probability. A reader may hear this as \"recall saved this much equity\"; it did not: say it is leverage plus the bonus.",
+    "words": 20,
+    "hyp_id": "e4:rung0:c-592d49b0be8f876f72b1",
+    "cell_key": "c-592d49b0be8f876f72b1",
+    "tested_cell_key": "c-592d49b0be8f876f72b1",
+    "verdict": "near_miss",
+    "cell": "EV-4 EV-4/morpho/PT-reUSD-10DEC2026/other · delayed_w04 0.9 same_buffer · incumbent oracle · master · MR-DESIGN-a-seed ov0 · venue metamorpho",
+    "code_base": "master `32056e97`",
+    "numbers": {
+     "ds": {
+      "value": 0.33314099999999996,
+      "fmt": "pct",
+      "d": 0,
+      "text": "33%",
+      "source": "cell result delta_salr_bps.median / 10,000"
+     },
+     "ds_bps": {
+      "value": 3331.41,
+      "fmt": "bps",
+      "d": 0,
+      "text": "+3,331 bps",
+      "source": "cell result delta_salr_bps.median"
+     },
+     "margin": {
+      "value": 3309.47,
+      "fmt": "bps",
+      "d": 0,
+      "text": "+3,309 bps",
+      "source": "cell result material.margin_bps"
+     },
+     "m": {
+      "value": 7,
+      "fmt": "int",
+      "d": 0,
+      "text": "7",
+      "source": "cell members"
+     },
+     "liq": {
+      "value": 7,
+      "fmt": "int",
+      "d": 0,
+      "text": "7",
+      "source": "members Morpho liquidated"
+     },
+     "h_x": {
+      "value": 0,
+      "fmt": "usd",
+      "d": 0,
+      "text": "$0",
+      "source": "cell result exposed_usd.median"
+     },
+     "h_fees": {
+      "value": 120.52,
+      "fmt": "usd",
+      "d": 0,
+      "text": "$121",
+      "source": "cell result fees_usd.median"
+     },
+     "h_tm": {
+      "value": 147.12,
+      "fmt": "usd",
+      "d": 0,
+      "text": "$147",
+      "source": "cell result transmuter_fee_usd.median"
+     },
+     "h_gap": {
+      "value": -2903.76,
+      "fmt": "bps",
+      "d": 0,
+      "text": "−2,904 bps",
+      "source": "cell result calm_gap_bps_yr.median"
+     },
+     "h_ds": {
+      "value": 3331.41,
+      "fmt": "bps",
+      "d": 0,
+      "text": "+3,331 bps",
+      "source": "cell result delta_salr_bps.median"
+     },
+     "h_ab": {
+      "value": 21,
+      "fmt": "int",
+      "d": 0,
+      "text": "21",
+      "source": "cell result l0_above_b_replays"
+     },
+     "h_rep": {
+      "value": 21,
+      "fmt": "int",
+      "d": 0,
+      "text": "21",
+      "source": "cell result replays"
+     }
+    }
+   },
+   {
+    "id": "S4",
+    "sentence": "Through April's Aave USDC lock, this cluster's Membrane sUSDe counterparts under the seed-rate design ended +92 bps of equity ahead of the same Aave loops.",
+    "number_text": "+92 bps",
+    "number_source": "hypotheses e3:rung0:c-8bbadd384afdadff72d5 result.delta_salr_bps.median",
+    "mechanism": "The lock raised the loops' borrow rate on about 9 times their equity, while the counterparts' deployed principal earned the same high supply rate against a 1% seed charge (E3-3). No counterpart in this cell breached: it is a carry story, not a recall story.",
+    "evidence": "20 members, 0 breached; calm gap +340 bps/yr has the same sign, so Material holds for any holding period.",
+    "refute": "MR-DESIGN-a-track or ova siblings with a negative median; or a time-weighted supply rate below the a-seed charge.",
+    "beside": "Beside it (spec §11 Honest; §14): exposed slice X median $0; fees from collateral median $0 plus the master Transmuter fee median $0 (1–5% on the recall conversion; 0 on carry); calm gap +340 bps/yr; ΔSALR +92 bps under MR-DESIGN-a-seed (a design scenario, not code). Code base master `32056e97`. The event is a scenario, not a probability. \"Seed-rate design\" is MR-DESIGN-a-seed: a = 1% on deployed debt, a design built on neither code base. Never say the spread cannot go negative; no bond pays a negative spread.",
+    "words": 25,
+    "hyp_id": "e3:rung0:c-8bbadd384afdadff72d5",
+    "cell_key": "c-8bbadd384afdadff72d5",
+    "tested_cell_key": "c-8bbadd384afdadff72d5",
+    "verdict": "near_miss",
+    "cell": "EV-3 EV-3/aave/sUSDe/USDT/d5pp+/s1k-10k · no_delay 0.96 same_buffer · membrane_core oracle · master · MR-DESIGN-a-seed ov0 · venue aave-v3",
+    "code_base": "master `32056e97`",
+    "numbers": {
+     "ds": {
+      "value": 91.94,
+      "fmt": "bps",
+      "d": 0,
+      "text": "+92 bps",
+      "source": "cell result delta_salr_bps.median"
+     },
+     "m": {
+      "value": 20,
+      "fmt": "int",
+      "d": 0,
+      "text": "20",
+      "source": "cell members"
+     },
+     "gap": {
+      "value": 340.31,
+      "fmt": "bps",
+      "d": 0,
+      "text": "+340 bps",
+      "source": "calm gap"
+     },
+     "h_x": {
+      "value": 0,
+      "fmt": "usd",
+      "d": 0,
+      "text": "$0",
+      "source": "cell result exposed_usd.median"
+     },
+     "h_fees": {
+      "value": 0,
+      "fmt": "usd",
+      "d": 0,
+      "text": "$0",
+      "source": "cell result fees_usd.median"
+     },
+     "h_tm": {
+      "value": 0,
+      "fmt": "usd",
+      "d": 0,
+      "text": "$0",
+      "source": "cell result transmuter_fee_usd.median"
+     },
+     "h_gap": {
+      "value": 340.31,
+      "fmt": "bps",
+      "d": 0,
+      "text": "+340 bps",
+      "source": "cell result calm_gap_bps_yr.median"
+     },
+     "h_ds": {
+      "value": 91.94,
+      "fmt": "bps",
+      "d": 0,
+      "text": "+92 bps",
+      "source": "cell result delta_salr_bps.median"
+     }
+    }
+   },
+   {
+    "id": "S5",
+    "sentence": "During April's Aave USDC lock, a breached Membrane counterpart needed $17 to cure; its vault's idle cash covered that before Aave was asked.",
+    "number_text": "$17",
+    "number_source": "analysis/e3-mechanism.json:q2.cure_dependence.1.r_cure",
+    "mechanism": "The DeploymentVault pays its idle USDC before touching Aave, and R_cure was far below it (E3-2); a re-run with zero Aave liquidity still cures.",
+    "evidence": "DV idle USDC $5,046.32; the recall still pulled up to the whole debt where Aave paid (back: E3-2), de-levering the position. Cell c-11b78ef4e6eb4ba6faba: 1 breached member.",
+    "refute": "A zero-liquidity re-run of this call that does not cure, or an R_cure above the DV idle USDC net of the fee.",
+    "beside": "Beside it (spec §11 Honest; §14): exposed slice X median $0; fees from collateral median $543 plus the master Transmuter fee median $1,918 (1–5% on the recall conversion; 0 on carry); calm gap +1,282 bps/yr; ΔSALR +298 bps under MR-DESIGN-a-seed (a design scenario, not code). Code base master `32056e97`. Recall pulls up to the whole debt, so a cured position is de-levered, not restored. 4 of 4 replays start above B, feasible only because B is not a borrow limit on master. The event is a scenario, not a probability. One member in one cell: a looper may hear \"Membrane always cures from cash\"; the buffer covers only small breaches (L_call ≤ 1.025·M, E3-4). The pool was not frozen for this call: under the back fill rule (after a same-block repay) Aave also paid $186,713.87 in the same call, so the recall de-levered the position; under front it paid $0 and the idle cash alone cured.",
+    "words": 23,
+    "hyp_id": "e3:rung0:c-11b78ef4e6eb4ba6faba",
+    "cell_key": "c-11b78ef4e6eb4ba6faba",
+    "tested_cell_key": "c-11b78ef4e6eb4ba6faba",
+    "verdict": "near_miss",
+    "cell": "EV-3 EV-3/aave/sUSDe/USDT/d2-5pp/s1m-10m · delayed_w04 0.9 same_ltv · membrane_core oracle · master · MR-DESIGN-a-seed ov0 · venue aave-v3",
+    "code_base": "master `32056e97`",
+    "numbers": {
+     "rcure": {
+      "value": 17.381817,
+      "fmt": "usd",
+      "d": 0,
+      "text": "$17",
+      "source": "analysis/e3-mechanism.json:q2.cure_dependence.1.r_cure"
+     },
+     "idle": {
+      "value": 5046.320833,
+      "fmt": "usdc",
+      "d": 2,
+      "text": "$5,046.32",
+      "source": "analysis/e3-mechanism.json:q2.cure_dependence.1.dv_idle_usdc"
+     },
+     "h_x": {
+      "value": 0,
+      "fmt": "usd",
+      "d": 0,
+      "text": "$0",
+      "source": "cell result exposed_usd.median"
+     },
+     "h_fees": {
+      "value": 543.33,
+      "fmt": "usd",
+      "d": 0,
+      "text": "$543",
+      "source": "cell result fees_usd.median"
+     },
+     "h_tm": {
+      "value": 1917.6,
+      "fmt": "usd",
+      "d": 0,
+      "text": "$1,918",
+      "source": "cell result transmuter_fee_usd.median"
+     },
+     "h_gap": {
+      "value": 1281.76,
+      "fmt": "bps",
+      "d": 0,
+      "text": "+1,282 bps",
+      "source": "cell result calm_gap_bps_yr.median"
+     },
+     "h_ds": {
+      "value": 298.32,
+      "fmt": "bps",
+      "d": 0,
+      "text": "+298 bps",
+      "source": "cell result delta_salr_bps.median"
+     },
+     "h_ab": {
+      "value": 4,
+      "fmt": "int",
+      "d": 0,
+      "text": "4",
+      "source": "cell result l0_above_b_replays"
+     },
+     "h_rep": {
+      "value": 4,
+      "fmt": "int",
+      "d": 0,
+      "text": "4",
+      "source": "cell result replays"
+     },
+     "s5_aave": {
+      "value": 186713.870827,
+      "fmt": "usdc",
+      "d": 2,
+      "text": "$186,713.87",
+      "source": "analysis/e3-mechanism.json:q2.calls.5.sources.external_venue"
+     }
+    }
+   }
+  ]
+ },
+ "changes": [
+  "Run the EV-3x-freeze-usd-drop stress (analysis/e3-mechanism.md C12). If cures above L_call = 1.0254·M fail under the front rule or a zero-liquidity venue, recall in a freeze depends on the venue, and E3's \"the buffer cured it\" does not generalize.",
+  "Re-run the E1 lock accounts on the chain's AAVE/USD and UNI/USD rounds (E1-4). If the AAVE/USDC account is closed whole, the E1 mechanism correction changes size and may change sign.",
+  "Pull bbqUSDC's withdraw queue after t0 + 600 blocks. The EV-4s worst side (E4-6) becomes an observation instead of a bound.",
+  "An owner ruling on OQ-16 (limit borrowing at B) removes the counterparts that start above B (G-3), and with them every E4 breach on the market oracle.",
+  "An owner ruling on OQ-2 (commit a mid-window partial recall) or OQ-12 (what to do in the lock band) changes the delayed-class and lock-band outcomes; neither is built.",
+  "A DeploymentVault with a different buffer moves the buffer-only cure threshold (1.0254·M at 500 bps, half CDT); a USDC-creditable DV buffer removes mechanism B of E4-6 and the 10x losses of E4-8.",
+  "Pulling E2 adds the case this page cannot show: a venue that freezes and loses money.",
+  "Rebuilding with a private salt (RCD_SALT) is needed before any per-wallet number is published."
+ ],
+ "constraints14": [
+  "Code base named on every Membrane line: master `32056e97`, or for carry rows master `32056e97` liquidation with the Carry `236cdf97` return leg, bonds and rates (not one system on any branch yet). The no-delay class, the paid recall-only lane and the monotone check exist on master only.",
+  "The exposed slice X (collateral sold) is given in dollars beside every outcome, and a recall that cures still pays the keeper and protocol fee from collateral.",
+  "Recall pulls up to the whole debt, so a cured position is de-levered, not restored.",
+  "On today's code a mid-window partial recall is rolled back; a committed partial recall is an owner-proposed change that is not built (OQ-2).",
+  "B = M − 3pp (93% at the 96% line) is not a borrow limit on master: a borrower can borrow up to M and be liquidated on the next accrual tick (OQ-16).",
+  "Never say the spread cannot go negative; no bond pays a borrower's negative spread, on either code base.",
+  "The Transmuter fee is named: master charges 1–5% on the recall conversion, carry 0; on both each DeploymentVault pays the public fee when it pre-converts half its buffer, and the recall probe haircuts 5% (B15).",
+  "No DEX return leg exists on either code base; the Curve USDe price in E3 is an oracle input only.",
+  "Borrow cost is quoted with its scenario (MR-DESIGN-a-seed here); MR-CODE's 0% on covered debt is not Membrane's borrow cost.",
+  "The venue chain is named: the `CuratorVault`, its DeploymentVault, then the external venue.",
+  "No 8 h window is promised at the 96% line: the no-delay class has none; the 8 h timer belongs to owner-listed segments at cap ≤ 90% and, in today's code, autonomous listings. The delayed_w95 line at M = 0.40 is an autonomous listing inside its 90-day onboarding window (spec §3.1): owner Ruling E (DFK-14) removes the delay there (not built), so its 8 h timer is today's code, not a promised window; and while w = 0.95 the keeper gets only the stipend below T on master (B12).",
+  "The events are scenarios, not probabilities."
+ ],
+ "datasets": [
+  {
+   "file": "site/data/outcomes.json",
+   "id": "outcomes",
+   "title": "Membrane counterpart outcomes per event and class line, with the incumbent's liquidations",
+   "rows": 316
+  },
+  {
+   "file": "site/data/rc_histogram.json",
+   "id": "rc_histogram",
+   "title": "Recall coverage RC = E/(E + X) per event and venue side",
+   "rows": 7
+  },
+  {
+   "file": "site/data/sold_per_1m.json",
+   "id": "sold_per_1m",
+   "title": "Collateral sold per million dollars of debt, incumbent vs Membrane, per event",
+   "rows": 13
+  },
+  {
+   "file": "site/data/e4_timeseries.json",
+   "id": "e4_timeseries",
+   "title": "E4 (Aug 25 2026): the PT market oracle, bbqUSDC's withdraw-queue liquidity and the recall asks, t0 − 300 … t0 + 600 blocks and after",
+   "rows": 1916
+  },
+  {
+   "file": "site/data/e3_timeseries.json",
+   "id": "e3_timeseries",
+   "title": "E3 (Apr 18 – May 10 2026): Aave Core USDC liquidity and utilization, the lock, and the USDe price the Membrane oracle reads",
+   "rows": 536
+  },
+  {
+   "file": "site/data/e1_timeseries.json",
+   "id": "e1_timeseries",
+   "title": "E1 (Oct 10–11 2025): ETH/USD and the sUSDe/USDT Morpho oracle over EV-1, with liquidation times",
+   "rows": 111
+  },
+  {
+   "file": "site/data/delta_salr.json",
+   "id": "delta_salr",
+   "title": "ΔSALR by event and rate scenario: the counterpart's equity return minus its own loop's, median and IQR",
+   "rows": 33
+  }
+ ],
+ "page_numbers": {
+  "p_fall": {
+   "value": 0.027943378382948247,
+   "fmt": "pct",
+   "d": 2,
+   "text": "2.79%",
+   "source": "oracle low / t0"
+  },
+  "p_liq": {
+   "value": 20,
+   "fmt": "int",
+   "d": 0,
+   "text": "20",
+   "source": "liquidated pairs"
+  },
+  "p_loopers": {
+   "value": 149,
+   "fmt": "int",
+   "d": 0,
+   "text": "149",
+   "source": "EV-4 loopers"
+  },
+  "p_e3": {
+   "value": 214,
+   "fmt": "int",
+   "d": 0,
+   "text": "214",
+   "source": "aave EV-3 loops"
+  },
+  "p_e1": {
+   "value": 799,
+   "fmt": "int",
+   "d": 0,
+   "text": "799",
+   "source": "aave_liquidations in EV-1"
+  },
+  "p_e1y": {
+   "value": 3,
+   "fmt": "int",
+   "d": 0,
+   "text": "3",
+   "source": "USD-yielding"
+  },
+  "g4_loopers": {
+   "value": 149,
+   "fmt": "int",
+   "d": 0,
+   "text": "149",
+   "source": "EV-4 loopers"
+  },
+  "g4_liq": {
+   "value": 20,
+   "fmt": "int",
+   "d": 0,
+   "text": "20",
+   "source": "liquidated pairs"
+  },
+  "g4_seized": {
+   "value": 37090042.190779105,
+   "fmt": "usd",
+   "d": 0,
+   "text": "$37.09M",
+   "source": "Σ seized_value_usd"
+  },
+  "g4_inc": {
+   "value": 945796.0758021078,
+   "fmt": "usd",
+   "d": 0,
+   "text": "$945.8K",
+   "source": "Σ incentive_usd"
+  },
+  "g4_inc_1m": {
+   "value": 12311.801450056451,
+   "fmt": "usd",
+   "d": 0,
+   "text": "$12,312",
+   "source": "incentive per million dollars of the 149 loopers' t0 debt"
+  },
+  "g4_full": {
+   "value": 16,
+   "fmt": "int",
+   "d": 0,
+   "text": "16",
+   "source": "pairs closed in full"
+  },
+  "g4_cp": {
+   "value": 149,
+   "fmt": "int",
+   "d": 0,
+   "text": "149",
+   "source": "distinct feasible members"
+  },
+  "g4_calls": {
+   "value": 532,
+   "fmt": "int",
+   "d": 0,
+   "text": "532",
+   "source": "base call-replays"
+  },
+  "g4_cured": {
+   "value": 532,
+   "fmt": "int",
+   "d": 0,
+   "text": "532",
+   "source": "cured"
+  },
+  "g4_rc": {
+   "value": 1,
+   "fmt": "dec",
+   "d": 0,
+   "text": "1",
+   "source": "rc over the call-replays"
+  },
+  "g4_x": {
+   "value": 0,
+   "fmt": "usd",
+   "d": 0,
+   "text": "$0",
+   "source": "Σ X"
+  },
+  "g4_fees": {
+   "value": 322401.61004388996,
+   "fmt": "usd",
+   "d": 0,
+   "text": "$322.4K",
+   "source": "Σ fees from collateral"
+  },
+  "g4_tm": {
+   "value": 565779.0945533541,
+   "fmt": "usd",
+   "d": 0,
+   "text": "$565.8K",
+   "source": "Σ Transmuter fee"
+  },
+  "g4_calls2": {
+   "value": 532,
+   "fmt": "int",
+   "d": 0,
+   "text": "532",
+   "source": "base call-replays"
+  },
+  "g4_cm": {
+   "value": 90,
+   "fmt": "int",
+   "d": 0,
+   "text": "90",
+   "source": "distinct members that call"
+  },
+  "g4_cost_1m": {
+   "value": 4333.3150148087125,
+   "fmt": "usd",
+   "d": 0,
+   "text": "$4,333",
+   "source": "(fees + Transmuter fee) per million dollars of the base replays' debt"
+  },
+  "g4_land": {
+   "value": 0.0536499743517,
+   "fmt": "dec",
+   "d": 4,
+   "text": "0.0536",
+   "source": "median landing_ltv"
+  },
+  "g4w_calls": {
+   "value": 2759,
+   "fmt": "int",
+   "d": 0,
+   "text": "2,759",
+   "source": "EV-4s worst-side calls, master MR-CODE, bound = worst"
+  },
+  "g4w_cured": {
+   "value": 2452,
+   "fmt": "int",
+   "d": 0,
+   "text": "2,452",
+   "source": "worst-side cured"
+  },
+  "g4w_rc_lo": {
+   "value": 0.02475,
+   "fmt": "dec",
+   "d": 3,
+   "text": "0.025",
+   "source": "min rc"
+  },
+  "g4w_rc_hi": {
+   "value": 1,
+   "fmt": "dec",
+   "d": 3,
+   "text": "1.000",
+   "source": "max rc"
+  },
+  "g4w_rc_none": {
+   "value": 204,
+   "fmt": "int",
+   "d": 0,
+   "text": "204",
+   "source": "call-replays with no RC (no committed recall or sale)"
+  },
+  "g4w_x": {
+   "value": 155404.17128005193,
+   "fmt": "usd",
+   "d": 0,
+   "text": "$155.4K",
+   "source": "Σ X worst"
+  },
+  "g4w_fees": {
+   "value": 681001.0255785155,
+   "fmt": "usd",
+   "d": 0,
+   "text": "$681.0K",
+   "source": "Σ fees worst"
+  },
+  "g4w_calls2": {
+   "value": 2759,
+   "fmt": "int",
+   "d": 0,
+   "text": "2,759",
+   "source": "EV-4s worst-side calls"
+  },
+  "g4w_med": {
+   "value": 38.994387751381,
+   "fmt": "usdc",
+   "d": 2,
+   "text": "$38.99",
+   "source": "median fees incl. Transmuter per worst-side call-replay"
+  },
+  "g3_loops": {
+   "value": 214,
+   "fmt": "int",
+   "d": 0,
+   "text": "214",
+   "source": "aave EV-3 loops"
+  },
+  "g3_liq": {
+   "value": 0,
+   "fmt": "int",
+   "d": 0,
+   "text": "0",
+   "source": "liquidated loops"
+  },
+  "g3_x": {
+   "value": 0,
+   "fmt": "usd",
+   "d": 0,
+   "text": "$0",
+   "source": "no liquidation"
+  },
+  "g3_cost": {
+   "value": 0,
+   "fmt": "usd",
+   "d": 0,
+   "text": "$0",
+   "source": "no liquidation"
+  },
+  "g3_salr": {
+   "value": -130.5733544915,
+   "fmt": "bps",
+   "d": 0,
+   "text": "−131 bps",
+   "source": "median salr, per loop"
+  },
+  "g3_runs": {
+   "value": 8,
+   "fmt": "int",
+   "d": 0,
+   "text": "8",
+   "source": "master engine runs that call"
+  },
+  "g3_cured": {
+   "value": 8,
+   "fmt": "int",
+   "d": 0,
+   "text": "8",
+   "source": "cured"
+  },
+  "g3_rc": {
+   "value": 1,
+   "fmt": "dec",
+   "d": 0,
+   "text": "1",
+   "source": "rc over the call-replays"
+  },
+  "g3_mx": {
+   "value": 0,
+   "fmt": "usd",
+   "d": 0,
+   "text": "$0",
+   "source": "Σ X"
+  },
+  "g3_pt": {
+   "value": 48094.90869689,
+   "fmt": "usdc",
+   "d": 2,
+   "text": "$48,094.91",
+   "source": "PT member, back, fees + Transmuter"
+  },
+  "g3_su": {
+   "value": 2460.93378432415,
+   "fmt": "usdc",
+   "d": 2,
+   "text": "$2,460.93",
+   "source": "sUSDe member, back, fees + Transmuter"
+  },
+  "g3_fees": {
+   "value": 199883.2881250938,
+   "fmt": "usd",
+   "d": 0,
+   "text": "$199.9K",
+   "source": "Σ fees incl. Transmuter"
+  },
+  "g3_runs2": {
+   "value": 8,
+   "fmt": "int",
+   "d": 0,
+   "text": "8",
+   "source": "master engine runs that call"
+  },
+  "g3_land": {
+   "value": 0.053694899899,
+   "fmt": "dec",
+   "d": 4,
+   "text": "0.0537",
+   "source": "median landing_ltv"
+  },
+  "p_lc0": {
+   "value": 0,
+   "fmt": "int",
+   "d": 0,
+   "text": "0",
+   "source": "analysis/e3-mechanism.json:q1.accounts.liquidation_calls.on_loops"
+  },
+  "p_lc": {
+   "value": 212,
+   "fmt": "int",
+   "d": 0,
+   "text": "212",
+   "source": "analysis/e3-mechanism.json:q1.accounts.liquidation_calls.in_window"
+  },
+  "p_lc_usdc": {
+   "value": 86,
+   "fmt": "int",
+   "d": 0,
+   "text": "86",
+   "source": "analysis/e3-mechanism.json:q1.lock.not_touched.liquidation_calls_on_core_usdc_in_window"
+  },
+  "g1_seized": {
+   "value": 205054.058533,
+   "fmt": "usd",
+   "d": 0,
+   "text": "$205.1K",
+   "source": "exposed_usd + liq_discount_usd: collateral seized at the oracle"
+  },
+  "g1_rep": {
+   "value": 199825.180042,
+   "fmt": "usd",
+   "d": 0,
+   "text": "$199.8K",
+   "source": "exposed_usd"
+  },
+  "g1_inc": {
+   "value": 5228.878491,
+   "fmt": "usd",
+   "d": 0,
+   "text": "$5,229",
+   "source": "liq_discount_usd"
+  },
+  "g1_inc_1m": {
+   "value": 26167.75485029051,
+   "fmt": "usd",
+   "d": 0,
+   "text": "$26,168",
+   "source": "incentive per million dollars of its debt"
+  },
+  "g1_calls": {
+   "value": 6,
+   "fmt": "int",
+   "d": 0,
+   "text": "6",
+   "source": "counterpart calls"
+  },
+  "g1_rc": {
+   "value": 0,
+   "fmt": "dec",
+   "d": 0,
+   "text": "0",
+   "source": "rc over the call-replays"
+  },
+  "g1_rc_n": {
+   "value": 3,
+   "fmt": "int",
+   "d": 0,
+   "text": "3",
+   "source": "call-replays with an RC"
+  },
+  "g1_rc_none": {
+   "value": 3,
+   "fmt": "int",
+   "d": 0,
+   "text": "3",
+   "source": "call-replays with no RC (no committed recall or sale)"
+  },
+  "g1_x": {
+   "value": 18060.07635414,
+   "fmt": "usd",
+   "d": 0,
+   "text": "$18,060",
+   "source": "Σ X"
+  },
+  "g1_fees": {
+   "value": 274.18979101197,
+   "fmt": "usd",
+   "d": 0,
+   "text": "$274",
+   "source": "Σ fees"
+  },
+  "g1_calls2": {
+   "value": 6,
+   "fmt": "int",
+   "d": 0,
+   "text": "6",
+   "source": "counterpart calls"
+  },
+  "g1_cost_1m": {
+   "value": 2446.460826375394,
+   "fmt": "usd",
+   "d": 0,
+   "text": "$2,446",
+   "source": "(fees + sale discount) per million dollars of the counterpart replays' debt"
+  },
+  "g1_acc": {
+   "value": 1751,
+   "fmt": "int",
+   "d": 0,
+   "text": "1,751",
+   "source": "included census accounts"
+  },
+  "g1_spec": {
+   "value": 28643162.84671851,
+   "fmt": "usd",
+   "d": 0,
+   "text": "$28.64M",
+   "source": "Σ spec closed"
+  },
+  "g1_lock": {
+   "value": -26438397.57,
+   "fmt": "usd",
+   "d": 0,
+   "text": "−$26.44M",
+   "source": "bucket monotone_lock deltaUsd"
+  },
+  "g1_sfees": {
+   "value": 1106449.8022316184,
+   "fmt": "usd",
+   "d": 0,
+   "text": "$1.11M",
+   "source": "Σ spec fees"
+  },
+  "g1_bad": {
+   "value": 307582.49237862544,
+   "fmt": "usd",
+   "d": 0,
+   "text": "$307.6K",
+   "source": "Σ spec bad debt"
+  }
+ },
+ "constants": {
+  "linear": {
+   "value": 0.06,
+   "fmt": "pct",
+   "d": 0,
+   "text": "6%",
+   "source": "spec §5 E4: the market oracle's 6%/yr linear discount leg (src/replay/paths.ts)"
+  },
+  "full_lock": {
+   "value": 0.999,
+   "fmt": "pct",
+   "d": 1,
+   "text": "99.9%",
+   "source": "spec §5 E3, data/chain/e3/anchors: the full-lock utilization threshold"
+  },
+  "rate_peak": {
+   "value": 0.14,
+   "fmt": "pct",
+   "d": 0,
+   "text": "14%",
+   "source": "Aave Core USDC / USDT rate at 100% utilization: base 0 + slope1 4% + slope2 10% (data/chain/e3/reserve_state ir_*; analysis/e3-mechanism.md C2)"
+  },
+  "slope1": {
+   "value": 0.04,
+   "fmt": "pct",
+   "d": 0,
+   "text": "4%",
+   "source": "data/chain/e3/reserve_state ir slope1"
+  },
+  "slope2": {
+   "value": 0.1,
+   "fmt": "pct",
+   "d": 0,
+   "text": "10%",
+   "source": "data/chain/e3/reserve_state ir slope2"
+  },
+  "full": {
+   "value": 1,
+   "fmt": "pct",
+   "d": 0,
+   "text": "100%",
+   "source": "100% (full utilization; the whole principal)"
+  },
+  "zero": {
+   "value": 0,
+   "fmt": "pct",
+   "d": 0,
+   "text": "0%",
+   "source": "covered debt accrues 0% under MR-CODE (Cdp._accruePosition STEP 1b)"
+  },
+  "cap90": {
+   "value": 0.9,
+   "fmt": "pct",
+   "d": 0,
+   "text": "90%",
+   "source": "src/membrane/params.ts MAX_LTV_HARD_CAP (Constants.sol:23)"
+  },
+  "m96": {
+   "value": 0.96,
+   "fmt": "pct",
+   "d": 0,
+   "text": "96%",
+   "source": "src/membrane/params.ts NO_DELAY_LTV_HARD_CAP (Constants.sol:32)"
+  },
+  "m88": {
+   "value": 0.88,
+   "fmt": "pct",
+   "d": 0,
+   "text": "88%",
+   "source": "src/replay/grid.ts CLASS_POINTS no_delay M = 0.88"
+  },
+  "b93": {
+   "value": 0.9299999999999999,
+   "fmt": "pct",
+   "d": 0,
+   "text": "93%",
+   "source": "B = 0.96 − BORROW_LTV_GAP (Constants.sol:39)"
+  },
+  "tm_fee": {
+   "value": 0.01,
+   "fmt": "pct",
+   "d": 0,
+   "text": "1%",
+   "source": "src/membrane/params.ts TM_USAGE_FEE_DEPLOY"
+  },
+  "tm_max": {
+   "value": 0.05,
+   "fmt": "pct",
+   "d": 0,
+   "text": "5%",
+   "source": "src/membrane/params.ts MAX_USAGE_FEE (also the probe haircut, B15)"
+  },
+  "lif_pct": {
+   "value": 0.02616726526423796,
+   "fmt": "pct",
+   "d": 4,
+   "text": "2.6167%",
+   "source": "src/incumbents/morphoBlue.ts liquidationIncentiveFactor(0.915) − 1"
+  },
+  "buffer_bps": {
+   "value": 500,
+   "fmt": "bpsu",
+   "d": 0,
+   "text": "500 bps",
+   "source": "src/membrane/params.ts DV_BUFFER_BPS (DeploymentVaultBase.sol:254)"
+  },
+  "usd1": {
+   "value": 1,
+   "fmt": "usd",
+   "d": 0,
+   "text": "$1",
+   "source": "AaveOracle USDtb source \"ONE USD\" (analysis/e3-mechanism.md T1)"
+  },
+  "stipend": {
+   "value": 20,
+   "fmt": "usd",
+   "d": 0,
+   "text": "$20",
+   "source": "src/membrane/params.ts STIPEND_REF_USD"
+  },
+  "looper_floor": {
+   "value": 1000,
+   "fmt": "usd",
+   "d": 0,
+   "text": "$1,000",
+   "source": "spec §11 step 3: looper debt floor"
+  },
+  "dmin": {
+   "value": 2000,
+   "fmt": "int",
+   "d": 0,
+   "text": "2,000",
+   "source": "src/membrane/params.ts LIQ_DEBT_MINIMUM_DEPLOY"
+  }
+ }
+}
