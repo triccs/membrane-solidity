@@ -2385,6 +2385,20 @@ Gas-griefing bound: at most
      the position is not yet liquidatable and there is no window to open).
   9. If `TimerStarted` (delayed mode), write the timer and short-circuit
      (return `earlyExit = true`); else clear any existing timer.
+  10. **Main-lane narrowing** (F1; LIVE-DEBT sizing, board R19 — PROPOSED
+     on `fix/le-partial-recall-sale-sizing`, awaiting owner sign-off): `tgt =
+     _getRepayQuantities(p, totalDebt − totalRepaid)`; if `tgt > 0`,
+     `repayTarget = totalRepaid + tgt`. At this point `totalRepaid` can only
+     be the Step 1.5 recall, and `currentLtv` was read AFTER it, so the
+     target is the restore-to-B amount `f(L1) × (D0 − r)` for the
+     post-recall position, plus the recall already applied. With no recall
+     this is `_getRepayQuantities(p, totalDebt)`, unchanged. At `L1 ≥ 100%`
+     the helper returns the live debt, so `repayTarget = totalDebt` as
+     before. Pre-fix the helper read the Step-1 `totalDebt` with the
+     post-recall LTV and under-sold by `r × (1 − f(L1))` (regression:
+     `test/regression/LePartialRecallSaleSizing.t.sol`). The recall-only
+     lane (STEP 2.5) still passes the PRE-recall `totalDebt`, because it
+     resets `currentLtv` to the pre-recall LTV first.
 - **State writes:** writes to `_timers`; emits a `StatsAppended` record on
   `TimerStarted` / `SavedByDelay` (pre-PROPOSAL-D1 this also appended to the
   `_stats` ring).

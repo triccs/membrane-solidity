@@ -1650,7 +1650,9 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
             // to the FULL debt, so billing on `totalRepaid` alone would charge
             // a carry borrower ~3x the fee of the identical breach without a
             // venue (refuter pass 2026-09-17).
-            (, uint256 tgt) = _getRepayQuantities(p);
+            // PRE-recall debt on purpose: `currentLtv` was just reset to the
+            // pre-recall LTV, so (totalDebt, ltvPre) is one consistent snapshot.
+            (, uint256 tgt) = _getRepayQuantities(p, p.totalDebt);
             p.repayTarget = (tgt != 0 && tgt < p.totalRepaid) ? tgt : p.totalRepaid;
             p.outcome = LiquidationOutcome.Immediate;
             return (p, false);
@@ -1755,9 +1757,19 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
         // the whole debt. Whether the position ends up FULLY liquidated (and
         // any uncovered debt becomes bad debt) is decided AFTER the cascade
         // from the collateral actually left, not from LTV here.
+        //
+        // LIVE-DEBT SIZING (board R19, 2026-10-04): Step 1.5 may already have
+        // retired `totalRepaid` of debt by venue recall, and STEP 1 above read
+        // `currentLtv` AFTER that recall. Size on the debt the cascade actually
+        // faces (`totalDebt - totalRepaid`) and add the recall back, so
+        // `repayTarget - totalRepaid` — what Steps 3-5 sell — is the
+        // restore-to-B amount for the post-recall position. Sizing on the
+        // Step-1 `totalDebt` mixed a pre-recall debt with a post-recall LTV and
+        // under-sold by `totalRepaid × (1 − f(L1))`. Only a recall can have
+        // touched `totalRepaid` here, and with none this is the old expression.
         {
-            (, uint256 tgt) = _getRepayQuantities(p);
-            if (tgt > 0) p.repayTarget = tgt;
+            (, uint256 tgt) = _getRepayQuantities(p, p.totalDebt - p.totalRepaid);
+            if (tgt > 0) p.repayTarget = p.totalRepaid + tgt;
         }
 
         return (p, false);
@@ -2658,9 +2670,14 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
     ///         - decimal_multiplication(a,b) = mulRatio(a, b, DECIMAL)
     ///         - credit_price.get_value(amt) = mulRatio(price, amt, DECIMAL)
     ///         - credit_price.get_amount(val) = mulRatio(val, DECIMAL, price)
+    /// @param  debt              the debt the target is sized against. It MUST
+    ///                           be the debt `p.currentLtv` was measured on: the
+    ///                           main lane passes the post-recall live debt
+    ///                           (`totalDebt - totalRepaid`), the recall-only
+    ///                           lane the pre-recall `totalDebt` (board R19).
     /// @return repayValue        credit-VALUE to repay (DECIMAL-scaled).
-    /// @return creditRepayAmount CDT amount to repay; clamped to (0, totalDebt].
-    function _getRepayQuantities(LiquidationPropagation memory p)
+    /// @return creditRepayAmount CDT amount to repay; clamped to (0, debt].
+    function _getRepayQuantities(LiquidationPropagation memory p, uint256 debt)
         internal
         view
         returns (uint256 repayValue, uint256 creditRepayAmount)
@@ -2668,7 +2685,7 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
         uint256 D = MembraneConstants.DECIMAL_FRACTIONAL;
 
         // loan_value = credit_price.get_value(total_debt)   (liquidations.rs:467)
-        uint256 loanValue = MembraneMath.mulRatio(p.creditPrice, p.totalDebt, D);
+        uint256 loanValue = MembraneMath.mulRatio(p.creditPrice, debt, D);
 
         if (p.currentLtv >= D) {
             // LTV >= 100% → target the FULL debt, not collateral value.
@@ -2685,7 +2702,7 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
             // Rust rs:472-473 fee semantics; `_applyFeeCap` backstops).
             // The debt-minimum floor below is a provable
             // no-op when repayValue == loanValue, so return directly.
-            return (loanValue, p.totalDebt);
+            return (loanValue, debt);
         } else {
             // Restore-to-B partial: repay enough that post-liquidation LTV
             // lands at borrow_LTV, ACCOUNTING for the collateral that leaves
@@ -2733,7 +2750,7 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
         creditRepayAmount = p.creditPrice == 0
             ? 0
             : MembraneMath.mulRatio(repayValue, D, p.creditPrice);
-        if (creditRepayAmount > p.totalDebt) creditRepayAmount = p.totalDebt;
+        if (creditRepayAmount > debt) creditRepayAmount = debt;
     }
 
     /// @notice Record one liquidation outcome.

@@ -60,6 +60,8 @@ DROPPED:  κ · 30d trailing window · T_BASE · declaredApr bounds · open fee 
 | **R16** | bucket-membership manipulation | likely moot under T2's depth-average — verify |
 | **R18** | queue shield | closed by φ (T9/T13/T16) |
 | **R17** | free-rider capture | **DEAD** (T8) — do not re-derive |
+| **R19** | LE partial recall then sale sized on stale debt (Low) | fix proposed on `fix/le-partial-recall-sale-sizing`, waits for owner sign-off |
+| **R20** | fee legs raise LTV, so a deep breach cannot be liquidated | open, found while testing R19, needs owner triage |
 
 ### Corrections I made this session (do not repeat them)
 
@@ -95,6 +97,44 @@ Cross-session board. Append only. Do not rewrite the entries of other
 sessions. The newest chapter goes at the top. Every load-bearing claim carries a `file:line` or a URL.
 
 ---
+
+## 2026-10-05 — 🟡 DEFECT R19: LE partial recall then sale is sized on stale debt (Low) — fix proposed, owner sign-off needed [R19,R20]
+
+The main lane sized the sale on the Step-1 debt with the post-recall LTV, so it under-sold by `r × (1 − f(L1))`. A fix and three N1 artifacts are on branch `fix/le-partial-recall-sale-sizing`. It is NOT merged.
+
+Origin: the 2026-10-04 "LE DEFECT (Low, CONFIRMED by static read)" entry on the owner's local board. This chapter records the results.
+
+### What was done
+
+- **Instance regression (real path, no mocked organ):** `test/regression/LePartialRecallSaleSizing.t.sol`. It drives `Cdp.liquidate` → LE Step 1.5 → the real CuratorVault/DeploymentVault recall → LiqQueue sale.
+- **Pre-fix RED, measured:**
+
+  | Case | L0 → L1 | Sale pre-fix | Restore-to-B sale | Pre-fix result |
+  |---|---|---|---|---|
+  | worked example 1 | 90% → 85% | 2,704.9 | 2,956.1 | sale-only landing 78.0%, not 77.0% |
+  | worked example 2 | 99% → 81% | 251.1 | 1,343.5 | above the 80% line after the call |
+  | pre-recall insolvent | 103.4% → 81% | **0** | 1,286.0 | sells nothing, keeper still billed |
+
+- **Fix (proposed):** `_getRepayQuantities(p, debt)` takes the debt explicitly. The main lane sets `repayTarget = totalRepaid + target(totalDebt − totalRepaid, L1)` (`contracts/LiquidationEngine.sol`, `_step2_collateralAssess`). The recall-only lane passes the pre-recall `totalDebt`, and its result is unchanged.
+- **Class detector:** `testFuzz_PartialRecall_SaleLandsAtBorrowLtv`. It checks that the sale-only landing is B, two-sided. It kills M0 (the original), M1 (no add-back, under-sale) and M2 (stale debt plus add-back, over-sale). Provenance: `mutation_campaign/le-partial-recall-sale-sizing/REPORT.md`.
+- **Post-fix suite:** `forge test --skip CuratorAprRate` gives 4687 passed, 0 failed, 4 skipped (185 suites).
+
+### Behaviour changes the owner must approve
+
+- **Fee base** grows by exactly `r × (1 − f(L1))`. It stays below the base of the same breach with no venue (`x − r·B/(1 − B) < x`). The fee rate does not change.
+- **Debt floor** now uses live debt. If live debt is `< 2 × dMin` and the restore chunk is `< dMin`, the whole post-recall remainder is sold. Pre-fix, the floor could pick `dMin ≤ r` and sell nothing.
+- With no recall in the call, the result is byte-for-byte the old expression.
+
+### I was wrong about
+
+- **I thought `--gas-limit 30000000` was safe for every run.** It is not. The test contract's own deployment runs out of gas at that limit (`constructor() OutOfGas`). Use the repo default for this suite.
+- **I expected the fixed case 1 to land under the line.** It does not. The sale lands at exactly 77.0%, but the Step-9 fee legs then take the position to 80.37%, above the 80% line. The `_getRepayQuantities` comment says fees leave the position "marginally above B … still below maxLtv". That is false when L1 is about 85% or higher on an 80% line. This led to R20.
+
+### Filed, not fixed
+
+- **R20 (open, severity not rated).** With NO venue, a keeper call on an 80%-line position at L0 = 90% or 95% reverts `LiquidationRaisedLtv` (`0xdc23909c`). The probe ran on the real fixture. Cause: Step 9 takes `(callerRate + liqFee) × repayValue` of collateral on top of the sale. When `L × (1 + f) ≥ 1`, any sale raises the LTV, and `Cdp.liquidate` STEP 6 reverts. On an 80% line with a 1% protocol fee, the bound is L ≳ 89.6%. On a 90% line it is L ≳ 94.5%. Such a position cannot be liquidated until the price recovers or the position passes 100%. A throwaway probe found this (not committed). It needs an owner ruling before any fix.
+- **O8: `test/CuratorAprRate.t.sol` breaks the build on master `32056e97`.** It calls a 3-argument `CuratorRegistry.initialize` and the removed `setAum`. It is the intentionally-RED CS-3 v2 target file (`d76438a0`), but it fails to COMPILE, so a plain `forge test` cannot run.
+- **Pre-existing unguarded-mutator hook flag:** `Collateral.pokeLtv(bytes32)` (`contracts/Collateral.sol:608`) is not classified in `scripts/unguarded-mutators.json`. This change did not touch it.
 
 ## 2026-10-02 — 🟡 OPEN TASK Q1: remove quadratic voting from all voting areas
 
