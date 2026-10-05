@@ -251,7 +251,7 @@ no-delay position can never obtain a delay.
 | Fact | Evidence |
 | --- | --- |
 | Recall runs only inside a permissionless `Cdp.liquidate` call that passes the CDP gate L > M | `Cdp.sol:2256,2330-2346`; engine is Cdp-only (`LiquidationEngine.sol:1040-1072`) |
-| It asks for **up to the full debt**, not the restore target: per venue `min(retrievable, D − already repaid)` | `LiquidationEngine.sol:1314-1320,1451-1454`; test `test/Stream4/VenueRecall_InstantLane.t.sol:286` |
+| It asks for **up to the full debt**, not the restore target: per venue `min(retrievable, D − already repaid)`. The restore target exists on master (`_getRepayQuantities`: current LTV down to B), but Step 2 computes it **after** Step 1.5, so recall never sees it. Owner direction (2026-10-05): ask only for that amount (OQ-18) | `LiquidationEngine.sol:1314-1320,1451-1454,1748-1761,2700-2737`; test `test/Stream4/VenueRecall_InstantLane.t.sol:286` |
 | Venue order is the position's `deployedTo[]` (≤ 3); per venue the view gets 150k gas and the call 500k | `LiquidationEngine.sol:410-412,1412,1430,1458`; `Cdp.sol:207` |
 | The engine applies its own CDT **balance delta**, never the venue's return value | `LiquidationEngine.sol:1474-1513`; `test/Stream4/VenueRecall_BalanceDelta.t.sol` |
 | Cure: if post-recall L′ ≤ M, the recall commits, any timer is cleared, nothing else is seized, and the keeper is paid from collateral | recall-only lane, `LiquidationEngine.sol:1603-1657`; `test/regression/StableRecallCureKeeperPaid.t.sol` |
@@ -1134,7 +1134,9 @@ recall.
   code pulls up to the whole debt at the first call. That is the extreme front-load, and it closes the carry
   (§14). Run the draft's comparison as labeled counterfactuals: `policy_scenario = recall_to_cure` (recall
   sized to R_cure; the rest of P stays deployed) and `recall_to_B` (sized to D − B·C), each against
-  `baseline`. Never publish either as Membrane behaviour. A winner is a rung-7 candidate.
+  `baseline`. `recall_to_B` is the owner's direction of 2026-10-05 (OQ-18): run it on every event and class,
+  and report it beside `baseline` in every headline. Never publish either as today's Membrane behaviour; say
+  "owner direction, not built". `recall_to_cure` stays a counterfactual.
 - **Incumbent legs:** add a per-minute borrow-rate path (from `venue_state`) so SALR counts rate spikes. Pull
   each benchmark market's LLTV or e-mode LT at the event block. Liquidations:
   - real positions on the real path: the observed `Liquidate` / `LiquidationCall` logs for that position
@@ -1440,7 +1442,7 @@ When stuck, ask:
 
 Grounding answered two draft questions in code, and the owner answered parts of six more on 2026-10-04. The
 owner's upload of the raw E1 pull answered OQ-14 (i), and the release 0.2.0 chain pulls answered two of MQ-7's
-four parts. Seventeen owner questions (OQ-1…OQ-17) and ten modeling questions (MQ-2…MQ-11) stay open in whole or
+four parts. Eighteen owner questions (OQ-1…OQ-18) and ten modeling questions (MQ-2…MQ-11) stay open in whole or
 part. Each has a scenario to run meanwhile, so none blocks running P0. MQ-2 needs a call before G1: the draft
 required its modeling choices decided before the first article ships. Owner-policy items should also be filed on
 the board (`AGENT_BOARD.md`, via the `agent-board` skill), not in `specs/OPEN_QUESTIONS.md`.
@@ -1475,6 +1477,7 @@ the board (`AGENT_BOARD.md`, via the `agent-board` skill), not in `specs/OPEN_QU
 | **OQ-15** | **The restore target at high M.** Owner (2026-10-04), verbatim: "I dont understand this but it sounds wrong, like something we need to fix. Likely related to #2?" Direction only. Beyond the 3pp ruling of 2026-08-12 (B14) and the owner target "96% max / 93% borrow LTV for stable carry" (`Constants.sol:31`; also recorded under the 2026-09-17 owner ruling at `DeployFullSystem.s.sol:266-268`), the owner has not ruled on the restore target. On #2: only partly related (§0 item 3). The 3pp gap (owner-ruled 2026-08-12 on ETH/BTC data at a 90% ceiling, B14) costs a sale of `C·(L − B)/(1 − B)`: 45.7% of C at M = 96% against 21.3% at 88% (breach at M + 0.2pp, E = 0), and fees leave a 96% position at 94.4–95.6%, not 93% (B13). Options: **F1** split by class — no-delay sells only to M (sized with fees), delayed keeps B; **F2** gap = min(3pp, (1 − M)/4); **F3** recall first, then sell the rest to M in every class; **F4** limit borrowing at B (OQ-16). The analysis advises against: F5, size with fees to land at B (59–80% of C at 96%); F6, cure at B. The analysis recommends F1 + F4. F1 keeps the 3pp restore where it was measured and cuts what the 96% class pays by 2–5×. But it leaves the position exactly at M, so the next price tick or accrual triggers another liquidation (another keeper call and fee, at least a 2,000 CDT chunk). The 96% class therefore gives up the churn reduction the gap was ruled for (3.4× fewer liquidations, measured on ETH/BTC data), and recall plus F4's borrow limit at B must carry the buffer instead. Merging `fix/caller-fee-euler-exact-from-max-ltv` as it stands (commit 11, `GAS_DECISIONS.md:85`) moves 96/93 toward F5 | `policy_scenario = restore_to_M_nodelay` (F1) and `restore_gap_scaled` (F2) beside `baseline`; never published as Membrane behaviour |
 | **OQ-16** | B limits no borrowing on master: `increaseDebt` and `withdraw` check D/C ≤ M (`Cdp.sol:2008,1852`). A borrower can open at 96% and be liquidated, with no window, on the next accrual tick. Commit `fc92ed4f` (2026-09-19) records this as "FILED, NOT FIXED". Limit borrowing at B (Rust parity), or keep M? Release 0.2.0: 153,102 of 811,476 feasible E4 and E3 Membrane replays start with L₀ > B, feasible only because of this (`research/recall-dataset/data/RESULTS.md`, "In short") | `policy_scenario = borrow_limit_at_B`; flag rows with L₀ > B |
 | **OQ-17** | The return leg for a non-USDC deployed asset. Owner (2026-10-04), verbatim: "There is only no DEX leg when the deployed asset is USDC and we can swap back only thru the Transmuter." The canonical spec says "No DEX swaps in this path, ever" (`specs/AUTONOMOUS_COLLATERAL.md:839`), and no design or branch holds a DEX leg. The DV factory accepts only USDC or CDT (B3), and on Carry a canonical `CuratorVault` must hold the Transmuter's paired asset (`CuratorVaultFactory.sol:329-352` @ `236cdf97`). Is the intent a DEX leg (then §11.8.3 and both gates change, with a `specs/CAPITAL_LOSS_SURFACE.md` row first), or USDC-only deployment? | `return_leg = dex_nonusdc` as a labeled counterfactual only |
+| **OQ-18** | **Recall ask sizing.** Owner (2026-10-05), verbatim: "The engine needs to only ask for what needs to be liquidated, not full debt." and "I should ask for the liquidation amount which is current LTV down to borrowable LTV. Is the liquidation amount not calculated like that in master?" Answer: master does compute that amount, `_getRepayQuantities` (current LTV L down to B = `avgMaxBorrowLtv`: repay D(L−B)/(L(1−B)), with the gas-indexed 2,000 CDT floor; `LiquidationEngine.sol:2700-2737`). But Step 1.5 recall runs before Step 2 computes it: `repayTarget` is defaulted to the full debt (`:1314-1320`), recall sends `min(retrievable, repayTarget − totalRepaid)` per venue (`:1451-1454`), and Step 2 narrows the target only afterwards (`:1748-1761`). Recall-funded, the same "L down to B" is a smaller debt amount: a sale removes collateral as it repays, hence the 1/(1−B) factor; recall leaves C in place, so landing at B needs D − B·C = D(L−B)/L (about 1/14 of the sale amount at B = 93%). Any shortfall the venues cannot deliver is then sold by the existing Step 2 rule on the post-recall state. Open: (a) whether the ask adds the call's fees so the position lands at B after fees (master's sale target ignores fees and lands marginally above B, `:2700-2702`); (b) whether the dMin floor applies to the ask; (c) the recall-only cure lane (L′ ≤ M) and the delayed classes keep their current rules. Not built; a contract task is queued that first checks other branches for this change | `recall_to_B` beside `baseline` on every event and class (§8.2); `recall_to_cure` as the lower bound |
 
 ### 13.3 Modeling
 
@@ -1538,7 +1541,8 @@ Every public line follows these:
 - **Say what a partial recall does.** On today's code a mid-window partial recall is rolled back. Describe a
   committed partial recall only as an owner-proposed change that is not built (OQ-2).
 - **Say that recall closes the loop.** Recall pulls up to the whole debt at breach, so a cured position is
-  de-levered, not restored.
+  de-levered, not restored. The owner's direction (2026-10-05, OQ-18) is to ask only down to B; describe that
+  only as a planned change that is not built, and quote it from `recall_to_B` rows.
 - **Name the venue chain:** the `CuratorVault`, then the external venue under it.
 
 ---
@@ -1683,6 +1687,7 @@ session's egress proxy blocked news sites).
 | A59 | OQ-14 (i) "share the raw pull"; §11 Material with h unknown; the 90-day calm window; the USD-yielding list | (i) answered: committed at `research/recall-dataset/inputs/oct10/`; `incomplete` when the signs differ; MQ-10; MQ-11 | `research/recall-dataset/inputs/oct10/PROVENANCE.md`; `research/recall-dataset/data/RESULTS.md` |
 | A60 | §8.1 "Raw E1 pull … owner to supply"; §8.2 gate 1 at `tier = raw` not run; §15 E1 "built from a raw pull that is not committed" | Supplied and committed. The census re-run on it reproduces `evidence.json` byte for byte. Its mainnet rows match the E1 chain pull row for row (Aave 902/902, Morpho 247/247 in EV-1, rounds 343/343), and every field is equal or differs by a named, row-checked rule, 0 unexplained (Aave 808/902 rows equal in every field, 94 differ by the owner's pre-position netting, its `intra_block_seq` definition or float formatting; rounds 340/343). Gate 1 at `tier = raw` passes 2,350/2,350 (commit `73f3bd1e`, after release 0.2.0; in `hypotheses` from release 0.2.1) | `research/recall-dataset/data/calibration/gate1-raw-summary.md`; `research/recall-dataset/data/calibration/oct10-crosscheck.json` |
 | A61 | §11 step 5 "did any USD collateral breach during the lock?"; OQ-2, OQ-16 and MQ-3 without data | Answered with release 0.2.0 rows: no E3 loop's HF, modeled under Aave pricing, fell below 1 (and no `LiquidationCall` hit one), and 10 Membrane runs call on the P0 oracle, all cured; no E4 mid-window call; 153,102 of 811,476 feasible replays start with L₀ > B; incumbent parameters pulled for E1, E3, E4 | `research/recall-dataset/data/RESULTS.md`; `research/recall-dataset/data/chain/*/` |
+| A62 | §3.2 "asks for up to the full debt"; §8.2 recall sizing as counterfactuals only | Owner direction (2026-10-05): ask only down to B (OQ-18); `recall_to_B` becomes a first-class scenario beside `baseline` | `LiquidationEngine.sol:1314-1320,1451-1454,1748-1761,2700-2737` |
 
 ---
 
