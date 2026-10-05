@@ -139,7 +139,7 @@ contract RegisterGhostsTest is Test {
         (bool settled,) = wl.settleDailyWager(p);
         assertTrue(settled, "head-to-head vs the imported ghost settled");
         Vm.Log[] memory logs = vm.getRecordedLogs();
-        bytes32 sig = keccak256("DailyWagerSettled(address,uint32,uint32,uint256,bool,uint256,uint32,bool)");
+        bytes32 sig = keccak256("DailyWagerSettled(address,uint32,uint32,uint256,bool,uint256,uint32,bool,uint256)");
         bool raced;
         for (uint256 i; i < logs.length; i++) {
             if (logs[i].emitter == address(wl) && logs[i].topics[0] == sig) raced = true;

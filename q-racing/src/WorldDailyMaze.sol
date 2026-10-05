@@ -29,6 +29,12 @@ import {WorldFamilyGen} from "./WorldFamilyGen.sol";
 ///         a bad spec can never brick a world's daily. The tests measure the
 ///         valid-roll rate per shipped family.
 ///
+///         KEYED DRAW (owner ruling 2026-10-04). `draw(spec, k)` is the same
+///         candidate search with seeds drawSeed(k, attempt), UNSTORED (every
+///         call registers a fresh track): WorldLoops draws the daily ghost
+///         WAGER's track at settle from the settle key, so it is unknown at
+///         commit (research/wager-house-edge.md §7).
+///
 ///         AUTH. Only owner-approved ROLLERS (WorldLoops, CommunityLoops) may
 ///         roll: storage is namespaced by the roller, and the roller supplies
 ///         the world's registered spec. Players roll permissionlessly THROUGH a
@@ -99,15 +105,51 @@ contract WorldDailyMaze {
         if (v == FAILED) return (false, 0);
         if (v != 0) return (true, v - 1);
 
-        DailyMazeSpec memory s = spec;
-        bytes memory best;
-        uint8 bw;
-        uint8 bh;
-        uint256 bestAlias = 101;
-        uint8 bestAttempt;
+        (bool found, bytes memory best, uint8 bw, uint8 bh, uint256 bestAlias, uint8 bestAttempt) =
+            _search(spec, bytes32(0), space, worldId, d);
+        if (!found) {
+            rolled[msg.sender][worldId][d] = FAILED;
+            emit WorldDailyFailed(msg.sender, worldId, d);
+            return (false, 0);
+        }
+        trackId = tracks.addTrack(bw, bh, best);
+        rolled[msg.sender][worldId][d] = trackId + 1;
+        aliasOf[msg.sender][worldId][d] = uint8(bestAlias);
+        emit WorldDailyRolled(msg.sender, worldId, d, trackId, uint8(bestAlias), bestAttempt);
+        return (true, trackId);
+    }
+
+    /// The candidate seed of a KEYED draw (draw): attempt `attempt` of key `k`.
+    function drawSeed(bytes32 k, uint256 attempt) public pure returns (uint32) {
+        return uint32(uint256(keccak256(abi.encodePacked("maze-runners-wager-draw", k, attempt))));
+    }
+
+    /// A FRESH, UNSTORED draw in `spec`'s style keyed by `k` (owner ruling
+    /// 2026-10-04: the daily ghost wager's track is drawn at settle from the
+    /// settle seed, so it is unknown at commit — WorldLoops.settleDailyWager).
+    /// The roll's candidate rule exactly (placed + solvable by addTrack's BFS;
+    /// a family keeps its first valid candidate, a maze the lowest-aliasing
+    /// one, stopping at <= MAX_ALIAS_PCT), with candidate seeds drawSeed(k, a)
+    /// instead of (world, day). ok == false: no valid candidate (the caller
+    /// falls back). Rollers only; every call registers a new track.
+    function draw(DailyMazeSpec calldata spec, bytes32 k) external returns (bool ok, uint256 trackId) {
+        if (!rollers[msg.sender]) revert NotRoller();
+        (bool found, bytes memory best, uint8 bw, uint8 bh,,) = _search(spec, k, 0, 0, 0);
+        if (!found) return (false, 0);
+        return (true, tracks.addTrack(bw, bh, best));
+    }
+
+    /// The candidate search shared by roll (k == 0: seeds previewSeed(space,
+    /// worldId, d, a)) and draw (seeds drawSeed(k, a)).
+    function _search(DailyMazeSpec memory s, bytes32 k, uint8 space, uint32 worldId, uint32 d)
+        internal
+        pure
+        returns (bool found, bytes memory best, uint8 bw, uint8 bh, uint256 bestAlias, uint8 bestAttempt)
+    {
+        bestAlias = 101;
         uint8 fam = DailyMazeLib.familyOf(s);
         for (uint256 a; a < MAX_ROLL_ATTEMPTS; a++) {
-            uint32 seed = previewSeed(space, worldId, d, a);
+            uint32 seed = k == bytes32(0) ? previewSeed(space, worldId, d, a) : drawSeed(k, a);
             (bytes memory cand, uint8 w, uint8 h, bool placed) =
                 fam != 0 ? WorldFamilyGen.generate(fam, seed) : WorldMazeGen.generate(s, seed);
             if (!placed) continue;
@@ -125,15 +167,6 @@ contract WorldDailyMaze {
             // stride idiom) and was measured as drawn (dailies-difficulty §5).
             if (al <= MAX_ALIAS_PCT || fam != 0) break;
         }
-        if (bestAlias == 101) {
-            rolled[msg.sender][worldId][d] = FAILED;
-            emit WorldDailyFailed(msg.sender, worldId, d);
-            return (false, 0);
-        }
-        trackId = tracks.addTrack(bw, bh, best);
-        rolled[msg.sender][worldId][d] = trackId + 1;
-        aliasOf[msg.sender][worldId][d] = uint8(bestAlias);
-        emit WorldDailyRolled(msg.sender, worldId, d, trackId, uint8(bestAlias), bestAttempt);
-        return (true, trackId);
+        found = bestAlias != 101;
     }
 }

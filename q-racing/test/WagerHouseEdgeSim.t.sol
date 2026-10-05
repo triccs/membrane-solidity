@@ -4,17 +4,19 @@ pragma solidity ^0.8.26;
 // GHOST-WAGER HOUSE EDGE — research harness (sims profile), not a regression
 // test. research/wager-house-edge.md.
 //
-// Both BYTES ghost wagers (src/WorldLoops.sol) are double-or-nothing: the
+// The BYTES daily ghost wager (src/WorldLoops.sol; the only ghost wager since
+// the trial-track wager was retired 2026-10-04) is double-or-nothing: the
 // stake S (1..dailyReward) is burned at commit, a WIN mints 2S, a LOSS mints
 // nothing, so net BYTES per wager = S x (1 - 2p) and the house wins iff the
-// bettors' win rate p < 50%.
+// bettors' win rate p < 50%. Its race track is DRAWN AT SETTLE from the
+// settle key (research/wager-house-edge.md §7).
 //
 //   test_gate_rational_certified_bettors_burn — the owner's acceptance (A1),
 //     re-runnable on any ghost set: reads the measured win counts
 //     (script/data/wager-rates.json, scripts/wager-rates.js on the byte-exact
 //     twin) and fails if the rates are STALE (measured against other ghosts
 //     than script/data/daily-ghosts.json holds) or if any world's certified
-//     bettors win >= 50% of either wager (that ghost must be re-picked).
+//     bettors win >= 50% (that ghost must be re-picked).
 //     Re-run after a ghost re-pick:
 //       node scripts/wager-rates.js <w> held   (each world)
 //       python3 scripts/wager-house-edge.py --merge 'cache/wager-rates-w*-*.json'
@@ -23,12 +25,13 @@ pragma solidity ^0.8.26;
 //   test_twin_parity_on_chain — instrument check I2: every fixture wager
 //     (test/fixtures/wager-parity.json: population bettor brains, held-out days,
 //     pinned target hashes) replayed through the REAL WorldLoops commit / settle
-//     gives the twin's outcome, and the BYTES flow is exactly double-or-nothing.
+//     gives the twin's outcome ON THE TWIN'S SETTLE-DRAWN TRACK (tile for
+//     tile), and the BYTES flow is exactly double-or-nothing.
 //
 // Stack: the campaign worlds exactly as RegisterWorlds builds them
 // (WorldBuilder.build + ContentBuilder.buildFarm + DailySpecs.registerAll), the
-// shipped ghosts imported by GhostImport (daily ghost of W1-W6, trial-track
-// wager ghost of the racing worlds W1-W4). Bettor buds are pinned through a
+// shipped ghosts imported by GhostImport (the daily ghost of W1-W6). Bettor
+// buds are pinned through a
 // thin IWorldCampaignView shim (budInfo -> a test-written carId; worldInfo /
 // worldMode forwarded to the real WorldCampaign), because the fixture brains
 // are population buds of every world, not buds raised in this test.
@@ -125,7 +128,6 @@ contract WagerHouseEdgeSimTest is Test {
             if (!g.present) continue;
             uint256 carId = GhostImport.carIdOf(GhostImport.GHOST_CAR_BASE_DEFAULT, i);
             GhostImport.importGhost(engine, wl, W[i - 1], carId, g, uint32(uint256(keccak256(abi.encodePacked("DG", i)))));
-            if (i <= 4) wl.registerWorldGhost(W[i - 1], carId, true); // racing worlds: the trial-track wager ghost
         }
     }
 
@@ -145,9 +147,6 @@ contract WagerHouseEdgeSimTest is Test {
                 string.concat("STALE rates for ", w, ": re-run scripts/wager-rates.js on the current ghosts")
             );
             fails += _check(w, "daily", vm.parseJsonUintArray(rates, string.concat(base, ".daily")));
-            if (vm.keyExistsJson(rates, string.concat(base, ".trial"))) {
-                fails += _check(w, "trial", vm.parseJsonUintArray(rates, string.concat(base, ".trial")));
-            }
         }
         assertEq(fails, 0, "a world's certified bettors win >= 50%: the house loses there, re-pick that ghost");
     }
@@ -175,6 +174,7 @@ contract WagerHouseEdgeSimTest is Test {
         uint256 minted;
         uint256 supply0 = bytesTok.totalSupply();
         uint256 seeded;
+        uint256 tracksEq;
         for (uint256 wi; wi < nWorlds; wi++) {
             string memory wp = string.concat(".worlds[", vm.toString(wi), "]");
             uint32 world = uint32(vm.parseJsonUint(fx, string.concat(wp, ".world")));
@@ -192,39 +192,41 @@ contract WagerHouseEdgeSimTest is Test {
                 uint256[] memory words = new uint256[](raw.length);
                 for (uint256 k; k < raw.length; k++) words[k] = vm.parseUint(raw[k]);
                 engine.setNNBrainWeights(car, words);
-                for (uint256 kind; kind < 2; kind++) {
-                    string memory lp = string.concat(bp, kind == 0 ? ".daily" : ".trial");
-                    uint256 nl = _len(fx, lp);
-                    for (uint256 j; j < nl; j++) {
-                        string memory ep = string.concat(lp, "[", vm.toString(j), "]");
-                        uint256 stake = 1 + (j * 13 + bi * 7) % REWARD; // stakes across 1..R
-                        // one wallet per wager (a wallet has one attempt per world per day), all on the bettor's brain
-                        address player = vm.parseJsonAddress(fx, string.concat(ep, ".player"));
-                        shim.setCar(player, world, car);
-                        bytesTok.mint(player, stake);
-                        seeded += stake;
-                        bool won = _wager(
-                            kind == 1,
-                            player,
-                            world,
-                            uint32(vm.parseJsonUint(fx, string.concat(ep, ".day"))),
-                            vm.parseJsonBytes32(fx, string.concat(ep, ".hash")),
-                            stake
-                        );
-                        bool want = vm.parseJsonBool(fx, string.concat(ep, ".won"));
-                        n++;
-                        if (won == want) match_++;
-                        else _explain(world, bi, j, kind == 1);
-                        burned += stake;
-                        if (won) {
-                            wins++;
-                            minted += 2 * stake;
-                        }
+                string memory lp = string.concat(bp, ".daily");
+                uint256 nl = _len(fx, lp);
+                for (uint256 j; j < nl; j++) {
+                    string memory ep = string.concat(lp, "[", vm.toString(j), "]");
+                    uint256 stake = 1 + (j * 13 + bi * 7) % REWARD; // stakes across 1..R
+                    // one wallet per wager (a wallet has one attempt per world per day), all on the bettor's brain
+                    address player = vm.parseJsonAddress(fx, string.concat(ep, ".player"));
+                    shim.setCar(player, world, car);
+                    bytesTok.mint(player, stake);
+                    seeded += stake;
+                    bool won = _wager(
+                        player,
+                        world,
+                        uint32(vm.parseJsonUint(fx, string.concat(ep, ".day"))),
+                        vm.parseJsonBytes32(fx, string.concat(ep, ".hash")),
+                        stake
+                    );
+                    // the settle-drawn track == the twin's draw, tile for tile
+                    (,,, bytes memory tiles,,) = tm.getTrack(_lastTrack);
+                    if (keccak256(tiles) == keccak256(vm.parseJsonBytes(fx, string.concat(ep, ".tiles")))) tracksEq++;
+                    bool want = vm.parseJsonBool(fx, string.concat(ep, ".won"));
+                    n++;
+                    if (won == want) match_++;
+                    else _explain(world, bi, j);
+                    burned += stake;
+                    if (won) {
+                        wins++;
+                        minted += 2 * stake;
                     }
                 }
             }
         }
         console.log("parity: wagers / twin-matching / wins", n, match_, wins);
+        console.log("settle-drawn tracks equal to the twin's draw", tracksEq, n);
+        assertEq(tracksEq, n, "every settle-drawn track == the twin's WorldDailyMaze.draw");
         assertEq(match_, n, "every on-chain wager outcome == the twin's");
         assertEq(bytesTok.totalSupply() + burned, supply0 + seeded + minted, "double-or-nothing flow reconciles with supply");
         assertEq(wl.wagerBurnedTotal(), burned);
@@ -234,8 +236,8 @@ contract WagerHouseEdgeSimTest is Test {
 
     /// A mismatch: the settle seed, the raced track's tile hash and the last
     /// race (rank, finished, steps) so the twin can be diffed.
-    function _explain(uint32 world, uint256 bi, uint256 j, bool trial) internal view {
-        console.log(trial ? "MISMATCH trial world / bettor / entry" : "MISMATCH daily world / bettor / entry", world, bi, j);
+    function _explain(uint32 world, uint256 bi, uint256 j) internal view {
+        console.log("MISMATCH daily world / bettor / entry", world, bi, j);
         console.log("  seed", _lastSeed);
         (uint8 w, uint8 h,, bytes memory tiles,,) = tm.getTrack(_lastTrack);
         console.log("  track id / w*h / tiles hash", _lastTrack, uint256(w) * 256 + h, uint256(keccak256(tiles)));
@@ -252,29 +254,27 @@ contract WagerHouseEdgeSimTest is Test {
     }
 
     /// Commit at `day` (the bettor's fresh attempt), pin blockhash(target) = h,
-    /// settle. Returns the outcome and checks the payout (2 x stake / 0).
-    function _wager(bool trial, address player, uint32 world, uint32 day, bytes32 h, uint256 stake)
-        internal
-        returns (bool won)
-    {
+    /// settle. Returns the outcome and checks the payout (2 x stake / 0); the
+    /// settle's seed and drawn track are kept for the parity diff.
+    function _wager(address player, uint32 world, uint32 day, bytes32 h, uint256 stake) internal returns (bool won) {
         vm.warp(uint256(day) * 1 days + 3_600);
         uint256 bal = bytesTok.balanceOf(player);
         vm.prank(player);
-        if (trial) wl.challengeWorldGhost(world, 0, stake);
-        else wl.commitDailyWager(world, 0, stake);
-        (,,, uint64 tb,,,,, uint256 track) = trial ? wl.ghostCommits(player) : wl.dailyWagers(player);
+        wl.commitDailyWager(world, 0, stake);
+        (,,, uint64 tb,,,,,) = wl.dailyWagers(player);
         vm.roll(uint256(tb) + 1);
         vm.setBlockhash(tb, h);
         vm.recordLogs();
-        (, won) = trial ? wl.settleWorldGhost(player) : wl.settleDailyWager(player);
+        (, won) = wl.settleDailyWager(player);
         Vm.Log[] memory logs = vm.getRecordedLogs();
         for (uint256 i; i < logs.length; i++) {
-            if (logs[i].emitter == address(wl) && logs[i].topics.length == 3) {
-                (,,,, uint32 seed,) = abi.decode(logs[i].data, (uint32, uint256, bool, uint256, uint32, bool));
+            if (logs[i].emitter == address(wl) && logs[i].topics[0] == WorldLoops.DailyWagerSettled.selector) {
+                (,,,, uint32 seed,, uint256 track) =
+                    abi.decode(logs[i].data, (uint32, uint256, bool, uint256, uint32, bool, uint256));
                 _lastSeed = seed;
+                _lastTrack = track;
             }
         }
-        _lastTrack = track;
         assertEq(bytesTok.balanceOf(player), won ? bal + stake : bal - stake, "double-or-nothing payout");
         vm.roll(uint256(tb) + 2); // never re-read block.number across vm.roll (via_ir)
     }

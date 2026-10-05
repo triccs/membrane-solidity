@@ -170,11 +170,10 @@ function runScenario(file) {
 
 /// World daily mazes (dailies v2): WorldMazeGen.generate + ClassMaze.analyze +
 /// WorldDailyMaze.previewSeed, candidate by candidate (world-maze.wmaze).
-function checkWorldMaze() {
-  const f = path.join(OUT, 'world-maze.wmaze');
-  if (!fs.existsSync(f)) { console.log('world maze: no dump (skipped)'); return 0; }
+/// The DailySpecs presets, in test/DemoParity.t.sol WorldMazeParityTest._spec order.
+function MAZE_SPECS() {
   const WM = ENGINE.worldMaze;
-  const specs = [
+  return [
     { w: 11, h: 11, openPct: 40, goo: 3, boosts: 2 },
     { w: 13, h: 13, openPct: 35, goo: 4, gooOffLine: true, boosts: 4 },
     { w: 11, h: 11, openPct: 30, goo: 2, boosts: 1, hurdles: 2 },
@@ -185,6 +184,13 @@ function checkWorldMaze() {
     { w: 1, h: 1 }, { w: 1, h: 2 }, { w: 1, h: 3, maxTicks: 40 }, { w: 1, h: 4, maxTicks: 40 },
     { w: 1, h: 5, maxTicks: 60 }, { w: 1, h: 6, maxTicks: 30 },
   ].map(o => WM.specObj(WM.specTuple(o)));
+}
+
+function checkWorldMaze() {
+  const f = path.join(OUT, 'world-maze.wmaze');
+  if (!fs.existsSync(f)) { console.log('world maze: no dump (skipped)'); return 0; }
+  const WM = ENGINE.worldMaze;
+  const specs = MAZE_SPECS();
   const lines = fs.readFileSync(f, 'utf8').split('\n').filter(Boolean);
   let bad = 0, okN = 0;
   for (const ln of lines) {
@@ -197,6 +203,25 @@ function checkWorldMaze() {
     else if (r.ok) okN++;
   }
   console.log(bad ? `world maze: ${bad}/${lines.length} candidates FAILED` : `world maze: ${lines.length} candidates byte-exact (${okN} placed)`);
+  return bad;
+}
+
+/// The daily ghost wager's SETTLE-TIME draw (WorldDailyMaze.draw, owner ruling
+/// 2026-10-04): per preset and key, the kept candidate (wager-draw.wmaze).
+function checkWagerDraw() {
+  const f = path.join(OUT, 'wager-draw.wmaze');
+  if (!fs.existsSync(f)) { console.log('wager draw: no dump (skipped)'); return 0; }
+  const WM = ENGINE.worldMaze, specs = MAZE_SPECS();
+  const lines = fs.readFileSync(f, 'utf8').split('\n').filter(Boolean);
+  let bad = 0, okN = 0;
+  for (const ln of lines) {
+    const r = JSON.parse(ln);
+    const g = WM.draw(specs[r.preset], BigInt(r.key));
+    const same = g.ok === r.ok && (!r.ok || (g.w === r.w && g.h === r.h && hex(g.tiles) === r.tiles));
+    if (!same) { if (bad++ < 3) console.log(`FAIL wager draw preset ${r.preset} key ${r.key}: ok ${g.ok}/${r.ok}`); }
+    else if (r.ok) okN++;
+  }
+  console.log(bad ? `wager draw: ${bad}/${lines.length} draws FAILED` : `wager draw: ${lines.length} draws byte-exact (${okN} drawn)`);
   return bad;
 }
 
@@ -219,7 +244,7 @@ function main() {
     else { bad++; console.log(`FAIL ${name} op #${r.at} (${r.op}): ${r.what}\n     ${feat}`); }
   }
   console.log(bad ? `\n${bad}/${files.length} scenario(s) FAILED` : `\nall ${files.length} scenarios byte-exact`);
-  const mazeBad = !want.length ? checkWorldMaze() : 0;
+  const mazeBad = !want.length ? checkWorldMaze() + checkWagerDraw() : 0;
   process.exit(bad || mazeBad ? 1 : 0);
 }
 main();

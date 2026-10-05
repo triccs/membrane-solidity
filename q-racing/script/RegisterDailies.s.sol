@@ -2,20 +2,19 @@
 pragma solidity ^0.8.26;
 
 /*//////////////////////////////////////////////////////////////////////////
-    CAMPAIGN DAILIES GO-LIVE — mazes, daily ghosts, rewards, wager ghosts
+    CAMPAIGN DAILIES GO-LIVE — mazes, daily ghosts, rewards (= the daily wager)
 
     Runs AFTER RegisterWorlds.s.sol (W1-W6 live) and RegisterStarters.s.sol.
     Supersedes running RegisterGhosts.s.sol separately (that script stays as
     the ghost-only re-import). The core is script/DailiesSetup.sol (see its
-    header for the four steps per world); test/RegisterDailies.t.sol runs the
+    header for the steps per world); test/RegisterDailies.t.sol runs the
     same core after the real deploy and then claims a solo daily and settles
-    both ghost wagers on the real contracts.
+    the daily ghost wager (the only ghost wager) on the real contracts.
 
     ENV:
         ENGINE=<QRaceEngine>  WORLD_LOOPS=<WorldLoops>      (required)
         WORLD_IDS="1,2,3,4,5,6"        campaign worldIds of W1..W6 (RegisterWorlds' order)
         DAILY_REWARDS="40,40,40,40,40,40"  BYTES per achieved daily per world (= max wager stake)
-        TRIAL_WAGERS=true              register the trial-track wager ghost on W1-W4
         GHOST_CAR_BASE=<uint>          daily-ghost carId base (default 0x6D6C0000)
 
     RUN (anvil / local):
@@ -54,7 +53,6 @@ contract RegisterDailies is Script {
         for (uint256 i; i < 6; i++) worlds[i] = uint32(ids[i]);
         DailiesSetup.Plan memory p = DailiesSetup.defaultPlan(worlds);
         p.rewards = _six(vm.envOr("DAILY_REWARDS", string("40,40,40,40,40,40")), "DAILY_REWARDS");
-        p.trialWagers = vm.envOr("TRIAL_WAGERS", true);
         p.ghostBase = vm.envOr("GHOST_CAR_BASE", GhostImport.GHOST_CAR_BASE_DEFAULT);
         string memory json = vm.readFile(GhostImport.DATA_PATH);
 
@@ -68,7 +66,6 @@ contract RegisterDailies is Script {
             console.log("  W", i + 1, "world", worlds[i]);
             console.log("     reward / max stake (BYTES)", p.rewards[i]);
             console.log("     daily ghost carId (0 = solo only)", r.ghostIds[i]);
-            console.log("     trial-track wager ghost", r.trialWager[i] ? "registered" : "none (mode world or off)");
         }
     }
 

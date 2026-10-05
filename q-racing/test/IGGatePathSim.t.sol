@@ -45,6 +45,7 @@ import {InvertedGhost, IIGRegistry, IIGPublisher, IIGTracks, IIGPetNFT, IIGBuds}
 import {FamilyTracks} from "../src/FamilyTracks.sol";
 import {FlowTracks} from "../script/FlowTracks.sol";
 import {IGMiniTrial} from "./IGMiniTrial.sol";
+import {CurriculumGate, ICurriculumArm} from "../src/CurriculumGate.sol";
 
 contract IGGatePathSim is Test {
     TrackManager tm;
@@ -93,6 +94,7 @@ contract IGGatePathSim is Test {
             true
         );
         cc.setInvertedGhost(IInvertedGhostHook(address(ig)));
+        reg.setCurriculumArm(ICurriculumArm(address(cc)));
         engine.setCaller(address(cc), true);
         engine.setCaller(address(ig), true);
         engine.setCaller(address(this), true); // founder brains + Genesis starters
@@ -121,12 +123,10 @@ contract IGGatePathSim is Test {
             fam.buildPool(1, kinds[i]);
             fams[i] = uint16(256) | kinds[i];
         }
+        CurriculumGate memory g = CurriculumGate(6, 8, 0, 4, 15_000, 3_125);
         vm.prank(alice);
-        entry = reg.registerEntryWorld(open, rungs, "W1 lessons, gated");
+        entry = reg.registerEntryWorld(open, rungs, "W1 lessons, gated", fams, g); // armed in this tx
         ig.enroll(entry);
-        CommunityCampaign.Gate memory g = CommunityCampaign.Gate(6, 8, 0, 4, 15_000, 3_125);
-        vm.prank(alice);
-        cc.armCurriculum(entry, fams, g);
 
         json = vm.readFile("script/data/genesis-stars.json");
         cap = uint32(vm.envOr("IGS_CAP", uint256(800)));

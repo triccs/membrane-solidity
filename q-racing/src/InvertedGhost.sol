@@ -92,7 +92,9 @@ interface IIGBuds {
 ///                     no contact) AND the registered bar (sanity band).
 ///   2. enroll — an ENTRY world (WorldRegistry.registerEntryWorld: someone's own
 ///      Workshop tracks — or public FamilyTracks draws — as rungs + the
-///      inherited trial) opts into the challenge (enrolment decides SCORING).
+///      inherited trial, and its MANDATORY probe gate, armed in the
+///      registration tx since 2026-10-04: every enrollable entry is gated)
+///      opts into the challenge (enrolment decides SCORING).
 ///      Byte-identical copies of the trial track, or of another entrant's
 ///      Workshop rungs, are rejected (per-challenge content ledger; family
 ///      draws are public content and claim nothing).

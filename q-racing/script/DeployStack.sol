@@ -28,6 +28,7 @@ import {Genesis} from "../src/Genesis.sol";
 import {MirrorChapter} from "../src/MirrorChapter.sol";
 import {WorldLoops, IWorldCampaignView as IWorldLoopsCampaignView, ITreasuryRecorder} from "../src/WorldLoops.sol";
 import {WorldRegistry, IFamilyDraws} from "../src/WorldRegistry.sol";
+import {ICurriculumArm} from "../src/CurriculumGate.sol";
 import {FamilyTracks} from "../src/FamilyTracks.sol";
 import {WagerEscrow, IWorkshopPublisher, IWorldRegistryView} from "../src/WagerEscrow.sol";
 import {FieldGate, IFieldGate, IFGHealth, IFGOwner, IFGBuds} from "../src/FieldGate.sol";
@@ -242,6 +243,9 @@ abstract contract DeployStack is Script {
         );
         communityCampaign.setInvertedGhost(IInvertedGhostHook(address(invertedGhost))); // SET-ONCE, deployer
         communityCampaign.setLoops(ICommunityLoopsHook(address(communityLoops)));       // SET-ONCE, deployer
+        // the curriculum-gate arming hook, called inside every gated world's
+        // registration tx (owner ruling 2026-10-04; SET-ONCE, deployer)
+        worldRegistry.setCurriculumArm(ICurriculumArm(address(communityCampaign)));
         // engine callers: CommunityCampaign (bud / train / trial / bindRules),
         // InvertedGhost (BRAIN clones + registerScriptedCar for SCRIPTED ghosts),
         // CommunityLoops (the daily race).
@@ -351,6 +355,7 @@ abstract contract DeployStack is Script {
         if (game.genesis() != address(genesis)) revert NotWired("game.genesis");
         if (address(communityCampaign.invertedGhost()) != address(invertedGhost)) revert NotWired("cc.invertedGhost");
         if (address(communityCampaign.loops()) != address(communityLoops)) revert NotWired("cc.loops");
+        if (address(worldRegistry.curriculumArm()) != address(communityCampaign)) revert NotWired("registry.curriculumArm");
         address[12] memory callers = [
             address(game), address(worldCampaign), address(mirrorChapter),
             address(worldLoops), address(workshop), address(wagerEscrow), address(wagers), address(pack),

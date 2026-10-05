@@ -6,6 +6,7 @@ import {WorldRegistry, MS_WIN_EVENT_COUNT} from "./WorldRegistry.sol";
 import {CampaignLib} from "./CampaignLib.sol";
 import {CurriculumLib} from "./CurriculumLib.sol";
 import {TrackManager} from "./TrackManager.sol";
+import {CurriculumGate} from "./CurriculumGate.sol";
 
 /// The WorldRegistry read surface a campaign runner needs (src/WorldRegistry.sol).
 interface IWorldRegistryRead {
@@ -140,11 +141,19 @@ interface IFamilyPools {
 ///     train / delete / rebirth) while a ghost trial is pending, so the seed is
 ///     unknowable when the brain is fixed.
 ///
-/// THE PROBE-GATED CURRICULUM (owner ruling 2026-10-03 B; research/inverted-
-/// ghost.md §12): the campaign's anti-overtraining set (WorldCampaign's gate,
-/// research/campaign-trials.md §3-§6), opt-in per community / entry world by
-/// its CREATOR via armCurriculum — set once, before any training race in the
-/// world, so the rules never change under players. Every rung declares its
+/// THE PROBE-GATED CURRICULUM (owner rulings 2026-10-03 B + 2026-10-04;
+/// research/inverted-ghost.md §12-§13): the campaign's anti-overtraining set
+/// (WorldCampaign's gate, research/campaign-trials.md §3-§6), ARMED
+/// ATOMICALLY AT REGISTRATION: the world's creator passes the curriculum
+/// (per-rung probe sources + gate settings) to WorldRegistry, which calls
+/// armAtRegistration in the same tx — so no training race can precede it and
+/// the rules never change under players. MANDATORY on IG ENTRY worlds
+/// (registerEntryWorld rejects an ungated curriculum); opt-in on plain
+/// community worlds (registerWorldFull with probeRaces 0 = ungated). WHY
+/// ATOMIC (2026-10-04): the old separate armCurriculum tx refused to arm a
+/// world that had trained (WorldInPlay), so ANYONE could bud and train one
+/// race on a fresh entry before its creator armed it and leave the entry
+/// ungated forever (a front-run grief). Every rung declares its
 /// PROBE SOURCE: a built-in track FAMILY (family << 8 | kind, src/FamilyTracks.
 /// sol — the probe races FRESH draws of the family's canonical pool; a draw
 /// whose tiles equal any rung is dropped — CurriculumLib's tile guard), or SELF (0: a fixed
@@ -160,8 +169,8 @@ interface IFamilyPools {
 ///   - REHEARSAL: once a rung graduated, 1 training race in rehearseEvery
 ///     replays a graduated rung; NN alpha drops to alphaAfterPpm;
 ///   - the Trial (solo or ghost) is LOCKED until every rung graduated.
-/// An ungated world (no armCurriculum) trains exactly as before (any rung, any
-/// count, full TD — byte-exact).
+/// An ungated plain world (probeRaces 0 at registration) trains exactly as
+/// before (any rung, any count, full TD — byte-exact).
 ///
 /// RULES PIN: a world pins a rules-module version in its ModeSpec
 /// (ModeSpec.rulesVersion, 0 == v1; entry worlds inherit the open world's).
@@ -227,18 +236,8 @@ contract CommunityCampaign {
         uint8 lastRung;
     }
 
-    /// The curriculum gate (same fields and semantics as WorldCampaign.Gate).
-    struct Gate {
-        uint8 probeRaces;     // current-rung probe races (0 == ungated world)
-        uint8 reviewRaces;    // review races over the graduated rungs' pools
-        uint8 probeEps;       // probe nerves (0 == greedy; SELF rungs >= SELF_PROBE_EPS)
-        uint8 rehearseEvery;  // 1 training race in N rehearses a graduated rung (0 == off)
-        uint16 probeMultBps;  // racing: per-race multiple of the draw's optimal time; EVENT_COUNT: per-race event minimum
-        uint32 alphaAfterPpm; // NN alpha once a rung graduated (0 == unchanged; <= NN_ALPHA_PPM)
-    }
-
     struct Curriculum {
-        Gate gate;
+        CurriculumGate gate;
         uint64 all;      // every rung (the graduated mask that opens the Trial)
         uint64 selfMask; // bit i == rung i is a SELF rung (held-out seeds on its own track)
     }
@@ -289,8 +288,7 @@ contract CommunityCampaign {
     error NotDeployer();
     error AlreadySet();
     error Reentrant();
-    error NotCreator();     // armCurriculum: the world's creator only
-    error WorldInPlay();    // armCurriculum: the world already trained (rules never change under players)
+    error NotRegistry();    // armAtRegistration: the registry only (in the registration tx)
     error BadGate();
     error NoPool(uint16 family); // the family's canonical probe pool is not built (FamilyTracks.buildPool)
     error NotGated();
@@ -472,7 +470,7 @@ contract CommunityCampaign {
         if (b.pending) revert BudPending();
         (, uint256[] memory rungs,,,,,,) = registry.worldSpec(worldId);
         if (rungIdx >= rungs.length) revert BadWorld();
-        Gate memory g = curricula[worldId].gate;
+        CurriculumGate memory g = curricula[worldId].gate;
         if (g.probeRaces != 0) {
             // THE GATE: a graduated rung is locked; rungs graduate in order
             if ((b.graduated >> rungIdx) & 1 == 1) revert RungGraduated();
@@ -502,7 +500,7 @@ contract CommunityCampaign {
     /// never graduates a rung, so its races are the legacy cfg byte-exact.
     function _trainRace(
         Bud storage b,
-        Gate memory g,
+        CurriculumGate memory g,
         uint256[] memory rungs,
         uint256 rungIdx,
         uint32 life,
@@ -524,8 +522,10 @@ contract CommunityCampaign {
     }
 
     // ------------------------------------------------------- curriculum gate
-    /// ARM THE PROBE GATE on a community / entry world (its CREATOR, set once,
-    /// before any training race in the world). `families[i]` is rung i's probe
+    /// ARM THE PROBE GATE on a community / entry world — called by WorldRegistry
+    /// INSIDE the world's registration tx (registerEntryWorld: mandatory;
+    /// registerWorldFull: when the creator chose a gate), so the world never
+    /// exists ungated for even one block. `families[i]` is rung i's probe
     /// source: family << 8 | kind (a FamilyTracks family whose canonical pool
     /// must already be built — FamilyTracks.buildPool; pool draws whose tiles
     /// equal any rung are dropped, the rest packed with their optimal time by
@@ -535,13 +535,12 @@ contract CommunityCampaign {
     /// nerves <= 100 and alphaAfterPpm <= the youth NN alpha. The campaign's
     /// measured gate is probeRaces 6, reviewRaces 8, probeEps 0, rehearseEvery
     /// 4, probeMultBps 15_000, alphaAfterPpm 3_125 (WorldBuilder.gate()).
-    function armCurriculum(uint32 worldId, uint16[] calldata families, Gate calldata g) external {
+    function armAtRegistration(uint32 worldId, uint16[] calldata families, CurriculumGate calldata g) external {
+        if (msg.sender != address(registry)) revert NotRegistry();
         _playable(worldId);
-        (address creator, uint256[] memory rungs,,,,,,) = registry.worldSpec(worldId);
-        if (msg.sender != creator) revert NotCreator();
+        (, uint256[] memory rungs,,,,,,) = registry.worldSpec(worldId);
         Curriculum storage cu = curricula[worldId];
         if (cu.gate.probeRaces != 0) revert AlreadySet();
-        if (worldTrainingRaces[worldId] != 0) revert WorldInPlay();
         uint256 n = rungs.length;
         bool ev = _mode(worldId).winCondition == MS_WIN_EVENT_COUNT;
         if (
@@ -615,7 +614,7 @@ contract CommunityCampaign {
         if (!b.exists) revert NoBud();
         if (b.pending) revert BudPending();
         Curriculum storage cu = curricula[worldId];
-        Gate memory g = cu.gate;
+        CurriculumGate memory g = cu.gate;
         if (g.probeRaces == 0) revert NotGated();
         if (rungIdx >= 64 || (cu.all >> rungIdx) & 1 == 0) revert BadWorld();
         ProbeCtx memory c;
@@ -663,7 +662,7 @@ contract CommunityCampaign {
     function _probeRace(
         uint32 worldId,
         uint256 rungIdx,
-        Gate memory g,
+        CurriculumGate memory g,
         uint64 others,
         uint256 cnt,
         uint256 k,
@@ -920,7 +919,7 @@ contract CommunityCampaign {
 
     /// A world's curriculum gate (all zero == ungated), its per-rung probe
     /// sources (family << 8 | kind; 0 == SELF) and its SELF-rung mask.
-    function curriculumOf(uint32 worldId) external view returns (Gate memory gate, uint16[] memory families, uint64 selfMask) {
+    function curriculumOf(uint32 worldId) external view returns (CurriculumGate memory gate, uint16[] memory families, uint64 selfMask) {
         Curriculum storage cu = curricula[worldId];
         return (cu.gate, rungFamilies[worldId], cu.selfMask);
     }

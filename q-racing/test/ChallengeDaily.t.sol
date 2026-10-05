@@ -219,10 +219,10 @@ contract ChallengeDailyTest is IGBase {
         // own: an entry's dailies world is the open world)
         uint256 ra = _publish(alice, 0);
         vm.prank(alice);
-        uint32 entryA = reg.registerEntryWorld(boss, _one(ra), "A");
+        uint32 entryA = _regEntry(boss, _one(ra), "A");
         uint256 rb = _publish(dave, 22);
         vm.prank(dave);
-        uint32 entryB = reg.registerEntryWorld(boss, _one(rb), "B");
+        uint32 entryB = _regEntry(boss, _one(rb), "B");
         assertEq(reg.dailiesWorld(entryA), boss, "an entry resolves to its IG world's daily");
         _fund(entryA, POT / 2); // a deposit via an entry lands in the challenge pot
         _fund(boss, POT / 2);
@@ -261,7 +261,7 @@ contract ChallengeDailyTest is IGBase {
         WorldRegistry.ModeSpec memory none;
         WorldRegistry.DailiesTerms memory off;
         vm.prank(alice);
-        uint32 other = reg.registerWorldFull(_one(r), t, 400, 100, 60, "other", none, off);
+        uint32 other = reg.registerWorldFull(_one(r), t, 400, 100, 60, "other", none, off, new uint16[](0), _noGate());
         vm.prank(bob);
         vm.expectRevert(CommunityLoops.NotEntryOf.selector);
         loops.claimChallengeDaily(boss, other, 0);
@@ -288,7 +288,7 @@ contract ChallengeDailyTest is IGBase {
         assertEq(loops.dailyGhostOf(boss), 0, "unposted: solo");
         uint256 r = _publish(alice, 0);
         vm.prank(alice);
-        uint32 entry = reg.registerEntryWorld(boss, _one(r), "A");
+        uint32 entry = _regEntry(boss, _one(r), "A");
         _fund(boss, POT);
         _nnBud(bob, entry, 0, 7);
         vm.prank(carol);
@@ -355,7 +355,7 @@ contract ChallengeDailyTest is IGBase {
         uint256 r = _publish(alice, flip);
         uint256 t = _publish(alice, flip == 0 ? 21 : 136);
         vm.prank(alice);
-        w = reg.registerWorldFull(_one(r), t, 400, 100, 60, "timed", none, d);
+        w = reg.registerWorldFull(_one(r), t, 400, 100, 60, "timed", none, d, new uint16[](0), _noGate());
     }
 
     /// Option validation: target 0 or 1.00x..5.00x, racing worlds only;
@@ -380,7 +380,7 @@ contract ChallengeDailyTest is IGBase {
         for (uint256 i; i < 6; i++) {
             vm.prank(alice);
             vm.expectRevert(WorldRegistry.BadDailies.selector);
-            reg.registerWorldFull(_one(r), t, 400, 100, 60, "x", none, bad[i]);
+            reg.registerWorldFull(_one(r), t, 400, 100, 60, "x", none, bad[i], new uint16[](0), _noGate());
         }
         // EVENT_COUNT (farm) worlds: no time target, no leaderboard
         WorldRegistry.ModeSpec memory farm;
@@ -392,25 +392,25 @@ contract ChallengeDailyTest is IGBase {
         f.maze = DailySpecs.farm();
         WorldRegistry.DailiesTerms memory ft = f;
         vm.prank(alice);
-        reg.registerWorldFull(_one(r), t, 400, 100, 40, "farm", farm, f); // plain: fine
+        reg.registerWorldFull(_one(r), t, 400, 100, 40, "farm", farm, f, new uint16[](0), _noGate()); // plain: fine
         f.targetMultBps = 20_000;
         vm.prank(alice);
         vm.expectRevert(WorldRegistry.BadDailies.selector);
-        reg.registerWorldFull(_one(r), t, 400, 100, 40, "farm", farm, f);
+        reg.registerWorldFull(_one(r), t, 400, 100, 40, "farm", farm, f, new uint16[](0), _noGate());
         ft = _t(DG_NONE, 0);
         ft.maze = DailySpecs.farm();
         ft.lbShareBps = 1_000;
         ft.lbTopN = 3;
         vm.prank(alice);
         vm.expectRevert(WorldRegistry.BadDailies.selector);
-        reg.registerWorldFull(_one(r), t, 400, 100, 40, "farm", farm, ft);
+        reg.registerWorldFull(_one(r), t, 400, 100, 40, "farm", farm, ft, new uint16[](0), _noGate());
         // valid: 1.5x target + 20% for the top 3, stored
         WorldRegistry.DailiesTerms memory ok = _t(DG_NONE, 0);
         ok.targetMultBps = 15_000;
         ok.lbShareBps = 2_000;
         ok.lbTopN = 3;
         vm.prank(alice);
-        uint32 w = reg.registerWorldFull(_one(r), t, 400, 100, 60, "ok", none, ok);
+        uint32 w = reg.registerWorldFull(_one(r), t, 400, 100, 60, "ok", none, ok, new uint16[](0), _noGate());
         WorldRegistry.DailiesTerms memory got = reg.dailiesOf(w);
         assertEq(got.targetMultBps, 15_000);
         assertEq(got.lbShareBps, 2_000);

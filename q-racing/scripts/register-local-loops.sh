@@ -4,13 +4,14 @@
 # world ghosts are live on anvil:
 #   - registerDaily(worldId, 40 BYTES, live) for every campaign world (W5/W6
 #     EVENT_COUNT dailies are supported: claimDaily is mode-aware);
-#   - registerWorldGhost(worldId, ghostCarId, live) for the RACING worlds only
-#     (the call reverts ModeGhostUnsupported for W5/W6). Ghost stock = the
-#     Genesis founder brains (owner judgment on mainnet; here the ladder star
-#     haunts W1/W3/W4 and the ring star haunts W2, the venturi world).
+#   - registerDailyGhost(worldId, ghostCarId, true) for W1-W4: the daily ghost
+#     WAGER's opponent (the only ghost wager; owner ruling 2026-10-04 retired
+#     the trial-track wager). Ghost stock = the Genesis founder brains (the
+#     certified ghosts are RegisterGhosts.s.sol's job; here the ladder star
+#     haunts W1/W3/W4 and the ring star haunts W2, the venturi world). W5/W6
+#     get no ghost locally (no wager there; the solo daily still runs).
 # Dailies v2: RegisterWorlds (WORLD_LOOPS set by run.sh) already registered each
-# world's daily-maze style; with no registerDailyGhost pick the daily races the
-# world's WAGER ghost head-to-head (W1-W4), and W5/W6 run solo (base tier).
+# world's daily-maze style.
 # Economics are placeholders for local play, not a launch ruling.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -24,6 +25,6 @@ for w in $(seq 1 "$N"); do
   send "$WL" "registerDaily(uint32,uint256,bool)" "$w" 40 true
 done
 LADDER=$((0x57A00001)); RING=$((0x57A00002))
-for w in 1 3 4; do [ "$w" -le "$N" ] && send "$WL" "registerWorldGhost(uint32,uint256,bool)" "$w" "$LADDER" true; done
-[ 2 -le "$N" ] && send "$WL" "registerWorldGhost(uint32,uint256,bool)" 2 "$RING" true
-echo ">> world dailies live on W1..W$N; world ghosts on W1-W4"
+for w in 1 3 4; do [ "$w" -le "$N" ] && send "$WL" "registerDailyGhost(uint32,uint256,bool)" "$w" "$LADDER" true; done
+[ 2 -le "$N" ] && send "$WL" "registerDailyGhost(uint32,uint256,bool)" 2 "$RING" true
+echo ">> world dailies live on W1..W$N; daily-wager ghosts on W1-W4"

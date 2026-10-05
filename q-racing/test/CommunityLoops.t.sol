@@ -33,7 +33,7 @@ abstract contract LoopsBase is CommunityBase {
     function _world(WorldRegistry.DailiesTerms memory d) internal returns (uint32 w) {
         WorldRegistry.ModeSpec memory none;
         vm.prank(alice);
-        w = reg.registerWorldFull(_one(rung), trialT, 400, 100, 60, "Alice World", none, d);
+        w = reg.registerWorldFull(_one(rung), trialT, 400, 100, 60, "Alice World", none, d, new uint16[](0), _noGate());
     }
 
     function _pot(uint32 w) internal view returns (uint256 pot) {
@@ -51,27 +51,27 @@ contract CommunityLoopsTest is LoopsBase {
         d.claimBps = 0;
         vm.prank(alice);
         vm.expectRevert(WorldRegistry.BadDailies.selector);
-        reg.registerWorldFull(_one(rung), trialT, 400, 100, 60, "x", none, d);
+        reg.registerWorldFull(_one(rung), trialT, 400, 100, 60, "x", none, d, new uint16[](0), _noGate());
         d = _terms();
         d.claimBps = 2_000; // > budgetBps
         vm.prank(alice);
         vm.expectRevert(WorldRegistry.BadDailies.selector);
-        reg.registerWorldFull(_one(rung), trialT, 400, 100, 60, "x", none, d);
+        reg.registerWorldFull(_one(rung), trialT, 400, 100, 60, "x", none, d, new uint16[](0), _noGate());
         d = _terms();
         d.feeAsset = 2;
         vm.prank(alice);
         vm.expectRevert(WorldRegistry.BadDailies.selector);
-        reg.registerWorldFull(_one(rung), trialT, 400, 100, 60, "x", none, d);
+        reg.registerWorldFull(_one(rung), trialT, 400, 100, 60, "x", none, d, new uint16[](0), _noGate());
         d = _terms();
         d.ownerFeeBps = 10_001;
         vm.prank(alice);
         vm.expectRevert(WorldRegistry.BadDailies.selector);
-        reg.registerWorldFull(_one(rung), trialT, 400, 100, 60, "x", none, d);
+        reg.registerWorldFull(_one(rung), trialT, 400, 100, 60, "x", none, d, new uint16[](0), _noGate());
         d = _terms();
         d.budgetBps = 10_001;
         vm.prank(alice);
         vm.expectRevert(WorldRegistry.BadDailies.selector);
-        reg.registerWorldFull(_one(rung), trialT, 400, 100, 60, "x", none, d);
+        reg.registerWorldFull(_one(rung), trialT, 400, 100, 60, "x", none, d, new uint16[](0), _noGate());
 
         // a world without dailies: no daily, no deposits, free buds
         vm.prank(alice);
@@ -222,7 +222,7 @@ contract CommunityLoopsTest is LoopsBase {
 
         uint256 r = _publish(dave, 22);
         vm.prank(dave);
-        uint32 entry = reg.registerEntryWorld(open, _one(r), "entry");
+        uint32 entry = _regEntry(open, _one(r), "entry");
         assertEq(reg.dailiesWorld(entry), open, "an entry resolves to its open world");
         assertEq(reg.dailiesWorld(open), open);
         assertEq(reg.dailiesOf(entry).budFee, FEE, "the entry reads the IG world's terms");
@@ -263,7 +263,7 @@ contract CommunityLoopsTest is LoopsBase {
         uint32 open2 = reg.registerOpenWorldFull(t2, 400, 100, 60, "Boss2", none, off);
         uint256 r2 = _publish(alice, 97);
         vm.prank(alice);
-        uint32 bare = reg.registerEntryWorld(open2, _one(r2), "no dailies");
+        uint32 bare = _regEntry(open2, _one(r2), "no dailies");
         assertFalse(reg.dailiesOf(bare).enabled);
         uint256 b0 = bytesTok.balanceOf(bob);
         uint256 p2 = petNFT.mint(bob);

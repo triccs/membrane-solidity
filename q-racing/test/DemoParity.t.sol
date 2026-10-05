@@ -33,6 +33,7 @@ import {DailyMazeSpec, DailyMazeLib} from "../src/DailyMazeSpec.sol";
 import {WorldFamilyGen} from "../src/WorldFamilyGen.sol";
 import {WorldMazeGen, ClassMaze} from "../src/WorldMazeGen.sol";
 import {DailySpecs} from "../script/DailySpecs.sol";
+import {WorldDailyMaze} from "../src/WorldDailyMaze.sol";
 
 contract DemoParityTest is Test {
     TrackManager tm;
@@ -895,6 +896,36 @@ contract WorldMazeParityTest is Test {
                         )
                     );
                 }
+            }
+        }
+    }
+
+    /// The daily ghost wager's SETTLE-TIME draw (WorldDailyMaze.draw, owner
+    /// ruling 2026-10-04): per preset, 12 keys -> (ok, w, h, tiles), checked
+    /// by test/demo-parity.js against demo/engine.js worldMaze.draw.
+    function test_parity_wager_draw() public {
+        string memory p = "test/parity/out/wager-draw.wmaze";
+        vm.writeFile(p, "");
+        TrackManager tm = new TrackManager();
+        WorldDailyMaze dm = new WorldDailyMaze(tm);
+        tm.setAuthor(address(dm), true);
+        dm.setRoller(address(this), true);
+        for (uint256 i; i < 12; i++) {
+            DailyMazeSpec memory s = _spec(i);
+            for (uint256 j; j < 12; j++) {
+                bytes32 k = keccak256(abi.encodePacked("wager-draw-parity", i, j));
+                (bool ok, uint256 id) = dm.draw(s, k);
+                bytes memory t;
+                uint8 w;
+                uint8 h;
+                if (ok) (w, h,, t,,) = tm.getTrack(id);
+                vm.writeLine(
+                    p,
+                    string.concat(
+                        "{\"preset\":", vm.toString(i), ",\"key\":\"", vm.toString(k), "\",\"ok\":", ok ? "true" : "false",
+                        ",\"w\":", vm.toString(w), ",\"h\":", vm.toString(h), ",\"tiles\":\"", vm.toString(t), "\"}"
+                    )
+                );
             }
         }
     }

@@ -100,7 +100,7 @@ contract IGScriptedTest is IGBase {
     function _entryOn(uint32 world, address who, uint256 flipIdx) internal returns (uint32 entry) {
         uint256 r = _publish(who, flipIdx);
         vm.prank(who);
-        entry = reg.registerEntryWorld(world, _one(r), "curriculum");
+        entry = _regEntry(world, _one(r), "curriculum");
         ig.enroll(entry);
     }
 
@@ -170,7 +170,9 @@ contract IGScriptedTest is IGBase {
     }
 
     // ------------------------------------------------ multiple of script time
-    /// An untrained bud against the fast scripted ghost at 1.00x: it cannot
+    /// A bud trained only as far as the entry's probe gate asks (the trial is
+    /// LOCKED until every rung graduated, 2026-10-04) against the fast
+    /// scripted ghost at 1.00x: it cannot
     /// finish every race within the script's time — no certification, the pot
     /// stays live.
     function test_bud_loses_to_fast_scripted_ghost() public {
@@ -179,8 +181,9 @@ contract IGScriptedTest is IGBase {
         uint256 pet = petNFT.mint(bob); // empty brain
         vm.prank(bob);
         cc.budFromPet(entry, 0, pet, 1);
+        _graduate(bob, entry, 0); // trained only as far as the entry's gate asks
         (uint32 wins, bool cert) = _ghostTrial(bob, entry, 0);
-        emit log_named_uint("untrained bud races within the script time /8", wins);
+        emit log_named_uint("gate-minimum bud races within the script time /8", wins);
         assertFalse(cert, "a bud that cannot beat the script does not certify");
         assertLt(wins, cc.TRIAL_RACES());
         assertTrue(ig.isLive(openS));
@@ -198,6 +201,7 @@ contract IGScriptedTest is IGBase {
         uint256 pet = _pet(bob, twin, 160); // raised on the trial geometry off-campaign
         vm.prank(bob);
         cc.budFromPet(entry, 0, pet, 9);
+        _graduate(bob, entry, 0); // the entry's mandatory gate opens the trial
         bytes32 g0 = _ghostHash(openS);
         (uint32 wins, bool cert) = _ghostTrial(bob, entry, 0);
         emit log_named_uint("raised bud races within the slow script time /8", wins);
@@ -220,6 +224,7 @@ contract IGScriptedTest is IGBase {
         uint256 pet = _pet(bob, twin, 160);
         vm.prank(bob);
         cc.budFromPet(entry, 0, pet, 9);
+        _graduate(bob, entry, 0); // the entry's mandatory gate opens the trial
         (uint32 wins, bool cert) = _ghostTrial(bob, entry, 0);
         emit log_named_uint("raised bud races within 3.00x of the fast script /8", wins);
         assertTrue(cert, "a looser multiple of the same script certifies");

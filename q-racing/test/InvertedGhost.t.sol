@@ -53,7 +53,7 @@ abstract contract IGBase is CommunityBase {
     function _entry(address who, uint256 flipIdx) internal returns (uint32 entry) {
         uint256 r = _publish(who, flipIdx);
         vm.prank(who);
-        entry = reg.registerEntryWorld(open, _one(r), "curriculum");
+        entry = _regEntry(open, _one(r), "curriculum");
     }
 
     /// commit -> roll past the recorded seed block -> settle.
@@ -89,8 +89,8 @@ contract InvertedGhostTest is IGBase {
         _post(FEE_CDT, FEE, OWNER_BPS);
         _checkTerms();
 
-        uint32 entryA = _entry(alice, 0);  // QMGOO verbatim
-        uint32 entryB = _entry(dave, 21);  // a different variant
+        uint32 entryA = this.entryExt(alice, 0);  // QMGOO verbatim
+        uint32 entryB = this.entryExt(dave, 21);  // a different variant
         ig.enroll(entryA);
         ig.enroll(entryB);
 
@@ -130,6 +130,12 @@ contract InvertedGhostTest is IGBase {
 
         // THE SAFETY INVARIANT: the parent pet brain was never written
         assertEq(_brainHash(pet), petBefore, "parent pet brain unchanged");
+    }
+
+    /// _entry as an external call (keeps the e2e test's via_ir stack layout
+    /// since the entry registration carries its probe gate, 2026-10-04).
+    function entryExt(address who, uint256 flipIdx) external returns (uint32) {
+        return _entry(who, flipIdx);
     }
 
     /// Free ghost-trial retries until certified (external: keeps the e2e
@@ -200,9 +206,13 @@ contract InvertedGhostTest is IGBase {
         ig.claim(open);
     }
 
-    /// A second entry certifies later with FEWER races on its certifying bud —
-    /// but a second (abandoned) bud in entry B burned 32 more races, so the two
-    /// leaderboard filters disagree (they measure different skills).
+    /// A second entry certifies later; entry B also burned races on a second
+    /// (abandoned) bud, so the two leaderboard filters measure different
+    /// skills: filter A = the certifying bud's own races, filter B = the
+    /// entry's cumulative races (ties keep the earlier certifier). Since
+    /// 2026-10-04 every entry is probe-gated (armed at registration): training
+    /// stops at each rung's graduation, so the race counts are the gate's, read
+    /// back rather than hard-coded.
     function _checkLeaderboards(uint32 entryA, uint32 entryB) internal {
         uint256 pet4 = petNFT.mint(dave);
         vm.prank(dave);
@@ -212,16 +222,24 @@ contract InvertedGhostTest is IGBase {
         (, bool cert2) = _ghostTrial(dave, entryB, 0);
         assertTrue(cert2, "entry B certifies too");
         assertEq(ig.certCount(open), 2);
+        (,, uint32 aBud,,) = cc.budInfo(bob, entryA, 0);
+        (,, uint32 bBud,,) = cc.budInfo(dave, entryB, 0);
+        uint32 aEntry = cc.worldTrainingRaces(entryA);
+        uint32 bEntry = cc.worldTrainingRaces(entryB);
+        emit log_named_uint("filter A: entry A bud races", aBud);
+        emit log_named_uint("filter A: entry B bud races", bBud);
+        emit log_named_uint("filter B: entry A races", aEntry);
+        emit log_named_uint("filter B: entry B races", bEntry);
+        assertGt(bEntry, bBud, "entry B's abandoned bud counts toward the entry only");
         (bool found, uint32 fe, address fp, uint32 fr) = ig.fewestRaces(open);
         assertTrue(found);
-        assertEq(fe, entryB);
-        assertEq(fp, dave);
-        assertEq(fr, 80, "filter A (per certifying bud): entry B's 80");
-        (found, fe, fp, fr) = ig.fewestEntryRaces(open);
+        assertEq(fr, bBud < aBud ? bBud : aBud, "filter A (per certifying bud)");
+        assertEq(fe, bBud < aBud ? entryB : entryA);
+        assertEq(fp, bBud < aBud ? dave : bob);
+        (found, fe,, fr) = ig.fewestEntryRaces(open);
         assertTrue(found);
-        assertEq(fe, entryA, "filter B (cumulative per entry): entry A's 96 beats B's 112");
-        assertEq(fr, 96);
-        assertEq(cc.worldTrainingRaces(entryB), 112);
+        assertEq(fr, bEntry < aEntry ? bEntry : aEntry, "filter B (cumulative per entry)");
+        assertEq(fe, bEntry < aEntry ? entryB : entryA);
         (uint32 we,) = _winner();
         assertEq(we, entryA, "winner is irreversible");
         assertEq(ig.owed(open, dave), 0);
@@ -467,7 +485,7 @@ contract InvertedGhostGuardsTest is IGBase {
         // (1) training on the exact trial track: id-level registry rule
         vm.prank(alice);
         vm.expectRevert(WorldRegistry.TrialInRungs.selector);
-        reg.registerEntryWorld(open, _one(trialT), "cheat");
+        _regEntry(open, _one(trialT), "cheat");
 
         // (1b) ... and a byte-identical REPUBLISHED copy of the trial at enrolment
         uint32 trialCopy = _entry(alice, 20);
@@ -479,7 +497,7 @@ contract InvertedGhostGuardsTest is IGBase {
         uint256 aRung = _rungOf(entryA);
         vm.prank(dave);
         vm.expectRevert(abi.encodeWithSelector(WorldRegistry.NotPublisher.selector, aRung));
-        reg.registerEntryWorld(open, _one(aRung), "stolen ids");
+        _regEntry(open, _one(aRung), "stolen ids");
 
         // (3) copying another entry's tracks by republishing the same content
         ig.enroll(entryA);
@@ -498,7 +516,7 @@ contract InvertedGhostGuardsTest is IGBase {
         uint32 copier = _entry(dave, 21);
         ig.enroll(copier);
         vm.prank(alice);
-        uint32 orig = reg.registerEntryWorld(open, _one(origRung), "original");
+        uint32 orig = _regEntry(open, _one(origRung), "original");
         ig.enroll(orig);
         assertTrue(ig.copied(copier), "copier disqualified");
         vm.prank(address(cc));
@@ -552,6 +570,7 @@ contract InvertedGhostGuardsTest is IGBase {
         uint256 pet = petNFT.mint(bob);
         vm.prank(bob);
         cc.budFromPet(entryA, 0, pet, 1);
+        _graduate(bob, entryA, 0); // the entry's mandatory gate opens the trial
         vm.prank(bob);
         uint32 attempt = cc.commitGhostTrial(entryA, 0);
         assertEq(attempt, 1);
@@ -577,7 +596,7 @@ contract InvertedGhostGuardsTest is IGBase {
         assertTrue(pending);
         assertEq(tb, 404);
 
-        // permissionless settle once the seed block exists; an untrained bud fails
+        // permissionless settle once the seed block exists; a gate-minimum bud fails
         vm.roll(405);
         (bool s2,,, bool cert) = cc.settleGhostTrial(bob, entryA, 0);
         assertTrue(s2);
@@ -585,7 +604,7 @@ contract InvertedGhostGuardsTest is IGBase {
         (pending,,,,) = cc.budDetail(bob, entryA, 0);
         assertFalse(pending);
         vm.prank(bob);
-        cc.train(entryA, 0, 0, 1); // unfrozen
+        cc.probe(entryA, 0, 0); // unfrozen (a pending bud reverts BudPending)
         vm.expectRevert(CommunityCampaign.NoPending.selector);
         cc.settleGhostTrial(bob, entryA, 0);
     }

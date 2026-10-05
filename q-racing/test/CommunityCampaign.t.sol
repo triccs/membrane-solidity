@@ -21,6 +21,7 @@ import {InvertedGhost, IIGRegistry, IIGPublisher, IIGTracks, IIGPetNFT, IIGBuds}
 import {TrackData} from "../script/TrackData.sol";
 import {FamilyTracks} from "../src/FamilyTracks.sol";
 import {IFamilyDraws} from "../src/WorldRegistry.sol";
+import {CurriculumGate, ICurriculumArm} from "../src/CurriculumGate.sol";
 
 /// Shared harness: REAL TrackManager / QRaceEngine / Workshop / WorldRegistry /
 /// PetNFT / Bytes — no mocks stand in for any contract the flows touch
@@ -78,6 +79,7 @@ abstract contract CommunityBase is Test {
             _brainEnabled()
         );
         cc.setInvertedGhost(IInvertedGhostHook(address(ig)));
+        reg.setCurriculumArm(ICurriculumArm(address(cc))); // production wiring (DeployStack)
         loops = new CommunityLoops(
             engine, IWorldRegistryRead(address(reg)), ICampaignBuds(address(cc)), IERC20(address(cdt)), IERC20(address(bytesTok))
         );
@@ -149,11 +151,64 @@ abstract contract CommunityBase is Test {
         return keccak256(abi.encode(hs, q, kind, words));
     }
 
+    /// Train rung 0 in 16-race blocks. On a GATED world (every IG entry since
+    /// the 2026-10-04 ruling) this is the documented player protocol: probe
+    /// after each block (the stop rule), and stop once the rung graduated
+    /// (a graduated rung is locked).
     function _train(address who, uint32 world, uint8 slot, uint32 races) internal {
+        (CurriculumGate memory g,,) = cc.curriculumOf(world);
         for (uint32 done; done < races; done += 16) {
+            if (g.probeRaces != 0) {
+                (uint64 grad,,,,,) = cc.rungState(who, world, slot);
+                if (grad & 1 != 0) break;
+            }
             vm.prank(who);
             cc.train(world, slot, 0, 16);
+            if (g.probeRaces != 0) {
+                vm.prank(who);
+                cc.probe(world, slot, 0);
+            }
         }
+    }
+
+    /// The probe gate every IG ENTRY must carry (mandatory since the owner
+    /// ruling 2026-10-04, armed in the registration tx): a lenient SELF gate
+    /// for tests that are about something else — one held-out race on the
+    /// rung itself within 5.00x its optimal time (the IGBase calibration),
+    /// no review, no rehearsal, no alpha drop.
+    function _entryGate() internal pure virtual returns (CurriculumGate memory) {
+        return CurriculumGate(1, 0, 0, 0, 50_000, 0);
+    }
+
+    /// An ungated curriculum (registerWorldFull's opt-out).
+    function _noGate() internal pure returns (CurriculumGate memory g) {}
+
+    /// registerEntryWorld with SELF probe sources on every rung + _entryGate().
+    /// (A vm.prank before the call binds to the registry call: building the
+    /// arguments makes no external call.)
+    /// Open the trial for `who`'s bud: graduate every rung of `world` through
+    /// the entry's MANDATORY probe gate (armed at registration, owner ruling
+    /// 2026-10-04) — probe each rung, training 16 races on it after a failed
+    /// probe. Returns the training races spent.
+    function _graduate(address who, uint32 world, uint8 slot) internal returns (uint32 trained) {
+        (, uint256[] memory rungs,,,,,,) = reg.worldSpec(world);
+        for (uint256 r; r < rungs.length; r++) {
+            bool gr;
+            for (uint256 k; k < 12 && !gr; k++) {
+                vm.prank(who);
+                (, gr,,) = cc.probe(world, slot, r);
+                if (!gr) {
+                    vm.prank(who);
+                    cc.train(world, slot, r, 16);
+                    trained += 16;
+                }
+            }
+            require(gr, "rung graduates");
+        }
+    }
+
+    function _regEntry(uint32 openWorldId, uint256[] memory rungs, string memory name) internal returns (uint32) {
+        return reg.registerEntryWorld(openWorldId, rungs, name, new uint16[](rungs.length), _entryGate());
     }
 }
 
@@ -345,7 +400,7 @@ contract CommunityCampaignTest is CommunityBase {
 
         uint256 r = _publish(alice, 97);
         vm.prank(alice);
-        uint32 entry = reg.registerEntryWorld(open, _one(r), "A's curriculum");
+        uint32 entry = _regEntry(open, _one(r), "A's curriculum");
         (o, p) = reg.worldKind(entry);
         assertFalse(o);
         assertEq(p, open);
@@ -362,7 +417,16 @@ contract CommunityCampaignTest is CommunityBase {
         vm.prank(bob);
         vm.expectRevert(CommunityCampaign.GhostWorld.selector);
         cc.trial(entry, 0);
-        // no ghost posted yet
+        // the entry's MANDATORY probe gate (armed at registration, 2026-10-04)
+        // locks the ghost trial until every rung graduated — checked before
+        // the ghost (no ghost is posted yet either)
+        vm.prank(bob);
+        vm.expectRevert(CommunityCampaign.TrialLocked.selector);
+        cc.commitGhostTrial(entry, 0);
+        // graduated (the documented protocol: 16 races, probe) -> no ghost yet
+        _train(bob, entry, 0, 320);
+        (uint64 grad,,,,,) = cc.rungState(bob, entry, 0);
+        assertEq(grad, 1, "the entry's rung graduated");
         vm.prank(bob);
         vm.expectRevert(CommunityCampaign.NoGhost.selector);
         cc.commitGhostTrial(entry, 0);

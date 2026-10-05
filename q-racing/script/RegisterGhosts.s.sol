@@ -18,9 +18,10 @@ pragma solidity ^0.8.26;
         worldLoops.registerDailyGhost(worldId, carId, true)
     carId = GHOST_CAR_BASE (default 0x6D6C0000) + worldIndex.
 
-    The WAGER ghost (registerWorldGhost) is NOT registered here: wagering is
-    economics (owner judgment, RegisterWorlds follow-on notes) and mode worlds
-    (W5/W6) refuse it in code. A daily ghost is not a wager.
+    The daily ghost IS the daily ghost WAGER's opponent (WorldLoops
+    commitDailyWager / settleDailyWager — the only ghost wager since the
+    trial-track wager was retired, owner ruling 2026-10-04); the wager opens
+    once the world's daily reward (its max stake) is registered.
 
     ENV:
         ENGINE=<QRaceEngine>  WORLD_LOOPS=<WorldLoops>   (required)

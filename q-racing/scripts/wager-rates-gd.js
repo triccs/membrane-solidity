@@ -22,6 +22,18 @@
 //          world's trialMaxTicks.
 // I0 here = the lane's own single-seed G (the h2h with salt = the bud's id),
 // which must equal research/dailies-difficulty.md §7.9 for an unchanged ghost.
+//
+// DRAW mode (default since the owner ruling 2026-10-04; DRAW=0 = the old
+// day's-maze race): the daily wager's track is DRAWN AT SETTLE — every wager
+// races a fresh draw of the world's daily family keyed by the settle key
+// k = keccak(blockhash(target), player, world, day), exactly
+// WorldDailyMaze.draw (demo/engine.js worldMaze.draw: candidate seeds
+// drawSeed(k, a), the first placed + solvable one; none -> a rung picked by
+// k), raced with seed uint32(k). Here k is the uniform stand-in
+// keccak("WR.k", bud id, day, salt). The day therefore no longer selects the
+// track: the per-(bud, day) SELECT / EVAL halves are independent draws, and
+// a bettor's only public information is its bud and the ghost. The
+// trial-track wager is retired (no trial measurement in DRAW mode).
 const path = require('path');
 const fs = require('fs');
 
@@ -36,6 +48,7 @@ module.exports = function run(H, ROOT) {
   const KP = +(process.env.KP || 8), KPC = +(process.env.KPC || 4);
   const NPART = +(process.env.NPART || 3);
   const CTL = process.env.CTL !== '0' && phase === 'held';
+  const DRAW = process.env.DRAW !== '0';
   const days = D.DAYS[phase];
   const t0 = Date.now();
   const log = (...a) => process.stderr.write(`[w${wid} ${phase} ${((Date.now() - t0) / 1000).toFixed(0)}s] ${a.join(' ')}\n`);
@@ -81,16 +94,43 @@ module.exports = function run(H, ROOT) {
   }
 
   const salt = (a, s) => L.kec([['str', 'WR'], ['u256', a.id], ['u32', s]]);
+  // DRAW mode: WorldLoops._wagerTrack (the world's daily family spec, as
+  // DailySpecs registers it) + the settle race with seed uint32(k)
+  const DSPEC = L.WM.specObj([1, D.SPEC[wid].fam, 0, 0, false, 0, 0, 0, 0, 0, 0, 0, 0, D.SPEC[wid].ticks]);
+  const drawStats = { draws: 0, fallbacks: 0, layouts: new Set() };
+  function drawTrack(k) {
+    drawStats.draws++;
+    const g = L.WM.draw(DSPEC, k);
+    if (!g.ok) { drawStats.fallbacks++; return Wd.rungs[Number(BigInt(k) % BigInt(Wd.rungs.length))]; }
+    const t = L.track(g.w, g.h, g.tiles, 'draw');
+    drawStats.layouts.add(t.key);
+    return t;
+  }
+  function vsGhostDrawn(fz, k) {   // dd.js vsGhost's scoring (DailyRaceLib.score beatGhost), on the drawn track
+    const t = drawTrack(k);
+    const cfg = { raceEps: [4, 3], maxTicks: D.SPEC[wid].ticks, nnExtInputs: true, seed: L.u32(k) >>> 0, duelGame: 1, noLearnMask: 3 };   // dd.js cfgOf(…, true)
+    const res = L.race([fz, gid], t, L.C.applyMode(cfg, D.MODES[wid] || {}));
+    if (D.isEv(wid)) {
+      const tal = wid === 5 ? res.lastRace.delivers : res.lastRace.harvests;
+      const mine = tal[0] || 0, theirs = tal[1] || 0;
+      return (mine > theirs || (wid === 5 && mine === theirs && mine !== 0 && res.subjectRank === 0)) ? 1 : 0;
+    }
+    return res.subjectFinished && res.subjectRank === 0 ? 1 : 0;
+  }
   function daily(a, k) {
     const fz = D.DWAGER(a.p); L.copyBrain(a.id, fz);
     const h = k / 2;
     return days.map(d => {
       let sel = 0, ev = 0;
-      for (let s = 0; s < k; s++) if (D.vsGhost(wid, d, fz, gid, salt(a, s))) { if (s < h) sel++; else ev++; }
+      for (let s = 0; s < k; s++) {
+        const won = DRAW ? vsGhostDrawn(fz, L.kec([['str', 'WR.k'], ['u256', a.id], ['u32', d], ['u32', s]]))
+          : D.vsGhost(wid, d, fz, gid, salt(a, s));
+        if (won) { if (s < h) sel++; else ev++; }
+      }
       return [sel, ev];
     });
   }
-  const RACING = wid <= 4;
+  const RACING = wid <= 4 && !DRAW;   // the trial-track wager: retired 2026-10-04 (DRAW mode measures none)
   const WINFO = CD.worlds.find(x => x.id === wid);
   const chainTrack = (id) => { const t = CD.tracks[String(id)]; return L.track(t.w, t.h, Buffer.from(t.tiles, 'hex'), 'chain' + id); };
   let TT = null, POOL = [];
@@ -122,7 +162,7 @@ module.exports = function run(H, ROOT) {
     return { sel, ev, base, pool };
   }
 
-  const res = { world: wid, phase, harness: 'gd', ghost: gsrc.source, ghostKind: gsrc.kind, days, K, KC, KT, KTC, KP, KPC, trialMaxTicks: TMAX, i0, i1, arms: {} };
+  const res = { world: wid, phase, harness: 'gd', draw: DRAW, ghost: gsrc.source, ghostKind: gsrc.kind, days, K, KC, KT, KTC, KP, KPC, trialMaxTicks: TMAX, i0, i1, arms: {} };
   for (const [name, arm] of Object.entries(arms)) {
     const cert = name === 'CERT';
     res.arms[name] = arm.map(a => {
@@ -134,6 +174,7 @@ module.exports = function run(H, ROOT) {
     });
     const tot = res.arms[name].reduce((acc, r) => { for (const [x, y] of r.daily) acc.w += x + y; acc.n += r.daily.length * (cert ? K : KC); return acc; }, { w: 0, n: 0 });
     log(name, 'buds', arm.length, 'daily p', (tot.w / Math.max(1, tot.n)).toFixed(3));
+    if (DRAW) res.drawStats = { draws: drawStats.draws, fallbacks: drawStats.fallbacks, layouts: drawStats.layouts.size };
     fs.mkdirSync(path.dirname(out), { recursive: true });
     fs.writeFileSync(out, JSON.stringify(res));
   }

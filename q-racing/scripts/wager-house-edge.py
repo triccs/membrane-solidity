@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Ghost-wager house edge (research/wager-house-edge.md).
 
-Both BYTES ghost wagers in src/WorldLoops.sol are double-or-nothing (owner
-rulings 2026-10-03): the stake S (1..R, R = the world's dailyReward) is burned
+The BYTES daily ghost wager in src/WorldLoops.sol is double-or-nothing (owner
+rulings 2026-10-03; the trial-track wager is retired and its track is drawn
+at settle since 2026-10-04): the stake S (1..R, R = the world's dailyReward) is burned
 at commit, a WIN mints 2S, a LOSS mints nothing. Net BYTES burned per wager is
 S x (1 - 2p): the house wins iff the betting population's win rate p < 50%.
 
@@ -20,7 +21,10 @@ A quick check on another lane's summary numbers needs no per-bud data:
     python3 scripts/wager-house-edge.py --means picks.json
 
 Exit status 1 if acceptance A1 fails on any world (the rational certified
-bettor population does NOT burn BYTES: p_CERT >= 0.50) or the rates are stale.
+bettor population does NOT burn BYTES: p_CERT >= 0.50) or the rates are stale,
+and - for rates measured in DRAW mode (the track drawn at settle, 2026-10-04)
+- if A5 fails: a pre-simulating selective bettor (P4 / P4b / P4h) that bets at
+all wins >= 50% of its EVAL races on some world (research/wager-house-edge.md s7).
 """
 import argparse
 import glob
@@ -65,6 +69,9 @@ def merge(paths):
         w = 'w%d' % r['world']
         out['ghosts'][w] = r['ghost']
         cfg = {k: r[k] for k in ('days', 'K', 'KC', 'KT', 'KTC', 'KP', 'KPC', 'trialMaxTicks', 'i0', 'i1')}
+        for k in ('draw', 'drawStats'):
+            if k in r:
+                cfg[k] = r[k]
         arms = {}
         summ = {}
         for a, buds in r['arms'].items():
@@ -316,13 +323,27 @@ def report(data, phase, ghosts, args):
                     if x == x and x >= 0.5]
             if warn:
                 verdict.append('%s house LOSES to: %s' % (wager, ', '.join(warn)))
+        if e['cfg'].get('draw'):
+            # A5 (DRAW mode, s7): the track is hidden until settle; every selective
+            # strategy that bets at all must still lose to the house on EVAL
+            sel = [(k, dm[k]) for k in ('P4', 'P4b', 'P4h')]
+            bad = [k for k, x in sel if x['betShare'] > 0 and x['p'] == x['p'] and x['p'] >= 0.5]
+            ds = e['cfg'].get('drawStats') or {}
+            verdict.append('A5 %s (selective bettors, track drawn at settle: %s)' % (
+                'FAIL: house loses to ' + ', '.join(bad) if bad else 'PASS',
+                ', '.join('%s bets %s, EVAL p %s' % (k, pct(x['betShare']), pct(x['p'])) for k, x in sel)))
+            if ds:
+                verdict.append('draws %d, fallbacks %d, distinct layouts %d' % (ds.get('draws', 0), ds.get('fallbacks', 0), ds.get('layouts', 0)))
+            S['daily']['A5'] = {'pass': not bad, 'fail': bad}
+            if bad:
+                fail.append('%s A5' % w)
         print('\n**Verdict.** ' + '; '.join(verdict) + '\n')
     if stale:
         print('**STALE RATES** (re-run scripts/wager-rates.js on the current ghosts): ' + '; '.join(stale))
     if args.json:
         json.dump(denan({'phase': phase, 'fail': fail, 'stale': stale, 'worlds': summary}), open(args.json, 'w'), indent=1)
     if fail:
-        print('**A1 FAIL** (rational certified bettors win >= 50%%): %s' % ', '.join(fail))
+        print('**GATE FAIL** (A1: rational certified bettors win >= 50%%; A5: a selective bettor wins >= 50%%): %s' % ', '.join(fail))
     return 1 if (fail or stale) and not args.no_fail else 0
 
 

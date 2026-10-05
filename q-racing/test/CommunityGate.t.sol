@@ -12,10 +12,13 @@ import {CurriculumLib} from "../src/CurriculumLib.sol";
 import {Workshop} from "../src/Workshop.sol";
 import {FlowTracks} from "../script/FlowTracks.sol";
 import {WorldFamilyGen} from "../src/WorldFamilyGen.sol";
+import {CurriculumGate, ICurriculumArm} from "../src/CurriculumGate.sol";
+import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 
-/// THE PROBE-GATED CURRICULUM ON COMMUNITY + IG-ENTRY WORLDS (owner ruling
-/// 2026-10-03 B; research/inverted-ghost.md §12): FamilyTracks draws as rungs,
-/// canonical family probe pools, CommunityCampaign.armCurriculum and the
+/// THE PROBE-GATED CURRICULUM ON COMMUNITY + IG-ENTRY WORLDS (owner rulings
+/// 2026-10-03 B + 2026-10-04; research/inverted-ghost.md §12-§13): FamilyTracks
+/// draws as rungs, canonical family probe pools, the gate ARMED AT
+/// REGISTRATION (mandatory on IG entries, opt-in via registerWorldFull) and the
 /// campaign's gate semantics (graduation lock, in-order rungs, the stop rule,
 /// rehearsal + alpha drop, the Trial lock), plus SELF rungs (held-out seeds on a
 /// fixed Workshop track). The end-to-end test runs a Genesis NN starter (kind 2)
@@ -27,9 +30,19 @@ contract CommunityGateTest is CommunityBase {
     uint8 constant J3 = 2;
     uint8 constant GOO = 3;
 
-    function _gate() internal pure returns (CommunityCampaign.Gate memory) {
+    function _gate() internal pure returns (CurriculumGate memory) {
         // the campaign's measured gate (WorldBuilder.gate())
-        return CommunityCampaign.Gate(6, 8, 0, 4, 15_000, 3_125);
+        return CurriculumGate(6, 8, 0, 4, 15_000, 3_125);
+    }
+
+    /// registerWorldFull: racing (all-zero ModeSpec), no dailies, curriculum (f, g).
+    function _full(uint256[] memory rungs, uint256 trial, string memory name, uint16[] memory f, CurriculumGate memory g)
+        internal
+        returns (uint32)
+    {
+        WorldRegistry.ModeSpec memory none;
+        WorldRegistry.DailiesTerms memory off;
+        return reg.registerWorldFull(rungs, trial, 400, 100, 60, name, none, off, f, g);
     }
 
     function _w1Rungs() internal returns (uint256[] memory rungs) {
@@ -145,45 +158,57 @@ contract CommunityGateTest is CommunityBase {
     }
 
     // -------------------------------------------------------- arm guards
-    function test_arm_curriculum_guards() public {
+    /// The gate is armed INSIDE the registration tx (owner ruling 2026-10-04):
+    /// the same bounds as before (BadGate / NoPool), a revert unwinds the whole
+    /// registration, only the registry may arm, an IG entry cannot register
+    /// ungated, and a plain world may opt out (probeRaces 0, no families).
+    function test_gate_armed_at_registration_guards() public {
         uint256 trial = _publish(alice, 20);
         uint256[] memory rungs = _w1Rungs();
-        vm.prank(alice);
-        uint32 w = reg.registerWorld(rungs, trial, 400, 100, 60, "gated");
         fam.buildPool(1, TURNS);
         fam.buildPool(1, J3);
         uint16[] memory f = _fams();
-        CommunityCampaign.Gate memory g = _gate();
+        CurriculumGate memory g = _gate();
+        uint32 n0 = reg.worldCount();
 
-        vm.prank(bob);
-        vm.expectRevert(CommunityCampaign.NotCreator.selector);
-        cc.armCurriculum(w, f, g);
         uint16[] memory two = new uint16[](2);
         vm.startPrank(alice);
         vm.expectRevert(CommunityCampaign.BadGate.selector);
-        cc.armCurriculum(w, two, g);
-        CommunityCampaign.Gate memory bg = _gate();
-        bg.probeRaces = 0;
-        vm.expectRevert(CommunityCampaign.BadGate.selector);
-        cc.armCurriculum(w, f, bg);
-        bg = _gate();
+        _full(rungs, trial, "gated", two, g);
+        CurriculumGate memory bg = _gate();
         bg.probeMultBps = 9_999; // below the optimal time
         vm.expectRevert(CommunityCampaign.BadGate.selector);
-        cc.armCurriculum(w, f, bg);
+        _full(rungs, trial, "gated", f, bg);
         bg = _gate();
         bg.alphaAfterPpm = 6_251; // above the youth alpha
         vm.expectRevert(CommunityCampaign.BadGate.selector);
-        cc.armCurriculum(w, f, bg);
+        _full(rungs, trial, "gated", f, bg);
+        bg = _gate();
+        bg.probeRaces = 17;
+        vm.expectRevert(CommunityCampaign.BadGate.selector);
+        _full(rungs, trial, "gated", f, bg);
+        bg.probeRaces = 0; // families without a gate
+        vm.expectRevert(WorldRegistry.BadCurriculum.selector);
+        _full(rungs, trial, "gated", f, bg);
         vm.expectRevert(abi.encodeWithSelector(CommunityCampaign.NoPool.selector, FLOW | GOO));
-        cc.armCurriculum(w, f, g); // GOO's pool is not built yet
+        _full(rungs, trial, "gated", f, g); // GOO's pool is not built yet
         vm.stopPrank();
+        assertEq(reg.worldCount(), n0, "a refused curriculum unwinds the registration");
         fam.buildPool(1, GOO);
         vm.prank(alice);
-        cc.armCurriculum(w, f, g);
+        uint32 w = _full(rungs, trial, "gated", f, g);
+
+        // only the registry arms, once
         vm.prank(alice);
+        vm.expectRevert(CommunityCampaign.NotRegistry.selector);
+        cc.armAtRegistration(w, f, g);
+        vm.prank(address(reg));
         vm.expectRevert(CommunityCampaign.AlreadySet.selector);
-        cc.armCurriculum(w, f, g);
-        (CommunityCampaign.Gate memory sg, uint16[] memory sf, uint64 selfMask) = cc.curriculumOf(w);
+        cc.armAtRegistration(w, f, g);
+        vm.expectRevert(WorldRegistry.NotDeployer.selector);
+        reg.setCurriculumArm(ICurriculumArm(address(cc))); // set-once
+
+        (CurriculumGate memory sg, uint16[] memory sf, uint64 selfMask) = cc.curriculumOf(w);
         assertEq(sg.probeRaces, 6);
         assertEq(sf[2], FLOW | GOO);
         assertEq(selfMask, 0);
@@ -198,27 +223,37 @@ contract CommunityGateTest is CommunityBase {
             assertEq(uint16(gp[i]), CurriculumLib.optimalTicks(pw, ph, pt, ps), "packed with its optimal time");
         }
 
-        // armed only before any training race in the world
-        uint256 t2 = _publish(alice, 21);
-        vm.prank(alice);
-        uint32 w2 = reg.registerWorld(rungs, t2, 400, 100, 60, "in play");
-        uint256 pet = _pet(bob, rungs[0], 1);
-        vm.prank(bob);
-        cc.budFromPet(w2, 0, pet, 1);
-        _train(bob, w2, 0, 1);
-        vm.prank(alice);
-        vm.expectRevert(CommunityCampaign.WorldInPlay.selector);
-        cc.armCurriculum(w2, f, g);
-
-        // an open world has no curriculum to gate
+        // an IG ENTRY cannot register ungated (the gate is mandatory there)
         uint256 t3 = _publish(carol, 22);
         vm.prank(carol);
         uint32 o = reg.registerOpenWorld(t3, 400, 100, 60, "open");
-        vm.prank(carol);
-        vm.expectRevert(CommunityCampaign.OpenWorld.selector);
-        cc.armCurriculum(o, new uint16[](0), g);
+        CurriculumGate memory none;
+        vm.prank(alice);
+        vm.expectRevert(WorldRegistry.BadCurriculum.selector);
+        reg.registerEntryWorld(o, rungs, "ungated", new uint16[](0), none);
+        vm.prank(alice);
+        vm.expectRevert(WorldRegistry.BadCurriculum.selector);
+        reg.registerEntryWorld(o, rungs, "ungated", f, none);
+        vm.prank(alice);
+        uint32 e = reg.registerEntryWorld(o, rungs, "gated entry", f, g);
+        (sg,,) = cc.curriculumOf(e);
+        assertEq(sg.probeRaces, 6, "armed in the registration tx");
 
-        // an UNGATED world is unchanged: any rung, any count, the Trial open
+        // a registry with no arming hook refuses gated registrations
+        WorldRegistry bare = new WorldRegistry(shop, IERC20(address(0)), address(0));
+        uint256[] memory own = _one(_publish(alice, 23));
+        WorldRegistry.ModeSpec memory ms;
+        vm.prank(alice);
+        vm.expectRevert(WorldRegistry.BadCurriculum.selector);
+        bare.registerWorldFull(own, trial, 400, 100, 60, "x", ms, _noDailies(), new uint16[](1), g);
+
+        // an UNGATED plain world (opt-out) is unchanged: any rung, any count, the Trial open
+        uint256 t2 = _publish(alice, 21);
+        vm.prank(alice);
+        uint32 w2 = _full(rungs, t2, "ungated", new uint16[](0), none);
+        uint256 pet = _pet(bob, rungs[0], 1);
+        vm.prank(bob);
+        cc.budFromPet(w2, 0, pet, 1);
         vm.prank(bob);
         cc.train(w2, 0, 2, 16);
         vm.prank(bob);
@@ -232,6 +267,37 @@ contract CommunityGateTest is CommunityBase {
         cc.probe(w2, 0, 0);
     }
 
+    function _noDailies() internal pure returns (WorldRegistry.DailiesTerms memory d) {}
+
+    /// THE FRONT-RUN GRIEF IS GONE (the reason for the 2026-10-04 ruling): with
+    /// a separate arm tx, anyone could bud and train ONE race on a fresh entry
+    /// before its creator armed it, and the arm then reverted WorldInPlay —
+    /// the entry stayed ungated forever. Now the entry is gated from its first
+    /// block: the very first bud is under the stop rule and the Trial lock.
+    function test_entry_gated_from_its_first_block() public {
+        uint256 t = _publish(carol, 20);
+        vm.prank(carol);
+        uint32 o = reg.registerOpenWorld(t, 400, 100, 60, "boss");
+        uint256[] memory rungs = _w1Rungs();
+        _pools();
+        vm.prank(alice);
+        uint32 e = reg.registerEntryWorld(o, rungs, "A", _fams(), _gate());
+        // the griefer acts in the very next tx
+        uint256 pet = _pet(bob, rungs[0], 1);
+        vm.startPrank(bob);
+        cc.budFromPet(e, 0, pet, 1);
+        vm.expectRevert(CommunityCampaign.TrialLocked.selector);
+        cc.commitGhostTrial(e, 0);
+        vm.expectRevert(CommunityCampaign.RungLocked.selector);
+        cc.train(e, 0, 2, 1);
+        cc.train(e, 0, 0, 16);
+        vm.expectRevert(CommunityCampaign.ProbeDue.selector);
+        cc.train(e, 0, 0, 1);
+        vm.stopPrank();
+        (CurriculumGate memory sg,,) = cc.curriculumOf(e);
+        assertEq(sg.probeRaces, 6, "still gated");
+    }
+
     // ------------------------------------------------------------- SELF
     /// A SELF rung (a fixed Workshop track, no family): its pool is the rung
     /// itself, probed on held-out seeds; passing locks it (stop before
@@ -239,12 +305,10 @@ contract CommunityGateTest is CommunityBase {
     function test_self_rung_probe_locks_and_opens_the_trial() public {
         uint256 rung = _publish(alice, 0);
         uint256 trial = _publish(alice, 20);
-        vm.prank(alice);
-        uint32 w = reg.registerWorld(_one(rung), trial, 400, 100, 60, "self");
-        CommunityCampaign.Gate memory g = _gate();
+        CurriculumGate memory g = _gate();
         g.probeMultBps = 50_000; // 5.00x of QMGOO's optimum (the IGBase calibration)
         vm.prank(alice);
-        cc.armCurriculum(w, new uint16[](1), g);
+        uint32 w = _full(_one(rung), trial, "self", new uint16[](1), g);
         (,, uint64 selfMask) = cc.curriculumOf(w);
         assertEq(selfMask, 1);
         uint256[] memory pool = cc.probePoolOf(w, 0);
@@ -259,9 +323,9 @@ contract CommunityGateTest is CommunityBase {
         cc.trial(w, 0);
         bool gr;
         for (uint256 k; k < 6 && !gr; k++) {
-            _train(bob, w, 0, 16);
-            vm.prank(bob);
-            (, gr,,) = cc.probe(w, 0, 0);
+            _train(bob, w, 0, 16); // trains 16, then probes (the gated helper)
+            (uint64 gm,,,,,) = cc.rungState(bob, w, 0);
+            gr = gm & 1 != 0;
         }
         assertTrue(gr, "the raised bud graduates its SELF rung");
         vm.prank(bob);
@@ -288,10 +352,11 @@ contract CommunityGateTest is CommunityBase {
         vm.prank(carol);
         ig.postChallenge(o, s, terms);
         uint256[] memory rungs = _w1Rungs();
+        _pools();
         vm.prank(alice);
-        uint32 a = reg.registerEntryWorld(o, rungs, "A");
+        uint32 a = reg.registerEntryWorld(o, rungs, "A", _fams(), _gate());
         vm.prank(dave);
-        uint32 d = reg.registerEntryWorld(o, rungs, "D");
+        uint32 d = reg.registerEntryWorld(o, rungs, "D", _fams(), _gate());
         ig.enroll(a);
         ig.enroll(d);
         assertTrue(ig.enrolled(d) && !ig.copied(a) && !ig.copied(d), "public draws claim nothing");
@@ -329,12 +394,12 @@ contract CommunityGateTest is CommunityBase {
         assertEq(bar, 26, "1.30x");
         _pools();
         uint256[] memory rungs = _w1Rungs(); // (draw first: a prank binds the NEXT external call)
+        uint16[] memory f = _fams();
+        CurriculumGate memory g = _gate();
         vm.prank(alice);
-        uint32 entry = reg.registerEntryWorld(o, rungs, "W1 lessons, gated");
+        uint32 entry = reg.registerEntryWorld(o, rungs, "W1 lessons, gated", f, g); // armed in this tx
         assertEq(entry, 2);
         ig.enroll(entry);
-        vm.prank(alice);
-        cc.armCurriculum(entry, _fams(), _gate());
 
         address p = address(uint160(uint256(keccak256(abi.encodePacked("IGGate.player", uint256(1), uint256(700))))));
         uint256 pet = petNFT.mint(p);

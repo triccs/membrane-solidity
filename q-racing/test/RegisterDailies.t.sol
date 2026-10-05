@@ -56,8 +56,8 @@ contract RegisterDailiesTest is Test {
     }
 
     /// The registration itself: every world live with its reward (= the max
-    /// stake of both wagers), its imported NN daily ghost and today's maze;
-    /// the trial-track wager ghost on the four racing worlds only.
+    /// stake of the daily ghost wager), its imported NN daily ghost and today's
+    /// maze (no trial-track wager: retired 2026-10-04).
     function test_registration_covers_w1_to_w6() public {
         for (uint256 i; i < 6; i++) {
             assertTrue(wl.dailyLive(W[i]), "daily live");
@@ -70,10 +70,6 @@ contract RegisterDailiesTest is Test {
             assertTrue(wl.dailyMazeSpecOf(W[i]).w != 0, "daily maze spec registered");
             (bool ok,) = wl.rollDaily(W[i]);
             assertTrue(ok, "today's maze rolls");
-            bool racing = i < 4;
-            assertEq(wl.worldGhostLive(W[i]), racing, "trial-track wager ghost on racing worlds only");
-            assertEq(res.trialWager[i], racing);
-            if (racing) assertEq(wl.worldGhost(W[i]), g, "one ghost per world for both wagers");
         }
         // re-runnable: a second run is a no-op overwrite
         h.registerDailies(W, vm.readFile(GhostImport.DATA_PATH));
@@ -109,7 +105,7 @@ contract RegisterDailiesTest is Test {
         }
     }
 
-    function test_player_claims_daily_and_settles_both_wagers() public {
+    function test_player_claims_daily_and_settles_the_wager() public {
         usdc.mint(P, 10e6);
         vm.startPrank(P);
         usdc.approve(address(genesis), type(uint256).max);
@@ -134,19 +130,19 @@ contract RegisterDailiesTest is Test {
         (,,, uint64 tb,,,,,) = wl.dailyWagers(P);
         vm.roll(uint256(tb) + 1);
         vm.prank(address(0xBEEF)); // permissionless settle
+        vm.recordLogs();
         (bool settled, bool won) = wl.settleDailyWager(P);
         assertTrue(settled, "daily ghost wager settled");
+        // the track was DRAWN AT SETTLE: a fresh W1 family draw, not the day's maze
+        (bool rolled, bool ok, uint256 today) = wl.dailyMaze().dailyOf(address(wl), W[0], wl.today());
+        Vm.Log[] memory logs = vm.getRecordedLogs();
+        uint256 track;
+        for (uint256 i; i < logs.length; i++) {
+            if (logs[i].topics[0] == WorldLoops.DailyWagerSettled.selector) {
+                (,,,,,, track) = abi.decode(logs[i].data, (uint32, uint256, bool, uint256, uint32, bool, uint256));
+            }
+        }
+        assertTrue(track != 0 && !(rolled && ok && track == today), "a settle-time draw");
         assertEq(token.balanceOf(P), b0 - stake + (won ? 2 * stake : 0), "double-or-nothing");
-
-        // TRIAL-TRACK ghost wager on the same world, same model
-        b0 = token.balanceOf(P);
-        vm.prank(P);
-        wl.challengeWorldGhost(W[0], 0, 1);
-        (,,, tb,,,,,) = wl.ghostCommits(P);
-        vm.roll(uint256(tb) + 1);
-        vm.prank(address(0xC4A2)); // anyone may settle
-        (settled, won) = wl.settleWorldGhost(P);
-        assertTrue(settled, "trial-track ghost wager settled");
-        assertEq(token.balanceOf(P), b0 - 1 + (won ? 2 : 0), "double-or-nothing");
     }
 }

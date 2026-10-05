@@ -44,7 +44,7 @@ contract InvertedGhostPhaseTest is IGBase {
     function _entryOf(uint32 parent, address author, uint256 flip) internal returns (uint32 entry) {
         uint256 r = _publish(author, flip);
         vm.prank(author);
-        entry = reg.registerEntryWorld(parent, _one(r), "cohort");
+        entry = _regEntry(parent, _one(r), "cohort");
     }
 
     function _bud(uint32 entry, uint8 slot) internal {

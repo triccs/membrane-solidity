@@ -3321,6 +3321,35 @@ const WORLD_MAZE = (() => {
     if (!best) return { ok: false };
     return { ok: true, tiles: best.tiles, w: best.w, h: best.h, aliasPct: bestAlias, attempt: bestAttempt, maxTicks: spec.maxTicks || 0 };
   }
+  /// WorldDailyMaze.drawSeed(k, attempt): uint32(keccak("maze-runners-wager-draw", bytes32 k, uint256 attempt)).
+  /// `k` = the settle key (BigInt or 0x-hex): keccak(blockhash, player, world, day).
+  function drawSeed(k, attempt) {
+    const pre = enc.encode('maze-runners-wager-draw');
+    let x = BigInt.asUintN(256, BigInt(k));
+    const kb = new Array(32);
+    for (let i = 31; i >= 0; i--) { kb[i] = Number(x & 0xFFn); x >>= 8n; }
+    const ab = new Array(32).fill(0);
+    let y = BigInt(attempt);
+    for (let i = 31; i >= 0 && y > 0n; i--) { ab[i] = Number(y & 0xFFn); y >>= 8n; }
+    const hsh = C.keccak256(Uint8Array.from([...pre, ...kb, ...ab]));
+    return ((hsh[28] << 24) | (hsh[29] << 16) | (hsh[30] << 8) | hsh[31]) >>> 0;
+  }
+  /// WorldDailyMaze.draw without storage: the daily ghost wager's SETTLE-TIME
+  /// track (owner ruling 2026-10-04) — the roll's candidate rule with seeds
+  /// drawSeed(k, a). ok=false: no valid candidate (WorldLoops falls back to a rung).
+  function draw(spec, k) {
+    let best = null, bestAlias = 101;
+    for (let a = 0; a < MAX_ROLL_ATTEMPTS; a++) {
+      const g = generate(spec, drawSeed(k, a));
+      if (!g.ok) continue;
+      const an = analyze(g.tiles, g.w, g.h);
+      if (!an.solvable) continue;
+      if (an.aliasPct < bestAlias) { bestAlias = an.aliasPct; best = g; }
+      if (an.aliasPct <= MAX_ALIAS_PCT || spec.w === 1) break;
+    }
+    if (!best) return { ok: false };
+    return { ok: true, tiles: best.tiles, w: best.w, h: best.h, aliasPct: bestAlias, maxTicks: spec.maxTicks || 0 };
+  }
   /// CampaignLib.optimalTicks: the time-optimal finish from the SLOWEST start
   /// (BFS over calcNewPos + applyTileEffects: a move covers speed(current) cells,
   /// only the destination is checked, out-of-bounds clamps, a movement-blocking
@@ -3453,7 +3482,7 @@ const WORLD_MAZE = (() => {
   const FIELDS = ['w', 'h', 'openPct', 'goo', 'gooOffLine', 'boosts', 'crates', 'hurdles', 'items', 'deposits', 'plots', 'reservedClass', 'reservedCount', 'maxTicks'];
   const specObj = (t) => { const o = {}; FIELDS.forEach((f, i) => { o[f] = f === 'gooOffLine' ? !!t[i] : Number(t[i] || 0); }); return o; };
   const specTuple = (o) => FIELDS.map(f => f === 'gooOffLine' ? !!(o && o[f]) : Number((o && o[f]) || 0));
-  return { optimalTicks, curriculumOptimalTicks, barTicksOf, validate, generate, analyze, previewSeed, roll, specObj, specTuple, FIELDS, MAX_ALIAS_PCT, MAX_ROLL_ATTEMPTS, laneLadder, familyGen, flowTiles, venturiTiles, FLOW };
+  return { optimalTicks, curriculumOptimalTicks, barTicksOf, validate, generate, analyze, previewSeed, roll, drawSeed, draw, specObj, specTuple, FIELDS, MAX_ALIAS_PCT, MAX_ROLL_ATTEMPTS, laneLadder, familyGen, flowTiles, venturiTiles, FLOW };
 })();
 ENGINE.chain = QRACE_CHAIN;
 ENGINE.worldMaze = WORLD_MAZE;

@@ -47,7 +47,7 @@ contract CommunityDailyV2Test is IGBase {
         uint256 r = _publish(alice, 0);
         uint256 t = _publish(alice, 22);
         vm.prank(alice);
-        w = reg.registerWorldFull(_one(r), t, 400, 100, 60, "Alice World", m, d);
+        w = reg.registerWorldFull(_one(r), t, 400, 100, 60, "Alice World", m, d, new uint16[](0), _noGate());
     }
 
     function _fund(uint32 w) internal {
@@ -90,7 +90,7 @@ contract CommunityDailyV2Test is IGBase {
         for (uint256 i; i < bad.length; i++) {
             vm.prank(alice);
             vm.expectRevert(WorldRegistry.BadDailies.selector);
-            reg.registerWorldFull(_one(r), t, 400, 100, 60, "x", none, bad[i]);
+            reg.registerWorldFull(_one(r), t, 400, 100, 60, "x", none, bad[i], new uint16[](0), _noGate());
         }
         // a world that DECLARES crates may use them
         WorldRegistry.ModeSpec memory crates;
@@ -98,7 +98,7 @@ contract CommunityDailyV2Test is IGBase {
         WorldRegistry.DailiesTerms memory ok = _t(DG_BRAIN, 20_000);
         ok.maze = DailySpecs.shooting();
         vm.prank(alice);
-        uint32 w = reg.registerWorldFull(_one(r), t, 400, 100, 60, "crates", crates, ok);
+        uint32 w = reg.registerWorldFull(_one(r), t, 400, 100, 60, "crates", crates, ok, new uint16[](0), _noGate());
         WorldRegistry.DailiesTerms memory got = reg.dailiesOf(w);
         assertEq(got.maze.crates, 3, "maze terms stored");
         assertEq(got.ghostKind, DG_BRAIN);
@@ -117,7 +117,7 @@ contract CommunityDailyV2Test is IGBase {
         assertTrue(reg.dailiesOf(boss).enabled, "open worlds carry challenge dailies");
         uint256 er = _publish(alice, 0);
         vm.prank(alice);
-        uint32 entry = reg.registerEntryWorld(boss, _one(er), "curriculum");
+        uint32 entry = _regEntry(boss, _one(er), "curriculum");
         assertEq(reg.dailiesWorld(entry), boss, "an entry's dailies world is its IG world");
         assertEq(reg.dailiesOf(entry).ghostKind, DG_WORLD, "the entry reads the challenge daily's terms");
     }
@@ -230,7 +230,7 @@ contract CommunityDailyV2Test is IGBase {
         ig.postChallenge(boss, s, _terms(FEE_CDT, 0, 0));
         uint256 r = _publish(alice, 0);
         vm.prank(alice);
-        uint32 entry = reg.registerEntryWorld(boss, _one(r), "curriculum");
+        uint32 entry = _regEntry(boss, _one(r), "curriculum");
         assertEq(loops.dailyGhostOf(boss), ig.ghostCarIdOf(boss), "the IG's BRAIN ghost");
         assertEq(loops.dailyGhostOf(entry), ig.ghostCarIdOf(boss), "via any entry: the same challenge daily");
         _fund(entry);
@@ -244,7 +244,7 @@ contract CommunityDailyV2Test is IGBase {
         ig.postChallenge(boss2, _spec(TIME_BAR), _terms(FEE_CDT, 0, 0));
         uint256 r2 = _publish(alice, 22);
         vm.prank(alice);
-        uint32 entry2 = reg.registerEntryWorld(boss2, _one(r2), "curriculum2");
+        uint32 entry2 = _regEntry(boss2, _one(r2), "curriculum2");
         assertEq(loops.dailyGhostOf(entry2), 0, "TIME_BAR: no ghost car");
     }
 

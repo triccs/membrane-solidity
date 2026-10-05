@@ -10,6 +10,7 @@ import {WorldLoops, IWorldCampaignView} from "../src/WorldLoops.sol";
 import {WagerEscrow, IWorkshopPublisher, IWorldRegistryView} from "../src/WagerEscrow.sol";
 import {OpenFieldGate} from "./OpenFieldGate.sol";
 import {InvertedGhost} from "../src/InvertedGhost.sol";
+import {CommunityCampaign} from "../src/CommunityCampaign.sol";
 import {MockUSDC} from "../src/MockUSDC.sol";
 import {CampaignLib} from "../src/CampaignLib.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
@@ -103,7 +104,7 @@ contract RulesPinningTest is CommunityBase {
         uint32 open = reg.registerOpenModeWorld(ot, 400, 100, 60, "open v2", _mode(v2));
         uint256 et = _publish(dave, 22);
         vm.prank(dave);
-        uint32 entry = reg.registerEntryWorld(open, _one(et), "entry");
+        uint32 entry = _regEntry(open, _one(et), "entry");
         assertEq(reg.worldRules(open), v2);
         assertEq(reg.worldRules(entry), v2, "entry inherits the open world's version");
     }
@@ -119,7 +120,7 @@ contract RulesPinningTest is CommunityBase {
         d.enabled = true;
         d.claimBps = 100;
         d.budgetBps = 1_000;
-        uint32 w2 = reg.registerWorldFull(_one(rung), trialT, 400, 100, 60, "v2 world", _mode(v2), d);
+        uint32 w2 = reg.registerWorldFull(_one(rung), trialT, 400, 100, 60, "v2 world", _mode(v2), d, new uint16[](0), _noGate());
         vm.stopPrank();
 
         uint256 pet = _pet(bob, rung, 16);
@@ -178,18 +179,24 @@ contract RulesPinningTest is CommunityBase {
         assertEq(engine.carRules(ghost), v2, "BRAIN clone bound to the world's version");
 
         vm.prank(alice);
-        uint32 entry = reg.registerEntryWorld(open, _one(rung), "entry");
+        uint32 entry = _regEntry(open, _one(rung), "entry");
         ig.enroll(entry);
         uint256 pet = _pet(bob, rung, 8);
         vm.prank(bob);
         cc.budFromPet(entry, 0, pet, 5);
         assertEq(engine.carRules(cc.budCarId(bob, entry, 0)), v2);
+        // The entry's MANDATORY probe gate (armed at registration, 2026-10-04)
+        // races under the world's version too: a probe of the v2 entry is cut
+        // at CAP ticks — so no race of this world can finish (the rung's
+        // optimum exceeds CAP), no rung graduates, and the ghost Trial stays
+        // LOCKED (the gate is checked before the trial races).
         vm.prank(bob);
+        (bool passed,,,) = cc.probe(entry, 0, 0);
+        assertFalse(passed, "a CAP-tick race cannot finish the rung");
+        assertLe(_lastTicks(bob), CAP, "the entry's probe runs the world's version");
+        vm.prank(bob);
+        vm.expectRevert(CommunityCampaign.TrialLocked.selector);
         cc.commitGhostTrial(entry, 0);
-        (,, uint64 tb,,) = cc.budDetail(bob, entry, 0);
-        vm.roll(uint256(tb) + 1);
-        cc.settleGhostTrial(bob, entry, 0);
-        assertLe(_lastTicks(bob), CAP, "the ghost trial runs the world's version");
     }
 
     // ================================================ WorldCampaign + loops
@@ -261,7 +268,7 @@ contract RulesPinningTest is CommunityBase {
             engine.runRace(address(this), pair, tr, c);
         }
         assertEq(engine.carRules(ghost), 1);
-        wl.registerWorldGhost(world, ghost, true);
+        wl.registerDailyGhost(world, ghost, true);
         bytes32 ghostBefore = _fullHash(ghost);
 
         uint256 pet = _pet(bob, r, 16);
@@ -276,16 +283,16 @@ contract RulesPinningTest is CommunityBase {
         uint256 t0 = block.timestamp; // via_ir: never re-read block.timestamp across vm.warp
         for (uint256 k; k < 4; k++) {
             vm.prank(bob);
-            wl.challengeWorldGhost(world, 0, 10);
-            (,,, uint64 tb,,,,,) = wl.ghostCommits(bob);
+            wl.commitDailyWager(world, 0, 10);
+            (,,, uint64 tb,,,,,) = wl.dailyWagers(bob);
             vm.roll(uint256(tb) + 1);
             vm.setBlockhash(tb, keccak256(abi.encode("seed", k)));
-            wl.settleWorldGhost(bob);
+            wl.settleDailyWager(bob);
             vm.warp(t0 + (k + 1) * 1 days); // one attempt per wallet per world per day
         }
-        uint256 frozen = wl.frozenCarIdFor(bob, vHostile);
+        uint256 frozen = wl.dailyWagerCarId(bob, vHostile);
         assertEq(engine.carRules(frozen), vHostile, "the frozen clone is bound to the world's version");
-        assertTrue(frozen != wl.frozenCarId(bob), "a pinned world never reuses the v1 clone slot");
+        assertTrue(frozen != wl.dailyWagerCarId(bob, 1), "a pinned world never reuses the v1 clone slot");
         assertEq(_fullHash(ghost), ghostBefore, "a hostile v2 module wrote a v1-bound ghost");
         assertEq(_fullHash(pet), petBefore, "a hostile v2 module wrote the pet");
     }

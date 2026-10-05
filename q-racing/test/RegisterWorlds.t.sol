@@ -290,17 +290,14 @@ contract RegisterWorldsTest is Test {
         assertTrue(m.carryEnabled, "world5 carry armed");
         assertEq(m.deliverReward, int16(40), "world5 deliver reward (DREWARD)");
 
-        // ---- WorldLoops step-4 wiring: daily registrable; wagered ghost
-        //      REFUSED in code (racing-only at launch, runbook ruling) --------
+        // ---- WorldLoops step-4 wiring: daily + daily (wager) ghost registrable
+        //      on the mode world too (DailyRaceLib scores by the world's
+        //      objective; the racing-only trial-track wager is retired) --------
         WorldLoops wl = new WorldLoops(engine, IWorldCampaignView(address(wc)), new Bytes(address(this)));
         wl.registerDaily(r.world5Id, 40, true);
         assertTrue(wl.dailyLive(r.world5Id), "W5 daily registers");
-        vm.expectRevert(WorldLoops.ModeGhostUnsupported.selector);
-        wl.registerWorldGhost(r.world5Id, 1, true);
-        assertFalse(wl.worldGhostLive(r.world5Id), "W5 wagering stays closed");
-        // the racing worlds' ghost registration is untouched by the guard
-        wl.registerWorldGhost(r.world1Id, 1, true);
-        assertTrue(wl.worldGhostLive(r.world1Id), "W1 ghost registers");
+        wl.registerDailyGhost(r.world5Id, 1, true);
+        assertEq(wl.dailyGhostOf(r.world5Id), 1, "W5 daily ghost registers");
     }
 
     /// W5 / W6 on the flow convention (research/campaign-trials.md s23): per-rung

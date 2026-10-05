@@ -11,13 +11,14 @@ pragma solidity ^0.8.26;
 //      probe every rung until it graduates -> trial() until certified.
 //   2. W2..W6: budFromBud(W1) (W3/W4 PROMOTED to kind 3) -> the world's ghost
 //      weights -> probe every rung -> retain(W1) -> trial().
-//   3. DAYS days: rollDaily, claimDaily, commitDailyWager + settleDailyWager,
-//      and (W1-W4) challengeWorldGhost + settleWorldGhost, per world.
+//   3. DAYS days: rollDaily, claimDaily, commitDailyWager + settleDailyWager
+//      (the settle draws the wager's track from the settle seed, 2026-10-04;
+//      the trial-track wager is retired), per world.
 //   4. train(1) / train(16) on a fresh W1 bud (kind 2) and a fresh W4 bud
 //      (kind 3) — reported for the owner (out of the per-call scope).
 // Output:
 //   CALL|w|kind|call|n|gas        (probe: n = races run; trial: n = certified)
-//   DAILY|w|kind|day|roll|claim|commit|settle|chal|settleT
+//   DAILY|w|kind|day|roll|claim|commit|settle
 
 import {Test, console2} from "forge-std/Test.sol";
 import {StackHarness} from "./StackHarness.sol";
@@ -119,7 +120,7 @@ contract CallGasSim is Test {
 
     function _day(uint256 wi, uint8 kind, uint256 day) internal {
         uint32 w = W[wi];
-        uint256[6] memory g;
+        uint256[4] memory g;
         uint256 g0 = gasleft();
         wl.rollDaily(w);
         g[0] = g0 - gasleft();
@@ -136,21 +137,10 @@ contract CallGasSim is Test {
         g0 = gasleft();
         wl.settleDailyWager(P);
         g[3] = g0 - gasleft();
-        if (wl.worldGhostLive(w)) {
-            g0 = gasleft();
-            vm.prank(P);
-            wl.challengeWorldGhost(w, 0, 1);
-            g[4] = g0 - gasleft();
-            (,,, tb,,,,,) = wl.ghostCommits(P);
-            vm.roll(uint256(tb) + 1);
-            g0 = gasleft();
-            wl.settleWorldGhost(P);
-            g[5] = g0 - gasleft();
-        }
         console2.log(
             string.concat(
                 "DAILY|", vm.toString(wi + 1), "|", vm.toString(kind), "|", vm.toString(day), "|", vm.toString(g[0]), "|",
-                vm.toString(g[1]), "|", string.concat(vm.toString(g[2]), "|", vm.toString(g[3]), "|", vm.toString(g[4]), "|", vm.toString(g[5]))
+                vm.toString(g[1]), "|", string.concat(vm.toString(g[2]), "|", vm.toString(g[3]))
             )
         );
     }

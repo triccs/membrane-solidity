@@ -205,15 +205,16 @@ contract WorldDailyLoopsTest is Test {
         assertEq(_bal(), b0, "no finish, no reward");
     }
 
-    /// The daily ghost defaults to the registered WAGER ghost.
-    function test_default_ghost_is_wager_ghost() public {
+    /// The daily (wager) ghost is the owner's registerDailyGhost pick — there
+    /// is no fallback ghost since the trial-track wager was retired.
+    function test_daily_ghost_is_the_registered_pick() public {
         (uint32 w,) = _racingWorld(DailySpecs.movement());
         wc.budFromPet(w, 2, petId, 0x999);
         uint256 g = wc.budCarId(address(this), w, 2);
         assertEq(wl.dailyGhostOf(w), 0, "no ghost: solo");
-        wl.registerWorldGhost(w, g, true);
-        assertEq(wl.dailyGhostOf(w), g, "the wager ghost by default");
-        wl.registerDailyGhost(w, 0, false);
+        wl.registerDailyGhost(w, g, true);
+        assertEq(wl.dailyGhostOf(w), g, "the registered ghost");
+        wl.registerDailyGhost(w, g, false);
         assertEq(wl.dailyGhostOf(w), 0, "owner can run the daily solo");
     }
 

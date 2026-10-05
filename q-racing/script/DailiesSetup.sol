@@ -26,14 +26,11 @@ import {GhostImport} from "./GhostImport.sol";
 ///              RegisterGhosts ceremony (GhostImport.importGhost);
 ///           3. the REWARD: registerDaily(world, reward, live) — the BYTES an
 ///              achieved solo daily mints once per (wallet, world, day), and the
-///              MAX STAKE of both ghost wagers (WorldLoops.wagerMaxStake,
-///              owner ruling 2026-10-03);
-///           4. the TRIAL-TRACK WAGER ghost on the RACING worlds (W1-W4):
-///              registerWorldGhost(world, the same ghost, live). The mode worlds
-///              (W5 delivery, W6 farm: EVENT_COUNT) refuse it in code
-///              (ModeGhostUnsupported), so they get the daily wager only. One
-///              ghost per world for both wagers is exactly the configuration
-///              research/wager-house-edge.md measured (§0.1).
+///              MAX STAKE of the daily ghost wager (WorldLoops.wagerMaxStake,
+///              owner ruling 2026-10-03).
+///         The daily ghost wager (commitDailyWager / settleDailyWager, its track
+///         drawn at settle) is the ONLY ghost wager: the trial-track wager and
+///         its registerWorldGhost step were retired (owner ruling 2026-10-04).
 ///
 ///         AUTH: the broadcaster owns QRaceEngine and WorldLoops (the single
 ///         deploy key) and is an engine CALLER (setBrainKind /
@@ -44,25 +41,21 @@ library DailiesSetup {
     /// game's daily). It is also each world's max ghost-wager stake. NOT
     /// CALIBRATED against a BYTES budget (owner flag): override per world.
     uint256 internal constant DEFAULT_REWARD = 40;
-    uint8 internal constant WIN_FINISH_ORDER = 0;
 
     struct Plan {
         uint32[6] worlds;   // campaign worldIds of W1..W6
         uint256[6] rewards; // BYTES per achieved solo daily (= max wager stake)
-        bool trialWagers;   // register the trial-track wager ghost on racing worlds
         uint256 ghostBase;  // GhostImport carId base (GhostImport.GHOST_CAR_BASE_DEFAULT)
     }
 
     struct Result {
         bool[6] dailyGhost;  // a daily ghost was imported + registered
-        bool[6] trialWager;  // the trial-track wager ghost was registered
         uint256[6] ghostIds; // carIds (0 = none)
     }
 
     function defaultPlan(uint32[6] memory worlds) internal pure returns (Plan memory p) {
         p.worlds = worlds;
         for (uint256 i; i < 6; i++) p.rewards[i] = DEFAULT_REWARD;
-        p.trialWagers = true;
         p.ghostBase = GhostImport.GHOST_CAR_BASE_DEFAULT;
     }
 
@@ -84,10 +77,6 @@ library DailiesSetup {
                 r.ghostIds[i] = carId;
             }
             wl.registerDaily(w, p.rewards[i], true);
-            if (p.trialWagers && g.present && wl.campaign().worldMode(w).winCondition == WIN_FINISH_ORDER) {
-                wl.registerWorldGhost(w, r.ghostIds[i], true);
-                r.trialWager[i] = true;
-            }
         }
     }
 }

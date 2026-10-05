@@ -32,15 +32,13 @@ const CSEL = {
   // ---- MirrorChapter (RPC.addr.mirrorChapter): M5 flash cards ----
   mcCount: 'a9d1225c', mcInfo: '9cfe903b', mcWorld: 'aacaf6a0', mcRaces: 'c89d04e6', mcPassed: '8b789171',
   mcTrain: '16c1f932', mcPass: '5d9c2efe',
-  // ---- WorldLoops (RPC.addr.worldLoops): per-world daily + wagerable ghost ----
+  // ---- WorldLoops (RPC.addr.worldLoops): per-world daily + the daily ghost wager ----
   wlToday: 'b74e452b', wlDailyReward: '87fbee32', wlDailyLive: '025ff433', wlDailyClaimed: '345f700d',
-  wlClaimDaily: '0fa4de56', wlGhost: 'bc7f8176', wlGhostLive: 'fc16ca57',
+  wlClaimDaily: '0fa4de56',
   // the solo daily's SKILL TARGET (2026-10-04): a time multiple (racing) / an event minimum
   wlDailyTarget: '1418f065', wlDailyTargetOf: '56ad1e03',
-  // the TRIAL-TRACK ghost wager (owner rulings 2026-10-03: the daily wager's model)
-  wlChallenge: '6fc6c04d', wlSettle: '04f90786', wlGhostCommits: '755848d2', wlGhostWagered: '383a1943',
-  wlWins: '3c1d37c3', wlLosses: 'e1d976f0',
-  // the DAILY GHOST WAGER (owner rulings 2026-09-29 + 2026-10-03)
+  // the DAILY GHOST WAGER (owner rulings 2026-09-29, 2026-10-03, 2026-10-04: its track is
+  // drawn at settle; the trial-track wager is retired)
   wlCommitWager: '26b622d1', wlSettleWager: 'b5e0b97b', wlWagers: '8115d867', wlWagered: 'a3734eca',
   wlWagerMaxStake: '2a91fa93',
   // ---- engine / tokens ----
@@ -59,12 +57,12 @@ const TOPIC = {
   retain: '0xa38c6ef409521da036fa22421534d02cbcebb9a1b32db50df824a902705cd13d',        // Retain(address,uint32,uint8,uint32,bool,bool,uint16[],uint16[])
   dailyRun: '0xceabae86fa4fe0d2791518ca3aaba1c0efd943f73bb8132acd5095930b8e5dac',      // DailyRun(address,uint32,uint8,uint32,uint256,bool,uint16,bool)
   dailyTimed: '0x55bdc7295087450f4d5079e8d4248e14adfee5697a043f1149c00200dd97f6e5',    // DailyTimed(address,uint32,uint32,uint16,uint16)
-  ghostSettled: '0xccf0544709ee4b2af0c195ce51aef269e3760ccdf2f1b47ce9cf51dfac598b4e',  // WorldGhostSettled(address,uint32,uint32,uint256,bool,uint256,uint32,bool)
   chapterPassed: '0x565dd9f185d27a54c408363dc898e0ce9baad3fae09aadcb2c625ad7cf5b41d5', // ChapterPassed(...)
-  wagerSettled: '0x3556020012ceeb7a9837d66fb1e85d17f8f14cbeeb271a2b08859a22410c243b',  // DailyWagerSettled(address,uint32,uint32,uint256,bool,uint256,uint32,bool)
+  wagerSettled: '0x852829569f67ef99048a733339c9ae5a8f6d3b44b52884c658d3489dac4800be',  // DailyWagerSettled(address,uint32,uint32,uint256,bool,uint256,uint32,bool,uint256)
 };
-// WorldLoops.Wager (both wagers): pending, worldId, day, targetBlock, maxTicks, stake, ghostId, frozenId, track
-const WAGER_T = ['bool', 'uint32', 'uint32', 'uint64', 'uint16', 'uint256', 'uint256', 'uint256', 'uint256'];
+// WorldLoops.Wager: pending, worldId, day, targetBlock, maxTicks, family, stake, ghostId, frozenId (no track:
+// the track is drawn at settle, 2026-10-04; DailyWagerSettled carries it)
+const WAGER_T = ['bool', 'uint32', 'uint32', 'uint64', 'uint16', 'uint8', 'uint256', 'uint256', 'uint256'];
 // WorldLoops.WAGER_MIN_STAKE / WAGER_WIN_MULT: double-or-nothing, max stake = wagerMaxStake(world) = the daily reward
 const WAGER_MIN = 1, WAGER_WIN_MULT = 2n;
 const BLOCKHASH_WINDOW = 256;   // settle within 256 blocks of the seed block, or the wager is forfeited
@@ -329,13 +327,10 @@ async function loadCampaign() {
     if (gi && Number(gi[1]) > 0) wd.pool = { draws: Number(gi[1]), mult: Number(gi[2]), need: Number(gi[3]) };
     if (gi) { wd.promoteTo = Number(gi[4]); wd.trainMask = Number(gi[5]); }
     if (WL()) {
-      const [dl, dr, dc, gl, gid, gu] = await Promise.all([
+      const [dl, dr, dc] = await Promise.all([
         call1(WL(), CSEL.wlDailyLive, ['uint32'], [w], 'bool').catch(() => false),
         call1(WL(), CSEL.wlDailyReward, ['uint32'], [w], 'uint256big').catch(() => 0n),
         call1(WL(), CSEL.wlDailyClaimed, ['uint32', 'uint32', 'address'], [today, w, me], 'bool').catch(() => false),
-        call1(WL(), CSEL.wlGhostLive, ['uint32'], [w], 'bool').catch(() => false),
-        call1(WL(), CSEL.wlGhost, ['uint32'], [w], 'uint256big').catch(() => 0n),
-        call1(WL(), CSEL.wlGhostWagered, ['uint32', 'uint32', 'address'], [today, w, me], 'bool').catch(() => false),
       ]);
       // dailies v2: the world's maze style + the daily ghost; the ghost race is
       // the separate BYTES wager (one attempt per wallet per world per day)
@@ -354,8 +349,8 @@ async function loadCampaign() {
       wd.daily = { live: dl, reward: dr, claimed: dc, track: wd.rungs.length ? wd.rungs[today % wd.rungs.length] : 0,
         rungIdx: wd.rungs.length ? today % wd.rungs.length : 0, spec, ghost: dg, wagered: wu, maxStake: Number(wmax), day: today,
         target, targetTicks };
-      // the trial-track ghost wager: same model (max stake = the daily reward, one try a day, 2x stake)
-      wd.ghost = { live: gl, carId: gid, wagered: gu, maxStake: Number(wmax) };
+      // the world's ghost = the daily wager's ghost (the trial-track wager is retired, 2026-10-04)
+      wd.ghost = { live: !!dg, carId: dg };
     }
     worlds[w - 1] = wd;
   }));
@@ -390,11 +385,9 @@ async function loadCampaign() {
   try { pets = await chOwnedTokens(); } catch (e) {}
   const petNames = {};
   await Promise.all(pets.map(async id => { try { petNames[id] = (await chPetByToken(id)).name || `Pet #${id}`; } catch (e) { petNames[id] = `Pet #${id}`; } }));
-  let commit = null;
-  if (WL()) commit = await readGhostCommit();
   const wager = WL() ? await readWager() : null;
   const budFee = await chFee(WC(), CSEL.wcBudFee, 1_000_000n);
-  CAMP.data = { worlds, chapters, budded, trials, today, pets, petNames, commit, wager, budFee };
+  CAMP.data = { worlds, chapters, budded, trials, today, pets, petNames, wager, budFee };
   return CAMP.data;
 }
 function bestOf(w, hist) {
@@ -599,7 +592,7 @@ function worldGalaxySvg(w, chapter) {
   }).join('');
   const ghostLive = w.ghost && w.ghost.live;
   const ghostRacer = ghostLive ? orbitDot(boss[0], boss[1], 48, 18, 6, 0,
-    `<g><ellipse rx="9" ry="6" fill="#2b2140" stroke="#c9d1e6" stroke-width="1"/><circle cx="3" cy="-1" r="1.6" fill="#ff6b7a"/><title>World ghost: a shadowy racer. Stake BYTES head-to-head.</title></g>`) : '';
+    `<g><ellipse rx="9" ry="6" fill="#2b2140" stroke="#c9d1e6" stroke-width="1"/><circle cx="3" cy="-1" r="1.6" fill="#ff6b7a"/><title>Daily ghost: a shadowy racer. Stake BYTES head-to-head on a track drawn when the wager settles.</title></g>`) : '';
   const comet = chapter ? `<g class="gxComet" data-m5="1" style="cursor:pointer"><title>M5 prankster comet: Signs &amp; mirrors flash cards</title>
       ${REDUCED() ? '' : '<animateTransform attributeName="transform" type="translate" values="0,0; 14,-6; 0,0" dur="4s" repeatCount="indefinite"/>'}
       <path d="M520,26 L470,14 L474,32 Z" fill="#b48bff" opacity=".5"/><circle cx="522" cy="24" r="9" fill="#e9d8ff" stroke="#b48bff" stroke-width="2"/>
@@ -695,9 +688,6 @@ async function renderCampaignView(body) {
       raise each bud on the world's <b>rungs</b>, then beat the world's <b>Ghost</b> (the Trial: free, forever) on a track it never trained on.
       <b style="color:var(--amber)">Certified buds</b> are growth nodes that can branch into the next world; the rest are leaves.
       Rebirth is cheap, certification is forever.</div>
-    ${d.commit ? `<div class="pendingBanner" id="wgPending"><span>👻</span><div style="flex:1"><b>Trial-track ghost wager in flight</b>
-      <div class="rec">${wName(d.commit.worldId)} · day ${d.commit.day} · stake <b>${d.commit.stake}</b> 🪙 burned · win pays ${d.commit.stake * WAGER_WIN_MULT} 🪙 · seed block ${d.commit.targetBlock} (settle within ${BLOCKHASH_WINDOW} blocks)</div></div>
-      <button class="btn amber small" id="wgSettleBtn">Settle</button></div>` : ''}
     ${d.wager ? `<div class="pendingBanner" id="dwPending"><span>🎲</span><div style="flex:1"><b>Daily ghost wager in flight</b>
       <div class="rec">${wName(d.wager.worldId)} · day ${d.wager.day} · stake <b>${d.wager.stake}</b> 🪙 burned · win pays ${d.wager.stake * WAGER_WIN_MULT} 🪙 · seed block ${d.wager.targetBlock} (settle within ${BLOCKHASH_WINDOW} blocks)</div></div>
       <button class="btn amber small" id="dwSettleBtn">Settle</button></div>` : ''}
@@ -706,7 +696,6 @@ async function renderCampaignView(body) {
     <div id="worldDetail"></div>`;
   mountStarfield($('gxMap'));
   bindGalaxy(body);
-  if ($('wgSettleBtn')) $('wgSettleBtn').onclick = () => settleWorldGhostFlow();
   if ($('dwSettleBtn')) $('dwSettleBtn').onclick = () => settleDailyWagerFlow();
   renderWorldDetail();
 }
@@ -862,12 +851,6 @@ function renderSlotPanel(w, chapter) {
       <span>${w.daily.claimed ? '<span class="chipTag ok">✓ paid today</span> ' : ''}<button class="btn cyan small" id="runDaily">Run solo daily</button></span></div>
       <div id="wlWagerPanel"></div>`);
   }
-  if (w.ghost && w.ghost.live) {
-    const gm = w.ghost.maxStake;
-    const why = d.commit ? 'disabled title="Settle your pending trial-track wager first"' : w.ghost.wagered ? 'disabled title="One try per world per day: come back tomorrow"' : !gm ? 'disabled title="This world\'s daily pays no reward, so its wagers are closed"' : '';
-    parts.push(`<div class="rewardLine"><span>👻 <b>Trial-track ghost wager</b> · head-to-head vs the world ghost on the trial track · double or nothing: a win pays <b style="color:var(--amber)">2× stake</b> (max stake ${gm} 🪙 = the daily reward), a loss burns it · one try per world per day${w.ghost.wagered ? ' · <span class="chipTag">✓ today\'s try used</span>' : ''}</span>
-      <span><input type="number" id="ghostStake" min="${WAGER_MIN}" max="${gm}" value="${Math.max(WAGER_MIN, Math.min(10, gm))}" class="fld" style="width:70px;display:inline-block"> 🪙 <button class="btn amber small" id="ghostGo" ${why}>Challenge</button></span></div>`);
-  }
   parts.push(`<div class="modalBtns" style="justify-content:flex-start;flex-wrap:wrap;gap:6px;margin-top:12px">
     ${b.certified ? '' : `<button class="btn ghost small" id="slotRebirth">↻ Rebirth (${fmtUsdc(d.budFee)} USDC)</button>`}
     <button class="btn ghost small" id="slotRebud">🌱 Re-bud from another parent…</button>
@@ -878,7 +861,6 @@ function renderSlotPanel(w, chapter) {
   if ($('runDaily')) $('runDaily').onclick = () => runWorldDaily(w, b.slot);
   if ($('wlDailyCard')) renderWorldDailyCard(w);
   if ($('wlWagerPanel')) renderWagerPanel(w, b);
-  if ($('ghostGo')) $('ghostGo').onclick = () => challengeWorldGhostFlow(w, b.slot, Number($('ghostStake').value), w.ghost.maxStake);
   if ($('slotRebirth')) $('slotRebirth').onclick = () => quickRebirth(w.id, b.slot, $('slotRebirth'));
   $('slotRebud').onclick = () => openBudModal(w.id, b.slot);
   $('slotDelete').onclick = () => deleteBudFlow(w.id, b.slot, b.certified);
@@ -1209,30 +1191,25 @@ async function runWorldDaily(w, slot) {
   replayLast(w, w.buds[slot], CAMP.last[`${w.id}:${slot}`]);
 }
 
-// ---- the GHOST WAGERS (WorldLoops; owner rulings 2026-09-29 + 2026-10-03) ----
-// Two BYTES wagers per world, ONE model: the DAILY wager (today's maze vs the
-// daily ghost: commitDailyWager / settleDailyWager) and the TRIAL-TRACK wager
-// (the trial track vs the world ghost: challengeWorldGhost / settleWorldGhost).
+// ---- the GHOST WAGER (WorldLoops; owner rulings 2026-09-29, 2026-10-03, 2026-10-04) ----
+// ONE BYTES wager per world: the DAILY ghost wager (commitDailyWager /
+// settleDailyWager) vs the daily ghost; the trial-track wager is retired.
 // Double or nothing: stake 1..the daily reward, BURNED at commit; a WIN mints
 // 2 x stake (a max-stake win = 2 x the daily reward), a LOSS pays nothing.
-// One try per wallet per world per day each. The seed is
-// keccak(blockhash(target), you, world, day): the target block is in the
-// future at commit, so nobody can pre-simulate the race and bet only on wins.
+// One try per wallet per world per day. The settle key is
+// k = keccak(blockhash(target), you, world, day) with target = commit block + 1:
+// it seeds the race AND draws the race's TRACK (a fresh draw of the world's
+// daily family), so at commit nobody knows the track or the seed and nobody
+// can pre-simulate the matchup to bet only on favourable ones.
 // Settle within 256 blocks of the seed block (anyone may): after that the
 // wager is FORFEITED (no re-arm: a re-arm would be a free reroll).
 function wagerObj(c) {
-  return { worldId: Number(c[1]), day: Number(c[2]), targetBlock: Number(c[3]), maxTicks: Number(c[4]), stake: BigInt(c[5]),
-    ghost: BigInt(c[6]), frozen: BigInt(c[7]), track: Number(c[8]) };
+  return { worldId: Number(c[1]), day: Number(c[2]), targetBlock: Number(c[3]), maxTicks: Number(c[4]), family: Number(c[5]),
+    stake: BigInt(c[6]), ghost: BigInt(c[7]), frozen: BigInt(c[8]) };
 }
 async function readWager() {
   try {
     const c = await RPC.call(WL(), CSEL.wlWagers, ['address'], [RPC.from], WAGER_T);
-    return c[0] ? wagerObj(c) : null;
-  } catch (e) { return null; }
-}
-async function readGhostCommit() {
-  try {
-    const c = await RPC.call(WL(), CSEL.wlGhostCommits, ['address'], [RPC.from], WAGER_T);
     return c[0] ? wagerObj(c) : null;
   } catch (e) { return null; }
 }
@@ -1243,8 +1220,8 @@ async function renderWagerPanel(w, b) {
   const res = (CAMP.wagerRes || {})[`${w.id}:${d.day}`];
   const ev = w.mode.winCondition === 2;
   const head = `<div style="display:flex;gap:8px;align-items:baseline;flex-wrap:wrap"><b>🎲 Ghost wager</b>
-    <span class="rec" style="font-size:12px;color:var(--ink-dim)">· head-to-head vs ${d.ghost ? `<b>${ghostName(d.ghost)}</b>` : 'the daily ghost'} on today's maze · one try per world per day</span></div>
-    <div class="rec" style="font-size:12px;color:var(--ink-dim);margin-top:3px">Double or nothing. Win (${ev ? 'strictly more events than the ghost' : 'finish ahead of the ghost'}) pays <b style="color:var(--amber)">2× stake</b>; lose and the stake is <b style="color:var(--coral)">burned</b>. The race seed is a future block's hash, fixed when you commit: nobody can pre-run it.
+    <span class="rec" style="font-size:12px;color:var(--ink-dim)">· head-to-head vs ${d.ghost ? `<b>${ghostName(d.ghost)}</b>` : 'the daily ghost'} on a track drawn at settle · one try per world per day</span></div>
+    <div class="rec" style="font-size:12px;color:var(--ink-dim);margin-top:3px">Double or nothing. Win (${ev ? 'strictly more events than the ghost' : 'finish ahead of the ghost'}) pays <b style="color:var(--amber)">2× stake</b>; lose and the stake is <b style="color:var(--coral)">burned</b>. The next block's hash, unknown when you commit, picks the race seed <b>and the track</b> (a fresh draw of this world's daily family, not today's maze): nobody can pre-run the matchup.
       Max stake <b>${d.maxStake}</b> 🪙 (the daily reward, so a max-stake win pays <b>${2 * d.maxStake}</b> 🪙 = 2× the daily). Settle within ${BLOCKHASH_WINDOW} blocks or the wager is forfeited.</div>`;
   let body;
   if (!d.ghost) body = `<div class="rec" style="margin-top:6px">No daily ghost is registered for ${wName(w.id)}, so there is no wager here today.</div>`;
@@ -1256,11 +1233,11 @@ async function renderWagerPanel(w, b) {
         <div class="stat"><span class="k">Win pays</span><span class="v" style="color:var(--amber)">${cw.stake * WAGER_WIN_MULT} 🪙</span></div>
         <div class="stat"><span class="k">Seed block</span><span class="v">#${cw.targetBlock}</span><span class="rec" style="font-size:11px">${bn === null ? '' : ready ? `mined (now #${bn})` : `now #${bn} · ${cw.targetBlock - bn + 1} to go`}</span></div>
       </div>
-      <div class="rewardLine" style="margin-top:6px"><span>⏳ <b>Pending</b>: your bud's brain was snapshotted at commit (frozen until settle). Anyone may settle once the seed block is mined; settle within ${BLOCKHASH_WINDOW} blocks of it or the wager is forfeited.</span>
+      <div class="rewardLine" style="margin-top:6px"><span>⏳ <b>Pending</b>: your bud's brain was snapshotted at commit (frozen until settle). The track is drawn when it settles. Anyone may settle once the seed block is mined; settle within ${BLOCKHASH_WINDOW} blocks of it (~51 min on mainnet) or the wager is forfeited.</span>
       <button class="btn amber small" id="wgSettle">${ready ? 'Settle now' : 'Mine & settle'}</button></div>`;
   } else if (cw) body = `<div class="rec" style="margin-top:6px">Settle your pending wager on <b>${wName(cw.worldId)}</b> first (one pending wager per wallet). <button class="btn amber small" id="wgSettle">Settle it</button></div>`;
   else if (d.wagered) body = res ? wagerResultHtml(res)
-    : `<div class="rec" style="margin-top:6px"><span class="chipTag">✓ today's wager used</span> Come back tomorrow for a new maze and a new try.</div>`;
+    : `<div class="rec" style="margin-top:6px"><span class="chipTag">✓ today's wager used</span> Come back tomorrow for a new try.</div>`;
   else if (!d.maxStake) body = `<div class="rec" style="margin-top:6px">This world's daily pays no reward, so its wager is closed (max stake = the daily reward).</div>`;
   else body = `<div class="rewardLine" style="margin-top:8px"><span>Stake <input type="number" id="wgStake" min="${WAGER_MIN}" max="${d.maxStake}" value="${Math.min(10, d.maxStake)}" class="fld" style="width:74px;display:inline-block"> 🪙
       <span class="rec" id="wgPreview" style="font-size:12px"></span></span>
@@ -1289,7 +1266,7 @@ async function commitDailyWagerFlow(w, slot, stake, maxStake) {
   try { await sendTx('commitDailyWager', CSEL.wlCommitWager, ['uint32', 'uint8', 'uint256'], [w.id, slot, stake], WL()); }
   catch (e) { if (btn) btn.disabled = false; return; }
   SND.chime();
-  toast(`🎲 ${stake} BYTES burned and committed. The race seed is the hash of a block that does not exist yet…`, 2600);
+  toast(`🎲 ${stake} BYTES burned and committed. The next block's hash picks the seed and the track…`, 2600);
   await refreshPet().catch(() => {}); renderPetPanel();
   await renderWorlds();
 }
@@ -1301,10 +1278,11 @@ async function settleDailyWagerFlow() {
   let rec;
   try { rec = await sendTx('settleDailyWager', CSEL.wlSettleWager, ['address'], [RPC.from], WL()); } catch (e) { return; }
   const lg = receiptLogs(rec, TOPIC.wagerSettled)[0];
-  const a = lg ? logArgs(lg, ['uint32', 'uint256', 'bool', 'uint256', 'uint32', 'bool']) : [c.day, c.stake, false, 0n, 0, false];
+  const a = lg ? logArgs(lg, ['uint32', 'uint256', 'bool', 'uint256', 'uint32', 'bool', 'uint256']) : [c.day, c.stake, false, 0n, 0, false, 0n];
   const won = !!a[2], payout = BigInt(a[3]), stake = BigInt(a[1]), expired = !!a[5];
   const slot = (w.buds.find(x => x.exists) || { slot: 0 }).slot;
-  const res = { won, payout, stake, expired, seed: Number(a[4]), track: c.track, slot: CAMP.slot !== null && CAMP.slot !== undefined ? CAMP.slot : slot,
+  // the track was DRAWN AT SETTLE (DailyWagerSettled.track): replay that one
+  const res = { won, payout, stake, expired, seed: Number(a[4]), track: Number(a[6]), slot: CAMP.slot !== null && CAMP.slot !== undefined ? CAMP.slot : slot,
     text: won ? `🎲 Ghost wager: WON · +${payout} 🪙` : expired ? `⌛ Ghost wager: forfeited (seed block aged out) · ${stake} 🪙 burned` : `🎲 Ghost wager: lost · ${stake} 🪙 burned` };
   CAMP.wagerRes = CAMP.wagerRes || {};
   CAMP.wagerRes[`${c.worldId}:${c.day}`] = res;
@@ -1313,38 +1291,6 @@ async function settleDailyWagerFlow() {
   await refreshPet().catch(() => {}); renderPetPanel();
   await renderWorlds();
   if (!expired) replayLast(w, w.buds[res.slot], { what: 'wager', ghost: true, track: res.track, text: res.text });
-}
-
-// ---- the TRIAL-TRACK ghost wager (WorldLoops.challengeWorldGhost / settleWorldGhost) ----
-// The daily wager's model on the world's trial track (see the GHOST WAGERS note above).
-async function challengeWorldGhostFlow(w, slot, stake, maxStake) {
-  stake = Math.floor(stake);
-  if (!(stake >= WAGER_MIN && stake <= maxStake)) { toast(`Stake ${WAGER_MIN}–${maxStake} BYTES (the max is this world's daily reward).`); return; }
-  if (PET.bytes < stake) { toast(`👻 You need ${stake} BYTES to stake (you have ${PET.bytes}). World dailies pay BYTES.`); return; }
-  try {
-    await sendTx('challengeWorldGhost', CSEL.wlChallenge, ['uint32', 'uint8', 'uint256'], [w.id, slot, stake], WL());
-  } catch (e) { return; }
-  toast(`👻 ${stake} BYTES burned and committed. The dice lock in 4 blocks…`, 2200);
-  await settleWorldGhostFlow();
-}
-async function settleWorldGhostFlow() {
-  const c = await readGhostCommit();
-  if (!c) { toast('No trial-track wager pending.'); return; }
-  const w = CAMP.data.worlds[c.worldId - 1];
-  await waitPastBlock(c.targetBlock);
-  let rec;
-  try { rec = await sendTx('settleWorldGhost', CSEL.wlSettle, ['address'], [RPC.from], WL()); } catch (e) { return; }
-  const lg = receiptLogs(rec, TOPIC.ghostSettled)[0];
-  const a = lg ? logArgs(lg, ['uint32', 'uint256', 'bool', 'uint256', 'uint32', 'bool']) : [c.day, c.stake, false, 0n, 0, false];
-  const won = !!a[2], payout = BigInt(a[3]), stake = BigInt(a[1]), expired = !!a[5];
-  const slot = CAMP.slot !== null && CAMP.slot !== undefined ? CAMP.slot : (w.buds.find(x => x.exists) || { slot: 0 }).slot;
-  if (won) SND.fanfare(); else SND.sad();
-  CAMP.last[`${w.id}:${slot}`] = { what: 'ghost', ghost: true, track: w.trial, replay: !expired,
-    text: `👻 Trial-track wager: ${won ? `<b style="color:var(--mint)">WON</b> · +${payout} 🪙 (2× stake)` : expired ? '<b style="color:var(--coral)">forfeited</b> (seed block aged out)' : '<b style="color:var(--coral)">lost</b>'} · stake ${stake} 🪙 burned at commit` };
-  CAMP.slot = slot;
-  await refreshPet().catch(() => {}); renderPetPanel();
-  await renderWorlds();
-  if (!expired) replayLast(w, w.buds[slot], CAMP.last[`${w.id}:${slot}`]);
 }
 
 // ============================================================ lineage tree
@@ -1589,15 +1535,18 @@ const XSEL = {
   wrDailies: '7748b9b2', wrDailiesWorld: '149a72ad', wrAdvantage: 'd5bd28f0',
   // dailies v2 (DailiesTerms += maze spec, ghost kind, ghost tier multiple;
   // 2026-09-29 += targetMultBps, lbShareBps, lbTopN -> new tuple selectors)
-  wrRegisterFull: '9ad48fcb', wrRegisterOpenFull: '68d626ac',
-  // entries carry no dailies of their own (owner ruling 2026-10-03): plain registerEntryWorld
-  wrRegisterEntry: 'ca33f79b', wrFamilyTracks: '41d633e1',
+  // 2026-10-04: += (uint16[] families, CurriculumGate) — the probe gate is armed IN the
+  // registration tx (mandatory on IG entries, opt-in on normal worlds)
+  wrRegisterFull: 'ae49802d', wrRegisterOpenFull: '68d626ac',
+  // entries carry no dailies of their own (owner ruling 2026-10-03)
+  wrRegisterEntry: '2b7b11d7', wrFamilyTracks: '41d633e1',
   // CommunityCampaign
   ccBudInfo: 'ee987db1', ccBudDetail: '5818455b', ccBudFromPet: 'd382f0c3', ccBudFromBud: '80b25727',
   ccBudFromCampaignBud: '88a089bd', ccDelete: '80012326', ccTrain: 'e540548b', ccTrial: '72b6c4e3',
   ccCommitGhost: '70d4e704', ccSettleGhost: '3e221cee', ccWorldTrainingRaces: 'ba5fc7ce',
-  // the probe-gated curriculum on community / entry worlds (owner ruling 2026-10-03 B)
-  ccArm: 'd02228dc', ccProbe: '43bd1609', ccCurriculumOf: '4d7606a2', ccProbePoolOf: '9bd0d15c', ccRungState: '345636b0',
+  // the probe-gated curriculum on community / entry worlds (owner rulings 2026-10-03 B + 2026-10-04:
+  // armed by WorldRegistry inside the registration tx — there is no creator arm call)
+  ccProbe: '43bd1609', ccCurriculumOf: '4d7606a2', ccProbePoolOf: '9bd0d15c', ccRungState: '345636b0',
   // FamilyTracks (the built-in track families as public draws + probe pools)
   ftDraw: 'c1f80ec9', ftBuildPool: '7d168128', ftPoolOf: '33f68b73', ftDrawIdOf: '0e8622df', ftDrawOf: '82f4eab1',
   // CommunityLoops
@@ -2228,9 +2177,10 @@ async function openRegisterWorld(opts = {}) {
         if (open) await sendTx('registerOpenWorldFull', XSEL.wrRegisterOpenFull, ['uint256', 'uint32', 'uint16', 'uint16', 'string', MODE_T, DAILIES_T], [trial, bar, dnf, ticks, name, ZERO_MODE(), dail], WR());
         else {
           const order = await materializeRungs(rb.items);
-          await sendTx('registerWorldFull', XSEL.wrRegisterFull, ['uint256[]', 'uint256', 'uint32', 'uint16', 'uint16', 'string', MODE_T, DAILIES_T], [order, trial, bar, dnf, ticks, name, ZERO_MODE(), dail], WR());
+          const [fams, gate] = await curriculumArgs(rb.items, rb.gate());
+          await sendTx('registerWorldFull', XSEL.wrRegisterFull, ['uint256[]', 'uint256', 'uint32', 'uint16', 'uint16', 'string', MODE_T, DAILIES_T, 'uint16[]', GATE_T],
+            [order, trial, bar, dnf, ticks, name, ZERO_MODE(), dail, fams, gate], WR());
           n = await call1(WR(), XSEL.wrCount, [], [], 'uint32');
-          await armGate(n, rb.items, rb.gate());
         }
         SND.fanfare(); closeModal(); toast(`🪐 "${esc(name)}" is registered${!open && rb.gate() ? ' with the probe-gated curriculum' : ''}.`);
         n = n || await call1(WR(), XSEL.wrCount, [], [], 'uint32'); CAMP.csel = n;
@@ -2247,7 +2197,9 @@ window.renderCommunityView = renderCommunityView;
 // 2026-10-03 B; research/inverted-ghost.md §12): FAMILY rungs (FamilyTracks:
 // a built-in generator family + kind + seed, probed on fresh draws of the
 // family) or YOUR Workshop tracks (probed on held-out race seeds: SELF), and
-// the campaign's gate (CommunityCampaign.armCurriculum) on by default.
+// the campaign's gate on by default — armed by WorldRegistry INSIDE the
+// registration tx (owner ruling 2026-10-04): mandatory for IG entries, opt-in
+// for normal worlds.
 const FT = () => RPC.addr.familyTracks;
 const FAMILIES = [
   { f: 1, name: 'FLOW', note: 'the W1 movement families', kinds: [[0, 'TURNS · corridors + corners'], [2, 'J3 · three speed junctions'], [3, 'GOO · road vs goo junctions'], [1, 'J1 · one junction (6 layouts)'], [4, 'TRIAL · lead-in + mixed junctions']] },
@@ -2271,8 +2223,8 @@ function rungItemLabel(it, tracks) {
   return `🛠 #${it.trackId}${t ? ` · ${esc(t.name)} · par ${t.par}` : ''}`;
 }
 /// The curriculum builder: an ordered rung list (family draws and/or your
-/// Workshop tracks) + the probe-gate toggle.
-function rungBuilderHtml(prefix, tracks) {
+/// Workshop tracks) + the probe-gate toggle (`mandatory`: IG entries, always on).
+function rungBuilderHtml(prefix, tracks, mandatory) {
   return `<div class="sectionTitle" style="margin:12px 0 4px">Curriculum <span style="font-weight:600;letter-spacing:0;text-transform:none">· rungs in training order (1-12)</span></div>
     <div id="${prefix}RList" style="display:grid;gap:4px;padding:6px;border:1px solid var(--line);border-radius:8px;min-height:30px"></div>
     <div class="formGrid" style="margin-top:6px">
@@ -2285,8 +2237,8 @@ function rungBuilderHtml(prefix, tracks) {
         <button class="btn ghost small" id="${prefix}RW1" type="button" title="TURNS #16, J3 #25, GOO #9: the campaign's measured W1 lessons">W1 lessons preset</button></div></label>
     </div>
     <div style="display:flex;gap:12px;align-items:flex-start;margin-top:6px"><canvas id="${prefix}RPrev" style="border-radius:8px"></canvas><div class="rec" id="${prefix}RHint" style="font-size:12px;color:var(--ink-dim);flex:1"></div></div>
-    <label style="display:flex;gap:8px;align-items:center;flex-direction:row;margin-top:8px;font-weight:700"><input type="checkbox" id="${prefix}Gate" checked style="width:auto">
-      🎓 Probe-gated curriculum (the campaign's rules: stop before overtraining)</label>
+    <label style="display:flex;gap:8px;align-items:center;flex-direction:row;margin-top:8px;font-weight:700"><input type="checkbox" id="${prefix}Gate" checked ${mandatory ? 'disabled' : ''} style="width:auto">
+      🎓 Probe-gated curriculum (the campaign's rules: stop before overtraining)${mandatory ? ' <span class="chipTag cy">required for entries</span>' : ''}</label>
     <div class="formGrid"><label title="Each probe race must finish within this multiple of its draw's best time (the campaign uses 1.5)">Probe bar (× best time)<input id="${prefix}GateMult" value="1.5"></label></div>
     <div class="rec" id="${prefix}GateHint" style="font-size:12px;color:var(--ink-dim)"></div>`;
 }
@@ -2311,7 +2263,7 @@ function bindRungBuilder(prefix, tracks) {
     const g = $(prefix + 'Gate').checked, nf = items.filter(x => x.src === 'fam').length;
     $(prefix + 'GateMult').disabled = !g;
     $(prefix + 'RHint').innerHTML = nf ? `🧬 ${nf} family ${nf === 1 ? 'rung' : 'rungs'}: public draws (anyone may use them; no Workshop publishing). Registering creates each draw once on chain.` : 'Family rungs are the recommended source: their probes race fresh, never-trained draws of the same family.';
-    $(prefix + 'GateHint').innerHTML = g ? `Each rung <b>graduates</b> on a 🔬 probe (${GATE_DEFAULT[0]} eval races + ${GATE_DEFAULT[1]} review races on earlier rungs), then <b>locks</b> against training; a rung trains at most 16 races between probes; graduated rungs are <b>rehearsed</b> 1 race in ${GATE_DEFAULT[3]} at half the NN alpha; the trial opens once every rung graduated. Set once, at creation.`
+    $(prefix + 'GateHint').innerHTML = g ? `Each rung <b>graduates</b> on a 🔬 probe (${GATE_DEFAULT[0]} eval races + ${GATE_DEFAULT[1]} review races on earlier rungs), then <b>locks</b> against training; a rung trains at most 16 races between probes; graduated rungs are <b>rehearsed</b> 1 race in ${GATE_DEFAULT[3]} at half the NN alpha; the trial opens once every rung graduated. Armed in the registration transaction itself: nobody can train before it.`
       : '<b style="color:var(--amber)">Ungated:</b> players may train any rung any number of times (full TD): they must find the stopping point themselves (NN buds overtrain and forget earlier rungs: §12 measured 3-7% of ungated buds keep every lesson vs 96% gated).';
   };
   $(prefix + 'RFam').onchange = () => { kinds(); };
@@ -2345,18 +2297,20 @@ async function materializeRungs(items) {
   }
   return ids;
 }
-/// Arm the gate on a world just registered: build each family's canonical
-/// probe pool if nobody has yet (FamilyTracks.buildPool), then
-/// CommunityCampaign.armCurriculum (creator, set once, before any training).
-async function armGate(worldId, items, gate) {
-  if (!gate) return;
+/// The registration's curriculum arguments (owner ruling 2026-10-04: the gate
+/// is armed by WorldRegistry inside the registration tx): each rung's probe
+/// source (family << 8 | kind, or 0 = SELF) and the gate tuple. Builds each
+/// family's canonical probe pool first if nobody has yet (FamilyTracks.
+/// buildPool: the arm reads it). Ungated -> no families + an all-zero gate.
+async function curriculumArgs(items, gate) {
+  if (!gate) return [[], [0, 0, 0, 0, 0, 0]];
   const fams = items.map(it => (it.src === 'fam' ? (it.f << 8) | it.k : 0));
   for (const it of items) {
     if (it.src !== 'fam') continue;
     const pool = await call1(FT(), XSEL.ftPoolOf, ['uint8', 'uint8'], [it.f, it.k], 'uint256[]').catch(() => []);
     if (!pool.length) await sendTx('buildPool', XSEL.ftBuildPool, ['uint8', 'uint8'], [it.f, it.k], FT());
   }
-  await sendTx('armCurriculum', XSEL.ccArm, ['uint32', 'uint16[]', GATE_T], [worldId, fams, gate], CC());
+  return [fams, gate];
 }
 /// Run a community bud's rung PROBE (eval only): the Probe event carries every
 /// race's steps and bar (the same event as WorldCampaign's).
@@ -2425,8 +2379,9 @@ function trialCfgTuple(maxTicks, m) {
 }
 /// Entry registration (owner ruling 2026-10-03: an entry is a track cohort for
 /// beating the IG, with no dailies of its own; its dailies world is the IG).
-async function submitEntryWorld(openId, rungs, name) {
-  return sendTx('registerEntryWorld', XSEL.wrRegisterEntry, ['uint32', 'uint256[]', 'string'], [openId, rungs, name], WR());
+/// 2026-10-04: the probe gate is MANDATORY and armed in this same tx.
+async function submitEntryWorld(openId, rungs, name, fams, gate) {
+  return sendTx('registerEntryWorld', XSEL.wrRegisterEntry, ['uint32', 'uint256[]', 'string', 'uint16[]', GATE_T], [openId, rungs, name, fams, gate], WR());
 }
 async function loadIG() {
   if (!IG()) return null;
@@ -2542,7 +2497,7 @@ async function renderIGView(body) {
   });
 }
 
-// ---- entry curriculum submission (+ the probe gate, owner rulings 2026-10-03) ----
+// ---- entry curriculum submission (+ the MANDATORY probe gate, owner rulings 2026-10-03 + 2026-10-04) ----
 async function openSubmitEntry(openId) {
   const c = CAMP.comm, w = c.worlds.find(x => x.id === openId);
   const tracks = c.tracks.filter(t => t.trackId !== w.trial);
@@ -2550,7 +2505,7 @@ async function openSubmitEntry(openId) {
     <div class="sub">Your entry is an ordinary world whose trial is <b>${esc(w.name)}</b>'s ghost. Build its rungs in order from the <b>built-in track families</b>
       (recommended: the gate probes them on fresh draws) and/or your own Workshop tracks (never the trial). Copying a Workshop rung another entry published first gets you disqualified; family draws are public.</div>
     <div class="formGrid"><label class="full">Entry name<input id="seName" maxlength="40" value="My Curriculum"></label></div>
-    ${rungBuilderHtml('se', tracks)}
+    ${rungBuilderHtml('se', tracks, true)}
     <div class="rec" style="font-size:11.5px;color:var(--ink-dim);margin-top:6px">📅 Entries have <b>no dailies of their own</b>: every bud into your entry pays the ghost's terms (the winner pot while it is live; afterwards the IG world's challenge daily). Your reward is the pot's author half if your curriculum raises the winner.</div>
     <div class="modalBtns"><button class="btn ghost" id="mCancel">Cancel</button><button class="btn mint" id="mSub" style="flex:2">Submit &amp; enroll</button></div>`);
   $('mCancel').onclick = closeModal;
@@ -2560,11 +2515,11 @@ async function openSubmitEntry(openId) {
     $('mSub').disabled = true;
     try {
       const rungs = await materializeRungs(rb.items);
-      await submitEntryWorld(openId, rungs, $('seName').value.trim() || 'Entry');
+      const [fams, gate] = await curriculumArgs(rb.items, rb.gate());
+      await submitEntryWorld(openId, rungs, $('seName').value.trim() || 'Entry', fams, gate);
       const n = await call1(WR(), XSEL.wrCount, [], [], 'uint32');
       try { await sendTx('enroll', IGSEL.enroll, ['uint32'], [n], IG()); } catch (e) {}
-      await armGate(n, rb.items, rb.gate());
-      SND.fanfare(); closeModal(); toast(`📜 Entry #${n} submitted and enrolled${rb.gate() ? ' with the probe-gated curriculum' : ''}.`);
+      SND.fanfare(); closeModal(); toast(`📜 Entry #${n} submitted and enrolled with the probe-gated curriculum.`);
       await renderIGView($('worldsBody'));
     } catch (e) { $('mSub').disabled = false; }
   };

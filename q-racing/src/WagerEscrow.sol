@@ -71,7 +71,8 @@ interface IWorldRulesView {
 ///      everyone — including the parties — until it is mined. If settlement is so
 ///      late the hash ages out of the EVM's 256-block window, the match RE-ARMS
 ///      to a fresh future block instead of racing on a constant (farmable) seed
-///      (mirror Wagers.settle / WorldLoops.settleWorldGhost).
+///      (mirror Wagers.settle; WorldLoops' daily ghost wager instead FORFEITS an
+///      aged-out target, research/wager-house-edge.md).
 ///   2. COMMIT-REVEAL (1v1). Each party commits keccak256(secret) at
 ///      propose/accept and reveals at settle; the seed folds BOTH secrets with
 ///      the blockhash. Neither secret can be chosen to steer a known seed (the

@@ -6,6 +6,7 @@ import {QRaceEngine} from "./QRaceEngine.sol";
 import {TileTable} from "./TileTable.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {DailyMazeSpec, DailyMazeLib, DG_NONE, DG_WORLD, DG_BRAIN} from "./DailyMazeSpec.sol";
+import {CurriculumGate, ICurriculumArm} from "./CurriculumGate.sol";
 
 // ── ModeSpec value constants (SINGLE SOURCE, file-level) ─────────────────────
 // These are file-level so BOTH WorldRegistry (which re-exposes them as public
@@ -146,7 +147,8 @@ uint256 constant MS_MAX_CUSTOM_TILE_CLASSES = 4;
 ///             src/InvertedGhost.sol;
 ///           - an ENTRY world (registerEntryWorld): anyone supplies a curriculum
 ///             (their OWN Workshop tracks, same publisherOf gate, or public
-///             FamilyTracks draws) against an open world. Entries are track
+///             FamilyTracks draws) AND ITS PROBE GATE (mandatory, armed in
+///             the same tx — owner ruling 2026-10-04) against an open world. Entries are track
 ///             cohorts for beating the IG: they carry NO dailies of their own —
 ///             the open world's terms + pot serve every entry (dailiesWorld,
 ///             owner ruling 2026-10-03). The entry INHERITS the parent's trial track, Trial spec and
@@ -224,6 +226,11 @@ contract WorldRegistry {
     /// track — public content (no author), so the publisher gate accepts it.
     /// SET-ONCE by the deployer; until set only Workshop rungs register.
     IFamilyDraws public familyTracks;
+    /// SET-ONCE by the deployer: the curriculum-gate arming hook
+    /// (CommunityCampaign.armAtRegistration), called inside a world's
+    /// registration tx. Until set, entry worlds (gate mandatory) and gated
+    /// normal worlds cannot register.
+    ICurriculumArm public curriculumArm;
 
     // --- creator ModeSpec (L2 step 4) ---------------------------------------
     /// The world-level, creator-supplied, immutable game-mode configuration. Maps
@@ -363,7 +370,8 @@ contract WorldRegistry {
     error NotOpenWorld();                      // registerEntryWorld parent is not an open world
     // --- dailies terms --------------------------------------------------------
     error BadDailies();                        // DailiesTerms out of range (see DailiesTerms)
-    error NotDeployer();                       // setFamilyTracks: deployer-only, set-once
+    error NotDeployer();                       // setFamilyTracks / setCurriculumArm: deployer-only, set-once
+    error BadCurriculum();                     // entry without a gate / families without a gate / no arming hook
 
     // --- events -------------------------------------------------------------
     event WorldRegistered(
@@ -394,6 +402,24 @@ contract WorldRegistry {
     function setFamilyTracks(IFamilyDraws f) external {
         if (msg.sender != deployer || address(familyTracks) != address(0)) revert NotDeployer();
         familyTracks = f;
+    }
+
+    /// Wire the curriculum-gate arming hook (set-once, deployer).
+    function setCurriculumArm(ICurriculumArm a) external {
+        if (msg.sender != deployer || address(curriculumArm) != address(0)) revert NotDeployer();
+        curriculumArm = a;
+    }
+
+    /// Arm `worldId`'s probe gate in THIS tx (owner ruling 2026-10-04). An
+    /// ungated curriculum (probeRaces 0) must name no families; `required`
+    /// (entry worlds) rejects it outright.
+    function _arm(uint32 worldId, uint16[] calldata families, CurriculumGate calldata g, bool required) internal {
+        if (g.probeRaces == 0) {
+            if (required || families.length != 0) revert BadCurriculum();
+            return;
+        }
+        if (address(curriculumArm) == address(0)) revert BadCurriculum();
+        curriculumArm.armAtRegistration(worldId, families, g);
     }
 
     /// The rung PUBLISHER gate: the registrant's own Workshop track, or a public
@@ -502,7 +528,11 @@ contract WorldRegistry {
     }
 
     /// A normal world with a ModeSpec (all-zero = FINISH_ORDER racing; carries
-    /// the rules pin) AND its community-dailies terms, both immutable.
+    /// the rules pin), its community-dailies terms, both immutable, AND its
+    /// OPTIONAL probe-gated curriculum (`families` = per-rung probe sources,
+    /// `g` = gate settings; g.probeRaces 0 + no families = ungated), armed in
+    /// THIS tx (CommunityCampaign.armAtRegistration; owner ruling 2026-10-04 —
+    /// there is no separate arm tx to front-run).
     function registerWorldFull(
         uint256[] calldata rungTracks,
         uint256 trialTrack,
@@ -511,12 +541,15 @@ contract WorldRegistry {
         uint16 maxTicks,
         string calldata name,
         ModeSpec calldata spec,
-        DailiesTerms calldata d
+        DailiesTerms calldata d,
+        uint16[] calldata families,
+        CurriculumGate calldata g
     ) external returns (uint32 worldId) {
         ModeSpecLib.validate(spec, maxTicks);
         _checkRules(spec.rulesVersion);
         worldId = _register(rungTracks, trialTrack, barX10, dnf, maxTicks, name, spec, true);
         _setDailies(worldId, d);
+        _arm(worldId, families, g, false);
     }
 
     /// An open (Inverted-Ghost) world with a ModeSpec and its CHALLENGE DAILY
@@ -676,10 +709,17 @@ contract WorldRegistry {
     /// It has NO dailies of its own: an entry is a track cohort for beating the
     /// IG, so its dailies world is the open world (dailiesWorld; owner ruling
     /// 2026-10-03 — registerEntryWorldFull and per-entry terms are gone).
-    function registerEntryWorld(uint32 openWorldId, uint256[] calldata rungTracks, string calldata name)
-        external
-        returns (uint32 worldId)
-    {
+    /// THE PROBE GATE IS MANDATORY (owner ruling 2026-10-04): `families` (per-
+    /// rung probe sources) and `g` (probeRaces >= 1) are armed in THIS tx
+    /// (CommunityCampaign.armAtRegistration), so an ungated entry cannot exist
+    /// and nobody can train on the entry before its gate is armed.
+    function registerEntryWorld(
+        uint32 openWorldId,
+        uint256[] calldata rungTracks,
+        string calldata name,
+        uint16[] calldata families,
+        CurriculumGate calldata g
+    ) external returns (uint32 worldId) {
         World storage p = worlds[openWorldId];
         if (!p.exists) revert NoWorld();
         if (!p.openCurriculum) revert NotOpenWorld();
@@ -711,6 +751,7 @@ contract WorldRegistry {
         }
         emit WorldRegistered(worldId, msg.sender, name, rl, trialTrack);
         emit EntryWorldRegistered(worldId, openWorldId, msg.sender, rl);
+        _arm(worldId, families, g, true);
     }
 
     /// A pinned rules version must be registered in the engine (the registry is

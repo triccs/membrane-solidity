@@ -214,23 +214,24 @@ contract RegisterWorlds is Script {
         reasoning as "worlds registered later, not here" above — they register
         NO per-world dailies or ghosts. That is deliberately a SEPARATE,
         owner-run op, same shape as this file, run AFTER both RegisterWorlds
-        (worlds must be `live` — registerDaily/registerWorldGhost both revert
+        (worlds must be `live` — registerDaily/registerDailyGhost both revert
         BadWorld() otherwise) and the owner minting + training a certified
         ghost-stock brain per world (the same "certified stock the owner mints
         and trains off this contract" op Genesis starter lines / GhostPack
-        members already use — see WorldLoops.sol's registerWorldGhost comment).
+        members already use — script/RegisterGhosts.s.sol).
 
         Per world (Movement / Venturi / Jumping / Shooting / Delivery), the
         owner would run, from the WorldLoops address (WORLD_LOOPS env var,
         owner key). (Dailies v2, 2026-09-28: with WORLD_LOOPS set THIS script
         already registers each world's DAILY-MAZE spec — DailySpecs.registerAll.
         The daily ghost is registerDailyGhost(worldId, carId, true) — any world,
-        mode worlds included; unset, the daily WAGER races the wager ghost
-        below, and with neither there is no daily wager. Owner ruling
+        mode worlds included; without one there is no daily wager. Owner ruling
         2026-09-29: claimDaily is SOLO; the ghost race is the BYTES wager
         commitDailyWager / settleDailyWager — 2026-10-03: double-or-nothing,
         stake <= dailyReward, win 2x stake, loss burns the stake, one try per
-        wallet per world per day; the trial-track wager is the same model.)
+        wallet per world per day; 2026-10-04: its track is drawn at settle and
+        it is the ONLY ghost wager — the trial-track wager, registerWorldGhost,
+        is retired.)
 
             worldLoops.registerDaily(worldId, rewardBytes, true);
                 // rewardBytes: flat BYTES paid once/day/(player,world) on an
@@ -243,17 +244,12 @@ contract RegisterWorlds is Script {
                 // so a fin-gated payout would never fire there). W5's daily
                 // IS registrable like the others.
 
-            worldLoops.registerWorldGhost(worldId, ghostCarId, true);
+            worldLoops.registerDailyGhost(worldId, ghostCarId, true);
                 // ghostCarId: a certified stock brain minted+trained by the
-                // owner OFF this contract (engine.setBrainKind/breedBrains,
-                // same op as Genesis lines / GhostPack members), then
+                // owner OFF this contract (RegisterGhosts.s.sol), then
                 // referenced here — WorldLoops never trains it, only races it
-                // via runRace(cfg.duelGame = 1, D17 Lane Blotto) at settle.
-                // RACING-ONLY AT LAUNCH: this call REVERTS
-                // (ModeGhostUnsupported) for any non-FINISH_ORDER world, so
-                // W5 "Delivery" gets NO wagered ghost until a mode-duel
-                // settle design is measured — the runbook's wager-lane
-                // ruling enforced in code, not by operator discipline.
+                // at a daily-wager settle (DailyRaceLib, D17 Lane Blotto, on
+                // a track drawn from the settle seed). Mode worlds included.
 
         This is deliberately left as documentation, not code: unlike track
         registration (deterministic from WorldBuilder's salts), the per-world
