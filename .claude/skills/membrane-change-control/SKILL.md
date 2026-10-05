@@ -567,6 +567,40 @@ costs real value to produce.
 > clamp; negative control pasted in the commit. The same review killed the
 > memo's equal-`G/N` weighting (N inflatable by junk onboarding).
 
+### N15 — A step that runs BEFORE the step that sizes its amount must size its own; a placeholder default is never an amount to move
+
+If a value-moving step reads a target that a LATER step computes, it reads
+whatever default was there. Before you add or review such a read, grep every
+reader of the default and ask, for each: does it run before or after the step
+that narrows it? A default that exists only so an early exit is well-formed
+must not be the amount a value-moving step moves.
+
+Two corollaries from the same change:
+
+1. **Same name, different mechanism, different formula.** "Restore to borrow
+   LTV" is `D(L−B)/(L(1−B))` for a SALE (collateral leaves with the
+   repayment) and `D(L−B)/L` for a REPAYMENT that leaves collateral in place
+   (venue recall). Reusing the sale target for a recall over-asks by
+   1/(1−B), about 14x at B = 93%.
+2. **Assert the landing on what was DELIVERED, not on what was asked.** A
+   venue can return less than the ask (master's USDC return leg pays the
+   Transmuter usage fee out of the delivery). A test that pins "lands exactly
+   at B" on a fee-charging fixture fails by exactly the fee ratio. That number
+   is the tell.
+
+> **Incident (OQ-18, 2026-10-05).** `_step1_debtAccrue` defaulted
+> `repayTarget = totalDebt` "so every pre-step-2 stop has a valid value".
+> Step 1.5 venue recall read it as its ask; the real liquidation amount
+> (`_getRepayQuantities`) is computed in Step 2, AFTER the recall. A position
+> $17 over its line could have ~95% of its debt recalled, be de-levered to
+> ~5% LTV, and pay fees on the whole recall. Every test passed, because every
+> test asserted the amount the code produced. Found by the recall-coverage
+> dataset (`docs/RESEARCH-RECALL-COVERAGE-DATASET.md` OQ-18, branch
+> `claude/laughing-pasteur-lzifki`), not by a test.
+> Fix: `LiquidationEngine._recallAsk` sizes the recall from the pre-recall
+> snapshot; class detector `testFuzz_RecallAsk_LandsAtB_AfterFees`
+> (`test/regression/RecallAskToBorrowLtv.t.sol`).
+
 ---
 
 ## 5. How a design decision gets made and recorded

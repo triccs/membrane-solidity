@@ -27,14 +27,14 @@ contract VenueRecall_GasLimitTest is Stream4LEFixture {
         vm.prank(address(view_));
         engine.liquidate(1, POS_OWNER, LIQUIDATOR);
 
-        // Griefer marked failed; good venue paid 500.
+        // Griefer marked failed; good venue paid the ask (500 − 52.5).
         assertEq(view_.failHistoryLength(), 1, "griefer banned");
         (, address banned) = view_.failHistory(0);
         assertEq(banned, address(griefer));
 
         assertEq(view_.recallHistoryLength(), 1, "good venue paid");
         (, , uint256 amt) = view_.recallHistory(0);
-        assertEq(amt, 500e18);
+        assertEq(amt, 500e18 - SOLVENT_STAGE_ASK_DISCOUNT);
     }
 
     function test_CallGasGriefer_Banned_CascadeContinues() public {

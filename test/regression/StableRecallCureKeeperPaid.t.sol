@@ -408,6 +408,19 @@ contract StableRecallCureKeeperPaidTest is RealWiringFixture {
     ///         `_applyFeeCap` (:2304-2318) is a no-op here: total rate ~1.58%
     ///         against a repayValue two orders of magnitude under the collateral
     ///         value, so `totalEst <= collateralValue`.
+    /// @dev The OQ-18 recall ask, in the engine's own integer order
+    ///      (`LiquidationEngine._recallAsk`; credit price 1e18, stipend 0):
+    ///      (D − B·C) / (1 − B·ρ), ρ = ramp at the raw pre-recall LTV + liqFee.
+    function _ask(uint256 debtPre, uint256 collAmt, uint256 price) internal pure returns (uint256) {
+        uint256 D = MembraneConstants.DECIMAL_FRACTIONAL;
+        uint256 c = price * collAmt / D;
+        uint256 lPre = debtPre * D / c;
+        uint256 ramp = lPre > STABLE_LTV ? (lPre - STABLE_LTV) * D / lPre : 0;
+        if (ramp > 2e17) ramp = 2e17;
+        uint256 rho = ramp + ENGINE_LIQ_FEE;
+        return (debtPre - BORROW_LTV * c / D) * D / (D - BORROW_LTV * rho / D);
+    }
+
     function _expectedFees(uint256 debtPre, uint256 collAmt, uint256 price, uint256 recalled)
         internal
         pure
@@ -418,16 +431,14 @@ contract StableRecallCureKeeperPaidTest is RealWiringFixture {
         uint256 lPre = debtPre * D / collateralValue;
         uint256 callerRate = lPre > STABLE_LTV ? (lPre - STABLE_LTV) * D / lPre : 0;
         if (callerRate > 2e17) callerRate = 2e17; // FEE_RAMP_CAP
-        // Fee BASE = what an ordinary liquidation of this breach charges on: the
-        // restore-to-borrow-LTV target at the pre-recall LTV
-        // (`_getRepayQuantities`: debt x (L - B) / (L x (1 - B))), never more
-        // than was actually recalled. Two-sided: a keeper wants the base to be
-        // the whole recall (~3x); the borrower wants 0.
-        uint256 borrowLtv = STABLE_LTV - MembraneConstants.BORROW_LTV_GAP;
-        uint256 frac = ((lPre - borrowLtv) * D / lPre) * D / (D - borrowLtv);
-        uint256 target = frac * debtPre / D;
-        uint256 base = target < recalled ? target : recalled;
-        require(base < recalled, "scenario must exercise the cap (target < recall)");
+        // Fee BASE = the recall ASK (OQ-18, owner 2026-10-05: "The Keeper
+        // should be paid the total ask pre-anything"), NOT the amount
+        // delivered: this fixture's return leg charges the 1% Transmuter usage
+        // fee, so the venue delivers 99% of the ask. Before OQ-18 the recall
+        // took ~2,850 and the base was min(restore-to-B sale target, recalled).
+        // Two-sided: a keeper wants a bigger base, the borrower wants 0.
+        uint256 base = _ask(debtPre, collAmt, price);
+        require(recalled < base, "scenario: the 1% return-leg fee leaves the delivery short of the ask");
         callerFeeColl = (callerRate * base / D) * D / price;
         protoFeeColl = (ENGINE_LIQ_FEE * base / D) * D / price;
     }
@@ -452,25 +463,22 @@ contract StableRecallCureKeeperPaidTest is RealWiringFixture {
     ///                     zero-window asset means instantMode: liquidatable at
     ///                     the line, no timer, ever.
     ///
-    ///   Step 1.5 recall   retrievable = min(depositPrincipal 3,000,
-    ///                       _liquidCdtBounded = 3,000 * (1 - MAX_USAGE_FEE 5%)
-    ///                       = 2,850)                              = 2,850 USDC
-    ///                     transmuted paired->CDT at the mock's 1% usage fee
-    ///                     ⇒ ~2,821.5 CDT actually delivered.
-    ///                     (The test never hard-codes this: it MEASURES the
-    ///                     engine's own `debtRepaid` and derives everything from
-    ///                     it, so a rounding change in the 4626/Transmuter legs
-    ///                     cannot make this test lie.)
+    ///   Step 1.5 recall   OQ-18 (owner 2026-10-05): the engine asks only for
+    ///                     the liquidation amount, fee-inclusive restore to
+    ///                     B = 87%: (8,600 − 0.87 × 9,500) / (1 − 0.87 × ρ),
+    ///                     ρ = ramp 0.58% + liqFee 1% ⇒ ask ~339.7 CDT. The venue
+    ///                     could cover ~2,850 (the pre-OQ-18 recall), so it is
+    ///                     asked for the whole ask and delivers it less the 1%
+    ///                     Transmuter usage fee. (The test never hard-codes
+    ///                     this: it MEASURES the engine's own `debtRepaid`.)
     ///
-    ///   Post-recall       debt ~5,778.5 / $9,500 = ~60.8% <= 90%  ⇒ CURED,
+    ///   Post-recall       debt ~8,260 / $9,500 = ~86.9% <= 90%  ⇒ CURED,
     ///                     Step 2 classifies `TimerStarted`, and the recall-only
-    ///                     lane fires (LiquidationEngine.sol:1428-1453).
-    ///   Post-FEE          fees ~47 USDS of 10,000 ⇒ collateral $9,455, LTV
-    ///                     ~61.1%: comfortably under 90%, so `Cdp.liquidate`
-    ///                     STEP 6 `_assertPositionSolventPostOp` (Cdp.sol:2211)
-    ///                     passes with ~29 points of LTV to spare. That margin
-    ///                     is deliberate — see the finding note at the bottom of
-    ///                     this file.
+    ///                     lane fires.
+    ///   Post-FEE          fees on the ask ~5.4 USDS ⇒ LTV lands just above
+    ///                     the 87% borrow LTV (the 1% return-leg shortfall),
+    ///                     ~3 points under the line, so `Cdp.liquidate` STEP 6
+    ///                     passes.
     ///
     /// @dev N10 — WHICH WAY DOES AN ATTACKER WANT THE KEEPER FEE TO MOVE? A
     ///      KEEPER wants it UP: over-seizure from a borrower whose own venue
@@ -626,6 +634,10 @@ contract StableRecallCureKeeperPaidTest is RealWiringFixture {
         assertEq(amtsAfter[0], COLLAT - callerFee - protoFee, "collateral reduced by the fee only");
         assertLe(ltvAfter, STABLE_LTV, "cured: post-call LTV is back under max LTV");
         assertGt(ltvAfter, 0, "vacuity guard: there is still debt to be under the line with");
+        // OQ-18: the ask lands at B after fees; the 1% return-leg fee leaves
+        // the delivery 1% short, so the landing is just above B.
+        assertGe(ltvAfter, BORROW_LTV, "OQ-18: at or just above borrow LTV");
+        assertLt(ltvAfter, BORROW_LTV + 1e15, "OQ-18: within 0.1 point of borrow LTV");
     }
 
     // =================================================================
@@ -683,6 +695,10 @@ contract StableRecallCureKeeperPaidTest is RealWiringFixture {
 
         (,,,,,,, uint256 ltvAfter,) = cdp.positionCollateral(pid, ALICE);
         assertLe(ltvAfter, STABLE_LTV, "cured");
+        // OQ-18: the ask lands at B after fees; the 1% return-leg fee leaves
+        // the delivery 1% short, so the landing is just above B.
+        assertGe(ltvAfter, BORROW_LTV, "OQ-18: at or just above borrow LTV");
+        assertLt(ltvAfter, BORROW_LTV + 1e15, "OQ-18: within 0.1 point of borrow LTV");
     }
 }
 
@@ -700,8 +716,11 @@ contract StableRecallCureKeeperPaidTest is RealWiringFixture {
 //      LESS than the fee's own LTV impact therefore passes Step 2, gets billed
 //      in Step 9, and is then reverted WHOLESALE by the CDP — reinstating
 //      exactly the failure this lane exists to remove (recall discarded, every
-//      retry identical). This test leaves ~29 LTV points of margin so it is not
-//      the property under test; the boundary case is untested.
+//      retry identical). [2026-10-05, OQ-18: the recall ask now INCLUDES the
+//      fee legs, so a fully delivered ask lands at borrow LTV AFTER fees (3
+//      points under the line here) — test/regression/RecallAskToBorrowLtv.t.sol.
+//      A cure with LESS than the ask still bills the full ask and can end above
+//      B; STEP 6 is now the monotone check, which that case passes.]
 //
 // F-2  [FIXED 2026-09-17: the recall-only lane now runs BEFORE SavedByDelay and
 //      clears the stale timer — see test/Stream4/VenueRecall_InstantLane.t.sol

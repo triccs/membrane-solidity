@@ -20,6 +20,12 @@ import {LiquidationEngine} from "../../contracts/LiquidationEngine.sol";
 ///         These drive the REAL LiquidationEngine; the position view is the
 ///         Stream-4 mock, whose canned `currentLtv` lets each test pin which
 ///         side of the line Step 2 sees AFTER the recall.
+///
+///         OQ-18 (owner 2026-10-05): Step 1.5 asks the venues only for the
+///         liquidation amount — the fee-inclusive restore to borrow LTV, from
+///         the PRE-recall collateral value (the mock's amounts x prices) — and
+///         the keeper is paid on that ask ("the total ask pre-anything"). The
+///         venue here holds 500; the ask at 95% on a 90% line is ~87.8.
 contract VenueRecallInstantLaneTest is Stream4LEFixture {
     HonestVenue internal venue;
 
@@ -27,7 +33,9 @@ contract VenueRecallInstantLaneTest is Stream4LEFixture {
     // 1000 units @ $1 against 950 CDT of debt ⇒ the keeper ACTS at 95% LTV.
     uint256 internal constant COLLATERAL = 1000e18;
     uint256 internal constant DEBT = 950e18;
-    uint256 internal constant RECALL = 500e18; // venue-funded; cures the position
+    uint256 internal constant RECALL = 500e18; // venue-funded; more than the ask
+    uint256 internal constant BORROW_LTV = MAX_LTV - 3e16; // what `_stage` reports
+    uint256 internal constant LIQ_FEE = 5e16; // Stream4LEFixture engine liqFee
 
     function setUp() public override {
         super.setUp();
@@ -61,15 +69,25 @@ contract VenueRecallInstantLaneTest is Stream4LEFixture {
         }
     }
 
-    /// @dev The caller fee the ordinary Step-9 machinery owes for liquidating
-    ///      `RECALL` of debt at the PRE-recall LTV (95%), instant-lane reference
-    ///      = max LTV (90%): Euler ramp (L − M)/L on the repaid amount, plus the
-    ///      fixture's 5% protocol liqFee (basefee is 0 in tests).
-    function _expectedFees() internal pure returns (uint256 callerFee, uint256 protoFee) {
+    /// @dev The recall-only lane's rates at the PRE-recall LTV (95%) against
+    ///      max LTV (90%): Euler ramp (L − M)/L, plus the fixture's 5% protocol
+    ///      liqFee (basefee is 0 in tests, so no gas stipend).
+    function _ramp() internal pure returns (uint256) {
         uint256 lPre = DEBT * 1e18 / COLLATERAL; // 95e16
-        uint256 ramp = (lPre - MAX_LTV) * 1e18 / lPre;
-        callerFee = RECALL * ramp / 1e18;
-        protoFee = RECALL * 5e16 / 1e18;
+        return (lPre - MAX_LTV) * 1e18 / lPre;
+    }
+
+    /// @dev OQ-18 ask, closed form from the owner ruling: repay r so that
+    ///      (DEBT − r) / (COLLATERAL − ρ·r) = B, ρ = ramp + liqFee. ~87.84.
+    function _ask() internal pure returns (uint256) {
+        uint256 rho = _ramp() + LIQ_FEE;
+        return (DEBT - BORROW_LTV * COLLATERAL / 1e18) * 1e18 / (1e18 - BORROW_LTV * rho / 1e18);
+    }
+
+    /// @dev Fees owed on the ask (the keeper's base, "pre-anything").
+    function _expectedFees() internal pure returns (uint256 callerFee, uint256 protoFee) {
+        callerFee = _ask() * _ramp() / 1e18;
+        protoFee = _ask() * LIQ_FEE / 1e18;
     }
 
     function _remaining0() internal view returns (uint256) {
@@ -97,12 +115,14 @@ contract VenueRecallInstantLaneTest is Stream4LEFixture {
         vm.prank(address(view_)); // N12: the engine is Cdp-only; the mock view IS the Cdp stand-in
         engine.liquidate(1, POS_OWNER, LIQUIDATOR);
 
-        // STATE / BALANCE deltas — the recall persisted.
+        // STATE / BALANCE deltas — the recall persisted, and asked only for
+        // the liquidation amount (OQ-18), not the 500 the venue holds.
         assertEq(view_.recallHistoryLength(), 1, "recall committed, not rolled back");
         (,, uint256 amt) = view_.recallHistory(0);
-        assertEq(amt, RECALL, "venue funds recalled");
-        assertEq(cdt.balanceOf(address(view_)), RECALL, "recalled CDT physically reached the CDP");
-        assertEq(cdt.balanceOf(address(venue)), 0, "and physically left the venue");
+        assertApproxEqAbs(amt, _ask(), 1e6, "recalled the ask, not the venue's whole balance");
+        assertLt(amt, RECALL / 5, "vacuity: the venue held far more than the ask");
+        assertEq(cdt.balanceOf(address(view_)), amt, "recalled CDT physically reached the CDP");
+        assertEq(cdt.balanceOf(address(venue)), RECALL - amt, "and only that left the venue");
 
         // A REAL (settleable) result, not the timer-only lane: the CDP must
         // settle the fee debit. debtRepaid == the recall, so the CDP's cascade
@@ -110,14 +130,17 @@ contract VenueRecallInstantLaneTest is Stream4LEFixture {
         (,, uint256 repaid, bool fully, bool valid, bool timerOnly,,) = engine.lastLiquidationResult();
         assertTrue(valid && !timerOnly, "settleable result");
         assertFalse(fully, "position stays open");
-        assertEq(repaid, RECALL, "debtRepaid is exactly the recall");
+        assertEq(repaid, amt, "debtRepaid is exactly the recall");
 
         // KEEPER PAY — exact, both directions.
         (uint256 callerFee, uint256 protoFee) = _expectedFees();
         assertGt(callerFee, 0, "vacuity guard: the ramp pays at 95% vs a 90% line");
         assertApproxEqAbs(
-            _remaining0(), COLLATERAL - callerFee - protoFee, 1e6, "collateral debited by EXACTLY the Step-9 fee on the recall"
+            _remaining0(), COLLATERAL - callerFee - protoFee, 1e6, "collateral debited by EXACTLY the Step-9 fee on the ask"
         );
+
+        // EFFECT (two-sided): the position lands at B after the fee legs.
+        assertApproxEqAbs((DEBT - repaid) * 1e18 / _remaining0(), BORROW_LTV, 1e10, "lands at B after fees");
 
         // No timer lane, and no Disco lockout stamp (nothing was seized into
         // the cascade; a cured recall cannot produce bad debt).
@@ -142,7 +165,7 @@ contract VenueRecallInstantLaneTest is Stream4LEFixture {
         assertEq(view_.recallHistoryLength(), 1, "recall committed");
         assertFalse(engine.hasArmedTimer(POS_OWNER, 1), "no timer armed");
         (uint256 callerFee, uint256 protoFee) = _expectedFees();
-        assertApproxEqAbs(_remaining0(), COLLATERAL - callerFee - protoFee, 1e6, "keeper paid on the recall");
+        assertApproxEqAbs(_remaining0(), COLLATERAL - callerFee - protoFee, 1e6, "keeper paid on the ask");
     }
 
     /// @notice The OTHER side (N10): with NO recall there is nothing to commit,
@@ -194,9 +217,9 @@ contract VenueRecallInstantLaneTest is Stream4LEFixture {
         assertFalse(engine.hasArmedTimer(POS_OWNER, 1), "no timer armed on a healthy position");
         (,, uint256 repaid,, bool valid, bool timerOnly,,) = engine.lastLiquidationResult();
         assertTrue(valid && !timerOnly, "settleable result");
-        assertEq(repaid, RECALL);
+        assertApproxEqAbs(repaid, _ask(), 1e6, "recalled the ask");
         (uint256 callerFee, uint256 protoFee) = _expectedFees();
-        assertApproxEqAbs(_remaining0(), COLLATERAL - callerFee - protoFee, 1e6, "keeper paid on the recall, exactly");
+        assertApproxEqAbs(_remaining0(), COLLATERAL - callerFee - protoFee, 1e6, "keeper paid on the ask, exactly");
         assertEq(engine.lastLiquidationTimestampForAsset(ATOM), 0, "no Disco stamp");
     }
 
@@ -275,61 +298,91 @@ contract VenueRecallInstantLaneTest is Stream4LEFixture {
         assertEq(view_.recallHistoryLength(), 1, "recall committed");
         (,, uint256 repaid,, bool valid, bool timerOnly,,) = engine.lastLiquidationResult();
         assertTrue(valid && !timerOnly, "paid lane, not a revert");
-        assertEq(repaid, RECALL);
+        // The ask is sized on the RAW ratio too (`_recallAsk`), so it is > 0
+        // although the scaled LTV (85.5%) reads under B (87%).
+        assertGt(repaid, 0, "the raw-LTV ask is non-zero");
+        assertLt(repaid, RECALL, "and it is the ask, not the venue balance");
         assertLt(_remaining0(), COLLATERAL, "keeper paid");
     }
 
-    /// @notice Fee BASE is capped at the ordinary restore-to-borrow-LTV target:
-    ///         a recall bigger than that target pays the keeper the SAME fee an
-    ///         ordinary liquidation of the breach would (never ~3x because the
-    ///         venue happened to hold the whole debt).
-    function test_FeeBase_CappedAtOrdinaryTarget() public {
-        // 1000 collateral, debt 950 ⇒ L 95%, B 87%: target = 950 x (0.95-0.87)/(0.95 x 0.13) ≈ 615.4.
-        // Fund the venue with the FULL debt so the recall (950) exceeds the target.
+    /// @notice OQ-18 INSTANCE. The venue holds the WHOLE debt (950). Before
+    ///         2026-10-05 Step 1.5 recalled all 950 (ask = full debt) and the
+    ///         keeper was billed on min(sale target ~615, recall). Now the
+    ///         recall asks only for the liquidation amount (~87.8) and the
+    ///         keeper is billed on that ask; the venue keeps the rest.
+    function test_RecallAsksOnlyLiquidationAmount_VenueKeepsRest_FeeOnAsk() public {
         _mintCdt(address(venue), DEBT - RECALL);
         venue.fund(POS_OWNER, DEBT);
         view_.setDebt(DEBT, 1e18, 0);
         view_.pushVenue(1, address(venue), DEBT);
-        _stage(0, 0); // fully repaid ⇒ post LTV 0
+        _stage(0, 80e16); // post-recall: under the line
 
         vm.prank(address(view_)); // N12: the engine is Cdp-only; the mock view IS the Cdp stand-in
         engine.liquidate(1, POS_OWNER, LIQUIDATOR);
 
         (,, uint256 repaid,,,,,) = engine.lastLiquidationResult();
-        assertEq(repaid, DEBT, "whole debt recalled");
-        uint256 lPre = DEBT * 1e18 / COLLATERAL;
-        uint256 b = MAX_LTV - 3e16;
-        uint256 target = (((lPre - b) * 1e18 / lPre) * 1e18 / (1e18 - b)) * DEBT / 1e18;
-        assertLt(target, DEBT, "scenario: target < recall");
-        uint256 ramp = (lPre - MAX_LTV) * 1e18 / lPre;
-        uint256 callerFee = target * ramp / 1e18;
-        uint256 protoFee = target * 5e16 / 1e18;
-        assertApproxEqAbs(_remaining0(), COLLATERAL - callerFee - protoFee, 1e6, "fee on the TARGET, not on the whole recall");
+        assertApproxEqAbs(repaid, _ask(), 1e6, "recalled the ask");
+        assertLt(repaid, DEBT / 10, "not the whole debt");
+        assertEq(cdt.balanceOf(address(venue)), DEBT - repaid, "venue keeps the rest of the stake");
+        (uint256 callerFee, uint256 protoFee) = _expectedFees();
+        assertApproxEqAbs(_remaining0(), COLLATERAL - callerFee - protoFee, 1e6, "fee on the ASK");
+        assertApproxEqAbs((DEBT - repaid) * 1e18 / _remaining0(), BORROW_LTV, 1e10, "lands at B after fees");
+    }
+
+    /// @notice Owner 2026-10-05: "The Keeper should be paid the total ask
+    ///         pre-anything." A venue that holds LESS than the ask (50 of
+    ///         ~87.8) can still cure (Step 2 sees 89% <= 90%). The keeper is
+    ///         billed on the full ask, not on the 50 delivered.
+    /// @dev    N10: the keeper wants the base UP, the borrower wants it DOWN to
+    ///         the delivered amount (the pre-ruling 2026-09-17 cap). The exact
+    ///         assertion pins the ruling in both directions.
+    function test_CureWithLessThanAsk_KeeperStillPaidOnTotalAsk() public {
+        venue = new HonestVenue(IERC20(address(cdt)));
+        _mintCdt(address(venue), 50e18);
+        venue.fund(POS_OWNER, 50e18);
+        view_.setDebt(DEBT, 1e18, 0);
+        view_.pushVenue(1, address(venue), 50e18);
+        _stage(0, 89e16); // cured, just under the line
+
+        vm.prank(address(view_)); // N12: the engine is Cdp-only; the mock view IS the Cdp stand-in
+        engine.liquidate(1, POS_OWNER, LIQUIDATOR);
+
+        (,, uint256 repaid,, bool valid, bool timerOnly,,) = engine.lastLiquidationResult();
+        assertTrue(valid && !timerOnly, "recall-only lane, settleable");
+        assertEq(repaid, 50e18, "delivered 50, less than the ask");
+        (uint256 callerFee, uint256 protoFee) = _expectedFees();
+        assertGt(callerFee, 50e18 * _ramp() / 1e18, "vacuity: the ask base beats the delivered base");
+        assertApproxEqAbs(_remaining0(), COLLATERAL - callerFee - protoFee, 1e6, "keeper paid on the TOTAL ask");
     }
 
     /// @notice A keeper is NEVER paid on a position that was SOLVENT when they
     ///         called (owner 2026-09-17). Healthy position (50% LTV) with venue
-    ///         funds, driven through the (Cdp-only, N12) engine entry: the call
-    ///         reverts, so the healthy borrower's venue funds are NOT recalled
-    ///         and NOTHING is billed. Both delay regimes. Defence in depth
-    ///         behind `Cdp.liquidate`'s own solvency gate.
-    function test_SolventBeforeRecall_NeverPaid_RecallRolledBack() public {
+    ///         funds, driven through the (Cdp-only, N12) engine entry. Since
+    ///         OQ-18 the ask for a position under B is ZERO, so the healthy
+    ///         borrower's venue funds are never even asked for (before, they
+    ///         were recalled and the cure lane's revert rolled them back). The
+    ///         call then takes the engine's ordinary solvent-side lane, as a
+    ///         position with no venue does: zero window reverts; the delayed
+    ///         regime arms an unpaid timer (pinned by
+    ///         `test_Control_NonZeroWindow_SolventSide_ArmsTimer`).
+    ///         `Cdp.liquidate`'s solvency gate stops both before the engine.
+    function test_SolventBeforeRecall_NeverPaid_NothingRecalled() public {
         view_.setDebt(500e18, 1e18, 0); // 500 debt vs 1000 collateral ⇒ 50% < 90%
         view_.pushVenue(1, address(venue), RECALL);
 
         _stage(0, 0);
         vm.prank(address(view_)); // N12: the engine is Cdp-only; the mock view IS the Cdp stand-in
-        vm.expectRevert(LiquidationEngine.PositionNotLiquidatable.selector);
+        vm.expectRevert(LiquidationEngine.InstantModeNotLiquidatable.selector);
         engine.liquidate(1, POS_OWNER, LIQUIDATOR);
 
         _stage(4e16, 0);
         vm.prank(address(view_)); // N12: the engine is Cdp-only; the mock view IS the Cdp stand-in
-        vm.expectRevert(LiquidationEngine.PositionNotLiquidatable.selector);
         engine.liquidate(1, POS_OWNER, LIQUIDATOR);
+        (,,,, bool valid, bool timerOnly,,) = engine.lastLiquidationResult();
+        assertTrue(valid && timerOnly, "delayed: timer-only lane, nothing settled");
 
-        assertEq(view_.recallHistoryLength(), 0, "no recall committed against a healthy position");
+        assertEq(view_.recallHistoryLength(), 0, "no recall against a healthy position");
         assertEq(cdt.balanceOf(address(venue)), RECALL, "venue funds untouched");
-        assertFalse(engine.hasArmedTimer(POS_OWNER, 1), "and no timer armed on it");
     }
 
     /// @notice A recall that does NOT cure leaves the position past the line:
@@ -405,7 +458,7 @@ contract VenueRecallInstantLaneTest is Stream4LEFixture {
         assertEq(view_.recallHistoryLength(), 1, "recall committed");
         (,, uint256 repaid, bool fully, bool valid, bool timerOnly,,) = engine.lastLiquidationResult();
         assertTrue(valid && !timerOnly, "settleable result, not the timer-only lane");
-        assertEq(repaid, RECALL, "debtRepaid is exactly the recall: Steps 3-5 were skipped");
+        assertApproxEqAbs(repaid, _ask(), 1e6, "debtRepaid is exactly the recall (the ask): Steps 3-5 were skipped");
         assertFalse(engine.hasArmedTimer(POS_OWNER, 1), "no timer armed on a cured position");
 
         // (2) ... and it hands the CDP a CLOSE. `fullyLiquidated` is the flag
