@@ -42,6 +42,7 @@ DROPPED:  κ · 30d trailing window · T_BASE · declaredApr bounds · open fee 
 | T14 → T16 | φ applies to **redemption only**. Open and close fees are REJECTED as scope creep. |
 | T15 | `CuratorVault` IS ERC-4626. Its shares are for **lending curation only**. |
 | T17 | **φ goes to the Transmuter**, not RevDist. |
+| T18 | Venue recall asks only for the liquidation amount, down to borrow LTV after fees. The keeper is paid on the whole ask. Change proposed, not merged. |
 
 ### Open tasks
 
@@ -60,6 +61,9 @@ DROPPED:  κ · 30d trailing window · T_BASE · declaredApr bounds · open fee 
 | **R16** | bucket-membership manipulation | likely moot under T2's depth-average — verify |
 | **R18** | queue shield | closed by φ (T9/T13/T16) |
 | **R17** | free-rider capture | **DEAD** (T8) — do not re-derive |
+| **R19** | LE partial recall then sale sized on stale debt (Low) | fix proposed on `fix/le-partial-recall-sale-sizing`, waits for owner sign-off |
+| **R20** | fee legs raise LTV, so a deep breach cannot be liquidated | open, found while testing R19, needs owner triage |
+| **O9** | a venue that delivers less than the recall ask leaves the position above borrow LTV | filed under T18, needs an owner decision |
 
 ### Corrections I made this session (do not repeat them)
 
@@ -95,6 +99,87 @@ Cross-session board. Append only. Do not rewrite the entries of other
 sessions. The newest chapter goes at the top. Every load-bearing claim carries a `file:line` or a URL.
 
 ---
+
+## 2026-10-05 — 🟡 RULING T18 (OQ-18): venue recall asks only for the liquidation amount — change proposed, owner merge needed [T18,R19,O9]
+
+Step 1.5 now asks the venues for the debt that lands the position at borrow LTV B after this call's fees. Before, it asked for up to the full debt. The change is on branch `claude/affectionate-rubin-3yvdb9`, stacked on R19. It is NOT merged.
+
+### Owner direction and rulings (2026-10-05)
+
+- Direction, verbatim: "The engine needs to only ask for what needs to be liquidated, not full debt." and "I should ask for the liquidation amount which is current LTV down to borrowable LTV."
+- OQ-18a: the ask INCLUDES this call's fees. The position lands at B after the fee legs.
+- OQ-18b: NO debt-minimum floor on the ask. A shortfall that Step 2 sells still gets the floor.
+- OQ-18c, verbatim: "The Keeper should be paid the total ask pre-anything." The lanes keep their rules.
+- OQ-18d: the SAME rule at every LTV, insolvency included.
+
+### What changed
+
+- `LiquidationEngine._recallAsk`: `r = (D − B·C + B·s) / (1 − B·ρ·P)`. ρ is the ramp plus liqFee at the raw pre-recall LTV, measured from max LTV. When Step 9's fee-base cap binds, `r = D − B·(C − ρ·C − s)`.
+- Step 1.5 sends `min(retrievable, recallAsk − totalRepaid)` per venue.
+- The recall-only lane bills the keeper on `recallAsk`, even when the venues cure the position with less.
+- `_rampRate` is shared by Step 9 and `_recallAsk`, so the ask uses the exact Step-9 rate (N13.2).
+- The lane a call takes does not change. If the venues cover the ask, the old full-debt ask also cured. If they cannot, both asks recall the same amount.
+
+### Evidence (2026-10-05)
+
+- **Full suite** `forge test --skip CuratorAprRate`: 4694 passed, 1 failed, 4 skipped (186 suites). The failure was `LEIntegration` pinning the old ask. It was updated and re-run green with the 7 other touched suites (46 of 46). R19 baseline: 4687.
+- **Negative control:** with R19's `LiquidationEngine.sol` swapped back in, 17 of 31 tests in the three touched suites fail. The instance test recalls 3,800 against an ask of 384. The class detector `testFuzz_RecallAsk_LandsAtB_AfterFees` fails on its first run. `test_PartialVenue_ShortfallSoldByStep2` passes on both engines, because the shortfall lane does not change.
+- **Gates:** `scripts/check-sizes.sh` passes after the LiquidationEngine row moves 21,997 → 22,575 B (+578 B, 2,001 B under EIP-170). Both deploy-conformance sims pass. `check_drift.sh` is clean.
+
+### Branch scan (the owner asked for it first)
+
+All 25 remote branches were scanned on 2026-10-05. None changed the ask. `feat/curator-incentives-integration` (Carry, B18) still asks for the full debt. Port T18 when Carry merges. `claude/sharp-planck-n89k87` (liqFee removal) edits the same recall-only lane, so expect a merge conflict there.
+
+### I was wrong about
+
+- **I first sized the ask from the Cdp's price-scaled `currentLtv`.** The Stream-4 mock stages a canned POST-recall LTV, so a pre-recall read saw the cured value and asked for 0. Off peg, the scaled LTV can read under B while the Cdp's raw gate let the call in. The ask now uses the raw ratio from amounts × prices, as `CdpInternal.insolvent` and the recall-only lane do.
+- **I assumed a venue delivers what it is asked.** On master it does not. The CuratorVault pays the Transmuter usage fee out of the delivery, so the engine receives 99% of the ask in the fixture. Every "lands exactly at B" test failed by exactly 0.99999%. That ratio was the tell. This is now O9.
+- **I proposed keeping the 2026-09-17 fee base, min(sale target, recalled).** The owner ruled the keeper is paid on the whole ask. My question also used too much jargon. Ask the owner in plain terms.
+- **I stashed `contracts/` while a build was running** (to run a gate on the base). The compile had read its input already, so no harm was done. Do not do this (validation skill §9.1).
+
+### Filed, not fixed
+
+- **O9 (needs an owner decision).** When a venue delivers less than the ask, the position lands above B. Two causes: the master return-leg conversion fee (1% to 5%), and a cure with less than the ask, which still bills the whole ask. Example: 81% on an 80% line with a 1% fee lands about 0.04 points above B (`test_VenueConversionFee_LandsJustAboveB_KeeperPaidOnFullAsk`). The engine does not top up. The Carry return leg is fee-free, so it lands exactly at B.
+- **Confirm the LTV measure.** Raw and price-scaled LTV are equal on peg. If CDT were more than M/B above peg (about 3% to 4%), a fully delivered ask would miss the recall-only lane, and Step 2 would sell instead.
+- **Pre-existing, not touched:** the unguarded-mutator gate is red on the base (`Collateral.pokeLtv`, see R19). `test/CuratorAprRate.t.sol` does not compile (O8).
+
+## 2026-10-05 — 🟡 DEFECT R19: LE partial recall then sale is sized on stale debt (Low) — fix proposed, owner sign-off needed [R19,R20]
+
+The main lane sized the sale on the Step-1 debt with the post-recall LTV, so it under-sold by `r × (1 − f(L1))`. A fix and three N1 artifacts are on branch `fix/le-partial-recall-sale-sizing`. It is NOT merged.
+
+Origin: the 2026-10-04 "LE DEFECT (Low, CONFIRMED by static read)" entry on the owner's local board. This chapter records the results.
+
+### What was done
+
+- **Instance regression (real path, no mocked organ):** `test/regression/LePartialRecallSaleSizing.t.sol`. It drives `Cdp.liquidate` → LE Step 1.5 → the real CuratorVault/DeploymentVault recall → LiqQueue sale.
+- **Pre-fix RED, measured:**
+
+  | Case | L0 → L1 | Sale pre-fix | Restore-to-B sale | Pre-fix result |
+  |---|---|---|---|---|
+  | worked example 1 | 90% → 85% | 2,704.9 | 2,956.1 | sale-only landing 78.0%, not 77.0% |
+  | worked example 2 | 99% → 81% | 251.1 | 1,343.5 | above the 80% line after the call |
+  | pre-recall insolvent | 103.4% → 81% | **0** | 1,286.0 | sells nothing, keeper still billed |
+
+- **Fix (proposed):** `_getRepayQuantities(p, debt)` takes the debt explicitly. The main lane sets `repayTarget = totalRepaid + target(totalDebt − totalRepaid, L1)` (`contracts/LiquidationEngine.sol`, `_step2_collateralAssess`). The recall-only lane passes the pre-recall `totalDebt`, and its result is unchanged.
+- **Class detector:** `testFuzz_PartialRecall_SaleLandsAtBorrowLtv`. It checks that the sale-only landing is B, two-sided. It kills M0 (the original), M1 (no add-back, under-sale) and M2 (stale debt plus add-back, over-sale). Provenance: `mutation_campaign/le-partial-recall-sale-sizing/REPORT.md`.
+- **Post-fix suite:** `forge test --skip CuratorAprRate` gives 4687 passed, 0 failed, 4 skipped (185 suites).
+
+### Behaviour changes the owner must approve
+
+- **Fee base** grows by exactly `r × (1 − f(L1))`. It stays below the base of the same breach with no venue (`x − r·B/(1 − B) < x`). The fee rate does not change.
+- **Debt floor** now uses live debt. If live debt is `< 2 × dMin` and the restore chunk is `< dMin`, the whole post-recall remainder is sold. Pre-fix, the floor could pick `dMin ≤ r` and sell nothing.
+- With no recall in the call, the result is byte-for-byte the old expression.
+
+### I was wrong about
+
+- **I thought `--gas-limit 30000000` was safe for every run.** It is not. The test contract's own deployment runs out of gas at that limit (`constructor() OutOfGas`). Use the repo default for this suite.
+- **I expected the fixed case 1 to land under the line.** It does not. The sale lands at exactly 77.0%, but the Step-9 fee legs then take the position to 80.37%, above the 80% line. The `_getRepayQuantities` comment says fees leave the position "marginally above B … still below maxLtv". That is false when L1 is about 85% or higher on an 80% line. This led to R20.
+
+### Filed, not fixed
+
+- **R20 (open, severity not rated).** With NO venue, a keeper call on an 80%-line position at L0 = 90% or 95% reverts `LiquidationRaisedLtv` (`0xdc23909c`). The probe ran on the real fixture. Cause: Step 9 takes `(callerRate + liqFee) × repayValue` of collateral on top of the sale. When `L × (1 + f) ≥ 1`, any sale raises the LTV, and `Cdp.liquidate` STEP 6 reverts. On an 80% line with a 1% protocol fee, the bound is L ≳ 89.6%. On a 90% line it is L ≳ 94.5%. Such a position cannot be liquidated until the price recovers or the position passes 100%. A throwaway probe found this (not committed). It needs an owner ruling before any fix.
+- **O8: `test/CuratorAprRate.t.sol` breaks the build on master `32056e97`.** It calls a 3-argument `CuratorRegistry.initialize` and the removed `setAum`. It is the intentionally-RED CS-3 v2 target file (`d76438a0`), but it fails to COMPILE, so a plain `forge test` cannot run.
+- **Pre-existing unguarded-mutator hook flag:** `Collateral.pokeLtv(bytes32)` (`contracts/Collateral.sol:608`) is not classified in `scripts/unguarded-mutators.json`. This change did not touch it.
 
 ## 2026-10-02 — 🟡 OPEN TASK Q1: remove quadratic voting from all voting areas
 

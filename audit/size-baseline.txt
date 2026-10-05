@@ -59,7 +59,7 @@ Invariants	57
 LiqQueue	23593
 LiqQueueEagerReference	21881
 LiqQueueInvariants	57
-LiquidationEngine	21997
+LiquidationEngine	22575
 LiquidationEngineInvariants	57
 LiquidationEscrow	3057
 LowLevelCall	57

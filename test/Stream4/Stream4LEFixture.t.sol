@@ -154,6 +154,16 @@ abstract contract Stream4LEFixture is Test {
         cdt.mint(to, amount);
     }
 
+    /// @dev OQ-18 (owner 2026-10-05): Step 1.5 asks only for the liquidation
+    ///      amount. On `_stageSolventCollateral` (100 units @ $1, max and borrow
+    ///      LTV 70%, engine liqFee 5%, no gas stipend) every debt the tests use
+    ///      is deeply past the line by RAW ratio (500 / 100 = 5x), so the ramp
+    ///      is capped at 20% and the fee base at the $100 of collateral: fee =
+    ///      0.25 x 100 = 25. The ask that lands at B after that fee is
+    ///      debt − 0.7 x (100 − 25) = debt − 52.5. (The canned `currentLtv` 0
+    ///      only steers Step 2's lane; the ask reads amounts x prices.)
+    uint256 internal constant SOLVENT_STAGE_ASK_DISCOUNT = 525e17;
+
     function _stageSolventCollateral() internal {
         // Configure the position view with a collateral snapshot that
         // routes through Step 2 as `TimerStarted` (currentLtv 0 ≤

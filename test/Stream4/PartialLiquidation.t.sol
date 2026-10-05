@@ -32,7 +32,7 @@ contract LEPartialHarness is LiquidationEngine {
         p.collateralAssets = assets;
         p.collateralAmounts = amounts;
         p.cAssetPrices = prices;
-        return _getRepayQuantities(p);
+        return _getRepayQuantities(p, totalDebt);
     }
 }
 

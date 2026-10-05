@@ -80,13 +80,15 @@ contract DeploymentVaultLEIntegrationTest is Stream4LEFixture {
         (uint256 pid, address v, uint256 amt) = view_.recallHistory(0);
         assertEq(pid, 1);
         assertEq(v, address(vault));
-        assertEq(amt, 500e18, "capped at outstanding debt");
+        // OQ-18 (owner 2026-10-05): capped at the recall ASK (debt − 52.5 on
+        // this staging, see SOLVENT_STAGE_ASK_DISCOUNT), not at the debt.
+        assertEq(amt, 500e18 - SOLVENT_STAGE_ASK_DISCOUNT, "capped at the ask");
         // CDT forwarded to the CDP-view by the engine (balance-delta path).
-        assertEq(cdt.balanceOf(address(view_)), 500e18);
+        assertEq(cdt.balanceOf(address(view_)), amt);
         assertEq(view_.failHistoryLength(), 0, "no venue failure");
         // POS_OWNER's claim shrank by the recall.
         assertApproxEqRel(
-            vault.convertToAssets(vault.balanceOf(POS_OWNER)), 500e18, 1e15
+            vault.convertToAssets(vault.balanceOf(POS_OWNER)), 1_000e18 - amt, 1e15
         );
     }
 

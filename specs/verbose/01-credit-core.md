@@ -2214,6 +2214,7 @@ markers visible in the four source files. Tests under `test/`.)
 | M1-LE-1 (Track 1) | LE Step 3 + LiqQueue.liquidate double-pulled collateral | LiqQueue removes its `pull`, adds balance-check instead | `test_LE_LqQueueTransfer_PrefundsQueue` (asserts queue balance delta == post-fee collateral; `vm.expectCall` proves the pre-funded Step-3 transfer) |
 | M1-LE-2 (Track 1) | Step 9 → Step 3 ordering inverted | Step 9 debits the in-memory `collateralAmounts[i]` by the fee, Step 3 reads post-fee | `test_LE_LqQueueTransfer_PrefundsQueue` (prefund amount asserted equal to `collateralAmount - (callerFee + protoFee)`) |
 | Fee-base cap (owner ruling 2026-08-27) | `baa080a` made `p.repayTarget` the FULL debt at insolvency; `fe7c4908`'s Euler-v1 caller-fee ramp (rulings 2026-08-12..14) then billed its percentage against that full-debt `repayValue`, and once the ramp rate fell below `collateralValue/repayValue` the pre-existing `_applyFeeCap` (which used to fire unconditionally at insolvency) silently stopped compensating — insolvency caller fee reached 20% of debt = 50% of collateral. On the pinned `PartialLiquidation.t.sol` fixture (debt 1000, collateral 400, LTV 1.1) recovery silently fell 390 → 150 | `_step9_feeTransfer` clamps the FEE BASE only: `if (repayValue > collateralValue) repayValue = collateralValue` (LiquidationEngine.sol:1487); `p.repayTarget` stays untouched at full debt, so venue recall and the cascade still chase the whole hole | `test_SeizeAll_TargetsFullDebt_MaximizesRecovery` (retuned, 390→300), `test_InsolvencyFees_NeverExceedSeizableCollateral` (new N1 class detector) — both `PartialLiquidation.t.sol` |
+| OQ-18 recall ask (owner direction + rulings 2026-10-05, PORT-ONLY) | Step 1.5 asked the venues for `repayTarget − totalRepaid` with `repayTarget` defaulted to the FULL debt (Step 2 narrows it only after the recall), so a position just over its line had up to its whole debt recalled, was de-levered far below B, and paid fees on the recalled part | `_recallAsk`: fee-inclusive restore-to-B ask from the PRE-recall snapshot (`r = (D − B·C + B·s)/(1 − B·ρ·P)`, fee-base-cap branch; no debt-minimum floor; same rule at every LTV); Step 1.5 caps per-venue sends at `recallAsk − totalRepaid`; the recall-only lane bills the keeper on `recallAsk`; `_rampRate` shared by Step 9 and the ask | `test/regression/RecallAskToBorrowLtv.t.sol` (instance + `testFuzz_RecallAsk_LandsAtB_AfterFees` class detector); `test/Stream4/VenueRecall_InstantLane.t.sol` (`test_RecallAsksOnlyLiquidationAmount_VenueKeepsRest_FeeOnAsk`, `test_CureWithLessThanAsk_KeeperStillPaidOnTotalAsk`) |
 
 ### LiqQueue.sol
 
@@ -2275,9 +2276,26 @@ deployed-to entries, or wiring is partial, it is a pure no-op.
   wired `cdtToken`.
 - **Action:**
   1. Bail on `positionView == 0` / `cdtToken == 0` / `totalDebt == 0`
-     / `totalRepaid >= totalDebt`.
+     / `venueCount == 0`.
   2. `venues = cdp.getDeployedTo(positionId)` (try/catch — bail on
      failure).
+  2.5. **Recall ask** (OQ-18, owner direction 2026-10-05: "The engine needs
+     to only ask for what needs to be liquidated, not full debt"):
+     `p.recallAsk = _recallAsk(p)`; bail if 0. `_recallAsk` reads the
+     PRE-recall `positionCollateral` snapshot (one extra view call, only for
+     a position with venues) and returns the debt `r` whose repayment lands
+     the position at `avgMaxBorrowLtv` B AFTER this call's fee legs (owner
+     rulings 2026-10-05: fee-inclusive; NO debt-minimum floor; the SAME rule
+     at every LTV, insolvency included). With raw LTV (`debt / C`, the
+     `CdpInternal.insolvent` ratio and the recall-only lane's `ltvPre`),
+     `ρ = _rampRate(debt/C, avgMaxLtv) + liqFee`, stipend `s`, credit price
+     `P`: `r = (D − B·C + B·s) / (1 − B·ρ·P)`; if `P·r > C` (Step 9's
+     fee-base cap) `r = D − B·(C − ρ·C − s)`. Returns 0 when an asset is
+     price-unsafe (Step 2 reverts `AssetFrozen` anyway) or when `D + B·s ≤
+     B·C`; returns `D` when `C == 0` or when the fee legs alone would consume
+     the collateral (`_applyFeeCap` regime). Clamped to `D`. Before OQ-18 the
+     ask was `repayTarget − totalRepaid` with `repayTarget` defaulted to the
+     FULL debt, so recall took up to the whole debt.
   3. For each `(venue, _)`:
      - Skip if `cdp.globalVenueBannedUntil(venue) > now`.
      - Break if `gasleft() < VENUE_VIEW_GAS_LIMIT +
@@ -2285,7 +2303,7 @@ deployed-to entries, or wiring is partial, it is a pure no-op.
      - Gas-metered `venue.retrievableCdt{gas: VENUE_VIEW_GAS_LIMIT}(owner)`.
        Revert → `markVenueLiquidationFailed` and continue. Zero →
        skip (legitimate empty).
-     - `sendAmount = min(retrievable, p.totalDebt - p.totalRepaid)`.
+     - `sendAmount = min(retrievable, p.recallAsk - p.totalRepaid)`.
      - Break if `gasleft() < VENUE_CALL_GAS_LIMIT +
        VENUE_LIQ_MIN_RESERVE_GAS`.
      - Measure `pre = cdt.balanceOf(self)`,
@@ -2295,14 +2313,22 @@ deployed-to entries, or wiring is partial, it is a pure no-op.
        `markVenueLiquidationFailed`. Else `cdt.safeTransfer(cdp,
        delta)` + `cdp.applyVenueRecall(positionId, venue,
        min(delta, outstanding))`; `p.totalRepaid += applied`.
-     - Break when `p.totalRepaid >= p.totalDebt`.
+     - Break when `p.totalRepaid >= p.recallAsk`.
 - **State writes:** none on LE storage; mutations land on the CDP via
   `applyVenueRecall` / `markVenueLiquidationFailed`. Emits
   `VenueRecalled` per successful recall and `VenueRecallSkipped` per
   banned / gas-starved / failure path.
 - **Error paths:** none — every external call is wrapped in `try/catch`
   and the step degrades gracefully.
-- **Output:** updated `p` (possibly with `totalRepaid > 0`).
+- **Output:** updated `p` (possibly with `totalRepaid > 0`; `totalRepaid
+  <= recallAsk <= totalDebt`).
+
+Lane invariance (OQ-18): the lane a call takes is the same as with the old
+full-debt ask. If the venues can deliver the ask, the old ask (larger) also
+cured; if they cannot, both asks drain the same retrievable amount. Only the
+CURED case changes: less is recalled (down to B, not up to the debt), and the
+keeper's fee base is the ask (Step 2.5 below). A shortfall is sold by the
+Step 2 main lane on the post-recall state (R19 live-debt sizing).
 
 Gas-griefing bound: at most
 `3 × (VENUE_VIEW_GAS_LIMIT + VENUE_CALL_GAS_LIMIT) ≈ 1.95M` per call.
@@ -2344,11 +2370,16 @@ Gas-griefing bound: at most
      SavedByDelay branch): if Step 1.5 recalled venue CDT in this call
      (`totalRepaid > 0`) AND the post-recall position is healthy
      (`currentLtv <= avgMaxLtv`), the engine clears any armed timer (never
-     arms one), sets `recallOnly`, `repayTarget = totalRepaid`,
-     `currentLtv` = the pre-recall LTV (`creditPrice × totalDebt /
-     collateralValue`), fee reference = max LTV, outcome `Immediate`, and
-     proceeds to Step 9 so the caller is paid on exactly the recalled
-     amount; Steps 3–5 are skipped, the result is stashed as an ordinary
+     arms one), sets `recallOnly`, `repayTarget = recallAsk` (OQ-18, owner
+     2026-10-05: "The Keeper should be paid the total ask pre-anything" —
+     the fee base is the ask computed before the recall, even when the
+     venues cured the position with less), `currentLtv` = the raw pre-recall
+     LTV (`totalDebt / collateralValue`, no credit-price scaling, the
+     `CdpInternal.insolvent` formula; reverts `PositionNotLiquidatable` if it
+     is `<= avgMaxLtv`), fee reference = max LTV, outcome `Immediate`, and
+     proceeds to Step 9 so the caller is paid on the ask (on this lane
+     `repayTarget` is read ONLY by Step 9, and may exceed `totalRepaid`);
+     Steps 3–5 are skipped (load-bearing since OQ-18), the result is stashed as an ordinary
      settleable result, and the Disco liquidation clock is NOT stamped. A
      delayed position the recall leaves IN-BAND still arms its timer; an
      instant-lane call with `totalRepaid == 0` still reverts
@@ -2385,6 +2416,20 @@ Gas-griefing bound: at most
      the position is not yet liquidatable and there is no window to open).
   9. If `TimerStarted` (delayed mode), write the timer and short-circuit
      (return `earlyExit = true`); else clear any existing timer.
+  10. **Main-lane narrowing** (F1; LIVE-DEBT sizing, board R19 — PROPOSED
+     on `fix/le-partial-recall-sale-sizing`, awaiting owner sign-off): `tgt =
+     _getRepayQuantities(p, totalDebt − totalRepaid)`; if `tgt > 0`,
+     `repayTarget = totalRepaid + tgt`. At this point `totalRepaid` can only
+     be the Step 1.5 recall, and `currentLtv` was read AFTER it, so the
+     target is the restore-to-B amount `f(L1) × (D0 − r)` for the
+     post-recall position, plus the recall already applied. With no recall
+     this is `_getRepayQuantities(p, totalDebt)`, unchanged. At `L1 ≥ 100%`
+     the helper returns the live debt, so `repayTarget = totalDebt` as
+     before. Pre-fix the helper read the Step-1 `totalDebt` with the
+     post-recall LTV and under-sold by `r × (1 − f(L1))` (regression:
+     `test/regression/LePartialRecallSaleSizing.t.sol`). The recall-only
+     lane (STEP 2.5) no longer calls `_getRepayQuantities`: its fee base is
+     `recallAsk` (OQ-18).
 - **State writes:** writes to `_timers`; emits a `StatsAppended` record on
   `TimerStarted` / `SavedByDelay` (pre-PROPOSAL-D1 this also appended to the
   `_stats` ring).
@@ -2417,15 +2462,17 @@ This supersedes LE-D-06's Rust-parity formula (`currentLtv − avgMaxLtv`, Rust
      oracle; 0 at basefee 0 so tests/anvil are unaffected).
   2. `protocolRate = liqFee`.
   3. `repayValue = mulRatio(creditPrice, p.repayTarget, 1e18)` — F1 threads
-     `repayTarget` (the FULL debt at insolvency, `baa080a`) through the fee
-     base, not raw `totalDebt`.
+     `repayTarget` (the FULL debt at insolvency, `baa080a`; the recall ask on
+     the recall-only lane, OQ-18) through the fee base, not raw `totalDebt`.
+     The ramp of item 1 is `_rampRate(currentLtv, refLtv)`, shared with
+     `_recallAsk` so the ask charges itself Step 9's exact rate (N13.2).
   4. `collateralValue = _collateralValueTotal(p) = Σ mulRatio(cAssetPrices[i],
      collateralAmounts[i], 1e18)`.
   4.5. **FEE-BASE CAP (owner ruling 2026-08-27, LiquidationEngine.sol:1487):**
      `if (repayValue > collateralValue) repayValue = collateralValue` — only
      the local `repayValue` used for THIS step's fee math is clamped;
-     `p.repayTarget` itself is untouched, so venue recall and the cascade
-     still target the full debt. Without this clamp the Euler-v1 ramp (item
+     `p.repayTarget` itself is untouched, so the cascade still targets the
+     full debt (venue recall has its own `recallAsk` since OQ-18). Without this clamp the Euler-v1 ramp (item
      1) bills its percentage against full debt at insolvency (up to 2× the
      seizable collateral), and once the ramp rate falls below
      `collateralValue/repayValue`, step 5's `_applyFeeCap` — which fired
@@ -3035,6 +3082,7 @@ Apalache) must prove. ID `V-ORG-N` where `ORG` ∈ {C, D, LE, LQ, X} and
 | V-LE-18 | `SavedByDelay` branch fires iff `hasTimer ∧ ¬aboveThreshold ∧ currentLtv ≤ avgMaxLtv` | `_step2_collateralAssess` | trivial |
 | V-LE-19 | Step 9's fee-base clamp never widens the fee: the CAPPED `repayValue' = min(mulRatio(creditPrice, repayTarget, 1e18), collateralValue)` feeds `_applyFeeCap`/`_feeAmountForAsset`, while `p.repayTarget` (read by Steps 3-8) is left at the FULL debt | `_step9_feeTransfer` | arithmetic |
 | V-LE-20 | [PORT-ONLY, AAW-R3] `setCollateralToken(asset, token)` succeeds iff `msg.sender ∈ {owner, ltvDiscoContract}` AND `collateralToken[asset] == address(0)` (create-once); re-wire reverts `CollateralTokenAlreadyWired(asset)`. `setLtvDiscoContract` is `onlyOwner` (launch-window). | `setCollateralToken`, `setLtvDiscoContract` | trivial |
+| V-LE-22 | [new 2026-10-05 — OQ-18 owner rulings, PORT-ONLY] Step 1.5 never applies more than `recallAsk` (`totalRepaid <= recallAsk <= totalDebt` after Step 1.5), and when the venues deliver the whole ask the post-call position (fee legs included) sits at `avgMaxBorrowLtv` up to rounding, at every pre-call LTV. Two-sided: the keeper profits from a larger ask (fee base) and the borrower from a smaller one. Tests: `test/regression/RecallAskToBorrowLtv.t.sol` (`testFuzz_RecallAsk_LandsAtB_AfterFees`) | `_recallAsk`, `_step1_5_venueRecall`, `_step2_collateralAssess` STEP 2.5, `_step9_feeTransfer` | arithmetic |
 | V-LE-21 | [new 2026-09-17 — owner ruling, PORT-ONLY, SCI-A3] `p.instantMode = _instantMode[key] \|\| p.avgMaxThresholdToDelay == 0`; whenever `avgMaxThresholdToDelay == 0` (a stable-only position, by SCI-A1/SCI-A2), Step 2 is forced into instant mode regardless of the `_instantMode[key]` opt-in flag — a `TimerStarted` classification is unreachable (it reverts `InstantModeNotLiquidatable` instead), so `_step2_collateralAssess` never WRITES a fresh `_timers[key]` entry for such a position | `_step2_collateralAssess` (`LiquidationEngine.sol:1330-1338`) | structural |
 | V-LQ-01 | `submitBid(amount, …)` reverts if `amount < config.minimumBid` | `submitBid` | trivial |
 | V-LQ-02 | `submitBid` increases `q.currentBidId` by exactly 1 | `submitBid` | trivial |

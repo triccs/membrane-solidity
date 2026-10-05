@@ -48,7 +48,7 @@ contract VenueRecall_GlobalBanTest is Stream4LEFixture {
         assertEq(view_.recallHistoryLength(), 1);
         (, address v, uint256 amt) = view_.recallHistory(0);
         assertEq(v, address(good));
-        assertEq(amt, 500e18);
+        assertEq(amt, 500e18 - SOLVENT_STAGE_ASK_DISCOUNT, "the OQ-18 ask");
     }
 
     function test_BanExpires_ReusableAfterWindow() public {

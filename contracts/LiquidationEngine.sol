@@ -298,9 +298,15 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
         bool timerStartOnly;
         bool instantMode;
         // Position CURED by this call's venue recall (either delay regime): pay
-        // the caller on the recalled amount, seize nothing else (SCI-A3).
+        // the caller on the recall ask, seize nothing else (SCI-A3, OQ-18).
         bool recallOnly;
         LiquidationOutcome outcome;
+        // OQ-18 (owner 2026-10-05): what Step 1.5 asks the venues for. The
+        // debt to repay so that, after this call's fee legs, the position
+        // lands at avgMaxBorrowLtv. Sized from the PRE-recall snapshot by
+        // `_recallAsk`. It is also the keeper's fee base on the recall-only
+        // lane ("the Keeper should be paid the total ask pre-anything").
+        uint256 recallAsk;
     }
 
     /// @notice F1 — the outcome of the most recent `liquidate()` cascade, stashed
@@ -1132,8 +1138,10 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
         }
 
         p = _step9_feeTransfer(p);
-        // Defence in depth: with `repayTarget <= totalRepaid` Steps 3-5 are
-        // already no-ops on the recall-only lane; the skip makes it explicit.
+        // The recall-only lane seizes nothing beyond the Step-9 fee. Its
+        // `repayTarget` is the keeper's fee base (the recall ask, OQ-18) and can
+        // exceed `totalRepaid`, so this skip is LOAD-BEARING: without it Steps
+        // 3-5 would sell collateral for the undelivered part of the ask.
         if (!p.recallOnly) {
             p = _step3_lqQueueTransfer(p);
             p = _step4_lqQueue(p);
@@ -1313,10 +1321,9 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
         p.venueRecallAmount = vra;
         p.venueCount = vc;
         // Default the liquidation target to the full debt. Step 2 narrows it to
-        // the partial `_getRepayQuantities` amount when partialLiquidationEnabled.
-        // Set here (before step 1.5 venue recall) so every pre-step-2 stop has a
-        // valid for the pre-step-2 venue-recall stop; step 2 narrows it to the
-        // partial `_getRepayQuantities` amount once the collateral snapshot is in.
+        // the partial `_getRepayQuantities` amount once the collateral snapshot
+        // is in. Step 1.5 does NOT read it: the recall asks for `recallAsk`
+        // (OQ-18, owner 2026-10-05), never for the full debt.
         p.repayTarget = td;
         return p;
     }
@@ -1352,8 +1359,9 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
     ///           respectively.
     ///         - `retrievableCdt() == 0` returns are LEGITIMATE (venue is
     ///           empty for this user); we skip without banning.
-    ///         - Caps the sent amount at remaining debt
-    ///           (`totalDebt - totalRepaid`) so we don't over-recall.
+    ///         - Caps the sent amount at the remaining ASK
+    ///           (`recallAsk - totalRepaid`), so we recall only what the
+    ///           liquidation needs (OQ-18, owner 2026-10-05), not the debt.
     ///         - Measures the actual CDT transfer via
     ///           `cdtToken.balanceOf(address(cdp))` deltas — NEVER trusts
     ///           the venue-reported `actuallyReturned`.
@@ -1372,7 +1380,6 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
         if (address(cdt) == address(0)) return p;
         // Edge: zero-debt position has nothing to recall against.
         if (p.totalDebt == 0) return p;
-        if (p.totalRepaid >= p.repayTarget) return p;
         // [/STEP 1]
 
         // [PROPOSAL N4 (gas, NEUTRAL): the step-1 accrual read already walked
@@ -1404,6 +1411,14 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
         }
         if (venues.length == 0) return p;
         // [/STEP 2]
+
+        // [STEP 2.5: size the ask (OQ-18, owner 2026-10-05: "The engine needs
+        //  to only ask for what needs to be liquidated, not full debt"). Read
+        //  AFTER the venue-list gates, so a position with no venues pays no
+        //  extra external call.]
+        p.recallAsk = _recallAsk(p);
+        if (p.recallAsk == 0) return p;
+        // [/STEP 2.5]
 
         address cdpAddr = address(cdp);
         address owner = p.positionOwner;
@@ -1448,8 +1463,8 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
             }
             // [/STEP 4]
 
-            // [STEP 5: cap the sent amount at remaining debt.]
-            uint256 outstanding = p.repayTarget - p.totalRepaid;
+            // [STEP 5: cap the sent amount at the remaining ask.]
+            uint256 outstanding = p.recallAsk - p.totalRepaid;
             uint256 sendAmount = retrievable > outstanding ? outstanding : retrievable;
             if (sendAmount == 0) break;
             // [/STEP 5]
@@ -1494,9 +1509,9 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
                 continue;
             }
 
-            // Cap delta at outstanding so applyVenueRecall never gets a
-            // larger figure than the position's live debt. The CDP also
-            // clamps internally; double-belt for clarity.
+            // Cap delta at outstanding so applyVenueRecall never gets more
+            // than the remaining ask (itself <= the position's live debt).
+            // The CDP also clamps internally; double-belt for clarity.
             uint256 applied = delta > outstanding ? outstanding : delta;
 
             // Forward the recalled CDT to the CDP so it can burn them
@@ -1512,8 +1527,8 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
             emit VenueRecalled(p.positionId, venue, applied);
             // [/STEP 7]
 
-            // Short-circuit when the position is fully covered.
-            if (p.totalRepaid >= p.repayTarget) break;
+            // Short-circuit when the ask is fully covered.
+            if (p.totalRepaid >= p.recallAsk) break;
         }
         // [/STEP 3]
 
@@ -1611,9 +1626,9 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
         //     nothing and a delay timer was armed on a now-HEALTHY position.
         //  Rulings: the recall COMMITS; "the Keeper needs to get paid anytime
         //  CDP.liquidate is called by them"; "we shouldn't arm the timer of a
-        //  healthy position". So this is a real liquidation of `totalRepaid` of
-        //  debt whose repayment source was the venue: run the ordinary Step-9
-        //  fee on exactly that amount, then skip the collateral cascade.
+        //  healthy position". So this is a real liquidation whose repayment
+        //  source was the venue: run the ordinary Step-9 fee on the recall ask
+        //  (OQ-18 below), then skip the collateral cascade.
         //   - fee LTV = the LTV the keeper ACTED at (pre-recall); post-recall is
         //     <= the line, where the ramp is 0 by construction;
         //   - fee reference = max LTV in BOTH modes (`instantMode` is only a
@@ -1644,14 +1659,18 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
                 if (ltvPre <= p.avgMaxLtv) revert PositionNotLiquidatable();
                 p.currentLtv = ltvPre;
             }
-            // Fee base = what an ORDINARY liquidation of this breach would have
-            // charged on: the restore-to-borrow-LTV target at the pre-recall
-            // LTV, never more than was actually recalled. Step 1.5 recalls up
-            // to the FULL debt, so billing on `totalRepaid` alone would charge
-            // a carry borrower ~3x the fee of the identical breach without a
-            // venue (refuter pass 2026-09-17).
-            (, uint256 tgt) = _getRepayQuantities(p);
-            p.repayTarget = (tgt != 0 && tgt < p.totalRepaid) ? tgt : p.totalRepaid;
+            // Fee base = the recall ASK, as computed before the recall ran
+            // (OQ-18, owner 2026-10-05: "The Keeper should be paid the total
+            // ask pre-anything"). It does not shrink when the venues cure the
+            // position with less than the ask. `_recallAsk` sized the ask to
+            // include exactly this fee (same ramp, reference and base cap as
+            // Step 9 below), so a fully-delivered ask lands the position at
+            // avgMaxBorrowLtv AFTER the fee legs. Replaces the 2026-09-17 base
+            // (min(restore-to-B sale target, recalled)), which existed only
+            // because Step 1.5 used to recall up to the FULL debt.
+            // Only Step 9 reads `repayTarget` on this lane: Steps 3-5 are
+            // skipped below and Steps 6-8 read `totalRepaid`.
+            p.repayTarget = p.recallAsk;
             p.outcome = LiquidationOutcome.Immediate;
             return (p, false);
         }
@@ -1751,13 +1770,23 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
         // A zero result means "solvent" — leave repayTarget at totalDebt rather
         // than no-op'ing a real liquidation. At insolvency (LTV >= 100%) the
         // helper returns the FULL debt, so repayTarget stays totalDebt and the
-        // Step 1.5 venue recall + collateral cascade both work toward closing
-        // the whole debt. Whether the position ends up FULLY liquidated (and
+        // collateral cascade works toward closing the whole debt (the Step 1.5
+        // recall has already asked for its own `recallAsk`, OQ-18). Whether the position ends up FULLY liquidated (and
         // any uncovered debt becomes bad debt) is decided AFTER the cascade
         // from the collateral actually left, not from LTV here.
+        //
+        // LIVE-DEBT SIZING (board R19, 2026-10-04): Step 1.5 may already have
+        // retired `totalRepaid` of debt by venue recall, and STEP 1 above read
+        // `currentLtv` AFTER that recall. Size on the debt the cascade actually
+        // faces (`totalDebt - totalRepaid`) and add the recall back, so
+        // `repayTarget - totalRepaid` — what Steps 3-5 sell — is the
+        // restore-to-B amount for the post-recall position. Sizing on the
+        // Step-1 `totalDebt` mixed a pre-recall debt with a post-recall LTV and
+        // under-sold by `totalRepaid × (1 − f(L1))`. Only a recall can have
+        // touched `totalRepaid` here, and with none this is the old expression.
         {
-            (, uint256 tgt) = _getRepayQuantities(p);
-            if (tgt > 0) p.repayTarget = tgt;
+            (, uint256 tgt) = _getRepayQuantities(p, p.totalDebt - p.totalRepaid);
+            if (tgt > 0) p.repayTarget = p.totalRepaid + tgt;
         }
 
         return (p, false);
@@ -1821,13 +1850,7 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
         uint256 refLtv = p.instantMode
             ? p.avgMaxLtv
             : _immediateThreshold(p.avgMaxLtv, p.avgMaxThresholdToDelay);
-        uint256 callerRate = 0;
-        if (p.currentLtv > refLtv) {
-            callerRate = MembraneMath.mulRatio(
-                p.currentLtv - refLtv, MembraneConstants.DECIMAL_FRACTIONAL, p.currentLtv
-            );
-            if (callerRate > FEE_RAMP_CAP) callerRate = FEE_RAMP_CAP;
-        }
+        uint256 callerRate = _rampRate(p.currentLtv, refLtv);
         uint256 stipend = _gasStipendValue();
         if (stipend != 0 && repayValue != 0) {
             callerRate += MembraneMath.mulRatio(stipend, MembraneConstants.DECIMAL_FRACTIONAL, repayValue);
@@ -2643,6 +2666,95 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
         return acc;
     }
 
+    /// @notice The caller-fee Dutch-auction ramp: (ltv − refLtv) / ltv, capped
+    ///         at FEE_RAMP_CAP, 0 at or under `refLtv`. Step 9's formula, in one
+    ///         place so `_recallAsk` charges itself the SAME rate Step 9 will
+    ///         charge (change-control N13.2).
+    function _rampRate(uint256 ltv, uint256 refLtv) internal pure returns (uint256 rate) {
+        if (ltv > refLtv) {
+            rate = MembraneMath.mulRatio(ltv - refLtv, MembraneConstants.DECIMAL_FRACTIONAL, ltv);
+            if (rate > FEE_RAMP_CAP) rate = FEE_RAMP_CAP;
+        }
+    }
+
+    /// @notice OQ-18 (owner 2026-10-05) — the debt Step 1.5 asks the venues to
+    ///         repay: just enough that the position lands at avgMaxBorrowLtv B
+    ///         AFTER this call's fee legs, and no more. Owner, verbatim: "The
+    ///         engine needs to only ask for what needs to be liquidated, not
+    ///         full debt"; "I should ask for the liquidation amount which is
+    ///         current LTV down to borrowable LTV."
+    /// @dev    Recall repays debt and leaves the collateral in place, so it
+    ///         needs no 1/(1−B) factor (that factor in `_getRepayQuantities`
+    ///         is for a SALE, which removes collateral as it repays). Before
+    ///         fees the ask is D − B·C = D(L−B)/L. Owner rulings 2026-10-05:
+    ///         - the ask INCLUDES this call's fees (OQ-18a). If the recall cures,
+    ///           the recall-only lane (Step 2.5) bills the ask at rate
+    ///           ρ = ramp + liqFee, with the ramp taken at the PRE-recall LTV
+    ///           against max LTV, plus the gas stipend s. With D = debt,
+    ///           C = collateral value, P = credit price and r = ask:
+    ///             D − r = B·(C − ρ·P·r − s)  ⇒  r = (D − B·C + B·s) / (1 − B·ρ·P).
+    ///           Step 9 caps the fee base at C. When P·r > C the fee is
+    ///           ρ·C + s instead, and r = D − B·(C − ρ·C − s);
+    ///         - NO debt-minimum floor on the ask (OQ-18b): the floor sizes SALE
+    ///           chunks against auction gas; a recall has no auction, and the
+    ///           stipend already pays the keeper's gas. A shortfall that Step 2
+    ///           sells still gets the floor;
+    ///         - the SAME rule at every LTV, insolvency included (OQ-18d).
+    ///           A recall that cannot reach B means the venues gave all they
+    ///           could, so nothing recallable is stranded as bad debt.
+    ///         LTV here is the RAW ratio debt / collateral value: the CDP's
+    ///         liquidation gate and borrow post-condition
+    ///         (`CdpInternal.insolvent`) and the recall-only lane's `ltvPre`
+    ///         and fee LTV all use it. With CDT on peg (P = 1) it equals the
+    ///         credit-price-scaled `currentLtv`.
+    ///         Reads the PRE-recall snapshot. Step 2 re-reads it after the
+    ///         recall, unchanged. Returns 0 (recall nothing) when an asset is
+    ///         price-unsafe: Step 2 then reverts `AssetFrozen`, which would
+    ///         roll the recall back anyway. Returns the full debt when there is
+    ///         no collateral value, or when the fee legs alone would consume
+    ///         the collateral (`_applyFeeCap` regime: B is out of reach).
+    function _recallAsk(LiquidationPropagation memory p) internal view returns (uint256) {
+        (, uint256[] memory amounts,, uint256[] memory prices, uint256 maxLtv, uint256 borrowLtv,,, bool unsafe) =
+            positionView.positionCollateral(p.positionId, p.positionOwner);
+        if (unsafe) return 0;
+        uint256 D = MembraneConstants.DECIMAL_FRACTIONAL;
+        uint256 debt = p.totalDebt;
+
+        // C: the sum Step 9 uses (`_collateralValueTotal`).
+        uint256 c;
+        uint256 n = amounts.length;
+        for (uint256 i = 0; i < n; i++) {
+            if (i < prices.length) c += MembraneMath.mulRatio(prices[i], amounts[i], D);
+        }
+        if (c == 0) return debt;
+
+        // ρ: the rate the recall-only lane charges. Ramp at the raw pre-recall
+        // LTV (Step 2.5 `ltvPre`) against max LTV (that lane's reference in
+        // both delay regimes), plus the protocol fee.
+        uint256 rho = _rampRate(MembraneMath.mulRatio(debt, D, c), maxLtv) + _liqFee;
+        uint256 s = _gasStipendValue();
+        uint256 bc = MembraneMath.mulRatio(borrowLtv, c, D);
+        uint256 bs = MembraneMath.mulRatio(borrowLtv, s, D);
+        if (debt + bs <= bc) return 0; // already at or under B after the stipend
+
+        uint256 bRhoP = MembraneMath.mulRatio(borrowLtv, MembraneMath.mulRatio(rho, p.creditPrice, D), D);
+        if (bRhoP >= D) return debt; // fees outpace the repayment: B is out of reach
+        uint256 ask = MembraneMath.mulRatio(debt + bs - bc, D, D - bRhoP);
+        uint256 base = MembraneMath.mulRatio(p.creditPrice, ask, D);
+        if (base > c) {
+            // Step 9 fee-base cap (repayValue <= collateralValue).
+            base = c;
+            uint256 capped = MembraneMath.mulRatio(rho, c, D) + s;
+            if (capped >= c) return debt;
+            uint256 bLeft = MembraneMath.mulRatio(borrowLtv, c - capped, D);
+            ask = debt > bLeft ? debt - bLeft : 0;
+        }
+        // `_applyFeeCap` fires when the requested fee exceeds the collateral.
+        // At that point B is out of reach: repay the debt.
+        if (MembraneMath.mulRatio(rho, base, D) + s > c) return debt;
+        return ask > debt ? debt : ask;
+    }
+
     /// @notice Port of Rust `cdp/src/liquidations.rs:457-513` `get_repay_quantities`.
     ///         Computes the PARTIAL-liquidation target: repay only enough debt to
     ///         restore the position to `avgMaxBorrowLtv`, NOT the full debt. This
@@ -2650,17 +2762,21 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
     ///         cascade currently targets `p.totalDebt` (full liquidation); this
     ///         helper produces the smaller target that later steps will thread.
     ///         At insolvency (LTV >= 100%) the target is the FULL debt — see the
-    ///         intentional-divergence note in the body: venue recall can recover
-    ///         deployed capital beyond collateral value, so capping the target at
-    ///         collateral value would strand recallable debt as bad debt.
+    ///         intentional-divergence note in the body. It sizes the SALE only:
+    ///         the Step 1.5 venue recall asks for `_recallAsk` (OQ-18).
     /// @dev    Decimal ops in DECIMAL_FRACTIONAL units:
     ///         - decimal_division(a,b) = mulRatio(a, DECIMAL, b)
     ///         - decimal_multiplication(a,b) = mulRatio(a, b, DECIMAL)
     ///         - credit_price.get_value(amt) = mulRatio(price, amt, DECIMAL)
     ///         - credit_price.get_amount(val) = mulRatio(val, DECIMAL, price)
+    /// @param  debt              the debt the target is sized against. It MUST
+    ///                           be the debt `p.currentLtv` was measured on: the
+    ///                           main lane passes the post-recall live debt
+    ///                           (`totalDebt - totalRepaid`), the recall-only
+    ///                           lane the pre-recall `totalDebt` (board R19).
     /// @return repayValue        credit-VALUE to repay (DECIMAL-scaled).
-    /// @return creditRepayAmount CDT amount to repay; clamped to (0, totalDebt].
-    function _getRepayQuantities(LiquidationPropagation memory p)
+    /// @return creditRepayAmount CDT amount to repay; clamped to (0, debt].
+    function _getRepayQuantities(LiquidationPropagation memory p, uint256 debt)
         internal
         view
         returns (uint256 repayValue, uint256 creditRepayAmount)
@@ -2668,7 +2784,7 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
         uint256 D = MembraneConstants.DECIMAL_FRACTIONAL;
 
         // loan_value = credit_price.get_value(total_debt)   (liquidations.rs:467)
-        uint256 loanValue = MembraneMath.mulRatio(p.creditPrice, p.totalDebt, D);
+        uint256 loanValue = MembraneMath.mulRatio(p.creditPrice, debt, D);
 
         if (p.currentLtv >= D) {
             // LTV >= 100% → target the FULL debt, not collateral value.
@@ -2676,16 +2792,16 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
             // collateral_value): the Rust cap only sizes its queue walk + fee
             // base — its venue recall and leftover/sell-wall math work from
             // total_debt (liquidation-engine reply.rs:148, 1112-1115,
-            // 1166-1172). This port threads EVERYTHING (incl. Step 1.5 venue
-            // recall) through `repayTarget`, so a collateral-value cap here
-            // strands recallable venue capital as bad debt at insolvency.
+            // 1166-1172). Step 1.5 venue recall used to read this target too;
+            // since OQ-18 (2026-10-05) it asks for `_recallAsk` instead, and
+            // this only sizes what Steps 3-5 sell from the post-recall state.
             // Collateral consumers stay holdings-bounded downstream (queue
             // clamps `sentColl` at collAmount; sell wall clamps `collToSell`
             // at collateralAmounts[i]); fees stay BASED on collateral value (fee base capped in Step 9,
             // Rust rs:472-473 fee semantics; `_applyFeeCap` backstops).
             // The debt-minimum floor below is a provable
             // no-op when repayValue == loanValue, so return directly.
-            return (loanValue, p.totalDebt);
+            return (loanValue, debt);
         } else {
             // Restore-to-B partial: repay enough that post-liquidation LTV
             // lands at borrow_LTV, ACCOUNTING for the collateral that leaves
@@ -2733,7 +2849,7 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
         creditRepayAmount = p.creditPrice == 0
             ? 0
             : MembraneMath.mulRatio(repayValue, D, p.creditPrice);
-        if (creditRepayAmount > p.totalDebt) creditRepayAmount = p.totalDebt;
+        if (creditRepayAmount > debt) creditRepayAmount = debt;
     }
 
     /// @notice Record one liquidation outcome.

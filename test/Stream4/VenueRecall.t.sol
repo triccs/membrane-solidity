@@ -39,7 +39,8 @@ contract VenueRecallTest is Stream4LEFixture {
 
     function test_HappyPath_VenueReturnsCdt_DebtReduced() public {
         // Position has 500 CDT debt; venue has 1000 CDT available.
-        // After Step 1.5 we expect applyVenueRecall(500e18) — capped at debt.
+        // After Step 1.5 we expect applyVenueRecall(447.5e18) — capped at the
+        // OQ-18 ask (debt − 52.5, see SOLVENT_STAGE_ASK_DISCOUNT), not the debt.
         view_.setDebt(500e18, 1e18, 0);
         view_.pushVenue(1, address(venue), 1000e18);
         _stageSolventCollateral();
@@ -54,10 +55,10 @@ contract VenueRecallTest is Stream4LEFixture {
         (uint256 pid, address v, uint256 amt) = view_.recallHistory(0);
         assertEq(pid, 1);
         assertEq(v, address(venue));
-        assertEq(amt, 500e18, "capped at outstanding debt");
+        assertEq(amt, 500e18 - SOLVENT_STAGE_ASK_DISCOUNT, "capped at the ask, not the debt");
 
         // Engine's CDT balance should reflect the transferred amount.
-        assertEq(cdt.balanceOf(address(view_)), 500e18, "view (acting as cdp) received CDT");
+        assertEq(cdt.balanceOf(address(view_)), amt, "view (acting as cdp) received CDT");
         assertEq(view_.failHistoryLength(), 0, "no failures");
     }
 
@@ -133,29 +134,46 @@ contract VenueRecallTest is Stream4LEFixture {
         assertEq(view_.failHistoryLength(), 0, "no failure either");
     }
 
-    /// Insolvency (LTV >= 100%): venue recall alone fully closes a debt LARGER
-    /// than the position's collateral value. Debt 1000, collateral value 100,
-    /// venue holds 1000 recallable CDT. The repay target is the FULL debt (not
-    /// collateral value — see `_getRepayQuantities` divergence note), recall
-    /// answers all of it, and no residual is stranded: debtRepaid == totalDebt,
-    /// so bad debt is zero by construction, while the leftover collateral keeps
-    /// the position out of the collateral-exhausted close path.
-    function test_Insolvent_RecallAloneClosesDebtLargerThanCollateral() public {
+    /// Insolvency (LTV >= 100%), OQ-18 (owner 2026-10-05: the SAME rule at every
+    /// LTV, insolvency included). Debt 1000, collateral value 100, venue holds
+    /// 1000 recallable CDT. Before OQ-18 the recall took the FULL debt. Now it
+    /// asks only for the debt that lands the position at borrow LTV (70%) after
+    /// this call's fee: the fee base is capped at the $100 of collateral, fee =
+    /// 25% x 100 = 25, so ask = 1000 − 0.7 x (100 − 25) = 947.5. Nothing is
+    /// stranded: the venue keeps 52.5, the position survives at B, bad debt 0.
+    function test_Insolvent_SameRule_RecallAsksOnlyDownToBorrowLtv() public {
         view_.setDebt(1000e18, 1e18, 0);
         view_.pushVenue(1, address(venue), 1000e18);
         _stageInsolventCollateral(100e18); // collateral value 100 << debt 1000
+        {
+            // What the real Cdp reports AFTER this recall: 52.5 / 100 = 52.5%,
+            // under the 70% line, so Step 2 takes the recall-only (cure) lane.
+            bytes32[] memory assets = new bytes32[](1); assets[0] = ATOM;
+            uint256[] memory amounts = new uint256[](1); amounts[0] = 100e18;
+            uint256[] memory ratios = new uint256[](1); ratios[0] = 1e18;
+            uint256[] memory prices = new uint256[](1); prices[0] = 1e18;
+            view_.setCollateral(assets, amounts, ratios, prices, 7e17, 7e17, 95e16, 525e15, false);
+        }
 
         vm.recordLogs();
         vm.prank(address(view_));
         engine.liquidate(1, POS_OWNER, LIQUIDATOR);
 
         StatsAppendedProbe.Stat memory e = StatsAppendedProbe.at(vm.getRecordedLogs(), address(engine), 0);
-        assertEq(view_.recallHistoryLength(), 1, "one full recall");
+        assertEq(view_.recallHistoryLength(), 1, "one recall");
         (, , uint256 amt) = view_.recallHistory(0);
-        assertEq(amt, 1000e18, "recall covers the FULL debt, beyond collateral value");
-        assertEq(cdt.balanceOf(address(view_)), 1000e18, "all recalled CDT forwarded to the CDP");
-        assertEq(e.debtRepaid, 1000e18, "entire debt repaid via recall - nothing stranded");
+        assertEq(amt, 9475e17, "recall asks only down to B, not the full debt");
+        assertEq(cdt.balanceOf(address(view_)), amt, "all recalled CDT forwarded to the CDP");
+        assertEq(cdt.balanceOf(address(venue)), 1000e18 - amt, "venue keeps the rest");
+        assertEq(e.debtRepaid, amt, "debt repaid == the recall");
         assertEq(view_.failHistoryLength(), 0, "no venue failures");
+
+        // EFFECT: lands at B (70%) after the capped fee, and is not closed.
+        (,, , bool fully, bool valid, bool timerOnly,, uint256[] memory rem) = engine.lastLiquidationResult();
+        assertTrue(valid && !timerOnly, "settleable");
+        assertFalse(fully, "position survives");
+        assertEq(rem[0], 75e18, "collateral 100 - fee 25");
+        assertEq((1000e18 - amt) * 1e18 / rem[0], 7e17, "post-call LTV == borrow LTV");
     }
 
     /// Insolvency, partial recall: the cascade keeps working toward the FULL
