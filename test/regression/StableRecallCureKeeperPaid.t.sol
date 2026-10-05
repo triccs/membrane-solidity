@@ -422,12 +422,16 @@ contract StableRecallCureKeeperPaidTest is RealWiringFixture {
         // restore-to-borrow-LTV target at the pre-recall LTV
         // (`_getRepayQuantities`: debt x (L - B) / (L x (1 - B))), never more
         // than was actually recalled. Two-sided: a keeper wants the base to be
-        // the whole recall (~3x); the borrower wants 0.
+        // the whole recall; the borrower wants 0.
+        // Since the 2026-10-04 recall-sizing ruling the recall itself asks only
+        // for debt x (L - B) / L — a (1 - B) fraction of this sale target — so
+        // the min() resolves to the recall. Before the ruling the recall took
+        // ~2,821 CDT (8.4x what the breach needed) and the min() capped it.
         uint256 borrowLtv = STABLE_LTV - MembraneConstants.BORROW_LTV_GAP;
         uint256 frac = ((lPre - borrowLtv) * D / lPre) * D / (D - borrowLtv);
         uint256 target = frac * debtPre / D;
         uint256 base = target < recalled ? target : recalled;
-        require(base < recalled, "scenario must exercise the cap (target < recall)");
+        require(recalled <= target, "scenario: the 2026-10-04 recall stays under the sale target");
         callerFeeColl = (callerRate * base / D) * D / price;
         protoFeeColl = (ENGINE_LIQ_FEE * base / D) * D / price;
     }
@@ -455,22 +459,22 @@ contract StableRecallCureKeeperPaidTest is RealWiringFixture {
     ///   Step 1.5 recall   retrievable = min(depositPrincipal 3,000,
     ///                       _liquidCdtBounded = 3,000 * (1 - MAX_USAGE_FEE 5%)
     ///                       = 2,850)                              = 2,850 USDC
-    ///                     transmuted paired->CDT at the mock's 1% usage fee
-    ///                     ⇒ ~2,821.5 CDT actually delivered.
+    ///                     but the walk asks only for the restore-to-borrow-LTV
+    ///                     amount (owner ruling 2026-10-04): 8,600 − 0.87 ×
+    ///                     9,500 = 335 CDT (before 2026-10-04: ~2,821.5).
     ///                     (The test never hard-codes this: it MEASURES the
     ///                     engine's own `debtRepaid` and derives everything from
     ///                     it, so a rounding change in the 4626/Transmuter legs
     ///                     cannot make this test lie.)
     ///
-    ///   Post-recall       debt ~5,778.5 / $9,500 = ~60.8% <= 90%  ⇒ CURED,
+    ///   Post-recall       debt ~8,265 / $9,500 = ~87% <= 90%  ⇒ CURED,
     ///                     Step 2 classifies `TimerStarted`, and the recall-only
-    ///                     lane fires (LiquidationEngine.sol:1428-1453).
-    ///   Post-FEE          fees ~47 USDS of 10,000 ⇒ collateral $9,455, LTV
-    ///                     ~61.1%: comfortably under 90%, so `Cdp.liquidate`
-    ///                     STEP 6 `_assertPositionSolventPostOp` (Cdp.sol:2211)
-    ///                     passes with ~29 points of LTV to spare. That margin
-    ///                     is deliberate — see the finding note at the bottom of
-    ///                     this file.
+    ///                     lane fires (LiquidationEngine.sol STEP 2.5).
+    ///   Post-FEE          fees ~5 USDS of 10,000 ⇒ LTV ~87%: under 90%, and
+    ///                     `Cdp.liquidate` STEP 6 (LTV must not increase) passes
+    ///                     because the recall lowers debt far more than the fee
+    ///                     lowers collateral. (The ~29-point margin of the
+    ///                     pre-2026-10-04 full recall is gone — see F-1 below.)
     ///
     /// @dev N10 — WHICH WAY DOES AN ATTACKER WANT THE KEEPER FEE TO MOVE? A
     ///      KEEPER wants it UP: over-seizure from a borrower whose own venue
@@ -700,8 +704,12 @@ contract StableRecallCureKeeperPaidTest is RealWiringFixture {
 //      LESS than the fee's own LTV impact therefore passes Step 2, gets billed
 //      in Step 9, and is then reverted WHOLESALE by the CDP — reinstating
 //      exactly the failure this lane exists to remove (recall discarded, every
-//      retry identical). This test leaves ~29 LTV points of margin so it is not
-//      the property under test; the boundary case is untested.
+//      retry identical). This test left ~29 LTV points of margin so it was not
+//      the property under test; the boundary case is untested. Since the
+//      2026-10-04 recall-sizing ruling the recall lands the position near the
+//      borrow LTV, so the margin is ~3 points; and `Cdp.liquidate` STEP 6 is now
+//      the LTV-must-not-increase check (2026-09-17). Re-check F-1 against that
+//      check before acting on it.
 //
 // F-2  [FIXED 2026-09-17: the recall-only lane now runs BEFORE SavedByDelay and
 //      clears the stale timer — see test/Stream4/VenueRecall_InstantLane.t.sol

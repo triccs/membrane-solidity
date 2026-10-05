@@ -60,6 +60,8 @@ DROPPED:  κ · 30d trailing window · T_BASE · declaredApr bounds · open fee 
 | **R16** | bucket-membership manipulation | likely moot under T2's depth-average — verify |
 | **R18** | queue shield | closed by φ (T9/T13/T16) |
 | **R17** | free-rider capture | **DEAD** (T8) — do not re-derive |
+| **R20** | LE partial leaves `0 < debt < dMin` (dust) | fixed on `fix/le-debt-floor-and-recall-sizing`, awaiting owner approval |
+| **R21** | LE Step 1.5 recalls the FULL debt, not LLTV → borrow LTV | fixed on the same branch, awaiting owner approval |
 
 ### Corrections I made this session (do not repeat them)
 
@@ -95,6 +97,29 @@ Cross-session board. Append only. Do not rewrite the entries of other
 sessions. The newest chapter goes at the top. Every load-bearing claim carries a `file:line` or a URL.
 
 ---
+
+## 2026-10-05 — 🟡 R20 + R21: liquidation sizing (owner rulings 2026-10-04) — fixed on a branch, awaiting approval [R20,R21]
+
+Branch `fix/le-debt-floor-and-recall-sizing`. Memo: `docs/LE-DEBT-FLOOR-AND-RECALL-SIZING.md`.
+(R19 is taken on `claude/sharp-planck-n89k87`, unmerged, so these start at R20.)
+
+- **R20 (A) debt-floor dust.** `_getRepayQuantities` ran the floor only when the formula target was
+  below `dMin`. Measured on the real path: $4,000 debt, $2,000 floor, L 93.5% ⇒ 1,860 CDT left at
+  91.3% LTV. Fix: remainder guard, repay all whenever the target would leave `0 < rem < dMin`.
+- **R21 (B) recall sizing.** Step 1.5 walked venues up to `p.repayTarget = td` (the full debt).
+  Measured: 2,821.5 CDT recalled where 335 restores 90.5% → 87%. Fix: STEP 1b caps the walk at
+  `loan × (L − B)/L` on the PRE-recall snapshot (a recall moves no collateral), floored + guarded,
+  full debt at L ≥ 100% (KBD 2026-08-24 unchanged).
+- **Same function family, four lanes:** this branch; `fix/le-partial-recall-sale-sizing` (post-
+  recall sale sized on stale `p.totalDebt`); sharp-planck (liqFee removal + approved-unbuilt O4 band
+  switch in the `≥ 100%` branch). Merge plan in the memo. Do not land a fifth edit to
+  `_getRepayQuantities` without reading it.
+- **Wrong turn I nearly took:** the task text glossed (B) as "the partial-repay restore target".
+  That is the SALE formula `/(1 − B)`. Used for a recall it asks ~7.7× too much at B = 87% and lands
+  the position near 63%, not 87%. The owner's words ("LLTV to borrowable LTV") fix the recall
+  formula. Recorded as owner decision 1 in the memo, not silently chosen.
+- **False comment found:** `_getRepayQuantities` claims fee legs leave a partial "marginally above
+  B — still below maxLtv". The R20 run lands at 91.3% against a 90% line.
 
 ## 2026-10-02 — 🟡 OPEN TASK Q1: remove quadratic voting from all voting areas
 

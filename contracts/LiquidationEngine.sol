@@ -1352,8 +1352,9 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
     ///           respectively.
     ///         - `retrievableCdt() == 0` returns are LEGITIMATE (venue is
     ///           empty for this user); we skip without banning.
-    ///         - Caps the sent amount at remaining debt
-    ///           (`totalDebt - totalRepaid`) so we don't over-recall.
+    ///         - Caps the sent amount at the remaining RECALL TARGET
+    ///           (owner ruling 2026-10-04): what restores the pre-recall LTV
+    ///           to the borrow LTV, not the whole debt (STEP 1b).
     ///         - Measures the actual CDT transfer via
     ///           `cdtToken.balanceOf(address(cdp))` deltas — NEVER trusts
     ///           the venue-reported `actuallyReturned`.
@@ -1392,6 +1393,30 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
         //  out-of-gas one. Gating on the amount would silently drop all of
         //  that, so it is NOT neutral.]
         if (p.venueCount == 0) return p;
+
+        // [STEP 1b: size the recall (owner ruling 2026-10-04, PORT-ONLY):
+        //  "only attempt to liquidate and therefore recall from LLTV to
+        //  borrowable LTV". Ask the venues for what restores the PRE-recall
+        //  LTV to the borrow LTV — `_repayQuantities(p, true)`, which keeps the
+        //  debt floor, the remainder guard and the full-debt target at >= 100%
+        //  (KBD 2026-08-24) — not the whole debt. Read here, before any venue
+        //  moves, because Step 2's snapshot is post-recall; Step 2 overwrites
+        //  both scalars. With no breach to size (credit-price-scaled L <= B,
+        //  although Cdp's raw-ratio gate let the call through) the full-debt
+        //  cap stays, as on master — sizing it would turn the floor into a
+        //  bare `dMin` recall, and L == 0 would divide by zero.
+        //  `p.repayTarget` is NOT narrowed: Steps 2-5 see it exactly as before.]
+        uint256 recallTarget = p.repayTarget;
+        {
+            (,,,,, uint256 bLtv,, uint256 ltvPre,) = pv.positionCollateral(p.positionId, p.positionOwner);
+            if (ltvPre > bLtv) {
+                p.avgMaxBorrowLtv = bLtv;
+                p.currentLtv = ltvPre;
+                (, uint256 t) = _repayQuantities(p, true);
+                if (t < recallTarget) recallTarget = t;
+            }
+        }
+        // [/STEP 1b]
 
         // [STEP 2: enumerate the position's deployed-to list once.]
         ICdpDeploymentVenueView cdp = ICdpDeploymentVenueView(address(pv));
@@ -1448,8 +1473,8 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
             }
             // [/STEP 4]
 
-            // [STEP 5: cap the sent amount at remaining debt.]
-            uint256 outstanding = p.repayTarget - p.totalRepaid;
+            // [STEP 5: cap the sent amount at the remaining recall target.]
+            uint256 outstanding = recallTarget - p.totalRepaid;
             uint256 sendAmount = retrievable > outstanding ? outstanding : retrievable;
             if (sendAmount == 0) break;
             // [/STEP 5]
@@ -1512,8 +1537,8 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
             emit VenueRecalled(p.positionId, venue, applied);
             // [/STEP 7]
 
-            // Short-circuit when the position is fully covered.
-            if (p.totalRepaid >= p.repayTarget) break;
+            // Short-circuit when the recall target is covered.
+            if (p.totalRepaid >= recallTarget) break;
         }
         // [/STEP 3]
 
@@ -1646,10 +1671,15 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
             }
             // Fee base = what an ORDINARY liquidation of this breach would have
             // charged on: the restore-to-borrow-LTV target at the pre-recall
-            // LTV, never more than was actually recalled. Step 1.5 recalls up
-            // to the FULL debt, so billing on `totalRepaid` alone would charge
-            // a carry borrower ~3x the fee of the identical breach without a
-            // venue (refuter pass 2026-09-17).
+            // LTV, never more than was actually recalled. Step 1.5 used to
+            // recall up to the FULL debt, and billing on `totalRepaid` alone
+            // charged a carry borrower ~3x the fee of the identical breach
+            // without a venue (refuter pass 2026-09-17). Since 2026-10-04 the
+            // recall is sized to restore L to B with collateral staying put —
+            // at the same LTV that is a (1 − B) fraction of this sale target —
+            // so the min() normally resolves to the recall. It stays as the
+            // backstop: the two targets read L on different bases (credit-
+            // price-scaled at Step 1.5, raw here) and the full-debt fallbacks.
             (, uint256 tgt) = _getRepayQuantities(p);
             p.repayTarget = (tgt != 0 && tgt < p.totalRepaid) ? tgt : p.totalRepaid;
             p.outcome = LiquidationOutcome.Immediate;
@@ -2665,6 +2695,23 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
         view
         returns (uint256 repayValue, uint256 creditRepayAmount)
     {
+        return _repayQuantities(p, false);
+    }
+
+    /// @notice Shared body of the two liquidation targets.
+    ///         `recall == false` — a collateral SALE (`_getRepayQuantities`):
+    ///         collateral leaves with the repay, so restoring L to B needs
+    ///         loan × (L − B) / (L × (1 − B)).
+    ///         `recall == true` — a Step 1.5 VENUE RECALL (owner ruling
+    ///         2026-10-04: "recall from LLTV to borrowable LTV"): the venue
+    ///         repays debt and NO collateral moves, so restoring L to B needs
+    ///         loan × (L − B) / L (= debt − B × collateral value).
+    ///         Both share the ≥ 100% full-debt branch and the debt floor.
+    function _repayQuantities(LiquidationPropagation memory p, bool recall)
+        internal
+        view
+        returns (uint256 repayValue, uint256 creditRepayAmount)
+    {
         uint256 D = MembraneConstants.DECIMAL_FRACTIONAL;
 
         // loan_value = credit_price.get_value(total_debt)   (liquidations.rs:467)
@@ -2704,8 +2751,10 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
                 ? (p.currentLtv - p.avgMaxBorrowLtv)
                 : 0;
             uint256 frac = MembraneMath.mulRatio(ltvGap, D, p.currentLtv); // (L-B)/L
-            uint256 denomB = p.avgMaxBorrowLtv < D ? D - p.avgMaxBorrowLtv : 1;
-            frac = MembraneMath.mulRatio(frac, D, denomB);                 // /(1-B)
+            if (!recall) {
+                uint256 denomB = p.avgMaxBorrowLtv < D ? D - p.avgMaxBorrowLtv : 1;
+                frac = MembraneMath.mulRatio(frac, D, denomB);             // /(1-B)
+            }
             if (frac > D) frac = D;
             repayValue = MembraneMath.mulRatio(frac, loanValue, D);        // decimal_multiplication
         }
@@ -2715,16 +2764,23 @@ contract LiquidationEngine is ILiquidationEngine, MembraneAccessControl, Reentra
         // at least CHUNK_GAS_MULT × the current gas stipend so its fixed cost
         // stays <= ~2% of its size. In gas crises this scales chunks up
         // instead of letting the auction starve (2026-08-12 study).
+        // PORT-ONLY remainder guard (owner ruling 2026-10-04: "leaving below
+        // minimum is a bug"): a liquidation must never leave
+        // 0 < remaining debt < dMin. Rust (rs:485-499) checks the remainder
+        // only when the formula target is itself below the minimum, so a
+        // target >= dMin that left a sub-minimum loan stood. Now: lift a small
+        // chunk to dMin (rs:493-494), then repay ALL whenever what is left
+        // would be under dMin (this covers rs:491-492 and rs:496-497 too).
         uint256 dMin = _liqDebtMinimum;
         uint256 gasFloor = _gasStipendValue() * CHUNK_GAS_MULT;
         if (gasFloor > dMin) dMin = gasFloor;
-        if (dMin != 0 && repayValue < dMin) {
-            if (loanValue < dMin) {
-                repayValue = loanValue;                       // repay all (rs:491-492)
-            } else if (loanValue - dMin >= dMin) {
-                repayValue = dMin;                            // partial, leave >= min (rs:493-494)
-            } else {
-                repayValue = loanValue;                       // repay all (rs:496-497)
+        if (dMin != 0) {
+            if (repayValue < dMin) repayValue = dMin;
+            if (repayValue >= loanValue || loanValue - repayValue < dMin) {
+                // Repay all. Return the debt itself: converting loanValue back
+                // through `creditPrice` can floor 1 wei short, which would leave
+                // exactly the dust this guard exists to prevent.
+                return (loanValue, p.totalDebt);
             }
         }
 

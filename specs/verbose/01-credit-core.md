@@ -281,7 +281,7 @@ Rust analogue.
 | `feeExtractor` | `ICollateralFeeExtractor` | `0` | LE-D-01: pulls fee tokens from lockbox. |
 | `protocolFeeRecipient` | `address` | `0` | LE-D-01; falls back to `this` then admin sweeps.  **PROPOSAL D14** (owner-ruled 2026-09-20, MERGED on `merge/gas-behavioral`): shares this slot with `_liquidationDelay` (`uint64`). |
 | `liqFee` | `uint256` | constructor | DECIMAL_FRACTIONAL; ≤ `MAX_LIQ_FEE_LE`. |
-| `liqDebtMinimum` | `uint256` | `DEBT_MINIMUM = 100e18` | F1: engine mirror of `Cdp.debtMinimum` (credit-value units) flooring the partial repay target in `_getRepayQuantities`. 0 = no floor. Constructor seeds `MembraneDeploymentDefaults.DEBT_MINIMUM = 100e18` (LiquidationEngine.sol:574, unchanged for test compatibility); `DeployFullSystem` overrides to `2000e18` post-deploy (`setLiqDebtMinimum`, script:347). The effective chunk floor is `max(liqDebtMinimum, CHUNK_GAS_MULT × gasStipend)` (see `_getRepayQuantities`). PORT-ONLY gas-indexing (rulings 2026-08-12..14). `setLiqDebtMinimum`.  **PROPOSAL D14** (owner-ruled 2026-09-20, MERGED on `merge/gas-behavioral`): stored as `uint96 _liqDebtMinimum` packed beside `positionView`, behind an ABI-identical `liqDebtMinimum()` getter. `setLiqDebtMinimum` gains a NEW upper bound at `type(uint96).max` (~7.9e28) and reverts `ConfigValueAboveCap(value, cap)` above it — before D14 the setter accepted any `uint256`. |
+| `liqDebtMinimum` | `uint256` | `DEBT_MINIMUM = 100e18` | F1: engine mirror of `Cdp.debtMinimum` (credit-value units) flooring the partial repay target in `_getRepayQuantities`. 0 = no floor. Constructor seeds `MembraneDeploymentDefaults.DEBT_MINIMUM = 100e18` (LiquidationEngine.sol:574, unchanged for test compatibility); `DeployFullSystem` overrides to `2000e18` post-deploy (`setLiqDebtMinimum`, script:347). The effective chunk floor is `max(liqDebtMinimum, CHUNK_GAS_MULT × gasStipend)` (see `_getRepayQuantities`). PORT-ONLY gas-indexing (rulings 2026-08-12..14). PORT-ONLY remainder guard (owner ruling 2026-10-04): a sale or recall target that would leave `0 < remaining < dMin` is raised to the whole debt (Rust rs:485-499 checks the remainder only when the formula target is itself below the minimum). `setLiqDebtMinimum`.  **PROPOSAL D14** (owner-ruled 2026-09-20, MERGED on `merge/gas-behavioral`): stored as `uint96 _liqDebtMinimum` packed beside `positionView`, behind an ABI-identical `liqDebtMinimum()` getter. `setLiqDebtMinimum` gains a NEW upper bound at `type(uint96).max` (~7.9e28) and reverts `ConfigValueAboveCap(value, cap)` above it — before D14 the setter accepted any `uint256`. |
 | `residualDustValue` | `uint256` | `0` | F1: post-cascade dust threshold; a position whose remaining collateral value ≤ this is treated as fully liquidated (closed + uncovered debt → bad debt). Wires LE-D-12's "$1 residual". `setResidualDustValue`.  **PROPOSAL D14** (owner-ruled 2026-09-20, MERGED on `merge/gas-behavioral`): stored as `uint96 _residualDustValue` packed beside `liqQueue`, behind an ABI-identical `residualDustValue()` getter. `setResidualDustValue` gains the same NEW `type(uint96).max` bound and `ConfigValueAboveCap` revert. |
 | `_lastResult` | `LiquidationResult` | empty | F1: per-call settlement result (remaining per-asset collateral, `debtRepaid`, `fullyLiquidated`, `valid`) read by CDP after `liquidate()` returns via `lastLiquidationResult()`. `valid=false` on early-exit.  **PROPOSAL D3** (owner-ruled 2026-09-20, MERGED on `merge/gas-behavioral`): the struct is gone; the record lives in EIP-1153 TRANSIENT storage as `_lrPositionId / _lrOwner / _lrDebtRepaid / _lrFullyLiquidated / _lrValid / _lrTimerOnly / _lrRemLen` plus the two element arrays at the keccak-derived bases `_LR_DENOM_BASE` / `_LR_AMOUNT_BASE`. `lastLiquidationResult()`'s 8-tuple signature and its in-transaction values are UNCHANGED, and the CDP readback (`Cdp.sol:2122`, same transaction) is unaffected. Observable change: read in a LATER transaction the getter now returns the empty tuple (`valid == false`) instead of the last liquidation's record. Removing the 6 persistent slots shifts every engine storage variable declared after it down by six (`liqQueue` 10→4 … `lastLiquidationTimestampForAsset` 23→17); no proxy or upgrade path exists. |
 | `creditDenom` | `bytes32` | constructor | CDT denom; `bytes32(0)` is the "default `\"cdt\"`" sentinel. |
@@ -2208,6 +2208,7 @@ markers visible in the four source files. Tests under `test/`.)
 | LE-D-11 / Finding #9 | Sell-wall absorption lost per-asset provenance | Proportional split via `cAssetRatios` + dust residue | `test_Liquidate_PartialLq_ThenSellWall_Covers` |
 | LE-D-12 / Finding #8 (addressed via F1) | `< $1 residual` threshold not wired | Bad debt is non-zero only when collateral is exhausted (remaining value ≤ `residualDustValue`); positions retaining collateral above the dust floor settle as partials and never reach the MBRN sale | `PartialLiquidation.t.sol` |
 | F1 (engine) | engine liquidated the FULL debt and reported nothing back to CDP | Ported `get_repay_quantities` (`_getRepayQuantities`); threaded `repayTarget` through the cascade (capped each source); post-cascade `collateralExhausted` bad-debt; `_stashLiquidationResult` exposes remaining collateral + debtRepaid + fullyLiquidated to CDP. At LTV ≥ 100% the target is the FULL debt, not collateral value — intentional divergence from Rust rs:472-473 (venue recall recovers deployed capital beyond collateral value; a collateral-value cap stranded it as bad debt). See SOLIDITY_PORT_GUIDE §CDP/LE Phase B | `PartialLiquidation.t.sol`, `VenueRecall.t.sol` (`test_Insolvent_*`) |
+| Debt-floor dust + recall sizing (owner rulings 2026-10-04) | (A) `_getRepayQuantities` applied the debt floor only when the formula target was BELOW `dMin`, so a target `>= dMin` could leave a `0 < remaining < dMin` loan (measured: $4,000 debt, $2,000 floor, L 93.5% ⇒ $1,860 left at 91.3% LTV); (B) Step 1.5 recalled up to the FULL debt (`p.repayTarget = td`), force-unwinding a carry position far past what the breach needed (measured: 2,821.5 CDT recalled where 335 restores 90.5% → 87%) | (A) remainder guard in the shared floor block: lift to `dMin`, then repay ALL (return `totalDebt`, no credit-price round-trip) whenever `loanValue − repayValue < dMin`; (B) `_repayQuantities(p, true)` sizes a local `recallTarget` from the PRE-recall LTV, `loan × (L − B) / L` (collateral does not move on a recall), floored + guarded; `p.repayTarget` untouched | `test/regression/LeDebtFloorAndRecallSizing.t.sol` (`test_A_PartialNeverLeavesSubMinimumDebt`, `test_B_RecallOnlyRestoresToBorrowLtv`, class detectors `testFuzz_A_TargetNeverLeavesDust`, `testFuzz_B_RecallIsMinOfFundsAndRestoreTarget`) |
 | Min-2 (engine) | caller fee bound to `msg.sender` (= the CDP) | 3-arg `liquidate(positionId, owner, caller)` overload sets `p.caller = caller` (the forwarded liquidator) | `test_LE_Min2_CallerFeeRoutesToPassedCaller` |
 | LE-D-14 / Finding #4 | reentrancy via collateral hooks | `nonReentrant` on `liquidate` | covered by Phase N-0 |
 | Finding #12 | `statAt` used `require("...")` | Typed `StatOutOfBounds(idx, len)` | ~~`test_StatAt_OutOfBoundsReverts`~~ — MOOT under PROPOSAL D1: `statAt` and `StatOutOfBounds` are removed, so the finding has no surface left and the test is deleted |
@@ -2275,7 +2276,16 @@ deployed-to entries, or wiring is partial, it is a pure no-op.
   wired `cdtToken`.
 - **Action:**
   1. Bail on `positionView == 0` / `cdtToken == 0` / `totalDebt == 0`
-     / `totalRepaid >= totalDebt`.
+     / `totalRepaid >= totalDebt` / `venueCount == 0`.
+  1b. **Size the recall (owner ruling 2026-10-04, PORT-ONLY).** Read the
+     PRE-recall snapshot (`positionCollateral`: `avgMaxBorrowLtv`,
+     `currentLtv`) and set `recallTarget = _repayQuantities(p, true)` — the
+     amount that restores L to the borrow LTV B with collateral staying put,
+     `loan × (L − B) / L`, then the same debt floor + remainder guard as the
+     sale target (FULL debt at L ≥ 100%, KBD 2026-08-24). Only when
+     `ltvPre > avgMaxBorrowLtv`: with no breach to size the full-debt cap
+     stays, as on master (and L = 0 would divide by zero). `p.repayTarget` is
+     NOT narrowed; Step 2 overwrites both scalars from its own snapshot.
   2. `venues = cdp.getDeployedTo(positionId)` (try/catch — bail on
      failure).
   3. For each `(venue, _)`:
@@ -2285,7 +2295,7 @@ deployed-to entries, or wiring is partial, it is a pure no-op.
      - Gas-metered `venue.retrievableCdt{gas: VENUE_VIEW_GAS_LIMIT}(owner)`.
        Revert → `markVenueLiquidationFailed` and continue. Zero →
        skip (legitimate empty).
-     - `sendAmount = min(retrievable, p.totalDebt - p.totalRepaid)`.
+     - `sendAmount = min(retrievable, recallTarget - p.totalRepaid)`.
      - Break if `gasleft() < VENUE_CALL_GAS_LIMIT +
        VENUE_LIQ_MIN_RESERVE_GAS`.
      - Measure `pre = cdt.balanceOf(self)`,
@@ -2295,7 +2305,7 @@ deployed-to entries, or wiring is partial, it is a pure no-op.
        `markVenueLiquidationFailed`. Else `cdt.safeTransfer(cdp,
        delta)` + `cdp.applyVenueRecall(positionId, venue,
        min(delta, outstanding))`; `p.totalRepaid += applied`.
-     - Break when `p.totalRepaid >= p.totalDebt`.
+     - Break when `p.totalRepaid >= recallTarget`.
 - **State writes:** none on LE storage; mutations land on the CDP via
   `applyVenueRecall` / `markVenueLiquidationFailed`. Emits
   `VenueRecalled` per successful recall and `VenueRecallSkipped` per
@@ -3036,6 +3046,8 @@ Apalache) must prove. ID `V-ORG-N` where `ORG` ∈ {C, D, LE, LQ, X} and
 | V-LE-19 | Step 9's fee-base clamp never widens the fee: the CAPPED `repayValue' = min(mulRatio(creditPrice, repayTarget, 1e18), collateralValue)` feeds `_applyFeeCap`/`_feeAmountForAsset`, while `p.repayTarget` (read by Steps 3-8) is left at the FULL debt | `_step9_feeTransfer` | arithmetic |
 | V-LE-20 | [PORT-ONLY, AAW-R3] `setCollateralToken(asset, token)` succeeds iff `msg.sender ∈ {owner, ltvDiscoContract}` AND `collateralToken[asset] == address(0)` (create-once); re-wire reverts `CollateralTokenAlreadyWired(asset)`. `setLtvDiscoContract` is `onlyOwner` (launch-window). | `setCollateralToken`, `setLtvDiscoContract` | trivial |
 | V-LE-21 | [new 2026-09-17 — owner ruling, PORT-ONLY, SCI-A3] `p.instantMode = _instantMode[key] \|\| p.avgMaxThresholdToDelay == 0`; whenever `avgMaxThresholdToDelay == 0` (a stable-only position, by SCI-A1/SCI-A2), Step 2 is forced into instant mode regardless of the `_instantMode[key]` opt-in flag — a `TimerStarted` classification is unreachable (it reverts `InstantModeNotLiquidatable` instead), so `_step2_collateralAssess` never WRITES a fresh `_timers[key]` entry for such a position | `_step2_collateralAssess` (`LiquidationEngine.sol:1330-1338`) | structural |
+| V-LE-22 | [new 2026-10-04 — owner ruling, PORT-ONLY] For every target `t` returned by `_repayQuantities(p, ·)` with `dMin != 0`: `t == totalDebt ∨ totalDebt − t ≥ dMin` in credit-value terms — no target leaves `0 < remaining < dMin`; and when the floored formula target already leaves `≥ dMin`, `t` equals it (no inflation) | `_repayQuantities` (`_getRepayQuantities`, Step 1.5 STEP 1b) | arithmetic |
+| V-LE-23 | [new 2026-10-04 — owner ruling, PORT-ONLY] Step 1.5 recalls `Σ applied ≤ recallTarget`, where `recallTarget = _repayQuantities(p_pre, true)` on the PRE-recall snapshot (= `loan × (L − B)/L` floored + guarded; full debt at `L ≥ 1`; the full-debt cap when `L ≤ B`); with an honest venue holding `F`, `Σ applied = min(F, recallTarget)` | `_step1_5_venueRecall` | arithmetic |
 | V-LQ-01 | `submitBid(amount, …)` reverts if `amount < config.minimumBid` | `submitBid` | trivial |
 | V-LQ-02 | `submitBid` increases `q.currentBidId` by exactly 1 | `submitBid` | trivial |
 | V-LQ-03 | After `submitBid`, `bidIndex[asset][bidId]` is consistent with the bid's storage location | `submitBid` | structural |

@@ -1633,3 +1633,32 @@ Memo: `docs/GLOBAL-SENIOR-TRANCHE-DESIGN.md`. CAPITAL_LOSS_SURFACE §GS.
   — do flag any new wiring of a non-18-dec paired asset into CuratorVault / DeploymentVault /
   RedemptionEngine / CuratorRegistry.
 
+
+## Liquidation sizing — debt-floor remainder guard + recall sized to borrow LTV (PORT-ONLY; owner rulings 2026-10-04)
+
+Owner, verbatim: *"leaving below minimum is a bug … that's supposed to be fixed"* and *"Master
+should only attempt to liquidate and therefore recall from LLTV to borrowable LTV."* Code on branch
+`fix/le-debt-floor-and-recall-sizing`; the behaviour change merges only after owner approval.
+
+- **A liquidation target never leaves `0 < remaining debt < dMin`; if it would, the engine targets the
+  WHOLE debt.** (`dMin = max(liqDebtMinimum, CHUNK_GAS_MULT × stipend)`.) → By design, and a
+  divergence from Rust `cdp/src/liquidations.rs:485-499`, which checks the remainder only when the
+  formula target is itself below the minimum. Consequence, accepted: a position in the narrow band
+  where the restore-to-borrow-LTV target is ≥ `dMin` but leaves < `dMin` is fully repaid (it keeps its
+  residual collateral, debt 0) instead of being left as a loan too small for any keeper to service.
+  Do NOT flag "liquidated more than the restore target" in that band. Repay-all returns
+  `p.totalDebt` directly (no credit-price round-trip that could floor 1 wei short).
+- **Step 1.5 venue recall asks for the RESTORE amount, not the whole debt.** `recallTarget =
+  _repayQuantities(p, true)` on the PRE-recall snapshot: `loan × (L − B) / L` (a recall repays debt
+  and moves no collateral, so this is `debt − B × collateralValue`), then the same floor + remainder
+  guard. Unchanged: at L ≥ 100% the recall target is the FULL debt (ruling 2026-08-24 above, not
+  re-opened); with no breach to size (credit-price-scaled L ≤ B although Cdp's raw gate admitted the
+  call) the full-debt cap stays, as on master. Do NOT flag the extra `positionCollateral` read in
+  Step 1.5 as redundant: Step 2's snapshot is post-recall, and the read only happens when the
+  position has venues.
+- **Consequence for the recall-only lane (2026-09-17 ruling):** the lane still bills the keeper on
+  `min(sale target at the pre-recall LTV, recalled)`, which now resolves to the recalled amount — a
+  (1 − B) fraction of the old base at the same LTV. The keeper is still paid on every cure; the fee is
+  smaller because less is liquidated. → Source: owner rulings 2026-10-04;
+  `specs/verbose/01-credit-core.md` Step 1.5 STEP 1b, V-LE-22, V-LE-23; regression
+  `test/regression/LeDebtFloorAndRecallSizing.t.sol`.
