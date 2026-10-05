@@ -38,18 +38,21 @@ import {
   COMMITTED_USD_TOL,
   GATE1_CATEGORICAL,
   GATE1_FIELDS,
+  GATE1_REPORT_KEY_RULE,
   GATE1_USD,
   RAW_REL_TOL,
   checkRow,
   comparedFields,
   mechanismCorrectionRows,
+  reportKey,
 } from './gate1.ts';
 import type { CensusRunRow, FieldValue, Gate1Field, Gate1HypothesisOptions, MismatchCause } from './gate1.ts';
 import { buildEvidence } from './vendor/buildEvidence.ts';
 import type { BuildEvidenceOutput, UnroundedEvidenceRow } from './vendor/buildEvidence.ts';
 import type { CureWalkInput } from './vendor/curePath.ts';
-import { censusMetaTotals, fixed, legFeeds, roundSeen, runRawCensus } from './rawCensus.ts';
-import type { RawCensusPass, RawCensusRow } from './rawCensus.ts';
+import { CENSUS_ANCHOR_RULES, censusFeedFor, censusMetaTotals, fixed, legFeeds, roundSeen, runRawCensus } from './rawCensus.ts';
+import type { CensusFeed, RawCensusPass, RawCensusRow, WstethMode } from './rawCensus.ts';
+import { resolveSalt, walletHash } from '../sources/util.ts';
 import { OCT10_FILES, loadOct10Aave, loadOct10Rounds, parseCsv, readOct10File, readOct10Provenance, sha256Hex } from '../sources/oct10.ts';
 import type { Oct10FileKey, Oct10LoadOptions } from '../sources/oct10.ts';
 
@@ -57,8 +60,13 @@ import type { Oct10FileKey, Oct10LoadOptions } from '../sources/oct10.ts';
 
 /** The tier every row of this run has (spec §7.1, §8.2): an unrounded re-run on the raw pull. */
 export const GATE1_RAW_TIER: HypothesisTier = 'raw';
-/** Version of the Gate1RawReport shape. Bump it whenever a field is added or a computed text changes. */
-export const GATE1_RAW_REPORT_VERSION = 1;
+/**
+ * Version of the Gate1RawReport shape. Bump it whenever a field is added or a computed text changes.
+ * 2: account keys and account values are `<chain>:<salted wallet hash>` (walletKeys; spec §7.1), and the seed audit is
+ * per census run (censusAudits.seedPriced: headline, the alignment and Aave-anchored corners, the liquidity bound, the
+ * wstETH market-feed sensitivity, and the meta.anchor round rules).
+ */
+export const GATE1_RAW_REPORT_VERSION = 2;
 /** Spec §8.2 literal rule against the PUBLISHED values (cents): ±0.005 USD. */
 export const RAW_LITERAL_USD_TOL = COMMITTED_USD_TOL;
 /** Report file names (task contract: data/calibration/gate1-raw-report.json + gate1-raw-summary.md). */
@@ -209,6 +217,8 @@ export interface CommittedAudit {
 
 export interface Gate1RawReport {
   reportVersion: number;
+  /** How account keys are written (gate1.ts GATE1_REPORT_KEY_RULE) and the salt source (spec §7.1 privacy rule). */
+  walletKeys: { rule: typeof GATE1_REPORT_KEY_RULE; salt: 'env' | 'dev' };
   gate: 'gate1';
   mechanism: 'census_compat';
   tier: HypothesisTier;
@@ -259,6 +269,11 @@ export interface Gate1RawReport {
      * the seed is prices-1m.json minute 0, a cell rounded to the grid's decimals (oct10-crosscheck.json seeds).
      */
     seedPricedRows: number;
+    /**
+     * The same audit for every census run that reads rounds (the headline alone is seedPricedRows): per run, the rows
+     * with a leg priced from the seed, by feed; per meta.anchor round rule, the implied-price points read off the seed.
+     */
+    seedPriced: SeedPricedAudit;
   };
   committedAudit: CommittedAudit | null;
   /** The spec engine on the raw inputs (spec §8.2 mechanism correction; the rows are change = spec, verdict n/a). */
@@ -290,8 +305,94 @@ export interface Gate1RawOptions {
    * src/replay itself (the CLI below loads it dynamically).
    */
   specEngine?: CensusEngine;
+  /** Environment for the wallet-hash salt of the report's account keys (RCD_SALT; default process.env, else the dev salt). */
+  env?: Record<string, string | undefined>;
   write?: boolean;
   outDir?: string;
+}
+
+// ------------------------------------------------------------------------------------------- seed audit
+
+/** Rows of one census run with a leg priced from the census seed, and which feeds. */
+export interface SeedPricedRun { wsteth: WstethMode; rows: number; seedPricedRows: number; byFeed: Record<string, number> }
+
+export interface SeedPricedAudit {
+  /** headline, alignmentBlockNMinus1, aaveAnchored, liquidityBound (wrap) and wstethMarket (market). */
+  runs: Record<string, SeedPricedRun>;
+  /** meta.anchor residuals: implied-price points per round rule whose round is the seed. */
+  anchorRules: Record<string, { points: number; seedPricedPoints: number }>;
+}
+
+/** Rows of one run whose state (N-1) or liquidation round is the seed for some leg feed of the run's wstETH mode. */
+export function seedPricedRun(pass: RawCensusPass, rows: readonly RawCensusRow[], wsteth: WstethMode): SeedPricedRun {
+  const byFeed: Record<string, number> = {};
+  let n = 0;
+  for (const o of rows) {
+    const feeds = [...new Set([...legFeeds(o.collSymbol, wsteth), ...legFeeds(o.debtSymbol, wsteth)])];
+    const seeded = feeds.filter((f) => roundSeen(pass.log, f, 'state', o.chain, o.block, o.eventTs, o.logIndex) === null ||
+      roundSeen(pass.log, f, 'liq', o.chain, o.block, o.eventTs, o.logIndex) === null);
+    if (seeded.length === 0) continue;
+    n++;
+    for (const f of seeded) byFeed[f] = (byFeed[f] ?? 0) + 1;
+  }
+  return { wsteth, rows: rows.length, seedPricedRows: n, byFeed };
+}
+
+/** The seed audit over every census run and the meta.anchor round rules (CENSUS_ANCHOR_RULES). */
+export function seedPricedAudit(pass: RawCensusPass): SeedPricedAudit {
+  const runs: Record<string, SeedPricedRun> = {
+    headline: seedPricedRun(pass, pass.headline, 'wrap'),
+    alignmentBlockNMinus1: seedPricedRun(pass, pass.alignment, 'wrap'),
+    aaveAnchored: seedPricedRun(pass, pass.aaveAnchored, 'wrap'),
+    liquidityBound: seedPricedRun(pass, pass.liquidityBound, 'wrap'),
+    wstethMarket: seedPricedRun(pass, pass.wstethMarket, 'market'),
+  };
+  const points = [...pass.parsed.implied.values()].filter((g) => {
+    const f = censusFeedFor(g.sym);
+    return f !== null && f !== 'STABLE';
+  });
+  const anchorRules: SeedPricedAudit['anchorRules'] = {};
+  for (const [name, rule] of CENSUS_ANCHOR_RULES) {
+    let seeded = 0;
+    for (const g of points) {
+      const f = censusFeedFor(g.sym);
+      const feed: CensusFeed = f === 'WSTETH' ? 'ETH/USD' : (f as CensusFeed);
+      if (roundSeen(pass.log, feed, rule, g.chain, g.block, g.ts, g.minLog) === null) seeded++;
+    }
+    anchorRules[name] = { points: points.length, seedPricedPoints: seeded };
+  }
+  return { runs, anchorRules };
+}
+
+// ------------------------------------------------------------------------------------------- privacy
+
+/** A census account key `<chain>:<address>` (censusKey). */
+const ACCOUNT_KEY_RE = /^([a-z0-9_]+):(0x[0-9a-f]{40})$/;
+const ADDRESS_RE = /^0x[0-9a-f]{40}$/;
+/** evidence.json leaves that hold a wallet address (a bare one in reproduction.leaves.firstDiffer is hashed). */
+const WALLET_LEAF_RE = /\.(user|account)$/;
+
+/**
+ * The report as written: every census account key or account value (`<chain>:<address>`, e.g. the wstETH market-feed
+ * movers) becomes `<chain>:<sha256(salt:address)>` (gate1.ts GATE1_REPORT_KEY_RULE), and a bare address in a
+ * reproduction leaf diff becomes its hash. Applied after every comparison, so the hashes compare as the addresses did.
+ */
+export function publishableRawReport(report: Gate1RawReport, salt: string, saltSource: 'env' | 'dev'): Gate1RawReport {
+  const walk = (x: unknown): unknown => {
+    if (typeof x === 'string') {
+      const m = ACCOUNT_KEY_RE.exec(x);
+      return m ? reportKey(m[1]!, m[2]!, salt) : x;
+    }
+    if (Array.isArray(x)) return x.map(walk);
+    if (x !== null && typeof x === 'object') return Object.fromEntries(Object.entries(x).map(([k, v]) => [k, walk(v)]));
+    return x;
+  };
+  // source.* holds commit hashes and file digests (64 hex, never 40): untouched by the pattern above.
+  const out = walk(report) as Gate1RawReport;
+  const bare = (v: Json | undefined): Json | undefined => (typeof v === 'string' && ADDRESS_RE.test(v) ? walletHash(v, salt) : v);
+  out.reproduction.leaves.firstDiffer = out.reproduction.leaves.firstDiffer.map((d) =>
+    WALLET_LEAF_RE.test(d.path) ? { ...d, committed: bare(d.committed), rerun: bare(d.rerun) } : d);
+  return { ...out, walletKeys: { rule: GATE1_REPORT_KEY_RULE, salt: saltSource } };
 }
 
 // ------------------------------------------------------------------------------------------- row checks
@@ -525,6 +626,7 @@ function naiveSplitAudit(text: string): { lines: number; differ: number; differK
 /** Run gate 1 at tier = raw. No RPC: reads inputs/oct10/ and the pinned census files only. */
 export function runGate1Raw(opts: Gate1RawOptions = {}): Gate1RawResult {
   const files = opts.files ?? loadCensus();
+  const { salt, source: saltSource } = resolveSalt(opts.env ?? process.env);
   const o10 = opts.oct10 ?? {};
   const prov = readOct10Provenance(o10.dir);
   const fileOf = (k: Oct10FileKey) => readOct10File(k, o10);
@@ -686,6 +788,7 @@ export function runGate1Raw(opts: Gate1RawOptions = {}): Gate1RawResult {
   const buildEvidencePath = join(MEMBRANE_APP_DIR, 'scripts', 'build-evidence.ts');
   const report: Gate1RawReport = {
     reportVersion: GATE1_RAW_REPORT_VERSION,
+    walletKeys: { rule: GATE1_REPORT_KEY_RULE, salt: saltSource },
     gate: 'gate1',
     mechanism: 'census_compat',
     tier: GATE1_RAW_TIER,
@@ -739,6 +842,7 @@ export function runGate1Raw(opts: Gate1RawOptions = {}): Gate1RawResult {
       pricingEqual: { rows: pass.headline.length, equal: pricingEq },
       cureDiagnosticEqual: { rows: pass.headline.length, equal: cureEq },
       seedPricedRows: seedRows,
+      seedPriced: seedPricedAudit(pass),
     },
     committedAudit: audit,
     mechanismCorrection: null,
@@ -758,8 +862,15 @@ export function runGate1Raw(opts: Gate1RawOptions = {}): Gate1RawResult {
   const result: Gate1RawResult = { report, rows, pass, rerun, files };
   if (opts.specEngine) report.mechanismCorrection = rawCorrectionPass(result, opts.specEngine);
   report.conclusion = concludeRaw(report);
+  result.report = publishableRawReport(report, salt, saltSource);
   if (opts.write) writeGate1RawReport(result, opts.outDir ?? GATE1_OUT_DIR);
   return result;
+}
+
+/** "headline 0/2350, …, wstethMarket 4/2350 (wstETH/ETH 4)": the seed audit per census run. */
+export function seedRunsText(a: SeedPricedAudit): string {
+  return Object.entries(a.runs).map(([k, x]) => `${k} ${x.seedPricedRows}/${x.rows}` +
+    (x.seedPricedRows ? ` (${Object.entries(x.byFeed).map(([f, n]) => `${f} ${n}`).join(', ')})` : '')).join(', ');
 }
 
 function concludeRaw(r: Gate1RawReport): string[] {
@@ -785,7 +896,7 @@ function concludeRaw(r: Gate1RawReport): string[] {
     out.push(`Committed-tier audit: the raw inputs lie inside the committed rounding box on ${a.inputsInsideBox}/${a.rows} rows; of the ${a.mismatchFields} committed-tier field mismatches on ${a.mismatchRows} rows the raw tier resolves ${a.resolvedByRaw}; ${a.committedLiteralMissRowsPassingRaw}/${a.committedLiteralMissRows} committed literal misses pass at tier = raw: the committed misses were input rounding, not mechanism. The committed cause label (the first rounding corner that reproduces the published value) names an input that alone breaks the match on ${a.labelAgrees}/${a.mismatchFields} fields; on the rest the label was a sufficient corner but the cause is another input alone or only the joint rounding (${Object.entries(a.labelOtherCause).map(([k, n]) => `${k} ${n}`).join(', ') || 'none'}).`);
   }
   const au = r.censusAudits;
-  out.push(`Census code audits: its naive CSV split equals the RFC 4180 parse on every line (${Object.entries(au.csvNaiveSplitAgrees).map(([k, x]) => `${k} ${x.lines - x.differ}/${x.lines}`).join(', ')}); the round log's (ts, block, log) order ${au.roundSortAgreesWithBlockOrder ? 'is' : 'is NOT'} its (block, log) order, so its early stop ${au.roundSortAgreesWithBlockOrder ? 'is exact' : 'can skip a round'}; the documented in-force rule gives the census's p_state / p_liq on ${au.pricingEqual.equal}/${au.pricingEqual.rows} rows; ${au.seedPricedRows} rows price a leg from the seed (prices-1m.json minute 0, rounded to the grid's decimals) because no in-window round precedes them.`);
+  out.push(`Census code audits: its naive CSV split equals the RFC 4180 parse on every line (${Object.entries(au.csvNaiveSplitAgrees).map(([k, x]) => `${k} ${x.lines - x.differ}/${x.lines}`).join(', ')}); the round log's (ts, block, log) order ${au.roundSortAgreesWithBlockOrder ? 'is' : 'is NOT'} its (block, log) order, so its early stop ${au.roundSortAgreesWithBlockOrder ? 'is exact' : 'can skip a round'}; the documented in-force rule gives the census's p_state / p_liq on ${au.pricingEqual.equal}/${au.pricingEqual.rows} rows. Rows that price a leg from the seed (prices-1m.json minute 0, rounded to the grid's decimals) because no in-window round precedes them, per census run: ${seedRunsText(au.seedPriced)}; meta.anchor points read off the seed, per round rule: ${Object.entries(au.seedPriced.anchorRules).map(([k, x]) => `${k} ${x.seedPricedPoints}/${x.points}`).join(', ')}.`);
   const mc = r.mechanismCorrection;
   if (mc) out.push(`Mechanism correction on the raw inputs (mechanism = spec, E = 0; written as change = spec rows, verdict n/a, a result and not a gate failure): over the ${mc.includedRows} census-included rows the census closes $${mc.censusClosedUsd.toFixed(2)} and the spec mechanism $${mc.engineClosedUsd.toFixed(2)} (Δ $${mc.deltaClosedUsd.toFixed(2)}); ${mc.rowsClosedChanged} rows change their closed amount, ${mc.rowsFirstSaleMoved} move their first sale, ${mc.rowsSoldOnlyByOne} sell under one mechanism only.`);
   const pr = Object.values(r.publishedRounding);

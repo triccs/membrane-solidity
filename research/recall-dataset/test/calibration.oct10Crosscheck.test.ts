@@ -92,6 +92,15 @@ test('no unexplained difference anywhere', () => {
   assert.equal(x.unexplained, 0);
 });
 
+test('matched is not equal: rows equal in every field vs rows that differ only by a named rule (row-level tally)', () => {
+  // Aave: 45 rows differ in pre_debt_raw (37), pre_collateral_raw (36) or intra_block_seq (8); with health_factor's 50
+  // float-format rows, 94 of the 902 matched rows differ in some field, each by a named rule.
+  assert.deepEqual(x.aave.rows, { compared: 902, allFieldsEqual: 808, differByNamedRule: 94, unexplained: 0 });
+  assert.deepEqual(x.morpho.rows, { compared: 247, allFieldsEqual: 247, differByNamedRule: 0, unexplained: 0 });
+  assert.deepEqual(x.chainlink.rows, { compared: 343, allFieldsEqual: 340, differByNamedRule: 3, unexplained: 0 });
+  assert.ok(x.conclusion.some((l) => l.includes('Matched rows: 808/902 equal in every field, 94 differ only by a named rule')));
+});
+
 test('census seeds (prices-1m.json minute 0) equal the chain seed at the grid precision', () => {
   const full = crosscheckOct10();
   assert.equal(full.chainlink.seeds.length, 3);
@@ -108,9 +117,13 @@ test('negative control: one owner raw integer off by one wei is unexplained', ()
   const owner2 = loadOct10Aave().map((r, i) => (i === mainnetIdx ? { ...r, debt_to_cover_raw: r.debt_to_cover_raw + 1n } : r));
   const chain = loadChainTable('e1', 'aave_liquidations');
   assert.equal(crossAave(owner, chain, DEV_SALT, {}).fields.debt_to_cover_raw!.unexplained, 0, 'an L2 row is not joined');
-  const t = crossAave(owner2, chain, DEV_SALT, {}).fields.debt_to_cover_raw!;
+  const a2 = crossAave(owner2, chain, DEV_SALT, {});
+  const t = a2.fields.debt_to_cover_raw!;
   assert.equal(t.unexplained, 1);
   assert.equal(t.firstUnexplained.length, 1);
+  // The row tally moves that row out of the equal/rule counts into unexplained.
+  assert.equal(a2.rows.unexplained, 1);
+  assert.equal(a2.rows.allFieldsEqual + a2.rows.differByNamedRule, 901);
 });
 
 test('negative control: a pre-debt that nets the wrong amount is not explained', () => {

@@ -28,7 +28,7 @@ import { GATE1_OUT_DIR, loadCensus } from './censusData.ts';
 
 export const CROSSCHECK_FILE = 'oct10-crosscheck.json';
 /** Version of the cross-check JSON shape. Bump when a field is added or a computed text changes. */
-export const CROSSCHECK_VERSION = 1;
+export const CROSSCHECK_VERSION = 2;
 /** The owner's chain label for Ethereum mainnet (both CSVs). */
 export const OWNER_MAINNET = 'mainnet';
 /** How many unexplained differences are listed per field. */
@@ -61,8 +61,23 @@ export interface CrosscheckFieldTally {
   firstUnexplained: { key: string; owner: string; chain: string }[];
 }
 
+/**
+ * Matched rows by their worst field: every field equal, at least one field different by a named rule (and none
+ * unexplained), or at least one unexplained difference. A field count (CrosscheckFieldTally) says how often one column
+ * differs; this says how many rows are equal in every field, so "matched" is never read as "equal".
+ */
+export interface CrosscheckRowTally {
+  compared: number;
+  allFieldsEqual: number;
+  differByNamedRule: number;
+  unexplained: number;
+}
+
 class Tally {
   readonly t: Record<string, CrosscheckFieldTally> = {};
+  private readonly rowsSeen = new Set<string>();
+  private readonly rowsRule = new Set<string>();
+  private readonly rowsBad = new Set<string>();
   private get(f: string): CrosscheckFieldTally {
     return (this.t[f] ??= { compared: 0, equal: 0, explained: {}, unexplained: 0, firstUnexplained: [] });
   }
@@ -70,10 +85,16 @@ class Tally {
   add(f: string, key: string, owner: unknown, chain: unknown, equal: boolean, explain: string | null = null): void {
     const x = this.get(f);
     x.compared++;
+    this.rowsSeen.add(key);
     if (equal) { x.equal++; return; }
-    if (explain) { x.explained[explain] = (x.explained[explain] ?? 0) + 1; return; }
+    if (explain) { x.explained[explain] = (x.explained[explain] ?? 0) + 1; this.rowsRule.add(key); return; }
     x.unexplained++;
+    this.rowsBad.add(key);
     if (x.firstUnexplained.length < CROSSCHECK_FIRST) x.firstUnexplained.push({ key, owner: String(owner), chain: String(chain) });
+  }
+  rows(): CrosscheckRowTally {
+    const rule = [...this.rowsRule].filter((k) => !this.rowsBad.has(k)).length;
+    return { compared: this.rowsSeen.size, allFieldsEqual: this.rowsSeen.size - rule - this.rowsBad.size, differByNamedRule: rule, unexplained: this.rowsBad.size };
   }
 }
 
@@ -159,6 +180,7 @@ export interface AaveCrosscheck {
   chainWindow: Window | null;
   join: JoinCounts;
   fields: Record<string, CrosscheckFieldTally>;
+  rows: CrosscheckRowTally;
   /** The owner's intra_block_seq definition, checked on every owner row (all chains). */
   intraBlockSeq: { ownerPerBlockUserDebtAsset: number; ownerRows: number; chainPerBlockUser: number; chainRows: number };
 }
@@ -235,7 +257,7 @@ export function crossAave(owner: readonly Oct10AaveRow[], chain: readonly ChainA
     return n;
   };
   return {
-    ownerRows: owner.length, ownerByChain: byChain, ownerMainnetBlocks: ownerWin, chainWindow: chainWin, join: counts, fields: t.t,
+    ownerRows: owner.length, ownerByChain: byChain, ownerMainnetBlocks: ownerWin, chainWindow: chainWin, join: counts, fields: t.t, rows: t.rows(),
     intraBlockSeq: {
       ownerPerBlockUserDebtAsset: seqOk(owner, (r) => `${r.chain}|${r.block_number}|${lc(r.user)}|${lc(r.debt_asset)}`, (r) => r.log_index, (r) => r.intra_block_seq),
       ownerRows: owner.length,
@@ -254,6 +276,7 @@ export interface MorphoCrosscheck {
   chainWindow: Window | null;
   join: JoinCounts;
   fields: Record<string, CrosscheckFieldTally>;
+  rows: CrosscheckRowTally;
 }
 
 export function crossMorpho(owner: readonly Oct10MorphoRow[], chain: readonly ChainMorpho[], salt: string | null, opts: ChainLoadOptions): MorphoCrosscheck {
@@ -285,7 +308,7 @@ export function crossMorpho(owner: readonly Oct10MorphoRow[], chain: readonly Ch
     t.add('loan_symbol', key, o.loan_symbol, c.loan_symbol, o.loan_symbol === c.loan_symbol);
     t.add('lltv', key, o.lltv, c.lltv, o.lltv === c.lltv, relDiff(o.lltv, c.lltv) <= FLOAT_FORMAT_REL ? 'float_formatting' : null);
   }
-  return { ownerRows: owner.length, ownerByChain: byChain, ownerMainnetBlocks: ownerWin, chainWindow: chainWin, join: counts, fields: t.t };
+  return { ownerRows: owner.length, ownerByChain: byChain, ownerMainnetBlocks: ownerWin, chainWindow: chainWin, join: counts, fields: t.t, rows: t.rows() };
 }
 
 // ------------------------------------------------------------------------------------------------ Chainlink
@@ -301,6 +324,7 @@ export interface RoundsCrosscheck {
   chainWindow: Window | null;
   join: JoinCounts;
   fields: Record<string, CrosscheckFieldTally>;
+  rows: CrosscheckRowTally;
   /**
    * The census's seed (prices-1m.json minute 0, build-evidence.ts:264-269) vs the chain's latestRoundData before the
    * window, per feed: equal exactly, or equal once the chain seed is rounded to the decimals the grid column is written
@@ -364,7 +388,7 @@ export function crossRounds(owner: readonly Oct10RoundRow[], chain: readonly Cha
   }
   return {
     ownerRows: owner.length, ownerByFeed: byFeed, roundIdDecomposes: { rows: owner.length, ok: decomposes },
-    feedLabel: { rows: owner.length, ok: labelOk, labels }, aggregators: aggs, chainWindow: chainWin, join: counts, fields: t.t, seeds,
+    feedLabel: { rows: owner.length, ok: labelOk, labels }, aggregators: aggs, chainWindow: chainWin, join: counts, fields: t.t, rows: t.rows(), seeds,
   };
 }
 
@@ -437,6 +461,10 @@ function fieldLine(fs: Record<string, CrosscheckFieldTally>): string {
   }).join('; ');
 }
 
+function rowLine(r: CrosscheckRowTally): string {
+  return `Matched rows: ${r.allFieldsEqual}/${r.compared} equal in every field, ${r.differByNamedRule} differ only by a named rule${r.unexplained ? `, ${r.unexplained} UNEXPLAINED` : ''}`;
+}
+
 function joinLine(j: JoinCounts): string {
   const r = (x: Record<string, number>) => Object.entries(x).map(([k, n]) => `${n} ${k}`).join(', ') || 'none';
   return `${j.matched} matched, ${j.ownerOnly.count} owner-only (${r(j.ownerOnly.byReason)}${j.ownerOnly.blocks.min !== null ? `; blocks ${j.ownerOnly.blocks.min}…${j.ownerOnly.blocks.max}` : ''}), ${j.chainOnly.count} chain-only (${r(j.chainOnly.byReason)})`;
@@ -446,11 +474,11 @@ function concludeCrosscheck(x: Oct10Crosscheck): string[] {
   const out: string[] = [];
   const a = x.aave, m = x.morpho, c = x.chainlink;
   out.push(`Aave mainnet LiquidationCalls, key (tx_hash, log_index): owner ${a.join.owner} rows (of ${a.ownerRows}; ${Object.entries(a.ownerByChain).filter(([k]) => k !== OWNER_MAINNET).map(([k, n]) => `${k} ${n}`).join(', ')} have no chain counterpart in the mainnet-only E1 pull) vs chain ${a.join.chain} (blocks ${a.chainWindow?.from}…${a.chainWindow?.to}): ${joinLine(a.join)}.`);
-  out.push(`Aave fields on the matched rows: ${fieldLine(a.fields)}.`);
+  out.push(`Aave fields on the matched rows: ${fieldLine(a.fields)}. ${rowLine(a.rows)}.`);
   out.push(`The owner's pre_debt_raw / pre_collateral_raw net the same user's EARLIER same-block liquidations out of the N-1 read (debt: the repaid amount on the same debt asset; collateral: the seized amount of the same collateral asset), where the chain pull keeps the N-1 read and records the earlier seizures in prior_same_block_seized_raw; the owner's intra_block_seq counts earlier same-block calls of the user on the same DEBT asset (holds on ${a.intraBlockSeq.ownerPerBlockUserDebtAsset}/${a.intraBlockSeq.ownerRows} owner rows, all chains), the chain's of the user (${a.intraBlockSeq.chainPerBlockUser}/${a.intraBlockSeq.chainRows}). The census reads intra_block_seq = 0 for its Aave-implied prices (build-evidence.ts:437), so meta.anchor depends on the owner's definition.`);
-  out.push(`Morpho mainnet Liquidates, key (tx_hash, log_index): owner ${m.join.owner} rows (of ${m.ownerRows}; ${Object.entries(m.ownerByChain).filter(([k]) => k !== OWNER_MAINNET).map(([k, n]) => `${k} ${n}`).join(', ')} not on mainnet) vs chain ${m.join.chain} (the E1 pull's window, blocks ${m.chainWindow?.from}…${m.chainWindow?.to}; the owner's mainnet rows span ${m.ownerMainnetBlocks?.from}…${m.ownerMainnetBlocks?.to}): ${joinLine(m.join)}. Fields: ${fieldLine(m.fields)}.`);
-  out.push(`Chainlink rounds, key (feed, round_id) = (aggregator, agg_round_id): owner ${c.join.owner} rounds (${Object.entries(c.ownerByFeed).map(([k, n]) => `${k} ${n}`).join(', ')}) vs chain ${c.join.chain} rounds of the same ${c.aggregators.length} aggregators: ${joinLine(c.join)}; round_id = phase_id << 64 | agg_round_id on ${c.roundIdDecomposes.ok}/${c.roundIdDecomposes.rows}; feed labels name the chain description on ${c.feedLabel.ok}/${c.feedLabel.rows} (${Object.entries(c.feedLabel.labels).map(([k, v]) => `${k} = "${v}"`).join(', ')}). Fields: ${fieldLine(c.fields)}.`);
-  if (c.seeds.length) out.push(`Census seeds (prices-1m.json minute 0, the price in force before the first in-window round) vs the chain's latestRoundData before the window: ${c.seeds.map((s) => `${s.feed} ${s.census} vs ${s.chainSeed} (${s.equal ? 'equal' : s.equalAtGridDecimals ? `equal at the grid's ${s.gridDecimals} decimals` : 'DIFFER'})`).join('; ')}. The census prices a leg from the seed only before its feed's first in-window round (gate1-raw-report.json censusAudits.seedPricedRows).`);
+  out.push(`Morpho mainnet Liquidates, key (tx_hash, log_index): owner ${m.join.owner} rows (of ${m.ownerRows}; ${Object.entries(m.ownerByChain).filter(([k]) => k !== OWNER_MAINNET).map(([k, n]) => `${k} ${n}`).join(', ')} not on mainnet) vs chain ${m.join.chain} (the E1 pull's window, blocks ${m.chainWindow?.from}…${m.chainWindow?.to}; the owner's mainnet rows span ${m.ownerMainnetBlocks?.from}…${m.ownerMainnetBlocks?.to}): ${joinLine(m.join)}. Fields: ${fieldLine(m.fields)}. ${rowLine(m.rows)}.`);
+  out.push(`Chainlink rounds, key (feed, round_id) = (aggregator, agg_round_id): owner ${c.join.owner} rounds (${Object.entries(c.ownerByFeed).map(([k, n]) => `${k} ${n}`).join(', ')}) vs chain ${c.join.chain} rounds of the same ${c.aggregators.length} aggregators: ${joinLine(c.join)}; round_id = phase_id << 64 | agg_round_id on ${c.roundIdDecomposes.ok}/${c.roundIdDecomposes.rows}; feed labels name the chain description on ${c.feedLabel.ok}/${c.feedLabel.rows} (${Object.entries(c.feedLabel.labels).map(([k, v]) => `${k} = "${v}"`).join(', ')}). Fields: ${fieldLine(c.fields)}. ${rowLine(c.rows)}.`);
+  if (c.seeds.length) out.push(`Census seeds (prices-1m.json minute 0, the price in force before the first in-window round) vs the chain's latestRoundData before the window: ${c.seeds.map((s) => `${s.feed} ${s.census} vs ${s.chainSeed} (${s.equal ? 'equal' : s.equalAtGridDecimals ? `equal at the grid's ${s.gridDecimals} decimals` : 'DIFFER'})`).join('; ')}. The census prices a leg from the seed only before its feed's first in-window round (gate1-raw-report.json censusAudits.seedPriced, per census run).`);
   out.push(x.unexplained === 0
     ? `Unexplained differences: 0. Every matched raw integer, user, asset and round is identical; every other difference is a named, row-checked rule. ${x.salt.walletsCompared ? '' : '(Wallets not compared: no salt.)'}`.trim()
     : `Unexplained differences: ${x.unexplained} (listed per field in the JSON).`);

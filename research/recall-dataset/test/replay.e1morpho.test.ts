@@ -5,9 +5,13 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import {
-  E1M_AFTER_PULL_READS, E1M_START_READS, e1MorphoClassPoints, e1MorphoLoopClass, e1MorphoOraclePathRows, e1MorphoProxyEntries,
-  e1MorphoVenueRows, inEv1Window, runE1Morpho,
+  E1M_BLOCK_READS, E1M_START_READS, debtAtLiquidationRaw, e1MorphoClassPoints, e1MorphoLoopClass, e1MorphoOraclePath,
+  e1MorphoOraclePathRows, e1MorphoProxyEntries, e1MorphoVenueRows, inEv1Window, runE1Morpho,
 } from '../src/replay/e1morpho.ts';
+import { expandRuns, seriesSha256 } from '../src/sources/blockRuns.ts';
+import { loadChainTable } from '../src/sources/chain.ts';
+import { E1_CHAIN_ANCHORS } from '../src/sources/events.ts';
+import { morphoHealthFactor } from '../src/incumbents/morphoBlue.ts';
 import type { E1MorphoPosition } from '../src/replay/e1morpho.ts';
 import { e1SpecConfig, E1_K_EXP_S, E1_K_FIRST_S } from '../src/replay/e1.ts';
 import { liquidationIncentiveFactor } from '../src/incumbents/morphoBlue.ts';
@@ -150,12 +154,15 @@ test('one Membrane counterpart recomputed by hand: the E1 line point (M = LLTV 0
   assert.equal(r.window_class, 'no_delay');
   assert.equal(r.m_value, M);
   assert.ok(rel(r.size_usd, D) < 1e-9);
-  // Breach: D/C at a tick = L_i · px0 / px > M ⇔ px < L_i · px0 / M = 1.197865 (= the incumbent's own line price).
-  // Block 23,550,175 (1.196298, the liquidation tick) breaches but block 23,550,177 (1.198127, the first tick ≥ 12 s
-  // later) is back under M: a recovered wick, no call. Block 23,550,192 (ts 1,760,133,899, px 1.195692940337566) breaches;
-  // the first tick ≥ 12 s later is block 23,550,197 (ts 1,760,133,959, same price): the Immediate call.
-  assert.equal(r.t_breach_ts, 1_760_133_899);
-  assert.equal(r.t_sale_ts, 1_760_133_959);
+  // Breach: D/C at a block = L_i · px0 / px > M ⇔ px < L_i · px0 / M = 1.197865 (= the incumbent's own line price).
+  // The path is price() at EVERY block (E1M_BLOCK_READS), so the times are exact to the block (spec §4.1). Block
+  // 23,550,175 (1.196298, the liquidation block) breaches but block 23,550,176 (1.198127, the next block, 12 s later) is
+  // back under M: a recovered wick, no call. Block 23,550,189 (ts 1,760,133,863, 22:04:23Z, px 1.195692940337566) is the
+  // first block with L > M after it; the call is the next block, 23,550,190 (ts 1,760,133,875, same price): one block,
+  // breach_to_sale_s = k_first = 12. On the pull grid alone (every 5 blocks) these were 22:04:59Z and 22:05:59Z (60 s).
+  assert.equal(r.t_breach_ts, 1_760_133_863);
+  assert.equal(r.t_sale_ts, 1_760_133_875);
+  assert.equal(r.breach_to_sale_s, E1_K_FIRST_S);
   assert.equal(r.n_calls, 1);
   const pxCall = 1.195692940337566331127031;
   const px0 = 1.201881692050219244311944;
@@ -220,20 +227,24 @@ test('class points: the five MQ-5 points under both maps and the E1 line point; 
   assert.equal(cfg.w, 0);
 });
 
-test('delayed classes arm at 21:59Z; EV-1 ends before the 8 h expiry, and the after-pull reads show the expiry sale', () => {
+test('delayed classes arm at 22:04:35Z (the call block); EV-1 ends before the 8 h expiry; the after-pull blocks show the expiry sale', () => {
   const p1 = byTx(TX1);
   const d = p1.membrane.find((m) => m.point.windowClass === 'delayed_w04' && m.point.M === 0.9 && m.ltvMap === 'same_buffer')!;
-  assert.equal(d.row.t_arm_ts, 1_760_133_959);
+  assert.equal(d.row.t_breach_ts, 1_760_133_863); // block 23,550,189, 22:04:23Z
+  assert.equal(d.row.t_arm_ts, 1_760_133_875); // block 23,550,190, 22:04:35Z
   assert.equal(d.row.t_sale_ts, null);
   assert.equal(d.row.exposed_usd, 0);
   assert.ok(d.afterPull);
-  // Expiry call = arm + W + k_exp = 1,760,133,959 + 28,800 + 12 = 1,760,162,771, after the EV-1 end 1,760,162,615; the
-  // first after-pull read at or after it is block 23,552,585 (ts 1,760,162,795), still at 1.197015, where D/C > 0.90.
-  assert.equal(d.afterPull.expiryCallTs, 1_760_133_959 + 28_800 + 12);
-  assert.equal(d.afterPull.t_sale_ts, 1_760_162_795);
+  // Expiry call = arm + W + k_exp = 1,760,133,875 + 28,800 + 12 = 1,760,162,687 (06:04:47Z), after the EV-1 end
+  // 1,760,162,615 (block 23,552,570). Past the pull every block is read: block 23,552,576 has ts 1,760,162,627 + 5·12 =
+  // 1,760,162,687 (the anchor at 23,552,571), still at 1.197015, where D/C > 0.90: the expiry sale lands on that block.
+  assert.equal(d.afterPull.expiryCallTs, 1_760_133_875 + 28_800 + 12);
+  assert.equal(d.afterPull.t_sale_ts, 1_760_162_687);
   assert.ok(d.afterPull.exposed_usd > 0);
   assert.equal(d.afterPull.unresolved, null);
-  assert.equal(E1M_AFTER_PULL_READS['0xe47e36457d0cf83a74ae1e45382b7a044f7abd99']!.ticks[0]!.price_raw, '1197015022678562528036684');
+  const reads = E1M_BLOCK_READS['0xe47e36457d0cf83a74ae1e45382b7a044f7abd99']!;
+  assert.equal(reads.runs.at(-1)!.price_raw, '1197015022678562528036684');
+  assert.ok(reads.runs.at(-1)!.block <= 23_552_576);
   // The autonomous point at M = 0.40 recovers under M before its expiry: no sale even after the pull.
   const a = p1.membrane.find((m) => m.point.windowClass === 'delayed_w95' && m.ltvMap === 'same_buffer')!;
   assert.equal(a.afterPull!.t_sale_ts, null);
@@ -251,6 +262,78 @@ test('Base row: positions and the incumbent row only (no oracle path), LTV at th
   // LIF(0.86) = 1/(1 − 0.3·0.14) = 1/0.958; cost = repaid · (LIF − 1) = 175.627758 · 0.0438413… = 7.699756.
   assert.ok(Math.abs(e.lifCostUsd - 175.627758 * (1 / 0.958 - 1)) < 1e-9);
   assert.ok(Math.abs(e.pxLiq - (175.627758 / 0.958) / 0.000090509769878727) < 1e-3);
+  // Debt at the liquidation (regression: 0.2.1 wrote the CSV's PRE-accrual 174.560128, so the position was healthy, HF
+  // 1.00612, at the very price Morpho liquidated it). Morpho accrues inside liquidate() before _isHealthy, so the debt is
+  // the shares at the repay's post-accrual share price: ceil(175,627,758 · 98,124,034,669,716 / 98,124,034,131,395)
+  // = 175,627,758 + ceil(0.9635) = 175,627,759 raw = 175.627759 USDC.
+  assert.equal(e.csv.pre_debt_assets_raw_preaccrual, '174560128');
+  assert.equal(debtAtLiquidationRaw(e.csv), 175_627_759n);
+  assert.equal(b.row.size_usd, 175.627759);
+  assert.equal(b.start.basis, 'at_liquidation_post_accrual_debt_implied_price');
+  // Collateral 0.000100823666035339 LP units × px 2,025,499.72 = $204.218307; LTV = 175.627759 / 204.218307 = 0.8600001.
+  const coll = 100823666035339 / 1e18;
+  assert.ok(Math.abs(b.row.ltv - 175.627759 / (coll * e.pxLiq)) < 1e-12);
+  assert.ok(Math.abs(b.row.ltv - 0.8600001) < 1e-7);
+  assert.ok(b.row.ltv > 0.86, 'unhealthy at the price it was liquidated at, as Morpho\'s _isHealthy found it');
+  assert.ok(morphoHealthFactor(coll, b.row.size_usd, e.pxLiq, 0.86) < 1);
+  // Equity $28.59 (not $29.66); the LIF cost is 26.9% of it.
+  assert.ok(Math.abs(b.start.equityUsd - 28.590548) < 1e-5);
+  assert.ok(Math.abs(e.lifCostUsd / b.start.equityUsd - 0.2693) < 1e-4);
+  assert.equal(b.incumbentRow.size_usd, 175.627759);
+});
+
+test('debtAtLiquidationRaw: ceil(repaid · pre_shares / repaid_shares); refuses a repay with no shares or more shares than held', () => {
+  assert.equal(debtAtLiquidationRaw({ repaid_assets: '100', repaid_shares: '100', pre_borrow_shares: '100' }), 100n);
+  assert.equal(debtAtLiquidationRaw({ repaid_assets: '10', repaid_shares: '3', pre_borrow_shares: '7' }), 24n); // 70/3 = 23.3 → 24
+  assert.throws(() => debtAtLiquidationRaw({ repaid_assets: '0', repaid_shares: '0', pre_borrow_shares: '7' }), /repaid_shares = 0/);
+  assert.throws(() => debtAtLiquidationRaw({ repaid_assets: '10', repaid_shares: '8', pre_borrow_shares: '7' }), /> pre_borrow_shares/);
+});
+
+test('every-block oracle path: one tick per EV-1 block, equal to the grid and the liquidation prices; a tampered run fails', () => {
+  const ORACLE = '0xe47e36457d0cf83a74ae1e45382b7a044f7abd99';
+  const path = out.paths.find((x) => x.oracle === ORACLE)!;
+  const reads = E1M_BLOCK_READS[ORACLE]!;
+  const { start, end } = E1_CHAIN_ANCHORS;
+  assert.equal(path.resolution, 'every_block');
+  assert.equal(path.path.ticks.length, end.block - start.block + 1); // 3,001
+  path.path.ticks.forEach((t, i) => assert.equal(t.block, start.block + i));
+  assert.equal(path.gridChecked, 224);
+  assert.equal(path.liquidationPricesChecked, 4); // 2 Liquidates × (pre, post)
+  assert.equal(path.afterPull.length, reads.toBlock - end.block); // 300 blocks past the pull
+  // The recorded runs reproduce their sha256; the reads cover every block, 3,301 in all.
+  const series = expandRuns(reads.runs, reads.fromBlock, reads.toBlock);
+  assert.equal(series.length, reads.reads);
+  assert.equal(seriesSha256(reads.fromBlock, series), reads.sha256);
+  assert.equal(reads.crosscheck.mismatches, 0);
+  // The wick and the breach, by block (read by hand from the runs): 23,550,175 at 1.196298, 23,550,176 at 1.198127,
+  // 23,550,189 at 1.195693.
+  const px = (b: number): number => path.path.ticks[b - start.block]!.collateralPx;
+  assert.ok(Math.abs(px(23_550_174) - 1.199229274613400) < 1e-12);
+  assert.ok(Math.abs(px(23_550_175) - 1.196297848934423) < 1e-12);
+  assert.ok(Math.abs(px(23_550_188) - 1.198127208726083) < 1e-12);
+  assert.ok(Math.abs(px(23_550_189) - 1.195692940337566) < 1e-12);
+  // Every tick's ts is data/chain/e1 blocks' ts for that block.
+  const ts = new Map(loadChainTable('e1', 'blocks').map((b) => [b.block, b.ts]));
+  for (const t of path.path.ticks) assert.equal(t.ts, ts.get(t.block));
+  // Negative controls: a run whose price differs from the grid, or runs that miss the recorded sha256, are refused.
+  const grid = loadChainTable('e1', 'morpho_oracle_paths');
+  const liqs = loadChainTable('e1', 'morpho_liquidations').filter((l) => l.market_id === MARKET);
+  // (a) the run that ends the wick (block 23,550,176) moved 2 blocks later: the sha256 no longer matches; with a matching
+  // sha256 the grid sample at 23,550,177 (1.198127) disagrees.
+  const k = reads.runs.findIndex((r) => r.block === 23_550_176);
+  const shifted = { ...reads, runs: reads.runs.map((r, i) => (i === k ? { ...r, block: 23_550_178 } : r)) };
+  assert.throws(() => e1MorphoOraclePath(ORACLE, grid, liqs, 24, ts, shifted), /sha256/);
+  const series2 = expandRuns(shifted.runs, reads.fromBlock, reads.toBlock);
+  assert.throws(() => e1MorphoOraclePath(ORACLE, grid, liqs, 24, ts, { ...shifted, sha256: seriesSha256(reads.fromBlock, series2) }),
+    /grid .* at block 23550177/);
+  // (b) the wick run itself moved 1 block later: the Liquidate's post price at 23,550,175 disagrees.
+  const w = reads.runs.findIndex((r) => r.block === 23_550_175);
+  const late = reads.runs.map((r, i) => (i === w ? { ...r, block: 23_550_176 } : i === w + 1 ? { ...r, block: 23_550_177 } : r));
+  const series3 = expandRuns(late, reads.fromBlock, reads.toBlock);
+  assert.throws(() => e1MorphoOraclePath(ORACLE, grid, liqs, 24, ts, { ...reads, runs: late, sha256: seriesSha256(reads.fromBlock, series3) }),
+    /liquidation post .* at 23550175/);
+  // (c) an oracle with no recorded block reads is refused (no grid-only fallback).
+  assert.throws(() => e1MorphoOraclePath(`0x${'0'.repeat(40)}`, grid, liqs, 24, ts), /no every-block price\(\) reads/);
 });
 
 test('MQ-7: 10 of 32 USDe-family markets used a market-price oracle; only sUSDe/USDT 0.915 was liquidated (2 logs, $199,951.21, no bad debt)', () => {
@@ -303,7 +386,7 @@ test('rows: unique replay ids, every row EV-1, Membrane rows E = 0 on the incumb
   for (const c of out.usdLoopCells) assert.ok(looperCells.has(c));
   assert.equal(out.positionRows.length, 3);
   const path = e1MorphoOraclePathRows(out);
-  assert.equal(path.length, 226); // 224 grid samples + the two liquidation blocks (23,550,175 is off the grid; 23,551,745 too)
+  assert.equal(path.length, 3001); // one row per block of EV-1, 23,549,570 … 23,552,570 (E1M_BLOCK_READS)
   assert.equal(e1MorphoVenueRows(out).length, 2);
   // Each row has exactly its table's columns (build.ts writes them with REPLAY_COLUMNS / POSITION_COLUMNS).
   for (const r of out.replays) assert.deepEqual(Object.keys(r).sort(), [...REPLAY_COLUMNS].sort());

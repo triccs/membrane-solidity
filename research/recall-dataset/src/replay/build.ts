@@ -3,10 +3,12 @@
 //   node --experimental-strip-types --no-warnings src/replay/build.ts [--ts=<unix s>] [--grid=release|full|smoke]
 //        [--out=<dir>] [--no-gate1]
 //
-// Inputs: data/chain/<event>/ (the chain pulls, read through sources/chain.ts, sha256-checked against provenance.json) and
-// the pinned offline sources in .cache/ (membrane-app for the E1 census and gate 1; Wamia for a cross-check). The build
-// makes NO RPC call.
-// Runs E4 (src/replay/e4.ts), E3 (src/replay/e3.ts) and E1 (src/replay/e1.ts), then writes to data/ (or --out):
+// Inputs: data/chain/<event>/ (the chain pulls, read through sources/chain.ts, sha256-checked against provenance.json),
+// the owner's raw Oct 10 pull in inputs/oct10/ (sha256-checked against its PROVENANCE.md: gate 1 at tier = raw, the E1
+// Morpho per-event rows, the owner-file cross-check) and the pinned offline sources in .cache/ (membrane-app for the E1
+// census and gate 1; Wamia for a cross-check). The build makes NO RPC call.
+// Runs E4 (src/replay/e4.ts), E3 (src/replay/e3.ts), E1 (src/replay/e1.ts: the census rows and gate 1 at both tiers) and
+// the E1 Morpho rows (src/replay/e1morpho.ts), then writes to data/ (or --out):
 //   events, venues, venue_state, transmuter_state, oracle_paths, exit_curves, positions, replays, hypotheses — each as
 //   <table>.csv and <table>.jsonl (gzip-compressed when io.ts estimates either above GZIP_ABOVE_BYTES; the JSONL copy of a
 //   table whose compressed JSONL exceeds JSONL_DROP_ABOVE_BYTES is removed: its CSV holds the same rows) —
@@ -36,13 +38,19 @@ import {
 } from './e3.ts';
 import { SYNTHETIC_LAYER_REFERENCE_SIGMA_USD, syntheticLayerStateRows } from './membraneRun.ts';
 import type { E3GridBlock, E3IncumbentOut, E3Inputs, E3MembraneOutput } from './e3.ts';
-import { runE1, e1ProxyEntries } from './e1.ts';
+import { E1_REPLAY_INPUT_TIER, runE1, e1ProxyEntries } from './e1.ts';
 import type { E1Output } from './e1.ts';
+import { E1M_BLOCK_READS, e1MorphoOraclePathRows, e1MorphoProxyEntries, e1MorphoVenueRows, runE1Morpho } from './e1morpho.ts';
+import type { E1MorphoOutput } from './e1morpho.ts';
+import { crosscheckOct10 } from '../calibration/oct10Crosscheck.ts';
+import type { CrosscheckFieldTally, Oct10Crosscheck } from '../calibration/oct10Crosscheck.ts';
+import { OCT10_PROVENANCE_FILE, oct10InputsSummary } from '../sources/oct10.ts';
 import { GRIDS, expandGrid } from './grid.ts';
 import type { GridBlock } from './grid.ts';
 import { aggregateCells, cellHypothesis, families } from './score.ts';
 import type { CellAggregate } from './score.ts';
 import { HYPOTHESIS_COLUMNS, POSITION_COLUMNS, REPLAY_COLUMNS, TRANSMUTER_STATE_COLUMNS, VENUE_STATE_COLUMNS } from './rows.ts';
+import { verdictCountKey } from './rows.ts';
 import type { ProxyEntry } from './rows.ts';
 import { writeTable, cacheCommit, DEFAULT_DATA_DIR } from './io.ts';
 import type { TableWrite } from './io.ts';
@@ -52,7 +60,7 @@ import { largestOracleGap, LOAN_ASSET_USD, PT_ASSET_USD } from './paths.ts';
 import type { PathValidation } from './paths.ts';
 import { renderResults } from './results.ts';
 
-export const DATASET_RELEASE = '0.2.0';
+export const DATASET_RELEASE = '0.2.1';
 
 /** The measured bound on the stored-totals walk (D6): the vaults' accrual gap, max over the pulled rows. */
 function walkAccrualNote(): string {
@@ -108,6 +116,8 @@ export interface BuildResult {
   e4: { inputs: E4Inputs; membrane: E4MembraneOutput; incumbent: IncumbentOut };
   e3: { inputs: E3Inputs; membrane: E3MembraneOutput; incumbent: E3IncumbentOut; drift: number };
   e1: E1Output;
+  e1m: E1MorphoOutput;
+  crosscheck: Oct10Crosscheck;
   replays: ReplayRow[];
   hypotheses: HypothesisRow[];
   exitCurves: ExitCurveRow[];
@@ -131,7 +141,11 @@ export interface Manifest {
   build_ts: number;
   build_ts_source: 'argument' | 'cli_clock';
   generator: string;
-  inputs: { chain: Record<string, ChainSourceSummary>; offline: Record<string, { repo: string; commit: string | null; licence: string; used_for: string }> };
+  inputs: {
+    chain: Record<string, ChainSourceSummary>;
+    offline: Record<string, { repo: string; commit: string | null; licence: string; used_for: string }>;
+    owner: Record<string, { files: ReturnType<typeof oct10InputsSummary>; provenance: string; used_for: string }>;
+  };
   rpc_calls: 0;
   code_bases: typeof CODE_BASES;
   wallet_hash_salt: { source: 'env' | 'dev'; publishable: boolean; note: string };
@@ -146,6 +160,7 @@ export interface Manifest {
   verdict_counts: Record<string, Record<string, number>>;
   not_written: Record<string, string>;
   shared_schema_gaps: string[];
+  shared_schema_gaps_closed: string[];
 }
 
 function countBy<T>(xs: readonly T[], f: (x: T) => string): Record<string, number> {
@@ -207,6 +222,55 @@ async function wamiaCrossCheck(inputs: E4Inputs): Promise<Record<string, unknown
   }
 }
 
+/** MANIFEST view of a cross-check field tally (counts only; the first unexplained rows stay in oct10-crosscheck.json). */
+function tallyCounts(fs: Record<string, CrosscheckFieldTally>): Record<string, { compared: number; equal: number; explained: Record<string, number>; unexplained: number }> {
+  return Object.fromEntries(Object.entries(fs).map(([k, f]) => [k, { compared: f.compared, equal: f.equal, explained: f.explained, unexplained: f.unexplained }]));
+}
+
+/** The owner-file cross-check (calibration/oct10Crosscheck.ts) as MANIFEST records it: joins, field tallies, conclusion. */
+export function crosscheckManifest(x: Oct10Crosscheck): Record<string, unknown> {
+  return {
+    version: x.version, salt: x.salt.source, wallets_compared: x.salt.walletsCompared, unexplained: x.unexplained,
+    aave: { owner_rows: x.aave.ownerRows, owner_by_chain: x.aave.ownerByChain, join: x.aave.join, fields: tallyCounts(x.aave.fields), intra_block_seq: x.aave.intraBlockSeq },
+    morpho: { owner_rows: x.morpho.ownerRows, owner_by_chain: x.morpho.ownerByChain, owner_mainnet_blocks: x.morpho.ownerMainnetBlocks, chain_window: x.morpho.chainWindow, join: x.morpho.join, fields: tallyCounts(x.morpho.fields) },
+    chainlink: { owner_rows: x.chainlink.ownerRows, owner_by_feed: x.chainlink.ownerByFeed, round_id_decomposes: x.chainlink.roundIdDecomposes, feed_label: x.chainlink.feedLabel,
+      join: x.chainlink.join, fields: tallyCounts(x.chainlink.fields), seeds: x.chainlink.seeds },
+    conclusion: x.conclusion,
+  };
+}
+
+/** What MANIFEST records of the E1 Morpho rows (no clear address: keys are hashed position keys and cluster ids). */
+export function e1MorphoManifest(m: E1MorphoOutput): Record<string, unknown> {
+  return {
+    source: m.source, screen: { rows: m.screen.rows, by_chain: m.screen.byChain, in_window: m.screen.inWindow, by_class: m.screen.byClass,
+      candidates: m.screen.candidates.map((c) => ({ chain: c.chain, block: c.block, ts: c.ts, market_id: c.market_id, collateral: c.collateral, loan: c.loan,
+        lltv: c.lltv, cls: c.cls, in_window: c.inWindow, repaid_units: c.repaid_units, bad_debt_units: c.bad_debt_units, selected: c.selected, note: c.note })),
+      collateral_decision: m.screen.collateralDecision },
+    csv_vs_chain: m.csvVsChain,
+    positions: m.positions.map((p) => ({
+      position_key: p.row.position_key, cluster_id: p.row.cluster_id, chain_id: p.row.chain_id, venue_id: p.row.venue_id, oracle_class: p.oracleClass,
+      lltv: p.lltv, start: p.start, events: p.events.length, repaid_usd: p.events.reduce((a, e) => a + e.repaidUsd, 0),
+      lif_cost_usd: p.events.reduce((a, e) => a + e.lifCostUsd, 0), bad_debt_usd: p.events.reduce((a, e) => a + e.badDebtUsd, 0),
+      liq_price_source: [...new Set(p.events.map((e) => e.pxLiqSource))], incumbent_breach: p.incumbentBreach, membrane_skipped: p.membraneSkipped,
+      is_looper: p.isLooper, membrane_runs: p.membrane.length,
+    })),
+    paths: m.paths.map((p) => {
+      const reads = E1M_BLOCK_READS[p.oracle]!;
+      return {
+        oracle: p.oracle, resolution: p.resolution, ticks: p.path.ticks.length, runs_in_window: p.runsInWindow, grid_checked: p.gridChecked,
+        liquidation_prices_checked: p.liquidationPricesChecked, after_pull_ticks: p.afterPull.length,
+        block_reads: { read_on: reads.readOn, client: reads.client, from_block: reads.fromBlock, to_block: reads.toBlock, reads: reads.reads, sha256: reads.sha256, crosscheck: reads.crosscheck },
+        start_px: p.startPx, min_px: p.minPx, min_block: p.minBlock, end_px: p.endPx,
+      };
+    }),
+    // Diagnostic, never a row: delayed-class runs still armed at the EV-1 path end, re-run on observed prices past it.
+    after_pull: m.positions.flatMap((p) => p.membrane.filter((r) => r.afterPull !== null).map((r) => ({
+      cluster_id: p.row.cluster_id, size_usd: r.row.size_usd, window_class: r.point.windowClass, m_value: r.point.M, ltv_map: r.ltvMap, ...r.afterPull,
+    }))),
+    mq7: m.mq7,
+  };
+}
+
 export async function buildDataset(o: BuildOptions): Promise<BuildResult> {
   const log = o.log ?? (() => {});
   const env = o.env ?? process.env;
@@ -233,8 +297,13 @@ export async function buildDataset(o: BuildOptions): Promise<BuildResult> {
   const drift = e3RateDrift(e3in);
   log(`E3: ${e3in.subjects.length} pure USD loops in ${e3in.clusters.length} clusters; ${e3m.rows.length} Membrane rows; ${e3inc.rows.length} incumbent rows`);
   // ---------------- E1 ----------------
-  log('E1: census rows through mechanism = spec' + (o.withGate1 ? ' and gate 1' : ''));
+  log('E1: census rows through mechanism = spec' + (o.withGate1 ? ' and gate 1 (tier = committed and tier = raw)' : ''));
   const e1 = runE1(o.buildTs, { env, withGate1: o.withGate1 });
+  log('E1: Morpho per-event rows (inputs/oct10/morpho_liquidations.csv, data/chain/e1)');
+  const e1m = runE1Morpho({ env });
+  log(`E1 Morpho: ${e1m.positionRows.length} positions, ${e1m.replays.length} replays, ${e1m.usdLoopCells.length} looper cells`);
+  log('E1: the owner\'s raw pull against data/chain/e1');
+  const crosscheck = crosscheckOct10({ env });
 
   // ---------------- hypotheses ----------------
   const delta = new Map<string, number>([...e4m.delta, ...e3m.delta]);
@@ -247,13 +316,18 @@ export async function buildDataset(o: BuildOptions): Promise<BuildResult> {
   for (const a of aggregateCells(e1LoopRows).values()) {
     hyps.push(cellHypothesis(a, [], o.buildTs, 'e1', { note: 'E1 USD-loop cell, E = 0; no MR-DESIGN siblings (E1 SALR and calm history not built)' }));
   }
+  // E1 Morpho USD-loop cells (the looper's counterparts on the market oracle): scored like the E1 census loop cell.
+  const e1mLoopRows = e1m.replays.filter((r) => e1m.usdLoopCells.includes(r.cell_key));
+  for (const a of aggregateCells(e1mLoopRows).values()) {
+    hyps.push(cellHypothesis(a, [], o.buildTs, 'e1', { note: 'E1 Morpho USD-loop cell (sUSDe/USDT market oracle), E = 0; no MR-DESIGN siblings (E1 SALR and calm history not built)' }));
+  }
   hyps.push(...e1.hypotheses);
 
   // ---------------- tables ----------------
-  const replays: ReplayRow[] = [...e4inc.rows, ...e4m.rows, ...e3inc.rows, ...e3m.rows, ...e1.replays];
-  const positions: PositionRow[] = [...e4in.positions, ...e3in.positions, ...e1.positions];
-  const oraclePaths = [...e4OraclePathRows(e4in.paths), ...e3OraclePathRows(e3in)];
-  const venues: VenueRow[] = [...e4VenueRows(e4in), ...e3VenueRows(e3in)];
+  const replays: ReplayRow[] = [...e4inc.rows, ...e4m.rows, ...e3inc.rows, ...e3m.rows, ...e1.replays, ...e1m.replays];
+  const positions: PositionRow[] = [...e4in.positions, ...e3in.positions, ...e1.positions, ...e1m.positionRows];
+  const oraclePaths = [...e4OraclePathRows(e4in.paths), ...e3OraclePathRows(e3in), ...e1MorphoOraclePathRows(e1m)];
+  const venues: VenueRow[] = [...e4VenueRows(e4in), ...e3VenueRows(e3in), ...e1MorphoVenueRows(e1m)];
   // spec §6.1: the synthetic CuratorVaults and DVs as venue_state rows (reference split at Σ = SYNTHETIC_LAYER_REFERENCE_SIGMA_USD)
   const e4Layer = venues.filter((v) => v.chain_id === 1 && v.layer === 'curator_vault' && v.exit_chain.includes(E4_DV_ID)).map((v) => v.venue_id);
   const e3Dvs = (['aave_usdc', 'steakusdc'] as const).map((k) => `dv-${E3_VENUE_ID[k]}`);
@@ -337,25 +411,25 @@ export async function buildDataset(o: BuildOptions): Promise<BuildResult> {
   const allDev = buildSalt === 'dev' || chainSalts.includes('dev');
   const pv: PathValidation = e4in.paths.validation;
   const proxies: ProxyEntry[] = [
-    ...e4ProxyEntries(e4in), ...e3ProxyEntries(e3in, drift), ...e1ProxyEntries(e1.residualRel),
+    ...e4ProxyEntries(e4in), ...e3ProxyEntries(e3in, drift), ...e1ProxyEntries(e1.residualRel), ...e1MorphoProxyEntries(e1m),
+    { id: 'gate1_raw_inputs', side: 'label', value: `the owner's raw pull, ${oct10InputsSummary().filter((f) => !f.file.endsWith('morpho_liquidations.csv')).map((f) => `${f.file} (${f.rows} rows, sha256 ${f.sha256.slice(0, 12)}…)`).join(', ')}, verified against inputs/oct10/${OCT10_PROVENANCE_FILE}; read by membrane-app's build-evidence.ts @ ${CENSUS_COMMIT.slice(0, 8)} (vendored, paths and imports adapted)`, appliesTo: 'gate 1 tier = raw hypotheses rows (MANIFEST validations.gate1_raw)', source: 'calibration/gate1Raw.ts, rawCensus.ts, vendor/buildEvidence.ts; sources/oct10.ts' },
     { id: 'provenance_slot_estimated', side: 'label', value: PROVENANCE_LABELS.slot_estimated, appliesTo: `events: ${resolvedNonExactEventValues().join(', ')}; EV-4s tick blocks`, source: 'sources/events.ts RESOLVED_EVENT_VALUE_TIERS' },
     { id: 'salr_nav_pt', side: 'label', value: 'PT NAV mark = the market oracle (EV-4: observed price(); EV-4s: the model) on both sides', appliesTo: 'every E4 salr_bps', source: 'spec §6.4; e4.ts' },
     { id: 'rate_scenario_in_salr_only', side: 'label', value: 'the engine holds debt flat inside an event; rate scenarios enter salr_bps and calm_gap_bps_yr', appliesTo: 'every Membrane replay', source: 'rates.ts RATE_NOT_IN_ENGINE' },
     { id: 'rate_variants_written', side: 'label', value: 'MR-CARRY stress gate_u95/u100 and bond carry_design equal stress off / carry_code on every counterpart (D − P = 0; no realized venue loss): the release writes off / carry_code only', appliesTo: 'carry rows', source: 'rates.ts RATE_VARIANTS' },
     { id: 'synthetic_layer_state_reference', side: 'label', value: `venue_state rows of the synthetic CuratorVaults and DVs show the §6.1 split at Σ = $${SYNTHETIC_LAYER_REFERENCE_SIGMA_USD.toLocaleString('en-US')} (CV b0: no buffer; DV: 2.5% USDC idle, 2.5% CDT, 95% venue); each replay scales it to its own Σ`, appliesTo: 'venue_state rows with a cv-syn-* or dv-* venue_id', source: 'membraneRun.ts syntheticLayerStateRows' },
     { id: 'walk_accrual_basis', side: 'label', value: walkAccrualNote(), appliesTo: 'every MetaMorpho queue-walk value (E4 bbqUSDC walk, E3 steakUSDC hourly)', source: 'sources/pull/metamorpho.ts WALK_BASIS_STORED' },
-    { id: 'proxy_sides_mixed', side: 'label', value: 'rows whose inputs sit on both proxy sides (e.g. the AMM-only PT sale, bound_worst, with the SY leg at NAV, bound_best): spec §7.1 takes the highest (bound_worst); spec-change request for a mixed rule', appliesTo: 'replays with label proxy_sides_mixed', source: 'membraneRun.ts rowProxy' },
+    { id: 'proxy_sides_mixed', side: 'label', value: 'rows whose inputs sit on both proxy sides (e.g. the AMM-only PT sale, bound_worst, with the SY leg at NAV, bound_best): spec §7.1 keeps proxy = bound_worst (the highest), but such a row bounds the outcome on neither side: never quote it as a best or a worst case', appliesTo: 'replays with label proxy_sides_mixed', source: 'membraneRun.ts rowProxy; spec §7.1' },
   ];
   const memAll = [...e4m.rows, ...e3m.rows];
   const verdictCounts: Record<string, Record<string, number>> = {};
   for (const h of hyps) {
-    const ev = h.hyp_id.split(':')[0]!;
-    const k = `${ev}:${h.change}`;
+    const k = verdictCountKey(h);
     verdictCounts[k] = verdictCounts[k] ?? {};
     verdictCounts[k]![h.verdict] = (verdictCounts[k]![h.verdict] ?? 0) + 1;
   }
   const labelCounts = new Map<string, number>(e4m.labelCounts);
-  for (const [k, v] of e3m.labelCounts) labelCounts.set(k, (labelCounts.get(k) ?? 0) + v);
+  for (const [k, v] of [...e3m.labelCounts, ...Object.entries(e1m.labelCounts)]) labelCounts.set(k, (labelCounts.get(k) ?? 0) + v);
   const manifest: Manifest = {
     dataset: 'Recall Coverage Dataset',
     release: DATASET_RELEASE,
@@ -366,9 +440,15 @@ export async function buildDataset(o: BuildOptions): Promise<BuildResult> {
     inputs: {
       chain: { e1: chainSummary('e1'), e3: chainSummary('e3'), e4: chainSummary('e4') },
       offline: {
-        'membrane-app': { repo: 'github.com/The-Membrane/membrane-app (branch evm-migration)', commit: cacheCommit('membrane-app') ?? CENSUS_COMMIT, licence: 'owner\'s repo; no licence file at the pinned commit', used_for: 'E1 oct10 census and minute grid (gate 1, mechanism correction)' },
+        'membrane-app': { repo: 'github.com/The-Membrane/membrane-app (branch evm-migration)', commit: cacheCommit('membrane-app') ?? CENSUS_COMMIT, licence: 'owner\'s repo; no licence file at the pinned commit', used_for: 'E1 oct10 census and minute grid (gate 1 at both tiers, mechanism correction); its build-evidence.ts is vendored (calibration/vendor/buildEvidence.ts) for the tier = raw re-run' },
         wamia: { repo: 'github.com/HediKharouf0/Wamia', commit: cacheCommit('wamia'), licence: 'ISC (package.json; no LICENSE file)', used_for: 'cross-check only: Wamia\'s fork replay vs the chain pull (validations.wamia_vs_chain)' },
         kaskad: { repo: 'github.com/mryavascann/kaskad (PR #11 head)', commit: cacheCommit('kaskad'), licence: 'MIT', used_for: 'E1 cross-checks (data/chain/e1/kaskad_compare was built by the E1 pull)' },
+      },
+      owner: {
+        'inputs/oct10': {
+          files: oct10InputsSummary(), provenance: `inputs/oct10/${OCT10_PROVENANCE_FILE}`,
+          used_for: 'gate 1 at tier = raw (aave_liquidations_enriched.csv, chainlink_rounds.csv: the files membrane-app\'s census read); the E1 Morpho per-event rows (morpho_liquidations.csv); all three cross-checked against data/chain/e1 (validations.oct10_crosscheck). Raw addresses stay in these inputs; the tables carry salted hashes only',
+        },
       },
     },
     rpc_calls: 0,
@@ -394,37 +474,56 @@ export async function buildDataset(o: BuildOptions): Promise<BuildResult> {
       e3_incumbent: e3inc.check,
       wamia_vs_chain: await wamiaCrossCheck(e4in),
       gate1: e1.gate1 ? { tier: e1.gate1.tier, rows: e1.gate1.rows, rowsIncluded: e1.gate1.rowsIncluded, verdicts: e1.gate1.verdicts, conclusion: e1.gate1.conclusion } : null,
+      gate1_raw: e1.gate1Raw ? {
+        ...e1.gate1Raw.manifest,
+        committed_gaps: { values: e1.gate1Raw.report.committedGaps.length, matched: e1.gate1Raw.report.committedGaps.filter((t) => t.matchPublished && t.matchRerun).length },
+        committed_audit: e1.gate1Raw.report.committedAudit,
+        rounding_of_totals: e1.gate1Raw.report.roundingOfTotals,
+        published_rounding: e1.gate1Raw.report.publishedRounding,
+        census_audits: e1.gate1Raw.report.censusAudits,
+        walk_inputs: e1.gate1Raw.report.walkInputs,
+      } : null,
       e1_mechanism_correction: e1.summary,
+      oct10_crosscheck: crosscheckManifest(crosscheck),
+      e1_morpho: e1MorphoManifest(e1m),
     },
     stats: {
       e4: { ...e4m.stats, incumbent_rows: e4inc.rows.length, subjects: e4in.subjects.length, clusters: e4in.clusters.length, excluded_positions: e4in.excluded, calm_cap: e4in.paths.caps, venue_apr: e4in.y0 },
       e3: { ...e3m.stats, incumbent_rows: e3inc.rows.length, loopers: e3in.subjects.length, clusters: e3in.clusters.length, mixed_collateral_accounts: e3in.mixed, rate_drift: drift, susde_apr: e3in.susdeApr, y0: e3in.y0 },
+      e1: { census_rows: e1.runRows.length, census_replays: e1.replays.length, morpho_positions: e1m.positionRows.length, morpho_replays: e1m.replays.length,
+        morpho_membrane_runs: e1m.positions.reduce((a, p) => a + p.membrane.length, 0), morpho_looper_cells: e1m.usdLoopCells.length, replay_input_tier: E1_REPLAY_INPUT_TIER },
       membrane_rows: memAll.length, cells_scored: aggs.size,
     },
     verdict_counts: verdictCounts,
     not_written: {
       venue_state_synthetic_layers_per_call: 'the synthetic CuratorVault / DV state after each keeper call is per replay (Σ varies with the size line and member) and the PK (venue_id, block, proxy) holds one row per vault and block: the start rows show the §6.1 split at the reference Σ (proxy synthetic_layer_state_reference); a replay scales it to Σ = P + (N − 1)·P_med',
-      oracle_paths_ev3_per_collateral: 'EV-3 oracle_paths hold the USDe leg of membrane_core (the 3,600 s Curve TWAP); each collateral basket\'s path is its vault rate × that leg (USDe family) or $1, deterministic from underlying_prices (e3.ts basketPath); the PK (event_id, oracle_id, block) has no collateral column (spec-change request)',
+      oracle_paths_ev3_per_collateral: 'EV-3 oracle_paths hold the USDe leg of membrane_core (the 3,600 s Curve TWAP); each collateral basket\'s path is its vault rate × that leg (USDe family) or $1, deterministic from underlying_prices (e3.ts basketPath); the PK (event_id, oracle_id, block) has no collateral column (spec §7.1 column notes: rebuild it from data/chain/e3/underlying_prices)',
+      e1_morpho_after_pull: 'EV-1 Morpho delayed-class episodes still armed at the EV-1 end (the events row\'s end_block) are written open (no sale in the row); their expiry call on observed oracle reads past the pull is MANIFEST validations.e1_morpho.after_pull, never a row (spec-change request: a rule for windows that close after an event ends)',
+      e1_morpho_base_counterparts: 'the Base Morpho row has a positions row and the observed incumbent row only: the E1 chain pull is mainnet only, so no Base oracle path exists for a Membrane counterpart',
+      e1_morpho_membrane_core: 'the EV-1 Morpho counterparts run on the market\'s own oracle (oracle_id incumbent); no membrane_core sUSDe path is built (data/chain/e1 usde_price_path could feed one)',
       exit_curves_ev4s: 'EV-4s changes only the PT price; its venue liquidity is the EV-4 pull (the EV-4 curves apply)',
       recall_log: 'post-launch (spec §7.3)', recall_legs: 'post-launch (spec §7.3)', intents: 'product-side (spec §9)', funnel_events: 'product-side (spec §9)',
       EV_2: 'no pull (spec §5, MQ-7: vault and market ids per chain unresolved)',
     },
     shared_schema_gaps: [
-      'hypotheses.verdict "incomplete" is not a spec §7.1 value: a cell whose Material or Honest test lacks inputs (score.ts); spec-change request',
-      'positions.venue_id and venue_state.active / borrowing_enabled / accrued_to_treasury are written but not in the spec §7.1 column lists; spec-change request',
-      'provenance "fork_replay" and "slot_estimated" are labels (MANIFEST proxies), not proxy levels: spec §7.1 orders only none < hourly < bound_best < bound_worst; spec-change request',
-      'hypotheses.cell_key records the MR-DESIGN-a-seed sibling the Material test used (spec §11); result.tested_cell_key is the tested cell',
+      'EV-1 Morpho line-point rows (M = the market LLTV, the incumbent line) carry m_used = n/a: spec §7.1 names n/a for the E1 census line only; spec-change request (an m_used value for an incumbent line)',
+      'oracle_paths PK (event_id, oracle_id, block) has no oracle-address column: EV-1 holds one incumbent oracle (the sUSDe/USDT market oracle of the Morpho rows), so a second EV-1 incumbent oracle would collide (e1morpho.ts refuses it); spec-change request',
+    ],
+    shared_schema_gaps_closed: [
+      'hypotheses.verdict "incomplete", positions.venue_id, venue_state.active / borrowing_enabled / accrued_to_treasury, provenance fork_replay / slot_estimated as labels, the mixed-proxy-sides rule and m_used = n/a on E1 census rows: spec §7.1 as amended (appendix A57); release 0.2.0 listed them here as spec-change requests',
+      'hypotheses.cell_key records the MR-DESIGN-a-seed sibling the Material test used; result.tested_cell_key is the tested cell: spec §11 as amended',
+      'gate 1 census_compat verdict at tier = committed: the rounding envelope, with the literal ±0.005 verdict in result (spec §7.1 / §8.2 as amended; release 0.2.0 wrote the literal verdict)',
     ],
   };
   writeFileSync(join(o.outDir, 'MANIFEST.json'), JSON.stringify(manifest, null, 2) + '\n');
   const gaps = [...e4in.paths.series.values()].map((s) => ({ event: s.event, oracle: s.oracleId, ...largestOracleGap(s), unpriceable: s.path.ticks.filter((t) => t.unpriceable).length, proxy: s.path.proxy as Proxy }));
   writeFileSync(join(o.outDir, 'RESULTS.md'), renderResults({
     manifest, replays, hyps, aggs, exitCurves, oracleGaps: gaps,
-    e4: { inputs: e4in, membrane: e4m, incumbent: e4inc }, e3: { inputs: e3in, membrane: e3m, incumbent: e3inc, drift }, e1,
+    e4: { inputs: e4in, membrane: e4m, incumbent: e4inc }, e3: { inputs: e3in, membrane: e3m, incumbent: e3inc, drift }, e1, e1m, crosscheck,
   }));
   log('wrote MANIFEST.json and RESULTS.md');
   return { manifest, tables, e4: { inputs: e4in, membrane: e4m, incumbent: e4inc }, e3: { inputs: e3in, membrane: e3m, incumbent: e3inc, drift },
-    e1, replays, hypotheses: hyps, exitCurves, aggs };
+    e1, e1m, crosscheck, replays, hypotheses: hyps, exitCurves, aggs };
 }
 
 // ---------------------------------------------------------------------------------------------------------------

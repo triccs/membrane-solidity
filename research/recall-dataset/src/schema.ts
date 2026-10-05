@@ -7,10 +7,10 @@ export type EventClass = 'wick' | 'venue_freeze' | 'util_lock' | 'oracle_dip';
 /** Spec §7.1 proxy levels, in order none < hourly < bound_best < bound_worst. Nothing else is a proxy level. */
 export type Proxy = 'none' | 'hourly' | 'bound_best' | 'bound_worst';
 /**
- * Provenance tags that are NOT §7.1 proxy levels. The spec's proxy order has no level for a value read on a fork
- * replay (a block-pinned eth_call against a forked state, e.g. Wamia's EV-4 replay) or for a block number estimated
- * from the 12 s slot time (e.g. EV-4s end_block). A row built on one keeps the proxy level its inputs earn and carries
- * the tag as a label (MANIFEST.json `proxies` / `label_counts`). Spec-change request filed to add them as levels.
+ * Provenance tags that are NOT §7.1 proxy levels: spec §7.1 names them labels ("Provenance tags without an error bound
+ * are labels, not proxy levels"): a value read on a fork replay (a block-pinned eth_call against a forked state, e.g.
+ * Wamia's EV-4 replay) or a block number estimated from the 12 s slot time (e.g. EV-4s end_block). A row built on one
+ * keeps the proxy level its inputs earn and carries the tag as a label (MANIFEST.json `proxies` / `label_counts`).
  */
 export const PROVENANCE_LABELS = {
   fork_replay: 'provenance:fork_replay',
@@ -98,7 +98,7 @@ export interface ExitCurveRow {
 
 export interface PositionRow {
   /** venue_id: the venue the position borrows from (incumbent market or reserve), a `venues` key. Part of the §11
-   *  step 3 cluster key; not in the §7.1 column list (spec-change request filed). */
+   *  step 3 cluster key (spec §7.1 column notes). */
   position_key: string; event_id: EventId; protocol: Protocol; chain_id: number; venue_id: string; wallet_hash: string;
   collateral: string; debt_asset: string; ltv: number; lltv_or_lt: number; size_usd: number;
   deployed_usd: number | null; cluster_id: string; open_ts: number | null; close_ts: number | null;
@@ -127,9 +127,9 @@ export interface ReplayRow {
 }
 
 /**
- * Spec §7.1 verdicts: pass | near_miss | miss | n/a (n/a only on gate 1 `change = spec` rows). `incomplete` is NOT a
- * spec value: a clean-story cell whose Material test needs data the sources do not hold gets it instead of an invented
- * pass or miss (src/replay/score.ts). Spec-change request filed to add it.
+ * Spec §7.1 verdicts: pass | near_miss | miss | incomplete | n/a (n/a only on gate 1 `change = spec` rows).
+ * `incomplete`: a clean-story test cannot be decided from the data held (no MR-DESIGN sibling, no SALR or calm history,
+ * or the §11 Material case with h unknown and signs that differ), instead of an invented pass or miss (score.ts).
  */
 export type HypothesisVerdict = 'pass' | 'near_miss' | 'miss' | 'n/a' | 'incomplete';
 /** Spec §7.1: raw | committed on gate 1 rows (§8.2 tiers); n/a on every other row. */

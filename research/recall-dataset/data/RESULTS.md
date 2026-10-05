@@ -1,6 +1,6 @@
-# Recall Coverage Dataset — results, release 0.2.0
+# Recall Coverage Dataset — results, release 0.2.1
 
-Built 2026-10-04T20:00:00.000Z (argument) by `research/recall-dataset/src/replay/build.ts` from committed inputs only, with no RPC call: `data/chain/e4` (20 tables, 22,595 rows, pulled 2026-10-04, canonical-hash mismatches 0), `data/chain/e3` (17 tables, 91,765 rows, pulled 2026-10-04, canonical-hash mismatches 0), `data/chain/e1` (20 tables, 20,104 rows, pulled 2026-10-04, canonical-hash mismatches 0), and the pinned membrane-app census `28c674d1` (E1). Code basis: master `32056e97`; carry lines add the Carry `236cdf97` return leg, bonds and rates (master `32056e97` liquidation with the Carry `236cdf97` return leg; not one system on any branch yet). Spec: `docs/RESEARCH-RECALL-COVERAGE-DATASET.md`. Every number below is recomputed from the written rows by `src/replay/results.ts`. Wallets are salted hashes with salt source `dev` (NOT publishable).
+Built 2026-10-04T20:00:00.000Z (argument) by `research/recall-dataset/src/replay/build.ts` from committed inputs only, with no RPC call: `data/chain/e4` (20 tables, 22,595 rows, pulled 2026-10-04, canonical-hash mismatches 0), `data/chain/e3` (17 tables, 91,765 rows, pulled 2026-10-04, canonical-hash mismatches 0), `data/chain/e1` (20 tables, 20,104 rows, pulled 2026-10-04, canonical-hash mismatches 0), the owner's raw Oct 10 pull `inputs/oct10/` (`aave_liquidations_enriched.csv` 3,111 rows, `chainlink_rounds.csv` 343 rows, `morpho_liquidations.csv` 886 rows; sha256 equal to `inputs/oct10/PROVENANCE.md`), and the pinned membrane-app census `28c674d1` (E1). Code basis: master `32056e97`; carry lines add the Carry `236cdf97` return leg, bonds and rates (master `32056e97` liquidation with the Carry `236cdf97` return leg; not one system on any branch yet). Spec: `docs/RESEARCH-RECALL-COVERAGE-DATASET.md`. Every number below is recomputed from the written rows by `src/replay/results.ts`. Wallets are salted hashes with salt source `dev` (NOT publishable).
 
 ## In short
 
@@ -9,11 +9,23 @@ Built 2026-10-04T20:00:00.000Z (argument) by `research/recall-dataset/src/replay
 - **E3, incumbent:** 214 pure USD loops on Aave Core ($1.44B of USDC/USDT debt) paid the observed variable rate through the lock (USDC borrow index +0.417%, USDT +0.460% over the window); none reached HF < 1 (lowest 1.0065) and no LiquidationCall hit them. Median loop SALR −131 bps over the window.
 - **E3, Membrane:** on the P0 oracle (spec §8.2 membrane_core, bound_best: convertToAssets × the 3,600 s TWAP of USDe on its deepest Curve pool, pulled every 25 blocks; USDT / DAI underlyings at $1; recall runs CuratorVault → DeploymentVault → Aave Core USDC or steakUSDC) the USDe TWAP stayed within −0.109% … +0.034% of its start value. Of 45318 feasible replays, 10 engine runs call (52 rows over rate scenarios), from 2 members in delayed_w04 0.9 same_ltv that start 0.003–0.056 pp below M; 10 of 10 cure and 0 sell collateral (X = $0), fees median $5545 per run, landing LTV median 0.0537; no call read a held venue value or the sale model, so no worst side is written. The P0 oracle is always safe by spec, so a halt or a deeper DEX price is not tested. Under MR-DESIGN-a-seed (ov0, master, Aave Core USDC venue) the median ΔSALR is +153 bps over the 21.3 days.
 - **L₀ > B:** 153102 of 811476 feasible E4/E3 Membrane replays start above B = M − 3pp: they are feasible only because 93% (B) is not a borrow limit on master; a borrower can borrow up to M and be liquidated on the next accrual tick (OQ-16).
-- **Clean-story test:** E4 cells: 46719 near_miss, 10201 miss, 0 incomplete; E3 cells: 9672 near_miss, 1924 miss, 1092 incomplete. No cell can pass before the owner signs a one-sentence story: a near_miss is a cell whose Real, Material and Honest tests pass.
-- **E1:** the spec mechanism closes $28.64M where the census closes $54.16M (Δ −$25.52M); the spec rows sell at the oracle value with no slippage (census parity; proxy bound_best). Gate 1 (committed tier) does NOT pass the spec's literal ±0.005 USD rule (1659/2350 rows pass); it passes the rounding-envelope rule (2350/2350). No logic difference: every mismatch on all 2350 rows is reproduced by the same code inside the row's committed-input rounding box.
-- **Proxy sides:** 4529 engine runs have inputs on both proxy sides (e.g. the AMM-only PT sale, bound_worst, with the SY leg at NAV, bound_best); spec §7.1 labels them bound_worst (the highest). Every carry row is bound_worst through bridge_required_usd (the tracked-AUM exposure upper bound).
+- **Clean-story test:** E4 cells: 46719 near_miss, 10201 miss, 0 incomplete; E3 cells: 9672 near_miss, 1924 miss, 1092 incomplete; E1 cells: 8 incomplete (no E1 SALR or calm history), 4 miss (every member infeasible). No cell can pass before the owner signs a one-sentence story: a near_miss is a cell whose Real, Material and Honest tests pass.
+- **E1, Aave census (gate 1, spec §8.2):** at tier = committed (evidence.json's own rounded fields) gate 1 passes on the spec's rounding-envelope rule (2,350/2,350 rows); the literal ±0.005 USD rule passes 1,659/2,350 rows, because the committed inputs are rounded too. At tier = raw (the owner's raw pull) membrane-app's census re-run reproduces evidence.json byte for byte, and census_compat passes 2,350/2,350 rows on the spec's 1e-9 rule and 2,350/2,350 on the literal ±0.005 rule (0 residuals): gate 1 at tier = raw PASSES; 691/691 committed-tier literal misses pass at tier = raw, so they were input rounding. Mechanism correction (E = 0; the spec rows sell at the oracle value with no slippage, census parity, proxy bound_best): the spec mechanism closes $28.64M where the census closes $54.16M (Δ −$25.52M) on the 1,749 included rows of the committed inputs (the replays), and $28,643,162.85 vs $54,161,184.99 on the 1,751 included rows of the raw inputs. The owner's files match the E1 chain pull on every mainnet row both hold (Aave 902/902, Morpho 247/247 in EV-1, Chainlink rounds 343/343), and every field is equal or differs by a named, row-checked rule: Aave 808/902 rows equal in every field, 94 differ by rule (health_factor 50 float formatting, pre_debt_raw 37 pre-position netting, pre_collateral_raw 36 pre-position netting, intra_block_seq 8 definition); Morpho 247/247 rows equal in every field; Chainlink 340/343 rows equal in every field, 3 differ by rule (answer_float 3 float formatting); 0 unexplained differences.
+- **E1, Morpho USD loops (MQ-7; the owner's `morpho_liquidations.csv` and `data/chain/e1`):** 10 of the 32 USDe-family Morpho markets on mainnet priced collateral with a market-price oracle; 1 of them had liquidations in EV-1 (sUSDe/USDT 0.915: 2 Liquidate logs, $199,951.21 repaid, $0.00 bad debt); the 22 fixed- or fundamental-priced markets had 0. The CSV's 247/247 mainnet EV-1 rows equal the chain's Liquidate logs. The one looper (sUSDe/USDT, LLTV 0.915, $199.8K debt, LTV 0.9119 at the EV-1 start) was liquidated at 22:01:35Z (in the block where it first reached HF < 1, on the oracle's price() at every block): $199.8K repaid, $5229 lost to the liquidation incentive (27.1% of its $19.3K equity), $0 bad debt. Its Membrane counterparts (master `32056e97`; E = 0, so no recall; the sale at the oracle value with no slippage, bound_best) post that equity as collateral (spec §11 step 3), about 11.4× smaller than the loop; at the E1 line point (M = LLTV, no_delay, same LTV, debt $17.6K; it starts above B = M − 3pp, feasible only because B is no borrow limit on master, OQ-16) the counterpart sells $5285 of collateral at 22:04:35Z and pays $82 of keeper and protocol fees (landing LTV 0.8903); 3 of its delayed-class runs are still armed when EV-1 ends, so their rows hold no sale (the expiry on observed prices past the pull is a diagnostic).
+- **Proxy sides:** 4529 engine runs have inputs on both proxy sides (e.g. the AMM-only PT sale, bound_worst, with the SY leg at NAV, bound_best); spec §7.1 labels them bound_worst (the highest). Such a row bounds the outcome on neither side: never quote it as a best or a worst case (spec §7.1). Every carry row is bound_worst through bridge_required_usd (the tracked-AUM exposure upper bound).
 
-## What changed from 0.1.0 (proxies retired and kept)
+## What changed from 0.2.0
+
+| 0.2.0 | 0.2.1 |
+| --- | --- |
+| the owner's raw Oct 10 pull (`inputs/oct10/`, OQ-14 (i)): in the repo, not read by the build | read by the build (`aave_liquidations_enriched.csv` 3,111 rows, `chainlink_rounds.csv` 343 rows, `morpho_liquidations.csv` 886 rows), each file's sha256 checked against `inputs/oct10/PROVENANCE.md` |
+| gate 1 at tier = committed only | tier = raw added: 4,700 hypotheses rows (census_compat and spec per census row, `tier = raw`); membrane-app's census re-run on the raw pull reproduces evidence.json byte for byte; census_compat passes 2,350/2,350 (MANIFEST `validations.gate1_raw`) |
+| gate 1 census_compat verdict at tier = committed: the literal ±0.005 rule (1,659 pass, 691 miss) | the rounding-envelope rule, as the amended spec §7.1 / §8.2 say: 2,350/2,350 pass; the literal verdict (1,659/2,350) stays in each row's `result` |
+| E1 Morpho: MQ-7 market counts from `data/chain/e1` only | per-event rows from `morpho_liquidations.csv`: 3 positions, 3 observed incumbent rows, 22 Membrane counterpart rows (8 infeasible), 11 looper cells, 3001 EV-1 oracle_paths rows (the sUSDe/USDT market oracle's price() at every block) |
+| the owner's files: not cross-checked | joined to `data/chain/e1` on every mainnet row (MANIFEST `validations.oct10_crosscheck`): 0 unexplained differences |
+| spec-change requests in MANIFEST `shared_schema_gaps` (verdict `incomplete`, `positions.venue_id`, the Aave reserve flags, provenance labels, the mixed-proxy-sides rule, E1 `m_used = n/a`) | spec text now (spec appendix A57; MANIFEST `shared_schema_gaps_closed`); 2 gaps remain, both from the E1 Morpho rows |
+
+## What changed from 0.1.0 to 0.2.0 (proxies retired and kept)
 
 | 0.1.0 input | 0.2.0 |
 | --- | --- |
@@ -39,18 +51,18 @@ Built 2026-10-04T20:00:00.000Z (argument) by `research/recall-dataset/src/replay
 | table | rows | files |
 | --- | --- | --- |
 | events | 5 | `events.csv`, `events.jsonl` |
-| venues | 91 | `venues.csv`, `venues.jsonl` |
+| venues | 93 | `venues.csv`, `venues.jsonl` |
 | venue_state | 18028 | `venue_state.csv.gz`, `venue_state.jsonl.gz` |
 | transmuter_state | 6 | `transmuter_state.csv`, `transmuter_state.jsonl` |
-| oracle_paths | 50891 | `oracle_paths.csv.gz`, `oracle_paths.jsonl.gz` |
+| oracle_paths | 53892 | `oracle_paths.csv.gz`, `oracle_paths.jsonl.gz` |
 | exit_curves | 1368 | `exit_curves.csv`, `exit_curves.jsonl` |
-| positions | 2897 | `positions.csv`, `positions.jsonl` |
-| replays | 990197 | `replays.csv.gz` (JSONL dropped: > 4 MiB) |
-| hypotheses | 74309 | `hypotheses.csv.gz` (JSONL dropped: > 4 MiB) |
+| positions | 2900 | `positions.csv`, `positions.jsonl` |
+| replays | 990222 | `replays.csv.gz` (JSONL dropped: > 4 MiB) |
+| hypotheses | 79020 | `hypotheses.csv.gz` (JSONL dropped: > 4 MiB) |
 
 - **E4:** 149 Morpho PT-reUSD-10DEC2026 loopers (debt ≥ $1,000) at block 25,829,822, in 15 clusters; 44 smaller positions excluded. 447 incumbent rows, 929196 Membrane rows in 56920 cells (17826 engine runs; the others never breach on their oracle path).
 - **E3:** 214 pure USD loops on Aave v3 Core (USD-family collateral only) in 32 clusters; 140 accounts that also post volatile collateral are listed, not scored. 214 incumbent rows, 55640 Membrane rows in 12688 cells.
-- **E1:** 4700 rows: every census account (2350) under mechanism = spec and census_compat.
+- **E1:** 4700 census rows: every census account (2350) under mechanism = spec and census_compat, on the committed inputs; 25 Morpho rows: the observed Liquidate line of 3 USD-loop positions and their Membrane counterparts.
 - **Grid:** `release` (400 E4 run specs, 50 E3 run specs; blocks in MANIFEST.json `grid`). One engine run writes one row per rate scenario. `--grid=full` runs the factorial.
 
 ## E4 (Morpho PT-reUSD oracle dip, Aug 25 2026): EV-4 real path and EV-4s synthetic repricing
@@ -204,7 +216,8 @@ Real passes for every cell with a feasible member. Material is decided in the MR
 
 | event / change / verdict | cells |
 | --- | --- |
-| e1 / baseline replay / incomplete | 1 |
+| e1 / baseline replay / incomplete | 8 |
+| e1 / baseline replay / miss | 4 |
 | e3 / baseline replay / incomplete | 1092 |
 | e3 / baseline replay / miss | 1924 |
 | e3 / baseline replay / near_miss | 9672 |
@@ -232,24 +245,97 @@ Real passes for every cell with a feasible member. Material is decided in the MR
 | EV-3 | sUSDe/other | aave-v3 | membrane_core | no_delay 0.96 | same_buffer | master | 3 | 3 | +368 bps | +1507 bps/yr | +364 bps | $0 | n/a |
 
 - **Why the others are not near_miss:**
-  - 10751 cells: Real fails: every member is infeasible at this M (no Membrane position)
+  - 10755 cells: Real fails: every member is infeasible at this M (no Membrane position)
   - 1374 cells: Material fails (margin < 0); One sentence: no owner-signed sentence (the release drafts none); the test fails until the owner signs one
   - 1092 cells: Material: ΔSALR and the calm gap differ in sign and holding days are unknown
-  - 1 cells: Material: no MR-DESIGN sibling exists for EV-1 (E1 SALR and calm history are not built; no grid writes one)
-- **Claim constraints (spec §14) for any story drawn from these cells:** name the code base (master `32056e97`; a carry line is master `32056e97` liquidation with the Carry `236cdf97` return leg, bonds and rates, not one system on any branch yet); name the venue chain (the CuratorVault, its DeploymentVault, then the external venue); the exposed slice is sold from collateral, say so in dollars, and a curing recall still pays the keeper and protocol fee; borrow cost is not 0% (quote the scenario: MR-DESIGN here); name the return-leg fee (master 1–5% on the recall conversion, carry 0 there; on both, each DV pays the public fee when it pre-converts its buffer, and the probe haircuts 5%); never say the spread cannot go negative; no bond pays a borrower's negative spread, on either code base; no DEX return leg exists on any code base; 93% (B = M − 3pp) is not a borrow limit on master (OQ-16); on today's code a mid-window partial recall is rolled back, and a committed partial recall is an owner-proposed change that is not built (OQ-2); recall pulls up to the whole debt at breach, so a cured position is de-levered, not restored; the four events are scenarios, not probabilities; no 8h window at the 96% line.
+  - 8 cells: Material: no MR-DESIGN sibling exists for EV-1 (E1 SALR and calm history are not built; no grid writes one)
+- **Claim constraints (spec §14) for any story drawn from these rows:**
+  - Name the code base: a master line says master `32056e97`; a carry line says "master `32056e97` liquidation with the Carry `236cdf97` return leg, bonds and rates; not one system on any branch yet". The no-delay class, the paid recall-only lane and the monotone check exist on master only.
+  - Never say the spread cannot go negative (covered debt accrues 0% on both, but venue losses reach depositors; do not cite `docs/CARRY-SPINE-DESIGN.md:125`).
+  - No bond pays a borrower's negative spread, on either code base; do not say "bonds were dropped" (OQ-5).
+  - Never say the curator bond covers venue losses: it returns about bond/AUM of a realized loss, pro rata; say "partly, pro rata" (OQ-11).
+  - Never say lender yield is guaranteed: the lender bridge is required but its vault debit is not wired.
+  - The exposed slice is sold from collateral: say so, in dollars. A recall that cures still pays the keeper and protocol fee from collateral: say that too.
+  - Borrow cost is not 0%: quote the scenario (MR-DESIGN here); if quoting the code, list what deploying costs (protocol and curator legs, the Transmuter fee on recall, the DV buffer pre-conversion fee, liquidation fees, and on Carry the stress surcharge on undeployed debt).
+  - Name the return-leg fee: master 1–5% on the recall conversion, Carry 0 there; on both, each DV pays the public Transmuter fee when it pre-converts half its buffer to CDT (`rebalanceBuffer`, `DeploymentVaultBase.sol:711`), and the recall probe haircuts 5% (B15).
+  - No DEX return leg: no code base has one (§11.8.3); do not describe one as current or planned until OQ-17 is ruled.
+  - The four events are scenarios, not probabilities.
+  - Never promise an 8h window at the 96% line: on master launch USD collateral is no-delay; an 8h window exists on owner-listed segments at cap ≤ 90% and, in today's code, on autonomous listings. Do not claim it for an autonomous listing inside its 90-day onboarding window (owner Ruling E removes the delay there; not built); after graduation give M, and say that while w = 0.95 the keeper gets only the stipend below T on master (B12).
+  - 93% is not a borrow limit: on master a borrower can borrow up to the 96% line and be liquidated on the next accrual tick (OQ-16); never present B = M − 3pp as the borrow limit.
+  - Say what a partial recall does: on today's code a mid-window partial recall is rolled back; a committed partial recall is an owner-proposed change that is not built (OQ-2).
+  - Say that recall closes the loop: recall pulls up to the whole debt at breach, so a cured position is de-levered, not restored.
+  - Name the venue chain: the `CuratorVault`, its DeploymentVault, then the external venue under it.
 
-## E1 (Oct 10–11 2025, Aave census and the E1 chain pull)
+## E1 (Oct 10–11 2025: the Aave census, the owner's raw pull, the E1 chain pull, Morpho USD loops)
 
-- **Gate 1 (census_compat, tier = committed):** No logic difference: every mismatch on all 2350 rows is reproduced by the same code inside the row's committed-input rounding box. Where the committed inputs determine the output (no change inside the row's rounding box): categorical fields match on 2345/2345 rows, membraneClosedUsd on 1069/1069, membraneOneRepayUsd on 999/999 (within ±0.005 + the ≤ 0.01 envelope). Categorical fields (outcome, closedAtIndex, breaches, sales, excluded) match on 2346/2350 rows (1747/1751 of the census-included rows); the 4 flips are rounding-caused and logged, not failed. USD fields within ±0.005: 1309/1751 included rows. The ±0.005 committed tolerance (spec §8.2) assumes only OUTPUTS are rounded; the INPUTS are too (healthFactor 6 dp moves B by ~4e-7, i.e. ~2e-6 x collateral in repay), so a cent match is unattainable from committed files on most rows above ~$2.5k collateral. Tier = raw (OQ-14) is the only cent-level certification. Independent cent-scale check of the walk: with B recovered from the published one-repay, membraneClosedUsd of later sales matches within 1 cent on 177/188 rows and inside the propagated rounding envelope on 188/188 (max |diff| $0.018923); categorical fields match on 188/188. Meta totals and sensitivity scalars: 85 recomputed, 22 within tolerance, 37 inside the summed rounding envelope, 26 explained by the logged rounding flips (with or without envelope), 0 unexplained; 4 partial (inputs heuristic or bounded), 2 not reproducible (wstETH market-feed sensitivity needs the round log). Spec-literal verdict (±0.005 USD): 1659/2350 rows pass (4 by a logged rounding flip; 1309/1751 census-included rows), 63 reproducible totals outside tolerance: gate 1 at tier = committed does NOT pass on the literal rule. Rounding-envelope verdict (each row's committed-input rounding box, ±0.005 around it): 2350/2350 rows pass (1751/1751 census-included rows), 0 totals unexplained by rounding: gate 1 PASSES on the envelope rule. The spec's verdict is the literal one; the envelope verdict says whether any miss is more than lost digits. liqLine (5 dp) as the line would flip categorical fields on 97 rows vs 4 with the hf-derived line: the 5 dp LTV rounding is the dominant committed-file loss, and healthFactor x snapshot USD recovers it.
-- **Mechanism correction (spec engine, E = 0, deploy fees, no_delay above a 90% line else delayed 4%; the sale clears at the oracle value with no slippage, census parity, so these rows are bound_best):** on the 1749 rows census_compat includes on the rebuilt inputs (evidence.json itself includes 1751; 2 rows flip the excluded flag on input rounding, logged in gate 1) the census closes $54.16M; the spec mechanism closes $28.64M (Δ −$25.52M). 266 rows change their closed amount. E1 M is each account's census line (LT = hf·D/C), so an E1 cell mixes members with different M (m_used = n/a).
+### Gate 1 (spec §8.2): census_compat against membrane-app's census, at both tiers
+
+| tier | inputs | rule (the hypotheses verdict) | rows pass | literal ±0.005 rows pass | meta totals | gate 1 |
+| --- | --- | --- | --- | --- | --- | --- |
+| committed | evidence.json's rounded fields + prices-1m.json | rounding envelope: categorical exact, USD ±0.005 of the published value for some input in the row's committed rounding box | 2,350/2,350 | 1,659/2,350 | 0 unexplained by rounding (63 outside ±0.005) | pass |
+| raw | `aave_liquidations_enriched.csv` + `chainlink_rounds.csv` + prices-1m.json | categorical exact, USD within 1e-9 relative of the unrounded census re-run | 2,350/2,350 | 2,350/2,350 | 259/259 recomputed meta values equal (0 unmatched) | pass |
+
+- **tier = committed:** No logic difference: every mismatch on all 2350 rows is reproduced by the same code inside the row's committed-input rounding box. The census_compat hypotheses rows carry the rounding-envelope verdict, the spec's rule at this tier (§7.1, §8.2), and record the literal verdict in `result`. The committed files round the inputs as well as the outputs: healthFactor at 6 dp moves B by about 4e-7, about 2e-6 × collateral in repay, so a literal cent match is out of reach on most rows above about $2.5k of collateral (data/calibration/gate1-summary.md).
+- **tier = raw:** the inputs are the owner's files (`aave_liquidations_enriched.csv` 3,111 rows, sha256 equal to PROVENANCE.md; `chainlink_rounds.csv` 343 rows, sha256 equal to PROVENANCE.md). membrane-app's build-evidence.ts (vendored at `28c674d1`; adapted only in its file paths and imports, plus an additive capture of the unrounded rows) re-run on them reproduces evidence.json byte for byte (sha256 `85603cacb2adeba0…`, 96,960 JSON leaves, 0 differ). census_compat on the raw inputs: categorical fields equal on 2,350/2,350 rows, USD fields at most 0 relative from the unrounded re-run and at most $0.004996 from the published cents; 0 residual mismatches (evidence_rounding, input_drift, census_bug, logic_difference). The census code audits find no census bug on this data: its naive CSV split reads every line as RFC 4180 does (aave_liquidations_enriched.csv 3112/3112, chainlink_rounds.csv 344/344), and its round-log order is block order. Rows that price a leg from the seed (prices-1m.json minute 0, written at the grid's decimals) because no in-window round precedes them, per census run: headline 0/2350, alignmentBlockNMinus1 0/2350, aaveAnchored 0/2350, liquidityBound 0/2350, wstethMarket 4/2350 (wstETH/ETH 4); meta.anchor points read off the seed, per round rule: N-2 0/107, N-1 0/107, N 0/107, N-logIndexFilter 0/107 (the seeds equal the chain's last round before the window at the grid's decimals, oct10-crosscheck.json).
+- **What tier = raw settled that tier = committed could not:**
+  - all 691/691 committed-tier literal misses (1,296/1,296 mismatched fields on 695 rows) pass: they were input rounding, not mechanism. The raw inputs lie inside the committed rounding box on 2,350/2,350 rows; the committed cause label names an input that alone breaks the match on 1,204/1,296 fields (the rest: rounding_hf_6dp → usd 81, rounding_hf_6dp → combined 11).
+  - the categorical flips of the committed rebuild do not occur: categorical fields equal on 2,350/2,350 rows (committed tier: 2,346/2,350), and census_compat includes 1,751 rows, as evidence.json does (the committed rebuild: 1,749).
+  - 146/146 values the committed tier could not reproduce now equal both the published and the re-run value: the round-log anchor residuals (N−1 rule: median |residual| 0.8147%, p90 3.2254%), the wstETH market-feed sensitivity (priced $54,263,951.31, 3 movers; 4 of its rows price the STETH/ETH leg from the seed, as the census does), the Aave-anchored sensitivity (priced $17,489,009.25); in all, 259/259 recomputed meta totals and sensitivity scalars equal the published ones.
+  - every published per-row number is the census's own rounding of the unrounded value (49,350/49,350 field-rows), so the 5 dp liqLine and ltv0 are rounding, not a different computation; evidence.json sums cent-rounded rows: the unrounded headline membraneClosedUsd is $54,161,184.994868 against the published $54,161,185.13 (rounding, not a mismatch).
+
+### Mechanism correction (spec engine, E = 0, deploy fees, no_delay above a 90% line else delayed 4%; the sale clears at the oracle value with no slippage, census parity, so the spec rows are bound_best)
+
+- **Committed inputs (the EV-1 replays and positions, `E1_REPLAY_INPUT_TIER`; the tier = committed spec rows):** on the 1,749 rows census_compat includes on the rebuilt inputs (evidence.json itself includes 1,751; 2 rows flip the excluded flag on input rounding, logged in gate 1) the census closes $54,161,136.76; the spec mechanism closes $28,643,122.91 (Δ −$25,518,013.85). 266 rows change their closed amount.
+- **Raw inputs (the tier = raw spec rows in hypotheses):** on the 1,751 included rows the census closes $54,161,184.99; the spec mechanism closes $28,643,162.85 (Δ −$25,518,022.15). 268 rows change their closed amount, 1,231 move their first sale, 70 sell under one mechanism only.
+- E1 M is each account's census line (LT = hf·D/C), so an E1 census cell mixes members with different M (m_used = n/a, spec §7.1).
 - **Monotone-check lock (OQ-12):** 22 included rows never sell under the spec mechanism; the census sold $26.44M on them.
-- **Morpho USD loops on Oct 10 (data/chain/e1, MQ-7):** 32 USDe-family markets with ≥ 1,000 borrowed at 23,549,570 (10 priced by a market-price oracle); 1 had a liquidation in EV-1 (sUSDe/USDT: 2 logs, $200.0K repaid, $0 bad debt).
+
+### The owner's raw pull against the E1 chain pull (calibration/oct10Crosscheck.ts; MANIFEST `validations.oct10_crosscheck`, `data/calibration/oct10-crosscheck.json`)
+
+- **Aave LiquidationCalls (mainnet, key tx_hash and log_index):** 902/902 chain rows matched, 0 owner-only, 0 chain-only. Raw amounts, wallets (hashed with the chain pull's dev salt), assets, blocks and the USD totals are exact on every matched row. The owner's pre-position reads net the same user's earlier liquidations in the same block: pre_debt_raw 865/902 (+37 owner nets earlier same block repaid debt), pre_collateral_raw 866/902 (+36 owner nets earlier same block seized collateral); the owner's intra_block_seq counts per (block, user, debt asset) on 3,111/3,111 rows, the chain's per (block, user); health_factor 852/902 (+50 float formatting of the same wad). Matched is not equal: 808/902 rows are equal in every field, 94 differ only by these rules. arbitrum 938, base 470, optimism 801 rows (2,209) have no chain counterpart (the E1 pull is mainnet only).
+- **Morpho Liquidates (mainnet):** 247/247 chain rows matched, 247/247 equal in every field; 21 owner-only rows lie outside the chain pull's blocks 23,549,570…23,552,570 (the owner's mainnet rows span 23,546,538…23,557,068); 0 chain-only. base 618 rows have no chain counterpart.
+- **Chainlink rounds:** 343/343 rounds matched on (aggregator, round); round_id = phase << 64 | aggregator round on 343/343; the owner's feed labels name the aggregators BTC/USD = "BTC / USD", ETH/USD = "ETH / USD", wstETH/ETH = "STETH / ETH"; answer (raw int) 343/343, answer_float 340/343 (+3 float formatting of the same answer) (340/343 rounds equal in every field). The census seeds equal the chain's last round before the window at the grid's decimals for 3/3 feeds.
+- **Unexplained differences: 0.** Every other difference is a named rule checked on each row.
+
+### Morpho USD loops (the owner's `morpho_liquidations.csv`, `data/chain/e1`; spec §8.1 (c), MQ-7)
+
+- **Screen:** 886 Liquidate rows (mainnet 268, base 618), mainnet 247, base 581 inside EV-1 (mainnet by block; Base, which the E1 chain pull does not cover, by the same clock times). USD loops in EV-1 (USD-yielding collateral against a USD debt asset: the spec §11 step 3 lists, plus labeled tokens beyond them, MQ-11): 1 × sAMM-USDC/cUSDO/USDC LLTV 0.86 on base (beyond the lists); 2 × sUSDe/USDT LLTV 0.915 on mainnet (spec list); outside EV-1, not selected: sUSDf/USDf on mainnet at block 23,546,538. The other 882 rows are not USD loops (the collateral is not USD-yielding or the debt is not a USD asset).
+- **MQ-7 (answered from data/chain/e1):** 10 of the 32 USDe-family Morpho markets on mainnet priced their collateral with a market-price oracle on Oct 10 2025 (PT-pUSDe-16OCT2025/USDC 0.915, PT-sUSDE-27NOV2025/USDC 0.915, PT-pUSDe-16OCT2025/USDC 0.86, sUSDe/USDT 0.915, PT-USDe-27NOV2025/USDC 0.915, PT-pUSDe-16OCT2025/USDe 0.915, PT-sUSDE-27NOV2025/USDT 0.915, PT-sUSDE-27NOV2025/USDe 0.915, PT-sUSDE-27NOV2025/USDtb 0.915, PT-tUSDe-25SEP2025/USDC 0.915); only sUSDe/USDT 0.915 had liquidations in EV-1: 2 Liquidate logs, $199,951.21 repaid, 171515.24 collateral units seized, $0.00 bad debt, $5,232.18 liquidation-incentive cost at the oracle (loan units at $1). The 22 fixed-or-fundamental-priced markets had 0. The CSV's 247/247 mainnet EV-1 rows equal the chain's Liquidate logs (raw amounts, shares, LLTV and the borrower hash), 0 chain-only.
+- **Incumbent, observed (Morpho Blue, bound none):**
+  - sUSDe/USDT LLTV 0.915 on mainnet, $199.8K debt, LTV 0.9119 at the EV-1 start (block 23,549,570; position read on chain, unchanged until its liquidation): 1 Liquidate at 2025-10-10 22:01:35Z, $199.8K repaid, $5229 liquidation-incentive cost (27.1% of the position's $19.3K equity), $0 bad debt; liquidatable and liquidated in the same block (the oracle's price() at every block of EV-1).
+  - sUSDe/USDT LLTV 0.915 on mainnet, $126 debt, LTV 0.9118 at the EV-1 start (block 23,549,570; position read on chain, unchanged until its liquidation), below the $1,000 looper floor: 1 Liquidate at 2025-10-11 03:17:23Z, $126 repaid, $3 liquidation-incentive cost (27.0% of the position's $12 equity), $0 bad debt; liquidatable from 22:01:35Z (the oracle's price() at every block of EV-1), 5.3 h before it was taken.
+  - sAMM-USDC/cUSDO/USDC LLTV 0.86 on base, $176 debt, LTV 0.8600 at its liquidation (the debt the liquidation saw, after Morpho accrued interest inside it, at the price Morpho's LIF implies; no Base pull), below the $1,000 looper floor: 1 Liquidate at 2025-10-11 05:24:41Z, $176 repaid, $8 liquidation-incentive cost (26.9% of the position's $29 equity), $0 bad debt; no oracle path on this chain (no Base pull).
+
+**Membrane counterparts of the sUSDe/USDT looper** (master `32056e97`, baseline, MR-CODE, TM-unbound; E = 0: no recall, so this tests the liquidation path alone; the sale clears at the oracle value with no slippage, so a selling row is bound_best; one-block keeper latency, 12 s, on the market oracle's price() at every block of EV-1, so the breach is the first block with L > M and the call the next block, spec §4.1). Each posts the looper's $19.3K equity as collateral (spec §11 step 3), so it is about 11.4× smaller than the loop: compare fees and the slice sold as shares of that equity, not with the loop's dollars. X is collateral sold, in dollars. The last column is a diagnostic, not a row: a delayed-class run still armed when EV-1 ends (2025-10-11 06:03:35Z, block 23,552,570), re-run on the market oracle's observed price() at every block past the pull (E1M_BLOCK_READS, through block 23,552,870).
+
+| class | M | ltv_map | start LTV | debt | breach | sale | X sold | fees | landing LTV | expiry past the pull (diagnostic) |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| no_delay | 0.88 | same_ltv | infeasible (L > M) | n/a | n/a | no sale | n/a | n/a | n/a | — |
+| no_delay | 0.88 | same_buffer | 0.8769 | $16.9K | 22:04:23Z | 22:04:35Z | $4029 | $67 | 0.8538 | — |
+| no_delay | 0.96 | same_ltv | 0.9119 | $17.6K | never | no sale | $0 | $0 | n/a | — |
+| no_delay | 0.96 | same_buffer | 0.9569 | $18.5K | 22:04:23Z | 22:04:35Z | $8746 | $125 | 0.9412 | — |
+| delayed_w04 | 0.86 | same_ltv | infeasible (L > M) | n/a | n/a | no sale | n/a | n/a | n/a | — |
+| delayed_w04 | 0.86 | same_buffer | 0.8569 | $16.5K | 22:04:23Z | armed, open at the EV-1 end | $0 | $0 | n/a | 2025-10-11 06:04:47Z: $3439 sold, $54 fees |
+| delayed_w04 | 0.9 | same_ltv | infeasible (L > M) | n/a | n/a | no sale | n/a | n/a | n/a | — |
+| delayed_w04 | 0.9 | same_buffer | 0.8969 | $17.3K | 22:04:23Z | armed, open at the EV-1 end | $0 | $0 | n/a | 2025-10-11 06:04:47Z: $4522 sold, $65 fees |
+| delayed_w95 | 0.4 | same_ltv | infeasible (L > M) | n/a | n/a | no sale | n/a | n/a | n/a | — |
+| delayed_w95 | 0.4 | same_buffer | 0.3969 | $7659 | 22:49:47Z | armed, open at the EV-1 end | $0 | $0 | n/a | no sale on the reads past the pull |
+| no_delay (E1 line) | 0.915 | same_ltv | 0.9119 | $17.6K | 22:04:23Z | 22:04:35Z | $5285 | $82 | 0.8903 | — |
+
+- **sUSDe/USDT on mainnet ($126 debt, below the looper floor, not scored):** 5 of 7 feasible counterparts call, 3 sell (X $33.48 in all, fees $0.33); 4 are infeasible (L > M).
+
+- **sAMM-USDC/cUSDO/USDC on base ($176 debt):** no Membrane counterpart (no oracle path: Base is not in the E1 chain pull (mainnet only)).
+
+- **Not built:** E1 Morpho SALR, calm gap and holding days (null); a membrane_core sUSDe oracle path (the counterparts run on the market oracle); recall (E = 0); Base counterparts (no Base pull).
+
+### Aave on chain and the cross-asset rows
+
 - **Aave EV-1 liquidations on chain:** 799 LiquidationCalls, $117.35M repaid at AaveOracle N−1 prices; 3 with USD-yielding collateral ($39.9K).
-- **Cross-asset rows** (volatile collateral) are labeled rung 5 (8-Hour Carry segment) and kept out of looper scoring. E1 looper cells stay `incomplete`: no E1 SALR or calm history is built.
+- **Cross-asset rows** (volatile collateral) are labeled rung 5 (8-Hour Carry segment) and kept out of looper scoring. E1 looper cells stay `incomplete` (no E1 SALR or calm history is built), or `miss` where every member is infeasible at the cell's M.
 
 ## What is proxied (every remaining proxy and named assumption)
 
-Replay rows by proxy: none 604117, bound_worst 324850, bound_best 61230; by bound: none 773040, worst 108653, best 108504. A replay's proxy is the highest among its inputs (spec §7.1): the oracle path, the venue liquidity it read (when it called), a venue value past the pull end (bound_best when held on the best side, bound_worst when zero on the worst side), the sale model (when the run read it: the AMM-only PT sale is bound_worst, the SY leg bound_best at NAV and bound_worst on Curve), and the carry bridge rule (bound_worst, on every row with bridge_required_usd). 4529 engine runs have inputs on both sides (label proxy_sides_mixed); the spec has no rule for them, so they take the highest (spec-change request).
+Replay rows by proxy: none 604136, bound_worst 324850, bound_best 61236; by bound: none 773065, worst 108653, best 108504. A replay's proxy is the highest among its inputs (spec §7.1): the oracle path, the venue liquidity it read (when it called), a venue value past the pull end (bound_best when held on the best side, bound_worst when zero on the worst side), the sale model (when the run read it: the AMM-only PT sale is bound_worst, the SY leg bound_best at NAV and bound_worst on Curve), and the carry bridge rule (bound_worst, on every row with bridge_required_usd). 4529 engine runs have inputs on both sides (label proxy_sides_mixed): spec §7.1 keeps proxy = bound_worst (the highest), but such a row bounds the outcome on neither side: never quote it as a best or a worst case.
 
 | proxy | side | value | applies to |
 | --- | --- | --- | --- |
@@ -293,12 +379,22 @@ Replay rows by proxy: none 604117, bound_worst 324850, bound_best 61230; by boun
 | e3_rate_drift | label | MR-DESIGN debt accrual is not in the engine: largest LTV drift over… | EV-3 MR-DESIGN rows |
 | e3_end_rule | label | EV-3 end = 25,061,022, the 1 h excursion fallback (tier rule_fallba… | every EV-3 row (SALR window) |
 | e3_venue_substitution | label | USDT borrowers' counterparts deposit into the USDC venues (B3: no U… | EV-3 USDT-debt clusters |
-| e1_minute_grid_residual | label | median |residual| 0.8147% of price (proxy_err_usd = that × collateral) | EV-1 spec replays |
-| e1_keeper_latency | label | 12 s first / 12 s expiry, quantized to the 60 s grid | EV-1 spec replays |
-| e1_sale_discount | bound_best | 0: the sale clears at the oracle value, no slippage (census parity) | EV-1 spec replays that sell (proxy bound_best) |
-| e1_m_used | label | M = the census line inverted from Aave's health factor per account … | every EV-1 row |
-| e1_recall | label | E = 0 (no deployedTo venue) | every EV-1 replay |
-| e1_census_commit | label | 28c674d10b80f9e3350782fa013a44890a7184e1 | every EV-1 row |
+| e1_minute_grid_residual | label | median |residual| 0.8147% of price (proxy_err_usd = that × collateral) | EV-1 census spec replays |
+| e1_keeper_latency | label | 12 s first / 12 s expiry, quantized to the 60 s grid on census rows | EV-1 census spec replays and the EV-1 Morpho Membrane replays (e1morpho.ts) (on the market oracle's price() at every block, so exact to the block: breach_to_sale_s = k_first) |
+| e1_sale_discount | bound_best | 0: the sale clears at the oracle value, no slippage (census parity) | EV-1 census spec replays and the EV-1 Morpho Membrane replays (e1morpho.ts) that sell (proxy bound_best) |
+| e1_m_used | label | M = the census line inverted from Aave's health factor per account … | every EV-1 census row |
+| e1_recall | label | E = 0 (no deployedTo venue) | every EV-1 census replay and the EV-1 Morpho Membrane replays (e1morpho.ts) |
+| e1_census_commit | label | 28c674d10b80f9e3350782fa013a44890a7184e1 | every EV-1 census row |
+| e1_replay_input_tier | label | committed: the EV-1 census replays and positions are built on the e… | every EV-1 census replay and position |
+| e1m_source | label | inputs/oct10/morpho_liquidations.csv sha256 8e5b0bc20625… (owner de… | every EV-1 Morpho row |
+| e1m_usd_loop_screen | label | USD-yielding collateral (spec §11 step 3 list, clusters.ts, PT-*) a… | EV-1 Morpho row selection (label e1m_usd_yielding_beyond_lists on rows beyond the lists) |
+| e1m_start_position | label | Morpho position() at block 23549570 equals the CSV pre-liquidation … | EV-1 Morpho mainnet positions and counterparts |
+| e1m_debt_basis | label | stored_market_totals_at_start_block: debt = toAssetsUp(borrowShares… | EV-1 Morpho positions.ltv / size_usd and counterparts |
+| e1m_oracle_path | label | market oracle price() at every block of EV-1 (3,001 blocks, 17 pric… | EV-1 Morpho replays (incumbent t_breach_ts, Membrane runs); the after-pull diagnostic on the same reads past the pull |
+| e1m_loan_usd | label | LOAN_ASSET_USD = 1 for USDC, USDT (the oracle quotes collateral in … | every EV-1 Morpho USD value |
+| e1m_class_points | label | MQ-5 points (no_delay 0.88 / 0.96, delayed_w04 0.86 / 0.90, delayed… | EV-1 Morpho Membrane replays |
+| e1m_base_rows | label | base_rows_in_ev1_by_timestamp; Base is not in the E1 chain pull: po… | EV-1 Morpho Base rows (positions.ltv / size_usd, the incumbent row) |
+| gate1_raw_inputs | label | the owner's raw pull, inputs/oct10/aave_liquidations_enriched.csv (… | gate 1 tier = raw hypotheses rows (MANIFEST validations.gate1_raw) |
 | provenance_slot_estimated | label | provenance:slot_estimated | events: EV-2.start_block:estimated, EV-2.end_block:estimated, EV-3.end_block:rule_fallback, EV-3.end_ts:rule_fallback; EV-4s tick blocks |
 | salr_nav_pt | label | PT NAV mark = the market oracle (EV-4: observed price(); EV-4s: the… | every E4 salr_bps |
 | rate_scenario_in_salr_only | label | the engine holds debt flat inside an event; rate scenarios enter sa… | every Membrane replay |
@@ -310,13 +406,14 @@ Replay rows by proxy: none 604117, bound_worst 324850, bound_best 61230; by boun
 ## What is still missing
 
 - **EV-2:** not pulled (vault and market ids per chain, MQ-7).
+- **Owner rows off mainnet:** 2,209 Aave rows (Arbitrum, Optimism, Base) and 618 Morpho Base rows of the owner's files have no chain counterpart (the E1 pull is mainnet only), and 21 owner-only Morpho mainnet rows lie outside the chain pull's blocks: they rest on the owner's pull alone. The E1 census replays stay on the committed inputs (`E1_REPLAY_INPUT_TIER`); the raw inputs carry gate 1 and the mechanism correction in hypotheses.
+- **E1 Morpho:** 5 delayed-class counterpart runs are still armed when EV-1 ends and are written open (their expiry past the pull is a MANIFEST diagnostic, not a row; spec-change request for a rule); no Base counterpart (no Base pull); no membrane_core sUSDe path; no recall (E = 0); no E1 SALR, calm gap or holding days, so E1 looper cells stay `incomplete`.
 - **E3 holding days:** no closed-position history before the start block; Material on E3 is decided only where ΔSALR and the calm gap share a sign.
 - **E3 Membrane oracle:** the USDe leg is the deepest Curve pool's mid sampled every 25 blocks (3,600 s TWAP); Uniswap and FRAX / crvUSD-quoted pools are not compared; USDT / DAI underlyings are held at $1; the P0 oracle's halt or unsafe states are not modeled (spec §8.2: always safe, bound_best).
 - **Vault walk after t0 + 600 (E4):** not pulled; written as a pair (held = best, zero = worst). Vault V2 adapters (82% of the USDC market's supply) are Membrane-reachable 0 (B2) and modeled as detection only.
 - **Synthetic vault state per call:** venue_state holds the CuratorVault / DV start split at a reference Σ; the state after each keeper call is per replay and not written.
 - **Calm windows:** 30 days, not 90 (E4: the markets are 71–77 days old; E3: the pull took 30).
 - **Owner sign-off:** no one-sentence story is signed, so no cell can pass.
-- **E1 `tier = raw`:** the chain pull rebuilds the 593 mainnet census rows; the L2 rows still need L2 archive endpoints or the owner's raw pull (OQ-14).
 - **Pendle limit orders, reUSD redemption, Curve swap replay:** the PT sale is AMM only; the SY leg is at NAV (best side) or sold on the Curve reUSD/USDC pool (worst side), never redeemed; Curve TokenExchange logs were not pulled.
 
 ## Detail tables

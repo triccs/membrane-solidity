@@ -2,9 +2,9 @@
 // gate 1', §8.1 provenance, §7.1 gate 1 `hypotheses` rows, §7.2 loader contract).
 //
 // Target: membrane-app evm-migration @ 28c674d1, public/data/oct10-2025/evidence.json (2,350 cohort rows, Aave only).
-// Inputs: evidence.json row fields + prices-1m.json, nothing else (the raw pull is not committed, OQ-14), so every
-// row here is `tier = committed`. A `tier = raw` re-run (1e-9 relative) needs aave_liquidations_enriched.csv and
-// chainlink_rounds.csv from the owner and is not attempted.
+// Inputs: evidence.json row fields + prices-1m.json, nothing else, so every row here is `tier = committed`. The
+// `tier = raw` re-run (1e-9 relative) on the owner's raw pull (inputs/oct10: aave_liquidations_enriched.csv,
+// chainlink_rounds.csv) is gate1Raw.ts.
 //
 // What is reconstructible from the committed files, per walk input (build-evidence.ts:677-690):
 //   t0Index, t0Ts, collSymbol, debtSymbol ............ exact (published as is)
@@ -20,9 +20,11 @@
 //   wstethMarketFeed sensitivity ..................... NOT reconstructible (block-level STETH/ETH rounds)
 //   meta.anchor residuals ............................ NOT reconstructible (round log)
 //
-// Comparison rule (spec §8.2): outcome, closedAtIndex, breaches, sales, excluded exactly; membraneClosedUsd and
-// membraneOneRepayUsd within ±0.005 USD of the published value. A mismatch is never fixed by tuning: each one is
-// classified by re-running the row at the corners of its committed-input rounding box (censusCompat.perturbWalk).
+// Comparison rule (spec §8.2 at tier = committed): outcome, closedAtIndex, breaches, sales, excluded exactly;
+// membraneClosedUsd and membraneOneRepayUsd within ±0.005 USD of the published value for some input inside the row's
+// committed-input rounding box (the rounding envelope: the verdict); the literal ±0.005 verdict is reported beside it.
+// A mismatch is never fixed by tuning: each one is classified by re-running the row at the corners of its
+// committed-input rounding box (censusCompat.perturbWalk).
 
 import { writeFileSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
@@ -30,6 +32,7 @@ import { fileURLToPath } from 'node:url';
 import type { CureWalkInput } from './vendor/curePath.ts';
 import { membraneRepayValue } from './vendor/membrane.ts';
 import type { HypothesisRow, HypothesisTier } from '../schema.ts';
+import { resolveSalt, walletHash } from '../sources/util.ts';
 import {
   CENSUS_DEBT_MIN_USD,
   CENSUS_GAP,
@@ -75,16 +78,27 @@ export type Gate1Secondary = (typeof GATE1_SECONDARY)[number];
 
 /** Spec §8.2: '±0.005 USD of the published values with committed files only (tier = committed)'. */
 export const COMMITTED_USD_TOL = 0.005;
-/** Spec §8.2: '1e-9 relative against an unrounded re-run on the raw pull (tier = raw)'. Not runnable here. */
+/** Spec §8.2: '1e-9 relative against an unrounded re-run on the raw pull (tier = raw)'. gate1Raw.ts runs that tier. */
 export const RAW_REL_TOL = 1e-9;
 /**
  * Version of the Gate1Report shape written to data/calibration/gate1-report.json. Bump it whenever a field is added or
  * a computed text changes, so a committed report from an older shape is recognized as stale, not compared field by
  * field. 2: rounding-envelope verdict (rows.verdictEnvelopePass, rowsIncluded.verdict*, verdicts), tier constant.
+ * 3: the envelope rule is the spec's committed-tier verdict (spec §7.1 / §8.2 as amended); conclusion texts say so and
+ * point at tier = raw (gate1-raw-summary.md).
+ * 4: row keys in the report are `<chain>:<salted wallet hash>` (walletKeys), never a clear address (spec §7.1).
  */
-export const GATE1_REPORT_VERSION = 2;
+export const GATE1_REPORT_VERSION = 4;
 /** The tier every row of this run has: only the committed files are available (OQ-14), spec §7.1 / §8.2. */
 export const GATE1_TIER: HypothesisTier = 'committed';
+/** Row keys in gate1-report.json / gate1-summary.md: the chain and the salted wallet hash (util.ts walletHash). */
+export const GATE1_REPORT_KEY_RULE = 'chain:sha256(salt:address)' as const;
+
+/** The report key of a census row (GATE1_REPORT_KEY_RULE): no clear address leaves a calibration report. */
+export function reportKey(chain: string, user: string, salt: string): string {
+  return `${chain}:${walletHash(user, salt)}`;
+}
+
 /** How many mismatches the report lists in full (task contract: 'the first 20 mismatches with reasons'). */
 export const REPORT_FIRST_MISMATCHES = 20;
 
@@ -857,6 +871,8 @@ export interface Gate1Mismatch {
 
 export interface Gate1Report {
   reportVersion: number;
+  /** How the report keys rows: `<chain>:<sha256(salt:address)>` with the build's salt source (spec §7.1 privacy rule). */
+  walletKeys: { rule: typeof GATE1_REPORT_KEY_RULE; salt: 'env' | 'dev' };
   gate: 'gate1';
   mechanism: 'census_compat';
   tier: HypothesisTier;
@@ -909,6 +925,8 @@ export interface Gate1Result {
 
 export interface Gate1Options {
   files?: CensusFiles;
+  /** Environment for the wallet-hash salt of the report's row keys (RCD_SALT; default process.env, else the dev salt). */
+  env?: Record<string, string | undefined>;
   /** Write gate1-report.json and gate1-summary.md to outDir. Default false. */
   write?: boolean;
   outDir?: string;
@@ -951,6 +969,7 @@ function tally(rows: Gate1Row[]): Record<Gate1Field, FieldTally> {
 /** Run gate 1 (tier = committed) over every evidence.json row. */
 export function runGate1(opts: Gate1Options = {}): Gate1Result {
   const files = opts.files ?? loadCensus();
+  const { salt, source: saltSource } = resolveSalt(opts.env ?? process.env);
   const cohort = opts.filter ? files.evidence.cohort.filter(opts.filter) : files.evidence.cohort;
   const rows: Gate1Row[] = [];
   const inputs: CensusRowInput[] = [];
@@ -982,7 +1001,7 @@ export function runGate1(opts: Gate1Options = {}): Gate1Result {
       return { field: f, published: c.published, ours: c.ours, ...(c.diff !== undefined ? { diff: +c.diff.toFixed(6) } : {}), cause, bucket: CAUSE_BUCKET[cause] };
     });
     return {
-      key: r.key, includedPublished: r.includedPublished, debtUsd: r.debtUsd, fields, line: r.line, missing: r.missing,
+      key: reportKey(r.chain, r.user, salt), includedPublished: r.includedPublished, debtUsd: r.debtUsd, fields, line: r.line, missing: r.missing,
       reason: reasonText(fields, r.line, r.missing),
     };
   };
@@ -1013,6 +1032,7 @@ export function runGate1(opts: Gate1Options = {}): Gate1Result {
   const reproduced = totals.filter((t) => t.status !== 'not_reproducible');
   const report: Gate1Report = {
     reportVersion: GATE1_REPORT_VERSION,
+    walletKeys: { rule: GATE1_REPORT_KEY_RULE, salt: saltSource },
     gate: 'gate1',
     mechanism: 'census_compat',
     tier: GATE1_TIER,
@@ -1105,15 +1125,15 @@ function conclude(r: Gate1Report): string[] {
   const d = r.determined;
   out.push(`Where the committed inputs determine the output (no change inside the row's rounding box): categorical fields match on ${d.categoricalMatch}/${d.categoricalRows} rows, membraneClosedUsd on ${d.closedMatch}/${d.closedRows}, membraneOneRepayUsd on ${d.oneRepayMatch}/${d.oneRepayRows} (within ±${COMMITTED_USD_TOL} + the ≤ ${DETERMINED_USD_WIDTH} envelope).`);
   out.push(`Categorical fields (outcome, closedAtIndex, breaches, sales, excluded) match on ${r.rows.total - r.lineComparison.hfCategoricalMismatchRows}/${r.rows.total} rows (${r.rowsIncluded.categoricalAllMatch}/${r.rowsIncluded.total} of the census-included rows); the ${r.rows.loggedFlips} flips are rounding-caused and logged, not failed.`);
-  out.push(`USD fields within ±${COMMITTED_USD_TOL}: ${r.rowsIncluded.usdAllMatch}/${r.rowsIncluded.total} included rows. The ±0.005 committed tolerance (spec §8.2) assumes only OUTPUTS are rounded; the INPUTS are too (healthFactor 6 dp moves B by ~4e-7, i.e. ~2e-6 x collateral in repay), so a cent match is unattainable from committed files on most rows above ~$2.5k collateral. Tier = raw (OQ-14) is the only cent-level certification.`);
+  out.push(`USD fields within ±${COMMITTED_USD_TOL}: ${r.rowsIncluded.usdAllMatch}/${r.rowsIncluded.total} included rows. The ±0.005 committed tolerance (spec §8.2) assumes only OUTPUTS are rounded; the INPUTS are too (healthFactor 6 dp moves B by ~4e-7, i.e. ~2e-6 x collateral in repay), so a cent match is unattainable from committed files on most rows above ~$2.5k collateral. Tier = raw (the owner's raw pull, inputs/oct10) is the only cent-level certification: gate1-raw-summary.md.`);
   if (r.inversion.rows > 0) {
     out.push(`Independent cent-scale check of the walk: with B recovered from the published one-repay, membraneClosedUsd of later sales matches within 1 cent on ${r.inversion.closedWithin1Cent}/${r.inversion.rows} rows and inside the propagated rounding envelope on ${r.inversion.closedWithinEnvelope}/${r.inversion.rows} (max |diff| $${r.inversion.maxAbsDiffUsd}); categorical fields match on ${r.inversion.categoricalMatch}/${r.inversion.rows}.`);
   }
   const e = r.totals.explainedBy;
-  out.push(`Meta totals and sensitivity scalars: ${r.totals.checks.length - r.totals.notReproducible} recomputed, ${e.exact ?? 0} within tolerance, ${e.rounding ?? 0} inside the summed rounding envelope, ${(e.flips ?? 0) + (e.rounding_and_flips ?? 0)} explained by the logged rounding flips (with or without envelope), ${e.unexplained ?? 0} unexplained; ${r.totals.partial} partial (inputs heuristic or bounded), ${r.totals.notReproducible} not reproducible (wstETH market-feed sensitivity needs the round log).`);
+  out.push(`Meta totals and sensitivity scalars: ${r.totals.checks.length - r.totals.notReproducible} recomputed, ${e.exact ?? 0} within tolerance, ${e.rounding ?? 0} inside the summed rounding envelope, ${(e.flips ?? 0) + (e.rounding_and_flips ?? 0)} explained by the logged rounding flips (with or without envelope), ${e.unexplained ?? 0} unexplained; ${r.totals.partial} partial (inputs heuristic or bounded), ${r.totals.notReproducible} not reproducible from committed files (wstETH market-feed sensitivity needs the round log; tier = raw reproduces it).`);
   const v = r.verdicts;
-  out.push(`Spec-literal verdict (±${COMMITTED_USD_TOL} USD): ${v.literal.rowsPass}/${v.literal.rows} rows pass (${r.rows.loggedFlips} by a logged rounding flip; ${r.rowsIncluded.verdictPass}/${r.rowsIncluded.total} census-included rows), ${v.literal.totalsUnmatched} reproducible totals outside tolerance: gate 1 at tier = ${r.tier} ${v.literal.gate === 'pass' ? 'PASSES' : 'does NOT pass'} on the literal rule.`);
-  out.push(`Rounding-envelope verdict (each row's committed-input rounding box, ±${COMMITTED_USD_TOL} around it): ${v.envelope.rowsPass}/${v.envelope.rows} rows pass (${r.rowsIncluded.verdictEnvelopePass}/${r.rowsIncluded.total} census-included rows), ${v.envelope.totalsUnexplained} totals unexplained by rounding: gate 1 ${v.envelope.gate === 'pass' ? 'PASSES' : 'does NOT pass'} on the envelope rule. The spec's verdict is the literal one; the envelope verdict says whether any miss is more than lost digits.`);
+  out.push(`Literal verdict (±${COMMITTED_USD_TOL} USD of the published value, reported beside the envelope verdict): ${v.literal.rowsPass}/${v.literal.rows} rows pass (${r.rows.loggedFlips} by a logged rounding flip; ${r.rowsIncluded.verdictPass}/${r.rowsIncluded.total} census-included rows), ${v.literal.totalsUnmatched} reproducible totals outside tolerance: gate 1 at tier = ${r.tier} ${v.literal.gate === 'pass' ? 'PASSES' : 'does NOT pass'} on the literal rule.`);
+  out.push(`Rounding-envelope verdict (each row's committed-input rounding box, ±${COMMITTED_USD_TOL} around it): ${v.envelope.rowsPass}/${v.envelope.rows} rows pass (${r.rowsIncluded.verdictEnvelopePass}/${r.rowsIncluded.total} census-included rows), ${v.envelope.totalsUnexplained} totals unexplained by rounding: gate 1 at tier = ${r.tier} ${v.envelope.gate === 'pass' ? 'PASSES' : 'does NOT pass'}. This is the spec's gate 1 rule at tier = committed (§8.2) and the census_compat hypotheses verdict (§7.1); each row's result also records its literal verdict.`);
   out.push(`liqLine (5 dp) as the line would flip categorical fields on ${r.lineComparison.liqLine5dpCategoricalMismatchRows} rows vs ${r.lineComparison.hfCategoricalMismatchRows} with the hf-derived line: the 5 dp LTV rounding is the dominant committed-file loss, and healthFactor x snapshot USD recovers it.`);
   return out;
 }
@@ -1140,12 +1160,12 @@ export function renderGate1Markdown(rep: Gate1Report): string {
     L.push(`| ${f} | ${a.matched} | ${a.mismatched} | ${i.matched} | ${i.mismatched} | ${causes} |`);
   }
   L.push('');
-  L.push(`Rows: ${rep.rows.total} (${rep.rows.includedPublished} included by the census). Strict pass ${rep.rows.strictPass}; spec-literal verdict pass ${rep.rows.verdictPass}; rounding-envelope verdict pass ${rep.rows.verdictEnvelopePass}; explained by committed rounding ${rep.rows.explained}; logic difference ${rep.rows.logicDifference}.`);
+  L.push(`Rows: ${rep.rows.total} (${rep.rows.includedPublished} included by the census). Strict pass ${rep.rows.strictPass}; rounding-envelope verdict (the spec rule) pass ${rep.rows.verdictEnvelopePass}; literal verdict pass ${rep.rows.verdictPass}; explained by committed rounding ${rep.rows.explained}; logic difference ${rep.rows.logicDifference}.`);
   L.push('');
   L.push('| Verdict rule | Rows pass | Totals not matched / unexplained | Gate 1 |');
   L.push('| --- | ---: | ---: | --- |');
-  L.push(`| literal ±${COMMITTED_USD_TOL} (spec §8.2) | ${rep.verdicts.literal.rowsPass}/${rep.verdicts.literal.rows} | ${rep.verdicts.literal.totalsUnmatched} | ${rep.verdicts.literal.gate} |`);
-  L.push(`| rounding envelope | ${rep.verdicts.envelope.rowsPass}/${rep.verdicts.envelope.rows} | ${rep.verdicts.envelope.totalsUnexplained} | ${rep.verdicts.envelope.gate} |`);
+  L.push(`| rounding envelope (spec §8.2 rule at tier = committed; the hypotheses verdict) | ${rep.verdicts.envelope.rowsPass}/${rep.verdicts.envelope.rows} | ${rep.verdicts.envelope.totalsUnexplained} | ${rep.verdicts.envelope.gate} |`);
+  L.push(`| literal ±${COMMITTED_USD_TOL} of the published value (reported beside it) | ${rep.verdicts.literal.rowsPass}/${rep.verdicts.literal.rows} | ${rep.verdicts.literal.totalsUnmatched} | ${rep.verdicts.literal.gate} |`);
   L.push('');
   L.push('Secondary walk outputs (not in the verdict): ' + GATE1_SECONDARY.map((s) => `${s} ${rep.secondary[s].matched}/${rep.secondary[s].matched + rep.secondary[s].mismatched}`).join(', ') + '.');
   L.push('');
@@ -1236,8 +1256,9 @@ const defaultKey = (chain: string, user: string): string => `${chain}:${user}`;
 
 /**
  * The `change = census_compat` row of one census row (spec §7.1): rung 0, cell_key census:<key>, result = the compared
- * fields (published, ours, match, cause) plus the rounding-envelope verdict as JSON, verdict = the spec §8.2 literal
- * rule (pass | miss), tier = GATE1_TIER.
+ * fields (published, ours, match, cause) plus both verdicts as JSON, verdict = the spec §8.2 gate 1 rule at
+ * tier = committed, the rounding envelope (pass | miss; spec §7.1 "at tier = committed, the rounding envelope, with the
+ * literal ±0.005 verdict recorded in result"), tier = GATE1_TIER. Release 0.2.0 wrote the literal verdict here.
  */
 export function censusCompatHypothesisRow(r: Gate1Row, ts: number, opts: Gate1HypothesisOptions = {}): Gate1HypothesisRow {
   const key = (opts.keyOf ?? defaultKey)(r.chain, r.user);
@@ -1254,9 +1275,9 @@ export function censusCompatHypothesisRow(r: Gate1Row, ts: number, opts: Gate1Hy
     change: 'census_compat',
     cell_key: `census:${key}`,
     result: JSON.stringify({ fields, verdict_literal: r.verdict, verdict_envelope: r.verdictEnvelope }),
-    verdict: r.verdict,
+    verdict: r.verdictEnvelope,
     tier,
-    notes: `${notes}; rounding-envelope verdict ${r.verdictEnvelope}`,
+    notes: `${notes}; verdict = the rounding envelope (spec §8.2 at tier = committed); literal ±${COMMITTED_USD_TOL} verdict ${r.verdict}`,
   };
 }
 

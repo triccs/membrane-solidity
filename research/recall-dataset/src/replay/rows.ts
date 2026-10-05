@@ -1,4 +1,4 @@
-// Row helpers shared by the E4 and E1 replays (spec §7.1 `replays`, `hypotheses`).
+// Row helpers shared by the E4, E3 and E1 replays (spec §7.1 `replays`, `hypotheses`).
 //
 // cell_key: spec §7.1 defines it as "the hash of (mechanism, return_leg, …, bound)"; src/schema.ts `cellKey` builds the
 // joined tuple, and this file stores its sha256 prefix so the key is a hash, as the spec says, and short. The tuple
@@ -84,6 +84,16 @@ export const TRANSMUTER_STATE_COLUMNS: readonly (keyof TransmuterStateRow)[] = [
   'block', 'ts', 'cumulative_paired_deposited', 'cumulative_paired_swapped_in', 'transmuter_cdt', 'senior_refill_escrow',
   'usage_fee', 'util_fee', 'scenario',
 ];
+
+/**
+ * The MANIFEST `verdict_counts` key of a hypotheses row: `<prefix>:<change>` for clean-story rows (prefix = the hyp_id's
+ * first segment: e4, e3, e1) and `gate1:<tier>:<change>` for gate 1 rows, so the committed and raw tiers are counted
+ * apart (spec §7.1: each tier writes its own two rows per census row).
+ */
+export function verdictCountKey(h: Pick<HypothesisRow, 'hyp_id' | 'change' | 'tier'>): string {
+  const prefix = h.hyp_id.split(':')[0]!;
+  return prefix === 'gate1' ? `gate1:${h.tier}:${h.change}` : `${prefix}:${h.change}`;
+}
 
 /** A proxy register entry (MANIFEST.json `proxies`): every assumption an output rests on, where it applies, and its side. */
 export interface ProxyEntry {

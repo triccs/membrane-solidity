@@ -1,11 +1,15 @@
 # Recall Coverage Dataset — Research Data Spec
 
-**Date:** 2026-10-03 (draft, @Trey) · completed 2026-10-04 · **Repo basis:** `membrane-solidity` master `32056e97`
+**Date:** 2026-10-03 (draft, @Trey) · completed 2026-10-04 · chain facts of dataset release 0.2.0 and the gate 1
+`tier = raw` run folded in 2026-10-04 · **Repo basis:** `membrane-solidity` master `32056e97`
 **Status:** 🔴 **NOT RATIFIED** — data and research spec only. No contract, test or deploy script changes.
 Every Membrane-mechanism claim cites `file:line` at `32056e97`. Line numbers in `Cdp.sol`,
 `LiquidationEngine.sol`, `CuratorVault.sol` and `Transmuter.sol` drift; the function name is the stable anchor.
 **The calibration target is membrane-app's oct10 census (TypeScript, branch `evm-migration`). The draft's
-"backtest v5" code was not found, and the raw E1 pull is on the owner's machine** — see §8.1 and OQ-14.
+"backtest v5" code was not found. The owner's raw E1 pull is committed at `research/recall-dataset/inputs/oct10/`**
+— see §8.1 and OQ-14. Chain facts cite the block-pinned tables of release 0.2.0 as
+`research/recall-dataset/data/chain/<event>/<table>` (pulled 2026-10-04; each table's sha256, block range and
+endpoints are in that event's `provenance.json`).
 
 ---
 
@@ -13,7 +17,12 @@ Every Membrane-mechanism claim cites `file:line` at `32056e97`. Line numbers in 
 
 Grounding the Oct 3 draft in the contracts and the owner's rulings changed the facts below. Items 1–6 change
 the draft's thesis. Items 7–12 change what an article or a curation input can claim. The owner's answers of
-2026-10-04 are folded in (Appendix A, rows A39–A46). Appendix B lists repo defects found on the way.
+2026-10-04 are folded in (Appendix A, rows A39–A46). What the dataset's live chain pulls and audits established
+(release 0.2.0, `research/recall-dataset/data/RESULTS.md`) is folded in as facts with their table citations
+(Appendix A, rows A47–A61). They change no design decision. Two rules changed to fit them: gate 1's tolerance
+at `tier = committed` (§8.2, A56) and the §7.1 enums (A57). Gaps the build exposed are defined only where the
+code or the arithmetic decides them (A58, A59). The EV-3 end rule is unchanged; read on chain, it does not
+resolve, and it needs a call (MQ-7). Appendix B lists repo defects found on the way.
 
 Two code bases are in play. **master `32056e97`** is the dataset baseline. The **Carry branch**
 (`feat/curator-incentives-integration` @ `236cdf97`) holds the current Carry design: fee-free recall, the
@@ -91,10 +100,12 @@ Every Membrane line names the base it models.
    2026-09-06 board line, likely superseded by the 2026-09-11 paired-bond rulings (B19). The draft's "curator
    bonds pay first" is replaced (§14, OQ-5, OQ-11).
 7. **E1 barely touched USD loops on Aave:** Aave priced USDe and sUSDe from capped feeds, so USDe-family
-   collateral saw only a handful of liquidations (3 events, $39.9K per kaskad; 2 accounts, $19.9K in the
-   membrane-app census). Whether any Morpho USD loop breached is MQ-7 (§5).
-8. **In E4 the PT spot fell ~2.5–2.7%, but the oracle had moved only −0.51% at the first liquidation.**
-   Borrowers sat at health factor 1.006–1.03 (§5).
+   collateral saw only a handful of liquidations (3 events, $39.9K per kaskad, confirmed on chain; 2 accounts,
+   $19.9K in the membrane-app census). On Morpho one USD-loop market breached: sUSDe/USDT at LLTV 91.5%,
+   2 liquidations, 199,951 USDT repaid, no bad debt (MQ-7, answered; §5).
+8. **In E4 the PT spot fell 2.45% by the last manipulation and 2.93% at its low, but the oracle had moved only
+   −0.54% at the first liquidation** (read on chain). The 19 borrowers liquidated sat at health factor
+   1.0053–1.0238 at t0 (§5).
 9. **Covered deployed debt accrues 0% on both code bases.** The 2026-09-06 charge `max(0, a − o_v)` is not built
    anywhere. On the Carry branch, undeployed debt also pays a stress surcharge while the Transmuter is ≥ 90%
    used and lenders were recently under-served. Every Membrane line runs every rate scenario its code base
@@ -107,8 +118,10 @@ Every Membrane line names the base it models.
 12. **The draft's harness was not found. The spec calibrates on membrane-app's oct10 census instead.**
     The census is TypeScript (`lib/position-sim/curePath.ts`, `scripts/build-evidence.ts`, branch
     `evm-migration` @ `28c674d`). The draft's "backtest v5" code is in no repo. "v5" survives only as a UI stamp. The census
-    credits no recall and applies a 4%/8h window to every asset. The raw E1 pull is on the owner's machine
-    only, and no TheGraph user-base script exists (§8.1, OQ-14).
+    credits no recall and applies a 4%/8h window to every asset. The owner's raw E1 pull is committed at
+    `research/recall-dataset/inputs/oct10/` since 2026-10-04. The census re-run on it reproduces `evidence.json`
+    byte for byte, and gate 1 passes at `tier = raw` on 2,350/2,350 rows (§8.2). No TheGraph user-base script
+    exists; release 0.2.0 builds positions from chain instead (§8.1, OQ-14).
 
 The biggest open decisions are **OQ-15** (the restore size at 96%), **OQ-2** (whether a partial recall commits,
 and who pays the keeper for it) and **OQ-5 / OQ-11** (bond slash pro rata or first-loss).
@@ -368,18 +381,21 @@ round log (the Binance and Curve columns), forward-filled within the minute.
   (t_arm < t < t_arm + W) and neither a cure nor a break applies, a call at the first block at or after
   t_arm + n·`k_poke` for each n ≥ 1 with n·`k_poke` < W (`k_poke` = 3,600 s, so n = 1…7), and at every block
   in that interval where the pre-recall L > T, whenever the deliverable CDT is > 0. No mid-window call is made
-  at or after t_arm + W; the expiry call above applies there.
+  at or after t_arm + W; the expiry call above applies there. No poke is sent at a block where L ≤ M: there a
+  call recalls nothing, and with a timer armed it only clears the timer and returns (`Cdp.sol:2330-2343`).
   - Sender: under `commit_partial_recall_paid`, a keeper; under every other `policy_scenario`, the borrower or
     a protocol bot, because no keeper is paid (OQ-2).
   - Under every `policy_scenario` other than `commit_partial_recall_*`, such a call reverts `TimerActive` and
     changes nothing. Per episode, add to `recall_rolled_back_usd` the largest recall among these reverted
-    calls, not their sum: each call re-probes the same liquidity.
+    calls, not their sum: each call re-probes the same liquidity. The same maximum covers every reverted call
+    in the episode, `TimerActive` and `LiquidationRaisedLtv` alike.
   - Under `commit_partial_recall_*` its recall commits, with no sale and the timer unchanged (§8.2).
 - **Repeat breaches:** an episode ends at a cure or a sale; an arming call does not end it. After it ends,
   recompute L with the fees removed from C, and reduce the owner's claim as the code does: shares burned for
   Σ_v (buf_v + conv_v), the pre-fee value, and `depositPrincipal` debited pro rata to the shares burned
   (`CuratorVault.repayUserDebt` STEP 3, `CuratorVault.sol:1610-1687`). If L > M at a later block before
-  `end_ts`, start a new episode with the same rules. Sum E, X and the fees over episodes and record `n_calls`.
+  `end_ts`, start a new episode with the same rules. Sum E, X and the fees over episodes and record `n_calls`,
+  the number of calls sent, reverted calls included.
   In `replays`, `rc` and the dollar columns cover all episodes; `cured` is true only if every episode cured;
   `cure_margin_usd`, `t_breach_ts`, `t_arm_ts`, `t_sale_ts` and `breach_to_sale_s` describe the first episode.
 - **Breach-to-sale time:** `breach_to_sale_s = t_sale − t_breach` (null when cured). It is not W.
@@ -497,7 +513,12 @@ sell-wall discount; a larger discount reverts the call.
   ≥ 0.05% of tracked AUM and the lender bridge ≥ 14 days of carry on redemption exposure
   (`CuratorRegistry.creditAum` → `CuratorBondEscrow.enforceCoverage`, `CuratorRegistry.sol:789-800` @
   `236cdf97`; OQ-5). Use the same 100,000 cap on `carry`, and record the bond (≥ 50) and the bridge it implies
-  in `replays.bond_required_usd` and `replays.bridge_required_usd`.
+  in `replays.bond_required_usd` and `replays.bridge_required_usd`. Bond = ceil(5e14 × tracked AUM / 1e18)
+  (`CuratorBondEscrow.sol:41,370-373` @ `236cdf97`). Bridge = redemption exposure × `effectiveRate` × 14/365
+  (`:46-47,376-416`). Pre-launch the redemption exposure cannot be observed: take the tracked AUM, an upper
+  bound, so `bridge_required_usd` is `bound_worst`. Take `effectiveRate` = 1%, the genesis seed that an
+  unbootstrapped paired vault falls back to (`CuratorRegistry.sol:189,462,972-976` @ `236cdf97`). At the
+  100,000 cap: bond 50, bridge 38.36.
   Keeper calls in the breach block are ordered subject-first, subject-at-median and subject-last
   (`serve_rank = first | median | last`; `only` for 1x); each order is its own cell. Print each line in dollars, as a share of the vault's
   deliverable CDT at `t_breach`, and as a multiple of `BASE_CAP`.
@@ -597,19 +618,23 @@ Never quote a 0% as "Membrane's borrow cost".
 
 Four events cover the ways a USD loop breaks: a wick, a frozen venue, a utilization lock and an oracle dip.
 E1's committed data is in membrane-app `public/data/oct10-2025/` (`evm-migration` @ `28c674d`, §8.1); per-event
-Aave state and the Chainlink round log are in the owner's raw pull only (OQ-14). E4 is the cheapest pull.
+Aave state and the Chainlink round log are in the owner's raw pull, now committed at
+`research/recall-dataset/inputs/oct10/` (OQ-14). E4 is the cheapest pull.
 
-Tiers: **V** = read directly in the completion session from code, contract source or the Aave address book;
-**V, 3P** = read from a third-party dataset of chain reads (Wamia, kaskad) that was not re-queried; **L** =
-one or more search-indexed reports from named outlets agree and nothing read contradicts them; **U** =
-unverified, or sources conflict. No news page and no RPC was reachable from the completion session.
+Tiers: **V** = read directly in the completion session from code, contract source or the Aave address book, or
+read on chain into a block-pinned table of release 0.2.0 (`research/recall-dataset/data/chain/<event>/<table>`,
+named in the tag; sampled values re-read on a second endpoint, 0 mismatches); **V, 3P** = read from a third-party
+dataset of chain reads (Wamia, kaskad) that was not re-queried; **L** = one or more search-indexed reports from
+named outlets agree and nothing read contradicts them; **U** = unverified, or sources conflict. No news page and
+no RPC was reachable from the completion session. The release 0.2.0 pullers reached public archive endpoints
+through the container's proxy on 2026-10-04 (`research/recall-dataset/README.md`, "Pulling the chain inputs").
 
 | ID | Event | What broke | What it tests on Membrane | Data |
 | --- | --- | --- | --- | --- |
-| E4 (EV-4) | Morpho PT-reUSD-10DEC2026 oracle dip, Aug 25, 2026, Ethereum | A wallet bought YT-reUSD in 11 trades, 04:28:47–04:37:35 UTC [V, 3P], about 320,000 SY [L]. Implied yield went 10.6% → ~20% [V, 3P]. PT **spot** fell 2.45% by the last manipulation and ~2.7% after [V, 3P] (reports: 2.8–3% [L]). Two Morpho markets (USDC, USDT; LLTV 91.5% [V, 3P]) price PT with a market-creator oracle: min(900 s Pendle TWAP, 6%/yr discount to maturity) [L]. The TWAP leg was binding; the **oracle** had moved only −0.51% at the first liquidation [V, 3P]. Borrowers sat at HF 1.006–1.03 [V, 3P]. 33 liquidations repaid $36.14M, 04:37:47–04:51:23 UTC [L; USDC leg $35.19M V, 3P]. Pendle pool ~$8.97M [L]. Borrows: $52.2M reported vs ~$76.8M summed from a third-party snapshot [U: sources conflict, MQ-7]. No bad debt [L]. reUSD itself held its peg [L] | Whether the delay (W) absorbs a short oracle dip on the PT collateral being added, in each PT listing class (no-delay: W = 0, so the test reduces to the oracle choice; delayed 4%; autonomous 95%; OQ-7). Recall at breach from the `CuratorVault` | To pull: per block from ~25,822,650 (t0 − 24h) to ~25,837,000 (t0 + 24h), the draft's "about a day"; plus Pendle `UpdateImpliedRate` history since market creation |
-| E3 (EV-3) | KelpDAO rsETH exploit, from Apr 18, 2026 17:35 UTC, Ethereum | Forged LayerZero message released 116,500 rsETH (~$292M) [L]. DeFi TVL −$13.21B in 48h, Aave −$8.45B [L, DefiLlama via CoinDesk]. Aave v3 Core USDC at ~99.9% utilization for ≥ 4 days: variable borrow ~13.8%, supply ~12.4%, < $3M available on Apr 22 [L]. Off the peg by May 4; end date unknown [U] | Multi-day **buffer-only** recall from a pool venue under a `CuratorVault`; incumbent loops paying ~13.8% to stay open; the Membrane spread under each rate scenario | To pull: from ~24,909,750 to the end rule below (≤ ~25,026,270) |
+| E4 (EV-4) | Morpho PT-reUSD-10DEC2026 oracle dip, Aug 25, 2026, Ethereum | A wallet bought YT-reUSD in 11 trades, 04:28:47–04:37:35 UTC [V: 11 Pendle swaps in blocks 25,829,823–25,829,867, `research/recall-dataset/data/chain/e4/pendle_swaps`], about 320,000 SY [L]. Implied APY went from 10.58% at t0 to 20.37% at the last manipulation and peaked at 22.43% (block 25,829,931) [V: `research/recall-dataset/data/chain/e4/pendle_state`]. PT **spot** fell 2.45% by the last manipulation and 2.93% at its low (block 25,829,928) [V: same table] (reports: 2.8–3% [L]). Two Morpho markets (USDC, USDT; LLTV 91.5%, LIF 1.026167 [V: `research/recall-dataset/data/chain/e4/morpho_markets`]) price PT with a market-creator oracle: min(900 s Pendle TWAP, 6%/yr discount to maturity) [V: this model reproduces the observed `price()` of `research/recall-dataset/data/chain/e4/oracle` at all 1,916 EV-4 ticks to 1.5e-13 relative, `research/recall-dataset/data/RESULTS.md`, E4 "Inputs checked"]. The TWAP leg was binding; the **oracle** had moved −0.54% at the first liquidation (0.965725 against 0.970991 at t0) and −2.79% at its low (block 25,829,942) [V: same table and `research/recall-dataset/data/chain/e4/liquidations`]. The 19 borrowers liquidated (20 borrower-market pairs) sat at HF 1.0053–1.0238 and LTV 0.8937–0.9101 at t0 [V: `research/recall-dataset/data/chain/e4/positions_t0`]. 33 liquidations repaid $36.14M (USDC $35,188,279.71 in 16; USDT $955,966.41 in 17), 04:37:47–04:51:23 UTC, paid $945.8K of liquidation incentive and left no bad debt [V: `research/recall-dataset/data/chain/e4/liquidations`]. Pendle pool $8.92M at t0: 3,122,355 PT and 5,886,793 USDC-equivalent SY [V: `research/recall-dataset/data/chain/e4/pendle_state`] (reports: ~$8.97M [L]). Borrows at t0: $76.83M, the stored `totalBorrowAssets` of USDC $71,104,756.81 and USDT $5,721,039.84 [V: `research/recall-dataset/data/chain/e4/positions_t0_checks`]; the reported $52.2M is not the total borrowed (MQ-7, answered). reUSD held its peg: the Curve reUSD/USDC market price stayed ≥ 0.998937 of NAV through t0 + 24 h [V: `research/recall-dataset/data/chain/e4/curve_state`]. At block 25,830,298 (06:03:59 UTC) bbqUSDC, safe-bbqUSDC and bbqUSDT withdrew $5.85M in one transaction, and bbqUSDC left the USDC market entirely. The USDT market then had at most $78,930 available (exactly 0 at 136 of 179 grid blocks, borrow APR peak 29.1%) until about block 25,830,692 [V: `research/recall-dataset/data/chain/e4/flows`, `research/recall-dataset/data/chain/e4/market_state`] | Whether the delay (W) absorbs a short oracle dip on the PT collateral being added, in each PT listing class (no-delay: W = 0, so the test reduces to the oracle choice; delayed 4%; autonomous 95%; OQ-7). Recall at breach from the `CuratorVault` | Pulled 2026-10-04 (`research/recall-dataset/data/chain/e4`, 20 tables): flows, liquidations and Pendle swaps over blocks 25,822,622–25,837,022 (t0 − 24 h = 25,822,643; t0 + 24 h = 25,836,997); market, oracle and Pendle state at every block t0 − 300 … t0 + 600 and every 5th block to t0 + 7,200 (offsets in blocks), then hourly to the EV-4s end 25,880,043; the bbqUSDC queue walk at every block t0 − 300 … t0 + 600 only; `UpdateImpliedRate` since market creation (block 25,280,475); 30 daily calm points |
+| E3 (EV-3) | KelpDAO rsETH exploit, from Apr 18, 2026 17:35 UTC, Ethereum | A forged LayerZero message released 116,500 rsETH through the rsETH OFT adapter at block 24,908,285, 17:35:35 UTC [V: `research/recall-dataset/data/chain/e3/anchors`, tx `0x1ae232da…4222`] (~$292M [L]). DeFi TVL −$13.21B in 48h, Aave −$8.45B [L, DefiLlama via CoinDesk]. Aave v3 Core USDC first reached ≥ 99.9% utilization on Apr 19 05:32Z and last on Apr 23 03:20Z, a 3.9-day span. Inside it utilization was ≥ 99.9% for 82.4 h (3.4 days) in 78 stretches, the longest 11.3 h unbroken, with a low of 97.2% [V: `research/recall-dataset/data/chain/e3/usdc_utilization`]. On Apr 22 variable borrow ran 11.8–14.0%, supply 10.4–12.6%, and available liquidity (`virtualUnderlyingBalance`) $2.68 to $34.2M [V: same table] (reports: ~13.8%, ~12.4%, < $3M [L]). `optimalUsageRatio` was 92% at every state-changing block, with no `RateDataUpdate` for USDC or USDT. The risk stewards cut the USDC and USDT supply and borrow caps at blocks 24,952,469 and 25,038,926 and made both borrowable in e-mode 46 at block 24,919,731 [V: same table and `research/recall-dataset/data/chain/e3/config_events`]. Off the peg by May 4; end date unknown [U] | Multi-day **buffer-only** recall from a pool venue under a `CuratorVault`; incumbent loops paying up to 14.0% to stay open; the Membrane spread under each rate scenario | Pulled 2026-10-04 (`research/recall-dataset/data/chain/e3`, 17 tables): blocks 24,901,085 (start − 7,200 blocks, Apr 17 17:31:47Z, about 24 h before the exploit) to 25,068,222, which hold the fallback end 25,061,022 and its 24 h run (below); Core USDC at every state-changing block; steakUSDC hourly; the USDe/USDC Curve price and the vault rates every 25 blocks; 30 daily calm points. The earlier bound "≤ ~25,026,270" was wrong: the end rule does not resolve by May 4 |
 | E2 (EV-2) | Stream xUSD collapse, Nov 2–12, 2025, Ethereum, Arbitrum, Plasma, Avalanche, Sonic | xUSD slipped below $1 on Nov 2 [L]. Nov 3: Stream disclosed a $93M fund-manager loss and halted deposits and withdrawals [L]. xUSD −77% to ~$0.26 within 24h [L]. ~$285M of loans against xUSD, xBTC and xETH across Euler, Silo, Morpho, Gearbox on ≥ 7 networks [L]. Elixir deUSD (~$68M lent to Stream) −98% on Nov 6 [L]. MEV Capital's Ethereum Morpho USDC vault realized ~3.6% bad debt from sdeUSD/USDC on Nov 12 [L] | Recall from a frozen venue (skip vs 24h ban, §3.4); a debt venue with indirect exposure (Ethereum: MEV Capital USDC vault via sdeUSD); venue-failure loss (OQ-11) and sticky coverage (OQ-4) | To pull; multi-chain; venue ids not yet resolved (MQ-7) |
-| E1 (EV-1) | Oct 10–11, 2025 cascade, Ethereum on-chain; Binance off-chain | On CEXs, 70% of 14h liquidations ($6.93B of $9.89B) landed in 40 min, 20:50–21:30 UTC [L, Amberdata]. On Aave v3 Core, 799 liquidations repaid $117.35M; 99.1% of that debt fell in 40 min, 20:53–21:33 UTC [V, 3P]. ETH −13.81% to $3,456.70 at 21:20:59 UTC [V, 3P]. USDe hit ~$0.65 **on Binance only**, after 21:36 UTC [L] (the draft's $0.6567 has no pinned source [U]); on-chain USDe held ~$0.996–0.999 [L]. Aave priced USDe from Capped USDT/USD (flat at $1.0003) and sUSDe from Capped sUSDe/USDT/USD (~1.2020), so USDe-family collateral saw 3 liquidations, $39.9K [V, 3P]. sUSDe's cooldown was a fixed 7 days [L]; the draft says it pushed fast exits to DEX pools [U] (the repo cites 0.5–1.5% sUSDe DEX discounts, `docs/redteam/05-subsidy-and-rate-gaming.md:151-155`) | The delay (W) against a wick **for USD loops**. Aave USD loops saw only $39.9K of liquidations; whether any Morpho sUSDe/USDe loop breached is MQ-7 (if none did, E1 has no looper line and moves to rung 4). Recall from cooling venues is counterfactual only: no sUSDe DV over real sUSDe can be created today (B3); run it as `policy_scenario = susde_dv_fixed` with recall = the DV's USDC idle. A volatile, delayed-class line (ETH) is a cross-asset segment (rung 5, 8-Hour Carry): label it so and keep it out of looper articles | Committed (membrane-app, §8.1): a 1-minute grid for 2025-10-10T00:00Z–10-11T23:59Z (Chainlink ETH/USD, BTC/USD, stETH/ETH; Binance ETH, BTC, USDe; the Curve USDe 1-unit quote); Aave and Morpho params at block 23,543,615 (Aave: WETH, WBTC, wstETH, USDC, USDT only); repay distributions (Aave 3,111 events on 4 chains, Morpho 886); the Aave census (2,350 accounts, 2 with USDe-family collateral, $19.9K). Known defect: the round log matches 0 of 107 Aave per-block prices. Re-pull blocks 23,549,570–23,552,570 for Aave USDe/sUSDe params, Morpho per-event rows, USDe trades and Curve depth |
+| E1 (EV-1) | Oct 10–11, 2025 cascade, Ethereum on-chain; Binance off-chain | On CEXs, 70% of 14h liquidations ($6.93B of $9.89B) landed in 40 min, 20:50–21:30 UTC [L, Amberdata]. On Aave v3 Core, 799 liquidations repaid $117.35M at AaveOracle N−1 prices [V: `research/recall-dataset/data/chain/e1/aave_liquidations`; kaskad's 799 rows are identical, `research/recall-dataset/data/chain/e1/kaskad_compare`]; 99.1% of that debt fell in 40 min, 20:53–21:33 UTC [V, 3P]. ETH −13.81% to $3,456.70 at 21:20:59 UTC [V, 3P]. USDe hit ~$0.65 **on Binance only**, after 21:36 UTC [L] (the draft's $0.6567 has no pinned source [U]); on-chain USDe held ~$0.996–0.999 [L]. Aave priced USDe from Capped USDT/USD (flat at $1.0003) and sUSDe from Capped sUSDe/USDT/USD (~1.2020), so USDe-family collateral saw 3 liquidations, $39.9K [V: `research/recall-dataset/data/chain/e1/findings`, key `aave.liquidations`: $39,863.23]. Every Aave PT-USDe, PT-sUSDe and PT-eUSDe reserve was priced by a linear discount × Capped USDT/USD, so no Aave USDe-family price followed a USDe market price [V: same table, key `aave.usde_family_pricing`]. sUSDe's cooldown was a fixed 7 days (604,800 s since block 18,615,913) [V: `research/recall-dataset/data/chain/e3/susde_cooldown`]; the draft says it pushed fast exits to DEX pools [U] (the repo cites 0.5–1.5% sUSDe DEX discounts, `docs/redteam/05-subsidy-and-rate-gaming.md:151-155`) | The delay (W) against a wick **for USD loops**. Aave USD loops saw only $39.9K of liquidations. One Morpho USD-loop market breached: sUSDe/USDT at 91.5%, 2 liquidations, 199,951 USDT repaid, no bad debt (MQ-7, answered). So E1 keeps a small Morpho looper line and does not move to rung 4 on that ground; release 0.2.0 does not replay it (`research/recall-dataset/src/replay/e1morpho.ts`, commit `73f3bd1e` after the release, builds those rows from the owner's `morpho_liquidations.csv`). Release 0.2.1 builds them: 3 positions and 25 replays, on the market oracle's `price()` at every block of EV-1; the looper's counterpart at the E1 line point (M = LLTV 0.915, no_delay, same LTV) sells $5,285 of collateral one block after its breach and pays $82 of keeper and protocol fees (`research/recall-dataset/data/RESULTS.md`, E1). Recall from cooling venues is counterfactual only: no sUSDe DV over real sUSDe can be created today (B3); run it as `policy_scenario = susde_dv_fixed` with recall = the DV's USDC idle. A volatile, delayed-class line (ETH) is a cross-asset segment (rung 5, 8-Hour Carry): label it so and keep it out of looper articles | Committed (membrane-app, §8.1): a 1-minute grid for 2025-10-10T00:00Z–10-11T23:59Z (Chainlink ETH/USD, BTC/USD, stETH/ETH; Binance ETH, BTC, USDe; the Curve USDe 1-unit quote); Aave and Morpho params at block 23,543,615 (Aave: WETH, WBTC, wstETH, USDC, USDT only); repay distributions (Aave 3,111 events on 4 chains, Morpho 886); the Aave census (2,350 accounts, 2 with USDe-family collateral, $19.9K). Known defect: the round log matches 0 of 107 Aave per-block prices; the cause is now known (§7.2, `research/recall-dataset/data/chain/e1/census_feeds`). The owner's raw pull is committed at `research/recall-dataset/inputs/oct10/` (the 3,111 Aave and 886 Morpho rows and the 343-round log; OQ-14). Pulled 2026-10-04 (`research/recall-dataset/data/chain/e1`, 20 tables): Aave params, e-modes and liquidations, Morpho markets, oracles and liquidations, Chainlink rounds, USDe trades and Curve depth over blocks 23,549,570–23,552,570, plus the census window 23,543,616–23,557,920 |
 
 Event classes for the `events` table: E1 `wick`, E2 `venue_freeze`, E3 `util_lock`, E4 `oracle_dip`.
 Cross-asset BTC events for the 8-Hour Carry join in P2. "8-Hour Carry" is not defined in the repo; this spec's
@@ -619,25 +644,55 @@ interim reading is carry on **delayed-class** collateral, the only class with an
 
 | Event | Start | End |
 | --- | --- | --- |
-| EV-1 | 23,549,570 (Oct 10 20:00Z) | 23,552,570 (Oct 11 06:00Z) |
+| EV-1 | 23,549,570 (Oct 10 20:00:11Z; resolved from chain) | 23,552,570 (Oct 11 06:03:35Z; resolved from chain) |
 | EV-2 | Nov 2 00:00Z per chain | Nov 12 23:59Z per chain |
-| EV-3 | the resolved exploit block (~24,909,750) | the first block after which Core USDC utilization stays below that block's `optimalUsageRatio` (read per block; the ARFC moved it during the event) for 24 consecutive hours |
-| EV-4 | 25,829,822 (t0) | ~25,837,000 (t0 + 24h), which covers the delayed classes' liquidation band |
-| EV-4s | 25,829,822 | t0 + 7 days (synthetic repricing path, §11 step 4) |
+| EV-3 | 24,908,285 (Apr 18 17:35:35Z), the exploit transaction (resolved from chain) | the first block after which Core USDC utilization stays below that block's `optimalUsageRatio` (read per block) for 24 consecutive hours. Not resolved: release 0.2.0 ends at 25,061,022 (May 10 00:11:35Z), a labeled fallback (below, MQ-7) |
+| EV-4 | 25,829,822 (t0, 04:28:35Z) | 25,836,997 (t0 + 24h: the last block with ts ≤ t0 + 86,400 s; resolved from chain), which covers the delayed classes' liquidation band |
+| EV-4s | 25,829,822 | 25,880,043 (t0 + 7 days: the last block with ts ≤ t0 + 604,800 s; resolved from chain; synthetic repricing path, §11 step 4) |
+
+Sources: `research/recall-dataset/data/chain/e1/blocks`, `research/recall-dataset/data/chain/e3/anchors`,
+`research/recall-dataset/data/chain/e4/blocks`. EV-1 keeps kaskad's block range; the blocks in force at 20:00:00Z
+and 06:00:00Z are 23,549,569 and 23,552,552.
+
+**The EV-3 end rule, read on chain.** Read strictly, the rule does not resolve. The reading: utilization =
+debt / (`virtualUnderlyingBalance` + debt); "below" is strict; the scan starts at the lock onset (24,911,164, the
+first block at or above optimal), because the start block itself sits below optimal
+(`research/recall-dataset/src/sources/pull/e3/constants.ts:46-58`). `optimalUsageRatio` was 9200 at all 29,859
+state-changing blocks of the pull, so the ARFC did not move it during the event. Utilization went above optimal at
+some time on 121 of the 122 UTC days from Apr 18 to Aug 17
+(`research/recall-dataset/data/chain/e3/usdc_utilization_daily`). From May 8 on, the sub-hour excursions that keep
+the rule from resolving come from one EOA. It made 102 USDC withdrawals of $50M or more on 101 days, 100 of them in
+the 23:00 UTC hour (about $129M each), and from May 8 on it supplied the USDC back in the 00:00 UTC hour
+(`research/recall-dataset/src/sources/pull/e3/constants.ts:62-71`, from the Pool logs of blocks 24,908,285 to
+25,772,285; about 40–60 min above optimal each time). It does not explain Apr 19 – May 7. Utilization was above
+optimal for 6.4–24 h of every UTC day then (the lock and its aftermath), and inside the pulled flows (Apr 17 – May 11)
+its withdrawals of $50M or more fall only on Apr 17, Apr 18 and May 8–10
+(`research/recall-dataset/data/chain/e3/usdc_utilization_daily`, `research/recall-dataset/data/chain/e3/flows`).
+Nor is every later day sub-hour: of the 102 UTC days from May 8 to Aug 17, 65 have less than 1 h above optimal,
+4 have 1–2 h and 33 have 2 h or more (May 12–27, Jul 1–2 and Aug 5–6 among them). Release 0.2.0 therefore ends
+EV-3 at a labeled fallback: excursions above optimal shorter than 1 h are ignored (the hourly `util_lock`
+granularity of §7.2). That gives 25,061,022; 2 h gives the same block, and 15 or 30 min do not resolve
+(`research/recall-dataset/data/chain/e3/anchors`, row `end`, tier `rule_fallback`). After that block, utilization
+is above optimal for half or more of May 12–14, May 20–27, Jul 1–2 and Aug 5–6. Inside the window, 5 UTC days
+reached ≥ 99.9% (Apr 19–23); the scan to Aug 17 finds 31 such days. The rule needs a call (MQ-7).
 
 **Block and address kit.** Block numbers marked ~ are slot-time estimates (±2,000 blocks for E2/E3). Resolve
-them with `cast find-block <unix_ts>` before pulling.
+them with `cast find-block <unix_ts>` before pulling. Release 0.2.0 resolved the unmarked E1, E3 and E4 anchors
+below from chain (`blocks` and `anchors` tables); E2's remain estimates.
 
 | Event | Anchors | Addresses |
 | --- | --- | --- |
-| E4 | t0 25,829,822 (04:28:35 UTC); first manipulation 25,829,823; last 25,829,867; first liquidation 25,829,868 (04:37:47); last in the 3P fixture 25,829,928; last reported ~25,829,936 (04:51:23) | Morpho Blue `0xBBBBBbbBBb9cC5e90e3b3Af64bdAF62C37EEFFCb`; market USDC `0x1e9d614631a7df0ec07fb05b2c8cb2491575fd1a63a33bf187a6afb295a4fc64`; market USDT `0x6acd18854e43f93f5a90446004c35c72a68af1ad99f08cb247782ce6457914ca`; IRM `0x870aC11D48B15DB9a138Cf899d20F13F79Ba00BC`; oracle `0x217d6DdCDB95112C51657F6270e8C079CFDB51f0`; Pendle market `0x13285bcbc27f92b47b4edb99d744c07b48c977c0`; PT `0xeCfaFdC7741323a945A163ed068B5a3C43483957`; YT `0xa8bd3b21291ace53927b35563fc80615919e63d7`; SY `0x9487bd5a3b16ecb5f3184453e3ee75b800141648`; Pendle router `0x888888888889758f76e7103c6cbf23abbf58f946` (the `readState(router)` argument); reUSD `0x5086bf358635b81d8c47c66d1c8b9e567db70c72`; Curve reUSD/USDC `0xf74c91b36c26543a0aa820bef407a577e5498bf0`. **To resolve:** every MetaMorpho vault whose `withdrawQueue` holds the USDC market id at t0 |
-| E3 | exploit ~24,909,750; Apr 22 00:00Z ~24,933,155; Apr 24 23:59Z ~24,954,640; May 4 23:59Z ~25,026,270 | Aave v3 Core Pool `0x87870Bca3F3fD6335C3F4ce8392D69350B4fA4E2`; aEthUSDC `0x98C23E9d8f34FEFb1B7BD6a91B7FF122F4e16F5c`; variableDebtEthUSDC `0x72E95b8931767C79bA4EeE721354d6E99a61D004`; USDC `0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48`; IR strategy `0x9ec6F08190DeA04A54f8Afc53Db96134e5E3FdFB` (address-book value on 2026-10-04; at each block read `getReserveData(USDC).interestRateStrategyAddress` and `getInterestRateDataBps(USDC)`). **To resolve:** the largest MetaMorpho USDC vault at the start block |
+| E4 | t0 25,829,822 (04:28:35 UTC); first manipulation 25,829,823; last 25,829,867; first liquidation 25,829,868 (04:37:47); last in the 3P fixture 25,829,928; last liquidation 25,829,936 (04:51:23, exact); t0 − 24h 25,822,643; t0 + 24h 25,836,997; t0 + 7d 25,880,043; vault exit 25,830,298 (06:03:59). Source: `research/recall-dataset/data/chain/e4/blocks`, `research/recall-dataset/data/chain/e4/liquidations`, `research/recall-dataset/data/chain/e4/flows` | Morpho Blue `0xBBBBBbbBBb9cC5e90e3b3Af64bdAF62C37EEFFCb`; market USDC `0x1e9d614631a7df0ec07fb05b2c8cb2491575fd1a63a33bf187a6afb295a4fc64`; market USDT `0x6acd18854e43f93f5a90446004c35c72a68af1ad99f08cb247782ce6457914ca`; IRM `0x870aC11D48B15DB9a138Cf899d20F13F79Ba00BC`; oracle `0x217d6DdCDB95112C51657F6270e8C079CFDB51f0`; Pendle market `0x13285bcbc27f92b47b4edb99d744c07b48c977c0`; PT `0xeCfaFdC7741323a945A163ed068B5a3C43483957`; YT `0xa8bd3b21291ace53927b35563fc80615919e63d7`; SY `0x9487bd5a3b16ecb5f3184453e3ee75b800141648`; Pendle router `0x888888888889758f76e7103c6cbf23abbf58f946` (the `readState(router)` argument); reUSD `0x5086bf358635b81d8c47c66d1c8b9e567db70c72`; Curve reUSD/USDC `0xf74c91b36c26543a0aa820bef407a577e5498bf0`; oracle `BASE_FEED_1` `0x77ee147391eac11c92817e771860ff4aad265d89`. **Resolved** (was "to resolve"; `research/recall-dataset/data/chain/e4/metamorpho_vaults_t0`, `research/recall-dataset/data/chain/e4/market_suppliers_t0`): five MetaMorpho vaults hold the USDC market id in their `withdrawQueue` at t0. The largest is bbqUSDC (V1.0) `0xbeefff209270748ddd194831b3fa287a5386f5bc` ($3.71M in the market, withdraw-queue index 5 of 23, 0-based, so the 6th market in the queue; totalAssets $14.85M), then safe-bbqUSDC (V1.1) `0xbeef390d2e65d6e43a67875106d4a48f700f2832` ($1.00M); the other three hold under $1. USDT market: bbqUSDT (V1.1) `0xa0804346780b4c2e3be118ac957d1db82f9d7484` ($4.65M) and safe-bbqUSDT (V1.1) `0xbeef0c18715acddc14a3123a608f491319f1c28c` ($1.00M). Vault V2 adapters supply $63.70M of the USDC market's $77.97M (82%, 10 V2 vaults; the largest parent `0x55c1b6e461a6334b567baf0feb5d728715446f05` with $25.29M) and nothing in the USDT market |
+| E3 | exploit 24,908,285 (17:35:35 UTC; tx `0x1ae232da212c45f35c1525f851e4c41d529bf18af862d9ce9fd40bf709db4222`; 1,465 blocks before the old estimate ~24,909,750); lock onset 24,911,164 (Apr 19 03:12:47Z, the first block at or above optimal); full lock 24,911,858 (Apr 19 05:32:11Z, the first block at ≥ 99.9%); E3 exit curves start at these two blocks; fallback end 25,061,022 (May 10 00:11:35Z). Source: `research/recall-dataset/data/chain/e3/anchors`, `research/recall-dataset/data/chain/e3/usdc_utilization`. Estimates: Apr 22 00:00Z ~24,933,155; Apr 24 23:59Z ~24,954,640; May 4 23:59Z ~25,026,270 | Aave v3 Core Pool `0x87870Bca3F3fD6335C3F4ce8392D69350B4fA4E2`; aEthUSDC `0x98C23E9d8f34FEFb1B7BD6a91B7FF122F4e16F5c`; variableDebtEthUSDC `0x72E95b8931767C79bA4EeE721354d6E99a61D004`; USDC `0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48`; IR strategy `0x9ec6F08190DeA04A54f8Afc53Db96134e5E3FdFB` (address-book value on 2026-10-04; at each block read `getReserveData(USDC).interestRateStrategyAddress` and `getInterestRateDataBps(USDC)`; it was the strategy at every state-changing block of the pull, with `optimalUsageRatio` 9200, `research/recall-dataset/data/chain/e3/usdc_utilization`). **Resolved** (was "to resolve"; `research/recall-dataset/data/chain/e3/metamorpho_ranking_start`): the largest MetaMorpho USDC vault at the start block is steakUSDC (V1.0) `0xbeef01735c132ada46aa9aa4c54623caa92a64cb`, totalAssets $195.16M; next bbqUSDCreservoir $133.57M and gtUSDC $102.30M. Its queue walk held $50.6M at the start and $7.74M at its low, block 24,912,785 (`research/recall-dataset/data/chain/e3/metamorpho_hourly`) |
 | E2 | Nov 2 00:00Z ~23,708,340; Nov 3 ~23,715,505; Nov 6 ~23,736,990; Nov 12 23:59Z ~23,787,130; non-Ethereum chains need their own lookups | not yet resolved (MQ-7) |
-| E1 | 20:00Z Oct 10 = 23,549,570; last block before ETH fell 23,549,825; first Aave liquidation 23,549,836; ETH low 23,549,973; 06:00Z Oct 11 = 23,552,570 | Chainlink ETH/USD aggregator `0x7c7FdFCa295a787ded12Bb5c1A49A8D2cC20E3F8`; Aave USDe source `0xC26D4a1c46d884cfF6dE9800B6aE7A8Cf48B4Ff8`; Aave sUSDe source `0x42bc86f2f08419280a99d8fbEa4672e7c30a86ec`; USDe `0x4c9EDD5852cd905f086C759E8383e09bff1E68B3`; sUSDe `0x9D39A5DE30e57443BfF2A8307A4256c8797A3497`; Curve USDe/USDC `0x02950460e2b9529d0e00284a5fa2d7bdf3fa4d72` (confirm each pool existed on Oct 10) |
+| E1 | 23,549,570 = Oct 10 20:00:11Z (in force at 20:00:00Z: 23,549,569); last block before ETH fell 23,549,825 (20:51:11Z); first Aave liquidation 23,549,836 (20:53:23Z); ETH low 23,549,973 (21:20:59Z); 23,552,570 = Oct 11 06:03:35Z (in force at 06:00:00Z: 23,552,552). Source: `research/recall-dataset/data/chain/e1/blocks` | Chainlink ETH/USD, two aggregators (`research/recall-dataset/data/chain/e1/census_feeds`): Aave's WETH source `0x5424384b256154046e9667ddfaaa5e550145215e` reads aggregator `0x7c7FdFCa295a787ded12Bb5c1A49A8D2cC20E3F8`; the public ETH/USD proxy `0x5f4ec3df9cbd43714fe2740f5e3616155c5b8419` reads aggregator `0x7d4e742018fb52e48b08be73d041c18b21de6fb5`, the one the census's round log holds; Aave USDe source `0xC26D4a1c46d884cfF6dE9800B6aE7A8Cf48B4Ff8`; Aave sUSDe source `0x42bc86f2f08419280a99d8fbEa4672e7c30a86ec`; USDe `0x4c9EDD5852cd905f086C759E8383e09bff1E68B3`; sUSDe `0x9D39A5DE30e57443BfF2A8307A4256c8797A3497`; Curve USDe/USDC `0x02950460e2b9529d0e00284a5fa2d7bdf3fa4d72` (it existed on Oct 10; the deepest USDe pool then was FRAX/USDe `0x5dc1bf6f1e983c0b21efb003c105133736fa0743`, `research/recall-dataset/data/chain/e1/curve_pools`); Morpho sUSDe/USDT market `0xdc5333039bcf15f1237133f74d5806675d83d9cf19cfd4cfdd9be674842651bf` |
 
-sUSDe's cooldown changed in mid-March 2026 from a fixed 7 days to a dynamic 1–7 days [L]. E3 and E4 must read
-`cooldownDuration()` at the event block. Even the 1-day minimum exceeds 8h, so the cooldown path returns 0
-inside any W or event window in this event set.
+sUSDe's cooldown changed in mid-March 2026; reports call the new value a dynamic 1–7 days [L]. On chain
+`cooldownDuration` went from 604,800 s to 86,400 s at block 24,669,809 (2026-03-16) and was still 86,400 s at the
+E3 start, with no change event in between (`research/recall-dataset/data/chain/e3/susde_cooldown`). That variable
+holds one value, 1 day, not a range.
+E3 and E4 must read `cooldownDuration()` at the event block. One day exceeds 8h, so the cooldown path returns 0
+inside any W and inside EV-1 and EV-4. EV-3 (21.3 days) and EV-4s (7 days) last longer than one day.
 
 ---
 
@@ -681,6 +736,11 @@ one USDC vault `cv-syn-<cluster>-<venue>`:
 - `TM-launch-k`, k ∈ {1, 10}, until OQ-8 gives the owner's figures. Under `master`: LP floor room = CDT
   inventory − escrow = k·Σ at the start block, u₀ = 0, and each conversion updates u. Under `carry`: only
   inventory (k·Σ) binds execution; no fee and no LP floor.
+- At 1x a `TM-launch-k` line cannot differ from `TM-unbound`: it converts once, at u₀ = 0 (fee = `usage_fee`),
+  and k·Σ ≥ Σ covers any recall ≤ 0.95·Σ. Release 0.2.0 confirms it: 0 of 1,039 E4 call-replays differ
+  (`research/recall-dataset/data/RESULTS.md`, "Return leg, Transmuter scenario, fill bound"). The scenarios can
+  differ only where several conversions share one budget (the 10x, 100x and cap lines, where u and the fee
+  rise) or where u₀ > 0 (OQ-8's figures).
 
 **Probe defects.** Model each DV and the vault probe as the code does today (B1, B2, B7; on carry also the 5%
 haircut and public LP-floor room of B15) under `policy_scenario = baseline`, and with corrected probes under
@@ -709,6 +769,11 @@ Tiers as in §5.
 | DEX depth (launch collateral) | sUSDS, scrvUSD | DEX sale through the deepest USD pools; if the token has an instant ERC-4626 redeem path, a second bound uses it | Σ over pools of marginal depth at s | per pool `get_dy` / Quoter at the block | Replay each swap in the event window |
 | Queued vault (P1) | Maple syrupUSDC, ERC-7540 (Centrifuge), reUSD queue mode | request → (permissioned) settle → claim | FIFO (Maple): processed shares beyond the queue ahead of Membrane. Epoch pro-rata (7540): fill fraction × request if the epoch settles in time. No settlement ⇒ 0. Tails reach 30 days (Maple docs [L]) or quarterly windows (reUSD docs [U], not fetched) | Maple queue ids and requests; 7540 `pendingRedeemRequest`, `claimableRedeemRequest` (polled; no Claimable event); logs RequestCreated / RequestProcessed, RedeemRequest, Withdraw | Predicted vs realized latency per request in the 30 days before the event |
 | Return leg to CDT | Transmuter | master: `transmute(false, …)` 1:1 (public path); carry: `retireForVault` + `convertRecallForVault` 1:1, fee-free (§3.3) | master: `min((1 − f)·min(venue output, LP floor room), CDT inventory − escrow)` (the LP floor bounds the USDC offered, the inventory bounds the CDT received, §3.3); carry: `min(venue output, CDT inventory − escrow)`, where a reverted conversion reverts the vault's recall and bans it (§4.2, B16). Both sit after the `CuratorVault`'s probe (5% haircut and public LP-floor room under `baseline`, B15). Fee: master 100–500 bps by utilization, carry 0; a separate column, never slippage | Transmuter counters (§6.1) | Unit-tested in repo (`test/Stream4/*`, `test/DeploymentVault/*`) |
+
+**Vault V2 in E4.** Vault V2 adapters supplied 82% of the E4 USDC market at t0 ($63.70M of $77.97M,
+`research/recall-dataset/data/chain/e4/market_suppliers_t0`). They are not a recall venue: a DV over a Vault V2
+reads 0 (B2). Their withdrawals reach a Membrane replay only through the market's observed liquidity, which the
+queue walk of the DV's MetaMorpho vault reads (§11 step 3).
 
 **Pendle depth closed form** (Market V7 `MarketMathCore`). Symbols local to this formula: N_pt = PT reserve,
 N_a = SY reserve in asset terms, ρ(x) = exchange rate after selling x PT, φ_pt = fee factor. With
@@ -774,6 +839,12 @@ is the §12 search log, and the last four collect first-party data. Units: USD a
 and `replays` row built from a proxy or an unvalidated model carries `proxy` and `proxy_err_usd`. Proxy order:
 none < hourly < bound_best < bound_worst; a replay's `proxy` is the highest among its inputs. When an input has
 paired `bound_best` / `bound_worst` rows (§7.2), the replay runs once on each side and records it in `bound`.
+A replay whose inputs sit on both sides (one input `bound_best`, another `bound_worst`; for example the AMM-only
+PT sale with the SY leg at NAV) keeps `proxy = bound_worst` by the same rule, but it bounds the outcome on
+neither side: never quote it as a best or a worst case. The build counts such runs under the label
+`proxy_sides_mixed` (release 0.2.0: 4,529 engine runs, `research/recall-dataset/data/RESULTS.md`, "What is
+proxied"). Provenance tags without an error bound are labels, not proxy levels: `fork_replay` (a value read on
+a fork replay) and `slot_estimated` (a block number estimated from slot time).
 
 ```text
 venues          venue_id PK, chain_id, layer (external | dv | curator_vault), protocol, dv_variant (aave-v3 | erc4626 |
@@ -785,7 +856,8 @@ events          event_id PK (EV-1 | EV-2 | EV-3 | EV-4 | EV-4s), name, chain_ids
                 end_block, class (wick | venue_freeze | util_lock | oracle_dip), path (real | synthetic_repricing), notes
 venue_state     venue_id, block, ts, tx_index_range, supply, borrow, available_liq (the model's withdrawable amount;
                 Aave: virtualUnderlyingBalance), underlying_balance (Aave: USDC.balanceOf(aToken), the B1 code probe),
-                deficit, utilization, supply_rate, borrow_rate, optimal_usage_ratio, paused, frozen, supply_cap,
+                deficit, utilization, supply_rate, borrow_rate, optimal_usage_ratio, paused, frozen,
+                active, borrowing_enabled (Aave reserve flags), accrued_to_treasury (Aave, USD), supply_cap,
                 borrow_cap, queue_depth, cooldown_s, ln_implied_rate, mid_px_usd, nav_px_usd,
                 depth_curve (slippage_bps -> usd), cdt_buffer, usdc_idle, proxy (none | hourly | bound_best |
                 bound_worst), proxy_err_usd                                   PK (venue_id, block, proxy)
@@ -799,13 +871,14 @@ exit_curves     venue_id, event_id, start_block, window_s (start_block to the ev
                 slippage_ref (nav | mid), aggregate_need_usd, fill_rule (front | prorata | back | contractual),
                 amm_recovery (none | full | null), membrane_position_usd, returnable_usd, transmuter_fee_bps,
                 proxy, proxy_err_usd
-positions       position_key PK, event_id, protocol, chain_id, wallet_hash, collateral, debt_asset, ltv,
+positions       position_key PK, event_id, protocol, chain_id, venue_id (the market or reserve borrowed from),
+                wallet_hash, collateral, debt_asset, ltv,
                 lltv_or_lt, size_usd (debt), deployed_usd (P, Membrane only), cluster_id, open_ts, close_ts
-replays         replay_id PK, cell_key, mechanism (spec | census_compat), return_leg (master | carry | dex_nonusdc), event_id, cluster_id, protocol (aave | morpho |
+replays         replay_id PK, cell_key, mechanism (spec | census_compat), return_leg (master | carry | dex_nonusdc | n/a), event_id, cluster_id, protocol (aave | morpho |
                 membrane), collateral, venue_id, curator_vault_id, ltv, ltv_map (same_ltv | same_buffer | own_safe_ltv, P2), infeasible,
                 venue_proxy, size_line (1x | 10x | 100x | cap), serve_rank (only | first | median | last), size_usd, p_over_d,
                 window_class (no_delay | delayed_w04 | delayed_w95 | delayed_optin_instant | n/a), m_used (temp_ltv |
-                cap), m_value, oracle_id, rate_scenario (MR-CODE | MR-CARRY | MR-DESIGN-a-seed | MR-DESIGN-a-track | n/a), stress_scenario (off |
+                cap | n/a), m_value, oracle_id, rate_scenario (MR-CODE | MR-CARRY | MR-DESIGN-a-seed | MR-DESIGN-a-track | n/a), stress_scenario (off |
                 gate_u95 | gate_u100 | n/a), bond_scenario (none | carry_code | carry_design | n/a),
                 ov_scenario (ov0 | ova | n/a), tm_scenario, policy_scenario (baseline | probe_fixed |
                 commit_partial_recall_unpaid | commit_partial_recall_paid | restore_to_M_nodelay |
@@ -818,7 +891,7 @@ replays         replay_id PK, cell_key, mechanism (spec | census_compat), return
                 bond_required_usd, bridge_required_usd (carry and dex_nonusdc lines; null otherwise), salr_bps,
                 calm_gap_bps_yr, holding_days_median, proxy, proxy_err_usd, bound (best | worst | none)
 hypotheses      hyp_id PK, ts, rung (0..7; 0 = baseline replay or mechanism correction), change, cell_key, result,
-                verdict (pass | near_miss | miss | n/a; n/a only on gate 1 spec rows), tier (raw |
+                verdict (pass | near_miss | miss | incomplete | n/a; n/a only on gate 1 spec rows), tier (raw |
                 committed | n/a; gate 1 rows only),
                 notes (the one-sentence story, verbatim)
 
@@ -837,15 +910,33 @@ ltv band, ltv_map, size_line, serve_rank, window_class, m_used, oracle_id, rate_
 tm_scenario, policy_scenario, borrower_policy, fill_rule, bound). A cell's replays vary only over cluster
 members and the keeper-latency grid.
 
+Column notes (the columns release 0.2.0 writes, `research/recall-dataset/src/schema.ts`):
+
+- `venue_id` = `<protocol>:<chain_id>:<address or market id>` for an external venue (for example
+  `morpho-blue:1:0x1e9d…fc64`, `metamorpho:1:0xbeef…f5bc`), and `cv-syn-<cluster>-<venue>-<variant>` (release
+  0.2.0 writes variant `b0`, the `CuratorVault` with no buffer) or `dv-<venue>` for the synthetic layers
+  (`research/recall-dataset/data/venues.csv`). `positions.venue_id` is part of the §11 step 3
+  cluster key.
+- `n/a` on `replays`: incumbent rows carry `return_leg`, `window_class`, `m_used`, `rate_scenario` and
+  `tm_scenario` = n/a; `census_compat` rows carry `return_leg`, `m_used`, `rate_scenario` and `tm_scenario` =
+  n/a (`research/recall-dataset/data/replays.csv.gz`). E1 `spec` rows
+  carry `m_used = n/a`, because each account's M is its own census line (LT = hf·D/C), so one E1 cell mixes
+  members with different M.
+- `oracle_paths` on a multi-collateral event (EV-3) holds the shared underlying leg of `membrane_core` (the USDe
+  3,600 s Curve TWAP). A basket's path is its vault rate × that leg, or $1 for a USDT or DAI underlying; rebuild
+  it from `research/recall-dataset/data/chain/e3/underlying_prices`. The key has no collateral column.
+
 `hypotheses.verdict`: `pass` = all four clean-story tests hold; `near_miss` = exactly one fails, and if that
-one is Material, by less than 50 bps of equity; `miss` = otherwise.
+one is Material, by less than 50 bps of equity; `miss` = otherwise; `incomplete` = a test cannot be decided
+from the data held (no MR-DESIGN sibling, no SALR or calm history, or the §11 Material case with h unknown and
+signs that differ).
 
 Gate 1 (§8.2) writes two `hypotheses` rows per census row, both with `rung = 0`,
 `cell_key = census:<chain>:<user>` and the same `tier`:
 
 - `change = census_compat`: `result` = the compared fields (`outcome`, `closedAtIndex`, `breaches`, `sales`,
   `excluded`, `membraneClosedUsd`, `membraneOneRepayUsd`) as JSON; `verdict = pass | miss` by the §8.2 gate 1
-  rule;
+  rule (at `tier = committed`, the rounding envelope), with the literal ±0.005 verdict recorded in `result`;
 - `change = spec`: `result` = the same fields from the `mechanism = spec` run and their difference from the
   `census_compat` row (the mechanism correction) as JSON; `verdict = n/a`, because that difference is a
   result, not a gate failure (§8.2);
@@ -854,7 +945,15 @@ Gate 1 (§8.2) writes two `hypotheses` rows per census row, both with `rung = 0`
 
 Public outputs use aggregates only. Per-wallet rows stay internal: wallets are stored as salted hashes, with
 the raw address only in the internal store. Store, retention and access control are product-side decisions
-outside this repo (OQ-10).
+outside this repo (OQ-10). Release 0.2.0 facts: the built tables carry only salted hashes, made with the repo's
+dev salt, which is not private (`research/recall-dataset/data/MANIFEST.json`, `wallet_hash_salt`). Some
+committed inputs carry raw addresses: `research/recall-dataset/data/chain/e3/positions_start` (`user`),
+`research/recall-dataset/data/chain/e3/flows`, `research/recall-dataset/data/chain/e3/crosscheck` (`key`, 6
+borrower addresses), and the owner's files in `research/recall-dataset/inputs/oct10/`. The E4 and E1 chain tables
+hash wallets but keep tx hashes, which identify them. The calibration reports in
+`research/recall-dataset/data/calibration/` key accounts as `<chain>:<salted hash>` with the same salt
+(`walletKeys` in `gate1-report.json` and `gate1-raw-report.json`; release 0.2.1). Whether the raw inputs may stay
+in the repo is OQ-10.
 
 ### 7.2 Loader contract
 
@@ -877,6 +976,20 @@ USDe is priced from Binance spot (`usdeSpot`), not from an oracle. A block-clock
 (`feed, updated_at_ts, block_number, log_index, answer_float`) with the harness rule: the price at an event in
 block N is the last round with block < N, or block = N and `log_index` < the event's (`scripts/build-evidence.ts:188-316`).
 That round log matches 0 of 107 Aave per-block prices (median |residual| 0.81%); carry it as `proxy_err_usd`.
+The cause is now known (B22). The round log reads the public aggregators: its `aggregator` column names ETH/USD
+`0x7d4e…6fb5` (behind proxy `0x5f4e…8419`) and BTC/USD `0x4a34…84f1`
+(`research/recall-dataset/inputs/oct10/chainlink_rounds.csv`), and these reproduce the census's minute columns on
+2,880/2,880 minutes. Aave priced WETH from its own source aggregator `0x7c7f…20e3f8` (behind `0x5424…215e`).
+Aave's price at N − 1 equals that aggregator's newest round on 147 of 302 liquidation legs and the public
+aggregator's on 0 of 302 (`research/recall-dataset/data/chain/e1/census_feeds`).
+`census_compat` keeps the census's round log, because that is what reproduces the census. A leg that must equal
+Aave's own price reads `AaveOracle.getAssetPrice` at N − 1
+(`research/recall-dataset/data/chain/e1/aave_liquidations`).
+
+membrane-app's Curve column (`usdeOnchain`) is a minute-**end** value: it equals the `get_dy` of the address kit's
+Curve USDe/USDC pool at the end of its minute on 222/222 grid ticks
+(`research/recall-dataset/data/chain/e1/usde_price_path`, B21). Forward-filling it inside its minute is a lookahead
+of up to 60 s, like `main`'s oracle cells.
 
 The new loaders below emit §7.1 rows and read prices only through this contract.
 
@@ -889,7 +1002,11 @@ The new loaders below emit §7.1 rows and read prices only through this contract
 | `build_recall(replay_id, position, block)` | E_t and its parts (§4.2) | `(replay_id, block)` | Membrane model, §6.1 |
 
 Null policy: a missing field is null, never zero. A model that cannot run at a block writes two rows that
-differ only in `proxy` (`bound_best`, `bound_worst`), never a single guess.
+differ only in `proxy` (`bound_best`, `bound_worst`), never a single guess. Release 0.2.0 applies it to venue
+liquidity past the end of a pull: the bbqUSDC queue walk is pulled at every block t0 − 300 … t0 + 600 only, so a
+run that reads it later is written on both sides. `bound = best` holds the last pulled walk; `bound = worst`
+gives the venue Λ = 0 (`research/recall-dataset/data/RESULTS.md`, "What is proxied"). Λ = 0 is the extreme worst
+side; a tighter one needs the walk pulled further.
 
 ### 7.3 Post-launch sources
 
@@ -923,26 +1040,39 @@ from this repo.
 | Dataset builder | `scripts/build-oct10-dataset.ts` → `prices-1m.json`, `protocols.json`, `manifest.json` | `28c674d` | manifest `generatedAt` 2026-09-15T03:17:19Z; window 2025-10-10T00:00Z–10-11T23:59Z; params at block 23,543,615 |
 | Recall model (simulator only) | `lib/position-sim/compare.ts`, `membrane.ts:211-250`, `venues.ts` | `28c674d` | two fixed fractions (§8.2) |
 | Venue history and DEX depth | `scripts/backfill-venue-history.mjs`, `scripts/lib/venue-reads.mjs`, `scripts/lib/depthCurve.mjs` | `28c674d` | depth at 0.1–10% cost for sUSDe, scrvUSD, sUSDS: a base for the §6.2 DEX model. The Aave reader uses the B1 probe (B10) |
-| Raw E1 pull | `/Users/EBmic/Downloads/oct10_data` per membrane-app's scripts; the owner says the full delivery is in `~/Downloads/oct10_delivery` (2026-10-04) (`aave_liquidations_enriched.csv`, `chainlink_rounds.csv`, `fetch_chainlink.py`, `fetch_curve_depth.py`, `enrich_aave_positions.py`, `SOURCES.md`, `FINDINGS.md`, …) | not in any repo | owner to supply (OQ-14) |
+| Raw E1 pull | `/Users/EBmic/Downloads/oct10_data` per membrane-app's scripts; the owner says the full delivery is in `~/Downloads/oct10_delivery` (2026-10-04) (`aave_liquidations_enriched.csv`, `chainlink_rounds.csv`, `fetch_chainlink.py`, `fetch_curve_depth.py`, `enrich_aave_positions.py`, `SOURCES.md`, `FINDINGS.md`, …) | committed in this repo at `research/recall-dataset/inputs/oct10/` (commit `870f052f`, 2026-10-04) | supplied (OQ-14 (i)): `aave_liquidations_enriched.csv` (3,111 rows), `chainlink_rounds.csv` (343 rounds), `morpho_liquidations.csv` (886 rows), sha256 in `PROVENANCE.md` there. The scripts, `SOURCES.md` and `FINDINGS.md` were not uploaded. The census re-run on the first two reproduces `evidence.json` byte for byte (`research/recall-dataset/data/calibration/gate1-raw-summary.md`). The mainnet rows match the E1 chain pull row for row: Aave 902/902, Morpho 247/247 inside EV-1 (21 more fall outside it), rounds 343/343. Matched is not equal in every field: 808/902 Aave rows and 340/343 rounds are, and the rest differ only by named, row-checked rules (0 unexplained). The Aave `pre_debt_raw` (37 rows) and `pre_collateral_raw` (36) net out the same user's earlier liquidations in the same block, the owner's `intra_block_seq` counts per debt asset (8 rows differ), `health_factor` (50) and `answer_float` (3) differ by float formatting only, and the `wstETH/ETH` feed is Chainlink's STETH/ETH aggregator (`research/recall-dataset/data/calibration/oct10-crosscheck.json`) |
 | TheGraph user-base script | does not exist | — | use (b) below |
 
 Two cautions on the census output. The landing figure "$67M kept" (`lib/position-sim/oct10Totals.ts`) sums the
 whole cohort, excluded rows included; on the 1,751 included rows Membrane closes **more** than Aave ($54.16M vs
 $47.45M). And the ETH/USD round log in the pull matches 0 of 107 Aave per-block prices (median residual 0.81%,
-`evidence.json meta.anchor`). Do not quote either number publicly without this context.
+`evidence.json meta.anchor`; the cause is in §7.2). Do not quote either number publicly without this context.
 
 **If an item is missing when P0 starts:**
 - (a) Harness: the engine and the committed files are enough for gate 1 at the committed-file tolerance (§8.2).
   The unrounded tier needs `aave_liquidations_enriched.csv` and `chainlink_rounds.csv` from the owner. Without
-  them, write gate 1 rows with `tier = committed` in `hypotheses` (§7.1).
+  them, write gate 1 rows with `tier = committed` in `hypotheses` (§7.1). Both are committed now
+  (`research/recall-dataset/inputs/oct10/`). Release 0.2.0 reports `tier = committed` only; gate 1 at
+  `tier = raw` ran after the release and passes (§8.2), and release 0.2.1 writes both tiers into `hypotheses`. The E1 chain pull also rebuilds the 593 mainnet census
+  rows without the owner's files: events, first blocks and `aaveClosedUsd` (±$0.005) match on 593/593
+  (`research/recall-dataset/data/chain/e1/census_compare`). The 1,757 L2 rows come only from the owner's CSV
+  (no L2 archive endpoint was pulled).
 - (b) Positions: build `positions` from chain; no membrane-app script can. E4: every `MorphoBlue.position(id, user)`
   with `borrowShares > 0` at block 25,829,822 for both market ids, with users from `SupplyCollateral` / `Borrow`
   logs since market creation (membrane-app's Morpho adapter lists 129 markets and does not include E4's). E3:
   every Aave v3 Core user with USD-yielding collateral (sUSDe, USDe, PT-sUSDe, PT-USDe, sUSDS) and USDC or USDT
   variable debt at the E3 start block, from `Supply` / `Borrow` logs plus `getUserAccountData` at that block.
+  Done in release 0.2.0: E4 `positions_t0`, 193 borrower-market positions (189 wallets; 148 in the USDC market, 45
+  in USDT), with Σ borrow shares = `totalBorrowShares` in both markets
+  (`research/recall-dataset/data/chain/e4/positions_t0_checks`); E3 `positions_start`, 354 accounts. sUSDS
+  is not a Core reserve at the E3 start (USDS is). The Core USD-yielding reserves then are USDe, sUSDe, sDAI,
+  syrupUSDT, eUSDe and 14 PT reserves (`research/recall-dataset/data/chain/e3/reserves_start`); the release also
+  scores syrupUSDT, sDAI and eUSDe (MQ-11).
 - (c) E1: the committed files hold the 1-minute grid, Aave params for WETH, WBTC, wstETH, USDC and USDT only, the
   Morpho market list, repay-distribution summaries and the Aave census. They hold no Aave USDe / sUSDe params, no
   Morpho per-event rows, no USDe trades and no Curve depth curves. Re-pull blocks 23,549,570–23,552,570 for those.
+  Done 2026-10-04 (`research/recall-dataset/data/chain/e1`: `aave_params`, `morpho_liquidations`, `curve_trades`,
+  `usde_depth`).
 
 The repo's own harness plan (`specs/SIMULATION_HARNESS_PROMPT.md`) is a different, unbuilt Foundry design and is
 stale (it says the delay defaults to 1h, `:74`). Do not cite it as harness authority. Public cross-checks used in
@@ -993,7 +1123,11 @@ recall.
 - **Membrane oracle for non-PT collateral (P0 proxy):** price = `convertToAssets(1e18)` of the collateral
   token × the 3,600 s time-weighted mean USD price of its underlying on its deepest Curve or Uniswap pool at
   each block (`oracle_id = membrane_core`, `proxy = bound_best`). Model the price as always safe and label it
-  so. The deployed `Oracle` uses a ≥ 3,600 s TWAP (`contracts/Oracle.sol:181`).
+  so. The deployed `Oracle` uses a ≥ 3,600 s TWAP (`contracts/Oracle.sol:181`). Release 0.2.0 (EV-3): the USDe
+  leg is the Curve USDe/USDC pool `0x0295…4d72`, the two-coin USDe pool quoted in USDC or USDT that pays the most
+  for a $1M USDe sale at the start block (`research/recall-dataset/src/sources/pull/e3/prices.ts:11-27`), sampled
+  every 25 blocks into the 3,600 s TWAP. Uniswap pools and FRAX- or crvUSD-quoted pools were not compared, and
+  USDT or DAI underlyings are held at $1 (labeled).
 - **Borrower policy:** withdraw from the `CuratorVault` and repay when LTV crosses B + δ, δ ∈ {0.5pp, 1pp}
   (`borrower_policy = self_repay_*`), against `none`. This is borrower behaviour, not protocol.
 - **Recall sizing (the draft's controller policy, protocol side):** no on-chain controller schedules recall;
@@ -1019,13 +1153,34 @@ recall.
   clears at once on a return to ≤ M; up to 20 sales; a timer still armed at grid end sells; E = 0 for every venue.
   Pass when (1) `outcome`, `closedAtIndex`, `breaches`, `sales` and `excluded` match on every row; (2)
   `membraneClosedUsd` and `membraneOneRepayUsd` match within 1e-9 relative against an unrounded re-run on the raw
-  pull (`tier = raw`), or within ±0.005 USD of the published values with committed files only (`tier = committed`;
-  the file rounds dollars to cents, and a row whose outcome flips only on that rounding is logged, not failed);
-  (3) `meta` totals and every `meta.sensitivity` scalar match by the same rule. Then run `mechanism = spec` with
-  E = 0 on the same rows. The per-row difference is the mechanism correction, logged in `hypotheses` with rung 0.
-  Expect at least: the no-delay class for any line above 90%; keeper latency; `liqFee` 1% (the harness uses 0) plus
-  the keeper ramp and stipend; the monotone check; and timer clearing that needs a call (B9, last item). That
-  difference is a result, not a gate failure.
+  pull (`tier = raw`), or, with committed files only (`tier = committed`), within ±0.005 USD of the published
+  value for some input inside the row's committed-input rounding box (the rounding envelope). The committed
+  files round the inputs as well as the outputs: `healthFactor` at 6 dp moves B by about 4e-7, about 2e-6 ×
+  collateral in repay, so a literal ±0.005 match is out of reach on most rows above about $2.5k of collateral.
+  Report the literal ±0.005 verdict beside the envelope verdict. A row whose outcome flips only on rounding is
+  logged, not failed; (3) `meta` totals and every `meta.sensitivity` scalar match by the same rule. Then run
+  `mechanism = spec` with E = 0 on the same rows. The per-row difference is the mechanism correction, logged in
+  `hypotheses` with rung 0. Expect at least: the no-delay class for any line above 90%; keeper latency; `liqFee` 1%
+  (the harness uses 0) plus the keeper ramp and stipend; the monotone check; and timer clearing that needs a call
+  (B9, last item). That difference is a result, not a gate failure.
+  **Release 0.2.0, `tier = committed`** (`research/recall-dataset/data/calibration/gate1-summary.md`): the
+  rounding envelope passes 2,350/2,350 rows (1,751/1,751 census-included) with 0 totals unexplained, so gate 1
+  passes; the literal ±0.005 rule passes 1,659/2,350 rows, with 63 totals outside it; no row shows a logic
+  difference. Release 0.2.0 predates the envelope rule: its `hypotheses` rows carry the literal verdict (pass
+  1,659, miss 691; `research/recall-dataset/data/MANIFEST.json` @ `abe53666`, `verdict_counts`). Release 0.2.1
+  writes the envelope verdict at `tier = committed` (pass 2,350) and records the literal verdict in each row's
+  `result` (`research/recall-dataset/data/MANIFEST.json`, `verdict_counts` key `gate1:committed:census_compat`).
+  **`tier = raw`**, run after release 0.2.0 on the owner's files (commit `73f3bd1e`,
+  `research/recall-dataset/data/calibration/gate1-raw-summary.md`): the vendored census build reproduces
+  `evidence.json` byte for byte. `census_compat` matches the unrounded re-run on 2,350/2,350 rows (largest relative
+  difference 0) and the published cents on 2,350/2,350 under the literal ±0.005 rule; 259/259 `meta` totals and
+  sensitivity scalars match. All 691 committed-tier literal misses pass at `tier = raw`, so they were input
+  rounding. Gate 1 passes. These rows are not in release 0.2.0's `hypotheses` table; release 0.2.1 writes them
+  (4,700 rows at `tier = raw`, `census_compat` pass 2,350 and `spec` n/a 2,350; `verdict_counts` keys
+  `gate1:raw:*`). The mechanism correction: the spec mechanism closes $28.64M where the census closes $54.16M
+  (`research/recall-dataset/data/RESULTS.md` @ `abe53666`, E1, on the committed inputs; at `tier = raw`, over the
+  1,751 included rows: $28,643,162.85 against $54,161,184.99,
+  `research/recall-dataset/data/calibration/gate1-raw-summary.md`).
 - **Validation gate 2 (contract parity, P2):** the recall step must match the contracts on the anvil
   sandbox (`tools/sensory/sandbox/`) for five paths: a recall-only cure, a non-curing sale, a `TimerActive`
   rollback, a `LiquidationRaisedLtv` rollback and a 24h ban. The sandbox has no venue or recall action yet
@@ -1072,8 +1227,8 @@ What compounds after launch:
 
 ## 10. Build order
 
-P0 ships the first looper article; each later phase opens behind a gate. Its E4 and E3 data must be pulled
-first; only the E1 calibration data is reported to be in hand.
+P0 ships the first looper article; each later phase opens behind a gate. Release 0.2.0 of
+`research/recall-dataset` holds the E4, E3 and E1 chain pulls and the owner's raw E1 files; EV-2 is not pulled.
 
 ```mermaid
 flowchart LR
@@ -1092,7 +1247,9 @@ flowchart LR
 | **P2** | Safe LTV per (collateral, `CuratorVault`) and per collateral for Disco backing; constructor parameters for new USDC-denominated rule vaults (the shipped flagship rule vault is CDT-denominated, so it cannot host recall, `DeployFullSystem.s.sol:900-904`); coverage allowlist inputs; the owner's Transmuter launch figures (OQ-8) replace `TM-launch-k`; gate 2; BTC events for the 8-Hour Carry | **G3:** gate 2 passes (§8.2); mainnet launch with at least one coverage-eligible `CuratorVault` allowlisted (pre-renounce ops step HP-A18, `DeployFullSystem.s.sol:900-906`); `recall_log` and `recall_legs` ingest the §7.3 events; Appendix B launch blockers fixed or waived by the owner |
 | **P3** | Measured recall curves replace modeled ones; intent aggregates; autonomous vault track record; curator pack | After P3, curators come in once TVL clears the threshold (OQ-6) |
 
-Data pulls run on your side (archive RPC or indexer) and land as files through the loader contract. The repo's
+Data pulls land as files through the loader contract. The release 0.2.0 pullers read public archive endpoints
+through the container's proxy and record each table's provenance (`research/recall-dataset/README.md`, "Pulling
+the chain inputs"); a keyed archive endpoint or an indexer works the same way. The repo's
 fork test pins the venue addresses and interface shapes only (`test/DeploymentVault/L0Conformance.t.sol:145-174`:
 view reads at the fork head, no withdrawal). Exit-model validation needs new block-pinned fork tests that run
 the largest withdrawal.
@@ -1132,13 +1289,21 @@ Each step has a done-when and a question to ask before moving on.
    deferred pending an owner ruling). Use the §8.1 (b) chain build for looper positions open at each event's start
    block.
    - A looper position has collateral in the USD-yielding set (sUSDe, USDe, sUSDS, scrvUSD, syrupUSDC, PT-*)
-     and debt in {USDC, USDT, USDS, DAI}, with debt ≥ $1,000 at the start block. `size_usd` = debt.
+     and debt in {USDC, USDT, USDS, DAI}, with debt ≥ $1,000 at the start block. `size_usd` = debt. PT-* is
+     every PT reserve (E3: 14, PT-srUSDe and PT-eUSDE included). Release 0.2.0 also scores syrupUSDT, sDAI and
+     eUSDe, which fit the §1 definition but not this list, under the label `usd_yielding_outside_spec_list`: 14
+     E3 loops, $39.30M of debt (`research/recall-dataset/data/RESULTS.md`, E3; MQ-11).
    - Cluster key = (event, protocol, collateral, debt asset, venue, LTV band, size band). LTV band = buffer to the
      liquidation line, d = LLTV_or_LT − LTV, edges [0, 1pp), [1, 2pp), [2, 5pp), [5pp, ∞). Size band = debt in
      [1k, 10k), [10k, 100k), [100k, 1M), [1M, 10M), ≥ 10M. Merge clusters with fewer than 3 positions into
      (protocol, collateral, other).
    - `holding_days` = close_ts − open_ts for same-cluster positions closed in the 365 days before the start
      block (open_ts = the first Borrow of the current position); the median uses closed positions only.
+     Release 0.2.0: the E4 markets are 71 days old, so h pools each market's closed episodes (USDC 2.62 d, n 65;
+     USDT 6.46 d, n 25; a cluster with members in both markets pools both, 4.59 d; label
+     `venue_level_closed_episodes`;
+     `research/recall-dataset/data/chain/e4/position_episodes`). The E3 pull holds no closed-position history
+     before the start block, so E3 h is null.
    - **Membrane counterpart** per cluster: collateral = the incumbent's collateral token, under every class it
      could hold (§3.1). C = the incumbent's equity (C_i − D_i) at the start block. Under `ltv_map = same_ltv`,
      L = L_i. A row with L_i > M is written `infeasible = true` with no replay. A row with B < L_i ≤ M is
@@ -1148,7 +1313,17 @@ Each step has a done-when and a question to ask before moving on.
      `borrow_limit_at_B`). D = L·C, P = D. Venue: an Aave reserve → an
      `aave-v3` DV over it; a Morpho Blue market → an `erc4626` DV over the MetaMorpho vault with the largest
      supply in that market id at the start block (if none exists, use E3's aEthUSDC and set
-     `venue_proxy = true`).
+     `venue_proxy = true`). The vault is fixed at the start block. Release 0.2.0, E4: bbqUSDC for the USDC
+     market (§5 kit). It withdrew its whole E4 supply at block 25,830,298, but a DV over bbqUSDC reads the
+     vault's whole queue walk, which held ≥ $9.89M at every block t0 − 300 … t0 + 600
+     (`research/recall-dataset/data/chain/e4/metamorpho_largest_state`). The USDT market's largest vault,
+     bbqUSDT, holds USDT, which no DV can take (B3), so the release puts USDT-market members on bbqUSDC with
+     `venue_proxy = true` (label `venue_substituted:usdt_market_looper_on_bbqUSDC`). The rule's own fallback is
+     E3's aEthUSDC; the release keeps the E4 market's USDC vault instead. E3's MetaMorpho venue is steakUSDC (§5
+     kit).
+   - Because C is the incumbent's equity, the counterpart carries about 1/(1 − L) times less collateral
+     exposure than the loop. On EV-4 most of ΔSALR is that leverage on the PT mark and the liquidation incentive,
+     not recall (`research/recall-dataset/data/RESULTS.md`, "SALR and the calm gap").
 
    Ask: would a looper recognize this position as theirs?
 4. **Replay E4 under the oracle set**, each on EV-4 (the real 14-minute spike) and EV-4s (a synthetic
@@ -1171,18 +1346,24 @@ Each step has a done-when and a question to ask before moving on.
      price = underlying TWAP × (1 + r_t)^(−τ_years). Set the cap from the largest absolute hourly change in
      implied APY in calm history (the draft's rule; `oracle_id = capped_discount_max`). Default calm window:
      the 30 days before 2026-08-24, excluding hours with a single swap above 1% of pool TVL. Run the
-     99th-percentile cap as a sensitivity (`capped_discount_p99`).
+     99th-percentile cap as a sensitivity (`capped_discount_p99`). Release 0.2.0: 720 hourly points from the
+     `UpdateImpliedRate` logs give a cap of 0.494% (max) and 0.211% (p99) APY per hour; the swap-size filter is
+     not applied, so both caps are `bound_worst` (`research/recall-dataset/data/chain/e4/pendle_implied_rate`).
 
    Pendle and Steakhouse reported that reUSD itself was unaffected; only the PT/YT market moved. Run the
    Membrane line in each PT window class (no-delay, delayed 4%, autonomous 95%; OQ-7). For each, report
    breached positions, the exposed slice, and the largest gap between oracle and market price. Ask: which
    oracle ignores the spike but follows the repricing?
-5. **Replay E3.** For each cluster, compare the Aave loop's cost at the pinned rate (variable borrow ~13.8%)
-   with a Membrane carry whose P sits in a `CuratorVault` over the same Aave reserve. P earns the ~12.4% supply
-   rate and recalls only the `CuratorVault`'s CDT buffer and idle USDC, the DV's USDC idle, and whatever reserve
-   liquidity the fill bound leaves after other withdrawers and borrowers; model it with §6.1, do not set it to
-   0. Run every rate scenario each line's code base allows (§4.6). Ask: did any USD collateral breach during
-   the lock? If not, the story is the spread, not recall.
+5. **Replay E3.** For each cluster, compare the Aave loop's cost at the pinned rate (variable borrow, read per
+   block; up to 14.0% on Apr 22, §5) with a Membrane carry whose P sits in a `CuratorVault` over the same Aave
+   reserve. P earns the supply rate (up to 12.6%) and recalls only the `CuratorVault`'s CDT buffer and idle
+   USDC, the DV's USDC idle, and whatever reserve liquidity the fill bound leaves after other withdrawers and
+   borrowers; model it with §6.1, do not set it to 0. Run every rate scenario each line's code base allows
+   (§4.6). Ask: did any USD collateral breach during the lock? If not, the story is the spread, not recall.
+   Release 0.2.0 answers (`research/recall-dataset/data/RESULTS.md`, E3): no incumbent loop's HF, modeled under
+   Aave pricing with one account-level LT, fell below 1 (lowest 1.0065), and no `LiquidationCall` hit one; the
+   loops paid the observed index (USDC +0.417% over the 21.3 days). On the P0 oracle, of 45,318 feasible Membrane
+   replays, 10 engine runs call, all from 2 members that start 0.003–0.056 pp below M, and all 10 cure with X = $0.
 6. **Score every cell** against the clean-story test. Pass: ship the article and point the forecaster at that
    cluster. Miss: go to the fallback ladder.
 
@@ -1196,9 +1377,12 @@ Each step has a done-when and a question to ask before moving on.
   this cell's `ov_scenario` is n/a, `ov_scenario` (then every MR-DESIGN `ov_scenario` must pass).
   ΔSALR = SALR_membrane − SALR_incumbent over the event (bps of equity, §4.5), with SALR_incumbent from the incumbent cell of the same
   `event_id`, `cluster_id` and `fill_rule`. `calm_gap_bps_yr` = (Membrane carry net yield − incumbent loop net
-  yield) in bps of equity per year, averaged over the 90 days ending at `events.start_ts`, same rate scenario.
-  h = the cluster's median `holding_days`. `hypotheses.cell_key` records the `MR-DESIGN-a-seed` sibling (its `ov0` cell when this cell's
-  `ov_scenario` is n/a).
+  yield) in bps of equity per year, averaged over the 90 days ending at `events.start_ts`, same rate scenario
+  (MQ-10: 90 days of history do not exist for E4; release 0.2.0 uses 30 daily points on E4 and E3).
+  h = the cluster's median `holding_days`. When h is unknown (E3 in release 0.2.0), Material is decided only when
+  ΔSALR and `calm_gap_bps_yr` share a sign, because the sign then holds for every h; otherwise the verdict is
+  `incomplete`. `hypotheses.cell_key` records the `MR-DESIGN-a-seed` sibling (its `ov0` cell when this cell's
+  `ov_scenario` is n/a), and `result.tested_cell_key` records the tested cell.
 - **Honest:** the exposed slice, the fees and the calm-period gap sit next to the headline number, under
   MR-DESIGN.
 - **One sentence:** at most 25 words with one number a looper would repeat, recorded verbatim in
@@ -1254,11 +1438,12 @@ When stuck, ask:
 
 ## 13. Open questions
 
-Grounding answered two draft questions in code, and the owner answered parts of six more on 2026-10-04. Seventeen
-owner questions (OQ-1…OQ-17) and eight modeling questions (MQ-2…MQ-9) stay open in whole or part. Each has a scenario to run meanwhile, so none blocks running P0. MQ-2 needs a
-call before G1: the draft required its modeling choices decided before the first article ships. Owner-policy
-items should also be filed on the board (`AGENT_BOARD.md`, via the `agent-board` skill), not in
-`specs/OPEN_QUESTIONS.md`.
+Grounding answered two draft questions in code, and the owner answered parts of six more on 2026-10-04. The
+owner's upload of the raw E1 pull answered OQ-14 (i), and the release 0.2.0 chain pulls answered two of MQ-7's
+four parts. Seventeen owner questions (OQ-1…OQ-17) and ten modeling questions (MQ-2…MQ-11) stay open in whole or
+part. Each has a scenario to run meanwhile, so none blocks running P0. MQ-2 needs a call before G1: the draft
+required its modeling choices decided before the first article ships. Owner-policy items should also be filed on
+the board (`AGENT_BOARD.md`, via the `agent-board` skill), not in `specs/OPEN_QUESTIONS.md`.
 
 ### 13.1 Answered by code — model them, do not wait
 
@@ -1274,7 +1459,7 @@ items should also be filed on the board (`AGENT_BOARD.md`, via the `agent-board`
 | ID | Question | Meanwhile run |
 | --- | --- | --- |
 | **OQ-1** | **Answered in part.** Owner (2026-10-04), verbatim: "This happens bc a delay at high LTVs is impossible to offer safely due to low Keeper fees. (OQ-1) if I remember correctly the autonomous listing allows for delays so the story exists." The code confirms the autonomous 8h timer (`Collateral.sol:348,358`). Still open: the autonomous path. w = 0.95 makes T ≥ 100% once M > 51.3%, so an insolvent position only arms a timer (B12). On master its keeper ramp is also 0 below T. The owner's 2026-09-17 fee ruling ("The fee % should be current LTV / max LTV − 1 on both triggers", `GAS_DECISIONS.md:69`) pays the keeper from M on every path and removes that zero ramp whatever w is. It is built, with the ruled stipend removal (D16, `GAS_DECISIONS.md:162`), on `fix/caller-fee-euler-exact-from-max-ltv`, off master and not merged. Ruling E (no delay inside the 90-day window, DFK-14) is not built, and M ≤ 40% for those 90 days: today's code gives the 8h timer there, but by ruling the 8h story starts only at graduation. The owner's 2026-09-19 design (a Disco bootstrap vote sets an autonomous listing's cap) is not built either (`specs/CAPITAL_LOSS_SURFACE.md` SCI-A1). Ruling E also sets the w = 0.95 stamp to the standard 4% at graduation (DFK-14, `docs/DISCO-FAMILY-KEYING-DESIGN.md:202,366`). Neither is built. When are they built, relative to listing autonomous USD collateral? An owner-listed delayed USD segment (cap ≤ 90%, w = 4%, T ≤ 93.6%) is the other 8h route, pre-renounce only | No-delay for launch USD collateral; `window_class = delayed_w95` for USD collateral that can still be listed autonomously (sUSDe, syrupUSDC, if each has a Uniswap V3 route with 3,600 s of TWAP history, unverified; not sUSDS or scrvUSD, already wired), labeled code-only inside the 90-day window (Ruling E); `policy_scenario = delayed_usd_segment` as a counterfactual |
-| **OQ-2** | **Owner direction (2026-10-04), verbatim: "This shouldn't roll back if we want users to pay less out of their collateral."** Not yet a ruling: not built, not scheduled, keeper pay undecided. Today, with a timer armed, any call whose recall does not cure and leaves L′ ≤ T reverts `TimerActive` (`LiquidationEngine.sol:1690`) and the recall rolls back (`Cdp.sol:2370`, no try/catch), on both code bases. A position past T that the recall pulls back under T cannot be liquidated until expiry. Open: (a) rule the direction? (b) whether the committed partial recall pays the keeper (unpaid: nobody is paid to send it; paid on E from M: a fee on every mid-window poke) | `baseline` (code) beside `policy_scenario = commit_partial_recall_unpaid` and `commit_partial_recall_paid` (the §4.1 mid-window calls commit their recall, no sale, timer unchanged); never publish either as Membrane behaviour or as planned |
+| **OQ-2** | **Owner direction (2026-10-04), verbatim: "This shouldn't roll back if we want users to pay less out of their collateral."** Not yet a ruling: not built, not scheduled, keeper pay undecided. Today, with a timer armed, any call whose recall does not cure and leaves L′ ≤ T reverts `TimerActive` (`LiquidationEngine.sol:1690`) and the recall rolls back (`Cdp.sol:2370`, no try/catch), on both code bases. A position past T that the recall pulls back under T cannot be liquidated until expiry. Open: (a) rule the direction? (b) whether the committed partial recall pays the keeper (unpaid: nobody is paid to send it; paid on E from M: a fee on every mid-window poke). Release 0.2.0: no E4 replay sent a §4.1 mid-window call, so both scenarios change no E4 cell (`research/recall-dataset/data/RESULTS.md`, E4 policy counterfactuals) | `baseline` (code) beside `policy_scenario = commit_partial_recall_unpaid` and `commit_partial_recall_paid` (the §4.1 mid-window calls commit their recall, no sale, timer unchanged); never publish either as Membrane behaviour or as planned |
 | **OQ-3** | Is a 24h protocol-wide `CuratorVault` ban the right response when a venue freezes after its probe reported liquidity? One bad probe in a committing call zeroes recall for every position in that vault for a day | Model the ban; report positions hit inside the 24h |
 | **OQ-4** | Sticky coverage after venue loss: `coverageOf` is a principal ledger and exclusion-on-failure (T6/T10, static 14 days) is not built, so under MR-CODE debt stays zero-rated against lost capital | Show it on E2's MR-CODE line |
 | **OQ-5** | Bonds and negative spread. **Answered in part (Carry branch @ `236cdf97`; owner via the curator agent, 2026-10-04).** Each paired `CuratorVault` gets one `CuratorBondEscrow` (`CuratorVaultFactory.sol:219-224`) with two separate curator-funded pools. (i) The **ordinary bond**, ≥ ceil(0.05% × tracked AUM) (`CuratorBondEscrow.sol:41,359-373`): one φ trip charges the whole required bond to the RevenueDistributor (`CuratorPhiFacet.sol:176-196`), and a realized venue loss slashes it **pro rata** into the vault (§3.4). (ii) The **lender bridge**, ≥ 14 days of carry on redemption exposure (`:376-416`), for lender-yield shortfalls; its debit `debitBridgeForLenderYield` (`:188-231`) has **no production caller** (`specs/SPEC_MAP.md:624-625`). Both floors gate AUM credit and Transmuter draws; the deploy funds neither. **Neither pays a borrower's negative spread.** Master has neither on `CuratorVault`, only the CDT reputation bond and its ≤ 10% redemption slash (`CuratorRegistry.sol:530-603,835-875`). Open: (a) the memo says the ordinary bond absorbs realized loss **first**, the code slashes it **pro rata** (B17) — which is intended? (b) wire the bridge debit before launch? (c) is the forecaster's "live bond-coverage number" bond/AUM (≥ 0.05%) plus bridge days (≥ 14)? (d) who posts both pools under autonomous curation? | Master lines: no bond. Carry lines: `bond_scenario = carry_code` (pro-rata slash, bridge dormant) and `carry_design` (bond absorbs first up to its balance; bridge funds lender yield) |
@@ -1282,13 +1467,13 @@ items should also be filed on the board (`AGENT_BOARD.md`, via the `agent-board`
 | **OQ-7** | The PT listing class (no-delay, delayed 4%, autonomous 95%) and the `ExpirySeriesAdapter` band parameters for PT-reUSD / PT-sUSDe; the PT liquidity gate sizes the cap from Pendle depth (`docs/PT-LIQUIDITY-GATE-ADDENDUM.md`) | All three classes and the §11 step 4 interim band |
 | **OQ-8** | Transmuter launch figures for the return leg: initial LP deposits (the LP floor budget), CDT inventory, `seniorRefillEscrow` | `TM-unbound`, `TM-launch-1`, `TM-launch-10` |
 | **OQ-9** | The venue classification source: where prongs 1–3 are defined (not in this repo) | §6.5 interim mapping |
-| **OQ-10** | Product-side: the exit forecaster's home (the App, outside this repo); @MembraneAlertBot platform and owner; wallet-data store and retention; the definition of "8-Hour Carry" (interim: carry on delayed-class collateral); the founding cohort's terms | Hash wallets; keep per-wallet rows internal; interim readings as stated |
+| **OQ-10** | Product-side: the exit forecaster's home (the App, outside this repo); @MembraneAlertBot platform and owner; wallet-data store and retention; the definition of "8-Hour Carry" (interim: carry on delayed-class collateral); the founding cohort's terms. Also: may committed research inputs keep raw wallet addresses (`research/recall-dataset/data/chain/e3/positions_start`, `…/e3/flows` and `…/e3/crosscheck`, `research/recall-dataset/inputs/oct10/`) and tx hashes beside hashed wallets (the E4 and E1 chain tables)? Does the repo count as the internal store of §7.1? | Hash wallets; keep per-wallet rows internal; interim readings as stated. Treat `research/recall-dataset/data/chain/` and `inputs/` as internal; re-pull and rebuild with a private salt (`RCD_SALT`) before any publication (today's hashes use the dev salt) |
 | **OQ-11** | Venue-failure loss: who takes it. **Master:** `CuratorVault` depositors (the borrower-depositor included) bear it pro rata; the recall shortfall is sold from collateral; any residual goes to the bad-debt waterfall; the loss bridge was excluded from the port (`CuratorVault.sol:346-351`). **Carry @ `236cdf97`:** on a realized loss, unfunded curator fee lots are cancelled first, then the ordinary bond is slashed pro rata (`bond × loss / tracked-AUM basis`, `CuratorIncentiveFacet.sol:584-600`; test-pinned at `test/CuratorVaultIncentivesIntegration.t.sol:690-729`) and paid into the vault; depositors keep the rest, about 99.95% at the minimum bond. The memo's order is "curator ordinary bond absorbs first" (`docs/CS3-GAIN-CAP-ACCOUNTING-DESIGN.md:871-878`). A lock or freeze realizes nothing. Open: (a) pro rata or first-loss up to the bond? (b) recapitalization lands after the liquidated borrower's shares are burned (B20) — should it reach that borrower? | E2 lines: master, `carry_code`, `carry_design`; report the bond/AUM ratio that would cover the E2 loss |
 | **OQ-12** | The monotone check (`LiquidationRaisedLtv`) blocks any partial sale whose total haircut per repaid dollar exceeds 1/L − 1, and the recall rolls back with it. The keeper ramp grows with L. With E = 0, ramp + the 1% `liqFee` reach the bound by themselves at L = (1 + ref)/(2 + liqFee): 97.5% for a no-delay position at M = 96%, 93.5% at M = 88%, 94.2% at a delayed break call with T = 89.4%. Above that LTV no partial sale can commit even at zero sale discount; the position becomes liquidatable again only at L ≥ 100%, where the seize-all close skips the check. **Owner (2026-10-04), verbatim: "It would be great to retire some debt as a way for the protocol to reduce risk but not great for the user at the time of liquidation and removing that invariant removes a safety check."** Read as: keep the check. The check exists on master only, so a Carry merge must keep it (B18). The owner has not ruled on the recall that rolls back when the check fails. Open: (a) what to do with positions in the lock band without removing the check; (b) when the sale fails the check, commit the recall alone (no sale, as on the timer-only lane, `Cdp.sol:2421-2427,2494`) instead of rolling it back? | Model as code; report `raised_ltv_revert` cells and the call LTV of each revert |
 | **OQ-13** | What "autonomous vaults and models" means operationally: an off-chain model that runs a `DiscoVault`, a `CuratorVault` allocator, or only rule-vault constructor choices | §1 interim reading |
-| **OQ-14** | **Answered in part.** Owner (2026-10-04), verbatim: "the harness and stuff should be in membrane-app, search for them". The search (§8.1) found the oct10 census, a TypeScript harness, with the committed E1 data, on membrane-app `evm-migration` @ `28c674d`. It did not find the draft's harness: no "backtest v5" code on any of membrane-app's 24 branches or in a GitHub code search of the The-Membrane org, and no %/hr venue capacity, controller policy or DataFrame loader on any membrane-app branch. So this spec calibrates on the oct10 census instead. No TheGraph script exists. Still open: (i) share the raw pull (owner, 2026-10-04: "All the oct-10th data should be in Downloads/oct10_delivery"; membrane-app's scripts read `~/Downloads/oct10_data`) (needed for gate 1 `tier = raw` and for per-event rows); (ii) where the "backtest v5" code and its "27 files" live, and the "Morpho PT liquidation backtest" (521 liquidations) cited in membrane-app `docs/research/worst-carry-venues.md:139`; (iii) merge `evm-migration` to `main`, or name it the calibration branch; (iv) approve the TheGraph dependency, or confirm the chain build | §8.1 (a)–(c) |
+| **OQ-14** | **Answered in part.** Owner (2026-10-04), verbatim: "the harness and stuff should be in membrane-app, search for them". The search (§8.1) found the oct10 census, a TypeScript harness, with the committed E1 data, on membrane-app `evm-migration` @ `28c674d`. It did not find the draft's harness: no "backtest v5" code on any of membrane-app's 24 branches or in a GitHub code search of the The-Membrane org, and no %/hr venue capacity, controller policy or DataFrame loader on any membrane-app branch. So this spec calibrates on the oct10 census instead. No TheGraph script exists. **(i) Answered 2026-10-04:** share the raw pull (owner, 2026-10-04: "All the oct-10th data should be in Downloads/oct10_delivery"; membrane-app's scripts read `~/Downloads/oct10_data`) (needed for gate 1 `tier = raw` and for per-event rows). The owner uploaded three CSVs, committed at `research/recall-dataset/inputs/oct10/` (`PROVENANCE.md`: 3,111 Aave rows, 343 Chainlink rounds, 886 Morpho rows); the scripts, `SOURCES.md` and `FINDINGS.md` were not uploaded. The census re-run on them reproduces `evidence.json` byte for byte, and gate 1 passes at `tier = raw` (§8.2). Still open: (ii) where the "backtest v5" code and its "27 files" live, and the "Morpho PT liquidation backtest" (521 liquidations) cited in membrane-app `docs/research/worst-carry-venues.md:139`; (iii) merge `evm-migration` to `main`, or name it the calibration branch; (iv) approve the TheGraph dependency, or confirm the chain build (release 0.2.0 built the E4 and E3 positions from chain) | §8.1 (a)–(c) |
 | **OQ-15** | **The restore target at high M.** Owner (2026-10-04), verbatim: "I dont understand this but it sounds wrong, like something we need to fix. Likely related to #2?" Direction only. Beyond the 3pp ruling of 2026-08-12 (B14) and the owner target "96% max / 93% borrow LTV for stable carry" (`Constants.sol:31`; also recorded under the 2026-09-17 owner ruling at `DeployFullSystem.s.sol:266-268`), the owner has not ruled on the restore target. On #2: only partly related (§0 item 3). The 3pp gap (owner-ruled 2026-08-12 on ETH/BTC data at a 90% ceiling, B14) costs a sale of `C·(L − B)/(1 − B)`: 45.7% of C at M = 96% against 21.3% at 88% (breach at M + 0.2pp, E = 0), and fees leave a 96% position at 94.4–95.6%, not 93% (B13). Options: **F1** split by class — no-delay sells only to M (sized with fees), delayed keeps B; **F2** gap = min(3pp, (1 − M)/4); **F3** recall first, then sell the rest to M in every class; **F4** limit borrowing at B (OQ-16). The analysis advises against: F5, size with fees to land at B (59–80% of C at 96%); F6, cure at B. The analysis recommends F1 + F4. F1 keeps the 3pp restore where it was measured and cuts what the 96% class pays by 2–5×. But it leaves the position exactly at M, so the next price tick or accrual triggers another liquidation (another keeper call and fee, at least a 2,000 CDT chunk). The 96% class therefore gives up the churn reduction the gap was ruled for (3.4× fewer liquidations, measured on ETH/BTC data), and recall plus F4's borrow limit at B must carry the buffer instead. Merging `fix/caller-fee-euler-exact-from-max-ltv` as it stands (commit 11, `GAS_DECISIONS.md:85`) moves 96/93 toward F5 | `policy_scenario = restore_to_M_nodelay` (F1) and `restore_gap_scaled` (F2) beside `baseline`; never published as Membrane behaviour |
-| **OQ-16** | B limits no borrowing on master: `increaseDebt` and `withdraw` check D/C ≤ M (`Cdp.sol:2008,1852`). A borrower can open at 96% and be liquidated, with no window, on the next accrual tick. Commit `fc92ed4f` (2026-09-19) records this as "FILED, NOT FIXED". Limit borrowing at B (Rust parity), or keep M? | `policy_scenario = borrow_limit_at_B`; flag rows with L₀ > B |
+| **OQ-16** | B limits no borrowing on master: `increaseDebt` and `withdraw` check D/C ≤ M (`Cdp.sol:2008,1852`). A borrower can open at 96% and be liquidated, with no window, on the next accrual tick. Commit `fc92ed4f` (2026-09-19) records this as "FILED, NOT FIXED". Limit borrowing at B (Rust parity), or keep M? Release 0.2.0: 153,102 of 811,476 feasible E4 and E3 Membrane replays start with L₀ > B, feasible only because of this (`research/recall-dataset/data/RESULTS.md`, "In short") | `policy_scenario = borrow_limit_at_B`; flag rows with L₀ > B |
 | **OQ-17** | The return leg for a non-USDC deployed asset. Owner (2026-10-04), verbatim: "There is only no DEX leg when the deployed asset is USDC and we can swap back only thru the Transmuter." The canonical spec says "No DEX swaps in this path, ever" (`specs/AUTONOMOUS_COLLATERAL.md:839`), and no design or branch holds a DEX leg. The DV factory accepts only USDC or CDT (B3), and on Carry a canonical `CuratorVault` must hold the Transmuter's paired asset (`CuratorVaultFactory.sol:329-352` @ `236cdf97`). Is the intent a DEX leg (then §11.8.3 and both gates change, with a `specs/CAPITAL_LOSS_SURFACE.md` row first), or USDC-only deployment? | `return_leg = dex_nonusdc` as a labeled counterfactual only |
 
 ### 13.3 Modeling
@@ -1297,13 +1482,15 @@ items should also be filed on the board (`AGENT_BOARD.md`, via the `agent-board`
 | --- | --- | --- |
 | MQ-1 | Fill rule when recalling into a run | **Resolved:** first-come inside Membrane (code); front / pro-rata / back bounds at the external venue, each its own cell; contractual on queued venues (§6.3) |
 | MQ-2 | SALR basis: the same capital at the user's own LTV, or each protocol at its own safe LTV | Headline: same equity at the user's own LTV (`ltv_map = same_ltv`, the looper's question). Secondary in P0: same buffer to the liquidation line (`same_buffer`, §11 step 3). Each protocol at its own safe LTV needs the §4.5 safe LTV, a P2 output; add it in P2 as `own_safe_ltv`. **Needs a call before G1** |
-| MQ-3 | Incumbent LLTVs and liquidation rules | Pull at the event block: Morpho `market(id).lltv` (immutable; E4 = 91.5%), Aave reserve LT and e-mode LT via `getReserveData` / e-mode config; liquidation rules per §8.2 |
+| MQ-3 | Incumbent LLTVs and liquidation rules | Pull at the event block: Morpho `market(id).lltv` (immutable; E4 = 91.5%), Aave reserve LT and e-mode LT via `getReserveData` / e-mode config; liquidation rules per §8.2. Pulled for E1, E3 and E4 in release 0.2.0 (`research/recall-dataset/data/chain/e4/morpho_markets`, `…/e3/reserves_start` and `…/e3/emodes_start`, `…/e1/aave_params`, `…/e1/aave_emodes` and `…/e1/morpho_markets`); E2 open |
 | MQ-4 | Keeper latency | Grid §4.1; replace with the `recall_log` distribution after launch |
 | MQ-5 | M per class at the event | §3.1 table: no-delay {bootstrap `temp_ltv`, 96%}; delayed owner path {86%, 90%}; autonomous {≤ 40%, 90%}. Run every undetermined collateral under all three classes in every event |
 | MQ-6 | Rate scenario, `o_v`, the `a` path and the stress gate | §4.6: MR-CODE, MR-CARRY with `stress_scenario`, and MR-DESIGN with `a-seed` / `a-track` and `ov0` / `ova` |
-| MQ-7 | Data conflicts and gaps | E4 borrows: read `market(id).totalBorrowAssets` for both markets at block 25,829,822 ($52.2M reported vs ~$76.8M third-party). E3 end: the §5 end rule. E1 USD-loop exposure: which Morpho sUSDe/USDe markets used market-price oracles on Oct 10, 2025 (if none, E1's only on-chain USD-loop liquidations are Aave's 3 USDe-family ones, $39.9K). E2: resolve vault and market ids per chain |
+| MQ-7 | Data conflicts and gaps. **Answered in part** (release 0.2.0) | **E4 borrows, answered:** `totalBorrowAssets` at block 25,829,822 is $71,104,756.81 (USDC) + $5,721,039.84 (USDT) = $76,825,796.65 as stored ($76,825,903.06 accrued to t0's timestamp), so $76.83M; the reported $52.2M is not the total borrowed (`research/recall-dataset/data/chain/e4/positions_t0_checks`). **E1 USD-loop exposure, answered:** 32 USDe-family Morpho markets had ≥ 1,000 borrowed at block 23,549,570 ($62.07M). 10 used a market-price oracle ($32.40M) and 22 a fixed or fundamental rate ($29.68M). One breached: sUSDe/USDT at 91.5% (RedStone sUSDe market feed; oracle low −0.81%), 2 liquidations, 199,951.21 USDT repaid, no bad debt (`research/recall-dataset/data/chain/e1/morpho_markets`, `research/recall-dataset/data/chain/e1/morpho_oracles`). **E3 end, open:** the strict §5 rule does not resolve through 2026-08-17; release 0.2.0 uses the labeled fallback that ignores excursions above optimal shorter than 1 h, 25,061,022 (§5). Proposal: adopt that fallback, or name another rule. **E2, open:** resolve vault and market ids per chain |
 | MQ-8 | Alert thresholds | Tier 1: probe_v < P − 0.05·max(0, P − cdtBuffer_v). Tier 2: deliverable < R_cure at L = M + 2pp. Tune on the G2 back-test |
 | MQ-9 | Which cap "the venue's Membrane cap" means for safe LTV | Default `min(venue_cap_usd, aum_cap_usd)` (§4.5) |
+| MQ-10 | The calm window when 90 days of history do not exist (§11 Material) | Use the longest history up to 90 days before `start_ts`, and label it. The E4 Morpho markets are 71 days old at t0 and the Pendle market 77 (created at blocks 25,325,379 and 25,280,475; `research/recall-dataset/data/chain/e4/morpho_markets`, `research/recall-dataset/data/chain/e4/pendle_market`). Release 0.2.0 uses 30 daily points on E4 and E3 (labels `calm_window_e4`, `e3_calm_window`) |
+| MQ-11 | The USD-yielding set (§8.1 (b), §11 step 3): the listed tokens only, or every token that fits the §1 definition | Every token that fits, labeled, so a story can exclude it. syrupUSDT, sDAI and eUSDe are USD-yielding Core reserves at the E3 start that the lists do not name (`research/recall-dataset/data/chain/e3/reserves_start`). Release 0.2.0 scores them under `usd_yielding_outside_spec_list`: 14 E3 loops, $39.30M of debt |
 
 ---
 
@@ -1386,6 +1573,17 @@ public-allocator `4e28094407`, vault-v2 `30ca75f6ab`; euler-xyz/euler-earn `ea3d
 maple-labs/withdrawal-manager-queue `2382e40633`; ethereum/ERCs `365b4c0287` (ERC-7540);
 duneanalytics/spellbook `5f54fcf41b`.
 
+**Chain pulls** (dataset release 0.2.0, pulled 2026-10-04): `research/recall-dataset/data/chain/e4`, `…/e3` and
+`…/e1`. Each event's `provenance.json` records, per table, its sha256, rows, block range and endpoint hosts
+(`rpc.mevblocker.io`, `mainnet.gateway.tenderly.co`, `eth.drpc.org`), and the canonical-chain check (on every E4
+and E1 table; on the E3 `anchors` table only). Sampled values re-read on a second endpoint match on 31/31 (E4),
+32/32 (E3) and 44/44 (E1) (the `crosscheck` tables). The owner's raw E1 pull is
+`research/recall-dataset/inputs/oct10/` (`PROVENANCE.md`). Release 0.2.1 also records chain reads in source, not in
+`data/chain/`: the E1 Morpho start positions (`E1M_START_READS`) and the sUSDe/USDT market oracle's `price()` at every
+block 23,549,570–23,552,870 (`E1M_BLOCK_READS`, run-length with the sha256 of the per-block series; run boundaries
+re-read on a second endpoint, 0 mismatches) in `research/recall-dataset/src/replay/e1morpho.ts`, read by
+`research/recall-dataset/src/sources/pull/e1/morphoBlockPrices.ts`.
+
 **Event sources.** "fetched" = read in full; "indexed" = known from search-indexed text only (the completion
 session's egress proxy blocked news sites).
 
@@ -1400,7 +1598,7 @@ session's egress proxy blocked news sites).
   (indexed) · CoinDesk, "The $13 billion DeFi wipeout in two days", https://www.coindesk.com/markets/2026/04/20/defi-tvl-drops-more-than-usd13-billion-in-two-days-following-kelp-dao-hack
   (indexed; source for $13.21B) · The Block, https://www.theblock.co/post/398577/circle-chief-economist-floats-higher-usdc-rates-on-aave-amid-kelpdao-fallout
   (indexed) · Aave governance ARFC, https://governance.aave.com/t/arfc-improve-liquidity-buffer-for-usdc-on-aave-v3-ethereum-core-raise-slope-2-lower-optimal-utilization/24684
-  (indexed) · Kiln status, https://status.kiln.fi/incidents/01KPN7ACX5K88ETEJGYYF51SKB (indexed; off-peg by May 4) ·
+  (indexed; on chain no USDC or USDT `RateDataUpdate` inside the EV-3 window, §5) · Kiln status, https://status.kiln.fi/incidents/01KPN7ACX5K88ETEJGYYF51SKB (indexed; off-peg by May 4) ·
   Dwellir, https://www.dwellir.com/blog/state-of-defi-april-2026 (indexed; says "$13 billion").
 - **E2:** The Block, "Stream Finance halts withdrawals and deposits after $93 million loss disclosed",
   https://www.theblock.co/news/ecosystems/2025-11-04-stream-finance-halts-withdrawals-93-million-loss-377400 (indexed) ·
@@ -1410,11 +1608,13 @@ session's egress proxy blocked news sites).
   (indexed) · Arbitrum forum, https://forum.arbitrum.foundation/t/update-stream-finance-xusd-situation-and-impact-assessment/30206
   (indexed) · MEV Capital on X, https://x.com/MEVCapital/status/1988581694476071222 (indexed).
 - **E1:** membrane-app `public/data/oct10-2025/` (`evm-migration` @ `28c674d`; manifest `generatedAt`
-  2026-09-15T03:17:19Z; built from a raw pull that is not committed, OQ-14) · Amberdata, https://blog.amberdata.io/how-3.21b-vanished-in-60-seconds-october-2025-crypto-crash-explained-through-7-charts
+  2026-09-15T03:17:19Z; built from the owner's raw pull, committed at `research/recall-dataset/inputs/oct10/` on
+  2026-10-04, OQ-14) · Amberdata, https://blog.amberdata.io/how-3.21b-vanished-in-60-seconds-october-2025-crypto-crash-explained-through-7-charts
   (indexed; source for the CEX 70%/40 min figure) · 21Shares, https://www.21shares.com/research/why-did-ethenas-stablecoin-remain-stable-onchain-but-depegged-on-binance
   (indexed) · kaskad Oct-10 Aave replay, https://github.com/mryavascann/kaskad/pull/11 @ `ae1a3e5` (fetched) ·
   Ethena dynamic cooldown, https://x.com/ethena/status/2032124964644798525 and
-  https://governance.aave.com/t/llamarisk-insights-ethena-susde-dynamic-cooldown/24305 (indexed).
+  https://governance.aave.com/t/llamarisk-insights-ethena-susde-dynamic-cooldown/24305 (indexed; on chain
+  `cooldownDuration` is 86,400 s from block 24,669,809, §5).
 
 ---
 
@@ -1468,6 +1668,21 @@ session's egress proxy blocked news sites).
 | A44 | Owner (via the curator agent): "bonds were dropped" is false for the current Carry design | Ordinary bond and lender bridge described from the Carry branch; earlier text corrected | §0 item 6, §3.4, OQ-5, OQ-11, §14 |
 | A45 | Owner: "removing that invariant removes a safety check" | Recorded on OQ-12 as keep the check; the rollback of the recall when the check fails is not ruled (OQ-12 b); lock band stays open | §0 item 2, OQ-12 |
 | A46 | Owner: "the harness and stuff should be in membrane-app, search for them" | The search found the oct10 census on `evm-migration` @ `28c674d` (TypeScript); the draft's "backtest v5" code was not found; loader contract quoted; gate 1 rebuilt on the census | §7.2, §8.1, §8.2 |
+| A47 | §5 tiers: "No news page and no RPC was reachable from the completion session" | Tier V also covers the release 0.2.0 chain tables; tags read on chain move to [V] with the table named | §5; `research/recall-dataset/data/chain/*/provenance.json` |
+| A48 | §5 E4: the oracle at "−0.51%" at the first liquidation; "HF 1.006–1.03"; "Pendle pool ~$8.97M"; spot "~2.7% after"; "33 liquidations repaid $36.14M [L]" | −0.54%; HF 1.0053–1.0238 for the 19 borrowers liquidated; $8.92M; spot low −2.93% at block 25,829,928; 33 liquidations and $36.14M confirmed, no bad debt | `research/recall-dataset/data/chain/e4/oracle`, `research/recall-dataset/data/chain/e4/positions_t0`, `research/recall-dataset/data/chain/e4/pendle_state`, `research/recall-dataset/data/chain/e4/liquidations` |
+| A49 | Event windows and kit: EV-3 start ~24,909,750; EV-4 end ~25,837,000; EV-4s "t0 + 7 days"; E1 "20:00Z" and "06:00Z"; E4 last liquidation "~25,829,936" | Resolved from chain: 24,908,285; 25,836,997; 25,880,043; 20:00:11Z and 06:03:35Z (kaskad's blocks kept); 25,829,936 exact | `research/recall-dataset/data/chain/e3/anchors`, `research/recall-dataset/data/chain/e4/blocks`, `research/recall-dataset/data/chain/e1/blocks` |
+| A50 | EV-3 end: "the ARFC moved it during the event"; data bound "≤ ~25,026,270" | `optimalUsageRatio` 9200 throughout, no `RateDataUpdate`; the USDC and USDT caps were cut (blocks 24,952,469 and 25,038,926) and both made borrowable in e-mode 46 (block 24,919,731); the strict rule does not resolve through Aug 17; labeled 1 h fallback 25,061,022; MQ-7 | `research/recall-dataset/data/chain/e3/usdc_utilization`, `research/recall-dataset/data/chain/e3/config_events`, `research/recall-dataset/data/chain/e3/anchors` |
+| A51 | §5 E3: "~99.9% utilization for ≥ 4 days", "~13.8%", "~12.4%", "< $3M available on Apr 22" [L] | ≥ 99.9% for 82.4 h (3.4 days) inside a 3.9-day span (Apr 19 05:32Z to Apr 23 03:20Z), longest unbroken 11.3 h; on Apr 22 borrow 11.8–14.0%, supply 10.4–12.6%, available $2.68 to $34.2M | `research/recall-dataset/data/chain/e3/usdc_utilization` |
+| A52 | §5 kits "To resolve": the MetaMorpho vaults on the E4 USDC market at t0; the largest E3 USDC vault | E4: bbqUSDC (USDC market), bbqUSDT (USDT market); Vault V2 adapters supply 82% of the USDC market. E3: steakUSDC | `research/recall-dataset/data/chain/e4/metamorpho_vaults_t0`, `research/recall-dataset/data/chain/e4/market_suppliers_t0`, `research/recall-dataset/data/chain/e3/metamorpho_ranking_start` |
+| A53 | sUSDe cooldown "dynamic 1–7 days" (A9) | `cooldownDuration` 86,400 s since block 24,669,809, unchanged to the E3 start; 604,800 s on Oct 10, 2025 | `research/recall-dataset/data/chain/e3/susde_cooldown` |
+| A54 | MQ-7: E4 borrows "$52.2M vs ~$76.8M"; E1 Morpho exposure; "if none did, E1 … moves to rung 4" | $76.83M; 32 markets, 10 on a market-price oracle, one breached (sUSDe/USDT); E1 keeps a small Morpho looper line | `research/recall-dataset/data/chain/e4/positions_t0_checks`, `research/recall-dataset/data/chain/e1/morpho_markets` |
+| A55 | §7.2 "the round log matches 0 of 107 Aave per-block prices" with no cause; E1 kit "Chainlink ETH/USD aggregator `0x7c7F…`" | Cause: the census reads the public aggregators, Aave its own source aggregators; both ETH/USD aggregators named; `usdeOnchain` is a minute-end value (B21, B22) | `research/recall-dataset/data/chain/e1/census_feeds`, `research/recall-dataset/data/chain/e1/usde_price_path` |
+| A56 | §8.2 gate 1 at `tier = committed`: "within ±0.005 USD of the published values" | Rounding-envelope rule, because the committed inputs are rounded too; the literal verdict is reported beside it. Release 0.2.0: envelope 2,350/2,350, literal 1,659/2,350. At `tier = raw` (A60) all 691 literal misses pass, so they were input rounding | `research/recall-dataset/data/calibration/gate1-summary.md`; `research/recall-dataset/data/calibration/gate1-raw-summary.md` |
+| A57 | §7.1 columns and enums | `positions.venue_id`; `venue_state.active`, `borrowing_enabled`, `accrued_to_treasury`; verdict `incomplete`; `n/a` in `return_leg` and `m_used`; the mixed-proxy-sides rule; provenance tags are labels | `research/recall-dataset/src/schema.ts`; `research/recall-dataset/data/MANIFEST.json` `shared_schema_gaps` |
+| A58 | §4.1 and §4.4 gaps: `n_calls`, pokes at L ≤ M, the rollback maximum for `LiquidationRaisedLtv`, the bridge's pre-launch exposure | Defined: every call sent counts; no poke at L ≤ M; one maximum per episode over all reverted calls; tracked AUM at 1% (`bound_worst`) | `Cdp.sol:2330-2343`; carry `CuratorBondEscrow.sol:41,376-416` and `CuratorRegistry.sol:189,462,972-976` @ `236cdf97`; `research/recall-dataset/src/membrane/episode.ts:256-267` |
+| A59 | OQ-14 (i) "share the raw pull"; §11 Material with h unknown; the 90-day calm window; the USD-yielding list | (i) answered: committed at `research/recall-dataset/inputs/oct10/`; `incomplete` when the signs differ; MQ-10; MQ-11 | `research/recall-dataset/inputs/oct10/PROVENANCE.md`; `research/recall-dataset/data/RESULTS.md` |
+| A60 | §8.1 "Raw E1 pull … owner to supply"; §8.2 gate 1 at `tier = raw` not run; §15 E1 "built from a raw pull that is not committed" | Supplied and committed. The census re-run on it reproduces `evidence.json` byte for byte. Its mainnet rows match the E1 chain pull row for row (Aave 902/902, Morpho 247/247 in EV-1, rounds 343/343), and every field is equal or differs by a named, row-checked rule, 0 unexplained (Aave 808/902 rows equal in every field, 94 differ by the owner's pre-position netting, its `intra_block_seq` definition or float formatting; rounds 340/343). Gate 1 at `tier = raw` passes 2,350/2,350 (commit `73f3bd1e`, after release 0.2.0; in `hypotheses` from release 0.2.1) | `research/recall-dataset/data/calibration/gate1-raw-summary.md`; `research/recall-dataset/data/calibration/oct10-crosscheck.json` |
+| A61 | §11 step 5 "did any USD collateral breach during the lock?"; OQ-2, OQ-16 and MQ-3 without data | Answered with release 0.2.0 rows: no E3 loop's HF, modeled under Aave pricing, fell below 1 (and no `LiquidationCall` hit one), and 10 Membrane runs call on the P0 oracle, all cured; no E4 mid-window call; 153,102 of 811,476 feasible replays start with L₀ > B; incumbent parameters pulled for E1, E3, E4 | `research/recall-dataset/data/RESULTS.md`; `research/recall-dataset/data/chain/*/` |
 
 ---
 
@@ -1497,3 +1712,5 @@ A combined fix task covers B1, B2 and B7; a separate task covers B8, B11 and B13
 | B18 | The Carry branch predates master's 2026-09-17/19 liquidation changes: no no-delay class (every asset capped at 90%; sUSDS and scrvUSD listed at 88% / 86% with a 4%/8h window), no paid recall-only lane, no monotone check; 12h ban with the pointer kept vs 1 day with it removed; 1.2M vs 500k call gas; stale §11.8.3 text | Carry `LiquidationEngine.sol:1422-1478`; `Cdp.sol:270,285,3323-3344`; `Constants.sol:23`; `DeployFullSystem.s.sol:250-262`; master `LiquidationEngine.sol:1603-1657`, `Cdp.sol:2474-2500` | A `carry` line runs master's §3.2 path and listings with Carry's return leg, bonds and rates (§3.3). A merge must keep master's lane and check |
 | B19 | The repo board's "DROPPED: … bonds" (2026-09-06) is likely stale: the 2026-09-11 paired-bond rulings (`specs/SPEC_MAP.md:624` @ Carry) postdate it. The curator agent's reading, that the drop meant the old reputation-bond curve, is unverified: that curve is still in code on both bases, and the canonical board is outside both repos | `AGENT_BOARD.md:25` master; Carry `specs/SPEC_MAP.md:623-625`, `CuratorRegistry.sol:693-709` | Do not cite the board line on bonds |
 | B20 | Carry: bond recapitalization lands after a liquidated borrower's shares are burned, so it never reaches that borrower | Carry `CuratorVault.sol:1708-1855,1186-1196`; `CuratorRedemptionFacet.sol:277-307` | OQ-11(b) |
+| B21 | membrane-app's Curve column `usdeOnchain` (the oct10 1-minute grid) is a minute-end quote: it equals the `get_dy` of the address kit's Curve USDe/USDC pool at the end of its minute on 222/222 grid ticks. Read as the value in force during the minute, it looks ahead up to 60 s | `research/recall-dataset/data/chain/e1/usde_price_path`; `research/recall-dataset/data/chain/e1/findings` key `curve.summary` | Read it at the minute's end (§7.2) |
+| B22 | membrane-app's census prices ETH and BTC from the public Chainlink aggregators (`0x7d4e…6fb5`, `0x4a34…84f1`; they reproduce its minute columns on 2,880/2,880 minutes), not from the source aggregators Aave priced with (`0x7c7f…20e3f8` for WETH, `0xdc71…0502` for cbBTC). This explains why the round log matches 0 of 107 Aave prices in `evidence.json meta.anchor` | `research/recall-dataset/data/chain/e1/census_feeds`; the `aggregator` column of `research/recall-dataset/inputs/oct10/chainlink_rounds.csv` | `census_compat` keeps the census's round log; a leg that must equal Aave's price reads `getAssetPrice` at N − 1 (§7.2) |

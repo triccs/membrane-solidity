@@ -97,3 +97,48 @@ test('runE1: two replays per census row, spec rows logged as n/a mechanism corre
   assert.ok(o.summary.censusClosedUsd > o.summary.engineClosedUsd);
   assert.equal(o.summary.censusClosedUsd, 54_161_136.76);
 });
+
+test('runE1 with gate 1: both tiers, two rows per census row per tier; committed verdict = rounding envelope, raw verdict = the 1e-9 rule', () => {
+  const o = runE1(1_791_158_400, { files, withGate1: true, env: {} });
+  const n = files.evidence.cohort.length;
+  const by: Record<string, number> = {};
+  for (const h of o.hypotheses) by[`${h.tier}:${h.change}`] = (by[`${h.tier}:${h.change}`] ?? 0) + 1;
+  assert.deepEqual(by, { 'committed:census_compat': n, 'committed:spec': n, 'raw:census_compat': n, 'raw:spec': n });
+  assert.equal(new Set(o.hypotheses.map((h) => h.hyp_id)).size, 4 * n, 'committed and raw ids never collide');
+  // Each tier writes its pair with one cell_key per census row; both tiers key the same rows, with hashed wallets.
+  const keysOf = (tier: string): Set<string> => new Set(o.hypotheses.filter((h) => h.tier === tier).map((h) => h.cell_key));
+  assert.deepEqual([...keysOf('raw')].sort(), [...keysOf('committed')].sort());
+  assert.equal(keysOf('raw').size, n);
+  assert.ok(o.hypotheses.every((h) => !/0x[0-9a-fA-F]{40}/.test(h.cell_key) && !/0x[0-9a-fA-F]{40}/.test(h.hyp_id) && h.rung === 0));
+  // tier = committed: the verdict is the rounding envelope (spec §7.1 / §8.2); the literal verdict is in result.
+  const cc = o.hypotheses.filter((h) => h.tier === 'committed' && h.change === 'census_compat');
+  for (const h of cc) assert.equal(h.verdict, (JSON.parse(h.result) as { verdict_envelope: string }).verdict_envelope);
+  assert.equal(cc.filter((h) => h.verdict === 'pass').length, o.gate1!.rows.verdictEnvelopePass);
+  assert.ok(cc.filter((h) => (JSON.parse(h.result) as { verdict_literal: string }).verdict_literal === 'pass').length < n);
+  // tier = raw: every row passes the raw rule and the literal rule; the spec rows carry specExtra (keys aligned).
+  const rc = o.hypotheses.filter((h) => h.tier === 'raw' && h.change === 'census_compat');
+  assert.ok(rc.every((h) => h.verdict === 'pass'));
+  assert.ok(rc.every((h) => { const p = JSON.parse(h.result) as { verdict_raw_rule: string; verdict_literal: string }; return p.verdict_raw_rule === 'pass' && p.verdict_literal === 'pass'; }));
+  const rs = o.hypotheses.filter((h) => h.tier === 'raw' && h.change === 'spec');
+  assert.ok(rs.every((h) => h.verdict === 'n/a'));
+  for (const h of rs) assert.ok(['usd_loop', 'cross_asset', 'stable_other'].includes((JSON.parse(h.result) as { group: string }).group), 'specExtra keyed on the raw rows');
+  const g = o.gate1Raw!;
+  assert.equal(g.manifest.tier, 'raw');
+  assert.equal(g.manifest.reproduction.byteIdentical, true);
+  assert.equal(g.manifest.verdicts.rawRule.gate, 'pass');
+  assert.equal(g.manifest.verdicts.literal.gate, 'pass');
+  assert.ok(g.manifest.inputs.every((f) => f.verified));
+  // The mechanism correction on the raw inputs is summarized from the same spec rows the hypotheses hold.
+  const mc = g.manifest.mechanismCorrection!;
+  assert.equal(mc.rows, n);
+  assert.equal(mc.includedRows, files.evidence.cohort.filter((r) => !r.excluded).length, 'the raw tier includes exactly the published rows');
+  let changed = 0;
+  for (const h of rs) {
+    const p = JSON.parse(h.result) as { census_compat: { excluded: boolean }; delta: { closedUsd: number } };
+    if (!p.census_compat.excluded && Math.abs(p.delta.closedUsd) > 0.005) changed++;
+  }
+  assert.equal(changed, mc.rowsClosedChanged);
+  // The replays stay on the committed inputs (E1_REPLAY_INPUT_TIER): the summary is the committed rebuild's.
+  assert.equal(o.summary.censusClosedUsd, 54_161_136.76);
+  assert.ok(Math.abs(mc.censusClosedUsd - o.summary.censusClosedUsd) < 100, 'the two tiers differ by rounding only on the census side');
+});

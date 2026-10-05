@@ -7,11 +7,11 @@ Target: `github.com/The-Membrane/membrane-app` `evm-migration` @ `28c674d1`, `pu
 - No logic difference: every mismatch on all 2350 rows is reproduced by the same code inside the row's committed-input rounding box.
 - Where the committed inputs determine the output (no change inside the row's rounding box): categorical fields match on 2345/2345 rows, membraneClosedUsd on 1069/1069, membraneOneRepayUsd on 999/999 (within ±0.005 + the ≤ 0.01 envelope).
 - Categorical fields (outcome, closedAtIndex, breaches, sales, excluded) match on 2346/2350 rows (1747/1751 of the census-included rows); the 4 flips are rounding-caused and logged, not failed.
-- USD fields within ±0.005: 1309/1751 included rows. The ±0.005 committed tolerance (spec §8.2) assumes only OUTPUTS are rounded; the INPUTS are too (healthFactor 6 dp moves B by ~4e-7, i.e. ~2e-6 x collateral in repay), so a cent match is unattainable from committed files on most rows above ~$2.5k collateral. Tier = raw (OQ-14) is the only cent-level certification.
+- USD fields within ±0.005: 1309/1751 included rows. The ±0.005 committed tolerance (spec §8.2) assumes only OUTPUTS are rounded; the INPUTS are too (healthFactor 6 dp moves B by ~4e-7, i.e. ~2e-6 x collateral in repay), so a cent match is unattainable from committed files on most rows above ~$2.5k collateral. Tier = raw (the owner's raw pull, inputs/oct10) is the only cent-level certification: gate1-raw-summary.md.
 - Independent cent-scale check of the walk: with B recovered from the published one-repay, membraneClosedUsd of later sales matches within 1 cent on 177/188 rows and inside the propagated rounding envelope on 188/188 (max |diff| $0.018923); categorical fields match on 188/188.
-- Meta totals and sensitivity scalars: 85 recomputed, 22 within tolerance, 37 inside the summed rounding envelope, 26 explained by the logged rounding flips (with or without envelope), 0 unexplained; 4 partial (inputs heuristic or bounded), 2 not reproducible (wstETH market-feed sensitivity needs the round log).
-- Spec-literal verdict (±0.005 USD): 1659/2350 rows pass (4 by a logged rounding flip; 1309/1751 census-included rows), 63 reproducible totals outside tolerance: gate 1 at tier = committed does NOT pass on the literal rule.
-- Rounding-envelope verdict (each row's committed-input rounding box, ±0.005 around it): 2350/2350 rows pass (1751/1751 census-included rows), 0 totals unexplained by rounding: gate 1 PASSES on the envelope rule. The spec's verdict is the literal one; the envelope verdict says whether any miss is more than lost digits.
+- Meta totals and sensitivity scalars: 85 recomputed, 22 within tolerance, 37 inside the summed rounding envelope, 26 explained by the logged rounding flips (with or without envelope), 0 unexplained; 4 partial (inputs heuristic or bounded), 2 not reproducible from committed files (wstETH market-feed sensitivity needs the round log; tier = raw reproduces it).
+- Literal verdict (±0.005 USD of the published value, reported beside the envelope verdict): 1659/2350 rows pass (4 by a logged rounding flip; 1309/1751 census-included rows), 63 reproducible totals outside tolerance: gate 1 at tier = committed does NOT pass on the literal rule.
+- Rounding-envelope verdict (each row's committed-input rounding box, ±0.005 around it): 2350/2350 rows pass (1751/1751 census-included rows), 0 totals unexplained by rounding: gate 1 at tier = committed PASSES. This is the spec's gate 1 rule at tier = committed (§8.2) and the census_compat hypotheses verdict (§7.1); each row's result also records its literal verdict.
 - liqLine (5 dp) as the line would flip categorical fields on 97 rows vs 4 with the hf-derived line: the 5 dp LTV rounding is the dominant committed-file loss, and healthFactor x snapshot USD recovers it.
 
 ## Per field (all rows / published-included rows)
@@ -26,12 +26,12 @@ Target: `github.com/The-Membrane/membrane-app` `evm-migration` @ `28c674d1`, `pu
 | membraneClosedUsd | 1732 | 618 | 1382 | 369 | rounding_hf_6dp 607, rounding_usd_cents 6, rounding_combined 5 |
 | membraneOneRepayUsd | 1684 | 666 | 1334 | 417 | rounding_hf_6dp 658, rounding_usd_cents 4, rounding_combined 4 |
 
-Rows: 2350 (1751 included by the census). Strict pass 1655; spec-literal verdict pass 1659; rounding-envelope verdict pass 2350; explained by committed rounding 2350; logic difference 0.
+Rows: 2350 (1751 included by the census). Strict pass 1655; rounding-envelope verdict (the spec rule) pass 2350; literal verdict pass 1659; explained by committed rounding 2350; logic difference 0.
 
 | Verdict rule | Rows pass | Totals not matched / unexplained | Gate 1 |
 | --- | ---: | ---: | --- |
-| literal ±0.005 (spec §8.2) | 1659/2350 | 63 | fail |
-| rounding envelope | 2350/2350 | 0 | pass |
+| rounding envelope (spec §8.2 rule at tier = committed; the hypotheses verdict) | 2350/2350 | 0 | pass |
+| literal ±0.005 of the published value (reported beside it) | 1659/2350 | 63 | fail |
 
 Secondary walk outputs (not in the verdict): minutesToFirstCure 2349/2350, priced 2350/2350, collClass 2350/2350, cure 2135/2350.
 
@@ -115,32 +115,32 @@ Secondary walk outputs (not in the verdict): minutesToFirstCure 2349/2350, price
 
 | Row | Included | Debt USD | Fields | Cause | Reason |
 | --- | --- | ---: | --- | --- | --- |
-| arbitrum:0x4a1285057… | yes | 29.74 | outcome "sold-at-expiry"→"sold-immediately-unlocated-line"; closedAtIndex 480→0; breaches 1→0; excluded false→true | rounding_hf_6dp | reproduced by moving healthFactor within its 6th decimal (line rel err 5.00e-7, coupled to D/C) |
-| arbitrum:0x0283a816a… | yes | 8.99 | outcome "sold-at-expiry"→"sold-immediately-unlocated-line"; closedAtIndex 480→0; breaches 1→0; excluded false→true | rounding_hf_6dp | reproduced by moving healthFactor within its 6th decimal (line rel err 5.00e-7, coupled to D/C) |
-| optimism:0x58d898444… | yes | 0.19 | breaches 5→3 | rounding_combined | reproduced only with several inputs moved within their rounding at once |
-| base:0x021263ce162e1… | yes | 0 | outcome "sold-at-band"→"sold-immediately-no-series"; closedAtIndex 3→0; breaches 1→0 | missing_raw_input | input below committed precision (usd_below_cent) |
+| arbitrum:3ef6e5b94c2… | yes | 29.74 | outcome "sold-at-expiry"→"sold-immediately-unlocated-line"; closedAtIndex 480→0; breaches 1→0; excluded false→true | rounding_hf_6dp | reproduced by moving healthFactor within its 6th decimal (line rel err 5.00e-7, coupled to D/C) |
+| arbitrum:40854763839… | yes | 8.99 | outcome "sold-at-expiry"→"sold-immediately-unlocated-line"; closedAtIndex 480→0; breaches 1→0; excluded false→true | rounding_hf_6dp | reproduced by moving healthFactor within its 6th decimal (line rel err 5.00e-7, coupled to D/C) |
+| optimism:f56d0fc43c7… | yes | 0.19 | breaches 5→3 | rounding_combined | reproduced only with several inputs moved within their rounding at once |
+| base:26e97caec97cce7… | yes | 0 | outcome "sold-at-band"→"sold-immediately-no-series"; closedAtIndex 3→0; breaches 1→0 | missing_raw_input | input below committed precision (usd_below_cent) |
 
 ## First 20 mismatching rows (cohort order: largest debt first)
 
 | Row | Included | Fields | Cause | Reason |
 | --- | --- | --- | --- | --- |
-| mainnet:0xa740c1d26d… | yes | membraneOneRepayUsd 19213241.27→19213277.5028 | rounding_hf_6dp | reproduced by moving healthFactor within its 6th decimal (line rel err 5.15e-7, coupled to D/C) |
-| mainnet:0x3ee301d27f… | no | membraneClosedUsd 4229778.33→4229782.0039; membraneOneRepayUsd 4229778.33→4229782.0039 | rounding_hf_6dp | reproduced by moving healthFactor within its 6th decimal (line rel err 4.92e-7, coupled to D/C) |
-| mainnet:0x372cae7fa1… | yes | membraneClosedUsd 25741568.84→25741569.2902; membraneOneRepayUsd 25741568.84→25741569.2902 | rounding_hf_6dp | reproduced by moving healthFactor within its 6th decimal (line rel err 6.00e-7, coupled to D/C) |
-| mainnet:0x4d43aadee7… | no | membraneClosedUsd 2490857.18→2490909.871; membraneOneRepayUsd 2490857.18→2490909.871 | rounding_hf_6dp | reproduced by moving healthFactor within its 6th decimal (line rel err 5.10e-7) |
-| mainnet:0xee7ca610d8… | no | membraneClosedUsd 707620.4→707615.7698; membraneOneRepayUsd 707620.4→707615.7698 | rounding_hf_6dp | reproduced by moving healthFactor within its 6th decimal (line rel err 4.84e-7, coupled to D/C) |
-| mainnet:0xbf3401cee6… | no | membraneClosedUsd 454534.35→454548.2075; membraneOneRepayUsd 454534.35→454548.2075 | rounding_hf_6dp | reproduced by moving healthFactor within its 6th decimal (line rel err 4.83e-7, coupled to D/C) |
-| mainnet:0xc7218ace51… | yes | membraneOneRepayUsd 5748019.95→5748034.7668 | rounding_hf_6dp | reproduced by moving healthFactor within its 6th decimal (line rel err 5.13e-7, coupled to D/C) |
-| mainnet:0xebb4ee6fe7… | no | membraneClosedUsd 706182.6→706161.6428; membraneOneRepayUsd 706182.6→706161.6428 | rounding_hf_6dp | reproduced by moving healthFactor within its 6th decimal (line rel err 4.85e-7, coupled to D/C) |
-| mainnet:0x0ed0ea598e… | no | membraneClosedUsd 1718684.29→1718700.756; membraneOneRepayUsd 1718684.29→1718700.756 | rounding_hf_6dp | reproduced by moving healthFactor within its 6th decimal (line rel err 4.96e-7, coupled to D/C) |
-| mainnet:0x4f974954f8… | no | membraneClosedUsd 987662.88→987661.3314; membraneOneRepayUsd 987662.88→987661.3314 | rounding_hf_6dp | reproduced by moving healthFactor within its 6th decimal (line rel err 4.92e-7, coupled to D/C) |
-| mainnet:0xaaa47f5d0a… | yes | membraneClosedUsd 1718649.3→1718645.0547; membraneOneRepayUsd 1718649.3→1718645.0547 | rounding_hf_6dp | reproduced by moving healthFactor within its 6th decimal (line rel err 5.04e-7, coupled to D/C) |
-| arbitrum:0xc7218ace5… | yes | membraneClosedUsd 2674101.92→2674093.9284; membraneOneRepayUsd 1511241.55→1511231.8368 | rounding_hf_6dp | reproduced by moving healthFactor within its 6th decimal (line rel err 5.04e-7, coupled to D/C) |
-| mainnet:0x984292bfd4… | no | membraneClosedUsd 704938.28→704929.3183; membraneOneRepayUsd 704938.28→704929.3183 | rounding_hf_6dp | reproduced by moving healthFactor within its 6th decimal (line rel err 4.94e-7, coupled to D/C) |
-| mainnet:0x6b040f5f25… | no | membraneClosedUsd 347120.92→347119.7366; membraneOneRepayUsd 347120.92→347119.7366 | rounding_hf_6dp | reproduced by moving healthFactor within its 6th decimal (line rel err 4.88e-7, coupled to D/C) |
-| arbitrum:0x2d8873c52… | yes | membraneClosedUsd 2145943.85→2145943.7102; membraneOneRepayUsd 1160221.39→1160221.1976 | rounding_hf_6dp | reproduced by moving healthFactor within its 6th decimal (line rel err 5.05e-7, coupled to D/C) |
-| mainnet:0xb291f15266… | no | membraneClosedUsd 402571.24→402575.4717; membraneOneRepayUsd 402571.24→402575.4717 | rounding_hf_6dp | reproduced by moving healthFactor within its 6th decimal (line rel err 4.91e-7, coupled to D/C) |
-| mainnet:0x2f471f35c7… | no | membraneClosedUsd 312969.64→312969.0661; membraneOneRepayUsd 312969.64→312969.0661 | rounding_hf_6dp | reproduced by moving healthFactor within its 6th decimal (line rel err 4.89e-7, coupled to D/C) |
-| mainnet:0x8d8b301080… | no | membraneClosedUsd 344659.3→344653.1366; membraneOneRepayUsd 344659.3→344653.1366 | rounding_hf_6dp | reproduced by moving healthFactor within its 6th decimal (line rel err 4.90e-7, coupled to D/C) |
-| mainnet:0x24a5b77a4d… | no | membraneClosedUsd 633192.8→633200.0632; membraneOneRepayUsd 633192.8→633200.0632 | rounding_hf_6dp | reproduced by moving healthFactor within its 6th decimal (line rel err 4.98e-7, coupled to D/C) |
-| arbitrum:0xe2512ab84… | yes | membraneOneRepayUsd 724035.98→724040.3254 | rounding_hf_6dp | reproduced by moving healthFactor within its 6th decimal (line rel err 5.04e-7, coupled to D/C) |
+| mainnet:dceda90dba7a… | yes | membraneOneRepayUsd 19213241.27→19213277.5028 | rounding_hf_6dp | reproduced by moving healthFactor within its 6th decimal (line rel err 5.15e-7, coupled to D/C) |
+| mainnet:0eef0f6d9c8b… | no | membraneClosedUsd 4229778.33→4229782.0039; membraneOneRepayUsd 4229778.33→4229782.0039 | rounding_hf_6dp | reproduced by moving healthFactor within its 6th decimal (line rel err 4.92e-7, coupled to D/C) |
+| mainnet:a557bb7df33b… | yes | membraneClosedUsd 25741568.84→25741569.2902; membraneOneRepayUsd 25741568.84→25741569.2902 | rounding_hf_6dp | reproduced by moving healthFactor within its 6th decimal (line rel err 6.00e-7, coupled to D/C) |
+| mainnet:e2e6237d9053… | no | membraneClosedUsd 2490857.18→2490909.871; membraneOneRepayUsd 2490857.18→2490909.871 | rounding_hf_6dp | reproduced by moving healthFactor within its 6th decimal (line rel err 5.10e-7) |
+| mainnet:c338f985a7f8… | no | membraneClosedUsd 707620.4→707615.7698; membraneOneRepayUsd 707620.4→707615.7698 | rounding_hf_6dp | reproduced by moving healthFactor within its 6th decimal (line rel err 4.84e-7, coupled to D/C) |
+| mainnet:fa95216a12bd… | no | membraneClosedUsd 454534.35→454548.2075; membraneOneRepayUsd 454534.35→454548.2075 | rounding_hf_6dp | reproduced by moving healthFactor within its 6th decimal (line rel err 4.83e-7, coupled to D/C) |
+| mainnet:6a7dc663f982… | yes | membraneOneRepayUsd 5748019.95→5748034.7668 | rounding_hf_6dp | reproduced by moving healthFactor within its 6th decimal (line rel err 5.13e-7, coupled to D/C) |
+| mainnet:4bb1e4aa8a96… | no | membraneClosedUsd 706182.6→706161.6428; membraneOneRepayUsd 706182.6→706161.6428 | rounding_hf_6dp | reproduced by moving healthFactor within its 6th decimal (line rel err 4.85e-7, coupled to D/C) |
+| mainnet:375b341d2cf9… | no | membraneClosedUsd 1718684.29→1718700.756; membraneOneRepayUsd 1718684.29→1718700.756 | rounding_hf_6dp | reproduced by moving healthFactor within its 6th decimal (line rel err 4.96e-7, coupled to D/C) |
+| mainnet:697cbfdd5935… | no | membraneClosedUsd 987662.88→987661.3314; membraneOneRepayUsd 987662.88→987661.3314 | rounding_hf_6dp | reproduced by moving healthFactor within its 6th decimal (line rel err 4.92e-7, coupled to D/C) |
+| mainnet:13d9636ae48d… | yes | membraneClosedUsd 1718649.3→1718645.0547; membraneOneRepayUsd 1718649.3→1718645.0547 | rounding_hf_6dp | reproduced by moving healthFactor within its 6th decimal (line rel err 5.04e-7, coupled to D/C) |
+| arbitrum:6a7dc663f98… | yes | membraneClosedUsd 2674101.92→2674093.9284; membraneOneRepayUsd 1511241.55→1511231.8368 | rounding_hf_6dp | reproduced by moving healthFactor within its 6th decimal (line rel err 5.04e-7, coupled to D/C) |
+| mainnet:2d479f75273f… | no | membraneClosedUsd 704938.28→704929.3183; membraneOneRepayUsd 704938.28→704929.3183 | rounding_hf_6dp | reproduced by moving healthFactor within its 6th decimal (line rel err 4.94e-7, coupled to D/C) |
+| mainnet:2f9cb7459a7e… | no | membraneClosedUsd 347120.92→347119.7366; membraneOneRepayUsd 347120.92→347119.7366 | rounding_hf_6dp | reproduced by moving healthFactor within its 6th decimal (line rel err 4.88e-7, coupled to D/C) |
+| arbitrum:0a116454cf4… | yes | membraneClosedUsd 2145943.85→2145943.7102; membraneOneRepayUsd 1160221.39→1160221.1976 | rounding_hf_6dp | reproduced by moving healthFactor within its 6th decimal (line rel err 5.05e-7, coupled to D/C) |
+| mainnet:51b3d8662147… | no | membraneClosedUsd 402571.24→402575.4717; membraneOneRepayUsd 402571.24→402575.4717 | rounding_hf_6dp | reproduced by moving healthFactor within its 6th decimal (line rel err 4.91e-7, coupled to D/C) |
+| mainnet:48dee4954d65… | no | membraneClosedUsd 312969.64→312969.0661; membraneOneRepayUsd 312969.64→312969.0661 | rounding_hf_6dp | reproduced by moving healthFactor within its 6th decimal (line rel err 4.89e-7, coupled to D/C) |
+| mainnet:b12c5987284c… | no | membraneClosedUsd 344659.3→344653.1366; membraneOneRepayUsd 344659.3→344653.1366 | rounding_hf_6dp | reproduced by moving healthFactor within its 6th decimal (line rel err 4.90e-7, coupled to D/C) |
+| mainnet:9709845e3cf2… | no | membraneClosedUsd 633192.8→633200.0632; membraneOneRepayUsd 633192.8→633200.0632 | rounding_hf_6dp | reproduced by moving healthFactor within its 6th decimal (line rel err 4.98e-7, coupled to D/C) |
+| arbitrum:aea01444f7e… | yes | membraneOneRepayUsd 724035.98→724040.3254 | rounding_hf_6dp | reproduced by moving healthFactor within its 6th decimal (line rel err 5.04e-7, coupled to D/C) |

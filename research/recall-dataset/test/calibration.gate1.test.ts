@@ -10,8 +10,9 @@
 //   - >= 99.7% categorical match on the census-INCLUDED rows (1747/1751 measured; the 4 misses are a healthFactor
 //     that rounds to exactly 1.000000 twice, a $0.19 dust row and a row whose USD rounds to $0.00).
 //   - The literal ±0.005 USD rule is NOT asserted as a pass: inputs are rounded too, so it is unattainable on most rows
-//     over ~$2.5k collateral; the report states it and tier = raw (OQ-14) is the cent-level certification. The
-//     rounding-envelope verdict, reported beside it, must pass on every row (the 0-logic-difference threshold).
+//     over ~$2.5k collateral; the report states it and tier = raw (gate1Raw.ts) is the cent-level certification. The
+//     rounding-envelope verdict (the spec §8.2 rule at tier = committed and the hypotheses verdict, spec §7.1) must
+//     pass on every row (the 0-logic-difference threshold); the literal verdict is reported beside it.
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -22,6 +23,7 @@ import {
   COMMITTED_USD_TOL,
   GATE1_CATEGORICAL,
   GATE1_FIELDS,
+  GATE1_REPORT_KEY_RULE,
   GATE1_REPORT_VERSION,
   checkRow,
   censusCompatHypothesisRow,
@@ -29,6 +31,7 @@ import {
   invertedLine,
   mechanismCorrectionRows,
   renderGate1Markdown,
+  reportKey,
   runCensusRows,
   runGate1,
   summarizeCensusRun,
@@ -36,6 +39,7 @@ import {
 import { censusCompatEngine, censusCompatRun } from '../src/calibration/censusCompat.ts';
 import type { CensusEngineInput } from '../src/calibration/censusCompat.ts';
 import { GATE1_OUT_DIR, loadCensus } from '../src/calibration/censusData.ts';
+import { DEV_SALT, walletHash } from '../src/sources/util.ts';
 import type { EvidenceRow } from '../src/calibration/censusData.ts';
 
 const files = loadCensus();
@@ -209,12 +213,20 @@ test('gate 1 hypotheses rows follow spec §7.1: two per census row (census_compa
     assert.ok(cc.verdict === 'pass' || cc.verdict === 'miss');
     assert.equal(sp.verdict, 'n/a');
   }
+  // spec §7.1: at tier = committed the verdict is the §8.2 rounding-envelope rule; the literal verdict sits in result.
   const cc = hyp.filter((h) => h.change === 'census_compat');
-  assert.equal(cc.filter((h) => h.verdict === 'pass').length, rep.rows.verdictPass);
+  assert.equal(cc.filter((h) => h.verdict === 'pass').length, rep.rows.verdictEnvelopePass);
+  assert.ok(rep.rows.verdictEnvelopePass > rep.rows.verdictPass, 'the envelope verdict, not the literal one');
+  let literalPass = 0;
+  for (const h of cc) {
+    const p = JSON.parse(h.result) as { verdict_literal: string; verdict_envelope: string };
+    assert.equal(p.verdict_envelope, h.verdict);
+    if (p.verdict_literal === 'pass') literalPass++;
+  }
+  assert.equal(literalPass, rep.rows.verdictPass, 'the literal verdict is recorded in result');
   const parsed = JSON.parse(cc[0].result) as { fields: Record<string, unknown>; verdict_literal: string; verdict_envelope: string };
   assert.deepEqual(Object.keys(parsed.fields).sort(), [...GATE1_FIELDS].sort());
-  assert.equal(parsed.verdict_literal, cc[0].verdict);
-  assert.ok(parsed.verdict_envelope === 'pass' || parsed.verdict_envelope === 'miss');
+  assert.ok(parsed.verdict_literal === 'pass' || parsed.verdict_literal === 'miss');
   const sp = JSON.parse(hyp[1].result) as Record<string, Record<string, unknown>>;
   assert.deepEqual(Object.keys(sp.spec).sort(), [...GATE1_FIELDS].sort(), 'the spec row carries the same seven fields');
   assert.deepEqual(Object.keys(sp.census_compat).sort(), [...GATE1_FIELDS].sort());
@@ -239,10 +251,11 @@ test('rounding-envelope verdict beside the literal ±0.005 one: every row passes
     assert.equal(r.verdictEnvelope, r.causes.includes('logic_difference') ? 'miss' : 'pass');
     if (r.verdict === 'pass') assert.equal(r.verdictEnvelope, 'pass', 'the envelope rule is never stricter than the literal one');
   }
-  assert.ok(rep.conclusion.some((c) => c.startsWith('Spec-literal verdict')));
-  assert.ok(rep.conclusion.some((c) => c.startsWith('Rounding-envelope verdict')));
+  assert.ok(rep.conclusion.some((c) => c.startsWith('Literal verdict')));
+  assert.ok(rep.conclusion.some((c) => c.startsWith('Rounding-envelope verdict') && c.includes("spec's gate 1 rule at tier = committed")));
   const md = renderGate1Markdown(rep);
-  assert.ok(md.includes('| rounding envelope |') && md.includes('| literal ±0.005 (spec §8.2) |'));
+  assert.ok(md.includes('| rounding envelope (spec §8.2 rule at tier = committed; the hypotheses verdict) |') &&
+    md.includes('| literal ±0.005 of the published value (reported beside it) |'));
 });
 
 test('negative control: a logic difference fails the envelope verdict too', () => {
@@ -284,6 +297,20 @@ test('the committed report and summary are current (written by src/calibration/g
   assert.ok(text.startsWith('# Gate 1'));
   assert.ok(text.includes('## Every categorical mismatch'));
   assert.ok(rep.firstMismatches.length <= 20 && rep.firstMismatches.every((m) => m.reason.length > 0));
+});
+
+test('privacy: gate1-report.json and its summary key rows by chain and salted wallet hash, never a clear address', () => {
+  // Regression: release 0.2.1's report listed 23 clear wallets (firstMismatches / categoricalMismatches keys).
+  const text = JSON.stringify(rep) + renderGate1Markdown(rep);
+  assert.equal((text.match(/0x[0-9a-f]{40}/g) ?? []).length, 0);
+  assert.deepEqual(rep.walletKeys, { rule: GATE1_REPORT_KEY_RULE, salt: 'dev' });
+  const byKey = new Map(result.rows.map((r) => [reportKey(r.chain, r.user, DEV_SALT), r]));
+  for (const m of [...rep.firstMismatches, ...rep.categoricalMismatches]) {
+    assert.match(m.key, /^[a-z]+:[0-9a-f]{64}$/);
+    assert.ok(byKey.has(m.key), m.key);
+  }
+  assert.equal(reportKey('mainnet', '0xAbC0000000000000000000000000000000000001', DEV_SALT),
+    `mainnet:${walletHash('0xabc0000000000000000000000000000000000001', DEV_SALT)}`);
 });
 
 test('the categorical comparison covers exactly the spec fields', () => {

@@ -37,3 +37,16 @@ test('live e1: LiquidationCall and Liquidate counts in EV-1 equal the committed 
   const m = await getLogs(c, { address: MORPHO_BLUE, topics: [EV.morphoLiquidate.hash], fromBlock: E1_WINDOW.fromBlock, toBlock: E1_WINDOW.toBlock });
   assert.equal(m.length, readChainTable(DIR, 'morpho_liquidations').length);
 });
+
+test('live e1: the sUSDe/USDT oracle price() at every block equals E1M_BLOCK_READS (runs, sha256, timestamps past the pull)', { skip, timeout: 900_000 }, async () => {
+  const { E1M_BLOCK_READS } = await import('../src/replay/e1morpho.ts');
+  const { readOracleEveryBlock } = await import('../src/sources/pull/e1/morphoBlockPrices.ts');
+  const oracle = '0xe47e36457d0cf83a74ae1e45382b7a044f7abd99';
+  const want = E1M_BLOCK_READS[oracle]!;
+  const got = await readOracleEveryBlock(clientFromEnv(), oracle, want.fromBlock, want.toBlock, want.tsFrom);
+  assert.deepEqual(got.runs, want.runs);
+  assert.equal(got.sha256, want.sha256);
+  assert.equal(got.reads, want.reads);
+  assert.deepEqual(got.tsAnchors, want.tsAnchors);
+  assert.equal(got.crosscheck.mismatches, 0);
+});

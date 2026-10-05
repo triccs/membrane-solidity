@@ -4,10 +4,12 @@
 // Inputs (no RPC in the build):
 //   - inputs/oct10/morpho_liquidations.csv (the owner's raw pull, 886 Liquidate logs on mainnet and Base, with the
 //     pre-liquidation position read): sources/oct10Morpho.ts;
-//   - data/chain/e1 morpho_markets, morpho_oracles, morpho_liquidations, morpho_oracle_paths (mainnet, blocks
+//   - data/chain/e1 morpho_markets, morpho_oracles, morpho_liquidations, morpho_oracle_paths, blocks (mainnet, blocks
 //     23,549,570–23,552,570; each USDe-family market's oracle classed market_price vs fixed_or_fundamental);
 //   - E1M_START_READS: Morpho Blue market() and position() at the EV-1 start block for the selected mainnet markets
-//     (verification reads, values recorded below).
+//     (verification reads, values recorded below);
+//   - E1M_BLOCK_READS: the selected market oracle's price() at every block of EV-1 and 300 blocks past it (run-length,
+//     recorded below; checked against the pull grid and the liquidations' pre/post prices).
 //
 // What runs:
 //   1. Screen every CSV row: USD loop (USD-yielding collateral against a USD debt asset, spec §11 step 3 lists and
@@ -34,6 +36,8 @@ import { loadOct10Morpho, tokenDecimals, OCT10_MORPHO_SHA256 } from '../sources/
 import type { Oct10MorphoChain, Oct10MorphoFile, Oct10MorphoRow } from '../sources/oct10Morpho.ts';
 import { E1_CHAIN_ANCHORS, morphoVenueId } from '../sources/events.ts';
 import { DEV_SALT, resolveSalt, toUnits, walletHash } from '../sources/util.ts';
+import { expandRuns, seriesSha256, tsFromAnchors } from '../sources/blockRuns.ts';
+import type { PriceRun, TsAnchor } from '../sources/blockRuns.ts';
 import { clusterPositions, isUsdYieldingCollateral, LOOPER_MIN_DEBT_USD, ltvBand, USD_DEBT } from '../sources/clusters.ts';
 import { liquidationIncentiveFactor, morphoHealthFactor, toAssetsUp } from '../incumbents/morphoBlue.ts';
 import type { EpisodeResult } from '../membrane/episode.ts';
@@ -144,21 +148,83 @@ export const E1M_START_READS = {
 export const E1M_DEBT_BASIS = 'stored_market_totals_at_start_block' as const;
 
 /**
- * The selected oracle's price() past the EV-1 pull end (block 23,552,570), read once on 2026-10-04 the same way as
- * E1M_START_READS (rpc.mevblocker.io; block timestamps from eth_getBlockByNumber). EV-1 ends at 06:00Z, but a
- * delayed-class counterpart armed after 22:00Z expires after it, so the EV-1 rows leave such an episode open. These reads
- * (the price did not move from block 23,550,564 through 23,552,870, one hour past the window) let the after-pull
- * diagnostic (E1MorphoMembraneRun.afterPull) run the expiry call on observed prices. They never enter a replay row.
+ * Debt basis of a position with no chain pull (Base), taken at its liquidation. Morpho accrues interest inside
+ * liquidate() before its health check (Morpho.sol `_accrueInterest` then `_isHealthy`), so the debt the liquidation saw is
+ * the borrower's shares at the post-accrual share price the repay itself used: ceil(repaid_assets · pre_borrow_shares /
+ * repaid_shares) (repaid_assets = toAssetsUp(repaid_shares), so this is within 1 raw unit of toAssetsUp(pre_borrow_shares)).
+ * The CSV's pre_debt_assets_raw_preaccrual is the stored debt before that accrual: with it, the position is healthy at
+ * the price the liquidation implies, which contradicts the liquidation.
  */
-export const E1M_AFTER_PULL_READS: Readonly<Record<string, { readOn: string; host: string; ticks: readonly { block: number; ts: number; price_raw: string }[] }>> = {
+export const E1M_DEBT_BASIS_AT_LIQUIDATION = 'post_accrual_share_price_of_the_repay' as const;
+
+/** Debt (raw loan units) at the liquidation under E1M_DEBT_BASIS_AT_LIQUIDATION. Throws when the repay moved no shares. */
+export function debtAtLiquidationRaw(r: Pick<Oct10MorphoRow, 'repaid_assets' | 'repaid_shares' | 'pre_borrow_shares'>): bigint {
+  const assets = BigInt(r.repaid_assets);
+  const shares = BigInt(r.repaid_shares);
+  const pre = BigInt(r.pre_borrow_shares);
+  if (shares <= 0n) throw new Error('e1morpho: repaid_shares = 0, no post-accrual share price (E1M_DEBT_BASIS_AT_LIQUIDATION)');
+  if (shares > pre) throw new Error(`e1morpho: repaid_shares ${shares} > pre_borrow_shares ${pre}`);
+  return (assets * pre + shares - 1n) / shares;
+}
+
+/** Resolution of the EV-1 Morpho oracle path: one tick per block (E1M_BLOCK_READS). */
+export const E1M_PATH_RESOLUTION = 'every_block' as const;
+
+/**
+ * price() of the selected oracle at EVERY block from the EV-1 start through 300 blocks past the E1 pull end (blocks
+ * 23,549,570–23,552,870, 3,301 reads), read once on 2026-10-05 by src/sources/pull/e1/morphoBlockPrices.ts through
+ * sources/rpc.ts clientFromEnv (public pool: rpc.mevblocker.io served every read; NODE_USE_ENV_PROXY=1; responses in
+ * .cache/rpc/). Every run boundary (the first block of a run and the block before it, 31 blocks) was re-read uncached
+ * on mainnet.gateway.tenderly.co: 0 mismatches. Recorded run-length: a run's price holds from its block until the next
+ * run's block − 1. `sha256` digests the per-block series (`block,price_raw\n` per block, morphoBlockPrices.ts seriesSha256).
+ * The blocks past the E1 pull (`tsFrom` on), which data/chain/e1 `blocks` does not hold, carry their timestamps as
+ * anchors: ts = anchor.ts + 12 · (block − anchor.block) up to the next anchor (an anchor follows a missed slot).
+ *
+ * Why every block: spec §4.1 times are per block (t_breach is the first block with L > M; the call is at the first block
+ * ≥ t_breach + k_first). The E1 pull grid samples price() every 5 blocks (20:00Z–23:00Z), then every 50, so on the grid
+ * alone a breach and its call land up to one grid step late. The build checks these runs against every grid sample and
+ * every liquidation's pre/post price() and fails loudly when one differs. The reads past block 23,552,570 never enter a
+ * replay row: they feed the after-pull diagnostic only (E1MorphoMembraneRun.afterPull).
+ */
+export interface E1MorphoBlockReads {
+  readOn: string;
+  client: string;
+  fromBlock: number;
+  toBlock: number;
+  reads: number;
+  sha256: string;
+  runs: readonly PriceRun[];
+  tsFrom: number;
+  tsAnchors: readonly TsAnchor[];
+  crosscheck: { host: string; blocks: number; mismatches: number };
+}
+
+export const E1M_BLOCK_READS: Readonly<Record<string, E1MorphoBlockReads>> = {
   '0xe47e36457d0cf83a74ae1e45382b7a044f7abd99': {
-    readOn: '2026-10-04', host: 'rpc.mevblocker.io',
-    ticks: [
-      { block: 23_552_585, ts: 1_760_162_795, price_raw: '1197015022678562528036684' },
-      { block: 23_552_600, ts: 1_760_162_975, price_raw: '1197015022678562528036684' },
-      { block: 23_552_650, ts: 1_760_163_575, price_raw: '1197015022678562528036684' },
-      { block: 23_552_870, ts: 1_760_166_227, price_raw: '1197015022678562528036684' },
+    readOn: '2026-10-05', client: 'public_pool: rpc.mevblocker.io, mainnet.gateway.tenderly.co, eth.drpc.org',
+    fromBlock: 23_549_570, toBlock: 23_552_870, reads: 3_301,
+    sha256: '4e01f1c8feb7dfd89a6b703b84237c56996c8337ea20ecc4047dbbb265524142',
+    runs: [
+      { block: 23_549_570, price_raw: '1201881692050219244311944' },
+      { block: 23_550_045, price_raw: '1198419988434553552165015' },
+      { block: 23_550_098, price_raw: '1199396847882020922454657' },
+      { block: 23_550_110, price_raw: '1199229274613400444516754' },
+      { block: 23_550_175, price_raw: '1196297848934422917786750' },
+      { block: 23_550_176, price_raw: '1198127208726083389343111' },
+      { block: 23_550_189, price_raw: '1195692940337566331127031' },
+      { block: 23_550_202, price_raw: '1197454204174560146836051' },
+      { block: 23_550_262, price_raw: '1197196185203013220573902' },
+      { block: 23_550_285, price_raw: '1194188272494953613014209' },
+      { block: 23_550_328, price_raw: '1196320214384440223930315' },
+      { block: 23_550_352, price_raw: '1194614495808764306382809' },
+      { block: 23_550_374, price_raw: '1196959688565831734067835' },
+      { block: 23_550_394, price_raw: '1194561834398957908657909' },
+      { block: 23_550_414, price_raw: '1192162498632752294490240' },
+      { block: 23_550_443, price_raw: '1195157314459452723919653' },
+      { block: 23_550_564, price_raw: '1197015022678562528036684' },
     ],
+    tsFrom: 23_552_571, tsAnchors: [{ block: 23_552_571, ts: 1_760_162_627 }, { block: 23_552_839, ts: 1_760_165_855 }],
+    crosscheck: { host: 'mainnet.gateway.tenderly.co', blocks: 31, mismatches: 0 },
   },
 };
 
@@ -238,12 +304,13 @@ export interface E1MorphoStart {
   ltv: number;
   hf: number;
   equityUsd: number;
-  basis: 'start_block_verified_on_chain' | 'pre_liquidation_read_at_implied_price';
+  basis: 'start_block_verified_on_chain' | 'at_liquidation_post_accrual_debt_implied_price';
 }
 
 /**
  * Diagnostic, never a row: a run whose delay timer is still armed at the EV-1 path end, re-run on the path extended by
- * E1M_AFTER_PULL_READS (observed prices past the window). `expiryCallTs` = timer + W + k_exp, the first expiry call.
+ * E1M_BLOCK_READS past the pull (observed price() at every block past the window). `expiryCallTs` = timer + W + k_exp; the
+ * expiry call is at the first block at or after it.
  */
 export interface E1MorphoAfterPull {
   timerStartTs: number;
@@ -290,9 +357,17 @@ export interface E1MorphoPath {
   oracle: string;
   /** Oracle scale: price_raw / 10^scaleDecimals = loan units per collateral unit (oracleScaleDecimals). */
   scaleDecimals: number;
+  /** One tick per block of EV-1 (price() from E1M_BLOCK_READS, timestamps from data/chain/e1 blocks). */
   path: PricePath;
-  gridTicks: number;
-  liquidationTicks: number;
+  resolution: typeof E1M_PATH_RESOLUTION;
+  /** Price runs inside EV-1 (a run holds one price() value over consecutive blocks). */
+  runsInWindow: number;
+  /** Pull grid samples (morpho_oracle_paths) checked equal to the block reads. */
+  gridChecked: number;
+  /** Liquidation pre/post prices (morpho_liquidations) checked equal to the block reads. */
+  liquidationPricesChecked: number;
+  /** Ticks past the EV-1 end (E1M_BLOCK_READS beyond the pull): the after-pull diagnostic only, never a row. */
+  afterPull: Tick[];
   startPx: number;
   minPx: number;
   minBlock: number;
@@ -368,38 +443,60 @@ export function oracleScaleDecimals(loanDecimals: number, collateralDecimals: nu
   return 36 + loanDecimals - collateralDecimals;
 }
 
-/** The oracle path of one Morpho oracle on EV-1: the pulled grid plus price() at each liquidation block of its markets. */
-export function e1MorphoOraclePath(oracle: string, gridRows: readonly E1PathRow[], liqs: readonly E1Liq[], scaleDecimals: number): E1MorphoPath {
-  const grid = gridRows.filter((r) => r.oracle === oracle).slice().sort((a, b) => a.block - b.block);
+/**
+ * The oracle path of one Morpho oracle on EV-1, one tick per block (E1M_PATH_RESOLUTION): price() from E1M_BLOCK_READS
+ * (re-expanded and checked against its sha256), timestamps from data/chain/e1 `blocks` inside the pull and from the
+ * reads' anchors past it. Every pull grid sample and every liquidation's pre (block N − 1) and post (block N) price()
+ * must equal the block reads, or this throws.
+ */
+export function e1MorphoOraclePath(oracle: string, gridRows: readonly E1PathRow[], liqs: readonly E1Liq[], scaleDecimals: number,
+  blockTs: ReadonlyMap<number, number>, reads: E1MorphoBlockReads | undefined = E1M_BLOCK_READS[oracle]): E1MorphoPath {
+  if (!reads) throw new Error(`e1morpho: no every-block price() reads for oracle ${oracle} (E1M_BLOCK_READS; read them with src/sources/pull/e1/morphoBlockPrices.ts)`);
+  const from = E1_CHAIN_ANCHORS.start.block;
+  const to = E1_CHAIN_ANCHORS.end.block;
+  if (reads.fromBlock > from || reads.toBlock < to) throw new Error(`e1morpho: E1M_BLOCK_READS for ${oracle} cover ${reads.fromBlock}–${reads.toBlock}, not EV-1 ${from}–${to}`);
+  if (reads.tsFrom !== to + 1) throw new Error(`e1morpho: E1M_BLOCK_READS timestamps must start at the block after the pull (${to + 1})`);
+  const series = expandRuns(reads.runs, reads.fromBlock, reads.toBlock);
+  if (seriesSha256(reads.fromBlock, series) !== reads.sha256) throw new Error(`e1morpho: E1M_BLOCK_READS for ${oracle}: runs do not reproduce the recorded sha256`);
+  const rawAt = (b: number): bigint => {
+    const v = series[b - reads.fromBlock];
+    if (v === undefined) throw new Error(`e1morpho: no block read for ${oracle} at block ${b}`);
+    return v;
+  };
+  const grid = gridRows.filter((r) => r.oracle === oracle);
   if (grid.length < 2) throw new Error(`e1morpho: oracle ${oracle} has ${grid.length} path rows in morpho_oracle_paths`);
   for (const r of grid) {
     if (r.scale_decimals !== scaleDecimals) throw new Error(`e1morpho: oracle ${oracle} path scale ${r.scale_decimals} ≠ market scale ${scaleDecimals}`);
+    if (BigInt(r.price_raw) !== rawAt(r.block)) throw new Error(`e1morpho: oracle ${oracle} grid ${r.price_raw} ≠ block read ${rawAt(r.block)} at block ${r.block}`);
   }
-  const byBlock = new Map<number, Tick>();
-  for (const r of grid) {
-    const px = r.price * E1M_LOAN_ASSET_USD;
-    byBlock.set(r.block, { block: r.block, ts: r.ts, collateralPx: px, marketPx: px });
-  }
-  let added = 0;
+  let liqChecked = 0;
   for (const l of liqs) {
-    // price() at block N is the end-of-block state the grid also reads; a grid sample at N must agree.
-    const px = toUnits(l.oracle_price_post_raw, scaleDecimals) * E1M_LOAN_ASSET_USD;
-    const g = byBlock.get(l.block);
-    if (g) {
-      if (Math.abs(g.collateralPx - px) > 1e-12 * px) throw new Error(`e1morpho: oracle ${oracle} grid ${g.collateralPx} ≠ liquidation post ${px} at block ${l.block}`);
-      continue;
-    }
-    byBlock.set(l.block, { block: l.block, ts: l.ts, collateralPx: px, marketPx: px });
-    added++;
+    if (BigInt(l.oracle_price_post_raw) !== rawAt(l.block)) throw new Error(`e1morpho: oracle ${oracle} liquidation post ${l.oracle_price_post_raw} ≠ block read at ${l.block}`);
+    if (BigInt(l.oracle_price_pre_raw) !== rawAt(l.block - 1)) throw new Error(`e1morpho: oracle ${oracle} liquidation pre ${l.oracle_price_pre_raw} ≠ block read at ${l.block - 1}`);
+    liqChecked += 2;
   }
-  const ticks = [...byBlock.values()].sort((a, b) => a.block - b.block);
-  for (let i = 1; i < ticks.length; i++) {
-    if (!(ticks[i]!.ts >= ticks[i - 1]!.ts)) throw new Error(`e1morpho: oracle ${oracle} ticks out of time order at block ${ticks[i]!.block}`);
+  const tick = (b: number, ts: number): Tick => {
+    const px = toUnits(rawAt(b), scaleDecimals) * E1M_LOAN_ASSET_USD;
+    return { block: b, ts, collateralPx: px, marketPx: px };
+  };
+  const ticks: Tick[] = [];
+  for (let b = from; b <= to; b++) {
+    const ts = blockTs.get(b);
+    if (ts === undefined) throw new Error(`e1morpho: data/chain/e1 blocks has no timestamp for block ${b}`);
+    ticks.push(tick(b, ts));
+  }
+  const afterPull: Tick[] = [];
+  for (let b = to + 1; b <= reads.toBlock; b++) afterPull.push(tick(b, tsFromAnchors(reads.tsAnchors, b)));
+  const all = [...ticks, ...afterPull];
+  for (let i = 1; i < all.length; i++) {
+    if (!(all[i]!.ts > all[i - 1]!.ts)) throw new Error(`e1morpho: oracle ${oracle} ticks out of time order at block ${all[i]!.block}`);
   }
   let min = ticks[0]!;
   for (const t of ticks) if (t.collateralPx < min.collateralPx) min = t;
+  const runsInWindow = reads.runs.filter((r) => r.block <= to).length;
   return {
-    oracle, scaleDecimals, path: { id: `e1m:${oracle}`, ticks, proxy: 'none', proxyErrUsd: null }, gridTicks: grid.length, liquidationTicks: added,
+    oracle, scaleDecimals, path: { id: `e1m:${oracle}`, ticks, proxy: 'none', proxyErrUsd: null }, resolution: E1M_PATH_RESOLUTION, runsInWindow,
+    gridChecked: grid.length, liquidationPricesChecked: liqChecked, afterPull,
     startPx: ticks[0]!.collateralPx, minPx: min.collateralPx, minBlock: min.block, endPx: ticks[ticks.length - 1]!.collateralPx,
   };
 }
@@ -432,6 +529,7 @@ export function runE1Morpho(opts: E1MorphoOptions = {}): E1MorphoOutput {
   const markets = loadChainTable('e1', 'morpho_markets', opts);
   const chainLiqs = loadChainTable('e1', 'morpho_liquidations', opts);
   const gridRows = loadChainTable('e1', 'morpho_oracle_paths', opts);
+  const blockTs = new Map(loadChainTable('e1', 'blocks', opts).map((b) => [b.block, b.ts]));
   const marketById = new Map(markets.map((m) => [m.id, m]));
   const decimals = tokenDecimals(csv.rows);
   const labels: Record<string, number> = {};
@@ -509,7 +607,7 @@ export function runE1Morpho(opts: E1MorphoOptions = {}): E1MorphoOutput {
     if (paths.has(m.oracle)) continue;
     const mids = new Set(markets.filter((x) => x.oracle === m.oracle).map((x) => x.id));
     paths.set(m.oracle, e1MorphoOraclePath(m.oracle, gridRows, chainLiqs.filter((l) => mids.has(l.market_id)),
-      oracleScaleDecimals(m.loan_decimals, m.collateral_decimals)));
+      oracleScaleDecimals(m.loan_decimals, m.collateral_decimals), blockTs));
   }
 
   // ---- positions (chain, market, borrower) ----
@@ -621,14 +719,16 @@ function startState(r: Oct10MorphoRow, ev: E1MorphoEvent, m: E1Market | null, pa
       hf: morphoHealthFactor(units, debtUsd, px, r.lltv), equityUsd: units * px - debtUsd, basis: 'start_block_verified_on_chain',
     };
   }
-  // No chain pull for this chain: the pre-liquidation read at the price the liquidation implies (labeled).
+  // No chain pull for this chain: the position the liquidation saw, at the price it implies (labeled). The debt is the
+  // post-accrual debt (E1M_DEBT_BASIS_AT_LIQUIDATION), not the CSV's pre-accrual stored debt.
   const units = toUnits(r.pre_collateral_raw, collDec);
-  const debtUsd = loanUsd(r.loan_symbol, toUnits(r.pre_debt_assets_raw_preaccrual, loanDec));
+  const debtUsd = loanUsd(r.loan_symbol, toUnits(debtAtLiquidationRaw(r), loanDec));
   bump(labels, 'e1m_position_at_liquidation_implied_price');
+  bump(labels, `e1m_debt_basis:${E1M_DEBT_BASIS_AT_LIQUIDATION}`);
   return {
     block: null, ts: null, collateralUnits: units, debtUsd, px: ev.pxLiq, ltv: debtUsd / (units * ev.pxLiq),
     hf: morphoHealthFactor(units, debtUsd, ev.pxLiq, r.lltv), equityUsd: units * ev.pxLiq - debtUsd,
-    basis: 'pre_liquidation_read_at_implied_price',
+    basis: 'at_liquidation_post_accrual_debt_implied_price',
   };
 }
 
@@ -688,7 +788,7 @@ function membraneRun(pos: PositionRow, start: E1MorphoStart, path: E1MorphoPath,
     proxy = maxProxy(path.path.proxy, sold ? E1_SALE_PROXY : 'none');
     for (const l of result.labels) bump(labels, l);
     if (cp.aboveB) bump(labels, 'l0_above_B');
-    bump(labels, 'e1m_oracle_path:grid_plus_liquidation_blocks');
+    bump(labels, `e1m_oracle_path:${E1M_PATH_RESOLUTION}`);
     const timer = result.finalState.timerStartTs;
     if (timer !== null && !result.finalState.closed) {
       bump(labels, 'e1m_timer_armed_at_path_end');
@@ -714,16 +814,13 @@ function membraneRun(pos: PositionRow, start: E1MorphoStart, path: E1MorphoPath,
 /** The after-pull diagnostic for one run (see E1MorphoAfterPull). */
 function afterPullRun(init: MembranePositionInit, path: E1MorphoPath, cfg: MembraneConfig, timer: number, collateral: string): E1MorphoAfterPull {
   const expiryCallTs = timer + cfg.delayS + cfg.kExpS;
-  const reads = E1M_AFTER_PULL_READS[path.oracle];
   const last = path.path.ticks[path.path.ticks.length - 1]!;
   const base = { timerStartTs: timer, expiryCallTs };
   const ltvAt = (px: number): number => init.debtUsd / (init.collateralUnits * px);
-  if (!reads) return { ...base, ltvAtLastRead: ltvAt(last.collateralPx), t_sale_ts: null, exposed_usd: 0, fees_usd: 0, landing_ltv: null, unresolved: `no after-pull reads for oracle ${path.oracle} (${collateral})` };
-  const extra: Tick[] = reads.ticks.filter((t) => t.block > last.block).map((t) => {
-    const px = toUnits(t.price_raw, path.scaleDecimals) * E1M_LOAN_ASSET_USD;
-    return { block: t.block, ts: t.ts, collateralPx: px, marketPx: px };
-  });
-  const lastRead = extra.length ? extra[extra.length - 1]! : last;
+  // Every block past the pull (E1M_BLOCK_READS), so the expiry call lands on its own block.
+  const extra = path.afterPull;
+  if (extra.length === 0) return { ...base, ltvAtLastRead: ltvAt(last.collateralPx), t_sale_ts: null, exposed_usd: 0, fees_usd: 0, landing_ltv: null, unresolved: `no after-pull reads for oracle ${path.oracle} (${collateral})` };
+  const lastRead = extra[extra.length - 1]!;
   if (lastRead.ts < expiryCallTs) {
     return { ...base, ltvAtLastRead: ltvAt(lastRead.collateralPx), t_sale_ts: null, exposed_usd: 0, fees_usd: 0, landing_ltv: null, unresolved: `after-pull reads end at ${lastRead.ts}, before the expiry call ${expiryCallTs}` };
   }
@@ -862,9 +959,9 @@ export function e1MorphoProxyEntries(out: E1MorphoOutput): ProxyEntry[] {
     { id: 'e1m_usd_loop_screen', side: 'label', value: `USD-yielding collateral (spec §11 step 3 list, clusters.ts, PT-*) against USD debt; beyond the lists: ${Object.keys(E1M_USD_YIELDING_BEYOND_LISTS).join(', ')} (collateral), ${Object.keys(E1M_USD_DEBT_BEYOND_LIST).join(', ')} (debt)`, appliesTo: 'EV-1 Morpho row selection (label e1m_usd_yielding_beyond_lists on rows beyond the lists)', source: 'e1morpho.ts' },
     { id: 'e1m_start_position', side: 'label', value: `Morpho position() at block ${E1M_START_READS.block} equals the CSV pre-liquidation read for every selected mainnet borrower (read ${E1M_START_READS.readOn}, ${E1M_START_READS.host}): the position is held unchanged from the EV-1 start to its liquidation`, appliesTo: 'EV-1 Morpho mainnet positions and counterparts', source: 'e1morpho.ts E1M_START_READS' },
     { id: 'e1m_debt_basis', side: 'label', value: `${E1M_DEBT_BASIS}: debt = toAssetsUp(borrowShares) at the stored totals (not accrued to the block); the engine holds debt flat`, appliesTo: 'EV-1 Morpho positions.ltv / size_usd and counterparts', source: 'e1morpho.ts' },
-    { id: 'e1m_oracle_path', side: 'label', value: p ? `market oracle price() on the E1 pull grid (${p.gridTicks} samples: 1 min for 3 h from 20:00Z, then 10 min) plus price() at ${p.liquidationTicks} liquidation block(s) not on the grid; changes between samples are not seen` : 'no oracle path', appliesTo: 'EV-1 Morpho replays (incumbent t_breach_ts, Membrane runs)', source: 'data/chain/e1 morpho_oracle_paths, morpho_liquidations.oracle_price_post_raw' },
+    { id: 'e1m_oracle_path', side: 'label', value: p ? `market oracle price() at every block of EV-1 (${p.path.ticks.length.toLocaleString('en-US')} blocks, ${p.runsInWindow} price runs; E1M_BLOCK_READS, read ${E1M_BLOCK_READS[p.oracle]!.readOn}, ${E1M_BLOCK_READS[p.oracle]!.client}), equal to the E1 pull grid at its ${p.gridChecked} samples and to the ${p.liquidationPricesChecked} liquidation pre/post prices; t_breach is the first block with L > M and the call the first block ≥ t_breach + k_first (spec §4.1)` : 'no oracle path', appliesTo: 'EV-1 Morpho replays (incumbent t_breach_ts, Membrane runs); the after-pull diagnostic on the same reads past the pull', source: 'e1morpho.ts E1M_BLOCK_READS (src/sources/pull/e1/morphoBlockPrices.ts); data/chain/e1 blocks, morpho_oracle_paths, morpho_liquidations' },
     { id: 'e1m_loan_usd', side: 'label', value: `LOAN_ASSET_USD = ${E1M_LOAN_ASSET_USD} for ${E1M_USD_LOAN_SYMBOLS.join(', ')} (the oracle quotes collateral in loan units)`, appliesTo: 'every EV-1 Morpho USD value', source: 'e1morpho.ts; pull/e1/config.ts USD_STABLE_USD' },
     { id: 'e1m_class_points', side: 'label', value: 'MQ-5 points (no_delay 0.88 / 0.96, delayed_w04 0.86 / 0.90, delayed_w95 0.40) × {same_ltv, same_buffer}, and the E1 line point (M = LLTV, class by e1WindowClass, same_ltv only)', appliesTo: 'EV-1 Morpho Membrane replays', source: 'e1morpho.ts e1MorphoClassPoints; grid.ts CLASS_POINTS' },
-    { id: 'e1m_base_rows', side: 'label', value: `${E1M_BASE_WINDOW_BY_TS}; Base is not in the E1 chain pull: positions and the observed incumbent row only, LTV at the liquidation at the price Morpho's LIF implies (repaid·LIF/seized), no Membrane counterpart`, appliesTo: 'EV-1 Morpho Base rows', source: 'e1morpho.ts' },
+    { id: 'e1m_base_rows', side: 'label', value: `${E1M_BASE_WINDOW_BY_TS}; Base is not in the E1 chain pull: positions and the observed incumbent row only, LTV at the liquidation at the price Morpho's LIF implies (repaid·LIF/seized) with the debt the liquidation saw (${E1M_DEBT_BASIS_AT_LIQUIDATION}: ceil(repaid_assets · pre_borrow_shares / repaid_shares), not the CSV's pre-accrual stored debt), no Membrane counterpart`, appliesTo: 'EV-1 Morpho Base rows (positions.ltv / size_usd, the incumbent row)', source: 'e1morpho.ts debtAtLiquidationRaw' },
   ];
 }

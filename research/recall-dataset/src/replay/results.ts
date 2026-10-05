@@ -1,5 +1,6 @@
 // RESULTS.md: a short, blunt summary of the release, rendered from the rows the build just wrote (no hand-typed numbers;
-// the only fixed text is wording and the 0.1.0 → 0.2.0 proxy ledger, whose figures are also read from the rows).
+// the only fixed text is wording and the 0.1.0 → 0.2.0 → 0.2.1 ledgers, whose figures are also read from the rows and
+// from MANIFEST.json validations).
 
 import type { ExitCurveRow, HypothesisRow, Proxy, ReplayRow } from '../schema.ts';
 import type { Manifest } from './build.ts';
@@ -7,6 +8,11 @@ import type { E4Inputs, E4MembraneOutput, IncumbentOut } from './e4.ts';
 import type { E3IncumbentOut, E3Inputs, E3MembraneOutput } from './e3.ts';
 import { E3_AAVE_USDC_VENUE, E3_STEAK_VENUE } from './e3.ts';
 import type { E1Output } from './e1.ts';
+import type { E1MorphoOutput } from './e1morpho.ts';
+import type { Oct10Crosscheck } from '../calibration/oct10Crosscheck.ts';
+import { seedRunsText } from '../calibration/gate1Raw.ts';
+import type { SeedPricedAudit } from '../calibration/gate1Raw.ts';
+import type { Gate1RawManifest, CommittedAudit, RawTotalCheck } from '../calibration/gate1Raw.ts';
 import type { CellAggregate } from './score.ts';
 import { CLASS_POINTS, E4_POLICIES } from './grid.ts';
 import { E4_ORACLES } from './paths.ts';
@@ -17,7 +23,7 @@ import { PROXY_SIDES_MIXED } from './membraneRun.ts';
 const PROXY_SIDES_MIXED_LABEL = PROXY_SIDES_MIXED;
 import { median } from '../sources/util.ts';
 import { loadChainTable } from '../sources/chain.ts';
-import { E3_CHAIN_ANCHORS } from '../sources/events.ts';
+import { E1_CHAIN_ANCHORS, E3_CHAIN_ANCHORS } from '../sources/events.ts';
 
 export interface ResultsContext {
   manifest: Manifest;
@@ -29,6 +35,8 @@ export interface ResultsContext {
   e4: { inputs: E4Inputs; membrane: E4MembraneOutput; incumbent: IncumbentOut };
   e3: { inputs: E3Inputs; membrane: E3MembraneOutput; incumbent: E3IncumbentOut; drift: number };
   e1: E1Output;
+  e1m: E1MorphoOutput;
+  crosscheck: Oct10Crosscheck;
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -84,6 +92,21 @@ function range(xs: number[]): string {
   return `${usd(med(xs))} (${usd(Math.min(...xs))}–${usd(Math.max(...xs))})`;
 }
 function sum(xs: number[]): number { return xs.reduce((a, b) => a + b, 0); }
+/** Exact dollars and cents with thousands separators and a typographic minus ($54,161,184.99). */
+export function usdc(x: number | null): string {
+  if (x === null || !Number.isFinite(x)) return 'n/a';
+  return `${x < 0 ? '−' : ''}$${Math.abs(x).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+}
+/** UTC clock time of a unix timestamp, with the date when `withDate` (2025-10-10 22:05:59Z). */
+function utc(ts: number | null, withDate = false): string {
+  if (ts === null) return 'n/a';
+  const iso = new Date(ts * 1000).toISOString();
+  return `${withDate ? `${iso.slice(0, 10)} ` : ''}${iso.slice(11, 19)}Z`;
+}
+/** n/d with thousands separators. */
+function frac(n: number, d: number): string {
+  return `${n.toLocaleString('en-US')}/${d.toLocaleString('en-US')}`;
+}
 function memberKey(r: ReplayRow): string { return `${r.size_usd}|${r.ltv}`; }
 function fees(r: ReplayRow): number { return r.keeper_fee_usd + r.stipend_usd + r.protocol_fee_usd; }
 function table(head: string[], rows: (string | number)[][]): string {
@@ -141,11 +164,16 @@ function header(ctx: ResultsContext): string {
   const m = ctx.manifest;
   const ch = m.inputs.chain;
   const evs = (['e4', 'e3', 'e1'] as const).map((e) => `\`data/chain/${e}\` (${ch[e]!.tables} tables, ${ch[e]!.rows.toLocaleString('en-US')} rows, pulled ${ch[e]!.created_at.min.slice(0, 10)}, canonical-hash mismatches ${ch[e]!.canonical_mismatches})`);
+  const owner = m.inputs.owner['inputs/oct10'];
+  const ownerText = owner
+    ? `the owner's raw Oct 10 pull \`inputs/oct10/\` (${owner.files.map((f) => `\`${f.file.split('/').pop()}\` ${f.rows.toLocaleString('en-US')} rows`).join(', ')}; ` +
+      `sha256 ${owner.files.every((f) => f.verified) ? 'equal to' : 'NOT equal to'} \`${owner.provenance}\`)`
+    : 'no owner files';
   return [
     `# Recall Coverage Dataset — results, release ${m.release}`,
     '',
     `Built ${new Date(m.build_ts * 1000).toISOString()} (${m.build_ts_source}) by \`${m.generator}\` from committed inputs only, with no RPC call: ` +
-      `${evs.join(', ')}, and the pinned membrane-app census \`${(m.inputs.offline['membrane-app']!.commit ?? '?').slice(0, 8)}\` (E1). ` +
+      `${evs.join(', ')}, ${ownerText}, and the pinned membrane-app census \`${(m.inputs.offline['membrane-app']!.commit ?? '?').slice(0, 8)}\` (E1). ` +
       `Code basis: master \`${m.code_bases.master.slice(0, 8)}\`; carry lines add the Carry \`236cdf97\` return leg, bonds and rates ` +
       '(master `32056e97` liquidation with the Carry `236cdf97` return leg; not one system on any branch yet). ' +
       `Spec: \`${m.spec}\`. Every number below is recomputed from the written rows by \`src/replay/results.ts\`. ` +
@@ -167,7 +195,8 @@ function contents(ctx: ResultsContext): string {
       `(${st.e4.engineRuns} engine runs; the others never breach on their oracle path).`,
     `- **E3:** ${ctx.e3.inputs.subjects.length} pure USD loops on Aave v3 Core (USD-family collateral only) in ${ctx.e3.inputs.clusters.length} clusters; ` +
       `${ctx.e3.inputs.mixed} accounts that also post volatile collateral are listed, not scored. ${ctx.e3.incumbent.rows.length} incumbent rows, ${ctx.e3.membrane.rows.length} Membrane rows in ${st.e3.cells} cells.`,
-    `- **E1:** ${ctx.e1.replays.length} rows: every census account (${ctx.e1.runRows.length}) under mechanism = spec and census_compat.`,
+    `- **E1:** ${ctx.e1.replays.length} census rows: every census account (${ctx.e1.runRows.length}) under mechanism = spec and census_compat, on the committed inputs; ` +
+      `${e1mRows(ctx).inc.length + e1mRows(ctx).mem.length} Morpho rows: the observed Liquidate line of ${ctx.e1m.positionRows.length} USD-loop positions and their Membrane counterparts.`,
     `- **Grid:** \`${m.grid.name}\` (${m.grid.cell_specs} E4 run specs, ${m.grid.e3_cell_specs} E3 run specs; blocks in MANIFEST.json \`grid\`). One engine run writes one row per rate scenario. ` +
       '`--grid=full` runs the factorial.',
   ].join('\n');
@@ -181,7 +210,7 @@ function changedSection(ctx: ResultsContext): string {
   const walkMax = Math.max(...e4.walk.rows.map((r) => r.startLiquidity));
   const held = ctx.e4.membrane.stats.heldLiquidityRuns;
   return [
-    '## What changed from 0.1.0 (proxies retired and kept)',
+    '## What changed from 0.1.0 to 0.2.0 (proxies retired and kept)',
     '',
     table(['0.1.0 input', '0.2.0'], [
       ['E4 positions from Wamia\'s API fixture', `retired: \`positions_t0\` (Σ borrow shares = market totals in both markets); ${e4.subjects.length} loopers, the same count`],
@@ -205,6 +234,91 @@ function changedSection(ctx: ResultsContext): string {
   ].join('\n');
 }
 
+/** What release 0.2.1 changed against 0.2.0 (inputs, rows, rules), every figure from MANIFEST.json and the rows. */
+function changed021Section(ctx: ResultsContext): string {
+  const m = ctx.manifest;
+  const g1 = g1Committed(ctx);
+  const gr = g1Raw(ctx);
+  const { inc, mem } = e1mRows(ctx);
+  const owner = m.inputs.owner['inputs/oct10'];
+  const vc = m.verdict_counts;
+  const rawRows = sum(Object.entries(vc).filter(([k]) => k.startsWith('gate1:raw:')).map(([, v]) => sum(Object.values(v))));
+  const e1mPaths = ctx.e1m.paths.reduce((a, p) => a + p.path.ticks.length, 0);
+  const x = ctx.crosscheck;
+  return [
+    '## What changed from 0.2.0',
+    '',
+    table(['0.2.0', '0.2.1'], [
+      ['the owner\'s raw Oct 10 pull (\`inputs/oct10/\`, OQ-14 (i)): in the repo, not read by the build', owner ? `read by the build (${owner.files.map((f) => `\`${f.file.split('/').pop()}\` ${f.rows.toLocaleString('en-US')} rows`).join(', ')}), each file's sha256 checked against \`${owner.provenance}\`` : 'not read'],
+      ['gate 1 at tier = committed only', gr ? `tier = raw added: ${rawRows.toLocaleString('en-US')} hypotheses rows (census_compat and spec per census row, \`tier = raw\`); membrane-app's census re-run on the raw pull reproduces evidence.json byte for byte; census_compat passes ${frac(gr.verdicts.rawRule.rowsPass, gr.verdicts.rawRule.rows)} (MANIFEST \`validations.gate1_raw\`)` : 'tier = raw not run (--no-gate1)'],
+      [g1 ? `gate 1 census_compat verdict at tier = committed: the literal ±0.005 rule (${g1.verdicts.literal.rowsPass.toLocaleString('en-US')} pass, ${(g1.verdicts.literal.rows - g1.verdicts.literal.rowsPass).toLocaleString('en-US')} miss)` : 'gate 1 census_compat verdict at tier = committed: the literal ±0.005 rule', g1 ? `the rounding-envelope rule, as the amended spec §7.1 / §8.2 say: ${frac(g1.verdicts.envelope.rowsPass, g1.verdicts.envelope.rows)} pass; the literal verdict (${frac(g1.verdicts.literal.rowsPass, g1.verdicts.literal.rows)}) stays in each row's \`result\`` : 'not run'],
+      ['E1 Morpho: MQ-7 market counts from \`data/chain/e1\` only', `per-event rows from \`morpho_liquidations.csv\`: ${ctx.e1m.positionRows.length} positions, ${inc.length} observed incumbent rows, ${mem.length} Membrane counterpart rows (${mem.filter((r) => r.infeasible).length} infeasible), ${ctx.e1m.usdLoopCells.length} looper cells, ${e1mPaths} EV-1 oracle_paths rows (the sUSDe/USDT market oracle's price() at every block)`],
+      ['the owner\'s files: not cross-checked', `joined to \`data/chain/e1\` on every mainnet row (MANIFEST \`validations.oct10_crosscheck\`): ${x.unexplained} unexplained differences`],
+      ['spec-change requests in MANIFEST \`shared_schema_gaps\` (verdict \`incomplete\`, \`positions.venue_id\`, the Aave reserve flags, provenance labels, the mixed-proxy-sides rule, E1 \`m_used = n/a\`)', `spec text now (spec appendix A57; MANIFEST \`shared_schema_gaps_closed\`); ${m.shared_schema_gaps.length} gaps remain, both from the E1 Morpho rows`],
+    ]),
+  ].join('\n');
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// E1 facts shared by the summary and the E1 section (MANIFEST validations and the written rows)
+// ---------------------------------------------------------------------------------------------------------------
+
+interface G1Committed {
+  tier: string;
+  rows: { total: number; loggedFlips: number; verdictPass: number; verdictEnvelopePass: number; logicDifference: number };
+  rowsIncluded: { total: number; categoricalAllMatch: number; usdAllMatch: number; verdictPass: number; verdictEnvelopePass: number };
+  verdicts: { literal: { rowsPass: number; rows: number; totalsUnmatched: number; gate: string }; envelope: { rowsPass: number; rows: number; totalsUnexplained: number; gate: string } };
+  conclusion: string[];
+}
+type G1Raw = Gate1RawManifest & {
+  committed_gaps: { values: number; matched: number };
+  committed_audit: CommittedAudit | null;
+  rounding_of_totals: { path: string; published: number; unroundedSum: number; diff: number; rows: number }[];
+  published_rounding: Record<string, { decimals: number; rows: number; rerunRoundsToPublished: number; oursRoundsToPublished: number }>;
+  census_audits: { csvNaiveSplitAgrees: Record<string, { lines: number; differ: number }>; roundSortAgreesWithBlockOrder: boolean; seedPricedRows: number; seedPriced: SeedPricedAudit };
+  walk_inputs: { rows: number; identical: number; ratioCells: number; ratioCellsEqual: number };
+};
+function g1Committed(ctx: ResultsContext): G1Committed | null {
+  return (ctx.manifest.validations.gate1 as G1Committed | null) ?? null;
+}
+function g1Raw(ctx: ResultsContext): G1Raw | null {
+  return (ctx.manifest.validations.gate1_raw as G1Raw | null) ?? null;
+}
+/** A recomputed raw-tier value by its evidence.json path (gate1-raw-report.json committedGaps), or null. */
+function rawGap(ctx: ResultsContext, path: string): RawTotalCheck | null {
+  return ctx.e1.gate1Raw?.report.committedGaps.find((t) => t.path === path) ?? null;
+}
+
+/** The E1 Morpho rows as written, and the looper position's facts. */
+function e1mRows(ctx: ResultsContext): { inc: ReplayRow[]; mem: ReplayRow[] } {
+  const rows = ctx.replays.filter((r) => r.event_id === 'EV-1' && r.cluster_id.startsWith('EV-1/morpho/'));
+  return { inc: rows.filter((r) => r.protocol === 'morpho'), mem: rows.filter((r) => r.protocol === 'membrane') };
+}
+interface AfterPullRow { cluster_id: string; size_usd: number; window_class: string; m_value: number; ltv_map: string; t_sale_ts: number | null; exposed_usd: number; fees_usd: number; landing_ltv: number | null; unresolved: string | null; timerStartTs: number; expiryCallTs: number }
+/** Short names of the owner-file cross-check rules (oct10Crosscheck.ts), for the In-short line. */
+const CROSSCHECK_RULE_SHORT: Readonly<Record<string, string>> = {
+  owner_nets_earlier_same_block_repaid_debt: 'pre-position netting',
+  owner_nets_earlier_same_block_seized_collateral: 'pre-position netting',
+  float_formatting_of_the_same_wad: 'float formatting',
+  float_formatting_of_the_same_answer: 'float formatting',
+  float_formatting: 'float formatting',
+};
+
+/** "Aave 808/902 rows equal in every field, 94 differ by rule (pre_debt_raw 37 pre-position netting, …)". */
+function crosscheckRowsLine(name: string, x: { rows: { compared: number; allFieldsEqual: number; differByNamedRule: number; unexplained: number };
+  fields: Record<string, { explained: Record<string, number> }> }): string {
+  const rules = Object.entries(x.fields).flatMap(([f, t]) => Object.entries(t.explained).map(([rule, n]) =>
+    `${f} ${n} ${CROSSCHECK_RULE_SHORT[rule] ?? (rule.startsWith('definition') ? 'definition' : rule.replace(/_/g, ' '))}`));
+  return `${name} ${frac(x.rows.allFieldsEqual, x.rows.compared)} rows equal in every field` +
+    (x.rows.differByNamedRule ? `, ${x.rows.differByNamedRule} differ by rule (${rules.join(', ')})` : '') +
+    (x.rows.unexplained ? `, ${x.rows.unexplained} UNEXPLAINED` : '');
+}
+
+function afterPullRows(ctx: ResultsContext): AfterPullRow[] {
+  const v = ctx.manifest.validations.e1_morpho as { after_pull?: AfterPullRow[] } | undefined;
+  return v?.after_pull ?? [];
+}
+
 function bluntSummary(ctx: ResultsContext): string[] {
   const rows = ctx.replays;
   const c = ctx.e4.incumbent.check;
@@ -222,7 +336,7 @@ function bluntSummary(ctx: ResultsContext): string[] {
   const e3Seed = sel(e3, { rate_scenario: 'MR-DESIGN-a-seed', ov_scenario: 'ov0', venue_id: E3_AAVE_USDC_VENUE, return_leg: 'master', fill_rule: 'back' });
   const dE3 = e3Seed.map((r) => ctx.e3.membrane.delta.get(r.replay_id)).filter((x): x is number => x !== undefined);
   const s = ctx.e1.summary;
-  const g1 = ctx.manifest.validations.gate1 as { conclusion: string[]; verdicts: { literal: { rowsPass: number; rows: number; gate: string }; envelope: { rowsPass: number; rows: number; gate: string } } } | null;
+  const g1 = g1Committed(ctx);
   const ev4Obs = sel(rows, { protocol: 'morpho', event_id: 'EV-4', bound: 'none' });
   const landing = calls.filter((r) => r.landing_ltv !== null).map((r) => r.landing_ltv as number);
   const memFeas = sel(rows, { protocol: 'membrane' }).filter((r) => !r.infeasible && r.m_value !== null && r.event_id !== 'EV-1');
@@ -264,13 +378,53 @@ function bluntSummary(ctx: ResultsContext): string[] {
     `- **L₀ > B:** ${memAbove.length} of ${memFeas.length} feasible E4/E3 Membrane replays start above B = M − 3pp: they are feasible only because 93% (B) is not a borrow limit on master; ` +
       'a borrower can borrow up to M and be liquidated on the next accrual tick (OQ-16).',
     `- **Clean-story test:** E4 cells: ${cnt('e4', 'near_miss')} near_miss, ${cnt('e4', 'miss')} miss, ${cnt('e4', 'incomplete')} incomplete; E3 cells: ${cnt('e3', 'near_miss')} near_miss, ` +
-      `${cnt('e3', 'miss')} miss, ${cnt('e3', 'incomplete')} incomplete. No cell can pass before the owner signs a one-sentence story: a near_miss is a cell whose Real, Material and Honest tests pass.`,
-    `- **E1:** the spec mechanism closes ${usd(s.engineClosedUsd)} where the census closes ${usd(s.censusClosedUsd)} (Δ ${usd(s.deltaClosedUsd)}); the spec rows sell at the oracle value with no slippage ` +
-      '(census parity; proxy bound_best). ' +
-      (g1 ? `Gate 1 (committed tier) does ${g1.verdicts.literal.gate === 'pass' ? '' : 'NOT '}pass the spec's literal ±0.005 USD rule (${g1.verdicts.literal.rowsPass}/${g1.verdicts.literal.rows} rows pass); ` +
-        `it ${g1.verdicts.envelope.gate === 'pass' ? 'passes' : 'fails'} the rounding-envelope rule (${g1.verdicts.envelope.rowsPass}/${g1.verdicts.envelope.rows}). ${g1.conclusion[0] ?? ''}` : 'Gate 1 not run.'),
+      `${cnt('e3', 'miss')} miss, ${cnt('e3', 'incomplete')} incomplete; E1 cells: ${cnt('e1', 'incomplete')} incomplete (no E1 SALR or calm history), ${cnt('e1', 'miss')} miss (every member infeasible). ` +
+      'No cell can pass before the owner signs a one-sentence story: a near_miss is a cell whose Real, Material and Honest tests pass.',
+    (() => {
+      const gr = g1Raw(ctx);
+      const mc = gr?.mechanismCorrection ?? null;
+      const au = gr?.committed_audit ?? null;
+      const resid = gr ? sum(Object.values(gr.rows.residuals).map((x) => x ?? 0)) : 0;
+      const x = ctx.crosscheck;
+      return `- **E1, Aave census (gate 1, spec §8.2):** ` +
+        (g1 ? `at tier = committed (evidence.json's own rounded fields) gate 1 ${g1.verdicts.envelope.gate === 'pass' ? 'passes' : 'does NOT pass'} on the spec's rounding-envelope rule ` +
+          `(${frac(g1.verdicts.envelope.rowsPass, g1.verdicts.envelope.rows)} rows); the literal ±0.005 USD rule passes ${frac(g1.verdicts.literal.rowsPass, g1.verdicts.literal.rows)} rows, because the committed inputs are rounded too. ` : 'gate 1 not run (--no-gate1). ') +
+        (gr ? `At tier = raw (the owner's raw pull) membrane-app's census re-run ${gr.reproduction.byteIdentical ? 'reproduces evidence.json byte for byte' : 'does NOT reproduce evidence.json'}, and census_compat passes ` +
+          `${frac(gr.verdicts.rawRule.rowsPass, gr.verdicts.rawRule.rows)} rows on the spec's 1e-9 rule and ${frac(gr.verdicts.literal.rowsPass, gr.verdicts.literal.rows)} on the literal ±0.005 rule (${resid} residuals): ` +
+          `gate 1 at tier = raw ${gr.verdicts.rawRule.gate === 'pass' ? 'PASSES' : 'does NOT pass'}` +
+          (au ? `; ${frac(au.committedLiteralMissRowsPassingRaw, au.committedLiteralMissRows)} committed-tier literal misses pass at tier = raw, so they were input rounding. ` : '. ') : '') +
+        `Mechanism correction (E = 0; the spec rows sell at the oracle value with no slippage, census parity, proxy bound_best): the spec mechanism closes ${usd(s.engineClosedUsd)} where the census closes ` +
+        `${usd(s.censusClosedUsd)} (Δ ${usd(s.deltaClosedUsd)}) on the ${s.includedRows.toLocaleString('en-US')} included rows of the committed inputs (the replays)` +
+        (mc ? `, and ${usdc(mc.engineClosedUsd)} vs ${usdc(mc.censusClosedUsd)} on the ${mc.includedRows.toLocaleString('en-US')} included rows of the raw inputs. ` : '. ') +
+        `The owner's files match the E1 chain pull on every mainnet row both hold (Aave ${frac(x.aave.join.matched, x.aave.join.chain)}, Morpho ${frac(x.morpho.join.matched, x.morpho.join.chain)} in EV-1, ` +
+        `Chainlink rounds ${frac(x.chainlink.join.matched, x.chainlink.join.owner)}), and every field is equal or differs by a named, row-checked rule: ` +
+        `${crosscheckRowsLine('Aave', x.aave)}; ${crosscheckRowsLine('Morpho', x.morpho)}; ${crosscheckRowsLine('Chainlink', x.chainlink)}; ${x.unexplained} unexplained differences.`;
+    })(),
+    (() => {
+      const m = ctx.e1m;
+      const { inc, mem } = e1mRows(ctx);
+      const looper = m.positions.find((p) => p.isLooper) ?? null;
+      if (!looper) return `- **E1, Morpho USD loops (MQ-7):** ${m.mq7.answer} No looper (debt ≥ $1,000) among the EV-1 USD-loop liquidations.`;
+      const li = inc.find((r) => r.cluster_id === looper.row.cluster_id && r.size_usd === looper.row.size_usd) ?? null;
+      const line = mem.find((r) => r.cluster_id === looper.row.cluster_id && r.m_used === 'n/a' && r.m_value === looper.lltv && !r.infeasible) ?? null;
+      const armed = afterPullRows(ctx).filter((a) => a.cluster_id === looper.row.cluster_id);
+      const scale = 1 / (1 - looper.start.ltv);
+      const q = m.mq7;
+      return `- **E1, Morpho USD loops (MQ-7; the owner's \`morpho_liquidations.csv\` and \`data/chain/e1\`):** ${q.marketPriced.length} of the ${q.usdeFamilyMarkets} USDe-family Morpho markets on mainnet ` +
+        `priced collateral with a market-price oracle; ${q.liquidatedMarketPriced.markets} of them had liquidations in EV-1 (${q.marketPriced.filter((x) => x.liquidations > 0).map((x) => `${x.collateral}/${x.loan} ${x.lltv}`).join(', ')}: ` +
+        `${q.liquidatedMarketPriced.logs} Liquidate logs, ${usdc(q.liquidatedMarketPriced.repaidUsd)} repaid, ${usdc(q.liquidatedMarketPriced.badDebtUsd)} bad debt); the ${q.fixedOrFundamental.markets} fixed- or fundamental-priced markets had ` +
+        `${q.fixedOrFundamental.liquidations}. The CSV's ${frac(m.csvVsChain.matched, m.csvVsChain.csvMainnetInWindow)} mainnet EV-1 rows equal the chain's Liquidate logs. The one looper (${looper.row.collateral}/${looper.loanSymbol}, ` +
+        `LLTV ${looper.lltv}, ${usd(looper.row.size_usd)} debt, LTV ${looper.start.ltv.toFixed(4)} at the EV-1 start) ` +
+        (li ? `was liquidated at ${utc(li.t_sale_ts)} (${li.breach_to_sale_s === null ? 'HF never < 1 on the oracle path' : li.breach_to_sale_s === 0 ? 'in the block where it first reached HF < 1, on the oracle\'s price() at every block' : `${(li.breach_to_sale_s / 60).toFixed(0)} min after it first reached HF < 1, on the oracle\'s price() at every block`}): ` +
+          `${usd(li.exposed_usd)} repaid, ${usd(li.liq_discount_usd)} lost to the liquidation incentive (${pct(li.liq_discount_usd / looper.start.equityUsd)} of its ${usd(looper.start.equityUsd)} equity), ${usd(li.bad_debt_usd)} bad debt. ` : '') +
+        `Its Membrane counterparts (master \`${ctx.manifest.code_bases.master.slice(0, 8)}\`; E = 0, so no recall; the sale at the oracle value with no slippage, bound_best) post that equity as collateral ` +
+        `(spec §11 step 3), about ${scale.toFixed(1)}× smaller than the loop` +
+        (line ? `; at the E1 line point (M = LLTV, ${line.window_class}, same LTV, debt ${usd(line.size_usd)}${aboveB(line) ? '; it starts above B = M − 3pp, feasible only because B is no borrow limit on master, OQ-16' : ''}) the counterpart ` +
+          `${line.exposed_usd > 0 ? `sells ${usd(line.exposed_usd)} of collateral at ${utc(line.t_sale_ts)} and pays ${usd(fees(line))} of keeper and protocol fees (landing LTV ${line.landing_ltv?.toFixed(4) ?? 'n/a'})` : 'does not sell'}` : '') +
+        `; ${armed.length} of its delayed-class runs are still armed when EV-1 ends, so their rows hold no sale (the expiry on observed prices past the pull is a diagnostic).`;
+    })(),
     `- **Proxy sides:** ${mixed} engine runs have inputs on both proxy sides (e.g. the AMM-only PT sale, bound_worst, with the SY leg at NAV, bound_best); spec §7.1 labels them bound_worst (the highest). ` +
-      'Every carry row is bound_worst through bridge_required_usd (the tracked-AUM exposure upper bound).',
+      'Such a row bounds the outcome on neither side: never quote it as a best or a worst case (spec §7.1). Every carry row is bound_worst through bridge_required_usd (the tracked-AUM exposure upper bound).',
   ];
 }
 
@@ -547,6 +701,30 @@ function e3Section(ctx: ResultsContext): string {
   ].join('\n');
 }
 
+/** Spec §14, every item, in the spec's order (wording shortened; the spec is the authority). */
+export const CLAIM_CONSTRAINTS: readonly string[] = [
+  'Name the code base: a master line says master `32056e97`; a carry line says "master `32056e97` liquidation with the Carry `236cdf97` return leg, bonds and rates; ' +
+    'not one system on any branch yet". The no-delay class, the paid recall-only lane and the monotone check exist on master only.',
+  'Never say the spread cannot go negative (covered debt accrues 0% on both, but venue losses reach depositors; do not cite `docs/CARRY-SPINE-DESIGN.md:125`).',
+  'No bond pays a borrower\'s negative spread, on either code base; do not say "bonds were dropped" (OQ-5).',
+  'Never say the curator bond covers venue losses: it returns about bond/AUM of a realized loss, pro rata; say "partly, pro rata" (OQ-11).',
+  'Never say lender yield is guaranteed: the lender bridge is required but its vault debit is not wired.',
+  'The exposed slice is sold from collateral: say so, in dollars. A recall that cures still pays the keeper and protocol fee from collateral: say that too.',
+  'Borrow cost is not 0%: quote the scenario (MR-DESIGN here); if quoting the code, list what deploying costs (protocol and curator legs, the Transmuter fee on recall, ' +
+    'the DV buffer pre-conversion fee, liquidation fees, and on Carry the stress surcharge on undeployed debt).',
+  'Name the return-leg fee: master 1–5% on the recall conversion, Carry 0 there; on both, each DV pays the public Transmuter fee when it pre-converts half its buffer to CDT ' +
+    '(`rebalanceBuffer`, `DeploymentVaultBase.sol:711`), and the recall probe haircuts 5% (B15).',
+  'No DEX return leg: no code base has one (§11.8.3); do not describe one as current or planned until OQ-17 is ruled.',
+  'The four events are scenarios, not probabilities.',
+  'Never promise an 8h window at the 96% line: on master launch USD collateral is no-delay; an 8h window exists on owner-listed segments at cap ≤ 90% and, in today\'s code, ' +
+    'on autonomous listings. Do not claim it for an autonomous listing inside its 90-day onboarding window (owner Ruling E removes the delay there; not built); after graduation ' +
+    'give M, and say that while w = 0.95 the keeper gets only the stipend below T on master (B12).',
+  '93% is not a borrow limit: on master a borrower can borrow up to the 96% line and be liquidated on the next accrual tick (OQ-16); never present B = M − 3pp as the borrow limit.',
+  'Say what a partial recall does: on today\'s code a mid-window partial recall is rolled back; a committed partial recall is an owner-proposed change that is not built (OQ-2).',
+  'Say that recall closes the loop: recall pulls up to the whole debt at breach, so a cured position is de-levered, not restored.',
+  'Name the venue chain: the `CuratorVault`, its DeploymentVault, then the external venue under it.',
+];
+
 function scoringSection(ctx: ResultsContext): string {
   const hv = ctx.hyps.filter((h) => h.change !== 'census_compat' && h.change !== 'spec');
   const by = new Map<string, number>();
@@ -610,44 +788,212 @@ function scoringSection(ctx: ResultsContext): string {
     '',
     '- **Why the others are not near_miss:**',
     ...[...reasons.entries()].sort((a, b) => b[1] - a[1]).slice(0, 8).map(([k, v]) => `  - ${v} cells: ${k}`),
-    '- **Claim constraints (spec §14) for any story drawn from these cells:** name the code base (master `32056e97`; a carry line is master `32056e97` liquidation with the Carry ' +
-      '`236cdf97` return leg, bonds and rates, not one system on any branch yet); name the venue chain (the CuratorVault, its DeploymentVault, then the external venue); ' +
-      'the exposed slice is sold from collateral, say so in dollars, and a curing recall still pays the keeper and protocol fee; ' +
-      'borrow cost is not 0% (quote the scenario: MR-DESIGN here); name the return-leg fee (master 1–5% on the recall conversion, carry 0 there; on both, each DV pays the public fee when it ' +
-      'pre-converts its buffer, and the probe haircuts 5%); never say the spread cannot go negative; no bond pays a borrower\'s negative spread, on either code base; ' +
-      'no DEX return leg exists on any code base; 93% (B = M − 3pp) is not a borrow limit on master (OQ-16); on today\'s code a mid-window partial recall is rolled back, and a ' +
-      'committed partial recall is an owner-proposed change that is not built (OQ-2); recall pulls up to the whole debt at breach, so a cured position is de-levered, not restored; ' +
-      'the four events are scenarios, not probabilities; no 8h window at the 96% line.',
+    '- **Claim constraints (spec §14) for any story drawn from these rows:**',
+    ...CLAIM_CONSTRAINTS.map((c) => `  - ${c}`),
   ].join('\n');
 }
 
 function e1Section(ctx: ResultsContext): string {
   const e = ctx.e1;
   const s = e.summary;
-  const g1 = ctx.manifest.validations.gate1 as { conclusion: string[] } | null;
-  const lines = ['## E1 (Oct 10–11 2025, Aave census and the E1 chain pull)', ''];
-  if (g1) lines.push(`- **Gate 1 (census_compat, tier = committed):** ${g1.conclusion.join(' ')}`);
-  lines.push(`- **Mechanism correction (spec engine, E = 0, deploy fees, no_delay above a 90% line else delayed 4%; the sale clears at the oracle value with no slippage, ` +
-    `census parity, so these rows are bound_best):** on the ${s.includedRows} rows census_compat includes on the rebuilt inputs ` +
-    `(evidence.json itself includes ${s.publishedIncludedRows}; ${s.excludedFlagFlips} rows flip the excluded flag on input rounding, logged in gate 1) ` +
-    `the census closes ${usd(s.censusClosedUsd)}; the spec mechanism closes ${usd(s.engineClosedUsd)} (Δ ${usd(s.deltaClosedUsd)}). ${s.rowsClosedChanged} rows change their closed amount. ` +
-    'E1 M is each account\'s census line (LT = hf·D/C), so an E1 cell mixes members with different M (m_used = n/a).');
+  const g1 = g1Committed(ctx);
+  const gr = g1Raw(ctx);
+  const lines = ['## E1 (Oct 10–11 2025: the Aave census, the owner\'s raw pull, the E1 chain pull, Morpho USD loops)', ''];
+
+  // ---- gate 1 at both tiers ----
+  lines.push('### Gate 1 (spec §8.2): census_compat against membrane-app\'s census, at both tiers', '');
+  const tierRows: (string | number)[][] = [];
+  if (g1) {
+    tierRows.push(['committed', 'evidence.json\'s rounded fields + prices-1m.json', 'rounding envelope: categorical exact, USD ±0.005 of the published value for some input in the row\'s committed rounding box',
+      frac(g1.verdicts.envelope.rowsPass, g1.verdicts.envelope.rows), frac(g1.verdicts.literal.rowsPass, g1.verdicts.literal.rows),
+      `${g1.verdicts.envelope.totalsUnexplained} unexplained by rounding (${g1.verdicts.literal.totalsUnmatched} outside ±0.005)`, g1.verdicts.envelope.gate]);
+  }
+  if (gr) {
+    tierRows.push(['raw', gr.inputs.map((f) => `\`${f.file.split('/').pop()}\``).join(' + ') + ' + prices-1m.json', 'categorical exact, USD within 1e-9 relative of the unrounded census re-run',
+      frac(gr.verdicts.rawRule.rowsPass, gr.verdicts.rawRule.rows), frac(gr.verdicts.literal.rowsPass, gr.verdicts.literal.rows),
+      `${gr.totals.matchPublished}/${gr.totals.recomputed} recomputed meta values equal (${gr.verdicts.rawRule.totalsUnmatched} unmatched)`, gr.verdicts.rawRule.gate]);
+  }
+  if (tierRows.length) {
+    lines.push(table(['tier', 'inputs', 'rule (the hypotheses verdict)', 'rows pass', 'literal ±0.005 rows pass', 'meta totals', 'gate 1'], tierRows), '');
+  } else {
+    lines.push('_Gate 1 not run (--no-gate1)._', '');
+  }
+  if (g1) {
+    lines.push(`- **tier = committed:** ${g1.conclusion[0] ?? ''} The census_compat hypotheses rows carry the rounding-envelope verdict, the spec's rule at this tier (§7.1, §8.2), ` +
+      `and record the literal verdict in \`result\`. The committed files round the inputs as well as the outputs: healthFactor at 6 dp moves B by about 4e-7, about 2e-6 × collateral ` +
+      'in repay, so a literal cent match is out of reach on most rows above about $2.5k of collateral (data/calibration/gate1-summary.md).');
+  }
+  if (gr) {
+    const au = gr.committed_audit;
+    const pr = Object.values(gr.published_rounding);
+    const prRows = sum(pr.map((x) => x.rows));
+    const prOk = sum(pr.map((x) => Math.min(x.rerunRoundsToPublished, x.oursRoundsToPublished)));
+    const head = gr.rounding_of_totals.find((t) => t.path === 'meta.cureModel.headline.membraneClosedUsd') ?? null;
+    const resid = sum(Object.values(gr.rows.residuals).map((x) => x ?? 0));
+    const maxPub = Math.max(...Object.values(gr.rows.maxAbsDiffPublished));
+    const maxRel = Math.max(...Object.values(gr.rows.maxRelDiffRerun));
+    const ca = gr.census_audits;
+    lines.push(`- **tier = raw:** the inputs are the owner's files (${gr.inputs.map((f) => `\`${f.file.split('/').pop()}\` ${f.rows.toLocaleString('en-US')} rows, sha256 ${f.verified ? 'equal to' : 'NOT equal to'} PROVENANCE.md`).join('; ')}). ` +
+      `membrane-app's build-evidence.ts (vendored at \`28c674d1\`; adapted only in its file paths and imports, plus an additive capture of the unrounded rows) re-run on them ${gr.reproduction.byteIdentical ? 'reproduces' : 'does NOT reproduce'} evidence.json byte for byte ` +
+      `(sha256 \`${gr.reproduction.rerunDocSha256.slice(0, 16)}…\`, ${gr.reproduction.leaves.total.toLocaleString('en-US')} JSON leaves, ${gr.reproduction.leaves.differ} differ). ` +
+      `census_compat on the raw inputs: categorical fields equal on ${frac(gr.rows.categoricalAllMatch, gr.rows.total)} rows, USD fields at most ${maxRel === 0 ? '0' : maxRel.toExponential(1)} relative from the unrounded re-run ` +
+      `and at most $${maxPub.toFixed(6)} from the published cents; ${resid} residual mismatches (evidence_rounding, input_drift, census_bug, logic_difference). ` +
+      `The census code audits find no census bug on this data: its naive CSV split reads every line as RFC 4180 does (${Object.entries(ca.csvNaiveSplitAgrees).map(([f, x]) => `${f} ${x.lines - x.differ}/${x.lines}`).join(', ')}), ` +
+      `and its round-log order ${ca.roundSortAgreesWithBlockOrder ? 'is' : 'is NOT'} block order. Rows that price a leg from the seed (prices-1m.json minute 0, written at the grid's decimals) because no in-window round precedes them, per census run: ` +
+      `${seedRunsText(ca.seedPriced)}; meta.anchor points read off the seed, per round rule: ${Object.entries(ca.seedPriced.anchorRules).map(([k, x]) => `${k} ${x.seedPricedPoints}/${x.points}`).join(', ')}` +
+      ` (the seeds equal the chain's last round before the window at the grid's decimals, oct10-crosscheck.json).`);
+    const settled: string[] = [];
+    if (au) {
+      settled.push(`all ${frac(au.committedLiteralMissRowsPassingRaw, au.committedLiteralMissRows)} committed-tier literal misses (${frac(au.resolvedByRaw, au.mismatchFields)} mismatched fields on ${au.mismatchRows} rows) pass: they were input rounding, not mechanism. ` +
+        `The raw inputs lie inside the committed rounding box on ${frac(au.inputsInsideBox, au.rows)} rows; the committed cause label names an input that alone breaks the match on ${frac(au.labelAgrees, au.mismatchFields)} fields ` +
+        `(the rest: ${Object.entries(au.labelOtherCause).map(([k, v]) => `${k.replace(' -> ', ' → ')} ${v}`).join(', ') || 'none'})`);
+    }
+    if (g1) {
+      settled.push(`the categorical flips of the committed rebuild do not occur: categorical fields equal on ${frac(gr.rows.categoricalAllMatch, gr.rows.total)} rows (committed tier: ${frac(g1.rows.total - g1.rows.loggedFlips, g1.rows.total)}), ` +
+        `and census_compat includes ${gr.rowsIncluded.total.toLocaleString('en-US')} rows, as evidence.json does (the committed rebuild: ${s.includedRows.toLocaleString('en-US')})`);
+    }
+    const anchor = rawGap(ctx, 'meta.anchor.residualByBlockRule.N-1.medianAbsPct');
+    const anchorP90 = rawGap(ctx, 'meta.anchor.residualByBlockRule.N-1.p90AbsPct');
+    const wPriced = rawGap(ctx, 'meta.sensitivity.wstethMarketFeedMembraneClosedUsd.priced');
+    const wMovers = rawGap(ctx, 'meta.sensitivity.wstethMarketFeedMembraneClosedUsd.movers.length');
+    const aaveAnch = rawGap(ctx, 'meta.sensitivity.aaveAnchored.priced.membraneClosedUsd');
+    settled.push(`${frac(gr.committed_gaps.matched, gr.committed_gaps.values)} values the committed tier could not reproduce now equal both the published and the re-run value` +
+      (anchor ? `: the round-log anchor residuals (N−1 rule: median |residual| ${String(anchor.ours)}%${anchorP90 ? `, p90 ${String(anchorP90.ours)}%` : ''})` : '') +
+      (wPriced ? `, the wstETH market-feed sensitivity (priced ${usdc(Number(wPriced.ours))}${wMovers ? `, ${String(wMovers.ours)} movers` : ''}` +
+        `${gr.census_audits.seedPriced.runs.wstethMarket?.seedPricedRows ? `; ${gr.census_audits.seedPriced.runs.wstethMarket.seedPricedRows} of its rows price the STETH/ETH leg from the seed, as the census does` : ''})` : '') +
+      (aaveAnch ? `, the Aave-anchored sensitivity (priced ${usdc(Number(aaveAnch.ours))})` : '') +
+      `; in all, ${frac(gr.totals.matchPublished, gr.totals.recomputed)} recomputed meta totals and sensitivity scalars equal the published ones`);
+    settled.push(`every published per-row number is the census's own rounding of the unrounded value (${frac(prOk, prRows)} field-rows), so the 5 dp liqLine and ltv0 are rounding, not a different computation` +
+      (head ? `; evidence.json sums cent-rounded rows: the unrounded headline membraneClosedUsd is $${head.unroundedSum.toLocaleString('en-US', { minimumFractionDigits: 6, maximumFractionDigits: 6 })} against the published ${usdc(head.published)} (rounding, not a mismatch)` : ''));
+    lines.push('- **What tier = raw settled that tier = committed could not:**', ...settled.map((x) => `  - ${x}.`));
+  }
+
+  // ---- mechanism correction ----
+  const mc = gr?.mechanismCorrection ?? null;
+  lines.push('', '### Mechanism correction (spec engine, E = 0, deploy fees, no_delay above a 90% line else delayed 4%; the sale clears at the oracle value with no slippage, census parity, so the spec rows are bound_best)', '');
+  lines.push(`- **Committed inputs (the EV-1 replays and positions, \`E1_REPLAY_INPUT_TIER\`; the tier = committed spec rows):** on the ${s.includedRows.toLocaleString('en-US')} rows census_compat includes on the rebuilt inputs ` +
+    `(evidence.json itself includes ${s.publishedIncludedRows.toLocaleString('en-US')}; ${s.excludedFlagFlips} rows flip the excluded flag on input rounding, logged in gate 1) ` +
+    `the census closes ${usdc(s.censusClosedUsd)}; the spec mechanism closes ${usdc(s.engineClosedUsd)} (Δ ${usdc(s.deltaClosedUsd)}). ${s.rowsClosedChanged} rows change their closed amount.`);
+  if (mc) {
+    lines.push(`- **Raw inputs (the tier = raw spec rows in hypotheses):** on the ${mc.includedRows.toLocaleString('en-US')} included rows the census closes ${usdc(mc.censusClosedUsd)}; the spec mechanism closes ` +
+      `${usdc(mc.engineClosedUsd)} (Δ ${usdc(mc.deltaClosedUsd)}). ${mc.rowsClosedChanged} rows change their closed amount, ${mc.rowsFirstSaleMoved.toLocaleString('en-US')} move their first sale, ` +
+      `${mc.rowsSoldOnlyByOne} sell under one mechanism only.`);
+  }
+  lines.push('- E1 M is each account\'s census line (LT = hf·D/C), so an E1 census cell mixes members with different M (m_used = n/a, spec §7.1).');
   const lock = e.runRows.filter((r) => !r.census.excluded && r.engine.outcome === 'held-raised-ltv-lock');
   if (lock.length) lines.push(`- **Monotone-check lock (OQ-12):** ${lock.length} included rows never sell under the spec mechanism; the census sold ${usd(sum(lock.map((r) => r.census.closedUsd)))} on them.`);
+
+  // ---- the owner's files against the chain pull ----
+  const x = ctx.crosscheck;
+  const tf = (fs: Record<string, { equal: number; compared: number; explained: Record<string, number> }>, k: string): string => {
+    const f = fs[k];
+    if (!f) return `${k} n/a`;
+    const ex = Object.entries(f.explained).map(([n, v]) => `${v} ${n.replace(/_/g, ' ')}`).join(', ');
+    return `${k} ${frac(f.equal, f.compared)}${ex ? ` (+${ex})` : ''}`;
+  };
+  const offAave = Object.entries(x.aave.ownerByChain).filter(([c]) => c !== 'mainnet');
+  const offMorpho = Object.entries(x.morpho.ownerByChain).filter(([c]) => c !== 'mainnet');
+  lines.push('', '### The owner\'s raw pull against the E1 chain pull (calibration/oct10Crosscheck.ts; MANIFEST `validations.oct10_crosscheck`, `data/calibration/oct10-crosscheck.json`)', '');
+  lines.push(
+    `- **Aave LiquidationCalls (mainnet, key tx_hash and log_index):** ${frac(x.aave.join.matched, x.aave.join.chain)} chain rows matched, ${x.aave.join.ownerOnly.count} owner-only, ${x.aave.join.chainOnly.count} chain-only. ` +
+      `Raw amounts, wallets (hashed with the chain pull's ${x.salt.source} salt), assets, blocks and the USD totals are exact on every matched row. The owner's pre-position reads net the same user's earlier liquidations in the same block: ` +
+      `${tf(x.aave.fields, 'pre_debt_raw')}, ${tf(x.aave.fields, 'pre_collateral_raw')}; the owner's intra_block_seq counts per (block, user, debt asset) on ${frac(x.aave.intraBlockSeq.ownerPerBlockUserDebtAsset, x.aave.intraBlockSeq.ownerRows)} rows, ` +
+      `the chain's per (block, user); ${tf(x.aave.fields, 'health_factor')}. Matched is not equal: ${frac(x.aave.rows.allFieldsEqual, x.aave.rows.compared)} rows are equal in every field, ${x.aave.rows.differByNamedRule} differ only by these rules. ${offAave.map(([c, n]) => `${c} ${n}`).join(', ')} rows (${sum(offAave.map(([, n]) => n)).toLocaleString('en-US')}) have no chain counterpart (the E1 pull is mainnet only).`,
+    `- **Morpho Liquidates (mainnet):** ${frac(x.morpho.join.matched, x.morpho.join.chain)} chain rows matched, ${frac(x.morpho.rows.allFieldsEqual, x.morpho.rows.compared)} equal in every field; ${x.morpho.join.ownerOnly.count} owner-only rows lie outside the chain pull's blocks ` +
+      `${x.morpho.chainWindow ? `${x.morpho.chainWindow.from.toLocaleString('en-US')}…${x.morpho.chainWindow.to.toLocaleString('en-US')}` : 'n/a'} (the owner's mainnet rows span ` +
+      `${x.morpho.ownerMainnetBlocks ? `${x.morpho.ownerMainnetBlocks.from.toLocaleString('en-US')}…${x.morpho.ownerMainnetBlocks.to.toLocaleString('en-US')}` : 'n/a'}); ${x.morpho.join.chainOnly.count} chain-only. ` +
+      `${offMorpho.map(([c, n]) => `${c} ${n}`).join(', ')} rows have no chain counterpart.`,
+    `- **Chainlink rounds:** ${frac(x.chainlink.join.matched, x.chainlink.join.owner)} rounds matched on (aggregator, round); round_id = phase << 64 | aggregator round on ${frac(x.chainlink.roundIdDecomposes.ok, x.chainlink.roundIdDecomposes.rows)}; ` +
+      `the owner's feed labels name the aggregators ${Object.entries(x.chainlink.feedLabel.labels).map(([k, v]) => `${k} = "${v}"`).join(', ')}; ${tf(x.chainlink.fields, 'answer (raw int)')}, ${tf(x.chainlink.fields, 'answer_float')} ` +
+      `(${frac(x.chainlink.rows.allFieldsEqual, x.chainlink.rows.compared)} rounds equal in every field). ` +
+      `The census seeds equal the chain's last round before the window at the grid's decimals for ${x.chainlink.seeds.filter((q) => q.equalAtGridDecimals).length}/${x.chainlink.seeds.length} feeds.`,
+    `- **Unexplained differences: ${x.unexplained}.** Every other difference is a named rule checked on each row.`,
+  );
+
+  // ---- Morpho USD loops ----
+  lines.push('', e1MorphoSection(ctx));
+
+  // ---- Aave EV-1 liquidations and cross-asset rows ----
+  lines.push('', '### Aave on chain and the cross-asset rows', '');
   try {
-    const mk = loadChainTable('e1', 'morpho_markets').filter((m) => m.usde_family && m.borrow_start_units >= 1000);
-    const mp = mk.filter((m) => m.oracle_class === 'market_price');
-    const breached = mk.filter((m) => m.liquidations > 0);
     const al = loadChainTable('e1', 'aave_liquidations').filter((l) => l.in_ev1_window);
     const uy = al.filter((l) => l.usd_yielding_collateral);
-    lines.push(`- **Morpho USD loops on Oct 10 (data/chain/e1, MQ-7):** ${mk.length} USDe-family markets with ≥ 1,000 borrowed at 23,549,570 (${mp.length} priced by a market-price oracle); ` +
-      `${breached.length} had a liquidation in EV-1 (${breached.map((m) => `${m.collateral_symbol}/${m.loan_symbol}: ${m.liquidations} logs, ${usd(m.repaid_usd)} repaid, ${usd(m.bad_debt_usd)} bad debt`).join('; ')}).`);
     lines.push(`- **Aave EV-1 liquidations on chain:** ${al.length} LiquidationCalls, ${usd(sum(al.map((l) => l.repaid_usd_oracle_pre)))} repaid at AaveOracle N−1 prices; ` +
       `${uy.length} with USD-yielding collateral (${usd(sum(uy.map((l) => l.repaid_usd_oracle_pre)))}).`);
   } catch (err) {
     lines.push(`- E1 chain tables unavailable: ${err instanceof Error ? err.message : String(err)}`);
   }
-  lines.push('- **Cross-asset rows** (volatile collateral) are labeled rung 5 (8-Hour Carry segment) and kept out of looper scoring. E1 looper cells stay `incomplete`: no E1 SALR or calm history is built.');
+  lines.push('- **Cross-asset rows** (volatile collateral) are labeled rung 5 (8-Hour Carry segment) and kept out of looper scoring. E1 looper cells stay `incomplete` (no E1 SALR or calm history is built), ' +
+    'or `miss` where every member is infeasible at the cell\'s M.');
+  return lines.join('\n');
+}
+
+/** The E1 Morpho USD-loop subsection: screen, MQ-7, the observed liquidations and the Membrane counterparts. */
+function e1MorphoSection(ctx: ResultsContext): string {
+  const m = ctx.e1m;
+  const { inc, mem } = e1mRows(ctx);
+  const lines = ['### Morpho USD loops (the owner\'s `morpho_liquidations.csv`, `data/chain/e1`; spec §8.1 (c), MQ-7)', ''];
+  const sc = m.screen;
+  const picked = new Map<string, number>();
+  for (const c of sc.candidates.filter((x) => x.selected)) {
+    const k = `${c.collateral}/${c.loan} LLTV ${c.lltv} on ${c.chain} (${c.cls === 'usd_loop' ? 'spec list' : 'beyond the lists'})`;
+    picked.set(k, (picked.get(k) ?? 0) + 1);
+  }
+  const out = sc.candidates.filter((c) => !c.selected);
+  lines.push(`- **Screen:** ${sc.rows} Liquidate rows (${Object.entries(sc.byChain).map(([c, n]) => `${c} ${n}`).join(', ')}), ${Object.entries(sc.inWindow).map(([c, n]) => `${c} ${n}`).join(', ')} inside EV-1 ` +
+    `(mainnet by block; Base, which the E1 chain pull does not cover, by the same clock times). USD loops in EV-1 (USD-yielding collateral against a USD debt asset: the spec §11 step 3 lists, ` +
+    `plus labeled tokens beyond them, MQ-11): ${[...picked.entries()].map(([k, n]) => `${n} × ${k}`).join('; ')}` +
+    (out.length ? `; outside EV-1, not selected: ${out.map((c) => `${c.collateral}/${c.loan} on ${c.chain} at block ${c.block.toLocaleString('en-US')}`).join('; ')}` : '') +
+    `. The other ${sc.byClass.not_usd_loop.rows} rows are not USD loops (the collateral is not USD-yielding or the debt is not a USD asset).`);
+  lines.push(`- **MQ-7 (answered from data/chain/e1):** ${m.mq7.answer} The CSV's ${frac(m.csvVsChain.matched, m.csvVsChain.csvMainnetInWindow)} mainnet EV-1 rows equal the chain's Liquidate logs ` +
+    `(raw amounts, shares, LLTV and the borrower hash), ${m.csvVsChain.chainOnly} chain-only.`);
+  // incumbent, per position
+  const posLines = m.positions.map((p) => {
+    const r = inc.find((x) => x.cluster_id === p.row.cluster_id && x.size_usd === p.row.size_usd) ?? null;
+    const where = `${p.row.collateral}/${p.loanSymbol} LLTV ${p.lltv} on ${p.chain}, ${usd(p.row.size_usd)} debt, LTV ${p.start.ltv.toFixed(4)} ` +
+      (p.start.basis === 'start_block_verified_on_chain' ? `at the EV-1 start (block ${p.start.block?.toLocaleString('en-US')}; position read on chain, unchanged until its liquidation)` : 'at its liquidation (the debt the liquidation saw, after Morpho accrued interest inside it, at the price Morpho\'s LIF implies; no Base pull)');
+    if (!r) return `  - ${where}: no incumbent row.`;
+    return `  - ${where}${p.isLooper ? '' : ', below the $1,000 looper floor'}: ${r.n_calls} Liquidate at ${utc(r.t_sale_ts, true)}, ${usd(r.exposed_usd)} repaid, ${usd(r.liq_discount_usd)} liquidation-incentive cost ` +
+      `(${pct(r.liq_discount_usd / p.start.equityUsd)} of the position's ${usd(p.start.equityUsd)} equity), ${usd(r.bad_debt_usd)} bad debt; ` +
+      (r.breach_to_sale_s === null ? (p.membraneSkipped !== null ? 'no oracle path on this chain (no Base pull).' : 'HF never < 1 on the oracle path.') : r.breach_to_sale_s === 0 ? 'liquidatable and liquidated in the same block (the oracle\'s price() at every block of EV-1).' : `liquidatable from ${utc(r.t_breach_ts)} (the oracle\'s price() at every block of EV-1), ${(r.breach_to_sale_s / 3600).toFixed(1)} h before it was taken.`);
+  });
+  lines.push('- **Incumbent, observed (Morpho Blue, bound none):**', ...posLines);
+  // Membrane counterparts of the looper(s)
+  const ap = afterPullRows(ctx);
+  const written = new Map(mem.map((r) => [r.replay_id, r]));
+  for (const p of m.positions.filter((q) => q.isLooper)) {
+    const runs = p.membrane;
+    const tr: (string | number)[][] = runs.map((run) => {
+      // The row as written (replays), keyed by its id; the run supplies only the class point it ran.
+      const r = written.get(run.row.replay_id);
+      if (!r) throw new Error(`results: E1 Morpho replay ${run.row.replay_id} was not written`);
+      const a = ap.find((x) => x.cluster_id === p.row.cluster_id && x.window_class === run.point.windowClass && x.m_value === run.point.M && x.ltv_map === run.ltvMap) ?? null;
+      const open = a !== null;
+      return [`${run.point.windowClass}${run.point.source === 'e1_line' ? ' (E1 line)' : ''}`, run.point.M, run.ltvMap, r.infeasible ? 'infeasible (L > M)' : r.ltv.toFixed(4),
+        r.infeasible ? 'n/a' : usd(r.size_usd), r.infeasible ? 'n/a' : r.n_calls > 0 ? utc(r.t_breach_ts) : 'never', r.t_sale_ts === null ? (open ? 'armed, open at the EV-1 end' : 'no sale') : utc(r.t_sale_ts),
+        r.infeasible ? 'n/a' : usd(r.exposed_usd), r.infeasible ? 'n/a' : usd(fees(r)), r.landing_ltv === null ? 'n/a' : r.landing_ltv.toFixed(4),
+        a ? (a.t_sale_ts === null ? (a.unresolved ?? 'no sale on the reads past the pull') : `${utc(a.t_sale_ts, true)}: ${usd(a.exposed_usd)} sold, ${usd(a.fees_usd)} fees`) : '—'];
+    });
+    lines.push('', `**Membrane counterparts of the ${p.row.collateral}/${p.loanSymbol} looper** (master \`${ctx.manifest.code_bases.master.slice(0, 8)}\`, baseline, MR-CODE, TM-unbound; E = 0: no recall, so this tests ` +
+      'the liquidation path alone; the sale clears at the oracle value with no slippage, so a selling row is bound_best; one-block keeper latency, 12 s, on the market oracle\'s price() at every block of EV-1, so the breach is the first block with L > M and the call the next block, spec §4.1). ' +
+      `Each posts the looper's ${usd(p.start.equityUsd)} equity as collateral (spec §11 step 3), so it is about ${(1 / (1 - p.start.ltv)).toFixed(1)}× smaller than the loop: compare fees and the slice sold as shares of that equity, not with the loop's dollars. ` +
+      `X is collateral sold, in dollars. The last column is a diagnostic, not a row: a delayed-class run still armed when EV-1 ends (${utc(E1_CHAIN_ANCHORS.end.ts, true)}, block ` +
+      `${E1_CHAIN_ANCHORS.end.block.toLocaleString('en-US')}), re-run on the market oracle's observed price() at every block past the pull (E1M_BLOCK_READS, through block ${ctx.e1m.paths[0] ? (ctx.e1m.paths[0].afterPull.at(-1)?.block ?? E1_CHAIN_ANCHORS.end.block).toLocaleString('en-US') : 'n/a'}).`, '');
+    lines.push(table(['class', 'M', 'ltv_map', 'start LTV', 'debt', 'breach', 'sale', 'X sold', 'fees', 'landing LTV', 'expiry past the pull (diagnostic)'], tr));
+  }
+  // the other positions, one line each
+  for (const p of m.positions.filter((q) => !q.isLooper)) {
+    if (p.membraneSkipped) { lines.push('', `- **${p.row.collateral}/${p.loanSymbol} on ${p.chain} (${usd(p.row.size_usd)} debt):** no Membrane counterpart (${p.membraneSkipped}).`); continue; }
+    const all = p.membrane.map((x) => {
+      const r = written.get(x.row.replay_id);
+      if (!r) throw new Error(`results: E1 Morpho replay ${x.row.replay_id} was not written`);
+      return r;
+    });
+    const rs = all.filter((r) => !r.infeasible);
+    lines.push('', `- **${p.row.collateral}/${p.loanSymbol} on ${p.chain} (${usd(p.row.size_usd)} debt, below the looper floor, not scored):** ${rs.filter((r) => r.n_calls > 0).length} of ${rs.length} feasible counterparts call, ` +
+      `${rs.filter((r) => r.exposed_usd > 0).length} sell (X ${usdc(sum(rs.map((r) => r.exposed_usd)))} in all, fees ${usdc(sum(rs.map(fees)))}); ${all.length - rs.length} are infeasible (L > M).`);
+  }
+  lines.push('', `- **Not built:** E1 Morpho SALR, calm gap and holding days (null); a membrane_core sUSDe oracle path (the counterparts run on the market oracle); recall (E = 0); Base counterparts (no Base pull).`);
   return lines.join('\n');
 }
 
@@ -661,24 +1007,32 @@ function proxiesSection(ctx: ResultsContext): string {
       `${Object.entries(m.bound_counts).map(([k, v]) => `${k} ${v}`).join(', ')}. A replay\'s proxy is the highest among its inputs (spec §7.1): the oracle path, the venue liquidity ` +
       'it read (when it called), a venue value past the pull end (bound_best when held on the best side, bound_worst when zero on the worst side), the sale model (when the run read it: ' +
       'the AMM-only PT sale is bound_worst, the SY leg bound_best at NAV and bound_worst on Curve), and the carry bridge rule (bound_worst, on every row with bridge_required_usd). ' +
-      `${m.label_counts[PROXY_SIDES_MIXED_LABEL] ?? 0} engine runs have inputs on both sides (label ${PROXY_SIDES_MIXED_LABEL}); the spec has no rule for them, so they take the highest (spec-change request).`,
+      `${m.label_counts[PROXY_SIDES_MIXED_LABEL] ?? 0} engine runs have inputs on both sides (label ${PROXY_SIDES_MIXED_LABEL}): spec §7.1 keeps proxy = bound_worst (the highest), ` +
+      'but such a row bounds the outcome on neither side: never quote it as a best or a worst case.',
     '',
     table(['proxy', 'side', 'value', 'applies to'], rows),
   ].join('\n');
 }
 
-function missingSection(): string {
+function missingSection(ctx: ResultsContext): string {
+  const x = ctx.crosscheck;
+  const offAave = sum(Object.entries(x.aave.ownerByChain).filter(([c]) => c !== 'mainnet').map(([, n]) => n));
+  const offMorpho = sum(Object.entries(x.morpho.ownerByChain).filter(([c]) => c !== 'mainnet').map(([, n]) => n));
+  const armed = afterPullRows(ctx).length;
   return [
     '## What is still missing',
     '',
     '- **EV-2:** not pulled (vault and market ids per chain, MQ-7).',
+    `- **Owner rows off mainnet:** ${offAave.toLocaleString('en-US')} Aave rows (Arbitrum, Optimism, Base) and ${offMorpho} Morpho Base rows of the owner's files have no chain counterpart (the E1 pull is mainnet only), ` +
+      `and ${x.morpho.join.ownerOnly.count} owner-only Morpho mainnet rows lie outside the chain pull's blocks: they rest on the owner's pull alone. The E1 census replays stay on the committed inputs (\`E1_REPLAY_INPUT_TIER\`); the raw inputs carry gate 1 and the mechanism correction in hypotheses.`,
+    `- **E1 Morpho:** ${armed} delayed-class counterpart runs are still armed when EV-1 ends and are written open (their expiry past the pull is a MANIFEST diagnostic, not a row; spec-change request for a rule); ` +
+      'no Base counterpart (no Base pull); no membrane_core sUSDe path; no recall (E = 0); no E1 SALR, calm gap or holding days, so E1 looper cells stay `incomplete`.',
     '- **E3 holding days:** no closed-position history before the start block; Material on E3 is decided only where ΔSALR and the calm gap share a sign.',
     '- **E3 Membrane oracle:** the USDe leg is the deepest Curve pool\'s mid sampled every 25 blocks (3,600 s TWAP); Uniswap and FRAX / crvUSD-quoted pools are not compared; USDT / DAI underlyings are held at $1; the P0 oracle\'s halt or unsafe states are not modeled (spec §8.2: always safe, bound_best).',
     '- **Vault walk after t0 + 600 (E4):** not pulled; written as a pair (held = best, zero = worst). Vault V2 adapters (82% of the USDC market\'s supply) are Membrane-reachable 0 (B2) and modeled as detection only.',
     '- **Synthetic vault state per call:** venue_state holds the CuratorVault / DV start split at a reference Σ; the state after each keeper call is per replay and not written.',
     '- **Calm windows:** 30 days, not 90 (E4: the markets are 71–77 days old; E3: the pull took 30).',
     '- **Owner sign-off:** no one-sentence story is signed, so no cell can pass.',
-    '- **E1 `tier = raw`:** the chain pull rebuilds the 593 mainnet census rows; the L2 rows still need L2 archive endpoints or the owner\'s raw pull (OQ-14).',
     '- **Pendle limit orders, reUSD redemption, Curve swap replay:** the PT sale is AMM only; the SY leg is at NAV (best side) or sold on the Curve reUSD/USDC pool (worst side), never redeemed; Curve TokenExchange logs were not pulled.',
   ].join('\n');
 }
@@ -690,6 +1044,8 @@ export function renderResults(ctx: ResultsContext): string {
     '## In short',
     '',
     ...bluntSummary(ctx),
+    '',
+    changed021Section(ctx),
     '',
     changedSection(ctx),
     '',
@@ -711,7 +1067,7 @@ export function renderResults(ctx: ResultsContext): string {
     '',
     proxiesSection(ctx),
     '',
-    missingSection(),
+    missingSection(ctx),
     '',
     '## Detail tables',
     '',

@@ -26,6 +26,12 @@
 //
 // The Morpho per-event rows (spec §8.1 (c), MQ-7: the observed Liquidate logs of the USD loops and their Membrane
 // counterparts) are built by e1morpho.ts on the same config and engine call (e1SpecConfig, runE1SpecEngine).
+//
+// Gate 1 (spec §8.2, §7.1) is written at both tiers: tier = committed (calibration/gate1.ts on evidence.json's own
+// rounded fields) and tier = raw (calibration/gate1Raw.ts on the owner's raw pull, inputs/oct10: the census re-run
+// reproduces evidence.json byte for byte). Each tier writes two hypotheses rows per census row (census_compat, spec).
+// The EV-1 `replays` and `positions` rows are built on the committed inputs (E1_REPLAY_INPUT_TIER); the tier = raw
+// spec rows in `hypotheses` carry the same mechanism correction on the raw inputs.
 
 import type { MembraneConfig, MembranePositionInit, PricePath } from '../common/contracts.ts';
 import type { HypothesisRow, PositionRow, ReplayRow, WindowClass } from '../schema.ts';
@@ -38,6 +44,8 @@ import type { CensusEngine, CensusEngineInput, CensusEngineOutput } from '../cal
 import { loadCensus, CENSUS_COMMIT } from '../calibration/censusData.ts';
 import type { CensusFiles, EvidenceRow } from '../calibration/censusData.ts';
 import { runCensusRows, summarizeCensusRun, runGate1, gate1HypothesisRows, mechanismCorrectionRows } from '../calibration/gate1.ts';
+import { gate1RawForBuild } from '../calibration/gate1Raw.ts';
+import type { Gate1RawManifest, Gate1RawReport } from '../calibration/gate1Raw.ts';
 import type { Gate1HypothesisOptions } from '../calibration/gate1.ts';
 import type { CensusRunRow, CensusRunSummary, Gate1Report } from '../calibration/gate1.ts';
 import { clusterPositions, isUsdYieldingCollateral, ltvBand } from '../sources/clusters.ts';
@@ -67,6 +75,13 @@ export const E1_NO_DELAY_ABOVE = MAX_LTV_HARD_CAP;
 export const E1_TM = 'TM-unbound' as const;
 /** No recall venue: E = 0. The replay's venue_id records that. */
 export const E1_NO_VENUE = 'none';
+/**
+ * The census inputs the EV-1 `replays` and `positions` rows are built on: the committed evidence.json rebuild (rounded
+ * fields; a few rows flip a categorical field on input rounding, logged in gate 1). MODELING CHOICE (release 0.2.1):
+ * the raw inputs (inputs/oct10) differ from them only inside each row's committed rounding box (gate1-raw-report.json
+ * committedAudit) and carry the mechanism correction as the tier = raw `hypotheses` rows; RESULTS.md reports both.
+ */
+export const E1_REPLAY_INPUT_TIER = 'committed' as const;
 
 /**
  * Chain names in the census → chain ids (ethereum-lists/chains: eip155-1, -42161, -10, -8453). Optimism and Base are
@@ -209,6 +224,8 @@ export interface E1Output {
   replays: ReplayRow[];
   hypotheses: HypothesisRow[];
   gate1: Gate1Report | null;
+  /** Gate 1 at tier = raw (gate1Raw.ts gate1RawForBuild): the MANIFEST entry and the full report; null without gate 1. */
+  gate1Raw: { manifest: Gate1RawManifest; report: Gate1RawReport } | null;
   usdLoopCells: string[];
   residualRel: number;
   hashSalt: 'env' | 'dev';
@@ -347,27 +364,36 @@ export function runE1(buildTs: number, opts: { files?: CensusFiles; env?: Record
     },
   };
   let gate1: Gate1Report | null = null;
+  let gate1Raw: E1Output['gate1Raw'] = null;
   if (opts.withGate1 !== false) {
     const g1 = runGate1({ files });
     gate1 = g1.report;
     hypotheses.push(...gate1HypothesisRows(g1, buildTs, runRows, hypOpts));
+    // tier = raw: the census input stage on the owner's raw pull (no RPC), the same keys, salt and spec engine.
+    const raw = gate1RawForBuild(buildTs, makeSpecCensusEngine(files.prices.columns.ethOracle.length), { ...hypOpts, files });
+    hypotheses.push(...raw.hypotheses);
+    gate1Raw = { manifest: raw.manifest, report: raw.report };
   } else {
     hypotheses.push(...mechanismCorrectionRows(runRows, buildTs, hypOpts));
   }
   return {
-    runRows, summary, byGroup, positions, replays, hypotheses, gate1, usdLoopCells: [...usdLoopCells], residualRel,
+    runRows, summary, byGroup, positions, replays, hypotheses, gate1, gate1Raw, usdLoopCells: [...usdLoopCells], residualRel,
     hashSalt: source,
   };
 }
 
+/** The EV-1 Membrane rows of e1morpho.ts rest on the same keeper latency, sale discount and E = 0 as the census rows. */
+const E1_MORPHO_MEMBRANE = 'the EV-1 Morpho Membrane replays (e1morpho.ts)';
+
 export function e1ProxyEntries(residualRel: number): ProxyEntry[] {
   return [
-    { id: 'e1_minute_grid_residual', side: 'label', value: `median |residual| ${(residualRel * 100).toFixed(4)}% of price (proxy_err_usd = that × collateral)`, appliesTo: 'EV-1 spec replays', source: 'evidence.json meta.anchor (sources/membraneApp.ts oct10OracleResidual); spec §7.2' },
-    { id: 'e1_keeper_latency', side: 'label', value: `${E1_K_FIRST_S} s first / ${E1_K_EXP_S} s expiry, quantized to the 60 s grid`, appliesTo: 'EV-1 spec replays', source: 'e1.ts' },
-    { id: 'e1_sale_discount', side: E1_SALE_PROXY, value: `${E1_SALE_DISCOUNT}: the sale clears at the oracle value, no slippage (census parity)`, appliesTo: 'EV-1 spec replays that sell (proxy bound_best)', source: 'e1.ts; curePath.ts:369-374' },
-    { id: 'e1_m_used', side: 'label', value: 'M = the census line inverted from Aave\'s health factor per account (LT = hf·D/C, spec §8.2): m_used = n/a (neither temp_ltv nor cap), m_value per member, so an E1 cell mixes members with different M', appliesTo: 'every EV-1 row', source: 'e1.ts; spec-change request (an m_used value for the census line)' },
-    { id: 'e1_recall', side: 'label', value: 'E = 0 (no deployedTo venue)', appliesTo: 'every EV-1 replay', source: 'spec §8.2' },
-    { id: 'e1_census_commit', side: 'label', value: CENSUS_COMMIT, appliesTo: 'every EV-1 row', source: 'calibration/censusData.ts' },
+    { id: 'e1_minute_grid_residual', side: 'label', value: `median |residual| ${(residualRel * 100).toFixed(4)}% of price (proxy_err_usd = that × collateral)`, appliesTo: 'EV-1 census spec replays', source: 'evidence.json meta.anchor (sources/membraneApp.ts oct10OracleResidual; reproduced at tier = raw, gate1-raw-report.json); spec §7.2' },
+    { id: 'e1_keeper_latency', side: 'label', value: `${E1_K_FIRST_S} s first / ${E1_K_EXP_S} s expiry, quantized to the 60 s grid on census rows`, appliesTo: `EV-1 census spec replays and ${E1_MORPHO_MEMBRANE} (on the market oracle's price() at every block, so exact to the block: breach_to_sale_s = k_first)`, source: 'e1.ts' },
+    { id: 'e1_sale_discount', side: E1_SALE_PROXY, value: `${E1_SALE_DISCOUNT}: the sale clears at the oracle value, no slippage (census parity)`, appliesTo: `EV-1 census spec replays and ${E1_MORPHO_MEMBRANE} that sell (proxy bound_best)`, source: 'e1.ts; curePath.ts:369-374' },
+    { id: 'e1_m_used', side: 'label', value: 'M = the census line inverted from Aave\'s health factor per account (LT = hf·D/C, spec §8.2): m_used = n/a (neither temp_ltv nor cap), m_value per member, so an E1 cell mixes members with different M', appliesTo: 'every EV-1 census row', source: 'e1.ts; spec §7.1 column notes (E1 spec rows carry m_used = n/a)' },
+    { id: 'e1_recall', side: 'label', value: 'E = 0 (no deployedTo venue)', appliesTo: `every EV-1 census replay and ${E1_MORPHO_MEMBRANE}`, source: 'spec §8.2' },
+    { id: 'e1_census_commit', side: 'label', value: CENSUS_COMMIT, appliesTo: 'every EV-1 census row', source: 'calibration/censusData.ts' },
+    { id: 'e1_replay_input_tier', side: 'label', value: `${E1_REPLAY_INPUT_TIER}: the EV-1 census replays and positions are built on the evidence.json rebuild (rounded inputs); gate 1 is written at tier = committed and tier = raw (the owner's raw pull, inputs/oct10), and the tier = raw spec rows in hypotheses carry the mechanism correction on the raw inputs`, appliesTo: 'every EV-1 census replay and position', source: 'e1.ts E1_REPLAY_INPUT_TIER; calibration/gate1Raw.ts' },
   ];
 }
 

@@ -1,6 +1,6 @@
 {
   "dataset": "Recall Coverage Dataset",
-  "release": "0.2.0",
+  "release": "0.2.1",
   "spec": "docs/RESEARCH-RECALL-COVERAGE-DATASET.md",
   "build_ts": 1791144000,
   "build_ts_source": "argument",
@@ -61,7 +61,7 @@
         "repo": "github.com/The-Membrane/membrane-app (branch evm-migration)",
         "commit": "28c674d10b80f9e3350782fa013a44890a7184e1",
         "licence": "owner's repo; no licence file at the pinned commit",
-        "used_for": "E1 oct10 census and minute grid (gate 1, mechanism correction)"
+        "used_for": "E1 oct10 census and minute grid (gate 1 at both tiers, mechanism correction); its build-evidence.ts is vendored (calibration/vendor/buildEvidence.ts) for the tier = raw re-run"
       },
       "wamia": {
         "repo": "github.com/HediKharouf0/Wamia",
@@ -74,6 +74,32 @@
         "commit": "ae1a3e57645b1b9d082a128b441c2d6f85ccf79d",
         "licence": "MIT",
         "used_for": "E1 cross-checks (data/chain/e1/kaskad_compare was built by the E1 pull)"
+      }
+    },
+    "owner": {
+      "inputs/oct10": {
+        "files": [
+          {
+            "file": "inputs/oct10/aave_liquidations_enriched.csv",
+            "sha256": "6c103a21d83956dad9917a125697a31f59d40ca639d07d4b6cd5e2b9f7a209c2",
+            "rows": 3111,
+            "verified": true
+          },
+          {
+            "file": "inputs/oct10/chainlink_rounds.csv",
+            "sha256": "a87b9f193ce0d1263ff6f3c288fe7e054ecb912daf7f77b9a4baa44278f0e922",
+            "rows": 343,
+            "verified": true
+          },
+          {
+            "file": "inputs/oct10/morpho_liquidations.csv",
+            "sha256": "8e5b0bc2062554ed82ff53de6413c242c1e650ab3333f09a6cdee83e9bf51f5e",
+            "rows": 886,
+            "verified": true
+          }
+        ],
+        "provenance": "inputs/oct10/PROVENANCE.md",
+        "used_for": "gate 1 at tier = raw (aave_liquidations_enriched.csv, chainlink_rounds.csv: the files membrane-app's census read); the E1 Morpho per-event rows (morpho_liquidations.csv); all three cross-checked against data/chain/e1 (validations.oct10_crosscheck). Raw addresses stay in these inputs; the tables carry salted hashes only"
       }
     }
   },
@@ -701,18 +727,18 @@
       "dropped_jsonl": false
     },
     "venues": {
-      "rows": 91,
+      "rows": 93,
       "files": [
         {
           "path": "venues.csv",
-          "bytes": 37820,
-          "sha256": "60829d139ce3830f0cee4457d752d3dbb41e25b7b080ea74aec2d5b887449326",
+          "bytes": 38192,
+          "sha256": "08a7ba85f6929ed818e66be66b378985a5eda51d3c908f7137eb8ae02ef8114e",
           "gzip": false
         },
         {
           "path": "venues.jsonl",
-          "bytes": 65564,
-          "sha256": "d4ad26ab2ff22f6c21b913c1e13ebab2b39cfc0d9bf22f1ed17d32a4097439d5",
+          "bytes": 66580,
+          "sha256": "c1b6435dbddf037356bc7fafcdbbc9384596ece9fcee597ab2e004fc0f65f211",
           "gzip": false
         }
       ],
@@ -820,18 +846,18 @@
       "dropped_jsonl": false
     },
     "oracle_paths": {
-      "rows": 50891,
+      "rows": 53892,
       "files": [
         {
           "path": "oracle_paths.csv.gz",
-          "bytes": 853215,
-          "sha256": "3323ac1d21c0774bb59f574e2be7c7353e27b83503a0ec271fd4edbbc5cbc1ac",
+          "bytes": 869803,
+          "sha256": "7dd52456704bb5de14dcb3616e5594d998145f5ade3f11307e12d279eb3342f7",
           "gzip": true
         },
         {
           "path": "oracle_paths.jsonl.gz",
-          "bytes": 902319,
-          "sha256": "63c482d96c5c9e4dc87de3ef71d064a4c3df867809a900b799d17628c4e205bc",
+          "bytes": 920238,
+          "sha256": "934568d18df5198abe88ec49f4d3e32e350376ac4ee6d42a5647d01242027480",
           "gzip": true
         }
       ],
@@ -882,18 +908,18 @@
       "dropped_jsonl": false
     },
     "positions": {
-      "rows": 2897,
+      "rows": 2900,
       "files": [
         {
           "path": "positions.csv",
-          "bytes": 796634,
-          "sha256": "fe93aeb47f1b3371aa4c31dc39e98a32ca78cd8689099c118805593451900e84",
+          "bytes": 797869,
+          "sha256": "e1076a69fff9015f0672e1b4ea480722737dd7af56ce2c836657e86b58aeec02",
           "gzip": false
         },
         {
           "path": "positions.jsonl",
-          "bytes": 1398290,
-          "sha256": "8b109726367d4fa27f576c185eea3fe55466ec344ed7c697872b73392177fdd4",
+          "bytes": 1400149,
+          "sha256": "516ff1173a5a03e765a5d7060357b42021d93dd1d23e4b200f02bb010fa93e3a",
           "gzip": false
         }
       ],
@@ -917,12 +943,12 @@
       "dropped_jsonl": false
     },
     "replays": {
-      "rows": 990197,
+      "rows": 990222,
       "files": [
         {
           "path": "replays.csv.gz",
-          "bytes": 27616577,
-          "sha256": "fde37dc3963b7a84d567e617004f6e8cf0c9aae94b77ad29235d43a74a778407",
+          "bytes": 27618283,
+          "sha256": "7a717c28fd2b193b1d5c69dc887af4c8a0c12d9aa534a62e2a4ef872d9a4f8b2",
           "gzip": true
         }
       ],
@@ -996,12 +1022,12 @@
       "dropped_jsonl": true
     },
     "hypotheses": {
-      "rows": 74309,
+      "rows": 79020,
       "files": [
         {
           "path": "hypotheses.csv.gz",
-          "bytes": 5596176,
-          "sha256": "471aecab8d8b49a41bc560241653f451ced72d7f9c1b9fc9ab4639306dedca0c",
+          "bytes": 5894044,
+          "sha256": "27c970197fd558b6b1f4847a4fcb80d26b398faccc6e4fe89acbc499462efcfc",
           "gzip": true
         }
       ],
@@ -1021,12 +1047,12 @@
   },
   "proxy_counts": {
     "replays": {
-      "none": 604117,
+      "none": 604136,
       "bound_worst": 324850,
-      "bound_best": 61230
+      "bound_best": 61236
     },
     "oracle_paths": {
-      "none": 35985,
+      "none": 38986,
       "bound_worst": 14394,
       "bound_best": 512
     },
@@ -1042,7 +1068,7 @@
     }
   },
   "bound_counts": {
-    "none": 773040,
+    "none": 773065,
     "worst": 108653,
     "best": 108504
   },
@@ -1331,43 +1357,113 @@
       "id": "e1_minute_grid_residual",
       "side": "label",
       "value": "median |residual| 0.8147% of price (proxy_err_usd = that × collateral)",
-      "appliesTo": "EV-1 spec replays",
-      "source": "evidence.json meta.anchor (sources/membraneApp.ts oct10OracleResidual); spec §7.2"
+      "appliesTo": "EV-1 census spec replays",
+      "source": "evidence.json meta.anchor (sources/membraneApp.ts oct10OracleResidual; reproduced at tier = raw, gate1-raw-report.json); spec §7.2"
     },
     {
       "id": "e1_keeper_latency",
       "side": "label",
-      "value": "12 s first / 12 s expiry, quantized to the 60 s grid",
-      "appliesTo": "EV-1 spec replays",
+      "value": "12 s first / 12 s expiry, quantized to the 60 s grid on census rows",
+      "appliesTo": "EV-1 census spec replays and the EV-1 Morpho Membrane replays (e1morpho.ts) (on the market oracle's price() at every block, so exact to the block: breach_to_sale_s = k_first)",
       "source": "e1.ts"
     },
     {
       "id": "e1_sale_discount",
       "side": "bound_best",
       "value": "0: the sale clears at the oracle value, no slippage (census parity)",
-      "appliesTo": "EV-1 spec replays that sell (proxy bound_best)",
+      "appliesTo": "EV-1 census spec replays and the EV-1 Morpho Membrane replays (e1morpho.ts) that sell (proxy bound_best)",
       "source": "e1.ts; curePath.ts:369-374"
     },
     {
       "id": "e1_m_used",
       "side": "label",
       "value": "M = the census line inverted from Aave's health factor per account (LT = hf·D/C, spec §8.2): m_used = n/a (neither temp_ltv nor cap), m_value per member, so an E1 cell mixes members with different M",
-      "appliesTo": "every EV-1 row",
-      "source": "e1.ts; spec-change request (an m_used value for the census line)"
+      "appliesTo": "every EV-1 census row",
+      "source": "e1.ts; spec §7.1 column notes (E1 spec rows carry m_used = n/a)"
     },
     {
       "id": "e1_recall",
       "side": "label",
       "value": "E = 0 (no deployedTo venue)",
-      "appliesTo": "every EV-1 replay",
+      "appliesTo": "every EV-1 census replay and the EV-1 Morpho Membrane replays (e1morpho.ts)",
       "source": "spec §8.2"
     },
     {
       "id": "e1_census_commit",
       "side": "label",
       "value": "28c674d10b80f9e3350782fa013a44890a7184e1",
-      "appliesTo": "every EV-1 row",
+      "appliesTo": "every EV-1 census row",
       "source": "calibration/censusData.ts"
+    },
+    {
+      "id": "e1_replay_input_tier",
+      "side": "label",
+      "value": "committed: the EV-1 census replays and positions are built on the evidence.json rebuild (rounded inputs); gate 1 is written at tier = committed and tier = raw (the owner's raw pull, inputs/oct10), and the tier = raw spec rows in hypotheses carry the mechanism correction on the raw inputs",
+      "appliesTo": "every EV-1 census replay and position",
+      "source": "e1.ts E1_REPLAY_INPUT_TIER; calibration/gate1Raw.ts"
+    },
+    {
+      "id": "e1m_source",
+      "side": "label",
+      "value": "inputs/oct10/morpho_liquidations.csv sha256 8e5b0bc20625… (owner delivery 2026-10-04; 247/247 mainnet EV-1 rows equal the chain's Liquidate logs) + data/chain/e1 morpho tables",
+      "appliesTo": "every EV-1 Morpho row",
+      "source": "sources/oct10Morpho.ts; inputs/oct10/PROVENANCE.md"
+    },
+    {
+      "id": "e1m_usd_loop_screen",
+      "side": "label",
+      "value": "USD-yielding collateral (spec §11 step 3 list, clusters.ts, PT-*) against USD debt; beyond the lists: sUSDf, sAMM-USDC/cUSDO (collateral), USDf, crvUSD, eUSD (debt)",
+      "appliesTo": "EV-1 Morpho row selection (label e1m_usd_yielding_beyond_lists on rows beyond the lists)",
+      "source": "e1morpho.ts"
+    },
+    {
+      "id": "e1m_start_position",
+      "side": "label",
+      "value": "Morpho position() at block 23549570 equals the CSV pre-liquidation read for every selected mainnet borrower (read 2026-10-04, rpc.mevblocker.io): the position is held unchanged from the EV-1 start to its liquidation",
+      "appliesTo": "EV-1 Morpho mainnet positions and counterparts",
+      "source": "e1morpho.ts E1M_START_READS"
+    },
+    {
+      "id": "e1m_debt_basis",
+      "side": "label",
+      "value": "stored_market_totals_at_start_block: debt = toAssetsUp(borrowShares) at the stored totals (not accrued to the block); the engine holds debt flat",
+      "appliesTo": "EV-1 Morpho positions.ltv / size_usd and counterparts",
+      "source": "e1morpho.ts"
+    },
+    {
+      "id": "e1m_oracle_path",
+      "side": "label",
+      "value": "market oracle price() at every block of EV-1 (3,001 blocks, 17 price runs; E1M_BLOCK_READS, read 2026-10-05, public_pool: rpc.mevblocker.io, mainnet.gateway.tenderly.co, eth.drpc.org), equal to the E1 pull grid at its 224 samples and to the 4 liquidation pre/post prices; t_breach is the first block with L > M and the call the first block ≥ t_breach + k_first (spec §4.1)",
+      "appliesTo": "EV-1 Morpho replays (incumbent t_breach_ts, Membrane runs); the after-pull diagnostic on the same reads past the pull",
+      "source": "e1morpho.ts E1M_BLOCK_READS (src/sources/pull/e1/morphoBlockPrices.ts); data/chain/e1 blocks, morpho_oracle_paths, morpho_liquidations"
+    },
+    {
+      "id": "e1m_loan_usd",
+      "side": "label",
+      "value": "LOAN_ASSET_USD = 1 for USDC, USDT (the oracle quotes collateral in loan units)",
+      "appliesTo": "every EV-1 Morpho USD value",
+      "source": "e1morpho.ts; pull/e1/config.ts USD_STABLE_USD"
+    },
+    {
+      "id": "e1m_class_points",
+      "side": "label",
+      "value": "MQ-5 points (no_delay 0.88 / 0.96, delayed_w04 0.86 / 0.90, delayed_w95 0.40) × {same_ltv, same_buffer}, and the E1 line point (M = LLTV, class by e1WindowClass, same_ltv only)",
+      "appliesTo": "EV-1 Morpho Membrane replays",
+      "source": "e1morpho.ts e1MorphoClassPoints; grid.ts CLASS_POINTS"
+    },
+    {
+      "id": "e1m_base_rows",
+      "side": "label",
+      "value": "base_rows_in_ev1_by_timestamp; Base is not in the E1 chain pull: positions and the observed incumbent row only, LTV at the liquidation at the price Morpho's LIF implies (repaid·LIF/seized) with the debt the liquidation saw (post_accrual_share_price_of_the_repay: ceil(repaid_assets · pre_borrow_shares / repaid_shares), not the CSV's pre-accrual stored debt), no Membrane counterpart",
+      "appliesTo": "EV-1 Morpho Base rows (positions.ltv / size_usd, the incumbent row)",
+      "source": "e1morpho.ts debtAtLiquidationRaw"
+    },
+    {
+      "id": "gate1_raw_inputs",
+      "side": "label",
+      "value": "the owner's raw pull, inputs/oct10/aave_liquidations_enriched.csv (3111 rows, sha256 6c103a21d839…), inputs/oct10/chainlink_rounds.csv (343 rows, sha256 a87b9f193ce0…), verified against inputs/oct10/PROVENANCE.md; read by membrane-app's build-evidence.ts @ 28c674d1 (vendored, paths and imports adapted)",
+      "appliesTo": "gate 1 tier = raw hypotheses rows (MANIFEST validations.gate1_raw)",
+      "source": "calibration/gate1Raw.ts, rawCensus.ts, vendor/buildEvidence.ts; sources/oct10.ts"
     },
     {
       "id": "provenance_slot_estimated",
@@ -1414,9 +1510,9 @@
     {
       "id": "proxy_sides_mixed",
       "side": "label",
-      "value": "rows whose inputs sit on both proxy sides (e.g. the AMM-only PT sale, bound_worst, with the SY leg at NAV, bound_best): spec §7.1 takes the highest (bound_worst); spec-change request for a mixed rule",
+      "value": "rows whose inputs sit on both proxy sides (e.g. the AMM-only PT sale, bound_worst, with the SY leg at NAV, bound_best): spec §7.1 keeps proxy = bound_worst (the highest), but such a row bounds the outcome on neither side: never quote it as a best or a worst case",
       "appliesTo": "replays with label proxy_sides_mixed",
-      "source": "membraneRun.ts rowProxy"
+      "source": "membraneRun.ts rowProxy; spec §7.1"
     }
   ],
   "label_counts": {
@@ -1439,6 +1535,16 @@
     "cv-syn:tm:TM-unbound": 13600,
     "cv-syn:vault_probe_gas_bound:all_entries": 17836,
     "cv-syn:venue_over_ask:revert": 17836,
+    "e1m_debt_basis:post_accrual_share_price_of_the_repay": 1,
+    "e1m_debt_basis:stored_market_totals_at_start_block": 2,
+    "e1m_incumbent_liq_price:implied_from_lif": 1,
+    "e1m_incumbent_liq_price:oracle_post": 2,
+    "e1m_membrane_not_run:no_oracle_path": 1,
+    "e1m_oracle_path:every_block": 14,
+    "e1m_position_at_liquidation_implied_price": 1,
+    "e1m_start_position_verified_on_chain": 2,
+    "e1m_timer_armed_at_path_end": 5,
+    "e1m_usd_yielding_beyond_lists": 1,
     "esa_upward_growth_clamp_not_modeled": 22086,
     "ev4_source:chain_pull": 73671,
     "ev4s_synthetic_repricing": 73671,
@@ -1447,13 +1553,14 @@
     "fill_rule:prorata": 9105,
     "incumbent:observed_oracle_price": 51585,
     "infeasible:buffer_exceeds_M": 350,
-    "infeasible:ltv_above_M": 12121,
-    "keeper:break_attempt_on_cross_T": 17836,
-    "keeper:first_call_always_sent": 17836,
-    "keeper:poke_at_first_priceable_tick": 17836,
-    "keeper:retry_on_first_committing_tick": 17836,
-    "keeper:rolled_back_max_per_episode": 17836,
-    "keeper:simulate_paid_calls": 17836,
+    "infeasible:ltv_above_M": 12129,
+    "keeper:break_attempt_on_cross_T": 17850,
+    "keeper:first_call_always_sent": 17850,
+    "keeper:poke_at_first_priceable_tick": 17850,
+    "keeper:retry_on_first_committing_tick": 17850,
+    "keeper:rolled_back_max_per_episode": 17850,
+    "keeper:simulate_paid_calls": 17850,
+    "l0_above_B": 12,
     "ltv_above_B_feasible_on_master": 29439,
     "master_lanes_and_ban_with_carry_return_leg": 4158,
     "membrane_core_stable_underlying_at_1": 1185,
@@ -1613,13 +1720,409 @@
         "No logic difference: every mismatch on all 2350 rows is reproduced by the same code inside the row's committed-input rounding box.",
         "Where the committed inputs determine the output (no change inside the row's rounding box): categorical fields match on 2345/2345 rows, membraneClosedUsd on 1069/1069, membraneOneRepayUsd on 999/999 (within ±0.005 + the ≤ 0.01 envelope).",
         "Categorical fields (outcome, closedAtIndex, breaches, sales, excluded) match on 2346/2350 rows (1747/1751 of the census-included rows); the 4 flips are rounding-caused and logged, not failed.",
-        "USD fields within ±0.005: 1309/1751 included rows. The ±0.005 committed tolerance (spec §8.2) assumes only OUTPUTS are rounded; the INPUTS are too (healthFactor 6 dp moves B by ~4e-7, i.e. ~2e-6 x collateral in repay), so a cent match is unattainable from committed files on most rows above ~$2.5k collateral. Tier = raw (OQ-14) is the only cent-level certification.",
+        "USD fields within ±0.005: 1309/1751 included rows. The ±0.005 committed tolerance (spec §8.2) assumes only OUTPUTS are rounded; the INPUTS are too (healthFactor 6 dp moves B by ~4e-7, i.e. ~2e-6 x collateral in repay), so a cent match is unattainable from committed files on most rows above ~$2.5k collateral. Tier = raw (the owner's raw pull, inputs/oct10) is the only cent-level certification: gate1-raw-summary.md.",
         "Independent cent-scale check of the walk: with B recovered from the published one-repay, membraneClosedUsd of later sales matches within 1 cent on 177/188 rows and inside the propagated rounding envelope on 188/188 (max |diff| $0.018923); categorical fields match on 188/188.",
-        "Meta totals and sensitivity scalars: 85 recomputed, 22 within tolerance, 37 inside the summed rounding envelope, 26 explained by the logged rounding flips (with or without envelope), 0 unexplained; 4 partial (inputs heuristic or bounded), 2 not reproducible (wstETH market-feed sensitivity needs the round log).",
-        "Spec-literal verdict (±0.005 USD): 1659/2350 rows pass (4 by a logged rounding flip; 1309/1751 census-included rows), 63 reproducible totals outside tolerance: gate 1 at tier = committed does NOT pass on the literal rule.",
-        "Rounding-envelope verdict (each row's committed-input rounding box, ±0.005 around it): 2350/2350 rows pass (1751/1751 census-included rows), 0 totals unexplained by rounding: gate 1 PASSES on the envelope rule. The spec's verdict is the literal one; the envelope verdict says whether any miss is more than lost digits.",
+        "Meta totals and sensitivity scalars: 85 recomputed, 22 within tolerance, 37 inside the summed rounding envelope, 26 explained by the logged rounding flips (with or without envelope), 0 unexplained; 4 partial (inputs heuristic or bounded), 2 not reproducible from committed files (wstETH market-feed sensitivity needs the round log; tier = raw reproduces it).",
+        "Literal verdict (±0.005 USD of the published value, reported beside the envelope verdict): 1659/2350 rows pass (4 by a logged rounding flip; 1309/1751 census-included rows), 63 reproducible totals outside tolerance: gate 1 at tier = committed does NOT pass on the literal rule.",
+        "Rounding-envelope verdict (each row's committed-input rounding box, ±0.005 around it): 2350/2350 rows pass (1751/1751 census-included rows), 0 totals unexplained by rounding: gate 1 at tier = committed PASSES. This is the spec's gate 1 rule at tier = committed (§8.2) and the census_compat hypotheses verdict (§7.1); each row's result also records its literal verdict.",
         "liqLine (5 dp) as the line would flip categorical fields on 97 rows vs 4 with the hf-derived line: the 5 dp LTV rounding is the dominant committed-file loss, and healthFactor x snapshot USD recovers it."
       ]
+    },
+    "gate1_raw": {
+      "tier": "raw",
+      "inputs": [
+        {
+          "file": "inputs/oct10/aave_liquidations_enriched.csv",
+          "sha256": "6c103a21d83956dad9917a125697a31f59d40ca639d07d4b6cd5e2b9f7a209c2",
+          "rows": 3111,
+          "provenanceSha256": "6c103a21d83956dad9917a125697a31f59d40ca639d07d4b6cd5e2b9f7a209c2",
+          "provenanceRows": 3111,
+          "verified": true
+        },
+        {
+          "file": "inputs/oct10/chainlink_rounds.csv",
+          "sha256": "a87b9f193ce0d1263ff6f3c288fe7e054ecb912daf7f77b9a4baa44278f0e922",
+          "rows": 343,
+          "provenanceSha256": "a87b9f193ce0d1263ff6f3c288fe7e054ecb912daf7f77b9a4baa44278f0e922",
+          "provenanceRows": 343,
+          "verified": true
+        }
+      ],
+      "reproduction": {
+        "byteIdentical": true,
+        "rerunDocSha256": "85603cacb2adeba0511823ace73a8b8677f3df545e6367ece5ea2c6ee6376454",
+        "committedSha256": "85603cacb2adeba0511823ace73a8b8677f3df545e6367ece5ea2c6ee6376454",
+        "leaves": {
+          "total": 96960,
+          "differ": 0
+        }
+      },
+      "rows": {
+        "total": 2350,
+        "includedPublished": 1751,
+        "literalPass": 2350,
+        "rawRulePass": 2350,
+        "verdictPass": 2350,
+        "categoricalAllMatch": 2350,
+        "maxAbsDiffPublished": {
+          "membraneClosedUsd": 0.004994740000029196,
+          "membraneOneRepayUsd": 0.004995931554731214
+        },
+        "maxRelDiffRerun": {
+          "membraneClosedUsd": 0,
+          "membraneOneRepayUsd": 0
+        },
+        "residuals": {}
+      },
+      "rowsIncluded": {
+        "total": 1751,
+        "literalPass": 1751,
+        "rawRulePass": 1751,
+        "verdictPass": 1751
+      },
+      "totals": {
+        "recomputed": 259,
+        "matchRerun": 259,
+        "matchPublished": 259
+      },
+      "verdicts": {
+        "rawRule": {
+          "rowsPass": 2350,
+          "rows": 2350,
+          "totalsUnmatched": 0,
+          "modesOutsideTol": 0,
+          "gate": "pass"
+        },
+        "literal": {
+          "rowsPass": 2350,
+          "rows": 2350,
+          "totalsUnmatched": 0,
+          "gate": "pass"
+        }
+      },
+      "conclusion": [
+        "The census re-run on the owner's raw pull (membrane-app build-evidence.ts @ 28c674d1, vendored, adapted only in paths and imports) reproduces evidence.json byte for byte (sha256 85603cacb2adeba0…, 96960 JSON leaves): inputs/oct10/aave_liquidations_enriched.csv and chainlink_rounds.csv are the files the census read.",
+        "census_compat at tier = raw (the census input stage ported onto the typed loaders, the census_compat walk): spec tier = raw rule (categorical exactly; USD within 1e-9 relative of the unrounded re-run): 2350/2350 rows pass (1751/1751 census-included); max relative USD difference 0.00e+0. Gate 1 at tier = raw PASSES.",
+        "Spec literal rule against the published evidence.json (categorical exactly; USD within ±0.005): 2350/2350 rows pass (1751/1751 census-included); categorical fields match on 2350/2350; max |ours − published| membraneClosedUsd $0.004995, membraneOneRepayUsd $0.004996 (the cents rounding of evidence.json itself, ≤ 0.005).",
+        "Residual mismatches: none (0 evidence_rounding, 0 input_drift, 0 census_bug, 0 logic_difference).",
+        "Whole-cohort rebuilds against the re-run's unrounded rows: headline exact (2350 rows, max rel 0.0e+0); alignmentBlockNMinus1 exact (2350 rows, max rel 0.0e+0); aaveAnchored exact (2350 rows, max rel 0.0e+0); wstethMarket exact (2350 rows, max rel 0.0e+0); liquidityBound exact (2350 rows, max rel 0.0e+0); headline walk inputs identical on 2350/2350 rows (1741434/1741434 ratio cells equal).",
+        "Meta totals and sensitivity scalars recomputed by census_compat with the census's arithmetic: 259/259 equal the re-run and 259/259 the published meta within 1e-9 relative (259 of them exactly); the other 306 meta leaves (texts, concentration and wallet tables, per-asset medians) are covered by the re-run's byte identity.",
+        "Values the committed tier could not reproduce, now reproduced: 146/146 (meta.anchor residuals by block rule and price class, exactMatchToAnyRound, coverage; meta.sensitivity.wstethMarketFeedMembraneClosedUsd priced/allIncluded/deltas/movers; aaveAnchored; liquidityBound with the unrounded cap table; the alignment corner's Aave side).",
+        "Committed-tier audit: the raw inputs lie inside the committed rounding box on 2350/2350 rows; of the 1296 committed-tier field mismatches on 695 rows the raw tier resolves 1296; 691/691 committed literal misses pass at tier = raw: the committed misses were input rounding, not mechanism. The committed cause label (the first rounding corner that reproduces the published value) names an input that alone breaks the match on 1204/1296 fields; on the rest the label was a sufficient corner but the cause is another input alone or only the joint rounding (rounding_hf_6dp -> usd 81, rounding_hf_6dp -> combined 11).",
+        "Census code audits: its naive CSV split equals the RFC 4180 parse on every line (aave_liquidations_enriched.csv 3112/3112, chainlink_rounds.csv 344/344); the round log's (ts, block, log) order is its (block, log) order, so its early stop is exact; the documented in-force rule gives the census's p_state / p_liq on 2350/2350 rows. Rows that price a leg from the seed (prices-1m.json minute 0, rounded to the grid's decimals) because no in-window round precedes them, per census run: headline 0/2350, alignmentBlockNMinus1 0/2350, aaveAnchored 0/2350, liquidityBound 0/2350, wstethMarket 4/2350 (wstETH/ETH 4); meta.anchor points read off the seed, per round rule: N-2 0/107, N-1 0/107, N 0/107, N-logIndexFilter 0/107.",
+        "Mechanism correction on the raw inputs (mechanism = spec, E = 0; written as change = spec rows, verdict n/a, a result and not a gate failure): over the 1751 census-included rows the census closes $54161184.99 and the spec mechanism $28643162.85 (Δ $-25518022.15); 268 rows change their closed amount, 1231 move their first sale, 70 sell under one mechanism only.",
+        "Every published per-row number is the census's own rounding of the unrounded value (2 / 5 / 6 / 8 decimals by field, build-evidence.ts:731-768): the re-run's on 49350/49350 field-rows, census_compat's on 49350/49350; the 5 dp liqLine / ltv0 / fractions and the 6 dp healthFactor / prices in evidence.json are rounding, not a different computation.",
+        "evidence.json rounds each row to cents before summing: the unrounded headline membraneClosedUsd over 1751 included rows is $54161184.994868 vs the published $54161185.13 (Δ $-0.135132); census_compat reproduces the census's rounded-sum arithmetic, so this is reported, not a mismatch."
+      ],
+      "mechanismCorrection": {
+        "rows": 2350,
+        "includedRows": 1751,
+        "censusClosedUsd": 54161184.99,
+        "engineClosedUsd": 28643162.85,
+        "deltaClosedUsd": -25518022.15,
+        "rowsClosedChanged": 268,
+        "rowsFirstSaleMoved": 1231,
+        "rowsSoldOnlyByOne": 70
+      },
+      "committed_gaps": {
+        "values": 146,
+        "matched": 146
+      },
+      "committed_audit": {
+        "mismatchRows": 695,
+        "mismatchFields": 1296,
+        "resolvedByRaw": 1296,
+        "inputsInsideBox": 2350,
+        "rows": 2350,
+        "boxViolations": [],
+        "attribution": {
+          "rounding_hf_6dp": {
+            "line+usd": 883,
+            "line": 297,
+            "line+usd+px": 1,
+            "usd": 81,
+            "combined": 11
+          },
+          "rounding_usd_cents": {
+            "line+usd": 5,
+            "usd": 5
+          },
+          "rounding_combined": {
+            "line+usd": 10
+          },
+          "missing_raw_input": {
+            "usd": 3
+          }
+        },
+        "labelAgrees": 1204,
+        "labelOtherCause": {
+          "rounding_hf_6dp -> usd": 81,
+          "rounding_hf_6dp -> combined": 11
+        },
+        "committedLiteralMissRows": 691,
+        "committedLiteralMissRowsPassingRaw": 691
+      },
+      "rounding_of_totals": [
+        {
+          "path": "meta.cureModel.headline.aaveClosedUsd",
+          "published": 47453657.29,
+          "unroundedSum": 47453657.177344,
+          "diff": -0.112656,
+          "rows": 1751,
+          "maxRowRounding": 0.004997
+        },
+        {
+          "path": "meta.cureModel.headline.membraneClosedUsd",
+          "published": 54161185.13,
+          "unroundedSum": 54161184.994868,
+          "diff": -0.135132,
+          "rows": 1751,
+          "maxRowRounding": 0.00499474
+        },
+        {
+          "path": "meta.cureModel.headline.membraneOneRepayUsd",
+          "published": 77784962.79,
+          "unroundedSum": 77784962.709483,
+          "diff": -0.080517,
+          "rows": 1751,
+          "maxRowRounding": 0.004995932
+        },
+        {
+          "path": "meta.cureModel.priced.aaveClosedUsd",
+          "published": 34685232.67,
+          "unroundedSum": 34685232.642016,
+          "diff": -0.027984,
+          "rows": 748,
+          "maxRowRounding": 0.004997
+        },
+        {
+          "path": "meta.cureModel.priced.membraneClosedUsd",
+          "published": 22191246.3,
+          "unroundedSum": 22191246.316883,
+          "diff": 0.016883,
+          "rows": 748,
+          "maxRowRounding": 0.00498611
+        },
+        {
+          "path": "meta.cureModel.priced.membraneOneRepayUsd",
+          "published": 45815023.96,
+          "unroundedSum": 45815024.031498,
+          "diff": 0.071498,
+          "rows": 748,
+          "maxRowRounding": 0.004995932
+        }
+      ],
+      "published_rounding": {
+        "pStateColl": {
+          "decimals": 6,
+          "rows": 2350,
+          "rerunRoundsToPublished": 2350,
+          "oursRoundsToPublished": 2350
+        },
+        "pLiqColl": {
+          "decimals": 6,
+          "rows": 2350,
+          "rerunRoundsToPublished": 2350,
+          "oursRoundsToPublished": 2350
+        },
+        "pStateDebt": {
+          "decimals": 6,
+          "rows": 2350,
+          "rerunRoundsToPublished": 2350,
+          "oursRoundsToPublished": 2350
+        },
+        "pLiqDebt": {
+          "decimals": 6,
+          "rows": 2350,
+          "rerunRoundsToPublished": 2350,
+          "oursRoundsToPublished": 2350
+        },
+        "aaveImpliedColl": {
+          "decimals": 8,
+          "rows": 2350,
+          "rerunRoundsToPublished": 2350,
+          "oursRoundsToPublished": 2350
+        },
+        "anchorResidual": {
+          "decimals": 6,
+          "rows": 2350,
+          "rerunRoundsToPublished": 2350,
+          "oursRoundsToPublished": 2350
+        },
+        "collateralUsd": {
+          "decimals": 2,
+          "rows": 2350,
+          "rerunRoundsToPublished": 2350,
+          "oursRoundsToPublished": 2350
+        },
+        "debtUsd": {
+          "decimals": 2,
+          "rows": 2350,
+          "rerunRoundsToPublished": 2350,
+          "oursRoundsToPublished": 2350
+        },
+        "snapshotCollateralUsd": {
+          "decimals": 2,
+          "rows": 2350,
+          "rerunRoundsToPublished": 2350,
+          "oursRoundsToPublished": 2350
+        },
+        "snapshotDebtUsd": {
+          "decimals": 2,
+          "rows": 2350,
+          "rerunRoundsToPublished": 2350,
+          "oursRoundsToPublished": 2350
+        },
+        "rebaseColl": {
+          "decimals": 6,
+          "rows": 2350,
+          "rerunRoundsToPublished": 2350,
+          "oursRoundsToPublished": 2350
+        },
+        "rebaseDebt": {
+          "decimals": 6,
+          "rows": 2350,
+          "rerunRoundsToPublished": 2350,
+          "oursRoundsToPublished": 2350
+        },
+        "healthFactor": {
+          "decimals": 6,
+          "rows": 2350,
+          "rerunRoundsToPublished": 2350,
+          "oursRoundsToPublished": 2350
+        },
+        "liqLine": {
+          "decimals": 5,
+          "rows": 2350,
+          "rerunRoundsToPublished": 2350,
+          "oursRoundsToPublished": 2350
+        },
+        "ltv0": {
+          "decimals": 5,
+          "rows": 2350,
+          "rerunRoundsToPublished": 2350,
+          "oursRoundsToPublished": 2350
+        },
+        "ltv0Snapshot": {
+          "decimals": 5,
+          "rows": 2350,
+          "rerunRoundsToPublished": 2350,
+          "oursRoundsToPublished": 2350
+        },
+        "aaveClosedUsd": {
+          "decimals": 2,
+          "rows": 2350,
+          "rerunRoundsToPublished": 2350,
+          "oursRoundsToPublished": 2350
+        },
+        "membraneClosedUsd": {
+          "decimals": 2,
+          "rows": 2350,
+          "rerunRoundsToPublished": 2350,
+          "oursRoundsToPublished": 2350
+        },
+        "membraneOneRepayUsd": {
+          "decimals": 2,
+          "rows": 2350,
+          "rerunRoundsToPublished": 2350,
+          "oursRoundsToPublished": 2350
+        },
+        "aaveClosedFrac": {
+          "decimals": 5,
+          "rows": 2350,
+          "rerunRoundsToPublished": 2350,
+          "oursRoundsToPublished": 2350
+        },
+        "membraneClosedFrac": {
+          "decimals": 5,
+          "rows": 2350,
+          "rerunRoundsToPublished": 2350,
+          "oursRoundsToPublished": 2350
+        }
+      },
+      "census_audits": {
+        "csvNaiveSplitAgrees": {
+          "aave_liquidations_enriched.csv": {
+            "lines": 3112,
+            "differ": 0
+          },
+          "chainlink_rounds.csv": {
+            "lines": 344,
+            "differ": 0
+          }
+        },
+        "roundSortAgreesWithBlockOrder": true,
+        "pricingEqual": {
+          "rows": 2350,
+          "equal": 2350
+        },
+        "cureDiagnosticEqual": {
+          "rows": 2350,
+          "equal": 2350
+        },
+        "seedPricedRows": 0,
+        "seedPriced": {
+          "runs": {
+            "headline": {
+              "wsteth": "wrap",
+              "rows": 2350,
+              "seedPricedRows": 0,
+              "byFeed": {}
+            },
+            "alignmentBlockNMinus1": {
+              "wsteth": "wrap",
+              "rows": 2350,
+              "seedPricedRows": 0,
+              "byFeed": {}
+            },
+            "aaveAnchored": {
+              "wsteth": "wrap",
+              "rows": 2350,
+              "seedPricedRows": 0,
+              "byFeed": {}
+            },
+            "liquidityBound": {
+              "wsteth": "wrap",
+              "rows": 2350,
+              "seedPricedRows": 0,
+              "byFeed": {}
+            },
+            "wstethMarket": {
+              "wsteth": "market",
+              "rows": 2350,
+              "seedPricedRows": 4,
+              "byFeed": {
+                "wstETH/ETH": 4
+              }
+            }
+          },
+          "anchorRules": {
+            "N-2": {
+              "points": 107,
+              "seedPricedPoints": 0
+            },
+            "N-1": {
+              "points": 107,
+              "seedPricedPoints": 0
+            },
+            "N": {
+              "points": 107,
+              "seedPricedPoints": 0
+            },
+            "N-logIndexFilter": {
+              "points": 107,
+              "seedPricedPoints": 0
+            }
+          }
+        }
+      },
+      "walk_inputs": {
+        "rows": 2350,
+        "identical": 2350,
+        "maxRelDiff": 0,
+        "ratioCells": 1741434,
+        "ratioCellsEqual": 1741434
+      }
     },
     "e1_mechanism_correction": {
       "rows": 2350,
@@ -1632,6 +2135,956 @@
       "rowsClosedChanged": 266,
       "rowsFirstSaleMoved": 1230,
       "rowsSoldOnlyByOne": 71
+    },
+    "oct10_crosscheck": {
+      "version": 2,
+      "salt": "dev",
+      "wallets_compared": true,
+      "unexplained": 0,
+      "aave": {
+        "owner_rows": 3111,
+        "owner_by_chain": {
+          "arbitrum": 938,
+          "base": 470,
+          "mainnet": 902,
+          "optimism": 801
+        },
+        "join": {
+          "owner": 902,
+          "chain": 902,
+          "matched": 902,
+          "ownerOnly": {
+            "count": 0,
+            "byReason": {},
+            "blocks": {
+              "min": null,
+              "max": null
+            }
+          },
+          "chainOnly": {
+            "count": 0,
+            "byReason": {},
+            "blocks": {
+              "min": null,
+              "max": null
+            }
+          }
+        },
+        "fields": {
+          "block_number": {
+            "compared": 902,
+            "equal": 902,
+            "explained": {},
+            "unexplained": 0
+          },
+          "ts": {
+            "compared": 902,
+            "equal": 902,
+            "explained": {},
+            "unexplained": 0
+          },
+          "user": {
+            "compared": 902,
+            "equal": 902,
+            "explained": {},
+            "unexplained": 0
+          },
+          "liquidator": {
+            "compared": 902,
+            "equal": 902,
+            "explained": {},
+            "unexplained": 0
+          },
+          "collateral_asset": {
+            "compared": 902,
+            "equal": 902,
+            "explained": {},
+            "unexplained": 0
+          },
+          "debt_asset": {
+            "compared": 902,
+            "equal": 902,
+            "explained": {},
+            "unexplained": 0
+          },
+          "collateral_symbol": {
+            "compared": 902,
+            "equal": 902,
+            "explained": {},
+            "unexplained": 0
+          },
+          "debt_symbol": {
+            "compared": 902,
+            "equal": 902,
+            "explained": {},
+            "unexplained": 0
+          },
+          "debt_to_cover_raw": {
+            "compared": 902,
+            "equal": 902,
+            "explained": {},
+            "unexplained": 0
+          },
+          "liquidated_collateral_raw": {
+            "compared": 902,
+            "equal": 902,
+            "explained": {},
+            "unexplained": 0
+          },
+          "receive_atoken": {
+            "compared": 902,
+            "equal": 902,
+            "explained": {},
+            "unexplained": 0
+          },
+          "total_collateral_base_usd": {
+            "compared": 902,
+            "equal": 902,
+            "explained": {},
+            "unexplained": 0
+          },
+          "total_debt_base_usd": {
+            "compared": 902,
+            "equal": 902,
+            "explained": {},
+            "unexplained": 0
+          },
+          "health_factor": {
+            "compared": 902,
+            "equal": 852,
+            "explained": {
+              "float_formatting_of_the_same_wad": 50
+            },
+            "unexplained": 0
+          },
+          "prior_same_block_seized_raw (chain) = Σ earlier same-block seizures": {
+            "compared": 902,
+            "equal": 902,
+            "explained": {},
+            "unexplained": 0
+          },
+          "pre_debt_raw": {
+            "compared": 902,
+            "equal": 865,
+            "explained": {
+              "owner_nets_earlier_same_block_repaid_debt": 37
+            },
+            "unexplained": 0
+          },
+          "pre_collateral_raw": {
+            "compared": 902,
+            "equal": 866,
+            "explained": {
+              "owner_nets_earlier_same_block_seized_collateral": 36
+            },
+            "unexplained": 0
+          },
+          "intra_block_seq": {
+            "compared": 902,
+            "equal": 894,
+            "explained": {
+              "definition: owner counts earlier same-block LiquidationCalls of the user with the same debt asset, the chain pull of the user": 8
+            },
+            "unexplained": 0
+          }
+        },
+        "intra_block_seq": {
+          "ownerPerBlockUserDebtAsset": 3111,
+          "ownerRows": 3111,
+          "chainPerBlockUser": 902,
+          "chainRows": 902
+        }
+      },
+      "morpho": {
+        "owner_rows": 886,
+        "owner_by_chain": {
+          "base": 618,
+          "mainnet": 268
+        },
+        "owner_mainnet_blocks": {
+          "from": 23546538,
+          "to": 23557068
+        },
+        "chain_window": {
+          "from": 23549570,
+          "to": 23552570
+        },
+        "join": {
+          "owner": 268,
+          "chain": 247,
+          "matched": 247,
+          "ownerOnly": {
+            "count": 21,
+            "byReason": {
+              "outside_chain_pull_block_window": 21
+            },
+            "blocks": {
+              "min": 23546538,
+              "max": 23557068
+            }
+          },
+          "chainOnly": {
+            "count": 0,
+            "byReason": {},
+            "blocks": {
+              "min": null,
+              "max": null
+            }
+          }
+        },
+        "fields": {
+          "block_number": {
+            "compared": 247,
+            "equal": 247,
+            "explained": {},
+            "unexplained": 0
+          },
+          "ts": {
+            "compared": 247,
+            "equal": 247,
+            "explained": {},
+            "unexplained": 0
+          },
+          "market_id": {
+            "compared": 247,
+            "equal": 247,
+            "explained": {},
+            "unexplained": 0
+          },
+          "borrower": {
+            "compared": 247,
+            "equal": 247,
+            "explained": {},
+            "unexplained": 0
+          },
+          "caller": {
+            "compared": 247,
+            "equal": 247,
+            "explained": {},
+            "unexplained": 0
+          },
+          "repaid_assets": {
+            "compared": 247,
+            "equal": 247,
+            "explained": {},
+            "unexplained": 0
+          },
+          "repaid_shares": {
+            "compared": 247,
+            "equal": 247,
+            "explained": {},
+            "unexplained": 0
+          },
+          "seized_assets": {
+            "compared": 247,
+            "equal": 247,
+            "explained": {},
+            "unexplained": 0
+          },
+          "bad_debt_assets": {
+            "compared": 247,
+            "equal": 247,
+            "explained": {},
+            "unexplained": 0
+          },
+          "bad_debt_shares": {
+            "compared": 247,
+            "equal": 247,
+            "explained": {},
+            "unexplained": 0
+          },
+          "collateral_symbol": {
+            "compared": 247,
+            "equal": 247,
+            "explained": {},
+            "unexplained": 0
+          },
+          "loan_symbol": {
+            "compared": 247,
+            "equal": 247,
+            "explained": {},
+            "unexplained": 0
+          },
+          "lltv": {
+            "compared": 247,
+            "equal": 247,
+            "explained": {},
+            "unexplained": 0
+          }
+        }
+      },
+      "chainlink": {
+        "owner_rows": 343,
+        "owner_by_feed": {
+          "BTC/USD": 124,
+          "ETH/USD": 195,
+          "wstETH/ETH": 24
+        },
+        "round_id_decomposes": {
+          "rows": 343,
+          "ok": 343
+        },
+        "feed_label": {
+          "rows": 343,
+          "ok": 343,
+          "labels": {
+            "BTC/USD": "BTC / USD",
+            "ETH/USD": "ETH / USD",
+            "wstETH/ETH": "STETH / ETH"
+          }
+        },
+        "join": {
+          "owner": 343,
+          "chain": 343,
+          "matched": 343,
+          "ownerOnly": {
+            "count": 0,
+            "byReason": {},
+            "blocks": {
+              "min": null,
+              "max": null
+            }
+          },
+          "chainOnly": {
+            "count": 0,
+            "byReason": {},
+            "blocks": {
+              "min": null,
+              "max": null
+            }
+          }
+        },
+        "fields": {
+          "block_number": {
+            "compared": 343,
+            "equal": 343,
+            "explained": {},
+            "unexplained": 0
+          },
+          "log_index": {
+            "compared": 343,
+            "equal": 343,
+            "explained": {},
+            "unexplained": 0
+          },
+          "tx_hash": {
+            "compared": 343,
+            "equal": 343,
+            "explained": {},
+            "unexplained": 0
+          },
+          "updated_at_ts (= chain updatedAt)": {
+            "compared": 343,
+            "equal": 343,
+            "explained": {},
+            "unexplained": 0
+          },
+          "updated_at_ts (= chain block ts)": {
+            "compared": 343,
+            "equal": 343,
+            "explained": {},
+            "unexplained": 0
+          },
+          "answer (raw int)": {
+            "compared": 343,
+            "equal": 343,
+            "explained": {},
+            "unexplained": 0
+          },
+          "decimals": {
+            "compared": 343,
+            "equal": 343,
+            "explained": {},
+            "unexplained": 0
+          },
+          "answer_float": {
+            "compared": 343,
+            "equal": 340,
+            "explained": {
+              "float_formatting_of_the_same_answer": 3
+            },
+            "unexplained": 0
+          }
+        },
+        "seeds": [
+          {
+            "feed": "BTC/USD",
+            "census": 121566.15,
+            "chainSeed": 121566.15,
+            "gridDecimals": 2,
+            "equal": true,
+            "equalAtGridDecimals": true
+          },
+          {
+            "feed": "ETH/USD",
+            "census": 4370.37,
+            "chainSeed": 4370.37092834,
+            "gridDecimals": 2,
+            "equal": false,
+            "equalAtGridDecimals": true
+          },
+          {
+            "feed": "wstETH/ETH",
+            "census": 0.999667,
+            "chainSeed": 0.9996673844645363,
+            "gridDecimals": 6,
+            "equal": false,
+            "equalAtGridDecimals": true
+          }
+        ]
+      },
+      "conclusion": [
+        "Aave mainnet LiquidationCalls, key (tx_hash, log_index): owner 902 rows (of 3111; arbitrum 938, base 470, optimism 801 have no chain counterpart in the mainnet-only E1 pull) vs chain 902 (blocks 23543616…23557920): 902 matched, 0 owner-only (none), 0 chain-only (none).",
+        "Aave fields on the matched rows: block_number 902/902; ts 902/902; user 902/902; liquidator 902/902; collateral_asset 902/902; debt_asset 902/902; collateral_symbol 902/902; debt_symbol 902/902; debt_to_cover_raw 902/902; liquidated_collateral_raw 902/902; receive_atoken 902/902; total_collateral_base_usd 902/902; total_debt_base_usd 902/902; health_factor 852/902 (+50 float_formatting_of_the_same_wad); prior_same_block_seized_raw (chain) = Σ earlier same-block seizures 902/902; pre_debt_raw 865/902 (+37 owner_nets_earlier_same_block_repaid_debt); pre_collateral_raw 866/902 (+36 owner_nets_earlier_same_block_seized_collateral); intra_block_seq 894/902 (+8 definition: owner counts earlier same-block LiquidationCalls of the user with the same debt asset, the chain pull of the user). Matched rows: 808/902 equal in every field, 94 differ only by a named rule.",
+        "The owner's pre_debt_raw / pre_collateral_raw net the same user's EARLIER same-block liquidations out of the N-1 read (debt: the repaid amount on the same debt asset; collateral: the seized amount of the same collateral asset), where the chain pull keeps the N-1 read and records the earlier seizures in prior_same_block_seized_raw; the owner's intra_block_seq counts earlier same-block calls of the user on the same DEBT asset (holds on 3111/3111 owner rows, all chains), the chain's of the user (902/902). The census reads intra_block_seq = 0 for its Aave-implied prices (build-evidence.ts:437), so meta.anchor depends on the owner's definition.",
+        "Morpho mainnet Liquidates, key (tx_hash, log_index): owner 268 rows (of 886; base 618 not on mainnet) vs chain 247 (the E1 pull's window, blocks 23549570…23552570; the owner's mainnet rows span 23546538…23557068): 247 matched, 21 owner-only (21 outside_chain_pull_block_window; blocks 23546538…23557068), 0 chain-only (none). Fields: block_number 247/247; ts 247/247; market_id 247/247; borrower 247/247; caller 247/247; repaid_assets 247/247; repaid_shares 247/247; seized_assets 247/247; bad_debt_assets 247/247; bad_debt_shares 247/247; collateral_symbol 247/247; loan_symbol 247/247; lltv 247/247. Matched rows: 247/247 equal in every field, 0 differ only by a named rule.",
+        "Chainlink rounds, key (feed, round_id) = (aggregator, agg_round_id): owner 343 rounds (BTC/USD 124, ETH/USD 195, wstETH/ETH 24) vs chain 343 rounds of the same 3 aggregators: 343 matched, 0 owner-only (none), 0 chain-only (none); round_id = phase_id << 64 | agg_round_id on 343/343; feed labels name the chain description on 343/343 (BTC/USD = \"BTC / USD\", ETH/USD = \"ETH / USD\", wstETH/ETH = \"STETH / ETH\"). Fields: block_number 343/343; log_index 343/343; tx_hash 343/343; updated_at_ts (= chain updatedAt) 343/343; updated_at_ts (= chain block ts) 343/343; answer (raw int) 343/343; decimals 343/343; answer_float 340/343 (+3 float_formatting_of_the_same_answer). Matched rows: 340/343 equal in every field, 3 differ only by a named rule.",
+        "Census seeds (prices-1m.json minute 0, the price in force before the first in-window round) vs the chain's latestRoundData before the window: BTC/USD 121566.15 vs 121566.15 (equal); ETH/USD 4370.37 vs 4370.37092834 (equal at the grid's 2 decimals); wstETH/ETH 0.999667 vs 0.9996673844645363 (equal at the grid's 6 decimals). The census prices a leg from the seed only before its feed's first in-window round (gate1-raw-report.json censusAudits.seedPriced, per census run).",
+        "Unexplained differences: 0. Every matched raw integer, user, asset and round is identical; every other difference is a named, row-checked rule."
+      ]
+    },
+    "e1_morpho": {
+      "source": {
+        "csv": "inputs/oct10/morpho_liquidations.csv",
+        "sha256": "8e5b0bc2062554ed82ff53de6413c242c1e650ab3333f09a6cdee83e9bf51f5e",
+        "rows": 886
+      },
+      "screen": {
+        "rows": 886,
+        "by_chain": {
+          "mainnet": 268,
+          "base": 618
+        },
+        "in_window": {
+          "mainnet": 247,
+          "base": 581
+        },
+        "by_class": {
+          "usd_loop": {
+            "rows": 2,
+            "inWindow": 2
+          },
+          "usd_loop_beyond_lists": {
+            "rows": 2,
+            "inWindow": 1
+          },
+          "not_usd_loop": {
+            "rows": 882,
+            "inWindow": 825
+          }
+        },
+        "candidates": [
+          {
+            "chain": "base",
+            "block": 36685467,
+            "ts": 1760160281,
+            "market_id": "0x5b347b3dcfed096f09040cd30a174ae354ecc0a35c996493b8fa490d6d3e79d7",
+            "collateral": "sAMM-USDC/cUSDO",
+            "loan": "USDC",
+            "lltv": 0.86,
+            "cls": "usd_loop_beyond_lists",
+            "in_window": true,
+            "repaid_units": 175.627758,
+            "bad_debt_units": 0,
+            "selected": true,
+            "note": "beyond the spec lists: Aerodrome stable-pool LP of USDC and cUSDO (OpenEden compounding USDO): a USD LP with a yielding leg"
+          },
+          {
+            "chain": "mainnet",
+            "block": 23546538,
+            "ts": 1760089727,
+            "market_id": "0xf233b01465a6bf75ea9d89eaac87b7207753fdb1ec021138bdf02b7dcd504361",
+            "collateral": "sUSDf",
+            "loan": "USDf",
+            "lltv": 0.915,
+            "cls": "usd_loop_beyond_lists",
+            "in_window": false,
+            "repaid_units": 19.49,
+            "bad_debt_units": 9.538544572476198,
+            "selected": false,
+            "note": "outside EV-1 (block 23546538)"
+          },
+          {
+            "chain": "mainnet",
+            "block": 23550175,
+            "ts": 1760133695,
+            "market_id": "0xdc5333039bcf15f1237133f74d5806675d83d9cf19cfd4cfdd9be674842651bf",
+            "collateral": "sUSDe",
+            "loan": "USDT",
+            "lltv": 0.915,
+            "cls": "usd_loop",
+            "in_window": true,
+            "repaid_units": 199825.180042,
+            "bad_debt_units": 0,
+            "selected": true,
+            "note": "spec USD loop"
+          },
+          {
+            "chain": "mainnet",
+            "block": 23551745,
+            "ts": 1760152643,
+            "market_id": "0xdc5333039bcf15f1237133f74d5806675d83d9cf19cfd4cfdd9be674842651bf",
+            "collateral": "sUSDe",
+            "loan": "USDT",
+            "lltv": 0.915,
+            "cls": "usd_loop",
+            "in_window": true,
+            "repaid_units": 126.029093,
+            "bad_debt_units": 0,
+            "selected": true,
+            "note": "spec USD loop"
+          }
+        ],
+        "collateral_decision": {
+          "doginme": "not_usd_yielding",
+          "WETH": "not_usd_yielding",
+          "cbBTC": "not_usd_yielding",
+          "uXRP": "not_usd_yielding",
+          "AERO": "not_usd_yielding",
+          "cbETH": "not_usd_yielding",
+          "wstETH": "not_usd_yielding",
+          "superOETHb": "not_usd_yielding",
+          "uSOL": "not_usd_yielding",
+          "rETH": "not_usd_yielding",
+          "bsdETH": "not_usd_yielding",
+          "uSUI": "not_usd_yielding",
+          "DEGEN": "not_usd_yielding",
+          "TOSHI": "not_usd_yielding",
+          "SKI": "not_usd_yielding",
+          "WMTX": "not_usd_yielding",
+          "wBLT": "not_usd_yielding",
+          "sAMM-USDC/cUSDO": "usd_yielding_beyond_lists",
+          "sUSDf": "usd_yielding_beyond_lists",
+          "PEPE": "not_usd_yielding",
+          "weETH": "not_usd_yielding",
+          "WBTC": "not_usd_yielding",
+          "ETH+": "not_usd_yielding",
+          "SPX": "not_usd_yielding",
+          "Mog": "not_usd_yielding",
+          "EIGEN": "not_usd_yielding",
+          "ETH0": "not_usd_yielding",
+          "BITCOIN": "not_usd_yielding",
+          "sUSDe": "usd_yielding_spec",
+          "stkcvxcrvUSDETHCRV-morpho": "not_usd_yielding",
+          "CULT": "not_usd_yielding",
+          "xCVX": "not_usd_yielding",
+          "NPC": "not_usd_yielding",
+          "LBTC": "not_usd_yielding"
+        }
+      },
+      "csv_vs_chain": {
+        "chainRows": 247,
+        "csvMainnetInWindow": 247,
+        "matched": 247,
+        "csvOnly": 0,
+        "chainOnly": 0,
+        "mismatches": [],
+        "borrowerHashChecked": true
+      },
+      "positions": [
+        {
+          "position_key": "EV-1:morpho:morpho-blue:1:0xdc5333039bcf15f1237133f74d5806675d83d9cf19cfd4cfdd9be674842651bf:f02c7d5a15d1e2417ddfee87b2606f09dfd07a04a68228f5c529d77494c47543",
+          "cluster_id": "EV-1/morpho/sUSDe/other",
+          "chain_id": 1,
+          "venue_id": "morpho-blue:1:0xdc5333039bcf15f1237133f74d5806675d83d9cf19cfd4cfdd9be674842651bf",
+          "oracle_class": "market_price",
+          "lltv": 0.915,
+          "start": {
+            "block": 23549570,
+            "ts": 1760126411,
+            "collateralUnits": 182311.04672073366,
+            "debtUsd": 199821.441347,
+            "px": 1.2018816920502193,
+            "ltv": 0.9119423468488889,
+            "hf": 1.0033529018163008,
+            "equityUsd": 19294.867965161946,
+            "basis": "start_block_verified_on_chain"
+          },
+          "events": 1,
+          "repaid_usd": 199825.180042,
+          "lif_cost_usd": 5228.87849100001,
+          "bad_debt_usd": 0,
+          "liq_price_source": [
+            "oracle_post"
+          ],
+          "incumbent_breach": {
+            "block": 23550175,
+            "ts": 1760133695
+          },
+          "membrane_skipped": null,
+          "is_looper": true,
+          "membrane_runs": 11
+        },
+        {
+          "position_key": "EV-1:morpho:morpho-blue:1:0xdc5333039bcf15f1237133f74d5806675d83d9cf19cfd4cfdd9be674842651bf:0a1257b05f09e5416cc0ef04473baabc8bd751ef92716c16986d12a07ebdce8d",
+          "cluster_id": "EV-1/morpho/sUSDe/not_looper:debt_below_min",
+          "chain_id": 1,
+          "venue_id": "morpho-blue:1:0xdc5333039bcf15f1237133f74d5806675d83d9cf19cfd4cfdd9be674842651bf",
+          "oracle_class": "market_price",
+          "lltv": 0.915,
+          "start": {
+            "block": 23549570,
+            "ts": 1760126411,
+            "collateralUnits": 115,
+            "debtUsd": 126.019234,
+            "px": 1.2018816920502193,
+            "ltv": 0.9117531561843351,
+            "hf": 1.0035610996174151,
+            "equityUsd": 12.197160585775222,
+            "basis": "start_block_verified_on_chain"
+          },
+          "events": 1,
+          "repaid_usd": 126.029093,
+          "lif_cost_usd": 3.297834655207808,
+          "bad_debt_usd": 0,
+          "liq_price_source": [
+            "oracle_post"
+          ],
+          "incumbent_breach": {
+            "block": 23550175,
+            "ts": 1760133695
+          },
+          "membrane_skipped": null,
+          "is_looper": false,
+          "membrane_runs": 11
+        },
+        {
+          "position_key": "EV-1:morpho:morpho-blue:8453:0x5b347b3dcfed096f09040cd30a174ae354ecc0a35c996493b8fa490d6d3e79d7:b81b513108cbfbbaac516a1381d6572a45dfb4065473c0b64230bd9199579618",
+          "cluster_id": "EV-1/morpho/sAMM-USDC_cUSDO/not_looper:debt_below_min",
+          "chain_id": 8453,
+          "venue_id": "morpho-blue:8453:0x5b347b3dcfed096f09040cd30a174ae354ecc0a35c996493b8fa490d6d3e79d7",
+          "oracle_class": null,
+          "lltv": 0.86,
+          "start": {
+            "block": null,
+            "ts": null,
+            "collateralUnits": 0.000100823666035339,
+            "debtUsd": 175.627759,
+            "px": 2025499.720257557,
+            "ltv": 0.860000071879297,
+            "hf": 0.9999999164194291,
+            "equityUsd": 28.59054834992051,
+            "basis": "at_liquidation_post_accrual_debt_implied_price"
+          },
+          "events": 1,
+          "repaid_usd": 175.627758,
+          "lif_cost_usd": 7.699755569937395,
+          "bad_debt_usd": 0,
+          "liq_price_source": [
+            "implied_from_lif"
+          ],
+          "incumbent_breach": null,
+          "membrane_skipped": "no oracle path: Base is not in the E1 chain pull (mainnet only)",
+          "is_looper": false,
+          "membrane_runs": 0
+        }
+      ],
+      "paths": [
+        {
+          "oracle": "0xe47e36457d0cf83a74ae1e45382b7a044f7abd99",
+          "resolution": "every_block",
+          "ticks": 3001,
+          "runs_in_window": 17,
+          "grid_checked": 224,
+          "liquidation_prices_checked": 4,
+          "after_pull_ticks": 300,
+          "block_reads": {
+            "read_on": "2026-10-05",
+            "client": "public_pool: rpc.mevblocker.io, mainnet.gateway.tenderly.co, eth.drpc.org",
+            "from_block": 23549570,
+            "to_block": 23552870,
+            "reads": 3301,
+            "sha256": "4e01f1c8feb7dfd89a6b703b84237c56996c8337ea20ecc4047dbbb265524142",
+            "crosscheck": {
+              "host": "mainnet.gateway.tenderly.co",
+              "blocks": 31,
+              "mismatches": 0
+            }
+          },
+          "start_px": 1.2018816920502193,
+          "min_px": 1.1921624986327524,
+          "min_block": 23550414,
+          "end_px": 1.1970150226785625
+        }
+      ],
+      "after_pull": [
+        {
+          "cluster_id": "EV-1/morpho/sUSDe/other",
+          "size_usd": 16534.589436205322,
+          "window_class": "delayed_w04",
+          "m_value": 0.86,
+          "ltv_map": "same_buffer",
+          "timerStartTs": 1760133875,
+          "expiryCallTs": 1760162687,
+          "ltvAtLastRead": 0.8328714017103261,
+          "t_sale_ts": 1760162687,
+          "exposed_usd": 3439.3885033132374,
+          "fees_usd": 54.39388503313238,
+          "landing_ltv": 0.8328714017103261,
+          "unresolved": null
+        },
+        {
+          "cluster_id": "EV-1/morpho/sUSDe/other",
+          "size_usd": 17306.3841548118,
+          "window_class": "delayed_w04",
+          "m_value": 0.9,
+          "ltv_map": "same_buffer",
+          "timerStartTs": 1760133875,
+          "expiryCallTs": 1760162687,
+          "ltvAtLastRead": 0.8738782980150122,
+          "t_sale_ts": 1760162687,
+          "exposed_usd": 4521.701562884066,
+          "fees_usd": 65.21701562884067,
+          "landing_ltv": 0.8738782980150122,
+          "unresolved": null
+        },
+        {
+          "cluster_id": "EV-1/morpho/sUSDe/other",
+          "size_usd": 7658.950172230828,
+          "window_class": "delayed_w95",
+          "m_value": 0.4,
+          "ltv_map": "same_buffer",
+          "timerStartTs": 1760136599,
+          "expiryCallTs": 1760165411,
+          "ltvAtLastRead": 0.3985561838727554,
+          "t_sale_ts": null,
+          "exposed_usd": 0,
+          "fees_usd": 0,
+          "landing_ltv": null,
+          "unresolved": null
+        },
+        {
+          "cluster_id": "EV-1/morpho/sUSDe/not_looper:debt_below_min",
+          "size_usd": 10.449955828350094,
+          "window_class": "delayed_w04",
+          "m_value": 0.86,
+          "ltv_map": "same_buffer",
+          "timerStartTs": 1760133875,
+          "expiryCallTs": 1760162687,
+          "ltvAtLastRead": 0,
+          "t_sale_ts": 1760162687,
+          "exposed_usd": 10.449955828350094,
+          "fees_usd": 0.10449955828350094,
+          "landing_ltv": 0,
+          "unresolved": null
+        },
+        {
+          "cluster_id": "EV-1/morpho/sUSDe/not_looper:debt_below_min",
+          "size_usd": 10.937842251781104,
+          "window_class": "delayed_w04",
+          "m_value": 0.9,
+          "ltv_map": "same_buffer",
+          "timerStartTs": 1760133875,
+          "expiryCallTs": 1760162687,
+          "ltvAtLastRead": 0,
+          "t_sale_ts": 1760162687,
+          "exposed_usd": 10.937842251781104,
+          "fees_usd": 0.10937842251781105,
+          "landing_ltv": 0,
+          "unresolved": null
+        }
+      ],
+      "mq7": {
+        "usdeFamilyMarkets": 32,
+        "marketPriced": [
+          {
+            "market_id": "0x645fba729787a172a49f1661c53a4de57d69c522ba9bb3f2d1fcef0923f9189a",
+            "venue_id": "morpho-blue:1:0x645fba729787a172a49f1661c53a4de57d69c522ba9bb3f2d1fcef0923f9189a",
+            "collateral": "PT-pUSDe-16OCT2025",
+            "loan": "USDC",
+            "lltv": 0.915,
+            "oracle": "0xe65898129ead7a2b2fb633df9bad0a9d860384bd",
+            "oracle_type": "morpho_chainlink_v2",
+            "oracle_class": "market_price",
+            "borrow_start_units": 23103250.525822,
+            "oracle_min_vs_start": -0.0030599592700000233,
+            "oracle_min_block": 23550077,
+            "liquidations": 0,
+            "repaid_units": 0,
+            "seized_units": 0,
+            "bad_debt_units": 0,
+            "lif_cost_units": 0
+          },
+          {
+            "market_id": "0x05702edf1c4709808b62fe65a7d082dccc9386f858ae460ef207ec8dd1debfa2",
+            "venue_id": "morpho-blue:1:0x05702edf1c4709808b62fe65a7d082dccc9386f858ae460ef207ec8dd1debfa2",
+            "collateral": "PT-sUSDE-27NOV2025",
+            "loan": "USDC",
+            "lltv": 0.915,
+            "oracle": "0x639c6f403822e1bda434beb2034beb54f725ba0c",
+            "oracle_type": "meta_primary_backup",
+            "oracle_class": "market_price",
+            "borrow_start_units": 5732625.18504,
+            "oracle_min_vs_start": -0.00037482361100005246,
+            "oracle_min_block": 23550613,
+            "liquidations": 0,
+            "repaid_units": 0,
+            "seized_units": 0,
+            "bad_debt_units": 0,
+            "lif_cost_units": 0
+          },
+          {
+            "market_id": "0x5d4eacdc8dd5a5b0315a344936d2c9fb01c291c2547d901660eed558e7347316",
+            "venue_id": "morpho-blue:1:0x5d4eacdc8dd5a5b0315a344936d2c9fb01c291c2547d901660eed558e7347316",
+            "collateral": "PT-pUSDe-16OCT2025",
+            "loan": "USDC",
+            "lltv": 0.86,
+            "oracle": "0xe65898129ead7a2b2fb633df9bad0a9d860384bd",
+            "oracle_type": "morpho_chainlink_v2",
+            "oracle_class": "market_price",
+            "borrow_start_units": 1852800.035889,
+            "oracle_min_vs_start": -0.0030599592700000233,
+            "oracle_min_block": 23550077,
+            "liquidations": 0,
+            "repaid_units": 0,
+            "seized_units": 0,
+            "bad_debt_units": 0,
+            "lif_cost_units": 0
+          },
+          {
+            "market_id": "0xdc5333039bcf15f1237133f74d5806675d83d9cf19cfd4cfdd9be674842651bf",
+            "venue_id": "morpho-blue:1:0xdc5333039bcf15f1237133f74d5806675d83d9cf19cfd4cfdd9be674842651bf",
+            "collateral": "sUSDe",
+            "loan": "USDT",
+            "lltv": 0.915,
+            "oracle": "0xe47e36457d0cf83a74ae1e45382b7a044f7abd99",
+            "oracle_type": "morpho_chainlink_v2",
+            "oracle_class": "market_price",
+            "borrow_start_units": 886051.122123,
+            "oracle_min_vs_start": -0.008086647364999977,
+            "oracle_min_block": 23550415,
+            "liquidations": 2,
+            "repaid_units": 199951.209135,
+            "seized_units": 171515.236075291,
+            "bad_debt_units": 0,
+            "lif_cost_units": 5232.1763256552185
+          },
+          {
+            "market_id": "0x534e7046c3aebaa0c6c363cdbeb9392fc87af71cc16862479403a198fe04b206",
+            "venue_id": "morpho-blue:1:0x534e7046c3aebaa0c6c363cdbeb9392fc87af71cc16862479403a198fe04b206",
+            "collateral": "PT-USDe-27NOV2025",
+            "loan": "USDC",
+            "lltv": 0.915,
+            "oracle": "0x0bec5a0f7bea1d14efc2663054d6d1e2b764b630",
+            "oracle_type": "meta_primary_backup",
+            "oracle_class": "market_price",
+            "borrow_start_units": 471300.050899,
+            "oracle_min_vs_start": -0.0007399742389999631,
+            "oracle_min_block": 23551560,
+            "liquidations": 0,
+            "repaid_units": 0,
+            "seized_units": 0,
+            "bad_debt_units": 0,
+            "lif_cost_units": 0
+          },
+          {
+            "market_id": "0x48ad2c89e42c5e387280d0cc2935d6b71d428b4a0e012cf43a1a1aa2e65a1cf0",
+            "venue_id": "morpho-blue:1:0x48ad2c89e42c5e387280d0cc2935d6b71d428b4a0e012cf43a1a1aa2e65a1cf0",
+            "collateral": "PT-pUSDe-16OCT2025",
+            "loan": "USDe",
+            "lltv": 0.915,
+            "oracle": "0x474279318e735cb95febe0ec817c7362b53afbf7",
+            "oracle_type": "morpho_chainlink_v2",
+            "oracle_class": "market_price",
+            "borrow_start_units": 109143.7457588294,
+            "oracle_min_vs_start": 0,
+            "oracle_min_block": 23549570,
+            "liquidations": 0,
+            "repaid_units": 0,
+            "seized_units": 0,
+            "bad_debt_units": 0,
+            "lif_cost_units": 0
+          },
+          {
+            "market_id": "0x0f84816cd17292edba65f7c2e88a7aace40dad7cc79399b49b66f7cc81ecdfd2",
+            "venue_id": "morpho-blue:1:0x0f84816cd17292edba65f7c2e88a7aace40dad7cc79399b49b66f7cc81ecdfd2",
+            "collateral": "PT-sUSDE-27NOV2025",
+            "loan": "USDT",
+            "lltv": 0.915,
+            "oracle": "0x639c6f403822e1bda434beb2034beb54f725ba0c",
+            "oracle_type": "meta_primary_backup",
+            "oracle_class": "market_price",
+            "borrow_start_units": 105279.906565,
+            "oracle_min_vs_start": -0.00037482361100005246,
+            "oracle_min_block": 23550613,
+            "liquidations": 0,
+            "repaid_units": 0,
+            "seized_units": 0,
+            "bad_debt_units": 0,
+            "lif_cost_units": 0
+          },
+          {
+            "market_id": "0x609394de3f492816db0ea097bab22db5bcb0e4a9c3a073902438974705e09238",
+            "venue_id": "morpho-blue:1:0x609394de3f492816db0ea097bab22db5bcb0e4a9c3a073902438974705e09238",
+            "collateral": "PT-sUSDE-27NOV2025",
+            "loan": "USDe",
+            "lltv": 0.915,
+            "oracle": "0xe2c6847e9f0add6f9bf92a782c691d4eded69bb8",
+            "oracle_type": "morpho_chainlink_v2",
+            "oracle_class": "market_price",
+            "borrow_start_units": 80901.72723456113,
+            "oracle_min_vs_start": -0.00037482361100005246,
+            "oracle_min_block": 23550613,
+            "liquidations": 0,
+            "repaid_units": 0,
+            "seized_units": 0,
+            "bad_debt_units": 0,
+            "lif_cost_units": 0
+          },
+          {
+            "market_id": "0x7643c3cacfeecb46249e9a2caf2a0e2f2ffeff9e9d46d20b42c9f30cfd5afeac",
+            "venue_id": "morpho-blue:1:0x7643c3cacfeecb46249e9a2caf2a0e2f2ffeff9e9d46d20b42c9f30cfd5afeac",
+            "collateral": "PT-sUSDE-27NOV2025",
+            "loan": "USDtb",
+            "lltv": 0.915,
+            "oracle": "0xc2aef934844bfa3e84a3367d6678de81ede564f6",
+            "oracle_type": "morpho_chainlink_v2",
+            "oracle_class": "market_price",
+            "borrow_start_units": 55701.65713305881,
+            "oracle_min_vs_start": -0.00037482361100005246,
+            "oracle_min_block": 23550613,
+            "liquidations": 0,
+            "repaid_units": 0,
+            "seized_units": 0,
+            "bad_debt_units": 0,
+            "lif_cost_units": 0
+          },
+          {
+            "market_id": "0xd729b6742d6eadee7ee38ecf85e9f0ba060398e28089adf2e5e0f43224e4688a",
+            "venue_id": "morpho-blue:1:0xd729b6742d6eadee7ee38ecf85e9f0ba060398e28089adf2e5e0f43224e4688a",
+            "collateral": "PT-tUSDe-25SEP2025",
+            "loan": "USDC",
+            "lltv": 0.915,
+            "oracle": "0x72ec24886a36a1c632d284ed49293ecd13e3eca6",
+            "oracle_type": "morpho_chainlink_v2",
+            "oracle_class": "market_price",
+            "borrow_start_units": 1618.22463,
+            "oracle_min_vs_start": -0.0030762352990000297,
+            "oracle_min_block": 23550057,
+            "liquidations": 0,
+            "repaid_units": 0,
+            "seized_units": 0,
+            "bad_debt_units": 0,
+            "lif_cost_units": 0
+          }
+        ],
+        "fixedOrFundamental": {
+          "markets": 22,
+          "liquidations": 0,
+          "largestOracleMoveVsStart": 0
+        },
+        "liquidatedMarketPriced": {
+          "markets": 1,
+          "logs": 2,
+          "repaidUsd": 199951.209135,
+          "seizedUnits": 171515.236075291,
+          "badDebtUsd": 0,
+          "lifCostUsd": 5232.1763256552185
+        },
+        "csvRowsInUsdeFamily": 2,
+        "csvAgreesWithChain": true,
+        "answer": "10 of the 32 USDe-family Morpho markets on mainnet priced their collateral with a market-price oracle on Oct 10 2025 (PT-pUSDe-16OCT2025/USDC 0.915, PT-sUSDE-27NOV2025/USDC 0.915, PT-pUSDe-16OCT2025/USDC 0.86, sUSDe/USDT 0.915, PT-USDe-27NOV2025/USDC 0.915, PT-pUSDe-16OCT2025/USDe 0.915, PT-sUSDE-27NOV2025/USDT 0.915, PT-sUSDE-27NOV2025/USDe 0.915, PT-sUSDE-27NOV2025/USDtb 0.915, PT-tUSDe-25SEP2025/USDC 0.915); only sUSDe/USDT 0.915 had liquidations in EV-1: 2 Liquidate logs, $199,951.21 repaid, 171515.24 collateral units seized, $0.00 bad debt, $5,232.18 liquidation-incentive cost at the oracle (loan units at $1). The 22 fixed-or-fundamental-priced markets had 0."
+      }
     }
   },
   "stats": {
@@ -1681,6 +3134,15 @@
         "steakusdc": 0.025670569908422758
       }
     },
+    "e1": {
+      "census_rows": 2350,
+      "census_replays": 4700,
+      "morpho_positions": 3,
+      "morpho_replays": 25,
+      "morpho_membrane_runs": 22,
+      "morpho_looper_cells": 11,
+      "replay_input_tier": "committed"
+    },
     "membrane_rows": 984836,
     "cells_scored": 69608
   },
@@ -1715,19 +3177,28 @@
       "incomplete": 1092
     },
     "e1:baseline replay": {
-      "incomplete": 1
+      "incomplete": 8,
+      "miss": 4
     },
-    "gate1:census_compat": {
-      "miss": 691,
-      "pass": 1659
+    "gate1:committed:census_compat": {
+      "pass": 2350
     },
-    "gate1:spec": {
+    "gate1:committed:spec": {
+      "n/a": 2350
+    },
+    "gate1:raw:census_compat": {
+      "pass": 2350
+    },
+    "gate1:raw:spec": {
       "n/a": 2350
     }
   },
   "not_written": {
     "venue_state_synthetic_layers_per_call": "the synthetic CuratorVault / DV state after each keeper call is per replay (Σ varies with the size line and member) and the PK (venue_id, block, proxy) holds one row per vault and block: the start rows show the §6.1 split at the reference Σ (proxy synthetic_layer_state_reference); a replay scales it to Σ = P + (N − 1)·P_med",
-    "oracle_paths_ev3_per_collateral": "EV-3 oracle_paths hold the USDe leg of membrane_core (the 3,600 s Curve TWAP); each collateral basket's path is its vault rate × that leg (USDe family) or $1, deterministic from underlying_prices (e3.ts basketPath); the PK (event_id, oracle_id, block) has no collateral column (spec-change request)",
+    "oracle_paths_ev3_per_collateral": "EV-3 oracle_paths hold the USDe leg of membrane_core (the 3,600 s Curve TWAP); each collateral basket's path is its vault rate × that leg (USDe family) or $1, deterministic from underlying_prices (e3.ts basketPath); the PK (event_id, oracle_id, block) has no collateral column (spec §7.1 column notes: rebuild it from data/chain/e3/underlying_prices)",
+    "e1_morpho_after_pull": "EV-1 Morpho delayed-class episodes still armed at the EV-1 end (the events row's end_block) are written open (no sale in the row); their expiry call on observed oracle reads past the pull is MANIFEST validations.e1_morpho.after_pull, never a row (spec-change request: a rule for windows that close after an event ends)",
+    "e1_morpho_base_counterparts": "the Base Morpho row has a positions row and the observed incumbent row only: the E1 chain pull is mainnet only, so no Base oracle path exists for a Membrane counterpart",
+    "e1_morpho_membrane_core": "the EV-1 Morpho counterparts run on the market's own oracle (oracle_id incumbent); no membrane_core sUSDe path is built (data/chain/e1 usde_price_path could feed one)",
     "exit_curves_ev4s": "EV-4s changes only the PT price; its venue liquidity is the EV-4 pull (the EV-4 curves apply)",
     "recall_log": "post-launch (spec §7.3)",
     "recall_legs": "post-launch (spec §7.3)",
@@ -1736,9 +3207,12 @@
     "EV_2": "no pull (spec §5, MQ-7: vault and market ids per chain unresolved)"
   },
   "shared_schema_gaps": [
-    "hypotheses.verdict \"incomplete\" is not a spec §7.1 value: a cell whose Material or Honest test lacks inputs (score.ts); spec-change request",
-    "positions.venue_id and venue_state.active / borrowing_enabled / accrued_to_treasury are written but not in the spec §7.1 column lists; spec-change request",
-    "provenance \"fork_replay\" and \"slot_estimated\" are labels (MANIFEST proxies), not proxy levels: spec §7.1 orders only none < hourly < bound_best < bound_worst; spec-change request",
-    "hypotheses.cell_key records the MR-DESIGN-a-seed sibling the Material test used (spec §11); result.tested_cell_key is the tested cell"
+    "EV-1 Morpho line-point rows (M = the market LLTV, the incumbent line) carry m_used = n/a: spec §7.1 names n/a for the E1 census line only; spec-change request (an m_used value for an incumbent line)",
+    "oracle_paths PK (event_id, oracle_id, block) has no oracle-address column: EV-1 holds one incumbent oracle (the sUSDe/USDT market oracle of the Morpho rows), so a second EV-1 incumbent oracle would collide (e1morpho.ts refuses it); spec-change request"
+  ],
+  "shared_schema_gaps_closed": [
+    "hypotheses.verdict \"incomplete\", positions.venue_id, venue_state.active / borrowing_enabled / accrued_to_treasury, provenance fork_replay / slot_estimated as labels, the mixed-proxy-sides rule and m_used = n/a on E1 census rows: spec §7.1 as amended (appendix A57); release 0.2.0 listed them here as spec-change requests",
+    "hypotheses.cell_key records the MR-DESIGN-a-seed sibling the Material test used; result.tested_cell_key is the tested cell: spec §11 as amended",
+    "gate 1 census_compat verdict at tier = committed: the rounding envelope, with the literal ±0.005 verdict in result (spec §7.1 / §8.2 as amended; release 0.2.0 wrote the literal verdict)"
   ]
 }

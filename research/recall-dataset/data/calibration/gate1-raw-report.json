@@ -1,5 +1,9 @@
 {
- "reportVersion": 1,
+ "reportVersion": 2,
+ "walletKeys": {
+  "rule": "chain:sha256(salt:address)",
+  "salt": "dev"
+ },
  "gate": "gate1",
  "mechanism": "census_compat",
  "tier": "raw",
@@ -1148,9 +1152,9 @@
    },
    {
     "path": "meta.sensitivity.wstethMarketFeedMembraneClosedUsd.movers.0.account",
-    "published": "mainnet:0xa740c1d26d690a34223b06d41b1268b2d0d7b5b6",
-    "rerun": "mainnet:0xa740c1d26d690a34223b06d41b1268b2d0d7b5b6",
-    "ours": "mainnet:0xa740c1d26d690a34223b06d41b1268b2d0d7b5b6",
+    "published": "mainnet:dceda90dba7a7171ac03233c75f084861d3cc99b833c70e250ddbbdeca9443f0",
+    "rerun": "mainnet:dceda90dba7a7171ac03233c75f084861d3cc99b833c70e250ddbbdeca9443f0",
+    "ours": "mainnet:dceda90dba7a7171ac03233c75f084861d3cc99b833c70e250ddbbdeca9443f0",
     "matchRerun": true,
     "matchPublished": true
    },
@@ -1188,9 +1192,9 @@
    },
    {
     "path": "meta.sensitivity.wstethMarketFeedMembraneClosedUsd.movers.1.account",
-    "published": "mainnet:0xc7218ace51373b6716b7ff3aeb36fbfa75f2c8a7",
-    "rerun": "mainnet:0xc7218ace51373b6716b7ff3aeb36fbfa75f2c8a7",
-    "ours": "mainnet:0xc7218ace51373b6716b7ff3aeb36fbfa75f2c8a7",
+    "published": "mainnet:6a7dc663f98284fd182a36c8586fbf4d1940a5e07d5ca9f6bcbcc52b85345742",
+    "rerun": "mainnet:6a7dc663f98284fd182a36c8586fbf4d1940a5e07d5ca9f6bcbcc52b85345742",
+    "ours": "mainnet:6a7dc663f98284fd182a36c8586fbf4d1940a5e07d5ca9f6bcbcc52b85345742",
     "matchRerun": true,
     "matchPublished": true
    },
@@ -1228,9 +1232,9 @@
    },
    {
     "path": "meta.sensitivity.wstethMarketFeedMembraneClosedUsd.movers.2.account",
-    "published": "mainnet:0x4d43aadee75419a4535400dee43690b5fe8c64e9",
-    "rerun": "mainnet:0x4d43aadee75419a4535400dee43690b5fe8c64e9",
-    "ours": "mainnet:0x4d43aadee75419a4535400dee43690b5fe8c64e9",
+    "published": "mainnet:e2e6237d9053c4851e0c35c127b42347e673466e5eb1b37ab22875ccc4720ec3",
+    "rerun": "mainnet:e2e6237d9053c4851e0c35c127b42347e673466e5eb1b37ab22875ccc4720ec3",
+    "ours": "mainnet:e2e6237d9053c4851e0c35c127b42347e673466e5eb1b37ab22875ccc4720ec3",
     "matchRerun": true,
     "matchPublished": true
    },
@@ -2324,9 +2328,9 @@
   },
   {
    "path": "meta.sensitivity.wstethMarketFeedMembraneClosedUsd.movers.0.account",
-   "published": "mainnet:0xa740c1d26d690a34223b06d41b1268b2d0d7b5b6",
-   "rerun": "mainnet:0xa740c1d26d690a34223b06d41b1268b2d0d7b5b6",
-   "ours": "mainnet:0xa740c1d26d690a34223b06d41b1268b2d0d7b5b6",
+   "published": "mainnet:dceda90dba7a7171ac03233c75f084861d3cc99b833c70e250ddbbdeca9443f0",
+   "rerun": "mainnet:dceda90dba7a7171ac03233c75f084861d3cc99b833c70e250ddbbdeca9443f0",
+   "ours": "mainnet:dceda90dba7a7171ac03233c75f084861d3cc99b833c70e250ddbbdeca9443f0",
    "matchRerun": true,
    "matchPublished": true
   },
@@ -2364,9 +2368,9 @@
   },
   {
    "path": "meta.sensitivity.wstethMarketFeedMembraneClosedUsd.movers.1.account",
-   "published": "mainnet:0xc7218ace51373b6716b7ff3aeb36fbfa75f2c8a7",
-   "rerun": "mainnet:0xc7218ace51373b6716b7ff3aeb36fbfa75f2c8a7",
-   "ours": "mainnet:0xc7218ace51373b6716b7ff3aeb36fbfa75f2c8a7",
+   "published": "mainnet:6a7dc663f98284fd182a36c8586fbf4d1940a5e07d5ca9f6bcbcc52b85345742",
+   "rerun": "mainnet:6a7dc663f98284fd182a36c8586fbf4d1940a5e07d5ca9f6bcbcc52b85345742",
+   "ours": "mainnet:6a7dc663f98284fd182a36c8586fbf4d1940a5e07d5ca9f6bcbcc52b85345742",
    "matchRerun": true,
    "matchPublished": true
   },
@@ -2404,9 +2408,9 @@
   },
   {
    "path": "meta.sensitivity.wstethMarketFeedMembraneClosedUsd.movers.2.account",
-   "published": "mainnet:0x4d43aadee75419a4535400dee43690b5fe8c64e9",
-   "rerun": "mainnet:0x4d43aadee75419a4535400dee43690b5fe8c64e9",
-   "ours": "mainnet:0x4d43aadee75419a4535400dee43690b5fe8c64e9",
+   "published": "mainnet:e2e6237d9053c4851e0c35c127b42347e673466e5eb1b37ab22875ccc4720ec3",
+   "rerun": "mainnet:e2e6237d9053c4851e0c35c127b42347e673466e5eb1b37ab22875ccc4720ec3",
+   "ours": "mainnet:e2e6237d9053c4851e0c35c127b42347e673466e5eb1b37ab22875ccc4720ec3",
    "matchRerun": true,
    "matchPublished": true
   },
@@ -3633,7 +3637,61 @@
    "rows": 2350,
    "equal": 2350
   },
-  "seedPricedRows": 0
+  "seedPricedRows": 0,
+  "seedPriced": {
+   "runs": {
+    "headline": {
+     "wsteth": "wrap",
+     "rows": 2350,
+     "seedPricedRows": 0,
+     "byFeed": {}
+    },
+    "alignmentBlockNMinus1": {
+     "wsteth": "wrap",
+     "rows": 2350,
+     "seedPricedRows": 0,
+     "byFeed": {}
+    },
+    "aaveAnchored": {
+     "wsteth": "wrap",
+     "rows": 2350,
+     "seedPricedRows": 0,
+     "byFeed": {}
+    },
+    "liquidityBound": {
+     "wsteth": "wrap",
+     "rows": 2350,
+     "seedPricedRows": 0,
+     "byFeed": {}
+    },
+    "wstethMarket": {
+     "wsteth": "market",
+     "rows": 2350,
+     "seedPricedRows": 4,
+     "byFeed": {
+      "wstETH/ETH": 4
+     }
+    }
+   },
+   "anchorRules": {
+    "N-2": {
+     "points": 107,
+     "seedPricedPoints": 0
+    },
+    "N-1": {
+     "points": 107,
+     "seedPricedPoints": 0
+    },
+    "N": {
+     "points": 107,
+     "seedPricedPoints": 0
+    },
+    "N-logIndexFilter": {
+     "points": 107,
+     "seedPricedPoints": 0
+    }
+   }
+  }
  },
  "committedAudit": {
   "mismatchRows": 695,
@@ -3704,7 +3762,7 @@
   "Meta totals and sensitivity scalars recomputed by census_compat with the census's arithmetic: 259/259 equal the re-run and 259/259 the published meta within 1e-9 relative (259 of them exactly); the other 306 meta leaves (texts, concentration and wallet tables, per-asset medians) are covered by the re-run's byte identity.",
   "Values the committed tier could not reproduce, now reproduced: 146/146 (meta.anchor residuals by block rule and price class, exactMatchToAnyRound, coverage; meta.sensitivity.wstethMarketFeedMembraneClosedUsd priced/allIncluded/deltas/movers; aaveAnchored; liquidityBound with the unrounded cap table; the alignment corner's Aave side).",
   "Committed-tier audit: the raw inputs lie inside the committed rounding box on 2350/2350 rows; of the 1296 committed-tier field mismatches on 695 rows the raw tier resolves 1296; 691/691 committed literal misses pass at tier = raw: the committed misses were input rounding, not mechanism. The committed cause label (the first rounding corner that reproduces the published value) names an input that alone breaks the match on 1204/1296 fields; on the rest the label was a sufficient corner but the cause is another input alone or only the joint rounding (rounding_hf_6dp -> usd 81, rounding_hf_6dp -> combined 11).",
-  "Census code audits: its naive CSV split equals the RFC 4180 parse on every line (aave_liquidations_enriched.csv 3112/3112, chainlink_rounds.csv 344/344); the round log's (ts, block, log) order is its (block, log) order, so its early stop is exact; the documented in-force rule gives the census's p_state / p_liq on 2350/2350 rows; 0 rows price a leg from the seed (prices-1m.json minute 0, rounded to the grid's decimals) because no in-window round precedes them.",
+  "Census code audits: its naive CSV split equals the RFC 4180 parse on every line (aave_liquidations_enriched.csv 3112/3112, chainlink_rounds.csv 344/344); the round log's (ts, block, log) order is its (block, log) order, so its early stop is exact; the documented in-force rule gives the census's p_state / p_liq on 2350/2350 rows. Rows that price a leg from the seed (prices-1m.json minute 0, rounded to the grid's decimals) because no in-window round precedes them, per census run: headline 0/2350, alignmentBlockNMinus1 0/2350, aaveAnchored 0/2350, liquidityBound 0/2350, wstethMarket 4/2350 (wstETH/ETH 4); meta.anchor points read off the seed, per round rule: N-2 0/107, N-1 0/107, N 0/107, N-logIndexFilter 0/107.",
   "Mechanism correction on the raw inputs (mechanism = spec, E = 0; written as change = spec rows, verdict n/a, a result and not a gate failure): over the 1751 census-included rows the census closes $54161184.99 and the spec mechanism $28643162.85 (Δ $-25518022.15); 268 rows change their closed amount, 1231 move their first sale, 70 sell under one mechanism only.",
   "Every published per-row number is the census's own rounding of the unrounded value (2 / 5 / 6 / 8 decimals by field, build-evidence.ts:731-768): the re-run's on 49350/49350 field-rows, census_compat's on 49350/49350; the 5 dp liqLine / ltv0 / fractions and the 6 dp healthFactor / prices in evidence.json are rounding, not a different computation.",
   "evidence.json rounds each row to cents before summing: the unrounded headline membraneClosedUsd over 1751 included rows is $54161184.994868 vs the published $54161185.13 (Δ $-0.135132); census_compat reproduces the census's rounded-sum arithmetic, so this is reported, not a mismatch."

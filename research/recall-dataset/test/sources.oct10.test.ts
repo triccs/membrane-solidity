@@ -50,7 +50,7 @@ test('parseCell: kinds parse exactly or throw (no default, no NaN)', () => {
   assert.equal(parseCell('bool01', '1', 'x'), true);
   for (const [k, v] of [['int', '1.5'], ['int', '9007199254740993'], ['num', 'nan'], ['num', ''], ['big', '1e3'], ['str', ''],
     ['boolPy', 'true'], ['bool01', 'True']] as const) {
-    assert.throws(() => parseCell(k, v, 'x'), undefined, `${k} ${JSON.stringify(v)}`);
+    assert.throws(() => parseCell(k, v, 'x'), Error, `${k} ${JSON.stringify(v)}`);
   }
 });
 

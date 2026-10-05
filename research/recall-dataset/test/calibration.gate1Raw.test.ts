@@ -35,6 +35,7 @@ import { GATE1_TIER, mechanismCorrectionRows, runCensusRows } from '../src/calib
 import { membraneRepayValue } from '../src/calibration/vendor/membrane.ts';
 import { VENDOR_OUT_PATH, VENDOR_SOURCE_SHA256, vendorBuildEvidence } from '../src/calibration/vendor/vendorBuildEvidence.ts';
 import { loadOct10Aave, loadOct10Rounds } from '../src/sources/oct10.ts';
+import { DEV_SALT, walletHash } from '../src/sources/util.ts';
 import { makeSpecCensusEngine } from '../src/replay/e1.ts';
 
 const files = loadCensus();
@@ -134,6 +135,47 @@ test('census code audits: naive split = RFC 4180, round order safe for the early
   assert.equal(a.pricingEqual.equal, 2350);
   assert.equal(a.cureDiagnosticEqual.equal, 2350);
   assert.equal(a.seedPricedRows, 0);
+  // The seed audit covers every census run, not only the headline (regression: 0.2.1 counted the wrap legs only).
+  // In the wstETH market-feed sensitivity 4 rows read STETH/ETH before its first in-window round (block 23,549,152),
+  // so they price that leg from the seed, the grid's 6 dp 0.999667 (the chain's last round is 0.9996673844645363).
+  const runs = a.seedPriced.runs;
+  assert.deepEqual(Object.keys(runs).sort(), ['aaveAnchored', 'alignmentBlockNMinus1', 'headline', 'liquidityBound', 'wstethMarket']);
+  assert.equal(runs.headline!.seedPricedRows, a.seedPricedRows);
+  for (const k of ['headline', 'alignmentBlockNMinus1', 'aaveAnchored', 'liquidityBound']) {
+    assert.equal(runs[k]!.wsteth, 'wrap', k);
+    assert.equal(runs[k]!.rows, 2350, k);
+    assert.equal(runs[k]!.seedPricedRows, 0, k);
+  }
+  assert.equal(runs.wstethMarket!.wsteth, 'market');
+  assert.equal(runs.wstethMarket!.seedPricedRows, 4);
+  assert.deepEqual(runs.wstethMarket!.byFeed, { 'wstETH/ETH': 4 });
+  for (const [k, x] of Object.entries(a.seedPriced.anchorRules)) {
+    assert.equal(x.points, 107, k);
+    assert.equal(x.seedPricedPoints, 0, k);
+  }
+  assert.ok(rep.conclusion.some((l) => l.includes('wstethMarket 4/2350 (wstETH/ETH 4)')));
+});
+
+test('privacy: the tier = raw report and summary carry no clear wallet address; account keys are salted hashes', () => {
+  const text = JSON.stringify(rep) + renderGate1RawMarkdown(rep);
+  assert.equal((text.match(/0x[0-9a-f]{40}/g) ?? []).length, 0);
+  assert.deepEqual(rep.walletKeys, { rule: 'chain:sha256(salt:address)', salt: 'dev' });
+  // The wstETH market-feed movers (the census's own account strings) compare equal before hashing and stay equal after.
+  const movers = rep.committedGaps.filter((c) => /\.movers\.\d+\.account$/.test(c.path));
+  assert.equal(movers.length, 3);
+  for (const c of movers) {
+    assert.match(String(c.ours), /^mainnet:[0-9a-f]{64}$/);
+    assert.equal(c.published, c.ours);
+    assert.equal(c.rerun, c.ours);
+    assert.ok(c.matchPublished && c.matchRerun);
+  }
+  // The first mover is the census's own string `mainnet:0xa740…b5b6`, hashed with the dev salt.
+  const first = (files.evidence.meta as { sensitivity: { wstethMarketFeedMembraneClosedUsd: { movers: { account: string }[] } } })
+    .sensitivity.wstethMarketFeedMembraneClosedUsd.movers[0]!.account;
+  const [chain, addr] = first.split(':');
+  assert.equal(movers[0]!.ours, `${chain}:${walletHash(addr!, DEV_SALT)}`);
+  // The internal rows keep the clear key (the build hashes it through keyOf): the hash is applied to the report only.
+  assert.match(res.rows[0]!.key, /^[a-z]+:0x[0-9a-f]{40}$/);
 });
 
 // ------------------------------------------------------------------------------------------- hand-checked rows

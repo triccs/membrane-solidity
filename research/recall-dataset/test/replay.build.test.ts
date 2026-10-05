@@ -87,7 +87,8 @@ test('buildDataset on a tiny grid: chain inputs only, tables match MANIFEST, key
       blocks: TINY, e3Blocks: TINY_E3, clusterFilter: FILTER, env: {} };
     const r = await buildDataset({ ...opts, outDir: a });
     const m = r.manifest;
-    assert.equal(m.release, '0.2.0');
+    assert.equal(m.release, '0.2.1');
+    assert.equal(m.release, JSON.parse(readFileSync(join(import.meta.dirname, '..', 'package.json'), 'utf8')).version, 'DATASET_RELEASE = package.json version');
     assert.equal(m.build_ts, 1_791_158_400);
     assert.equal(m.grid.name, 'custom');
     assert.equal(m.rpc_calls, 0);
@@ -123,15 +124,54 @@ test('buildDataset on a tiny grid: chain inputs only, tables match MANIFEST, key
       if (res.replays > 0) assert.ok(['near_miss', 'miss'].includes(h.verdict), `${h.hyp_id} ${h.verdict} ${h.notes}`);
       else assert.equal(h.verdict, 'miss');
     }
-    // --no-gate1: the spec rows of the mechanism correction alone, verdict n/a, tier committed (spec §7.1).
+    // --no-gate1: the spec rows of the mechanism correction alone, verdict n/a, tier committed (spec §7.1); no tier = raw row.
     const specRows = r.hypotheses.filter((h) => h.change === 'spec');
     assert.equal(specRows.length, 2350);
     assert.ok(specRows.every((h) => h.verdict === 'n/a' && h.tier === 'committed' && h.cell_key.startsWith('census:')));
+    assert.ok(!r.hypotheses.some((h) => h.tier === 'raw' || h.change === 'census_compat'));
+    assert.equal(m.validations.gate1_raw, null);
+    assert.deepEqual(Object.keys(m.verdict_counts).filter((k) => k.startsWith('gate1:')), ['gate1:committed:spec']);
+    // E1 Morpho (e1morpho.ts): observed Liquidate rows and E = 0 counterparts, their positions, venues and EV-1 oracle path.
+    const e1mInc = r.replays.filter((x) => x.event_id === 'EV-1' && x.protocol === 'morpho');
+    const e1mMem = r.replays.filter((x) => x.event_id === 'EV-1' && x.protocol === 'membrane' && x.cluster_id.startsWith('EV-1/morpho/'));
+    assert.equal(e1mInc.length, r.e1m.positionRows.length);
+    assert.equal(e1mInc.length + e1mMem.length, r.e1m.replays.length);
+    assert.ok(e1mMem.length > 0 && e1mMem.every((x) => x.recalled_usd === 0 && x.p_over_d === 0 && x.venue_id === 'none'));
+    for (const p of r.e1m.positionRows) assert.ok(r.e1.positions.every((q) => q.position_key !== p.position_key));
+    const posKeys = new Set(readFileSync(join(a, 'positions.csv'), 'utf8').split('\n').map((l) => l.split(',')[0]));
+    for (const p of r.e1m.positionRows) assert.ok(posKeys.has(p.position_key), 'E1 Morpho positions are written');
+    assert.ok(m.tables.oracle_paths!.rows > 0 && r.e1m.paths.length === 1);
+    assert.equal((m.stats.e1 as { morpho_replays: number }).morpho_replays, r.e1m.replays.length);
+    const e1h = r.hypotheses.filter((h) => h.hyp_id.startsWith('e1:'));
+    assert.equal(e1h.length, r.e1.usdLoopCells.length + r.e1m.usdLoopCells.length);
+    assert.ok(e1h.every((h) => h.verdict === 'incomplete' || h.verdict === 'miss'), 'no E1 SALR or calm history: incomplete, or miss when every member is infeasible');
+    // The owner's files against data/chain/e1 (calibration/oct10Crosscheck.ts): no unexplained difference.
+    assert.equal((m.validations.oct10_crosscheck as { unexplained: number }).unexplained, 0);
+    assert.ok(m.inputs.owner['inputs/oct10']!.files.length === 3 && m.inputs.owner['inputs/oct10']!.files.every((f) => f.verified));
+    // The spec now names release 0.2.0's schema extensions (A57); two gaps remain, both from the E1 Morpho rows.
+    assert.equal(m.shared_schema_gaps.length, 2);
+    assert.ok(m.shared_schema_gaps_closed.length > 0);
+    // No clear wallet address in any written table or in MANIFEST (the owner's CSVs carry them; the tables must not).
+    const clear = new Set(r.e1m.events.flatMap((e) => [e.csv.borrower.toLowerCase(), e.csv.caller.toLowerCase()]));
+    for (const f of ['positions.csv', 'MANIFEST.json']) {
+      const txt = readFileSync(join(a, f), 'utf8').toLowerCase();
+      for (const w of clear) assert.ok(!txt.includes(w.slice(2)), `${f} leaks a wallet`);
+    }
     assert.ok(m.tables.positions!.columns.includes('venue_id'));
     assert.ok(r.replays.filter((x) => x.return_leg === 'carry' && !x.infeasible).every((x) => x.bond_required_usd !== null));
     assert.ok(m.proxies.some((p) => p.id === 'venue_liquidity_held') && m.proxies.some((p) => p.id === 'provenance_slot_estimated'));
     const res = readFileSync(join(a, 'RESULTS.md'), 'utf8');
-    for (const h of ['## What changed from 0.1.0', '## E3 ', '## Clean-story test', '## What is proxied', '## What is still missing']) assert.ok(res.includes(h), h);
+    for (const h of ['## What changed from 0.2.0', '## What changed from 0.1.0', '## E3 ', '## Clean-story test', '## E1 ', '### Morpho USD loops',
+      '### The owner\'s raw pull against the E1 chain pull', '## What is proxied', '## What is still missing']) assert.ok(res.includes(h), h);
+    assert.ok(!res.includes('E1 `tier = raw`:'), 'the raw tier is no longer missing');
+    // Matched is not equal (regression: 0.2.1 said the owner's files "equal" the chain pull on every row both hold).
+    assert.ok(!res.includes('The owner\'s files equal the E1 chain pull'));
+    assert.ok(res.includes('Aave 808/902 rows equal in every field, 94 differ by rule'), 'the In-short line counts rows by field equality');
+    // (The per-run seed audit is in the gate 1 tier = raw text, which this build skips: calibration.gate1Raw.test.ts.)
+    // E1 Morpho times are per block: the line point breaches at 22:04:23Z and sells one block later; the Base row's LTV
+    // is at the post-accrual debt (0.8600, not 0.8548).
+    assert.ok(res.includes('price() at every block of EV-1'));
+    assert.ok(!res.includes('22:05:59Z') && !res.includes('0.8548'));
     assert.ok(!/FORK_URL/.test(res));
     // Same inputs, same timestamp → byte-identical files.
     const r2 = await buildDataset({ ...opts, outDir: b });

@@ -1,5 +1,5 @@
 {
- "version": 1,
+ "version": 2,
  "inputs": {
   "owner": [
    {
@@ -229,6 +229,12 @@
     "firstUnexplained": []
    }
   },
+  "rows": {
+   "compared": 902,
+   "allFieldsEqual": 808,
+   "differByNamedRule": 94,
+   "unexplained": 0
+  },
   "intraBlockSeq": {
    "ownerPerBlockUserDebtAsset": 3111,
    "ownerRows": 3111,
@@ -365,6 +371,12 @@
     "unexplained": 0,
     "firstUnexplained": []
    }
+  },
+  "rows": {
+   "compared": 247,
+   "allFieldsEqual": 247,
+   "differByNamedRule": 0,
+   "unexplained": 0
   }
  },
  "chainlink": {
@@ -477,6 +489,12 @@
     "firstUnexplained": []
    }
   },
+  "rows": {
+   "compared": 343,
+   "allFieldsEqual": 340,
+   "differByNamedRule": 3,
+   "unexplained": 0
+  },
   "seeds": [
    {
     "feed": "BTC/USD",
@@ -507,11 +525,11 @@
  "unexplained": 0,
  "conclusion": [
   "Aave mainnet LiquidationCalls, key (tx_hash, log_index): owner 902 rows (of 3111; arbitrum 938, base 470, optimism 801 have no chain counterpart in the mainnet-only E1 pull) vs chain 902 (blocks 23543616…23557920): 902 matched, 0 owner-only (none), 0 chain-only (none).",
-  "Aave fields on the matched rows: block_number 902/902; ts 902/902; user 902/902; liquidator 902/902; collateral_asset 902/902; debt_asset 902/902; collateral_symbol 902/902; debt_symbol 902/902; debt_to_cover_raw 902/902; liquidated_collateral_raw 902/902; receive_atoken 902/902; total_collateral_base_usd 902/902; total_debt_base_usd 902/902; health_factor 852/902 (+50 float_formatting_of_the_same_wad); prior_same_block_seized_raw (chain) = Σ earlier same-block seizures 902/902; pre_debt_raw 865/902 (+37 owner_nets_earlier_same_block_repaid_debt); pre_collateral_raw 866/902 (+36 owner_nets_earlier_same_block_seized_collateral); intra_block_seq 894/902 (+8 definition: owner counts earlier same-block LiquidationCalls of the user with the same debt asset, the chain pull of the user).",
+  "Aave fields on the matched rows: block_number 902/902; ts 902/902; user 902/902; liquidator 902/902; collateral_asset 902/902; debt_asset 902/902; collateral_symbol 902/902; debt_symbol 902/902; debt_to_cover_raw 902/902; liquidated_collateral_raw 902/902; receive_atoken 902/902; total_collateral_base_usd 902/902; total_debt_base_usd 902/902; health_factor 852/902 (+50 float_formatting_of_the_same_wad); prior_same_block_seized_raw (chain) = Σ earlier same-block seizures 902/902; pre_debt_raw 865/902 (+37 owner_nets_earlier_same_block_repaid_debt); pre_collateral_raw 866/902 (+36 owner_nets_earlier_same_block_seized_collateral); intra_block_seq 894/902 (+8 definition: owner counts earlier same-block LiquidationCalls of the user with the same debt asset, the chain pull of the user). Matched rows: 808/902 equal in every field, 94 differ only by a named rule.",
   "The owner's pre_debt_raw / pre_collateral_raw net the same user's EARLIER same-block liquidations out of the N-1 read (debt: the repaid amount on the same debt asset; collateral: the seized amount of the same collateral asset), where the chain pull keeps the N-1 read and records the earlier seizures in prior_same_block_seized_raw; the owner's intra_block_seq counts earlier same-block calls of the user on the same DEBT asset (holds on 3111/3111 owner rows, all chains), the chain's of the user (902/902). The census reads intra_block_seq = 0 for its Aave-implied prices (build-evidence.ts:437), so meta.anchor depends on the owner's definition.",
-  "Morpho mainnet Liquidates, key (tx_hash, log_index): owner 268 rows (of 886; base 618 not on mainnet) vs chain 247 (the E1 pull's window, blocks 23549570…23552570; the owner's mainnet rows span 23546538…23557068): 247 matched, 21 owner-only (21 outside_chain_pull_block_window; blocks 23546538…23557068), 0 chain-only (none). Fields: block_number 247/247; ts 247/247; market_id 247/247; borrower 247/247; caller 247/247; repaid_assets 247/247; repaid_shares 247/247; seized_assets 247/247; bad_debt_assets 247/247; bad_debt_shares 247/247; collateral_symbol 247/247; loan_symbol 247/247; lltv 247/247.",
-  "Chainlink rounds, key (feed, round_id) = (aggregator, agg_round_id): owner 343 rounds (BTC/USD 124, ETH/USD 195, wstETH/ETH 24) vs chain 343 rounds of the same 3 aggregators: 343 matched, 0 owner-only (none), 0 chain-only (none); round_id = phase_id << 64 | agg_round_id on 343/343; feed labels name the chain description on 343/343 (BTC/USD = \"BTC / USD\", ETH/USD = \"ETH / USD\", wstETH/ETH = \"STETH / ETH\"). Fields: block_number 343/343; log_index 343/343; tx_hash 343/343; updated_at_ts (= chain updatedAt) 343/343; updated_at_ts (= chain block ts) 343/343; answer (raw int) 343/343; decimals 343/343; answer_float 340/343 (+3 float_formatting_of_the_same_answer).",
-  "Census seeds (prices-1m.json minute 0, the price in force before the first in-window round) vs the chain's latestRoundData before the window: BTC/USD 121566.15 vs 121566.15 (equal); ETH/USD 4370.37 vs 4370.37092834 (equal at the grid's 2 decimals); wstETH/ETH 0.999667 vs 0.9996673844645363 (equal at the grid's 6 decimals). The census prices a leg from the seed only before its feed's first in-window round (gate1-raw-report.json censusAudits.seedPricedRows).",
+  "Morpho mainnet Liquidates, key (tx_hash, log_index): owner 268 rows (of 886; base 618 not on mainnet) vs chain 247 (the E1 pull's window, blocks 23549570…23552570; the owner's mainnet rows span 23546538…23557068): 247 matched, 21 owner-only (21 outside_chain_pull_block_window; blocks 23546538…23557068), 0 chain-only (none). Fields: block_number 247/247; ts 247/247; market_id 247/247; borrower 247/247; caller 247/247; repaid_assets 247/247; repaid_shares 247/247; seized_assets 247/247; bad_debt_assets 247/247; bad_debt_shares 247/247; collateral_symbol 247/247; loan_symbol 247/247; lltv 247/247. Matched rows: 247/247 equal in every field, 0 differ only by a named rule.",
+  "Chainlink rounds, key (feed, round_id) = (aggregator, agg_round_id): owner 343 rounds (BTC/USD 124, ETH/USD 195, wstETH/ETH 24) vs chain 343 rounds of the same 3 aggregators: 343 matched, 0 owner-only (none), 0 chain-only (none); round_id = phase_id << 64 | agg_round_id on 343/343; feed labels name the chain description on 343/343 (BTC/USD = \"BTC / USD\", ETH/USD = \"ETH / USD\", wstETH/ETH = \"STETH / ETH\"). Fields: block_number 343/343; log_index 343/343; tx_hash 343/343; updated_at_ts (= chain updatedAt) 343/343; updated_at_ts (= chain block ts) 343/343; answer (raw int) 343/343; decimals 343/343; answer_float 340/343 (+3 float_formatting_of_the_same_answer). Matched rows: 340/343 equal in every field, 3 differ only by a named rule.",
+  "Census seeds (prices-1m.json minute 0, the price in force before the first in-window round) vs the chain's latestRoundData before the window: BTC/USD 121566.15 vs 121566.15 (equal); ETH/USD 4370.37 vs 4370.37092834 (equal at the grid's 2 decimals); wstETH/ETH 0.999667 vs 0.9996673844645363 (equal at the grid's 6 decimals). The census prices a leg from the seed only before its feed's first in-window round (gate1-raw-report.json censusAudits.seedPriced, per census run).",
   "Unexplained differences: 0. Every matched raw integer, user, asset and round is identical; every other difference is a named, row-checked rule."
  ]
 }
