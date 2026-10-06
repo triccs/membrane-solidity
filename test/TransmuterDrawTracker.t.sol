@@ -46,9 +46,17 @@ contract RawExposureCdp {
 
 contract RawExposureAllocator {
     address public immutable cdp;
+    // Paired identity: CuratorVaultFactory._assertOrganIdentity reads these
+    // from the registry's allocator, as it does from the real CuratorAllocator.
+    address public immutable pairedAsset;
+    uint8 public immutable pairedAssetDecimals;
+    uint256 public immutable pairedScale;
 
-    constructor(address cdp_) {
+    constructor(address cdp_, address pairedAsset_, uint8 pairedAssetDecimals_, uint256 pairedScale_) {
         cdp = cdp_;
+        pairedAsset = pairedAsset_;
+        pairedAssetDecimals = pairedAssetDecimals_;
+        pairedScale = pairedScale_;
     }
 
     function onSharesBurned(address, uint256, uint256) external pure returns (uint256) {
@@ -247,6 +255,10 @@ contract TransmuterDrawTrackerTest is Test {
         uint256 amount = bound(uint256(rawAmount), 1, 1_000_000e18);
         vm.prank(OWNER);
         cdt.mint(caller, amount);
+        // Delta, not absolute: the fuzzer draws callers from this file's
+        // constants, and fixtures like ALLOW/LP/VAULT are pre-funded with paired.
+        uint256 callerPairedBefore = paired.balanceOf(caller);
+        uint256 trPairedBefore = paired.balanceOf(address(tr));
         vm.startPrank(caller);
         cdt.approve(address(tr), amount);
         vm.expectRevert(Transmuter.NotCdp.selector);
@@ -255,7 +267,14 @@ contract TransmuterDrawTrackerTest is Test {
 
         assertEq(tr.drawnOf(VAULT), 0, "unauthorized CDT created no carry exposure");
         assertEq(registry.redemptionExposure(VAULT), 0, "unauthorized CDT created no registry exposure");
-        assertEq(paired.balanceOf(caller), 0, "unauthorized caller received no paired asset");
+        assertEq(paired.balanceOf(caller), callerPairedBefore, "unauthorized caller received no paired asset");
+        assertEq(paired.balanceOf(address(tr)), trPairedBefore, "no paired left the Transmuter");
+    }
+
+    /// Pins the counterexample that made the absolute-balance version fail:
+    /// a pre-funded fixture address (ALLOW) as the unauthorized caller.
+    function test_carrySelector_prefundedFixtureCallerStillRejected() public {
+        testFuzz_arbitraryCirculatingCdtCannotReachCarrySelector(ALLOW, 250786558);
     }
 
     // -----------------------------------------------------------------
@@ -591,7 +610,7 @@ contract TransmuterRawExposureIntegrationTest is Test {
         paired = new MembraneToken("USDC", "USDC", OWNER);
         collateral = new DTMockCollateral();
         cdp = new RawExposureCdp();
-        allocator = new RawExposureAllocator(address(cdp));
+        allocator = new RawExposureAllocator(address(cdp), address(paired), 18, 1);
 
         Transmuter.TConfig memory cfg = Transmuter.TConfig({
             discounts_contract: address(0),

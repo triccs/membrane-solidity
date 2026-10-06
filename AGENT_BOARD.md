@@ -45,6 +45,18 @@ They are additive; nothing existing was refactored:
   `ITransmuterUtilizationView → Transmuter`, `ILiquidityStressIndex → LiquidityStressController`,
   `IAcquisitionCapView` under `unimplemented`.
 
+- `test/TransmuterDrawTracker.t.sol` (2026-10-06, test-only; both failures predate R16/R17):
+  - `testFuzz_arbitraryCirculatingCdtCannotReachCarrySelector` was a **false positive**. Its
+    counterexample caller `0x2222` is this file's own `ALLOW` fixture, which `setUp` pre-funds
+    with exactly 1e24 paired, and the assertion checked an absolute balance. It now asserts the
+    caller's and the Transmuter's paired **deltas**, and a pinned test replays the
+    counterexample. `drawCarryForVault` is `onlyCdp`. Negative controls: restoring the absolute
+    assert fails the pinned test; removing `onlyCdp` fails 3 tests.
+  - `TransmuterRawExposureIntegrationTest.setUp` reverted because the `RawExposureAllocator`
+    mock lacked `pairedAsset()/pairedAssetDecimals()/pairedScale()`, which
+    `CuratorVaultFactory._assertOrganIdentity` reads from the registry's allocator (added in
+    `e6ebedc5`). The mock now carries the paired identity, and its 3 tests run and pass.
+
 Design and rulings (R13–R16): `docs/POINTS-ALLOCATION-RESEARCH.md` §5–§7 on
 `claude/clever-davinci-twexno`.
 
