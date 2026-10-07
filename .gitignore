@@ -23,3 +23,7 @@ cache-morpho/
 snapshots/
 .claude/skills/*/scripts/__pycache__/
 .agents/skills/*/scripts/__pycache__/
+
+# The board lives in triccs/membrane-board (owner ruling 2026-10-06). On the Mac,
+# the repo-root AGENT_BOARD.md is a machine-local symlink to that clone.
+/AGENT_BOARD.md

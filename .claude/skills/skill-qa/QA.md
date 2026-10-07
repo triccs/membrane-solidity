@@ -1,6 +1,6 @@
 ---
 skill: skill-qa
-qa_date: 2026-10-02
+qa_date: 2026-10-06
 verdict: PASS
 covers:
   - .claude/skills/skill-qa/SKILL.md: 54ddf5bd5a412ab16b8fb0fcb0e15cfba60e38ff8cdc726194057cf5ddaab8fc
@@ -8,7 +8,7 @@ covers:
   - scripts/test-skill-qa.py: 1ec60b77aea0ee7876fa646a8764389fa9271a6e020ca5992c77824398126f13
   - scripts/check-ste.py: 7de93b961328492d550110b3b12b3727ad32ee6be589783bcc238d5efc1bde29
   - scripts/test-ste.py: 2bc8e2b80f9f791a26683b9f803d683bb58d79f0897656244d392121bdcc3a45
-  - docs/GLOSSARY.md: fba95e7d0be64845b4b98901ff2f3bc961e302754c8f39ee9fec0c3774ecfd63
+  - docs/GLOSSARY.md: 107ef2a7ecae5db3326c5c5a6f6f2ead7dcdc489bdf0b9544649db10152910d3
   - .claude/hooks/check-skill-qa.sh: ad5c0fbbabf7b39df8dd09804dd43306fd514703c959b97483bf9643e6294d8b
 ---
 
@@ -82,3 +82,12 @@ This record; gate run green after stamp.
 - `--stamp` can be run without doing the pass; the gate proves freshness, not
   diligence. The QA.md body is the reviewable evidence.
 - Grandfathered skills are unchecked until next substantive edit.
+
+## Re-QA 2026-10-06 (glossary meaning-column edit only)
+Owner ruling 2026-10-06 moved the board to `triccs/membrane-board`. Two
+`docs/GLOSSARY.md` rows changed in the Meaning column only: "board" now names
+that repo, and "quadratic voting" cites board task Q3 (it was Q1 on the old
+board copy here). The "Do not write" column is unchanged, so no ban changed.
+Re-ran: `ste-lint.py --selftest`, `scripts/test-ste.py` (all negative controls
+behave), `scripts/check-ste.py` (3 texts pass), `scripts/test-skill-qa.py`.
+All pass. Same verdict.

@@ -1,6 +1,6 @@
 ---
 skill: asd-ste100
-qa_date: 2026-10-02
+qa_date: 2026-10-06
 verdict: PASS
 covers:
   - .claude/skills/asd-ste100/SKILL.md: ac3ef284ca643b46a61b5f6662696059999db2775ce3bc779728660a5324e94c
@@ -8,7 +8,7 @@ covers:
   - .claude/skills/asd-ste100/FORK.md: 0181a422d5cf2b46c4a825f3d855746bcbbdccd18b9aaf666bbc6e4f7af01329
   - scripts/check-ste.py: 7de93b961328492d550110b3b12b3727ad32ee6be589783bcc238d5efc1bde29
   - scripts/test-ste.py: 2bc8e2b80f9f791a26683b9f803d683bb58d79f0897656244d392121bdcc3a45
-  - docs/GLOSSARY.md: fba95e7d0be64845b4b98901ff2f3bc961e302754c8f39ee9fec0c3774ecfd63
+  - docs/GLOSSARY.md: 107ef2a7ecae5db3326c5c5a6f6f2ead7dcdc489bdf0b9544649db10152910d3
 ---
 
 # QA — asd-ste100 (repo-owned fork)
@@ -84,3 +84,12 @@ The skill was used to rewrite its own SKILL.md (39 → 0).
 - Passive voice and present perfect stay advisory.
 - No ASD dictionary (licence). Lexical rules are advice only.
 - `references/` and `examples/` are upstream text and are not gated.
+
+## Re-QA 2026-10-06 (glossary meaning-column edit only)
+Owner ruling 2026-10-06 moved the board to `triccs/membrane-board`. Two
+`docs/GLOSSARY.md` rows changed in the Meaning column only: "board" now names
+that repo, and "quadratic voting" cites board task Q3 (it was Q1 on the old
+board copy here). The "Do not write" column is unchanged, so no ban changed.
+Re-ran: `ste-lint.py --selftest`, `scripts/test-ste.py` (all negative controls
+behave), `scripts/check-ste.py` (3 texts pass), `scripts/test-skill-qa.py`.
+All pass. Same verdict.
