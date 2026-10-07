@@ -57,6 +57,17 @@ They are additive; nothing existing was refactored:
     `CuratorVaultFactory._assertOrganIdentity` reads from the registry's allocator (added in
     `e6ebedc5`). The mock now carries the paired identity, and its 3 tests run and pass.
 
+- **OPEN FINDING (2026-10-07, launch config):** `test/PocCdtToPairedViaTranche.t.sol` shows a
+  wallet CDT holder converting CDT→paired 1:1, fee-free, in one tx: `enterVault(CDT, senior)` then
+  `exitVault(WithdrawAs.PAIRED)`, while `transmute(cdtIn=true)` reverts (STEP-1). The deposit
+  gates that KNOWN-BY-DESIGN (03:22-26) relies on are open at launch: the CapController cap starts
+  at 0 = unlimited (CapController.sol:99; Transmuter.sol:1446-1451), and `setCompositionTarget`
+  is never called (`compositionLeeway == 0` skips 4c, Transmuter.sol:1475; only a comment at
+  DeployFullSystem.s.sol:340). CONFIRMED on the TransmuterTest fixture; not yet replayed on the
+  deploy config. Owner decision: set the composition target/cap at deploy, or add a min-hold /
+  exit-asset rule for CDT-funded senior stakes. The test PASSES while the gap is open; flip it
+  when fixed.
+
 Design and rulings (R13–R16): `docs/POINTS-ALLOCATION-RESEARCH.md` §5–§7 on
 `claude/clever-davinci-twexno`.
 
