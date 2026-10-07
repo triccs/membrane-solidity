@@ -242,8 +242,8 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Agent-board fetcher self-test
-        run: python3 scripts/test-board.py
+      # The board fetcher and its self-test moved to triccs/membrane-board with the
+      # board itself (owner ruling 2026-10-06).
 
       # Every skill not grandfathered must carry a QA.md whose hashes match the
       # files it covers — QA runs during creation, and any later edit re-opens it.

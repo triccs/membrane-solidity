@@ -1,77 +1,67 @@
 ---
 skill: agent-board
-qa_date: 2026-10-02
+qa_date: 2026-10-06
 verdict: PASS
 covers:
-  - .claude/skills/agent-board/SKILL.md: 7acda67cdcb7ab0ac3f69a8345913c3de2d26dc77691abff937df60eaf680c2b
-  - scripts/board.py: 3b274cdccd047a51e6afdc40f2c34acfe612a8da1355e77ae1306909dc46d3c3
-  - scripts/test-board.py: 65857ba0f8ce809c17e9adef9a2c2acded5b75b625f5cdcb1a7aecef7f52871f
+  - .claude/skills/agent-board/SKILL.md: 8ce0147234023019af157833dfdfa51916b149cf18cd0a6582667c2a0bc8ee99
 ---
 
-# QA — agent-board
+# QA — agent-board (pointer, 2026-10-06)
+
+Owner ruling 2026-10-06: all board usage goes to `triccs/membrane-board`. This
+pass replaced the full read/write skill with a pointer. The board,
+`scripts/board.py` and `scripts/test-board.py` left this repo. The full skill,
+the tool and its fixture test live in that repo. The tool there is
+byte-identical to the one removed here (`diff` against `origin/master` 32056e97).
+The QA of the full skill (2026-10-02) is in git history at 6ad6d140.
 
 ## 1. Triggers
 Should load: "is R15 still open?", "what did we rule on open fees?", "add a
-task to the board", "what's open right now?", "what is T16?", cold session
-start. Should NOT: "why was the SwapRouter ABI reverted" (failure-archaeology
-first), "run the tests" (run-and-operate), "write a design memo"
-(docs-and-writing). Overlap with `membrane-failure-archaeology` on "did we
-already try X" — ruled in SKILL.md *Siblings*: archaeology = settled chronicle,
-board = live; board wins when newer.
+task to the board", "what's open right now?", "what is T16?", "where is the
+board?", cold session start. Should NOT: "why was the SwapRouter ABI reverted"
+(`membrane-failure-archaeology` first), "run the tests"
+(`membrane-run-and-operate`), "write a design memo" (`membrane-docs-and-writing`).
+The description keeps the old trigger phrases. Only the body changed.
 
-## 2. Dry run (followed SKILL.md literally; ground truth = grep)
+## 2. Dry run (followed SKILL.md literally from the clone root; ground truth = grep)
 | Question | Skill output | Truth | |
 |---|---|---|---|
-| Is R15 still open? | `tag R15` → register L57 "closed by T3" | L57 | ✓ |
-| Open/close fees accepted? | `find open.fee` → 4.16 T16 RULED; `refs` → T14 SUPERSEDED | L1160 "No open fee. No close fee." | ✓ |
-| q-racing sink constructor? | `find q-racing` → 4.23 → `get` | L1371 `(transmuter, usdc, treasury)` | ✓ |
-| What is rule N14? | `tag N14` → cited 4.23 | L1359 "New rule N14" | ✓ |
-| Next free task tag | `tags Q` → Q2 | only Q1 exists | ✓ |
-Cold start `get 1` = 97 lines vs 1,376 for the whole board.
+| Is Q2 open, and where? | `tag Q2` → 5.4 L407 "FIX Q2 … sUSDe cooldown" | `grep -n 'FIX Q2'` → L407 | ✓ |
+| What is T16? | `tag T16` → 360.16 RULED "redemption fee only", T14 struck | register row L5293 "T14 → T16" | ✓ |
+| Next free task tag? | `tags Q` → Q3 | only Q1, Q2 exist | ✓ |
+Step 1 (`git pull --rebase --autostash origin main`) ran clean on the Mac clone.
 
 ## 3. Tool edges
-Unknown id → message, exit 1. Unknown tag → message, exit 1. Invalid regex
-`(` → literal search, stderr note. `| head` → no BrokenPipe traceback (SIGPIPE
-default). `#` inside ``` fences ignored. `AGENT_BOARD=` override works.
-Real-board top-level spans are contiguous and end at EOF (asserted in test).
+The skill ships no tool in this repo. The commands it names were re-run in a
+clone with a different directory name (scratchpad `mb-peek`): unknown id →
+message, exit 1. Unknown tag → message, exit 1. Invalid regex `(` → literal
+search. `toc | head -1` → exit 141 (SIGPIPE), no traceback.
 
-## 4. Negative controls (`scripts/test-board.py`)
-| Mutant | Result |
-|---|---|
-| fence toggle disabled | killed |
-| register first-cell match disabled | killed |
-| live-before-struck ordering removed | **survived** → added T5 live/struck fixture → killed |
-| prose-citation fallback disabled | killed |
+## 4. Negative controls
+No tool in this repo, so no fixture test here. `scripts/test-board.py` in
+`triccs/membrane-board` passes on the real board. The four mutants of
+2026-10-02 apply to the same, unchanged tool.
 
 ## 5. Claims checked
-"~1.4k lines" (1,376), START HERE ~100 (97), SYNTHESIS ~900 (893), R15
-heading 🔴 vs register "closed by T3" — all true 2026-10-02. Every command in
-the Commands block executed.
+- "This repo does not carry the board, board.py or test-board.py" — `git rm` in this change.
+- "Git ignores the repo-root symlink" — `/AGENT_BOARD.md` added to `.gitignore` in this change.
+- "1,070 entries in a fork" — board chapter "2026-10-05 — BOARD WAS SPLIT IN TWO" (L3).
+- Each command in "Read and write" ran as written from the clone root.
 
-## 6b. Controlled English (added 2026-10-02, second pass)
-SKILL.md rewritten to ASD-STE100 structure. `check-ste.py` first reported 20
-violations: semicolons, 2 synonym rotations, and long sentences once wrapped
-lines were joined (longest: 49 words). Now clean. Verbs unified: "get", not
-"fetch". "Protocol" → "procedure" for step lists. Same commands, same
-behaviour. Dry run (§2) repeated after the rewrite: same 5/5 answers.
+## 6. Controlled English
+`python3 scripts/check-ste.py` passes (3 texts). `scripts/test-ste.py` passes.
+The glossary row for "board" now names the repo.
 
-## 6. Self-application
-Q1 entry written with the write protocol; `tag Q1` → register L50 + node 2;
-`tags Q` → next free Q2.
+## 7. Self-application
+Q2 (sUSDe cooldown, 2026-10-07 UTC) was written with this procedure:
+pull, insert, `tag Q2` resolves, `test-board.py` passes, commit, push
+(membrane-board 6aeb140).
 
-## Defects found during QA (all fixed)
-1. `tag`/`refs` resolved only heading tags — T1–T4, T10–T12, R3/R4/R12–R14/R16,
-   N14, O-GS-* unresolvable. → resolution ladder incl. START HERE register.
-2. Struck headings listed as definitions (T16 → `~~T14~~`). → live sorted first, labelled.
-3. Heading emoji presented as status though stale (R15). → register row shown first + warning.
-4. Invalid regex crashed `find`. → literal fallback.
-5. `| head` raised BrokenPipeError. → SIGPIPE default.
-6. No test, not in CI. → `scripts/test-board.py` + foundry.yml step.
-7. Missing status keywords (RULED/RULINGS/DEAD without emoji). → keyword fallback.
+## 8. Mirror
+`.agents/skills/agent-board/SKILL.md` = `.claude/skills/agent-board/SKILL.md`.
 
 ## Known limits (accepted)
-- Node ids are positional; SKILL.md says cite tags, not ids.
-- `refs` can list a superseded node as a location for a tag bolded in its body
-  (e.g. T13 → 4.17); it is labelled SUPERSEDED.
-- Register = the START HERE chapter's tables only; a tag registered elsewhere
-  resolves via `defines/body/cited`.
+- A cloud session without `triccs/membrane-board` attached cannot read the
+  board. The skill tells it to ask the user to attach the repo.
+- `scripts/check-ste.py` lints the board's START HERE only when a board file
+  sits at this repo root. CI has none, so CI no longer lints the board.

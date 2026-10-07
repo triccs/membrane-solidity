@@ -15,10 +15,10 @@ banned phrases with commas. Leave the cell empty to define a term with no bans.
 | listed vault | Ambiguous. Write `CuratorVault` or `DeploymentVault`. | `listed vault` |
 | Transmuter | The peg-stability contract `Transmuter.sol`. | `PSM`, `peg stability module`, `peg-stability module` |
 | global senior tranche | The untranched-deposit senior position (`docs/GLOBAL-SENIOR-TRANCHE-DESIGN.md`). | `GS` |
-| quadratic voting | Vote weight = `isqrt(power)`. Removal tracked as board task Q1. | `QV`, `sqrt voting` |
+| quadratic voting | Vote weight = `isqrt(power)`. Removal tracked as board task Q3 (Q1 on the old board copy in this repo). | `QV`, `sqrt voting` |
 | organ | One protocol contract in `contracts/` with its own role in the system. | |
 | session | One Claude Code conversation, from start to close. | |
 | lane | One parallel research agent that a session starts. | |
-| board | `AGENT_BOARD.md`. | `message board`, `agent board` |
+| board | `AGENT_BOARD.md` in the repo `triccs/membrane-board`. Not in this repo. | `message board`, `agent board` |
 | tag | A stable ID on the board, such as `T16`, `R15`, `Q1`. | |
 | register | The tables in the board's START HERE chapter. | |
