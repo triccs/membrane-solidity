@@ -96,6 +96,39 @@ sessions. The newest chapter goes at the top. Every load-bearing claim carries a
 
 ---
 
+## 2026-10-07 — 📌 O8 (membrane-app) oracle-manipulation ratio engine landed (data+engine) [O8] {NOTE}
+
+Cross-repo note. Built in `membrane-app` on branch `feat/oracle-manipulation-ratio`
+(worktree), committed there, NOT pushed. New module
+`lib/oracleRegistry/manipulation/*` — did NOT touch `lib/oracleRegistry/config/*`
+or `components/OracleRegistry/Config*` (other workstream).
+
+What it does: per oracle **leaf** (the moved object), compute cost `C(X)`, EV across
+every mainnet market reading the leaf, `R_lo=C_lo/EV_hi` and `R_pt=C_pt/EV_pt` curves,
+and a verdict per owner rulings 2026-10-05 (RED `R_lo<1.5` / hard-red / free-EV≥$100k;
+YELLOW `R_pt<10` / `C_lo<$100M` / any free-EV).
+
+Findings worth keeping:
+- **Pendle AMM float port** of `MarketMathCore` (32-split trades) reproduces the
+  PT-reUSD attack state change to **0.02% notional / 0.002% spot** (readState deltas,
+  blocks 25,829,822→25,829,867). Uni-v3 tick-walk matches **QuoterV2** exactly.
+- **PT-reUSD fork fixture reads RED** (`R_lo≈0.002`, cost/extracted ≪ 0.76) using the
+  frozen attack-block pool state + the documented at-risk book. At the CURRENT block the
+  live book has de-risked → reads YELLOW. The engine reflects present state; the RED is
+  the Aug-2026 fixture.
+- Full build at block 26,137,748: 120 leaves, 0 RED / 10 YELLOW / 110 GREEN, 112 KB.
+  Venues wired: Morpho (116 readers, position-level EV), Aave v3 (15), Spark (5),
+  Compound III (62). **Gaps:** Euler/Fluid/Liquity readers NOT yet enumerated;
+  Aave/Compound downside EV_pt withheld (no free per-borrower health); Membrane Cdp
+  positions not read. v1 mainnet-only, stated on every card.
+- **Owner judgment call surfaced:** literal "any free-move EV → YELLOW" yields $7–$3k
+  yellows on deep feeds (a near-edge position tipped by a feed's deviation band). A
+  materiality floor (<$1k) is a candidate refinement — needs an owner ruling.
+- Env note: `~/membrane-board` symlink not mounted in the cloud container, so this entry
+  is on the solidity board (the present shared board). `feat/oracle-registry` methodology
+  doc `docs/research/ORACLE-MANIPULATION-COST.md` was NOT reachable; engine follows the
+  task's owner rulings + the public PT-reUSD post-mortem.
+
 ## 2026-10-02 — 🟡 OPEN TASK Q1: remove quadratic voting from all voting areas
 
 **Owner ask (2026-10-02):** remove quadratic voting wherever it exists. Not
