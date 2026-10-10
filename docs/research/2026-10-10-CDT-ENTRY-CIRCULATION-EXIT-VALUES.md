@@ -723,3 +723,168 @@ not ruled yet. This memo proposes `Q_MIN = 2,000,000 CDT/day` (N2).
 
 C1 (credit USDC usage fees to the tranches) stays recommended. It is a small fix, not a ranking
 item.
+
+---
+
+## 10. Owner rulings, second round (2026-10-10), and the value sheet
+
+This section records the owner's second answer. Where it conflicts with sections 0–9, this
+section wins. Board tags T21–T26.
+
+### 10.1 Rulings
+
+| Tag | Ruling (owner, 2026-10-10) | Notes |
+|---|---|---|
+| T21 | Daily mint quota floor = **2,000,000 CDT/day**: `quota = max(10% × cdt_minted at window roll, 2M)`. | Value now ruled. |
+| T22 | **Open public CDT→USDC as a swap with a 5 bp fee.** The fee leaves room for external markets to offer cheaper trades later. | Owner accepts the carry-bypass trade-off: regular borrow interest still applies, and protocol carry should beat a manual carry. See 10.2. |
+| T23 | **Fix the USDC usage fees.** Split them to the collateral assets equally, then tranche-weight within each asset. | Equal-per-asset weighting has a known weakness. See 10.3. Open sub-questions there. |
+| T24 | **Liquidation premiums must pay. No premium caps.** Liquidate at any price to minimise bad debt. The market finds the best price. | Supersedes the 3 / 9 caps of 9.6. See 10.4. |
+| T25 | **Close public USDC→CDT when USDC is more than 1% below peg, for non-deployed capital only.** Carry recalls are never blocked and stay fee-free. | Needs the recall seams of 10.5 first. |
+| T26 | **A cross-denomination exit is a swap for the part outside the proportional exit.** That part pays the swap fee and passes the floor and the T25 breaker. A proportional exit, which draws what is behind the vault tokens, pays nothing. | This is the R32 fix direction. |
+
+### 10.2 T22: does opening CDT→USDC let users route around carry?
+
+The blocker's original second purpose was to keep USDC inside the carry system, so that users
+could not swap around it and avoid carry fees. That route already exists today:
+
+- `Cdp.increaseDebt(..., pegDebt=true)` mints CDT and swaps it to USDC for the borrower through
+  the Transmuter, with no fee (`Cdp.sol:2030-2045`; INT `Cdp.sol:1997`). The Cdp is fee-exempt
+  (`Transmuter.sol:1993-1996`).
+- So a "manual carry" (borrow USDC, deploy it yourself) is possible now, at 0 fee, paying the
+  normal borrow rate on the peg-debt pool.
+- A wallet CDT→USDC swap at 5 bp is a more expensive version of the same route. It adds no new
+  bypass. The owner's reasoning holds: manual carry pays interest, protocol carry pays from
+  yield.
+
+Open (asked before, not yet answered): is the pocket reserved from carry draws and from peg
+borrows, fully or in part? A peg borrow takes Transmuter USDC the same way a carry draw does.
+
+### 10.3 T23: the USDC usage fee split, and the weakness of an equal split
+
+- Today the USDC fee lands in `pendingPairedRevenue` and nothing reads it (`Transmuter.sol:3969`).
+  The CDT fee goes to `undistributedFees`, and `distributeSwapFees` pays it pro rata to stake
+  across every tranche (`Transmuter.sol:2684-2694`).
+- **Weakness of "equal per collateral".** Collateral assets are onboarded permissionlessly
+  through Disco. Anyone who onboards a junk asset and stakes a small tranche in it would take
+  `1/N` of every USDC fee. The board's global senior tranche review rejected an equal `G/N`
+  weighting for this reason ("N inflatable by junk onboarding"; `membrane-change-control` N14
+  corollary: a weight whose denominator is a count of permissionless objects is
+  attacker-controlled).
+- **Proposed instead:** split across assets by something that costs real value. Two candidates:
+  1. each asset's share of tranche stake (what the CDT fee uses today), or
+  2. each asset's share of outstanding debt (what drives its revenue).
+  Then tranche-weight within the asset.
+
+Open sub-questions for the owner:
+
+1. Equal per asset, or weighted by stake or debt?
+2. "Tranche-weighted" within an asset: pro rata to junior and senior stake, or the
+   RevenueDistributor ratio (64 : 16, that is 80 : 20)?
+3. Where does the global senior tranche fit? It holds no single collateral asset.
+4. Should the CDT usage fee follow the same rule, so both fees use one split?
+
+### 10.4 T24: making the premium pay, with no cap
+
+**How the queue shipped without a working premium.**
+
+- Rust prices each bid at `oracle_price × (1 − liq_premium)` (`bid.rs:607-608`). The port
+  replaced that with Liquity's pro-rata pool. That pool gives every tier the same collateral per
+  CDT (`slotCollateral = sentAmount × consume / wantTotal`, `LiqQueue.sol:1698`).
+- The July 2026 audit found it as H6 (2026-07-05/06). It was deferred as a "model-level
+  re-architecture" (`membrane-failure-archaeology` FA-11;
+  `audit/artifacts-2026-07/06-REMEDIATION.md:215`).
+- The C3 fix in the same wave made the engine send collateral worth exactly the CDT consumed, at
+  oracle price (`LiquidationEngine.sol:2060-2074`). Before C3 the queue got all of the
+  collateral for part of its value. After C3 every bid earns exactly 0%. Each fix was reviewed
+  alone, and neither review asked what a bidder earns.
+
+**The fix is smaller than "re-architecture" suggests.** The queue already keeps one Liquity P/S
+pool per premium tier. All bids in a tier share one price, so the in-tier P/S math does not
+change. Only the cross-tier split changes:
+
+- tier `p` receives collateral worth `consume_p / (1 − p)` at oracle price, not a uniform
+  pro-rata share;
+- the engine must send the sum over tiers, so the engine↔queue call becomes quote-then-consume
+  instead of `(maxAmount, sentAmount)`.
+
+**Order of fill (reading of "the market finds the best price").** For each slice, take the
+cheapest source:
+
+1. queue tiers whose premium is below the sell wall's cost for that slice, lowest first;
+2. the sell wall;
+3. any remaining queue tiers, at any premium.
+
+The liquidation always completes. No tier is refused for its price. A fill above the position's
+buffer (about 4.2% at a 96% cap) books the shortfall as bad debt into the waterfall. The owner
+accepts that as cheaper than not liquidating.
+
+**Value.** Deploy every queue at the code maximum, `MAX_PREMIUM = 50` (`LiqQueue.sol:256`),
+instead of `LQ_MAX_PREMIUM = 30` (`DeployFullSystem.s.sol:203`). Whether to lift the code
+maximum itself is open.
+
+### 10.5 T25: the depeg breaker needs authenticated recall seams first
+
+On master every carry conversion back to CDT calls the **public** `transmute(false, ...)`:
+
+| Call site | What it is |
+|---|---|
+| `CuratorVault.sol:955` (`settleProtocolPayment`) | protocol yield payment |
+| `CuratorVault.sol:1641` (`repayUserDebt`) | liquidation recall |
+| `DeploymentVaultBase.sol:590` (`repayUserDebt`) | liquidation recall |
+| `DeploymentVaultBase.sol:711` (`rebalanceBuffer`) | buffer rebalance |
+| `DeploymentVaultBase.sol:966` (`extFulfillIntent`) | borrower repay intent |
+
+INT still has four of them (INT `CuratorVault.sol:1027`, INT `DeploymentVaultBase.sol:588`,
+`:709`, `:964`). Each one pays the usage fee and counts against the LP floor today. The
+2026-09-11 ruling already lists this as an open conformance gap (board L8469). With T25 it
+becomes blocking: a breaker on the public side would also block every recall during a USDC
+depeg.
+
+So the order is:
+
+1. route all five through authenticated, fee-free, breaker-exempt seams;
+2. then add the breaker to the public side and to cross-denomination exits (T26).
+
+**Why exempting recalls is safe.** A recall returns USDC that carry drew from the Transmuter.
+`retireForVault` is bounded by `retiredOf ≤ drawnOf` (`Transmuter.sol:2370-2377`), so a recall
+can never bring in more USDC than carry took out. During a depeg the LPs bear the loss on their
+own USDC either way. The yield-payment path is bounded by realized gain.
+
+### 10.6 Answers to the owner's questions
+
+**Is 10 bp too high, given that we don't want to tax users?** 5 bp is ruled (T22), and it sits
+inside peer practice: Sky charges 0, Circle 0–5 bp, GHO 10–15 bp. The 10 bp base plus run term
+in 9.4 is withdrawn. With the pocket bound, a CDT run can cost the LPs at most the pocket. Keep a
+run term only if SIM-PEG (section 6) shows that loss is too large.
+
+**Do we need the fee curve?** Recommendation: **no. Drop it and keep a live LP floor.**
+
+- With both directions open, the floor caps the **net** USDC imbalance, not the volume.
+  Entry fills the pocket and exits drain it, and both pay the fee. Turnover is unlimited, so
+  LPs earn on gross volume. The floor does not hold back fee income.
+- When the floor binds, there is more demand for CDT than the Transmuter can serve. CDT then
+  trades above `1 + fee`, which makes minting and selling profitable. The CDP supplies the rest.
+  That is the right response, and it needs no price curve.
+- The floor has to be live (N1). The lifetime version holds back exactly the utilization the
+  owner is worried about.
+- The SVB defence is T25 and the floor, not the curve.
+
+**Entry fee.** The 30 bp base (2026-09-11) was ruled when the curve existed. If the curve is
+dropped, a flat 5 bp on both sides gives a band of `[0.9995, 1.0005]` and the same room for
+external markets that T22 wants. Owner decision.
+
+### 10.7 Value sheet (current → ruled or proposed)
+
+| Value | Current (master) | Ruled / proposed | Status |
+|---|---|---|---|
+| Public CDT→USDC | blocked | open, **5 bp**, capacity = pocket (net public USDC inflow) | T22 ruled |
+| Pocket reserved from carry draws and peg borrows | n/a | 100% recommended | open |
+| Public USDC→CDT base fee | 1% (INT 30 bp) | 30 bp ruled 2026-09-11; **5 bp** proposed if the curve is dropped | open |
+| Fee curve | `base + (5% − base)·u²`, lifetime `u` | **drop** | open (recommended) |
+| LP floor | lifetime `S ≤ D` | live: `pocket ≤ pairedSideTotal` | open (N1) |
+| USDC-depeg breaker | none | close public entry and cross-denomination exits while USDC < $0.99; recalls exempt | T25 ruled; needs 10.5 |
+| Cross-denomination exits | free, no floor (R32) | swap for the non-proportional part | T26 ruled |
+| USDC usage fee credit | stranded | split to assets, then tranche-weighted | T23 ruled; weighting open (10.3) |
+| Liquidation premium | pays 0% | pay-as-bid, best execution, no cap; queues at `MAX_PREMIUM = 50` | T24 ruled |
+| Daily mint quota | 10% of outstanding | `max(10%, 2M CDT/day)` | T21 ruled |
+| Minimum debt | 20 CDT | 100 CDT | open (N3) |
