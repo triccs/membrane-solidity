@@ -1,0 +1,549 @@
+# CDT through the entry / circulation / exit lens: current values and proposed values
+
+**Date:** 2026-10-10. **Status:** design memo only. No contract, script or test was changed.
+Every proposal below is a functional change or a launch-config change, so each one needs
+owner sign-off (owner rule: functional changes need owner OK).
+
+**Refs read.** `origin/master` = `16e12329` (contracts identical to `32056e97`). Branch
+`origin/feat/curator-incentives-integration` = `ef15d946` (written **INT** below). Board =
+`triccs/membrane-board` `AGENT_BOARD.md` at `4585b490` (cited as `board L####`).
+Cites without a ref prefix are `origin/master`.
+
+**Limits of this memo.**
+
+- The owner's local memory files are on the Mac and were not available to this cloud
+  session. Their substance was recovered from the board where possible (section 7).
+  `carry-gtm-plan` and `savings-vault-yield-stickiness` could not be recovered.
+- Foundry could not be installed in this container (download blocked). So **no finding
+  here is forge-reproduced**. Code findings are static reads, verified line by line.
+  The tests that would prove or kill them are listed in section 6.
+
+---
+
+## 0. The answer in one page
+
+The owner's framework says the exit has to come first. CDT inverts that order today.
+
+| Leg | What CDT has today | Main friction |
+|---|---|---|
+| **Exit** | No public CDT→USDC path for a wallet. The Transmuter's CDT→USDC side is closed to the public (`Transmuter.sol:1979-1982`). Master's wallet redemption (`RedemptionEngine.redeem`) was ruled out on 2026-09-10 and is retired on INT (INT `RedemptionEngine.sol:191-194`). | A wallet holder exits only through a DEX, or through a tranche round-trip that INT treats as a defect to close. The peg has a ceiling (the entry fee) but no hard floor. |
+| **Circulation** | CDT earns nothing in a wallet. It earns in Transmuter tranches (64% + 16% of revenue). It settles liquidation bids and Auction buys. Debt is denominated in CDT and interest is not minted. | Liquidation bids get no premium (bidders receive collateral at oracle parity, `LiquidationEngine.sol:2072-2074`). USDC usage fees are stranded, never credited to the tranches that supplied the inventory (`Transmuter.sol:3942-3971`, no reader of `pendingPairedRevenue`). |
+| **Entry** | The only mint is CDP borrowing (`Debt.mintBorrow`). The Transmuter's USDC→CDT side resells CDT inventory. It does not mint. | The entry fee curve uses **lifetime** counters. So the ruled 30 bp base averages **1.87%** over the pool's capacity, and entry **closes for good** once lifetime swaps equal lifetime LP USDC deposits. The daily mint quota is 10% of outstanding debt, which throttles a young protocol. |
+
+**Ranked shortlist (section 8 has the detail and the owner decisions):**
+
+1. **Open a public CDT→USDC "pocket exit" on the Transmuter**, with a flat fee of 5 bp (0 bp is also defensible).
+   Capacity is the net USDC that public entry swaps brought in. It is never LP-deposited
+   USDC and never a carry exposure. This mirrors Sky's LitePSM pocket.
+2. **Replace the lifetime utilization counters with live ones**, and lower the curve
+   ceiling from 5% to 1%. This removes the 1.87% average and the permanent closure.
+   It also closes a flash-loan reset of the curve (new defect candidate **R31**).
+3. **Give the daily mint quota an absolute floor**: `max(10% × outstanding, Q_MIN)`.
+4. **Credit USDC usage fees to the tranches that supplied the swap inventory.**
+5. **Make the liquidation-queue premium pay** (open item H6). This gives CDT a paid
+   settlement use that is not a yield wrapper.
+
+---
+
+## 1. How CDT maps onto the three legs
+
+Membrane is a lender. That decides who pays the "mint" cost.
+
+```
+            ENTRY                         CIRCULATION                       EXIT
+  borrower posts collateral   ─┐
+  Cdp.increaseDebt             ├─► CDT (the ONLY mint: Debt.mintBorrow, Debt.sol:338-365)
+                               │      │
+  carry: Cdp mints, Transmuter │      ├─► wallet (earns 0)                  ─► DEX only
+  swaps CDT→USDC fee-free,     │      ├─► Transmuter tranche (earns 80% of  ─► exitVault (junior: 14d+2d)
+  USDC goes to a CuratorVault  │      │   revenue + usage fees)             ─► RedemptionEngine
+                               │      ├─► liquidation queue bid (no premium)    (INT: tranche shares only)
+  public: USDC→CDT through     │      ├─► Auction buys, q-racing fees
+  Transmuter, 30 bp + u² curve ┘      └─► repay debt (interest is not       ─► burn
+  (resells inventory, no mint)            minted, so borrowers must buy CDT)
+```
+
+The medieval-mint problem maps like this:
+
+| Mint role | Membrane today |
+|---|---|
+| Bullion brought to the mint | Collateral posted to a CDP (sUSDS, scrvUSD, syrupUSDC, WETH). |
+| Brassage (the mint's charge) | The borrow LTV gap (3%, `Constants.sol:39`), interest on undeployed debt (the avoidance rate, genesis 1%), and the Transmuter entry fee for a buyer who does not borrow. |
+| Note-lending banker who carries the cost | **The carry.** Deployed debt pays 0% interest (`Cdp.sol:5985-5996`). The CuratorVault's realized-yield split pays the protocol instead (board L11659, 2026-09-09 ruling). Yield on the reserve asset carries the minting cost, as it did for a bank of issue holding interest-bearing reserves. |
+| Transport / distribution | Gas is paid by the borrower. The Transmuter LPs carry the inventory that lets a non-borrower buy CDT. The entry fee pays them, but see C1: the USDC fee is never credited to them. |
+
+So Membrane has a credible "paymaster" for entry: the carry yield. The weak legs are the
+exit (no public floor) and distribution (the entry fee curve ratchets shut).
+
+---
+
+## 2. EXIT
+
+### 2.1 Current values
+
+| Path | Who may use it | Fee | Capacity | Cite |
+|---|---|---|---|---|
+| Transmuter `transmute(cdtIn=true)` | Only the Transmuter itself and the Cdp. A wallet reverts `CdtToPairedRestricted`. | n/a for a wallet. The Cdp is fee-exempt. | Transmuter USDC balance. | `Transmuter.sol:1979-1982`, `:1993-1996`, `:2084-2087` |
+| Cdp peg borrow (`increaseDebt(..., pegDebt=true)`) | A borrower, for newly minted CDT only. | 0 | Transmuter USDC balance. | `Cdp.sol:1891`, `:2044` |
+| `drawForVault` | A listed CuratorVault. | 0 | Transmuter USDC balance. All or nothing. | `Transmuter.sol:2339`, `:2408` |
+| `RedemptionEngine.redeem` (master) | Any wallet. **Owner ruled 2026-09-10 to remove this** (board L12437). | 0 to the redeemer. φ is withheld from the vault, not the redeemer. | CuratorVault USDC, lowest realized rate first. At most 32 vaults per walk. The rest becomes a FIFO claim. | `RedemptionEngine.sol:82-86`, `:160-180`, `:253-262`, `:302-317` |
+| `Transmuter.redeemTrancheShares` → `routeRedemption` (INT) | Tranche-share holders only. Wallet CDT gives no right. | 0 to the lender. φ is a 5 bp bond tripwire on the curator. | CuratorVault USDC. Unserved CDT is refunded at once. | INT `RedemptionEngine.sol:149-194`, INT `Transmuter.sol:2369`, INT `CuratorBondEscrow.sol:41` |
+| Tranche round-trip: `enterVault(CDT)` then `exitVault(PAIRED)` | Anyone, while the composition gate and the CapController cap are inactive (both are at launch). | 0 | Escrow-free USDC. | INT commit `ef15d946` (`test/PocCdtToPairedViaTranche.t.sol`); same code on master (`Transmuter.sol:1496-1509`, `:1696`) |
+| Junior tranche exit | Junior LP. | 0 | Needs `requestSwitch`, then 14 days, then a 2-day window. | `Transmuter.sol:3368`, `DeployFullSystem.s.sol:587`, `Constants.sol:117` |
+| Senior / global senior exit | Senior LP. Locked during the 90-day onboarding window. Global senior is never locked. | 0 | Escrow-free CDT + USDC. Reverts `ExitPayoutShortfall` if short. | `Transmuter.sol:3781-3787`, `Collateral.sol:83`, `docs/GLOBAL-SENIOR-TRANCHE-DESIGN.md:34` |
+
+Other exit values:
+
+- `MAX_USAGE_FEE = 5e16` (5%) (`Constants.sol:43`). The `TransmuterInvariants.sol:65` comment
+  still says 10% and is stale.
+- `usage_fee` changes only through `updateOperationalConfig`, which is `onlyOwner` and
+  immediate (no timelock) (`Transmuter.sol:3442-3457`). After `renounceOwnership` it is
+  frozen for life (`DeployFullSystem.s.sol:148-166`, checklist F/G).
+- CapController caps only CDT-side LP deposits in `enterVault`. It never blocks a swap or a
+  redemption (`Transmuter.sol:1496-1509`). It stays at 0 ("free passage") until 180 days,
+  4,320 observations and a 10% baseline external ratio (`CapController.sol:17-18`, `:223-232`).
+- The 2026-09-11 ruling adds a 1% deadband market quote after CapController activates
+  (board L8391). It is design-only. It is not built on either ref.
+
+### 2.2 Frictions
+
+1. **No public exit for wallet CDT.** On INT the only wallet route is the tranche round-trip,
+   and INT records that as an open launch-config finding to close. If it is closed and
+   nothing replaces it, CDT's peg floor rests only on DEX depth and on borrowers buying CDT
+   to repay.
+2. **The round-trip is free, flash-loanable, and undercuts the Transmuter's own direction
+   gate** while the composition gate (`compositionLeeway == 0`, `Transmuter.sol:1523-1525`)
+   and the CapController cap are inactive. The deploy script never calls
+   `setCompositionTarget` (`DeployFullSystem.s.sol:373`, comment only).
+3. **Master's wallet redemption is unsafe with 6-decimal USDC.** `CuratorVault.serveRedemption`
+   compares the 18-decimal CDT amount with USDC units directly (`CuratorVault.sol:1053-1086`).
+   This is already known and blocks production on master (board L12559, L12582;
+   `docs/PAIRED-ASSET-DECIMALS-DESIGN.md` row A-DEC). INT fixes it. Not re-filed here.
+4. **Exit capacity competes with carry.** Carry draws (`drawForVault`, fee-free) take any USDC
+   in the Transmuter. No USDC is reserved for an exit.
+5. **Junior LPs wait 14 + 2 days.** That is a by-design notice period, not a defect. It means
+   junior tranche shares are not a liquid exit instrument.
+
+### 2.3 Peers
+
+See section 4 for the full table with sources. The exit-relevant numbers:
+
+| Peer | Exit path | Exit fee | Who | Source (as of 2026-10-10 unless stated) |
+|---|---|---|---|---|
+| Sky LitePSM | DAI→USDC, 1:1 | **0** (`tout = 0`; never changed since 2024-07 deploy). 7-day volume $2.75B out, $3.13B in. | Anyone, one tx | Read on-chain by this session: `tout()` and `tin()` both return 0 at `0xf6e7…3042` (a dummy selector reverts as a control). [Etherscan](https://etherscan.io/address/0xf6e72Db5454dd049d0788e411b06CfAF16853042) |
+| Spark PSM3 (Base, Arbitrum) | USDS→USDC | 0 | Anyone | [spark-psm](https://github.com/marsfoundation/spark-psm) |
+| Aave GHO GSM | GHO→USDC / GHO→USDT | **15 bp / 10 bp** (entry is 0) | Anyone, capped exposure | [Aave docs](https://aave.com/docs/developers/gho); on-chain read by the peer lane |
+| Liquity v2 BOLD | redeem BOLD→collateral, lowest-rate troves first | 0.5% floor + decaying base rate; live **0.70%** | Anyone | [Liquity docs](https://docs.liquity.org/v2-faq/redemptions-and-delegation) |
+| crvUSD | no redemption; PegKeepers withdraw below peg | n/a (soft floor only) | — | [Curve docs](https://docs.curve.finance/developer/crvusd/pegkeepers/overview) |
+| USDC (Circle Mint) | USDC→USD | 0 to 5 bp over $2M/day (tiers from 2026-03-15; secondary sources conflict on some bands) | KYB institutions only | [Circle help](https://help.circle.com/s/article/USDC-redemption-structure) |
+| USDT (Tether) | USDT→USD | max($1,000, 0.1%), $100k minimum, $150 verification | Verified customers, "several days" | [tether.to/fees](https://tether.to/en/fees/) |
+| Ethena USDe | USDe→USDC | 0 bp for onboarded users (secondary source) | Whitelisted KYC/KYB | [Ethena docs](https://docs.ethena.fi/technical-design/minting-usde/mint-and-redeem-contract-v2) |
+
+The counter-example matters most. **GHO launched in July 2023 with no PSM exit and traded
+at about $0.96–0.98 for months.** Borrow-rate increases alone did not restore the peg. The GSM
+exit did ([Blockworks](https://blockworks.co/news/gho-aave-peg-stablecoin-arbitrage),
+[DL News](https://dlnews.com/articles/defi/aave-community-to-vote-on-gho-redemption-proposal/),
+[GSM temp check](https://governance.aave.com/t/temp-check-gho-stability-module/13927)).
+A CDP stablecoin whose only floor is "borrowers buy back to repay" has already been tried, and
+it held about 2–4% under par. That is CDT's position on INT today.
+
+### 2.4 Proposals
+
+**X1. Public "pocket exit": CDT→USDC on the Transmuter, flat fee 5 bp, capacity = net public USDC inflow.**
+
+- **Mechanism.** Add a public `transmute(cdtIn=true)` leg with its own counter
+  `pocket = Σ public USDC in − Σ public USDC out`. A wallet may take USDC only while
+  `pocket ≥ amount`. The leg never pays out LP-deposited USDC, the senior refill escrow, or
+  USDC that carry has drawn.
+- **Why the pocket.** Public entry swaps sold the LPs' CDT for USDC. A pocket exit buys
+  that CDT back with the same USDC. LP composition returns to where it was before the entry
+  swap, and the LPs keep both fees. This is the LitePSM "pocket" idea: the PSM pays out
+  only the gem that its own swaps brought in.
+- **Carry competition.** The pocket must be reserved from carry draws (`drawForVault`,
+  `drawCarryForVault` on INT). Carry then draws only from LP-deposited USDC
+  (`pairedSideTotal`, `Transmuter.sol:558`). This is the literal "exit first" order.
+- **Values.**
+
+  | Value | Proposed | Class |
+  |---|---|---|
+  | `PUBLIC_EXIT_FEE_WAD` | 5 bp (`5e14`). 0 bp is defensible (see 2.5). | Immutable constant |
+  | Pocket bound | net public USDC inflow, live | Immutable rule (code) |
+  | Pocket reserved from carry draws | 100% | Immutable rule (code). Owner decision. |
+
+- **Compatibility with the 2026-09-10 ruling.** That ruling removed public redemption from
+  the *RedemptionEngine* because a wallet redemption reduced lender live exposure without
+  closing a lender claim. The board's own guard says "public monetary redemption, if
+  retained, must not counterfeit lender-exposure closure" (board L12433). X1 touches no
+  CuratorVault and no lender exposure, so it fits that guard. Whether to remove the public
+  CDT→paired blocker is still listed as "genuinely open" (board L8417). X1 is a concrete
+  answer to that open question.
+
+**X2. Live utilization and a live LP floor (also fixes R31).** This change serves the exit
+and the entry. It is described under entry (N1) because the curve prices entry.
+
+**X3. Close the tranche round-trip only after X1 exists.** Recommended value: a one-block
+minimum hold between `enterVault` and `exitVault` for the same user. That kills flash-loan
+use (R31) at negligible user cost. With X1 live, the round-trip saves at most 5 bp, so the
+composition gate can stay a market matter rather than a launch fuse.
+
+**X4. Paired asset = native USDC.** The owner's ideal is a permissionless swap to an external
+USD account. On-chain, the closest is CDT→USDC at par plus USDC's own off-ramp. USDC has the
+cheapest off-ramp of the large stablecoins (section 4). A front end can route
+CDT → pocket exit → USDC → bank. No protocol value changes. Keep USDC as the paired asset.
+
+**Keep unchanged.** Lender exit through `RedemptionEngine` at par with no lender fee (INT).
+`MAX_WALK = 32`. φ as a curator-side 5 bp bond tripwire (2026-09-11 ruling, board L12689).
+These already put the exit cost on the curator, not the exiting lender.
+
+### 2.5 Exit risks
+
+| Risk | Effect under X1 | Bound |
+|---|---|---|
+| CDT trades below par (CDT dump) | Arbitrageurs drain the pocket to 0. LPs end up back in CDT, which is their pre-entry position. | Pocket bound. No LP-deposited USDC leaves. After CapController activation the ruled 1% deadband quote applies. |
+| USDC depeg | Exit buyers pay out USDC that is worth less. That favours LPs. Entry is the risky side: see N1's live floor. | Live floor `pocket ≤ pairedSideTotal`. |
+| Carry starved of USDC | Carry capacity falls by the size of the pocket. | Owner decision: 100% reservation is "exit first". A partial reservation (for example 50%) is the alternative. |
+| Fee too low (0 bp) | Round-trip wash flow costs only gas (≈ $0.03–0.05 on L1 today, section 4), and LPs earn nothing for turning inventory. With live utilization (N1) a round trip leaves `u` unchanged, so wash flow cannot move the curve. | 5 bp: a $1M round trip costs $500 plus the entry fee. Sky runs 0/0 with no visible harm (section 4). |
+| Pocket empty at a bad moment | Exit unavailable until new entry flow arrives. | This is honest: the exit is "always available up to what entry brought in". Holders above that size use the DEX or the lender route. |
+
+---
+
+## 3. CIRCULATION
+
+### 3.1 Current values
+
+| Value | Current | Class | Cite |
+|---|---|---|---|
+| Revenue split disco / junior / senior / reserve | 20 / 64 / 16 / 0 | Launch-window config, frozen at renounce | `DeployFullSystem.s.sol:398-400`; 14d+2d path `AccessControl.sol:229-269` |
+| Founder revenue skim | 1% for 4 years | Immutable constant | `Constants.sol:294`, `:299`; `RevenueDistributor.sol:634-636` |
+| Revenue dispersal window | 7 days | Immutable constant | `Constants.sol:143` (its NatSpec still says 1 day) |
+| Interest on deployed (covered) debt | 0% | Immutable rule | `Cdp.sol:5985-5996`; ruling board L11921 |
+| Interest on undeployed debt | the avoidance rate | Market-set (curator buckets) | `Cdp.sol:6151-6188`; `CuratorRegistry.sol:1044-1082` |
+| Avoidance genesis seed | 1% | Immutable constant | `CuratorRegistry.sol:167` (INT `:189`) |
+| Discovery set | master: lowest 0.5% bucket, member ≥ 3% of exposed AUM. INT: cheapest 9% of AUM, 0.1 pp bands. | Immutable constants | `CuratorRegistry.sol:149`, `:178`; INT `CuratorRateIndex.sol:17`, `:24` |
+| Curator declared-rate change gate | 7 days | Immutable constant | `CuratorRegistry.sol:146` |
+| φ | master: 50 bp floor × linear shortfall, withheld from the vault. INT: 5 bp bond tripwire, 12 h lock. | Immutable constants | `RedemptionEngine.sol:82`, `:302-306`; INT `CuratorBondEscrow.sol:41`, INT `CuratorPhiFacet.sol:22` |
+| Transmuter swap-fee routing | `send_swap_fee = false`. CDT fees go to `undistributedFees` (credited pro rata). **USDC fees go to `pendingPairedRevenue`, which nothing reads.** | Launch config | `DeployFullSystem.s.sol:584`; `Transmuter.sol:3942-3971`, `:521` |
+| Liquidation-queue premium | 1–50 (deploy max 30). **Never affects payout.** Bidders get collateral at oracle parity. | Market-set in name only | `LiqQueue.sol:254-256`; `DeployFullSystem.s.sol:203`; `LiquidationEngine.sol:2072-2074`; open item H6 |
+| CDT as a pricing denomination | Never ("CDT is never a pricing denomination") | — | `oracle/DenomResolver.sol:12` |
+| CDT payments | Auction buys, q-racing mint fee (25 CDT) and hatch fee (3 CDT), PointsSystem weights | — | `Auction.sol:494-497`; `script/DeployQRacingMint.s.sol:35`; `PointsSystem.sol:281-283` |
+
+### 3.2 Where CDT can live, scored against the framework
+
+| Venue | Why CDT is there | Moneyness or yield wrapper? |
+|---|---|---|
+| Wallet | Nothing pays it. | Money, if the exit is credible. Today it is not (section 2). |
+| Transmuter tranche | 80% of revenue plus CDT usage fees. | Yield wrapper. It is also the swap inventory, so it does real work: it is the Transmuter's LP. |
+| Liquidation-queue bid | Buys collateral in a liquidation. | **Settlement use.** But with no premium a rational bidder has no reason to stay (H6). |
+| Repayment | Debt is in CDT and interest is not minted (`Debt.sol:367-374`). Borrowers must buy CDT. | **Unit-of-account demand**, like a tax paid in the issuer's money. Carry debt pays 0%, so carry creates no such demand. |
+| Auction / q-racing | Pays in CDT. | Settlement, small. |
+| CuratorVault (CDT-denominated) | Carry exposure. | Yield wrapper. CDT vaults are not redemption-exposed (`CuratorRegistry.sol:1088-1101`). |
+
+### 3.3 Proposals
+
+**C1. Credit USDC usage fees to the tranches that supplied the swap inventory.**
+Today the public USDC→CDT fee lands in `pendingPairedRevenue` and no code reads it
+(`Transmuter.sol:3969`; the same on INT `:4118`). The USDC sits in the balance as an
+uncredited surplus. LPs who supplied the CDT that was sold get nothing from that fee.
+Proposed value: 100% of the USDC usage fee is credited pro rata to tranche stake, the same as
+CDT fees via `distributeSwapFees` (`Transmuter.sol:2695`). Class: code fix (owner OK).
+Why it matters for circulation: with X1, LPs earn on both directions of a two-way flow. Then
+the Transmuter is paid to be a deep CDT↔USDC market, not only a carry funding pool.
+
+**C2. Make the liquidation-queue premium pay (H6).** A bid at premium p should receive
+collateral worth `consumeCdt × (1 + p)` from the seized collateral, as in the Rust source
+(`bid.rs:607-608`, per the H6 row of the `membrane-architecture-contract` skill; the
+`membrane-failure-archaeology` skill records that "every rational bidder bids `MIN_PREMIUM`"). Values: keep premium tiers 1–30%
+(deploy max), market-set by bidders. Class: code fix (owner OK). It needs the LiqQueue↔LE
+re-architecture that H6 already names. Why: it gives CDT a non-yield, working-capital use.
+Liquidation buyers must hold CDT before the event. That is settlement demand, and it is
+deepest exactly when the system needs it.
+
+**C3. Depth over width: three venues, not twelve.** Go deep on:
+
+1. the Transmuter, two-way (X1 + N1 + C1);
+2. **one** CDT/USDC AMM pool. The 2026-09-11 ruling needs a mature CDT pool before Disco can
+   install a CDT price route (board L8391). Route activation needs ≥ 10% of the asset's Disco
+   backing (Q10, board L1007). So this pool is on the critical path of the post-activation
+   quote anyway;
+3. the liquidation queue (C2).
+
+INT adds five asynchronous venue-wrapper families and four ledgers (`IntermediateSettlement4626`,
+`PushStreaming4626`, `ScheduledOneShot4626`, `StreamingClaim4626`, `SynchronousTerminal4626`).
+That is width on the carry side. It does not add a single place where CDT itself is used.
+
+**Keep unchanged (no evidence to move them).**
+
+- Revenue split 20/64/16. No data here shows that a different split changes where CDT
+  circulates. R30 (the hole recap takes junior revenue) is a separate open defect.
+- Avoidance-rate discovery and the 1% genesis seed. They are market-set after genesis, which
+  is the owner's preferred shape.
+- CDT itself stays non-yielding. Yield stays in wrappers (tranche shares, `TrancheVault`).
+  This is the USDS/sUSDS split. It keeps the base asset money-like rather than an MMF share.
+
+---
+
+## 4. Peer evidence
+
+Collected by a research lane on 2026-10-10. "Chain" = read over public RPC at block
+≈ 26,158,500. Items marked [2nd] have only a secondary source. The LitePSM fee read was
+repeated by this session (section 2.3).
+
+### 4.1 Primary mint / redeem paths
+
+| Peer | Entry fee | Exit fee | Min size | Access | Source |
+|---|---|---|---|---|---|
+| Sky LitePSM (USDC↔DAI) | 0 | 0 | none | anyone, atomic | chain; [dss-lite-psm](https://github.com/makerdao/dss-lite-psm) |
+| Sky old PSM, history | 1% → 0.1% → 0 (2020-21); **1% for 18 days in March 2023** (SVB); 1 bp Aug–Oct 2024 | 0.1% → 0 (2021); 1 bp Aug–Oct 2024 | none | anyone | [emergency exec, Mar 2023](https://vote.makerdao.com/executive/template-executive-vote-emergency-parameter-changes-march-11-2023); File events on [old PSM](https://etherscan.io/address/0x89B78CfA322F6C5dE0aBcEecab66Aee45393cC5A) |
+| Spark PSM3 (L2) | 0 | 0 | none | anyone | [spark-psm](https://github.com/marsfoundation/spark-psm) |
+| Aave GHO GSM | 0 | 10–15 bp (was 20 bp in Jan 2025) | exposure caps 175M / 85M | anyone | [ARFC](https://governance.aave.com/t/arfc-deploy-statausdc-and-statausdt-gsms-on-ethereum/20682) |
+| Circle USDC | 0 (wire fees only) | 0; 5 bp over $2M/day on Standard / Institutional tiers | none stated | KYB institutions | [Circle Mint](https://www.circle.com/circle-mint) |
+| Tether USDT | 0.1% | max($1,000, 0.1%) | $100k + $150 KYC | verified customers | [tether.to/fees](https://tether.to/en/fees/) |
+| Ethena USDe | 0 [2nd] | 0 [2nd] | none found | whitelisted | [cryptobriefing](https://cryptobriefing.com/ethena-free-usde-usdc-minting-redemption/) |
+| frxUSD (USDC custodian) | 0 | 0 (1 bp on RWA custodians) | 200M mint cap | — | [Aave ARFC thread](https://governance.aave.com/t/arfc-onboard-frxusd-to-aave-v3-core-instance-on-ethereum/23513/14) |
+
+### 4.2 CDP stablecoins: borrowing side
+
+| Peer | Borrow cost | Upfront fee | Min debt | Max LTV | Source |
+|---|---|---|---|---|---|
+| Liquity v2 BOLD | user-set rate; 75% of interest to the stability pool | 7 days of average interest; same fee for a rate change within 7 days | **2,000 BOLD** | 110% MCR on ETH (≈ 90.9%) | [Liquity docs](https://docs.liquity.org/v2-faq/borrowing-and-liquidations) |
+| Liquity v1 LUSD | 0 | 0.5%–5% | 2,000 LUSD | 110% MCR | [Liquity v1 docs](https://docs.liquity.org/liquity-v1/faq/borrowing.md) |
+| crvUSD | 3.5–3.6% (rate rises as price falls and PegKeeper debt rises) | none found | — | — | [Curve docs](https://docs.curve.finance/developer/crvusd/monetary-policy/agg-monetary-policy-v4) |
+| Aave GHO | 4.50% variable, governance-set | none | — | per collateral | chain |
+| **CDT (this memo)** | avoidance rate (genesis 1%) on undeployed debt; 0% on deployed | none (T14 → T16) | 20 (proposed 100) | 96% no-delay / 90% delayed | sections 3, 5 |
+
+### 4.3 Market and gas
+
+| Item | Value | Source |
+|---|---|---|
+| Uniswap v3 0.01% USDC→USDT, extra cost vs a $1k quote | 0.06 bp at $100k, 0.43 bp at $1M, 2.4 bp at $10M | chain (QuoterV2) |
+| Curve 3pool fee | 1.5 bp | chain |
+| Curve crvUSD/USDC (thin pool, $4.2M USDC) | breaks at $10M | chain |
+| L1 base fee | 0.082 gwei (2026-10-10); 0.03–0.23 gwei over the past year in samples | chain |
+| Cost of a 150–170k-gas swap on L1 | ≈ $0.03–0.05 | chain, ETH $2,487 |
+| sUSDS savings rate / scrvUSD | 3.80% / ≈ 2.8% | chain |
+
+### 4.4 What the evidence says about fee values
+
+1. **Gas is no longer the friction; the fee is.** At $0.03–0.05 per swap, any fee above
+   ≈ 1 bp sets the peg band for trades above ≈ $500. A two-sided fee pair `(f_in, f_out)` gives a
+   band of about `[1 − f_out, 1 + f_in]` (`tripartite_fee_model.py`).
+2. **No large peer charges more than 15 bp on its primary path,** and the PSMs (Sky, Spark)
+   charge 0. The ruled 30 bp CDT entry base is 2× GHO's exit fee and 3× Tether's. Master's 1%
+   equals Sky's 2023 *emergency* setting.
+3. **Sky's lesson: default to 0, but keep separate in and out levers** so the inflow side can be
+   closed in a reserve-asset depeg without touching exits (March 2023). After renounce CDT has
+   no governance lever. A convex curve on **live** utilization is the immutable equivalent: it
+   rises by itself as public USDC fills toward the LP floor, and it never touches the exit.
+   Sky's emergency value (1%) is a reasonable ceiling for it.
+4. **GHO's asymmetric fee (0 in, 10–15 bp out)** protects a finite reserve. X1 protects the
+   reserve with the pocket bound instead, so the exit fee can be lower (5 bp).
+5. **Liquity's dynamic redemption fee** is for redemptions against *borrowers' collateral*, where
+   a run has a cost to third parties. The pocket exit takes no borrower collateral, so no
+   run-pricing term is needed.
+6. **Depth is the real limit for size.** Even Uniswap's deepest stable pool runs out of range at
+   $10M on one leg. CDT will not have DEX depth like that early. That is why the Transmuter
+   must be the exit venue, not a DEX.
+7. **Issuer off-ramps are all KYC-gated.** No large stablecoin offers the owner's ideal
+   (a permissionless swap to an external USD account). USDC is the cheapest gated off-ramp
+   (0–5 bp; Coinbase 1:1 [2nd]). Tether is the most expensive (≥ 0.1%, $100k minimum).
+
+---
+
+## 5. ENTRY
+
+### 5.1 Current values
+
+| Value | Current | Class | Cite |
+|---|---|---|---|
+| Mint path | CDP borrow only; `Debt` is the sole minter | Immutable | `Debt.sol:338-365` |
+| Origination / open / close fee | none (T14 → T16: rejected) | — | grep of `contracts/`, `script/`; board START HERE ruling index |
+| Max LTV cap: no-delay class / delayed class | 96% / 90% | Immutable per listing | `Constants.sol:23`, `:32`; `DeployFullSystem.s.sol:269-272` |
+| Borrow gap | 3% (borrow at cap − 3%) | Immutable constant | `Constants.sol:39` |
+| Launch assets | sUSDS 96% cap, 25M supply cap. scrvUSD 96%, 5M. syrupUSDC 96%, supply cap **0** (blocked on 6-dec semantics). WETH 90%, delayed 4%/8h. | Launch config, cap immutable | `DeployFullSystem.s.sol:242-272` |
+| Starting LTV max / move per period / glide | 40% / 5 pp / 14 days | Immutable constants | `Constants.sol:189`, `:221`, `:248` |
+| Onboarding window | 90 days | Immutable constant | `Collateral.sol:83` |
+| Borrow rate | avoidance rate on undeployed debt; 0% on deployed debt; 3% fallback while unwired | Market-set | `Cdp.sol:1030`, `:6151-6188`; `DeployFullSystem.s.sol:193`, `:1462` |
+| Max adaptive rate | 200% at deploy; config hard cap 100% applies only to later writes | Launch config | `DeployFullSystem.s.sol:196`; `Constants.sol:69` |
+| Debt cap | 1B CDT | Launch config | `DeployFullSystem.s.sol:194` |
+| Daily mint quota | 10% of `cdt_minted` at window roll; genesis window falls back to the debt cap | Immutable hard cap 10% | `Debt.sol:344-350`, `:597-612`; `Constants.sol:85`; `DeployFullSystem.s.sol:197` |
+| Minimum debt | 20 CDT at borrow; 2,000 CDT liquidation chunk floor; 100 in `DeploymentDefaults` | Launch config | `DeployFullSystem.s.sol:192`, `:486`; `DeploymentDefaults.sol:51` |
+| Transmuter USDC→CDT base fee | master 1%; INT 30 bp (ruled 2026-09-11, board L8469) | Launch config, frozen at renounce | `DeployFullSystem.s.sol:582`; INT `:548` |
+| Transmuter fee curve | `base + (5% − base) · u²`, `u = S / D` | Immutable | `Transmuter.sol:2394-2405` |
+| Transmuter LP floor | `S + x ≤ D` | Immutable | `Transmuter.sol:2011-2027` |
+| `S`, `D` | **lifetime, monotone**. One writer each, both `+=`. | — | `Transmuter.sol:1569` (D), `:2135` (S) |
+| Gas | borrower pays; `CdpRouter` + ERC-2612 permit; INT adds gasless `permitPositionOperator` and one-tx `depositBorrowAndCarry`; no paymaster; mainnet only | — | `CdpRouter.sol:58-61`; INT `Cdp.sol:213-224`, INT `CdpRouter.sol:222`, `:304` |
+
+### 5.2 Frictions
+
+**E-1. The fee curve ratchets on lifetime counters.** `S` (public USDC swapped in) and `D` (LP
+USDC deposited) only grow. LP exits, carry draws and CDT→USDC flows never reduce them. So `u`
+is a lifetime ratio, not a utilization. Model output
+(`docs/research/tripartite_fee_model.py`):
+
+| Base fee | u = 0.25 | 0.50 | 0.75 | 0.90 | Volume-weighted average over the full capacity |
+|---|---|---|---|---|---|
+| 1% (master) | 1.25% | 2.00% | 3.25% | 4.24% | **2.33%** |
+| 30 bp (INT, ruled) | 0.59% | 1.47% | 2.94% | 4.11% | **1.87%** |
+
+The average follows from `∫₀¹ base + (cap − base)·u² du = base + (cap − base)/3`.
+
+**E-2. Entry closes for good.** At `S = D` the floor reverts every public entry swap
+(`ExceedsUsdcLpFloor`). With $10M of LP USDC and steady demand of $250k/day, entry closes on
+day 40. With $50M it closes on day ~203. It reopens only if new LP USDC arrives. This hits
+hardest in a carry-heavy system: carry draws drain Transmuter USDC and leave CDT inventory that
+LPs want to sell, but the lifetime floor blocks that sale even while the pool holds no USDC.
+
+**E-3. New defect candidate R31: the counters can be reset with a flash loan.** `D` rises on
+any `enterVault` with USDC (`Transmuter.sol:1569`) and never falls. A senior or global senior
+deposit can exit in the same transaction: post-onboarding seniors have no lock and no intent
+gate (`Transmuter.sol:3781-3787`), and no exit fee was found. So a deposit-then-withdraw of
+USDC raises `D` for gas only. That lowers `u`, resets the fee to its base, and loosens the LP
+floor. A sophisticated buyer pays the base. A naive buyer pays the curve. Status: static read,
+**untested** (forge unavailable here). Test in section 6.
+
+**E-4. The daily mint quota throttles a young protocol.** The quota is 10% of `cdt_minted`
+when the 24-hour window rolls (`Debt.sol:344-350`, `:609-611`). Only a window that opens with
+zero minted falls back to the debt cap (`:606-607`). If day 1 mints $100k, day 2 may mint $10k.
+Growth is capped at ×1.1 per day. The launch supply ceiling is about $28–31M (93% borrow LTV
+on the 25M sUSDS and 5M scrvUSD token caps; sUSDS trades near $1.11). From $100k that takes
+≈ 59–60 days of saturated demand. 10% is also the
+immutable hard cap (`Constants.sol:85`), so no launch config can lift it.
+
+**E-5. Three different minimum-debt values.** 20 CDT can be borrowed, but the liquidation
+chunk floor is 2,000 CDT and the defaults library says 100. The owner wants minimum debt as
+low as possible (board L13146).
+
+**E-6. Interest is not minted** (`Debt.sol:367-374`). Aggregate debt exceeds CDT supply by
+accrued interest, so borrowers must buy CDT to close. That is good demand for CDT (section 3.2),
+but today the only on-chain source is the ratcheting entry curve.
+
+### 5.3 Proposals
+
+**N1. Live utilization and a live floor (fixes E-1, E-2, E-3).**
+
+| Value | Current | Proposed | Class |
+|---|---|---|---|
+| Utilization `u` | `S_lifetime / D_lifetime` | `pocket / pairedSideTotal` (both live; `pairedSideTotal` already falls on LP exit, `Transmuter.sol:1121`) | Immutable rule (code change) |
+| LP floor | `S_lifetime + x ≤ D_lifetime` | `pocket + x ≤ pairedSideTotal` | Immutable rule (code change) |
+| Curve ceiling | 5% | **1%** | Immutable constant |
+| Base fee | 30 bp (ruled) | **10 bp** recommended; 30 bp acceptable once the curve is live | Launch config (owner decision: revisits 2026-09-11) |
+
+- The live floor keeps the anti-depeg intent: public USDC held never exceeds the USDC that LPs
+  chose to deposit. Keep today's carve-out for a pool with no LP USDC at all
+  (`cumulativePairedDeposited > 0` guard, `Transmuter.sol:2019`), or the CDT-only pool could
+  never sell inventory. That carve-out is an owner detail.
+- With a live `u`, the X1 pocket exit lowers `u` again, so the curve is a congestion price.
+  It no longer works as a lifetime tax.
+- Why a 1% ceiling: the hard capacity bound is the floor, not the fee. A 5% ceiling only
+  prices the last units of capacity. That is where an honest buyer most needs the exit (or
+  entry) to work. No PSM-style peer in section 4 charges more than 15 bp. Sky used 1% only
+  as an 18-day emergency setting in March 2023.
+- R31 dies with this change, because a deposit-then-withdraw no longer moves a live
+  denominator in net. Add the one-block hold (X3) as a second guard.
+
+**N2. Daily mint quota floor (fixes E-4).**
+`quota = max(borrow_limit_pct × minted_at_window_start, Q_MIN)` with `Q_MIN` an immutable
+constant. Proposed `Q_MIN = 2,000,000 CDT/day`. That reaches the $28–31M launch supply ceiling
+in about 14–15 days of saturated demand. It still bounds a one-day oracle-manipulation mint to ~2M
+(plus 10% of outstanding). The supply caps (25M, 5M) and the 96% caps already bound the
+collateral side. Class: immutable constant (code change).
+
+**N3. Minimum debt 20 → 100 CDT on the main CDP (fixes E-5).** The board's gas audit puts
+the keeper break-even for a 96%-LTV position at about $98 of debt at 1.5 gwei, and about
+$3,300 at 50 gwei (≈ 760k liquidation gas, ETH ≈ $3,600; board L13146). A 20 CDT no-delay
+position is therefore unprofitable to liquidate even at low gas, which turns it into bad debt.
+Proposed: `Cdp.debtMinimum = 100e18`, which matches `DeploymentDefaults.DEBT_MINIMUM`
+(`DeploymentDefaults.sol:51`). Keep the 2,000 CDT liquidation chunk floor and its gas index
+(`DeployFullSystem.s.sol:484-486`): it sizes partial-liquidation chunks, not positions. Class:
+launch config. The owner's "minimum debt as low as possible" goal (board L13146) is better
+served by the pooled lite-bucket CDP the owner likes (`docs/LITE-BUCKET-CDP-MEMO.md`), where
+the liquidatable unit is the bucket, not the user.
+
+**N4. Keep the LTV caps (96/93 for no-delay, 90 for delayed).** They are ruled (2026-09-17/19,
+board L13135, L13809). They sit inside peer practice: Liquity v2's 110% minimum collateral ratio
+is ≈ 90.9% LTV for ETH. Morpho Blue's governance-approved LLTV set reaches 98% for
+correlated pairs (secondary source only:
+[eco.com](https://eco.com/support/en/articles/13064566-what-is-morpho-morpho-blue-vaults-and-tvl-2026)).
+No change proposed.
+
+**N5. Distribution: no protocol paymaster.** The owner rule is no owner gates after launch. A
+protocol paymaster would need a funding source and a policy, which is a gate. Front ends can
+sponsor gas through ERC-4337 paymasters off-protocol. The INT one-transaction
+`depositBorrowAndCarry` and gasless operator permit already remove the extra approval
+transaction. Keep them.
+
+### 5.4 Entry risks
+
+| Risk | Proposal | Bound |
+|---|---|---|
+| USDC depeg floods the Transmuter with bad USDC | N1 | Live floor: public USDC held ≤ LP USDC deposited. |
+| Oracle manipulation mints a lot in one day | N2 | `Q_MIN` + supply caps + 96% cap + the oracle breaker (Q10). |
+| A lower base fee cuts LP income | N1 | C1 credits fees that today reach nobody. X1 adds exit-side fees. |
+| A higher minimum debt (100) shuts out the smallest borrowers | N3 | That is the purpose: below about $98 a 96%-LTV position is not worth liquidating at 1.5 gwei (board L13146). The lite-bucket CDP is the route to smaller positions. |
+
+---
+
+## 6. Tests and simulations needed
+
+None of these was run (forge unavailable in this container). Each one is a pass/fail gate for
+its proposal.
+
+| ID | Test | Pass condition | Kills or proves |
+|---|---|---|---|
+| T-R31 | Forge PoC on master: `enterVault(USDC, global senior)` then `exitVault` in one tx, then a public entry swap | Fee charged equals the base fee, and the floor admits more than the pre-reset room | Proves R31. Must fail after N1. |
+| T-RATCHET | Forge: repeated public entry swaps until `S = D`; then LP exit; then another entry swap | Master: last swap reverts `ExceedsUsdcLpFloor` though USDC left the pool. After N1: it succeeds | Proves E-2; gate for N1. |
+| T-POCKET | Invariant (two-sided, per N10): `pocket == Σ public in − Σ public out`; `pocket ≥ 0`; exit USDC paid never exceeds pocket; `pairedSideTotal` USDC never paid to an exit; carry draws never reduce pocket | All hold over a fuzzed mix of entry, exit, carry draw, LP enter/exit | Gate for X1. The attacker wants pocket to over-state (to drain LP USDC). |
+| T-FEE-CREDIT | Balance-delta test: after a public entry swap, the tranche's claimable USDC rises by exactly the fee | Holds; no USDC surplus left uncredited | Gate for C1. |
+| T-QUOTA | Replay a launch with a small day-1 mint; measure days to reach the supply ceiling with and without `Q_MIN` | ≤ 14 days with `Q_MIN = 2M` | Gate for N2. |
+| T-PREMIUM | LE + real LiqQueue (no mock, see the C3 note in the architecture skill): a 10% premium bid receives 1.10× collateral value | Balance delta matches; sell wall gets the remainder | Gate for C2 (H6). |
+| SIM-PEG | Agent-based arbitrage: CDT DEX pool + Transmuter both ways, with fees and gas, under a CDT dump and a USDC depeg | Price stays in `[1 − f_out − g/size, 1 + f_in + g/size]` while the pocket is non-empty; LP USDC is never paid out | Sizes `f_out` and the pocket reservation. |
+| SIM-CARRY | Carry draws vs a reserved pocket over a growth path | Report the carry capacity lost to the reservation | Informs the owner decision in X1. |
+
+---
+
+## 7. Owner rulings this memo relies on (recovered from the board)
+
+| Date | Ruling | Board |
+|---|---|---|
+| 2026-09-06 | T9/T13/T16/T17: φ is a redemption-only fee, linear, routed to the Transmuter. Superseded in shape on 2026-09-08 by a curator-funded tripwire; `MAX_PHI_WAD = 5e14` on 2026-09-11. | L9726, L9845, L9938, L9912, L11633, L12689 |
+| 2026-09-09 | Deployed debt accrues 0% interest; the protocol is paid through the CuratorVault yield split; undeployed debt uses the avoidance rate. | L11659, L11921 |
+| 2026-09-09 | The lender-exit guarantee is primary; borrower interest and rebalancing are fallback. | L11861 |
+| 2026-09-10 | `RedemptionEngine` is Transmuter-share-only. Wallet CDT gives no redemption right. | L12437 |
+| 2026-09-11 | Public USDC→CDT base fee 30 bp; curve and 5% ceiling kept; carry and recall fee-free. | L8469 |
+| 2026-09-11 | Par quote until CapController activates, then a 1% deadband. Whether to remove the public CDT→paired blocker is "genuinely open". | L8391, L8417 |
+| 2026-09-17/19 | Stable launch assets are no-delay; one listing parameter, `max_ltv_cap`; > 90% means no delay. | L13135, L13809 |
+| launch rule | "nothing owner-gated outside launch"; resting shapes: self-expiring launch fuse, template-frozen factory, staked/slashable guardian. | `docs/COLLATERAL-SWAP-MODULE-DESIGN.md:161-163`; `docs/AUTONOMOUS-ORACLE-RISK-REGISTER.md:107-110` |
+
+Memory files: `stable-collateral-no-delay-ruling` and `carry-requires-debt-deployment` were
+recovered. `owner-rulings-2026-10-09-oracle-carry-rates` (oracle half only, via Q10),
+`disco-ltv-slot-ladder-ruling`, `membrane-charges-through-venues` and
+`cdt-demand-yielding-collateral-strategy` were recovered in part. `carry-gtm-plan` and
+`savings-vault-yield-stickiness` were not found. If any of those memories conflicts with a
+proposal here, the memory wins and this memo is stale.
+
+---
+
+## 8. Ranked shortlist: the five highest-leverage value changes
+
+Ranked by how much each one moves a leg from "absent or janky" to "works", per unit of code.
+
+| # | Change | Leg | Current → proposed | Class | Owner decision needed |
+|---|---|---|---|---|---|
+| 1 | **X1 public pocket exit** | Exit | wallet CDT→USDC on the Transmuter: blocked → open, fee **5 bp**, capacity = net public USDC inflow, pocket reserved from carry draws | Code + immutable constant | (a) Answer the open question at board L8417: remove the public CDT→paired blocker in this pocket-bounded form? (b) Confirm it is compatible with the 2026-09-10 Transmuter-share-only ruling (it does not touch lender exposure, board L12433). (c) Reserve 100% of the pocket from carry draws, or a fraction? (d) 5 bp or 0 bp? |
+| 2 | **N1 live utilization + live floor** (closes R31) | Entry, and exit capacity | `u = S_life / D_life` → `pocket / pairedSideTotal`; ceiling 5% → **1%**; base 30 bp → **10 bp** | Code + immutable constants + launch config | (a) Approve the functional change. (b) Ceiling 1%? (c) Revisit the 2026-09-11 30 bp ruling, given that 30 bp on the lifetime curve averages 1.87%. |
+| 3 | **N2 daily mint quota floor** | Entry | `10% × outstanding` → `max(10% × outstanding, 2M CDT/day)` | Code + immutable constant | Approve `Q_MIN` and its value. Or confirm that a large day-1 seed (lockdrop) makes it unnecessary. |
+| 4 | **C1 credit USDC usage fees to tranches** | Circulation | USDC fee stranded in `pendingPairedRevenue` → 100% credited pro rata to tranche stake | Code fix | Approve. State whether the RevenueDistributor should take a slice (`send_swap_fee`, today `false`). |
+| 5 | **C2 liquidation premium pays (H6)** | Circulation | bid premium has no effect → bidder receives `(1 + p)` × CDT value in collateral | Code fix (re-architecture named in H6) | Approve opening H6 now, or defer it past launch. |
+
+Also recommended, smaller: **N3** minimum debt 20 → 100 CDT (launch config); **X3** one-block
+enter→exit hold (kills flash use of the tranche round-trip); **X4** keep native USDC as the
+paired asset for the off-ramp.
+
+Not recommended to change: the revenue split (20/64/16), the avoidance-rate discovery and its
+1% seed, the LTV caps (96/93/90), the junior 14+2 day notice, φ as a curator-side tripwire.
+No evidence here shows that moving them improves any leg.
+
+**Order of work if approved.** N1 first (it is the base that X1 and C1 sit on, and it closes
+R31). Then X1 and C1 together (both touch `_transmuteCore` and fee routing; measure
+Transmuter size against EIP-170 after each). N2 and N3 are independent. C2 is the largest and
+can follow launch.
