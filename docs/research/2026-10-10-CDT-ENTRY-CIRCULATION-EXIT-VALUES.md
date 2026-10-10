@@ -30,7 +30,13 @@ The owner's framework says the exit has to come first. CDT inverts that order to
 | **Circulation** | CDT earns nothing in a wallet. It earns in Transmuter tranches (64% + 16% of revenue). It settles liquidation bids and Auction buys. Debt is denominated in CDT and interest is not minted. | Liquidation bids get no premium (bidders receive collateral at oracle parity, `LiquidationEngine.sol:2072-2074`). USDC usage fees are stranded, never credited to the tranches that supplied the inventory (`Transmuter.sol:3942-3971`, no reader of `pendingPairedRevenue`). |
 | **Entry** | The only mint is CDP borrowing (`Debt.mintBorrow`). The Transmuter's USDC→CDT side resells CDT inventory. It does not mint. | The entry fee curve uses **lifetime** counters. So the ruled 30 bp base averages **1.87%** over the pool's capacity, and entry **closes for good** once lifetime swaps equal lifetime LP USDC deposits. The daily mint quota is 10% of outstanding debt, which throttles a young protocol. |
 
-**Ranked shortlist (section 8 has the detail and the owner decisions):**
+> **Revised 2026-10-10 after the owner's response — see section 9.** The owner gave the
+> reason for the CDT→USDC blocker (keep CDT from tracking a USDC depeg). That channel is the
+> USDC→CDT side, and a new finding, R32, opens it with no fee and no floor. The exit fee is now
+> dynamic (the owner wants a fee). The liquidation premium design is revised. The daily mint
+> quota floor is agreed (T21). The revised ranking is in 9.8.
+
+**Ranked shortlist as first written (section 8 has the detail; 9.8 supersedes the order):**
 
 1. **Open a public CDT→USDC "pocket exit" on the Transmuter**, with a flat fee of 5 bp (0 bp is also defensible).
    Capacity is the net USDC that public entry swaps brought in. It is never LP-deposited
@@ -547,3 +553,173 @@ No evidence here shows that moving them improves any leg.
 R31). Then X1 and C1 together (both touch `_transmuteCore` and fee routing; measure
 Transmuter size against EIP-170 after each). N2 and N3 are independent. C2 is the largest and
 can follow launch.
+
+---
+
+## 9. Owner response (2026-10-10) and revisions
+
+This section supersedes the X1 fee value, the X3 fix, the C2 design and the section 8 ranking
+where they conflict. Earlier sections are kept as written so the change is visible.
+
+### 9.1 Why the CDT→USDC side is blocked, and which direction carries a USDC depeg
+
+**Owner rationale (2026-10-10).** The blocker exists so that CDT does not track USDC in a USDC
+depeg. In March 2023 USDC fell to about $0.87 and DAI followed it down. A 1:1 swap is needed
+for the system to work, but that tracking must not happen.
+
+**What carried the depeg in 2023.** USDC bottomed near $0.87 and DAI near $0.88 on 2023-03-11
+([Decrypt](https://decrypt.co/123211/usdc-stablecoin-depegs-below-87-cents-amid-silicon-valley-bank-exposure),
+[Cointelegraph](https://regional-front.cointelegraph.com/news/debtors-saved-over-100m-using-de-pegged-stablecoins-to-repay-loans)).
+The Fed's review says the PSMs "were rapidly drained of liquidity"
+([FEDS Notes, 2025-12-17](https://www.federalreserve.gov/econres/notes/feds-notes/in-the-shadow-of-bank-run-lessons-from-the-silicon-valley-bank-failure-and-its-impact-on-stablecoins-20251217.html)).
+Arbitrageurs bought USDC at $0.87 and swapped it 1:1 into DAI. Maker's emergency fix was a 1%
+fee on that **USDC→DAI** side (`tin`), not on DAI→USDC (section 4.1).
+
+| Scenario | USDC→CDT (entry, open today) | CDT→USDC (exit, blocked today) |
+|---|---|---|
+| USDC depegs (the SVB case) | **This is the channel.** Arbitrageurs sell depegged USDC to the Transmuter for CDT at par. LPs end up holding bad USDC, and CDT is pulled toward USDC's price. | Unused. Nobody gives CDT worth $1 for USDC worth $0.87. |
+| CDT trades below $1 (CDT-specific stress) | Unused. | Used. Holders take USDC at par and LPs receive CDT worth less. **This is the lender risk an exit fee must pay for.** |
+
+So the CDT→USDC blocker does not protect against an SVB-type event. What protects against it
+today is the LP floor on the entry side (`Transmuter.sol:2011-2027`). It bounds how much CDT
+inventory depegged USDC can buy. Inside that bound CDT still follows USDC. Two bypasses remove
+even that bound: R31 (section 5.2, E-3) and R32 (9.2).
+
+### 9.2 R32: the tranche round-trip in the USDC→CDT direction has no fee and no floor
+
+- `enterVault` values a USDC deposit 1:1 with CDT: `funds = fundsCdt + fundsPaired * pairedScale`
+  (`Transmuter.sol:1421`).
+- `exitVault(..., WithdrawAs.CDT)` pays that stake in CDT. The code calls the stake a
+  "denomination-blind value claim" (`Transmuter.sol:1874-1883`).
+- A global senior tranche position has no onboarding lock and no intent gate on exit
+  (`Transmuter.sol:3781-3787`; `docs/GLOBAL-SENIOR-TRANCHE-DESIGN.md:34`). On INT, which has no
+  global senior tranche, a per-asset senior position works the same once its 90-day onboarding
+  window ends.
+- CapController checks only CDT deposits (`Transmuter.sol:1496-1509`). The composition gate is
+  off at launch (`compositionLeeway == 0`, `:1523-1525`).
+- So deposit USDC, then exit as CDT, in one transaction. That is a USDC→CDT swap with no fee,
+  no LP floor and no cap. Only escrow-free CDT bounds it.
+- In a USDC depeg this is the SVB channel with no brake at all. It is the mirror of the
+  CDT→USDC round-trip proved by INT commit `ef15d946`.
+- **A hold time does not fix it.** A depositor who must wait still holds a free option: exit in
+  USDC if USDC recovers, exit in CDT if it does not. LPs write that option for nothing.
+- Fix direction (not decided): an exit that pays a different token than the user deposited is a
+  swap, so it must pass the swap's gates (fee, LP floor and, after activation, the market quote).
+  The alternative is to allow only `PROPORTIONAL` payout for the part of a stake that exceeds
+  the user's own deposit composition.
+- Status: static read, **untested**. Test T-R32: in one transaction, deposit USDC into the
+  global senior tranche and exit with `WithdrawAs.CDT`. Pass if CDT out equals USDC in (×
+  `pairedScale`) with no fee. Run it again with a public entry swap that is already blocked by
+  `ExceedsUsdcLpFloor`: R32 is proved if the round-trip still succeeds.
+
+**Revision to X3.** A one-block hold kills flash-loan use (R31). It does not close R32. Close
+R32 with the fix direction above.
+
+### 9.3 Is the fee curve volume-based or utilization-based?
+
+It is written as utilization-based, but it behaves as a lifetime-volume ratchet.
+
+- Formula: `fee = base + (5% − base) × u²` (`Transmuter.sol:2394-2405`).
+- `u = S / D`. `S` is all USDC ever swapped in through the public entry side. `D` is all USDC
+  ever deposited by LPs. Both only go up (`:2135`, `:1569`).
+- Example with a 30 bp base. LPs deposit $10M USDC, so `D = 10M`. Buyers swap $5M USDC in, so
+  `S = 5M`, `u = 0.5` and the fee is 0.3% + 4.7% × 0.25 = **1.475%**.
+- Now LPs withdraw all their USDC and carry draws empty the pool. `S` and `D` do not change, so
+  `u` is still 0.5 and the fee is still 1.475%. Only new LP USDC lowers it.
+- A true utilization curve (N1) uses what is in the pool now: public USDC currently held,
+  divided by LP USDC currently deposited.
+
+The curve is not the SVB defence either way. A 13% USDC discount beats a 5% ceiling. The
+defences are capacity (the LP floor) and a price check (9.5).
+
+### 9.4 Exit fee: the owner wants one unless no fee is proven better for lenders
+
+**Owner position (2026-10-10).** If CDT→USDC opens, charge a fee that pays lenders for the risk,
+unless it can be proven that no fee benefits them.
+
+Lender P&L on exit flow, per unit of CDT exited:
+
+- Arbitrage exits happen when CDT trades at `P < 1 − f_out`. The LP pays `1 − f_out` USDC and
+  receives CDT worth `P`. LP loss = `1 − f_out − P`. A fee cuts the loss on every unit and
+  removes the exits inside the band.
+- With `f_out = 0`, LPs lose `1 − P` on every exit. The only offset is indirect: a tighter peg
+  may bring more CDT demand, more borrowing and so more revenue (LPs get 80% of revenue).
+- That offset depends on how demand responds to peg quality, which no on-chain data here
+  measures. So "no fee is better for lenders" cannot be proven now. **Default to a fee.** The
+  owner's instinct holds on the direct P&L.
+
+**Revised X1 fee: dynamic, priced for runs.**
+
+| Value | Proposed | Class |
+|---|---|---|
+| Base exit fee | 10 bp | Immutable constant |
+| Run term | Liquity v1 shape: each exit adds `½ × amount / pocket` to a base rate that halves every 12 h ([Liquity v1 docs](https://docs.liquity.org/liquity-v1/faq/lusd-redemptions)) | Immutable constants |
+| Cap | 1%. That gives a hard CDT floor of $0.99 while the pocket lasts. It matches the ruled 1% post-activation deadband (board L8391). | Immutable constant (owner decision: 1% or 2%) |
+
+This is volume-based on purpose: a CDT-specific run pays lenders more as it grows, and it slows
+itself. Normal two-way flow pays 10 bp.
+
+### 9.5 A USDC-depeg check on the entry side
+
+The 2026-09-11 ruling already neutralises an SVB-type event after CapController activation. The
+paired→CDT quote is `min(1, 1.01 / q)` with `q = CDT price / USDC price` (board L8391). At USDC
+= $0.87 and CDT = $1, a USDC buys about 0.88 CDT, not 1. But activation needs at least 180 days
+and a 10% external ratio. Until then the entry side quotes par.
+
+Proposed: close the public USDC→CDT side (and every cross-denomination exit, R32) while the
+Oracle reports USDC below `1 − δ` or `isPriceSafe` fails for it. Suggested `δ = 1%`, the same
+as the deadband. It is the immutable equivalent of Maker's emergency `tin`. It needs a USDC price
+route in the Oracle, and the Q10 breaker and staleness rulings apply to it. Class: code +
+immutable constant. Owner decision.
+
+### 9.6 Does the liquidation-queue premium pay?
+
+**Today: no.** Every premium tier receives the same collateral per CDT. The queue splits the
+collateral it was sent pro rata to CDT consumed, the same in every tier
+(`LiqQueue.sol:1698`, `slotCollateral = sentAmount × consume / wantTotal`). The engine sends
+collateral worth exactly the CDT consumed, at oracle price (`LiquidationEngine.sol:2072-2074`).
+So a 20% bid and a 1% bid both earn 0%. The premium only sets the fill order, lowest first.
+That is open item H6.
+
+**The owner's question: if the best swap costs 10% and a bidder asks 20%, should they earn 20%
+or 10%?**
+
+- The 20% bid should not fill while a 10% route can take that slice. Filling it costs the
+  borrower (and, past the buffer, the tranches) 10 points more than needed.
+- When a bid does fill, pay its own premium (pay-as-bid, as in the Rust source). Lowest-first
+  filling then makes bidders compete their premium down.
+- So in the example the 20% bidder earns nothing and the 10% route takes the slice. The 20% bid
+  fills, at 20%, only for size that no cheaper route can absorb.
+- **No premium may exceed the position's collateral buffer.** At a 96% cap a position has
+  `1/0.96 − 1 ≈ 4.2%` of collateral above its debt, before the protocol and caller fees. Any
+  premium above that turns into bad debt. At 90% the buffer is about 11.1%.
+- Today every queue is created with `LQ_MAX_PREMIUM = 30` (`DeployFullSystem.s.sol:203`, used at
+  `:732` and `:1134`). That is harmless only because the premium pays nothing. Once it pays, 30%
+  is far above both buffers.
+
+**Revised C2.**
+
+| Value | Proposed | Class |
+|---|---|---|
+| Payout | pay-as-bid: a filled bid at premium p receives collateral worth `(1 + p)` × CDT spent | Code (H6) |
+| Fill rule | fill a tier only while `p` < the sell wall's quoted cost for the same slice | Code |
+| `maxPremium`, no-delay assets (96% cap) | 3 (whole percent) | Launch config per queue |
+| `maxPremium`, delayed assets (90% cap) | 9 | Launch config per queue |
+
+### 9.7 Daily mint quota floor: agreed
+
+**Owner ruling (2026-10-10).** The daily mint quota needs a floor. Board tag T21. The value is
+not ruled yet. This memo proposes `Q_MIN = 2,000,000 CDT/day` (N2).
+
+### 9.8 Revised ranking
+
+| # | Change | Status |
+|---|---|---|
+| 1 | **Close R32 and R31, and add the USDC-depeg check (9.5).** These are the open SVB channels. They serve the owner's stated reason for the blocker directly. | Defects + owner decision on 9.5 |
+| 2 | **Daily mint quota floor (N2).** | Ruled (T21); value open |
+| 3 | **Live counters (N1).** | Owner decision |
+| 4 | **Pocket exit (X1) with the dynamic fee of 9.4.** Only after item 1, so the exit opens on an entry side that cannot be flooded. | Owner decision |
+| 5 | **Pay-as-bid liquidation premium with the fill rule and caps of 9.6.** | Owner decision (H6) |
+
+C1 (credit USDC usage fees to the tranches) stays recommended. It is a small fix, not a ranking
+item.
