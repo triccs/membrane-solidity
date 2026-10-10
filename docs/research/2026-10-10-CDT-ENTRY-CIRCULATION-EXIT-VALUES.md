@@ -1063,8 +1063,8 @@ Example: $10,000 of collateral, sell-wall cost 1%, a lone bid at 50%.
 
 - The bid loses $5,000 of collateral value.
 - The sell wall loses $100.
-- At a 96% cap the position holds about $417 above its debt, so the bid creates about $4,583 of bad
-  debt where the sell wall creates none.
+- At a 96% cap the position holds $400 above its debt ($9,600 debt), so the bid creates about
+  $4,600 of bad debt where the sell wall creates none.
 
 "Taking it cannot be worse" holds only when the sell wall cannot clear the slice: no route (R24),
 or a cost above the bid. The guard from 10.4 does not reorder anything: skip a queue tier only for
