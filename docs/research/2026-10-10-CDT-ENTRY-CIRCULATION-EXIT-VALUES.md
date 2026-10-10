@@ -1011,18 +1011,18 @@ ordering, for example). Part 2 covers that case, and it is the more general guar
 
 ## 12. Owner rulings, fourth round (2026-10-10)
 
-Where this section conflicts with sections 0–11, this section wins. Board tags T31–T32.
+Where this section conflicts with sections 0–11, this section wins. Board tags T32–T33 (T31 was taken by another session).
 
 ### 12.1 Rulings and confirmations
 
 | Tag | Ruling (owner, 2026-10-10) |
 |---|---|
-| T31 | **Minimum debt is 2,000 CDT.** Gas optimisations are under way so that it can be lowered later. |
+| T32 | **Minimum debt is 2,000 CDT.** Gas optimisations are under way so that it can be lowered later. |
 | T28 (confirmed) | Disco's 20% of usage fees is intended. |
-| T32 | **A usage fee stays in the token it was charged in.** The CDT fee goes through the RevenueDistributor as CDT. The USDC fee goes through it as USDC. No par conversion (this withdraws the conversion proposed in 11.2). |
+| T33 | **A usage fee stays in the token it was charged in.** The CDT fee goes through the RevenueDistributor as CDT. The USDC fee goes through it as USDC. No par conversion (this withdraws the conversion proposed in 11.2). |
 | T29 (owner reasoning) | A high-premium bidder either takes the liquidation or the liquidation is skipped and becomes bad debt. Taking it cannot be worse. |
 
-### 12.2 T32: where USDC revenue goes today
+### 12.2 T33: where USDC revenue goes today
 
 The owner's understanding is that carry vaults pay in USDC. The code splits two ways:
 
