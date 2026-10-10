@@ -888,3 +888,120 @@ external markets that T22 wants. Owner decision.
 | Liquidation premium | pays 0% | pay-as-bid, best execution, no cap; queues at `MAX_PREMIUM = 50` | T24 ruled |
 | Daily mint quota | 10% of outstanding | `max(10%, 2M CDT/day)` | T21 ruled |
 | Minimum debt | 20 CDT | 100 CDT | open (N3) |
+
+---
+
+## 11. Owner rulings, third round (2026-10-10), and a workflow gate for the H6 class
+
+Where this section conflicts with sections 0–10, this section wins. Board tags T27–T30 and Q14.
+
+### 11.1 Rulings
+
+| Tag | Ruling (owner, 2026-10-10) | Notes |
+|---|---|---|
+| T27 | **Drop the fee curve. The public Transmuter fee is 5 bp in both directions.** | Supersedes the 2026-09-11 30 bp base, the `u²` curve and the 5% ceiling. The live LP floor (N1) stays as the capacity bound. Band `[0.9995, 1.0005]`. |
+| T28 | **Usage fees (CDT and USDC) go to the RevenueDistributor, split across assets by debt.** The RevenueDistributor applies its own ratio split. The global senior tranche is paid as a senior: it is a collection of the existing seniors, not a new tranche. | Plumbing in 11.2. |
+| T29 | **Liquidation fill order: queue tiers, lowest premium first, at any premium. The sell wall is always last.** | Supersedes the fill order in 10.4. Risk in 11.3. |
+| T30 | **Carry draws and peg borrows may not take pocket USDC.** The pocket serves public exits only. | Applies to `drawForVault`, INT `drawCarryForVault` and `Cdp.increaseDebt(..., pegDebt=true)`. |
+
+Minimum debt: the owner expects more than 100 CDT. See 11.4.
+
+### 11.2 T28 plumbing
+
+- **Per-asset debt is already tracked.** `supplyCaps[].debt_total` holds principal per asset
+  (`Cdp.sol:267`, incremented at `:2020`, reduced on repay at `:2226`, `:2567`, `:2667`,
+  `:2824`). The Transmuter needs a view of it to weight the fee.
+- **The RevenueDistributor takes CDT only** (`IERC20 public immutable cdt`,
+  `RevenueDistributor.sol:143`). Its entry point is `recordRevenue(asset, amount)`, gated to the
+  Cdp and an owner allowlist (`:466-474`). So:
+  1. the Transmuter must be added with `setRevenueSource` **before** renounce, or the gate
+     freezes it out for life;
+  2. the USDC fee needs a CDT form. Recommended: convert at par inside the Transmuter. The
+     fee USDC stays in the pool and an equal amount of escrow-free CDT goes to the
+     RevenueDistributor. LP value does not change; only composition shifts by the fee. The
+     alternative is a USDC leg in the RevenueDistributor and every sink, which is much larger.
+- **Global senior tranche.** `Transmuter.addRevenue` already shares each asset's senior revenue
+  with the global senior tranche in the ratio `s : E`, the same ratio it uses for loss
+  (`Transmuter.sol:2810-2826`). Routing fees through the RevenueDistributor pays it exactly as
+  T28 says, with no new rule.
+- **Consequence to confirm.** The RevenueDistributor split includes Disco (20%). Today the CDT
+  swap fee goes 100% to the tranches (`distributeSwapFees`, `Transmuter.sol:2684-2694`). Under
+  T28 swap fees pay Disco 20%, juniors 64% and seniors 16%. Assumed intended.
+- `distributeSwapFees` and `undistributedFees` become dead once both fees route this way.
+  Remove them in the same change, or the scan in 11.5 flags them.
+
+### 11.3 T29: one risk to note
+
+With no cap and the sell wall last, a thin queue lets one high bidder take a whole liquidation
+at up to `MAX_PREMIUM = 50`%. Competition between bidders is the only bound. At a 96% cap any
+fill above ≈ 4.2% books the difference as bad debt into the waterfall. The owner has accepted
+"liquidate at any price"; this note records the mechanism, not a proposal to change it.
+
+### 11.4 Minimum debt
+
+| Source | Value |
+|---|---|
+| Board gas audit: keeper break-even at 96% LTV, ≈ 760k liquidation gas, ETH $3,600 (board L13146) | $98 at 1.5 gwei, $3,300 at 50 gwei (≈ $66 per gwei) |
+| Liquity v1 and v2 minimum debt (section 4.2) | 2,000 |
+| LE liquidation chunk floor (`DeployFullSystem.s.sol:486`) | 2,000 CDT, gas-indexed upward |
+
+**Proposed: 2,000 CDT.** It matches the engine's chunk floor and Liquity. At 96% LTV it keeps a
+liquidation profitable up to ≈ 30 gwei at ETH $3,600, or ≈ 45 gwei at today's $2,487. To cover
+a 50 gwei crash day at 96%, the value would be ≈ 3,300. Owner decision: 2,000 or 3,300. Users
+below that size belong in the lite-bucket CDP.
+
+### 11.5 The workflow gate: catch the H6 class before a mechanism lands (task Q14)
+
+**What escaped, and why the suite missed it.** H6 passed every conservation check. Collateral
+in equalled collateral out, and CDT burned equalled debt repaid. No test asked the question the
+mechanism exists for: does a bidder who asks a higher premium get more? This session found a
+second hole of the same shape: USDC fees accumulate in `pendingPairedRevenue` and nothing ever
+reads it. Both are **write-only state**. A value is set by state-changing code, but no
+state-changing code reads it, so it cannot change who gets paid.
+
+**Proposed gate, in three parts.**
+
+1. **Payoff table before code.** A mechanism's design memo states, for each actor, what they
+   pay and receive as a function of what they choose. This is the same row-before-handler
+   discipline as `CAPITAL_LOSS_SURFACE` (change-control N2).
+2. **One balance-delta test per payoff row, plus a sensitivity test per choice.** For every
+   input an actor chooses (premium, declared rate, fee, amount), change the input and assert
+   that the payoff moves in the stated direction by the stated amount. A choice that moves no
+   payoff fails the test. One such test would have caught H6 in July: bid at 1% and at 20%,
+   then compare collateral per CDT.
+3. **Mechanical class detector in CI.** A write-only-state scan over `contracts/`, with a
+   register of justified exceptions (analytics counters, telemetry, getters read by other
+   contracts, event-only intents). An unregistered new hit fails the PR. This is the same
+   pattern as `scripts/unguarded-mutators.json` and the selector-conformance waivers.
+
+Proposed as change-control non-negotiable **N15**, wired into the §7 pre-merge checklist and the
+`evm-defi-audit` debug finds.
+
+**Prototype evidence** (`docs/research/write_only_state_scan.py`, a regex heuristic; the CI
+version should read the solc AST with forge `ast = true`):
+
+| Ref | Candidates | Known holes caught | Notes |
+|---|---|---|---|
+| `origin/master` | 96 (`write_only_state_scan.master.txt`) | **both**: `LiqQueue.liqPremium` (`LiqQueue.sol:306`) and `Transmuter.pendingPairedRevenue` (`Transmuter.sol:521`) | The value-bearing hits in core organs were triaged by hand: `RevenueDistributor.seniorHaircutHeld` and `LtvDisco.excessYieldOf` are analytics counters beside a real consumer (`LtvDisco.sol:1416` `revenuePoolOf`). `DiscoCapVoting.appliedCap` is telemetry beside `cdp.setVotedSupplyCap` (`DiscoCapVoting.sol:236-237`). No third hole found. |
+| INT `ef15d946` | 166 (`write_only_state_scan.int.txt`), 82 names new vs master | not applicable | The new names cluster in the new ledgers that record value **owed**: `PairedRevenueCreditLedger.totalOutstandingNative` and `outstandingByOrigin`, `PendingUserYieldLedger.pendingNative` and `maturedUnclaimedNative`, `LenderYieldAllocationLedger.totalJuniorDue`. These have no payout consumer yet. Not triaged; each needs a consumer or a register reason **before INT merges**. |
+
+Precision on master: 2 real holes in 96 hits. So the gate is only usable with the register. The
+first run produces the register, and from then on CI fails only on a new, unregistered hit. The
+heuristic misses a choice that is read but has no effect on payout (a premium read only for
+ordering, for example). Part 2 covers that case, and it is the more general guard.
+
+### 11.6 Updated value sheet (supersedes 10.7)
+
+| Value | Current (master) | Ruled / proposed | Status |
+|---|---|---|---|
+| Public CDT→USDC | blocked | open, 5 bp, capacity = pocket | T22, T27 ruled |
+| Public USDC→CDT fee | 1% + `u²` curve (INT 30 bp) | flat 5 bp, no curve | T27 ruled |
+| LP floor | lifetime `S ≤ D` | live `pocket ≤ pairedSideTotal` | recommended with T27 |
+| Pocket use | n/a | public exits only; carry draws and peg borrows barred | T30 ruled |
+| USDC-depeg breaker | none | public entry and cross-denomination exits close below $0.99; recalls exempt | T25 ruled; needs 10.5 |
+| Cross-denomination exits | free (R32) | swap for the non-proportional part | T26 ruled |
+| Usage fees (CDT + USDC) | CDT pro rata to stake; USDC stranded | to the RevenueDistributor, by per-asset debt, then its ratio split | T28 ruled |
+| Liquidation premium | pays 0% | pay-as-bid; queue lowest first at any premium; sell wall last; queues at `MAX_PREMIUM = 50` | T24, T29 ruled |
+| Daily mint quota | 10% of outstanding | `max(10%, 2M CDT/day)` | T21 ruled |
+| Minimum debt | 20 CDT | 2,000 (or 3,300) | open |
+| H6-class gate | none | payoff table + sensitivity tests + write-only scan with register (N15) | Q14 |
