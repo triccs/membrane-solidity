@@ -1006,3 +1006,72 @@ ordering, for example). Part 2 covers that case, and it is the more general guar
 | Daily mint quota | 10% of outstanding | `max(10%, 2M CDT/day)` | T21 ruled |
 | Minimum debt | 20 CDT | 2,000 (or 3,300) | open |
 | H6-class gate | none | payoff table + sensitivity tests + write-only scan with register (new N rule) | Q14 |
+
+---
+
+## 12. Owner rulings, fourth round (2026-10-10)
+
+Where this section conflicts with sections 0–11, this section wins. Board tags T31–T32.
+
+### 12.1 Rulings and confirmations
+
+| Tag | Ruling (owner, 2026-10-10) |
+|---|---|
+| T31 | **Minimum debt is 2,000 CDT.** Gas optimisations are under way so that it can be lowered later. |
+| T28 (confirmed) | Disco's 20% of usage fees is intended. |
+| T32 | **A usage fee stays in the token it was charged in.** The CDT fee goes through the RevenueDistributor as CDT. The USDC fee goes through it as USDC. No par conversion (this withdraws the conversion proposed in 11.2). |
+| T29 (owner reasoning) | A high-premium bidder either takes the liquidation or the liquidation is skipped and becomes bad debt. Taking it cannot be worse. |
+
+### 12.2 T32: where USDC revenue goes today
+
+The owner's understanding is that carry vaults pay in USDC. The code splits two ways:
+
+| Flow | Master | INT |
+|---|---|---|
+| Carry yield payment (`CuratorVault.settleProtocolPayment`) | converts USDC→CDT through the **public** swap and pays CDT (`CuratorVault.sol:955`) | the same: public `transmute(false, ...)` then CDT to the RevenueDistributor (INT `CuratorVault.sol:1015-1033`) |
+| φ proceeds | n/a | paid in USDC: `RevenueDistributor.recordPairedRevenue` sends **100%** to the Transmuter's `unallocatedPairedRevenue` (INT `RevenueDistributor.sol:518-546`, INT `Transmuter.sol:3020-3031`) |
+
+So no USDC path through the ratio split exists on either ref:
+
+- INT's `recordPairedRevenue` deliberately bypasses the split: no founder skim, no Disco, no
+  tranche or reserve legs. It does no per-asset weighting.
+- `unallocatedPairedRevenue` is only held back from exit payouts (INT `Transmuter.sol:4185-4197`).
+  Nothing allocates it to a tranche. It is the same shape as master's `pendingPairedRevenue`, on a
+  branch the owner notes is not finished.
+
+**Proposed: one USDC revenue path for carry USDC and the USDC usage fee.**
+
+1. The RevenueDistributor gets a USDC split. Weight across assets by debt (`supplyCaps[].debt_total`).
+   Then apply the same ratios as the CDT split (founder 1% skim, Disco 20 / junior 64 / senior 16 /
+   reserve 0).
+2. **Tranche legs:** pay the USDC into the Transmuter and credit tranche value at par. This works
+   because a stake is a denomination-blind value claim (`Transmuter.sol:1876-1878`). The senior leg
+   shares with the global senior tranche by the existing `s : E` rule (`Transmuter.sol:2810-2826`).
+3. **Disco leg:** Disco pays depositors from a CDT pool (`revenuePoolOf`, `LtvDisco.sol:1416`).
+   Either Disco gets a USDC claim pot, or its 20% leg alone converts to CDT. **Owner decision.**
+4. Carry yield payment (`settleProtocolPayment`) then pays USDC down this path. It stops using the
+   public swap, which also closes one of the five fee-and-breaker call sites in 10.5.
+5. INT's `recordPairedRevenue` and `unallocatedPairedRevenue` become this path, or are retired.
+
+### 12.3 T29: the alternative to a high bid is the sell wall, not a skip
+
+This is recorded as ruled. One point, made once. Under T29 the engine fills the queue first and
+then sells the remainder on the sell wall (`LiquidationEngine` Step 4, then Step 5). So the choice
+for a slice is "high-premium bid" or "sell wall", not "bid" or "skip".
+
+Example: $10,000 of collateral, sell-wall cost 1%, a lone bid at 50%.
+
+- The bid loses $5,000 of collateral value.
+- The sell wall loses $100.
+- At a 96% cap the position holds about $417 above its debt, so the bid creates about $4,583 of bad
+  debt where the sell wall creates none.
+
+"Taking it cannot be worse" holds only when the sell wall cannot clear the slice: no route (R24),
+or a cost above the bid. The guard from 10.4 does not reorder anything: skip a queue tier only for
+a slice the sell wall can clear more cheaply. The sell wall still runs last. Offered as an option,
+not a recommendation to override T29.
+
+### 12.4 INT write-only candidates
+
+The owner notes that INT is not finished, so holes are expected there. The 82 INT-only
+candidates (11.5) are a triage list for when the branch completes. They are not findings now.
