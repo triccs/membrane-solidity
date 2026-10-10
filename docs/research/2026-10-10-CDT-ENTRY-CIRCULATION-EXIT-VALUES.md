@@ -974,8 +974,9 @@ state-changing code reads it, so it cannot change who gets paid.
    contracts, event-only intents). An unregistered new hit fails the PR. This is the same
    pattern as `scripts/unguarded-mutators.json` and the selector-conformance waivers.
 
-Proposed as change-control non-negotiable **N15**, wired into the §7 pre-merge checklist and the
-`evm-defi-audit` debug finds.
+Proposed as a new change-control non-negotiable, wired into the §7 pre-merge checklist and the
+`evm-defi-audit` debug finds. Its number is assigned when it lands: board L4152 already reserves
+N15 for a pending N14 renumbering.
 
 **Prototype evidence** (`docs/research/write_only_state_scan.py`, a regex heuristic; the CI
 version should read the solc AST with forge `ast = true`):
@@ -1004,4 +1005,4 @@ ordering, for example). Part 2 covers that case, and it is the more general guar
 | Liquidation premium | pays 0% | pay-as-bid; queue lowest first at any premium; sell wall last; queues at `MAX_PREMIUM = 50` | T24, T29 ruled |
 | Daily mint quota | 10% of outstanding | `max(10%, 2M CDT/day)` | T21 ruled |
 | Minimum debt | 20 CDT | 2,000 (or 3,300) | open |
-| H6-class gate | none | payoff table + sensitivity tests + write-only scan with register (N15) | Q14 |
+| H6-class gate | none | payoff table + sensitivity tests + write-only scan with register (new N rule) | Q14 |
