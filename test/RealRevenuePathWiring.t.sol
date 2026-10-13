@@ -225,13 +225,10 @@ contract RealRevenuePathWiringTest is RealWiringFixture {
         collateral.addAssetAtInstantiate(ap);
         assertTrue(collateral.isValidCollateral(GHOST), "GHOST is now real collateral");
 
-        // R40 review F1: the GHOST junior tranche has no holders yet, and yield
-        // into a share-less tranche is refused (the first mint would otherwise
-        // capture it as orphan stake). The crank re-holds, nothing is lost.
-        vm.prank(BOB);
-        assertEq(rd2.flushHeld(GHOST), 0, "no GHOST junior holder yet: re-held, not orphaned");
-        assertEq(rd2.heldTransmuterJuniorFor(GHOST), fund, "still held for a later flush");
-        _seedTranche(BOB, GHOST, /*junior=*/ true, 1_000e18); // a junior holder now exists
+        // R40 review F1/F1b: yield into a share-less tranche goes to the
+        // swap-fee pot, not into the tranche (test/regression/R40OrphanRevenue).
+        // Seed a GHOST junior holder so this test still sees the tranche credit.
+        _seedTranche(BOB, GHOST, /*junior=*/ true, 1_000e18);
 
         uint256 tmCdtBefore = cdt.balanceOf(address(transmuter));
         uint256 jStakedBefore = _trancheStaked(GHOST, true);

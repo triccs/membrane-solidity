@@ -914,13 +914,17 @@ which **raises** the per-share rate. Requires `_requireValidCollateralAsset`
 `gsCut := ⌊amount·E/(s+E)⌋` with `E = _gsExposure(asset)` is credited to
 `(GLOBAL_SENIOR, false)` and the rest to `(asset, false)` (each via `_creditYield`:
 snapshot, tithe `onYield`, bump, `RevenueAdded`, rate assert).
-**R40 review F1 (2026-10-13):** `_creditYield` reverts `NoTrancheHolders` when
-the receiving tranche has no shares (`vault_token_supply == 0`) and a non-zero
-amount. Yield there has no owner, and the next mint or tranche move would take
-it whole (orphan stake: a 10 CDT move came out worth 1,010 CDT in the review
-PoC). The RevenueDistributor's try/catch parks the CDT in
-`heldTransmuter{Junior,Senior}For`; `flushHeld` retries once the tranche has
-holders.
+**R40 review F1/F1b/F6 (2026-10-13):** when the receiving tranche has no shares
+(`vault_token_supply == 0`), `_creditYield` calls `_poolOrphanStake`: the
+amount, plus any stake still booked on that tranche, moves to
+`undistributedFees` (`total_staked := 0`, `totalTrancheStaked` debited by the
+orphan, event `OrphanStakePooled`), and nothing else runs (no snapshot, no
+tithe hook, no `RevenueAdded`). Yield there has no owner. Booked as stake, the
+next mint or tranche move took it whole (a 10 CDT move came out worth 1,010 CDT
+in the review PoC). Refused, the RevenueDistributor held it until a 1-wei
+holder flushed it to themselves (F1b), and orphan dust in the global senior
+reverted the asset's whole senior credit (F6). `distributeSwapFees` then
+spreads the pot over the tranches that have holders.
 
 #### 2.1.11b `globalSeniorExposure(bytes32 asset) → uint256` (view, 2026-09-27)
 
@@ -1657,9 +1661,8 @@ goes through vacuously (T-9). Foundry handler observes the witness.
 
 For first depositor in `(asset, j)` (no share exists):
 ```
-ts.vault_token_supply == 0   ⇒   undistributedFees += ts.total_staked;  // R40 review F1:
-                                 ts.total_staked := 0;                   // ownerless residue
-                                 newShares = amount
+ts.vault_token_supply == 0   ⇒   _poolOrphanStake(asset, j, ts, 0);  // R40 review F1: ownerless
+                                 newShares = amount                   // residue to undistributedFees
 ```
 
 Otherwise (proportional mint at rho = (T + D)/S, rounds down):

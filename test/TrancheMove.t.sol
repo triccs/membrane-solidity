@@ -604,18 +604,23 @@ contract TrancheMoveTest is Test {
     // Review F1 — orphan stake (S == 0, T > 0) is never captured by a mint
     // =================================================================
 
-    /// @notice Yield into a tranche with no shares is refused (the
-    ///         RevenueDistributor parks it and retries). Before the review fix
-    ///         RevDist junior revenue landed in an EMPTY junior and a 10 CDT
-    ///         senior→junior move came out worth 1,010 CDT.
+    /// @notice Yield into a tranche with no shares goes to the swap-fee pot,
+    ///         not into the empty tranche. Before the review fix RevDist junior
+    ///         revenue landed in an EMPTY junior and a 10 CDT senior→junior
+    ///         move came out worth 1,010 CDT. (Refusing it instead let a 1-wei
+    ///         holder collect it from RevDist's held balance: F1b, see
+    ///         test/regression/R40OrphanRevenue.t.sol.)
     ///         Attacker (mover) direction: their value UP.
     function test_F1_noYieldIntoEmptyTranche_moveCannotCaptureIt() public {
         _enter(A, ETH, false, 10e18);
+        uint256 potBefore = tr.undistributedFees();
         vm.startPrank(REVDIST);
         cdt.approve(address(tr), 1_000e18);
-        vm.expectRevert(abi.encodeWithSelector(Transmuter.NoTrancheHolders.selector, ETH, true));
         tr.addRevenue(ETH, true, 1_000e18);
         vm.stopPrank();
+        (, uint256 jT) = tr.trancheStates(ETH, true);
+        assertEq(jT, 0, "no stake booked on the share-less junior");
+        assertEq(tr.undistributedFees(), potBefore + 1_000e18, "pooled for all holders");
         uint256 before = _claim(A, ETH, false) + _claim(A, ETH, true);
         uint256 id = _request(A, ETH, false, ETH, true, tr.userTranches(A, ETH, false));
         vm.warp(vm.getBlockTimestamp() + PERIOD);

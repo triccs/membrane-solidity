@@ -4082,7 +4082,10 @@ contract TransmuterPhase234Tests is TransmuterTest {
             }
         }
         (, uint256 stEnd) = t.trancheStates(ASSET, false);
-        assertEq(paidOut + lost + stEnd, credited, "value conservation exact");
+        // R40 review F1: when every holder has exited, the next mint moves the
+        // ownerless burn dust to the swap-fee pot (fee is 0 here, so the pot
+        // holds only that dust). It stays in the pool, so it is counted.
+        assertEq(paidOut + lost + stEnd + t.undistributedFees(), credited, "value conservation exact");
         assertLe(stEnd, 64, "terminal dust bounded (pool-favoring)");
     }
 

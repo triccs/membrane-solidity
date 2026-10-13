@@ -1659,13 +1659,17 @@ Memo: `docs/GLOBAL-SENIOR-TRANCHE-DESIGN.md`. CAPITAL_LOSS_SURFACE §GS.
   own. Such a tranche (and that vault's deposit path) stays closed. Liveness cost accepted by
   ruling (2); a permissionless reset (sweep exactly-worthless shares after materializing their
   refill snapshots) is an OPEN owner decision (R40 review F2). Don't flag the revert as a DoS.
-- **No yield into a share-less tranche (R40 review F1).** `_creditYield` reverts
-  `NoTrancheHolders` when S == 0 (the RevenueDistributor's try/catch parks the CDT in
-  `heldTransmuter*For` and `flushHeld` retries), and `distributeSwapFees` skips share-less
-  tranches. Any stake still booked on a share-less tranche (a last holder's burn rounding) is
-  swept into `undistributedFees` by the next mint, never given to the minter. Before this, RevDist
-  junior revenue for an empty junior was captured whole by the first mint or tranche move
-  (review PoC: a 10 CDT move came out worth 1,010 CDT; a 1-wei deposit took 1,000 CDT).
+- **Yield into a share-less tranche goes to the swap-fee pot (R40 review F1/F1b/F6).** When
+  S == 0, `_creditYield` books the amount, plus any stake still booked there (a last holder's
+  burn rounding), into `undistributedFees` via `_poolOrphanStake` (event `OrphanStakePooled`), and
+  returns. `distributeSwapFees` spreads the pot over the tranches that have holders and skips
+  share-less ones; a mint at S == 0 sweeps any residue the same way. So the revenue of an empty
+  tranche goes to every holder pro rata, not into that tranche. Don't flag it as lost revenue.
+  Why not the alternatives: booked as stake, the first mint or tranche move took it whole (review
+  PoC: a 10 CDT move came out worth 1,010 CDT; a 1-wei deposit took 1,000 CDT). Refused (the
+  first F1 fix), the RevenueDistributor held it, and a 1-wei holder collected every held epoch
+  with the permissionless `flushHeld` (F1b: 6,400 CDT junior, 1,600 CDT senior in one block), and
+  1 wei of orphan dust in the global senior blocked the asset's whole senior credit (F6).
 - **DO flag (still OPEN, pre-existing, not closed by R40):**
   - The wait binds the intent's owner, not the shares (R40 review F3b). The request-time balance
     check is defeated by transferring the shares away (`transferDepositOwnership`) after filing

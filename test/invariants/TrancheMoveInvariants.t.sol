@@ -69,7 +69,7 @@ contract TrancheMoveHandler is Test {
     uint256 public wipes;
     uint256 public mintsRefusedWiped;
     uint256 public depositsChecked;
-    uint256 public revenueRefusedEmpty;
+    uint256 public revenuePooledEmpty;
 
     constructor(Transmuter tr_, MembraneToken cdt_, address cdp_, address revdist_, uint64 period_) {
         tr = tr_;
@@ -269,19 +269,26 @@ contract TrancheMoveHandler is Test {
     }
 
     /// @dev Revenue is attempted on EVERY tranche, empty ones included: yield
-    ///      into a share-less tranche must revert (review F1), otherwise the
-    ///      next mint or move would capture it as orphan stake.
+    ///      into a share-less tranche must go to the swap-fee pot (review
+    ///      F1/F1b). Booked there, the next mint or move would capture it as
+    ///      orphan stake; reverted, RevDist would hold it for whoever arrives
+    ///      first.
     function revenue(uint256 kSeed, uint256 amount) external {
         uint256 k = kSeed % 4;
         (uint256 s,) = tr.trancheStates(assets[k], juniors[k]);
         amount = bound(amount, 1, 50_000e18);
+        uint256 pot = tr.undistributedFees();
         vm.startPrank(revdist);
         cdt.approve(address(tr), amount);
         try tr.addRevenue(assets[k], juniors[k], amount) {
-            if (s == 0) _flag(2, "F1: yield accepted into a share-less tranche");
+            if (s == 0) {
+                (, uint256 t) = tr.trancheStates(assets[k], juniors[k]);
+                if (t != 0) _flag(2, "F1: yield booked on a share-less tranche");
+                if (tr.undistributedFees() != pot + amount) _flag(2, "F1b: empty-tranche yield not pooled");
+                revenuePooledEmpty++;
+            }
         } catch {
-            if (s != 0) _flag(2, "revenue into a populated tranche reverted");
-            revenueRefusedEmpty++;
+            _flag(2, "F1b: revenue reverted (RevDist would hold it for the first holder)");
         }
         vm.stopPrank();
     }
@@ -426,6 +433,10 @@ contract TrancheMoveInvariants is Test {
             sumT += t;
         }
         assertEq(sumT, tr.totalTrancheStaked(), "sum T == totalTrancheStaked");
-        assertGe(cdt.balanceOf(address(tr)), tr.totalTrancheStaked(), "CDT backs the stake");
+        assertGe(
+            cdt.balanceOf(address(tr)),
+            tr.totalTrancheStaked() + tr.undistributedFees(),
+            "CDT backs the stake and the pooled orphan revenue"
+        );
     }
 }

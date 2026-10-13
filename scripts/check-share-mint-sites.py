@@ -27,11 +27,14 @@ WHAT IT CHECKS (source only, no build)
    `transferDepositOwnership` (a transfer: the paired `-=` is on the sender).
 3. `_creditTranche` still carries the R40 guards: the `TrancheWiped` revert
    (no mint at a wiped / dust price), the `ZeroSharesMinted` revert, and the
-   orphan-stake sweep into `undistributedFees` (no mint takes stake that no
-   share owns — R40 review F1).
-4. `_creditYield` still refuses yield into a share-less tranche
-   (`NoTrancheHolders`, R40 review F1): orphan stake is the mirror image of a
-   zombie share — the next mint or tranche move would capture it whole.
+   orphan-stake sweep `_poolOrphanStake` (no mint takes stake that no share
+   owns — R40 review F1).
+4. `_creditYield` still pools yield into a share-less tranche
+   (`vault_token_supply == 0` -> `_poolOrphanStake`, R40 review F1/F1b):
+   orphan stake is the mirror image of a zombie share — booked, the next mint
+   or tranche move captures it whole; refused, the RevenueDistributor holds it
+   until a 1-wei holder flushes it to themselves.
+5. `_poolOrphanStake` still sends that stake to `undistributedFees`.
 
 USAGE
 -----
@@ -53,9 +56,11 @@ TARGET = ROOT / "contracts" / "Transmuter.sol"
 
 MINT_FN = "_creditTranche"
 USER_CREDIT_OK = {MINT_FN, "transferDepositOwnership"}
+POOL_FN = "_poolOrphanStake"
 REQUIRED_GUARDS = {
-    MINT_FN: ("TrancheWiped", "ZeroSharesMinted", "undistributedFees"),
-    "_creditYield": ("NoTrancheHolders",),
+    MINT_FN: ("TrancheWiped", "ZeroSharesMinted", POOL_FN),
+    "_creditYield": ("vault_token_supply == 0", POOL_FN),
+    POOL_FN: ("undistributedFees",),
 }
 
 FN_RE = re.compile(r"^\s*function\s+([A-Za-z_][A-Za-z0-9_]*)\s*\(", re.M)
@@ -150,7 +155,14 @@ def check(src: str) -> list[str]:
 def main(argv: list[str]) -> int:
     if "--self-test" in argv:
         errs = check(LEGACY_R40)
-        want = ("requestTrancheUpdate", "TrancheWiped", "ZeroSharesMinted", "undistributedFees", "NoTrancheHolders")
+        want = (
+            "requestTrancheUpdate",
+            "`_creditTranche` lost its `TrancheWiped`",
+            "`_creditTranche` lost its `ZeroSharesMinted`",
+            "`_creditTranche` lost its `_poolOrphanStake`",
+            "`_creditYield` lost its `_poolOrphanStake`",
+            "`_poolOrphanStake` not found",
+        )
         missing = [w for w in want if not any(w in e for e in errs)]
         if missing:
             print(f"SELF-TEST FAIL: detector missed {missing} on the R40 shape; got {errs}")
@@ -170,7 +182,7 @@ def main(argv: list[str]) -> int:
         for e in errs:
             print("  " + e)
         return 1
-    print("SHARE-MINT-SITE GATE: PASS (single priced mint `_creditTranche`, R40 + F1 guards present)")
+    print("SHARE-MINT-SITE GATE: PASS (single priced mint `_creditTranche`, R40 + F1/F1b guards present)")
     return 0
 
 

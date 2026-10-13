@@ -291,14 +291,7 @@ contract TransmuterGlobalSeniorTest is Test {
         _enterGs(ALICE, g);
         _enter(BOB, ETH, false, s);
         _rev(ETH, rEth);
-        // R40 review F1: yield into a share-less tranche reverts, so BTC needs
-        // an explicit senior holder before its revenue sets G's BTC weight
-        // (when E_btc rounds to 0 the whole credit lands on explicit BTC).
-        // The ETH split under test is unaffected: only the weights matter.
-        if (rBtc > 0) {
-            _enter(CAROL, BTC, false, 1e18); // CAROL is funded in setUp
-            _rev(BTC, rBtc);
-        }
+        if (rBtc > 0) _rev(BTC, rBtc);
 
         uint256 g0 = _staked(GS, false);
         uint256 s0 = _staked(ETH, false);

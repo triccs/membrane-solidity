@@ -709,8 +709,6 @@ contract Transmuter is
     error TrancheWiped(bytes32 asset, bool junior);
     /// @notice R40: a non-zero deposit or move would mint zero shares.
     error ZeroSharesMinted();
-    /// @notice R40 review F1: yield into a tranche that has no shares.
-    error NoTrancheHolders(bytes32 asset, bool junior);
     error RateAssuranceFailed(bytes32 asset, bool junior);
     error InvalidSwapFunds();
     error InsufficientPairedBalance();
@@ -780,6 +778,9 @@ contract Transmuter is
         uint256 fee
     );
     event SwapFeesDistributed(uint256 distributed, uint256 remaining);
+    /// @notice R40 review F1/F1b: stake no share owns (yield into a share-less
+    ///         tranche, or a last holder's burn residue) moved to the swap-fee pot.
+    event OrphanStakePooled(bytes32 indexed asset, bool junior, uint256 amount);
     event SwapFeesRouted(address indexed revenueDistributor, uint256 amount);
     event RevenueAdded(bytes32 indexed asset, bool junior, uint256 amount);
     event JuniorAbsorbed(bytes32 indexed asset, uint256 requested, uint256 absorbed);
@@ -1681,16 +1682,11 @@ contract Transmuter is
         if (supply == 0) {
             // First depositor: 1:1 share-stake. No share has a claim, so any
             // stake still booked here is ownerless — a last holder's burn
-            // rounding residue (yield into a share-less tranche reverts, see
-            // `_creditYield`). R40 review F1: it goes to the shared swap-fee
-            // pot, never to this minter (a move must not gain, I1). Side
-            // tallies are untouched: the CDT stays in the pool, as for yield.
-            uint256 orphan = ts.total_staked;
-            if (orphan != 0) {
-                ts.total_staked = 0;
-                totalTrancheStaked -= orphan;
-                undistributedFees += orphan;
-            }
+            // rounding residue (yield into a share-less tranche is pooled at
+            // credit time, see `_creditYield`). R40 review F1: it goes to the
+            // shared swap-fee pot, never to this minter (a move must not
+            // gain, I1).
+            _poolOrphanStake(asset, junior, ts, 0);
             newShares = amount;
         } else {
             // R40 (I2): S > 0 with T + D == 0 is a WIPED tranche. Its shares
@@ -2870,11 +2866,17 @@ contract Transmuter is
     function _creditYield(bytes32 asset, bool junior, uint256 amount) internal {
         if (amount == 0) return;
         TrancheState storage ts = trancheStates[asset][junior];
-        // R40 review F1: yield into a tranche with no shares has no owner and
-        // the first mint would take it whole (orphan stake). Refuse it. The
-        // RevenueDistributor's try/catch parks the CDT (`heldTransmuter*For`)
-        // and `flushHeld` retries once the tranche has holders.
-        if (ts.vault_token_supply == 0) revert NoTrancheHolders(asset, junior);
+        // R40 review F1/F1b/F6: yield into a tranche with no shares has no
+        // owner. Booked as stake, the first mint would take it whole; refused,
+        // the RevenueDistributor would hold it until a 1-wei holder flushes
+        // it to themselves (`flushHeld` is permissionless), and an orphan-dust
+        // tranche would block the s:E senior credit it shares. So it goes to
+        // the swap-fee pot, which `distributeSwapFees` spreads over the
+        // tranches that have holders, together with any orphan stake.
+        if (ts.vault_token_supply == 0) {
+            _poolOrphanStake(asset, junior, ts, amount);
+            return;
+        }
         _snapshotRateAssurance(asset, junior, ts);
         // Tithe-ledger yield hook BEFORE the stake bump (dY = R/S uses the
         // unchanged supply; T is read by the ledger only at touches).
@@ -2885,6 +2887,21 @@ contract Transmuter is
         totalTrancheStaked += amount;
         emit RevenueAdded(asset, junior, amount);
         _assertRateNonDecreasing(asset, junior);
+    }
+
+    /// @dev R40 review F1/F1b: move `extra` (CDT already in the pool) plus any
+    ///      stake still booked on a share-less tranche to `undistributedFees`.
+    ///      Side tallies are untouched: the CDT stays in the pool, as for yield.
+    function _poolOrphanStake(bytes32 asset, bool junior, TrancheState storage ts, uint256 extra) internal {
+        uint256 orphan = ts.total_staked;
+        if (orphan != 0) {
+            ts.total_staked = 0;
+            totalTrancheStaked -= orphan;
+        }
+        uint256 pooled = orphan + extra;
+        if (pooled == 0) return;
+        undistributedFees += pooled;
+        emit OrphanStakePooled(asset, junior, pooled);
     }
 
     // =================================================================
