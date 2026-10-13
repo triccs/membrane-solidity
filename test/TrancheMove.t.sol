@@ -13,7 +13,9 @@ import {TrancheVault} from "../contracts/vaults/TrancheVault.sol";
 import {MockPoints} from "./Transmuter.t.sol";
 import {MockRegistry, MockToken} from "./TrancheVault.t.sol";
 
-/// @notice Collateral stub: every asset valid; onboarding toggled per asset.
+/// @notice Collateral stub: every asset valid except the global-senior key
+///         (production Collateral refuses to register it); onboarding toggled
+///         per asset.
 contract TMCollateral is ICollateral {
     mapping(bytes32 => bool) public onboarding;
 
@@ -22,6 +24,7 @@ contract TMCollateral is ICollateral {
     }
 
     function requireWithdrawAllowed(bytes32 a) external view {
+        require(a != MembraneConstants.GLOBAL_SENIOR_KEY, "not registered");
         require(!onboarding[a], "asset in onboarding");
     }
 
@@ -35,8 +38,8 @@ contract TMCollateral is ICollateral {
         return onboarding[a];
     }
 
-    function isValidCollateral(bytes32) external pure returns (bool) {
-        return true;
+    function isValidCollateral(bytes32 a) external pure returns (bool) {
+        return a != MembraneConstants.GLOBAL_SENIOR_KEY;
     }
 }
 
@@ -389,6 +392,7 @@ contract TrancheMoveTest is Test {
         assertApproxEqAbs(_claim(B, ETH, false), bSenior, 2, "non-sacrificer unchanged");
         assertGe(_claim(B, ETH, false), bSenior, "non-sacrificer never diluted");
         assertApproxEqAbs(_claim(C, ETH, true), cJunior, 2, "junior holder unchanged");
+        assertGe(_claim(C, ETH, true), cJunior, "junior holder never diluted");
         assertApproxEqAbs(_claim(A, ETH, true), aSenior, 2, "mover keeps her NET claim");
     }
 
@@ -594,6 +598,65 @@ contract TrancheMoveTest is Test {
         vm.stopPrank();
         led.initialize(address(tr), address(mp));
         test_I5_R40ThroughDelayedMove_attackerMovesOnlyTheirValue();
+    }
+
+    // =================================================================
+    // Review F1 — orphan stake (S == 0, T > 0) is never captured by a mint
+    // =================================================================
+
+    /// @notice Yield into a tranche with no shares is refused (the
+    ///         RevenueDistributor parks it and retries). Before the review fix
+    ///         RevDist junior revenue landed in an EMPTY junior and a 10 CDT
+    ///         senior→junior move came out worth 1,010 CDT.
+    ///         Attacker (mover) direction: their value UP.
+    function test_F1_noYieldIntoEmptyTranche_moveCannotCaptureIt() public {
+        _enter(A, ETH, false, 10e18);
+        vm.startPrank(REVDIST);
+        cdt.approve(address(tr), 1_000e18);
+        vm.expectRevert(abi.encodeWithSelector(Transmuter.NoTrancheHolders.selector, ETH, true));
+        tr.addRevenue(ETH, true, 1_000e18);
+        vm.stopPrank();
+        uint256 before = _claim(A, ETH, false) + _claim(A, ETH, true);
+        uint256 id = _request(A, ETH, false, ETH, true, tr.userTranches(A, ETH, false));
+        vm.warp(vm.getBlockTimestamp() + PERIOD);
+        _execute(A, id);
+        uint256 afterV = _claim(A, ETH, false) + _claim(A, ETH, true);
+        assertEq(afterV, before, "mover carries exactly their value");
+    }
+
+    /// @notice A last holder's burn can still leave a rounding residue on a
+    ///         share-less tranche (here: a liquidation draw that burns the only
+    ///         share of an inflated 1-wei supply). The next mint must not take
+    ///         it: it goes to the swap-fee pot and the minter gets `amount`.
+    function test_F1_orphanResidueGoesToFeePotNotMinter() public {
+        address liq = address(0x11D);
+        vm.prank(OWNER);
+        tr.setLiquidationConsumer(liq);
+        _enter(A, ETH, false, 1); // S = 1 wei
+        _revenue(ETH, false, 500e18); // T = 500e18 + 1 on that one share
+        vm.prank(liq);
+        uint256 drawn = tr.drawForLiquidation(A, ETH, false, 1); // burns the share for 1 wei
+        assertEq(drawn, 1);
+        (uint256 s0, uint256 t0) = tr.trancheStates(ETH, false);
+        assertEq(s0, 0, "no shares left");
+        assertEq(t0, 500e18, "orphan residue");
+        uint256 feesBefore = tr.undistributedFees();
+        _enter(B, ETH, false, 10e18);
+        assertEq(_claim(B, ETH, false), 10e18, "minter gets exactly its deposit");
+        assertEq(tr.undistributedFees(), feesBefore + 500e18, "residue to the fee pot");
+        (uint256 s1, uint256 t1) = tr.trancheStates(ETH, false);
+        assertEq(s1, 10e18);
+        assertEq(t1, 10e18);
+    }
+
+    /// @notice The global-senior key is not a registered collateral, so it can
+    ///         be neither the source nor the target of a move.
+    function test_I3_globalSeniorCannotBeMoved() public {
+        _enter(A, ETH, false, 10e18);
+        bytes32 g = MembraneConstants.GLOBAL_SENIOR_KEY;
+        vm.prank(A);
+        vm.expectRevert(abi.encodeWithSelector(Transmuter.InvalidCollateralAsset.selector, g));
+        tr.requestTrancheUpdate(ETH, false, g, false, 1e18);
     }
 
     // =================================================================

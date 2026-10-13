@@ -7,9 +7,12 @@ import {Transmuter} from "../../contracts/Transmuter.sol";
 import {MembraneToken} from "../../contracts/lib/Tokenfactory.sol";
 import {ICollateral} from "../../contracts/interfaces/IPhaseD.sol";
 
-/// @notice Collateral stub: every asset valid, no onboarding lock.
+/// @notice Collateral stub: every asset valid except the global-senior key
+///         (production Collateral refuses to register it), no onboarding lock.
 contract R40Collateral is ICollateral {
-    function requireWithdrawAllowed(bytes32) external pure {}
+    function requireWithdrawAllowed(bytes32 a) external pure {
+        require(a != bytes32(type(uint256).max), "not registered"); // GLOBAL_SENIOR_KEY
+    }
     function requireBorrowAllowed(bytes32, uint256, uint256, uint256) external pure {}
 
     function currentMaxLTV(bytes32) external pure returns (uint256) {
@@ -20,8 +23,8 @@ contract R40Collateral is ICollateral {
         return false;
     }
 
-    function isValidCollateral(bytes32) external pure returns (bool) {
-        return true;
+    function isValidCollateral(bytes32 a) external pure returns (bool) {
+        return a != bytes32(type(uint256).max); // GLOBAL_SENIOR_KEY
     }
 }
 

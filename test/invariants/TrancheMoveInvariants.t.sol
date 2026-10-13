@@ -10,7 +10,9 @@ import {ICollateral} from "../../contracts/interfaces/IPhaseD.sol";
 /// @notice Collateral stub for the R40 invariant run: every asset valid, no
 ///         onboarding lock.
 contract MoveCollateral is ICollateral {
-    function requireWithdrawAllowed(bytes32) external pure {}
+    function requireWithdrawAllowed(bytes32 a) external pure {
+        require(a != bytes32(type(uint256).max), "not registered"); // GLOBAL_SENIOR_KEY
+    }
     function requireBorrowAllowed(bytes32, uint256, uint256, uint256) external pure {}
 
     function currentMaxLTV(bytes32) external pure returns (uint256) {
@@ -21,8 +23,8 @@ contract MoveCollateral is ICollateral {
         return false;
     }
 
-    function isValidCollateral(bytes32) external pure returns (bool) {
-        return true;
+    function isValidCollateral(bytes32 a) external pure returns (bool) {
+        return a != bytes32(type(uint256).max); // production refuses GLOBAL_SENIOR_KEY
     }
 }
 
@@ -67,6 +69,7 @@ contract TrancheMoveHandler is Test {
     uint256 public wipes;
     uint256 public mintsRefusedWiped;
     uint256 public depositsChecked;
+    uint256 public revenueRefusedEmpty;
 
     constructor(Transmuter tr_, MembraneToken cdt_, address cdp_, address revdist_, uint64 period_) {
         tr = tr_;
@@ -265,14 +268,21 @@ contract TrancheMoveHandler is Test {
         } catch {}
     }
 
+    /// @dev Revenue is attempted on EVERY tranche, empty ones included: yield
+    ///      into a share-less tranche must revert (review F1), otherwise the
+    ///      next mint or move would capture it as orphan stake.
     function revenue(uint256 kSeed, uint256 amount) external {
         uint256 k = kSeed % 4;
         (uint256 s,) = tr.trancheStates(assets[k], juniors[k]);
-        if (s == 0) return; // no orphan stake in an empty tranche
         amount = bound(amount, 1, 50_000e18);
         vm.startPrank(revdist);
         cdt.approve(address(tr), amount);
-        tr.addRevenue(assets[k], juniors[k], amount);
+        try tr.addRevenue(assets[k], juniors[k], amount) {
+            if (s == 0) _flag(2, "F1: yield accepted into a share-less tranche");
+        } catch {
+            if (s != 0) _flag(2, "revenue into a populated tranche reverted");
+            revenueRefusedEmpty++;
+        }
         vm.stopPrank();
     }
 
@@ -384,6 +394,7 @@ contract TrancheMoveInvariants is Test {
     }
 
     /// @notice Shares: per tranche, the holders' balances sum to the supply
+    ///         and a share-less tranche holds no stake (review F1).
     ///         exactly (a move or mint cannot create unbacked shares).
     ///         Stake: per tranche, the holders' claims never exceed T
     ///         (attacker direction: claims UP = insolvency) and fall short of
@@ -407,6 +418,9 @@ contract TrancheMoveInvariants is Test {
                 sumClaims += c;
             }
             assertEq(sumVt, s, "sum of holder shares == supply");
+            // Review F1: no orphan stake. Attacker direction: T UP on a
+            // share-less tranche, for the next mint or move to capture.
+            if (s == 0) assertEq(t, 0, "orphan stake on a share-less tranche");
             assertLe(sumClaims, t, "claims exceed stake (insolvent)");
             if (s != 0) assertGe(sumClaims + n, t, "stake stranded beyond rounding dust");
             sumT += t;

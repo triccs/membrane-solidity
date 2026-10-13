@@ -703,12 +703,14 @@ contract Transmuter is
     error IntentNotFound();
     error UnknownIntentKind();
     error InsufficientShares(uint256 requested, uint256 have);
-    /// @notice R40: S > 0 with T + D == 0. The shares have no price, so a
-    ///         mint would hand the new stake to them. Reopens when every holder
-    ///         exits (S -> 0) or revenue lands (T > 0).
+    /// @notice R40: S > 0 with (T + D)·1e9 < S. The shares have no price (or
+    ///         a dust one), so a mint would hand the new stake to them. See
+    ///         `_creditTranche` for when the tranche reopens.
     error TrancheWiped(bytes32 asset, bool junior);
     /// @notice R40: a non-zero deposit or move would mint zero shares.
     error ZeroSharesMinted();
+    /// @notice R40 review F1: yield into a tranche that has no shares.
+    error NoTrancheHolders(bytes32 asset, bool junior);
     error RateAssuranceFailed(bytes32 asset, bool junior);
     error InvalidSwapFunds();
     error InsufficientPairedBalance();
@@ -1677,7 +1679,18 @@ contract Transmuter is
         uint256 newShares;
         uint256 supply = ts.vault_token_supply;
         if (supply == 0) {
-            // First depositor: 1:1 share-stake. No other share has a claim.
+            // First depositor: 1:1 share-stake. No share has a claim, so any
+            // stake still booked here is ownerless — a last holder's burn
+            // rounding residue (yield into a share-less tranche reverts, see
+            // `_creditYield`). R40 review F1: it goes to the shared swap-fee
+            // pot, never to this minter (a move must not gain, I1). Side
+            // tallies are untouched: the CDT stays in the pool, as for yield.
+            uint256 orphan = ts.total_staked;
+            if (orphan != 0) {
+                ts.total_staked = 0;
+                totalTrancheStaked -= orphan;
+                undistributedFees += orphan;
+            }
             newShares = amount;
         } else {
             // R40 (I2): S > 0 with T + D == 0 is a WIPED tranche. Its shares
@@ -1686,8 +1699,14 @@ contract Transmuter is
             // ruling 2026-10-13: safety over liveness). A dust price below
             // 1e-9 counts as wiped too: minting at it explodes the share
             // count (amount * S / den) until exits overflow on `vt * T` and
-            // the whole tranche is stuck. The tranche reopens when its
-            // holders exit (S -> 0) or revenue lifts the price.
+            // the whole tranche is stuck. The tranche reopens when every
+            // holder exits (S -> 0), or when revenue lifts the price — only
+            // where revenue can reach it: NOT an explicit senior tranche the
+            // global senior is exposed to (the s:E split sends it all to G at
+            // s == 0), NOT the global senior itself (E == 0 at G == 0), and
+            // the vaults never exit zero-value shares on their own. Such a
+            // tranche stays closed to mints (owner ruling: safety over
+            // liveness; a reset path is an open owner decision).
             uint256 den = ts.total_staked + dPending;
             if (den * MIN_MINT_PRICE_INV < supply) revert TrancheWiped(asset, junior);
             newShares = (amount * supply) / den;
@@ -2779,7 +2798,8 @@ contract Transmuter is
         uint256 distributed;
         for (uint256 i = 0; i < assets.length; i++) {
             TrancheState storage ts = trancheStates[assets[i]][juniors[i]];
-            if (ts.total_staked == 0) continue;
+            // R40 review F1: a share-less tranche cannot take yield.
+            if (ts.total_staked == 0 || ts.vault_token_supply == 0) continue;
 
             uint256 share;
             if (fullCoverage && i == assets.length - 1) {
@@ -2850,6 +2870,11 @@ contract Transmuter is
     function _creditYield(bytes32 asset, bool junior, uint256 amount) internal {
         if (amount == 0) return;
         TrancheState storage ts = trancheStates[asset][junior];
+        // R40 review F1: yield into a tranche with no shares has no owner and
+        // the first mint would take it whole (orphan stake). Refuse it. The
+        // RevenueDistributor's try/catch parks the CDT (`heldTransmuter*For`)
+        // and `flushHeld` retries once the tranche has holders.
+        if (ts.vault_token_supply == 0) revert NoTrancheHolders(asset, junior);
         _snapshotRateAssurance(asset, junior, ts);
         // Tithe-ledger yield hook BEFORE the stake bump (dY = R/S uses the
         // unchanged supply; T is read by the ledger only at touches).

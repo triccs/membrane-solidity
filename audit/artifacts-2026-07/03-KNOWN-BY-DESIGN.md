@@ -1650,14 +1650,34 @@ Memo: `docs/GLOBAL-SENIOR-TRANCHE-DESIGN.md`. CAPITAL_LOSS_SURFACE §GS.
   TRP.port.tranche_move_by_value; `specs/verbose/02-tranche-disco-revenue.md` §2.1.14.
 - **A wiped tranche refuses every mint.** `S > 0 ∧ (T + D)·1e9 < S` (T + D == 0, or a price
   below 1e-9 per share) reverts `TrancheWiped` in `_creditTranche` — deposits, untranched
-  global-senior deposits and move targets alike — until the holders exit (S → 0) or revenue
-  lifts the price. A non-zero amount that would mint 0 shares reverts `ZeroSharesMinted`.
-  Liveness cost accepted by ruling (2): a fully wiped senior tranche blocks new senior
-  deposits (and TrancheVault deposits) for that asset until reopened; a 1-wei `addRevenue`
-  below the floor does NOT reopen it. Don't flag the revert as a DoS.
-- **DO flag (still OPEN, pre-existing, not closed by R40):** rolling intents are a free option
-  — a holder who keeps staggered `TrancheMove` (or `JuniorExit`, R25) intents always has one
-  executable, so the notice binds only shares not covered by an open window. Exit +
-  re-enter remains an instant "move" for a senior source (senior exit is instant by
-  design). Residual first-depositor rounding (< one share's value per deposit, needs a
-  near-sole holder of a tiny supply plus a donation) is bounded but not removed.
+  global-senior deposits and move targets alike. A non-zero amount that would mint 0 shares
+  reverts `ZeroSharesMinted`. It reopens when EVERY holder exits (S → 0), or when revenue lifts
+  the price to the floor — but only where revenue can reach it. It can NOT for an explicit
+  senior tranche the global senior is exposed to (the s:E revenue split sends 100% to G while
+  s == 0), nor for the global senior itself (E == 0 while G == 0; `addRevenue(GLOBAL_SENIOR)` is
+  invalid in production), and TrancheVault / LqBidderVault never exit zero-value shares on their
+  own. Such a tranche (and that vault's deposit path) stays closed. Liveness cost accepted by
+  ruling (2); a permissionless reset (sweep exactly-worthless shares after materializing their
+  refill snapshots) is an OPEN owner decision (R40 review F2). Don't flag the revert as a DoS.
+- **No yield into a share-less tranche (R40 review F1).** `_creditYield` reverts
+  `NoTrancheHolders` when S == 0 (the RevenueDistributor's try/catch parks the CDT in
+  `heldTransmuter*For` and `flushHeld` retries), and `distributeSwapFees` skips share-less
+  tranches. Any stake still booked on a share-less tranche (a last holder's burn rounding) is
+  swept into `undistributedFees` by the next mint, never given to the minter. Before this, RevDist
+  junior revenue for an empty junior was captured whole by the first mint or tranche move
+  (review PoC: a 10 CDT move came out worth 1,010 CDT; a 1-wei deposit took 1,000 CDT).
+- **DO flag (still OPEN, pre-existing, not closed by R40):**
+  - The wait binds the intent's owner, not the shares (R40 review F3b). The request-time balance
+    check is defeated by transferring the shares away (`transferDepositOwnership`) after filing
+    and bringing fresh shares before execution: the moved shares waited 3,600 s in the review PoC.
+    Rolling staggered intents are the same free option. A per-share reservation at request
+    (released on cancel/expiry) fixes it, and should be designed together with R25.
+  - R25 (`JuniorExit` budget never expires, no balance check at request) gives an instant junior
+    exit forever, so exit + `enterVault(senior)` is an instant junior→senior "move" by value
+    (review F3, reproduced 400 days after banking). Exit + re-enter is also instant for a senior
+    source by design (post-onboarding senior exit needs no intent).
+  - First-depositor rounding (review F4): an attacker holding a 1-wei supply and donating via the
+    permissionless `addRevenue` sets one share's value. Smaller deposits now revert
+    `ZeroSharesMinted` (a DoS, including TrancheVault deposits); a 1,999 CDT deposit against a
+    1,000 CDT donation mints 1 share worth 1,499.5 CDT (25% loss). Fix options for the owner:
+    dead/virtual shares on the first mint, a minimum first deposit, or a min-shares-out argument.

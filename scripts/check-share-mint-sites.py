@@ -26,7 +26,12 @@ WHAT IT CHECKS (source only, no build)
 2. Every `userTranches[...] +=` lies inside `_creditTranche` or
    `transferDepositOwnership` (a transfer: the paired `-=` is on the sender).
 3. `_creditTranche` still carries the R40 guards: the `TrancheWiped` revert
-   (no mint at a wiped / dust price) and the `ZeroSharesMinted` revert.
+   (no mint at a wiped / dust price), the `ZeroSharesMinted` revert, and the
+   orphan-stake sweep into `undistributedFees` (no mint takes stake that no
+   share owns — R40 review F1).
+4. `_creditYield` still refuses yield into a share-less tranche
+   (`NoTrancheHolders`, R40 review F1): orphan stake is the mirror image of a
+   zombie share — the next mint or tranche move would capture it whole.
 
 USAGE
 -----
@@ -48,7 +53,10 @@ TARGET = ROOT / "contracts" / "Transmuter.sol"
 
 MINT_FN = "_creditTranche"
 USER_CREDIT_OK = {MINT_FN, "transferDepositOwnership"}
-REQUIRED_GUARDS = ("TrancheWiped", "ZeroSharesMinted")
+REQUIRED_GUARDS = {
+    MINT_FN: ("TrancheWiped", "ZeroSharesMinted", "undistributedFees"),
+    "_creditYield": ("NoTrancheHolders",),
+}
 
 FN_RE = re.compile(r"^\s*function\s+([A-Za-z_][A-Za-z0-9_]*)\s*\(", re.M)
 SUPPLY_UP_RE = re.compile(
@@ -64,6 +72,9 @@ contract T {
         if (ts.vault_token_supply == 0 || ts.total_staked == 0) newShares = amount;
         ts.vault_token_supply += newShares;
         userTranches[u][a][j] += newShares;
+    }
+    function _creditYield(bytes32 a, bool j, uint256 amount) internal {
+        ts.total_staked += amount;
     }
     function requestTrancheUpdate(address user, bytes32[] calldata addAssets) external {
         for (uint256 i = 0; i < addAssets.length; i++) {
@@ -125,20 +136,21 @@ def check(src: str) -> list[str]:
         fn = _owner(funcs, m.start())
         if fn not in USER_CREDIT_OK:
             errs.append(f"line {line(m.start())}: user shares credited in `{fn}` — mint only via `{MINT_FN}`")
-    bodies = [clean[a:b] for name, a, b in funcs if name == MINT_FN]
-    if not bodies:
-        errs.append(f"`{MINT_FN}` not found — the single priced mint is gone")
-    else:
-        for g in REQUIRED_GUARDS:
+    for fn, guards in REQUIRED_GUARDS.items():
+        bodies = [clean[a:b] for name, a, b in funcs if name == fn]
+        if not bodies:
+            errs.append(f"`{fn}` not found — the guarded R40 path is gone")
+            continue
+        for g in guards:
             if not any(g in body for body in bodies):
-                errs.append(f"`{MINT_FN}` lost its `{g}` guard (R40)")
+                errs.append(f"`{fn}` lost its `{g}` guard (R40)")
     return errs
 
 
 def main(argv: list[str]) -> int:
     if "--self-test" in argv:
         errs = check(LEGACY_R40)
-        want = ("requestTrancheUpdate", "TrancheWiped", "ZeroSharesMinted")
+        want = ("requestTrancheUpdate", "TrancheWiped", "ZeroSharesMinted", "undistributedFees", "NoTrancheHolders")
         missing = [w for w in want if not any(w in e for e in errs)]
         if missing:
             print(f"SELF-TEST FAIL: detector missed {missing} on the R40 shape; got {errs}")
@@ -158,7 +170,7 @@ def main(argv: list[str]) -> int:
         for e in errs:
             print("  " + e)
         return 1
-    print("SHARE-MINT-SITE GATE: PASS (single priced mint `_creditTranche`, R40 guards present)")
+    print("SHARE-MINT-SITE GATE: PASS (single priced mint `_creditTranche`, R40 + F1 guards present)")
     return 0
 
 

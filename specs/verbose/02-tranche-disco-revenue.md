@@ -889,7 +889,9 @@ Returns `acquisitionDepositTotalValue`. Consumed by Acquisition's
 
 - **Auth:** anyone (permissionless).
 - **Preconditions:** equal-length arrays.
-- **State writes (per `i`):**
+- **State writes (per `i`):** a tranche with `total_staked == 0` OR
+  `vault_token_supply == 0` is skipped (R40 review F1: no yield into a
+  share-less tranche; its share stays in `undistributedFees`).
   ```
   if i < last:  share := undistributedFees × ts.total_staked / totalTrancheStaked
   else:         share := undistributedFees − distributed           // last absorbs rounding
@@ -912,6 +914,13 @@ which **raises** the per-share rate. Requires `_requireValidCollateralAsset`
 `gsCut := ⌊amount·E/(s+E)⌋` with `E = _gsExposure(asset)` is credited to
 `(GLOBAL_SENIOR, false)` and the rest to `(asset, false)` (each via `_creditYield`:
 snapshot, tithe `onYield`, bump, `RevenueAdded`, rate assert).
+**R40 review F1 (2026-10-13):** `_creditYield` reverts `NoTrancheHolders` when
+the receiving tranche has no shares (`vault_token_supply == 0`) and a non-zero
+amount. Yield there has no owner, and the next mint or tranche move would take
+it whole (orphan stake: a 10 CDT move came out worth 1,010 CDT in the review
+PoC). The RevenueDistributor's try/catch parks the CDT in
+`heldTransmuter{Junior,Senior}For`; `flushHeld` retries once the tranche has
+holders.
 
 #### 2.1.11b `globalSeniorExposure(bytes32 asset) → uint256` (view, 2026-09-27)
 
@@ -1648,7 +1657,9 @@ goes through vacuously (T-9). Foundry handler observes the witness.
 
 For first depositor in `(asset, j)` (no share exists):
 ```
-ts.vault_token_supply == 0   ⇒   newShares = amount
+ts.vault_token_supply == 0   ⇒   undistributedFees += ts.total_staked;  // R40 review F1:
+                                 ts.total_staked := 0;                   // ownerless residue
+                                 newShares = amount
 ```
 
 Otherwise (proportional mint at rho = (T + D)/S, rounds down):
@@ -1663,8 +1674,12 @@ shares": a full senior wipe let old holders claim half of the next deposit;
 planted shares took 998 of 1,000). Now `S > 0 ∧ (T + D)·1e9 < S` reverts
 `TrancheWiped` — T + D == 0 and dust prices below 1e-9 per share alike (a
 dust price explodes `amount × S / den` until exits overflow on `vt × T`).
-The tranche reopens when its holders exit (S → 0, exits pay 0) or revenue
-lifts the price. A non-zero amount that would mint 0 shares reverts
+The tranche reopens when EVERY holder exits (S → 0, exits pay 0), or when
+revenue lifts the price — only where revenue can reach it: not an explicit
+senior tranche the global senior is exposed to (the s:E split sends it all to
+G while s == 0), not the global senior itself (E == 0 while G == 0), and the
+vaults never exit zero-value shares on their own (R40 review F2; a reset path
+is an open owner decision). A non-zero amount that would mint 0 shares reverts
 `ZeroSharesMinted` (it would otherwise vanish into T — the inflation shape).
 Populated-tranche math (T > 0 above the floor, S > 0) is unchanged.
 
