@@ -13,8 +13,12 @@ import {IPointsAwardable, PointsSystem} from "../PointsSystem.sol";
 /// @dev Minimal read/write seam to the FROZEN `contracts/Transmuter.sol`. The
 ///      wrapper IS the depositing tranche user (HP-49 / S6): it enters/exits a
 ///      tranche on its OWN behalf (`recipient == effectiveUser == address(this)`)
-///      and reshuffles its own junior/senior allocation via `requestTrancheUpdate`
-///      (Transmuter.sol:3112 gates `msg.sender == user`). `WithdrawAs` mirrors
+///      and reshuffles its own junior/senior allocation with a delayed tranche
+///      move: `requestTrancheUpdate` files a `TrancheMove` intent for the vault
+///      (`msg.sender`), and only the vault can apply it with `executeSwitch`
+///      after `switching_period` (R40 fix, owner ruling 2026-10-13). The move is
+///      by value: the Transmuter burns the source shares at the source price and
+///      mints that value into the target. `WithdrawAs` mirrors
 ///      `Transmuter.WithdrawAs` (PROPORTIONAL, CDT, PAIRED) by ABI position.
 ///      Selector-gated against the real Transmuter ABI
 ///      (scripts/selector-conformance.json).
@@ -45,14 +49,16 @@ interface ITransmuterTranche {
     ) external;
 
     function requestTrancheUpdate(
-        address user,
-        bytes32[] calldata addAssets,
-        bool[] calldata addJunior,
-        uint256[] calldata addAmounts,
-        bytes32[] calldata removeAssets,
-        bool[] calldata removeJunior,
-        uint256[] calldata removeAmounts
-    ) external;
+        bytes32 fromAsset,
+        bool fromJunior,
+        bytes32 toAsset,
+        bool toJunior,
+        uint256 vt
+    ) external returns (uint256 id);
+
+    function executeSwitch(uint256 id) external;
+
+    function cancelSwitch(uint256 id) external;
 
     function userTranches(address user, bytes32 asset, bool junior) external view returns (uint256);
 
@@ -79,7 +85,7 @@ interface IPointsDepositor {
 ///         of the wrapped-family consolidation, doc §6 RULED 2026-08-23):
 ///         users deposit CDT into an ERC-4626 vault; the CURATOR manages the
 ///         vault's junior/senior tranche allocation on their behalf
-///         (`requestTrancheUpdate`), replacing the native `transmuterManagerFee`
+///         (delayed `requestTrancheUpdate` moves), replacing the native `transmuterManagerFee`
 ///         that was DECLARED-BUT-DEAD and DELETED in Stage 1 (doc §3 row 4 /
 ///         §4 P4). GENERALIZES `LqBidderVault` — "the wrapper IS the depositing
 ///         tranche user" — but adds the L1-3+G alignment stack (curator role,
@@ -117,8 +123,9 @@ interface IPointsDepositor {
 ///         ── CURATOR MANAGEMENT LEVER ──
 ///         Deposits enter SENIOR by default (post-onboarding senior is freely
 ///         exitable — the instant-liquidity leg). The curator reshuffles
-///         senior↔junior via `moveToJunior`/`moveToSenior` (net-zero
-///         `requestTrancheUpdate`, no realization) to chase junior yield, and
+///         senior↔junior via `moveToJunior`/`moveToSenior` (a delayed,
+///         value-neutral tranche move: request, wait `switching_period`, then
+///         `executeMove`) to chase junior yield, and
 ///         elects the vault's continuous sacrifice ratio r via `setVaultSacrifice`
 ///         (a Class.Lender election on the vault-as-depositor — distinct from the
 ///         curator's OWN Class.RiskManager fee-sacrifice toggle the base reads).
@@ -196,7 +203,9 @@ contract TrancheVault is AlignedVaultBase {
     event Deposited(address indexed receiver, uint256 assets, uint256 shares);
     event TrancheEntered(bool indexed junior, uint256 amount);
     event TrancheExited(bool indexed junior, uint256 vt, uint256 cdtOut);
-    event TrancheReshuffled(bool indexed toJunior, uint256 vt);
+    event TrancheMoveRequested(uint256 indexed id, bool indexed toJunior, uint256 vt);
+    event TrancheMoveExecuted(uint256 indexed id);
+    event TrancheMoveCancelled(uint256 indexed id);
     event VaultSacrificeSet(uint256 ratioWad);
     event AppreciationSettled(uint256 gain, uint256 curatorLeg);
     event LenderPointsClaimed(uint256 indexed epoch, uint256 amount);
@@ -389,31 +398,47 @@ contract TrancheVault is AlignedVaultBase {
     // Curator management (junior/senior allocation + sacrifice-r)
     // =================================================================
 
-    /// @notice Reshuffle `vt` vault-tokens from SENIOR to JUNIOR of the managed
-    ///         tranche (chase junior yield). Net-zero `requestTrancheUpdate` — no
-    ///         realization, no principal moved, TVL-neutral. Curator-only.
-    function moveToJunior(uint256 vt) external onlyCurator nonReentrant {
-        _reshuffle(true, vt);
+    /// @notice Request a move of `vt` vault-tokens from SENIOR to JUNIOR of the
+    ///         managed tranche (chase junior yield). Files a Transmuter
+    ///         `TrancheMove` intent; nothing moves until `executeMove` after
+    ///         `switching_period` (R40 fix — no instant tranche move exists).
+    ///         Curator-only. Returns the Transmuter intent id.
+    function moveToJunior(uint256 vt) external onlyCurator nonReentrant returns (uint256 id) {
+        id = _requestMove(true, vt);
     }
 
-    /// @notice Reshuffle `vt` vault-tokens from JUNIOR back to SENIOR (restore
-    ///         instant-liquidity headroom). Net-zero. Curator-only.
-    function moveToSenior(uint256 vt) external onlyCurator nonReentrant {
-        _reshuffle(false, vt);
+    /// @notice Request a move of `vt` vault-tokens from JUNIOR back to SENIOR
+    ///         (restore instant-liquidity headroom). Delayed like
+    ///         `moveToJunior`. Curator-only.
+    function moveToSenior(uint256 vt) external onlyCurator nonReentrant returns (uint256 id) {
+        id = _requestMove(false, vt);
     }
 
-    /// @dev Net-zero reshuffle: remove `vt` from `!toJunior`, add `vt` to
-    ///      `toJunior`. The Transmuter reverts the REMOVE side on any
-    ///      outstanding sacrifice tithe debt (`d > 0`) — the curator must
-    ///      settle it (exit + re-enter) first; rare, documented constraint.
-    function _reshuffle(bool toJunior, uint256 vt) internal {
-        if (vt == 0) return;
+    /// @notice Apply a requested move once its wait has elapsed. The Transmuter
+    ///         burns the source shares at the source price and mints that value
+    ///         into the target, so TVL is unchanged (up to mint rounding).
+    ///         Only the vault owns the intent, so only the curator drives it.
+    function executeMove(uint256 id) external onlyCurator nonReentrant {
+        transmuter.executeSwitch(id);
+        emit TrancheMoveExecuted(id);
+        _checkBacking();
+    }
+
+    /// @notice Cancel a pending move. Curator-only.
+    function cancelMove(uint256 id) external onlyCurator nonReentrant {
+        transmuter.cancelSwitch(id);
+        emit TrancheMoveCancelled(id);
+    }
+
+    /// @dev File a move of `vt` shares from `!toJunior` to `toJunior`. Value-
+    ///      based on execution, so a sacrifice tithe debt on the source is
+    ///      settled like an exit (no `d > 0` revert any more).
+    function _requestMove(bool toJunior, uint256 vt) internal returns (uint256 id) {
+        if (vt == 0) return 0;
         uint256 have = transmuter.userTranches(address(this), trancheAsset, !toJunior);
         if (vt > have) revert InsufficientTrancheShares(!toJunior, vt, have);
-        (bytes32[] memory addA, bool[] memory addJ, uint256[] memory addV) = _single(toJunior, vt);
-        (bytes32[] memory remA, bool[] memory remJ, uint256[] memory remV) = _single(!toJunior, vt);
-        transmuter.requestTrancheUpdate(address(this), addA, addJ, addV, remA, remJ, remV);
-        emit TrancheReshuffled(toJunior, vt);
+        id = transmuter.requestTrancheUpdate(trancheAsset, !toJunior, trancheAsset, toJunior, vt);
+        emit TrancheMoveRequested(id, toJunior, vt);
     }
 
     /// @notice Elect the vault-as-depositor's continuous sacrifice ratio r (WAD)

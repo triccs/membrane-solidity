@@ -1633,3 +1633,31 @@ Memo: `docs/GLOBAL-SENIOR-TRANCHE-DESIGN.md`. CAPITAL_LOSS_SURFACE §GS.
   — do flag any new wiring of a non-18-dec paired asset into CuratorVault / DeploymentVault /
   RedemptionEngine / CuratorRegistry.
 
+
+## Transmuter tranche moves (R40 fix; owner rulings 2026-10-13)
+
+- **A tranche move is delayed and by value — the Quint `RequestTrancheUpdate` is NOT the
+  reference.** `requestTrancheUpdate(from…, to…, vt)` only files a `TrancheMove` switching
+  intent; it applies at `executeSwitch` after `switching_period` (>= 7 days, the junior exit's
+  delay), in EITHER direction and across asset slots, and only the intent owner executes it.
+  The move burns the source shares at the exit price and mints that value at the target
+  price. Owner rulings 2026-10-13: (1) any tranche or slot move waits exactly the unstaking
+  period; (2) safety over liveness. The spec action (instant, by count, no `total_staked`,
+  multi-leg) IS board defect R40 ("zombie senior shares"). Rust `new-age-cdp` has no tranche
+  move. Don't flag "diverges from Quint RequestTrancheUpdate", "senior→junior move delayed
+  although a senior exit is instant", "move execution is owner-only although ExecuteSwitch is
+  permissionless in Quint", or "one leg per intent". Source: SPEC_MAP row
+  TRP.port.tranche_move_by_value; `specs/verbose/02-tranche-disco-revenue.md` §2.1.14.
+- **A wiped tranche refuses every mint.** `S > 0 ∧ (T + D)·1e9 < S` (T + D == 0, or a price
+  below 1e-9 per share) reverts `TrancheWiped` in `_creditTranche` — deposits, untranched
+  global-senior deposits and move targets alike — until the holders exit (S → 0) or revenue
+  lifts the price. A non-zero amount that would mint 0 shares reverts `ZeroSharesMinted`.
+  Liveness cost accepted by ruling (2): a fully wiped senior tranche blocks new senior
+  deposits (and TrancheVault deposits) for that asset until reopened; a 1-wei `addRevenue`
+  below the floor does NOT reopen it. Don't flag the revert as a DoS.
+- **DO flag (still OPEN, pre-existing, not closed by R40):** rolling intents are a free option
+  — a holder who keeps staggered `TrancheMove` (or `JuniorExit`, R25) intents always has one
+  executable, so the notice binds only shares not covered by an open window. Exit +
+  re-enter remains an instant "move" for a senior source (senior exit is instant by
+  design). Residual first-depositor rounding (< one share's value per deposit, needs a
+  near-sole holder of a tiny supply plus a donation) is bounded but not removed.

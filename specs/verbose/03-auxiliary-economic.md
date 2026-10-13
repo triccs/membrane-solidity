@@ -1577,12 +1577,14 @@ of an exit in the paired leg, landing as an untracked balance (donation-inert;
 a future composition-redeem forwards it — the LqBidderVault `redeemAsComposition`
 shape is the extractable candidate flagged for a later stage, NOT built here).
 
-**Curator management lever.** `moveToJunior(vt)` / `moveToSenior(vt)` reshuffle
-between the two sides via a net-zero `requestTrancheUpdate(vault, add, remove)`
-(auth `msg.sender == user == vault`, Transmuter.sol:3112) — no realization, no
-principal moved, TVL-neutral. The Transmuter reverts the REMOVE side on any
-outstanding sacrifice tithe debt (`d > 0`); the curator settles it (exit +
-re-enter) first — a rare, documented constraint. `setVaultSacrifice(r)` elects
+**Curator management lever.** `moveToJunior(vt)` / `moveToSenior(vt)` file a
+delayed tranche move: `requestTrancheUpdate(trancheAsset, from, trancheAsset,
+to, vt)` records a Transmuter `TrancheMove` intent owned by the vault (R40 fix,
+owner rulings 2026-10-13 — no instant move exists). After `switching_period`
+the curator calls `executeMove(id)` (or `cancelMove(id)`); the Transmuter burns
+the source shares at the source price and mints that value at the target
+price — TVL-neutral up to mint rounding, a sacrificer tithe debt settled like
+an exit. The vault owns the intent, so only the vault (its curator) can apply it. `setVaultSacrifice(r)` elects
 the vault-as-depositor's continuous Class.Lender ratio via
 `PointsSystem.setSacrifice` (the tithe knob `SacrificeLedger._liveRatio` reads):
 the vault gives up r× of its tranche yield (it stays in the pool, boosting
