@@ -40,6 +40,8 @@ contract MoveCollateral is ICollateral {
 ///               including T == 0), and a deposit never raises other
 ///               holders' claims by more than dust;
 ///           I3  a move applies only at or after request + switching_period.
+///           pot pooled orphan revenue (review F1/F1b) leaves the swap-fee pot
+///               only into tranches that have holders, conserved to the wei.
 contract TrancheMoveHandler is Test {
     Transmuter internal tr;
     MembraneToken internal cdt;
@@ -64,12 +66,14 @@ contract TrancheMoveHandler is Test {
     bool public gI1;
     bool public gI2;
     bool public gI3;
+    bool public gPot;
     string public why;
     uint256 public movesApplied;
     uint256 public wipes;
     uint256 public mintsRefusedWiped;
     uint256 public depositsChecked;
     uint256 public revenuePooledEmpty;
+    uint256 public potDistributions;
 
     constructor(Transmuter tr_, MembraneToken cdt_, address cdp_, address revdist_, uint64 period_) {
         tr = tr_;
@@ -123,6 +127,7 @@ contract TrancheMoveHandler is Test {
         if (which == 1) gI1 = true;
         if (which == 2) gI2 = true;
         if (which == 3) gI3 = true;
+        if (which == 4) gPot = true;
         why = reason;
     }
 
@@ -293,6 +298,49 @@ contract TrancheMoveHandler is Test {
         vm.stopPrank();
     }
 
+    /// @dev Permissionless `distributeSwapFees` over every tranche (full
+    ///      coverage), in a rotated order so any tranche can be the
+    ///      remainder-taker. Attacker direction: pot value lands on a
+    ///      share-less tranche (orphan stake again), is created or destroyed,
+    ///      or a holder's claim FALLS.
+    function distributePot(uint256 rotSeed) external {
+        uint256 pot = tr.undistributedFees();
+        if (pot == 0) return;
+        uint256 r = rotSeed % 4;
+        bytes32[] memory a = new bytes32[](4);
+        bool[] memory j = new bool[](4);
+        uint256 sumTBefore;
+        bool[4] memory shareless;
+        for (uint256 i = 0; i < 4; i++) {
+            uint256 k = (r + i) % 4;
+            a[i] = assets[k];
+            j[i] = juniors[k];
+            (uint256 s, uint256 t) = tr.trancheStates(assets[k], juniors[k]);
+            sumTBefore += t;
+            shareless[k] = s == 0;
+        }
+        uint256[12] memory pre = _snapshot();
+        try tr.distributeSwapFees(a, j) {
+            potDistributions++;
+        } catch {
+            _flag(4, "pot: distributeSwapFees reverted on a full-coverage list");
+            return;
+        }
+        uint256 sumTAfter;
+        for (uint256 k = 0; k < 4; k++) {
+            (uint256 s, uint256 t) = tr.trancheStates(assets[k], juniors[k]);
+            sumTAfter += t;
+            if (shareless[k] && t != 0) _flag(4, "pot: a share-less tranche took pool value");
+            if (s == 0 && t != 0) _flag(4, "pot: orphan stake after distribution");
+        }
+        uint256 handed = pot - tr.undistributedFees();
+        if (sumTAfter != sumTBefore + handed) _flag(4, "pot: value created or destroyed");
+        uint256[12] memory post = _snapshot();
+        for (uint256 i = 0; i < 12; i++) {
+            if (post[i] < pre[i]) _flag(4, "pot: a holder's claim fell");
+        }
+    }
+
     /// @dev Partial OR full loss. `fracBps >= 10_000` wipes the tranche.
     function loss(uint256 kSeed, uint256 fracBps) external {
         uint256 k = kSeed % 4;
@@ -380,6 +428,12 @@ contract TrancheMoveInvariants is Test {
         vm.stopPrank();
 
         targetContract(address(h));
+    }
+
+    /// forge-config: default.invariant.runs = 512
+    /// forge-config: default.invariant.depth = 64
+    function invariant_potGoesOnlyToHolders() public view {
+        assertFalse(h.gPot(), h.why());
     }
 
     /// forge-config: default.invariant.runs = 512
