@@ -431,6 +431,76 @@ contract CarryStage5CompositionInvariantTest is Test {
         assertEq(coordinator.allocationLedger().lotCount(), 0);
     }
 
+    function test_LiveDueGuardFailureCanRetrySameSettlementAndConsumptionIdentity() public {
+        vm.warp(START);
+        (CarryStage5CompositionCoordinator coordinator,) = _deploy(6);
+        _seedTwoUsers(coordinator, 1, 1);
+        vm.warp(START + 1);
+        (uint256 journalId, uint256 allocationId) =
+            _recordLiability(coordinator, keccak256("retry-after-live-due-failure"), 5);
+        bytes32 settlement = keccak256("retry-after-live-due-credit");
+        bytes32 consumption = keccak256("retry-after-live-due-consumption");
+        coordinator.recordCredit(settlement, 5);
+        // Test-only fault injection cancels one unit from the journal without
+        // changing the allocator. The global live-due guard then blocks a
+        // five-unit settlement before either credit or funding source is used.
+        coordinator.reduceLiveDueForGuardTest(keccak256("retry-live-due-cancellation"), 1);
+
+        vm.expectRevert(abi.encodeWithSelector(CarryStage5CompositionCoordinator.FundingExceedsLiveDue.selector, 5, 4));
+        coordinator.settle(journalId, settlement, consumption, 5);
+
+        CuratorYieldLiabilityLedger liability = coordinator.liabilityLedger();
+        PairedRevenueCreditLedger credit = coordinator.creditLedger();
+        LenderYieldAllocationLedger allocation = coordinator.allocationLedger();
+        (, uint256 outstandingAfterFailure) = credit.creditOf(address(coordinator), settlement);
+        assertEq(outstandingAfterFailure, 5);
+        assertEq(credit.totalConsumedNative(), 0);
+        assertEq(credit.consumptionFacts(consumption), bytes32(0));
+        assertFalse(liability.fundingSourceUsed(consumption));
+        assertEq(liability.lenderYieldDue(), 4);
+        assertEq(liability.cancellationCount(), 1);
+        assertEq(liability.fundingCount(), 0);
+        ILenderYieldAllocationLedger.Liability memory originalLiability = allocation.liability(allocationId);
+        assertEq(originalLiability.totalDue, 5);
+        assertEq(originalLiability.fundedNative, 0);
+        assertEq(allocation.fundingCount(), 0);
+        assertEq(allocation.lotCount(), 0);
+
+        // A separate recognition restores global live due. The original
+        // allocation and settlement identities remain unchanged for the retry.
+        (uint256 restorationJournalId,) = _recordLiability(coordinator, keccak256("retry-live-due-restoration"), 1);
+        assertEq(restorationJournalId, 2);
+        assertEq(liability.lenderYieldDue(), 5);
+        assertEq(liability.liabilityCount(), 2);
+        (uint256 fundingId, bool applied) = coordinator.settle(journalId, settlement, consumption, 5);
+        assertTrue(applied);
+        (, uint256 outstandingAfterRetry) = credit.creditOf(address(coordinator), settlement);
+        ILenderYieldAllocationLedger.Liability memory fundedLiability = allocation.liability(allocationId);
+        assertEq(outstandingAfterRetry, 0);
+        assertEq(credit.totalConsumedNative(), 5);
+        assertNotEq(credit.consumptionFacts(consumption), bytes32(0));
+        assertTrue(liability.fundingSourceUsed(consumption));
+        assertEq(liability.lenderYieldDue(), 0);
+        assertEq(liability.cancellationCount(), 1);
+        assertEq(liability.fundingCount(), 1);
+        assertEq(fundedLiability.fundedNative, 5);
+        assertEq(allocation.fundingCount(), 1);
+        assertEq(allocation.lotCount(), 2);
+
+        (uint256 replayFundingId, bool replayApplied) = coordinator.settle(journalId, settlement, consumption, 5);
+        assertFalse(replayApplied);
+        assertEq(replayFundingId, fundingId);
+        (, uint256 outstandingAfterReplay) = credit.creditOf(address(coordinator), settlement);
+        assertEq(outstandingAfterReplay, 0);
+        assertEq(credit.totalConsumedNative(), 5);
+        assertEq(liability.lenderYieldDue(), 0);
+        assertEq(liability.cancellationCount(), 1);
+        assertEq(liability.fundingCount(), 1);
+        assertEq(allocation.liability(allocationId).fundedNative, 5);
+        assertEq(allocation.fundingCount(), 1);
+        assertEq(allocation.lotCount(), 2);
+    }
+
     function test_FundingAboveMappedLiveLiabilityFailsBeforeCreditConsumption() public {
         vm.warp(START);
         (CarryStage5CompositionCoordinator coordinator,) = _deploy(6);
