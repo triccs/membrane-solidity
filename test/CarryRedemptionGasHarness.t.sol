@@ -1070,6 +1070,106 @@ contract CarryRedemptionKeeperHarnessTest is CarryRedemptionGasHarnessBase {
 }
 
 contract CarryRedemptionMaturationAllocationTest is CarryRedemptionGasHarnessBase {
+    /// @dev Exercise the engine's checkpoint/reindex retry, rather than only
+    ///      publishing maturity through a direct Registry call.
+    function test_Regression_MaturationBandMoveStillServicesBothVaults() public {
+        (CuratorVault first,,) =
+            _buildWithDeposit(1, false, true, 0, IMPL_ID, 40e18, bytes32("draw-mature-first"), 8 days, 0);
+        uint256 firstDepositAt = vm.getBlockTimestamp();
+        vm.warp(firstDepositAt + 5 days);
+        (CuratorVault second,,) =
+            _buildWithDeposit(1, false, true, 0, IMPL_ID, 60e18, bytes32("draw-mature-second"), TIMELOCK, 0);
+        vm.warp(firstDepositAt + 7 days);
+        uint256 bootstrapBand = registry.redemptionBucketIndexOf(address(first));
+        assertEq(registry.redemptionBucketIndexOf(address(second)), bootstrapBand, "initial bands differ");
+        assertEq(registry.redemptionBucketAum(bootstrapBand), 100e18, "initial live AUM mismatch");
+
+        vm.expectCall(
+            address(registry), abi.encodeWithSignature("checkpointVaultRate(address,uint256)", address(first), 1), 1
+        );
+        vm.expectCall(
+            address(registry), abi.encodeWithSignature("checkpointVaultRate(address,uint256)", address(second), 1), 1
+        );
+        _assertTwoVaultDraw(first, second, 40e18, 60e18, 0, bootstrapBand);
+        assertEq(registry.ordinaryRate(address(first)), 0, "older bootstrap did not expire during draw");
+        assertGt(registry.ordinaryRate(address(second)), 0, "younger bootstrap expired early");
+    }
+
+    /// @dev Equal rates must allocate using live 40/60 exposure, including
+    ///      actual payouts and exposure retirement for a partial draw.
+    function test_Regression_SameBandLiveExposureServicesTwentyThirty() public {
+        (CuratorVault first,,) =
+            _buildWithDeposit(1, false, true, 0, IMPL_ID, 40e18, bytes32("pro-rata-first"), 8 days, 0);
+        uint256 firstDepositAt = vm.getBlockTimestamp();
+        vm.warp(firstDepositAt + 4 days);
+        (CuratorVault second,,) =
+            _buildWithDeposit(1, false, true, 0, IMPL_ID, 60e18, bytes32("pro-rata-second"), TIMELOCK, 0);
+        vm.warp(firstDepositAt + 6 days);
+        (uint256 firstLive,,, uint256 firstEligible) =
+            CuratorCarryLedger(cvFactory.carryLedgerOf(address(first))).maturityStateAt(uint64(vm.getBlockTimestamp()));
+        (uint256 secondLive,,, uint256 secondEligible) =
+            CuratorCarryLedger(cvFactory.carryLedgerOf(address(second))).maturityStateAt(uint64(vm.getBlockTimestamp()));
+        assertEq(firstLive, 40e18, "first live exposure mismatch");
+        assertEq(secondLive, 60e18, "second live exposure mismatch");
+        assertEq(firstEligible, uint256(40e18) * 6 / 7, "first eligibility did not age six days");
+        assertEq(secondEligible, uint256(60e18) / 7, "second eligibility did not age one day");
+        uint256 band = registry.redemptionBucketIndexOf(address(first));
+        assertEq(registry.redemptionBucketIndexOf(address(second)), band, "initial live vault rates differ");
+        registry.checkpointVaultRate(address(first), 1);
+        registry.checkpointVaultRate(address(second), 1);
+        assertEq(registry.redemptionBucketIndexOf(address(first)), band, "first bootstrap band moved early");
+        assertEq(registry.redemptionBucketIndexOf(address(second)), band, "live vault rates differ");
+        assertEq(registry.redemptionBucketAum(band), 100e18, "initial live AUM mismatch");
+
+        _assertTwoVaultDraw(first, second, 20e18, 30e18, band, band);
+        assertEq(registry.redemptionBucketAum(band), 50e18, "remaining live AUM mismatch");
+    }
+
+    function _assertTwoVaultDraw(
+        CuratorVault first,
+        CuratorVault second,
+        uint256 firstServed,
+        uint256 secondServed,
+        uint256 firstBand,
+        uint256 secondBand
+    ) internal {
+        uint256 amount = firstServed + secondServed;
+        uint256 lenderCdtBefore = cdt.balanceOf(LENDER);
+        uint256 lenderPairedBefore = paired.balanceOf(LENDER);
+        uint256 firstPairedBefore = paired.balanceOf(address(first));
+        uint256 secondPairedBefore = paired.balanceOf(address(second));
+        uint256 firstExposureBefore = registry.redemptionExposure(address(first));
+        uint256 secondExposureBefore = registry.redemptionExposure(address(second));
+        vm.prank(LENDER);
+        cdt.approve(address(draw), amount);
+        // Pin the service bucket as well as amounts so rate reindexing is
+        // observed during service, even when the draw empties both vaults.
+        vm.expectEmit(true, false, false, true, address(engine));
+        emit RedemptionEngine.VaultServed(address(first), firstBand, firstServed, firstServed, firstServed);
+        vm.expectEmit(true, false, false, true, address(engine));
+        emit RedemptionEngine.VaultServed(address(second), secondBand, secondServed, secondServed, secondServed);
+        vm.prank(LENDER);
+        (uint256 served, uint256 unused) = draw.route(engine, LENDER, amount, 0, 2);
+
+        assertEq(served + unused, amount, "draw changed CDT conservation");
+        assertEq(served, amount, "draw deferred serviceable liquidity");
+        assertEq(unused, 0, "draw left unused CDT");
+        assertEq(lenderCdtBefore - cdt.balanceOf(LENDER), amount, "lender CDT delta mismatch");
+        assertEq(paired.balanceOf(LENDER) - lenderPairedBefore, amount, "lender payout mismatch");
+        assertEq(firstPairedBefore - paired.balanceOf(address(first)), firstServed, "first vault payout mismatch");
+        assertEq(secondPairedBefore - paired.balanceOf(address(second)), secondServed, "second vault payout mismatch");
+        assertEq(
+            registry.redemptionExposure(address(first)), firstExposureBefore - firstServed, "first exposure mismatch"
+        );
+        assertEq(
+            registry.redemptionExposure(address(second)),
+            secondExposureBefore - secondServed,
+            "second exposure mismatch"
+        );
+        assertEq(cdt.balanceOf(address(engine)), 0, "engine retained CDT");
+        assertEq(paired.balanceOf(address(engine)), 0, "engine retained paired assets");
+    }
+
     /// @dev A vault reached again after its own band move reuses exactly one
     ///      successful checkpoint and still receives ordinary service.
     function test_Regression_SameVaultBandRetryUsesOneCheckpoint() public {
