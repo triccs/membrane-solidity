@@ -400,6 +400,22 @@ either:
   classification + replacement.
 - Status: **future work**, Phase O Stream 2 + Stream 3.
 
+### CapController activation latch (PORT-ONLY)
+
+`CapController.isActivated` is a one-way state bit. Its first transition to
+`true` requires protocol age of at least 180 days, all 4,320 baseline-window
+observations, and a full baseline-window external-ratio TWAP of at least 10%;
+only that transition emits `MechanismActivated`. Once latched, a later baseline below
+10% does not deactivate the controller or stop the existing cap control law.
+Activation does not depend on `currentCap`, which is a separate ratcheting
+output. Source: `contracts/CapController.sol:16-18,61-62,76-79,158-170,223-239`.
+
+**Verification obligation.** `inv_activation_latched` in
+`specs/quint/solidity_lift/cap_controller_activation.qnt` requires activation
+only when all three gates pass, preserves activation forever, and bounds the
+activation event count to one. This PORT-ONLY Solidity surface has no Rust
+counterpart.
+
 ### INV-8 — Founder mint authority is ratio-bounded and end-frozen (PORT-ONLY).
 
 **Mathematical statement.** The founder vest path (the only

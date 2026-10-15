@@ -817,3 +817,9 @@ All seven `sorry` placeholders replaced with concrete proofs. Mathlib pin at `ma
 | Invariant ID | Quint location | Solidity source | Last synced commit | Notes |
 |---|---|---|---|---|
 | CV.port.points_followup | owner decision 2026-09-08; NON-BLOCKING | contracts/vaults/CuratorVault.sol; contracts/vaults/AlignedVaultBase.sol | `<pending-init-sync>` | Preserve one current CuratorVault external-venue pool. Its points/affiliate/sacrifice/skin/vesting/fee-buffer/loss integration is future work, fully enumerated on the canonical agent board; no duplicate VenueVault template is introduced. |
+
+## CapController activation latch (PORT-ONLY)
+
+| Invariant ID | Quint location | Solidity source | Last synced commit | Notes |
+|---|---|---|---|---|
+| CC.port.activation_latched | solidity_lift/cap_controller_activation.qnt:inv_activation_latched | contracts/CapController.sol:16-18,61-62,76-79,158-170,223-239 | `ef15d946774860e74f378b1a501abcd4c57a2dfb` | First activation requires age ≥180 days, all 4,320 baseline-window observations, and full baseline-window TWAP ≥10%; `isActivated` never clears and `MechanismActivated` emits once. The 10% threshold gates first activation only; the ratcheting `currentCap` is not an activation input. |

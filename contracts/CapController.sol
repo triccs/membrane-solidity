@@ -58,6 +58,9 @@ contract CapController is ICapController {
     /// @notice Only this address can call updateOnSwap.
     address public immutable transmuter;
 
+    /// @notice One-way latch set when age, history, and external-ratio gates first pass.
+    bool public isActivated;
+
     // =====================================================================
     // Events
     // =====================================================================
@@ -164,8 +167,7 @@ contract CapController is ICapController {
         _fastTWAP = count >= _windowSlots(FAST_WINDOW) ? _twap(FAST_WINDOW, nowTs) : 0;
         _baselineTWAP = count >= _windowSlots(BASELINE_WINDOW) ? _twap(BASELINE_WINDOW, nowTs) : 0;
         _lastUpdate = lastUpdateTimestamp;
-        _activated = block.timestamp >= deployTimestamp + MIN_PROTOCOL_AGE
-                     && count >= _windowSlots(BASELINE_WINDOW);
+        _activated = isActivated;
     }
 
     // =====================================================================
@@ -228,8 +230,13 @@ contract CapController is ICapController {
         uint256 baselineTWAP = _twap(BASELINE_WINDOW, nowTs);
         uint256 fastTWAP = _twap(FAST_WINDOW, nowTs);
 
-        // Require minimum external ratio for activation
-        if (baselineTWAP < MIN_EXTERNAL_THRESHOLD) return;
+        // The ratio threshold gates first activation only. Once activated the
+        // controller keeps evaluating its monotone ratchet even if the ratio falls.
+        if (!isActivated) {
+            if (baselineTWAP < MIN_EXTERNAL_THRESHOLD) return;
+            isActivated = true;
+            emit MechanismActivated(uint256(nowTs), baselineTWAP);
+        }
 
         uint256 cap = currentCap;
         uint256 target = (baselineTWAP * LEVEL_SPEED) / DECIMAL_FRACTIONAL;

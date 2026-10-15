@@ -2,8 +2,18 @@
 pragma solidity ^0.8.24;
 
 import {Test} from "forge-std/Test.sol";
+import {Vm} from "forge-std/Vm.sol";
 import {CapController} from "../contracts/CapController.sol";
 import {ICapController} from "../contracts/interfaces/ICapController.sol";
+
+/// @dev Isolates activation from the ratchet value without relying on storage slots.
+contract CapControllerActivationHarness is CapController {
+    constructor(address transmuter_) CapController(transmuter_) {}
+
+    function setCurrentCap(uint256 cap) external {
+        currentCap = cap;
+    }
+}
 
 /// @title CapControllerTest
 /// @notice Unit and property tests for CapController ring buffer and PD control law.
@@ -285,6 +295,153 @@ contract CapControllerTest is Test {
         cc.updateOnSwap(cdtInTx, totalSupply);
 
         assertGt(cc.currentCap(), 0, "cap must ratchet strictly above 0 after activation");
+    }
+
+    // Regression: age/history alone formerly reported activation below 10%,
+    // and the declared activation event was never emitted.
+    function test_activationLatch_BelowThreshold() public {
+        _recordHourlyRatio(1e17 - 1, 4320);
+        _assertActivated(false);
+        assertEq(cc.currentCap(), 0);
+    }
+
+    function test_activationLatch_AtThreshold() public {
+        _recordHourlyRatio(1e17, 4320);
+        _assertActivated(true);
+        assertLt(cc.currentCap(), 1e17, "activation does not wait for cap to reach 10%");
+    }
+
+    function test_activationLatch_AboveThreshold() public {
+        _recordHourlyRatio(1e17 + 1, 4320);
+        _assertActivated(true);
+    }
+
+    function test_activationLatch_SpotAboveThresholdCannotBypassBaseline() public {
+        _recordHourlyRatio(5e16, 4320);
+        _assertActivated(false);
+        _recordHourlyRatio(2e17, 1);
+        (,, uint256 baseline,,) = cc.getStateView();
+        assertLt(baseline, 1e17, "one high spot observation cannot qualify the baseline");
+        _assertActivated(false);
+        assertEq(cc.currentCap(), 0);
+    }
+
+    function test_activationLatch_SpotBelowThresholdCannotVetoBaseline() public {
+        vm.prank(transmuter);
+        cc.updateOnSwap(8e17, 1e18);
+        _recordHourlyRatio(2e17, 4319);
+        _assertActivated(false); // Full history, still one hour short of minimum age.
+        _recordHourlyRatio(5e16, 1);
+        (,, uint256 baseline,,) = cc.getStateView();
+        assertGe(baseline, 1e17, "one low spot observation preserves the qualifying baseline");
+        _assertActivated(true);
+    }
+
+    function test_activationLatch_RequiresFullHistory() public {
+        skip(180 days);
+        _recordHourlyRatio(1e18, 4319);
+        _assertActivated(false);
+        _recordHourlyRatio(1e18, 1);
+        _assertActivated(true);
+    }
+
+    function test_activationLatch_RequiresMinAge() public {
+        // Write the first observation immediately: 4320 slots span only 4319h.
+        vm.prank(transmuter);
+        cc.updateOnSwap(0, 1e18);
+        _recordHourlyRatio(1e18, 4319);
+        assertLt(block.timestamp, cc.deployTimestamp() + 180 days);
+        _assertActivated(false);
+        _recordHourlyRatio(1e18, 1);
+        assertEq(block.timestamp, cc.deployTimestamp() + 180 days);
+        _assertActivated(true);
+    }
+
+    function test_activationLatch_ThresholdCrossingEmitsExactlyOnce() public {
+        // A final 0.2 observation replaces one below-threshold interval in a 4319-interval
+        // window, bringing the baseline from just below 0.1 to above it.
+        uint256 initialRatio = 1e17 - 1;
+        _recordHourlyRatio(initialRatio, 4320);
+        _assertActivated(false);
+        vm.recordLogs();
+        _recordHourlyRatio(2e17, 1);
+        Vm.Log[] memory entries = vm.getRecordedLogs();
+        uint256 activationEvents;
+        (,, uint256 baseline,,) = cc.getStateView();
+        for (uint256 i; i < entries.length; ++i) {
+            if (
+                entries[i].emitter == address(cc)
+                    && entries[i].topics[0] == keccak256("MechanismActivated(uint256,uint256)")
+            ) {
+                ++activationEvents;
+                assertEq(uint256(entries[i].topics[1]), block.timestamp);
+                assertEq(abi.decode(entries[i].data, (uint256)), baseline);
+            }
+        }
+        assertEq(activationEvents, 1, "first qualifying update emits activation");
+        _assertActivated(true);
+
+        vm.recordLogs();
+        _recordHourlyRatio(2e17, 2);
+        entries = vm.getRecordedLogs();
+        for (uint256 i; i < entries.length; ++i) {
+            assertTrue(
+                entries[i].topics[0] != keccak256("MechanismActivated(uint256,uint256)"),
+                "activation event must not repeat"
+            );
+        }
+    }
+
+    function test_activationLatch_PersistsAndControlsBelowThreshold() public {
+        _recordHourlyRatio(1e17, 4320);
+        _assertActivated(true);
+        uint256 capBefore = cc.currentCap();
+        _recordHourlyRatio(5e16, 1);
+        (,, uint256 baseline,,) = cc.getStateView();
+        assertLt(baseline, 1e17);
+        _assertActivated(true);
+        assertGt(cc.currentCap(), capBefore, "ratio threshold gates activation only");
+        _recordHourlyRatio(0, 4320);
+        (,, baseline,,) = cc.getStateView();
+        assertEq(baseline, 0);
+        _assertActivated(true);
+    }
+
+    function test_activationLatch_IndependentOfCurrentCap() public {
+        CapControllerActivationHarness harness = new CapControllerActivationHarness(transmuter);
+        cc = harness;
+        harness.setCurrentCap(1e18);
+        _recordHourlyRatio(1e17 - 1, 4320);
+        _assertActivated(false);
+        _recordHourlyRatio(2e17, 1);
+        _assertActivated(true);
+        assertEq(cc.currentCap(), 1e18, "activation does not require cap movement");
+    }
+
+    /// @notice Class detector: history and age cannot bypass the ratio criterion.
+    /// forge-config: default.fuzz.runs = 16
+    function testFuzz_activationLatch_MatchesBaselineThreshold(uint256 ratio) public {
+        ratio = bound(ratio, 0, 1e18);
+        _recordHourlyRatio(ratio, 4320);
+        (,, uint256 baseline,,) = cc.getStateView();
+        assertEq(baseline, ratio);
+        _assertActivated(ratio >= 1e17);
+    }
+
+    function _recordHourlyRatio(uint256 ratio, uint256 observations) internal {
+        uint256 ts = block.timestamp;
+        for (uint256 i; i < observations; ++i) {
+            ts += 1 hours;
+            vm.warp(ts);
+            vm.prank(transmuter);
+            cc.updateOnSwap(1e18 - ratio, 1e18);
+        }
+    }
+
+    function _assertActivated(bool expected) internal view {
+        (,,,, bool activated) = cc.getStateView();
+        assertEq(activated, expected, "state view reports activation latch");
+        assertEq(cc.isActivated(), expected, "stored activation latch");
     }
 
     // =====================================================================
