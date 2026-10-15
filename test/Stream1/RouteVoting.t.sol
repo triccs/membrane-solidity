@@ -152,6 +152,41 @@ contract RouteVotingTest is Test {
         assertLe(disco.activeRouteCountFor(ASSET), 5);
     }
 
+    // Board R43 characterization: the registry accepts index 256, but the
+    // active-set ranking narrows its winning index to uint8 (therefore zero).
+    function test_R43_WinningRoute256TruncatesToRouteZero() public {
+        for (uint256 i = 0; i < 257; i++) {
+            V3PoolSelector.Route memory route = _hop(1);
+            route.pools[0] = address(uint160(i + 1));
+            assertEq(disco.proposeRoute(ASSET, route), i);
+        }
+        assertEq(disco.routeCountFor(ASSET), 257);
+
+        // Boundary control: the same ranking path preserves index 255.
+        _fundStakeVote(ALICE, 1000e18, 255, 1000e18);
+        disco.recomputeActiveRoutes(ASSET);
+        assertEq(disco.activeRouteIndexAt(ASSET, 0), 255, "index 255 is selected without truncation");
+        vm.startPrank(ALICE);
+        disco.unvoteRoute(ASSET, 255, 1000e18);
+        disco.voteRoute(ASSET, 256, 1000e18);
+        vm.stopPrank();
+        for (uint256 i = 0; i < 256; i++) {
+            assertEq(disco.totalVotesByRoute(ASSET, i), 0, "only route 256 has votes");
+        }
+        assertEq(disco.totalVotesByRoute(ASSET, 256), 1000e18);
+
+        disco.recomputeActiveRoutes(ASSET);
+        assertEq(disco.activeRouteCountFor(ASSET), 5);
+        uint256 selected = disco.activeRouteIndexAt(ASSET, 0);
+        assertEq(selected, 0, "R43: winning index 256 wraps to zero");
+        V3PoolSelector.Route memory active = disco.routeAt(ASSET, selected);
+        V3PoolSelector.Route memory voted = disco.routeAt(ASSET, 256);
+        assertEq(active.pools[0], address(1), "active identity is route zero");
+        assertEq(voted.pools[0], address(257), "voted identity is route 256");
+        assertTrue(active.pools[0] != voted.pools[0]);
+        assertEq(disco.totalVotesByRoute(ASSET, selected), 0, "selected route has no votes");
+    }
+
     // REGRESSION (Phase O.1.C): if the Oracle reverts on
     // `setRouteOracle`, voting still succeeds, but we now MUST emit
     // `OracleRouteSyncFailed` and set `oracleSyncDiverged[asset] = true`.
