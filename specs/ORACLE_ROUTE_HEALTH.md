@@ -430,3 +430,26 @@ function resolveQuoteWindow(bytes32 asset) external;   // permissionless; after 
 - **one window per asset**; a 2nd new quote waits.
 - VETO **early-resolution** allowed; ADD/SWITCH only at deadline.
 - ADD/SWITCH threshold **33% of quorumBase**; VETO **10%**.
+
+## §15 Route-index identity across the byte boundary
+
+Route proposal indices are identities into the append-only `routes[asset]`
+array. The active set must preserve those identities at their full `uint256`
+width: narrowing a winning index to `uint8` aliases proposals 256, 512, … to
+earlier routes and can select an unvoted route. `LtvDisco` stores and recomputes
+the five active indices as `uint256`; the active count remains `uint8` because
+it is bounded by five. Poke and the public active-index getter carry the full
+index through to route lookup (`LtvDisco.sol:2173,2529-2583,2808-2819`). This
+is an identity-preservation constraint; it does not change vote weights,
+ranking, tie behavior, or route admission policy.
+
+**Defensive verification provenance (R43):** instance regression
+`test_R43_WinningRoute256PreservesIdentity`; class detector
+`test_R43_RouteIdentityAcrossByteBoundary`. The class detector creates 258
+public proposals, exercises six candidate winners including simultaneous
+ranked routes 253–257, and checks the exact Oracle recompute/poke payloads.
+It is wired into the standard Foundry suite in
+`test/Stream1/RouteVoting.t.sol`. Negative control against the old narrowing
+failed with `winning identity changed: 0 != 256`; the restored implementation
+passed. Focused suite evidence is recorded for the branch as 14/14 RouteVoting
+and 74/75 Stream1, with the single existing fork test skipped.

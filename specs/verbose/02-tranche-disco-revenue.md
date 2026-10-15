@@ -432,7 +432,8 @@ FEE_CHANGE_WINDOW_S                 =  2 days
 | `mapping(bytes32 => V3PoolSelector.Route[]) routes`                          | All proposed routes per asset (append-only) |
 | `mapping(bytes32 => mapping(uint256 => mapping(address => uint256))) votes` | `votes[asset][routeIdx][voter] := weight` allocated by voter |
 | `mapping(bytes32 => mapping(uint256 => uint256)) totalVotesByRoute`          | Aggregate votes per (asset, routeIdx) |
-| `mapping(bytes32 => uint256[5]) activeRouteIndices`                          | Top-5 route indices by vote weight; recomputed on every vote |
+| `mapping(bytes32 => uint256[5]) _activeRouteIndices`                        | Top-5 route identities by vote weight; each retains the full `uint256` proposal index, recomputed on every vote (`LtvDisco.sol:2173,2529-2585`) |
+| `mapping(bytes32 => uint8) _activeRouteCount`                               | Number of populated active slots (bounded by five); this count is narrow, route identities are not (`LtvDisco.sol:2174,2585,2805-2815`) |
 | `mapping(bytes32 => uint8) _decimalsCache`                                   | Per-asset cached `decimals()` for `DecimalNormalizer` |
 | `address public v3Factory`                                                   | Uniswap V3 factory address (set via `setStream1V3Factory`). Also arms the R4 atomic-oracle-push gate: production bootstrap iff `v3Factory != 0 ∧ oracleContract != 0`. |
 | `address[] public quoteTokens`                                               | USDC/USDT/WETH candidate set for route enumeration |
@@ -1200,23 +1201,30 @@ Mirrors `quint/solidity_lift/onboarding_oracle_voting.qnt`. Spec ref:
 `specs/AUTONOMOUS_COLLATERAL.md §7`.
 
 - **`proposeRoute(bytes32 asset, V3PoolSelector.Route route) nonReentrant`**
-  (`:L2208`). Permissionless. Validates `route.length ∈ {1, 2}` (2-hop
+  (`LtvDisco.sol:2377`). Permissionless. Validates `route.length ∈ {1, 2}` (2-hop
   max). Appends to `routes[asset]`. No automatic vote — the proposer
   must vote separately.
 - **`voteRoute(bytes32 asset, uint256 routeIdx, uint256 weight) nonReentrant`**
-  (`:L2226`). Caller's Disco stake **in the asset's slot only** must
+  (`LtvDisco.sol:2407`). Caller's Disco stake **in the asset's slot only** must
   cover `(votes[asset][routeIdx][msg.sender] + weight) ≤ stake`. Reverts
   `InsufficientDiscoStakeForVote` otherwise. Updates
-  `votes / totalVotesByRoute / activeRouteIndices` and pushes the new
-  top-5 to `Oracle.setRouteOracle` via `try/catch` (see §10 — pending
-  hardening to emit `OracleRouteSyncFailed` event).
+  `votes / totalVotesByRoute / _activeRouteIndices` and pushes the new
+  top-5 to `Oracle.setRouteOracle` via `try/catch`; a failed push emits
+  `OracleRouteSyncFailed` and sets `oracleSyncDiverged`, while a later
+  successful push emits `OracleRouteSyncRecovered` and clears the flag
+  (`LtvDisco.sol:2762-2786`). Permissionless `pokeOracleSync` retries the
+  current active set (`:2797-2812`).
 - **`unvoteRoute(bytes32 asset, uint256 routeIdx, uint256 weight) nonReentrant`**
-  (`:L2246`). Inverse of `voteRoute`. Triggers `_recomputeActiveSet`.
-- **`_recomputeActiveSet(bytes32 asset) internal`** (`:L2290`).
+  (`LtvDisco.sol:2427`). Inverse of `voteRoute`. Triggers `_recomputeActiveSet`.
+- **`_recomputeActiveSet(bytes32 asset) internal`** (`LtvDisco.sol:2514`).
   Partial-sort the top-5 routes by `totalVotesByRoute` and write to
-  `activeRouteIndices[asset]`. Idempotent.
+  `_activeRouteIndices[asset]` using full-width `uint256` route indices;
+  `_activeRouteCount[asset]` remains `uint8` and is bounded by five. Idempotent.
+- **`activeRouteIndexAt(bytes32 asset, uint8 slot) external view → uint256`**
+  (`LtvDisco.sol:2818-2819`). Returns the full proposal identity in an active
+  slot; callers must not narrow it before indexing `routes[asset]`.
 - **`projectedStartingLtv(bytes32 asset) public view → uint256`**
-  (`LtvDisco.sol:2569`). **Phase O.1.A — landed.** Peer-ranked
+  (`LtvDisco.sol:2945`). **Phase O.1.A — landed.** Peer-ranked
   algorithm; replaces the prior `MAX_STARTING_LTV`-pinned placeholder.
   Steps:
   1. Score the candidate: `myScore = _scoreAsset(asset)`.
@@ -2797,6 +2805,7 @@ Flat list — `ID | statement | affected | difficulty`.
 | VO-55 | [PORT-ONLY] A redemption-capable vault's AUM credit and paired draw fail closed on a zero, code-less, noncanonical, under-bonded, or under-bridged escrow; the bridge floor is the native-unit ceiling of exact fourteen-day carry at `declaredRate` | `creditAum`, `_requireListedVault`, `enforceCoverage` | hard |
 | VO-56 | [PORT-ONLY] Fee-free recall conversion above live draw exposure is callable only by a listed vault recognized by the Registry's live canonical primary CuratorVault factory; listed extra-factory callers cannot move paired assets, CDT, or utilization state | `convertRecallForVault` | hard |
 | VO-57 | [PORT-ONLY] Dormant paid lender-yield ownership conserves every upstream-supplied native amount exactly between indexed and permanently unallocated split values; entrants receive only post-entry allocation, every share mutation retains prior ownership, wipe/reentry cannot erase it, and no production path can allocate, consume, or transfer payment before explicit Transmuter activation | `SacrificeLedger.recordPaidLenderYield`, `consumePaidLenderYield`, `_setVt`, `paidLenderYieldConservation` | hard |
+| VO-58 | Route identity remains full-width from ranking through active storage, `pokeOracleSync`, and `activeRouteIndexAt`; populated active-slot count remains ≤ 5 | `_recomputeActiveSet`, `pokeOracleSync`, `activeRouteIndexAt`; instance regression `test_R43_WinningRoute256PreservesIdentity`, class detector `test_R43_RouteIdentityAcrossByteBoundary` (standard `forge test` suite) | medium |
 
 **Difficulty key:** trivial = `assert` once on the line; easy = single-function reasoning; medium = invariant across loop iterations or multiple sites; hard = stateful, cross-contract, or requires ghost variables.
 

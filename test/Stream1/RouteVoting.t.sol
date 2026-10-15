@@ -152,9 +152,8 @@ contract RouteVotingTest is Test {
         assertLe(disco.activeRouteCountFor(ASSET), 5);
     }
 
-    // Board R43 characterization: the registry accepts index 256, but the
-    // active-set ranking narrows its winning index to uint8 (therefore zero).
-    function test_R43_WinningRoute256TruncatesToRouteZero() public {
+    // Board R43 regression: the winning proposal retains its full registry identity.
+    function test_R43_WinningRoute256PreservesIdentity() public {
         for (uint256 i = 0; i < 257; i++) {
             V3PoolSelector.Route memory route = _hop(1);
             route.pools[0] = address(uint160(i + 1));
@@ -178,13 +177,82 @@ contract RouteVotingTest is Test {
         disco.recomputeActiveRoutes(ASSET);
         assertEq(disco.activeRouteCountFor(ASSET), 5);
         uint256 selected = disco.activeRouteIndexAt(ASSET, 0);
-        assertEq(selected, 0, "R43: winning index 256 wraps to zero");
+        assertEq(selected, 256, "R43: winning index must not wrap to zero");
         V3PoolSelector.Route memory active = disco.routeAt(ASSET, selected);
         V3PoolSelector.Route memory voted = disco.routeAt(ASSET, 256);
-        assertEq(active.pools[0], address(1), "active identity is route zero");
+        assertEq(active.pools[0], address(257), "active identity is route 256");
         assertEq(voted.pools[0], address(257), "voted identity is route 256");
-        assertTrue(active.pools[0] != voted.pools[0]);
-        assertEq(disco.totalVotesByRoute(ASSET, selected), 0, "selected route has no votes");
+        assertEq(keccak256(abi.encode(active)), keccak256(abi.encode(voted)));
+        assertTrue(active.pools[0] != disco.routeAt(ASSET, 0).pools[0]);
+        assertEq(disco.totalVotesByRoute(ASSET, selected), 1000e18, "selected route owns the winning votes");
+    }
+
+    // Class detector: public proposal/vote paths must preserve identities on
+    // both sides of the byte boundary, including every top-5 slot and retry.
+    function test_R43_RouteIdentityAcrossByteBoundary() public {
+        for (uint256 i = 0; i < 258; i++) {
+            V3PoolSelector.Route memory route = _hop(1);
+            route.pools[0] = address(uint160(i + 1));
+            assertEq(disco.proposeRoute(ASSET, route), i);
+        }
+        uint256[6] memory candidates = [uint256(0), 1, 254, 255, 256, 257];
+        _fundStakeVote(ALICE, 1000e18, 0, 0);
+        for (uint256 sample = 0; sample < candidates.length; sample++) {
+            uint256 winner = candidates[sample];
+            vm.prank(ALICE);
+            disco.voteRoute(ASSET, winner, 1000e18);
+            assertEq(disco.activeRouteCountFor(ASSET), 5);
+            assertEq(disco.activeRouteIndexAt(ASSET, 0), winner, "winning identity changed");
+
+            V3PoolSelector.Route[] memory expected = new V3PoolSelector.Route[](5);
+            for (uint8 slot = 0; slot < 5; slot++) {
+                // Zero-vote ties retain ascending registry order after the winner.
+                uint256 idx = slot == 0 ? winner : uint256(slot - 1);
+                if (slot > 0 && idx >= winner) idx++;
+                assertEq(disco.activeRouteIndexAt(ASSET, slot), idx, "top-5 identity changed");
+                expected[slot] = _hop(1);
+                expected[slot].pools[0] = address(uint160(idx + 1));
+                assertEq(
+                    keccak256(abi.encode(disco.routeAt(ASSET, idx))),
+                    keccak256(abi.encode(expected[slot])),
+                    "selected route contents changed"
+                );
+            }
+            bytes memory pushed = abi.encodeCall(
+                Oracle.setRouteOracle, (ASSET, expected, disco.ROUTE_TWAP_SECS())
+            );
+            vm.expectCall(address(oracle), pushed);
+            disco.recomputeActiveRoutes(ASSET);
+            vm.expectCall(address(oracle), pushed);
+            disco.pokeOracleSync(ASSET);
+            assertFalse(disco.oracleSyncDiverged(ASSET));
+            vm.prank(ALICE);
+            disco.unvoteRoute(ASSET, winner, 1000e18);
+        }
+
+        // A mixed ranked set places byte-boundary identities in later slots,
+        // so preserving only the winner cannot satisfy this class detector.
+        vm.startPrank(ALICE);
+        for (uint256 slot = 0; slot < 5; slot++) {
+            disco.voteRoute(ASSET, 253 + slot, (5 - slot) * 10e18);
+        }
+        vm.stopPrank();
+        assertEq(disco.activeRouteCountFor(ASSET), 5);
+        V3PoolSelector.Route[] memory ranked = new V3PoolSelector.Route[](5);
+        for (uint8 slot = 0; slot < 5; slot++) {
+            uint256 idx = 253 + uint256(slot);
+            assertEq(disco.activeRouteIndexAt(ASSET, slot), idx, "later-slot identity changed");
+            ranked[slot] = _hop(1);
+            ranked[slot].pools[0] = address(uint160(idx + 1));
+        }
+        bytes memory rankedPush = abi.encodeCall(
+            Oracle.setRouteOracle, (ASSET, ranked, disco.ROUTE_TWAP_SECS())
+        );
+        vm.expectCall(address(oracle), rankedPush);
+        disco.recomputeActiveRoutes(ASSET);
+        vm.expectCall(address(oracle), rankedPush);
+        disco.pokeOracleSync(ASSET);
+        assertFalse(disco.oracleSyncDiverged(ASSET));
     }
 
     // REGRESSION (Phase O.1.C): if the Oracle reverts on

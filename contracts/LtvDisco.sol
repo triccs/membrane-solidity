@@ -2169,7 +2169,8 @@ contract LtvDisco is
     mapping(bytes32 => mapping(uint256 => uint256)) public totalVotesByRoute;
 
     /// @notice Per-asset → current active top-5 route indices.
-    mapping(bytes32 => uint8[5]) internal _activeRouteIndices;
+    // Route identity spans the full proposal registry; only the top-5 count is byte-sized.
+    mapping(bytes32 => uint256[5]) internal _activeRouteIndices;
     mapping(bytes32 => uint8) internal _activeRouteCount;
 
     /// @notice Per-asset → flag set when the asset has been bootstrapped.
@@ -2525,7 +2526,7 @@ contract LtvDisco is
         // [STEP RA-1: partial selection-sort to find the top-5.]
         // WHY: small N (typical routes <= 20). O(N*5) is fine — and we
         // avoid an unbounded allocation of route indices.
-        uint8[5] memory top;
+        uint256[5] memory top;
         uint8 picked = 0;
         bool[] memory used = new bool[](n);
 
@@ -2543,7 +2544,7 @@ contract LtvDisco is
             }
             if (bestIdx < 0) break;
             used[uint256(bestIdx)] = true;
-            top[picked++] = uint8(uint256(bestIdx));
+            top[picked++] = uint256(bestIdx);
         }
         // [/STEP RA-1]
 
@@ -2554,7 +2555,7 @@ contract LtvDisco is
         // NOTE: filtering is applied to the picked top-5 only — an unhealthy
         // route in a top-5 slot is dropped but a healthy route ranked #6 is
         // NOT promoted (bounded gas; documented in §13).]
-        uint8[5] memory finalTop;
+        uint256[5] memory finalTop;
         uint8 finalCount = 0;
         for (uint8 i = 0; i < picked; i++) {
             if (!routeHealthGateEnabled) {
@@ -2804,7 +2805,7 @@ contract LtvDisco is
         uint8 count = _activeRouteCount[asset];
         V3PoolSelector.Route[] memory active = new V3PoolSelector.Route[](count);
         for (uint8 i = 0; i < count; i++) {
-            uint8 routeIdx = _activeRouteIndices[asset][i];
+            uint256 routeIdx = _activeRouteIndices[asset][i];
             active[i] = _routes[asset][routeIdx];
         }
         _pushActiveRoutesToOracle(asset, active, count);
@@ -2814,7 +2815,7 @@ contract LtvDisco is
         return _activeRouteCount[asset];
     }
 
-    function activeRouteIndexAt(bytes32 asset, uint8 i) external view returns (uint8) {
+    function activeRouteIndexAt(bytes32 asset, uint8 i) external view returns (uint256) {
         return _activeRouteIndices[asset][i];
     }
 
