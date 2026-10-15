@@ -148,6 +148,42 @@ contract TransmuterNativeExitTest is Test {
         assertEq(paired.balanceOf(address(tr)), 3 * _onePaired());
     }
 
+    function test_pairedInCdtOutAfterPublicLpFloorSaturated_sixDecimals() public {
+        _enter(ALICE, 3000e18, 990e6, 3990e18);
+
+        // Initial 1% utilization fee leaves exactly the 990 USDC LP budget.
+        vm.startPrank(BOB);
+        paired.approve(address(tr), 1100e6);
+        (uint256 received, uint256 fee) = tr.transmute(false, 1000e6, BOB);
+        assertEq(received, 990e18);
+        assertEq(fee, 10e6);
+        uint256 swappedBefore = tr.cumulativePairedSwappedIn();
+        uint256 depositedBefore = tr.cumulativePairedDeposited();
+        assertEq(depositedBefore, 990e6);
+        assertEq(swappedBefore, depositedBefore, "public floor not saturated");
+        vm.expectPartialRevert(Transmuter.ExceedsUsdcLpFloor.selector);
+        tr.transmute(false, 100e6, BOB);
+        vm.stopPrank();
+        assertEq(tr.cumulativePairedSwappedIn(), swappedBefore);
+        assertEq(tr.cumulativePairedDeposited(), depositedBefore);
+
+        uint256 pairedBefore = paired.balanceOf(BOB);
+        uint256 cdtBefore = cdt.balanceOf(BOB);
+        _enter(BOB, 0, 100e6, 100e18);
+        uint256 shares = tr.userTranches(BOB, ASSET, false);
+        assertEq(shares, 100e18);
+        (uint256 cdtOut, uint256 pairedOut) = _exit(BOB, shares, Transmuter.WithdrawAs.CDT);
+
+        assertEq(cdtOut, 100e18);
+        assertEq(pairedOut, 0);
+        assertEq(pairedBefore - paired.balanceOf(BOB), 100e6);
+        assertEq(cdt.balanceOf(BOB) - cdtBefore, 100e18);
+        assertEq(tr.userTranches(BOB, ASSET, false), 0, "shares not burned");
+        assertEq(tr.cumulativePairedSwappedIn(), swappedBefore);
+        // Paired entry adds native USDC LP capacity; exit does not remove it.
+        assertEq(tr.cumulativePairedDeposited(), depositedBefore + 100e6);
+    }
+
     function test_constructorAcceptsNineteenDecimalsWithDownscaleDirection() public {
         NativeExitToken paired19 = new NativeExitToken("PAIR19", "PAIR19", OWNER, 19);
         Transmuter local = _deploy(IERC20(address(paired19)));
