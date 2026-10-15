@@ -135,6 +135,68 @@ contract TransmuterNativeExitTest is Test {
         pairedOutNative = paired.balanceOf(user) - pairedBefore;
     }
 
+    function test_R31PairedRoundTripExpandsPublicSwapBudgetAndReducesFee() public {
+        uint256 originalDeposit = 1000 * _onePaired();
+        _enter(ALICE, 5000e18, originalDeposit, 6000e18);
+        assertFalse(tr.swapAllowlist(BOB));
+
+        vm.startPrank(BOB);
+        paired.approve(address(tr), type(uint256).max);
+        (uint256 firstReceived, uint256 firstFee) = tr.transmute(false, 400 * _onePaired(), BOB);
+        vm.stopPrank();
+        assertEq(firstFee, 4 * _onePaired());
+        assertEq(firstReceived, 396e18);
+        uint256 swappedBefore = tr.cumulativePairedSwappedIn();
+        assertEq(swappedBefore, 396 * _onePaired());
+        assertEq(tr.cumulativePairedDeposited(), originalDeposit);
+
+        uint256 laterOffer = 800 * _onePaired();
+        uint256 baselineFee = laterOffer * tr.currentUtilizationFeeWad() / 1e18;
+        uint256 baselineNet = laterOffer - baselineFee;
+        assertGt(swappedBefore + baselineNet, originalDeposit);
+        vm.expectRevert(
+            abi.encodeWithSelector(Transmuter.ExceedsUsdcLpFloor.selector, swappedBefore + baselineNet, originalDeposit)
+        );
+        vm.prank(BOB);
+        tr.transmute(false, laterOffer, BOB);
+        assertEq(tr.cumulativePairedSwappedIn(), swappedBefore);
+
+        uint256 userPairedBefore = paired.balanceOf(BOB);
+        uint256 poolPairedBefore = paired.balanceOf(address(tr));
+        uint256 pairedSideBefore = tr.pairedSideTotal();
+        _enter(BOB, 0, originalDeposit, 1000e18);
+        uint256 shares = tr.userTranches(BOB, ASSET, false);
+        assertEq(shares, 1000e18);
+        assertEq(tr.cumulativePairedDeposited(), 2 * originalDeposit);
+        (uint256 cdtOut, uint256 pairedOut) = _exit(BOB, shares, Transmuter.WithdrawAs.PAIRED);
+        assertEq(cdtOut, 0);
+        assertEq(pairedOut, originalDeposit);
+        assertEq(tr.userTranches(BOB, ASSET, false), 0);
+        assertEq(paired.balanceOf(BOB), userPairedBefore);
+        assertEq(paired.balanceOf(address(tr)), poolPairedBefore);
+        // Side totals retire proportionally, even for a paired-only payout;
+        // physical paired balances above establish the funding round trip.
+        assertEq(tr.pairedSideTotal(), pairedSideBefore + uint256(1000e18) * 5000e18 / 7000e18);
+        assertEq(tr.cumulativePairedSwappedIn(), swappedBefore);
+        assertEq(tr.cumulativePairedDeposited(), 2 * originalDeposit);
+
+        uint256 reducedFee = laterOffer * tr.currentUtilizationFeeWad() / 1e18;
+        assertLt(reducedFee, baselineFee);
+        uint256 userCdtBefore = cdt.balanceOf(BOB);
+        vm.startPrank(BOB);
+        paired.approve(address(tr), laterOffer);
+        (uint256 received, uint256 fee) = tr.transmute(false, laterOffer, BOB);
+        vm.stopPrank();
+        assertEq(fee, reducedFee);
+        assertEq(received, (laterOffer - fee) * _scale());
+        assertEq(cdt.balanceOf(BOB) - userCdtBefore, received);
+        assertEq(paired.balanceOf(BOB), userPairedBefore - laterOffer);
+        uint256 swappedAfter = tr.cumulativePairedSwappedIn();
+        assertEq(swappedAfter, swappedBefore + laterOffer - fee);
+        assertGt(swappedAfter, originalDeposit);
+        assertLe(swappedAfter, tr.cumulativePairedDeposited());
+    }
+
     function test_constructorUsesConfiguredScaleAndEnterNormalizesNativeFunds() public {
         assertEq(tr.pairedAssetDecimals(), 6);
         assertEq(tr.pairedScale(), _scale());
