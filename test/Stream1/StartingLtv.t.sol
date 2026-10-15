@@ -111,7 +111,7 @@ contract ProjectedStartingLtvPeerRankedTest is Test {
     address internal constant GOV = address(0xB0B);
 
     // Quote token used as the right-leg of every direct-pair pool.
-    address internal constant QUOTE = address(0xC0DE);
+    address internal QUOTE;
 
     // Peer tokens (genesis-onboarded so they qualify in peersForOnboarding).
     address internal PEER_LOW;
@@ -128,9 +128,9 @@ contract ProjectedStartingLtvPeerRankedTest is Test {
         mbrn = new NormalMockERC20();
         cdt = new NormalMockERC20();
         factory = new MockV3Factory();
+        QUOTE = address(new NormalMockERC20());
 
-        // Use vm.addr() so each token address is non-zero, well-defined,
-        // and lexicographically ordered for predictable pool key hashing.
+        // Deploy metadata-bearing peer and candidate tokens for V3 price evaluation.
         PEER_LOW = address(new NormalMockERC20());
         PEER_MID = address(new NormalMockERC20());
         PEER_HIGH = address(new NormalMockERC20());

@@ -9,7 +9,7 @@ import {
     IUniswapV3PoolMinimal,
     IUniswapV3Factory
 } from "../../contracts/lib/V3PoolSelector.sol";
-import {MockV3Pool, MockV3Factory} from "./mocks/MockV3.sol";
+import {MockV3Pool, MockV3Factory, MockV3Token} from "./mocks/MockV3.sol";
 import {MockUniswapPool} from "../Oracle.t.sol";
 
 /// @notice Harness exposing the `internal` V3PoolSelector route-health helpers
@@ -46,9 +46,9 @@ contract RouteHealthTest is Test {
     bytes32 internal constant ASSET_ID = bytes32("OSMO");
     uint32 internal constant TWAP = 3600;
 
-    address internal asset = address(0x101);
-    address internal quote = address(0xC0DE);
-    bytes32 internal quoteId = bytes32(uint256(uint160(address(0xC0DE))));
+    address internal asset;
+    address internal quote;
+    bytes32 internal quoteId;
 
     MockUniswapPool internal quotePool; // legacy source for the quote token
     MockV3Pool internal routePool; // the asset/quote route pool
@@ -59,6 +59,9 @@ contract RouteHealthTest is Test {
     event MedianDegraded(bytes32 indexed asset, uint8 survivors, uint8 total, bool fellBackToLegacy);
 
     function setUp() public {
+        asset = address(new MockV3Token());
+        quote = address(new MockV3Token());
+        quoteId = bytes32(uint256(uint160(quote)));
         oracle = new Oracle(OWNER, GOV, 1 hours, 5e16, 1e17);
         vm.prank(OWNER);
         oracle.initialize(MOCK_DISCO);
@@ -177,6 +180,13 @@ contract RouteHealthTest is Test {
         assertApproxEqRel(e.trustedReserveRaw, uint256(L), 1e12); // within 1e-6
     }
 
+    function test_EvalRoute_MissingTokenMetadata_PriceZero() public {
+        MockV3Pool p = new MockV3Pool(asset, address(0xC0DE), 1);
+        p.setMeanTick(0, TWAP);
+        V3PoolSelector.RouteEval memory e = harness.evalRoute(_route(address(p), true), TWAP);
+        assertEq(e.price18, 0);
+    }
+
     function test_EvalRoute_BrokenObserve_PriceZero() public {
         routePool.setObserveRevert(true);
         V3PoolSelector.RouteEval memory e = harness.evalRoute(_route(address(routePool), true), TWAP);
@@ -257,7 +267,7 @@ contract RouteHealthTest is Test {
 
     function test_Floor_Enabled_UnpriceableQuote_FailsClosed() public {
         // Quote with NO exogenous source ⇒ cannot value depth ⇒ drop when floor set.
-        address rogueQuote = address(0xFEED);
+        address rogueQuote = address(new MockV3Token());
         bytes32 rogueId = bytes32(uint256(uint160(rogueQuote)));
         MockV3Pool p = new MockV3Pool(asset, rogueQuote, 1);
         p.setMeanTick(0, TWAP);

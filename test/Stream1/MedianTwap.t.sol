@@ -4,7 +4,7 @@ pragma solidity ^0.8.24;
 import {Test} from "forge-std/Test.sol";
 import {Oracle} from "../../contracts/Oracle.sol";
 import {V3PoolSelector} from "../../contracts/lib/V3PoolSelector.sol";
-import {MockV3Pool} from "./mocks/MockV3.sol";
+import {MockV3Pool, MockV3Token} from "./mocks/MockV3.sol";
 
 /// @notice REMEDIATION (Stream 1 / Phase O): regression tests for the
 ///         median-TWAP path on `Oracle.getMedianRoutePrice`. The
@@ -16,10 +16,12 @@ contract MedianTwapTest is Test {
     address internal constant GOV = address(0xB0B);
     address internal constant MOCK_DISCO = address(0xD15C0);
     bytes32 internal constant OSMO = bytes32("OSMO");
-    address internal asset = address(0x101);
-    address internal quote = address(0xC0DE);
+    address internal asset;
+    address internal quote;
 
     function setUp() public {
+        asset = address(new MockV3Token());
+        quote = address(new MockV3Token());
         // 1h staleness, 5% dev, 10% trip.
         oracle = new Oracle(OWNER, GOV, 1 hours, 5e16, 1e17);
         // Phase O Stream 3.A — fold setLtvDiscoContract into `initialize`.

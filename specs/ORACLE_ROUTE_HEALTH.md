@@ -430,3 +430,29 @@ function resolveQuoteWindow(bytes32 asset) external;   // permissionless; after 
 - **one window per asset**; a 2nd new quote waits.
 - VETO **early-resolution** allowed; ADD/SWITCH only at deadline.
 - ADD/SWITCH threshold **33% of quorumBase**; VETO **10%**.
+
+## §15 V3 price units and decimal normalization
+
+V3 ticks encode the ratio of token **atomic units**. Before rounding, the
+selector converts that ratio to whole output tokens per whole input token,
+scaled by `1e18`, using each pool token's `decimals()` value (`uint8`). The
+same `_sqrtToPriceCanonical` conversion is used for TWAP ticks and the spot
+`sqrtPriceX96` sampled by `routeVolProxy`; `getRouteTwap` and `evalRoute` thus
+agree on the canonical price used by Oracle and the route-health gate. No
+assumption is made that either token has 18 decimals.
+
+Metadata reads use a fixed 50,000-gas `staticcall` per getter and accept only an
+exactly one-word ABI response. Reverting, gas-exhausting, oversized, truncated,
+or out-of-range metadata fails closed. The full-precision conversion supports
+all `uint8` decimal counts and applies decimal scaling before its single final
+floor; a zero-rounded or `uint256`-unrepresentable price returns zero, which
+the route scan drops. Two-hop prices compose as `p1 * p2 / 1e18` through an
+overflow-checked full-precision ratio; an invalid or overflowing composition
+also returns zero without reverting the scan.
+
+Regression coverage: `test/V3RouteDecimalNormalization.t.sol` checks mixed
+6/8/18-decimal routes and orientations, two-hop composition, exact fractional
+references, decimal values through 255, malformed and hostile metadata,
+unrepresentable prices, spot/TWAP parity, and product overflow. The oracle
+route-health decision remains port-only; this test does not claim a new Quint
+review.

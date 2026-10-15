@@ -2,6 +2,7 @@
 pragma solidity ^0.8.24;
 
 import {MembraneMath} from "./Math.sol";
+import {IERC20Metadata} from "@openzeppelin/contracts/token/ERC20/extensions/IERC20Metadata.sol";
 
 // -----------------------------------------------------------------
 // Minimal interfaces (file-level, not nested in the library — Solidity
@@ -283,7 +284,8 @@ library V3PoolSelector {
             // WHY: each `hopPx` is already in 18-decimal canonical units.
             // acc starts at 1e18 ⇒ after first hop, acc = hopPx; after
             // second hop, acc = (hopPx1 * hopPx2) / 1e18.
-            acc = (acc * hopPx) / 1e18;
+            acc = _tryMulRatio(acc, hopPx, 1e18);
+            if (acc == 0) return 0;
             // [/STEP RT-1]
         }
         return acc;
@@ -345,7 +347,12 @@ library V3PoolSelector {
                 e.trustedReserveRaw = 0;
                 return e;
             }
-            acc = (acc * hopPx) / 1e18;
+            acc = _tryMulRatio(acc, hopPx, 1e18);
+            if (acc == 0) {
+                e.price18 = 0;
+                e.trustedReserveRaw = 0;
+                return e;
+            }
 
             if (i == 0) {
                 // [STEP ER-1: hop[0] trusted-side virtual reserve.]
@@ -396,7 +403,7 @@ library V3PoolSelector {
             if (delta < 0 && (delta % int56(int32(secondsAgo)) != 0)) {
                 meanTick--;
             }
-            price = _tickToPriceCanonical(meanTick, !assetIsToken0);
+            price = _tickToPriceCanonical(pool, meanTick, assetIsToken0);
             if (price == 0) return (0, 0, meanTick);
 
             // [STEP HL-1: harmonic-mean liquidity = (secondsAgo << 128) / Δspl.]
@@ -528,14 +535,7 @@ library V3PoolSelector {
             bool
         ) {
             if (sqrtPriceX96 == 0) return 1e18;
-            uint256 priceX192 = uint256(sqrtPriceX96) * uint256(sqrtPriceX96);
-            uint256 raw = _mulRatio(priceX192, 1e18, 1 << 192);
-            // Mirror the hop_twap orientation: if assetIsToken0 ⇒ no invert.
-            bool invert = !r.zeroForOne[0];
-            if (invert && raw > 0) {
-                raw = _mulRatio(1e18, 1e18, raw);
-            }
-            spot = raw;
+            spot = _sqrtToPriceCanonical(pool, sqrtPriceX96, r.zeroForOne[0]);
         } catch {
             return 1e18;
         }
@@ -544,7 +544,7 @@ library V3PoolSelector {
 
         // [STEP VP-3: |spot - twap| × 1e18 / twap, capped at 1e18.]
         uint256 diff = spot > twap ? spot - twap : twap - spot;
-        uint256 dev = (diff * 1e18) / twap;
+        uint256 dev = diff >= twap ? 1e18 : MembraneMath.mulRatio(diff, 1e18, twap);
         if (dev > 1e18) dev = 1e18;
         return dev;
         // [/STEP VP-3]
@@ -567,29 +567,127 @@ library V3PoolSelector {
             if (delta < 0 && (delta % int56(int32(secondsAgo)) != 0)) {
                 meanTick--;
             }
-            return _tickToPriceCanonical(meanTick, !assetIsToken0);
+            return _tickToPriceCanonical(pool, meanTick, assetIsToken0);
         } catch {
             return 0;
         }
     }
 
-    /// @dev Tick → 18-decimal price. Verbatim port of Uniswap V3's
-    ///      TickMath logic — same constants as Oracle._getSqrtRatioAtTick.
-    function _tickToPriceCanonical(int24 tick, bool invert) private pure returns (uint256) {
-        int24 MIN_TICK = -887_272;
-        int24 MAX_TICK = 887_272;
-        if (tick < MIN_TICK || tick > MAX_TICK) return 0;
+    /// @dev Whole-output-token / whole-input-token price, scaled by 1e18.
+    ///      Pool ticks encode native atomic units, so decimal adjustment must
+    ///      precede rounding (including inversion of a sub-wei atomic ratio).
+    function _tickToPriceCanonical(address pool, int24 tick, bool inputIsToken0)
+        private view returns (uint256)
+    {
+        if (tick < -887_272 || tick > 887_272) return 0;
+        return _sqrtToPriceCanonical(pool, _getSqrtRatioAtTick(tick), inputIsToken0);
+    }
 
-        uint160 sqrtRatioX96 = _getSqrtRatioAtTick(tick);
-        uint256 priceX192 = uint256(sqrtRatioX96) * uint256(sqrtRatioX96);
-        // Pure ratio (no decimal adjustment) — we treat both legs as already
-        // canonical from the Oracle's perspective; decimal normalization
-        // happens at the boundary (DecimalNormalizer).
-        uint256 raw = _mulRatio(priceX192, 1e18, 1 << 192);
-        if (invert && raw > 0) {
-            raw = _mulRatio(1e18, 1e18, raw);
+    function _sqrtToPriceCanonical(address pool, uint160 sqrtP, bool inputIsToken0)
+        private view returns (uint256)
+    {
+        (bool ok0, uint256 token0) = _readWord(pool, IUniswapV3PoolMinimal.token0.selector);
+        (bool ok1, uint256 token1) = _readWord(pool, IUniswapV3PoolMinimal.token1.selector);
+        if (!ok0 || !ok1 || token0 > type(uint160).max || token1 > type(uint160).max) return 0;
+        (ok0, token0) = _readWord(address(uint160(token0)), IERC20Metadata.decimals.selector);
+        (ok1, token1) = _readWord(address(uint160(token1)), IERC20Metadata.decimals.selector);
+        if (!ok0 || !ok1 || token0 > type(uint8).max || token1 > type(uint8).max || sqrtP == 0) return 0;
+        int256 exponent = inputIsToken0
+            ? int256(18 + token0) - int256(token1)
+            : int256(18 + token1) - int256(token0);
+        return _scaledSqrtRatio(sqrtP, !inputIsToken0, exponent);
+    }
+
+    /// @dev A metadata getter normally needs a few storage reads; 50k gas
+    ///      also allows common proxy/delegatecall implementations, while a
+    ///      hostile getter can consume at most this fixed budget per call.
+    ///      ERC20 decimals() and V3 token0()/token1() each return one ABI word.
+    ///      Copy only that word and reject noncanonical return lengths, so a
+    ///      return-data bomb cannot force allocation/copying in the caller.
+    function _readWord(address target, bytes4 selector) private view returns (bool ok, uint256 word) {
+        assembly ("memory-safe") {
+            let ptr := mload(0x40)
+            mstore(ptr, selector)
+            ok := staticcall(50000, target, ptr, 4, ptr, 32)
+            ok := and(ok, eq(returndatasize(), 32))
+            word := mload(ptr)
         }
-        return raw;
+        if (!ok) word = 0;
+    }
+
+    /// @dev Exact floor of (sqrtP^2 / 2^192), or its reciprocal, times
+    ///      10^exponent. The square and fractional remainder retain 512 bits;
+    ///      decimal digits are expanded BEFORE the single final rounding.
+    ///      All uint8 decimal values are supported. Only a zero-rounded or
+    ///      uint256-unrepresentable price returns 0. No saturation or powers
+    ///      of ten that could overflow for large metadata values are used.
+    function _scaledSqrtRatio(uint160 sqrtP, bool invert, int256 exponent)
+        private pure returns (uint256 q)
+    {
+        (uint256 squareHi, uint256 squareLo) = _fullProduct(sqrtP, sqrtP);
+        uint256 denHi;
+        uint256 denLo;
+        uint256 remHi;
+        uint256 remLo;
+        if (invert) {
+            denHi = squareHi;
+            denLo = squareLo;
+            if (denHi == 0) {
+                q = (1 << 192) / denLo;
+                remLo = (1 << 192) % denLo;
+            } else {
+                remLo = 1 << 192;
+            }
+        } else {
+            denLo = 1 << 192;
+            q = (squareHi << 64) | (squareLo >> 192);
+            remLo = squareLo & ((1 << 192) - 1);
+        }
+        // floor(floor(x) / 10^n) == floor(x / 10^n).
+        while (exponent < 0 && q != 0) {
+            q /= 10;
+            ++exponent;
+        }
+        if (exponent < 0) return 0;
+        for (int256 i = 0; i < exponent; ++i) {
+            if (q > type(uint256).max / 10) return 0;
+            uint256 digit;
+            if (denHi == 0) {
+                digit = MembraneMath.mulRatio(remLo, 10, denLo);
+                remLo = mulmod(remLo, 10, denLo);
+            } else {
+                // rem < denominator <= 320 bits; multiplying by 10 fits 512.
+                (uint256 carry, uint256 low) = _fullProduct(remLo, 10);
+                remHi = remHi * 10 + carry;
+                remLo = low;
+                while (remHi > denHi || (remHi == denHi && remLo >= denLo)) {
+                    unchecked {
+                        remHi = remHi - denHi - (remLo < denLo ? 1 : 0);
+                        remLo -= denLo;
+                    }
+                    ++digit; // quotient digit is at most 9
+                }
+            }
+            q *= 10;
+            if (q > type(uint256).max - digit) return 0;
+            q += digit;
+        }
+    }
+
+    function _fullProduct(uint256 a, uint256 b) private pure returns (uint256 hi, uint256 lo) {
+        assembly ("memory-safe") {
+            let mm := mulmod(a, b, not(0))
+            lo := mul(a, b)
+            hi := sub(sub(mm, lo), lt(mm, lo))
+        }
+    }
+
+    /// @dev mulDiv with an explicit overflow guard: invalid prices must be
+    ///      dropped, rather than reverting an entire oracle survivor scan.
+    function _tryMulRatio(uint256 a, uint256 b, uint256 denominator) private pure returns (uint256) {
+        (uint256 hi,) = _fullProduct(a, b);
+        if (denominator == 0 || hi >= denominator) return 0;
+        return MembraneMath.mulRatio(a, b, denominator);
     }
 
     function _getSqrtRatioAtTick(int24 tick) private pure returns (uint160 sqrtRatioX96) {
@@ -618,13 +716,6 @@ library V3PoolSelector {
             if (tick > 0) ratio = type(uint256).max / ratio;
             sqrtRatioX96 = uint160((ratio >> 32) + (ratio % (1 << 32) == 0 ? 0 : 1));
         }
-    }
-
-    /// @dev mulDiv helper — same semantics as MembraneMath.mulRatio. Pure.
-    function _mulRatio(uint256 a, uint256 b, uint256 denominator) private pure returns (uint256) {
-        // unchecked div — Solidity 0.8 reverts on div-by-zero naturally;
-        // for the 1<<192 denominator path that cannot happen.
-        return (a * b) / denominator;
     }
 
     // -----------------------------------------------------------------

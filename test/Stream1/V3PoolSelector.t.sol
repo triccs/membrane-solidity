@@ -3,19 +3,23 @@ pragma solidity ^0.8.24;
 
 import {Test} from "forge-std/Test.sol";
 import {V3PoolSelector} from "../../contracts/lib/V3PoolSelector.sol";
-import {MockV3Pool, MockV3Factory} from "./mocks/MockV3.sol";
+import {MockV3Pool, MockV3Factory, MockV3Token} from "./mocks/MockV3.sol";
 
 /// @notice REMEDIATION (Stream 1 / Phase O): regression tests for the
 ///         V3PoolSelector library. Exercises the candidate-route
 ///         enumeration, TVL average, and observation-history gate.
 contract V3PoolSelectorTest is Test {
     MockV3Factory internal factory;
-    address internal asset = address(0x101);
-    address internal weth = address(0xEEEE);
-    address internal usdc = address(0xC0DE);
-    address internal usdt = address(0xC0DF);
+    address internal asset;
+    address internal weth;
+    address internal usdc;
+    address internal usdt;
 
     function setUp() public {
+        asset = address(new MockV3Token());
+        weth = address(new MockV3Token());
+        usdc = address(new MockV3Token());
+        usdt = address(new MockV3Token());
         factory = new MockV3Factory();
     }
 

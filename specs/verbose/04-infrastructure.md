@@ -1354,9 +1354,37 @@ and storage push.
 | `enumerateCandidateRoutes(asset, quoteTokens, weth)` | view | `Route[]` — 1-hop direct pairs + 2-hop routes through WETH |
 | `routeTvl(route)` | view | uint256 — **average** of per-pool TVLs across the route (per spec §7; not sum — averaging captures the bottleneck-hop) |
 | `routeHasMinObservationHistory(route, minSecs)` | view | bool — every pool in route must have observation cardinality covering `minSecs` |
-| `getRouteTwap(route, secondsAgo)` | view | uint256 — multiplies per-hop TWAPs to get end-to-end price |
+| `getRouteTwap(route, secondsAgo)` | view | uint256 — multiplies per-hop TWAPs to get end-to-end price; zero on unreadable hop, unrepresentable hop price, or overflowing fixed-point product |
 
-#### 4.5.3 Interface declaration site
+#### 4.5.3 Price, depth, and volatility semantics
+
+Uniswap ticks and `slot0().sqrtPriceX96` encode token atomic-unit ratios.
+`_tickToPriceCanonical` and `_sqrtToPriceCanonical` read `token0`/`token1`
+and each token's `decimals()` before conversion, then return whole output
+tokens per whole input token at 1e18 scale. Decimal scaling is applied to the
+full-precision square or reciprocal before the single final floor, so a
+sub-wei atomic ratio can still produce a representable normalized price.
+`_readWord` gives each metadata read 50,000 gas, copies only one ABI word, and
+accepts exactly 32 bytes. A failed/reverting call, malformed or oversized
+return, non-address token word, or decimals word above `uint8` yields price 0;
+so do prices that floor to zero or cannot fit in `uint256`.
+Two-hop TWAP and `evalRoute` composition use full-precision multiplication
+with a floor and return zero if the product is unrepresentable. Spot and TWAP
+in the first-hop volatility proxy use the same decimal normalization. The
+proxy returns the 1e18 (100%) cap if either reading is unavailable, keeping
+bad metadata or prices from improving route rank. See
+`contracts/lib/V3PoolSelector.sol:276-291,329-380,486-550,557-690` and
+`specs/ORACLE_ROUTE_HEALTH.md` §15.
+
+Depth remains denominated in native units: `evalRoute.trustedReserveRaw` is
+the hop[0] non-asset token's virtual reserve, computed from harmonic-mean
+in-range liquidity at the TWAP price; it is not decimal-normalized or valued
+using the route's own price. An unreadable or unrepresentable hop price makes
+the route price and trusted reserve zero. `routeTvl` still ranks by the
+average per-hop harmonic-mean liquidity, and a zero depth remains distinct
+from a zero price (`contracts/lib/V3PoolSelector.sol:222-233,329-380`).
+
+#### 4.5.4 Interface declaration site
 
 Solidity forbids nested interface declarations inside a library.
 `V3PoolSelector.sol` declares minimal `IUniswapV3Factory.getPool`
@@ -2661,6 +2689,17 @@ Rust port; the Solidity port reuses the same bridge tactics).
 | MTH-6 | `calcVT/calcBase` realize `roundtrip_le` | M |
 | MTH-7 | `trancheWaterfall` realizes `waterfall_bounds` | E |
 | MTH-8 | `satSub` (from `CdpInternal.sol`) returns `max(a-b, 0)` | T |
+
+### V3PoolSelector
+
+| ID | Statement | Affected functions | Difficulty |
+|---|---|---|---|
+| V3PS-1 | Each TWAP/spot price is whole output tokens per whole input token at 1e18 scale; metadata failure, malformed/non-word/oversized return, decimals above `uint8`, zero-rounded price, or unrepresentable price returns zero | `_tickToPriceCanonical`, `_sqrtToPriceCanonical`, `_readWord` | M |
+| V3PS-2 | Decimal scaling is applied to the full-precision tick square or reciprocal before the single floor, preserving representable prices when the atomic ratio alone rounds to zero | `_scaledSqrtRatio` | H (arithmetic) |
+| V3PS-3 | Every metadata staticcall is capped at 50,000 gas and accepts/copies exactly one 32-byte return word | `_readWord` | E |
+| V3PS-4 | `getRouteTwap` and `evalRoute` return zero price and zero trusted reserve when a hop is unreadable or the floored 18-decimal hop product is unrepresentable | `getRouteTwap`, `evalRoute`, `_tryMulRatio` | M |
+| V3PS-5 | `routeVolProxy` compares spot and TWAP after identical decimal normalization; unavailable or zero readings return the 1e18 volatility cap | `routeVolProxy`, `_hopTwap`, `_sqrtToPriceCanonical` | M |
+| V3PS-6 | `evalRoute.trustedReserveRaw` remains in hop[0] trusted-token native units and depends on harmonic-mean liquidity; route depth is not converted through the asset's own price | `evalRoute`, `_hopTwapLiq`, `routeTvl` | M |
 
 ### Constants
 

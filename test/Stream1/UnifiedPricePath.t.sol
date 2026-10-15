@@ -26,10 +26,12 @@ contract UnifiedPricePathTest is Test {
     address internal constant MOCK_DISCO = address(0xD15C0);
 
     bytes32 internal constant ASSET = bytes32("OSMO");
-    address internal constant ASSET_ADDR = address(0x101);
-    address internal constant QUOTE = address(0xC0DE);
+    address internal ASSET_ADDR;
+    address internal QUOTE;
 
     function setUp() public {
+        QUOTE = address(new NormalMockERC20());
+        ASSET_ADDR = address(new NormalMockERC20());
         // 1h staleness, 5% dev cap, 10% trip threshold.
         oracle = new Oracle(OWNER, GOV, 1 hours, 5e16, 1e17);
         // Phase O Stream 3.A — fold setLtvDiscoContract into `initialize`.
@@ -242,9 +244,10 @@ contract GenesisGraduationTest is Test {
 
     bytes32 internal ASSET;
     address internal ASSET_ADDR;
-    address internal constant QUOTE = address(0xC0DE);
+    address internal QUOTE;
 
     function setUp() public {
+        QUOTE = address(new NormalMockERC20());
         mbrn = new NormalMockERC20();
         cdt = new NormalMockERC20();
         LtvDisco.Config memory cfg = LtvDisco.Config({

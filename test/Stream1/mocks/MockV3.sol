@@ -1,6 +1,13 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.24;
 
+import {ERC20} from "@openzeppelin/contracts/token/ERC20/ERC20.sol";
+
+/// @notice Equal-decimal token fixture for routes that read ERC20 metadata.
+contract MockV3Token is ERC20 {
+    constructor() ERC20("V3 test token", "V3") {}
+}
+
 /// @notice REMEDIATION (Stream 1 / Phase O): in-memory mocks for the V3
 ///         pool / factory ABI surface consumed by V3PoolSelector. Used by
 ///         the Stream-1 regression-test bundle so we don't need a live
