@@ -1,0 +1,9 @@
+{
+  "scope": "scratch-only positive witness; canonical models untouched; no execution",
+  "positive_sha256": "df5390fc1138d1f21db7ead08f9403b1e15ba9ff1c9944730f1d101da295993b",
+  "original_negative_sha256": "f9dd4bb0caf323cef3d846e94ec9fd66594ebaede068a1adb4921f5421242e42",
+  "witness_negative_sha256": "80898a8ec986a930a5a6d1515167cb78ebede6be20da80e0bbe4d97837bbc4b7",
+  "only_delta": "append one run badPrefixPreconditionsWitness using existing path and successful precondition expectation, no final representation expectation",
+  "patch_sha256": "761edaec99bb246d1a479f6efe71fd2f2212a04bd79ede46bf133395de63d9c6",
+  "command": "NODE_OPTIONS=--max-old-space-size=128 /opt/homebrew/bin/quint test /private/tmp/carry-maturity-model-parent-20261016/prefix-witness/carry_full_close_maturity_negative.qnt --backend=typescript --match=badPrefixPreconditionsWitness"
+}

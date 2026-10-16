@@ -1,0 +1,2527 @@
+An example execution:
+
+[State 0]
+{
+  before:
+    {
+      base: 0,
+      baseW: 0,
+      exposures: [],
+      graceEnd: 0,
+      graceStart: 0,
+      head: 0,
+      history: [],
+      kinds: [],
+      live: 0,
+      lots: [],
+      mature: 0,
+      tail: 0,
+      updates: []
+    },
+  candidateResult:
+    {
+      base: 0,
+      baseW: 0,
+      exposures: [],
+      graceEnd: 0,
+      graceStart: 0,
+      head: 0,
+      history: [],
+      kinds: [],
+      live: 0,
+      lots: [],
+      mature: 0,
+      tail: 0,
+      updates: []
+    },
+  clock: 0,
+  consumed: 0,
+  expired: 0,
+  fromMature: 0,
+  full: false,
+  oldResult:
+    {
+      base: 0,
+      baseW: 0,
+      exposures: [],
+      graceEnd: 0,
+      graceStart: 0,
+      head: 0,
+      history: [],
+      kinds: [],
+      live: 0,
+      lots: [],
+      mature: 0,
+      tail: 0,
+      updates: []
+    },
+  removed: 0,
+  s:
+    {
+      base: 0,
+      baseW: 0,
+      exposures: [],
+      graceEnd: 0,
+      graceStart: 0,
+      head: 0,
+      history: [],
+      kinds: [],
+      live: 0,
+      lots: [],
+      mature: 0,
+      tail: 0,
+      updates: []
+    }
+}
+
+[State 1]
+{
+  before:
+    {
+      base: 0,
+      baseW: 0,
+      exposures: [],
+      graceEnd: 0,
+      graceStart: 0,
+      head: 0,
+      history: [],
+      kinds: [],
+      live: 0,
+      lots: [],
+      mature: 0,
+      tail: 0,
+      updates: []
+    },
+  candidateResult:
+    {
+      base: 0,
+      baseW: 0,
+      exposures: [{ integral: 0, live: 4, ts: 0 }],
+      graceEnd: 4,
+      graceStart: 0,
+      head: 0,
+      history: [{ integral: 0, live: 4, ts: 0 }],
+      kinds: [0, 1],
+      live: 4,
+      lots: [{ c: 4, ts: 0, w: 0 }],
+      mature: 0,
+      tail: 1,
+      updates: [{ eligible: 0, mature: 0, pending: 4, ts: 0 }]
+    },
+  clock: 0,
+  consumed: 0,
+  expired: 0,
+  fromMature: 0,
+  full: false,
+  oldResult:
+    {
+      base: 0,
+      baseW: 0,
+      exposures: [{ integral: 0, live: 4, ts: 0 }],
+      graceEnd: 4,
+      graceStart: 0,
+      head: 0,
+      history: [{ integral: 0, live: 4, ts: 0 }],
+      kinds: [0, 1],
+      live: 4,
+      lots: [{ c: 4, ts: 0, w: 0 }],
+      mature: 0,
+      tail: 1,
+      updates: [{ eligible: 0, mature: 0, pending: 4, ts: 0 }]
+    },
+  removed: 0,
+  s:
+    {
+      base: 0,
+      baseW: 0,
+      exposures: [{ integral: 0, live: 4, ts: 0 }],
+      graceEnd: 4,
+      graceStart: 0,
+      head: 0,
+      history: [{ integral: 0, live: 4, ts: 0 }],
+      kinds: [0, 1],
+      live: 4,
+      lots: [{ c: 4, ts: 0, w: 0 }],
+      mature: 0,
+      tail: 1,
+      updates: [{ eligible: 0, mature: 0, pending: 4, ts: 0 }]
+    }
+}
+
+[State 2]
+{
+  before:
+    {
+      base: 0,
+      baseW: 0,
+      exposures: [],
+      graceEnd: 0,
+      graceStart: 0,
+      head: 0,
+      history: [],
+      kinds: [],
+      live: 0,
+      lots: [],
+      mature: 0,
+      tail: 0,
+      updates: []
+    },
+  candidateResult:
+    {
+      base: 0,
+      baseW: 0,
+      exposures: [{ integral: 0, live: 4, ts: 0 }],
+      graceEnd: 4,
+      graceStart: 0,
+      head: 0,
+      history: [{ integral: 0, live: 4, ts: 0 }],
+      kinds: [0, 1],
+      live: 4,
+      lots: [{ c: 4, ts: 0, w: 0 }],
+      mature: 0,
+      tail: 1,
+      updates: [{ eligible: 0, mature: 0, pending: 4, ts: 0 }]
+    },
+  clock: 2,
+  consumed: 0,
+  expired: 0,
+  fromMature: 0,
+  full: false,
+  oldResult:
+    {
+      base: 0,
+      baseW: 0,
+      exposures: [{ integral: 0, live: 4, ts: 0 }],
+      graceEnd: 4,
+      graceStart: 0,
+      head: 0,
+      history: [{ integral: 0, live: 4, ts: 0 }],
+      kinds: [0, 1],
+      live: 4,
+      lots: [{ c: 4, ts: 0, w: 0 }],
+      mature: 0,
+      tail: 1,
+      updates: [{ eligible: 0, mature: 0, pending: 4, ts: 0 }]
+    },
+  removed: 0,
+  s:
+    {
+      base: 0,
+      baseW: 0,
+      exposures: [{ integral: 0, live: 4, ts: 0 }],
+      graceEnd: 4,
+      graceStart: 0,
+      head: 0,
+      history: [{ integral: 0, live: 4, ts: 0 }],
+      kinds: [0, 1],
+      live: 4,
+      lots: [{ c: 4, ts: 0, w: 0 }],
+      mature: 0,
+      tail: 1,
+      updates: [{ eligible: 0, mature: 0, pending: 4, ts: 0 }]
+    }
+}
+
+[State 3]
+{
+  before:
+    {
+      base: 0,
+      baseW: 0,
+      exposures: [{ integral: 0, live: 4, ts: 0 }],
+      graceEnd: 4,
+      graceStart: 0,
+      head: 0,
+      history: [{ integral: 0, live: 4, ts: 0 }],
+      kinds: [0, 1],
+      live: 4,
+      lots: [{ c: 4, ts: 0, w: 0 }],
+      mature: 0,
+      tail: 1,
+      updates: [{ eligible: 0, mature: 0, pending: 4, ts: 0 }]
+    },
+  candidateResult:
+    {
+      base: 0,
+      baseW: 0,
+      exposures:
+        [{ integral: 0, live: 4, ts: 0 }, { integral: 8, live: 2, ts: 2 }],
+      graceEnd: 4,
+      graceStart: 0,
+      head: 0,
+      history:
+        [{ integral: 0, live: 4, ts: 0 }, { integral: 8, live: 2, ts: 2 }],
+      kinds: [0, 1, 0, 1],
+      live: 2,
+      lots: [{ c: 2, ts: 0, w: 0 }],
+      mature: 0,
+      tail: 1,
+      updates:
+        [
+          { eligible: 0, mature: 0, pending: 4, ts: 0 },
+          { eligible: 1, mature: 0, pending: 2, ts: 2 }
+        ]
+    },
+  clock: 2,
+  consumed: 0,
+  expired: 0,
+  fromMature: 0,
+  full: false,
+  oldResult:
+    {
+      base: 0,
+      baseW: 0,
+      exposures:
+        [{ integral: 0, live: 4, ts: 0 }, { integral: 8, live: 2, ts: 2 }],
+      graceEnd: 4,
+      graceStart: 0,
+      head: 0,
+      history:
+        [{ integral: 0, live: 4, ts: 0 }, { integral: 8, live: 2, ts: 2 }],
+      kinds: [0, 1, 0, 1],
+      live: 2,
+      lots: [{ c: 2, ts: 0, w: 0 }],
+      mature: 0,
+      tail: 1,
+      updates:
+        [
+          { eligible: 0, mature: 0, pending: 4, ts: 0 },
+          { eligible: 1, mature: 0, pending: 2, ts: 2 }
+        ]
+    },
+  removed: 0,
+  s:
+    {
+      base: 0,
+      baseW: 0,
+      exposures:
+        [{ integral: 0, live: 4, ts: 0 }, { integral: 8, live: 2, ts: 2 }],
+      graceEnd: 4,
+      graceStart: 0,
+      head: 0,
+      history:
+        [{ integral: 0, live: 4, ts: 0 }, { integral: 8, live: 2, ts: 2 }],
+      kinds: [0, 1, 0, 1],
+      live: 2,
+      lots: [{ c: 2, ts: 0, w: 0 }],
+      mature: 0,
+      tail: 1,
+      updates:
+        [
+          { eligible: 0, mature: 0, pending: 4, ts: 0 },
+          { eligible: 1, mature: 0, pending: 2, ts: 2 }
+        ]
+    }
+}
+
+[State 4]
+{
+  before:
+    {
+      base: 0,
+      baseW: 0,
+      exposures: [{ integral: 0, live: 4, ts: 0 }],
+      graceEnd: 4,
+      graceStart: 0,
+      head: 0,
+      history: [{ integral: 0, live: 4, ts: 0 }],
+      kinds: [0, 1],
+      live: 4,
+      lots: [{ c: 4, ts: 0, w: 0 }],
+      mature: 0,
+      tail: 1,
+      updates: [{ eligible: 0, mature: 0, pending: 4, ts: 0 }]
+    },
+  candidateResult:
+    {
+      base: 0,
+      baseW: 0,
+      exposures:
+        [{ integral: 0, live: 4, ts: 0 }, { integral: 8, live: 2, ts: 2 }],
+      graceEnd: 4,
+      graceStart: 0,
+      head: 0,
+      history:
+        [{ integral: 0, live: 4, ts: 0 }, { integral: 8, live: 2, ts: 2 }],
+      kinds: [0, 1, 0, 1],
+      live: 2,
+      lots: [{ c: 2, ts: 0, w: 0 }],
+      mature: 0,
+      tail: 1,
+      updates:
+        [
+          { eligible: 0, mature: 0, pending: 4, ts: 0 },
+          { eligible: 1, mature: 0, pending: 2, ts: 2 }
+        ]
+    },
+  clock: 3,
+  consumed: 0,
+  expired: 0,
+  fromMature: 0,
+  full: false,
+  oldResult:
+    {
+      base: 0,
+      baseW: 0,
+      exposures:
+        [{ integral: 0, live: 4, ts: 0 }, { integral: 8, live: 2, ts: 2 }],
+      graceEnd: 4,
+      graceStart: 0,
+      head: 0,
+      history:
+        [{ integral: 0, live: 4, ts: 0 }, { integral: 8, live: 2, ts: 2 }],
+      kinds: [0, 1, 0, 1],
+      live: 2,
+      lots: [{ c: 2, ts: 0, w: 0 }],
+      mature: 0,
+      tail: 1,
+      updates:
+        [
+          { eligible: 0, mature: 0, pending: 4, ts: 0 },
+          { eligible: 1, mature: 0, pending: 2, ts: 2 }
+        ]
+    },
+  removed: 0,
+  s:
+    {
+      base: 0,
+      baseW: 0,
+      exposures:
+        [{ integral: 0, live: 4, ts: 0 }, { integral: 8, live: 2, ts: 2 }],
+      graceEnd: 4,
+      graceStart: 0,
+      head: 0,
+      history:
+        [{ integral: 0, live: 4, ts: 0 }, { integral: 8, live: 2, ts: 2 }],
+      kinds: [0, 1, 0, 1],
+      live: 2,
+      lots: [{ c: 2, ts: 0, w: 0 }],
+      mature: 0,
+      tail: 1,
+      updates:
+        [
+          { eligible: 0, mature: 0, pending: 4, ts: 0 },
+          { eligible: 1, mature: 0, pending: 2, ts: 2 }
+        ]
+    }
+}
+
+[State 5]
+{
+  before:
+    {
+      base: 0,
+      baseW: 0,
+      exposures: [{ integral: 0, live: 4, ts: 0 }],
+      graceEnd: 4,
+      graceStart: 0,
+      head: 0,
+      history: [{ integral: 0, live: 4, ts: 0 }],
+      kinds: [0, 1],
+      live: 4,
+      lots: [{ c: 4, ts: 0, w: 0 }],
+      mature: 0,
+      tail: 1,
+      updates: [{ eligible: 0, mature: 0, pending: 4, ts: 0 }]
+    },
+  candidateResult:
+    {
+      base: 0,
+      baseW: 0,
+      exposures:
+        [{ integral: 0, live: 4, ts: 0 }, { integral: 8, live: 2, ts: 2 }],
+      graceEnd: 4,
+      graceStart: 0,
+      head: 0,
+      history:
+        [{ integral: 0, live: 4, ts: 0 }, { integral: 8, live: 2, ts: 2 }],
+      kinds: [0, 1, 0, 1],
+      live: 2,
+      lots: [{ c: 2, ts: 0, w: 0 }],
+      mature: 0,
+      tail: 1,
+      updates:
+        [
+          { eligible: 0, mature: 0, pending: 4, ts: 0 },
+          { eligible: 1, mature: 0, pending: 2, ts: 2 }
+        ]
+    },
+  clock: 3,
+  consumed: 0,
+  expired: 0,
+  fromMature: 0,
+  full: false,
+  oldResult:
+    {
+      base: 0,
+      baseW: 0,
+      exposures:
+        [{ integral: 0, live: 4, ts: 0 }, { integral: 8, live: 2, ts: 2 }],
+      graceEnd: 4,
+      graceStart: 0,
+      head: 0,
+      history:
+        [{ integral: 0, live: 4, ts: 0 }, { integral: 8, live: 2, ts: 2 }],
+      kinds: [0, 1, 0, 1],
+      live: 2,
+      lots: [{ c: 2, ts: 0, w: 0 }],
+      mature: 0,
+      tail: 1,
+      updates:
+        [
+          { eligible: 0, mature: 0, pending: 4, ts: 0 },
+          { eligible: 1, mature: 0, pending: 2, ts: 2 }
+        ]
+    },
+  removed: 0,
+  s:
+    {
+      base: 0,
+      baseW: 0,
+      exposures:
+        [{ integral: 0, live: 4, ts: 0 }, { integral: 8, live: 2, ts: 2 }],
+      graceEnd: 4,
+      graceStart: 0,
+      head: 0,
+      history:
+        [{ integral: 0, live: 4, ts: 0 }, { integral: 8, live: 2, ts: 2 }],
+      kinds: [0, 1, 0, 1],
+      live: 2,
+      lots: [{ c: 2, ts: 0, w: 0 }],
+      mature: 0,
+      tail: 1,
+      updates:
+        [
+          { eligible: 0, mature: 0, pending: 4, ts: 0 },
+          { eligible: 1, mature: 0, pending: 2, ts: 2 }
+        ]
+    }
+}
+
+[State 6]
+{
+  before:
+    {
+      base: 0,
+      baseW: 0,
+      exposures: [{ integral: 0, live: 4, ts: 0 }],
+      graceEnd: 4,
+      graceStart: 0,
+      head: 0,
+      history: [{ integral: 0, live: 4, ts: 0 }],
+      kinds: [0, 1],
+      live: 4,
+      lots: [{ c: 4, ts: 0, w: 0 }],
+      mature: 0,
+      tail: 1,
+      updates: [{ eligible: 0, mature: 0, pending: 4, ts: 0 }]
+    },
+  candidateResult:
+    {
+      base: 0,
+      baseW: 0,
+      exposures:
+        [{ integral: 0, live: 4, ts: 0 }, { integral: 8, live: 2, ts: 2 }],
+      graceEnd: 4,
+      graceStart: 0,
+      head: 0,
+      history:
+        [{ integral: 0, live: 4, ts: 0 }, { integral: 8, live: 2, ts: 2 }],
+      kinds: [0, 1, 0, 1],
+      live: 2,
+      lots: [{ c: 2, ts: 0, w: 0 }],
+      mature: 0,
+      tail: 1,
+      updates:
+        [
+          { eligible: 0, mature: 0, pending: 4, ts: 0 },
+          { eligible: 1, mature: 0, pending: 2, ts: 2 }
+        ]
+    },
+  clock: 3,
+  consumed: 0,
+  expired: 0,
+  fromMature: 0,
+  full: false,
+  oldResult:
+    {
+      base: 0,
+      baseW: 0,
+      exposures:
+        [{ integral: 0, live: 4, ts: 0 }, { integral: 8, live: 2, ts: 2 }],
+      graceEnd: 4,
+      graceStart: 0,
+      head: 0,
+      history:
+        [{ integral: 0, live: 4, ts: 0 }, { integral: 8, live: 2, ts: 2 }],
+      kinds: [0, 1, 0, 1],
+      live: 2,
+      lots: [{ c: 2, ts: 0, w: 0 }],
+      mature: 0,
+      tail: 1,
+      updates:
+        [
+          { eligible: 0, mature: 0, pending: 4, ts: 0 },
+          { eligible: 1, mature: 0, pending: 2, ts: 2 }
+        ]
+    },
+  removed: 0,
+  s:
+    {
+      base: 0,
+      baseW: 0,
+      exposures:
+        [{ integral: 0, live: 4, ts: 0 }, { integral: 8, live: 2, ts: 2 }],
+      graceEnd: 4,
+      graceStart: 0,
+      head: 0,
+      history:
+        [{ integral: 0, live: 4, ts: 0 }, { integral: 8, live: 2, ts: 2 }],
+      kinds: [0, 1, 0, 1],
+      live: 2,
+      lots: [{ c: 2, ts: 0, w: 0 }],
+      mature: 0,
+      tail: 1,
+      updates:
+        [
+          { eligible: 0, mature: 0, pending: 4, ts: 0 },
+          { eligible: 1, mature: 0, pending: 2, ts: 2 }
+        ]
+    }
+}
+
+[State 7]
+{
+  before:
+    {
+      base: 0,
+      baseW: 0,
+      exposures:
+        [{ integral: 0, live: 4, ts: 0 }, { integral: 8, live: 2, ts: 2 }],
+      graceEnd: 4,
+      graceStart: 0,
+      head: 0,
+      history:
+        [{ integral: 0, live: 4, ts: 0 }, { integral: 8, live: 2, ts: 2 }],
+      kinds: [0, 1, 0, 1],
+      live: 2,
+      lots: [{ c: 2, ts: 0, w: 0 }],
+      mature: 0,
+      tail: 1,
+      updates:
+        [
+          { eligible: 0, mature: 0, pending: 4, ts: 0 },
+          { eligible: 1, mature: 0, pending: 2, ts: 2 }
+        ]
+    },
+  candidateResult:
+    {
+      base: 0,
+      baseW: 0,
+      exposures:
+        [
+          { integral: 0, live: 4, ts: 0 },
+          { integral: 8, live: 2, ts: 2 },
+          { integral: 10, live: 1, ts: 3 }
+        ],
+      graceEnd: 4,
+      graceStart: 0,
+      head: 0,
+      history:
+        [
+          { integral: 0, live: 4, ts: 0 },
+          { integral: 8, live: 2, ts: 2 },
+          { integral: 10, live: 1, ts: 3 }
+        ],
+      kinds: [0, 1, 0, 1, 0, 1],
+      live: 1,
+      lots: [{ c: 1, ts: 0, w: 0 }],
+      mature: 0,
+      tail: 1,
+      updates:
+        [
+          { eligible: 0, mature: 0, pending: 4, ts: 0 },
+          { eligible: 1, mature: 0, pending: 2, ts: 2 },
+          { eligible: 0, mature: 0, pending: 1, ts: 3 }
+        ]
+    },
+  clock: 3,
+  consumed: 0,
+  expired: 0,
+  fromMature: 0,
+  full: false,
+  oldResult:
+    {
+      base: 0,
+      baseW: 0,
+      exposures:
+        [
+          { integral: 0, live: 4, ts: 0 },
+          { integral: 8, live: 2, ts: 2 },
+          { integral: 10, live: 1, ts: 3 }
+        ],
+      graceEnd: 4,
+      graceStart: 0,
+      head: 0,
+      history:
+        [
+          { integral: 0, live: 4, ts: 0 },
+          { integral: 8, live: 2, ts: 2 },
+          { integral: 10, live: 1, ts: 3 }
+        ],
+      kinds: [0, 1, 0, 1, 0, 1],
+      live: 1,
+      lots: [{ c: 1, ts: 0, w: 0 }],
+      mature: 0,
+      tail: 1,
+      updates:
+        [
+          { eligible: 0, mature: 0, pending: 4, ts: 0 },
+          { eligible: 1, mature: 0, pending: 2, ts: 2 },
+          { eligible: 0, mature: 0, pending: 1, ts: 3 }
+        ]
+    },
+  removed: 0,
+  s:
+    {
+      base: 0,
+      baseW: 0,
+      exposures:
+        [
+          { integral: 0, live: 4, ts: 0 },
+          { integral: 8, live: 2, ts: 2 },
+          { integral: 10, live: 1, ts: 3 }
+        ],
+      graceEnd: 4,
+      graceStart: 0,
+      head: 0,
+      history:
+        [
+          { integral: 0, live: 4, ts: 0 },
+          { integral: 8, live: 2, ts: 2 },
+          { integral: 10, live: 1, ts: 3 }
+        ],
+      kinds: [0, 1, 0, 1, 0, 1],
+      live: 1,
+      lots: [{ c: 1, ts: 0, w: 0 }],
+      mature: 0,
+      tail: 1,
+      updates:
+        [
+          { eligible: 0, mature: 0, pending: 4, ts: 0 },
+          { eligible: 1, mature: 0, pending: 2, ts: 2 },
+          { eligible: 0, mature: 0, pending: 1, ts: 3 }
+        ]
+    }
+}
+
+[State 8]
+{
+  before:
+    {
+      base: 0,
+      baseW: 0,
+      exposures:
+        [{ integral: 0, live: 4, ts: 0 }, { integral: 8, live: 2, ts: 2 }],
+      graceEnd: 4,
+      graceStart: 0,
+      head: 0,
+      history:
+        [{ integral: 0, live: 4, ts: 0 }, { integral: 8, live: 2, ts: 2 }],
+      kinds: [0, 1, 0, 1],
+      live: 2,
+      lots: [{ c: 2, ts: 0, w: 0 }],
+      mature: 0,
+      tail: 1,
+      updates:
+        [
+          { eligible: 0, mature: 0, pending: 4, ts: 0 },
+          { eligible: 1, mature: 0, pending: 2, ts: 2 }
+        ]
+    },
+  candidateResult:
+    {
+      base: 0,
+      baseW: 0,
+      exposures:
+        [
+          { integral: 0, live: 4, ts: 0 },
+          { integral: 8, live: 2, ts: 2 },
+          { integral: 10, live: 1, ts: 3 }
+        ],
+      graceEnd: 4,
+      graceStart: 0,
+      head: 0,
+      history:
+        [
+          { integral: 0, live: 4, ts: 0 },
+          { integral: 8, live: 2, ts: 2 },
+          { integral: 10, live: 1, ts: 3 }
+        ],
+      kinds: [0, 1, 0, 1, 0, 1],
+      live: 1,
+      lots: [{ c: 1, ts: 0, w: 0 }],
+      mature: 0,
+      tail: 1,
+      updates:
+        [
+          { eligible: 0, mature: 0, pending: 4, ts: 0 },
+          { eligible: 1, mature: 0, pending: 2, ts: 2 },
+          { eligible: 0, mature: 0, pending: 1, ts: 3 }
+        ]
+    },
+  clock: 4,
+  consumed: 0,
+  expired: 0,
+  fromMature: 0,
+  full: false,
+  oldResult:
+    {
+      base: 0,
+      baseW: 0,
+      exposures:
+        [
+          { integral: 0, live: 4, ts: 0 },
+          { integral: 8, live: 2, ts: 2 },
+          { integral: 10, live: 1, ts: 3 }
+        ],
+      graceEnd: 4,
+      graceStart: 0,
+      head: 0,
+      history:
+        [
+          { integral: 0, live: 4, ts: 0 },
+          { integral: 8, live: 2, ts: 2 },
+          { integral: 10, live: 1, ts: 3 }
+        ],
+      kinds: [0, 1, 0, 1, 0, 1],
+      live: 1,
+      lots: [{ c: 1, ts: 0, w: 0 }],
+      mature: 0,
+      tail: 1,
+      updates:
+        [
+          { eligible: 0, mature: 0, pending: 4, ts: 0 },
+          { eligible: 1, mature: 0, pending: 2, ts: 2 },
+          { eligible: 0, mature: 0, pending: 1, ts: 3 }
+        ]
+    },
+  removed: 0,
+  s:
+    {
+      base: 0,
+      baseW: 0,
+      exposures:
+        [
+          { integral: 0, live: 4, ts: 0 },
+          { integral: 8, live: 2, ts: 2 },
+          { integral: 10, live: 1, ts: 3 }
+        ],
+      graceEnd: 4,
+      graceStart: 0,
+      head: 0,
+      history:
+        [
+          { integral: 0, live: 4, ts: 0 },
+          { integral: 8, live: 2, ts: 2 },
+          { integral: 10, live: 1, ts: 3 }
+        ],
+      kinds: [0, 1, 0, 1, 0, 1],
+      live: 1,
+      lots: [{ c: 1, ts: 0, w: 0 }],
+      mature: 0,
+      tail: 1,
+      updates:
+        [
+          { eligible: 0, mature: 0, pending: 4, ts: 0 },
+          { eligible: 1, mature: 0, pending: 2, ts: 2 },
+          { eligible: 0, mature: 0, pending: 1, ts: 3 }
+        ]
+    }
+}
+
+[State 9]
+{
+  before:
+    {
+      base: 0,
+      baseW: 0,
+      exposures:
+        [{ integral: 0, live: 4, ts: 0 }, { integral: 8, live: 2, ts: 2 }],
+      graceEnd: 4,
+      graceStart: 0,
+      head: 0,
+      history:
+        [{ integral: 0, live: 4, ts: 0 }, { integral: 8, live: 2, ts: 2 }],
+      kinds: [0, 1, 0, 1],
+      live: 2,
+      lots: [{ c: 2, ts: 0, w: 0 }],
+      mature: 0,
+      tail: 1,
+      updates:
+        [
+          { eligible: 0, mature: 0, pending: 4, ts: 0 },
+          { eligible: 1, mature: 0, pending: 2, ts: 2 }
+        ]
+    },
+  candidateResult:
+    {
+      base: 0,
+      baseW: 0,
+      exposures:
+        [
+          { integral: 0, live: 4, ts: 0 },
+          { integral: 8, live: 2, ts: 2 },
+          { integral: 10, live: 1, ts: 3 }
+        ],
+      graceEnd: 4,
+      graceStart: 0,
+      head: 0,
+      history:
+        [
+          { integral: 0, live: 4, ts: 0 },
+          { integral: 8, live: 2, ts: 2 },
+          { integral: 10, live: 1, ts: 3 }
+        ],
+      kinds: [0, 1, 0, 1, 0, 1],
+      live: 1,
+      lots: [{ c: 1, ts: 0, w: 0 }],
+      mature: 0,
+      tail: 1,
+      updates:
+        [
+          { eligible: 0, mature: 0, pending: 4, ts: 0 },
+          { eligible: 1, mature: 0, pending: 2, ts: 2 },
+          { eligible: 0, mature: 0, pending: 1, ts: 3 }
+        ]
+    },
+  clock: 5,
+  consumed: 0,
+  expired: 0,
+  fromMature: 0,
+  full: false,
+  oldResult:
+    {
+      base: 0,
+      baseW: 0,
+      exposures:
+        [
+          { integral: 0, live: 4, ts: 0 },
+          { integral: 8, live: 2, ts: 2 },
+          { integral: 10, live: 1, ts: 3 }
+        ],
+      graceEnd: 4,
+      graceStart: 0,
+      head: 0,
+      history:
+        [
+          { integral: 0, live: 4, ts: 0 },
+          { integral: 8, live: 2, ts: 2 },
+          { integral: 10, live: 1, ts: 3 }
+        ],
+      kinds: [0, 1, 0, 1, 0, 1],
+      live: 1,
+      lots: [{ c: 1, ts: 0, w: 0 }],
+      mature: 0,
+      tail: 1,
+      updates:
+        [
+          { eligible: 0, mature: 0, pending: 4, ts: 0 },
+          { eligible: 1, mature: 0, pending: 2, ts: 2 },
+          { eligible: 0, mature: 0, pending: 1, ts: 3 }
+        ]
+    },
+  removed: 0,
+  s:
+    {
+      base: 0,
+      baseW: 0,
+      exposures:
+        [
+          { integral: 0, live: 4, ts: 0 },
+          { integral: 8, live: 2, ts: 2 },
+          { integral: 10, live: 1, ts: 3 }
+        ],
+      graceEnd: 4,
+      graceStart: 0,
+      head: 0,
+      history:
+        [
+          { integral: 0, live: 4, ts: 0 },
+          { integral: 8, live: 2, ts: 2 },
+          { integral: 10, live: 1, ts: 3 }
+        ],
+      kinds: [0, 1, 0, 1, 0, 1],
+      live: 1,
+      lots: [{ c: 1, ts: 0, w: 0 }],
+      mature: 0,
+      tail: 1,
+      updates:
+        [
+          { eligible: 0, mature: 0, pending: 4, ts: 0 },
+          { eligible: 1, mature: 0, pending: 2, ts: 2 },
+          { eligible: 0, mature: 0, pending: 1, ts: 3 }
+        ]
+    }
+}
+
+[State 10]
+{
+  before:
+    {
+      base: 0,
+      baseW: 0,
+      exposures:
+        [{ integral: 0, live: 4, ts: 0 }, { integral: 8, live: 2, ts: 2 }],
+      graceEnd: 4,
+      graceStart: 0,
+      head: 0,
+      history:
+        [{ integral: 0, live: 4, ts: 0 }, { integral: 8, live: 2, ts: 2 }],
+      kinds: [0, 1, 0, 1],
+      live: 2,
+      lots: [{ c: 2, ts: 0, w: 0 }],
+      mature: 0,
+      tail: 1,
+      updates:
+        [
+          { eligible: 0, mature: 0, pending: 4, ts: 0 },
+          { eligible: 1, mature: 0, pending: 2, ts: 2 }
+        ]
+    },
+  candidateResult:
+    {
+      base: 0,
+      baseW: 0,
+      exposures:
+        [
+          { integral: 0, live: 4, ts: 0 },
+          { integral: 8, live: 2, ts: 2 },
+          { integral: 10, live: 1, ts: 3 }
+        ],
+      graceEnd: 4,
+      graceStart: 0,
+      head: 0,
+      history:
+        [
+          { integral: 0, live: 4, ts: 0 },
+          { integral: 8, live: 2, ts: 2 },
+          { integral: 10, live: 1, ts: 3 }
+        ],
+      kinds: [0, 1, 0, 1, 0, 1],
+      live: 1,
+      lots: [{ c: 1, ts: 0, w: 0 }],
+      mature: 0,
+      tail: 1,
+      updates:
+        [
+          { eligible: 0, mature: 0, pending: 4, ts: 0 },
+          { eligible: 1, mature: 0, pending: 2, ts: 2 },
+          { eligible: 0, mature: 0, pending: 1, ts: 3 }
+        ]
+    },
+  clock: 7,
+  consumed: 0,
+  expired: 0,
+  fromMature: 0,
+  full: false,
+  oldResult:
+    {
+      base: 0,
+      baseW: 0,
+      exposures:
+        [
+          { integral: 0, live: 4, ts: 0 },
+          { integral: 8, live: 2, ts: 2 },
+          { integral: 10, live: 1, ts: 3 }
+        ],
+      graceEnd: 4,
+      graceStart: 0,
+      head: 0,
+      history:
+        [
+          { integral: 0, live: 4, ts: 0 },
+          { integral: 8, live: 2, ts: 2 },
+          { integral: 10, live: 1, ts: 3 }
+        ],
+      kinds: [0, 1, 0, 1, 0, 1],
+      live: 1,
+      lots: [{ c: 1, ts: 0, w: 0 }],
+      mature: 0,
+      tail: 1,
+      updates:
+        [
+          { eligible: 0, mature: 0, pending: 4, ts: 0 },
+          { eligible: 1, mature: 0, pending: 2, ts: 2 },
+          { eligible: 0, mature: 0, pending: 1, ts: 3 }
+        ]
+    },
+  removed: 0,
+  s:
+    {
+      base: 0,
+      baseW: 0,
+      exposures:
+        [
+          { integral: 0, live: 4, ts: 0 },
+          { integral: 8, live: 2, ts: 2 },
+          { integral: 10, live: 1, ts: 3 }
+        ],
+      graceEnd: 4,
+      graceStart: 0,
+      head: 0,
+      history:
+        [
+          { integral: 0, live: 4, ts: 0 },
+          { integral: 8, live: 2, ts: 2 },
+          { integral: 10, live: 1, ts: 3 }
+        ],
+      kinds: [0, 1, 0, 1, 0, 1],
+      live: 1,
+      lots: [{ c: 1, ts: 0, w: 0 }],
+      mature: 0,
+      tail: 1,
+      updates:
+        [
+          { eligible: 0, mature: 0, pending: 4, ts: 0 },
+          { eligible: 1, mature: 0, pending: 2, ts: 2 },
+          { eligible: 0, mature: 0, pending: 1, ts: 3 }
+        ]
+    }
+}
+
+[State 11]
+{
+  before:
+    {
+      base: 0,
+      baseW: 0,
+      exposures:
+        [
+          { integral: 0, live: 4, ts: 0 },
+          { integral: 8, live: 2, ts: 2 },
+          { integral: 10, live: 1, ts: 3 }
+        ],
+      graceEnd: 4,
+      graceStart: 0,
+      head: 0,
+      history:
+        [
+          { integral: 0, live: 4, ts: 0 },
+          { integral: 8, live: 2, ts: 2 },
+          { integral: 10, live: 1, ts: 3 }
+        ],
+      kinds: [0, 1, 0, 1, 0, 1],
+      live: 1,
+      lots: [{ c: 1, ts: 0, w: 0 }],
+      mature: 0,
+      tail: 1,
+      updates:
+        [
+          { eligible: 0, mature: 0, pending: 4, ts: 0 },
+          { eligible: 1, mature: 0, pending: 2, ts: 2 },
+          { eligible: 0, mature: 0, pending: 1, ts: 3 }
+        ]
+    },
+  candidateResult:
+    {
+      base: 0,
+      baseW: 0,
+      exposures:
+        [
+          { integral: 0, live: 4, ts: 0 },
+          { integral: 8, live: 2, ts: 2 },
+          { integral: 10, live: 1, ts: 3 },
+          { integral: 14, live: 4, ts: 7 }
+        ],
+      graceEnd: 11,
+      graceStart: 7,
+      head: 0,
+      history:
+        [
+          { integral: 0, live: 4, ts: 0 },
+          { integral: 8, live: 2, ts: 2 },
+          { integral: 10, live: 1, ts: 3 },
+          { integral: 14, live: 4, ts: 7 }
+        ],
+      kinds: [0, 1, 0, 1, 0, 1, 0, 1],
+      live: 4,
+      lots: [{ c: 3, ts: 7, w: 21 }],
+      mature: 1,
+      tail: 1,
+      updates:
+        [
+          { eligible: 0, mature: 0, pending: 4, ts: 0 },
+          { eligible: 1, mature: 0, pending: 2, ts: 2 },
+          { eligible: 0, mature: 0, pending: 1, ts: 3 },
+          { eligible: 1, mature: 1, pending: 3, ts: 7 }
+        ]
+    },
+  clock: 7,
+  consumed: 0,
+  expired: 0,
+  fromMature: 0,
+  full: false,
+  oldResult:
+    {
+      base: 0,
+      baseW: 0,
+      exposures:
+        [
+          { integral: 0, live: 4, ts: 0 },
+          { integral: 8, live: 2, ts: 2 },
+          { integral: 10, live: 1, ts: 3 },
+          { integral: 14, live: 4, ts: 7 }
+        ],
+      graceEnd: 11,
+      graceStart: 7,
+      head: 0,
+      history:
+        [
+          { integral: 0, live: 4, ts: 0 },
+          { integral: 8, live: 2, ts: 2 },
+          { integral: 10, live: 1, ts: 3 },
+          { integral: 14, live: 4, ts: 7 }
+        ],
+      kinds: [0, 1, 0, 1, 0, 1, 0, 1],
+      live: 4,
+      lots: [{ c: 3, ts: 7, w: 21 }],
+      mature: 1,
+      tail: 1,
+      updates:
+        [
+          { eligible: 0, mature: 0, pending: 4, ts: 0 },
+          { eligible: 1, mature: 0, pending: 2, ts: 2 },
+          { eligible: 0, mature: 0, pending: 1, ts: 3 },
+          { eligible: 1, mature: 1, pending: 3, ts: 7 }
+        ]
+    },
+  removed: 0,
+  s:
+    {
+      base: 0,
+      baseW: 0,
+      exposures:
+        [
+          { integral: 0, live: 4, ts: 0 },
+          { integral: 8, live: 2, ts: 2 },
+          { integral: 10, live: 1, ts: 3 },
+          { integral: 14, live: 4, ts: 7 }
+        ],
+      graceEnd: 11,
+      graceStart: 7,
+      head: 0,
+      history:
+        [
+          { integral: 0, live: 4, ts: 0 },
+          { integral: 8, live: 2, ts: 2 },
+          { integral: 10, live: 1, ts: 3 },
+          { integral: 14, live: 4, ts: 7 }
+        ],
+      kinds: [0, 1, 0, 1, 0, 1, 0, 1],
+      live: 4,
+      lots: [{ c: 3, ts: 7, w: 21 }],
+      mature: 1,
+      tail: 1,
+      updates:
+        [
+          { eligible: 0, mature: 0, pending: 4, ts: 0 },
+          { eligible: 1, mature: 0, pending: 2, ts: 2 },
+          { eligible: 0, mature: 0, pending: 1, ts: 3 },
+          { eligible: 1, mature: 1, pending: 3, ts: 7 }
+        ]
+    }
+}
+
+[State 12]
+{
+  before:
+    {
+      base: 0,
+      baseW: 0,
+      exposures:
+        [
+          { integral: 0, live: 4, ts: 0 },
+          { integral: 8, live: 2, ts: 2 },
+          { integral: 10, live: 1, ts: 3 }
+        ],
+      graceEnd: 4,
+      graceStart: 0,
+      head: 0,
+      history:
+        [
+          { integral: 0, live: 4, ts: 0 },
+          { integral: 8, live: 2, ts: 2 },
+          { integral: 10, live: 1, ts: 3 }
+        ],
+      kinds: [0, 1, 0, 1, 0, 1],
+      live: 1,
+      lots: [{ c: 1, ts: 0, w: 0 }],
+      mature: 0,
+      tail: 1,
+      updates:
+        [
+          { eligible: 0, mature: 0, pending: 4, ts: 0 },
+          { eligible: 1, mature: 0, pending: 2, ts: 2 },
+          { eligible: 0, mature: 0, pending: 1, ts: 3 }
+        ]
+    },
+  candidateResult:
+    {
+      base: 0,
+      baseW: 0,
+      exposures:
+        [
+          { integral: 0, live: 4, ts: 0 },
+          { integral: 8, live: 2, ts: 2 },
+          { integral: 10, live: 1, ts: 3 },
+          { integral: 14, live: 4, ts: 7 }
+        ],
+      graceEnd: 11,
+      graceStart: 7,
+      head: 0,
+      history:
+        [
+          { integral: 0, live: 4, ts: 0 },
+          { integral: 8, live: 2, ts: 2 },
+          { integral: 10, live: 1, ts: 3 },
+          { integral: 14, live: 4, ts: 7 }
+        ],
+      kinds: [0, 1, 0, 1, 0, 1, 0, 1],
+      live: 4,
+      lots: [{ c: 3, ts: 7, w: 21 }],
+      mature: 1,
+      tail: 1,
+      updates:
+        [
+          { eligible: 0, mature: 0, pending: 4, ts: 0 },
+          { eligible: 1, mature: 0, pending: 2, ts: 2 },
+          { eligible: 0, mature: 0, pending: 1, ts: 3 },
+          { eligible: 1, mature: 1, pending: 3, ts: 7 }
+        ]
+    },
+  clock: 7,
+  consumed: 0,
+  expired: 0,
+  fromMature: 0,
+  full: false,
+  oldResult:
+    {
+      base: 0,
+      baseW: 0,
+      exposures:
+        [
+          { integral: 0, live: 4, ts: 0 },
+          { integral: 8, live: 2, ts: 2 },
+          { integral: 10, live: 1, ts: 3 },
+          { integral: 14, live: 4, ts: 7 }
+        ],
+      graceEnd: 11,
+      graceStart: 7,
+      head: 0,
+      history:
+        [
+          { integral: 0, live: 4, ts: 0 },
+          { integral: 8, live: 2, ts: 2 },
+          { integral: 10, live: 1, ts: 3 },
+          { integral: 14, live: 4, ts: 7 }
+        ],
+      kinds: [0, 1, 0, 1, 0, 1, 0, 1],
+      live: 4,
+      lots: [{ c: 3, ts: 7, w: 21 }],
+      mature: 1,
+      tail: 1,
+      updates:
+        [
+          { eligible: 0, mature: 0, pending: 4, ts: 0 },
+          { eligible: 1, mature: 0, pending: 2, ts: 2 },
+          { eligible: 0, mature: 0, pending: 1, ts: 3 },
+          { eligible: 1, mature: 1, pending: 3, ts: 7 }
+        ]
+    },
+  removed: 0,
+  s:
+    {
+      base: 0,
+      baseW: 0,
+      exposures:
+        [
+          { integral: 0, live: 4, ts: 0 },
+          { integral: 8, live: 2, ts: 2 },
+          { integral: 10, live: 1, ts: 3 },
+          { integral: 14, live: 4, ts: 7 }
+        ],
+      graceEnd: 11,
+      graceStart: 7,
+      head: 0,
+      history:
+        [
+          { integral: 0, live: 4, ts: 0 },
+          { integral: 8, live: 2, ts: 2 },
+          { integral: 10, live: 1, ts: 3 },
+          { integral: 14, live: 4, ts: 7 }
+        ],
+      kinds: [0, 1, 0, 1, 0, 1, 0, 1],
+      live: 4,
+      lots: [{ c: 3, ts: 7, w: 21 }],
+      mature: 1,
+      tail: 1,
+      updates:
+        [
+          { eligible: 0, mature: 0, pending: 4, ts: 0 },
+          { eligible: 1, mature: 0, pending: 2, ts: 2 },
+          { eligible: 0, mature: 0, pending: 1, ts: 3 },
+          { eligible: 1, mature: 1, pending: 3, ts: 7 }
+        ]
+    }
+}
+
+[State 13]
+{
+  before:
+    {
+      base: 0,
+      baseW: 0,
+      exposures:
+        [
+          { integral: 0, live: 4, ts: 0 },
+          { integral: 8, live: 2, ts: 2 },
+          { integral: 10, live: 1, ts: 3 }
+        ],
+      graceEnd: 4,
+      graceStart: 0,
+      head: 0,
+      history:
+        [
+          { integral: 0, live: 4, ts: 0 },
+          { integral: 8, live: 2, ts: 2 },
+          { integral: 10, live: 1, ts: 3 }
+        ],
+      kinds: [0, 1, 0, 1, 0, 1],
+      live: 1,
+      lots: [{ c: 1, ts: 0, w: 0 }],
+      mature: 0,
+      tail: 1,
+      updates:
+        [
+          { eligible: 0, mature: 0, pending: 4, ts: 0 },
+          { eligible: 1, mature: 0, pending: 2, ts: 2 },
+          { eligible: 0, mature: 0, pending: 1, ts: 3 }
+        ]
+    },
+  candidateResult:
+    {
+      base: 0,
+      baseW: 0,
+      exposures:
+        [
+          { integral: 0, live: 4, ts: 0 },
+          { integral: 8, live: 2, ts: 2 },
+          { integral: 10, live: 1, ts: 3 },
+          { integral: 14, live: 4, ts: 7 }
+        ],
+      graceEnd: 11,
+      graceStart: 7,
+      head: 0,
+      history:
+        [
+          { integral: 0, live: 4, ts: 0 },
+          { integral: 8, live: 2, ts: 2 },
+          { integral: 10, live: 1, ts: 3 },
+          { integral: 14, live: 4, ts: 7 }
+        ],
+      kinds: [0, 1, 0, 1, 0, 1, 0, 1],
+      live: 4,
+      lots: [{ c: 3, ts: 7, w: 21 }],
+      mature: 1,
+      tail: 1,
+      updates:
+        [
+          { eligible: 0, mature: 0, pending: 4, ts: 0 },
+          { eligible: 1, mature: 0, pending: 2, ts: 2 },
+          { eligible: 0, mature: 0, pending: 1, ts: 3 },
+          { eligible: 1, mature: 1, pending: 3, ts: 7 }
+        ]
+    },
+  clock: 7,
+  consumed: 0,
+  expired: 0,
+  fromMature: 0,
+  full: false,
+  oldResult:
+    {
+      base: 0,
+      baseW: 0,
+      exposures:
+        [
+          { integral: 0, live: 4, ts: 0 },
+          { integral: 8, live: 2, ts: 2 },
+          { integral: 10, live: 1, ts: 3 },
+          { integral: 14, live: 4, ts: 7 }
+        ],
+      graceEnd: 11,
+      graceStart: 7,
+      head: 0,
+      history:
+        [
+          { integral: 0, live: 4, ts: 0 },
+          { integral: 8, live: 2, ts: 2 },
+          { integral: 10, live: 1, ts: 3 },
+          { integral: 14, live: 4, ts: 7 }
+        ],
+      kinds: [0, 1, 0, 1, 0, 1, 0, 1],
+      live: 4,
+      lots: [{ c: 3, ts: 7, w: 21 }],
+      mature: 1,
+      tail: 1,
+      updates:
+        [
+          { eligible: 0, mature: 0, pending: 4, ts: 0 },
+          { eligible: 1, mature: 0, pending: 2, ts: 2 },
+          { eligible: 0, mature: 0, pending: 1, ts: 3 },
+          { eligible: 1, mature: 1, pending: 3, ts: 7 }
+        ]
+    },
+  removed: 0,
+  s:
+    {
+      base: 0,
+      baseW: 0,
+      exposures:
+        [
+          { integral: 0, live: 4, ts: 0 },
+          { integral: 8, live: 2, ts: 2 },
+          { integral: 10, live: 1, ts: 3 },
+          { integral: 14, live: 4, ts: 7 }
+        ],
+      graceEnd: 11,
+      graceStart: 7,
+      head: 0,
+      history:
+        [
+          { integral: 0, live: 4, ts: 0 },
+          { integral: 8, live: 2, ts: 2 },
+          { integral: 10, live: 1, ts: 3 },
+          { integral: 14, live: 4, ts: 7 }
+        ],
+      kinds: [0, 1, 0, 1, 0, 1, 0, 1],
+      live: 4,
+      lots: [{ c: 3, ts: 7, w: 21 }],
+      mature: 1,
+      tail: 1,
+      updates:
+        [
+          { eligible: 0, mature: 0, pending: 4, ts: 0 },
+          { eligible: 1, mature: 0, pending: 2, ts: 2 },
+          { eligible: 0, mature: 0, pending: 1, ts: 3 },
+          { eligible: 1, mature: 1, pending: 3, ts: 7 }
+        ]
+    }
+}
+
+[State 14]
+{
+  before:
+    {
+      base: 0,
+      baseW: 0,
+      exposures:
+        [
+          { integral: 0, live: 4, ts: 0 },
+          { integral: 8, live: 2, ts: 2 },
+          { integral: 10, live: 1, ts: 3 }
+        ],
+      graceEnd: 4,
+      graceStart: 0,
+      head: 0,
+      history:
+        [
+          { integral: 0, live: 4, ts: 0 },
+          { integral: 8, live: 2, ts: 2 },
+          { integral: 10, live: 1, ts: 3 }
+        ],
+      kinds: [0, 1, 0, 1, 0, 1],
+      live: 1,
+      lots: [{ c: 1, ts: 0, w: 0 }],
+      mature: 0,
+      tail: 1,
+      updates:
+        [
+          { eligible: 0, mature: 0, pending: 4, ts: 0 },
+          { eligible: 1, mature: 0, pending: 2, ts: 2 },
+          { eligible: 0, mature: 0, pending: 1, ts: 3 }
+        ]
+    },
+  candidateResult:
+    {
+      base: 0,
+      baseW: 0,
+      exposures:
+        [
+          { integral: 0, live: 4, ts: 0 },
+          { integral: 8, live: 2, ts: 2 },
+          { integral: 10, live: 1, ts: 3 },
+          { integral: 14, live: 4, ts: 7 }
+        ],
+      graceEnd: 11,
+      graceStart: 7,
+      head: 0,
+      history:
+        [
+          { integral: 0, live: 4, ts: 0 },
+          { integral: 8, live: 2, ts: 2 },
+          { integral: 10, live: 1, ts: 3 },
+          { integral: 14, live: 4, ts: 7 }
+        ],
+      kinds: [0, 1, 0, 1, 0, 1, 0, 1],
+      live: 4,
+      lots: [{ c: 3, ts: 7, w: 21 }],
+      mature: 1,
+      tail: 1,
+      updates:
+        [
+          { eligible: 0, mature: 0, pending: 4, ts: 0 },
+          { eligible: 1, mature: 0, pending: 2, ts: 2 },
+          { eligible: 0, mature: 0, pending: 1, ts: 3 },
+          { eligible: 1, mature: 1, pending: 3, ts: 7 }
+        ]
+    },
+  clock: 8,
+  consumed: 0,
+  expired: 0,
+  fromMature: 0,
+  full: false,
+  oldResult:
+    {
+      base: 0,
+      baseW: 0,
+      exposures:
+        [
+          { integral: 0, live: 4, ts: 0 },
+          { integral: 8, live: 2, ts: 2 },
+          { integral: 10, live: 1, ts: 3 },
+          { integral: 14, live: 4, ts: 7 }
+        ],
+      graceEnd: 11,
+      graceStart: 7,
+      head: 0,
+      history:
+        [
+          { integral: 0, live: 4, ts: 0 },
+          { integral: 8, live: 2, ts: 2 },
+          { integral: 10, live: 1, ts: 3 },
+          { integral: 14, live: 4, ts: 7 }
+        ],
+      kinds: [0, 1, 0, 1, 0, 1, 0, 1],
+      live: 4,
+      lots: [{ c: 3, ts: 7, w: 21 }],
+      mature: 1,
+      tail: 1,
+      updates:
+        [
+          { eligible: 0, mature: 0, pending: 4, ts: 0 },
+          { eligible: 1, mature: 0, pending: 2, ts: 2 },
+          { eligible: 0, mature: 0, pending: 1, ts: 3 },
+          { eligible: 1, mature: 1, pending: 3, ts: 7 }
+        ]
+    },
+  removed: 0,
+  s:
+    {
+      base: 0,
+      baseW: 0,
+      exposures:
+        [
+          { integral: 0, live: 4, ts: 0 },
+          { integral: 8, live: 2, ts: 2 },
+          { integral: 10, live: 1, ts: 3 },
+          { integral: 14, live: 4, ts: 7 }
+        ],
+      graceEnd: 11,
+      graceStart: 7,
+      head: 0,
+      history:
+        [
+          { integral: 0, live: 4, ts: 0 },
+          { integral: 8, live: 2, ts: 2 },
+          { integral: 10, live: 1, ts: 3 },
+          { integral: 14, live: 4, ts: 7 }
+        ],
+      kinds: [0, 1, 0, 1, 0, 1, 0, 1],
+      live: 4,
+      lots: [{ c: 3, ts: 7, w: 21 }],
+      mature: 1,
+      tail: 1,
+      updates:
+        [
+          { eligible: 0, mature: 0, pending: 4, ts: 0 },
+          { eligible: 1, mature: 0, pending: 2, ts: 2 },
+          { eligible: 0, mature: 0, pending: 1, ts: 3 },
+          { eligible: 1, mature: 1, pending: 3, ts: 7 }
+        ]
+    }
+}
+
+[State 15]
+{
+  before:
+    {
+      base: 0,
+      baseW: 0,
+      exposures:
+        [
+          { integral: 0, live: 4, ts: 0 },
+          { integral: 8, live: 2, ts: 2 },
+          { integral: 10, live: 1, ts: 3 }
+        ],
+      graceEnd: 4,
+      graceStart: 0,
+      head: 0,
+      history:
+        [
+          { integral: 0, live: 4, ts: 0 },
+          { integral: 8, live: 2, ts: 2 },
+          { integral: 10, live: 1, ts: 3 }
+        ],
+      kinds: [0, 1, 0, 1, 0, 1],
+      live: 1,
+      lots: [{ c: 1, ts: 0, w: 0 }],
+      mature: 0,
+      tail: 1,
+      updates:
+        [
+          { eligible: 0, mature: 0, pending: 4, ts: 0 },
+          { eligible: 1, mature: 0, pending: 2, ts: 2 },
+          { eligible: 0, mature: 0, pending: 1, ts: 3 }
+        ]
+    },
+  candidateResult:
+    {
+      base: 0,
+      baseW: 0,
+      exposures:
+        [
+          { integral: 0, live: 4, ts: 0 },
+          { integral: 8, live: 2, ts: 2 },
+          { integral: 10, live: 1, ts: 3 },
+          { integral: 14, live: 4, ts: 7 }
+        ],
+      graceEnd: 11,
+      graceStart: 7,
+      head: 0,
+      history:
+        [
+          { integral: 0, live: 4, ts: 0 },
+          { integral: 8, live: 2, ts: 2 },
+          { integral: 10, live: 1, ts: 3 },
+          { integral: 14, live: 4, ts: 7 }
+        ],
+      kinds: [0, 1, 0, 1, 0, 1, 0, 1],
+      live: 4,
+      lots: [{ c: 3, ts: 7, w: 21 }],
+      mature: 1,
+      tail: 1,
+      updates:
+        [
+          { eligible: 0, mature: 0, pending: 4, ts: 0 },
+          { eligible: 1, mature: 0, pending: 2, ts: 2 },
+          { eligible: 0, mature: 0, pending: 1, ts: 3 },
+          { eligible: 1, mature: 1, pending: 3, ts: 7 }
+        ]
+    },
+  clock: 8,
+  consumed: 0,
+  expired: 0,
+  fromMature: 0,
+  full: false,
+  oldResult:
+    {
+      base: 0,
+      baseW: 0,
+      exposures:
+        [
+          { integral: 0, live: 4, ts: 0 },
+          { integral: 8, live: 2, ts: 2 },
+          { integral: 10, live: 1, ts: 3 },
+          { integral: 14, live: 4, ts: 7 }
+        ],
+      graceEnd: 11,
+      graceStart: 7,
+      head: 0,
+      history:
+        [
+          { integral: 0, live: 4, ts: 0 },
+          { integral: 8, live: 2, ts: 2 },
+          { integral: 10, live: 1, ts: 3 },
+          { integral: 14, live: 4, ts: 7 }
+        ],
+      kinds: [0, 1, 0, 1, 0, 1, 0, 1],
+      live: 4,
+      lots: [{ c: 3, ts: 7, w: 21 }],
+      mature: 1,
+      tail: 1,
+      updates:
+        [
+          { eligible: 0, mature: 0, pending: 4, ts: 0 },
+          { eligible: 1, mature: 0, pending: 2, ts: 2 },
+          { eligible: 0, mature: 0, pending: 1, ts: 3 },
+          { eligible: 1, mature: 1, pending: 3, ts: 7 }
+        ]
+    },
+  removed: 0,
+  s:
+    {
+      base: 0,
+      baseW: 0,
+      exposures:
+        [
+          { integral: 0, live: 4, ts: 0 },
+          { integral: 8, live: 2, ts: 2 },
+          { integral: 10, live: 1, ts: 3 },
+          { integral: 14, live: 4, ts: 7 }
+        ],
+      graceEnd: 11,
+      graceStart: 7,
+      head: 0,
+      history:
+        [
+          { integral: 0, live: 4, ts: 0 },
+          { integral: 8, live: 2, ts: 2 },
+          { integral: 10, live: 1, ts: 3 },
+          { integral: 14, live: 4, ts: 7 }
+        ],
+      kinds: [0, 1, 0, 1, 0, 1, 0, 1],
+      live: 4,
+      lots: [{ c: 3, ts: 7, w: 21 }],
+      mature: 1,
+      tail: 1,
+      updates:
+        [
+          { eligible: 0, mature: 0, pending: 4, ts: 0 },
+          { eligible: 1, mature: 0, pending: 2, ts: 2 },
+          { eligible: 0, mature: 0, pending: 1, ts: 3 },
+          { eligible: 1, mature: 1, pending: 3, ts: 7 }
+        ]
+    }
+}
+
+[State 16]
+{
+  before:
+    {
+      base: 0,
+      baseW: 0,
+      exposures:
+        [
+          { integral: 0, live: 4, ts: 0 },
+          { integral: 8, live: 2, ts: 2 },
+          { integral: 10, live: 1, ts: 3 }
+        ],
+      graceEnd: 4,
+      graceStart: 0,
+      head: 0,
+      history:
+        [
+          { integral: 0, live: 4, ts: 0 },
+          { integral: 8, live: 2, ts: 2 },
+          { integral: 10, live: 1, ts: 3 }
+        ],
+      kinds: [0, 1, 0, 1, 0, 1],
+      live: 1,
+      lots: [{ c: 1, ts: 0, w: 0 }],
+      mature: 0,
+      tail: 1,
+      updates:
+        [
+          { eligible: 0, mature: 0, pending: 4, ts: 0 },
+          { eligible: 1, mature: 0, pending: 2, ts: 2 },
+          { eligible: 0, mature: 0, pending: 1, ts: 3 }
+        ]
+    },
+  candidateResult:
+    {
+      base: 0,
+      baseW: 0,
+      exposures:
+        [
+          { integral: 0, live: 4, ts: 0 },
+          { integral: 8, live: 2, ts: 2 },
+          { integral: 10, live: 1, ts: 3 },
+          { integral: 14, live: 4, ts: 7 }
+        ],
+      graceEnd: 11,
+      graceStart: 7,
+      head: 0,
+      history:
+        [
+          { integral: 0, live: 4, ts: 0 },
+          { integral: 8, live: 2, ts: 2 },
+          { integral: 10, live: 1, ts: 3 },
+          { integral: 14, live: 4, ts: 7 }
+        ],
+      kinds: [0, 1, 0, 1, 0, 1, 0, 1],
+      live: 4,
+      lots: [{ c: 3, ts: 7, w: 21 }],
+      mature: 1,
+      tail: 1,
+      updates:
+        [
+          { eligible: 0, mature: 0, pending: 4, ts: 0 },
+          { eligible: 1, mature: 0, pending: 2, ts: 2 },
+          { eligible: 0, mature: 0, pending: 1, ts: 3 },
+          { eligible: 1, mature: 1, pending: 3, ts: 7 }
+        ]
+    },
+  clock: 10,
+  consumed: 0,
+  expired: 0,
+  fromMature: 0,
+  full: false,
+  oldResult:
+    {
+      base: 0,
+      baseW: 0,
+      exposures:
+        [
+          { integral: 0, live: 4, ts: 0 },
+          { integral: 8, live: 2, ts: 2 },
+          { integral: 10, live: 1, ts: 3 },
+          { integral: 14, live: 4, ts: 7 }
+        ],
+      graceEnd: 11,
+      graceStart: 7,
+      head: 0,
+      history:
+        [
+          { integral: 0, live: 4, ts: 0 },
+          { integral: 8, live: 2, ts: 2 },
+          { integral: 10, live: 1, ts: 3 },
+          { integral: 14, live: 4, ts: 7 }
+        ],
+      kinds: [0, 1, 0, 1, 0, 1, 0, 1],
+      live: 4,
+      lots: [{ c: 3, ts: 7, w: 21 }],
+      mature: 1,
+      tail: 1,
+      updates:
+        [
+          { eligible: 0, mature: 0, pending: 4, ts: 0 },
+          { eligible: 1, mature: 0, pending: 2, ts: 2 },
+          { eligible: 0, mature: 0, pending: 1, ts: 3 },
+          { eligible: 1, mature: 1, pending: 3, ts: 7 }
+        ]
+    },
+  removed: 0,
+  s:
+    {
+      base: 0,
+      baseW: 0,
+      exposures:
+        [
+          { integral: 0, live: 4, ts: 0 },
+          { integral: 8, live: 2, ts: 2 },
+          { integral: 10, live: 1, ts: 3 },
+          { integral: 14, live: 4, ts: 7 }
+        ],
+      graceEnd: 11,
+      graceStart: 7,
+      head: 0,
+      history:
+        [
+          { integral: 0, live: 4, ts: 0 },
+          { integral: 8, live: 2, ts: 2 },
+          { integral: 10, live: 1, ts: 3 },
+          { integral: 14, live: 4, ts: 7 }
+        ],
+      kinds: [0, 1, 0, 1, 0, 1, 0, 1],
+      live: 4,
+      lots: [{ c: 3, ts: 7, w: 21 }],
+      mature: 1,
+      tail: 1,
+      updates:
+        [
+          { eligible: 0, mature: 0, pending: 4, ts: 0 },
+          { eligible: 1, mature: 0, pending: 2, ts: 2 },
+          { eligible: 0, mature: 0, pending: 1, ts: 3 },
+          { eligible: 1, mature: 1, pending: 3, ts: 7 }
+        ]
+    }
+}
+
+[State 17]
+{
+  before:
+    {
+      base: 0,
+      baseW: 0,
+      exposures:
+        [
+          { integral: 0, live: 4, ts: 0 },
+          { integral: 8, live: 2, ts: 2 },
+          { integral: 10, live: 1, ts: 3 }
+        ],
+      graceEnd: 4,
+      graceStart: 0,
+      head: 0,
+      history:
+        [
+          { integral: 0, live: 4, ts: 0 },
+          { integral: 8, live: 2, ts: 2 },
+          { integral: 10, live: 1, ts: 3 }
+        ],
+      kinds: [0, 1, 0, 1, 0, 1],
+      live: 1,
+      lots: [{ c: 1, ts: 0, w: 0 }],
+      mature: 0,
+      tail: 1,
+      updates:
+        [
+          { eligible: 0, mature: 0, pending: 4, ts: 0 },
+          { eligible: 1, mature: 0, pending: 2, ts: 2 },
+          { eligible: 0, mature: 0, pending: 1, ts: 3 }
+        ]
+    },
+  candidateResult:
+    {
+      base: 0,
+      baseW: 0,
+      exposures:
+        [
+          { integral: 0, live: 4, ts: 0 },
+          { integral: 8, live: 2, ts: 2 },
+          { integral: 10, live: 1, ts: 3 },
+          { integral: 14, live: 4, ts: 7 }
+        ],
+      graceEnd: 11,
+      graceStart: 7,
+      head: 0,
+      history:
+        [
+          { integral: 0, live: 4, ts: 0 },
+          { integral: 8, live: 2, ts: 2 },
+          { integral: 10, live: 1, ts: 3 },
+          { integral: 14, live: 4, ts: 7 }
+        ],
+      kinds: [0, 1, 0, 1, 0, 1, 0, 1],
+      live: 4,
+      lots: [{ c: 3, ts: 7, w: 21 }],
+      mature: 1,
+      tail: 1,
+      updates:
+        [
+          { eligible: 0, mature: 0, pending: 4, ts: 0 },
+          { eligible: 1, mature: 0, pending: 2, ts: 2 },
+          { eligible: 0, mature: 0, pending: 1, ts: 3 },
+          { eligible: 1, mature: 1, pending: 3, ts: 7 }
+        ]
+    },
+  clock: 10,
+  consumed: 0,
+  expired: 0,
+  fromMature: 0,
+  full: false,
+  oldResult:
+    {
+      base: 0,
+      baseW: 0,
+      exposures:
+        [
+          { integral: 0, live: 4, ts: 0 },
+          { integral: 8, live: 2, ts: 2 },
+          { integral: 10, live: 1, ts: 3 },
+          { integral: 14, live: 4, ts: 7 }
+        ],
+      graceEnd: 11,
+      graceStart: 7,
+      head: 0,
+      history:
+        [
+          { integral: 0, live: 4, ts: 0 },
+          { integral: 8, live: 2, ts: 2 },
+          { integral: 10, live: 1, ts: 3 },
+          { integral: 14, live: 4, ts: 7 }
+        ],
+      kinds: [0, 1, 0, 1, 0, 1, 0, 1],
+      live: 4,
+      lots: [{ c: 3, ts: 7, w: 21 }],
+      mature: 1,
+      tail: 1,
+      updates:
+        [
+          { eligible: 0, mature: 0, pending: 4, ts: 0 },
+          { eligible: 1, mature: 0, pending: 2, ts: 2 },
+          { eligible: 0, mature: 0, pending: 1, ts: 3 },
+          { eligible: 1, mature: 1, pending: 3, ts: 7 }
+        ]
+    },
+  removed: 0,
+  s:
+    {
+      base: 0,
+      baseW: 0,
+      exposures:
+        [
+          { integral: 0, live: 4, ts: 0 },
+          { integral: 8, live: 2, ts: 2 },
+          { integral: 10, live: 1, ts: 3 },
+          { integral: 14, live: 4, ts: 7 }
+        ],
+      graceEnd: 11,
+      graceStart: 7,
+      head: 0,
+      history:
+        [
+          { integral: 0, live: 4, ts: 0 },
+          { integral: 8, live: 2, ts: 2 },
+          { integral: 10, live: 1, ts: 3 },
+          { integral: 14, live: 4, ts: 7 }
+        ],
+      kinds: [0, 1, 0, 1, 0, 1, 0, 1],
+      live: 4,
+      lots: [{ c: 3, ts: 7, w: 21 }],
+      mature: 1,
+      tail: 1,
+      updates:
+        [
+          { eligible: 0, mature: 0, pending: 4, ts: 0 },
+          { eligible: 1, mature: 0, pending: 2, ts: 2 },
+          { eligible: 0, mature: 0, pending: 1, ts: 3 },
+          { eligible: 1, mature: 1, pending: 3, ts: 7 }
+        ]
+    }
+}
+
+[State 18]
+{
+  before:
+    {
+      base: 0,
+      baseW: 0,
+      exposures:
+        [
+          { integral: 0, live: 4, ts: 0 },
+          { integral: 8, live: 2, ts: 2 },
+          { integral: 10, live: 1, ts: 3 }
+        ],
+      graceEnd: 4,
+      graceStart: 0,
+      head: 0,
+      history:
+        [
+          { integral: 0, live: 4, ts: 0 },
+          { integral: 8, live: 2, ts: 2 },
+          { integral: 10, live: 1, ts: 3 }
+        ],
+      kinds: [0, 1, 0, 1, 0, 1],
+      live: 1,
+      lots: [{ c: 1, ts: 0, w: 0 }],
+      mature: 0,
+      tail: 1,
+      updates:
+        [
+          { eligible: 0, mature: 0, pending: 4, ts: 0 },
+          { eligible: 1, mature: 0, pending: 2, ts: 2 },
+          { eligible: 0, mature: 0, pending: 1, ts: 3 }
+        ]
+    },
+  candidateResult:
+    {
+      base: 0,
+      baseW: 0,
+      exposures:
+        [
+          { integral: 0, live: 4, ts: 0 },
+          { integral: 8, live: 2, ts: 2 },
+          { integral: 10, live: 1, ts: 3 },
+          { integral: 14, live: 4, ts: 7 }
+        ],
+      graceEnd: 11,
+      graceStart: 7,
+      head: 0,
+      history:
+        [
+          { integral: 0, live: 4, ts: 0 },
+          { integral: 8, live: 2, ts: 2 },
+          { integral: 10, live: 1, ts: 3 },
+          { integral: 14, live: 4, ts: 7 }
+        ],
+      kinds: [0, 1, 0, 1, 0, 1, 0, 1],
+      live: 4,
+      lots: [{ c: 3, ts: 7, w: 21 }],
+      mature: 1,
+      tail: 1,
+      updates:
+        [
+          { eligible: 0, mature: 0, pending: 4, ts: 0 },
+          { eligible: 1, mature: 0, pending: 2, ts: 2 },
+          { eligible: 0, mature: 0, pending: 1, ts: 3 },
+          { eligible: 1, mature: 1, pending: 3, ts: 7 }
+        ]
+    },
+  clock: 12,
+  consumed: 0,
+  expired: 0,
+  fromMature: 0,
+  full: false,
+  oldResult:
+    {
+      base: 0,
+      baseW: 0,
+      exposures:
+        [
+          { integral: 0, live: 4, ts: 0 },
+          { integral: 8, live: 2, ts: 2 },
+          { integral: 10, live: 1, ts: 3 },
+          { integral: 14, live: 4, ts: 7 }
+        ],
+      graceEnd: 11,
+      graceStart: 7,
+      head: 0,
+      history:
+        [
+          { integral: 0, live: 4, ts: 0 },
+          { integral: 8, live: 2, ts: 2 },
+          { integral: 10, live: 1, ts: 3 },
+          { integral: 14, live: 4, ts: 7 }
+        ],
+      kinds: [0, 1, 0, 1, 0, 1, 0, 1],
+      live: 4,
+      lots: [{ c: 3, ts: 7, w: 21 }],
+      mature: 1,
+      tail: 1,
+      updates:
+        [
+          { eligible: 0, mature: 0, pending: 4, ts: 0 },
+          { eligible: 1, mature: 0, pending: 2, ts: 2 },
+          { eligible: 0, mature: 0, pending: 1, ts: 3 },
+          { eligible: 1, mature: 1, pending: 3, ts: 7 }
+        ]
+    },
+  removed: 0,
+  s:
+    {
+      base: 0,
+      baseW: 0,
+      exposures:
+        [
+          { integral: 0, live: 4, ts: 0 },
+          { integral: 8, live: 2, ts: 2 },
+          { integral: 10, live: 1, ts: 3 },
+          { integral: 14, live: 4, ts: 7 }
+        ],
+      graceEnd: 11,
+      graceStart: 7,
+      head: 0,
+      history:
+        [
+          { integral: 0, live: 4, ts: 0 },
+          { integral: 8, live: 2, ts: 2 },
+          { integral: 10, live: 1, ts: 3 },
+          { integral: 14, live: 4, ts: 7 }
+        ],
+      kinds: [0, 1, 0, 1, 0, 1, 0, 1],
+      live: 4,
+      lots: [{ c: 3, ts: 7, w: 21 }],
+      mature: 1,
+      tail: 1,
+      updates:
+        [
+          { eligible: 0, mature: 0, pending: 4, ts: 0 },
+          { eligible: 1, mature: 0, pending: 2, ts: 2 },
+          { eligible: 0, mature: 0, pending: 1, ts: 3 },
+          { eligible: 1, mature: 1, pending: 3, ts: 7 }
+        ]
+    }
+}
+
+[State 19]
+{
+  before:
+    {
+      base: 0,
+      baseW: 0,
+      exposures:
+        [
+          { integral: 0, live: 4, ts: 0 },
+          { integral: 8, live: 2, ts: 2 },
+          { integral: 10, live: 1, ts: 3 }
+        ],
+      graceEnd: 4,
+      graceStart: 0,
+      head: 0,
+      history:
+        [
+          { integral: 0, live: 4, ts: 0 },
+          { integral: 8, live: 2, ts: 2 },
+          { integral: 10, live: 1, ts: 3 }
+        ],
+      kinds: [0, 1, 0, 1, 0, 1],
+      live: 1,
+      lots: [{ c: 1, ts: 0, w: 0 }],
+      mature: 0,
+      tail: 1,
+      updates:
+        [
+          { eligible: 0, mature: 0, pending: 4, ts: 0 },
+          { eligible: 1, mature: 0, pending: 2, ts: 2 },
+          { eligible: 0, mature: 0, pending: 1, ts: 3 }
+        ]
+    },
+  candidateResult:
+    {
+      base: 0,
+      baseW: 0,
+      exposures:
+        [
+          { integral: 0, live: 4, ts: 0 },
+          { integral: 8, live: 2, ts: 2 },
+          { integral: 10, live: 1, ts: 3 },
+          { integral: 14, live: 4, ts: 7 }
+        ],
+      graceEnd: 11,
+      graceStart: 7,
+      head: 0,
+      history:
+        [
+          { integral: 0, live: 4, ts: 0 },
+          { integral: 8, live: 2, ts: 2 },
+          { integral: 10, live: 1, ts: 3 },
+          { integral: 14, live: 4, ts: 7 }
+        ],
+      kinds: [0, 1, 0, 1, 0, 1, 0, 1],
+      live: 4,
+      lots: [{ c: 3, ts: 7, w: 21 }],
+      mature: 1,
+      tail: 1,
+      updates:
+        [
+          { eligible: 0, mature: 0, pending: 4, ts: 0 },
+          { eligible: 1, mature: 0, pending: 2, ts: 2 },
+          { eligible: 0, mature: 0, pending: 1, ts: 3 },
+          { eligible: 1, mature: 1, pending: 3, ts: 7 }
+        ]
+    },
+  clock: 12,
+  consumed: 0,
+  expired: 0,
+  fromMature: 0,
+  full: false,
+  oldResult:
+    {
+      base: 0,
+      baseW: 0,
+      exposures:
+        [
+          { integral: 0, live: 4, ts: 0 },
+          { integral: 8, live: 2, ts: 2 },
+          { integral: 10, live: 1, ts: 3 },
+          { integral: 14, live: 4, ts: 7 }
+        ],
+      graceEnd: 11,
+      graceStart: 7,
+      head: 0,
+      history:
+        [
+          { integral: 0, live: 4, ts: 0 },
+          { integral: 8, live: 2, ts: 2 },
+          { integral: 10, live: 1, ts: 3 },
+          { integral: 14, live: 4, ts: 7 }
+        ],
+      kinds: [0, 1, 0, 1, 0, 1, 0, 1],
+      live: 4,
+      lots: [{ c: 3, ts: 7, w: 21 }],
+      mature: 1,
+      tail: 1,
+      updates:
+        [
+          { eligible: 0, mature: 0, pending: 4, ts: 0 },
+          { eligible: 1, mature: 0, pending: 2, ts: 2 },
+          { eligible: 0, mature: 0, pending: 1, ts: 3 },
+          { eligible: 1, mature: 1, pending: 3, ts: 7 }
+        ]
+    },
+  removed: 0,
+  s:
+    {
+      base: 0,
+      baseW: 0,
+      exposures:
+        [
+          { integral: 0, live: 4, ts: 0 },
+          { integral: 8, live: 2, ts: 2 },
+          { integral: 10, live: 1, ts: 3 },
+          { integral: 14, live: 4, ts: 7 }
+        ],
+      graceEnd: 11,
+      graceStart: 7,
+      head: 0,
+      history:
+        [
+          { integral: 0, live: 4, ts: 0 },
+          { integral: 8, live: 2, ts: 2 },
+          { integral: 10, live: 1, ts: 3 },
+          { integral: 14, live: 4, ts: 7 }
+        ],
+      kinds: [0, 1, 0, 1, 0, 1, 0, 1],
+      live: 4,
+      lots: [{ c: 3, ts: 7, w: 21 }],
+      mature: 1,
+      tail: 1,
+      updates:
+        [
+          { eligible: 0, mature: 0, pending: 4, ts: 0 },
+          { eligible: 1, mature: 0, pending: 2, ts: 2 },
+          { eligible: 0, mature: 0, pending: 1, ts: 3 },
+          { eligible: 1, mature: 1, pending: 3, ts: 7 }
+        ]
+    }
+}
+
+[State 20]
+{
+  before:
+    {
+      base: 0,
+      baseW: 0,
+      exposures:
+        [
+          { integral: 0, live: 4, ts: 0 },
+          { integral: 8, live: 2, ts: 2 },
+          { integral: 10, live: 1, ts: 3 }
+        ],
+      graceEnd: 4,
+      graceStart: 0,
+      head: 0,
+      history:
+        [
+          { integral: 0, live: 4, ts: 0 },
+          { integral: 8, live: 2, ts: 2 },
+          { integral: 10, live: 1, ts: 3 }
+        ],
+      kinds: [0, 1, 0, 1, 0, 1],
+      live: 1,
+      lots: [{ c: 1, ts: 0, w: 0 }],
+      mature: 0,
+      tail: 1,
+      updates:
+        [
+          { eligible: 0, mature: 0, pending: 4, ts: 0 },
+          { eligible: 1, mature: 0, pending: 2, ts: 2 },
+          { eligible: 0, mature: 0, pending: 1, ts: 3 }
+        ]
+    },
+  candidateResult:
+    {
+      base: 0,
+      baseW: 0,
+      exposures:
+        [
+          { integral: 0, live: 4, ts: 0 },
+          { integral: 8, live: 2, ts: 2 },
+          { integral: 10, live: 1, ts: 3 },
+          { integral: 14, live: 4, ts: 7 }
+        ],
+      graceEnd: 11,
+      graceStart: 7,
+      head: 0,
+      history:
+        [
+          { integral: 0, live: 4, ts: 0 },
+          { integral: 8, live: 2, ts: 2 },
+          { integral: 10, live: 1, ts: 3 },
+          { integral: 14, live: 4, ts: 7 }
+        ],
+      kinds: [0, 1, 0, 1, 0, 1, 0, 1],
+      live: 4,
+      lots: [{ c: 3, ts: 7, w: 21 }],
+      mature: 1,
+      tail: 1,
+      updates:
+        [
+          { eligible: 0, mature: 0, pending: 4, ts: 0 },
+          { eligible: 1, mature: 0, pending: 2, ts: 2 },
+          { eligible: 0, mature: 0, pending: 1, ts: 3 },
+          { eligible: 1, mature: 1, pending: 3, ts: 7 }
+        ]
+    },
+  clock: 12,
+  consumed: 0,
+  expired: 0,
+  fromMature: 0,
+  full: false,
+  oldResult:
+    {
+      base: 0,
+      baseW: 0,
+      exposures:
+        [
+          { integral: 0, live: 4, ts: 0 },
+          { integral: 8, live: 2, ts: 2 },
+          { integral: 10, live: 1, ts: 3 },
+          { integral: 14, live: 4, ts: 7 }
+        ],
+      graceEnd: 11,
+      graceStart: 7,
+      head: 0,
+      history:
+        [
+          { integral: 0, live: 4, ts: 0 },
+          { integral: 8, live: 2, ts: 2 },
+          { integral: 10, live: 1, ts: 3 },
+          { integral: 14, live: 4, ts: 7 }
+        ],
+      kinds: [0, 1, 0, 1, 0, 1, 0, 1],
+      live: 4,
+      lots: [{ c: 3, ts: 7, w: 21 }],
+      mature: 1,
+      tail: 1,
+      updates:
+        [
+          { eligible: 0, mature: 0, pending: 4, ts: 0 },
+          { eligible: 1, mature: 0, pending: 2, ts: 2 },
+          { eligible: 0, mature: 0, pending: 1, ts: 3 },
+          { eligible: 1, mature: 1, pending: 3, ts: 7 }
+        ]
+    },
+  removed: 0,
+  s:
+    {
+      base: 0,
+      baseW: 0,
+      exposures:
+        [
+          { integral: 0, live: 4, ts: 0 },
+          { integral: 8, live: 2, ts: 2 },
+          { integral: 10, live: 1, ts: 3 },
+          { integral: 14, live: 4, ts: 7 }
+        ],
+      graceEnd: 11,
+      graceStart: 7,
+      head: 0,
+      history:
+        [
+          { integral: 0, live: 4, ts: 0 },
+          { integral: 8, live: 2, ts: 2 },
+          { integral: 10, live: 1, ts: 3 },
+          { integral: 14, live: 4, ts: 7 }
+        ],
+      kinds: [0, 1, 0, 1, 0, 1, 0, 1],
+      live: 4,
+      lots: [{ c: 3, ts: 7, w: 21 }],
+      mature: 1,
+      tail: 1,
+      updates:
+        [
+          { eligible: 0, mature: 0, pending: 4, ts: 0 },
+          { eligible: 1, mature: 0, pending: 2, ts: 2 },
+          { eligible: 0, mature: 0, pending: 1, ts: 3 },
+          { eligible: 1, mature: 1, pending: 3, ts: 7 }
+        ]
+    }
+}
+
+[ok] No violation found (129742ms at 154 traces/second).
+Trace length statistics: max=21, min=21, average=21.00
+You may increase --max-samples and --max-steps.
+Use --verbosity to produce more (or less) output.
+Use --seed=0x5c3 --backend=typescript to reproduce.

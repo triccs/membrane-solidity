@@ -1,0 +1,37 @@
+{
+  "variant": "original",
+  "mode": "all49",
+  "command": [
+    "/Users/EBmic/.foundry/bin/forge",
+    "test",
+    "--offline",
+    "-j",
+    "1",
+    "--fuzz-seed",
+    "0x5c3",
+    "--fuzz-runs",
+    "256",
+    "--match-contract",
+    "^(CuratorCarryLedgerTest|CarryFullCloseMaturityEquivalenceTest|CarryFullCloseMaturityInvariantTest)$",
+    "-vv"
+  ],
+  "exit_code": 0,
+  "disk_guard_abort": false,
+  "minimum_free_bytes": 1743781888,
+  "elapsed_seconds": 32.53187108039856,
+  "pass_lines": 49,
+  "fail_lines": 0,
+  "skip_lines": 0,
+  "summary": [
+    "Ran 8 tests for test/CarryFullCloseMaturityEquivalence.t.sol:CarryFullCloseMaturityEquivalenceTest",
+    "Suite result: ok. 8 passed; 0 failed; 0 skipped; finished in 170.25ms (162.69ms CPU time)",
+    "Ran 34 tests for test/CuratorCarryLedger.t.sol:CuratorCarryLedgerTest",
+    "Suite result: ok. 34 passed; 0 failed; 0 skipped; finished in 85.21ms (84.58ms CPU time)",
+    "Ran 7 tests for test/CarryFullCloseMaturityInvariant.t.sol:CarryFullCloseMaturityInvariantTest",
+    "Suite result: ok. 7 passed; 0 failed; 0 skipped; finished in 22.81s (29.23s CPU time)",
+    "Ran 3 test suites in 22.99s (23.07s CPU time): 49 tests passed, 0 failed, 0 skipped (49 total tests)"
+  ],
+  "log_sha256": "fc2b1a13a4f6209160565658cb46377089a910393bbc8985fb3d159d48dabbe8",
+  "manifest_sha256": "44c1c98777cd7c23c25647d7ff61cb22ac7f86e4f85e4d06d4a63d6c11b5c51a",
+  "all_inputs_unchanged_after": true
+}

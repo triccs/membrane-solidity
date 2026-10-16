@@ -1,0 +1,17 @@
+{
+  "exit_code": 0,
+  "command": [
+    "/opt/homebrew/bin/quint",
+    "test",
+    "/private/tmp/carry-maturity-model-parent-20261016/prefix-witness/carry_full_close_maturity_negative.qnt",
+    "--backend=typescript",
+    "--seed=1475",
+    "--max-samples=1",
+    "--match=badPrefixPreconditionsWitness"
+  ],
+  "elapsed_seconds": 1.4537019729614258,
+  "minimum_free_bytes": 1795985408,
+  "disk_guard_abort": false,
+  "log_sha256": "05daca9248d49cb734bed1d61734043d2220004105008104dbcc927dea84d0a6",
+  "witness_sha256": "80898a8ec986a930a5a6d1515167cb78ebede6be20da80e0bbe4d97837bbc4b7"
+}

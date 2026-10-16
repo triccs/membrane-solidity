@@ -1,0 +1,19 @@
+{
+  "phase": "typecheck-positive",
+  "command": [
+    "/opt/homebrew/bin/quint",
+    "typecheck",
+    "specs/quint/solidity_lift/carry_full_close_maturity.qnt"
+  ],
+  "exit_code": 1,
+  "negative_control_expected_nonzero": false,
+  "disk_guard_abort": false,
+  "minimum_free_bytes": 1810472960,
+  "elapsed_seconds": 1.2542681694030762,
+  "source_pins": {
+    "specs/quint/solidity_lift/carry_full_close_maturity.qnt": "413bd897d3cfe36e37cfbd511b61aecc83b4326650ea582615019d87410e511f",
+    "specs/quint/solidity_lift/carry_full_close_maturity_negative.qnt": "4d690995dec8b1a994537abe337cee8b74c7cd51f1ce4ed98f1b292b556a67fc"
+  },
+  "log_sha256": "f998f1be979bc08a765dc6dbca90cf2219de56f35c4d4457a4043860f18102d5",
+  "node_heap_mib": 128
+}

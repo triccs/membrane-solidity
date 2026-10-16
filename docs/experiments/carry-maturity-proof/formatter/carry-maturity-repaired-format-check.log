@@ -1,0 +1,12 @@
+Diff in test/CarryFullCloseMaturityInvariant.t.sol:
+101 101  |             uint256 prior = i == 0 ? 0 : s.lots[i - 1].cumulative;
+102 102  |             uint256 amount = s.lots[i].cumulative - prior;
+103 103  |             uint256 age = nowTs - uint256(s.lots[i].ts);
+104      |-            if (age >= duration) mature += amount;
+105      |-            else {
+    104  |+            if (age >= duration) {
+    105  |+                mature += amount;
+    106  |+            } else {
+106 107  |                 young += amount;
+107 108  |                 weightedAge += amount * age;
+108 109  |             }

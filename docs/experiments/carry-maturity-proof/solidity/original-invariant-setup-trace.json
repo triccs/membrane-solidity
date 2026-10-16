@@ -1,0 +1,21 @@
+{
+  "exit_code": 1,
+  "command": [
+    "/Users/EBmic/.foundry/bin/forge",
+    "test",
+    "--offline",
+    "-j",
+    "1",
+    "--match-contract",
+    "^CarryFullCloseMaturityInvariantTest$",
+    "--match-test",
+    "test_AllSixHandlerActionsHaveDeterministicCoverage",
+    "-vvvv"
+  ],
+  "elapsed_seconds": 1.854245901107788,
+  "minimum_free_bytes": 1784778752,
+  "disk_guard_abort": false,
+  "log_bytes": 28639,
+  "log_sha256": "359b8bce00f110dd819221ea62d53ad9596a5bf384cd61e25feb2256d2ee5cc6",
+  "source_manifest_sha256": "8f3e7e2e617e0e0ef2f54e8f9f0ec1d1a2d71946cbab4d45aaeffe82be449b8e"
+}

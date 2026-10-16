@@ -1,0 +1,442 @@
+{
+  "schema": 1,
+  "scope": "Selected actual evidence, historical failures and bounded verification limits; no new execution",
+  "payload_count": 62,
+  "payload_bytes": 306948,
+  "files": [
+    {
+      "bundle_path": "model/epoch2/negative-badBaseCounterexample.json",
+      "origin": "/private/tmp/carry-maturity-model-parent-20261016/epoch2/negative-badBaseCounterexample.json",
+      "sha256": "82f30a3f3d4f40058635d2b69e66cbd8910da10fe98c844fa40116b4d7b9a760",
+      "bytes": 859,
+      "purpose": "Actual corrected model phase record, raw output or exact parent runner"
+    },
+    {
+      "bundle_path": "model/epoch2/negative-badBaseCounterexample.log",
+      "origin": "/private/tmp/carry-maturity-model-parent-20261016/epoch2/negative-badBaseCounterexample.log",
+      "sha256": "aeae37f33943081b94f7dd4a1ae94ce952ac9c9fd460a7b77782fbc453a52700",
+      "bytes": 796,
+      "purpose": "Actual corrected model phase record, raw output or exact parent runner"
+    },
+    {
+      "bundle_path": "model/epoch2/negative-badEventCounterexample.json",
+      "origin": "/private/tmp/carry-maturity-model-parent-20261016/epoch2/negative-badEventCounterexample.json",
+      "sha256": "7d2778a00814d4224df5783d575202e5888e322ce410c67c34c93f4200e25ca0",
+      "bytes": 861,
+      "purpose": "Actual corrected model phase record, raw output or exact parent runner"
+    },
+    {
+      "bundle_path": "model/epoch2/negative-badEventCounterexample.log",
+      "origin": "/private/tmp/carry-maturity-model-parent-20261016/epoch2/negative-badEventCounterexample.log",
+      "sha256": "f1883e7d750e97f5e60f23d19ea4eed0cbc453202a5ca0d887038199a0037725",
+      "bytes": 931,
+      "purpose": "Actual corrected model phase record, raw output or exact parent runner"
+    },
+    {
+      "bundle_path": "model/epoch2/negative-badGraceCounterexample.json",
+      "origin": "/private/tmp/carry-maturity-model-parent-20261016/epoch2/negative-badGraceCounterexample.json",
+      "sha256": "c03e92bfd583758a88de44a8d0c4b129ef35c763dca8455d4f28fc1dd8594992",
+      "bytes": 862,
+      "purpose": "Actual corrected model phase record, raw output or exact parent runner"
+    },
+    {
+      "bundle_path": "model/epoch2/negative-badGraceCounterexample.log",
+      "origin": "/private/tmp/carry-maturity-model-parent-20261016/epoch2/negative-badGraceCounterexample.log",
+      "sha256": "7934fe1b7dc82c133e593ec198e1c315ad88a1dcc96203438bbdf2fb6f44afaf",
+      "bytes": 973,
+      "purpose": "Actual corrected model phase record, raw output or exact parent runner"
+    },
+    {
+      "bundle_path": "model/epoch2/negative-badPrefixCounterexample.json",
+      "origin": "/private/tmp/carry-maturity-model-parent-20261016/epoch2/negative-badPrefixCounterexample.json",
+      "sha256": "1b6911981da1122954367a7ae55b88097c0aa178fdd9afa5663fba0acd6b5f2d",
+      "bytes": 864,
+      "purpose": "Actual corrected model phase record, raw output or exact parent runner"
+    },
+    {
+      "bundle_path": "model/epoch2/negative-badPrefixCounterexample.log",
+      "origin": "/private/tmp/carry-maturity-model-parent-20261016/epoch2/negative-badPrefixCounterexample.log",
+      "sha256": "2e0106170fbadec491acafe4dfcd4c54b221783096b0b2debd8da443164b595f",
+      "bytes": 1231,
+      "purpose": "Actual corrected model phase record, raw output or exact parent runner"
+    },
+    {
+      "bundle_path": "model/epoch2/negative-badResetBackingCounterexample.json",
+      "origin": "/private/tmp/carry-maturity-model-parent-20261016/epoch2/negative-badResetBackingCounterexample.json",
+      "sha256": "6b51228fbb7f02bf39f3cebad16248d0a5d8321fef81cff37d6db7d584b90eeb",
+      "bytes": 876,
+      "purpose": "Actual corrected model phase record, raw output or exact parent runner"
+    },
+    {
+      "bundle_path": "model/epoch2/negative-badResetBackingCounterexample.log",
+      "origin": "/private/tmp/carry-maturity-model-parent-20261016/epoch2/negative-badResetBackingCounterexample.log",
+      "sha256": "d9fc3527adb572d80655bbfd8b59da6ad821fcde26b98ecd2cd9508ff5f9f8c2",
+      "bytes": 1001,
+      "purpose": "Actual corrected model phase record, raw output or exact parent runner"
+    },
+    {
+      "bundle_path": "model/epoch2/positive.json",
+      "origin": "/private/tmp/carry-maturity-model-parent-20261016/epoch2/positive.json",
+      "sha256": "67250aeb2015de5ebb31793e5e73268e15694c7c311fc04a85fa0bd17d484bf3",
+      "bytes": 793,
+      "purpose": "Actual corrected model phase record, raw output or exact parent runner"
+    },
+    {
+      "bundle_path": "model/epoch2/positive.log",
+      "origin": "/private/tmp/carry-maturity-model-parent-20261016/epoch2/positive.log",
+      "sha256": "7cca0611ed7df5b6dc1d5ac3395b1f03dec06260627a6b93d29dc02a148fd25c",
+      "bytes": 442,
+      "purpose": "Actual corrected model phase record, raw output or exact parent runner"
+    },
+    {
+      "bundle_path": "model/epoch2/run_phase.py",
+      "origin": "/private/tmp/carry-maturity-model-parent-20261016/epoch2/run_phase.py",
+      "sha256": "fcd3f8dc12bb1b4eae551a452108d5a8d62bafae5c7943cfe063f2c1de8618f7",
+      "bytes": 2711,
+      "purpose": "Actual corrected model phase record, raw output or exact parent runner"
+    },
+    {
+      "bundle_path": "model/epoch2/simulation.json",
+      "origin": "/private/tmp/carry-maturity-model-parent-20261016/epoch2/simulation.json",
+      "sha256": "53486328a829f9b7ca6cb044e901676508726b30757d23cc634254ca0dac9cc0",
+      "bytes": 846,
+      "purpose": "Actual corrected model phase record, raw output or exact parent runner"
+    },
+    {
+      "bundle_path": "model/epoch2/simulation.log",
+      "origin": "/private/tmp/carry-maturity-model-parent-20261016/epoch2/simulation.log",
+      "sha256": "995a55b49045c59fe057a2ac2cb028771b2991f1c6276375ee3f05d837cd6ee7",
+      "bytes": 60939,
+      "purpose": "Actual corrected model phase record, raw output or exact parent runner"
+    },
+    {
+      "bundle_path": "model/epoch2/typecheck-negative.json",
+      "origin": "/private/tmp/carry-maturity-model-parent-20261016/epoch2/typecheck-negative.json",
+      "sha256": "5921bb884adf7269f1aa014ff830524fb95dd14a8f4cd505dde9b4f213a0da38",
+      "bytes": 747,
+      "purpose": "Actual corrected model phase record, raw output or exact parent runner"
+    },
+    {
+      "bundle_path": "model/epoch2/typecheck-negative.log",
+      "origin": "/private/tmp/carry-maturity-model-parent-20261016/epoch2/typecheck-negative.log",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0,
+      "purpose": "Actual corrected model phase record, raw output or exact parent runner"
+    },
+    {
+      "bundle_path": "model/epoch2/typecheck-positive.json",
+      "origin": "/private/tmp/carry-maturity-model-parent-20261016/epoch2/typecheck-positive.json",
+      "sha256": "e7587390d380824dd1c63db184fca6da78a1be245ecffabc1e97cfb092744d82",
+      "bytes": 738,
+      "purpose": "Actual corrected model phase record, raw output or exact parent runner"
+    },
+    {
+      "bundle_path": "model/epoch2/typecheck-positive.log",
+      "origin": "/private/tmp/carry-maturity-model-parent-20261016/epoch2/typecheck-positive.log",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0,
+      "purpose": "Actual corrected model phase record, raw output or exact parent runner"
+    },
+    {
+      "bundle_path": "model/prefix-witness/MANIFEST.json",
+      "origin": "/private/tmp/carry-maturity-model-parent-20261016/prefix-witness/MANIFEST.json",
+      "sha256": "3660b6b5c486b97e6e17bc4a81b7ee87231b22cc202db05809f540f5b171b283",
+      "bytes": 866,
+      "purpose": "Isolated positive witness for corrupted-prefix control preconditions"
+    },
+    {
+      "bundle_path": "model/prefix-witness/PARENT_RESULT.json",
+      "origin": "/private/tmp/carry-maturity-model-parent-20261016/prefix-witness/PARENT_RESULT.json",
+      "sha256": "4e1a289f4ea6d8cfb700eedcfdd56b837fd234a5d2deddd678d7b2aea28b8655",
+      "bytes": 587,
+      "purpose": "Isolated positive witness for corrupted-prefix control preconditions"
+    },
+    {
+      "bundle_path": "model/prefix-witness/carry_full_close_maturity.qnt",
+      "origin": "/private/tmp/carry-maturity-model-parent-20261016/prefix-witness/carry_full_close_maturity.qnt",
+      "sha256": "df5390fc1138d1f21db7ead08f9403b1e15ba9ff1c9944730f1d101da295993b",
+      "bytes": 13726,
+      "purpose": "Isolated positive witness for corrupted-prefix control preconditions"
+    },
+    {
+      "bundle_path": "model/prefix-witness/carry_full_close_maturity_negative.before.qnt",
+      "origin": "/private/tmp/carry-maturity-model-parent-20261016/prefix-witness/carry_full_close_maturity_negative.before.qnt",
+      "sha256": "f9dd4bb0caf323cef3d846e94ec9fd66594ebaede068a1adb4921f5421242e42",
+      "bytes": 2334,
+      "purpose": "Isolated positive witness for corrupted-prefix control preconditions"
+    },
+    {
+      "bundle_path": "model/prefix-witness/carry_full_close_maturity_negative.qnt",
+      "origin": "/private/tmp/carry-maturity-model-parent-20261016/prefix-witness/carry_full_close_maturity_negative.qnt",
+      "sha256": "80898a8ec986a930a5a6d1515167cb78ebede6be20da80e0bbe4d97837bbc4b7",
+      "bytes": 2594,
+      "purpose": "Isolated positive witness for corrupted-prefix control preconditions"
+    },
+    {
+      "bundle_path": "model/prefix-witness/parent.log",
+      "origin": "/private/tmp/carry-maturity-model-parent-20261016/prefix-witness/parent.log",
+      "sha256": "05daca9248d49cb734bed1d61734043d2220004105008104dbcc927dea84d0a6",
+      "bytes": 112,
+      "purpose": "Isolated positive witness for corrupted-prefix control preconditions"
+    },
+    {
+      "bundle_path": "model/prefix-witness/witness-only.patch",
+      "origin": "/private/tmp/carry-maturity-model-parent-20261016/prefix-witness/witness-only.patch",
+      "sha256": "761edaec99bb246d1a479f6efe71fd2f2212a04bd79ede46bf133395de63d9c6",
+      "bytes": 561,
+      "purpose": "Isolated positive witness for corrupted-prefix control preconditions"
+    },
+    {
+      "bundle_path": "model/failed-typecheck/typecheck-positive.json",
+      "origin": "/private/tmp/carry-maturity-model-parent-20261016/typecheck-positive.json",
+      "sha256": "517d24a6fa100e35236f84bbdd17322f9862c9a3a3ce4b632bc2809cc2039333",
+      "bytes": 738,
+      "purpose": "Historical failed initial typecheck; superseded by epoch2"
+    },
+    {
+      "bundle_path": "model/failed-typecheck/typecheck-positive.log",
+      "origin": "/private/tmp/carry-maturity-model-parent-20261016/typecheck-positive.log",
+      "sha256": "f998f1be979bc08a765dc6dbca90cf2219de56f35c4d4457a4043860f18102d5",
+      "bytes": 2112,
+      "purpose": "Historical failed initial typecheck; superseded by epoch2"
+    },
+    {
+      "bundle_path": "model/failed-typecheck/before/failed-epoch-sha256.json",
+      "origin": "/private/tmp/carry-maturity-model-parent-20261016/failed-typecheck-before/failed-epoch-sha256.json",
+      "sha256": "ea729afc22aac0ea4c49685a10518966c6d81c1b785b89f7ad6c1c559f117895",
+      "bytes": 387,
+      "purpose": "Historical pre-alpha-renaming input"
+    },
+    {
+      "bundle_path": "model/failed-typecheck/before/carry_full_close_maturity.qnt",
+      "origin": "/private/tmp/carry-maturity-model-parent-20261016/failed-typecheck-before/carry_full_close_maturity.qnt",
+      "sha256": "413bd897d3cfe36e37cfbd511b61aecc83b4326650ea582615019d87410e511f",
+      "bytes": 13536,
+      "purpose": "Historical pre-alpha-renaming input"
+    },
+    {
+      "bundle_path": "model/failed-typecheck/before/carry_full_close_maturity_negative.qnt",
+      "origin": "/private/tmp/carry-maturity-model-parent-20261016/failed-typecheck-before/carry_full_close_maturity_negative.qnt",
+      "sha256": "4d690995dec8b1a994537abe337cee8b74c7cd51f1ce4ed98f1b292b556a67fc",
+      "bytes": 2314,
+      "purpose": "Historical pre-alpha-renaming input"
+    },
+    {
+      "bundle_path": "model/inputs/carry_full_close_maturity.qnt",
+      "origin": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/specs/quint/solidity_lift/carry_full_close_maturity.qnt",
+      "sha256": "df5390fc1138d1f21db7ead08f9403b1e15ba9ff1c9944730f1d101da295993b",
+      "bytes": 13726,
+      "purpose": "Exact corrected canonical model input matching epoch2 pins"
+    },
+    {
+      "bundle_path": "model/inputs/carry_full_close_maturity_negative.qnt",
+      "origin": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/specs/quint/solidity_lift/carry_full_close_maturity_negative.qnt",
+      "sha256": "f9dd4bb0caf323cef3d846e94ec9fd66594ebaede068a1adb4921f5421242e42",
+      "bytes": 2334,
+      "purpose": "Exact corrected canonical model input matching epoch2 pins"
+    },
+    {
+      "bundle_path": "solidity/MANIFEST_REPAIRED.json",
+      "origin": "/private/tmp/carry-maturity-focused-validation/MANIFEST_REPAIRED.json",
+      "sha256": "44c1c98777cd7c23c25647d7ff61cb22ac7f86e4f85e4d06d4a63d6c11b5c51a",
+      "bytes": 22505,
+      "purpose": "Focused actual-ledger result/input manifest; failed original epoch retained historically"
+    },
+    {
+      "bundle_path": "solidity/REPAIRED_INPUT_VERIFIED.json",
+      "origin": "/private/tmp/carry-maturity-focused-validation/REPAIRED_INPUT_VERIFIED.json",
+      "sha256": "51de06bc6900edd4127dcb07af5cd3880b4b5e7151f5685c161968d3a09d4335",
+      "bytes": 624,
+      "purpose": "Focused actual-ledger result/input manifest; failed original epoch retained historically"
+    },
+    {
+      "bundle_path": "solidity/original-all49-repaired.json",
+      "origin": "/private/tmp/carry-maturity-focused-validation/original-all49-repaired.json",
+      "sha256": "e750313c1f5d869ba88b5ba053d8bc2f4e737a4fed15c983ca3f2358114276dd",
+      "bytes": 1448,
+      "purpose": "Focused actual-ledger result/input manifest; failed original epoch retained historically"
+    },
+    {
+      "bundle_path": "solidity/original-all49-repaired.log",
+      "origin": "/private/tmp/carry-maturity-focused-validation/original-all49-repaired.log",
+      "sha256": "fc2b1a13a4f6209160565658cb46377089a910393bbc8985fb3d159d48dabbe8",
+      "bytes": 10622,
+      "purpose": "Focused actual-ledger result/input manifest; failed original epoch retained historically"
+    },
+    {
+      "bundle_path": "solidity/candidate-all49-repaired.json",
+      "origin": "/private/tmp/carry-maturity-focused-validation/candidate-all49-repaired.json",
+      "sha256": "0dc4b9910a10963a0994ba8cc9abde759d8ef9a7dffb9265b439b6f626e16bf1",
+      "bytes": 1145,
+      "purpose": "Focused actual-ledger result/input manifest; failed original epoch retained historically"
+    },
+    {
+      "bundle_path": "solidity/candidate-all49-repaired.log",
+      "origin": "/private/tmp/carry-maturity-focused-validation/candidate-all49-repaired.log",
+      "sha256": "2cdd971a5c18c8ce9f2a542920b4353499af1cfd4eec1093e1cdfca8b51be842",
+      "bytes": 4744,
+      "purpose": "Focused actual-ledger result/input manifest; failed original epoch retained historically"
+    },
+    {
+      "bundle_path": "solidity/original-all49.json",
+      "origin": "/private/tmp/carry-maturity-focused-validation/original-all49.json",
+      "sha256": "12710cb32a98e4c4f8ae94d4163e5400b2a4348446e18855c5e9e7a2d9802328",
+      "bytes": 1455,
+      "purpose": "Focused actual-ledger result/input manifest; failed original epoch retained historically"
+    },
+    {
+      "bundle_path": "solidity/original-all49.log",
+      "origin": "/private/tmp/carry-maturity-focused-validation/original-all49.log",
+      "sha256": "473b0fee42fda373af889ea72eb974b9781e97e0b02ea430ca86405014096242",
+      "bytes": 9970,
+      "purpose": "Focused actual-ledger result/input manifest; failed original epoch retained historically"
+    },
+    {
+      "bundle_path": "solidity/original-invariant-setup-trace.json",
+      "origin": "/private/tmp/carry-maturity-focused-validation/original-invariant-setup-trace.json",
+      "sha256": "0d59713931376305e1f3ddf753146bc8f782a9ebd3d5711c1554cbc3950b0fc3",
+      "bytes": 594,
+      "purpose": "Focused actual-ledger result/input manifest; failed original epoch retained historically"
+    },
+    {
+      "bundle_path": "solidity/original-invariant-setup-trace.log",
+      "origin": "/private/tmp/carry-maturity-focused-validation/original-invariant-setup-trace.log",
+      "sha256": "359b8bce00f110dd819221ea62d53ad9596a5bf384cd61e25feb2256d2ee5cc6",
+      "bytes": 28639,
+      "purpose": "Focused actual-ledger result/input manifest; failed original epoch retained historically"
+    },
+    {
+      "bundle_path": "solidity/failed-formatted-test.sol",
+      "origin": "/private/tmp/carry-maturity-focused-validation/failed-setup-before/canonical-failed-formatted-test.sol",
+      "sha256": "a03754047a9ed82decbb5b1c69cef146d4dfc1883960ed797759732b4d0d9e1a",
+      "bytes": 17975,
+      "purpose": "Historical setup-failing formatted test epoch, not current input"
+    },
+    {
+      "bundle_path": "solidity/repaired-invariant-test.sol",
+      "origin": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/test/CarryFullCloseMaturityInvariant.t.sol",
+      "sha256": "b9026b2ec8f30ae13670a9658a3c2a30609c5588e807ee920a94b4ce2415ca46",
+      "bytes": 18175,
+      "purpose": "Current repaired invariant test, matching repaired run input pins"
+    },
+    {
+      "bundle_path": "solidity/control-flow-repair/REPAIR.json",
+      "origin": "/private/tmp/carry-maturity-focused-validation/control-flow-repair/REPAIR.json",
+      "sha256": "87f0f528cb680e6f92a66db3c27ad140dcf14ee442d7146f939ba129254b6910",
+      "bytes": 523,
+      "purpose": "Exact semantic repair or subsequent safe cosmetic change evidence"
+    },
+    {
+      "bundle_path": "solidity/control-flow-repair/repair.patch",
+      "origin": "/private/tmp/carry-maturity-focused-validation/control-flow-repair/repair.patch",
+      "sha256": "613b5c137ee76281b97dc7d47a0482564c09310c4f7b8611b3d2e7b4ca884dc7",
+      "bytes": 2820,
+      "purpose": "Exact semantic repair or subsequent safe cosmetic change evidence"
+    },
+    {
+      "bundle_path": "solidity/manual-cosmetic-format/PROVENANCE.json",
+      "origin": "/private/tmp/carry-maturity-focused-validation/manual-cosmetic-format/PROVENANCE.json",
+      "sha256": "27ab05e6f09cfb54d53a58614c6fd8d5237ed4c367ca7bc1f72fa8293b3ecf75",
+      "bytes": 356,
+      "purpose": "Exact semantic repair or subsequent safe cosmetic change evidence"
+    },
+    {
+      "bundle_path": "solidity/manual-cosmetic-format/manual-format.patch",
+      "origin": "/private/tmp/carry-maturity-focused-validation/manual-cosmetic-format/manual-format.patch",
+      "sha256": "735bf0d206d1a09342abea6d4cc7fbb5b63fd29850335e97ef251ee0d6026ce3",
+      "bytes": 583,
+      "purpose": "Exact semantic repair or subsequent safe cosmetic change evidence"
+    },
+    {
+      "bundle_path": "solidity/manual-cosmetic-format/repaired-before.sol",
+      "origin": "/private/tmp/carry-maturity-focused-validation/manual-cosmetic-format/repaired-before.sol",
+      "sha256": "7764d2c10d6706dd34d1281b88e22de396ef5f1d66b4df23c5cb2652fb4b602f",
+      "bytes": 18155,
+      "purpose": "Exact semantic repair or subsequent safe cosmetic change evidence"
+    },
+    {
+      "bundle_path": "formatter/carry-maturity-invariant-format-check.log",
+      "origin": "/private/tmp/carry-maturity-invariant-format-check.log",
+      "sha256": "15a218e2996461c1746eac311ee2d72ad59f285fcb30d38ee3c7cc5c00aa68ea",
+      "bytes": 24373,
+      "purpose": "Non-mutating formatter planned diff showing defect or safe follow-up"
+    },
+    {
+      "bundle_path": "formatter/carry-maturity-repaired-format-check.log",
+      "origin": "/private/tmp/carry-maturity-repaired-format-check.log",
+      "sha256": "d00c69e92079e41b1cd747598c4ca3a2cbe07302304b9f10f03e3650056c9f2e",
+      "bytes": 608,
+      "purpose": "Non-mutating formatter planned diff showing defect or safe follow-up"
+    },
+    {
+      "bundle_path": "formatter/reproduction/BEFORE_FORMAT.json",
+      "origin": "/private/tmp/carry-forge-fmt-control-flow/BEFORE_FORMAT.json",
+      "sha256": "281764b9f99c6d14ceae7c76ba3f8de4aed6498f9513f341312317f8707ddd3c",
+      "bytes": 767,
+      "purpose": "Standalone before/after control-flow reproduction, exact config/test or parent result"
+    },
+    {
+      "bundle_path": "formatter/reproduction/PARENT_RESULT.json",
+      "origin": "/private/tmp/carry-forge-fmt-control-flow/PARENT_RESULT.json",
+      "sha256": "63335f69907645447ba8cf8fbe5df6a4af4096571a176f209a93ac5b042c1a62",
+      "bytes": 934,
+      "purpose": "Standalone before/after control-flow reproduction, exact config/test or parent result"
+    },
+    {
+      "bundle_path": "formatter/reproduction/contracts/after/Inline.sol",
+      "origin": "/private/tmp/carry-forge-fmt-control-flow/contracts/after/Inline.sol",
+      "sha256": "a53cf729eb25f3b375f30d17bfc4f97dfe12f88dedc6034a44159a8af915a8ca",
+      "bytes": 226,
+      "purpose": "Standalone before/after control-flow reproduction, exact config/test or parent result"
+    },
+    {
+      "bundle_path": "formatter/reproduction/contracts/after/Multiline.sol",
+      "origin": "/private/tmp/carry-forge-fmt-control-flow/contracts/after/Multiline.sol",
+      "sha256": "e1ea8ecbc272cf72a3a4f8ec2e5afc3b321904dced1372b686f981f297d77f93",
+      "bytes": 257,
+      "purpose": "Standalone before/after control-flow reproduction, exact config/test or parent result"
+    },
+    {
+      "bundle_path": "formatter/reproduction/contracts/before/Inline.sol",
+      "origin": "/private/tmp/carry-forge-fmt-control-flow/contracts/before/Inline.sol",
+      "sha256": "6a0db7a8170b7efe6eaf6fe8a3aefb74e78ed942cfe9615c2e0777f71da0c371",
+      "bytes": 221,
+      "purpose": "Standalone before/after control-flow reproduction, exact config/test or parent result"
+    },
+    {
+      "bundle_path": "formatter/reproduction/contracts/before/Multiline.sol",
+      "origin": "/private/tmp/carry-forge-fmt-control-flow/contracts/before/Multiline.sol",
+      "sha256": "b8878ca09cd71e7c6b01ac3e8de96bcdf822bcc2ea075676219bf600e01d2c5f",
+      "bytes": 256,
+      "purpose": "Standalone before/after control-flow reproduction, exact config/test or parent result"
+    },
+    {
+      "bundle_path": "formatter/reproduction/foundry.toml",
+      "origin": "/private/tmp/carry-forge-fmt-control-flow/foundry.toml",
+      "sha256": "e9474316ed6eddeabef8c020b20a568237c6757913ff2da9ba4e095c1325818d",
+      "bytes": 1272,
+      "purpose": "Standalone before/after control-flow reproduction, exact config/test or parent result"
+    },
+    {
+      "bundle_path": "formatter/reproduction/parent-test.log",
+      "origin": "/private/tmp/carry-forge-fmt-control-flow/parent-test.log",
+      "sha256": "4ab2fc95fd36beb91062f32360196fb6532488a7d72a4a5808a10f8bcbf6ccb5",
+      "bytes": 1020,
+      "purpose": "Standalone before/after control-flow reproduction, exact config/test or parent result"
+    },
+    {
+      "bundle_path": "formatter/reproduction/test/FormatterControlFlow.t.sol",
+      "origin": "/private/tmp/carry-forge-fmt-control-flow/test/FormatterControlFlow.t.sol",
+      "sha256": "8f78598f4954143267558b2bd67a0bc7569ff97615c25f03bb152ae7ccac7666",
+      "bytes": 1374,
+      "purpose": "Standalone before/after control-flow reproduction, exact config/test or parent result"
+    },
+    {
+      "bundle_path": "README.md",
+      "origin": null,
+      "sha256": "21aae8b3a2cec600d54625c84df3c87beeff60797bdd704a54e9d87dade68b13",
+      "bytes": 2910,
+      "purpose": "Authored scope and replay limitations"
+    }
+  ]
+}

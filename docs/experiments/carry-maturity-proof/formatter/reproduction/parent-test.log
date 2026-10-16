@@ -1,0 +1,25 @@
+Compiling 5 files with Solc 0.8.28
+Solc 0.8.28 finished in 316.25ms
+Compiler run successful with warnings:
+Warning (5740): Unreachable code.
+ --> contracts/after/Inline.sol:8:9:
+  |
+8 |         return 9;
+  |         ^^^^^^^^
+
+
+Ran 3 tests for test/FormatterControlFlow.t.sol:FormatterControlFlowTest
+[PASS] test_CharacterizeObservedInlineFalseBranch() (gas: 4479)
+[FAIL: false branch changed] test_FormatterMustPreserveInlineBehavior() (gas: 6283)
+[PASS] test_InputsAndMultilineFormattingPreserveBehavior() (gas: 8132)
+Suite result: FAILED. 2 passed; 1 failed; 0 skipped; finished in 13.70ms (4.65ms CPU time)
+
+Ran 1 test suite in 18.35ms (13.70ms CPU time): 2 tests passed, 1 failed, 0 skipped (3 total tests)
+
+Failing tests:
+Encountered 1 failing test in test/FormatterControlFlow.t.sol:FormatterControlFlowTest
+[FAIL: false branch changed] test_FormatterMustPreserveInlineBehavior() (gas: 6283)
+
+Encountered a total of 1 failing tests, 2 tests succeeded
+
+Tip: Run `forge test --rerun` to retry only the 1 failed test

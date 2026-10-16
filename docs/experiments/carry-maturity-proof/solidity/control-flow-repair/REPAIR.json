@@ -1,0 +1,9 @@
+{
+  "before_sha256": "a03754047a9ed82decbb5b1c69cef146d4dfc1883960ed797759732b4d0d9e1a",
+  "after_sha256": "7764d2c10d6706dd34d1281b88e22de396ef5f1d66b4df23c5cb2652fb4b602f",
+  "semantic_blocks_restored": 6,
+  "non_brace_token_sequence_unchanged": true,
+  "runners_executed": false,
+  "failed_epoch_preserved": "/private/tmp/carry-maturity-focused-validation/failed-setup-before",
+  "test_path": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/test/CarryFullCloseMaturityInvariant.t.sol"
+}

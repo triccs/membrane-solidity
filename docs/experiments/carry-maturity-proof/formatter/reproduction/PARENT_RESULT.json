@@ -1,0 +1,24 @@
+{
+  "exit_code": 1,
+  "command": [
+    "/Users/EBmic/.foundry/bin/forge",
+    "test",
+    "--offline",
+    "-j",
+    "1",
+    "--match-contract",
+    "^FormatterControlFlowTest$",
+    "-vv"
+  ],
+  "minimum_free_bytes": 1776345088,
+  "disk_guard_abort": false,
+  "elapsed_seconds": 0.6144163608551025,
+  "log_sha256": "4ab2fc95fd36beb91062f32360196fb6532488a7d72a4a5808a10f8bcbf6ccb5",
+  "source_sha256": {
+    "contracts/before/Multiline.sol": "b8878ca09cd71e7c6b01ac3e8de96bcdf822bcc2ea075676219bf600e01d2c5f",
+    "contracts/before/Inline.sol": "6a0db7a8170b7efe6eaf6fe8a3aefb74e78ed942cfe9615c2e0777f71da0c371",
+    "contracts/after/Multiline.sol": "e1ea8ecbc272cf72a3a4f8ec2e5afc3b321904dced1372b686f981f297d77f93",
+    "contracts/after/Inline.sol": "a53cf729eb25f3b375f30d17bfc4f97dfe12f88dedc6034a44159a8af915a8ca",
+    "test/FormatterControlFlow.t.sol": "8f78598f4954143267558b2bd67a0bc7569ff97615c25f03bb152ae7ccac7666"
+  }
+}

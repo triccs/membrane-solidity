@@ -1,0 +1,11 @@
+--- original/carry_full_close_maturity_negative.qnt
++++ witness/carry_full_close_maturity_negative.qnt
+@@ -39,4 +39,8 @@
+     .then(badEvent).expect(inv_equivalence)
+   run badGraceCounterexample = init.then(Tick(1)).then(Record(2)).then(Record(0))
+     .then(badGrace).expect(inv_equivalence)
++
++  // Positive witness ONLY: corrupted ordering retains weights, mass and uint bounds.
++  run badPrefixPreconditionsWitness = init.then(Record(2)).then(Tick(1)).then(Record(4))
++    .then(badPrefix).expect(prefixWeightsValid(s) and inv_mass and inv_uint_bounds)
+ }

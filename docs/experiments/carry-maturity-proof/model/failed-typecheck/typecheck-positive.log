@@ -1,0 +1,43 @@
+
+ Error [QNT101]: Built-in name 'append' is redefined in module 'carry_full_close_maturity'
+
+  at /Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/specs/quint/solidity_lift/carry_full_close_maturity.qnt:78:12
+  78:   pure def append(x: State, now: int, n: int): State = {
+                 ^^^^^^
+
+
+ Error [QNT101]: Built-in name 'next' is redefined in module 'carry_full_close_maturity'
+
+  at /Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/specs/quint/solidity_lift/carry_full_close_maturity.qnt:108:41
+  108:   pure def oldInner(x: State, now: int, next: int): State = {
+                                               ^^^^^^^^^
+
+
+ Error [QNT101]: Built-in name 'next' is redefined in module 'carry_full_close_maturity'
+
+  at /Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/specs/quint/solidity_lift/carry_full_close_maturity.qnt:119:47
+  119:   pure def candidateInner(x: State, now: int, next: int): State =
+                                                     ^^^^^^^^^
+
+
+ Error [QNT101]: Built-in name 'next' is redefined in module 'carry_full_close_maturity'
+
+  at /Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/specs/quint/solidity_lift/carry_full_close_maturity.qnt:123:43
+  123:   pure def checkpoint(x: State, now: int, next: int, fast: bool): State = {
+                                                 ^^^^^^^^^
+
+
+ Error [QNT101]: Built-in name 'next' is redefined in module 'carry_full_close_maturity'
+
+  at /Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/specs/quint/solidity_lift/carry_full_close_maturity.qnt:170:17
+  170:   action Record(next: int): bool = {
+                       ^^^^^^^^^
+
+
+ Error [QNT101]: Built-in name 'next' is redefined in module 'carry_full_close_maturity'
+
+  at /Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/specs/quint/solidity_lift/carry_full_close_maturity.qnt:194:12
+  194:     nondet next = Set(0, 1, 2, 3, 4, 5, 6).oneOf()
+                  ^^^^
+
+error: parsing failed

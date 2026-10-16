@@ -1,0 +1,24 @@
+{
+  "phase": "simulation",
+  "command": [
+    "/opt/homebrew/bin/quint",
+    "run",
+    "specs/quint/solidity_lift/carry_full_close_maturity.qnt",
+    "--backend=typescript",
+    "--invariant=safety",
+    "--max-samples=20000",
+    "--max-steps=20",
+    "--seed=1475"
+  ],
+  "exit_code": 0,
+  "negative_control_expected_nonzero": false,
+  "disk_guard_abort": false,
+  "minimum_free_bytes": 1801195520,
+  "elapsed_seconds": 131.07525396347046,
+  "source_pins": {
+    "specs/quint/solidity_lift/carry_full_close_maturity.qnt": "df5390fc1138d1f21db7ead08f9403b1e15ba9ff1c9944730f1d101da295993b",
+    "specs/quint/solidity_lift/carry_full_close_maturity_negative.qnt": "f9dd4bb0caf323cef3d846e94ec9fd66594ebaede068a1adb4921f5421242e42"
+  },
+  "log_sha256": "995a55b49045c59fe057a2ac2cb028771b2991f1c6276375ee3f05d837cd6ee7",
+  "node_heap_mib": 128
+}

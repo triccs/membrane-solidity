@@ -1,0 +1,373 @@
+Diff in test/CarryFullCloseMaturityInvariant.t.sol:
+11  11   | /// three words/lot); CuratorCarryLedger.sol:MaturityLot and field declarations.
+12  12   | /// The mixed-state setup below independently pins every nonzero scalar anchor.
+13  13   | library CarryMaturityQueueLens {
+14       |-    struct Lot { uint64 ts; uint256 cumulative; uint256 weighted; }
+    14   |+    struct Lot {
+    15   |+        uint64 ts;
+    16   |+        uint256 cumulative;
+    17   |+        uint256 weighted;
+    18   |+    }
+    19   |+
+15  20   |     struct Snapshot {
+16       |-        uint256 length; uint256 head; uint256 tail; uint256 base; uint256 baseW; uint256 mature;
+17       |-        bool oversized; bytes32 backing; Lot[] lots;
+    21   |+        uint256 length;
+    22   |+        uint256 head;
+    23   |+        uint256 tail;
+    24   |+        uint256 base;
+    25   |+        uint256 baseW;
+    26   |+        uint256 mature;
+    27   |+        bool oversized;
+    28   |+        bytes32 backing;
+    29   |+        Lot[] lots;
+18  30   |     }
+19  31   | 
+20  32   |     function read(Vm vm_, address ledger) internal view returns (Snapshot memory s) {
+--------------------------------------------------------------------------------26  38   |         s.mature = uint256(vm_.load(ledger, bytes32(uint256(21))));
+27  39   |         // Each selected action has at most four checkpoints; depth50 plus setup
+28  40   |         // can append fewer than256 lots. A larger length FAILS observation.
+29       |-        if (s.length > 256) { s.oversized = true; return s; }
+    41   |+        if (s.length > 256) s.oversized = true;
+    42   |+        return s;
+30  43   |         s.lots = new Lot[](s.length);
+31  44   |         uint256 data = uint256(keccak256(abi.encode(uint256(16))));
+32  45   |         s.backing = keccak256(abi.encode(s.length));
+--------------------------------------------------------------------------------43  56   |         return !a.oversized && !b.oversized && a.length == b.length && a.backing == b.backing;
+44  57   |     }
+45  58   | 
+46       |-    function valid(Snapshot memory s, uint256 live, uint256 nowTs, uint256 cap)
+47       |-        internal pure returns (bool)
+48       |-    {
+49       |-        if (s.oversized || s.head > s.tail || s.tail > s.length || live > cap || s.mature > live
+50       |-            || s.base > s.mature) return false;
+    59   |+    function valid(Snapshot memory s, uint256 live, uint256 nowTs, uint256 cap) internal pure returns (bool) {
+    60   |+        if (s.oversized || s.head > s.tail || s.tail > s.length || live > cap || s.mature > live || s.base > s.mature) {
+    61   |+            return false;
+    62   |+        }
+51  63   |         if (s.head == s.tail) {
+52  64   |             return s.head == 0 && s.base == 0 && s.baseW == 0 && s.mature == live;
+53  65   |         }
+54  66   |         uint256 expectedBase = s.head == 0 ? 0 : s.lots[s.head - 1].cumulative;
+55  67   |         uint256 expectedBaseW = s.head == 0 ? 0 : s.lots[s.head - 1].weighted;
+56  68   |         if (s.base != expectedBase || s.baseW != expectedBaseW) return false;
+57       |-        uint256 priorC; uint256 priorW; uint64 priorTs;
+    69   |+        uint256 priorC;
+    70   |+        uint256 priorW;
+    71   |+        uint64 priorTs;
+58  72   |         // Include expired prefix [0,head), not only active indices.
+59  73   |         for (uint256 i; i < s.tail; ++i) {
+60  74   |             Lot memory lot = s.lots[i];
+61       |-            if (lot.cumulative <= priorC || lot.cumulative > live || lot.ts > nowTs
+62       |-                || (i != 0 && lot.ts <= priorTs)) return false;
+    75   |+            if (lot.cumulative <= priorC || lot.cumulative > live || lot.ts > nowTs || (i != 0 && lot.ts <= priorTs)) {
+    76   |+                return false;
+    77   |+            }
+63  78   |             if (lot.weighted > lot.cumulative * uint256(type(uint64).max)) return false;
+64  79   |             uint256 amount = lot.cumulative - priorC;
+65  80   |             if (lot.weighted != priorW + amount * uint256(lot.ts)) return false;
+66       |-            priorC = lot.cumulative; priorW = lot.weighted; priorTs = lot.ts;
+    81   |+            priorC = lot.cumulative;
+    82   |+            priorW = lot.weighted;
+    83   |+            priorTs = lot.ts;
+67  84   |         }
+68  85   |         if (s.tail > priorC || s.base > priorC || s.baseW > priorW || s.head + s.tail > 2 * cap) return false;
+69  86   |         return s.mature + (priorC - s.base) == live;
+--------------------------------------------------------------------------------72  89   |     /// @dev Linear positive-lot reconstruction, independent of binary search,
+73  90   |     /// cumulative expiry differences and the implementation's view algorithm.
+74  91   |     function virtualState(Snapshot memory s, uint256 nowTs, uint256 duration)
+75       |-        internal pure returns (uint256 mature, uint256 young, uint256 eligible)
+    92   |+        internal
+    93   |+        pure
+    94   |+        returns (uint256 mature, uint256 young, uint256 eligible)
+76  95   |     {
+77  96   |         mature = s.mature;
+78  97   |         uint256 weightedAge;
+--------------------------------------------------------------------------------81  100  |             uint256 amount = s.lots[i].cumulative - prior;
+82  101  |             uint256 age = nowTs - uint256(s.lots[i].ts);
+83  102  |             if (age >= duration) mature += amount;
+84       |-            else { young += amount; weightedAge += amount * age; }
+    103  |+            else young += amount;
+    104  |+            weightedAge += amount * age;
+85  105  |         }
+86  106  |         eligible = mature + weightedAge / duration;
+87  107  |     }
+--------------------------------------------------------------------------------110 130  |         implementation = new CuratorCarryLedger();
+111 131  |         factory = new CarryCloneFactoryHarness(address(implementation));
+112 132  |         asset = new CarryDecimalToken(18);
+113      |-        ledger = CuratorCarryLedger(factory.deploy(address(this), address(asset), address(this), bytes32("stateful-maturity")));
+    133  |+        ledger = CuratorCarryLedger(
+    134  |+            factory.deploy(address(this), address(asset), address(this), bytes32("stateful-maturity"))
+    135  |+        );
+114 136  |         cap = ledger.MAX_MATURITY_EXPOSURE();
+115 137  |         ghostObservedAt = vm.getBlockTimestamp();
+116 138  |         // Reachable anchor: preexisting mature5, then expire3 while a younger
+117 139  |         // boundary survives and is shortened. This distinguishes base3/mature8.
+118 140  |         _checkpoint(7);
+119      |-        vm.warp(100 + DURATION); _checkpoint(5); _checkpoint(8);
+120      |-        vm.warp(100 + DURATION + DURATION / 2); _checkpoint(12);
+121      |-        vm.warp(100 + 2 * DURATION); _checkpoint(11);
+    141  |+        vm.warp(100 + DURATION);
+    142  |+        _checkpoint(5);
+    143  |+        _checkpoint(8);
+    144  |+        vm.warp(100 + DURATION + DURATION / 2);
+    145  |+        _checkpoint(12);
+    146  |+        vm.warp(100 + 2 * DURATION);
+    147  |+        _checkpoint(11);
+122 148  |         CarryMaturityQueueLens.Snapshot memory s = CarryMaturityQueueLens.read(vm, address(ledger));
+123      |-        layoutPinned = s.length == 2 && s.head == 1 && s.tail == 2 && s.base == 3
+124      |-            && s.baseW == 3 * (100 + DURATION) && s.mature == 8
+125      |-            && s.lots[0].ts == 100 + DURATION && s.lots[0].cumulative == 3
+126      |-            && s.lots[0].weighted == 3 * (100 + DURATION)
+127      |-            && s.lots[1].ts == 100 + DURATION + DURATION / 2 && s.lots[1].cumulative == 6
+    149  |+        layoutPinned = s.length == 2 && s.head == 1 && s.tail == 2 && s.base == 3 && s.baseW == 3 * (100 + DURATION)
+    150  |+            && s.mature == 8 && s.lots[0].ts == 100 + DURATION && s.lots[0].cumulative == 3
+    151  |+            && s.lots[0].weighted == 3 * (100 + DURATION) && s.lots[1].ts == 100 + DURATION + DURATION / 2
+    152  |+            && s.lots[1].cumulative == 6
+128 153  |             && s.lots[1].weighted == 3 * (100 + DURATION) + 3 * (100 + DURATION + DURATION / 2);
+129 154  |     }
+130 155  | 
+131 156  |     function increase(uint256 raw) external {
+132      |-        _count(0); uint256 live = ledger.liveExposure();
+    157  |+        _count(0);
+    158  |+        uint256 live = ledger.liveExposure();
+133 159  |         _checkpoint(live == cap ? live : live + bound(raw, 1, cap - live));
+134 160  |     }
+    161  |+
+135 162  |     function partialClose(uint256 raw) external {
+136      |-        _count(1); uint256 live = ledger.liveExposure();
+    163  |+        _count(1);
+    164  |+        uint256 live = ledger.liveExposure();
+137 165  |         _checkpoint(live > 1 ? live - bound(raw, 1, live - 1) : 0);
+138 166  |     }
+139      |-    function fullClose() external { _count(2); _checkpoint(0); }
+    167  |+
+    168  |+    function fullClose() external {
+    169  |+        _count(2);
+    170  |+        _checkpoint(0);
+    171  |+    }
+    172  |+
+140 173  |     function advanceAndChange(uint256 raw, uint256 dt) external {
+141      |-        _count(3); _advance(bound(dt, 0, 2 * DURATION));
+    174  |+        _count(3);
+    175  |+        _advance(bound(dt, 0, 2 * DURATION));
+142 176  |         uint256 mode = raw % 4;
+143 177  |         _checkpoint(mode == 0 ? 0 : mode == 1 ? cap : mode == 2 ? cap / 2 : bound(raw, 1, cap));
+144 178  |     }
+    179  |+
+145 180  |     function refill(uint256 raw, bool later) external {
+146      |-        _count(4); if (!_checkpoint(0)) return;
+    181  |+        _count(4);
+    182  |+        if (!_checkpoint(0)) return;
+147 183  |         if (later) _advance(1 days);
+148 184  |         _checkpoint(bound(raw, 1, cap));
+149 185  |     }
+    186  |+
+150 187  |     function sameTimeCycle(uint256 raw) external {
+151      |-        _count(5); if (!_checkpoint(0)) return;
+    188  |+        _count(5);
+    189  |+        if (!_checkpoint(0)) return;
+152 190  |         uint256 amount = bound(raw, 2, cap);
+153 191  |         if (!_checkpoint(amount) || !_checkpoint(amount - 1)) return;
+154 192  |         _checkpoint(amount); // Shorten then merge the same timestamp boundary.
+155 193  |     }
+156      |-    function _count(uint256 i) private { ++calls[i]; ++totalCalls; }
+    194  |+
+    195  |+    function _count(uint256 i) private {
+    196  |+        ++calls[i];
+    197  |+        ++totalCalls;
+    198  |+    }
+    199  |+
+157 200  |     function _advance(uint256 dt) private {
+158 201  |         uint256 next = vm.getBlockTimestamp() + dt;
+159 202  |         uint256 limit = uint256(type(uint64).max) - DURATION;
+--------------------------------------------------------------------------------165 208  |         uint64 nowTs = uint64(vm.getBlockTimestamp());
+166 209  |         uint256 beforeCount = ledger.exposureCheckpointCount();
+167 210  |         uint64 lastTs = beforeCount == 0 ? 0 : ledger.exposureCheckpointAt(beforeCount - 1).timestamp;
+168      |-        uint64 graceStart = ledger.graceStartedAt(); uint64 graceEnd = ledger.graceEndsAt();
+    211  |+        uint64 graceStart = ledger.graceStartedAt();
+    212  |+        uint64 graceEnd = ledger.graceEndsAt();
+169 213  |         CarryMaturityQueueLens.Snapshot memory prior = CarryMaturityQueueLens.read(vm, address(ledger));
+170 214  |         vm.recordLogs();
+171      |-        (bool ok, bytes memory reason) = address(ledger).call(
+172      |-            abi.encodeCall(CuratorCarryLedger.recordExposureCheckpoint, (live, next))
+173      |-        );
+    215  |+        (bool ok, bytes memory reason) =
+    216  |+            address(ledger).call(abi.encodeCall(CuratorCarryLedger.recordExposureCheckpoint, (live, next)));
+174 217  |         Vm.Log[] memory logs = vm.getRecordedLogs();
+175 218  |         // fail_on_revert=false must not silently discard unexpected valid-call failures.
+176      |-        if (!ok) { unexpectedRevert = true; lastRevert = reason; return false; }
+    219  |+        if (!ok) unexpectedRevert = true;
+    220  |+        lastRevert = reason;
+    221  |+        return false;
+177 222  |         ghostIntegral += ghostLive * (uint256(nowTs) - ghostObservedAt);
+178      |-        ghostObservedAt = nowTs; ghostLive = next;
+179      |-        uint256 expectedCount = live == next ? beforeCount :
+180      |-            beforeCount != 0 && lastTs == nowTs ? beforeCount : beforeCount + 1;
+    223  |+        ghostObservedAt = nowTs;
+    224  |+        ghostLive = next;
+    225  |+        uint256 expectedCount =
+    226  |+            live == next ? beforeCount : beforeCount != 0 && lastTs == nowTs ? beforeCount : beforeCount + 1;
+181 227  |         if (ledger.exposureCheckpointCount() != expectedCount) transitionViolation = true;
+182 228  |         try ledger.cumulativeExposureAt(nowTs) returns (uint256 integral) {
+183 229  |             if (integral != ghostIntegral) transitionViolation = true;
+184      |-        } catch { transitionViolation = true; }
+    230  |+        } catch {
+    231  |+            transitionViolation = true;
+    232  |+        }
+185 233  |         uint64 expectedStart = live < next && graceStart == 0 ? nowTs : graceStart;
+186 234  |         uint64 expectedEnd = live < next && graceStart == 0 ? nowTs + uint64(DURATION) : graceEnd;
+187      |-        if (ledger.graceStartedAt() != expectedStart || ledger.graceEndsAt() != expectedEnd) transitionViolation = true;
+    235  |+        if (ledger.graceStartedAt() != expectedStart || ledger.graceEndsAt() != expectedEnd) {
+    236  |+            transitionViolation = true;
+    237  |+        }
+188 238  |         if (live != 0 && next == 0) {
+189 239  |             CarryMaturityQueueLens.Snapshot memory after_ = CarryMaturityQueueLens.read(vm, address(ledger));
+190      |-            if (!CarryMaturityQueueLens.sameBacking(prior, after_) || after_.head != 0 || after_.tail != 0
+191      |-                || after_.base != 0 || after_.baseW != 0 || after_.mature != 0) transitionViolation = true;
+    240  |+            if (
+    241  |+                !CarryMaturityQueueLens.sameBacking(prior, after_) || after_.head != 0 || after_.tail != 0
+    242  |+                    || after_.base != 0 || after_.baseW != 0 || after_.mature != 0
+    243  |+            ) transitionViolation = true;
+192 244  |         }
+193 245  |         _events(logs, live == next, nowTs, next);
+194 246  |         return true;
+195 247  |     }
+196 248  | 
+197 249  |     function _events(Vm.Log[] memory logs, bool noOp, uint64 nowTs, uint256 next) private {
+198      |-        if (noOp) { if (logs.length != 0) transitionViolation = true; return; }
+199      |-        if (logs.length != 2) { transitionViolation = true; return; }
+200      |-        if (logs[0].emitter != address(ledger) || logs[1].emitter != address(ledger)
+201      |-            || logs[0].topics.length != 2 || logs[1].topics.length != 2) { transitionViolation = true; return; }
+202      |-        if (logs[0].topics[0] != keccak256("MaturityExposureUpdated(uint64,uint256,uint256,uint256)")
+203      |-            || logs[1].topics[0] != keccak256("ExposureCheckpointed(uint64,uint256,uint256)")
+204      |-            || logs[0].topics[1] != bytes32(uint256(nowTs)) || logs[1].topics[1] != bytes32(uint256(nowTs))
+205      |-            || keccak256(logs[1].data) != keccak256(abi.encode(next, ghostIntegral))) transitionViolation = true;
+206      |-        try ledger.maturityStateAt(nowTs) returns (uint256 observedLive, uint256 mature, uint256 young, uint256 eligible) {
+207      |-            if (observedLive != next) transitionViolation = true;
+    250  |+        if (noOp) if (logs.length != 0) transitionViolation = true;
+    251  |+        return;
+    252  |+        if (logs.length != 2) transitionViolation = true;
+    253  |+        return;
+    254  |+        if (
+    255  |+            logs[0].emitter != address(ledger) || logs[1].emitter != address(ledger) || logs[0].topics.length != 2
+    256  |+                || logs[1].topics.length != 2
+    257  |+        ) transitionViolation = true;
+    258  |+        return;
+    259  |+        if (
+    260  |+            logs[0].topics[0] != keccak256("MaturityExposureUpdated(uint64,uint256,uint256,uint256)")
+    261  |+                || logs[1].topics[0] != keccak256("ExposureCheckpointed(uint64,uint256,uint256)")
+    262  |+                || logs[0].topics[1] != bytes32(uint256(nowTs)) || logs[1].topics[1] != bytes32(uint256(nowTs))
+    263  |+                || keccak256(logs[1].data) != keccak256(abi.encode(next, ghostIntegral))
+    264  |+        ) transitionViolation = true;
+    265  |+        try ledger.maturityStateAt(nowTs) returns (
+    266  |+            uint256 observedLive, uint256 mature, uint256 young, uint256 eligible
+    267  |+        ) {
+    268  |+            if (observedLive != next) {
+    269  |+                transitionViolation = true;
+    270  |+            }
+208 271  |             if (keccak256(logs[0].data) != keccak256(abi.encode(mature, young, eligible))) transitionViolation = true;
+209      |-        } catch { transitionViolation = true; }
+    272  |+        } catch {
+    273  |+            transitionViolation = true;
+    274  |+        }
+210 275  |     }
+211 276  | }
+212 277  | 
+--------------------------------------------------------------------------------218 283  | 
+219 284  |     function setUp() public {
+220 285  |         vm.warp(100);
+221      |-        handler = new CarryFullCloseMaturityHandler(); ledger = handler.ledger();
+    286  |+        handler = new CarryFullCloseMaturityHandler();
+    287  |+        ledger = handler.ledger();
+222 288  |         assertTrue(handler.layoutPinned(), "storage lens drift: mixed anchor mismatch");
+223 289  |         assertFalse(handler.unexpectedRevert(), "anchor checkpoint reverted");
+224 290  |         assertFalse(handler.transitionViolation(), "anchor transition mismatch");
+225      |-        assertEq(ledger.registry(), address(handler)); assertEq(ledger.vault(), address(handler));
+    291  |+        assertEq(ledger.registry(), address(handler));
+    292  |+        assertEq(ledger.vault(), address(handler));
+226 293  |         assertEq(ledger.factory(), address(handler.factory()));
+227 294  |         assertEq(ledger.asset(), address(handler.asset()));
+228 295  |         assertEq(ledger.assetDecimals(), 18);
+--------------------------------------------------------------------------------230 297  |         assertEq(address(ledger).code.length, 45);
+231 298  |         assertEq(handler.cap(), type(uint256).max / type(uint64).max);
+232 299  |         bytes4[] memory selectors = new bytes4[](6);
+233      |-        selectors[0] = handler.increase.selector; selectors[1] = handler.partialClose.selector;
+234      |-        selectors[2] = handler.fullClose.selector; selectors[3] = handler.advanceAndChange.selector;
+235      |-        selectors[4] = handler.refill.selector; selectors[5] = handler.sameTimeCycle.selector;
+    300  |+        selectors[0] = handler.increase.selector;
+    301  |+        selectors[1] = handler.partialClose.selector;
+    302  |+        selectors[2] = handler.fullClose.selector;
+    303  |+        selectors[3] = handler.advanceAndChange.selector;
+    304  |+        selectors[4] = handler.refill.selector;
+    305  |+        selectors[5] = handler.sameTimeCycle.selector;
+236 306  |         targetContract(address(handler));
+237 307  |         targetSelector(FuzzSelector({addr: address(handler), selectors: selectors}));
+238 308  |     }
+--------------------------------------------------------------------------------241 311  |         CarryMaturityQueueLens.Snapshot memory s = CarryMaturityQueueLens.read(vm, address(ledger));
+242 312  |         assertTrue(CarryMaturityQueueLens.valid(s, ledger.liveExposure(), vm.getBlockTimestamp(), handler.cap()));
+243 313  |     }
+    314  |+
+244 315  |     function invariant_VirtualMaturityMatchesIndependentLotReconstruction() public view {
+245 316  |         CarryMaturityQueueLens.Snapshot memory s = CarryMaturityQueueLens.read(vm, address(ledger));
+246 317  |         assertTrue(CarryMaturityQueueLens.valid(s, ledger.liveExposure(), vm.getBlockTimestamp(), handler.cap()));
+--------------------------------------------------------------------------------248 319  |             CarryMaturityQueueLens.virtualState(s, vm.getBlockTimestamp(), handler.DURATION());
+249 320  |         (uint256 live, uint256 actualMature, uint256 actualYoung, uint256 actualEligible) =
+250 321  |             ledger.maturityStateAt(uint64(vm.getBlockTimestamp()));
+251      |-        assertEq(live, ledger.liveExposure()); assertEq(actualMature, mature);
+252      |-        assertEq(actualYoung, young); assertEq(actualEligible, eligible); assertLe(eligible, live);
+    322  |+        assertEq(live, ledger.liveExposure());
+    323  |+        assertEq(actualMature, mature);
+    324  |+        assertEq(actualYoung, young);
+    325  |+        assertEq(actualEligible, eligible);
+    326  |+        assertLe(eligible, live);
+253 327  |     }
+    328  |+
+254 329  |     function invariant_ValidCallsPreserveHistoryEventsGraceAndFullBacking() public view {
+255 330  |         assertFalse(handler.unexpectedRevert(), "valid Registry call reverted");
+256 331  |         assertFalse(handler.transitionViolation(), "history/events/grace/full backing mismatch");
+257 332  |     }
+    333  |+
+258 334  |     function invariant_ExposureIntegralMatchesIndependentLiveIntegration() public view {
+259      |-        uint256 expected = handler.ghostIntegral()
+260      |-            + handler.ghostLive() * (vm.getBlockTimestamp() - handler.ghostObservedAt());
+    335  |+        uint256 expected =
+    336  |+            handler.ghostIntegral() + handler.ghostLive() * (vm.getBlockTimestamp() - handler.ghostObservedAt());
+261 337  |         assertEq(ledger.cumulativeExposureAt(uint64(vm.getBlockTimestamp())), expected);
+262 338  |         assertEq(ledger.liveExposure(), handler.ghostLive());
+263 339  |     }
+    340  |+
+264 341  |     function afterInvariant() public view {
+265 342  |         assertGt(handler.totalCalls(), 0, "stateful runner called no selected actions");
+266 343  |     }
+267 344  | 
+268 345  |     function test_AllSixHandlerActionsHaveDeterministicCoverage() public {
+269      |-        handler.increase(7); handler.partialClose(3); handler.fullClose();
+270      |-        handler.advanceAndChange(1, 7 days); handler.refill(5, true); handler.sameTimeCycle(9);
+271      |-        for (uint256 i; i < 6; ++i) assertEq(handler.calls(i), 1);
+    346  |+        handler.increase(7);
+    347  |+        handler.partialClose(3);
+    348  |+        handler.fullClose();
+    349  |+        handler.advanceAndChange(1, 7 days);
+    350  |+        handler.refill(5, true);
+    351  |+        handler.sameTimeCycle(9);
+    352  |+        for (uint256 i; i < 6; ++i) {
+    353  |+            assertEq(handler.calls(i), 1);
+    354  |+        }
+272 355  |         assertEq(handler.totalCalls(), 6);
+273 356  |         invariant_ActualQueueHasPositiveWeightedPrefixAndTrackedMass();
+274 357  |         invariant_VirtualMaturityMatchesIndependentLotReconstruction();
+275 358  |         invariant_ValidCallsPreserveHistoryEventsGraceAndFullBacking();
+276 359  |         invariant_ExposureIntegralMatchesIndependentLiveIntegration();
+277 360  |     }
+    361  |+
+278 362  |     /// @dev Vm.store faults test these detectors, not a production mutation kill rate.
+279 363  |     function test_DetectorRejectsFaultInjectedBase() public {
+280 364  |         CarryMaturityQueueLens.Snapshot memory before_ = CarryMaturityQueueLens.read(vm, address(ledger));
+--------------------------------------------------------------------------------283 367  |         CarryMaturityQueueLens.Snapshot memory s = CarryMaturityQueueLens.read(vm, address(ledger));
+284 368  |         assertFalse(CarryMaturityQueueLens.valid(s, ledger.liveExposure(), vm.getBlockTimestamp(), handler.cap()));
+285 369  |     }
+    370  |+
+286 371  |     function test_DetectorRejectsFaultInjectedBackingReset() public {
+287 372  |         CarryMaturityQueueLens.Snapshot memory before_ = CarryMaturityQueueLens.read(vm, address(ledger));
+288 373  |         handler.fullClose();

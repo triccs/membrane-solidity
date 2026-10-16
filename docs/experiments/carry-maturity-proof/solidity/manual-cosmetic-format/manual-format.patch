@@ -1,0 +1,14 @@
+--- repaired/test/CarryFullCloseMaturityInvariant.t.sol
++++ manual-format/test/CarryFullCloseMaturityInvariant.t.sol
+@@ -101,8 +101,9 @@
+             uint256 prior = i == 0 ? 0 : s.lots[i - 1].cumulative;
+             uint256 amount = s.lots[i].cumulative - prior;
+             uint256 age = nowTs - uint256(s.lots[i].ts);
+-            if (age >= duration) mature += amount;
+-            else {
++            if (age >= duration) {
++                mature += amount;
++            } else {
+                 young += amount;
+                 weightedAge += amount * age;
+             }

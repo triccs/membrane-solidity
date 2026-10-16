@@ -1,0 +1,19 @@
+
+  carry_full_close_maturity_negative
+    1) badEventCounterexample failed after 1 test(s)
+
+  1 failed
+
+  1) badEventCounterexample:
+       Error [QNT508]: Expect condition does not hold true
+        at /Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/specs/quint/solidity_lift/carry_full_close_maturity_negative.qnt:38:32
+        38:   run badEventCounterexample = init.then(Record(2)).then(Record(0))
+                                           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+        39:     .then(badEvent).expect(inv_equivalence)
+            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    Use --seed=0x5c3 --match=badEventCounterexample to repeat.
+
+
+  Use --verbosity=3 to show executions.
+  Further debug with: quint test --verbosity=3 specs/quint/solidity_lift/carry_full_close_maturity_negative.qnt
+error: Tests failed

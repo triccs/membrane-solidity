@@ -1,0 +1,14 @@
+{
+  "files": {
+    "foundry.toml": "e9474316ed6eddeabef8c020b20a568237c6757913ff2da9ba4e095c1325818d",
+    "test/FormatterControlFlow.t.sol": "8f78598f4954143267558b2bd67a0bc7569ff97615c25f03bb152ae7ccac7666",
+    "contracts/before/Multiline.sol": "b8878ca09cd71e7c6b01ac3e8de96bcdf822bcc2ea075676219bf600e01d2c5f",
+    "contracts/before/Inline.sol": "6a0db7a8170b7efe6eaf6fe8a3aefb74e78ed942cfe9615c2e0777f71da0c371",
+    "contracts/after/Multiline.sol": "b8878ca09cd71e7c6b01ac3e8de96bcdf822bcc2ea075676219bf600e01d2c5f",
+    "contracts/after/Inline.sol": "6a0db7a8170b7efe6eaf6fe8a3aefb74e78ed942cfe9615c2e0777f71da0c371"
+  },
+  "expected_input_false": 9,
+  "expected_input_true": 7,
+  "hypothesis_formatted_inline_false": 0,
+  "multiline_should_preserve": true
+}

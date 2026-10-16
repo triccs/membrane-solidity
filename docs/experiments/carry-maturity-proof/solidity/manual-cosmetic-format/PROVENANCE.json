@@ -1,0 +1,7 @@
+{
+  "before_sha256": "7764d2c10d6706dd34d1281b88e22de396ef5f1d66b4df23c5cb2652fb4b602f",
+  "after_sha256": "b9026b2ec8f30ae13670a9658a3c2a30609c5588e807ee920a94b4ce2415ca46",
+  "change": "Explicit braces around single mature increment; same else scope and condition",
+  "non_brace_token_sequence_unchanged": true,
+  "formatter_or_runner_executed": false
+}

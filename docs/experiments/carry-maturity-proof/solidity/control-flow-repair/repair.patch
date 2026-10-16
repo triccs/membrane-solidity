@@ -1,0 +1,71 @@
+--- failed/test/CarryFullCloseMaturityInvariant.t.sol
++++ repaired/test/CarryFullCloseMaturityInvariant.t.sol
+@@ -38,8 +38,10 @@
+         s.mature = uint256(vm_.load(ledger, bytes32(uint256(21))));
+         // Each selected action has at most four checkpoints; depth50 plus setup
+         // can append fewer than256 lots. A larger length FAILS observation.
+-        if (s.length > 256) s.oversized = true;
+-        return s;
++        if (s.length > 256) {
++            s.oversized = true;
++            return s;
++        }
+         s.lots = new Lot[](s.length);
+         uint256 data = uint256(keccak256(abi.encode(uint256(16))));
+         s.backing = keccak256(abi.encode(s.length));
+@@ -100,8 +102,10 @@
+             uint256 amount = s.lots[i].cumulative - prior;
+             uint256 age = nowTs - uint256(s.lots[i].ts);
+             if (age >= duration) mature += amount;
+-            else young += amount;
+-            weightedAge += amount * age;
++            else {
++                young += amount;
++                weightedAge += amount * age;
++            }
+         }
+         eligible = mature + weightedAge / duration;
+     }
+@@ -216,9 +220,11 @@
+             address(ledger).call(abi.encodeCall(CuratorCarryLedger.recordExposureCheckpoint, (live, next)));
+         Vm.Log[] memory logs = vm.getRecordedLogs();
+         // fail_on_revert=false must not silently discard unexpected valid-call failures.
+-        if (!ok) unexpectedRevert = true;
+-        lastRevert = reason;
+-        return false;
++        if (!ok) {
++            unexpectedRevert = true;
++            lastRevert = reason;
++            return false;
++        }
+         ghostIntegral += ghostLive * (uint256(nowTs) - ghostObservedAt);
+         ghostObservedAt = nowTs;
+         ghostLive = next;
+@@ -247,15 +253,21 @@
+     }
+ 
+     function _events(Vm.Log[] memory logs, bool noOp, uint64 nowTs, uint256 next) private {
+-        if (noOp) if (logs.length != 0) transitionViolation = true;
+-        return;
+-        if (logs.length != 2) transitionViolation = true;
+-        return;
++        if (noOp) {
++            if (logs.length != 0) transitionViolation = true;
++            return;
++        }
++        if (logs.length != 2) {
++            transitionViolation = true;
++            return;
++        }
+         if (
+             logs[0].emitter != address(ledger) || logs[1].emitter != address(ledger) || logs[0].topics.length != 2
+                 || logs[1].topics.length != 2
+-        ) transitionViolation = true;
+-        return;
++        ) {
++            transitionViolation = true;
++            return;
++        }
+         if (
+             logs[0].topics[0] != keccak256("MaturityExposureUpdated(uint64,uint256,uint256,uint256)")
+                 || logs[1].topics[0] != keccak256("ExposureCheckpointed(uint64,uint256,uint256)")

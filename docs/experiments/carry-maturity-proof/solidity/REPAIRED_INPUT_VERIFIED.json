@@ -1,0 +1,10 @@
+{
+  "old_manifest_sha256": "8f3e7e2e617e0e0ef2f54e8f9f0ec1d1a2d71946cbab4d45aaeffe82be449b8e",
+  "new_manifest_sha256": "44c1c98777cd7c23c25647d7ff61cb22ac7f86e4f85e4d06d4a63d6c11b5c51a",
+  "only_changed_path_per_variant": "test/CarryFullCloseMaturityInvariant.t.sol",
+  "old_test_sha256": "a03754047a9ed82decbb5b1c69cef146d4dfc1883960ed797759732b4d0d9e1a",
+  "new_test_sha256": "b9026b2ec8f30ae13670a9658a3c2a30609c5588e807ee920a94b4ce2415ca46",
+  "failed_epoch_preserved": "/private/tmp/carry-maturity-focused-validation/failed-setup-before",
+  "format_check_exit": 0,
+  "no_production_change_from_previous_epoch": true
+}

@@ -1,0 +1,158 @@
+Compiling 1 files with Solc 0.8.28
+Solc 0.8.28 finished in 7.69s
+Compiler run successful!
+
+Ran 8 tests for test/CarryFullCloseMaturityEquivalence.t.sol:CarryFullCloseMaturityEquivalenceTest
+[PASS] testFuzz_BoundedLotModelFullCloseAndRefill(uint256,uint8) (runs: 256, μ: 1023053, ~: 1009979)
+[PASS] test_ExactExpiryFullClosePreservesHistoryAndEvents() (gas: 346081)
+Logs:
+  single close: 0x9153b4e13d2009c3644b6ffa1fddd0f845ad1330059663f07e903260a6862ad6
+
+[PASS] test_ExistingValidationAndCumulativeOverflowStillRevert() (gas: 256004)
+[PASS] test_LaterRefillPreservesHistoryAndDownstreamReceiptAttribution() (gas: 1031985)
+Logs:
+  later refill receipt: 0xc8caaa2da322f2a39d3dd5fe5bdbe74f172b39e2370290f7e35098404eaec1cd
+
+[PASS] test_MatureFullClosePreservesHistoryAndEvents() (gas: 345852)
+Logs:
+  single close: 0x3b0104db9a850e3eefab7be4cd6e9492b949739f418d5f3fc14dad3cfca388bf
+
+[PASS] test_MixedPartiallyConsumedYoungFirstFullClose() (gas: 594116)
+Logs:
+  mixed partial close: 0x7dd5a3a0c75831579e572380ac3ecb6192f2a4b9a2bbd63353420a30889b743d
+
+[PASS] test_SameTimestampCloseRefillKeepsGraceAndCoalescesHistory() (gas: 402636)
+Logs:
+  same time refill: 0xfc9bbaa9f9816f9293efbaeec174959eafdd053998ed8e46e7981257053464fb
+
+[PASS] test_YoungFullClosePreservesHistoryAndEvents() (gas: 336850)
+Logs:
+  single close: 0xbb03a9288d6ba76e3fcee567c84e37756635cdbadc084bc08d13612c2c9bdc33
+
+Suite result: ok. 8 passed; 0 failed; 0 skipped; finished in 170.25ms (162.69ms CPU time)
+
+Ran 34 tests for test/CuratorCarryLedger.t.sol:CuratorCarryLedgerTest
+[PASS] testFuzz_ExposureIntegralMatchesNaiveSegments(uint128,uint128,uint128,uint32,uint32,uint32) (runs: 256, μ: 455071, ~: 472428)
+[PASS] testFuzz_MixedDonationBoundsConserveAtNativeDecimals(uint8,uint16,uint16,uint16,uint32) (runs: 256, μ: 922131, ~: 914134)
+[PASS] test_C3NewestMaturingFirstAndSplitClosePartitionInvariant() (gas: 1983164)
+[PASS] test_ClearedMaxReceiptCycleLeavesLaterAuthenticatedYieldBlockedByLifetimeSourceTotal() (gas: 1100609)
+[PASS] test_CuratorSuccessionAndRenouncePreserveTenureHistory() (gas: 148191)
+[PASS] test_DeterministicCloneAuthInitializationAndPrediction() (gas: 263149)
+[PASS] test_DonatedVenueSharesDoNotBlockWithdrawalOrBecomeEligibleYield() (gas: 194221)
+[PASS] test_DonationFirstJointRetirementDoesNotManufactureAtomGainOrLoss() (gas: 184246)
+[PASS] test_ExitKeepsHistoricalShareTimeAndLateDepositGetsNone() (gas: 402073)
+[PASS] test_ExposureAndShareTimePartitionAggregateExactly() (gas: 641430)
+[PASS] test_ExposureCheckpointAuthStateAndArithmeticBounds() (gas: 34255)
+[PASS] test_ExposureHistoryCoalescesSameTimestampAndSkipsNoOp() (gas: 354287)
+[PASS] test_FinalExitRoundsSubAtomDonationRemainderAwayFromEligibleYieldAcrossDecimals() (gas: 2626815)
+[PASS] test_FloorPartialRetirementAndFinalBurnConsumesResidue() (gas: 306451)
+[PASS] test_FrozenUpperPaginationIsStableAndPageCapIsEnforced() (gas: 649045)
+[PASS] test_GainLossEqualPartitionsConserveNativeReceipts() (gas: 442279)
+[PASS] test_Gas_ColdWorstBranchWithdrawalBatchFitsReserveSchedule() (gas: 2244731)
+Logs:
+  cold one-fact carry journal gas: 311243
+  cold eight-fact carry journal gas: 1803495
+
+[PASS] test_Gas_MaturityFirstDrawTopUpAndNewestClose() (gas: 470973)
+Logs:
+  maturity first-draw gas: 229619
+  maturity top-up gas: 147930
+  maturity newest-close gas: 82851
+
+[PASS] test_HistoricalViewsRejectFutureExposureProjection() (gas: 17665)
+[PASS] test_MixedDonationAndAuthenticBurnUsesJointBoundsWithoutGainOrLoss() (gas: 182168)
+[PASS] test_NativeZeroSixAndEighteenDecimalsRemainExact() (gas: 2584529)
+[PASS] test_NonDivisibleDonationFractionCarriesWithoutManufacturedGainOrLoss() (gas: 191280)
+[PASS] test_PositiveWithdrawalAppendsExactZeroExposureZeroDurationRawLot() (gas: 279524)
+[PASS] test_RawObservationLowerBoundSkipsOnlyLotsEndingAtOrBeforeWindowStart() (gas: 578241)
+[PASS] test_SevenDayLinearMaturationExactBoundariesAndPermanentGrace() (gas: 407141)
+[PASS] test_SingleWithdrawalCommitmentRejectsWrongPreimageAndMissingId() (gas: 274464)
+[PASS] test_SourceEligibilityExcludesRecoveryBackingAndDonation() (gas: 244180)
+[PASS] test_SplitDrawSameTimestampAndHistoricalExposureSurviveClosure() (gas: 1311058)
+[PASS] test_SplitWithdrawalsCarryResidualSecondsAcrossLaterObservation() (gas: 775631)
+[PASS] test_SplitWithdrawalsRetainObservationHistoryAndExcludeLateDepositorHistory() (gas: 776617)
+[PASS] test_UnauthorizedMutationAndInvalidJournalRevertAtomically() (gas: 110942)
+[PASS] test_WithdrawalBatchCommitsOrderAndDonationAdjustedLoss() (gas: 393458)
+[PASS] test_WithdrawalBatchRejectsZeroAndOversize() (gas: 32308)
+[PASS] test_ZeroShareSupplyRecordsAuthenticatedLossFact() (gas: 98760)
+Suite result: ok. 34 passed; 0 failed; 0 skipped; finished in 85.21ms (84.58ms CPU time)
+
+Ran 7 tests for test/CarryFullCloseMaturityInvariant.t.sol:CarryFullCloseMaturityInvariantTest
+[PASS] invariant_ActualQueueHasPositiveWeightedPrefixAndTrackedMass() (runs: 256, calls: 12800, reverts: 0)
+
+╭-------------------------------+------------------+-------+---------+----------╮
+| Contract                      | Selector         | Calls | Reverts | Discards |
++===============================================================================+
+| CarryFullCloseMaturityHandler | advanceAndChange | 2117  | 0       | 0        |
+|-------------------------------+------------------+-------+---------+----------|
+| CarryFullCloseMaturityHandler | fullClose        | 2167  | 0       | 0        |
+|-------------------------------+------------------+-------+---------+----------|
+| CarryFullCloseMaturityHandler | increase         | 2130  | 0       | 0        |
+|-------------------------------+------------------+-------+---------+----------|
+| CarryFullCloseMaturityHandler | partialClose     | 2043  | 0       | 0        |
+|-------------------------------+------------------+-------+---------+----------|
+| CarryFullCloseMaturityHandler | refill           | 2125  | 0       | 0        |
+|-------------------------------+------------------+-------+---------+----------|
+| CarryFullCloseMaturityHandler | sameTimeCycle    | 2218  | 0       | 0        |
+╰-------------------------------+------------------+-------+---------+----------╯
+
+[PASS] invariant_ExposureIntegralMatchesIndependentLiveIntegration() (runs: 256, calls: 12800, reverts: 0)
+
+╭-------------------------------+------------------+-------+---------+----------╮
+| Contract                      | Selector         | Calls | Reverts | Discards |
++===============================================================================+
+| CarryFullCloseMaturityHandler | advanceAndChange | 2117  | 0       | 0        |
+|-------------------------------+------------------+-------+---------+----------|
+| CarryFullCloseMaturityHandler | fullClose        | 2167  | 0       | 0        |
+|-------------------------------+------------------+-------+---------+----------|
+| CarryFullCloseMaturityHandler | increase         | 2130  | 0       | 0        |
+|-------------------------------+------------------+-------+---------+----------|
+| CarryFullCloseMaturityHandler | partialClose     | 2043  | 0       | 0        |
+|-------------------------------+------------------+-------+---------+----------|
+| CarryFullCloseMaturityHandler | refill           | 2125  | 0       | 0        |
+|-------------------------------+------------------+-------+---------+----------|
+| CarryFullCloseMaturityHandler | sameTimeCycle    | 2218  | 0       | 0        |
+╰-------------------------------+------------------+-------+---------+----------╯
+
+[PASS] invariant_ValidCallsPreserveHistoryEventsGraceAndFullBacking() (runs: 256, calls: 12800, reverts: 0)
+
+╭-------------------------------+------------------+-------+---------+----------╮
+| Contract                      | Selector         | Calls | Reverts | Discards |
++===============================================================================+
+| CarryFullCloseMaturityHandler | advanceAndChange | 2117  | 0       | 0        |
+|-------------------------------+------------------+-------+---------+----------|
+| CarryFullCloseMaturityHandler | fullClose        | 2167  | 0       | 0        |
+|-------------------------------+------------------+-------+---------+----------|
+| CarryFullCloseMaturityHandler | increase         | 2130  | 0       | 0        |
+|-------------------------------+------------------+-------+---------+----------|
+| CarryFullCloseMaturityHandler | partialClose     | 2043  | 0       | 0        |
+|-------------------------------+------------------+-------+---------+----------|
+| CarryFullCloseMaturityHandler | refill           | 2125  | 0       | 0        |
+|-------------------------------+------------------+-------+---------+----------|
+| CarryFullCloseMaturityHandler | sameTimeCycle    | 2218  | 0       | 0        |
+╰-------------------------------+------------------+-------+---------+----------╯
+
+[PASS] invariant_VirtualMaturityMatchesIndependentLotReconstruction() (runs: 256, calls: 12800, reverts: 0)
+
+╭-------------------------------+------------------+-------+---------+----------╮
+| Contract                      | Selector         | Calls | Reverts | Discards |
++===============================================================================+
+| CarryFullCloseMaturityHandler | advanceAndChange | 2117  | 0       | 0        |
+|-------------------------------+------------------+-------+---------+----------|
+| CarryFullCloseMaturityHandler | fullClose        | 2167  | 0       | 0        |
+|-------------------------------+------------------+-------+---------+----------|
+| CarryFullCloseMaturityHandler | increase         | 2130  | 0       | 0        |
+|-------------------------------+------------------+-------+---------+----------|
+| CarryFullCloseMaturityHandler | partialClose     | 2043  | 0       | 0        |
+|-------------------------------+------------------+-------+---------+----------|
+| CarryFullCloseMaturityHandler | refill           | 2125  | 0       | 0        |
+|-------------------------------+------------------+-------+---------+----------|
+| CarryFullCloseMaturityHandler | sameTimeCycle    | 2218  | 0       | 0        |
+╰-------------------------------+------------------+-------+---------+----------╯
+
+[PASS] test_AllSixHandlerActionsHaveDeterministicCoverage() (gas: 1079766)
+[PASS] test_DetectorRejectsFaultInjectedBackingReset() (gas: 153144)
+[PASS] test_DetectorRejectsFaultInjectedBase() (gas: 44475)
+Suite result: ok. 7 passed; 0 failed; 0 skipped; finished in 22.81s (29.23s CPU time)
+
+Ran 3 test suites in 22.99s (23.07s CPU time): 49 tests passed, 0 failed, 0 skipped (49 total tests)

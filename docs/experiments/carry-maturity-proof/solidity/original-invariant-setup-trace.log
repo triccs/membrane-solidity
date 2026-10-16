@@ -1,0 +1,284 @@
+No files changed, compilation skipped
+
+Ran 1 test for test/CarryFullCloseMaturityInvariant.t.sol:CarryFullCloseMaturityInvariantTest
+[FAIL: panic: array out-of-bounds access (0x32)] setUp() (gas: 0)
+Traces:
+  [1643829] CarryFullCloseMaturityInvariantTest::setUp()
+    ├─ [0] VM::warp(100)
+    │   └─ ← [Return]
+    ├─ [1598703] → new <unknown>@0x5615dEB798BB3E4dFa0139dFa1b3D433Cc23b72f
+    │   ├─ [0] VM::deployCode("contracts/vaults/CuratorCarryLedger.sol:CuratorCarryLedger")
+    │   │   ├─ [3323751] → new CuratorCarryLedger@0x104fBc016F4bb334D775a19E8A6510109AC63E00
+    │   │   │   └─ ← [Return] 16600 bytes of code
+    │   │   └─ ← [Return] CuratorCarryLedger: [0x104fBc016F4bb334D775a19E8A6510109AC63E00]
+    │   ├─ [135835] → new CarryCloneFactoryHarness@0x037eDa3aDB1198021A9b2e88C22B464fD38db3f3
+    │   │   └─ ← [Return] 677 bytes of code
+    │   ├─ [361096] → new CarryDecimalToken@0xDDc10602782af652bB913f7bdE1fD82981Db7dd9
+    │   │   └─ ← [Return] 1577 bytes of code
+    │   ├─ [180493] CarryCloneFactoryHarness::deploy(0x5615dEB798BB3E4dFa0139dFa1b3D433Cc23b72f, CarryDecimalToken: [0xDDc10602782af652bB913f7bdE1fD82981Db7dd9], 0x5615dEB798BB3E4dFa0139dFa1b3D433Cc23b72f, 0x737461746566756c2d6d61747572697479000000000000000000000000000000)
+    │   │   ├─ [9031] → new <unknown>@0xc83E6C9e289eB3B8d3F9fCe7344886cFc1152D9f
+    │   │   │   └─ ← [Return] 45 bytes of code
+    │   │   ├─ [138605] 0xc83E6C9e289eB3B8d3F9fCe7344886cFc1152D9f::initialize(0x5615dEB798BB3E4dFa0139dFa1b3D433Cc23b72f, CarryDecimalToken: [0xDDc10602782af652bB913f7bdE1fD82981Db7dd9], 0x5615dEB798BB3E4dFa0139dFa1b3D433Cc23b72f)
+    │   │   │   ├─ [138424] CuratorCarryLedger::initialize(0x5615dEB798BB3E4dFa0139dFa1b3D433Cc23b72f, CarryDecimalToken: [0xDDc10602782af652bB913f7bdE1fD82981Db7dd9], 0x5615dEB798BB3E4dFa0139dFa1b3D433Cc23b72f) [delegatecall]
+    │   │   │   │   ├─ [196] CarryCloneFactoryHarness::carryLedgerImplementation() [staticcall]
+    │   │   │   │   │   └─ ← [Return] CuratorCarryLedger: [0x104fBc016F4bb334D775a19E8A6510109AC63E00]
+    │   │   │   │   ├─ [247] CarryDecimalToken::decimals() [staticcall]
+    │   │   │   │   │   └─ ← [Return] 18
+    │   │   │   │   ├─ emit Initialized(factory: CarryCloneFactoryHarness: [0x037eDa3aDB1198021A9b2e88C22B464fD38db3f3], vault: 0x5615dEB798BB3E4dFa0139dFa1b3D433Cc23b72f, asset: CarryDecimalToken: [0xDDc10602782af652bB913f7bdE1fD82981Db7dd9], registry: 0x5615dEB798BB3E4dFa0139dFa1b3D433Cc23b72f, decimals: 18)
+    │   │   │   │   └─ ← [Stop]
+    │   │   │   └─ ← [Return]
+    │   │   └─ ← [Return] 0xc83E6C9e289eB3B8d3F9fCe7344886cFc1152D9f
+    │   ├─ [577] 0xc83E6C9e289eB3B8d3F9fCe7344886cFc1152D9f::MAX_MATURITY_EXPOSURE() [staticcall]
+    │   │   ├─ [411] CuratorCarryLedger::MAX_MATURITY_EXPOSURE() [delegatecall]
+    │   │   │   └─ ← [Return] 6277101735386680764176071790128604879584176795969512275969 [6.277e57]
+    │   │   └─ ← [Return] 6277101735386680764176071790128604879584176795969512275969 [6.277e57]
+    │   ├─ [0] VM::getBlockTimestamp() [staticcall]
+    │   │   └─ ← [Return] 100
+    │   ├─ [3160] 0xc83E6C9e289eB3B8d3F9fCe7344886cFc1152D9f::liveExposure() [staticcall]
+    │   │   ├─ [2994] CuratorCarryLedger::liveExposure() [delegatecall]
+    │   │   │   └─ ← [Return] 0
+    │   │   └─ ← [Return] 0
+    │   ├─ [0] VM::getBlockTimestamp() [staticcall]
+    │   │   └─ ← [Return] 100
+    │   ├─ [721] 0xc83E6C9e289eB3B8d3F9fCe7344886cFc1152D9f::exposureCheckpointCount() [staticcall]
+    │   │   ├─ [555] CuratorCarryLedger::exposureCheckpointCount() [delegatecall]
+    │   │   │   └─ ← [Return] 0
+    │   │   └─ ← [Return] 0
+    │   ├─ [2827] 0xc83E6C9e289eB3B8d3F9fCe7344886cFc1152D9f::graceStartedAt() [staticcall]
+    │   │   ├─ [2661] CuratorCarryLedger::graceStartedAt() [delegatecall]
+    │   │   │   └─ ← [Return] 0
+    │   │   └─ ← [Return] 0
+    │   ├─ [1427] 0xc83E6C9e289eB3B8d3F9fCe7344886cFc1152D9f::graceEndsAt() [staticcall]
+    │   │   ├─ [1261] CuratorCarryLedger::graceEndsAt() [delegatecall]
+    │   │   │   └─ ← [Return] 0
+    │   │   └─ ← [Return] 0
+    │   ├─ [0] VM::load(0xc83E6C9e289eB3B8d3F9fCe7344886cFc1152D9f, 0x0000000000000000000000000000000000000000000000000000000000000010) [staticcall]
+    │   │   └─ ← [Return] 0x0000000000000000000000000000000000000000000000000000000000000000
+    │   ├─ [0] VM::load(0xc83E6C9e289eB3B8d3F9fCe7344886cFc1152D9f, 0x0000000000000000000000000000000000000000000000000000000000000011) [staticcall]
+    │   │   └─ ← [Return] 0x0000000000000000000000000000000000000000000000000000000000000000
+    │   ├─ [0] VM::load(0xc83E6C9e289eB3B8d3F9fCe7344886cFc1152D9f, 0x0000000000000000000000000000000000000000000000000000000000000012) [staticcall]
+    │   │   └─ ← [Return] 0x0000000000000000000000000000000000000000000000000000000000000000
+    │   ├─ [0] VM::load(0xc83E6C9e289eB3B8d3F9fCe7344886cFc1152D9f, 0x0000000000000000000000000000000000000000000000000000000000000013) [staticcall]
+    │   │   └─ ← [Return] 0x0000000000000000000000000000000000000000000000000000000000000000
+    │   ├─ [0] VM::load(0xc83E6C9e289eB3B8d3F9fCe7344886cFc1152D9f, 0x0000000000000000000000000000000000000000000000000000000000000014) [staticcall]
+    │   │   └─ ← [Return] 0x0000000000000000000000000000000000000000000000000000000000000000
+    │   ├─ [0] VM::load(0xc83E6C9e289eB3B8d3F9fCe7344886cFc1152D9f, 0x0000000000000000000000000000000000000000000000000000000000000015) [staticcall]
+    │   │   └─ ← [Return] 0x0000000000000000000000000000000000000000000000000000000000000000
+    │   ├─ [0] VM::recordLogs()
+    │   │   └─ ← [Return]
+    │   ├─ [204000] 0xc83E6C9e289eB3B8d3F9fCe7344886cFc1152D9f::recordExposureCheckpoint(0, 7)
+    │   │   ├─ [203825] CuratorCarryLedger::recordExposureCheckpoint(0, 7) [delegatecall]
+    │   │   │   ├─ emit MaturityExposureUpdated(timestamp: 100, matureExposure: 0, maturingExposure: 7, avoidanceEligibleExposure: 0)
+    │   │   │   ├─ emit ExposureCheckpointed(timestamp: 100, liveExposure: 7, cumulativeExposureSeconds: 0)
+    │   │   │   └─ ← [Stop]
+    │   │   └─ ← [Return]
+    │   ├─ [0] VM::getRecordedLogs() [staticcall]
+    │   │   └─ ← [Return] [([0xfb86a9e2b02a76c28a04d370bf2f25ed4e39580966feb717bf7d6ab2541fdbf0, 0x0000000000000000000000000000000000000000000000000000000000000064], 0x000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000070000000000000000000000000000000000000000000000000000000000000000, 0xc83E6C9e289eB3B8d3F9fCe7344886cFc1152D9f), ([0xff65547a399ea35849ffb19ba6f0bd8d183e4ce3942ba5316e0fe23ed29cb96a, 0x0000000000000000000000000000000000000000000000000000000000000064], 0x00000000000000000000000000000000000000000000000000000000000000070000000000000000000000000000000000000000000000000000000000000000, 0xc83E6C9e289eB3B8d3F9fCe7344886cFc1152D9f)]
+    │   ├─ [0] VM::warp(604900 [6.049e5])
+    │   │   └─ ← [Return]
+    │   ├─ [1532] 0xc83E6C9e289eB3B8d3F9fCe7344886cFc1152D9f::liveExposure() [staticcall]
+    │   │   ├─ [1366] CuratorCarryLedger::liveExposure() [delegatecall]
+    │   │   │   └─ ← [Return] 7
+    │   │   └─ ← [Return] 7
+    │   ├─ [0] VM::getBlockTimestamp() [staticcall]
+    │   │   └─ ← [Return] 604900 [6.049e5]
+    │   ├─ [721] 0xc83E6C9e289eB3B8d3F9fCe7344886cFc1152D9f::exposureCheckpointCount() [staticcall]
+    │   │   ├─ [555] CuratorCarryLedger::exposureCheckpointCount() [delegatecall]
+    │   │   │   └─ ← [Return] 1
+    │   │   └─ ← [Return] 1
+    │   ├─ [2089] 0xc83E6C9e289eB3B8d3F9fCe7344886cFc1152D9f::exposureCheckpointAt(0) [staticcall]
+    │   │   ├─ [1908] CuratorCarryLedger::exposureCheckpointAt(0) [delegatecall]
+    │   │   │   └─ ← [Return] ExposureCheckpoint({ timestamp: 100, liveExposure: 7, cumulativeExposureSeconds: 0 })
+    │   │   └─ ← [Return] ExposureCheckpoint({ timestamp: 100, liveExposure: 7, cumulativeExposureSeconds: 0 })
+    │   ├─ [827] 0xc83E6C9e289eB3B8d3F9fCe7344886cFc1152D9f::graceStartedAt() [staticcall]
+    │   │   ├─ [661] CuratorCarryLedger::graceStartedAt() [delegatecall]
+    │   │   │   └─ ← [Return] 100
+    │   │   └─ ← [Return] 100
+    │   ├─ [1427] 0xc83E6C9e289eB3B8d3F9fCe7344886cFc1152D9f::graceEndsAt() [staticcall]
+    │   │   ├─ [1261] CuratorCarryLedger::graceEndsAt() [delegatecall]
+    │   │   │   └─ ← [Return] 604900 [6.049e5]
+    │   │   └─ ← [Return] 604900 [6.049e5]
+    │   ├─ [0] VM::load(0xc83E6C9e289eB3B8d3F9fCe7344886cFc1152D9f, 0x0000000000000000000000000000000000000000000000000000000000000010) [staticcall]
+    │   │   └─ ← [Return] 0x0000000000000000000000000000000000000000000000000000000000000001
+    │   ├─ [0] VM::load(0xc83E6C9e289eB3B8d3F9fCe7344886cFc1152D9f, 0x0000000000000000000000000000000000000000000000000000000000000011) [staticcall]
+    │   │   └─ ← [Return] 0x0000000000000000000000000000000000000000000000000000000000000000
+    │   ├─ [0] VM::load(0xc83E6C9e289eB3B8d3F9fCe7344886cFc1152D9f, 0x0000000000000000000000000000000000000000000000000000000000000012) [staticcall]
+    │   │   └─ ← [Return] 0x0000000000000000000000000000000000000000000000000000000000000001
+    │   ├─ [0] VM::load(0xc83E6C9e289eB3B8d3F9fCe7344886cFc1152D9f, 0x0000000000000000000000000000000000000000000000000000000000000013) [staticcall]
+    │   │   └─ ← [Return] 0x0000000000000000000000000000000000000000000000000000000000000000
+    │   ├─ [0] VM::load(0xc83E6C9e289eB3B8d3F9fCe7344886cFc1152D9f, 0x0000000000000000000000000000000000000000000000000000000000000014) [staticcall]
+    │   │   └─ ← [Return] 0x0000000000000000000000000000000000000000000000000000000000000000
+    │   ├─ [0] VM::load(0xc83E6C9e289eB3B8d3F9fCe7344886cFc1152D9f, 0x0000000000000000000000000000000000000000000000000000000000000015) [staticcall]
+    │   │   └─ ← [Return] 0x0000000000000000000000000000000000000000000000000000000000000000
+    │   ├─ [0] VM::recordLogs()
+    │   │   └─ ← [Return]
+    │   ├─ [160243] 0xc83E6C9e289eB3B8d3F9fCe7344886cFc1152D9f::recordExposureCheckpoint(7, 5)
+    │   │   ├─ [160068] CuratorCarryLedger::recordExposureCheckpoint(7, 5) [delegatecall]
+    │   │   │   ├─ emit MaturityExposureUpdated(timestamp: 604900 [6.049e5], matureExposure: 5, maturingExposure: 0, avoidanceEligibleExposure: 5)
+    │   │   │   ├─ emit ExposureCheckpointed(timestamp: 604900 [6.049e5], liveExposure: 5, cumulativeExposureSeconds: 4233600 [4.233e6])
+    │   │   │   └─ ← [Stop]
+    │   │   └─ ← [Return]
+    │   ├─ [0] VM::getRecordedLogs() [staticcall]
+    │   │   └─ ← [Return] [([0xfb86a9e2b02a76c28a04d370bf2f25ed4e39580966feb717bf7d6ab2541fdbf0, 0x0000000000000000000000000000000000000000000000000000000000093ae4], 0x000000000000000000000000000000000000000000000000000000000000000500000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000005, 0xc83E6C9e289eB3B8d3F9fCe7344886cFc1152D9f), ([0xff65547a399ea35849ffb19ba6f0bd8d183e4ce3942ba5316e0fe23ed29cb96a, 0x0000000000000000000000000000000000000000000000000000000000093ae4], 0x00000000000000000000000000000000000000000000000000000000000000050000000000000000000000000000000000000000000000000000000000409980, 0xc83E6C9e289eB3B8d3F9fCe7344886cFc1152D9f)]
+    │   ├─ [1532] 0xc83E6C9e289eB3B8d3F9fCe7344886cFc1152D9f::liveExposure() [staticcall]
+    │   │   ├─ [1366] CuratorCarryLedger::liveExposure() [delegatecall]
+    │   │   │   └─ ← [Return] 5
+    │   │   └─ ← [Return] 5
+    │   ├─ [0] VM::getBlockTimestamp() [staticcall]
+    │   │   └─ ← [Return] 604900 [6.049e5]
+    │   ├─ [721] 0xc83E6C9e289eB3B8d3F9fCe7344886cFc1152D9f::exposureCheckpointCount() [staticcall]
+    │   │   ├─ [555] CuratorCarryLedger::exposureCheckpointCount() [delegatecall]
+    │   │   │   └─ ← [Return] 2
+    │   │   └─ ← [Return] 2
+    │   ├─ [2089] 0xc83E6C9e289eB3B8d3F9fCe7344886cFc1152D9f::exposureCheckpointAt(1) [staticcall]
+    │   │   ├─ [1908] CuratorCarryLedger::exposureCheckpointAt(1) [delegatecall]
+    │   │   │   └─ ← [Return] ExposureCheckpoint({ timestamp: 604900 [6.049e5], liveExposure: 5, cumulativeExposureSeconds: 4233600 [4.233e6] })
+    │   │   └─ ← [Return] ExposureCheckpoint({ timestamp: 604900 [6.049e5], liveExposure: 5, cumulativeExposureSeconds: 4233600 [4.233e6] })
+    │   ├─ [827] 0xc83E6C9e289eB3B8d3F9fCe7344886cFc1152D9f::graceStartedAt() [staticcall]
+    │   │   ├─ [661] CuratorCarryLedger::graceStartedAt() [delegatecall]
+    │   │   │   └─ ← [Return] 100
+    │   │   └─ ← [Return] 100
+    │   ├─ [1427] 0xc83E6C9e289eB3B8d3F9fCe7344886cFc1152D9f::graceEndsAt() [staticcall]
+    │   │   ├─ [1261] CuratorCarryLedger::graceEndsAt() [delegatecall]
+    │   │   │   └─ ← [Return] 604900 [6.049e5]
+    │   │   └─ ← [Return] 604900 [6.049e5]
+    │   ├─ [0] VM::load(0xc83E6C9e289eB3B8d3F9fCe7344886cFc1152D9f, 0x0000000000000000000000000000000000000000000000000000000000000010) [staticcall]
+    │   │   └─ ← [Return] 0x0000000000000000000000000000000000000000000000000000000000000001
+    │   ├─ [0] VM::load(0xc83E6C9e289eB3B8d3F9fCe7344886cFc1152D9f, 0x0000000000000000000000000000000000000000000000000000000000000011) [staticcall]
+    │   │   └─ ← [Return] 0x0000000000000000000000000000000000000000000000000000000000000000
+    │   ├─ [0] VM::load(0xc83E6C9e289eB3B8d3F9fCe7344886cFc1152D9f, 0x0000000000000000000000000000000000000000000000000000000000000012) [staticcall]
+    │   │   └─ ← [Return] 0x0000000000000000000000000000000000000000000000000000000000000000
+    │   ├─ [0] VM::load(0xc83E6C9e289eB3B8d3F9fCe7344886cFc1152D9f, 0x0000000000000000000000000000000000000000000000000000000000000013) [staticcall]
+    │   │   └─ ← [Return] 0x0000000000000000000000000000000000000000000000000000000000000000
+    │   ├─ [0] VM::load(0xc83E6C9e289eB3B8d3F9fCe7344886cFc1152D9f, 0x0000000000000000000000000000000000000000000000000000000000000014) [staticcall]
+    │   │   └─ ← [Return] 0x0000000000000000000000000000000000000000000000000000000000000000
+    │   ├─ [0] VM::load(0xc83E6C9e289eB3B8d3F9fCe7344886cFc1152D9f, 0x0000000000000000000000000000000000000000000000000000000000000015) [staticcall]
+    │   │   └─ ← [Return] 0x0000000000000000000000000000000000000000000000000000000000000005
+    │   ├─ [0] VM::recordLogs()
+    │   │   └─ ← [Return]
+    │   ├─ [33174] 0xc83E6C9e289eB3B8d3F9fCe7344886cFc1152D9f::recordExposureCheckpoint(5, 8)
+    │   │   ├─ [32999] CuratorCarryLedger::recordExposureCheckpoint(5, 8) [delegatecall]
+    │   │   │   ├─ emit MaturityExposureUpdated(timestamp: 604900 [6.049e5], matureExposure: 5, maturingExposure: 3, avoidanceEligibleExposure: 5)
+    │   │   │   ├─ emit ExposureCheckpointed(timestamp: 604900 [6.049e5], liveExposure: 8, cumulativeExposureSeconds: 4233600 [4.233e6])
+    │   │   │   └─ ← [Stop]
+    │   │   └─ ← [Return]
+    │   ├─ [0] VM::getRecordedLogs() [staticcall]
+    │   │   └─ ← [Return] [([0xfb86a9e2b02a76c28a04d370bf2f25ed4e39580966feb717bf7d6ab2541fdbf0, 0x0000000000000000000000000000000000000000000000000000000000093ae4], 0x000000000000000000000000000000000000000000000000000000000000000500000000000000000000000000000000000000000000000000000000000000030000000000000000000000000000000000000000000000000000000000000005, 0xc83E6C9e289eB3B8d3F9fCe7344886cFc1152D9f), ([0xff65547a399ea35849ffb19ba6f0bd8d183e4ce3942ba5316e0fe23ed29cb96a, 0x0000000000000000000000000000000000000000000000000000000000093ae4], 0x00000000000000000000000000000000000000000000000000000000000000080000000000000000000000000000000000000000000000000000000000409980, 0xc83E6C9e289eB3B8d3F9fCe7344886cFc1152D9f)]
+    │   ├─ [0] VM::warp(907300 [9.073e5])
+    │   │   └─ ← [Return]
+    │   ├─ [1532] 0xc83E6C9e289eB3B8d3F9fCe7344886cFc1152D9f::liveExposure() [staticcall]
+    │   │   ├─ [1366] CuratorCarryLedger::liveExposure() [delegatecall]
+    │   │   │   └─ ← [Return] 8
+    │   │   └─ ← [Return] 8
+    │   ├─ [0] VM::getBlockTimestamp() [staticcall]
+    │   │   └─ ← [Return] 907300 [9.073e5]
+    │   ├─ [721] 0xc83E6C9e289eB3B8d3F9fCe7344886cFc1152D9f::exposureCheckpointCount() [staticcall]
+    │   │   ├─ [555] CuratorCarryLedger::exposureCheckpointCount() [delegatecall]
+    │   │   │   └─ ← [Return] 2
+    │   │   └─ ← [Return] 2
+    │   ├─ [2089] 0xc83E6C9e289eB3B8d3F9fCe7344886cFc1152D9f::exposureCheckpointAt(1) [staticcall]
+    │   │   ├─ [1908] CuratorCarryLedger::exposureCheckpointAt(1) [delegatecall]
+    │   │   │   └─ ← [Return] ExposureCheckpoint({ timestamp: 604900 [6.049e5], liveExposure: 8, cumulativeExposureSeconds: 4233600 [4.233e6] })
+    │   │   └─ ← [Return] ExposureCheckpoint({ timestamp: 604900 [6.049e5], liveExposure: 8, cumulativeExposureSeconds: 4233600 [4.233e6] })
+    │   ├─ [827] 0xc83E6C9e289eB3B8d3F9fCe7344886cFc1152D9f::graceStartedAt() [staticcall]
+    │   │   ├─ [661] CuratorCarryLedger::graceStartedAt() [delegatecall]
+    │   │   │   └─ ← [Return] 100
+    │   │   └─ ← [Return] 100
+    │   ├─ [1427] 0xc83E6C9e289eB3B8d3F9fCe7344886cFc1152D9f::graceEndsAt() [staticcall]
+    │   │   ├─ [1261] CuratorCarryLedger::graceEndsAt() [delegatecall]
+    │   │   │   └─ ← [Return] 604900 [6.049e5]
+    │   │   └─ ← [Return] 604900 [6.049e5]
+    │   ├─ [0] VM::load(0xc83E6C9e289eB3B8d3F9fCe7344886cFc1152D9f, 0x0000000000000000000000000000000000000000000000000000000000000010) [staticcall]
+    │   │   └─ ← [Return] 0x0000000000000000000000000000000000000000000000000000000000000001
+    │   ├─ [0] VM::load(0xc83E6C9e289eB3B8d3F9fCe7344886cFc1152D9f, 0x0000000000000000000000000000000000000000000000000000000000000011) [staticcall]
+    │   │   └─ ← [Return] 0x0000000000000000000000000000000000000000000000000000000000000000
+    │   ├─ [0] VM::load(0xc83E6C9e289eB3B8d3F9fCe7344886cFc1152D9f, 0x0000000000000000000000000000000000000000000000000000000000000012) [staticcall]
+    │   │   └─ ← [Return] 0x0000000000000000000000000000000000000000000000000000000000000001
+    │   ├─ [0] VM::load(0xc83E6C9e289eB3B8d3F9fCe7344886cFc1152D9f, 0x0000000000000000000000000000000000000000000000000000000000000013) [staticcall]
+    │   │   └─ ← [Return] 0x0000000000000000000000000000000000000000000000000000000000000000
+    │   ├─ [0] VM::load(0xc83E6C9e289eB3B8d3F9fCe7344886cFc1152D9f, 0x0000000000000000000000000000000000000000000000000000000000000014) [staticcall]
+    │   │   └─ ← [Return] 0x0000000000000000000000000000000000000000000000000000000000000000
+    │   ├─ [0] VM::load(0xc83E6C9e289eB3B8d3F9fCe7344886cFc1152D9f, 0x0000000000000000000000000000000000000000000000000000000000000015) [staticcall]
+    │   │   └─ ← [Return] 0x0000000000000000000000000000000000000000000000000000000000000005
+    │   ├─ [0] VM::recordLogs()
+    │   │   └─ ← [Return]
+    │   ├─ [149646] 0xc83E6C9e289eB3B8d3F9fCe7344886cFc1152D9f::recordExposureCheckpoint(8, 12)
+    │   │   ├─ [149471] CuratorCarryLedger::recordExposureCheckpoint(8, 12) [delegatecall]
+    │   │   │   ├─ emit MaturityExposureUpdated(timestamp: 907300 [9.073e5], matureExposure: 5, maturingExposure: 7, avoidanceEligibleExposure: 6)
+    │   │   │   ├─ emit ExposureCheckpointed(timestamp: 907300 [9.073e5], liveExposure: 12, cumulativeExposureSeconds: 6652800 [6.652e6])
+    │   │   │   └─ ← [Stop]
+    │   │   └─ ← [Return]
+    │   ├─ [0] VM::getRecordedLogs() [staticcall]
+    │   │   └─ ← [Return] [([0xfb86a9e2b02a76c28a04d370bf2f25ed4e39580966feb717bf7d6ab2541fdbf0, 0x00000000000000000000000000000000000000000000000000000000000dd824], 0x000000000000000000000000000000000000000000000000000000000000000500000000000000000000000000000000000000000000000000000000000000070000000000000000000000000000000000000000000000000000000000000006, 0xc83E6C9e289eB3B8d3F9fCe7344886cFc1152D9f), ([0xff65547a399ea35849ffb19ba6f0bd8d183e4ce3942ba5316e0fe23ed29cb96a, 0x00000000000000000000000000000000000000000000000000000000000dd824], 0x000000000000000000000000000000000000000000000000000000000000000c0000000000000000000000000000000000000000000000000000000000658380, 0xc83E6C9e289eB3B8d3F9fCe7344886cFc1152D9f)]
+    │   ├─ [0] VM::warp(1209700 [1.209e6])
+    │   │   └─ ← [Return]
+    │   ├─ [1532] 0xc83E6C9e289eB3B8d3F9fCe7344886cFc1152D9f::liveExposure() [staticcall]
+    │   │   ├─ [1366] CuratorCarryLedger::liveExposure() [delegatecall]
+    │   │   │   └─ ← [Return] 12
+    │   │   └─ ← [Return] 12
+    │   ├─ [0] VM::getBlockTimestamp() [staticcall]
+    │   │   └─ ← [Return] 1209700 [1.209e6]
+    │   ├─ [721] 0xc83E6C9e289eB3B8d3F9fCe7344886cFc1152D9f::exposureCheckpointCount() [staticcall]
+    │   │   ├─ [555] CuratorCarryLedger::exposureCheckpointCount() [delegatecall]
+    │   │   │   └─ ← [Return] 3
+    │   │   └─ ← [Return] 3
+    │   ├─ [2089] 0xc83E6C9e289eB3B8d3F9fCe7344886cFc1152D9f::exposureCheckpointAt(2) [staticcall]
+    │   │   ├─ [1908] CuratorCarryLedger::exposureCheckpointAt(2) [delegatecall]
+    │   │   │   └─ ← [Return] ExposureCheckpoint({ timestamp: 907300 [9.073e5], liveExposure: 12, cumulativeExposureSeconds: 6652800 [6.652e6] })
+    │   │   └─ ← [Return] ExposureCheckpoint({ timestamp: 907300 [9.073e5], liveExposure: 12, cumulativeExposureSeconds: 6652800 [6.652e6] })
+    │   ├─ [827] 0xc83E6C9e289eB3B8d3F9fCe7344886cFc1152D9f::graceStartedAt() [staticcall]
+    │   │   ├─ [661] CuratorCarryLedger::graceStartedAt() [delegatecall]
+    │   │   │   └─ ← [Return] 100
+    │   │   └─ ← [Return] 100
+    │   ├─ [1427] 0xc83E6C9e289eB3B8d3F9fCe7344886cFc1152D9f::graceEndsAt() [staticcall]
+    │   │   ├─ [1261] CuratorCarryLedger::graceEndsAt() [delegatecall]
+    │   │   │   └─ ← [Return] 604900 [6.049e5]
+    │   │   └─ ← [Return] 604900 [6.049e5]
+    │   ├─ [0] VM::load(0xc83E6C9e289eB3B8d3F9fCe7344886cFc1152D9f, 0x0000000000000000000000000000000000000000000000000000000000000010) [staticcall]
+    │   │   └─ ← [Return] 0x0000000000000000000000000000000000000000000000000000000000000002
+    │   ├─ [0] VM::load(0xc83E6C9e289eB3B8d3F9fCe7344886cFc1152D9f, 0x0000000000000000000000000000000000000000000000000000000000000011) [staticcall]
+    │   │   └─ ← [Return] 0x0000000000000000000000000000000000000000000000000000000000000000
+    │   ├─ [0] VM::load(0xc83E6C9e289eB3B8d3F9fCe7344886cFc1152D9f, 0x0000000000000000000000000000000000000000000000000000000000000012) [staticcall]
+    │   │   └─ ← [Return] 0x0000000000000000000000000000000000000000000000000000000000000002
+    │   ├─ [0] VM::load(0xc83E6C9e289eB3B8d3F9fCe7344886cFc1152D9f, 0x0000000000000000000000000000000000000000000000000000000000000013) [staticcall]
+    │   │   └─ ← [Return] 0x0000000000000000000000000000000000000000000000000000000000000000
+    │   ├─ [0] VM::load(0xc83E6C9e289eB3B8d3F9fCe7344886cFc1152D9f, 0x0000000000000000000000000000000000000000000000000000000000000014) [staticcall]
+    │   │   └─ ← [Return] 0x0000000000000000000000000000000000000000000000000000000000000000
+    │   ├─ [0] VM::load(0xc83E6C9e289eB3B8d3F9fCe7344886cFc1152D9f, 0x0000000000000000000000000000000000000000000000000000000000000015) [staticcall]
+    │   │   └─ ← [Return] 0x0000000000000000000000000000000000000000000000000000000000000005
+    │   ├─ [0] VM::recordLogs()
+    │   │   └─ ← [Return]
+    │   ├─ [145140] 0xc83E6C9e289eB3B8d3F9fCe7344886cFc1152D9f::recordExposureCheckpoint(12, 11)
+    │   │   ├─ [144965] CuratorCarryLedger::recordExposureCheckpoint(12, 11) [delegatecall]
+    │   │   │   ├─ emit MaturityExposureUpdated(timestamp: 1209700 [1.209e6], matureExposure: 8, maturingExposure: 3, avoidanceEligibleExposure: 9)
+    │   │   │   ├─ emit ExposureCheckpointed(timestamp: 1209700 [1.209e6], liveExposure: 11, cumulativeExposureSeconds: 10281600 [1.028e7])
+    │   │   │   └─ ← [Stop]
+    │   │   └─ ← [Return]
+    │   ├─ [0] VM::getRecordedLogs() [staticcall]
+    │   │   └─ ← [Return] [([0xfb86a9e2b02a76c28a04d370bf2f25ed4e39580966feb717bf7d6ab2541fdbf0, 0x0000000000000000000000000000000000000000000000000000000000127564], 0x000000000000000000000000000000000000000000000000000000000000000800000000000000000000000000000000000000000000000000000000000000030000000000000000000000000000000000000000000000000000000000000009, 0xc83E6C9e289eB3B8d3F9fCe7344886cFc1152D9f), ([0xff65547a399ea35849ffb19ba6f0bd8d183e4ce3942ba5316e0fe23ed29cb96a, 0x0000000000000000000000000000000000000000000000000000000000127564], 0x000000000000000000000000000000000000000000000000000000000000000b00000000000000000000000000000000000000000000000000000000009ce280, 0xc83E6C9e289eB3B8d3F9fCe7344886cFc1152D9f)]
+    │   ├─ [0] VM::load(0xc83E6C9e289eB3B8d3F9fCe7344886cFc1152D9f, 0x0000000000000000000000000000000000000000000000000000000000000010) [staticcall]
+    │   │   └─ ← [Return] 0x0000000000000000000000000000000000000000000000000000000000000002
+    │   ├─ [0] VM::load(0xc83E6C9e289eB3B8d3F9fCe7344886cFc1152D9f, 0x0000000000000000000000000000000000000000000000000000000000000011) [staticcall]
+    │   │   └─ ← [Return] 0x0000000000000000000000000000000000000000000000000000000000000001
+    │   ├─ [0] VM::load(0xc83E6C9e289eB3B8d3F9fCe7344886cFc1152D9f, 0x0000000000000000000000000000000000000000000000000000000000000012) [staticcall]
+    │   │   └─ ← [Return] 0x0000000000000000000000000000000000000000000000000000000000000002
+    │   ├─ [0] VM::load(0xc83E6C9e289eB3B8d3F9fCe7344886cFc1152D9f, 0x0000000000000000000000000000000000000000000000000000000000000013) [staticcall]
+    │   │   └─ ← [Return] 0x0000000000000000000000000000000000000000000000000000000000000003
+    │   ├─ [0] VM::load(0xc83E6C9e289eB3B8d3F9fCe7344886cFc1152D9f, 0x0000000000000000000000000000000000000000000000000000000000000014) [staticcall]
+    │   │   └─ ← [Return] 0x00000000000000000000000000000000000000000000000000000000001bb0ac
+    │   ├─ [0] VM::load(0xc83E6C9e289eB3B8d3F9fCe7344886cFc1152D9f, 0x0000000000000000000000000000000000000000000000000000000000000015) [staticcall]
+    │   │   └─ ← [Return] 0x0000000000000000000000000000000000000000000000000000000000000008
+    │   └─ ← [Revert] 0x4e487b710000000000000000000000000000000000000000000000000000000000000032
+    └─ ← [Revert] panic: array out-of-bounds access (0x32)
+
+Suite result: FAILED. 0 passed; 1 failed; 0 skipped; finished in 77.47ms (0.00ns CPU time)
+
+Ran 1 test suite in 118.89ms (77.47ms CPU time): 0 tests passed, 1 failed, 0 skipped (1 total tests)
+
+Failing tests:
+Encountered 1 failing test in test/CarryFullCloseMaturityInvariant.t.sol:CarryFullCloseMaturityInvariantTest
+[FAIL: panic: array out-of-bounds access (0x32)] setUp() (gas: 0)
+
+Encountered a total of 1 failing tests, 0 tests succeeded
+
+Tip: Run `forge test --rerun` to retry only the 1 failed test
