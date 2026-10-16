@@ -1,0 +1,297 @@
+--- a/contracts/vaults/CuratorRedemptionFacet.sol
++++ b/contracts/vaults/CuratorRedemptionFacet.sol
+@@ -49,0 +50 @@
++    uint256 private constant EMPTY_POSITION_PROBE_GAS = 10_000;
+@@ -199,0 +201,19 @@
++                continue;
++            }
++            // A zero liquidity quote alone cannot distinguish an empty child
++            // from occupied, illiquid, or worthless claims. Skip only an exact
++            // zero share response with no tracked venue principal. A low-stipend
++            // view can never bypass the measured path for accounted capital.
++            // Probe failure falls through to the existing measured path. Never
++            // spend an already-staged journal's settlement/cursor reserve here.
++            if (
++                max == 0 && s.venuePrincipal[venue] == 0
++                    && gasleft()
++                        >= EMPTY_POSITION_PROBE_GAS + CALL_AND_EIP150_MARGIN + FAILURE_AND_CURSOR_GAS
++                            + _journalTailReserve(d.factCount) && _redemptionHasNoShares(venue)
++            ) {
++                _advanceRedemptionCursor(s, index, d.len);
++                if (retryAt != 0) {
++                    delete s.venueRedemptionRetryAt[venue];
++                    emit VenueRedemptionRecovered(venue);
++                }
+@@ -347,0 +368,13 @@
++    /// @dev A bounded optimization hint, never a new failure classification.
++    ///      Limit copied returndata as well as gas: malformed, oversized, and
++    ///      reverting balance views retain the original measured fallback.
++    function _redemptionHasNoShares(address venue) private view returns (bool empty) {
++        assembly ("memory-safe") {
++            let ptr := mload(0x40)
++            mstore(ptr, shl(224, 0x70a08231))
++            mstore(add(ptr, 4), address())
++            let ok := staticcall(EMPTY_POSITION_PROBE_GAS, venue, ptr, 36, ptr, 32)
++            empty := and(and(ok, eq(returndatasize(), 32)), iszero(mload(ptr)))
++        }
++    }
++
+--- /dev/null
++++ b/test/CarryEmptyChildProbe.t.sol
+@@ -0,0 +1,256 @@
++// SPDX-License-Identifier: MIT
++pragma solidity ^0.8.24;
++
++import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
++import {IERC4626} from "@openzeppelin/contracts/interfaces/IERC4626.sol";
++import {ERC20Upgradeable} from "@openzeppelin/contracts-upgradeable/token/ERC20/ERC20Upgradeable.sol";
++import {CarryRedemptionGasHarnessBase} from "./CarryRedemptionGasHarness.t.sol";
++import {CuratorVault} from "../contracts/vaults/CuratorVault.sol";
++import {DeploymentVault4626} from "../contracts/vaults/DeploymentVault4626.sol";
++import {MockExternalVenue} from "./DeploymentVault/MockExternalVenue.sol";
++import {ICuratorCarryLedger} from "../contracts/interfaces/ICuratorCarryLedger.sol";
++import {CuratorCarryLedger} from "../contracts/vaults/CuratorCarryLedger.sol";
++
++/// @dev Test-only boundary stimuli over a real DeploymentVault. No production
++///      implementation registration or authorization policy is changed.
++contract CarryEmptyProbeBoundaryVault is DeploymentVault4626 {
++    uint256 public probeMode;
++
++    function configureProbe(uint256 mode) external {
++        probeMode = mode;
++    }
++
++    /// @dev Raw-claim donation stimulus only. The production wrapper forbids
++    ///      share transfers and exposes no such mint authority.
++    function donateRawClaims(address recipient, uint256 shares) external {
++        _mint(recipient, shares);
++    }
++
++    function balanceOf(address account) public view override(ERC20Upgradeable, IERC20) returns (uint256) {
++        uint256 mode = probeMode;
++        if (mode == 1) revert("balance revert");
++        if (mode == 2) {
++            assembly ("memory-safe") {
++                mstore(0, 0)
++                return(0, 1)
++            }
++        }
++        if (mode == 3) {
++            while (gasleft() > 200) {}
++            revert("balance gas");
++        }
++        if (mode == 4) {
++            assembly ("memory-safe") {
++                mstore(0, 0)
++                mstore(32, 0)
++                return(0, 64)
++            }
++        }
++        if (mode == 5 && gasleft() < 50_000) return 0;
++        return super.balanceOf(account);
++    }
++
++    function convertToAssets(uint256 shares) public view override returns (uint256) {
++        if (probeMode == 5 || probeMode == 6) return 0;
++        return super.convertToAssets(shares);
++    }
++}
++
++contract CarryEmptyChildProbeTest is CarryRedemptionGasHarnessBase {
++    bytes32 internal constant PROBE_IMPL = bytes32("test-empty-probe");
++
++    /// @notice Negative control: the old code reaches its possible-fact reserve
++    ///         before calling balanceOf, so this expectation fails at 450k.
++    ///         This budget intentionally cannot service the occupied tail's
++    ///         existing 805k first-fact reservation.
++    function test_EmptyProbe_RealZeroShareHeadIsReadBeforeFactReservation() public {
++        (CuratorVault vault, DeploymentVault4626[] memory dvs, MockExternalVenue[] memory venues) =
++            _build(2, true, false, GAS_SCENARIO_RATE_WAD);
++        assertEq(dvs[0].balanceOf(address(vault)), 0, "real empty head");
++        uint256 tailShares = dvs[1].balanceOf(address(vault));
++        address ledger = cvFactory.carryLedgerOf(address(vault));
++        uint256 batches = ICuratorCarryLedger(ledger).withdrawalBatchCount();
++        _probeFund(vault, PER_CHILD);
++        _coolRedemption(vault, dvs, venues);
++        vm.expectCall(address(dvs[0]), abi.encodeCall(IERC20.balanceOf, (address(vault))), 1);
++        uint256 served = _probeServe(vault, PER_CHILD, 450_000);
++        assertEq(served, 0, "occupied tail still requires its existing journal reserve");
++        assertEq(dvs[1].balanceOf(address(vault)), tailShares, "low budget touched no occupied claim");
++        assertEq(ICuratorCarryLedger(ledger).withdrawalBatchCount(), batches, "empty probe created no journal fact");
++        assertEq(vault.venueRedemptionRetryAt(address(dvs[0])), 0, "empty head was not a venue failure");
++        assertEq(vault.venueRedemptionRetryAt(address(dvs[1])), 0, "budget deferral was not a venue failure");
++    }
++
++    function test_EmptyProbe_ExpiredRetryRecoveryBookkeepingIsPreserved() public {
++        (CuratorVault vault, DeploymentVault4626[] memory dvs, MockExternalVenue[] memory venues) =
++            _build(1, false, true, GAS_SCENARIO_RATE_WAD);
++        _probeFund(vault, PER_CHILD + 2);
++        vm.mockCallRevert(
++            address(dvs[0]), abi.encodeCall(IERC4626.maxWithdraw, (address(vault))), bytes("view failure")
++        );
++        _coolRedemption(vault, dvs, venues);
++        assertEq(_probeServe(vault, PER_CHILD + 1, 450_000), PER_CHILD, "idle service remains available");
++        uint64 retryAt = vault.venueRedemptionRetryAt(address(dvs[0]));
++        assertGt(retryAt, block.timestamp, "original maxWithdraw failure still times out");
++        vm.clearMockedCalls();
++        vm.warp(retryAt);
++        _coolRedemption(vault, dvs, venues);
++        assertEq(_probeServe(vault, 1, 450_000), 0, "empty child cannot fabricate payout");
++        assertEq(vault.venueRedemptionRetryAt(address(dvs[0])), 0, "successful empty probe clears expired retry");
++    }
++
++    function test_EmptyProbe_RevertingBalanceUsesMeasuredFailurePath() public {
++        _probeUnreliableBalance(1, true);
++    }
++
++    function test_EmptyProbe_ShortBalanceUsesMeasuredFailurePath() public {
++        _probeUnreliableBalance(2, true);
++    }
++
++    function test_EmptyProbe_GasHeavyBalanceIsBoundedAndUsesMeasuredFailurePath() public {
++        _probeUnreliableBalance(3, true);
++    }
++
++    function test_EmptyProbe_OversizedZeroBalanceDoesNotQualifyAsEmpty() public {
++        // Solidity's old measured balance read accepts an oversized ABI word;
++        // the new optimization requires exact length and must fall through.
++        _probeUnreliableBalance(4, false);
++    }
++
++    function test_EmptyProbe_NonzeroIlliquidClaimsRetainMeasuredPath() public {
++        _probeUnreliableBalance(0, false);
++    }
++
++    function test_EmptyProbe_NonzeroZeroQuotedClaimsAreStillMeasuredAndRetired() public {
++        _probeAccountedZeroQuote(6);
++    }
++
++    function test_EmptyProbe_AccountedPrincipalCannotBeSkippedByGasDependentZeroBalance() public {
++        _probeAccountedZeroQuote(5);
++    }
++
++    function test_EmptyProbe_ZeroBasisWorthlessRawClaimIsStillRetired() public {
++        (CuratorVault vault, DeploymentVault4626[] memory dvs, MockExternalVenue[] memory venues) =
++            _probeBoundaryBuild(true);
++        CarryEmptyProbeBoundaryVault(address(dvs[0])).donateRawClaims(address(vault), 1);
++        assertEq(dvs[0].balanceOf(address(vault)), 1, "nonzero raw donated claim");
++        assertEq(dvs[0].convertToAssets(1), 0, "claim is genuinely below one native asset atom");
++        (,, uint256 basis) = CuratorCarryLedger(cvFactory.carryLedgerOf(address(vault))).venueState(address(dvs[0]));
++        assertEq(basis, 0, "raw donation created no tracked venue basis");
++        _probeFund(vault, PER_CHILD + 1);
++        _coolRedemption(vault, dvs, venues);
++        vm.expectCall(address(dvs[0]), abi.encodeCall(IERC4626.redeem, (1, address(vault), address(vault))), 1);
++        uint256 lenderBefore = paired.balanceOf(LENDER);
++        assertEq(_probeServe(vault, PER_CHILD + 1, engine.SERVICE_GAS()), PER_CHILD, "only genuine idle backing served");
++        assertEq(paired.balanceOf(LENDER) - lenderBefore, PER_CHILD, "idle service physically paid");
++        assertEq(dvs[0].balanceOf(address(vault)), 0, "worthless raw claim retired via measured path");
++        assertEq(vault.venueRedemptionRetryAt(address(dvs[0])), 0, "worthless retirement is not a failure");
++        ICuratorCarryLedger ledger = ICuratorCarryLedger(cvFactory.carryLedgerOf(address(vault)));
++        assertEq(ledger.withdrawalBatchCount(), 1, "worthless nonzero claim retained its retirement journal");
++        assertEq(ledger.rawObservationLotCount(), 0, "worthless donation fabricated no yield");
++    }
++
++    function _probeAccountedZeroQuote(uint256 mode) internal {
++        (CuratorVault vault, DeploymentVault4626[] memory dvs, MockExternalVenue[] memory venues) =
++            _probeBoundaryBuild();
++        uint256 shares = dvs[0].balanceOf(address(vault));
++        assertGt(shares, 0, "occupied child");
++        (,, uint256 basis) = CuratorCarryLedger(cvFactory.carryLedgerOf(address(vault))).venueState(address(dvs[0]));
++        assertEq(basis, PER_CHILD, "accounted venue principal must force measured fallback");
++        CarryEmptyProbeBoundaryVault(address(dvs[0])).configureProbe(mode);
++        if (mode == 5) {
++            (bool ok, bytes memory response) =
++                address(dvs[0]).staticcall{gas: 10_000}(abi.encodeCall(IERC20.balanceOf, (address(vault))));
++            assertTrue(ok, "gas-dependent zero stimulus fits actual probe stipend");
++            assertEq(abi.decode(response, (uint256)), 0, "low-stipend view deceptively reports zero");
++            assertEq(dvs[0].balanceOf(address(vault)), shares, "normal-stipend view reports real occupied claim");
++        }
++        vm.mockCall(address(dvs[0]), abi.encodeCall(IERC4626.maxWithdraw, (address(vault))), abi.encode(uint256(0)));
++        _probeFund(vault, PER_CHILD);
++        _coolRedemption(vault, dvs, venues);
++        vm.expectCall(address(dvs[0]), abi.encodeCall(IERC4626.redeem, (shares, address(vault), address(vault))), 1);
++        // Measured pre/post reads plus final assertion, with no extra probe.
++        vm.expectCall(address(dvs[0]), abi.encodeCall(IERC20.balanceOf, (address(vault))), 3);
++        uint256 pairedBefore = paired.balanceOf(LENDER);
++        uint256 served = _probeServe(vault, PER_CHILD, engine.SERVICE_GAS());
++        assertEq(served, PER_CHILD, "measured zero-quote path recovered actual backing");
++        assertEq(paired.balanceOf(LENDER) - pairedBefore, served, "measured path physically paid lender");
++        assertEq(dvs[0].balanceOf(address(vault)), 0, "nonzero claims were retired rather than skipped");
++        assertEq(vault.venueRedemptionRetryAt(address(dvs[0])), 0, "successful measured recovery has no timeout");
++        assertEq(
++            ICuratorCarryLedger(cvFactory.carryLedgerOf(address(vault))).withdrawalBatchCount(),
++            1,
++            "nonzero retirement still journals its authenticated fact"
++        );
++    }
++
++    function _probeUnreliableBalance(uint256 mode, bool expectTimeout) internal {
++        (CuratorVault vault, DeploymentVault4626[] memory dvs, MockExternalVenue[] memory venues) =
++            _probeBoundaryBuild(true);
++        CarryEmptyProbeBoundaryVault(address(dvs[0])).donateRawClaims(address(vault), 2000);
++        uint256 sharesBefore = dvs[0].balanceOf(address(vault));
++        assertGt(dvs[0].convertToAssets(sharesBefore), 0, "raw donated claim has nonzero marked value");
++        (,, uint256 basis) = CuratorCarryLedger(cvFactory.carryLedgerOf(address(vault))).venueState(address(dvs[0]));
++        assertEq(basis, 0, "raw claim donation leaves tracked venue principal zero");
++        uint256 vaultPairedBefore = paired.balanceOf(address(vault));
++        uint256 lenderPairedBefore = paired.balanceOf(LENDER);
++        address ledger = cvFactory.carryLedgerOf(address(vault));
++        uint256 batchesBefore = ICuratorCarryLedger(ledger).withdrawalBatchCount();
++        CarryEmptyProbeBoundaryVault(address(dvs[0])).configureProbe(mode);
++        vm.mockCall(address(dvs[0]), abi.encodeCall(IERC4626.maxWithdraw, (address(vault))), abi.encode(uint256(0)));
++        _probeFund(vault, PER_CHILD + 1);
++        _coolRedemption(vault, dvs, venues);
++        // One bounded probe, the existing measured call, and the post-call
++        // custody assertion below. A probe failure alone cannot classify a
++        // timeout or bypass the measured fallback.
++        vm.expectCall(address(dvs[0]), abi.encodeCall(IERC20.balanceOf, (address(vault))), 3);
++        assertEq(
++            _probeServe(vault, PER_CHILD + 1, engine.SERVICE_GAS()),
++            PER_CHILD,
++            "failed/illiquid claim serves only already-held idle backing"
++        );
++        CarryEmptyProbeBoundaryVault(address(dvs[0])).configureProbe(0);
++        assertEq(dvs[0].balanceOf(address(vault)), sharesBefore, "fallback preserves occupied claim");
++        assertEq(
++            paired.balanceOf(address(vault)), vaultPairedBefore - PER_CHILD, "only actual idle backing leaves vault"
++        );
++        assertEq(paired.balanceOf(LENDER) - lenderPairedBefore, PER_CHILD, "only actual idle backing pays lender");
++        assertEq(ICuratorCarryLedger(ledger).withdrawalBatchCount(), batchesBefore, "fallback fabricated no receipt");
++        if (expectTimeout) {
++            assertGt(vault.venueRedemptionRetryAt(address(dvs[0])), block.timestamp, "measured failure retains timeout");
++        } else {
++            assertEq(vault.venueRedemptionRetryAt(address(dvs[0])), 0, "no-progress zero quote remains non-failure");
++        }
++    }
++
++    function _probeBoundaryBuild()
++        internal
++        returns (CuratorVault vault, DeploymentVault4626[] memory dvs, MockExternalVenue[] memory venues)
++    {
++        return _probeBoundaryBuild(false);
++    }
++
++    function _probeBoundaryBuild(bool idleOnly)
++        internal
++        returns (CuratorVault vault, DeploymentVault4626[] memory dvs, MockExternalVenue[] memory venues)
++    {
++        CarryEmptyProbeBoundaryVault implementation = new CarryEmptyProbeBoundaryVault();
++        vm.prank(OWNER);
++        dvFactory.registerImplementation(PROBE_IMPL, address(implementation));
++        return _build(1, false, idleOnly, GAS_SCENARIO_RATE_WAD, PROBE_IMPL);
++    }
++
++    function _probeFund(CuratorVault vault, uint256 amount) internal {
++        cdt.mint(address(engine), amount);
++        vm.prank(address(engine));
++        cdt.approve(address(vault), amount);
++    }
++
++    function _probeServe(CuratorVault vault, uint256 amount, uint256 stipend) internal returns (uint256 served) {
++        vm.prank(address(engine));
++        (bool ok, bytes memory result) =
++            address(vault).call{gas: stipend}(abi.encodeCall(CuratorVault.serveRedemption, (amount, amount, LENDER)));
++        assertTrue(ok, "bounded empty-probe/fallback service reverted");
++        served = abi.decode(result, (uint256));
++    }
++}
