@@ -1,0 +1,297 @@
+#!/usr/bin/env python3
+"""State-machine registry for membrane-solidity + membrane-app: check it against code, render it.
+
+The registry (specs/state-machine/machines.json) is the single source. The doc
+(specs/state-machine/STATE_MACHINE.md) carries a generated block rendered from it.
+
+  scripts/state-machine.py check [--app DIR] [--strict]
+      Fails (exit 1) when:
+        - a CURRENT transition trigger `Contract.fn` has no external/public `function fn(` in source
+        - a `path#symbol` ref names a missing file or a symbol absent from that file
+        - a transition names a state its machine does not declare
+        - the generated block of STATE_MACHINE.md differs from `render` output
+      Reports (fails only with --strict):
+        - ASSUMED triggers that now exist in source (promote to CURRENT)
+        - external/public mutating functions of in-scope contracts that are neither a
+          trigger nor matched by an `exclusions` pattern (unmodeled)
+      `app:` refs and triggers are checked only when --app points at a membrane-app clone.
+  scripts/state-machine.py render     rewrite the generated block of STATE_MACHINE.md
+  scripts/state-machine.py coverage   list every in-scope mutating function and its machine(s)
+
+Root override for tests: STATE_MACHINE_ROOT=<repo root>.
+"""
+from __future__ import annotations
+
+import fnmatch
+import json
+import os
+import re
+import sys
+from pathlib import Path
+
+ROOT = Path(os.environ.get("STATE_MACHINE_ROOT") or Path(__file__).resolve().parent.parent)
+REG = ROOT / "specs/state-machine/machines.json"
+DOC = ROOT / "specs/state-machine/STATE_MACHINE.md"
+BEGIN, END = "<!-- BEGIN GENERATED: scripts/state-machine.py render -->", "<!-- END GENERATED -->"
+STATUSES = {"CURRENT", "ASSUMED"}
+TRIGGER = re.compile(r"^([A-Z][A-Za-z0-9_]*)\.([a-zA-Z_][A-Za-z0-9_]*)$")
+FUNC = re.compile(r"\bfunction\s+([A-Za-z_][A-Za-z0-9_]*)\s*\(([^)]*)\)([^{;]*)[{;]", re.S)
+SKIP_DIRS = {"mocks", "mock", "test", "interfaces", "invariants"}
+
+
+def die(msg: str) -> None:
+    print(f"state-machine: {msg}", file=sys.stderr)
+    sys.exit(2)
+
+
+def load() -> dict:
+    if not REG.exists():
+        die(f"registry not found: {REG}")
+    try:
+        reg = json.loads(REG.read_text(encoding="utf-8"))
+    except ValueError as e:
+        die(f"{REG.relative_to(ROOT)} is not valid JSON: {e}")
+    if not isinstance(reg, dict) or not isinstance(reg.get("machines"), list):
+        die("registry must be an object with a `machines` list")
+    return reg
+
+
+def strip_comments(src: str) -> str:
+    src = re.sub(r"/\*.*?\*/", lambda m: "\n" * m.group(0).count("\n"), src, flags=re.S)
+    return re.sub(r"//[^\n]*", "", src)
+
+
+def contract_files() -> dict[str, Path]:
+    """Map contract name -> source file, for every `contract|abstract contract|library X` in contracts/."""
+    out: dict[str, Path] = {}
+    for f in sorted((ROOT / "contracts").rglob("*.sol")):
+        if SKIP_DIRS & set(p.lower() for p in f.relative_to(ROOT / "contracts").parts[:-1]):
+            continue
+        for m in re.finditer(r"^\s*(?:abstract\s+)?(?:contract|library)\s+([A-Za-z_][A-Za-z0-9_]*)",
+                             strip_comments(f.read_text(encoding="utf-8")), re.M):
+            out.setdefault(m.group(1), f)
+    return out
+
+
+def mutating_functions(f: Path) -> dict[str, bool]:
+    """name -> True if external/public and not view/pure (False if it exists but is internal/view)."""
+    fns: dict[str, bool] = {}
+    for m in FUNC.finditer(strip_comments(f.read_text(encoding="utf-8"))):
+        mods = m.group(3)
+        vis = re.search(r"\b(external|public)\b", mods) is not None
+        ro = re.search(r"\b(view|pure)\b", mods) is not None
+        fns[m.group(1)] = fns.get(m.group(1), False) or (vis and not ro)
+    return fns
+
+
+def resolve_ref(ref: str, app: Path | None) -> str | None:
+    """Return an error string, or None if the ref resolves (or is not checkable here)."""
+    base = ROOT
+    if ref.startswith("app:"):
+        if app is None:
+            return None
+        base, ref = app, ref[4:]
+    elif ref.startswith(("board:", "doc:", "commit:")):
+        return None
+    path, _, sym = ref.partition("#")
+    path = path.split(":", 1)[0]
+    f = base / path
+    if not f.is_file():
+        return f"ref {ref!r}: file not found"
+    if sym and re.search(rf"(?<![A-Za-z0-9_]){re.escape(sym)}(?![A-Za-z0-9_])",
+                         f.read_text(encoding="utf-8", errors="replace")) is None:
+        return f"ref {ref!r}: symbol {sym!r} not in {path}"
+    return None
+
+
+def items(reg: dict):
+    for m in reg["machines"]:
+        for s in m.get("states", []):
+            yield m, "state", s
+        for t in m.get("transitions", []):
+            yield m, "transition", t
+
+
+def check(reg: dict, app: Path | None, strict: bool) -> int:
+    errs, warns = [], []
+    files = contract_files()
+    cache: dict[str, dict[str, bool]] = {}
+
+    def fns(c: str) -> dict[str, bool]:
+        if c not in cache:
+            cache[c] = mutating_functions(files[c]) if c in files else {}
+        return cache[c]
+
+    seen_ids = set()
+    for m in reg["machines"]:
+        mid = m.get("id", "?")
+        if mid in seen_ids:
+            errs.append(f"machine id {mid!r} is declared twice")
+        seen_ids.add(mid)
+        declared = {s.get("id") for s in m.get("states", [])}
+        for t in m.get("transitions", []):
+            for end in (t.get("from"), t.get("to")):
+                if end not in declared and end not in ("[*]",):
+                    errs.append(f"{mid}: transition {t.get('from')}->{t.get('to')} names undeclared state {end!r}")
+    for m, kind, it in items(reg):
+        mid, label = m.get("id", "?"), it.get("id") or f"{it.get('from')}->{it.get('to')}"
+        st = it.get("status")
+        if st not in STATUSES:
+            errs.append(f"{mid}: {kind} {label}: status {st!r} not in {sorted(STATUSES)}")
+        if st == "ASSUMED" and not it.get("basis"):
+            errs.append(f"{mid}: {kind} {label}: ASSUMED needs a `basis`")
+        for ref in [it.get("ref")] if it.get("ref") else []:
+            if (e := resolve_ref(ref, app)):
+                errs.append(f"{mid}: {kind} {label}: {e}")
+        if kind != "transition":
+            continue
+        trig = it.get("trigger", "")
+        if trig.startswith("app:"):
+            if (e := resolve_ref(trig, app)):
+                errs.append(f"{mid}: {label}: trigger {e}")
+            continue
+        tm = TRIGGER.match(trig)
+        if not tm:
+            continue  # time / price-move / deploy-script / user action: not code-checkable
+        c, fn = tm.groups()
+        exists = fns(c).get(fn)
+        if st == "CURRENT" and not exists:
+            why = "contract not found" if c not in files else (
+                "function not found" if fn not in fns(c) else "function is internal or view/pure")
+            errs.append(f"{mid}: {label}: CURRENT trigger {trig} — {why}")
+        elif st == "ASSUMED" and exists:
+            warns.append(f"{mid}: {label}: ASSUMED trigger {trig} now exists in source — promote to CURRENT")
+    unmodeled = coverage(reg, files)[1]
+    warns += [f"unmodeled: {u} (add a transition or an `exclusions` pattern)" for u in unmodeled]
+    if DOC.exists():
+        text = DOC.read_text(encoding="utf-8")
+        if BEGIN not in text or END not in text:
+            errs.append(f"{DOC.relative_to(ROOT)}: generated-block markers missing")
+        elif text.split(BEGIN, 1)[1].split(END, 1)[0] != "\n" + render_block(reg) + "\n":
+            errs.append(f"{DOC.relative_to(ROOT)}: generated block is stale — run scripts/state-machine.py render")
+    for w in warns:
+        print(f"WARN {w}")
+    for e in errs:
+        print(f"FAIL {e}")
+    n = sum(1 for _ in items(reg))
+    nc = sum(1 for _, _, it in items(reg) if it.get("status") == "CURRENT")
+    if errs or (strict and warns):
+        print(f"state-machine: {len(errs)} error(s), {len(warns)} warning(s)")
+        return 1
+    print(f"state-machine: {len(reg['machines'])} machines, {n} states+transitions "
+          f"({nc} CURRENT, {n - nc} ASSUMED) resolve against source; {len(warns)} warning(s)"
+          + ("" if app else "; app refs not checked (no --app)"))
+    return 0
+
+
+def coverage(reg: dict, files: dict[str, Path] | None = None) -> tuple[list[str], list[str]]:
+    files = files if files is not None else contract_files()
+    scope = reg.get("scope", [])
+    pats = [e["pattern"] for e in reg.get("exclusions", [])]
+    triggers = {t.get("trigger") for _, k, t in items(reg) if k == "transition"}
+    rows, unmodeled = [], []
+    for c in scope:
+        if c not in files:
+            unmodeled.append(f"{c} (scope contract not found in contracts/)")
+            continue
+        for fn, mut in sorted(mutating_functions(files[c]).items()):
+            if not mut:
+                continue
+            name = f"{c}.{fn}"
+            hits = [m["id"] for m in reg["machines"] for t in m.get("transitions", []) if t.get("trigger") == name]
+            ex = next((p for p in pats if fnmatch.fnmatchcase(name, p)), None)
+            rows.append(f"{name}\t{','.join(sorted(set(hits))) or ('excluded:' + ex if ex else 'UNMODELED')}")
+            if name not in triggers and not ex:
+                unmodeled.append(name)
+    return rows, unmodeled
+
+
+def mid_state(machine: str, state: str) -> str:
+    return "s_" + re.sub(r"[^A-Za-z0-9_]", "_", state)
+
+
+def render_block(reg: dict) -> str:
+    out = []
+    for m in reg["machines"]:
+        out += [f"### {m.get('name', m['id'])}", ""]
+        meta = [f"**Instance:** {m['instance']}" if m.get("instance") else "",
+                f"**Key:** {m['key']}" if m.get("key") else "",
+                f"**Repo:** {m.get('repo', 'solidity')}"]
+        out += [" · ".join(x for x in meta if x), ""]
+        out += ["```mermaid", "stateDiagram-v2", "    classDef assumed stroke-dasharray: 5 5,font-style:italic"]
+        for s in m.get("states", []):
+            label = s.get("label", s["id"]).replace('"', "'")
+            out.append(f'    state "{label}" as {mid_state(m["id"], s["id"])}')
+        for t in m.get("transitions", []):
+            a = "[*]" if t["from"] == "[*]" else mid_state(m["id"], t["from"])
+            b = "[*]" if t["to"] == "[*]" else mid_state(m["id"], t["to"])
+            lab = t.get("trigger", "").replace(":", " ").replace(";", ",")
+            out.append(f"    {a} --> {b}: {lab}{' (assumed)' if t.get('status') == 'ASSUMED' else ''}")
+        assumed = [mid_state(m["id"], s["id"]) for s in m.get("states", []) if s.get("status") == "ASSUMED"]
+        if assumed:
+            out.append(f"    class {','.join(assumed)} assumed")
+        out += ["```", ""]
+        out += ["| State | Status | Encoding | Basis / ref |", "|---|---|---|---|"]
+        for s in m.get("states", []):
+            out.append(f"| {s['id']} | {s.get('status')} | {cell(s.get('encoding'))} | "
+                       f"{cell(s.get('basis') or s.get('ref'))} |")
+        out += ["", "| From → To | Trigger | Actor | Guard | Effect | Status | Basis / ref |",
+                "|---|---|---|---|---|---|---|"]
+        for t in m.get("transitions", []):
+            out.append(f"| {t['from']} → {t['to']} | `{t.get('trigger', '')}` | {cell(t.get('actor'))} | "
+                       f"{cell(t.get('guard'))} | {cell(t.get('effect'))} | {t.get('status')} | "
+                       f"{cell(t.get('basis') or t.get('ref'))} |")
+        if m.get("forbidden"):
+            out += ["", "**Forbidden (must never happen):**", ""]
+            out += [f"- {f['text']}" + (f" — enforced by `{f['enforced_by']}`" if f.get("enforced_by") else
+                                        " — **not enforced in code**") for f in m["forbidden"]]
+        if m.get("gaps"):
+            out += ["", "**Gaps:**", ""] + [f"- {g}" for g in m["gaps"]]
+        out.append("")
+    return "\n".join(out).rstrip("\n")
+
+
+def cell(v) -> str:
+    return "" if v is None else str(v).replace("|", "\\|").replace("\n", " ")
+
+
+def render(reg: dict) -> None:
+    if not DOC.exists():
+        die(f"{DOC} not found")
+    text = DOC.read_text(encoding="utf-8")
+    if BEGIN not in text or END not in text:
+        die(f"{DOC.relative_to(ROOT)}: generated-block markers missing")
+    head, rest = text.split(BEGIN, 1)
+    tail = rest.split(END, 1)[1]
+    DOC.write_text(f"{head}{BEGIN}\n{render_block(reg)}\n{END}{tail}", encoding="utf-8")
+    print(f"state-machine: rendered {len(reg['machines'])} machines into {DOC.relative_to(ROOT)}")
+
+
+def main(argv: list[str]) -> int:
+    if not argv or argv[0] not in ("check", "render", "coverage"):
+        print(__doc__.strip(), file=sys.stderr)
+        return 2
+    app, strict = None, "--strict" in argv
+    if "--app" in argv:
+        i = argv.index("--app")
+        if i + 1 >= len(argv):
+            die("--app needs a directory")
+        app = Path(argv[i + 1]).expanduser()
+        if not (app / "package.json").is_file():
+            die(f"--app {app}: not a membrane-app clone (no package.json)")
+    reg = load()
+    if argv[0] == "render":
+        render(reg)
+        return 0
+    if argv[0] == "coverage":
+        rows, _ = coverage(reg)
+        try:
+            print("\n".join(rows))
+        except BrokenPipeError:
+            os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
+        return 0
+    return check(reg, app, strict)
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

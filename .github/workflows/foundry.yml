@@ -255,6 +255,11 @@ jobs:
       - name: Controlled-English gate
         run: python3 .claude/skills/asd-ste100/scripts/ste-lint.py --selftest && python3 scripts/test-ste.py && python3 scripts/check-ste.py
 
+      # The deepen-prompt UserPromptSubmit hook runs on every user prompt: it must
+      # never block a prompt, never print a traceback, and honour its opt-outs.
+      - name: deepen-prompt hook test
+        run: python3 scripts/test-deepen-prompt.py
+
   # COLD MONOLITHIC BUILD GATE (2026-08-09).
   # out/ and cache/solidity-files-cache.json are partially TRACKED in this repo,
   # so every "fresh" checkout — CI runner or clone alike — actually starts WARM:
