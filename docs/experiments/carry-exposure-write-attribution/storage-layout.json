@@ -1,0 +1,602 @@
+{
+  "storage": [
+    {
+      "astId": 4322,
+      "contract": "contracts/vaults/CuratorCarryLedger.sol:CuratorCarryLedger",
+      "label": "vault",
+      "offset": 0,
+      "slot": "0",
+      "type": "t_address"
+    },
+    {
+      "astId": 4325,
+      "contract": "contracts/vaults/CuratorCarryLedger.sol:CuratorCarryLedger",
+      "label": "factory",
+      "offset": 0,
+      "slot": "1",
+      "type": "t_address"
+    },
+    {
+      "astId": 4328,
+      "contract": "contracts/vaults/CuratorCarryLedger.sol:CuratorCarryLedger",
+      "label": "registry",
+      "offset": 0,
+      "slot": "2",
+      "type": "t_address"
+    },
+    {
+      "astId": 4331,
+      "contract": "contracts/vaults/CuratorCarryLedger.sol:CuratorCarryLedger",
+      "label": "asset",
+      "offset": 0,
+      "slot": "3",
+      "type": "t_address"
+    },
+    {
+      "astId": 4334,
+      "contract": "contracts/vaults/CuratorCarryLedger.sol:CuratorCarryLedger",
+      "label": "assetDecimals",
+      "offset": 20,
+      "slot": "3",
+      "type": "t_uint8"
+    },
+    {
+      "astId": 4337,
+      "contract": "contracts/vaults/CuratorCarryLedger.sol:CuratorCarryLedger",
+      "label": "assetScale",
+      "offset": 0,
+      "slot": "4",
+      "type": "t_uint256"
+    },
+    {
+      "astId": 4339,
+      "contract": "contracts/vaults/CuratorCarryLedger.sol:CuratorCarryLedger",
+      "label": "initialized",
+      "offset": 0,
+      "slot": "5",
+      "type": "t_bool"
+    },
+    {
+      "astId": 4344,
+      "contract": "contracts/vaults/CuratorCarryLedger.sol:CuratorCarryLedger",
+      "label": "venueFacts",
+      "offset": 0,
+      "slot": "6",
+      "type": "t_mapping(t_address,t_struct(VenueFacts)4297_storage)"
+    },
+    {
+      "astId": 4350,
+      "contract": "contracts/vaults/CuratorCarryLedger.sol:CuratorCarryLedger",
+      "label": "_userCheckpoints",
+      "offset": 0,
+      "slot": "7",
+      "type": "t_mapping(t_address,t_array(t_struct(IntegralCheckpoint)4274_storage)dyn_storage)"
+    },
+    {
+      "astId": 4354,
+      "contract": "contracts/vaults/CuratorCarryLedger.sol:CuratorCarryLedger",
+      "label": "_globalCheckpoints",
+      "offset": 0,
+      "slot": "8",
+      "type": "t_array(t_struct(IntegralCheckpoint)4274_storage)dyn_storage"
+    },
+    {
+      "astId": 4357,
+      "contract": "contracts/vaults/CuratorCarryLedger.sol:CuratorCarryLedger",
+      "label": "receiptCount",
+      "offset": 0,
+      "slot": "9",
+      "type": "t_uint256"
+    },
+    {
+      "astId": 4362,
+      "contract": "contracts/vaults/CuratorCarryLedger.sol:CuratorCarryLedger",
+      "label": "receiptHash",
+      "offset": 0,
+      "slot": "10",
+      "type": "t_mapping(t_uint256,t_bytes32)"
+    },
+    {
+      "astId": 4365,
+      "contract": "contracts/vaults/CuratorCarryLedger.sol:CuratorCarryLedger",
+      "label": "withdrawalBatchCount",
+      "offset": 0,
+      "slot": "11",
+      "type": "t_uint256"
+    },
+    {
+      "astId": 4370,
+      "contract": "contracts/vaults/CuratorCarryLedger.sol:CuratorCarryLedger",
+      "label": "withdrawalBatchHash",
+      "offset": 0,
+      "slot": "12",
+      "type": "t_mapping(t_uint256,t_bytes32)"
+    },
+    {
+      "astId": 4374,
+      "contract": "contracts/vaults/CuratorCarryLedger.sol:CuratorCarryLedger",
+      "label": "_curatorTenures",
+      "offset": 0,
+      "slot": "13",
+      "type": "t_array(t_struct(CuratorTenure)4304_storage)dyn_storage"
+    },
+    {
+      "astId": 4378,
+      "contract": "contracts/vaults/CuratorCarryLedger.sol:CuratorCarryLedger",
+      "label": "_exposureCheckpoints",
+      "offset": 0,
+      "slot": "14",
+      "type": "t_array(t_struct(ExposureCheckpoint)3690_storage)dyn_storage"
+    },
+    {
+      "astId": 4382,
+      "contract": "contracts/vaults/CuratorCarryLedger.sol:CuratorCarryLedger",
+      "label": "_rawObservationLots",
+      "offset": 0,
+      "slot": "15",
+      "type": "t_array(t_struct(RawObservationLot)3683_storage)dyn_storage"
+    },
+    {
+      "astId": 4386,
+      "contract": "contracts/vaults/CuratorCarryLedger.sol:CuratorCarryLedger",
+      "label": "_maturityLots",
+      "offset": 0,
+      "slot": "16",
+      "type": "t_array(t_struct(MaturityLot)4312_storage)dyn_storage"
+    },
+    {
+      "astId": 4388,
+      "contract": "contracts/vaults/CuratorCarryLedger.sol:CuratorCarryLedger",
+      "label": "_maturityHead",
+      "offset": 0,
+      "slot": "17",
+      "type": "t_uint256"
+    },
+    {
+      "astId": 4390,
+      "contract": "contracts/vaults/CuratorCarryLedger.sol:CuratorCarryLedger",
+      "label": "_maturityTail",
+      "offset": 0,
+      "slot": "18",
+      "type": "t_uint256"
+    },
+    {
+      "astId": 4392,
+      "contract": "contracts/vaults/CuratorCarryLedger.sol:CuratorCarryLedger",
+      "label": "_maturityBaseAmount",
+      "offset": 0,
+      "slot": "19",
+      "type": "t_uint256"
+    },
+    {
+      "astId": 4394,
+      "contract": "contracts/vaults/CuratorCarryLedger.sol:CuratorCarryLedger",
+      "label": "_maturityBaseTimestampAmount",
+      "offset": 0,
+      "slot": "20",
+      "type": "t_uint256"
+    },
+    {
+      "astId": 4396,
+      "contract": "contracts/vaults/CuratorCarryLedger.sol:CuratorCarryLedger",
+      "label": "_matureExposure",
+      "offset": 0,
+      "slot": "21",
+      "type": "t_uint256"
+    },
+    {
+      "astId": 4399,
+      "contract": "contracts/vaults/CuratorCarryLedger.sol:CuratorCarryLedger",
+      "label": "graceStartedAt",
+      "offset": 0,
+      "slot": "22",
+      "type": "t_uint64"
+    },
+    {
+      "astId": 4402,
+      "contract": "contracts/vaults/CuratorCarryLedger.sol:CuratorCarryLedger",
+      "label": "graceEndsAt",
+      "offset": 8,
+      "slot": "22",
+      "type": "t_uint64"
+    },
+    {
+      "astId": 4407,
+      "contract": "contracts/vaults/CuratorCarryLedger.sol:CuratorCarryLedger",
+      "label": "eligibleYieldBySource",
+      "offset": 0,
+      "slot": "23",
+      "type": "t_mapping(t_enum(ReceiptSource)3587,t_uint256)"
+    },
+    {
+      "astId": 4409,
+      "contract": "contracts/vaults/CuratorCarryLedger.sol:CuratorCarryLedger",
+      "label": "currentCurator",
+      "offset": 0,
+      "slot": "24",
+      "type": "t_address"
+    }
+  ],
+  "types": {
+    "t_address": {
+      "encoding": "inplace",
+      "label": "address",
+      "numberOfBytes": "20"
+    },
+    "t_array(t_struct(CuratorTenure)4304_storage)dyn_storage": {
+      "base": "t_struct(CuratorTenure)4304_storage",
+      "encoding": "dynamic_array",
+      "label": "struct CuratorCarryLedger.CuratorTenure[]",
+      "numberOfBytes": "32"
+    },
+    "t_array(t_struct(ExposureCheckpoint)3690_storage)dyn_storage": {
+      "base": "t_struct(ExposureCheckpoint)3690_storage",
+      "encoding": "dynamic_array",
+      "label": "struct ICuratorCarryLedger.ExposureCheckpoint[]",
+      "numberOfBytes": "32"
+    },
+    "t_array(t_struct(IntegralCheckpoint)4274_storage)dyn_storage": {
+      "base": "t_struct(IntegralCheckpoint)4274_storage",
+      "encoding": "dynamic_array",
+      "label": "struct CuratorCarryLedger.IntegralCheckpoint[]",
+      "numberOfBytes": "32"
+    },
+    "t_array(t_struct(MaturityLot)4312_storage)dyn_storage": {
+      "base": "t_struct(MaturityLot)4312_storage",
+      "encoding": "dynamic_array",
+      "label": "struct CuratorCarryLedger.MaturityLot[]",
+      "numberOfBytes": "32"
+    },
+    "t_array(t_struct(RawObservationLot)3683_storage)dyn_storage": {
+      "base": "t_struct(RawObservationLot)3683_storage",
+      "encoding": "dynamic_array",
+      "label": "struct ICuratorCarryLedger.RawObservationLot[]",
+      "numberOfBytes": "32"
+    },
+    "t_bool": {
+      "encoding": "inplace",
+      "label": "bool",
+      "numberOfBytes": "1"
+    },
+    "t_bytes32": {
+      "encoding": "inplace",
+      "label": "bytes32",
+      "numberOfBytes": "32"
+    },
+    "t_enum(ReceiptSource)3587": {
+      "encoding": "inplace",
+      "label": "enum ICuratorCarryLedger.ReceiptSource",
+      "numberOfBytes": "1"
+    },
+    "t_mapping(t_address,t_array(t_struct(IntegralCheckpoint)4274_storage)dyn_storage)": {
+      "encoding": "mapping",
+      "key": "t_address",
+      "label": "mapping(address => struct CuratorCarryLedger.IntegralCheckpoint[])",
+      "numberOfBytes": "32",
+      "value": "t_array(t_struct(IntegralCheckpoint)4274_storage)dyn_storage"
+    },
+    "t_mapping(t_address,t_struct(VenueFacts)4297_storage)": {
+      "encoding": "mapping",
+      "key": "t_address",
+      "label": "mapping(address => struct CuratorCarryLedger.VenueFacts)",
+      "numberOfBytes": "32",
+      "value": "t_struct(VenueFacts)4297_storage"
+    },
+    "t_mapping(t_enum(ReceiptSource)3587,t_uint256)": {
+      "encoding": "mapping",
+      "key": "t_enum(ReceiptSource)3587",
+      "label": "mapping(enum ICuratorCarryLedger.ReceiptSource => uint256)",
+      "numberOfBytes": "32",
+      "value": "t_uint256"
+    },
+    "t_mapping(t_uint256,t_bytes32)": {
+      "encoding": "mapping",
+      "key": "t_uint256",
+      "label": "mapping(uint256 => bytes32)",
+      "numberOfBytes": "32",
+      "value": "t_bytes32"
+    },
+    "t_struct(CuratorTenure)4304_storage": {
+      "encoding": "inplace",
+      "label": "struct CuratorCarryLedger.CuratorTenure",
+      "members": [
+        {
+          "astId": 4299,
+          "contract": "contracts/vaults/CuratorCarryLedger.sol:CuratorCarryLedger",
+          "label": "curator",
+          "offset": 0,
+          "slot": "0",
+          "type": "t_address"
+        },
+        {
+          "astId": 4301,
+          "contract": "contracts/vaults/CuratorCarryLedger.sol:CuratorCarryLedger",
+          "label": "startedAt",
+          "offset": 20,
+          "slot": "0",
+          "type": "t_uint64"
+        },
+        {
+          "astId": 4303,
+          "contract": "contracts/vaults/CuratorCarryLedger.sol:CuratorCarryLedger",
+          "label": "endedAt",
+          "offset": 0,
+          "slot": "1",
+          "type": "t_uint64"
+        }
+      ],
+      "numberOfBytes": "64"
+    },
+    "t_struct(ExposureCheckpoint)3690_storage": {
+      "encoding": "inplace",
+      "label": "struct ICuratorCarryLedger.ExposureCheckpoint",
+      "members": [
+        {
+          "astId": 3685,
+          "contract": "contracts/vaults/CuratorCarryLedger.sol:CuratorCarryLedger",
+          "label": "timestamp",
+          "offset": 0,
+          "slot": "0",
+          "type": "t_uint64"
+        },
+        {
+          "astId": 3687,
+          "contract": "contracts/vaults/CuratorCarryLedger.sol:CuratorCarryLedger",
+          "label": "liveExposure",
+          "offset": 0,
+          "slot": "1",
+          "type": "t_uint256"
+        },
+        {
+          "astId": 3689,
+          "contract": "contracts/vaults/CuratorCarryLedger.sol:CuratorCarryLedger",
+          "label": "cumulativeExposureSeconds",
+          "offset": 0,
+          "slot": "2",
+          "type": "t_uint256"
+        }
+      ],
+      "numberOfBytes": "96"
+    },
+    "t_struct(IntegralCheckpoint)4274_storage": {
+      "encoding": "inplace",
+      "label": "struct CuratorCarryLedger.IntegralCheckpoint",
+      "members": [
+        {
+          "astId": 4269,
+          "contract": "contracts/vaults/CuratorCarryLedger.sol:CuratorCarryLedger",
+          "label": "timestamp",
+          "offset": 0,
+          "slot": "0",
+          "type": "t_uint64"
+        },
+        {
+          "astId": 4271,
+          "contract": "contracts/vaults/CuratorCarryLedger.sol:CuratorCarryLedger",
+          "label": "value",
+          "offset": 0,
+          "slot": "1",
+          "type": "t_uint256"
+        },
+        {
+          "astId": 4273,
+          "contract": "contracts/vaults/CuratorCarryLedger.sol:CuratorCarryLedger",
+          "label": "cumulative",
+          "offset": 0,
+          "slot": "2",
+          "type": "t_uint256"
+        }
+      ],
+      "numberOfBytes": "96"
+    },
+    "t_struct(MaturityLot)4312_storage": {
+      "encoding": "inplace",
+      "label": "struct CuratorCarryLedger.MaturityLot",
+      "members": [
+        {
+          "astId": 4307,
+          "contract": "contracts/vaults/CuratorCarryLedger.sol:CuratorCarryLedger",
+          "label": "timestamp",
+          "offset": 0,
+          "slot": "0",
+          "type": "t_uint64"
+        },
+        {
+          "astId": 4309,
+          "contract": "contracts/vaults/CuratorCarryLedger.sol:CuratorCarryLedger",
+          "label": "cumulativeAmount",
+          "offset": 0,
+          "slot": "1",
+          "type": "t_uint256"
+        },
+        {
+          "astId": 4311,
+          "contract": "contracts/vaults/CuratorCarryLedger.sol:CuratorCarryLedger",
+          "label": "cumulativeTimestampAmount",
+          "offset": 0,
+          "slot": "2",
+          "type": "t_uint256"
+        }
+      ],
+      "numberOfBytes": "96"
+    },
+    "t_struct(RawObservationLot)3683_storage": {
+      "encoding": "inplace",
+      "label": "struct ICuratorCarryLedger.RawObservationLot",
+      "members": [
+        {
+          "astId": 3670,
+          "contract": "contracts/vaults/CuratorCarryLedger.sol:CuratorCarryLedger",
+          "label": "venue",
+          "offset": 0,
+          "slot": "0",
+          "type": "t_address"
+        },
+        {
+          "astId": 3672,
+          "contract": "contracts/vaults/CuratorCarryLedger.sol:CuratorCarryLedger",
+          "label": "observationFrom",
+          "offset": 20,
+          "slot": "0",
+          "type": "t_uint64"
+        },
+        {
+          "astId": 3674,
+          "contract": "contracts/vaults/CuratorCarryLedger.sol:CuratorCarryLedger",
+          "label": "batchEntryIndex",
+          "offset": 28,
+          "slot": "0",
+          "type": "t_uint32"
+        },
+        {
+          "astId": 3676,
+          "contract": "contracts/vaults/CuratorCarryLedger.sol:CuratorCarryLedger",
+          "label": "observationTo",
+          "offset": 0,
+          "slot": "1",
+          "type": "t_uint64"
+        },
+        {
+          "astId": 3678,
+          "contract": "contracts/vaults/CuratorCarryLedger.sol:CuratorCarryLedger",
+          "label": "withdrawalBatchId",
+          "offset": 8,
+          "slot": "1",
+          "type": "t_uint64"
+        },
+        {
+          "astId": 3680,
+          "contract": "contracts/vaults/CuratorCarryLedger.sol:CuratorCarryLedger",
+          "label": "amountNative",
+          "offset": 0,
+          "slot": "2",
+          "type": "t_uint256"
+        },
+        {
+          "astId": 3682,
+          "contract": "contracts/vaults/CuratorCarryLedger.sol:CuratorCarryLedger",
+          "label": "receiptHash",
+          "offset": 0,
+          "slot": "3",
+          "type": "t_bytes32"
+        }
+      ],
+      "numberOfBytes": "128"
+    },
+    "t_struct(VenueFacts)4297_storage": {
+      "encoding": "inplace",
+      "label": "struct CuratorCarryLedger.VenueFacts",
+      "members": [
+        {
+          "astId": 4276,
+          "contract": "contracts/vaults/CuratorCarryLedger.sol:CuratorCarryLedger",
+          "label": "authenticClaimUnits",
+          "offset": 0,
+          "slot": "0",
+          "type": "t_uint256"
+        },
+        {
+          "astId": 4278,
+          "contract": "contracts/vaults/CuratorCarryLedger.sol:CuratorCarryLedger",
+          "label": "donatedClaimUnits",
+          "offset": 0,
+          "slot": "1",
+          "type": "t_uint256"
+        },
+        {
+          "astId": 4280,
+          "contract": "contracts/vaults/CuratorCarryLedger.sol:CuratorCarryLedger",
+          "label": "remainingBasis",
+          "offset": 0,
+          "slot": "2",
+          "type": "t_uint256"
+        },
+        {
+          "astId": 4282,
+          "contract": "contracts/vaults/CuratorCarryLedger.sol:CuratorCarryLedger",
+          "label": "cumulativeClaimUnitSeconds",
+          "offset": 0,
+          "slot": "3",
+          "type": "t_uint256"
+        },
+        {
+          "astId": 4284,
+          "contract": "contracts/vaults/CuratorCarryLedger.sol:CuratorCarryLedger",
+          "label": "cumulativeBasisSeconds",
+          "offset": 0,
+          "slot": "4",
+          "type": "t_uint256"
+        },
+        {
+          "astId": 4286,
+          "contract": "contracts/vaults/CuratorCarryLedger.sol:CuratorCarryLedger",
+          "label": "receiptGlobalBaseline",
+          "offset": 0,
+          "slot": "5",
+          "type": "t_uint256"
+        },
+        {
+          "astId": 4288,
+          "contract": "contracts/vaults/CuratorCarryLedger.sol:CuratorCarryLedger",
+          "label": "receiptBasisBaseline",
+          "offset": 0,
+          "slot": "6",
+          "type": "t_uint256"
+        },
+        {
+          "astId": 4290,
+          "contract": "contracts/vaults/CuratorCarryLedger.sol:CuratorCarryLedger",
+          "label": "pendingGlobalShareSeconds",
+          "offset": 0,
+          "slot": "7",
+          "type": "t_uint256"
+        },
+        {
+          "astId": 4292,
+          "contract": "contracts/vaults/CuratorCarryLedger.sol:CuratorCarryLedger",
+          "label": "pendingBasisSeconds",
+          "offset": 0,
+          "slot": "8",
+          "type": "t_uint256"
+        },
+        {
+          "astId": 4294,
+          "contract": "contracts/vaults/CuratorCarryLedger.sol:CuratorCarryLedger",
+          "label": "lastCheckpointAt",
+          "offset": 0,
+          "slot": "9",
+          "type": "t_uint64"
+        },
+        {
+          "astId": 4296,
+          "contract": "contracts/vaults/CuratorCarryLedger.sol:CuratorCarryLedger",
+          "label": "earningFrom",
+          "offset": 8,
+          "slot": "9",
+          "type": "t_uint64"
+        }
+      ],
+      "numberOfBytes": "320"
+    },
+    "t_uint256": {
+      "encoding": "inplace",
+      "label": "uint256",
+      "numberOfBytes": "32"
+    },
+    "t_uint32": {
+      "encoding": "inplace",
+      "label": "uint32",
+      "numberOfBytes": "4"
+    },
+    "t_uint64": {
+      "encoding": "inplace",
+      "label": "uint64",
+      "numberOfBytes": "8"
+    },
+    "t_uint8": {
+      "encoding": "inplace",
+      "label": "uint8",
+      "numberOfBytes": "1"
+    }
+  }
+}
