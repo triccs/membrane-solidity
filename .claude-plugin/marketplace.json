@@ -1,0 +1,12 @@
+{
+  "name": "triccs-tools",
+  "owner": { "name": "triccs" },
+  "description": "Claude Code plugins that apply in every repo, not only membrane-solidity.",
+  "plugins": [
+    {
+      "name": "deepen-prompt",
+      "source": "./plugins/deepen-prompt",
+      "description": "A deeper version of each task, not a bigger one: four questions, a rewritten prompt, then the work."
+    }
+  ]
+}
