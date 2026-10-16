@@ -33,6 +33,10 @@ jobs:
           fetch-depth: 1
         continue-on-error: true
 
+      - name: Self-test SPEC_MAP drift checker
+        working-directory: membrane-solidity
+        run: python3 specs/scripts/test_check_drift.py
+
       - name: Run SPEC_MAP drift check
         working-directory: membrane-solidity
         env:

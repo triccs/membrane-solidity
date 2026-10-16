@@ -47,7 +47,13 @@ drift_count=0
 # SPEC_MAP rows look like:
 # | TR.inv_foo | organs/transmuter.qnt:inv_foo | contracts/.../file.rs:10-20 | <sha> | notes |
 # Extract "file:lines" and the recorded sha.
-grep -E '^\| [A-Z]+\.' "${SPEC_MAP}" | while IFS='|' read -r _ _id _qloc rust sha _notes _; do
+# Keep the loop in this shell: a piped while would discard drift_count, making
+# real DRIFT and missing-file diagnostics exit green (R44).
+# A standalone assignment preserves grep's nonzero status under set -e for
+# empty/nonmatching maps (1) and read failures (2); process substitution would
+# silently discard those extraction failures.
+map_rows="$(grep -E '^\| [A-Z]+\.' "${SPEC_MAP}")"
+while IFS='|' read -r _ _id _qloc rust sha _notes _; do
   rust="$(trim "${rust}")"
   sha="$(trim "${sha}")"
 
@@ -81,7 +87,7 @@ grep -E '^\| [A-Z]+\.' "${SPEC_MAP}" | while IFS='|' read -r _ _id _qloc rust sh
       drift_count=$((drift_count + 1))
     fi
   done
-done
+done <<< "${map_rows}"
 
 if (( drift_count > 0 )); then
   echo ""
