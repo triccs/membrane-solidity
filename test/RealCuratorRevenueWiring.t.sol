@@ -250,24 +250,53 @@ contract RealCuratorRevenueWiringTest is RealWiringFixture {
     //   CuratorVault had no way to set its rate before this wrapper existed.
     // =================================================================
 
-    function test_DeclareProtocolRate_SetsRegistryRateAnd7dGateBites() public {
+    function _activateInitialProtocolRate(CuratorVault target, uint256 rate) internal {
+        uint256 ordinaryBefore = registry.ordinaryRate(address(target));
+        uint64 expectedValidAt = uint64(block.timestamp + 7 days);
+        vm.prank(CURATOR);
+        target.declareProtocolRate(rate);
+        assertEq(registry.declaredRate(address(target)), 0, "initial raise waits for notice");
+        (uint256 pending, uint64 validAt) = registry.pendingRate(address(target));
+        assertEq(pending, rate, "raise staged");
+        assertEq(validAt, expectedValidAt, "seven-day notice");
+        vm.prank(ALICE);
+        assertFalse(registry.applyPendingRate(address(target)), "immature notice cannot activate");
+
+        vm.warp(validAt);
+        assertEq(registry.aprAllowance(address(target)), 0, "notice period accrues no initial allowance");
+        vm.prank(ALICE);
+        assertTrue(registry.applyPendingRate(address(target)), "anyone activates at exact boundary");
+        assertEq(registry.declaredRate(address(target)), rate, "noticed rate now active");
+        (pending, validAt) = registry.pendingRate(address(target));
+        assertEq(pending, 0, "pending rate cleared");
+        assertEq(validAt, 0, "pending deadline cleared");
+        assertEq(registry.ordinaryRate(address(target)), ordinaryBefore, "declaration is not observed funding");
+    }
+
+    function test_DeclareProtocolRate_OrdinaryRaisesRequire7dNotice() public {
         _listAndBond(1000e18);
+        _activateInitialProtocolRate(vault, 1e17); // 10%
 
-        vm.prank(CURATOR);
-        vault.declareProtocolRate(1e17); // 10%
-        assertEq(registry.declaredRate(address(vault)), 1e17, "registry declaredRate set via wrapper");
-
-        // The registry's own 7-day re-declare gate now bites.
-        vm.prank(CURATOR);
-        vm.expectRevert();
-        vault.declareProtocolRate(2e17);
-        assertEq(registry.declaredRate(address(vault)), 1e17, "rate unchanged while gated");
-
-        // After the gate elapses, a re-declare succeeds.
-        skip(7 days);
+        uint256 ordinaryBefore = registry.ordinaryRate(address(vault));
+        uint64 expectedValidAt = uint64(block.timestamp + 7 days);
         vm.prank(CURATOR);
         vault.declareProtocolRate(2e17);
-        assertEq(registry.declaredRate(address(vault)), 2e17, "re-declare accepted after gate");
+        assertEq(registry.declaredRate(address(vault)), 1e17, "second raise preserves active rate");
+        (uint256 pending, uint64 validAt) = registry.pendingRate(address(vault));
+        assertEq(pending, 2e17, "second raise staged");
+        assertEq(validAt, expectedValidAt, "second raise has its own notice");
+        vm.warp(validAt - 1);
+        vm.prank(ALICE);
+        assertFalse(registry.applyPendingRate(address(vault)), "one second before boundary is immature");
+        assertEq(registry.declaredRate(address(vault)), 1e17, "old rate active throughout notice");
+        vm.warp(validAt);
+        vm.prank(ALICE);
+        assertTrue(registry.applyPendingRate(address(vault)), "second raise activates at exact boundary");
+        assertEq(registry.declaredRate(address(vault)), 2e17, "second noticed rate active");
+        (pending, validAt) = registry.pendingRate(address(vault));
+        assertEq(pending, 0, "second pending rate cleared");
+        assertEq(validAt, 0, "second pending deadline cleared");
+        assertEq(registry.ordinaryRate(address(vault)), ordinaryBefore, "raise does not create observed funding");
     }
 
     function test_DeclareProtocolRate_OnlyCurator() public {
@@ -288,8 +317,7 @@ contract RealCuratorRevenueWiringTest is RealWiringFixture {
         allocator.allocate(address(vault), 1000e18);
         vm.stopPrank();
 
-        vm.prank(CURATOR);
-        vault.declareProtocolRate(1e17); // 10% APR on 1,000 tracked AUM
+        _activateInitialProtocolRate(vault, 1e17); // 10% APR on 1,000 tracked AUM
         skip(182 days + 12 hours); // exactly half of 365 days
 
         assertEq(registry.aprAllowance(address(vault)), 50e18, "live half-year allowance");
@@ -306,8 +334,7 @@ contract RealCuratorRevenueWiringTest is RealWiringFixture {
     function test_AprAllowance_UnboundedAprCapsAtGainAndCarriesUnused() public {
         (CuratorVault aprVault, AprAllowanceVenue venue) = _newAprCdtVault(1000e18);
         _allocateCdt(aprVault, 1000e18);
-        vm.prank(CURATOR);
-        aprVault.declareProtocolRate(type(uint256).max);
+        _activateInitialProtocolRate(aprVault, type(uint256).max);
         skip(1);
         _accrueCdt(venue, 100e18);
 
@@ -327,8 +354,7 @@ contract RealCuratorRevenueWiringTest is RealWiringFixture {
     function test_AprAllowance_CarriesAcrossPositiveGainSettlements() public {
         (CuratorVault aprVault, AprAllowanceVenue venue) = _newAprCdtVault(1000e18);
         _allocateCdt(aprVault, 1000e18);
-        vm.prank(CURATOR);
-        aprVault.declareProtocolRate(1e17);
+        _activateInitialProtocolRate(aprVault, 1e17);
         skip(365 days);
 
         _accrueCdt(venue, 40e18);
@@ -350,8 +376,7 @@ contract RealCuratorRevenueWiringTest is RealWiringFixture {
     function test_AprAllowance_PartialLiquidityConsumesOnceAndCarriesArrears() public {
         (CuratorVault aprVault, AprAllowanceVenue venue) = _newAprCdtVault(50e18);
         _allocateCdt(aprVault, 100e18); // 50 venue + 50 idle
-        vm.prank(CURATOR);
-        aprVault.declareProtocolRate(1e18);
+        _activateInitialProtocolRate(aprVault, 1e18);
         skip(365 days);
         _accrueCdt(venue, 100e18);
         venue.setBricked(true);
@@ -371,8 +396,7 @@ contract RealCuratorRevenueWiringTest is RealWiringFixture {
     function test_AprAllowance_CapLimitsPaymentBelowGain() public {
         (CuratorVault aprVault, AprAllowanceVenue venue) = _newAprCdtVault(1000e18);
         _allocateCdt(aprVault, 1000e18);
-        vm.prank(CURATOR);
-        aprVault.declareProtocolRate(1e16); // 1% APR => 10 on 1,000 for one year
+        _activateInitialProtocolRate(aprVault, 1e16); // 1% APR => 10 on 1,000 for one year
         skip(365 days);
         _accrueCdt(venue, 100e18);
 
