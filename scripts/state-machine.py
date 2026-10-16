@@ -62,22 +62,43 @@ def strip_comments(src: str) -> str:
     return re.sub(r"//[^\n]*", "", src)
 
 
+DECL = re.compile(r"^\s*(?:abstract\s+)?(contract|library|interface)\s+([A-Za-z_][A-Za-z0-9_]*)[^{]*\{", re.M)
+
+
+def blocks(src: str) -> dict[str, tuple[str, str]]:
+    """Top-level declarations in comment-stripped source: name -> (kind, body text)."""
+    out: dict[str, tuple[str, str]] = {}
+    for m in DECL.finditer(src):
+        depth, i = 1, m.end()
+        while i < len(src) and depth:
+            depth += {"{": 1, "}": -1}.get(src[i], 0)
+            i += 1
+        out.setdefault(m.group(2), (m.group(1), src[m.end():i]))
+    return out
+
+
 def contract_files() -> dict[str, Path]:
     """Map contract name -> source file, for every `contract|abstract contract|library X` in contracts/."""
     out: dict[str, Path] = {}
     for f in sorted((ROOT / "contracts").rglob("*.sol")):
         if SKIP_DIRS & set(p.lower() for p in f.relative_to(ROOT / "contracts").parts[:-1]):
             continue
-        for m in re.finditer(r"^\s*(?:abstract\s+)?(?:contract|library)\s+([A-Za-z_][A-Za-z0-9_]*)",
-                             strip_comments(f.read_text(encoding="utf-8")), re.M):
-            out.setdefault(m.group(1), f)
+        for name, (kind, _) in blocks(strip_comments(f.read_text(encoding="utf-8"))).items():
+            if kind != "interface":
+                out.setdefault(name, f)
     return out
 
 
-def mutating_functions(f: Path) -> dict[str, bool]:
-    """name -> True if external/public and not view/pure (False if it exists but is internal/view)."""
+def mutating_functions(f: Path, name: str | None = None) -> dict[str, bool]:
+    """name -> True if external/public and not view/pure (False if it exists but is internal/view).
+
+    With `name`, only functions declared in that contract's own body count (not an
+    interface or another contract that shares the file)."""
     fns: dict[str, bool] = {}
-    for m in FUNC.finditer(strip_comments(f.read_text(encoding="utf-8"))):
+    src = strip_comments(f.read_text(encoding="utf-8"))
+    if name is not None:
+        src = blocks(src).get(name, ("", ""))[1]
+    for m in FUNC.finditer(src):
         mods = m.group(3)
         vis = re.search(r"\b(external|public)\b", mods) is not None
         ro = re.search(r"\b(view|pure)\b", mods) is not None
@@ -120,7 +141,7 @@ def check(reg: dict, app: Path | None, strict: bool) -> int:
 
     def fns(c: str) -> dict[str, bool]:
         if c not in cache:
-            cache[c] = mutating_functions(files[c]) if c in files else {}
+            cache[c] = mutating_functions(files[c], c) if c in files else {}
         return cache[c]
 
     seen_ids = set()
@@ -181,6 +202,11 @@ def check(reg: dict, app: Path | None, strict: bool) -> int:
         elif st == "ASSUMED" and exists:
             warns.append(f"{mid}: {label}: ASSUMED trigger {trig} now exists in source — promote to CURRENT")
     unmodeled = coverage(reg, files)[1]
+    universe = [f"{c}.{fn}" for c in reg.get("scope", []) if c in files
+                for fn, mut in mutating_functions(files[c], c).items() if mut]
+    for e in reg.get("exclusions", []):
+        if not any(fnmatch.fnmatchcase(n, e.get("pattern", "")) for n in universe):
+            warns.append(f"exclusion {e.get('pattern')!r} matches no in-scope mutating function (stale?)")
     warns += [f"unmodeled: {u} (add a transition or an `exclusions` pattern)" for u in unmodeled]
     if DOC.exists() and not os.environ.get("STATE_MACHINE_REG"):
         text = DOC.read_text(encoding="utf-8")
@@ -213,7 +239,7 @@ def coverage(reg: dict, files: dict[str, Path] | None = None) -> tuple[list[str]
         if c not in files:
             unmodeled.append(f"{c} (scope contract not found in contracts/)")
             continue
-        for fn, mut in sorted(mutating_functions(files[c]).items()):
+        for fn, mut in sorted(mutating_functions(files[c], c).items()):
             if not mut:
                 continue
             name = f"{c}.{fn}"

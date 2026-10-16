@@ -20,6 +20,14 @@ contract Vault {
     function _hidden() internal {}
     function setCap(uint256 c) external {}
 }
+
+interface IVault {
+    function migrate(uint256 a) external;
+}
+
+contract Helper {
+    function poke() external {}
+}
 """
 
 
@@ -104,6 +112,15 @@ def main():
          False, "seam: Vault.nope")
     case("seam MISSING that exists warns", lambda r: r.update(seam=[{"app": "x", "contract": "Vault.deposit",
                                                                        "status": "MISSING-IN-CONTRACT"}]), True, "now exists")
+    case("interface fn in same file is not the contract's", lambda r: T(r, 0).update(trigger="Vault.migrate"),
+         False, "function not found")
+    case("other contract's fn in same file is not the contract's", lambda r: T(r, 0).update(trigger="Vault.poke"),
+         False, "function not found")
+    case("second contract in a file resolves", lambda r: T(r, 0).update(trigger="Helper.poke"), True)
+    case("stale exclusion warns", lambda r: r["exclusions"].append({"pattern": "Vault.gone*", "reason": "x"}),
+         True, "matches no in-scope")
+    case("stale exclusion fails --strict", lambda r: r["exclusions"].append({"pattern": "Vault.gone*", "reason": "x"}),
+         False, "matches no in-scope", strict=True)
     case("duplicate machine id", lambda r: r["machines"].append(dict(r["machines"][0])), False, "declared twice")
     # stale doc: edit the registry after render
     with tempfile.TemporaryDirectory() as d:
