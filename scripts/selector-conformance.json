@@ -24,6 +24,31 @@
     "                   Deleting an entry is how you close the defect."
   ],
   "targets": {
+    "IAsyncExitLedger": [
+      "AsyncExitLedger"
+    ],
+    "ICuratorBufferDrawTracker": [
+      "Transmuter"
+    ],
+    "ICuratorRedemptionTrackedAum": [
+      "CuratorRegistry"
+    ],
+    "ICuratorRedemptionVaultState": [
+      "CuratorVault"
+    ],
+    "IPairedDecimalIdentity": [
+      "Transmuter",
+      "CuratorAllocator"
+    ],
+    "IRedemptionServedAssetFacet": [
+      "RedemptionEngine"
+    ],
+    "IReserveCuratorTenures": [
+      "CuratorCarryLedger"
+    ],
+    "IYieldLiabilitySourceIdentity": [
+      "CuratorCarryLedger"
+    ],
     "IAllocatorTrackedAum": [
       "CuratorRegistry"
     ],
@@ -385,9 +410,6 @@
       "Auction"
     ],
     "IRedemptionEngine": [
-      "RedemptionEngine"
-    ],
-    "IRedemptionServedAsset": [
       "RedemptionEngine"
     ],
     "IRedemptionShortfallView": [
