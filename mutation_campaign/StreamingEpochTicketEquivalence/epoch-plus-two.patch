@@ -1,0 +1,5 @@
+--- a/contracts/vaults/StreamingClaim4626.sol
++++ b/contracts/vaults/StreamingClaim4626.sol
+@@ -332 +332 @@
+-        uint256 epoch = ++requestEpoch;
++        uint256 epoch = (requestEpoch += 2);

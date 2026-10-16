@@ -682,9 +682,12 @@ cleanup, rollback, decimal handling, and current claim/NAV continuity.
 - Pruning or ring-buffering share-time history requires a maximum delayed-
   receipt horizon and a materialize-before-prune rule. Without both, it can
   erase an exiter's claim or admit a late depositor to old yield.
-- Repairing BO1 historical bridge recovery requires the four parked choices on
-  recovery-lot ordering, excess repayment, division residue, and whether a
-  recovery owner may start cooldown before physical funding.
+
+BO1 recovery-lot ordering, excess repayment, native-atom residue and pre-funding
+withdrawal notice are settled by owner rulings T38–T41
+(`docs/CS3-BRIDGE-RECOVERY-LEDGER.md:60-80`). Physical recovery remains unbuilt
+behind R45/R46 receipt reconciliation and preservation of historical ownership;
+these are implementation gates, not unresolved owner policy.
 
 ## Rejected simplifications
 
@@ -730,3 +733,32 @@ all-family equivalence or formal-proof claim. No production mirror was retired;
 substitution, routing, custody, activation, overflow/reset policy and economic
 decisions remain outside this evidence. Any retirement still needs its own
 implementation review and affected gates.
+
+## Streaming epoch characterization evidence (2026-10-15)
+
+The Streaming-family candidate now has test-only evidence against production
+source `163a7375`. The real factory, terminal and ledger preserve
+`requestEpoch == ledger.ticketCount()` through repeated partial progress,
+terminal completion and rollback. Domain-separated external keys retain their
+native request ID and ledger-count identity while requests use nonsequential
+native IDs. The tests observe physical token receipts, zero-receipt strict
+native progress and terminal loss; counter equality in a directly constructed
+lookalike supplies no factory provenance authority
+(`test/StreamingEpochTicketEquivalence.t.sol:34-260`).
+
+The parent ran and inspected 10/10 focused tests plus 15/15 existing family
+tests with zero skips, and the bounded repeated-partial test passed 10,000 fuzz
+runs (1–6 cycles, 2–8 progress calls per cycle). An independent sandbox changing
+only the epoch increment from one to two compiled successfully: all nine
+identity tests failed while ordinary partial lifecycle viability passed.
+The latter observes physical partial and final receipts without mirror or key
+formula assertions. Exact commands, SHA-256 inputs, raw-log references and
+scope limits are recorded in
+`mutation_campaign/StreamingEpochTicketEquivalence/REPORT.md`.
+
+This is one family's characterization with one targeted negative control. The
+copied key formula checks compatibility with the current formula; it is not
+formal proof, live venue ABI conformance or evidence for other families. No
+production mirror retirement, routing, custody, activation, overflow/reset
+policy or economic decision is authorized by this evidence. A substitution
+still requires its own implementation review and affected gates.
