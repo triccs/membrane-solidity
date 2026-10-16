@@ -1,0 +1,26 @@
+{
+  "scope": "Parent-run Python reference checks only. No Solidity execution, custody verification or bounded implementation acceptance.",
+  "started_utc": "2026-10-16T12:24:53.081770+00:00",
+  "python_version": "3.14.7",
+  "command": [
+    "/opt/homebrew/opt/python@3.14/bin/python3.14",
+    "scripts/experiments/test_carry_bridge_recovery_transition.py",
+    "-v"
+  ],
+  "env_override": {
+    "PYTHONDONTWRITEBYTECODE": "1"
+  },
+  "exit_code": 0,
+  "unittest_methods": 8,
+  "exhaustive_funding_intervals_asserted_by_test": 30940,
+  "inputs_unchanged": true,
+  "inputs_sha256": {
+    "scripts/experiments/carry_bridge_recovery_transition.py": "2181f0e19e78935254b742f64ad2116f6e73f5f0dfe1d5866c3098f249621fbc",
+    "scripts/experiments/test_carry_bridge_recovery_transition.py": "9ab3dd2ba85f2b45e1f0a0778e665ee529da6eb3c5d1d8a1733385934f55b4c9",
+    "contracts/vaults/CuratorBondEscrow.sol": "c68ea8c4bed14a4eaeb55238441cc49abef57a4a25445ea44ea2245b7f1ff62c",
+    "contracts/vaults/BridgeRecoveryLedger.sol": "845f5bcad08a3709b5da47577749b30c5501184e562f3ae5f36b9b19e52207ea",
+    "docs/CS3-GAIN-CAP-ACCOUNTING-DESIGN.md": "965b1accfa342d0a242d1b5cb3267537a44958173eeaf71b7d5ec884ba1270b4",
+    "docs/CS3-BRIDGE-RECOVERY-LEDGER.md": "8ca8653387fc11ab5a9e6507cfdd90dc02501eaf8e3a4f55e7b5812ae3a22755"
+  },
+  "log_sha256": "482165bd1f799a0a48efd3eb19f3abb59a51070e1dc188b7b9253c77f66499eb"
+}

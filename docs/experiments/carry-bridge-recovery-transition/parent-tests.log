@@ -1,0 +1,13 @@
+test_exhaustive_pointwise_funding_algebra_30940_cases (__main__.RecoveryTransitionTests.test_exhaustive_pointwise_funding_algebra_30940_cases) ... ok
+test_full_depletion_does_not_erase_old_cursor (__main__.RecoveryTransitionTests.test_full_depletion_does_not_erase_old_cursor) ... ok
+test_invalid_authentication_domain_and_loss_vectors_are_rejected (__main__.RecoveryTransitionTests.test_invalid_authentication_domain_and_loss_vectors_are_rejected) ... ok
+test_pointwise_wrong_current_owner_passes_mass_but_is_rejected (__main__.RecoveryTransitionTests.test_pointwise_wrong_current_owner_passes_mass_but_is_rejected) ... ok
+test_r45_r46_replay_after_later_exact_loss (__main__.RecoveryTransitionTests.test_r45_r46_replay_after_later_exact_loss) ... ok
+test_repeat_commit_stale_prestate_and_decreasing_funding (__main__.RecoveryTransitionTests.test_repeat_commit_stale_prestate_and_decreasing_funding) ... ok
+test_reserve_release_can_allocate_more_than_new_receipt (__main__.RecoveryTransitionTests.test_reserve_release_can_allocate_more_than_new_receipt) ... ok
+test_reserves_are_isolated_from_live_outflow_and_other_lots (__main__.RecoveryTransitionTests.test_reserves_are_isolated_from_live_outflow_and_other_lots) ... ok
+
+----------------------------------------------------------------------
+Ran 8 tests in 1.178s
+
+OK
