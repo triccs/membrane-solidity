@@ -18,7 +18,8 @@ The registry (specs/state-machine/machines.json) is the single source. The doc
   scripts/state-machine.py render     rewrite the generated block of STATE_MACHINE.md
   scripts/state-machine.py coverage   list every in-scope mutating function and its machine(s)
 
-Root override for tests: STATE_MACHINE_ROOT=<repo root>.
+Root override for tests: STATE_MACHINE_ROOT=<repo root>. STATE_MACHINE_REG=<file> checks another
+registry file (a draft fragment) and skips the doc-drift check.
 """
 from __future__ import annotations
 
@@ -30,7 +31,7 @@ import sys
 from pathlib import Path
 
 ROOT = Path(os.environ.get("STATE_MACHINE_ROOT") or Path(__file__).resolve().parent.parent)
-REG = ROOT / "specs/state-machine/machines.json"
+REG = Path(os.environ.get("STATE_MACHINE_REG") or ROOT / "specs/state-machine/machines.json")
 DOC = ROOT / "specs/state-machine/STATE_MACHINE.md"
 BEGIN, END = "<!-- BEGIN GENERATED: scripts/state-machine.py render -->", "<!-- END GENERATED -->"
 STATUSES = {"CURRENT", "ASSUMED"}
@@ -181,7 +182,7 @@ def check(reg: dict, app: Path | None, strict: bool) -> int:
             warns.append(f"{mid}: {label}: ASSUMED trigger {trig} now exists in source — promote to CURRENT")
     unmodeled = coverage(reg, files)[1]
     warns += [f"unmodeled: {u} (add a transition or an `exclusions` pattern)" for u in unmodeled]
-    if DOC.exists():
+    if DOC.exists() and not os.environ.get("STATE_MACHINE_REG"):
         text = DOC.read_text(encoding="utf-8")
         if BEGIN not in text or END not in text:
             errs.append(f"{DOC.relative_to(ROOT)}: generated-block markers missing")
