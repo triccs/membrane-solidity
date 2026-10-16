@@ -50,7 +50,9 @@ Write one line that says why you skipped. Then do the task.
    user that can show the result is right or wrong. Examples: a script that
    fails on a wrong result, the test suite, the compiler, the source code, a
    recorded decision. If no external check exists, say so. Then make the
-   smallest check that can fail.
+   smallest check that can fail. A check that proves only existence or format
+   (a symbol exists, a schema parses) does not prove content. Add a seeded
+   random sample that someone else audits, and report its error rate.
 6. Rewrite the prompt. Ask for exactly the result of answers 1 to 4. Keep the
    deliverable the same size or smaller than the original request.
 7. Do the rewritten task. Do not wait for approval, unless the rewrite changes

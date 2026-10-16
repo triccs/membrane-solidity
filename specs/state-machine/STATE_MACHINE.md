@@ -1,6 +1,6 @@
 # Membrane state machine — membrane-solidity + membrane-app
 
-Pinned: membrane-solidity `16e12329`, membrane-app (`The-Membrane/membrane-app`) `27753ea1` — 2026-10-16.
+Pinned: membrane-solidity `16e12329`, R40 items re-done at `82d6ba69` (the only `contracts/` change since), membrane-app (`The-Membrane/membrane-app`) `27753ea1` — 2026-10-16.
 
 Source of truth: [`machines.json`](machines.json). Everything below the
 "generated" marker is rendered from it by `python3 scripts/state-machine.py render`.
@@ -136,9 +136,9 @@ Trigger `Contract.fn` = external entry point on that contract. Other triggers
 | [CapController activation (CDT-side LP cap)](peg-capital.md#capcontroller-activation-cdt-side-lp-cap) | solidity | 7 / 1 | 10 / 2 |
 | [Transmuter swap (CDT<->paired, tranche capital as inventory)](peg-capital.md#transmuter-swap-cdt-paired-tranche-capital-as-inventory) | solidity | 10 / 6 | 17 / 8 |
 | [Transmuter switching intent](peg-capital.md#transmuter-switching-intent) | solidity | 5 / 1 | 8 / 1 |
-| [Transmuter tranche position](peg-capital.md#transmuter-tranche-position) | solidity | 9 / 0 | 27 / 3 |
+| [Transmuter tranche position](peg-capital.md#transmuter-tranche-position) | solidity | 10 / 0 | 29 / 2 |
 | [Senior haircut claim epoch](peg-capital.md#senior-haircut-claim-epoch) | solidity | 5 / 0 | 8 / 0 |
-| [TrancheVault position](peg-capital.md#tranchevault-position) | solidity | 6 / 1 | 10 / 1 |
+| [TrancheVault position](peg-capital.md#tranchevault-position) | solidity | 8 / 1 | 14 / 1 |
 | [LtvDisco backing deposit](peg-capital.md#ltvdisco-backing-deposit) | solidity | 8 / 1 | 22 / 5 |
 | [LtvDisco auction freeze](peg-capital.md#ltvdisco-auction-freeze) | solidity | 4 / 0 | 7 / 1 |
 | [LtvDisco asset bootstrap and queue](peg-capital.md#ltvdisco-asset-bootstrap-and-queue) | solidity | 5 / 0 | 4 / 0 |

@@ -1,6 +1,6 @@
 {
  "pinned": {
-  "membrane-solidity": "16e12329c342492007cf6d34c57cd14eab98b86f",
+  "membrane-solidity": "82d6ba69 (machines extracted at 16e12329; R40 items re-done at 82d6ba69, the only contracts/ change between them)",
   "membrane-app": "27753ea13e373f5adc964c5331d880f30db63a9b",
   "membrane-board": "b6de896141a0b33a3eaaebbde09c8b7bfefd1ee4"
  },
@@ -4800,7 +4800,8 @@
     "Budget has no expiry, no balance binding and no size bound: arm once (even before depositing) and junior exits are instant forever",
     "Dead kinds: SeniorOnboardingExit blocked by hard lock first; JuniorToSenior credited never consumed; RemoveAsset credits 0 (todo: Future enhancement)",
     "switching_execution_window never validated (0 gives a 1-second window)",
-    "Quint ExecuteSwitch performs the exit atomically; port keeps a persistent budget"
+    "Quint ExecuteSwitch performs the exit atomically; port keeps a persistent budget",
+    "R40 (82d6ba69) added IntentKind.TrancheMove: executeSwitch applies the move by value instead of arming an exit budget (see tranche-deposit MovePending)"
    ]
   },
   {
@@ -4864,6 +4865,12 @@
      "status": "CURRENT",
      "encoding": "GLOBAL_SENIOR exposure 0 while asset onboarding or weight 0",
      "ref": "contracts/Transmuter.sol#_gsExposure"
+    },
+    {
+     "id": "MovePending",
+     "status": "CURRENT",
+     "encoding": "a TrancheMove switching intent is filed; the shares stay in the source tranche",
+     "ref": "contracts/Transmuter.sol#requestTrancheUpdate"
     }
    ],
    "transitions": [
@@ -5059,16 +5066,6 @@
     },
     {
      "from": "SeniorLiquid",
-     "to": "JuniorGated",
-     "trigger": "Transmuter.requestTrancheUpdate",
-     "actor": "user",
-     "guard": "requireWithdrawAllowed, NetZeroViolation, SacrificeDebtOutstanding, RateAssuranceFailed if destination populated",
-     "effect": "VT moved 1:1; total_staked untouched",
-     "status": "CURRENT",
-     "ref": "contracts/Transmuter.sol#requestTrancheUpdate"
-    },
-    {
-     "from": "SeniorLiquid",
      "to": "SeniorLiquid",
      "trigger": "Transmuter.addRevenue",
      "actor": "anyone",
@@ -5139,17 +5136,6 @@
     },
     {
      "from": "SeniorLiquid",
-     "to": "JuniorGated",
-     "trigger": "Transmuter.requestTrancheUpdate",
-     "actor": "user",
-     "guard": "moves value, not VT count",
-     "effect": "no zombie senior",
-     "status": "ASSUMED",
-     "basis": "branch:fix/tranche-update-zombie-senior@41776157 IN-FLIGHT (R40)",
-     "modifies": true
-    },
-    {
-     "from": "SeniorLiquid",
      "to": "None",
      "trigger": "Transmuter.exitVault",
      "actor": "user",
@@ -5168,6 +5154,36 @@
      "effect": "lender yield split fixed 80% junior / 20% senior",
      "status": "ASSUMED",
      "basis": "board:[559] RULED"
+    },
+    {
+     "from": "SeniorLiquid",
+     "to": "MovePending",
+     "trigger": "Transmuter.requestTrancheUpdate",
+     "actor": "user",
+     "guard": "vt>0; source != target; P-20 + onboarding lock (_moveGates); vt <= caller's source shares",
+     "effect": "files a TrancheMove intent; nothing moves until execution",
+     "status": "CURRENT",
+     "ref": "contracts/Transmuter.sol#requestTrancheUpdate"
+    },
+    {
+     "from": "MovePending",
+     "to": "JuniorGated",
+     "trigger": "Transmuter.executeSwitch",
+     "actor": "the filer",
+     "guard": "after switching_period, inside the execution window; _moveGates re-run; balance re-checked; wiped source reverts ZeroAmount; source rate non-decreasing",
+     "effect": "burns source shares at the exit price, mints that value into the target (_applyTrancheMove); no other holder's claim changes",
+     "status": "CURRENT",
+     "ref": "contracts/Transmuter.sol#_applyTrancheMove"
+    },
+    {
+     "from": "MovePending",
+     "to": "SeniorLiquid",
+     "trigger": "Transmuter.cancelSwitch",
+     "actor": "the filer",
+     "guard": "intent pending or executable",
+     "effect": "intent deleted; shares never moved",
+     "status": "CURRENT",
+     "ref": "contracts/Transmuter.sol#cancelSwitch"
     }
    ],
    "forbidden": [
@@ -5210,13 +5226,12 @@
    ],
    "gaps": [
     "Junior cooldown bypass: pre-armed undated intent budget (see transmuter-switch-intent)",
-    "requestTrancheUpdate moves VT not value: into populated tranche reverts, into empty tranche VT backed by 0 stake",
-    "Value-based reshuffle (R40) would let juniors reach senior without the intent gate unless gated",
     "repayUserDebt bypasses onboarding lock and junior intent (AUTONOMOUS_COLLATERAL s2 says all withdrawals revert)",
     "exitVault lets CDP or acquisition exit any user to any recipient (latent; no caller today)",
     "Affiliate payout on deposit is an OPEN SPEC ITEM in enterVault",
     "Global senior follow-ups OPEN: O-GS-1 (repay/transfer), O-GS-4 (ramp), O-GS-5, O-GS-6",
-    "Empty junior routing of junior revenue to senior (D15/P11) is design-proposed (see revenue)"
+    "Empty junior routing of junior revenue to senior (D15/P11) is design-proposed (see revenue)",
+    "R40 landed (master 82d6ba69): a tranche move is a TrancheMove intent applied by value. The Quint RequestTrancheUpdate (instant, by count) is now a recorded port divergence (03-KNOWN-BY-DESIGN.md)"
    ]
   },
   {
@@ -5391,7 +5406,7 @@
      "id": "HeldJuniorExposed",
      "status": "CURRENT",
      "encoding": "vault holds junior VT",
-     "ref": "contracts/vaults/TrancheVault.sol#_reshuffle"
+     "ref": "contracts/vaults/TrancheVault.sol#moveToJunior"
     },
     {
      "id": "WithdrawBlockedOnboarding",
@@ -5416,6 +5431,18 @@
      "status": "ASSUMED",
      "encoding": "untracked paired residue forwarded by a composition-redeem",
      "basis": "todo:contracts/vaults/TrancheVault.sol#_gatherCdt"
+    },
+    {
+     "id": "MoveToJuniorPending",
+     "status": "CURRENT",
+     "encoding": "the vault filed a senior->junior TrancheMove intent",
+     "ref": "contracts/vaults/TrancheVault.sol#_requestMove"
+    },
+    {
+     "id": "MoveToSeniorPending",
+     "status": "CURRENT",
+     "encoding": "the vault filed a junior->senior TrancheMove intent",
+     "ref": "contracts/vaults/TrancheVault.sol#_requestMove"
     }
    ],
    "transitions": [
@@ -5461,21 +5488,21 @@
     },
     {
      "from": "HeldSeniorBacked",
-     "to": "HeldJuniorExposed",
+     "to": "MoveToJuniorPending",
      "trigger": "TrancheVault.moveToJunior",
      "actor": "curator",
-     "guard": "onlyCurator, InsufficientTrancheShares + requestTrancheUpdate guards",
-     "effect": "VT reshuffle",
+     "guard": "onlyCurator; vt <= vault's senior shares (InsufficientTrancheShares) + requestTrancheUpdate guards",
+     "effect": "files a Transmuter TrancheMove intent; returns its id",
      "status": "CURRENT",
      "ref": "contracts/vaults/TrancheVault.sol#moveToJunior"
     },
     {
      "from": "HeldJuniorExposed",
-     "to": "HeldSeniorBacked",
+     "to": "MoveToSeniorPending",
      "trigger": "TrancheVault.moveToSenior",
      "actor": "curator",
-     "guard": "onlyCurator; RateAssuranceFailed if senior populated",
-     "effect": "VT reshuffle",
+     "guard": "onlyCurator; vt <= vault's junior shares + requestTrancheUpdate guards",
+     "effect": "files a Transmuter TrancheMove intent; returns its id",
      "status": "CURRENT",
      "ref": "contracts/vaults/TrancheVault.sol#moveToSenior"
     },
@@ -5528,6 +5555,46 @@
      "effect": "paired residue forwarded",
      "status": "ASSUMED",
      "basis": "todo:contracts/vaults/TrancheVault.sol#_gatherCdt"
+    },
+    {
+     "from": "MoveToJuniorPending",
+     "to": "HeldJuniorExposed",
+     "trigger": "TrancheVault.executeMove",
+     "actor": "curator",
+     "guard": "onlyCurator; Transmuter executeSwitch window",
+     "effect": "move applied by value; _checkBacking",
+     "status": "CURRENT",
+     "ref": "contracts/vaults/TrancheVault.sol#executeMove"
+    },
+    {
+     "from": "MoveToSeniorPending",
+     "to": "HeldSeniorBacked",
+     "trigger": "TrancheVault.executeMove",
+     "actor": "curator",
+     "guard": "onlyCurator; Transmuter executeSwitch window",
+     "effect": "move applied by value; _checkBacking",
+     "status": "CURRENT",
+     "ref": "contracts/vaults/TrancheVault.sol#executeMove"
+    },
+    {
+     "from": "MoveToJuniorPending",
+     "to": "HeldSeniorBacked",
+     "trigger": "TrancheVault.cancelMove",
+     "actor": "curator",
+     "guard": "onlyCurator",
+     "effect": "intent cancelled",
+     "status": "CURRENT",
+     "ref": "contracts/vaults/TrancheVault.sol#cancelMove"
+    },
+    {
+     "from": "MoveToSeniorPending",
+     "to": "HeldJuniorExposed",
+     "trigger": "TrancheVault.cancelMove",
+     "actor": "curator",
+     "guard": "onlyCurator",
+     "effect": "intent cancelled",
+     "status": "CURRENT",
+     "ref": "contracts/vaults/TrancheVault.sol#cancelMove"
     }
    ],
    "forbidden": [
@@ -5552,10 +5619,10 @@
     }
    ],
    "gaps": [
-    "Mock tautology: TrancheVault tests use MockTransmuter with value-neutral reshuffle; real Transmuter reverts or zero-backs",
     "No junior exit path (vault never calls requestSwitch)",
     "maxWithdraw counts senior position as instant liquidity during onboarding",
-    "settle says best-effort but _gatherCdt has no try/catch: reverts during onboarding"
+    "settle says best-effort but _gatherCdt has no try/catch: reverts during onboarding",
+    "Before R40 the lane found TrancheVault tests used a MockTransmuter with a value-neutral reshuffle while the real one reverted or zero-backed. R40 (82d6ba69) replaced the reshuffle; whether the tests now drive the real Transmuter was not re-checked"
    ]
   },
   {

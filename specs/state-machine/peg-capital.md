@@ -470,6 +470,7 @@ stateDiagram-v2
 - Dead kinds: SeniorOnboardingExit blocked by hard lock first; JuniorToSenior credited never consumed; RemoveAsset credits 0 (todo: Future enhancement)
 - switching_execution_window never validated (0 gives a 1-second window)
 - Quint ExecuteSwitch performs the exit atomically; port keeps a persistent budget
+- R40 (82d6ba69) added IntentKind.TrancheMove: executeSwitch applies the move by value instead of arming an exit budget (see tranche-deposit MovePending)
 
 ### Transmuter tranche position
 
@@ -487,6 +488,7 @@ stateDiagram-v2
     state "HaircutExposed" as s_HaircutExposed
     state "LqElected" as s_LqElected
     state "GsExposureDormant" as s_GsExposureDormant
+    state "MovePending" as s_MovePending
     s_None --> s_SeniorLiquid: Transmuter.enterVault
     s_None --> s_SeniorLocked: Transmuter.enterVault
     s_None --> s_JuniorLocked: Transmuter.enterVault
@@ -506,7 +508,6 @@ stateDiagram-v2
     s_JuniorGated --> s_None: Transmuter.drawForLiquidation
     s_SeniorLiquid --> s_SeniorLiquid: Transmuter.transferDepositOwnership
     s_JuniorGated --> s_JuniorGated: Transmuter.transferDepositOwnership
-    s_SeniorLiquid --> s_JuniorGated: Transmuter.requestTrancheUpdate
     s_SeniorLiquid --> s_SeniorLiquid: Transmuter.addRevenue
     s_JuniorGated --> s_JuniorGated: Transmuter.distributeSwapFees
     s_JuniorGated --> s_HaircutExposed: Transmuter.absorbFromJunior
@@ -514,9 +515,11 @@ stateDiagram-v2
     s_SeniorLiquid --> s_HaircutExposed: Transmuter.assignBadDebt
     s_SeniorLiquid --> s_LqElected: Transmuter.toggleLqBid
     s_LqElected --> s_SeniorLiquid: Transmuter.untoggleLqBid
-    s_SeniorLiquid --> s_JuniorGated: Transmuter.requestTrancheUpdate (assumed change)
     s_SeniorLiquid --> s_None: Transmuter.exitVault (assumed change)
     s_JuniorGated --> s_JuniorGated: internal (assumed)
+    s_SeniorLiquid --> s_MovePending: Transmuter.requestTrancheUpdate
+    s_MovePending --> s_JuniorGated: Transmuter.executeSwitch
+    s_MovePending --> s_SeniorLiquid: Transmuter.cancelSwitch
 ```
 
 | State | Status | Encoding | Basis / ref |
@@ -530,6 +533,7 @@ stateDiagram-v2
 | HaircutExposed | CURRENT | tranche total_staked slashed; rate down | contracts/Transmuter.sol#_slash |
 | LqElected | CURRENT | virtual LQ bid backed by this stake (ledger in LiqQueue) | contracts/Transmuter.sol#toggleLqBid |
 | GsExposureDormant | CURRENT | GLOBAL_SENIOR exposure 0 while asset onboarding or weight 0 | contracts/Transmuter.sol#_gsExposure |
+| MovePending | CURRENT | a TrancheMove switching intent is filed; the shares stay in the source tranche | contracts/Transmuter.sol#requestTrancheUpdate |
 
 | From → To | Trigger | Actor | Guard | Effect | Status | Basis / ref |
 |---|---|---|---|---|---|---|
@@ -552,7 +556,6 @@ stateDiagram-v2
 | JuniorGated → None | `Transmuter.drawForLiquidation` | LiqQueue | NotLiquidationConsumer; clamp | junior principal consumed | CURRENT | contracts/Transmuter.sol#drawForLiquidation |
 | SeniorLiquid → SeniorLiquid | `Transmuter.transferDepositOwnership` | user | NotDepositOwner, InsufficientShares (no onboarding gate) | receiver inherits min join epoch | CURRENT | contracts/Transmuter.sol#transferDepositOwnership |
 | JuniorGated → JuniorGated | `Transmuter.transferDepositOwnership` | user | NotDepositOwner (no intent gate) | shares move to receiver | CURRENT | contracts/Transmuter.sol#transferDepositOwnership |
-| SeniorLiquid → JuniorGated | `Transmuter.requestTrancheUpdate` | user | requireWithdrawAllowed, NetZeroViolation, SacrificeDebtOutstanding, RateAssuranceFailed if destination populated | VT moved 1:1; total_staked untouched | CURRENT | contracts/Transmuter.sol#requestTrancheUpdate |
 | SeniorLiquid → SeniorLiquid | `Transmuter.addRevenue` | anyone | InvalidCollateralAsset, ZeroAmount | stake += amount (senior shared s:E with GS) | CURRENT | contracts/Transmuter.sol#addRevenue |
 | JuniorGated → JuniorGated | `Transmuter.distributeSwapFees` | anyone | WindowMalformed | undistributed swap fees credited | CURRENT | contracts/Transmuter.sol#distributeSwapFees |
 | JuniorGated → HaircutExposed | `Transmuter.absorbFromJunior` | Cdp | onlyCdp | junior stake slashed, supply unchanged | CURRENT | contracts/Transmuter.sol#absorbFromJunior |
@@ -560,9 +563,11 @@ stateDiagram-v2
 | SeniorLiquid → HaircutExposed | `Transmuter.assignBadDebt` | Cdp | onlyCdp | junior then senior layer slashed | CURRENT | contracts/Transmuter.sol#assignBadDebt |
 | SeniorLiquid → LqElected | `Transmuter.toggleLqBid` | user | ZeroAmount, NotWired; per-leg bound in LiqQueue.submitVirtualBid | virtual bid created | CURRENT | contracts/Transmuter.sol#toggleLqBid |
 | LqElected → SeniorLiquid | `Transmuter.untoggleLqBid` | user | NotWired, LqBidUnderflow | bid retracted | CURRENT | contracts/Transmuter.sol#untoggleLqBid |
-| SeniorLiquid → JuniorGated | `Transmuter.requestTrancheUpdate` | user | moves value, not VT count | no zombie senior | ASSUMED (change) | branch:fix/tranche-update-zombie-senior@41776157 IN-FLIGHT (R40) |
 | SeniorLiquid → None | `Transmuter.exitVault` | user | part above proportional share is a swap: 5bp, live LP floor, depeg breaker | cross-denomination exit charged like a swap | ASSUMED (change) | board:T26 RULED |
 | JuniorGated → JuniorGated | `internal` | curator-vault | Carry liability created (L=1) | lender yield split fixed 80% junior / 20% senior | ASSUMED | board:[559] RULED |
+| SeniorLiquid → MovePending | `Transmuter.requestTrancheUpdate` | user | vt>0; source != target; P-20 + onboarding lock (_moveGates); vt <= caller's source shares | files a TrancheMove intent; nothing moves until execution | CURRENT | contracts/Transmuter.sol#requestTrancheUpdate |
+| MovePending → JuniorGated | `Transmuter.executeSwitch` | the filer | after switching_period, inside the execution window; _moveGates re-run; balance re-checked; wiped source reverts ZeroAmount; source rate non-decreasing | burns source shares at the exit price, mints that value into the target (_applyTrancheMove); no other holder's claim changes | CURRENT | contracts/Transmuter.sol#_applyTrancheMove |
+| MovePending → SeniorLiquid | `Transmuter.cancelSwitch` | the filer | intent pending or executable | intent deleted; shares never moved | CURRENT | contracts/Transmuter.sol#cancelSwitch |
 
 **Guards other machines:**
 
@@ -593,13 +598,12 @@ stateDiagram-v2
 **Gaps:**
 
 - Junior cooldown bypass: pre-armed undated intent budget (see transmuter-switch-intent)
-- requestTrancheUpdate moves VT not value: into populated tranche reverts, into empty tranche VT backed by 0 stake
-- Value-based reshuffle (R40) would let juniors reach senior without the intent gate unless gated
 - repayUserDebt bypasses onboarding lock and junior intent (AUTONOMOUS_COLLATERAL s2 says all withdrawals revert)
 - exitVault lets CDP or acquisition exit any user to any recipient (latent; no caller today)
 - Affiliate payout on deposit is an OPEN SPEC ITEM in enterVault
 - Global senior follow-ups OPEN: O-GS-1 (repay/transfer), O-GS-4 (ramp), O-GS-5, O-GS-6
 - Empty junior routing of junior revenue to senior (D15/P11) is design-proposed (see revenue)
+- R40 landed (master 82d6ba69): a tranche move is a TrancheMove intent applied by value. The Quint RequestTrancheUpdate (instant, by count) is now a recorded port divergence (03-KNOWN-BY-DESIGN.md)
 
 ### Senior haircut claim epoch
 
@@ -677,17 +681,23 @@ stateDiagram-v2
     state "GainUnsettled" as s_GainUnsettled
     state "LossRecognized" as s_LossRecognized
     state "PairedResidueForwarded" as s_PairedResidueForwarded
+    state "MoveToJuniorPending" as s_MoveToJuniorPending
+    state "MoveToSeniorPending" as s_MoveToSeniorPending
     s_NoShares --> s_HeldSeniorBacked: user deposit
     s_NoShares --> s_WithdrawBlockedOnboarding: user deposit
     s_WithdrawBlockedOnboarding --> s_HeldSeniorBacked: time
     s_HeldSeniorBacked --> s_NoShares: user withdraw
-    s_HeldSeniorBacked --> s_HeldJuniorExposed: TrancheVault.moveToJunior
-    s_HeldJuniorExposed --> s_HeldSeniorBacked: TrancheVault.moveToSenior
+    s_HeldSeniorBacked --> s_MoveToJuniorPending: TrancheVault.moveToJunior
+    s_HeldJuniorExposed --> s_MoveToSeniorPending: TrancheVault.moveToSenior
     s_HeldSeniorBacked --> s_GainUnsettled: Transmuter.addRevenue
     s_GainUnsettled --> s_HeldSeniorBacked: TrancheVault.settle
     s_HeldSeniorBacked --> s_LossRecognized: TrancheVault.settle
     s_LossRecognized --> s_HeldSeniorBacked: TrancheVault.settle
     s_HeldSeniorBacked --> s_PairedResidueForwarded: internal (assumed)
+    s_MoveToJuniorPending --> s_HeldJuniorExposed: TrancheVault.executeMove
+    s_MoveToSeniorPending --> s_HeldSeniorBacked: TrancheVault.executeMove
+    s_MoveToJuniorPending --> s_HeldSeniorBacked: TrancheVault.cancelMove
+    s_MoveToSeniorPending --> s_HeldJuniorExposed: TrancheVault.cancelMove
     class s_PairedResidueForwarded assumed
 ```
 
@@ -695,11 +705,13 @@ stateDiagram-v2
 |---|---|---|---|
 | NoShares | CURRENT | balanceOf == 0 | contracts/vaults/TrancheVault.sol#_deposit |
 | HeldSeniorBacked | CURRENT | vault CDT staked SENIOR via enterVault | contracts/vaults/TrancheVault.sol#_enterTranche |
-| HeldJuniorExposed | CURRENT | vault holds junior VT | contracts/vaults/TrancheVault.sol#_reshuffle |
+| HeldJuniorExposed | CURRENT | vault holds junior VT | contracts/vaults/TrancheVault.sol#moveToJunior |
 | WithdrawBlockedOnboarding | CURRENT | assets > idle && trancheAsset onboarding -> exitVault reverts | contracts/vaults/TrancheVault.sol#_gatherCdt |
 | GainUnsettled | CURRENT | managed TVL > lastSettledAssets | contracts/vaults/TrancheVault.sol#settle |
 | LossRecognized | CURRENT | lossFloorAssets set after realized loss | contracts/vaults/AlignedVaultBase.sol#_handleRealizedLoss |
 | PairedResidueForwarded | ASSUMED | untracked paired residue forwarded by a composition-redeem | todo:contracts/vaults/TrancheVault.sol#_gatherCdt |
+| MoveToJuniorPending | CURRENT | the vault filed a senior->junior TrancheMove intent | contracts/vaults/TrancheVault.sol#_requestMove |
+| MoveToSeniorPending | CURRENT | the vault filed a junior->senior TrancheMove intent | contracts/vaults/TrancheVault.sol#_requestMove |
 
 | From → To | Trigger | Actor | Guard | Effect | Status | Basis / ref |
 |---|---|---|---|---|---|---|
@@ -707,13 +719,17 @@ stateDiagram-v2
 | NoShares → WithdrawBlockedOnboarding | `user:deposit` | user | trancheAsset in onboarding window | deposit accepted; senior exit locked | CURRENT | contracts/vaults/TrancheVault.sol#_deposit |
 | WithdrawBlockedOnboarding → HeldSeniorBacked | `time` | - | onboarding_window_end passed | senior exitable | CURRENT | contracts/vaults/TrancheVault.sol#_gatherCdt |
 | HeldSeniorBacked → NoShares | `user:withdraw` | user | ReceiverMustBeSender, InsufficientIdle | exit senior (WithdrawAs.CDT); pay | CURRENT | contracts/vaults/TrancheVault.sol#_withdraw |
-| HeldSeniorBacked → HeldJuniorExposed | `TrancheVault.moveToJunior` | curator | onlyCurator, InsufficientTrancheShares + requestTrancheUpdate guards | VT reshuffle | CURRENT | contracts/vaults/TrancheVault.sol#moveToJunior |
-| HeldJuniorExposed → HeldSeniorBacked | `TrancheVault.moveToSenior` | curator | onlyCurator; RateAssuranceFailed if senior populated | VT reshuffle | CURRENT | contracts/vaults/TrancheVault.sol#moveToSenior |
+| HeldSeniorBacked → MoveToJuniorPending | `TrancheVault.moveToJunior` | curator | onlyCurator; vt <= vault's senior shares (InsufficientTrancheShares) + requestTrancheUpdate guards | files a Transmuter TrancheMove intent; returns its id | CURRENT | contracts/vaults/TrancheVault.sol#moveToJunior |
+| HeldJuniorExposed → MoveToSeniorPending | `TrancheVault.moveToSenior` | curator | onlyCurator; vt <= vault's junior shares + requestTrancheUpdate guards | files a Transmuter TrancheMove intent; returns its id | CURRENT | contracts/vaults/TrancheVault.sol#moveToSenior |
 | HeldSeniorBacked → GainUnsettled | `Transmuter.addRevenue` | RevenueDistributor | InvalidCollateralAsset | tranche rate up | CURRENT | contracts/Transmuter.sol#addRevenue |
 | GainUnsettled → HeldSeniorBacked | `TrancheVault.settle` | anyone | none | curator fee gathered from senior; HWM updated | CURRENT | contracts/vaults/TrancheVault.sol#settle |
 | HeldSeniorBacked → LossRecognized | `TrancheVault.settle` | anyone | ta < min(lossFloor, lastSettled) | buffer first-loss; reportCuratorLoss; slashOnLoss | CURRENT | contracts/vaults/TrancheVault.sol#settle |
 | LossRecognized → HeldSeniorBacked | `TrancheVault.settle` | anyone | recovery above HWM | loss floor cleared | CURRENT | contracts/vaults/TrancheVault.sol#settle |
 | HeldSeniorBacked → PairedResidueForwarded | `internal` | curator | composition-redeem shipped | paired residue forwarded | ASSUMED | todo:contracts/vaults/TrancheVault.sol#_gatherCdt |
+| MoveToJuniorPending → HeldJuniorExposed | `TrancheVault.executeMove` | curator | onlyCurator; Transmuter executeSwitch window | move applied by value; _checkBacking | CURRENT | contracts/vaults/TrancheVault.sol#executeMove |
+| MoveToSeniorPending → HeldSeniorBacked | `TrancheVault.executeMove` | curator | onlyCurator; Transmuter executeSwitch window | move applied by value; _checkBacking | CURRENT | contracts/vaults/TrancheVault.sol#executeMove |
+| MoveToJuniorPending → HeldSeniorBacked | `TrancheVault.cancelMove` | curator | onlyCurator | intent cancelled | CURRENT | contracts/vaults/TrancheVault.sol#cancelMove |
+| MoveToSeniorPending → HeldJuniorExposed | `TrancheVault.cancelMove` | curator | onlyCurator | intent cancelled | CURRENT | contracts/vaults/TrancheVault.sol#cancelMove |
 
 **Guards other machines:**
 
@@ -727,10 +743,10 @@ stateDiagram-v2
 
 **Gaps:**
 
-- Mock tautology: TrancheVault tests use MockTransmuter with value-neutral reshuffle; real Transmuter reverts or zero-backs
 - No junior exit path (vault never calls requestSwitch)
 - maxWithdraw counts senior position as instant liquidity during onboarding
 - settle says best-effort but _gatherCdt has no try/catch: reverts during onboarding
+- Before R40 the lane found TrancheVault tests used a MockTransmuter with a value-neutral reshuffle while the real one reverted or zero-backed. R40 (82d6ba69) replaced the reshuffle; whether the tests now drive the real Transmuter was not re-checked
 
 ### LtvDisco backing deposit
 
