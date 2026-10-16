@@ -71,6 +71,7 @@ contract GlobalRecapTest is TransmuterTest {
         vm.prank(CDP);
         tr.absorbFromSenior(ASSET, 150e18); // epoch 1, hole 50 (older, smaller)
 
+        _exitWipedSenior(ALICE, ASSET); // R40: reset the wiped tranche first
         _enter(BOB, ASSET, false, 100e18); // top up senior
         vm.prank(CDP);
         tr.absorbFromSenior(ASSET, 300e18); // epoch 2, hole 200 (newer, larger)

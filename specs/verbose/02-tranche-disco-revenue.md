@@ -742,10 +742,14 @@ Returns `acquisitionDepositTotalValue`. Consumed by Acquisition's
 - **State writes:** for each `i`:
   ```
   ts := trancheStates[trancheAssets[i]][trancheJunior[i]]
-  if ts.vault_token_supply == 0 ∨ ts.total_staked == 0:
-      newShares := trancheAmounts[i]
+  if ts.vault_token_supply == 0:
+      newShares := trancheAmounts[i]                       // fresh tranche, 1:1
   else:
-      newShares := trancheAmounts[i] × ts.vault_token_supply / ts.total_staked
+      den := ts.total_staked + D                            // D = tithe debt (0 unwired)
+      if den × 1e9 < ts.vault_token_supply:                 // R40: wiped or dust price
+          revert TrancheWiped(a, j)
+      newShares := trancheAmounts[i] × ts.vault_token_supply / den
+  if newShares == 0 ∧ trancheAmounts[i] != 0: revert ZeroSharesMinted   // R40
   ts.total_staked            += trancheAmounts[i]
   ts.vault_token_supply      += newShares
   totalTrancheStaked         += trancheAmounts[i]
@@ -885,7 +889,9 @@ Returns `acquisitionDepositTotalValue`. Consumed by Acquisition's
 
 - **Auth:** anyone (permissionless).
 - **Preconditions:** equal-length arrays.
-- **State writes (per `i`):**
+- **State writes (per `i`):** a tranche with `total_staked == 0` OR
+  `vault_token_supply == 0` is skipped (R40 review F1: no yield into a
+  share-less tranche; its share stays in `undistributedFees`).
   ```
   if i < last:  share := undistributedFees × ts.total_staked / totalTrancheStaked
   else:         share := undistributedFees − distributed           // last absorbs rounding
@@ -908,6 +914,17 @@ which **raises** the per-share rate. Requires `_requireValidCollateralAsset`
 `gsCut := ⌊amount·E/(s+E)⌋` with `E = _gsExposure(asset)` is credited to
 `(GLOBAL_SENIOR, false)` and the rest to `(asset, false)` (each via `_creditYield`:
 snapshot, tithe `onYield`, bump, `RevenueAdded`, rate assert).
+**R40 review F1/F1b/F6 (2026-10-13):** when the receiving tranche has no shares
+(`vault_token_supply == 0`), `_creditYield` calls `_poolOrphanStake`: the
+amount, plus any stake still booked on that tranche, moves to
+`undistributedFees` (`total_staked := 0`, `totalTrancheStaked` debited by the
+orphan, event `OrphanStakePooled`), and nothing else runs (no snapshot, no
+tithe hook, no `RevenueAdded`). Yield there has no owner. Booked as stake, the
+next mint or tranche move took it whole (a 10 CDT move came out worth 1,010 CDT
+in the review PoC). Refused, the RevenueDistributor held it until a 1-wei
+holder flushed it to themselves (F1b), and orphan dust in the global senior
+reverted the asset's whole senior credit (F6). `distributeSwapFees` then
+spreads the pot over the tranches that have holders.
 
 #### 2.1.11b `globalSeniorExposure(bytes32 asset) → uint256` (view, 2026-09-27)
 
@@ -959,45 +976,54 @@ touches both parties (materialize + points flush) and moves
 `d·vtAmount/fromBal` (floored — the sender retains the dust) to the
 receiver; `D` and rho are untouched by the transfer.
 
-#### 2.1.14 `requestTrancheUpdate(user, addAssets[], addJunior[], addAmounts[], removeAssets[], removeJunior[], removeAmounts[])` (`:L1603`)
+#### 2.1.14 `requestTrancheUpdate(fromAsset, fromJunior, toAsset, toJunior, vt) → id` + `executeSwitch(id)` (R40 fix, 2026-10-13)
 
-- **Auth:** user-only — reverts `NotIntentOwner` unless `msg.sender == user`.
-  The former manager-delegate auth (`transmuterManager[user] == msg.sender`)
-  is DELETED (docs/CURATOR-INCENTIVE-ALIGNMENT.md §6, RULED 2026-08-23 —
-  per-user manager machinery removed from the base organs).
-- **Net-zero check:** `Σ addAmounts == Σ removeAmounts` (`NetZeroViolation`).
-- **T-1 fix:** mutates **both** `userTranches[user][a][j]` and
-  `ts.vault_token_supply` by the same delta (legacy mutated only the
-  supply, enabling rate manipulation).
-- **Tithe-ledger touch + debt gate (§3.3ter):** every touched tranche
-  is touched (materialize + points flush) BEFORE the reshuffle; a
-  REMOVE on a position with outstanding tithe debt `d > 0` reverts
-  `SacrificeDebtOutstanding` — debt can neither cross tranche ledgers
-  (each tranche has its own Y/π accumulators) nor be left behind on a
-  shrunken position without resurrecting the negative-claim clamp.
-  A sacrificer with outstanding tithe debt routes through exit + re-enter
-  (which settles the debt) instead. After the reshuffle, `ledger.onVtSet` re-syncs the
-  ledger's share mirror for every touched tranche.
-- **State writes:**
+The legacy instant, by-count, multi-leg reshuffle is DELETED (board R40,
+"zombie senior shares"). It moved `vt` shares between tranches with no
+`total_staked`: into an empty or wiped senior tranche the rate check returned
+early, and the next senior `enterVault` minted 1:1 into the planted supply
+(PoC: 1 CDT of cheap junior shares took 998 CDT of a 1,000 CDT deposit).
+Owner rulings 2026-10-13: every tranche or slot move, in either direction,
+waits the unstaking period; safety over liveness.
+
+- **Request (`requestTrancheUpdate`, self-keyed):** reverts `ZeroAmount` on
+  `vt == 0`, `WindowMalformed` when source == target, `InsufficientShares`
+  when `vt > userTranches[msg.sender][from]`. Files a `TrancheMove` switching
+  intent (`_fileIntent`, the same store as `requestSwitch`): `unlock =
+  now + switching_period` (>= `MIN_SWITCHING_PERIOD_S` = 7 days, the junior
+  exit's delay), `expire = unlock + switching_execution_window`. Nothing moves.
+  `requestSwitch(TrancheMove, …)` reverts `UnknownIntentKind` — the typed
+  entrypoint is the only filer.
+- **Apply (`executeSwitch`, kind `TrancheMove`):** after the usual
+  ready/expiry checks and intent deletion, reverts `NotIntentOwner` unless
+  `msg.sender == i.user` (the value moves now, so only the owner picks the
+  moment — as `exitVault` does for an exit intent). Then
+  `_applyTrancheMove`:
   ```
-  // remove side (asset gated by P-20 + onboarding via _requireWithdrawAllowed):
-  userTranches[user][a][j]       -= removeAmounts[i]
-  ts.vault_token_supply (sat-sub) -= removeAmounts[i]
-  // add side:
-  userTranches[user][a][j]       += addAmounts[i]
-  ts.vault_token_supply           += addAmounts[i]
-  // senior-side join-epoch:
-  if ¬addJunior[i] ∧ seniorJoinedAtEpoch[a][user] == 0:
-      seniorJoinedAtEpoch[a][user] := epochId[a] + 1
+  gates: _requireValidCollateralAsset + _requireWithdrawAllowed on BOTH assets
+  snapshot(from); value = _burnShares(user, from, vt)   // the exitVault price
+  if value == 0: revert ZeroAmount                        // wiped source: exit it
+  assertRateNonDecreasing(from)
+  _creditTranche(user, to, value)                          // the enterVault mint
+  emit TrancheMoved(user, from…, to…, vt, value)
   ```
-- **Cost basis reshuffle (Transmuter.sol:2870-2915, §3.3bis):** the
-  removed side prorates `costBasis` out by share weight (floor) into a
-  `movedBasis` accumulator — no realization, this is not an exit. The
-  add side redistributes `movedBasis` across the new legs proportional
-  to `addAmounts[i] / removed`; `added == removed` (net-zero) makes
-  `removed` the correct add-side denominator.
-- **Postcondition:** per-share rate preserved on every touched tranche
-  (no `total_staked` change).
+  `_burnShares` is the share-burn core extracted verbatim from `exitVault`:
+  balance check, senior snapshot materialization, `rho = (T + D)/S` pricing
+  via `ledger.onExit` (a sacrificer's tithe debt is settled pro-rata exactly
+  as on an exit — the old `SacrificeDebtOutstanding` gate is gone), the
+  supply/stake/`totalTrancheStaked` debit, `_realizeAppreciation` (realized
+  appreciation becomes points; basis restarts at `value` on the target), T-10
+  join-epoch reset. `_creditTranche` refuses a wiped target (`TrancheWiped`)
+  and a zero-share mint (`ZeroSharesMinted`), pins pre-mint refill snapshots,
+  and stamps the senior join epoch. Principal base and the LP-composition
+  tallies are net unchanged and not touched.
+- **Postcondition (I1):** every other holder's claim on every tranche is
+  unchanged up to mint/burn rounding, which only ever favours them; the mover
+  never gains. `Σ T == totalTrancheStaked` is preserved.
+- **PORT DIVERGENCE:** the Quint `RequestTrancheUpdate` (transmuter.qnt:953)
+  is the instant by-count reshuffle — the defect. Rust `new-age-cdp` has no
+  tranche move at all (a move there is `ExitVault` + `EnterVault` by value,
+  no gate). Recorded in `audit/artifacts-2026-07/03-KNOWN-BY-DESIGN.md`.
 
 #### 2.1.15 Manager subsystem — DELETED
 
@@ -1633,15 +1659,32 @@ goes through vacuously (T-9). Foundry handler observes the witness.
 
 ### 3.2 enterVault — share mint
 
-For first depositor in `(asset, j)`:
+For first depositor in `(asset, j)` (no share exists):
 ```
-ts.vault_token_supply == 0  ∨  ts.total_staked == 0   ⇒   newShares = amount
+ts.vault_token_supply == 0   ⇒   _poolOrphanStake(asset, j, ts, 0);  // R40 review F1: ownerless
+                                 newShares = amount                   // residue to undistributedFees
 ```
 
-Otherwise (proportional mint, rounds down):
+Otherwise (proportional mint at rho = (T + D)/S, rounds down):
 ```
-newShares = amount × ts.vault_token_supply / ts.total_staked
+newShares = amount × ts.vault_token_supply / (ts.total_staked + D)
 ```
+
+**R40 (2026-10-13) — no mint without a price.** The legacy first branch also
+fired on `ts.total_staked == 0` with shares outstanding (a WIPED tranche) and
+minted 1:1, so the worthless shares took part of the new stake ("zombie
+shares": a full senior wipe let old holders claim half of the next deposit;
+planted shares took 998 of 1,000). Now `S > 0 ∧ (T + D)·1e9 < S` reverts
+`TrancheWiped` — T + D == 0 and dust prices below 1e-9 per share alike (a
+dust price explodes `amount × S / den` until exits overflow on `vt × T`).
+The tranche reopens when EVERY holder exits (S → 0, exits pay 0), or when
+revenue lifts the price — only where revenue can reach it: not an explicit
+senior tranche the global senior is exposed to (the s:E split sends it all to
+G while s == 0), not the global senior itself (E == 0 while G == 0), and the
+vaults never exit zero-value shares on their own (R40 review F2; a reset path
+is an open owner decision). A non-zero amount that would mint 0 shares reverts
+`ZeroSharesMinted` (it would otherwise vanish into T — the inflation shape).
+Populated-tranche math (T > 0 above the floor, S > 0) is unchanged.
 
 ### 3.3 exitVault — share burn (rounds down)
 
@@ -1674,8 +1717,9 @@ tracks each user's CDT-equivalent principal per tranche, in the same
 units as `TrancheState.total_staked`:
 - **Credited** on `enterVault` (§2.1.7, full `trancheAmounts[i]`).
 - **Moved** (not credited or realized) on `transferDepositOwnership`
-  (§2.1.13) and `requestTrancheUpdate` (§2.1.14), proportional to shares
-  moved, floored.
+  (§2.1.13), proportional to shares moved, floored. A tranche move
+  (§2.1.14, R40) is exit + enter by value: the source leg prorates out and
+  realizes like an exit; the target leg credits the moved value.
 - **Prorated out and realized** on every share-BURNING exit path:
   `exitVault` (§2.1.8), `drawForLiquidation` (`Transmuter.sol:2328`, the
   involuntary liquidation-walk draw — §9's `ITransmuterDrawTracker`
@@ -1777,7 +1821,7 @@ bit-identical legacy behavior):**
 |---|---|
 | `onYield(a, j, R, S)` | `addRevenue`, `distributeSwapFees` (before the T bump) |
 | `onLoss(a, j, L, T_before)` | `absorbFromJunior`, `absorbFromSenior`, `assignBadDebt` (both tranches) |
-| `onTouch` + `onVtSet` | `enterVault` (touch → mint at T+D → mirror sync), `requestTrancheUpdate` (touch + debt gate → mirror sync) |
+| `onTouch` + `onVtSet` | `enterVault` and the tranche move's target leg (`_creditTranche`: touch → mint at T+D → mirror sync) |
 | `onExit(user, a, j, vt, T, S)` | `exitVault` — returns the rho-quoted payment net of the debt debit |
 | `onDrawShares(user, a, j, cdt, T, S)` | `drawForLiquidation` (net-claim clamp), `repayUserDebt` (revert on shortfall) |
 | `onTransfer(from, to, a, j, vt)` | `transferDepositOwnership` — debt moves pro-rata with shares |
@@ -2502,7 +2546,7 @@ Every `REMEDIATION (X)` marker in source, mapped to audit finding + fix mechanis
 | `P-17`             | epoch cursors                                              | `lastClaimedEpoch`, `lastMaterializedEpoch` per (user, asset).                        |
 | `P-19` / `B-2`     | `transmute` STEP 4 (`:L1201`)                              | `cdtAvail = cdtBal − (seniorRefillEscrow + totalTrancheStaked)`.                      |
 | `P-20`             | `_requireValidCollateralAsset` (`:L2065`)                  | Reject ghost-asset entry on `enterVault`, `addRevenue`, etc.                          |
-| `T-1`              | `requestTrancheUpdate` (`:L1599`)                          | Mutate BOTH user share map and tranche supply by same delta.                          |
+| `T-1`              | `requestTrancheUpdate` (`:L1599`)                          | Mutate BOTH user share map and tranche supply by same delta. SUPERSEDED by R40 (2026-10-13): moves are by value, delayed. |
 | `T-2`              | `claimRefill` cursor (`:L702`)                             | `MAX_EPOCHS_PER_CALL = 64` gas bound.                                                 |
 | `T-3`              | `_materializeSeniorSnapshots` (`:L806`)                   | Lazy snapshot before any senior-share reduction.                                       |
 | `T-4` / `P-2`      | `intentBudget` (`:L242`)                                   | Quint `tranche_entry_covered` predicate on-chain.                                     |

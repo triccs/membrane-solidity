@@ -448,6 +448,12 @@ contract TransmuterGlobalSeniorTest is Test {
         _enter(CAROL, ETH, false, 100e18);
         vm.prank(CDP);
         tr.absorbFromSenior(ETH, 300e18); // hole 100, snapshotShares 200
+        // R40: the wiped tranche (T == 0, S == 200e18) refuses mints. Reopen it
+        // with the smallest revenue that lifts the price to the 1e-9 floor
+        // (2e11 wei). ALICE keeps her pre-haircut shares, so her top-up still
+        // exercises the snapshot-before-mint guard; it now mints at the floor
+        // price (~1e27 shares) instead of 1:1 into the zombie supply.
+        _rev(ETH, 2e11);
         _enter(ALICE, ETH, false, 1_000e18); // top-up before claiming
         vm.prank(REVDIST);
         tr.refillLargestFirst(100e18);

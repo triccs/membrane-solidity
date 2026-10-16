@@ -186,6 +186,45 @@ contract TransmuterTest is Test {
         return tr.userTranches(user, asset, true);
     }
 
+    /// @dev R40: a fully wiped senior tranche (T == 0, S > 0) refuses every
+    ///      mint until it is reset. The wiped holder exits their zero-value
+    ///      shares here (refill snapshots materialize on the way out, so their
+    ///      haircut claim survives). Before the fix these tests deposited into
+    ///      the wiped tranche and the old shares silently took part of it.
+    function _exitWipedSenior(address user, bytes32 asset) internal {
+        uint256 vt = tr.userTranches(user, asset, false);
+        if (vt == 0) return;
+        bytes32[] memory a = new bytes32[](1);
+        bool[] memory j = new bool[](1);
+        uint256[] memory v = new uint256[](1);
+        a[0] = asset;
+        v[0] = vt;
+        vm.prank(user);
+        tr.exitVault(user, user, a, j, v, Transmuter.WithdrawAs.CDT);
+    }
+
+    /// @dev R40: reopen a wiped tranche with the smallest revenue that lifts
+    ///      its price to the 1e-9 floor (the old holders get only that).
+    function _reopenWiped(bytes32 asset, bool junior) internal {
+        (uint256 s, uint256 t) = tr.trancheStates(asset, junior);
+        uint256 need = (s + 1e9 - 1) / 1e9;
+        if (need <= t) return;
+        vm.startPrank(REVDIST);
+        cdt.approve(address(tr), need - t);
+        tr.addRevenue(asset, junior, need - t);
+        vm.stopPrank();
+    }
+
+    /// @dev R40: a tranche move is a `TrancheMove` intent — request, wait
+    ///      `switching_period`, then the owner executes it (by value).
+    function _move(address user, bytes32 fa, bool fj, bytes32 ta, bool tj, uint256 vt) internal {
+        vm.prank(user);
+        uint256 id = tr.requestTrancheUpdate(fa, fj, ta, tj, vt);
+        vm.warp(vm.getBlockTimestamp() + 14 days + 1);
+        vm.prank(user);
+        tr.executeSwitch(id);
+    }
+
     // -----------------------------------------------------------------
     // EnterVault
     // -----------------------------------------------------------------
@@ -326,6 +365,8 @@ contract TransmuterTest is Test {
         vm.stopPrank();
         assertEq(tr.seniorRefillEscrow(), 100e18, "escrow funded");
 
+        _exitWipedSenior(ALICE, ASSET); // R40: reset the wiped tranche first
+
         // CAROL seniors AFTER the refill, funded MOSTLY in paired so her
         // proportional CDT payout is drawn against the escrow-inflated CDT side.
         _enterMixed(CAROL, 5e18, 95e18); // stake value 100
@@ -456,7 +497,9 @@ contract TransmuterTest is Test {
         assertEq(tr.epochId(ASSET), 1);
         assertEq(tr.outstandingClaim(1, ASSET), 150e18);
 
-        // Top up senior, then trigger another haircut.
+        // Top up senior (R40: after the wiped holder leaves), then trigger
+        // another haircut.
+        _exitWipedSenior(ALICE, ASSET);
         _enter(BOB, ASSET, false, 50e18);
         vm.prank(CDP);
         tr.absorbFromSenior(ASSET, 200e18); // 50 absorbed, residual 150 -> epoch 2
@@ -488,6 +531,7 @@ contract TransmuterTest is Test {
         vm.prank(CDP);
         tr.absorbFromSenior(ASSET, 250e18); // epoch 1, residual 150
 
+        _exitWipedSenior(ALICE, ASSET); // R40: reset the wiped tranche first
         _enter(BOB, ASSET, false, 50e18);
         vm.prank(CDP);
         tr.absorbFromSenior(ASSET, 100e18); // 50 absorbed, residual 50 -> epoch 2
@@ -561,7 +605,9 @@ contract TransmuterTest is Test {
         // Trigger haircut at epoch 1.
         vm.prank(CDP);
         tr.absorbFromSenior(ASSET, 200e18);
-        // Alice's senior tranche is fully drained; CAROL joins after.
+        // Alice's senior tranche is fully drained; CAROL joins after. R40: the
+        // wiped tranche refuses mints until Alice's worthless shares leave.
+        _exitWipedSenior(ALICE, ASSET);
         _enter(CAROL, ASSET, false, 100e18);
         // CAROL's seniorJoinedAtEpoch should be 2 — i.e., AFTER epoch 1.
         assertEq(tr.seniorJoinedAtEpoch(ASSET, CAROL), 2);
@@ -620,88 +666,74 @@ contract TransmuterTest is Test {
     }
 
     // -----------------------------------------------------------------
-    // requestTrancheUpdate — net-zero + onboarding gate
+    // requestTrancheUpdate — R40: a delayed move, by value
     // -----------------------------------------------------------------
 
-    function test_requestTrancheUpdate_netZeroOk() public {
+    function test_requestTrancheUpdate_movesByValueAfterWait() public {
         _enter(ALICE, ASSET, false, 100e18);
-
-        bytes32[] memory addA = new bytes32[](1);
-        bool[] memory addJ = new bool[](1);
-        uint256[] memory addV = new uint256[](1);
-        addA[0] = ASSET;
-        addJ[0] = true; // move to junior
-        addV[0] = 50e18;
-
-        bytes32[] memory remA = new bytes32[](1);
-        bool[] memory remJ = new bool[](1);
-        uint256[] memory remV = new uint256[](1);
-        remA[0] = ASSET;
-        remJ[0] = false;
-        remV[0] = 50e18;
-
-        vm.prank(ALICE);
-        tr.requestTrancheUpdate(ALICE, addA, addJ, addV, remA, remJ, remV);
+        _move(ALICE, ASSET, false, ASSET, true, 50e18);
+        assertEq(_seniorShares(ALICE, ASSET), 50e18);
+        assertEq(_juniorShares(ALICE, ASSET), 50e18); // empty junior mints 1:1
+        (uint256 sS, uint256 sT) = tr.trancheStates(ASSET, false);
+        (uint256 jS, uint256 jT) = tr.trancheStates(ASSET, true);
+        assertEq(sS, 50e18);
+        assertEq(sT, 50e18, "stake left senior with the shares");
+        assertEq(jS, 50e18);
+        assertEq(jT, 50e18, "stake arrived in junior");
+        assertEq(tr.totalTrancheStaked(), 100e18, "net zero");
     }
 
     function test_requestTrancheUpdate_revertsOnboarding() public {
         _enter(ALICE, ASSET, false, 100e18);
+        // AUTONOMOUS_COLLATERAL §2: the request itself reverts in the window.
         collateral.setOnboarding(ASSET, true);
-
-        bytes32[] memory addA = new bytes32[](1);
-        bool[] memory addJ = new bool[](1);
-        uint256[] memory addV = new uint256[](1);
-        addA[0] = ASSET;
-        addJ[0] = true;
-        addV[0] = 50e18;
-
-        bytes32[] memory remA = new bytes32[](1);
-        bool[] memory remJ = new bool[](1);
-        uint256[] memory remV = new uint256[](1);
-        remA[0] = ASSET;
-        remJ[0] = false;
-        remV[0] = 50e18;
-
         vm.prank(ALICE);
         vm.expectRevert();
-        tr.requestTrancheUpdate(ALICE, addA, addJ, addV, remA, remJ, remV);
+        tr.requestTrancheUpdate(ASSET, false, ASSET, true, 50e18);
+        // A move filed before the window cannot apply inside it.
+        collateral.setOnboarding(ASSET, false);
+        vm.prank(ALICE);
+        uint256 id = tr.requestTrancheUpdate(ASSET, false, ASSET, true, 50e18);
+        collateral.setOnboarding(ASSET, true);
+        vm.warp(vm.getBlockTimestamp() + 14 days + 1);
+        vm.prank(ALICE);
+        vm.expectRevert();
+        tr.executeSwitch(id);
     }
 
-    /// @notice Post-refactor, `requestTrancheUpdate` is user-only: a caller
-    ///         that is not the target `user` reverts `NotIntentOwner`.
-    function test_requestTrancheUpdate_revertsNotOwner() public {
+    /// @notice Only the intent owner applies a move (the value moves at
+    ///         execution, so only the owner picks the moment).
+    function test_requestTrancheUpdate_executeRevertsNotOwner() public {
         _enter(ALICE, ASSET, false, 100e18);
-        bytes32[] memory addA = new bytes32[](1);
-        bool[] memory addJ = new bool[](1);
-        uint256[] memory addV = new uint256[](1);
-        bytes32[] memory remA = new bytes32[](1);
-        bool[] memory remJ = new bool[](1);
-        uint256[] memory remV = new uint256[](1);
+        vm.prank(ALICE);
+        uint256 id = tr.requestTrancheUpdate(ASSET, false, ASSET, true, 50e18);
+        vm.warp(vm.getBlockTimestamp() + 14 days + 1);
         vm.prank(BOB);
         vm.expectRevert(Transmuter.NotIntentOwner.selector);
-        tr.requestTrancheUpdate(ALICE, addA, addJ, addV, remA, remJ, remV);
+        tr.executeSwitch(id);
     }
 
-    function test_requestTrancheUpdate_revertsNetZero() public {
+    function test_requestTrancheUpdate_revertsSameTranche() public {
         _enter(ALICE, ASSET, false, 100e18);
-
-        bytes32[] memory addA = new bytes32[](1);
-        bool[] memory addJ = new bool[](1);
-        uint256[] memory addV = new uint256[](1);
-        addA[0] = ASSET;
-        addJ[0] = true;
-        addV[0] = 50e18;
-
-        bytes32[] memory remA = new bytes32[](1);
-        bool[] memory remJ = new bool[](1);
-        uint256[] memory remV = new uint256[](1);
-        remA[0] = ASSET;
-        remJ[0] = false;
-        remV[0] = 30e18; // mismatch
-
         vm.prank(ALICE);
-        vm.expectRevert();
-        tr.requestTrancheUpdate(ALICE, addA, addJ, addV, remA, remJ, remV);
+        vm.expectRevert(Transmuter.WindowMalformed.selector);
+        tr.requestTrancheUpdate(ASSET, false, ASSET, false, 50e18);
+    }
+
+    function test_requestTrancheUpdate_revertsZero() public {
+        vm.prank(ALICE);
+        vm.expectRevert(Transmuter.ZeroAmount.selector);
+        tr.requestTrancheUpdate(ASSET, false, ASSET, true, 0);
+    }
+
+    /// @notice A raw `TrancheMove` payload through `requestSwitch` is refused:
+    ///         the typed `requestTrancheUpdate` is the only way to file a move.
+    function test_requestSwitch_refusesRawTrancheMove() public {
+        vm.prank(ALICE);
+        vm.expectRevert(Transmuter.UnknownIntentKind.selector);
+        tr.requestSwitch(
+            Transmuter.IntentKind.TrancheMove, abi.encode(ASSET, false, ASSET, true, uint256(1))
+        );
     }
 
     // -----------------------------------------------------------------
@@ -1002,30 +1034,16 @@ contract TransmuterTest is Test {
         tr.exitVault(ALICE, ALICE, a, j, v, Transmuter.WithdrawAs.PROPORTIONAL);
     }
 
-    /// @notice T-1 fix: a net-zero senior→junior reshuffle moves the
+    /// @notice A full senior→junior move (R40: by value) moves the
     ///         USER's share balance too. The senior tranche correctly
     ///         drains supply because the user's senior balance was 100 and
     ///         is now 0; per-tranche supply matches the user balance.
     function test_exitVault_supplyZeroPath() public {
         _enter(ALICE, ASSET, false, 100e18);
 
-        // ALICE removes 100 senior + adds 100 junior → senior supply = 0,
-        // ALICE senior bal = 0, junior bal = 100.
-        bytes32[] memory addA = new bytes32[](1);
-        bool[] memory addJ = new bool[](1);
-        uint256[] memory addV = new uint256[](1);
-        addA[0] = ASSET;
-        addJ[0] = true;
-        addV[0] = 100e18;
-
-        bytes32[] memory remA = new bytes32[](1);
-        bool[] memory remJ = new bool[](1);
-        uint256[] memory remV = new uint256[](1);
-        remA[0] = ASSET;
-        remJ[0] = false;
-        remV[0] = 100e18;
-        vm.prank(ALICE);
-        tr.requestTrancheUpdate(ALICE, addA, addJ, addV, remA, remJ, remV);
+        // ALICE moves 100 senior -> junior (R40: delayed, by value) →
+        // senior supply = 0, ALICE senior bal = 0, junior bal = 100.
+        _move(ALICE, ASSET, false, ASSET, true, 100e18);
 
         (uint256 vts,) = tr.trancheStates(ASSET, false);
         assertEq(vts, 0);
@@ -1053,105 +1071,47 @@ contract TransmuterTest is Test {
 
         // BOB deposits 100 senior so the tranche has shared backing.
         _enter(BOB, ASSET, false, 100e18);
-        // BOB runs a partial net-zero (50 senior → 50 junior) on his own
-        // position so the senior supply drops to 150 while staked stays at
-        // 200 → rate up to 1.33. Supply stays > ACQ's exit amount of 100 so
-        // the exit doesn't underflow.
-        bytes32[] memory addA = new bytes32[](1);
-        bool[] memory addJ = new bool[](1);
-        uint256[] memory addV = new uint256[](1);
-        addA[0] = ASSET;
-        addJ[0] = true;
-        addV[0] = 50e18;
+        // Revenue raises the senior rate to 1.33 (stake 266.6 on 200
+        // shares). Before the R40 fix this test inflated the rate with a
+        // by-count tranche move that left its stake behind — the R40 defect
+        // itself. A move is value-neutral now, so revenue does it.
+        vm.startPrank(REVDIST);
+        cdt.approve(address(tr), 66_666666666666666667);
+        tr.addRevenue(ASSET, false, 66_666666666666666667);
+        vm.stopPrank();
 
-        bytes32[] memory remA = new bytes32[](1);
-        bool[] memory remJ = new bool[](1);
-        uint256[] memory remV = new uint256[](1);
-        remA[0] = ASSET;
-        remJ[0] = false;
-        remV[0] = 50e18;
-        vm.prank(BOB);
-        tr.requestTrancheUpdate(BOB, addA, addJ, addV, remA, remJ, remV);
-
-        // ACQ exits its 100 shares: stake = 100 * 200 / 150 = 133 > 100
+        // ACQ exits its 100 shares: stake = 100 * 266.6 / 200 = 133 > 100
         // (acquisitionDepositTotalValue) → branch L728-true → reset to 0.
         vm.prank(ACQ);
         tr.exitVault(ACQ, ACQ, a, j, v, Transmuter.WithdrawAs.PROPORTIONAL);
         assertEq(tr.acquisitionDepositTotal(), 0);
     }
 
-    /// @notice Hits requestTrancheUpdate L762 — addAssets/addJunior length
-    ///         mismatch.
-    function test_requestTrancheUpdate_revertsAddLengthMismatch() public {
-        bytes32[] memory addA = new bytes32[](2);
-        bool[] memory addJ = new bool[](1);
-        uint256[] memory addV = new uint256[](2);
-        addA[0] = ASSET;
-        addA[1] = ASSET2;
-        addJ[0] = true;
-        addV[0] = 1;
-        addV[1] = 1;
-
-        bytes32[] memory remA = new bytes32[](0);
-        bool[] memory remJ = new bool[](0);
-        uint256[] memory remV = new uint256[](0);
-
-        vm.prank(ALICE);
-        vm.expectRevert(Transmuter.WindowMalformed.selector);
-        tr.requestTrancheUpdate(ALICE, addA, addJ, addV, remA, remJ, remV);
-    }
-
-    /// @notice Hits requestTrancheUpdate L763 — removeAssets/removeJunior
-    ///         length mismatch.
-    function test_requestTrancheUpdate_revertsRemoveLengthMismatch() public {
-        bytes32[] memory addA = new bytes32[](0);
-        bool[] memory addJ = new bool[](0);
-        uint256[] memory addV = new uint256[](0);
-
-        bytes32[] memory remA = new bytes32[](2);
-        bool[] memory remJ = new bool[](1);
-        uint256[] memory remV = new uint256[](2);
-        remA[0] = ASSET;
-        remA[1] = ASSET2;
-        remJ[0] = false;
-        remV[0] = 1;
-        remV[1] = 1;
-
-        vm.prank(ALICE);
-        vm.expectRevert(Transmuter.WindowMalformed.selector);
-        tr.requestTrancheUpdate(ALICE, addA, addJ, addV, remA, remJ, remV);
-    }
-
-    /// @notice Hits requestTrancheUpdate L785 — supply-underflow saturation.
-    ///         Removing more than the tranche's vault_token_supply clamps
-    ///         supply to 0 instead of underflowing.
+    /// @notice A move larger than the caller's balance is refused at request
+    ///         AND re-checked at execution (the balance can shrink meanwhile).
     function test_requestTrancheUpdate_revertsInsufficientUserShares() public {
-        // T-1 fix: removing more than the user's per-tranche balance reverts
-        // with InsufficientShares (the prior saturating-supply behaviour
-        // allowed silent supply manipulation against other holders).
         _enter(ALICE, ASSET, false, 50e18);
-
-        bytes32[] memory addA = new bytes32[](1);
-        bool[] memory addJ = new bool[](1);
-        uint256[] memory addV = new uint256[](1);
-        addA[0] = ASSET;
-        addJ[0] = true;
-        addV[0] = 80e18;
-
-        bytes32[] memory remA = new bytes32[](1);
-        bool[] memory remJ = new bool[](1);
-        uint256[] memory remV = new uint256[](1);
-        remA[0] = ASSET;
-        remJ[0] = false;
-        remV[0] = 80e18;
+        vm.prank(ALICE);
+        vm.expectRevert(abi.encodeWithSelector(Transmuter.InsufficientShares.selector, 80e18, 50e18));
+        tr.requestTrancheUpdate(ASSET, false, ASSET, true, 80e18);
 
         vm.prank(ALICE);
-        vm.expectRevert(); // InsufficientShares(80e18, 50e18)
-        tr.requestTrancheUpdate(ALICE, addA, addJ, addV, remA, remJ, remV);
+        uint256 id = tr.requestTrancheUpdate(ASSET, false, ASSET, true, 50e18);
+        bytes32[] memory a = new bytes32[](1);
+        bool[] memory j = new bool[](1);
+        uint256[] memory v = new uint256[](1);
+        a[0] = ASSET;
+        v[0] = 30e18;
+        vm.prank(ALICE);
+        tr.exitVault(ALICE, ALICE, a, j, v, Transmuter.WithdrawAs.CDT); // senior: instant
+        vm.warp(vm.getBlockTimestamp() + 14 days + 1);
+        vm.prank(ALICE);
+        vm.expectRevert(abi.encodeWithSelector(Transmuter.InsufficientShares.selector, 50e18, 20e18));
+        tr.executeSwitch(id);
 
-        // Original supply preserved (no partial state).
+        // No partial state.
         (uint256 vtsSenior,) = tr.trancheStates(ASSET, false);
-        assertEq(vtsSenior, 50e18);
+        assertEq(vtsSenior, 20e18);
     }
 
     /// @notice Hits executeSwitch L924 — IntentNotFound when intent never
@@ -1286,36 +1246,21 @@ contract TransmuterTest is Test {
         new Transmuter(OWNER, GOV, cfg, IERC20(address(cdt)), IERC20(address(paired)));
     }
 
-    /// @notice Hits _assertRateNonDecreasing L1073 — postRate < preRate
-    ///         revert. Triggered through requestTrancheUpdate adding senior
-    ///         supply without backing stake.
-    function test_assertRateNonDecreasing_revertsOnDecrease() public {
-        // Bootstrap senior tranche with rate = 1.
+    /// @notice R40: a junior→senior move into a POPULATED senior tranche no
+    ///         longer dilutes it. The legacy by-count move added 50 senior
+    ///         shares with no stake (rate 100/150) and only the rate check
+    ///         stopped it; the value move keeps every rate exactly.
+    function test_trancheMove_populatedTargetKeepsRates() public {
         _enter(ALICE, ASSET, false, 100e18);
-        // Bootstrap a junior tranche so we can shuffle supply across.
         _enter(ALICE, ASSET, true, 100e18);
-
-        // Net-zero: remove 50 from junior supply, add 50 to senior supply.
-        // Senior pre-rate = 1 (100/100); post-rate = 100/150 < 1.
-        bytes32[] memory addA = new bytes32[](1);
-        bool[] memory addJ = new bool[](1);
-        uint256[] memory addV = new uint256[](1);
-        addA[0] = ASSET;
-        addJ[0] = false;
-        addV[0] = 50e18;
-
-        bytes32[] memory remA = new bytes32[](1);
-        bool[] memory remJ = new bool[](1);
-        uint256[] memory remV = new uint256[](1);
-        remA[0] = ASSET;
-        remJ[0] = true;
-        remV[0] = 50e18;
-
-        vm.prank(ALICE);
-        vm.expectRevert(
-            abi.encodeWithSelector(Transmuter.RateAssuranceFailed.selector, ASSET, false)
-        );
-        tr.requestTrancheUpdate(ALICE, addA, addJ, addV, remA, remJ, remV);
+        _enter(BOB, ASSET, false, 100e18);
+        _move(ALICE, ASSET, true, ASSET, false, 50e18);
+        (uint256 sS, uint256 sT) = tr.trancheStates(ASSET, false);
+        (uint256 jS, uint256 jT) = tr.trancheStates(ASSET, true);
+        assertEq(sT * 1e18 / sS, 1e18, "senior rate unchanged");
+        assertEq(jT * 1e18 / jS, 1e18, "junior rate unchanged");
+        assertEq(sT, 250e18);
+        assertEq(jT, 50e18);
     }
 
     /// @notice Hits _requireExitPermitted L1104 — collateral_contract == 0
@@ -1378,6 +1323,7 @@ contract TransmuterTest is Test {
         vm.prank(CDP);
         tr.absorbFromSenior(ASSET, 200e18); // epoch 1, residual 100
 
+        _exitWipedSenior(ALICE, ASSET); // R40: reset the wiped tranche first
         _enter(BOB, ASSET, false, 50e18);
         vm.prank(CDP);
         tr.absorbFromSenior(ASSET, 100e18); // epoch 2, residual 50
@@ -1392,17 +1338,20 @@ contract TransmuterTest is Test {
         assertEq(tr.outstandingClaim(2, ASSET), 0);
         assertEq(tr.oldestOpenEpoch(ASSET), 0);
 
-        // ALICE pre-haircut at epoch 1 (joined epoch 1) gets 100% of epoch 1
-        // and a pro-rata share of epoch 2.
+        // ALICE pre-haircut at epoch 1 gets 100% of epoch 1 (100). She held
+        // nothing at epoch 2, so she gets none of it — before the R40 fix her
+        // worthless shares were in epoch 2's snapshot and took 2/3 of it.
         vm.prank(ALICE);
         uint256 paidA = tr.claimRefill(ASSET);
-        // BOB joined at epoch 2 → excluded from epoch 1, pro-rata in epoch 2.
+        // BOB joined at epoch 2 → excluded from epoch 1, all of epoch 2 (50).
         vm.prank(BOB);
         uint256 paidB = tr.claimRefill(ASSET);
         // Sum equals 150 minus minimal pro-rata truncation dust (≤ a few wei).
         assertGt(paidA + paidB, 0);
         assertLe(paidA + paidB, 150e18);
         assertGt(paidA, paidB);
+        assertEq(paidA, 100e18, "ALICE: all of epoch 1, none of epoch 2");
+        assertEq(paidB, 50e18, "BOB: all of epoch 2");
     }
 
     /// @notice Refill caller passes seniorPortion < outstanding (partial).
@@ -2522,6 +2471,9 @@ contract TransmuterTest is Test {
         // post-haircut, but her seniorJoinedAtEpoch is already 1 from the
         // earlier enter and we don't reset it on partial state changes
         // — only on full exit per T-10).
+        // R40: the wiped tranche refuses mints; a floor-price donation reopens
+        // it (ALICE must keep her shares here, so she cannot exit to reset).
+        _reopenWiped(ASSET, false);
         _enter(ALICE, ASSET, false, 100e18);
         assertEq(tr.seniorJoinedAtEpoch(ASSET, ALICE), 1, "ALICE join-epoch unchanged");
 
@@ -3161,6 +3113,8 @@ contract TransmuterPhase234Tests is TransmuterTest {
         uint256 escrowBefore = tr.seniorRefillEscrow();
         assertEq(escrowBefore, 100e18, "escrow funded");
 
+        _exitWipedSenior(ALICE, ASSET); // R40: reset the wiped tranche first
+
         // CAROL enters, then the free pool is drained beneath her stake so the
         // only CDT left to reach for is the escrow.
         // NB: CAROL funds 100e18 but her REDEEMABLE stake is ~83.33e18, not
@@ -3318,6 +3272,8 @@ contract TransmuterPhase234Tests is TransmuterTest {
         uint256 escrow = _fundEscrow(100e18);
         assertEq(escrow, 100e18, "escrow funded");
 
+        _exitWipedSenior(ALICE, ASSET); // R40: reset the wiped tranche first
+
         // CAROL's position is paired-heavy: her stake is large but the CDT
         // backing it is not, so a CDT draw must reach for the escrow.
         _enterMixed(CAROL, 5e18, 95e18);
@@ -3363,6 +3319,7 @@ contract TransmuterPhase234Tests is TransmuterTest {
         // the closing `assertGe(balance, escrow)` would decay to `>= 0` —
         // green while exercising no escrow at all.
         assertEq(escrow, 20e18, "escrow actually funded");
+        _exitWipedSenior(ALICE, ASSET); // R40: reset the wiped tranche first
         _enterMixed(CAROL, 100e18, 0); // CDT-funded stake of 100
 
         vm.prank(OWNER);
@@ -3408,6 +3365,8 @@ contract TransmuterPhase234Tests is TransmuterTest {
         _enterMixed(ALICE, 10e18, 10e18);
         uint256 escrow = _fundEscrow(100e18);
         assertEq(escrow, 100e18, "escrow funded");
+
+        _exitWipedSenior(ALICE, ASSET); // R40: reset the wiped tranche first
 
         // BOB joins AFTER the haircut with a deliberately tiny position, so the
         // entitlement clamps bind hard and `drawn` lands far below `free`.
@@ -3626,6 +3585,8 @@ contract TransmuterPhase234Tests is TransmuterTest {
         _enterMixed(ALICE, 10e18, 10e18);
         uint256 escrow = _fundEscrow(100e18);
         assertEq(escrow, 100e18, "escrow funded");
+
+        _exitWipedSenior(ALICE, ASSET); // R40: reset the wiped tranche first
 
         // CAROL is paired-heavy: her stake is large but the CDT backing it is
         // not, so a CDT-denominated repay has to reach for the escrow.
@@ -4121,7 +4082,10 @@ contract TransmuterPhase234Tests is TransmuterTest {
             }
         }
         (, uint256 stEnd) = t.trancheStates(ASSET, false);
-        assertEq(paidOut + lost + stEnd, credited, "value conservation exact");
+        // R40 review F1: when every holder has exited, the next mint moves the
+        // ownerless burn dust to the swap-fee pot (fee is 0 here, so the pot
+        // holds only that dust). It stays in the pool, so it is counted.
+        assertEq(paidOut + lost + stEnd + t.undistributedFees(), credited, "value conservation exact");
         assertLe(stEnd, 64, "terminal dust bounded (pool-favoring)");
     }
 

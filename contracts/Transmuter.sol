@@ -196,8 +196,12 @@ contract Transmuter is
         JuniorToSenior, // payload: abi.encode(bytes32 asset, uint256 vt_amount)
         JuniorExit, // payload: abi.encode(bytes32 asset, uint256 vt_amount, address recipient)
         SeniorOnboardingExit, // payload: abi.encode(bytes32 asset, uint256 vt_amount, address recipient)
-        RemoveAsset // payload: abi.encode(bytes32 asset, address recipient)
-
+        RemoveAsset, // payload: abi.encode(bytes32 asset, address recipient)
+        // R40 fix (owner ruling 2026-10-13): every tranche or slot move, in
+        // either direction, is an intent that waits `switching_period`.
+        // payload: abi.encode(bytes32 fromAsset, bool fromJunior,
+        //                     bytes32 toAsset, bool toJunior, uint256 vt)
+        TrancheMove
     }
 
     /// @notice Stored switching intent. Quint:134-141.
@@ -443,6 +447,11 @@ contract Transmuter is
     ///         open-claim set can't gas-DoS a distribution. Remaining claims
     ///         heal on subsequent `distribute()`s (still monotonic).
     uint256 internal constant MAX_RECAP_CLAIMS_PER_CALL = 64;
+
+    /// @notice R40 (I2): a tranche whose share price (T + D)/S is below
+    ///         1/MIN_MINT_PRICE_INV (1e-9 CDT per share) counts as wiped and
+    ///         refuses mints. See `_creditTranche`.
+    uint256 internal constant MIN_MINT_PRICE_INV = 1e9;
 
     /// @notice Per-user accumulator of refilled CDT per asset.
     mapping(address => mapping(bytes32 => uint256)) public claimRefilled;
@@ -694,7 +703,12 @@ contract Transmuter is
     error IntentNotFound();
     error UnknownIntentKind();
     error InsufficientShares(uint256 requested, uint256 have);
-    error NetZeroViolation(uint256 added, uint256 removed);
+    /// @notice R40: S > 0 with (T + D)·1e9 < S. The shares have no price (or
+    ///         a dust one), so a mint would hand the new stake to them. See
+    ///         `_creditTranche` for when the tranche reopens.
+    error TrancheWiped(bytes32 asset, bool junior);
+    /// @notice R40: a non-zero deposit or move would mint zero shares.
+    error ZeroSharesMinted();
     error RateAssuranceFailed(bytes32 asset, bool junior);
     error InvalidSwapFunds();
     error InsufficientPairedBalance();
@@ -727,7 +741,6 @@ contract Transmuter is
     error ExceedsUsdcLpFloor(uint256 requested, uint256 available);
     error NotWired();
     error RegistryAlreadyWired();
-    error SacrificeDebtOutstanding(bytes32 asset, bool junior, uint256 debt);
     error NotListedVault(address vault);
     error RetireExceedsBudget(uint256 retiredAfter, uint256 drawn);
     error InvariantViolation_RetireGtDraw(address vault);
@@ -765,6 +778,9 @@ contract Transmuter is
         uint256 fee
     );
     event SwapFeesDistributed(uint256 distributed, uint256 remaining);
+    /// @notice R40 review F1/F1b: stake no share owns (yield into a share-less
+    ///         tranche, or a last holder's burn residue) moved to the swap-fee pot.
+    event OrphanStakePooled(bytes32 indexed asset, bool junior, uint256 amount);
     event SwapFeesRouted(address indexed revenueDistributor, uint256 amount);
     event RevenueAdded(bytes32 indexed asset, bool junior, uint256 amount);
     event JuniorAbsorbed(bytes32 indexed asset, uint256 requested, uint256 absorbed);
@@ -775,7 +791,18 @@ contract Transmuter is
     /// @notice `refillLargestFirst` hit its per-call claim cap with holes still
     ///         open; the remainder heals on the next distribution.
     event RecapClaimCapHit(uint256 openClaimsRemaining, uint256 unfilledAmount);
-    event TrancheUpdateApplied(address indexed user, uint256 added, uint256 removed);
+    /// @notice A tranche move executed: `vt` source shares were burned at the
+    ///         source rate for `value` CDT, and `value` was minted into the
+    ///         target at the target rate (R40 fix — moves are by value).
+    event TrancheMoved(
+        address indexed user,
+        bytes32 fromAsset,
+        bool fromJunior,
+        bytes32 toAsset,
+        bool toJunior,
+        uint256 vt,
+        uint256 value
+    );
     event SwitchRequested(uint256 indexed id, address indexed user, IntentKind kind, uint64 unlockTime);
     event SwitchExecuted(uint256 indexed id, address indexed user, IntentKind kind);
     event SwitchCancelled(uint256 indexed id, address indexed user);
@@ -1651,14 +1678,37 @@ contract Transmuter is
             }
         }
         uint256 newShares;
-        if (ts.vault_token_supply == 0 || ts.total_staked == 0) {
-            // First depositor: 1:1 share-stake. We branch here because
-            // any other formula would divide by zero or invent shares.
+        uint256 supply = ts.vault_token_supply;
+        if (supply == 0) {
+            // First depositor: 1:1 share-stake. No share has a claim, so any
+            // stake still booked here is ownerless — a last holder's burn
+            // rounding residue (yield into a share-less tranche is pooled at
+            // credit time, see `_creditYield`). R40 review F1: it goes to the
+            // shared swap-fee pot, never to this minter (a move must not
+            // gain, I1).
+            _poolOrphanStake(asset, junior, ts, 0);
             newShares = amount;
         } else {
-            newShares = (amount * ts.vault_token_supply)
-                / (ts.total_staked + dPending);
+            // R40 (I2): S > 0 with T + D == 0 is a WIPED tranche. Its shares
+            // have no price. The legacy 1:1 mint here ignored S and handed
+            // the new stake to the worthless shares. Revert instead (owner
+            // ruling 2026-10-13: safety over liveness). A dust price below
+            // 1e-9 counts as wiped too: minting at it explodes the share
+            // count (amount * S / den) until exits overflow on `vt * T` and
+            // the whole tranche is stuck. The tranche reopens when every
+            // holder exits (S -> 0), or when revenue lifts the price — only
+            // where revenue can reach it: NOT an explicit senior tranche the
+            // global senior is exposed to (the s:E split sends it all to G at
+            // s == 0), NOT the global senior itself (E == 0 at G == 0), and
+            // the vaults never exit zero-value shares on their own. Such a
+            // tranche stays closed to mints (owner ruling: safety over
+            // liveness; a reset path is an open owner decision).
+            uint256 den = ts.total_staked + dPending;
+            if (den * MIN_MINT_PRICE_INV < supply) revert TrancheWiped(asset, junior);
+            newShares = (amount * supply) / den;
         }
+        // R40: never take stake for zero shares (inflation / rounding to 0).
+        if (newShares == 0 && amount != 0) revert ZeroSharesMinted();
         ts.total_staked += amount;
         ts.vault_token_supply += newShares;
         totalTrancheStaked += amount;
@@ -1737,74 +1787,14 @@ contract Transmuter is
                 );
             }
 
-            uint256 userBal = userTranches[effectiveUser][trancheAssets[i]][trancheJunior[i]];
-            if (vtAmounts[i] > userBal) revert InsufficientShares(vtAmounts[i], userBal);
-
-            // For senior exits, materialize pending epoch snapshots BEFORE
-            // we reduce the user's senior share. Audit T-3 fix already
-            // applies bounded-iteration cursor inside the function.
-            if (!trancheJunior[i]) {
-                _materializeSeniorSnapshots(effectiveUser, trancheAssets[i]);
-            }
-
-            // Burn shares and pay out at rho = (T + D)/S via the tithe
-            // ledger (identity 1: the exit leaves rho invariant; a
-            // sacrificer's payment is debited their outstanding tithe).
-            // Unwired ledger => legacy gross rate, bit-identical.
-            uint256 stake;
-            bool skipAward;
-            {
-                address led = sacrificeLedger;
-                if (led != address(0)) {
-                    (uint256 pay, uint256 fl, bool wasSac) = ISacrificeLedger(led).onExit(
-                        effectiveUser,
-                        trancheAssets[i],
-                        trancheJunior[i],
-                        vtAmounts[i],
-                        ts.total_staked,
-                        ts.vault_token_supply
-                    );
-                    _flushPoints(effectiveUser, fl);
-                    stake = pay;
-                    skipAward = wasSac;
-                } else if (ts.vault_token_supply == 0) {
-                    stake = 0;
-                } else {
-                    stake = (vtAmounts[i] * ts.total_staked) / ts.vault_token_supply;
-                }
-            }
-            userTranches[effectiveUser][trancheAssets[i]][trancheJunior[i]] =
-                userBal - vtAmounts[i];
-            ts.vault_token_supply -= vtAmounts[i];
-            ts.total_staked -= stake;
-            totalTrancheStaked -= stake;
-
-            // Realize share-price appreciation as Lender-class POINTS (never
-            // funds; best-effort — cannot brick the exit). `userBal` is the
-            // pre-burn share balance used to prorate cost basis. Award is
-            // skipped for active sacrificers (their points flow through the
-            // ledger flush — wiring ruling 2026-08-23); basis bookkeeping
-            // always runs.
-            _realizeAppreciation(
-                effectiveUser,
-                trancheAssets[i],
-                trancheJunior[i],
-                vtAmounts[i],
-                userBal,
-                stake,
-                skipAward
-            );
+            // Burn at the exit price (shared with the R40 tranche move).
+            uint256 stake =
+                _burnShares(effectiveUser, trancheAssets[i], trancheJunior[i], vtAmounts[i]);
 
             // CDT-side and paired-side LP reduction (proportional to stake redeemed).
             // Uses contract-wide ratio: cdtReduction = stake * cdtSideTotal / prevTotal.
             // (totalTrancheStaked already decremented by stake above, so prevTotal = +stake.)
             if (!isAcquisition) _shrinkSideTotals(stake);
-
-            // Audit T-10: reset `seniorJoinedAtEpoch` on full senior exit
-            // so re-entry post-haircut gets a fresh post-haircut join-epoch.
-            if (!trancheJunior[i] && userTranches[effectiveUser][trancheAssets[i]][false] == 0) {
-                delete seniorJoinedAtEpoch[trancheAssets[i]][effectiveUser];
-            }
 
             // Audit T-13: decrement userPrincipalBase on exit to keep it in
             // sync with the user's active stake. We cap at the current
@@ -1911,6 +1901,64 @@ contract Transmuter is
             _assertRateNonDecreasing(trancheAssets[i], trancheJunior[i]);
         }
         // [/STEP 4]
+    }
+
+    /// @notice Burn `vt` of `user`'s `(asset, junior)` shares at the EXIT
+    ///         price and return the stake they were worth. Debits supply,
+    ///         stake and `totalTrancheStaked`; prorates cost basis out (and
+    ///         awards realized appreciation as points); resets the senior
+    ///         join-epoch on a full senior exit (T-10). The caller snapshots
+    ///         and asserts the rate, and moves the CDT (or re-mints it).
+    /// @dev    Extracted verbatim from `exitVault` so the R40 tranche move
+    ///         prices its source leg exactly like an exit. The price is
+    ///         rho = (T + D)/S via the tithe ledger (identity 1: the burn
+    ///         leaves rho invariant; a sacrificer's payment is debited their
+    ///         outstanding tithe). Unwired ledger => vt*T/S, bit-identical.
+    function _burnShares(address user, bytes32 asset, bool junior, uint256 vt)
+        internal
+        returns (uint256 stake)
+    {
+        TrancheState storage ts = trancheStates[asset][junior];
+        uint256 userBal = userTranches[user][asset][junior];
+        if (vt > userBal) revert InsufficientShares(vt, userBal);
+
+        // For senior exits, materialize pending epoch snapshots BEFORE
+        // we reduce the user's senior share. Audit T-3 fix already
+        // applies bounded-iteration cursor inside the function.
+        if (!junior) _materializeSeniorSnapshots(user, asset);
+
+        bool skipAward;
+        {
+            address led = sacrificeLedger;
+            if (led != address(0)) {
+                (uint256 pay, uint256 fl, bool wasSac) = ISacrificeLedger(led).onExit(
+                    user, asset, junior, vt, ts.total_staked, ts.vault_token_supply
+                );
+                _flushPoints(user, fl);
+                stake = pay;
+                skipAward = wasSac;
+            } else if (ts.vault_token_supply != 0) {
+                stake = (vt * ts.total_staked) / ts.vault_token_supply;
+            }
+        }
+        userTranches[user][asset][junior] = userBal - vt;
+        ts.vault_token_supply -= vt;
+        ts.total_staked -= stake;
+        totalTrancheStaked -= stake;
+
+        // Realize share-price appreciation as Lender-class POINTS (never
+        // funds; best-effort — cannot brick the exit). `userBal` is the
+        // pre-burn share balance used to prorate cost basis. Award is
+        // skipped for active sacrificers (their points flow through the
+        // ledger flush — wiring ruling 2026-08-23); basis bookkeeping
+        // always runs.
+        _realizeAppreciation(user, asset, junior, vt, userBal, stake, skipAward);
+
+        // Audit T-10: reset `seniorJoinedAtEpoch` on full senior exit
+        // so re-entry post-haircut gets a fresh post-haircut join-epoch.
+        if (!junior && userTranches[user][asset][false] == 0) {
+            delete seniorJoinedAtEpoch[asset][user];
+        }
     }
 
     // =================================================================
@@ -2275,21 +2323,6 @@ contract Transmuter is
         address pts = points;
         if (pts.code.length == 0) return;
         try IPointsAwardable(pts).awardLenderRevenue(user, amount) {} catch {}
-    }
-
-    /// @dev Tithe-ledger touch for `requestTrancheUpdate`. On the REMOVE
-    ///      side an outstanding tithe debt reverts (spec section 8 --
-    ///      debt can neither cross tranche ledgers nor stay behind on a
-    ///      shrunken position without resurrecting the negative-claim
-    ///      clamp). No-op while the ledger is unwired.
-    function _touchLedgerForUpdate(address user, bytes32 asset, bool junior, bool isRemove)
-        internal
-    {
-        address led = sacrificeLedger;
-        if (led == address(0)) return;
-        (uint256 fl, uint256 dReal,) = ISacrificeLedger(led).onTouch(user, asset, junior);
-        _flushPoints(user, fl);
-        if (isRemove && dReal > 0) revert SacrificeDebtOutstanding(asset, junior, dReal);
     }
 
     /// @notice Preview what a full exit pays `user` RIGHT NOW for this
@@ -2761,7 +2794,8 @@ contract Transmuter is
         uint256 distributed;
         for (uint256 i = 0; i < assets.length; i++) {
             TrancheState storage ts = trancheStates[assets[i]][juniors[i]];
-            if (ts.total_staked == 0) continue;
+            // R40 review F1: a share-less tranche cannot take yield.
+            if (ts.total_staked == 0 || ts.vault_token_supply == 0) continue;
 
             uint256 share;
             if (fullCoverage && i == assets.length - 1) {
@@ -2832,6 +2866,17 @@ contract Transmuter is
     function _creditYield(bytes32 asset, bool junior, uint256 amount) internal {
         if (amount == 0) return;
         TrancheState storage ts = trancheStates[asset][junior];
+        // R40 review F1/F1b/F6: yield into a tranche with no shares has no
+        // owner. Booked as stake, the first mint would take it whole; refused,
+        // the RevenueDistributor would hold it until a 1-wei holder flushes
+        // it to themselves (`flushHeld` is permissionless), and an orphan-dust
+        // tranche would block the s:E senior credit it shares. So it goes to
+        // the swap-fee pot, which `distributeSwapFees` spreads over the
+        // tranches that have holders, together with any orphan stake.
+        if (ts.vault_token_supply == 0) {
+            _poolOrphanStake(asset, junior, ts, amount);
+            return;
+        }
         _snapshotRateAssurance(asset, junior, ts);
         // Tithe-ledger yield hook BEFORE the stake bump (dY = R/S uses the
         // unchanged supply; T is read by the ledger only at touches).
@@ -2842,6 +2887,21 @@ contract Transmuter is
         totalTrancheStaked += amount;
         emit RevenueAdded(asset, junior, amount);
         _assertRateNonDecreasing(asset, junior);
+    }
+
+    /// @dev R40 review F1/F1b: move `extra` (CDT already in the pool) plus any
+    ///      stake still booked on a share-less tranche to `undistributedFees`.
+    ///      Side tallies are untouched: the CDT stays in the pool, as for yield.
+    function _poolOrphanStake(bytes32 asset, bool junior, TrancheState storage ts, uint256 extra) internal {
+        uint256 orphan = ts.total_staked;
+        if (orphan != 0) {
+            ts.total_staked = 0;
+            totalTrancheStaked -= orphan;
+        }
+        uint256 pooled = orphan + extra;
+        if (pooled == 0) return;
+        undistributedFees += pooled;
+        emit OrphanStakePooled(asset, junior, pooled);
     }
 
     // =================================================================
@@ -3193,167 +3253,86 @@ contract Transmuter is
     }
 
     // =================================================================
-    // RequestTrancheUpdate — Quint:958-1020, audit T-1 fix
+    // RequestTrancheUpdate — R40 fix: an intent-gated move BY VALUE
     // =================================================================
 
-    /// @notice Net-zero share reshuffle for the caller's own position. Per §6
-    ///         (RULED 2026-08-23) the manager-delegate path is DELETED — only
-    ///         the user themselves may reshuffle (`msg.sender == user`);
-    ///         wrapper vaults act AS the depositor so they need no delegate role.
-    /// @dev    AUDIT T-1 FIX: the function now updates BOTH the per-user
-    ///         share map (`userTranches`) AND the per-tranche supply
-    ///         (`trancheStates.vault_token_supply`) by the SAME deltas so
-    ///         the per-share rate is preserved. The legacy implementation
-    ///         mutated only the per-tranche supply, allowing rate
-    ///         manipulation against other holders. The function still
-    ///         enforces net-zero on the SUM (added == removed) so the
-    ///         user's total share count is preserved.
+    /// @notice File a move of `vt` of the caller's `(fromAsset, fromJunior)`
+    ///         shares into `(toAsset, toJunior)`. The move is a
+    ///         `TrancheMove` switching intent: it waits `switching_period`
+    ///         (>= MIN_SWITCHING_PERIOD_S, the same delay as a junior exit)
+    ///         and only the caller can apply it, with `executeSwitch`, inside
+    ///         the execution window. Returns the intent id.
+    /// @dev    R40 FIX (board 2026-10-12; owner rulings 2026-10-13: every
+    ///         tranche or slot move waits the unstaking period, in either
+    ///         direction; safety over liveness). The legacy function moved
+    ///         shares BY COUNT with no stake and no gate. Into an empty or
+    ///         wiped senior tranche the rate check returned early, and the
+    ///         next senior deposit minted 1:1 into the planted supply (PoC:
+    ///         1 CDT took 998 CDT of a 1,000 CDT deposit). The move now
+    ///         applies at execution as exit + enter BY VALUE (`_applyTrancheMove`),
+    ///         so `total_staked` moves with the shares and no other holder's
+    ///         claim changes. One leg per intent; file several for a split.
+    ///
+    ///         PORT DIVERGENCE (recorded in 03-KNOWN-BY-DESIGN.md): the Quint
+    ///         `RequestTrancheUpdate` (transmuter.qnt:953) is an instant,
+    ///         by-count, multi-leg reshuffle. That spec action IS the R40
+    ///         defect. Rust `new-age-cdp` has no tranche move at all; there a
+    ///         move is ExitVault + EnterVault by value, which this mirrors.
     function requestTrancheUpdate(
-        address user,
-        bytes32[] calldata addAssets,
-        bool[] calldata addJunior,
-        uint256[] calldata addAmounts,
-        bytes32[] calldata removeAssets,
-        bool[] calldata removeJunior,
-        uint256[] calldata removeAmounts
-    ) external nonReentrant {
-        // [STEP 1: caller-auth — user acts on their own position only.]
-        if (msg.sender != user) revert NotIntentOwner();
-        if (addAssets.length != addJunior.length || addAssets.length != addAmounts.length) {
-            revert WindowMalformed();
-        }
-        if (removeAssets.length != removeJunior.length || removeAssets.length != removeAmounts.length) {
-            revert WindowMalformed();
-        }
-        // [/STEP 1]
+        bytes32 fromAsset,
+        bool fromJunior,
+        bytes32 toAsset,
+        bool toJunior,
+        uint256 vt
+    ) external nonReentrant returns (uint256 id) {
+        if (vt == 0) revert ZeroAmount();
+        if (fromAsset == toAsset && fromJunior == toJunior) revert WindowMalformed();
+        // P-20 + onboarding lock at request (AUTONOMOUS_COLLATERAL §2:
+        // `requestTrancheUpdate(a, *)` reverts in the window); re-run at apply.
+        _moveGates(fromAsset, toAsset);
+        // Hygiene (R25 shape): file only against shares the caller holds now.
+        // `executeSwitch` re-checks the balance when the move applies.
+        uint256 bal = userTranches[msg.sender][fromAsset][fromJunior];
+        if (vt > bal) revert InsufficientShares(vt, bal);
+        id = _fileIntent(
+            IntentKind.TrancheMove, abi.encode(fromAsset, fromJunior, toAsset, toJunior, vt)
+        );
+    }
 
-        // [STEP 2: onboarding-gate + pre-rate snapshots on touched tranches.]
-        // REMEDIATION (P-20): every (asset) participating in the reshuffle
-        // must be a registered collateral. Rust ref:
-        // contracts/transmuter/src/contract.rs:1652-1673.
-        for (uint256 i = 0; i < addAssets.length; i++) {
-            _requireValidCollateralAsset(addAssets[i]);
-            _requireWithdrawAllowed(addAssets[i]);
-            TrancheState storage ts = trancheStates[addAssets[i]][addJunior[i]];
-            _snapshotRateAssurance(addAssets[i], addJunior[i], ts);
-            // Tithe-ledger touch on every touched tranche (materialize +
-            // points flush). No burns exist, so balances are stable.
-            _touchLedgerForUpdate(user, addAssets[i], addJunior[i], false);
-        }
-        for (uint256 i = 0; i < removeAssets.length; i++) {
-            _requireValidCollateralAsset(removeAssets[i]);
-            _requireWithdrawAllowed(removeAssets[i]);
-            TrancheState storage ts = trancheStates[removeAssets[i]][removeJunior[i]];
-            _snapshotRateAssurance(removeAssets[i], removeJunior[i], ts);
-            // REMOVE side: outstanding tithe debt cannot cross tranche
-            // ledgers (each tranche has its own Y/pi) and cannot be left on
-            // a shrunken position (spec section 8) -- revert if d > 0; the
-            // manager routes through exit + re-enter instead (which settles
-            // the debt). Rare, manager-only path.
-            _touchLedgerForUpdate(user, removeAssets[i], removeJunior[i], true);
-        }
-        // [/STEP 2]
+    /// @dev The per-asset gates the legacy reshuffle applied to every leg: the
+    ///      P-20 registered-collateral check and the onboarding withdraw lock.
+    function _moveGates(bytes32 fa, bytes32 ta) internal view {
+        _requireValidCollateralAsset(fa);
+        _requireWithdrawAllowed(fa);
+        _requireValidCollateralAsset(ta);
+        _requireWithdrawAllowed(ta);
+    }
 
-        // [STEP 3 (T-1 FIX): debit the user's per-(asset, junior) share
-        //         balance AND the corresponding per-tranche supply by the
-        //         remove side. We branch insufficient-balance into a
-        //         user-friendly revert. Rate stays constant for each
-        //         touched tranche because we move equal supply and stake-
-        //         per-share is unchanged (we DO NOT touch total_staked).
-        //         PORT NOTE: the supply mutation is paired with the user's
-        //         share balance now — the legacy port allowed mismatch.]
-        uint256 added;
-        uint256 removed;
-        // Cost basis moved off the remove side, redistributed onto the add
-        // side below so appreciation stays conserved across the net-zero
-        // reshuffle (no realization — this is not an exit). POINTS ONLY.
-        uint256 movedBasis;
-        for (uint256 i = 0; i < removeAssets.length; i++) {
-            removed += removeAmounts[i];
-            TrancheState storage ts = trancheStates[removeAssets[i]][removeJunior[i]];
-            uint256 userBal = userTranches[user][removeAssets[i]][removeJunior[i]];
-            if (removeAmounts[i] > userBal) revert InsufficientShares(removeAmounts[i], userBal);
-            // Senior-side: materialize snapshots BEFORE reducing shares.
-            if (!removeJunior[i]) {
-                _materializeSeniorSnapshots(user, removeAssets[i]);
-            }
-            userTranches[user][removeAssets[i]][removeJunior[i]] = userBal - removeAmounts[i];
-            {
-                uint256 rb = userBal == 0
-                    ? 0
-                    : (costBasis[user][removeAssets[i]][removeJunior[i]] * removeAmounts[i]) / userBal;
-                costBasis[user][removeAssets[i]][removeJunior[i]] -= rb;
-                movedBasis += rb;
-            }
-            // Saturating subtract on supply: with the new user-mirror
-            // bookkeeping we should never underflow, but keep the saturate
-            // as belt-and-braces in case of pre-existing divergence.
-            if (ts.vault_token_supply >= removeAmounts[i]) {
-                ts.vault_token_supply -= removeAmounts[i];
-            } else {
-                ts.vault_token_supply = 0;
-            }
-            // T-10: if senior fully exited, reset join-epoch.
-            if (!removeJunior[i]
-                && userTranches[user][removeAssets[i]][false] == 0
-                && seniorJoinedAtEpoch[removeAssets[i]][user] != 0
-            ) {
-                delete seniorJoinedAtEpoch[removeAssets[i]][user];
-            }
-        }
-        for (uint256 i = 0; i < addAssets.length; i++) {
-            added += addAmounts[i];
-            TrancheState storage ts = trancheStates[addAssets[i]][addJunior[i]];
-            if (!addJunior[i]) _materializeBeforeMint(user, addAssets[i]);
-            userTranches[user][addAssets[i]][addJunior[i]] += addAmounts[i];
-            ts.vault_token_supply += addAmounts[i];
-            // Redistribute the removed basis by share weight (net-zero
-            // enforces `added == removed`, so `removed` is the add-side total).
-            if (removed != 0) {
-                costBasis[user][addAssets[i]][addJunior[i]] +=
-                    (movedBasis * addAmounts[i]) / removed;
-            }
-            if (!addJunior[i]) {
-                uint256 currentEpoch = epochId[addAssets[i]];
-                if (seniorJoinedAtEpoch[addAssets[i]][user] == 0) {
-                    seniorJoinedAtEpoch[addAssets[i]][user] = currentEpoch + 1;
-                }
-            }
-        }
-        if (added != removed) revert NetZeroViolation(added, removed);
-        // Authoritative ledger mirror sync for every touched tranche
-        // (post-touch, anchors fresh).
-        if (sacrificeLedger != address(0)) {
-            for (uint256 i = 0; i < addAssets.length; i++) {
-                ISacrificeLedger(sacrificeLedger).onVtSet(
-                    user, addAssets[i], addJunior[i],
-                    userTranches[user][addAssets[i]][addJunior[i]]
-                );
-            }
-            for (uint256 i = 0; i < removeAssets.length; i++) {
-                ISacrificeLedger(sacrificeLedger).onVtSet(
-                    user, removeAssets[i], removeJunior[i],
-                    userTranches[user][removeAssets[i]][removeJunior[i]]
-                );
-            }
-        }
-        // [/STEP 3]
+    /// @notice Apply an executed `TrancheMove` intent: burn the source shares
+    ///         at the source exit price, then mint that value into the target
+    ///         at the target price. Value-neutral for every other holder (I1).
+    /// @dev    Same per-asset gates the legacy reshuffle applied, re-checked
+    ///         at execution. The source leg is `_burnShares` (the exit
+    ///         price, tithe debt settled like an exit, appreciation realized
+    ///         as points, T-10 join-epoch reset). The target leg is
+    ///         `_creditTranche` (the enterVault mint: refuses a wiped tranche
+    ///         and a zero-share mint, pins pre-mint refill snapshots, stamps
+    ///         the senior join epoch). `totalTrancheStaked`, principal base and
+    ///         the LP-composition tallies are net unchanged, so neither leg
+    ///         touches them beyond the stake debit/credit pair.
+    function _applyTrancheMove(address user, bytes memory data) internal {
+        (bytes32 fa, bool fj, bytes32 ta, bool tj, uint256 vt) =
+            abi.decode(data, (bytes32, bool, bytes32, bool, uint256));
+        _moveGates(fa, ta);
 
-        emit TrancheUpdateApplied(user, added, removed);
+        _snapshotRateAssurance(fa, fj, trancheStates[fa][fj]);
+        uint256 value = _burnShares(user, fa, fj, vt);
+        // A worthless (wiped) source has nothing to move; exit it instead.
+        if (value == 0) revert ZeroAmount();
+        _assertRateNonDecreasing(fa, fj);
 
-        // [STEP 4: rate-assurance post-condition. With the T-1 fix, the
-        //          per-share rate of EVERY touched tranche is preserved
-        //          (we moved equal supply chunks, total_staked unchanged),
-        //          so this check is trivially-OK in the happy path.
-        //          A future buggy mutation that breaks the equal-delta
-        //          invariant would trip this.]
-        for (uint256 i = 0; i < addAssets.length; i++) {
-            _assertRateNonDecreasing(addAssets[i], addJunior[i]);
-        }
-        for (uint256 i = 0; i < removeAssets.length; i++) {
-            _assertRateNonDecreasing(removeAssets[i], removeJunior[i]);
-        }
-        // [/STEP 4]
+        _creditTranche(user, ta, tj, value);
+        emit TrancheMoved(user, fa, fj, ta, tj, vt, value);
     }
 
     // =================================================================
@@ -3366,6 +3345,15 @@ contract Transmuter is
     ///         `intentBudget[user][kind][asset][junior] += vt_amount`.
     ///         `exitVault` consumes the budget per entry.
     function requestSwitch(IntentKind kind, bytes calldata data) external nonReentrant returns (uint256 id) {
+        // R40: a move is filed only through `requestTrancheUpdate`, which
+        // validates it. A raw TrancheMove payload is refused here.
+        if (kind == IntentKind.TrancheMove) revert UnknownIntentKind();
+        id = _fileIntent(kind, data);
+    }
+
+    /// @dev Store a switching intent for `msg.sender` that unlocks after
+    ///      `switching_period` and expires `switching_execution_window` later.
+    function _fileIntent(IntentKind kind, bytes memory data) internal returns (uint256 id) {
         id = nextIntentId++;
         uint64 nowTs = uint64(block.timestamp);
         uint64 unlock = nowTs + config.switching_period;
@@ -3387,6 +3375,8 @@ contract Transmuter is
 
     /// @notice Execute a ready intent. Credits `intentBudget` so a
     ///         subsequent `exitVault` (or matched action) can consume it.
+    ///         A `TrancheMove` intent instead applies the move now, and only
+    ///         its owner may execute it (R40 fix).
     /// @dev    Audit T-4 / P-2 fix.
     function executeSwitch(uint256 id) external nonReentrant {
         SwitchingIntent memory i = switchingIntents[id];
@@ -3395,19 +3385,26 @@ contract Transmuter is
         if (nowTs < i.unlock_time) revert IntentNotReady();
         if (nowTs > i.expire_time) revert IntentExpired();
 
-        // [STEP 1: decode payload by kind and credit the budget.]
-        // The budget key is keyed (kind, asset, junior). For
-        // `JuniorToSenior`: source side is junior (we charge that side on
-        // exit). For `JuniorExit`: junior=true. For `SeniorOnboardingExit`
-        // and `RemoveAsset`: junior=false.
-        (bytes32 asset, uint256 vtAmount, bool side) = _decodeIntentPayload(i.kind, i.data);
-        intentBudget[i.user][uint8(i.kind)][asset][side] += vtAmount;
-        // [/STEP 1]
-
-        // [STEP 2: consume the intent so it cannot be replayed.]
+        // [STEP 1: consume the intent so it cannot be replayed.]
         delete switchingIntents[id];
         delete userIntentIndex[i.user][id];
-        // [/STEP 2]
+        // [/STEP 1]
+
+        if (i.kind == IntentKind.TrancheMove) {
+            // [STEP 2a (R40): a move applies HERE, after the full wait, and
+            //          only its owner picks the moment — the value moves now,
+            //          as it does at `exitVault` for an exit intent.]
+            if (msg.sender != i.user) revert NotIntentOwner();
+            _applyTrancheMove(i.user, i.data);
+        } else {
+            // [STEP 2b: decode payload by kind and credit the budget.
+            //          The budget key is keyed (kind, asset, junior). For
+            //          `JuniorToSenior`: source side is junior (we charge that
+            //          side on exit). For `JuniorExit`: junior=true. For
+            //          `SeniorOnboardingExit` and `RemoveAsset`: junior=false.]
+            (bytes32 asset, uint256 vtAmount, bool side) = _decodeIntentPayload(i.kind, i.data);
+            intentBudget[i.user][uint8(i.kind)][asset][side] += vtAmount;
+        }
 
         emit SwitchExecuted(id, i.user, i.kind);
     }

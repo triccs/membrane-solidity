@@ -150,10 +150,10 @@ StubOracleFactory	223
 SystemDiscounts	3981
 Tokenfactory	57
 TranchePotAdapter	659
-TrancheVault	16650
-TrancheVaultFactory	19883
+TrancheVault	17340
+TrancheVaultFactory	20587
 TransientSlot	57
-Transmuter	52195
+Transmuter	48800
 TransmuterInvariants	57
 TwalOracle	5515
 UniswapV3Adapter	6300

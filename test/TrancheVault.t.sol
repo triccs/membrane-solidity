@@ -202,33 +202,54 @@ contract MockTransmuter {
         }
     }
 
-    function requestTrancheUpdate(
-        address user,
-        bytes32[] calldata addA,
-        bool[] calldata addJ,
-        uint256[] calldata addV,
-        bytes32[] calldata remA,
-        bool[] calldata remJ,
-        uint256[] calldata remV
-    ) external {
-        if (msg.sender != user) revert NotIntentOwner();
-        // Remove side: move proportional stake off each removed tranche.
-        uint256 movedStake;
-        for (uint256 i = 0; i < remA.length; i++) {
-            uint256 sup = supply[remA[i]][remJ[i]];
-            uint256 st = staked[remA[i]][remJ[i]];
-            uint256 s = sup == 0 ? 0 : remV[i] * st / sup;
-            userVt[user][remA[i]][remJ[i]] -= remV[i];
-            supply[remA[i]][remJ[i]] = sup - remV[i];
-            staked[remA[i]][remJ[i]] = st - s;
-            movedStake += s;
-        }
-        // Add side: redistribute the moved stake onto the add tranches.
-        for (uint256 i = 0; i < addA.length; i++) {
-            userVt[user][addA[i]][addJ[i]] += addV[i];
-            supply[addA[i]][addJ[i]] += addV[i];
-            staked[addA[i]][addJ[i]] += movedStake; // single add entry in this template
-        }
+    // R40 fix: a tranche move is a delayed intent applied BY VALUE. The mock
+    // models the delay, the owner-only execution and the value move; the
+    // real-Transmuter path is driven in test/TrancheMove.t.sol (§7.2).
+    struct Move {
+        address owner;
+        bytes32 fa;
+        bool fj;
+        bytes32 ta;
+        bool tj;
+        uint256 vt;
+        uint256 unlock;
+    }
+
+    uint256 public constant SWITCHING_PERIOD = 7 days;
+    uint256 public nextId = 1;
+    mapping(uint256 => Move) public moves;
+
+    function requestTrancheUpdate(bytes32 fa, bool fj, bytes32 ta, bool tj, uint256 vt)
+        external
+        returns (uint256 id)
+    {
+        require(vt <= userVt[msg.sender][fa][fj], "bal");
+        id = nextId++;
+        moves[id] = Move(msg.sender, fa, fj, ta, tj, vt, block.timestamp + SWITCHING_PERIOD);
+    }
+
+    function executeSwitch(uint256 id) external {
+        Move memory m = moves[id];
+        if (m.owner != msg.sender) revert NotIntentOwner();
+        require(block.timestamp >= m.unlock, "not ready");
+        delete moves[id];
+        uint256 sup = supply[m.fa][m.fj];
+        uint256 st = staked[m.fa][m.fj];
+        uint256 value = sup == 0 ? 0 : m.vt * st / sup;
+        userVt[m.owner][m.fa][m.fj] -= m.vt;
+        supply[m.fa][m.fj] = sup - m.vt;
+        staked[m.fa][m.fj] = st - value;
+        uint256 tSup = supply[m.ta][m.tj];
+        uint256 tSt = staked[m.ta][m.tj];
+        uint256 minted = tSup == 0 ? value : value * tSup / tSt;
+        userVt[m.owner][m.ta][m.tj] += minted;
+        supply[m.ta][m.tj] = tSup + minted;
+        staked[m.ta][m.tj] = tSt + value;
+    }
+
+    function cancelSwitch(uint256 id) external {
+        if (moves[id].owner != msg.sender) revert NotIntentOwner();
+        delete moves[id];
     }
 
     function userTranches(address user, bytes32 asset, bool junior) external view returns (uint256) {
@@ -354,6 +375,10 @@ contract TrancheVaultTest is Test {
         vm.expectRevert(TrancheVault.NotCurator.selector);
         vault.moveToSenior(1);
         vm.expectRevert(TrancheVault.NotCurator.selector);
+        vault.executeMove(1);
+        vm.expectRevert(TrancheVault.NotCurator.selector);
+        vault.cancelMove(1);
+        vm.expectRevert(TrancheVault.NotCurator.selector);
         vault.setVaultSacrifice(1e17);
         vm.expectRevert(TrancheVault.NotCurator.selector);
         vault.withdrawBufferedFees(0);
@@ -377,18 +402,35 @@ contract TrancheVaultTest is Test {
         assertApproxEqAbs(vault.totalAssets(), 900e18, 1, "loss via staked haircut");
     }
 
+    /// @dev R40: request, wait the switching period, execute (curator).
+    function _moveNow(bool toJunior, uint256 vt) internal {
+        vm.prank(CURATOR);
+        uint256 id = toJunior ? vault.moveToJunior(vt) : vault.moveToSenior(vt);
+        vm.warp(vm.getBlockTimestamp() + 7 days);
+        vm.prank(CURATOR);
+        vault.executeMove(id);
+    }
+
     function test_Reshuffle_JuniorSenior_TVLNeutral() public {
         uint256 seniorShares = tm.userTranches(address(vault), ASSET, false);
         vm.prank(CURATOR);
-        vault.moveToJunior(seniorShares / 2);
+        uint256 id = vault.moveToJunior(seniorShares / 2);
+        // R40: nothing moves at request time, and not before the wait.
+        assertEq(vault.juniorPosition(), 0, "no instant move");
+        vm.warp(vm.getBlockTimestamp() + 7 days - 1);
+        vm.prank(CURATOR);
+        vm.expectRevert(bytes("not ready"));
+        vault.executeMove(id);
+        vm.warp(vm.getBlockTimestamp() + 1);
+        vm.prank(CURATOR);
+        vault.executeMove(id);
         assertApproxEqAbs(vault.juniorPosition(), 500e18, 2);
         assertApproxEqAbs(vault.seniorPosition(), 500e18, 2);
         assertApproxEqAbs(vault.totalAssets(), 1000e18, 2, "reshuffle is TVL-neutral");
 
         // move back
         uint256 juniorShares = tm.userTranches(address(vault), ASSET, true);
-        vm.prank(CURATOR);
-        vault.moveToSenior(juniorShares);
+        _moveNow(false, juniorShares);
         assertApproxEqAbs(vault.seniorPosition(), 1000e18, 3);
         assertEq(vault.juniorPosition(), 0);
     }
@@ -583,8 +625,7 @@ contract TrancheVaultTest is Test {
 
     function test_MaxWithdraw_SeniorBounded() public {
         uint256 seniorShares = tm.userTranches(address(vault), ASSET, false);
-        vm.prank(CURATOR);
-        vault.moveToJunior(seniorShares * 6 / 10); // 60% to junior (illiquid)
+        _moveNow(true, seniorShares * 6 / 10); // 60% to junior (illiquid)
 
         // Only idle + senior counts as instant liquidity.
         assertApproxEqAbs(vault.maxWithdraw(LP), 400e18, 3);

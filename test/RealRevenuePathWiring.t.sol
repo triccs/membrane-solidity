@@ -225,6 +225,11 @@ contract RealRevenuePathWiringTest is RealWiringFixture {
         collateral.addAssetAtInstantiate(ap);
         assertTrue(collateral.isValidCollateral(GHOST), "GHOST is now real collateral");
 
+        // R40 review F1/F1b: yield into a share-less tranche goes to the
+        // swap-fee pot, not into the tranche (test/regression/R40OrphanRevenue).
+        // Seed a GHOST junior holder so this test still sees the tranche credit.
+        _seedTranche(BOB, GHOST, /*junior=*/ true, 1_000e18);
+
         uint256 tmCdtBefore = cdt.balanceOf(address(transmuter));
         uint256 jStakedBefore = _trancheStaked(GHOST, true);
 
