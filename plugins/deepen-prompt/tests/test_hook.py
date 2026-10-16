@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Fixture test for the deepen-prompt UserPromptSubmit hook (.claude/hooks/deepen-prompt.py).
+"""Fixture test for the deepen-prompt plugin hook (hooks/deepen-prompt.py).
 
 Stdlib only, no network, no Foundry. Runs the hook as Claude Code does: the
 payload goes in on stdin, the reminder (if any) comes out on stdout.
@@ -9,9 +9,10 @@ import json
 import os
 import subprocess
 
-ROOT = Path(__file__).resolve().parent.parent
-HOOK = ROOT / ".claude/hooks/deepen-prompt.py"
-SETTINGS = ROOT / ".claude/settings.json"
+PLUGIN = Path(__file__).resolve().parent.parent
+HOOK = PLUGIN / "hooks/deepen-prompt.py"
+HOOKS_JSON = PLUGIN / "hooks/hooks.json"
+MANIFEST = PLUGIN / ".claude-plugin/plugin.json"
 
 
 def run(stdin, env_extra=None):
@@ -34,7 +35,7 @@ def fires(stdin, **kw):
         return False
     ctx = json.loads(out)["hookSpecificOutput"]
     assert ctx["hookEventName"] == "UserPromptSubmit", ctx
-    assert "`deepen-prompt` skill" in ctx["additionalContext"], ctx
+    assert "`deepen-prompt:deepen-prompt` skill" in ctx["additionalContext"], ctx
     return True
 
 
@@ -76,10 +77,13 @@ def main():
                        stderr=subprocess.PIPE)
     os.close(w)
     assert p.returncode == 0 and p.stderr == b"", (p.returncode, p.stderr)
-    # the hook is registered for UserPromptSubmit in the repo settings
-    hooks = json.loads(SETTINGS.read_text())["hooks"]["UserPromptSubmit"]
+    # the plugin registers the hook for UserPromptSubmit, and the skill the reminder names exists
+    hooks = json.loads(HOOKS_JSON.read_text())["hooks"]["UserPromptSubmit"]
     cmds = [h["command"] for group in hooks for h in group["hooks"]]
-    assert any(".claude/hooks/deepen-prompt.py" in c for c in cmds), cmds
+    assert any("${CLAUDE_PLUGIN_ROOT}/hooks/deepen-prompt.py" in c for c in cmds), cmds
+    name = json.loads(MANIFEST.read_text())["name"]
+    skill = PLUGIN / "skills" / name / "SKILL.md"
+    assert skill.exists() and f"name: {name}" in skill.read_text(), skill
     print("test-deepen-prompt: all cases pass")
 
 

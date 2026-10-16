@@ -234,6 +234,10 @@ def check(reg: dict, app: Path | None, strict: bool) -> int:
     nc = sum(1 for _, _, it in items(reg) if it.get("status") == "CURRENT")
     if errs or (strict and warns):
         print(f"state-machine: {len(errs)} error(s), {len(warns)} warning(s)")
+        print("How to fix: a renamed or removed function -> update its trigger/ref in "
+              "specs/state-machine/machines.json (or mark the item ASSUMED with a basis, or delete it); "
+              "then run `python3 scripts/state-machine.py render` and commit the regenerated pages. "
+              "Details: specs/state-machine/STATE_MACHINE.md#how-to-use-it")
         return 1
     print(f"state-machine: {len(reg['machines'])} machines, {n} states+transitions "
           f"({nc} CURRENT, {n - nc} ASSUMED) resolve against source; {len(warns)} warning(s)"

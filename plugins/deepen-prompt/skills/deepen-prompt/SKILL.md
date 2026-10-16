@@ -1,6 +1,6 @@
 ---
 name: deepen-prompt
-description: "Turn a user prompt into a deeper version of the same task before you do it — not a bigger one. A UserPromptSubmit hook (.claude/hooks/deepen-prompt.py) tells you to load this skill on each user prompt in this repo. Load it when that hook reminder appears, and when the user says: deepen this, deeper version, what would a top professional do, rewrite my prompt, start from raw material, how would we know this is right. You write four answers (professional moves not asked for, rawest material, methods and tools, an external check), rewrite the prompt, then do the rewritten task. Skip it for a prompt that starts with `raw:` or `/`, or a short reply such as yes or go. Not for judging if a claim is verified (membrane-research-methodology owns the evidence bar) and not for rewriting text into controlled English (asd-ste100)."
+description: "Turn a user prompt into a deeper version of the same task before you do it — not a bigger one. The plugin's UserPromptSubmit hook tells you to load this skill on each user prompt, in every repo. Load it when that hook reminder appears, and when the user says: deepen this, deeper version, what would a top professional do, rewrite my prompt, start from raw material, how would we know this is right. You write four answers (professional moves not asked for, rawest material, methods and tools, an external check), rewrite the prompt, then do the rewritten task. Skip it for a prompt that starts with `raw:` or `/`, or a short reply such as yes or go. Not for judging whether a finished claim is verified, and not for a wording-only rewrite."
 ---
 
 # deepen-prompt — a deeper version of the task, not a bigger one
@@ -16,7 +16,7 @@ Source: a user-supplied meta-prompt (2026-10-16). Its text:
 > result is right. Then rewrite my prompt to ask for exactly that.
 <!-- ste-on -->
 
-The hook `.claude/hooks/deepen-prompt.py` adds a reminder to each user prompt.
+The plugin hook `hooks/deepen-prompt.py` adds a reminder to each user prompt.
 The reminder tells you to apply this skill. The hook skips a prompt that starts
 with `raw:` or `/`, and a prompt of fewer than 4 words. It also skips a message
 from the harness, such as a sub-agent report or a task notification. The
@@ -40,15 +40,17 @@ Write one line that says why you skipped. Then do the task.
    professional in that field does here that the prompt does not ask for.
    Each item must change the result. Do not list a new deliverable.
 3. Write answer 2: the rawest material. Name the primary sources by path or
-   command. Name the digested sources that you will NOT start from.
+   command. Name the digested sources that you will NOT start from. If the
+   repo documents its own primary sources (`CLAUDE.md`, `AGENTS.md`, a repo
+   skill), use that list.
 4. Write answer 3: the methods and tools. Name each method and the exact
    command or tool. Use only tools that exist in this environment. Check with
    `which <tool>` before you name a binary.
 5. Write answer 4: the external check. Name something other than you or the
    user that can show the result is right or wrong. Examples: a script that
    fails on a wrong result, the test suite, the compiler, the source code, a
-   board ruling. If no external check exists, say so. Then make the smallest
-   check that can fail.
+   recorded decision. If no external check exists, say so. Then make the
+   smallest check that can fail.
 6. Rewrite the prompt. Ask for exactly the result of answers 1 to 4. Keep the
    deliverable the same size or smaller than the original request.
 7. Do the rewritten task. Do not wait for approval, unless the rewrite changes
@@ -72,17 +74,18 @@ Rewritten prompt: "<one paragraph>"
 For a large task, also write the four answers and the rewritten prompt into
 the deliverable. A later session can then see the basis.
 
-## Raw and digested material in this repo
+## Raw and digested material
 
 | Rawest material | Digested material (do not start from it) |
 |---|---|
-| `contracts/**/*.sol`, `script/*.s.sol` | `.claude/skills/*`, `specs/verbose/*` |
-| `forge test` output, CI logs | status counts in docs |
-| `specs/quint/*.qnt`, `specs/lean/*` | `specs/SPEC_MAP.md` summaries |
-| board entries by tag (`triccs/membrane-board`) | a summary of the board in chat |
-| `git log`, `git diff`, a PR diff | a PR description |
+| source code, scripts, config files | skills, wikis, architecture summaries |
+| test output, CI logs, compiler errors | status counts and badges in docs |
+| a formal spec or a schema | a prose summary of it |
+| the decision record (an ADR, a ruling, an issue thread) | a recap of it in chat |
+| `git log`, `git diff`, the PR diff | the PR description |
+| primary data, query results | a report or a dashboard built on them |
 
-Skills and specs help you find the raw material. Do not cite them as proof.
+Docs and skills help you find the raw material. Do not cite them as proof.
 
 ## Bigger versus deeper
 

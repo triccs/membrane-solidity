@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""UserPromptSubmit hook: apply the `deepen-prompt` skill to each user prompt.
+"""UserPromptSubmit hook of the deepen-prompt plugin: apply its skill to each user prompt.
 
 Reads the hook payload (JSON on stdin) and, unless the prompt is exempt, prints
-a JSON `additionalContext` that tells the agent to load `deepen-prompt` and
+a JSON `additionalContext` that tells the agent to load `deepen-prompt:deepen-prompt` and
 deepen the prompt before it acts. The hook never blocks a prompt: bad input or
 an exempt prompt exits 0 with no output. An internal error prints one line to
 stderr and exits 0.
@@ -27,7 +27,7 @@ OPT_OUT = "raw:"
 ENVELOPES = ("<agent-message", "Another Claude session sent a message", "<task-notification", "<wake ")
 
 REMINDER = (
-    "deepen-prompt: before you act on this prompt, load the `deepen-prompt` skill "
+    "deepen-prompt: before you act on this prompt, load the `deepen-prompt:deepen-prompt` skill "
     "and apply it. Write the four answers (professional moves not asked for, rawest "
     "material, methods and tools, the external check), rewrite the prompt to ask for "
     "exactly that, then do the rewritten task. Deeper, not bigger. "
