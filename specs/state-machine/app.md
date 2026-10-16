@@ -149,7 +149,7 @@ stateDiagram-v2
     s_RpcDown --> s_RpcHealthy: app components/RPCStatus.tsx#useRpcStatus
     s_RpcUnset --> s_RpcDown: app components/RPCStatus.tsx#useRpcStatus
     s_AnvilTarget --> s_MainnetOrL2Target: app config/evm/chains.ts#supportedEvmChains (assumed)
-    s_CosmosReadsDead --> s_EvmOnly: app docs/EVM_MIGRATION.md (assumed)
+    s_CosmosReadsDead --> s_EvmOnly: user complete-evm-migration (assumed)
     class s_MainnetOrL2Target,s_EvmOnly assumed
 ```
 
@@ -169,7 +169,7 @@ stateDiagram-v2
 | RpcDown → RpcHealthy | `app:components/RPCStatus.tsx#useRpcStatus` | app | probe succeeds | queryClient.invalidateQueries() refreshes every query | CURRENT | app:components/RPCStatus.tsx#RPCStatus |
 | RpcUnset → RpcDown | `app:components/RPCStatus.tsx#useRpcStatus` | app | DNS fails on rpc-not-configured.invalid | permanent banner | CURRENT | app:config/evm/chains.ts#defaultRpcUrl |
 | AnvilTarget → MainnetOrL2Target | `app:config/evm/chains.ts#supportedEvmChains` | app | a live deployment exists and chain is chosen | add viem chain + addresses.json entry via pnpm sync-addresses | ASSUMED | board:D10 OPEN (chain choice undecided); app:config/evm/chains.ts |
-| CosmosReadsDead → EvmOnly | `app:docs/EVM_MIGRATION.md` | app | every Cosmos call site REPLACED or DELETED | drop cosmos deps, contracts/codegen, contracts/generated, config/contracts.json | ASSUMED | app:docs/EVM_MIGRATION.md |
+| CosmosReadsDead → EvmOnly | `user:complete-evm-migration` | app | every Cosmos call site REPLACED or DELETED | drop cosmos deps, contracts/codegen, contracts/generated; config/contracts.json address book replaced wholesale | ASSUMED | app:docs/EVM_MIGRATION.md; app:docs/audits/01-cosmos-callsite-ledger.md |
 
 **Gaps:**
 
@@ -632,7 +632,7 @@ stateDiagram-v2
 | DiscoMockView → UnstakeInert | `user:request-unstake` | user | same | cosmwasm request_unstake / complete_unstake / cancel_unstake (never sent) | CURRENT | app:components/Disco/hooks/useDiscoUnstake.ts#useDiscoUnstake |
 | DiscoMockView → ClaimOrphan | `user:claim-revenue` | user | hook not mounted | cosmwasm points.claim_disco_revenue_and_give_points | CURRENT | app:components/Disco/hooks/useDiscoClaim.ts#useDiscoClaim |
 | DiscoMockView → EvmDeposited | `user:submit-deposit` | user | LtvDisco ABI resynced | ERC20(MBRN).approve + LtvDisco.submitDeposit; offer setSacrifice alongside | ASSUMED | doc:docs/APP-INTEGRATION-NOTES.md#Sacrifice-ratio controls |
-| EvmDeposited → EvmUnstakeRequested | `user:request-unstake` | user | own depositKey | LtvDisco.requestUnstake(depositKey, vt) | ASSUMED | doc:docs/APP-INTEGRATION-NOTES.md#App lens guide (to write) |
+| EvmDeposited → EvmUnstakeRequested | `user:request-unstake` | user | own depositKey | LtvDisco.requestUnstake(depositKey, vt) | ASSUMED | inferred: LtvDisco.requestUnstake exists; doc:docs/APP-INTEGRATION-NOTES.md#App lens guide says only that unstake request keys are discoverable from logs (no flow planned) |
 | EvmUnstakeRequested → EvmDeposited | `user:cancel-unstake` | user | own requestKey | LtvDisco.cancelUnstake(requestKey) | ASSUMED | doc:docs/APP-INTEGRATION-NOTES.md#App lens guide (to write) |
 | EvmUnstakeRequested → EvmDeposited | `user:miss-2-day-window` | user | window expired | request expires and VT relocks (pendingUnstakeVt restored) | ASSUMED | board:[632] RULED |
 | EvmUnstakeRequested → [*] | `user:complete-unstake` | user | cooldown elapsed, inside window | LtvDisco.completeUnstake(requestKey) | ASSUMED | doc:docs/APP-INTEGRATION-NOTES.md#App lens guide (to write) |

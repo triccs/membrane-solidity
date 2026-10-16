@@ -462,7 +462,7 @@ stateDiagram-v2
 | NoTimer → TimerArmed | `Cdp.liquidate` | keeper | timer-only result (LE.liquidate arms timer) | keeper that arms the timer is paid (HEAD: no fee) | ASSUMED (change) | board:[662.2] RULED unbuilt |
 | NoTimer → TimerArmed | `LiquidationEngine.armTimers` | keeper | batch of positions in band by oracle prices | arm many timers in one call from oracle prices | ASSUMED | board:[662.2] RULED unbuilt |
 | Cascading → SettledPartial | `Cdp.liquidate` | keeper | queue tiers lowest premium first at ANY premium; sell wall LAST | fill order per T29 | ASSUMED (change) | board:T29 RULED (supersedes T24 order) |
-| Cascading → SettledPartial | `Cdp.liquidate` | keeper | caller fee = currentLtv/maxLtv - 1 on both triggers | remove gas stipend, 50x chunk floor and FEE_RAMP_CAP | ASSUMED (change) | board:[661.49],[662.15],[663.5] RULED (local branch; refuter [663.13] SHIP-BLOCKING) |
+| Cascading → SettledPartial | `Cdp.liquidate` | keeper | position liquidatable (unchanged) | caller fee = currentLtv/maxLtv - 1 on both triggers, no cap; gas stipend, 50x chunk floor and FEE_RAMP_CAP removed (edits in LiquidationEngine, reached via Cdp.liquidate) | ASSUMED (change) | board:[661.49],[662.15],[663.5] RULED (local branch; refuter [663.13] SHIP-BLOCKING) |
 | Cascading → SettledPartial | `Cdp.liquidate` | keeper | - | protocol liquidation fee 1% -> 0 | ASSUMED (change) | branch:claude/sharp-planck-n89k87@a8fa45cd IN-FLIGHT |
 | Cascading → SettledFull | `Cdp.liquidate` | keeper | position at monotone-check lockup band edge | liquidate fully instead of partial | ASSUMED (change) | branch:claude/sharp-planck-n89k87@34fec298 DESIGN-PROPOSED |
 | NoTimer → Cascading | `Cdp.liquidate` | keeper | venue recall asks only the liquidation amount (OQ-18) | step 1.5 sized to repay target, not full debt | ASSUMED (change) | branch:claude/affectionate-rubin-3yvdb9@fd44529e IN-FLIGHT |
@@ -682,7 +682,7 @@ stateDiagram-v2
 | TerminatedCovered → NoSale | `internal` | - | no active allocations remain | _clearMBRNSale | CURRENT | contracts/Auction.sol#_clearMBRNSale |
 | TerminatedExhausted → NoSale | `internal` | - | no active allocations remain | _clearMBRNSale | CURRENT | contracts/Auction.sol#_clearMBRNSale |
 | AllocationActive → NoSale | `Auction.removeAuction` | owner or config.positionsContract (Cdp never calls) | - | force-wipe; lift Disco freezes (try/catch); no shortfall routing | CURRENT | contracts/Auction.sol#removeAuction |
-| AllocationActive → AllocationActive | `Auction.buySuppliedMBRN` | anyone (buyer) | - | depositor slash applied multiplicatively, not additively | ASSUMED (change) | board:Q4 OPEN-TASK |
+| AllocationActive → AllocationActive | `Auction.buySuppliedMBRN` | anyone (buyer) | - | depositor slash applied multiplicatively, not additively; the change lands in LtvDisco.sendMBRNForSale, reached via this entry | ASSUMED (change) | board:Q4 OPEN-TASK (confirm the CRITICAL defect, then fix with owner sign-off) |
 
 **Guards other machines:**
 
@@ -699,7 +699,7 @@ stateDiagram-v2
 
 - startMBRNSale from a non-Disco caller — enforced by `contracts/Auction.sol#NotAuthorized`
 - mbrnUsed above allocation — enforced by `contracts/Auction.sol#MbrnUsedAboveAllocation`
-- buy recursion deeper than 3 — enforced by `contracts/Auction.sol#RecursionDepthExceeded`
+- buy recursion deeper than MAX_BUY_RECURSION_DEPTH (internal carry loop stops at the bound without a revert; RecursionDepthExceeded only rejects a caller-passed depth) — enforced by `contracts/Auction.sol#MAX_BUY_RECURSION_DEPTH`
 - sale cdtFulfilled above maxCdt — enforced by `contracts/Auction.sol#InvariantViolation_inv_mbrn_sale_summed_consistent`
 
 **Gaps:**
@@ -1087,8 +1087,8 @@ stateDiagram-v2
     s_RegisteredOnboarding --> s_RegisteredPostWindow: time
     s_RegisteredGenesis --> s_TokenWired: Cdp.setAssetToken
     s_RegisteredOnboarding --> s_TokenWired: LtvDisco.submitDeposit
-    s_TokenWired --> s_EngineWired: LiquidationEngine.setCollateralToken
-    s_EngineWired --> s_QueueListed: LiqQueue.addQueue
+    s_QueueListed --> s_EngineWired: LiquidationEngine.setCollateralToken
+    s_TokenWired --> s_QueueListed: LiqQueue.addQueue
     s_TokenWired --> s_SupplyCapped: Cdp.registerSupplyCap
     s_SupplyCapped --> s_SupplyCapped: Cdp.setVotedSupplyCap
     s_GlideStable --> s_GlideDown: Collateral.pokeLtv
@@ -1134,8 +1134,8 @@ stateDiagram-v2
 | RegisteredOnboarding → RegisteredPostWindow | `time` | - | now >= onboarding_window_end | withdraw lock and tranche borrow cap lifted; Disco LTV target | CURRENT | contracts/Collateral.sol#requireBorrowAllowed |
 | RegisteredGenesis → TokenWired | `Cdp.setAssetToken` | owner or LtvDisco | create-once; token!=0; injective per (token,cap); autonomous cannot add segment | denom depositable and custodied | CURRENT | contracts/Cdp.sol#setAssetToken |
 | RegisteredOnboarding → TokenWired | `LtvDisco.submitDeposit` | anyone (Disco bootstrap BA-7) | same create-once guards | Cdp.setAssetToken, LiqQueue.addQueue, LE.setCollateralToken self-wire | CURRENT | contracts/LtvDisco.sol#submitDeposit |
-| TokenWired → EngineWired | `LiquidationEngine.setCollateralToken` | owner or LE.ltvDiscoContract | create-once | LE token recorded (never read) | CURRENT | contracts/LiquidationEngine.sol#setCollateralToken |
-| EngineWired → QueueListed | `LiqQueue.addQueue` | owner \| positionsContract (LE) \| ltvDisco | premium/threshold bounds; no duplicate | init premium slots | CURRENT | contracts/LiqQueue.sol#addQueue |
+| QueueListed → EngineWired | `LiquidationEngine.setCollateralToken` | owner or LE.ltvDiscoContract | create-once; every real path calls it after LiqQueue.addQueue (deploy scripts, LtvDisco self-wire) | LE token recorded (never read) | CURRENT | contracts/LiquidationEngine.sol#setCollateralToken |
+| TokenWired → QueueListed | `LiqQueue.addQueue` | owner \| positionsContract (LE) \| ltvDisco | premium/threshold bounds; no duplicate | init premium slots | CURRENT | contracts/LiqQueue.sol#addQueue |
 | TokenWired → SupplyCapped | `Cdp.registerSupplyCap` | owner | - | upsert cap | CURRENT | contracts/Cdp.sol#registerSupplyCap |
 | SupplyCapped → SupplyCapped | `Cdp.setVotedSupplyCap` | supplyCapVoter | cap <= SUPPLY_CAP_SANITY_BOUND | voted cap applied | CURRENT | contracts/Cdp.sol#setVotedSupplyCap |
 | GlideStable → GlideDown | `Collateral.pokeLtv` | anyone | window elapsed; target below applied | settle committed; arm -<=MAX_LTV_MOVE_PER_PERIOD | CURRENT | contracts/Collateral.sol#pokeLtv |

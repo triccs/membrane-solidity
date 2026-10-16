@@ -229,7 +229,7 @@ stateDiagram-v2
 | From → To | Trigger | Actor | Guard | Effect | Status | Basis / ref |
 |---|---|---|---|---|---|---|
 | Unwired → DormantAge | `Transmuter.initialize` | owner | AlreadyInitialized (one-shot) | capController wired | CURRENT | contracts/Transmuter.sol#initialize |
-| Unwired → DormantAge | `MembraneAccessControl.executeConfigChange` | anyone | owner requested field transmuter.capcontroller; 14d unlock, 2d window | capController set | CURRENT | contracts/Transmuter.sol#_applyConfigChange |
+| Unwired → DormantAge | `MembraneAccessControl.executeConfigChange` | anyone | owner requested field transmuter.capcontroller; 14d unlock, 2d window; value != 0 and controller age < 180d (value 0 leaves the asset Unwired) | capController set | CURRENT | contracts/Transmuter.sol#_applyConfigChange |
 | Ratcheting → Unwired | `MembraneAccessControl.executeConfigChange` | anyone | field transmuter.capcontroller = 0 allowed (pre-renounce) | cap enforcement disabled despite monotone controller | CURRENT | contracts/Transmuter.sol#_applyConfigChange |
 | DormantAge → Warmup | `time` | - | 180d since deploy | law may run once enough observations exist | CURRENT | contracts/CapController.sol#deployTimestamp |
 | Warmup → SubThreshold | `CapController.updateOnSwap` | Transmuter | NotTransmuter; 1 write per hour bucket; 4320 obs reached; baseline < 10% | ring observation written | CURRENT | contracts/CapController.sol#updateOnSwap |
@@ -1280,7 +1280,7 @@ stateDiagram-v2
 - Price served while breaker tripped — enforced by `contracts/Oracle.sol#CircuitBreakerTripped`
 - Adapter-mode asset falls through to routes or legacy — enforced by `contracts/Oracle.sol#getPrice`
 - TWAP window below 1h — enforced by `contracts/Oracle.sol#TwapWindowBelowMin`
-- Fallback jump above maxDeviationPct — enforced by `contracts/Oracle.sol#FallbackPriceJumpTooLarge`
+- Fallback jump above maxDeviationPct in one setFallbackPrice call (by design, governance forceClearFallback makes the next set unbounded: OR-6) — enforced by `contracts/Oracle.sol#FallbackPriceJumpTooLarge`
 - Trip threshold below deviation bound — enforced by `contracts/Oracle.sol#TripThresholdBelowDeviation`
 
 **Gaps:**

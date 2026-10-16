@@ -65,6 +65,40 @@ with `"modifies": true`: the checker then requires the function to exist and
 does not ask for promotion. Delete the item when the change lands. When a design is
 retired, delete its ASSUMED items. Do not leave them as history.
 
+## How far to trust it (measured 2026-10-16)
+
+The checker proves that every cited function and symbol EXISTS. It cannot prove
+that a guard or effect is described correctly. To measure that, an independent
+agent audited a seeded random sample (`random.Random(20261016)`, 20 CURRENT
+items incl. 3 forbidden lines, 10 ASSUMED) against source and the board:
+
+| | Correct | Imprecise (one field) | Wrong |
+|---|---|---|---|
+| CURRENT | 14 | 5 | 1 |
+| ASSUMED | 5 | 5 | 0 |
+
+All 11 sampled defects are fixed. Expect roughly the same rate in the unsampled
+remainder, concentrated in these patterns:
+
+- **Guards stop at the entry function.** Reverts in the organ it calls are
+  often missing (e.g. a vault-side `onlyAllocator`). Read the callee before
+  relying on a guard cell.
+- **Lifecycle order inside a machine was sometimes asserted, not traced.** The
+  one wrong item put engine wiring before queue listing in `collateral-asset`;
+  every real path does the reverse. Check the deploy script order.
+- **A forbidden line cites one revert.** The real bound can sit elsewhere (a
+  loop condition), or a governance escape exists by design.
+- **`modifies` names the external entry point.** The planned edit can live in
+  the organ that the entry point calls.
+- **Some ASSUMED bases are thin.** A doc section that only touches the topic,
+  or an inference from an existing function. These say "inferred" where known.
+
+Structural limits: three machines flatten orthogonal dimensions into one state
+set. `collateral-asset` has registration × wiring × LTV glide × freeze.
+`position` has health × freeze. `oracle-route` has configuration mode × feed
+health × median status. Read them as parallel regions, not one path. Actors and effects held up in
+the sample (0 actor errors).
+
 **Legend.** Dashed italic state = ASSUMED. Edge label suffix `(assumed)` =
 ASSUMED transition. `[*]` = outside the system (not created / destroyed).
 Trigger `Contract.fn` = external entry point on that contract. Other triggers

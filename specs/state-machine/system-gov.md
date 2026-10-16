@@ -994,7 +994,7 @@ stateDiagram-v2
 | EpochOpen → Claimable | `time` | none | 30d epoch closes (Borrower/Lender) | claimable | CURRENT | contracts/PointsSystem.sol#EPOCH_DURATION_S |
 | EpochOpen → RMVesting | `time` | none | epoch closes (RiskManager) | vesting K=3 epochs | CURRENT | contracts/PointsSystem.sol#EPOCH_DURATION_S |
 | RMVesting → RMVested | `time` | none | currentEpoch>=epoch+3 | claimable | CURRENT | contracts/PointsSystem.sol#OWNER_TBD_VESTING_EPOCHS |
-| EpochOpen → Forfeited | `PointsSystem.reportCuratorLoss` | listed vault \| CuratorRegistry | NotListedVault | epochs [e-K,e] zeroed; marker set | CURRENT | contracts/PointsSystem.sol#reportCuratorLoss |
+| EpochOpen → Forfeited | `PointsSystem.reportCuratorLoss` | listed vault \| CuratorRegistry | NotListedVault; ZeroUser | the reported curator's RiskManager-class weight for epochs [e-K,e] zeroed; marker set (Borrower/Lender weight never forfeited) | CURRENT | contracts/PointsSystem.sol#reportCuratorLoss |
 | RMVesting → Forfeited | `PointsSystem.reportCuratorLoss` | listed vault \| CuratorRegistry | NotListedVault | weight zeroed | CURRENT | contracts/PointsSystem.sol#reportCuratorLoss |
 | RMVested → Forfeited | `PointsSystem.reportCuratorLoss` | listed vault \| CuratorRegistry | report epoch==epoch+K boundary | unclaimed weight zeroed | CURRENT | contracts/PointsSystem.sol#reportCuratorLoss |
 | Claimable → Claimed | `PointsSystem.claim` | user | epoch closed; w>0; amount>0 | mint CLASS_BUDGET*w/total MBRN | CURRENT | contracts/PointsSystem.sol#claim |
@@ -1345,7 +1345,7 @@ stateDiagram-v2
 | ProtocolArrears → Owned | `CuratorVault.settleProtocolPayment` | anyone | liquidity available | arrears paid first | CURRENT | contracts/vaults/CuratorVault.sol#settleProtocolPayment |
 | CuratorAssigned → FeeBuffered | `internal` | template settle | curator leg > 0 | curator fee buffered per epoch | CURRENT | contracts/vaults/AlignedVaultBase.sol#_bufferCuratorFee |
 | FeeBuffered → CuratorAssigned | `AlignedVaultBase.withdrawBufferedFees` | curator | epochs vested (3) | buffered fees paid | CURRENT | contracts/vaults/AlignedVaultBase.sol#withdrawBufferedFees |
-| Owned → OwnerRenounced | `CuratorVault.renounceOwnership` | owner | planned | owner()==0 | ASSUMED | board:[611] RULED |
+| Owned → OwnerRenounced | `CuratorVault.renounceOwnership` | owner | Cdp wired and curator accepted first (CdpContractNotWired, CuratorNotAccepted on the branch) | owner()==0 | ASSUMED | board:[611] RULED; branch:feat/curator-incentives-integration@ef15d946 has the function |
 | CuratorAssigned → CuratorSuccessionPending | `CuratorVault.proposeCurator` | curator \| owner | planned 2-step | successor pending | ASSUMED | board:[611] RULED |
 | CuratorSuccessionPending → CuratorAssigned | `CuratorVault.acceptCurator` | successor | planned | curator rotated | ASSUMED | board:[611] RULED |
 | BridgeAvailable → BridgeDeficit | `internal` | Carry draw | draw exceeds bridgeAvailable | deficit recorded | ASSUMED | board:[559] RULED |
@@ -1896,7 +1896,7 @@ stateDiagram-v2
 | Cooling → Ready | `time` | none | cadence elapsed | rotation allowed | CURRENT | contracts/vaults/rulevaults/RotationStrategist.sol#cadence |
 | Ready → Cooling | `RotationStrategist.rotate` | anyone | profitable best/worst pair; amount>0 | vault.reallocate worst->best; snapshots | CURRENT | contracts/vaults/rulevaults/RotationStrategist.sol#rotate |
 | Ready → Ready | `RotationStrategist.syncSupplyQueue` | anyone | none | vault supply queue = venues with cap>0 | CURRENT | contracts/vaults/rulevaults/RotationStrategist.sol#syncSupplyQueue |
-| Cooling → Cooling | `RotationStrategist.syncSupplyQueue` | anyone | none | vault supply queue synced | CURRENT | contracts/vaults/rulevaults/RotationStrategist.sol#syncSupplyQueue |
+| Cooling → Cooling | `RotationStrategist.syncSupplyQueue` | anyone | none on the strategist; the vault reverts unless the strategist holds the allocator role (onlyAllocator) and the queue fits MAX_QUEUE_LENGTH | vault supply queue synced | CURRENT | contracts/vaults/rulevaults/RotationStrategist.sol#syncSupplyQueue |
 
 **Guards other machines:**
 

@@ -1170,8 +1170,8 @@
      "to": "SettledPartial",
      "trigger": "Cdp.liquidate",
      "actor": "keeper",
-     "guard": "caller fee = currentLtv/maxLtv - 1 on both triggers",
-     "effect": "remove gas stipend, 50x chunk floor and FEE_RAMP_CAP",
+     "guard": "position liquidatable (unchanged)",
+     "effect": "caller fee = currentLtv/maxLtv - 1 on both triggers, no cap; gas stipend, 50x chunk floor and FEE_RAMP_CAP removed (edits in LiquidationEngine, reached via Cdp.liquidate)",
      "status": "ASSUMED",
      "basis": "board:[661.49],[662.15],[663.5] RULED (local branch; refuter [663.13] SHIP-BLOCKING)",
      "modifies": true
@@ -1771,9 +1771,9 @@
      "trigger": "Auction.buySuppliedMBRN",
      "actor": "anyone (buyer)",
      "guard": "-",
-     "effect": "depositor slash applied multiplicatively, not additively",
+     "effect": "depositor slash applied multiplicatively, not additively; the change lands in LtvDisco.sendMBRNForSale, reached via this entry",
      "status": "ASSUMED",
-     "basis": "board:Q4 OPEN-TASK",
+     "basis": "board:Q4 OPEN-TASK (confirm the CRITICAL defect, then fix with owner sign-off)",
      "modifies": true
     }
    ],
@@ -1787,8 +1787,8 @@
      "enforced_by": "contracts/Auction.sol#MbrnUsedAboveAllocation"
     },
     {
-     "text": "buy recursion deeper than 3",
-     "enforced_by": "contracts/Auction.sol#RecursionDepthExceeded"
+     "text": "buy recursion deeper than MAX_BUY_RECURSION_DEPTH (internal carry loop stops at the bound without a revert; RecursionDepthExceeded only rejects a caller-passed depth)",
+     "enforced_by": "contracts/Auction.sol#MAX_BUY_RECURSION_DEPTH"
     },
     {
      "text": "sale cdtFulfilled above maxCdt",
@@ -2891,17 +2891,17 @@
      "ref": "contracts/LtvDisco.sol#submitDeposit"
     },
     {
-     "from": "TokenWired",
+     "from": "QueueListed",
      "to": "EngineWired",
      "trigger": "LiquidationEngine.setCollateralToken",
      "actor": "owner or LE.ltvDiscoContract",
-     "guard": "create-once",
+     "guard": "create-once; every real path calls it after LiqQueue.addQueue (deploy scripts, LtvDisco self-wire)",
      "effect": "LE token recorded (never read)",
      "status": "CURRENT",
      "ref": "contracts/LiquidationEngine.sol#setCollateralToken"
     },
     {
-     "from": "EngineWired",
+     "from": "TokenWired",
      "to": "QueueListed",
      "trigger": "LiqQueue.addQueue",
      "actor": "owner | positionsContract (LE) | ltvDisco",
@@ -4063,7 +4063,7 @@
      "to": "DormantAge",
      "trigger": "MembraneAccessControl.executeConfigChange",
      "actor": "anyone",
-     "guard": "owner requested field transmuter.capcontroller; 14d unlock, 2d window",
+     "guard": "owner requested field transmuter.capcontroller; 14d unlock, 2d window; value != 0 and controller age < 180d (value 0 leaves the asset Unwired)",
      "effect": "capController set",
      "status": "CURRENT",
      "ref": "contracts/Transmuter.sol#_applyConfigChange"
@@ -7086,7 +7086,7 @@
      "enforced_by": "contracts/Oracle.sol#TwapWindowBelowMin"
     },
     {
-     "text": "Fallback jump above maxDeviationPct",
+     "text": "Fallback jump above maxDeviationPct in one setFallbackPrice call (by design, governance forceClearFallback makes the next set unbounded: OR-6)",
      "enforced_by": "contracts/Oracle.sol#FallbackPriceJumpTooLarge"
     },
     {
@@ -11144,8 +11144,8 @@
      "to": "Forfeited",
      "trigger": "PointsSystem.reportCuratorLoss",
      "actor": "listed vault | CuratorRegistry",
-     "guard": "NotListedVault",
-     "effect": "epochs [e-K,e] zeroed; marker set",
+     "guard": "NotListedVault; ZeroUser",
+     "effect": "the reported curator's RiskManager-class weight for epochs [e-K,e] zeroed; marker set (Borrower/Lender weight never forfeited)",
      "status": "CURRENT",
      "ref": "contracts/PointsSystem.sol#reportCuratorLoss"
     },
@@ -12198,10 +12198,10 @@
      "to": "OwnerRenounced",
      "trigger": "CuratorVault.renounceOwnership",
      "actor": "owner",
-     "guard": "planned",
+     "guard": "Cdp wired and curator accepted first (CdpContractNotWired, CuratorNotAccepted on the branch)",
      "effect": "owner()==0",
      "status": "ASSUMED",
-     "basis": "board:[611] RULED"
+     "basis": "board:[611] RULED; branch:feat/curator-incentives-integration@ef15d946 has the function"
     },
     {
      "from": "CuratorAssigned",
@@ -13666,7 +13666,7 @@
      "to": "Cooling",
      "trigger": "RotationStrategist.syncSupplyQueue",
      "actor": "anyone",
-     "guard": "none",
+     "guard": "none on the strategist; the vault reverts unless the strategist holds the allocator role (onlyAllocator) and the queue fits MAX_QUEUE_LENGTH",
      "effect": "vault supply queue synced",
      "status": "CURRENT",
      "ref": "contracts/vaults/rulevaults/RotationStrategist.sol#syncSupplyQueue"
@@ -14107,12 +14107,12 @@
     {
      "from": "CosmosReadsDead",
      "to": "EvmOnly",
-     "trigger": "app:docs/EVM_MIGRATION.md",
+     "trigger": "user:complete-evm-migration",
      "actor": "app",
      "guard": "every Cosmos call site REPLACED or DELETED",
-     "effect": "drop cosmos deps, contracts/codegen, contracts/generated, config/contracts.json",
+     "effect": "drop cosmos deps, contracts/codegen, contracts/generated; config/contracts.json address book replaced wholesale",
      "status": "ASSUMED",
-     "basis": "app:docs/EVM_MIGRATION.md"
+     "basis": "app:docs/EVM_MIGRATION.md; app:docs/audits/01-cosmos-callsite-ledger.md"
     }
    ],
    "gaps": [
@@ -15427,7 +15427,7 @@
      "guard": "own depositKey",
      "effect": "LtvDisco.requestUnstake(depositKey, vt)",
      "status": "ASSUMED",
-     "basis": "doc:docs/APP-INTEGRATION-NOTES.md#App lens guide (to write)"
+     "basis": "inferred: LtvDisco.requestUnstake exists; doc:docs/APP-INTEGRATION-NOTES.md#App lens guide says only that unstake request keys are discoverable from logs (no flow planned)"
     },
     {
      "from": "EvmUnstakeRequested",
