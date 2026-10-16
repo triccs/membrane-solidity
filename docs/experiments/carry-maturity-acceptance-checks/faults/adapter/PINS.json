@@ -1,0 +1,67 @@
+{
+  "guard": {
+    "path": "/private/tmp/carry-full-close-candidate-native-integration-20261016/run_native_integration.py",
+    "resolved_path": "/private/tmp/carry-full-close-candidate-native-integration-20261016/run_native_integration.py",
+    "sha256": "07915a155e307eb47fa796264f52ee8f35d490f156832fad150eeae293a37b89"
+  },
+  "helper": {
+    "path": "/private/tmp/carry-maturity-symbolic-preparation-20261016/run_symbolic.py",
+    "resolved_path": "/private/tmp/carry-maturity-symbolic-preparation-20261016/run_symbolic.py",
+    "sha256": "68dd3b6f654615563dc3c9c113ca6354340766ef1caf9192898e88bc6cc7a9de"
+  },
+  "preparation": {
+    "path": "/private/tmp/carry-maturity-fault-controls-prep-20261016-bed5abf3/PREPARATION.json",
+    "resolved_path": "/private/tmp/carry-maturity-fault-controls-prep-20261016-bed5abf3/PREPARATION.json",
+    "sha256": "2d6c8edde85380a02819057c55d1bce24f5e594a14f77ae42434a425f3f9f969"
+  },
+  "controls": {
+    "path": "/private/tmp/carry-maturity-fault-controls-prep-20261016-bed5abf3/FAULT_CONTROLS.json",
+    "resolved_path": "/private/tmp/carry-maturity-fault-controls-prep-20261016-bed5abf3/FAULT_CONTROLS.json",
+    "sha256": "44b3dba198504ab0481253bc00012a7650bf3b8fc0dcb86c58189cf9cf9e979e"
+  },
+  "prep_pins": {
+    "path": "/private/tmp/carry-maturity-fault-controls-prep-20261016-bed5abf3/FILES_SHA256.json",
+    "resolved_path": "/private/tmp/carry-maturity-fault-controls-prep-20261016-bed5abf3/FILES_SHA256.json",
+    "sha256": "0b9e0edfd3ac1ef5a08f5b45d4461e4b8339b212f64857e432eff9168542ca0b"
+  },
+  "manifest": {
+    "path": "/private/tmp/carry-maturity-native-validation-20261016/MANIFEST_REPAIRED.json",
+    "resolved_path": "/private/tmp/carry-maturity-native-validation-20261016/MANIFEST_REPAIRED.json",
+    "sha256": "44c1c98777cd7c23c25647d7ff61cb22ac7f86e4f85e4d06d4a63d6c11b5c51a"
+  },
+  "forge": {
+    "path": "/Users/EBmic/.foundry/bin/forge",
+    "resolved_path": "/Users/EBmic/.foundry/bin/forge",
+    "sha256": "f5457831a5740157932b8324cb8fd05390941ad23ef0db092acd074f1753bd07"
+  },
+  "F01_omit_queue_reset": {
+    "path": "/private/tmp/carry-maturity-fault-controls-prep-20261016-bed5abf3/patches/F01_omit_queue_reset.patch",
+    "resolved_path": "/private/tmp/carry-maturity-fault-controls-prep-20261016-bed5abf3/patches/F01_omit_queue_reset.patch",
+    "sha256": "70ba0ac3b899ada084ccd6947ab8899bb412cdf9a990a5519e74f6acc0b81841"
+  },
+  "F02_omit_mature_reset": {
+    "path": "/private/tmp/carry-maturity-fault-controls-prep-20261016-bed5abf3/patches/F02_omit_mature_reset.patch",
+    "resolved_path": "/private/tmp/carry-maturity-fault-controls-prep-20261016-bed5abf3/patches/F02_omit_mature_reset.patch",
+    "sha256": "57d083a70f7660ef362ef02f41261e146d974c5aa21df3571f786bcdb345545f"
+  },
+  "F03_wrong_maturity_event": {
+    "path": "/private/tmp/carry-maturity-fault-controls-prep-20261016-bed5abf3/patches/F03_wrong_maturity_event.patch",
+    "resolved_path": "/private/tmp/carry-maturity-fault-controls-prep-20261016-bed5abf3/patches/F03_wrong_maturity_event.patch",
+    "sha256": "25ee39d724af894f3ce1d51d5285e8e97c7921b4e215a2a7df953bfa88c2a9f9"
+  },
+  "F04_restart_grace": {
+    "path": "/private/tmp/carry-maturity-fault-controls-prep-20261016-bed5abf3/patches/F04_restart_grace.patch",
+    "resolved_path": "/private/tmp/carry-maturity-fault-controls-prep-20261016-bed5abf3/patches/F04_restart_grace.patch",
+    "sha256": "7945adeaf5ff9ec551562e18d554202c6522862bc9960aa186d58ec1531b3c42"
+  },
+  "F05_do_not_coalesce_close_history": {
+    "path": "/private/tmp/carry-maturity-fault-controls-prep-20261016-bed5abf3/patches/F05_do_not_coalesce_close_history.patch",
+    "resolved_path": "/private/tmp/carry-maturity-fault-controls-prep-20261016-bed5abf3/patches/F05_do_not_coalesce_close_history.patch",
+    "sha256": "3bb8092af2bb60493b70087297a3404698b293b37f5365064f703868b6104590"
+  },
+  "F06_delete_physical_backing": {
+    "path": "/private/tmp/carry-maturity-fault-controls-prep-20261016-bed5abf3/patches/F06_delete_physical_backing.patch",
+    "resolved_path": "/private/tmp/carry-maturity-fault-controls-prep-20261016-bed5abf3/patches/F06_delete_physical_backing.patch",
+    "sha256": "ffee09fe4ccc8c0f3aaff08fe5b4cd87d2473cb163c407eb1e1f927812411600"
+  }
+}

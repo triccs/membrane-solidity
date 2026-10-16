@@ -1,0 +1,68 @@
+{
+  "guard": {
+    "path": "/private/tmp/carry-full-close-candidate-native-integration-20261016/run_native_integration.py",
+    "resolved_path": "/private/tmp/carry-full-close-candidate-native-integration-20261016/run_native_integration.py",
+    "bytes": 28947,
+    "sha256": "07915a155e307eb47fa796264f52ee8f35d490f156832fad150eeae293a37b89"
+  },
+  "node": {
+    "path": "/opt/homebrew/bin/node",
+    "resolved_path": "/opt/homebrew/Cellar/node/23.5.0/bin/node",
+    "bytes": 77560912,
+    "sha256": "9ccbdefcb644e0dff1872ee9ceb54dcadd26b78df6a3c23f04155d301047bcb1"
+  },
+  "quint_cli": {
+    "path": "/opt/homebrew/lib/node_modules/@informalsystems/quint/dist/src/cli.js",
+    "resolved_path": "/opt/homebrew/lib/node_modules/@informalsystems/quint/dist/src/cli.js",
+    "bytes": 16807,
+    "sha256": "ac12595b1cb7253feec93c79417615c6eb20fc3b6a3df35c5e3530b24e90a501"
+  },
+  "quint_package": {
+    "path": "/opt/homebrew/lib/node_modules/@informalsystems/quint/package.json",
+    "resolved_path": "/opt/homebrew/lib/node_modules/@informalsystems/quint/package.json",
+    "bytes": 4867,
+    "sha256": "08355263da6adb7d5578c2cddb9b0e9634d79cfb2f73e4679888031067c332a4"
+  },
+  "quint_apalache": {
+    "path": "/opt/homebrew/lib/node_modules/@informalsystems/quint/dist/src/apalache.js",
+    "resolved_path": "/opt/homebrew/lib/node_modules/@informalsystems/quint/dist/src/apalache.js",
+    "bytes": 20859,
+    "sha256": "cfb5892814ee6049e985dceac731d830ab1d51c6d00f5de17d8ffd8c2646d671"
+  },
+  "quint_config": {
+    "path": "/opt/homebrew/lib/node_modules/@informalsystems/quint/dist/src/config.js",
+    "resolved_path": "/opt/homebrew/lib/node_modules/@informalsystems/quint/dist/src/config.js",
+    "bytes": 1876,
+    "sha256": "19b3e12a9f185f306a9a4045626271ddef7cb42702c6bdd913da59548649fab6"
+  },
+  "apalache_launcher": {
+    "path": "/Users/EBmic/.quint/apalache-dist-0.56.1/apalache/bin/apalache-mc",
+    "resolved_path": "/Users/EBmic/.quint/apalache-dist-0.56.1/apalache/bin/apalache-mc",
+    "bytes": 2798,
+    "sha256": "bda52d2dbdbc7f6e95289a69dfe7ddeb162493ddd3501898d33ea7d1da3a8cd7"
+  },
+  "apalache_jar": {
+    "path": "/Users/EBmic/.quint/apalache-dist-0.56.1/apalache/lib/apalache.jar",
+    "resolved_path": "/Users/EBmic/.quint/apalache-dist-0.56.1/apalache/lib/apalache.jar",
+    "bytes": 135998905,
+    "sha256": "4753c0ebb2cbb266e2c6ac19ab5ca3827d726cc80fd1fc5d7c1eeb64736cd60b"
+  },
+  "java": {
+    "path": "/opt/homebrew/opt/openjdk@17/libexec/openjdk.jdk/Contents/Home/bin/java",
+    "resolved_path": "/opt/homebrew/Cellar/openjdk@17/17.0.19/libexec/openjdk.jdk/Contents/Home/bin/java",
+    "bytes": 69888,
+    "sha256": "72302b3eea3b3eed386ab97ff4987156dbc7e3f1243d28a4cc7f4c5a948a9c3f"
+  },
+  "model": {
+    "path": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/specs/quint/solidity_lift/carry_full_close_maturity.qnt",
+    "resolved_path": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/specs/quint/solidity_lift/carry_full_close_maturity.qnt",
+    "bytes": 13726,
+    "sha256": "df5390fc1138d1f21db7ead08f9403b1e15ba9ff1c9944730f1d101da295993b"
+  },
+  "deny_download": {
+    "path": "/private/tmp/carry-maturity-symbolic-preparation-20261016/deny_download.cjs",
+    "resolved_path": "/private/tmp/carry-maturity-symbolic-preparation-20261016/deny_download.cjs",
+    "bytes": 268,
+    "sha256": "532b9b74585378917a71b0add602116f47a97bac4046b459da59df4b738500ef"
+  }
+}

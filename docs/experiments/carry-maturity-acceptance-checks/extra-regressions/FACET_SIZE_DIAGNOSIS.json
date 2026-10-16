@@ -1,0 +1,566 @@
+{
+  "scope": "Read-only saved-artifact size diagnosis; no new compiler, execution, or runtime authentication",
+  "comparison_receipt": {
+    "origin": "/private/tmp/carry-maturity-extra-regressions-prep-20261016-1193a1b6e9e94e4eb8594da837a5b414/PARENT_ARTIFACT_COMPARISON.json",
+    "sha256": "8434fd883c39411918e1b3b9bcae852536717a66d822e470167b91328642c8fe"
+  },
+  "facet": {
+    "original": {
+      "artifact_path": "/private/tmp/carry-maturity-extra-regressions-prep-20261016-1193a1b6e9e94e4eb8594da837a5b414/runs/original-69a6943fd93c4f459647f10eab9227b8/project/out/CuratorIncentiveFacet.sol/CuratorIncentiveFacet.json",
+      "artifact_sha256": "51812479ef1c1aafb1e23267b1a20ba6065e456b2a57657767d1ec87fb8f0bd8",
+      "artifact_bytes": 240812,
+      "raw_metadata_utf8_sha256": "cf05e748598c54457a4d7955cfcedd6552af6b455105fab4ade077e4750473b9",
+      "creation_template_sha256": "8ed7c09a8c1208dd9f3bf93ab62aaf54f4668f67451fb19fb5d23305c9b5be6f",
+      "runtime_template_sha256": "0f53861d72174b63ba2a34fd114c4018ba833ad767283babc6f3c753db47bc72",
+      "creation_bytes": 37976,
+      "runtime_bytes": 19750,
+      "metadata_source_count": 42,
+      "metadata_source_paths": [
+        "contracts/PointsSystem.sol",
+        "contracts/interfaces/ICuratorCarryLedger.sol",
+        "contracts/interfaces/ICuratorRegistry.sol",
+        "contracts/lib/Constants.sol",
+        "contracts/lib/DecimalNormalizer.sol",
+        "contracts/lib/Math.sol",
+        "contracts/lib/Tokenfactory.sol",
+        "contracts/vaults/CuratorIncentiveFacet.sol",
+        "contracts/vaults/CuratorIncentiveStorage.sol",
+        "contracts/vaults/CuratorRedemptionFacet.sol",
+        "contracts/vaults/CuratorSupplyFacet.sol",
+        "lib/openzeppelin-contracts/contracts/access/AccessControl.sol",
+        "lib/openzeppelin-contracts/contracts/access/IAccessControl.sol",
+        "lib/openzeppelin-contracts/contracts/interfaces/IERC1363.sol",
+        "lib/openzeppelin-contracts/contracts/interfaces/IERC165.sol",
+        "lib/openzeppelin-contracts/contracts/interfaces/IERC20.sol",
+        "lib/openzeppelin-contracts/contracts/interfaces/IERC20Metadata.sol",
+        "lib/openzeppelin-contracts/contracts/interfaces/IERC4626.sol",
+        "lib/openzeppelin-contracts/contracts/interfaces/IERC5267.sol",
+        "lib/openzeppelin-contracts/contracts/interfaces/draft-IERC6093.sol",
+        "lib/openzeppelin-contracts/contracts/token/ERC20/ERC20.sol",
+        "lib/openzeppelin-contracts/contracts/token/ERC20/IERC20.sol",
+        "lib/openzeppelin-contracts/contracts/token/ERC20/extensions/ERC20Permit.sol",
+        "lib/openzeppelin-contracts/contracts/token/ERC20/extensions/IERC20Metadata.sol",
+        "lib/openzeppelin-contracts/contracts/token/ERC20/extensions/IERC20Permit.sol",
+        "lib/openzeppelin-contracts/contracts/token/ERC20/utils/SafeERC20.sol",
+        "lib/openzeppelin-contracts/contracts/utils/Bytes.sol",
+        "lib/openzeppelin-contracts/contracts/utils/Context.sol",
+        "lib/openzeppelin-contracts/contracts/utils/Nonces.sol",
+        "lib/openzeppelin-contracts/contracts/utils/Panic.sol",
+        "lib/openzeppelin-contracts/contracts/utils/ReentrancyGuard.sol",
+        "lib/openzeppelin-contracts/contracts/utils/ShortStrings.sol",
+        "lib/openzeppelin-contracts/contracts/utils/StorageSlot.sol",
+        "lib/openzeppelin-contracts/contracts/utils/Strings.sol",
+        "lib/openzeppelin-contracts/contracts/utils/cryptography/ECDSA.sol",
+        "lib/openzeppelin-contracts/contracts/utils/cryptography/EIP712.sol",
+        "lib/openzeppelin-contracts/contracts/utils/cryptography/MessageHashUtils.sol",
+        "lib/openzeppelin-contracts/contracts/utils/introspection/ERC165.sol",
+        "lib/openzeppelin-contracts/contracts/utils/introspection/IERC165.sol",
+        "lib/openzeppelin-contracts/contracts/utils/math/Math.sol",
+        "lib/openzeppelin-contracts/contracts/utils/math/SafeCast.sol",
+        "lib/openzeppelin-contracts/contracts/utils/math/SignedMath.sol"
+      ],
+      "compiler": {
+        "version": "0.8.28+commit.7893614a"
+      },
+      "settings": {
+        "compilationTarget": {
+          "contracts/vaults/CuratorIncentiveFacet.sol": "CuratorIncentiveFacet"
+        },
+        "evmVersion": "prague",
+        "libraries": {},
+        "metadata": {
+          "bytecodeHash": "ipfs"
+        },
+        "optimizer": {
+          "enabled": true,
+          "runs": 200
+        },
+        "remappings": [
+          ":@openzeppelin/contracts-upgradeable/=lib/openzeppelin-contracts-upgradeable/contracts/",
+          ":@openzeppelin/contracts/=lib/openzeppelin-contracts/contracts/",
+          ":erc4626-tests/=lib/openzeppelin-contracts-upgradeable/lib/erc4626-tests/",
+          ":forge-std/=lib/forge-std/src/",
+          ":halmos-cheatcodes/=lib/openzeppelin-contracts-upgradeable/lib/halmos-cheatcodes/src/",
+          ":openzeppelin-contracts-upgradeable/=lib/openzeppelin-contracts-upgradeable/",
+          ":openzeppelin-contracts/=lib/openzeppelin-contracts/"
+        ],
+        "viaIR": true
+      },
+      "artifact_top_level_fields": [
+        "abi",
+        "bytecode",
+        "deployedBytecode",
+        "id",
+        "metadata",
+        "methodIdentifiers",
+        "rawMetadata",
+        "storageLayout"
+      ],
+      "saved_diagnostic_fields": {
+        "ir": false,
+        "irOptimized": false,
+        "assembly": false,
+        "legacyAssembly": false,
+        "opcodes": false
+      },
+      "bytecode_fields": [
+        "linkReferences",
+        "object",
+        "sourceMap"
+      ],
+      "runtime_fields": [
+        "immutableReferences",
+        "linkReferences",
+        "object",
+        "sourceMap"
+      ]
+    },
+    "candidate": {
+      "artifact_path": "/private/tmp/carry-maturity-extra-regressions-prep-20261016-1193a1b6e9e94e4eb8594da837a5b414/runs/candidate-8b6baf12e1d14e20a3f58d3d16000334/project/out/CuratorIncentiveFacet.sol/CuratorIncentiveFacet.json",
+      "artifact_sha256": "997fcccbbc8b004231eee1c6a441cc5cf7292399bd01d6b915dc2b18989bbc64",
+      "artifact_bytes": 245336,
+      "raw_metadata_utf8_sha256": "cf05e748598c54457a4d7955cfcedd6552af6b455105fab4ade077e4750473b9",
+      "creation_template_sha256": "8d30fffe4e3aee3b014ab0a2f6d6ec4ff606caf124a7f9c5e31b8e964f810ef4",
+      "runtime_template_sha256": "0873705e2795c8f2c9a447caabf0a7d364dc7fcff89553dec649a94f1395cbe0",
+      "creation_bytes": 38574,
+      "runtime_bytes": 20348,
+      "metadata_source_count": 42,
+      "metadata_source_paths": [
+        "contracts/PointsSystem.sol",
+        "contracts/interfaces/ICuratorCarryLedger.sol",
+        "contracts/interfaces/ICuratorRegistry.sol",
+        "contracts/lib/Constants.sol",
+        "contracts/lib/DecimalNormalizer.sol",
+        "contracts/lib/Math.sol",
+        "contracts/lib/Tokenfactory.sol",
+        "contracts/vaults/CuratorIncentiveFacet.sol",
+        "contracts/vaults/CuratorIncentiveStorage.sol",
+        "contracts/vaults/CuratorRedemptionFacet.sol",
+        "contracts/vaults/CuratorSupplyFacet.sol",
+        "lib/openzeppelin-contracts/contracts/access/AccessControl.sol",
+        "lib/openzeppelin-contracts/contracts/access/IAccessControl.sol",
+        "lib/openzeppelin-contracts/contracts/interfaces/IERC1363.sol",
+        "lib/openzeppelin-contracts/contracts/interfaces/IERC165.sol",
+        "lib/openzeppelin-contracts/contracts/interfaces/IERC20.sol",
+        "lib/openzeppelin-contracts/contracts/interfaces/IERC20Metadata.sol",
+        "lib/openzeppelin-contracts/contracts/interfaces/IERC4626.sol",
+        "lib/openzeppelin-contracts/contracts/interfaces/IERC5267.sol",
+        "lib/openzeppelin-contracts/contracts/interfaces/draft-IERC6093.sol",
+        "lib/openzeppelin-contracts/contracts/token/ERC20/ERC20.sol",
+        "lib/openzeppelin-contracts/contracts/token/ERC20/IERC20.sol",
+        "lib/openzeppelin-contracts/contracts/token/ERC20/extensions/ERC20Permit.sol",
+        "lib/openzeppelin-contracts/contracts/token/ERC20/extensions/IERC20Metadata.sol",
+        "lib/openzeppelin-contracts/contracts/token/ERC20/extensions/IERC20Permit.sol",
+        "lib/openzeppelin-contracts/contracts/token/ERC20/utils/SafeERC20.sol",
+        "lib/openzeppelin-contracts/contracts/utils/Bytes.sol",
+        "lib/openzeppelin-contracts/contracts/utils/Context.sol",
+        "lib/openzeppelin-contracts/contracts/utils/Nonces.sol",
+        "lib/openzeppelin-contracts/contracts/utils/Panic.sol",
+        "lib/openzeppelin-contracts/contracts/utils/ReentrancyGuard.sol",
+        "lib/openzeppelin-contracts/contracts/utils/ShortStrings.sol",
+        "lib/openzeppelin-contracts/contracts/utils/StorageSlot.sol",
+        "lib/openzeppelin-contracts/contracts/utils/Strings.sol",
+        "lib/openzeppelin-contracts/contracts/utils/cryptography/ECDSA.sol",
+        "lib/openzeppelin-contracts/contracts/utils/cryptography/EIP712.sol",
+        "lib/openzeppelin-contracts/contracts/utils/cryptography/MessageHashUtils.sol",
+        "lib/openzeppelin-contracts/contracts/utils/introspection/ERC165.sol",
+        "lib/openzeppelin-contracts/contracts/utils/introspection/IERC165.sol",
+        "lib/openzeppelin-contracts/contracts/utils/math/Math.sol",
+        "lib/openzeppelin-contracts/contracts/utils/math/SafeCast.sol",
+        "lib/openzeppelin-contracts/contracts/utils/math/SignedMath.sol"
+      ],
+      "compiler": {
+        "version": "0.8.28+commit.7893614a"
+      },
+      "settings": {
+        "compilationTarget": {
+          "contracts/vaults/CuratorIncentiveFacet.sol": "CuratorIncentiveFacet"
+        },
+        "evmVersion": "prague",
+        "libraries": {},
+        "metadata": {
+          "bytecodeHash": "ipfs"
+        },
+        "optimizer": {
+          "enabled": true,
+          "runs": 200
+        },
+        "remappings": [
+          ":@openzeppelin/contracts-upgradeable/=lib/openzeppelin-contracts-upgradeable/contracts/",
+          ":@openzeppelin/contracts/=lib/openzeppelin-contracts/contracts/",
+          ":erc4626-tests/=lib/openzeppelin-contracts-upgradeable/lib/erc4626-tests/",
+          ":forge-std/=lib/forge-std/src/",
+          ":halmos-cheatcodes/=lib/openzeppelin-contracts-upgradeable/lib/halmos-cheatcodes/src/",
+          ":openzeppelin-contracts-upgradeable/=lib/openzeppelin-contracts-upgradeable/",
+          ":openzeppelin-contracts/=lib/openzeppelin-contracts/"
+        ],
+        "viaIR": true
+      },
+      "artifact_top_level_fields": [
+        "abi",
+        "bytecode",
+        "deployedBytecode",
+        "id",
+        "metadata",
+        "methodIdentifiers",
+        "rawMetadata",
+        "storageLayout"
+      ],
+      "saved_diagnostic_fields": {
+        "ir": false,
+        "irOptimized": false,
+        "assembly": false,
+        "legacyAssembly": false,
+        "opcodes": false
+      },
+      "bytecode_fields": [
+        "linkReferences",
+        "object",
+        "sourceMap"
+      ],
+      "runtime_fields": [
+        "immutableReferences",
+        "linkReferences",
+        "object",
+        "sourceMap"
+      ]
+    }
+  },
+  "ledger": {
+    "original": {
+      "artifact_path": "/private/tmp/carry-maturity-extra-regressions-prep-20261016-1193a1b6e9e94e4eb8594da837a5b414/runs/original-69a6943fd93c4f459647f10eab9227b8/project/out/CuratorCarryLedger.sol/CuratorCarryLedger.json",
+      "artifact_sha256": "b8c015b0cad74c1912403e83a3cdb966016d29ca2e86c6902924a6bf75b770aa",
+      "artifact_bytes": 221926,
+      "raw_metadata_utf8_sha256": "1bf64b06b8a10e9a6421c30672a7dbbe3c557ab7e0bf91d4df902f85c8702da7",
+      "creation_template_sha256": "1c5c38c25a27a7cda7e321212d855dde0f0e00a0cf53c9ac619179c390c620db",
+      "runtime_template_sha256": "02ebad7e65330bbf40c06507364b047b954a4105d781f371a2d036501add3f13",
+      "creation_bytes": 16646,
+      "runtime_bytes": 16600,
+      "metadata_source_count": 8,
+      "metadata_source_paths": [
+        "contracts/interfaces/ICuratorCarryLedger.sol",
+        "contracts/lib/DecimalNormalizer.sol",
+        "contracts/vaults/CuratorCarryLedger.sol",
+        "lib/openzeppelin-contracts/contracts/token/ERC20/IERC20.sol",
+        "lib/openzeppelin-contracts/contracts/token/ERC20/extensions/IERC20Metadata.sol",
+        "lib/openzeppelin-contracts/contracts/utils/Panic.sol",
+        "lib/openzeppelin-contracts/contracts/utils/math/Math.sol",
+        "lib/openzeppelin-contracts/contracts/utils/math/SafeCast.sol"
+      ],
+      "compiler": {
+        "version": "0.8.28+commit.7893614a"
+      },
+      "settings": {
+        "compilationTarget": {
+          "contracts/vaults/CuratorCarryLedger.sol": "CuratorCarryLedger"
+        },
+        "evmVersion": "prague",
+        "libraries": {},
+        "metadata": {
+          "bytecodeHash": "ipfs"
+        },
+        "optimizer": {
+          "enabled": true,
+          "runs": 200
+        },
+        "remappings": [
+          ":@openzeppelin/contracts-upgradeable/=lib/openzeppelin-contracts-upgradeable/contracts/",
+          ":@openzeppelin/contracts/=lib/openzeppelin-contracts/contracts/",
+          ":erc4626-tests/=lib/openzeppelin-contracts-upgradeable/lib/erc4626-tests/",
+          ":forge-std/=lib/forge-std/src/",
+          ":halmos-cheatcodes/=lib/openzeppelin-contracts-upgradeable/lib/halmos-cheatcodes/src/",
+          ":openzeppelin-contracts-upgradeable/=lib/openzeppelin-contracts-upgradeable/",
+          ":openzeppelin-contracts/=lib/openzeppelin-contracts/"
+        ],
+        "viaIR": true
+      },
+      "artifact_top_level_fields": [
+        "abi",
+        "bytecode",
+        "deployedBytecode",
+        "id",
+        "metadata",
+        "methodIdentifiers",
+        "rawMetadata",
+        "storageLayout"
+      ],
+      "saved_diagnostic_fields": {
+        "ir": false,
+        "irOptimized": false,
+        "assembly": false,
+        "legacyAssembly": false,
+        "opcodes": false
+      },
+      "bytecode_fields": [
+        "linkReferences",
+        "object",
+        "sourceMap"
+      ],
+      "runtime_fields": [
+        "immutableReferences",
+        "linkReferences",
+        "object",
+        "sourceMap"
+      ]
+    },
+    "candidate": {
+      "artifact_path": "/private/tmp/carry-maturity-extra-regressions-prep-20261016-1193a1b6e9e94e4eb8594da837a5b414/runs/candidate-8b6baf12e1d14e20a3f58d3d16000334/project/out/CuratorCarryLedger.sol/CuratorCarryLedger.json",
+      "artifact_sha256": "2f29bb283cd6428f606c5198c06907e8c17f58738711c6346b1961592dd60faf",
+      "artifact_bytes": 222550,
+      "raw_metadata_utf8_sha256": "2a842a614c97bfd157880b690186779baeb3a66d4d23660327340eb3e6373e88",
+      "creation_template_sha256": "848ca3c5dc475d3e34df4652e78197a1126db02c0462f996336e337e19139d7d",
+      "runtime_template_sha256": "bf982534c239e76f812a17df8f232fee5abd8b8ecd1f45b3c26d452512b808cb",
+      "creation_bytes": 16703,
+      "runtime_bytes": 16657,
+      "metadata_source_count": 8,
+      "metadata_source_paths": [
+        "contracts/interfaces/ICuratorCarryLedger.sol",
+        "contracts/lib/DecimalNormalizer.sol",
+        "contracts/vaults/CuratorCarryLedger.sol",
+        "lib/openzeppelin-contracts/contracts/token/ERC20/IERC20.sol",
+        "lib/openzeppelin-contracts/contracts/token/ERC20/extensions/IERC20Metadata.sol",
+        "lib/openzeppelin-contracts/contracts/utils/Panic.sol",
+        "lib/openzeppelin-contracts/contracts/utils/math/Math.sol",
+        "lib/openzeppelin-contracts/contracts/utils/math/SafeCast.sol"
+      ],
+      "compiler": {
+        "version": "0.8.28+commit.7893614a"
+      },
+      "settings": {
+        "compilationTarget": {
+          "contracts/vaults/CuratorCarryLedger.sol": "CuratorCarryLedger"
+        },
+        "evmVersion": "prague",
+        "libraries": {},
+        "metadata": {
+          "bytecodeHash": "ipfs"
+        },
+        "optimizer": {
+          "enabled": true,
+          "runs": 200
+        },
+        "remappings": [
+          ":@openzeppelin/contracts-upgradeable/=lib/openzeppelin-contracts-upgradeable/contracts/",
+          ":@openzeppelin/contracts/=lib/openzeppelin-contracts/contracts/",
+          ":erc4626-tests/=lib/openzeppelin-contracts-upgradeable/lib/erc4626-tests/",
+          ":forge-std/=lib/forge-std/src/",
+          ":halmos-cheatcodes/=lib/openzeppelin-contracts-upgradeable/lib/halmos-cheatcodes/src/",
+          ":openzeppelin-contracts-upgradeable/=lib/openzeppelin-contracts-upgradeable/",
+          ":openzeppelin-contracts/=lib/openzeppelin-contracts/"
+        ],
+        "viaIR": true
+      },
+      "artifact_top_level_fields": [
+        "abi",
+        "bytecode",
+        "deployedBytecode",
+        "id",
+        "metadata",
+        "methodIdentifiers",
+        "rawMetadata",
+        "storageLayout"
+      ],
+      "saved_diagnostic_fields": {
+        "ir": false,
+        "irOptimized": false,
+        "assembly": false,
+        "legacyAssembly": false,
+        "opcodes": false
+      },
+      "bytecode_fields": [
+        "linkReferences",
+        "object",
+        "sourceMap"
+      ],
+      "runtime_fields": [
+        "immutableReferences",
+        "linkReferences",
+        "object",
+        "sourceMap"
+      ]
+    }
+  },
+  "facet_raw_metadata_equal": true,
+  "facet_metadata_source_count_each": 42,
+  "facet_metadata_excludes_ledger_implementation": true,
+  "facet_settings_equal": true,
+  "import_graph": {
+    "origin": "/private/tmp/carry-maturity-extra-regressions-prep-20261016-1193a1b6e9e94e4eb8594da837a5b414/PREPARATION.json",
+    "sha256": "38d846129540c5cfe5cd2c36dfb1b3e0f861b3c2694818f5fa02ad120f7a6953",
+    "from": "contracts/vaults/CuratorIncentiveFacet.sol",
+    "to": "contracts/vaults/CuratorCarryLedger.sol",
+    "path": null,
+    "interpretation": "No implementation import path in pinned static closure graph; interface import does exist."
+  },
+  "source_refs": [
+    {
+      "path": "contracts/vaults/CuratorIncentiveFacet.sol",
+      "lines": [
+        9,
+        14,
+        15,
+        78,
+        79
+      ],
+      "meaning": "interface import; child facet imports; constructor child deployments",
+      "origin": "/private/tmp/carry-full-close-candidate-integration/contracts/vaults/CuratorIncentiveFacet.sol",
+      "sha256": "6f502f5c16fd94655c5177bb2fd0e6616e9ac26e95f49f157e1bef9106e35939"
+    }
+  ],
+  "byte_substring_evidence": {
+    "original": {
+      "ledger_complete_templates": {
+        "creation": {
+          "creation": -1,
+          "runtime": -1
+        },
+        "runtime": {
+          "creation": -1,
+          "runtime": -1
+        }
+      },
+      "children": [
+        {
+          "target": "contracts/vaults/CuratorRedemptionFacet.sol:CuratorRedemptionFacet",
+          "artifact_path": "/private/tmp/carry-maturity-extra-regressions-prep-20261016-1193a1b6e9e94e4eb8594da837a5b414/runs/original-69a6943fd93c4f459647f10eab9227b8/project/out/CuratorRedemptionFacet.sol/CuratorRedemptionFacet.json",
+          "artifact_sha256": "1b99f57c79a2ef81745539f324fb432b5aa3ba3613aa7eb89755d5f598da6d78",
+          "creation_bytes": 8704,
+          "creation_sha256": "8f1802250adc1a56a2e15599ddabcd4aca2ef818e21b3337487d84fc5c070b7c",
+          "offset_in_facet_creation": 19947
+        },
+        {
+          "target": "contracts/vaults/CuratorSupplyFacet.sol:CuratorSupplyFacet",
+          "artifact_path": "/private/tmp/carry-maturity-extra-regressions-prep-20261016-1193a1b6e9e94e4eb8594da837a5b414/runs/original-69a6943fd93c4f459647f10eab9227b8/project/out/CuratorSupplyFacet.sol/CuratorSupplyFacet.json",
+          "artifact_sha256": "8666381c95eb977faad90caa991e3bcee46b89f92918f7bff17265f666e92b4b",
+          "creation_bytes": 9325,
+          "creation_sha256": "b5b59f2a05bb62571cda1a7ccfe6c37d6825770b2300c744ec2e037de4e176f2",
+          "offset_in_facet_creation": 28651
+        }
+      ]
+    },
+    "candidate": {
+      "ledger_complete_templates": {
+        "creation": {
+          "creation": -1,
+          "runtime": -1
+        },
+        "runtime": {
+          "creation": -1,
+          "runtime": -1
+        }
+      },
+      "children": [
+        {
+          "target": "contracts/vaults/CuratorRedemptionFacet.sol:CuratorRedemptionFacet",
+          "artifact_path": "/private/tmp/carry-maturity-extra-regressions-prep-20261016-1193a1b6e9e94e4eb8594da837a5b414/runs/candidate-8b6baf12e1d14e20a3f58d3d16000334/project/out/CuratorRedemptionFacet.sol/CuratorRedemptionFacet.json",
+          "artifact_sha256": "d46d8256c8be490b938866f512a727164181d6ced095a430963ec9511620c0df",
+          "creation_bytes": 8704,
+          "creation_sha256": "8f1802250adc1a56a2e15599ddabcd4aca2ef818e21b3337487d84fc5c070b7c",
+          "offset_in_facet_creation": 20545
+        },
+        {
+          "target": "contracts/vaults/CuratorSupplyFacet.sol:CuratorSupplyFacet",
+          "artifact_path": "/private/tmp/carry-maturity-extra-regressions-prep-20261016-1193a1b6e9e94e4eb8594da837a5b414/runs/candidate-8b6baf12e1d14e20a3f58d3d16000334/project/out/CuratorSupplyFacet.sol/CuratorSupplyFacet.json",
+          "artifact_sha256": "e97fb6fcf1942f867b759ec46dcf1f11d54747081e4e2ee3498ad4234db050e0",
+          "creation_bytes": 9325,
+          "creation_sha256": "b5b59f2a05bb62571cda1a7ccfe6c37d6825770b2300c744ec2e037de4e176f2",
+          "offset_in_facet_creation": 29249
+        }
+      ]
+    }
+  },
+  "creation_decomposition": {
+    "original": {
+      "prefix_bytes": 197,
+      "runtime_bytes": 19750,
+      "children_bytes": [
+        8704,
+        9325
+      ],
+      "sum_bytes": 37976,
+      "creation_bytes": 37976
+    },
+    "candidate": {
+      "prefix_bytes": 197,
+      "runtime_bytes": 20348,
+      "children_bytes": [
+        8704,
+        9325
+      ],
+      "sum_bytes": 38574,
+      "creation_bytes": 38574
+    }
+  },
+  "size_limits": {
+    "CuratorIncentiveFacet": {
+      "original": {
+        "runtime_template_bytes": 19750,
+        "runtime_24576_headroom": 4826,
+        "creation_template_bytes": 37976,
+        "creation_49152_headroom_before_constructor_arguments": 11176
+      },
+      "candidate": {
+        "runtime_template_bytes": 20348,
+        "runtime_24576_headroom": 4228,
+        "creation_template_bytes": 38574,
+        "creation_49152_headroom_before_constructor_arguments": 10578
+      }
+    },
+    "CuratorCarryLedger": {
+      "original": {
+        "runtime_template_bytes": 16600,
+        "runtime_24576_headroom": 7976,
+        "creation_template_bytes": 16646,
+        "creation_49152_headroom_before_constructor_arguments": 32506
+      },
+      "candidate": {
+        "runtime_template_bytes": 16657,
+        "runtime_24576_headroom": 7919,
+        "creation_template_bytes": 16703,
+        "creation_49152_headroom_before_constructor_arguments": 32449
+      }
+    },
+    "CuratorRegistry": {
+      "original": {
+        "runtime_template_bytes": 24522,
+        "runtime_24576_headroom": 54,
+        "creation_template_bytes": 48283,
+        "creation_49152_headroom_before_constructor_arguments": 869
+      },
+      "candidate": {
+        "runtime_template_bytes": 24522,
+        "runtime_24576_headroom": 54,
+        "creation_template_bytes": 48283,
+        "creation_49152_headroom_before_constructor_arguments": 869
+      }
+    },
+    "Transmuter": {
+      "original": {
+        "runtime_template_bytes": 57752,
+        "runtime_24576_headroom": -33176,
+        "creation_template_bytes": 59904,
+        "creation_49152_headroom_before_constructor_arguments": -10752
+      },
+      "candidate": {
+        "runtime_template_bytes": 57752,
+        "runtime_24576_headroom": -33176,
+        "creation_template_bytes": 59904,
+        "creation_49152_headroom_before_constructor_arguments": -10752
+      }
+    }
+  },
+  "qualification": "Limits compare saved templates only; creation sizes exclude constructor arguments and installed runtime is not authenticated. Negative full-template substring search is not proof against arbitrary transformed/partial embedding. No precise cause for runtime +598 is established.",
+  "observed_inventory": {
+    "count": 142,
+    "CuratorRegistry_present": true,
+    "Transmuter_present": true,
+    "Cdp_present": false,
+    "LtvDisco_present": false
+  },
+  "explanation_status": "UNEXPLAINED: source/settings/rawMetadata-identical facet runtime template differs by598bytes; no optimizer mechanism inferred",
+  "saved_IR_assembly_status": "No IR, optimized IR, assembly, legacyAssembly or opcode strings present in either selected facet artifact; object/sourceMap/link/immutable fields retained as listed. No compiler launched.",
+  "saved_diagnostic_paths": {
+    "original": [],
+    "candidate": []
+  }
+}

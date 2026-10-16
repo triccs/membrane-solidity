@@ -1,0 +1,123 @@
+[
+  {
+    "id": "F01_omit_queue_reset",
+    "baseline_ledger_sha256": "49d785b0ec4081db10e018ccf6824dd8907dc0881e2b65c9cc135adf57cc0c13",
+    "faulted_ledger_sha256": "051efda32166bce8382465a22fc25bb09493a7294f206ffe9e3f41418bb6b06f",
+    "baseline_line": 837,
+    "before": "        if (afterExposure == 0) {\n            _matureExposure = 0;\n            _resetMaturing();\n",
+    "after": "        if (afterExposure == 0) {\n            _matureExposure = 0;\n",
+    "patch": "patches/F01_omit_queue_reset.patch",
+    "patch_sha256": "70ba0ac3b899ada084ccd6947ab8899bb412cdf9a990a5519e74f6acc0b81841",
+    "expected_detector": "test_YoungFullClosePreservesHistoryAndEvents",
+    "detector_source": "/private/tmp/carry-maturity-native-validation-20261016/candidate/test/CarryFullCloseMaturityEquivalence.t.sol",
+    "detector_lines": [
+      234,
+      240
+    ],
+    "reason": "Queue still contains the young lot after live exposure reaches zero; maturity/scalar assertions must reject it.",
+    "compiler_status": "NOT RUN; ordinary well-typed Solidity edits by source inspection only",
+    "detection_status": "NOT RUN"
+  },
+  {
+    "id": "F02_omit_mature_reset",
+    "baseline_ledger_sha256": "49d785b0ec4081db10e018ccf6824dd8907dc0881e2b65c9cc135adf57cc0c13",
+    "faulted_ledger_sha256": "9ab0245ec4668b67d155de2c4f69131d5e147a8abbedb235d09b876a98d4b1cf",
+    "baseline_line": 837,
+    "before": "        if (afterExposure == 0) {\n            _matureExposure = 0;\n            _resetMaturing();\n",
+    "after": "        if (afterExposure == 0) {\n            _resetMaturing();\n",
+    "patch": "patches/F02_omit_mature_reset.patch",
+    "patch_sha256": "57d083a70f7660ef362ef02f41261e146d974c5aa21df3571f786bcdb345545f",
+    "expected_detector": "test_MixedPartiallyConsumedYoungFirstFullClose",
+    "detector_source": "/private/tmp/carry-maturity-native-validation-20261016/candidate/test/CarryFullCloseMaturityEquivalence.t.sol",
+    "detector_lines": [
+      48,
+      54,
+      56,
+      234,
+      247
+    ],
+    "reason": "The partial-loss checkpoint has already stored mature exposure700; omitting zeroing leaves that stored amount after full close.",
+    "compiler_status": "NOT RUN; ordinary well-typed Solidity edits by source inspection only",
+    "detection_status": "NOT RUN"
+  },
+  {
+    "id": "F03_wrong_maturity_event",
+    "baseline_ledger_sha256": "49d785b0ec4081db10e018ccf6824dd8907dc0881e2b65c9cc135adf57cc0c13",
+    "faulted_ledger_sha256": "6a55f2096176e8c5c1cd3b1849fdc3b55e2c4d470339360ad31b24f0631963d4",
+    "baseline_line": 840,
+    "before": "            emit MaturityExposureUpdated(nowTs, 0, 0, 0);\n",
+    "after": "            emit MaturityExposureUpdated(nowTs, 1, 0, 0);\n",
+    "patch": "patches/F03_wrong_maturity_event.patch",
+    "patch_sha256": "25ee39d724af894f3ce1d51d5285e8e97c7921b4e215a2a7df953bfa88c2a9f9",
+    "expected_detector": "test_YoungFullClosePreservesHistoryAndEvents",
+    "detector_source": "/private/tmp/carry-maturity-native-validation-20261016/candidate/test/CarryFullCloseMaturityEquivalence.t.sol",
+    "detector_lines": [
+      226,
+      230
+    ],
+    "reason": "Only the full-close maturity event payload is wrong; the exact first event data assertion must reject it.",
+    "compiler_status": "NOT RUN; ordinary well-typed Solidity edits by source inspection only",
+    "detection_status": "NOT RUN"
+  },
+  {
+    "id": "F04_restart_grace",
+    "baseline_ledger_sha256": "49d785b0ec4081db10e018ccf6824dd8907dc0881e2b65c9cc135adf57cc0c13",
+    "faulted_ledger_sha256": "a8f6b3d23ddce6ea8d124e6ea3e969a0856234ae6689ccc8d98919d3b44f878a",
+    "baseline_line": 837,
+    "before": "        if (afterExposure == 0) {\n            _matureExposure = 0;\n            _resetMaturing();\n",
+    "after": "        if (afterExposure == 0) {\n            _matureExposure = 0;\n            _resetMaturing();\n            graceStartedAt = 0;\n            graceEndsAt = 0;\n",
+    "patch": "patches/F04_restart_grace.patch",
+    "patch_sha256": "7945adeaf5ff9ec551562e18d554202c6522862bc9960aa186d58ec1531b3c42",
+    "expected_detector": "test_LaterRefillPreservesHistoryAndDownstreamReceiptAttribution",
+    "detector_source": "/private/tmp/carry-maturity-native-validation-20261016/candidate/test/CarryFullCloseMaturityEquivalence.t.sol",
+    "detector_lines": [
+      77,
+      82,
+      85,
+      86
+    ],
+    "reason": "A later refill would reset grace to the later timestamp, violating the original START/DURATION assertions.",
+    "compiler_status": "NOT RUN; ordinary well-typed Solidity edits by source inspection only",
+    "detection_status": "NOT RUN"
+  },
+  {
+    "id": "F05_do_not_coalesce_close_history",
+    "baseline_ledger_sha256": "49d785b0ec4081db10e018ccf6824dd8907dc0881e2b65c9cc135adf57cc0c13",
+    "faulted_ledger_sha256": "274aa74a05ff34a05b35324ef5d47780b149884c1538c3470a7669c4eed3ccbf",
+    "baseline_line": 437,
+    "before": "            if (last.timestamp == block.timestamp) {\n                last.liveExposure = afterExposure;\n",
+    "after": "            if (last.timestamp == block.timestamp && afterExposure != 0) {\n                last.liveExposure = afterExposure;\n",
+    "patch": "patches/F05_do_not_coalesce_close_history.patch",
+    "patch_sha256": "3bb8092af2bb60493b70087297a3404698b293b37f5365064f703868b6104590",
+    "expected_detector": "test_SameTimestampCloseRefillKeepsGraceAndCoalescesHistory",
+    "detector_source": "/private/tmp/carry-maturity-native-validation-20261016/candidate/test/CarryFullCloseMaturityEquivalence.t.sol",
+    "detector_lines": [
+      61,
+      65,
+      66,
+      68
+    ],
+    "reason": "Same-time full close appends another checkpoint instead of coalescing; checkpoint count1 must fail without needing an event-count defect.",
+    "compiler_status": "NOT RUN; ordinary well-typed Solidity edits by source inspection only",
+    "detection_status": "NOT RUN"
+  },
+  {
+    "id": "F06_delete_physical_backing",
+    "baseline_ledger_sha256": "49d785b0ec4081db10e018ccf6824dd8907dc0881e2b65c9cc135adf57cc0c13",
+    "faulted_ledger_sha256": "409a276b989fbfa8a3389c8bc6a39e82337d974fc8ffd03aa8256a32e5579ff1",
+    "baseline_line": 837,
+    "before": "        if (afterExposure == 0) {\n            _matureExposure = 0;\n            _resetMaturing();\n",
+    "after": "        if (afterExposure == 0) {\n            _matureExposure = 0;\n            _resetMaturing();\n            delete _maturityLots;\n",
+    "patch": "patches/F06_delete_physical_backing.patch",
+    "patch_sha256": "ffee09fe4ccc8c0f3aaff08fe5b4cd87d2473cb163c407eb1e1f927812411600",
+    "expected_detector": "test_YoungFullClosePreservesHistoryAndEvents",
+    "detector_source": "/private/tmp/carry-maturity-native-validation-20261016/candidate/test/CarryFullCloseMaturityEquivalence.t.sol",
+    "detector_lines": [
+      237,
+      238
+    ],
+    "reason": "Scalar final state can remain zero while the retained physical lot array is erased; length/content assertions must reject it.",
+    "compiler_status": "NOT RUN; ordinary well-typed Solidity edits by source inspection only",
+    "detection_status": "NOT RUN"
+  }
+]

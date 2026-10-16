@@ -1,0 +1,10 @@
+test_actual_self_sigint_records_then_checkpoint_raises_and_restores (__main__.SymbolicControls.test_actual_self_sigint_records_then_checkpoint_raises_and_restores) ... ok
+test_deadline_checks_after_probe (__main__.SymbolicControls.test_deadline_checks_after_probe) ... ok
+test_expired_deadline_refuses_snapshot (__main__.SymbolicControls.test_expired_deadline_refuses_snapshot) ... ok
+test_timeout_is_nonzero_inconclusive_not_resource_or_invariant_result (__main__.SymbolicControls.test_timeout_is_nonzero_inconclusive_not_resource_or_invariant_result) ... ok
+test_unexpired_deadline_preserves_snapshot_result (__main__.SymbolicControls.test_unexpired_deadline_preserves_snapshot_result) ... ok
+
+----------------------------------------------------------------------
+Ran 5 tests in 0.000s
+
+OK

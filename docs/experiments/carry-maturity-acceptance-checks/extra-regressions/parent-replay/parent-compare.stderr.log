@@ -1,0 +1,13 @@
+Traceback (most recent call last):
+  File "/private/tmp/carry-extra-regressions-parent-replay-50a9b5afdbd3416185c05d82bb8fdc6e/compare_paired_artifacts.py", line 189, in <module>
+    main()
+    ~~~~^^
+  File "/private/tmp/carry-extra-regressions-parent-replay-50a9b5afdbd3416185c05d82bb8fdc6e/compare_paired_artifacts.py", line 175, in main
+    result = load(run / 'result.json')
+  File "/private/tmp/carry-extra-regressions-parent-replay-50a9b5afdbd3416185c05d82bb8fdc6e/compare_paired_artifacts.py", line 14, in load
+    if path.stat().st_size > 16 * 1024 * 1024:
+       ~~~~~~~~~^^
+  File "/opt/homebrew/Cellar/python@3.14/3.14.7/Frameworks/Python.framework/Versions/3.14/lib/python3.14/pathlib/__init__.py", line 654, in stat
+    return os.stat(self, follow_symlinks=follow_symlinks)
+           ~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: '/private/tmp/carry-extra-regressions-parent-replay-50a9b5afdbd3416185c05d82bb8fdc6e/runs/original/result.json'

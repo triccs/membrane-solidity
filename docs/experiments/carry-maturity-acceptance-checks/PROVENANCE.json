@@ -1,0 +1,901 @@
+{
+  "status": "parent payload/origin/input-map verification and local tooling replay completed; scoped observations only",
+  "date": "2026-10-16",
+  "scope": "saved ABI/selector equality, static dormancy, two eight-test baselines and six targeted assertion observations, failed symbolic attempt; completed paired extra regressions and142-target/five-layout saved artifact comparison",
+  "copied_files": [
+    {
+      "path": "faults/PARENT_RESULTS.json",
+      "bytes": 5924,
+      "sha256": "a8c0f83d01b48f78727e8c8c42389dbecb11f6e6d396d18427ceffe4ffc23519",
+      "origin": "/private/tmp/carry-maturity-fault-execution-20261016-96eb9edb/PARENT_RESULTS.json"
+    },
+    {
+      "path": "faults/adapter/run_case.py",
+      "bytes": 12004,
+      "sha256": "fb1a1686aebbe01d367e80c70b75108e158a69dac1382919a58b80e479d7333a",
+      "origin": "/private/tmp/carry-maturity-fault-execution-20261016-96eb9edb/run_case.py"
+    },
+    {
+      "path": "faults/adapter/PINS.json",
+      "bytes": 4244,
+      "sha256": "fa5daaee9e674124420fe93b7d2021c7cc86c9f5a20a57e4e1b6542b1f5a60cd",
+      "origin": "/private/tmp/carry-maturity-fault-execution-20261016-96eb9edb/PINS.json"
+    },
+    {
+      "path": "faults/adapter/README.md",
+      "bytes": 4866,
+      "sha256": "dd933b5abb73df203865f614d1da44a94c11ad737ba475397ee648335ff6d291",
+      "origin": "/private/tmp/carry-maturity-fault-execution-20261016-96eb9edb/README.md"
+    },
+    {
+      "path": "faults/adapter/test_classifier_controls.py",
+      "bytes": 5447,
+      "sha256": "e6286e23ff718bea8e0023e68ad938d9e6ae0548ddb120156280ab83dd4a7897",
+      "origin": "/private/tmp/carry-maturity-fault-execution-20261016-96eb9edb/test_classifier_controls.py"
+    },
+    {
+      "path": "faults/adapter/FILES_SHA256.json",
+      "bytes": 372,
+      "sha256": "7ca44e749790d91b94718fdc816a28479a599aa7e1f695a813cc779514345841",
+      "origin": "/private/tmp/carry-maturity-fault-execution-20261016-96eb9edb/FILES_SHA256.json"
+    },
+    {
+      "path": "faults/preparation/FAULT_CONTROLS.json",
+      "bytes": 7126,
+      "sha256": "44b3dba198504ab0481253bc00012a7650bf3b8fc0dcb86c58189cf9cf9e979e",
+      "origin": "/private/tmp/carry-maturity-fault-controls-prep-20261016-bed5abf3/FAULT_CONTROLS.json"
+    },
+    {
+      "path": "faults/preparation/PLAN.md",
+      "bytes": 6161,
+      "sha256": "63c7a452c5bffb3d5d6b1ef26f2b4ad56eb36df3c93f82298724d33194b0ab36",
+      "origin": "/private/tmp/carry-maturity-fault-controls-prep-20261016-bed5abf3/PLAN.md"
+    },
+    {
+      "path": "faults/preparation/PREPARATION.json",
+      "bytes": 8043,
+      "sha256": "2d6c8edde85380a02819057c55d1bce24f5e594a14f77ae42434a425f3f9f969",
+      "origin": "/private/tmp/carry-maturity-fault-controls-prep-20261016-bed5abf3/PREPARATION.json"
+    },
+    {
+      "path": "faults/preparation/FILES_SHA256.json",
+      "bytes": 1408,
+      "sha256": "0b9e0edfd3ac1ef5a08f5b45d4461e4b8339b212f64857e432eff9168542ca0b",
+      "origin": "/private/tmp/carry-maturity-fault-controls-prep-20261016-bed5abf3/FILES_SHA256.json"
+    },
+    {
+      "path": "faults/preparation/patches/F01_omit_queue_reset.patch",
+      "bytes": 397,
+      "sha256": "70ba0ac3b899ada084ccd6947ab8899bb412cdf9a990a5519e74f6acc0b81841",
+      "origin": "/private/tmp/carry-maturity-fault-controls-prep-20261016-bed5abf3/patches/F01_omit_queue_reset.patch"
+    },
+    {
+      "path": "faults/preparation/patches/F02_omit_mature_reset.patch",
+      "bytes": 440,
+      "sha256": "57d083a70f7660ef362ef02f41261e146d974c5aa21df3571f786bcdb345545f",
+      "origin": "/private/tmp/carry-maturity-fault-controls-prep-20261016-bed5abf3/patches/F02_omit_mature_reset.patch"
+    },
+    {
+      "path": "faults/preparation/patches/F03_wrong_maturity_event.patch",
+      "bytes": 394,
+      "sha256": "25ee39d724af894f3ce1d51d5285e8e97c7921b4e215a2a7df953bfa88c2a9f9",
+      "origin": "/private/tmp/carry-maturity-fault-controls-prep-20261016-bed5abf3/patches/F03_wrong_maturity_event.patch"
+    },
+    {
+      "path": "faults/preparation/patches/F04_restart_grace.patch",
+      "bytes": 366,
+      "sha256": "7945adeaf5ff9ec551562e18d554202c6522862bc9960aa186d58ec1531b3c42",
+      "origin": "/private/tmp/carry-maturity-fault-controls-prep-20261016-bed5abf3/patches/F04_restart_grace.patch"
+    },
+    {
+      "path": "faults/preparation/patches/F05_do_not_coalesce_close_history.patch",
+      "bytes": 588,
+      "sha256": "3bb8092af2bb60493b70087297a3404698b293b37f5365064f703868b6104590",
+      "origin": "/private/tmp/carry-maturity-fault-controls-prep-20261016-bed5abf3/patches/F05_do_not_coalesce_close_history.patch"
+    },
+    {
+      "path": "faults/preparation/patches/F06_delete_physical_backing.patch",
+      "bytes": 338,
+      "sha256": "ffee09fe4ccc8c0f3aaff08fe5b4cd87d2473cb163c407eb1e1f927812411600",
+      "origin": "/private/tmp/carry-maturity-fault-controls-prep-20261016-bed5abf3/patches/F06_delete_physical_backing.patch"
+    },
+    {
+      "path": "faults/runs/original-positive/result.json",
+      "bytes": 22491,
+      "sha256": "557c26beba044cc119ff3a414b1ab8c31d60e7e56bec78eb8207bb2fd8ca652a",
+      "origin": "/private/tmp/carry-maturity-fault-execution-20261016-96eb9edb/original-positive/result.json"
+    },
+    {
+      "path": "faults/runs/original-positive/launch.json",
+      "bytes": 10428,
+      "sha256": "85562fdc07e4ddbfec7e08ed1c9c738793078cb707727f0788f744a1affd97c0",
+      "origin": "/private/tmp/carry-maturity-fault-execution-20261016-96eb9edb/original-positive/launch.json"
+    },
+    {
+      "path": "faults/runs/original-positive/forge.stdout",
+      "bytes": 1575,
+      "sha256": "c453c8b8a6572092d341b7f23cc29c92fe586a7111554a05be08603a06ff11be",
+      "origin": "/private/tmp/carry-maturity-fault-execution-20261016-96eb9edb/original-positive/forge.stdout"
+    },
+    {
+      "path": "faults/runs/original-positive/forge.stderr",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "origin": "/private/tmp/carry-maturity-fault-execution-20261016-96eb9edb/original-positive/forge.stderr"
+    },
+    {
+      "path": "faults/runs/candidate-positive/result.json",
+      "bytes": 22497,
+      "sha256": "af4176797415a6e1d532214dd45aba1b239eeefe8c1a08963faeaf932733f4bd",
+      "origin": "/private/tmp/carry-maturity-fault-execution-20261016-96eb9edb/candidate-positive/result.json"
+    },
+    {
+      "path": "faults/runs/candidate-positive/launch.json",
+      "bytes": 10433,
+      "sha256": "5cdd2ccbb7ec737c8305c48cd1407d54baa4eecbe646be54ac56a04296d0d45b",
+      "origin": "/private/tmp/carry-maturity-fault-execution-20261016-96eb9edb/candidate-positive/launch.json"
+    },
+    {
+      "path": "faults/runs/candidate-positive/forge.stdout",
+      "bytes": 1575,
+      "sha256": "345c19f0facf3cc4a676994fc6ac4dae6e3760f4b27f08452e79193f6ec746d8",
+      "origin": "/private/tmp/carry-maturity-fault-execution-20261016-96eb9edb/candidate-positive/forge.stdout"
+    },
+    {
+      "path": "faults/runs/candidate-positive/forge.stderr",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "origin": "/private/tmp/carry-maturity-fault-execution-20261016-96eb9edb/candidate-positive/forge.stderr"
+    },
+    {
+      "path": "faults/runs/F01_omit_queue_reset/result.json",
+      "bytes": 24048,
+      "sha256": "91a495573e1cacc4dc38fd3963c5266bc628e16758343ecb820cb434441b4886",
+      "origin": "/private/tmp/carry-maturity-fault-execution-20261016-96eb9edb/F01_omit_queue_reset/result.json"
+    },
+    {
+      "path": "faults/runs/F01_omit_queue_reset/launch.json",
+      "bytes": 11556,
+      "sha256": "bc8887138268c570c29f9775c210a0a3531a7b0b56387afe1361811a32e06d66",
+      "origin": "/private/tmp/carry-maturity-fault-execution-20261016-96eb9edb/F01_omit_queue_reset/launch.json"
+    },
+    {
+      "path": "faults/runs/F01_omit_queue_reset/forge.stdout",
+      "bytes": 2545,
+      "sha256": "f6df57f09aea2b752c929f62931cd5a1b69a2651054017ca9bbbfd27cc7747ec",
+      "origin": "/private/tmp/carry-maturity-fault-execution-20261016-96eb9edb/F01_omit_queue_reset/forge.stdout"
+    },
+    {
+      "path": "faults/runs/F01_omit_queue_reset/forge.stderr",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "origin": "/private/tmp/carry-maturity-fault-execution-20261016-96eb9edb/F01_omit_queue_reset/forge.stderr"
+    },
+    {
+      "path": "faults/runs/F02_omit_mature_reset/result.json",
+      "bytes": 23975,
+      "sha256": "b0afa221dac4493dafa58eccfa9ded0e9b50bd2c343fda5e35c55e45d5e0735f",
+      "origin": "/private/tmp/carry-maturity-fault-execution-20261016-96eb9edb/F02_omit_mature_reset/result.json"
+    },
+    {
+      "path": "faults/runs/F02_omit_mature_reset/launch.json",
+      "bytes": 11604,
+      "sha256": "4f3d0915dd9e6bc90fe59660bdc4cf3e0ec6f2ba7e8b074096172d11a600f269",
+      "origin": "/private/tmp/carry-maturity-fault-execution-20261016-96eb9edb/F02_omit_mature_reset/launch.json"
+    },
+    {
+      "path": "faults/runs/F02_omit_mature_reset/forge.stdout",
+      "bytes": 2362,
+      "sha256": "383d10189181d3780f59b82550d9ee3c4f7391c34f0c9551e6fe5eedf4b027c1",
+      "origin": "/private/tmp/carry-maturity-fault-execution-20261016-96eb9edb/F02_omit_mature_reset/forge.stdout"
+    },
+    {
+      "path": "faults/runs/F02_omit_mature_reset/forge.stderr",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "origin": "/private/tmp/carry-maturity-fault-execution-20261016-96eb9edb/F02_omit_mature_reset/forge.stderr"
+    },
+    {
+      "path": "faults/runs/F03_wrong_maturity_event/result.json",
+      "bytes": 27048,
+      "sha256": "9645e4ed566f49fad2a9fbd0666086e16a264d8ed2677bed8d880b28597ddbe4",
+      "origin": "/private/tmp/carry-maturity-fault-execution-20261016-96eb9edb/F03_wrong_maturity_event/result.json"
+    },
+    {
+      "path": "faults/runs/F03_wrong_maturity_event/launch.json",
+      "bytes": 11514,
+      "sha256": "4a61c1b073663afd6a5f267b7a7738624a3ba62bf6d7d7b8cbd2a6aea6868c26",
+      "origin": "/private/tmp/carry-maturity-fault-execution-20261016-96eb9edb/F03_wrong_maturity_event/launch.json"
+    },
+    {
+      "path": "faults/runs/F03_wrong_maturity_event/forge.stdout",
+      "bytes": 7919,
+      "sha256": "1b9d23186875ff97a5a00241fa7bb783c832824d42b93f730f85837240dc27f0",
+      "origin": "/private/tmp/carry-maturity-fault-execution-20261016-96eb9edb/F03_wrong_maturity_event/forge.stdout"
+    },
+    {
+      "path": "faults/runs/F03_wrong_maturity_event/forge.stderr",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "origin": "/private/tmp/carry-maturity-fault-execution-20261016-96eb9edb/F03_wrong_maturity_event/forge.stderr"
+    },
+    {
+      "path": "faults/runs/F04_restart_grace/result.json",
+      "bytes": 24048,
+      "sha256": "1fe5a2511c6d7c0741a66d4512ae7db945a71a883387c1191675a91b088e1d58",
+      "origin": "/private/tmp/carry-maturity-fault-execution-20261016-96eb9edb/F04_restart_grace/result.json"
+    },
+    {
+      "path": "faults/runs/F04_restart_grace/launch.json",
+      "bytes": 11669,
+      "sha256": "4664a7cf023788e94153004d530741dc2ac135d50640bc3ef796ab3f009b0492",
+      "origin": "/private/tmp/carry-maturity-fault-execution-20261016-96eb9edb/F04_restart_grace/launch.json"
+    },
+    {
+      "path": "faults/runs/F04_restart_grace/forge.stdout",
+      "bytes": 2379,
+      "sha256": "e59e434420ea14c46206dedf355d9d0fec0eee236a2a7834d5642c4f51fc4fa1",
+      "origin": "/private/tmp/carry-maturity-fault-execution-20261016-96eb9edb/F04_restart_grace/forge.stdout"
+    },
+    {
+      "path": "faults/runs/F04_restart_grace/forge.stderr",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "origin": "/private/tmp/carry-maturity-fault-execution-20261016-96eb9edb/F04_restart_grace/forge.stderr"
+    },
+    {
+      "path": "faults/runs/F05_do_not_coalesce_close_history/result.json",
+      "bytes": 23926,
+      "sha256": "06c00b90e296261732fe608d59a11442814f0bbcd98578f8cf805e06e8cfa524",
+      "origin": "/private/tmp/carry-maturity-fault-execution-20261016-96eb9edb/F05_do_not_coalesce_close_history/result.json"
+    },
+    {
+      "path": "faults/runs/F05_do_not_coalesce_close_history/launch.json",
+      "bytes": 11730,
+      "sha256": "60d0f0f923810e08241fd9f758e56135c8bf210a39a22bdaad1e74fefcc8d951",
+      "origin": "/private/tmp/carry-maturity-fault-execution-20261016-96eb9edb/F05_do_not_coalesce_close_history/launch.json"
+    },
+    {
+      "path": "faults/runs/F05_do_not_coalesce_close_history/forge.stdout",
+      "bytes": 1871,
+      "sha256": "d55e2a16c4dccb15a752be9c0caaef81caed8d14c9c081faa24fafe61f058563",
+      "origin": "/private/tmp/carry-maturity-fault-execution-20261016-96eb9edb/F05_do_not_coalesce_close_history/forge.stdout"
+    },
+    {
+      "path": "faults/runs/F05_do_not_coalesce_close_history/forge.stderr",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "origin": "/private/tmp/carry-maturity-fault-execution-20261016-96eb9edb/F05_do_not_coalesce_close_history/forge.stderr"
+    },
+    {
+      "path": "faults/runs/F06_delete_physical_backing/result.json",
+      "bytes": 24153,
+      "sha256": "76b915f605023855ce904fae1baa86c03b9090c35d52b591cfed6d570bc502bb",
+      "origin": "/private/tmp/carry-maturity-fault-execution-20261016-96eb9edb/F06_delete_physical_backing/result.json"
+    },
+    {
+      "path": "faults/runs/F06_delete_physical_backing/launch.json",
+      "bytes": 11663,
+      "sha256": "d7cd2f98766af81060bc207e804eefde1f15a55d51511084841220eef12f4c57",
+      "origin": "/private/tmp/carry-maturity-fault-execution-20261016-96eb9edb/F06_delete_physical_backing/launch.json"
+    },
+    {
+      "path": "faults/runs/F06_delete_physical_backing/forge.stdout",
+      "bytes": 2515,
+      "sha256": "0feb54e1804cd1dfac5e3ad2aa60e5beaff0ce3ae9f477c101541ba21b1c923b",
+      "origin": "/private/tmp/carry-maturity-fault-execution-20261016-96eb9edb/F06_delete_physical_backing/forge.stdout"
+    },
+    {
+      "path": "faults/runs/F06_delete_physical_backing/forge.stderr",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "origin": "/private/tmp/carry-maturity-fault-execution-20261016-96eb9edb/F06_delete_physical_backing/forge.stderr"
+    },
+    {
+      "path": "inputs/MANIFEST_REPAIRED.json",
+      "bytes": 22505,
+      "sha256": "44c1c98777cd7c23c25647d7ff61cb22ac7f86e4f85e4d06d4a63d6c11b5c51a",
+      "origin": "/private/tmp/carry-maturity-native-validation-20261016/MANIFEST_REPAIRED.json"
+    },
+    {
+      "path": "inputs/blobs/7614f6078eae0d35dfb89eb1de5f87402bafb2c1845291629ba49fe042e7dc23",
+      "bytes": 6527,
+      "sha256": "7614f6078eae0d35dfb89eb1de5f87402bafb2c1845291629ba49fe042e7dc23",
+      "origin": "/private/tmp/carry-maturity-native-validation-20261016/original/contracts/interfaces/ICuratorCarryLedger.sol"
+    },
+    {
+      "path": "inputs/blobs/c6b42246e77ada3a9d89a8c40a83a0f23868e707a0b8e063b03c43afdd9a051d",
+      "bytes": 4441,
+      "sha256": "c6b42246e77ada3a9d89a8c40a83a0f23868e707a0b8e063b03c43afdd9a051d",
+      "origin": "/private/tmp/carry-maturity-native-validation-20261016/original/contracts/lib/DecimalNormalizer.sol"
+    },
+    {
+      "path": "inputs/blobs/fec1a31a6931c482f8c92aca32c366a65790624b949a8c1a4ce581c232b7cba8",
+      "bytes": 43145,
+      "sha256": "fec1a31a6931c482f8c92aca32c366a65790624b949a8c1a4ce581c232b7cba8",
+      "origin": "/private/tmp/carry-maturity-native-validation-20261016/original/contracts/vaults/CuratorCarryLedger.sol"
+    },
+    {
+      "path": "inputs/blobs/0e5b7fec6b1590704f82b90ed84ea31620b37557a21775c31dc42df658d93b0f",
+      "bytes": 278,
+      "sha256": "0e5b7fec6b1590704f82b90ed84ea31620b37557a21775c31dc42df658d93b0f",
+      "origin": "/private/tmp/carry-maturity-native-validation-20261016/original/foundry.lock"
+    },
+    {
+      "path": "inputs/blobs/e9474316ed6eddeabef8c020b20a568237c6757913ff2da9ba4e095c1325818d",
+      "bytes": 1272,
+      "sha256": "e9474316ed6eddeabef8c020b20a568237c6757913ff2da9ba4e095c1325818d",
+      "origin": "/private/tmp/carry-maturity-native-validation-20261016/original/foundry.toml"
+    },
+    {
+      "path": "inputs/blobs/76b05dda37981797d3d403f29fc6cad79b46e2fc11da47d649ff13acb69158b2",
+      "bytes": 2248,
+      "sha256": "76b05dda37981797d3d403f29fc6cad79b46e2fc11da47d649ff13acb69158b2",
+      "origin": "/private/tmp/carry-maturity-native-validation-20261016/original/lib/forge-std/src/Base.sol"
+    },
+    {
+      "path": "inputs/blobs/969d187807ab6efd54b3b5f255ff7b6f1b130797ddc54fefadc4e4dea9ee8d7b",
+      "bytes": 58826,
+      "sha256": "969d187807ab6efd54b3b5f255ff7b6f1b130797ddc54fefadc4e4dea9ee8d7b",
+      "origin": "/private/tmp/carry-maturity-native-validation-20261016/original/lib/forge-std/src/StdAssertions.sol"
+    },
+    {
+      "path": "inputs/blobs/527455709ac3e7eaf762a86d472ab5081407c46846383e3a261df96b47ca0a4b",
+      "bytes": 15470,
+      "sha256": "527455709ac3e7eaf762a86d472ab5081407c46846383e3a261df96b47ca0a4b",
+      "origin": "/private/tmp/carry-maturity-native-validation-20261016/original/lib/forge-std/src/StdChains.sol"
+    },
+    {
+      "path": "inputs/blobs/ff084bfd87e63ea8a7e16875744d17b0fbbe14ad0cb2d52d787841c6b5c2f7df",
+      "bytes": 33497,
+      "sha256": "ff084bfd87e63ea8a7e16875744d17b0fbbe14ad0cb2d52d787841c6b5c2f7df",
+      "origin": "/private/tmp/carry-maturity-native-validation-20261016/original/lib/forge-std/src/StdCheats.sol"
+    },
+    {
+      "path": "inputs/blobs/17dfd996881264de1e6af6697a3dc7a56ae8ff0717e4cb4f1685bd7fb3a45147",
+      "bytes": 1882,
+      "sha256": "17dfd996881264de1e6af6697a3dc7a56ae8ff0717e4cb4f1685bd7fb3a45147",
+      "origin": "/private/tmp/carry-maturity-native-validation-20261016/original/lib/forge-std/src/StdConstants.sol"
+    },
+    {
+      "path": "inputs/blobs/c1f7271f11a44628810ef6beb2da0c43add131ff9cfcac4d7acd633c269ccf7d",
+      "bytes": 1915,
+      "sha256": "c1f7271f11a44628810ef6beb2da0c43add131ff9cfcac4d7acd633c269ccf7d",
+      "origin": "/private/tmp/carry-maturity-native-validation-20261016/original/lib/forge-std/src/StdError.sol"
+    },
+    {
+      "path": "inputs/blobs/7d3a62087c7d06766e99f8e4f4e50997b0ff8730fb304986f2c4cd895a67fbbd",
+      "bytes": 7264,
+      "sha256": "7d3a62087c7d06766e99f8e4f4e50997b0ff8730fb304986f2c4cd895a67fbbd",
+      "origin": "/private/tmp/carry-maturity-native-validation-20261016/original/lib/forge-std/src/StdInvariant.sol"
+    },
+    {
+      "path": "inputs/blobs/95c69f1c24a366a2d90e7c301ed61d165ccc42f9ccd6c468e5ede2950712c9fb",
+      "bytes": 9643,
+      "sha256": "95c69f1c24a366a2d90e7c301ed61d165ccc42f9ccd6c468e5ede2950712c9fb",
+      "origin": "/private/tmp/carry-maturity-native-validation-20261016/original/lib/forge-std/src/StdJson.sol"
+    },
+    {
+      "path": "inputs/blobs/0fa4e264a66aa539aa11950aee295555bce491c4ee3dd18ba8a702828368c46d",
+      "bytes": 2928,
+      "sha256": "0fa4e264a66aa539aa11950aee295555bce491c4ee3dd18ba8a702828368c46d",
+      "origin": "/private/tmp/carry-maturity-native-validation-20261016/original/lib/forge-std/src/StdMath.sol"
+    },
+    {
+      "path": "inputs/blobs/c3bdc55f5079ece5f4aaa5f6e2f4dc1c744eb17bbfdce18614e5787ee6ceff09",
+      "bytes": 17995,
+      "sha256": "c3bdc55f5079ece5f4aaa5f6e2f4dc1c744eb17bbfdce18614e5787ee6ceff09",
+      "origin": "/private/tmp/carry-maturity-native-validation-20261016/original/lib/forge-std/src/StdStorage.sol"
+    },
+    {
+      "path": "inputs/blobs/3803f5f2ef9a9a7f07342ee3a0522a615834d13130aeeeb9c1ef0444520fbc17",
+      "bytes": 10476,
+      "sha256": "3803f5f2ef9a9a7f07342ee3a0522a615834d13130aeeeb9c1ef0444520fbc17",
+      "origin": "/private/tmp/carry-maturity-native-validation-20261016/original/lib/forge-std/src/StdStyle.sol"
+    },
+    {
+      "path": "inputs/blobs/d3fc05f5edc6abc22084e84eda605f8de2e2a1bd4908df992b431e73f0690cdd",
+      "bytes": 9643,
+      "sha256": "d3fc05f5edc6abc22084e84eda605f8de2e2a1bd4908df992b431e73f0690cdd",
+      "origin": "/private/tmp/carry-maturity-native-validation-20261016/original/lib/forge-std/src/StdToml.sol"
+    },
+    {
+      "path": "inputs/blobs/5e40cd3d1bac6bb3268a28e9375a4c385a3b92aca109191173af0be9ec6c4de9",
+      "bytes": 9504,
+      "sha256": "5e40cd3d1bac6bb3268a28e9375a4c385a3b92aca109191173af0be9ec6c4de9",
+      "origin": "/private/tmp/carry-maturity-native-validation-20261016/original/lib/forge-std/src/StdUtils.sol"
+    },
+    {
+      "path": "inputs/blobs/2e69383110d088b4c413edf79bb71f9d05e4791625fb7fa53429d34440ea50dd",
+      "bytes": 1075,
+      "sha256": "2e69383110d088b4c413edf79bb71f9d05e4791625fb7fa53429d34440ea50dd",
+      "origin": "/private/tmp/carry-maturity-native-validation-20261016/original/lib/forge-std/src/Test.sol"
+    },
+    {
+      "path": "inputs/blobs/d898c65c852bd546abf5447a21b64b3567260f1b71f0c31615f3625d9afeb6a9",
+      "bytes": 134099,
+      "sha256": "d898c65c852bd546abf5447a21b64b3567260f1b71f0c31615f3625d9afeb6a9",
+      "origin": "/private/tmp/carry-maturity-native-validation-20261016/original/lib/forge-std/src/Vm.sol"
+    },
+    {
+      "path": "inputs/blobs/894dc6e40fe62d887df6243112d8c775df2db60babc3024ee04a5564b90af64d",
+      "bytes": 71039,
+      "sha256": "894dc6e40fe62d887df6243112d8c775df2db60babc3024ee04a5564b90af64d",
+      "origin": "/private/tmp/carry-maturity-native-validation-20261016/original/lib/forge-std/src/console.sol"
+    },
+    {
+      "path": "inputs/blobs/62d8ccbd118fec4f99c5e847322d6ca0d7fbe6a0a16e5a26b0590869fcd69357",
+      "bytes": 131,
+      "sha256": "62d8ccbd118fec4f99c5e847322d6ca0d7fbe6a0a16e5a26b0590869fcd69357",
+      "origin": "/private/tmp/carry-maturity-native-validation-20261016/original/lib/forge-std/src/console2.sol"
+    },
+    {
+      "path": "inputs/blobs/890a5b361034daa6006b3ba2275e743cd6197c4d81e3df5732cdce731d3c0868",
+      "bytes": 2141,
+      "sha256": "890a5b361034daa6006b3ba2275e743cd6197c4d81e3df5732cdce731d3c0868",
+      "origin": "/private/tmp/carry-maturity-native-validation-20261016/original/lib/forge-std/src/interfaces/IMulticall3.sol"
+    },
+    {
+      "path": "inputs/blobs/fd74d8ed377e1470217cd6dce7699dcbc4e79b3893f17ae2a298c0e7e4418181",
+      "bytes": 408927,
+      "sha256": "fd74d8ed377e1470217cd6dce7699dcbc4e79b3893f17ae2a298c0e7e4418181",
+      "origin": "/private/tmp/carry-maturity-native-validation-20261016/original/lib/forge-std/src/safeconsole.sol"
+    },
+    {
+      "path": "inputs/blobs/fa7068f56bc180571a6095be6eaef06d51dbe81e30cb128397d993c9599ecc30",
+      "bytes": 6540,
+      "sha256": "fa7068f56bc180571a6095be6eaef06d51dbe81e30cb128397d993c9599ecc30",
+      "origin": "/private/tmp/carry-maturity-native-validation-20261016/original/lib/openzeppelin-contracts/contracts/interfaces/draft-IERC6093.sol"
+    },
+    {
+      "path": "inputs/blobs/06c768a2b794ea59dd6d6c1bfe33cf5098a4a8921aec14cf066576a2bffafce6",
+      "bytes": 14522,
+      "sha256": "06c768a2b794ea59dd6d6c1bfe33cf5098a4a8921aec14cf066576a2bffafce6",
+      "origin": "/private/tmp/carry-maturity-native-validation-20261016/original/lib/openzeppelin-contracts/contracts/proxy/Clones.sol"
+    },
+    {
+      "path": "inputs/blobs/50f34ae16a067a41c2c1091445d11d63788e54c717677cb6d6b0e4cdea2ad21d",
+      "bytes": 10800,
+      "sha256": "50f34ae16a067a41c2c1091445d11d63788e54c717677cb6d6b0e4cdea2ad21d",
+      "origin": "/private/tmp/carry-maturity-native-validation-20261016/original/lib/openzeppelin-contracts/contracts/token/ERC20/ERC20.sol"
+    },
+    {
+      "path": "inputs/blobs/01b6f5c4fa45fd38822b286ecef6daf983d27306dd6362496fa71b3e4600b72c",
+      "bytes": 2781,
+      "sha256": "01b6f5c4fa45fd38822b286ecef6daf983d27306dd6362496fa71b3e4600b72c",
+      "origin": "/private/tmp/carry-maturity-native-validation-20261016/original/lib/openzeppelin-contracts/contracts/token/ERC20/IERC20.sol"
+    },
+    {
+      "path": "inputs/blobs/0b7132f17d14d1d84b41b0bb429be62dafdff00fd3470f68724d8018eb07f57a",
+      "bytes": 684,
+      "sha256": "0b7132f17d14d1d84b41b0bb429be62dafdff00fd3470f68724d8018eb07f57a",
+      "origin": "/private/tmp/carry-maturity-native-validation-20261016/original/lib/openzeppelin-contracts/contracts/token/ERC20/extensions/IERC20Metadata.sol"
+    },
+    {
+      "path": "inputs/blobs/847fda5460fee70f56f4200f59b82ae622bb03c79c77e67af010e31b7e2cc5b6",
+      "bytes": 963,
+      "sha256": "847fda5460fee70f56f4200f59b82ae622bb03c79c77e67af010e31b7e2cc5b6",
+      "origin": "/private/tmp/carry-maturity-native-validation-20261016/original/lib/openzeppelin-contracts/contracts/utils/Context.sol"
+    },
+    {
+      "path": "inputs/blobs/9623aa59745a23a72f313adc5adbf583968bf366a7cbf3fc43c1148d7d2c3c86",
+      "bytes": 4372,
+      "sha256": "9623aa59745a23a72f313adc5adbf583968bf366a7cbf3fc43c1148d7d2c3c86",
+      "origin": "/private/tmp/carry-maturity-native-validation-20261016/original/lib/openzeppelin-contracts/contracts/utils/Create2.sol"
+    },
+    {
+      "path": "inputs/blobs/0704b9d6c032cca8512a3bc3f30f49f86f1f03102d2896a3d23e794b82efea66",
+      "bytes": 896,
+      "sha256": "0704b9d6c032cca8512a3bc3f30f49f86f1f03102d2896a3d23e794b82efea66",
+      "origin": "/private/tmp/carry-maturity-native-validation-20261016/original/lib/openzeppelin-contracts/contracts/utils/Errors.sol"
+    },
+    {
+      "path": "inputs/blobs/e128cbe9c6c406d5a42c26e4079c0a95b369ce552f2d0c3dfd2fcb836c5708f2",
+      "bytes": 5547,
+      "sha256": "e128cbe9c6c406d5a42c26e4079c0a95b369ce552f2d0c3dfd2fcb836c5708f2",
+      "origin": "/private/tmp/carry-maturity-native-validation-20261016/original/lib/openzeppelin-contracts/contracts/utils/LowLevelCall.sol"
+    },
+    {
+      "path": "inputs/blobs/270fc8401c1a13fae6a7a4a2dd6e381b95d658896701e51f0d3e2688acab3dec",
+      "bytes": 1973,
+      "sha256": "270fc8401c1a13fae6a7a4a2dd6e381b95d658896701e51f0d3e2688acab3dec",
+      "origin": "/private/tmp/carry-maturity-native-validation-20261016/original/lib/openzeppelin-contracts/contracts/utils/Panic.sol"
+    },
+    {
+      "path": "inputs/blobs/bdfdbe133991c0c78042957ff5cd97167926fcaf6d15664f3835a076cb066457",
+      "bytes": 32664,
+      "sha256": "bdfdbe133991c0c78042957ff5cd97167926fcaf6d15664f3835a076cb066457",
+      "origin": "/private/tmp/carry-maturity-native-validation-20261016/original/lib/openzeppelin-contracts/contracts/utils/math/Math.sol"
+    },
+    {
+      "path": "inputs/blobs/5779bc848bde39f1ad7bc02b4f708a0040888e0083b1a33f119cd94639350134",
+      "bytes": 34940,
+      "sha256": "5779bc848bde39f1ad7bc02b4f708a0040888e0083b1a33f119cd94639350134",
+      "origin": "/private/tmp/carry-maturity-native-validation-20261016/original/lib/openzeppelin-contracts/contracts/utils/math/SafeCast.sol"
+    },
+    {
+      "path": "inputs/blobs/2edab7ad60797238f449afe33573ab97b1c5baa288fca8cc81fc71e62d41be51",
+      "bytes": 180,
+      "sha256": "2edab7ad60797238f449afe33573ab97b1c5baa288fca8cc81fc71e62d41be51",
+      "origin": "/private/tmp/carry-maturity-native-validation-20261016/original/remappings.txt"
+    },
+    {
+      "path": "inputs/blobs/af4ce7b1c20c821e4e91ec1b26432a7a4224dd1d86f106ff11e6695b0ba5a205",
+      "bytes": 13485,
+      "sha256": "af4ce7b1c20c821e4e91ec1b26432a7a4224dd1d86f106ff11e6695b0ba5a205",
+      "origin": "/private/tmp/carry-maturity-native-validation-20261016/original/test/CarryFullCloseMaturityEquivalence.t.sol"
+    },
+    {
+      "path": "inputs/blobs/b9026b2ec8f30ae13670a9658a3c2a30609c5588e807ee920a94b4ce2415ca46",
+      "bytes": 18175,
+      "sha256": "b9026b2ec8f30ae13670a9658a3c2a30609c5588e807ee920a94b4ce2415ca46",
+      "origin": "/private/tmp/carry-maturity-native-validation-20261016/original/test/CarryFullCloseMaturityInvariant.t.sol"
+    },
+    {
+      "path": "inputs/blobs/5f07079b12d6a5a9e9805bdc03d07fcea8630ad2bd7cf2aac52f42156c37b1d7",
+      "bytes": 46662,
+      "sha256": "5f07079b12d6a5a9e9805bdc03d07fcea8630ad2bd7cf2aac52f42156c37b1d7",
+      "origin": "/private/tmp/carry-maturity-native-validation-20261016/original/test/CuratorCarryLedger.t.sol"
+    },
+    {
+      "path": "inputs/blobs/49d785b0ec4081db10e018ccf6824dd8907dc0881e2b65c9cc135adf57cc0c13",
+      "bytes": 43330,
+      "sha256": "49d785b0ec4081db10e018ccf6824dd8907dc0881e2b65c9cc135adf57cc0c13",
+      "origin": "/private/tmp/carry-maturity-native-validation-20261016/candidate/contracts/vaults/CuratorCarryLedger.sol"
+    },
+    {
+      "path": "abi/PARENT_ABI_COMPATIBILITY.json",
+      "bytes": 1508,
+      "sha256": "cdbde5f95ad836f9c742d2f0964bad6b85a17d3a473e9af7c7c4df81cceb646a",
+      "origin": "/private/tmp/carry-full-close-acceptance-20261016-82b78e23805e49c7a1bf17cd8ef783c4/PARENT_ABI_COMPATIBILITY.json"
+    },
+    {
+      "path": "abi/original.CuratorCarryLedger.json",
+      "bytes": 208174,
+      "sha256": "3bfdff602c565e60ae21bcd1df3dc096dcaafd2c6ae8c1a7815820a4025adeee",
+      "origin": "/private/tmp/carry-maturity-native-validation-20261016/runs/original-all49-bd2c832bf9864eaa9237495685df24e9/project/out/CuratorCarryLedger.sol/CuratorCarryLedger.json"
+    },
+    {
+      "path": "abi/candidate.CuratorCarryLedger.json",
+      "bytes": 210215,
+      "sha256": "b93a05720094bd089942e4ac760a8ac4daa5ca1405c250a4e2cc2b64b36a4460",
+      "origin": "/private/tmp/carry-full-close-candidate-native-integration-20261016/runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/project/out/CuratorCarryLedger.sol/CuratorCarryLedger.json"
+    },
+    {
+      "path": "dormancy/PARENT_CHECK.json",
+      "bytes": 2020,
+      "sha256": "9ef856cea477f184667ba9a8fe35221683c832f5f072c2f106a8200ce58a3f10",
+      "origin": "/private/tmp/carry-dormancy-parent-check-c34d02d29608482db3432a00eee7c1c8/PARENT_CHECK.json"
+    },
+    {
+      "path": "dormancy/selftest.stdout.log",
+      "bytes": 100,
+      "sha256": "cd5d55da211693b69162d51b44d1005f37afe840ec20aef1ba2534b990571432",
+      "origin": "/private/tmp/carry-dormancy-parent-check-c34d02d29608482db3432a00eee7c1c8/selftest.stdout.log"
+    },
+    {
+      "path": "dormancy/selftest.stderr.log",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "origin": "/private/tmp/carry-dormancy-parent-check-c34d02d29608482db3432a00eee7c1c8/selftest.stderr.log"
+    },
+    {
+      "path": "dormancy/candidate.stdout.log",
+      "bytes": 647,
+      "sha256": "46e36b3709de6a73acbf6931e971c2651891c56b26f89dc49a4083fb336a475b",
+      "origin": "/private/tmp/carry-dormancy-parent-check-c34d02d29608482db3432a00eee7c1c8/candidate.stdout.log"
+    },
+    {
+      "path": "dormancy/candidate.stderr.log",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "origin": "/private/tmp/carry-dormancy-parent-check-c34d02d29608482db3432a00eee7c1c8/candidate.stderr.log"
+    },
+    {
+      "path": "dormancy/INPUT_MANIFEST.json",
+      "bytes": 87047,
+      "sha256": "96da5dfc8ba2fd01b86bc623c2856a810ea09bd2f2a4b25b17907733627c1dd7",
+      "origin": "/private/tmp/carry-dormancy-native-candidate-20261016-f3c7ee30-d11e-44d3-8ff2-db8b05b85586/MANIFEST.json"
+    },
+    {
+      "path": "dormancy/VIEW_README.md",
+      "bytes": 1104,
+      "sha256": "faff27515ebe1b5b6abd09c6e9ef41f7f6de549a3648d3263bb82a9935e03fd8",
+      "origin": "/private/tmp/carry-dormancy-native-candidate-20261016-f3c7ee30-d11e-44d3-8ff2-db8b05b85586/README.md"
+    },
+    {
+      "path": "dormancy/check-carry-dormant-boundaries.py",
+      "bytes": 152223,
+      "sha256": "d49aeeac9e4db52879f0375d21f425efc20f8376dc286a95c564cacf4cc1a467",
+      "origin": "/private/tmp/carry-dormancy-native-candidate-20261016-f3c7ee30-d11e-44d3-8ff2-db8b05b85586/scripts/check-carry-dormant-boundaries.py"
+    },
+    {
+      "path": "dormancy/script/DeployLiquidationCore.s.sol",
+      "bytes": 15553,
+      "sha256": "3f09e5bd05a8236e6eb2de72f163d9e1eaf38e6264dd1599e109b8988c034ec8",
+      "origin": "/private/tmp/carry-dormancy-native-candidate-20261016-f3c7ee30-d11e-44d3-8ff2-db8b05b85586/script/DeployLiquidationCore.s.sol"
+    },
+    {
+      "path": "dormancy/script/anvil-test.sh",
+      "bytes": 1865,
+      "sha256": "51e25b86e17c1860a6ae747f6eb0ea3f3a51fd263abba860c959b9f13009d0e2",
+      "origin": "/private/tmp/carry-dormancy-native-candidate-20261016-f3c7ee30-d11e-44d3-8ff2-db8b05b85586/script/anvil-test.sh"
+    },
+    {
+      "path": "dormancy/script/DeployFullSystem.s.sol",
+      "bytes": 98258,
+      "sha256": "e4a4ced350eeba0a699e14ce22504ab7a870fe321cc33520723898e17ca6bd8c",
+      "origin": "/private/tmp/carry-dormancy-native-candidate-20261016-f3c7ee30-d11e-44d3-8ff2-db8b05b85586/script/DeployFullSystem.s.sol"
+    },
+    {
+      "path": "dormancy/script/DeployLocalExtras.s.sol",
+      "bytes": 9871,
+      "sha256": "662bf5af57c1572b602a288c788cb5a9a6a450b248ea266f26e00075ad968849",
+      "origin": "/private/tmp/carry-dormancy-native-candidate-20261016-f3c7ee30-d11e-44d3-8ff2-db8b05b85586/script/DeployLocalExtras.s.sol"
+    },
+    {
+      "path": "dormancy/script/DeployQRacingMint.s.sol",
+      "bytes": 4953,
+      "sha256": "bb5108c299cc9aff211ba6872af14310b4271f6429c8f5557fe6a90f93170ef3",
+      "origin": "/private/tmp/carry-dormancy-native-candidate-20261016-f3c7ee30-d11e-44d3-8ff2-db8b05b85586/script/DeployQRacingMint.s.sol"
+    },
+    {
+      "path": "symbolic-inconclusive/result.json",
+      "bytes": 5093,
+      "sha256": "5ed70547633e5b617169ea77513252b488461258bcf37b832da02b3ed3e148d0",
+      "origin": "/private/tmp/carry-maturity-symbolic-preparation-20261016/run-74f46a754cfd4ba6ae645cbd82c051e9/result.json"
+    },
+    {
+      "path": "symbolic-inconclusive/launch.json",
+      "bytes": 2734,
+      "sha256": "196326e554fe69a60821c5ad164dab3c1742089312bdb63ceda5f90c69fdbe24",
+      "origin": "/private/tmp/carry-maturity-symbolic-preparation-20261016/run-74f46a754cfd4ba6ae645cbd82c051e9/launch.json"
+    },
+    {
+      "path": "symbolic-inconclusive/quint-verify.stdout",
+      "bytes": 7807,
+      "sha256": "4e387ae3ebe691a72ee824e1583d5d08a3ef0be095a659c84f09c783905eef78",
+      "origin": "/private/tmp/carry-maturity-symbolic-preparation-20261016/run-74f46a754cfd4ba6ae645cbd82c051e9/quint-verify.stdout"
+    },
+    {
+      "path": "symbolic-inconclusive/quint-verify.stderr",
+      "bytes": 1003,
+      "sha256": "d1918b06fa26c68a7c7ae2140f90ea00a5d8211d0b274362a16c460f852c358d",
+      "origin": "/private/tmp/carry-maturity-symbolic-preparation-20261016/run-74f46a754cfd4ba6ae645cbd82c051e9/quint-verify.stderr"
+    },
+    {
+      "path": "symbolic-inconclusive/adapter/run_symbolic.py",
+      "bytes": 7526,
+      "sha256": "68dd3b6f654615563dc3c9c113ca6354340766ef1caf9192898e88bc6cc7a9de",
+      "origin": "/private/tmp/carry-maturity-symbolic-preparation-20261016/run_symbolic.py"
+    },
+    {
+      "path": "symbolic-inconclusive/adapter/test_symbolic_controls.py",
+      "bytes": 3159,
+      "sha256": "7872b57800555741a7a4c2147c61a7e5107ed8fc648c7fc2bb9993ec8028b29c",
+      "origin": "/private/tmp/carry-maturity-symbolic-preparation-20261016/test_symbolic_controls.py"
+    },
+    {
+      "path": "symbolic-inconclusive/adapter/PINNED_INPUTS.json",
+      "bytes": 3464,
+      "sha256": "dfadc260c2ce4e67ecfb20fc96c1b1a09c2f054b4671db8c8ef33019e42c55ae",
+      "origin": "/private/tmp/carry-maturity-symbolic-preparation-20261016/PINNED_INPUTS.json"
+    },
+    {
+      "path": "symbolic-inconclusive/adapter/deny_download.cjs",
+      "bytes": 268,
+      "sha256": "532b9b74585378917a71b0add602116f47a97bac4046b459da59df4b738500ef",
+      "origin": "/private/tmp/carry-maturity-symbolic-preparation-20261016/deny_download.cjs"
+    },
+    {
+      "path": "symbolic-inconclusive/adapter/README.md",
+      "bytes": 6446,
+      "sha256": "9b17398bd18dcd80e4a9ff7bb813db309c144dd01846e058743c7d535480ce01",
+      "origin": "/private/tmp/carry-maturity-symbolic-preparation-20261016/README.md"
+    },
+    {
+      "path": "symbolic-inconclusive/carry_full_close_maturity.qnt",
+      "bytes": 13726,
+      "sha256": "df5390fc1138d1f21db7ead08f9403b1e15ba9ff1c9944730f1d101da295993b",
+      "origin": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/specs/quint/solidity_lift/carry_full_close_maturity.qnt"
+    },
+    {
+      "path": "shared/run_native_integration.py",
+      "bytes": 28947,
+      "sha256": "07915a155e307eb47fa796264f52ee8f35d490f156832fad150eeae293a37b89",
+      "origin": "/private/tmp/carry-full-close-candidate-native-integration-20261016/run_native_integration.py"
+    },
+    {
+      "path": "inputs/VARIANT_MAP.json",
+      "bytes": 30344,
+      "sha256": "e532f4fb4de00b0b5fdc6ca7ec3872e838075cfe265f8c4f5a0981403af257b3",
+      "origin": "generated packaging metadata"
+    },
+    {
+      "path": "parent-tooling-replay/fault-classifier.stdout.log",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "origin": "parent packaged-copy replay output"
+    },
+    {
+      "path": "parent-tooling-replay/fault-classifier.stderr.log",
+      "bytes": 915,
+      "sha256": "c968042cf008dd02019fa85f7bb146387f7d3199145de4f6ea1db3e59ec0410e",
+      "origin": "parent packaged-copy replay output"
+    },
+    {
+      "path": "parent-tooling-replay/symbolic-adapter.stdout.log",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "origin": "parent packaged-copy replay output"
+    },
+    {
+      "path": "parent-tooling-replay/symbolic-adapter.stderr.log",
+      "bytes": 793,
+      "sha256": "1af2ea0b59c92e0c28ccf5db837cd6dc9296ebf0ad8fed59755c1a74eeb0e452",
+      "origin": "parent packaged-copy replay output"
+    },
+    {
+      "path": "parent-tooling-replay/PARENT_REPLAY.json",
+      "bytes": 1186,
+      "sha256": "e6fb1f07f1dafcaf2029c47c02f586fe5b56fa39d878b7b1357cc80c6ad81951",
+      "origin": "parent packaged-copy replay receipt"
+    },
+    {
+      "path": "extra-regressions/ADAPTER_README.md",
+      "bytes": 4166,
+      "sha256": "0af2f7f46af0d834cf9c54aa46e517c6b1018cb487208ea0e4b309cb24c8629e",
+      "origin": "/private/tmp/carry-maturity-extra-regressions-prep-20261016-1193a1b6e9e94e4eb8594da837a5b414/ADAPTER_README.md"
+    },
+    {
+      "path": "extra-regressions/ARCHIVE_MANIFEST.json",
+      "bytes": 257468,
+      "sha256": "64685dd221598dad9b2eebd558026c18c52ad15a97b63089f23aa48b9cc2b808",
+      "origin": "generated deterministic archive/manifest from origins recorded in extra-regressions/ARCHIVE_MANIFEST.json"
+    },
+    {
+      "path": "extra-regressions/FILES_SHA256.json",
+      "bytes": 660,
+      "sha256": "23d571ef9121e772f78a63027271d7deff8fd63e12f7d8e78e2b5c8ebaf75a96",
+      "origin": "/private/tmp/carry-maturity-extra-regressions-prep-20261016-1193a1b6e9e94e4eb8594da837a5b414/FILES_SHA256.json"
+    },
+    {
+      "path": "extra-regressions/ORIGINAL_ARTIFACT_INVENTORY.json",
+      "bytes": 59465,
+      "sha256": "b609140f244ce7307e6f055f96706809f4956a055f003af8b274b6312155d30f",
+      "origin": "/private/tmp/carry-maturity-extra-regressions-prep-20261016-1193a1b6e9e94e4eb8594da837a5b414/ORIGINAL_ARTIFACT_INVENTORY.json"
+    },
+    {
+      "path": "extra-regressions/PARENT_ARTIFACT_COMPARISON.json",
+      "bytes": 320417,
+      "sha256": "8434fd883c39411918e1b3b9bcae852536717a66d822e470167b91328642c8fe",
+      "origin": "/private/tmp/carry-maturity-extra-regressions-prep-20261016-1193a1b6e9e94e4eb8594da837a5b414/PARENT_ARTIFACT_COMPARISON.json"
+    },
+    {
+      "path": "extra-regressions/PLAN.md",
+      "bytes": 7516,
+      "sha256": "b22ff06692814779903d1f22a5663f672a4c82a2b4f7de3c8a730784755407fb",
+      "origin": "/private/tmp/carry-maturity-extra-regressions-prep-20261016-1193a1b6e9e94e4eb8594da837a5b414/PLAN.md"
+    },
+    {
+      "path": "extra-regressions/PREPARATION.json",
+      "bytes": 1242259,
+      "sha256": "38d846129540c5cfe5cd2c36dfb1b3e0f861b3c2694818f5fa02ad120f7a6953",
+      "origin": "/private/tmp/carry-maturity-extra-regressions-prep-20261016-1193a1b6e9e94e4eb8594da837a5b414/PREPARATION.json"
+    },
+    {
+      "path": "extra-regressions/compare_paired_artifacts.py",
+      "bytes": 9848,
+      "sha256": "50c8e8151cbec227659d5532a953b14e800427d7805578ebce8458b8994442b2",
+      "origin": "/private/tmp/carry-maturity-extra-regressions-prep-20261016-1193a1b6e9e94e4eb8594da837a5b414/compare_paired_artifacts.py"
+    },
+    {
+      "path": "extra-regressions/evidence.tar.gz",
+      "bytes": 4163570,
+      "sha256": "ad54a4dfe17cdd6096c8e1882ceef8f75906650dc6f74d2711134cea86cb29f1",
+      "origin": "generated deterministic archive/manifest from origins recorded in extra-regressions/ARCHIVE_MANIFEST.json"
+    },
+    {
+      "path": "extra-regressions/run_extra_regressions.py",
+      "bytes": 15406,
+      "sha256": "eb7971f84d780fb06690e137d500018d38a81dd6c05a4c120427ac0d5a03d9d5",
+      "origin": "/private/tmp/carry-maturity-extra-regressions-prep-20261016-1193a1b6e9e94e4eb8594da837a5b414/run_extra_regressions.py"
+    },
+    {
+      "path": "extra-regressions/test_adapter_controls.py",
+      "bytes": 2691,
+      "sha256": "e50b7436f57a062139fe4a5f656f16fbf4980b021695e13433b50025fc10f960",
+      "origin": "/private/tmp/carry-maturity-extra-regressions-prep-20261016-1193a1b6e9e94e4eb8594da837a5b414/test_adapter_controls.py"
+    },
+    {
+      "path": "extra-regressions/test_paired_artifact_controls.py",
+      "bytes": 3281,
+      "sha256": "20559c90b18f7c3a102ee6385d4dc15864170de2a0612334a3337ab41af6a88f",
+      "origin": "/private/tmp/carry-maturity-extra-regressions-prep-20261016-1193a1b6e9e94e4eb8594da837a5b414/test_paired_artifact_controls.py"
+    },
+    {
+      "path": "README.md",
+      "bytes": 10295,
+      "sha256": "ea945ecb233ca67042fea25f3e01a4363db84e45583a5fd80fa38fef75b1fa0b",
+      "origin": "generated evidence summary; parent verification facts preserved and paired evidence appended"
+    },
+    {
+      "path": "extra-regressions/parent-replay/PARENT_REPLAY.json",
+      "bytes": 1660,
+      "sha256": "b731f5f8b81330c40968791007ff6a5188ca7a2511778c77c1e0d61c1a4f8391",
+      "origin": "/private/tmp/carry-extra-regressions-parent-replay-50a9b5afdbd3416185c05d82bb8fdc6e/PARENT_REPLAY.json"
+    },
+    {
+      "path": "extra-regressions/parent-replay/parent-compare-corrected.stderr.log",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "origin": "/private/tmp/carry-extra-regressions-parent-replay-50a9b5afdbd3416185c05d82bb8fdc6e/parent-compare-corrected.stderr.log"
+    },
+    {
+      "path": "extra-regressions/parent-replay/parent-compare-corrected.stdout.log",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "origin": "/private/tmp/carry-extra-regressions-parent-replay-50a9b5afdbd3416185c05d82bb8fdc6e/parent-compare-corrected.stdout.log"
+    },
+    {
+      "path": "extra-regressions/parent-replay/parent-compare.stderr.log",
+      "bytes": 1014,
+      "sha256": "adf5550c5dd9b0211dd5aad5eeb3cfcaa3b86181646e7c688e08e2887933a426",
+      "origin": "/private/tmp/carry-extra-regressions-parent-replay-50a9b5afdbd3416185c05d82bb8fdc6e/parent-compare.stderr.log"
+    },
+    {
+      "path": "extra-regressions/parent-replay/parent-compare.stdout.log",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "origin": "/private/tmp/carry-extra-regressions-parent-replay-50a9b5afdbd3416185c05d82bb8fdc6e/parent-compare.stdout.log"
+    },
+    {
+      "path": "extra-regressions/parent-replay/parent-controls.stderr.log",
+      "bytes": 734,
+      "sha256": "7506fa177da4ba34c311d461d3292ebd98c18ee31d84776cd93ed214490da3ac",
+      "origin": "/private/tmp/carry-extra-regressions-parent-replay-50a9b5afdbd3416185c05d82bb8fdc6e/parent-controls.stderr.log"
+    },
+    {
+      "path": "extra-regressions/parent-replay/parent-controls.stdout.log",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "origin": "/private/tmp/carry-extra-regressions-parent-replay-50a9b5afdbd3416185c05d82bb8fdc6e/parent-controls.stdout.log"
+    },
+    {
+      "path": "extra-regressions/FACET_SIZE_DIAGNOSIS.json",
+      "bytes": 24483,
+      "sha256": "ae1ff40b2f327c155810baf8a7b476b2727ba07eb539583d0569a1e9f40afe67",
+      "origin": "/private/tmp/carry-maturity-extra-regressions-prep-20261016-1193a1b6e9e94e4eb8594da837a5b414/FACET_SIZE_DIAGNOSIS.json"
+    },
+    {
+      "path": "extra-regressions/FACET_SIZE_DIAGNOSIS.md",
+      "bytes": 2317,
+      "sha256": "9f9a950f7a0a971e991725354e76ead5c11dbca05143e628b7925d611d898859",
+      "origin": "/private/tmp/carry-maturity-extra-regressions-prep-20261016-1193a1b6e9e94e4eb8594da837a5b414/FACET_SIZE_DIAGNOSIS.md"
+    }
+  ],
+  "variant_input_references": 80,
+  "unique_input_blobs": 41,
+  "exclusions": [
+    "complete out/cache trees beyond two ABI artifacts and selected142 production artifacts per extra-regression variant",
+    "toolchain binaries, cached JAR and transitive runtime/dependency closures",
+    "190-file dormancy contracts snapshot (its exact manifest retained instead)",
+    "new indexed-fold symbolic model candidate"
+  ],
+  "claims_not_made": [
+    "portable replay",
+    "artifact/runtime authentication",
+    "full mutation campaign or kill percentage",
+    "successful symbolic verification",
+    "production adoption"
+  ],
+  "parent_verification": {
+    "original_payload_files": 119,
+    "exact_origin_files": 117,
+    "variant_input_references": 80,
+    "unique_input_blobs": 41,
+    "packaged_tooling_methods_passed": 12,
+    "replay_receipt": "parent-tooling-replay/PARENT_REPLAY.json"
+  },
+  "extra_regressions_archive_members": 572
+}

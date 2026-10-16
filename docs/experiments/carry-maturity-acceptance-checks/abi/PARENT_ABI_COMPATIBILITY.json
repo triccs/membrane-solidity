@@ -1,0 +1,28 @@
+{
+  "status": "exact-saved-abi-and-selectors-equal",
+  "original_artifact": "/private/tmp/carry-maturity-native-validation-20261016/runs/original-all49-bd2c832bf9864eaa9237495685df24e9/project/out/CuratorCarryLedger.sol/CuratorCarryLedger.json",
+  "original_artifact_sha256": "3bfdff602c565e60ae21bcd1df3dc096dcaafd2c6ae8c1a7815820a4025adeee",
+  "candidate_artifact": "/private/tmp/carry-full-close-candidate-native-integration-20261016/runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/project/out/CuratorCarryLedger.sol/CuratorCarryLedger.json",
+  "candidate_artifact_sha256": "b93a05720094bd089942e4ac760a8ac4daa5ca1405c250a4e2cc2b64b36a4460",
+  "checks": {
+    "artifact_abi": {
+      "equal": true,
+      "entry_count": 84,
+      "canonical_json_sha256": "a422451c91dcd3585f3e1dc29a71fe446be939386e94f73cfa5f333f0c4fb8d7"
+    },
+    "raw_metadata_abi": {
+      "equal": true,
+      "entry_count": 84,
+      "canonical_json_sha256": "2638de946e6e98b0be270ba88f80078119c8985bbd1c0e1bc9b963cb3531276e"
+    },
+    "method_identifiers": {
+      "equal": true,
+      "entry_count": 50,
+      "canonical_json_sha256": "b6aa94c806fcc571bd285f790fe1513a3dbf0b7b12cd73e9fdf44c8586a76454"
+    }
+  },
+  "canonical_json_encoding": "UTF8; sort_keys=True; separators comma/colon; ensure_ascii=False",
+  "storage_layout_available": false,
+  "storage_layout_verified": false,
+  "scope": "Saved original-native and candidate-native ABI/selector compatibility only; no recompile or production adoption"
+}

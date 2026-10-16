@@ -1,0 +1,11 @@
+test_conflicting_forward_mapping_fails (__main__.Controls.test_conflicting_forward_mapping_fails) ... ok
+test_conflicting_reverse_mapping_fails (__main__.Controls.test_conflicting_reverse_mapping_fails) ... ok
+test_id_renaming_allowed_and_reported (__main__.Controls.test_id_renaming_allowed_and_reported) ... ok
+test_member_order_fails (__main__.Controls.test_member_order_fails) ... ok
+test_shared_nonsole_target_deletion_refused (__main__.Controls.test_shared_nonsole_target_deletion_refused) ... ok
+test_slot_member_type_and_unknown_field_changes_fail (__main__.Controls.test_slot_member_type_and_unknown_field_changes_fail) ... ok
+
+----------------------------------------------------------------------
+Ran 6 tests in 0.001s
+
+OK

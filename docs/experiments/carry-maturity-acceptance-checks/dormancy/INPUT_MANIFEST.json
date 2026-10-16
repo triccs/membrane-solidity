@@ -1,0 +1,1398 @@
+{
+  "purpose": "Unadopted candidate defensive static-check view; checker not executed",
+  "canonical_root": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation",
+  "canonical_head_before": "7c0ef5c255ce4f5dd035b0a7eaee8c054af3daa3",
+  "canonical_head_after": "7c0ef5c255ce4f5dd035b0a7eaee8c054af3daa3",
+  "canonical_status_before": "",
+  "canonical_status_after": "",
+  "candidate_project": "/private/tmp/carry-full-close-candidate-native-integration-20261016/runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/project",
+  "source_manifest": "/private/tmp/carry-full-close-candidate-integration/SOURCE_INPUTS.json",
+  "source_manifest_sha256": "28b3202cc47c6a46ad4ecbe65ba3c96b443ab2ef94d0b5992ec9b257e18d28e0",
+  "source_manifest_historical_canonical_head": "8e7c98516ea08d4ce9737b216120df17c125a97c",
+  "production_roots": [
+    "contracts",
+    "script"
+  ],
+  "counts": {
+    "candidate_contract_files": 190,
+    "canonical_tracked_script_files": 5,
+    "canonical_checker_files": 1,
+    "copied_files": 196
+  },
+  "excluded": "All files outside candidate contracts/, canonical tracked script/, and canonical scripts/check-carry-dormant-boundaries.py. No test/, lib/, foundry.toml, remappings, out/, cache/, Git metadata, other scripts/, or untracked deployment files copied. README and MANIFEST are new metadata only.",
+  "files": [
+    {
+      "path": "contracts/Acquisition.sol",
+      "bytes": 35709,
+      "sha256": "5526e8f01d045dd255879c186f93e0bb15d36630f1eea7b2605276a698bf334c",
+      "source": "/private/tmp/carry-full-close-candidate-native-integration-20261016/runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/project/contracts/Acquisition.sol",
+      "pin_basis": "SOURCE_INPUTS.json source_config_sha256"
+    },
+    {
+      "path": "contracts/Auction.sol",
+      "bytes": 71718,
+      "sha256": "ea5ba8172da4d2952f9a417d206a037b214934556929e0b8fe36b319bbfc21ba",
+      "source": "/private/tmp/carry-full-close-candidate-native-integration-20261016/runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/project/contracts/Auction.sol",
+      "pin_basis": "SOURCE_INPUTS.json source_config_sha256"
+    },
+    {
+      "path": "contracts/CapController.sol",
+      "bytes": 12099,
+      "sha256": "68be4520d8d0f9bac1a97f19a305f491ca68257cf349cbee12fbaf8ec21e6c4e",
+      "source": "/private/tmp/carry-full-close-candidate-native-integration-20261016/runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/project/contracts/CapController.sol",
+      "pin_basis": "SOURCE_INPUTS.json source_config_sha256"
+    },
+    {
+      "path": "contracts/Cdp.sol",
+      "bytes": 283226,
+      "sha256": "d828c865c731488e33a3e360508ce14defc931890892826d96429c3e12110d92",
+      "source": "/private/tmp/carry-full-close-candidate-native-integration-20261016/runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/project/contracts/Cdp.sol",
+      "pin_basis": "SOURCE_INPUTS.json source_config_sha256"
+    },
+    {
+      "path": "contracts/Collateral.sol",
+      "bytes": 30695,
+      "sha256": "9dc4ab52beb03850dc6a8ec6b8992ad8aaed4fb845b20b0949d231af2d9494e6",
+      "source": "/private/tmp/carry-full-close-candidate-native-integration-20261016/runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/project/contracts/Collateral.sol",
+      "pin_basis": "SOURCE_INPUTS.json source_config_sha256"
+    },
+    {
+      "path": "contracts/CuratorAllocator.sol",
+      "bytes": 16748,
+      "sha256": "596cd0b4fc21ce885c06d8f3f188b4c509d35cae3d4aecd2266cbfc8caa98b4f",
+      "source": "/private/tmp/carry-full-close-candidate-native-integration-20261016/runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/project/contracts/CuratorAllocator.sol",
+      "pin_basis": "SOURCE_INPUTS.json source_config_sha256"
+    },
+    {
+      "path": "contracts/CuratorPhiFacet.sol",
+      "bytes": 14775,
+      "sha256": "105fb98ebad988cdf204661b92c2a9ce81fdec82c10312d19b116e7b423f41ae",
+      "source": "/private/tmp/carry-full-close-candidate-native-integration-20261016/runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/project/contracts/CuratorPhiFacet.sol",
+      "pin_basis": "SOURCE_INPUTS.json source_config_sha256"
+    },
+    {
+      "path": "contracts/CuratorRateIndex.sol",
+      "bytes": 34630,
+      "sha256": "8ca00f8e0c804e2aa3817ac47e2887992c990aab582e959cc6cf16bed87c2903",
+      "source": "/private/tmp/carry-full-close-candidate-native-integration-20261016/runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/project/contracts/CuratorRateIndex.sol",
+      "pin_basis": "SOURCE_INPUTS.json source_config_sha256"
+    },
+    {
+      "path": "contracts/CuratorRegistry.sol",
+      "bytes": 74191,
+      "sha256": "7922920037a1387b6d510a69ef81d321a44dc1d3bfaf6307fadc4fc840b5cf0b",
+      "source": "/private/tmp/carry-full-close-candidate-native-integration-20261016/runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/project/contracts/CuratorRegistry.sol",
+      "pin_basis": "SOURCE_INPUTS.json source_config_sha256"
+    },
+    {
+      "path": "contracts/CuratorRegistryRateFacet.sol",
+      "bytes": 3541,
+      "sha256": "2aa1a80e54c5dcae8d80b372d07f046d5921f43bec99520ded34cef4ab7d2fd7",
+      "source": "/private/tmp/carry-full-close-candidate-native-integration-20261016/runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/project/contracts/CuratorRegistryRateFacet.sol",
+      "pin_basis": "SOURCE_INPUTS.json source_config_sha256"
+    },
+    {
+      "path": "contracts/CuratorVaultFactory.sol",
+      "bytes": 20499,
+      "sha256": "44efde9a310982b4c48a1c9d93c338c5ae66dd209e2cd9fc06b9ef49c49e5ae5",
+      "source": "/private/tmp/carry-full-close-candidate-native-integration-20261016/runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/project/contracts/CuratorVaultFactory.sol",
+      "pin_basis": "SOURCE_INPUTS.json source_config_sha256"
+    },
+    {
+      "path": "contracts/Debt.sol",
+      "bytes": 27302,
+      "sha256": "dc474d434f722365c44640d75bd894ada83394722064e311fdba74d5fb225d65",
+      "source": "/private/tmp/carry-full-close-candidate-native-integration-20261016/runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/project/contracts/Debt.sol",
+      "pin_basis": "SOURCE_INPUTS.json source_config_sha256"
+    },
+    {
+      "path": "contracts/DiscoCapVoting.sol",
+      "bytes": 20283,
+      "sha256": "e0495ad6b5cb3ea2da87600449c612b2ca792ebdbeca3b5ec60a8d459801e353",
+      "source": "/private/tmp/carry-full-close-candidate-native-integration-20261016/runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/project/contracts/DiscoCapVoting.sol",
+      "pin_basis": "SOURCE_INPUTS.json source_config_sha256"
+    },
+    {
+      "path": "contracts/DiscoVaultFactory.sol",
+      "bytes": 3024,
+      "sha256": "69501faf04714608498e66588958b53b34a09ba33f6631658efda62cbb56b5f1",
+      "source": "/private/tmp/carry-full-close-candidate-native-integration-20261016/runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/project/contracts/DiscoVaultFactory.sol",
+      "pin_basis": "SOURCE_INPUTS.json source_config_sha256"
+    },
+    {
+      "path": "contracts/FounderRevenue.sol",
+      "bytes": 4090,
+      "sha256": "d34bbd883d832cdd482a069091fc94865e4007dd5ab75fdd6f318d94fc29c19a",
+      "source": "/private/tmp/carry-full-close-candidate-native-integration-20261016/runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/project/contracts/FounderRevenue.sol",
+      "pin_basis": "SOURCE_INPUTS.json source_config_sha256"
+    },
+    {
+      "path": "contracts/Governance.sol",
+      "bytes": 27035,
+      "sha256": "8304c86176932510d34c7741444474d0f553a1af5ec22b926df5d27365a2f6a6",
+      "source": "/private/tmp/carry-full-close-candidate-native-integration-20261016/runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/project/contracts/Governance.sol",
+      "pin_basis": "SOURCE_INPUTS.json source_config_sha256"
+    },
+    {
+      "path": "contracts/LiqQueue.sol",
+      "bytes": 120346,
+      "sha256": "c5b7751f1beff6f29e305bc44daae0c91b2215ece2b4d2810e0ba1b78ac78702",
+      "source": "/private/tmp/carry-full-close-candidate-native-integration-20261016/runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/project/contracts/LiqQueue.sol",
+      "pin_basis": "SOURCE_INPUTS.json source_config_sha256"
+    },
+    {
+      "path": "contracts/LiquidationEngine.sol",
+      "bytes": 129814,
+      "sha256": "af2ea010bb54fa903749acecb38166fa6e86b2f3c00625d8e2d542371b8fc05b",
+      "source": "/private/tmp/carry-full-close-candidate-native-integration-20261016/runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/project/contracts/LiquidationEngine.sol",
+      "pin_basis": "SOURCE_INPUTS.json source_config_sha256"
+    },
+    {
+      "path": "contracts/LiquidationEscrow.sol",
+      "bytes": 14398,
+      "sha256": "48428d409e5b3a0f675a30294c82c05fd86643a1b2cb07a62cd015066a36d548",
+      "source": "/private/tmp/carry-full-close-candidate-native-integration-20261016/runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/project/contracts/LiquidationEscrow.sol",
+      "pin_basis": "SOURCE_INPUTS.json source_config_sha256"
+    },
+    {
+      "path": "contracts/LiquidityStressController.sol",
+      "bytes": 10546,
+      "sha256": "af07bcbd70967c484d95207625fb5ad464ec56da01757bd9b1e300279ef5858c",
+      "source": "/private/tmp/carry-full-close-candidate-native-integration-20261016/runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/project/contracts/LiquidityStressController.sol",
+      "pin_basis": "SOURCE_INPUTS.json source_config_sha256"
+    },
+    {
+      "path": "contracts/LqProfileRegistry.sol",
+      "bytes": 81213,
+      "sha256": "59876b4b97e22ca45798b146a97482d8dd4ae18a6f7ab59c26c74fa34c517f6b",
+      "source": "/private/tmp/carry-full-close-candidate-native-integration-20261016/runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/project/contracts/LqProfileRegistry.sol",
+      "pin_basis": "SOURCE_INPUTS.json source_config_sha256"
+    },
+    {
+      "path": "contracts/LtvDisco.sol",
+      "bytes": 156039,
+      "sha256": "6817a95e797f3fb61707314ba9ddcdd69c33b1c1bcea9f69cb3190aaaa67de69",
+      "source": "/private/tmp/carry-full-close-candidate-native-integration-20261016/runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/project/contracts/LtvDisco.sol",
+      "pin_basis": "SOURCE_INPUTS.json source_config_sha256"
+    },
+    {
+      "path": "contracts/Oracle.sol",
+      "bytes": 57770,
+      "sha256": "6f389780da858d3bdf26213b7c1175230eeb0d79b34b3b2eec57417e2ac7eaeb",
+      "source": "/private/tmp/carry-full-close-candidate-native-integration-20261016/runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/project/contracts/Oracle.sol",
+      "pin_basis": "SOURCE_INPUTS.json source_config_sha256"
+    },
+    {
+      "path": "contracts/PointsSystem.sol",
+      "bytes": 49217,
+      "sha256": "4419ef69c4ad190c801845f94973bfd53ccf6fee9aa5e119187bbdd4f6792b93",
+      "source": "/private/tmp/carry-full-close-candidate-native-integration-20261016/runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/project/contracts/PointsSystem.sol",
+      "pin_basis": "SOURCE_INPUTS.json source_config_sha256"
+    },
+    {
+      "path": "contracts/RedemptionEngine.sol",
+      "bytes": 21272,
+      "sha256": "e06c85ab24ad948ae20cd25058f33c8dbec13f3061fb29e3806722f93c10d367",
+      "source": "/private/tmp/carry-full-close-candidate-native-integration-20261016/runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/project/contracts/RedemptionEngine.sol",
+      "pin_basis": "SOURCE_INPUTS.json source_config_sha256"
+    },
+    {
+      "path": "contracts/RevenueDistributor.sol",
+      "bytes": 76072,
+      "sha256": "0462f2387be58e0975a33ecfb972af644945c9acec908c0aa3aa17ea06c882c0",
+      "source": "/private/tmp/carry-full-close-candidate-native-integration-20261016/runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/project/contracts/RevenueDistributor.sol",
+      "pin_basis": "SOURCE_INPUTS.json source_config_sha256"
+    },
+    {
+      "path": "contracts/SacrificeLedger.sol",
+      "bytes": 33956,
+      "sha256": "4c0499d3bf8cbef4f14ea95e9c7e583ca1141dc7848de2e2d3ea14ff5c52d560",
+      "source": "/private/tmp/carry-full-close-candidate-native-integration-20261016/runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/project/contracts/SacrificeLedger.sol",
+      "pin_basis": "SOURCE_INPUTS.json source_config_sha256"
+    },
+    {
+      "path": "contracts/Staking.sol",
+      "bytes": 34881,
+      "sha256": "69ea1835d0b69881293d07de439fd13707bcdf7d3eee0d305771f7856ad6e271",
+      "source": "/private/tmp/carry-full-close-candidate-native-integration-20261016/runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/project/contracts/Staking.sol",
+      "pin_basis": "SOURCE_INPUTS.json source_config_sha256"
+    },
+    {
+      "path": "contracts/SystemDiscounts.sol",
+      "bytes": 7915,
+      "sha256": "96e2567bc1665331a29866beb0f2d46dd890a614ba13f3fd7c748e110c014ef2",
+      "source": "/private/tmp/carry-full-close-candidate-native-integration-20261016/runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/project/contracts/SystemDiscounts.sol",
+      "pin_basis": "SOURCE_INPUTS.json source_config_sha256"
+    },
+    {
+      "path": "contracts/TranchePotAdapter.sol",
+      "bytes": 4078,
+      "sha256": "3ec60316d236d5d558f3a16429458cfb35af180238a83dcdabb99d3998f8c3ec",
+      "source": "/private/tmp/carry-full-close-candidate-native-integration-20261016/runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/project/contracts/TranchePotAdapter.sol",
+      "pin_basis": "SOURCE_INPUTS.json source_config_sha256"
+    },
+    {
+      "path": "contracts/TrancheVaultFactory.sol",
+      "bytes": 4494,
+      "sha256": "bbf50f6a8653e3e937738dabc32455a6aa9478caa9490ad28f657c34e737ed3b",
+      "source": "/private/tmp/carry-full-close-candidate-native-integration-20261016/runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/project/contracts/TrancheVaultFactory.sol",
+      "pin_basis": "SOURCE_INPUTS.json source_config_sha256"
+    },
+    {
+      "path": "contracts/Transmuter.sol",
+      "bytes": 219942,
+      "sha256": "6d92f6f6bf7616059f755133e02485700f0531e161ecd8c8c47cfcfea5a98d5e",
+      "source": "/private/tmp/carry-full-close-candidate-native-integration-20261016/runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/project/contracts/Transmuter.sol",
+      "pin_basis": "SOURCE_INPUTS.json source_config_sha256"
+    },
+    {
+      "path": "contracts/TwalOracle.sol",
+      "bytes": 17070,
+      "sha256": "69aa1d15e7300ee8ec1daa652285cdff66e10c253ed6b3970e745780ab8525ab",
+      "source": "/private/tmp/carry-full-close-candidate-native-integration-20261016/runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/project/contracts/TwalOracle.sol",
+      "pin_basis": "SOURCE_INPUTS.json source_config_sha256"
+    },
+    {
+      "path": "contracts/UniswapV3SellWallRouter.sol",
+      "bytes": 17558,
+      "sha256": "68e2d76d65bf3cccb0cd4784249790054ca6ddfbed7aba4bd0bdd01b25a678e4",
+      "source": "/private/tmp/carry-full-close-candidate-native-integration-20261016/runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/project/contracts/UniswapV3SellWallRouter.sol",
+      "pin_basis": "SOURCE_INPUTS.json source_config_sha256"
+    },
+    {
+      "path": "contracts/Vesting.sol",
+      "bytes": 36084,
+      "sha256": "be6c8c3085c9d4d7fd58380bf93b3232eb0b4880c8a52a6271afe0a92d5bc72e",
+      "source": "/private/tmp/carry-full-close-candidate-native-integration-20261016/runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/project/contracts/Vesting.sol",
+      "pin_basis": "SOURCE_INPUTS.json source_config_sha256"
+    },
+    {
+      "path": "contracts/VolatilityTracker.sol",
+      "bytes": 23422,
+      "sha256": "b6fb0f412098c95dd1fb94d01a6088a084b668b542b53661ad41230136f75a17",
+      "source": "/private/tmp/carry-full-close-candidate-native-integration-20261016/runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/project/contracts/VolatilityTracker.sol",
+      "pin_basis": "SOURCE_INPUTS.json source_config_sha256"
+    },
+    {
+      "path": "contracts/interfaces/IAaveV3PoolMinimal.sol",
+      "bytes": 1302,
+      "sha256": "8070b3d7ec96d08ac48d658c5bc7d6e46c9226aac3b06e2b1977a101d0711107",
+      "source": "/private/tmp/carry-full-close-candidate-native-integration-20261016/runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/project/contracts/interfaces/IAaveV3PoolMinimal.sol",
+      "pin_basis": "SOURCE_INPUTS.json source_config_sha256"
+    },
+    {
+      "path": "contracts/interfaces/IAggregatorV3.sol",
+      "bytes": 498,
+      "sha256": "b9efc845cd7da87595404b76064001d0cd2e6fdf07ba8928ba18639853181f98",
+      "source": "/private/tmp/carry-full-close-candidate-native-integration-20261016/runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/project/contracts/interfaces/IAggregatorV3.sol",
+      "pin_basis": "SOURCE_INPUTS.json source_config_sha256"
+    },
+    {
+      "path": "contracts/interfaces/IAsyncAdapterDescriptor.sol",
+      "bytes": 1423,
+      "sha256": "e46770166c36770f6be78353dbb1868154116320ff08250a0218fcb0ce9d93be",
+      "source": "/private/tmp/carry-full-close-candidate-native-integration-20261016/runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/project/contracts/interfaces/IAsyncAdapterDescriptor.sol",
+      "pin_basis": "SOURCE_INPUTS.json source_config_sha256"
+    },
+    {
+      "path": "contracts/interfaces/IAsyncExitLedger.sol",
+      "bytes": 4537,
+      "sha256": "53489cf53778d015e83d9d69a9e6241cdc572f9bbe48ad7b94a1665f522e7f12",
+      "source": "/private/tmp/carry-full-close-candidate-native-integration-20261016/runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/project/contracts/interfaces/IAsyncExitLedger.sol",
+      "pin_basis": "SOURCE_INPUTS.json source_config_sha256"
+    },
+    {
+      "path": "contracts/interfaces/IAuctionStreaming4626.sol",
+      "bytes": 3833,
+      "sha256": "4339d4af2ad324059f2dd84f6c56ccd183a7ccb911a6637bbac807871831895e",
+      "source": "/private/tmp/carry-full-close-candidate-native-integration-20261016/runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/project/contracts/interfaces/IAuctionStreaming4626.sol",
+      "pin_basis": "SOURCE_INPUTS.json source_config_sha256"
+    },
+    {
+      "path": "contracts/interfaces/IAuctionStreamingVenue.sol",
+      "bytes": 688,
+      "sha256": "d4e0ada2bb22c7dcb38a3f81dae6366bf8a7d626ce172b8980cc3b4a997e183c",
+      "source": "/private/tmp/carry-full-close-candidate-native-integration-20261016/runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/project/contracts/interfaces/IAuctionStreamingVenue.sol",
+      "pin_basis": "SOURCE_INPUTS.json source_config_sha256"
+    },
+    {
+      "path": "contracts/interfaces/IAvoidanceRateSource.sol",
+      "bytes": 1934,
+      "sha256": "11572ab5f48befd701669023d1e4b1a7edbca43ac743d456460f7005711cce46",
+      "source": "/private/tmp/carry-full-close-candidate-native-integration-20261016/runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/project/contracts/interfaces/IAvoidanceRateSource.sol",
+      "pin_basis": "SOURCE_INPUTS.json source_config_sha256"
+    },
+    {
+      "path": "contracts/interfaces/IBridgeRecoveryLedger.sol",
+      "bytes": 6533,
+      "sha256": "cb5384568046b776af4d4442e1e0e92a8b4d6f93ece84ed8a5ab42dc476fd6b8",
+      "source": "/private/tmp/carry-full-close-candidate-native-integration-20261016/runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/project/contracts/interfaces/IBridgeRecoveryLedger.sol",
+      "pin_basis": "SOURCE_INPUTS.json source_config_sha256"
+    },
+    {
+      "path": "contracts/interfaces/ICancellableStreaming4626.sol",
+      "bytes": 3428,
+      "sha256": "bc996ebcb3a32bda0a6da37e224d29547a86142b540d04f9974ab5de8d45190f",
+      "source": "/private/tmp/carry-full-close-candidate-native-integration-20261016/runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/project/contracts/interfaces/ICancellableStreaming4626.sol",
+      "pin_basis": "SOURCE_INPUTS.json source_config_sha256"
+    },
+    {
+      "path": "contracts/interfaces/ICancellableStreamingVenue.sol",
+      "bytes": 600,
+      "sha256": "751990ec4aacead7a7372e5b5a4d7c7d2a94c0ded2ee50ec7892b4f0f1bad8cb",
+      "source": "/private/tmp/carry-full-close-candidate-native-integration-20261016/runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/project/contracts/interfaces/ICancellableStreamingVenue.sol",
+      "pin_basis": "SOURCE_INPUTS.json source_config_sha256"
+    },
+    {
+      "path": "contracts/interfaces/ICapController.sol",
+      "bytes": 1727,
+      "sha256": "1e7fb2aae60bc2dd286a8187039c6ecb4a20d475d7756fabb54a573e8e8a149f",
+      "source": "/private/tmp/carry-full-close-candidate-native-integration-20261016/runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/project/contracts/interfaces/ICapController.sol",
+      "pin_basis": "SOURCE_INPUTS.json source_config_sha256"
+    },
+    {
+      "path": "contracts/interfaces/ICarryCoverage.sol",
+      "bytes": 1121,
+      "sha256": "1b1006d49d68037b44361903cd5353986dc50e535a245999902a6f5904d4e75d",
+      "source": "/private/tmp/carry-full-close-candidate-native-integration-20261016/runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/project/contracts/interfaces/ICarryCoverage.sol",
+      "pin_basis": "SOURCE_INPUTS.json source_config_sha256"
+    },
+    {
+      "path": "contracts/interfaces/ICarryStage5ProvenanceManifest.sol",
+      "bytes": 3778,
+      "sha256": "6df673a5fa8037028ba0ac9209d3327db5261b6aadde74de03d452976e50e6f4",
+      "source": "/private/tmp/carry-full-close-candidate-native-integration-20261016/runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/project/contracts/interfaces/ICarryStage5ProvenanceManifest.sol",
+      "pin_basis": "SOURCE_INPUTS.json source_config_sha256"
+    },
+    {
+      "path": "contracts/interfaces/ICuratorBondEscrow.sol",
+      "bytes": 10481,
+      "sha256": "403c750bb8d4d1c2427ec4a1f01d364d7ded81e69fcb411aad9eb812fc63e651",
+      "source": "/private/tmp/carry-full-close-candidate-native-integration-20261016/runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/project/contracts/interfaces/ICuratorBondEscrow.sol",
+      "pin_basis": "SOURCE_INPUTS.json source_config_sha256"
+    },
+    {
+      "path": "contracts/interfaces/ICuratorCarryLedger.sol",
+      "bytes": 6527,
+      "sha256": "7614f6078eae0d35dfb89eb1de5f87402bafb2c1845291629ba49fe042e7dc23",
+      "source": "/private/tmp/carry-full-close-candidate-native-integration-20261016/runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/project/contracts/interfaces/ICuratorCarryLedger.sol",
+      "pin_basis": "SOURCE_INPUTS.json source_config_sha256"
+    },
+    {
+      "path": "contracts/interfaces/ICuratorRegistry.sol",
+      "bytes": 12476,
+      "sha256": "48f483725ec372fb9a1191370095c049c92edc48160fa73b0264f08362faadf8",
+      "source": "/private/tmp/carry-full-close-candidate-native-integration-20261016/runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/project/contracts/interfaces/ICuratorRegistry.sol",
+      "pin_basis": "SOURCE_INPUTS.json source_config_sha256"
+    },
+    {
+      "path": "contracts/interfaces/ICuratorVault.sol",
+      "bytes": 5398,
+      "sha256": "c2ba255565ce9072ed66de1c677650e924531ea8bd648a3e66f6afbcc89e4903",
+      "source": "/private/tmp/carry-full-close-candidate-native-integration-20261016/runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/project/contracts/interfaces/ICuratorVault.sol",
+      "pin_basis": "SOURCE_INPUTS.json source_config_sha256"
+    },
+    {
+      "path": "contracts/interfaces/ICuratorYieldLiabilityLedger.sol",
+      "bytes": 3958,
+      "sha256": "15ff95563fdd98a919929dfe4399253d27a01f63290ba516172c827a2d7b3251",
+      "source": "/private/tmp/carry-full-close-candidate-native-integration-20261016/runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/project/contracts/interfaces/ICuratorYieldLiabilityLedger.sol",
+      "pin_basis": "SOURCE_INPUTS.json source_config_sha256"
+    },
+    {
+      "path": "contracts/interfaces/IDeployableVenue.sol",
+      "bytes": 2151,
+      "sha256": "37a193e1240aaaed0d81e014cf0fc6c94f69fe1fc40a610f042713d7df2dce32",
+      "source": "/private/tmp/carry-full-close-candidate-native-integration-20261016/runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/project/contracts/interfaces/IDeployableVenue.sol",
+      "pin_basis": "SOURCE_INPUTS.json source_config_sha256"
+    },
+    {
+      "path": "contracts/interfaces/IDeploymentVault.sol",
+      "bytes": 5321,
+      "sha256": "c9875096bd08fb211d8e8437502e8f76d24aadd895de740d79569aab2f7203d4",
+      "source": "/private/tmp/carry-full-close-candidate-native-integration-20261016/runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/project/contracts/interfaces/IDeploymentVault.sol",
+      "pin_basis": "SOURCE_INPUTS.json source_config_sha256"
+    },
+    {
+      "path": "contracts/interfaces/IDirectVenueFamilyBinding.sol",
+      "bytes": 2615,
+      "sha256": "1cfcfee343e7b08861433ccd5c8735f3c2b56780509aa7546208ac2359b76f7d",
+      "source": "/private/tmp/carry-full-close-candidate-native-integration-20261016/runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/project/contracts/interfaces/IDirectVenueFamilyBinding.sol",
+      "pin_basis": "SOURCE_INPUTS.json source_config_sha256"
+    },
+    {
+      "path": "contracts/interfaces/IERC4626Rate.sol",
+      "bytes": 1715,
+      "sha256": "63577654fe4d29a70174a34f04bad1b80f489777f5b62e990acf428378184096",
+      "source": "/private/tmp/carry-full-close-candidate-native-integration-20261016/runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/project/contracts/interfaces/IERC4626Rate.sol",
+      "pin_basis": "SOURCE_INPUTS.json source_config_sha256"
+    },
+    {
+      "path": "contracts/interfaces/IExternalVenue4626.sol",
+      "bytes": 1951,
+      "sha256": "b81372f34d827ec14c0130c24f2666489b15d035ca03ceb8cb821db69aa50343",
+      "source": "/private/tmp/carry-full-close-candidate-native-integration-20261016/runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/project/contracts/interfaces/IExternalVenue4626.sol",
+      "pin_basis": "SOURCE_INPUTS.json source_config_sha256"
+    },
+    {
+      "path": "contracts/interfaces/IFiatTokenBlacklist.sol",
+      "bytes": 1480,
+      "sha256": "0bb641aa1547a2c1eb1cb7a7791147b6b86bac3fc2c1e9f4780becceb2b9f98f",
+      "source": "/private/tmp/carry-full-close-candidate-native-integration-20261016/runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/project/contracts/interfaces/IFiatTokenBlacklist.sol",
+      "pin_basis": "SOURCE_INPUTS.json source_config_sha256"
+    },
+    {
+      "path": "contracts/interfaces/IIntermediateConverter.sol",
+      "bytes": 604,
+      "sha256": "ff362e96d387ea9bf4610992de5b411d99c60fada90c84f4a231b81598140fbb",
+      "source": "/private/tmp/carry-full-close-candidate-native-integration-20261016/runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/project/contracts/interfaces/IIntermediateConverter.sol",
+      "pin_basis": "SOURCE_INPUTS.json source_config_sha256"
+    },
+    {
+      "path": "contracts/interfaces/IIntermediateSettlement4626.sol",
+      "bytes": 4251,
+      "sha256": "5a56a3124857d35a4808f81792d83a6980fbe6b728934dd9ee0e76ab3b914a0e",
+      "source": "/private/tmp/carry-full-close-candidate-native-integration-20261016/runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/project/contracts/interfaces/IIntermediateSettlement4626.sol",
+      "pin_basis": "SOURCE_INPUTS.json source_config_sha256"
+    },
+    {
+      "path": "contracts/interfaces/IIntermediateSettlementVenue.sol",
+      "bytes": 440,
+      "sha256": "42a0835f6a5f76f8f505a00ce0f4b2311ede0f4421197b41406ded66a07018e8",
+      "source": "/private/tmp/carry-full-close-candidate-native-integration-20261016/runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/project/contracts/interfaces/IIntermediateSettlementVenue.sol",
+      "pin_basis": "SOURCE_INPUTS.json source_config_sha256"
+    },
+    {
+      "path": "contracts/interfaces/IKeeperExecutionReserveLedger.sol",
+      "bytes": 3471,
+      "sha256": "8edbdae67e03644d5e51b2271b001e547198924e9f36ee207609fdd2aebb00d0",
+      "source": "/private/tmp/carry-full-close-candidate-native-integration-20261016/runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/project/contracts/interfaces/IKeeperExecutionReserveLedger.sol",
+      "pin_basis": "SOURCE_INPUTS.json source_config_sha256"
+    },
+    {
+      "path": "contracts/interfaces/IKeeperWorkRootLedger.sol",
+      "bytes": 2630,
+      "sha256": "6f4e494c9c1ee24368d4811f004c24141dcdf6824c277c016a187a56ad9f8f50",
+      "source": "/private/tmp/carry-full-close-candidate-native-integration-20261016/runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/project/contracts/interfaces/IKeeperWorkRootLedger.sol",
+      "pin_basis": "SOURCE_INPUTS.json source_config_sha256"
+    },
+    {
+      "path": "contracts/interfaces/ILenderYieldAllocationLedger.sol",
+      "bytes": 6090,
+      "sha256": "67cf49ce887e329061a0c8c8c59dec3be44a6ef2fdba7b97a175e685cb8ca80f",
+      "source": "/private/tmp/carry-full-close-candidate-native-integration-20261016/runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/project/contracts/interfaces/ILenderYieldAllocationLedger.sol",
+      "pin_basis": "SOURCE_INPUTS.json source_config_sha256"
+    },
+    {
+      "path": "contracts/interfaces/IOracleSource.sol",
+      "bytes": 1449,
+      "sha256": "db85853fb3373ffc49cd5f0e6f29cc5293d1d9433b9919e26c4c5b49bb0240bd",
+      "source": "/private/tmp/carry-full-close-candidate-native-integration-20261016/runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/project/contracts/interfaces/IOracleSource.sol",
+      "pin_basis": "SOURCE_INPUTS.json source_config_sha256"
+    },
+    {
+      "path": "contracts/interfaces/IOracleTemplateFactory.sol",
+      "bytes": 672,
+      "sha256": "388e5d731eec67a7fe7e22ba8585a2d7e15488e0df275e86a122332bc9cc5080",
+      "source": "/private/tmp/carry-full-close-candidate-native-integration-20261016/runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/project/contracts/interfaces/IOracleTemplateFactory.sol",
+      "pin_basis": "SOURCE_INPUTS.json source_config_sha256"
+    },
+    {
+      "path": "contracts/interfaces/IOracleView.sol",
+      "bytes": 1137,
+      "sha256": "0e20649c91576cd301d240f4d5b9a234a957c9f2e926bc0b79f1c912ec205093",
+      "source": "/private/tmp/carry-full-close-candidate-native-integration-20261016/runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/project/contracts/interfaces/IOracleView.sol",
+      "pin_basis": "SOURCE_INPUTS.json source_config_sha256"
+    },
+    {
+      "path": "contracts/interfaces/IPairedRevenueCreditLedger.sol",
+      "bytes": 1775,
+      "sha256": "c51b7a7ea9d93fd5adc48b1578502f62c5998d2900201717e0619d9d876f368a",
+      "source": "/private/tmp/carry-full-close-candidate-native-integration-20261016/runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/project/contracts/interfaces/IPairedRevenueCreditLedger.sol",
+      "pin_basis": "SOURCE_INPUTS.json source_config_sha256"
+    },
+    {
+      "path": "contracts/interfaces/IPhaseD.sol",
+      "bytes": 17673,
+      "sha256": "cced6cfd2093ae37f797f6691b81c306122edc473e9bbc289f9d88913d7adc15",
+      "source": "/private/tmp/carry-full-close-candidate-native-integration-20261016/runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/project/contracts/interfaces/IPhaseD.sol",
+      "pin_basis": "SOURCE_INPUTS.json source_config_sha256"
+    },
+    {
+      "path": "contracts/interfaces/IPhaseO.sol",
+      "bytes": 2065,
+      "sha256": "ad58b4e2d0a851230f3bb2ab46c8abd16404d991f55d80b4b0af01373d25b3da",
+      "source": "/private/tmp/carry-full-close-candidate-native-integration-20261016/runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/project/contracts/interfaces/IPhaseO.sol",
+      "pin_basis": "SOURCE_INPUTS.json source_config_sha256"
+    },
+    {
+      "path": "contracts/interfaces/IPositionCarryExposureLedger.sol",
+      "bytes": 3698,
+      "sha256": "7a5839eaaff9e6afc314714f09fc0b421ec7ddce2f25108420ebe5c201b12347",
+      "source": "/private/tmp/carry-full-close-candidate-native-integration-20261016/runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/project/contracts/interfaces/IPositionCarryExposureLedger.sol",
+      "pin_basis": "SOURCE_INPUTS.json source_config_sha256"
+    },
+    {
+      "path": "contracts/interfaces/IPushStreaming4626.sol",
+      "bytes": 3388,
+      "sha256": "45c0c117376701b73308b07bb3dc5ec934f7593a373f6394094b48f24edd2490",
+      "source": "/private/tmp/carry-full-close-candidate-native-integration-20261016/runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/project/contracts/interfaces/IPushStreaming4626.sol",
+      "pin_basis": "SOURCE_INPUTS.json source_config_sha256"
+    },
+    {
+      "path": "contracts/interfaces/IPushStreamingVenue.sol",
+      "bytes": 865,
+      "sha256": "79c1c580b60dcfa8c30d2c5df5e04ce959469f7f73180744261bf259e74a4831",
+      "source": "/private/tmp/carry-full-close-candidate-native-integration-20261016/runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/project/contracts/interfaces/IPushStreamingVenue.sol",
+      "pin_basis": "SOURCE_INPUTS.json source_config_sha256"
+    },
+    {
+      "path": "contracts/interfaces/IRedemptionEngine.sol",
+      "bytes": 1734,
+      "sha256": "c76f83f8230fd918f858983de4c0678e566b4047c5b2696406f2157307eecaa6",
+      "source": "/private/tmp/carry-full-close-candidate-native-integration-20261016/runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/project/contracts/interfaces/IRedemptionEngine.sol",
+      "pin_basis": "SOURCE_INPUTS.json source_config_sha256"
+    },
+    {
+      "path": "contracts/interfaces/IScheduledOneShot4626.sol",
+      "bytes": 2952,
+      "sha256": "e1315c007ab389413523b05b5e51ff61736f6607a9ccb2c13ae3fc8eb2bb8546",
+      "source": "/private/tmp/carry-full-close-candidate-native-integration-20261016/runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/project/contracts/interfaces/IScheduledOneShot4626.sol",
+      "pin_basis": "SOURCE_INPUTS.json source_config_sha256"
+    },
+    {
+      "path": "contracts/interfaces/IScheduledOneShotVenue.sol",
+      "bytes": 661,
+      "sha256": "0aea637154809fa2fbde9eca721c531c955610e6af91619b2577e54df274d309",
+      "source": "/private/tmp/carry-full-close-candidate-native-integration-20261016/runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/project/contracts/interfaces/IScheduledOneShotVenue.sol",
+      "pin_basis": "SOURCE_INPUTS.json source_config_sha256"
+    },
+    {
+      "path": "contracts/interfaces/ISellWallRouter.sol",
+      "bytes": 1590,
+      "sha256": "95b6fe219de3561c280ed4a460cbe86d68077cf93e9bac1f7dc2871c46938ecc",
+      "source": "/private/tmp/carry-full-close-candidate-native-integration-20261016/runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/project/contracts/interfaces/ISellWallRouter.sol",
+      "pin_basis": "SOURCE_INPUTS.json source_config_sha256"
+    },
+    {
+      "path": "contracts/interfaces/IShareTimeLedger.sol",
+      "bytes": 635,
+      "sha256": "269c06a7422ff7d33eb0df6bb826c0b3cfa10b7bff5798a2d5b5ea44ec5c341a",
+      "source": "/private/tmp/carry-full-close-candidate-native-integration-20261016/runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/project/contracts/interfaces/IShareTimeLedger.sol",
+      "pin_basis": "SOURCE_INPUTS.json source_config_sha256"
+    },
+    {
+      "path": "contracts/interfaces/IStakedUsdeMinimal.sol",
+      "bytes": 1386,
+      "sha256": "26a9b23f289c07b5b6ce9e5656d334145c181a4268c0a0e92d7283b59d4e4d4e",
+      "source": "/private/tmp/carry-full-close-candidate-native-integration-20261016/runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/project/contracts/interfaces/IStakedUsdeMinimal.sol",
+      "pin_basis": "SOURCE_INPUTS.json source_config_sha256"
+    },
+    {
+      "path": "contracts/interfaces/IStreamingClaim4626.sol",
+      "bytes": 3290,
+      "sha256": "c29dd9296348e52f0387a7706c52a84e739875f63b70267645ab162f6207b7dc",
+      "source": "/private/tmp/carry-full-close-candidate-native-integration-20261016/runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/project/contracts/interfaces/IStreamingClaim4626.sol",
+      "pin_basis": "SOURCE_INPUTS.json source_config_sha256"
+    },
+    {
+      "path": "contracts/interfaces/IStreamingClaimVenue.sol",
+      "bytes": 433,
+      "sha256": "9c7fa0508767c40bf5fb8dd3bb9e6e611c4b08685f39645a6d1a75b672357abd",
+      "source": "/private/tmp/carry-full-close-candidate-native-integration-20261016/runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/project/contracts/interfaces/IStreamingClaimVenue.sol",
+      "pin_basis": "SOURCE_INPUTS.json source_config_sha256"
+    },
+    {
+      "path": "contracts/interfaces/ISynchronousTerminal4626.sol",
+      "bytes": 2196,
+      "sha256": "4b33f8c2f76ccf523973d4dab4aa9589b4c05f3fff04bfddbef48e6ebdf7d70e",
+      "source": "/private/tmp/carry-full-close-candidate-native-integration-20261016/runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/project/contracts/interfaces/ISynchronousTerminal4626.sol",
+      "pin_basis": "SOURCE_INPUTS.json source_config_sha256"
+    },
+    {
+      "path": "contracts/interfaces/ITransmuterDrawTracker.sol",
+      "bytes": 2351,
+      "sha256": "5664227703bae4c6378e6db446f905029d602c497778c2f3058050f5051ad440",
+      "source": "/private/tmp/carry-full-close-candidate-native-integration-20261016/runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/project/contracts/interfaces/ITransmuterDrawTracker.sol",
+      "pin_basis": "SOURCE_INPUTS.json source_config_sha256"
+    },
+    {
+      "path": "contracts/interfaces/IUniswapV3.sol",
+      "bytes": 2001,
+      "sha256": "5253fe8fb86ea717bac8e203d7e9a0ad4b71ed08966fd9b32ffa39280c3db9f5",
+      "source": "/private/tmp/carry-full-close-candidate-native-integration-20261016/runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/project/contracts/interfaces/IUniswapV3.sol",
+      "pin_basis": "SOURCE_INPUTS.json source_config_sha256"
+    },
+    {
+      "path": "contracts/interfaces/IYearnV2VaultMinimal.sol",
+      "bytes": 1768,
+      "sha256": "fe461cb8dcfbeb37b01959f3e36f4d58f6b98b099ee7aa63674e285d3f29eda5",
+      "source": "/private/tmp/carry-full-close-candidate-native-integration-20261016/runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/project/contracts/interfaces/IYearnV2VaultMinimal.sol",
+      "pin_basis": "SOURCE_INPUTS.json source_config_sha256"
+    },
+    {
+      "path": "contracts/interfaces/pendle/IPMarketMinimal.sol",
+      "bytes": 957,
+      "sha256": "12c5428671accc32e69274f2a2f91497cbef9da4ba0745117938cddaf7cec381",
+      "source": "/private/tmp/carry-full-close-candidate-native-integration-20261016/runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/project/contracts/interfaces/pendle/IPMarketMinimal.sol",
+      "pin_basis": "SOURCE_INPUTS.json source_config_sha256"
+    },
+    {
+      "path": "contracts/interfaces/pendle/IPPYLpOracle.sol",
+      "bytes": 2305,
+      "sha256": "6fc581c2e4a0e29cd1dccf853879d004f61de64fdba4bd0f2bf3309a79dee965",
+      "source": "/private/tmp/carry-full-close-candidate-native-integration-20261016/runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/project/contracts/interfaces/pendle/IPPYLpOracle.sol",
+      "pin_basis": "SOURCE_INPUTS.json source_config_sha256"
+    },
+    {
+      "path": "contracts/interfaces/pendle/IPPrincipalTokenMinimal.sol",
+      "bytes": 1216,
+      "sha256": "3e6a6c1d4b2811403945c533d1cc023971254de67211e17a92ddf78d8f40be5f",
+      "source": "/private/tmp/carry-full-close-candidate-native-integration-20261016/runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/project/contracts/interfaces/pendle/IPPrincipalTokenMinimal.sol",
+      "pin_basis": "SOURCE_INPUTS.json source_config_sha256"
+    },
+    {
+      "path": "contracts/interfaces/pendle/IPYieldContractFactoryMinimal.sol",
+      "bytes": 849,
+      "sha256": "5de10ecbc76ffe76275d01376d72b7d4ae77524c462d004ca046e064722aa0a1",
+      "source": "/private/tmp/carry-full-close-candidate-native-integration-20261016/runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/project/contracts/interfaces/pendle/IPYieldContractFactoryMinimal.sol",
+      "pin_basis": "SOURCE_INPUTS.json source_config_sha256"
+    },
+    {
+      "path": "contracts/invariants/AcquisitionInvariants.sol",
+      "bytes": 6564,
+      "sha256": "ad2b0448a6de59e3d7aa49fe82c2a0314c4aa76ca706759ff758231476694ffa",
+      "source": "/private/tmp/carry-full-close-candidate-native-integration-20261016/runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/project/contracts/invariants/AcquisitionInvariants.sol",
+      "pin_basis": "SOURCE_INPUTS.json source_config_sha256"
+    },
+    {
+      "path": "contracts/invariants/AuctionInvariants.sol",
+      "bytes": 6163,
+      "sha256": "acb0c64bdf2254f8ca34179c48e9a78a87733902871e7b3df0e94b2082c5479a",
+      "source": "/private/tmp/carry-full-close-candidate-native-integration-20261016/runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/project/contracts/invariants/AuctionInvariants.sol",
+      "pin_basis": "SOURCE_INPUTS.json source_config_sha256"
+    },
+    {
+      "path": "contracts/invariants/CapControllerInvariants.sol",
+      "bytes": 4896,
+      "sha256": "0a806676be2342c084a537822e50385983610960b2c41ea0e047e283e47e62fe",
+      "source": "/private/tmp/carry-full-close-candidate-native-integration-20261016/runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/project/contracts/invariants/CapControllerInvariants.sol",
+      "pin_basis": "SOURCE_INPUTS.json source_config_sha256"
+    },
+    {
+      "path": "contracts/invariants/CdpInvariants.sol",
+      "bytes": 7849,
+      "sha256": "77566ce98797f8079ab9fef90f211d81e17f6dd3cb50d8fa6e274553ceabbdd3",
+      "source": "/private/tmp/carry-full-close-candidate-native-integration-20261016/runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/project/contracts/invariants/CdpInvariants.sol",
+      "pin_basis": "SOURCE_INPUTS.json source_config_sha256"
+    },
+    {
+      "path": "contracts/invariants/CollateralInvariants.sol",
+      "bytes": 3735,
+      "sha256": "129d9c8acb632eb244ba80ab2d1aae41d9b301ddff36682d5fa985cffbe82ae1",
+      "source": "/private/tmp/carry-full-close-candidate-native-integration-20261016/runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/project/contracts/invariants/CollateralInvariants.sol",
+      "pin_basis": "SOURCE_INPUTS.json source_config_sha256"
+    },
+    {
+      "path": "contracts/invariants/CuratorRegistryInvariants.sol",
+      "bytes": 2501,
+      "sha256": "e36960ce94ff14f08a59ae5affd047d6d08b97b14e027cfbd21334556ea7d115",
+      "source": "/private/tmp/carry-full-close-candidate-native-integration-20261016/runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/project/contracts/invariants/CuratorRegistryInvariants.sol",
+      "pin_basis": "SOURCE_INPUTS.json source_config_sha256"
+    },
+    {
+      "path": "contracts/invariants/DebtInvariants.sol",
+      "bytes": 2860,
+      "sha256": "9c89670f2ce52c411d6b8bbe7e26b8955665fcfac725d24c961391d183965c51",
+      "source": "/private/tmp/carry-full-close-candidate-native-integration-20261016/runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/project/contracts/invariants/DebtInvariants.sol",
+      "pin_basis": "SOURCE_INPUTS.json source_config_sha256"
+    },
+    {
+      "path": "contracts/invariants/GovernanceInvariants.sol",
+      "bytes": 8369,
+      "sha256": "729008138adf6b5824fe5b7cd2d04a515f8512c454565520252765b9cf14ffcf",
+      "source": "/private/tmp/carry-full-close-candidate-native-integration-20261016/runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/project/contracts/invariants/GovernanceInvariants.sol",
+      "pin_basis": "SOURCE_INPUTS.json source_config_sha256"
+    },
+    {
+      "path": "contracts/invariants/Invariants.sol",
+      "bytes": 10361,
+      "sha256": "9bbf7bdab05c5421db5139cde2ee5d17f67784de29073c416d8e186d323ec5ab",
+      "source": "/private/tmp/carry-full-close-candidate-native-integration-20261016/runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/project/contracts/invariants/Invariants.sol",
+      "pin_basis": "SOURCE_INPUTS.json source_config_sha256"
+    },
+    {
+      "path": "contracts/invariants/LiqQueueInvariants.sol",
+      "bytes": 5140,
+      "sha256": "ad06ffdd561ac01d328ab56500f69404555f7ce258b6a5cc0af96f647c5eecef",
+      "source": "/private/tmp/carry-full-close-candidate-native-integration-20261016/runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/project/contracts/invariants/LiqQueueInvariants.sol",
+      "pin_basis": "SOURCE_INPUTS.json source_config_sha256"
+    },
+    {
+      "path": "contracts/invariants/LiquidationEngineInvariants.sol",
+      "bytes": 3972,
+      "sha256": "9434a4dd7b3d00e938db6a98e9f406ee5d0642335186d777e5c94d16fb442eae",
+      "source": "/private/tmp/carry-full-close-candidate-native-integration-20261016/runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/project/contracts/invariants/LiquidationEngineInvariants.sol",
+      "pin_basis": "SOURCE_INPUTS.json source_config_sha256"
+    },
+    {
+      "path": "contracts/invariants/LtvDiscoInvariants.sol",
+      "bytes": 8449,
+      "sha256": "4f29910c67c6cd88f5de64d37a97b02887a99ae29331cc89b7bb7df094150ba1",
+      "source": "/private/tmp/carry-full-close-candidate-native-integration-20261016/runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/project/contracts/invariants/LtvDiscoInvariants.sol",
+      "pin_basis": "SOURCE_INPUTS.json source_config_sha256"
+    },
+    {
+      "path": "contracts/invariants/OracleInvariants.sol",
+      "bytes": 2629,
+      "sha256": "7ae6b879560ed75866b525cf4d5ed2d725f05e320668aad3dea5758c3e3142ec",
+      "source": "/private/tmp/carry-full-close-candidate-native-integration-20261016/runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/project/contracts/invariants/OracleInvariants.sol",
+      "pin_basis": "SOURCE_INPUTS.json source_config_sha256"
+    },
+    {
+      "path": "contracts/invariants/PointsSystemInvariants.sol",
+      "bytes": 4899,
+      "sha256": "20047ec83bc4058125670152c48c53895cd915ab72920cc0a93424ccb9f73996",
+      "source": "/private/tmp/carry-full-close-candidate-native-integration-20261016/runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/project/contracts/invariants/PointsSystemInvariants.sol",
+      "pin_basis": "SOURCE_INPUTS.json source_config_sha256"
+    },
+    {
+      "path": "contracts/invariants/RevenueDistributorInvariants.sol",
+      "bytes": 6000,
+      "sha256": "34bfb3d51edf227d0934f9ba869050c2d33c6686d7a703f27b68e549c241900b",
+      "source": "/private/tmp/carry-full-close-candidate-native-integration-20261016/runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/project/contracts/invariants/RevenueDistributorInvariants.sol",
+      "pin_basis": "SOURCE_INPUTS.json source_config_sha256"
+    },
+    {
+      "path": "contracts/invariants/StakingInvariants.sol",
+      "bytes": 5425,
+      "sha256": "2819c8adaa73da3b859b246ba241ca1d4e93b0ea95f39f92dce7dc7d4efbdc00",
+      "source": "/private/tmp/carry-full-close-candidate-native-integration-20261016/runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/project/contracts/invariants/StakingInvariants.sol",
+      "pin_basis": "SOURCE_INPUTS.json source_config_sha256"
+    },
+    {
+      "path": "contracts/invariants/TransmuterInvariants.sol",
+      "bytes": 9873,
+      "sha256": "40f8a314ef2f7434a09ad3727e31add17cea5f9a0e0e78373cfae39f42f3ef18",
+      "source": "/private/tmp/carry-full-close-candidate-native-integration-20261016/runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/project/contracts/invariants/TransmuterInvariants.sol",
+      "pin_basis": "SOURCE_INPUTS.json source_config_sha256"
+    },
+    {
+      "path": "contracts/invariants/VestingInvariants.sol",
+      "bytes": 5683,
+      "sha256": "7c5e670ff5f0ceacb7d1ee63c9e83afe4ca193cf3860d436e00c84c14a554b84",
+      "source": "/private/tmp/carry-full-close-candidate-native-integration-20261016/runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/project/contracts/invariants/VestingInvariants.sol",
+      "pin_basis": "SOURCE_INPUTS.json source_config_sha256"
+    },
+    {
+      "path": "contracts/lens/CarryLens.sol",
+      "bytes": 33211,
+      "sha256": "a836369751ec7b86983690df7098c5199992624d554ffabd8a3f65bdd39af056",
+      "source": "/private/tmp/carry-full-close-candidate-native-integration-20261016/runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/project/contracts/lens/CarryLens.sol",
+      "pin_basis": "SOURCE_INPUTS.json source_config_sha256"
+    },
+    {
+      "path": "contracts/lens/FrontendLens.sol",
+      "bytes": 36218,
+      "sha256": "2da82cf13ba93083629b701f81ea689179e66ab6f022e984134ba1c972796078",
+      "source": "/private/tmp/carry-full-close-candidate-native-integration-20261016/runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/project/contracts/lens/FrontendLens.sol",
+      "pin_basis": "SOURCE_INPUTS.json source_config_sha256"
+    },
+    {
+      "path": "contracts/lens/RuleVaultLens.sol",
+      "bytes": 6439,
+      "sha256": "514ac316bdfe14d9bed7ef951a522af84d5a9b59d417d222d53853da5d2912b7",
+      "source": "/private/tmp/carry-full-close-candidate-native-integration-20261016/runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/project/contracts/lens/RuleVaultLens.sol",
+      "pin_basis": "SOURCE_INPUTS.json source_config_sha256"
+    },
+    {
+      "path": "contracts/lens/VaultLens.sol",
+      "bytes": 11980,
+      "sha256": "3714b1c0cc72792bd65120b001daa37d5b2ba3722d93ffdc114177e50022f700",
+      "source": "/private/tmp/carry-full-close-candidate-native-integration-20261016/runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/project/contracts/lens/VaultLens.sol",
+      "pin_basis": "SOURCE_INPUTS.json source_config_sha256"
+    },
+    {
+      "path": "contracts/lib/AccessControl.sol",
+      "bytes": 15140,
+      "sha256": "a6e67ec0130b490ff005937f6b3a4e1e5ebb8f7ee67614316917b18f7c2759aa",
+      "source": "/private/tmp/carry-full-close-candidate-native-integration-20261016/runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/project/contracts/lib/AccessControl.sol",
+      "pin_basis": "SOURCE_INPUTS.json source_config_sha256"
+    },
+    {
+      "path": "contracts/lib/AssetFreezeList.sol",
+      "bytes": 2583,
+      "sha256": "2a41bdd4a5c0a59afbda8e2863f5a8f2a309ece6e432952010c16725eff7e077",
+      "source": "/private/tmp/carry-full-close-candidate-native-integration-20261016/runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/project/contracts/lib/AssetFreezeList.sol",
+      "pin_basis": "SOURCE_INPUTS.json source_config_sha256"
+    },
+    {
+      "path": "contracts/lib/CarryWithdrawalWindow.sol",
+      "bytes": 6137,
+      "sha256": "05a7384e255f9088658ebe46126a1e44e88c271961e6fdd5aac62d0a293ba5e6",
+      "source": "/private/tmp/carry-full-close-candidate-native-integration-20261016/runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/project/contracts/lib/CarryWithdrawalWindow.sol",
+      "pin_basis": "SOURCE_INPUTS.json source_config_sha256"
+    },
+    {
+      "path": "contracts/lib/CdpInternal.sol",
+      "bytes": 29185,
+      "sha256": "300ed8a7bde29d0cc92e0b5b5277fa1b79d93ecea528b4d963763f97aa5788fb",
+      "source": "/private/tmp/carry-full-close-candidate-native-integration-20261016/runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/project/contracts/lib/CdpInternal.sol",
+      "pin_basis": "SOURCE_INPUTS.json source_config_sha256"
+    },
+    {
+      "path": "contracts/lib/Constants.sol",
+      "bytes": 13029,
+      "sha256": "633790f0dbe8c75a192d222e0cf28449e0c0f08caf2633dc7805737dc88472fd",
+      "source": "/private/tmp/carry-full-close-candidate-native-integration-20261016/runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/project/contracts/lib/Constants.sol",
+      "pin_basis": "SOURCE_INPUTS.json source_config_sha256"
+    },
+    {
+      "path": "contracts/lib/CuratorPhiStorage.sol",
+      "bytes": 1887,
+      "sha256": "0266784fc2df79411004eec459b3493f62158161997e41f0f422d9da774695d1",
+      "source": "/private/tmp/carry-full-close-candidate-native-integration-20261016/runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/project/contracts/lib/CuratorPhiStorage.sol",
+      "pin_basis": "SOURCE_INPUTS.json source_config_sha256"
+    },
+    {
+      "path": "contracts/lib/DecimalNormalizer.sol",
+      "bytes": 4441,
+      "sha256": "c6b42246e77ada3a9d89a8c40a83a0f23868e707a0b8e063b03c43afdd9a051d",
+      "source": "/private/tmp/carry-full-close-candidate-native-integration-20261016/runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/project/contracts/lib/DecimalNormalizer.sol",
+      "pin_basis": "SOURCE_INPUTS.json source_config_sha256"
+    },
+    {
+      "path": "contracts/lib/DeploymentDefaults.sol",
+      "bytes": 5011,
+      "sha256": "638fadac2551a7f35f9252d32a92d8e015047d394c5dc68f01e565e7f4269f7e",
+      "source": "/private/tmp/carry-full-close-candidate-native-integration-20261016/runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/project/contracts/lib/DeploymentDefaults.sol",
+      "pin_basis": "SOURCE_INPUTS.json source_config_sha256"
+    },
+    {
+      "path": "contracts/lib/KeeperCarrySourceReceipt.sol",
+      "bytes": 3384,
+      "sha256": "a6c03742204a48ff0f37c377cd634b9072ad756663882d51715ed26bb75ac381",
+      "source": "/private/tmp/carry-full-close-candidate-native-integration-20261016/runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/project/contracts/lib/KeeperCarrySourceReceipt.sol",
+      "pin_basis": "SOURCE_INPUTS.json source_config_sha256"
+    },
+    {
+      "path": "contracts/lib/Math.sol",
+      "bytes": 10912,
+      "sha256": "ae0679a28c64239c6f3df95af241e211917aa9f66476f19d4af071fcfcc09f81",
+      "source": "/private/tmp/carry-full-close-candidate-native-integration-20261016/runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/project/contracts/lib/Math.sol",
+      "pin_basis": "SOURCE_INPUTS.json source_config_sha256"
+    },
+    {
+      "path": "contracts/lib/PositionCustody.sol",
+      "bytes": 18808,
+      "sha256": "a865ccf18530ae4895b4440d178c650cf2fe9bfea85f07b358bd0db25330f72e",
+      "source": "/private/tmp/carry-full-close-candidate-native-integration-20261016/runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/project/contracts/lib/PositionCustody.sol",
+      "pin_basis": "SOURCE_INPUTS.json source_config_sha256"
+    },
+    {
+      "path": "contracts/lib/SeizureTransfer.sol",
+      "bytes": 12023,
+      "sha256": "defa09f3e41c706b7d78a0a50e35e8a706c53f54f4085fe66d7131b88f52b4ea",
+      "source": "/private/tmp/carry-full-close-candidate-native-integration-20261016/runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/project/contracts/lib/SeizureTransfer.sol",
+      "pin_basis": "SOURCE_INPUTS.json source_config_sha256"
+    },
+    {
+      "path": "contracts/lib/Tokenfactory.sol",
+      "bytes": 4456,
+      "sha256": "262849567071d093730af0c57175d7191bbdab70ee5685dc27a7d1f00093e1d6",
+      "source": "/private/tmp/carry-full-close-candidate-native-integration-20261016/runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/project/contracts/lib/Tokenfactory.sol",
+      "pin_basis": "SOURCE_INPUTS.json source_config_sha256"
+    },
+    {
+      "path": "contracts/lib/UpgradeDelay.sol",
+      "bytes": 3957,
+      "sha256": "a20e0b9c21c188df8ade628e53463d2774c36387f9f5ed3a0698178b8b625a61",
+      "source": "/private/tmp/carry-full-close-candidate-native-integration-20261016/runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/project/contracts/lib/UpgradeDelay.sol",
+      "pin_basis": "SOURCE_INPUTS.json source_config_sha256"
+    },
+    {
+      "path": "contracts/lib/V3PoolSelector.sol",
+      "bytes": 32243,
+      "sha256": "252f7b647d9928ea30f9b3f2a6ab0d8714adca2296f0a39c671ef460a38c11ae",
+      "source": "/private/tmp/carry-full-close-candidate-native-integration-20261016/runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/project/contracts/lib/V3PoolSelector.sol",
+      "pin_basis": "SOURCE_INPUTS.json source_config_sha256"
+    },
+    {
+      "path": "contracts/oracle/Adapter4626Base.sol",
+      "bytes": 12182,
+      "sha256": "c0594339580b4e4a7bdc1ba4814de9740c66356daeaf4d45951993c936d03ad9",
+      "source": "/private/tmp/carry-full-close-candidate-native-integration-20261016/runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/project/contracts/oracle/Adapter4626Base.sol",
+      "pin_basis": "SOURCE_INPUTS.json source_config_sha256"
+    },
+    {
+      "path": "contracts/oracle/ChainlinkAdapter.sol",
+      "bytes": 5291,
+      "sha256": "d657224ed0d0a0776b47fbee89b0db86509a4267f8c09c49a1549863712fc7a8",
+      "source": "/private/tmp/carry-full-close-candidate-native-integration-20261016/runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/project/contracts/oracle/ChainlinkAdapter.sol",
+      "pin_basis": "SOURCE_INPUTS.json source_config_sha256"
+    },
+    {
+      "path": "contracts/oracle/DenomResolver.sol",
+      "bytes": 1510,
+      "sha256": "70c2487a6ca2309d316d97703a1b4978279d4364d16b0bc08a7aa16a9fe8f81f",
+      "source": "/private/tmp/carry-full-close-candidate-native-integration-20261016/runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/project/contracts/oracle/DenomResolver.sol",
+      "pin_basis": "SOURCE_INPUTS.json source_config_sha256"
+    },
+    {
+      "path": "contracts/oracle/Erc4626UnwrapAdapter.sol",
+      "bytes": 3559,
+      "sha256": "601068c9c41c281ac4129afee734d63ed3dc463be6b174c82313fe6fcc7de611",
+      "source": "/private/tmp/carry-full-close-candidate-native-integration-20261016/runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/project/contracts/oracle/Erc4626UnwrapAdapter.sol",
+      "pin_basis": "SOURCE_INPUTS.json source_config_sha256"
+    },
+    {
+      "path": "contracts/oracle/ExpirySeriesAdapter.sol",
+      "bytes": 18374,
+      "sha256": "895730cfa9ab32c57c823f0117e799ec14b7a8c159ccd31938d44b8a1e11e8ec",
+      "source": "/private/tmp/carry-full-close-candidate-native-integration-20261016/runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/project/contracts/oracle/ExpirySeriesAdapter.sol",
+      "pin_basis": "SOURCE_INPUTS.json source_config_sha256"
+    },
+    {
+      "path": "contracts/oracle/OracleTemplateFactory.sol",
+      "bytes": 17744,
+      "sha256": "28903804f0bc446acd0c0e8bc606f1e95bdabd2f7ad06045207ed8f7a575bd67",
+      "source": "/private/tmp/carry-full-close-candidate-native-integration-20261016/runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/project/contracts/oracle/OracleTemplateFactory.sol",
+      "pin_basis": "SOURCE_INPUTS.json source_config_sha256"
+    },
+    {
+      "path": "contracts/oracle/UniswapV3Adapter.sol",
+      "bytes": 2982,
+      "sha256": "27683e7270fb97122878eebd9e240849971f34ddc55022674bdd74d4f84c62b2",
+      "source": "/private/tmp/carry-full-close-candidate-native-integration-20261016/runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/project/contracts/oracle/UniswapV3Adapter.sol",
+      "pin_basis": "SOURCE_INPUTS.json source_config_sha256"
+    },
+    {
+      "path": "contracts/periphery/CdpRouter.sol",
+      "bytes": 23014,
+      "sha256": "da24243a525043bd9eb48231f8955453fbc81d0d03f94ee453ec12756f382e96",
+      "source": "/private/tmp/carry-full-close-candidate-native-integration-20261016/runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/project/contracts/periphery/CdpRouter.sol",
+      "pin_basis": "SOURCE_INPUTS.json source_config_sha256"
+    },
+    {
+      "path": "contracts/qracing/ByteToken.sol",
+      "bytes": 1300,
+      "sha256": "edbbb0e4babc9690aedaab45ae20cc4735ff3216a2e15f79f04a13e4c53645cd",
+      "source": "/private/tmp/carry-full-close-candidate-native-integration-20261016/runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/project/contracts/qracing/ByteToken.sol",
+      "pin_basis": "SOURCE_INPUTS.json source_config_sha256"
+    },
+    {
+      "path": "contracts/qracing/MintClaim.sol",
+      "bytes": 5239,
+      "sha256": "2633b0f41882ca765c162a01f9d62ab6b7e03a317eb6d122b1b20da83cd8fe66",
+      "source": "/private/tmp/carry-full-close-candidate-native-integration-20261016/runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/project/contracts/qracing/MintClaim.sol",
+      "pin_basis": "SOURCE_INPUTS.json source_config_sha256"
+    },
+    {
+      "path": "contracts/qracing/PetNFT.sol",
+      "bytes": 2775,
+      "sha256": "3059863cb90bb3f3c28810fb621ca5a2adae065facb3135de7f9c18f41080c35",
+      "source": "/private/tmp/carry-full-close-candidate-native-integration-20261016/runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/project/contracts/qracing/PetNFT.sol",
+      "pin_basis": "SOURCE_INPUTS.json source_config_sha256"
+    },
+    {
+      "path": "contracts/qracing/mocks/MinimalV2Dex.sol",
+      "bytes": 13108,
+      "sha256": "1378cf7dbd7d6193fd93ab366b1f4bba7c67a7bfb9890054bc9297be27e463d5",
+      "source": "/private/tmp/carry-full-close-candidate-native-integration-20261016/runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/project/contracts/qracing/mocks/MinimalV2Dex.sol",
+      "pin_basis": "SOURCE_INPUTS.json source_config_sha256"
+    },
+    {
+      "path": "contracts/test-harness/LqProfileRegistryHarness.sol",
+      "bytes": 12436,
+      "sha256": "2850e6a9ec44e439f85a4220f73e4257ed6fe5b0250a3e5d8dbb58ca021d3d6b",
+      "source": "/private/tmp/carry-full-close-candidate-native-integration-20261016/runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/project/contracts/test-harness/LqProfileRegistryHarness.sol",
+      "pin_basis": "SOURCE_INPUTS.json source_config_sha256"
+    },
+    {
+      "path": "contracts/vaults/AlignedVaultBase.sol",
+      "bytes": 29236,
+      "sha256": "af451e174a4b0c75df6b3c2d74d40a707991047a4dd7a6fee3a9db5ff9eeccff",
+      "source": "/private/tmp/carry-full-close-candidate-native-integration-20261016/runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/project/contracts/vaults/AlignedVaultBase.sol",
+      "pin_basis": "SOURCE_INPUTS.json source_config_sha256"
+    },
+    {
+      "path": "contracts/vaults/AsyncActiveWorkPreview.sol",
+      "bytes": 20288,
+      "sha256": "5d84dc5e8133e135cd2396a29d6b77f4dfb2f80a6b2bbd3146cdf5c4b7ddc825",
+      "source": "/private/tmp/carry-full-close-candidate-native-integration-20261016/runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/project/contracts/vaults/AsyncActiveWorkPreview.sol",
+      "pin_basis": "SOURCE_INPUTS.json source_config_sha256"
+    },
+    {
+      "path": "contracts/vaults/AsyncAdapterDescriptor.sol",
+      "bytes": 3661,
+      "sha256": "2aea121caf8845fe62dd17a162234636bf4f92fe39fbf1a49dae0bb7d16324ef",
+      "source": "/private/tmp/carry-full-close-candidate-native-integration-20261016/runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/project/contracts/vaults/AsyncAdapterDescriptor.sol",
+      "pin_basis": "SOURCE_INPUTS.json source_config_sha256"
+    },
+    {
+      "path": "contracts/vaults/AsyncExitLedger.sol",
+      "bytes": 17917,
+      "sha256": "4e6bc0035a9dfda40480984642c7be0ec572d35401f60f6a1e60acee9c698018",
+      "source": "/private/tmp/carry-full-close-candidate-native-integration-20261016/runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/project/contracts/vaults/AsyncExitLedger.sol",
+      "pin_basis": "SOURCE_INPUTS.json source_config_sha256"
+    },
+    {
+      "path": "contracts/vaults/AuctionStreaming4626.sol",
+      "bytes": 34580,
+      "sha256": "332974906ac21f25c1feb65e89724bdf136b554735f983b5814d77b2c206c42a",
+      "source": "/private/tmp/carry-full-close-candidate-native-integration-20261016/runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/project/contracts/vaults/AuctionStreaming4626.sol",
+      "pin_basis": "SOURCE_INPUTS.json source_config_sha256"
+    },
+    {
+      "path": "contracts/vaults/AuctionStreaming4626Factory.sol",
+      "bytes": 9258,
+      "sha256": "ecf00e1c02b594bd3541bbe5364726f35b58f7ce43280b8d8c632e35022adf5b",
+      "source": "/private/tmp/carry-full-close-candidate-native-integration-20261016/runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/project/contracts/vaults/AuctionStreaming4626Factory.sol",
+      "pin_basis": "SOURCE_INPUTS.json source_config_sha256"
+    },
+    {
+      "path": "contracts/vaults/BridgeRecoveryLedger.sol",
+      "bytes": 15197,
+      "sha256": "845f5bcad08a3709b5da47577749b30c5501184e562f3ae5f36b9b19e52207ea",
+      "source": "/private/tmp/carry-full-close-candidate-native-integration-20261016/runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/project/contracts/vaults/BridgeRecoveryLedger.sol",
+      "pin_basis": "SOURCE_INPUTS.json source_config_sha256"
+    },
+    {
+      "path": "contracts/vaults/CancellableStreaming4626.sol",
+      "bytes": 28268,
+      "sha256": "00601f80d9499a81eeb4f429151dd3bcff850ae269ac4fcf1a44b3531c9603be",
+      "source": "/private/tmp/carry-full-close-candidate-native-integration-20261016/runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/project/contracts/vaults/CancellableStreaming4626.sol",
+      "pin_basis": "SOURCE_INPUTS.json source_config_sha256"
+    },
+    {
+      "path": "contracts/vaults/CancellableStreaming4626Factory.sol",
+      "bytes": 9375,
+      "sha256": "edc32b7e2cd3d63f9144390a048e761262575717c0605e395f5792558207daa7",
+      "source": "/private/tmp/carry-full-close-candidate-native-integration-20261016/runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/project/contracts/vaults/CancellableStreaming4626Factory.sol",
+      "pin_basis": "SOURCE_INPUTS.json source_config_sha256"
+    },
+    {
+      "path": "contracts/vaults/CarryStage5ProvenanceManifest.sol",
+      "bytes": 22941,
+      "sha256": "3a2db43b025ea9583ddcc45398f28539efad3da2c31cc06c7cd825f046c72fa7",
+      "source": "/private/tmp/carry-full-close-candidate-native-integration-20261016/runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/project/contracts/vaults/CarryStage5ProvenanceManifest.sol",
+      "pin_basis": "SOURCE_INPUTS.json source_config_sha256"
+    },
+    {
+      "path": "contracts/vaults/CuratorBondEscrow.sol",
+      "bytes": 31325,
+      "sha256": "c68ea8c4bed14a4eaeb55238441cc49abef57a4a25445ea44ea2245b7f1ff62c",
+      "source": "/private/tmp/carry-full-close-candidate-native-integration-20261016/runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/project/contracts/vaults/CuratorBondEscrow.sol",
+      "pin_basis": "SOURCE_INPUTS.json source_config_sha256"
+    },
+    {
+      "path": "contracts/vaults/CuratorCarryLedger.sol",
+      "bytes": 43330,
+      "sha256": "49d785b0ec4081db10e018ccf6824dd8907dc0881e2b65c9cc135adf57cc0c13",
+      "source": "/private/tmp/carry-full-close-candidate-native-integration-20261016/runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/project/contracts/vaults/CuratorCarryLedger.sol",
+      "pin_basis": "SOURCE_INPUTS.json source_config_sha256"
+    },
+    {
+      "path": "contracts/vaults/CuratorIncentiveFacet.sol",
+      "bytes": 37973,
+      "sha256": "6f502f5c16fd94655c5177bb2fd0e6616e9ac26e95f49f157e1bef9106e35939",
+      "source": "/private/tmp/carry-full-close-candidate-native-integration-20261016/runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/project/contracts/vaults/CuratorIncentiveFacet.sol",
+      "pin_basis": "SOURCE_INPUTS.json source_config_sha256"
+    },
+    {
+      "path": "contracts/vaults/CuratorIncentiveStorage.sol",
+      "bytes": 5363,
+      "sha256": "065ae84461c23f4f921a7507f6445446f1a735069323b784c40aa0e89feb3538",
+      "source": "/private/tmp/carry-full-close-candidate-native-integration-20261016/runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/project/contracts/vaults/CuratorIncentiveStorage.sol",
+      "pin_basis": "SOURCE_INPUTS.json source_config_sha256"
+    },
+    {
+      "path": "contracts/vaults/CuratorRedemptionFacet.sol",
+      "bytes": 16385,
+      "sha256": "d56dd5132002f308b71ae3fcd018c9321d8b712d122938df03ad956e7a23fc5a",
+      "source": "/private/tmp/carry-full-close-candidate-native-integration-20261016/runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/project/contracts/vaults/CuratorRedemptionFacet.sol",
+      "pin_basis": "SOURCE_INPUTS.json source_config_sha256"
+    },
+    {
+      "path": "contracts/vaults/CuratorSupplyFacet.sol",
+      "bytes": 14853,
+      "sha256": "298d599e8aeac4ba8d357d5e35bb1b8644ccf9bbe5f7e98592db1085e5c73e03",
+      "source": "/private/tmp/carry-full-close-candidate-native-integration-20261016/runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/project/contracts/vaults/CuratorSupplyFacet.sol",
+      "pin_basis": "SOURCE_INPUTS.json source_config_sha256"
+    },
+    {
+      "path": "contracts/vaults/CuratorVault.sol",
+      "bytes": 105556,
+      "sha256": "112eed575d07e56c7b99011090c735d4116a71e72512eccd14b5b12de0b828a0",
+      "source": "/private/tmp/carry-full-close-candidate-native-integration-20261016/runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/project/contracts/vaults/CuratorVault.sol",
+      "pin_basis": "SOURCE_INPUTS.json source_config_sha256"
+    },
+    {
+      "path": "contracts/vaults/CuratorYieldLiabilityLedger.sol",
+      "bytes": 12126,
+      "sha256": "880eb9a71b509f6aa1d24ab9a9402085200506dd5b795f801625dee2a0f7c259",
+      "source": "/private/tmp/carry-full-close-candidate-native-integration-20261016/runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/project/contracts/vaults/CuratorYieldLiabilityLedger.sol",
+      "pin_basis": "SOURCE_INPUTS.json source_config_sha256"
+    },
+    {
+      "path": "contracts/vaults/DeploymentVault4626.sol",
+      "bytes": 2980,
+      "sha256": "631608141f0c12ec4d686e295acb18d9d319c03707fa50a0193f1ba416bac1b3",
+      "source": "/private/tmp/carry-full-close-candidate-native-integration-20261016/runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/project/contracts/vaults/DeploymentVault4626.sol",
+      "pin_basis": "SOURCE_INPUTS.json source_config_sha256"
+    },
+    {
+      "path": "contracts/vaults/DeploymentVaultAaveV3.sol",
+      "bytes": 2827,
+      "sha256": "caf925e2284ca6c126aa50f6745bcc658e266b773a598dc3460aa8a00e97d289",
+      "source": "/private/tmp/carry-full-close-candidate-native-integration-20261016/runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/project/contracts/vaults/DeploymentVaultAaveV3.sol",
+      "pin_basis": "SOURCE_INPUTS.json source_config_sha256"
+    },
+    {
+      "path": "contracts/vaults/DeploymentVaultBase.sol",
+      "bytes": 50643,
+      "sha256": "7fd614b90ed49b8cc69359f0538fbcc220c75c48911fca0f8bcc9f95703430bb",
+      "source": "/private/tmp/carry-full-close-candidate-native-integration-20261016/runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/project/contracts/vaults/DeploymentVaultBase.sol",
+      "pin_basis": "SOURCE_INPUTS.json source_config_sha256"
+    },
+    {
+      "path": "contracts/vaults/DeploymentVaultFactory.sol",
+      "bytes": 10134,
+      "sha256": "be3a43e91e3dd503b04efb519c3a3d0999a6837dda02cd79774ff1c98dd07f17",
+      "source": "/private/tmp/carry-full-close-candidate-native-integration-20261016/runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/project/contracts/vaults/DeploymentVaultFactory.sol",
+      "pin_basis": "SOURCE_INPUTS.json source_config_sha256"
+    },
+    {
+      "path": "contracts/vaults/DeploymentVaultUSDe.sol",
+      "bytes": 8274,
+      "sha256": "35dbe3c10e0cf4a3b173525018f9ba1861154fd1d722aa9489c24a97b25886f6",
+      "source": "/private/tmp/carry-full-close-candidate-native-integration-20261016/runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/project/contracts/vaults/DeploymentVaultUSDe.sol",
+      "pin_basis": "SOURCE_INPUTS.json source_config_sha256"
+    },
+    {
+      "path": "contracts/vaults/DeploymentVaultYearnV2.sol",
+      "bytes": 4380,
+      "sha256": "9f0f71976062926210c28541469b9a3fd86f3288b16f8cc3be3fbff63f995a76",
+      "source": "/private/tmp/carry-full-close-candidate-native-integration-20261016/runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/project/contracts/vaults/DeploymentVaultYearnV2.sol",
+      "pin_basis": "SOURCE_INPUTS.json source_config_sha256"
+    },
+    {
+      "path": "contracts/vaults/DirectVenueFamilyBinding.sol",
+      "bytes": 3765,
+      "sha256": "6a8c34ef7f430a7537c79bb7569404a9bbb07fdb01d81416eb92b4509d3fc75d",
+      "source": "/private/tmp/carry-full-close-candidate-native-integration-20261016/runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/project/contracts/vaults/DirectVenueFamilyBinding.sol",
+      "pin_basis": "SOURCE_INPUTS.json source_config_sha256"
+    },
+    {
+      "path": "contracts/vaults/DirectVenueFamilyFactory.sol",
+      "bytes": 5108,
+      "sha256": "04fdebc8febcee831ecbb5c4b0886ff2abfdf63830824fbffe58ea7d22ce9a21",
+      "source": "/private/tmp/carry-full-close-candidate-native-integration-20261016/runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/project/contracts/vaults/DirectVenueFamilyFactory.sol",
+      "pin_basis": "SOURCE_INPUTS.json source_config_sha256"
+    },
+    {
+      "path": "contracts/vaults/DiscoVault.sol",
+      "bytes": 37714,
+      "sha256": "27ebdb7c397110f2bac503986145c61a2f6ce212949112be3315b6cc4e6f8332",
+      "source": "/private/tmp/carry-full-close-candidate-native-integration-20261016/runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/project/contracts/vaults/DiscoVault.sol",
+      "pin_basis": "SOURCE_INPUTS.json source_config_sha256"
+    },
+    {
+      "path": "contracts/vaults/IntermediateSettlement4626.sol",
+      "bytes": 34806,
+      "sha256": "674119ff4f3537713c157033c14ad160f43cf0f8002c653402fa2013db890900",
+      "source": "/private/tmp/carry-full-close-candidate-native-integration-20261016/runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/project/contracts/vaults/IntermediateSettlement4626.sol",
+      "pin_basis": "SOURCE_INPUTS.json source_config_sha256"
+    },
+    {
+      "path": "contracts/vaults/IntermediateSettlement4626Factory.sol",
+      "bytes": 10381,
+      "sha256": "d980868b3aaf66ad47f89b3c6d6f805cba1402bdd00a9952379cb6e9c8140d40",
+      "source": "/private/tmp/carry-full-close-candidate-native-integration-20261016/runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/project/contracts/vaults/IntermediateSettlement4626Factory.sol",
+      "pin_basis": "SOURCE_INPUTS.json source_config_sha256"
+    },
+    {
+      "path": "contracts/vaults/KeeperExecutionReserveLedger.sol",
+      "bytes": 18298,
+      "sha256": "288867a1417d42c55a2298210917d0809e2fa212dfb5764e9d5db45d392269f1",
+      "source": "/private/tmp/carry-full-close-candidate-native-integration-20261016/runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/project/contracts/vaults/KeeperExecutionReserveLedger.sol",
+      "pin_basis": "SOURCE_INPUTS.json source_config_sha256"
+    },
+    {
+      "path": "contracts/vaults/KeeperWorkRootLedger.sol",
+      "bytes": 13757,
+      "sha256": "ebdfd9ff09d7e7dc5d0f765034cb6750dbf96c03b2ab9256ecbdccf0f1a7115a",
+      "source": "/private/tmp/carry-full-close-candidate-native-integration-20261016/runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/project/contracts/vaults/KeeperWorkRootLedger.sol",
+      "pin_basis": "SOURCE_INPUTS.json source_config_sha256"
+    },
+    {
+      "path": "contracts/vaults/LenderYieldAllocationLedger.sol",
+      "bytes": 28095,
+      "sha256": "f43f6b8f24a66e0db776be86862ea10e44dd045c1a1ec669e8df4f4432b5258d",
+      "source": "/private/tmp/carry-full-close-candidate-native-integration-20261016/runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/project/contracts/vaults/LenderYieldAllocationLedger.sol",
+      "pin_basis": "SOURCE_INPUTS.json source_config_sha256"
+    },
+    {
+      "path": "contracts/vaults/PairedRevenueCreditLedger.sol",
+      "bytes": 7944,
+      "sha256": "97ab1f4d063d9ec225a675f08ae1dc3067187cfae386bb0dda3fe7c7add8c463",
+      "source": "/private/tmp/carry-full-close-candidate-native-integration-20261016/runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/project/contracts/vaults/PairedRevenueCreditLedger.sol",
+      "pin_basis": "SOURCE_INPUTS.json source_config_sha256"
+    },
+    {
+      "path": "contracts/vaults/PendingUserYieldLedger.sol",
+      "bytes": 15520,
+      "sha256": "4c3133ada4b679816235bea4a5413fb7f8bd939c3384749cf30aae9cbda705f1",
+      "source": "/private/tmp/carry-full-close-candidate-native-integration-20261016/runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/project/contracts/vaults/PendingUserYieldLedger.sol",
+      "pin_basis": "SOURCE_INPUTS.json source_config_sha256"
+    },
+    {
+      "path": "contracts/vaults/PositionCarryExposureLedger.sol",
+      "bytes": 9692,
+      "sha256": "029ff4605a28b6e7881536ea8301e3a42f70f89bfc8ca859eb851571c1b5f8ab",
+      "source": "/private/tmp/carry-full-close-candidate-native-integration-20261016/runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/project/contracts/vaults/PositionCarryExposureLedger.sol",
+      "pin_basis": "SOURCE_INPUTS.json source_config_sha256"
+    },
+    {
+      "path": "contracts/vaults/PushStreaming4626.sol",
+      "bytes": 26856,
+      "sha256": "be822fe894b6c338ef31defd136c7596711f681285df744d6aea87b0b634c56c",
+      "source": "/private/tmp/carry-full-close-candidate-native-integration-20261016/runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/project/contracts/vaults/PushStreaming4626.sol",
+      "pin_basis": "SOURCE_INPUTS.json source_config_sha256"
+    },
+    {
+      "path": "contracts/vaults/PushStreaming4626Factory.sol",
+      "bytes": 9122,
+      "sha256": "4892dd26eee7fc72b901c23f27759a5fba6a352bd667a95e6629d412d069aca9",
+      "source": "/private/tmp/carry-full-close-candidate-native-integration-20261016/runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/project/contracts/vaults/PushStreaming4626Factory.sol",
+      "pin_basis": "SOURCE_INPUTS.json source_config_sha256"
+    },
+    {
+      "path": "contracts/vaults/ScheduledOneShot4626.sol",
+      "bytes": 23961,
+      "sha256": "5ad3aa6bc5dcc53acf5abd655eb4e441aaa12bd779ac95ba10995bf2f60c081e",
+      "source": "/private/tmp/carry-full-close-candidate-native-integration-20261016/runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/project/contracts/vaults/ScheduledOneShot4626.sol",
+      "pin_basis": "SOURCE_INPUTS.json source_config_sha256"
+    },
+    {
+      "path": "contracts/vaults/ScheduledOneShot4626Factory.sol",
+      "bytes": 4196,
+      "sha256": "5db0a9a1a4f24061f5010f0c55cc574e49ca2ec53959aa23514eba4c1b3a2d6e",
+      "source": "/private/tmp/carry-full-close-candidate-native-integration-20261016/runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/project/contracts/vaults/ScheduledOneShot4626Factory.sol",
+      "pin_basis": "SOURCE_INPUTS.json source_config_sha256"
+    },
+    {
+      "path": "contracts/vaults/StreamingClaim4626.sol",
+      "bytes": 25147,
+      "sha256": "1b4be7a0a0adb3fefd2d767f750ed724923d37edb651e4153b6b55c1bd95daa6",
+      "source": "/private/tmp/carry-full-close-candidate-native-integration-20261016/runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/project/contracts/vaults/StreamingClaim4626.sol",
+      "pin_basis": "SOURCE_INPUTS.json source_config_sha256"
+    },
+    {
+      "path": "contracts/vaults/StreamingClaim4626Factory.sol",
+      "bytes": 4207,
+      "sha256": "09afc8e3a3d03f10bcdc6f7d51f4525a8d53b34c4298cc4b020c695d801890bc",
+      "source": "/private/tmp/carry-full-close-candidate-native-integration-20261016/runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/project/contracts/vaults/StreamingClaim4626Factory.sol",
+      "pin_basis": "SOURCE_INPUTS.json source_config_sha256"
+    },
+    {
+      "path": "contracts/vaults/SynchronousTerminal4626.sol",
+      "bytes": 19122,
+      "sha256": "756ec30bec5baa1d57d5c40b9adb062d9debc32ca4a0784eecf8f656c2d419be",
+      "source": "/private/tmp/carry-full-close-candidate-native-integration-20261016/runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/project/contracts/vaults/SynchronousTerminal4626.sol",
+      "pin_basis": "SOURCE_INPUTS.json source_config_sha256"
+    },
+    {
+      "path": "contracts/vaults/SynchronousTerminal4626Factory.sol",
+      "bytes": 4035,
+      "sha256": "26e66879048662c8576738125980120987e9bed03c7d76f801a95082d870ea68",
+      "source": "/private/tmp/carry-full-close-candidate-native-integration-20261016/runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/project/contracts/vaults/SynchronousTerminal4626Factory.sol",
+      "pin_basis": "SOURCE_INPUTS.json source_config_sha256"
+    },
+    {
+      "path": "contracts/vaults/TrancheShareHistory.sol",
+      "bytes": 4791,
+      "sha256": "2c870ee6c314824f9a279434a09168cdb6014c39c685d13d3f5421e8ff2c72ca",
+      "source": "/private/tmp/carry-full-close-candidate-native-integration-20261016/runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/project/contracts/vaults/TrancheShareHistory.sol",
+      "pin_basis": "SOURCE_INPUTS.json source_config_sha256"
+    },
+    {
+      "path": "contracts/vaults/TrancheVault.sol",
+      "bytes": 36615,
+      "sha256": "286abb2698aa649e70bdcf9d06d7ad6c5516c515d1405ed9b42d0eeff2a08d46",
+      "source": "/private/tmp/carry-full-close-candidate-native-integration-20261016/runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/project/contracts/vaults/TrancheVault.sol",
+      "pin_basis": "SOURCE_INPUTS.json source_config_sha256"
+    },
+    {
+      "path": "contracts/vaults/rulevaults/LqBidderVault.sol",
+      "bytes": 53925,
+      "sha256": "0e20564b9a38cbb676f368545f8b3008ce80515753e2305427108dbf20dc2319",
+      "source": "/private/tmp/carry-full-close-candidate-native-integration-20261016/runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/project/contracts/vaults/rulevaults/LqBidderVault.sol",
+      "pin_basis": "SOURCE_INPUTS.json source_config_sha256"
+    },
+    {
+      "path": "contracts/vaults/rulevaults/PassiveVenue4626.sol",
+      "bytes": 988,
+      "sha256": "7b560f6d00b50239b0f4031e6344ae6aeaab8b12dd248fa6fa9c14dd9183ff40",
+      "source": "/private/tmp/carry-full-close-candidate-native-integration-20261016/runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/project/contracts/vaults/rulevaults/PassiveVenue4626.sol",
+      "pin_basis": "SOURCE_INPUTS.json source_config_sha256"
+    },
+    {
+      "path": "contracts/vaults/rulevaults/RotationStrategist.sol",
+      "bytes": 14553,
+      "sha256": "30e82c90adb43b88c90fe4c138bf2445aa6425eb96c061e63cda0684f10c2034",
+      "source": "/private/tmp/carry-full-close-candidate-native-integration-20261016/runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/project/contracts/vaults/rulevaults/RotationStrategist.sol",
+      "pin_basis": "SOURCE_INPUTS.json source_config_sha256"
+    },
+    {
+      "path": "contracts/vaults/rulevaults/RuleVaultFactory.sol",
+      "bytes": 6868,
+      "sha256": "72f23cfcaf2c7a289132c3d1050a82d06ec0ccc6254e591e81c9f501cbf6f814",
+      "source": "/private/tmp/carry-full-close-candidate-native-integration-20261016/runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/project/contracts/vaults/rulevaults/RuleVaultFactory.sol",
+      "pin_basis": "SOURCE_INPUTS.json source_config_sha256"
+    },
+    {
+      "path": "script/DeployFullSystem.s.sol",
+      "bytes": 98258,
+      "sha256": "e4a4ced350eeba0a699e14ce22504ab7a870fe321cc33520723898e17ca6bd8c",
+      "source": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/script/DeployFullSystem.s.sol",
+      "pin_basis": "canonical tracked file at recorded HEAD"
+    },
+    {
+      "path": "script/DeployLiquidationCore.s.sol",
+      "bytes": 15553,
+      "sha256": "3f09e5bd05a8236e6eb2de72f163d9e1eaf38e6264dd1599e109b8988c034ec8",
+      "source": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/script/DeployLiquidationCore.s.sol",
+      "pin_basis": "canonical tracked file at recorded HEAD"
+    },
+    {
+      "path": "script/DeployLocalExtras.s.sol",
+      "bytes": 9871,
+      "sha256": "662bf5af57c1572b602a288c788cb5a9a6a450b248ea266f26e00075ad968849",
+      "source": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/script/DeployLocalExtras.s.sol",
+      "pin_basis": "canonical tracked file at recorded HEAD"
+    },
+    {
+      "path": "script/DeployQRacingMint.s.sol",
+      "bytes": 4953,
+      "sha256": "bb5108c299cc9aff211ba6872af14310b4271f6429c8f5557fe6a90f93170ef3",
+      "source": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/script/DeployQRacingMint.s.sol",
+      "pin_basis": "canonical tracked file at recorded HEAD"
+    },
+    {
+      "path": "script/anvil-test.sh",
+      "bytes": 1865,
+      "sha256": "51e25b86e17c1860a6ae747f6eb0ea3f3a51fd263abba860c959b9f13009d0e2",
+      "source": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/script/anvil-test.sh",
+      "pin_basis": "canonical tracked file at recorded HEAD"
+    },
+    {
+      "path": "scripts/check-carry-dormant-boundaries.py",
+      "bytes": 152223,
+      "sha256": "d49aeeac9e4db52879f0375d21f425efc20f8376dc286a95c564cacf4cc1a467",
+      "source": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/scripts/check-carry-dormant-boundaries.py",
+      "pin_basis": "canonical tracked file at recorded HEAD"
+    }
+  ],
+  "execution": "No checker, self-test, Forge, tests, or toolchain executed."
+}

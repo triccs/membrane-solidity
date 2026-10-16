@@ -1,0 +1,134 @@
+{
+  "scope": "two positive baselines and six targeted assertion observations, not a complete mutation campaign",
+  "results": [
+    {
+      "case": "original-positive",
+      "receipt_sha256": "557c26beba044cc119ff3a414b1ab8c31d60e7e56bec78eb8207bb2fd8ca652a",
+      "classification": "positive-pass",
+      "forge_exit_code": 0,
+      "detector": null,
+      "observed_reason": null,
+      "other_failed_tests": [],
+      "elapsed_seconds": 16.368177417025436,
+      "inputs_unchanged": true,
+      "log_hashes_verified": true,
+      "cleanup_and_seal_verified": true
+    },
+    {
+      "case": "candidate-positive",
+      "receipt_sha256": "af4176797415a6e1d532214dd45aba1b239eeefe8c1a08963faeaf932733f4bd",
+      "classification": "positive-pass",
+      "forge_exit_code": 0,
+      "detector": null,
+      "observed_reason": null,
+      "other_failed_tests": [],
+      "elapsed_seconds": 16.18430254200939,
+      "inputs_unchanged": true,
+      "log_hashes_verified": true,
+      "cleanup_and_seal_verified": true
+    },
+    {
+      "case": "F01_omit_queue_reset",
+      "receipt_sha256": "91a495573e1cacc4dc38fd3963c5266bc628e16758343ecb820cb434441b4886",
+      "classification": "expected-assertion-observed",
+      "forge_exit_code": 1,
+      "detector": "test_YoungFullClosePreservesHistoryAndEvents",
+      "observed_reason": "assertion failed: 700 != 0",
+      "other_failed_tests": [
+        "testFuzz_BoundedLotModelFullCloseAndRefill",
+        "test_ExactExpiryFullClosePreservesHistoryAndEvents",
+        "test_LaterRefillPreservesHistoryAndDownstreamReceiptAttribution",
+        "test_MatureFullClosePreservesHistoryAndEvents",
+        "test_MixedPartiallyConsumedYoungFirstFullClose",
+        "test_SameTimestampCloseRefillKeepsGraceAndCoalescesHistory"
+      ],
+      "elapsed_seconds": 15.957253999949899,
+      "inputs_unchanged": true,
+      "log_hashes_verified": true,
+      "cleanup_and_seal_verified": true
+    },
+    {
+      "case": "F02_omit_mature_reset",
+      "receipt_sha256": "b0afa221dac4493dafa58eccfa9ded0e9b50bd2c343fda5e35c55e45d5e0735f",
+      "classification": "expected-assertion-observed",
+      "forge_exit_code": 1,
+      "detector": "test_MixedPartiallyConsumedYoungFirstFullClose",
+      "observed_reason": "assertion failed: 700 != 0",
+      "other_failed_tests": [
+        "testFuzz_BoundedLotModelFullCloseAndRefill"
+      ],
+      "elapsed_seconds": 15.981542582972907,
+      "inputs_unchanged": true,
+      "log_hashes_verified": true,
+      "cleanup_and_seal_verified": true
+    },
+    {
+      "case": "F03_wrong_maturity_event",
+      "receipt_sha256": "9645e4ed566f49fad2a9fbd0666086e16a264d8ed2677bed8d880b28597ddbe4",
+      "classification": "expected-assertion-observed",
+      "forge_exit_code": 1,
+      "detector": "test_YoungFullClosePreservesHistoryAndEvents",
+      "observed_reason": "assertion failed: 0x000000000000000000000000000000000000000000000000000000000000000100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000 != 0x000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+      "other_failed_tests": [
+        "testFuzz_BoundedLotModelFullCloseAndRefill",
+        "test_ExactExpiryFullClosePreservesHistoryAndEvents",
+        "test_LaterRefillPreservesHistoryAndDownstreamReceiptAttribution",
+        "test_MatureFullClosePreservesHistoryAndEvents",
+        "test_MixedPartiallyConsumedYoungFirstFullClose",
+        "test_SameTimestampCloseRefillKeepsGraceAndCoalescesHistory"
+      ],
+      "elapsed_seconds": 15.743876208958682,
+      "inputs_unchanged": true,
+      "log_hashes_verified": true,
+      "cleanup_and_seal_verified": true
+    },
+    {
+      "case": "F04_restart_grace",
+      "receipt_sha256": "1fe5a2511c6d7c0741a66d4512ae7db945a71a883387c1191675a91b088e1d58",
+      "classification": "expected-assertion-observed",
+      "forge_exit_code": 1,
+      "detector": "test_LaterRefillPreservesHistoryAndDownstreamReceiptAttribution",
+      "observed_reason": "assertion failed: 1036900 != 100",
+      "other_failed_tests": [
+        "testFuzz_BoundedLotModelFullCloseAndRefill"
+      ],
+      "elapsed_seconds": 15.972460041986778,
+      "inputs_unchanged": true,
+      "log_hashes_verified": true,
+      "cleanup_and_seal_verified": true
+    },
+    {
+      "case": "F05_do_not_coalesce_close_history",
+      "receipt_sha256": "06c00b90e296261732fe608d59a11442814f0bbcd98578f8cf805e06e8cfa524",
+      "classification": "expected-assertion-observed",
+      "forge_exit_code": 1,
+      "detector": "test_SameTimestampCloseRefillKeepsGraceAndCoalescesHistory",
+      "observed_reason": "assertion failed: 2 != 1",
+      "other_failed_tests": [],
+      "elapsed_seconds": 16.211687417002395,
+      "inputs_unchanged": true,
+      "log_hashes_verified": true,
+      "cleanup_and_seal_verified": true
+    },
+    {
+      "case": "F06_delete_physical_backing",
+      "receipt_sha256": "76b915f605023855ce904fae1baa86c03b9090c35d52b591cfed6d570bc502bb",
+      "classification": "expected-assertion-observed",
+      "forge_exit_code": 1,
+      "detector": "test_YoungFullClosePreservesHistoryAndEvents",
+      "observed_reason": "lot array pruned: 0 != 1",
+      "other_failed_tests": [
+        "testFuzz_BoundedLotModelFullCloseAndRefill",
+        "test_ExactExpiryFullClosePreservesHistoryAndEvents",
+        "test_LaterRefillPreservesHistoryAndDownstreamReceiptAttribution",
+        "test_MatureFullClosePreservesHistoryAndEvents",
+        "test_MixedPartiallyConsumedYoungFirstFullClose",
+        "test_SameTimestampCloseRefillKeepsGraceAndCoalescesHistory"
+      ],
+      "elapsed_seconds": 18.837051125010476,
+      "inputs_unchanged": true,
+      "log_hashes_verified": true,
+      "cleanup_and_seal_verified": true
+    }
+  ]
+}

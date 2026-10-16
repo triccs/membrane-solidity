@@ -1,0 +1,22 @@
+{
+  "ADAPTER_README.md": {
+    "bytes": 4166,
+    "sha256": "0af2f7f46af0d834cf9c54aa46e517c6b1018cb487208ea0e4b309cb24c8629e"
+  },
+  "PLAN.md": {
+    "bytes": 7516,
+    "sha256": "b22ff06692814779903d1f22a5663f672a4c82a2b4f7de3c8a730784755407fb"
+  },
+  "PREPARATION.json": {
+    "bytes": 1242259,
+    "sha256": "38d846129540c5cfe5cd2c36dfb1b3e0f861b3c2694818f5fa02ad120f7a6953"
+  },
+  "run_extra_regressions.py": {
+    "bytes": 15406,
+    "sha256": "eb7971f84d780fb06690e137d500018d38a81dd6c05a4c120427ac0d5a03d9d5"
+  },
+  "test_adapter_controls.py": {
+    "bytes": 2691,
+    "sha256": "e50b7436f57a062139fe4a5f656f16fbf4980b021695e13433b50025fc10f960"
+  }
+}

@@ -1,0 +1,40 @@
+Compiling 36 files with Solc 0.8.28
+Solc 0.8.28 finished in 14.25s
+Compiler run successful!
+
+Ran 8 tests for test/CarryFullCloseMaturityEquivalence.t.sol:CarryFullCloseMaturityEquivalenceTest
+[FAIL: assertion failed: 527262 != 0; counterexample: calldata=0xc05fa5fd0000000000000000000000000000000000000000000000000000000000000f850000000000000000000000000000000000000000000000000000000000000028 args=[3973, 40]] testFuzz_BoundedLotModelFullCloseAndRefill(uint256,uint8) (runs: 0, μ: 0, ~: 0)
+[PASS] test_ExactExpiryFullClosePreservesHistoryAndEvents() (gas: 313634)
+Logs:
+  single close: 0x1e16cb83617a5255ae983f7b752876c6dd29bb50ec37fae864a58d8f2cc386a1
+
+[PASS] test_ExistingValidationAndCumulativeOverflowStillRevert() (gas: 256081)
+[FAIL: assertion failed: 1036900 != 100] test_LaterRefillPreservesHistoryAndDownstreamReceiptAttribution() (gas: 665602)
+[PASS] test_MatureFullClosePreservesHistoryAndEvents() (gas: 313348)
+Logs:
+  single close: 0x7425a32bd9a940e0606d57bb0a2ba1bac585a7d9041ce81e078b68bcd5c89105
+
+[PASS] test_MixedPartiallyConsumedYoungFirstFullClose() (gas: 569947)
+Logs:
+  mixed partial close: 0xec238915e6a92368526abab070fd154443fe67d9f8e3f16cf5358e8c82444c12
+
+[PASS] test_SameTimestampCloseRefillKeepsGraceAndCoalescesHistory() (gas: 376230)
+Logs:
+  same time refill: 0x3b01253e833bdad78615798be5309f23dadb76178ba7dd5d30e80247fc1939cc
+
+[PASS] test_YoungFullClosePreservesHistoryAndEvents() (gas: 313480)
+Logs:
+  single close: 0x2cb3aca483d1e8f64e61562cbed1d4b66b0b56d859b776bd28b0d1f64908045d
+
+Suite result: FAILED. 6 passed; 2 failed; 0 skipped; finished in 3.55ms (3.39ms CPU time)
+
+Ran 1 test suite in 4.58ms (3.55ms CPU time): 6 tests passed, 2 failed, 0 skipped (8 total tests)
+
+Failing tests:
+Encountered 2 failing tests in test/CarryFullCloseMaturityEquivalence.t.sol:CarryFullCloseMaturityEquivalenceTest
+[FAIL: assertion failed: 527262 != 0; counterexample: calldata=0xc05fa5fd0000000000000000000000000000000000000000000000000000000000000f850000000000000000000000000000000000000000000000000000000000000028 args=[3973, 40]] testFuzz_BoundedLotModelFullCloseAndRefill(uint256,uint8) (runs: 0, μ: 0, ~: 0)
+[FAIL: assertion failed: 1036900 != 100] test_LaterRefillPreservesHistoryAndDownstreamReceiptAttribution() (gas: 665602)
+
+Encountered a total of 2 failing tests, 6 tests succeeded
+
+Tip: Run `forge test --rerun` to retry only the 2 failed tests

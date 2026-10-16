@@ -1,0 +1,39 @@
+Compiling 36 files with Solc 0.8.28
+Solc 0.8.28 finished in 14.32s
+Compiler run successful!
+
+Ran 8 tests for test/CarryFullCloseMaturityEquivalence.t.sol:CarryFullCloseMaturityEquivalenceTest
+[PASS] testFuzz_BoundedLotModelFullCloseAndRefill(uint256,uint8) (runs: 256, μ: 1074231, ~: 1014868)
+[PASS] test_ExactExpiryFullClosePreservesHistoryAndEvents() (gas: 333336)
+Logs:
+  single close: 0x9153b4e13d2009c3644b6ffa1fddd0f845ad1330059663f07e903260a6862ad6
+
+[PASS] test_ExistingValidationAndCumulativeOverflowStillRevert() (gas: 256081)
+[PASS] test_LaterRefillPreservesHistoryAndDownstreamReceiptAttribution() (gas: 1022379)
+Logs:
+  later refill receipt: 0xc8caaa2da322f2a39d3dd5fe5bdbe74f172b39e2370290f7e35098404eaec1cd
+
+[PASS] test_MatureFullClosePreservesHistoryAndEvents() (gas: 333050)
+Logs:
+  single close: 0x3b0104db9a850e3eefab7be4cd6e9492b949739f418d5f3fc14dad3cfca388bf
+
+[PASS] test_MixedPartiallyConsumedYoungFirstFullClose() (gas: 589683)
+Logs:
+  mixed partial close: 0x7dd5a3a0c75831579e572380ac3ecb6192f2a4b9a2bbd63353420a30889b743d
+
+[FAIL: assertion failed: 2 != 1] test_SameTimestampCloseRefillKeepsGraceAndCoalescesHistory() (gas: 303389)
+[PASS] test_YoungFullClosePreservesHistoryAndEvents() (gas: 333182)
+Logs:
+  single close: 0xbb03a9288d6ba76e3fcee567c84e37756635cdbadc084bc08d13612c2c9bdc33
+
+Suite result: FAILED. 7 passed; 1 failed; 0 skipped; finished in 155.04ms (155.18ms CPU time)
+
+Ran 1 test suite in 155.60ms (155.04ms CPU time): 7 tests passed, 1 failed, 0 skipped (8 total tests)
+
+Failing tests:
+Encountered 1 failing test in test/CarryFullCloseMaturityEquivalence.t.sol:CarryFullCloseMaturityEquivalenceTest
+[FAIL: assertion failed: 2 != 1] test_SameTimestampCloseRefillKeepsGraceAndCoalescesHistory() (gas: 303389)
+
+Encountered a total of 1 failing tests, 7 tests succeeded
+
+Tip: Run `forge test --rerun` to retry only the 1 failed test

@@ -1,0 +1,96 @@
+# Usage statistics is OFF. We care about your privacy.
+# If you want to help our project, consider enabling statistics with config --enable-stats=true.
+
+Output directory: /private/tmp/carry-maturity-symbolic-preparation-20261016/run-74f46a754cfd4ba6ae645cbd82c051e9/_apalache-out/server/2026-10-16T17-55-35_12900464766128460239
+# APALACHE version: 0.56.1 | build: 70cdaf4                       I@17:55:35.734
+Starting checker server on port 62936...                          I@17:55:35.740
+The Apalache server is running on port 62936. Press Ctrl-C to stop.
+PASS #0: SanyParser                                               I@17:55:38.417
+PASS #1: TypeCheckerSnowcat                                       I@17:55:38.909
+ > Running Snowcat .::.                                           I@17:55:38.910
+ > Your types are purrfect!                                       I@17:55:41.160
+ > All expressions are typed                                      I@17:55:41.161
+PASS #2: ConfigurationPass                                        I@17:55:41.161
+  > Set the initialization predicate to q::init                   I@17:55:41.163
+  > Set the transition predicate to q::step                       I@17:55:41.164
+  > Set an invariant to q::inv                                    I@17:55:41.164
+PASS #3: DesugarerPass                                            I@17:55:41.168
+  > Desugaring...                                                 I@17:55:41.168
+PASS #4: InlinePass                                               I@17:55:41.178
+Leaving only relevant operators: CInitPrimed, q::init, q::initPrimed, q::inv, q::step I@17:55:41.178
+PASS #5: TemporalPass                                             I@17:55:41.449
+  > Rewriting temporal operators...                               I@17:55:41.449
+  > No temporal property specified, nothing to encode             I@17:55:41.449
+PASS #6: InlinePass                                               I@17:55:41.449
+Leaving only relevant operators: CInitPrimed, q::init, q::initPrimed, q::inv, q::step I@17:55:41.449
+PASS #7: PrimingPass                                              I@17:55:41.560
+  > Introducing q::initPrimed for q::init'                        I@17:55:41.561
+PASS #8: VCGen                                                    I@17:55:41.562
+  > Producing verification conditions from the invariant q::inv   I@17:55:41.562
+  > VCGen produced 63 verification condition(s)                   I@17:55:41.572
+PASS #9: PreprocessingPass                                        I@17:55:41.594
+  > Before preprocessing: unique renaming                         I@17:55:41.594
+ > Applying standard transformations:                             I@17:55:41.597
+  > PrimePropagation                                              I@17:55:41.597
+  > Desugarer                                                     I@17:55:41.630
+  > UniqueRenamer                                                 I@17:55:41.691
+  > Normalizer                                                    I@17:55:41.843
+  > Keramelizer                                                   I@17:55:41.890
+  > After preprocessing: UniqueRenamer                            I@17:55:41.995
+PASS #10: TransitionFinderPass                                    I@17:55:42.105
+  > Found 1 initializing transitions                              I@17:55:42.112
+  > Found 2 transitions                                           I@17:55:42.121
+  > No constant initializer                                       I@17:55:42.121
+  > Applying unique renaming                                      I@17:55:42.122
+PASS #11: OptimizationPass                                        I@17:55:42.191
+ > Applying optimizations:                                        I@17:55:42.194
+  > ConstSimplifier                                               I@17:55:42.195
+  > ExprOptimizer                                                 I@17:55:42.366
+  > SetMembershipSimplifier                                       I@17:55:42.427
+  > ConstSimplifier                                               I@17:55:42.457
+PASS #12: AnalysisPass                                            I@17:55:42.607
+ > Marking skolemizable existentials and sets to be expanded...   I@17:55:42.609
+  > Skolemization                                                 I@17:55:42.609
+  > Expansion                                                     I@17:55:42.612
+  > Remove unused let-in defs                                     I@17:55:42.643
+ > Running analyzers...                                           I@17:55:42.663
+  > Introduced expression grades                                  I@17:55:42.667
+PASS #13: BoundedChecker                                          I@17:55:42.667
+State 0: Checking 63 state invariants                             I@17:55:43.597
+State 0: state invariant 0 holds.                                 I@17:55:43.599
+State 0: state invariant 1 holds.                                 I@17:55:43.601
+State 0: state invariant 2 holds.                                 I@17:55:43.601
+State 0: state invariant 3 holds.                                 I@17:55:43.601
+State 0: state invariant 4 holds.                                 I@17:55:43.605
+State 0: state invariant 5 holds.                                 I@17:55:43.606
+State 0: state invariant 6 holds.                                 I@17:55:43.606
+State 0: state invariant 7 holds.                                 I@17:55:43.606
+State 0: state invariant 8 holds.                                 I@17:55:43.607
+State 0: state invariant 9 holds.                                 I@17:55:43.607
+State 0: state invariant 10 holds.                                I@17:55:43.607
+State 0: state invariant 11 holds.                                I@17:55:43.608
+State 0: state invariant 12 holds.                                I@17:55:43.608
+State 0: state invariant 13 holds.                                I@17:55:43.609
+State 0: state invariant 14 holds.                                I@17:55:43.609
+State 0: state invariant 15 holds.                                I@17:55:43.609
+State 0: state invariant 16 holds.                                I@17:55:43.610
+State 0: state invariant 17 holds.                                I@17:55:43.610
+State 0: state invariant 18 holds.                                I@17:55:43.610
+State 0: state invariant 19 holds.                                I@17:55:43.611
+State 0: state invariant 20 holds.                                I@17:55:43.611
+State 0: state invariant 21 holds.                                I@17:55:43.612
+State 0: state invariant 22 holds.                                I@17:55:43.612
+State 0: state invariant 23 holds.                                I@17:55:43.612
+State 0: state invariant 24 holds.                                I@17:55:43.613
+State 0: state invariant 25 holds.                                I@17:55:43.613
+State 0: state invariant 26 holds.                                I@17:55:43.613
+State 0: state invariant 27 holds.                                I@17:55:43.613
+State 0: state invariant 28 holds.                                I@17:55:43.614
+State 0: state invariant 29 holds.                                I@17:55:43.614
+State 0: state invariant 30 holds.                                I@17:55:43.614
+State 0: state invariant 31 holds.                                I@17:55:43.615
+State 0: state invariant 32 holds.                                I@17:55:43.615
+State 0: state invariant 33 holds.                                I@17:55:43.615
+State 0: state invariant 34 holds.                                I@17:55:43.615
+State 0: state invariant 35 holds.                                I@17:55:43.616
+State 0: state invariant 36 holds.                                I@17:55:43.616

@@ -1,0 +1,103 @@
+{
+  "phases": [
+    {
+      "label": "quint-verify",
+      "command": [
+        "/opt/homebrew/bin/node",
+        "--require",
+        "/private/tmp/carry-maturity-symbolic-preparation-20261016/deny_download.cjs",
+        "/opt/homebrew/lib/node_modules/@informalsystems/quint/dist/src/cli.js",
+        "verify",
+        "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/specs/quint/solidity_lift/carry_full_close_maturity.qnt",
+        "--backend=apalache",
+        "--apalache-version=0.56.1",
+        "--server-endpoint=127.0.0.1:62936",
+        "--max-steps=3",
+        "--invariant=safety"
+      ],
+      "cwd": "/private/tmp/carry-maturity-symbolic-preparation-20261016/run-74f46a754cfd4ba6ae645cbd82c051e9",
+      "started": true,
+      "process_group": 83005,
+      "exit_code": 1,
+      "interrupted_by": "ResourceAbort",
+      "owned_group_cleanup_requested": true,
+      "stdout_sha256": "4e387ae3ebe691a72ee824e1583d5d08a3ef0be095a659c84f09c783905eef78",
+      "stderr_sha256": "d1918b06fa26c68a7c7ae2140f90ea00a5d8211d0b274362a16c460f852c358d"
+    }
+  ],
+  "before_sha256": {
+    "guard": "07915a155e307eb47fa796264f52ee8f35d490f156832fad150eeae293a37b89",
+    "node": "9ccbdefcb644e0dff1872ee9ceb54dcadd26b78df6a3c23f04155d301047bcb1",
+    "quint_cli": "ac12595b1cb7253feec93c79417615c6eb20fc3b6a3df35c5e3530b24e90a501",
+    "quint_package": "08355263da6adb7d5578c2cddb9b0e9634d79cfb2f73e4679888031067c332a4",
+    "quint_apalache": "cfb5892814ee6049e985dceac731d830ab1d51c6d00f5de17d8ffd8c2646d671",
+    "quint_config": "19b3e12a9f185f306a9a4045626271ddef7cb42702c6bdd913da59548649fab6",
+    "apalache_launcher": "bda52d2dbdbc7f6e95289a69dfe7ddeb162493ddd3501898d33ea7d1da3a8cd7",
+    "apalache_jar": "4753c0ebb2cbb266e2c6ac19ab5ca3827d726cc80fd1fc5d7c1eeb64736cd60b",
+    "java": "72302b3eea3b3eed386ab97ff4987156dbc7e3f1243d28a4cc7f4c5a948a9c3f",
+    "model": "df5390fc1138d1f21db7ead08f9403b1e15ba9ff1c9944730f1d101da295993b",
+    "deny_download": "532b9b74585378917a71b0add602116f47a97bac4046b459da59df4b738500ef"
+  },
+  "resource_abort": true,
+  "scope": "depth-three bounded model attempt only; no EVM/formal adoption claim",
+  "command": [
+    "/opt/homebrew/bin/node",
+    "--require",
+    "/private/tmp/carry-maturity-symbolic-preparation-20261016/deny_download.cjs",
+    "/opt/homebrew/lib/node_modules/@informalsystems/quint/dist/src/cli.js",
+    "verify",
+    "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/specs/quint/solidity_lift/carry_full_close_maturity.qnt",
+    "--backend=apalache",
+    "--apalache-version=0.56.1",
+    "--server-endpoint=127.0.0.1:62936",
+    "--max-steps=3",
+    "--invariant=safety"
+  ],
+  "input_manifest_sha256": "dfadc260c2ce4e67ecfb20fc96c1b1a09c2f054b4671db8c8ef33019e42c55ae",
+  "runner_sha256": "68dd3b6f654615563dc3c9c113ca6354340766ef1caf9192898e88bc6cc7a9de",
+  "deadline_seconds": 600,
+  "timed_out": false,
+  "symbolic_outcome": "execution-error",
+  "minimum_free_bytes": 3468775424,
+  "minimum_memory_free_percent": 55,
+  "peak_process_group_rss_bytes": 563167232,
+  "resource_samples": 53,
+  "maximum_sample_gap_seconds": 0.22314016695600003,
+  "last_resource_sample": {
+    "monotonic": 326919.3399375,
+    "free_bytes": 3468775424,
+    "memory_free_percent": 55,
+    "group_rss_bytes": 417431552
+  },
+  "environment": {
+    "HOME": "/Users/EBmic",
+    "PATH": "/opt/homebrew/opt/openjdk@17/bin:/usr/bin:/bin",
+    "QUINT_HOME": "/Users/EBmic/.quint",
+    "APALACHE_JAR": "/Users/EBmic/.quint/apalache-dist-0.56.1/apalache/lib/apalache.jar",
+    "JVM_ARGS": "-Xmx1024m",
+    "JVM_GC_ARGS": "-XX:+UseG1GC",
+    "NODE_OPTIONS": "--max-old-space-size=128",
+    "TMPDIR": "/private/tmp/carry-maturity-symbolic-preparation-20261016/run-74f46a754cfd4ba6ae645cbd82c051e9/tmp"
+  },
+  "endpoint_race_qualification": true,
+  "error": "ResourceAbort: child group remains after leader exit",
+  "after_sha256": {
+    "guard": "07915a155e307eb47fa796264f52ee8f35d490f156832fad150eeae293a37b89",
+    "node": "9ccbdefcb644e0dff1872ee9ceb54dcadd26b78df6a3c23f04155d301047bcb1",
+    "quint_cli": "ac12595b1cb7253feec93c79417615c6eb20fc3b6a3df35c5e3530b24e90a501",
+    "quint_package": "08355263da6adb7d5578c2cddb9b0e9634d79cfb2f73e4679888031067c332a4",
+    "quint_apalache": "cfb5892814ee6049e985dceac731d830ab1d51c6d00f5de17d8ffd8c2646d671",
+    "quint_config": "19b3e12a9f185f306a9a4045626271ddef7cb42702c6bdd913da59548649fab6",
+    "apalache_launcher": "bda52d2dbdbc7f6e95289a69dfe7ddeb162493ddd3501898d33ea7d1da3a8cd7",
+    "apalache_jar": "4753c0ebb2cbb266e2c6ac19ab5ca3827d726cc80fd1fc5d7c1eeb64736cd60b",
+    "java": "72302b3eea3b3eed386ab97ff4987156dbc7e3f1243d28a4cc7f4c5a948a9c3f",
+    "model": "df5390fc1138d1f21db7ead08f9403b1e15ba9ff1c9944730f1d101da295993b",
+    "deny_download": "532b9b74585378917a71b0add602116f47a97bac4046b459da59df4b738500ef"
+  },
+  "owned_groups_confirmed_gone": true,
+  "exit_code": 86,
+  "terminal_cancellation_cutoff_sealed": true,
+  "cancellation_signal_count": 0,
+  "cancellation_signals": [],
+  "elapsed_seconds": 10.815089958021417
+}

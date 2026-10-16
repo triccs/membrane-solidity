@@ -1,0 +1,35 @@
+{
+  "manifest_sha256": "96da5dfc8ba2fd01b86bc623c2856a810ea09bd2f2a4b25b17907733627c1dd7",
+  "verified_origin_files": 196,
+  "exact_inventory": true,
+  "inputs_unchanged": true,
+  "results": [
+    {
+      "label": "selftest",
+      "argv": [
+        "python3",
+        "/private/tmp/carry-dormancy-native-candidate-20261016-f3c7ee30-d11e-44d3-8ff2-db8b05b85586/scripts/check-carry-dormant-boundaries.py",
+        "--self-test"
+      ],
+      "exit_code": 0,
+      "elapsed_seconds": 1.5184172500157729,
+      "stdout_sha256": "cd5d55da211693b69162d51b44d1005f37afe840ec20aef1ba2534b990571432",
+      "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stdout_tail": "CARRY DORMANT BOUNDARY SELF-TEST: OK (328 activation shapes; declarations/comments/strings ignored)\n",
+      "stderr_tail": ""
+    },
+    {
+      "label": "candidate",
+      "argv": [
+        "python3",
+        "/private/tmp/carry-dormancy-native-candidate-20261016-f3c7ee30-d11e-44d3-8ff2-db8b05b85586/scripts/check-carry-dormant-boundaries.py"
+      ],
+      "exit_code": 0,
+      "elapsed_seconds": 9.604420708026737,
+      "stdout_sha256": "46e36b3709de6a73acbf6931e971c2651891c56b26f89dc49a4083fb336a475b",
+      "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stdout_tail": "CARRY DORMANT BOUNDARY: OK (9 named endpoints + 9 async + 4 liability + 5 pending + 9 keeper + 8 keeper-work-root + 3 paired-credit + 4 lender-allocation + 2 position-exposure + 1 direct-family-factory + 1 synchronous-terminal-factory + 1 scheduled-one-shot-factory + 2 scheduled-one-shot-terminal + 1 streaming-claim-factory + 2 streaming-claim-terminal + 1 auction-streaming-factory + 3 auction-streaming-terminal + 1 intermediate-settlement-factory + 3 intermediate-settlement-terminal + 1 cancellable-streaming-factory + 3 cancellable-streaming-terminal + 1 push-streaming-factory + 2 push-streaming-terminal + 1 descriptor consumers dormant)\n",
+      "stderr_tail": ""
+    }
+  ]
+}

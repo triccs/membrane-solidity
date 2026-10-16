@@ -1,0 +1,41 @@
+{
+  "status": "PREPARED_NOT_EXECUTED",
+  "files": {
+    "FAULT_CONTROLS.json": {
+      "bytes": 7126,
+      "sha256": "44b3dba198504ab0481253bc00012a7650bf3b8fc0dcb86c58189cf9cf9e979e"
+    },
+    "PLAN.md": {
+      "bytes": 6161,
+      "sha256": "63c7a452c5bffb3d5d6b1ef26f2b4ad56eb36df3c93f82298724d33194b0ab36"
+    },
+    "PREPARATION.json": {
+      "bytes": 8043,
+      "sha256": "2d6c8edde85380a02819057c55d1bce24f5e594a14f77ae42434a425f3f9f969"
+    },
+    "patches/F01_omit_queue_reset.patch": {
+      "bytes": 397,
+      "sha256": "70ba0ac3b899ada084ccd6947ab8899bb412cdf9a990a5519e74f6acc0b81841"
+    },
+    "patches/F02_omit_mature_reset.patch": {
+      "bytes": 440,
+      "sha256": "57d083a70f7660ef362ef02f41261e146d974c5aa21df3571f786bcdb345545f"
+    },
+    "patches/F03_wrong_maturity_event.patch": {
+      "bytes": 394,
+      "sha256": "25ee39d724af894f3ce1d51d5285e8e97c7921b4e215a2a7df953bfa88c2a9f9"
+    },
+    "patches/F04_restart_grace.patch": {
+      "bytes": 366,
+      "sha256": "7945adeaf5ff9ec551562e18d554202c6522862bc9960aa186d58ec1531b3c42"
+    },
+    "patches/F05_do_not_coalesce_close_history.patch": {
+      "bytes": 588,
+      "sha256": "3bb8092af2bb60493b70087297a3404698b293b37f5365064f703868b6104590"
+    },
+    "patches/F06_delete_physical_backing.patch": {
+      "bytes": 338,
+      "sha256": "ffee09fe4ccc8c0f3aaff08fe5b4cd87d2473cb163c407eb1e1f927812411600"
+    }
+  }
+}

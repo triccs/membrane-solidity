@@ -1,0 +1,30 @@
+Compiling 36 files with Solc 0.8.28
+Solc 0.8.28 finished in 16.89s
+Compiler run successful!
+
+Ran 8 tests for test/CarryFullCloseMaturityEquivalence.t.sol:CarryFullCloseMaturityEquivalenceTest
+[FAIL: lot array pruned: 0 != 4; counterexample: calldata=0xc05fa5fd0000000000000000000000000000000000000000000000000000000000000f910000000000000000000000000000000000000000000000000000000000000028 args=[3985, 40]] testFuzz_BoundedLotModelFullCloseAndRefill(uint256,uint8) (runs: 0, μ: 0, ~: 0)
+[FAIL: lot array pruned: 0 != 1] test_ExactExpiryFullClosePreservesHistoryAndEvents() (gas: 313404)
+[PASS] test_ExistingValidationAndCumulativeOverflowStillRevert() (gas: 256081)
+[FAIL: lot array pruned: 0 != 1] test_LaterRefillPreservesHistoryAndDownstreamReceiptAttribution() (gas: 536102)
+[FAIL: lot array pruned: 0 != 1] test_MatureFullClosePreservesHistoryAndEvents() (gas: 313118)
+[FAIL: lot array pruned: 0 != 2] test_MixedPartiallyConsumedYoungFirstFullClose() (gas: 637756)
+[FAIL: lot array pruned: 0 != 1] test_SameTimestampCloseRefillKeepsGraceAndCoalescesHistory() (gas: 268144)
+[FAIL: lot array pruned: 0 != 1] test_YoungFullClosePreservesHistoryAndEvents() (gas: 313250)
+Suite result: FAILED. 1 passed; 7 failed; 0 skipped; finished in 2.78ms (2.53ms CPU time)
+
+Ran 1 test suite in 4.50ms (2.78ms CPU time): 1 tests passed, 7 failed, 0 skipped (8 total tests)
+
+Failing tests:
+Encountered 7 failing tests in test/CarryFullCloseMaturityEquivalence.t.sol:CarryFullCloseMaturityEquivalenceTest
+[FAIL: lot array pruned: 0 != 4; counterexample: calldata=0xc05fa5fd0000000000000000000000000000000000000000000000000000000000000f910000000000000000000000000000000000000000000000000000000000000028 args=[3985, 40]] testFuzz_BoundedLotModelFullCloseAndRefill(uint256,uint8) (runs: 0, μ: 0, ~: 0)
+[FAIL: lot array pruned: 0 != 1] test_ExactExpiryFullClosePreservesHistoryAndEvents() (gas: 313404)
+[FAIL: lot array pruned: 0 != 1] test_LaterRefillPreservesHistoryAndDownstreamReceiptAttribution() (gas: 536102)
+[FAIL: lot array pruned: 0 != 1] test_MatureFullClosePreservesHistoryAndEvents() (gas: 313118)
+[FAIL: lot array pruned: 0 != 2] test_MixedPartiallyConsumedYoungFirstFullClose() (gas: 637756)
+[FAIL: lot array pruned: 0 != 1] test_SameTimestampCloseRefillKeepsGraceAndCoalescesHistory() (gas: 268144)
+[FAIL: lot array pruned: 0 != 1] test_YoungFullClosePreservesHistoryAndEvents() (gas: 313250)
+
+Encountered a total of 7 failing tests, 1 tests succeeded
+
+Tip: Run `forge test --rerun` to retry only the 7 failed tests

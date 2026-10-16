@@ -1,0 +1,11 @@
+--- a/contracts/vaults/CuratorCarryLedger.sol
++++ b/contracts/vaults/CuratorCarryLedger.sol
+@@ -434,7 +434,7 @@
+             }
+             cumulative = last.cumulativeExposureSeconds + delta;
+             _recordMaturityChange(beforeExposure, afterExposure, uint64(block.timestamp));
+-            if (last.timestamp == block.timestamp) {
++            if (last.timestamp == block.timestamp && afterExposure != 0) {
+                 last.liveExposure = afterExposure;
+                 emit ExposureCheckpointed(uint64(block.timestamp), afterExposure, cumulative);
+                 return;

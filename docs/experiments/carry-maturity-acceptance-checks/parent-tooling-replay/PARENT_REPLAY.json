@@ -1,0 +1,29 @@
+{
+  "results": [
+    {
+      "label": "fault-classifier",
+      "command": [
+        "/opt/homebrew/opt/python@3.14/bin/python3.14",
+        "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/docs/experiments/carry-maturity-acceptance-checks/faults/adapter/test_classifier_controls.py",
+        "-v"
+      ],
+      "script_sha256": "e6286e23ff718bea8e0023e68ad938d9e6ae0548ddb120156280ab83dd4a7897",
+      "exit_code": 0,
+      "methods": 7,
+      "scope": "local packaged tooling replay; external pinned helper paths remain required"
+    },
+    {
+      "label": "symbolic-adapter",
+      "command": [
+        "/opt/homebrew/opt/python@3.14/bin/python3.14",
+        "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/docs/experiments/carry-maturity-acceptance-checks/symbolic-inconclusive/adapter/test_symbolic_controls.py",
+        "-v"
+      ],
+      "script_sha256": "7872b57800555741a7a4c2147c61a7e5107ed8fc648c7fc2bb9993ec8028b29c",
+      "exit_code": 0,
+      "methods": 5,
+      "scope": "local packaged tooling replay; external pinned helper paths remain required"
+    }
+  ],
+  "formal_or_protocol_execution": false
+}

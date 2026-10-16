@@ -1,0 +1,28 @@
+{
+  "archive_sha256": "ad54a4dfe17cdd6096c8e1882ceef8f75906650dc6f74d2711134cea86cb29f1",
+  "archive_manifest_sha256": "64685dd221598dad9b2eebd558026c18c52ad15a97b63089f23aa48b9cc2b808",
+  "member_count": 572,
+  "payload_bytes": 23073766,
+  "all_members_match_manifest_and_exact_origins": true,
+  "inputs_unchanged_after_replay": true,
+  "extracted_root": "/private/tmp/carry-extra-regressions-parent-replay-50a9b5afdbd3416185c05d82bb8fdc6e",
+  "comparison_command": [
+    "/opt/homebrew/opt/python@3.14/bin/python3.14",
+    "/private/tmp/carry-extra-regressions-parent-replay-50a9b5afdbd3416185c05d82bb8fdc6e/compare_paired_artifacts.py",
+    "--original",
+    "/private/tmp/carry-extra-regressions-parent-replay-50a9b5afdbd3416185c05d82bb8fdc6e/runs/original-69a6943fd93c4f459647f10eab9227b8",
+    "--candidate",
+    "/private/tmp/carry-extra-regressions-parent-replay-50a9b5afdbd3416185c05d82bb8fdc6e/runs/candidate-8b6baf12e1d14e20a3f58d3d16000334",
+    "--output",
+    "/private/tmp/carry-extra-regressions-parent-replay-50a9b5afdbd3416185c05d82bb8fdc6e/PARENT_EXTRACTED_COMPARISON.json"
+  ],
+  "comparison_exit_code": 0,
+  "production_targets_compared": 142,
+  "storage_layouts_compared": 5,
+  "controls_methods_passed": 6,
+  "history": [
+    "First parent check assumed0644 instead of manifest0444 and stopped before any member write. Archive unchanged.",
+    "First extracted comparator invocation assumed runs/original and runs/candidate instead of preserved UUID paths. FileNotFoundError; logs preserved. Corrected argv then passed."
+  ],
+  "scope": "saved-evidence comparator replay; no compiler/EVM execution or installed-runtime authentication"
+}
