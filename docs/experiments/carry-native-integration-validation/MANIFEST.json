@@ -1,0 +1,286 @@
+{
+  "active_run": "candidate-native-integration-19ee517124fd4de39061276e3fe85ac5",
+  "authored_files": {
+    "README.md": {
+      "bytes": 8735,
+      "path": "README.md",
+      "provenance": "Authored scoped terminal operational snapshot, not an independently executed result.",
+      "sha256": "b44578068e51a5721a4fa95396ff8e67f8820159610151eb6f3f8f891d6781ec"
+    }
+  },
+  "copied_files": {
+    "PREPARED_RUNNER_README.md": {
+      "bytes": 10154,
+      "origin": "/private/tmp/carry-full-close-candidate-native-integration-20261016/README.md",
+      "path": "PREPARED_RUNNER_README.md",
+      "sha256": "3515983eb18998d1e40da55cee2be0659085494399b3f2a60041aa0bb2cc72b9",
+      "verification": "origin and copy byte identities checked at copy time"
+    },
+    "dependency-restoration/PARENT_DEPENDENCY_RECHECK-1d2c714559d7421fb2b8185c8453c213.json": {
+      "bytes": 484,
+      "origin": "/private/tmp/carry-full-close-candidate-native-integration-20261016/PARENT_DEPENDENCY_RECHECK-1d2c714559d7421fb2b8185c8453c213.json",
+      "path": "dependency-restoration/PARENT_DEPENDENCY_RECHECK-1d2c714559d7421fb2b8185c8453c213.json",
+      "sha256": "f668424bf6d1c7b240c6562ad726e5c47a3584e66dd1a797ff513871b0941b39",
+      "verification": "origin and copy byte identities checked at copy time"
+    },
+    "dependency-restoration/canonical-dependency-restoration-13c1ef5b909643ab8002f00864a3cd07.json": {
+      "bytes": 843215,
+      "origin": "/private/tmp/carry-full-close-candidate-native-integration-20261016/canonical-dependency-restoration-13c1ef5b909643ab8002f00864a3cd07.json",
+      "path": "dependency-restoration/canonical-dependency-restoration-13c1ef5b909643ab8002f00864a3cd07.json",
+      "sha256": "df5d77dfefd5a3ba10caebb9bcf5af9db1f915854b9dcd8f26c18f01300fdaa4",
+      "verification": "origin and copy byte identities checked at copy time"
+    },
+    "history/verify_native_integration-bd631-success.py": {
+      "bytes": 21750,
+      "origin": "/private/tmp/carry-full-close-candidate-native-integration-20261016/verify_native_integration.py.before-portable-helper-option",
+      "path": "history/verify_native_integration-bd631-success.py",
+      "sha256": "bd631a6bc1d168b6a0b89edf7ca64fda9d611f735ab37fd8363a6fc13b8c8e06",
+      "verification": "exact source and destination identities checked at copy time"
+    },
+    "history/verify_native_integration-before-state-variable-adapter.py": {
+      "bytes": 19025,
+      "origin": "/private/tmp/carry-full-close-candidate-native-integration-20261016/verify_native_integration.py.before-state-variable-adapter",
+      "path": "history/verify_native_integration-before-state-variable-adapter.py",
+      "sha256": "5359bd28e23950bff964ea94b72f37ae49f9667bcf068a50acc2af912f96fa48",
+      "verification": "byte-exact frozen5359 snapshot from initial copied payload before any corrected live verifier is supplied"
+    },
+    "metadata-diagnosis.json": {
+      "bytes": 82469,
+      "origin": "/private/tmp/carry-native-integration-metadata-diagnosis-20261016.json",
+      "path": "metadata-diagnosis.json",
+      "sha256": "1f4e15452b2731c262203ed8579aa817c4d9a3b65f98aab99fda736426906346",
+      "verification": "exact origin/copy bytes checked against parent supplied pin"
+    },
+    "parent-guardrail-tests-05579ebcee6044d99f4257811f0569d0/PARENT_RESULT.json": {
+      "bytes": 602,
+      "origin": "/private/tmp/carry-full-close-candidate-native-integration-20261016/parent-guardrail-tests-05579ebcee6044d99f4257811f0569d0/PARENT_RESULT.json",
+      "path": "parent-guardrail-tests-05579ebcee6044d99f4257811f0569d0/PARENT_RESULT.json",
+      "sha256": "b064480ce8c409467ddf0242f384f34edf2de3af9a5da72106b3436bda40eeaf",
+      "verification": "origin and copy byte identities checked at copy time"
+    },
+    "parent-guardrail-tests-05579ebcee6044d99f4257811f0569d0/tests.log": {
+      "bytes": 1951,
+      "origin": "/private/tmp/carry-full-close-candidate-native-integration-20261016/parent-guardrail-tests-05579ebcee6044d99f4257811f0569d0/tests.log",
+      "path": "parent-guardrail-tests-05579ebcee6044d99f4257811f0569d0/tests.log",
+      "sha256": "b9df5a7652905d6adb4050275964d1e3f5ca8b2b10b4aec7f3507a61b1ee2b0a",
+      "verification": "origin and copy byte identities checked at copy time"
+    },
+    "run_native_integration.py": {
+      "bytes": 28947,
+      "origin": "/private/tmp/carry-full-close-candidate-native-integration-20261016/run_native_integration.py",
+      "path": "run_native_integration.py",
+      "sha256": "07915a155e307eb47fa796264f52ee8f35d490f156832fad150eeae293a37b89",
+      "verification": "origin and copy byte identities checked at copy time"
+    },
+    "runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/artifact-verification-parent-corrected.json": {
+      "bytes": 934556,
+      "origin": "/private/tmp/carry-full-close-candidate-native-integration-20261016/runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/artifact-verification-parent-corrected.json",
+      "path": "runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/artifact-verification-parent-corrected.json",
+      "sha256": "b97362fc1b8f84ae4201328da97693022cfbf796b338e56dbe95535cdad732e9",
+      "verification": "exact source and destination identities checked at copy time"
+    },
+    "runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/artifact-verification-parent-initial.json": {
+      "bytes": 655873,
+      "origin": "/private/tmp/carry-full-close-candidate-native-integration-20261016/runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/artifact-verification-parent-initial.json",
+      "path": "runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/artifact-verification-parent-initial.json",
+      "sha256": "104952b86fb6ed5e002d8e64f5385fc6626b6959490cd19273c6d02fd702423d",
+      "verification": "origin and copy byte identities checked at copy time"
+    },
+    "runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/artifact-verification-parent-portable.json": {
+      "bytes": 934556,
+      "origin": "/private/tmp/carry-full-close-candidate-native-integration-20261016/runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/artifact-verification-parent-portable.json",
+      "path": "runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/artifact-verification-parent-portable.json",
+      "sha256": "b97362fc1b8f84ae4201328da97693022cfbf796b338e56dbe95535cdad732e9",
+      "verification": "exact source and destination identities checked at copy time"
+    },
+    "runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/config-canonical.stderr": {
+      "bytes": 0,
+      "origin": "/private/tmp/carry-full-close-candidate-native-integration-20261016/runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/config-canonical.stderr",
+      "path": "runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/config-canonical.stderr",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "verification": "origin and copy byte identities checked at copy time"
+    },
+    "runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/config-canonical.stdout": {
+      "bytes": 5989,
+      "origin": "/private/tmp/carry-full-close-candidate-native-integration-20261016/runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/config-canonical.stdout",
+      "path": "runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/config-canonical.stdout",
+      "sha256": "37458b80ce1440f92e0445cb0250590c7d8df74751156fa9f74011dcb7772010",
+      "verification": "origin and copy byte identities checked at copy time"
+    },
+    "runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/config-default.stderr": {
+      "bytes": 0,
+      "origin": "/private/tmp/carry-full-close-candidate-native-integration-20261016/runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/config-default.stderr",
+      "path": "runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/config-default.stderr",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "verification": "origin and copy byte identities checked at copy time"
+    },
+    "runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/config-default.stdout": {
+      "bytes": 6013,
+      "origin": "/private/tmp/carry-full-close-candidate-native-integration-20261016/runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/config-default.stdout",
+      "path": "runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/config-default.stdout",
+      "sha256": "6c7e0bcf75cb4092dc553af5fbe8beb47b79630606aa0b451beab5e15332338f",
+      "verification": "origin and copy byte identities checked at copy time"
+    },
+    "runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/config-native.stderr": {
+      "bytes": 0,
+      "origin": "/private/tmp/carry-full-close-candidate-native-integration-20261016/runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/config-native.stderr",
+      "path": "runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/config-native.stderr",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "verification": "origin and copy byte identities checked at copy time"
+    },
+    "runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/config-native.stdout": {
+      "bytes": 6014,
+      "origin": "/private/tmp/carry-full-close-candidate-native-integration-20261016/runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/config-native.stdout",
+      "path": "runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/config-native.stdout",
+      "sha256": "b1d644f261018b2024441947632e9ffec73a318ef2fb8efa8d7ec4fcc9210862",
+      "verification": "origin and copy byte identities checked at copy time"
+    },
+    "runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/forge-test.stderr": {
+      "bytes": 0,
+      "origin": "/private/tmp/carry-full-close-candidate-native-integration-20261016/runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/forge-test.stderr",
+      "path": "runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/forge-test.stderr",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "verification": "origin and copy byte identities checked at copy time"
+    },
+    "runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/forge-test.stdout": {
+      "bytes": 33940,
+      "origin": "/private/tmp/carry-full-close-candidate-native-integration-20261016/runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/forge-test.stdout",
+      "path": "runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/forge-test.stdout",
+      "sha256": "5a9304d5b91d1f274fc1b8a1fd2dcfa77e38e6dde5f8c64c7edab937d59531f1",
+      "verification": "origin and copy byte identities checked at copy time"
+    },
+    "runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/import-resolution.json": {
+      "bytes": 362845,
+      "origin": "/private/tmp/carry-full-close-candidate-native-integration-20261016/runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/import-resolution.json",
+      "path": "runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/import-resolution.json",
+      "sha256": "5416f9b8bda1b14cdf948cf55430498fb059de4f1d536842671ec6f2d2ae3973",
+      "verification": "origin and copy byte identities checked at copy time"
+    },
+    "runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/launch.json": {
+      "bytes": 578002,
+      "origin": "/private/tmp/carry-full-close-candidate-native-integration-20261016/runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/launch.json",
+      "path": "runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/launch.json",
+      "sha256": "954d1b917693389ca98b15970e8893d0af6d9171487888b7b2981605d3e2c6fa",
+      "verification": "origin and copy byte identities checked at copy time"
+    },
+    "runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/result.json": {
+      "bytes": 1030068,
+      "origin": "/private/tmp/carry-full-close-candidate-native-integration-20261016/runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/result.json",
+      "path": "runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/result.json",
+      "sha256": "6ded2b02627896105c7c7a0fad3b0df260b670eeb299bfb8a35997cf3bffd0b0",
+      "verification": "origin and copy byte identities checked at copy time"
+    },
+    "runs/candidate-native-integration-572d7a21e1a3446e88ce1220d28185ba/result.json": {
+      "bytes": 1796,
+      "origin": "/private/tmp/carry-full-close-candidate-native-integration-20261016/runs/candidate-native-integration-572d7a21e1a3446e88ce1220d28185ba/result.json",
+      "path": "runs/candidate-native-integration-572d7a21e1a3446e88ce1220d28185ba/result.json",
+      "sha256": "5f011a26dfa816e3ef451f1e182395c57e74d9d3bac1a78183dda6d8b4156a39",
+      "verification": "origin and copy byte identities checked at copy time"
+    },
+    "runs/candidate-native-integration-606b8a3ea6dc463ab8b2eb1e2cf78718/result.json": {
+      "bytes": 1025759,
+      "origin": "/private/tmp/carry-full-close-candidate-native-integration-20261016/runs/candidate-native-integration-606b8a3ea6dc463ab8b2eb1e2cf78718/result.json",
+      "path": "runs/candidate-native-integration-606b8a3ea6dc463ab8b2eb1e2cf78718/result.json",
+      "sha256": "db491b37536d10693ebedb648888d91aec030ec9d90156b2f1af41967cfec7c5",
+      "verification": "origin and copy byte identities checked at copy time"
+    },
+    "test_verify_native_integration_first_seen.py": {
+      "bytes": 2993,
+      "origin": "/private/tmp/carry-full-close-candidate-native-integration-20261016/test_verify_native_integration_first_seen.py",
+      "path": "test_verify_native_integration_first_seen.py",
+      "sha256": "622c9b6952e109fdb870fe18ac36167eea7e343fc5c49358429bb4f3a852b58e",
+      "verification": "origin and copy byte identities checked at copy time"
+    },
+    "test_verify_native_integration_state_variables.py": {
+      "bytes": 4981,
+      "origin": "/private/tmp/carry-full-close-candidate-native-integration-20261016/test_verify_native_integration_state_variables.py",
+      "path": "test_verify_native_integration_state_variables.py",
+      "sha256": "b142ab3dfba05dd10ef2e0a48a416638bc1908570466c0eae4e5170b165c054e",
+      "verification": "exact source and destination identities checked at copy time"
+    },
+    "test_wrapper_guardrails_parent.py": {
+      "bytes": 19332,
+      "origin": "/private/tmp/carry-full-close-candidate-native-integration-20261016/test_wrapper_guardrails_parent.py",
+      "path": "test_wrapper_guardrails_parent.py",
+      "sha256": "761cb55b1aa5d88f0ae7cc406ee48b3ae2ec84c13357f35429caa3274991393e",
+      "verification": "origin and copy byte identities checked at copy time"
+    },
+    "verify_native_integration.py": {
+      "bytes": 21989,
+      "origin": "/private/tmp/carry-full-close-candidate-native-integration-20261016/verify_native_integration.py",
+      "path": "verify_native_integration.py",
+      "sha256": "e910310e613a30c694c2a7ac0c1f9fa48336e8acb4a3c91e06413cdfdbe54a8d",
+      "verification": "exact source and destination identities checked at copy time"
+    }
+  },
+  "excluded": [
+    "all unselected production/test runtime artifacts",
+    "whole out/cache copies",
+    "compiler/executable binaries"
+  ],
+  "generated_files": {
+    "EVIDENCE_MANIFEST.json": {
+      "bytes": 847508,
+      "path": "EVIDENCE_MANIFEST.json",
+      "provenance": "Deterministic replay-input packaging;not a verifier/test execution",
+      "sha256": "f997752626a24fdcb36008c14cf806b87f63005b6b3fe52d0036398d64ca04c6"
+    },
+    "PARENT_REPLAY.json": {
+      "bytes": 1889,
+      "origin": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/docs/experiments/carry-native-integration-validation/PARENT_REPLAY.json",
+      "path": "PARENT_REPLAY.json",
+      "provenance": "Parent-generated authentication/replay or copied-control execution record; payload unchanged.",
+      "sha256": "f0ee0322ec3615896b112162d589b06ed097f88fd103f7522ce08b54ccc2b8ab"
+    },
+    "evidence.tar.gz": {
+      "bytes": 8133210,
+      "path": "evidence.tar.gz",
+      "provenance": "Deterministic replay-input packaging;not a verifier/test execution",
+      "sha256": "80f5d61d3cd21214852b525f4575763a1e6cbb1111a550fa9379fb6582c20bad"
+    },
+    "parent-packaged-controls/PARENT_RESULTS.json": {
+      "bytes": 3393,
+      "origin": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/docs/experiments/carry-native-integration-validation/parent-packaged-controls/PARENT_RESULTS.json",
+      "path": "parent-packaged-controls/PARENT_RESULTS.json",
+      "provenance": "Parent-generated authentication/replay or copied-control execution record; payload unchanged.",
+      "sha256": "f646bd09b1119bebf0d7de28e36bbaea13a47b719bd9e874fed4a276c5d1ba8d"
+    },
+    "parent-packaged-controls/test_verify_native_integration_first_seen.py.log": {
+      "bytes": 688,
+      "origin": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/docs/experiments/carry-native-integration-validation/parent-packaged-controls/test_verify_native_integration_first_seen.py.log",
+      "path": "parent-packaged-controls/test_verify_native_integration_first_seen.py.log",
+      "provenance": "Parent-generated authentication/replay or copied-control execution record; payload unchanged.",
+      "sha256": "5de9329305853281a48402bf744c5ea2f0763731378315a7f0dda0ae69ad608f"
+    },
+    "parent-packaged-controls/test_verify_native_integration_state_variables.py.log": {
+      "bytes": 1104,
+      "origin": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/docs/experiments/carry-native-integration-validation/parent-packaged-controls/test_verify_native_integration_state_variables.py.log",
+      "path": "parent-packaged-controls/test_verify_native_integration_state_variables.py.log",
+      "provenance": "Parent-generated authentication/replay or copied-control execution record; payload unchanged.",
+      "sha256": "4474b922b56e03050277c557478a38722783a3c2415289f0f612f48596c0f4ab"
+    },
+    "parent-packaged-controls/test_wrapper_guardrails_parent.py.log": {
+      "bytes": 1951,
+      "origin": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/docs/experiments/carry-native-integration-validation/parent-packaged-controls/test_wrapper_guardrails_parent.py.log",
+      "path": "parent-packaged-controls/test_wrapper_guardrails_parent.py.log",
+      "provenance": "Parent-generated authentication/replay or copied-control execution record; payload unchanged.",
+      "sha256": "c087a5f82b7a7afb0656c131b6fe00cff9fd250bd2be3201ec9820f8f1ab71a9"
+    }
+  },
+  "parent_validation": {
+    "archive_members_authenticated": 1493,
+    "checked_files_unchanged": 1475,
+    "compiled_build_graph_sources": 290,
+    "compiler_or_evm_execution_by_replay": false,
+    "control_record": "parent-packaged-controls/PARENT_RESULTS.json",
+    "metadata_source_union": 172,
+    "observed_test_count": 284,
+    "python_control_methods_passed": 24,
+    "qualification": "Saved receipt/template consistency only; installed runtime and whole-project acceptance not established.",
+    "replay_exit_code": 0,
+    "replay_record": "PARENT_REPLAY.json",
+    "selected_artifact_count": 15
+  },
+  "qualification": "284/0/0 parent test run and two successful saved-template verifier epochs. Metadata union172 of290 compiled,118 outside selected union. No installed/executed runtime, whole-project or goal-completion proof.",
+  "status": "PARENT_AUTHENTICATED_REPLAY_AND_24_PYTHON_CONTROLS_PASS"
+}

@@ -1,0 +1,565 @@
+Compiling 290 files with Solc 0.8.28
+Solc 0.8.28 finished in 411.88s
+Compiler run successful with warnings:
+Warning (5740): Unreachable code.
+   --> contracts/lib/AccessControl.sol:268:9:
+    |
+268 |         emit ConfigChangeExecuted(fieldId, r.newValue);
+    |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+Warning (5740): Unreachable code.
+  --> lib/openzeppelin-contracts/contracts/utils/ReentrancyGuard.sol:72:9:
+   |
+72 |         _nonReentrantAfter();
+   |         ^^^^^^^^^^^^^^^^^^^^
+
+Warning (5667): Unused function parameter. Remove or comment out the variable name to silence this warning.
+    --> contracts/Cdp.sol:4362:47:
+     |
+4362 |     function positionDebt(uint256 positionId, address positionOwner)
+     |                                               ^^^^^^^^^^^^^^^^^^^^^
+
+Warning (5667): Unused function parameter. Remove or comment out the variable name to silence this warning.
+   --> contracts/vaults/CuratorIncentiveFacet.sol:354:29:
+    |
+354 |     function measuredSupply(address venue, uint256 amount, address asset_, uint256 managedBasis)
+    |                             ^^^^^^^^^^^^^
+
+Warning (5667): Unused function parameter. Remove or comment out the variable name to silence this warning.
+   --> contracts/vaults/CuratorIncentiveFacet.sol:354:44:
+    |
+354 |     function measuredSupply(address venue, uint256 amount, address asset_, uint256 managedBasis)
+    |                                            ^^^^^^^^^^^^^^
+
+Warning (5667): Unused function parameter. Remove or comment out the variable name to silence this warning.
+   --> contracts/vaults/CuratorIncentiveFacet.sol:354:60:
+    |
+354 |     function measuredSupply(address venue, uint256 amount, address asset_, uint256 managedBasis)
+    |                                                            ^^^^^^^^^^^^^^
+
+Warning (5667): Unused function parameter. Remove or comment out the variable name to silence this warning.
+   --> contracts/vaults/CuratorIncentiveFacet.sol:354:76:
+    |
+354 |     function measuredSupply(address venue, uint256 amount, address asset_, uint256 managedBasis)
+    |                                                                            ^^^^^^^^^^^^^^^^^^^^
+
+Warning (5667): Unused function parameter. Remove or comment out the variable name to silence this warning.
+    --> contracts/vaults/CuratorVault.sol:1100:32:
+     |
+1100 |     function declareCuratorFee(uint256 feeWad) external onlyCurator {
+     |                                ^^^^^^^^^^^^^^
+
+Warning (5667): Unused function parameter. Remove or comment out the variable name to silence this warning.
+    --> contracts/vaults/CuratorVault.sol:1146:34:
+     |
+1146 |     function setCuratorAffiliate(address affiliate, uint256 shareWad) external onlyCurator {
+     |                                  ^^^^^^^^^^^^^^^^^
+
+Warning (5667): Unused function parameter. Remove or comment out the variable name to silence this warning.
+    --> contracts/vaults/CuratorVault.sol:1146:53:
+     |
+1146 |     function setCuratorAffiliate(address affiliate, uint256 shareWad) external onlyCurator {
+     |                                                     ^^^^^^^^^^^^^^^^
+
+Warning (5667): Unused function parameter. Remove or comment out the variable name to silence this warning.
+    --> contracts/vaults/CuratorVault.sol:1236:30:
+     |
+1236 |     function serveRedemption(uint256 usdcRequested, uint256 cdtIn, address settlementReceiver)
+     |                              ^^^^^^^^^^^^^^^^^^^^^
+
+Warning (5667): Unused function parameter. Remove or comment out the variable name to silence this warning.
+    --> contracts/vaults/CuratorVault.sol:1236:53:
+     |
+1236 |     function serveRedemption(uint256 usdcRequested, uint256 cdtIn, address settlementReceiver)
+     |                                                     ^^^^^^^^^^^^^
+
+Warning (5667): Unused function parameter. Remove or comment out the variable name to silence this warning.
+    --> contracts/vaults/CuratorVault.sol:1236:68:
+     |
+1236 |     function serveRedemption(uint256 usdcRequested, uint256 cdtIn, address settlementReceiver)
+     |                                                                    ^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+Warning (5667): Unused function parameter. Remove or comment out the variable name to silence this warning.
+    --> contracts/vaults/CuratorVault.sol:1315:9:
+     |
+1315 |         address user,
+     |         ^^^^^^^^^^^^
+
+Warning (5667): Unused function parameter. Remove or comment out the variable name to silence this warning.
+    --> contracts/vaults/CuratorVault.sol:1316:9:
+     |
+1316 |         uint256 pairedAssets,
+     |         ^^^^^^^^^^^^^^^^^^^^
+
+Warning (5667): Unused function parameter. Remove or comment out the variable name to silence this warning.
+    --> contracts/vaults/CuratorVault.sol:1317:9:
+     |
+1317 |         uint256 retainedCdt
+     |         ^^^^^^^^^^^^^^^^^^^
+
+Warning (5667): Unused function parameter. Remove or comment out the variable name to silence this warning.
+   --> contracts/vaults/KeeperExecutionReserveLedger.sol:194:18:
+    |
+194 |         returns (bool applied)
+    |                  ^^^^^^^^^^^^
+
+Warning (5667): Unused function parameter. Remove or comment out the variable name to silence this warning.
+  --> contracts/vaults/rulevaults/RuleVaultFactory.sol:82:34:
+   |
+82 |     function createLqBidderVault(LqBidderVault.Params calldata params, bytes32 salt) external returns (address vault) {
+   |                                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+Warning (2018): Function state mutability can be restricted to pure
+   --> contracts/CuratorRegistry.sol:921:5:
+    |
+921 |     function highestSeenBucket() external view returns (uint256) {
+    |     ^ (Relevant source part starts here and spans across multiple lines).
+
+Warning (2018): Function state mutability can be restricted to view
+    --> contracts/LiquidationEngine.sol:1703:5:
+     |
+1703 |     function _step3_lqQueueTransfer(LiquidationPropagation memory p)
+     |     ^ (Relevant source part starts here and spans across multiple lines).
+
+Warning (2018): Function state mutability can be restricted to pure
+   --> contracts/vaults/IntermediateSettlement4626.sol:696:5:
+    |
+696 |     function _requireIncrease(IERC20 token, uint256 beforeBalance, uint256 afterBalance, uint256 expected)
+    |     ^ (Relevant source part starts here and spans across multiple lines).
+
+Warning (2018): Function state mutability can be restricted to pure
+   --> contracts/vaults/IntermediateSettlement4626.sol:707:5:
+    |
+707 |     function _requireDecrease(IERC20 token, uint256 beforeBalance, uint256 afterBalance, uint256 expected)
+    |     ^ (Relevant source part starts here and spans across multiple lines).
+
+Warning (2018): Function state mutability can be restricted to pure
+   --> contracts/vaults/IntermediateSettlement4626.sol:718:5:
+    |
+718 |     function _requireUnchanged(IERC20 token, uint256 beforeBalance, uint256 afterBalance) private view {
+    |     ^ (Relevant source part starts here and spans across multiple lines).
+
+Warning (2018): Function state mutability can be restricted to view
+   --> contracts/vaults/KeeperExecutionReserveLedger.sol:190:5:
+    |
+190 |     function recordWithdrawal(bytes32 withdrawalId, uint256 amountNative)
+    |     ^ (Relevant source part starts here and spans across multiple lines).
+
+Warning (2018): Function state mutability can be restricted to view
+   --> test/Stream4/Stream4Fixture.t.sol:221:5:
+    |
+221 |     function repayUserDebt(address, uint256) external returns (uint256) {
+    |     ^ (Relevant source part starts here and spans across multiple lines).
+
+Warning (2018): Function state mutability can be restricted to view
+    --> test/Cdp.t.sol:2276:5:
+     |
+2276 |     function test_View_BorrowRateDiscount_WithSysd() public {
+     |     ^ (Relevant source part starts here and spans across multiple lines).
+
+Warning (2018): Function state mutability can be restricted to view
+    --> test/Cdp.t.sol:2280:5:
+     |
+2280 |     function test_View_SupplyCapsLength() public {
+     |     ^ (Relevant source part starts here and spans across multiple lines).
+
+
+Ran 15 tests for test/CS3Containment.t.sol:CS3ContainmentTest
+[PASS] testFuzz_proRata_repeatedLossExitReentry_neverRatchetsBasisPerShare(uint16,uint8) (runs: 256, μ: 13948035, ~: 13939415)
+[PASS] test_C5a_cdpWireIsOwnerOnly_nonZero_andSetOnce() (gas: 104756)
+[PASS] test_C5a_unsetCdp_makesRecallUnreachable_andNonLeCallerAlwaysRejected() (gas: 488692)
+[PASS] test_C5a_unsetCdp_pokeIsSilentNoOp() (gas: 1406617)
+[PASS] test_F3_acceptedTradeoff_unrealizedLossIsInvisible_realizedLossIsNot() (gas: 12541346)
+[PASS] test_F3_coverageOf_makesNoExternalCall_hostileVenueIsIrrelevant() (gas: 11330321)
+[PASS] test_HP38b_coverageCappedByDepositPrincipal_markupMintsNothing() (gas: 3088583)
+[PASS] test_R3_cdtInstance_noFee_principalDeltaEqualsDelivered() (gas: 7190705)
+[PASS] test_R3_recallReducesPrincipalByActualFeeFreeValueSpent() (gas: 1625806)
+[PASS] test_R4_pokeIsBestEffort_neverBlocksWithdrawal() (gas: 1836183)
+[PASS] test_R4_redeemPokesAccrual_windowNotRetroCharged_vsNoPokeControl() (gas: 3925603)
+[PASS] test_proRata_fullExitAtLoss_leavesZeroPrincipal() (gas: 12017796)
+[PASS] test_proRata_manyTinyExits_drainBasisFastNeverSlow() (gas: 16015643)
+[PASS] test_proRata_oneUserExitsAtLoss_theOthersBasisIsUntouched() (gas: 13194627)
+[PASS] test_proRata_recallBurningWholeBalanceAtLoss_zeroesPrincipal() (gas: 12000927)
+Suite result: ok. 15 passed; 0 failed; 0 skipped; finished in 1.26s (1.27s CPU time)
+
+Ran 5 tests for test/CS3CoverageGas.t.sol:CS3CoverageGasTest
+[PASS] test_gas_coverageOf_isConstantInQueueLength_pairedInstance() (gas: 35344633)
+Logs:
+  == coverageOf | O(1) pin | paired instance | MockVenue ==
+    coverageOf/paired/mock n=1  cold=3145  warm=1133  headroom(150k-cold)=146855
+    coverageOf/paired/mock n=10  cold=3145  warm=1133  headroom(150k-cold)=146855
+
+[PASS] test_gas_coverageOf_isConstantInQueueLength_realDeploymentVaults() (gas: 58242807)
+Logs:
+  == coverageOf | O(1) pin | REAL DeploymentVault4626 ==
+    coverageOf/CDT/realDV n=1  cold=3145  warm=1133  headroom(150k-cold)=146855
+    coverageOf/CDT/realDV n=5  cold=3145  warm=1133  headroom(150k-cold)=146855
+    coverageOf/CDT/realDV n=10  cold=3145  warm=1133  headroom(150k-cold)=146855
+
+[PASS] test_gas_positionCoverage_threeVenues_tenVenueVaults() (gas: 69786456)
+Logs:
+  == Cdp.positionCoverage | 3 registered CVs x 10 venues each ==
+    positionCoverage 3x10  cold=33996  warm=11984
+
+[PASS] test_gas_retrievableCdt_bothInstances_mockVenues() (gas: 119083763)
+Logs:
+  == retrievableCdt | MockVenue ==
+    retrievable/CDT/mock n=1  cold=39934  warm=11922  headroom(150k-cold)=110066
+    retrievable/CDT/mock n=3  cold=73584  warm=21572  headroom(150k-cold)=76416
+    retrievable/CDT/mock n=5  cold=107235  warm=31223  headroom(150k-cold)=42765
+    retrievable/CDT/mock n=10  cold=191361  warm=55349  headroom(150k-cold)=-41361
+    retrievable/paired/mock n=1  cold=52596  warm=16584  headroom(150k-cold)=97404
+    retrievable/paired/mock n=3  cold=86246  warm=26234  headroom(150k-cold)=63754
+    retrievable/paired/mock n=5  cold=119897  warm=35885  headroom(150k-cold)=30103
+    retrievable/paired/mock n=10  cold=204023  warm=60011  headroom(150k-cold)=-54023
+
+[PASS] test_gas_retrievableCdt_realDeploymentVaults() (gas: 73565371)
+Logs:
+  == retrievableCdt | REAL DeploymentVault4626 ==
+    retrievable/CDT/realDV n=1  cold=66708  warm=22696  headroom(150k-cold)=83292
+    retrievable/CDT/realDV n=3  cold=153906  warm=53894  headroom(150k-cold)=-3906
+    retrievable/CDT/realDV n=5  cold=241105  warm=85093  headroom(150k-cold)=-91105
+    retrievable/CDT/realDV n=10  cold=459101  warm=163089  headroom(150k-cold)=-309101
+
+Suite result: ok. 5 passed; 0 failed; 0 skipped; finished in 55.47ms (51.11ms CPU time)
+
+Ran 7 tests for test/CS3MockTransmuterIdentity.t.sol:CS3MockTransmuterIdentityTest
+[PASS] test_DisabledPairedAssetUsesRealIdentityDefaults() (gas: 1051370)
+[PASS] test_PairedIdentityEighteenDecimals() (gas: 1453122)
+[PASS] test_PairedIdentitySeventySevenDecimals() (gas: 1453002)
+[PASS] test_PairedIdentitySixDecimals() (gas: 1453062)
+[PASS] test_PairedIdentityTwentyFourDecimals() (gas: 1453141)
+[PASS] test_PairedIdentityZeroDecimals() (gas: 1453373)
+[PASS] test_UnsupportedDecimalsRejectedBySharedNormalizer() (gas: 825089)
+Suite result: ok. 7 passed; 0 failed; 0 skipped; finished in 579.92µs (468.42µs CPU time)
+
+Ran 5 tests for test/CarrySpine.t.sol:CarrySpineWithdrawPokeTest
+[PASS] testFuzz_R4_exitLeavesNoUnaccruedWindow(uint256,uint256,bool) (runs: 256, μ: 2206408, ~: 2240677)
+[PASS] test_R4_pokeIsBestEffort_neverBlocksWithdrawal() (gas: 1836090)
+[PASS] test_R4_redeemPokesAccrual_windowNotRetroCharged() (gas: 1947889)
+[PASS] test_R4_withdrawPokesAccrual_windowNotRetroCharged() (gas: 1919851)
+[PASS] test_legacyAllocateRequiresPositionOnceCdpIsWired() (gas: 81609)
+Suite result: ok. 5 passed; 0 failed; 0 skipped; finished in 244.48ms (239.34ms CPU time)
+
+Ran 12 tests for test/CarryStage5CompositionInvariant.t.sol:CarryStage5CompositionInvariantTest
+[PASS] testFuzz_AllSupportedNativeDecimalsKeepSmallExactCompositionUnits(uint8,uint96,uint96) (runs: 256, μ: 8977320, ~: 8989646)
+[PASS] testFuzz_MultipleLiabilitiesKeepExactForwardAndReverseIdentity(uint8) (runs: 256, μ: 8898086, ~: 8757260)
+[PASS] testFuzz_ReplayCannotDoubleConsumeCreditLiabilityOrAllocation(uint96,uint96) (runs: 256, μ: 8988989, ~: 9008487)
+[PASS] testFuzz_RoundingPartitionsAndHistoricalClaimsPreserveComposition(uint96,uint96,uint64,uint64) (runs: 256, μ: 10921641, ~: 10927407)
+[PASS] test_D77LifetimeTotalsBlockLaterValidCycles_Characterization() (gas: 9422757)
+[PASS] test_ExhaustedSourceCreditCannotFundASecondLiability() (gas: 9275812)
+[PASS] test_FundingAboveMappedLiveLiabilityFailsBeforeCreditConsumption() (gas: 8400831)
+[PASS] test_LiveDueGuardFailureCanRetrySameSettlementAndConsumptionIdentity() (gas: 9399405)
+[PASS] test_NegativeControl_PerFragmentRoundingWouldBreakCanonicalFundingSplit() (gas: 10541033)
+[PASS] test_NoSupplyPreflightFailsBeforeCreditOrLiabilityConsumption() (gas: 7402040)
+[PASS] test_OneToOneLiabilityFundingAndHistoricalClaimsComposeExactly() (gas: 9810405)
+[PASS] test_RollingPendingUserYieldCohortsConserveAcrossIndependentUnlocks() (gas: 9244234)
+Suite result: ok. 12 passed; 0 failed; 0 skipped; finished in 685.27ms (684.47ms CPU time)
+
+Ran 8 tests for test/CarryFullCloseMaturityEquivalence.t.sol:CarryFullCloseMaturityEquivalenceTest
+[PASS] testFuzz_BoundedLotModelFullCloseAndRefill(uint256,uint8) (runs: 256, μ: 1009325, ~: 940025)
+[PASS] test_ExactExpiryFullClosePreservesHistoryAndEvents() (gas: 333319)
+Logs:
+  single close: 0x9153b4e13d2009c3644b6ffa1fddd0f845ad1330059663f07e903260a6862ad6
+
+[PASS] test_ExistingValidationAndCumulativeOverflowStillRevert() (gas: 256081)
+[PASS] test_LaterRefillPreservesHistoryAndDownstreamReceiptAttribution() (gas: 1022328)
+Logs:
+  later refill receipt: 0xc8caaa2da322f2a39d3dd5fe5bdbe74f172b39e2370290f7e35098404eaec1cd
+
+[PASS] test_MatureFullClosePreservesHistoryAndEvents() (gas: 333033)
+Logs:
+  single close: 0x3b0104db9a850e3eefab7be4cd6e9492b949739f418d5f3fc14dad3cfca388bf
+
+[PASS] test_MixedPartiallyConsumedYoungFirstFullClose() (gas: 589632)
+Logs:
+  mixed partial close: 0x7dd5a3a0c75831579e572380ac3ecb6192f2a4b9a2bbd63353420a30889b743d
+
+[PASS] test_SameTimestampCloseRefillKeepsGraceAndCoalescesHistory() (gas: 395237)
+Logs:
+  same time refill: 0xfc9bbaa9f9816f9293efbaeec174959eafdd053998ed8e46e7981257053464fb
+
+[PASS] test_YoungFullClosePreservesHistoryAndEvents() (gas: 333165)
+Logs:
+  single close: 0xbb03a9288d6ba76e3fcee567c84e37756635cdbadc084bc08d13612c2c9bdc33
+
+Suite result: ok. 8 passed; 0 failed; 0 skipped; finished in 1.08s (1.08s CPU time)
+
+Ran 130 tests for test/Cdp.t.sol:CdpTest
+[PASS] test_Accrue_GlobalNoPositions() (gas: 110244)
+[PASS] test_Accrue_PerPositionInterest() (gas: 985327)
+[PASS] test_AdaptiveRate_CpcOracle_FallsBackToSnapshot() (gas: 859811)
+[PASS] test_AdaptiveRate_Smoothing_DampensImmediateShock() (gas: 2064105)
+[PASS] test_ApplyConfigChange_AllFields() (gas: 433402)
+[PASS] test_ApplyConfigChange_RejectAboveAffiliateCap() (gas: 105667)
+[PASS] test_ApplyConfigChange_RejectAboveLiqFeeCap() (gas: 105696)
+[PASS] test_ApplyConfigChange_RejectUnknown() (gas: 88200)
+[PASS] test_AuctionShortfall_ReentersAtStep3() (gas: 133172)
+[PASS] test_AuctionShortfall_RevertNotAuction() (gas: 18619)
+[PASS] test_AvoidanceRateSource_DestinationFollowsSourceAndHardReverts() (gas: 1975560)
+[PASS] test_AvoidanceRateSource_SetOnce() (gas: 261480)
+[PASS] test_BadDebtRecoveryDue_RequiresActivePositionLiquidationContext() (gas: 914704)
+[PASS] test_BadDebt_Cascade_AllStepsExecuteInOrder() (gas: 217476)
+[PASS] test_BadDebt_Cascade_H5_RevertingAbsorberDoesNotBrick() (gas: 196940)
+[PASS] test_BadDebt_Cascade_OnlyHaircut() (gas: 111659)
+[PASS] test_BadDebt_Cascade_ReserveCoversFully() (gas: 106198)
+[PASS] test_BadDebt_Cascade_RevertOnUnauthorizedCall() (gas: 15072)
+[PASS] test_CdpInternal_ApplyDiscount() (gas: 3487)
+[PASS] test_CdpInternal_AssertNoDuplicateFunds() (gas: 10057)
+[PASS] test_CdpInternal_AvgMaxLtvZeroCv() (gas: 986)
+[PASS] test_CdpInternal_CappedCallerFee_Capped() (gas: 3291)
+[PASS] test_CdpInternal_CappedCallerFee_NoCap() (gas: 2411)
+[PASS] test_CdpInternal_ComputeBorrowRate() (gas: 972)
+[PASS] test_CdpInternal_FindCassetCfgRevert() (gas: 5683)
+[PASS] test_CdpInternal_FindCassetIdxAbsent() (gas: 2000)
+[PASS] test_CdpInternal_FundsAvailableMissing() (gas: 3564)
+[PASS] test_CdpInternal_FundsAvailableShort() (gas: 3341)
+[PASS] test_CdpInternal_FundsAvailableTrue() (gas: 4645)
+[PASS] test_CdpInternal_InsolventNoCollatNoDebt() (gas: 2769)
+[PASS] test_CdpInternal_InsolventNoCollatWithDebt() (gas: 3504)
+[PASS] test_CdpInternal_MergeAllFunds() (gas: 9067)
+[PASS] test_CdpInternal_MergeFundAppend() (gas: 3769)
+[PASS] test_CdpInternal_MergeFundExisting() (gas: 4605)
+[PASS] test_CdpInternal_SatSub() (gas: 1709)
+[PASS] test_CdpInternal_SegmentInterest() (gas: 3282)
+[PASS] test_CdpInternal_SubtractAllFunds() (gas: 3522)
+[PASS] test_CdpInternal_SubtractFundMissing() (gas: 3801)
+[PASS] test_CdpInternal_TotalDebt() (gas: 3650)
+[PASS] test_ClosePosition_ClampsAbove100Pct() (gas: 758324)
+[PASS] test_ClosePosition_DecrementsBorrowAssetLedger() (gas: 757750)
+[PASS] test_ClosePosition_HappyPath() (gas: 759068)
+[PASS] test_ClosePosition_PartialClose() (gas: 934039)
+[PASS] test_ClosePosition_PaysAffiliatesBeforeDeletion() (gas: 1069085)
+[PASS] test_ClosePosition_RevertNotOwner() (gas: 536227)
+[PASS] test_ClosePosition_RevertZeroPct() (gas: 537817)
+[PASS] test_Constructor_DebtMinimumDefaultsWhenZero() (gas: 25104928)
+[PASS] test_Constructor_RejectsAffiliateFeeAboveCap() (gas: 129759)
+[PASS] test_Constructor_RejectsLiqFeeAboveCap() (gas: 130829)
+[PASS] test_D7_CreditPrice_ConfiguredConsultsOracle() (gas: 924643)
+[PASS] test_D7_CreditPrice_DegradedWhenFeedUnsafe() (gas: 904859)
+[PASS] test_D7_CreditPrice_PegWhenSnapshotAlsoZero() (gas: 53847)
+[PASS] test_D7_CreditPrice_UnconfiguredIgnoresLiveOracle() (gas: 896696)
+[PASS] test_Deposit_AppendsToExistingPosition() (gas: 579664)
+[PASS] test_Deposit_Genesis_HappyPath() (gas: 537769)
+[PASS] test_Deposit_RevertEmptyFunds() (gas: 18504)
+[PASS] test_Deposit_RevertZeroAmount() (gas: 156480)
+[PASS] test_Deposit_RevertZeroOwner() (gas: 16934)
+[PASS] test_Deposit_TooManyPositionsReverts() (gas: 3212243)
+[PASS] test_Deposit_UnknownPositionReverts() (gas: 23738)
+[PASS] test_F1_FullyLiquidated_ClosesViaResult() (gas: 948244)
+[PASS] test_F1_PartialLiquidation_ReducesAndStaysOpen() (gas: 1239438)
+[PASS] test_F1_VenueRecall_AccumulatorResetsBetweenLiquidations() (gas: 1890973)
+[PASS] test_F1_VenueRecall_MultiVenue_SumsAndNetsOnce() (gas: 1354886)
+[PASS] test_F1_VenueRecall_PartialLiq_RetiresRecallOnce() (gas: 1322351)
+[PASS] test_F2_Withdraw_RevertsWhenOtherAssetPriceUnsafe() (gas: 882454)
+[PASS] test_F3_Deposit_RevertsOnUnregisteredCollateral() (gas: 158159)
+[PASS] test_F4_Deposit_CreditsReceivedNotNominal() (gas: 1309311)
+[PASS] test_ForwardInterest_AffiliateFullSacrifice_ResidualToRevdist() (gas: 1514058)
+[PASS] test_ForwardInterest_AffiliateHalfSacrifice_SplitsCut() (gas: 1517418)
+[PASS] test_ForwardInterest_NoAffiliates_FullAmountToRevdist() (gas: 1016868)
+[PASS] test_ForwardInterest_OneAffiliate_3pct() (gas: 1137433)
+[PASS] test_ForwardInterest_Points_AwardsBorrowerClassCut() (gas: 1491761)
+[PASS] test_ForwardInterest_Points_RevertingMockStillPaysAffiliate() (gas: 1424213)
+[PASS] test_ForwardInterest_ThreeAffiliates_TotalClampedToMax() (gas: 1334584)
+[PASS] test_HP41_setSupplyCapVoter_setOnce() (gas: 49511)
+[PASS] test_HP41_setVotedSupplyCap_onlyVoter() (gas: 68478)
+[PASS] test_HP41_setVotedSupplyCap_sanityBoundEnforced() (gas: 75488)
+[PASS] test_IncreaseDebt_BorrowCapAfterOnboarding_Lifted() (gas: 885606)
+[PASS] test_IncreaseDebt_BorrowCapDuringOnboarding_AllowsUnderCap() (gas: 875713)
+[PASS] test_IncreaseDebt_BorrowCapDuringOnboarding_Reverts() (gas: 569126)
+[PASS] test_IncreaseDebt_HappyPath_Genesis() (gas: 858500)
+[PASS] test_IncreaseDebt_MergesSegmentsAtSameRate() (gas: 1447078)
+[PASS] test_IncreaseDebt_RevertNotOwner() (gas: 539824)
+[PASS] test_IncreaseDebt_RevertPriceUnsafe() (gas: 601115)
+[PASS] test_IncreaseDebt_RevertWhenInsolvent() (gas: 734407)
+[PASS] test_IncreaseDebt_RevertZeroAmount() (gas: 537717)
+[PASS] test_Initialize_RevertsSecondCall() (gas: 30316)
+[PASS] test_InvariantB_PreventsMintWhenSolvencyBreaks() (gas: 900900)
+[PASS] test_Liquidate_PositionClosedAfterCascade_BlocksReplay() (gas: 1095125)
+[PASS] test_Liquidate_RevertPriceUnsafe() (gas: 904074)
+[PASS] test_Liquidate_RevertSolvent() (gas: 882495)
+[PASS] test_Liquidate_RevertWithin1hPostUnfreezeGrace() (gas: 955366)
+[PASS] test_Liquidate_RevertWrongOwner() (gas: 535105)
+[PASS] test_Liquidate_RoutesEngineAndCascadesResidual() (gas: 1093484)
+[PASS] test_Liquidate_TerminalBadDebtWithSurvivingDeploymentRecordsExactPositionCap() (gas: 1376326)
+[PASS] test_Liquidate_TerminalBadDebtWithoutDeploymentRecordsNoRecoveryCap() (gas: 958787)
+[PASS] test_PegDebt_CanBeRepaid() (gas: 1003992)
+[PASS] test_RegisterSupplyCap_UpdatesExisting() (gas: 535775)
+[PASS] test_RenounceOwnership_BlocksSetters() (gas: 20076)
+[PASS] test_Repay_ExcessRefunded() (gas: 796427)
+[PASS] test_Repay_H1_LedgerTracksPrincipalNotInterest() (gas: 1566595)
+[PASS] test_Repay_HappyPath() (gas: 907451)
+[PASS] test_Repay_PartialDrainsLifo() (gas: 975204)
+[PASS] test_Repay_RevertWrongOwner() (gas: 538075)
+[PASS] test_Repay_RevertZero() (gas: 539292)
+[PASS] test_SetAffiliate_AllowsZeroFee() (gas: 628784)
+[PASS] test_SetAffiliate_DedupesByAffiliate() (gas: 657974)
+[PASS] test_SetAffiliate_HappyPath() (gas: 650686)
+[PASS] test_SetAffiliate_RevertNotOwner() (gas: 537827)
+[PASS] test_SetAffiliate_RevertOverCap() (gas: 537492)
+[PASS] test_SetAffiliate_RevertOverLimit() (gas: 844788)
+[PASS] test_Setters_AreOwnerGated() (gas: 21756)
+[PASS] test_View_AffiliationsLengthZero() (gas: 535362)
+[PASS] test_View_BorrowRateDiscount_WithSysd() (gas: 19996)
+[PASS] test_View_PendingRevenue_FromDebtBasket() (gas: 105067)
+[PASS] test_View_PositionCollateralValue() (gas: 549212)
+[PASS] test_View_PositionMetadata() (gas: 537844)
+[PASS] test_View_SupplyCapsLength() (gas: 12553)
+[PASS] test_View_TotalBorrowedAgainst() (gas: 855676)
+[PASS] test_Withdraw_AfterOnboarding_Allowed() (gas: 629657)
+[PASS] test_Withdraw_HappyPath_Genesis() (gas: 609366)
+[PASS] test_Withdraw_LockedDuringOnboardingWindow() (gas: 539916)
+[PASS] test_Withdraw_RevertEmptyFunds() (gas: 536685)
+[PASS] test_Withdraw_RevertInsolventAfterWithdraw() (gas: 895590)
+[PASS] test_Withdraw_RevertNotOwner() (gas: 541929)
+[PASS] test_Withdraw_RevertOnDuplicateAsset() (gas: 538421)
+[PASS] test_Withdraw_RevertOverWithdraw() (gas: 554397)
+[PASS] test_Withdraw_RevertWhenAssetMissing() (gas: 541227)
+[PASS] test_Withdraw_SplicesEmptyCollateralEntry() (gas: 475268)
+Suite result: ok. 130 passed; 0 failed; 0 skipped; finished in 29.00ms (26.96ms CPU time)
+
+Ran 24 tests for test/CdpRouter.t.sol:CdpRouterTest
+[PASS] test_DepositAndBorrow_DepositOnly_NoOperatorNeeded() (gas: 2563291)
+[PASS] test_DepositAndBorrow_HappyPath() (gas: 2938377)
+[PASS] test_DepositAndBorrow_PermitFallsBackToAllowance() (gas: 2956508)
+[PASS] test_DepositAndBorrow_RevertsOnPermitLengthMismatch() (gas: 2083471)
+[PASS] test_DepositAndBorrow_RevertsWhenOperatorNotSet() (gas: 2038566)
+[PASS] test_DepositBorrowAndAllocate_ExistingPositionWithoutCollateralTopUp() (gas: 9509227)
+[PASS] test_DepositBorrowAndAllocate_FirstUseSingleTransaction() (gas: 9646062)
+[PASS] test_DepositBorrowAndAllocate_RejectsDirectReplayButToleratesFrontRun() (gas: 9561884)
+[PASS] test_DepositBorrowAndAllocate_RejectsExpiredOperatorPermit() (gas: 7945710)
+[PASS] test_DepositBorrowAndAllocate_RejectsWrongOperatorSignature() (gas: 7949759)
+[PASS] test_DepositBorrowAndAllocate_RejectsWrongPositionOwner() (gas: 8508236)
+[PASS] test_DepositBorrowAndAllocate_RejectsWrongSigner() (gas: 7950169)
+[PASS] test_DepositBorrowAndCarry_FixedDestinationAndImmediateZeroInterestCoverage() (gas: 13619294)
+[PASS] test_NonOwner_CannotDepositBorrow_OthersPosition() (gas: 3074781)
+[PASS] test_NonOwner_CannotRepayWithdraw_OthersPosition() (gas: 3012100)
+[PASS] test_PermitPositionOperator_RejectsDifferentCdpDeploymentDomain() (gas: 2022443)
+[PASS] test_PermitPositionOperator_RejectsSignatureAfterChainIdChange() (gas: 2024447)
+[PASS] test_Regression_DirectOwnerFlowUnchanged() (gas: 760452)
+[PASS] test_RepayAndWithdraw_HappyPath() (gas: 2707974)
+[PASS] test_RepayAndWithdraw_OverpaymentSweptToUser() (gas: 2713411)
+[PASS] test_RepayAndWithdraw_RevertsWhenOperatorNotSet() (gas: 2856197)
+[PASS] test_SetPositionOperator_IsPerOwner() (gas: 2027725)
+[PASS] test_SetPositionOperator_RejectsZeroAddress() (gas: 10303)
+[PASS] test_SetPositionOperator_SetAndRevoke() (gas: 2013556)
+Suite result: ok. 24 passed; 0 failed; 0 skipped; finished in 22.79ms (17.46ms CPU time)
+
+Ran 16 tests for test/regression/ContainmentChainRecall.t.sol:ContainmentChainRecallTest
+[PASS] test_F3_gasConstrainedCoverageRead_isGasIndependent() (gas: 14365643)
+[PASS] test_allocateFor_requiresOperatorAndAttributesRouterFundsToUser() (gas: 3899007)
+[PASS] test_autoBind_rejectsCrossPositionAndRollsBackAllocation() (gas: 2607810)
+[PASS] test_autoBind_repeatAllocationUpdatesOnePointer() (gas: 2374474)
+[PASS] test_cdpBindingCallbacksRejectNonAllocator() (gas: 905343)
+[PASS] test_closedPosition_partialUnwindKeepsBindingUntilFinalZeroThenRebinds() (gas: 4029596)
+[PASS] test_containedDeploymentVault_isUnregistrable_butStillRecalledThroughTheCuratorVault() (gas: 3120724)
+Logs:
+  cold routed CuratorVault liquidation gas: 1012194
+
+[PASS] test_directEngineCallerCannotRecallSolventBorrower() (gas: 2188576)
+[PASS] test_fullBurnUnbindsAndAllowsRebindToAnotherPosition() (gas: 3210868)
+[PASS] test_globalVenueBanRetainsCoverageAndRetriesRecallAfterExpiry() (gas: 4407062)
+[PASS] test_maxThreeAutoBindings_fourthCallbackRollsBackDeposit() (gas: 41188481)
+[PASS] test_positionCoverageReadsAllocatorWithoutCallingVaultCoverage() (gas: 2095122)
+[PASS] test_recallBurnFailureRollsBackDebtAndBorrowerCapital() (gas: 2923126)
+[PASS] test_routedRecall_bufferCompletesAccountingAfterChildGasFailure() (gas: 4077291)
+Logs:
+  buffer-tail liquidation gas: 1679642
+
+[PASS] test_routedRecall_tailSurvivesNearLimitVenueWithdraw() (gas: 3862736)
+Logs:
+  cold routed CuratorVault liquidation gas: 1740391
+
+[PASS] test_tenLeafRecallFitsMeasuredEnvelopeAndDoesNotBanVault() (gas: 17050118)
+Logs:
+  ten-leaf Cdp-authorized recall gas: 1750735
+
+Suite result: ok. 16 passed; 0 failed; 0 skipped; finished in 44.63ms (37.48ms CPU time)
+
+Ran 34 tests for test/CuratorCarryLedger.t.sol:CuratorCarryLedgerTest
+[PASS] testFuzz_ExposureIntegralMatchesNaiveSegments(uint128,uint128,uint128,uint32,uint32,uint32) (runs: 256, μ: 452411, ~: 472601)
+[PASS] testFuzz_MixedDonationBoundsConserveAtNativeDecimals(uint8,uint16,uint16,uint16,uint32) (runs: 256, μ: 4290304, ~: 4282836)
+[PASS] test_C3NewestMaturingFirstAndSplitClosePartitionInvariant() (gas: 5354805)
+[PASS] test_ClearedMaxReceiptCycleLeavesLaterAuthenticatedYieldBlockedByLifetimeSourceTotal() (gas: 4471760)
+[PASS] test_CuratorSuccessionAndRenouncePreserveTenureHistory() (gas: 148191)
+[PASS] test_DeterministicCloneAuthInitializationAndPrediction() (gas: 263149)
+[PASS] test_DonatedVenueSharesDoNotBlockWithdrawalOrBecomeEligibleYield() (gas: 194221)
+[PASS] test_DonationFirstJointRetirementDoesNotManufactureAtomGainOrLoss() (gas: 184246)
+[PASS] test_ExitKeepsHistoricalShareTimeAndLateDepositGetsNone() (gas: 402073)
+[PASS] test_ExposureAndShareTimePartitionAggregateExactly() (gas: 641430)
+[PASS] test_ExposureCheckpointAuthStateAndArithmeticBounds() (gas: 34255)
+[PASS] test_ExposureHistoryCoalescesSameTimestampAndSkipsNoOp() (gas: 354460)
+[PASS] test_FinalExitRoundsSubAtomDonationRemainderAwayFromEligibleYieldAcrossDecimals() (gas: 12734245)
+[PASS] test_FloorPartialRetirementAndFinalBurnConsumesResidue() (gas: 306451)
+[PASS] test_FrozenUpperPaginationIsStableAndPageCapIsEnforced() (gas: 649045)
+[PASS] test_GainLossEqualPartitionsConserveNativeReceipts() (gas: 442279)
+[PASS] test_Gas_ColdWorstBranchWithdrawalBatchFitsReserveSchedule() (gas: 2244731)
+Logs:
+  cold one-fact carry journal gas: 311243
+  cold eight-fact carry journal gas: 1803495
+
+[PASS] test_Gas_MaturityFirstDrawTopUpAndNewestClose() (gas: 471146)
+Logs:
+  maturity first-draw gas: 229696
+  maturity top-up gas: 147978
+  maturity newest-close gas: 82899
+
+[PASS] test_HistoricalViewsRejectFutureExposureProjection() (gas: 17665)
+[PASS] test_MixedDonationAndAuthenticBurnUsesJointBoundsWithoutGainOrLoss() (gas: 182168)
+[PASS] test_NativeZeroSixAndEighteenDecimalsRemainExact() (gas: 12691795)
+[PASS] test_NonDivisibleDonationFractionCarriesWithoutManufacturedGainOrLoss() (gas: 191280)
+[PASS] test_PositiveWithdrawalAppendsExactZeroExposureZeroDurationRawLot() (gas: 279524)
+[PASS] test_RawObservationLowerBoundSkipsOnlyLotsEndingAtOrBeforeWindowStart() (gas: 578241)
+[PASS] test_SevenDayLinearMaturationExactBoundariesAndPermanentGrace() (gas: 402141)
+[PASS] test_SingleWithdrawalCommitmentRejectsWrongPreimageAndMissingId() (gas: 274464)
+[PASS] test_SourceEligibilityExcludesRecoveryBackingAndDonation() (gas: 244180)
+[PASS] test_SplitDrawSameTimestampAndHistoricalExposureSurviveClosure() (gas: 4674887)
+[PASS] test_SplitWithdrawalsCarryResidualSecondsAcrossLaterObservation() (gas: 775631)
+[PASS] test_SplitWithdrawalsRetainObservationHistoryAndExcludeLateDepositorHistory() (gas: 776617)
+[PASS] test_UnauthorizedMutationAndInvalidJournalRevertAtomically() (gas: 110942)
+[PASS] test_WithdrawalBatchCommitsOrderAndDonationAdjustedLoss() (gas: 393458)
+[PASS] test_WithdrawalBatchRejectsZeroAndOversize() (gas: 32308)
+[PASS] test_ZeroShareSupplyRecordsAuthenticatedLossFact() (gas: 98760)
+Suite result: ok. 34 passed; 0 failed; 0 skipped; finished in 89.62ms (89.06ms CPU time)
+
+Ran 10 tests for test/regression/R15ObservedExposure.t.sol:R15ObservedExposureTest
+[PASS] test_AwkwardRealDrawUnevenExitsStrandOnePairedWei() (gas: 3904130)
+[PASS] test_DelayedVenueServicePermitsLaterPartialOrdinaryExit() (gas: 4269118)
+[PASS] test_FullOrdinaryExitClearsBorrowerCapitalButLeavesExposure() (gas: 2433192)
+[PASS] test_IlliquidVenueOrdinaryExitPreflightPreservesBooks() (gas: 3978344)
+[PASS] test_OrdinaryExitDebitsRealCarryPrincipalButLeavesExposure() (gas: 2782563)
+[PASS] test_R15_FullExitCannotZeroPositiveObservedRateDenominator() (gas: 15407192)
+[PASS] test_R15_PartialExitCannotShrinkPositiveObservedRateDenominator() (gas: 15666651)
+[PASS] test_R15_VenueMarkdownCannotInflatePositiveObservedRate() (gas: 15102341)
+[PASS] test_RepeatedQuarterOrdinaryExitsClearFinalSharesButLeaveExposure() (gas: 2692801)
+[PASS] test_TwoRealBorrowersOneOrdinaryExitLeavesAggregateExposure() (gas: 3979707)
+Suite result: ok. 10 passed; 0 failed; 0 skipped; finished in 29.65ms (22.64ms CPU time)
+
+Ran 1 test for test/regression/R15TrackedAum.t.sol:R15TrackedAumTest
+[PASS] test_R15_RecordPaymentCannotManufactureRank() (gas: 135608)
+Suite result: ok. 1 passed; 0 failed; 0 skipped; finished in 3.34ms (62.83µs CPU time)
+
+Ran 7 tests for test/regression/R22AllocatorCostBasis.t.sol:R22AllocatorCostBasisTest
+[PASS] testFuzz_R22_LedgerTracksShareBasisAcrossSequences(uint256[8]) (runs: 256, μ: 2164205, ~: 2235215)
+[PASS] testFuzz_R22_LossyBurnDebitsPureShareProRata(uint16,uint16) (runs: 256, μ: 1740959, ~: 1740945)
+[PASS] test_R22_AttackerCannotMoveAnotherMintersPrincipal() (gas: 5368031)
+[PASS] test_R22_LossyFullExitZerosAllocatorPrincipalAndTrackedAum() (gas: 1589792)
+[PASS] test_R22_MarkdownCannotDecoupleCostBasisBooks() (gas: 8105460)
+[PASS] test_R22_ProbeIsLive() (gas: 1167726)
+[PASS] test_R22_SplitAndSingleFullExitBothZeroPrincipal() (gas: 3030000)
+Suite result: ok. 7 passed; 0 failed; 0 skipped; finished in 711.92ms (705.21ms CPU time)
+
+Ran 10 tests for test/CarrySpine.t.sol:CarrySpineTest
+[PASS] testFuzz_coverageDiscount_noNegativeCarry(uint256,uint256) (runs: 256, μ: 2622873, ~: 2629712)
+[PASS] test_allocatorBinding_isSinglePositionUntilPrincipalIsZero() (gas: 1507829)
+[PASS] test_borrowerRegistrationSelectors_areAbsent() (gas: 859987)
+[PASS] test_fullCoverage_zeroSecondWindow_firstWindowCharged() (gas: 1824373)
+[PASS] test_gasBombAllocatorPrincipal_isCappedAndTreatedAsZero() (gas: 1303599)
+[PASS] test_lateCoverage_doesNotEraseElapsedInterest() (gas: 1731659)
+[PASS] test_partialCoverage_halfPrincipal_halfInterest() (gas: 1825650)
+[PASS] test_pegPool_isAlsoZeroRated() (gas: 1305455)
+[PASS] test_principalDrop_chargesDropWindowInFull() (gas: 1109153)
+[PASS] test_revertingAllocatorPrincipal_treatedAsZero_noDoS() (gas: 1154006)
+Suite result: ok. 10 passed; 0 failed; 0 skipped; finished in 1.24s (1.24s CPU time)
+
+Ran 14 test suites in 3.64s (5.49s CPU time): 284 tests passed, 0 failed, 0 skipped (284 total tests)

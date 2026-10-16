@@ -1,0 +1,10 @@
+{
+  "status": "all-pins-match",
+  "dependency_count": 1231,
+  "restored_file_count": 776,
+  "missing": [],
+  "mismatched": [],
+  "restoration_receipt": "/private/tmp/carry-full-close-candidate-native-integration-20261016/canonical-dependency-restoration-13c1ef5b909643ab8002f00864a3cd07.json",
+  "restoration_receipt_sha256": "df5d77dfefd5a3ba10caebb9bcf5af9db1f915854b9dcd8f26c18f01300fdaa4",
+  "manifest_sha256": "28b3202cc47c6a46ad4ecbe65ba3c96b443ab2ef94d0b5992ec9b257e18d28e0"
+}

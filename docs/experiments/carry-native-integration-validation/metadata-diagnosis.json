@@ -1,0 +1,1654 @@
+{
+  "scope": "Saved JSON/source diagnosis only; no compiler/tests or artifact/verifier edits; no new normalization approved",
+  "receipt": "/private/tmp/carry-full-close-candidate-native-integration-20261016/runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5",
+  "helper_sha256": "8b5e101313e1b61313cebc7093464d30cc6a4caa212ff7c6bb57a71ea1b08b8a",
+  "native_adapter_sha256": "01ee275034332006c4c29d23be8f70b6c9323193a1c08d4785a4d4f4c550221d",
+  "broader_verifier_sha256": "5359bd28e23950bff964ea94b72f37ae49f9667bcf068a50acc2af912f96fa48",
+  "capture_method": "Published metadata() AST in memory with only final equality require/return replaced by return(raw,changes,normalized). Original strict metadata() also invoked independently. No normalization operation added.",
+  "artifacts": {
+    "CS3MockTransmuterIdentityTest": {
+      "path": "/private/tmp/carry-full-close-candidate-native-integration-20261016/runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/project/out/CS3MockTransmuterIdentity.t.sol/CS3MockTransmuterIdentityTest.json",
+      "artifact_sha256": "9f4f061b44ba870a7d1155172133bb7fae15a22b0534b4da18cc677a1620666d",
+      "residuals": [],
+      "source_mismatches": [],
+      "rawMetadata_sha256": "0d76d975dc96a8cd2e8efc4b8e872396192e8b88f25de6fd3ed14d6c6bfdc216",
+      "existing_native_adapter": [],
+      "current_strict_metadata_check": "pass",
+      "approved_normalization_count": 16,
+      "raw_settings_match_expected": true,
+      "raw_compiler_matches_expected": true,
+      "linkReferences": {
+        "bytecode": {},
+        "deployedBytecode": {}
+      },
+      "immutableReferences": {},
+      "raw_metadata_CID_binding": {
+        "raw_metadata": {
+          "bytes": 51160,
+          "sha256": "0d76d975dc96a8cd2e8efc4b8e872396192e8b88f25de6fd3ed14d6c6bfdc216",
+          "keccak256": "4ba8333f32f1feb4ed6649c8b43203e9c10ebf5309b6dc53e8061820b1212e76"
+        },
+        "unixfs_layout": "single File Data PBNode without links",
+        "unixfs_node_bytes": 51174,
+        "unixfs_sha256": "ea7ec7fdbd12aeca28bfeb5da551c99c9db302b30a119267a9464c07589b27b7",
+        "runtime_cbor_ipfs_digest": "ea7ec7fdbd12aeca28bfeb5da551c99c9db302b30a119267a9464c07589b27b7",
+        "runtime_cbor_trailer_hex": "a2646970667358221220ea7ec7fdbd12aeca28bfeb5da551c99c9db302b30a119267a9464c07589b27b764736f6c634300081c0033",
+        "scope": "saved artifact runtime bytes only; not deployed or executed bytes"
+      },
+      "bytecode_templates": {
+        "bytecode": {
+          "bytes": 16414,
+          "sha256": "4124af6dfaccbe5f7e3b6a0b136c81f5cc63c17deb5aac79b12b2f8949cae142",
+          "keccak256": "d3610bb9110e8a44197d2927bce1935263c6c03b942e4ff257c1078e59f53134"
+        },
+        "deployedBytecode": {
+          "bytes": 16362,
+          "sha256": "310ccbfb5a4992276e092bc51c88cb10298b9768a87c917f9d3785f2ed4cd446",
+          "keccak256": "15237f216a939dd670b6384bbaec45df94d65d1c0a6fd0008f6bf979f449da49"
+        }
+      },
+      "artifact_unchanged_after": true
+    },
+    "CdpTest": {
+      "path": "/private/tmp/carry-full-close-candidate-native-integration-20261016/runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/project/out/Cdp.t.sol/CdpTest.json",
+      "artifact_sha256": "beee338d6c2a5d444fff4a571e02bdc1edf6653982de81c1546fb31e408922c7",
+      "residuals": [],
+      "source_mismatches": [],
+      "rawMetadata_sha256": "1ad833590a14c33cceb23b9b4de14986f677e4e85398d06dc5f6422009459019",
+      "existing_native_adapter": [],
+      "current_strict_metadata_check": "pass",
+      "approved_normalization_count": 139,
+      "raw_settings_match_expected": true,
+      "raw_compiler_matches_expected": true,
+      "linkReferences": {
+        "bytecode": {},
+        "deployedBytecode": {}
+      },
+      "immutableReferences": {},
+      "raw_metadata_CID_binding": {
+        "raw_metadata": {
+          "bytes": 56627,
+          "sha256": "1ad833590a14c33cceb23b9b4de14986f677e4e85398d06dc5f6422009459019",
+          "keccak256": "f426e21b0b8bd3502a9fb1ce35102299c634667985704aea3d20eb8d12c1d454"
+        },
+        "unixfs_layout": "single File Data PBNode without links",
+        "unixfs_node_bytes": 56641,
+        "unixfs_sha256": "cb9b5a4e1d1827522dfc9fb04b5357afe80a28a340ab691a46619d2922009414",
+        "runtime_cbor_ipfs_digest": "cb9b5a4e1d1827522dfc9fb04b5357afe80a28a340ab691a46619d2922009414",
+        "runtime_cbor_trailer_hex": "a2646970667358221220cb9b5a4e1d1827522dfc9fb04b5357afe80a28a340ab691a46619d292200941464736f6c634300081c0033",
+        "scope": "saved artifact runtime bytes only; not deployed or executed bytes"
+      },
+      "bytecode_templates": {
+        "bytecode": {
+          "bytes": 224477,
+          "sha256": "c197a9a5db7489c5e528868c35e031aeaa39509602c2b8e7015376d6ed93a6cd",
+          "keccak256": "d2fe67955582608ace3ae2d8a3b32e1f0fa19ab5517475144f28218603252b15"
+        },
+        "deployedBytecode": {
+          "bytes": 224423,
+          "sha256": "2d3e1ea4a83ec51515bb0fcd0cc1438fdca3c8be9a84eb3d6d593c953d01f0a6",
+          "keccak256": "9ab86b446473c19a4272e0e7850a326937d19f91ef6e936ef2063c930cff1b56"
+        }
+      },
+      "artifact_unchanged_after": true
+    },
+    "CarrySpineTest": {
+      "path": "/private/tmp/carry-full-close-candidate-native-integration-20261016/runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/project/out/CarrySpine.t.sol/CarrySpineTest.json",
+      "artifact_sha256": "e25c10d470b0c3b9966a316cb2467262e08091a8e76918c17e9e8c3bfb8b6691",
+      "residuals": [],
+      "source_mismatches": [],
+      "rawMetadata_sha256": "5289e66e9839c619261c415e3eadc35cf7c3de031f7bd74614a6b48d7de97708",
+      "existing_native_adapter": [],
+      "current_strict_metadata_check": "pass",
+      "approved_normalization_count": 20,
+      "raw_settings_match_expected": true,
+      "raw_compiler_matches_expected": true,
+      "linkReferences": {
+        "bytecode": {},
+        "deployedBytecode": {}
+      },
+      "immutableReferences": {},
+      "raw_metadata_CID_binding": {
+        "raw_metadata": {
+          "bytes": 52406,
+          "sha256": "5289e66e9839c619261c415e3eadc35cf7c3de031f7bd74614a6b48d7de97708",
+          "keccak256": "f4bf8d7a4a591ee880d1d8a6ccf66a4013e007a304d3c4d2765850bce5d4a311"
+        },
+        "unixfs_layout": "single File Data PBNode without links",
+        "unixfs_node_bytes": 52420,
+        "unixfs_sha256": "bb94a70c5024838ecd611e9001f5ccd6cac0669b4aef469619fb88ee7ee97069",
+        "runtime_cbor_ipfs_digest": "bb94a70c5024838ecd611e9001f5ccd6cac0669b4aef469619fb88ee7ee97069",
+        "runtime_cbor_trailer_hex": "a2646970667358221220bb94a70c5024838ecd611e9001f5ccd6cac0669b4aef469619fb88ee7ee9706964736f6c634300081c0033",
+        "scope": "saved artifact runtime bytes only; not deployed or executed bytes"
+      },
+      "bytecode_templates": {
+        "bytecode": {
+          "bytes": 123744,
+          "sha256": "7b5215aefc8f9bbd6d9fb639cf5220608da17af5ce65b6344f21d0227c5125ba",
+          "keccak256": "b536ee3a2b2b6c84aeb90c1f7da6a5a837113739050967941e8cd9b806e98917"
+        },
+        "deployedBytecode": {
+          "bytes": 123690,
+          "sha256": "7da984ed848c15b5622043d2315fad72ecdf0534419e4651dde2131c93c63908",
+          "keccak256": "beb2cc3cc97bffa63ff3cf6bbbd0ef22f105852a28089cc4111e5a2cb1466569"
+        }
+      },
+      "artifact_unchanged_after": true
+    },
+    "CarrySpineWithdrawPokeTest": {
+      "path": "/private/tmp/carry-full-close-candidate-native-integration-20261016/runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/project/out/CarrySpine.t.sol/CarrySpineWithdrawPokeTest.json",
+      "artifact_sha256": "5f76e5e20161117ba24ea858f3c6b8f060b29ba7f41df0517807d1ebab6c62f2",
+      "residuals": [],
+      "source_mismatches": [],
+      "rawMetadata_sha256": "7cd5ca7c26c014f38c506fa1193cb9af1795415e675a3cdd1a04dc7d68037580",
+      "existing_native_adapter": [],
+      "current_strict_metadata_check": "pass",
+      "approved_normalization_count": 14,
+      "raw_settings_match_expected": true,
+      "raw_compiler_matches_expected": true,
+      "linkReferences": {
+        "bytecode": {},
+        "deployedBytecode": {}
+      },
+      "immutableReferences": {},
+      "raw_metadata_CID_binding": {
+        "raw_metadata": {
+          "bytes": 50306,
+          "sha256": "7cd5ca7c26c014f38c506fa1193cb9af1795415e675a3cdd1a04dc7d68037580",
+          "keccak256": "88141732362e1aba786eaa7abe6bc6d34f1b96594e6ef4fa37809caeb83edc62"
+        },
+        "unixfs_layout": "single File Data PBNode without links",
+        "unixfs_node_bytes": 50320,
+        "unixfs_sha256": "667decec8ccbc34dd93b7fa4cab4f872b9a548a96afbeab52e60a2e64e154a1d",
+        "runtime_cbor_ipfs_digest": "667decec8ccbc34dd93b7fa4cab4f872b9a548a96afbeab52e60a2e64e154a1d",
+        "runtime_cbor_trailer_hex": "a2646970667358221220667decec8ccbc34dd93b7fa4cab4f872b9a548a96afbeab52e60a2e64e154a1d64736f6c634300081c0033",
+        "scope": "saved artifact runtime bytes only; not deployed or executed bytes"
+      },
+      "bytecode_templates": {
+        "bytecode": {
+          "bytes": 338541,
+          "sha256": "a55a7f9d1c217e2883f72fcd81590a63796d123b86f05a30ff51ceb045741811",
+          "keccak256": "48bfd55713ce2465b183b178289efa6f80c15b0e52494c214044fb164407f284"
+        },
+        "deployedBytecode": {
+          "bytes": 338487,
+          "sha256": "906b8ed0d8050172f0e6eed2c76bf1842f07f3016f274e3a0d31d1ae14be81fd",
+          "keccak256": "60854c0c9d2983fb45ad6c98ecb0399178533a64d1fa261ee3be3861a703a225"
+        }
+      },
+      "artifact_unchanged_after": true
+    },
+    "CS3ContainmentTest": {
+      "path": "/private/tmp/carry-full-close-candidate-native-integration-20261016/runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/project/out/CS3Containment.t.sol/CS3ContainmentTest.json",
+      "artifact_sha256": "1b989d5621676ecbd6d496dd9a38c034c5d105803e49cf49a9588c70beffff83",
+      "residuals": [],
+      "source_mismatches": [],
+      "rawMetadata_sha256": "2d35d81e40b68c277739107014697b175ed4730306be841082af7e650d245454",
+      "existing_native_adapter": [],
+      "current_strict_metadata_check": "pass",
+      "approved_normalization_count": 25,
+      "raw_settings_match_expected": true,
+      "raw_compiler_matches_expected": true,
+      "linkReferences": {
+        "bytecode": {},
+        "deployedBytecode": {}
+      },
+      "immutableReferences": {},
+      "raw_metadata_CID_binding": {
+        "raw_metadata": {
+          "bytes": 59451,
+          "sha256": "2d35d81e40b68c277739107014697b175ed4730306be841082af7e650d245454",
+          "keccak256": "472823106bc05ba1daab5edf8cd37c45f9f6625db636a3ee91d6eeb2e92d4277"
+        },
+        "unixfs_layout": "single File Data PBNode without links",
+        "unixfs_node_bytes": 59465,
+        "unixfs_sha256": "e4718a088ba2b56407e159ac6eae25cce7c8735a91a1664a83151f69f54c24ce",
+        "runtime_cbor_ipfs_digest": "e4718a088ba2b56407e159ac6eae25cce7c8735a91a1664a83151f69f54c24ce",
+        "runtime_cbor_trailer_hex": "a2646970667358221220e4718a088ba2b56407e159ac6eae25cce7c8735a91a1664a83151f69f54c24ce64736f6c634300081c0033",
+        "scope": "saved artifact runtime bytes only; not deployed or executed bytes"
+      },
+      "bytecode_templates": {
+        "bytecode": {
+          "bytes": 367863,
+          "sha256": "4780d20da0fa1e265ab27729bc4a262f5c393131525791861eb7a391bcf70af6",
+          "keccak256": "82552547d3144bd5c4297d89d111c42e1d7178366552966f5f2472e8f3d0e85c"
+        },
+        "deployedBytecode": {
+          "bytes": 367809,
+          "sha256": "7d7dae259fba3cfb536067de30d254ef16c5a10bd133e9e083bdf7fb03e09ecc",
+          "keccak256": "4b1de39f1876e92e58f14c93fd9fe11cc818ff308f488e9c9f8fd964540118e0"
+        }
+      },
+      "artifact_unchanged_after": true
+    },
+    "CS3CoverageGasTest": {
+      "path": "/private/tmp/carry-full-close-candidate-native-integration-20261016/runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/project/out/CS3CoverageGas.t.sol/CS3CoverageGasTest.json",
+      "artifact_sha256": "cbceb73997542d7f288b95c2793d3f5c9aa04936014d328c55f0354f1ffbb1aa",
+      "residuals": [
+        {
+          "path": "$.output.devdoc.stateVariables",
+          "typed_present": false,
+          "raw_present": true,
+          "raw": {
+            "VENUE_VIEW_GAS_LIMIT": {
+              "details": "`Cdp.VENUE_VIEW_GAS_LIMIT` (Cdp.sol:209) \u2014 the budget under test."
+            },
+            "coolSet": {
+              "details": "Accounts to re-cool before every headline measurement."
+            }
+          },
+          "kind": "typed omission"
+        }
+      ],
+      "source_mismatches": [],
+      "rawMetadata_sha256": "1f1814ad2f6d4ba75d58f8fbedad14001b3c273055b46eded6256b0864e722bc",
+      "existing_native_adapter": [],
+      "current_strict_metadata_check": "ValueError: metadata/rawMetadata disagree beyond approved typed normalization",
+      "approved_normalization_count": 15,
+      "raw_settings_match_expected": true,
+      "raw_compiler_matches_expected": true,
+      "linkReferences": {
+        "bytecode": {},
+        "deployedBytecode": {}
+      },
+      "immutableReferences": {},
+      "raw_metadata_CID_binding": {
+        "raw_metadata": {
+          "bytes": 55235,
+          "sha256": "1f1814ad2f6d4ba75d58f8fbedad14001b3c273055b46eded6256b0864e722bc",
+          "keccak256": "1c39a0d55efa1d956de37f7241458c23bd97cfad0815a8f8ed5b053593c63670"
+        },
+        "unixfs_layout": "single File Data PBNode without links",
+        "unixfs_node_bytes": 55249,
+        "unixfs_sha256": "c1532c357f2072065bc1a15f8dd22e6a9ac7ab0d969467f3597644990506a6b9",
+        "runtime_cbor_ipfs_digest": "c1532c357f2072065bc1a15f8dd22e6a9ac7ab0d969467f3597644990506a6b9",
+        "runtime_cbor_trailer_hex": "a2646970667358221220c1532c357f2072065bc1a15f8dd22e6a9ac7ab0d969467f3597644990506a6b964736f6c634300081c0033",
+        "scope": "saved artifact runtime bytes only; not deployed or executed bytes"
+      },
+      "bytecode_templates": {
+        "bytecode": {
+          "bytes": 339986,
+          "sha256": "7c693b63190abd247a590a0d5ebc53d22b28dca8e07ce6d633f586fa0cfa3cdf",
+          "keccak256": "539afcc2af3b3325cb3cdf6855b6935d3d01d2eaf3191da0384d2c0f94dccfbc"
+        },
+        "deployedBytecode": {
+          "bytes": 339932,
+          "sha256": "95e736fd73883686e7045d15e07e9df51f75038f952f0e3cc79237eb0d205d32",
+          "keccak256": "f9ae12f7ed24f43957d7fc1bae2690dc2861fea695261978b8697705c525afbc"
+        }
+      },
+      "artifact_unchanged_after": true
+    },
+    "CdpRouterTest": {
+      "path": "/private/tmp/carry-full-close-candidate-native-integration-20261016/runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/project/out/CdpRouter.t.sol/CdpRouterTest.json",
+      "artifact_sha256": "dc73babea93214420ff934f92a65b8a95c119d358997b7a77c95f21f236fe785",
+      "residuals": [],
+      "source_mismatches": [],
+      "rawMetadata_sha256": "77dc153c06c08ba20c6a06ab33ec10b63c9fcd9486bef8e3887850600c821c07",
+      "existing_native_adapter": [],
+      "current_strict_metadata_check": "pass",
+      "approved_normalization_count": 33,
+      "raw_settings_match_expected": true,
+      "raw_compiler_matches_expected": true,
+      "linkReferences": {
+        "bytecode": {},
+        "deployedBytecode": {}
+      },
+      "immutableReferences": {},
+      "raw_metadata_CID_binding": {
+        "raw_metadata": {
+          "bytes": 52970,
+          "sha256": "77dc153c06c08ba20c6a06ab33ec10b63c9fcd9486bef8e3887850600c821c07",
+          "keccak256": "c7f49ab034fa28b52fe4a2dd785a1bde9f7ce35d7f5130715151ab04ed1f863e"
+        },
+        "unixfs_layout": "single File Data PBNode without links",
+        "unixfs_node_bytes": 52984,
+        "unixfs_sha256": "3b77b62d336a38bea3ef56d28825dc97a0cfce9e15a7619668c639c66965fba0",
+        "runtime_cbor_ipfs_digest": "3b77b62d336a38bea3ef56d28825dc97a0cfce9e15a7619668c639c66965fba0",
+        "runtime_cbor_trailer_hex": "a26469706673582212203b77b62d336a38bea3ef56d28825dc97a0cfce9e15a7619668c639c66965fba064736f6c634300081c0033",
+        "scope": "saved artifact runtime bytes only; not deployed or executed bytes"
+      },
+      "bytecode_templates": {
+        "bytecode": {
+          "bytes": 370639,
+          "sha256": "c0f4eab2d18ab581daf59bf37b5def9cab3b706c68b8d07f2d299de07cf9d42a",
+          "keccak256": "78c3c59b9c3a97ebb7520a8dae7008b8bb00899235ab717d6bdf76b32c86e25c"
+        },
+        "deployedBytecode": {
+          "bytes": 370585,
+          "sha256": "7002880ab9bd9462d4956d1501b0635c0bfc3329ca1953d6331a3c295cb156cd",
+          "keccak256": "6dce3bc20198b19869979564065dace7ede56f81f9e6ed6010af67e80a3dc2b8"
+        }
+      },
+      "artifact_unchanged_after": true
+    },
+    "ContainmentChainRecallTest": {
+      "path": "/private/tmp/carry-full-close-candidate-native-integration-20261016/runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/project/out/ContainmentChainRecall.t.sol/ContainmentChainRecallTest.json",
+      "artifact_sha256": "ee52ad7b6499b9c04b90c98761cb1b74c0fcec95eacb1a36616e00a6b6b51dfa",
+      "residuals": [
+        {
+          "path": "$.output.devdoc.stateVariables",
+          "typed_present": false,
+          "raw_present": true,
+          "raw": {
+            "DIRECT_DV_STAKE": {
+              "details": "A direct-to-DeploymentVault position remains possible outside the      carry path. It cannot self-register for coverage once allocator      auto-binding is wired."
+            }
+          },
+          "kind": "typed omission"
+        }
+      ],
+      "source_mismatches": [],
+      "rawMetadata_sha256": "063465f02b4f023b39ebd172023581cbe8ad00a55b1e38e4b84a0fab8755aa26",
+      "existing_native_adapter": [],
+      "current_strict_metadata_check": "ValueError: metadata/rawMetadata disagree beyond approved typed normalization",
+      "approved_normalization_count": 24,
+      "raw_settings_match_expected": true,
+      "raw_compiler_matches_expected": true,
+      "linkReferences": {
+        "bytecode": {},
+        "deployedBytecode": {}
+      },
+      "immutableReferences": {},
+      "raw_metadata_CID_binding": {
+        "raw_metadata": {
+          "bytes": 58923,
+          "sha256": "063465f02b4f023b39ebd172023581cbe8ad00a55b1e38e4b84a0fab8755aa26",
+          "keccak256": "d2cf7c43538564a62562892464bcb3b9c8d5d97ef97ec5c959e3d387e55ff2d1"
+        },
+        "unixfs_layout": "single File Data PBNode without links",
+        "unixfs_node_bytes": 58937,
+        "unixfs_sha256": "2e8ac80560447eebaf8018a27bf49e02af1c3200565df07ee46611241b1fdd05",
+        "runtime_cbor_ipfs_digest": "2e8ac80560447eebaf8018a27bf49e02af1c3200565df07ee46611241b1fdd05",
+        "runtime_cbor_trailer_hex": "a26469706673582212202e8ac80560447eebaf8018a27bf49e02af1c3200565df07ee46611241b1fdd0564736f6c634300081c0033",
+        "scope": "saved artifact runtime bytes only; not deployed or executed bytes"
+      },
+      "bytecode_templates": {
+        "bytecode": {
+          "bytes": 553383,
+          "sha256": "103c786aeacf06a9df0c96fdb8effcabcb12fcc8f33552f9e3774858777ffbca",
+          "keccak256": "7c61b01b841c3bdc7152325eef200d9837f1ea3f6c31d51b9ef852552a5b449e"
+        },
+        "deployedBytecode": {
+          "bytes": 553329,
+          "sha256": "623456d17c00a3f5a5a70b37f8307b3545dc3a26dc4164f4d36f25b45fd0f261",
+          "keccak256": "f588a61e8def0083a2b271509a75d39eb18bdc6f6ca6733de53529d034778c22"
+        }
+      },
+      "artifact_unchanged_after": true
+    },
+    "CuratorCarryLedgerTest": {
+      "path": "/private/tmp/carry-full-close-candidate-native-integration-20261016/runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/project/out/CuratorCarryLedger.t.sol/CuratorCarryLedgerTest.json",
+      "artifact_sha256": "32edd86a5e82bcdd064e7cf3c38ce02ddd875e597df2e111c182223ac7fea9ee",
+      "residuals": [],
+      "source_mismatches": [],
+      "rawMetadata_sha256": "0895c006059f10f96261e136c4505f5e182627b1a9c1fbe40a6b3213d015f0eb",
+      "existing_native_adapter": [
+        {
+          "path": "$.output.devdoc.errors",
+          "typed_before": {
+            "present": false
+          },
+          "typed_after": {
+            "present": true,
+            "value": {
+              "FailedDeployment()": [
+                {
+                  "details": "The deployment failed."
+                }
+              ],
+              "InsufficientBalance(uint256,uint256)": [
+                {
+                  "details": "The ETH balance of the account is not enough to perform the operation."
+                }
+              ]
+            }
+          },
+          "raw_value": {
+            "FailedDeployment()": [
+              {
+                "details": "The deployment failed."
+              }
+            ],
+            "InsufficientBalance(uint256,uint256)": [
+              {
+                "details": "The ETH balance of the account is not enough to perform the operation."
+              }
+            ]
+          },
+          "scope": "exact native CuratorCarryLedgerTest target only"
+        }
+      ],
+      "current_strict_metadata_check": "pass",
+      "approved_normalization_count": 42,
+      "raw_settings_match_expected": true,
+      "raw_compiler_matches_expected": true,
+      "linkReferences": {
+        "bytecode": {},
+        "deployedBytecode": {}
+      },
+      "immutableReferences": {},
+      "raw_metadata_CID_binding": {
+        "raw_metadata": {
+          "bytes": 26259,
+          "sha256": "0895c006059f10f96261e136c4505f5e182627b1a9c1fbe40a6b3213d015f0eb",
+          "keccak256": "25f264947e5c692771ad9b590e7a5694cc82edeb9033365666d7564b485ac55f"
+        },
+        "unixfs_layout": "single File Data PBNode without links",
+        "unixfs_node_bytes": 26273,
+        "unixfs_sha256": "66e877cfd52ed7a8960a5ddd190d07c6283c8428ae08b9542587f78f2d2c67db",
+        "runtime_cbor_ipfs_digest": "66e877cfd52ed7a8960a5ddd190d07c6283c8428ae08b9542587f78f2d2c67db",
+        "runtime_cbor_trailer_hex": "a264697066735822122066e877cfd52ed7a8960a5ddd190d07c6283c8428ae08b9542587f78f2d2c67db64736f6c634300081c0033",
+        "scope": "saved artifact runtime bytes only; not deployed or executed bytes"
+      },
+      "bytecode_templates": {
+        "bytecode": {
+          "bytes": 71414,
+          "sha256": "49d0808867aa82db1e8c595f59d3278d1bc1fd12f4d5317cb0b09f4cbdef6950",
+          "keccak256": "61218632b6e028f6742b5993f81b6719bbeafa5c3bd84932b2f50999be0a36dd"
+        },
+        "deployedBytecode": {
+          "bytes": 71360,
+          "sha256": "f3a19b28804abf3fa85a3b44f632871c79deb20b46a1a8fe00ca5749290b254e",
+          "keccak256": "7554ba5db267324717766aee706de17d7d0108c4575e76ac17060c2ceca69f6f"
+        }
+      },
+      "artifact_unchanged_after": true
+    },
+    "CarryFullCloseMaturityEquivalenceTest": {
+      "path": "/private/tmp/carry-full-close-candidate-native-integration-20261016/runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/project/out/CarryFullCloseMaturityEquivalence.t.sol/CarryFullCloseMaturityEquivalenceTest.json",
+      "artifact_sha256": "b3885546783f3523eb031d239c20b910a7ee5c36f19f9574d8715e5d30265397",
+      "residuals": [],
+      "source_mismatches": [],
+      "rawMetadata_sha256": "a6584f228cf63379b0cfbe25448da368bc6ef610a47e872e8511b5006076abca",
+      "existing_native_adapter": [],
+      "current_strict_metadata_check": "pass",
+      "approved_normalization_count": 17,
+      "raw_settings_match_expected": true,
+      "raw_compiler_matches_expected": true,
+      "linkReferences": {
+        "bytecode": {},
+        "deployedBytecode": {}
+      },
+      "immutableReferences": {},
+      "raw_metadata_CID_binding": {
+        "raw_metadata": {
+          "bytes": 21841,
+          "sha256": "a6584f228cf63379b0cfbe25448da368bc6ef610a47e872e8511b5006076abca",
+          "keccak256": "1eda1b10a64b0d1106068760576b478b890ffe15c58f07e5f122d2f98ce66794"
+        },
+        "unixfs_layout": "single File Data PBNode without links",
+        "unixfs_node_bytes": 21855,
+        "unixfs_sha256": "4653caf8f0d8b3b74c0f3917b415e300871c37b293e6272cfe63ee73d66a1241",
+        "runtime_cbor_ipfs_digest": "4653caf8f0d8b3b74c0f3917b415e300871c37b293e6272cfe63ee73d66a1241",
+        "runtime_cbor_trailer_hex": "a26469706673582212204653caf8f0d8b3b74c0f3917b415e300871c37b293e6272cfe63ee73d66a124164736f6c634300081c0033",
+        "scope": "saved artifact runtime bytes only; not deployed or executed bytes"
+      },
+      "bytecode_templates": {
+        "bytecode": {
+          "bytes": 56676,
+          "sha256": "7b47b7479dcfbf321b3cd41b6c2dc321dc4c06f5a7276b59f852d48273fdab76",
+          "keccak256": "4eb1e2e2b937d99d54d63204f5cbed5c06de1282697fb85275f1e03665e6126d"
+        },
+        "deployedBytecode": {
+          "bytes": 56624,
+          "sha256": "a1ecb1a02479bdc99c8965b1b85ece7eabeb883b6217ffad464911c152fd636e",
+          "keccak256": "d8e486771520f83f97368b00ad2529712c80b6e5bf7fc6365b49e7f6c95a91e7"
+        }
+      },
+      "artifact_unchanged_after": true
+    },
+    "CarryStage5CompositionInvariantTest": {
+      "path": "/private/tmp/carry-full-close-candidate-native-integration-20261016/runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/project/out/CarryStage5CompositionInvariant.t.sol/CarryStage5CompositionInvariantTest.json",
+      "artifact_sha256": "90387a3acd4112dc877ad343ab2dd3138a0a1a157f8127acc993f0f9e355c4e0",
+      "residuals": [],
+      "source_mismatches": [],
+      "rawMetadata_sha256": "a86f6ab37fee77d52ffaa98c801a36f9f6fd3c1e88f7146a0f0025aca0149475",
+      "existing_native_adapter": [],
+      "current_strict_metadata_check": "pass",
+      "approved_normalization_count": 20,
+      "raw_settings_match_expected": true,
+      "raw_compiler_matches_expected": true,
+      "linkReferences": {
+        "bytecode": {},
+        "deployedBytecode": {}
+      },
+      "immutableReferences": {},
+      "raw_metadata_CID_binding": {
+        "raw_metadata": {
+          "bytes": 33346,
+          "sha256": "a86f6ab37fee77d52ffaa98c801a36f9f6fd3c1e88f7146a0f0025aca0149475",
+          "keccak256": "67405b4ba1869e3b5fdd8d6f7691c1cf80ac4f2bbabe559836b74964621818be"
+        },
+        "unixfs_layout": "single File Data PBNode without links",
+        "unixfs_node_bytes": 33360,
+        "unixfs_sha256": "98a291991c1bbf5313467f0c35800da7b32e34385c6623746f01fc1e55ea6b72",
+        "runtime_cbor_ipfs_digest": "98a291991c1bbf5313467f0c35800da7b32e34385c6623746f01fc1e55ea6b72",
+        "runtime_cbor_trailer_hex": "a264697066735822122098a291991c1bbf5313467f0c35800da7b32e34385c6623746f01fc1e55ea6b7264736f6c634300081c0033",
+        "scope": "saved artifact runtime bytes only; not deployed or executed bytes"
+      },
+      "bytecode_templates": {
+        "bytecode": {
+          "bytes": 104249,
+          "sha256": "a93267f58e739e4bfacc0ae5f63ee7346d2e60917318f98bb1b7104219914898",
+          "keccak256": "acfa5472cf8711e8a8c0c14c85ffdddec38ebcd8134f423ab752218450d2c4da"
+        },
+        "deployedBytecode": {
+          "bytes": 104195,
+          "sha256": "2a541b71ce04a597925b750a6ccdbfb701da1b3eb4be81f58e6211974544a1ae",
+          "keccak256": "3106a1871643919d06d89d30db878181fe15bb4d23b0eca287f17bef9fc0b930"
+        }
+      },
+      "artifact_unchanged_after": true
+    },
+    "R15ObservedExposureTest": {
+      "path": "/private/tmp/carry-full-close-candidate-native-integration-20261016/runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/project/out/R15ObservedExposure.t.sol/R15ObservedExposureTest.json",
+      "artifact_sha256": "6fb95a102ea96d79f300594c73fd984f9c2c72f748f8ad833cd1ef8e0b880c6c",
+      "residuals": [],
+      "source_mismatches": [],
+      "rawMetadata_sha256": "96877acbc7068bd61a483c56714b240feadc8f1e573c6d600cb19a5b5dca7e70",
+      "existing_native_adapter": [],
+      "current_strict_metadata_check": "pass",
+      "approved_normalization_count": 20,
+      "raw_settings_match_expected": true,
+      "raw_compiler_matches_expected": true,
+      "linkReferences": {
+        "bytecode": {},
+        "deployedBytecode": {}
+      },
+      "immutableReferences": {},
+      "raw_metadata_CID_binding": {
+        "raw_metadata": {
+          "bytes": 57017,
+          "sha256": "96877acbc7068bd61a483c56714b240feadc8f1e573c6d600cb19a5b5dca7e70",
+          "keccak256": "4c835673ed3ccba55069e1451cb0bfa57919426b24f311833724f1f7a6161506"
+        },
+        "unixfs_layout": "single File Data PBNode without links",
+        "unixfs_node_bytes": 57031,
+        "unixfs_sha256": "a539c0be7128e1bec7acb1d66fb63c01b0584a50335d5fe6ab88144d0bfb9e00",
+        "runtime_cbor_ipfs_digest": "a539c0be7128e1bec7acb1d66fb63c01b0584a50335d5fe6ab88144d0bfb9e00",
+        "runtime_cbor_trailer_hex": "a2646970667358221220a539c0be7128e1bec7acb1d66fb63c01b0584a50335d5fe6ab88144d0bfb9e0064736f6c634300081c0033",
+        "scope": "saved artifact runtime bytes only; not deployed or executed bytes"
+      },
+      "bytecode_templates": {
+        "bytecode": {
+          "bytes": 579877,
+          "sha256": "ac4da67b11215e2b32036d3b9e105b8a17a82f4f4060a7da4db53074df8bf500",
+          "keccak256": "8de781ff534e8f6a663870efdfcdfac64edaf63efa70c17942704651f8c348b1"
+        },
+        "deployedBytecode": {
+          "bytes": 579823,
+          "sha256": "9e6d645a3aab9218cbc64c1912b3e931f5b9b69fcb1f4494851409f48e6222bb",
+          "keccak256": "88ce9389b93884b3e0c464ce2bd4bd88641a8cc1c73c646a93c5fb6bd234018f"
+        }
+      },
+      "artifact_unchanged_after": true
+    },
+    "R15TrackedAumTest": {
+      "path": "/private/tmp/carry-full-close-candidate-native-integration-20261016/runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/project/out/R15TrackedAum.t.sol/R15TrackedAumTest.json",
+      "artifact_sha256": "7359471885e2f77a4af4f726748c85b01b2fa79fb4d80b65d4cafad094a2c7f0",
+      "residuals": [
+        {
+          "path": "$.output.devdoc.stateVariables",
+          "typed_present": false,
+          "raw_present": true,
+          "raw": {
+            "VAULT_ALLOCATOR": {
+              "details": "The vault's OWN MetaMorpho-style reallocation role (`setIsAllocator`      / `setSupplyQueue`). Renamed from `ALLOCATOR` to keep it visibly      distinct from the `CuratorAllocator` protocol organ above \u2014 the two      are unrelated, and conflating them is exactly the confusion the      organ's NatSpec warns about."
+            }
+          },
+          "kind": "typed omission"
+        }
+      ],
+      "source_mismatches": [],
+      "rawMetadata_sha256": "b9eefd43211c68a5904358e5a4e1601eb97cc158dc8b1aa089bd70f933a0db9a",
+      "existing_native_adapter": [],
+      "current_strict_metadata_check": "ValueError: metadata/rawMetadata disagree beyond approved typed normalization",
+      "approved_normalization_count": 11,
+      "raw_settings_match_expected": true,
+      "raw_compiler_matches_expected": true,
+      "linkReferences": {
+        "bytecode": {},
+        "deployedBytecode": {}
+      },
+      "immutableReferences": {},
+      "raw_metadata_CID_binding": {
+        "raw_metadata": {
+          "bytes": 40143,
+          "sha256": "b9eefd43211c68a5904358e5a4e1601eb97cc158dc8b1aa089bd70f933a0db9a",
+          "keccak256": "1ef1a5c48c83dc7c8db855185a844b21637465a8c1aa07acc8f6d227a88f9a2a"
+        },
+        "unixfs_layout": "single File Data PBNode without links",
+        "unixfs_node_bytes": 40157,
+        "unixfs_sha256": "3e4693135925d6e4636332cdfb95a2cf79569ef188af6b88657ae399ee16bf23",
+        "runtime_cbor_ipfs_digest": "3e4693135925d6e4636332cdfb95a2cf79569ef188af6b88657ae399ee16bf23",
+        "runtime_cbor_trailer_hex": "a26469706673582212203e4693135925d6e4636332cdfb95a2cf79569ef188af6b88657ae399ee16bf2364736f6c634300081c0033",
+        "scope": "saved artifact runtime bytes only; not deployed or executed bytes"
+      },
+      "bytecode_templates": {
+        "bytecode": {
+          "bytes": 202664,
+          "sha256": "e9c369fc052db75f94fa0eff35026c839a7c99cdd4b15bda8b106a4220885198",
+          "keccak256": "3e51551bd516a393074d9df416583b8e49b35a5b92b2e9ddbd8fe597295a3037"
+        },
+        "deployedBytecode": {
+          "bytes": 202610,
+          "sha256": "a7dc63135040e00b06d30b16f21655904600832a6b074b065d1f2a487d381847",
+          "keccak256": "6cdc11c2b66b62088ad19fde4193b3ba2731360762918391fdc0b5639a136a5a"
+        }
+      },
+      "artifact_unchanged_after": true
+    },
+    "R22AllocatorCostBasisTest": {
+      "path": "/private/tmp/carry-full-close-candidate-native-integration-20261016/runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/project/out/R22AllocatorCostBasis.t.sol/R22AllocatorCostBasisTest.json",
+      "artifact_sha256": "6bfeb9a18e6f78cb2d818ec4ae1f700a0fcbee44218bb6e0c7d6bd1f7f438a59",
+      "residuals": [],
+      "source_mismatches": [],
+      "rawMetadata_sha256": "b3600c8c9aae6c09bf92fc2a626e3512fa81c11ba4755de92cfecfc18feb5f6a",
+      "existing_native_adapter": [],
+      "current_strict_metadata_check": "pass",
+      "approved_normalization_count": 17,
+      "raw_settings_match_expected": true,
+      "raw_compiler_matches_expected": true,
+      "linkReferences": {
+        "bytecode": {},
+        "deployedBytecode": {}
+      },
+      "immutableReferences": {},
+      "raw_metadata_CID_binding": {
+        "raw_metadata": {
+          "bytes": 50080,
+          "sha256": "b3600c8c9aae6c09bf92fc2a626e3512fa81c11ba4755de92cfecfc18feb5f6a",
+          "keccak256": "84c7beec43f0a8d8674625ba35c3fbd61f1af1c4eff8337e60883c3fe2f67332"
+        },
+        "unixfs_layout": "single File Data PBNode without links",
+        "unixfs_node_bytes": 50094,
+        "unixfs_sha256": "b00cad6dd26e926c513bb2cad43f990839e5a2229b0d2cac9b5af6382aa5d00c",
+        "runtime_cbor_ipfs_digest": "b00cad6dd26e926c513bb2cad43f990839e5a2229b0d2cac9b5af6382aa5d00c",
+        "runtime_cbor_trailer_hex": "a2646970667358221220b00cad6dd26e926c513bb2cad43f990839e5a2229b0d2cac9b5af6382aa5d00c64736f6c634300081c0033",
+        "scope": "saved artifact runtime bytes only; not deployed or executed bytes"
+      },
+      "bytecode_templates": {
+        "bytecode": {
+          "bytes": 484462,
+          "sha256": "e63204f1f1426ad58ea098f68b9e827e18528944a80bd29cf6709baf9d6388c2",
+          "keccak256": "d5bf42b6105e0850dde69fc0e10073957267ae4c802cc112bff8ca1bdbf0cb39"
+        },
+        "deployedBytecode": {
+          "bytes": 484408,
+          "sha256": "5072399522ffa23eade7e2910e499612825ed580ce585b15da11d16bd96f0d0d",
+          "keccak256": "c6896cda46345c079dca8d1a46ed8a06ff4aa0cfcecf590598fe2a5f8adb188d"
+        }
+      },
+      "artifact_unchanged_after": true
+    },
+    "CuratorCarryLedger": {
+      "path": "/private/tmp/carry-full-close-candidate-native-integration-20261016/runs/candidate-native-integration-19ee517124fd4de39061276e3fe85ac5/project/out/CuratorCarryLedger.sol/CuratorCarryLedger.json",
+      "artifact_sha256": "b93a05720094bd089942e4ac760a8ac4daa5ca1405c250a4e2cc2b64b36a4460",
+      "residuals": [],
+      "source_mismatches": [],
+      "rawMetadata_sha256": "2a842a614c97bfd157880b690186779baeb3a66d4d23660327340eb3e6373e88",
+      "existing_native_adapter": [],
+      "current_strict_metadata_check": "pass",
+      "approved_normalization_count": 15,
+      "raw_settings_match_expected": true,
+      "raw_compiler_matches_expected": true,
+      "linkReferences": {
+        "bytecode": {},
+        "deployedBytecode": {}
+      },
+      "immutableReferences": {
+        "150496": [
+          {
+            "start": 1232,
+            "length": 32
+          },
+          {
+            "start": 2347,
+            "length": 32
+          }
+        ]
+      },
+      "raw_metadata_CID_binding": {
+        "raw_metadata": {
+          "bytes": 32669,
+          "sha256": "2a842a614c97bfd157880b690186779baeb3a66d4d23660327340eb3e6373e88",
+          "keccak256": "3f90664af35dbc5159dd06e64d9ba05248fa3d9e047eb1089c0d2a7e26741213"
+        },
+        "unixfs_layout": "single File Data PBNode without links",
+        "unixfs_node_bytes": 32683,
+        "unixfs_sha256": "c5490e16f153e9e0a77767f0f6146f71e553f7dcb279b15ebee0234e90befb29",
+        "runtime_cbor_ipfs_digest": "c5490e16f153e9e0a77767f0f6146f71e553f7dcb279b15ebee0234e90befb29",
+        "runtime_cbor_trailer_hex": "a2646970667358221220c5490e16f153e9e0a77767f0f6146f71e553f7dcb279b15ebee0234e90befb2964736f6c634300081c0033",
+        "scope": "saved artifact runtime bytes only; not deployed or executed bytes"
+      },
+      "bytecode_templates": {
+        "bytecode": {
+          "bytes": 16703,
+          "sha256": "848ca3c5dc475d3e34df4652e78197a1126db02c0462f996336e337e19139d7d",
+          "keccak256": "989d42750202f6c8e382adb3c2c848c984fa34398f533376884926a68490f62b"
+        },
+        "deployedBytecode": {
+          "bytes": 16657,
+          "sha256": "bf982534c239e76f812a17df8f232fee5abd8b8ecd1f45b3c26d452512b808cb",
+          "keccak256": "387d16161d3ecb286f3e32010c7d6cb50704f2610f9511b4d137b707004d4c93"
+        }
+      },
+      "artifact_unchanged_after": true
+    }
+  },
+  "source_files_checked": {
+    "contracts/Cdp.sol": {
+      "bytes": 283226,
+      "sha256": "d828c865c731488e33a3e360508ce14defc931890892826d96429c3e12110d92",
+      "keccak256": "2f4f9fddcc3388690bd4b2aa9b69c4f9b63c118a872be7df651f98eb2de9cb24"
+    },
+    "contracts/Collateral.sol": {
+      "bytes": 30695,
+      "sha256": "9dc4ab52beb03850dc6a8ec6b8992ad8aaed4fb845b20b0949d231af2d9494e6",
+      "keccak256": "96d9dc93e6f2449ba070e12577a65f30327e02aebdef41af0cb589f2072f0ebb"
+    },
+    "contracts/CuratorAllocator.sol": {
+      "bytes": 16748,
+      "sha256": "596cd0b4fc21ce885c06d8f3f188b4c509d35cae3d4aecd2266cbfc8caa98b4f",
+      "keccak256": "45503c94ae04f1a51242711decc890b8adb92b5eb34affef8beea06a2d91443c"
+    },
+    "contracts/CuratorPhiFacet.sol": {
+      "bytes": 14775,
+      "sha256": "105fb98ebad988cdf204661b92c2a9ce81fdec82c10312d19b116e7b423f41ae",
+      "keccak256": "2e4684a0b04b3c060fe52d0255a6fc7ef393fb563a634dc0a98a6fafc06285f7"
+    },
+    "contracts/CuratorRateIndex.sol": {
+      "bytes": 34630,
+      "sha256": "8ca00f8e0c804e2aa3817ac47e2887992c990aab582e959cc6cf16bed87c2903",
+      "keccak256": "befdae94e61b8dfa187051019a374dd154ba221b043c150fc19da7c2e4799eb8"
+    },
+    "contracts/CuratorRegistry.sol": {
+      "bytes": 74191,
+      "sha256": "7922920037a1387b6d510a69ef81d321a44dc1d3bfaf6307fadc4fc840b5cf0b",
+      "keccak256": "c75c571ac2ac9c3131f68c03d853fc98d3111ea349416ece7bc234190754a059"
+    },
+    "contracts/CuratorRegistryRateFacet.sol": {
+      "bytes": 3541,
+      "sha256": "2aa1a80e54c5dcae8d80b372d07f046d5921f43bec99520ded34cef4ab7d2fd7",
+      "keccak256": "032eacc6e8cc4a78fc8c9a5bcb2f24258a397a283017651ed78169e4a37a73e1"
+    },
+    "contracts/CuratorVaultFactory.sol": {
+      "bytes": 20499,
+      "sha256": "44efde9a310982b4c48a1c9d93c338c5ae66dd209e2cd9fc06b9ef49c49e5ae5",
+      "keccak256": "fbd122f6ac856f48a9f6f35ab3bf9bd3f52b3166f97822d0ef42883946cbf38b"
+    },
+    "contracts/Debt.sol": {
+      "bytes": 27302,
+      "sha256": "dc474d434f722365c44640d75bd894ada83394722064e311fdba74d5fb225d65",
+      "keccak256": "4dba5ff5c8787066631cd150c5c47c2de055d63089e10660a93d266b2cae0f60"
+    },
+    "contracts/LiquidityStressController.sol": {
+      "bytes": 10546,
+      "sha256": "af07bcbd70967c484d95207625fb5ad464ec56da01757bd9b1e300279ef5858c",
+      "keccak256": "a49bff4bef16353aa0a792cd7a26b3db48561ebe925a4c4c4b220961fba4e662"
+    },
+    "contracts/PointsSystem.sol": {
+      "bytes": 49217,
+      "sha256": "4419ef69c4ad190c801845f94973bfd53ccf6fee9aa5e119187bbdd4f6792b93",
+      "keccak256": "3d333fa9e8e3ede983213c8147e175353abfb16a569b78072ae796f61777809c"
+    },
+    "contracts/SystemDiscounts.sol": {
+      "bytes": 7915,
+      "sha256": "96e2567bc1665331a29866beb0f2d46dd890a614ba13f3fd7c748e110c014ef2",
+      "keccak256": "7ae0cfa4cf4800bcbeaaa1feb12e7155029a9a4a7799c19f058d3447321deb04"
+    },
+    "contracts/Transmuter.sol": {
+      "bytes": 219942,
+      "sha256": "6d92f6f6bf7616059f755133e02485700f0531e161ecd8c8c47cfcfea5a98d5e",
+      "keccak256": "1d87b142b0540e1a1be3033f10a62e30a3a2f5010ddbac86e4c3e4e7af8a476e"
+    },
+    "contracts/interfaces/IAvoidanceRateSource.sol": {
+      "bytes": 1934,
+      "sha256": "11572ab5f48befd701669023d1e4b1a7edbca43ac743d456460f7005711cce46",
+      "keccak256": "ebc065804e11a702fda0149697bd8f10a4ad577f65e2b820104a3997acab8469"
+    },
+    "contracts/interfaces/IBridgeRecoveryLedger.sol": {
+      "bytes": 6533,
+      "sha256": "cb5384568046b776af4d4442e1e0e92a8b4d6f93ece84ed8a5ab42dc476fd6b8",
+      "keccak256": "d219c674874a04b4cce81b2621b9c6d8e9b86dc45f8b2cabfd44d3c29e69d0dc"
+    },
+    "contracts/interfaces/ICapController.sol": {
+      "bytes": 1727,
+      "sha256": "1e7fb2aae60bc2dd286a8187039c6ecb4a20d475d7756fabb54a573e8e8a149f",
+      "keccak256": "438487212c0345067c3d57811eeaeaa6b77c085a029334082022a8e4ab754208"
+    },
+    "contracts/interfaces/ICarryCoverage.sol": {
+      "bytes": 1121,
+      "sha256": "1b1006d49d68037b44361903cd5353986dc50e535a245999902a6f5904d4e75d",
+      "keccak256": "0c714cbbb40d9cc2ddfdbcc5eba0a5a88495783ccfda4018d57faff2f75ac962"
+    },
+    "contracts/interfaces/ICuratorBondEscrow.sol": {
+      "bytes": 10481,
+      "sha256": "403c750bb8d4d1c2427ec4a1f01d364d7ded81e69fcb411aad9eb812fc63e651",
+      "keccak256": "6ea082ef94498da32c3bf848d7f2e7ca3cb64171a91232a49fd2e16c694bed5d"
+    },
+    "contracts/interfaces/ICuratorCarryLedger.sol": {
+      "bytes": 6527,
+      "sha256": "7614f6078eae0d35dfb89eb1de5f87402bafb2c1845291629ba49fe042e7dc23",
+      "keccak256": "aa76a230d9de61817c9cab68371a1f7955491f216e3d34f94adcb292707c14a0"
+    },
+    "contracts/interfaces/ICuratorRegistry.sol": {
+      "bytes": 12476,
+      "sha256": "48f483725ec372fb9a1191370095c049c92edc48160fa73b0264f08362faadf8",
+      "keccak256": "52a75a0df58f1371d7dd4ac6fa774131ce658430e55e4819653c96e8576fa8aa"
+    },
+    "contracts/interfaces/ICuratorVault.sol": {
+      "bytes": 5398,
+      "sha256": "c2ba255565ce9072ed66de1c677650e924531ea8bd648a3e66f6afbcc89e4903",
+      "keccak256": "b558757bd640b67ad5bbae0d77365a8f5152a255455e6059e7f7b41d47177826"
+    },
+    "contracts/interfaces/IDeployableVenue.sol": {
+      "bytes": 2151,
+      "sha256": "37a193e1240aaaed0d81e014cf0fc6c94f69fe1fc40a610f042713d7df2dce32",
+      "keccak256": "751bf4ac4833264c1765fa4dc1b4b6b49352f8e65c78cf6dfd0521103f85c232"
+    },
+    "contracts/interfaces/IDeploymentVault.sol": {
+      "bytes": 5321,
+      "sha256": "c9875096bd08fb211d8e8437502e8f76d24aadd895de740d79569aab2f7203d4",
+      "keccak256": "2f513140058fcbd81782e84dcc30d8561f0601d674b6ad8db51692d6ff02621c"
+    },
+    "contracts/interfaces/IExternalVenue4626.sol": {
+      "bytes": 1951,
+      "sha256": "b81372f34d827ec14c0130c24f2666489b15d035ca03ceb8cb821db69aa50343",
+      "keccak256": "4776619138b8745c085e75cf4864415096a7be7ac57ce6c4dc95797f748a234d"
+    },
+    "contracts/interfaces/IFiatTokenBlacklist.sol": {
+      "bytes": 1480,
+      "sha256": "0bb641aa1547a2c1eb1cb7a7791147b6b86bac3fc2c1e9f4780becceb2b9f98f",
+      "keccak256": "d31ec1cfb8d4c6ea407d875b291fb956d68153db390b66504f65c72fca265598"
+    },
+    "contracts/interfaces/IPhaseD.sol": {
+      "bytes": 17673,
+      "sha256": "cced6cfd2093ae37f797f6691b81c306122edc473e9bbc289f9d88913d7adc15",
+      "keccak256": "6e885cb2eb9ac8a55ab9b399b019cf62cdf79e1f4886ab23cc721c991ac837bc"
+    },
+    "contracts/interfaces/IRedemptionEngine.sol": {
+      "bytes": 1734,
+      "sha256": "c76f83f8230fd918f858983de4c0678e566b4047c5b2696406f2157307eecaa6",
+      "keccak256": "73acf8ac426a730a24974d3cdc179c6464d7d2473f83aeff501ec7654d927ca8"
+    },
+    "contracts/interfaces/ISellWallRouter.sol": {
+      "bytes": 1590,
+      "sha256": "95b6fe219de3561c280ed4a460cbe86d68077cf93e9bac1f7dc2871c46938ecc",
+      "keccak256": "5f3fe26fce0cb8b8db428a4fcc48ca953dffa988df13ccd359721d68693deae0"
+    },
+    "contracts/interfaces/ITransmuterDrawTracker.sol": {
+      "bytes": 2351,
+      "sha256": "5664227703bae4c6378e6db446f905029d602c497778c2f3058050f5051ad440",
+      "keccak256": "ae52ae85d866f6942ad81f68bb1941cb2bdcd5e7c28f004cd60076e483226eba"
+    },
+    "contracts/invariants/CdpInvariants.sol": {
+      "bytes": 7849,
+      "sha256": "77566ce98797f8079ab9fef90f211d81e17f6dd3cb50d8fa6e274553ceabbdd3",
+      "keccak256": "a39d167895db6f0fd70ea40e7a3b9d75a8cfc1c319b7789351287fc80e1147e5"
+    },
+    "contracts/invariants/CuratorRegistryInvariants.sol": {
+      "bytes": 2501,
+      "sha256": "e36960ce94ff14f08a59ae5affd047d6d08b97b14e027cfbd21334556ea7d115",
+      "keccak256": "c9fcef154dd15073de88e4e59da52f10f6bd66e2a665ef981ada09c4ed751cf0"
+    },
+    "contracts/invariants/DebtInvariants.sol": {
+      "bytes": 2860,
+      "sha256": "9c89670f2ce52c411d6b8bbe7e26b8955665fcfac725d24c961391d183965c51",
+      "keccak256": "9ee655800284844fea5d3c7761b7a5d52db301eba4735f35b464cff30e675c25"
+    },
+    "contracts/lib/AccessControl.sol": {
+      "bytes": 15140,
+      "sha256": "a6e67ec0130b490ff005937f6b3a4e1e5ebb8f7ee67614316917b18f7c2759aa",
+      "keccak256": "f524d6a9c2c57ef6a35295d26eaac4d28a469ad20588cc7d07cd0fe06c07eff1"
+    },
+    "contracts/lib/AssetFreezeList.sol": {
+      "bytes": 2583,
+      "sha256": "2a41bdd4a5c0a59afbda8e2863f5a8f2a309ece6e432952010c16725eff7e077",
+      "keccak256": "00f213faac2cff4d734c9a2bb675dc55da992584b8e897784055d2a58b8c46a0"
+    },
+    "contracts/lib/CarryWithdrawalWindow.sol": {
+      "bytes": 6137,
+      "sha256": "05a7384e255f9088658ebe46126a1e44e88c271961e6fdd5aac62d0a293ba5e6",
+      "keccak256": "4ddbd25e3e4d11b57acb555c22c0c3178af5adddb9026a6f1fa144597b7dbd34"
+    },
+    "contracts/lib/CdpInternal.sol": {
+      "bytes": 29185,
+      "sha256": "300ed8a7bde29d0cc92e0b5b5277fa1b79d93ecea528b4d963763f97aa5788fb",
+      "keccak256": "886451b91dd535ab9afa091874bd4541e0c177bcaf2ab0ca2a496d6c7741fccf"
+    },
+    "contracts/lib/Constants.sol": {
+      "bytes": 13029,
+      "sha256": "633790f0dbe8c75a192d222e0cf28449e0c0f08caf2633dc7805737dc88472fd",
+      "keccak256": "3400d6d884549df3d377ea6c98a3c662567a4be0a833a70316416102e8e0beab"
+    },
+    "contracts/lib/CuratorPhiStorage.sol": {
+      "bytes": 1887,
+      "sha256": "0266784fc2df79411004eec459b3493f62158161997e41f0f422d9da774695d1",
+      "keccak256": "31815716c7566366ed8a221a174256c29aa08358097ec2318ab94c03b214ceb0"
+    },
+    "contracts/lib/DecimalNormalizer.sol": {
+      "bytes": 4441,
+      "sha256": "c6b42246e77ada3a9d89a8c40a83a0f23868e707a0b8e063b03c43afdd9a051d",
+      "keccak256": "96ec08e3a3f817dd92b4aa7e6fcd8b50b560c2542298f5e7e827b74038081351"
+    },
+    "contracts/lib/DeploymentDefaults.sol": {
+      "bytes": 5011,
+      "sha256": "638fadac2551a7f35f9252d32a92d8e015047d394c5dc68f01e565e7f4269f7e",
+      "keccak256": "2c073ea3793723bbecb76efc8b8c65202e15150d97b880445fa23341b9c37e89"
+    },
+    "contracts/lib/Math.sol": {
+      "bytes": 10912,
+      "sha256": "ae0679a28c64239c6f3df95af241e211917aa9f66476f19d4af071fcfcc09f81",
+      "keccak256": "62da39471c8283f4691993390e275b945f38c4353c054bf86543198c8a30f311"
+    },
+    "contracts/lib/PositionCustody.sol": {
+      "bytes": 18808,
+      "sha256": "a865ccf18530ae4895b4440d178c650cf2fe9bfea85f07b358bd0db25330f72e",
+      "keccak256": "0f300997d513ad29e8a2e648f14940df7478bdd74463eb3b6c436892a40e63e5"
+    },
+    "contracts/lib/SeizureTransfer.sol": {
+      "bytes": 12023,
+      "sha256": "defa09f3e41c706b7d78a0a50e35e8a706c53f54f4085fe66d7131b88f52b4ea",
+      "keccak256": "660045852123379a4f2281980bfd6e696bd30f932c3ce87988d49d37d3a5b9ec"
+    },
+    "contracts/lib/Tokenfactory.sol": {
+      "bytes": 4456,
+      "sha256": "262849567071d093730af0c57175d7191bbdab70ee5685dc27a7d1f00093e1d6",
+      "keccak256": "83cc468233054bcea8ea3206294ff1202738f465393bb7af9006de3b859f4a54"
+    },
+    "contracts/lib/UpgradeDelay.sol": {
+      "bytes": 3957,
+      "sha256": "a20e0b9c21c188df8ade628e53463d2774c36387f9f5ed3a0698178b8b625a61",
+      "keccak256": "16ced33ec34a41bcc8d3c9430e1c5315acef717c4080538e410b1bd6bd736ce4"
+    },
+    "contracts/lib/V3PoolSelector.sol": {
+      "bytes": 32243,
+      "sha256": "252f7b647d9928ea30f9b3f2a6ab0d8714adca2296f0a39c671ef460a38c11ae",
+      "keccak256": "23e9258d2be01f96313d9c2c105d0db77c6f940dfeb32247dc8a0dcfdfd1f99b"
+    },
+    "contracts/vaults/BridgeRecoveryLedger.sol": {
+      "bytes": 15197,
+      "sha256": "845f5bcad08a3709b5da47577749b30c5501184e562f3ae5f36b9b19e52207ea",
+      "keccak256": "6fa635aa3e8227302f253e402ab8a76d44d4e7ee95561b0dcff0e40c0ef33a6e"
+    },
+    "contracts/vaults/CuratorBondEscrow.sol": {
+      "bytes": 31325,
+      "sha256": "c68ea8c4bed14a4eaeb55238441cc49abef57a4a25445ea44ea2245b7f1ff62c",
+      "keccak256": "f164c24845c91b0366c394de8195298f9fcd0e893bbf880b116ec2e7b7acbfd3"
+    },
+    "contracts/vaults/CuratorCarryLedger.sol": {
+      "bytes": 43330,
+      "sha256": "49d785b0ec4081db10e018ccf6824dd8907dc0881e2b65c9cc135adf57cc0c13",
+      "keccak256": "8de7b3f95e8bb2dfdf85ef74780f66b20fdbf25d3837acf8d4f258717ad45f80"
+    },
+    "contracts/vaults/CuratorIncentiveFacet.sol": {
+      "bytes": 37973,
+      "sha256": "6f502f5c16fd94655c5177bb2fd0e6616e9ac26e95f49f157e1bef9106e35939",
+      "keccak256": "363034b2a02c720151d54b31dcb6d892f653d30de1f8fd88b500f835dd715316"
+    },
+    "contracts/vaults/CuratorIncentiveStorage.sol": {
+      "bytes": 5363,
+      "sha256": "065ae84461c23f4f921a7507f6445446f1a735069323b784c40aa0e89feb3538",
+      "keccak256": "bad046957dec72c9ff4a0bdbc18bfbbbce43bf33268ac8a1af217bfe2a245c58"
+    },
+    "contracts/vaults/CuratorRedemptionFacet.sol": {
+      "bytes": 16385,
+      "sha256": "d56dd5132002f308b71ae3fcd018c9321d8b712d122938df03ad956e7a23fc5a",
+      "keccak256": "a17e591a30a8db4830844e2b7430a9f0265303fde9260c6d01a5eac6e732d5cf"
+    },
+    "contracts/vaults/CuratorSupplyFacet.sol": {
+      "bytes": 14853,
+      "sha256": "298d599e8aeac4ba8d357d5e35bb1b8644ccf9bbe5f7e98592db1085e5c73e03",
+      "keccak256": "ba0eee72dee34481201772807aed94dcf8a3e031bf8e8040c8a8fd284359d8f7"
+    },
+    "contracts/vaults/CuratorVault.sol": {
+      "bytes": 105556,
+      "sha256": "112eed575d07e56c7b99011090c735d4116a71e72512eccd14b5b12de0b828a0",
+      "keccak256": "6856ee72f328c01dd50217552e9f4d14e42d4e748c9ae08780d2824f6f95856c"
+    },
+    "contracts/vaults/DeploymentVault4626.sol": {
+      "bytes": 2980,
+      "sha256": "631608141f0c12ec4d686e295acb18d9d319c03707fa50a0193f1ba416bac1b3",
+      "keccak256": "f3c6b1cd22dea01c8a2438f6e9d7dac6af19ee23055c279da5a85838add4091d"
+    },
+    "contracts/vaults/DeploymentVaultBase.sol": {
+      "bytes": 50643,
+      "sha256": "7fd614b90ed49b8cc69359f0538fbcc220c75c48911fca0f8bcc9f95703430bb",
+      "keccak256": "c0ba4cd9a30f00799c8880dc29af23c163fec080e2cdfbffe8cfdd7c1cf6518c"
+    },
+    "contracts/vaults/DeploymentVaultFactory.sol": {
+      "bytes": 10134,
+      "sha256": "be3a43e91e3dd503b04efb519c3a3d0999a6837dda02cd79774ff1c98dd07f17",
+      "keccak256": "26b8f6476a9f706054bc41b048af2540380e4c0a7179748a76b65fa583aefaaf"
+    },
+    "lib/forge-std/src/Base.sol": {
+      "bytes": 2248,
+      "sha256": "76b05dda37981797d3d403f29fc6cad79b46e2fc11da47d649ff13acb69158b2",
+      "keccak256": "926f1c9907b7dadb56dc920ae80dc473070989ab1f09b63e207ddc2d37110faa"
+    },
+    "lib/forge-std/src/StdAssertions.sol": {
+      "bytes": 58826,
+      "sha256": "969d187807ab6efd54b3b5f255ff7b6f1b130797ddc54fefadc4e4dea9ee8d7b",
+      "keccak256": "866fd0d61ec02ee20af00166bbf04f8a802d654f8c50acbe14ae2ebb74bcbf00"
+    },
+    "lib/forge-std/src/StdChains.sol": {
+      "bytes": 15470,
+      "sha256": "527455709ac3e7eaf762a86d472ab5081407c46846383e3a261df96b47ca0a4b",
+      "keccak256": "5b4fcfabe595deaef2d96fba54fb923fc03f5a0ec53a172347f21d086408168b"
+    },
+    "lib/forge-std/src/StdCheats.sol": {
+      "bytes": 33497,
+      "sha256": "ff084bfd87e63ea8a7e16875744d17b0fbbe14ad0cb2d52d787841c6b5c2f7df",
+      "keccak256": "a49e94d01c8eba45bf98467efaff571c8f8be8bb4ee5858e292c9a549feda435"
+    },
+    "lib/forge-std/src/StdConstants.sol": {
+      "bytes": 1882,
+      "sha256": "17dfd996881264de1e6af6697a3dc7a56ae8ff0717e4cb4f1685bd7fb3a45147",
+      "keccak256": "dee8966717b8a40d2b0c365441a89c89120c3e193c84c2ebc99d0e60c5593878"
+    },
+    "lib/forge-std/src/StdError.sol": {
+      "bytes": 1915,
+      "sha256": "c1f7271f11a44628810ef6beb2da0c43add131ff9cfcac4d7acd633c269ccf7d",
+      "keccak256": "b4cb5388cd4160b73fe3d86716029c6b75dc725331bb9a3e0ce53ecb4a1d9adc"
+    },
+    "lib/forge-std/src/StdInvariant.sol": {
+      "bytes": 7264,
+      "sha256": "7d3a62087c7d06766e99f8e4f4e50997b0ff8730fb304986f2c4cd895a67fbbd",
+      "keccak256": "c21dc235e4bde145caa5747f9a5d401e6fa25727bf482141e7420c26efc3ea73"
+    },
+    "lib/forge-std/src/StdJson.sol": {
+      "bytes": 9643,
+      "sha256": "95c69f1c24a366a2d90e7c301ed61d165ccc42f9ccd6c468e5ede2950712c9fb",
+      "keccak256": "ce13663a643b3a1db69a03865bb0c97cd79d392074b2ee2f0bd8e2c808087a52"
+    },
+    "lib/forge-std/src/StdMath.sol": {
+      "bytes": 2928,
+      "sha256": "0fa4e264a66aa539aa11950aee295555bce491c4ee3dd18ba8a702828368c46d",
+      "keccak256": "78f0fada900e6a3383425c21affd4fc72f3d84128b4c503f4359615c8fbbf583"
+    },
+    "lib/forge-std/src/StdStorage.sol": {
+      "bytes": 17995,
+      "sha256": "c3bdc55f5079ece5f4aaa5f6e2f4dc1c744eb17bbfdce18614e5787ee6ceff09",
+      "keccak256": "1d08e4002e086bef63602b17d00369bd2e692ce927638781ae6cf56bf53d82e2"
+    },
+    "lib/forge-std/src/StdStyle.sol": {
+      "bytes": 10476,
+      "sha256": "3803f5f2ef9a9a7f07342ee3a0522a615834d13130aeeeb9c1ef0444520fbc17",
+      "keccak256": "07d838e46fca86930c9a4060dcaeb5e6a4494de77af5bfbff485f0a8ea7decdc"
+    },
+    "lib/forge-std/src/StdToml.sol": {
+      "bytes": 9643,
+      "sha256": "d3fc05f5edc6abc22084e84eda605f8de2e2a1bd4908df992b431e73f0690cdd",
+      "keccak256": "0be37e621781ad6ee0ad12127ad49df3765844562192d196dfa7662207b1c44f"
+    },
+    "lib/forge-std/src/StdUtils.sol": {
+      "bytes": 9504,
+      "sha256": "5e40cd3d1bac6bb3268a28e9375a4c385a3b92aca109191173af0be9ec6c4de9",
+      "keccak256": "d8583c467ce988619f04bed294e167e31a7e91c7d6e025d33ca0b6754149c147"
+    },
+    "lib/forge-std/src/Test.sol": {
+      "bytes": 1075,
+      "sha256": "2e69383110d088b4c413edf79bb71f9d05e4791625fb7fa53429d34440ea50dd",
+      "keccak256": "85ec743febe9bc173a5382cab22334b44daa3fb19615f4bf2bf9000525d74a81"
+    },
+    "lib/forge-std/src/Vm.sol": {
+      "bytes": 134099,
+      "sha256": "d898c65c852bd546abf5447a21b64b3567260f1b71f0c31615f3625d9afeb6a9",
+      "keccak256": "0b50ffdf244156d98d50b6b3c37cdb982edf843bba0916f09455611d9830588d"
+    },
+    "lib/forge-std/src/console.sol": {
+      "bytes": 71039,
+      "sha256": "894dc6e40fe62d887df6243112d8c775df2db60babc3024ee04a5564b90af64d",
+      "keccak256": "b501ada090cfb86d6101284ad4fcbd37513b2f07997aaf160ac51cb606400df3"
+    },
+    "lib/forge-std/src/console2.sol": {
+      "bytes": 131,
+      "sha256": "62d8ccbd118fec4f99c5e847322d6ca0d7fbe6a0a16e5a26b0590869fcd69357",
+      "keccak256": "27ce53a34b674228d19bd57c1a38f20818b5f88fccd0a69c88cdd086a0ded1d6"
+    },
+    "lib/forge-std/src/interfaces/IMulticall3.sol": {
+      "bytes": 2141,
+      "sha256": "890a5b361034daa6006b3ba2275e743cd6197c4d81e3df5732cdce731d3c0868",
+      "keccak256": "946a8ca9f2e2c69d9d70280de4b599b6396c18770d290bc0506572e66a316e42"
+    },
+    "lib/forge-std/src/safeconsole.sol": {
+      "bytes": 408927,
+      "sha256": "fd74d8ed377e1470217cd6dce7699dcbc4e79b3893f17ae2a298c0e7e4418181",
+      "keccak256": "fe5517cddd00783f6d2e1c1c17accb3f431c528ad54aef41369be603afbc784a"
+    },
+    "lib/openzeppelin-contracts-upgradeable/contracts/access/OwnableUpgradeable.sol": {
+      "bytes": 4046,
+      "sha256": "d20bb6bb32dd1fdb895914012ad08dc1e4bbd66df2e75a02c1ca97d884df70ed",
+      "keccak256": "85c3b9bac35a90dce9ed9b31532c3739cae432359d8d7ff59cb6712f21c7ed14"
+    },
+    "lib/openzeppelin-contracts-upgradeable/contracts/proxy/utils/Initializable.sol": {
+      "bytes": 144,
+      "sha256": "a8b2a4ade9afe90f8e5026906c69911489389f2a892c5e4fe3de5cb918869251",
+      "keccak256": "30d125b8417684dbfea3e8d57284b353a86b22077237b4aaf098c0b54b153e16"
+    },
+    "lib/openzeppelin-contracts-upgradeable/contracts/proxy/utils/UUPSUpgradeable.sol": {
+      "bytes": 148,
+      "sha256": "18fd32f4ee1c70a19b089839935db44400e59c4724b7e02e430defd1eb670eb5",
+      "keccak256": "4918e374e9ce84e9b196486bafbd46851d5e72ab315e31f0b1d7c443dcfea5bf"
+    },
+    "lib/openzeppelin-contracts-upgradeable/contracts/token/ERC20/ERC20Upgradeable.sol": {
+      "bytes": 12148,
+      "sha256": "96832b6e848020275ca4f4ef1ba32b7d2b541dc0daf26bca19ea8d0b1b3df68e",
+      "keccak256": "d518def45c722a6e803e1e26e625db25e01497f672ca566cca585d234ec903b0"
+    },
+    "lib/openzeppelin-contracts-upgradeable/contracts/token/ERC20/extensions/ERC4626Upgradeable.sol": {
+      "bytes": 15092,
+      "sha256": "c960ee9924756616ae35391e67b4adbc95c59bee56e60d8b9c6150301f6594a7",
+      "keccak256": "cc5ad8fce20d8efd91042b69e1d25b3ff0e5f7d44e046095ab9db6279ec49eb3"
+    },
+    "lib/openzeppelin-contracts-upgradeable/contracts/utils/ContextUpgradeable.sol": {
+      "bytes": 1215,
+      "sha256": "caf06b4c93bbc1d54eb772e76e949bd4a2520c535cc591d07e57cbafaf90b2fd",
+      "keccak256": "ad316bdc3ee64a0e29773256245045dc57b92660799ff14f668f7c0da9456a9d"
+    },
+    "lib/openzeppelin-contracts/contracts/access/AccessControl.sol": {
+      "bytes": 7018,
+      "sha256": "97abba9ae4ee97f16f17b7b688d90f6f1195b79edfba344eacc58406e088b51e",
+      "keccak256": "4686ec784d75f95beaf2bf5b5f26e5f946d4c864aaee9c3c62bdc18381f5e017"
+    },
+    "lib/openzeppelin-contracts/contracts/access/IAccessControl.sol": {
+      "bytes": 3343,
+      "sha256": "140304b7e99d517c57a13f391dfd3b550ca633a507f7b2af130f391b6cd89cc5",
+      "keccak256": "bff9f59c84e5337689161ce7641c0ef8e872d6a7536fbc1f5133f128887aba3c"
+    },
+    "lib/openzeppelin-contracts/contracts/interfaces/IERC1363.sol": {
+      "bytes": 4454,
+      "sha256": "9c3a75a925a6dac9e88b03cddc58d42fe3131b0aaaad84408521f3f7af2f991b",
+      "keccak256": "d5ea07362ab630a6a3dee4285a74cf2377044ca2e4be472755ad64d7c5d4b69d"
+    },
+    "lib/openzeppelin-contracts/contracts/interfaces/IERC165.sol": {
+      "bytes": 193,
+      "sha256": "dfb3f56fa928a7c6cae41a7ce2c86b9210fa18d33fa26389099d66a0fa790368",
+      "keccak256": "0afcb7e740d1537b252cb2676f600465ce6938398569f09ba1b9ca240dde2dfc"
+    },
+    "lib/openzeppelin-contracts/contracts/interfaces/IERC1967.sol": {
+      "bytes": 637,
+      "sha256": "c4e901318ab6d4963582c62c62ce988a34c68dbae71846b67decacde79e9a317",
+      "keccak256": "bf2aefe54b76d7f7bcd4f6da1080b7b1662611937d870b880db584d09cea56b5"
+    },
+    "lib/openzeppelin-contracts/contracts/interfaces/IERC20.sol": {
+      "bytes": 182,
+      "sha256": "0158e2d3e0e28bedd99eec13dcf1a8aa3a70a5b7e4bb2ad709609c95fcc740d1",
+      "keccak256": "1a6221315ce0307746c2c4827c125d821ee796c74a676787762f4778671d4f44"
+    },
+    "lib/openzeppelin-contracts/contracts/interfaces/IERC20Metadata.sol": {
+      "bytes": 216,
+      "sha256": "0ef8d844d8e066abd5c0d8cc1c550c89f2628a4ea9c9bb16c7593d4207800ca8",
+      "keccak256": "d735962e3d6660884153ba8a972b5f100dde4c482f2ff1c525ba7fdefb154cbd"
+    },
+    "lib/openzeppelin-contracts/contracts/interfaces/IERC4626.sol": {
+      "bytes": 12210,
+      "sha256": "a43d346b74ce2cfa871ce3386aaaf6aec719e205e7c8148efc1c95612fc7b8eb",
+      "keccak256": "ece5cbf726293ae6be1fbfade2936f052e1b399ed395ba1e221540ab82b62628"
+    },
+    "lib/openzeppelin-contracts/contracts/interfaces/IERC5267.sol": {
+      "bytes": 740,
+      "sha256": "f89772d2d4fafcbef8b73bb10ee9a3373edec2eedb2f1b302320915b351dc3d1",
+      "keccak256": "fb223a85dd0b2175cfbbaa325a744e2cd74ecd17c3df2b77b0722f991d2725ee"
+    },
+    "lib/openzeppelin-contracts/contracts/interfaces/draft-IERC1822.sol": {
+      "bytes": 882,
+      "sha256": "73653312bc2eda0ec231553a5295242eaef2d4f46a023532d45fe76cbd0f565f",
+      "keccak256": "82f757819bf2429a0d4db141b99a4bbe5039e4ef86dfb94e2e6d40577ed5b28b"
+    },
+    "lib/openzeppelin-contracts/contracts/interfaces/draft-IERC6093.sol": {
+      "bytes": 6540,
+      "sha256": "fa7068f56bc180571a6095be6eaef06d51dbe81e30cb128397d993c9599ecc30",
+      "keccak256": "1b88b3fb3d85ba5496d7d5f396f83ee1fddcdd6762059ff65992655b67920998"
+    },
+    "lib/openzeppelin-contracts/contracts/proxy/Clones.sol": {
+      "bytes": 14522,
+      "sha256": "06c768a2b794ea59dd6d6c1bfe33cf5098a4a8921aec14cf066576a2bffafce6",
+      "keccak256": "5a1847c0c6b92d60711f04cba9eaff572ae1f657cff1b8ca4ba065bcdbd68d8b"
+    },
+    "lib/openzeppelin-contracts/contracts/proxy/ERC1967/ERC1967Proxy.sol": {
+      "bytes": 2636,
+      "sha256": "41a3040398d53999dea3251ff8906e11ec1a699362a1d8f4a55bfc7709cc00f3",
+      "keccak256": "0ba33f46520b83144086db1c93072c12228edc7cc70a9edd09b530f5a40ce440"
+    },
+    "lib/openzeppelin-contracts/contracts/proxy/ERC1967/ERC1967Utils.sol": {
+      "bytes": 6260,
+      "sha256": "a89ba2032ab25959c6fde1e508ebf8f966ff632703d3ef79684f578a8fa8033f",
+      "keccak256": "3d8b816f00b4cabe9a9fb7e84908ef785d6e5b0ef988bcd3c52fe811b4559686"
+    },
+    "lib/openzeppelin-contracts/contracts/proxy/Proxy.sol": {
+      "bytes": 2697,
+      "sha256": "fa8aae37b2939371fcbce48b814c0d5c7e57e3e267f348459f29941937746c98",
+      "keccak256": "80935e4fae2c414f4e7789e13a820d06901182a5733ab006f8d68b5b09db993f"
+    },
+    "lib/openzeppelin-contracts/contracts/proxy/beacon/IBeacon.sol": {
+      "bytes": 473,
+      "sha256": "c1c9726bbb0ec4c540c7c98059dcded69a8586b46c168036672381033ee76239",
+      "keccak256": "20462ddb2665e9521372c76b001d0ce196e59dbbd989de9af5576cad0bd5628b"
+    },
+    "lib/openzeppelin-contracts/contracts/proxy/utils/Initializable.sol": {
+      "bytes": 9279,
+      "sha256": "f527a063813c2bf60c153fb08e38539578935402894fcc36fac42324ca325d3b",
+      "keccak256": "db4d24ee2c087c391d587cd17adfe5b3f9d93b3110b1388c2ab6c7c0ad1dcd05"
+    },
+    "lib/openzeppelin-contracts/contracts/proxy/utils/UUPSUpgradeable.sol": {
+      "bytes": 6323,
+      "sha256": "b5af3bfd79a32c6da2d09b0be38d9b63dcd0d159a1a4a0198431fd00acc1fd52",
+      "keccak256": "1a26353563a2c63b4120ea0b94727253eeff84fe2241d42c1452308b9080e66a"
+    },
+    "lib/openzeppelin-contracts/contracts/token/ERC20/ERC20.sol": {
+      "bytes": 10800,
+      "sha256": "50f34ae16a067a41c2c1091445d11d63788e54c717677cb6d6b0e4cdea2ad21d",
+      "keccak256": "669464167428061ee0f8618b73b3ee90aff8405683e7ddde8cd77dadaa1afe29"
+    },
+    "lib/openzeppelin-contracts/contracts/token/ERC20/IERC20.sol": {
+      "bytes": 2781,
+      "sha256": "01b6f5c4fa45fd38822b286ecef6daf983d27306dd6362496fa71b3e4600b72c",
+      "keccak256": "74ed01eb66b923d0d0cfe3be84604ac04b76482a55f9dd655e1ef4d367f95bc2"
+    },
+    "lib/openzeppelin-contracts/contracts/token/ERC20/extensions/ERC20Permit.sol": {
+      "bytes": 2721,
+      "sha256": "53584e84cd4851447b3149219f8c1b41397f7c753f85da07eda7f17ac6846e47",
+      "keccak256": "73d9dc25e0edb50767d29665bea0092e29b68776feb39c3f48781e4bab7cdda5"
+    },
+    "lib/openzeppelin-contracts/contracts/token/ERC20/extensions/ERC4626.sol": {
+      "bytes": 13125,
+      "sha256": "e4753424e90eaba391e8ba78bc86c32cf2a38497a2211061f017ae5e93abc08a",
+      "keccak256": "b2d05823bf9924c6c3633c90d9bb7571fea406ddabf495dccdf0b46fa694aba3"
+    },
+    "lib/openzeppelin-contracts/contracts/token/ERC20/extensions/IERC20Metadata.sol": {
+      "bytes": 684,
+      "sha256": "0b7132f17d14d1d84b41b0bb429be62dafdff00fd3470f68724d8018eb07f57a",
+      "keccak256": "d6fa4088198f04eef10c5bce8a2f4d60554b7ec4b987f684393c01bf79b94d9f"
+    },
+    "lib/openzeppelin-contracts/contracts/token/ERC20/extensions/IERC20Permit.sol": {
+      "bytes": 3808,
+      "sha256": "c302edfbf7f396e1130be81278c5c994543868f0f5bf0c0fb3f557e166d8d3f2",
+      "keccak256": "53befc41288eaa87edcd3a7be7e8475a32e44c6a29f9bf52fae789781301d9ff"
+    },
+    "lib/openzeppelin-contracts/contracts/token/ERC20/utils/SafeERC20.sol": {
+      "bytes": 13963,
+      "sha256": "2a29d6f5e9789cd48c1630fa7fa9b870316bf88e53f0a5af7882fe09610ca1eb",
+      "keccak256": "377051c0c17a28038c32f58d76a42817eb3b24f2b4c6a2e788a9544e856d738d"
+    },
+    "lib/openzeppelin-contracts/contracts/utils/Address.sol": {
+      "bytes": 6803,
+      "sha256": "73e54e15285455f0e01e136c3663732641537614723ae5dbd820eb3cb036b1fd",
+      "keccak256": "0fa9e0d3a859900b5a46f70a03c73adf259603d5e05027a37fe0b45529d85346"
+    },
+    "lib/openzeppelin-contracts/contracts/utils/Bytes.sol": {
+      "bytes": 14701,
+      "sha256": "12333e27166b8e48d2ff740edad32da64255de82db37305a17936486f6ac5a4f",
+      "keccak256": "22538095debfab5015da181dbd554af7f4400c4e49d3c32eb827273ac4b533a4"
+    },
+    "lib/openzeppelin-contracts/contracts/utils/Context.sol": {
+      "bytes": 963,
+      "sha256": "847fda5460fee70f56f4200f59b82ae622bb03c79c77e67af010e31b7e2cc5b6",
+      "keccak256": "493033a8d1b176a037b2cc6a04dad01a5c157722049bbecf632ca876224dd4b2"
+    },
+    "lib/openzeppelin-contracts/contracts/utils/Create2.sol": {
+      "bytes": 4372,
+      "sha256": "9623aa59745a23a72f313adc5adbf583968bf366a7cbf3fc43c1148d7d2c3c86",
+      "keccak256": "e06ddfff69f3ba154d92102d9a85db2780e045303a587360cf12195216e851ca"
+    },
+    "lib/openzeppelin-contracts/contracts/utils/Errors.sol": {
+      "bytes": 896,
+      "sha256": "0704b9d6c032cca8512a3bc3f30f49f86f1f03102d2896a3d23e794b82efea66",
+      "keccak256": "6afa713bfd42cf0f7656efa91201007ac465e42049d7de1d50753a373648c123"
+    },
+    "lib/openzeppelin-contracts/contracts/utils/LowLevelCall.sol": {
+      "bytes": 5547,
+      "sha256": "e128cbe9c6c406d5a42c26e4079c0a95b369ce552f2d0c3dfd2fcb836c5708f2",
+      "keccak256": "6ba3db1346fc75a832aa6cd075e12f6f1fa172fa2122a020f324c319fe5be75e"
+    },
+    "lib/openzeppelin-contracts/contracts/utils/Memory.sol": {
+      "bytes": 6094,
+      "sha256": "7163c8f867f59e7af3702695b3a4e54eb7564850ff4c80ac90065e406fe7fe83",
+      "keccak256": "2e7bad5e7af061641d83d7d1c76a5c257e3a72839a215f0ed9983aa5900b5650"
+    },
+    "lib/openzeppelin-contracts/contracts/utils/Nonces.sol": {
+      "bytes": 1490,
+      "sha256": "9b4cbb85d1f5053c744e83302538eb643a713ffd14bc37665b224f1c66529339",
+      "keccak256": "0082767004fca261c332e9ad100868327a863a88ef724e844857128845ab350f"
+    },
+    "lib/openzeppelin-contracts/contracts/utils/Panic.sol": {
+      "bytes": 1973,
+      "sha256": "270fc8401c1a13fae6a7a4a2dd6e381b95d658896701e51f0d3e2688acab3dec",
+      "keccak256": "f7fe324703a64fc51702311dc51562d5cb1497734f074e4f483bfb6717572d7a"
+    },
+    "lib/openzeppelin-contracts/contracts/utils/ReentrancyGuard.sol": {
+      "bytes": 4766,
+      "sha256": "94e409e8f6e3184236651a6cc2b1a6a3ea0f0a25eb85b71e524ad5791bb2fbc8",
+      "keccak256": "a516cbf1c7d15d3517c2d668601ce016c54395bf5171918a14e2686977465f53"
+    },
+    "lib/openzeppelin-contracts/contracts/utils/ReentrancyGuardTransient.sol": {
+      "bytes": 2848,
+      "sha256": "cff7c20aed945d939b764d876adbd42e1b7725d62d5b1f2bd303db237567b575",
+      "keccak256": "8b95459390767d84c984d18faee298ce913e69cf0be8d2fe7785e2ad487ffed8"
+    },
+    "lib/openzeppelin-contracts/contracts/utils/ShortStrings.sol": {
+      "bytes": 4310,
+      "sha256": "1cfa08d3c551e9ec0b9cd249b09987f04e7e90f352e1a5e3b0d6a3bc426b3de7",
+      "keccak256": "0768b3bdb701fe4994b3be932ca8635551dfebe04c645f77500322741bebf57c"
+    },
+    "lib/openzeppelin-contracts/contracts/utils/StorageSlot.sol": {
+      "bytes": 4182,
+      "sha256": "75704538dcb223239280c6726d9a31cf769a7816718517c997fc7d63bdb70778",
+      "keccak256": "cf74f855663ce2ae00ed8352666b7935f6cddea2932fdf2c3ecd30a9b1cd0e97"
+    },
+    "lib/openzeppelin-contracts/contracts/utils/Strings.sol": {
+      "bytes": 21538,
+      "sha256": "e318709bbe73a7831d64c1351e8bdc43780b245f25191234e361e6ab9b98c67b",
+      "keccak256": "1fdc2de9585ab0f1c417f02a873a2b6343cd64bb7ffec6b00ffa11a4a158d9e8"
+    },
+    "lib/openzeppelin-contracts/contracts/utils/TransientSlot.sol": {
+      "bytes": 5075,
+      "sha256": "ea92f361d697ba8b1fbd322b4d84b989998862c21fbebfa4b45289dc94a9eea2",
+      "keccak256": "ac673fa1e374d9e6107504af363333e3e5f6344d2e83faf57d9bfd41d77cc946"
+    },
+    "lib/openzeppelin-contracts/contracts/utils/cryptography/ECDSA.sol": {
+      "bytes": 12152,
+      "sha256": "ba7c2d314fcd61c9783e0b3f0c664d004b76b408fda6a84edc8267d17c5012d6",
+      "keccak256": "beb5cad8aaabe0d35d2ec1a8414d91e81e5a8ca679add4cf57e2f33476861f40"
+    },
+    "lib/openzeppelin-contracts/contracts/utils/cryptography/EIP712.sol": {
+      "bytes": 6695,
+      "sha256": "2845caaaf70757b6cce612ae4ffbec2c382cb3d1cb9765c98fa649c0f5f1c794",
+      "keccak256": "8440117ea216b97a7bad690a67449fd372c840d073c8375822667e14702782b4"
+    },
+    "lib/openzeppelin-contracts/contracts/utils/cryptography/MessageHashUtils.sol": {
+      "bytes": 8631,
+      "sha256": "538a0d7c4f0ec5a8562f58561890f7b49d14580674ecf58bc5f505b45c73df65",
+      "keccak256": "6d8579873b9650426bfbd2a754092d1725049ca05e4e3c8c2c82dd9f3453129d"
+    },
+    "lib/openzeppelin-contracts/contracts/utils/introspection/ERC165.sol": {
+      "bytes": 879,
+      "sha256": "61a2b12c96857aaa35f48aeda67a4281637a42494c0b3795be0ae976aa7b3793",
+      "keccak256": "2d9dc2fe26180f74c11c13663647d38e259e45f95eb88f57b61d2160b0109d3e"
+    },
+    "lib/openzeppelin-contracts/contracts/utils/introspection/IERC165.sol": {
+      "bytes": 871,
+      "sha256": "9055c2994b37dea1a41b7b7926dcb510f05dbe2540b0aafc5fbee9558fffd0ca",
+      "keccak256": "8891738ffe910f0cf2da09566928589bf5d63f4524dd734fd9cedbac3274dd5c"
+    },
+    "lib/openzeppelin-contracts/contracts/utils/math/Math.sol": {
+      "bytes": 32664,
+      "sha256": "bdfdbe133991c0c78042957ff5cd97167926fcaf6d15664f3835a076cb066457",
+      "keccak256": "59973a93b1f983f94e10529f46ca46544a9fec2b5f56fb1390bbe9e0dc79f857"
+    },
+    "lib/openzeppelin-contracts/contracts/utils/math/SafeCast.sol": {
+      "bytes": 34940,
+      "sha256": "5779bc848bde39f1ad7bc02b4f708a0040888e0083b1a33f119cd94639350134",
+      "keccak256": "c8cae21c9ae4a46e5162ff9bf5b351d6fa6a6eba72d515f3bc1bdfeda7fdf083"
+    },
+    "lib/openzeppelin-contracts/contracts/utils/math/SignedMath.sol": {
+      "bytes": 2613,
+      "sha256": "1ed50b1056af886752f0fb48a0165d381e69bb4a4b18b893b066dc144a7e08d7",
+      "keccak256": "b1970fac7b64e6c09611e6691791e848d5e3fe410fa5899e7df2e0afd77a99e3"
+    },
+    "test/CS3Fixture.sol": {
+      "bytes": 15049,
+      "sha256": "1d2ba5a29f8dfdedd7c0fc627ffecc9e7278ff991560535c657108dc02e21b63",
+      "keccak256": "d867ee08f4176e08ee6c512719b867f7ab5407e86b8ab7b08361b7d4d35ca709"
+    },
+    "test/CS3MockTransmuterIdentity.t.sol": {
+      "bytes": 3612,
+      "sha256": "0f92477f6de8f1bc201f547002b06a7d7686e1dd323d5e5899ec4105fc911522",
+      "keccak256": "18182d5998f18f604e03ca1daef57225de4c3f49ac4d2094bdbac9f22893d6e2"
+    },
+    "test/CuratorCarryLedger.t.sol": {
+      "bytes": 46662,
+      "sha256": "5f07079b12d6a5a9e9805bdc03d07fcea8630ad2bd7cf2aac52f42156c37b1d7",
+      "keccak256": "d6f5ffdaf606225db4de6cdf82389804272fe4832767c0d9c7b74c3a6c759aae"
+    },
+    "test/DeploymentVault/MockExternalVenue.sol": {
+      "bytes": 5534,
+      "sha256": "0e099812b3b9f912b042a113d66f3910d8a9f80f3d6a42728894f1ddb01fcdf8",
+      "keccak256": "1266df041141af86e0a1bd12d9f903d3ad01469ab9732da1c6d8a422d4f39eea"
+    },
+    "test/Stream4/Stream4Fixture.t.sol": {
+      "bytes": 17267,
+      "sha256": "96a595ed6cf03c5f8db84270e298d80f39b16d8012a13ca15e888a733d7a3d68",
+      "keccak256": "2e1d8659fd80034a730fb5876ec3448b4243eab6c19a9b8be44b6a3e25903062"
+    },
+    "test/mocks/MockDeploymentVaultProvenance.sol": {
+      "bytes": 3110,
+      "sha256": "6694e203558c28539c20f2c5dd45b1cda315b5d8aa069195fd069df10e84eb2e",
+      "keccak256": "bd5ab40877a0e5adc09b2e2b1ae25e3da3764bbfc6434564bf34f2ddf65fa2a4"
+    },
+    "test/Cdp.t.sol": {
+      "bytes": 108821,
+      "sha256": "56006f34a14ae618bb2a89801214a1521f36ef1621bb40baef207e65b876c79e",
+      "keccak256": "a76cf73d749a5991eb1f3b54329f3f23b33999dd1bf28cc3c63cc8feb237dd21"
+    },
+    "test/CarrySpine.t.sol": {
+      "bytes": 16961,
+      "sha256": "d8edba084faecd40caaa49a4076d9256ea52e7cef335c6ed270f88ac0decab44",
+      "keccak256": "99d2df24af7e5dcad9a0af2bc919d06435efa38ec846abaabcbec700049665f2"
+    },
+    "contracts/interfaces/IStakedUsdeMinimal.sol": {
+      "bytes": 1386,
+      "sha256": "26a9b23f289c07b5b6ce9e5656d334145c181a4268c0a0e92d7283b59d4e4d4e",
+      "keccak256": "114a070a7ce0941fafc5c8b07e1e8ca9f4a97427cf04298dba3702fd445b5a77"
+    },
+    "contracts/lens/VaultLens.sol": {
+      "bytes": 11980,
+      "sha256": "3714b1c0cc72792bd65120b001daa37d5b2ba3722d93ffdc114177e50022f700",
+      "keccak256": "0f31fd82d32e1bdfb08ee40cf7f276c60f7fb6a9cc0bfd2085727955565d5a5c"
+    },
+    "test/CS3Containment.t.sol": {
+      "bytes": 35393,
+      "sha256": "059718bb950aefce6d7d85f8633ce6421cd090b05d26193a6109ae496e524a58",
+      "keccak256": "1f2e950f36ff005fe2f10e25e1d6db19b07154905704334e54c054c580ee04fe"
+    },
+    "test/CuratorVault.t.sol": {
+      "bytes": 113869,
+      "sha256": "c8b2e69dfbc8f15a45e899cbd862e829ce1924a9525c68ec1d1da432bc6752dd",
+      "keccak256": "74b783f80bc6c41ccb255d8984071d8a3d23678c6f1b1d6e14c1057186cd1f77"
+    },
+    "test/CS3CoverageGas.t.sol": {
+      "bytes": 19366,
+      "sha256": "0ca4df5a483c8ee7496ada0b5aa8749bff5fd58b42e28873f7c5041db8dc9448",
+      "keccak256": "4e0a3fdf7fc20c6b32cb9529ca16211fe29e6c1733ed983f8377f93cd34ac66c"
+    },
+    "contracts/periphery/CdpRouter.sol": {
+      "bytes": 23014,
+      "sha256": "da24243a525043bd9eb48231f8955453fbc81d0d03f94ee453ec12756f382e96",
+      "keccak256": "199de34dc00cfe1b6022ece4a7cf2ce81a069480b81c9806c3707dd251b8bdd2"
+    },
+    "test/CdpRouter.t.sol": {
+      "bytes": 30491,
+      "sha256": "a90ecca5b9a8087f6a68ef6a6c6f33dc9308082042378c77ab1a01eca6c94e17",
+      "keccak256": "88bbae66cb503615cc467c1dced9a9c89e5e6b1ef17abdd812b0513154ca33e7"
+    },
+    "contracts/Auction.sol": {
+      "bytes": 71718,
+      "sha256": "ea5ba8172da4d2952f9a417d206a037b214934556929e0b8fe36b319bbfc21ba",
+      "keccak256": "0b46f162bec631125d4c320a0eedeac6040b7cbd417828e722594ccd80d8c2ed"
+    },
+    "contracts/CapController.sol": {
+      "bytes": 12099,
+      "sha256": "68be4520d8d0f9bac1a97f19a305f491ca68257cf349cbee12fbaf8ec21e6c4e",
+      "keccak256": "5fe2608dabc362cbbe79975ecbccb8ea941fc1415e7ca56fa58a4d731a756e99"
+    },
+    "contracts/FounderRevenue.sol": {
+      "bytes": 4090,
+      "sha256": "d34bbd883d832cdd482a069091fc94865e4007dd5ab75fdd6f318d94fc29c19a",
+      "keccak256": "0ca172a7c58786bf4b49f66923b493c762f395487c6dee26dbe834d555914c28"
+    },
+    "contracts/LiquidationEngine.sol": {
+      "bytes": 129814,
+      "sha256": "af2ea010bb54fa903749acecb38166fa6e86b2f3c00625d8e2d542371b8fc05b",
+      "keccak256": "b3959c04b05ba885f33ecd2e71669196536009b750f99e2e0997034773b22bc9"
+    },
+    "contracts/LtvDisco.sol": {
+      "bytes": 156039,
+      "sha256": "6817a95e797f3fb61707314ba9ddcdd69c33b1c1bcea9f69cb3190aaaa67de69",
+      "keccak256": "eb7ac0d852f3671990e260a1080b007bfb8d54d36c4da3d98bb7494e5c0c511e"
+    },
+    "contracts/RevenueDistributor.sol": {
+      "bytes": 76072,
+      "sha256": "0462f2387be58e0975a33ecfb972af644945c9acec908c0aa3aa17ea06c882c0",
+      "keccak256": "5d85e9180af6c45b9f0453e38cabe51745909a2b11a12fe4a0bd06b053721a9a"
+    },
+    "contracts/interfaces/IPhaseO.sol": {
+      "bytes": 2065,
+      "sha256": "ad58b4e2d0a851230f3bb2ab46c8abd16404d991f55d80b4b0af01373d25b3da",
+      "keccak256": "c8a07bb4bd408eef82a43ab73f15c407f9532ad8bdafd895d23036a5aec9cf51"
+    },
+    "contracts/invariants/AuctionInvariants.sol": {
+      "bytes": 6163,
+      "sha256": "acb0c64bdf2254f8ca34179c48e9a78a87733902871e7b3df0e94b2082c5479a",
+      "keccak256": "6da0dbb726fe10940f4fabd9ad86a4f69adedecbe03f2b0b928990416f60ffe7"
+    },
+    "contracts/invariants/RevenueDistributorInvariants.sol": {
+      "bytes": 6000,
+      "sha256": "34bfb3d51edf227d0934f9ba869050c2d33c6686d7a703f27b68e549c241900b",
+      "keccak256": "9e08c9fc30acbf71fa84d994f0679fdeec2df7c75ee9def7a37774bc3f55eab0"
+    },
+    "test/RealWiringFixture.sol": {
+      "bytes": 21302,
+      "sha256": "1b549d373feabbec6a0eee9fc8da8010df06f015babd6e2ec06a2610349072d8",
+      "keccak256": "e0e9b10ab38f479c57410ba61d2e6fc6ec549bc815ca2e9a272333e6ccf888fd"
+    },
+    "test/regression/ContainmentChainRecall.t.sol": {
+      "bytes": 47594,
+      "sha256": "49d1874a54df4d9a1f1f35d2e9135175f3ee8784ae524af3ce733d828eb97673",
+      "keccak256": "f9afb7ef4a329eddf472635f9ccc34dde818010cab3653e72d0725c92ad95810"
+    },
+    "test/CarryFullCloseMaturityEquivalence.t.sol": {
+      "bytes": 13485,
+      "sha256": "af4ce7b1c20c821e4e91ec1b26432a7a4224dd1d86f106ff11e6695b0ba5a205",
+      "keccak256": "77387b4100d327cdca51543309c973459db13bde0e1ece5d4b5e09db2fa1e2c1"
+    },
+    "contracts/SacrificeLedger.sol": {
+      "bytes": 33956,
+      "sha256": "4c0499d3bf8cbef4f14ea95e9c7e583ca1141dc7848de2e2d3ea14ff5c52d560",
+      "keccak256": "516fe98c74b0719e76629634dee042d887ef09d9c22e84041c8242f32b6a8ced"
+    },
+    "contracts/interfaces/ICuratorYieldLiabilityLedger.sol": {
+      "bytes": 3958,
+      "sha256": "15ff95563fdd98a919929dfe4399253d27a01f63290ba516172c827a2d7b3251",
+      "keccak256": "933f310a87ad8aa96a7c53a7ceaa8a969557f60bc146598f0c43168ad737981f"
+    },
+    "contracts/interfaces/ILenderYieldAllocationLedger.sol": {
+      "bytes": 6090,
+      "sha256": "67cf49ce887e329061a0c8c8c59dec3be44a6ef2fdba7b97a175e685cb8ca80f",
+      "keccak256": "ea495386d974850c5c163b1dcf1ca68d42c038d16e6be721b6ac5ea882af66aa"
+    },
+    "contracts/interfaces/IPairedRevenueCreditLedger.sol": {
+      "bytes": 1775,
+      "sha256": "c51b7a7ea9d93fd5adc48b1578502f62c5998d2900201717e0619d9d876f368a",
+      "keccak256": "70690225dafde04c7bb7545f43334025a3dd03ee819fff21a08fc5f33b9a96d8"
+    },
+    "contracts/vaults/CuratorYieldLiabilityLedger.sol": {
+      "bytes": 12126,
+      "sha256": "880eb9a71b509f6aa1d24ab9a9402085200506dd5b795f801625dee2a0f7c259",
+      "keccak256": "d337c1c22c492ec53d18944b9be22b288851937a5afdb2fd0719366b020a1e3e"
+    },
+    "contracts/vaults/LenderYieldAllocationLedger.sol": {
+      "bytes": 28095,
+      "sha256": "f43f6b8f24a66e0db776be86862ea10e44dd045c1a1ec669e8df4f4432b5258d",
+      "keccak256": "36e8ffcdde07eae79d4ad2c8c8065be46d5e0eb8a356dd9848ba5b6a2e3c0e44"
+    },
+    "contracts/vaults/PairedRevenueCreditLedger.sol": {
+      "bytes": 7944,
+      "sha256": "97ab1f4d063d9ec225a675f08ae1dc3067187cfae386bb0dda3fe7c7add8c463",
+      "keccak256": "886de340a3f1c6273268cf29d8cdbcc9be8371561b10723245b877129259a14c"
+    },
+    "contracts/vaults/PendingUserYieldLedger.sol": {
+      "bytes": 15520,
+      "sha256": "4c3133ada4b679816235bea4a5413fb7f8bd939c3384749cf30aae9cbda705f1",
+      "keccak256": "1733b905d603a5d18eae7b50abbf60b58e18bc86db4fb8a2a3db35237e9c12cc"
+    },
+    "test/CarryStage5CompositionInvariant.t.sol": {
+      "bytes": 44518,
+      "sha256": "503c8149a183be2a0cb90f9298dfd9114b95909c7a77cd3e9901e5b6b58c2b8a",
+      "keccak256": "b5b3c1f5c83b3afd162109701c66c0d2948b239b03979196bf3122736146b178"
+    },
+    "test/CarryE1RealCdpExitGap.t.sol": {
+      "bytes": 28513,
+      "sha256": "fc770c43e5b1818eb71febc1e7843654197c2edbd82720d09c779cac6a93e30a",
+      "keccak256": "775198117d653352a745c4a43969f3e6d6e5ac6cb33211c55d2ceca876b8ded7"
+    },
+    "test/regression/R15ObservedExposure.t.sol": {
+      "bytes": 17256,
+      "sha256": "4491d6d1659de9e2c187db3fefe191d50fd596a96cc1377d9a9e22af767748ce",
+      "keccak256": "6874e1bd95874ddf3d0e339fa1017cfb441fe8c060f3b0104d0710a032d83384"
+    },
+    "contracts/RedemptionEngine.sol": {
+      "bytes": 21272,
+      "sha256": "e06c85ab24ad948ae20cd25058f33c8dbec13f3061fb29e3806722f93c10d367",
+      "keccak256": "1ad1ba6e156f70cc8a51671f09ab5085a5bc03c453af9760242fd707a5d3e58a"
+    },
+    "test/RedemptionEngineIntegration.t.sol": {
+      "bytes": 39741,
+      "sha256": "58dba2ad3cf7d749b67219d30de260fb72a5dbd923c2a5f74571a00983773cc9",
+      "keccak256": "6172a12145f471beaa85c9f7f1c238d80b2024e495f0f54bbe75a7a029cb2f23"
+    },
+    "test/regression/R15TrackedAum.t.sol": {
+      "bytes": 9313,
+      "sha256": "d9a06b11c71379fad9a8f6602b99af71e03780ae4ce61e0fff9550583c2fc6e6",
+      "keccak256": "9fddc83b000362b98d9effb64e3d346aa77e9d0fab9beaef3e6445a7ea1cb81a"
+    },
+    "test/regression/R22AllocatorCostBasis.t.sol": {
+      "bytes": 17934,
+      "sha256": "5766f55ba83d3f533a5edf7c92d93e9659b7622949c10ca91843ea46ee96ec8f",
+      "keccak256": "7aaad418388897a1b0ae99b7ea520d53d3769854b801401d0e43c9af09bd68c8"
+    }
+  },
+  "summary": {
+    "selected_artifacts": 15,
+    "strict_metadata_passes": 12,
+    "residual_artifacts": {
+      "CS3CoverageGasTest": [
+        {
+          "path": "$.output.devdoc.stateVariables",
+          "typed_present": false,
+          "raw_present": true,
+          "raw": {
+            "VENUE_VIEW_GAS_LIMIT": {
+              "details": "`Cdp.VENUE_VIEW_GAS_LIMIT` (Cdp.sol:209) \u2014 the budget under test."
+            },
+            "coolSet": {
+              "details": "Accounts to re-cool before every headline measurement."
+            }
+          },
+          "kind": "typed omission"
+        }
+      ],
+      "ContainmentChainRecallTest": [
+        {
+          "path": "$.output.devdoc.stateVariables",
+          "typed_present": false,
+          "raw_present": true,
+          "raw": {
+            "DIRECT_DV_STAKE": {
+              "details": "A direct-to-DeploymentVault position remains possible outside the      carry path. It cannot self-register for coverage once allocator      auto-binding is wired."
+            }
+          },
+          "kind": "typed omission"
+        }
+      ],
+      "R15TrackedAumTest": [
+        {
+          "path": "$.output.devdoc.stateVariables",
+          "typed_present": false,
+          "raw_present": true,
+          "raw": {
+            "VAULT_ALLOCATOR": {
+              "details": "The vault's OWN MetaMorpho-style reallocation role (`setIsAllocator`      / `setSupplyQueue`). Renamed from `ALLOCATOR` to keep it visibly      distinct from the `CuratorAllocator` protocol organ above \u2014 the two      are unrelated, and conflating them is exactly the confusion the      organ's NatSpec warns about."
+            }
+          },
+          "kind": "typed omission"
+        }
+      ]
+    },
+    "source_mismatch_count": 0,
+    "settings_mismatch_artifacts": [],
+    "CBOR_error_artifacts": []
+  },
+  "limits": "No independent recompilation or installed/executed-runtime equality. Source hashes/settings/raw metadata CID and saved template identities checked; unexpected typed fields remain unapproved."
+}

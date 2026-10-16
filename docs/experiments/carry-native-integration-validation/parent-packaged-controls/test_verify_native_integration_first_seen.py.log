@@ -1,0 +1,9 @@
+test_changed_config_rejected_between_check_and_load (__main__.FirstSeenIdentityTests.test_changed_config_rejected_between_check_and_load) ... ok
+test_changed_log_rejected_between_check_and_stream (__main__.FirstSeenIdentityTests.test_changed_log_rejected_between_check_and_stream) ... ok
+test_unchanged_log_repeat_streams_without_identity_replacement (__main__.FirstSeenIdentityTests.test_unchanged_log_repeat_streams_without_identity_replacement) ... ok
+test_unchanged_repeat_preserves_first_identity (__main__.FirstSeenIdentityTests.test_unchanged_repeat_preserves_first_identity) ... ok
+
+----------------------------------------------------------------------
+Ran 4 tests in 0.010s
+
+OK

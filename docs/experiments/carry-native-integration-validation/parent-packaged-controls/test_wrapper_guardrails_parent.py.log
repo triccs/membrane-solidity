@@ -1,0 +1,18 @@
+test_actual_main_refusal_receipt_preseal_nonzero_postseal_ignored (__main__.WrapperGuardrailTests.test_actual_main_refusal_receipt_preseal_nonzero_postseal_ignored) ... ok
+test_bounded_streaming_counts_utf8_and_summaries (__main__.WrapperGuardrailTests.test_bounded_streaming_counts_utf8_and_summaries) ... ok
+test_cancellation_between_popen_return_and_handle_assignment (__main__.WrapperGuardrailTests.test_cancellation_between_popen_return_and_handle_assignment) ... ok
+test_disk_exact_boundary (__main__.WrapperGuardrailTests.test_disk_exact_boundary) ... ok
+test_line_total_and_summary_limits_are_exact_and_partial (__main__.WrapperGuardrailTests.test_line_total_and_summary_limits_are_exact_and_partial) ... ok
+test_memory_prelaunch_and_live_boundaries (__main__.WrapperGuardrailTests.test_memory_prelaunch_and_live_boundaries) ... ok
+test_missing_malformed_probes_refuse (__main__.WrapperGuardrailTests.test_missing_malformed_probes_refuse) ... ok
+test_owned_rss_boundary_and_competing_processes (__main__.WrapperGuardrailTests.test_owned_rss_boundary_and_competing_processes) ... ok
+test_owned_sleeping_group_term_and_hup_cleanup (__main__.WrapperGuardrailTests.test_owned_sleeping_group_term_and_hup_cleanup) ... ok
+test_pending_cancellation_before_popen_never_spawns (__main__.WrapperGuardrailTests.test_pending_cancellation_before_popen_never_spawns) ... ok
+test_real_parent_term_hup_are_record_only_until_check (__main__.WrapperGuardrailTests.test_real_parent_term_hup_are_record_only_until_check) ... ok
+test_seal_freezes_first_signal_and_ignores_late_handlers (__main__.WrapperGuardrailTests.test_seal_freezes_first_signal_and_ignores_late_handlers) ... ok
+test_term_ignoring_child_repeated_cancellation_still_kills_owned_group (__main__.WrapperGuardrailTests.test_term_ignoring_child_repeated_cancellation_still_kills_owned_group) ... ok
+
+----------------------------------------------------------------------
+Ran 13 tests in 0.508s
+
+OK

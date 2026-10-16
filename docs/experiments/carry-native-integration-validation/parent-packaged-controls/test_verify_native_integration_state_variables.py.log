@@ -1,0 +1,12 @@
+test_exact_three_maps_reconcile_without_mutating_input_or_raw (__main__.StateVariableSchemaControls.test_exact_three_maps_reconcile_without_mutating_input_or_raw) ... ok
+test_malformed_typed_devdoc_rejected (__main__.StateVariableSchemaControls.test_malformed_typed_devdoc_rejected) ... ok
+test_raw_map_mutation_rejected_for_each_target (__main__.StateVariableSchemaControls.test_raw_map_mutation_rejected_for_each_target) ... ok
+test_typed_present_equal_or_conflicting_is_not_repaired (__main__.StateVariableSchemaControls.test_typed_present_equal_or_conflicting_is_not_repaired) ... ok
+test_unrelated_difference_still_fails_strict_metadata (__main__.StateVariableSchemaControls.test_unrelated_difference_still_fails_strict_metadata) ... ok
+test_unrelated_target_omission_is_not_repaired (__main__.StateVariableSchemaControls.test_unrelated_target_omission_is_not_repaired) ... ok
+test_wrong_compilation_target_rejected (__main__.StateVariableSchemaControls.test_wrong_compilation_target_rejected) ... ok
+
+----------------------------------------------------------------------
+Ran 7 tests in 0.013s
+
+OK

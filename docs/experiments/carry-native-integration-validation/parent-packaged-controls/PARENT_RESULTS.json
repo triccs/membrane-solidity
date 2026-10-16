@@ -1,0 +1,57 @@
+{
+  "status": "all-packaged-controls-pass",
+  "test_methods": 24,
+  "no_forge_or_protocol_execution": true,
+  "code_before_sha256": {
+    "run_native_integration.py": "07915a155e307eb47fa796264f52ee8f35d490f156832fad150eeae293a37b89",
+    "verify_native_integration.py": "e910310e613a30c694c2a7ac0c1f9fa48336e8acb4a3c91e06413cdfdbe54a8d",
+    "test_wrapper_guardrails_parent.py": "761cb55b1aa5d88f0ae7cc406ee48b3ae2ec84c13357f35429caa3274991393e",
+    "test_verify_native_integration_first_seen.py": "622c9b6952e109fdb870fe18ac36167eea7e343fc5c49358429bb4f3a852b58e",
+    "test_verify_native_integration_state_variables.py": "b142ab3dfba05dd10ef2e0a48a416638bc1908570466c0eae4e5170b165c054e"
+  },
+  "code_after_sha256": {
+    "run_native_integration.py": "07915a155e307eb47fa796264f52ee8f35d490f156832fad150eeae293a37b89",
+    "verify_native_integration.py": "e910310e613a30c694c2a7ac0c1f9fa48336e8acb4a3c91e06413cdfdbe54a8d",
+    "test_wrapper_guardrails_parent.py": "761cb55b1aa5d88f0ae7cc406ee48b3ae2ec84c13357f35429caa3274991393e",
+    "test_verify_native_integration_first_seen.py": "622c9b6952e109fdb870fe18ac36167eea7e343fc5c49358429bb4f3a852b58e",
+    "test_verify_native_integration_state_variables.py": "b142ab3dfba05dd10ef2e0a48a416638bc1908570466c0eae4e5170b165c054e"
+  },
+  "results": [
+    {
+      "command": [
+        "/opt/homebrew/opt/python@3.14/bin/python3.14",
+        "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/docs/experiments/carry-native-integration-validation/test_wrapper_guardrails_parent.py",
+        "-v"
+      ],
+      "exit_code": 0,
+      "test_count": 13,
+      "elapsed_seconds": 0.6527858329936862,
+      "log": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/docs/experiments/carry-native-integration-validation/parent-packaged-controls/test_wrapper_guardrails_parent.py.log",
+      "log_sha256": "c087a5f82b7a7afb0656c131b6fe00cff9fd250bd2be3201ec9820f8f1ab71a9"
+    },
+    {
+      "command": [
+        "/opt/homebrew/opt/python@3.14/bin/python3.14",
+        "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/docs/experiments/carry-native-integration-validation/test_verify_native_integration_first_seen.py",
+        "-v"
+      ],
+      "exit_code": 0,
+      "test_count": 4,
+      "elapsed_seconds": 0.08798033301718533,
+      "log": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/docs/experiments/carry-native-integration-validation/parent-packaged-controls/test_verify_native_integration_first_seen.py.log",
+      "log_sha256": "5de9329305853281a48402bf744c5ea2f0763731378315a7f0dda0ae69ad608f"
+    },
+    {
+      "command": [
+        "/opt/homebrew/opt/python@3.14/bin/python3.14",
+        "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/docs/experiments/carry-native-integration-validation/test_verify_native_integration_state_variables.py",
+        "-v"
+      ],
+      "exit_code": 0,
+      "test_count": 7,
+      "elapsed_seconds": 0.08343141700606793,
+      "log": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/docs/experiments/carry-native-integration-validation/parent-packaged-controls/test_verify_native_integration_state_variables.py.log",
+      "log_sha256": "4474b922b56e03050277c557478a38722783a3c2415289f0f612f48596c0f4ab"
+    }
+  ]
+}

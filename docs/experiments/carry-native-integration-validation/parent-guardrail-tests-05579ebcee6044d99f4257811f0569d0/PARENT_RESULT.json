@@ -1,0 +1,13 @@
+{
+  "command": [
+    "/opt/homebrew/opt/python@3.14/bin/python3.14",
+    "/private/tmp/carry-full-close-candidate-native-integration-20261016/test_wrapper_guardrails_parent.py",
+    "-v"
+  ],
+  "exit_code": 0,
+  "elapsed_seconds": 0.7172310830210336,
+  "test_sha256": "761cb55b1aa5d88f0ae7cc406ee48b3ae2ec84c13357f35429caa3274991393e",
+  "wrapper_sha256": "07915a155e307eb47fa796264f52ee8f35d490f156832fad150eeae293a37b89",
+  "log_sha256": "b9df5a7652905d6adb4050275964d1e3f5ca8b2b10b4aec7f3507a61b1ee2b0a",
+  "scope": "Parent-run synthetic operational controls only; no Forge or protocol execution"
+}
