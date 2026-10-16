@@ -133,6 +133,24 @@ def check(reg: dict, app: Path | None, strict: bool) -> int:
             for end in (t.get("from"), t.get("to")):
                 if end not in declared and end not in ("[*]",):
                     errs.append(f"{mid}: transition {t.get('from')}->{t.get('to')} names undeclared state {end!r}")
+    ids = {m.get("id") for m in reg["machines"]}
+    for m in reg["machines"]:
+        declared = {s.get("id") for s in m.get("states", [])}
+        for c in m.get("couplings", []):
+            if c.get("state") not in declared:
+                errs.append(f"{m.get('id')}: coupling names undeclared state {c.get('state')!r}")
+            if c.get("target") not in ids:
+                errs.append(f"{m.get('id')}: coupling target {c.get('target')!r} is not a machine id")
+    for row in reg.get("seam", []):
+        for key in ("app", "contract"):
+            v = row.get(key, "")
+            if v.startswith("app:") and (e := resolve_ref(v, app)):
+                errs.append(f"seam: {e}")
+        tm = TRIGGER.match(row.get("contract", ""))
+        if tm and row.get("status") != "MISSING-IN-CONTRACT" and not fns(tm.group(1)).get(tm.group(2)):
+            errs.append(f"seam: {row['contract']} is not an external mutating function (mark MISSING-IN-CONTRACT?)")
+        if tm and row.get("status") == "MISSING-IN-CONTRACT" and fns(tm.group(1)).get(tm.group(2)):
+            warns.append(f"seam: {row['contract']} now exists in source — update its status")
     for m, kind, it in items(reg):
         mid, label = m.get("id", "?"), it.get("id") or f"{it.get('from')}->{it.get('to')}"
         st = it.get("status")
@@ -211,7 +229,39 @@ def mid_state(machine: str, state: str) -> str:
 
 
 def render_block(reg: dict) -> str:
-    out = []
+    out = ["## Index", "", "| Machine | Repo | States (CURRENT / ASSUMED) | Transitions (CURRENT / ASSUMED) |",
+           "|---|---|---|---|"]
+    for m in reg["machines"]:
+        ss, ts = m.get("states", []), m.get("transitions", [])
+        c = lambda xs, st: sum(1 for x in xs if x.get("status") == st)
+        out.append(f"| [{m.get('name', m['id'])}](#{anchor(m.get('name', m['id']))}) | {m.get('repo', 'solidity')} | "
+                   f"{c(ss, 'CURRENT')} / {c(ss, 'ASSUMED')} | {c(ts, 'CURRENT')} / {c(ts, 'ASSUMED')} |")
+    out.append("")
+    edges = [(m["id"], c) for m in reg["machines"] for c in m.get("couplings", [])]
+    if edges:
+        out += ["## Composition (cross-machine guards)", "", "```mermaid", "flowchart LR"]
+        for mid in sorted({m["id"] for m in reg["machines"]}):
+            out.append(f'    {node(mid)}["{mid}"]')
+        for mid, c in edges:
+            lab = f"{c['state']}: {c.get('effect', '')}".replace('"', "'")
+            out.append(f'    {node(mid)} -->|"{lab}"| {node(c["target"])}')
+        out += ["```", ""]
+    if reg.get("conflicts"):
+        out += ["## Owner conflicts (modeled as neither side)", "", "| Topic | Side A | Side B | Affects |",
+                "|---|---|---|---|"]
+        out += [f"| {cell(c.get('topic'))} | {cell(c.get('a'))} | {cell(c.get('b'))} | "
+                f"{cell(', '.join(c.get('affects', [])))} |" for c in reg["conflicts"]]
+        out.append("")
+    if reg.get("seam"):
+        out += ["## App ↔ contract seam", "", "| App call site | Contract | Status | Note |", "|---|---|---|---|"]
+        out += [f"| {cell(r.get('app'))} | `{cell(r.get('contract'))}` | {cell(r.get('status'))} | {cell(r.get('note'))} |"
+                for r in reg["seam"]]
+        out.append("")
+    if reg.get("retired"):
+        out += ["## Retired (deliberately not modeled as assumed)", ""]
+        out += [f"- {r.get('item')} — {r.get('basis')}" for r in reg["retired"]]
+        out.append("")
+    out += ["## Machines", ""]
     for m in reg["machines"]:
         out += [f"### {m.get('name', m['id'])}", ""]
         meta = [f"**Instance:** {m['instance']}" if m.get("instance") else "",
@@ -249,6 +299,14 @@ def render_block(reg: dict) -> str:
             out += ["", "**Gaps:**", ""] + [f"- {g}" for g in m["gaps"]]
         out.append("")
     return "\n".join(out).rstrip("\n")
+
+
+def anchor(title: str) -> str:
+    return re.sub(r"[^a-z0-9 _-]", "", title.lower()).replace(" ", "-")
+
+
+def node(mid: str) -> str:
+    return "m_" + re.sub(r"[^A-Za-z0-9_]", "_", mid)
 
 
 def cell(v) -> str:

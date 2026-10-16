@@ -96,6 +96,14 @@ def main():
     case("unmodeled fn warns", lambda r: r["machines"][0]["transitions"].pop(1), True, "unmodeled: Vault.withdraw")
     case("unmodeled fn fails --strict", lambda r: r.update(exclusions=[]), False, "unmodeled: Vault.setCap",
          strict=True)
+    case("coupling to unknown machine", lambda r: r["machines"][0].update(couplings=[{"state": "Funded", "target": "nope"}]),
+         False, "not a machine id")
+    case("coupling from undeclared state", lambda r: r["machines"][0].update(couplings=[{"state": "Gone", "target": "vault"}]),
+         False, "undeclared state")
+    case("seam to missing fn", lambda r: r.update(seam=[{"app": "x", "contract": "Vault.nope", "status": "WIRED-EVM"}]),
+         False, "seam: Vault.nope")
+    case("seam MISSING that exists warns", lambda r: r.update(seam=[{"app": "x", "contract": "Vault.deposit",
+                                                                       "status": "MISSING-IN-CONTRACT"}]), True, "now exists")
     case("duplicate machine id", lambda r: r["machines"].append(dict(r["machines"][0])), False, "declared twice")
     # stale doc: edit the registry after render
     with tempfile.TemporaryDirectory() as d:
