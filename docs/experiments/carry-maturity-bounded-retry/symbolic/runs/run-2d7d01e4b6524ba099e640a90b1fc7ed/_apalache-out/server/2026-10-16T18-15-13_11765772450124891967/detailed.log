@@ -1,0 +1,655 @@
+2026-10-16T18:15:13,941 [main] INFO  a.f.a.t.Tool$ - # APALACHE version: 0.56.1 | build: 70cdaf4
+2026-10-16T18:15:13,947 [main] INFO  a.f.a.t.t.o.ServerCmd - Starting checker server on port 65322...
+2026-10-16T18:15:16,747 [zio-default-async-5] INFO  a.f.a.i.p.PassChainExecutor - PASS #0: SanyParser
+2026-10-16T18:15:17,353 [zio-default-async-5] DEBUG a.f.a.i.p.PassChainExecutor - PASS #0: SanyParser [OK]
+2026-10-16T18:15:17,354 [zio-default-async-5] INFO  a.f.a.i.p.PassChainExecutor - PASS #1: TypeCheckerSnowcat
+2026-10-16T18:15:17,354 [zio-default-async-5] INFO  a.f.a.t.p.t.EtcTypeCheckerPassImpl -  > Running Snowcat .::.
+2026-10-16T18:15:19,455 [zio-default-async-5] INFO  a.f.a.t.p.t.EtcTypeCheckerPassImpl -  > Your types are purrfect!
+2026-10-16T18:15:19,456 [zio-default-async-5] INFO  a.f.a.t.p.t.EtcTypeCheckerPassImpl -  > All expressions are typed
+2026-10-16T18:15:19,456 [zio-default-async-5] DEBUG a.f.a.i.p.PassChainExecutor - PASS #1: TypeCheckerSnowcat [OK]
+2026-10-16T18:15:19,456 [zio-default-async-5] INFO  a.f.a.i.p.PassChainExecutor - PASS #2: ConfigurationPass
+2026-10-16T18:15:19,459 [zio-default-async-5] INFO  a.f.a.t.p.p.ConfigurationPassImpl -   > Set the initialization predicate to q::init
+2026-10-16T18:15:19,460 [zio-default-async-5] INFO  a.f.a.t.p.p.ConfigurationPassImpl -   > Set the transition predicate to q::step
+2026-10-16T18:15:19,460 [zio-default-async-5] INFO  a.f.a.t.p.p.ConfigurationPassImpl -   > Set an invariant to q::inv
+2026-10-16T18:15:19,468 [zio-default-async-5] DEBUG a.f.a.i.p.PassChainExecutor - PASS #2: ConfigurationPass [OK]
+2026-10-16T18:15:19,468 [zio-default-async-5] INFO  a.f.a.i.p.PassChainExecutor - PASS #3: DesugarerPass
+2026-10-16T18:15:19,468 [zio-default-async-5] INFO  a.f.a.t.p.p.DesugarerPassImpl -   > Desugaring...
+2026-10-16T18:15:19,479 [zio-default-async-5] DEBUG a.f.a.i.p.PassChainExecutor - PASS #3: DesugarerPass [OK]
+2026-10-16T18:15:19,479 [zio-default-async-5] INFO  a.f.a.i.p.PassChainExecutor - PASS #4: InlinePass
+2026-10-16T18:15:19,479 [zio-default-async-5] INFO  a.f.a.t.p.p.InlinePassImpl - Leaving only relevant operators: CInitPrimed, q::init, q::initPrimed, q::inv, q::step
+2026-10-16T18:15:19,802 [zio-default-async-5] DEBUG a.f.a.i.p.PassChainExecutor - PASS #4: InlinePass [OK]
+2026-10-16T18:15:19,802 [zio-default-async-5] INFO  a.f.a.i.p.PassChainExecutor - PASS #5: TemporalPass
+2026-10-16T18:15:19,802 [zio-default-async-5] INFO  a.f.a.t.p.p.TemporalPassImpl -   > Rewriting temporal operators...
+2026-10-16T18:15:19,803 [zio-default-async-5] INFO  a.f.a.t.p.p.TemporalPassImpl -   > No temporal property specified, nothing to encode
+2026-10-16T18:15:19,803 [zio-default-async-5] DEBUG a.f.a.i.p.PassChainExecutor - PASS #5: TemporalPass [OK]
+2026-10-16T18:15:19,803 [zio-default-async-5] INFO  a.f.a.i.p.PassChainExecutor - PASS #6: InlinePass
+2026-10-16T18:15:19,803 [zio-default-async-5] INFO  a.f.a.t.p.p.InlinePassImpl - Leaving only relevant operators: CInitPrimed, q::init, q::initPrimed, q::inv, q::step
+2026-10-16T18:15:19,922 [zio-default-async-5] DEBUG a.f.a.i.p.PassChainExecutor - PASS #6: InlinePass [OK]
+2026-10-16T18:15:19,923 [zio-default-async-5] INFO  a.f.a.i.p.PassChainExecutor - PASS #7: PrimingPass
+2026-10-16T18:15:19,924 [zio-default-async-5] INFO  a.f.a.t.p.a.PrimingPassImpl -   > Introducing q::initPrimed for q::init'
+2026-10-16T18:15:19,925 [zio-default-async-5] DEBUG a.f.a.i.p.PassChainExecutor - PASS #7: PrimingPass [OK]
+2026-10-16T18:15:19,925 [zio-default-async-5] INFO  a.f.a.i.p.PassChainExecutor - PASS #8: VCGen
+2026-10-16T18:15:19,925 [zio-default-async-5] INFO  a.f.a.t.b.p.VCGenPassImpl -   > Producing verification conditions from the invariant q::inv
+2026-10-16T18:15:19,935 [zio-default-async-5] INFO  a.f.a.t.b.VCGenerator -   > VCGen produced 63 verification condition(s)
+2026-10-16T18:15:19,956 [zio-default-async-5] DEBUG a.f.a.i.p.PassChainExecutor - PASS #8: VCGen [OK]
+2026-10-16T18:15:19,957 [zio-default-async-5] INFO  a.f.a.i.p.PassChainExecutor - PASS #9: PreprocessingPass
+2026-10-16T18:15:19,957 [zio-default-async-5] INFO  a.f.a.t.p.p.PreproPassImpl -   > Before preprocessing: unique renaming
+2026-10-16T18:15:19,960 [zio-default-async-5] INFO  a.f.a.t.p.p.PreproPassImpl -  > Applying standard transformations:
+2026-10-16T18:15:19,960 [zio-default-async-5] INFO  a.f.a.t.p.p.PreproPassImpl -   > PrimePropagation
+2026-10-16T18:15:20,006 [zio-default-async-5] INFO  a.f.a.t.p.p.PreproPassImpl -   > Desugarer
+2026-10-16T18:15:20,057 [zio-default-async-5] INFO  a.f.a.t.p.p.PreproPassImpl -   > UniqueRenamer
+2026-10-16T18:15:20,226 [zio-default-async-5] INFO  a.f.a.t.p.p.PreproPassImpl -   > Normalizer
+2026-10-16T18:15:20,277 [zio-default-async-5] INFO  a.f.a.t.p.p.PreproPassImpl -   > Keramelizer
+2026-10-16T18:15:20,399 [zio-default-async-5] INFO  a.f.a.t.p.p.PreproPassImpl -   > After preprocessing: UniqueRenamer
+2026-10-16T18:15:20,523 [zio-default-async-5] DEBUG a.f.a.i.p.PassChainExecutor - PASS #9: PreprocessingPass [OK]
+2026-10-16T18:15:20,523 [zio-default-async-5] INFO  a.f.a.i.p.PassChainExecutor - PASS #10: TransitionFinderPass
+2026-10-16T18:15:20,530 [zio-default-async-5] INFO  a.f.a.t.p.a.TransitionPassImpl -   > Found 1 initializing transitions
+2026-10-16T18:15:20,540 [zio-default-async-5] INFO  a.f.a.t.p.a.TransitionPassImpl -   > Found 2 transitions
+2026-10-16T18:15:20,541 [zio-default-async-5] INFO  a.f.a.t.p.a.TransitionPassImpl -   > No constant initializer
+2026-10-16T18:15:20,541 [zio-default-async-5] INFO  a.f.a.t.p.a.TransitionPassImpl -   > Applying unique renaming
+2026-10-16T18:15:20,619 [zio-default-async-5] DEBUG a.f.a.i.p.PassChainExecutor - PASS #10: TransitionFinderPass [OK]
+2026-10-16T18:15:20,619 [zio-default-async-5] INFO  a.f.a.i.p.PassChainExecutor - PASS #11: OptimizationPass
+2026-10-16T18:15:20,622 [zio-default-async-5] INFO  a.f.a.t.p.p.OptPassImpl -  > Applying optimizations:
+2026-10-16T18:15:20,623 [zio-default-async-5] INFO  a.f.a.t.p.p.OptPassImpl -   > ConstSimplifier
+2026-10-16T18:15:20,813 [zio-default-async-5] INFO  a.f.a.t.p.p.OptPassImpl -   > ExprOptimizer
+2026-10-16T18:15:20,881 [zio-default-async-5] INFO  a.f.a.t.p.p.OptPassImpl -   > SetMembershipSimplifier
+2026-10-16T18:15:20,918 [zio-default-async-5] INFO  a.f.a.t.p.p.OptPassImpl -   > ConstSimplifier
+2026-10-16T18:15:21,090 [zio-default-async-5] DEBUG a.f.a.i.p.PassChainExecutor - PASS #11: OptimizationPass [OK]
+2026-10-16T18:15:21,091 [zio-default-async-5] INFO  a.f.a.i.p.PassChainExecutor - PASS #12: AnalysisPass
+2026-10-16T18:15:21,092 [zio-default-async-5] INFO  a.f.a.t.b.p.AnalysisPassImpl -  > Marking skolemizable existentials and sets to be expanded...
+2026-10-16T18:15:21,093 [zio-default-async-5] INFO  a.f.a.t.b.p.AnalysisPassImpl -   > Skolemization
+2026-10-16T18:15:21,096 [zio-default-async-5] INFO  a.f.a.t.b.p.AnalysisPassImpl -   > Expansion
+2026-10-16T18:15:21,138 [zio-default-async-5] INFO  a.f.a.t.b.p.AnalysisPassImpl -   > Remove unused let-in defs
+2026-10-16T18:15:21,159 [zio-default-async-5] INFO  a.f.a.t.b.p.AnalysisPassImpl -  > Running analyzers...
+2026-10-16T18:15:21,163 [zio-default-async-5] INFO  a.f.a.t.b.p.AnalysisPassImpl -   > Introduced expression grades
+2026-10-16T18:15:21,163 [zio-default-async-5] DEBUG a.f.a.i.p.PassChainExecutor - PASS #12: AnalysisPass [OK]
+2026-10-16T18:15:21,164 [zio-default-async-5] INFO  a.f.a.i.p.PassChainExecutor - PASS #13: BoundedChecker
+2026-10-16T18:15:21,180 [zio-default-async-5] DEBUG a.f.a.t.b.s.Z3SolverContext - Creating Z3 solver context 0
+2026-10-16T18:15:21,934 [zio-default-async-5] DEBUG a.f.a.t.b.t.TransitionExecutorImpl - Step #0, transition #0
+2026-10-16T18:15:21,935 [zio-default-async-5] DEBUG a.f.a.t.b.t.TransitionExecutorImpl - Translating to SMT
+2026-10-16T18:15:21,974 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - Step 0: Transition #0. Is it enabled?
+2026-10-16T18:15:21,975 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - Step 0: Transition #0 is enabled
+2026-10-16T18:15:21,975 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 0: Checking 63 state invariants
+2026-10-16T18:15:21,976 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 0: Checking state invariant 0
+2026-10-16T18:15:21,977 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 0: state invariant 0 holds.
+2026-10-16T18:15:21,978 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 0: Checking state invariant 1
+2026-10-16T18:15:21,979 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 0: state invariant 1 holds.
+2026-10-16T18:15:21,979 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 0: Checking state invariant 2
+2026-10-16T18:15:21,979 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 0: state invariant 2 holds.
+2026-10-16T18:15:21,980 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 0: Checking state invariant 3
+2026-10-16T18:15:21,980 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 0: state invariant 3 holds.
+2026-10-16T18:15:21,980 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 0: Checking state invariant 4
+2026-10-16T18:15:21,982 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 0: state invariant 4 holds.
+2026-10-16T18:15:21,983 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 0: Checking state invariant 5
+2026-10-16T18:15:21,983 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 0: state invariant 5 holds.
+2026-10-16T18:15:21,983 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 0: Checking state invariant 6
+2026-10-16T18:15:21,983 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 0: state invariant 6 holds.
+2026-10-16T18:15:21,983 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 0: Checking state invariant 7
+2026-10-16T18:15:21,984 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 0: state invariant 7 holds.
+2026-10-16T18:15:21,984 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 0: Checking state invariant 8
+2026-10-16T18:15:21,984 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 0: state invariant 8 holds.
+2026-10-16T18:15:21,984 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 0: Checking state invariant 9
+2026-10-16T18:15:21,984 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 0: state invariant 9 holds.
+2026-10-16T18:15:21,984 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 0: Checking state invariant 10
+2026-10-16T18:15:21,985 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 0: state invariant 10 holds.
+2026-10-16T18:15:21,985 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 0: Checking state invariant 11
+2026-10-16T18:15:21,985 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 0: state invariant 11 holds.
+2026-10-16T18:15:21,985 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 0: Checking state invariant 12
+2026-10-16T18:15:21,985 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 0: state invariant 12 holds.
+2026-10-16T18:15:21,985 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 0: Checking state invariant 13
+2026-10-16T18:15:21,986 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 0: state invariant 13 holds.
+2026-10-16T18:15:21,986 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 0: Checking state invariant 14
+2026-10-16T18:15:21,986 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 0: state invariant 14 holds.
+2026-10-16T18:15:21,986 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 0: Checking state invariant 15
+2026-10-16T18:15:21,986 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 0: state invariant 15 holds.
+2026-10-16T18:15:21,986 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 0: Checking state invariant 16
+2026-10-16T18:15:21,986 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 0: state invariant 16 holds.
+2026-10-16T18:15:21,987 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 0: Checking state invariant 17
+2026-10-16T18:15:21,987 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 0: state invariant 17 holds.
+2026-10-16T18:15:21,987 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 0: Checking state invariant 18
+2026-10-16T18:15:21,987 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 0: state invariant 18 holds.
+2026-10-16T18:15:21,987 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 0: Checking state invariant 19
+2026-10-16T18:15:21,988 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 0: state invariant 19 holds.
+2026-10-16T18:15:21,988 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 0: Checking state invariant 20
+2026-10-16T18:15:21,988 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 0: state invariant 20 holds.
+2026-10-16T18:15:21,988 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 0: Checking state invariant 21
+2026-10-16T18:15:21,988 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 0: state invariant 21 holds.
+2026-10-16T18:15:21,988 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 0: Checking state invariant 22
+2026-10-16T18:15:21,989 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 0: state invariant 22 holds.
+2026-10-16T18:15:21,989 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 0: Checking state invariant 23
+2026-10-16T18:15:21,989 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 0: state invariant 23 holds.
+2026-10-16T18:15:21,989 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 0: Checking state invariant 24
+2026-10-16T18:15:21,989 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 0: state invariant 24 holds.
+2026-10-16T18:15:21,989 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 0: Checking state invariant 25
+2026-10-16T18:15:21,989 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 0: state invariant 25 holds.
+2026-10-16T18:15:21,990 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 0: Checking state invariant 26
+2026-10-16T18:15:21,990 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 0: state invariant 26 holds.
+2026-10-16T18:15:21,990 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 0: Checking state invariant 27
+2026-10-16T18:15:21,990 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 0: state invariant 27 holds.
+2026-10-16T18:15:21,990 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 0: Checking state invariant 28
+2026-10-16T18:15:21,990 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 0: state invariant 28 holds.
+2026-10-16T18:15:21,990 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 0: Checking state invariant 29
+2026-10-16T18:15:21,991 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 0: state invariant 29 holds.
+2026-10-16T18:15:21,991 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 0: Checking state invariant 30
+2026-10-16T18:15:21,991 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 0: state invariant 30 holds.
+2026-10-16T18:15:21,991 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 0: Checking state invariant 31
+2026-10-16T18:15:21,991 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 0: state invariant 31 holds.
+2026-10-16T18:15:21,991 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 0: Checking state invariant 32
+2026-10-16T18:15:21,992 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 0: state invariant 32 holds.
+2026-10-16T18:15:21,992 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 0: Checking state invariant 33
+2026-10-16T18:15:21,992 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 0: state invariant 33 holds.
+2026-10-16T18:15:21,992 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 0: Checking state invariant 34
+2026-10-16T18:15:21,992 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 0: state invariant 34 holds.
+2026-10-16T18:15:21,992 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 0: Checking state invariant 35
+2026-10-16T18:15:21,992 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 0: state invariant 35 holds.
+2026-10-16T18:15:21,993 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 0: Checking state invariant 36
+2026-10-16T18:15:21,993 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 0: state invariant 36 holds.
+2026-10-16T18:15:21,993 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 0: Checking state invariant 37
+2026-10-16T18:15:21,999 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 0: state invariant 37 holds.
+2026-10-16T18:15:21,999 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 0: Checking state invariant 38
+2026-10-16T18:15:22,001 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 0: state invariant 38 holds.
+2026-10-16T18:15:22,001 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 0: Checking state invariant 39
+2026-10-16T18:15:22,002 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 0: state invariant 39 holds.
+2026-10-16T18:15:22,002 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 0: Checking state invariant 40
+2026-10-16T18:15:22,003 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 0: state invariant 40 holds.
+2026-10-16T18:15:22,003 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 0: Checking state invariant 41
+2026-10-16T18:15:22,015 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 0: state invariant 41 holds.
+2026-10-16T18:15:22,015 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 0: Checking state invariant 42
+2026-10-16T18:15:22,022 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 0: state invariant 42 holds.
+2026-10-16T18:15:22,027 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 0: Checking state invariant 43
+2026-10-16T18:15:22,178 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 0: state invariant 43 holds.
+2026-10-16T18:15:22,180 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 0: Checking state invariant 44
+2026-10-16T18:15:22,226 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 0: state invariant 44 holds.
+2026-10-16T18:15:22,226 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 0: Checking state invariant 45
+2026-10-16T18:15:22,227 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 0: state invariant 45 holds.
+2026-10-16T18:15:22,227 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 0: Checking state invariant 46
+2026-10-16T18:15:22,238 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 0: state invariant 46 holds.
+2026-10-16T18:15:22,239 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 0: Checking state invariant 47
+2026-10-16T18:15:22,239 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 0: state invariant 47 holds.
+2026-10-16T18:15:22,239 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 0: Checking state invariant 48
+2026-10-16T18:15:22,240 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 0: state invariant 48 holds.
+2026-10-16T18:15:22,240 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 0: Checking state invariant 49
+2026-10-16T18:15:22,241 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 0: state invariant 49 holds.
+2026-10-16T18:15:22,241 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 0: Checking state invariant 50
+2026-10-16T18:15:22,241 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 0: state invariant 50 holds.
+2026-10-16T18:15:22,241 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 0: Checking state invariant 51
+2026-10-16T18:15:22,241 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 0: state invariant 51 holds.
+2026-10-16T18:15:22,241 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 0: Checking state invariant 52
+2026-10-16T18:15:22,242 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 0: state invariant 52 holds.
+2026-10-16T18:15:22,242 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 0: Checking state invariant 53
+2026-10-16T18:15:22,242 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 0: state invariant 53 holds.
+2026-10-16T18:15:22,242 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 0: Checking state invariant 54
+2026-10-16T18:15:22,243 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 0: state invariant 54 holds.
+2026-10-16T18:15:22,243 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 0: Checking state invariant 55
+2026-10-16T18:15:22,243 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 0: state invariant 55 holds.
+2026-10-16T18:15:22,243 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 0: Checking state invariant 56
+2026-10-16T18:15:22,243 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 0: state invariant 56 holds.
+2026-10-16T18:15:22,243 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 0: Checking state invariant 57
+2026-10-16T18:15:22,243 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 0: state invariant 57 holds.
+2026-10-16T18:15:22,243 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 0: Checking state invariant 58
+2026-10-16T18:15:22,245 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 0: state invariant 58 holds.
+2026-10-16T18:15:22,245 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 0: Checking state invariant 59
+2026-10-16T18:15:22,247 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 0: state invariant 59 holds.
+2026-10-16T18:15:22,247 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 0: Checking state invariant 60
+2026-10-16T18:15:22,247 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 0: state invariant 60 holds.
+2026-10-16T18:15:22,247 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 0: Checking state invariant 61
+2026-10-16T18:15:22,248 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 0: state invariant 61 holds.
+2026-10-16T18:15:22,248 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 0: Checking state invariant 62
+2026-10-16T18:15:22,248 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 0: state invariant 62 holds.
+2026-10-16T18:15:22,249 [zio-default-async-5] INFO  a.f.a.t.b.t.TransitionExecutorImpl - Step 0: picking a transition out of 1 transition(s)
+2026-10-16T18:15:22,250 [zio-default-async-5] DEBUG a.f.a.t.b.t.TransitionExecutorImpl - Step #1, transition #0
+2026-10-16T18:15:22,250 [zio-default-async-5] DEBUG a.f.a.t.b.t.TransitionExecutorImpl - Translating to SMT
+2026-10-16T18:15:22,340 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - Step 1: Transition #0. Is it enabled?
+2026-10-16T18:15:22,352 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - Step 1: Transition #0 is enabled
+2026-10-16T18:15:22,352 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 1: Checking 63 state invariants
+2026-10-16T18:15:22,352 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 1: Checking state invariant 0
+2026-10-16T18:15:22,353 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 1: state invariant 0 holds.
+2026-10-16T18:15:22,354 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 1: Checking state invariant 1
+2026-10-16T18:15:22,354 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 1: state invariant 1 holds.
+2026-10-16T18:15:22,355 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 1: Checking state invariant 2
+2026-10-16T18:15:22,356 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 1: state invariant 2 holds.
+2026-10-16T18:15:22,356 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 1: Checking state invariant 3
+2026-10-16T18:15:22,357 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 1: state invariant 3 holds.
+2026-10-16T18:15:22,358 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 1: Checking state invariant 4
+2026-10-16T18:15:22,360 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 1: state invariant 4 holds.
+2026-10-16T18:15:22,361 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 1: Checking state invariant 5
+2026-10-16T18:15:22,363 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 1: state invariant 5 holds.
+2026-10-16T18:15:22,364 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 1: Checking state invariant 6
+2026-10-16T18:15:22,364 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 1: state invariant 6 holds.
+2026-10-16T18:15:22,365 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 1: Checking state invariant 7
+2026-10-16T18:15:22,365 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 1: state invariant 7 holds.
+2026-10-16T18:15:22,366 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 1: Checking state invariant 8
+2026-10-16T18:15:22,366 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 1: state invariant 8 holds.
+2026-10-16T18:15:22,366 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 1: Checking state invariant 9
+2026-10-16T18:15:22,367 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 1: state invariant 9 holds.
+2026-10-16T18:15:22,367 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 1: Checking state invariant 10
+2026-10-16T18:15:22,368 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 1: state invariant 10 holds.
+2026-10-16T18:15:22,368 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 1: Checking state invariant 11
+2026-10-16T18:15:22,368 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 1: state invariant 11 holds.
+2026-10-16T18:15:22,369 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 1: Checking state invariant 12
+2026-10-16T18:15:22,369 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 1: state invariant 12 holds.
+2026-10-16T18:15:22,369 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 1: Checking state invariant 13
+2026-10-16T18:15:22,370 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 1: state invariant 13 holds.
+2026-10-16T18:15:22,370 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 1: Checking state invariant 14
+2026-10-16T18:15:22,371 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 1: state invariant 14 holds.
+2026-10-16T18:15:22,371 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 1: Checking state invariant 15
+2026-10-16T18:15:22,371 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 1: state invariant 15 holds.
+2026-10-16T18:15:22,372 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 1: Checking state invariant 16
+2026-10-16T18:15:22,372 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 1: state invariant 16 holds.
+2026-10-16T18:15:22,372 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 1: Checking state invariant 17
+2026-10-16T18:15:22,373 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 1: state invariant 17 holds.
+2026-10-16T18:15:22,373 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 1: Checking state invariant 18
+2026-10-16T18:15:22,373 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 1: state invariant 18 holds.
+2026-10-16T18:15:22,374 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 1: Checking state invariant 19
+2026-10-16T18:15:22,376 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 1: state invariant 19 holds.
+2026-10-16T18:15:22,377 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 1: Checking state invariant 20
+2026-10-16T18:15:22,379 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 1: state invariant 20 holds.
+2026-10-16T18:15:22,379 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 1: Checking state invariant 21
+2026-10-16T18:15:22,380 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 1: state invariant 21 holds.
+2026-10-16T18:15:22,380 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 1: Checking state invariant 22
+2026-10-16T18:15:22,380 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 1: state invariant 22 holds.
+2026-10-16T18:15:22,380 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 1: Checking state invariant 23
+2026-10-16T18:15:22,381 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 1: state invariant 23 holds.
+2026-10-16T18:15:22,382 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 1: Checking state invariant 24
+2026-10-16T18:15:22,382 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 1: state invariant 24 holds.
+2026-10-16T18:15:22,382 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 1: Checking state invariant 25
+2026-10-16T18:15:22,382 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 1: state invariant 25 holds.
+2026-10-16T18:15:22,383 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 1: Checking state invariant 26
+2026-10-16T18:15:22,383 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 1: state invariant 26 holds.
+2026-10-16T18:15:22,383 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 1: Checking state invariant 27
+2026-10-16T18:15:22,383 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 1: state invariant 27 holds.
+2026-10-16T18:15:22,383 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 1: Checking state invariant 28
+2026-10-16T18:15:22,384 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 1: state invariant 28 holds.
+2026-10-16T18:15:22,384 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 1: Checking state invariant 29
+2026-10-16T18:15:22,384 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 1: state invariant 29 holds.
+2026-10-16T18:15:22,384 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 1: Checking state invariant 30
+2026-10-16T18:15:22,384 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 1: state invariant 30 holds.
+2026-10-16T18:15:22,385 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 1: Checking state invariant 31
+2026-10-16T18:15:22,385 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 1: state invariant 31 holds.
+2026-10-16T18:15:22,385 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 1: Checking state invariant 32
+2026-10-16T18:15:22,385 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 1: state invariant 32 holds.
+2026-10-16T18:15:22,385 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 1: Checking state invariant 33
+2026-10-16T18:15:22,386 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 1: state invariant 33 holds.
+2026-10-16T18:15:22,386 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 1: Checking state invariant 34
+2026-10-16T18:15:22,386 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 1: state invariant 34 holds.
+2026-10-16T18:15:22,387 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 1: Checking state invariant 35
+2026-10-16T18:15:22,388 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 1: state invariant 35 holds.
+2026-10-16T18:15:22,389 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 1: Checking state invariant 36
+2026-10-16T18:15:22,390 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 1: state invariant 36 holds.
+2026-10-16T18:15:22,390 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 1: Checking state invariant 37
+2026-10-16T18:15:22,396 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 1: state invariant 37 holds.
+2026-10-16T18:15:22,397 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 1: Checking state invariant 38
+2026-10-16T18:15:22,399 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 1: state invariant 38 holds.
+2026-10-16T18:15:22,399 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 1: Checking state invariant 39
+2026-10-16T18:15:22,403 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 1: state invariant 39 holds.
+2026-10-16T18:15:22,404 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 1: Checking state invariant 40
+2026-10-16T18:15:22,408 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 1: state invariant 40 holds.
+2026-10-16T18:15:22,408 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 1: Checking state invariant 41
+2026-10-16T18:15:22,415 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 1: state invariant 41 holds.
+2026-10-16T18:15:22,415 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 1: Checking state invariant 42
+2026-10-16T18:15:22,421 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 1: state invariant 42 holds.
+2026-10-16T18:15:22,422 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 1: Checking state invariant 43
+2026-10-16T18:15:22,707 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 1: state invariant 43 holds.
+2026-10-16T18:15:22,711 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 1: Checking state invariant 44
+2026-10-16T18:15:22,787 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 1: state invariant 44 holds.
+2026-10-16T18:15:22,788 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 1: Checking state invariant 45
+2026-10-16T18:15:22,790 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 1: state invariant 45 holds.
+2026-10-16T18:15:22,790 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 1: Checking state invariant 46
+2026-10-16T18:15:22,809 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 1: state invariant 46 holds.
+2026-10-16T18:15:22,810 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 1: Checking state invariant 47
+2026-10-16T18:15:22,811 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 1: state invariant 47 holds.
+2026-10-16T18:15:22,811 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 1: Checking state invariant 48
+2026-10-16T18:15:22,814 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 1: state invariant 48 holds.
+2026-10-16T18:15:22,815 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 1: Checking state invariant 49
+2026-10-16T18:15:22,815 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 1: state invariant 49 holds.
+2026-10-16T18:15:22,815 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 1: Checking state invariant 50
+2026-10-16T18:15:22,816 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 1: state invariant 50 holds.
+2026-10-16T18:15:22,816 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 1: Checking state invariant 51
+2026-10-16T18:15:22,819 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 1: state invariant 51 holds.
+2026-10-16T18:15:22,820 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 1: Checking state invariant 52
+2026-10-16T18:15:22,822 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 1: state invariant 52 holds.
+2026-10-16T18:15:22,823 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 1: Checking state invariant 53
+2026-10-16T18:15:22,824 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 1: state invariant 53 holds.
+2026-10-16T18:15:22,824 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 1: Checking state invariant 54
+2026-10-16T18:15:22,824 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 1: state invariant 54 holds.
+2026-10-16T18:15:22,824 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 1: Checking state invariant 55
+2026-10-16T18:15:22,825 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 1: state invariant 55 holds.
+2026-10-16T18:15:22,825 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 1: Checking state invariant 56
+2026-10-16T18:15:22,825 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 1: state invariant 56 holds.
+2026-10-16T18:15:22,826 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 1: Checking state invariant 57
+2026-10-16T18:15:22,831 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 1: state invariant 57 holds.
+2026-10-16T18:15:22,832 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 1: Checking state invariant 58
+2026-10-16T18:15:22,833 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 1: state invariant 58 holds.
+2026-10-16T18:15:22,833 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 1: Checking state invariant 59
+2026-10-16T18:15:22,835 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 1: state invariant 59 holds.
+2026-10-16T18:15:22,835 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 1: Checking state invariant 60
+2026-10-16T18:15:22,836 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 1: state invariant 60 holds.
+2026-10-16T18:15:22,836 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 1: Checking state invariant 61
+2026-10-16T18:15:22,836 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 1: state invariant 61 holds.
+2026-10-16T18:15:22,836 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 1: Checking state invariant 62
+2026-10-16T18:15:22,837 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 1: state invariant 62 holds.
+2026-10-16T18:15:22,837 [zio-default-async-5] DEBUG a.f.a.t.b.t.TransitionExecutorImpl - Step #1, transition #1
+2026-10-16T18:15:22,837 [zio-default-async-5] DEBUG a.f.a.t.b.t.TransitionExecutorImpl - Translating to SMT
+2026-10-16T18:15:22,840 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - Step 1: Transition #1. Is it enabled?
+2026-10-16T18:15:22,852 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - Step 1: Transition #1 is enabled
+2026-10-16T18:15:22,853 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 1: Checking 7 state invariants
+2026-10-16T18:15:22,853 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 1: Checking state invariant 41
+2026-10-16T18:15:22,854 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 1: state invariant 41 holds.
+2026-10-16T18:15:22,855 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 1: Checking state invariant 42
+2026-10-16T18:15:22,856 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 1: state invariant 42 holds.
+2026-10-16T18:15:22,857 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 1: Checking state invariant 43
+2026-10-16T18:15:22,961 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 1: state invariant 43 holds.
+2026-10-16T18:15:22,961 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 1: Checking state invariant 44
+2026-10-16T18:15:22,987 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 1: state invariant 44 holds.
+2026-10-16T18:15:22,987 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 1: Checking state invariant 46
+2026-10-16T18:15:22,995 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 1: state invariant 46 holds.
+2026-10-16T18:15:22,995 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 1: Checking state invariant 53
+2026-10-16T18:15:22,995 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 1: state invariant 53 holds.
+2026-10-16T18:15:22,996 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 1: Checking state invariant 54
+2026-10-16T18:15:22,996 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 1: state invariant 54 holds.
+2026-10-16T18:15:22,996 [zio-default-async-5] INFO  a.f.a.t.b.t.TransitionExecutorImpl - Step 1: picking a transition out of 2 transition(s)
+2026-10-16T18:15:23,007 [zio-default-async-5] DEBUG a.f.a.t.b.t.TransitionExecutorImpl - Step #2, transition #0
+2026-10-16T18:15:23,007 [zio-default-async-5] DEBUG a.f.a.t.b.t.TransitionExecutorImpl - Translating to SMT
+2026-10-16T18:15:23,130 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - Step 2: Transition #0. Is it enabled?
+2026-10-16T18:15:23,275 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - Step 2: Transition #0 is enabled
+2026-10-16T18:15:23,275 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 2: Checking 63 state invariants
+2026-10-16T18:15:23,275 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 2: Checking state invariant 0
+2026-10-16T18:15:23,289 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 2: state invariant 0 holds.
+2026-10-16T18:15:23,290 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 2: Checking state invariant 1
+2026-10-16T18:15:23,300 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 2: state invariant 1 holds.
+2026-10-16T18:15:23,301 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 2: Checking state invariant 2
+2026-10-16T18:15:23,302 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 2: state invariant 2 holds.
+2026-10-16T18:15:23,303 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 2: Checking state invariant 3
+2026-10-16T18:15:23,304 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 2: state invariant 3 holds.
+2026-10-16T18:15:23,304 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 2: Checking state invariant 4
+2026-10-16T18:15:23,347 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 2: state invariant 4 holds.
+2026-10-16T18:15:23,347 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 2: Checking state invariant 5
+2026-10-16T18:15:23,355 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 2: state invariant 5 holds.
+2026-10-16T18:15:23,356 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 2: Checking state invariant 6
+2026-10-16T18:15:23,364 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 2: state invariant 6 holds.
+2026-10-16T18:15:23,365 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 2: Checking state invariant 7
+2026-10-16T18:15:23,368 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 2: state invariant 7 holds.
+2026-10-16T18:15:23,368 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 2: Checking state invariant 8
+2026-10-16T18:15:23,369 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 2: state invariant 8 holds.
+2026-10-16T18:15:23,369 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 2: Checking state invariant 9
+2026-10-16T18:15:23,369 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 2: state invariant 9 holds.
+2026-10-16T18:15:23,370 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 2: Checking state invariant 10
+2026-10-16T18:15:23,373 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 2: state invariant 10 holds.
+2026-10-16T18:15:23,373 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 2: Checking state invariant 11
+2026-10-16T18:15:23,377 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 2: state invariant 11 holds.
+2026-10-16T18:15:23,378 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 2: Checking state invariant 12
+2026-10-16T18:15:23,379 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 2: state invariant 12 holds.
+2026-10-16T18:15:23,379 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 2: Checking state invariant 13
+2026-10-16T18:15:23,381 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 2: state invariant 13 holds.
+2026-10-16T18:15:23,381 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 2: Checking state invariant 14
+2026-10-16T18:15:23,384 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 2: state invariant 14 holds.
+2026-10-16T18:15:23,384 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 2: Checking state invariant 15
+2026-10-16T18:15:23,387 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 2: state invariant 15 holds.
+2026-10-16T18:15:23,388 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 2: Checking state invariant 16
+2026-10-16T18:15:23,391 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 2: state invariant 16 holds.
+2026-10-16T18:15:23,392 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 2: Checking state invariant 17
+2026-10-16T18:15:23,397 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 2: state invariant 17 holds.
+2026-10-16T18:15:23,397 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 2: Checking state invariant 18
+2026-10-16T18:15:23,402 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 2: state invariant 18 holds.
+2026-10-16T18:15:23,402 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 2: Checking state invariant 19
+2026-10-16T18:15:23,428 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 2: state invariant 19 holds.
+2026-10-16T18:15:23,429 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 2: Checking state invariant 20
+2026-10-16T18:15:23,439 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 2: state invariant 20 holds.
+2026-10-16T18:15:23,439 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 2: Checking state invariant 21
+2026-10-16T18:15:23,440 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 2: state invariant 21 holds.
+2026-10-16T18:15:23,440 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 2: Checking state invariant 22
+2026-10-16T18:15:23,440 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 2: state invariant 22 holds.
+2026-10-16T18:15:23,440 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 2: Checking state invariant 23
+2026-10-16T18:15:23,446 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 2: state invariant 23 holds.
+2026-10-16T18:15:23,446 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 2: Checking state invariant 24
+2026-10-16T18:15:23,447 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 2: state invariant 24 holds.
+2026-10-16T18:15:23,447 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 2: Checking state invariant 25
+2026-10-16T18:15:23,447 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 2: state invariant 25 holds.
+2026-10-16T18:15:23,447 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 2: Checking state invariant 26
+2026-10-16T18:15:23,447 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 2: state invariant 26 holds.
+2026-10-16T18:15:23,447 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 2: Checking state invariant 27
+2026-10-16T18:15:23,447 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 2: state invariant 27 holds.
+2026-10-16T18:15:23,447 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 2: Checking state invariant 28
+2026-10-16T18:15:23,447 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 2: state invariant 28 holds.
+2026-10-16T18:15:23,448 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 2: Checking state invariant 29
+2026-10-16T18:15:23,448 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 2: state invariant 29 holds.
+2026-10-16T18:15:23,448 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 2: Checking state invariant 30
+2026-10-16T18:15:23,448 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 2: state invariant 30 holds.
+2026-10-16T18:15:23,448 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 2: Checking state invariant 31
+2026-10-16T18:15:23,448 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 2: state invariant 31 holds.
+2026-10-16T18:15:23,448 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 2: Checking state invariant 32
+2026-10-16T18:15:23,448 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 2: state invariant 32 holds.
+2026-10-16T18:15:23,448 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 2: Checking state invariant 33
+2026-10-16T18:15:23,449 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 2: state invariant 33 holds.
+2026-10-16T18:15:23,449 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 2: Checking state invariant 34
+2026-10-16T18:15:23,454 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 2: state invariant 34 holds.
+2026-10-16T18:15:23,454 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 2: Checking state invariant 35
+2026-10-16T18:15:23,468 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 2: state invariant 35 holds.
+2026-10-16T18:15:23,468 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 2: Checking state invariant 36
+2026-10-16T18:15:23,479 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 2: state invariant 36 holds.
+2026-10-16T18:15:23,479 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 2: Checking state invariant 37
+2026-10-16T18:15:23,694 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 2: state invariant 37 holds.
+2026-10-16T18:15:23,695 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 2: Checking state invariant 38
+2026-10-16T18:15:23,769 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 2: state invariant 38 holds.
+2026-10-16T18:15:23,770 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 2: Checking state invariant 39
+2026-10-16T18:15:23,828 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 2: state invariant 39 holds.
+2026-10-16T18:15:23,829 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 2: Checking state invariant 40
+2026-10-16T18:15:24,075 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 2: state invariant 40 holds.
+2026-10-16T18:15:24,076 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 2: Checking state invariant 41
+2026-10-16T18:15:24,082 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 2: state invariant 41 holds.
+2026-10-16T18:15:24,083 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 2: Checking state invariant 42
+2026-10-16T18:15:24,142 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 2: state invariant 42 holds.
+2026-10-16T18:15:24,143 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 2: Checking state invariant 43
+2026-10-16T18:15:27,890 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 2: state invariant 43 holds.
+2026-10-16T18:15:27,907 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 2: Checking state invariant 44
+2026-10-16T18:15:28,219 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 2: state invariant 44 holds.
+2026-10-16T18:15:28,223 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 2: Checking state invariant 45
+2026-10-16T18:15:28,233 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 2: state invariant 45 holds.
+2026-10-16T18:15:28,233 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 2: Checking state invariant 46
+2026-10-16T18:15:28,735 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 2: state invariant 46 holds.
+2026-10-16T18:15:28,737 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 2: Checking state invariant 47
+2026-10-16T18:15:28,753 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 2: state invariant 47 holds.
+2026-10-16T18:15:28,754 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 2: Checking state invariant 48
+2026-10-16T18:15:28,902 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 2: state invariant 48 holds.
+2026-10-16T18:15:28,903 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 2: Checking state invariant 49
+2026-10-16T18:15:28,915 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 2: state invariant 49 holds.
+2026-10-16T18:15:28,915 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 2: Checking state invariant 50
+2026-10-16T18:15:28,925 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 2: state invariant 50 holds.
+2026-10-16T18:15:28,926 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 2: Checking state invariant 51
+2026-10-16T18:15:28,979 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 2: state invariant 51 holds.
+2026-10-16T18:15:28,980 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 2: Checking state invariant 52
+2026-10-16T18:15:29,076 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 2: state invariant 52 holds.
+2026-10-16T18:15:29,076 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 2: Checking state invariant 53
+2026-10-16T18:15:29,097 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 2: state invariant 53 holds.
+2026-10-16T18:15:29,097 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 2: Checking state invariant 54
+2026-10-16T18:15:29,107 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 2: state invariant 54 holds.
+2026-10-16T18:15:29,107 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 2: Checking state invariant 55
+2026-10-16T18:15:29,116 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 2: state invariant 55 holds.
+2026-10-16T18:15:29,132 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 2: Checking state invariant 56
+2026-10-16T18:15:29,136 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 2: state invariant 56 holds.
+2026-10-16T18:15:29,136 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 2: Checking state invariant 57
+2026-10-16T18:15:29,678 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 2: state invariant 57 holds.
+2026-10-16T18:15:29,679 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 2: Checking state invariant 58
+2026-10-16T18:15:29,695 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 2: state invariant 58 holds.
+2026-10-16T18:15:29,697 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 2: Checking state invariant 59
+2026-10-16T18:15:29,709 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 2: state invariant 59 holds.
+2026-10-16T18:15:29,710 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 2: Checking state invariant 60
+2026-10-16T18:15:29,722 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 2: state invariant 60 holds.
+2026-10-16T18:15:29,722 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 2: Checking state invariant 61
+2026-10-16T18:15:29,728 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 2: state invariant 61 holds.
+2026-10-16T18:15:29,728 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 2: Checking state invariant 62
+2026-10-16T18:15:29,731 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 2: state invariant 62 holds.
+2026-10-16T18:15:29,733 [zio-default-async-5] DEBUG a.f.a.t.b.t.TransitionExecutorImpl - Step #2, transition #1
+2026-10-16T18:15:29,733 [zio-default-async-5] DEBUG a.f.a.t.b.t.TransitionExecutorImpl - Translating to SMT
+2026-10-16T18:15:29,736 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - Step 2: Transition #1. Is it enabled?
+2026-10-16T18:15:29,892 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - Step 2: Transition #1 is enabled
+2026-10-16T18:15:29,892 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 2: Checking 7 state invariants
+2026-10-16T18:15:29,892 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 2: Checking state invariant 41
+2026-10-16T18:15:29,898 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 2: state invariant 41 holds.
+2026-10-16T18:15:29,898 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 2: Checking state invariant 42
+2026-10-16T18:15:29,905 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 2: state invariant 42 holds.
+2026-10-16T18:15:29,906 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 2: Checking state invariant 43
+2026-10-16T18:15:30,096 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 2: state invariant 43 holds.
+2026-10-16T18:15:30,099 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 2: Checking state invariant 44
+2026-10-16T18:15:30,354 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 2: state invariant 44 holds.
+2026-10-16T18:15:30,355 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 2: Checking state invariant 46
+2026-10-16T18:15:30,722 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 2: state invariant 46 holds.
+2026-10-16T18:15:30,723 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 2: Checking state invariant 53
+2026-10-16T18:15:30,725 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 2: state invariant 53 holds.
+2026-10-16T18:15:30,725 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 2: Checking state invariant 54
+2026-10-16T18:15:30,726 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 2: state invariant 54 holds.
+2026-10-16T18:15:30,727 [zio-default-async-5] INFO  a.f.a.t.b.t.TransitionExecutorImpl - Step 2: picking a transition out of 2 transition(s)
+2026-10-16T18:15:30,741 [zio-default-async-5] DEBUG a.f.a.t.b.t.TransitionExecutorImpl - Step #3, transition #0
+2026-10-16T18:15:30,741 [zio-default-async-5] DEBUG a.f.a.t.b.t.TransitionExecutorImpl - Translating to SMT
+2026-10-16T18:15:30,878 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - Step 3: Transition #0. Is it enabled?
+2026-10-16T18:15:32,880 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - Step 3: Transition #0 is enabled
+2026-10-16T18:15:32,880 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 3: Checking 63 state invariants
+2026-10-16T18:15:32,881 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 3: Checking state invariant 0
+2026-10-16T18:15:33,018 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 3: state invariant 0 holds.
+2026-10-16T18:15:33,019 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 3: Checking state invariant 1
+2026-10-16T18:15:33,108 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 3: state invariant 1 holds.
+2026-10-16T18:15:33,109 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 3: Checking state invariant 2
+2026-10-16T18:15:33,161 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 3: state invariant 2 holds.
+2026-10-16T18:15:33,162 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 3: Checking state invariant 3
+2026-10-16T18:15:33,215 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 3: state invariant 3 holds.
+2026-10-16T18:15:33,216 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 3: Checking state invariant 4
+2026-10-16T18:15:34,919 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 3: state invariant 4 holds.
+2026-10-16T18:15:34,921 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 3: Checking state invariant 5
+2026-10-16T18:15:36,769 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 3: state invariant 5 holds.
+2026-10-16T18:15:36,771 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 3: Checking state invariant 6
+2026-10-16T18:15:37,104 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 3: state invariant 6 holds.
+2026-10-16T18:15:37,106 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 3: Checking state invariant 7
+2026-10-16T18:15:37,250 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 3: state invariant 7 holds.
+2026-10-16T18:15:37,252 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 3: Checking state invariant 8
+2026-10-16T18:15:37,270 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 3: state invariant 8 holds.
+2026-10-16T18:15:37,271 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 3: Checking state invariant 9
+2026-10-16T18:15:37,290 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 3: state invariant 9 holds.
+2026-10-16T18:15:37,291 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 3: Checking state invariant 10
+2026-10-16T18:15:37,322 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 3: state invariant 10 holds.
+2026-10-16T18:15:37,323 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 3: Checking state invariant 11
+2026-10-16T18:15:37,329 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 3: state invariant 11 holds.
+2026-10-16T18:15:37,330 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 3: Checking state invariant 12
+2026-10-16T18:15:37,367 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 3: state invariant 12 holds.
+2026-10-16T18:15:37,367 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 3: Checking state invariant 13
+2026-10-16T18:15:37,390 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 3: state invariant 13 holds.
+2026-10-16T18:15:37,391 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 3: Checking state invariant 14
+2026-10-16T18:15:37,423 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 3: state invariant 14 holds.
+2026-10-16T18:15:37,424 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 3: Checking state invariant 15
+2026-10-16T18:15:37,478 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 3: state invariant 15 holds.
+2026-10-16T18:15:37,479 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 3: Checking state invariant 16
+2026-10-16T18:15:37,508 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 3: state invariant 16 holds.
+2026-10-16T18:15:37,509 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 3: Checking state invariant 17
+2026-10-16T18:15:37,529 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 3: state invariant 17 holds.
+2026-10-16T18:15:37,530 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 3: Checking state invariant 18
+2026-10-16T18:15:37,549 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 3: state invariant 18 holds.
+2026-10-16T18:15:37,550 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 3: Checking state invariant 19
+2026-10-16T18:15:39,263 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 3: state invariant 19 holds.
+2026-10-16T18:15:39,265 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 3: Checking state invariant 20
+2026-10-16T18:15:40,570 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 3: state invariant 20 holds.
+2026-10-16T18:15:40,573 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 3: Checking state invariant 21
+2026-10-16T18:15:40,573 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 3: state invariant 21 holds.
+2026-10-16T18:15:40,573 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 3: Checking state invariant 22
+2026-10-16T18:15:40,573 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 3: state invariant 22 holds.
+2026-10-16T18:15:40,574 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 3: Checking state invariant 23
+2026-10-16T18:15:40,578 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 3: state invariant 23 holds.
+2026-10-16T18:15:40,579 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 3: Checking state invariant 24
+2026-10-16T18:15:40,579 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 3: state invariant 24 holds.
+2026-10-16T18:15:40,579 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 3: Checking state invariant 25
+2026-10-16T18:15:40,579 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 3: state invariant 25 holds.
+2026-10-16T18:15:40,580 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 3: Checking state invariant 26
+2026-10-16T18:15:40,580 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 3: state invariant 26 holds.
+2026-10-16T18:15:40,580 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 3: Checking state invariant 27
+2026-10-16T18:15:40,580 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 3: state invariant 27 holds.
+2026-10-16T18:15:40,580 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 3: Checking state invariant 28
+2026-10-16T18:15:40,580 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 3: state invariant 28 holds.
+2026-10-16T18:15:40,581 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 3: Checking state invariant 29
+2026-10-16T18:15:40,581 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 3: state invariant 29 holds.
+2026-10-16T18:15:40,581 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 3: Checking state invariant 30
+2026-10-16T18:15:40,581 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 3: state invariant 30 holds.
+2026-10-16T18:15:40,581 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 3: Checking state invariant 31
+2026-10-16T18:15:40,581 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 3: state invariant 31 holds.
+2026-10-16T18:15:40,582 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 3: Checking state invariant 32
+2026-10-16T18:15:40,582 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 3: state invariant 32 holds.
+2026-10-16T18:15:40,582 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 3: Checking state invariant 33
+2026-10-16T18:15:40,582 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 3: state invariant 33 holds.
+2026-10-16T18:15:40,582 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 3: Checking state invariant 34
+2026-10-16T18:15:40,649 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 3: state invariant 34 holds.
+2026-10-16T18:15:40,651 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 3: Checking state invariant 35
+2026-10-16T18:15:40,702 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 3: state invariant 35 holds.
+2026-10-16T18:15:40,702 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 3: Checking state invariant 36
+2026-10-16T18:15:40,755 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 3: state invariant 36 holds.
+2026-10-16T18:15:40,757 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 3: Checking state invariant 37
+2026-10-16T18:15:51,077 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 3: state invariant 37 holds.
+2026-10-16T18:15:51,087 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 3: Checking state invariant 38
+2026-10-16T18:15:51,858 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 3: state invariant 38 holds.
+2026-10-16T18:15:51,860 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 3: Checking state invariant 39
+2026-10-16T18:15:52,424 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 3: state invariant 39 holds.
+2026-10-16T18:15:52,425 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 3: Checking state invariant 40
+2026-10-16T18:16:06,169 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 3: state invariant 40 holds.
+2026-10-16T18:16:06,191 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 3: Checking state invariant 41
+2026-10-16T18:16:06,472 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 3: state invariant 41 holds.
+2026-10-16T18:16:06,473 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 3: Checking state invariant 42
+2026-10-16T18:16:07,025 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 3: state invariant 42 holds.
+2026-10-16T18:16:07,027 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 3: Checking state invariant 43
+2026-10-16T18:16:33,669 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 3: state invariant 43 holds.
+2026-10-16T18:16:33,733 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 3: Checking state invariant 44
+2026-10-16T18:16:35,031 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 3: state invariant 44 holds.
+2026-10-16T18:16:35,034 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 3: Checking state invariant 45
+2026-10-16T18:16:35,105 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 3: state invariant 45 holds.
+2026-10-16T18:16:35,106 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 3: Checking state invariant 46
+2026-10-16T18:16:43,643 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 3: state invariant 46 holds.
+2026-10-16T18:16:43,651 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 3: Checking state invariant 47
+2026-10-16T18:16:43,976 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 3: state invariant 47 holds.
+2026-10-16T18:16:43,976 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 3: Checking state invariant 48
+2026-10-16T18:16:49,145 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 3: state invariant 48 holds.
+2026-10-16T18:16:49,151 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 3: Checking state invariant 49
+2026-10-16T18:16:49,317 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 3: state invariant 49 holds.
+2026-10-16T18:16:49,318 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 3: Checking state invariant 50
+2026-10-16T18:16:49,371 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 3: state invariant 50 holds.
+2026-10-16T18:16:49,372 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 3: Checking state invariant 51
+2026-10-16T18:16:50,017 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 3: state invariant 51 holds.
+2026-10-16T18:16:50,018 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 3: Checking state invariant 52
+2026-10-16T18:16:51,577 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 3: state invariant 52 holds.
+2026-10-16T18:16:51,579 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 3: Checking state invariant 53
+2026-10-16T18:16:51,726 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 3: state invariant 53 holds.
+2026-10-16T18:16:51,727 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 3: Checking state invariant 54
+2026-10-16T18:16:51,897 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 3: state invariant 54 holds.
+2026-10-16T18:16:51,898 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 3: Checking state invariant 55
+2026-10-16T18:16:51,944 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 3: state invariant 55 holds.
+2026-10-16T18:16:51,945 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 3: Checking state invariant 56
+2026-10-16T18:16:51,987 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 3: state invariant 56 holds.
+2026-10-16T18:16:51,988 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 3: Checking state invariant 57
+2026-10-16T18:16:58,188 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 3: state invariant 57 holds.
+2026-10-16T18:16:58,191 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 3: Checking state invariant 58
+2026-10-16T18:16:58,429 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 3: state invariant 58 holds.
+2026-10-16T18:16:58,430 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 3: Checking state invariant 59
+2026-10-16T18:16:58,582 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 3: state invariant 59 holds.
+2026-10-16T18:16:58,584 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 3: Checking state invariant 60
+2026-10-16T18:16:58,639 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 3: state invariant 60 holds.
+2026-10-16T18:16:58,640 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 3: Checking state invariant 61
+2026-10-16T18:16:58,730 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 3: state invariant 61 holds.
+2026-10-16T18:16:58,731 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 3: Checking state invariant 62
+2026-10-16T18:16:58,760 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 3: state invariant 62 holds.
+2026-10-16T18:16:58,767 [zio-default-async-5] DEBUG a.f.a.t.b.t.TransitionExecutorImpl - Step #3, transition #1
+2026-10-16T18:16:58,767 [zio-default-async-5] DEBUG a.f.a.t.b.t.TransitionExecutorImpl - Translating to SMT
+2026-10-16T18:16:58,769 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - Step 3: Transition #1. Is it enabled?
+2026-10-16T18:17:01,753 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - Step 3: Transition #1 is enabled
+2026-10-16T18:17:01,753 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 3: Checking 7 state invariants
+2026-10-16T18:17:01,753 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 3: Checking state invariant 41
+2026-10-16T18:17:01,898 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 3: state invariant 41 holds.
+2026-10-16T18:17:01,900 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 3: Checking state invariant 42
+2026-10-16T18:17:02,186 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 3: state invariant 42 holds.
+2026-10-16T18:17:02,187 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 3: Checking state invariant 43
+2026-10-16T18:17:10,237 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 3: state invariant 43 holds.
+2026-10-16T18:17:10,255 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 3: Checking state invariant 44
+2026-10-16T18:17:10,977 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 3: state invariant 44 holds.
+2026-10-16T18:17:10,981 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 3: Checking state invariant 46
+2026-10-16T18:17:14,568 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 3: state invariant 46 holds.
+2026-10-16T18:17:14,571 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 3: Checking state invariant 53
+2026-10-16T18:17:14,647 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 3: state invariant 53 holds.
+2026-10-16T18:17:14,648 [zio-default-async-5] DEBUG a.f.a.t.b.SeqModelChecker - State 3: Checking state invariant 54
+2026-10-16T18:17:14,666 [zio-default-async-5] INFO  a.f.a.t.b.SeqModelChecker - State 3: state invariant 54 holds.
+2026-10-16T18:17:14,671 [zio-default-async-5] INFO  a.f.a.t.b.t.TransitionExecutorImpl - Step 3: picking a transition out of 2 transition(s)
+2026-10-16T18:17:14,714 [zio-default-async-5] DEBUG a.f.a.t.b.s.Z3SolverContext - Disposing Z3 solver context 0
+2026-10-16T18:17:14,798 [zio-default-async-5] INFO  a.f.a.t.b.p.BoundedCheckerPassImpl - The outcome is: NoError
+2026-10-16T18:17:14,798 [zio-default-async-5] DEBUG a.f.a.i.p.PassChainExecutor - PASS #13: BoundedChecker [OK]

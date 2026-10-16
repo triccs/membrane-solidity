@@ -1,0 +1,600 @@
+{
+  "schema": 1,
+  "manifest_excludes_itself": true,
+  "copied_payloads": 81,
+  "authored_payloads": 3,
+  "payload_count": 84,
+  "payload_bytes": 480787,
+  "files": [
+    {
+      "bundle_path": "model/original.qnt",
+      "source_path": "/private/tmp/carry-maturity-apalache-model-20261016-da95294f-98dc-4d78-bd02-f0458b99012f/original.qnt",
+      "sha256": "df5390fc1138d1f21db7ead08f9403b1e15ba9ff1c9944730f1d101da295993b",
+      "bytes": 13726,
+      "purpose": "Frozen model inputs and exact indexed-fold/declaration-only transformation provenance"
+    },
+    {
+      "bundle_path": "model/candidate.qnt",
+      "source_path": "/private/tmp/carry-maturity-apalache-model-20261016-da95294f-98dc-4d78-bd02-f0458b99012f/candidate.qnt",
+      "sha256": "aadd77b68c73a72fb9a11bafc8f513f6f2f1ef92107b3265a6c89982392f4ab8",
+      "bytes": 14396,
+      "purpose": "Frozen model inputs and exact indexed-fold/declaration-only transformation provenance"
+    },
+    {
+      "bundle_path": "model/candidate_control_import.qnt",
+      "source_path": "/private/tmp/carry-maturity-apalache-model-20261016-da95294f-98dc-4d78-bd02-f0458b99012f/candidate_control_import.qnt",
+      "sha256": "6ebf664d7ec804f210b43af320373fdb5ddcc68a7841ab4c9c9f7dc3b1e5f31b",
+      "bytes": 14415,
+      "purpose": "Frozen model inputs and exact indexed-fold/declaration-only transformation provenance"
+    },
+    {
+      "bundle_path": "model/TRANSFORMATIONS.json",
+      "source_path": "/private/tmp/carry-maturity-apalache-model-20261016-da95294f-98dc-4d78-bd02-f0458b99012f/TRANSFORMATIONS.json",
+      "sha256": "9a6fb735485b1730cdc17b85e9248c6626f9ce51004a1d63cda8384e0f1189aa",
+      "bytes": 6950,
+      "purpose": "Frozen model inputs and exact indexed-fold/declaration-only transformation provenance"
+    },
+    {
+      "bundle_path": "model/PREPARED_README.md",
+      "source_path": "/private/tmp/carry-maturity-apalache-model-20261016-da95294f-98dc-4d78-bd02-f0458b99012f/README.md",
+      "sha256": "2a50112029433eeaee7013399bb396c4de3565f589f429c829205fe63dc60d23",
+      "bytes": 2234,
+      "purpose": "Historical unexecuted transformation preparation"
+    },
+    {
+      "bundle_path": "controls/maturity_fold_controls.qnt",
+      "source_path": "/private/tmp/carry-maturity-apalache-model-20261016-da95294f-98dc-4d78-bd02-f0458b99012f/maturity_fold_controls.qnt",
+      "sha256": "ac55d6519e18aeaf874ef2de7a005fa027de2e186064b028ddf81d0e52c6ee9a",
+      "bytes": 2585,
+      "purpose": "Actual successful TS control input"
+    },
+    {
+      "bundle_path": "controls/history/maturity_fold_controls.qnt.before-module-name",
+      "source_path": "/private/tmp/carry-maturity-apalache-model-20261016-da95294f-98dc-4d78-bd02-f0458b99012f/maturity_fold_controls.qnt.before-module-name",
+      "sha256": "e8574bf12c90e2a89c2767fc29f4b71eb12ede3fecbc49b8c3b086eca24f63a1",
+      "bytes": 2544,
+      "purpose": "Historical failed driver/manifest/runner epoch; not corrected in place"
+    },
+    {
+      "bundle_path": "controls/history/maturity_fold_controls.qnt.before-single-init",
+      "source_path": "/private/tmp/carry-maturity-apalache-model-20261016-da95294f-98dc-4d78-bd02-f0458b99012f/maturity_fold_controls.qnt.before-single-init",
+      "sha256": "30cf8d50b65d272d98edf2709b29ef3312f16d404ab804ac1f07b21ae5a03ca6",
+      "bytes": 2578,
+      "purpose": "Historical failed driver/manifest/runner epoch; not corrected in place"
+    },
+    {
+      "bundle_path": "controls/CONTROL_COMMANDS.json",
+      "source_path": "/private/tmp/carry-maturity-apalache-model-20261016-da95294f-98dc-4d78-bd02-f0458b99012f/CONTROL_COMMANDS.json",
+      "sha256": "4345a99eb63acab294df03ef34f0a460a6861691ce397304e7952287939e099f",
+      "bytes": 6530,
+      "purpose": "Actual successful TS control input"
+    },
+    {
+      "bundle_path": "controls/history/CONTROL_COMMANDS.json.before-module-name",
+      "source_path": "/private/tmp/carry-maturity-apalache-model-20261016-da95294f-98dc-4d78-bd02-f0458b99012f/CONTROL_COMMANDS.json.before-module-name",
+      "sha256": "868cc5cc391953e56f81ac05f86394bb48f30ebc0588dff25184bbb4c4fea736",
+      "bytes": 4823,
+      "purpose": "Historical failed driver/manifest/runner epoch; not corrected in place"
+    },
+    {
+      "bundle_path": "controls/history/CONTROL_COMMANDS.json.before-single-init",
+      "source_path": "/private/tmp/carry-maturity-apalache-model-20261016-da95294f-98dc-4d78-bd02-f0458b99012f/CONTROL_COMMANDS.json.before-single-init",
+      "sha256": "d0595641f97777b7b2e3e08289ceea78eb0652db8c7d11b56b3b3770bc206224",
+      "bytes": 6048,
+      "purpose": "Historical failed driver/manifest/runner epoch; not corrected in place"
+    },
+    {
+      "bundle_path": "controls/run_controls.py",
+      "source_path": "/private/tmp/carry-maturity-apalache-model-20261016-da95294f-98dc-4d78-bd02-f0458b99012f/run_controls.py",
+      "sha256": "7c94557d561644dcc19e32010b2176a4d11a7b224e35d26f4606eeb82f66f535",
+      "bytes": 8552,
+      "purpose": "Actual successful TS control input"
+    },
+    {
+      "bundle_path": "controls/history/run_controls.py.before-module-name",
+      "source_path": "/private/tmp/carry-maturity-apalache-model-20261016-da95294f-98dc-4d78-bd02-f0458b99012f/run_controls.py.before-module-name",
+      "sha256": "1a0fc2bebf6b3e3f818a5aeb1f987931ac964b977da4020666261b012b3bfa91",
+      "bytes": 8552,
+      "purpose": "Historical failed driver/manifest/runner epoch; not corrected in place"
+    },
+    {
+      "bundle_path": "controls/history/run_controls.py.before-single-init",
+      "source_path": "/private/tmp/carry-maturity-apalache-model-20261016-da95294f-98dc-4d78-bd02-f0458b99012f/run_controls.py.before-single-init",
+      "sha256": "3b1d48012d1771a2aa5f0d0ac25637db461093a2c260317e287ff6432780e880",
+      "bytes": 8552,
+      "purpose": "Historical failed driver/manifest/runner epoch; not corrected in place"
+    },
+    {
+      "bundle_path": "controls/PARENT_CONTROL_REVIEW.json",
+      "source_path": "/private/tmp/carry-maturity-apalache-model-20261016-da95294f-98dc-4d78-bd02-f0458b99012f/PARENT_CONTROL_REVIEW.json",
+      "sha256": "d964701d75d3cb4a461b37fb6ac40532377c9a7989bc70872161bdb8aa3e8682",
+      "bytes": 4226,
+      "purpose": "Parent exact named-outcome review, including expanded imported selection"
+    },
+    {
+      "bundle_path": "controls/runs/controls-7dac49512d8b48d192b787f40e511045/helper-controls.stdout",
+      "source_path": "/private/tmp/carry-maturity-apalache-model-20261016-da95294f-98dc-4d78-bd02-f0458b99012f/controls-7dac49512d8b48d192b787f40e511045/helper-controls.stdout",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0,
+      "purpose": "Actual raw TS attempt, exclusive stage bytes, launch and terminal receipt"
+    },
+    {
+      "bundle_path": "controls/runs/controls-7dac49512d8b48d192b787f40e511045/launch.json",
+      "source_path": "/private/tmp/carry-maturity-apalache-model-20261016-da95294f-98dc-4d78-bd02-f0458b99012f/controls-7dac49512d8b48d192b787f40e511045/launch.json",
+      "sha256": "64eb8c1263dec9c500a746627c438e38a7d794c1a4b663f2605c5eaa3691a4fd",
+      "bytes": 3580,
+      "purpose": "Actual raw TS attempt, exclusive stage bytes, launch and terminal receipt"
+    },
+    {
+      "bundle_path": "controls/runs/controls-7dac49512d8b48d192b787f40e511045/negative-0/carry_full_close_maturity.qnt",
+      "source_path": "/private/tmp/carry-maturity-apalache-model-20261016-da95294f-98dc-4d78-bd02-f0458b99012f/controls-7dac49512d8b48d192b787f40e511045/negative-0/carry_full_close_maturity.qnt",
+      "sha256": "df5390fc1138d1f21db7ead08f9403b1e15ba9ff1c9944730f1d101da295993b",
+      "bytes": 13726,
+      "purpose": "Actual raw TS attempt, exclusive stage bytes, launch and terminal receipt"
+    },
+    {
+      "bundle_path": "controls/runs/controls-7dac49512d8b48d192b787f40e511045/negative-0/carry_full_close_maturity_negative.qnt",
+      "source_path": "/private/tmp/carry-maturity-apalache-model-20261016-da95294f-98dc-4d78-bd02-f0458b99012f/controls-7dac49512d8b48d192b787f40e511045/negative-0/carry_full_close_maturity_negative.qnt",
+      "sha256": "f9dd4bb0caf323cef3d846e94ec9fd66594ebaede068a1adb4921f5421242e42",
+      "bytes": 2334,
+      "purpose": "Actual raw TS attempt, exclusive stage bytes, launch and terminal receipt"
+    },
+    {
+      "bundle_path": "controls/runs/controls-7dac49512d8b48d192b787f40e511045/negative-1/carry_full_close_maturity.qnt",
+      "source_path": "/private/tmp/carry-maturity-apalache-model-20261016-da95294f-98dc-4d78-bd02-f0458b99012f/controls-7dac49512d8b48d192b787f40e511045/negative-1/carry_full_close_maturity.qnt",
+      "sha256": "aadd77b68c73a72fb9a11bafc8f513f6f2f1ef92107b3265a6c89982392f4ab8",
+      "bytes": 14396,
+      "purpose": "Actual raw TS attempt, exclusive stage bytes, launch and terminal receipt"
+    },
+    {
+      "bundle_path": "controls/runs/controls-7dac49512d8b48d192b787f40e511045/negative-1/carry_full_close_maturity_negative.qnt",
+      "source_path": "/private/tmp/carry-maturity-apalache-model-20261016-da95294f-98dc-4d78-bd02-f0458b99012f/controls-7dac49512d8b48d192b787f40e511045/negative-1/carry_full_close_maturity_negative.qnt",
+      "sha256": "f9dd4bb0caf323cef3d846e94ec9fd66594ebaede068a1adb4921f5421242e42",
+      "bytes": 2334,
+      "purpose": "Actual raw TS attempt, exclusive stage bytes, launch and terminal receipt"
+    },
+    {
+      "bundle_path": "controls/runs/controls-7dac49512d8b48d192b787f40e511045/result.json",
+      "source_path": "/private/tmp/carry-maturity-apalache-model-20261016-da95294f-98dc-4d78-bd02-f0458b99012f/controls-7dac49512d8b48d192b787f40e511045/result.json",
+      "sha256": "e9a048d8814e54f37bc433a7666db4d69a8a5b922c2cf7602b15a22b2644273b",
+      "bytes": 7646,
+      "purpose": "Actual raw TS attempt, exclusive stage bytes, launch and terminal receipt"
+    },
+    {
+      "bundle_path": "controls/runs/controls-8c091111f44c4b67a139bac51d9f2e89/helper-controls.stderr",
+      "source_path": "/private/tmp/carry-maturity-apalache-model-20261016-da95294f-98dc-4d78-bd02-f0458b99012f/controls-8c091111f44c4b67a139bac51d9f2e89/helper-controls.stderr",
+      "sha256": "064349e48458235ae119c8ab5c00a481bf5c3519e1618cc6781ee17af7c1a305",
+      "bytes": 4615,
+      "purpose": "Actual raw TS attempt, exclusive stage bytes, launch and terminal receipt"
+    },
+    {
+      "bundle_path": "controls/runs/controls-8c091111f44c4b67a139bac51d9f2e89/helper-controls.stdout",
+      "source_path": "/private/tmp/carry-maturity-apalache-model-20261016-da95294f-98dc-4d78-bd02-f0458b99012f/controls-8c091111f44c4b67a139bac51d9f2e89/helper-controls.stdout",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0,
+      "purpose": "Actual raw TS attempt, exclusive stage bytes, launch and terminal receipt"
+    },
+    {
+      "bundle_path": "controls/runs/controls-8c091111f44c4b67a139bac51d9f2e89/launch.json",
+      "source_path": "/private/tmp/carry-maturity-apalache-model-20261016-da95294f-98dc-4d78-bd02-f0458b99012f/controls-8c091111f44c4b67a139bac51d9f2e89/launch.json",
+      "sha256": "74e4d79b7041354502a3db342567ef8ed24eab0b1cbd0d286d9975f1b7fa4ace",
+      "bytes": 3771,
+      "purpose": "Actual raw TS attempt, exclusive stage bytes, launch and terminal receipt"
+    },
+    {
+      "bundle_path": "controls/runs/controls-8c091111f44c4b67a139bac51d9f2e89/negative-0/carry_full_close_maturity.qnt",
+      "source_path": "/private/tmp/carry-maturity-apalache-model-20261016-da95294f-98dc-4d78-bd02-f0458b99012f/controls-8c091111f44c4b67a139bac51d9f2e89/negative-0/carry_full_close_maturity.qnt",
+      "sha256": "df5390fc1138d1f21db7ead08f9403b1e15ba9ff1c9944730f1d101da295993b",
+      "bytes": 13726,
+      "purpose": "Actual raw TS attempt, exclusive stage bytes, launch and terminal receipt"
+    },
+    {
+      "bundle_path": "controls/runs/controls-8c091111f44c4b67a139bac51d9f2e89/negative-0/carry_full_close_maturity_negative.qnt",
+      "source_path": "/private/tmp/carry-maturity-apalache-model-20261016-da95294f-98dc-4d78-bd02-f0458b99012f/controls-8c091111f44c4b67a139bac51d9f2e89/negative-0/carry_full_close_maturity_negative.qnt",
+      "sha256": "f9dd4bb0caf323cef3d846e94ec9fd66594ebaede068a1adb4921f5421242e42",
+      "bytes": 2334,
+      "purpose": "Actual raw TS attempt, exclusive stage bytes, launch and terminal receipt"
+    },
+    {
+      "bundle_path": "controls/runs/controls-8c091111f44c4b67a139bac51d9f2e89/negative-1/carry_full_close_maturity.qnt",
+      "source_path": "/private/tmp/carry-maturity-apalache-model-20261016-da95294f-98dc-4d78-bd02-f0458b99012f/controls-8c091111f44c4b67a139bac51d9f2e89/negative-1/carry_full_close_maturity.qnt",
+      "sha256": "aadd77b68c73a72fb9a11bafc8f513f6f2f1ef92107b3265a6c89982392f4ab8",
+      "bytes": 14396,
+      "purpose": "Actual raw TS attempt, exclusive stage bytes, launch and terminal receipt"
+    },
+    {
+      "bundle_path": "controls/runs/controls-8c091111f44c4b67a139bac51d9f2e89/negative-1/carry_full_close_maturity_negative.qnt",
+      "source_path": "/private/tmp/carry-maturity-apalache-model-20261016-da95294f-98dc-4d78-bd02-f0458b99012f/controls-8c091111f44c4b67a139bac51d9f2e89/negative-1/carry_full_close_maturity_negative.qnt",
+      "sha256": "f9dd4bb0caf323cef3d846e94ec9fd66594ebaede068a1adb4921f5421242e42",
+      "bytes": 2334,
+      "purpose": "Actual raw TS attempt, exclusive stage bytes, launch and terminal receipt"
+    },
+    {
+      "bundle_path": "controls/runs/controls-8c091111f44c4b67a139bac51d9f2e89/result.json",
+      "source_path": "/private/tmp/carry-maturity-apalache-model-20261016-da95294f-98dc-4d78-bd02-f0458b99012f/controls-8c091111f44c4b67a139bac51d9f2e89/result.json",
+      "sha256": "d01852767bb4a2a6c8623040d76d6de92e60693d03069756ed3baa89287fc318",
+      "bytes": 8031,
+      "purpose": "Actual raw TS attempt, exclusive stage bytes, launch and terminal receipt"
+    },
+    {
+      "bundle_path": "controls/runs/controls-664021e2bdb44845b30484a46c6869c4/helper-controls.stderr",
+      "source_path": "/private/tmp/carry-maturity-apalache-model-20261016-da95294f-98dc-4d78-bd02-f0458b99012f/controls-664021e2bdb44845b30484a46c6869c4/helper-controls.stderr",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0,
+      "purpose": "Actual raw TS attempt, exclusive stage bytes, launch and terminal receipt"
+    },
+    {
+      "bundle_path": "controls/runs/controls-664021e2bdb44845b30484a46c6869c4/helper-controls.stdout",
+      "source_path": "/private/tmp/carry-maturity-apalache-model-20261016-da95294f-98dc-4d78-bd02-f0458b99012f/controls-664021e2bdb44845b30484a46c6869c4/helper-controls.stdout",
+      "sha256": "9ef0a51cd9cb42b7bb5efadd629cc6245723be6c47ede8608fdd006793231107",
+      "bytes": 1324,
+      "purpose": "Actual raw TS attempt, exclusive stage bytes, launch and terminal receipt"
+    },
+    {
+      "bundle_path": "controls/runs/controls-664021e2bdb44845b30484a46c6869c4/launch.json",
+      "source_path": "/private/tmp/carry-maturity-apalache-model-20261016-da95294f-98dc-4d78-bd02-f0458b99012f/controls-664021e2bdb44845b30484a46c6869c4/launch.json",
+      "sha256": "d6fbfef6987e4164f0e7d531edc44f31649ac2ab011da09dd0b36d90498d669c",
+      "bytes": 3773,
+      "purpose": "Actual raw TS attempt, exclusive stage bytes, launch and terminal receipt"
+    },
+    {
+      "bundle_path": "controls/runs/controls-664021e2bdb44845b30484a46c6869c4/negative-0/carry_full_close_maturity.qnt",
+      "source_path": "/private/tmp/carry-maturity-apalache-model-20261016-da95294f-98dc-4d78-bd02-f0458b99012f/controls-664021e2bdb44845b30484a46c6869c4/negative-0/carry_full_close_maturity.qnt",
+      "sha256": "df5390fc1138d1f21db7ead08f9403b1e15ba9ff1c9944730f1d101da295993b",
+      "bytes": 13726,
+      "purpose": "Actual raw TS attempt, exclusive stage bytes, launch and terminal receipt"
+    },
+    {
+      "bundle_path": "controls/runs/controls-664021e2bdb44845b30484a46c6869c4/negative-0/carry_full_close_maturity_negative.qnt",
+      "source_path": "/private/tmp/carry-maturity-apalache-model-20261016-da95294f-98dc-4d78-bd02-f0458b99012f/controls-664021e2bdb44845b30484a46c6869c4/negative-0/carry_full_close_maturity_negative.qnt",
+      "sha256": "f9dd4bb0caf323cef3d846e94ec9fd66594ebaede068a1adb4921f5421242e42",
+      "bytes": 2334,
+      "purpose": "Actual raw TS attempt, exclusive stage bytes, launch and terminal receipt"
+    },
+    {
+      "bundle_path": "controls/runs/controls-664021e2bdb44845b30484a46c6869c4/negative-0-badBaseCounterexample.stderr",
+      "source_path": "/private/tmp/carry-maturity-apalache-model-20261016-da95294f-98dc-4d78-bd02-f0458b99012f/controls-664021e2bdb44845b30484a46c6869c4/negative-0-badBaseCounterexample.stderr",
+      "sha256": "7880f94b001f34e172927175c742d4d8f3b7fafcfeb74def8d48056c0e134ba2",
+      "bytes": 20,
+      "purpose": "Actual raw TS attempt, exclusive stage bytes, launch and terminal receipt"
+    },
+    {
+      "bundle_path": "controls/runs/controls-664021e2bdb44845b30484a46c6869c4/negative-0-badBaseCounterexample.stdout",
+      "source_path": "/private/tmp/carry-maturity-apalache-model-20261016-da95294f-98dc-4d78-bd02-f0458b99012f/controls-664021e2bdb44845b30484a46c6869c4/negative-0-badBaseCounterexample.stdout",
+      "sha256": "de39b32d36c68e1c8b01d7c95328ad539b0c6b3d34a68a19160e2154599865b2",
+      "bytes": 928,
+      "purpose": "Actual raw TS attempt, exclusive stage bytes, launch and terminal receipt"
+    },
+    {
+      "bundle_path": "controls/runs/controls-664021e2bdb44845b30484a46c6869c4/negative-0-badEventCounterexample.stderr",
+      "source_path": "/private/tmp/carry-maturity-apalache-model-20261016-da95294f-98dc-4d78-bd02-f0458b99012f/controls-664021e2bdb44845b30484a46c6869c4/negative-0-badEventCounterexample.stderr",
+      "sha256": "7880f94b001f34e172927175c742d4d8f3b7fafcfeb74def8d48056c0e134ba2",
+      "bytes": 20,
+      "purpose": "Actual raw TS attempt, exclusive stage bytes, launch and terminal receipt"
+    },
+    {
+      "bundle_path": "controls/runs/controls-664021e2bdb44845b30484a46c6869c4/negative-0-badEventCounterexample.stdout",
+      "source_path": "/private/tmp/carry-maturity-apalache-model-20261016-da95294f-98dc-4d78-bd02-f0458b99012f/controls-664021e2bdb44845b30484a46c6869c4/negative-0-badEventCounterexample.stdout",
+      "sha256": "cab829eaff2d025b50ce5b83676e39a2d337132824d5794106fc3f91990a5311",
+      "bytes": 1063,
+      "purpose": "Actual raw TS attempt, exclusive stage bytes, launch and terminal receipt"
+    },
+    {
+      "bundle_path": "controls/runs/controls-664021e2bdb44845b30484a46c6869c4/negative-0-badGraceCounterexample.stderr",
+      "source_path": "/private/tmp/carry-maturity-apalache-model-20261016-da95294f-98dc-4d78-bd02-f0458b99012f/controls-664021e2bdb44845b30484a46c6869c4/negative-0-badGraceCounterexample.stderr",
+      "sha256": "7880f94b001f34e172927175c742d4d8f3b7fafcfeb74def8d48056c0e134ba2",
+      "bytes": 20,
+      "purpose": "Actual raw TS attempt, exclusive stage bytes, launch and terminal receipt"
+    },
+    {
+      "bundle_path": "controls/runs/controls-664021e2bdb44845b30484a46c6869c4/negative-0-badGraceCounterexample.stdout",
+      "source_path": "/private/tmp/carry-maturity-apalache-model-20261016-da95294f-98dc-4d78-bd02-f0458b99012f/controls-664021e2bdb44845b30484a46c6869c4/negative-0-badGraceCounterexample.stdout",
+      "sha256": "47be9c11bc5b8d7ab0cc6f4fa7f155a70732dad2dabc27569a32283c9d8596e6",
+      "bytes": 1105,
+      "purpose": "Actual raw TS attempt, exclusive stage bytes, launch and terminal receipt"
+    },
+    {
+      "bundle_path": "controls/runs/controls-664021e2bdb44845b30484a46c6869c4/negative-0-badPrefixCounterexample.stderr",
+      "source_path": "/private/tmp/carry-maturity-apalache-model-20261016-da95294f-98dc-4d78-bd02-f0458b99012f/controls-664021e2bdb44845b30484a46c6869c4/negative-0-badPrefixCounterexample.stderr",
+      "sha256": "7880f94b001f34e172927175c742d4d8f3b7fafcfeb74def8d48056c0e134ba2",
+      "bytes": 20,
+      "purpose": "Actual raw TS attempt, exclusive stage bytes, launch and terminal receipt"
+    },
+    {
+      "bundle_path": "controls/runs/controls-664021e2bdb44845b30484a46c6869c4/negative-0-badPrefixCounterexample.stdout",
+      "source_path": "/private/tmp/carry-maturity-apalache-model-20261016-da95294f-98dc-4d78-bd02-f0458b99012f/controls-664021e2bdb44845b30484a46c6869c4/negative-0-badPrefixCounterexample.stdout",
+      "sha256": "e1ca7a2e297976ada2551324a1468f5c3591fa0f1d7b9837aa4ee1688752f965",
+      "bytes": 1363,
+      "purpose": "Actual raw TS attempt, exclusive stage bytes, launch and terminal receipt"
+    },
+    {
+      "bundle_path": "controls/runs/controls-664021e2bdb44845b30484a46c6869c4/negative-0-badResetBackingCounterexample.stderr",
+      "source_path": "/private/tmp/carry-maturity-apalache-model-20261016-da95294f-98dc-4d78-bd02-f0458b99012f/controls-664021e2bdb44845b30484a46c6869c4/negative-0-badResetBackingCounterexample.stderr",
+      "sha256": "7880f94b001f34e172927175c742d4d8f3b7fafcfeb74def8d48056c0e134ba2",
+      "bytes": 20,
+      "purpose": "Actual raw TS attempt, exclusive stage bytes, launch and terminal receipt"
+    },
+    {
+      "bundle_path": "controls/runs/controls-664021e2bdb44845b30484a46c6869c4/negative-0-badResetBackingCounterexample.stdout",
+      "source_path": "/private/tmp/carry-maturity-apalache-model-20261016-da95294f-98dc-4d78-bd02-f0458b99012f/controls-664021e2bdb44845b30484a46c6869c4/negative-0-badResetBackingCounterexample.stdout",
+      "sha256": "6602d673f04988754ac2f7b3c65d2187e046474a6f06cb5fb2ab75fdacbd994c",
+      "bytes": 1133,
+      "purpose": "Actual raw TS attempt, exclusive stage bytes, launch and terminal receipt"
+    },
+    {
+      "bundle_path": "controls/runs/controls-664021e2bdb44845b30484a46c6869c4/negative-1/carry_full_close_maturity.qnt",
+      "source_path": "/private/tmp/carry-maturity-apalache-model-20261016-da95294f-98dc-4d78-bd02-f0458b99012f/controls-664021e2bdb44845b30484a46c6869c4/negative-1/carry_full_close_maturity.qnt",
+      "sha256": "aadd77b68c73a72fb9a11bafc8f513f6f2f1ef92107b3265a6c89982392f4ab8",
+      "bytes": 14396,
+      "purpose": "Actual raw TS attempt, exclusive stage bytes, launch and terminal receipt"
+    },
+    {
+      "bundle_path": "controls/runs/controls-664021e2bdb44845b30484a46c6869c4/negative-1/carry_full_close_maturity_negative.qnt",
+      "source_path": "/private/tmp/carry-maturity-apalache-model-20261016-da95294f-98dc-4d78-bd02-f0458b99012f/controls-664021e2bdb44845b30484a46c6869c4/negative-1/carry_full_close_maturity_negative.qnt",
+      "sha256": "f9dd4bb0caf323cef3d846e94ec9fd66594ebaede068a1adb4921f5421242e42",
+      "bytes": 2334,
+      "purpose": "Actual raw TS attempt, exclusive stage bytes, launch and terminal receipt"
+    },
+    {
+      "bundle_path": "controls/runs/controls-664021e2bdb44845b30484a46c6869c4/negative-1-badBaseCounterexample.stderr",
+      "source_path": "/private/tmp/carry-maturity-apalache-model-20261016-da95294f-98dc-4d78-bd02-f0458b99012f/controls-664021e2bdb44845b30484a46c6869c4/negative-1-badBaseCounterexample.stderr",
+      "sha256": "7880f94b001f34e172927175c742d4d8f3b7fafcfeb74def8d48056c0e134ba2",
+      "bytes": 20,
+      "purpose": "Actual raw TS attempt, exclusive stage bytes, launch and terminal receipt"
+    },
+    {
+      "bundle_path": "controls/runs/controls-664021e2bdb44845b30484a46c6869c4/negative-1-badBaseCounterexample.stdout",
+      "source_path": "/private/tmp/carry-maturity-apalache-model-20261016-da95294f-98dc-4d78-bd02-f0458b99012f/controls-664021e2bdb44845b30484a46c6869c4/negative-1-badBaseCounterexample.stdout",
+      "sha256": "0e73455c0f51bc313d0d7ce048e17ff40201c7c7da82b4e89f7aa982860fe82c",
+      "bytes": 928,
+      "purpose": "Actual raw TS attempt, exclusive stage bytes, launch and terminal receipt"
+    },
+    {
+      "bundle_path": "controls/runs/controls-664021e2bdb44845b30484a46c6869c4/negative-1-badEventCounterexample.stderr",
+      "source_path": "/private/tmp/carry-maturity-apalache-model-20261016-da95294f-98dc-4d78-bd02-f0458b99012f/controls-664021e2bdb44845b30484a46c6869c4/negative-1-badEventCounterexample.stderr",
+      "sha256": "7880f94b001f34e172927175c742d4d8f3b7fafcfeb74def8d48056c0e134ba2",
+      "bytes": 20,
+      "purpose": "Actual raw TS attempt, exclusive stage bytes, launch and terminal receipt"
+    },
+    {
+      "bundle_path": "controls/runs/controls-664021e2bdb44845b30484a46c6869c4/negative-1-badEventCounterexample.stdout",
+      "source_path": "/private/tmp/carry-maturity-apalache-model-20261016-da95294f-98dc-4d78-bd02-f0458b99012f/controls-664021e2bdb44845b30484a46c6869c4/negative-1-badEventCounterexample.stdout",
+      "sha256": "d2d682b9ad0b234750ed7a69a277fd73a4ffefac4d92fe291db2de5fa965502c",
+      "bytes": 1063,
+      "purpose": "Actual raw TS attempt, exclusive stage bytes, launch and terminal receipt"
+    },
+    {
+      "bundle_path": "controls/runs/controls-664021e2bdb44845b30484a46c6869c4/negative-1-badGraceCounterexample.stderr",
+      "source_path": "/private/tmp/carry-maturity-apalache-model-20261016-da95294f-98dc-4d78-bd02-f0458b99012f/controls-664021e2bdb44845b30484a46c6869c4/negative-1-badGraceCounterexample.stderr",
+      "sha256": "7880f94b001f34e172927175c742d4d8f3b7fafcfeb74def8d48056c0e134ba2",
+      "bytes": 20,
+      "purpose": "Actual raw TS attempt, exclusive stage bytes, launch and terminal receipt"
+    },
+    {
+      "bundle_path": "controls/runs/controls-664021e2bdb44845b30484a46c6869c4/negative-1-badGraceCounterexample.stdout",
+      "source_path": "/private/tmp/carry-maturity-apalache-model-20261016-da95294f-98dc-4d78-bd02-f0458b99012f/controls-664021e2bdb44845b30484a46c6869c4/negative-1-badGraceCounterexample.stdout",
+      "sha256": "a458972f3a49c113f87477fe9e438edf6ae5d182df267eaf9ea3d04c375e985e",
+      "bytes": 1105,
+      "purpose": "Actual raw TS attempt, exclusive stage bytes, launch and terminal receipt"
+    },
+    {
+      "bundle_path": "controls/runs/controls-664021e2bdb44845b30484a46c6869c4/negative-1-badPrefixCounterexample.stderr",
+      "source_path": "/private/tmp/carry-maturity-apalache-model-20261016-da95294f-98dc-4d78-bd02-f0458b99012f/controls-664021e2bdb44845b30484a46c6869c4/negative-1-badPrefixCounterexample.stderr",
+      "sha256": "7880f94b001f34e172927175c742d4d8f3b7fafcfeb74def8d48056c0e134ba2",
+      "bytes": 20,
+      "purpose": "Actual raw TS attempt, exclusive stage bytes, launch and terminal receipt"
+    },
+    {
+      "bundle_path": "controls/runs/controls-664021e2bdb44845b30484a46c6869c4/negative-1-badPrefixCounterexample.stdout",
+      "source_path": "/private/tmp/carry-maturity-apalache-model-20261016-da95294f-98dc-4d78-bd02-f0458b99012f/controls-664021e2bdb44845b30484a46c6869c4/negative-1-badPrefixCounterexample.stdout",
+      "sha256": "b7e3c87c9fb82ef53b5f8031ce2a6b6436b98c50dad59047078812d5fbf113d2",
+      "bytes": 1363,
+      "purpose": "Actual raw TS attempt, exclusive stage bytes, launch and terminal receipt"
+    },
+    {
+      "bundle_path": "controls/runs/controls-664021e2bdb44845b30484a46c6869c4/negative-1-badResetBackingCounterexample.stderr",
+      "source_path": "/private/tmp/carry-maturity-apalache-model-20261016-da95294f-98dc-4d78-bd02-f0458b99012f/controls-664021e2bdb44845b30484a46c6869c4/negative-1-badResetBackingCounterexample.stderr",
+      "sha256": "7880f94b001f34e172927175c742d4d8f3b7fafcfeb74def8d48056c0e134ba2",
+      "bytes": 20,
+      "purpose": "Actual raw TS attempt, exclusive stage bytes, launch and terminal receipt"
+    },
+    {
+      "bundle_path": "controls/runs/controls-664021e2bdb44845b30484a46c6869c4/negative-1-badResetBackingCounterexample.stdout",
+      "source_path": "/private/tmp/carry-maturity-apalache-model-20261016-da95294f-98dc-4d78-bd02-f0458b99012f/controls-664021e2bdb44845b30484a46c6869c4/negative-1-badResetBackingCounterexample.stdout",
+      "sha256": "632f6d53f15d7d741a0aa8b1aa5f891d109691672c5edb60f3f88d4729be9e4f",
+      "bytes": 1133,
+      "purpose": "Actual raw TS attempt, exclusive stage bytes, launch and terminal receipt"
+    },
+    {
+      "bundle_path": "controls/runs/controls-664021e2bdb44845b30484a46c6869c4/positive-0.stderr",
+      "source_path": "/private/tmp/carry-maturity-apalache-model-20261016-da95294f-98dc-4d78-bd02-f0458b99012f/controls-664021e2bdb44845b30484a46c6869c4/positive-0.stderr",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0,
+      "purpose": "Actual raw TS attempt, exclusive stage bytes, launch and terminal receipt"
+    },
+    {
+      "bundle_path": "controls/runs/controls-664021e2bdb44845b30484a46c6869c4/positive-0.stdout",
+      "source_path": "/private/tmp/carry-maturity-apalache-model-20261016-da95294f-98dc-4d78-bd02-f0458b99012f/controls-664021e2bdb44845b30484a46c6869c4/positive-0.stdout",
+      "sha256": "deccf7c1cfca71d1717fb44832f4997c436a66bcc529b1b7d879f0c0565528c2",
+      "bytes": 442,
+      "purpose": "Actual raw TS attempt, exclusive stage bytes, launch and terminal receipt"
+    },
+    {
+      "bundle_path": "controls/runs/controls-664021e2bdb44845b30484a46c6869c4/positive-1.stderr",
+      "source_path": "/private/tmp/carry-maturity-apalache-model-20261016-da95294f-98dc-4d78-bd02-f0458b99012f/controls-664021e2bdb44845b30484a46c6869c4/positive-1.stderr",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0,
+      "purpose": "Actual raw TS attempt, exclusive stage bytes, launch and terminal receipt"
+    },
+    {
+      "bundle_path": "controls/runs/controls-664021e2bdb44845b30484a46c6869c4/positive-1.stdout",
+      "source_path": "/private/tmp/carry-maturity-apalache-model-20261016-da95294f-98dc-4d78-bd02-f0458b99012f/controls-664021e2bdb44845b30484a46c6869c4/positive-1.stdout",
+      "sha256": "85face15b2ada47721f3c47092d70cf6503bc4f3024793ade30085da898b6a3f",
+      "bytes": 442,
+      "purpose": "Actual raw TS attempt, exclusive stage bytes, launch and terminal receipt"
+    },
+    {
+      "bundle_path": "controls/runs/controls-664021e2bdb44845b30484a46c6869c4/result.json",
+      "source_path": "/private/tmp/carry-maturity-apalache-model-20261016-da95294f-98dc-4d78-bd02-f0458b99012f/controls-664021e2bdb44845b30484a46c6869c4/result.json",
+      "sha256": "7d7df623283944c878590a5828a06229ba38891b60fdbfc76ef5f41919602968",
+      "bytes": 20773,
+      "purpose": "Actual raw TS attempt, exclusive stage bytes, launch and terminal receipt"
+    },
+    {
+      "bundle_path": "symbolic/run_symbolic.py",
+      "source_path": "/private/tmp/carry-maturity-symbolic-retry-20261016-2c19280a/run_symbolic.py",
+      "sha256": "f7165addbca3872803b5b82eb5daee38950d8c86a4b6fc33df1b535d1acdfa4c",
+      "bytes": 8271,
+      "purpose": "Actual symbolic retry inputs or independent parent review"
+    },
+    {
+      "bundle_path": "symbolic/PINNED_INPUTS.json",
+      "source_path": "/private/tmp/carry-maturity-symbolic-retry-20261016-2c19280a/PINNED_INPUTS.json",
+      "sha256": "a2d372d8a96341b6037991862e16468b5fb85a060e711913ecac8c1072cc5013",
+      "bytes": 3404,
+      "purpose": "Actual symbolic retry inputs or independent parent review"
+    },
+    {
+      "bundle_path": "symbolic/deny_download.cjs",
+      "source_path": "/private/tmp/carry-maturity-symbolic-retry-20261016-2c19280a/deny_download.cjs",
+      "sha256": "532b9b74585378917a71b0add602116f47a97bac4046b459da59df4b738500ef",
+      "bytes": 268,
+      "purpose": "Actual symbolic retry inputs or independent parent review"
+    },
+    {
+      "bundle_path": "symbolic/ORIGINS.json",
+      "source_path": "/private/tmp/carry-maturity-symbolic-retry-20261016-2c19280a/ORIGINS.json",
+      "sha256": "8904d213caf45f6b67a950c32234c7a5e701e6c406e83a719541417360d8ccdf",
+      "bytes": 1383,
+      "purpose": "Actual symbolic retry inputs or independent parent review"
+    },
+    {
+      "bundle_path": "symbolic/PARENT_BOUNDED_REVIEW.json",
+      "source_path": "/private/tmp/carry-maturity-symbolic-retry-20261016-2c19280a/PARENT_BOUNDED_REVIEW.json",
+      "sha256": "1b16306f5f7a063dd31417ea298e8ef23bb1b64de5090e389ce7a3d18747c893",
+      "bytes": 919,
+      "purpose": "Actual symbolic retry inputs or independent parent review"
+    },
+    {
+      "bundle_path": "symbolic/PREPARED_README.md",
+      "source_path": "/private/tmp/carry-maturity-symbolic-retry-20261016-2c19280a/README.md",
+      "sha256": "7fc220a93b9e3bd3d566fbb0ec765bbff4fb669b71d451dfd092bc54fab3640c",
+      "bytes": 8346,
+      "purpose": "Actual retry preparation and documented resource/lifecycle limits"
+    },
+    {
+      "bundle_path": "symbolic/runs/run-2d7d01e4b6524ba099e640a90b1fc7ed/_apalache-out/server/2026-10-16T18-15-13_11765772450124891967/detailed.log",
+      "source_path": "/private/tmp/carry-maturity-symbolic-retry-20261016-2c19280a/run-2d7d01e4b6524ba099e640a90b1fc7ed/_apalache-out/server/2026-10-16T18-15-13_11765772450124891967/detailed.log",
+      "sha256": "22655ebff6a4983388bddcacf7d81dbebbfdedb80936b067ffa4157b97f160d6",
+      "bytes": 75672,
+      "purpose": "Actual symbolic backend log, launch or terminal receipt; wrapper86 preserved"
+    },
+    {
+      "bundle_path": "symbolic/runs/run-2d7d01e4b6524ba099e640a90b1fc7ed/_apalache-out/server/2026-10-16T18-15-13_11765772450124891967/log0.smt",
+      "source_path": "/private/tmp/carry-maturity-symbolic-retry-20261016-2c19280a/run-2d7d01e4b6524ba099e640a90b1fc7ed/_apalache-out/server/2026-10-16T18-15-13_11765772450124891967/log0.smt",
+      "sha256": "c0a6e962b48d940e2c94211ebf831179df3ab27bac218e2147423717c09ea517",
+      "bytes": 76,
+      "purpose": "Actual symbolic backend log, launch or terminal receipt; wrapper86 preserved"
+    },
+    {
+      "bundle_path": "symbolic/runs/run-2d7d01e4b6524ba099e640a90b1fc7ed/_apalache-out/server/2026-10-16T18-15-13_11765772450124891967/run.txt",
+      "source_path": "/private/tmp/carry-maturity-symbolic-retry-20261016-2c19280a/run-2d7d01e4b6524ba099e640a90b1fc7ed/_apalache-out/server/2026-10-16T18-15-13_11765772450124891967/run.txt",
+      "sha256": "f80839a180956b377efe3cb85515cdcfcebb1936b6192245fee1b70d03c44062",
+      "bytes": 21,
+      "purpose": "Actual symbolic backend log, launch or terminal receipt; wrapper86 preserved"
+    },
+    {
+      "bundle_path": "symbolic/runs/run-2d7d01e4b6524ba099e640a90b1fc7ed/launch.json",
+      "source_path": "/private/tmp/carry-maturity-symbolic-retry-20261016-2c19280a/run-2d7d01e4b6524ba099e640a90b1fc7ed/launch.json",
+      "sha256": "7894905612c65f7b1cf3eab4620f06a686304ed594edb38c3dfea07aaa329927",
+      "bytes": 2785,
+      "purpose": "Actual symbolic backend log, launch or terminal receipt; wrapper86 preserved"
+    },
+    {
+      "bundle_path": "symbolic/runs/run-2d7d01e4b6524ba099e640a90b1fc7ed/quint-verify.stderr",
+      "source_path": "/private/tmp/carry-maturity-symbolic-retry-20261016-2c19280a/run-2d7d01e4b6524ba099e640a90b1fc7ed/quint-verify.stderr",
+      "sha256": "fca041f9e8592af07d838359e1622d2ae9eecc61fac0dcc9e434aef9257c9dbb",
+      "bytes": 898,
+      "purpose": "Actual symbolic backend log, launch or terminal receipt; wrapper86 preserved"
+    },
+    {
+      "bundle_path": "symbolic/runs/run-2d7d01e4b6524ba099e640a90b1fc7ed/quint-verify.stdout",
+      "source_path": "/private/tmp/carry-maturity-symbolic-retry-20261016-2c19280a/run-2d7d01e4b6524ba099e640a90b1fc7ed/quint-verify.stdout",
+      "sha256": "ea593c03310e79b5d198a3f87f09972b9e80702f776c1a7848ef89be55eba466",
+      "bytes": 27933,
+      "purpose": "Actual symbolic backend log, launch or terminal receipt; wrapper86 preserved"
+    },
+    {
+      "bundle_path": "symbolic/runs/run-2d7d01e4b6524ba099e640a90b1fc7ed/result.json",
+      "source_path": "/private/tmp/carry-maturity-symbolic-retry-20261016-2c19280a/run-2d7d01e4b6524ba099e640a90b1fc7ed/result.json",
+      "sha256": "47dfad5598f69042783b2557dfdf40134e35197220706ece61c9fafcd0924c2e",
+      "bytes": 5471,
+      "purpose": "Actual symbolic backend log, launch or terminal receipt; wrapper86 preserved"
+    },
+    {
+      "bundle_path": "tools/resource_guard.py",
+      "source_path": "/private/tmp/carry-full-close-candidate-native-integration-20261016/run_native_integration.py",
+      "sha256": "07915a155e307eb47fa796264f52ee8f35d490f156832fad150eeae293a37b89",
+      "bytes": 28947,
+      "purpose": "Pinned07915 resource/cancellation guard used by both adapters; source only"
+    },
+    {
+      "bundle_path": "tools/deadline_sigint_helper.py",
+      "source_path": "/private/tmp/carry-maturity-symbolic-preparation-20261016/run_symbolic.py",
+      "sha256": "68dd3b6f654615563dc3c9c113ca6354340766ef1caf9192898e88bc6cc7a9de",
+      "bytes": 7526,
+      "purpose": "Pinned68dd helper source imported by TS controls; original symbolic adapter"
+    },
+    {
+      "bundle_path": "history/original-symbolic/launch.json",
+      "source_path": "/private/tmp/carry-maturity-symbolic-preparation-20261016/run-74f46a754cfd4ba6ae645cbd82c051e9/launch.json",
+      "sha256": "196326e554fe69a60821c5ad164dab3c1742089312bdb63ceda5f90c69fdbe24",
+      "bytes": 2734,
+      "purpose": "Historical original-model unsupported-range attempt and cleanup boundary"
+    },
+    {
+      "bundle_path": "history/original-symbolic/result.json",
+      "source_path": "/private/tmp/carry-maturity-symbolic-preparation-20261016/run-74f46a754cfd4ba6ae645cbd82c051e9/result.json",
+      "sha256": "5ed70547633e5b617169ea77513252b488461258bcf37b832da02b3ed3e148d0",
+      "bytes": 5093,
+      "purpose": "Historical original-model unsupported-range attempt and cleanup boundary"
+    },
+    {
+      "bundle_path": "history/original-symbolic/quint-verify.stdout",
+      "source_path": "/private/tmp/carry-maturity-symbolic-preparation-20261016/run-74f46a754cfd4ba6ae645cbd82c051e9/quint-verify.stdout",
+      "sha256": "4e387ae3ebe691a72ee824e1583d5d08a3ef0be095a659c84f09c783905eef78",
+      "bytes": 7807,
+      "purpose": "Historical original-model unsupported-range attempt and cleanup boundary"
+    },
+    {
+      "bundle_path": "history/original-symbolic/quint-verify.stderr",
+      "source_path": "/private/tmp/carry-maturity-symbolic-preparation-20261016/run-74f46a754cfd4ba6ae645cbd82c051e9/quint-verify.stderr",
+      "sha256": "d1918b06fa26c68a7c7ae2140f90ea00a5d8211d0b274362a16c460f852c358d",
+      "bytes": 1003,
+      "purpose": "Historical original-model unsupported-range attempt and cleanup boundary"
+    },
+    {
+      "bundle_path": "README.md",
+      "source_path": null,
+      "sha256": "ee25ff0fc8b70a771d13aa7a5dc78cf57db54a681d5ee3b4b9e95d86a42b29f9",
+      "bytes": 8201,
+      "purpose": "Authored bounded evidence index and explicit limitations; no external copied origin"
+    },
+    {
+      "bundle_path": "raw-whitespace-logs.tar.gz",
+      "source_path": null,
+      "sha256": "2b926e9e203cb3953601dbbc8ace4ed54dddc99eab6b08770022e1134aa65222",
+      "bytes": 11894,
+      "purpose": "Deterministic byte-exact archive of only raw logs rejected by the existing whitespace gate"
+    },
+    {
+      "bundle_path": "RAW_LOG_ARCHIVE_MANIFEST.json",
+      "source_path": null,
+      "sha256": "80db0dfc10ac3fb8110a4ce60862eb289b0c369f8bb2703ae7061fc43eea4d9e",
+      "bytes": 1273,
+      "purpose": "External archive member origins/hashes and deterministic generation parameters"
+    }
+  ],
+  "archived_original_payloads": 1,
+  "archive_member_manifest": "RAW_LOG_ARCHIVE_MANIFEST.json"
+}

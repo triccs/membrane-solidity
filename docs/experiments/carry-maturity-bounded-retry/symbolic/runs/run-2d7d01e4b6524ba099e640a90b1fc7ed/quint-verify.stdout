@@ -1,0 +1,346 @@
+# Usage statistics is OFF. We care about your privacy.
+# If you want to help our project, consider enabling statistics with config --enable-stats=true.
+
+Output directory: /private/tmp/carry-maturity-symbolic-retry-20261016-2c19280a/run-2d7d01e4b6524ba099e640a90b1fc7ed/_apalache-out/server/2026-10-16T18-15-13_11765772450124891967
+# APALACHE version: 0.56.1 | build: 70cdaf4                       I@18:15:13.941
+Starting checker server on port 65322...                          I@18:15:13.947
+The Apalache server is running on port 65322. Press Ctrl-C to stop.
+PASS #0: SanyParser                                               I@18:15:16.747
+PASS #1: TypeCheckerSnowcat                                       I@18:15:17.354
+ > Running Snowcat .::.                                           I@18:15:17.354
+ > Your types are purrfect!                                       I@18:15:19.455
+ > All expressions are typed                                      I@18:15:19.456
+PASS #2: ConfigurationPass                                        I@18:15:19.456
+  > Set the initialization predicate to q::init                   I@18:15:19.459
+  > Set the transition predicate to q::step                       I@18:15:19.460
+  > Set an invariant to q::inv                                    I@18:15:19.460
+PASS #3: DesugarerPass                                            I@18:15:19.468
+  > Desugaring...                                                 I@18:15:19.468
+PASS #4: InlinePass                                               I@18:15:19.479
+Leaving only relevant operators: CInitPrimed, q::init, q::initPrimed, q::inv, q::step I@18:15:19.479
+PASS #5: TemporalPass                                             I@18:15:19.802
+  > Rewriting temporal operators...                               I@18:15:19.802
+  > No temporal property specified, nothing to encode             I@18:15:19.803
+PASS #6: InlinePass                                               I@18:15:19.803
+Leaving only relevant operators: CInitPrimed, q::init, q::initPrimed, q::inv, q::step I@18:15:19.803
+PASS #7: PrimingPass                                              I@18:15:19.923
+  > Introducing q::initPrimed for q::init'                        I@18:15:19.924
+PASS #8: VCGen                                                    I@18:15:19.925
+  > Producing verification conditions from the invariant q::inv   I@18:15:19.925
+  > VCGen produced 63 verification condition(s)                   I@18:15:19.935
+PASS #9: PreprocessingPass                                        I@18:15:19.957
+  > Before preprocessing: unique renaming                         I@18:15:19.957
+ > Applying standard transformations:                             I@18:15:19.960
+  > PrimePropagation                                              I@18:15:19.960
+  > Desugarer                                                     I@18:15:20.006
+  > UniqueRenamer                                                 I@18:15:20.057
+  > Normalizer                                                    I@18:15:20.226
+  > Keramelizer                                                   I@18:15:20.277
+  > After preprocessing: UniqueRenamer                            I@18:15:20.399
+PASS #10: TransitionFinderPass                                    I@18:15:20.523
+  > Found 1 initializing transitions                              I@18:15:20.530
+  > Found 2 transitions                                           I@18:15:20.540
+  > No constant initializer                                       I@18:15:20.541
+  > Applying unique renaming                                      I@18:15:20.541
+PASS #11: OptimizationPass                                        I@18:15:20.619
+ > Applying optimizations:                                        I@18:15:20.622
+  > ConstSimplifier                                               I@18:15:20.623
+  > ExprOptimizer                                                 I@18:15:20.813
+  > SetMembershipSimplifier                                       I@18:15:20.881
+  > ConstSimplifier                                               I@18:15:20.918
+PASS #12: AnalysisPass                                            I@18:15:21.091
+ > Marking skolemizable existentials and sets to be expanded...   I@18:15:21.092
+  > Skolemization                                                 I@18:15:21.093
+  > Expansion                                                     I@18:15:21.096
+  > Remove unused let-in defs                                     I@18:15:21.138
+ > Running analyzers...                                           I@18:15:21.159
+  > Introduced expression grades                                  I@18:15:21.163
+PASS #13: BoundedChecker                                          I@18:15:21.164
+State 0: Checking 63 state invariants                             I@18:15:21.975
+State 0: state invariant 0 holds.                                 I@18:15:21.977
+State 0: state invariant 1 holds.                                 I@18:15:21.979
+State 0: state invariant 2 holds.                                 I@18:15:21.979
+State 0: state invariant 3 holds.                                 I@18:15:21.980
+State 0: state invariant 4 holds.                                 I@18:15:21.982
+State 0: state invariant 5 holds.                                 I@18:15:21.983
+State 0: state invariant 6 holds.                                 I@18:15:21.983
+State 0: state invariant 7 holds.                                 I@18:15:21.984
+State 0: state invariant 8 holds.                                 I@18:15:21.984
+State 0: state invariant 9 holds.                                 I@18:15:21.984
+State 0: state invariant 10 holds.                                I@18:15:21.985
+State 0: state invariant 11 holds.                                I@18:15:21.985
+State 0: state invariant 12 holds.                                I@18:15:21.985
+State 0: state invariant 13 holds.                                I@18:15:21.986
+State 0: state invariant 14 holds.                                I@18:15:21.986
+State 0: state invariant 15 holds.                                I@18:15:21.986
+State 0: state invariant 16 holds.                                I@18:15:21.986
+State 0: state invariant 17 holds.                                I@18:15:21.987
+State 0: state invariant 18 holds.                                I@18:15:21.987
+State 0: state invariant 19 holds.                                I@18:15:21.988
+State 0: state invariant 20 holds.                                I@18:15:21.988
+State 0: state invariant 21 holds.                                I@18:15:21.988
+State 0: state invariant 22 holds.                                I@18:15:21.989
+State 0: state invariant 23 holds.                                I@18:15:21.989
+State 0: state invariant 24 holds.                                I@18:15:21.989
+State 0: state invariant 25 holds.                                I@18:15:21.989
+State 0: state invariant 26 holds.                                I@18:15:21.990
+State 0: state invariant 27 holds.                                I@18:15:21.990
+State 0: state invariant 28 holds.                                I@18:15:21.990
+State 0: state invariant 29 holds.                                I@18:15:21.991
+State 0: state invariant 30 holds.                                I@18:15:21.991
+State 0: state invariant 31 holds.                                I@18:15:21.991
+State 0: state invariant 32 holds.                                I@18:15:21.992
+State 0: state invariant 33 holds.                                I@18:15:21.992
+State 0: state invariant 34 holds.                                I@18:15:21.992
+State 0: state invariant 35 holds.                                I@18:15:21.992
+State 0: state invariant 36 holds.                                I@18:15:21.993
+State 0: state invariant 37 holds.                                I@18:15:21.999
+State 0: state invariant 38 holds.                                I@18:15:22.001
+State 0: state invariant 39 holds.                                I@18:15:22.002
+State 0: state invariant 40 holds.                                I@18:15:22.003
+State 0: state invariant 41 holds.                                I@18:15:22.015
+State 0: state invariant 42 holds.                                I@18:15:22.022
+State 0: state invariant 43 holds.                                I@18:15:22.178
+State 0: state invariant 44 holds.                                I@18:15:22.226
+State 0: state invariant 45 holds.                                I@18:15:22.227
+State 0: state invariant 46 holds.                                I@18:15:22.238
+State 0: state invariant 47 holds.                                I@18:15:22.239
+State 0: state invariant 48 holds.                                I@18:15:22.240
+State 0: state invariant 49 holds.                                I@18:15:22.241
+State 0: state invariant 50 holds.                                I@18:15:22.241
+State 0: state invariant 51 holds.                                I@18:15:22.241
+State 0: state invariant 52 holds.                                I@18:15:22.242
+State 0: state invariant 53 holds.                                I@18:15:22.242
+State 0: state invariant 54 holds.                                I@18:15:22.243
+State 0: state invariant 55 holds.                                I@18:15:22.243
+State 0: state invariant 56 holds.                                I@18:15:22.243
+State 0: state invariant 57 holds.                                I@18:15:22.243
+State 0: state invariant 58 holds.                                I@18:15:22.245
+State 0: state invariant 59 holds.                                I@18:15:22.247
+State 0: state invariant 60 holds.                                I@18:15:22.247
+State 0: state invariant 61 holds.                                I@18:15:22.248
+State 0: state invariant 62 holds.                                I@18:15:22.248
+Step 0: picking a transition out of 1 transition(s)               I@18:15:22.249
+State 1: Checking 63 state invariants                             I@18:15:22.352
+State 1: state invariant 0 holds.                                 I@18:15:22.353
+State 1: state invariant 1 holds.                                 I@18:15:22.354
+State 1: state invariant 2 holds.                                 I@18:15:22.356
+State 1: state invariant 3 holds.                                 I@18:15:22.357
+State 1: state invariant 4 holds.                                 I@18:15:22.360
+State 1: state invariant 5 holds.                                 I@18:15:22.363
+State 1: state invariant 6 holds.                                 I@18:15:22.364
+State 1: state invariant 7 holds.                                 I@18:15:22.365
+State 1: state invariant 8 holds.                                 I@18:15:22.366
+State 1: state invariant 9 holds.                                 I@18:15:22.367
+State 1: state invariant 10 holds.                                I@18:15:22.368
+State 1: state invariant 11 holds.                                I@18:15:22.368
+State 1: state invariant 12 holds.                                I@18:15:22.369
+State 1: state invariant 13 holds.                                I@18:15:22.370
+State 1: state invariant 14 holds.                                I@18:15:22.371
+State 1: state invariant 15 holds.                                I@18:15:22.371
+State 1: state invariant 16 holds.                                I@18:15:22.372
+State 1: state invariant 17 holds.                                I@18:15:22.373
+State 1: state invariant 18 holds.                                I@18:15:22.373
+State 1: state invariant 19 holds.                                I@18:15:22.376
+State 1: state invariant 20 holds.                                I@18:15:22.379
+State 1: state invariant 21 holds.                                I@18:15:22.380
+State 1: state invariant 22 holds.                                I@18:15:22.380
+State 1: state invariant 23 holds.                                I@18:15:22.381
+State 1: state invariant 24 holds.                                I@18:15:22.382
+State 1: state invariant 25 holds.                                I@18:15:22.382
+State 1: state invariant 26 holds.                                I@18:15:22.383
+State 1: state invariant 27 holds.                                I@18:15:22.383
+State 1: state invariant 28 holds.                                I@18:15:22.384
+State 1: state invariant 29 holds.                                I@18:15:22.384
+State 1: state invariant 30 holds.                                I@18:15:22.384
+State 1: state invariant 31 holds.                                I@18:15:22.385
+State 1: state invariant 32 holds.                                I@18:15:22.385
+State 1: state invariant 33 holds.                                I@18:15:22.386
+State 1: state invariant 34 holds.                                I@18:15:22.386
+State 1: state invariant 35 holds.                                I@18:15:22.388
+State 1: state invariant 36 holds.                                I@18:15:22.390
+State 1: state invariant 37 holds.                                I@18:15:22.396
+State 1: state invariant 38 holds.                                I@18:15:22.399
+State 1: state invariant 39 holds.                                I@18:15:22.403
+State 1: state invariant 40 holds.                                I@18:15:22.408
+State 1: state invariant 41 holds.                                I@18:15:22.415
+State 1: state invariant 42 holds.                                I@18:15:22.421
+State 1: state invariant 43 holds.                                I@18:15:22.707
+State 1: state invariant 44 holds.                                I@18:15:22.787
+State 1: state invariant 45 holds.                                I@18:15:22.790
+State 1: state invariant 46 holds.                                I@18:15:22.809
+State 1: state invariant 47 holds.                                I@18:15:22.811
+State 1: state invariant 48 holds.                                I@18:15:22.814
+State 1: state invariant 49 holds.                                I@18:15:22.815
+State 1: state invariant 50 holds.                                I@18:15:22.816
+State 1: state invariant 51 holds.                                I@18:15:22.819
+State 1: state invariant 52 holds.                                I@18:15:22.822
+State 1: state invariant 53 holds.                                I@18:15:22.824
+State 1: state invariant 54 holds.                                I@18:15:22.824
+State 1: state invariant 55 holds.                                I@18:15:22.825
+State 1: state invariant 56 holds.                                I@18:15:22.825
+State 1: state invariant 57 holds.                                I@18:15:22.831
+State 1: state invariant 58 holds.                                I@18:15:22.833
+State 1: state invariant 59 holds.                                I@18:15:22.835
+State 1: state invariant 60 holds.                                I@18:15:22.836
+State 1: state invariant 61 holds.                                I@18:15:22.836
+State 1: state invariant 62 holds.                                I@18:15:22.837
+State 1: Checking 7 state invariants                              I@18:15:22.853
+State 1: state invariant 41 holds.                                I@18:15:22.854
+State 1: state invariant 42 holds.                                I@18:15:22.856
+State 1: state invariant 43 holds.                                I@18:15:22.961
+State 1: state invariant 44 holds.                                I@18:15:22.987
+State 1: state invariant 46 holds.                                I@18:15:22.995
+State 1: state invariant 53 holds.                                I@18:15:22.995
+State 1: state invariant 54 holds.                                I@18:15:22.996
+Step 1: picking a transition out of 2 transition(s)               I@18:15:22.996
+State 2: Checking 63 state invariants                             I@18:15:23.275
+State 2: state invariant 0 holds.                                 I@18:15:23.289
+State 2: state invariant 1 holds.                                 I@18:15:23.300
+State 2: state invariant 2 holds.                                 I@18:15:23.302
+State 2: state invariant 3 holds.                                 I@18:15:23.304
+State 2: state invariant 4 holds.                                 I@18:15:23.347
+State 2: state invariant 5 holds.                                 I@18:15:23.355
+State 2: state invariant 6 holds.                                 I@18:15:23.364
+State 2: state invariant 7 holds.                                 I@18:15:23.368
+State 2: state invariant 8 holds.                                 I@18:15:23.369
+State 2: state invariant 9 holds.                                 I@18:15:23.369
+State 2: state invariant 10 holds.                                I@18:15:23.373
+State 2: state invariant 11 holds.                                I@18:15:23.377
+State 2: state invariant 12 holds.                                I@18:15:23.379
+State 2: state invariant 13 holds.                                I@18:15:23.381
+State 2: state invariant 14 holds.                                I@18:15:23.384
+State 2: state invariant 15 holds.                                I@18:15:23.387
+State 2: state invariant 16 holds.                                I@18:15:23.391
+State 2: state invariant 17 holds.                                I@18:15:23.397
+State 2: state invariant 18 holds.                                I@18:15:23.402
+State 2: state invariant 19 holds.                                I@18:15:23.428
+State 2: state invariant 20 holds.                                I@18:15:23.439
+State 2: state invariant 21 holds.                                I@18:15:23.440
+State 2: state invariant 22 holds.                                I@18:15:23.440
+State 2: state invariant 23 holds.                                I@18:15:23.446
+State 2: state invariant 24 holds.                                I@18:15:23.447
+State 2: state invariant 25 holds.                                I@18:15:23.447
+State 2: state invariant 26 holds.                                I@18:15:23.447
+State 2: state invariant 27 holds.                                I@18:15:23.447
+State 2: state invariant 28 holds.                                I@18:15:23.447
+State 2: state invariant 29 holds.                                I@18:15:23.448
+State 2: state invariant 30 holds.                                I@18:15:23.448
+State 2: state invariant 31 holds.                                I@18:15:23.448
+State 2: state invariant 32 holds.                                I@18:15:23.448
+State 2: state invariant 33 holds.                                I@18:15:23.449
+State 2: state invariant 34 holds.                                I@18:15:23.454
+State 2: state invariant 35 holds.                                I@18:15:23.468
+State 2: state invariant 36 holds.                                I@18:15:23.479
+State 2: state invariant 37 holds.                                I@18:15:23.694
+State 2: state invariant 38 holds.                                I@18:15:23.769
+State 2: state invariant 39 holds.                                I@18:15:23.828
+State 2: state invariant 40 holds.                                I@18:15:24.075
+State 2: state invariant 41 holds.                                I@18:15:24.082
+State 2: state invariant 42 holds.                                I@18:15:24.142
+State 2: state invariant 43 holds.                                I@18:15:27.890
+State 2: state invariant 44 holds.                                I@18:15:28.219
+State 2: state invariant 45 holds.                                I@18:15:28.233
+State 2: state invariant 46 holds.                                I@18:15:28.735
+State 2: state invariant 47 holds.                                I@18:15:28.753
+State 2: state invariant 48 holds.                                I@18:15:28.902
+State 2: state invariant 49 holds.                                I@18:15:28.915
+State 2: state invariant 50 holds.                                I@18:15:28.925
+State 2: state invariant 51 holds.                                I@18:15:28.979
+State 2: state invariant 52 holds.                                I@18:15:29.076
+State 2: state invariant 53 holds.                                I@18:15:29.097
+State 2: state invariant 54 holds.                                I@18:15:29.107
+State 2: state invariant 55 holds.                                I@18:15:29.116
+State 2: state invariant 56 holds.                                I@18:15:29.136
+State 2: state invariant 57 holds.                                I@18:15:29.678
+State 2: state invariant 58 holds.                                I@18:15:29.695
+State 2: state invariant 59 holds.                                I@18:15:29.709
+State 2: state invariant 60 holds.                                I@18:15:29.722
+State 2: state invariant 61 holds.                                I@18:15:29.728
+State 2: state invariant 62 holds.                                I@18:15:29.731
+State 2: Checking 7 state invariants                              I@18:15:29.892
+State 2: state invariant 41 holds.                                I@18:15:29.898
+State 2: state invariant 42 holds.                                I@18:15:29.905
+State 2: state invariant 43 holds.                                I@18:15:30.096
+State 2: state invariant 44 holds.                                I@18:15:30.354
+State 2: state invariant 46 holds.                                I@18:15:30.722
+State 2: state invariant 53 holds.                                I@18:15:30.725
+State 2: state invariant 54 holds.                                I@18:15:30.726
+Step 2: picking a transition out of 2 transition(s)               I@18:15:30.727
+State 3: Checking 63 state invariants                             I@18:15:32.880
+State 3: state invariant 0 holds.                                 I@18:15:33.018
+State 3: state invariant 1 holds.                                 I@18:15:33.108
+State 3: state invariant 2 holds.                                 I@18:15:33.161
+State 3: state invariant 3 holds.                                 I@18:15:33.215
+State 3: state invariant 4 holds.                                 I@18:15:34.919
+State 3: state invariant 5 holds.                                 I@18:15:36.769
+State 3: state invariant 6 holds.                                 I@18:15:37.104
+State 3: state invariant 7 holds.                                 I@18:15:37.250
+State 3: state invariant 8 holds.                                 I@18:15:37.270
+State 3: state invariant 9 holds.                                 I@18:15:37.290
+State 3: state invariant 10 holds.                                I@18:15:37.322
+State 3: state invariant 11 holds.                                I@18:15:37.329
+State 3: state invariant 12 holds.                                I@18:15:37.367
+State 3: state invariant 13 holds.                                I@18:15:37.390
+State 3: state invariant 14 holds.                                I@18:15:37.423
+State 3: state invariant 15 holds.                                I@18:15:37.478
+State 3: state invariant 16 holds.                                I@18:15:37.508
+State 3: state invariant 17 holds.                                I@18:15:37.529
+State 3: state invariant 18 holds.                                I@18:15:37.549
+State 3: state invariant 19 holds.                                I@18:15:39.263
+State 3: state invariant 20 holds.                                I@18:15:40.570
+State 3: state invariant 21 holds.                                I@18:15:40.573
+State 3: state invariant 22 holds.                                I@18:15:40.573
+State 3: state invariant 23 holds.                                I@18:15:40.578
+State 3: state invariant 24 holds.                                I@18:15:40.579
+State 3: state invariant 25 holds.                                I@18:15:40.579
+State 3: state invariant 26 holds.                                I@18:15:40.580
+State 3: state invariant 27 holds.                                I@18:15:40.580
+State 3: state invariant 28 holds.                                I@18:15:40.580
+State 3: state invariant 29 holds.                                I@18:15:40.581
+State 3: state invariant 30 holds.                                I@18:15:40.581
+State 3: state invariant 31 holds.                                I@18:15:40.581
+State 3: state invariant 32 holds.                                I@18:15:40.582
+State 3: state invariant 33 holds.                                I@18:15:40.582
+State 3: state invariant 34 holds.                                I@18:15:40.649
+State 3: state invariant 35 holds.                                I@18:15:40.702
+State 3: state invariant 36 holds.                                I@18:15:40.755
+State 3: state invariant 37 holds.                                I@18:15:51.077
+State 3: state invariant 38 holds.                                I@18:15:51.858
+State 3: state invariant 39 holds.                                I@18:15:52.424
+State 3: state invariant 40 holds.                                I@18:16:06.169
+State 3: state invariant 41 holds.                                I@18:16:06.472
+State 3: state invariant 42 holds.                                I@18:16:07.025
+State 3: state invariant 43 holds.                                I@18:16:33.669
+State 3: state invariant 44 holds.                                I@18:16:35.031
+State 3: state invariant 45 holds.                                I@18:16:35.105
+State 3: state invariant 46 holds.                                I@18:16:43.643
+State 3: state invariant 47 holds.                                I@18:16:43.976
+State 3: state invariant 48 holds.                                I@18:16:49.145
+State 3: state invariant 49 holds.                                I@18:16:49.317
+State 3: state invariant 50 holds.                                I@18:16:49.371
+State 3: state invariant 51 holds.                                I@18:16:50.017
+State 3: state invariant 52 holds.                                I@18:16:51.577
+State 3: state invariant 53 holds.                                I@18:16:51.726
+State 3: state invariant 54 holds.                                I@18:16:51.897
+State 3: state invariant 55 holds.                                I@18:16:51.944
+State 3: state invariant 56 holds.                                I@18:16:51.987
+State 3: state invariant 57 holds.                                I@18:16:58.188
+State 3: state invariant 58 holds.                                I@18:16:58.429
+State 3: state invariant 59 holds.                                I@18:16:58.582
+State 3: state invariant 60 holds.                                I@18:16:58.639
+State 3: state invariant 61 holds.                                I@18:16:58.730
+State 3: state invariant 62 holds.                                I@18:16:58.760
+State 3: Checking 7 state invariants                              I@18:17:01.753
+State 3: state invariant 41 holds.                                I@18:17:01.898
+State 3: state invariant 42 holds.                                I@18:17:02.186
+State 3: state invariant 43 holds.                                I@18:17:10.237
+State 3: state invariant 44 holds.                                I@18:17:10.977
+State 3: state invariant 46 holds.                                I@18:17:14.568
+State 3: state invariant 53 holds.                                I@18:17:14.647
+State 3: state invariant 54 holds.                                I@18:17:14.666
+Step 3: picking a transition out of 2 transition(s)               I@18:17:14.671
+The outcome is: NoError                                           I@18:17:14.798
+[ok] No violation found (121988ms).
+You may increase --max-steps.
+Use --verbosity to produce more (or less) output.

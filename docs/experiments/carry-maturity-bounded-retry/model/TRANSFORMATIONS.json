@@ -1,0 +1,71 @@
+{
+  "source": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/specs/quint/solidity_lift/carry_full_close_maturity.qnt",
+  "original_sha256": "df5390fc1138d1f21db7ead08f9403b1e15ba9ff1c9944730f1d101da295993b",
+  "candidate_sha256": "aadd77b68c73a72fb9a11bafc8f513f6f2f1ef92107b3265a6c89982392f4ab8",
+  "transformations": [
+    {
+      "old_line": 38,
+      "before": "  pure def sumActive(x: State): int = range(x.head, x.tail).foldl(0, (a, i) => a + amount(x, i))\n  pure def sumActiveW(x: State): int = range(x.head, x.tail).foldl(0, (a, i) => a + amount(x, i) * x.lots[i].ts)",
+      "after": "  pure def sumActive(x: State): int = x.lots.foldl({ i: 0, total: 0 }, (a, _) =>\n    { i: a.i + 1, total: a.total + (if (x.head <= a.i and a.i < x.tail) amount(x, a.i) else 0) }).total\n  pure def sumActiveW(x: State): int = x.lots.foldl({ i: 0, total: 0 }, (a, lot) =>\n    { i: a.i + 1, total: a.total + (if (x.head <= a.i and a.i < x.tail) amount(x, a.i) * lot.ts else 0) }).total",
+      "rationale": "Enumerate each physical list index once; include precisely the original active interval for represented states head<=tail<=length.",
+      "new_line": 38
+    },
+    {
+      "old_line": 42,
+      "before": "    else range(0, xs.length()).foldl(List(), (acc, i) => acc.append(if (i == index) lot else xs[i]))",
+      "after": "    else xs.foldl({ i: 0, result: List() }, (a, existing) =>\n      { i: a.i + 1, result: a.result.append(if (a.i == index) lot else existing) }).result",
+      "rationale": "Original reconstruction visits every physical index in order; fold visits exactly those elements, replacing only the matching index.",
+      "new_line": 44
+    },
+    {
+      "old_line": 46,
+      "before": "  pure def firstAfter(x: State, cutoff: int): int = {\n    val result = range(0, x.lots.length() + 1).foldl({ lo: x.head, hi: x.tail }, (b, _) =>\n      if (b.lo == b.hi) b else {\n        val mid = (b.lo + b.hi) / 2\n        if (x.lots[mid].ts <= cutoff) { lo: mid + 1, hi: b.hi }\n        else { lo: b.lo, hi: mid }\n      })\n    result.lo\n  }",
+      "after": "  pure def firstAfterStep(x: State, cutoff: int, b: { lo: int, hi: int }): { lo: int, hi: int } =\n    if (b.lo == b.hi) b else {\n      val mid = (b.lo + b.hi) / 2\n      if (x.lots[mid].ts <= cutoff) { lo: mid + 1, hi: b.hi }\n      else { lo: b.lo, hi: mid }\n    }\n  pure def firstAfter(x: State, cutoff: int): int = {\n    val result = x.lots.foldl({ lo: x.head, hi: x.tail }, (b, _) => firstAfterStep(x, cutoff, b))\n    firstAfterStep(x, cutoff, result).lo\n  }",
+      "rationale": "Loop body ignores generated index; existing physical list gives length iterations and explicit final step preserves length+1 exactly.",
+      "new_line": 49
+    },
+    {
+      "old_line": 55,
+      "before": "  pure def firstAmount(x: State, target: int): int = {\n    val result = range(0, x.lots.length() + 1).foldl({ lo: x.head, hi: x.tail }, (b, _) =>\n      if (b.lo == b.hi) b else {\n        val mid = (b.lo + b.hi) / 2\n        if (x.lots[mid].c < target) { lo: mid + 1, hi: b.hi }\n        else { lo: b.lo, hi: mid }\n      })\n    result.lo\n  }",
+      "after": "  pure def firstAmountStep(x: State, target: int, b: { lo: int, hi: int }): { lo: int, hi: int } =\n    if (b.lo == b.hi) b else {\n      val mid = (b.lo + b.hi) / 2\n      if (x.lots[mid].c < target) { lo: mid + 1, hi: b.hi }\n      else { lo: b.lo, hi: mid }\n    }\n  pure def firstAmount(x: State, target: int): int = {\n    val result = x.lots.foldl({ lo: x.head, hi: x.tail }, (b, _) => firstAmountStep(x, target, b))\n    firstAmountStep(x, target, result).lo\n  }",
+      "rationale": "Loop body ignores generated index; existing physical list gives length iterations and explicit final step preserves length+1 exactly.",
+      "new_line": 59
+    },
+    {
+      "old_line": 145,
+      "before": "      and range(0, x.tail).foldl(true, (ok, i) => ok\n        and amount(x, i) > 0\n        and x.lots[i].w - atW(x, i - 1) == amount(x, i) * x.lots[i].ts\n        and x.lots[i].ts >= 0\n        and (if (i == 0) true else x.lots[i - 1].ts < x.lots[i].ts))",
+      "after": "      and x.lots.foldl({ i: 0, ok: true }, (a, lot) => { i: a.i + 1, ok: a.ok and\n        (if (a.i >= x.tail) true else\n          amount(x, a.i) > 0\n          and lot.w - atW(x, a.i - 1) == amount(x, a.i) * lot.ts\n          and lot.ts >= 0\n          and (if (a.i == 0) true else x.lots[a.i - 1].ts < lot.ts)) }).ok",
+      "rationale": "Initial representation guard already establishes tail<=physical length; indexed fold checks precisely prefix [0,tail).",
+      "new_line": 150
+    },
+    {
+      "old_line": 161,
+      "before": "      and range(0, x.history.length()).foldl(true, (ok, i) => ok and\n        (if (i == 0) x.history[i].integral == 0 else\n          x.history[i].ts > x.history[i - 1].ts and\n          x.history[i].integral == x.history[i - 1].integral\n            + x.history[i - 1].live * (x.history[i].ts - x.history[i - 1].ts)))",
+      "after": "      and x.history.foldl({ i: 0, ok: true }, (a, point) => { i: a.i + 1, ok: a.ok and\n        (if (a.i == 0) point.integral == 0 else\n          point.ts > x.history[a.i - 1].ts and\n          point.integral == x.history[a.i - 1].integral\n            + x.history[a.i - 1].live * (point.ts - x.history[a.i - 1].ts)) }).ok",
+      "rationale": "Visits every history element in order, preserving same predecessor lookup without any history cap.",
+      "new_line": 167
+    },
+    {
+      "old_line": 216,
+      "before": "      and range(0, s.tail).foldl(true, (ok, i) => ok and\n        s.lots[i].w <= U64 * s.lots[i].c))",
+      "after": "      and s.lots.foldl({ i: 0, ok: true }, (a, lot) => { i: a.i + 1,\n        ok: a.ok and (if (a.i < s.tail) lot.w <= U64 * lot.c else true) }).ok)",
+      "rationale": "For represented reachable states tail<=physical length, tests exactly the original prefix.",
+      "new_line": 222
+    },
+    {
+      "old_line": 220,
+      "before": "    and range(0, s.kinds.length()).foldl(true, (ok, i) => ok and s.kinds[i] == i - 2 * (i / 2))",
+      "after": "    and s.kinds.foldl({ i: 0, ok: true }, (a, kind) => { i: a.i + 1,\n      ok: a.ok and kind == a.i - 2 * (a.i / 2) }).ok",
+      "rationale": "Checks all original kind indices in order without any trace cap.",
+      "new_line": 226
+    },
+    {
+      "old_line": 222,
+      "before": "  val inv_prefix_time_bound = range(0, s.tail).foldl(true, (ok, i) => ok and s.lots[i].ts <= clock)",
+      "after": "  val inv_prefix_time_bound = s.lots.foldl({ i: 0, ok: true }, (a, lot) => { i: a.i + 1,\n      ok: a.ok and (if (a.i < s.tail) lot.ts <= clock else true) }).ok",
+      "rationale": "For represented reachable states checks exactly prefix [0,tail); no bound added to list length.",
+      "new_line": 229
+    }
+  ],
+  "status": "PREPARED_NOT_EXECUTED; reachable-state semantics argument only; backend acceptance unproven"
+}

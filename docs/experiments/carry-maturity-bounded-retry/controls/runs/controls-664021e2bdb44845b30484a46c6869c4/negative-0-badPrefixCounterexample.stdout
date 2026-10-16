@@ -1,0 +1,20 @@
+
+  carry_full_close_maturity_negative
+    1) badPrefixCounterexample failed after 1 test(s)
+
+  1 failed
+
+  1) badPrefixCounterexample:
+       Error [QNT508]: Expect condition does not hold true
+        at /private/tmp/carry-maturity-apalache-model-20261016-da95294f-98dc-4d78-bd02-f0458b99012f/controls-664021e2bdb44845b30484a46c6869c4/negative-0/carry_full_close_maturity_negative.qnt:33:33
+        33:   run badPrefixCounterexample = init.then(Record(2)).then(Tick(1)).then(Record(4))
+                                            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+        34:     .then(badPrefix).expect(prefixWeightsValid(s) and inv_mass and inv_uint_bounds)
+            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+        35:     .expect(inv_representation)
+            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    Use --seed=0x5c3 --match=badPrefixCounterexample to repeat.
+
+
+  Use --verbosity=3 to show executions.
+  Further debug with: quint test --verbosity=3 /private/tmp/carry-maturity-apalache-model-20261016-da95294f-98dc-4d78-bd02-f0458b99012f/controls-664021e2bdb44845b30484a46c6869c4/negative-0/carry_full_close_maturity_negative.qnt

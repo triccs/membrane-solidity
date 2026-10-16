@@ -1,0 +1,16 @@
+
+  carry_full_close_maturity_negative
+    1) badBaseCounterexample failed after 1 test(s)
+
+  1 failed
+
+  1) badBaseCounterexample:
+       Error [QNT508]: Expect condition does not hold true
+        at /private/tmp/carry-maturity-apalache-model-20261016-da95294f-98dc-4d78-bd02-f0458b99012f/controls-664021e2bdb44845b30484a46c6869c4/negative-0/carry_full_close_maturity_negative.qnt:32:31
+        32:   run badBaseCounterexample = init.then(Record(2)).then(badBase).expect(inv_representation)
+                                          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    Use --seed=0x5c3 --match=badBaseCounterexample to repeat.
+
+
+  Use --verbosity=3 to show executions.
+  Further debug with: quint test --verbosity=3 /private/tmp/carry-maturity-apalache-model-20261016-da95294f-98dc-4d78-bd02-f0458b99012f/controls-664021e2bdb44845b30484a46c6869c4/negative-0/carry_full_close_maturity_negative.qnt

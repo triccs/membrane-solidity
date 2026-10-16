@@ -1,0 +1,137 @@
+{
+  "status": "PREPARED_NOT_EXECUTED",
+  "environment": {
+    "NODE_OPTIONS": "--max-old-space-size=128"
+  },
+  "pins": {
+    "/private/tmp/carry-maturity-apalache-model-20261016-da95294f-98dc-4d78-bd02-f0458b99012f/original.qnt": {
+      "sha256": "df5390fc1138d1f21db7ead08f9403b1e15ba9ff1c9944730f1d101da295993b",
+      "bytes": 13726
+    },
+    "/private/tmp/carry-maturity-apalache-model-20261016-da95294f-98dc-4d78-bd02-f0458b99012f/candidate.qnt": {
+      "sha256": "aadd77b68c73a72fb9a11bafc8f513f6f2f1ef92107b3265a6c89982392f4ab8",
+      "bytes": 14396
+    },
+    "/private/tmp/carry-maturity-apalache-model-20261016-da95294f-98dc-4d78-bd02-f0458b99012f/maturity_fold_controls.qnt": {
+      "sha256": "ac55d6519e18aeaf874ef2de7a005fa027de2e186064b028ddf81d0e52c6ee9a",
+      "bytes": 2585
+    },
+    "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/specs/quint/solidity_lift/carry_full_close_maturity_negative.qnt": {
+      "sha256": "f9dd4bb0caf323cef3d846e94ec9fd66594ebaede068a1adb4921f5421242e42",
+      "bytes": 2334
+    },
+    "/opt/homebrew/lib/node_modules/@informalsystems/quint/dist/src/cli.js": {
+      "sha256": "ac12595b1cb7253feec93c79417615c6eb20fc3b6a3df35c5e3530b24e90a501",
+      "bytes": 16807
+    },
+    "/private/tmp/carry-maturity-apalache-model-20261016-da95294f-98dc-4d78-bd02-f0458b99012f/candidate_control_import.qnt": {
+      "sha256": "6ebf664d7ec804f210b43af320373fdb5ddcc68a7841ab4c9c9f7dc3b1e5f31b",
+      "bytes": 14415
+    }
+  },
+  "controls_command": [
+    "/opt/homebrew/bin/quint",
+    "test",
+    "/private/tmp/carry-maturity-apalache-model-20261016-da95294f-98dc-4d78-bd02-f0458b99012f/maturity_fold_controls.qnt",
+    "--main=maturity_fold_controls",
+    "--backend=typescript",
+    "--seed=1475",
+    "--max-samples=1"
+  ],
+  "controls_expected": {
+    "exit": 0,
+    "selected_tests": 7
+  },
+  "positive_scenarios": [
+    "sameTimestampMergeTest",
+    "mixedExpiryPartialBoundaryAndMergeTest",
+    "mixedExpiryFullCloseTest",
+    "fullCloseThenSameTimestampRefillTest",
+    "laterRefillAndFullyExpiredCloseTest",
+    "exactBoundaryTruncationTest",
+    "exactExpiryAndHistoryCoalescenceTest"
+  ],
+  "positive_commands": [
+    [
+      "/opt/homebrew/bin/quint",
+      "test",
+      "/private/tmp/carry-maturity-apalache-model-20261016-da95294f-98dc-4d78-bd02-f0458b99012f/original.qnt",
+      "--main=carry_full_close_maturity",
+      "--backend=typescript",
+      "--seed=1475",
+      "--max-samples=1"
+    ],
+    [
+      "/opt/homebrew/bin/quint",
+      "test",
+      "/private/tmp/carry-maturity-apalache-model-20261016-da95294f-98dc-4d78-bd02-f0458b99012f/candidate.qnt",
+      "--main=carry_full_close_maturity",
+      "--backend=typescript",
+      "--seed=1475",
+      "--max-samples=1"
+    ]
+  ],
+  "positive_expected_per_model": {
+    "exit": 0,
+    "selected_tests": 7
+  },
+  "negative_staging": {
+    "instruction": "For each model, parent exclusively creates a NEW UUID directory. Copy exact pinned published negative file byte-for-byte as carry_full_close_maturity_negative.qnt; copy chosen unchanged original.qnt or candidate.qnt bytes as carry_full_close_maturity.qnt. The original negative import path thereby resolves to that model, without modifying negative content. Record copy/source hashes. Never point either negative run back at canonical by mistake.",
+    "negative_source": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/specs/quint/solidity_lift/carry_full_close_maturity_negative.qnt",
+    "model_sources": [
+      "/private/tmp/carry-maturity-apalache-model-20261016-da95294f-98dc-4d78-bd02-f0458b99012f/original.qnt",
+      "/private/tmp/carry-maturity-apalache-model-20261016-da95294f-98dc-4d78-bd02-f0458b99012f/candidate.qnt"
+    ],
+    "command_template": [
+      "/opt/homebrew/bin/quint",
+      "test",
+      "<exclusive-stage>/carry_full_close_maturity_negative.qnt",
+      "--main=carry_full_close_maturity_negative",
+      "--backend=typescript",
+      "--seed=1475",
+      "--max-samples=1",
+      "--match=<exact-name>"
+    ],
+    "names": [
+      "badBaseCounterexample",
+      "badPrefixCounterexample",
+      "badResetBackingCounterexample",
+      "badEventCounterexample",
+      "badGraceCounterexample"
+    ],
+    "expected_each": {
+      "exit": 1,
+      "selected_tests": 1,
+      "error": "QNT508 at expectation, NOT parser/type/runtime error"
+    }
+  },
+  "scope": [
+    "seven small pure-helper/control runs plus unchanged existing scenarios; not exhaustive state equivalence",
+    "no new caps/domains/transitions or canonical model edits",
+    "binary-search final-result controls support but do not count iterations; n+1 iteration equality is source-derived",
+    "no symbolic/TS/toolchain execution performed by author"
+  ],
+  "review_refs": {
+    "driver_helpers": "maturity_fold_controls.qnt:13-30",
+    "malformed_rejection": "maturity_fold_controls.qnt:34-40",
+    "original_scenarios": "original.qnt:236-265",
+    "published_negative": "carry_full_close_maturity_negative.qnt:32-41"
+  },
+  "declaration_only_import_provenance": {
+    "source": "/private/tmp/carry-maturity-apalache-model-20261016-da95294f-98dc-4d78-bd02-f0458b99012f/candidate.qnt",
+    "source_sha256": "aadd77b68c73a72fb9a11bafc8f513f6f2f1ef92107b3265a6c89982392f4ab8",
+    "derived": "/private/tmp/carry-maturity-apalache-model-20261016-da95294f-98dc-4d78-bd02-f0458b99012f/candidate_control_import.qnt",
+    "derived_sha256": "6ebf664d7ec804f210b43af320373fdb5ddcc68a7841ab4c9c9f7dc3b1e5f31b",
+    "before": "module carry_full_close_maturity {",
+    "after": "module carry_full_close_maturity_rewritten_controls {",
+    "occurrences": 1,
+    "scope": "module namespace only; all remaining source bytes identical; used solely for simultaneous helper imports; original/candidate and positive/negative commands unchanged",
+    "historical_failed_attempt": "/private/tmp/carry-maturity-apalache-model-20261016-da95294f-98dc-4d78-bd02-f0458b99012f/controls-7dac49512d8b48d192b787f40e511045/result.json"
+  },
+  "single_initializer_provenance": {
+    "before": "action initBoth: bool = all { Original::init, Rewritten::init }",
+    "after": "action initControls: bool = Original::init",
+    "scope": "pure comparisons and explicit state records unchanged; rewritten mutable state unused and not initialized",
+    "historical_failed_attempt": "/private/tmp/carry-maturity-apalache-model-20261016-da95294f-98dc-4d78-bd02-f0458b99012f/controls-8c091111f44c4b67a139bac51d9f2e89/result.json"
+  }
+}

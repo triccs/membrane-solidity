@@ -1,0 +1,116 @@
+{
+  "source_receipt_sha256": "7d7df623283944c878590a5828a06229ba38891b60fdbfc76ef5f41919602968",
+  "phases": [
+    {
+      "phase": "helper-controls",
+      "passing_outcomes": 21,
+      "names": [
+        "Original::sameTimestampMergeTest",
+        "Original::mixedExpiryPartialBoundaryAndMergeTest",
+        "Original::mixedExpiryFullCloseTest",
+        "Original::fullCloseThenSameTimestampRefillTest",
+        "Original::laterRefillAndFullyExpiredCloseTest",
+        "Original::exactBoundaryTruncationTest",
+        "Original::exactExpiryAndHistoryCoalescenceTest",
+        "Rewritten::sameTimestampMergeTest",
+        "Rewritten::mixedExpiryPartialBoundaryAndMergeTest",
+        "Rewritten::mixedExpiryFullCloseTest",
+        "Rewritten::fullCloseThenSameTimestampRefillTest",
+        "Rewritten::laterRefillAndFullyExpiredCloseTest",
+        "Rewritten::exactBoundaryTruncationTest",
+        "Rewritten::exactExpiryAndHistoryCoalescenceTest",
+        "emptyHelpersTest",
+        "expiredPrefixHelpersTest",
+        "truncatedSuffixHelpersTest",
+        "malformedTailRejectedTest",
+        "noncanonicalEmptyRejectedTest",
+        "preHeadOrderRejectedTest",
+        "preHeadWeightRejectedTest"
+      ]
+    },
+    {
+      "phase": "positive-0",
+      "passing_outcomes": 7,
+      "names": [
+        "sameTimestampMergeTest",
+        "mixedExpiryPartialBoundaryAndMergeTest",
+        "mixedExpiryFullCloseTest",
+        "fullCloseThenSameTimestampRefillTest",
+        "laterRefillAndFullyExpiredCloseTest",
+        "exactBoundaryTruncationTest",
+        "exactExpiryAndHistoryCoalescenceTest"
+      ]
+    },
+    {
+      "phase": "positive-1",
+      "passing_outcomes": 7,
+      "names": [
+        "sameTimestampMergeTest",
+        "mixedExpiryPartialBoundaryAndMergeTest",
+        "mixedExpiryFullCloseTest",
+        "fullCloseThenSameTimestampRefillTest",
+        "laterRefillAndFullyExpiredCloseTest",
+        "exactBoundaryTruncationTest",
+        "exactExpiryAndHistoryCoalescenceTest"
+      ]
+    },
+    {
+      "phase": "negative-0-badBaseCounterexample",
+      "named_expected_failure": "badBaseCounterexample",
+      "diagnostic": "QNT508 at expectation"
+    },
+    {
+      "phase": "negative-0-badPrefixCounterexample",
+      "named_expected_failure": "badPrefixCounterexample",
+      "diagnostic": "QNT508 at expectation"
+    },
+    {
+      "phase": "negative-0-badResetBackingCounterexample",
+      "named_expected_failure": "badResetBackingCounterexample",
+      "diagnostic": "QNT508 at expectation"
+    },
+    {
+      "phase": "negative-0-badEventCounterexample",
+      "named_expected_failure": "badEventCounterexample",
+      "diagnostic": "QNT508 at expectation"
+    },
+    {
+      "phase": "negative-0-badGraceCounterexample",
+      "named_expected_failure": "badGraceCounterexample",
+      "diagnostic": "QNT508 at expectation"
+    },
+    {
+      "phase": "negative-1-badBaseCounterexample",
+      "named_expected_failure": "badBaseCounterexample",
+      "diagnostic": "QNT508 at expectation"
+    },
+    {
+      "phase": "negative-1-badPrefixCounterexample",
+      "named_expected_failure": "badPrefixCounterexample",
+      "diagnostic": "QNT508 at expectation"
+    },
+    {
+      "phase": "negative-1-badResetBackingCounterexample",
+      "named_expected_failure": "badResetBackingCounterexample",
+      "diagnostic": "QNT508 at expectation"
+    },
+    {
+      "phase": "negative-1-badEventCounterexample",
+      "named_expected_failure": "badEventCounterexample",
+      "diagnostic": "QNT508 at expectation"
+    },
+    {
+      "phase": "negative-1-badGraceCounterexample",
+      "named_expected_failure": "badGraceCounterexample",
+      "diagnostic": "QNT508 at expectation"
+    }
+  ],
+  "positive_outcomes_including_repeated_imported_scenarios": 35,
+  "local_helper_comparisons": 7,
+  "standalone_scenarios_per_model": 7,
+  "expected_negative_failures": 10,
+  "selection_qualification": "helper planned7 but actual21 includes14 imported positive scenarios; all were individually checked; standalone phases repeat those14",
+  "inputs_and_stages_unchanged": true,
+  "groups_gone_and_sealed": true,
+  "scope": "local TS control observations, not all-state equivalence, symbolic proof, or EVM replay"
+}

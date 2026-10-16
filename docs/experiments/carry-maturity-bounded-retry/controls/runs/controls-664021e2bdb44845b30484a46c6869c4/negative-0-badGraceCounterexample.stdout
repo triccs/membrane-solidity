@@ -1,0 +1,18 @@
+
+  carry_full_close_maturity_negative
+    1) badGraceCounterexample failed after 1 test(s)
+
+  1 failed
+
+  1) badGraceCounterexample:
+       Error [QNT508]: Expect condition does not hold true
+        at /private/tmp/carry-maturity-apalache-model-20261016-da95294f-98dc-4d78-bd02-f0458b99012f/controls-664021e2bdb44845b30484a46c6869c4/negative-0/carry_full_close_maturity_negative.qnt:40:32
+        40:   run badGraceCounterexample = init.then(Tick(1)).then(Record(2)).then(Record(0))
+                                           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+        41:     .then(badGrace).expect(inv_equivalence)
+            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    Use --seed=0x5c3 --match=badGraceCounterexample to repeat.
+
+
+  Use --verbosity=3 to show executions.
+  Further debug with: quint test --verbosity=3 /private/tmp/carry-maturity-apalache-model-20261016-da95294f-98dc-4d78-bd02-f0458b99012f/controls-664021e2bdb44845b30484a46c6869c4/negative-0/carry_full_close_maturity_negative.qnt

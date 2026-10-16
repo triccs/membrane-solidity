@@ -1,0 +1,29 @@
+{
+  "scope": "byte-exact raw logs moved into deterministic archive to satisfy existing whitespace gate; no evidence bytes stripped",
+  "archive": "raw-whitespace-logs.tar.gz",
+  "archive_sha256": "2b926e9e203cb3953601dbbc8ace4ed54dddc99eab6b08770022e1134aa65222",
+  "generation": {
+    "order": "lexicographic POSIX member paths",
+    "tar_format": "PAX",
+    "regular_files_only": true,
+    "mode": "0444",
+    "mtime": 0,
+    "uid": 0,
+    "gid": 0,
+    "uname": "",
+    "gname": "",
+    "gzip_filename": "",
+    "gzip_mtime": 0,
+    "gzip_compresslevel": 9
+  },
+  "members": [
+    {
+      "path": "controls/runs/controls-7dac49512d8b48d192b787f40e511045/helper-controls.stderr",
+      "source_path": "/private/tmp/carry-maturity-apalache-model-20261016-da95294f-98dc-4d78-bd02-f0458b99012f/controls-7dac49512d8b48d192b787f40e511045/helper-controls.stderr",
+      "preserved_scratch_path": "/private/tmp/carry-bounded-retry-whitespace-preserved-00538e97e4bb4acf8f44401f7f9a31bb/controls/runs/controls-7dac49512d8b48d192b787f40e511045/helper-controls.stderr",
+      "sha256": "5c142525d19afd784daf57a6dcc9887f1b34465fdc0bea6e5944da4e40bff454",
+      "bytes": 103011,
+      "purpose": "Actual raw TS attempt, exclusive stage bytes, launch and terminal receipt"
+    }
+  ]
+}

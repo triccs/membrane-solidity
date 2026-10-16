@@ -1,0 +1,46 @@
+{
+  "phases": [],
+  "input_tool_before_sha256": {
+    "/private/tmp/carry-maturity-apalache-model-20261016-da95294f-98dc-4d78-bd02-f0458b99012f/original.qnt": "df5390fc1138d1f21db7ead08f9403b1e15ba9ff1c9944730f1d101da295993b",
+    "/private/tmp/carry-maturity-apalache-model-20261016-da95294f-98dc-4d78-bd02-f0458b99012f/candidate.qnt": "aadd77b68c73a72fb9a11bafc8f513f6f2f1ef92107b3265a6c89982392f4ab8",
+    "/private/tmp/carry-maturity-apalache-model-20261016-da95294f-98dc-4d78-bd02-f0458b99012f/maturity_fold_controls.qnt": "30cf8d50b65d272d98edf2709b29ef3312f16d404ab804ac1f07b21ae5a03ca6",
+    "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/specs/quint/solidity_lift/carry_full_close_maturity_negative.qnt": "f9dd4bb0caf323cef3d846e94ec9fd66594ebaede068a1adb4921f5421242e42",
+    "/opt/homebrew/lib/node_modules/@informalsystems/quint/dist/src/cli.js": "ac12595b1cb7253feec93c79417615c6eb20fc3b6a3df35c5e3530b24e90a501",
+    "/private/tmp/carry-maturity-apalache-model-20261016-da95294f-98dc-4d78-bd02-f0458b99012f/candidate_control_import.qnt": "6ebf664d7ec804f210b43af320373fdb5ddcc68a7841ab4c9c9f7dc3b1e5f31b",
+    "/private/tmp/carry-full-close-candidate-native-integration-20261016/run_native_integration.py": "07915a155e307eb47fa796264f52ee8f35d490f156832fad150eeae293a37b89",
+    "/private/tmp/carry-maturity-symbolic-preparation-20261016/run_symbolic.py": "68dd3b6f654615563dc3c9c113ca6354340766ef1caf9192898e88bc6cc7a9de",
+    "/opt/homebrew/Cellar/node/23.5.0/bin/node": "9ccbdefcb644e0dff1872ee9ceb54dcadd26b78df6a3c23f04155d301047bcb1",
+    "/private/tmp/carry-maturity-apalache-model-20261016-da95294f-98dc-4d78-bd02-f0458b99012f/CONTROL_COMMANDS.json": "d0595641f97777b7b2e3e08289ceea78eb0652db8c7d11b56b3b3770bc206224",
+    "/private/tmp/carry-maturity-apalache-model-20261016-da95294f-98dc-4d78-bd02-f0458b99012f/run_controls.py": "3b1d48012d1771a2aa5f0d0ac25637db461093a2c260317e287ff6432780e880"
+  },
+  "resource_abort": false,
+  "timed_out": false,
+  "deadline_seconds": 600,
+  "parent_log_review_required": true,
+  "acceptance_claim": false,
+  "scope": "TS transformation controls, not symbolic/EVM execution",
+  "selected_tool_pins_not_full_node_dependency_closure": true,
+  "minimum_free_bytes": 3340562432,
+  "minimum_memory_free_percent": 60,
+  "peak_process_group_rss_bytes": 0,
+  "resource_samples": 5,
+  "maximum_sample_gap_seconds": 0.0192129589850083,
+  "last_resource_sample": {
+    "monotonic": 327772.74036775,
+    "free_bytes": 3340562432,
+    "memory_free_percent": 60,
+    "group_rss_bytes": 0
+  },
+  "environment": {
+    "HOME": "/Users/EBmic",
+    "PATH": "/usr/bin:/bin",
+    "NODE_OPTIONS": "--max-old-space-size=128"
+  },
+  "staged_before_sha256": {
+    "/private/tmp/carry-maturity-apalache-model-20261016-da95294f-98dc-4d78-bd02-f0458b99012f/controls-8c091111f44c4b67a139bac51d9f2e89/negative-0/carry_full_close_maturity.qnt": "df5390fc1138d1f21db7ead08f9403b1e15ba9ff1c9944730f1d101da295993b",
+    "/private/tmp/carry-maturity-apalache-model-20261016-da95294f-98dc-4d78-bd02-f0458b99012f/controls-8c091111f44c4b67a139bac51d9f2e89/negative-0/carry_full_close_maturity_negative.qnt": "f9dd4bb0caf323cef3d846e94ec9fd66594ebaede068a1adb4921f5421242e42",
+    "/private/tmp/carry-maturity-apalache-model-20261016-da95294f-98dc-4d78-bd02-f0458b99012f/controls-8c091111f44c4b67a139bac51d9f2e89/negative-1/carry_full_close_maturity.qnt": "aadd77b68c73a72fb9a11bafc8f513f6f2f1ef92107b3265a6c89982392f4ab8",
+    "/private/tmp/carry-maturity-apalache-model-20261016-da95294f-98dc-4d78-bd02-f0458b99012f/controls-8c091111f44c4b67a139bac51d9f2e89/negative-1/carry_full_close_maturity_negative.qnt": "f9dd4bb0caf323cef3d846e94ec9fd66594ebaede068a1adb4921f5421242e42"
+  },
+  "expected_phase_count": 13
+}

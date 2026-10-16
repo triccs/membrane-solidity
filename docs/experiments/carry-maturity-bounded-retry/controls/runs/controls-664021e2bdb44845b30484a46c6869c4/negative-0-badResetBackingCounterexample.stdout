@@ -1,0 +1,18 @@
+
+  carry_full_close_maturity_negative
+    1) badResetBackingCounterexample failed after 1 test(s)
+
+  1 failed
+
+  1) badResetBackingCounterexample:
+       Error [QNT508]: Expect condition does not hold true
+        at /private/tmp/carry-maturity-apalache-model-20261016-da95294f-98dc-4d78-bd02-f0458b99012f/controls-664021e2bdb44845b30484a46c6869c4/negative-0/carry_full_close_maturity_negative.qnt:36:39
+        36:   run badResetBackingCounterexample = init.then(Record(2)).then(Record(0))
+                                                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+        37:     .then(badResetBacking).expect(inv_full_backing_grace)
+            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    Use --seed=0x5c3 --match=badResetBackingCounterexample to repeat.
+
+
+  Use --verbosity=3 to show executions.
+  Further debug with: quint test --verbosity=3 /private/tmp/carry-maturity-apalache-model-20261016-da95294f-98dc-4d78-bd02-f0458b99012f/controls-664021e2bdb44845b30484a46c6869c4/negative-0/carry_full_close_maturity_negative.qnt

@@ -1,0 +1,141 @@
+
+ Error [QNT202]: Multiple updates of variable s
+
+  at /private/tmp/carry-maturity-apalache-model-20261016-da95294f-98dc-4d78-bd02-f0458b99012f/original.qnt:21:3
+  21:   var s: State
+        ^^^^^^^^^^^^
+
+
+ Error [QNT202]: Multiple updates of variable s
+
+  at /private/tmp/carry-maturity-apalache-model-20261016-da95294f-98dc-4d78-bd02-f0458b99012f/candidate_control_import.qnt:21:3
+  21:   var s: State
+        ^^^^^^^^^^^^
+
+
+ Error [QNT202]: Multiple updates of variable before
+
+  at /private/tmp/carry-maturity-apalache-model-20261016-da95294f-98dc-4d78-bd02-f0458b99012f/original.qnt:22:3
+  22:   var before: State
+        ^^^^^^^^^^^^^^^^^
+
+
+ Error [QNT202]: Multiple updates of variable before
+
+  at /private/tmp/carry-maturity-apalache-model-20261016-da95294f-98dc-4d78-bd02-f0458b99012f/candidate_control_import.qnt:22:3
+  22:   var before: State
+        ^^^^^^^^^^^^^^^^^
+
+
+ Error [QNT202]: Multiple updates of variable clock
+
+  at /private/tmp/carry-maturity-apalache-model-20261016-da95294f-98dc-4d78-bd02-f0458b99012f/original.qnt:23:3
+  23:   var clock: int
+        ^^^^^^^^^^^^^^
+
+
+ Error [QNT202]: Multiple updates of variable clock
+
+  at /private/tmp/carry-maturity-apalache-model-20261016-da95294f-98dc-4d78-bd02-f0458b99012f/candidate_control_import.qnt:23:3
+  23:   var clock: int
+        ^^^^^^^^^^^^^^
+
+
+ Error [QNT202]: Multiple updates of variable oldResult
+
+  at /private/tmp/carry-maturity-apalache-model-20261016-da95294f-98dc-4d78-bd02-f0458b99012f/original.qnt:24:3
+  24:   var oldResult: State
+        ^^^^^^^^^^^^^^^^^^^^
+
+
+ Error [QNT202]: Multiple updates of variable oldResult
+
+  at /private/tmp/carry-maturity-apalache-model-20261016-da95294f-98dc-4d78-bd02-f0458b99012f/candidate_control_import.qnt:24:3
+  24:   var oldResult: State
+        ^^^^^^^^^^^^^^^^^^^^
+
+
+ Error [QNT202]: Multiple updates of variable candidateResult
+
+  at /private/tmp/carry-maturity-apalache-model-20261016-da95294f-98dc-4d78-bd02-f0458b99012f/original.qnt:25:3
+  25:   var candidateResult: State
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+
+ Error [QNT202]: Multiple updates of variable candidateResult
+
+  at /private/tmp/carry-maturity-apalache-model-20261016-da95294f-98dc-4d78-bd02-f0458b99012f/candidate_control_import.qnt:25:3
+  25:   var candidateResult: State
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+
+ Error [QNT202]: Multiple updates of variable full
+
+  at /private/tmp/carry-maturity-apalache-model-20261016-da95294f-98dc-4d78-bd02-f0458b99012f/original.qnt:26:3
+  26:   var full: bool
+        ^^^^^^^^^^^^^^
+
+
+ Error [QNT202]: Multiple updates of variable full
+
+  at /private/tmp/carry-maturity-apalache-model-20261016-da95294f-98dc-4d78-bd02-f0458b99012f/candidate_control_import.qnt:26:3
+  26:   var full: bool
+        ^^^^^^^^^^^^^^
+
+
+ Error [QNT202]: Multiple updates of variable removed
+
+  at /private/tmp/carry-maturity-apalache-model-20261016-da95294f-98dc-4d78-bd02-f0458b99012f/original.qnt:27:3
+  27:   var removed: int
+        ^^^^^^^^^^^^^^^^
+
+
+ Error [QNT202]: Multiple updates of variable removed
+
+  at /private/tmp/carry-maturity-apalache-model-20261016-da95294f-98dc-4d78-bd02-f0458b99012f/candidate_control_import.qnt:27:3
+  27:   var removed: int
+        ^^^^^^^^^^^^^^^^
+
+
+ Error [QNT202]: Multiple updates of variable expired
+
+  at /private/tmp/carry-maturity-apalache-model-20261016-da95294f-98dc-4d78-bd02-f0458b99012f/original.qnt:28:3
+  28:   var expired: int
+        ^^^^^^^^^^^^^^^^
+
+
+ Error [QNT202]: Multiple updates of variable expired
+
+  at /private/tmp/carry-maturity-apalache-model-20261016-da95294f-98dc-4d78-bd02-f0458b99012f/candidate_control_import.qnt:28:3
+  28:   var expired: int
+        ^^^^^^^^^^^^^^^^
+
+
+ Error [QNT202]: Multiple updates of variable consumed
+
+  at /private/tmp/carry-maturity-apalache-model-20261016-da95294f-98dc-4d78-bd02-f0458b99012f/original.qnt:29:3
+  29:   var consumed: int
+        ^^^^^^^^^^^^^^^^^
+
+
+ Error [QNT202]: Multiple updates of variable consumed
+
+  at /private/tmp/carry-maturity-apalache-model-20261016-da95294f-98dc-4d78-bd02-f0458b99012f/candidate_control_import.qnt:29:3
+  29:   var consumed: int
+        ^^^^^^^^^^^^^^^^^
+
+
+ Error [QNT202]: Multiple updates of variable fromMature
+
+  at /private/tmp/carry-maturity-apalache-model-20261016-da95294f-98dc-4d78-bd02-f0458b99012f/original.qnt:30:3
+  30:   var fromMature: int
+        ^^^^^^^^^^^^^^^^^^^
+
+
+ Error [QNT202]: Multiple updates of variable fromMature
+
+  at /private/tmp/carry-maturity-apalache-model-20261016-da95294f-98dc-4d78-bd02-f0458b99012f/candidate_control_import.qnt:30:3
+  30:   var fromMature: int
+        ^^^^^^^^^^^^^^^^^^^
+
+error: typechecking failed

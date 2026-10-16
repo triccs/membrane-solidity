@@ -1,0 +1,20 @@
+{
+  "backend_outcome": "NoError; no violation found",
+  "underlying_node_exit_code": 0,
+  "checked_states": [
+    0,
+    1,
+    2,
+    3
+  ],
+  "split_invariant_ids_per_state": 63,
+  "wrapper_exit_code_preserved": 86,
+  "wrapper_error_preserved": "ResourceAbort: child group remains after leader exit",
+  "post_exit_owned_java_residue_observed": true,
+  "all_input_tool_pins_unchanged": true,
+  "owned_groups_gone_and_terminal_sealed": true,
+  "source_receipt_sha256": "47dfad5598f69042783b2557dfdf40134e35197220706ece61c9fafcd0924c2e",
+  "stdout_sha256": "ea593c03310e79b5d198a3f87f09972b9e80702f776c1a7848ef89be55eba466",
+  "stderr_sha256": "fca041f9e8592af07d838359e1622d2ae9eecc61fac0dcc9e434aef9257c9dbb",
+  "scope": "finite depth-three rewritten model with original finite domains and shared candidate uint-filtering premise; not induction, full-domain arithmetic, Solidity execution, or whole gate completion"
+}

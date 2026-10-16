@@ -1,0 +1,11 @@
+
+  carry_full_close_maturity
+    ok sameTimestampMergeTest passed 1 test(s)
+    ok mixedExpiryPartialBoundaryAndMergeTest passed 1 test(s)
+    ok mixedExpiryFullCloseTest passed 1 test(s)
+    ok fullCloseThenSameTimestampRefillTest passed 1 test(s)
+    ok laterRefillAndFullyExpiredCloseTest passed 1 test(s)
+    ok exactBoundaryTruncationTest passed 1 test(s)
+    ok exactExpiryAndHistoryCoalescenceTest passed 1 test(s)
+
+  7 passing (33ms)
