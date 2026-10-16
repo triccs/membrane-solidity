@@ -2239,6 +2239,20 @@ and isolate actual child-venue redemption failures behind venue-address-keyed
   history-available claim is exposed. The lens has no accounting write or
   production deployment wiring (`contracts/lens/CarryLens.sol:147-298,300-637`;
   `test/CarryLens.t.sol:411-701`).
+- **`AsyncActiveWorkPreview`** (`contracts/vaults/AsyncActiveWorkPreview.sol`) —
+  standalone ownerless, stateless observations through six caller-selected ABI
+  decoders (`:76-98`). Fixed-budget exact-length reads check narrow-field
+  encodings and self-reported bindings (`:70-73,134-200,394-420`), without
+  authenticating provenance or admission. UNKNOWN clears action/target/amount
+  and version. WAITING, CALLABLE and READY describe observed conditions, not
+  successful execution or payout. Only intermediate conversion supplies an
+  action amount, in raw intermediate units (`:202-374,422-430`). The version
+  is an observation fingerprint, not an execution nonce (`:432-440`). The
+  helper adds no custody, authorization, reward quote, executable mutator
+  calldata or production wiring. Full KQ=1 remains unbuilt and no activation
+  follows. Source is pinned by `CV.port.async_active_work_preview` in
+  `specs/SPEC_MAP.md`; validation and limits are recorded in
+  `docs/CS3-ASYNC-ACTIVE-WORK-PREVIEW.md`.
 - **`RedemptionEngine`** (`contracts/RedemptionEngine.sol`, W3) — fast-lane
   lender liquidity: accepts only the bound Transmuter's share-authorized route,
   walks the registry's redemption index by current realized-rate rank, and
@@ -2565,6 +2579,7 @@ Predicates in `contracts/invariants/CuratorRegistryInvariants.sol`; runtime
 | V-PCE-2 | Only the immutable code-bearing coordinator may mutate; identical retries are idempotent, conflicting ID reuse and over-retirement revert atomically, and the ledger has no custody or outgoing call surface | structural / replay | `contracts/vaults/PositionCarryExposureLedger.sol:13-60,62-150`; `test/PositionCarryExposureLedger.t.sol:44-124,199-287` |
 | V-PCE-3 | Production activation requires canonical coordinator authenticity and collision-free deterministic lifecycle IDs tied atomically to the real Transmuter draw/recovery; neither is supplied by the dormant ledger itself | cross-organ / dormancy | `scripts/check-carry-dormant-boundaries.py`; no production caller or constructor wiring |
 | V-CL-1 | CarryLens is stateless and read-only, checks canonical bindings, bounds dynamic result sets, and treats false availability as unknown; keeper-floor and historical E1 facts remain unavailable rather than zero-valued authority | structural / UX | `contracts/lens/CarryLens.sol:147-298,300-637`; `test/CarryLens.t.sol:411-701` |
+| V-AAWP-1 | Six explicit caller-selected decoders remain bounded read-only observations; exact return lengths and narrow fields fail closed to UNKNOWN, action/amount describe candidates only, and stateVersion neither authenticates the target nor guarantees execution | structural / observation boundary | `contracts/vaults/AsyncActiveWorkPreview.sol:76-200,202-374,394-440`; `test/AsyncActiveWorkPreview.t.sol:17-64,294-306,360-376,496-512` |
 | V-CVF-1 | Each CuratorVault factory reconstructs both STOP-prefixed external code-store shards exactly; its stored length/hash match the active build's creation code, CREATE2 prediction includes the pinned DeploymentVaultFactory constructor argument, and all initcode/store size ceilings hold | structural | `contracts/CuratorVaultFactory.sol:96-123,160-199`; `script/DeployFullSystem.s.sol:1572-1577,1605-1615`; `test/CuratorVaultFactory.t.sol:239-264,285-310,320-326` |
 | V-CRI-1 | At every successful Transmuter exposure sync or complete ordinary-rate refresh, independently read carry-ledger live exposure equals the Registry cache and RateIndex live amount; stored ordinary observed-funded band and mature eligible weight equal checkpoint-scoped ghosts until another explicit settlement | structural / lazy-state | `contracts/CuratorRateIndex.sol:155-165,288-323`; `test/CuratorRateIndex.t.sol`; `test/invariants/CuratorRegistryInvariants.t.sol:207-273,359-423,530-533,643-672` |
 | V-CRI-2 | Every band touched by the bounded handler has exact swap-pop member count/page, live AUM, and bitmap successor occupancy matching the three current settled ghosts; abandoned bands are empty and member order has no semantic meaning | stateful | `contracts/CuratorRateIndex.sol:487-493,590-692`; `test/invariants/CuratorRegistryInvariants.t.sol:215-272,674-725,944-962` |
