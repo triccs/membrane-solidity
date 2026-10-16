@@ -2103,9 +2103,19 @@ and isolate actual child-venue redemption failures behind venue-address-keyed
   shares. Owner targets use overflow-safe cumulative-prefix flooring, making the
   final target independent of funding installment partition. Owner reads use a
   binary search over that owner's history, while batch funding and target reads
-  are capped at 32 caller-supplied lot IDs. The ledger does not choose lot
-  ordering, custody-excess behavior, atom-residue ownership, or pre-funding
-  cooldown and exposes no payout or withdrawal. The factory now constructs and
+  are capped at 32 caller-supplied lot IDs. Authenticated source proceeds fund
+  only their source-linked loss lot; unattributed repayment funds the oldest
+  outstanding lots first, requiring each nonfinal lot in a page to be completed
+  before the next lot is funded. T39 caps `CLAIM_REPAYMENT` at remaining
+  `bridgeDeficit` and refunds only the excess above that cap; custody, exact-transfer,
+  and refund execution remain unbuilt. Separately, this dormant ledger caps funding
+  by the remaining historical lot debit and `recoveryDueNative`; no equality or
+  coordinator reconciliation with `bridgeDeficit` is established, so that remains
+  an activation gate. T40 settles that BO1 native-atom allocation residue stays reserved
+  in its historical loss lot for possible later cumulative funding. Pre-funding
+  cooldown, lender-tranche history key, installment aggregation and fragmentation
+  policy, and lifetime-total/reset semantics remain open. The ledger exposes no
+  payout or withdrawal. The factory now constructs and
   initializes one clone per paired vault, and its escrow alone journals share
   changes and debit facts. Recovery funding and payout remain dormant; the
   boundary gate restricts production initialization, recording, and construction
@@ -2499,7 +2509,7 @@ Predicates in `contracts/invariants/CuratorRegistryInvariants.sol`; runtime
 | V-KWR-6 | A view-only source verifier accepts only an exact positive Carry raw-observation lot and full receipt from a caller-pinned ledger for the expected vault. Its stable K2 identities include Carry address, batch/entry coordinates, and receipt hash; donated value and zero-yield withdrawals cannot become source yield. It reports the Carry asset and native-unit amount without converting to paired-asset units or claiming fee eligibility | provenance / denomination | `contracts/lib/KeeperCarrySourceReceipt.sol`; `test/KeeperCarrySourceReceipt.t.sol` |
 | V-BRL-1 | Every positive source-keyed debit fixes one immutable ownership epoch/checkpoint, total-share denominator, and native amount; zero debit consumes identity without creating entitlement, and exact replay cannot create another lot | stateful / replay | `contracts/vaults/BridgeRecoveryLedger.sol`; `test/BridgeRecoveryLedger.t.sol::test_SourceKeyedLotSnapshotsExactOwnership,test_ZeroDebitConsumesIdentityWithoutCreatingEntitlement` |
 | V-BRL-2 | Full depletion closes but never deletes historical per-owner ownership; later epoch shares cannot alter an old lot or acquire its funded target | stateful / succession | `contracts/vaults/BridgeRecoveryLedger.sol`; `test/BridgeRecoveryLedger.t.sol::test_FullDepletionClosesEpochWithoutErasingHistoricalOwners,test_DifferentLotsKeepTheirOwnOwnershipCheckpoints` |
-| V-BRL-3 | Named-lot funding changes no live-share fact and computes each owner target from the cumulative funded prefix with full-precision flooring; bounded pages never enumerate all owners or lots, and production recovery funding and payout remain dormant | arithmetic / liveness | `contracts/vaults/BridgeRecoveryLedger.sol`; `test/BridgeRecoveryLedger.t.sol::test_CumulativeFundedTargetsDoNotDependOnInstallmentCount,testFuzz_FragmentedFundingMatchesCumulativeFormula`; `scripts/check-carry-dormant-boundaries.py` |
+| V-BRL-3 | Source-authenticated recovery proceeds can fund only their linked loss lot; unattributed funding advances oldest outstanding lots first and may cross to the next only after fully funding the current head. Funding changes no live-share fact and computes owner targets from the cumulative funded prefix with full-precision flooring; native-atom residue remains reserved in its historical loss lot. Bounded pages never enumerate all owners or lots, and production recovery funding and payout remain dormant | arithmetic / liveness / ordering | `contracts/vaults/BridgeRecoveryLedger.sol`; `test/BridgeRecoveryLedger.t.sol`; `scripts/check-carry-dormant-boundaries.py` |
 | V-BRL-4 | Every new paired vault binds one pinned recovery clone to its escrow; live bridge mints, withdrawal burns, and actual clipped lender-yield debits journal atomically, including zero-debit identity and full-depletion succession | stateful / rollback | `contracts/CuratorVaultFactory.sol`; `contracts/vaults/CuratorBondEscrow.sol`; `test/CuratorVaultFactory.t.sol`; `test/CuratorBridgeRecoveryBO1.t.sol` |
 | V-LYA-1 | Every liability fixes junior at `floor(totalDue × 80 / 100)` and senior as the complement; cumulative-prefix funding preserves the final split under every installment partition. Compact storage reconstructs the exact legacy liability/funding tuples, immutable-vault origin, and lot IDs in O(1), while retained junior aggregate roots prevent global rerounding | arithmetic | `contracts/vaults/LenderYieldAllocationLedger.sol:193-205,248-260,290-314,428-442,638-655`; `test/LenderYieldAllocationDerivationEquivalence.t.sol:118-212,372-402,615-741`; `test/LenderYieldAllocationResultDerivationEquivalence.t.sol:374-400,676-710` |
 | V-LYA-2 | Every funded lot allocates only from historical SacrificeLedger share-time for its immutable interval; current balances and the current-supply paid-yield index cannot redirect it | stateful | `contracts/vaults/LenderYieldAllocationLedger.sol:243-258,421-469`; `test/LenderYieldAllocationLedger.t.sol:318-371` |

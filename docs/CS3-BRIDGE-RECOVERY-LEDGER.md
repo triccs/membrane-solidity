@@ -23,6 +23,9 @@ its share changes and actual clipped lender-yield debits atomically:
   earlier lot;
 - named recovery-funding allocations increase segregated recovery backing and reduce
   current recovery due without minting or changing live shares; and
+- authenticated proceeds carrying a debit source key can fund only that source's
+  loss lot, while unattributed repayment funding must serve outstanding lots in
+  oldest-first order and cannot skip or partially cross an older lot; and
 - an owner's funded target is always
   `floor(lot.fundedNative * ownerSharesAtCheckpoint / totalSharesAtCheckpoint)`.
 
@@ -49,15 +52,33 @@ writer of live ownership and debit facts. A failed journal call rolls back the
 escrow's transfer and shares. The production `CuratorVault` does not yet call the
 escrow lender-yield debit, so no live lender payment is implied by this wiring.
 
-The ledger accepts allocations already selected by a future authenticated coordinator.
-It does not decide:
+The ledger's `recordBridgeRecoveryFunding` selector accounts for unattributed
+funding in FIFO lot order. `recordSourceBridgeRecoveryFunding` accounts for
+already-authenticated source proceeds only against the lot created by that source;
+neither selector authenticates custody or source provenance. Both selectors are
+blocked by the production dormancy gate.
 
-- which recovery lot receives aggregate repayment first;
-- how physical payment above `bridgeDeficit` is rejected, capped, refunded, or routed;
-- who owns native-atom division residue;
+The owner has settled the following economic policies, but executable custody
+and payout remain unbuilt:
+
+- **Excess repayment (T39):** `CLAIM_REPAYMENT` may consume at most the remaining
+  `bridgeDeficit`; refund only the amount above that cap. The ledger has no token
+  custody or atomic payment-and-refund path to enforce this policy.
+- **Native-atom residue (T40):** after BO1 historical-owner allocations, keep
+  indivisible residue reserved in its historical loss lot; later cumulative funding
+  may absorb it. No owner receives that residue, and no sweep or payout path exists.
+
+The remaining open policy choices are:
+
 - whether an unfunded recovery owner may begin the fourteen-day cooldown;
-- the lender-tranche history key or installment aggregation policy; or
-- lifetime analytics/reset semantics.
+- the lender-tranche history key or installment aggregation policy, including
+  lifetime totals and reset semantics.
+
+Separately, the dormant ledger constrains source-linked funding to the remaining
+debit of that historical lot and unattributed funding to `recoveryDueNative`, with
+FIFO lot ordering. No equality between `bridgeDeficit` and `recoveryDueNative`, or
+coordinator reconciliation between them, is established here; that remains an
+activation gate.
 
 It has no token interface, fallback receiver, payout, claim, withdrawal, owner, or
 upgrade path. `recoveryBackingNative` is a current segregated accounting fact; a future
@@ -76,12 +97,13 @@ now observes this order.
 `test/BridgeRecoveryLedger.t.sol` covers clone authentication, two-owner partial and
 full depletion, immutable historical checkpoints, successor refill isolation, distinct
 lot snapshots, zero-debit identity, exact replay/conflict, unauthorized mutation,
-bounded pages, cumulative funding, neutral residue, full-precision arithmetic, and a
-256-run fragmented-funding property. The focused suite passes 15/15.
+bounded pages, source-linked funding, oldest-first unattributed funding, cumulative
+owner targets, neutral residue, full-precision arithmetic, and fragmented-funding
+properties.
 
-`test/CuratorBridgeRecoveryBO1.t.sol` passes 5/5 and covers multi-owner/full-
-depletion facts, a withdrawal burn before a later debit snapshot, explicitly
-named test-only recovery-funding installments across succession, zero-debit
+`test/CuratorBridgeRecoveryBO1.t.sol` covers multi-owner/full-
+depletion facts, a withdrawal burn before a later debit snapshot, source-linked
+test-only funding installments across succession, zero-debit
 identity, and rollback on an inexact paired-asset transfer.
 `test/CuratorVaultFactory.t.sol` checks the pinned clone, binding and escrow
 authentication. `scripts/check-carry-dormant-boundaries.py --self-test` and its

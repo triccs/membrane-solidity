@@ -677,6 +677,23 @@ left as-is *because* it is unreachable. If this surface is ever re-activated, fi
 Canonical source: `docs/CS3-CONTAINMENT-DESIGN.md` §3 (ruling C1, and the reversed-then-restored
 correction block), §7 (ruling C5).
 
+## Curator bridge recovery journal (PORT-ONLY; owner rulings T38–T40, 2026-10-15)
+
+- **The dormant `BridgeRecoveryLedger` adds source-linked recovery funding and
+  oldest-first unattributed repayment without a Rust counterpart.** This is an
+  intentional port-only accounting journal: authenticated source proceeds can fund
+  only their linked loss lot; unattributed funds serve outstanding lots FIFO; T39 caps
+  `CLAIM_REPAYMENT` at remaining `bridgeDeficit` and refunds only the excess; T40 keeps
+  native-atom allocation residue reserved in its historical loss lot. These owner-set
+  rules do not activate payment: production funding and payout remain dormancy-gated,
+  the ledger has no custody, and the production vault does not call the lender-yield
+  debit path. → Parity audits must NOT flag the journal or its owner-set accounting
+  rules as missing-Rust drift, and security reviews must not mistake the dormant
+  funding selectors for production repayment. → Source: owner rulings T38–T40
+  (2026-10-15); `docs/CS3-BRIDGE-RECOVERY-LEDGER.md`; `contracts/interfaces/IBridgeRecoveryLedger.sol`;
+  `contracts/vaults/BridgeRecoveryLedger.sol`; `test/BridgeRecoveryLedger.t.sol`;
+  `test/CuratorBridgeRecoveryBO1.t.sol`; `scripts/check-carry-dormant-boundaries.py`.
+
 ## Custody / issuer-freeze / blacklist auction (PORT-ONLY — exists only in membrane-solidity; owner ruling 2026-08-25, implemented 2026-08-27)
 
 - **The entire subsystem has no Rust or Quint counterpart.** `contracts/lib/PositionCustody.sol`,

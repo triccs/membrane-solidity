@@ -99,11 +99,10 @@ contract CuratorBridgeRecoveryBO1Test is Test {
     }
 
     // Test-only authenticated fact insertion; no paired asset is received or paid here.
-    function _recordNamedFunding(bytes32 repaymentKey, uint256 lotId, uint256 amountNative) internal {
-        IBridgeRecoveryLedger.FundingAllocation[] memory allocations = new IBridgeRecoveryLedger.FundingAllocation[](1);
-        allocations[0] = IBridgeRecoveryLedger.FundingAllocation(lotId, amountNative);
+    function _recordSourceFunding(bytes32 repaymentKey, bytes32 sourceKey, uint256 amountNative) internal {
         vm.prank(address(escrow));
-        (bool applied, uint256 fundedNative) = ledger.recordBridgeRecoveryFunding(repaymentKey, allocations, 1);
+        (bool applied, uint256 fundedNative) =
+            ledger.recordSourceBridgeRecoveryFunding(repaymentKey, sourceKey, amountNative);
         assertTrue(applied);
         assertEq(fundedNative, amountNative);
     }
@@ -125,7 +124,7 @@ contract CuratorBridgeRecoveryBO1Test is Test {
         assertEq(ledger.ownerSharesAtLot(firstLot, OWNER_B), sharesB);
 
         // Odd atom funding leaves its unassigned rounding remainder neutral.
-        _recordNamedFunding(bytes32("first-installment"), firstLot, 11);
+        _recordSourceFunding(bytes32("first-installment"), firstSource, 11);
         assertEq(ledger.ownerFundedTarget(firstLot, OWNER_A), 5);
         assertEq(ledger.ownerFundedTarget(firstLot, OWNER_B), 5);
         assertEq(ledger.recoveryLot(firstLot).fundedNative, 11);
@@ -138,7 +137,7 @@ contract CuratorBridgeRecoveryBO1Test is Test {
         assertEq(ledger.ownershipEpoch(), 2);
         assertEq(ledger.ownerSharesAtLot(secondLot, OWNER_A), sharesA);
         assertEq(ledger.ownerSharesAtLot(secondLot, OWNER_B), sharesB);
-        _recordNamedFunding(bytes32("second-installment"), secondLot, 7);
+        _recordSourceFunding(bytes32("second-installment"), secondSource, 7);
         assertEq(ledger.ownerFundedTarget(secondLot, OWNER_A), 3);
         assertEq(ledger.ownerFundedTarget(secondLot, OWNER_B), 3);
 
@@ -153,9 +152,9 @@ contract CuratorBridgeRecoveryBO1Test is Test {
         assertEq(ledger.ownerSharesAtLot(firstLot, OWNER_C), 0);
         assertEq(ledger.ownerSharesAtLot(secondLot, OWNER_C), 0);
 
-        // Installments explicitly name their lots; this fixture does not choose an allocation order.
-        _recordNamedFunding(bytes32("first-completion"), firstLot, 50 ether - 11);
-        _recordNamedFunding(bytes32("second-completion"), secondLot, 150 ether - 7);
+        // Source-authenticated installments can close later lots before the FIFO head.
+        _recordSourceFunding(bytes32("first-completion"), firstSource, 50 ether - 11);
+        _recordSourceFunding(bytes32("second-completion"), secondSource, 150 ether - 7);
         assertEq(ledger.ownerFundedTarget(firstLot, OWNER_A), 25 ether);
         assertEq(ledger.ownerFundedTarget(firstLot, OWNER_B), 25 ether);
         assertEq(ledger.ownerFundedTarget(secondLot, OWNER_A), 75 ether);

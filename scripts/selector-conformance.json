@@ -42,6 +42,9 @@
     "IAvoidanceRateSource": [
       "CuratorRegistry"
     ],
+    "IBridgeRecoveryLedger": [
+      "BridgeRecoveryLedger"
+    ],
     "ICapController": [
       "CapController"
     ],

@@ -16,6 +16,8 @@ interface IBridgeRecoveryLedgerFactoryIdentity {
 ///      facts here. No production contract constructs or calls this ledger.
 contract BridgeRecoveryLedger is IBridgeRecoveryLedger {
     uint256 public constant override MAX_LOTS_PER_CALL = 32;
+    bytes32 private constant _FIFO_FUNDING_DOMAIN = keccak256("BridgeRecoveryLedger.FifoFunding.v1");
+    bytes32 private constant _SOURCE_FUNDING_DOMAIN = keccak256("BridgeRecoveryLedger.SourceFunding.v1");
 
     address public immutable override implementationSelf = address(this);
     address public override factory;
@@ -29,6 +31,8 @@ contract BridgeRecoveryLedger is IBridgeRecoveryLedger {
     uint256 public override lotCount;
     uint256 public override recoveryDueNative;
     uint256 public override recoveryBackingNative;
+    uint256 public override outstandingLotHead;
+    uint256 public override outstandingLotTail;
 
     mapping(uint256 epoch => mapping(address owner => uint256 shares)) private _currentShares;
     mapping(uint256 epoch => mapping(address owner => OwnerCheckpoint[] history)) private _ownerHistory;
@@ -38,6 +42,8 @@ contract BridgeRecoveryLedger is IBridgeRecoveryLedger {
     mapping(bytes32 sourceKey => bytes32 factsHash) private _debitSourceFacts;
     mapping(bytes32 sourceKey => uint256 lotId) private _lotIdForSource;
     mapping(bytes32 repaymentKey => bytes32 factsHash) private _repaymentFacts;
+    mapping(uint256 lotId => uint256 previousLotId) private _outstandingPrevious;
+    mapping(uint256 lotId => uint256 nextLotId) private _outstandingNext;
 
     modifier onlyAuthorized() {
         if (msg.sender != authorized) revert NotAuthorized(msg.sender);
@@ -146,6 +152,7 @@ contract BridgeRecoveryLedger is IBridgeRecoveryLedger {
             debitedNative: debitedNative,
             fundedNative: 0
         });
+        _appendOutstandingLot(lotId);
         recoveryDueNative += debitedNative;
 
         emit RecoveryLotRecorded(
@@ -161,39 +168,114 @@ contract BridgeRecoveryLedger is IBridgeRecoveryLedger {
         FundingAllocation[] calldata allocations,
         uint256 maxLots
     ) external override onlyAuthorized returns (bool applied, uint256 fundedNative) {
-        _validatePage(allocations.length, maxLots);
         if (repaymentKey == bytes32(0)) revert InvalidIdentity();
-        bytes32 factsHash = keccak256(abi.encode(allocations));
+        bytes32 factsHash = keccak256(abi.encode(_FIFO_FUNDING_DOMAIN, allocations));
+        bytes32 prior = _repaymentFacts[repaymentKey];
+        if (prior != bytes32(0)) {
+            if (prior != factsHash) revert RepaymentConflict(repaymentKey);
+            return (false, 0);
+        }
+        _validatePage(allocations.length, maxLots);
+
+        uint256 count = allocations.length;
+        for (uint256 i; i < count; ++i) {
+            FundingAllocation calldata allocation = allocations[i];
+            if (allocation.amountNative == 0) revert InvalidAmount();
+            uint256 head = outstandingLotHead;
+            if (allocation.lotId != head) revert FundingOutOfOrder(allocation.lotId, head);
+            RecoveryLot storage lot = _lot(allocation.lotId);
+            uint256 remaining = lot.debitedNative - lot.fundedNative;
+            if (i + 1 < count && allocation.amountNative < remaining) {
+                revert IncompleteHeadFunding(allocation.lotId, allocation.amountNative, remaining);
+            }
+            _fundLot(allocation.lotId, lot, allocation.amountNative, remaining);
+            fundedNative += allocation.amountNative;
+        }
+
+        _recordFunding(repaymentKey, factsHash, fundedNative);
+        return (true, fundedNative);
+    }
+
+    function recordSourceBridgeRecoveryFunding(bytes32 repaymentKey, bytes32 sourceKey, uint256 amountNative)
+        external
+        override
+        onlyAuthorized
+        returns (bool applied, uint256 fundedNative)
+    {
+        if (repaymentKey == bytes32(0)) revert InvalidIdentity();
+        bytes32 factsHash = keccak256(abi.encode(_SOURCE_FUNDING_DOMAIN, sourceKey, amountNative));
         bytes32 prior = _repaymentFacts[repaymentKey];
         if (prior != bytes32(0)) {
             if (prior != factsHash) revert RepaymentConflict(repaymentKey);
             return (false, 0);
         }
 
-        uint256 count = allocations.length;
-        for (uint256 i; i < count; ++i) {
-            FundingAllocation calldata allocation = allocations[i];
-            if (allocation.amountNative == 0) revert InvalidAmount();
-            RecoveryLot storage lot = _lot(allocation.lotId);
-            uint256 remaining = lot.debitedNative - lot.fundedNative;
-            if (allocation.amountNative > remaining) {
-                revert LotFundingExceedsDebit(allocation.lotId, allocation.amountNative, remaining);
-            }
-            lot.fundedNative += allocation.amountNative;
-            fundedNative += allocation.amountNative;
-        }
+        if (amountNative == 0) revert InvalidAmount();
+        uint256 lotId = _lotIdForSource[sourceKey];
+        // Unknown and recorded-zero sources have no loss lot and cannot fund one.
+        if (lotId == 0) revert InvalidSourceKey(sourceKey);
+        RecoveryLot storage lot = _recoveryLots[lotId];
+        _fundLot(lotId, lot, amountNative, lot.debitedNative - lot.fundedNative);
+        _recordFunding(repaymentKey, factsHash, amountNative);
+        emit SourceRecoveryFundingRecorded(repaymentKey, sourceKey, lotId, amountNative);
+        return (true, amountNative);
+    }
 
+    function _recordFunding(bytes32 repaymentKey, bytes32 factsHash, uint256 fundedNative) private {
         uint256 due = recoveryDueNative;
         if (fundedNative > due) revert FundingExceedsRecoveryDue(fundedNative, due);
         _repaymentFacts[repaymentKey] = factsHash;
         recoveryDueNative = due - fundedNative;
         recoveryBackingNative += fundedNative;
         emit RecoveryFundingRecorded(repaymentKey, fundedNative, due - fundedNative, recoveryBackingNative);
-        return (true, fundedNative);
+    }
+
+    function _fundLot(uint256 lotId, RecoveryLot storage lot, uint256 amountNative, uint256 remaining) private {
+        if (amountNative > remaining) revert LotFundingExceedsDebit(lotId, amountNative, remaining);
+        lot.fundedNative += amountNative;
+        if (amountNative == remaining) _unlinkOutstandingLot(lotId);
+    }
+
+    function _appendOutstandingLot(uint256 lotId) private {
+        uint256 tail = outstandingLotTail;
+        if (tail == 0) {
+            outstandingLotHead = lotId;
+        } else {
+            _outstandingNext[tail] = lotId;
+            _outstandingPrevious[lotId] = tail;
+        }
+        outstandingLotTail = lotId;
+    }
+
+    function _unlinkOutstandingLot(uint256 lotId) private {
+        uint256 previous = _outstandingPrevious[lotId];
+        uint256 next = _outstandingNext[lotId];
+        if (previous == 0) {
+            outstandingLotHead = next;
+        } else {
+            _outstandingNext[previous] = next;
+        }
+        if (next == 0) {
+            outstandingLotTail = previous;
+        } else {
+            _outstandingPrevious[next] = previous;
+        }
+        delete _outstandingPrevious[lotId];
+        delete _outstandingNext[lotId];
     }
 
     function recoveryLot(uint256 lotId) external view override returns (RecoveryLot memory) {
         return _lot(lotId);
+    }
+
+    function outstandingLotLinks(uint256 lotId)
+        external
+        view
+        override
+        returns (uint256 previousLotId, uint256 nextLotId)
+    {
+        _lot(lotId);
+        return (_outstandingPrevious[lotId], _outstandingNext[lotId]);
     }
 
     function lotIdForSource(bytes32 sourceKey) external view override returns (uint256) {

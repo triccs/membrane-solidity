@@ -252,6 +252,7 @@ EXACT_DORMANT_METHODS = {
     "recordBridgeOwnershipChange": "IBridgeRecoveryLedger.recordBridgeOwnershipChange",
     "recordBridgeDebit": "IBridgeRecoveryLedger.recordBridgeDebit",
     "recordBridgeRecoveryFunding": "IBridgeRecoveryLedger.recordBridgeRecoveryFunding",
+    "recordSourceBridgeRecoveryFunding": "IBridgeRecoveryLedger.recordSourceBridgeRecoveryFunding",
 }
 
 ASYNC_TYPES = ("IAsyncExitLedger", "AsyncExitLedger")
@@ -2603,7 +2604,10 @@ contract BridgeRecoveryProbe {
         ledger.recordBridgeDebit(bytes32(0), 1, false);
         bytes memory a = abi.encodeCall(IBridgeRecoveryLedger.recordBridgeOwnershipChange, (bytes32(0), target, 1, 1));
         bytes memory b = abi.encodeWithSignature("recordBridgeRecoveryFunding(bytes32,(uint256,uint256)[],uint256)", bytes32(0), allocations, 1);
-        bytes memory c = abi.encodeWithSignature("initialize(address,address)", target, target);
+        ledger.recordSourceBridgeRecoveryFunding(bytes32(0), bytes32(0), 1);
+        bytes memory c = abi.encodeCall(IBridgeRecoveryLedger.recordSourceBridgeRecoveryFunding, (bytes32(0), bytes32(0), 1));
+        bytes memory d = abi.encodeWithSignature("recordSourceBridgeRecoveryFunding(bytes32,bytes32,uint256)", bytes32(0), bytes32(0), 1);
+        bytes memory e = abi.encodeWithSignature("initialize(address,address)", target, target);
         BridgeRecoveryLedger implementation = new BridgeRecoveryLedger();
         bytes memory code = type(BridgeRecoveryLedger).creationCode;
     }
@@ -2626,9 +2630,13 @@ contract BridgeRecoveryProbe {
         (6, "IBridgeRecoveryLedger.recordBridgeOwnershipChange", "ABI selector reference"),
         (6, "IBridgeRecoveryLedger.recordBridgeOwnershipChange", "function reference"),
         (7, "IBridgeRecoveryLedger.recordBridgeRecoveryFunding", "ABI signature literal"),
-        (8, "ILenderYieldAllocationLedger.initialize", "ABI signature literal"),
-        (9, "BridgeRecoveryLedger mutation surface", "production construction"),
-        (10, "BridgeRecoveryLedger mutation surface", "production creation-code reference"),
+        (8, "IBridgeRecoveryLedger.recordSourceBridgeRecoveryFunding", "member call"),
+        (9, "IBridgeRecoveryLedger.recordSourceBridgeRecoveryFunding", "ABI selector reference"),
+        (9, "IBridgeRecoveryLedger.recordSourceBridgeRecoveryFunding", "function reference"),
+        (10, "IBridgeRecoveryLedger.recordSourceBridgeRecoveryFunding", "ABI signature literal"),
+        (11, "ILenderYieldAllocationLedger.initialize", "ABI signature literal"),
+        (12, "BridgeRecoveryLedger mutation surface", "production construction"),
+        (13, "BridgeRecoveryLedger mutation surface", "production creation-code reference"),
     }
     recovery_actual = {(v.line, v.surface, v.shape) for v in recovery_violations}
     if recovery_actual != recovery_expected:
@@ -2658,6 +2666,7 @@ contract BridgeRecoveryProbe {
         ledger.recordBridgeOwnershipChange(bytes32(uint256(1)), vault, 1, 1);
         ledger.recordBridgeDebit(bytes32(uint256(2)), 1, false);
         ledger.recordBridgeRecoveryFunding(bytes32(uint256(3)), allocations, 1);
+        ledger.recordSourceBridgeRecoveryFunding(bytes32(uint256(4)), bytes32(uint256(5)), 1);
     }
 }
 """
@@ -2672,6 +2681,7 @@ contract BridgeRecoveryProbe {
             "IBridgeRecoveryLedger.recordBridgeOwnershipChange",
             "IBridgeRecoveryLedger.recordBridgeDebit",
             "IBridgeRecoveryLedger.recordBridgeRecoveryFunding",
+            "IBridgeRecoveryLedger.recordSourceBridgeRecoveryFunding",
         }
         if actual_surfaces != expected_surfaces:
             print(f"CARRY DORMANT BOUNDARY SELF-TEST: FAIL (BO1 scope {rel})")
@@ -2933,6 +2943,7 @@ def main() -> int:
             "recordBridgeOwnershipChange(bytes32,address,uint256,uint256)": "IBridgeRecoveryLedger.recordBridgeOwnershipChange",
             "recordBridgeDebit(bytes32,uint256,bool)": "IBridgeRecoveryLedger.recordBridgeDebit",
             "recordBridgeRecoveryFunding(bytes32,(uint256,uint256)[],uint256)": "IBridgeRecoveryLedger.recordBridgeRecoveryFunding",
+            "recordSourceBridgeRecoveryFunding(bytes32,bytes32,uint256)": "IBridgeRecoveryLedger.recordSourceBridgeRecoveryFunding",
             "initialize(address,address)": "IBridgeRecoveryLedger.initialize",
             **{
                 signature: f"IAsyncExitLedger.{name}"
