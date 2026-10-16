@@ -1,0 +1,9 @@
+--- a/contracts/vaults/CuratorCarryLedger.sol
++++ b/contracts/vaults/CuratorCarryLedger.sol
+@@ -836,0 +837,6 @@
++        if (afterExposure == 0) {
++            _matureExposure = 0;
++            _resetMaturing();
++            emit MaturityExposureUpdated(nowTs, 0, 0, 0);
++            return;
++        }
