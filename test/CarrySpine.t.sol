@@ -3,11 +3,12 @@ pragma solidity ^0.8.24;
 
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 
-import {CdpTest, MockTransmuterPegSwap} from "./Cdp.t.sol";
+import {CdpFixture, MockTransmuterPegSwap} from "./Cdp.t.sol";
 import {CS3Fixture} from "./CS3Fixture.sol";
 import {Cdp} from "../contracts/Cdp.sol";
 import {CuratorAllocator} from "../contracts/CuratorAllocator.sol";
 import {CuratorVault} from "../contracts/vaults/CuratorVault.sol";
+import {CuratorBondEscrow} from "../contracts/vaults/CuratorBondEscrow.sol";
 import {MembraneMath} from "../contracts/lib/Math.sol";
 
 /// @dev Test double for the CuratorAllocator measured-principal/callback
@@ -50,7 +51,7 @@ contract MockMeasuredPrincipalAllocator {
 
 /// @notice Carry rate-accounting regressions after allocator-measured
 ///         auto-binding replaced vault/factory-authored coverage authority.
-contract CarrySpineTest is CdpTest {
+contract CarrySpineTest is CdpFixture {
     MockMeasuredPrincipalAllocator internal allocator;
 
     uint256 internal constant COLLAT = 1000e18;
@@ -298,13 +299,41 @@ contract CarrySpineWithdrawPokeTest is CS3Fixture {
     function setUp() public override {
         super.setUp();
         vault = _newCuratorVault(address(pairedTok), bytes32("carry-poke"));
-        registry.list(address(vault));
-        vm.prank(OWNER);
+        vm.startPrank(OWNER);
         vault.setCdpContract(address(cdp));
+        vault.setCurator(CURATOR);
+        vm.stopPrank();
+        vm.prank(CURATOR);
+        vault.acceptCurator();
+        vm.prank(OWNER);
+        vault.renounceOwnership();
+        registry.list(address(vault));
+    }
+
+    function _fundRequiredPairedBond(uint256 amount) internal {
+        CuratorBondEscrow escrow = CuratorBondEscrow(cvFactory.bondEscrowOf(address(vault)));
+        // This fixture's paired token has 18 decimals, so its native deposit
+        // amount is already canonical AUM; no all-decimal conversion is claimed.
+        uint256 required = escrow.requiredBondForAum(registry.trackedAum(address(vault)) + amount);
+        uint256 backed = escrow.backedBond();
+        if (backed < required) {
+            uint256 shortfall = required - backed;
+            _mintPaired(CURATOR, shortfall);
+            uint256 beforeBalance = pairedTok.balanceOf(address(escrow));
+            vm.startPrank(CURATOR);
+            pairedTok.approve(address(escrow), shortfall);
+            escrow.contribute(shortfall);
+            vm.stopPrank();
+            assertEq(
+                pairedTok.balanceOf(address(escrow)) - beforeBalance, shortfall, "physical paired coverage contribution"
+            );
+        }
+        assertGe(escrow.backedBond(), required, "real paired coverage established");
     }
 
     function _openCoveredReal(address user, uint256 amount) internal returns (uint256 pid) {
         pid = _openPositionWithDebt(user, COLLAT, DEBT);
+        _fundRequiredPairedBond(amount);
         _mintPaired(user, amount);
         vm.startPrank(user);
         IERC20(address(pairedTok)).approve(address(curatorAllocator), amount);

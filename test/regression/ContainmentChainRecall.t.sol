@@ -13,6 +13,7 @@ import {CuratorRegistry} from "../../contracts/CuratorRegistry.sol";
 import {CuratorAllocator} from "../../contracts/CuratorAllocator.sol";
 import {CuratorVaultFactory} from "../../contracts/CuratorVaultFactory.sol";
 import {CuratorVault} from "../../contracts/vaults/CuratorVault.sol";
+import {CuratorBondEscrow} from "../../contracts/vaults/CuratorBondEscrow.sol";
 import {DeploymentVault4626} from "../../contracts/vaults/DeploymentVault4626.sol";
 import {DeploymentVaultFactory} from "../../contracts/vaults/DeploymentVaultFactory.sol";
 import {deployCuratorVaultFactory} from "../mocks/MockDeploymentVaultProvenance.sol";
@@ -265,6 +266,7 @@ contract ContainmentChainRecallTest is RealWiringFixture {
         // ---- the borrower deposits into the CV, which supplies the DV, which
         //      deploys into the external venue. The same allocator transaction
         //      binds the measured principal to the borrower's position.
+        _fundRequiredPairedBond(cv, STAKE);
         vm.startPrank(ALICE);
         usdc.approve(address(curatorAllocator), STAKE);
         curatorAllocator.allocate(pid, address(cv), STAKE);
@@ -378,6 +380,7 @@ contract ContainmentChainRecallTest is RealWiringFixture {
     ///         complete the cold allocator and registry debit atomically.
     function test_routedRecall_bufferCompletesAccountingAfterChildGasFailure() public {
         uint256 pid = _openBorrow(ALICE, COLLAT, BORROW);
+        _fundRequiredPairedBond(cv, STAKE);
         vm.startPrank(ALICE);
         usdc.approve(address(curatorAllocator), STAKE);
         curatorAllocator.allocate(pid, address(cv), STAKE);
@@ -419,6 +422,7 @@ contract ContainmentChainRecallTest is RealWiringFixture {
     ///         directly and recall capital from a solvent borrower.
     function test_directEngineCallerCannotRecallSolventBorrower() public {
         uint256 pid = _openBorrow(ALICE, COLLAT, BORROW);
+        _fundRequiredPairedBond(cv, STAKE);
         vm.startPrank(ALICE);
         usdc.approve(address(curatorAllocator), STAKE);
         curatorAllocator.allocate(pid, address(cv), STAKE);
@@ -446,12 +450,14 @@ contract ContainmentChainRecallTest is RealWiringFixture {
     function test_globalVenueBanRetainsCoverageAndRetriesRecallAfterExpiry() public {
         uint256 alicePid = _openBorrow(ALICE, COLLAT, BORROW);
         uint256 bobPid = _openBorrow(BOB, COLLAT, BORROW);
+        _fundRequiredPairedBond(cv, STAKE);
         vm.startPrank(ALICE);
         usdc.approve(address(curatorAllocator), STAKE);
         curatorAllocator.allocate(alicePid, address(cv), STAKE);
         vm.stopPrank();
         vm.prank(OWNER);
         usdc.mint(BOB, STAKE);
+        _fundRequiredPairedBond(cv, STAKE);
         vm.startPrank(BOB);
         usdc.approve(address(curatorAllocator), STAKE);
         curatorAllocator.allocate(bobPid, address(cv), STAKE);
@@ -499,6 +505,7 @@ contract ContainmentChainRecallTest is RealWiringFixture {
     ///         token movement, borrower-share burn and every debt ledger write.
     function test_recallBurnFailureRollsBackDebtAndBorrowerCapital() public {
         uint256 pid = _openBorrow(ALICE, COLLAT, BORROW);
+        _fundRequiredPairedBond(cv, STAKE);
         vm.startPrank(ALICE);
         usdc.approve(address(curatorAllocator), STAKE);
         curatorAllocator.allocate(pid, address(cv), STAKE);
@@ -572,6 +579,7 @@ contract ContainmentChainRecallTest is RealWiringFixture {
         cv.setSupplyQueue(queue);
 
         uint256 pid = _openBorrow(ALICE, COLLAT, BORROW);
+        _fundRequiredPairedBond(cv, STAKE);
         vm.startPrank(ALICE);
         usdc.approve(address(curatorAllocator), STAKE);
         curatorAllocator.allocate(pid, address(cv), STAKE);
@@ -640,6 +648,7 @@ contract ContainmentChainRecallTest is RealWiringFixture {
         cv.setSupplyQueue(q);
 
         uint256 pid = _openBorrow(ALICE, COLLAT, BORROW);
+        _fundRequiredPairedBond(cv, STAKE);
         vm.startPrank(ALICE);
         usdc.approve(address(curatorAllocator), STAKE);
         curatorAllocator.allocate(pid, address(cv), STAKE);
@@ -677,9 +686,13 @@ contract ContainmentChainRecallTest is RealWiringFixture {
 
     function test_autoBind_repeatAllocationUpdatesOnePointer() public {
         uint256 pid = _openBorrow(ALICE, COLLAT, BORROW);
+        _fundRequiredPairedBond(cv, STAKE / 2);
         vm.startPrank(ALICE);
         usdc.approve(address(curatorAllocator), STAKE);
         curatorAllocator.allocate(pid, address(cv), STAKE / 2);
+        vm.stopPrank();
+        _fundRequiredPairedBond(cv, STAKE / 2);
+        vm.startPrank(ALICE);
         curatorAllocator.allocate(pid, address(cv), STAKE / 2);
         vm.stopPrank();
 
@@ -691,6 +704,7 @@ contract ContainmentChainRecallTest is RealWiringFixture {
     function test_autoBind_rejectsCrossPositionAndRollsBackAllocation() public {
         uint256 first = _openBorrow(ALICE, COLLAT, BORROW);
         uint256 second = _openBorrow(ALICE, COLLAT, BORROW);
+        _fundRequiredPairedBond(cv, STAKE / 2);
         vm.startPrank(ALICE);
         usdc.approve(address(curatorAllocator), STAKE);
         curatorAllocator.allocate(first, address(cv), STAKE / 2);
@@ -712,6 +726,7 @@ contract ContainmentChainRecallTest is RealWiringFixture {
     function test_allocateFor_requiresOperatorAndAttributesRouterFundsToUser() public {
         uint256 pid = _openBorrow(ALICE, COLLAT, BORROW);
         uint256 amount = STAKE / 4;
+        _fundRequiredPairedBond(cv, amount);
         vm.prank(OWNER);
         usdc.mint(KEEPER, amount * 2);
         vm.prank(OWNER);
@@ -754,6 +769,7 @@ contract ContainmentChainRecallTest is RealWiringFixture {
     function test_fullBurnUnbindsAndAllowsRebindToAnotherPosition() public {
         uint256 first = _openBorrow(ALICE, COLLAT, BORROW);
         uint256 second = _openBorrow(ALICE, COLLAT, BORROW);
+        _fundRequiredPairedBond(cv, STAKE / 2);
         vm.startPrank(ALICE);
         usdc.approve(address(curatorAllocator), STAKE);
         uint256 shares = curatorAllocator.allocate(first, address(cv), STAKE / 2);
@@ -766,6 +782,7 @@ contract ContainmentChainRecallTest is RealWiringFixture {
         assertEq(cdp.venueCoverageClaimedBy(ALICE, address(cv)), 0, "Cdp stamp survived");
         assertEq(cdp.deployedToLength(first), 0, "recall pointer survived");
 
+        _fundRequiredPairedBond(cv, STAKE / 2);
         vm.startPrank(ALICE);
         usdc.approve(address(curatorAllocator), STAKE / 2);
         curatorAllocator.allocate(second, address(cv), STAKE / 2);
@@ -780,6 +797,7 @@ contract ContainmentChainRecallTest is RealWiringFixture {
     function test_closedPosition_partialUnwindKeepsBindingUntilFinalZeroThenRebinds() public {
         uint256 first = _openBorrow(ALICE, COLLAT, BORROW);
         uint256 second = _openBorrow(ALICE, COLLAT, BORROW);
+        _fundRequiredPairedBond(cv, STAKE);
         vm.startPrank(ALICE);
         usdc.approve(address(curatorAllocator), STAKE);
         curatorAllocator.allocate(first, address(cv), STAKE);
@@ -825,6 +843,7 @@ contract ContainmentChainRecallTest is RealWiringFixture {
         assertEq(cdp.deployedToLength(first), 0, "final exit left stale recall pointer");
 
         vm.warp(cdp.globalVenueBannedUntil(address(cv)) + 1);
+        _fundRequiredPairedBond(cv, 1e18);
         vm.startPrank(ALICE);
         usdc.approve(address(curatorAllocator), 1e18);
         curatorAllocator.allocate(second, address(cv), 1e18);
@@ -837,6 +856,7 @@ contract ContainmentChainRecallTest is RealWiringFixture {
         CuratorVault[4] memory vaults;
         for (uint256 i = 0; i < 4; ++i) {
             vaults[i] = _newIdleCuratorVault(bytes32(i + 1));
+            _fundRequiredPairedBond(vaults[i], 1e18);
         }
 
         vm.startPrank(ALICE);
@@ -859,6 +879,7 @@ contract ContainmentChainRecallTest is RealWiringFixture {
 
     function test_positionCoverageReadsAllocatorWithoutCallingVaultCoverage() public {
         uint256 pid = _openBorrow(ALICE, COLLAT, BORROW);
+        _fundRequiredPairedBond(cv, STAKE / 2);
         vm.startPrank(ALICE);
         usdc.approve(address(curatorAllocator), STAKE / 2);
         curatorAllocator.allocate(pid, address(cv), STAKE / 2);
@@ -870,6 +891,31 @@ contract ContainmentChainRecallTest is RealWiringFixture {
             curatorAllocator.principalOf(ALICE, address(cv)),
             "Cdp consulted vault coverage instead of allocator principal"
         );
+    }
+
+    function _fundRequiredPairedBond(CuratorVault vault, uint256 incoming) internal {
+        // The default paired token is 18-decimal USDC in this fixture, so
+        // native incoming assets equal canonical AUM; no other decimals are modeled.
+        assertEq(usdc.decimals(), 18, "fixture: paired token must use 18 decimals");
+        assertEq(vault.asset(), address(usdc), "fixture: expected paired vault");
+        assertEq(registry.redemptionExposure(address(vault)), 0, "fixture: no existing redemption exposure");
+        CuratorBondEscrow escrow = CuratorBondEscrow(cvFactory.bondEscrowOf(address(vault)));
+        uint256 required = escrow.requiredBondForAum(registry.trackedAum(address(vault)) + incoming);
+        uint256 backed = escrow.backedBond();
+        if (backed < required) {
+            uint256 shortfall = required - backed;
+            vm.prank(OWNER);
+            usdc.mint(CURATOR, shortfall);
+            uint256 beforeBalance = usdc.balanceOf(address(escrow));
+            vm.startPrank(CURATOR);
+            usdc.approve(address(escrow), shortfall);
+            escrow.contribute(shortfall);
+            vm.stopPrank();
+            assertEq(
+                usdc.balanceOf(address(escrow)) - beforeBalance, shortfall, "physical paired coverage contribution"
+            );
+        }
+        assertGe(escrow.backedBond(), required, "real paired coverage established");
     }
 
     /// @dev Static-call `data` on the CuratorVault under exactly the envelope

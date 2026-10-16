@@ -423,7 +423,7 @@ contract MockCdpPoints {
 // Test
 // =====================================================================
 
-contract CdpTest is Test {
+abstract contract CdpFixture is Test {
     Cdp internal cdp;
     Cdp.ConstructorParams internal cp; // built in setUp; reusable by tests deploying a fresh Cdp
     Collateral internal collateral;
@@ -645,6 +645,56 @@ contract CdpTest is Test {
         vm.store(address(cdp), bytes32(_SLOT_FREEZE_TIMER), bytes32(packed));
     }
 
+    event AvoidanceRateSourceSet(address indexed source);
+
+    // Shared helpers used by the standalone CDP and specialized fixtures.
+    function _cascade(bytes32 a, uint256 amount) internal {
+        // Phase O Stream 3.A — `setLiquidationEngine` was removed. Drive
+        // `recordPendingBadDebt` by impersonating the wired mEngine via
+        // `vm.prank`.
+        vm.prank(address(mEngine));
+        cdp.recordPendingBadDebt(a, amount);
+    }
+
+    /// @dev Open ALICE's position, borrow, and let a year of interest accrue.
+    ///      Returns the pid and ALICE's full (principal + interest) debt, and
+    ///      leaves ALICE funded + approved to repay it.
+    function _borrowAndAccrue(uint256 principal) internal returns (uint256 pid, uint256 fullDebt) {
+        pid = _depositAtom(ALICE, 1000e18);
+        vm.prank(ALICE);
+        cdp.increaseDebt(pid, ATOM, principal);
+        vm.warp(block.timestamp + 365 days);
+        cdp.accrue(ALICE, _idArr(pid));
+        fullDebt = cdp.positionDebt(pid);
+        assertGt(fullDebt, principal, "interest accrued");
+        _mintAndApprove(ALICE, fullDebt);
+    }
+
+    function _executeAfterTimelock(bytes32 fieldId, bytes memory val) internal {
+        vm.prank(OWNER);
+        cdp.requestConfigChange(fieldId, val);
+        skip(MembraneConstants.DEFAULT_TIMELOCK_REQUEST_S + 1);
+        cdp.executeConfigChange(fieldId);
+    }
+
+    function _callFindCassetCfg(bytes32 d) external pure returns (CdpInternal.CAsset memory) {
+        CdpInternal.CAsset[] memory basketAssets = new CdpInternal.CAsset[](0);
+        return CdpInternal.findCassetCfg(basketAssets, d);
+    }
+
+    function _callAssertNoDup(CdpInternal.Fund[] memory funds) external pure {
+        CdpInternal.assertNoDuplicateFunds(funds);
+    }
+
+    function _capOf(bytes32 denom) internal view returns (uint256) {
+        uint256 idx = cdp.supplyCapIndex(denom);
+        if (idx == 0) return 0;
+        (, uint256 cap,,) = cdp.supplyCaps(idx - 1);
+        return cap;
+    }
+}
+
+contract CdpTest is CdpFixture {
     // -----------------------------------------------------------------
     // Constructor
     // -----------------------------------------------------------------
@@ -887,8 +937,6 @@ contract CdpTest is Test {
     // -----------------------------------------------------------------
     // W1 Stage 3 — avoidance-rate source seam (HP-35 / HP-35b)
     // -----------------------------------------------------------------
-
-    event AvoidanceRateSourceSet(address indexed source);
 
     // SET-ONCE setter: sets once (emitting the event), rejects a zero arg,
     // and reverts on any second set.
@@ -1296,14 +1344,6 @@ contract CdpTest is Test {
     // -----------------------------------------------------------------
     // Bad-debt cascade — assert order, conservation, and re-entry
     // -----------------------------------------------------------------
-
-    function _cascade(bytes32 a, uint256 amount) internal {
-        // Phase O Stream 3.A — `setLiquidationEngine` was removed. Drive
-        // `recordPendingBadDebt` by impersonating the wired mEngine via
-        // `vm.prank`.
-        vm.prank(address(mEngine));
-        cdp.recordPendingBadDebt(a, amount);
-    }
 
     function test_BadDebt_Cascade_AllStepsExecuteInOrder() public {
         mReserve.setCapacity(30);
@@ -1928,20 +1968,6 @@ contract CdpTest is Test {
     // switch is already ON in this harness (basket.distribute_revenue).
     // -----------------------------------------------------------------
 
-    /// @dev Open ALICE's position, borrow, and let a year of interest accrue.
-    ///      Returns the pid and ALICE's full (principal + interest) debt, and
-    ///      leaves ALICE funded + approved to repay it.
-    function _borrowAndAccrue(uint256 principal) internal returns (uint256 pid, uint256 fullDebt) {
-        pid = _depositAtom(ALICE, 1000e18);
-        vm.prank(ALICE);
-        cdp.increaseDebt(pid, ATOM, principal);
-        vm.warp(block.timestamp + 365 days);
-        cdp.accrue(ALICE, _idArr(pid));
-        fullDebt = cdp.positionDebt(pid);
-        assertGt(fullDebt, principal, "interest accrued");
-        _mintAndApprove(ALICE, fullDebt);
-    }
-
     function test_ForwardInterest_OneAffiliate_3pct() public {
         (uint256 pid, uint256 fullDebt) = _borrowAndAccrue(100e18);
         uint256 interest = fullDebt - 100e18; // principal is burned, only interest forwards
@@ -2182,13 +2208,6 @@ contract CdpTest is Test {
         _depositAtom(ALICE, 100e18);
     }
 
-    function _executeAfterTimelock(bytes32 fieldId, bytes memory val) internal {
-        vm.prank(OWNER);
-        cdp.requestConfigChange(fieldId, val);
-        skip(MembraneConstants.DEFAULT_TIMELOCK_REQUEST_S + 1);
-        cdp.executeConfigChange(fieldId);
-    }
-
     function test_ApplyConfigChange_AllFields() public {
         _executeAfterTimelock(bytes32("cdp.liq_fee"), abi.encode(uint256(2e16)));
         assertEq(cdp.liqFee(), 2e16);
@@ -2387,11 +2406,6 @@ contract CdpTest is Test {
         this._callFindCassetCfg(bytes32("X"));
     }
 
-    function _callFindCassetCfg(bytes32 d) external pure returns (CdpInternal.CAsset memory) {
-        CdpInternal.CAsset[] memory basketAssets = new CdpInternal.CAsset[](0);
-        return CdpInternal.findCassetCfg(basketAssets, d);
-    }
-
     function test_CdpInternal_SubtractFundMissing() public pure {
         CdpInternal.CAsset[] memory coll = new CdpInternal.CAsset[](0);
         CdpInternal.Fund memory f = CdpInternal.Fund({denom: bytes32("X"), amount: 5});
@@ -2490,20 +2504,9 @@ contract CdpTest is Test {
         this._callAssertNoDup(dup);
     }
 
-    function _callAssertNoDup(CdpInternal.Fund[] memory funds) external pure {
-        CdpInternal.assertNoDuplicateFunds(funds);
-    }
-
     // -----------------------------------------------------------------
     // HP-41 — voted-supply-cap seam (DiscoCapVoting authorized writer)
     // -----------------------------------------------------------------
-
-    function _capOf(bytes32 denom) internal view returns (uint256) {
-        uint256 idx = cdp.supplyCapIndex(denom);
-        if (idx == 0) return 0;
-        (, uint256 cap,,) = cdp.supplyCaps(idx - 1);
-        return cap;
-    }
 
     function test_HP41_setSupplyCapVoter_setOnce() public {
         address voter = address(0xF00D);

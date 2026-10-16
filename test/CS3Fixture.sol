@@ -2,6 +2,7 @@
 pragma solidity ^0.8.24;
 
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
+import {IERC20Metadata} from "@openzeppelin/contracts/token/ERC20/extensions/IERC20Metadata.sol";
 
 import {Stream4Fixture} from "./Stream4/Stream4Fixture.t.sol";
 import {MockExternalVenue} from "./DeploymentVault/MockExternalVenue.sol";
@@ -13,6 +14,7 @@ import {CuratorVault} from "../contracts/vaults/CuratorVault.sol";
 import {DeploymentVault4626} from "../contracts/vaults/DeploymentVault4626.sol";
 import {DeploymentVaultFactory} from "../contracts/vaults/DeploymentVaultFactory.sol";
 import {MembraneToken} from "../contracts/lib/Tokenfactory.sol";
+import {DecimalNormalizer} from "../contracts/lib/DecimalNormalizer.sol";
 import {deployCuratorVaultFactory} from "./mocks/MockDeploymentVaultProvenance.sol";
 
 /// @dev Transmuter stand-in for a paired-asset `CuratorVault`'s `drawTracker`.
@@ -26,6 +28,8 @@ import {deployCuratorVaultFactory} from "./mocks/MockDeploymentVaultProvenance.s
 contract CS3MockTransmuter {
     IERC20 public immutable pairedAsset;
     IERC20 public immutable cdtToken;
+    uint8 public immutable pairedAssetDecimals;
+    uint256 public immutable pairedScale;
 
     uint256 public feeWad;
     uint256 public seniorRefillEscrow;
@@ -39,6 +43,9 @@ contract CS3MockTransmuter {
 
     constructor(IERC20 paired_, IERC20 cdt_, uint256 feeWad_) {
         pairedAsset = paired_;
+        uint8 pairedDecimals = address(paired_) == address(0) ? 18 : IERC20Metadata(address(paired_)).decimals();
+        pairedAssetDecimals = pairedDecimals;
+        pairedScale = DecimalNormalizer.scale(pairedDecimals);
         cdtToken = cdt_;
         feeWad = feeWad_;
         // Large LP floor room so `_liquidCdt` is bounded by real liquidity

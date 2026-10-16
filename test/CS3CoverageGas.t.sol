@@ -9,6 +9,7 @@ import {MockVenue} from "./CuratorVault.t.sol";
 import {MockExternalVenue} from "./DeploymentVault/MockExternalVenue.sol";
 
 import {CuratorVault} from "../contracts/vaults/CuratorVault.sol";
+import {CuratorBondEscrow} from "../contracts/vaults/CuratorBondEscrow.sol";
 import {DeploymentVault4626} from "../contracts/vaults/DeploymentVault4626.sol";
 
 /// @notice F3 GAS HARNESS — the measurement that decided the ruling, kept as
@@ -108,6 +109,7 @@ contract CS3CoverageGasTest is CS3Fixture {
             vm.prank(OWNER);
             cdt.mint(user, need);
         }
+        if (v.asset() == address(pairedTok)) _fundRequiredPairedBond(v, need);
         _cvDeposit(v, user, need);
         assertEq(v.withdrawQueueLength(), venues.length, "fixture: queue depth");
     }
@@ -124,11 +126,34 @@ contract CS3CoverageGasTest is CS3Fixture {
         } else {
             _mintPaired(user, need);
         }
+        if (asset_ == address(pairedTok)) _fundRequiredPairedBond(v, need);
         vm.startPrank(user);
         IERC20(asset_).approve(address(curatorAllocator), need);
         curatorAllocator.allocate(positionId, address(v), need);
         vm.stopPrank();
         assertEq(v.withdrawQueueLength(), venues.length, "fixture: queue depth");
+    }
+
+    function _fundRequiredPairedBond(CuratorVault v, uint256 amount) internal {
+        // This fixture's paired token has 18 decimals, so the native deposit
+        // amount is canonical AUM; no all-decimal conversion is claimed.
+        assertEq(pairedTok.decimals(), 18, "fixture: paired token must use 18 decimals");
+        CuratorBondEscrow escrow = CuratorBondEscrow(cvFactory.bondEscrowOf(address(v)));
+        uint256 required = escrow.requiredBondForAum(registry.trackedAum(address(v)) + amount);
+        uint256 backed = escrow.backedBond();
+        if (backed < required) {
+            uint256 shortfall = required - backed;
+            _mintPaired(CURATOR, shortfall);
+            uint256 beforeBalance = pairedTok.balanceOf(address(escrow));
+            vm.startPrank(CURATOR);
+            pairedTok.approve(address(escrow), shortfall);
+            escrow.contribute(shortfall);
+            vm.stopPrank();
+            assertEq(
+                pairedTok.balanceOf(address(escrow)) - beforeBalance, shortfall, "physical paired coverage contribution"
+            );
+        }
+        assertGe(escrow.backedBond(), required, "real paired coverage established");
     }
 
     function _configureVault(CuratorVault v, address[] memory venues) internal {

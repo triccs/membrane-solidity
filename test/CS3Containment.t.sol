@@ -8,6 +8,7 @@ import {MockVenue} from "./CuratorVault.t.sol";
 
 import {Cdp} from "../contracts/Cdp.sol";
 import {CuratorVault} from "../contracts/vaults/CuratorVault.sol";
+import {CuratorBondEscrow} from "../contracts/vaults/CuratorBondEscrow.sol";
 
 /// @notice CS-3 CONTAINMENT (docs/CS3-CONTAINMENT-DESIGN.md).
 ///         Deployed-principal coverage is measured by CuratorAllocator and
@@ -63,10 +64,39 @@ contract CS3ContainmentTest is CS3Fixture {
     // Helpers
     // -----------------------------------------------------------------
 
+    /// @dev Establish only the real ordinary paired-bond shortfall for this
+    ///      valid allocation. The fixture token is 18-decimal: amount is already
+    ///      canonical AUM. No conversion or bridge-funding policy is introduced.
+    function _fundRequiredPairedBond(CuratorVault v, uint256 amount) internal {
+        if (v.asset() != address(pairedTok)) return;
+        CuratorBondEscrow escrow = CuratorBondEscrow(cvFactory.bondEscrowOf(address(v)));
+        uint256 required = escrow.requiredBondForAum(registry.trackedAum(address(v)) + amount);
+        uint256 backed = escrow.backedBond();
+        if (backed < required) {
+            uint256 shortfall = required - backed;
+            _mintPaired(CURATOR, shortfall);
+            uint256 beforeBalance = pairedTok.balanceOf(address(escrow));
+            vm.startPrank(CURATOR);
+            pairedTok.approve(address(escrow), shortfall);
+            escrow.contribute(shortfall);
+            vm.stopPrank();
+            assertEq(
+                pairedTok.balanceOf(address(escrow)) - beforeBalance, shortfall, "physical paired coverage contribution"
+            );
+        }
+        assertGe(escrow.backedBond(), required, "real paired coverage established");
+    }
+
+    function _fundedCvDeposit(CuratorVault v, address user, uint256 amount) internal {
+        _fundRequiredPairedBond(v, amount);
+        _cvDeposit(v, user, amount);
+    }
+
     /// @notice A fully covered borrower behind `v`, funded and bound through
     ///         the allocator's measured-principal path.
     function _openCovered(CuratorVault v, address user) internal returns (uint256 pid) {
         pid = _openPositionWithDebt(user, COLLAT, DEBT);
+        _fundRequiredPairedBond(v, STAKE);
         if (v.asset() == address(pairedTok)) _mintPaired(user, STAKE);
         vm.startPrank(user);
         IERC20(v.asset()).approve(address(curatorAllocator), STAKE);
@@ -138,7 +168,7 @@ contract CS3ContainmentTest is CS3Fixture {
     ///         fee-free, so the exact paired value consumed, CDT delivered, and
     ///         principal debit agree at par.
     function test_R3_recallReducesPrincipalByActualFeeFreeValueSpent() public {
-        _cvDeposit(cvPaired, ALICE, STAKE);
+        _fundedCvDeposit(cvPaired, ALICE, STAKE);
 
         uint256 recall = STAKE / 4; // served entirely out of idle
         uint256 principalBefore = cvPaired.depositPrincipal(ALICE);
@@ -428,7 +458,7 @@ contract CS3ContainmentTest is CS3Fixture {
 
         // Deposit while the venue still behaves, so it holds REAL value and a
         // valuation walk would have something to (fail to) read.
-        _cvDeposit(v, ALICE, STAKE);
+        _fundedCvDeposit(v, ALICE, STAKE);
         assertEq(v.depositPrincipal(ALICE), STAKE, "basis recorded");
         assertEq(v.withdrawQueueLength(), 1, "the hostile venue is in the queue");
 
@@ -537,7 +567,7 @@ contract CS3ContainmentTest is CS3Fixture {
         vm.prank(CURATOR);
         v.setSupplyQueue(q);
 
-        _cvDeposit(v, who, amount);
+        _fundedCvDeposit(v, who, amount);
     }
 
     /// @dev Burn `bps` of the venue's underlying — a REAL loss, so the vault's
@@ -593,7 +623,7 @@ contract CS3ContainmentTest is CS3Fixture {
             uint256 ratio = (v.depositPrincipal(ALICE) * 1e18) / v.balanceOf(ALICE);
             assertLe(ratio, startRatio, "basis-per-share RATCHETED UP");
 
-            _cvDeposit(v, ALICE, STAKE / 4); // re-enter
+            _fundedCvDeposit(v, ALICE, STAKE / 4); // re-enter
         }
         // Whatever the path, a final full exit still lands exactly on zero.
         uint256 rest = v.balanceOf(ALICE);
@@ -610,7 +640,7 @@ contract CS3ContainmentTest is CS3Fixture {
     ///         the `min(claim, principal)` term's job, not the ledger's.)
     function test_proRata_oneUserExitsAtLoss_theOthersBasisIsUntouched() public {
         (CuratorVault v, MockVenue mv) = _lossVault(ALICE, STAKE);
-        _cvDeposit(v, BOB, STAKE);
+        _fundedCvDeposit(v, BOB, STAKE);
 
         uint256 bobPrincipal = v.depositPrincipal(BOB);
         uint256 bobShares = v.balanceOf(BOB);
