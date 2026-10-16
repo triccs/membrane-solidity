@@ -77,6 +77,25 @@ and the aggregate live bridge floor to remain satisfied. Execution has the
 existing half-open two-day window; if funding arrives after it expires, a new
 notice is required. No executable notice, custody, or payout path is built.
 
+
+**T41 timing coverage:** `test/T41RecoveryNoticeTiming.t.sol` composes the real
+`CarryWithdrawalWindow` with the dormant `BridgeRecoveryLedger` journal.
+The focused parent run passed 4/4 tests with zero failures or skips
+(`/private/tmp/carry-t41-notice-parent.log`).
+
+| Test | Timing evidence |
+| --- | --- |
+| `test_T41_UnfundedNoticeMaturesWithZeroClockEligibility` (`test/T41RecoveryNoticeTiming.t.sol:52`) | An unfunded notice matures with zero clock eligibility. |
+| `test_T41_FundingDuringNoticeCannotBypassCooldown` (`test/T41RecoveryNoticeTiming.t.sol:64`) | Journal funding before maturity cannot bypass the fourteen-day cooldown. |
+| `test_T41_FundingInsideWindowAllowsOnlyFundedClockAmount` (`test/T41RecoveryNoticeTiming.t.sol:78`) | Funding at the final second supports only the funded clock amount. |
+| `test_T41_FundingAtExpiryRequiresRenewedNoticeAndCooldown` (`test/T41RecoveryNoticeTiming.t.sol:92`) | Funding at exact expiry requires a new notice and fourteen-day cooldown. |
+
+This is single-owner, single-lot timing evidence. Journal funding is not
+physical custody. Clock consumption neither pays assets nor debits a recovery
+claim. These tests do not establish aggregate live bridge-floor enforcement,
+physical payout eligibility, or multi-claim aggregation. The production
+custody and activation gates above remain unchanged.
+
 The remaining open policy choices are:
 
 - the lender-tranche history key or installment aggregation policy, including
