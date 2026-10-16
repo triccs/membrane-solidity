@@ -121,6 +121,10 @@ def main():
          True, "matches no in-scope")
     case("stale exclusion fails --strict", lambda r: r["exclusions"].append({"pattern": "Vault.gone*", "reason": "x"}),
          False, "matches no in-scope", strict=True)
+    case("ASSUMED modifies existing fn: no promote", lambda r: T(r, 2).update(trigger="Vault.deposit", modifies=True),
+         True, strict=True)
+    case("ASSUMED modifies missing fn fails", lambda r: T(r, 2).update(trigger="Vault.freeze", modifies=True),
+         False, "does not exist")
     case("duplicate machine id", lambda r: r["machines"].append(dict(r["machines"][0])), False, "declared twice")
     # stale doc: edit the registry after render
     with tempfile.TemporaryDirectory() as d:

@@ -59,7 +59,10 @@ python3 scripts/state-machine.py render                      # after editing mac
 ```
 
 When an ASSUMED trigger lands in code, `check` says "promote to CURRENT". Change
-its `status`, replace `basis` with a `ref`, and render. When a design is
+its `status`, replace `basis` with a `ref`, and render. A planned change to a
+function that already exists (a new guard, a new fee) is an ASSUMED transition
+with `"modifies": true`: the checker then requires the function to exist and
+does not ask for promotion. Delete the item when the change lands. When a design is
 retired, delete its ASSUMED items. Do not leave them as history.
 
 **Legend.** Dashed italic state = ASSUMED. Edge label suffix `(assumed)` =

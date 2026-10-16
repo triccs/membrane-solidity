@@ -11,7 +11,9 @@ The registry (specs/state-machine/machines.json) is the single source. The doc
         - a transition names a state its machine does not declare
         - the generated block of STATE_MACHINE.md differs from `render` output
       Reports (fails only with --strict):
-        - ASSUMED triggers that now exist in source (promote to CURRENT)
+        - ASSUMED triggers that now exist in source (promote to CURRENT). An ASSUMED transition
+          with `"modifies": true` is a planned change to an EXISTING function: its trigger must
+          exist, and it is never reported for promotion.
         - external/public mutating functions of in-scope contracts that are neither a
           trigger nor matched by an `exclusions` pattern (unmodeled)
       `app:` refs and triggers are checked only when --app points at a membrane-app clone.
@@ -195,6 +197,10 @@ def check(reg: dict, app: Path | None, strict: bool) -> int:
             continue  # time / price-move / deploy-script / user action: not code-checkable
         c, fn = tm.groups()
         exists = fns(c).get(fn)
+        if st == "ASSUMED" and it.get("modifies"):
+            if not exists:
+                errs.append(f"{mid}: {label}: ASSUMED change `modifies` {trig}, which does not exist in source")
+            continue
         if st == "CURRENT" and not exists:
             why = "contract not found" if c not in files else (
                 "function not found" if fn not in fns(c) else "function is internal or view/pure")
@@ -303,7 +309,8 @@ def render_block(reg: dict) -> str:
             a = "[*]" if t["from"] == "[*]" else mid_state(m["id"], t["from"])
             b = "[*]" if t["to"] == "[*]" else mid_state(m["id"], t["to"])
             lab = t.get("trigger", "").replace(":", " ").replace(";", ",")
-            out.append(f"    {a} --> {b}: {lab}{' (assumed)' if t.get('status') == 'ASSUMED' else ''}")
+            tag = (" (assumed change)" if t.get("modifies") else " (assumed)") if t.get("status") == "ASSUMED" else ""
+            out.append(f"    {a} --> {b}: {lab}{tag}")
         assumed = [mid_state(m["id"], s["id"]) for s in m.get("states", []) if s.get("status") == "ASSUMED"]
         if assumed:
             out.append(f"    class {','.join(assumed)} assumed")
