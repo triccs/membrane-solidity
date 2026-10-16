@@ -704,3 +704,29 @@ and gas only after equivalence is green. Apply one simplification at a time and
 rerun the affected conservation, replay, decimal, contract-size, dormancy, and
 fresh-review gates. The final Stage-7 review must reassess the complete wired
 path; this preliminary inventory is not a final verdict.
+
+## Scheduled epoch characterization evidence (2026-10-15)
+
+The first conditional mirror candidate now has test-only Scheduled-family
+evidence against source `002253e976e780f0923abfc9a7369fc77cca34f1`.
+The actual family factory, terminal and ledger satisfy
+`requestEpoch == ledger.ticketCount()` across the nine characterization tests,
+including delayed completion, request/finalization rollback, hostile callbacks,
+and external-key continuity (`test/ScheduledEpochTicketEquivalence.t.sol:25-254`).
+A directly constructed lookalike preserves the same identity while failing real
+factory provenance, so equality supplies no provenance authority
+(`test/ScheduledEpochTicketEquivalence.t.sol:53-85`).
+
+The corrected baseline passed 9/9 with zero skips, and the bounded lifecycle
+passed 10,000 fuzz runs (1–12 cycles, 1–10e18 units, 0–90 extra days after
+maturity). In an isolated control changing only the epoch increment from one
+to two, eight identity checks failed while the ordinary lifecycle viability
+check passed. Exact commands, hashes, logs, scope limits and the test-only
+timestamp-capture correction are recorded in
+`mutation_campaign/ScheduledEpochTicketEquivalence/REPORT.md`.
+
+This is characterization of one family and one deliberate mutation, not an
+all-family equivalence or formal-proof claim. No production mirror was retired;
+substitution, routing, custody, activation, overflow/reset policy and economic
+decisions remain outside this evidence. Any retirement still needs its own
+implementation review and affected gates.

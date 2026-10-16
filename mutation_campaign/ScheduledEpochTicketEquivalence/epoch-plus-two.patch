@@ -1,0 +1,5 @@
+--- a/contracts/vaults/ScheduledOneShot4626.sol
++++ b/contracts/vaults/ScheduledOneShot4626.sol
+@@ -322,1 +322,1 @@
+-        uint256 epoch = ++requestEpoch;
++        uint256 epoch = (requestEpoch += 2);
