@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.24;
 
-import {Test} from "forge-std/Test.sol";
+import {RealWiringFixture} from "../RealWiringFixture.sol";
+import {CuratorBondEscrow} from "../../contracts/vaults/CuratorBondEscrow.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {Math} from "@openzeppelin/contracts/utils/math/Math.sol";
 
@@ -10,13 +11,8 @@ import {CuratorAllocator} from "../../contracts/CuratorAllocator.sol";
 import {CuratorVault} from "../../contracts/vaults/CuratorVault.sol";
 import {CuratorVaultFactory} from "../../contracts/CuratorVaultFactory.sol";
 import {RedemptionEngine} from "../../contracts/RedemptionEngine.sol";
-import {Mintable, DrawSeam, RevDistSink} from "../RedemptionEngineIntegration.t.sol";
 import {MarkableVenue} from "./R15TrackedAum.t.sol";
-import {
-    AllowAllCuratorVaultAdmission,
-    AllowAllDeploymentVaultProvenance,
-    deployCuratorVaultFactory
-} from "../mocks/MockDeploymentVaultProvenance.sol";
+import {AllowAllDeploymentVaultProvenance, deployCuratorVaultFactory} from "../mocks/MockDeploymentVaultProvenance.sol";
 
 /// @title  R22 — allocator and vault cost bases must retire together
 /// @notice REGRESSION + CLASS DETECTOR for the allocator's lossy-burn defect.
@@ -32,21 +28,16 @@ import {
 ///         attached to shares and must retire solely with those shares. The
 ///         deterministic full-loss regression proves the instance; the focused
 ///         fuzz and sequence fuzz enforce the whole proportional-debit class.
-contract R22AllocatorCostBasisTest is Test {
+contract R22AllocatorCostBasisTest is RealWiringFixture {
     CuratorRegistry internal registry;
     CuratorAllocator internal allocator;
-    RedemptionEngine internal engine;
+    RedemptionEngine internal redemptionEngine;
     CuratorVaultFactory internal factory;
     CuratorVault internal vault;
 
-    Mintable internal cdt;
-    Mintable internal usdc;
     MarkableVenue internal venue;
-    DrawSeam internal draw;
-    RevDistSink internal revdist;
+    mapping(address => uint256) internal positionIdOf;
 
-    address internal constant OWNER = address(0xA11CE);
-    address internal constant GOV = address(0xB0B);
     address internal constant CURATOR = address(0xC0FFEE);
     address internal constant VAULT_ALLOCATOR = address(0xA110C);
     address internal constant ATTACKER = address(0xBAD);
@@ -56,22 +47,20 @@ contract R22AllocatorCostBasisTest is Test {
     uint256 internal constant PRINCIPAL = 1_000_000e18;
     uint256 internal constant BOND = 2_000_000e18;
 
-    function setUp() public {
+    function setUp() public override {
         vm.warp(30 days);
-        cdt = new Mintable("CDT");
-        usdc = new Mintable("USDC");
-        revdist = new RevDistSink();
-        draw = new DrawSeam(cdt, usdc);
+        super.setUp();
 
         factory = deployCuratorVaultFactory(address(new AllowAllDeploymentVaultProvenance()));
         registry = new CuratorRegistry(OWNER, GOV, IERC20(address(cdt)));
-        engine = new RedemptionEngine(address(registry), address(cdt), address(usdc), address(usdc));
+        redemptionEngine = new RedemptionEngine(address(registry), address(cdt), address(usdc), address(transmuter));
         allocator = new CuratorAllocator(registry, address(cdt), address(usdc));
         vm.startPrank(OWNER);
-        registry.initialize(
-            address(revdist), address(new AllowAllCuratorVaultAdmission()), address(engine), address(allocator)
-        );
-        registry.setTransmuter(address(draw));
+        registry.initialize(address(revdist), address(factory), address(redemptionEngine), address(allocator));
+        registry.setTransmuter(address(transmuter));
+        transmuter.setCuratorRegistry(address(registry));
+        cdp.setCuratorAllocator(address(allocator));
+        allocator.setCdp(address(cdp));
         registry.setServedAssetDenom(bytes32("USDC"));
         vm.stopPrank();
 
@@ -82,7 +71,7 @@ contract R22AllocatorCostBasisTest is Test {
             symbol: "cvUSDC",
             cdt: address(cdt),
             registry: address(registry),
-            drawTracker: address(draw),
+            drawTracker: address(transmuter),
             revenueDistributor: address(revdist),
             timelock: TL,
             bufferTargetWad: 0
@@ -91,6 +80,7 @@ contract R22AllocatorCostBasisTest is Test {
 
         venue = new MarkableVenue(IERC20(address(usdc)));
         vm.startPrank(OWNER);
+        vault.setCdpContract(address(cdp));
         vault.setCurator(CURATOR);
         vault.setIsAllocator(VAULT_ALLOCATOR, true);
         vm.stopPrank();
@@ -105,20 +95,60 @@ contract R22AllocatorCostBasisTest is Test {
         vm.prank(VAULT_ALLOCATOR);
         vault.setSupplyQueue(q);
 
+        vm.prank(OWNER);
+        vault.renounceOwnership();
+        assertTrue(factory.isFactoryVault(address(vault)), "real ownerless factory admission");
         registry.list(address(vault));
 
+        vm.prank(OWNER);
         cdt.mint(address(this), BOND);
         cdt.approve(address(registry), BOND);
         registry.postBond(address(vault), BOND);
 
+        vm.startPrank(OWNER);
         usdc.mint(ATTACKER, 10_000_000e18);
         usdc.mint(HONEST, 10_000_000e18);
+        wethToken.mint(ATTACKER, 1e18);
+        wethToken.mint(HONEST, 1e18);
+        vm.stopPrank();
+        _openAccountingPosition(ATTACKER);
+        _openAccountingPosition(HONEST);
+    }
+
+    /// @dev A wired allocator requires an actual caller-owned Cdp position.
+    /// These positions carry no debt; the original tests still allocate users' assets.
+    function _openAccountingPosition(address who) internal {
+        vm.startPrank(who);
+        wethToken.approve(address(cdp), 1e18);
+        positionIdOf[who] = cdp.deposit(0, who, _funds(WETH, 1e18));
+        vm.stopPrank();
+    }
+
+    /// @dev Supply only the real paired escrow's required coverage shortfall.
+    /// The legacy CDT bond above remains separate from paired loss recovery.
+    function _fundRequiredPairedCoverage(uint256 amount) internal {
+        CuratorBondEscrow escrow = CuratorBondEscrow(factory.bondEscrowOf(address(vault)));
+        uint256 required = escrow.requiredBondForAum(registry.trackedAum(address(vault)) + amount);
+        uint256 backed = escrow.backedBond();
+        if (backed < required) {
+            uint256 shortfall = required - backed;
+            vm.prank(OWNER);
+            usdc.mint(address(this), shortfall);
+            usdc.approve(address(escrow), shortfall);
+            uint256 beforeBalance = usdc.balanceOf(address(escrow));
+            escrow.contribute(shortfall);
+            assertEq(
+                usdc.balanceOf(address(escrow)) - beforeBalance, shortfall, "physical paired coverage contribution"
+            );
+        }
+        assertGe(escrow.backedBond(), required, "real paired coverage established");
     }
 
     function _allocate(address who, uint256 amount) internal returns (uint256 shares) {
+        _fundRequiredPairedCoverage(amount);
         vm.startPrank(who);
         usdc.approve(address(allocator), amount);
-        shares = allocator.allocate(address(vault), amount);
+        shares = allocator.allocate(positionIdOf[who], address(vault), amount);
         vm.stopPrank();
     }
 
@@ -210,10 +240,8 @@ contract R22AllocatorCostBasisTest is Test {
         _allocate(ATTACKER, PRINCIPAL);
         assertEq(registry.trackedAum(address(vault)), PRINCIPAL, "precondition: 1M routed");
 
+        uint256 completedCycles;
         for (uint256 i = 0; i < 12; i++) {
-            uint256 book = venue.totalAssets();
-            if (book > 1) venue.markDown((book * 99) / 100);
-
             uint256 dust = 1000e18;
             if (registry.trackedAum(address(vault)) + dust > registry.aumCap(address(vault))) break;
             uint256 got = _allocate(ATTACKER, dust);
@@ -221,6 +249,13 @@ contract R22AllocatorCostBasisTest is Test {
             uint256 held = allocator.shareOf(ATTACKER, address(vault));
             uint256 principal = allocator.principalOf(ATTACKER, address(vault));
             uint256 expectedDebit = Math.mulDiv(principal, got, held, Math.Rounding.Ceil);
+            // Expose fresh capital before its loss. One markdown per cycle
+            // avoids incidental overflow in the fixture's naive share arithmetic.
+            uint256 newMarkdown = (venue.totalAssets() * 99) / 100;
+            uint256 remainingBond = CuratorBondEscrow(factory.bondEscrowOf(address(vault))).backedBond();
+            assertGt(newMarkdown, remainingBond, "precondition: fresh loss exceeds remaining paired bond");
+            venue.markDown(newMarkdown);
+            assertLt(vault.previewRedeem(got), expectedDebit, "precondition: fresh shares are impaired");
             uint256 assetsOut = _unwind(ATTACKER, got);
             assertLt(assetsOut, expectedDebit, "precondition: cycle did not realize a loss");
             uint256 expectedRemaining = principal - expectedDebit;
@@ -231,7 +266,9 @@ contract R22AllocatorCostBasisTest is Test {
             );
             assertEq(vault.depositPrincipal(ATTACKER), expectedRemaining, "R22: vault basis diverged");
             assertEq(registry.trackedAum(address(vault)), expectedRemaining, "R22: registry basis diverged");
+            completedCycles++;
         }
+        assertEq(completedCycles, 12, "precondition: all loss cycles executed");
     }
 
     /// @notice PROPERTY UNDER ATTACK: one minter's activity must never move

@@ -804,8 +804,9 @@ contract CuratorRegistryInvariantsTest is Test {
     }
 
     // ----------------------------------------------------------------
-    // R15 CLASS DETECTOR (bug-to-hardening artifact 2 of 3; the instance
-    // regression is test/regression/R15TrackedAum.t.sol).
+    // R15 CLASS DETECTOR (bug-to-hardening artifact 2 of 3; the historical
+    // instance is test/regression/R15TrackedAum.t.sol; observed-exposure
+    // instances are test/regression/R15ObservedExposure.t.sol).
     //
     // THE CLASS: "a rate denominator can be driven below the capital the
     // protocol actually observed entering." R15 was one instance of it — a

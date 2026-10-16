@@ -53,7 +53,7 @@ It retains the exact prior allowance, cap, and arrears assertions. It does not
 test lazy segmented activation. Revenue evidence:
 `/private/tmp/carry-scalar-corrected-RealCuratorRevenueWiring.t.log:116`.
 
-Original R15/R22 suites retain four passes and six failures on both candidate
+Forensic scalar checkpoint (2026-10-15): original R15/R22 suites retain four passes and six failures on both candidate
 and frozen baseline. Failure names, reverts, and the current fuzz counterexample
 are identical. R15 expects an immediate 10% declared-rate precondition and still
 describes obsolete declared-rate ranking. R22's admitting factory fixture lacks
@@ -98,6 +98,52 @@ This is code-only evidence. The new Engine requires a freshly deployed compatibl
 RateIndex; unsupported older indexes fail construction. No production wiring or
 activation follows from these measurements. Earlier dated measurements below
 remain historical evidence rather than the controlled baseline for this change.
+
+
+### Regression fixture refresh — 2026-10-15, integrated local regressions
+
+Parent combined validation passes 11/11 across three suites: three modern R15
+instances, one retained legacy wallet-payment telemetry test and seven R22
+tests. R22 fuzz properties complete 256 and 257 runs. There are zero failures
+or skips (`/private/tmp/carry-final-R15-R22.log:107-127`).
+
+`R15ObservedExposureTest` replaces the two obsolete declared-rank instances
+with positive authenticated observed-rate coverage. It uses real Cdp,
+allocator, Transmuter and factory children. Venue markdown cannot inflate the
+published rate. Partial exit reduces principal/AUM without retiring live draw
+exposure. Full exit zeros child shares/bases and tracked AUM while preserving
+the observed exposure-seconds denominator, with exact physical CuratorVault/idle
+residue and zero explicit fee ledgers
+(`test/regression/R15ObservedExposure.t.sol:40-155,157-272`, integrated source).
+Modern source SHA-256 is
+`4491d6d1659de9e2c187db3fefe191d50fd596a96cc1377d9a9e22af767748ce`.
+
+The R22 fixture supplies the actual Transmuter to the Engine and uses real
+ownerless factory admission and paired-bond loss processing. Its twelve-cycle
+case applies one 99% markdown after each fresh allocation, requires impaired
+preview and loss above backed bond, retains all strict payout/book/share
+assertions, and checks `completedCycles == 12`. R22 source SHA-256 is
+`5766f55ba83d3f533a5edf7c92d93e9659b7622949c10ca91843ea46ee96ec8f`.
+The retained telemetry test and `MarkableVenue` body remain unchanged.
+Scratch legacy-retirement source SHA-256 is
+`d9a06b11c71379fad9a8f6602b99af71e03780ae4ce61e0fff9550583c2fc6e6`.
+Exact temporary input hashes are in `/private/tmp/carry-final-regression-inputs.json`.
+
+The original four-pass/six-fail report remains forensic baseline evidence.
+An intermediate R22 constructor mismatch and later cycle-precondition failures
+were fixture failures. Double markdown produced incidental overflow in the
+unchanged venue test double; bounded supply correctly retained funds idle
+(`/private/tmp/carry-r22-fresh-loss-cycle-trace.log:5215-5226,5233-5239`).
+The final successful stimulus avoids that overflow without changing mock math,
+production guards or gas budgets. No accounting assertion is skipped or lowered.
+
+The exact tested sources are integrated locally on
+`test/carry-observed-rate-regressions`; commit and publication remain pending.
+The two obsolete declared-rank instances are replaced, with the retained
+telemetry and Markable dependency preserved. These ordinary full/partial-exit
+tests do not repair the E1 same-position debt-retirement gap. This regression
+group selects no economic policy and establishes neither full Carry acceptance
+nor closure of the six architecture gas ceilings.
 
 ## Result
 
