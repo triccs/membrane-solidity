@@ -785,8 +785,8 @@
       "preconditions": "stated in the cited NatSpec block, contracts/lib/AccessControl.sol:255-257"
     },
     "Transmuter.executeSwitch(uint256)": {
-      "rationale": "Crank: advances someone's matured intent, credits `intentBudget[i.user]` never the caller (SCA-T2).",
-      "preconditions": "matured intent required; credits intentBudget[i.user], contracts/Transmuter.sol:3282"
+      "rationale": "Crank: advances someone's matured intent, credits `intentBudget[i.user]` never the caller (SCA-T2). A `TrancheMove` intent (R40 fix) is not a crank: it applies the move and requires `msg.sender == i.user`.",
+      "preconditions": "matured intent required; credits intentBudget[i.user]; TrancheMove: owner-only (executeSwitch STEP 2a), contracts/Transmuter.sol"
     },
     "Transmuter.exitVault(address,address,bytes32[],bool[],uint256[],uint8)": {
       "rationale": "caller-gated (detector miss): inline identity check requires `effectiveUser == msg.sender` or a privileged system caller (self/Acquisition/Cdp) — not a named modifier, so the regex gate misses it.",
@@ -803,6 +803,10 @@
     "Transmuter.requestSwitch(uint8,bytes)": {
       "rationale": "Self-keyed: opens a switching intent, caller recorded as the user (SCA-T3).",
       "preconditions": "caller recorded as user, contracts/Transmuter.sol:3259"
+    },
+    "Transmuter.requestTrancheUpdate(bytes32,bool,bytes32,bool,uint256)": {
+      "rationale": "Self-keyed (R40 fix): files a TrancheMove intent for the caller's OWN shares (msg.sender is the user); nothing moves until the owner executes it after switching_period (SCA-T3).",
+      "preconditions": "caller's own balance >= vt; applied only by the owner via executeSwitch, contracts/Transmuter.sol requestTrancheUpdate"
     },
     "Transmuter.setAffiliate(address)": {
       "rationale": "Self-keyed: sets the caller's own affiliate, cap enforced (SCA-T3).",

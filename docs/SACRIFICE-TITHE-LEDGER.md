@@ -296,13 +296,13 @@ wipe — the Transmuter's own `total_staked −= L` is UNCHANGED);
 transfer(×2); `currentD(asset, junior)` and `claimOf(user, asset,
 junior)` views for mint math, exit math, and `previewSettledBalance`.
 
-**requestTrancheUpdate policy**: tithe debt cannot cross tranche ledgers
-(each tranche has its own Y/π), and leaving d behind on a shrunken vt
-would resurrect the negative-claim clamp. RULED-ADAPTATION: after the
-touch, a tranche-update REMOVE on a position with outstanding d > 0
-reverts (`SacrificeDebtOutstanding`); managers of sacrificers route
-through exit+re-enter (which settles the debt) instead. Rare,
-manager-only path; conservative and conservation-exact.
+**requestTrancheUpdate policy** (SUPERSEDED 2026-10-13, board R40): a
+tranche move is now exit + enter BY VALUE, applied after the switching
+period. Its source leg is the `exitVault` burn (`ledger.onExit`), so a
+sacrificer's tithe debt d is settled pro-rata exactly as on an exit
+(rho invariant, identity 1) and the target leg mints the NET value. Debt
+never crosses tranche ledgers. The former REMOVE-side revert
+(`SacrificeDebtOutstanding`) is deleted.
 
 **Debt on transfer**: `transferDepositOwnership` moves debt pro-rata
 with the shares (`d_move = d·x/vt`, receiver inherits — conservation and

@@ -1633,3 +1633,55 @@ Memo: `docs/GLOBAL-SENIOR-TRANCHE-DESIGN.md`. CAPITAL_LOSS_SURFACE §GS.
   — do flag any new wiring of a non-18-dec paired asset into CuratorVault / DeploymentVault /
   RedemptionEngine / CuratorRegistry.
 
+
+## Transmuter tranche moves (R40 fix; owner rulings 2026-10-13)
+
+- **A tranche move is delayed and by value — the Quint `RequestTrancheUpdate` is NOT the
+  reference.** `requestTrancheUpdate(from…, to…, vt)` only files a `TrancheMove` switching
+  intent; it applies at `executeSwitch` after `switching_period` (>= 7 days, the junior exit's
+  delay), in EITHER direction and across asset slots, and only the intent owner executes it.
+  The move burns the source shares at the exit price and mints that value at the target
+  price. Owner rulings 2026-10-13: (1) any tranche or slot move waits exactly the unstaking
+  period; (2) safety over liveness. The spec action (instant, by count, no `total_staked`,
+  multi-leg) IS board defect R40 ("zombie senior shares"). Rust `new-age-cdp` has no tranche
+  move. Don't flag "diverges from Quint RequestTrancheUpdate", "senior→junior move delayed
+  although a senior exit is instant", "move execution is owner-only although ExecuteSwitch is
+  permissionless in Quint", or "one leg per intent". Source: SPEC_MAP row
+  TRP.port.tranche_move_by_value; `specs/verbose/02-tranche-disco-revenue.md` §2.1.14.
+- **A wiped tranche refuses every mint.** `S > 0 ∧ (T + D)·1e9 < S` (T + D == 0, or a price
+  below 1e-9 per share) reverts `TrancheWiped` in `_creditTranche` — deposits, untranched
+  global-senior deposits and move targets alike. A non-zero amount that would mint 0 shares
+  reverts `ZeroSharesMinted`. It reopens when EVERY holder exits (S → 0), or when revenue lifts
+  the price to the floor — but only where revenue can reach it. It can NOT for an explicit
+  senior tranche the global senior is exposed to (the s:E revenue split sends 100% to G while
+  s == 0), nor for the global senior itself (E == 0 while G == 0; `addRevenue(GLOBAL_SENIOR)` is
+  invalid in production), and TrancheVault / LqBidderVault never exit zero-value shares on their
+  own. Such a tranche (and that vault's deposit path) stays closed. Liveness cost accepted by
+  ruling (2); a permissionless reset (sweep exactly-worthless shares after materializing their
+  refill snapshots) is an OPEN owner decision (R40 review F2). Don't flag the revert as a DoS.
+- **Yield into a share-less tranche goes to the swap-fee pot (R40 review F1/F1b/F6).** When
+  S == 0, `_creditYield` books the amount, plus any stake still booked there (a last holder's
+  burn rounding), into `undistributedFees` via `_poolOrphanStake` (event `OrphanStakePooled`), and
+  returns. `distributeSwapFees` spreads the pot over the tranches that have holders and skips
+  share-less ones; a mint at S == 0 sweeps any residue the same way. So the revenue of an empty
+  tranche goes to every holder pro rata, not into that tranche. Don't flag it as lost revenue.
+  Why not the alternatives: booked as stake, the first mint or tranche move took it whole (review
+  PoC: a 10 CDT move came out worth 1,010 CDT; a 1-wei deposit took 1,000 CDT). Refused (the
+  first F1 fix), the RevenueDistributor held it, and a 1-wei holder collected every held epoch
+  with the permissionless `flushHeld` (F1b: 6,400 CDT junior, 1,600 CDT senior in one block), and
+  1 wei of orphan dust in the global senior blocked the asset's whole senior credit (F6).
+- **DO flag (still OPEN, pre-existing, not closed by R40):**
+  - The wait binds the intent's owner, not the shares (R40 review F3b). The request-time balance
+    check is defeated by transferring the shares away (`transferDepositOwnership`) after filing
+    and bringing fresh shares before execution: the moved shares waited 3,600 s in the review PoC.
+    Rolling staggered intents are the same free option. A per-share reservation at request
+    (released on cancel/expiry) fixes it, and should be designed together with R25.
+  - R25 (`JuniorExit` budget never expires, no balance check at request) gives an instant junior
+    exit forever, so exit + `enterVault(senior)` is an instant junior→senior "move" by value
+    (review F3, reproduced 400 days after banking). Exit + re-enter is also instant for a senior
+    source by design (post-onboarding senior exit needs no intent).
+  - First-depositor rounding (review F4): an attacker holding a 1-wei supply and donating via the
+    permissionless `addRevenue` sets one share's value. Smaller deposits now revert
+    `ZeroSharesMinted` (a DoS, including TrancheVault deposits); a 1,999 CDT deposit against a
+    1,000 CDT donation mints 1 share worth 1,499.5 CDT (25% loss). Fix options for the owner:
+    dead/virtual shares on the first mint, a minimum first deposit, or a min-shares-out argument.
