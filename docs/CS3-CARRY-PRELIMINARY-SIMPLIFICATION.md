@@ -648,7 +648,10 @@ outstanding units equal cumulative receipts minus cumulative consumption
 substitution adds a cross-contract read or changes an independently stored
 commitment. It needs a separate family proof over immediate terminal, delayed,
 partial, re-kick, cancellation, rollback, hostile callback, and counterfeit
-provenance paths before implementation.
+provenance paths before implementation. The auction `workEpoch` candidate has
+[a source-linked characterization](CS3-CARRY-AUCTION-WORK-EPOCH-CHARACTERIZATION.md)
+covering successful-boundary/callback equality with its own immutable ledger;
+compiled family checks and negative controls remain required before substitution.
 
 These compactions do not resolve or move the parked lifetime/index/materialization
 semantics, origin-vault-to-tranche mapping, funding-installment cardinality,

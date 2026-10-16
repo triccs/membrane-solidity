@@ -1,0 +1,41 @@
+{
+  "scope": "Read-only source characterization; source files not copied or modified",
+  "files": [
+    {
+      "path": "contracts/vaults/AuctionStreaming4626.sol",
+      "local_origin": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/contracts/vaults/AuctionStreaming4626.sol",
+      "sha256": "332974906ac21f25c1feb65e89724bdf136b554735f983b5814d77b2c206c42a",
+      "bytes": 34580
+    },
+    {
+      "path": "contracts/vaults/AsyncExitLedger.sol",
+      "local_origin": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/contracts/vaults/AsyncExitLedger.sol",
+      "sha256": "4e6bc0035a9dfda40480984642c7be0ec572d35401f60f6a1e60acee9c698018",
+      "bytes": 17917
+    },
+    {
+      "path": "contracts/vaults/AuctionStreaming4626Factory.sol",
+      "local_origin": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/contracts/vaults/AuctionStreaming4626Factory.sol",
+      "sha256": "ecf00e1c02b594bd3541bbe5364726f35b58f7ce43280b8d8c632e35022adf5b",
+      "bytes": 9258
+    },
+    {
+      "path": "contracts/interfaces/IAuctionStreaming4626.sol",
+      "local_origin": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/contracts/interfaces/IAuctionStreaming4626.sol",
+      "sha256": "4339d4af2ad324059f2dd84f6c56ccd183a7ccb911a6637bbac807871831895e",
+      "bytes": 3833
+    },
+    {
+      "path": "lib/openzeppelin-contracts/contracts/token/ERC20/ERC20.sol",
+      "local_origin": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/lib/openzeppelin-contracts/contracts/token/ERC20/ERC20.sol",
+      "sha256": "50f34ae16a067a41c2c1091445d11d63788e54c717677cb6d6b0e4cdea2ad21d",
+      "bytes": 10800
+    },
+    {
+      "path": "docs/CS3-CARRY-PRELIMINARY-SIMPLIFICATION.md",
+      "local_origin": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/docs/CS3-CARRY-PRELIMINARY-SIMPLIFICATION.md",
+      "sha256": "4c59709ec518064cbd061bea8bedbcbc9c191c5fe9013ed7c7786462a80012c0",
+      "bytes": 62330
+    }
+  ]
+}
