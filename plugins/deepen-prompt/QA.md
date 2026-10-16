@@ -61,7 +61,11 @@ equivalent on Python 3.13. The redirect stays, per the Python SIGPIPE docs.
 - The install commands in README.md: `claude plugin marketplace add <folder>` and
   `claude plugin install deepen-prompt@triccs-tools --scope user` ran here.
   Installing from GitHub (`--marketplace triccs/membrane-solidity`) reads the
-  default branch, so it works once this change is on master.
+  default branch, so it works once this change is on master. Before the merge,
+  installing from the branch URL ran in a cloud container: `claude plugin
+  marketplace add "https://github.com/triccs/membrane-solidity.git#claude/amazing-noether-v857ej"
+  --sparse .claude-plugin plugins`, then install. The plugin was enabled at user
+  scope. So a cloud setup script can reach the private repo.
 
 ## 6. Controlled English
 `python3 scripts/check-ste.py plugins/deepen-prompt/skills/deepen-prompt/SKILL.md` passes.
