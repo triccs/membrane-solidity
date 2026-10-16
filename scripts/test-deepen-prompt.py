@@ -55,6 +55,12 @@ def main():
     assert not fires(payload("  raw: " + task))
     assert not fires(payload("\n/code-review high --comment on the oracle PR"))
     assert not fires(payload("yes"))
+    # harness envelopes are not user prompts
+    assert not fires(payload("Another Claude session sent a message:\n<agent-message from=\"a1\">\n" + task))
+    assert not fires(payload("<agent-message from=\"a1\"> " + task))
+    assert not fires(payload("<task-notification> " + task))
+    assert not fires(payload('<wake reason="external-event"> ' + task))
+    assert fires(payload("Summarise <agent-message> handling for me please"))  # only as a prefix
     assert not fires(payload("   "))
     # session opt-out
     assert not fires(payload(task), env_extra={"DEEPEN_PROMPT": "off"})

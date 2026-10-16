@@ -11,6 +11,8 @@ Exempt prompts:
   - start with `raw:` (the user opts out for that one prompt)
   - start with `/` (a slash command already carries its own procedure)
   - have fewer than MIN_WORDS words ("yes", "push it", "go ahead")
+  - are a harness envelope, not user text (a sub-agent hand-back, a task
+    notification, a PR-event wake): see ENVELOPES
   - env DEEPEN_PROMPT=off (opts out for the whole session)
 """
 from __future__ import annotations
@@ -21,6 +23,8 @@ import sys
 
 MIN_WORDS = 4
 OPT_OUT = "raw:"
+# Text the harness delivers through UserPromptSubmit that the user did not type.
+ENVELOPES = ("<agent-message", "Another Claude session sent a message", "<task-notification", "<wake ")
 
 REMINDER = (
     "deepen-prompt: before you act on this prompt, load the `deepen-prompt` skill "
@@ -34,6 +38,8 @@ REMINDER = (
 def exempt(prompt: str) -> bool:
     text = prompt.strip()
     if text.lower().startswith(OPT_OUT) or text.startswith("/"):
+        return True
+    if text.startswith(ENVELOPES):
         return True
     return len(text.split()) < MIN_WORDS
 

@@ -18,8 +18,9 @@ Source: a user-supplied meta-prompt (2026-10-16). Its text:
 
 The hook `.claude/hooks/deepen-prompt.py` adds a reminder to each user prompt.
 The reminder tells you to apply this skill. The hook skips a prompt that starts
-with `raw:` or `/`, and a prompt of fewer than 4 words. The environment
-variable `DEEPEN_PROMPT=off` turns the hook off for a session.
+with `raw:` or `/`, and a prompt of fewer than 4 words. It also skips a message
+from the harness, such as a sub-agent report or a task notification. The
+environment variable `DEEPEN_PROMPT=off` turns the hook off for a session.
 
 ## When to skip
 
@@ -28,6 +29,7 @@ Skip the procedure and do the task when one of these is true:
 - The prompt is an answer to a question that you asked.
 - The prompt is one mechanical action, such as "push the branch" or "run the tests".
 - The prompt continues a task that you already deepened in this session.
+- The message is a sub-agent report or other harness message that the hook did not catch.
 
 Write one line that says why you skipped. Then do the task.
 
