@@ -1,0 +1,52 @@
+{
+  "date_utc": "2026-10-16T21:08:23.024013+00:00",
+  "archive_sha256": "37a4127ff0b7587f6f6943fa509f6ece1fa7559c747b974cb87699726ac4084f",
+  "manifest_sha256": "a979a5217c377c7a7c02a02bf88cfd7ee018ed1e6cb188efa96a8c9feb011505",
+  "verified_member_count": 464,
+  "verified_payload_bytes": 24775911,
+  "all_members_equal_origins": true,
+  "safe_fresh_extract": "/private/tmp/carry-native-parent-replay-97d75cb036ed4da887ecc4fe0b36b17d",
+  "replays": [
+    {
+      "run": "original-all49-bd2c832bf9864eaa9237495685df24e9",
+      "exit_code": 0,
+      "pass_count": 49,
+      "pinned_sources": 37,
+      "compiled_sources": 37,
+      "selected_artifacts": 5,
+      "result_path": "/private/tmp/carry-native-parent-replay-97d75cb036ed4da887ecc4fe0b36b17d/original-all49-bd2c832bf9864eaa9237495685df24e9-replay.json",
+      "result_sha256": "397a931e1fe21660f64818ba031b2ba246e1c57a96c94b1d4389aeab0c8eff74"
+    },
+    {
+      "run": "candidate-all49-430d96f16cb445b0ba5869bd7cfb732e",
+      "exit_code": 0,
+      "pass_count": 49,
+      "pinned_sources": 37,
+      "compiled_sources": 37,
+      "selected_artifacts": 5,
+      "result_path": "/private/tmp/carry-native-parent-replay-97d75cb036ed4da887ecc4fe0b36b17d/candidate-all49-430d96f16cb445b0ba5869bd7cfb732e-replay.json",
+      "result_sha256": "1ddb76cbfef7ca030fccc409b2809f6c870f6bb686249c55472520048e440a02"
+    },
+    {
+      "run": "original-focused10k-54e1dccb017741df87d826d1c45f96e7",
+      "exit_code": 0,
+      "pass_count": 8,
+      "pinned_sources": 37,
+      "compiled_sources": 36,
+      "selected_artifacts": 3,
+      "result_path": "/private/tmp/carry-native-parent-replay-97d75cb036ed4da887ecc4fe0b36b17d/original-focused10k-54e1dccb017741df87d826d1c45f96e7-replay.json",
+      "result_sha256": "ca8e405b0058b7bf9bf84808d20fd6ff6a0ede6456fbc7aa36ac53adbad824f8"
+    },
+    {
+      "run": "candidate-focused10k-52f487c40ebe42c2a8057f1b601f4c51",
+      "exit_code": 0,
+      "pass_count": 8,
+      "pinned_sources": 37,
+      "compiled_sources": 36,
+      "selected_artifacts": 3,
+      "result_path": "/private/tmp/carry-native-parent-replay-97d75cb036ed4da887ecc4fe0b36b17d/candidate-focused10k-52f487c40ebe42c2a8057f1b601f4c51-replay.json",
+      "result_sha256": "57700958fdf5762355b01c759419899bcf09382fc60783ccd6efa8b5a7798bb1"
+    }
+  ],
+  "scope": "Independent parent bundle/hash/origin checks and four saved-receipt/artifact-template replays. No compiler/EVM or installed-runtime equality proof."
+}
