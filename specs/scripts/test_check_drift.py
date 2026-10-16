@@ -87,11 +87,28 @@ class DriftExitStatusTests(unittest.TestCase):
         self.assertEqual(code, 1, output)
         self.assertIn("Found 3 drift row(s)", output)
 
-    def test_matching_plain_hex_sha_is_clean(self):
-        code, output = self.run_checker(self.row("source.rs:1", self.tip))
-        self.assertEqual(code, 0, output)
-        self.assertIn("check_drift: clean", output)
-        self.assertNotIn("DRIFT:", output)
+    def test_matching_plain_and_wrapped_hex_sha_are_clean(self):
+        for sha in (self.tip, f"`{self.tip}`"):
+            with self.subTest(sha=sha):
+                code, output = self.run_checker(self.row("source.rs:1", sha))
+                self.assertEqual(code, 0, output)
+                self.assertIn("check_drift: clean", output)
+                self.assertNotIn("DRIFT:", output)
+
+    def test_stale_wrapped_hex_sha_still_fails(self):
+        code, output = self.run_checker(self.row("source.rs:1", f"`{self.base}`"))
+        self.assertEqual(code, 1, output)
+        self.assertIn(f"SPEC_MAP records {self.base}", output)
+        self.assertIn("Found 1 drift row(s)", output)
+        self.assertNotIn("check_drift: clean", output)
+
+    def test_malformed_sha_wrappers_are_not_normalized(self):
+        for sha in (f"`{self.tip}", f"{self.tip}`", f"``{self.tip}``", f"` {self.tip} `", "``", "`HEAD`"):
+            with self.subTest(sha=sha):
+                code, output = self.run_checker(self.row("source.rs:1", sha))
+                self.assertEqual(code, 1, output)
+                self.assertIn(f"SPEC_MAP records {sha}", output)
+                self.assertIn("Found 1 drift row(s)", output)
 
     def test_stale_but_untouched_source_is_clean(self):
         # The row differs from untouched.rs's last commit, but this PR did not
