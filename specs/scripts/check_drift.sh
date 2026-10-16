@@ -56,6 +56,11 @@ map_rows="$(grep -E '^\| [A-Z]+\.' "${SPEC_MAP}")"
 while IFS='|' read -r _ _id _qloc rust sha _notes _; do
   rust="$(trim "${rust}")"
   sha="$(trim "${sha}")"
+  # Markdown code spans are presentation only; retain exact full-SHA matching.
+  # Accept exactly one paired wrapper, without evaluating the cell as shell code.
+  if [[ "${sha}" =~ ^\`([0-9a-f]{40})\`$ ]]; then
+    sha="${BASH_REMATCH[1]}"
+  fi
 
   if [[ -z "${rust}" || "${rust}" == "—" || "${rust}" == "-" ]]; then
     continue
