@@ -2112,10 +2112,16 @@ and isolate actual child-venue redemption failures behind venue-address-keyed
   by the remaining historical lot debit and `recoveryDueNative`; no equality or
   coordinator reconciliation with `bridgeDeficit` is established, so that remains
   an activation gate. T40 settles that BO1 native-atom allocation residue stays reserved
-  in its historical loss lot for possible later cumulative funding. Pre-funding
-  cooldown, lender-tranche history key, installment aggregation and fragmentation
-  policy, and lifetime-total/reset semantics remain open. The ledger exposes no
-  payout or withdrawal. The factory now constructs and
+  in its historical loss lot for possible later cumulative funding. T41
+  (2026-10-15) permits a historical contributor to start the fourteen-day
+  withdrawal notice while unfunded, as notice only: it neither pays early nor
+  reserves liquidity. Execution requires actual recovered paired assets,
+  a matured notice, a current owner claim, and the aggregate live bridge floor;
+  the half-open two-day execution window expires; funding after expiry requires
+  a new notice. This is settled policy only; no executable notice, custody, or
+  payout path exists. Lender-tranche history key, installment aggregation and
+  fragmentation policy, and lifetime-total/reset semantics remain open. The
+  ledger exposes no payout or withdrawal. The factory now constructs and
   initializes one clone per paired vault, and its escrow alone journals share
   changes and debit facts. Recovery funding and payout remain dormant; the
   boundary gate restricts production initialization, recording, and construction

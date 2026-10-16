@@ -68,9 +68,17 @@ and payout remain unbuilt:
   indivisible residue reserved in its historical loss lot; later cumulative funding
   may absorb it. No owner receives that residue, and no sweep or payout path exists.
 
+**Recovery withdrawal notice (T41, 2026-10-15):** a historical bridge
+contributor may start the fourteen-day notice while their recovery is still
+unfunded, anticipating that funding will arrive during the notice. This is
+notice only: it neither pays early nor reserves liquidity. Execution requires
+actual recovered paired assets, a matured notice, a current owner claim,
+and the aggregate live bridge floor to remain satisfied. Execution has the
+existing half-open two-day window; if funding arrives after it expires, a new
+notice is required. No executable notice, custody, or payout path is built.
+
 The remaining open policy choices are:
 
-- whether an unfunded recovery owner may begin the fourteen-day cooldown;
 - the lender-tranche history key or installment aggregation policy, including
   lifetime totals and reset semantics.
 
