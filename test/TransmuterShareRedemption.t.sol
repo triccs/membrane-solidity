@@ -144,6 +144,19 @@ contract ShareRedemptionRegistryMock {
         return bucket == 0 ? exposure : 0;
     }
 
+    function rateIndex() external view returns (address) {
+        return address(this);
+    }
+
+    function registry() external view returns (address) {
+        return address(this);
+    }
+
+    function bandMemberAtOrNone(uint256 bucket, uint256 cursor) external view returns (bool, address, uint256) {
+        if (bucket != 0 || cursor != 0 || exposure == 0) return (false, address(0), 0);
+        return (true, vault, exposure);
+    }
+
     function redemptionBucketSlice(uint256 bucket, uint256 start, uint256 limit)
         external
         view

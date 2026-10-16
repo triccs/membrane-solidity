@@ -5,6 +5,7 @@ import {Test} from "forge-std/Test.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {ERC20} from "@openzeppelin/contracts/token/ERC20/ERC20.sol";
 import {RedemptionEngine} from "../contracts/RedemptionEngine.sol";
+import {CuratorRateIndex} from "../contracts/CuratorRateIndex.sol";
 
 contract TU is ERC20 {
     error BlockedRecipient(address recipient);
@@ -202,6 +203,28 @@ contract MockScaledRedemptionVault {
     }
 }
 
+contract MockRateIndexBindingRegistry {
+    address public immutable rateIndex;
+
+    constructor(address index_) {
+        rateIndex = index_;
+    }
+}
+
+contract MockLegacyBoundRateIndex {
+    address public registry;
+
+    function setRegistry(address registry_) external {
+        registry = registry_;
+    }
+}
+
+contract MockInvalidProbeRateIndex is MockLegacyBoundRateIndex {
+    function bandMemberAtOrNone(uint256, uint256) external pure returns (bool, address, uint256) {
+        return (true, address(1), 1);
+    }
+}
+
 contract MockRedRegistry {
     uint256 internal constant NO = type(uint256).max;
     mapping(uint256 => address[]) internal _members;
@@ -262,6 +285,19 @@ contract MockRedRegistry {
 
     function bucketMembers(uint256 i) external view returns (address[] memory, uint256[] memory) {
         return (_members[i], _aums[i]);
+    }
+
+    function rateIndex() external view returns (address) {
+        return address(this);
+    }
+
+    function registry() external view returns (address) {
+        return address(this);
+    }
+
+    function bandMemberAtOrNone(uint256 i, uint256 cursor) external view returns (bool, address, uint256) {
+        if (cursor >= _members[i].length) return (false, address(0), 0);
+        return (true, _members[i][cursor], _aums[i][cursor]);
     }
 
     function redemptionBucketSlice(uint256 i, uint256 start, uint256 limit)
@@ -982,6 +1018,42 @@ contract RedemptionEngineTest is Test {
         assertEq(engine.claimsLength(), 0);
         assertEq(engine.claimedCdt(), 0);
         assertEq(engine.nextSeniorClaim(), 0);
+    }
+
+    function test_Constructor_RejectsZeroRateIndex() public {
+        MockRateIndexBindingRegistry invalidRegistry = new MockRateIndexBindingRegistry(address(0));
+        vm.expectRevert(abi.encodeWithSelector(RedemptionEngine.InvalidRateIndex.selector, address(0)));
+        new RedemptionEngine(address(invalidRegistry), address(cdt), address(usdc), address(phiRecipient));
+    }
+
+    function test_Constructor_RejectsCodelessRateIndex() public {
+        address codeless = address(0xBAD);
+        MockRateIndexBindingRegistry invalidRegistry = new MockRateIndexBindingRegistry(codeless);
+        vm.expectRevert(abi.encodeWithSelector(RedemptionEngine.InvalidRateIndex.selector, codeless));
+        new RedemptionEngine(address(invalidRegistry), address(cdt), address(usdc), address(phiRecipient));
+    }
+
+    function test_Constructor_RejectsRateIndexWithWrongRegistry() public {
+        CuratorRateIndex wrongIndex = new CuratorRateIndex(address(0xBAD));
+        MockRateIndexBindingRegistry invalidRegistry = new MockRateIndexBindingRegistry(address(wrongIndex));
+        vm.expectRevert(abi.encodeWithSelector(RedemptionEngine.InvalidRateIndex.selector, address(wrongIndex)));
+        new RedemptionEngine(address(invalidRegistry), address(cdt), address(usdc), address(phiRecipient));
+    }
+
+    function test_Constructor_RejectsLegacyIndexWithoutScalarSelector() public {
+        MockLegacyBoundRateIndex legacyIndex = new MockLegacyBoundRateIndex();
+        MockRateIndexBindingRegistry legacyRegistry = new MockRateIndexBindingRegistry(address(legacyIndex));
+        legacyIndex.setRegistry(address(legacyRegistry));
+        vm.expectRevert();
+        new RedemptionEngine(address(legacyRegistry), address(cdt), address(usdc), address(phiRecipient));
+    }
+
+    function test_Constructor_RejectsNonemptyScalarProbe() public {
+        MockInvalidProbeRateIndex invalidIndex = new MockInvalidProbeRateIndex();
+        MockRateIndexBindingRegistry invalidRegistry = new MockRateIndexBindingRegistry(address(invalidIndex));
+        invalidIndex.setRegistry(address(invalidRegistry));
+        vm.expectRevert(abi.encodeWithSelector(RedemptionEngine.InvalidRateIndex.selector, address(invalidIndex)));
+        new RedemptionEngine(address(invalidRegistry), address(cdt), address(usdc), address(phiRecipient));
     }
 
     function test_Constructor_RejectsZero() public {

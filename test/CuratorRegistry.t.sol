@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.24;
 
+import {CuratorRateIndex} from "../contracts/CuratorRateIndex.sol";
+
 import {Test} from "forge-std/Test.sol";
 import {StdStorage, stdStorage} from "forge-std/StdStorage.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
@@ -1029,6 +1031,53 @@ contract CuratorRegistryTest is Test {
         assertEq(vaults[0], VAULT);
         assertEq(aums[0], 100e18);
         assertEq(nextIndex, 1);
+    }
+
+    function _assertRedemptionEntryMatchesSlice(uint256 bucket, uint256 cursor) internal view {
+        (bool found, address vault, uint256 liveExposure) =
+            CuratorRateIndex(reg.rateIndex()).bandMemberAtOrNone(bucket, cursor);
+        (address[] memory vaults, uint256[] memory exposures,) = reg.redemptionBucketSlice(bucket, cursor, 1);
+        assertEq(found, vaults.length != 0);
+        assertEq(vault, found ? vaults[0] : address(0));
+        assertEq(liveExposure, found ? exposures[0] : 0);
+    }
+
+    function test_RedemptionScalarEntryMatchesSliceIncludingSwapPop() public {
+        _init(ENGINE);
+        reg.list(VAULT);
+        reg.list(VAULT2);
+        _credit(VAULT, 100e18);
+        _credit(VAULT2, 200e18);
+        _syncExposure(VAULT, 7e18);
+        _syncExposure(VAULT2, 13e18);
+        _assertRedemptionEntryMatchesSlice(0, 0);
+        _assertRedemptionEntryMatchesSlice(0, 1);
+        _assertRedemptionEntryMatchesSlice(0, 2);
+        _assertRedemptionEntryMatchesSlice(0, type(uint256).max);
+        _assertRedemptionEntryMatchesSlice(1, 0);
+        _assertRedemptionEntryMatchesSlice(1, type(uint256).max);
+
+        _syncExposure(VAULT, 0);
+        (bool found, address replacement, uint256 exposure) = CuratorRateIndex(reg.rateIndex()).bandMemberAtOrNone(0, 0);
+        assertTrue(found);
+        assertEq(replacement, VAULT2);
+        assertEq(exposure, 13e18, "scalar must report live exposure, not tracked AUM");
+        _assertRedemptionEntryMatchesSlice(0, 0);
+        _assertRedemptionEntryMatchesSlice(0, 1);
+        _assertRedemptionEntryMatchesSlice(0, type(uint256).max);
+    }
+
+    function test_RedemptionScalarEntryInvalidBandMatchesSlice() public {
+        _init(ENGINE);
+        uint256 invalidBand = type(uint256).max;
+        (bool scalarOk, bytes memory scalarRevert) = address(reg.rateIndex())
+            .staticcall(abi.encodeCall(CuratorRateIndex.bandMemberAtOrNone, (invalidBand, type(uint256).max)));
+        (bool sliceOk, bytes memory sliceRevert) =
+            address(reg).staticcall(abi.encodeCall(reg.redemptionBucketSlice, (invalidBand, type(uint256).max, 1)));
+        assertFalse(scalarOk);
+        assertFalse(sliceOk);
+        assertEq(scalarRevert, sliceRevert);
+        assertEq(scalarRevert, abi.encodeWithSignature("InvalidBand(uint256)", invalidBand));
     }
 
     function test_RedemptionExposure_OnlyTransmuterAndTrackedAumHasNoEffect() public {

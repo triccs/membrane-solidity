@@ -28,6 +28,57 @@ contract CuratorRateIndexTest is Test {
         index.syncVault(vault, liveExposure, avoidanceEligibleExposure, rate);
     }
 
+    function _assertScalarMatchesSlice(uint256 band, uint256 cursor) internal view {
+        (bool found, address vault, uint256 liveExposure) = index.bandMemberAtOrNone(band, cursor);
+        (address[] memory vaults, uint256[] memory exposures,) = index.bandMembers(band, cursor, 1);
+        assertEq(found, vaults.length != 0);
+        assertEq(vault, found ? vaults[0] : address(0));
+        assertEq(liveExposure, found ? exposures[0] : 0);
+    }
+
+    function test_ScalarMemberMatchesSliceForPresentEmptyAndOutOfRange() public {
+        _syncWithEligibility(address(1), 7e18, 0, 30 * BAND_WIDTH);
+        _syncWithEligibility(address(2), 13e18, 6e18, 30 * BAND_WIDTH);
+        _assertScalarMatchesSlice(30, 0);
+        _assertScalarMatchesSlice(30, 1);
+        _assertScalarMatchesSlice(30, 2);
+        _assertScalarMatchesSlice(30, type(uint256).max);
+        _assertScalarMatchesSlice(31, 0);
+        _assertScalarMatchesSlice(31, type(uint256).max);
+    }
+
+    function test_ScalarMemberMatchesSliceAfterSwapPop() public {
+        _sync(address(1), 7e18, 30 * BAND_WIDTH);
+        _sync(address(2), 13e18, 30 * BAND_WIDTH);
+        _sync(address(3), 19e18, 30 * BAND_WIDTH);
+        _sync(address(2), 0, 0);
+        (bool found, address replacement, uint256 exposure) = index.bandMemberAtOrNone(30, 1);
+        assertTrue(found);
+        assertEq(replacement, address(3));
+        assertEq(exposure, 19e18);
+        _assertScalarMatchesSlice(30, 0);
+        _assertScalarMatchesSlice(30, 1);
+        _assertScalarMatchesSlice(30, 2);
+        _assertScalarMatchesSlice(30, type(uint256).max);
+    }
+
+    function testFuzz_ScalarMemberMatchesSlice(uint256 cursor, uint128 exposure) public {
+        uint256 liveExposure = bound(uint256(exposure), 1, index.MAX_SUPPORTED_AUM());
+        _syncWithEligibility(address(1), liveExposure, 0, 30 * BAND_WIDTH);
+        _assertScalarMatchesSlice(30, 0);
+        _assertScalarMatchesSlice(30, bound(cursor, 0, 2));
+        _assertScalarMatchesSlice(30, cursor);
+    }
+
+    function test_ScalarMemberInvalidBandMatchesSlice() public {
+        uint256 invalidBand = index.MAX_BAND_INDEX() + 1;
+        bytes memory expected = abi.encodeWithSelector(CuratorRateIndex.InvalidBand.selector, invalidBand);
+        vm.expectRevert(expected);
+        index.bandMemberAtOrNone(invalidBand, type(uint256).max);
+        vm.expectRevert(expected);
+        index.bandMembers(invalidBand, type(uint256).max, 1);
+    }
+
     function test_ConstructorRejectsZeroRegistry() public {
         vm.expectRevert(CuratorRateIndex.ZeroRegistry.selector);
         new CuratorRateIndex(address(0));

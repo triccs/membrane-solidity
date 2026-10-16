@@ -633,11 +633,26 @@ contract CuratorRateIndex {
         liveExposure = _vaultState[vault].liveExposure;
     }
 
+    /// @notice One redemption candidate without allocating a snapshot page.
+    /// @dev Missing cursors, including cursors beyond a swap-pop shortened band,
+    ///      return an explicit absence instead of reverting on array bounds.
+    function bandMemberAtOrNone(uint256 band, uint256 index)
+        external
+        view
+        returns (bool found, address vault, uint256 liveExposure)
+    {
+        _requireBand(band);
+        address[] storage members = _bandMembers[band];
+        if (index >= members.length) return (false, address(0), 0);
+        vault = members[index];
+        return (true, vault, _vaultState[vault].liveExposure);
+    }
+
     /// @notice Bounded snapshot page for UI and read-only indexer queries.
     /// @dev This cursor is NOT safe to resume a redemption after membership
     ///      mutation: swap-pop may move an unvisited tail member below
-    ///      `nextCursor`. A mutating redemption must fetch one candidate with
-    ///      `bandMemberAt`, process it, and advance its external cursor only if
+    ///      `nextCursor`. A mutating redemption should fetch one candidate with
+    ///      `bandMemberAtOrNone`, process it, and advance its external cursor only if
     ///      that candidate remains at the same band/index. When processing
     ///      removes the candidate, retry the same index so the swapped member
     ///      cannot be skipped.

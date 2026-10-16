@@ -285,6 +285,10 @@ contract MockRegistry is ICuratorRegistry {
         return (new address[](0), new uint256[](0));
     }
 
+    function rateIndex() external pure override returns (address) {
+        return address(0);
+    }
+
     function redemptionBucketSlice(uint256, uint256 start, uint256)
         external
         pure

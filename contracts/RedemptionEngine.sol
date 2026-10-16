@@ -7,6 +7,7 @@ import {SafeERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol
 import {ReentrancyGuard} from "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
 import {Math} from "@openzeppelin/contracts/utils/math/Math.sol";
 import {ICuratorRegistry} from "./interfaces/ICuratorRegistry.sol";
+import {CuratorRateIndex} from "./CuratorRateIndex.sol";
 import {ICuratorVault} from "./interfaces/ICuratorVault.sol";
 import {IRedemptionEngine, ITransmuterRedemptionClose} from "./interfaces/IRedemptionEngine.sol";
 import {DecimalNormalizer} from "./lib/DecimalNormalizer.sol";
@@ -49,6 +50,8 @@ contract RedemptionEngine is ReentrancyGuard, IRedemptionEngine {
     // =================================================================
 
     ICuratorRegistry public immutable registry;
+    /// @dev Bound once to the Registry's canonical immutable satellite.
+    CuratorRateIndex private immutable _rateIndex;
     IERC20 public immutable cdt;
     /// @notice The asset the redemption lane serves to lenders (USDC). Vaults
     ///         read this via `servedAsset()` to know what to deliver; a non-USDC
@@ -104,6 +107,7 @@ contract RedemptionEngine is ReentrancyGuard, IRedemptionEngine {
     event WalkDeferredForGas(uint256 indexed bucket, uint256 index, uint256 gasLeft);
 
     error ZeroAddress();
+    error InvalidRateIndex(address index);
     error ZeroAmount();
     error SlippageExceeded(uint256 served, uint256 minOut);
     error NotTransmuter();
@@ -124,6 +128,14 @@ contract RedemptionEngine is ReentrancyGuard, IRedemptionEngine {
             revert ZeroAddress();
         }
         registry = ICuratorRegistry(registry_);
+        CuratorRateIndex rateIndex_ = CuratorRateIndex(ICuratorRegistry(registry_).rateIndex());
+        if (address(rateIndex_).code.length == 0 || rateIndex_.registry() != registry_) {
+            revert InvalidRateIndex(address(rateIndex_));
+        }
+        // Fail at deployment if a legacy satellite lacks the scalar cursor API.
+        (bool found, address vault, uint256 liveExposure) = rateIndex_.bandMemberAtOrNone(0, type(uint256).max);
+        if (found || vault != address(0) || liveExposure != 0) revert InvalidRateIndex(address(rateIndex_));
+        _rateIndex = rateIndex_;
         cdt = IERC20(cdt_);
         servedAsset = servedAsset_;
         uint8 cdtDecimals = IERC20Metadata(cdt_).decimals();
@@ -231,8 +243,8 @@ contract RedemptionEngine is ReentrancyGuard, IRedemptionEngine {
         uint256 totalAum = registry.redemptionBucketAum(bucket);
         while (inspected < cap && remaining > 0 && bucket != none) {
             uint256 entryIndex = cursorIndex;
-            (address[] memory vaults, uint256[] memory aums,) = registry.redemptionBucketSlice(bucket, entryIndex, 1);
-            if (vaults.length == 0) {
+            (bool found, address vault, uint256 aum) = _rateIndex.bandMemberAtOrNone(bucket, entryIndex);
+            if (!found) {
                 bucket = registry.nextRedemptionBucket(bucket + 1);
                 cursorBucket = bucket == none ? 0 : bucket;
                 cursorIndex = 0;
@@ -243,7 +255,6 @@ contract RedemptionEngine is ReentrancyGuard, IRedemptionEngine {
                 continue;
             }
 
-            address vault = vaults[0];
             bool reuseCheckpoint = vault == retryCheckpointVault && retryCheckpointVault != address(0);
             retryCheckpointVault = address(0);
             ++inspected; // every returned entry consumes walk budget
@@ -288,7 +299,6 @@ contract RedemptionEngine is ReentrancyGuard, IRedemptionEngine {
                 leftover = remaining;
                 return (servedNative, canonicalServed, leftover);
             }
-            uint256 aum = aums[0];
             uint256 take;
             if (aum != 0 && totalAum != 0) {
                 take = Math.mulDiv(bucketNeed, aum, totalAum);

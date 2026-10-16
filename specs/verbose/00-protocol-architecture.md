@@ -2345,12 +2345,49 @@ and isolate actual child-venue redemption failures behind venue-address-keyed
 | vault → registry | `bondCurve` / `aumCap` reads | — (view) | HP-7/37c |
 | allocator → registry → bond escrow | `creditAum` validates the factory-bound escrow and calls `enforceCoverage(nextAum, redemptionExposure[vault])`: ordinary bond uses proposed AUM, bridge uses current live exposure | allocator only; applies to incentive-enabled redemption-exposed vaults; zero/code-less escrow fails closed | `contracts/CuratorRegistry.sol:826-842`; `contracts/vaults/CuratorBondEscrow.sol:367-385` |
 | paired CuratorVault → Transmuter → bond escrow | `drawForVault` rounds to the exactly representable paired-native draw, computes cumulative post-draw exposure, then calls centralized `enforceCoverage(trackedAum, postDrawExposure)` before token movement | listed redemption-exposed vault; zero, code-less, or underfunded escrow fails closed | `contracts/Transmuter.sol:2220-2247,2488-2506` |
-| engine → registry | `nextRedemptionBucket` / `redemptionBucketSlice` / `redemptionBucketAum` walk | — (view) | HP-38c |
+| engine → registry | `nextRedemptionBucket` / `redemptionBucketAum` walk | — (view) | HP-38c |
+| engine → RateIndex | `bandMemberAtOrNone(bucket, cursorIndex)` candidate read | — (view); constructor pins the Registry-bound immutable index | `contracts/RedemptionEngine.sol:126-138,246`; `contracts/CuratorRateIndex.sol:639-650` |
 | registry → revdist | `safeTransfer` + `recordRevenue("CDT", slashed)` | must be on `revenueSources` allowlist (R-1) | HP-8 |
 | authorized paired source → RevenueDistributor → Transmuter | `recordPairedRevenue(amount)` then `acceptPairedRevenue(amount)` in exact native units | source must be on `transmuterOnlyRevenueSources`; production bridge source is not wired | `contracts/RevenueDistributor.sol:511-535`; `contracts/Transmuter.sol:2861-2877` |
 | vault → drawTracker | `drawForVault` buffer re-conversion (seam) | — (W4 Transmuter M3) | HP-23 |
 | cdp → registry | `avoidanceRate()` via `IAvoidanceRateSource` seam | — (view, SET-ONCE wired) | HP-35b |
 | engine → vault | `serveRedemption(pairedOutNative, canonicalCdtIn, engine)`; the Engine aggregates native paired output and transfers once to the lender | redemption engine ONLY | HP-3 |
+
+The redemption walker reads one candidate at a time directly from
+`CuratorRateIndex.bandMemberAtOrNone(bucket, cursorIndex)`, returning
+`(found, vault, liveExposure)` (`contracts/RedemptionEngine.sol:246`;
+`contracts/CuratorRateIndex.sol:639-650`). The engine constructor reads the
+Registry's existing `rateIndex()` getter, requires deployed index code and a
+`registry()` backlink equal to the supplied Registry, then pins that address in
+its private immutable `_rateIndex`. Before pinning, a typed
+`bandMemberAtOrNone(0, type(uint256).max)` probe must return
+`(false, address(0), 0)`; an unsupported older index fails construction
+(`contracts/RedemptionEngine.sol:54,126-138`;
+`contracts/CuratorRegistry.sol:1297-1299`). A valid band with an absent cursor,
+including a cursor past a swap-pop-shortened band, returns `false` and zero
+values; an invalid band retains the RateIndex validation revert. The bounded
+`redemptionBucketSlice` page remains available for read-only pagination
+(`contracts/CuratorRegistry.sol:899-905`).
+
+This is a scalar read-path change: ranking, freshness, checkpointing and cursor
+semantics remain unchanged. After checkpoint-driven reindexing, the walker
+restarts from the first live bucket; service-time membership changes retain
+swap-pop-safe cursor advancement (`contracts/RedemptionEngine.sol:270-296,361-366`).
+The direct call requires a freshly deployed compatible RateIndex exposing the
+new selector and a new Engine deployment; it does not retrofit existing
+immutable deployments. This code change does not activate production wiring. The controlled
+2026-10-15 harness comparison measures savings of 13,046–17,841 gas on the
+four recorded redemption routes; all six architecture ceilings remain red
+(`docs/CS3-CARRY-REDEMPTION-GAS-HARNESS.md`, controlled scalar-read measurement).
+Validation retains 298 core passes and six baseline gas failures. Tracker,
+phi, live-route and corrected seven-day-notice revenue suites pass. Original
+R15/R22 fixtures retain identical baseline/candidate failures and require
+separate meaningful observed-rate and canonical-factory fixture repair.
+The local `DeployFullSystem` conformance simulation passes without RPC,
+broadcast or activation. Gas has no correctness authority. Counts, raw logs,
+validation limits and the simulation hash are recorded in
+`docs/CS3-CARRY-REDEMPTION-GAS-HARNESS.md`, “Controlled scalar-read measurement —
+2026-10-15”.
 
 Deploy wiring (`script/DeployFullSystem.s.sol`): registry
 `constructor(owner, gov, cdt)`; the `RedemptionEngine` is deployed in
@@ -2534,6 +2571,7 @@ Predicates in `contracts/invariants/CuratorRegistryInvariants.sol`; runtime
 | V-CRI-3 | Avoidance-tree `(aum, bandAum)` aggregates conserve the independently captured mature exposure facts, and cheapest-9% selection includes the exact partial boundary amount without treating elapsed time alone as settlement | arithmetic / stateful | `contracts/CuratorRateIndex.sol:427-478,694-810`; `test/invariants/CuratorRegistryInvariants.t.sol:729-775` |
 | V-CRI-4 | Declared obligations, pending-rate activation, primary cumulative-payment telemetry, and atomic settlement cannot move ordinary observed rank; only a complete authenticated observed-rate or exposure publication changes this harness's membership | cross-organ / negative control | `contracts/CuratorRegistry.sol:719-784,820-884,952-972,1100-1156`; `test/CuratorRegistry.t.sol:668-805`; `test/invariants/CuratorRegistryInvariants.t.sol:275-357,790-795,913-942` |
 | V-CRI-5 | Transmuter exposure publication checkpoints the factory-bound carry ledger before Registry exposure/index mutation and validates the resulting live state; a checkpoint or validation failure rolls ledger, Registry cache, and RateIndex membership back atomically | cross-organ / negative control | `contracts/CuratorRegistry.sol:1293-1369`; `contracts/CuratorRegistryRateFacet.sol:22-45,78-86`; `test/invariants/CuratorRegistryInvariants.t.sol:799-801,964-971` |
+| V-RE-SCALAR-1 | Engine pins the code-bearing Registry-bound RateIndex at construction after an exhausted-cursor capability probe returns false/zero/zero; scalar reads return the exact indexed vault/live exposure or explicit absence for a valid exhausted cursor, preserve invalid-band reverts, and leave checkpoint/reindex/service cursor behavior unchanged | structural / cross-organ | `contracts/RedemptionEngine.sol:54,126-138,237-296,361-366`; `contracts/CuratorRateIndex.sol:639-650` |
 
 V-CRI-1 through V-CRI-5 deliberately model ordinary observed-funded ranking;
 their bare bounded vaults cannot reach a real phi incident. Phi override,

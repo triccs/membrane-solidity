@@ -137,6 +137,10 @@ interface ICuratorRegistry {
         view
         returns (address[] memory vaults, uint256[] memory aums, uint256 nextIndex);
 
+    /// @notice Canonical immutable rate satellite, also used for direct scalar
+    ///         redemption membership reads.
+    function rateIndex() external view returns (address);
+
     /// @notice Sum of live Transmuter exposure for active redemption members.
     function redemptionBucketAum(uint256 index) external view returns (uint256);
 

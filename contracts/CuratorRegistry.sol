@@ -888,8 +888,9 @@ contract CuratorRegistry is ICuratorRegistry, IAvoidanceRateSource, MembraneAcce
     }
 
     /// @inheritdoc ICuratorRegistry
-    /// @dev Compatibility page over the satellite. Production callers should
-    ///      use `redemptionBucketSlice`, which is cursor-bounded explicitly.
+    /// @dev Compatibility page over the satellite. Mutating redemption walkers
+    ///      use `rateIndex().bandMemberAtOrNone`; UI pagination should use the
+    ///      explicitly cursor-bounded `redemptionBucketSlice`.
     function bucketMembers(uint256 index) external view returns (address[] memory vaults, uint256[] memory aums) {
         (vaults, aums,) = _rateIndex.bandMembers(index, 0, MAX_REDEMPTION_SLICE);
     }
@@ -1292,6 +1293,7 @@ contract CuratorRegistry is ICuratorRegistry, IAvoidanceRateSource, MembraneAcce
         return allVaults.length;
     }
 
+    /// @inheritdoc ICuratorRegistry
     function rateIndex() external view returns (address) {
         return address(_rateIndex);
     }

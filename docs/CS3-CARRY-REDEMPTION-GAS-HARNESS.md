@@ -22,6 +22,83 @@ rate and the keeper scenario declares 10%; each fixture funds the exact
 Fixture creation and reserve funding are excluded from gas metering; the
 measured numbers cover the redemption calls.
 
+## Controlled scalar-read measurement — 2026-10-15
+
+Baseline `b20f62e2` and the direct scalar-read candidate retain the same gas
+caps, child stipends and assertions. The candidate Engine pins the Registry's
+code-bearing RateIndex, validates its backlink and exhausted-cursor selector
+probe, then reads candidates directly through `bandMemberAtOrNone`
+(`contracts/RedemptionEngine.sol:126-138,246`;
+`contracts/CuratorRateIndex.sol:639-650`). Ranking, freshness and checkpoint
+semantics are unchanged. Candidate code is indexed by
+`CV.port.redemption_scalar_cursor` in `specs/SPEC_MAP.md`.
+
+| Metered redemption route | Baseline gas | Direct scalar gas | Saving |
+|---|---:|---:|---:|
+| One healthy child | 1,357,590 | 1,344,544 | 13,046 |
+| Five healthy children, first call | 1,660,019 | 1,642,178 | 17,841 |
+| Ten healthy children, first call | 1,679,972 | 1,662,131 | 17,841 |
+| Ten children, idle liquidity | 970,190 | 957,144 | 13,046 |
+
+Baseline evidence: `/private/tmp/carry-scalar-baseline.log:50,66,74,99,181`,
+SHA-256 `6e245fe1325042fced95a5af70fe8a8844f3e1e643c6604a9ef680232b2a6b13`.
+Candidate evidence: `/private/tmp/carry-scalar-direct-core.log:318,334,342,367,797`,
+SHA-256 `d3d2612fa927ddceef09cc83f5f80c2f1a659a16c7c66e775081ce88436288d4`.
+The baseline harness is 19 passing / six failing. The candidate core run spans
+11 suites and 304 tests: 298 passing / the same six architecture-ceiling failures.
+These savings do not close those ceilings. Related suites pass tracker 25/25,
+phi 22/22, live route 4/4, and corrected revenue wiring 8/8. The revenue fixture
+waits the existing seven-day notice and executes permissionless activation.
+It retains the exact prior allowance, cap, and arrears assertions. It does not
+test lazy segmented activation. Revenue evidence:
+`/private/tmp/carry-scalar-corrected-RealCuratorRevenueWiring.t.log:116`.
+
+Original R15/R22 suites retain four passes and six failures on both candidate
+and frozen baseline. Failure names, reverts, and the current fuzz counterexample
+are identical. R15 expects an immediate 10% declared-rate precondition and still
+describes obsolete declared-rate ranking. R22's admitting factory fixture lacks
+`bondEscrowOf`, so real paired-loss processing fails the canonical factory probe
+and the wrapper retains its `PendingCuratorLoss()` guard
+(`test/regression/R22AllocatorCostBasis.t.sol:73`;
+`test/mocks/MockDeploymentVaultProvenance.sol:77`;
+`contracts/CuratorRegistry.sol:602-612`;
+`contracts/vaults/CuratorIncentiveFacet.sol:583-587`;
+`contracts/vaults/CuratorVault.sol:876-877,1191-1195`). These are existing test fixture
+failures, not green suites or added candidate failures. Meaningful observed-rate
+R15 preconditions and real-factory R22 wiring need separate repair without
+weakening accounting assertions or bypassing the loss guard. These fixture
+repairs are outside this scalar change; their runtime validation remains
+separate. Raw comparison:
+`/private/tmp/carry-scalar-remaining-regressions.log:90-118` and
+`/private/tmp/carry-scalar-baseline-R15-R22.log:90-118`.
+
+Parent `DeployFullSystem` conformance simulation passes with guard exit zero.
+Raw evidence: `/private/tmp/carry-scalar-deploy-conformance.log:22`, SHA-256
+`400e767131619063c34df3bd9d1ac99cc13e70d0c44c64daedf600d544be572e`.
+This was a local simulation without RPC or broadcast. No production activation
+or economic decision follows. Gas remains diagnostic, without correctness
+authority; the six architecture ceilings remain red.
+
+The intermediate Registry scalar wrapper was rejected: its 24,760-byte runtime
+added 238 bytes and exceeded EIP-170 by 184. Final runtime lengths and creation
+bytecode lengths plus encoded constructor arguments are measured directly from
+the compiled artifacts. The evidence records all six baseline/candidate artifact
+paths and hashes, with creation and runtime lengths:
+`/private/tmp/carry-scalar-size-comparison.json`, SHA-256
+`aed4cbfff5908bf4f850d7e3ed9c884ed82afbb0d543a3d588dc8dffe11be2e9`.
+These size measurements are separate from the gas logs above.
+
+| Contract | Final runtime bytes | Runtime delta | Initcode including arguments, bytes |
+|---|---:|---:|---:|
+| CuratorRegistry | 24,522 | 0 | 48,379 |
+| CuratorRateIndex | 13,850 | +181 | 14,076 |
+| RedemptionEngine | 7,701 | −266 | 9,217 |
+
+This is code-only evidence. The new Engine requires a freshly deployed compatible
+RateIndex; unsupported older indexes fail construction. No production wiring or
+activation follows from these measurements. Earlier dated measurements below
+remain historical evidence rather than the controlled baseline for this change.
+
 ## Result
 
 The current harness has 25 tests: 19 correctness and bounded-liveness checks
