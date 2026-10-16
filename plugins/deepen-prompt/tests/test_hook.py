@@ -8,6 +8,8 @@ from pathlib import Path
 import json
 import os
 import subprocess
+import tempfile
+import time
 
 PLUGIN = Path(__file__).resolve().parent.parent
 HOOK = PLUGIN / "hooks/deepen-prompt.py"
@@ -15,8 +17,9 @@ HOOKS_JSON = PLUGIN / "hooks/hooks.json"
 MANIFEST = PLUGIN / ".claude-plugin/plugin.json"
 
 
-def run(stdin, env_extra=None):
+def run(stdin, env_extra=None, claims=None):
     env = {k: v for k, v in os.environ.items() if k != "DEEPEN_PROMPT"}
+    env["DEEPEN_PROMPT_CLAIMS_DIR"] = claims or tempfile.mkdtemp()  # a fresh folder: no dedupe
     env.update(env_extra or {})
     data = stdin if isinstance(stdin, bytes) else stdin.encode("utf-8")
     p = subprocess.run(["python3", str(HOOK)], input=data, capture_output=True, env=env)
@@ -25,8 +28,8 @@ def run(stdin, env_extra=None):
     return p.stdout.decode("utf-8")
 
 
-def payload(prompt):
-    return json.dumps({"session_id": "s", "hook_event_name": "UserPromptSubmit", "prompt": prompt})
+def payload(prompt, session="s"):
+    return json.dumps({"session_id": session, "hook_event_name": "UserPromptSubmit", "prompt": prompt})
 
 
 def fires(stdin, **kw):
@@ -35,7 +38,8 @@ def fires(stdin, **kw):
         return False
     ctx = json.loads(out)["hookSpecificOutput"]
     assert ctx["hookEventName"] == "UserPromptSubmit", ctx
-    assert "`deepen-prompt:deepen-prompt` skill" in ctx["additionalContext"], ctx
+    assert "`deepen-prompt` skill" in ctx["additionalContext"], ctx
+    assert "`deepen-prompt:deepen-prompt`" in ctx["additionalContext"], ctx
     return True
 
 
@@ -70,6 +74,28 @@ def main():
     # bad input never blocks the prompt and never prints a traceback
     for bad in ["", "not json", "[]", "null", '{"prompt": 5}', '{"other": "x"}', b"\xff\xfe\x00"]:
         assert not fires(bad), bad
+    # one reminder per prompt: a second hook run (plugin + repo copy) on the same prompt is silent
+    shared = tempfile.mkdtemp()
+    assert fires(payload(task), claims=shared)
+    assert not fires(payload(task), claims=shared)
+    assert fires(payload(task, session="other"), claims=shared)  # another session
+    assert fires(payload(task + " now"), claims=shared)  # another prompt
+    for name in os.listdir(shared):  # an old claim: the same prompt sent again later
+        old = time.time() - 60
+        os.utime(os.path.join(shared, name), (old, old))
+    assert fires(payload(task), claims=shared)
+    # concurrent runs (as Claude Code starts them): exactly one prints
+    shared = tempfile.mkdtemp()
+    env = {**os.environ, "DEEPEN_PROMPT_CLAIMS_DIR": shared}
+    procs = [subprocess.Popen(["python3", str(HOOK)], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                              stderr=subprocess.PIPE, env=env) for _ in range(4)]
+    outs = [p.communicate(payload(task).encode()) for p in procs]
+    assert all(p.returncode == 0 for p in procs) and all(e == b"" for _, e in outs), outs
+    assert sum(1 for o, _ in outs if o.strip()) == 1, outs
+    # an unwritable claim folder must not suppress the reminder
+    blocked = os.path.join(tempfile.mkdtemp(), "file")
+    open(blocked, "w").close()
+    assert fires(payload(task), claims=os.path.join(blocked, "sub"))
     # SIGPIPE: stdout whose reader already closed must not raise or print
     r, w = os.pipe()
     os.close(r)

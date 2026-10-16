@@ -84,3 +84,29 @@ equivalent on Python 3.13. The redirect stays, per the Python SIGPIPE docs.
 - Cloud containers start fresh. They need the setup-script lines in README.md, or the account-level plugin settings.
 - Envelope prefixes are a heuristic. Only `<agent-message` / "Another Claude session sent a message" was observed live.
 - A real task under 4 words is not reminded. The user can say "deepen this".
+
+## v1.1.0 (2026-10-16): repo copies and one reminder per prompt
+
+The user asked for the skill in membrane-solidity and membrane-app as repo
+skills, as well as the plugin. Repo skills and repo hooks load in cloud
+sessions without an account step.
+
+- membrane-solidity: `.claude/skills/deepen-prompt/SKILL.md` is a symlink to
+  this plugin's SKILL.md, and `.claude/settings.json` runs this plugin's hook
+  script. One source.
+- membrane-app: a marked copy of the SKILL.md and the hook script.
+- Dedupe: with the plugin and a repo copy, two hook runs see the same prompt.
+  Each run claims a marker for (session, prompt) with `O_CREAT | O_EXCL`. Only
+  the creator prints. A claim older than 10 s does not count. If the marker
+  folder cannot be written, the hook prints.
+- Tests added: second run silent; another session or prompt fires; an aged
+  claim fires; 4 concurrent runs print exactly once; an unwritable folder fires.
+- Mutants (all killed): dedupe off, non-atomic create, session left out of the
+  key, claims never expire, TTL 0, unwritable folder suppresses.
+- End-to-end in membrane-solidity, headless, plugin installed AND repo hook:
+  with the plugin cache at v1.0.0 (no dedupe), 2 reminders. That is the
+  version-skew case, and it is why the version is now 1.1.0. With both copies
+  current: 2 hook runs, 1 reminder, and the model counted 1. Init listed both
+  `deepen-prompt` (repo, through the symlink) and `deepen-prompt:deepen-prompt`.
+- Known limit: a machine with the plugin still at v1.0.0 shows 2 reminders in a
+  repo that has a copy, until `claude plugin update deepen-prompt@triccs-tools`.
