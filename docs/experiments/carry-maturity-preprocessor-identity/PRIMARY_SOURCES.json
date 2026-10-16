@@ -1,0 +1,44 @@
+{
+  "deps.rs": {
+    "repository": "foundry-rs/foundry",
+    "commit": "b0a9dd9ceda36f63e2326ce530c10e6916f4b8a2",
+    "path": "crates/common/src/preprocessor/deps.rs",
+    "url": "https://github.com/foundry-rs/foundry/blob/b0a9dd9ceda36f63e2326ce530c10e6916f4b8a2/crates/common/src/preprocessor/deps.rs",
+    "git_blob_sha1": "25228aba18c829842607c483084559816a8c30b9",
+    "api_reported_sha": "25228aba18c829842607c483084559816a8c30b9",
+    "sha256": "75d75a68e9dc79af07243b22a767a796cfcf207cc5d476728f0ee1c65e5f4ab4",
+    "bytes": 17992,
+    "encoding": "utf-8",
+    "crlf_count": 0,
+    "lf_count": 471,
+    "ends_with_lf": true
+  },
+  "mod.rs": {
+    "repository": "foundry-rs/foundry",
+    "commit": "b0a9dd9ceda36f63e2326ce530c10e6916f4b8a2",
+    "path": "crates/common/src/preprocessor/mod.rs",
+    "url": "https://github.com/foundry-rs/foundry/blob/b0a9dd9ceda36f63e2326ce530c10e6916f4b8a2/crates/common/src/preprocessor/mod.rs",
+    "git_blob_sha1": "bc27cca580eee0067cd5f069d2d8a1250be2b9c7",
+    "api_reported_sha": "bc27cca580eee0067cd5f069d2d8a1250be2b9c7",
+    "sha256": "8774b63e0f9f82a15e577c2fec89a77871c9214644a63191ec7d8389ba831ed2",
+    "bytes": 4644,
+    "encoding": "utf-8",
+    "crlf_count": 0,
+    "lf_count": 125,
+    "ends_with_lf": true
+  },
+  "data.rs": {
+    "repository": "foundry-rs/foundry",
+    "commit": "b0a9dd9ceda36f63e2326ce530c10e6916f4b8a2",
+    "path": "crates/common/src/preprocessor/data.rs",
+    "url": "https://github.com/foundry-rs/foundry/blob/b0a9dd9ceda36f63e2326ce530c10e6916f4b8a2/crates/common/src/preprocessor/data.rs",
+    "git_blob_sha1": "d76c025a9f63aa89a67decf0b16f9d803fda445a",
+    "api_reported_sha": "d76c025a9f63aa89a67decf0b16f9d803fda445a",
+    "sha256": "bfbb72de9ed405f9c0e7501b01bfe453717dc64acb84d3235683d092e1482a4f",
+    "bytes": 7089,
+    "encoding": "utf-8",
+    "crlf_count": 0,
+    "lf_count": 199,
+    "ends_with_lf": true
+  }
+}

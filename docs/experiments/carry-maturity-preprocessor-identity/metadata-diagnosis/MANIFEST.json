@@ -1,0 +1,20 @@
+{
+  "PARENT_RESULT.json": {
+    "origin": "/private/tmp/carry-maturity-preprocessor-metadata-parent-diagnosis-20261016/PARENT_RESULT.json",
+    "bytes": 1034,
+    "sha256": "a81520075ad5ac88c86c242984a6d7d4a698b1057e2d9b4fa70596177de695cb",
+    "scope": "historical failed verifier epoch and separate parent diagnosis; not corrected-verifier execution"
+  },
+  "failed-verifier-before.py": {
+    "origin": "/private/tmp/carry-maturity-preprocessor-metadata-parent-diagnosis-20261016/failed-verifier-before.py",
+    "bytes": 10187,
+    "sha256": "93f5b508db611454efb376736d4abb155a12fe12d3cae915a82b099ac65fcda0",
+    "scope": "historical failed verifier epoch and separate parent diagnosis; not corrected-verifier execution"
+  },
+  "failed-positive-result.json": {
+    "origin": "/private/tmp/carry-maturity-preprocessor-metadata-parent-diagnosis-20261016/failed-positive-result.json",
+    "bytes": 4266,
+    "sha256": "e5551797abb38403ea5f9c24e5812f584ffd0d33acd755465cc55fb446711d33",
+    "scope": "historical failed verifier epoch and separate parent diagnosis; not corrected-verifier execution"
+  }
+}

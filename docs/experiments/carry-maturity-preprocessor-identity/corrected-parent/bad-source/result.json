@@ -1,0 +1,94 @@
+{
+  "all_49_dependency_identities_proven": false,
+  "command": [
+    "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/docs/experiments/carry-maturity-preprocessor-identity/verify_identity.py",
+    "--primary-dir",
+    "/private/tmp/carry-foundry-preprocessor-pinned-20261016",
+    "--project",
+    "/private/tmp/carry-maturity-preprocessor-negative-project-20261016",
+    "--output-dir",
+    "/private/tmp/carry-maturity-preprocessor-corrected-parent-20261016/bad-source"
+  ],
+  "error": "ValueError: CarryFullCloseMaturityInvariantTest: processed test metadata mismatch",
+  "inputs": {
+    "/private/tmp/carry-foundry-preprocessor-pinned-20261016/data.rs": {
+      "bytes": 7089,
+      "keccak256": "be8b99cb4cd8694ff14f70493c0aa9e5789a38a76d9eacb92f57396b2f48ba83",
+      "sha256": "bfbb72de9ed405f9c0e7501b01bfe453717dc64acb84d3235683d092e1482a4f"
+    },
+    "/private/tmp/carry-foundry-preprocessor-pinned-20261016/deps.rs": {
+      "bytes": 17992,
+      "keccak256": "dbbb68c17ae863f21620782e09fe348c26283b44546b8f795512d930ba630def",
+      "sha256": "75d75a68e9dc79af07243b22a767a796cfcf207cc5d476728f0ee1c65e5f4ab4"
+    },
+    "/private/tmp/carry-foundry-preprocessor-pinned-20261016/mod.rs": {
+      "bytes": 4644,
+      "keccak256": "f79a790f2188b89951c58a069a5c7aed1d7b599b46c0a033c9425b679349bd35",
+      "sha256": "8774b63e0f9f82a15e577c2fec89a77871c9214644a63191ec7d8389ba831ed2"
+    },
+    "/private/tmp/carry-maturity-preprocessor-negative-project-20261016/contracts/vaults/CuratorCarryLedger.sol": {
+      "bytes": 43145,
+      "keccak256": "71575aef717d520193ecd8e304cd168db47049aed5ae285935f02ce571e90366",
+      "sha256": "fec1a31a6931c482f8c92aca32c366a65790624b949a8c1a4ce581c232b7cba8"
+    },
+    "/private/tmp/carry-maturity-preprocessor-negative-project-20261016/out/CarryFullCloseMaturityInvariant.t.sol/CarryFullCloseMaturityInvariantTest.json": {
+      "bytes": 306698,
+      "keccak256": "2e0963ed12870aec448c78b80d0632979bbd92e39794e3f5ae36bc7df30766a6",
+      "sha256": "368a4f59b3b41fb5a37461c9350499bdda55f971e1f8c0656a7d07ea96248aab"
+    },
+    "/private/tmp/carry-maturity-preprocessor-negative-project-20261016/test/CarryFullCloseMaturityInvariant.t.sol": {
+      "bytes": 18175,
+      "keccak256": "084bb85bc00e6773f77f302197c5f3cdbfe48be15d3fe8e23a695b6ac6a0a2f3",
+      "sha256": "b9026b2ec8f30ae13670a9658a3c2a30609c5588e807ee920a94b4ce2415ca46"
+    }
+  },
+  "limitations": [
+    "HIR49 observed, not recomputed",
+    "selected metadata and static bytecode only",
+    "runtime ledger resolver and executed bytes unproven"
+  ],
+  "primary_sources": {
+    "data.rs": {
+      "bytes": 7089,
+      "git_blob_sha1": "d76c025a9f63aa89a67decf0b16f9d803fda445a",
+      "keccak256": "be8b99cb4cd8694ff14f70493c0aa9e5789a38a76d9eacb92f57396b2f48ba83",
+      "sha256": "bfbb72de9ed405f9c0e7501b01bfe453717dc64acb84d3235683d092e1482a4f"
+    },
+    "deps.rs": {
+      "bytes": 17992,
+      "git_blob_sha1": "25228aba18c829842607c483084559816a8c30b9",
+      "keccak256": "dbbb68c17ae863f21620782e09fe348c26283b44546b8f795512d930ba630def",
+      "sha256": "75d75a68e9dc79af07243b22a767a796cfcf207cc5d476728f0ee1c65e5f4ab4"
+    },
+    "mod.rs": {
+      "bytes": 4644,
+      "git_blob_sha1": "bc27cca580eee0067cd5f069d2d8a1250be2b9c7",
+      "keccak256": "f79a790f2188b89951c58a069a5c7aed1d7b599b46c0a033c9425b679349bd35",
+      "sha256": "8774b63e0f9f82a15e577c2fec89a77871c9214644a63191ec7d8389ba831ed2"
+    }
+  },
+  "processed_identity": {
+    "bytes": 19262,
+    "keccak256": "7a9ef9666dfb3373fee85e4948214367460ed692c88a4113552cb38138a99299",
+    "sha256": "489574f6a20ab649a59689d36357bb0448b5d2898a1afb42c9b2bc245656d775"
+  },
+  "runtime_execution_performed": false,
+  "selected_artifacts": {},
+  "source_commit": "b0a9dd9ceda36f63e2326ce530c10e6916f4b8a2",
+  "status": "failed",
+  "transformation": {
+    "helper_imports": "",
+    "new_expression": "CuratorCarryLedger(payable(VmContractHelper49(0x7109709ECfa91a80626fF3989D68f67F5b1DD12D).deployCode({_artifact: \"contracts/vaults/CuratorCarryLedger.sol:CuratorCarryLedger\"})))",
+    "observed_hir_parameter": 49,
+    "old_expression": "new CuratorCarryLedger()",
+    "processed_output": "processed.sol",
+    "template_utf8": {
+      "bytes": 953,
+      "keccak256": "fe01abf9849c9b0a71a21726aafdc9ebbaeb20320380d4b417d7d59f2403d6e0",
+      "sha256": "e0b597180686edec3b08611b8d00b9592298c436139c20cf4e05fe1d8f097cc5"
+    }
+  },
+  "typed_metadata_normalizations": {
+    "CarryFullCloseMaturityInvariantTest": []
+  }
+}

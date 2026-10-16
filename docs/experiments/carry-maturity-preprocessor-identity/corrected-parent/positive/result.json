@@ -1,0 +1,1194 @@
+{
+  "after_inputs": {
+    "/private/tmp/carry-foundry-preprocessor-pinned-20261016/data.rs": {
+      "bytes": 7089,
+      "keccak256": "be8b99cb4cd8694ff14f70493c0aa9e5789a38a76d9eacb92f57396b2f48ba83",
+      "sha256": "bfbb72de9ed405f9c0e7501b01bfe453717dc64acb84d3235683d092e1482a4f"
+    },
+    "/private/tmp/carry-foundry-preprocessor-pinned-20261016/deps.rs": {
+      "bytes": 17992,
+      "keccak256": "dbbb68c17ae863f21620782e09fe348c26283b44546b8f795512d930ba630def",
+      "sha256": "75d75a68e9dc79af07243b22a767a796cfcf207cc5d476728f0ee1c65e5f4ab4"
+    },
+    "/private/tmp/carry-foundry-preprocessor-pinned-20261016/mod.rs": {
+      "bytes": 4644,
+      "keccak256": "f79a790f2188b89951c58a069a5c7aed1d7b599b46c0a033c9425b679349bd35",
+      "sha256": "8774b63e0f9f82a15e577c2fec89a77871c9214644a63191ec7d8389ba831ed2"
+    },
+    "/private/tmp/carry-maturity-focused-validation/original/contracts/vaults/CuratorCarryLedger.sol": {
+      "bytes": 43145,
+      "keccak256": "71575aef717d520193ecd8e304cd168db47049aed5ae285935f02ce571e90366",
+      "sha256": "fec1a31a6931c482f8c92aca32c366a65790624b949a8c1a4ce581c232b7cba8"
+    },
+    "/private/tmp/carry-maturity-focused-validation/original/out/CarryFullCloseMaturityInvariant.t.sol/CarryFullCloseMaturityHandler.json": {
+      "bytes": 251153,
+      "keccak256": "c0cac2cb20faa98dadcd2977d5fe3cf55436fffe76dbd9c724a9329e7b25658e",
+      "sha256": "eecaaaccce783d87158f738f789bc1baf79186a0fbb9e82f485bc1a348110e66"
+    },
+    "/private/tmp/carry-maturity-focused-validation/original/out/CarryFullCloseMaturityInvariant.t.sol/CarryFullCloseMaturityInvariantTest.json": {
+      "bytes": 303893,
+      "keccak256": "0a06bb6585140660e48d3c3ed05eccbe18981e47cd2c2569a5f5ef6feccd5de4",
+      "sha256": "e8af8a0c6dae4f4c78eb2baaabdc855b60d1b07a0897a197c544c975eb7da0d9"
+    },
+    "/private/tmp/carry-maturity-focused-validation/original/out/CuratorCarryLedger.sol/CuratorCarryLedger.json": {
+      "bytes": 208174,
+      "keccak256": "66d530bdecb0659d4916af4035ce6e4657b9ec3d7c74f528bae9b52531ea3381",
+      "sha256": "3bfdff602c565e60ae21bcd1df3dc096dcaafd2c6ae8c1a7815820a4025adeee"
+    },
+    "/private/tmp/carry-maturity-focused-validation/original/test/CarryFullCloseMaturityInvariant.t.sol": {
+      "bytes": 18175,
+      "keccak256": "084bb85bc00e6773f77f302197c5f3cdbfe48be15d3fe8e23a695b6ac6a0a2f3",
+      "sha256": "b9026b2ec8f30ae13670a9658a3c2a30609c5588e807ee920a94b4ce2415ca46"
+    }
+  },
+  "all_49_dependency_identities_proven": false,
+  "all_inputs_unchanged_after": true,
+  "command": [
+    "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/docs/experiments/carry-maturity-preprocessor-identity/verify_identity.py",
+    "--primary-dir",
+    "/private/tmp/carry-foundry-preprocessor-pinned-20261016",
+    "--project",
+    "/private/tmp/carry-maturity-focused-validation/original",
+    "--output-dir",
+    "/private/tmp/carry-maturity-preprocessor-corrected-parent-20261016/positive"
+  ],
+  "inputs": {
+    "/private/tmp/carry-foundry-preprocessor-pinned-20261016/data.rs": {
+      "bytes": 7089,
+      "keccak256": "be8b99cb4cd8694ff14f70493c0aa9e5789a38a76d9eacb92f57396b2f48ba83",
+      "sha256": "bfbb72de9ed405f9c0e7501b01bfe453717dc64acb84d3235683d092e1482a4f"
+    },
+    "/private/tmp/carry-foundry-preprocessor-pinned-20261016/deps.rs": {
+      "bytes": 17992,
+      "keccak256": "dbbb68c17ae863f21620782e09fe348c26283b44546b8f795512d930ba630def",
+      "sha256": "75d75a68e9dc79af07243b22a767a796cfcf207cc5d476728f0ee1c65e5f4ab4"
+    },
+    "/private/tmp/carry-foundry-preprocessor-pinned-20261016/mod.rs": {
+      "bytes": 4644,
+      "keccak256": "f79a790f2188b89951c58a069a5c7aed1d7b599b46c0a033c9425b679349bd35",
+      "sha256": "8774b63e0f9f82a15e577c2fec89a77871c9214644a63191ec7d8389ba831ed2"
+    },
+    "/private/tmp/carry-maturity-focused-validation/original/contracts/vaults/CuratorCarryLedger.sol": {
+      "bytes": 43145,
+      "keccak256": "71575aef717d520193ecd8e304cd168db47049aed5ae285935f02ce571e90366",
+      "sha256": "fec1a31a6931c482f8c92aca32c366a65790624b949a8c1a4ce581c232b7cba8"
+    },
+    "/private/tmp/carry-maturity-focused-validation/original/out/CarryFullCloseMaturityInvariant.t.sol/CarryFullCloseMaturityHandler.json": {
+      "bytes": 251153,
+      "keccak256": "c0cac2cb20faa98dadcd2977d5fe3cf55436fffe76dbd9c724a9329e7b25658e",
+      "sha256": "eecaaaccce783d87158f738f789bc1baf79186a0fbb9e82f485bc1a348110e66"
+    },
+    "/private/tmp/carry-maturity-focused-validation/original/out/CarryFullCloseMaturityInvariant.t.sol/CarryFullCloseMaturityInvariantTest.json": {
+      "bytes": 303893,
+      "keccak256": "0a06bb6585140660e48d3c3ed05eccbe18981e47cd2c2569a5f5ef6feccd5de4",
+      "sha256": "e8af8a0c6dae4f4c78eb2baaabdc855b60d1b07a0897a197c544c975eb7da0d9"
+    },
+    "/private/tmp/carry-maturity-focused-validation/original/out/CuratorCarryLedger.sol/CuratorCarryLedger.json": {
+      "bytes": 208174,
+      "keccak256": "66d530bdecb0659d4916af4035ce6e4657b9ec3d7c74f528bae9b52531ea3381",
+      "sha256": "3bfdff602c565e60ae21bcd1df3dc096dcaafd2c6ae8c1a7815820a4025adeee"
+    },
+    "/private/tmp/carry-maturity-focused-validation/original/test/CarryFullCloseMaturityInvariant.t.sol": {
+      "bytes": 18175,
+      "keccak256": "084bb85bc00e6773f77f302197c5f3cdbfe48be15d3fe8e23a695b6ac6a0a2f3",
+      "sha256": "b9026b2ec8f30ae13670a9658a3c2a30609c5588e807ee920a94b4ce2415ca46"
+    }
+  },
+  "limitations": [
+    "HIR49 observed, not recomputed",
+    "selected metadata and static bytecode only",
+    "runtime ledger resolver and executed bytes unproven"
+  ],
+  "primary_sources": {
+    "data.rs": {
+      "bytes": 7089,
+      "git_blob_sha1": "d76c025a9f63aa89a67decf0b16f9d803fda445a",
+      "keccak256": "be8b99cb4cd8694ff14f70493c0aa9e5789a38a76d9eacb92f57396b2f48ba83",
+      "sha256": "bfbb72de9ed405f9c0e7501b01bfe453717dc64acb84d3235683d092e1482a4f"
+    },
+    "deps.rs": {
+      "bytes": 17992,
+      "git_blob_sha1": "25228aba18c829842607c483084559816a8c30b9",
+      "keccak256": "dbbb68c17ae863f21620782e09fe348c26283b44546b8f795512d930ba630def",
+      "sha256": "75d75a68e9dc79af07243b22a767a796cfcf207cc5d476728f0ee1c65e5f4ab4"
+    },
+    "mod.rs": {
+      "bytes": 4644,
+      "git_blob_sha1": "bc27cca580eee0067cd5f069d2d8a1250be2b9c7",
+      "keccak256": "f79a790f2188b89951c58a069a5c7aed1d7b599b46c0a033c9425b679349bd35",
+      "sha256": "8774b63e0f9f82a15e577c2fec89a77871c9214644a63191ec7d8389ba831ed2"
+    }
+  },
+  "processed_identity": {
+    "bytes": 19262,
+    "keccak256": "7a9ef9666dfb3373fee85e4948214367460ed692c88a4113552cb38138a99299",
+    "sha256": "489574f6a20ab649a59689d36357bb0448b5d2898a1afb42c9b2bc245656d775"
+  },
+  "push_corroboration": {
+    "artifact_identifier": "contracts/vaults/CuratorCarryLedger.sol:CuratorCarryLedger",
+    "artifact_identifier_bytes": 58,
+    "ordered_constant_groups": [
+      [
+        {
+          "following_hex": "60e51b",
+          "hex": "04d4192d",
+          "pc": 15290,
+          "size": 4
+        },
+        {
+          "following_hex": "604482",
+          "hex": "636f6e7472616374732f7661756c74732f43757261746f7243617272794c6564",
+          "pc": 15314,
+          "size": 32
+        },
+        {
+          "following_hex": "606482",
+          "hex": "6765722e736f6c3a43757261746f7243617272794c6564676572000000000000",
+          "pc": 15352,
+          "size": 32
+        }
+      ]
+    ],
+    "scope": "static constants only; no runtime resolution or executed-byte identity",
+    "selector": "9a8325a0"
+  },
+  "runtime_execution_performed": false,
+  "selected_artifacts": {
+    "CarryFullCloseMaturityHandler": {
+      "bytecode": {
+        "bytecode": {
+          "bytes": 37529,
+          "keccak256": "68276a59d4731b69e9fd908b24336b47a8670838d1597f9572ab8437e4ab5b57",
+          "sha256": "f0bf3704f3e52b72ade88cb31740d501a9a34a0181efc4efbbf10c4d17d0abde"
+        },
+        "deployedBytecode": {
+          "bytes": 16089,
+          "keccak256": "ff5296b9861fed4d4e73e1ad029f0dbec71859ca923332f8a80f13ebf95ba4b7",
+          "sha256": "a2a8db127ad23256b6632cad871641ce14192ca57b02dc19d8094dfa57f6613a"
+        }
+      },
+      "metadata_source_hashes": {
+        "contracts/interfaces/ICuratorCarryLedger.sol": "0xaa76a230d9de61817c9cab68371a1f7955491f216e3d34f94adcb292707c14a0",
+        "contracts/lib/DecimalNormalizer.sol": "0x96ec08e3a3f817dd92b4aa7e6fcd8b50b560c2542298f5e7e827b74038081351",
+        "contracts/vaults/CuratorCarryLedger.sol": "0x71575aef717d520193ecd8e304cd168db47049aed5ae285935f02ce571e90366",
+        "lib/forge-std/src/Base.sol": "0x926f1c9907b7dadb56dc920ae80dc473070989ab1f09b63e207ddc2d37110faa",
+        "lib/forge-std/src/StdAssertions.sol": "0x866fd0d61ec02ee20af00166bbf04f8a802d654f8c50acbe14ae2ebb74bcbf00",
+        "lib/forge-std/src/StdChains.sol": "0x5b4fcfabe595deaef2d96fba54fb923fc03f5a0ec53a172347f21d086408168b",
+        "lib/forge-std/src/StdCheats.sol": "0xa49e94d01c8eba45bf98467efaff571c8f8be8bb4ee5858e292c9a549feda435",
+        "lib/forge-std/src/StdConstants.sol": "0xdee8966717b8a40d2b0c365441a89c89120c3e193c84c2ebc99d0e60c5593878",
+        "lib/forge-std/src/StdError.sol": "0xb4cb5388cd4160b73fe3d86716029c6b75dc725331bb9a3e0ce53ecb4a1d9adc",
+        "lib/forge-std/src/StdInvariant.sol": "0xc21dc235e4bde145caa5747f9a5d401e6fa25727bf482141e7420c26efc3ea73",
+        "lib/forge-std/src/StdJson.sol": "0xce13663a643b3a1db69a03865bb0c97cd79d392074b2ee2f0bd8e2c808087a52",
+        "lib/forge-std/src/StdMath.sol": "0x78f0fada900e6a3383425c21affd4fc72f3d84128b4c503f4359615c8fbbf583",
+        "lib/forge-std/src/StdStorage.sol": "0x1d08e4002e086bef63602b17d00369bd2e692ce927638781ae6cf56bf53d82e2",
+        "lib/forge-std/src/StdStyle.sol": "0x07d838e46fca86930c9a4060dcaeb5e6a4494de77af5bfbff485f0a8ea7decdc",
+        "lib/forge-std/src/StdToml.sol": "0x0be37e621781ad6ee0ad12127ad49df3765844562192d196dfa7662207b1c44f",
+        "lib/forge-std/src/StdUtils.sol": "0xd8583c467ce988619f04bed294e167e31a7e91c7d6e025d33ca0b6754149c147",
+        "lib/forge-std/src/Test.sol": "0x85ec743febe9bc173a5382cab22334b44daa3fb19615f4bf2bf9000525d74a81",
+        "lib/forge-std/src/Vm.sol": "0x0b50ffdf244156d98d50b6b3c37cdb982edf843bba0916f09455611d9830588d",
+        "lib/forge-std/src/console.sol": "0xb501ada090cfb86d6101284ad4fcbd37513b2f07997aaf160ac51cb606400df3",
+        "lib/forge-std/src/console2.sol": "0x27ce53a34b674228d19bd57c1a38f20818b5f88fccd0a69c88cdd086a0ded1d6",
+        "lib/forge-std/src/interfaces/IMulticall3.sol": "0x946a8ca9f2e2c69d9d70280de4b599b6396c18770d290bc0506572e66a316e42",
+        "lib/forge-std/src/safeconsole.sol": "0xfe5517cddd00783f6d2e1c1c17accb3f431c528ad54aef41369be603afbc784a",
+        "lib/openzeppelin-contracts/contracts/interfaces/draft-IERC6093.sol": "0x1b88b3fb3d85ba5496d7d5f396f83ee1fddcdd6762059ff65992655b67920998",
+        "lib/openzeppelin-contracts/contracts/proxy/Clones.sol": "0x5a1847c0c6b92d60711f04cba9eaff572ae1f657cff1b8ca4ba065bcdbd68d8b",
+        "lib/openzeppelin-contracts/contracts/token/ERC20/ERC20.sol": "0x669464167428061ee0f8618b73b3ee90aff8405683e7ddde8cd77dadaa1afe29",
+        "lib/openzeppelin-contracts/contracts/token/ERC20/IERC20.sol": "0x74ed01eb66b923d0d0cfe3be84604ac04b76482a55f9dd655e1ef4d367f95bc2",
+        "lib/openzeppelin-contracts/contracts/token/ERC20/extensions/IERC20Metadata.sol": "0xd6fa4088198f04eef10c5bce8a2f4d60554b7ec4b987f684393c01bf79b94d9f",
+        "lib/openzeppelin-contracts/contracts/utils/Context.sol": "0x493033a8d1b176a037b2cc6a04dad01a5c157722049bbecf632ca876224dd4b2",
+        "lib/openzeppelin-contracts/contracts/utils/Create2.sol": "0xe06ddfff69f3ba154d92102d9a85db2780e045303a587360cf12195216e851ca",
+        "lib/openzeppelin-contracts/contracts/utils/Errors.sol": "0x6afa713bfd42cf0f7656efa91201007ac465e42049d7de1d50753a373648c123",
+        "lib/openzeppelin-contracts/contracts/utils/LowLevelCall.sol": "0x6ba3db1346fc75a832aa6cd075e12f6f1fa172fa2122a020f324c319fe5be75e",
+        "lib/openzeppelin-contracts/contracts/utils/Panic.sol": "0xf7fe324703a64fc51702311dc51562d5cb1497734f074e4f483bfb6717572d7a",
+        "lib/openzeppelin-contracts/contracts/utils/math/Math.sol": "0x59973a93b1f983f94e10529f46ca46544a9fec2b5f56fb1390bbe9e0dc79f857",
+        "lib/openzeppelin-contracts/contracts/utils/math/SafeCast.sol": "0xc8cae21c9ae4a46e5162ff9bf5b351d6fa6a6eba72d515f3bc1bdfeda7fdf083",
+        "test/CarryFullCloseMaturityInvariant.t.sol": "0x7a9ef9666dfb3373fee85e4948214367460ed692c88a4113552cb38138a99299",
+        "test/CuratorCarryLedger.t.sol": "0x26c89851b23d2129a4dbca4e4681adee26c1b3bdaa0438fa54fcea85b2a2c855"
+      },
+      "path": "out/CarryFullCloseMaturityInvariant.t.sol/CarryFullCloseMaturityHandler.json",
+      "raw_metadata_runtime_binding": {
+        "raw_metadata": {
+          "bytes": 23660,
+          "keccak256": "deecd807be731fa6fa369f34088fd6bd9ab8a0513d601dfc30526a700a0db7e8",
+          "sha256": "38332a6dcfa0d8145ad4d44637ebb16954c25366f6f74bb4f7e1b0c1e6362d95"
+        },
+        "runtime_cbor_ipfs_digest": "86bc21ddae1ff5159fd4a377c2763553fe087ac20921f351293dab32cbcfd9ba",
+        "runtime_cbor_trailer_hex": "a264697066735822122086bc21ddae1ff5159fd4a377c2763553fe087ac20921f351293dab32cbcfd9ba64736f6c634300081c0033",
+        "scope": "saved artifact runtime bytes only; not deployed or executed bytes",
+        "unixfs_layout": "single File Data PBNode without links",
+        "unixfs_node_bytes": 23674,
+        "unixfs_sha256": "86bc21ddae1ff5159fd4a377c2763553fe087ac20921f351293dab32cbcfd9ba"
+      },
+      "typed_metadata_normalizations": [
+        {
+          "path": "$.output.abi[25].outputs",
+          "raw_value": [],
+          "typed_after": {
+            "present": true,
+            "value": []
+          },
+          "typed_before": {
+            "present": false
+          }
+        },
+        {
+          "path": "$.output.abi[35].outputs",
+          "raw_value": [],
+          "typed_after": {
+            "present": true,
+            "value": []
+          },
+          "typed_before": {
+            "present": false
+          }
+        },
+        {
+          "path": "$.output.abi[40].outputs",
+          "raw_value": [],
+          "typed_after": {
+            "present": true,
+            "value": []
+          },
+          "typed_before": {
+            "present": false
+          }
+        },
+        {
+          "path": "$.output.abi[44].outputs",
+          "raw_value": [],
+          "typed_after": {
+            "present": true,
+            "value": []
+          },
+          "typed_before": {
+            "present": false
+          }
+        },
+        {
+          "path": "$.output.abi[45].outputs",
+          "raw_value": [],
+          "typed_after": {
+            "present": true,
+            "value": []
+          },
+          "typed_before": {
+            "present": false
+          }
+        },
+        {
+          "path": "$.output.abi[46].outputs",
+          "raw_value": [],
+          "typed_after": {
+            "present": true,
+            "value": []
+          },
+          "typed_before": {
+            "present": false
+          }
+        },
+        {
+          "path": "$.output.devdoc.details",
+          "raw_value": "Unit Registry/vault seam only: real initialized ledger/factory/token; no production Registry, draw, custody or allocator wiring is claimed.",
+          "typed_after": {
+            "present": true,
+            "value": "Unit Registry/vault seam only: real initialized ledger/factory/token; no production Registry, draw, custody or allocator wiring is claimed."
+          },
+          "typed_before": {
+            "present": false
+          }
+        },
+        {
+          "path": "$.settings.remappings[0]",
+          "raw_value": ":@openzeppelin/contracts-upgradeable/=lib/openzeppelin-contracts-upgradeable/contracts/",
+          "typed_after": {
+            "present": true,
+            "value": ":@openzeppelin/contracts-upgradeable/=lib/openzeppelin-contracts-upgradeable/contracts/"
+          },
+          "typed_before": {
+            "present": true,
+            "value": "@openzeppelin/contracts-upgradeable/=lib/openzeppelin-contracts-upgradeable/contracts/"
+          }
+        },
+        {
+          "path": "$.settings.remappings[1]",
+          "raw_value": ":@openzeppelin/contracts/=lib/openzeppelin-contracts/contracts/",
+          "typed_after": {
+            "present": true,
+            "value": ":@openzeppelin/contracts/=lib/openzeppelin-contracts/contracts/"
+          },
+          "typed_before": {
+            "present": true,
+            "value": "@openzeppelin/contracts/=lib/openzeppelin-contracts/contracts/"
+          }
+        },
+        {
+          "path": "$.settings.remappings[2]",
+          "raw_value": ":forge-std/=lib/forge-std/src/",
+          "typed_after": {
+            "present": true,
+            "value": ":forge-std/=lib/forge-std/src/"
+          },
+          "typed_before": {
+            "present": true,
+            "value": "forge-std/=lib/forge-std/src/"
+          }
+        },
+        {
+          "path": "$.settings.remappings[3]",
+          "raw_value": ":openzeppelin-contracts/=lib/openzeppelin-contracts/contracts/",
+          "typed_after": {
+            "present": true,
+            "value": ":openzeppelin-contracts/=lib/openzeppelin-contracts/contracts/"
+          },
+          "typed_before": {
+            "present": true,
+            "value": "openzeppelin-contracts/=lib/openzeppelin-contracts/contracts/"
+          }
+        }
+      ]
+    },
+    "CarryFullCloseMaturityInvariantTest": {
+      "bytecode": {
+        "bytecode": {
+          "bytes": 52916,
+          "keccak256": "17e42aee36ffaf1062efe006b3d3b770b97590bcdd5efbc0a0f762fb165098f0",
+          "sha256": "52c0f6a087f5249ac2c42d6529b4d07349cff718abb64034eb3f1531a18b0084"
+        },
+        "deployedBytecode": {
+          "bytes": 52864,
+          "keccak256": "5fec6e1ac9b6fa2df7772291b0aac85cbae6ea838917adbe121ff560e6685322",
+          "sha256": "61af787a1a8448d393accd29940fcb7ba22f3448f3a1ff7c130fbc76e75dadee"
+        }
+      },
+      "metadata_source_hashes": {
+        "contracts/interfaces/ICuratorCarryLedger.sol": "0xaa76a230d9de61817c9cab68371a1f7955491f216e3d34f94adcb292707c14a0",
+        "contracts/lib/DecimalNormalizer.sol": "0x96ec08e3a3f817dd92b4aa7e6fcd8b50b560c2542298f5e7e827b74038081351",
+        "contracts/vaults/CuratorCarryLedger.sol": "0x71575aef717d520193ecd8e304cd168db47049aed5ae285935f02ce571e90366",
+        "lib/forge-std/src/Base.sol": "0x926f1c9907b7dadb56dc920ae80dc473070989ab1f09b63e207ddc2d37110faa",
+        "lib/forge-std/src/StdAssertions.sol": "0x866fd0d61ec02ee20af00166bbf04f8a802d654f8c50acbe14ae2ebb74bcbf00",
+        "lib/forge-std/src/StdChains.sol": "0x5b4fcfabe595deaef2d96fba54fb923fc03f5a0ec53a172347f21d086408168b",
+        "lib/forge-std/src/StdCheats.sol": "0xa49e94d01c8eba45bf98467efaff571c8f8be8bb4ee5858e292c9a549feda435",
+        "lib/forge-std/src/StdConstants.sol": "0xdee8966717b8a40d2b0c365441a89c89120c3e193c84c2ebc99d0e60c5593878",
+        "lib/forge-std/src/StdError.sol": "0xb4cb5388cd4160b73fe3d86716029c6b75dc725331bb9a3e0ce53ecb4a1d9adc",
+        "lib/forge-std/src/StdInvariant.sol": "0xc21dc235e4bde145caa5747f9a5d401e6fa25727bf482141e7420c26efc3ea73",
+        "lib/forge-std/src/StdJson.sol": "0xce13663a643b3a1db69a03865bb0c97cd79d392074b2ee2f0bd8e2c808087a52",
+        "lib/forge-std/src/StdMath.sol": "0x78f0fada900e6a3383425c21affd4fc72f3d84128b4c503f4359615c8fbbf583",
+        "lib/forge-std/src/StdStorage.sol": "0x1d08e4002e086bef63602b17d00369bd2e692ce927638781ae6cf56bf53d82e2",
+        "lib/forge-std/src/StdStyle.sol": "0x07d838e46fca86930c9a4060dcaeb5e6a4494de77af5bfbff485f0a8ea7decdc",
+        "lib/forge-std/src/StdToml.sol": "0x0be37e621781ad6ee0ad12127ad49df3765844562192d196dfa7662207b1c44f",
+        "lib/forge-std/src/StdUtils.sol": "0xd8583c467ce988619f04bed294e167e31a7e91c7d6e025d33ca0b6754149c147",
+        "lib/forge-std/src/Test.sol": "0x85ec743febe9bc173a5382cab22334b44daa3fb19615f4bf2bf9000525d74a81",
+        "lib/forge-std/src/Vm.sol": "0x0b50ffdf244156d98d50b6b3c37cdb982edf843bba0916f09455611d9830588d",
+        "lib/forge-std/src/console.sol": "0xb501ada090cfb86d6101284ad4fcbd37513b2f07997aaf160ac51cb606400df3",
+        "lib/forge-std/src/console2.sol": "0x27ce53a34b674228d19bd57c1a38f20818b5f88fccd0a69c88cdd086a0ded1d6",
+        "lib/forge-std/src/interfaces/IMulticall3.sol": "0x946a8ca9f2e2c69d9d70280de4b599b6396c18770d290bc0506572e66a316e42",
+        "lib/forge-std/src/safeconsole.sol": "0xfe5517cddd00783f6d2e1c1c17accb3f431c528ad54aef41369be603afbc784a",
+        "lib/openzeppelin-contracts/contracts/interfaces/draft-IERC6093.sol": "0x1b88b3fb3d85ba5496d7d5f396f83ee1fddcdd6762059ff65992655b67920998",
+        "lib/openzeppelin-contracts/contracts/proxy/Clones.sol": "0x5a1847c0c6b92d60711f04cba9eaff572ae1f657cff1b8ca4ba065bcdbd68d8b",
+        "lib/openzeppelin-contracts/contracts/token/ERC20/ERC20.sol": "0x669464167428061ee0f8618b73b3ee90aff8405683e7ddde8cd77dadaa1afe29",
+        "lib/openzeppelin-contracts/contracts/token/ERC20/IERC20.sol": "0x74ed01eb66b923d0d0cfe3be84604ac04b76482a55f9dd655e1ef4d367f95bc2",
+        "lib/openzeppelin-contracts/contracts/token/ERC20/extensions/IERC20Metadata.sol": "0xd6fa4088198f04eef10c5bce8a2f4d60554b7ec4b987f684393c01bf79b94d9f",
+        "lib/openzeppelin-contracts/contracts/utils/Context.sol": "0x493033a8d1b176a037b2cc6a04dad01a5c157722049bbecf632ca876224dd4b2",
+        "lib/openzeppelin-contracts/contracts/utils/Create2.sol": "0xe06ddfff69f3ba154d92102d9a85db2780e045303a587360cf12195216e851ca",
+        "lib/openzeppelin-contracts/contracts/utils/Errors.sol": "0x6afa713bfd42cf0f7656efa91201007ac465e42049d7de1d50753a373648c123",
+        "lib/openzeppelin-contracts/contracts/utils/LowLevelCall.sol": "0x6ba3db1346fc75a832aa6cd075e12f6f1fa172fa2122a020f324c319fe5be75e",
+        "lib/openzeppelin-contracts/contracts/utils/Panic.sol": "0xf7fe324703a64fc51702311dc51562d5cb1497734f074e4f483bfb6717572d7a",
+        "lib/openzeppelin-contracts/contracts/utils/math/Math.sol": "0x59973a93b1f983f94e10529f46ca46544a9fec2b5f56fb1390bbe9e0dc79f857",
+        "lib/openzeppelin-contracts/contracts/utils/math/SafeCast.sol": "0xc8cae21c9ae4a46e5162ff9bf5b351d6fa6a6eba72d515f3bc1bdfeda7fdf083",
+        "test/CarryFullCloseMaturityInvariant.t.sol": "0x7a9ef9666dfb3373fee85e4948214367460ed692c88a4113552cb38138a99299",
+        "test/CuratorCarryLedger.t.sol": "0x26c89851b23d2129a4dbca4e4681adee26c1b3bdaa0438fa54fcea85b2a2c855"
+      },
+      "path": "out/CarryFullCloseMaturityInvariant.t.sol/CarryFullCloseMaturityInvariantTest.json",
+      "raw_metadata_runtime_binding": {
+        "raw_metadata": {
+          "bytes": 21652,
+          "keccak256": "ffeb1594c877fba03591e6fa16ab82df95af1625f354fb8671a322914f5d5a0c",
+          "sha256": "042ebddba67369cdfe1f6055aaf3c2fad9b65b012977426e535fa2cbc7a2687f"
+        },
+        "runtime_cbor_ipfs_digest": "dacc1db3ac7913ccb9effecb5c8a39aa7076bfd3a883f393bca88d506ea05ca6",
+        "runtime_cbor_trailer_hex": "a2646970667358221220dacc1db3ac7913ccb9effecb5c8a39aa7076bfd3a883f393bca88d506ea05ca664736f6c634300081c0033",
+        "scope": "saved artifact runtime bytes only; not deployed or executed bytes",
+        "unixfs_layout": "single File Data PBNode without links",
+        "unixfs_node_bytes": 21666,
+        "unixfs_sha256": "dacc1db3ac7913ccb9effecb5c8a39aa7076bfd3a883f393bca88d506ea05ca6"
+      },
+      "typed_metadata_normalizations": [
+        {
+          "path": "$.output.abi[23].outputs",
+          "raw_value": [],
+          "typed_after": {
+            "present": true,
+            "value": []
+          },
+          "typed_before": {
+            "present": false
+          }
+        },
+        {
+          "path": "$.output.abi[29].outputs",
+          "raw_value": [],
+          "typed_after": {
+            "present": true,
+            "value": []
+          },
+          "typed_before": {
+            "present": false
+          }
+        },
+        {
+          "path": "$.output.abi[30].outputs",
+          "raw_value": [],
+          "typed_after": {
+            "present": true,
+            "value": []
+          },
+          "typed_before": {
+            "present": false
+          }
+        },
+        {
+          "path": "$.output.abi[31].outputs",
+          "raw_value": [],
+          "typed_after": {
+            "present": true,
+            "value": []
+          },
+          "typed_before": {
+            "present": false
+          }
+        },
+        {
+          "path": "$.output.abi[32].outputs",
+          "raw_value": [],
+          "typed_after": {
+            "present": true,
+            "value": []
+          },
+          "typed_before": {
+            "present": false
+          }
+        },
+        {
+          "path": "$.output.abi[33].outputs",
+          "raw_value": [],
+          "typed_after": {
+            "present": true,
+            "value": []
+          },
+          "typed_before": {
+            "present": false
+          }
+        },
+        {
+          "path": "$.output.abi[40].outputs",
+          "raw_value": [],
+          "typed_after": {
+            "present": true,
+            "value": []
+          },
+          "typed_before": {
+            "present": false
+          }
+        },
+        {
+          "path": "$.output.abi[41].outputs",
+          "raw_value": [],
+          "typed_after": {
+            "present": true,
+            "value": []
+          },
+          "typed_before": {
+            "present": false
+          }
+        },
+        {
+          "path": "$.output.abi[42].outputs",
+          "raw_value": [],
+          "typed_after": {
+            "present": true,
+            "value": []
+          },
+          "typed_before": {
+            "present": false
+          }
+        },
+        {
+          "path": "$.output.userdoc.notice",
+          "raw_value": "Actual-storage reachability checks at repository defaults: 256 runs x 50 depth. Bounded stateful unit evidence, not an unbounded theorem or mutation kill rate.",
+          "typed_after": {
+            "present": true,
+            "value": "Actual-storage reachability checks at repository defaults: 256 runs x 50 depth. Bounded stateful unit evidence, not an unbounded theorem or mutation kill rate."
+          },
+          "typed_before": {
+            "present": false
+          }
+        },
+        {
+          "path": "$.settings.remappings[0]",
+          "raw_value": ":@openzeppelin/contracts-upgradeable/=lib/openzeppelin-contracts-upgradeable/contracts/",
+          "typed_after": {
+            "present": true,
+            "value": ":@openzeppelin/contracts-upgradeable/=lib/openzeppelin-contracts-upgradeable/contracts/"
+          },
+          "typed_before": {
+            "present": true,
+            "value": "@openzeppelin/contracts-upgradeable/=lib/openzeppelin-contracts-upgradeable/contracts/"
+          }
+        },
+        {
+          "path": "$.settings.remappings[1]",
+          "raw_value": ":@openzeppelin/contracts/=lib/openzeppelin-contracts/contracts/",
+          "typed_after": {
+            "present": true,
+            "value": ":@openzeppelin/contracts/=lib/openzeppelin-contracts/contracts/"
+          },
+          "typed_before": {
+            "present": true,
+            "value": "@openzeppelin/contracts/=lib/openzeppelin-contracts/contracts/"
+          }
+        },
+        {
+          "path": "$.settings.remappings[2]",
+          "raw_value": ":forge-std/=lib/forge-std/src/",
+          "typed_after": {
+            "present": true,
+            "value": ":forge-std/=lib/forge-std/src/"
+          },
+          "typed_before": {
+            "present": true,
+            "value": "forge-std/=lib/forge-std/src/"
+          }
+        },
+        {
+          "path": "$.settings.remappings[3]",
+          "raw_value": ":openzeppelin-contracts/=lib/openzeppelin-contracts/contracts/",
+          "typed_after": {
+            "present": true,
+            "value": ":openzeppelin-contracts/=lib/openzeppelin-contracts/contracts/"
+          },
+          "typed_before": {
+            "present": true,
+            "value": "openzeppelin-contracts/=lib/openzeppelin-contracts/contracts/"
+          }
+        }
+      ]
+    },
+    "CuratorCarryLedger": {
+      "bytecode": {
+        "bytecode": {
+          "bytes": 16646,
+          "keccak256": "4cbcf293972a431ce415c34fa3fe19c6e8c9bcc909c8c18af91003200472af9b",
+          "sha256": "5b8114baca4f36bac4ac7c6bc0eb5480cb91a91762938458e75986fe427719d8"
+        },
+        "deployedBytecode": {
+          "bytes": 16600,
+          "keccak256": "3d36e64e4e4df7afb35e7025b7d37e840575554aad4b8f301453f2cc7fcd5f31",
+          "sha256": "94b1cf35538238c56cbfa21daeed5b60214c0f2b265c69a02a0d2d34cdf56370"
+        }
+      },
+      "metadata_source_hashes": {
+        "contracts/interfaces/ICuratorCarryLedger.sol": "0xaa76a230d9de61817c9cab68371a1f7955491f216e3d34f94adcb292707c14a0",
+        "contracts/lib/DecimalNormalizer.sol": "0x96ec08e3a3f817dd92b4aa7e6fcd8b50b560c2542298f5e7e827b74038081351",
+        "contracts/vaults/CuratorCarryLedger.sol": "0x71575aef717d520193ecd8e304cd168db47049aed5ae285935f02ce571e90366",
+        "lib/openzeppelin-contracts/contracts/token/ERC20/IERC20.sol": "0x74ed01eb66b923d0d0cfe3be84604ac04b76482a55f9dd655e1ef4d367f95bc2",
+        "lib/openzeppelin-contracts/contracts/token/ERC20/extensions/IERC20Metadata.sol": "0xd6fa4088198f04eef10c5bce8a2f4d60554b7ec4b987f684393c01bf79b94d9f",
+        "lib/openzeppelin-contracts/contracts/utils/Panic.sol": "0xf7fe324703a64fc51702311dc51562d5cb1497734f074e4f483bfb6717572d7a",
+        "lib/openzeppelin-contracts/contracts/utils/math/Math.sol": "0x59973a93b1f983f94e10529f46ca46544a9fec2b5f56fb1390bbe9e0dc79f857",
+        "lib/openzeppelin-contracts/contracts/utils/math/SafeCast.sol": "0xc8cae21c9ae4a46e5162ff9bf5b351d6fa6a6eba72d515f3bc1bdfeda7fdf083"
+      },
+      "path": "out/CuratorCarryLedger.sol/CuratorCarryLedger.json",
+      "raw_metadata_runtime_binding": {
+        "raw_metadata": {
+          "bytes": 32436,
+          "keccak256": "7392491d8b3227c29a118826f985e1a6875d18906dfcc523ae27b90171bee067",
+          "sha256": "c39ca13f6028f41938043bc870450e403809b91c495ed60c8e36df74e00be2bd"
+        },
+        "runtime_cbor_ipfs_digest": "bd76757d38070758f6e4ed37cf0d4c32905a25ba97e4bccc102dc99c74e6809c",
+        "runtime_cbor_trailer_hex": "a2646970667358221220bd76757d38070758f6e4ed37cf0d4c32905a25ba97e4bccc102dc99c74e6809c64736f6c634300081c0033",
+        "scope": "saved artifact runtime bytes only; not deployed or executed bytes",
+        "unixfs_layout": "single File Data PBNode without links",
+        "unixfs_node_bytes": 32450,
+        "unixfs_sha256": "bd76757d38070758f6e4ed37cf0d4c32905a25ba97e4bccc102dc99c74e6809c"
+      },
+      "typed_metadata_normalizations": [
+        {
+          "path": "$.output.abi[55].outputs",
+          "raw_value": [],
+          "typed_after": {
+            "present": true,
+            "value": []
+          },
+          "typed_before": {
+            "present": false
+          }
+        },
+        {
+          "path": "$.output.abi[65].outputs",
+          "raw_value": [],
+          "typed_after": {
+            "present": true,
+            "value": []
+          },
+          "typed_before": {
+            "present": false
+          }
+        },
+        {
+          "path": "$.output.abi[66].outputs",
+          "raw_value": [],
+          "typed_after": {
+            "present": true,
+            "value": []
+          },
+          "typed_before": {
+            "present": false
+          }
+        },
+        {
+          "path": "$.output.abi[67].outputs",
+          "raw_value": [],
+          "typed_after": {
+            "present": true,
+            "value": []
+          },
+          "typed_before": {
+            "present": false
+          }
+        },
+        {
+          "path": "$.output.abi[68].outputs",
+          "raw_value": [],
+          "typed_after": {
+            "present": true,
+            "value": []
+          },
+          "typed_before": {
+            "present": false
+          }
+        },
+        {
+          "path": "$.output.userdoc.notice",
+          "raw_value": "Immutable-clone satellite recording carry facts without selecting         rate, tranche, fee, reward-conversion, or delayed-yield policy.",
+          "typed_after": {
+            "present": true,
+            "value": "Immutable-clone satellite recording carry facts without selecting         rate, tranche, fee, reward-conversion, or delayed-yield policy."
+          },
+          "typed_before": {
+            "present": false
+          }
+        },
+        {
+          "path": "$.output.devdoc.title",
+          "raw_value": "CuratorCarryLedger",
+          "typed_after": {
+            "present": true,
+            "value": "CuratorCarryLedger"
+          },
+          "typed_before": {
+            "present": false
+          }
+        },
+        {
+          "path": "$.output.devdoc.details",
+          "raw_value": "Every mutation is O(1). Historical endpoint queries are O(log n), with      at most 256 binary-search steps. No claim/allocation path is active.",
+          "typed_after": {
+            "present": true,
+            "value": "Every mutation is O(1). Historical endpoint queries are O(log n), with      at most 256 binary-search steps. No claim/allocation path is active."
+          },
+          "typed_before": {
+            "present": false
+          }
+        },
+        {
+          "path": "$.settings.remappings[0]",
+          "raw_value": ":@openzeppelin/contracts-upgradeable/=lib/openzeppelin-contracts-upgradeable/contracts/",
+          "typed_after": {
+            "present": true,
+            "value": ":@openzeppelin/contracts-upgradeable/=lib/openzeppelin-contracts-upgradeable/contracts/"
+          },
+          "typed_before": {
+            "present": true,
+            "value": "@openzeppelin/contracts-upgradeable/=lib/openzeppelin-contracts-upgradeable/contracts/"
+          }
+        },
+        {
+          "path": "$.settings.remappings[1]",
+          "raw_value": ":@openzeppelin/contracts/=lib/openzeppelin-contracts/contracts/",
+          "typed_after": {
+            "present": true,
+            "value": ":@openzeppelin/contracts/=lib/openzeppelin-contracts/contracts/"
+          },
+          "typed_before": {
+            "present": true,
+            "value": "@openzeppelin/contracts/=lib/openzeppelin-contracts/contracts/"
+          }
+        },
+        {
+          "path": "$.settings.remappings[2]",
+          "raw_value": ":forge-std/=lib/forge-std/src/",
+          "typed_after": {
+            "present": true,
+            "value": ":forge-std/=lib/forge-std/src/"
+          },
+          "typed_before": {
+            "present": true,
+            "value": "forge-std/=lib/forge-std/src/"
+          }
+        },
+        {
+          "path": "$.settings.remappings[3]",
+          "raw_value": ":openzeppelin-contracts/=lib/openzeppelin-contracts/contracts/",
+          "typed_after": {
+            "present": true,
+            "value": ":openzeppelin-contracts/=lib/openzeppelin-contracts/contracts/"
+          },
+          "typed_before": {
+            "present": true,
+            "value": "openzeppelin-contracts/=lib/openzeppelin-contracts/contracts/"
+          }
+        }
+      ]
+    }
+  },
+  "source_commit": "b0a9dd9ceda36f63e2326ce530c10e6916f4b8a2",
+  "status": "selected-processed-input-identity-matched",
+  "transformation": {
+    "helper_imports": "",
+    "new_expression": "CuratorCarryLedger(payable(VmContractHelper49(0x7109709ECfa91a80626fF3989D68f67F5b1DD12D).deployCode({_artifact: \"contracts/vaults/CuratorCarryLedger.sol:CuratorCarryLedger\"})))",
+    "observed_hir_parameter": 49,
+    "old_expression": "new CuratorCarryLedger()",
+    "processed_output": "processed.sol",
+    "template_utf8": {
+      "bytes": 953,
+      "keccak256": "fe01abf9849c9b0a71a21726aafdc9ebbaeb20320380d4b417d7d59f2403d6e0",
+      "sha256": "e0b597180686edec3b08611b8d00b9592298c436139c20cf4e05fe1d8f097cc5"
+    }
+  },
+  "typed_metadata_normalizations": {
+    "CarryFullCloseMaturityHandler": [
+      {
+        "path": "$.output.abi[25].outputs",
+        "raw_value": [],
+        "typed_after": {
+          "present": true,
+          "value": []
+        },
+        "typed_before": {
+          "present": false
+        }
+      },
+      {
+        "path": "$.output.abi[35].outputs",
+        "raw_value": [],
+        "typed_after": {
+          "present": true,
+          "value": []
+        },
+        "typed_before": {
+          "present": false
+        }
+      },
+      {
+        "path": "$.output.abi[40].outputs",
+        "raw_value": [],
+        "typed_after": {
+          "present": true,
+          "value": []
+        },
+        "typed_before": {
+          "present": false
+        }
+      },
+      {
+        "path": "$.output.abi[44].outputs",
+        "raw_value": [],
+        "typed_after": {
+          "present": true,
+          "value": []
+        },
+        "typed_before": {
+          "present": false
+        }
+      },
+      {
+        "path": "$.output.abi[45].outputs",
+        "raw_value": [],
+        "typed_after": {
+          "present": true,
+          "value": []
+        },
+        "typed_before": {
+          "present": false
+        }
+      },
+      {
+        "path": "$.output.abi[46].outputs",
+        "raw_value": [],
+        "typed_after": {
+          "present": true,
+          "value": []
+        },
+        "typed_before": {
+          "present": false
+        }
+      },
+      {
+        "path": "$.output.devdoc.details",
+        "raw_value": "Unit Registry/vault seam only: real initialized ledger/factory/token; no production Registry, draw, custody or allocator wiring is claimed.",
+        "typed_after": {
+          "present": true,
+          "value": "Unit Registry/vault seam only: real initialized ledger/factory/token; no production Registry, draw, custody or allocator wiring is claimed."
+        },
+        "typed_before": {
+          "present": false
+        }
+      },
+      {
+        "path": "$.settings.remappings[0]",
+        "raw_value": ":@openzeppelin/contracts-upgradeable/=lib/openzeppelin-contracts-upgradeable/contracts/",
+        "typed_after": {
+          "present": true,
+          "value": ":@openzeppelin/contracts-upgradeable/=lib/openzeppelin-contracts-upgradeable/contracts/"
+        },
+        "typed_before": {
+          "present": true,
+          "value": "@openzeppelin/contracts-upgradeable/=lib/openzeppelin-contracts-upgradeable/contracts/"
+        }
+      },
+      {
+        "path": "$.settings.remappings[1]",
+        "raw_value": ":@openzeppelin/contracts/=lib/openzeppelin-contracts/contracts/",
+        "typed_after": {
+          "present": true,
+          "value": ":@openzeppelin/contracts/=lib/openzeppelin-contracts/contracts/"
+        },
+        "typed_before": {
+          "present": true,
+          "value": "@openzeppelin/contracts/=lib/openzeppelin-contracts/contracts/"
+        }
+      },
+      {
+        "path": "$.settings.remappings[2]",
+        "raw_value": ":forge-std/=lib/forge-std/src/",
+        "typed_after": {
+          "present": true,
+          "value": ":forge-std/=lib/forge-std/src/"
+        },
+        "typed_before": {
+          "present": true,
+          "value": "forge-std/=lib/forge-std/src/"
+        }
+      },
+      {
+        "path": "$.settings.remappings[3]",
+        "raw_value": ":openzeppelin-contracts/=lib/openzeppelin-contracts/contracts/",
+        "typed_after": {
+          "present": true,
+          "value": ":openzeppelin-contracts/=lib/openzeppelin-contracts/contracts/"
+        },
+        "typed_before": {
+          "present": true,
+          "value": "openzeppelin-contracts/=lib/openzeppelin-contracts/contracts/"
+        }
+      }
+    ],
+    "CarryFullCloseMaturityInvariantTest": [
+      {
+        "path": "$.output.abi[23].outputs",
+        "raw_value": [],
+        "typed_after": {
+          "present": true,
+          "value": []
+        },
+        "typed_before": {
+          "present": false
+        }
+      },
+      {
+        "path": "$.output.abi[29].outputs",
+        "raw_value": [],
+        "typed_after": {
+          "present": true,
+          "value": []
+        },
+        "typed_before": {
+          "present": false
+        }
+      },
+      {
+        "path": "$.output.abi[30].outputs",
+        "raw_value": [],
+        "typed_after": {
+          "present": true,
+          "value": []
+        },
+        "typed_before": {
+          "present": false
+        }
+      },
+      {
+        "path": "$.output.abi[31].outputs",
+        "raw_value": [],
+        "typed_after": {
+          "present": true,
+          "value": []
+        },
+        "typed_before": {
+          "present": false
+        }
+      },
+      {
+        "path": "$.output.abi[32].outputs",
+        "raw_value": [],
+        "typed_after": {
+          "present": true,
+          "value": []
+        },
+        "typed_before": {
+          "present": false
+        }
+      },
+      {
+        "path": "$.output.abi[33].outputs",
+        "raw_value": [],
+        "typed_after": {
+          "present": true,
+          "value": []
+        },
+        "typed_before": {
+          "present": false
+        }
+      },
+      {
+        "path": "$.output.abi[40].outputs",
+        "raw_value": [],
+        "typed_after": {
+          "present": true,
+          "value": []
+        },
+        "typed_before": {
+          "present": false
+        }
+      },
+      {
+        "path": "$.output.abi[41].outputs",
+        "raw_value": [],
+        "typed_after": {
+          "present": true,
+          "value": []
+        },
+        "typed_before": {
+          "present": false
+        }
+      },
+      {
+        "path": "$.output.abi[42].outputs",
+        "raw_value": [],
+        "typed_after": {
+          "present": true,
+          "value": []
+        },
+        "typed_before": {
+          "present": false
+        }
+      },
+      {
+        "path": "$.output.userdoc.notice",
+        "raw_value": "Actual-storage reachability checks at repository defaults: 256 runs x 50 depth. Bounded stateful unit evidence, not an unbounded theorem or mutation kill rate.",
+        "typed_after": {
+          "present": true,
+          "value": "Actual-storage reachability checks at repository defaults: 256 runs x 50 depth. Bounded stateful unit evidence, not an unbounded theorem or mutation kill rate."
+        },
+        "typed_before": {
+          "present": false
+        }
+      },
+      {
+        "path": "$.settings.remappings[0]",
+        "raw_value": ":@openzeppelin/contracts-upgradeable/=lib/openzeppelin-contracts-upgradeable/contracts/",
+        "typed_after": {
+          "present": true,
+          "value": ":@openzeppelin/contracts-upgradeable/=lib/openzeppelin-contracts-upgradeable/contracts/"
+        },
+        "typed_before": {
+          "present": true,
+          "value": "@openzeppelin/contracts-upgradeable/=lib/openzeppelin-contracts-upgradeable/contracts/"
+        }
+      },
+      {
+        "path": "$.settings.remappings[1]",
+        "raw_value": ":@openzeppelin/contracts/=lib/openzeppelin-contracts/contracts/",
+        "typed_after": {
+          "present": true,
+          "value": ":@openzeppelin/contracts/=lib/openzeppelin-contracts/contracts/"
+        },
+        "typed_before": {
+          "present": true,
+          "value": "@openzeppelin/contracts/=lib/openzeppelin-contracts/contracts/"
+        }
+      },
+      {
+        "path": "$.settings.remappings[2]",
+        "raw_value": ":forge-std/=lib/forge-std/src/",
+        "typed_after": {
+          "present": true,
+          "value": ":forge-std/=lib/forge-std/src/"
+        },
+        "typed_before": {
+          "present": true,
+          "value": "forge-std/=lib/forge-std/src/"
+        }
+      },
+      {
+        "path": "$.settings.remappings[3]",
+        "raw_value": ":openzeppelin-contracts/=lib/openzeppelin-contracts/contracts/",
+        "typed_after": {
+          "present": true,
+          "value": ":openzeppelin-contracts/=lib/openzeppelin-contracts/contracts/"
+        },
+        "typed_before": {
+          "present": true,
+          "value": "openzeppelin-contracts/=lib/openzeppelin-contracts/contracts/"
+        }
+      }
+    ],
+    "CuratorCarryLedger": [
+      {
+        "path": "$.output.abi[55].outputs",
+        "raw_value": [],
+        "typed_after": {
+          "present": true,
+          "value": []
+        },
+        "typed_before": {
+          "present": false
+        }
+      },
+      {
+        "path": "$.output.abi[65].outputs",
+        "raw_value": [],
+        "typed_after": {
+          "present": true,
+          "value": []
+        },
+        "typed_before": {
+          "present": false
+        }
+      },
+      {
+        "path": "$.output.abi[66].outputs",
+        "raw_value": [],
+        "typed_after": {
+          "present": true,
+          "value": []
+        },
+        "typed_before": {
+          "present": false
+        }
+      },
+      {
+        "path": "$.output.abi[67].outputs",
+        "raw_value": [],
+        "typed_after": {
+          "present": true,
+          "value": []
+        },
+        "typed_before": {
+          "present": false
+        }
+      },
+      {
+        "path": "$.output.abi[68].outputs",
+        "raw_value": [],
+        "typed_after": {
+          "present": true,
+          "value": []
+        },
+        "typed_before": {
+          "present": false
+        }
+      },
+      {
+        "path": "$.output.userdoc.notice",
+        "raw_value": "Immutable-clone satellite recording carry facts without selecting         rate, tranche, fee, reward-conversion, or delayed-yield policy.",
+        "typed_after": {
+          "present": true,
+          "value": "Immutable-clone satellite recording carry facts without selecting         rate, tranche, fee, reward-conversion, or delayed-yield policy."
+        },
+        "typed_before": {
+          "present": false
+        }
+      },
+      {
+        "path": "$.output.devdoc.title",
+        "raw_value": "CuratorCarryLedger",
+        "typed_after": {
+          "present": true,
+          "value": "CuratorCarryLedger"
+        },
+        "typed_before": {
+          "present": false
+        }
+      },
+      {
+        "path": "$.output.devdoc.details",
+        "raw_value": "Every mutation is O(1). Historical endpoint queries are O(log n), with      at most 256 binary-search steps. No claim/allocation path is active.",
+        "typed_after": {
+          "present": true,
+          "value": "Every mutation is O(1). Historical endpoint queries are O(log n), with      at most 256 binary-search steps. No claim/allocation path is active."
+        },
+        "typed_before": {
+          "present": false
+        }
+      },
+      {
+        "path": "$.settings.remappings[0]",
+        "raw_value": ":@openzeppelin/contracts-upgradeable/=lib/openzeppelin-contracts-upgradeable/contracts/",
+        "typed_after": {
+          "present": true,
+          "value": ":@openzeppelin/contracts-upgradeable/=lib/openzeppelin-contracts-upgradeable/contracts/"
+        },
+        "typed_before": {
+          "present": true,
+          "value": "@openzeppelin/contracts-upgradeable/=lib/openzeppelin-contracts-upgradeable/contracts/"
+        }
+      },
+      {
+        "path": "$.settings.remappings[1]",
+        "raw_value": ":@openzeppelin/contracts/=lib/openzeppelin-contracts/contracts/",
+        "typed_after": {
+          "present": true,
+          "value": ":@openzeppelin/contracts/=lib/openzeppelin-contracts/contracts/"
+        },
+        "typed_before": {
+          "present": true,
+          "value": "@openzeppelin/contracts/=lib/openzeppelin-contracts/contracts/"
+        }
+      },
+      {
+        "path": "$.settings.remappings[2]",
+        "raw_value": ":forge-std/=lib/forge-std/src/",
+        "typed_after": {
+          "present": true,
+          "value": ":forge-std/=lib/forge-std/src/"
+        },
+        "typed_before": {
+          "present": true,
+          "value": "forge-std/=lib/forge-std/src/"
+        }
+      },
+      {
+        "path": "$.settings.remappings[3]",
+        "raw_value": ":openzeppelin-contracts/=lib/openzeppelin-contracts/contracts/",
+        "typed_after": {
+          "present": true,
+          "value": ":openzeppelin-contracts/=lib/openzeppelin-contracts/contracts/"
+        },
+        "typed_before": {
+          "present": true,
+          "value": "openzeppelin-contracts/=lib/openzeppelin-contracts/contracts/"
+        }
+      }
+    ]
+  }
+}

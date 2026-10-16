@@ -1,0 +1,22 @@
+{
+  "processed_bytes": 19262,
+  "processed_sha256": "489574f6a20ab649a59689d36357bb0448b5d2898a1afb42c9b2bc245656d775",
+  "processed_keccak256": "7a9ef9666dfb3373fee85e4948214367460ed692c88a4113552cb38138a99299",
+  "selected_metadata_matches": {
+    "CarryFullCloseMaturityHandler": {
+      "artifact_sha256": "eecaaaccce783d87158f738f789bc1baf79186a0fbb9e82f485bc1a348110e66",
+      "source_keccak256": "7a9ef9666dfb3373fee85e4948214367460ed692c88a4113552cb38138a99299"
+    },
+    "CarryFullCloseMaturityInvariantTest": {
+      "artifact_sha256": "e8af8a0c6dae4f4c78eb2baaabdc855b60d1b07a0897a197c544c975eb7da0d9",
+      "source_keccak256": "7a9ef9666dfb3373fee85e4948214367460ed692c88a4113552cb38138a99299"
+    },
+    "VmContractHelper49": {
+      "artifact_sha256": "b485f07ff183142f71d2c4a11e125f439a28fa37446ed62dfd8458ac870fd2ed",
+      "source_keccak256": "7a9ef9666dfb3373fee85e4948214367460ed692c88a4113552cb38138a99299"
+    }
+  },
+  "standalone_ledger_source_matches": true,
+  "runtime_execution_reauthenticated": false,
+  "hir_id_49_observed_not_rederived": true
+}

@@ -1,0 +1,26 @@
+{
+  "Test": {
+    "source_maps_equal": true,
+    "compiler_equal": true,
+    "settings_equal_except_four_exact_empty_context_prefixes": true,
+    "raw_metadata_bytes": 21652,
+    "runtime_artifact_cbor_unixfs_digest_matches": "dacc1db3ac7913ccb9effecb5c8a39aa7076bfd3a883f393bca88d506ea05ca6",
+    "executed_bytecode_authenticated": false
+  },
+  "Handler": {
+    "source_maps_equal": true,
+    "compiler_equal": true,
+    "settings_equal_except_four_exact_empty_context_prefixes": true,
+    "raw_metadata_bytes": 23660,
+    "runtime_artifact_cbor_unixfs_digest_matches": "86bc21ddae1ff5159fd4a377c2763553fe087ac20921f351293dab32cbcfd9ba",
+    "executed_bytecode_authenticated": false
+  },
+  "Ledger": {
+    "source_maps_equal": true,
+    "compiler_equal": true,
+    "settings_equal_except_four_exact_empty_context_prefixes": true,
+    "raw_metadata_bytes": 32436,
+    "runtime_artifact_cbor_unixfs_digest_matches": "bd76757d38070758f6e4ed37cf0d4c32905a25ba97e4bccc102dc99c74e6809c",
+    "executed_bytecode_authenticated": false
+  }
+}

@@ -1,0 +1,26 @@
+{
+  "PARENT_TESTS.json": {
+    "origin": "/private/tmp/carry-maturity-preprocessor-corrected-parent-20261016/PARENT_TESTS.json",
+    "bytes": 1319,
+    "sha256": "db2769ee960faa913aeb0899a27d2121f2fb6013ce40eea457ca1f0b8b40e38c",
+    "scope": "parent execution of corrected verifier 8b5e1013; no compiler or EVM execution"
+  },
+  "positive/result.json": {
+    "origin": "/private/tmp/carry-maturity-preprocessor-corrected-parent-20261016/positive/result.json",
+    "bytes": 48470,
+    "sha256": "1f0f9d0f38730bf1c2120754ea90d2819da413ded43ce7935b3f00c4daa318f8",
+    "scope": "parent execution of corrected verifier 8b5e1013; no compiler or EVM execution"
+  },
+  "bad-source/result.json": {
+    "origin": "/private/tmp/carry-maturity-preprocessor-corrected-parent-20261016/bad-source/result.json",
+    "bytes": 4532,
+    "sha256": "97bae7c982f2f0c5405bc406ecb1364f7c1e39319c7640043b3efdd4c2ad1453",
+    "scope": "parent execution of corrected verifier 8b5e1013; no compiler or EVM execution"
+  },
+  "bad-raw-documentation/result.json": {
+    "origin": "/private/tmp/carry-maturity-preprocessor-corrected-parent-20261016/bad-raw-documentation/result.json",
+    "bytes": 9096,
+    "sha256": "173ddcafcb6413893ed0cc0c63db7e83d241234bc4b38e4f39d9db9d8ee0677c",
+    "scope": "parent execution of corrected verifier 8b5e1013; no compiler or EVM execution"
+  }
+}

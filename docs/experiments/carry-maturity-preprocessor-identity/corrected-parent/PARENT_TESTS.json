@@ -1,0 +1,39 @@
+{
+  "verifier_sha256": "8b5e101313e1b61313cebc7093464d30cc6a4caa212ff7c6bb57a71ea1b08b8a",
+  "parent_executed": true,
+  "compiler_or_node_executed": false,
+  "results": [
+    {
+      "name": "positive",
+      "exit_code": 0,
+      "status": "selected-processed-input-identity-matched",
+      "error": null,
+      "result_sha256": "1f0f9d0f38730bf1c2120754ea90d2819da413ded43ce7935b3f00c4daa318f8",
+      "normalization_counts": {
+        "CarryFullCloseMaturityHandler": 11,
+        "CarryFullCloseMaturityInvariantTest": 14,
+        "CuratorCarryLedger": 12
+      }
+    },
+    {
+      "name": "bad-source",
+      "exit_code": 1,
+      "status": "failed",
+      "error": "ValueError: CarryFullCloseMaturityInvariantTest: processed test metadata mismatch",
+      "result_sha256": "97bae7c982f2f0c5405bc406ecb1364f7c1e39319c7640043b3efdd4c2ad1453",
+      "normalization_counts": {
+        "CarryFullCloseMaturityInvariantTest": 0
+      }
+    },
+    {
+      "name": "bad-raw-documentation",
+      "exit_code": 1,
+      "status": "failed",
+      "error": "ValueError: rawMetadata does not bind to saved runtime CBOR/IPFS digest",
+      "result_sha256": "173ddcafcb6413893ed0cc0c63db7e83d241234bc4b38e4f39d9db9d8ee0677c",
+      "normalization_counts": {
+        "CarryFullCloseMaturityInvariantTest": 14
+      }
+    }
+  ]
+}
