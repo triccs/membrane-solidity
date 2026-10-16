@@ -260,6 +260,11 @@ jobs:
       - name: deepen-prompt hook test
         run: python3 scripts/test-deepen-prompt.py
 
+      # Negative controls for the state-machine checker (synthetic repo; does not
+      # read contracts/, so contract edits never turn this red).
+      - name: state-machine checker test
+        run: python3 scripts/test-state-machine.py
+
   # COLD MONOLITHIC BUILD GATE (2026-08-09).
   # out/ and cache/solidity-files-cache.json are partially TRACKED in this repo,
   # so every "fresh" checkout — CI runner or clone alike — actually starts WARM:

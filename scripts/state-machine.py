@@ -160,6 +160,9 @@ def check(reg: dict, app: Path | None, strict: bool) -> int:
     ids = {m.get("id") for m in reg["machines"]}
     for m in reg["machines"]:
         declared = {s.get("id") for s in m.get("states", [])}
+        doms = {d.get("id") for d in reg.get("domains", [])}
+        if doms and m.get("domain") not in doms:
+            errs.append(f"{m.get('id')}: domain {m.get('domain')!r} is not declared in `domains`")
         for c in m.get("couplings", []):
             if c.get("state") not in declared:
                 errs.append(f"{m.get('id')}: coupling names undeclared state {c.get('state')!r}")
@@ -220,6 +223,9 @@ def check(reg: dict, app: Path | None, strict: bool) -> int:
             errs.append(f"{DOC.relative_to(ROOT)}: generated-block markers missing")
         elif text.split(BEGIN, 1)[1].split(END, 1)[0] != "\n" + render_block(reg) + "\n":
             errs.append(f"{DOC.relative_to(ROOT)}: generated block is stale — run scripts/state-machine.py render")
+        for path, content in render_domains(reg).items():
+            if not path.exists() or path.read_text(encoding="utf-8") != content:
+                errs.append(f"{path.relative_to(ROOT)}: generated page is stale — run scripts/state-machine.py render")
     for w in warns:
         print(f"WARN {w}")
     for e in errs:
@@ -261,24 +267,48 @@ def mid_state(machine: str, state: str) -> str:
     return "s_" + re.sub(r"[^A-Za-z0-9_]", "_", state)
 
 
+def domain_file(dom: str) -> Path:
+    return DOC.parent / f"{dom}.md"
+
+
+def machine_link(reg: dict, m: dict) -> str:
+    title = m.get("name", m["id"])
+    target = f"{m['domain']}.md" if reg.get("domains") and m.get("domain") else ""
+    return f"[{title}]({target}#{anchor(title)})"
+
+
 def render_block(reg: dict) -> str:
-    out = ["## Index", "", "| Machine | Repo | States (CURRENT / ASSUMED) | Transitions (CURRENT / ASSUMED) |",
-           "|---|---|---|---|"]
-    for m in reg["machines"]:
-        ss, ts = m.get("states", []), m.get("transitions", [])
-        c = lambda xs, st: sum(1 for x in xs if x.get("status") == st)
-        out.append(f"| [{m.get('name', m['id'])}](#{anchor(m.get('name', m['id']))}) | {m.get('repo', 'solidity')} | "
-                   f"{c(ss, 'CURRENT')} / {c(ss, 'ASSUMED')} | {c(ts, 'CURRENT')} / {c(ts, 'ASSUMED')} |")
-    out.append("")
-    edges = [(m["id"], c) for m in reg["machines"] for c in m.get("couplings", [])]
-    if edges:
-        out += ["## Composition (cross-machine guards)", "", "```mermaid", "flowchart LR"]
-        for mid in sorted({m["id"] for m in reg["machines"]}):
-            out.append(f'    {node(mid)}["{mid}"]')
-        for mid, c in edges:
-            lab = f"{c['state']}: {c.get('effect', '')}".replace('"', "'")
-            out.append(f'    {node(mid)} -->|"{lab}"| {node(c["target"])}')
-        out += ["```", ""]
+    """The generated block of STATE_MACHINE.md (overview; machines too when there are no domains)."""
+    count = lambda xs, st: sum(1 for x in xs if x.get("status") == st)
+    doms = reg.get("domains") or [{"id": None, "title": None}]
+    out = ["## Index", ""]
+    for d in doms:
+        ms = [m for m in reg["machines"] if d["id"] is None or m.get("domain") == d["id"]]
+        if d["id"]:
+            out += [f"### [{d['title']}]({d['id']}.md)", ""]
+        out += ["| Machine | Repo | States (CURRENT / ASSUMED) | Transitions (CURRENT / ASSUMED) |",
+                "|---|---|---|---|"]
+        for m in ms:
+            ss, ts = m.get("states", []), m.get("transitions", [])
+            out.append(f"| {machine_link(reg, m)} | {m.get('repo', 'solidity')} | {count(ss, 'CURRENT')} / "
+                       f"{count(ss, 'ASSUMED')} | {count(ts, 'CURRENT')} / {count(ts, 'ASSUMED')} |")
+        out.append("")
+    dom_of = {m["id"]: m.get("domain") for m in reg["machines"]}
+    if reg.get("domains"):
+        pairs: dict[tuple[str, str], int] = {}
+        for m in reg["machines"]:
+            for c in m.get("couplings", []):
+                k = (m.get("domain"), dom_of.get(c.get("target")))
+                pairs[k] = pairs.get(k, 0) + 1
+        if pairs:
+            out += ["## Composition between domains", "",
+                    "Edge label = number of cross-machine guards. Each domain page draws its machine-level graph.", "",
+                    "```mermaid", "flowchart LR"]
+            out += [f'    {node(d["id"])}["{d["title"]}"]' for d in reg["domains"]]
+            out += [f'    {node(x)} -->|{n}| {node(y)}' for (x, y), n in sorted(pairs.items()) if x and y]
+            out += ["```", ""]
+    elif any(m.get("couplings") for m in reg["machines"]):
+        out += composition(reg["machines"])
     if reg.get("conflicts"):
         out += ["## Owner conflicts (modeled as neither side)", "", "| Topic | Side A | Side B | Affects |",
                 "|---|---|---|---|"]
@@ -294,37 +324,77 @@ def render_block(reg: dict) -> str:
         out += ["## Retired (deliberately not modeled as assumed)", ""]
         out += [f"- {r.get('item')} — {r.get('basis')}" for r in reg["retired"]]
         out.append("")
-    out += ["## Machines", ""]
-    for m in reg["machines"]:
+    if not reg.get("domains"):
+        out += ["## Machines", ""] + machines_md(reg, reg["machines"])
+    return "\n".join(out).rstrip("\n")
+
+
+def composition(ms: list[dict]) -> list[str]:
+    edges = [(m["id"], c) for m in ms for c in m.get("couplings", [])]
+    if not edges:
+        return []
+    out = ["## Composition (cross-machine guards from this page)", "", "```mermaid", "flowchart LR"]
+    for mid in sorted({e[0] for e in edges} | {e[1]["target"] for e in edges}):
+        out.append(f'    {node(mid)}["{mid}"]')
+    for mid, c in edges:
+        lab = f"{c['state']}: {c.get('effect', '')}".replace('"', "'")
+        out.append(f'    {node(mid)} -->|"{lab}"| {node(c["target"])}')
+    return out + ["```", ""]
+
+
+def render_domains(reg: dict) -> dict[Path, str]:
+    out = {}
+    for d in reg.get("domains", []):
+        ms = [m for m in reg["machines"] if m.get("domain") == d["id"]]
+        body = [f"# {d['title']}", "",
+                "<!-- GENERATED by scripts/state-machine.py render from machines.json. Do not edit. -->", "",
+                "[Overview, legend, conflicts, seam](STATE_MACHINE.md)", ""]
+        body += composition(ms) + ["## Machines", ""] + machines_md(reg, ms)
+        out[domain_file(d["id"])] = "\n".join(body).rstrip("\n") + "\n"
+    return out
+
+
+def machines_md(reg: dict, ms: list[dict]) -> list[str]:
+    by_id = {m["id"]: m for m in reg["machines"]}
+    out = []
+    for m in ms:
         out += [f"### {m.get('name', m['id'])}", ""]
-        meta = [f"**Instance:** {m['instance']}" if m.get("instance") else "",
-                f"**Key:** {m['key']}" if m.get("key") else "",
-                f"**Repo:** {m.get('repo', 'solidity')}"]
+        meta = [f"`{m['id']}`", f"**Instance:** {m['instance']}" if m.get("instance") else "",
+                f"**Key:** {m['key']}" if m.get("key") else "", f"**Repo:** {m.get('repo', 'solidity')}"]
         out += [" · ".join(x for x in meta if x), ""]
         out += ["```mermaid", "stateDiagram-v2", "    classDef assumed stroke-dasharray: 5 5,font-style:italic"]
-        for s in m.get("states", []):
-            label = s.get("label", s["id"]).replace('"', "'")
-            out.append(f'    state "{label}" as {mid_state(m["id"], s["id"])}')
+        for st in m.get("states", []):
+            label = st.get("label", st["id"]).replace('"', "'")
+            out.append(f'    state "{label}" as {mid_state(m["id"], st["id"])}')
         for t in m.get("transitions", []):
             a = "[*]" if t["from"] == "[*]" else mid_state(m["id"], t["from"])
             b = "[*]" if t["to"] == "[*]" else mid_state(m["id"], t["to"])
             lab = t.get("trigger", "").replace(":", " ").replace(";", ",")
             tag = (" (assumed change)" if t.get("modifies") else " (assumed)") if t.get("status") == "ASSUMED" else ""
             out.append(f"    {a} --> {b}: {lab}{tag}")
-        assumed = [mid_state(m["id"], s["id"]) for s in m.get("states", []) if s.get("status") == "ASSUMED"]
+        assumed = [mid_state(m["id"], st["id"]) for st in m.get("states", []) if st.get("status") == "ASSUMED"]
         if assumed:
             out.append(f"    class {','.join(assumed)} assumed")
         out += ["```", ""]
         out += ["| State | Status | Encoding | Basis / ref |", "|---|---|---|---|"]
-        for s in m.get("states", []):
-            out.append(f"| {s['id']} | {s.get('status')} | {cell(s.get('encoding'))} | "
-                       f"{cell(s.get('basis') or s.get('ref'))} |")
+        for st in m.get("states", []):
+            out.append(f"| {st['id']} | {st.get('status')} | {cell(st.get('encoding'))} | "
+                       f"{cell(st.get('basis') or st.get('ref'))} |")
         out += ["", "| From → To | Trigger | Actor | Guard | Effect | Status | Basis / ref |",
                 "|---|---|---|---|---|---|---|"]
         for t in m.get("transitions", []):
+            status = t.get("status", "") + (" (change)" if t.get("modifies") else "")
             out.append(f"| {t['from']} → {t['to']} | `{t.get('trigger', '')}` | {cell(t.get('actor'))} | "
-                       f"{cell(t.get('guard'))} | {cell(t.get('effect'))} | {t.get('status')} | "
+                       f"{cell(t.get('guard'))} | {cell(t.get('effect'))} | {status} | "
                        f"{cell(t.get('basis') or t.get('ref'))} |")
+        if m.get("couplings"):
+            out += ["", "**Guards other machines:**", ""]
+            out += [f"- {c['state']} → {machine_link(reg, by_id[c['target']]) if c.get('target') in by_id else c.get('target')}:"
+                    f" {c.get('effect', '')}" for c in m["couplings"]]
+        inbound = [(o, c) for o in reg["machines"] for c in o.get("couplings", []) if c.get("target") == m["id"]]
+        if inbound:
+            out += ["", "**Guarded by:**", ""]
+            out += [f"- {machine_link(reg, o)} {c['state']}: {c.get('effect', '')}" for o, c in inbound]
         if m.get("forbidden"):
             out += ["", "**Forbidden (must never happen):**", ""]
             out += [f"- {f['text']}" + (f" — enforced by `{f['enforced_by']}`" if f.get("enforced_by") else
@@ -332,7 +402,7 @@ def render_block(reg: dict) -> str:
         if m.get("gaps"):
             out += ["", "**Gaps:**", ""] + [f"- {g}" for g in m["gaps"]]
         out.append("")
-    return "\n".join(out).rstrip("\n")
+    return out
 
 
 def anchor(title: str) -> str:
@@ -356,7 +426,11 @@ def render(reg: dict) -> None:
     head, rest = text.split(BEGIN, 1)
     tail = rest.split(END, 1)[1]
     DOC.write_text(f"{head}{BEGIN}\n{render_block(reg)}\n{END}{tail}", encoding="utf-8")
-    print(f"state-machine: rendered {len(reg['machines'])} machines into {DOC.relative_to(ROOT)}")
+    pages = render_domains(reg)
+    for path, content in pages.items():
+        path.write_text(content, encoding="utf-8")
+    print(f"state-machine: rendered {len(reg['machines'])} machines into {DOC.relative_to(ROOT)}"
+          + (f" and {len(pages)} domain page(s)" if pages else ""))
 
 
 def main(argv: list[str]) -> int:

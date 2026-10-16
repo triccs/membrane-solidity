@@ -126,6 +126,26 @@ def main():
     case("ASSUMED modifies missing fn fails", lambda r: T(r, 2).update(trigger="Vault.freeze", modifies=True),
          False, "does not exist")
     case("duplicate machine id", lambda r: r["machines"].append(dict(r["machines"][0])), False, "declared twice")
+    # domains: one generated page per domain; a hand edit or a missing page is stale
+    def with_domain(r):
+        r["domains"] = [{"id": "core", "title": "Core"}]
+        r["machines"][0]["domain"] = "core"
+    with tempfile.TemporaryDirectory() as d:
+        reg = registry()
+        with_domain(reg)
+        root = world(d, reg)
+        page = root / "specs/state-machine/core.md"
+        assert page.exists() and "### Vault" in page.read_text(), "domain page not rendered"
+        assert "### Vault" not in (root / "specs/state-machine/STATE_MACHINE.md").read_text()
+        assert run(root, "check")[0] == 0
+        page.write_text(page.read_text() + "hand edit\n")
+        rc, out = run(root, "check")
+        assert rc == 1 and "core.md: generated page is stale" in out, out
+        page.unlink()
+        rc, out = run(root, "check")
+        assert rc == 1 and "core.md: generated page is stale" in out, out
+    case("undeclared domain", lambda r: (with_domain(r), r["machines"][0].update(domain="nope")), False,
+         "not declared in `domains`")
     # stale doc: edit the registry after render
     with tempfile.TemporaryDirectory() as d:
         root = world(d, registry())
