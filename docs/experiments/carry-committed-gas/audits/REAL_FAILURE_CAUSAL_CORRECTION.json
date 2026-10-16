@@ -1,0 +1,14 @@
+{
+  "status": "HISTORICAL_RETRACTION_SUPERSEDED_BY_CHECKED_EXPORT_CONTEXT_EVIDENCE",
+  "prior_report_sha256": "30d360696c2b4f56331b30ec21123db112dc74c542630612f1f843bcaf0dcbd4",
+  "retracted_assumption": "This was missing exported fixture funding, not an established production bug or evidence that the gas limit was too low.",
+  "retained_observation": "failed receipt status0/gas30282 and diagnostic ERC20InsufficientBalance balance0/needed1000e18; observations do not identify the mechanism",
+  "contradictory_evidence": "existing gas fixture already mints1M CDT; parent reports newly exported balance2M after added1M; oldslot/errorargs/actualdrawtokenbindings under investigation",
+  "additional_mint": "UNCONFIRMED diagnostic change; not a demonstrated fix",
+  "unit_receipts": "UNCHANGED",
+  "current_conclusion": "Oldraw omitted known initial CDT balance/supply and two code accounts; zero exported balance explains first reversion. Same-test setup restores checked state and accepted real transactions pass. Internal dump omission cause remains unproven.",
+  "current_cause_at_time_of_retraction": "UNRESOLVED",
+  "new_real_receipts_at_time_of_retraction": "NONE ADDED",
+  "approval_at_time_of_retraction": "withheld pending reconciliation and fresh review/runtime",
+  "followup_evidence": "audits/REAL_EXPORT_CONTEXT_STATE.json and results/{original,candidate}-real.json"
+}

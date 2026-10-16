@@ -1,0 +1,28 @@
+{
+  "binaries": {
+    "forge": {
+      "path": "/Users/EBmic/.foundry/bin/forge",
+      "sha256": "f5457831a5740157932b8324cb8fd05390941ad23ef0db092acd074f1753bd07",
+      "bytes": 56500352,
+      "version": "NOT EXECUTED; capture only at parent-authorized runtime"
+    },
+    "anvil": {
+      "path": "/Users/EBmic/.foundry/bin/anvil",
+      "sha256": "78b8a09a4582e79a0450f892055bf0a91f9af3041b697f77aa5ecf7f8b45c12b",
+      "bytes": 26645344,
+      "version": "NOT EXECUTED; capture only at parent-authorized runtime"
+    },
+    "cast": {
+      "path": "/Users/EBmic/.foundry/bin/cast",
+      "sha256": "f7373e6e34939415fe048560ecf275463ea891fec5a124a38958983f3955542d",
+      "bytes": 41527008,
+      "version": "NOT EXECUTED; capture only at parent-authorized runtime"
+    }
+  },
+  "pinned_Vm_api": {
+    "path": "/Users/EBmic/membrane-solidity/lib/forge-std/src/Vm.sol",
+    "sha256": "d898c65c852bd546abf5447a21b64b3567260f1b71f0c31615f3625d9afeb6a9",
+    "genesis_dump_declaration_line": 2111,
+    "getBlockTimestamp_already_used_by_original_harness": true
+  }
+}

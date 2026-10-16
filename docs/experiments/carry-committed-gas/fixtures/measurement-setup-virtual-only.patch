@@ -1,0 +1,11 @@
+--- canonical/test/CarryRedemptionGasHarness.t.sol
++++ measurement/test/CarryRedemptionGasHarness.t.sol
+@@ -277,7 +277,7 @@
+ 
+     event RedemptionGas(uint256 indexed children, uint256 gasUsed, uint256 served, uint256 calls);
+ 
+-    function setUp() public {
++    function setUp() public virtual {
+         vm.warp(30 days);
+         cdt = new CarryGasToken("CDT");
+         paired = new CarryGasToken("USDC");

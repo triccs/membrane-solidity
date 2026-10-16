@@ -1,0 +1,2534 @@
+{
+  "scope": "fresh candidate parent runtime log + actual importing-artifact bytecode identity; read-only worker",
+  "compile": "successful with warnings; candidate log lines1\u20133",
+  "source_sha256": "49d785b0ec4081db10e018ccf6824dd8907dc0881e2b65c9cc135adf57cc0c13",
+  "candidate_standalone_artifact_sha256": "19f2e44de22d643ce5a033498e7d93f0333b14d57bf1f35200f468a2d590f3a5",
+  "candidate_complete_creation_bytes": 16703,
+  "candidate_creation_sha256": "01ab55a2b12da79bcd2f72c19189c203f304e36e65fb72defd15a89eb1f5d958",
+  "original_standalone_artifact_sha256": "7ff7766a134470f5f6ba389becaecf7815f5cc8850a76c6fc0fc713c65122c23",
+  "importing_artifacts": {
+    "CarryRedemptionFailureHarnessTest": {
+      "path": "/private/tmp/carry-full-close-transaction-measurement/projects/candidate/out/CarryRedemptionGasHarness.t.sol/CarryRedemptionFailureHarnessTest.json",
+      "sha256": "c293e0c997e051a5bb9eb841a66b92a2de031566e26a0b1d4f41e8e45251aea8",
+      "ledger_metadata_keccak256": "0x8de7b3f95e8bb2dfdf85ef74780f66b20fdbf25d3837acf8d4f258717ad45f80",
+      "complete_local_candidate_creation_offset_bytes": 63118,
+      "complete_original_creation_present": false,
+      "deployed_bytecode_complete_candidate_creation_offset_bytes": 63064,
+      "deployed_bytecode_complete_original_creation_present": false
+    },
+    "CarryRedemptionHealthyGasHarnessTest": {
+      "path": "/private/tmp/carry-full-close-transaction-measurement/projects/candidate/out/CarryRedemptionGasHarness.t.sol/CarryRedemptionHealthyGasHarnessTest.json",
+      "sha256": "cc8297d6fdfdd5a70778ac4e06c94b421540ac6dedef2c5dd73c9fedb9d99405",
+      "ledger_metadata_keccak256": "0x8de7b3f95e8bb2dfdf85ef74780f66b20fdbf25d3837acf8d4f258717ad45f80",
+      "complete_local_candidate_creation_offset_bytes": 107702,
+      "complete_original_creation_present": false,
+      "deployed_bytecode_complete_candidate_creation_offset_bytes": 107648,
+      "deployed_bytecode_complete_original_creation_present": false
+    },
+    "CarryRedemptionKeeperHarnessTest": {
+      "path": "/private/tmp/carry-full-close-transaction-measurement/projects/candidate/out/CarryRedemptionGasHarness.t.sol/CarryRedemptionKeeperHarnessTest.json",
+      "sha256": "21762ee9eaf11bddd5f7748ea1cd640ae045dacf03b2b7c25394af48b5d0f0e9",
+      "ledger_metadata_keccak256": "0x8de7b3f95e8bb2dfdf85ef74780f66b20fdbf25d3837acf8d4f258717ad45f80",
+      "complete_local_candidate_creation_offset_bytes": 24229,
+      "complete_original_creation_present": false,
+      "deployed_bytecode_complete_candidate_creation_offset_bytes": 24175,
+      "deployed_bytecode_complete_original_creation_present": false
+    },
+    "CarryRedemptionMaturationAllocationTest": {
+      "path": "/private/tmp/carry-full-close-transaction-measurement/projects/candidate/out/CarryRedemptionGasHarness.t.sol/CarryRedemptionMaturationAllocationTest.json",
+      "sha256": "7eabf05f8490c783968f7855556d86a1862ac22c4753f34fe5f04ab268755993",
+      "ledger_metadata_keccak256": "0x8de7b3f95e8bb2dfdf85ef74780f66b20fdbf25d3837acf8d4f258717ad45f80",
+      "complete_local_candidate_creation_offset_bytes": 55280,
+      "complete_original_creation_present": false,
+      "deployed_bytecode_complete_candidate_creation_offset_bytes": 55226,
+      "deployed_bytecode_complete_original_creation_present": false
+    }
+  },
+  "baseline": {
+    "path": "/private/tmp/carry-full-close-original-gas-suite-parent.log",
+    "sha256": "0055c173eb3e6a37cfb6abe4dce06d086d231cde97f199a4f22f57102aba3b14",
+    "summary": {
+      "passed": 19,
+      "failed": 6,
+      "skipped": 0,
+      "total": 25
+    },
+    "tests": {
+      "test_ComposedSuccessfulFirstLossThenFailedViewStillCommits()": {
+        "status": "PASS",
+        "gas": 9478264,
+        "line": 4
+      },
+      "test_Correctness_CorrelatedFailuresRemainVenueLocalAtServiceStipend()": {
+        "status": "PASS",
+        "gas": 840775,
+        "line": 8
+      },
+      "test_Correctness_RealEmptyHeadsReachHealthyTailAtServiceStipend()": {
+        "status": "PASS",
+        "gas": 934422,
+        "line": 14
+      },
+      "test_CorrelatedRealChildren_RevertMalformedAndZeroProgressAreVenueLocal()": {
+        "status": "FAIL",
+        "gas": 1057137,
+        "line": 185
+      },
+      "test_GasDeferral_PositiveHeadAdvancesWithoutTimeoutOrJournal()": {
+        "status": "PASS",
+        "gas": 309347,
+        "line": 26
+      },
+      "test_GasTailCursor_RealEmptyHeadsEventuallyReachHealthyTail()": {
+        "status": "FAIL",
+        "gas": 1138898,
+        "line": 186
+      },
+      "test_JournalFailure_RollsBackVenueWithoutTimeout()": {
+        "status": "PASS",
+        "gas": 98851,
+        "line": 33
+      },
+      "test_Correctness_HealthyFiveRealOwnerlessChildrenCompleteByContinuation()": {
+        "status": "PASS",
+        "gas": 3669761,
+        "line": 37
+      },
+      "test_Correctness_HealthyOneRealOwnerlessChild()": {
+        "status": "PASS",
+        "gas": 1125115,
+        "line": 53
+      },
+      "test_Correctness_HealthyTenRealOwnerlessChildrenCompleteByContinuation()": {
+        "status": "PASS",
+        "gas": 6766611,
+        "line": 61
+      },
+      "test_Correctness_IdleLiquidityConservesWithoutVenueDrain()": {
+        "status": "PASS",
+        "gas": 922472,
+        "line": 87
+      },
+      "test_Gas_GainBearingFiveFactRedemptionFitsExistingCeiling()": {
+        "status": "PASS",
+        "gas": 2105144,
+        "line": 91
+      },
+      "test_Gas_HealthyFiveRealOwnerlessChildren()": {
+        "status": "FAIL",
+        "gas": 4593818,
+        "line": 189
+      },
+      "test_Gas_HealthyOneRealOwnerlessChild()": {
+        "status": "FAIL",
+        "gas": 1412604,
+        "line": 190
+      },
+      "test_Gas_HealthyTenRealOwnerlessChildren()": {
+        "status": "FAIL",
+        "gas": 8465084,
+        "line": 191
+      },
+      "test_Gas_MaximumMaturityCardinalityWithPhiExpiryFitsCheckpointFrame()": {
+        "status": "PASS",
+        "gas": 862308,
+        "line": 146
+      },
+      "test_Gas_ScanFreeFirstMaturityCheckpointPersistentColdState()": {
+        "status": "PASS",
+        "gas": 387110,
+        "line": 150
+      },
+      "test_Gas_TenChildrenIdleLiquidityServesWithoutVenueDrain()": {
+        "status": "FAIL",
+        "gas": 1159128,
+        "line": 192
+      },
+      "test_Gas_TestOnlyRawVenueFastPathLowerBound()": {
+        "status": "PASS",
+        "gas": 4720139,
+        "line": 158
+      },
+      "test_Regression_FirstMaturityCheckpointDoesNotRevertEngineRoute()": {
+        "status": "PASS",
+        "gas": 1113300,
+        "line": 164
+      },
+      "test_Regression_SupportedNestedMaxWithdrawFitsMeasuredOuterViewBudget()": {
+        "status": "PASS",
+        "gas": 64628,
+        "line": 165
+      },
+      "test_Keeper_CuratorSettlementIsPermissionlessButCurrentlyUnpaid()": {
+        "status": "PASS",
+        "gas": 702532,
+        "line": 172
+      },
+      "test_Regression_MaturationCheckpointPreservesLiveBucketAum()": {
+        "status": "PASS",
+        "gas": 392834,
+        "line": 176
+      },
+      "test_Regression_ReplacementCandidateReceivesOwnCheckpoint()": {
+        "status": "PASS",
+        "gas": 1150993,
+        "line": 177
+      },
+      "test_Regression_SameVaultBandRetryUsesOneCheckpoint()": {
+        "status": "PASS",
+        "gas": 1115985,
+        "line": 178
+      }
+    },
+    "metrics": [
+      {
+        "test": "test_ComposedSuccessfulFirstLossThenFailedViewStillCommits()",
+        "label": "successful-loss then failed-view gas",
+        "value": 690936,
+        "line": 6
+      },
+      {
+        "test": "test_Correctness_CorrelatedFailuresRemainVenueLocalAtServiceStipend()",
+        "label": "correlated-wave stipend",
+        "value": 1200000,
+        "line": 10
+      },
+      {
+        "test": "test_Correctness_CorrelatedFailuresRemainVenueLocalAtServiceStipend()",
+        "label": "correlated-wave gas",
+        "value": 917019,
+        "line": 11
+      },
+      {
+        "test": "test_Correctness_CorrelatedFailuresRemainVenueLocalAtServiceStipend()",
+        "label": "correlated-wave calls",
+        "value": 2,
+        "line": 12
+      },
+      {
+        "test": "test_Correctness_RealEmptyHeadsReachHealthyTailAtServiceStipend()",
+        "label": "cursor service stipend",
+        "value": 1200000,
+        "line": 16
+      },
+      {
+        "test": "test_Correctness_RealEmptyHeadsReachHealthyTailAtServiceStipend()",
+        "label": "cursor calls",
+        "value": 2,
+        "line": 17
+      },
+      {
+        "test": "test_Correctness_RealEmptyHeadsReachHealthyTailAtServiceStipend()",
+        "label": "cursor cumulative gas",
+        "value": 1045007,
+        "line": 18
+      },
+      {
+        "test": "test_CorrelatedRealChildren_RevertMalformedAndZeroProgressAreVenueLocal()",
+        "label": "correlated-wave stipend",
+        "value": 1200000,
+        "line": 22
+      },
+      {
+        "test": "test_CorrelatedRealChildren_RevertMalformedAndZeroProgressAreVenueLocal()",
+        "label": "correlated-wave gas",
+        "value": 917025,
+        "line": 23
+      },
+      {
+        "test": "test_CorrelatedRealChildren_RevertMalformedAndZeroProgressAreVenueLocal()",
+        "label": "correlated-wave calls",
+        "value": 2,
+        "line": 24
+      },
+      {
+        "test": "test_GasTailCursor_RealEmptyHeadsEventuallyReachHealthyTail()",
+        "label": "cursor service stipend",
+        "value": 450000,
+        "line": 29
+      },
+      {
+        "test": "test_GasTailCursor_RealEmptyHeadsEventuallyReachHealthyTail()",
+        "label": "cursor calls",
+        "value": 10,
+        "line": 30
+      },
+      {
+        "test": "test_GasTailCursor_RealEmptyHeadsEventuallyReachHealthyTail()",
+        "label": "cursor cumulative gas",
+        "value": 1002040,
+        "line": 31
+      },
+      {
+        "test": "test_Correctness_HealthyFiveRealOwnerlessChildrenCompleteByContinuation()",
+        "label": "real ownerless children",
+        "value": 5,
+        "line": 39
+      },
+      {
+        "test": "test_Correctness_HealthyFiveRealOwnerlessChildrenCompleteByContinuation()",
+        "label": "engine redemption gas",
+        "value": 1642178,
+        "line": 40
+      },
+      {
+        "test": "test_Correctness_HealthyFiveRealOwnerlessChildrenCompleteByContinuation()",
+        "label": "paired served first call",
+        "value": 1000000000000000000000,
+        "line": 41
+      },
+      {
+        "test": "test_Correctness_HealthyFiveRealOwnerlessChildrenCompleteByContinuation()",
+        "label": "CDT refunded first call",
+        "value": 4000000000000000000000,
+        "line": 42
+      },
+      {
+        "test": "test_Correctness_HealthyFiveRealOwnerlessChildrenCompleteByContinuation()",
+        "label": "continuation redemption gas",
+        "value": 743647,
+        "line": 43
+      },
+      {
+        "test": "test_Correctness_HealthyFiveRealOwnerlessChildrenCompleteByContinuation()",
+        "label": "continuation paired served",
+        "value": 1000000000000000000000,
+        "line": 44
+      },
+      {
+        "test": "test_Correctness_HealthyFiveRealOwnerlessChildrenCompleteByContinuation()",
+        "label": "continuation redemption gas",
+        "value": 735605,
+        "line": 45
+      },
+      {
+        "test": "test_Correctness_HealthyFiveRealOwnerlessChildrenCompleteByContinuation()",
+        "label": "continuation paired served",
+        "value": 1000000000000000000000,
+        "line": 46
+      },
+      {
+        "test": "test_Correctness_HealthyFiveRealOwnerlessChildrenCompleteByContinuation()",
+        "label": "continuation redemption gas",
+        "value": 687632,
+        "line": 47
+      },
+      {
+        "test": "test_Correctness_HealthyFiveRealOwnerlessChildrenCompleteByContinuation()",
+        "label": "continuation paired served",
+        "value": 1000000000000000000000,
+        "line": 48
+      },
+      {
+        "test": "test_Correctness_HealthyFiveRealOwnerlessChildrenCompleteByContinuation()",
+        "label": "continuation redemption gas",
+        "value": 586058,
+        "line": 49
+      },
+      {
+        "test": "test_Correctness_HealthyFiveRealOwnerlessChildrenCompleteByContinuation()",
+        "label": "continuation paired served",
+        "value": 1000000000000000000000,
+        "line": 50
+      },
+      {
+        "test": "test_Correctness_HealthyFiveRealOwnerlessChildrenCompleteByContinuation()",
+        "label": "engine redemption calls",
+        "value": 5,
+        "line": 51
+      },
+      {
+        "test": "test_Correctness_HealthyOneRealOwnerlessChild()",
+        "label": "real ownerless children",
+        "value": 1,
+        "line": 55
+      },
+      {
+        "test": "test_Correctness_HealthyOneRealOwnerlessChild()",
+        "label": "engine redemption gas",
+        "value": 1344544,
+        "line": 56
+      },
+      {
+        "test": "test_Correctness_HealthyOneRealOwnerlessChild()",
+        "label": "paired served first call",
+        "value": 1000000000000000000000,
+        "line": 57
+      },
+      {
+        "test": "test_Correctness_HealthyOneRealOwnerlessChild()",
+        "label": "CDT refunded first call",
+        "value": 0,
+        "line": 58
+      },
+      {
+        "test": "test_Correctness_HealthyOneRealOwnerlessChild()",
+        "label": "engine redemption calls",
+        "value": 1,
+        "line": 59
+      },
+      {
+        "test": "test_Correctness_HealthyTenRealOwnerlessChildrenCompleteByContinuation()",
+        "label": "real ownerless children",
+        "value": 10,
+        "line": 63
+      },
+      {
+        "test": "test_Correctness_HealthyTenRealOwnerlessChildrenCompleteByContinuation()",
+        "label": "engine redemption gas",
+        "value": 1662131,
+        "line": 64
+      },
+      {
+        "test": "test_Correctness_HealthyTenRealOwnerlessChildrenCompleteByContinuation()",
+        "label": "paired served first call",
+        "value": 1000000000000000000000,
+        "line": 65
+      },
+      {
+        "test": "test_Correctness_HealthyTenRealOwnerlessChildrenCompleteByContinuation()",
+        "label": "CDT refunded first call",
+        "value": 9000000000000000000000,
+        "line": 66
+      },
+      {
+        "test": "test_Correctness_HealthyTenRealOwnerlessChildrenCompleteByContinuation()",
+        "label": "continuation redemption gas",
+        "value": 753600,
+        "line": 67
+      },
+      {
+        "test": "test_Correctness_HealthyTenRealOwnerlessChildrenCompleteByContinuation()",
+        "label": "continuation paired served",
+        "value": 1000000000000000000000,
+        "line": 68
+      },
+      {
+        "test": "test_Correctness_HealthyTenRealOwnerlessChildrenCompleteByContinuation()",
+        "label": "continuation redemption gas",
+        "value": 753600,
+        "line": 69
+      },
+      {
+        "test": "test_Correctness_HealthyTenRealOwnerlessChildrenCompleteByContinuation()",
+        "label": "continuation paired served",
+        "value": 1000000000000000000000,
+        "line": 70
+      },
+      {
+        "test": "test_Correctness_HealthyTenRealOwnerlessChildrenCompleteByContinuation()",
+        "label": "continuation redemption gas",
+        "value": 753600,
+        "line": 71
+      },
+      {
+        "test": "test_Correctness_HealthyTenRealOwnerlessChildrenCompleteByContinuation()",
+        "label": "continuation paired served",
+        "value": 1000000000000000000000,
+        "line": 72
+      },
+      {
+        "test": "test_Correctness_HealthyTenRealOwnerlessChildrenCompleteByContinuation()",
+        "label": "continuation redemption gas",
+        "value": 753592,
+        "line": 73
+      },
+      {
+        "test": "test_Correctness_HealthyTenRealOwnerlessChildrenCompleteByContinuation()",
+        "label": "continuation paired served",
+        "value": 1000000000000000000000,
+        "line": 74
+      },
+      {
+        "test": "test_Correctness_HealthyTenRealOwnerlessChildrenCompleteByContinuation()",
+        "label": "continuation redemption gas",
+        "value": 737696,
+        "line": 75
+      },
+      {
+        "test": "test_Correctness_HealthyTenRealOwnerlessChildrenCompleteByContinuation()",
+        "label": "continuation paired served",
+        "value": 1000000000000000000000,
+        "line": 76
+      },
+      {
+        "test": "test_Correctness_HealthyTenRealOwnerlessChildrenCompleteByContinuation()",
+        "label": "continuation redemption gas",
+        "value": 697586,
+        "line": 77
+      },
+      {
+        "test": "test_Correctness_HealthyTenRealOwnerlessChildrenCompleteByContinuation()",
+        "label": "continuation paired served",
+        "value": 1000000000000000000000,
+        "line": 78
+      },
+      {
+        "test": "test_Correctness_HealthyTenRealOwnerlessChildrenCompleteByContinuation()",
+        "label": "continuation redemption gas",
+        "value": 697586,
+        "line": 79
+      },
+      {
+        "test": "test_Correctness_HealthyTenRealOwnerlessChildrenCompleteByContinuation()",
+        "label": "continuation paired served",
+        "value": 1000000000000000000000,
+        "line": 80
+      },
+      {
+        "test": "test_Correctness_HealthyTenRealOwnerlessChildrenCompleteByContinuation()",
+        "label": "continuation redemption gas",
+        "value": 697586,
+        "line": 81
+      },
+      {
+        "test": "test_Correctness_HealthyTenRealOwnerlessChildrenCompleteByContinuation()",
+        "label": "continuation paired served",
+        "value": 1000000000000000000000,
+        "line": 82
+      },
+      {
+        "test": "test_Correctness_HealthyTenRealOwnerlessChildrenCompleteByContinuation()",
+        "label": "continuation redemption gas",
+        "value": 596002,
+        "line": 83
+      },
+      {
+        "test": "test_Correctness_HealthyTenRealOwnerlessChildrenCompleteByContinuation()",
+        "label": "continuation paired served",
+        "value": 1000000000000000000000,
+        "line": 84
+      },
+      {
+        "test": "test_Correctness_HealthyTenRealOwnerlessChildrenCompleteByContinuation()",
+        "label": "engine redemption calls",
+        "value": 10,
+        "line": 85
+      },
+      {
+        "test": "test_Correctness_IdleLiquidityConservesWithoutVenueDrain()",
+        "label": "ten-child idle-liquidity gas",
+        "value": 957144,
+        "line": 89
+      },
+      {
+        "test": "test_Gas_GainBearingFiveFactRedemptionFitsExistingCeiling()",
+        "label": "gain-bearing five-fact redemption gas",
+        "value": 2346231,
+        "line": 93
+      },
+      {
+        "test": "test_Gas_GainBearingFiveFactRedemptionFitsExistingCeiling()",
+        "label": "raw observation lots",
+        "value": 5,
+        "line": 94
+      },
+      {
+        "test": "test_Gas_HealthyFiveRealOwnerlessChildren()",
+        "label": "real ownerless children",
+        "value": 5,
+        "line": 98
+      },
+      {
+        "test": "test_Gas_HealthyFiveRealOwnerlessChildren()",
+        "label": "engine redemption gas",
+        "value": 1642178,
+        "line": 99
+      },
+      {
+        "test": "test_Gas_HealthyFiveRealOwnerlessChildren()",
+        "label": "paired served first call",
+        "value": 1000000000000000000000,
+        "line": 100
+      },
+      {
+        "test": "test_Gas_HealthyFiveRealOwnerlessChildren()",
+        "label": "CDT refunded first call",
+        "value": 4000000000000000000000,
+        "line": 101
+      },
+      {
+        "test": "test_Gas_HealthyFiveRealOwnerlessChildren()",
+        "label": "continuation redemption gas",
+        "value": 743647,
+        "line": 102
+      },
+      {
+        "test": "test_Gas_HealthyFiveRealOwnerlessChildren()",
+        "label": "continuation paired served",
+        "value": 1000000000000000000000,
+        "line": 103
+      },
+      {
+        "test": "test_Gas_HealthyFiveRealOwnerlessChildren()",
+        "label": "continuation redemption gas",
+        "value": 735605,
+        "line": 104
+      },
+      {
+        "test": "test_Gas_HealthyFiveRealOwnerlessChildren()",
+        "label": "continuation paired served",
+        "value": 1000000000000000000000,
+        "line": 105
+      },
+      {
+        "test": "test_Gas_HealthyFiveRealOwnerlessChildren()",
+        "label": "continuation redemption gas",
+        "value": 687632,
+        "line": 106
+      },
+      {
+        "test": "test_Gas_HealthyFiveRealOwnerlessChildren()",
+        "label": "continuation paired served",
+        "value": 1000000000000000000000,
+        "line": 107
+      },
+      {
+        "test": "test_Gas_HealthyFiveRealOwnerlessChildren()",
+        "label": "continuation redemption gas",
+        "value": 586058,
+        "line": 108
+      },
+      {
+        "test": "test_Gas_HealthyFiveRealOwnerlessChildren()",
+        "label": "continuation paired served",
+        "value": 1000000000000000000000,
+        "line": 109
+      },
+      {
+        "test": "test_Gas_HealthyFiveRealOwnerlessChildren()",
+        "label": "engine redemption calls",
+        "value": 5,
+        "line": 110
+      },
+      {
+        "test": "test_Gas_HealthyOneRealOwnerlessChild()",
+        "label": "real ownerless children",
+        "value": 1,
+        "line": 114
+      },
+      {
+        "test": "test_Gas_HealthyOneRealOwnerlessChild()",
+        "label": "engine redemption gas",
+        "value": 1344544,
+        "line": 115
+      },
+      {
+        "test": "test_Gas_HealthyOneRealOwnerlessChild()",
+        "label": "paired served first call",
+        "value": 1000000000000000000000,
+        "line": 116
+      },
+      {
+        "test": "test_Gas_HealthyOneRealOwnerlessChild()",
+        "label": "CDT refunded first call",
+        "value": 0,
+        "line": 117
+      },
+      {
+        "test": "test_Gas_HealthyOneRealOwnerlessChild()",
+        "label": "engine redemption calls",
+        "value": 1,
+        "line": 118
+      },
+      {
+        "test": "test_Gas_HealthyTenRealOwnerlessChildren()",
+        "label": "real ownerless children",
+        "value": 10,
+        "line": 122
+      },
+      {
+        "test": "test_Gas_HealthyTenRealOwnerlessChildren()",
+        "label": "engine redemption gas",
+        "value": 1662131,
+        "line": 123
+      },
+      {
+        "test": "test_Gas_HealthyTenRealOwnerlessChildren()",
+        "label": "paired served first call",
+        "value": 1000000000000000000000,
+        "line": 124
+      },
+      {
+        "test": "test_Gas_HealthyTenRealOwnerlessChildren()",
+        "label": "CDT refunded first call",
+        "value": 9000000000000000000000,
+        "line": 125
+      },
+      {
+        "test": "test_Gas_HealthyTenRealOwnerlessChildren()",
+        "label": "continuation redemption gas",
+        "value": 753600,
+        "line": 126
+      },
+      {
+        "test": "test_Gas_HealthyTenRealOwnerlessChildren()",
+        "label": "continuation paired served",
+        "value": 1000000000000000000000,
+        "line": 127
+      },
+      {
+        "test": "test_Gas_HealthyTenRealOwnerlessChildren()",
+        "label": "continuation redemption gas",
+        "value": 753600,
+        "line": 128
+      },
+      {
+        "test": "test_Gas_HealthyTenRealOwnerlessChildren()",
+        "label": "continuation paired served",
+        "value": 1000000000000000000000,
+        "line": 129
+      },
+      {
+        "test": "test_Gas_HealthyTenRealOwnerlessChildren()",
+        "label": "continuation redemption gas",
+        "value": 753600,
+        "line": 130
+      },
+      {
+        "test": "test_Gas_HealthyTenRealOwnerlessChildren()",
+        "label": "continuation paired served",
+        "value": 1000000000000000000000,
+        "line": 131
+      },
+      {
+        "test": "test_Gas_HealthyTenRealOwnerlessChildren()",
+        "label": "continuation redemption gas",
+        "value": 753592,
+        "line": 132
+      },
+      {
+        "test": "test_Gas_HealthyTenRealOwnerlessChildren()",
+        "label": "continuation paired served",
+        "value": 1000000000000000000000,
+        "line": 133
+      },
+      {
+        "test": "test_Gas_HealthyTenRealOwnerlessChildren()",
+        "label": "continuation redemption gas",
+        "value": 737696,
+        "line": 134
+      },
+      {
+        "test": "test_Gas_HealthyTenRealOwnerlessChildren()",
+        "label": "continuation paired served",
+        "value": 1000000000000000000000,
+        "line": 135
+      },
+      {
+        "test": "test_Gas_HealthyTenRealOwnerlessChildren()",
+        "label": "continuation redemption gas",
+        "value": 697586,
+        "line": 136
+      },
+      {
+        "test": "test_Gas_HealthyTenRealOwnerlessChildren()",
+        "label": "continuation paired served",
+        "value": 1000000000000000000000,
+        "line": 137
+      },
+      {
+        "test": "test_Gas_HealthyTenRealOwnerlessChildren()",
+        "label": "continuation redemption gas",
+        "value": 697586,
+        "line": 138
+      },
+      {
+        "test": "test_Gas_HealthyTenRealOwnerlessChildren()",
+        "label": "continuation paired served",
+        "value": 1000000000000000000000,
+        "line": 139
+      },
+      {
+        "test": "test_Gas_HealthyTenRealOwnerlessChildren()",
+        "label": "continuation redemption gas",
+        "value": 697586,
+        "line": 140
+      },
+      {
+        "test": "test_Gas_HealthyTenRealOwnerlessChildren()",
+        "label": "continuation paired served",
+        "value": 1000000000000000000000,
+        "line": 141
+      },
+      {
+        "test": "test_Gas_HealthyTenRealOwnerlessChildren()",
+        "label": "continuation redemption gas",
+        "value": 596002,
+        "line": 142
+      },
+      {
+        "test": "test_Gas_HealthyTenRealOwnerlessChildren()",
+        "label": "continuation paired served",
+        "value": 1000000000000000000000,
+        "line": 143
+      },
+      {
+        "test": "test_Gas_HealthyTenRealOwnerlessChildren()",
+        "label": "engine redemption calls",
+        "value": 10,
+        "line": 144
+      },
+      {
+        "test": "test_Gas_MaximumMaturityCardinalityWithPhiExpiryFitsCheckpointFrame()",
+        "label": "maximum-cardinality plus phi-expiry checkpoint gas",
+        "value": 458142,
+        "line": 148
+      },
+      {
+        "test": "test_Gas_ScanFreeFirstMaturityCheckpointPersistentColdState()",
+        "label": "persistent cold first-maturity checkpoint gas",
+        "value": 458887,
+        "line": 152
+      },
+      {
+        "test": "test_Gas_TenChildrenIdleLiquidityServesWithoutVenueDrain()",
+        "label": "ten-child idle-liquidity gas",
+        "value": 957144,
+        "line": 156
+      },
+      {
+        "test": "test_Gas_TestOnlyRawVenueFastPathLowerBound()",
+        "label": "generic DeploymentVault withdraw gas",
+        "value": 204161,
+        "line": 160
+      },
+      {
+        "test": "test_Gas_TestOnlyRawVenueFastPathLowerBound()",
+        "label": "test-only raw venue-withdraw gas",
+        "value": 43087,
+        "line": 161
+      },
+      {
+        "test": "test_Gas_TestOnlyRawVenueFastPathLowerBound()",
+        "label": "test-only raw venue received",
+        "value": 1000000000000000000000,
+        "line": 162
+      },
+      {
+        "test": "test_Regression_SupportedNestedMaxWithdrawFitsMeasuredOuterViewBudget()",
+        "label": "supported nested maxWithdraw gas",
+        "value": 40950,
+        "line": 167
+      }
+    ]
+  },
+  "candidate": {
+    "path": "/private/tmp/carry-candidate-fresh-gas-parent.log",
+    "sha256": "8ed81101d5cfc20e6a338b1d879a7b8a3d2aa318cc87c15b383b121fc1f6f76d",
+    "summary": {
+      "passed": 19,
+      "failed": 6,
+      "skipped": 0,
+      "total": 25
+    },
+    "tests": {
+      "test_ComposedSuccessfulFirstLossThenFailedViewStillCommits()": {
+        "status": "PASS",
+        "gas": 9478264,
+        "line": 270
+      },
+      "test_Correctness_CorrelatedFailuresRemainVenueLocalAtServiceStipend()": {
+        "status": "PASS",
+        "gas": 840775,
+        "line": 274
+      },
+      "test_Correctness_RealEmptyHeadsReachHealthyTailAtServiceStipend()": {
+        "status": "PASS",
+        "gas": 934422,
+        "line": 280
+      },
+      "test_CorrelatedRealChildren_RevertMalformedAndZeroProgressAreVenueLocal()": {
+        "status": "FAIL",
+        "gas": 1057137,
+        "line": 451
+      },
+      "test_GasDeferral_PositiveHeadAdvancesWithoutTimeoutOrJournal()": {
+        "status": "PASS",
+        "gas": 309347,
+        "line": 292
+      },
+      "test_GasTailCursor_RealEmptyHeadsEventuallyReachHealthyTail()": {
+        "status": "FAIL",
+        "gas": 1138898,
+        "line": 452
+      },
+      "test_JournalFailure_RollsBackVenueWithoutTimeout()": {
+        "status": "PASS",
+        "gas": 98851,
+        "line": 299
+      },
+      "test_Correctness_HealthyFiveRealOwnerlessChildrenCompleteByContinuation()": {
+        "status": "PASS",
+        "gas": 3667987,
+        "line": 303
+      },
+      "test_Correctness_HealthyOneRealOwnerlessChild()": {
+        "status": "PASS",
+        "gas": 1057335,
+        "line": 319
+      },
+      "test_Correctness_HealthyTenRealOwnerlessChildrenCompleteByContinuation()": {
+        "status": "PASS",
+        "gas": 6765028,
+        "line": 327
+      },
+      "test_Correctness_IdleLiquidityConservesWithoutVenueDrain()": {
+        "status": "PASS",
+        "gas": 854692,
+        "line": 353
+      },
+      "test_Gas_GainBearingFiveFactRedemptionFitsExistingCeiling()": {
+        "status": "PASS",
+        "gas": 2105144,
+        "line": 357
+      },
+      "test_Gas_HealthyFiveRealOwnerlessChildren()": {
+        "status": "FAIL",
+        "gas": 4591600,
+        "line": 455
+      },
+      "test_Gas_HealthyOneRealOwnerlessChild()": {
+        "status": "FAIL",
+        "gas": 1327879,
+        "line": 456
+      },
+      "test_Gas_HealthyTenRealOwnerlessChildren()": {
+        "status": "FAIL",
+        "gas": 8463106,
+        "line": 457
+      },
+      "test_Gas_MaximumMaturityCardinalityWithPhiExpiryFitsCheckpointFrame()": {
+        "status": "PASS",
+        "gas": 862308,
+        "line": 412
+      },
+      "test_Gas_ScanFreeFirstMaturityCheckpointPersistentColdState()": {
+        "status": "PASS",
+        "gas": 387110,
+        "line": 416
+      },
+      "test_Gas_TenChildrenIdleLiquidityServesWithoutVenueDrain()": {
+        "status": "FAIL",
+        "gas": 1074403,
+        "line": 458
+      },
+      "test_Gas_TestOnlyRawVenueFastPathLowerBound()": {
+        "status": "PASS",
+        "gas": 4720139,
+        "line": 424
+      },
+      "test_Regression_FirstMaturityCheckpointDoesNotRevertEngineRoute()": {
+        "status": "PASS",
+        "gas": 1045520,
+        "line": 430
+      },
+      "test_Regression_SupportedNestedMaxWithdrawFitsMeasuredOuterViewBudget()": {
+        "status": "PASS",
+        "gas": 64628,
+        "line": 431
+      },
+      "test_Keeper_CuratorSettlementIsPermissionlessButCurrentlyUnpaid()": {
+        "status": "PASS",
+        "gas": 702532,
+        "line": 438
+      },
+      "test_Regression_MaturationCheckpointPreservesLiveBucketAum()": {
+        "status": "PASS",
+        "gas": 392834,
+        "line": 442
+      },
+      "test_Regression_ReplacementCandidateReceivesOwnCheckpoint()": {
+        "status": "PASS",
+        "gas": 1015433,
+        "line": 443
+      },
+      "test_Regression_SameVaultBandRetryUsesOneCheckpoint()": {
+        "status": "PASS",
+        "gas": 1048205,
+        "line": 444
+      }
+    },
+    "metrics": [
+      {
+        "test": "test_ComposedSuccessfulFirstLossThenFailedViewStillCommits()",
+        "label": "successful-loss then failed-view gas",
+        "value": 690936,
+        "line": 272
+      },
+      {
+        "test": "test_Correctness_CorrelatedFailuresRemainVenueLocalAtServiceStipend()",
+        "label": "correlated-wave stipend",
+        "value": 1200000,
+        "line": 276
+      },
+      {
+        "test": "test_Correctness_CorrelatedFailuresRemainVenueLocalAtServiceStipend()",
+        "label": "correlated-wave gas",
+        "value": 917019,
+        "line": 277
+      },
+      {
+        "test": "test_Correctness_CorrelatedFailuresRemainVenueLocalAtServiceStipend()",
+        "label": "correlated-wave calls",
+        "value": 2,
+        "line": 278
+      },
+      {
+        "test": "test_Correctness_RealEmptyHeadsReachHealthyTailAtServiceStipend()",
+        "label": "cursor service stipend",
+        "value": 1200000,
+        "line": 282
+      },
+      {
+        "test": "test_Correctness_RealEmptyHeadsReachHealthyTailAtServiceStipend()",
+        "label": "cursor calls",
+        "value": 2,
+        "line": 283
+      },
+      {
+        "test": "test_Correctness_RealEmptyHeadsReachHealthyTailAtServiceStipend()",
+        "label": "cursor cumulative gas",
+        "value": 1045007,
+        "line": 284
+      },
+      {
+        "test": "test_CorrelatedRealChildren_RevertMalformedAndZeroProgressAreVenueLocal()",
+        "label": "correlated-wave stipend",
+        "value": 1200000,
+        "line": 288
+      },
+      {
+        "test": "test_CorrelatedRealChildren_RevertMalformedAndZeroProgressAreVenueLocal()",
+        "label": "correlated-wave gas",
+        "value": 917025,
+        "line": 289
+      },
+      {
+        "test": "test_CorrelatedRealChildren_RevertMalformedAndZeroProgressAreVenueLocal()",
+        "label": "correlated-wave calls",
+        "value": 2,
+        "line": 290
+      },
+      {
+        "test": "test_GasTailCursor_RealEmptyHeadsEventuallyReachHealthyTail()",
+        "label": "cursor service stipend",
+        "value": 450000,
+        "line": 295
+      },
+      {
+        "test": "test_GasTailCursor_RealEmptyHeadsEventuallyReachHealthyTail()",
+        "label": "cursor calls",
+        "value": 10,
+        "line": 296
+      },
+      {
+        "test": "test_GasTailCursor_RealEmptyHeadsEventuallyReachHealthyTail()",
+        "label": "cursor cumulative gas",
+        "value": 1002040,
+        "line": 297
+      },
+      {
+        "test": "test_Correctness_HealthyFiveRealOwnerlessChildrenCompleteByContinuation()",
+        "label": "real ownerless children",
+        "value": 5,
+        "line": 305
+      },
+      {
+        "test": "test_Correctness_HealthyFiveRealOwnerlessChildrenCompleteByContinuation()",
+        "label": "engine redemption gas",
+        "value": 1642226,
+        "line": 306
+      },
+      {
+        "test": "test_Correctness_HealthyFiveRealOwnerlessChildrenCompleteByContinuation()",
+        "label": "paired served first call",
+        "value": 1000000000000000000000,
+        "line": 307
+      },
+      {
+        "test": "test_Correctness_HealthyFiveRealOwnerlessChildrenCompleteByContinuation()",
+        "label": "CDT refunded first call",
+        "value": 4000000000000000000000,
+        "line": 308
+      },
+      {
+        "test": "test_Correctness_HealthyFiveRealOwnerlessChildrenCompleteByContinuation()",
+        "label": "continuation redemption gas",
+        "value": 743695,
+        "line": 309
+      },
+      {
+        "test": "test_Correctness_HealthyFiveRealOwnerlessChildrenCompleteByContinuation()",
+        "label": "continuation paired served",
+        "value": 1000000000000000000000,
+        "line": 310
+      },
+      {
+        "test": "test_Correctness_HealthyFiveRealOwnerlessChildrenCompleteByContinuation()",
+        "label": "continuation redemption gas",
+        "value": 735653,
+        "line": 311
+      },
+      {
+        "test": "test_Correctness_HealthyFiveRealOwnerlessChildrenCompleteByContinuation()",
+        "label": "continuation paired served",
+        "value": 1000000000000000000000,
+        "line": 312
+      },
+      {
+        "test": "test_Correctness_HealthyFiveRealOwnerlessChildrenCompleteByContinuation()",
+        "label": "continuation redemption gas",
+        "value": 687680,
+        "line": 313
+      },
+      {
+        "test": "test_Correctness_HealthyFiveRealOwnerlessChildrenCompleteByContinuation()",
+        "label": "continuation paired served",
+        "value": 1000000000000000000000,
+        "line": 314
+      },
+      {
+        "test": "test_Correctness_HealthyFiveRealOwnerlessChildrenCompleteByContinuation()",
+        "label": "continuation redemption gas",
+        "value": 583648,
+        "line": 315
+      },
+      {
+        "test": "test_Correctness_HealthyFiveRealOwnerlessChildrenCompleteByContinuation()",
+        "label": "continuation paired served",
+        "value": 1000000000000000000000,
+        "line": 316
+      },
+      {
+        "test": "test_Correctness_HealthyFiveRealOwnerlessChildrenCompleteByContinuation()",
+        "label": "engine redemption calls",
+        "value": 5,
+        "line": 317
+      },
+      {
+        "test": "test_Correctness_HealthyOneRealOwnerlessChild()",
+        "label": "real ownerless children",
+        "value": 1,
+        "line": 321
+      },
+      {
+        "test": "test_Correctness_HealthyOneRealOwnerlessChild()",
+        "label": "engine redemption gas",
+        "value": 1259819,
+        "line": 322
+      },
+      {
+        "test": "test_Correctness_HealthyOneRealOwnerlessChild()",
+        "label": "paired served first call",
+        "value": 1000000000000000000000,
+        "line": 323
+      },
+      {
+        "test": "test_Correctness_HealthyOneRealOwnerlessChild()",
+        "label": "CDT refunded first call",
+        "value": 0,
+        "line": 324
+      },
+      {
+        "test": "test_Correctness_HealthyOneRealOwnerlessChild()",
+        "label": "engine redemption calls",
+        "value": 1,
+        "line": 325
+      },
+      {
+        "test": "test_Correctness_HealthyTenRealOwnerlessChildrenCompleteByContinuation()",
+        "label": "real ownerless children",
+        "value": 10,
+        "line": 329
+      },
+      {
+        "test": "test_Correctness_HealthyTenRealOwnerlessChildrenCompleteByContinuation()",
+        "label": "engine redemption gas",
+        "value": 1662179,
+        "line": 330
+      },
+      {
+        "test": "test_Correctness_HealthyTenRealOwnerlessChildrenCompleteByContinuation()",
+        "label": "paired served first call",
+        "value": 1000000000000000000000,
+        "line": 331
+      },
+      {
+        "test": "test_Correctness_HealthyTenRealOwnerlessChildrenCompleteByContinuation()",
+        "label": "CDT refunded first call",
+        "value": 9000000000000000000000,
+        "line": 332
+      },
+      {
+        "test": "test_Correctness_HealthyTenRealOwnerlessChildrenCompleteByContinuation()",
+        "label": "continuation redemption gas",
+        "value": 753648,
+        "line": 333
+      },
+      {
+        "test": "test_Correctness_HealthyTenRealOwnerlessChildrenCompleteByContinuation()",
+        "label": "continuation paired served",
+        "value": 1000000000000000000000,
+        "line": 334
+      },
+      {
+        "test": "test_Correctness_HealthyTenRealOwnerlessChildrenCompleteByContinuation()",
+        "label": "continuation redemption gas",
+        "value": 753648,
+        "line": 335
+      },
+      {
+        "test": "test_Correctness_HealthyTenRealOwnerlessChildrenCompleteByContinuation()",
+        "label": "continuation paired served",
+        "value": 1000000000000000000000,
+        "line": 336
+      },
+      {
+        "test": "test_Correctness_HealthyTenRealOwnerlessChildrenCompleteByContinuation()",
+        "label": "continuation redemption gas",
+        "value": 753648,
+        "line": 337
+      },
+      {
+        "test": "test_Correctness_HealthyTenRealOwnerlessChildrenCompleteByContinuation()",
+        "label": "continuation paired served",
+        "value": 1000000000000000000000,
+        "line": 338
+      },
+      {
+        "test": "test_Correctness_HealthyTenRealOwnerlessChildrenCompleteByContinuation()",
+        "label": "continuation redemption gas",
+        "value": 753640,
+        "line": 339
+      },
+      {
+        "test": "test_Correctness_HealthyTenRealOwnerlessChildrenCompleteByContinuation()",
+        "label": "continuation paired served",
+        "value": 1000000000000000000000,
+        "line": 340
+      },
+      {
+        "test": "test_Correctness_HealthyTenRealOwnerlessChildrenCompleteByContinuation()",
+        "label": "continuation redemption gas",
+        "value": 737744,
+        "line": 341
+      },
+      {
+        "test": "test_Correctness_HealthyTenRealOwnerlessChildrenCompleteByContinuation()",
+        "label": "continuation paired served",
+        "value": 1000000000000000000000,
+        "line": 342
+      },
+      {
+        "test": "test_Correctness_HealthyTenRealOwnerlessChildrenCompleteByContinuation()",
+        "label": "continuation redemption gas",
+        "value": 697634,
+        "line": 343
+      },
+      {
+        "test": "test_Correctness_HealthyTenRealOwnerlessChildrenCompleteByContinuation()",
+        "label": "continuation paired served",
+        "value": 1000000000000000000000,
+        "line": 344
+      },
+      {
+        "test": "test_Correctness_HealthyTenRealOwnerlessChildrenCompleteByContinuation()",
+        "label": "continuation redemption gas",
+        "value": 697634,
+        "line": 345
+      },
+      {
+        "test": "test_Correctness_HealthyTenRealOwnerlessChildrenCompleteByContinuation()",
+        "label": "continuation paired served",
+        "value": 1000000000000000000000,
+        "line": 346
+      },
+      {
+        "test": "test_Correctness_HealthyTenRealOwnerlessChildrenCompleteByContinuation()",
+        "label": "continuation redemption gas",
+        "value": 697634,
+        "line": 347
+      },
+      {
+        "test": "test_Correctness_HealthyTenRealOwnerlessChildrenCompleteByContinuation()",
+        "label": "continuation paired served",
+        "value": 1000000000000000000000,
+        "line": 348
+      },
+      {
+        "test": "test_Correctness_HealthyTenRealOwnerlessChildrenCompleteByContinuation()",
+        "label": "continuation redemption gas",
+        "value": 593592,
+        "line": 349
+      },
+      {
+        "test": "test_Correctness_HealthyTenRealOwnerlessChildrenCompleteByContinuation()",
+        "label": "continuation paired served",
+        "value": 1000000000000000000000,
+        "line": 350
+      },
+      {
+        "test": "test_Correctness_HealthyTenRealOwnerlessChildrenCompleteByContinuation()",
+        "label": "engine redemption calls",
+        "value": 10,
+        "line": 351
+      },
+      {
+        "test": "test_Correctness_IdleLiquidityConservesWithoutVenueDrain()",
+        "label": "ten-child idle-liquidity gas",
+        "value": 872419,
+        "line": 355
+      },
+      {
+        "test": "test_Gas_GainBearingFiveFactRedemptionFitsExistingCeiling()",
+        "label": "gain-bearing five-fact redemption gas",
+        "value": 2346231,
+        "line": 359
+      },
+      {
+        "test": "test_Gas_GainBearingFiveFactRedemptionFitsExistingCeiling()",
+        "label": "raw observation lots",
+        "value": 5,
+        "line": 360
+      },
+      {
+        "test": "test_Gas_HealthyFiveRealOwnerlessChildren()",
+        "label": "real ownerless children",
+        "value": 5,
+        "line": 364
+      },
+      {
+        "test": "test_Gas_HealthyFiveRealOwnerlessChildren()",
+        "label": "engine redemption gas",
+        "value": 1642226,
+        "line": 365
+      },
+      {
+        "test": "test_Gas_HealthyFiveRealOwnerlessChildren()",
+        "label": "paired served first call",
+        "value": 1000000000000000000000,
+        "line": 366
+      },
+      {
+        "test": "test_Gas_HealthyFiveRealOwnerlessChildren()",
+        "label": "CDT refunded first call",
+        "value": 4000000000000000000000,
+        "line": 367
+      },
+      {
+        "test": "test_Gas_HealthyFiveRealOwnerlessChildren()",
+        "label": "continuation redemption gas",
+        "value": 743695,
+        "line": 368
+      },
+      {
+        "test": "test_Gas_HealthyFiveRealOwnerlessChildren()",
+        "label": "continuation paired served",
+        "value": 1000000000000000000000,
+        "line": 369
+      },
+      {
+        "test": "test_Gas_HealthyFiveRealOwnerlessChildren()",
+        "label": "continuation redemption gas",
+        "value": 735653,
+        "line": 370
+      },
+      {
+        "test": "test_Gas_HealthyFiveRealOwnerlessChildren()",
+        "label": "continuation paired served",
+        "value": 1000000000000000000000,
+        "line": 371
+      },
+      {
+        "test": "test_Gas_HealthyFiveRealOwnerlessChildren()",
+        "label": "continuation redemption gas",
+        "value": 687680,
+        "line": 372
+      },
+      {
+        "test": "test_Gas_HealthyFiveRealOwnerlessChildren()",
+        "label": "continuation paired served",
+        "value": 1000000000000000000000,
+        "line": 373
+      },
+      {
+        "test": "test_Gas_HealthyFiveRealOwnerlessChildren()",
+        "label": "continuation redemption gas",
+        "value": 583648,
+        "line": 374
+      },
+      {
+        "test": "test_Gas_HealthyFiveRealOwnerlessChildren()",
+        "label": "continuation paired served",
+        "value": 1000000000000000000000,
+        "line": 375
+      },
+      {
+        "test": "test_Gas_HealthyFiveRealOwnerlessChildren()",
+        "label": "engine redemption calls",
+        "value": 5,
+        "line": 376
+      },
+      {
+        "test": "test_Gas_HealthyOneRealOwnerlessChild()",
+        "label": "real ownerless children",
+        "value": 1,
+        "line": 380
+      },
+      {
+        "test": "test_Gas_HealthyOneRealOwnerlessChild()",
+        "label": "engine redemption gas",
+        "value": 1259819,
+        "line": 381
+      },
+      {
+        "test": "test_Gas_HealthyOneRealOwnerlessChild()",
+        "label": "paired served first call",
+        "value": 1000000000000000000000,
+        "line": 382
+      },
+      {
+        "test": "test_Gas_HealthyOneRealOwnerlessChild()",
+        "label": "CDT refunded first call",
+        "value": 0,
+        "line": 383
+      },
+      {
+        "test": "test_Gas_HealthyOneRealOwnerlessChild()",
+        "label": "engine redemption calls",
+        "value": 1,
+        "line": 384
+      },
+      {
+        "test": "test_Gas_HealthyTenRealOwnerlessChildren()",
+        "label": "real ownerless children",
+        "value": 10,
+        "line": 388
+      },
+      {
+        "test": "test_Gas_HealthyTenRealOwnerlessChildren()",
+        "label": "engine redemption gas",
+        "value": 1662179,
+        "line": 389
+      },
+      {
+        "test": "test_Gas_HealthyTenRealOwnerlessChildren()",
+        "label": "paired served first call",
+        "value": 1000000000000000000000,
+        "line": 390
+      },
+      {
+        "test": "test_Gas_HealthyTenRealOwnerlessChildren()",
+        "label": "CDT refunded first call",
+        "value": 9000000000000000000000,
+        "line": 391
+      },
+      {
+        "test": "test_Gas_HealthyTenRealOwnerlessChildren()",
+        "label": "continuation redemption gas",
+        "value": 753648,
+        "line": 392
+      },
+      {
+        "test": "test_Gas_HealthyTenRealOwnerlessChildren()",
+        "label": "continuation paired served",
+        "value": 1000000000000000000000,
+        "line": 393
+      },
+      {
+        "test": "test_Gas_HealthyTenRealOwnerlessChildren()",
+        "label": "continuation redemption gas",
+        "value": 753648,
+        "line": 394
+      },
+      {
+        "test": "test_Gas_HealthyTenRealOwnerlessChildren()",
+        "label": "continuation paired served",
+        "value": 1000000000000000000000,
+        "line": 395
+      },
+      {
+        "test": "test_Gas_HealthyTenRealOwnerlessChildren()",
+        "label": "continuation redemption gas",
+        "value": 753648,
+        "line": 396
+      },
+      {
+        "test": "test_Gas_HealthyTenRealOwnerlessChildren()",
+        "label": "continuation paired served",
+        "value": 1000000000000000000000,
+        "line": 397
+      },
+      {
+        "test": "test_Gas_HealthyTenRealOwnerlessChildren()",
+        "label": "continuation redemption gas",
+        "value": 753640,
+        "line": 398
+      },
+      {
+        "test": "test_Gas_HealthyTenRealOwnerlessChildren()",
+        "label": "continuation paired served",
+        "value": 1000000000000000000000,
+        "line": 399
+      },
+      {
+        "test": "test_Gas_HealthyTenRealOwnerlessChildren()",
+        "label": "continuation redemption gas",
+        "value": 737744,
+        "line": 400
+      },
+      {
+        "test": "test_Gas_HealthyTenRealOwnerlessChildren()",
+        "label": "continuation paired served",
+        "value": 1000000000000000000000,
+        "line": 401
+      },
+      {
+        "test": "test_Gas_HealthyTenRealOwnerlessChildren()",
+        "label": "continuation redemption gas",
+        "value": 697634,
+        "line": 402
+      },
+      {
+        "test": "test_Gas_HealthyTenRealOwnerlessChildren()",
+        "label": "continuation paired served",
+        "value": 1000000000000000000000,
+        "line": 403
+      },
+      {
+        "test": "test_Gas_HealthyTenRealOwnerlessChildren()",
+        "label": "continuation redemption gas",
+        "value": 697634,
+        "line": 404
+      },
+      {
+        "test": "test_Gas_HealthyTenRealOwnerlessChildren()",
+        "label": "continuation paired served",
+        "value": 1000000000000000000000,
+        "line": 405
+      },
+      {
+        "test": "test_Gas_HealthyTenRealOwnerlessChildren()",
+        "label": "continuation redemption gas",
+        "value": 697634,
+        "line": 406
+      },
+      {
+        "test": "test_Gas_HealthyTenRealOwnerlessChildren()",
+        "label": "continuation paired served",
+        "value": 1000000000000000000000,
+        "line": 407
+      },
+      {
+        "test": "test_Gas_HealthyTenRealOwnerlessChildren()",
+        "label": "continuation redemption gas",
+        "value": 593592,
+        "line": 408
+      },
+      {
+        "test": "test_Gas_HealthyTenRealOwnerlessChildren()",
+        "label": "continuation paired served",
+        "value": 1000000000000000000000,
+        "line": 409
+      },
+      {
+        "test": "test_Gas_HealthyTenRealOwnerlessChildren()",
+        "label": "engine redemption calls",
+        "value": 10,
+        "line": 410
+      },
+      {
+        "test": "test_Gas_MaximumMaturityCardinalityWithPhiExpiryFitsCheckpointFrame()",
+        "label": "maximum-cardinality plus phi-expiry checkpoint gas",
+        "value": 458142,
+        "line": 414
+      },
+      {
+        "test": "test_Gas_ScanFreeFirstMaturityCheckpointPersistentColdState()",
+        "label": "persistent cold first-maturity checkpoint gas",
+        "value": 458887,
+        "line": 418
+      },
+      {
+        "test": "test_Gas_TenChildrenIdleLiquidityServesWithoutVenueDrain()",
+        "label": "ten-child idle-liquidity gas",
+        "value": 872419,
+        "line": 422
+      },
+      {
+        "test": "test_Gas_TestOnlyRawVenueFastPathLowerBound()",
+        "label": "generic DeploymentVault withdraw gas",
+        "value": 204161,
+        "line": 426
+      },
+      {
+        "test": "test_Gas_TestOnlyRawVenueFastPathLowerBound()",
+        "label": "test-only raw venue-withdraw gas",
+        "value": 43087,
+        "line": 427
+      },
+      {
+        "test": "test_Gas_TestOnlyRawVenueFastPathLowerBound()",
+        "label": "test-only raw venue received",
+        "value": 1000000000000000000000,
+        "line": 428
+      },
+      {
+        "test": "test_Regression_SupportedNestedMaxWithdrawFitsMeasuredOuterViewBudget()",
+        "label": "supported nested maxWithdraw gas",
+        "value": 40950,
+        "line": 433
+      }
+    ]
+  },
+  "metric_comparison": [
+    {
+      "test": "test_ComposedSuccessfulFirstLossThenFailedViewStillCommits()",
+      "label": "successful-loss then failed-view gas",
+      "original": 690936,
+      "candidate": 690936,
+      "delta_candidate_minus_original": 0,
+      "original_log_line": 6,
+      "candidate_log_line": 272
+    },
+    {
+      "test": "test_Correctness_CorrelatedFailuresRemainVenueLocalAtServiceStipend()",
+      "label": "correlated-wave stipend",
+      "original": 1200000,
+      "candidate": 1200000,
+      "delta_candidate_minus_original": 0,
+      "original_log_line": 10,
+      "candidate_log_line": 276
+    },
+    {
+      "test": "test_Correctness_CorrelatedFailuresRemainVenueLocalAtServiceStipend()",
+      "label": "correlated-wave gas",
+      "original": 917019,
+      "candidate": 917019,
+      "delta_candidate_minus_original": 0,
+      "original_log_line": 11,
+      "candidate_log_line": 277
+    },
+    {
+      "test": "test_Correctness_CorrelatedFailuresRemainVenueLocalAtServiceStipend()",
+      "label": "correlated-wave calls",
+      "original": 2,
+      "candidate": 2,
+      "delta_candidate_minus_original": 0,
+      "original_log_line": 12,
+      "candidate_log_line": 278
+    },
+    {
+      "test": "test_Correctness_RealEmptyHeadsReachHealthyTailAtServiceStipend()",
+      "label": "cursor service stipend",
+      "original": 1200000,
+      "candidate": 1200000,
+      "delta_candidate_minus_original": 0,
+      "original_log_line": 16,
+      "candidate_log_line": 282
+    },
+    {
+      "test": "test_Correctness_RealEmptyHeadsReachHealthyTailAtServiceStipend()",
+      "label": "cursor calls",
+      "original": 2,
+      "candidate": 2,
+      "delta_candidate_minus_original": 0,
+      "original_log_line": 17,
+      "candidate_log_line": 283
+    },
+    {
+      "test": "test_Correctness_RealEmptyHeadsReachHealthyTailAtServiceStipend()",
+      "label": "cursor cumulative gas",
+      "original": 1045007,
+      "candidate": 1045007,
+      "delta_candidate_minus_original": 0,
+      "original_log_line": 18,
+      "candidate_log_line": 284
+    },
+    {
+      "test": "test_CorrelatedRealChildren_RevertMalformedAndZeroProgressAreVenueLocal()",
+      "label": "correlated-wave stipend",
+      "original": 1200000,
+      "candidate": 1200000,
+      "delta_candidate_minus_original": 0,
+      "original_log_line": 22,
+      "candidate_log_line": 288
+    },
+    {
+      "test": "test_CorrelatedRealChildren_RevertMalformedAndZeroProgressAreVenueLocal()",
+      "label": "correlated-wave gas",
+      "original": 917025,
+      "candidate": 917025,
+      "delta_candidate_minus_original": 0,
+      "original_log_line": 23,
+      "candidate_log_line": 289
+    },
+    {
+      "test": "test_CorrelatedRealChildren_RevertMalformedAndZeroProgressAreVenueLocal()",
+      "label": "correlated-wave calls",
+      "original": 2,
+      "candidate": 2,
+      "delta_candidate_minus_original": 0,
+      "original_log_line": 24,
+      "candidate_log_line": 290
+    },
+    {
+      "test": "test_GasTailCursor_RealEmptyHeadsEventuallyReachHealthyTail()",
+      "label": "cursor service stipend",
+      "original": 450000,
+      "candidate": 450000,
+      "delta_candidate_minus_original": 0,
+      "original_log_line": 29,
+      "candidate_log_line": 295
+    },
+    {
+      "test": "test_GasTailCursor_RealEmptyHeadsEventuallyReachHealthyTail()",
+      "label": "cursor calls",
+      "original": 10,
+      "candidate": 10,
+      "delta_candidate_minus_original": 0,
+      "original_log_line": 30,
+      "candidate_log_line": 296
+    },
+    {
+      "test": "test_GasTailCursor_RealEmptyHeadsEventuallyReachHealthyTail()",
+      "label": "cursor cumulative gas",
+      "original": 1002040,
+      "candidate": 1002040,
+      "delta_candidate_minus_original": 0,
+      "original_log_line": 31,
+      "candidate_log_line": 297
+    },
+    {
+      "test": "test_Correctness_HealthyFiveRealOwnerlessChildrenCompleteByContinuation()",
+      "label": "real ownerless children",
+      "original": 5,
+      "candidate": 5,
+      "delta_candidate_minus_original": 0,
+      "original_log_line": 39,
+      "candidate_log_line": 305
+    },
+    {
+      "test": "test_Correctness_HealthyFiveRealOwnerlessChildrenCompleteByContinuation()",
+      "label": "engine redemption gas",
+      "original": 1642178,
+      "candidate": 1642226,
+      "delta_candidate_minus_original": 48,
+      "original_log_line": 40,
+      "candidate_log_line": 306
+    },
+    {
+      "test": "test_Correctness_HealthyFiveRealOwnerlessChildrenCompleteByContinuation()",
+      "label": "paired served first call",
+      "original": 1000000000000000000000,
+      "candidate": 1000000000000000000000,
+      "delta_candidate_minus_original": 0,
+      "original_log_line": 41,
+      "candidate_log_line": 307
+    },
+    {
+      "test": "test_Correctness_HealthyFiveRealOwnerlessChildrenCompleteByContinuation()",
+      "label": "CDT refunded first call",
+      "original": 4000000000000000000000,
+      "candidate": 4000000000000000000000,
+      "delta_candidate_minus_original": 0,
+      "original_log_line": 42,
+      "candidate_log_line": 308
+    },
+    {
+      "test": "test_Correctness_HealthyFiveRealOwnerlessChildrenCompleteByContinuation()",
+      "label": "continuation redemption gas",
+      "original": 743647,
+      "candidate": 743695,
+      "delta_candidate_minus_original": 48,
+      "original_log_line": 43,
+      "candidate_log_line": 309
+    },
+    {
+      "test": "test_Correctness_HealthyFiveRealOwnerlessChildrenCompleteByContinuation()",
+      "label": "continuation paired served",
+      "original": 1000000000000000000000,
+      "candidate": 1000000000000000000000,
+      "delta_candidate_minus_original": 0,
+      "original_log_line": 44,
+      "candidate_log_line": 310
+    },
+    {
+      "test": "test_Correctness_HealthyFiveRealOwnerlessChildrenCompleteByContinuation()",
+      "label": "continuation redemption gas",
+      "original": 735605,
+      "candidate": 735653,
+      "delta_candidate_minus_original": 48,
+      "original_log_line": 45,
+      "candidate_log_line": 311
+    },
+    {
+      "test": "test_Correctness_HealthyFiveRealOwnerlessChildrenCompleteByContinuation()",
+      "label": "continuation paired served",
+      "original": 1000000000000000000000,
+      "candidate": 1000000000000000000000,
+      "delta_candidate_minus_original": 0,
+      "original_log_line": 46,
+      "candidate_log_line": 312
+    },
+    {
+      "test": "test_Correctness_HealthyFiveRealOwnerlessChildrenCompleteByContinuation()",
+      "label": "continuation redemption gas",
+      "original": 687632,
+      "candidate": 687680,
+      "delta_candidate_minus_original": 48,
+      "original_log_line": 47,
+      "candidate_log_line": 313
+    },
+    {
+      "test": "test_Correctness_HealthyFiveRealOwnerlessChildrenCompleteByContinuation()",
+      "label": "continuation paired served",
+      "original": 1000000000000000000000,
+      "candidate": 1000000000000000000000,
+      "delta_candidate_minus_original": 0,
+      "original_log_line": 48,
+      "candidate_log_line": 314
+    },
+    {
+      "test": "test_Correctness_HealthyFiveRealOwnerlessChildrenCompleteByContinuation()",
+      "label": "continuation redemption gas",
+      "original": 586058,
+      "candidate": 583648,
+      "delta_candidate_minus_original": -2410,
+      "original_log_line": 49,
+      "candidate_log_line": 315
+    },
+    {
+      "test": "test_Correctness_HealthyFiveRealOwnerlessChildrenCompleteByContinuation()",
+      "label": "continuation paired served",
+      "original": 1000000000000000000000,
+      "candidate": 1000000000000000000000,
+      "delta_candidate_minus_original": 0,
+      "original_log_line": 50,
+      "candidate_log_line": 316
+    },
+    {
+      "test": "test_Correctness_HealthyFiveRealOwnerlessChildrenCompleteByContinuation()",
+      "label": "engine redemption calls",
+      "original": 5,
+      "candidate": 5,
+      "delta_candidate_minus_original": 0,
+      "original_log_line": 51,
+      "candidate_log_line": 317
+    },
+    {
+      "test": "test_Correctness_HealthyOneRealOwnerlessChild()",
+      "label": "real ownerless children",
+      "original": 1,
+      "candidate": 1,
+      "delta_candidate_minus_original": 0,
+      "original_log_line": 55,
+      "candidate_log_line": 321
+    },
+    {
+      "test": "test_Correctness_HealthyOneRealOwnerlessChild()",
+      "label": "engine redemption gas",
+      "original": 1344544,
+      "candidate": 1259819,
+      "delta_candidate_minus_original": -84725,
+      "original_log_line": 56,
+      "candidate_log_line": 322
+    },
+    {
+      "test": "test_Correctness_HealthyOneRealOwnerlessChild()",
+      "label": "paired served first call",
+      "original": 1000000000000000000000,
+      "candidate": 1000000000000000000000,
+      "delta_candidate_minus_original": 0,
+      "original_log_line": 57,
+      "candidate_log_line": 323
+    },
+    {
+      "test": "test_Correctness_HealthyOneRealOwnerlessChild()",
+      "label": "CDT refunded first call",
+      "original": 0,
+      "candidate": 0,
+      "delta_candidate_minus_original": 0,
+      "original_log_line": 58,
+      "candidate_log_line": 324
+    },
+    {
+      "test": "test_Correctness_HealthyOneRealOwnerlessChild()",
+      "label": "engine redemption calls",
+      "original": 1,
+      "candidate": 1,
+      "delta_candidate_minus_original": 0,
+      "original_log_line": 59,
+      "candidate_log_line": 325
+    },
+    {
+      "test": "test_Correctness_HealthyTenRealOwnerlessChildrenCompleteByContinuation()",
+      "label": "real ownerless children",
+      "original": 10,
+      "candidate": 10,
+      "delta_candidate_minus_original": 0,
+      "original_log_line": 63,
+      "candidate_log_line": 329
+    },
+    {
+      "test": "test_Correctness_HealthyTenRealOwnerlessChildrenCompleteByContinuation()",
+      "label": "engine redemption gas",
+      "original": 1662131,
+      "candidate": 1662179,
+      "delta_candidate_minus_original": 48,
+      "original_log_line": 64,
+      "candidate_log_line": 330
+    },
+    {
+      "test": "test_Correctness_HealthyTenRealOwnerlessChildrenCompleteByContinuation()",
+      "label": "paired served first call",
+      "original": 1000000000000000000000,
+      "candidate": 1000000000000000000000,
+      "delta_candidate_minus_original": 0,
+      "original_log_line": 65,
+      "candidate_log_line": 331
+    },
+    {
+      "test": "test_Correctness_HealthyTenRealOwnerlessChildrenCompleteByContinuation()",
+      "label": "CDT refunded first call",
+      "original": 9000000000000000000000,
+      "candidate": 9000000000000000000000,
+      "delta_candidate_minus_original": 0,
+      "original_log_line": 66,
+      "candidate_log_line": 332
+    },
+    {
+      "test": "test_Correctness_HealthyTenRealOwnerlessChildrenCompleteByContinuation()",
+      "label": "continuation redemption gas",
+      "original": 753600,
+      "candidate": 753648,
+      "delta_candidate_minus_original": 48,
+      "original_log_line": 67,
+      "candidate_log_line": 333
+    },
+    {
+      "test": "test_Correctness_HealthyTenRealOwnerlessChildrenCompleteByContinuation()",
+      "label": "continuation paired served",
+      "original": 1000000000000000000000,
+      "candidate": 1000000000000000000000,
+      "delta_candidate_minus_original": 0,
+      "original_log_line": 68,
+      "candidate_log_line": 334
+    },
+    {
+      "test": "test_Correctness_HealthyTenRealOwnerlessChildrenCompleteByContinuation()",
+      "label": "continuation redemption gas",
+      "original": 753600,
+      "candidate": 753648,
+      "delta_candidate_minus_original": 48,
+      "original_log_line": 69,
+      "candidate_log_line": 335
+    },
+    {
+      "test": "test_Correctness_HealthyTenRealOwnerlessChildrenCompleteByContinuation()",
+      "label": "continuation paired served",
+      "original": 1000000000000000000000,
+      "candidate": 1000000000000000000000,
+      "delta_candidate_minus_original": 0,
+      "original_log_line": 70,
+      "candidate_log_line": 336
+    },
+    {
+      "test": "test_Correctness_HealthyTenRealOwnerlessChildrenCompleteByContinuation()",
+      "label": "continuation redemption gas",
+      "original": 753600,
+      "candidate": 753648,
+      "delta_candidate_minus_original": 48,
+      "original_log_line": 71,
+      "candidate_log_line": 337
+    },
+    {
+      "test": "test_Correctness_HealthyTenRealOwnerlessChildrenCompleteByContinuation()",
+      "label": "continuation paired served",
+      "original": 1000000000000000000000,
+      "candidate": 1000000000000000000000,
+      "delta_candidate_minus_original": 0,
+      "original_log_line": 72,
+      "candidate_log_line": 338
+    },
+    {
+      "test": "test_Correctness_HealthyTenRealOwnerlessChildrenCompleteByContinuation()",
+      "label": "continuation redemption gas",
+      "original": 753592,
+      "candidate": 753640,
+      "delta_candidate_minus_original": 48,
+      "original_log_line": 73,
+      "candidate_log_line": 339
+    },
+    {
+      "test": "test_Correctness_HealthyTenRealOwnerlessChildrenCompleteByContinuation()",
+      "label": "continuation paired served",
+      "original": 1000000000000000000000,
+      "candidate": 1000000000000000000000,
+      "delta_candidate_minus_original": 0,
+      "original_log_line": 74,
+      "candidate_log_line": 340
+    },
+    {
+      "test": "test_Correctness_HealthyTenRealOwnerlessChildrenCompleteByContinuation()",
+      "label": "continuation redemption gas",
+      "original": 737696,
+      "candidate": 737744,
+      "delta_candidate_minus_original": 48,
+      "original_log_line": 75,
+      "candidate_log_line": 341
+    },
+    {
+      "test": "test_Correctness_HealthyTenRealOwnerlessChildrenCompleteByContinuation()",
+      "label": "continuation paired served",
+      "original": 1000000000000000000000,
+      "candidate": 1000000000000000000000,
+      "delta_candidate_minus_original": 0,
+      "original_log_line": 76,
+      "candidate_log_line": 342
+    },
+    {
+      "test": "test_Correctness_HealthyTenRealOwnerlessChildrenCompleteByContinuation()",
+      "label": "continuation redemption gas",
+      "original": 697586,
+      "candidate": 697634,
+      "delta_candidate_minus_original": 48,
+      "original_log_line": 77,
+      "candidate_log_line": 343
+    },
+    {
+      "test": "test_Correctness_HealthyTenRealOwnerlessChildrenCompleteByContinuation()",
+      "label": "continuation paired served",
+      "original": 1000000000000000000000,
+      "candidate": 1000000000000000000000,
+      "delta_candidate_minus_original": 0,
+      "original_log_line": 78,
+      "candidate_log_line": 344
+    },
+    {
+      "test": "test_Correctness_HealthyTenRealOwnerlessChildrenCompleteByContinuation()",
+      "label": "continuation redemption gas",
+      "original": 697586,
+      "candidate": 697634,
+      "delta_candidate_minus_original": 48,
+      "original_log_line": 79,
+      "candidate_log_line": 345
+    },
+    {
+      "test": "test_Correctness_HealthyTenRealOwnerlessChildrenCompleteByContinuation()",
+      "label": "continuation paired served",
+      "original": 1000000000000000000000,
+      "candidate": 1000000000000000000000,
+      "delta_candidate_minus_original": 0,
+      "original_log_line": 80,
+      "candidate_log_line": 346
+    },
+    {
+      "test": "test_Correctness_HealthyTenRealOwnerlessChildrenCompleteByContinuation()",
+      "label": "continuation redemption gas",
+      "original": 697586,
+      "candidate": 697634,
+      "delta_candidate_minus_original": 48,
+      "original_log_line": 81,
+      "candidate_log_line": 347
+    },
+    {
+      "test": "test_Correctness_HealthyTenRealOwnerlessChildrenCompleteByContinuation()",
+      "label": "continuation paired served",
+      "original": 1000000000000000000000,
+      "candidate": 1000000000000000000000,
+      "delta_candidate_minus_original": 0,
+      "original_log_line": 82,
+      "candidate_log_line": 348
+    },
+    {
+      "test": "test_Correctness_HealthyTenRealOwnerlessChildrenCompleteByContinuation()",
+      "label": "continuation redemption gas",
+      "original": 596002,
+      "candidate": 593592,
+      "delta_candidate_minus_original": -2410,
+      "original_log_line": 83,
+      "candidate_log_line": 349
+    },
+    {
+      "test": "test_Correctness_HealthyTenRealOwnerlessChildrenCompleteByContinuation()",
+      "label": "continuation paired served",
+      "original": 1000000000000000000000,
+      "candidate": 1000000000000000000000,
+      "delta_candidate_minus_original": 0,
+      "original_log_line": 84,
+      "candidate_log_line": 350
+    },
+    {
+      "test": "test_Correctness_HealthyTenRealOwnerlessChildrenCompleteByContinuation()",
+      "label": "engine redemption calls",
+      "original": 10,
+      "candidate": 10,
+      "delta_candidate_minus_original": 0,
+      "original_log_line": 85,
+      "candidate_log_line": 351
+    },
+    {
+      "test": "test_Correctness_IdleLiquidityConservesWithoutVenueDrain()",
+      "label": "ten-child idle-liquidity gas",
+      "original": 957144,
+      "candidate": 872419,
+      "delta_candidate_minus_original": -84725,
+      "original_log_line": 89,
+      "candidate_log_line": 355
+    },
+    {
+      "test": "test_Gas_GainBearingFiveFactRedemptionFitsExistingCeiling()",
+      "label": "gain-bearing five-fact redemption gas",
+      "original": 2346231,
+      "candidate": 2346231,
+      "delta_candidate_minus_original": 0,
+      "original_log_line": 93,
+      "candidate_log_line": 359
+    },
+    {
+      "test": "test_Gas_GainBearingFiveFactRedemptionFitsExistingCeiling()",
+      "label": "raw observation lots",
+      "original": 5,
+      "candidate": 5,
+      "delta_candidate_minus_original": 0,
+      "original_log_line": 94,
+      "candidate_log_line": 360
+    },
+    {
+      "test": "test_Gas_HealthyFiveRealOwnerlessChildren()",
+      "label": "real ownerless children",
+      "original": 5,
+      "candidate": 5,
+      "delta_candidate_minus_original": 0,
+      "original_log_line": 98,
+      "candidate_log_line": 364
+    },
+    {
+      "test": "test_Gas_HealthyFiveRealOwnerlessChildren()",
+      "label": "engine redemption gas",
+      "original": 1642178,
+      "candidate": 1642226,
+      "delta_candidate_minus_original": 48,
+      "original_log_line": 99,
+      "candidate_log_line": 365
+    },
+    {
+      "test": "test_Gas_HealthyFiveRealOwnerlessChildren()",
+      "label": "paired served first call",
+      "original": 1000000000000000000000,
+      "candidate": 1000000000000000000000,
+      "delta_candidate_minus_original": 0,
+      "original_log_line": 100,
+      "candidate_log_line": 366
+    },
+    {
+      "test": "test_Gas_HealthyFiveRealOwnerlessChildren()",
+      "label": "CDT refunded first call",
+      "original": 4000000000000000000000,
+      "candidate": 4000000000000000000000,
+      "delta_candidate_minus_original": 0,
+      "original_log_line": 101,
+      "candidate_log_line": 367
+    },
+    {
+      "test": "test_Gas_HealthyFiveRealOwnerlessChildren()",
+      "label": "continuation redemption gas",
+      "original": 743647,
+      "candidate": 743695,
+      "delta_candidate_minus_original": 48,
+      "original_log_line": 102,
+      "candidate_log_line": 368
+    },
+    {
+      "test": "test_Gas_HealthyFiveRealOwnerlessChildren()",
+      "label": "continuation paired served",
+      "original": 1000000000000000000000,
+      "candidate": 1000000000000000000000,
+      "delta_candidate_minus_original": 0,
+      "original_log_line": 103,
+      "candidate_log_line": 369
+    },
+    {
+      "test": "test_Gas_HealthyFiveRealOwnerlessChildren()",
+      "label": "continuation redemption gas",
+      "original": 735605,
+      "candidate": 735653,
+      "delta_candidate_minus_original": 48,
+      "original_log_line": 104,
+      "candidate_log_line": 370
+    },
+    {
+      "test": "test_Gas_HealthyFiveRealOwnerlessChildren()",
+      "label": "continuation paired served",
+      "original": 1000000000000000000000,
+      "candidate": 1000000000000000000000,
+      "delta_candidate_minus_original": 0,
+      "original_log_line": 105,
+      "candidate_log_line": 371
+    },
+    {
+      "test": "test_Gas_HealthyFiveRealOwnerlessChildren()",
+      "label": "continuation redemption gas",
+      "original": 687632,
+      "candidate": 687680,
+      "delta_candidate_minus_original": 48,
+      "original_log_line": 106,
+      "candidate_log_line": 372
+    },
+    {
+      "test": "test_Gas_HealthyFiveRealOwnerlessChildren()",
+      "label": "continuation paired served",
+      "original": 1000000000000000000000,
+      "candidate": 1000000000000000000000,
+      "delta_candidate_minus_original": 0,
+      "original_log_line": 107,
+      "candidate_log_line": 373
+    },
+    {
+      "test": "test_Gas_HealthyFiveRealOwnerlessChildren()",
+      "label": "continuation redemption gas",
+      "original": 586058,
+      "candidate": 583648,
+      "delta_candidate_minus_original": -2410,
+      "original_log_line": 108,
+      "candidate_log_line": 374
+    },
+    {
+      "test": "test_Gas_HealthyFiveRealOwnerlessChildren()",
+      "label": "continuation paired served",
+      "original": 1000000000000000000000,
+      "candidate": 1000000000000000000000,
+      "delta_candidate_minus_original": 0,
+      "original_log_line": 109,
+      "candidate_log_line": 375
+    },
+    {
+      "test": "test_Gas_HealthyFiveRealOwnerlessChildren()",
+      "label": "engine redemption calls",
+      "original": 5,
+      "candidate": 5,
+      "delta_candidate_minus_original": 0,
+      "original_log_line": 110,
+      "candidate_log_line": 376
+    },
+    {
+      "test": "test_Gas_HealthyOneRealOwnerlessChild()",
+      "label": "real ownerless children",
+      "original": 1,
+      "candidate": 1,
+      "delta_candidate_minus_original": 0,
+      "original_log_line": 114,
+      "candidate_log_line": 380
+    },
+    {
+      "test": "test_Gas_HealthyOneRealOwnerlessChild()",
+      "label": "engine redemption gas",
+      "original": 1344544,
+      "candidate": 1259819,
+      "delta_candidate_minus_original": -84725,
+      "original_log_line": 115,
+      "candidate_log_line": 381
+    },
+    {
+      "test": "test_Gas_HealthyOneRealOwnerlessChild()",
+      "label": "paired served first call",
+      "original": 1000000000000000000000,
+      "candidate": 1000000000000000000000,
+      "delta_candidate_minus_original": 0,
+      "original_log_line": 116,
+      "candidate_log_line": 382
+    },
+    {
+      "test": "test_Gas_HealthyOneRealOwnerlessChild()",
+      "label": "CDT refunded first call",
+      "original": 0,
+      "candidate": 0,
+      "delta_candidate_minus_original": 0,
+      "original_log_line": 117,
+      "candidate_log_line": 383
+    },
+    {
+      "test": "test_Gas_HealthyOneRealOwnerlessChild()",
+      "label": "engine redemption calls",
+      "original": 1,
+      "candidate": 1,
+      "delta_candidate_minus_original": 0,
+      "original_log_line": 118,
+      "candidate_log_line": 384
+    },
+    {
+      "test": "test_Gas_HealthyTenRealOwnerlessChildren()",
+      "label": "real ownerless children",
+      "original": 10,
+      "candidate": 10,
+      "delta_candidate_minus_original": 0,
+      "original_log_line": 122,
+      "candidate_log_line": 388
+    },
+    {
+      "test": "test_Gas_HealthyTenRealOwnerlessChildren()",
+      "label": "engine redemption gas",
+      "original": 1662131,
+      "candidate": 1662179,
+      "delta_candidate_minus_original": 48,
+      "original_log_line": 123,
+      "candidate_log_line": 389
+    },
+    {
+      "test": "test_Gas_HealthyTenRealOwnerlessChildren()",
+      "label": "paired served first call",
+      "original": 1000000000000000000000,
+      "candidate": 1000000000000000000000,
+      "delta_candidate_minus_original": 0,
+      "original_log_line": 124,
+      "candidate_log_line": 390
+    },
+    {
+      "test": "test_Gas_HealthyTenRealOwnerlessChildren()",
+      "label": "CDT refunded first call",
+      "original": 9000000000000000000000,
+      "candidate": 9000000000000000000000,
+      "delta_candidate_minus_original": 0,
+      "original_log_line": 125,
+      "candidate_log_line": 391
+    },
+    {
+      "test": "test_Gas_HealthyTenRealOwnerlessChildren()",
+      "label": "continuation redemption gas",
+      "original": 753600,
+      "candidate": 753648,
+      "delta_candidate_minus_original": 48,
+      "original_log_line": 126,
+      "candidate_log_line": 392
+    },
+    {
+      "test": "test_Gas_HealthyTenRealOwnerlessChildren()",
+      "label": "continuation paired served",
+      "original": 1000000000000000000000,
+      "candidate": 1000000000000000000000,
+      "delta_candidate_minus_original": 0,
+      "original_log_line": 127,
+      "candidate_log_line": 393
+    },
+    {
+      "test": "test_Gas_HealthyTenRealOwnerlessChildren()",
+      "label": "continuation redemption gas",
+      "original": 753600,
+      "candidate": 753648,
+      "delta_candidate_minus_original": 48,
+      "original_log_line": 128,
+      "candidate_log_line": 394
+    },
+    {
+      "test": "test_Gas_HealthyTenRealOwnerlessChildren()",
+      "label": "continuation paired served",
+      "original": 1000000000000000000000,
+      "candidate": 1000000000000000000000,
+      "delta_candidate_minus_original": 0,
+      "original_log_line": 129,
+      "candidate_log_line": 395
+    },
+    {
+      "test": "test_Gas_HealthyTenRealOwnerlessChildren()",
+      "label": "continuation redemption gas",
+      "original": 753600,
+      "candidate": 753648,
+      "delta_candidate_minus_original": 48,
+      "original_log_line": 130,
+      "candidate_log_line": 396
+    },
+    {
+      "test": "test_Gas_HealthyTenRealOwnerlessChildren()",
+      "label": "continuation paired served",
+      "original": 1000000000000000000000,
+      "candidate": 1000000000000000000000,
+      "delta_candidate_minus_original": 0,
+      "original_log_line": 131,
+      "candidate_log_line": 397
+    },
+    {
+      "test": "test_Gas_HealthyTenRealOwnerlessChildren()",
+      "label": "continuation redemption gas",
+      "original": 753592,
+      "candidate": 753640,
+      "delta_candidate_minus_original": 48,
+      "original_log_line": 132,
+      "candidate_log_line": 398
+    },
+    {
+      "test": "test_Gas_HealthyTenRealOwnerlessChildren()",
+      "label": "continuation paired served",
+      "original": 1000000000000000000000,
+      "candidate": 1000000000000000000000,
+      "delta_candidate_minus_original": 0,
+      "original_log_line": 133,
+      "candidate_log_line": 399
+    },
+    {
+      "test": "test_Gas_HealthyTenRealOwnerlessChildren()",
+      "label": "continuation redemption gas",
+      "original": 737696,
+      "candidate": 737744,
+      "delta_candidate_minus_original": 48,
+      "original_log_line": 134,
+      "candidate_log_line": 400
+    },
+    {
+      "test": "test_Gas_HealthyTenRealOwnerlessChildren()",
+      "label": "continuation paired served",
+      "original": 1000000000000000000000,
+      "candidate": 1000000000000000000000,
+      "delta_candidate_minus_original": 0,
+      "original_log_line": 135,
+      "candidate_log_line": 401
+    },
+    {
+      "test": "test_Gas_HealthyTenRealOwnerlessChildren()",
+      "label": "continuation redemption gas",
+      "original": 697586,
+      "candidate": 697634,
+      "delta_candidate_minus_original": 48,
+      "original_log_line": 136,
+      "candidate_log_line": 402
+    },
+    {
+      "test": "test_Gas_HealthyTenRealOwnerlessChildren()",
+      "label": "continuation paired served",
+      "original": 1000000000000000000000,
+      "candidate": 1000000000000000000000,
+      "delta_candidate_minus_original": 0,
+      "original_log_line": 137,
+      "candidate_log_line": 403
+    },
+    {
+      "test": "test_Gas_HealthyTenRealOwnerlessChildren()",
+      "label": "continuation redemption gas",
+      "original": 697586,
+      "candidate": 697634,
+      "delta_candidate_minus_original": 48,
+      "original_log_line": 138,
+      "candidate_log_line": 404
+    },
+    {
+      "test": "test_Gas_HealthyTenRealOwnerlessChildren()",
+      "label": "continuation paired served",
+      "original": 1000000000000000000000,
+      "candidate": 1000000000000000000000,
+      "delta_candidate_minus_original": 0,
+      "original_log_line": 139,
+      "candidate_log_line": 405
+    },
+    {
+      "test": "test_Gas_HealthyTenRealOwnerlessChildren()",
+      "label": "continuation redemption gas",
+      "original": 697586,
+      "candidate": 697634,
+      "delta_candidate_minus_original": 48,
+      "original_log_line": 140,
+      "candidate_log_line": 406
+    },
+    {
+      "test": "test_Gas_HealthyTenRealOwnerlessChildren()",
+      "label": "continuation paired served",
+      "original": 1000000000000000000000,
+      "candidate": 1000000000000000000000,
+      "delta_candidate_minus_original": 0,
+      "original_log_line": 141,
+      "candidate_log_line": 407
+    },
+    {
+      "test": "test_Gas_HealthyTenRealOwnerlessChildren()",
+      "label": "continuation redemption gas",
+      "original": 596002,
+      "candidate": 593592,
+      "delta_candidate_minus_original": -2410,
+      "original_log_line": 142,
+      "candidate_log_line": 408
+    },
+    {
+      "test": "test_Gas_HealthyTenRealOwnerlessChildren()",
+      "label": "continuation paired served",
+      "original": 1000000000000000000000,
+      "candidate": 1000000000000000000000,
+      "delta_candidate_minus_original": 0,
+      "original_log_line": 143,
+      "candidate_log_line": 409
+    },
+    {
+      "test": "test_Gas_HealthyTenRealOwnerlessChildren()",
+      "label": "engine redemption calls",
+      "original": 10,
+      "candidate": 10,
+      "delta_candidate_minus_original": 0,
+      "original_log_line": 144,
+      "candidate_log_line": 410
+    },
+    {
+      "test": "test_Gas_MaximumMaturityCardinalityWithPhiExpiryFitsCheckpointFrame()",
+      "label": "maximum-cardinality plus phi-expiry checkpoint gas",
+      "original": 458142,
+      "candidate": 458142,
+      "delta_candidate_minus_original": 0,
+      "original_log_line": 148,
+      "candidate_log_line": 414
+    },
+    {
+      "test": "test_Gas_ScanFreeFirstMaturityCheckpointPersistentColdState()",
+      "label": "persistent cold first-maturity checkpoint gas",
+      "original": 458887,
+      "candidate": 458887,
+      "delta_candidate_minus_original": 0,
+      "original_log_line": 152,
+      "candidate_log_line": 418
+    },
+    {
+      "test": "test_Gas_TenChildrenIdleLiquidityServesWithoutVenueDrain()",
+      "label": "ten-child idle-liquidity gas",
+      "original": 957144,
+      "candidate": 872419,
+      "delta_candidate_minus_original": -84725,
+      "original_log_line": 156,
+      "candidate_log_line": 422
+    },
+    {
+      "test": "test_Gas_TestOnlyRawVenueFastPathLowerBound()",
+      "label": "generic DeploymentVault withdraw gas",
+      "original": 204161,
+      "candidate": 204161,
+      "delta_candidate_minus_original": 0,
+      "original_log_line": 160,
+      "candidate_log_line": 426
+    },
+    {
+      "test": "test_Gas_TestOnlyRawVenueFastPathLowerBound()",
+      "label": "test-only raw venue-withdraw gas",
+      "original": 43087,
+      "candidate": 43087,
+      "delta_candidate_minus_original": 0,
+      "original_log_line": 161,
+      "candidate_log_line": 427
+    },
+    {
+      "test": "test_Gas_TestOnlyRawVenueFastPathLowerBound()",
+      "label": "test-only raw venue received",
+      "original": 1000000000000000000000,
+      "candidate": 1000000000000000000000,
+      "delta_candidate_minus_original": 0,
+      "original_log_line": 162,
+      "candidate_log_line": 428
+    },
+    {
+      "test": "test_Regression_SupportedNestedMaxWithdrawFitsMeasuredOuterViewBudget()",
+      "label": "supported nested maxWithdraw gas",
+      "original": 40950,
+      "candidate": 40950,
+      "delta_candidate_minus_original": 0,
+      "original_log_line": 167,
+      "candidate_log_line": 433
+    }
+  ],
+  "same_25_test_statuses": true,
+  "limits": "Harness gasleft measurements are gross execution observations, not charged transaction receipt gas or lender fee savings. Six failures remain failures. No exporter/Anvil/transaction conclusion from this run. No worker binaries/compiler/runtime execution."
+}

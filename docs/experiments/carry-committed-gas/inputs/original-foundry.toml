@@ -1,0 +1,44 @@
+[profile.default]
+src = "src-empty"
+out = "out"
+libs = ["lib"]
+test = "test"
+solc_version = "0.8.28"
+optimizer = true
+optimizer_runs = 200
+via_ir = true
+# Compile each test file as its own unit. The 284-source monolithic unit
+# tips a borderline function over the via-IR stack limit ("Variable ... 1
+# too deep", no source location) — piecewise units compile clean.
+dynamic_test_linking = true
+# Lifted to accommodate the 10k-iteration LiqQueue stress port
+# (`test_StressUltra_10000Iters_1MBids_TightAlt`). The Solidity-port-only
+# regime executes ~2.9e9 cumulative gas across the (submitBid → liquidate)
+# loop. Per-call `liquidate` gas is still bounded by the in-test
+# assertion (≤ 600k) which is the actual O(1) proof; this cap only
+# accommodates the cumulative wall budget. All other tests are well
+# within the prior default and unaffected.
+block_gas_limit = 9999999999999
+
+# Invariant testing defaults — tuned for the Quint-mirrored handler suite.
+fs_permissions = [{ access = "read-write", path = "./exports" }]
+
+[invariant]
+runs = 256
+depth = 50
+fail_on_revert = false
+call_override = false
+dictionary_weight = 80
+include_storage = true
+include_push_bytes = true
+
+[fuzz]
+runs = 256
+
+[fmt]
+line_length = 120
+tab_width = 4
+bracket_spacing = false
+int_types = "long"
+quote_style = "double"
+number_underscore = "thousands"

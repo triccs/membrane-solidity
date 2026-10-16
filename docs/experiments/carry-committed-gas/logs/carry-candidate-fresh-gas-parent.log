@@ -1,0 +1,462 @@
+Compiling 116 files with Solc 0.8.28
+Solc 0.8.28 finished in 82.44s
+Compiler run successful with warnings:
+Warning (5740): Unreachable code.
+   --> contracts/lib/AccessControl.sol:268:9:
+    |
+268 |         emit ConfigChangeExecuted(fieldId, r.newValue);
+    |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+Warning (5740): Unreachable code.
+   --> /Users/EBmic/membrane-solidity/lib/openzeppelin-contracts-upgradeable/contracts/token/ERC20/extensions/ERC4626Upgradeable.sol:244:9:
+    |
+244 |         if (assets > maxAssets) {
+    |         ^ (Relevant source part starts here and spans across multiple lines).
+
+Warning (5740): Unreachable code.
+   --> /Users/EBmic/membrane-solidity/lib/openzeppelin-contracts-upgradeable/contracts/token/ERC20/extensions/ERC4626Upgradeable.sol:248:9:
+    |
+248 |         uint256 shares = previewWithdraw(assets);
+    |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+Warning (5740): Unreachable code.
+   --> /Users/EBmic/membrane-solidity/lib/openzeppelin-contracts-upgradeable/contracts/token/ERC20/extensions/ERC4626Upgradeable.sol:249:9:
+    |
+249 |         _withdraw(_msgSender(), receiver, owner, assets, shares);
+    |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+Warning (5740): Unreachable code.
+   --> /Users/EBmic/membrane-solidity/lib/openzeppelin-contracts-upgradeable/contracts/token/ERC20/extensions/ERC4626Upgradeable.sol:251:9:
+    |
+251 |         return shares;
+    |         ^^^^^^^^^^^^^
+
+Warning (5740): Unreachable code.
+   --> /Users/EBmic/membrane-solidity/lib/openzeppelin-contracts-upgradeable/contracts/token/ERC20/extensions/ERC4626Upgradeable.sol:257:9:
+    |
+257 |         if (shares > maxShares) {
+    |         ^ (Relevant source part starts here and spans across multiple lines).
+
+Warning (5740): Unreachable code.
+   --> /Users/EBmic/membrane-solidity/lib/openzeppelin-contracts-upgradeable/contracts/token/ERC20/extensions/ERC4626Upgradeable.sol:261:9:
+    |
+261 |         uint256 assets = previewRedeem(shares);
+    |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+Warning (5740): Unreachable code.
+   --> /Users/EBmic/membrane-solidity/lib/openzeppelin-contracts-upgradeable/contracts/token/ERC20/extensions/ERC4626Upgradeable.sol:262:9:
+    |
+262 |         _withdraw(_msgSender(), receiver, owner, assets, shares);
+    |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+Warning (5740): Unreachable code.
+   --> /Users/EBmic/membrane-solidity/lib/openzeppelin-contracts-upgradeable/contracts/token/ERC20/extensions/ERC4626Upgradeable.sol:264:9:
+    |
+264 |         return assets;
+    |         ^^^^^^^^^^^^^
+
+Warning (5740): Unreachable code.
+  --> /Users/EBmic/membrane-solidity/lib/openzeppelin-contracts/contracts/utils/ReentrancyGuardTransient.sol:39:9:
+   |
+39 |         _nonReentrantAfter();
+   |         ^^^^^^^^^^^^^^^^^^^^
+
+Warning (5740): Unreachable code.
+   --> contracts/vaults/DeploymentVaultBase.sol:215:9:
+    |
+215 |         uint256 post = _rate();
+    |         ^^^^^^^^^^^^^^^^^^^^^^
+
+Warning (5740): Unreachable code.
+   --> contracts/vaults/DeploymentVaultBase.sol:216:9:
+    |
+216 |         if (post + 2 < pre) revert InvariantViolation_RateRegressed(pre, post);
+    |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+Warning (5740): Unreachable code.
+   --> contracts/vaults/DeploymentVaultBase.sol:217:9:
+    |
+217 |         _checkInvariants();
+    |         ^^^^^^^^^^^^^^^^^^
+
+Warning (5740): Unreachable code.
+   --> contracts/vaults/DeploymentVaultBase.sol:419:9:
+    |
+419 |         if (assets > maxA) revert ERC4626ExceededMaxWithdraw(owner_, assets, maxA);
+    |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+Warning (5740): Unreachable code.
+   --> contracts/vaults/DeploymentVaultBase.sol:420:9:
+    |
+420 |         shares = previewWithdraw(assets);
+    |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+Warning (5740): Unreachable code.
+   --> contracts/vaults/DeploymentVaultBase.sol:421:9:
+    |
+421 |         _burn(owner_, shares);
+    |         ^^^^^^^^^^^^^^^^^^^^^
+
+Warning (5740): Unreachable code.
+   --> contracts/vaults/DeploymentVaultBase.sol:422:9:
+    |
+422 |         _reducePrincipal(owner_, assets); // CS-1: withdrawing consumes cost basis
+    |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+Warning (5740): Unreachable code.
+   --> contracts/vaults/DeploymentVaultBase.sol:423:9:
+    |
+423 |         _payout(receiver, assets);
+    |         ^^^^^^^^^^^^^^^^^^^^^^^^^
+
+Warning (5740): Unreachable code.
+   --> contracts/vaults/DeploymentVaultBase.sol:424:9:
+    |
+424 |         _refillBuffer();
+    |         ^^^^^^^^^^^^^^^
+
+Warning (5740): Unreachable code.
+   --> contracts/vaults/DeploymentVaultBase.sol:425:9:
+    |
+425 |         emit WithdrawnForUser(owner_, assets, shares);
+    |         ^ (Relevant source part starts here and spans across multiple lines).
+
+Warning (5740): Unreachable code.
+   --> contracts/vaults/DeploymentVaultBase.sol:440:9:
+    |
+440 |         if (shares > maxS) revert ERC4626ExceededMaxRedeem(owner_, shares, maxS);
+    |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+Warning (5740): Unreachable code.
+   --> contracts/vaults/DeploymentVaultBase.sol:441:9:
+    |
+441 |         assets = previewRedeem(shares);
+    |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+Warning (5740): Unreachable code.
+   --> contracts/vaults/DeploymentVaultBase.sol:442:9:
+    |
+442 |         _burn(owner_, shares);
+    |         ^^^^^^^^^^^^^^^^^^^^^
+
+Warning (5740): Unreachable code.
+   --> contracts/vaults/DeploymentVaultBase.sol:443:9:
+    |
+443 |         _reducePrincipal(owner_, assets); // CS-1: redeeming consumes cost basis
+    |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+Warning (5740): Unreachable code.
+   --> contracts/vaults/DeploymentVaultBase.sol:444:9:
+    |
+444 |         _payout(receiver, assets);
+    |         ^^^^^^^^^^^^^^^^^^^^^^^^^
+
+Warning (5740): Unreachable code.
+   --> contracts/vaults/DeploymentVaultBase.sol:445:9:
+    |
+445 |         _refillBuffer();
+    |         ^^^^^^^^^^^^^^^
+
+Warning (5740): Unreachable code.
+   --> contracts/vaults/DeploymentVaultBase.sol:446:9:
+    |
+446 |         emit WithdrawnForUser(owner_, assets, shares);
+    |         ^ (Relevant source part starts here and spans across multiple lines).
+
+Warning (5740): Unreachable code.
+   --> contracts/vaults/DeploymentVaultBase.sol:460:9:
+    |
+460 |         uint256 claim = convertToAssets(bal);
+    |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+Warning (5740): Unreachable code.
+   --> contracts/vaults/DeploymentVaultBase.sol:461:9:
+    |
+461 |         if (claim <= maxA) return bal;
+    |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+Warning (5740): Unreachable code.
+   --> contracts/vaults/DeploymentVaultBase.sol:462:9:
+    |
+462 |         return convertToShares(maxA);
+    |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+Warning (5667): Unused function parameter. Remove or comment out the variable name to silence this warning.
+   --> contracts/vaults/CuratorIncentiveFacet.sol:354:29:
+    |
+354 |     function measuredSupply(address venue, uint256 amount, address asset_, uint256 managedBasis)
+    |                             ^^^^^^^^^^^^^
+
+Warning (5667): Unused function parameter. Remove or comment out the variable name to silence this warning.
+   --> contracts/vaults/CuratorIncentiveFacet.sol:354:44:
+    |
+354 |     function measuredSupply(address venue, uint256 amount, address asset_, uint256 managedBasis)
+    |                                            ^^^^^^^^^^^^^^
+
+Warning (5667): Unused function parameter. Remove or comment out the variable name to silence this warning.
+   --> contracts/vaults/CuratorIncentiveFacet.sol:354:60:
+    |
+354 |     function measuredSupply(address venue, uint256 amount, address asset_, uint256 managedBasis)
+    |                                                            ^^^^^^^^^^^^^^
+
+Warning (5667): Unused function parameter. Remove or comment out the variable name to silence this warning.
+   --> contracts/vaults/CuratorIncentiveFacet.sol:354:76:
+    |
+354 |     function measuredSupply(address venue, uint256 amount, address asset_, uint256 managedBasis)
+    |                                                                            ^^^^^^^^^^^^^^^^^^^^
+
+Warning (5667): Unused function parameter. Remove or comment out the variable name to silence this warning.
+    --> contracts/vaults/CuratorVault.sol:1100:32:
+     |
+1100 |     function declareCuratorFee(uint256 feeWad) external onlyCurator {
+     |                                ^^^^^^^^^^^^^^
+
+Warning (5667): Unused function parameter. Remove or comment out the variable name to silence this warning.
+    --> contracts/vaults/CuratorVault.sol:1146:34:
+     |
+1146 |     function setCuratorAffiliate(address affiliate, uint256 shareWad) external onlyCurator {
+     |                                  ^^^^^^^^^^^^^^^^^
+
+Warning (5667): Unused function parameter. Remove or comment out the variable name to silence this warning.
+    --> contracts/vaults/CuratorVault.sol:1146:53:
+     |
+1146 |     function setCuratorAffiliate(address affiliate, uint256 shareWad) external onlyCurator {
+     |                                                     ^^^^^^^^^^^^^^^^
+
+Warning (5667): Unused function parameter. Remove or comment out the variable name to silence this warning.
+    --> contracts/vaults/CuratorVault.sol:1236:30:
+     |
+1236 |     function serveRedemption(uint256 usdcRequested, uint256 cdtIn, address settlementReceiver)
+     |                              ^^^^^^^^^^^^^^^^^^^^^
+
+Warning (5667): Unused function parameter. Remove or comment out the variable name to silence this warning.
+    --> contracts/vaults/CuratorVault.sol:1236:53:
+     |
+1236 |     function serveRedemption(uint256 usdcRequested, uint256 cdtIn, address settlementReceiver)
+     |                                                     ^^^^^^^^^^^^^
+
+Warning (5667): Unused function parameter. Remove or comment out the variable name to silence this warning.
+    --> contracts/vaults/CuratorVault.sol:1236:68:
+     |
+1236 |     function serveRedemption(uint256 usdcRequested, uint256 cdtIn, address settlementReceiver)
+     |                                                                    ^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+Warning (5667): Unused function parameter. Remove or comment out the variable name to silence this warning.
+    --> contracts/vaults/CuratorVault.sol:1315:9:
+     |
+1315 |         address user,
+     |         ^^^^^^^^^^^^
+
+Warning (5667): Unused function parameter. Remove or comment out the variable name to silence this warning.
+    --> contracts/vaults/CuratorVault.sol:1316:9:
+     |
+1316 |         uint256 pairedAssets,
+     |         ^^^^^^^^^^^^^^^^^^^^
+
+Warning (5667): Unused function parameter. Remove or comment out the variable name to silence this warning.
+    --> contracts/vaults/CuratorVault.sol:1317:9:
+     |
+1317 |         uint256 retainedCdt
+     |         ^^^^^^^^^^^^^^^^^^^
+
+Warning (2018): Function state mutability can be restricted to pure
+   --> contracts/CuratorRegistry.sol:921:5:
+    |
+921 |     function highestSeenBucket() external view returns (uint256) {
+    |     ^ (Relevant source part starts here and spans across multiple lines).
+
+
+Ran 7 tests for test/CarryRedemptionGasHarness.t.sol:CarryRedemptionFailureHarnessTest
+[PASS] test_ComposedSuccessfulFirstLossThenFailedViewStillCommits() (gas: 9478264)
+Logs:
+  successful-loss then failed-view gas: 690936
+
+[PASS] test_Correctness_CorrelatedFailuresRemainVenueLocalAtServiceStipend() (gas: 840775)
+Logs:
+  correlated-wave stipend: 1200000
+  correlated-wave gas: 917019
+  correlated-wave calls: 2
+
+[PASS] test_Correctness_RealEmptyHeadsReachHealthyTailAtServiceStipend() (gas: 934422)
+Logs:
+  cursor service stipend: 1200000
+  cursor calls: 2
+  cursor cumulative gas: 1045007
+
+[FAIL: correlated nine-failure gas ceiling: 917025 >= 600000] test_CorrelatedRealChildren_RevertMalformedAndZeroProgressAreVenueLocal() (gas: 1057137)
+Logs:
+  correlated-wave stipend: 1200000
+  correlated-wave gas: 917025
+  correlated-wave calls: 2
+
+[PASS] test_GasDeferral_PositiveHeadAdvancesWithoutTimeoutOrJournal() (gas: 309347)
+[FAIL: healthy tail starved: 0 != 1000000000000000000000] test_GasTailCursor_RealEmptyHeadsEventuallyReachHealthyTail() (gas: 1138898)
+Logs:
+  cursor service stipend: 450000
+  cursor calls: 10
+  cursor cumulative gas: 1002040
+
+[PASS] test_JournalFailure_RollsBackVenueWithoutTimeout() (gas: 98851)
+Suite result: FAILED. 5 passed; 2 failed; 0 skipped; finished in 52.38ms (40.99ms CPU time)
+
+Ran 14 tests for test/CarryRedemptionGasHarness.t.sol:CarryRedemptionHealthyGasHarnessTest
+[PASS] test_Correctness_HealthyFiveRealOwnerlessChildrenCompleteByContinuation() (gas: 3667987)
+Logs:
+  real ownerless children: 5
+  engine redemption gas: 1642226
+  paired served first call: 1000000000000000000000
+  CDT refunded first call: 4000000000000000000000
+  continuation redemption gas: 743695
+  continuation paired served: 1000000000000000000000
+  continuation redemption gas: 735653
+  continuation paired served: 1000000000000000000000
+  continuation redemption gas: 687680
+  continuation paired served: 1000000000000000000000
+  continuation redemption gas: 583648
+  continuation paired served: 1000000000000000000000
+  engine redemption calls: 5
+
+[PASS] test_Correctness_HealthyOneRealOwnerlessChild() (gas: 1057335)
+Logs:
+  real ownerless children: 1
+  engine redemption gas: 1259819
+  paired served first call: 1000000000000000000000
+  CDT refunded first call: 0
+  engine redemption calls: 1
+
+[PASS] test_Correctness_HealthyTenRealOwnerlessChildrenCompleteByContinuation() (gas: 6765028)
+Logs:
+  real ownerless children: 10
+  engine redemption gas: 1662179
+  paired served first call: 1000000000000000000000
+  CDT refunded first call: 9000000000000000000000
+  continuation redemption gas: 753648
+  continuation paired served: 1000000000000000000000
+  continuation redemption gas: 753648
+  continuation paired served: 1000000000000000000000
+  continuation redemption gas: 753648
+  continuation paired served: 1000000000000000000000
+  continuation redemption gas: 753640
+  continuation paired served: 1000000000000000000000
+  continuation redemption gas: 737744
+  continuation paired served: 1000000000000000000000
+  continuation redemption gas: 697634
+  continuation paired served: 1000000000000000000000
+  continuation redemption gas: 697634
+  continuation paired served: 1000000000000000000000
+  continuation redemption gas: 697634
+  continuation paired served: 1000000000000000000000
+  continuation redemption gas: 593592
+  continuation paired served: 1000000000000000000000
+  engine redemption calls: 10
+
+[PASS] test_Correctness_IdleLiquidityConservesWithoutVenueDrain() (gas: 854692)
+Logs:
+  ten-child idle-liquidity gas: 872419
+
+[PASS] test_Gas_GainBearingFiveFactRedemptionFitsExistingCeiling() (gas: 2105144)
+Logs:
+  gain-bearing five-fact redemption gas: 2346231
+  raw observation lots: 5
+
+[FAIL: healthy scale deferred unexpectedly: 1000000000000000000000 != 5000000000000000000000] test_Gas_HealthyFiveRealOwnerlessChildren() (gas: 4591600)
+Logs:
+  real ownerless children: 5
+  engine redemption gas: 1642226
+  paired served first call: 1000000000000000000000
+  CDT refunded first call: 4000000000000000000000
+  continuation redemption gas: 743695
+  continuation paired served: 1000000000000000000000
+  continuation redemption gas: 735653
+  continuation paired served: 1000000000000000000000
+  continuation redemption gas: 687680
+  continuation paired served: 1000000000000000000000
+  continuation redemption gas: 583648
+  continuation paired served: 1000000000000000000000
+  engine redemption calls: 5
+
+[FAIL: one-child cold redemption gas ceiling: 1259819 >= 525000] test_Gas_HealthyOneRealOwnerlessChild() (gas: 1327879)
+Logs:
+  real ownerless children: 1
+  engine redemption gas: 1259819
+  paired served first call: 1000000000000000000000
+  CDT refunded first call: 0
+  engine redemption calls: 1
+
+[FAIL: first call served fewer than five healthy children: 1000000000000000000000 < 5000000000000000000000] test_Gas_HealthyTenRealOwnerlessChildren() (gas: 8463106)
+Logs:
+  real ownerless children: 10
+  engine redemption gas: 1662179
+  paired served first call: 1000000000000000000000
+  CDT refunded first call: 9000000000000000000000
+  continuation redemption gas: 753648
+  continuation paired served: 1000000000000000000000
+  continuation redemption gas: 753648
+  continuation paired served: 1000000000000000000000
+  continuation redemption gas: 753648
+  continuation paired served: 1000000000000000000000
+  continuation redemption gas: 753640
+  continuation paired served: 1000000000000000000000
+  continuation redemption gas: 737744
+  continuation paired served: 1000000000000000000000
+  continuation redemption gas: 697634
+  continuation paired served: 1000000000000000000000
+  continuation redemption gas: 697634
+  continuation paired served: 1000000000000000000000
+  continuation redemption gas: 697634
+  continuation paired served: 1000000000000000000000
+  continuation redemption gas: 593592
+  continuation paired served: 1000000000000000000000
+  engine redemption calls: 10
+
+[PASS] test_Gas_MaximumMaturityCardinalityWithPhiExpiryFitsCheckpointFrame() (gas: 862308)
+Logs:
+  maximum-cardinality plus phi-expiry checkpoint gas: 458142
+
+[PASS] test_Gas_ScanFreeFirstMaturityCheckpointPersistentColdState() (gas: 387110)
+Logs:
+  persistent cold first-maturity checkpoint gas: 458887
+
+[FAIL: idle-liquidity route gas ceiling: 872419 >= 300000] test_Gas_TenChildrenIdleLiquidityServesWithoutVenueDrain() (gas: 1074403)
+Logs:
+  ten-child idle-liquidity gas: 872419
+
+[PASS] test_Gas_TestOnlyRawVenueFastPathLowerBound() (gas: 4720139)
+Logs:
+  generic DeploymentVault withdraw gas: 204161
+  test-only raw venue-withdraw gas: 43087
+  test-only raw venue received: 1000000000000000000000
+
+[PASS] test_Regression_FirstMaturityCheckpointDoesNotRevertEngineRoute() (gas: 1045520)
+[PASS] test_Regression_SupportedNestedMaxWithdrawFitsMeasuredOuterViewBudget() (gas: 64628)
+Logs:
+  supported nested maxWithdraw gas: 40950
+
+Suite result: FAILED. 10 passed; 4 failed; 0 skipped; finished in 84.96ms (82.20ms CPU time)
+
+Ran 1 test for test/CarryRedemptionGasHarness.t.sol:CarryRedemptionKeeperHarnessTest
+[PASS] test_Keeper_CuratorSettlementIsPermissionlessButCurrentlyUnpaid() (gas: 702532)
+Suite result: ok. 1 passed; 0 failed; 0 skipped; finished in 4.50ms (2.22ms CPU time)
+
+Ran 3 tests for test/CarryRedemptionGasHarness.t.sol:CarryRedemptionMaturationAllocationTest
+[PASS] test_Regression_MaturationCheckpointPreservesLiveBucketAum() (gas: 392834)
+[PASS] test_Regression_ReplacementCandidateReceivesOwnCheckpoint() (gas: 1015433)
+[PASS] test_Regression_SameVaultBandRetryUsesOneCheckpoint() (gas: 1048205)
+Suite result: ok. 3 passed; 0 failed; 0 skipped; finished in 12.48ms (10.07ms CPU time)
+
+Ran 4 test suites in 159.57ms (154.33ms CPU time): 19 tests passed, 6 failed, 0 skipped (25 total tests)
+
+Failing tests:
+Encountered 2 failing tests in test/CarryRedemptionGasHarness.t.sol:CarryRedemptionFailureHarnessTest
+[FAIL: correlated nine-failure gas ceiling: 917025 >= 600000] test_CorrelatedRealChildren_RevertMalformedAndZeroProgressAreVenueLocal() (gas: 1057137)
+[FAIL: healthy tail starved: 0 != 1000000000000000000000] test_GasTailCursor_RealEmptyHeadsEventuallyReachHealthyTail() (gas: 1138898)
+
+Encountered 4 failing tests in test/CarryRedemptionGasHarness.t.sol:CarryRedemptionHealthyGasHarnessTest
+[FAIL: healthy scale deferred unexpectedly: 1000000000000000000000 != 5000000000000000000000] test_Gas_HealthyFiveRealOwnerlessChildren() (gas: 4591600)
+[FAIL: one-child cold redemption gas ceiling: 1259819 >= 525000] test_Gas_HealthyOneRealOwnerlessChild() (gas: 1327879)
+[FAIL: first call served fewer than five healthy children: 1000000000000000000000 < 5000000000000000000000] test_Gas_HealthyTenRealOwnerlessChildren() (gas: 8463106)
+[FAIL: idle-liquidity route gas ceiling: 872419 >= 300000] test_Gas_TenChildrenIdleLiquidityServesWithoutVenueDrain() (gas: 1074403)
+
+Encountered a total of 6 failing tests, 19 tests succeeded
+
+Tip: Run `forge test --rerun` to retry only the 6 failed tests

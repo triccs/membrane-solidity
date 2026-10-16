@@ -1,0 +1,15 @@
+--- original/contracts/vaults/CuratorCarryLedger.sol
++++ candidate/contracts/vaults/CuratorCarryLedger.sol
+@@ -834,6 +834,12 @@
+         (uint256 pending,) = _maturingTotals();
+         uint256 tracked = _matureExposure + pending;
+         if (tracked != beforeExposure) revert InvalidMaturityState(beforeExposure, tracked);
++        if (afterExposure == 0) {
++            _matureExposure = 0;
++            _resetMaturing();
++            emit MaturityExposureUpdated(nowTs, 0, 0, 0);
++            return;
++        }
+         _matureExpired(nowTs);
+ 
+         if (afterExposure > beforeExposure) {

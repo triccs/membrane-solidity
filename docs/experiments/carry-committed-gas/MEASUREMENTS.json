@@ -1,0 +1,87 @@
+{
+  "status": "COMPLETE_OBSERVED_10_ACCEPTED_TRANSACTIONS",
+  "unit": [
+    {
+      "case": "full",
+      "original_charged_gas": 158278,
+      "candidate_charged_gas": 106322,
+      "delta_candidate_minus_original": -51956,
+      "effective_gas_price_wei": 2000000000,
+      "native_fee_original_wei": 316556000000000,
+      "native_fee_candidate_wei": 212644000000000,
+      "gross_before_refund": "NOT_OBSERVED",
+      "refund_counter": "NOT_OBSERVED"
+    },
+    {
+      "case": "partial",
+      "original_charged_gas": 174265,
+      "candidate_charged_gas": 174304,
+      "delta_candidate_minus_original": 39,
+      "effective_gas_price_wei": 2000000000,
+      "native_fee_original_wei": 348530000000000,
+      "native_fee_candidate_wei": 348608000000000,
+      "gross_before_refund": "NOT_OBSERVED",
+      "refund_counter": "NOT_OBSERVED"
+    },
+    {
+      "case": "increase",
+      "original_charged_gas": 185133,
+      "candidate_charged_gas": 185172,
+      "delta_candidate_minus_original": 39,
+      "effective_gas_price_wei": 2000000000,
+      "native_fee_original_wei": 370266000000000,
+      "native_fee_candidate_wei": 370344000000000,
+      "gross_before_refund": "NOT_OBSERVED",
+      "refund_counter": "NOT_OBSERVED"
+    }
+  ],
+  "real": [
+    {
+      "case": "full",
+      "original_charged_gas": 1193040,
+      "candidate_charged_gas": 1125260,
+      "delta_candidate_minus_original": -67780,
+      "effective_gas_price_wei": 2000000000,
+      "native_fee_original_wei": 2386080000000000,
+      "native_fee_candidate_wei": 2250520000000000,
+      "paired_received_and_cdt_spent_each": 1000000000000000000000,
+      "maturity_arrays_equal_between_variants": true,
+      "gross_before_refund": "NOT_OBSERVED",
+      "refund_counter": "NOT_OBSERVED"
+    },
+    {
+      "case": "partial",
+      "original_charged_gas": 1314863,
+      "candidate_charged_gas": 1314911,
+      "delta_candidate_minus_original": 48,
+      "effective_gas_price_wei": 2000000000,
+      "native_fee_original_wei": 2629726000000000,
+      "native_fee_candidate_wei": 2629822000000000,
+      "paired_received_and_cdt_spent_each": 500000000000000000000,
+      "maturity_arrays_equal_between_variants": true,
+      "gross_before_refund": "NOT_OBSERVED",
+      "refund_counter": "NOT_OBSERVED"
+    }
+  ],
+  "gross_harness": {
+    "one_child_original": 1344544,
+    "one_child_candidate": 1259819,
+    "full_close_delta": -84725,
+    "ordinary_partial_delta": 48,
+    "suite_original": [
+      19,
+      6,
+      0,
+      25
+    ],
+    "suite_candidate": [
+      19,
+      6,
+      0,
+      25
+    ]
+  },
+  "not_production_adoption": true,
+  "real_failure_mechanism": "oldraw omitted known initial CDT balance/supply; first reversion explained by zero exported balance; internal dump omission cause unproven",
+  "extra_real_mint_fix_status": "REMOVED_NOT_USED_IN_ACCEPTED_REAL_MEASUREMENTS"
+}

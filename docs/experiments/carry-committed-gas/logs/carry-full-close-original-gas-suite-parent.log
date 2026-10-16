@@ -1,0 +1,196 @@
+No files changed, compilation skipped
+
+Ran 7 tests for test/CarryRedemptionGasHarness.t.sol:CarryRedemptionFailureHarnessTest
+[PASS] test_ComposedSuccessfulFirstLossThenFailedViewStillCommits() (gas: 9478264)
+Logs:
+  successful-loss then failed-view gas: 690936
+
+[PASS] test_Correctness_CorrelatedFailuresRemainVenueLocalAtServiceStipend() (gas: 840775)
+Logs:
+  correlated-wave stipend: 1200000
+  correlated-wave gas: 917019
+  correlated-wave calls: 2
+
+[PASS] test_Correctness_RealEmptyHeadsReachHealthyTailAtServiceStipend() (gas: 934422)
+Logs:
+  cursor service stipend: 1200000
+  cursor calls: 2
+  cursor cumulative gas: 1045007
+
+[FAIL: correlated nine-failure gas ceiling: 917025 >= 600000] test_CorrelatedRealChildren_RevertMalformedAndZeroProgressAreVenueLocal() (gas: 1057137)
+Logs:
+  correlated-wave stipend: 1200000
+  correlated-wave gas: 917025
+  correlated-wave calls: 2
+
+[PASS] test_GasDeferral_PositiveHeadAdvancesWithoutTimeoutOrJournal() (gas: 309347)
+[FAIL: healthy tail starved: 0 != 1000000000000000000000] test_GasTailCursor_RealEmptyHeadsEventuallyReachHealthyTail() (gas: 1138898)
+Logs:
+  cursor service stipend: 450000
+  cursor calls: 10
+  cursor cumulative gas: 1002040
+
+[PASS] test_JournalFailure_RollsBackVenueWithoutTimeout() (gas: 98851)
+Suite result: FAILED. 5 passed; 2 failed; 0 skipped; finished in 67.04ms (50.85ms CPU time)
+
+Ran 14 tests for test/CarryRedemptionGasHarness.t.sol:CarryRedemptionHealthyGasHarnessTest
+[PASS] test_Correctness_HealthyFiveRealOwnerlessChildrenCompleteByContinuation() (gas: 3669761)
+Logs:
+  real ownerless children: 5
+  engine redemption gas: 1642178
+  paired served first call: 1000000000000000000000
+  CDT refunded first call: 4000000000000000000000
+  continuation redemption gas: 743647
+  continuation paired served: 1000000000000000000000
+  continuation redemption gas: 735605
+  continuation paired served: 1000000000000000000000
+  continuation redemption gas: 687632
+  continuation paired served: 1000000000000000000000
+  continuation redemption gas: 586058
+  continuation paired served: 1000000000000000000000
+  engine redemption calls: 5
+
+[PASS] test_Correctness_HealthyOneRealOwnerlessChild() (gas: 1125115)
+Logs:
+  real ownerless children: 1
+  engine redemption gas: 1344544
+  paired served first call: 1000000000000000000000
+  CDT refunded first call: 0
+  engine redemption calls: 1
+
+[PASS] test_Correctness_HealthyTenRealOwnerlessChildrenCompleteByContinuation() (gas: 6766611)
+Logs:
+  real ownerless children: 10
+  engine redemption gas: 1662131
+  paired served first call: 1000000000000000000000
+  CDT refunded first call: 9000000000000000000000
+  continuation redemption gas: 753600
+  continuation paired served: 1000000000000000000000
+  continuation redemption gas: 753600
+  continuation paired served: 1000000000000000000000
+  continuation redemption gas: 753600
+  continuation paired served: 1000000000000000000000
+  continuation redemption gas: 753592
+  continuation paired served: 1000000000000000000000
+  continuation redemption gas: 737696
+  continuation paired served: 1000000000000000000000
+  continuation redemption gas: 697586
+  continuation paired served: 1000000000000000000000
+  continuation redemption gas: 697586
+  continuation paired served: 1000000000000000000000
+  continuation redemption gas: 697586
+  continuation paired served: 1000000000000000000000
+  continuation redemption gas: 596002
+  continuation paired served: 1000000000000000000000
+  engine redemption calls: 10
+
+[PASS] test_Correctness_IdleLiquidityConservesWithoutVenueDrain() (gas: 922472)
+Logs:
+  ten-child idle-liquidity gas: 957144
+
+[PASS] test_Gas_GainBearingFiveFactRedemptionFitsExistingCeiling() (gas: 2105144)
+Logs:
+  gain-bearing five-fact redemption gas: 2346231
+  raw observation lots: 5
+
+[FAIL: healthy scale deferred unexpectedly: 1000000000000000000000 != 5000000000000000000000] test_Gas_HealthyFiveRealOwnerlessChildren() (gas: 4593818)
+Logs:
+  real ownerless children: 5
+  engine redemption gas: 1642178
+  paired served first call: 1000000000000000000000
+  CDT refunded first call: 4000000000000000000000
+  continuation redemption gas: 743647
+  continuation paired served: 1000000000000000000000
+  continuation redemption gas: 735605
+  continuation paired served: 1000000000000000000000
+  continuation redemption gas: 687632
+  continuation paired served: 1000000000000000000000
+  continuation redemption gas: 586058
+  continuation paired served: 1000000000000000000000
+  engine redemption calls: 5
+
+[FAIL: one-child cold redemption gas ceiling: 1344544 >= 525000] test_Gas_HealthyOneRealOwnerlessChild() (gas: 1412604)
+Logs:
+  real ownerless children: 1
+  engine redemption gas: 1344544
+  paired served first call: 1000000000000000000000
+  CDT refunded first call: 0
+  engine redemption calls: 1
+
+[FAIL: first call served fewer than five healthy children: 1000000000000000000000 < 5000000000000000000000] test_Gas_HealthyTenRealOwnerlessChildren() (gas: 8465084)
+Logs:
+  real ownerless children: 10
+  engine redemption gas: 1662131
+  paired served first call: 1000000000000000000000
+  CDT refunded first call: 9000000000000000000000
+  continuation redemption gas: 753600
+  continuation paired served: 1000000000000000000000
+  continuation redemption gas: 753600
+  continuation paired served: 1000000000000000000000
+  continuation redemption gas: 753600
+  continuation paired served: 1000000000000000000000
+  continuation redemption gas: 753592
+  continuation paired served: 1000000000000000000000
+  continuation redemption gas: 737696
+  continuation paired served: 1000000000000000000000
+  continuation redemption gas: 697586
+  continuation paired served: 1000000000000000000000
+  continuation redemption gas: 697586
+  continuation paired served: 1000000000000000000000
+  continuation redemption gas: 697586
+  continuation paired served: 1000000000000000000000
+  continuation redemption gas: 596002
+  continuation paired served: 1000000000000000000000
+  engine redemption calls: 10
+
+[PASS] test_Gas_MaximumMaturityCardinalityWithPhiExpiryFitsCheckpointFrame() (gas: 862308)
+Logs:
+  maximum-cardinality plus phi-expiry checkpoint gas: 458142
+
+[PASS] test_Gas_ScanFreeFirstMaturityCheckpointPersistentColdState() (gas: 387110)
+Logs:
+  persistent cold first-maturity checkpoint gas: 458887
+
+[FAIL: idle-liquidity route gas ceiling: 957144 >= 300000] test_Gas_TenChildrenIdleLiquidityServesWithoutVenueDrain() (gas: 1159128)
+Logs:
+  ten-child idle-liquidity gas: 957144
+
+[PASS] test_Gas_TestOnlyRawVenueFastPathLowerBound() (gas: 4720139)
+Logs:
+  generic DeploymentVault withdraw gas: 204161
+  test-only raw venue-withdraw gas: 43087
+  test-only raw venue received: 1000000000000000000000
+
+[PASS] test_Regression_FirstMaturityCheckpointDoesNotRevertEngineRoute() (gas: 1113300)
+[PASS] test_Regression_SupportedNestedMaxWithdrawFitsMeasuredOuterViewBudget() (gas: 64628)
+Logs:
+  supported nested maxWithdraw gas: 40950
+
+Suite result: FAILED. 10 passed; 4 failed; 0 skipped; finished in 87.53ms (84.76ms CPU time)
+
+Ran 1 test for test/CarryRedemptionGasHarness.t.sol:CarryRedemptionKeeperHarnessTest
+[PASS] test_Keeper_CuratorSettlementIsPermissionlessButCurrentlyUnpaid() (gas: 702532)
+Suite result: ok. 1 passed; 0 failed; 0 skipped; finished in 4.93ms (2.62ms CPU time)
+
+Ran 3 tests for test/CarryRedemptionGasHarness.t.sol:CarryRedemptionMaturationAllocationTest
+[PASS] test_Regression_MaturationCheckpointPreservesLiveBucketAum() (gas: 392834)
+[PASS] test_Regression_ReplacementCandidateReceivesOwnCheckpoint() (gas: 1150993)
+[PASS] test_Regression_SameVaultBandRetryUsesOneCheckpoint() (gas: 1115985)
+Suite result: ok. 3 passed; 0 failed; 0 skipped; finished in 12.45ms (10.05ms CPU time)
+
+Ran 4 test suites in 180.95ms (171.96ms CPU time): 19 tests passed, 6 failed, 0 skipped (25 total tests)
+
+Failing tests:
+Encountered 2 failing tests in test/CarryRedemptionGasHarness.t.sol:CarryRedemptionFailureHarnessTest
+[FAIL: correlated nine-failure gas ceiling: 917025 >= 600000] test_CorrelatedRealChildren_RevertMalformedAndZeroProgressAreVenueLocal() (gas: 1057137)
+[FAIL: healthy tail starved: 0 != 1000000000000000000000] test_GasTailCursor_RealEmptyHeadsEventuallyReachHealthyTail() (gas: 1138898)
+
+Encountered 4 failing tests in test/CarryRedemptionGasHarness.t.sol:CarryRedemptionHealthyGasHarnessTest
+[FAIL: healthy scale deferred unexpectedly: 1000000000000000000000 != 5000000000000000000000] test_Gas_HealthyFiveRealOwnerlessChildren() (gas: 4593818)
+[FAIL: one-child cold redemption gas ceiling: 1344544 >= 525000] test_Gas_HealthyOneRealOwnerlessChild() (gas: 1412604)
+[FAIL: first call served fewer than five healthy children: 1000000000000000000000 < 5000000000000000000000] test_Gas_HealthyTenRealOwnerlessChildren() (gas: 8465084)
+[FAIL: idle-liquidity route gas ceiling: 957144 >= 300000] test_Gas_TenChildrenIdleLiquidityServesWithoutVenueDrain() (gas: 1159128)
+
+Encountered a total of 6 failing tests, 19 tests succeeded
+
+Tip: Run `forge test --rerun` to retry only the 6 failed tests

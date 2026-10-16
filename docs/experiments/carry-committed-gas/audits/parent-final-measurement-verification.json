@@ -1,0 +1,178 @@
+{
+  "accepted_transactions": 10,
+  "completed_families": 4,
+  "verification_scope": "Parent executed every family; report/receipt/transaction/genesis pins checked; real ERC20 Transfer log nets independently match reported balance deltas. Native delta recomputed from recorded paid amount and receipt. No new RPC/query after owned node cleanup.",
+  "measurements": [
+    {
+      "fixture": "real",
+      "variant": "original",
+      "case": "full",
+      "charged_gas": 1193040,
+      "receipt_success": true,
+      "native_fee_recomputed": true,
+      "token_transfer_log_net": {
+        "paired": 1000000000000000000000,
+        "cdt": -1000000000000000000000
+      },
+      "maturity_after": [
+        0,
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "fixture": "real",
+      "variant": "original",
+      "case": "partial",
+      "charged_gas": 1314863,
+      "receipt_success": true,
+      "native_fee_recomputed": true,
+      "token_transfer_log_net": {
+        "paired": 500000000000000000000,
+        "cdt": -500000000000000000000
+      },
+      "maturity_after": [
+        500000000000000000000,
+        500000000000000000000,
+        0,
+        500000000000000000000
+      ]
+    },
+    {
+      "fixture": "real",
+      "variant": "candidate",
+      "case": "full",
+      "charged_gas": 1125260,
+      "receipt_success": true,
+      "native_fee_recomputed": true,
+      "token_transfer_log_net": {
+        "paired": 1000000000000000000000,
+        "cdt": -1000000000000000000000
+      },
+      "maturity_after": [
+        0,
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "fixture": "real",
+      "variant": "candidate",
+      "case": "partial",
+      "charged_gas": 1314911,
+      "receipt_success": true,
+      "native_fee_recomputed": true,
+      "token_transfer_log_net": {
+        "paired": 500000000000000000000,
+        "cdt": -500000000000000000000
+      },
+      "maturity_after": [
+        500000000000000000000,
+        500000000000000000000,
+        0,
+        500000000000000000000
+      ]
+    },
+    {
+      "fixture": "unit",
+      "variant": "original",
+      "case": "full",
+      "charged_gas": 158278,
+      "receipt_success": true,
+      "native_fee_recomputed": true,
+      "token_transfer_log_net": {},
+      "maturity_after": [
+        0,
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "fixture": "unit",
+      "variant": "original",
+      "case": "partial",
+      "charged_gas": 174265,
+      "receipt_success": true,
+      "native_fee_recomputed": true,
+      "token_transfer_log_net": {},
+      "maturity_after": [
+        500000000000000000000,
+        500000000000000000000,
+        0,
+        500000000000000000000
+      ]
+    },
+    {
+      "fixture": "unit",
+      "variant": "original",
+      "case": "increase",
+      "charged_gas": 185133,
+      "receipt_success": true,
+      "native_fee_recomputed": true,
+      "token_transfer_log_net": {},
+      "maturity_after": [
+        1500000000000000000000,
+        1000000000000000000000,
+        500000000000000000000,
+        1000000000000000000000
+      ]
+    },
+    {
+      "fixture": "unit",
+      "variant": "candidate",
+      "case": "full",
+      "charged_gas": 106322,
+      "receipt_success": true,
+      "native_fee_recomputed": true,
+      "token_transfer_log_net": {},
+      "maturity_after": [
+        0,
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "fixture": "unit",
+      "variant": "candidate",
+      "case": "partial",
+      "charged_gas": 174304,
+      "receipt_success": true,
+      "native_fee_recomputed": true,
+      "token_transfer_log_net": {},
+      "maturity_after": [
+        500000000000000000000,
+        500000000000000000000,
+        0,
+        500000000000000000000
+      ]
+    },
+    {
+      "fixture": "unit",
+      "variant": "candidate",
+      "case": "increase",
+      "charged_gas": 185172,
+      "receipt_success": true,
+      "native_fee_recomputed": true,
+      "token_transfer_log_net": {},
+      "maturity_after": [
+        1500000000000000000000,
+        1000000000000000000000,
+        500000000000000000000,
+        1000000000000000000000
+      ]
+    }
+  ],
+  "report_sha256": {
+    "results/original-real.json": "42df29cb42408d8a82b99cfd09f264f8c7a545a4f471d70dfec6062eb682b5b1",
+    "results/candidate-real.json": "e2e590bc202cecca4637ef5a6ccc2fca3b8dd2ebd99653698d916aff31dee4fc",
+    "results/original-unit.json": "f6507b684a19425aa65104508da7c42965917f9a71b48f7da388366d0601853c",
+    "results/candidate-unit.json": "fd12ae5012d994e8a4989c62288333b414f06d93ff9228bbc3237958ffbdcc8f"
+  },
+  "prestate_review_sha256": "d0957cb5265f89a59f78be67103fae617b4fef39c8eb674daa4d52064e5078b3",
+  "parent_identity_review_sha256": "451a59c2589d65dde459ef485bbd8532a3c0a6e21062278141d388979ef9b9f2",
+  "production_adoption": false
+}

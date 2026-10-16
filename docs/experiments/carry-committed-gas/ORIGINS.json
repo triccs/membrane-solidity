@@ -1,0 +1,376 @@
+{
+  "status": "COMPLETE_OBSERVED_10_ACCEPTED_TRANSACTIONS",
+  "root": "/private/tmp/carry-full-close-transaction-measurement",
+  "canonical_evidence_branch": "test/carry-committed-gas-evidence",
+  "canonical_base": "3c1f01a5",
+  "entries": [
+    {
+      "bundle_path": "scripts/run_local.py",
+      "source_path": "/private/tmp/carry-full-close-transaction-measurement/run_local.py",
+      "sha256": "0f3a396dff9855959742346f7d00e71c380a30fad2d18639f5b566e22a9258c3"
+    },
+    {
+      "bundle_path": "scripts/prepare_genesis.py",
+      "source_path": "/private/tmp/carry-full-close-transaction-measurement/prepare_genesis.py",
+      "sha256": "b4d6abbe9f1a6b2b18a2e566b24a270946288cf57f5ea802f388bd4f3039e2e9"
+    },
+    {
+      "bundle_path": "scripts/compare_prestate.py",
+      "source_path": "/private/tmp/carry-full-close-transaction-measurement/compare_prestate.py",
+      "sha256": "d0283c2995cb41f255e6a091fe5d05deb074e8c9892c9d87db2cbe5a93e48cf5"
+    },
+    {
+      "bundle_path": "fixtures/ExportRealRedemptionState.t.sol",
+      "source_path": "/private/tmp/carry-full-close-transaction-measurement/fixtures/ExportRealRedemptionState.t.sol",
+      "sha256": "602fc66f08ecae1d6385d3909364decb7958fefa53e79866e84f83e81520633c",
+      "context": "NEW unexecuted setup-context adaptation; not historical gas/unit as-run source"
+    },
+    {
+      "bundle_path": "fixtures/ExportLedgerBranchState.t.sol",
+      "source_path": "/private/tmp/carry-full-close-transaction-measurement/fixtures/ExportLedgerBranchState.t.sol",
+      "sha256": "57c0a62ec8418255bed2fd39d182c4c246e99f732a8ca1314026a4bd4c259930"
+    },
+    {
+      "bundle_path": "fixtures/imports/CarryRedemptionGasHarness.t.sol",
+      "source_path": "/private/tmp/carry-full-close-transaction-measurement/projects/original/test/CarryRedemptionGasHarness.t.sol",
+      "sha256": "05122816d3e3065c4c28a15a2d8f15ed50bb976425564f9599c48f01f7d9c6b3",
+      "context": "NEW unexecuted setup-context adaptation; not historical gas/unit as-run source"
+    },
+    {
+      "bundle_path": "fixtures/imports/CuratorCarryLedger.t.sol",
+      "source_path": "/private/tmp/carry-full-close-transaction-measurement/projects/original/test/CuratorCarryLedger.t.sol",
+      "sha256": "5f07079b12d6a5a9e9805bdc03d07fcea8630ad2bd7cf2aac52f42156c37b1d7"
+    },
+    {
+      "bundle_path": "fixtures/imports/DeploymentVault/MockExternalVenue.sol",
+      "source_path": "/private/tmp/carry-full-close-transaction-measurement/projects/original/test/DeploymentVault/MockExternalVenue.sol",
+      "sha256": "0e099812b3b9f912b042a113d66f3910d8a9f80f3d6a42728894f1ddb01fcdf8"
+    },
+    {
+      "bundle_path": "fixtures/imports/mocks/MockDeploymentVaultProvenance.sol",
+      "source_path": "/private/tmp/carry-full-close-transaction-measurement/projects/original/test/mocks/MockDeploymentVaultProvenance.sol",
+      "sha256": "6694e203558c28539c20f2c5dd45b1cda315b5d8aa069195fd069df10e84eb2e"
+    },
+    {
+      "bundle_path": "results/original-unit.json",
+      "source_path": "/private/tmp/carry-full-close-transaction-measurement/results/original-unit.json",
+      "sha256": "f6507b684a19425aa65104508da7c42965917f9a71b48f7da388366d0601853c"
+    },
+    {
+      "bundle_path": "unit-receipts/original-full.json",
+      "derived_from": "results/original-unit.json",
+      "case": "full",
+      "sha256": "7777af7d0a19360fca93bd93466e74e5375cea04f1882dab2fcfc238c1503a11",
+      "note": "case object extracted without field changes; aggregate copied byte-for-byte"
+    },
+    {
+      "bundle_path": "unit-receipts/original-partial.json",
+      "derived_from": "results/original-unit.json",
+      "case": "partial",
+      "sha256": "5bf4e75ce6982633379c64bc27d9f7d84d9d8ae2dac68df89c529f376bc2be5d",
+      "note": "case object extracted without field changes; aggregate copied byte-for-byte"
+    },
+    {
+      "bundle_path": "unit-receipts/original-increase.json",
+      "derived_from": "results/original-unit.json",
+      "case": "increase",
+      "sha256": "6f703fa9c2ad9953a82d68401c2d9c1f69df22455c003d7ceca90d8e208b3196",
+      "note": "case object extracted without field changes; aggregate copied byte-for-byte"
+    },
+    {
+      "bundle_path": "inputs/original-source-manifest.json",
+      "source_path": "/private/tmp/carry-full-close-maturity-original/SOURCE_MANIFEST.json",
+      "sha256": "3d5c72cae807126e818dbf5e4ed08b3f11eddd2e93c149de023f6aff852d68de"
+    },
+    {
+      "bundle_path": "results/candidate-unit.json",
+      "source_path": "/private/tmp/carry-full-close-transaction-measurement/results/candidate-unit.json",
+      "sha256": "fd12ae5012d994e8a4989c62288333b414f06d93ff9228bbc3237958ffbdcc8f"
+    },
+    {
+      "bundle_path": "unit-receipts/candidate-full.json",
+      "derived_from": "results/candidate-unit.json",
+      "case": "full",
+      "sha256": "8c20d028e4f5fa18c90990614896dd0038fac2cccb73b36c7de5e3b1e05915eb",
+      "note": "case object extracted without field changes; aggregate copied byte-for-byte"
+    },
+    {
+      "bundle_path": "unit-receipts/candidate-partial.json",
+      "derived_from": "results/candidate-unit.json",
+      "case": "partial",
+      "sha256": "b40eb0409afd75e665816274d0714ebeb54ac19083dfc30d04e499838b43a513",
+      "note": "case object extracted without field changes; aggregate copied byte-for-byte"
+    },
+    {
+      "bundle_path": "unit-receipts/candidate-increase.json",
+      "derived_from": "results/candidate-unit.json",
+      "case": "increase",
+      "sha256": "4bf076de3be25c9f1ca1f0ab8a7ff27a2b236ff212a95ab84024382437082e3a",
+      "note": "case object extracted without field changes; aggregate copied byte-for-byte"
+    },
+    {
+      "bundle_path": "inputs/candidate-source-manifest.json",
+      "source_path": "/private/tmp/carry-full-close-maturity-candidate/SOURCE_MANIFEST.json",
+      "sha256": "4ada128258d8a6b2aa0e874cf6c3a65cd6c792c60147028a66fcebc900ef0139"
+    },
+    {
+      "bundle_path": "inputs/dependency-manifest.json",
+      "source_path": "/private/tmp/carry-full-close-maturity-original/DEPENDENCY_MANIFEST.json",
+      "sha256": "a66ca7d2aa4c3207fdf524f4f753c3aa612b5991d8b21ba669cada71f6a950ed"
+    },
+    {
+      "bundle_path": "inputs/TOOL_MANIFEST.json",
+      "source_path": "/private/tmp/carry-full-close-transaction-measurement/TOOL_MANIFEST.json",
+      "sha256": "44a00592e89c5c4e3ee999c34b81a4ba97c466563c5733d1d029ac512fa9ae03"
+    },
+    {
+      "bundle_path": "inputs/SOURCE_REFERENCE_MANIFEST.json",
+      "source_path": "/private/tmp/carry-full-close-transaction-measurement/SOURCE_REFERENCE_MANIFEST.json",
+      "sha256": "da200d0fb546231f7e188adc4bfdbdfea374be1f4a469278ae8d405e4424687b"
+    },
+    {
+      "bundle_path": "inputs/installed-anvil/help.stdout",
+      "source_path": "/private/tmp/carry-full-close-transaction-measurement/history/installed-anvil-cli/help.stdout",
+      "sha256": "7f17817d0c224126eb0cdb0924a8e1fbbdb7283160c899d4fec997d33558e558"
+    },
+    {
+      "bundle_path": "inputs/installed-anvil/help.stderr",
+      "source_path": "/private/tmp/carry-full-close-transaction-measurement/history/installed-anvil-cli/help.stderr",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "bundle_path": "inputs/installed-anvil/version.stdout",
+      "source_path": "/private/tmp/carry-full-close-transaction-measurement/history/installed-anvil-cli/version.stdout",
+      "sha256": "a0b1636a86a772b55105bdcdc72895876729d6b8a1c09d6f5a945a9daed9d066"
+    },
+    {
+      "bundle_path": "inputs/installed-anvil/version.stderr",
+      "source_path": "/private/tmp/carry-full-close-transaction-measurement/history/installed-anvil-cli/version.stderr",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "bundle_path": "audits/stale-candidate-gas-artifact-audit.json",
+      "source_path": "/private/tmp/carry-candidate-stale-gas-artifact-audit-parent.json",
+      "sha256": "079a60d246565b2fd3fbc3f71723c4f37317a9ac70f5dbeef42ac516de95e6a2"
+    },
+    {
+      "bundle_path": "audits/fresh-candidate-gas-evidence.json",
+      "source_path": "/private/tmp/carry-candidate-fresh-gas-evidence-worker.json",
+      "sha256": "f499a8c86d91e69b4441f6977ef3ab52d77a40acd67d98b318f50cdd853b8b9c"
+    },
+    {
+      "bundle_path": "results/failed-original-real-unresolved.json",
+      "source_path": "/private/tmp/carry-full-close-transaction-measurement/history/pre-lender-funding-20261016T054306Z/before/results/original-real.json",
+      "sha256": "7053a3c8db7c121b3efbf03f0c23b99991af75bf9121345d1ec528c11719a9fb"
+    },
+    {
+      "bundle_path": "logs/carry-full-close-original-gas-suite-parent.log",
+      "source_path": "/private/tmp/carry-full-close-original-gas-suite-parent.log",
+      "sha256": "0055c173eb3e6a37cfb6abe4dce06d086d231cde97f199a4f22f57102aba3b14"
+    },
+    {
+      "bundle_path": "logs/carry-candidate-fresh-gas-parent.log",
+      "source_path": "/private/tmp/carry-candidate-fresh-gas-parent.log",
+      "sha256": "8ed81101d5cfc20e6a338b1d879a7b8a3d2aa318cc87c15b383b121fc1f6f76d"
+    },
+    {
+      "bundle_path": "logs/carry-local-original-unit-parent.log",
+      "source_path": "/private/tmp/carry-local-original-unit-parent.log",
+      "sha256": "059cb61878232384819d4ea05c53a866d177e3420ab5f0bce0bed84e0b80c152"
+    },
+    {
+      "bundle_path": "logs/carry-local-candidate-unit-parent.log",
+      "source_path": "/private/tmp/carry-local-candidate-unit-parent.log",
+      "sha256": "28edac137a5a70a87a874ea608dd7478c7f7bf5efdc0a44ad456b3f19588eaf2"
+    },
+    {
+      "bundle_path": "inputs/unit-as-run-prepared-manifest.json",
+      "source_path": "/private/tmp/carry-full-close-transaction-measurement/history/pre-lender-funding-20261016T054306Z/before/PREPARED_ARTIFACT_HASHES.json",
+      "sha256": "d75b88755791785c2fa93f697410e1760ca30791b8cb10d06ab1f9b023c4551b"
+    },
+    {
+      "bundle_path": "inputs/funded-real-prepared-manifest.json",
+      "source_path": "/private/tmp/carry-full-close-transaction-measurement/history/pre-setup-context-20261016T055311Z/before/PREPARED_ARTIFACT_HASHES.json",
+      "sha256": "7e8d5aecdeeb682ac5a39b62618e5e4f909f70f1d6eae11159f7324a38813da1"
+    },
+    {
+      "bundle_path": "fixtures/historical-unit-run/ExportRealRedemptionState.t.sol",
+      "source_path": "/private/tmp/carry-full-close-transaction-measurement/history/pre-lender-funding-20261016T054306Z/before/fixtures/ExportRealRedemptionState.t.sol",
+      "sha256": "25123ced48affb295a486a0e0d0c81ad2d00d80292c5d22600844f5433f1a2b4"
+    },
+    {
+      "bundle_path": "fixtures/historical-gross-run/CarryRedemptionGasHarness.t.sol",
+      "source_path": "/private/tmp/carry-full-close-transaction-measurement/history/pre-setup-context-20261016T055311Z/before/projects/original/test/CarryRedemptionGasHarness.t.sol",
+      "sha256": "2192bc44167d47026e47ff09951fdde26ae48bf0bd0b7c624164141b84173141"
+    },
+    {
+      "bundle_path": "fixtures/historical-extra-mint/ExportRealRedemptionState.t.sol",
+      "source_path": "/private/tmp/carry-full-close-transaction-measurement/history/pre-setup-context-20261016T055311Z/before/fixtures/ExportRealRedemptionState.t.sol",
+      "sha256": "a30e2d3c675e2a6493f0c50d37b6f2b685a53440919c8656fe05165633c5adf4"
+    },
+    {
+      "bundle_path": "results/original-real.json",
+      "source_path": "/private/tmp/carry-full-close-transaction-measurement/results/original-real.json",
+      "sha256": "42df29cb42408d8a82b99cfd09f264f8c7a545a4f471d70dfec6062eb682b5b1"
+    },
+    {
+      "bundle_path": "real-receipts/original-full.json",
+      "derived_from": "results/original-real.json",
+      "case": "full",
+      "sha256": "b610c0d7a420d194c507f06450a896c60dc9052f1a7929ed65c5b44a13e54694",
+      "note": "case object extracted without field changes"
+    },
+    {
+      "bundle_path": "real-receipts/original-partial.json",
+      "derived_from": "results/original-real.json",
+      "case": "partial",
+      "sha256": "a2018d8f16005b0053e967e23b3fb5382c170face31739dd48625932cae51a58",
+      "note": "case object extracted without field changes"
+    },
+    {
+      "bundle_path": "inputs/original-project-input-hashes.json",
+      "source_path": "/private/tmp/carry-full-close-transaction-measurement/projects/original/INPUT_HASHES.json",
+      "sha256": "00b35ac9ca4daf141233652f6da482aef67eb5575db9ba3e14228b8218661d60"
+    },
+    {
+      "bundle_path": "inputs/original-genesis-review.json",
+      "source_path": "/private/tmp/carry-full-close-transaction-measurement/projects/original/exports/GENESIS_REVIEW.json",
+      "sha256": "c81e38bd2ab1481a9605cdeb04293d62e7938b9529924de38171ba67e6a5a973"
+    },
+    {
+      "bundle_path": "inputs/original-foundry.toml",
+      "source_path": "/private/tmp/carry-full-close-transaction-measurement/projects/original/foundry.toml",
+      "sha256": "221de60eb54c0a21cbfe9ea50b3eb5c9ed80744cc36c5fe667058055d28a7eaf"
+    },
+    {
+      "bundle_path": "results/candidate-real.json",
+      "source_path": "/private/tmp/carry-full-close-transaction-measurement/results/candidate-real.json",
+      "sha256": "e2e590bc202cecca4637ef5a6ccc2fca3b8dd2ebd99653698d916aff31dee4fc"
+    },
+    {
+      "bundle_path": "real-receipts/candidate-full.json",
+      "derived_from": "results/candidate-real.json",
+      "case": "full",
+      "sha256": "9650225408a497e20fc7928b5e785d71ec6b24a3afaa4581809a250617a055e2",
+      "note": "case object extracted without field changes"
+    },
+    {
+      "bundle_path": "real-receipts/candidate-partial.json",
+      "derived_from": "results/candidate-real.json",
+      "case": "partial",
+      "sha256": "f219ec7a5f11180eea30cd560432e59fd5aebf3589b4192ea4311e720c7238e1",
+      "note": "case object extracted without field changes"
+    },
+    {
+      "bundle_path": "inputs/candidate-project-input-hashes.json",
+      "source_path": "/private/tmp/carry-full-close-transaction-measurement/projects/candidate/INPUT_HASHES.json",
+      "sha256": "71c9d1d2bb08f41964ffd3db0f0aa3ec7b413b5cfe7de650e32f00a7bf80bfbd"
+    },
+    {
+      "bundle_path": "inputs/candidate-genesis-review.json",
+      "source_path": "/private/tmp/carry-full-close-transaction-measurement/projects/candidate/exports/GENESIS_REVIEW.json",
+      "sha256": "70cdedd71e17e6ad882deb07489947ac1c33a3b6f473d8ec8987b3900e54d003"
+    },
+    {
+      "bundle_path": "inputs/candidate-foundry.toml",
+      "source_path": "/private/tmp/carry-full-close-transaction-measurement/projects/candidate/foundry.toml",
+      "sha256": "221de60eb54c0a21cbfe9ea50b3eb5c9ed80744cc36c5fe667058055d28a7eaf"
+    },
+    {
+      "bundle_path": "inputs/final-real/PARENT_PRESTATE_IDENTITY_REVIEW.json",
+      "source_path": "/private/tmp/carry-full-close-transaction-measurement/PARENT_PRESTATE_IDENTITY_REVIEW.json",
+      "sha256": "451a59c2589d65dde459ef485bbd8532a3c0a6e21062278141d388979ef9b9f2"
+    },
+    {
+      "bundle_path": "inputs/final-real/COMMITTED_PRESTATE_REVIEW.json",
+      "source_path": "/private/tmp/carry-full-close-transaction-measurement/COMMITTED_PRESTATE_REVIEW.json",
+      "sha256": "d0957cb5265f89a59f78be67103fae617b4fef39c8eb674daa4d52064e5078b3"
+    },
+    {
+      "bundle_path": "inputs/final-real/LOCAL_RUN_APPROVAL.json",
+      "source_path": "/private/tmp/carry-full-close-transaction-measurement/LOCAL_RUN_APPROVAL.json",
+      "sha256": "0d9a0ebb17adda78440f573391aab8b0458a141e8f139f651a5c803935051a4f"
+    },
+    {
+      "bundle_path": "inputs/final-real/prepared-manifest.json",
+      "source_path": "/private/tmp/carry-full-close-transaction-measurement/PREPARED_ARTIFACT_HASHES.json",
+      "sha256": "e6b3b769b2cbbe26101d787434a705f1e86745b5949b6622f576558bee7982ce"
+    },
+    {
+      "bundle_path": "scripts/review_prestate_identity.py",
+      "source_path": "/private/tmp/carry-full-close-transaction-measurement/review_prestate_identity.py",
+      "sha256": "aa2b106315e4527d99e9f7cb4d9b7032b8d7348484569caef18bb0638be2e831"
+    },
+    {
+      "bundle_path": "logs/carry-context-original-real-export-parent.log",
+      "source_path": "/private/tmp/carry-context-original-real-export-parent.log",
+      "sha256": "db798887c09a13a70b3a311423e152586c5b9f4ff476ceed98861fc5ff6ea5b0"
+    },
+    {
+      "bundle_path": "logs/carry-context-original-real-receipts-parent.log",
+      "source_path": "/private/tmp/carry-context-original-real-receipts-parent.log",
+      "sha256": "96ba66082a267fc948a93e274817f40bcd04cfdf2c09eddbbe7deb87e21230ed"
+    },
+    {
+      "bundle_path": "logs/carry-context-candidate-real-export-parent.log",
+      "source_path": "/private/tmp/carry-context-candidate-real-export-parent.log",
+      "sha256": "a09427f95f0206be977ce9c2b1ec22117ccd2e3e7fba0e271815bc19b9d475f3"
+    },
+    {
+      "bundle_path": "logs/carry-context-candidate-real-receipts-parent.log",
+      "source_path": "/private/tmp/carry-context-candidate-real-receipts-parent.log",
+      "sha256": "fd3f0fcd70f645c5d9e59ed273df89187e2d949616be9de21aef4a6e1d2844e9"
+    },
+    {
+      "bundle_path": "audits/parent-final-measurement-verification.json",
+      "source_path": "/private/tmp/carry-full-close-transaction-measurement/PARENT_FINAL_MEASUREMENT_VERIFICATION.json",
+      "sha256": "7802430a35db6e176c1c5eaa9fe07c5eeb370df528aef4466813b03a1f5f8db1"
+    },
+    {
+      "bundle_path": "inputs/unit-as-run/COMMITTED_PRESTATE_REVIEW.json",
+      "source_path": "/private/tmp/carry-full-close-transaction-measurement/history/pre-lender-funding-20261016T054306Z/before/COMMITTED_PRESTATE_REVIEW.json",
+      "sha256": "586d02b6e5973f430346741d6c4dca67a7b5a416aa30d33b2c1e08dece7191d6"
+    },
+    {
+      "bundle_path": "inputs/unit-as-run/PARENT_PRESTATE_IDENTITY_REVIEW.json",
+      "source_path": "/private/tmp/carry-full-close-transaction-measurement/history/pre-lender-funding-20261016T054306Z/before/PARENT_PRESTATE_IDENTITY_REVIEW.json",
+      "sha256": "084f06c3d10093dad8e17b96e748074cdf9a3da7493de7d8bfe0460359e45f49"
+    },
+    {
+      "bundle_path": "inputs/unit-as-run/LOCAL_RUN_APPROVAL.json",
+      "source_path": "/private/tmp/carry-full-close-transaction-measurement/history/pre-lender-funding-20261016T054306Z/before/LOCAL_RUN_APPROVAL.json",
+      "sha256": "e6402879a91b44b4d747ed41137f7f43e04810be126fce91f5af5e038349e0f5"
+    }
+  ],
+  "no_portability_claim": true,
+  "provenance_epochs": {
+    "unit_receipts": {
+      "runner_sha256": "0f3a396dff9855959742346f7d00e71c380a30fad2d18639f5b566e22a9258c3",
+      "prepared_manifest_sha256": "d75b88755791785c2fa93f697410e1760ca30791b8cb10d06ab1f9b023c4551b",
+      "real_exporter_at_that_epoch_sha256": "25123ced48affb295a486a0e0d0c81ad2d00d80292c5d22600844f5433f1a2b4",
+      "unit_exporter_unchanged": true
+    },
+    "funded_real_pending": {
+      "prepared_manifest_sha256": "7e8d5aecdeeb682ac5a39b62618e5e4f909f70f1d6eae11159f7324a38813da1",
+      "real_exporter_sha256": "a30e2d3c675e2a6493f0c50d37b6f2b685a53440919c8656fe05165633c5adf4",
+      "extra_mint_fix_status": "UNCONFIRMED_DIAGNOSTIC_ONLY",
+      "new_approval": "WITHHELD_PENDING_MECHANISM_RECONCILIATION",
+      "status": "SUPERSEDED_DIAGNOSTIC_PREPARATION_NOT_ACCEPTED_REAL_MEASUREMENT"
+    },
+    "setup_context_preparation": {
+      "status": "PARENT_EXECUTED_REAL_EXPORTS_AND_4_TRANSACTIONS",
+      "real_exporter_sha256": "602fc66f08ecae1d6385d3909364decb7958fefa53e79866e84f83e81520633c",
+      "measurement_gas_fixture_sha256": "05122816d3e3065c4c28a15a2d8f15ed50bb976425564f9599c48f01f7d9c6b3",
+      "historical_gas_fixture_sha256": "2192bc44167d47026e47ff09951fdde26ae48bf0bd0b7c624164141b84173141",
+      "prepared_manifest": "PENDING_ROOT_REFREEZE; prior manifests are historical and not assigned to new code",
+      "production_source": "unchanged",
+      "hypothesis": "test-context setup may materialize complete setup writes; requires actual alloc and transaction validation",
+      "prepared_manifest_sha256": "e6b3b769b2cbbe26101d787434a705f1e86745b5949b6622f576558bee7982ce",
+      "prestate_review_sha256": "d0957cb5265f89a59f78be67103fae617b4fef39c8eb674daa4d52064e5078b3",
+      "parent_identity_review_sha256": "451a59c2589d65dde459ef485bbd8532a3c0a6e21062278141d388979ef9b9f2",
+      "local_approval_sha256": "0d9a0ebb17adda78440f573391aab8b0458a141e8f139f651a5c803935051a4f",
+      "review_checker_sha256": "aa2b106315e4527d99e9f7cb4d9b7032b8d7348484569caef18bb0638be2e831"
+    }
+  },
+  "real_failure_causal_status": "oldraw omitted known setup storage/code; zero exported CDT explains first insufficient-balance failure. Same-test setup restores checked state and real transactions pass. Internal dump omission cause unproven."
+}
