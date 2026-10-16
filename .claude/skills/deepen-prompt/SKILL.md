@@ -1,0 +1,1 @@
+../../../plugins/deepen-prompt/skills/deepen-prompt/SKILL.md

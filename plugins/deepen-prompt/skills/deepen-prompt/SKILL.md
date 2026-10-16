@@ -1,6 +1,6 @@
 ---
 name: deepen-prompt
-description: "Turn a user prompt into a deeper version of the same task before you do it — not a bigger one. The plugin's UserPromptSubmit hook tells you to load this skill on each user prompt, in every repo. Load it when that hook reminder appears, and when the user says: deepen this, deeper version, what would a top professional do, rewrite my prompt, start from raw material, how would we know this is right. You write four answers (professional moves not asked for, rawest material, methods and tools, an external check), rewrite the prompt, then do the rewritten task. Skip it for a prompt that starts with `raw:` or `/`, or a short reply such as yes or go. Not for judging whether a finished claim is verified, and not for a wording-only rewrite."
+description: "Turn a user prompt into a deeper version of the same task before you do it — not a bigger one. A UserPromptSubmit hook (from the deepen-prompt plugin, or a repo's own copy) tells you to load this skill on each user prompt. Load it when that hook reminder appears, and when the user says: deepen this, deeper version, what would a top professional do, rewrite my prompt, start from raw material, how would we know this is right. You write four answers (professional moves not asked for, rawest material, methods and tools, an external check), rewrite the prompt, then do the rewritten task. Skip it for a prompt that starts with `raw:` or `/`, or a short reply such as yes or go. Not for judging whether a finished claim is verified, and not for a wording-only rewrite."
 ---
 
 # deepen-prompt — a deeper version of the task, not a bigger one
@@ -16,8 +16,9 @@ Source: a user-supplied meta-prompt (2026-10-16). Its text:
 > result is right. Then rewrite my prompt to ask for exactly that.
 <!-- ste-on -->
 
-The plugin hook `hooks/deepen-prompt.py` adds a reminder to each user prompt.
-The reminder tells you to apply this skill. The hook skips a prompt that starts
+The hook `hooks/deepen-prompt.py` adds a reminder to each user prompt. It
+comes from the deepen-prompt plugin or from a repo's own copy. When both run,
+only one reminder appears. The reminder tells you to apply this skill. The hook skips a prompt that starts
 with `raw:` or `/`, and a prompt of fewer than 4 words. It also skips a message
 from the harness, such as a sub-agent report or a task notification. The
 environment variable `DEEPEN_PROMPT=off` turns the hook off for a session.
