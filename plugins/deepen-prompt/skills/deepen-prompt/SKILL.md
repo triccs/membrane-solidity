@@ -87,7 +87,9 @@ Write one line that says why you skipped. Then do the task.
 8. Rewrite the prompt. Ask for exactly the result of answers 1 to 4. Keep the
    deliverable the same size or smaller than the original request.
 9. Do the rewritten task. Do not wait for approval, unless the rewrite changes
-   which deliverable the user gets. In that case, ask first.
+   which deliverable the user gets. In that case, ask first. End the
+   deliverable with one line that names the oracles it rests on. The reader
+   then sees the sources next to the answer.
 10. Run the external check from step 7. Report its result as the last line of
    your answer. If the check failed, say so.
 
