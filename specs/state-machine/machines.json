@@ -16654,6 +16654,201 @@
    "gaps": [
     "ERC20/ERC20Permit functions are OpenZeppelin (lib/openzeppelin-contracts); CDT and MBRN are ERC20Permit (MembraneToken), collateral tokens are external."
    ]
+  },
+  {
+   "id": "app-position-rate-tracker",
+   "domain": "app",
+   "name": "Position measured cost and income tracker",
+   "repo": "app",
+   "instance": "One selected PositionV0 position, fixed current quantities/source prices; unmerged Q34 candidate, not promoted at the registry app baseline",
+   "key": "readId + chainId + protocol + venue + market + pinned source block + fetched time",
+   "states": [
+    {
+     "id": "Hidden",
+     "status": "ASSUMED",
+     "encoding": "No selected position; no personal tracker",
+     "basis": "board:Q34 owner approval 7baeb6c; candidate implementation app:components/PositionV0/PositionV0.tsx#Positions; candidate feat/q34-cost-reward-tracker; source commit recorded in state-machines/q34-source-review.json; not the registry app baseline 27753ea1",
+     "implementation_ref": "app:components/PositionV0/PositionV0.tsx#Positions"
+    },
+    {
+     "id": "AnchorLoading",
+     "status": "ASSUMED",
+     "encoding": "Block observation time unresolved; current dollar figures withheld; dated history may render",
+     "basis": "board:Q34 owner approval 7baeb6c; candidate implementation app:components/PositionV0/useCostReward.ts#useCostReward; candidate feat/q34-cost-reward-tracker; source commit recorded in state-machines/q34-source-review.json; not the registry app baseline 27753ea1",
+     "implementation_ref": "app:components/PositionV0/useCostReward.ts#useCostReward"
+    },
+    {
+     "id": "MeasuredComplete",
+     "status": "ASSUMED",
+     "encoding": "Fresh actual source-oracle USD values and all cost/income components known; spread equals income minus interest",
+     "basis": "board:Q34 owner approval 7baeb6c; candidate implementation app:lib/position/costReward.ts#buildCostReward; candidate feat/q34-cost-reward-tracker; source commit recorded in state-machines/q34-source-review.json; not the registry app baseline 27753ea1",
+     "implementation_ref": "app:lib/position/costReward.ts#buildCostReward"
+    },
+    {
+     "id": "MeasuredPartial",
+     "status": "ASSUMED",
+     "encoding": "A side lacks price/rate/native-income coverage; independent complete side may remain; no incomplete spread",
+     "basis": "board:Q34 owner approval 7baeb6c; candidate implementation app:lib/position/costReward.ts#rateContributions; candidate feat/q34-cost-reward-tracker; source commit recorded in state-machines/q34-source-review.json; not the registry app baseline 27753ea1",
+     "implementation_ref": "app:lib/position/costReward.ts#rateContributions"
+    },
+    {
+     "id": "Stale",
+     "status": "ASSUMED",
+     "encoding": "Source block older than 15 minutes or invalid future age, or non-onchain provenance; current figures hidden and hatched",
+     "basis": "board:Q34 owner approval 7baeb6c; candidate implementation app:components/PositionV0/CostRewardTracker.tsx#CostRewardContent; candidate feat/q34-cost-reward-tracker; source commit recorded in state-machines/q34-source-review.json; not the registry app baseline 27753ea1",
+     "implementation_ref": "app:components/PositionV0/CostRewardTracker.tsx#CostRewardContent"
+    },
+    {
+     "id": "AnchorUnavailable",
+     "status": "ASSUMED",
+     "encoding": "Missing/wrong source block, unsupported chain, RPC failure or 25 second read deadline; current figures withheld",
+     "basis": "board:Q34 owner approval 7baeb6c; candidate implementation app:lib/position/costReward.ts#readRateAnchor; candidate feat/q34-cost-reward-tracker; source commit recorded in state-machines/q34-source-review.json; not the registry app baseline 27753ea1",
+     "implementation_ref": "app:lib/position/costReward.ts#readRateAnchor"
+    },
+    {
+     "id": "NoDebt",
+     "status": "ASSUMED",
+     "encoding": "No active debt; no debt cost, forecast or time-to-line; measured income may remain",
+     "basis": "board:Q34 owner approval 7baeb6c; candidate implementation app:lib/position/costReward.ts#buildCostReward; candidate feat/q34-cost-reward-tracker; source commit recorded in state-machines/q34-source-review.json; not the registry app baseline 27753ea1",
+     "implementation_ref": "app:lib/position/costReward.ts#buildCostReward"
+    }
+   ],
+   "transitions": [
+    {
+     "from": "Hidden",
+     "to": "AnchorLoading",
+     "trigger": "ui:select-position",
+     "actor": "app",
+     "guard": "A source-backed selected position is available",
+     "effect": "Start pinned block-time lookup",
+     "status": "ASSUMED",
+     "basis": "board:Q34 owner-approved read-only tracker; candidate implementation app:components/PositionV0/useCostReward.ts#useCostReward; candidate feat/q34-cost-reward-tracker; source commit recorded in state-machines/q34-source-review.json; not the registry app baseline 27753ea1",
+     "implementation_ref": "app:components/PositionV0/useCostReward.ts#useCostReward"
+    },
+    {
+     "from": "AnchorLoading",
+     "to": "MeasuredComplete",
+     "trigger": "ui:block-time-resolved",
+     "actor": "app",
+     "guard": "Exact mainnet block timestamp, age<=15min, source-oracle USD basis and both complete sides",
+     "effect": "Render measured annualized snapshots; allow complete spread",
+     "status": "ASSUMED",
+     "basis": "board:Q34 owner-approved read-only tracker; candidate implementation app:lib/position/costReward.ts#buildCostReward; candidate feat/q34-cost-reward-tracker; source commit recorded in state-machines/q34-source-review.json; not the registry app baseline 27753ea1",
+     "implementation_ref": "app:lib/position/costReward.ts#buildCostReward"
+    },
+    {
+     "from": "AnchorLoading",
+     "to": "MeasuredPartial",
+     "trigger": "ui:block-time-resolved",
+     "actor": "app",
+     "guard": "Fresh block time but a required component or measured dollar valuation is missing",
+     "effect": "Render eligible independent side; suppress incomplete total/spread",
+     "status": "ASSUMED",
+     "basis": "board:Q34 owner-approved read-only tracker; candidate implementation app:lib/position/costReward.ts#buildCostReward; candidate feat/q34-cost-reward-tracker; source commit recorded in state-machines/q34-source-review.json; not the registry app baseline 27753ea1",
+     "implementation_ref": "app:lib/position/costReward.ts#buildCostReward"
+    },
+    {
+     "from": "AnchorLoading",
+     "to": "AnchorUnavailable",
+     "trigger": "ui:block-time-failed",
+     "actor": "app",
+     "guard": "No valid identity/timestamp, unsupported chain, RPC error or 25s deadline",
+     "effect": "Keep dated history; withhold current figures",
+     "status": "ASSUMED",
+     "basis": "board:Q34 owner-approved read-only tracker; candidate implementation app:lib/position/costReward.ts#readRateAnchor; candidate feat/q34-cost-reward-tracker; source commit recorded in state-machines/q34-source-review.json; not the registry app baseline 27753ea1",
+     "implementation_ref": "app:lib/position/costReward.ts#readRateAnchor"
+    },
+    {
+     "from": "MeasuredComplete",
+     "to": "Stale",
+     "trigger": "time:clock-update",
+     "actor": "app",
+     "guard": "Current observation exceeds freshness budget",
+     "effect": "Hatch current area; hide current figures",
+     "status": "ASSUMED",
+     "basis": "board:Q34 owner-approved read-only tracker; candidate implementation app:components/PositionV0/CostRewardTracker.tsx#CostRewardContent; candidate feat/q34-cost-reward-tracker; source commit recorded in state-machines/q34-source-review.json; not the registry app baseline 27753ea1",
+     "implementation_ref": "app:components/PositionV0/CostRewardTracker.tsx#CostRewardContent"
+    },
+    {
+     "from": "MeasuredPartial",
+     "to": "Stale",
+     "trigger": "time:clock-update",
+     "actor": "app",
+     "guard": "Current observation exceeds freshness budget",
+     "effect": "Hatch current area; hide current figures",
+     "status": "ASSUMED",
+     "basis": "board:Q34 owner-approved read-only tracker; candidate implementation app:components/PositionV0/CostRewardTracker.tsx#CostRewardContent; candidate feat/q34-cost-reward-tracker; source commit recorded in state-machines/q34-source-review.json; not the registry app baseline 27753ea1",
+     "implementation_ref": "app:components/PositionV0/CostRewardTracker.tsx#CostRewardContent"
+    },
+    {
+     "from": "AnchorLoading",
+     "to": "NoDebt",
+     "trigger": "ui:block-time-resolved",
+     "actor": "app",
+     "guard": "Every debt amount is zero",
+     "effect": "No debt label; income remains independently eligible",
+     "status": "ASSUMED",
+     "basis": "board:Q34 owner-approved read-only tracker; candidate implementation app:lib/position/costReward.ts#buildCostReward; candidate feat/q34-cost-reward-tracker; source commit recorded in state-machines/q34-source-review.json; not the registry app baseline 27753ea1",
+     "implementation_ref": "app:lib/position/costReward.ts#buildCostReward"
+    },
+    {
+     "from": "Stale",
+     "to": "AnchorLoading",
+     "trigger": "ui:retry",
+     "actor": "app",
+     "guard": "A new source read identity is issued",
+     "effect": "Resolve the new block clock without retaining old current figures",
+     "status": "ASSUMED",
+     "basis": "board:Q34 owner-approved read-only tracker; candidate implementation app:components/PositionV0/useCostReward.ts#useCostReward; candidate feat/q34-cost-reward-tracker; source commit recorded in state-machines/q34-source-review.json; not the registry app baseline 27753ea1",
+     "implementation_ref": "app:components/PositionV0/useCostReward.ts#useCostReward"
+    },
+    {
+     "from": "AnchorUnavailable",
+     "to": "AnchorLoading",
+     "trigger": "ui:retry",
+     "actor": "app",
+     "guard": "A new source read identity is issued",
+     "effect": "Resolve observation clock again",
+     "status": "ASSUMED",
+     "basis": "board:Q34 owner-approved read-only tracker; candidate implementation app:components/PositionV0/useCostReward.ts#useCostReward; candidate feat/q34-cost-reward-tracker; source commit recorded in state-machines/q34-source-review.json; not the registry app baseline 27753ea1",
+     "implementation_ref": "app:components/PositionV0/useCostReward.ts#useCostReward"
+    },
+    {
+     "from": "MeasuredComplete",
+     "to": "AnchorLoading",
+     "trigger": "ui:selection-or-read-changed",
+     "actor": "app",
+     "guard": "Read identity or selected position changed",
+     "effect": "Reject obsolete receipts before rendering",
+     "status": "ASSUMED",
+     "basis": "board:Q34 owner-approved read-only tracker; candidate implementation app:lib/position/costReward.ts#anchorForRead; candidate feat/q34-cost-reward-tracker; source commit recorded in state-machines/q34-source-review.json; not the registry app baseline 27753ea1",
+     "implementation_ref": "app:lib/position/costReward.ts#anchorForRead"
+    },
+    {
+     "from": "MeasuredPartial",
+     "to": "AnchorLoading",
+     "trigger": "ui:selection-or-read-changed",
+     "actor": "app",
+     "guard": "Read identity or selected position changed",
+     "effect": "Reject obsolete receipts before rendering",
+     "status": "ASSUMED",
+     "basis": "board:Q34 owner-approved read-only tracker; candidate implementation app:lib/position/costReward.ts#costRewardReadKey; candidate feat/q34-cost-reward-tracker; source commit recorded in state-machines/q34-source-review.json; not the registry app baseline 27753ea1",
+     "implementation_ref": "app:lib/position/costReward.ts#costRewardReadKey"
+    }
+   ],
+   "couplings": [
+    {
+     "state": "MeasuredComplete",
+     "target": "position",
+     "effect": "Reads position quantities only; tracker does not sign transactions or alter custody/debt"
+    }
+   ],
+   "gaps": [
+    "All states remain ASSUMED at the shared registry app baseline 27753ea1. Candidate behavior is reviewed separately at the feature branch pin in q34-source-review.json. Promote only after baseline and old reference reconciliation.",
+    "Exactly matched chain/protocol/venue/market/token history. Variable history never substitutes for fixed or mixed debt. Each side aligns its own source clocks.",
+    "Only measured source-oracle USD prices normalize dollar history. An assumed stablecoin peg does not become measured USD. Native LST yield stays missing without source clocks.",
+    "No wallet-coownership deployment attribution, cumulative P&L, forecast bands, joint probability or time-to-line is emitted. Q33 R1 failed all 20 cells."
+   ]
   }
  ],
  "scope": [
