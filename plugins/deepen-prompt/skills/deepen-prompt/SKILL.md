@@ -89,7 +89,8 @@ Write one line that says why you skipped. Then do the task.
 9. Do the rewritten task. Do not wait for approval, unless the rewrite changes
    which deliverable the user gets. In that case, ask first. End the
    deliverable with one line that names the oracles it rests on. The reader
-   then sees the sources next to the answer.
+   then sees the sources next to the answer. If the user set a size limit,
+   keep it. Then name the oracles only in the Deepen block.
 10. Run the external check from step 7. Report its result as the last line of
    your answer. If the check failed, say so.
 
