@@ -110,3 +110,51 @@ sessions without an account step.
   `deepen-prompt` (repo, through the symlink) and `deepen-prompt:deepen-prompt`.
 - Known limit: a machine with the plugin still at v1.0.0 shows 2 reminders in a
   repo that has a copy, until `claude plugin update deepen-prompt@triccs-tools`.
+
+## v1.2.0 (2026-10-17): read the field's oracles first
+
+Source: a variant of the meta-prompt the user shared (credited to @clo_wang).
+It adds a research step to answer 1: "If you are lacking even a bit of
+clarity ... pull information from the top oracles in this field."
+
+Changes: new steps 2–3 (find and read the oracles in this session, cite each
+with its URL or path, and do not skip because a task looks small). An
+"Oracles:" line in the Deepen block. A one-line sources note at the end of
+the deliverable, except when the user set a size limit. The hook reminder
+names the research step.
+
+### External check: `claude plugin eval` A/B (evals/ in this plugin)
+Three tasks whose answer is fixed by an authority: webhook retries (the
+Standard Webhooks spec, AWS backoff-and-jitter, RFC 9110), password hashing
+(OWASP Password Storage Cheat Sheet, RFC 9106) and SLO paging (Google SRE
+Workbook). Graders: `researched` (tool_used WebFetch ≥ 1, both arms),
+`grounded` (the final answer names a specific source), `correct` (matches the
+authority) and `size` (the deliverable kept the requested shape). The judge is
+sonnet, 3 runs per case and arm, and the no-plugin baseline is an ablation arm.
+v1.1 and v1.2 ran on the same suite.
+
+| | v1.1 | v1.2 | no plugin |
+|---|---|---|---|
+| score | 0.43 | 0.87 | ~0.40 |
+| delta vs no plugin | +0.04 | +0.48 | — |
+| researched (traced WebFetch) | 0/9 | 8/9 | 0/9 |
+| grounded | 6/9 | 9/9 | 2–3/9 |
+| correct | 7/9 | 8/9 | 6–7/9 |
+| size | 3/9 | 6/9 | 5–6/9 |
+
+The suite took 4 iterations. Each one found a real defect:
+1. v1.2 fired but skipped research ("from memory ... stakes are low") through
+   its own skip clause. The clause is removed.
+2. The LLM judge sees only the final answer, so research was invisible to it.
+   Added the `tool_used` grader, kept the traces (`--keep-temp`), and made
+   `grounded` a fair one-source pass/fail.
+3. The new sources line broke a user's "3 lines" limit. The user's limit now wins.
+4. The webhook grader (written from memory) said not to retry 404. The spec the
+   agent read says that any non-2xx is a failure to retry, 410 disables and 429
+   throttles (checked at source, lines 275–286). The grader now follows the spec.
+
+Known limits: n = 3 per cell (run-to-run noise was about ±0.1, the effect is
+about 0.4). `WebSearch` was not used inside the eval sandbox, so research there
+is WebFetch only. slo-paging misses `size` in every arm, which is a task
+property. The eval is not in CI because it costs model calls. Run it by hand
+after a skill change: see `evals/README.md`.
