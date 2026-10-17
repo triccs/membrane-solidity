@@ -1175,3 +1175,5 @@ stateDiagram-v2
 - Exactly matched chain/protocol/venue/market/token history. Variable history never substitutes for fixed or mixed debt. Each side aligns its own source clocks.
 - Only measured source-oracle USD prices normalize dollar history. An assumed stablecoin peg does not become measured USD. Native LST yield stays missing without source clocks.
 - No wallet-coownership deployment attribution, cumulative P&L, forecast bands, joint probability or time-to-line is emitted. Q33 R1 failed all 20 cells.
+- Morpho source borrowRateView is an interval average retained for native accrual. Current borrower and supplier rates require same-block known AdaptiveCurve state, exact average replay and accrued utilization; failed replay withholds both. Zero IRM is explicitly interest-free.
+- Morpho loan-token dollars prefer positive finite observed oracle values. Allowlisted peg fallback stays assumed and suppressed in the tracker. Fresh block time does not establish the underlying oracle feed age.
