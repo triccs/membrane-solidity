@@ -1,0 +1,33 @@
+{
+  "status": "PASS",
+  "archive_sha256": "d0385ce2a61d427e5b575359c94a8beeffd93882a47c4954d44e402cffcca95d",
+  "manifest_sha256": "524857b5d839bbaf3aa555f29341d34c9223acdc437de5b278f73163aa5857d1",
+  "regular_members": 831,
+  "payload_bytes": 72504027,
+  "origin_comparisons": 831,
+  "content_objects": 749,
+  "source_maps": {
+    "original": 1246,
+    "candidate": 1246
+  },
+  "positive_receipts": [
+    {
+      "member": "runs/coverage-candidate-38c2a9255bc4452b9bd8797ca4b91b86/result.json",
+      "sha256": "3e7e012cc7c2370c784fa76fe887f213d652994d1320632049cd204742a42986",
+      "named_passes": 65
+    },
+    {
+      "member": "runs/native-candidate-e33a0fc880b8475f9998f5a2452cd304/result.json",
+      "sha256": "4afc6787eb00e398cc1d41113a7f5f4eb306ab1f954e48370d722e22f6c87e19",
+      "named_passes": 66
+    },
+    {
+      "member": "runs/native-original-91ef617cfd5941d2a66016c1b0cdf48f/result.json",
+      "sha256": "9b85e5d4217ce12cb1c5ee17fc8aa49ac0a549f14b4d00b5ce06a8af770d9811",
+      "named_passes": 66
+    }
+  ],
+  "precompiler_refusals": 1,
+  "header_check": "strict regular-only deterministic gzip/tar headers, canonical unique safe names and every payload/origin hash",
+  "scope": "Independent parent archive/source/status review. Parent separately ran native66/66 and coverage65 and verified raw logs, selected compiler evidence and LCOV. WholeAST/adoption and other acceptance gates remain open."
+}

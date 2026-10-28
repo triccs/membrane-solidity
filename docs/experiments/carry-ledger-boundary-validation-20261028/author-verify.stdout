@@ -1,0 +1,7 @@
+{
+  "members": 831,
+  "payload_bytes": 72504027,
+  "project_checks": true,
+  "origins_checked": true,
+  "scope": "Exact archived source/log/receipt/compiler-proof bindings; not AST coverage completeness or new execution"
+}
