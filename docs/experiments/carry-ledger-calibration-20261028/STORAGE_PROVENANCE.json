@@ -1,0 +1,37 @@
+{
+  "scope": "Only two owned compiler snapshot files already preserved byte-for-byte in published036178e2 archive83c64c; source inputs, logs, receipts and snapshot manifest retained.",
+  "files": [
+    {
+      "member": "first-calibration-old64c/compiler-outputs-before-graph-repair/0d3712583b2f6f65.json",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/mutation/runs/mutant-100-6d9165ed7fdb454ea05128d69310bf19/compiler-outputs-before-graph-repair/0d3712583b2f6f65.json",
+      "bytes": 27449543,
+      "sha256": "df8443bcaa306445a5f2070b9b5f5950b2b65da143bbc433d0f0d0ff937f833d",
+      "header": {
+        "type": "regular",
+        "mode": 420,
+        "uid": 0,
+        "gid": 0,
+        "uname": "",
+        "gname": "",
+        "mtime": 0
+      }
+    },
+    {
+      "member": "first-calibration-old64c/compiler-outputs-before-graph-repair/CuratorCarryLedger.json",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/mutation/runs/mutant-100-6d9165ed7fdb454ea05128d69310bf19/compiler-outputs-before-graph-repair/CuratorCarryLedger.json",
+      "bytes": 1168078,
+      "sha256": "25f667a59fece9261253f179f3c357b820ac2b34c3978cc14e28d357777b980b",
+      "header": {
+        "type": "regular",
+        "mode": 420,
+        "uid": 0,
+        "gid": 0,
+        "uname": "",
+        "gname": "",
+        "mtime": 0
+      }
+    }
+  ],
+  "free_before": 2149507072,
+  "free_after": 2178154496
+}

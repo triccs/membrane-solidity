@@ -1,0 +1,23 @@
+{
+  "utc": "2026-10-28T23:38:43.202510+00:00",
+  "command": [
+    "/opt/homebrew/opt/python@3.14/bin/python3.14",
+    "-B",
+    "-m",
+    "unittest",
+    "test_compile_target_controls",
+    "test_expanded_executor_controls",
+    "test_mutation_controls"
+  ],
+  "cwd": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/mutation",
+  "exit_code": 0,
+  "raw_log_sha256": "787ea448245592cc77ac3ede9726cc6002a1af5a1ce8fc7a4fd815534edf13ff",
+  "sources": {
+    "run_one_mutant.py": "593908a17147e798f0b2307f207364f334cc62b92355533433cb2db41b6fefb3",
+    "mutation_core.py": "5c42672a4f7e5062d8cabba10383f314b7431fe6fa790f947d993e61098cf29c",
+    "test_compile_target_controls.py": "5a446f05b03e8f9dce068d9f35ba40e3d4fc861d65dca3de5d5280bd9d60f75d",
+    "test_expanded_executor_controls.py": "6d42b03d8419ca50cd177f2c0b79641a6e02fd0acea2bf8c1bed8969df586e60",
+    "test_mutation_controls.py": "3d579149fbeb276d0abcea1a24ec8dd271ad9907b2e324ddf0760eb1894f38ed"
+  },
+  "scope": "Parent pure60-control rerun; no native compilation or contract economics change."
+}

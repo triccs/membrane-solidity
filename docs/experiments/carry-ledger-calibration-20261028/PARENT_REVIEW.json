@@ -1,0 +1,10 @@
+{
+  "status": "APPROVED_FOR_PUBLICATION",
+  "scope": "One semantic calibration100 only. No campaign score, denominator acceptance, acceptance-gate closure or candidate adoption. Full mutant build-info unavailable; retained compact proofs and artifact explicitly distinguished from full pristine-after output.",
+  "archive_sha256": "7aa679d47b40983d0067b54581dc6610c393cb71aba1b865794c6f4f0bd05fdb",
+  "manifest_sha256": "01ea4c93123a487b42602c413d7b3ad5246e4f61c6d7686dbced4d54f639453e",
+  "root_review": "Actual README/verifier/control diffs read; strict64-member/current-origin checks, project3dependencies and7archive controls independently rerun. Fresh nonauthor packet refutation found no blocker. Actual case/runtime review retained as49c086b50b84178e7051484a1be3f5df8942d19358f3a49dad8520268627f602.",
+  "packet_checks_sha256": "9ca73beb09ea01725c657922f27a1c1edb1e0fb4d1e3ce24eb680413a2a18fa1",
+  "executor60_control_receipt_sha256": "210ce6588959488d18c5296d3e87f1aecfe78031283f2bf0c1bb7c3675fbc2cb",
+  "executor60_control_log_sha256": "787ea448245592cc77ac3ede9726cc6002a1af5a1ce8fc7a4fd815534edf13ff"
+}

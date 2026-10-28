@@ -1,0 +1,49 @@
+{
+  "scope": "Supplemental files outside immutable64-member archive, excluding this list. Parent publication verification complete.",
+  "files": {
+    "EVIDENCE_MANIFEST.json": {
+      "bytes": 25630,
+      "sha256": "01ea4c93123a487b42602c413d7b3ad5246e4f61c6d7686dbced4d54f639453e"
+    },
+    "PARENT_CONTROLS.log": {
+      "bytes": 105,
+      "sha256": "86c967a00f06ad033ecab8fdfd48f0dfe4f7c54ecd2a5af426df39e10af79aa8"
+    },
+    "PARENT_EXECUTOR60_CONTROLS.json": {
+      "bytes": 1083,
+      "sha256": "210ce6588959488d18c5296d3e87f1aecfe78031283f2bf0c1bb7c3675fbc2cb"
+    },
+    "PARENT_EXECUTOR60_CONTROLS.log": {
+      "bytes": 159,
+      "sha256": "787ea448245592cc77ac3ede9726cc6002a1af5a1ce8fc7a4fd815534edf13ff"
+    },
+    "PARENT_PACKET_CHECKS.json": {
+      "bytes": 731,
+      "sha256": "9ca73beb09ea01725c657922f27a1c1edb1e0fb4d1e3ce24eb680413a2a18fa1"
+    },
+    "PARENT_REVIEW.json": {
+      "bytes": 1114,
+      "sha256": "1510dbaa1fb63ac9228eaeb3152f0ed7baa83ba779bfa7ebcb76dd288127e8db"
+    },
+    "README.md": {
+      "bytes": 5268,
+      "sha256": "21c3014bb0e11476f50a40a989f66d35b414ae9aabdef7ab70b820acb47c2cb6"
+    },
+    "STORAGE_PROVENANCE.json": {
+      "bytes": 1485,
+      "sha256": "cc17d630d34d194ca90faf8a166216bb7599264c33dec8f190f7a0765557d232"
+    },
+    "evidence.tar.gz": {
+      "bytes": 3114850,
+      "sha256": "7aa679d47b40983d0067b54581dc6610c393cb71aba1b865794c6f4f0bd05fdb"
+    },
+    "test_archive_controls.py": {
+      "bytes": 1699,
+      "sha256": "e070a2e7115d20e8deb9ce264f133ec90224fdc898560b82097684a2bdbca783"
+    },
+    "verify_archive.py": {
+      "bytes": 6957,
+      "sha256": "3dc6bbb9d6376937ac1413115b6142c1339cba1472be6e2f2337b42443dca1d6"
+    }
+  }
+}

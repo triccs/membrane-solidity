@@ -1,0 +1,21 @@
+{
+  "strict_archive_and_origins": {
+    "status": "PASS",
+    "member_count": 64,
+    "payload_bytes": 31719548,
+    "archive_sha256": "7aa679d47b40983d0067b54581dc6610c393cb71aba1b865794c6f4f0bd05fdb",
+    "origins_checked": true,
+    "scope": "archive integrity only; no semantic gate or portable runtime claim"
+  },
+  "portable_project_and_dependencies": {
+    "status": "PASS",
+    "members": 64,
+    "dependencies_verified": 3,
+    "calibrated_cases": 1,
+    "scope": "66 pristine before/after;60 pass6 fail mutant. No campaign score; full mutant build-info unavailable."
+  },
+  "archive_rejection_controls": {
+    "exit_code": 0,
+    "raw_log_sha256": "86c967a00f06ad033ecab8fdfd48f0dfe4f7c54ecd2a5af426df39e10af79aa8"
+  }
+}
