@@ -1,0 +1,38 @@
+{
+  "status": "Author and parent troubleshooting archive/dependency verification PASS; no accepted inventory, score, calibration or corrected producer",
+  "archive_sha256": "737046da039db53b3c7fdbe28c07291c4445bc3f26279ff3619d659d2017309c",
+  "files": {
+    "verify_archive.py": {
+      "bytes": 14165,
+      "sha256": "66d0bbc0940e4ebdb4696bf149c7c242808a91d5f311886421bc49b26c545a7e"
+    },
+    "test_archive_controls.py": {
+      "bytes": 3716,
+      "sha256": "4b27ef941f6f2610cebeb50f45af95523ccd38cd02b24726f23811b563664b74"
+    },
+    "README.md": {
+      "bytes": 11620,
+      "sha256": "ee9c5e1fa1429a3b758fb077728117fb38d2c67dc3726f72836ba260cd783606"
+    },
+    "author-controls.stdout": {
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "author-controls.stderr": {
+      "bytes": 105,
+      "sha256": "209637c5270ea62667d3505f25f6e8e713fd220b3020983b799e40ff6ae4138a"
+    },
+    "author-verify.stdout": {
+      "bytes": 458,
+      "sha256": "2594f78062b15f4a46e6fb31537c963e605a755ecb779b44fdd536a5fb9615ef"
+    },
+    "author-verify.stderr": {
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "PARENT_ARCHIVE_REVIEW.json": {
+      "bytes": 606,
+      "sha256": "5c1a6358e563ba84958096c8dac37a0365e49bef5a7493006d61028f7204d2a3"
+    }
+  }
+}

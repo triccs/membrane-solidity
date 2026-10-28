@@ -1,0 +1,10 @@
+{
+  "status": "PASS",
+  "archive_sha256": "737046da039db53b3c7fdbe28c07291c4445bc3f26279ff3619d659d2017309c",
+  "manifest_sha256": "20d1d82aa163e3608d0f6e6c3de5b9f9eacf2c95297f45b4eea1f9ab8863d075",
+  "regular_members": 902,
+  "payload_bytes": 37711552,
+  "current_origin_comparisons": 902,
+  "header_check": "Strict regular-only deterministic gzip/tar headers, canonical unique safe names, every payload/origin SHA",
+  "scope": "Independent parent troubleshooting archive integrity only. No accepted inventory, score, calibration or corrected producer. Sibling e040 source dependency remains required."
+}

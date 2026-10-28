@@ -1,0 +1,14 @@
+{
+  "installed_files": 591,
+  "failed_epochs": 5,
+  "raw_ROR_serialization_patches": 590,
+  "accepted_inventory": false,
+  "score": null,
+  "executor": "PREPARED ONLY; no calibration",
+  "dependency_objects": 749,
+  "dependency_inputs_each": 1246,
+  "members": 902,
+  "payload_bytes": 37711552,
+  "origins_checked": true,
+  "scope": "Troubleshooting bytes/status/source availability only; no generation/compiler/mutation execution or accepted denominator"
+}
