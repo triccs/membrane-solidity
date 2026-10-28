@@ -1989,8 +1989,8 @@ contract Transmuter is
         nonReentrant
         returns (uint256 received, uint256 fee)
     {
-        // Public path: STEP-1 gate ON, no fee exemption, the flat T27
-        // `usage_fee` + the STEP-2b monotone floor + accumulator increment ON.
+        // Public path: STEP-1 gate ON, buy fee zero (Q26-FEE-ASYM), the
+        // STEP-2b monotone floor + accumulator increment ON.
         return _transmuteCore(cdtIn, amount, recipient, true, false, true);
     }
 
@@ -2004,7 +2004,7 @@ contract Transmuter is
     ///                     fee-exemption on the existing self/CDP path).
     /// @param  publicPath  true ⇒ this is the end-user swap: enforce the
     ///                     STEP-2b monotone LP floor and increment the
-    ///                     accumulator (the fee is the flat T27 `usage_fee`).
+    ///                     accumulator (buying CDT is fee-free).
     ///                     false ⇒ vault-internal flow: the retire path is
     ///                     EXEMPT from both the floor and the accumulator
     ///                     (HP-23 — budget is enforced by `retiredOf ≤ drawnOf`).
@@ -2033,18 +2033,20 @@ contract Transmuter is
 
         // [STEP 2: compute the fee per Rust:968-995. Allowlisted callers, the
         //          contract itself, and fee-exempt vault flows bypass the fee.
-        //          Every non-exempt swap pays the flat `usage_fee` in both
-        //          directions (owner ruling T27, 2026-10-10: drop the HP-13
-        //          utilization curve and its 5% ceiling; the STEP-2b LP floor
-        //          stays the capacity bound). usage_fee==0 or ≥1.0 are both
-        //          error-cases for non-exempt callers (Rust's strict policy).]
+        //          Buying CDT (paired→CDT, !cdtIn) is FREE (owner ruling
+        //          2026-10-28, board Q26-FEE-ASYM: entry flow carries no lender
+        //          risk while USDC holds its peg; the STEP-2b LP floor and the
+        //          T25 depeg breaker bound it, not a fee). A non-exempt
+        //          CDT→paired swap pays the flat `usage_fee` (T27, 2026-10-10:
+        //          no utilization curve). usage_fee==0 or ≥1.0 are both
+        //          error-cases on that leg (Rust's strict policy).]
         bool exempt = feeExempt
             || swapAllowlist[msg.sender]
             || msg.sender == config.cdp_contract
             || msg.sender == address(this);
 
         uint256 effectiveOffered = amount;
-        if (!exempt) {
+        if (!exempt && cdtIn) {
             uint256 uf = config.usage_fee;
             if (uf == 0) revert UsageFeeZero();
             if (uf >= MembraneConstants.DECIMAL_FRACTIONAL) revert UsageFeeBlocks();
@@ -2413,13 +2415,13 @@ contract Transmuter is
         return _currentUtilizationFeeWad();
     }
 
-    /// @notice The public swap fee rate. Owner ruling T27 (2026-10-10)
-    ///         replaced the HP-13 utilization curve with a flat fee in both
-    ///         directions, so this is `config.usage_fee` at every utilization.
-    ///         Kept as a seam because the curator φ and redemption quotes
-    ///         read it through `currentUtilizationFeeWad()`.
-    function _currentUtilizationFeeWad() internal view returns (uint256) {
-        return config.usage_fee;
+    /// @notice The public USDC→CDT (buy) fee rate: zero. T27 (2026-10-10)
+    ///         removed the HP-13 utilization curve and the owner ruling of
+    ///         2026-10-28 (Q26-FEE-ASYM) made buying free. Kept as a seam
+    ///         because the redemption φ quote reads it through
+    ///         `currentUtilizationFeeWad()` and floors it at 50 bp.
+    function _currentUtilizationFeeWad() internal pure returns (uint256) {
+        return 0;
     }
 
     /// @dev W4 auth helper: caller must be a wired-and-listed curator vault.

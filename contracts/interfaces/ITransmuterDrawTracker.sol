@@ -32,8 +32,8 @@ interface ITransmuterDrawTracker {
     function drawnOf(address vault) external view returns (uint256);
     function retiredOf(address vault) external view returns (uint256);
 
-    /// @notice Public-path swap fee, WAD. Flat `usage_fee` at every
-    ///         utilization since owner ruling T27 (2026-10-10) dropped the
-    ///         HP-13 congestion curve.
+    /// @notice Public-path USDC→CDT (buy) fee, WAD. Zero since the owner
+    ///         ruling of 2026-10-28 (Q26-FEE-ASYM); T27 had already dropped
+    ///         the HP-13 congestion curve.
     function currentUtilizationFeeWad() external view returns (uint256);
 }

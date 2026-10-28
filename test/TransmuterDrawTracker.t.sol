@@ -49,7 +49,7 @@ contract TransmuterDrawTrackerTest is Test {
     bytes32 internal constant ASSET = bytes32("eth");
 
     uint256 internal constant BASE_FEE = 1e16; // 1%
-    // T27: the public fee is this flat rate at every utilization.
+    // usage_fee: charged only on a non-exempt CDT→paired swap (T27, Q26-FEE-ASYM).
 
     function _defaultConfig() internal view returns (Transmuter.TConfig memory) {
         return Transmuter.TConfig({
@@ -306,13 +306,13 @@ contract TransmuterDrawTrackerTest is Test {
         assertEq(tr.cumulativePairedSwappedIn(), 1_000e18);
         assertEq(tr.cumulativePairedDeposited(), 1_000e18);
 
-        // Public non-allowlisted paired→CDT now reverts on the floor. The
-        // public fee is the flat base (1%, T27) even at u=1, so
-        // effectiveOffered = 9.9 and requested = 1000 + 9.9 = 1009.9. (Floor
-        // check precedes the pull, so LP needs no allowance to hit it.)
+        // Public non-allowlisted paired→CDT now reverts on the floor. Buying
+        // is fee-free (Q26-FEE-ASYM), so effectiveOffered = 10 and
+        // requested = 1000 + 10 = 1010. (Floor check precedes the pull, so
+        // LP needs no allowance to hit it.)
         vm.prank(LP);
         vm.expectRevert(
-            abi.encodeWithSelector(Transmuter.ExceedsUsdcLpFloor.selector, 10099e17, 1_000e18)
+            abi.encodeWithSelector(Transmuter.ExceedsUsdcLpFloor.selector, 1010e18, 1_000e18)
         );
         tr.transmute(false, 10e18, LP);
 
@@ -345,43 +345,43 @@ contract TransmuterDrawTrackerTest is Test {
 
     function test_utilizationFee_atZeroEqualsBase() public {
         // No LP deposited: u = 0 ⇒ base.
-        assertEq(tr.currentUtilizationFeeWad(), BASE_FEE);
+        assertEq(tr.currentUtilizationFeeWad(), 0);
         // With LP but no swaps: still u = 0.
         _depositPairedLP(LP, 1_000e18);
-        assertEq(tr.currentUtilizationFeeWad(), BASE_FEE);
+        assertEq(tr.currentUtilizationFeeWad(), 0);
     }
 
-    /// @notice T27: utilization no longer moves the fee. A buyer pays the
-    ///         same rate at u=0.5 as at u=0 (the HP-13 curve charged 2%).
+    /// @notice Utilization no longer moves the buy fee: it is zero at u=0.5
+    ///         (the HP-13 curve charged 2%).
     function test_utilizationFee_flatAtHalf() public {
         _driveUtilization(1_000e18, 500e18); // u = 0.5
-        assertEq(tr.currentUtilizationFeeWad(), BASE_FEE);
+        assertEq(tr.currentUtilizationFeeWad(), 0);
     }
 
-    /// @notice T27: at full utilization the fee is still the base, not the
-    ///         5% MAX_USAGE_FEE the curve reached.
+    /// @notice At full utilization the buy fee is still zero, not the 5%
+    ///         MAX_USAGE_FEE the curve reached.
     function test_utilizationFee_flatAtOne() public {
         _driveUtilization(1_000e18, 1_000e18); // u = 1.0
-        assertEq(tr.currentUtilizationFeeWad(), BASE_FEE);
+        assertEq(tr.currentUtilizationFeeWad(), 0);
         assertLt(tr.currentUtilizationFeeWad(), MembraneConstants.MAX_USAGE_FEE);
     }
 
-    /// @notice A non-allowlisted paired→CDT swap at u=0.5 pays the flat base
-    ///         in BOTH directions (T27); vault draw/retire pay nothing.
+    /// @notice A non-allowlisted paired→CDT swap at u=0.5 pays NO fee
+    ///         (Q26-FEE-ASYM); vault draw/retire pay nothing either.
     function test_utilizationFee_appliedOnPublicSwapOnly() public {
         _driveUtilization(1_000e18, 500e18); // u = 0.5
-        assertEq(tr.currentUtilizationFeeWad(), BASE_FEE);
+        assertEq(tr.currentUtilizationFeeWad(), 0);
 
-        // Public swap of 10 paired pays fee = 10 * 1% = 0.1 (the curve charged 0.2).
+        // Public swap of 10 paired pays no fee (the curve charged 0.2).
         // (Re-approve: _driveUtilization's LP deposit consumed LP's allowance.)
         uint256 lpCdtBefore = cdt.balanceOf(LP);
         vm.startPrank(LP);
         paired.approve(address(tr), 10e18);
         (uint256 received, uint256 fee) = tr.transmute(false, 10e18, LP);
         vm.stopPrank();
-        assertEq(fee, 10e18 * BASE_FEE / 1e18); // 0.1e18
+        assertEq(fee, 0);
         assertEq(received, 10e18 - fee);
-        // Balance delta, not just the return value: the buyer gets 9.9 CDT.
+        // Balance delta, not just the return value: the buyer gets all 10 CDT.
         assertEq(cdt.balanceOf(LP) - lpCdtBefore, received);
 
         // Vault flows remain fee-exempt.

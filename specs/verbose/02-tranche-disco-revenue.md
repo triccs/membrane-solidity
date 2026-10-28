@@ -2781,13 +2781,15 @@ the fee source (§9.4). Flags:
   `retiredOf[v] ≤ drawnOf[v]` (`InvariantViolation_RetireGtDraw`). Emits `VaultRetired`.
 - **`currentUtilizationFeeWad() → uint256`** — view over §9.4.
 
-### 9.4 Flat public fee (`_currentUtilizationFeeWad`) — T27
+### 9.4 Public fees (`_currentUtilizationFeeWad`) — T27 + Q26-FEE-ASYM
 
-Owner ruling T27 (2026-10-10): drop the HP-13 utilization curve and its 5%
-ceiling; charge a flat `usage_fee` in both directions (deploy default `5e14`,
-5 bp). `_currentUtilizationFeeWad()` now returns `config.usage_fee` at every
-utilization and is kept only as the seam the curator φ / redemption quotes read
-(`RedemptionEngine` takes `max(50 bp, quote)`, so φ now sits at its 50 bp floor).
+Owner ruling T27 (2026-10-10) dropped the HP-13 utilization curve and its 5%
+ceiling. Owner ruling 2026-10-28 (board Q26-FEE-ASYM): **buying CDT
+(paired→CDT) is free** — entry flow carries no lender risk while USDC holds its
+peg. A non-exempt CDT→paired swap pays the flat `usage_fee` (deploy default
+`5e14`, 5 bp). `_currentUtilizationFeeWad()` returns 0 (the buy fee) and is
+kept only as the seam the redemption φ quote reads (`RedemptionEngine` takes
+`max(50 bp, quote)`, so φ sits at its 50 bp floor).
 The STEP-2b LP floor stays the capacity bound. `MAX_USAGE_FEE` (`5e16`) remains
 the governance cap on `usage_fee`.
 
@@ -2802,7 +2804,7 @@ USDC→CDT path only.
 | VO-41 | `retiredOf[v] ≤ drawnOf[v]` for every touched vault (per-call assert) | `retireForVault` |
 | VO-42 | `drawnOf[v]` / `retiredOf[v]` monotone non-decreasing | `drawForVault`, `retireForVault` |
 | VO-43 | `curatorRegistry` write-once (zero → nonzero, never re-pointed) | `setCuratorRegistry` |
-| VO-44 | `_currentUtilizationFeeWad() == usage_fee` at every `u` (T27; was the HP-13 monotone curve) | `_currentUtilizationFeeWad` |
+| VO-44 | `_currentUtilizationFeeWad() == 0` at every `u`; a public paired→CDT swap pays no fee (Q26-FEE-ASYM; was the HP-13 monotone curve) | `_currentUtilizationFeeWad` |
 | VO-45 | Vault retire does NOT increment `cumulativePairedSwappedIn` (accumulator exempt) | `retireForVault` via `_transmuteCore(publicPath=false)` |
 
 ---

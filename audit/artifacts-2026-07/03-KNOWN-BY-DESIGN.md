@@ -223,7 +223,7 @@ shape.
   flag the strict guards as over-restrictive. → Source: owner requirement (state-vs-balance).
 
 - **`CuratorVault.settleProtocolPayment` force-converts the deposit-asset payment to CDT through the public
-  `transmute()` path (paying the public `usage_fee` — flat since T27, 2026-10-10; was the HP-13 utilization fee) rather than a fee-exempt vault rail.** → OWNER
+  `transmute()` path (this conversion is FREE since the 2026-10-28 owner ruling Q26-FEE-ASYM — so the July-21 conversion-cost penalty is currently zero; was the HP-13 utilization fee) rather than a fee-exempt vault rail.** → OWNER
   RULING 2026-07-21: payment is not allowed in any asset but CDT; a vault must convert, and the conversion
   cost reducing the recorded CDT IS the intended "reduced realized margin ⇒ moves up the redemption queue"
   penalty. A CDT vault (`asset()==cdt`) records directly. Do NOT flag the fee as a leak, nor propose a
