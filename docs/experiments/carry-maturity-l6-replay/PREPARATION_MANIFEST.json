@@ -1,0 +1,1813 @@
+{
+  "status": "PREPARATION_ONLY_BULK_COPY_DEFERRED_DISK_GUARD",
+  "scope": "Exact planned input/evidence origins; NO listed payload copied yet and no archive exists",
+  "resource_stop": {
+    "free_bytes_reported_by_parent": 282243072,
+    "case": "candidate-wrong-event-data-a72eabd6917e453e9b63bd37bbcaf26a",
+    "interpretation": "inconclusive guard refusal before materialization/compiler, not a negative observation"
+  },
+  "parent_reported_results": {
+    "original-positive": {
+      "case": "original-positive",
+      "classification": "five selected replay tests passed; identity review still required",
+      "exit_code": 0,
+      "test_process_exit_code": 0,
+      "test_execution_started": true,
+      "error": null,
+      "minimum_free_bytes": 3142766592,
+      "owned_groups_confirmed_gone": true,
+      "terminal_cancellation_cutoff_sealed": true,
+      "selected_counts": {
+        "pass": 5,
+        "fail": 0,
+        "skip": 0
+      },
+      "origin": "/private/tmp/carry-maturity-l6-native-20261016-b53f29374286439fba5bd8421208c2fa/runs/original-positive-0778d29121724e53b5fa47d889a66b34",
+      "compiler_source_counts": [
+        37
+      ],
+      "build_info_source_count": 37
+    },
+    "candidate-positive": {
+      "case": "candidate-positive",
+      "classification": "five selected replay tests passed; identity review still required",
+      "exit_code": 0,
+      "test_process_exit_code": 0,
+      "test_execution_started": true,
+      "error": null,
+      "minimum_free_bytes": 3125800960,
+      "owned_groups_confirmed_gone": true,
+      "terminal_cancellation_cutoff_sealed": true,
+      "selected_counts": {
+        "pass": 5,
+        "fail": 0,
+        "skip": 0
+      },
+      "origin": "/private/tmp/carry-maturity-l6-native-20261016-b53f29374286439fba5bd8421208c2fa/runs/candidate-positive-66d4d360693b41d1972e14691d667ac9",
+      "compiler_source_counts": [
+        37
+      ],
+      "build_info_source_count": 37
+    },
+    "candidate-wrong-inactive-word": {
+      "case": "candidate-wrong-inactive-word",
+      "classification": "expected-fixture-assertion-observed; NOT positive L6",
+      "exit_code": 0,
+      "test_process_exit_code": 1,
+      "test_execution_started": true,
+      "error": null,
+      "minimum_free_bytes": 2723381248,
+      "owned_groups_confirmed_gone": true,
+      "terminal_cancellation_cutoff_sealed": true,
+      "selected_counts": {
+        "pass": 4,
+        "fail": 1,
+        "skip": 0
+      },
+      "origin": "/private/tmp/carry-maturity-l6-native-20261016-b53f29374286439fba5bd8421208c2fa/runs/candidate-wrong-inactive-word-b664e07c8192483181fca247ed2e576d",
+      "compiler_source_counts": [
+        37
+      ],
+      "build_info_source_count": 37
+    },
+    "candidate-wrong-event-data-guard-refusal": {
+      "case": "candidate-wrong-event-data",
+      "classification": "inconclusive",
+      "exit_code": 86,
+      "test_process_exit_code": null,
+      "test_execution_started": false,
+      "error": "ResourceAbort: Data free bytes below 1.5 GiB",
+      "minimum_free_bytes": 282243072,
+      "owned_groups_confirmed_gone": true,
+      "terminal_cancellation_cutoff_sealed": true,
+      "selected_counts": null,
+      "origin": "/private/tmp/carry-maturity-l6-native-20261016-b53f29374286439fba5bd8421208c2fa/runs/candidate-wrong-event-data-a72eabd6917e453e9b63bd37bbcaf26a",
+      "compiler_source_counts": []
+    }
+  },
+  "parent_export_total_states": 43,
+  "planned_files": [
+    {
+      "origin": "/private/tmp/carry-maturity-l6-preparation-20261016-1698f8094ebf4c4ba2eb46fe4b028082/carry_full_close_maturity.qnt",
+      "destination": "source/carry_full_close_maturity.qnt",
+      "location": "planned direct payload",
+      "bytes": 13726,
+      "sha256": "df5390fc1138d1f21db7ead08f9403b1e15ba9ff1c9944730f1d101da295993b",
+      "copied": false
+    },
+    {
+      "origin": "/private/tmp/carry-maturity-l6-preparation-20261016-1698f8094ebf4c4ba2eb46fe4b028082/carry_maturity_l6_driver.qnt",
+      "destination": "source/carry_maturity_l6_driver.qnt",
+      "location": "planned direct payload",
+      "bytes": 2505,
+      "sha256": "fa7706e6a9eb3ec67568e7d006ca21f18a7b84dc56ec91864dac244a2c88c481",
+      "copied": false
+    },
+    {
+      "origin": "/private/tmp/carry-maturity-l6-preparation-20261016-1698f8094ebf4c4ba2eb46fe4b028082/TRACE_PLAN.json",
+      "destination": "source/TRACE_PLAN.json",
+      "location": "planned direct payload",
+      "bytes": 2036,
+      "sha256": "4c9f0b1ac9c66264294fdacb98bdbe025c26a06103b4c04df6eaaafa1434333a",
+      "copied": false
+    },
+    {
+      "origin": "/private/tmp/carry-maturity-l6-preparation-20261016-1698f8094ebf4c4ba2eb46fe4b028082/SOURCE_PINS.json",
+      "destination": "source/SOURCE_PINS.json",
+      "location": "planned direct payload",
+      "bytes": 1235,
+      "sha256": "8ab62c63cc689957ccb99c6afbe221d51219e31ce39960d8cc8d1f960e17130d",
+      "copied": false
+    },
+    {
+      "origin": "/private/tmp/carry-maturity-l6-preparation-20261016-1698f8094ebf4c4ba2eb46fe4b028082/convert_itf.py",
+      "destination": "source/convert_itf.py",
+      "location": "planned direct payload",
+      "bytes": 9747,
+      "sha256": "ae067301002333db49aff14242d82fc7e43514252b7be12672b7501bb0100145",
+      "copied": false
+    },
+    {
+      "origin": "/private/tmp/carry-maturity-l6-preparation-20261016-1698f8094ebf4c4ba2eb46fe4b028082/CarryMaturityL6Replay.t.sol",
+      "destination": "source/CarryMaturityL6Replay.t.sol",
+      "location": "planned direct payload",
+      "bytes": 5873,
+      "sha256": "1adbdafb1076a955a3bc013cfd5c28df63a6cab5b27d7e1c301977ea7b2ba7c5",
+      "copied": false
+    },
+    {
+      "origin": "/private/tmp/carry-maturity-l6-preparation-20261016-1698f8094ebf4c4ba2eb46fe4b028082/test_input_validation_controls.py",
+      "destination": "source/test_input_validation_controls.py",
+      "location": "planned direct payload",
+      "bytes": 5048,
+      "sha256": "e855b7a81b7adb182b9c52182564e7905562197914e681e0c256bf1e3aca6578",
+      "copied": false
+    },
+    {
+      "origin": "/private/tmp/carry-maturity-l6-preparation-20261016-1698f8094ebf4c4ba2eb46fe4b028082/PARENT_INPUT_VALIDATION_CHECK.json",
+      "destination": "source/PARENT_INPUT_VALIDATION_CHECK.json",
+      "location": "planned direct payload",
+      "bytes": 725,
+      "sha256": "015b8b8aa3806536b21b9044ed432253413302d1ae12dafc83bd2f59bc9b5c8e",
+      "copied": false
+    },
+    {
+      "origin": "/private/tmp/carry-maturity-l6-preparation-20261016-1698f8094ebf4c4ba2eb46fe4b028082/convert_itf.py.before-bool-validation",
+      "destination": "source/convert_itf.py.before-bool-validation",
+      "location": "planned direct payload",
+      "bytes": 7812,
+      "sha256": "ab357e7bcf55b3f0a2a12532f516500cedf99edf9a94275be20b91d9166fb7ec",
+      "copied": false
+    },
+    {
+      "origin": "/private/tmp/carry-maturity-l6-preparation-20261016-1698f8094ebf4c4ba2eb46fe4b028082/CarryMaturityL6Replay.t.sol.before-bool-validation",
+      "destination": "source/CarryMaturityL6Replay.t.sol.before-bool-validation",
+      "location": "planned direct payload",
+      "bytes": 5821,
+      "sha256": "d833a697103d5a79d94032aeda4904d8c68e4f73986e303cdfea62a51c47b1ec",
+      "copied": false
+    },
+    {
+      "origin": "/private/tmp/carry-maturity-l6-preparation-20261016-1698f8094ebf4c4ba2eb46fe4b028082/README.md.before-bool-validation",
+      "destination": "source/README.md.before-bool-validation",
+      "location": "planned direct payload",
+      "bytes": 7263,
+      "sha256": "42df79cd225ccd78969ee4dd3d17556a2144c7ef6b508563bb60eef56db20e6e",
+      "copied": false
+    },
+    {
+      "origin": "/private/tmp/carry-maturity-l6-preparation-20261016-1698f8094ebf4c4ba2eb46fe4b028082/FILES_SHA256.json.before-bool-validation",
+      "destination": "source/FILES_SHA256.json.before-bool-validation",
+      "location": "planned direct payload",
+      "bytes": 933,
+      "sha256": "7dc566a5ad833543f4bfae158be5da077b579ef8bf6b7548593ec26e4084d81f",
+      "copied": false
+    },
+    {
+      "origin": "/private/tmp/carry-maturity-l6-preparation-20261016-1698f8094ebf4c4ba2eb46fe4b028082/parent-input-controls.stdout.log",
+      "destination": "logs/input-validation/parent-input-controls.stdout.log",
+      "location": "planned evidence.tar.gz member",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "copied": false
+    },
+    {
+      "origin": "/private/tmp/carry-maturity-l6-preparation-20261016-1698f8094ebf4c4ba2eb46fe4b028082/parent-input-controls.stderr.log",
+      "destination": "logs/input-validation/parent-input-controls.stderr.log",
+      "location": "planned evidence.tar.gz member",
+      "bytes": 762,
+      "sha256": "1983c1d6dcd515df8cc75156768d9ef810bb853ffb82f076811b52970374bf1a",
+      "copied": false
+    },
+    {
+      "origin": "/private/tmp/carry-maturity-l6-export-20261016-8ef2b85472af4941865ff5601c92022d/run_exports.py",
+      "destination": "quint/run_exports.py",
+      "location": "planned direct payload",
+      "bytes": 7866,
+      "sha256": "37ee4d0223f2fb38e3531b44b2bf17229b7a4255f091dde3c2d3323ad083efe1",
+      "copied": false
+    },
+    {
+      "origin": "/private/tmp/carry-maturity-l6-export-20261016-8ef2b85472af4941865ff5601c92022d/PINS.json",
+      "destination": "quint/PINS.json",
+      "location": "planned direct payload",
+      "bytes": 2955,
+      "sha256": "a677ec7d4b1df74481a3684acb727158b6b85f6e6d615e923316631c224e130c",
+      "copied": false
+    },
+    {
+      "origin": "/private/tmp/carry-maturity-l6-export-20261016-8ef2b85472af4941865ff5601c92022d/PARENT_EXPORT_REVIEW.json",
+      "destination": "quint/PARENT_EXPORT_REVIEW.json",
+      "location": "planned direct payload",
+      "bytes": 2446,
+      "sha256": "e73e3ee9ba5e1e92524a25ecafe2eb158c93e428bdf2cfc8e3685db7acdaafad",
+      "copied": false
+    },
+    {
+      "origin": "/private/tmp/carry-maturity-l6-export-20261016-8ef2b85472af4941865ff5601c92022d/run-8f59f3c230f74e3ab17d1029e7859059/exports/trace1/export_trace1_0.itf.json",
+      "destination": "quint/itf/trace1.itf.json",
+      "location": "planned direct payload",
+      "bytes": 45014,
+      "sha256": "b8c5d91a03269164e08c71ddba62cf1b4d60d10a818c6d87b5b0adea7a425997",
+      "copied": false
+    },
+    {
+      "origin": "/private/tmp/carry-maturity-l6-export-20261016-8ef2b85472af4941865ff5601c92022d/run-8f59f3c230f74e3ab17d1029e7859059/trace1.stdout",
+      "destination": "logs/quint/trace1.stdout",
+      "location": "planned evidence.tar.gz member",
+      "bytes": 79,
+      "sha256": "4bace85dbece42e82f60c58544e5a13ef15779aed9a797d5bb02b02145a4ce67",
+      "copied": false
+    },
+    {
+      "origin": "/private/tmp/carry-maturity-l6-export-20261016-8ef2b85472af4941865ff5601c92022d/run-8f59f3c230f74e3ab17d1029e7859059/trace1.stderr",
+      "destination": "logs/quint/trace1.stderr",
+      "location": "planned evidence.tar.gz member",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "copied": false
+    },
+    {
+      "origin": "/private/tmp/carry-maturity-l6-export-20261016-8ef2b85472af4941865ff5601c92022d/run-8f59f3c230f74e3ab17d1029e7859059/exports/trace2/export_trace2_0.itf.json",
+      "destination": "quint/itf/trace2.itf.json",
+      "location": "planned direct payload",
+      "bytes": 42204,
+      "sha256": "f9a21e3143744aae6f4c7a0f2265e545f2b7b4797c35f239f82856e06ccc779a",
+      "copied": false
+    },
+    {
+      "origin": "/private/tmp/carry-maturity-l6-export-20261016-8ef2b85472af4941865ff5601c92022d/run-8f59f3c230f74e3ab17d1029e7859059/trace2.stdout",
+      "destination": "logs/quint/trace2.stdout",
+      "location": "planned evidence.tar.gz member",
+      "bytes": 79,
+      "sha256": "f7116d5507b7e0ea87111fb3d6144bf5737a918e0e6ba9cba0481b05c40c92d8",
+      "copied": false
+    },
+    {
+      "origin": "/private/tmp/carry-maturity-l6-export-20261016-8ef2b85472af4941865ff5601c92022d/run-8f59f3c230f74e3ab17d1029e7859059/trace2.stderr",
+      "destination": "logs/quint/trace2.stderr",
+      "location": "planned evidence.tar.gz member",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "copied": false
+    },
+    {
+      "origin": "/private/tmp/carry-maturity-l6-export-20261016-8ef2b85472af4941865ff5601c92022d/run-8f59f3c230f74e3ab17d1029e7859059/exports/trace3/export_trace3_0.itf.json",
+      "destination": "quint/itf/trace3.itf.json",
+      "location": "planned direct payload",
+      "bytes": 21220,
+      "sha256": "e6da8014895be651ea26f35e754bc8028eb3437034658d8e30f89c9aa88ff17d",
+      "copied": false
+    },
+    {
+      "origin": "/private/tmp/carry-maturity-l6-export-20261016-8ef2b85472af4941865ff5601c92022d/run-8f59f3c230f74e3ab17d1029e7859059/trace3.stdout",
+      "destination": "logs/quint/trace3.stdout",
+      "location": "planned evidence.tar.gz member",
+      "bytes": 79,
+      "sha256": "e60f353d75a216d9ea06dcbb78166795a0f575b5c606d129bf12c88d50a5757b",
+      "copied": false
+    },
+    {
+      "origin": "/private/tmp/carry-maturity-l6-export-20261016-8ef2b85472af4941865ff5601c92022d/run-8f59f3c230f74e3ab17d1029e7859059/trace3.stderr",
+      "destination": "logs/quint/trace3.stderr",
+      "location": "planned evidence.tar.gz member",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "copied": false
+    },
+    {
+      "origin": "/private/tmp/carry-maturity-l6-export-20261016-8ef2b85472af4941865ff5601c92022d/run-8f59f3c230f74e3ab17d1029e7859059/exports/trace4/export_trace4_0.itf.json",
+      "destination": "quint/itf/trace4.itf.json",
+      "location": "planned direct payload",
+      "bytes": 18789,
+      "sha256": "cbb33fc6a2298bd7db7cccf8e654d7bde103150861128ff4869fbc6c26cc383d",
+      "copied": false
+    },
+    {
+      "origin": "/private/tmp/carry-maturity-l6-export-20261016-8ef2b85472af4941865ff5601c92022d/run-8f59f3c230f74e3ab17d1029e7859059/trace4.stdout",
+      "destination": "logs/quint/trace4.stdout",
+      "location": "planned evidence.tar.gz member",
+      "bytes": 79,
+      "sha256": "b1694f0d08bdbd9560ceacc27790bf944437a5763e0e01298aac249482b97f91",
+      "copied": false
+    },
+    {
+      "origin": "/private/tmp/carry-maturity-l6-export-20261016-8ef2b85472af4941865ff5601c92022d/run-8f59f3c230f74e3ab17d1029e7859059/trace4.stderr",
+      "destination": "logs/quint/trace4.stderr",
+      "location": "planned evidence.tar.gz member",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "copied": false
+    },
+    {
+      "origin": "/private/tmp/carry-maturity-l6-export-20261016-8ef2b85472af4941865ff5601c92022d/run-8f59f3c230f74e3ab17d1029e7859059/exports/trace5/export_trace5_0.itf.json",
+      "destination": "quint/itf/trace5.itf.json",
+      "location": "planned direct payload",
+      "bytes": 33789,
+      "sha256": "c153aefb95974b42626bde78cf019815e38334c7ba136165a21eca154c61e7aa",
+      "copied": false
+    },
+    {
+      "origin": "/private/tmp/carry-maturity-l6-export-20261016-8ef2b85472af4941865ff5601c92022d/run-8f59f3c230f74e3ab17d1029e7859059/trace5.stdout",
+      "destination": "logs/quint/trace5.stdout",
+      "location": "planned evidence.tar.gz member",
+      "bytes": 79,
+      "sha256": "06d106fb614d4a03f0a1b39e10f58f8df1368c84d12175f7add07601f4c687b1",
+      "copied": false
+    },
+    {
+      "origin": "/private/tmp/carry-maturity-l6-export-20261016-8ef2b85472af4941865ff5601c92022d/run-8f59f3c230f74e3ab17d1029e7859059/trace5.stderr",
+      "destination": "logs/quint/trace5.stderr",
+      "location": "planned evidence.tar.gz member",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "copied": false
+    },
+    {
+      "origin": "/private/tmp/carry-maturity-l6-export-20261016-8ef2b85472af4941865ff5601c92022d/run-8f59f3c230f74e3ab17d1029e7859059/result.json",
+      "destination": "quint/result.json",
+      "location": "planned direct payload",
+      "bytes": 13755,
+      "sha256": "1acbed660d3c4082fd4becb22d99d043e4ee6a5944d559ed6051715694e8c3ad",
+      "copied": false
+    },
+    {
+      "origin": "/private/tmp/carry-maturity-l6-export-20261016-8ef2b85472af4941865ff5601c92022d/run-8f59f3c230f74e3ab17d1029e7859059/launch.json",
+      "destination": "quint/launch.json",
+      "location": "planned direct payload",
+      "bytes": 5679,
+      "sha256": "fd379ef9ca4d3e5cf2f0125a4e57083d421516cef808338ba55d18bd1628ad23",
+      "copied": false
+    },
+    {
+      "origin": "/private/tmp/carry-maturity-l6-conversion-20261016-56a9a7ce3cde4fec955d3960fc22683f/INPUT_MANIFEST.json",
+      "destination": "conversion/INPUT_MANIFEST.json",
+      "location": "planned direct payload",
+      "bytes": 6127,
+      "sha256": "1618a5328ab12b572f7530b8bbea5476f8bb3365152f20f9f79e86f409091ed8",
+      "copied": false
+    },
+    {
+      "origin": "/private/tmp/carry-maturity-l6-conversion-20261016-56a9a7ce3cde4fec955d3960fc22683f/test_malformed_controls.py",
+      "destination": "conversion/test_malformed_controls.py",
+      "location": "planned direct payload",
+      "bytes": 4118,
+      "sha256": "3dcaeafb74f06165659f0cba609ab5c0c99a5f9c3a3a36d2ca4523dc712b9992",
+      "copied": false
+    },
+    {
+      "origin": "/private/tmp/carry-maturity-l6-conversion-20261016-56a9a7ce3cde4fec955d3960fc22683f/PARENT_CONVERSION_CHECK.json",
+      "destination": "conversion/PARENT_CONVERSION_CHECK.json",
+      "location": "planned direct payload",
+      "bytes": 1000,
+      "sha256": "c8a504e6d07938ab85b9c813e606c89e062febfe76ffae81e3dc7835bf3ea217",
+      "copied": false
+    },
+    {
+      "origin": "/private/tmp/carry-maturity-l6-conversion-20261016-56a9a7ce3cde4fec955d3960fc22683f/converted/CONVERSION.json",
+      "destination": "conversion/converted/CONVERSION.json",
+      "location": "planned direct payload",
+      "bytes": 1575,
+      "sha256": "bc81c5d8ee70654d043624dabe81a2b21e8cb8cb3c7990b56258665e19563e58",
+      "copied": false
+    },
+    {
+      "origin": "/private/tmp/carry-maturity-l6-conversion-20261016-56a9a7ce3cde4fec955d3960fc22683f/converted/CarryL6Fixtures.sol",
+      "destination": "conversion/converted/CarryL6Fixtures.sol",
+      "location": "planned direct payload",
+      "bytes": 27741,
+      "sha256": "e2cbfba40cdc8bd46ae66dd18f53c7595c8d350c244575894082bf26b480771d",
+      "copied": false
+    },
+    {
+      "origin": "/private/tmp/carry-maturity-l6-conversion-20261016-56a9a7ce3cde4fec955d3960fc22683f/invalid-derived/event-kind-bools.json",
+      "destination": "conversion/invalid-derived/event-kind-bools.json",
+      "location": "planned direct payload",
+      "bytes": 124866,
+      "sha256": "f5e74b450395e6643498f1576e8cab6788b87d68ac39ccdd466f667b605b973f",
+      "copied": false
+    },
+    {
+      "origin": "/private/tmp/carry-maturity-l6-conversion-20261016-56a9a7ce3cde4fec955d3960fc22683f/invalid-derived/grace-bool.json",
+      "destination": "conversion/invalid-derived/grace-bool.json",
+      "location": "planned direct payload",
+      "bytes": 124905,
+      "sha256": "2c7847c925780f817a0c9ee251182b92026c46ddb1d9271fe31b4dfe42a77d94",
+      "copied": false
+    },
+    {
+      "origin": "/private/tmp/carry-maturity-l6-conversion-20261016-56a9a7ce3cde4fec955d3960fc22683f/invalid-derived/scalar-bools.json",
+      "destination": "conversion/invalid-derived/scalar-bools.json",
+      "location": "planned direct payload",
+      "bytes": 124874,
+      "sha256": "f5a0da51b36d81755b7905960ae133f52ed74e4ffdc059c0cf93536f3d93d8a2",
+      "copied": false
+    },
+    {
+      "origin": "/private/tmp/carry-maturity-l6-conversion-20261016-56a9a7ce3cde4fec955d3960fc22683f/parent-malformed-controls.stdout.log",
+      "destination": "logs/conversion/parent-malformed-controls.stdout.log",
+      "location": "planned evidence.tar.gz member",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "copied": false
+    },
+    {
+      "origin": "/private/tmp/carry-maturity-l6-conversion-20261016-56a9a7ce3cde4fec955d3960fc22683f/parent-malformed-controls.stderr.log",
+      "destination": "logs/conversion/parent-malformed-controls.stderr.log",
+      "location": "planned evidence.tar.gz member",
+      "bytes": 498,
+      "sha256": "fb68c944978237931d4742055d592795dece38987f6146e931e9e5533ce43557",
+      "copied": false
+    },
+    {
+      "origin": "/private/tmp/carry-maturity-l6-conversion-20261016-56a9a7ce3cde4fec955d3960fc22683f/parent-genuine-conversion.stdout.log",
+      "destination": "logs/conversion/parent-genuine-conversion.stdout.log",
+      "location": "planned evidence.tar.gz member",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "copied": false
+    },
+    {
+      "origin": "/private/tmp/carry-maturity-l6-conversion-20261016-56a9a7ce3cde4fec955d3960fc22683f/parent-genuine-conversion.stderr.log",
+      "destination": "logs/conversion/parent-genuine-conversion.stderr.log",
+      "location": "planned evidence.tar.gz member",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "copied": false
+    },
+    {
+      "origin": "/private/tmp/carry-maturity-l6-native-20261016-b53f29374286439fba5bd8421208c2fa/run_l6_native.py",
+      "destination": "native/adapter/run_l6_native.py",
+      "location": "planned direct payload",
+      "bytes": 16187,
+      "sha256": "b28c8aaa80af7bd07574e4ace52a1e15647f4a202fe7d59ae257645c0133b718",
+      "copied": false
+    },
+    {
+      "origin": "/private/tmp/carry-maturity-l6-native-20261016-b53f29374286439fba5bd8421208c2fa/run_l6_native.py.before-recap-fix",
+      "destination": "native/adapter/run_l6_native.py.before-recap-fix",
+      "location": "planned direct payload",
+      "bytes": 15077,
+      "sha256": "5b33574b6dd27ec51760701e9288153332fb19e79c2a6c1997f05f10e7636162",
+      "copied": false
+    },
+    {
+      "origin": "/private/tmp/carry-maturity-l6-native-20261016-b53f29374286439fba5bd8421208c2fa/INPUT_MANIFEST.json",
+      "destination": "native/adapter/INPUT_MANIFEST.json",
+      "location": "planned direct payload",
+      "bytes": 932981,
+      "sha256": "acfcac4e7b3b376ff3d2e3552de2a4e33476e3a992e14afdbe396636bbcc7c90",
+      "copied": false
+    },
+    {
+      "origin": "/private/tmp/carry-maturity-l6-native-20261016-b53f29374286439fba5bd8421208c2fa/INPUT_MANIFEST.json.before-recap-fix",
+      "destination": "native/adapter/INPUT_MANIFEST.json.before-recap-fix",
+      "location": "planned direct payload",
+      "bytes": 932981,
+      "sha256": "acfcac4e7b3b376ff3d2e3552de2a4e33476e3a992e14afdbe396636bbcc7c90",
+      "copied": false
+    },
+    {
+      "origin": "/private/tmp/carry-maturity-l6-native-20261016-b53f29374286439fba5bd8421208c2fa/README.md",
+      "destination": "native/adapter/README.md",
+      "location": "planned direct payload",
+      "bytes": 6235,
+      "sha256": "07b284cfedc9c1de54662a56f6a9e8f8682330a42fe3aa55fc7689c2191d6a06",
+      "copied": false
+    },
+    {
+      "origin": "/private/tmp/carry-maturity-l6-native-20261016-b53f29374286439fba5bd8421208c2fa/README.md.before-recap-fix",
+      "destination": "native/adapter/README.md.before-recap-fix",
+      "location": "planned direct payload",
+      "bytes": 5571,
+      "sha256": "29bade632deaa2d0d513e90a9874e4ba1e6ad62dd0c11fc4a1d8fe13445217ea",
+      "copied": false
+    },
+    {
+      "origin": "/private/tmp/carry-maturity-l6-native-20261016-b53f29374286439fba5bd8421208c2fa/test_classifier_controls.py",
+      "destination": "native/adapter/test_classifier_controls.py",
+      "location": "planned direct payload",
+      "bytes": 3778,
+      "sha256": "0ea71642994a93999f8bccbc5e8ba8abf083e644323c26e333a80fb8a128ea3b",
+      "copied": false
+    },
+    {
+      "origin": "/private/tmp/carry-maturity-l6-native-20261016-b53f29374286439fba5bd8421208c2fa/test_classifier_controls.py.before-recap-fix",
+      "destination": "native/adapter/test_classifier_controls.py.before-recap-fix",
+      "location": "planned direct payload",
+      "bytes": 2559,
+      "sha256": "248b0ef9122ef3918ebb0709b0e31a4e11c4ce13fdc416da31cdbe7bca14fd6a",
+      "copied": false
+    },
+    {
+      "origin": "/private/tmp/carry-maturity-l6-native-20261016-b53f29374286439fba5bd8421208c2fa/FILES_SHA256.json.before-recap-fix",
+      "destination": "native/adapter/FILES_SHA256.json.before-recap-fix",
+      "location": "planned direct payload",
+      "bytes": 816,
+      "sha256": "0c7729554fc1fd778a4b372acca56524613361659002c4acc08011362ad8b23a",
+      "copied": false
+    },
+    {
+      "origin": "/private/tmp/carry-maturity-l6-native-20261016-b53f29374286439fba5bd8421208c2fa/parent-classifier-controls.stdout",
+      "destination": "logs/native-controls/parent-classifier-controls.stdout",
+      "location": "planned evidence.tar.gz member",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "copied": false
+    },
+    {
+      "origin": "/private/tmp/carry-maturity-l6-native-20261016-b53f29374286439fba5bd8421208c2fa/parent-classifier-controls.stderr",
+      "destination": "logs/native-controls/parent-classifier-controls.stderr",
+      "location": "planned evidence.tar.gz member",
+      "bytes": 105,
+      "sha256": "cedb82dc56386349028ceffb44102c4710aeaac8c7851a279af282486d8d23a8",
+      "copied": false
+    },
+    {
+      "origin": "/private/tmp/carry-maturity-l6-native-20261016-b53f29374286439fba5bd8421208c2fa/runs/original-positive-0778d29121724e53b5fa47d889a66b34/result.json",
+      "destination": "native/runs/original-positive-0778d29121724e53b5fa47d889a66b34/result.json",
+      "location": "planned direct payload",
+      "bytes": 1307800,
+      "sha256": "6665deb29f5de635b050eb0a944dc6ef28ebde90e8ad6cc6c6631ed6a421a0e5",
+      "copied": false
+    },
+    {
+      "origin": "/private/tmp/carry-maturity-l6-native-20261016-b53f29374286439fba5bd8421208c2fa/runs/original-positive-0778d29121724e53b5fa47d889a66b34/launch.json",
+      "destination": "native/runs/original-positive-0778d29121724e53b5fa47d889a66b34/launch.json",
+      "location": "planned direct payload",
+      "bytes": 608937,
+      "sha256": "c9676e1f0960374c73bde664653253531481226fda5ff75e7ad3498da75f6d02",
+      "copied": false
+    },
+    {
+      "origin": "/private/tmp/carry-maturity-l6-native-20261016-b53f29374286439fba5bd8421208c2fa/runs/original-positive-0778d29121724e53b5fa47d889a66b34/config-default.stdout",
+      "destination": "logs/native/original-positive-0778d29121724e53b5fa47d889a66b34/config-default.stdout",
+      "location": "planned evidence.tar.gz member",
+      "bytes": 6013,
+      "sha256": "6c7e0bcf75cb4092dc553af5fbe8beb47b79630606aa0b451beab5e15332338f",
+      "copied": false
+    },
+    {
+      "origin": "/private/tmp/carry-maturity-l6-native-20261016-b53f29374286439fba5bd8421208c2fa/runs/original-positive-0778d29121724e53b5fa47d889a66b34/config-default.stderr",
+      "destination": "logs/native/original-positive-0778d29121724e53b5fa47d889a66b34/config-default.stderr",
+      "location": "planned evidence.tar.gz member",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "copied": false
+    },
+    {
+      "origin": "/private/tmp/carry-maturity-l6-native-20261016-b53f29374286439fba5bd8421208c2fa/runs/original-positive-0778d29121724e53b5fa47d889a66b34/config-native.stdout",
+      "destination": "logs/native/original-positive-0778d29121724e53b5fa47d889a66b34/config-native.stdout",
+      "location": "planned evidence.tar.gz member",
+      "bytes": 6014,
+      "sha256": "b1d644f261018b2024441947632e9ffec73a318ef2fb8efa8d7ec4fcc9210862",
+      "copied": false
+    },
+    {
+      "origin": "/private/tmp/carry-maturity-l6-native-20261016-b53f29374286439fba5bd8421208c2fa/runs/original-positive-0778d29121724e53b5fa47d889a66b34/config-native.stderr",
+      "destination": "logs/native/original-positive-0778d29121724e53b5fa47d889a66b34/config-native.stderr",
+      "location": "planned evidence.tar.gz member",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "copied": false
+    },
+    {
+      "origin": "/private/tmp/carry-maturity-l6-native-20261016-b53f29374286439fba5bd8421208c2fa/runs/original-positive-0778d29121724e53b5fa47d889a66b34/config-diagnostic.stdout",
+      "destination": "logs/native/original-positive-0778d29121724e53b5fa47d889a66b34/config-diagnostic.stdout",
+      "location": "planned evidence.tar.gz member",
+      "bytes": 6037,
+      "sha256": "5fc629b1622bc666b0214eef243e158d197c23fb58a6734fef23d023573bc409",
+      "copied": false
+    },
+    {
+      "origin": "/private/tmp/carry-maturity-l6-native-20261016-b53f29374286439fba5bd8421208c2fa/runs/original-positive-0778d29121724e53b5fa47d889a66b34/config-diagnostic.stderr",
+      "destination": "logs/native/original-positive-0778d29121724e53b5fa47d889a66b34/config-diagnostic.stderr",
+      "location": "planned evidence.tar.gz member",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "copied": false
+    },
+    {
+      "origin": "/private/tmp/carry-maturity-l6-native-20261016-b53f29374286439fba5bd8421208c2fa/runs/original-positive-0778d29121724e53b5fa47d889a66b34/forge-test.stdout",
+      "destination": "logs/native/original-positive-0778d29121724e53b5fa47d889a66b34/forge-test.stdout",
+      "location": "planned evidence.tar.gz member",
+      "bytes": 545,
+      "sha256": "e85f18cd1ea3f93f527c372b03b87bc27888b19c2604b113d246d0a5bb6d500a",
+      "copied": false
+    },
+    {
+      "origin": "/private/tmp/carry-maturity-l6-native-20261016-b53f29374286439fba5bd8421208c2fa/runs/original-positive-0778d29121724e53b5fa47d889a66b34/forge-test.stderr",
+      "destination": "logs/native/original-positive-0778d29121724e53b5fa47d889a66b34/forge-test.stderr",
+      "location": "planned evidence.tar.gz member",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "copied": false
+    },
+    {
+      "origin": "/private/tmp/carry-maturity-l6-native-20261016-b53f29374286439fba5bd8421208c2fa/runs/original-positive-0778d29121724e53b5fa47d889a66b34/project/out/CuratorCarryLedger.sol/CuratorCarryLedger.json",
+      "destination": "native/runs/original-positive-0778d29121724e53b5fa47d889a66b34/CuratorCarryLedger.json",
+      "location": "planned evidence.tar.gz member",
+      "bytes": 221226,
+      "sha256": "fe81d4f4aba16d109c7ccd4a6a401937f207c72ecef43bccdc6439f775375327",
+      "copied": false
+    },
+    {
+      "origin": "/private/tmp/carry-maturity-l6-native-20261016-b53f29374286439fba5bd8421208c2fa/runs/original-positive-0778d29121724e53b5fa47d889a66b34/project/out/build-info/49bcc85d9ef0de2b.json",
+      "destination": "native/runs/original-positive-0778d29121724e53b5fa47d889a66b34/build-info/49bcc85d9ef0de2b.json",
+      "location": "planned evidence.tar.gz member",
+      "bytes": 1846,
+      "sha256": "77c4ac1d6aa906a8b65abe64c8aa33ff8f50ca35cd3fa847d4cb21946006a034",
+      "copied": false
+    },
+    {
+      "origin": "/private/tmp/carry-maturity-l6-native-20261016-b53f29374286439fba5bd8421208c2fa/runs/original-positive-0778d29121724e53b5fa47d889a66b34/project/contracts/interfaces/ICuratorCarryLedger.sol",
+      "destination": "native/runs/original-positive-0778d29121724e53b5fa47d889a66b34/compiled-inputs/contracts/interfaces/ICuratorCarryLedger.sol",
+      "location": "planned evidence.tar.gz member",
+      "bytes": 6527,
+      "sha256": "7614f6078eae0d35dfb89eb1de5f87402bafb2c1845291629ba49fe042e7dc23",
+      "copied": false
+    },
+    {
+      "origin": "/private/tmp/carry-maturity-l6-native-20261016-b53f29374286439fba5bd8421208c2fa/runs/original-positive-0778d29121724e53b5fa47d889a66b34/project/contracts/lib/DecimalNormalizer.sol",
+      "destination": "native/runs/original-positive-0778d29121724e53b5fa47d889a66b34/compiled-inputs/contracts/lib/DecimalNormalizer.sol",
+      "location": "planned evidence.tar.gz member",
+      "bytes": 4441,
+      "sha256": "c6b42246e77ada3a9d89a8c40a83a0f23868e707a0b8e063b03c43afdd9a051d",
+      "copied": false
+    },
+    {
+      "origin": "/private/tmp/carry-maturity-l6-native-20261016-b53f29374286439fba5bd8421208c2fa/runs/original-positive-0778d29121724e53b5fa47d889a66b34/project/contracts/vaults/CuratorCarryLedger.sol",
+      "destination": "native/runs/original-positive-0778d29121724e53b5fa47d889a66b34/compiled-inputs/contracts/vaults/CuratorCarryLedger.sol",
+      "location": "planned evidence.tar.gz member",
+      "bytes": 43145,
+      "sha256": "fec1a31a6931c482f8c92aca32c366a65790624b949a8c1a4ce581c232b7cba8",
+      "copied": false
+    },
+    {
+      "origin": "/private/tmp/carry-maturity-l6-native-20261016-b53f29374286439fba5bd8421208c2fa/runs/original-positive-0778d29121724e53b5fa47d889a66b34/project/lib/forge-std/src/Base.sol",
+      "destination": "native/runs/original-positive-0778d29121724e53b5fa47d889a66b34/compiled-inputs/lib/forge-std/src/Base.sol",
+      "location": "planned evidence.tar.gz member",
+      "bytes": 2248,
+      "sha256": "76b05dda37981797d3d403f29fc6cad79b46e2fc11da47d649ff13acb69158b2",
+      "copied": false
+    },
+    {
+      "origin": "/private/tmp/carry-maturity-l6-native-20261016-b53f29374286439fba5bd8421208c2fa/runs/original-positive-0778d29121724e53b5fa47d889a66b34/project/lib/forge-std/src/StdAssertions.sol",
+      "destination": "native/runs/original-positive-0778d29121724e53b5fa47d889a66b34/compiled-inputs/lib/forge-std/src/StdAssertions.sol",
+      "location": "planned evidence.tar.gz member",
+      "bytes": 58826,
+      "sha256": "969d187807ab6efd54b3b5f255ff7b6f1b130797ddc54fefadc4e4dea9ee8d7b",
+      "copied": false
+    },
+    {
+      "origin": "/private/tmp/carry-maturity-l6-native-20261016-b53f29374286439fba5bd8421208c2fa/runs/original-positive-0778d29121724e53b5fa47d889a66b34/project/lib/forge-std/src/StdChains.sol",
+      "destination": "native/runs/original-positive-0778d29121724e53b5fa47d889a66b34/compiled-inputs/lib/forge-std/src/StdChains.sol",
+      "location": "planned evidence.tar.gz member",
+      "bytes": 15470,
+      "sha256": "527455709ac3e7eaf762a86d472ab5081407c46846383e3a261df96b47ca0a4b",
+      "copied": false
+    },
+    {
+      "origin": "/private/tmp/carry-maturity-l6-native-20261016-b53f29374286439fba5bd8421208c2fa/runs/original-positive-0778d29121724e53b5fa47d889a66b34/project/lib/forge-std/src/StdCheats.sol",
+      "destination": "native/runs/original-positive-0778d29121724e53b5fa47d889a66b34/compiled-inputs/lib/forge-std/src/StdCheats.sol",
+      "location": "planned evidence.tar.gz member",
+      "bytes": 33497,
+      "sha256": "ff084bfd87e63ea8a7e16875744d17b0fbbe14ad0cb2d52d787841c6b5c2f7df",
+      "copied": false
+    },
+    {
+      "origin": "/private/tmp/carry-maturity-l6-native-20261016-b53f29374286439fba5bd8421208c2fa/runs/original-positive-0778d29121724e53b5fa47d889a66b34/project/lib/forge-std/src/StdConstants.sol",
+      "destination": "native/runs/original-positive-0778d29121724e53b5fa47d889a66b34/compiled-inputs/lib/forge-std/src/StdConstants.sol",
+      "location": "planned evidence.tar.gz member",
+      "bytes": 1882,
+      "sha256": "17dfd996881264de1e6af6697a3dc7a56ae8ff0717e4cb4f1685bd7fb3a45147",
+      "copied": false
+    },
+    {
+      "origin": "/private/tmp/carry-maturity-l6-native-20261016-b53f29374286439fba5bd8421208c2fa/runs/original-positive-0778d29121724e53b5fa47d889a66b34/project/lib/forge-std/src/StdError.sol",
+      "destination": "native/runs/original-positive-0778d29121724e53b5fa47d889a66b34/compiled-inputs/lib/forge-std/src/StdError.sol",
+      "location": "planned evidence.tar.gz member",
+      "bytes": 1915,
+      "sha256": "c1f7271f11a44628810ef6beb2da0c43add131ff9cfcac4d7acd633c269ccf7d",
+      "copied": false
+    },
+    {
+      "origin": "/private/tmp/carry-maturity-l6-native-20261016-b53f29374286439fba5bd8421208c2fa/runs/original-positive-0778d29121724e53b5fa47d889a66b34/project/lib/forge-std/src/StdInvariant.sol",
+      "destination": "native/runs/original-positive-0778d29121724e53b5fa47d889a66b34/compiled-inputs/lib/forge-std/src/StdInvariant.sol",
+      "location": "planned evidence.tar.gz member",
+      "bytes": 7264,
+      "sha256": "7d3a62087c7d06766e99f8e4f4e50997b0ff8730fb304986f2c4cd895a67fbbd",
+      "copied": false
+    },
+    {
+      "origin": "/private/tmp/carry-maturity-l6-native-20261016-b53f29374286439fba5bd8421208c2fa/runs/original-positive-0778d29121724e53b5fa47d889a66b34/project/lib/forge-std/src/StdJson.sol",
+      "destination": "native/runs/original-positive-0778d29121724e53b5fa47d889a66b34/compiled-inputs/lib/forge-std/src/StdJson.sol",
+      "location": "planned evidence.tar.gz member",
+      "bytes": 9643,
+      "sha256": "95c69f1c24a366a2d90e7c301ed61d165ccc42f9ccd6c468e5ede2950712c9fb",
+      "copied": false
+    },
+    {
+      "origin": "/private/tmp/carry-maturity-l6-native-20261016-b53f29374286439fba5bd8421208c2fa/runs/original-positive-0778d29121724e53b5fa47d889a66b34/project/lib/forge-std/src/StdMath.sol",
+      "destination": "native/runs/original-positive-0778d29121724e53b5fa47d889a66b34/compiled-inputs/lib/forge-std/src/StdMath.sol",
+      "location": "planned evidence.tar.gz member",
+      "bytes": 2928,
+      "sha256": "0fa4e264a66aa539aa11950aee295555bce491c4ee3dd18ba8a702828368c46d",
+      "copied": false
+    },
+    {
+      "origin": "/private/tmp/carry-maturity-l6-native-20261016-b53f29374286439fba5bd8421208c2fa/runs/original-positive-0778d29121724e53b5fa47d889a66b34/project/lib/forge-std/src/StdStorage.sol",
+      "destination": "native/runs/original-positive-0778d29121724e53b5fa47d889a66b34/compiled-inputs/lib/forge-std/src/StdStorage.sol",
+      "location": "planned evidence.tar.gz member",
+      "bytes": 17995,
+      "sha256": "c3bdc55f5079ece5f4aaa5f6e2f4dc1c744eb17bbfdce18614e5787ee6ceff09",
+      "copied": false
+    },
+    {
+      "origin": "/private/tmp/carry-maturity-l6-native-20261016-b53f29374286439fba5bd8421208c2fa/runs/original-positive-0778d29121724e53b5fa47d889a66b34/project/lib/forge-std/src/StdStyle.sol",
+      "destination": "native/runs/original-positive-0778d29121724e53b5fa47d889a66b34/compiled-inputs/lib/forge-std/src/StdStyle.sol",
+      "location": "planned evidence.tar.gz member",
+      "bytes": 10476,
+      "sha256": "3803f5f2ef9a9a7f07342ee3a0522a615834d13130aeeeb9c1ef0444520fbc17",
+      "copied": false
+    },
+    {
+      "origin": "/private/tmp/carry-maturity-l6-native-20261016-b53f29374286439fba5bd8421208c2fa/runs/original-positive-0778d29121724e53b5fa47d889a66b34/project/lib/forge-std/src/StdToml.sol",
+      "destination": "native/runs/original-positive-0778d29121724e53b5fa47d889a66b34/compiled-inputs/lib/forge-std/src/StdToml.sol",
+      "location": "planned evidence.tar.gz member",
+      "bytes": 9643,
+      "sha256": "d3fc05f5edc6abc22084e84eda605f8de2e2a1bd4908df992b431e73f0690cdd",
+      "copied": false
+    },
+    {
+      "origin": "/private/tmp/carry-maturity-l6-native-20261016-b53f29374286439fba5bd8421208c2fa/runs/original-positive-0778d29121724e53b5fa47d889a66b34/project/lib/forge-std/src/StdUtils.sol",
+      "destination": "native/runs/original-positive-0778d29121724e53b5fa47d889a66b34/compiled-inputs/lib/forge-std/src/StdUtils.sol",
+      "location": "planned evidence.tar.gz member",
+      "bytes": 9504,
+      "sha256": "5e40cd3d1bac6bb3268a28e9375a4c385a3b92aca109191173af0be9ec6c4de9",
+      "copied": false
+    },
+    {
+      "origin": "/private/tmp/carry-maturity-l6-native-20261016-b53f29374286439fba5bd8421208c2fa/runs/original-positive-0778d29121724e53b5fa47d889a66b34/project/lib/forge-std/src/Test.sol",
+      "destination": "native/runs/original-positive-0778d29121724e53b5fa47d889a66b34/compiled-inputs/lib/forge-std/src/Test.sol",
+      "location": "planned evidence.tar.gz member",
+      "bytes": 1075,
+      "sha256": "2e69383110d088b4c413edf79bb71f9d05e4791625fb7fa53429d34440ea50dd",
+      "copied": false
+    },
+    {
+      "origin": "/private/tmp/carry-maturity-l6-native-20261016-b53f29374286439fba5bd8421208c2fa/runs/original-positive-0778d29121724e53b5fa47d889a66b34/project/lib/forge-std/src/Vm.sol",
+      "destination": "native/runs/original-positive-0778d29121724e53b5fa47d889a66b34/compiled-inputs/lib/forge-std/src/Vm.sol",
+      "location": "planned evidence.tar.gz member",
+      "bytes": 134099,
+      "sha256": "d898c65c852bd546abf5447a21b64b3567260f1b71f0c31615f3625d9afeb6a9",
+      "copied": false
+    },
+    {
+      "origin": "/private/tmp/carry-maturity-l6-native-20261016-b53f29374286439fba5bd8421208c2fa/runs/original-positive-0778d29121724e53b5fa47d889a66b34/project/lib/forge-std/src/console.sol",
+      "destination": "native/runs/original-positive-0778d29121724e53b5fa47d889a66b34/compiled-inputs/lib/forge-std/src/console.sol",
+      "location": "planned evidence.tar.gz member",
+      "bytes": 71039,
+      "sha256": "894dc6e40fe62d887df6243112d8c775df2db60babc3024ee04a5564b90af64d",
+      "copied": false
+    },
+    {
+      "origin": "/private/tmp/carry-maturity-l6-native-20261016-b53f29374286439fba5bd8421208c2fa/runs/original-positive-0778d29121724e53b5fa47d889a66b34/project/lib/forge-std/src/console2.sol",
+      "destination": "native/runs/original-positive-0778d29121724e53b5fa47d889a66b34/compiled-inputs/lib/forge-std/src/console2.sol",
+      "location": "planned evidence.tar.gz member",
+      "bytes": 131,
+      "sha256": "62d8ccbd118fec4f99c5e847322d6ca0d7fbe6a0a16e5a26b0590869fcd69357",
+      "copied": false
+    },
+    {
+      "origin": "/private/tmp/carry-maturity-l6-native-20261016-b53f29374286439fba5bd8421208c2fa/runs/original-positive-0778d29121724e53b5fa47d889a66b34/project/lib/forge-std/src/interfaces/IMulticall3.sol",
+      "destination": "native/runs/original-positive-0778d29121724e53b5fa47d889a66b34/compiled-inputs/lib/forge-std/src/interfaces/IMulticall3.sol",
+      "location": "planned evidence.tar.gz member",
+      "bytes": 2141,
+      "sha256": "890a5b361034daa6006b3ba2275e743cd6197c4d81e3df5732cdce731d3c0868",
+      "copied": false
+    },
+    {
+      "origin": "/private/tmp/carry-maturity-l6-native-20261016-b53f29374286439fba5bd8421208c2fa/runs/original-positive-0778d29121724e53b5fa47d889a66b34/project/lib/forge-std/src/safeconsole.sol",
+      "destination": "native/runs/original-positive-0778d29121724e53b5fa47d889a66b34/compiled-inputs/lib/forge-std/src/safeconsole.sol",
+      "location": "planned evidence.tar.gz member",
+      "bytes": 408927,
+      "sha256": "fd74d8ed377e1470217cd6dce7699dcbc4e79b3893f17ae2a298c0e7e4418181",
+      "copied": false
+    },
+    {
+      "origin": "/private/tmp/carry-maturity-l6-native-20261016-b53f29374286439fba5bd8421208c2fa/runs/original-positive-0778d29121724e53b5fa47d889a66b34/project/lib/openzeppelin-contracts/contracts/interfaces/draft-IERC6093.sol",
+      "destination": "native/runs/original-positive-0778d29121724e53b5fa47d889a66b34/compiled-inputs/lib/openzeppelin-contracts/contracts/interfaces/draft-IERC6093.sol",
+      "location": "planned evidence.tar.gz member",
+      "bytes": 6540,
+      "sha256": "fa7068f56bc180571a6095be6eaef06d51dbe81e30cb128397d993c9599ecc30",
+      "copied": false
+    },
+    {
+      "origin": "/private/tmp/carry-maturity-l6-native-20261016-b53f29374286439fba5bd8421208c2fa/runs/original-positive-0778d29121724e53b5fa47d889a66b34/project/lib/openzeppelin-contracts/contracts/proxy/Clones.sol",
+      "destination": "native/runs/original-positive-0778d29121724e53b5fa47d889a66b34/compiled-inputs/lib/openzeppelin-contracts/contracts/proxy/Clones.sol",
+      "location": "planned evidence.tar.gz member",
+      "bytes": 14522,
+      "sha256": "06c768a2b794ea59dd6d6c1bfe33cf5098a4a8921aec14cf066576a2bffafce6",
+      "copied": false
+    },
+    {
+      "origin": "/private/tmp/carry-maturity-l6-native-20261016-b53f29374286439fba5bd8421208c2fa/runs/original-positive-0778d29121724e53b5fa47d889a66b34/project/lib/openzeppelin-contracts/contracts/token/ERC20/ERC20.sol",
+      "destination": "native/runs/original-positive-0778d29121724e53b5fa47d889a66b34/compiled-inputs/lib/openzeppelin-contracts/contracts/token/ERC20/ERC20.sol",
+      "location": "planned evidence.tar.gz member",
+      "bytes": 10800,
+      "sha256": "50f34ae16a067a41c2c1091445d11d63788e54c717677cb6d6b0e4cdea2ad21d",
+      "copied": false
+    },
+    {
+      "origin": "/private/tmp/carry-maturity-l6-native-20261016-b53f29374286439fba5bd8421208c2fa/runs/original-positive-0778d29121724e53b5fa47d889a66b34/project/lib/openzeppelin-contracts/contracts/token/ERC20/IERC20.sol",
+      "destination": "native/runs/original-positive-0778d29121724e53b5fa47d889a66b34/compiled-inputs/lib/openzeppelin-contracts/contracts/token/ERC20/IERC20.sol",
+      "location": "planned evidence.tar.gz member",
+      "bytes": 2781,
+      "sha256": "01b6f5c4fa45fd38822b286ecef6daf983d27306dd6362496fa71b3e4600b72c",
+      "copied": false
+    },
+    {
+      "origin": "/private/tmp/carry-maturity-l6-native-20261016-b53f29374286439fba5bd8421208c2fa/runs/original-positive-0778d29121724e53b5fa47d889a66b34/project/lib/openzeppelin-contracts/contracts/token/ERC20/extensions/IERC20Metadata.sol",
+      "destination": "native/runs/original-positive-0778d29121724e53b5fa47d889a66b34/compiled-inputs/lib/openzeppelin-contracts/contracts/token/ERC20/extensions/IERC20Metadata.sol",
+      "location": "planned evidence.tar.gz member",
+      "bytes": 684,
+      "sha256": "0b7132f17d14d1d84b41b0bb429be62dafdff00fd3470f68724d8018eb07f57a",
+      "copied": false
+    },
+    {
+      "origin": "/private/tmp/carry-maturity-l6-native-20261016-b53f29374286439fba5bd8421208c2fa/runs/original-positive-0778d29121724e53b5fa47d889a66b34/project/lib/openzeppelin-contracts/contracts/utils/Context.sol",
+      "destination": "native/runs/original-positive-0778d29121724e53b5fa47d889a66b34/compiled-inputs/lib/openzeppelin-contracts/contracts/utils/Context.sol",
+      "location": "planned evidence.tar.gz member",
+      "bytes": 963,
+      "sha256": "847fda5460fee70f56f4200f59b82ae622bb03c79c77e67af010e31b7e2cc5b6",
+      "copied": false
+    },
+    {
+      "origin": "/private/tmp/carry-maturity-l6-native-20261016-b53f29374286439fba5bd8421208c2fa/runs/original-positive-0778d29121724e53b5fa47d889a66b34/project/lib/openzeppelin-contracts/contracts/utils/Create2.sol",
+      "destination": "native/runs/original-positive-0778d29121724e53b5fa47d889a66b34/compiled-inputs/lib/openzeppelin-contracts/contracts/utils/Create2.sol",
+      "location": "planned evidence.tar.gz member",
+      "bytes": 4372,
+      "sha256": "9623aa59745a23a72f313adc5adbf583968bf366a7cbf3fc43c1148d7d2c3c86",
+      "copied": false
+    },
+    {
+      "origin": "/private/tmp/carry-maturity-l6-native-20261016-b53f29374286439fba5bd8421208c2fa/runs/original-positive-0778d29121724e53b5fa47d889a66b34/project/lib/openzeppelin-contracts/contracts/utils/Errors.sol",
+      "destination": "native/runs/original-positive-0778d29121724e53b5fa47d889a66b34/compiled-inputs/lib/openzeppelin-contracts/contracts/utils/Errors.sol",
+      "location": "planned evidence.tar.gz member",
+      "bytes": 896,
+      "sha256": "0704b9d6c032cca8512a3bc3f30f49f86f1f03102d2896a3d23e794b82efea66",
+      "copied": false
+    },
+    {
+      "origin": "/private/tmp/carry-maturity-l6-native-20261016-b53f29374286439fba5bd8421208c2fa/runs/original-positive-0778d29121724e53b5fa47d889a66b34/project/lib/openzeppelin-contracts/contracts/utils/LowLevelCall.sol",
+      "destination": "native/runs/original-positive-0778d29121724e53b5fa47d889a66b34/compiled-inputs/lib/openzeppelin-contracts/contracts/utils/LowLevelCall.sol",
+      "location": "planned evidence.tar.gz member",
+      "bytes": 5547,
+      "sha256": "e128cbe9c6c406d5a42c26e4079c0a95b369ce552f2d0c3dfd2fcb836c5708f2",
+      "copied": false
+    },
+    {
+      "origin": "/private/tmp/carry-maturity-l6-native-20261016-b53f29374286439fba5bd8421208c2fa/runs/original-positive-0778d29121724e53b5fa47d889a66b34/project/lib/openzeppelin-contracts/contracts/utils/Panic.sol",
+      "destination": "native/runs/original-positive-0778d29121724e53b5fa47d889a66b34/compiled-inputs/lib/openzeppelin-contracts/contracts/utils/Panic.sol",
+      "location": "planned evidence.tar.gz member",
+      "bytes": 1973,
+      "sha256": "270fc8401c1a13fae6a7a4a2dd6e381b95d658896701e51f0d3e2688acab3dec",
+      "copied": false
+    },
+    {
+      "origin": "/private/tmp/carry-maturity-l6-native-20261016-b53f29374286439fba5bd8421208c2fa/runs/original-positive-0778d29121724e53b5fa47d889a66b34/project/lib/openzeppelin-contracts/contracts/utils/math/Math.sol",
+      "destination": "native/runs/original-positive-0778d29121724e53b5fa47d889a66b34/compiled-inputs/lib/openzeppelin-contracts/contracts/utils/math/Math.sol",
+      "location": "planned evidence.tar.gz member",
+      "bytes": 32664,
+      "sha256": "bdfdbe133991c0c78042957ff5cd97167926fcaf6d15664f3835a076cb066457",
+      "copied": false
+    },
+    {
+      "origin": "/private/tmp/carry-maturity-l6-native-20261016-b53f29374286439fba5bd8421208c2fa/runs/original-positive-0778d29121724e53b5fa47d889a66b34/project/lib/openzeppelin-contracts/contracts/utils/math/SafeCast.sol",
+      "destination": "native/runs/original-positive-0778d29121724e53b5fa47d889a66b34/compiled-inputs/lib/openzeppelin-contracts/contracts/utils/math/SafeCast.sol",
+      "location": "planned evidence.tar.gz member",
+      "bytes": 34940,
+      "sha256": "5779bc848bde39f1ad7bc02b4f708a0040888e0083b1a33f119cd94639350134",
+      "copied": false
+    },
+    {
+      "origin": "/private/tmp/carry-maturity-l6-native-20261016-b53f29374286439fba5bd8421208c2fa/runs/original-positive-0778d29121724e53b5fa47d889a66b34/project/test/CarryL6Fixtures.sol",
+      "destination": "native/runs/original-positive-0778d29121724e53b5fa47d889a66b34/compiled-inputs/test/CarryL6Fixtures.sol",
+      "location": "planned evidence.tar.gz member",
+      "bytes": 27741,
+      "sha256": "e2cbfba40cdc8bd46ae66dd18f53c7595c8d350c244575894082bf26b480771d",
+      "copied": false
+    },
+    {
+      "origin": "/private/tmp/carry-maturity-l6-native-20261016-b53f29374286439fba5bd8421208c2fa/runs/original-positive-0778d29121724e53b5fa47d889a66b34/project/test/CarryMaturityL6Replay.t.sol",
+      "destination": "native/runs/original-positive-0778d29121724e53b5fa47d889a66b34/compiled-inputs/test/CarryMaturityL6Replay.t.sol",
+      "location": "planned evidence.tar.gz member",
+      "bytes": 5873,
+      "sha256": "1adbdafb1076a955a3bc013cfd5c28df63a6cab5b27d7e1c301977ea7b2ba7c5",
+      "copied": false
+    },
+    {
+      "origin": "/private/tmp/carry-maturity-l6-native-20261016-b53f29374286439fba5bd8421208c2fa/runs/original-positive-0778d29121724e53b5fa47d889a66b34/project/test/CuratorCarryLedger.t.sol",
+      "destination": "native/runs/original-positive-0778d29121724e53b5fa47d889a66b34/compiled-inputs/test/CuratorCarryLedger.t.sol",
+      "location": "planned evidence.tar.gz member",
+      "bytes": 46662,
+      "sha256": "5f07079b12d6a5a9e9805bdc03d07fcea8630ad2bd7cf2aac52f42156c37b1d7",
+      "copied": false
+    },
+    {
+      "origin": "/private/tmp/carry-maturity-l6-native-20261016-b53f29374286439fba5bd8421208c2fa/runs/original-positive-0778d29121724e53b5fa47d889a66b34/project/foundry.toml",
+      "destination": "native/runs/original-positive-0778d29121724e53b5fa47d889a66b34/compiled-inputs/foundry.toml",
+      "location": "planned evidence.tar.gz member",
+      "bytes": 1272,
+      "sha256": "e9474316ed6eddeabef8c020b20a568237c6757913ff2da9ba4e095c1325818d",
+      "copied": false
+    },
+    {
+      "origin": "/private/tmp/carry-maturity-l6-native-20261016-b53f29374286439fba5bd8421208c2fa/runs/original-positive-0778d29121724e53b5fa47d889a66b34/project/remappings.txt",
+      "destination": "native/runs/original-positive-0778d29121724e53b5fa47d889a66b34/compiled-inputs/remappings.txt",
+      "location": "planned evidence.tar.gz member",
+      "bytes": 180,
+      "sha256": "2edab7ad60797238f449afe33573ab97b1c5baa288fca8cc81fc71e62d41be51",
+      "copied": false
+    },
+    {
+      "origin": "/private/tmp/carry-maturity-l6-native-20261016-b53f29374286439fba5bd8421208c2fa/runs/original-positive-0778d29121724e53b5fa47d889a66b34/project/foundry.lock",
+      "destination": "native/runs/original-positive-0778d29121724e53b5fa47d889a66b34/compiled-inputs/foundry.lock",
+      "location": "planned evidence.tar.gz member",
+      "bytes": 278,
+      "sha256": "0e5b7fec6b1590704f82b90ed84ea31620b37557a21775c31dc42df658d93b0f",
+      "copied": false
+    },
+    {
+      "origin": "/private/tmp/carry-maturity-l6-native-20261016-b53f29374286439fba5bd8421208c2fa/runs/candidate-positive-66d4d360693b41d1972e14691d667ac9/result.json",
+      "destination": "native/runs/candidate-positive-66d4d360693b41d1972e14691d667ac9/result.json",
+      "location": "planned direct payload",
+      "bytes": 1307810,
+      "sha256": "b66555daadbee85148eb1d3bf1792de0c77c69f59b14476470c769461e62d050",
+      "copied": false
+    },
+    {
+      "origin": "/private/tmp/carry-maturity-l6-native-20261016-b53f29374286439fba5bd8421208c2fa/runs/candidate-positive-66d4d360693b41d1972e14691d667ac9/launch.json",
+      "destination": "native/runs/candidate-positive-66d4d360693b41d1972e14691d667ac9/launch.json",
+      "location": "planned direct payload",
+      "bytes": 608940,
+      "sha256": "8ad4638add75e453469b38863ca6f96a203999f1593e4c8b4b03a6606c20aef6",
+      "copied": false
+    },
+    {
+      "origin": "/private/tmp/carry-maturity-l6-native-20261016-b53f29374286439fba5bd8421208c2fa/runs/candidate-positive-66d4d360693b41d1972e14691d667ac9/config-default.stdout",
+      "destination": "logs/native/candidate-positive-66d4d360693b41d1972e14691d667ac9/config-default.stdout",
+      "location": "planned evidence.tar.gz member",
+      "bytes": 6013,
+      "sha256": "6c7e0bcf75cb4092dc553af5fbe8beb47b79630606aa0b451beab5e15332338f",
+      "copied": false
+    },
+    {
+      "origin": "/private/tmp/carry-maturity-l6-native-20261016-b53f29374286439fba5bd8421208c2fa/runs/candidate-positive-66d4d360693b41d1972e14691d667ac9/config-default.stderr",
+      "destination": "logs/native/candidate-positive-66d4d360693b41d1972e14691d667ac9/config-default.stderr",
+      "location": "planned evidence.tar.gz member",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "copied": false
+    },
+    {
+      "origin": "/private/tmp/carry-maturity-l6-native-20261016-b53f29374286439fba5bd8421208c2fa/runs/candidate-positive-66d4d360693b41d1972e14691d667ac9/config-native.stdout",
+      "destination": "logs/native/candidate-positive-66d4d360693b41d1972e14691d667ac9/config-native.stdout",
+      "location": "planned evidence.tar.gz member",
+      "bytes": 6014,
+      "sha256": "b1d644f261018b2024441947632e9ffec73a318ef2fb8efa8d7ec4fcc9210862",
+      "copied": false
+    },
+    {
+      "origin": "/private/tmp/carry-maturity-l6-native-20261016-b53f29374286439fba5bd8421208c2fa/runs/candidate-positive-66d4d360693b41d1972e14691d667ac9/config-native.stderr",
+      "destination": "logs/native/candidate-positive-66d4d360693b41d1972e14691d667ac9/config-native.stderr",
+      "location": "planned evidence.tar.gz member",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "copied": false
+    },
+    {
+      "origin": "/private/tmp/carry-maturity-l6-native-20261016-b53f29374286439fba5bd8421208c2fa/runs/candidate-positive-66d4d360693b41d1972e14691d667ac9/config-diagnostic.stdout",
+      "destination": "logs/native/candidate-positive-66d4d360693b41d1972e14691d667ac9/config-diagnostic.stdout",
+      "location": "planned evidence.tar.gz member",
+      "bytes": 6037,
+      "sha256": "5fc629b1622bc666b0214eef243e158d197c23fb58a6734fef23d023573bc409",
+      "copied": false
+    },
+    {
+      "origin": "/private/tmp/carry-maturity-l6-native-20261016-b53f29374286439fba5bd8421208c2fa/runs/candidate-positive-66d4d360693b41d1972e14691d667ac9/config-diagnostic.stderr",
+      "destination": "logs/native/candidate-positive-66d4d360693b41d1972e14691d667ac9/config-diagnostic.stderr",
+      "location": "planned evidence.tar.gz member",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "copied": false
+    },
+    {
+      "origin": "/private/tmp/carry-maturity-l6-native-20261016-b53f29374286439fba5bd8421208c2fa/runs/candidate-positive-66d4d360693b41d1972e14691d667ac9/forge-test.stdout",
+      "destination": "logs/native/candidate-positive-66d4d360693b41d1972e14691d667ac9/forge-test.stdout",
+      "location": "planned evidence.tar.gz member",
+      "bytes": 548,
+      "sha256": "2298bd349d6dd84256e97b2b74e74694a8bebe4740a136bbcfe0a95a9b8296f7",
+      "copied": false
+    },
+    {
+      "origin": "/private/tmp/carry-maturity-l6-native-20261016-b53f29374286439fba5bd8421208c2fa/runs/candidate-positive-66d4d360693b41d1972e14691d667ac9/forge-test.stderr",
+      "destination": "logs/native/candidate-positive-66d4d360693b41d1972e14691d667ac9/forge-test.stderr",
+      "location": "planned evidence.tar.gz member",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "copied": false
+    },
+    {
+      "origin": "/private/tmp/carry-maturity-l6-native-20261016-b53f29374286439fba5bd8421208c2fa/runs/candidate-positive-66d4d360693b41d1972e14691d667ac9/project/out/CuratorCarryLedger.sol/CuratorCarryLedger.json",
+      "destination": "native/runs/candidate-positive-66d4d360693b41d1972e14691d667ac9/CuratorCarryLedger.json",
+      "location": "planned evidence.tar.gz member",
+      "bytes": 221842,
+      "sha256": "ae17fbd4f4abeef259cabbe07e1236bf88b76b5e8ee2d3de72003c519e1561e5",
+      "copied": false
+    },
+    {
+      "origin": "/private/tmp/carry-maturity-l6-native-20261016-b53f29374286439fba5bd8421208c2fa/runs/candidate-positive-66d4d360693b41d1972e14691d667ac9/project/out/build-info/b582bdc77843f31b.json",
+      "destination": "native/runs/candidate-positive-66d4d360693b41d1972e14691d667ac9/build-info/b582bdc77843f31b.json",
+      "location": "planned evidence.tar.gz member",
+      "bytes": 1846,
+      "sha256": "b04dfb5a043f233e4c94e9ae3852e2cee5b2c4a75ac14f17d99426e5c12481b9",
+      "copied": false
+    },
+    {
+      "origin": "/private/tmp/carry-maturity-l6-native-20261016-b53f29374286439fba5bd8421208c2fa/runs/candidate-positive-66d4d360693b41d1972e14691d667ac9/project/contracts/interfaces/ICuratorCarryLedger.sol",
+      "destination": "native/runs/candidate-positive-66d4d360693b41d1972e14691d667ac9/compiled-inputs/contracts/interfaces/ICuratorCarryLedger.sol",
+      "location": "planned evidence.tar.gz member",
+      "bytes": 6527,
+      "sha256": "7614f6078eae0d35dfb89eb1de5f87402bafb2c1845291629ba49fe042e7dc23",
+      "copied": false
+    },
+    {
+      "origin": "/private/tmp/carry-maturity-l6-native-20261016-b53f29374286439fba5bd8421208c2fa/runs/candidate-positive-66d4d360693b41d1972e14691d667ac9/project/contracts/lib/DecimalNormalizer.sol",
+      "destination": "native/runs/candidate-positive-66d4d360693b41d1972e14691d667ac9/compiled-inputs/contracts/lib/DecimalNormalizer.sol",
+      "location": "planned evidence.tar.gz member",
+      "bytes": 4441,
+      "sha256": "c6b42246e77ada3a9d89a8c40a83a0f23868e707a0b8e063b03c43afdd9a051d",
+      "copied": false
+    },
+    {
+      "origin": "/private/tmp/carry-maturity-l6-native-20261016-b53f29374286439fba5bd8421208c2fa/runs/candidate-positive-66d4d360693b41d1972e14691d667ac9/project/contracts/vaults/CuratorCarryLedger.sol",
+      "destination": "native/runs/candidate-positive-66d4d360693b41d1972e14691d667ac9/compiled-inputs/contracts/vaults/CuratorCarryLedger.sol",
+      "location": "planned evidence.tar.gz member",
+      "bytes": 43330,
+      "sha256": "49d785b0ec4081db10e018ccf6824dd8907dc0881e2b65c9cc135adf57cc0c13",
+      "copied": false
+    },
+    {
+      "origin": "/private/tmp/carry-maturity-l6-native-20261016-b53f29374286439fba5bd8421208c2fa/runs/candidate-positive-66d4d360693b41d1972e14691d667ac9/project/lib/forge-std/src/Base.sol",
+      "destination": "native/runs/candidate-positive-66d4d360693b41d1972e14691d667ac9/compiled-inputs/lib/forge-std/src/Base.sol",
+      "location": "planned evidence.tar.gz member",
+      "bytes": 2248,
+      "sha256": "76b05dda37981797d3d403f29fc6cad79b46e2fc11da47d649ff13acb69158b2",
+      "copied": false
+    },
+    {
+      "origin": "/private/tmp/carry-maturity-l6-native-20261016-b53f29374286439fba5bd8421208c2fa/runs/candidate-positive-66d4d360693b41d1972e14691d667ac9/project/lib/forge-std/src/StdAssertions.sol",
+      "destination": "native/runs/candidate-positive-66d4d360693b41d1972e14691d667ac9/compiled-inputs/lib/forge-std/src/StdAssertions.sol",
+      "location": "planned evidence.tar.gz member",
+      "bytes": 58826,
+      "sha256": "969d187807ab6efd54b3b5f255ff7b6f1b130797ddc54fefadc4e4dea9ee8d7b",
+      "copied": false
+    },
+    {
+      "origin": "/private/tmp/carry-maturity-l6-native-20261016-b53f29374286439fba5bd8421208c2fa/runs/candidate-positive-66d4d360693b41d1972e14691d667ac9/project/lib/forge-std/src/StdChains.sol",
+      "destination": "native/runs/candidate-positive-66d4d360693b41d1972e14691d667ac9/compiled-inputs/lib/forge-std/src/StdChains.sol",
+      "location": "planned evidence.tar.gz member",
+      "bytes": 15470,
+      "sha256": "527455709ac3e7eaf762a86d472ab5081407c46846383e3a261df96b47ca0a4b",
+      "copied": false
+    },
+    {
+      "origin": "/private/tmp/carry-maturity-l6-native-20261016-b53f29374286439fba5bd8421208c2fa/runs/candidate-positive-66d4d360693b41d1972e14691d667ac9/project/lib/forge-std/src/StdCheats.sol",
+      "destination": "native/runs/candidate-positive-66d4d360693b41d1972e14691d667ac9/compiled-inputs/lib/forge-std/src/StdCheats.sol",
+      "location": "planned evidence.tar.gz member",
+      "bytes": 33497,
+      "sha256": "ff084bfd87e63ea8a7e16875744d17b0fbbe14ad0cb2d52d787841c6b5c2f7df",
+      "copied": false
+    },
+    {
+      "origin": "/private/tmp/carry-maturity-l6-native-20261016-b53f29374286439fba5bd8421208c2fa/runs/candidate-positive-66d4d360693b41d1972e14691d667ac9/project/lib/forge-std/src/StdConstants.sol",
+      "destination": "native/runs/candidate-positive-66d4d360693b41d1972e14691d667ac9/compiled-inputs/lib/forge-std/src/StdConstants.sol",
+      "location": "planned evidence.tar.gz member",
+      "bytes": 1882,
+      "sha256": "17dfd996881264de1e6af6697a3dc7a56ae8ff0717e4cb4f1685bd7fb3a45147",
+      "copied": false
+    },
+    {
+      "origin": "/private/tmp/carry-maturity-l6-native-20261016-b53f29374286439fba5bd8421208c2fa/runs/candidate-positive-66d4d360693b41d1972e14691d667ac9/project/lib/forge-std/src/StdError.sol",
+      "destination": "native/runs/candidate-positive-66d4d360693b41d1972e14691d667ac9/compiled-inputs/lib/forge-std/src/StdError.sol",
+      "location": "planned evidence.tar.gz member",
+      "bytes": 1915,
+      "sha256": "c1f7271f11a44628810ef6beb2da0c43add131ff9cfcac4d7acd633c269ccf7d",
+      "copied": false
+    },
+    {
+      "origin": "/private/tmp/carry-maturity-l6-native-20261016-b53f29374286439fba5bd8421208c2fa/runs/candidate-positive-66d4d360693b41d1972e14691d667ac9/project/lib/forge-std/src/StdInvariant.sol",
+      "destination": "native/runs/candidate-positive-66d4d360693b41d1972e14691d667ac9/compiled-inputs/lib/forge-std/src/StdInvariant.sol",
+      "location": "planned evidence.tar.gz member",
+      "bytes": 7264,
+      "sha256": "7d3a62087c7d06766e99f8e4f4e50997b0ff8730fb304986f2c4cd895a67fbbd",
+      "copied": false
+    },
+    {
+      "origin": "/private/tmp/carry-maturity-l6-native-20261016-b53f29374286439fba5bd8421208c2fa/runs/candidate-positive-66d4d360693b41d1972e14691d667ac9/project/lib/forge-std/src/StdJson.sol",
+      "destination": "native/runs/candidate-positive-66d4d360693b41d1972e14691d667ac9/compiled-inputs/lib/forge-std/src/StdJson.sol",
+      "location": "planned evidence.tar.gz member",
+      "bytes": 9643,
+      "sha256": "95c69f1c24a366a2d90e7c301ed61d165ccc42f9ccd6c468e5ede2950712c9fb",
+      "copied": false
+    },
+    {
+      "origin": "/private/tmp/carry-maturity-l6-native-20261016-b53f29374286439fba5bd8421208c2fa/runs/candidate-positive-66d4d360693b41d1972e14691d667ac9/project/lib/forge-std/src/StdMath.sol",
+      "destination": "native/runs/candidate-positive-66d4d360693b41d1972e14691d667ac9/compiled-inputs/lib/forge-std/src/StdMath.sol",
+      "location": "planned evidence.tar.gz member",
+      "bytes": 2928,
+      "sha256": "0fa4e264a66aa539aa11950aee295555bce491c4ee3dd18ba8a702828368c46d",
+      "copied": false
+    },
+    {
+      "origin": "/private/tmp/carry-maturity-l6-native-20261016-b53f29374286439fba5bd8421208c2fa/runs/candidate-positive-66d4d360693b41d1972e14691d667ac9/project/lib/forge-std/src/StdStorage.sol",
+      "destination": "native/runs/candidate-positive-66d4d360693b41d1972e14691d667ac9/compiled-inputs/lib/forge-std/src/StdStorage.sol",
+      "location": "planned evidence.tar.gz member",
+      "bytes": 17995,
+      "sha256": "c3bdc55f5079ece5f4aaa5f6e2f4dc1c744eb17bbfdce18614e5787ee6ceff09",
+      "copied": false
+    },
+    {
+      "origin": "/private/tmp/carry-maturity-l6-native-20261016-b53f29374286439fba5bd8421208c2fa/runs/candidate-positive-66d4d360693b41d1972e14691d667ac9/project/lib/forge-std/src/StdStyle.sol",
+      "destination": "native/runs/candidate-positive-66d4d360693b41d1972e14691d667ac9/compiled-inputs/lib/forge-std/src/StdStyle.sol",
+      "location": "planned evidence.tar.gz member",
+      "bytes": 10476,
+      "sha256": "3803f5f2ef9a9a7f07342ee3a0522a615834d13130aeeeb9c1ef0444520fbc17",
+      "copied": false
+    },
+    {
+      "origin": "/private/tmp/carry-maturity-l6-native-20261016-b53f29374286439fba5bd8421208c2fa/runs/candidate-positive-66d4d360693b41d1972e14691d667ac9/project/lib/forge-std/src/StdToml.sol",
+      "destination": "native/runs/candidate-positive-66d4d360693b41d1972e14691d667ac9/compiled-inputs/lib/forge-std/src/StdToml.sol",
+      "location": "planned evidence.tar.gz member",
+      "bytes": 9643,
+      "sha256": "d3fc05f5edc6abc22084e84eda605f8de2e2a1bd4908df992b431e73f0690cdd",
+      "copied": false
+    },
+    {
+      "origin": "/private/tmp/carry-maturity-l6-native-20261016-b53f29374286439fba5bd8421208c2fa/runs/candidate-positive-66d4d360693b41d1972e14691d667ac9/project/lib/forge-std/src/StdUtils.sol",
+      "destination": "native/runs/candidate-positive-66d4d360693b41d1972e14691d667ac9/compiled-inputs/lib/forge-std/src/StdUtils.sol",
+      "location": "planned evidence.tar.gz member",
+      "bytes": 9504,
+      "sha256": "5e40cd3d1bac6bb3268a28e9375a4c385a3b92aca109191173af0be9ec6c4de9",
+      "copied": false
+    },
+    {
+      "origin": "/private/tmp/carry-maturity-l6-native-20261016-b53f29374286439fba5bd8421208c2fa/runs/candidate-positive-66d4d360693b41d1972e14691d667ac9/project/lib/forge-std/src/Test.sol",
+      "destination": "native/runs/candidate-positive-66d4d360693b41d1972e14691d667ac9/compiled-inputs/lib/forge-std/src/Test.sol",
+      "location": "planned evidence.tar.gz member",
+      "bytes": 1075,
+      "sha256": "2e69383110d088b4c413edf79bb71f9d05e4791625fb7fa53429d34440ea50dd",
+      "copied": false
+    },
+    {
+      "origin": "/private/tmp/carry-maturity-l6-native-20261016-b53f29374286439fba5bd8421208c2fa/runs/candidate-positive-66d4d360693b41d1972e14691d667ac9/project/lib/forge-std/src/Vm.sol",
+      "destination": "native/runs/candidate-positive-66d4d360693b41d1972e14691d667ac9/compiled-inputs/lib/forge-std/src/Vm.sol",
+      "location": "planned evidence.tar.gz member",
+      "bytes": 134099,
+      "sha256": "d898c65c852bd546abf5447a21b64b3567260f1b71f0c31615f3625d9afeb6a9",
+      "copied": false
+    },
+    {
+      "origin": "/private/tmp/carry-maturity-l6-native-20261016-b53f29374286439fba5bd8421208c2fa/runs/candidate-positive-66d4d360693b41d1972e14691d667ac9/project/lib/forge-std/src/console.sol",
+      "destination": "native/runs/candidate-positive-66d4d360693b41d1972e14691d667ac9/compiled-inputs/lib/forge-std/src/console.sol",
+      "location": "planned evidence.tar.gz member",
+      "bytes": 71039,
+      "sha256": "894dc6e40fe62d887df6243112d8c775df2db60babc3024ee04a5564b90af64d",
+      "copied": false
+    },
+    {
+      "origin": "/private/tmp/carry-maturity-l6-native-20261016-b53f29374286439fba5bd8421208c2fa/runs/candidate-positive-66d4d360693b41d1972e14691d667ac9/project/lib/forge-std/src/console2.sol",
+      "destination": "native/runs/candidate-positive-66d4d360693b41d1972e14691d667ac9/compiled-inputs/lib/forge-std/src/console2.sol",
+      "location": "planned evidence.tar.gz member",
+      "bytes": 131,
+      "sha256": "62d8ccbd118fec4f99c5e847322d6ca0d7fbe6a0a16e5a26b0590869fcd69357",
+      "copied": false
+    },
+    {
+      "origin": "/private/tmp/carry-maturity-l6-native-20261016-b53f29374286439fba5bd8421208c2fa/runs/candidate-positive-66d4d360693b41d1972e14691d667ac9/project/lib/forge-std/src/interfaces/IMulticall3.sol",
+      "destination": "native/runs/candidate-positive-66d4d360693b41d1972e14691d667ac9/compiled-inputs/lib/forge-std/src/interfaces/IMulticall3.sol",
+      "location": "planned evidence.tar.gz member",
+      "bytes": 2141,
+      "sha256": "890a5b361034daa6006b3ba2275e743cd6197c4d81e3df5732cdce731d3c0868",
+      "copied": false
+    },
+    {
+      "origin": "/private/tmp/carry-maturity-l6-native-20261016-b53f29374286439fba5bd8421208c2fa/runs/candidate-positive-66d4d360693b41d1972e14691d667ac9/project/lib/forge-std/src/safeconsole.sol",
+      "destination": "native/runs/candidate-positive-66d4d360693b41d1972e14691d667ac9/compiled-inputs/lib/forge-std/src/safeconsole.sol",
+      "location": "planned evidence.tar.gz member",
+      "bytes": 408927,
+      "sha256": "fd74d8ed377e1470217cd6dce7699dcbc4e79b3893f17ae2a298c0e7e4418181",
+      "copied": false
+    },
+    {
+      "origin": "/private/tmp/carry-maturity-l6-native-20261016-b53f29374286439fba5bd8421208c2fa/runs/candidate-positive-66d4d360693b41d1972e14691d667ac9/project/lib/openzeppelin-contracts/contracts/interfaces/draft-IERC6093.sol",
+      "destination": "native/runs/candidate-positive-66d4d360693b41d1972e14691d667ac9/compiled-inputs/lib/openzeppelin-contracts/contracts/interfaces/draft-IERC6093.sol",
+      "location": "planned evidence.tar.gz member",
+      "bytes": 6540,
+      "sha256": "fa7068f56bc180571a6095be6eaef06d51dbe81e30cb128397d993c9599ecc30",
+      "copied": false
+    },
+    {
+      "origin": "/private/tmp/carry-maturity-l6-native-20261016-b53f29374286439fba5bd8421208c2fa/runs/candidate-positive-66d4d360693b41d1972e14691d667ac9/project/lib/openzeppelin-contracts/contracts/proxy/Clones.sol",
+      "destination": "native/runs/candidate-positive-66d4d360693b41d1972e14691d667ac9/compiled-inputs/lib/openzeppelin-contracts/contracts/proxy/Clones.sol",
+      "location": "planned evidence.tar.gz member",
+      "bytes": 14522,
+      "sha256": "06c768a2b794ea59dd6d6c1bfe33cf5098a4a8921aec14cf066576a2bffafce6",
+      "copied": false
+    },
+    {
+      "origin": "/private/tmp/carry-maturity-l6-native-20261016-b53f29374286439fba5bd8421208c2fa/runs/candidate-positive-66d4d360693b41d1972e14691d667ac9/project/lib/openzeppelin-contracts/contracts/token/ERC20/ERC20.sol",
+      "destination": "native/runs/candidate-positive-66d4d360693b41d1972e14691d667ac9/compiled-inputs/lib/openzeppelin-contracts/contracts/token/ERC20/ERC20.sol",
+      "location": "planned evidence.tar.gz member",
+      "bytes": 10800,
+      "sha256": "50f34ae16a067a41c2c1091445d11d63788e54c717677cb6d6b0e4cdea2ad21d",
+      "copied": false
+    },
+    {
+      "origin": "/private/tmp/carry-maturity-l6-native-20261016-b53f29374286439fba5bd8421208c2fa/runs/candidate-positive-66d4d360693b41d1972e14691d667ac9/project/lib/openzeppelin-contracts/contracts/token/ERC20/IERC20.sol",
+      "destination": "native/runs/candidate-positive-66d4d360693b41d1972e14691d667ac9/compiled-inputs/lib/openzeppelin-contracts/contracts/token/ERC20/IERC20.sol",
+      "location": "planned evidence.tar.gz member",
+      "bytes": 2781,
+      "sha256": "01b6f5c4fa45fd38822b286ecef6daf983d27306dd6362496fa71b3e4600b72c",
+      "copied": false
+    },
+    {
+      "origin": "/private/tmp/carry-maturity-l6-native-20261016-b53f29374286439fba5bd8421208c2fa/runs/candidate-positive-66d4d360693b41d1972e14691d667ac9/project/lib/openzeppelin-contracts/contracts/token/ERC20/extensions/IERC20Metadata.sol",
+      "destination": "native/runs/candidate-positive-66d4d360693b41d1972e14691d667ac9/compiled-inputs/lib/openzeppelin-contracts/contracts/token/ERC20/extensions/IERC20Metadata.sol",
+      "location": "planned evidence.tar.gz member",
+      "bytes": 684,
+      "sha256": "0b7132f17d14d1d84b41b0bb429be62dafdff00fd3470f68724d8018eb07f57a",
+      "copied": false
+    },
+    {
+      "origin": "/private/tmp/carry-maturity-l6-native-20261016-b53f29374286439fba5bd8421208c2fa/runs/candidate-positive-66d4d360693b41d1972e14691d667ac9/project/lib/openzeppelin-contracts/contracts/utils/Context.sol",
+      "destination": "native/runs/candidate-positive-66d4d360693b41d1972e14691d667ac9/compiled-inputs/lib/openzeppelin-contracts/contracts/utils/Context.sol",
+      "location": "planned evidence.tar.gz member",
+      "bytes": 963,
+      "sha256": "847fda5460fee70f56f4200f59b82ae622bb03c79c77e67af010e31b7e2cc5b6",
+      "copied": false
+    },
+    {
+      "origin": "/private/tmp/carry-maturity-l6-native-20261016-b53f29374286439fba5bd8421208c2fa/runs/candidate-positive-66d4d360693b41d1972e14691d667ac9/project/lib/openzeppelin-contracts/contracts/utils/Create2.sol",
+      "destination": "native/runs/candidate-positive-66d4d360693b41d1972e14691d667ac9/compiled-inputs/lib/openzeppelin-contracts/contracts/utils/Create2.sol",
+      "location": "planned evidence.tar.gz member",
+      "bytes": 4372,
+      "sha256": "9623aa59745a23a72f313adc5adbf583968bf366a7cbf3fc43c1148d7d2c3c86",
+      "copied": false
+    },
+    {
+      "origin": "/private/tmp/carry-maturity-l6-native-20261016-b53f29374286439fba5bd8421208c2fa/runs/candidate-positive-66d4d360693b41d1972e14691d667ac9/project/lib/openzeppelin-contracts/contracts/utils/Errors.sol",
+      "destination": "native/runs/candidate-positive-66d4d360693b41d1972e14691d667ac9/compiled-inputs/lib/openzeppelin-contracts/contracts/utils/Errors.sol",
+      "location": "planned evidence.tar.gz member",
+      "bytes": 896,
+      "sha256": "0704b9d6c032cca8512a3bc3f30f49f86f1f03102d2896a3d23e794b82efea66",
+      "copied": false
+    },
+    {
+      "origin": "/private/tmp/carry-maturity-l6-native-20261016-b53f29374286439fba5bd8421208c2fa/runs/candidate-positive-66d4d360693b41d1972e14691d667ac9/project/lib/openzeppelin-contracts/contracts/utils/LowLevelCall.sol",
+      "destination": "native/runs/candidate-positive-66d4d360693b41d1972e14691d667ac9/compiled-inputs/lib/openzeppelin-contracts/contracts/utils/LowLevelCall.sol",
+      "location": "planned evidence.tar.gz member",
+      "bytes": 5547,
+      "sha256": "e128cbe9c6c406d5a42c26e4079c0a95b369ce552f2d0c3dfd2fcb836c5708f2",
+      "copied": false
+    },
+    {
+      "origin": "/private/tmp/carry-maturity-l6-native-20261016-b53f29374286439fba5bd8421208c2fa/runs/candidate-positive-66d4d360693b41d1972e14691d667ac9/project/lib/openzeppelin-contracts/contracts/utils/Panic.sol",
+      "destination": "native/runs/candidate-positive-66d4d360693b41d1972e14691d667ac9/compiled-inputs/lib/openzeppelin-contracts/contracts/utils/Panic.sol",
+      "location": "planned evidence.tar.gz member",
+      "bytes": 1973,
+      "sha256": "270fc8401c1a13fae6a7a4a2dd6e381b95d658896701e51f0d3e2688acab3dec",
+      "copied": false
+    },
+    {
+      "origin": "/private/tmp/carry-maturity-l6-native-20261016-b53f29374286439fba5bd8421208c2fa/runs/candidate-positive-66d4d360693b41d1972e14691d667ac9/project/lib/openzeppelin-contracts/contracts/utils/math/Math.sol",
+      "destination": "native/runs/candidate-positive-66d4d360693b41d1972e14691d667ac9/compiled-inputs/lib/openzeppelin-contracts/contracts/utils/math/Math.sol",
+      "location": "planned evidence.tar.gz member",
+      "bytes": 32664,
+      "sha256": "bdfdbe133991c0c78042957ff5cd97167926fcaf6d15664f3835a076cb066457",
+      "copied": false
+    },
+    {
+      "origin": "/private/tmp/carry-maturity-l6-native-20261016-b53f29374286439fba5bd8421208c2fa/runs/candidate-positive-66d4d360693b41d1972e14691d667ac9/project/lib/openzeppelin-contracts/contracts/utils/math/SafeCast.sol",
+      "destination": "native/runs/candidate-positive-66d4d360693b41d1972e14691d667ac9/compiled-inputs/lib/openzeppelin-contracts/contracts/utils/math/SafeCast.sol",
+      "location": "planned evidence.tar.gz member",
+      "bytes": 34940,
+      "sha256": "5779bc848bde39f1ad7bc02b4f708a0040888e0083b1a33f119cd94639350134",
+      "copied": false
+    },
+    {
+      "origin": "/private/tmp/carry-maturity-l6-native-20261016-b53f29374286439fba5bd8421208c2fa/runs/candidate-positive-66d4d360693b41d1972e14691d667ac9/project/test/CarryL6Fixtures.sol",
+      "destination": "native/runs/candidate-positive-66d4d360693b41d1972e14691d667ac9/compiled-inputs/test/CarryL6Fixtures.sol",
+      "location": "planned evidence.tar.gz member",
+      "bytes": 27741,
+      "sha256": "e2cbfba40cdc8bd46ae66dd18f53c7595c8d350c244575894082bf26b480771d",
+      "copied": false
+    },
+    {
+      "origin": "/private/tmp/carry-maturity-l6-native-20261016-b53f29374286439fba5bd8421208c2fa/runs/candidate-positive-66d4d360693b41d1972e14691d667ac9/project/test/CarryMaturityL6Replay.t.sol",
+      "destination": "native/runs/candidate-positive-66d4d360693b41d1972e14691d667ac9/compiled-inputs/test/CarryMaturityL6Replay.t.sol",
+      "location": "planned evidence.tar.gz member",
+      "bytes": 5873,
+      "sha256": "1adbdafb1076a955a3bc013cfd5c28df63a6cab5b27d7e1c301977ea7b2ba7c5",
+      "copied": false
+    },
+    {
+      "origin": "/private/tmp/carry-maturity-l6-native-20261016-b53f29374286439fba5bd8421208c2fa/runs/candidate-positive-66d4d360693b41d1972e14691d667ac9/project/test/CuratorCarryLedger.t.sol",
+      "destination": "native/runs/candidate-positive-66d4d360693b41d1972e14691d667ac9/compiled-inputs/test/CuratorCarryLedger.t.sol",
+      "location": "planned evidence.tar.gz member",
+      "bytes": 46662,
+      "sha256": "5f07079b12d6a5a9e9805bdc03d07fcea8630ad2bd7cf2aac52f42156c37b1d7",
+      "copied": false
+    },
+    {
+      "origin": "/private/tmp/carry-maturity-l6-native-20261016-b53f29374286439fba5bd8421208c2fa/runs/candidate-positive-66d4d360693b41d1972e14691d667ac9/project/foundry.toml",
+      "destination": "native/runs/candidate-positive-66d4d360693b41d1972e14691d667ac9/compiled-inputs/foundry.toml",
+      "location": "planned evidence.tar.gz member",
+      "bytes": 1272,
+      "sha256": "e9474316ed6eddeabef8c020b20a568237c6757913ff2da9ba4e095c1325818d",
+      "copied": false
+    },
+    {
+      "origin": "/private/tmp/carry-maturity-l6-native-20261016-b53f29374286439fba5bd8421208c2fa/runs/candidate-positive-66d4d360693b41d1972e14691d667ac9/project/remappings.txt",
+      "destination": "native/runs/candidate-positive-66d4d360693b41d1972e14691d667ac9/compiled-inputs/remappings.txt",
+      "location": "planned evidence.tar.gz member",
+      "bytes": 180,
+      "sha256": "2edab7ad60797238f449afe33573ab97b1c5baa288fca8cc81fc71e62d41be51",
+      "copied": false
+    },
+    {
+      "origin": "/private/tmp/carry-maturity-l6-native-20261016-b53f29374286439fba5bd8421208c2fa/runs/candidate-positive-66d4d360693b41d1972e14691d667ac9/project/foundry.lock",
+      "destination": "native/runs/candidate-positive-66d4d360693b41d1972e14691d667ac9/compiled-inputs/foundry.lock",
+      "location": "planned evidence.tar.gz member",
+      "bytes": 278,
+      "sha256": "0e5b7fec6b1590704f82b90ed84ea31620b37557a21775c31dc42df658d93b0f",
+      "copied": false
+    },
+    {
+      "origin": "/private/tmp/carry-maturity-l6-native-20261016-b53f29374286439fba5bd8421208c2fa/runs/candidate-wrong-inactive-word-b664e07c8192483181fca247ed2e576d/result.json",
+      "destination": "native/runs/candidate-wrong-inactive-word-b664e07c8192483181fca247ed2e576d/result.json",
+      "location": "planned direct payload",
+      "bytes": 1308419,
+      "sha256": "8973b1cf4ea8030d12e59b2eafbd563f3b0af576f7885b8d4af9e6eef7d8a3e3",
+      "copied": false
+    },
+    {
+      "origin": "/private/tmp/carry-maturity-l6-native-20261016-b53f29374286439fba5bd8421208c2fa/runs/candidate-wrong-inactive-word-b664e07c8192483181fca247ed2e576d/launch.json",
+      "destination": "native/runs/candidate-wrong-inactive-word-b664e07c8192483181fca247ed2e576d/launch.json",
+      "location": "planned direct payload",
+      "bytes": 609472,
+      "sha256": "e2923242f6878d1e54735c3bbe1d35da6745ecebddeb9fa3ac330408c3fb07e7",
+      "copied": false
+    },
+    {
+      "origin": "/private/tmp/carry-maturity-l6-native-20261016-b53f29374286439fba5bd8421208c2fa/runs/candidate-wrong-inactive-word-b664e07c8192483181fca247ed2e576d/config-default.stdout",
+      "destination": "logs/native/candidate-wrong-inactive-word-b664e07c8192483181fca247ed2e576d/config-default.stdout",
+      "location": "planned evidence.tar.gz member",
+      "bytes": 6013,
+      "sha256": "6c7e0bcf75cb4092dc553af5fbe8beb47b79630606aa0b451beab5e15332338f",
+      "copied": false
+    },
+    {
+      "origin": "/private/tmp/carry-maturity-l6-native-20261016-b53f29374286439fba5bd8421208c2fa/runs/candidate-wrong-inactive-word-b664e07c8192483181fca247ed2e576d/config-default.stderr",
+      "destination": "logs/native/candidate-wrong-inactive-word-b664e07c8192483181fca247ed2e576d/config-default.stderr",
+      "location": "planned evidence.tar.gz member",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "copied": false
+    },
+    {
+      "origin": "/private/tmp/carry-maturity-l6-native-20261016-b53f29374286439fba5bd8421208c2fa/runs/candidate-wrong-inactive-word-b664e07c8192483181fca247ed2e576d/config-native.stdout",
+      "destination": "logs/native/candidate-wrong-inactive-word-b664e07c8192483181fca247ed2e576d/config-native.stdout",
+      "location": "planned evidence.tar.gz member",
+      "bytes": 6014,
+      "sha256": "b1d644f261018b2024441947632e9ffec73a318ef2fb8efa8d7ec4fcc9210862",
+      "copied": false
+    },
+    {
+      "origin": "/private/tmp/carry-maturity-l6-native-20261016-b53f29374286439fba5bd8421208c2fa/runs/candidate-wrong-inactive-word-b664e07c8192483181fca247ed2e576d/config-native.stderr",
+      "destination": "logs/native/candidate-wrong-inactive-word-b664e07c8192483181fca247ed2e576d/config-native.stderr",
+      "location": "planned evidence.tar.gz member",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "copied": false
+    },
+    {
+      "origin": "/private/tmp/carry-maturity-l6-native-20261016-b53f29374286439fba5bd8421208c2fa/runs/candidate-wrong-inactive-word-b664e07c8192483181fca247ed2e576d/config-diagnostic.stdout",
+      "destination": "logs/native/candidate-wrong-inactive-word-b664e07c8192483181fca247ed2e576d/config-diagnostic.stdout",
+      "location": "planned evidence.tar.gz member",
+      "bytes": 6037,
+      "sha256": "5fc629b1622bc666b0214eef243e158d197c23fb58a6734fef23d023573bc409",
+      "copied": false
+    },
+    {
+      "origin": "/private/tmp/carry-maturity-l6-native-20261016-b53f29374286439fba5bd8421208c2fa/runs/candidate-wrong-inactive-word-b664e07c8192483181fca247ed2e576d/config-diagnostic.stderr",
+      "destination": "logs/native/candidate-wrong-inactive-word-b664e07c8192483181fca247ed2e576d/config-diagnostic.stderr",
+      "location": "planned evidence.tar.gz member",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "copied": false
+    },
+    {
+      "origin": "/private/tmp/carry-maturity-l6-native-20261016-b53f29374286439fba5bd8421208c2fa/runs/candidate-wrong-inactive-word-b664e07c8192483181fca247ed2e576d/forge-test.stdout",
+      "destination": "logs/native/candidate-wrong-inactive-word-b664e07c8192483181fca247ed2e576d/forge-test.stdout",
+      "location": "planned evidence.tar.gz member",
+      "bytes": 889,
+      "sha256": "6652f330e021198cbb7de7bbb3c8d08c74165b5f830376346350a3c5ebf2e943",
+      "copied": false
+    },
+    {
+      "origin": "/private/tmp/carry-maturity-l6-native-20261016-b53f29374286439fba5bd8421208c2fa/runs/candidate-wrong-inactive-word-b664e07c8192483181fca247ed2e576d/forge-test.stderr",
+      "destination": "logs/native/candidate-wrong-inactive-word-b664e07c8192483181fca247ed2e576d/forge-test.stderr",
+      "location": "planned evidence.tar.gz member",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "copied": false
+    },
+    {
+      "origin": "/private/tmp/carry-maturity-l6-native-20261016-b53f29374286439fba5bd8421208c2fa/runs/candidate-wrong-inactive-word-b664e07c8192483181fca247ed2e576d/project/out/CuratorCarryLedger.sol/CuratorCarryLedger.json",
+      "destination": "native/runs/candidate-wrong-inactive-word-b664e07c8192483181fca247ed2e576d/CuratorCarryLedger.json",
+      "location": "planned evidence.tar.gz member",
+      "bytes": 221842,
+      "sha256": "ae17fbd4f4abeef259cabbe07e1236bf88b76b5e8ee2d3de72003c519e1561e5",
+      "copied": false
+    },
+    {
+      "origin": "/private/tmp/carry-maturity-l6-native-20261016-b53f29374286439fba5bd8421208c2fa/runs/candidate-wrong-inactive-word-b664e07c8192483181fca247ed2e576d/project/out/build-info/b1411e5e49768113.json",
+      "destination": "native/runs/candidate-wrong-inactive-word-b664e07c8192483181fca247ed2e576d/build-info/b1411e5e49768113.json",
+      "location": "planned evidence.tar.gz member",
+      "bytes": 1846,
+      "sha256": "8c4329efc2ff21285e7d019391f0fc78041ce46781d5ea6c4dab78515fdb97f5",
+      "copied": false
+    },
+    {
+      "origin": "/private/tmp/carry-maturity-l6-native-20261016-b53f29374286439fba5bd8421208c2fa/runs/candidate-wrong-inactive-word-b664e07c8192483181fca247ed2e576d/project/contracts/interfaces/ICuratorCarryLedger.sol",
+      "destination": "native/runs/candidate-wrong-inactive-word-b664e07c8192483181fca247ed2e576d/compiled-inputs/contracts/interfaces/ICuratorCarryLedger.sol",
+      "location": "planned evidence.tar.gz member",
+      "bytes": 6527,
+      "sha256": "7614f6078eae0d35dfb89eb1de5f87402bafb2c1845291629ba49fe042e7dc23",
+      "copied": false
+    },
+    {
+      "origin": "/private/tmp/carry-maturity-l6-native-20261016-b53f29374286439fba5bd8421208c2fa/runs/candidate-wrong-inactive-word-b664e07c8192483181fca247ed2e576d/project/contracts/lib/DecimalNormalizer.sol",
+      "destination": "native/runs/candidate-wrong-inactive-word-b664e07c8192483181fca247ed2e576d/compiled-inputs/contracts/lib/DecimalNormalizer.sol",
+      "location": "planned evidence.tar.gz member",
+      "bytes": 4441,
+      "sha256": "c6b42246e77ada3a9d89a8c40a83a0f23868e707a0b8e063b03c43afdd9a051d",
+      "copied": false
+    },
+    {
+      "origin": "/private/tmp/carry-maturity-l6-native-20261016-b53f29374286439fba5bd8421208c2fa/runs/candidate-wrong-inactive-word-b664e07c8192483181fca247ed2e576d/project/contracts/vaults/CuratorCarryLedger.sol",
+      "destination": "native/runs/candidate-wrong-inactive-word-b664e07c8192483181fca247ed2e576d/compiled-inputs/contracts/vaults/CuratorCarryLedger.sol",
+      "location": "planned evidence.tar.gz member",
+      "bytes": 43330,
+      "sha256": "49d785b0ec4081db10e018ccf6824dd8907dc0881e2b65c9cc135adf57cc0c13",
+      "copied": false
+    },
+    {
+      "origin": "/private/tmp/carry-maturity-l6-native-20261016-b53f29374286439fba5bd8421208c2fa/runs/candidate-wrong-inactive-word-b664e07c8192483181fca247ed2e576d/project/lib/forge-std/src/Base.sol",
+      "destination": "native/runs/candidate-wrong-inactive-word-b664e07c8192483181fca247ed2e576d/compiled-inputs/lib/forge-std/src/Base.sol",
+      "location": "planned evidence.tar.gz member",
+      "bytes": 2248,
+      "sha256": "76b05dda37981797d3d403f29fc6cad79b46e2fc11da47d649ff13acb69158b2",
+      "copied": false
+    },
+    {
+      "origin": "/private/tmp/carry-maturity-l6-native-20261016-b53f29374286439fba5bd8421208c2fa/runs/candidate-wrong-inactive-word-b664e07c8192483181fca247ed2e576d/project/lib/forge-std/src/StdAssertions.sol",
+      "destination": "native/runs/candidate-wrong-inactive-word-b664e07c8192483181fca247ed2e576d/compiled-inputs/lib/forge-std/src/StdAssertions.sol",
+      "location": "planned evidence.tar.gz member",
+      "bytes": 58826,
+      "sha256": "969d187807ab6efd54b3b5f255ff7b6f1b130797ddc54fefadc4e4dea9ee8d7b",
+      "copied": false
+    },
+    {
+      "origin": "/private/tmp/carry-maturity-l6-native-20261016-b53f29374286439fba5bd8421208c2fa/runs/candidate-wrong-inactive-word-b664e07c8192483181fca247ed2e576d/project/lib/forge-std/src/StdChains.sol",
+      "destination": "native/runs/candidate-wrong-inactive-word-b664e07c8192483181fca247ed2e576d/compiled-inputs/lib/forge-std/src/StdChains.sol",
+      "location": "planned evidence.tar.gz member",
+      "bytes": 15470,
+      "sha256": "527455709ac3e7eaf762a86d472ab5081407c46846383e3a261df96b47ca0a4b",
+      "copied": false
+    },
+    {
+      "origin": "/private/tmp/carry-maturity-l6-native-20261016-b53f29374286439fba5bd8421208c2fa/runs/candidate-wrong-inactive-word-b664e07c8192483181fca247ed2e576d/project/lib/forge-std/src/StdCheats.sol",
+      "destination": "native/runs/candidate-wrong-inactive-word-b664e07c8192483181fca247ed2e576d/compiled-inputs/lib/forge-std/src/StdCheats.sol",
+      "location": "planned evidence.tar.gz member",
+      "bytes": 33497,
+      "sha256": "ff084bfd87e63ea8a7e16875744d17b0fbbe14ad0cb2d52d787841c6b5c2f7df",
+      "copied": false
+    },
+    {
+      "origin": "/private/tmp/carry-maturity-l6-native-20261016-b53f29374286439fba5bd8421208c2fa/runs/candidate-wrong-inactive-word-b664e07c8192483181fca247ed2e576d/project/lib/forge-std/src/StdConstants.sol",
+      "destination": "native/runs/candidate-wrong-inactive-word-b664e07c8192483181fca247ed2e576d/compiled-inputs/lib/forge-std/src/StdConstants.sol",
+      "location": "planned evidence.tar.gz member",
+      "bytes": 1882,
+      "sha256": "17dfd996881264de1e6af6697a3dc7a56ae8ff0717e4cb4f1685bd7fb3a45147",
+      "copied": false
+    },
+    {
+      "origin": "/private/tmp/carry-maturity-l6-native-20261016-b53f29374286439fba5bd8421208c2fa/runs/candidate-wrong-inactive-word-b664e07c8192483181fca247ed2e576d/project/lib/forge-std/src/StdError.sol",
+      "destination": "native/runs/candidate-wrong-inactive-word-b664e07c8192483181fca247ed2e576d/compiled-inputs/lib/forge-std/src/StdError.sol",
+      "location": "planned evidence.tar.gz member",
+      "bytes": 1915,
+      "sha256": "c1f7271f11a44628810ef6beb2da0c43add131ff9cfcac4d7acd633c269ccf7d",
+      "copied": false
+    },
+    {
+      "origin": "/private/tmp/carry-maturity-l6-native-20261016-b53f29374286439fba5bd8421208c2fa/runs/candidate-wrong-inactive-word-b664e07c8192483181fca247ed2e576d/project/lib/forge-std/src/StdInvariant.sol",
+      "destination": "native/runs/candidate-wrong-inactive-word-b664e07c8192483181fca247ed2e576d/compiled-inputs/lib/forge-std/src/StdInvariant.sol",
+      "location": "planned evidence.tar.gz member",
+      "bytes": 7264,
+      "sha256": "7d3a62087c7d06766e99f8e4f4e50997b0ff8730fb304986f2c4cd895a67fbbd",
+      "copied": false
+    },
+    {
+      "origin": "/private/tmp/carry-maturity-l6-native-20261016-b53f29374286439fba5bd8421208c2fa/runs/candidate-wrong-inactive-word-b664e07c8192483181fca247ed2e576d/project/lib/forge-std/src/StdJson.sol",
+      "destination": "native/runs/candidate-wrong-inactive-word-b664e07c8192483181fca247ed2e576d/compiled-inputs/lib/forge-std/src/StdJson.sol",
+      "location": "planned evidence.tar.gz member",
+      "bytes": 9643,
+      "sha256": "95c69f1c24a366a2d90e7c301ed61d165ccc42f9ccd6c468e5ede2950712c9fb",
+      "copied": false
+    },
+    {
+      "origin": "/private/tmp/carry-maturity-l6-native-20261016-b53f29374286439fba5bd8421208c2fa/runs/candidate-wrong-inactive-word-b664e07c8192483181fca247ed2e576d/project/lib/forge-std/src/StdMath.sol",
+      "destination": "native/runs/candidate-wrong-inactive-word-b664e07c8192483181fca247ed2e576d/compiled-inputs/lib/forge-std/src/StdMath.sol",
+      "location": "planned evidence.tar.gz member",
+      "bytes": 2928,
+      "sha256": "0fa4e264a66aa539aa11950aee295555bce491c4ee3dd18ba8a702828368c46d",
+      "copied": false
+    },
+    {
+      "origin": "/private/tmp/carry-maturity-l6-native-20261016-b53f29374286439fba5bd8421208c2fa/runs/candidate-wrong-inactive-word-b664e07c8192483181fca247ed2e576d/project/lib/forge-std/src/StdStorage.sol",
+      "destination": "native/runs/candidate-wrong-inactive-word-b664e07c8192483181fca247ed2e576d/compiled-inputs/lib/forge-std/src/StdStorage.sol",
+      "location": "planned evidence.tar.gz member",
+      "bytes": 17995,
+      "sha256": "c3bdc55f5079ece5f4aaa5f6e2f4dc1c744eb17bbfdce18614e5787ee6ceff09",
+      "copied": false
+    },
+    {
+      "origin": "/private/tmp/carry-maturity-l6-native-20261016-b53f29374286439fba5bd8421208c2fa/runs/candidate-wrong-inactive-word-b664e07c8192483181fca247ed2e576d/project/lib/forge-std/src/StdStyle.sol",
+      "destination": "native/runs/candidate-wrong-inactive-word-b664e07c8192483181fca247ed2e576d/compiled-inputs/lib/forge-std/src/StdStyle.sol",
+      "location": "planned evidence.tar.gz member",
+      "bytes": 10476,
+      "sha256": "3803f5f2ef9a9a7f07342ee3a0522a615834d13130aeeeb9c1ef0444520fbc17",
+      "copied": false
+    },
+    {
+      "origin": "/private/tmp/carry-maturity-l6-native-20261016-b53f29374286439fba5bd8421208c2fa/runs/candidate-wrong-inactive-word-b664e07c8192483181fca247ed2e576d/project/lib/forge-std/src/StdToml.sol",
+      "destination": "native/runs/candidate-wrong-inactive-word-b664e07c8192483181fca247ed2e576d/compiled-inputs/lib/forge-std/src/StdToml.sol",
+      "location": "planned evidence.tar.gz member",
+      "bytes": 9643,
+      "sha256": "d3fc05f5edc6abc22084e84eda605f8de2e2a1bd4908df992b431e73f0690cdd",
+      "copied": false
+    },
+    {
+      "origin": "/private/tmp/carry-maturity-l6-native-20261016-b53f29374286439fba5bd8421208c2fa/runs/candidate-wrong-inactive-word-b664e07c8192483181fca247ed2e576d/project/lib/forge-std/src/StdUtils.sol",
+      "destination": "native/runs/candidate-wrong-inactive-word-b664e07c8192483181fca247ed2e576d/compiled-inputs/lib/forge-std/src/StdUtils.sol",
+      "location": "planned evidence.tar.gz member",
+      "bytes": 9504,
+      "sha256": "5e40cd3d1bac6bb3268a28e9375a4c385a3b92aca109191173af0be9ec6c4de9",
+      "copied": false
+    },
+    {
+      "origin": "/private/tmp/carry-maturity-l6-native-20261016-b53f29374286439fba5bd8421208c2fa/runs/candidate-wrong-inactive-word-b664e07c8192483181fca247ed2e576d/project/lib/forge-std/src/Test.sol",
+      "destination": "native/runs/candidate-wrong-inactive-word-b664e07c8192483181fca247ed2e576d/compiled-inputs/lib/forge-std/src/Test.sol",
+      "location": "planned evidence.tar.gz member",
+      "bytes": 1075,
+      "sha256": "2e69383110d088b4c413edf79bb71f9d05e4791625fb7fa53429d34440ea50dd",
+      "copied": false
+    },
+    {
+      "origin": "/private/tmp/carry-maturity-l6-native-20261016-b53f29374286439fba5bd8421208c2fa/runs/candidate-wrong-inactive-word-b664e07c8192483181fca247ed2e576d/project/lib/forge-std/src/Vm.sol",
+      "destination": "native/runs/candidate-wrong-inactive-word-b664e07c8192483181fca247ed2e576d/compiled-inputs/lib/forge-std/src/Vm.sol",
+      "location": "planned evidence.tar.gz member",
+      "bytes": 134099,
+      "sha256": "d898c65c852bd546abf5447a21b64b3567260f1b71f0c31615f3625d9afeb6a9",
+      "copied": false
+    },
+    {
+      "origin": "/private/tmp/carry-maturity-l6-native-20261016-b53f29374286439fba5bd8421208c2fa/runs/candidate-wrong-inactive-word-b664e07c8192483181fca247ed2e576d/project/lib/forge-std/src/console.sol",
+      "destination": "native/runs/candidate-wrong-inactive-word-b664e07c8192483181fca247ed2e576d/compiled-inputs/lib/forge-std/src/console.sol",
+      "location": "planned evidence.tar.gz member",
+      "bytes": 71039,
+      "sha256": "894dc6e40fe62d887df6243112d8c775df2db60babc3024ee04a5564b90af64d",
+      "copied": false
+    },
+    {
+      "origin": "/private/tmp/carry-maturity-l6-native-20261016-b53f29374286439fba5bd8421208c2fa/runs/candidate-wrong-inactive-word-b664e07c8192483181fca247ed2e576d/project/lib/forge-std/src/console2.sol",
+      "destination": "native/runs/candidate-wrong-inactive-word-b664e07c8192483181fca247ed2e576d/compiled-inputs/lib/forge-std/src/console2.sol",
+      "location": "planned evidence.tar.gz member",
+      "bytes": 131,
+      "sha256": "62d8ccbd118fec4f99c5e847322d6ca0d7fbe6a0a16e5a26b0590869fcd69357",
+      "copied": false
+    },
+    {
+      "origin": "/private/tmp/carry-maturity-l6-native-20261016-b53f29374286439fba5bd8421208c2fa/runs/candidate-wrong-inactive-word-b664e07c8192483181fca247ed2e576d/project/lib/forge-std/src/interfaces/IMulticall3.sol",
+      "destination": "native/runs/candidate-wrong-inactive-word-b664e07c8192483181fca247ed2e576d/compiled-inputs/lib/forge-std/src/interfaces/IMulticall3.sol",
+      "location": "planned evidence.tar.gz member",
+      "bytes": 2141,
+      "sha256": "890a5b361034daa6006b3ba2275e743cd6197c4d81e3df5732cdce731d3c0868",
+      "copied": false
+    },
+    {
+      "origin": "/private/tmp/carry-maturity-l6-native-20261016-b53f29374286439fba5bd8421208c2fa/runs/candidate-wrong-inactive-word-b664e07c8192483181fca247ed2e576d/project/lib/forge-std/src/safeconsole.sol",
+      "destination": "native/runs/candidate-wrong-inactive-word-b664e07c8192483181fca247ed2e576d/compiled-inputs/lib/forge-std/src/safeconsole.sol",
+      "location": "planned evidence.tar.gz member",
+      "bytes": 408927,
+      "sha256": "fd74d8ed377e1470217cd6dce7699dcbc4e79b3893f17ae2a298c0e7e4418181",
+      "copied": false
+    },
+    {
+      "origin": "/private/tmp/carry-maturity-l6-native-20261016-b53f29374286439fba5bd8421208c2fa/runs/candidate-wrong-inactive-word-b664e07c8192483181fca247ed2e576d/project/lib/openzeppelin-contracts/contracts/interfaces/draft-IERC6093.sol",
+      "destination": "native/runs/candidate-wrong-inactive-word-b664e07c8192483181fca247ed2e576d/compiled-inputs/lib/openzeppelin-contracts/contracts/interfaces/draft-IERC6093.sol",
+      "location": "planned evidence.tar.gz member",
+      "bytes": 6540,
+      "sha256": "fa7068f56bc180571a6095be6eaef06d51dbe81e30cb128397d993c9599ecc30",
+      "copied": false
+    },
+    {
+      "origin": "/private/tmp/carry-maturity-l6-native-20261016-b53f29374286439fba5bd8421208c2fa/runs/candidate-wrong-inactive-word-b664e07c8192483181fca247ed2e576d/project/lib/openzeppelin-contracts/contracts/proxy/Clones.sol",
+      "destination": "native/runs/candidate-wrong-inactive-word-b664e07c8192483181fca247ed2e576d/compiled-inputs/lib/openzeppelin-contracts/contracts/proxy/Clones.sol",
+      "location": "planned evidence.tar.gz member",
+      "bytes": 14522,
+      "sha256": "06c768a2b794ea59dd6d6c1bfe33cf5098a4a8921aec14cf066576a2bffafce6",
+      "copied": false
+    },
+    {
+      "origin": "/private/tmp/carry-maturity-l6-native-20261016-b53f29374286439fba5bd8421208c2fa/runs/candidate-wrong-inactive-word-b664e07c8192483181fca247ed2e576d/project/lib/openzeppelin-contracts/contracts/token/ERC20/ERC20.sol",
+      "destination": "native/runs/candidate-wrong-inactive-word-b664e07c8192483181fca247ed2e576d/compiled-inputs/lib/openzeppelin-contracts/contracts/token/ERC20/ERC20.sol",
+      "location": "planned evidence.tar.gz member",
+      "bytes": 10800,
+      "sha256": "50f34ae16a067a41c2c1091445d11d63788e54c717677cb6d6b0e4cdea2ad21d",
+      "copied": false
+    },
+    {
+      "origin": "/private/tmp/carry-maturity-l6-native-20261016-b53f29374286439fba5bd8421208c2fa/runs/candidate-wrong-inactive-word-b664e07c8192483181fca247ed2e576d/project/lib/openzeppelin-contracts/contracts/token/ERC20/IERC20.sol",
+      "destination": "native/runs/candidate-wrong-inactive-word-b664e07c8192483181fca247ed2e576d/compiled-inputs/lib/openzeppelin-contracts/contracts/token/ERC20/IERC20.sol",
+      "location": "planned evidence.tar.gz member",
+      "bytes": 2781,
+      "sha256": "01b6f5c4fa45fd38822b286ecef6daf983d27306dd6362496fa71b3e4600b72c",
+      "copied": false
+    },
+    {
+      "origin": "/private/tmp/carry-maturity-l6-native-20261016-b53f29374286439fba5bd8421208c2fa/runs/candidate-wrong-inactive-word-b664e07c8192483181fca247ed2e576d/project/lib/openzeppelin-contracts/contracts/token/ERC20/extensions/IERC20Metadata.sol",
+      "destination": "native/runs/candidate-wrong-inactive-word-b664e07c8192483181fca247ed2e576d/compiled-inputs/lib/openzeppelin-contracts/contracts/token/ERC20/extensions/IERC20Metadata.sol",
+      "location": "planned evidence.tar.gz member",
+      "bytes": 684,
+      "sha256": "0b7132f17d14d1d84b41b0bb429be62dafdff00fd3470f68724d8018eb07f57a",
+      "copied": false
+    },
+    {
+      "origin": "/private/tmp/carry-maturity-l6-native-20261016-b53f29374286439fba5bd8421208c2fa/runs/candidate-wrong-inactive-word-b664e07c8192483181fca247ed2e576d/project/lib/openzeppelin-contracts/contracts/utils/Context.sol",
+      "destination": "native/runs/candidate-wrong-inactive-word-b664e07c8192483181fca247ed2e576d/compiled-inputs/lib/openzeppelin-contracts/contracts/utils/Context.sol",
+      "location": "planned evidence.tar.gz member",
+      "bytes": 963,
+      "sha256": "847fda5460fee70f56f4200f59b82ae622bb03c79c77e67af010e31b7e2cc5b6",
+      "copied": false
+    },
+    {
+      "origin": "/private/tmp/carry-maturity-l6-native-20261016-b53f29374286439fba5bd8421208c2fa/runs/candidate-wrong-inactive-word-b664e07c8192483181fca247ed2e576d/project/lib/openzeppelin-contracts/contracts/utils/Create2.sol",
+      "destination": "native/runs/candidate-wrong-inactive-word-b664e07c8192483181fca247ed2e576d/compiled-inputs/lib/openzeppelin-contracts/contracts/utils/Create2.sol",
+      "location": "planned evidence.tar.gz member",
+      "bytes": 4372,
+      "sha256": "9623aa59745a23a72f313adc5adbf583968bf366a7cbf3fc43c1148d7d2c3c86",
+      "copied": false
+    },
+    {
+      "origin": "/private/tmp/carry-maturity-l6-native-20261016-b53f29374286439fba5bd8421208c2fa/runs/candidate-wrong-inactive-word-b664e07c8192483181fca247ed2e576d/project/lib/openzeppelin-contracts/contracts/utils/Errors.sol",
+      "destination": "native/runs/candidate-wrong-inactive-word-b664e07c8192483181fca247ed2e576d/compiled-inputs/lib/openzeppelin-contracts/contracts/utils/Errors.sol",
+      "location": "planned evidence.tar.gz member",
+      "bytes": 896,
+      "sha256": "0704b9d6c032cca8512a3bc3f30f49f86f1f03102d2896a3d23e794b82efea66",
+      "copied": false
+    },
+    {
+      "origin": "/private/tmp/carry-maturity-l6-native-20261016-b53f29374286439fba5bd8421208c2fa/runs/candidate-wrong-inactive-word-b664e07c8192483181fca247ed2e576d/project/lib/openzeppelin-contracts/contracts/utils/LowLevelCall.sol",
+      "destination": "native/runs/candidate-wrong-inactive-word-b664e07c8192483181fca247ed2e576d/compiled-inputs/lib/openzeppelin-contracts/contracts/utils/LowLevelCall.sol",
+      "location": "planned evidence.tar.gz member",
+      "bytes": 5547,
+      "sha256": "e128cbe9c6c406d5a42c26e4079c0a95b369ce552f2d0c3dfd2fcb836c5708f2",
+      "copied": false
+    },
+    {
+      "origin": "/private/tmp/carry-maturity-l6-native-20261016-b53f29374286439fba5bd8421208c2fa/runs/candidate-wrong-inactive-word-b664e07c8192483181fca247ed2e576d/project/lib/openzeppelin-contracts/contracts/utils/Panic.sol",
+      "destination": "native/runs/candidate-wrong-inactive-word-b664e07c8192483181fca247ed2e576d/compiled-inputs/lib/openzeppelin-contracts/contracts/utils/Panic.sol",
+      "location": "planned evidence.tar.gz member",
+      "bytes": 1973,
+      "sha256": "270fc8401c1a13fae6a7a4a2dd6e381b95d658896701e51f0d3e2688acab3dec",
+      "copied": false
+    },
+    {
+      "origin": "/private/tmp/carry-maturity-l6-native-20261016-b53f29374286439fba5bd8421208c2fa/runs/candidate-wrong-inactive-word-b664e07c8192483181fca247ed2e576d/project/lib/openzeppelin-contracts/contracts/utils/math/Math.sol",
+      "destination": "native/runs/candidate-wrong-inactive-word-b664e07c8192483181fca247ed2e576d/compiled-inputs/lib/openzeppelin-contracts/contracts/utils/math/Math.sol",
+      "location": "planned evidence.tar.gz member",
+      "bytes": 32664,
+      "sha256": "bdfdbe133991c0c78042957ff5cd97167926fcaf6d15664f3835a076cb066457",
+      "copied": false
+    },
+    {
+      "origin": "/private/tmp/carry-maturity-l6-native-20261016-b53f29374286439fba5bd8421208c2fa/runs/candidate-wrong-inactive-word-b664e07c8192483181fca247ed2e576d/project/lib/openzeppelin-contracts/contracts/utils/math/SafeCast.sol",
+      "destination": "native/runs/candidate-wrong-inactive-word-b664e07c8192483181fca247ed2e576d/compiled-inputs/lib/openzeppelin-contracts/contracts/utils/math/SafeCast.sol",
+      "location": "planned evidence.tar.gz member",
+      "bytes": 34940,
+      "sha256": "5779bc848bde39f1ad7bc02b4f708a0040888e0083b1a33f119cd94639350134",
+      "copied": false
+    },
+    {
+      "origin": "/private/tmp/carry-maturity-l6-native-20261016-b53f29374286439fba5bd8421208c2fa/runs/candidate-wrong-inactive-word-b664e07c8192483181fca247ed2e576d/project/test/CarryL6Fixtures.sol",
+      "destination": "native/runs/candidate-wrong-inactive-word-b664e07c8192483181fca247ed2e576d/compiled-inputs/test/CarryL6Fixtures.sol",
+      "location": "planned evidence.tar.gz member",
+      "bytes": 27741,
+      "sha256": "c99d573adc98e76588e26cd05e921f4694f2d19b9f5358cc329ce351a2e6221d",
+      "copied": false
+    },
+    {
+      "origin": "/private/tmp/carry-maturity-l6-native-20261016-b53f29374286439fba5bd8421208c2fa/runs/candidate-wrong-inactive-word-b664e07c8192483181fca247ed2e576d/project/test/CarryMaturityL6Replay.t.sol",
+      "destination": "native/runs/candidate-wrong-inactive-word-b664e07c8192483181fca247ed2e576d/compiled-inputs/test/CarryMaturityL6Replay.t.sol",
+      "location": "planned evidence.tar.gz member",
+      "bytes": 5873,
+      "sha256": "1adbdafb1076a955a3bc013cfd5c28df63a6cab5b27d7e1c301977ea7b2ba7c5",
+      "copied": false
+    },
+    {
+      "origin": "/private/tmp/carry-maturity-l6-native-20261016-b53f29374286439fba5bd8421208c2fa/runs/candidate-wrong-inactive-word-b664e07c8192483181fca247ed2e576d/project/test/CuratorCarryLedger.t.sol",
+      "destination": "native/runs/candidate-wrong-inactive-word-b664e07c8192483181fca247ed2e576d/compiled-inputs/test/CuratorCarryLedger.t.sol",
+      "location": "planned evidence.tar.gz member",
+      "bytes": 46662,
+      "sha256": "5f07079b12d6a5a9e9805bdc03d07fcea8630ad2bd7cf2aac52f42156c37b1d7",
+      "copied": false
+    },
+    {
+      "origin": "/private/tmp/carry-maturity-l6-native-20261016-b53f29374286439fba5bd8421208c2fa/runs/candidate-wrong-inactive-word-b664e07c8192483181fca247ed2e576d/project/foundry.toml",
+      "destination": "native/runs/candidate-wrong-inactive-word-b664e07c8192483181fca247ed2e576d/compiled-inputs/foundry.toml",
+      "location": "planned evidence.tar.gz member",
+      "bytes": 1272,
+      "sha256": "e9474316ed6eddeabef8c020b20a568237c6757913ff2da9ba4e095c1325818d",
+      "copied": false
+    },
+    {
+      "origin": "/private/tmp/carry-maturity-l6-native-20261016-b53f29374286439fba5bd8421208c2fa/runs/candidate-wrong-inactive-word-b664e07c8192483181fca247ed2e576d/project/remappings.txt",
+      "destination": "native/runs/candidate-wrong-inactive-word-b664e07c8192483181fca247ed2e576d/compiled-inputs/remappings.txt",
+      "location": "planned evidence.tar.gz member",
+      "bytes": 180,
+      "sha256": "2edab7ad60797238f449afe33573ab97b1c5baa288fca8cc81fc71e62d41be51",
+      "copied": false
+    },
+    {
+      "origin": "/private/tmp/carry-maturity-l6-native-20261016-b53f29374286439fba5bd8421208c2fa/runs/candidate-wrong-inactive-word-b664e07c8192483181fca247ed2e576d/project/foundry.lock",
+      "destination": "native/runs/candidate-wrong-inactive-word-b664e07c8192483181fca247ed2e576d/compiled-inputs/foundry.lock",
+      "location": "planned evidence.tar.gz member",
+      "bytes": 278,
+      "sha256": "0e5b7fec6b1590704f82b90ed84ea31620b37557a21775c31dc42df658d93b0f",
+      "copied": false
+    },
+    {
+      "origin": "/private/tmp/carry-maturity-l6-native-20261016-b53f29374286439fba5bd8421208c2fa/runs/candidate-wrong-event-data-a72eabd6917e453e9b63bd37bbcaf26a/result.json",
+      "destination": "native/runs/candidate-wrong-event-data-a72eabd6917e453e9b63bd37bbcaf26a/result.json",
+      "location": "planned direct payload",
+      "bytes": 406516,
+      "sha256": "09800abc1f714e25ddabe8da2daa7e86f76a059297d3ed2236586d908e315948",
+      "copied": false
+    }
+  ],
+  "planned_file_count": 214,
+  "planned_payload_bytes": 12628990,
+  "exclusions": [
+    "whole out/cache trees",
+    "unselected artifacts",
+    "full toolchain binaries",
+    "unused full1231 dependency tree",
+    "new compiler or runtime execution"
+  ],
+  "next_step": "Root confirms disk healthy, then reverify every origin before exact copy/archive; no new compiler or replay execution by packager"
+}

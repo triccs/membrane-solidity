@@ -1,0 +1,33 @@
+{
+  "archive_sha256": "236d5e5934725348ddc84da8152eb9d687caccee115eeed60d850ef623fabe84",
+  "all_members_exact_origins": 215,
+  "extracted_payload_bytes": 12632207,
+  "safe_extraction_root": "/private/tmp/carry-l6-parent-evidence-_pw2ada6",
+  "scope": "parent byte/header/origin authentication and safe extraction; no runtime/toolchain reexecution or positive event-control claim",
+  "python_replay": {
+    "converter_exit": 0,
+    "classifier_exit": 0,
+    "classifier_methods": 7,
+    "regenerated_fixture_sha256": "e2cbfba40cdc8bd46ae66dd18f53c7595c8d350c244575894082bf26b480771d",
+    "regenerated_fixture_matches_archived": true,
+    "external_requirement": "classifier uses original absolute pinned guard07915 pure scanner functions; no portability/runtime claim",
+    "logs": [
+      {
+        "path": "/private/tmp/carry-l6-parent-evidence-_pw2ada6/parent-converter.stdout",
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      {
+        "path": "/private/tmp/carry-l6-parent-evidence-_pw2ada6/parent-converter.stderr",
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      {
+        "path": "/private/tmp/carry-l6-parent-evidence-_pw2ada6/parent-classifier.stdout",
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      {
+        "path": "/private/tmp/carry-l6-parent-evidence-_pw2ada6/parent-classifier.stderr",
+        "sha256": "edeba64586ee9093bd5c9ad87261636bfc2c2356816129fbbd0030d8f923abf1"
+      }
+    ]
+  }
+}

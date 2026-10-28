@@ -1,0 +1,14 @@
+{
+  "date_utc": "2026-10-28T21:06:19.175456+00:00",
+  "repository": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation",
+  "head": "313829c7051acac4073ab7adffdd9e020a48ec23",
+  "branch": "test/carry-native-maturity-validation",
+  "archive_sha256": "236d5e5934725348ddc84da8152eb9d687caccee115eeed60d850ef623fabe84",
+  "archive_regular_members_verified": 215,
+  "payload_bytes_verified": 12632207,
+  "historical_origin_paths_absent": 215,
+  "retained_parent_records_verified": 5,
+  "canonical_ledger_sha256": "fec1a31a6931c482f8c92aca32c366a65790624b949a8c1a4ce581c232b7cba8",
+  "checks_status": "PASS",
+  "scope": "Current archive/member/header and retained-record integrity only. No repeat of historical original-source comparison or compiler/EVM execution. Candidate remains unadopted; event runtime negative remains NOT RUN at this checkpoint."
+}
