@@ -8,6 +8,7 @@ import {SafeERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol
 import {ReentrancyGuardTransient} from
     "@openzeppelin/contracts/utils/ReentrancyGuardTransient.sol";
 import {Math} from "@openzeppelin/contracts/utils/math/Math.sol";
+import {ISellRouterLite} from "../../interfaces/ISellRouterLite.sol";
 
 /// @dev Minimal read/write seam to the FROZEN `contracts/Transmuter.sol`. The
 ///      wrapper IS the depositing tranche user (HP-49): it enters/exits a
@@ -112,16 +113,6 @@ interface ILiqQueueView {
 ///      `transmuter.lqRegistry()` at read time — it is a SET-ONCE sink there.
 interface ILqRegistryViewLite {
     function legClaimable(bytes32 asset, address user) external view returns (uint256);
-}
-
-/// @dev Minimal seam to `contracts/UniswapV3SellWallRouter.sol` — the two
-///      PERMISSIONLESS surfaces added for rule vaults: an oracle quote and the
-///      pull-based, oracle-floored collateral→CDT sale. Both revert when the
-///      oracle is unsafe, which this vault treats as "no information" — no
-///      sale happens and no state moves.
-interface ISellRouterLite {
-    function expectedCdtFor(address tokenIn, uint256 amountIn) external view returns (uint256);
-    function sellToCdtFrom(address tokenIn, uint256 amountIn, uint256 minCdtOut) external returns (uint256);
 }
 
 interface ICuratorRegistryLite {

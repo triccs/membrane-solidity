@@ -15,6 +15,7 @@ import {UpgradeDelay} from "../lib/UpgradeDelay.sol";
 import {IDeploymentVault} from "../interfaces/IDeploymentVault.sol";
 import {ICarryCoverage} from "../interfaces/ICarryCoverage.sol";
 import {ISellWallRouter} from "../interfaces/ISellWallRouter.sol";
+import {ISellRouterLite} from "../interfaces/ISellRouterLite.sol";
 import {MembraneConstants} from "../lib/Constants.sol";
 
 /// @dev Minimal in-repo Transmuter surface (vendored contract — no L0 pin
@@ -111,6 +112,10 @@ abstract contract DeploymentVaultBase is
     address public liquidationEngine;
     address public cdpContract;
     ISellWallRouter public sellWallRouter;
+
+    /// @notice Max slippage vs the oracle quote on a reward sale (2%). The
+    ///         router's 90% bound is for liquidations only (owner ruling 2026-10-28).
+    uint256 public constant REWARD_MAX_SLIPPAGE_BPS = 200;
 
     /// @notice Internal ledgers — NEVER `balanceOf` (donations stay inert
     ///         to the exchange rate and to `retrievableCdt`).
@@ -1003,21 +1008,35 @@ abstract contract DeploymentVaultBase is
                 credited += amounts[i];
                 continue;
             }
-            // The shared router enforces the oracle-median-TWAP floor —
-            // minCdtOut = 0 is the documented convention (its NatSpec).
-            // Unconfigured/unsafe reward tokens are skipped and retried on
-            // a later crank. The ONLY DEX swap in the system.
-            IERC20(tokens[i]).forceApprove(address(sellWallRouter), amounts[i]);
-            try sellWallRouter.sellToCdt(tokens[i], amounts[i], 0) returns (uint256 cdtOut) {
+            // Owner ruling 2026-10-28: the router's 90% `maxSlippage` exists
+            // so the LIQUIDATION sell wall never blocks; a permissionless
+            // reward crank must not inherit it (a keeper could sandwich the
+            // sale to ~10% of oracle value). So: quote the oracle value and
+            // sell through the PULL-based `sellToCdtFrom` with a tight
+            // REWARD_MAX_SLIPPAGE_BPS floor. (The old `sellToCdt` call swapped
+            // the router's OWN balance and never transferred the reward in,
+            // so rewards never sold and any stray router balance was sweepable.)
+            // Unconfigured/unsafe reward tokens are skipped and retried on a
+            // later crank.
+            address router = address(sellWallRouter);
+            if (router == address(0)) continue;
+            uint256 minOut;
+            try ISellRouterLite(router).expectedCdtFor(tokens[i], amounts[i]) returns (uint256 expected) {
+                minOut = expected.mulDiv(10_000 - REWARD_MAX_SLIPPAGE_BPS, 10_000);
+            } catch {
+                continue;
+            }
+            if (minOut == 0) continue;
+            IERC20(tokens[i]).forceApprove(router, amounts[i]);
+            try ISellRouterLite(router).sellToCdtFrom(tokens[i], amounts[i], minOut) returns (uint256 cdtOut) {
                 if (_isCdtVault()) {
                     idleLedger += cdtOut;
                 } else {
                     cdtBufferLedger += cdtOut; // CDT credits the buffer slice
                 }
                 credited += cdtOut;
-            } catch {
-                IERC20(tokens[i]).forceApprove(address(sellWallRouter), 0);
-            }
+            } catch {}
+            IERC20(tokens[i]).forceApprove(router, 0);
         }
         if (credited > 0) _deployExcess();
         emit RewardsCompounded(msg.sender, credited);
