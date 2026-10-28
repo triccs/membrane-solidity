@@ -314,7 +314,7 @@
     },
     "DeploymentVault4626.compoundRewards()": {
       "rationale": "PERMISSIONLESS crank on `DeploymentVaultBase`: claims venue rewards and credits them per the vault's own accounting (SCA-V11).",
-      "preconditions": "min-interval / probe-failed-window checks in the shared implementation, contracts/vaults/DeploymentVaultBase.sol:996"
+      "preconditions": "each reward sale floored at oracle value less REWARD_SALE_TOLERANCE_BPS (3%), skipped when the oracle is unsafe (board Q26-V1), contracts/vaults/DeploymentVaultBase.sol:1012"
     },
     "DeploymentVault4626.crankRealizedAPR()": {
       "rationale": "PERMISSIONLESS crank on `DeploymentVaultBase`: appends an APR checkpoint, rate-limited by `MIN_CHECKPOINT_INTERVAL` (SCA-V11).",
@@ -346,7 +346,7 @@
     },
     "DeploymentVaultAaveV3.compoundRewards()": {
       "rationale": "PERMISSIONLESS crank on `DeploymentVaultBase`: claims venue rewards and credits them per the vault's own accounting (SCA-V11).",
-      "preconditions": "min-interval / probe-failed-window checks in the shared implementation, contracts/vaults/DeploymentVaultBase.sol:996"
+      "preconditions": "each reward sale floored at oracle value less REWARD_SALE_TOLERANCE_BPS (3%), skipped when the oracle is unsafe (board Q26-V1), contracts/vaults/DeploymentVaultBase.sol:1012"
     },
     "DeploymentVaultAaveV3.crankRealizedAPR()": {
       "rationale": "PERMISSIONLESS crank on `DeploymentVaultBase`: appends an APR checkpoint, rate-limited by `MIN_CHECKPOINT_INTERVAL` (SCA-V11).",
@@ -390,7 +390,7 @@
     },
     "DeploymentVaultUSDe.compoundRewards()": {
       "rationale": "PERMISSIONLESS crank on `DeploymentVaultBase`: claims venue rewards and credits them per the vault's own accounting (SCA-V11).",
-      "preconditions": "min-interval / probe-failed-window checks in the shared implementation, contracts/vaults/DeploymentVaultBase.sol:996"
+      "preconditions": "each reward sale floored at oracle value less REWARD_SALE_TOLERANCE_BPS (3%), skipped when the oracle is unsafe (board Q26-V1), contracts/vaults/DeploymentVaultBase.sol:1012"
     },
     "DeploymentVaultUSDe.crankRealizedAPR()": {
       "rationale": "PERMISSIONLESS crank on `DeploymentVaultBase`: appends an APR checkpoint, rate-limited by `MIN_CHECKPOINT_INTERVAL` (SCA-V11).",
@@ -426,7 +426,7 @@
     },
     "DeploymentVaultYearnV2.compoundRewards()": {
       "rationale": "PERMISSIONLESS crank on `DeploymentVaultBase`: claims venue rewards and credits them per the vault's own accounting (SCA-V11).",
-      "preconditions": "min-interval / probe-failed-window checks in the shared implementation, contracts/vaults/DeploymentVaultBase.sol:996"
+      "preconditions": "each reward sale floored at oracle value less REWARD_SALE_TOLERANCE_BPS (3%), skipped when the oracle is unsafe (board Q26-V1), contracts/vaults/DeploymentVaultBase.sol:1012"
     },
     "DeploymentVaultYearnV2.crankRealizedAPR()": {
       "rationale": "PERMISSIONLESS crank on `DeploymentVaultBase`: appends an APR checkpoint, rate-limited by `MIN_CHECKPOINT_INTERVAL` (SCA-V11).",

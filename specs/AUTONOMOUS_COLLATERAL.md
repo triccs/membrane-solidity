@@ -927,8 +927,11 @@ Transmuter) then `Cdp.repay(positionId, user, amt, borrowAsset)` in
 try/catch; Distribute pays `recipient`. Griefing floor: `minYieldCdt` +
 crank interval. **Reward-token compounding** (`compoundRewards()`,
 permissionless): `_claimRewards()` → swap via the shared protocol-owned
-`UniswapV3SellWallRouter` (oracle-median-TWAP-bounded minOut; per-token
-`SwapConfig` lives at the router so vaults carry no route config) →
+`UniswapV3SellWallRouter` (minOut = oracle value less
+`REWARD_SALE_TOLERANCE_BPS` = 3%, computed by the vault from the router's
+`expectedCdtFor` — NOT the router's 90%-loose sell-wall floor, board Q26-V1;
+unsafe oracle ⇒ sale skipped; per-token `SwapConfig` lives at the router so
+vaults carry no route config) →
 credits idle ⇒ all shareholders via the rate. **The only DEX swap in the
 system.**
 

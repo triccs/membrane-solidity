@@ -29,6 +29,16 @@ interface ITransmuterVaultView {
     function cumulativePairedSwappedIn() external view returns (uint256);
 }
 
+/// @dev Minimal in-repo slice of `UniswapV3SellWallRouter` for reward sales:
+///      the oracle quote and the PULL-based, permissionless sale. Both revert
+///      on an unsafe oracle or an unconfigured token.
+interface ISellWallQuote {
+    function expectedCdtFor(address tokenIn, uint256 amountIn) external view returns (uint256);
+    function sellToCdtFrom(address tokenIn, uint256 amountIn, uint256 minCdtOut)
+        external
+        returns (uint256 cdtOut);
+}
+
 /// @dev Minimal in-repo CDP surface for RepayCdp intents.
 interface ICdpRepayMin {
     function repay(uint256 positionId, address positionOwner, uint256 amount, bytes32 borrowAsset)
@@ -99,6 +109,12 @@ abstract contract DeploymentVaultBase is
     ///      coverage reads at Cdp.VENUE_VIEW_GAS_LIMIT=150k each, plus one
     ///      Debt write) while leaving room for the withdraw itself.
     uint256 internal constant ACCRUE_POKE_GAS = 800_000;
+    /// @dev Max shortfall of a reward sale vs its oracle value (bps). The
+    ///      router's own floor is 90% loose ON PURPOSE, for the liquidation
+    ///      sell wall (owner ruling 2026-10-28). A reward sale is never
+    ///      urgent — a refused sale retries on a later crank — so it carries
+    ///      its own tight floor. Board Q26-V1.
+    uint256 internal constant REWARD_SALE_TOLERANCE_BPS = 300; // 3%
 
     // =================================================================
     // Storage
@@ -1003,12 +1019,26 @@ abstract contract DeploymentVaultBase is
                 credited += amounts[i];
                 continue;
             }
-            // The shared router enforces the oracle-median-TWAP floor —
-            // minCdtOut = 0 is the documented convention (its NatSpec).
-            // Unconfigured/unsafe reward tokens are skipped and retried on
-            // a later crank. The ONLY DEX swap in the system.
-            IERC20(tokens[i]).forceApprove(address(sellWallRouter), amounts[i]);
-            try sellWallRouter.sellToCdt(tokens[i], amounts[i], 0) returns (uint256 cdtOut) {
+            // Q26-V1: floor the sale at oracle value less
+            // REWARD_SALE_TOLERANCE_BPS. The router's own floor allows 90%
+            // slippage (sized for the liquidation sell wall), so minCdtOut = 0
+            // let any caller sandwich this permissionless crank down to ~10%
+            // of oracle value. Unsafe oracle / unconfigured token ⇒ the quote
+            // reverts ⇒ skip; the reward stays held and retries on a later
+            // crank. The ONLY DEX swap in the system.
+            ISellWallQuote r = ISellWallQuote(address(sellWallRouter));
+            uint256 minOut;
+            try r.expectedCdtFor(tokens[i], amounts[i]) returns (uint256 e) {
+                minOut = e.mulDiv(10_000 - REWARD_SALE_TOLERANCE_BPS, 10_000);
+            } catch {
+                continue;
+            }
+            if (minOut == 0) continue;
+            // Pull-based sale: the router takes exactly `amounts[i]` from us,
+            // so a refused swap reverts atomically and nothing is stranded at
+            // the router.
+            IERC20(tokens[i]).forceApprove(address(r), amounts[i]);
+            try r.sellToCdtFrom(tokens[i], amounts[i], minOut) returns (uint256 cdtOut) {
                 if (_isCdtVault()) {
                     idleLedger += cdtOut;
                 } else {
@@ -1016,7 +1046,7 @@ abstract contract DeploymentVaultBase is
                 }
                 credited += cdtOut;
             } catch {
-                IERC20(tokens[i]).forceApprove(address(sellWallRouter), 0);
+                IERC20(tokens[i]).forceApprove(address(r), 0);
             }
         }
         if (credited > 0) _deployExcess();
