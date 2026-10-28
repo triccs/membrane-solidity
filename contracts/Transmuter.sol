@@ -2035,11 +2035,15 @@ contract Transmuter is
         //          contract itself, and fee-exempt vault flows bypass the fee.
         //          Buying CDT (paired→CDT, !cdtIn) is FREE (owner ruling
         //          2026-10-28, board Q26-FEE-ASYM: entry flow carries no lender
-        //          risk while USDC holds its peg; the STEP-2b LP floor and the
-        //          T25 depeg breaker bound it, not a fee). A non-exempt
-        //          CDT→paired swap pays the flat `usage_fee` (T27, 2026-10-10:
-        //          no utilization curve). usage_fee==0 or ≥1.0 are both
-        //          error-cases on that leg (Rust's strict policy).]
+        //          risk while USDC holds its peg). Today only the STEP-2b LP
+        //          floor bounds it; the T25 USDC depeg breaker is ruled but
+        //          NOT built, so a USDC discount is a free arbitrage into
+        //          tranche capital until it lands. A non-exempt CDT→paired swap
+        //          pays the flat `usage_fee` (T27: no utilization curve), but
+        //          no such path exists yet: STEP 1 limits CDT→paired to self
+        //          and the CDP, both exempt. It applies once the T22 public
+        //          exit opens. Until then swaps earn no usage fee.
+        //          usage_fee==0 or ≥1.0 are error-cases on that leg.]
         bool exempt = feeExempt
             || swapAllowlist[msg.sender]
             || msg.sender == config.cdp_contract
@@ -2118,7 +2122,8 @@ contract Transmuter is
             //
             // The audit's B-2 "siphon" framing assumed stake must be
             // exit-guaranteed in CDT; that is not the design. Staker
-            // protections are (a) the usage fee, (b) the USDC LP floor
+            // protections are (a) the usage fee (none on this buy leg since
+            // Q26-FEE-ASYM, 2026-10-28; T25 breaker pending), (b) the USDC LP floor
             // (STEP 2b), and (c) the P-19 deposit-alignment gate in
             // `enterVault` STEP 4c, which steers composition by gating
             // what may ENTER. The interim bound (escrow + ALL of

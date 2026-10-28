@@ -212,19 +212,16 @@ contract CarryCoverageTest is DVFixture {
             usdc.balanceOf(address(vaultUsdc)) + usdc.balanceOf(address(venueUsdc));
         uint256 valueSpent = usdcBefore - usdcAfter; // pre-fee deposit-token consumed
 
-        // The usage fee makes the post-fee CDT delivered strictly less than the
-        // pre-fee value spent — the two reduction bases are distinguishable.
-        assertGt(valueSpent, sent, "fee must make pre-fee value exceed CDT sent");
+        // Buying CDT is fee-free (owner ruling 2026-10-28, Q26-FEE-ASYM), so the
+        // CDT delivered equals the value spent. The fee-basis distinction this
+        // test was built for re-arms only if a buy fee returns.
+        assertEq(valueSpent, sent, "fee-free buy: value spent == CDT sent");
 
         uint256 principalReduction = principalBefore - vaultUsdc.depositPrincipal(ALICE);
         // THE FIX: principal drops by the pre-fee value spent (the share-burn
         // basis), NOT the post-fee CDT `sent`.
         assertEq(principalReduction, valueSpent, "principal reduced by PRE-FEE value");
-        assertGt(
-            principalReduction,
-            sent,
-            "regression guard: reduction must exceed post-fee CDT sent"
-        );
+        assertEq(principalReduction, sent, "fee-free buy: reduction == CDT sent");
     }
 
     /// @dev Class detector (R3): over fuzzed usage-fee levels and recall sizes,
@@ -233,6 +230,10 @@ contract CarryCoverageTest is DVFixture {
     ///      pre-recall principal). This catches the CLASS — a ledger reduced by
     ///      VALUE-RECEIVED (post-fee) instead of VALUE-SPENT (pre-fee) errs on
     ///      the coverage-free side and fails here for any nonzero fee.
+    ///      DORMANT while the public buy is fee-free (Q26-FEE-ASYM, 2026-10-28):
+    ///      `feeWad` no longer reaches the USDC→CDT conversion, so value spent
+    ///      equals value received and the bound holds trivially. Kept so the
+    ///      class is caught again if a buy fee is reintroduced.
     function testFuzz_recall_principalReductionCoversValueSpent(
         uint256 feeWad,
         uint256 depositAmt,
