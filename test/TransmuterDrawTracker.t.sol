@@ -26,7 +26,7 @@ contract MockCuratorRegistry {
 
 /// @title  W4 — ITransmuterDrawTracker (per-vault draw/retire budget) tests.
 /// @notice HP-12 (draw is the ONLY CDT→USDC vault terminus), HP-13
-///         (utilization-curve fee on the public USDC→CDT path), HP-23
+///         (public USDC→CDT fee; flat since T27), HP-23
 ///         (`retiredOf ≤ drawnOf`; external USDC creates no budget), and the
 ///         SET-ONCE registry wiring + NotWired guard.
 contract TransmuterDrawTrackerTest is Test {
@@ -49,7 +49,7 @@ contract TransmuterDrawTrackerTest is Test {
     bytes32 internal constant ASSET = bytes32("eth");
 
     uint256 internal constant BASE_FEE = 1e16; // 1%
-    // MAX_USAGE_FEE = 5e16 (5%) — the curve ceiling.
+    // T27: the public fee is this flat rate at every utilization.
 
     function _defaultConfig() internal view returns (Transmuter.TConfig memory) {
         return Transmuter.TConfig({
@@ -306,13 +306,13 @@ contract TransmuterDrawTrackerTest is Test {
         assertEq(tr.cumulativePairedSwappedIn(), 1_000e18);
         assertEq(tr.cumulativePairedDeposited(), 1_000e18);
 
-        // Public non-allowlisted paired→CDT now reverts on the floor. At u=1
-        // the public fee is the curve max (5%), so effectiveOffered = 9.5 and
-        // requested = 1000 + 9.5 = 1009.5. (Floor check precedes the pull, so
-        // LP needs no allowance to hit it.)
+        // Public non-allowlisted paired→CDT now reverts on the floor. The
+        // public fee is the flat base (1%, T27) even at u=1, so
+        // effectiveOffered = 9.9 and requested = 1000 + 9.9 = 1009.9. (Floor
+        // check precedes the pull, so LP needs no allowance to hit it.)
         vm.prank(LP);
         vm.expectRevert(
-            abi.encodeWithSelector(Transmuter.ExceedsUsdcLpFloor.selector, 10095e17, 1_000e18)
+            abi.encodeWithSelector(Transmuter.ExceedsUsdcLpFloor.selector, 10099e17, 1_000e18)
         );
         tr.transmute(false, 10e18, LP);
 
@@ -326,7 +326,7 @@ contract TransmuterDrawTrackerTest is Test {
     }
 
     // -----------------------------------------------------------------
-    // HP-13 utilization-curve fee
+    // T27 flat public fee (replaced the HP-13 utilization curve)
     // -----------------------------------------------------------------
 
     /// @notice Drives `cumulativePairedSwappedIn` to an EXACT value using a
@@ -351,34 +351,38 @@ contract TransmuterDrawTrackerTest is Test {
         assertEq(tr.currentUtilizationFeeWad(), BASE_FEE);
     }
 
-    function test_utilizationFee_atHalfEqualsBasePlusQuarterGap() public {
+    /// @notice T27: utilization no longer moves the fee. A buyer pays the
+    ///         same rate at u=0.5 as at u=0 (the HP-13 curve charged 2%).
+    function test_utilizationFee_flatAtHalf() public {
         _driveUtilization(1_000e18, 500e18); // u = 0.5
-        uint256 maxFee = MembraneConstants.MAX_USAGE_FEE;
-        uint256 expected = BASE_FEE + (maxFee - BASE_FEE) / 4; // u^2 = 0.25
-        assertEq(tr.currentUtilizationFeeWad(), expected);
+        assertEq(tr.currentUtilizationFeeWad(), BASE_FEE);
     }
 
-    function test_utilizationFee_atOneEqualsMax() public {
+    /// @notice T27: at full utilization the fee is still the base, not the
+    ///         5% MAX_USAGE_FEE the curve reached.
+    function test_utilizationFee_flatAtOne() public {
         _driveUtilization(1_000e18, 1_000e18); // u = 1.0
-        assertEq(tr.currentUtilizationFeeWad(), MembraneConstants.MAX_USAGE_FEE);
+        assertEq(tr.currentUtilizationFeeWad(), BASE_FEE);
+        assertLt(tr.currentUtilizationFeeWad(), MembraneConstants.MAX_USAGE_FEE);
     }
 
-    /// @notice The curve is applied on the PUBLIC swap only: a non-allowlisted
-    ///         paired→CDT swap at u=0.5 pays the curve rate (2%), higher than
-    ///         the flat 1% base; vault draw/retire pay nothing.
+    /// @notice A non-allowlisted paired→CDT swap at u=0.5 pays the flat base
+    ///         in BOTH directions (T27); vault draw/retire pay nothing.
     function test_utilizationFee_appliedOnPublicSwapOnly() public {
-        _driveUtilization(1_000e18, 500e18); // u = 0.5 ⇒ curve rate 2e16
-        uint256 curveRate = tr.currentUtilizationFeeWad();
-        assertEq(curveRate, 2e16);
+        _driveUtilization(1_000e18, 500e18); // u = 0.5
+        assertEq(tr.currentUtilizationFeeWad(), BASE_FEE);
 
-        // Public swap of 10 paired pays fee = 10 * 2% = 0.2 (not the flat 1%).
+        // Public swap of 10 paired pays fee = 10 * 1% = 0.1 (the curve charged 0.2).
         // (Re-approve: _driveUtilization's LP deposit consumed LP's allowance.)
+        uint256 lpCdtBefore = cdt.balanceOf(LP);
         vm.startPrank(LP);
         paired.approve(address(tr), 10e18);
         (uint256 received, uint256 fee) = tr.transmute(false, 10e18, LP);
         vm.stopPrank();
-        assertEq(fee, 10e18 * curveRate / 1e18); // 0.2e18
+        assertEq(fee, 10e18 * BASE_FEE / 1e18); // 0.1e18
         assertEq(received, 10e18 - fee);
+        // Balance delta, not just the return value: the buyer gets 9.9 CDT.
+        assertEq(cdt.balanceOf(LP) - lpCdtBefore, received);
 
         // Vault flows remain fee-exempt.
         registry.setListed(VAULT, true);

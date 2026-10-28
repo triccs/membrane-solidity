@@ -1989,8 +1989,8 @@ contract Transmuter is
         nonReentrant
         returns (uint256 received, uint256 fee)
     {
-        // Public path: STEP-1 gate ON, no fee exemption, HP-13 utilization
-        // curve + the STEP-2b monotone floor + accumulator increment ON.
+        // Public path: STEP-1 gate ON, no fee exemption, the flat T27
+        // `usage_fee` + the STEP-2b monotone floor + accumulator increment ON.
         return _transmuteCore(cdtIn, amount, recipient, true, false, true);
     }
 
@@ -2002,9 +2002,9 @@ contract Transmuter is
     ///                     (HP-12: vaults reach CDT→USDC ONLY via drawForVault).
     /// @param  feeExempt   force zero fee (vault draw/retire; matches the CDP
     ///                     fee-exemption on the existing self/CDP path).
-    /// @param  publicPath  true ⇒ this is the end-user swap: apply the HP-13
-    ///                     utilization-curve fee on !cdtIn, enforce the STEP-2b
-    ///                     monotone LP floor, and increment the accumulator.
+    /// @param  publicPath  true ⇒ this is the end-user swap: enforce the
+    ///                     STEP-2b monotone LP floor and increment the
+    ///                     accumulator (the fee is the flat T27 `usage_fee`).
     ///                     false ⇒ vault-internal flow: the retire path is
     ///                     EXEMPT from both the floor and the accumulator
     ///                     (HP-23 — budget is enforced by `retiredOf ≤ drawnOf`).
@@ -2033,10 +2033,10 @@ contract Transmuter is
 
         // [STEP 2: compute the fee per Rust:968-995. Allowlisted callers, the
         //          contract itself, and fee-exempt vault flows bypass the fee.
-        //          For the public USDC→CDT path the flat `usage_fee` is
-        //          REPLACED by the HP-13 utilization curve (=usage_fee at u=0,
-        //          so existing flat-fee behaviour is preserved when no USDC LP
-        //          has been swapped in). usage_fee==0 or ≥1.0 are both
+        //          Every non-exempt swap pays the flat `usage_fee` in both
+        //          directions (owner ruling T27, 2026-10-10: drop the HP-13
+        //          utilization curve and its 5% ceiling; the STEP-2b LP floor
+        //          stays the capacity bound). usage_fee==0 or ≥1.0 are both
         //          error-cases for non-exempt callers (Rust's strict policy).]
         bool exempt = feeExempt
             || swapAllowlist[msg.sender]
@@ -2045,9 +2045,7 @@ contract Transmuter is
 
         uint256 effectiveOffered = amount;
         if (!exempt) {
-            uint256 uf = (!cdtIn && publicPath)
-                ? _currentUtilizationFeeWad()
-                : config.usage_fee;
+            uint256 uf = config.usage_fee;
             if (uf == 0) revert UsageFeeZero();
             if (uf >= MembraneConstants.DECIMAL_FRACTIONAL) revert UsageFeeBlocks();
             // floor multiply
@@ -2415,26 +2413,13 @@ contract Transmuter is
         return _currentUtilizationFeeWad();
     }
 
-    /// @notice HP-13 congestion curve. Utilization `u = swappedIn / deposited`
-    ///         (WAD, ∈ [0,1] by the STEP-2b floor). Fee scales convexly:
-    ///         `fee = baseFee + (MAX_USAGE_FEE − baseFee)·u²`, computed with
-    ///         floor `mulDiv` (u² = u·u/1e18). Monotone in u, equals
-    ///         `baseFee` at u=0 (reduces to the flat fee, preserving legacy
-    ///         behaviour and existing fixtures) and `MAX_USAGE_FEE` at u=1;
-    ///         never exceeds the cap. Curve params are code constants
-    ///         (`config.usage_fee` as the floor, `MAX_USAGE_FEE` as the
-    ///         ceiling). Cites HP-13 / CAPITAL_LOSS_SURFACE HP-A5.
+    /// @notice The public swap fee rate. Owner ruling T27 (2026-10-10)
+    ///         replaced the HP-13 utilization curve with a flat fee in both
+    ///         directions, so this is `config.usage_fee` at every utilization.
+    ///         Kept as a seam because the curator φ and redemption quotes
+    ///         read it through `currentUtilizationFeeWad()`.
     function _currentUtilizationFeeWad() internal view returns (uint256) {
-        uint256 baseFee = config.usage_fee;
-        uint256 maxFee = MembraneConstants.MAX_USAGE_FEE;
-        uint256 deposited = cumulativePairedDeposited;
-        if (deposited == 0) return baseFee; // u = 0
-        uint256 wad = MembraneConstants.DECIMAL_FRACTIONAL;
-        uint256 u = MembraneMath.mulRatio(cumulativePairedSwappedIn, wad, deposited);
-        if (u > wad) u = wad; // defensive clamp (floor guarantees u ≤ 1e18)
-        uint256 uSq = MembraneMath.mulRatio(u, u, wad); // u²/1e18, WAD
-        if (maxFee <= baseFee) return baseFee; // usage_fee is capped at MAX_USAGE_FEE
-        return baseFee + MembraneMath.mulRatio(maxFee - baseFee, uSq, wad);
+        return config.usage_fee;
     }
 
     /// @dev W4 auth helper: caller must be a wired-and-listed curator vault.
