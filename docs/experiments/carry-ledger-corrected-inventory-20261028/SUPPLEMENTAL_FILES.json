@@ -1,0 +1,37 @@
+{
+  "scope": "Files outside immutable208-member archive; parent verification complete. Supplemental file list excludes itself.",
+  "files": {
+    "EVIDENCE_MANIFEST.json": {
+      "bytes": 122213,
+      "sha256": "d5cc32e024326522bd8f41d641af55d58e43827c9ef85fe57e14da4e1c692977"
+    },
+    "PARENT_CONTROLS.log": {
+      "bytes": 105,
+      "sha256": "3cd02e884955c8b49b809ce57755ae46aacba4d9ef1382b84e081568bb3f04a5"
+    },
+    "PARENT_REVIEW.json": {
+      "bytes": 1439,
+      "sha256": "099c7bc5a73faf56f3c7741521b236a18fc53f54727ed4fc932d48b26a7a145d"
+    },
+    "README.md": {
+      "bytes": 5190,
+      "sha256": "29ae5930dd05ee18c6880a62f85eb5c2e47c328c2b14ac37b88958d17dba8e21"
+    },
+    "STORAGE_PROVENANCE.json": {
+      "bytes": 3355,
+      "sha256": "cb84a64b623eb4be873dacee1921659689602a46688750bba14d3dbb907ab9e1"
+    },
+    "evidence.tar.gz": {
+      "bytes": 3588488,
+      "sha256": "83c64cec863accde60c1738ed660b647531e1dc0e4efc8b68a5dca281997faee"
+    },
+    "test_archive_controls.py": {
+      "bytes": 1699,
+      "sha256": "e070a2e7115d20e8deb9ce264f133ec90224fdc898560b82097684a2bdbca783"
+    },
+    "verify_archive.py": {
+      "bytes": 8448,
+      "sha256": "859c15f4c461fc523bd46364d2e17aa991159ad539b8ed210b95b2184768f14a"
+    }
+  }
+}

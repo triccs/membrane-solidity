@@ -1,0 +1,3152 @@
+{
+  "format": "Sorted deterministic regular-only PAX/gzip mtime0 filename empty",
+  "status": "PACKAGED ONLY; parent archive verification pending; inventory approved for calibration only, no score",
+  "archive": {
+    "file": "evidence.tar.gz",
+    "bytes": 3588488,
+    "sha256": "83c64cec863accde60c1738ed660b647531e1dc0e4efc8b68a5dca281997faee",
+    "member_count": 208,
+    "payload_bytes": 35485908,
+    "cap_bytes": 67108864,
+    "minimum_free_Data_bytes": 2195410944,
+    "floor_bytes": 1073741824
+  },
+  "dependencies": {
+    "tooling": {
+      "commit": "afef00d3",
+      "relative_archive": "../carry-ledger-mutation-preparation-20261028/evidence.tar.gz",
+      "archive_sha256": "737046da039db53b3c7fdbe28c07291c4445bc3f26279ff3619d659d2017309c",
+      "manifest_sha256": "20d1d82aa163e3608d0f6e6c3de5b9f9eacf2c95297f45b4eea1f9ab8863d075",
+      "parent_review_sha256": "5c1a6358e563ba84958096c8dac37a0365e49bef5a7493006d61028f7204d2a3"
+    },
+    "sources": {
+      "commit": "e040dc3d",
+      "relative_archive": "../carry-ledger-boundary-validation-20261028/evidence.tar.gz",
+      "archive_sha256": "d0385ce2a61d427e5b575359c94a8beeffd93882a47c4954d44e402cffcca95d",
+      "manifest_sha256": "524857b5d839bbaf3aa555f29341d34c9223acdc437de5b278f73163aa5857d1",
+      "parent_review_sha256": "4268fe396513c6a08c1ae498a7380242cd941b98683ff2a4d5dc89d05d8eb9f9"
+    }
+  },
+  "members": [
+    {
+      "member": "correction-beforeimages/before-derived-ror-bc72e61ec2fc494882bb385a84baa6b5/REJECTED_PATCH_PREPARATION.json",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/before-derived-ror-bc72e61ec2fc494882bb385a84baa6b5/REJECTED_PATCH_PREPARATION.json",
+      "bytes": 4534,
+      "sha256": "98aee8308ff0af9a65c68cc0bcc1388a89e9057aacdc62459798a8d150de6010",
+      "header": {
+        "type": "regular",
+        "mode": 420,
+        "uid": 0,
+        "gid": 0,
+        "uname": "",
+        "gname": "",
+        "mtime": 0
+      }
+    },
+    {
+      "member": "correction-beforeimages/before-derived-ror-bc72e61ec2fc494882bb385a84baa6b5/failed-epochs/0047657845c64a39b90ec00cb1b75b3b/generator.stderr",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/before-derived-ror-bc72e61ec2fc494882bb385a84baa6b5/failed-epochs/0047657845c64a39b90ec00cb1b75b3b/generator.stderr",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "header": {
+        "type": "regular",
+        "mode": 420,
+        "uid": 0,
+        "gid": 0,
+        "uname": "",
+        "gname": "",
+        "mtime": 0
+      }
+    },
+    {
+      "member": "correction-beforeimages/before-derived-ror-bc72e61ec2fc494882bb385a84baa6b5/failed-epochs/0047657845c64a39b90ec00cb1b75b3b/generator.stdout",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/before-derived-ror-bc72e61ec2fc494882bb385a84baa6b5/failed-epochs/0047657845c64a39b90ec00cb1b75b3b/generator.stdout",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "header": {
+        "type": "regular",
+        "mode": 420,
+        "uid": 0,
+        "gid": 0,
+        "uname": "",
+        "gname": "",
+        "mtime": 0
+      }
+    },
+    {
+      "member": "correction-beforeimages/before-derived-ror-bc72e61ec2fc494882bb385a84baa6b5/failed-epochs/0047657845c64a39b90ec00cb1b75b3b/inventory.json",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/before-derived-ror-bc72e61ec2fc494882bb385a84baa6b5/failed-epochs/0047657845c64a39b90ec00cb1b75b3b/inventory.json",
+      "bytes": 8520,
+      "sha256": "a488bcaa2e84330cebb243e9660caaa056cb88887c2031d65c71463e47414850",
+      "header": {
+        "type": "regular",
+        "mode": 420,
+        "uid": 0,
+        "gid": 0,
+        "uname": "",
+        "gname": "",
+        "mtime": 0
+      }
+    },
+    {
+      "member": "correction-beforeimages/before-derived-ror-bc72e61ec2fc494882bb385a84baa6b5/failed-epochs/0047657845c64a39b90ec00cb1b75b3b/launch.json",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/before-derived-ror-bc72e61ec2fc494882bb385a84baa6b5/failed-epochs/0047657845c64a39b90ec00cb1b75b3b/launch.json",
+      "bytes": 4051,
+      "sha256": "4ddf7db8a615c8f39045f66d3dd5e5f35d8b77d6432047bfdac643a1369c1ab9",
+      "header": {
+        "type": "regular",
+        "mode": 420,
+        "uid": 0,
+        "gid": 0,
+        "uname": "",
+        "gname": "",
+        "mtime": 0
+      }
+    },
+    {
+      "member": "correction-beforeimages/before-derived-ror-bc72e61ec2fc494882bb385a84baa6b5/failed-epochs/0047657845c64a39b90ec00cb1b75b3b/result.json",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/before-derived-ror-bc72e61ec2fc494882bb385a84baa6b5/failed-epochs/0047657845c64a39b90ec00cb1b75b3b/result.json",
+      "bytes": 10873,
+      "sha256": "06c513ab449c22951301466a8d9383363e0a38e23ccb2816ae2b37c90b9bc193",
+      "header": {
+        "type": "regular",
+        "mode": 420,
+        "uid": 0,
+        "gid": 0,
+        "uname": "",
+        "gname": "",
+        "mtime": 0
+      }
+    },
+    {
+      "member": "correction-beforeimages/before-derived-ror-bc72e61ec2fc494882bb385a84baa6b5/failed-epochs/546ad9bb8fa34890b188be5d676526e4/generator.stderr",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/before-derived-ror-bc72e61ec2fc494882bb385a84baa6b5/failed-epochs/546ad9bb8fa34890b188be5d676526e4/generator.stderr",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "header": {
+        "type": "regular",
+        "mode": 420,
+        "uid": 0,
+        "gid": 0,
+        "uname": "",
+        "gname": "",
+        "mtime": 0
+      }
+    },
+    {
+      "member": "correction-beforeimages/before-derived-ror-bc72e61ec2fc494882bb385a84baa6b5/failed-epochs/546ad9bb8fa34890b188be5d676526e4/generator.stdout",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/before-derived-ror-bc72e61ec2fc494882bb385a84baa6b5/failed-epochs/546ad9bb8fa34890b188be5d676526e4/generator.stdout",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "header": {
+        "type": "regular",
+        "mode": 420,
+        "uid": 0,
+        "gid": 0,
+        "uname": "",
+        "gname": "",
+        "mtime": 0
+      }
+    },
+    {
+      "member": "correction-beforeimages/before-derived-ror-bc72e61ec2fc494882bb385a84baa6b5/failed-epochs/546ad9bb8fa34890b188be5d676526e4/inventory.json",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/before-derived-ror-bc72e61ec2fc494882bb385a84baa6b5/failed-epochs/546ad9bb8fa34890b188be5d676526e4/inventory.json",
+      "bytes": 5175,
+      "sha256": "fd28bb8e18cf10ffbfafc12c61655650f6e73decd5afa06597ea9e0eed3cfd78",
+      "header": {
+        "type": "regular",
+        "mode": 420,
+        "uid": 0,
+        "gid": 0,
+        "uname": "",
+        "gname": "",
+        "mtime": 0
+      }
+    },
+    {
+      "member": "correction-beforeimages/before-derived-ror-bc72e61ec2fc494882bb385a84baa6b5/failed-epochs/546ad9bb8fa34890b188be5d676526e4/launch.json",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/before-derived-ror-bc72e61ec2fc494882bb385a84baa6b5/failed-epochs/546ad9bb8fa34890b188be5d676526e4/launch.json",
+      "bytes": 3962,
+      "sha256": "3029a05f09feb141b8a4d1580982da05d1b3ef3e1f3097d5cd1c8ddf3cc80b11",
+      "header": {
+        "type": "regular",
+        "mode": 420,
+        "uid": 0,
+        "gid": 0,
+        "uname": "",
+        "gname": "",
+        "mtime": 0
+      }
+    },
+    {
+      "member": "correction-beforeimages/before-derived-ror-bc72e61ec2fc494882bb385a84baa6b5/failed-epochs/546ad9bb8fa34890b188be5d676526e4/result.json",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/before-derived-ror-bc72e61ec2fc494882bb385a84baa6b5/failed-epochs/546ad9bb8fa34890b188be5d676526e4/result.json",
+      "bytes": 7349,
+      "sha256": "bf6b1df490562c6101a242ffca51ec67d3a4b3efee9dbe2ad5d5fc3f35db265d",
+      "header": {
+        "type": "regular",
+        "mode": 420,
+        "uid": 0,
+        "gid": 0,
+        "uname": "",
+        "gname": "",
+        "mtime": 0
+      }
+    },
+    {
+      "member": "correction-beforeimages/before-derived-ror-bc72e61ec2fc494882bb385a84baa6b5/failed-epochs/c1def4cfd26941028ed83620f17bdb3d/generator.stderr",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/before-derived-ror-bc72e61ec2fc494882bb385a84baa6b5/failed-epochs/c1def4cfd26941028ed83620f17bdb3d/generator.stderr",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "header": {
+        "type": "regular",
+        "mode": 420,
+        "uid": 0,
+        "gid": 0,
+        "uname": "",
+        "gname": "",
+        "mtime": 0
+      }
+    },
+    {
+      "member": "correction-beforeimages/before-derived-ror-bc72e61ec2fc494882bb385a84baa6b5/failed-epochs/c1def4cfd26941028ed83620f17bdb3d/generator.stdout",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/before-derived-ror-bc72e61ec2fc494882bb385a84baa6b5/failed-epochs/c1def4cfd26941028ed83620f17bdb3d/generator.stdout",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "header": {
+        "type": "regular",
+        "mode": 420,
+        "uid": 0,
+        "gid": 0,
+        "uname": "",
+        "gname": "",
+        "mtime": 0
+      }
+    },
+    {
+      "member": "correction-beforeimages/before-derived-ror-bc72e61ec2fc494882bb385a84baa6b5/failed-epochs/c1def4cfd26941028ed83620f17bdb3d/inventory.json",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/before-derived-ror-bc72e61ec2fc494882bb385a84baa6b5/failed-epochs/c1def4cfd26941028ed83620f17bdb3d/inventory.json",
+      "bytes": 9289,
+      "sha256": "26f5c86a7b314ea5e0394241935e6792a1a3d256aaf96291c712b8b71f5c56e8",
+      "header": {
+        "type": "regular",
+        "mode": 420,
+        "uid": 0,
+        "gid": 0,
+        "uname": "",
+        "gname": "",
+        "mtime": 0
+      }
+    },
+    {
+      "member": "correction-beforeimages/before-derived-ror-bc72e61ec2fc494882bb385a84baa6b5/failed-epochs/c1def4cfd26941028ed83620f17bdb3d/launch.json",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/before-derived-ror-bc72e61ec2fc494882bb385a84baa6b5/failed-epochs/c1def4cfd26941028ed83620f17bdb3d/launch.json",
+      "bytes": 4051,
+      "sha256": "4c9cfb1d58b2a5861219267fe9d5c2d1791d48004e6a5c95adb7625a4805a970",
+      "header": {
+        "type": "regular",
+        "mode": 420,
+        "uid": 0,
+        "gid": 0,
+        "uname": "",
+        "gname": "",
+        "mtime": 0
+      }
+    },
+    {
+      "member": "correction-beforeimages/before-derived-ror-bc72e61ec2fc494882bb385a84baa6b5/failed-epochs/c1def4cfd26941028ed83620f17bdb3d/result.json",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/before-derived-ror-bc72e61ec2fc494882bb385a84baa6b5/failed-epochs/c1def4cfd26941028ed83620f17bdb3d/result.json",
+      "bytes": 11620,
+      "sha256": "f91b2e87d847c07d918a46f2801bade25c5a3baeb93e21004e0005528563c15a",
+      "header": {
+        "type": "regular",
+        "mode": 420,
+        "uid": 0,
+        "gid": 0,
+        "uname": "",
+        "gname": "",
+        "mtime": 0
+      }
+    },
+    {
+      "member": "correction-beforeimages/before-derived-ror-bc72e61ec2fc494882bb385a84baa6b5/failed-epochs/c745a1c6e3684e38b95e04e76f68cbd5/generator.stderr",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/before-derived-ror-bc72e61ec2fc494882bb385a84baa6b5/failed-epochs/c745a1c6e3684e38b95e04e76f68cbd5/generator.stderr",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "header": {
+        "type": "regular",
+        "mode": 420,
+        "uid": 0,
+        "gid": 0,
+        "uname": "",
+        "gname": "",
+        "mtime": 0
+      }
+    },
+    {
+      "member": "correction-beforeimages/before-derived-ror-bc72e61ec2fc494882bb385a84baa6b5/failed-epochs/c745a1c6e3684e38b95e04e76f68cbd5/generator.stdout",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/before-derived-ror-bc72e61ec2fc494882bb385a84baa6b5/failed-epochs/c745a1c6e3684e38b95e04e76f68cbd5/generator.stdout",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "header": {
+        "type": "regular",
+        "mode": 420,
+        "uid": 0,
+        "gid": 0,
+        "uname": "",
+        "gname": "",
+        "mtime": 0
+      }
+    },
+    {
+      "member": "correction-beforeimages/before-derived-ror-bc72e61ec2fc494882bb385a84baa6b5/failed-epochs/c745a1c6e3684e38b95e04e76f68cbd5/inventory.json",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/before-derived-ror-bc72e61ec2fc494882bb385a84baa6b5/failed-epochs/c745a1c6e3684e38b95e04e76f68cbd5/inventory.json",
+      "bytes": 706804,
+      "sha256": "f2faf683499c87f0d11328323b59fa260f7a7803f126f034b94a693b134096bf",
+      "header": {
+        "type": "regular",
+        "mode": 420,
+        "uid": 0,
+        "gid": 0,
+        "uname": "",
+        "gname": "",
+        "mtime": 0
+      }
+    },
+    {
+      "member": "correction-beforeimages/before-derived-ror-bc72e61ec2fc494882bb385a84baa6b5/failed-epochs/c745a1c6e3684e38b95e04e76f68cbd5/launch.json",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/before-derived-ror-bc72e61ec2fc494882bb385a84baa6b5/failed-epochs/c745a1c6e3684e38b95e04e76f68cbd5/launch.json",
+      "bytes": 4051,
+      "sha256": "27265f20a8ea710105850d7ab1f4986106cdeb718a7207a144a1ff2e60ab15e4",
+      "header": {
+        "type": "regular",
+        "mode": 420,
+        "uid": 0,
+        "gid": 0,
+        "uname": "",
+        "gname": "",
+        "mtime": 0
+      }
+    },
+    {
+      "member": "correction-beforeimages/before-derived-ror-bc72e61ec2fc494882bb385a84baa6b5/failed-epochs/c745a1c6e3684e38b95e04e76f68cbd5/result.json",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/before-derived-ror-bc72e61ec2fc494882bb385a84baa6b5/failed-epochs/c745a1c6e3684e38b95e04e76f68cbd5/result.json",
+      "bytes": 11078,
+      "sha256": "7560fb071015fe81b200b15d8aebdf08ae85016307da37f27ff5b964f204d613",
+      "header": {
+        "type": "regular",
+        "mode": 420,
+        "uid": 0,
+        "gid": 0,
+        "uname": "",
+        "gname": "",
+        "mtime": 0
+      }
+    },
+    {
+      "member": "correction-beforeimages/before-derived-ror-bc72e61ec2fc494882bb385a84baa6b5/failed-epochs/cfc0f6dc83a54583bab091a8e87cafd6/generator.stderr",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/before-derived-ror-bc72e61ec2fc494882bb385a84baa6b5/failed-epochs/cfc0f6dc83a54583bab091a8e87cafd6/generator.stderr",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "header": {
+        "type": "regular",
+        "mode": 420,
+        "uid": 0,
+        "gid": 0,
+        "uname": "",
+        "gname": "",
+        "mtime": 0
+      }
+    },
+    {
+      "member": "correction-beforeimages/before-derived-ror-bc72e61ec2fc494882bb385a84baa6b5/failed-epochs/cfc0f6dc83a54583bab091a8e87cafd6/generator.stdout",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/before-derived-ror-bc72e61ec2fc494882bb385a84baa6b5/failed-epochs/cfc0f6dc83a54583bab091a8e87cafd6/generator.stdout",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "header": {
+        "type": "regular",
+        "mode": 420,
+        "uid": 0,
+        "gid": 0,
+        "uname": "",
+        "gname": "",
+        "mtime": 0
+      }
+    },
+    {
+      "member": "correction-beforeimages/before-derived-ror-bc72e61ec2fc494882bb385a84baa6b5/failed-epochs/cfc0f6dc83a54583bab091a8e87cafd6/inventory.json",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/before-derived-ror-bc72e61ec2fc494882bb385a84baa6b5/failed-epochs/cfc0f6dc83a54583bab091a8e87cafd6/inventory.json",
+      "bytes": 934742,
+      "sha256": "694a42cb42e332534827468329ded84978636c8aa5644fd85e681ffee253110a",
+      "header": {
+        "type": "regular",
+        "mode": 420,
+        "uid": 0,
+        "gid": 0,
+        "uname": "",
+        "gname": "",
+        "mtime": 0
+      }
+    },
+    {
+      "member": "correction-beforeimages/before-derived-ror-bc72e61ec2fc494882bb385a84baa6b5/failed-epochs/cfc0f6dc83a54583bab091a8e87cafd6/launch.json",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/before-derived-ror-bc72e61ec2fc494882bb385a84baa6b5/failed-epochs/cfc0f6dc83a54583bab091a8e87cafd6/launch.json",
+      "bytes": 4050,
+      "sha256": "cee09a79bb3a66cfb73bdc9740043039da4a9523777e74e8dacca01170866bb0",
+      "header": {
+        "type": "regular",
+        "mode": 420,
+        "uid": 0,
+        "gid": 0,
+        "uname": "",
+        "gname": "",
+        "mtime": 0
+      }
+    },
+    {
+      "member": "correction-beforeimages/before-derived-ror-bc72e61ec2fc494882bb385a84baa6b5/failed-epochs/cfc0f6dc83a54583bab091a8e87cafd6/result.json",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/before-derived-ror-bc72e61ec2fc494882bb385a84baa6b5/failed-epochs/cfc0f6dc83a54583bab091a8e87cafd6/result.json",
+      "bytes": 15874,
+      "sha256": "f877b7e98cc1606b58fd2a4ff4b948cfd5492fad8dd6f61c58257710b11ec57e",
+      "header": {
+        "type": "regular",
+        "mode": 420,
+        "uid": 0,
+        "gid": 0,
+        "uname": "",
+        "gname": "",
+        "mtime": 0
+      }
+    },
+    {
+      "member": "correction-beforeimages/before-derived-ror-bc72e61ec2fc494882bb385a84baa6b5/generate_inventory.py",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/before-derived-ror-bc72e61ec2fc494882bb385a84baa6b5/generate_inventory.py",
+      "bytes": 20162,
+      "sha256": "486c39ba6333581e7230dc8c0721e12a361a6ae38715df3f164b22c65a5747d9",
+      "header": {
+        "type": "regular",
+        "mode": 420,
+        "uid": 0,
+        "gid": 0,
+        "uname": "",
+        "gname": "",
+        "mtime": 0
+      }
+    },
+    {
+      "member": "correction-beforeimages/before-derived-ror-bc72e61ec2fc494882bb385a84baa6b5/generator_integrity.py",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/before-derived-ror-bc72e61ec2fc494882bb385a84baa6b5/generator_integrity.py",
+      "bytes": 6759,
+      "sha256": "8f8518efa286661c571c538a0008fef800163e245de6d44857ddee0b7e8abc3b",
+      "header": {
+        "type": "regular",
+        "mode": 420,
+        "uid": 0,
+        "gid": 0,
+        "uname": "",
+        "gname": "",
+        "mtime": 0
+      }
+    },
+    {
+      "member": "correction-beforeimages/before-derived-ror-bc72e61ec2fc494882bb385a84baa6b5/rejected_patch_diagnostics.py",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/before-derived-ror-bc72e61ec2fc494882bb385a84baa6b5/rejected_patch_diagnostics.py",
+      "bytes": 4517,
+      "sha256": "6db443ad208a36af051d776641e7d18054c5d922afd7c454b7de6a50960e517d",
+      "header": {
+        "type": "regular",
+        "mode": 420,
+        "uid": 0,
+        "gid": 0,
+        "uname": "",
+        "gname": "",
+        "mtime": 0
+      }
+    },
+    {
+      "member": "correction-beforeimages/before-derived-ror-bc72e61ec2fc494882bb385a84baa6b5/run_generator_guarded.py",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/before-derived-ror-bc72e61ec2fc494882bb385a84baa6b5/run_generator_guarded.py",
+      "bytes": 8035,
+      "sha256": "852faf98c362df9d03ca74d738461f3278c7b8f2d2efa72b9b6784b85fce5745",
+      "header": {
+        "type": "regular",
+        "mode": 420,
+        "uid": 0,
+        "gid": 0,
+        "uname": "",
+        "gname": "",
+        "mtime": 0
+      }
+    },
+    {
+      "member": "correction-beforeimages/before-derived-ror-bc72e61ec2fc494882bb385a84baa6b5/solc_select_import_adapter.py",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/before-derived-ror-bc72e61ec2fc494882bb385a84baa6b5/solc_select_import_adapter.py",
+      "bytes": 5380,
+      "sha256": "4effc9accc1d0acef507d1d6bbb8aa6a6f89c1173f161560e1cb9a2f00e3fec2",
+      "header": {
+        "type": "regular",
+        "mode": 420,
+        "uid": 0,
+        "gid": 0,
+        "uname": "",
+        "gname": "",
+        "mtime": 0
+      }
+    },
+    {
+      "member": "correction-beforeimages/before-lor-extension/DERIVED_ROR_PREPARATION.json",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/before-lor-extension/DERIVED_ROR_PREPARATION.json",
+      "bytes": 5444,
+      "sha256": "6dfd4c5397c0d5c6e2d13d5755248764e18ce845fbd7920e2f512d36ba175a72",
+      "header": {
+        "type": "regular",
+        "mode": 420,
+        "uid": 0,
+        "gid": 0,
+        "uname": "",
+        "gname": "",
+        "mtime": 0
+      }
+    },
+    {
+      "member": "correction-beforeimages/before-lor-extension/DERIVED_ROR_SOURCE.py.txt",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/before-lor-extension/DERIVED_ROR_SOURCE.py.txt",
+      "bytes": 1841,
+      "sha256": "ceea96ca154eb862583f9c57f391b6f1602dd41a6030113456056ec6e54a1485",
+      "header": {
+        "type": "regular",
+        "mode": 420,
+        "uid": 0,
+        "gid": 0,
+        "uname": "",
+        "gname": "",
+        "mtime": 0
+      }
+    },
+    {
+      "member": "correction-beforeimages/before-lor-extension/ror_mapping_adapter.py",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/before-lor-extension/ror_mapping_adapter.py",
+      "bytes": 9464,
+      "sha256": "a610da42b81de312ffc531a055923439dfcaf93d690589e66e6f1071b78533e4",
+      "header": {
+        "type": "regular",
+        "mode": 420,
+        "uid": 0,
+        "gid": 0,
+        "uname": "",
+        "gname": "",
+        "mtime": 0
+      }
+    },
+    {
+      "member": "correction-beforeimages/before-lor-extension/test_derived_ror_mapping.py",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/before-lor-extension/test_derived_ror_mapping.py",
+      "bytes": 6082,
+      "sha256": "7d4f898ead802d181c0298823324bbfc773bdd23729a29717680eb6929d322f1",
+      "header": {
+        "type": "regular",
+        "mode": 420,
+        "uid": 0,
+        "gid": 0,
+        "uname": "",
+        "gname": "",
+        "mtime": 0
+      }
+    },
+    {
+      "member": "correction-proof/LOR_DEDUP_DERIVATION.json",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/publication/CORRECTED_LOR_DEDUP_DERIVATION.json",
+      "bytes": 17337,
+      "sha256": "6656ef81c5f6fe96f25529921ca29e6d9df75e93fce75b6869b1bf0a88076aef",
+      "header": {
+        "type": "regular",
+        "mode": 420,
+        "uid": 0,
+        "gid": 0,
+        "uname": "",
+        "gname": "",
+        "mtime": 0
+      }
+    },
+    {
+      "member": "correction-proof/STOCK_LOR_REFERENCE.json",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/publication/fifth-raw-returned-maps/LOR.json",
+      "bytes": 4815,
+      "sha256": "2c4247d618cf0dd97d8ccd01f96f5b21933349e36d5ba063e294dcd9962f74a4",
+      "header": {
+        "type": "regular",
+        "mode": 420,
+        "uid": 0,
+        "gid": 0,
+        "uname": "",
+        "gname": "",
+        "mtime": 0
+      }
+    },
+    {
+      "member": "dependencies/DESCRIPTOR.json",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/publication/CORRECTED_INVENTORY_DEPENDENCIES.json",
+      "bytes": 2084,
+      "sha256": "7085b1580add5f48e49de2810d94f73bf939b486d80576937e99ff3de7e567fc",
+      "header": {
+        "type": "regular",
+        "mode": 420,
+        "uid": 0,
+        "gid": 0,
+        "uname": "",
+        "gname": "",
+        "mtime": 0
+      }
+    },
+    {
+      "member": "dependencies/sources-EVIDENCE_MANIFEST.json",
+      "origin": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/docs/experiments/carry-ledger-boundary-validation-20261028/EVIDENCE_MANIFEST.json",
+      "bytes": 456836,
+      "sha256": "524857b5d839bbaf3aa555f29341d34c9223acdc437de5b278f73163aa5857d1",
+      "header": {
+        "type": "regular",
+        "mode": 420,
+        "uid": 0,
+        "gid": 0,
+        "uname": "",
+        "gname": "",
+        "mtime": 0
+      }
+    },
+    {
+      "member": "dependencies/sources-PARENT_ARCHIVE_REVIEW.json",
+      "origin": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/docs/experiments/carry-ledger-boundary-validation-20261028/PARENT_ARCHIVE_REVIEW.json",
+      "bytes": 1422,
+      "sha256": "4268fe396513c6a08c1ae498a7380242cd941b98683ff2a4d5dc89d05d8eb9f9",
+      "header": {
+        "type": "regular",
+        "mode": 420,
+        "uid": 0,
+        "gid": 0,
+        "uname": "",
+        "gname": "",
+        "mtime": 0
+      }
+    },
+    {
+      "member": "dependencies/tooling-EVIDENCE_MANIFEST.json",
+      "origin": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/docs/experiments/carry-ledger-mutation-preparation-20261028/EVIDENCE_MANIFEST.json",
+      "bytes": 472391,
+      "sha256": "20d1d82aa163e3608d0f6e6c3de5b9f9eacf2c95297f45b4eea1f9ab8863d075",
+      "header": {
+        "type": "regular",
+        "mode": 420,
+        "uid": 0,
+        "gid": 0,
+        "uname": "",
+        "gname": "",
+        "mtime": 0
+      }
+    },
+    {
+      "member": "dependencies/tooling-PARENT_ARCHIVE_REVIEW.json",
+      "origin": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/docs/experiments/carry-ledger-mutation-preparation-20261028/PARENT_ARCHIVE_REVIEW.json",
+      "bytes": 606,
+      "sha256": "5c1a6358e563ba84958096c8dac37a0365e49bef5a7493006d61028f7204d2a3",
+      "header": {
+        "type": "regular",
+        "mode": 420,
+        "uid": 0,
+        "gid": 0,
+        "uname": "",
+        "gname": "",
+        "mtime": 0
+      }
+    },
+    {
+      "member": "first-calibration-old64c/compiler-outputs-before-graph-repair/0d3712583b2f6f65.json",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/mutation/runs/mutant-100-6d9165ed7fdb454ea05128d69310bf19/compiler-outputs-before-graph-repair/0d3712583b2f6f65.json",
+      "bytes": 27449543,
+      "sha256": "df8443bcaa306445a5f2070b9b5f5950b2b65da143bbc433d0f0d0ff937f833d",
+      "header": {
+        "type": "regular",
+        "mode": 420,
+        "uid": 0,
+        "gid": 0,
+        "uname": "",
+        "gname": "",
+        "mtime": 0
+      }
+    },
+    {
+      "member": "first-calibration-old64c/compiler-outputs-before-graph-repair/CuratorCarryLedger.json",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/mutation/runs/mutant-100-6d9165ed7fdb454ea05128d69310bf19/compiler-outputs-before-graph-repair/CuratorCarryLedger.json",
+      "bytes": 1168078,
+      "sha256": "25f667a59fece9261253f179f3c357b820ac2b34c3978cc14e28d357777b980b",
+      "header": {
+        "type": "regular",
+        "mode": 420,
+        "uid": 0,
+        "gid": 0,
+        "uname": "",
+        "gname": "",
+        "mtime": 0
+      }
+    },
+    {
+      "member": "first-calibration-old64c/compiler-outputs-before-graph-repair/MANIFEST.json",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/mutation/runs/mutant-100-6d9165ed7fdb454ea05128d69310bf19/compiler-outputs-before-graph-repair/MANIFEST.json",
+      "bytes": 1158,
+      "sha256": "94df1b5373758c1eb323d451bb61139fdc25547c3d6f80e25658f17375a2ce38",
+      "header": {
+        "type": "regular",
+        "mode": 420,
+        "uid": 0,
+        "gid": 0,
+        "uname": "",
+        "gname": "",
+        "mtime": 0
+      }
+    },
+    {
+      "member": "first-calibration-old64c/config-native.stderr",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/mutation/runs/mutant-100-6d9165ed7fdb454ea05128d69310bf19/config-native.stderr",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "header": {
+        "type": "regular",
+        "mode": 420,
+        "uid": 0,
+        "gid": 0,
+        "uname": "",
+        "gname": "",
+        "mtime": 0
+      }
+    },
+    {
+      "member": "first-calibration-old64c/config-native.stdout",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/mutation/runs/mutant-100-6d9165ed7fdb454ea05128d69310bf19/config-native.stdout",
+      "bytes": 6014,
+      "sha256": "b1d644f261018b2024441947632e9ffec73a318ef2fb8efa8d7ec4fcc9210862",
+      "header": {
+        "type": "regular",
+        "mode": 420,
+        "uid": 0,
+        "gid": 0,
+        "uname": "",
+        "gname": "",
+        "mtime": 0
+      }
+    },
+    {
+      "member": "first-calibration-old64c/control-before-compiler-proof.json",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/mutation/runs/mutant-100-6d9165ed7fdb454ea05128d69310bf19/control-before-compiler-proof.json",
+      "bytes": 28739,
+      "sha256": "e3458bd1e4405e52198cdce0110c61cb1a1cad3ae2676dd45ca87592571f4ad3",
+      "header": {
+        "type": "regular",
+        "mode": 420,
+        "uid": 0,
+        "gid": 0,
+        "uname": "",
+        "gname": "",
+        "mtime": 0
+      }
+    },
+    {
+      "member": "first-calibration-old64c/control-before.stderr",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/mutation/runs/mutant-100-6d9165ed7fdb454ea05128d69310bf19/control-before.stderr",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "header": {
+        "type": "regular",
+        "mode": 420,
+        "uid": 0,
+        "gid": 0,
+        "uname": "",
+        "gname": "",
+        "mtime": 0
+      }
+    },
+    {
+      "member": "first-calibration-old64c/control-before.stdout",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/mutation/runs/mutant-100-6d9165ed7fdb454ea05128d69310bf19/control-before.stdout",
+      "bytes": 7786,
+      "sha256": "e76268ef2ba8a06a58ebc8adb9344c23658680858cdad1cd792228f063ca585e",
+      "header": {
+        "type": "regular",
+        "mode": 420,
+        "uid": 0,
+        "gid": 0,
+        "uname": "",
+        "gname": "",
+        "mtime": 0
+      }
+    },
+    {
+      "member": "first-calibration-old64c/mutant-compile.stderr",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/mutation/runs/mutant-100-6d9165ed7fdb454ea05128d69310bf19/mutant-compile.stderr",
+      "bytes": 90200,
+      "sha256": "2e90b3faaac6db3d1f0e6d09e998e56dfea4408d39d30f74dd39ca821ad9cf34",
+      "header": {
+        "type": "regular",
+        "mode": 420,
+        "uid": 0,
+        "gid": 0,
+        "uname": "",
+        "gname": "",
+        "mtime": 0
+      }
+    },
+    {
+      "member": "first-calibration-old64c/mutant-compile.stdout",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/mutation/runs/mutant-100-6d9165ed7fdb454ea05128d69310bf19/mutant-compile.stdout",
+      "bytes": 389,
+      "sha256": "3a908f300754ac6ece56b8ba2bd77e35caf8b49871fa48e597bb27335970805a",
+      "header": {
+        "type": "regular",
+        "mode": 420,
+        "uid": 0,
+        "gid": 0,
+        "uname": "",
+        "gname": "",
+        "mtime": 0
+      }
+    },
+    {
+      "member": "first-calibration-old64c/result.json",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/mutation/runs/mutant-100-6d9165ed7fdb454ea05128d69310bf19/result.json",
+      "bytes": 1501052,
+      "sha256": "485a162d1ec1a7cdfb05d67b2c304f3d06794392b070e8b26ef151f2ee0a6c4d",
+      "header": {
+        "type": "regular",
+        "mode": 420,
+        "uid": 0,
+        "gid": 0,
+        "uname": "",
+        "gname": "",
+        "mtime": 0
+      }
+    },
+    {
+      "member": "generation/PARENT_INVENTORY_REVIEW.json",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/generator-runs/9246602b89dc44348bee2aa08b879cc7/PARENT_INVENTORY_REVIEW.json",
+      "bytes": 812,
+      "sha256": "8de5a7f84fcacc6b9b1270c0c5643cfa8d16612e41e3d2c656107009ed568bdb",
+      "header": {
+        "type": "regular",
+        "mode": 420,
+        "uid": 0,
+        "gid": 0,
+        "uname": "",
+        "gname": "",
+        "mtime": 0
+      }
+    },
+    {
+      "member": "generation/generator.stderr",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/generator-runs/9246602b89dc44348bee2aa08b879cc7/generator.stderr",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "header": {
+        "type": "regular",
+        "mode": 420,
+        "uid": 0,
+        "gid": 0,
+        "uname": "",
+        "gname": "",
+        "mtime": 0
+      }
+    },
+    {
+      "member": "generation/generator.stdout",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/generator-runs/9246602b89dc44348bee2aa08b879cc7/generator.stdout",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "header": {
+        "type": "regular",
+        "mode": 420,
+        "uid": 0,
+        "gid": 0,
+        "uname": "",
+        "gname": "",
+        "mtime": 0
+      }
+    },
+    {
+      "member": "generation/inventory.json",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/generator-runs/9246602b89dc44348bee2aa08b879cc7/inventory.json",
+      "bytes": 1577158,
+      "sha256": "5aea043e301e323569e14e45a2a3f83b2ed79fbaf1c8c8ae2993fa8f01d6b846",
+      "header": {
+        "type": "regular",
+        "mode": 420,
+        "uid": 0,
+        "gid": 0,
+        "uname": "",
+        "gname": "",
+        "mtime": 0
+      }
+    },
+    {
+      "member": "generation/launch.json",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/generator-runs/9246602b89dc44348bee2aa08b879cc7/launch.json",
+      "bytes": 4051,
+      "sha256": "68411cecf0be9b76a31f4f45f29328d857dfa6dfdb204240fc23bc107ed23d79",
+      "header": {
+        "type": "regular",
+        "mode": 420,
+        "uid": 0,
+        "gid": 0,
+        "uname": "",
+        "gname": "",
+        "mtime": 0
+      }
+    },
+    {
+      "member": "generation/result.json",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/generator-runs/9246602b89dc44348bee2aa08b879cc7/result.json",
+      "bytes": 81095,
+      "sha256": "707cfbd5722b405b70d927d15084ea004e80aac8768c820034a49c9c6ab8d5ba",
+      "header": {
+        "type": "regular",
+        "mode": 420,
+        "uid": 0,
+        "gid": 0,
+        "uname": "",
+        "gname": "",
+        "mtime": 0
+      }
+    },
+    {
+      "member": "producer/AUTHOR_READONLY_GENERATOR_IDENTITY.json",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/publication/corrected-source-before-calibration-repair-78ab4bd2bb894813b679087508a21273/AUTHOR_READONLY_GENERATOR_IDENTITY.json",
+      "bytes": 1937,
+      "sha256": "3e8fbf46f65ad6e5e6edb1b678dd1dc3e5bfde690320d5086486ccf6bb28dd1c",
+      "header": {
+        "type": "regular",
+        "mode": 420,
+        "uid": 0,
+        "gid": 0,
+        "uname": "",
+        "gname": "",
+        "mtime": 0
+      }
+    },
+    {
+      "member": "producer/CORRECTED_SOURCE_SNAPSHOT.json",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/publication/CORRECTED_SOURCE_SNAPSHOT.json",
+      "bytes": 66235,
+      "sha256": "32ada4c129793cce8b5397a2036167daaceb20078cfc41060d7d7732eef1a0a5",
+      "header": {
+        "type": "regular",
+        "mode": 420,
+        "uid": 0,
+        "gid": 0,
+        "uname": "",
+        "gname": "",
+        "mtime": 0
+      }
+    },
+    {
+      "member": "producer/CRYPTO_CACHE_FILES_SHA256.json",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/publication/corrected-source-before-calibration-repair-78ab4bd2bb894813b679087508a21273/CRYPTO_CACHE_FILES_SHA256.json",
+      "bytes": 1600,
+      "sha256": "7aa0614545b96ff060093bb7ac09dbaa74f0bb279c1da105ea48b2c007fe5bad",
+      "header": {
+        "type": "regular",
+        "mode": 420,
+        "uid": 0,
+        "gid": 0,
+        "uname": "",
+        "gname": "",
+        "mtime": 0
+      }
+    },
+    {
+      "member": "producer/CRYPTO_CACHE_INITIALIZATION.diff",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/publication/corrected-source-before-calibration-repair-78ab4bd2bb894813b679087508a21273/CRYPTO_CACHE_INITIALIZATION.diff",
+      "bytes": 6118,
+      "sha256": "20d42869b2a5279a3882ba379f4a4dcf6ac356f2ddc28c69fd01a2ec96e9a465",
+      "header": {
+        "type": "regular",
+        "mode": 420,
+        "uid": 0,
+        "gid": 0,
+        "uname": "",
+        "gname": "",
+        "mtime": 0
+      }
+    },
+    {
+      "member": "producer/CRYPTO_CACHE_PREPARATION.json",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/publication/corrected-source-before-calibration-repair-78ab4bd2bb894813b679087508a21273/CRYPTO_CACHE_PREPARATION.json",
+      "bytes": 3786,
+      "sha256": "12e7feaada1a11ca829caf8d0d1ec4f36d0f48b3322c7d05bb1dd8064a66154d",
+      "header": {
+        "type": "regular",
+        "mode": 420,
+        "uid": 0,
+        "gid": 0,
+        "uname": "",
+        "gname": "",
+        "mtime": 0
+      }
+    },
+    {
+      "member": "producer/CRYPTO_CACHE_README.md",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/publication/corrected-source-before-calibration-repair-78ab4bd2bb894813b679087508a21273/CRYPTO_CACHE_README.md",
+      "bytes": 3631,
+      "sha256": "16b0d94436834b7395b7f3ee9c150fb29b8130d1a97d6df01358c5f8806b561e",
+      "header": {
+        "type": "regular",
+        "mode": 420,
+        "uid": 0,
+        "gid": 0,
+        "uname": "",
+        "gname": "",
+        "mtime": 0
+      }
+    },
+    {
+      "member": "producer/DERIVED_LOR_SOURCE.py.txt",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/publication/corrected-source-before-calibration-repair-78ab4bd2bb894813b679087508a21273/DERIVED_LOR_SOURCE.py.txt",
+      "bytes": 1480,
+      "sha256": "8406ab637a0255ebf25df67ae39bfbae156ce4b2caaaee1da4a2eba9da584f13",
+      "header": {
+        "type": "regular",
+        "mode": 420,
+        "uid": 0,
+        "gid": 0,
+        "uname": "",
+        "gname": "",
+        "mtime": 0
+      }
+    },
+    {
+      "member": "producer/DERIVED_OPERATOR_FILES_SHA256.json",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/publication/corrected-source-before-calibration-repair-78ab4bd2bb894813b679087508a21273/DERIVED_OPERATOR_FILES_SHA256.json",
+      "bytes": 3195,
+      "sha256": "7beedebb772f28ebeac7a0e2492ce5f65452e7bb3f9ebcdb98c273be089d7330",
+      "header": {
+        "type": "regular",
+        "mode": 420,
+        "uid": 0,
+        "gid": 0,
+        "uname": "",
+        "gname": "",
+        "mtime": 0
+      }
+    },
+    {
+      "member": "producer/DERIVED_OPERATOR_MAPPING.diff",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/publication/corrected-source-before-calibration-repair-78ab4bd2bb894813b679087508a21273/DERIVED_OPERATOR_MAPPING.diff",
+      "bytes": 21216,
+      "sha256": "e1b669f168f84228e0ea425994b7930b7be781b294703b72d4f1df3625a4406a",
+      "header": {
+        "type": "regular",
+        "mode": 420,
+        "uid": 0,
+        "gid": 0,
+        "uname": "",
+        "gname": "",
+        "mtime": 0
+      }
+    },
+    {
+      "member": "producer/DERIVED_OPERATOR_PREPARATION.json",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/publication/corrected-source-before-calibration-repair-78ab4bd2bb894813b679087508a21273/DERIVED_OPERATOR_PREPARATION.json",
+      "bytes": 7438,
+      "sha256": "22342556917d934b472fb86ac02ac8fc7d2d897e2492ad976baadfc9a6186562",
+      "header": {
+        "type": "regular",
+        "mode": 420,
+        "uid": 0,
+        "gid": 0,
+        "uname": "",
+        "gname": "",
+        "mtime": 0
+      }
+    },
+    {
+      "member": "producer/DERIVED_OPERATOR_README.md",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/publication/corrected-source-before-calibration-repair-78ab4bd2bb894813b679087508a21273/DERIVED_OPERATOR_README.md",
+      "bytes": 5768,
+      "sha256": "2d37da36b05811dc99a2173c3ba36011a5cd8d69320bfa5596c46eb09f0fbf77",
+      "header": {
+        "type": "regular",
+        "mode": 420,
+        "uid": 0,
+        "gid": 0,
+        "uname": "",
+        "gname": "",
+        "mtime": 0
+      }
+    },
+    {
+      "member": "producer/DERIVED_ROR_FILES_SHA256.json",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/publication/corrected-source-before-calibration-repair-78ab4bd2bb894813b679087508a21273/DERIVED_ROR_FILES_SHA256.json",
+      "bytes": 1015,
+      "sha256": "ac5aa59b436b072798ec4b02b1521005c0f10b6aad4d46ca6fdd7972c827f2f4",
+      "header": {
+        "type": "regular",
+        "mode": 420,
+        "uid": 0,
+        "gid": 0,
+        "uname": "",
+        "gname": "",
+        "mtime": 0
+      }
+    },
+    {
+      "member": "producer/DERIVED_ROR_MAPPING.diff",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/publication/corrected-source-before-calibration-repair-78ab4bd2bb894813b679087508a21273/DERIVED_ROR_MAPPING.diff",
+      "bytes": 10693,
+      "sha256": "25a99be5b7acdc57ff70ead487eea8fe17be56e73844d4f4f3b1ae076b9e5697",
+      "header": {
+        "type": "regular",
+        "mode": 420,
+        "uid": 0,
+        "gid": 0,
+        "uname": "",
+        "gname": "",
+        "mtime": 0
+      }
+    },
+    {
+      "member": "producer/DERIVED_ROR_PREPARATION.json",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/publication/corrected-source-before-calibration-repair-78ab4bd2bb894813b679087508a21273/DERIVED_ROR_PREPARATION.json",
+      "bytes": 5444,
+      "sha256": "6dfd4c5397c0d5c6e2d13d5755248764e18ce845fbd7920e2f512d36ba175a72",
+      "header": {
+        "type": "regular",
+        "mode": 420,
+        "uid": 0,
+        "gid": 0,
+        "uname": "",
+        "gname": "",
+        "mtime": 0
+      }
+    },
+    {
+      "member": "producer/DERIVED_ROR_README.md",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/publication/corrected-source-before-calibration-repair-78ab4bd2bb894813b679087508a21273/DERIVED_ROR_README.md",
+      "bytes": 4554,
+      "sha256": "f73fdf9da783b2ce8baac2426d7f92841d4dccea08b92f8de929d3be071a8c6b",
+      "header": {
+        "type": "regular",
+        "mode": 420,
+        "uid": 0,
+        "gid": 0,
+        "uname": "",
+        "gname": "",
+        "mtime": 0
+      }
+    },
+    {
+      "member": "producer/DERIVED_ROR_SOURCE.py.txt",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/publication/corrected-source-before-calibration-repair-78ab4bd2bb894813b679087508a21273/DERIVED_ROR_SOURCE.py.txt",
+      "bytes": 1841,
+      "sha256": "ceea96ca154eb862583f9c57f391b6f1602dd41a6030113456056ec6e54a1485",
+      "header": {
+        "type": "regular",
+        "mode": 420,
+        "uid": 0,
+        "gid": 0,
+        "uname": "",
+        "gname": "",
+        "mtime": 0
+      }
+    },
+    {
+      "member": "producer/GENERATOR_IMPLEMENTATION_MANIFEST.json",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/publication/corrected-source-before-calibration-repair-78ab4bd2bb894813b679087508a21273/GENERATOR_IMPLEMENTATION_MANIFEST.json",
+      "bytes": 96991,
+      "sha256": "4822c43b061434e8be9738d7e9f2a85a5f72bed940dd31312fa93c660b8c625b",
+      "header": {
+        "type": "regular",
+        "mode": 420,
+        "uid": 0,
+        "gid": 0,
+        "uname": "",
+        "gname": "",
+        "mtime": 0
+      }
+    },
+    {
+      "member": "producer/GENERATOR_INTEGRITY.diff",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/publication/corrected-source-before-calibration-repair-78ab4bd2bb894813b679087508a21273/GENERATOR_INTEGRITY.diff",
+      "bytes": 14356,
+      "sha256": "964551bcc6b3c3d934803e86c922f12ec79040bd8981f92b4e63dce187206a4f",
+      "header": {
+        "type": "regular",
+        "mode": 420,
+        "uid": 0,
+        "gid": 0,
+        "uname": "",
+        "gname": "",
+        "mtime": 0
+      }
+    },
+    {
+      "member": "producer/PER_MUTANT_EXECUTOR_PREPARATION.json",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/publication/corrected-source-before-calibration-repair-78ab4bd2bb894813b679087508a21273/PER_MUTANT_EXECUTOR_PREPARATION.json",
+      "bytes": 5099,
+      "sha256": "a0e34501b0a540b4309f121e5f691e8f5861a3e18434d01536f5db9d23b8d197",
+      "header": {
+        "type": "regular",
+        "mode": 420,
+        "uid": 0,
+        "gid": 0,
+        "uname": "",
+        "gname": "",
+        "mtime": 0
+      }
+    },
+    {
+      "member": "producer/PREPARATION.json",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/publication/corrected-source-before-calibration-repair-78ab4bd2bb894813b679087508a21273/PREPARATION.json",
+      "bytes": 16784,
+      "sha256": "8b837761b53742b72a4df8b74ed87368b083bc9b7ac3e9c42941069b0c330e39",
+      "header": {
+        "type": "regular",
+        "mode": 420,
+        "uid": 0,
+        "gid": 0,
+        "uname": "",
+        "gname": "",
+        "mtime": 0
+      }
+    },
+    {
+      "member": "producer/REJECTED_PATCH_DIAGNOSTICS.diff",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/publication/corrected-source-before-calibration-repair-78ab4bd2bb894813b679087508a21273/REJECTED_PATCH_DIAGNOSTICS.diff",
+      "bytes": 12184,
+      "sha256": "d637178fa9de8542834e5ed38a56ca524ea371fa9eb5fc73e5c811c98891f06e",
+      "header": {
+        "type": "regular",
+        "mode": 420,
+        "uid": 0,
+        "gid": 0,
+        "uname": "",
+        "gname": "",
+        "mtime": 0
+      }
+    },
+    {
+      "member": "producer/REJECTED_PATCH_FILES_SHA256.json",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/publication/corrected-source-before-calibration-repair-78ab4bd2bb894813b679087508a21273/REJECTED_PATCH_FILES_SHA256.json",
+      "bytes": 1847,
+      "sha256": "b3172f35e1a7e328bc76796bc9a1ee66bfd8078194b6d6b688751b71ca0dbc51",
+      "header": {
+        "type": "regular",
+        "mode": 420,
+        "uid": 0,
+        "gid": 0,
+        "uname": "",
+        "gname": "",
+        "mtime": 0
+      }
+    },
+    {
+      "member": "producer/REJECTED_PATCH_PREPARATION.json",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/publication/corrected-source-before-calibration-repair-78ab4bd2bb894813b679087508a21273/REJECTED_PATCH_PREPARATION.json",
+      "bytes": 4534,
+      "sha256": "98aee8308ff0af9a65c68cc0bcc1388a89e9057aacdc62459798a8d150de6010",
+      "header": {
+        "type": "regular",
+        "mode": 420,
+        "uid": 0,
+        "gid": 0,
+        "uname": "",
+        "gname": "",
+        "mtime": 0
+      }
+    },
+    {
+      "member": "producer/REJECTED_PATCH_README.md",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/publication/corrected-source-before-calibration-repair-78ab4bd2bb894813b679087508a21273/REJECTED_PATCH_README.md",
+      "bytes": 3191,
+      "sha256": "778cd013842373968bd2019bba7491cd3b2b90db3d0a48e6f3554b09ad5f3aac",
+      "header": {
+        "type": "regular",
+        "mode": 420,
+        "uid": 0,
+        "gid": 0,
+        "uname": "",
+        "gname": "",
+        "mtime": 0
+      }
+    },
+    {
+      "member": "producer/SNAPSHOT_ORIGINS.json",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/publication/corrected-source-before-calibration-repair-78ab4bd2bb894813b679087508a21273/SNAPSHOT_ORIGINS.json",
+      "bytes": 64486,
+      "sha256": "cbf73974fe230413a7f283567e7ebe051931d969f4847890c69cc68e24805dde",
+      "header": {
+        "type": "regular",
+        "mode": 420,
+        "uid": 0,
+        "gid": 0,
+        "uname": "",
+        "gname": "",
+        "mtime": 0
+      }
+    },
+    {
+      "member": "producer/SOLC_SELECT_ADAPTER_FILES_SHA256.json",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/publication/corrected-source-before-calibration-repair-78ab4bd2bb894813b679087508a21273/SOLC_SELECT_ADAPTER_FILES_SHA256.json",
+      "bytes": 2071,
+      "sha256": "6847e448e2735238d0ffa8d4c0e85646b5e30b91317ce7ac2b270556c7dd2e0b",
+      "header": {
+        "type": "regular",
+        "mode": 420,
+        "uid": 0,
+        "gid": 0,
+        "uname": "",
+        "gname": "",
+        "mtime": 0
+      }
+    },
+    {
+      "member": "producer/SOLC_SELECT_ADAPTER_PREPARATION.json",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/publication/corrected-source-before-calibration-repair-78ab4bd2bb894813b679087508a21273/SOLC_SELECT_ADAPTER_PREPARATION.json",
+      "bytes": 5059,
+      "sha256": "d09fe6eadf7a311f082d58923279f774d16014180165728e875e8ae40c1322a0",
+      "header": {
+        "type": "regular",
+        "mode": 420,
+        "uid": 0,
+        "gid": 0,
+        "uname": "",
+        "gname": "",
+        "mtime": 0
+      }
+    },
+    {
+      "member": "producer/SOLC_SELECT_DERIVED_IMAGE.py.txt",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/publication/corrected-source-before-calibration-repair-78ab4bd2bb894813b679087508a21273/SOLC_SELECT_DERIVED_IMAGE.py.txt",
+      "bytes": 16964,
+      "sha256": "38657022ae38a0d587251f5922bc2c7ec4ec73e382b206fdd035750d814df247",
+      "header": {
+        "type": "regular",
+        "mode": 420,
+        "uid": 0,
+        "gid": 0,
+        "uname": "",
+        "gname": "",
+        "mtime": 0
+      }
+    },
+    {
+      "member": "producer/SOLC_SELECT_IMPORT_ADAPTER.diff",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/publication/corrected-source-before-calibration-repair-78ab4bd2bb894813b679087508a21273/SOLC_SELECT_IMPORT_ADAPTER.diff",
+      "bytes": 9476,
+      "sha256": "1e36a4b2281ef134b95f9b6a40024b32bbde4d61326a7426a59de8fde329b003",
+      "header": {
+        "type": "regular",
+        "mode": 420,
+        "uid": 0,
+        "gid": 0,
+        "uname": "",
+        "gname": "",
+        "mtime": 0
+      }
+    },
+    {
+      "member": "producer/SOLC_SELECT_IMPORT_README.md",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/publication/corrected-source-before-calibration-repair-78ab4bd2bb894813b679087508a21273/SOLC_SELECT_IMPORT_README.md",
+      "bytes": 3923,
+      "sha256": "58857501ad276ca7ace1facdc980bbe1620d82f04d4b213c1556c09e052b01fe",
+      "header": {
+        "type": "regular",
+        "mode": 420,
+        "uid": 0,
+        "gid": 0,
+        "uname": "",
+        "gname": "",
+        "mtime": 0
+      }
+    },
+    {
+      "member": "producer/STOCK_LOR_COMPARISON_REFERENCE.json",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/publication/corrected-source-before-calibration-repair-78ab4bd2bb894813b679087508a21273/STOCK_LOR_COMPARISON_REFERENCE.json",
+      "bytes": 6759,
+      "sha256": "35348022b20a04cb3dab1cd985756a0325ffa632fd2bf1fd937e64800ac6e7b3",
+      "header": {
+        "type": "regular",
+        "mode": 420,
+        "uid": 0,
+        "gid": 0,
+        "uname": "",
+        "gname": "",
+        "mtime": 0
+      }
+    },
+    {
+      "member": "producer/STOCK_LOR_RAW_22.json",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/publication/corrected-source-before-calibration-repair-78ab4bd2bb894813b679087508a21273/STOCK_LOR_RAW_22.json",
+      "bytes": 4815,
+      "sha256": "2c4247d618cf0dd97d8ccd01f96f5b21933349e36d5ba063e294dcd9962f74a4",
+      "header": {
+        "type": "regular",
+        "mode": 420,
+        "uid": 0,
+        "gid": 0,
+        "uname": "",
+        "gname": "",
+        "mtime": 0
+      }
+    },
+    {
+      "member": "producer/STOCK_ROR_COMPARISON_REFERENCE.json",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/publication/corrected-source-before-calibration-repair-78ab4bd2bb894813b679087508a21273/STOCK_ROR_COMPARISON_REFERENCE.json",
+      "bytes": 35264,
+      "sha256": "ac86aeb0aaf26f4c555912c1b3869dc445817b76f015e7ace7a25bfa4f434c80",
+      "header": {
+        "type": "regular",
+        "mode": 420,
+        "uid": 0,
+        "gid": 0,
+        "uname": "",
+        "gname": "",
+        "mtime": 0
+      }
+    },
+    {
+      "member": "producer/STOCK_ROR_RAW_590.json",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/publication/corrected-source-before-calibration-repair-78ab4bd2bb894813b679087508a21273/STOCK_ROR_RAW_590.json",
+      "bytes": 109590,
+      "sha256": "0dc300c5b87eb53b7dfa3fcdc2215c930acb4ce5d158060b41ea34b7ea75752c",
+      "header": {
+        "type": "regular",
+        "mode": 420,
+        "uid": 0,
+        "gid": 0,
+        "uname": "",
+        "gname": "",
+        "mtime": 0
+      }
+    },
+    {
+      "member": "producer/TRIPWIRE_DIAGNOSTICS.diff",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/publication/corrected-source-before-calibration-repair-78ab4bd2bb894813b679087508a21273/TRIPWIRE_DIAGNOSTICS.diff",
+      "bytes": 5795,
+      "sha256": "96edb0e21a53ffc193061f77c6fe99b2ae1338aaffff6322fe5ac12cef944778",
+      "header": {
+        "type": "regular",
+        "mode": 420,
+        "uid": 0,
+        "gid": 0,
+        "uname": "",
+        "gname": "",
+        "mtime": 0
+      }
+    },
+    {
+      "member": "producer/TRIPWIRE_DIAGNOSTICS_FILES_SHA256.json",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/publication/corrected-source-before-calibration-repair-78ab4bd2bb894813b679087508a21273/TRIPWIRE_DIAGNOSTICS_FILES_SHA256.json",
+      "bytes": 1473,
+      "sha256": "18c97b01390c5ac8b6e98d34e5af25a8c194c471363355c2793252982fa99d9d",
+      "header": {
+        "type": "regular",
+        "mode": 420,
+        "uid": 0,
+        "gid": 0,
+        "uname": "",
+        "gname": "",
+        "mtime": 0
+      }
+    },
+    {
+      "member": "producer/TRIPWIRE_DIAGNOSTICS_PREPARATION.json",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/publication/corrected-source-before-calibration-repair-78ab4bd2bb894813b679087508a21273/TRIPWIRE_DIAGNOSTICS_PREPARATION.json",
+      "bytes": 3135,
+      "sha256": "1e6d449fed3423bfa352ae798798016fa640e2bdc4a78675fe3b448e530cf92d",
+      "header": {
+        "type": "regular",
+        "mode": 420,
+        "uid": 0,
+        "gid": 0,
+        "uname": "",
+        "gname": "",
+        "mtime": 0
+      }
+    },
+    {
+      "member": "producer/TRIPWIRE_DIAGNOSTICS_README.md",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/publication/corrected-source-before-calibration-repair-78ab4bd2bb894813b679087508a21273/TRIPWIRE_DIAGNOSTICS_README.md",
+      "bytes": 2358,
+      "sha256": "6379e5caaf54ca3d145a4780b62defa9d073b2ec1390f8cbc277fa5cb5e15919",
+      "header": {
+        "type": "regular",
+        "mode": 420,
+        "uid": 0,
+        "gid": 0,
+        "uname": "",
+        "gname": "",
+        "mtime": 0
+      }
+    },
+    {
+      "member": "producer/author-crypto-cache-controls.stderr",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/publication/corrected-source-before-calibration-repair-78ab4bd2bb894813b679087508a21273/author-crypto-cache-controls.stderr",
+      "bytes": 942,
+      "sha256": "deb61abe38b65074cb12f1f16de572b40a66b7853bc19cefb297e80190c232a3",
+      "header": {
+        "type": "regular",
+        "mode": 420,
+        "uid": 0,
+        "gid": 0,
+        "uname": "",
+        "gname": "",
+        "mtime": 0
+      }
+    },
+    {
+      "member": "producer/author-crypto-cache-controls.stdout",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/publication/corrected-source-before-calibration-repair-78ab4bd2bb894813b679087508a21273/author-crypto-cache-controls.stdout",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "header": {
+        "type": "regular",
+        "mode": 420,
+        "uid": 0,
+        "gid": 0,
+        "uname": "",
+        "gname": "",
+        "mtime": 0
+      }
+    },
+    {
+      "member": "producer/author-crypto-generator-controls.stderr",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/publication/corrected-source-before-calibration-repair-78ab4bd2bb894813b679087508a21273/author-crypto-generator-controls.stderr",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "header": {
+        "type": "regular",
+        "mode": 420,
+        "uid": 0,
+        "gid": 0,
+        "uname": "",
+        "gname": "",
+        "mtime": 0
+      }
+    },
+    {
+      "member": "producer/author-crypto-generator-controls.stdout",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/publication/corrected-source-before-calibration-repair-78ab4bd2bb894813b679087508a21273/author-crypto-generator-controls.stdout",
+      "bytes": 163,
+      "sha256": "0a43b22b16fb6fab8346ab2d7357614d66dc1d05c05d3ac7ec47caa9419e8bfa",
+      "header": {
+        "type": "regular",
+        "mode": 420,
+        "uid": 0,
+        "gid": 0,
+        "uname": "",
+        "gname": "",
+        "mtime": 0
+      }
+    },
+    {
+      "member": "producer/author-crypto-integrity-controls.stderr",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/publication/corrected-source-before-calibration-repair-78ab4bd2bb894813b679087508a21273/author-crypto-integrity-controls.stderr",
+      "bytes": 2239,
+      "sha256": "f1ee17da05ed7152a3d70b30f1087df912784ed334af00ec96decb00479d9bae",
+      "header": {
+        "type": "regular",
+        "mode": 420,
+        "uid": 0,
+        "gid": 0,
+        "uname": "",
+        "gname": "",
+        "mtime": 0
+      }
+    },
+    {
+      "member": "producer/author-crypto-integrity-controls.stdout",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/publication/corrected-source-before-calibration-repair-78ab4bd2bb894813b679087508a21273/author-crypto-integrity-controls.stdout",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "header": {
+        "type": "regular",
+        "mode": 420,
+        "uid": 0,
+        "gid": 0,
+        "uname": "",
+        "gname": "",
+        "mtime": 0
+      }
+    },
+    {
+      "member": "producer/author-crypto-tripwire-controls.stderr",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/publication/corrected-source-before-calibration-repair-78ab4bd2bb894813b679087508a21273/author-crypto-tripwire-controls.stderr",
+      "bytes": 1028,
+      "sha256": "190c50c5ef6ece4567dbee801fa3e9834aab304b66d7ec0a2279573768acbff4",
+      "header": {
+        "type": "regular",
+        "mode": 420,
+        "uid": 0,
+        "gid": 0,
+        "uname": "",
+        "gname": "",
+        "mtime": 0
+      }
+    },
+    {
+      "member": "producer/author-crypto-tripwire-controls.stdout",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/publication/corrected-source-before-calibration-repair-78ab4bd2bb894813b679087508a21273/author-crypto-tripwire-controls.stdout",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "header": {
+        "type": "regular",
+        "mode": 420,
+        "uid": 0,
+        "gid": 0,
+        "uname": "",
+        "gname": "",
+        "mtime": 0
+      }
+    },
+    {
+      "member": "producer/author-derived-crypto-controls.stderr",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/publication/corrected-source-before-calibration-repair-78ab4bd2bb894813b679087508a21273/author-derived-crypto-controls.stderr",
+      "bytes": 942,
+      "sha256": "c08b7bb9a660eb18863719b75257aed08e34e2b16b25eec5847c15fb67f1be55",
+      "header": {
+        "type": "regular",
+        "mode": 420,
+        "uid": 0,
+        "gid": 0,
+        "uname": "",
+        "gname": "",
+        "mtime": 0
+      }
+    },
+    {
+      "member": "producer/author-derived-crypto-controls.stdout",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/publication/corrected-source-before-calibration-repair-78ab4bd2bb894813b679087508a21273/author-derived-crypto-controls.stdout",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "header": {
+        "type": "regular",
+        "mode": 420,
+        "uid": 0,
+        "gid": 0,
+        "uname": "",
+        "gname": "",
+        "mtime": 0
+      }
+    },
+    {
+      "member": "producer/author-derived-existing-controls.stderr",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/publication/corrected-source-before-calibration-repair-78ab4bd2bb894813b679087508a21273/author-derived-existing-controls.stderr",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "header": {
+        "type": "regular",
+        "mode": 420,
+        "uid": 0,
+        "gid": 0,
+        "uname": "",
+        "gname": "",
+        "mtime": 0
+      }
+    },
+    {
+      "member": "producer/author-derived-existing-controls.stdout",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/publication/corrected-source-before-calibration-repair-78ab4bd2bb894813b679087508a21273/author-derived-existing-controls.stdout",
+      "bytes": 163,
+      "sha256": "0a43b22b16fb6fab8346ab2d7357614d66dc1d05c05d3ac7ec47caa9419e8bfa",
+      "header": {
+        "type": "regular",
+        "mode": 420,
+        "uid": 0,
+        "gid": 0,
+        "uname": "",
+        "gname": "",
+        "mtime": 0
+      }
+    },
+    {
+      "member": "producer/author-derived-import-controls.stderr",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/publication/corrected-source-before-calibration-repair-78ab4bd2bb894813b679087508a21273/author-derived-import-controls.stderr",
+      "bytes": 1060,
+      "sha256": "e28407f1b02cd798c8eecf0a7211b31748c65b9e314a26171c8f64209cbae201",
+      "header": {
+        "type": "regular",
+        "mode": 420,
+        "uid": 0,
+        "gid": 0,
+        "uname": "",
+        "gname": "",
+        "mtime": 0
+      }
+    },
+    {
+      "member": "producer/author-derived-import-controls.stdout",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/publication/corrected-source-before-calibration-repair-78ab4bd2bb894813b679087508a21273/author-derived-import-controls.stdout",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "header": {
+        "type": "regular",
+        "mode": 420,
+        "uid": 0,
+        "gid": 0,
+        "uname": "",
+        "gname": "",
+        "mtime": 0
+      }
+    },
+    {
+      "member": "producer/author-derived-integrity-controls.stderr",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/publication/corrected-source-before-calibration-repair-78ab4bd2bb894813b679087508a21273/author-derived-integrity-controls.stderr",
+      "bytes": 2239,
+      "sha256": "bbd9352c616d2d709280fbb256e60a652303d9d76c61dcf4c89c63a0baa86473",
+      "header": {
+        "type": "regular",
+        "mode": 420,
+        "uid": 0,
+        "gid": 0,
+        "uname": "",
+        "gname": "",
+        "mtime": 0
+      }
+    },
+    {
+      "member": "producer/author-derived-integrity-controls.stdout",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/publication/corrected-source-before-calibration-repair-78ab4bd2bb894813b679087508a21273/author-derived-integrity-controls.stdout",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "header": {
+        "type": "regular",
+        "mode": 420,
+        "uid": 0,
+        "gid": 0,
+        "uname": "",
+        "gname": "",
+        "mtime": 0
+      }
+    },
+    {
+      "member": "producer/author-derived-lor-controls.stderr",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/publication/corrected-source-before-calibration-repair-78ab4bd2bb894813b679087508a21273/author-derived-lor-controls.stderr",
+      "bytes": 1184,
+      "sha256": "ea17db058feca8abdc3a423fc3b0ee879be4c7ea4e71e04825c3e474a4bc54aa",
+      "header": {
+        "type": "regular",
+        "mode": 420,
+        "uid": 0,
+        "gid": 0,
+        "uname": "",
+        "gname": "",
+        "mtime": 0
+      }
+    },
+    {
+      "member": "producer/author-derived-lor-controls.stdout",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/publication/corrected-source-before-calibration-repair-78ab4bd2bb894813b679087508a21273/author-derived-lor-controls.stdout",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "header": {
+        "type": "regular",
+        "mode": 420,
+        "uid": 0,
+        "gid": 0,
+        "uname": "",
+        "gname": "",
+        "mtime": 0
+      }
+    },
+    {
+      "member": "producer/author-derived-rejection-controls.stderr",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/publication/corrected-source-before-calibration-repair-78ab4bd2bb894813b679087508a21273/author-derived-rejection-controls.stderr",
+      "bytes": 1659,
+      "sha256": "bae35d81c90d2453101a5721f1f78ff698dd351a3937c47ae7080db9deef8e9d",
+      "header": {
+        "type": "regular",
+        "mode": 420,
+        "uid": 0,
+        "gid": 0,
+        "uname": "",
+        "gname": "",
+        "mtime": 0
+      }
+    },
+    {
+      "member": "producer/author-derived-rejection-controls.stdout",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/publication/corrected-source-before-calibration-repair-78ab4bd2bb894813b679087508a21273/author-derived-rejection-controls.stdout",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "header": {
+        "type": "regular",
+        "mode": 420,
+        "uid": 0,
+        "gid": 0,
+        "uname": "",
+        "gname": "",
+        "mtime": 0
+      }
+    },
+    {
+      "member": "producer/author-derived-ror-controls.stderr",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/publication/corrected-source-before-calibration-repair-78ab4bd2bb894813b679087508a21273/author-derived-ror-controls.stderr",
+      "bytes": 2088,
+      "sha256": "0818b183ec6bb1aca84b13427cd0eccec8f5cc7c7b0ecde063e9fdb0f7c3d94d",
+      "header": {
+        "type": "regular",
+        "mode": 420,
+        "uid": 0,
+        "gid": 0,
+        "uname": "",
+        "gname": "",
+        "mtime": 0
+      }
+    },
+    {
+      "member": "producer/author-derived-ror-controls.stdout",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/publication/corrected-source-before-calibration-repair-78ab4bd2bb894813b679087508a21273/author-derived-ror-controls.stdout",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "header": {
+        "type": "regular",
+        "mode": 420,
+        "uid": 0,
+        "gid": 0,
+        "uname": "",
+        "gname": "",
+        "mtime": 0
+      }
+    },
+    {
+      "member": "producer/author-derived-tripwire-controls.stderr",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/publication/corrected-source-before-calibration-repair-78ab4bd2bb894813b679087508a21273/author-derived-tripwire-controls.stderr",
+      "bytes": 1028,
+      "sha256": "190c50c5ef6ece4567dbee801fa3e9834aab304b66d7ec0a2279573768acbff4",
+      "header": {
+        "type": "regular",
+        "mode": 420,
+        "uid": 0,
+        "gid": 0,
+        "uname": "",
+        "gname": "",
+        "mtime": 0
+      }
+    },
+    {
+      "member": "producer/author-derived-tripwire-controls.stdout",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/publication/corrected-source-before-calibration-repair-78ab4bd2bb894813b679087508a21273/author-derived-tripwire-controls.stdout",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "header": {
+        "type": "regular",
+        "mode": 420,
+        "uid": 0,
+        "gid": 0,
+        "uname": "",
+        "gname": "",
+        "mtime": 0
+      }
+    },
+    {
+      "member": "producer/author-diagnostics-generator-controls.stderr",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/publication/corrected-source-before-calibration-repair-78ab4bd2bb894813b679087508a21273/author-diagnostics-generator-controls.stderr",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "header": {
+        "type": "regular",
+        "mode": 420,
+        "uid": 0,
+        "gid": 0,
+        "uname": "",
+        "gname": "",
+        "mtime": 0
+      }
+    },
+    {
+      "member": "producer/author-diagnostics-generator-controls.stdout",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/publication/corrected-source-before-calibration-repair-78ab4bd2bb894813b679087508a21273/author-diagnostics-generator-controls.stdout",
+      "bytes": 163,
+      "sha256": "0a43b22b16fb6fab8346ab2d7357614d66dc1d05c05d3ac7ec47caa9419e8bfa",
+      "header": {
+        "type": "regular",
+        "mode": 420,
+        "uid": 0,
+        "gid": 0,
+        "uname": "",
+        "gname": "",
+        "mtime": 0
+      }
+    },
+    {
+      "member": "producer/author-diagnostics-integrity.stderr",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/publication/corrected-source-before-calibration-repair-78ab4bd2bb894813b679087508a21273/author-diagnostics-integrity.stderr",
+      "bytes": 2239,
+      "sha256": "940ff72593f70ed1523f746db0f8aca34bafb813940a01b2f26fc9c9c794376f",
+      "header": {
+        "type": "regular",
+        "mode": 420,
+        "uid": 0,
+        "gid": 0,
+        "uname": "",
+        "gname": "",
+        "mtime": 0
+      }
+    },
+    {
+      "member": "producer/author-diagnostics-integrity.stdout",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/publication/corrected-source-before-calibration-repair-78ab4bd2bb894813b679087508a21273/author-diagnostics-integrity.stdout",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "header": {
+        "type": "regular",
+        "mode": 420,
+        "uid": 0,
+        "gid": 0,
+        "uname": "",
+        "gname": "",
+        "mtime": 0
+      }
+    },
+    {
+      "member": "producer/author-generator-integrity-first-fixture-path-failure.stderr",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/publication/corrected-source-before-calibration-repair-78ab4bd2bb894813b679087508a21273/author-generator-integrity-first-fixture-path-failure.stderr",
+      "bytes": 13185,
+      "sha256": "3b535ee6c56d9fbdd6d54f2d05d86015c6a3547fab911d559d40a7fd42b9a41e",
+      "header": {
+        "type": "regular",
+        "mode": 420,
+        "uid": 0,
+        "gid": 0,
+        "uname": "",
+        "gname": "",
+        "mtime": 0
+      }
+    },
+    {
+      "member": "producer/author-generator-integrity-first-fixture-path-failure.stdout",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/publication/corrected-source-before-calibration-repair-78ab4bd2bb894813b679087508a21273/author-generator-integrity-first-fixture-path-failure.stdout",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "header": {
+        "type": "regular",
+        "mode": 420,
+        "uid": 0,
+        "gid": 0,
+        "uname": "",
+        "gname": "",
+        "mtime": 0
+      }
+    },
+    {
+      "member": "producer/author-generator-integrity.stderr",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/publication/corrected-source-before-calibration-repair-78ab4bd2bb894813b679087508a21273/author-generator-integrity.stderr",
+      "bytes": 2239,
+      "sha256": "1c8bf28eabe2be5f65a715ca3a517af955ff18fa39c7a7e08516ea417a505330",
+      "header": {
+        "type": "regular",
+        "mode": 420,
+        "uid": 0,
+        "gid": 0,
+        "uname": "",
+        "gname": "",
+        "mtime": 0
+      }
+    },
+    {
+      "member": "producer/author-generator-integrity.stdout",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/publication/corrected-source-before-calibration-repair-78ab4bd2bb894813b679087508a21273/author-generator-integrity.stdout",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "header": {
+        "type": "regular",
+        "mode": 420,
+        "uid": 0,
+        "gid": 0,
+        "uname": "",
+        "gname": "",
+        "mtime": 0
+      }
+    },
+    {
+      "member": "producer/author-generator-tripwire.stderr",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/publication/corrected-source-before-calibration-repair-78ab4bd2bb894813b679087508a21273/author-generator-tripwire.stderr",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "header": {
+        "type": "regular",
+        "mode": 420,
+        "uid": 0,
+        "gid": 0,
+        "uname": "",
+        "gname": "",
+        "mtime": 0
+      }
+    },
+    {
+      "member": "producer/author-generator-tripwire.stdout",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/publication/corrected-source-before-calibration-repair-78ab4bd2bb894813b679087508a21273/author-generator-tripwire.stdout",
+      "bytes": 163,
+      "sha256": "0a43b22b16fb6fab8346ab2d7357614d66dc1d05c05d3ac7ec47caa9419e8bfa",
+      "header": {
+        "type": "regular",
+        "mode": 420,
+        "uid": 0,
+        "gid": 0,
+        "uname": "",
+        "gname": "",
+        "mtime": 0
+      }
+    },
+    {
+      "member": "producer/author-rejected-existing-controls.stderr",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/publication/corrected-source-before-calibration-repair-78ab4bd2bb894813b679087508a21273/author-rejected-existing-controls.stderr",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "header": {
+        "type": "regular",
+        "mode": 420,
+        "uid": 0,
+        "gid": 0,
+        "uname": "",
+        "gname": "",
+        "mtime": 0
+      }
+    },
+    {
+      "member": "producer/author-rejected-existing-controls.stdout",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/publication/corrected-source-before-calibration-repair-78ab4bd2bb894813b679087508a21273/author-rejected-existing-controls.stdout",
+      "bytes": 163,
+      "sha256": "0a43b22b16fb6fab8346ab2d7357614d66dc1d05c05d3ac7ec47caa9419e8bfa",
+      "header": {
+        "type": "regular",
+        "mode": 420,
+        "uid": 0,
+        "gid": 0,
+        "uname": "",
+        "gname": "",
+        "mtime": 0
+      }
+    },
+    {
+      "member": "producer/author-rejected-import-controls.stderr",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/publication/corrected-source-before-calibration-repair-78ab4bd2bb894813b679087508a21273/author-rejected-import-controls.stderr",
+      "bytes": 1060,
+      "sha256": "326de3fd4ab1c7f62550bb66903fac98a855bb7da332268b849e46a35343e22d",
+      "header": {
+        "type": "regular",
+        "mode": 420,
+        "uid": 0,
+        "gid": 0,
+        "uname": "",
+        "gname": "",
+        "mtime": 0
+      }
+    },
+    {
+      "member": "producer/author-rejected-import-controls.stdout",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/publication/corrected-source-before-calibration-repair-78ab4bd2bb894813b679087508a21273/author-rejected-import-controls.stdout",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "header": {
+        "type": "regular",
+        "mode": 420,
+        "uid": 0,
+        "gid": 0,
+        "uname": "",
+        "gname": "",
+        "mtime": 0
+      }
+    },
+    {
+      "member": "producer/author-rejected-integrity-controls.stderr",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/publication/corrected-source-before-calibration-repair-78ab4bd2bb894813b679087508a21273/author-rejected-integrity-controls.stderr",
+      "bytes": 2239,
+      "sha256": "af1e0f2d197db14512ff03c4c2dce000efc637ada467a4b1a0c32d57f14fbacf",
+      "header": {
+        "type": "regular",
+        "mode": 420,
+        "uid": 0,
+        "gid": 0,
+        "uname": "",
+        "gname": "",
+        "mtime": 0
+      }
+    },
+    {
+      "member": "producer/author-rejected-integrity-controls.stdout",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/publication/corrected-source-before-calibration-repair-78ab4bd2bb894813b679087508a21273/author-rejected-integrity-controls.stdout",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "header": {
+        "type": "regular",
+        "mode": 420,
+        "uid": 0,
+        "gid": 0,
+        "uname": "",
+        "gname": "",
+        "mtime": 0
+      }
+    },
+    {
+      "member": "producer/author-rejected-patch-controls.stderr",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/publication/corrected-source-before-calibration-repair-78ab4bd2bb894813b679087508a21273/author-rejected-patch-controls.stderr",
+      "bytes": 1659,
+      "sha256": "6997de1ea37a00df154a8b25b05e872d5865e109a63a3bd40a030b71cdc89907",
+      "header": {
+        "type": "regular",
+        "mode": 420,
+        "uid": 0,
+        "gid": 0,
+        "uname": "",
+        "gname": "",
+        "mtime": 0
+      }
+    },
+    {
+      "member": "producer/author-rejected-patch-controls.stdout",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/publication/corrected-source-before-calibration-repair-78ab4bd2bb894813b679087508a21273/author-rejected-patch-controls.stdout",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "header": {
+        "type": "regular",
+        "mode": 420,
+        "uid": 0,
+        "gid": 0,
+        "uname": "",
+        "gname": "",
+        "mtime": 0
+      }
+    },
+    {
+      "member": "producer/author-rejected-tripwire-controls.stderr",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/publication/corrected-source-before-calibration-repair-78ab4bd2bb894813b679087508a21273/author-rejected-tripwire-controls.stderr",
+      "bytes": 1028,
+      "sha256": "190c50c5ef6ece4567dbee801fa3e9834aab304b66d7ec0a2279573768acbff4",
+      "header": {
+        "type": "regular",
+        "mode": 420,
+        "uid": 0,
+        "gid": 0,
+        "uname": "",
+        "gname": "",
+        "mtime": 0
+      }
+    },
+    {
+      "member": "producer/author-rejected-tripwire-controls.stdout",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/publication/corrected-source-before-calibration-repair-78ab4bd2bb894813b679087508a21273/author-rejected-tripwire-controls.stdout",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "header": {
+        "type": "regular",
+        "mode": 420,
+        "uid": 0,
+        "gid": 0,
+        "uname": "",
+        "gname": "",
+        "mtime": 0
+      }
+    },
+    {
+      "member": "producer/author-solc-select-controls.stderr",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/publication/corrected-source-before-calibration-repair-78ab4bd2bb894813b679087508a21273/author-solc-select-controls.stderr",
+      "bytes": 1060,
+      "sha256": "9ac8667fb68faa0a7735fce898a209948150adc7543700a33159780750eca683",
+      "header": {
+        "type": "regular",
+        "mode": 420,
+        "uid": 0,
+        "gid": 0,
+        "uname": "",
+        "gname": "",
+        "mtime": 0
+      }
+    },
+    {
+      "member": "producer/author-solc-select-controls.stdout",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/publication/corrected-source-before-calibration-repair-78ab4bd2bb894813b679087508a21273/author-solc-select-controls.stdout",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "header": {
+        "type": "regular",
+        "mode": 420,
+        "uid": 0,
+        "gid": 0,
+        "uname": "",
+        "gname": "",
+        "mtime": 0
+      }
+    },
+    {
+      "member": "producer/author-solc-select-crypto-controls.stderr",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/publication/corrected-source-before-calibration-repair-78ab4bd2bb894813b679087508a21273/author-solc-select-crypto-controls.stderr",
+      "bytes": 942,
+      "sha256": "34c53997a21d3389df7c2cfcbbd65fc42d858be81e6893c09c61b81a1f8598e4",
+      "header": {
+        "type": "regular",
+        "mode": 420,
+        "uid": 0,
+        "gid": 0,
+        "uname": "",
+        "gname": "",
+        "mtime": 0
+      }
+    },
+    {
+      "member": "producer/author-solc-select-crypto-controls.stdout",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/publication/corrected-source-before-calibration-repair-78ab4bd2bb894813b679087508a21273/author-solc-select-crypto-controls.stdout",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "header": {
+        "type": "regular",
+        "mode": 420,
+        "uid": 0,
+        "gid": 0,
+        "uname": "",
+        "gname": "",
+        "mtime": 0
+      }
+    },
+    {
+      "member": "producer/author-solc-select-generator-controls.stderr",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/publication/corrected-source-before-calibration-repair-78ab4bd2bb894813b679087508a21273/author-solc-select-generator-controls.stderr",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "header": {
+        "type": "regular",
+        "mode": 420,
+        "uid": 0,
+        "gid": 0,
+        "uname": "",
+        "gname": "",
+        "mtime": 0
+      }
+    },
+    {
+      "member": "producer/author-solc-select-generator-controls.stdout",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/publication/corrected-source-before-calibration-repair-78ab4bd2bb894813b679087508a21273/author-solc-select-generator-controls.stdout",
+      "bytes": 163,
+      "sha256": "0a43b22b16fb6fab8346ab2d7357614d66dc1d05c05d3ac7ec47caa9419e8bfa",
+      "header": {
+        "type": "regular",
+        "mode": 420,
+        "uid": 0,
+        "gid": 0,
+        "uname": "",
+        "gname": "",
+        "mtime": 0
+      }
+    },
+    {
+      "member": "producer/author-solc-select-integrity-controls.stderr",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/publication/corrected-source-before-calibration-repair-78ab4bd2bb894813b679087508a21273/author-solc-select-integrity-controls.stderr",
+      "bytes": 2239,
+      "sha256": "822b47b954605cba1c9597406b4cec964932cb20b344aa689365277432c15287",
+      "header": {
+        "type": "regular",
+        "mode": 420,
+        "uid": 0,
+        "gid": 0,
+        "uname": "",
+        "gname": "",
+        "mtime": 0
+      }
+    },
+    {
+      "member": "producer/author-solc-select-integrity-controls.stdout",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/publication/corrected-source-before-calibration-repair-78ab4bd2bb894813b679087508a21273/author-solc-select-integrity-controls.stdout",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "header": {
+        "type": "regular",
+        "mode": 420,
+        "uid": 0,
+        "gid": 0,
+        "uname": "",
+        "gname": "",
+        "mtime": 0
+      }
+    },
+    {
+      "member": "producer/author-solc-select-tripwire-controls.stderr",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/publication/corrected-source-before-calibration-repair-78ab4bd2bb894813b679087508a21273/author-solc-select-tripwire-controls.stderr",
+      "bytes": 1028,
+      "sha256": "8a261c732f5290641f3a1811833712e555dfc981e38f8d4d59fc29bc9ee08cd6",
+      "header": {
+        "type": "regular",
+        "mode": 420,
+        "uid": 0,
+        "gid": 0,
+        "uname": "",
+        "gname": "",
+        "mtime": 0
+      }
+    },
+    {
+      "member": "producer/author-solc-select-tripwire-controls.stdout",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/publication/corrected-source-before-calibration-repair-78ab4bd2bb894813b679087508a21273/author-solc-select-tripwire-controls.stdout",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "header": {
+        "type": "regular",
+        "mode": 420,
+        "uid": 0,
+        "gid": 0,
+        "uname": "",
+        "gname": "",
+        "mtime": 0
+      }
+    },
+    {
+      "member": "producer/author-tripwire-diagnostics.stderr",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/publication/corrected-source-before-calibration-repair-78ab4bd2bb894813b679087508a21273/author-tripwire-diagnostics.stderr",
+      "bytes": 1028,
+      "sha256": "8a261c732f5290641f3a1811833712e555dfc981e38f8d4d59fc29bc9ee08cd6",
+      "header": {
+        "type": "regular",
+        "mode": 420,
+        "uid": 0,
+        "gid": 0,
+        "uname": "",
+        "gname": "",
+        "mtime": 0
+      }
+    },
+    {
+      "member": "producer/author-tripwire-diagnostics.stdout",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/publication/corrected-source-before-calibration-repair-78ab4bd2bb894813b679087508a21273/author-tripwire-diagnostics.stdout",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "header": {
+        "type": "regular",
+        "mode": 420,
+        "uid": 0,
+        "gid": 0,
+        "uname": "",
+        "gname": "",
+        "mtime": 0
+      }
+    },
+    {
+      "member": "producer/forge-coverage-help.stderr",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/publication/corrected-source-before-calibration-repair-78ab4bd2bb894813b679087508a21273/forge-coverage-help.stderr",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "header": {
+        "type": "regular",
+        "mode": 420,
+        "uid": 0,
+        "gid": 0,
+        "uname": "",
+        "gname": "",
+        "mtime": 0
+      }
+    },
+    {
+      "member": "producer/forge-coverage-help.stdout",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/publication/corrected-source-before-calibration-repair-78ab4bd2bb894813b679087508a21273/forge-coverage-help.stdout",
+      "bytes": 16682,
+      "sha256": "25bd9bad491e67cede5e63e644ed613e2fe2023374d76068db712f1a2a3528bf",
+      "header": {
+        "type": "regular",
+        "mode": 420,
+        "uid": 0,
+        "gid": 0,
+        "uname": "",
+        "gname": "",
+        "mtime": 0
+      }
+    },
+    {
+      "member": "producer/forge-test-help.stderr",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/publication/corrected-source-before-calibration-repair-78ab4bd2bb894813b679087508a21273/forge-test-help.stderr",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "header": {
+        "type": "regular",
+        "mode": 420,
+        "uid": 0,
+        "gid": 0,
+        "uname": "",
+        "gname": "",
+        "mtime": 0
+      }
+    },
+    {
+      "member": "producer/forge-test-help.stdout",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/publication/corrected-source-before-calibration-repair-78ab4bd2bb894813b679087508a21273/forge-test-help.stdout",
+      "bytes": 15555,
+      "sha256": "ac2bacc61a5296d583b4566c48a2bfcd5b32f1501b1c41b802e598b305667bf3",
+      "header": {
+        "type": "regular",
+        "mode": 420,
+        "uid": 0,
+        "gid": 0,
+        "uname": "",
+        "gname": "",
+        "mtime": 0
+      }
+    },
+    {
+      "member": "producer/generate_inventory.py",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/publication/corrected-source-before-calibration-repair-78ab4bd2bb894813b679087508a21273/generate_inventory.py",
+      "bytes": 22008,
+      "sha256": "dc49e95a89068249a69661e592d4b28995f481acec942d2fa4b4d1b6b48069cf",
+      "header": {
+        "type": "regular",
+        "mode": 420,
+        "uid": 0,
+        "gid": 0,
+        "uname": "",
+        "gname": "",
+        "mtime": 0
+      }
+    },
+    {
+      "member": "producer/generator_integrity.py",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/publication/corrected-source-before-calibration-repair-78ab4bd2bb894813b679087508a21273/generator_integrity.py",
+      "bytes": 6759,
+      "sha256": "8f8518efa286661c571c538a0008fef800163e245de6d44857ddee0b7e8abc3b",
+      "header": {
+        "type": "regular",
+        "mode": 420,
+        "uid": 0,
+        "gid": 0,
+        "uname": "",
+        "gname": "",
+        "mtime": 0
+      }
+    },
+    {
+      "member": "producer/isolated-parent-controls/result.json",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/publication/corrected-source-before-calibration-repair-78ab4bd2bb894813b679087508a21273/isolated-parent-controls/result.json",
+      "bytes": 1611,
+      "sha256": "b67f150bd9e535f35c5cfddc2611d93c7aace9c5f25e88e5ad9797dd4065d36b",
+      "header": {
+        "type": "regular",
+        "mode": 420,
+        "uid": 0,
+        "gid": 0,
+        "uname": "",
+        "gname": "",
+        "mtime": 0
+      }
+    },
+    {
+      "member": "producer/isolated-parent-controls/test_crypto_cache_initialization.py.stderr",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/publication/corrected-source-before-calibration-repair-78ab4bd2bb894813b679087508a21273/isolated-parent-controls/test_crypto_cache_initialization.py.stderr",
+      "bytes": 942,
+      "sha256": "a38eabf39f85e5d011ab15ccf6d86b3f0dd87f371bcf070ab969e062bf2e6dd2",
+      "header": {
+        "type": "regular",
+        "mode": 420,
+        "uid": 0,
+        "gid": 0,
+        "uname": "",
+        "gname": "",
+        "mtime": 0
+      }
+    },
+    {
+      "member": "producer/isolated-parent-controls/test_crypto_cache_initialization.py.stdout",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/publication/corrected-source-before-calibration-repair-78ab4bd2bb894813b679087508a21273/isolated-parent-controls/test_crypto_cache_initialization.py.stdout",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "header": {
+        "type": "regular",
+        "mode": 420,
+        "uid": 0,
+        "gid": 0,
+        "uname": "",
+        "gname": "",
+        "mtime": 0
+      }
+    },
+    {
+      "member": "producer/isolated-parent-controls/test_derived_lor_mapping.py.stderr",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/publication/corrected-source-before-calibration-repair-78ab4bd2bb894813b679087508a21273/isolated-parent-controls/test_derived_lor_mapping.py.stderr",
+      "bytes": 1184,
+      "sha256": "dd4fb19200ef2769d9303b8c1b432aca5006fcd5ac26db605511b1dd9fc3f53b",
+      "header": {
+        "type": "regular",
+        "mode": 420,
+        "uid": 0,
+        "gid": 0,
+        "uname": "",
+        "gname": "",
+        "mtime": 0
+      }
+    },
+    {
+      "member": "producer/isolated-parent-controls/test_derived_lor_mapping.py.stdout",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/publication/corrected-source-before-calibration-repair-78ab4bd2bb894813b679087508a21273/isolated-parent-controls/test_derived_lor_mapping.py.stdout",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "header": {
+        "type": "regular",
+        "mode": 420,
+        "uid": 0,
+        "gid": 0,
+        "uname": "",
+        "gname": "",
+        "mtime": 0
+      }
+    },
+    {
+      "member": "producer/isolated-parent-controls/test_derived_ror_mapping.py.stderr",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/publication/corrected-source-before-calibration-repair-78ab4bd2bb894813b679087508a21273/isolated-parent-controls/test_derived_ror_mapping.py.stderr",
+      "bytes": 2088,
+      "sha256": "caf896f6bb31b5a5c5d21cd0f34efead786d9df71c57666e634cec8b84706b41",
+      "header": {
+        "type": "regular",
+        "mode": 420,
+        "uid": 0,
+        "gid": 0,
+        "uname": "",
+        "gname": "",
+        "mtime": 0
+      }
+    },
+    {
+      "member": "producer/isolated-parent-controls/test_derived_ror_mapping.py.stdout",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/publication/corrected-source-before-calibration-repair-78ab4bd2bb894813b679087508a21273/isolated-parent-controls/test_derived_ror_mapping.py.stdout",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "header": {
+        "type": "regular",
+        "mode": 420,
+        "uid": 0,
+        "gid": 0,
+        "uname": "",
+        "gname": "",
+        "mtime": 0
+      }
+    },
+    {
+      "member": "producer/isolated-parent-controls/test_generator_controls.py.stderr",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/publication/corrected-source-before-calibration-repair-78ab4bd2bb894813b679087508a21273/isolated-parent-controls/test_generator_controls.py.stderr",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "header": {
+        "type": "regular",
+        "mode": 420,
+        "uid": 0,
+        "gid": 0,
+        "uname": "",
+        "gname": "",
+        "mtime": 0
+      }
+    },
+    {
+      "member": "producer/isolated-parent-controls/test_generator_controls.py.stdout",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/publication/corrected-source-before-calibration-repair-78ab4bd2bb894813b679087508a21273/isolated-parent-controls/test_generator_controls.py.stdout",
+      "bytes": 163,
+      "sha256": "0a43b22b16fb6fab8346ab2d7357614d66dc1d05c05d3ac7ec47caa9419e8bfa",
+      "header": {
+        "type": "regular",
+        "mode": 420,
+        "uid": 0,
+        "gid": 0,
+        "uname": "",
+        "gname": "",
+        "mtime": 0
+      }
+    },
+    {
+      "member": "producer/isolated-parent-controls/test_generator_integrity.py.stderr",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/publication/corrected-source-before-calibration-repair-78ab4bd2bb894813b679087508a21273/isolated-parent-controls/test_generator_integrity.py.stderr",
+      "bytes": 2239,
+      "sha256": "6a162ce7deab2438bc96533cebcfe2d629d776e9890f7e6cfad50692497f059b",
+      "header": {
+        "type": "regular",
+        "mode": 420,
+        "uid": 0,
+        "gid": 0,
+        "uname": "",
+        "gname": "",
+        "mtime": 0
+      }
+    },
+    {
+      "member": "producer/isolated-parent-controls/test_generator_integrity.py.stdout",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/publication/corrected-source-before-calibration-repair-78ab4bd2bb894813b679087508a21273/isolated-parent-controls/test_generator_integrity.py.stdout",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "header": {
+        "type": "regular",
+        "mode": 420,
+        "uid": 0,
+        "gid": 0,
+        "uname": "",
+        "gname": "",
+        "mtime": 0
+      }
+    },
+    {
+      "member": "producer/isolated-parent-controls/test_rejected_patch_diagnostics.py.stderr",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/publication/corrected-source-before-calibration-repair-78ab4bd2bb894813b679087508a21273/isolated-parent-controls/test_rejected_patch_diagnostics.py.stderr",
+      "bytes": 1659,
+      "sha256": "bae35d81c90d2453101a5721f1f78ff698dd351a3937c47ae7080db9deef8e9d",
+      "header": {
+        "type": "regular",
+        "mode": 420,
+        "uid": 0,
+        "gid": 0,
+        "uname": "",
+        "gname": "",
+        "mtime": 0
+      }
+    },
+    {
+      "member": "producer/isolated-parent-controls/test_rejected_patch_diagnostics.py.stdout",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/publication/corrected-source-before-calibration-repair-78ab4bd2bb894813b679087508a21273/isolated-parent-controls/test_rejected_patch_diagnostics.py.stdout",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "header": {
+        "type": "regular",
+        "mode": 420,
+        "uid": 0,
+        "gid": 0,
+        "uname": "",
+        "gname": "",
+        "mtime": 0
+      }
+    },
+    {
+      "member": "producer/isolated-parent-controls/test_solc_select_adapter.py.stderr",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/publication/corrected-source-before-calibration-repair-78ab4bd2bb894813b679087508a21273/isolated-parent-controls/test_solc_select_adapter.py.stderr",
+      "bytes": 1060,
+      "sha256": "8545b52c4d136c5eb00dc8407f291d6e3fa7e07fa357f757b218c1b7166c3e37",
+      "header": {
+        "type": "regular",
+        "mode": 420,
+        "uid": 0,
+        "gid": 0,
+        "uname": "",
+        "gname": "",
+        "mtime": 0
+      }
+    },
+    {
+      "member": "producer/isolated-parent-controls/test_solc_select_adapter.py.stdout",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/publication/corrected-source-before-calibration-repair-78ab4bd2bb894813b679087508a21273/isolated-parent-controls/test_solc_select_adapter.py.stdout",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "header": {
+        "type": "regular",
+        "mode": 420,
+        "uid": 0,
+        "gid": 0,
+        "uname": "",
+        "gname": "",
+        "mtime": 0
+      }
+    },
+    {
+      "member": "producer/isolated-parent-controls/test_tripwire_diagnostics.py.stderr",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/publication/corrected-source-before-calibration-repair-78ab4bd2bb894813b679087508a21273/isolated-parent-controls/test_tripwire_diagnostics.py.stderr",
+      "bytes": 1028,
+      "sha256": "190c50c5ef6ece4567dbee801fa3e9834aab304b66d7ec0a2279573768acbff4",
+      "header": {
+        "type": "regular",
+        "mode": 420,
+        "uid": 0,
+        "gid": 0,
+        "uname": "",
+        "gname": "",
+        "mtime": 0
+      }
+    },
+    {
+      "member": "producer/isolated-parent-controls/test_tripwire_diagnostics.py.stdout",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/publication/corrected-source-before-calibration-repair-78ab4bd2bb894813b679087508a21273/isolated-parent-controls/test_tripwire_diagnostics.py.stdout",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "header": {
+        "type": "regular",
+        "mode": 420,
+        "uid": 0,
+        "gid": 0,
+        "uname": "",
+        "gname": "",
+        "mtime": 0
+      }
+    },
+    {
+      "member": "producer/parent-after-profile-test_pure_controls.stderr",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/publication/corrected-source-before-calibration-repair-78ab4bd2bb894813b679087508a21273/parent-after-profile-test_pure_controls.stderr",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "header": {
+        "type": "regular",
+        "mode": 420,
+        "uid": 0,
+        "gid": 0,
+        "uname": "",
+        "gname": "",
+        "mtime": 0
+      }
+    },
+    {
+      "member": "producer/parent-after-profile-test_pure_controls.stdout",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/publication/corrected-source-before-calibration-repair-78ab4bd2bb894813b679087508a21273/parent-after-profile-test_pure_controls.stdout",
+      "bytes": 256,
+      "sha256": "18c34f9ba22acc2232bb1e92b20bb1930201ccda10d0a96c2715b78249dc12ad",
+      "header": {
+        "type": "regular",
+        "mode": 420,
+        "uid": 0,
+        "gid": 0,
+        "uname": "",
+        "gname": "",
+        "mtime": 0
+      }
+    },
+    {
+      "member": "producer/parent-dual-form-test_coverage_profile_controls.stderr",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/publication/corrected-source-before-calibration-repair-78ab4bd2bb894813b679087508a21273/parent-dual-form-test_coverage_profile_controls.stderr",
+      "bytes": 1821,
+      "sha256": "6903f5020a575ad8c7ce2820a0cdd89fe4080f7dd9a5c537ebb8b8148e3a8b4d",
+      "header": {
+        "type": "regular",
+        "mode": 420,
+        "uid": 0,
+        "gid": 0,
+        "uname": "",
+        "gname": "",
+        "mtime": 0
+      }
+    },
+    {
+      "member": "producer/parent-dual-form-test_coverage_profile_controls.stdout",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/publication/corrected-source-before-calibration-repair-78ab4bd2bb894813b679087508a21273/parent-dual-form-test_coverage_profile_controls.stdout",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "header": {
+        "type": "regular",
+        "mode": 420,
+        "uid": 0,
+        "gid": 0,
+        "uname": "",
+        "gname": "",
+        "mtime": 0
+      }
+    },
+    {
+      "member": "producer/parent-dual-form-test_pure_controls.stderr",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/publication/corrected-source-before-calibration-repair-78ab4bd2bb894813b679087508a21273/parent-dual-form-test_pure_controls.stderr",
+      "bytes": 1298,
+      "sha256": "a1b569279b033ce1aadd5c480e95b4f443316855493d824be35fefe6685a8dbb",
+      "header": {
+        "type": "regular",
+        "mode": 420,
+        "uid": 0,
+        "gid": 0,
+        "uname": "",
+        "gname": "",
+        "mtime": 0
+      }
+    },
+    {
+      "member": "producer/parent-dual-form-test_pure_controls.stdout",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/publication/corrected-source-before-calibration-repair-78ab4bd2bb894813b679087508a21273/parent-dual-form-test_pure_controls.stdout",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "header": {
+        "type": "regular",
+        "mode": 420,
+        "uid": 0,
+        "gid": 0,
+        "uname": "",
+        "gname": "",
+        "mtime": 0
+      }
+    },
+    {
+      "member": "producer/parent-named-test_coverage_profile_controls.stderr",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/publication/corrected-source-before-calibration-repair-78ab4bd2bb894813b679087508a21273/parent-named-test_coverage_profile_controls.stderr",
+      "bytes": 1493,
+      "sha256": "a95328ffbee4a6336e9b4bfebef183e9280641e3dfbe41a1a5db9005e1f5bf5b",
+      "header": {
+        "type": "regular",
+        "mode": 420,
+        "uid": 0,
+        "gid": 0,
+        "uname": "",
+        "gname": "",
+        "mtime": 0
+      }
+    },
+    {
+      "member": "producer/parent-named-test_coverage_profile_controls.stdout",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/publication/corrected-source-before-calibration-repair-78ab4bd2bb894813b679087508a21273/parent-named-test_coverage_profile_controls.stdout",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "header": {
+        "type": "regular",
+        "mode": 420,
+        "uid": 0,
+        "gid": 0,
+        "uname": "",
+        "gname": "",
+        "mtime": 0
+      }
+    },
+    {
+      "member": "producer/parent-named-test_pure_controls.stderr",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/publication/corrected-source-before-calibration-repair-78ab4bd2bb894813b679087508a21273/parent-named-test_pure_controls.stderr",
+      "bytes": 1298,
+      "sha256": "a1b569279b033ce1aadd5c480e95b4f443316855493d824be35fefe6685a8dbb",
+      "header": {
+        "type": "regular",
+        "mode": 420,
+        "uid": 0,
+        "gid": 0,
+        "uname": "",
+        "gname": "",
+        "mtime": 0
+      }
+    },
+    {
+      "member": "producer/parent-named-test_pure_controls.stdout",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/publication/corrected-source-before-calibration-repair-78ab4bd2bb894813b679087508a21273/parent-named-test_pure_controls.stdout",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "header": {
+        "type": "regular",
+        "mode": 420,
+        "uid": 0,
+        "gid": 0,
+        "uname": "",
+        "gname": "",
+        "mtime": 0
+      }
+    },
+    {
+      "member": "producer/parent-pure-controls.stderr",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/publication/corrected-source-before-calibration-repair-78ab4bd2bb894813b679087508a21273/parent-pure-controls.stderr",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "header": {
+        "type": "regular",
+        "mode": 420,
+        "uid": 0,
+        "gid": 0,
+        "uname": "",
+        "gname": "",
+        "mtime": 0
+      }
+    },
+    {
+      "member": "producer/parent-pure-controls.stdout",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/publication/corrected-source-before-calibration-repair-78ab4bd2bb894813b679087508a21273/parent-pure-controls.stdout",
+      "bytes": 256,
+      "sha256": "18c34f9ba22acc2232bb1e92b20bb1930201ccda10d0a96c2715b78249dc12ad",
+      "header": {
+        "type": "regular",
+        "mode": 420,
+        "uid": 0,
+        "gid": 0,
+        "uname": "",
+        "gname": "",
+        "mtime": 0
+      }
+    },
+    {
+      "member": "producer/parent-test_generator_controls.stderr",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/publication/corrected-source-before-calibration-repair-78ab4bd2bb894813b679087508a21273/parent-test_generator_controls.stderr",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "header": {
+        "type": "regular",
+        "mode": 420,
+        "uid": 0,
+        "gid": 0,
+        "uname": "",
+        "gname": "",
+        "mtime": 0
+      }
+    },
+    {
+      "member": "producer/parent-test_generator_controls.stdout",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/publication/corrected-source-before-calibration-repair-78ab4bd2bb894813b679087508a21273/parent-test_generator_controls.stdout",
+      "bytes": 163,
+      "sha256": "0a43b22b16fb6fab8346ab2d7357614d66dc1d05c05d3ac7ec47caa9419e8bfa",
+      "header": {
+        "type": "regular",
+        "mode": 420,
+        "uid": 0,
+        "gid": 0,
+        "uname": "",
+        "gname": "",
+        "mtime": 0
+      }
+    },
+    {
+      "member": "producer/parent-test_generator_integrity.stderr",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/publication/corrected-source-before-calibration-repair-78ab4bd2bb894813b679087508a21273/parent-test_generator_integrity.stderr",
+      "bytes": 2239,
+      "sha256": "843f5981f0735c88492eabfb76efbd3981b4a63afdec765f468865f44e184e15",
+      "header": {
+        "type": "regular",
+        "mode": 420,
+        "uid": 0,
+        "gid": 0,
+        "uname": "",
+        "gname": "",
+        "mtime": 0
+      }
+    },
+    {
+      "member": "producer/parent-test_generator_integrity.stdout",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/publication/corrected-source-before-calibration-repair-78ab4bd2bb894813b679087508a21273/parent-test_generator_integrity.stdout",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "header": {
+        "type": "regular",
+        "mode": 420,
+        "uid": 0,
+        "gid": 0,
+        "uname": "",
+        "gname": "",
+        "mtime": 0
+      }
+    },
+    {
+      "member": "producer/publication/package_corrected_inventory.py",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/publication/package_corrected_inventory.py",
+      "bytes": 7457,
+      "sha256": "838863889e5d360b30522f8b7083459e25010a8583ea706f89b6c31776b795d3",
+      "header": {
+        "type": "regular",
+        "mode": 420,
+        "uid": 0,
+        "gid": 0,
+        "uname": "",
+        "gname": "",
+        "mtime": 0
+      }
+    },
+    {
+      "member": "producer/rejected_patch_diagnostics.py",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/publication/corrected-source-before-calibration-repair-78ab4bd2bb894813b679087508a21273/rejected_patch_diagnostics.py",
+      "bytes": 4517,
+      "sha256": "6db443ad208a36af051d776641e7d18054c5d922afd7c454b7de6a50960e517d",
+      "header": {
+        "type": "regular",
+        "mode": 420,
+        "uid": 0,
+        "gid": 0,
+        "uname": "",
+        "gname": "",
+        "mtime": 0
+      }
+    },
+    {
+      "member": "producer/ror_mapping_adapter.py",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/publication/corrected-source-before-calibration-repair-78ab4bd2bb894813b679087508a21273/ror_mapping_adapter.py",
+      "bytes": 10578,
+      "sha256": "7596ecb040d48f563ed30b7a31ba84eba8c55391684dd2d5461f4ef193c0c1f2",
+      "header": {
+        "type": "regular",
+        "mode": 420,
+        "uid": 0,
+        "gid": 0,
+        "uname": "",
+        "gname": "",
+        "mtime": 0
+      }
+    },
+    {
+      "member": "producer/run_candidate_gate.py",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/publication/corrected-source-before-calibration-repair-78ab4bd2bb894813b679087508a21273/run_candidate_gate.py",
+      "bytes": 23227,
+      "sha256": "7ba3da1f61a035dc906968bc02b2fab910f35c62044c46302c73c7698dabef40",
+      "header": {
+        "type": "regular",
+        "mode": 420,
+        "uid": 0,
+        "gid": 0,
+        "uname": "",
+        "gname": "",
+        "mtime": 0
+      }
+    },
+    {
+      "member": "producer/run_generator_guarded.py",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/publication/corrected-source-before-calibration-repair-78ab4bd2bb894813b679087508a21273/run_generator_guarded.py",
+      "bytes": 8310,
+      "sha256": "9dd44be9ab2833e68aac0643ad173531a893db86acef20d863f579e290022604",
+      "header": {
+        "type": "regular",
+        "mode": 420,
+        "uid": 0,
+        "gid": 0,
+        "uname": "",
+        "gname": "",
+        "mtime": 0
+      }
+    },
+    {
+      "member": "producer/solc_select_import_adapter.py",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/publication/corrected-source-before-calibration-repair-78ab4bd2bb894813b679087508a21273/solc_select_import_adapter.py",
+      "bytes": 5380,
+      "sha256": "4effc9accc1d0acef507d1d6bbb8aa6a6f89c1173f161560e1cb9a2f00e3fec2",
+      "header": {
+        "type": "regular",
+        "mode": 420,
+        "uid": 0,
+        "gid": 0,
+        "uname": "",
+        "gname": "",
+        "mtime": 0
+      }
+    },
+    {
+      "member": "producer/test_coverage_profile_controls.py",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/publication/corrected-source-before-calibration-repair-78ab4bd2bb894813b679087508a21273/test_coverage_profile_controls.py",
+      "bytes": 4241,
+      "sha256": "d42e31834509eea4ceebc38bcb62e8af8f9696b265f96c5389b63c427f3ff331",
+      "header": {
+        "type": "regular",
+        "mode": 420,
+        "uid": 0,
+        "gid": 0,
+        "uname": "",
+        "gname": "",
+        "mtime": 0
+      }
+    },
+    {
+      "member": "producer/test_crypto_cache_initialization.py",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/publication/corrected-source-before-calibration-repair-78ab4bd2bb894813b679087508a21273/test_crypto_cache_initialization.py",
+      "bytes": 3662,
+      "sha256": "162123d067186396e38124f60d9343fceaeab68f7ed8e19b5abf3efa34e1e9cf",
+      "header": {
+        "type": "regular",
+        "mode": 420,
+        "uid": 0,
+        "gid": 0,
+        "uname": "",
+        "gname": "",
+        "mtime": 0
+      }
+    },
+    {
+      "member": "producer/test_derived_lor_mapping.py",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/publication/corrected-source-before-calibration-repair-78ab4bd2bb894813b679087508a21273/test_derived_lor_mapping.py",
+      "bytes": 4073,
+      "sha256": "c7559cc6d2d47bf7f225210e3c86c4bdc0e93f64f0385609ebeb17ee5b60c101",
+      "header": {
+        "type": "regular",
+        "mode": 420,
+        "uid": 0,
+        "gid": 0,
+        "uname": "",
+        "gname": "",
+        "mtime": 0
+      }
+    },
+    {
+      "member": "producer/test_derived_ror_mapping.py",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/publication/corrected-source-before-calibration-repair-78ab4bd2bb894813b679087508a21273/test_derived_ror_mapping.py",
+      "bytes": 6082,
+      "sha256": "7d4f898ead802d181c0298823324bbfc773bdd23729a29717680eb6929d322f1",
+      "header": {
+        "type": "regular",
+        "mode": 420,
+        "uid": 0,
+        "gid": 0,
+        "uname": "",
+        "gname": "",
+        "mtime": 0
+      }
+    },
+    {
+      "member": "producer/test_generator_controls.py",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/publication/corrected-source-before-calibration-repair-78ab4bd2bb894813b679087508a21273/test_generator_controls.py",
+      "bytes": 1463,
+      "sha256": "3289d20288c1ad93228a05e880a0690864c1e4ee5d9c2e84cf564917f280522e",
+      "header": {
+        "type": "regular",
+        "mode": 420,
+        "uid": 0,
+        "gid": 0,
+        "uname": "",
+        "gname": "",
+        "mtime": 0
+      }
+    },
+    {
+      "member": "producer/test_generator_integrity.py",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/publication/corrected-source-before-calibration-repair-78ab4bd2bb894813b679087508a21273/test_generator_integrity.py",
+      "bytes": 7871,
+      "sha256": "b8095df9f2ea24ee83db39707befb6eb1ae4f6c8b5f9acc8a06e1ff13dc53172",
+      "header": {
+        "type": "regular",
+        "mode": 420,
+        "uid": 0,
+        "gid": 0,
+        "uname": "",
+        "gname": "",
+        "mtime": 0
+      }
+    },
+    {
+      "member": "producer/test_pure_controls.py",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/publication/corrected-source-before-calibration-repair-78ab4bd2bb894813b679087508a21273/test_pure_controls.py",
+      "bytes": 3206,
+      "sha256": "f10ec53176a6e3fba60932f1450eee947e952c9e330b786c6572b31ecc916a44",
+      "header": {
+        "type": "regular",
+        "mode": 420,
+        "uid": 0,
+        "gid": 0,
+        "uname": "",
+        "gname": "",
+        "mtime": 0
+      }
+    },
+    {
+      "member": "producer/test_rejected_patch_diagnostics.py",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/publication/corrected-source-before-calibration-repair-78ab4bd2bb894813b679087508a21273/test_rejected_patch_diagnostics.py",
+      "bytes": 4615,
+      "sha256": "80b0ae20cdd2d2e5e539fdad51bd757a564efcd9a5d78da34da4530b02e4c51e",
+      "header": {
+        "type": "regular",
+        "mode": 420,
+        "uid": 0,
+        "gid": 0,
+        "uname": "",
+        "gname": "",
+        "mtime": 0
+      }
+    },
+    {
+      "member": "producer/test_solc_select_adapter.py",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/publication/corrected-source-before-calibration-repair-78ab4bd2bb894813b679087508a21273/test_solc_select_adapter.py",
+      "bytes": 3133,
+      "sha256": "53d80dfb67207f66f3d54e32e1ea300a3f0f435ac091bad6a72f7109f3052070",
+      "header": {
+        "type": "regular",
+        "mode": 420,
+        "uid": 0,
+        "gid": 0,
+        "uname": "",
+        "gname": "",
+        "mtime": 0
+      }
+    },
+    {
+      "member": "producer/test_tripwire_diagnostics.py",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/publication/corrected-source-before-calibration-repair-78ab4bd2bb894813b679087508a21273/test_tripwire_diagnostics.py",
+      "bytes": 3580,
+      "sha256": "cc855353f04ce3e726d09ac2dc19f562f646b111982b441d50f2a17fca3e3f25",
+      "header": {
+        "type": "regular",
+        "mode": 420,
+        "uid": 0,
+        "gid": 0,
+        "uname": "",
+        "gname": "",
+        "mtime": 0
+      }
+    }
+  ]
+}

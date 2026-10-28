@@ -1,0 +1,75 @@
+{
+  "reason": "Archive-backed cleanup of obsolete candidate62 and original66 selected compiler outputs; generation47 and CURRENT candidate66 baselines remain live; all source inputs/logs/receipts and paired IR production outputs retained",
+  "removed": [
+    {
+      "member": "runs/native-candidate-3240e384c9d74669947f57cb2a3cca8d/project/out/CuratorCarryLedger.sol/CuratorCarryLedger.json",
+      "origin": "/private/tmp/carry-expanded-validation-prep-20261028-c5c1c2ab520f40218f1e49eb80a07c11/runs/native-candidate-3240e384c9d74669947f57cb2a3cca8d/project/out/CuratorCarryLedger.sol/CuratorCarryLedger.json",
+      "bytes": 1168124,
+      "sha256": "353fc910fa417cdff2c5b79f08ed878517479bccbfd57a4a7899e694d4c46fd8",
+      "header": {
+        "type": "regular",
+        "mode": 420,
+        "uid": 0,
+        "gid": 0,
+        "uname": "",
+        "gname": "",
+        "mtime": 0
+      },
+      "published_commit": "49b298e5",
+      "archive_sha256": "9d13131a21b30a5861b7fb4ebfa33ba3479264745f31650d56f2f02ad754550a"
+    },
+    {
+      "member": "runs/native-candidate-3240e384c9d74669947f57cb2a3cca8d/project/out/build-info/ec127e7ba07293e8.json",
+      "origin": "/private/tmp/carry-expanded-validation-prep-20261028-c5c1c2ab520f40218f1e49eb80a07c11/runs/native-candidate-3240e384c9d74669947f57cb2a3cca8d/project/out/build-info/ec127e7ba07293e8.json",
+      "bytes": 25729864,
+      "sha256": "548c00fd838721921324860a4e755df508e69d7539471cd87d7314ef690bf8cc",
+      "header": {
+        "type": "regular",
+        "mode": 420,
+        "uid": 0,
+        "gid": 0,
+        "uname": "",
+        "gname": "",
+        "mtime": 0
+      },
+      "published_commit": "49b298e5",
+      "archive_sha256": "9d13131a21b30a5861b7fb4ebfa33ba3479264745f31650d56f2f02ad754550a"
+    },
+    {
+      "member": "runs/native-original-91ef617cfd5941d2a66016c1b0cdf48f/project/out/CuratorCarryLedger.sol/CuratorCarryLedger.json",
+      "origin": "/private/tmp/carry-boundary-validation-prep-20261028-8489c14a48d544ffb22779f65b1b4e3d/runs/native-original-91ef617cfd5941d2a66016c1b0cdf48f/project/out/CuratorCarryLedger.sol/CuratorCarryLedger.json",
+      "bytes": 1163133,
+      "sha256": "d94e7479d63227dea8514f74eb02db11e1f9351cb8ad889236674257eca30fe4",
+      "header": {
+        "type": "regular",
+        "mode": 420,
+        "uid": 0,
+        "gid": 0,
+        "uname": "",
+        "gname": "",
+        "mtime": 0
+      },
+      "published_commit": "e040dc3d",
+      "archive_sha256": "d0385ce2a61d427e5b575359c94a8beeffd93882a47c4954d44e402cffcca95d"
+    },
+    {
+      "member": "runs/native-original-91ef617cfd5941d2a66016c1b0cdf48f/project/out/build-info/230675b7f665389e.json",
+      "origin": "/private/tmp/carry-boundary-validation-prep-20261028-8489c14a48d544ffb22779f65b1b4e3d/runs/native-original-91ef617cfd5941d2a66016c1b0cdf48f/project/out/build-info/230675b7f665389e.json",
+      "bytes": 26152429,
+      "sha256": "45194c47c97afad7e42915a1fcde9a064293fa67830c105ff1207d665aa28ec2",
+      "header": {
+        "type": "regular",
+        "mode": 420,
+        "uid": 0,
+        "gid": 0,
+        "uname": "",
+        "gname": "",
+        "mtime": 0
+      },
+      "published_commit": "e040dc3d",
+      "archive_sha256": "d0385ce2a61d427e5b575359c94a8beeffd93882a47c4954d44e402cffcca95d"
+    }
+  ],
+  "free_before": 2081447936,
+  "free_after": 2135728128
+}

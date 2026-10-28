@@ -1,0 +1,33 @@
+{
+  "status": "APPROVED_FOR_PUBLICATION",
+  "scope": "Exact corrected inventory provenance and historical failed calibration only; no campaign score, gate closure or adoption. Root read actual README/verifier/control diff and independently ran all checks below. Fresh nonauthor review found no blocker.",
+  "strict_verifier_sha256": "c88f7754c0077e338c2819e70d6e61cb1fae782da28d5e55dea33734da9f0ddf",
+  "archive_sha256": "83c64cec863accde60c1738ed660b647531e1dc0e4efc8b68a5dca281997faee",
+  "manifest_sha256": "d5cc32e024326522bd8f41d641af55d58e43827c9ef85fe57e14da4e1c692977",
+  "checks": {
+    "strict_archive_and_origins": {
+      "status": "PASS",
+      "member_count": 208,
+      "payload_bytes": 35485908,
+      "archive_sha256": "83c64cec863accde60c1738ed660b647531e1dc0e4efc8b68a5dca281997faee",
+      "origins_checked": true,
+      "scope": "archive integrity only; no semantic gate or portable runtime claim"
+    },
+    "portable_project_and_dependencies": {
+      "status": "PASS",
+      "members": 208,
+      "records": 1083,
+      "counts": {
+        "AOR": 464,
+        "ROR": 590,
+        "LOR": 29
+      },
+      "dependencies_verified": 2,
+      "scope": "Portable byte/source/token bindings; parent AST review retained. Calibration/score not accepted."
+    },
+    "archive_rejection_controls": {
+      "exit_code": 0,
+      "raw_log_sha256": "3cd02e884955c8b49b809ce57755ae46aacba4d9ef1382b84e081568bb3f04a5"
+    }
+  }
+}
