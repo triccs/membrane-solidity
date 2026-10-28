@@ -1,0 +1,24 @@
+{
+  "beforeimage": "/private/tmp/carry-ast-lcov-mapping-20261028-6df5e537644c4596804c8a39c8ea3039/before-attribution-correction-579d5b787bfc422e9c7ab9b6436cb632",
+  "correction": "443/444 is attribution question only:444 not dominated by len==0 dispatch443",
+  "beforeimages": {
+    "PARENT_verify_mapping.py.log": "4825bb22c08f238274d6b6f542ae23c713c0197559b2165efddff028b933279a",
+    "test_mapping_controls.py.stderr": "7d7c549dc5b3a7d1efdd7cb202c319ec7c228465e9c08626ac7d65b4aa8d51c8",
+    "CANDIDATE_SOURCE.sol": "49d785b0ec4081db10e018ccf6824dd8907dc0881e2b65c9cc135adf57cc0c13",
+    "COVERAGE_RECEIPT.json": "3e7e012cc7c2370c784fa76fe887f213d652994d1320632049cd204742a42986",
+    "FROZEN_LEDGER_AST.json": "648f947a991a98cb82c837b4d2f7630e08f54e26bc398d0afcbdc32c27979177",
+    "test_mapping_controls.py.stdout": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "PARENT_test_mapping_controls.py.log": "ed4d4f90e6d73b07acdcc7ad2bfc9a2ee47bc16f15881149c15d97c01febf125",
+    "README.md": "c3cd0b5f2671c471d078169198ac6313c214f4090ba3bf9424c443c956907783",
+    "RAW_LCOV.info": "ce48591e6a3fb1a1bb3ce982333923b316979c875a96d65e7ee5eb9a23681a44",
+    "test_mapping_controls.py": "9206dcecde65fc7780051b488b7f08a9d630eee9fba4b64d2280dd0449136fbe",
+    "FILES_SHA256.json": "bc8a3c1cb8ed708cc6cc61687f3827d563ea072fc9ab55e6273ab1adbd7198a7",
+    "verify_mapping.py.stderr": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "PARENT_CHECKS.json": "f44205b9199a403fb1ead4f44e89057947a0c0f92f77b81fbff734be712416ef",
+    "verify_mapping.py.stdout": "4825bb22c08f238274d6b6f542ae23c713c0197559b2165efddff028b933279a",
+    "AST_LCOV_MAPPING.json": "d00c0ca4fdd785690f208988799dca5ced45d1007fb8e99ceee138449841ad23",
+    "AUTHOR_CHECKS.json": "1319c26eeff2ffd137139d018179db65d8a19266e3f7296c3d92270220890787",
+    "TEST_ASSERTIONS_SOURCE.sol": "5f07079b12d6a5a9e9805bdc03d07fcea8630ad2bd7cf2aac52f42156c37b1d7",
+    "verify_mapping.py": "3c2bbcb82446b139dd2187facf9688bb2fa092fa9fae04a0fcc0a53a2ddffbce"
+  }
+}

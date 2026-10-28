@@ -1,0 +1,31 @@
+{
+  "status": "PASS structural reconstruction only",
+  "mapping_sha256": "328b9e6e147942109a26cc0dcdef7a07bd2a92d713d03b58d0a2d91708cd9f88",
+  "AST_classes": {
+    "IfStatement": 82,
+    "LogicalBinary": 29,
+    "ForStatement": 3,
+    "Return": 48,
+    "Conditional": 13,
+    "WhileStatement": 5
+  },
+  "function_counts": {
+    "implemented_functions": 53,
+    "modifiers": 2
+  },
+  "zeroDA": [
+    429,
+    443,
+    498,
+    614,
+    711,
+    824,
+    828,
+    839,
+    935,
+    962,
+    973
+  ],
+  "unhitBRDA": 10,
+  "gate": "OPEN"
+}

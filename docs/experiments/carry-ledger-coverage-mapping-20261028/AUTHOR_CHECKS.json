@@ -1,0 +1,27 @@
+{
+  "scope": "Current corrected repository mapping and eight controls; historical parent checks are under historical-before-443-attribution-correction only; current parent review pending",
+  "runs": [
+    {
+      "command": [
+        "/opt/homebrew/opt/python@3.14/bin/python3.14",
+        "-B",
+        "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/docs/experiments/carry-ledger-coverage-mapping-20261028/verify_mapping.py"
+      ],
+      "cwd": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/docs/experiments/carry-ledger-coverage-mapping-20261028",
+      "exit_code": 0,
+      "stdout_sha256": "99ff013413d2a021f710f535bec63fa2206e97d3c7a13add5f25a99049422c62",
+      "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "command": [
+        "/opt/homebrew/opt/python@3.14/bin/python3.14",
+        "-B",
+        "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/docs/experiments/carry-ledger-coverage-mapping-20261028/test_mapping_controls.py"
+      ],
+      "cwd": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/docs/experiments/carry-ledger-coverage-mapping-20261028",
+      "exit_code": 0,
+      "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stderr_sha256": "8507cbf9a30c83b83758ff4d6318d5d68c82d5585afabf28ff4ec237a59fea65"
+    }
+  ]
+}

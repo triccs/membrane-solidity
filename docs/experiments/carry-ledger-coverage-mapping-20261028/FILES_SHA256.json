@@ -1,0 +1,153 @@
+{
+  "scope": "All regular packet files recursively, excluding this manifest. Historical pre-correction evidence is explicitly separate.",
+  "files": {
+    "AST_LCOV_MAPPING.json": {
+      "bytes": 300499,
+      "sha256": "328b9e6e147942109a26cc0dcdef7a07bd2a92d713d03b58d0a2d91708cd9f88"
+    },
+    "AUTHOR_CHECKS.json": {
+      "bytes": 1473,
+      "sha256": "658cb04e57019a968a9a98aa02fc01983f78350db42d83b60819b3cc4beaf04b"
+    },
+    "CANDIDATE_SOURCE.sol": {
+      "bytes": 43330,
+      "sha256": "49d785b0ec4081db10e018ccf6824dd8907dc0881e2b65c9cc135adf57cc0c13"
+    },
+    "CORRECTION_PROVENANCE.json": {
+      "bytes": 2051,
+      "sha256": "69c31051c997d1e1c29e5dd807cf8a15f214b0e18bf57fd0b95e2c7da369c65c"
+    },
+    "COVERAGE_RECEIPT.json": {
+      "bytes": 1280533,
+      "sha256": "3e7e012cc7c2370c784fa76fe887f213d652994d1320632049cd204742a42986"
+    },
+    "FROZEN_LEDGER_AST.json": {
+      "bytes": 942636,
+      "sha256": "648f947a991a98cb82c837b4d2f7630e08f54e26bc398d0afcbdc32c27979177"
+    },
+    "PARENT_REVIEW.json": {
+      "bytes": 1280,
+      "sha256": "f82acfb1a03b34fe98b7adffe50bf98f6a01853ccdb252b5d504da3273cf1e40"
+    },
+    "PARENT_test_mapping_controls.py.log": {
+      "bytes": 106,
+      "sha256": "48148c423c332b1e5aa0a506c83efec522594213cd5d6eaf7022f52b65b3c59f"
+    },
+    "PARENT_verify_mapping.py.log": {
+      "bytes": 536,
+      "sha256": "99ff013413d2a021f710f535bec63fa2206e97d3c7a13add5f25a99049422c62"
+    },
+    "RAW_LCOV.info": {
+      "bytes": 12230,
+      "sha256": "ce48591e6a3fb1a1bb3ce982333923b316979c875a96d65e7ee5eb9a23681a44"
+    },
+    "README.md": {
+      "bytes": 5378,
+      "sha256": "d72cb7cbc77ec2674724a7ac64aa0d8a005b23ea61eabb7b46c1ef0429bd63a7"
+    },
+    "SOURCE_BINDINGS.json": {
+      "bytes": 7062,
+      "sha256": "e1dc46b1b521e5e4180fa8e71f867e941e7d9f5863336e4410a95b60645a1799"
+    },
+    "TEST_ASSERTIONS_SOURCE.sol": {
+      "bytes": 46662,
+      "sha256": "5f07079b12d6a5a9e9805bdc03d07fcea8630ad2bd7cf2aac52f42156c37b1d7"
+    },
+    "historical-before-443-attribution-correction/AST_LCOV_MAPPING.json": {
+      "bytes": 300381,
+      "sha256": "d00c0ca4fdd785690f208988799dca5ced45d1007fb8e99ceee138449841ad23"
+    },
+    "historical-before-443-attribution-correction/AUTHOR_CHECKS.json": {
+      "bytes": 933,
+      "sha256": "1319c26eeff2ffd137139d018179db65d8a19266e3f7296c3d92270220890787"
+    },
+    "historical-before-443-attribution-correction/CANDIDATE_SOURCE.sol": {
+      "bytes": 43330,
+      "sha256": "49d785b0ec4081db10e018ccf6824dd8907dc0881e2b65c9cc135adf57cc0c13"
+    },
+    "historical-before-443-attribution-correction/COVERAGE_RECEIPT.json": {
+      "bytes": 1280533,
+      "sha256": "3e7e012cc7c2370c784fa76fe887f213d652994d1320632049cd204742a42986"
+    },
+    "historical-before-443-attribution-correction/FILES_SHA256.json": {
+      "bytes": 1888,
+      "sha256": "bc8a3c1cb8ed708cc6cc61687f3827d563ea072fc9ab55e6273ab1adbd7198a7"
+    },
+    "historical-before-443-attribution-correction/FROZEN_LEDGER_AST.json": {
+      "bytes": 942636,
+      "sha256": "648f947a991a98cb82c837b4d2f7630e08f54e26bc398d0afcbdc32c27979177"
+    },
+    "historical-before-443-attribution-correction/PARENT_CHECKS.json": {
+      "bytes": 731,
+      "sha256": "f44205b9199a403fb1ead4f44e89057947a0c0f92f77b81fbff734be712416ef"
+    },
+    "historical-before-443-attribution-correction/PARENT_test_mapping_controls.py.log": {
+      "bytes": 105,
+      "sha256": "ed4d4f90e6d73b07acdcc7ad2bfc9a2ee47bc16f15881149c15d97c01febf125"
+    },
+    "historical-before-443-attribution-correction/PARENT_verify_mapping.py.log": {
+      "bytes": 536,
+      "sha256": "4825bb22c08f238274d6b6f542ae23c713c0197559b2165efddff028b933279a"
+    },
+    "historical-before-443-attribution-correction/RAW_LCOV.info": {
+      "bytes": 12230,
+      "sha256": "ce48591e6a3fb1a1bb3ce982333923b316979c875a96d65e7ee5eb9a23681a44"
+    },
+    "historical-before-443-attribution-correction/README.md": {
+      "bytes": 3555,
+      "sha256": "c3cd0b5f2671c471d078169198ac6313c214f4090ba3bf9424c443c956907783"
+    },
+    "historical-before-443-attribution-correction/TEST_ASSERTIONS_SOURCE.sol": {
+      "bytes": 46662,
+      "sha256": "5f07079b12d6a5a9e9805bdc03d07fcea8630ad2bd7cf2aac52f42156c37b1d7"
+    },
+    "historical-before-443-attribution-correction/test_mapping_controls.py": {
+      "bytes": 1314,
+      "sha256": "9206dcecde65fc7780051b488b7f08a9d630eee9fba4b64d2280dd0449136fbe"
+    },
+    "historical-before-443-attribution-correction/test_mapping_controls.py.stderr": {
+      "bytes": 105,
+      "sha256": "7d7c549dc5b3a7d1efdd7cb202c319ec7c228465e9c08626ac7d65b4aa8d51c8"
+    },
+    "historical-before-443-attribution-correction/test_mapping_controls.py.stdout": {
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "historical-before-443-attribution-correction/verify_mapping.py": {
+      "bytes": 11664,
+      "sha256": "3c2bbcb82446b139dd2187facf9688bb2fa092fa9fae04a0fcc0a53a2ddffbce"
+    },
+    "historical-before-443-attribution-correction/verify_mapping.py.stderr": {
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "historical-before-443-attribution-correction/verify_mapping.py.stdout": {
+      "bytes": 536,
+      "sha256": "4825bb22c08f238274d6b6f542ae23c713c0197559b2165efddff028b933279a"
+    },
+    "test_mapping_controls.py": {
+      "bytes": 1753,
+      "sha256": "92a3dd064e4630c29b7f0335ee60bb22a185bdd74e2127c10393b411fd3970b1"
+    },
+    "test_mapping_controls.py.stderr": {
+      "bytes": 106,
+      "sha256": "8507cbf9a30c83b83758ff4d6318d5d68c82d5585afabf28ff4ec237a59fea65"
+    },
+    "test_mapping_controls.py.stdout": {
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "verify_mapping.py": {
+      "bytes": 11886,
+      "sha256": "78704f082ea57aa58aa8e0162aba9b0cd604c8348fa42873a43b8fbf3a7b5141"
+    },
+    "verify_mapping.py.stderr": {
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "verify_mapping.py.stdout": {
+      "bytes": 536,
+      "sha256": "99ff013413d2a021f710f535bec63fa2206e97d3c7a13add5f25a99049422c62"
+    }
+  }
+}

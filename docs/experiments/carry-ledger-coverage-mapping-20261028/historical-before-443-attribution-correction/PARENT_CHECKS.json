@@ -1,0 +1,20 @@
+{
+  "status": "PASS_STRUCTURAL_ONLY",
+  "source_sha256": {
+    "verify_mapping.py": "3c2bbcb82446b139dd2187facf9688bb2fa092fa9fae04a0fcc0a53a2ddffbce",
+    "test_mapping_controls.py": "9206dcecde65fc7780051b488b7f08a9d630eee9fba4b64d2280dd0449136fbe"
+  },
+  "checks": [
+    {
+      "file": "verify_mapping.py",
+      "exit_code": 0,
+      "log_sha256": "4825bb22c08f238274d6b6f542ae23c713c0197559b2165efddff028b933279a"
+    },
+    {
+      "file": "test_mapping_controls.py",
+      "exit_code": 0,
+      "log_sha256": "ed4d4f90e6d73b07acdcc7ad2bfc9a2ee47bc16f15881149c15d97c01febf125"
+    }
+  ],
+  "scope": "Exact ordinaryAST/source/instrumentedLCOV reconstruction and seven controls; no coverage gate or branch-arm attribution."
+}

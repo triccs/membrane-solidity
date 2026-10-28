@@ -1,0 +1,22 @@
+{
+  "status": "APPROVED_STRUCTURAL_RECONCILIATION_ONLY",
+  "source_sha256": {
+    "verify_mapping.py": "78704f082ea57aa58aa8e0162aba9b0cd604c8348fa42873a43b8fbf3a7b5141",
+    "test_mapping_controls.py": "92a3dd064e4630c29b7f0335ee60bb22a185bdd74e2127c10393b411fd3970b1"
+  },
+  "checks": [
+    {
+      "file": "verify_mapping.py",
+      "exit_code": 0,
+      "log_sha256": "99ff013413d2a021f710f535bec63fa2206e97d3c7a13add5f25a99049422c62"
+    },
+    {
+      "file": "test_mapping_controls.py",
+      "exit_code": 0,
+      "log_sha256": "48148c423c332b1e5aa0a506c83efec522594213cd5d6eaf7022f52b65b3c59f"
+    }
+  ],
+  "scope": "Root read actual verifier/control diffs and frozen source/test evidence, then reconstructed exact mapping from authenticated sibling archive and ran8controls. Fresh nonauthor review is separately required before publication. No branch-arm truth, function invocation count, denominator, waiver, reachability proof, producer cause or gate closure. Historical443/444 inference is corrected and preserved only in explicit history.",
+  "mapping_sha256": "328b9e6e147942109a26cc0dcdef7a07bd2a92d713d03b58d0a2d91708cd9f88",
+  "fresh_review": "Separate nonauthor read-only review found no blocker; line/function/branch and parser limitations remain explicit."
+}

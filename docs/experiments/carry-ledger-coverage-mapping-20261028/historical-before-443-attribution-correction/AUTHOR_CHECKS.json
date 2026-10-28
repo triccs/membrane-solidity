@@ -1,0 +1,25 @@
+{
+  "scope": "Python-only structural checks; parent review pending",
+  "runs": [
+    {
+      "command": [
+        "/opt/homebrew/opt/python@3.14/bin/python3.14",
+        "-B",
+        "/private/tmp/carry-ast-lcov-mapping-20261028-6df5e537644c4596804c8a39c8ea3039/verify_mapping.py"
+      ],
+      "exit_code": 0,
+      "stdout_sha256": "4825bb22c08f238274d6b6f542ae23c713c0197559b2165efddff028b933279a",
+      "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "command": [
+        "/opt/homebrew/opt/python@3.14/bin/python3.14",
+        "-B",
+        "/private/tmp/carry-ast-lcov-mapping-20261028-6df5e537644c4596804c8a39c8ea3039/test_mapping_controls.py"
+      ],
+      "exit_code": 0,
+      "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stderr_sha256": "7d7c549dc5b3a7d1efdd7cb202c319ec7c228465e9c08626ac7d65b4aa8d51c8"
+    }
+  ]
+}
