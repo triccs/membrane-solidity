@@ -1,0 +1,15 @@
+{
+  "date_utc": "2026-10-28T21:18:11.100830+00:00",
+  "status": "PASS",
+  "archive_sha256": "4ac68a04e582b9c47b582ea593026216e2598778b838809fe0ba41a9204454ed",
+  "archive_regular_members_verified": 853,
+  "payload_bytes": 19698743,
+  "every_member_matched_current_origin": true,
+  "complete_content_addressed_objects_verified": 745,
+  "variants": {
+    "original": 1242,
+    "candidate": 1242
+  },
+  "library_entries_per_variant": 1231,
+  "scope": "Archive/origin/header and complete input-object preservation verification. Parent actual native execution review is separate retained member restoration/PARENT_FRESH_NATIVE_REVIEW.json. No whole-formal, fullmutation or adoption claim."
+}
