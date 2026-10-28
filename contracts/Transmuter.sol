@@ -1965,10 +1965,12 @@ contract Transmuter is
     // transmute — the 1:1 CDT↔paired swap (Rust:937-1094, audit P-1)
     // =================================================================
 
-    /// @notice Swap CDT for paired-asset (or vice versa) at 1:1. Applies
-    ///         `config.usage_fee` to non-allowlisted callers. Allowlisted
-    ///         callers (governance-set + CDP) pay no fee. CDT→paired_asset
-    ///         direction is restricted to the contract itself or the CDP.
+    /// @notice Swap CDT for paired-asset (or vice versa) at 1:1. Buying CDT
+    ///         (paired→CDT) is fee-free (Q26-FEE-ASYM); `config.usage_fee`
+    ///         applies only to a non-exempt CDT→paired swap, and that
+    ///         direction is currently restricted to the contract itself or
+    ///         the CDP (both exempt). Rust divergence registered in
+    ///         KNOWN-BY-DESIGN (Transmuter section).
     /// @dev    Rust source: `contract.rs:937-1094` `execute_transmute`.
     ///         Volume window + transmute history append per Rust:1026-1043.
     ///         Fee distribution branch on `send_swap_fee`:
