@@ -27,6 +27,7 @@ interface ITransmuterVaultView {
     function seniorRefillEscrow() external view returns (uint256);
     function cumulativePairedDeposited() external view returns (uint256);
     function cumulativePairedSwappedIn() external view returns (uint256);
+    function currentUtilizationFeeWad() external view returns (uint256);
 }
 
 /// @dev Minimal in-repo CDP surface for RepayCdp intents.
@@ -518,17 +519,20 @@ abstract contract DeploymentVaultBase is
         }
         // USDC vault: conversion capped by the Transmuter's LIVE bounds —
         // mirror transmute STEP 2b (LP floor) + STEP 4 (escrow-only,
-        // post-P-19), then haircut by the max usage fee (conservative:
-        // never over-promise the LE).
+        // post-P-19), then haircut by the LIVE buy fee (owner 2026-10-28:
+        // follow the swap fee; zero since Q26-FEE-ASYM). A failed quote falls
+        // back to MAX_USAGE_FEE, so the view never over-promises the LE.
         uint256 lpDeposited = transmuter.cumulativePairedDeposited();
         uint256 lpSwapped = transmuter.cumulativePairedSwappedIn();
         uint256 lpFloorRoom = lpDeposited > lpSwapped ? lpDeposited - lpSwapped : 0;
         uint256 convertibleUsdc =
             depositTokenLiquid < lpFloorRoom ? depositTokenLiquid : lpFloorRoom;
+        uint256 buyFee = MembraneConstants.MAX_USAGE_FEE;
+        try transmuter.currentUtilizationFeeWad() returns (uint256 f) {
+            if (f < buyFee) buyFee = f;
+        } catch {}
         uint256 netCdt = convertibleUsdc
-            - convertibleUsdc.mulDiv(
-                MembraneConstants.MAX_USAGE_FEE, MembraneConstants.DECIMAL_FRACTIONAL
-            );
+            - convertibleUsdc.mulDiv(buyFee, MembraneConstants.DECIMAL_FRACTIONAL);
         uint256 trCdtBal = cdt.balanceOf(address(transmuter));
         uint256 escrow = transmuter.seniorRefillEscrow();
         uint256 trInstant = trCdtBal > escrow ? trCdtBal - escrow : 0;
