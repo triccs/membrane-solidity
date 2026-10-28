@@ -107,7 +107,7 @@ contract Venue is ERC20 {
 }
 
 /// @dev Transmuter draw/transmute seam (external to the curator layer). CDT↔USDC
-///      1:1. `transmute(false,...)` = USDC→CDT (the settleProtocolPayment
+///      1:1. `convertForCarry` = USDC→CDT (the settleProtocolPayment
 ///      direction on a non-CDT vault). Not exercised on the USDC-serve
 ///      redemption path — only when we record a protocol payment.
 contract DrawSeam is ITransmuterDrawTracker {
@@ -131,20 +131,11 @@ contract DrawSeam is ITransmuterDrawTracker {
         cdt.mint(msg.sender, cdtOut);
     }
 
-    function transmute(bool cdtIn, uint256 amount, address recipient)
-        external
-        returns (uint256 received, uint256 fee)
-    {
-        address rcpt = recipient == address(0) ? msg.sender : recipient;
-        fee = 0;
+    /// @dev T25 carry seam (fee-free, CDT to the caller).
+    function convertForCarry(uint256 amount) external returns (uint256 received) {
+        usdc.transferFrom(msg.sender, address(this), amount);
         received = amount;
-        if (cdtIn) {
-            cdt.transferFrom(msg.sender, address(this), amount);
-            usdc.mint(rcpt, received);
-        } else {
-            usdc.transferFrom(msg.sender, address(this), amount);
-            cdt.mint(rcpt, received);
-        }
+        cdt.mint(msg.sender, received);
     }
 
     function drawnOf(address) external pure override returns (uint256) {

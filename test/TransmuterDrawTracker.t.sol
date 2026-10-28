@@ -4,6 +4,7 @@ pragma solidity ^0.8.24;
 import {Test} from "forge-std/Test.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {Transmuter} from "../contracts/Transmuter.sol";
+import {PairedPegOracle} from "./PairedPegOracle.sol";
 import {MembraneToken} from "../contracts/lib/Tokenfactory.sol";
 import {MembraneConstants} from "../contracts/lib/Constants.sol";
 import {MembraneAccessControl} from "../contracts/lib/AccessControl.sol";
@@ -74,6 +75,7 @@ contract TransmuterDrawTrackerTest is Test {
         Transmuter.TConfig memory cfg = _defaultConfig();
         t = new Transmuter(OWNER, GOV, cfg, IERC20(address(cdt)), IERC20(address(paired)));
         vm.startPrank(OWNER);
+        t.setPairedPriceOracle(address(new PairedPegOracle())); // T25: pegged ⇒ public path open
         cdt.grantRole(cdt.MINTER_ROLE(), OWNER);
         cdt.grantRole(cdt.BURNER_ROLE(), address(t));
         paired.grantRole(paired.MINTER_ROLE(), OWNER);

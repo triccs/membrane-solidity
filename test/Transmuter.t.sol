@@ -6,6 +6,7 @@ import {Vm} from "forge-std/Vm.sol";
 import {StdStorage, stdStorage} from "forge-std/StdStorage.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {Transmuter} from "../contracts/Transmuter.sol";
+import {PairedPegOracle} from "./PairedPegOracle.sol";
 import {SacrificeLedger} from "../contracts/SacrificeLedger.sol";
 import {MembraneToken} from "../contracts/lib/Tokenfactory.sol";
 import {MembraneConstants} from "../contracts/lib/Constants.sol";
@@ -138,6 +139,10 @@ contract TransmuterTest is Test {
 
         Transmuter.TConfig memory cfg = _defaultConfig();
         tr = new Transmuter(OWNER, GOV, cfg, IERC20(address(cdt)), IERC20(address(paired)));
+        // T25: a pegged price keeps public USDC→CDT open (unwired = closed).
+        PairedPegOracle pegOracle = new PairedPegOracle();
+        vm.prank(OWNER);
+        tr.setPairedPriceOracle(address(pegOracle));
 
         // Grant mint to OWNER so we can fund users.
         bytes32 minter = cdt.MINTER_ROLE();

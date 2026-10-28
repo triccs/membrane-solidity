@@ -834,6 +834,12 @@ Returns `acquisitionDepositTotalValue`. Consumed by Acquisition's
   / `awardAffiliateFee` (§3.3bis) — never funds, never blocks the exit.
 - **Events:** `ExitedVault(sender, effectiveUser, recipient, stake)` per entry.
 - **Postcondition:** `_assertRateNonDecreasing` per tranche.
+- **T25/T26 (2026-10-28):** under `WithdrawAs.CDT`, if `cdtOut` exceeds the
+  proportional share `propCdt = stake × cdtFree / available` and the T25
+  breaker is closed (§9.6), `cdtOut := propCdt` — the exit settles PROPORTIONAL
+  instead of reverting, so wrapper vaults (TrancheVault, LqBidderVault) can
+  always exit. Closes the R32 channel (enter USDC, exit LP CDT at par) during a
+  depeg. The T26 fee and LP floor on the over-proportional part are NOT built.
 - **Failure modes:** `WindowMalformed`, `NotIntentOwner`, `AssetInOnboarding`,
   `IntentNotCovered`, `InsufficientShares`.
 
@@ -844,9 +850,18 @@ Returns `acquisitionDepositTotalValue`. Consumed by Acquisition's
 > reverting `InvalidSwapFunds` when `received == 0`. Fee, STEP 2b LP floor and
 > `deployedPairedAsset` stay in the offered / paired denomination.
 
+> **2026-10-28 (T25):** `paired → CDT` first passes the USDC depeg breaker
+> `_requirePairedPegged()` (§9.6): it reverts `PairedDepegBreaker(price)` unless
+> `pairedPriceOracle` is wired, `isPriceSafe(key)` is true and
+> `getPrice(key) ≥ PAIRED_DEPEG_FLOOR_WAD` (0.99e18), with
+> `key = bytes32(uint160(pairedAsset))`. It applies to EVERY caller of this
+> selector, allowlisted ones included. `cdtIn = true` is not gated. Carry
+> conversions use `convertForCarry` (§9.6) instead.
+
 - **Auth:** anyone for `paired → CDT`; `cdtIn = true` restricted to
   `this`/`cdp_contract`.
-- **Preconditions:** `amount > 0`, `pairedAsset != 0`.
+- **Preconditions:** `amount > 0`, `pairedAsset != 0`; for `paired → CDT`,
+  the T25 breaker is open (§9.6).
 - **Fee:** `usage_fee` applied unless `swapAllowlist[msg.sender] ∨
   msg.sender == cdp_contract ∨ msg.sender == this`. Non-allowlisted
   caller: `0 < usage_fee < 1e18` else revert; `fee = amount × usage_fee / 1e18`;
@@ -883,7 +898,8 @@ Returns `acquisitionDepositTotalValue`. Consumed by Acquisition's
 - **Events:** `Transmuted(sender, rcpt, cdtIn, amount, received, fee)`,
   optionally `SwapFeesRouted`.
 - **Failure modes:** `InvalidSwapFunds`, `CdtToPairedRestricted`,
-  `UsageFeeZero`, `UsageFeeBlocks`, `InsufficientPairedBalance`.
+  `UsageFeeZero`, `UsageFeeBlocks`, `InsufficientPairedBalance`,
+  `ExceedsUsdcLpFloor`, `PairedDepegBreaker` (T25).
 
 #### 2.1.10 `distributeSwapFees(bytes32[] assets, bool[] juniors)` (`:L1258`)
 
@@ -1919,7 +1935,11 @@ it.
 
 **Accepted residual (design property):** during a paired-asset depeg,
 tranche LPs bear the depeg on swapped-in flow — bounded by the LP
-floor, compensated by fees. Inherent peg-pool LP exposure.
+floor, compensated by fees. Inherent peg-pool LP exposure. Since T25
+(2026-10-28) the public `paired → CDT` side closes once the Oracle reads
+the paired asset below 0.99 or unsafe (§9.6), so the residual is the flow
+admitted above 0.99 plus carry conversions (`convertForCarry`), which the
+ruling keeps open.
 
 **History:** the Track 1.D interim bound (`escrow + totalTrancheStaked`)
 was the audit-driven conservative stopgap; it over-reserved (stake
@@ -2811,6 +2831,58 @@ diverges upward once the recall budget is being consumed. Cites HP-13 /
 | VO-43 | `curatorRegistry` write-once (zero → nonzero, never re-pointed) | `setCuratorRegistry` |
 | VO-44 | `_currentUtilizationFeeWad()` monotone in `u`, `∈ [usage_fee, MAX_USAGE_FEE]`, `== usage_fee` at `u=0` | `_currentUtilizationFeeWad` |
 | VO-45 | Vault retire does NOT increment `cumulativePairedSwappedIn` (accumulator exempt) | `retireForVault` via `_transmuteCore(publicPath=false)` |
+
+### 9.6 T25 USDC depeg breaker + carry seam (owner ruling 2026-10-10)
+
+PORT-ONLY (N4): Rust `execute_transmute` has no price check. N2 rows:
+`CAPITAL_LOSS_SURFACE.md` T25-A1, T25-A2. Tests:
+`test/TransmuterDepegBreaker.t.sol`.
+
+**State and constant**
+
+| Slot | Semantic |
+|---|---|
+| `uint256 public constant PAIRED_DEPEG_FLOOR_WAD = 99e16` | 1% under peg. Code constant, no setter. |
+| `address public pairedPriceOracle` | `IOracleView` (`getPrice`, `isPriceSafe`). SET-ONCE via `setPairedPriceOracle` (owner-gated; zero reverts `ZeroAddress`; re-point reverts `AlreadyWired`; emits `PairedPriceOracleSet`). Unwired ⇒ the breaker is CLOSED. Deploy-conformance pins it to the canonical Oracle. |
+
+**Breaker** `_pairedPegged() → (pegged, price)`, `key = bytes32(uint160(pairedAsset))`
+(the key `Oracle._normalizedRoutePrice` uses for a quote token):
+
+```
+pairedPriceOracle == 0                       ⇒ (false, 0)
+isPriceSafe(key) reverts ∨ == false          ⇒ (false, 0)
+getPrice(key) reverts                        ⇒ (false, 0)   // stale fallback, tripped CB, unknown asset
+otherwise p := getPrice(key).price           ⇒ (p ≥ 0.99e18, p)
+```
+
+Applied at two sites:
+
+1. `transmute(false, …)` — `_requirePairedPegged()` before `_transmuteCore`;
+   reverts `PairedDepegBreaker(price)` (`price = 0` for unwired/unsafe/unavailable).
+2. `exitVault` `WithdrawAs.CDT` — the over-proportional CDT leg is capped at the
+   proportional share while closed (§2.1.8). PROPORTIONAL and PAIRED exits are
+   never affected.
+
+**Carry seam** `convertForCarry(uint256 usdcIn) → cdtOut` — auth
+`_requireListedVault` (`NotWired` / `NotListedVault`). Runs
+`_transmuteCore(false, usdcIn, msg.sender, gated=false, feeExempt=true,
+publicPath=true)`: fee-free, CDT to the caller only, NOT breaker-gated, but
+the STEP-2b LP floor applies and `cumulativePairedSwappedIn` increments (no
+`drawnOf` budget: vault USDC also comes from deposits). Emits
+`CarryConverted(vault, usdcIn, cdtOut)`. Callers: `CuratorVault.repayUserDebt`
+(LE recall) and `CuratorVault.settleProtocolPayment` (protocol payment) — the
+two carry conversions that used the public selector before T25. The three
+`DeploymentVaultBase` conversions (`repayUserDebt`, `rebalanceBuffer`,
+`extFulfillIntent`) stay on the public selector: DVs are permissionless,
+creator-upgradeable proxies (no exemption for a curator-selected venue, ruling
+2026-09-11), and the DV recall is dead surface under CS-3.
+
+| ID | Statement | Site |
+|---|---|---|
+| VO-55 | [PORT-ONLY, T25] `transmute(false, …)` succeeds only if `pairedPriceOracle ≠ 0 ∧ isPriceSafe(key) ∧ getPrice(key) ≥ 0.99e18`; otherwise it reverts with no state change | `transmute` |
+| VO-56 | [PORT-ONLY, T25] `convertForCarry` is callable only by a listed vault, charges `fee == 0`, sends CDT only to `msg.sender`, is independent of the breaker, and still enforces `cumulativePairedSwappedIn ≤ cumulativePairedDeposited` | `convertForCarry` |
+| VO-57 | [PORT-ONLY, T25/T26] With the breaker closed, a `WithdrawAs.CDT` exit pays `cdtOut ≤ stake × cdtFree / available` and still delivers the full stake | `exitVault` |
+| VO-58 | [PORT-ONLY, T25] `pairedPriceOracle` write-once (zero → nonzero, never re-pointed) | `setPairedPriceOracle` |
 
 ---
 
