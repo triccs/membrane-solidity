@@ -84,8 +84,9 @@ contract UniswapV3SellWallRouter is MembraneAccessControl, ReentrancyGuard, ISel
     IOracleMin public oracle;
     /// @notice The only authorized caller (the CDP).
     address public cdp;
-    /// @notice DeploymentVaultFactory (§11.8.6): factory-registered vaults
-    ///         may also sell (reward-token compounding). Zero ⇒ disabled.
+    /// @notice DeploymentVaultFactory (§11.8.6). Kept for ABI/storage
+    ///         stability; it NO LONGER authorizes `sellToCdt` (2026-10-28) —
+    ///         vaults use the permissionless pull path `sellToCdtFrom`.
     address public vaultFactory;
     /// @notice CDT's oracle denom + ERC20 (the swap's terminal token).
     bytes32 public cdtDenom;
@@ -116,13 +117,12 @@ contract UniswapV3SellWallRouter is MembraneAccessControl, ReentrancyGuard, ISel
     ///      Vault sells reuse the same oracle-floor bound; the surface adds
     ///      no fee-bypass or price authority — worst case a vault dumps its
     ///      OWN reward tokens at the oracle-floored price.
+    /// @dev CDP ONLY. The factory-vault exception is removed (2026-10-28):
+    ///      `sellToCdt` swaps this contract's OWN balance, so any other caller
+    ///      could sweep fee-on-transfer remainders and stray donations. Vaults
+    ///      sell rewards through the pull-based `sellToCdtFrom` instead.
     modifier onlyCdp() {
-        if (msg.sender != cdp) {
-            address f = vaultFactory;
-            if (f == address(0) || !IVaultRegistryMin(f).isFactoryVault(msg.sender)) {
-                revert NotCdp();
-            }
-        }
+        if (msg.sender != cdp) revert NotCdp();
         _;
     }
 
@@ -290,8 +290,8 @@ contract UniswapV3SellWallRouter is MembraneAccessControl, ReentrancyGuard, ISel
         swapRouter = router;
     }
 
-    /// @notice Wire the DeploymentVaultFactory so factory vaults may sell
-    ///         reward tokens (§11.8.6). Zero disables the vault surface.
+    /// @notice Record the DeploymentVaultFactory (§11.8.6). Informational
+    ///         only since 2026-10-28: it no longer authorizes `sellToCdt`.
     function setVaultFactory(address factory_) external onlyOwner {
         emit VaultFactoryUpdated(vaultFactory, factory_);
         vaultFactory = factory_;

@@ -226,6 +226,21 @@ contract UniswapV3SellWallRouterTest is Test {
         adapter.sellToCdt(address(atom), 1e18, 0);
     }
 
+    /// @notice Class guard (2026-10-28): a factory-registered vault can NOT
+    ///         call the custodial `sellToCdt` (it would sweep this router's
+    ///         stray balance). Attacker direction: a vault wants to swap
+    ///         tokens it never sent and keep the CDT.
+    function test_OnlyCdp_factoryVaultCannotSweep() public {
+        AlwaysFactoryVault reg = new AlwaysFactoryVault();
+        vm.prank(OWNER);
+        adapter.setVaultFactory(address(reg));
+        atom.mint(address(adapter), 1e18); // stray balance on the router
+        vm.prank(address(0xF00D)); // "registered" vault
+        vm.expectRevert(UniswapV3SellWallRouter.NotCdp.selector);
+        adapter.sellToCdt(address(atom), 1e18, 0);
+        assertEq(atom.balanceOf(address(adapter)), 1e18, "stray balance untouched");
+    }
+
     function test_UnconfiguredToken_Reverts() public {
         TestERC20 other = new TestERC20("X", "X", 18);
         other.mint(address(adapter), 1e18);
@@ -412,5 +427,12 @@ contract UniswapV3SellWallRouterTest is Test {
         // expectedCdt = 100e6 * 1e30 / 1e18 = 100e18; floor = 10e18.
         assertEq(router.lastAmountOutMinimum(), 10e18, "decimals-correct floor (10 CDT)");
         assertEq(cdt.balanceOf(CDP), 100e18, "100 CDT delivered");
+    }
+}
+
+/// @dev Registry stub that reports every address as a factory vault.
+contract AlwaysFactoryVault {
+    function isFactoryVault(address) external pure returns (bool) {
+        return true;
     }
 }

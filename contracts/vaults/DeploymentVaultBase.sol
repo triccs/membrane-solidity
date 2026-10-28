@@ -1028,7 +1028,10 @@ abstract contract DeploymentVaultBase is
             }
             if (minOut == 0) continue;
             IERC20(tokens[i]).forceApprove(router, amounts[i]);
-            try ISellRouterLite(router).sellToCdtFrom(tokens[i], amounts[i], minOut) returns (uint256 cdtOut) {
+            uint256 cdtPre = cdt.balanceOf(address(this));
+            try ISellRouterLite(router).sellToCdtFrom(tokens[i], amounts[i], minOut) {
+                // Credit the measured balance delta, not the router's return value.
+                uint256 cdtOut = cdt.balanceOf(address(this)) - cdtPre;
                 if (_isCdtVault()) {
                     idleLedger += cdtOut;
                 } else {
