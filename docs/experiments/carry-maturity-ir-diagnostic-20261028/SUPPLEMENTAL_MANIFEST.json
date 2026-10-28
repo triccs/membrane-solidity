@@ -1,0 +1,40 @@
+{
+  "status": "Author and parent archive integrity verification PASS; four archive controls rerun by parent; no candidate adoption",
+  "archive_sha256": "19992fa483c27a8b1d69c9766f456ef8a0a0b324a51d38893c08e63a60999610",
+  "files": {
+    "verify_archive.py": {
+      "bytes": 6663,
+      "sha256": "e601b1e6303ca84d8528b46347ff0d63ef7b197cbf3d7d5b77a40fe83cacb19f"
+    },
+    "test_archive_controls.py": {
+      "bytes": 2271,
+      "sha256": "ba59c6a95c6696fb41f40b4491bdc324ff00461bd4251bfcffa91e175801a292"
+    },
+    "README.md": {
+      "bytes": 6545,
+      "sha256": "a3fa2d49882f3c1d5fabbe94c174f8915324919411b2caed5aa440e27ad3492f"
+    },
+    "author-controls.stdout": {
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "author-controls.stderr": {
+      "bytes": 102,
+      "sha256": "80144f3bf12d071a1497821467ab02765712cb11da3f547a5e2b5cf79f938e9a"
+    },
+    "author-verify.stdout": {
+      "bytes": 223,
+      "sha256": "eefa549a886f9e741a32087c4df4b98727dbad415ce037bba272c7ee82cb921b"
+    },
+    "author-verify.stderr": {
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "PARENT_ARCHIVE_REVIEW.json": {
+      "bytes": 1562,
+      "sha256": "894617d3bb26849ecc18beaa33be9923707c75ce73d2b34a32e8150e00e4cccc"
+    }
+  },
+  "evidence_scope": "Separate publication tools/readme/check logs, not members of immutable archive",
+  "scope": "External author and parent evidence supplements; unchanged archive; no semantic adoption or completed acceptance gate"
+}

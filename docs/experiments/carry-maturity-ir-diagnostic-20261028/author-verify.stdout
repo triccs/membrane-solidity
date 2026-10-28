@@ -1,0 +1,7 @@
+{
+  "members": 2041,
+  "payload_bytes": 302889312,
+  "project_checks": true,
+  "origins_checked": true,
+  "scope": "Payload and complete source/receipt pin consistency; not new compiler/EVM or independent IR cause proof"
+}

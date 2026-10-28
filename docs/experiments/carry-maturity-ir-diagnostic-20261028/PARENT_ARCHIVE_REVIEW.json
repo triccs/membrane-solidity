@@ -1,0 +1,35 @@
+{
+  "status": "PASS",
+  "archive_sha256": "19992fa483c27a8b1d69c9766f456ef8a0a0b324a51d38893c08e63a60999610",
+  "manifest_sha256": "12af9ee283d3a6b73feef40746dfd701dcd4c943ee9f3e49883a7b306a187b41",
+  "regular_members": 2041,
+  "payload_bytes": 302889312,
+  "origin_comparisons": 2041,
+  "content_objects": 942,
+  "source_maps": {
+    "original": 1287,
+    "candidate": 1287
+  },
+  "artifact_sets": {
+    "native/ir-candidate-5811986ad446440b9b3296bb01b30958/result.json": 251,
+    "native/ir-original-220ab62dfb364495baa0838cf5f89fb6/result.json": 251,
+    "native/ordinary-candidate-c1804f982ff9461c9970a8b20c43797f/result.json": 251,
+    "native/ordinary-original-e8c80701cb654a3cb71ec5e03bd90bf4/result.json": 251
+  },
+  "posthoc_receipts": [
+    {
+      "member": "posthoc-runs/posthoc-candidate-7016a0cdf11b4d83ba5571ce15f7094d/result.json",
+      "sha256": "2f3968424309d7f545c72c3c458c639fb7bc10ce868b1fdf593dd494f74b64c6",
+      "variant": "candidate",
+      "comparisons": 251
+    },
+    {
+      "member": "posthoc-runs/posthoc-original-770300234766451fb560aed797d6d288/result.json",
+      "sha256": "bf45bc6b5381843c968e04cdb02b5892a7b9ff038acc3ff2610807f5196b7d2e",
+      "variant": "original",
+      "comparisons": 251
+    }
+  ],
+  "header_check": "strict regular-only deterministic gzip/tar headers, unique canonical safe names, every payload/origin hash",
+  "scope": "Parent artifact/input/receipt integrity review. Each251-pair ordinary-field comparison was separately rerun by parent. No candidate adoption or complete acceptance gate claim."
+}
