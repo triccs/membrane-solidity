@@ -1,0 +1,36 @@
+{
+  "status": "PASS",
+  "archive_sha256": "9d13131a21b30a5861b7fb4ebfa33ba3479264745f31650d56f2f02ad754550a",
+  "manifest_sha256": "69a12243557510451a4d69df0a41294c74dea1ecc6b30d81ae4c9d5fb0f9bb93",
+  "regular_members": 869,
+  "payload_bytes": 100542420,
+  "current_origin_comparisons": 869,
+  "source_objects": 748,
+  "source_maps": {
+    "original": 1245,
+    "candidate": 1245
+  },
+  "receipts": {
+    "runs/coverage-candidate-35e54d2db7b54cf7b1dd0d0d9e6ca55b/result.json": {
+      "exit_code": 0,
+      "native_exit": 0,
+      "named_outcomes": 61
+    },
+    "runs/native-candidate-3240e384c9d74669947f57cb2a3cca8d/result.json": {
+      "exit_code": 0,
+      "native_exit": 0,
+      "named_outcomes": 62
+    },
+    "runs/native-original-1b191f22b46d47e1a4b781cecb072ef8/result.json": {
+      "exit_code": 2,
+      "native_exit": 1,
+      "named_outcomes": null
+    },
+    "runs/native-original-eb504fcdb1e6466480799152be9ae207/result.json": {
+      "exit_code": 0,
+      "native_exit": 0,
+      "named_outcomes": 62
+    }
+  },
+  "scope": "independent parent archive/input/log identity validation; failed setup remains inconclusive; no semantic adoption or complete gate claim"
+}

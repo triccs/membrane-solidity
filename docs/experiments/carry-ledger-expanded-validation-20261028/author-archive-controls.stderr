@@ -1,0 +1,12 @@
+test_changed_current_origin_rejected (__main__.ArchiveControls.test_changed_current_origin_rejected) ... ok
+test_changed_payload_hash_rejected (__main__.ArchiveControls.test_changed_payload_hash_rejected) ... ok
+test_duplicate_member_rejected (__main__.ArchiveControls.test_duplicate_member_rejected) ... ok
+test_regular_positive_and_origins (__main__.ArchiveControls.test_regular_positive_and_origins) ... ok
+test_symlink_header_rejected (__main__.ArchiveControls.test_symlink_header_rejected) ... ok
+test_unsafe_header_rejected (__main__.ArchiveControls.test_unsafe_header_rejected) ... ok
+test_unsafe_names_rejected (__main__.ArchiveControls.test_unsafe_names_rejected) ... ok
+
+----------------------------------------------------------------------
+Ran 7 tests in 0.022s
+
+OK

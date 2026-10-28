@@ -1,0 +1,33 @@
+{
+  "scope": "External supplements; archive unchanged; author and parent integrity checks do not establish semantic correctness",
+  "files": {
+    "README.md": {
+      "sha256": "156c64932946d2f7fafb080b5b499a435341137cda3b5a2e39f8bb365a08d061",
+      "bytes": 6366
+    },
+    "verify_archive.py": {
+      "sha256": "c88f7754c0077e338c2819e70d6e61cb1fae782da28d5e55dea33734da9f0ddf",
+      "bytes": 3314
+    },
+    "test_archive_controls.py": {
+      "sha256": "bcf6c3fa232ec55d6ab06c53962a9cc8a5980851f4bdd0e16ff16d60923cd76c",
+      "bytes": 2916
+    },
+    "author-archive-controls.stdout": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    "author-archive-controls.stderr": {
+      "sha256": "56ec9290a0fef18aa64c3bf125325a7cb4e695008a68a2c0e352e70078591acf",
+      "bytes": 778
+    },
+    "AUTHOR_ARCHIVE_REVIEW.json": {
+      "sha256": "8251cdcef6ea2051ab2b546eefeb5ce8c8b9039f5079e37179536be06dc44ed8",
+      "bytes": 272
+    },
+    "PARENT_ARCHIVE_REVIEW.json": {
+      "sha256": "8d452eeb6afd3a1f5fc9f25fb804c88717e225353badecc5c5aa666ca8df4baa",
+      "bytes": 1183
+    }
+  }
+}
