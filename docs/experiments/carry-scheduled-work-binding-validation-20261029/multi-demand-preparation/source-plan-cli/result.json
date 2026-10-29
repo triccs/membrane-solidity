@@ -1,0 +1,13 @@
+{
+  "scope": "source-only planning CLI; no --materialize/--execute, compiler/config/native test stage",
+  "exit": 0,
+  "elapsed_seconds": 1.0537467079993803,
+  "runner_sha256": "5e0222d69d3a1380f57b616fcf7810e0c0e8d7d3fe88b3273c5957dcedff64bf",
+  "plan_sha256": "ae16dcdc4e2ae75f7489414f96bacef1f8e25676505ce0fa27ff24a340c098d7",
+  "current_head": "39c203d35515499f6ffecae79039db6593618f2a",
+  "stdout_sha256": "d33d93826a10ad5e0351fb4e8ec80c9b1953483d4fc1ca13d4eda7885b046a9f",
+  "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+  "exact_existing_plan_match": true,
+  "compiler_sources": 52,
+  "planned_files": 1248
+}

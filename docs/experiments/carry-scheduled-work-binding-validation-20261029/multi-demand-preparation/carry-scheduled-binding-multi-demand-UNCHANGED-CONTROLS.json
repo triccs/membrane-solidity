@@ -1,0 +1,19 @@
+{
+  "status": "SOURCE-ONLY-PREPARATION-NO-EXECUTION",
+  "base_runner_sha256": "d180502424b20f8b06256b533307ef3935f0c19af29f0262f18358b71ba1517b",
+  "new_runner_sha256": "5e0222d69d3a1380f57b616fcf7810e0c0e8d7d3fe88b3273c5957dcedff64bf",
+  "byte_identical_function_bodies": {
+    "execute": "8b00d50452149aae636cb719db03a38168b0de84c161c264e33c25b43adaa6d3",
+    "main": "e5bae8a85b176e654b9d69096ef4d2d412189d16de4e39e7c68ea95becbb5169",
+    "dependencies": "f40386e34490b06326a3325847b9833773cea5afde31266f8d13722ea3952b76",
+    "strict_helpers": "0c77bc00296bb2f1ff2c85ab615f8d30070319bae0b3270a18572592b81a0c27",
+    "expected_compiler_settings": "54cef62ae0b15556523fd5d8b0f443aa17c4104cd97250a66ced1dcfdb6edc73",
+    "validate_configs": "022907907ae708460e4f99de235f22c1773f5b9beadc788e5592655b95cd1413",
+    "validate_test_nodes": "7802a91593d39be9f47ebb268d44d19be2d3d47993ed9bf4bb6c94021a66b114",
+    "library_support": "c25431c5439857f46b33548a3d80e692fac0f1676317348d1486030992c9b50e",
+    "merge_library_support": "d3075c028e827c38a7903ebe1237143632b187686705ddbcfc9e2de52927a79b",
+    "verify_plan": "0c4a7eae405733326bc2fd7404cb793264782e1f4de829b9d0cde19d9faa6d8a"
+  },
+  "resource_policy": "original execute/guard/globalmutex/RSS2GiB/600s/1.5GiBlivefloor+512MiB+actualsourcecopy admission/sample/terminalcleanup unchanged",
+  "selection": "one exactcontract/path;13tests;fixed0x5c3,j1,256,offline,build-info/ast/storageLayout;noB1256reuse"
+}

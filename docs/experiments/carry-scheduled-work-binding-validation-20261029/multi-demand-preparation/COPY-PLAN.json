@@ -1,0 +1,187 @@
+{
+  "status": "ROOT-APPROVED-EXACT-13-COPY-ONLY",
+  "destination": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/docs/experiments/carry-scheduled-work-binding-validation-20261029/multi-demand-preparation",
+  "file_count": 13,
+  "logical_bytes": 997034,
+  "files": [
+    {
+      "source": "/private/tmp/carry-scheduled-binding-multi-demand-validation.py",
+      "destination": "carry-scheduled-binding-multi-demand-validation.py",
+      "bytes": 26546,
+      "sha256": "5e0222d69d3a1380f57b616fcf7810e0c0e8d7d3fe88b3273c5957dcedff64bf"
+    },
+    {
+      "source": "/private/tmp/carry-scheduled-binding-multi-demand-validation-frozen-plan.json",
+      "destination": "carry-scheduled-binding-multi-demand-validation-frozen-plan.json",
+      "bytes": 872081,
+      "sha256": "ae16dcdc4e2ae75f7489414f96bacef1f8e25676505ce0fa27ff24a340c098d7"
+    },
+    {
+      "source": "/private/tmp/carry-scheduled-binding-multi-demand-source-identity.json",
+      "destination": "carry-scheduled-binding-multi-demand-source-identity.json",
+      "bytes": 1604,
+      "sha256": "b89d6c998b927d45afacd5c22acb0b2d1012bc150fd33cb3c5da14139ef62613"
+    },
+    {
+      "source": "/private/tmp/carry-scheduled-binding-multi-demand-ADAPTER.diff",
+      "destination": "carry-scheduled-binding-multi-demand-ADAPTER.diff",
+      "bytes": 8068,
+      "sha256": "b36ae7db37d86f2698ee5da3732831b40ec9e1ad774b6c3d7d35f1e493bb14f4"
+    },
+    {
+      "source": "/private/tmp/carry-scheduled-binding-multi-demand-UNCHANGED-CONTROLS.json",
+      "destination": "carry-scheduled-binding-multi-demand-UNCHANGED-CONTROLS.json",
+      "bytes": 1457,
+      "sha256": "16a7354e9d5d41b01c80eee53bde7d4debff4349b6a86ec316d8edbb0745040d"
+    },
+    {
+      "source": "/private/tmp/carry-scheduled-binding-multi-demand-CLOSURE-PREP.json",
+      "destination": "carry-scheduled-binding-multi-demand-CLOSURE-PREP.json",
+      "bytes": 1972,
+      "sha256": "09c9beaaf6c228a001b45d9a50522763841a8df0c040352921b228b33908351e"
+    },
+    {
+      "source": "/private/tmp/keeper-multi-demand-INDEPENDENT-CLOSURE.json",
+      "destination": "keeper-multi-demand-INDEPENDENT-CLOSURE.json",
+      "bytes": 51111,
+      "sha256": "8024b207ba1cbbeca8cd6c239f9bd73b8dd3c39dbe63aeba5b279c5fbad315fa"
+    },
+    {
+      "source": "/private/tmp/keeper-binding-multi-demand-FORMAT-ONLY.diff",
+      "destination": "keeper-binding-multi-demand-FORMAT-ONLY.diff",
+      "bytes": 5954,
+      "sha256": "e606434d2952c8886652b6e8fc7d4dade6141b6bb3b16a21e1329b5ad81941f5"
+    },
+    {
+      "source": "/private/tmp/keeper-binding-multi-demand-FORMAT-ONLY.json",
+      "destination": "keeper-binding-multi-demand-FORMAT-ONLY.json",
+      "bytes": 932,
+      "sha256": "e5fe198642d0b0d8772d78ad309b4053a21216c0610e6eaea2b6fbd5ea7e6ccc"
+    },
+    {
+      "source": "/private/tmp/carry-scheduled-binding-multi-demand-ADAPTER-PREPARATION.md",
+      "destination": "carry-scheduled-binding-multi-demand-ADAPTER-PREPARATION.md",
+      "bytes": 3186,
+      "sha256": "c9b54afffbad204f4c74e4d17b660cd13c6835a98c466e08b5bc586a2f56bda2"
+    },
+    {
+      "source": "/private/tmp/carry-scheduled-binding-multi-demand-ADAPTER-PINS.json",
+      "destination": "carry-scheduled-binding-multi-demand-ADAPTER-PINS.json",
+      "bytes": 2139,
+      "sha256": "56599d7fcd83be6164a6bfd155d19616e31d23d45fe3703ad596f1e3cfe3a0e7"
+    },
+    {
+      "source": "/private/tmp/KeeperScheduledWorkBindingMultiDemand.PREFORMAT-39.sol",
+      "destination": "KeeperScheduledWorkBindingMultiDemand.PREFORMAT-39.sol.txt",
+      "bytes": 14722,
+      "sha256": "39f0262e3ba6f204d67cf0657fbd314c9f3a8a197c0f7af327e05ee085b87a46"
+    },
+    {
+      "source": "/private/tmp/carry-multi-demand-format-check-20261029.log",
+      "destination": "carry-multi-demand-format-check-20261029.log",
+      "bytes": 7262,
+      "sha256": "80055caabe16a21756fda3ea34973f846f9687f40f865947a60a93a79453682d"
+    }
+  ],
+  "existing_durable_reference_entries": [
+    {
+      "manifest": "docs/experiments/carry-ledger-proof-validation-20261028/SOURCE_SELECTION.json",
+      "entry": {
+        "member": "proof-hardening-final/mutation_core.py",
+        "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/mutation/publication/proof-hardening-final-freeze-77657315625443b1a80a08b1d345a05c/mutation_core.py",
+        "bytes": 13681,
+        "sha256": "aa1ee58a323e08c2e41b7946f79d973a0525188d932cae491268b5ecf20ead65"
+      }
+    },
+    {
+      "manifest": "docs/experiments/carry-ledger-proof-validation-20261028/SOURCE_SELECTION.json",
+      "entry": {
+        "member": "proof-hardening-final/run_one_mutant.py",
+        "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/mutation/publication/proof-hardening-final-freeze-77657315625443b1a80a08b1d345a05c/run_one_mutant.py",
+        "bytes": 45933,
+        "sha256": "d5e7de734c82c8fd5f016e679aff94b28f8b432b0336253454884dcf1d985a6c"
+      }
+    },
+    {
+      "manifest": "docs/experiments/carry-ledger-proof-validation-20261028/EVIDENCE_MANIFEST.json",
+      "entry": {
+        "member": "proof-hardening-final/mutation_core.py",
+        "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/mutation/publication/proof-hardening-final-freeze-77657315625443b1a80a08b1d345a05c/mutation_core.py",
+        "bytes": 13681,
+        "sha256": "aa1ee58a323e08c2e41b7946f79d973a0525188d932cae491268b5ecf20ead65"
+      }
+    },
+    {
+      "manifest": "docs/experiments/carry-ledger-proof-validation-20261028/EVIDENCE_MANIFEST.json",
+      "entry": {
+        "member": "proof-hardening-final/run_one_mutant.py",
+        "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/mutation/publication/proof-hardening-final-freeze-77657315625443b1a80a08b1d345a05c/run_one_mutant.py",
+        "bytes": 45933,
+        "sha256": "d5e7de734c82c8fd5f016e679aff94b28f8b432b0336253454884dcf1d985a6c"
+      }
+    },
+    {
+      "manifest": "docs/experiments/carry-scheduled-work-binding-validation-20261029/packet/MANIFEST.json",
+      "entry": {
+        "bytes": 25432,
+        "member": "prepared-replay-provenance/carry-scheduled-binding-focused-validation.py",
+        "role": "original-verified-reader-plan-controls",
+        "sha256": "d180502424b20f8b06256b533307ef3935f0c19af29f0262f18358b71ba1517b"
+      }
+    },
+    {
+      "manifest": "docs/experiments/carry-scheduled-work-binding-validation-20261029/packet/MANIFEST.json",
+      "entry": {
+        "bytes": 13681,
+        "member": "strict-proof/mutation_core.py",
+        "role": "exact-pure-proof-pattern",
+        "sha256": "aa1ee58a323e08c2e41b7946f79d973a0525188d932cae491268b5ecf20ead65"
+      }
+    },
+    {
+      "manifest": "docs/experiments/carry-scheduled-work-binding-validation-20261029/packet/MANIFEST.json",
+      "entry": {
+        "bytes": 45933,
+        "member": "strict-proof/run_one_mutant.py",
+        "role": "exact-pure-proof-pattern",
+        "sha256": "d5e7de734c82c8fd5f016e679aff94b28f8b432b0336253454884dcf1d985a6c"
+      }
+    },
+    {
+      "manifest": "docs/experiments/carry-scheduled-work-binding-validation-20261029/packet/MANIFEST.json",
+      "entry": {
+        "bytes": 15406,
+        "member": "verifier-dependencies/extra_adapter.py",
+        "role": "exact-needed-helpers-config",
+        "sha256": "eb7971f84d780fb06690e137d500018d38a81dd6c05a4c120427ac0d5a03d9d5"
+      }
+    }
+  ],
+  "required_readme_limits": [
+    "PROSPECTIVE UNEXECUTED; source-only acceptance is not native PASS",
+    "Plan39c is historical after publication changes HEAD. Regenerate plan and source identity against current HEAD; review before one exact13-case execution. Never relax identity guard.",
+    "Temporary absolute pins are not portable replay proof. Missing dependencies require reconstruction and refreeze.",
+    "Resource admission2156136693B versus authoritative1757614080B free:398522613B short. ChromePID16384 unanswered; no cleanup/native job.",
+    "No unknown future commit self-pin, no formal/production closure."
+  ],
+  "omitted_duplicate": "Original focused runner d1805024 is already in packet/binding-review-content.tar.gz at prepared-replay-provenance/carry-scheduled-binding-focused-validation.py, authenticated by packet/MANIFEST.json.",
+  "durable_loose_references": [
+    {
+      "path": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/docs/experiments/carry-scheduled-work-binding-validation-20261029/b1-loopback/sources/guard.py",
+      "bytes": 28947,
+      "sha256": "07915a155e307eb47fa796264f52ee8f35d490f156832fad150eeae293a37b89"
+    },
+    {
+      "path": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/docs/experiments/carry-scheduled-work-binding-validation-20261029/b1-loopback/sources/helper.py",
+      "bytes": 7526,
+      "sha256": "68dd3b6f654615563dc3c9c113ca6354340766ef1caf9192898e88bc6cc7a9de"
+    }
+  ],
+  "reconstruction_gaps": [
+    "Frozen plan ae16 pins source HEAD39c. Its publication necessarily changes HEAD. Regenerate current-head source identity and plan; parent review before any exact13-case execution.",
+    "Runner retains absolute temporary OLD adapter/settings/proof paths. This is an inspectable source handoff, not a directly portable launch bundle. Reconstruct exact dependencies at pinned identities and refreeze if unavailable.",
+    "Existing packet manifests authenticate original focused runner d180, strict core aa1e, executor d5e7 and extra_adapter eb79 inside retained archives. No archive extraction, replay or existence-as-portability claim was performed.",
+    "Frozen settings baseline SHA1ffd2d7cd53ac9794af07d508185bce9cb7a14c218e31324ba79e85fab2b83ab retains a temporary build-info path. Availability must be checked during explicit reconstruction/refreeze."
+  ],
+  "destination_override": "Archive preformat source as .sol.txt; retain its bytes exactly."
+}

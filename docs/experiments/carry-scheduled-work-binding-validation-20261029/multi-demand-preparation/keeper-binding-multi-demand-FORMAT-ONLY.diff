@@ -1,0 +1,116 @@
+--- /private/tmp/KeeperScheduledWorkBindingMultiDemand.PREFORMAT-39.sol
++++ /Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/test/KeeperScheduledWorkBindingMultiDemand.t.sol
+@@ -89,7 +89,9 @@
+         // Total shares <= 10 * 2^64 < FUNDED: no balance/assumption-based fuzz discards.
+         _admit(cases[0]);
+         _startCase(cases[0], 1, 0);
+-        for (uint256 i = 1; i < 4; ++i) _admit(cases[i]);
++        for (uint256 i = 1; i < 4; ++i) {
++            _admit(cases[i]);
++        }
+         _assertAll(cases, 1, true, 1);
+         _rejectCrossIdAndConflicts(cases, 0);
+         _assertAll(cases, 1, true, 1);
+@@ -124,7 +126,8 @@
+         Binding.Demand memory d = c.expected;
+         d.exists = true;
+         d.rootId = _expectedRoot(c.id);
+-        d.factsHash = keccak256(abi.encode(FACT_DOMAIN, _expectedBindingHash(), d.rootId, c.id, d.shares, d.principalBasis));
++        d.factsHash =
++            keccak256(abi.encode(FACT_DOMAIN, _expectedBindingHash(), d.rootId, c.id, d.shares, d.principalBasis));
+         d.phase = Binding.Phase.COMMITTED;
+         (bytes32 root, bool added) = controller.admit(c.id, d.shares, d.principalBasis);
+         assertTrue(added);
+@@ -153,7 +156,8 @@
+         Binding.Evidence memory expected = _identity(c, IKeeperWorkRootLedger.Stage.START);
+         expected.kind = Binding.Kind.START_EXECUTED;
+         expected.executingCaller = address(uint160(0x1000 + ordinal));
+-        expected.beforeHash = keccak256(abi.encode(ordinal - 1, ordinal - 1, FUNDED - previouslyRetired, FUNDED - previouslyRetired));
++        expected.beforeHash =
++            keccak256(abi.encode(ordinal - 1, ordinal - 1, FUNDED - previouslyRetired, FUNDED - previouslyRetired));
+         expected.afterHash = keccak256(abi.encode(t, ordinal, ordinal));
+         vm.prank(expected.executingCaller);
+         _sameEvidence(expected, controller.start(c.id));
+@@ -204,14 +208,18 @@
+         t.state = IAsyncExitLedger.State.SETTLED;
+         t.cumulativeTerminalReceipts = c.expected.shares;
+         t.realizedYield = t.cumulativeTerminalReceipts > t.reservedPrincipalBasis
+-            ? t.cumulativeTerminalReceipts - t.reservedPrincipalBasis : 0;
++            ? t.cumulativeTerminalReceipts - t.reservedPrincipalBasis
++            : 0;
+         t.realizedLoss = t.reservedPrincipalBasis > t.cumulativeTerminalReceipts
+-            ? t.reservedPrincipalBasis - t.cumulativeTerminalReceipts : 0;
++            ? t.reservedPrincipalBasis - t.cumulativeTerminalReceipts
++            : 0;
+         t.lastProgressAt = uint64(block.timestamp);
+     }
+ 
+     function _identity(DemandCase memory c, IKeeperWorkRootLedger.Stage stage)
+-        private view returns (Binding.Evidence memory e)
++        private
++        view
++        returns (Binding.Evidence memory e)
+     {
+         Binding.Demand memory d = c.expected;
+         e.demandId = c.id;
+@@ -234,12 +242,17 @@
+             (bytes32 root, bool added) = controller.admit(c.id, d.shares, d.principalBasis);
+             assertFalse(added);
+             assertEq(root, d.rootId);
+-            bytes32 changedFacts = keccak256(abi.encode(FACT_DOMAIN, _expectedBindingHash(), d.rootId, c.id, d.shares + 1, d.principalBasis));
++            bytes32 changedFacts = keccak256(
++                abi.encode(FACT_DOMAIN, _expectedBindingHash(), d.rootId, c.id, d.shares + 1, d.principalBasis)
++            );
+             assertTrue(changedFacts != d.factsHash); // Pair-specific separation, no general hash axiom.
+             vm.expectRevert(Binding.DemandConflict.selector);
+             controller.admit(c.id, d.shares + 1, d.principalBasis);
+-            vm.expectRevert(i == activeSlot || d.phase != Binding.Phase.COMMITTED
+-                ? Binding.InvalidPhase.selector : Binding.ActiveDemand.selector);
++            vm.expectRevert(
++                i == activeSlot || d.phase != Binding.Phase.COMMITTED
++                    ? Binding.InvalidPhase.selector
++                    : Binding.ActiveDemand.selector
++            );
+             controller.start(c.id);
+             if (i == activeSlot) continue;
+             vm.expectRevert(Binding.InvalidPhase.selector);
+@@ -258,7 +271,10 @@
+         _mustRevert(abi.encodeCall(controller.reconcile, (unknown)), Binding.InvalidDemand.selector);
+     }
+ 
+-    function _assertAll(DemandCase[4] memory cases, uint256 started, bool bindingActive, uint256 childActive) private view {
++    function _assertAll(DemandCase[4] memory cases, uint256 started, bool bindingActive, uint256 childActive)
++        private
++        view
++    {
+         assertEq(controller.bindingHash(), _expectedBindingHash());
+         assertEq(ledger.ticketCount(), started);
+         assertEq(child.requestEpoch(), started);
+@@ -274,7 +290,10 @@
+             Binding.Demand memory d = c.expected;
+             _sameDemand(d, controller.demand(c.id));
+             assertEq(d.rootId, _expectedRoot(c.id));
+-            assertEq(d.factsHash, keccak256(abi.encode(FACT_DOMAIN, _expectedBindingHash(), d.rootId, c.id, d.shares, d.principalBasis)));
++            assertEq(
++                d.factsHash,
++                keccak256(abi.encode(FACT_DOMAIN, _expectedBindingHash(), d.rootId, c.id, d.shares, d.principalBasis))
++            );
+             _noWork(d.rootId, started);
+             if (d.ticketId == 0) continue;
+             IAsyncExitLedger.Ticket memory t = ledger.ticket(d.ticketId);
+@@ -300,6 +319,14 @@
+     }
+ 
+     function _key(uint256 epoch) private view returns (bytes32) {
+-        return keccak256(abi.encode(keccak256("membrane.scheduled-one-shot.external-key.v1"), block.chainid, address(child), address(venue), epoch));
++        return keccak256(
++            abi.encode(
++                keccak256("membrane.scheduled-one-shot.external-key.v1"),
++                block.chainid,
++                address(child),
++                address(venue),
++                epoch
++            )
++        );
+     }
+ }

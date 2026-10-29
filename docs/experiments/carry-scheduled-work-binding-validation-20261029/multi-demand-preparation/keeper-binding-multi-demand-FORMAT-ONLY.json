@@ -1,0 +1,29 @@
+{
+  "command": [
+    "/Users/EBmic/.foundry/bin/forge",
+    "fmt",
+    "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/test/KeeperScheduledWorkBindingMultiDemand.t.sol"
+  ],
+  "actual_exit_code": 0,
+  "scope": "root-authorized formatter only on one owned newtest;no compile/test",
+  "before_sha256": "39f0262e3ba6f204d67cf0657fbd314c9f3a8a197c0f7af327e05ee085b87a46",
+  "after_sha256": "0af662c850920c0151511b9f74860aabfd42c7c9d7b299023cb2a0faac031450",
+  "lexical_changes": [
+    {
+      "kind": "insert",
+      "before": [],
+      "after": [
+        "{"
+      ]
+    },
+    {
+      "kind": "insert",
+      "before": [],
+      "after": [
+        "}"
+      ]
+    }
+  ],
+  "lexical_scope": "only added explicit braces around existing single-statement loops,plus whitespace/layout;see actualdiff for source review",
+  "diff_sha256": "e606434d2952c8886652b6e8fc7d4dade6141b6bb3b16a21e1329b5ad81941f5"
+}

@@ -1,0 +1,84 @@
+--- /private/tmp/carry-scheduled-binding-focused-validation.py
++++ /private/tmp/carry-scheduled-binding-multi-demand-validation.py
+@@ -7,7 +7,8 @@
+ OLD_SHA='2819f8c913f39cc314ad8da42aef23c3d0daa0b2e3013005cfce4202387eb717'
+ MANIFEST_SHA='951e2d3d70efc32496f24c2122e4243af7a05fba9563d4b75e9f08f9034f6f33'
+ PIN_SHAS={'guard':'07915a155e307eb47fa796264f52ee8f35d490f156832fad150eeae293a37b89','helper':'68dd3b6f654615563dc3c9c113ca6354340766ef1caf9192898e88bc6cc7a9de','extra_adapter':'eb7971f84d780fb06690e137d500018d38a81dd6c05a4c120427ac0d5a03d9d5','forge':'f5457831a5740157932b8324cb8fd05390941ad23ef0db092acd074f1753bd07','solc':'81515b0e53deaa266d549545ccaac0a5a96e6d4e8201c77f673b2c710976d9ea'}
+-ROOTS={'test/KeeperScheduledWorkBinding.t.sol':'KeeperScheduledWorkBindingTest','test/ScheduledOneShot4626Family.t.sol':'ScheduledOneShot4626FamilyTest','test/AsyncExitLedger.t.sol':'AsyncExitLedgerTest','test/KeeperWorkRootLedger.t.sol':'KeeperWorkRootLedgerTest'}
++ROOTS={'test/KeeperScheduledWorkBindingMultiDemand.t.sol':'KeeperScheduledWorkBindingMultiDemandTest'}
++MEMO='docs/CS3-KEEPER-SCHEDULED-WORK-BINDING.md'
+ CONFIGS=('foundry.toml','remappings.txt','foundry.lock')
+ PURE_ROOT=Path('/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/mutation')
+ PURE_PINS={'core':{'path':str(PURE_ROOT/'mutation_core.py'),'sha256':'aa1ee58a323e08c2e41b7946f79d973a0525188d932cae491268b5ecf20ead65'},'executor':{'path':str(PURE_ROOT/'run_one_mutant.py'),'sha256':'d5e7de734c82c8fd5f016e679aff94b28f8b432b0336253454884dcf1d985a6c'}}
+@@ -45,7 +46,18 @@
+ 
+ IMPLEMENTATION=Path('/private/tmp/carry-scheduled-work-binding-preparation-20261029-692409d097604c2ea17be16798c6e5f4/PARENT_FORMATTED_FIXTURE_V2.json')
+ IMPLEMENTATION_SHA='20da78563ced09cde97f285f6f05907146c963f0e103a39e39f715013f5303e1'
++SELECTED_IMPLEMENTATION=Path('/private/tmp/carry-scheduled-binding-multi-demand-source-identity.json')
++SELECTED_IMPLEMENTATION_SHA='b89d6c998b927d45afacd5c22acb0b2d1012bc150fd33cb3c5da14139ef62613'
++def selected_identity():
++    regular(SELECTED_IMPLEMENTATION);need(sha(SELECTED_IMPLEMENTATION)==SELECTED_IMPLEMENTATION_SHA,'selected source manifest changed')
++    d=json.loads(SELECTED_IMPLEMENTATION.read_bytes())
++    need(d['selected_test']==next(iter(ROOTS)) and d['selected_contract']==next(iter(ROOTS.values())),'selected source/class differs')
++    need(set(d['files'])=={d['selected_test'],MEMO} and type(d['test_count']) is int and d['test_count']==13 and len(d['tests'])==len(set(d['tests']))==13,'selected13 inventory/current memo differs')
++    for rel,item in d['files'].items():
++        f=SOURCE/rel;regular(f);need(f.stat().st_size==item['bytes'] and sha(f)==item['sha256'],'selected current source changed: '+rel)
++    return d
+ def author_identity():
++    selected=selected_identity()
+     regular(IMPLEMENTATION);need(sha(IMPLEMENTATION)==IMPLEMENTATION_SHA,'author manifest changed')
+     d=json.loads(IMPLEMENTATION.read_bytes())
+     author_path=IMPLEMENTATION.with_name('IMPLEMENTATION.json');regular(author_path)
+@@ -62,10 +74,11 @@
+     def git(*args):return subprocess.check_output(['/usr/bin/git','-C',str(SOURCE),*args],text=True).strip()
+     need(git('branch','--show-current')==d['branch'],'source branch changed')
+     subprocess.run(['/usr/bin/git','-C',str(SOURCE),'merge-base','--is-ancestor',d['head'],'HEAD'],check=True,stdout=subprocess.DEVNULL,stderr=subprocess.PIPE)
+-    for rel,item in d['files'].items():
+-        f=SOURCE/rel;regular(f);need(f.stat().st_size==item['bytes'] and sha(f)==item['sha256'],'frozen author file changed: '+rel)
++    current_files=dict(d['files'],**selected['files'])
++    for rel,item in current_files.items():
++        f=SOURCE/rel;regular(f);need(f.stat().st_size==item['bytes'] and sha(f)==item['sha256'],'frozen author/current selected file changed: '+rel)
+     need(type(d['test_count']) is int and d['test_count']==18 and len(d['tests'])==18,'author named inventory differs')
+-    return {'manifest_sha256':IMPLEMENTATION_SHA,'parent_fixture_fix':fix,'branch':d['branch'],'ancestor':d['head'],'current_head':git('rev-parse','HEAD'),'files':d['files'],'new_test_names':d['tests']}
++    return {'manifest_sha256':IMPLEMENTATION_SHA,'parent_fixture_fix':fix,'branch':d['branch'],'ancestor':d['head'],'current_head':git('rev-parse','HEAD'),'files':current_files,'historical_files':d['files'],'historical_test_names':d['tests'],'selected_manifest_sha256':SELECTED_IMPLEMENTATION_SHA,'new_test_names':selected['tests']}
+ 
+ def need(ok,msg):
+     if not ok: raise ValueError(msg)
+@@ -144,7 +157,7 @@
+     compiler_sources=sorted(files)
+     support=library_support()
+     files,compiler_sources=merge_library_support(files,compiler_sources,support)
+-    for rel in CONFIGS:
++    for rel in (*CONFIGS,MEMO):
+         p=SOURCE/rel;regular(p);files[rel]={'origin':str(p),'bytes':p.stat().st_size,'sha256':sha(p)}
+     for rel,suite in ROOTS.items():
+         source=guard.strip_comments((SOURCE/rel).read_text())
+@@ -152,7 +165,7 @@
+         names=re.findall(r'\bfunction\s+(test\w+)\s*\(',source)
+         need(names and len(names)==len(set(names)),'ambiguous test inventory: '+suite)
+         expected[suite]=names
+-    need(identical(expected['KeeperScheduledWorkBindingTest'],author['new_test_names']),'new test names differ from frozen author inventory')
++    need(identical(expected['KeeperScheduledWorkBindingMultiDemandTest'],author['new_test_names']),'new test names differ from frozen author inventory')
+     need('contracts/lib/KeeperScheduledWorkBinding.sol' in files and 'test/helpers/KeeperScheduledWorkExecutionHarness.sol' in files,'new library/helper absent from real closure')
+     return {'format':3,'compiler_sources':compiler_sources,'library_namespace':{'manifest_path':str(OLD/'INPUT_MANIFEST.json'),'manifest_sha256':MANIFEST_SHA,'objects':support},'proof_pins':PURE_PINS,'settings_baseline':{'path':str(SETTINGS_BASELINE),'sha256':SETTINGS_BASELINE_SHA},'author_identity':author,'source_root':str(SOURCE),'root_contracts':ROOTS,'expected_suite_tests':expected,'files':dict(sorted(files.items())),'import_edges':sorted(edges,key=lambda x:(x['importer'],x['import'])),'runner_sha256':sha(__file__),'policy':{'native':'offline-j1-fixedseed0x5c3-256','dynamic_test_linking':False,'diagnostic_output':'build-info/AST/storageLayout','closure':'exact recursive imports only; source bodies copied unchanged','source_freeze':'parent-reviewed complete plan hash required'}}
+ 
+@@ -162,7 +175,7 @@
+ 
+ def verify_outputs(project,p,config):
+     core,strict=strict_helpers();sol=set(p['compiler_sources']);need(len(sol)==len(p['compiler_sources']) and sol<=set(p['files']),'invalid explicit compiler graph')
+-    need(len(sol)==54,'reviewed full54 graph differs')
++    need(len(sol)==52,'reviewed exact52 compiler graph differs')
+     infos=sorted((project/'out/build-info').glob('*.json'));need(len(infos)==1,'exactly one full build-info required')
+     path=infos[0];regular(path);need(path.stat().st_size<=128*1024**2,'oversize build-info');doc=json.loads(path.read_bytes())
+     settings,compiler=expected_compiler_settings(sol,config)
+@@ -194,8 +207,8 @@
+ 
+ 
+ def build_test_command(pins,project):
+-    selector='^('+'|'.join(re.escape(s) for s in ROOTS.values())+')$'
+-    return [pins['forge']['path'],'test','--root',str(project),'--use',pins['solc']['path'],'--offline','-j','1','--fuzz-seed','0x5c3','--fuzz-runs','256','--match-contract',selector,'-vv','--build-info','--ast','--extra-output','storageLayout']
++    selector='^'+re.escape(next(iter(ROOTS.values())))+'$'
++    return [pins['forge']['path'],'test','--root',str(project),'--use',pins['solc']['path'],'--offline','-j','1','--fuzz-seed','0x5c3','--fuzz-runs','256','--match-contract',selector,'--match-path',next(iter(ROOTS)),'-vv','--build-info','--ast','--extra-output','storageLayout']
+ 
+ def execute(p,pins,old,guard,helper,extra,materialize_only):
+     started=time.monotonic();run=Path('/private/tmp')/('carry-scheduled-binding-validation-'+uuid.uuid4().hex);run.mkdir();project=run/'project'

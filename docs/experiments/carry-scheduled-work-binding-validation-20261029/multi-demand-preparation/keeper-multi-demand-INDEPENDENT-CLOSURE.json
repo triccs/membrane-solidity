@@ -1,0 +1,1268 @@
+{
+  "status": "SOURCE-ONLY-NOT-COMPILED-NOT-RUN",
+  "method": "independent lexical Solidity import walk;comments excluded,stringpaths parsedasdata;longestprefix explicit remappings;physicalnormalized recursive sourceunits;no oldrunner import/plan call",
+  "source_root": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation",
+  "root": "test/KeeperScheduledWorkBindingMultiDemand.t.sol",
+  "root_sha256": "0af662c850920c0151511b9f74860aabfd42c7c9d7b299023cb2a0faac031450",
+  "remappings": {
+    "path": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/remappings.txt",
+    "bytes": 180,
+    "sha256": "2edab7ad60797238f449afe33573ab97b1c5baa288fca8cc81fc71e62d41be51",
+    "mappings": [
+      [
+        "@openzeppelin/contracts-upgradeable/",
+        "lib/openzeppelin-contracts-upgradeable/contracts/"
+      ],
+      [
+        "@openzeppelin/contracts/",
+        "lib/openzeppelin-contracts/contracts/"
+      ],
+      [
+        "forge-std/",
+        "lib/forge-std/src/"
+      ]
+    ]
+  },
+  "compiler_graph_file_count": 52,
+  "import_directive_edge_count": 102,
+  "unique_importer_resolved_edge_count": 102,
+  "compiler_sources": [
+    "contracts/interfaces/IAsyncExitLedger.sol",
+    "contracts/interfaces/IExternalVenue4626.sol",
+    "contracts/interfaces/IKeeperWorkRootLedger.sol",
+    "contracts/interfaces/IScheduledOneShot4626.sol",
+    "contracts/interfaces/IScheduledOneShotVenue.sol",
+    "contracts/lib/KeeperScheduledWorkBinding.sol",
+    "contracts/vaults/AsyncExitLedger.sol",
+    "contracts/vaults/KeeperWorkRootLedger.sol",
+    "contracts/vaults/ScheduledOneShot4626.sol",
+    "contracts/vaults/ScheduledOneShot4626Factory.sol",
+    "lib/forge-std/src/Base.sol",
+    "lib/forge-std/src/StdAssertions.sol",
+    "lib/forge-std/src/StdChains.sol",
+    "lib/forge-std/src/StdCheats.sol",
+    "lib/forge-std/src/StdConstants.sol",
+    "lib/forge-std/src/StdError.sol",
+    "lib/forge-std/src/StdInvariant.sol",
+    "lib/forge-std/src/StdJson.sol",
+    "lib/forge-std/src/StdMath.sol",
+    "lib/forge-std/src/StdStorage.sol",
+    "lib/forge-std/src/StdStyle.sol",
+    "lib/forge-std/src/StdToml.sol",
+    "lib/forge-std/src/StdUtils.sol",
+    "lib/forge-std/src/Test.sol",
+    "lib/forge-std/src/Vm.sol",
+    "lib/forge-std/src/console.sol",
+    "lib/forge-std/src/console2.sol",
+    "lib/forge-std/src/interfaces/IMulticall3.sol",
+    "lib/forge-std/src/safeconsole.sol",
+    "lib/openzeppelin-contracts/contracts/interfaces/IERC1363.sol",
+    "lib/openzeppelin-contracts/contracts/interfaces/IERC165.sol",
+    "lib/openzeppelin-contracts/contracts/interfaces/IERC20.sol",
+    "lib/openzeppelin-contracts/contracts/interfaces/IERC20Metadata.sol",
+    "lib/openzeppelin-contracts/contracts/interfaces/IERC4626.sol",
+    "lib/openzeppelin-contracts/contracts/interfaces/draft-IERC6093.sol",
+    "lib/openzeppelin-contracts/contracts/token/ERC20/ERC20.sol",
+    "lib/openzeppelin-contracts/contracts/token/ERC20/IERC20.sol",
+    "lib/openzeppelin-contracts/contracts/token/ERC20/extensions/ERC4626.sol",
+    "lib/openzeppelin-contracts/contracts/token/ERC20/extensions/IERC20Metadata.sol",
+    "lib/openzeppelin-contracts/contracts/token/ERC20/utils/SafeERC20.sol",
+    "lib/openzeppelin-contracts/contracts/utils/Context.sol",
+    "lib/openzeppelin-contracts/contracts/utils/LowLevelCall.sol",
+    "lib/openzeppelin-contracts/contracts/utils/Memory.sol",
+    "lib/openzeppelin-contracts/contracts/utils/Panic.sol",
+    "lib/openzeppelin-contracts/contracts/utils/ReentrancyGuard.sol",
+    "lib/openzeppelin-contracts/contracts/utils/StorageSlot.sol",
+    "lib/openzeppelin-contracts/contracts/utils/introspection/IERC165.sol",
+    "lib/openzeppelin-contracts/contracts/utils/math/Math.sol",
+    "lib/openzeppelin-contracts/contracts/utils/math/SafeCast.sol",
+    "test/KeeperScheduledWorkBindingMultiDemand.t.sol",
+    "test/KeeperScheduledWorkBindingProperties.t.sol",
+    "test/helpers/KeeperScheduledWorkExecutionHarness.sol"
+  ],
+  "files": {
+    "contracts/interfaces/IAsyncExitLedger.sol": {
+      "origin": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/contracts/interfaces/IAsyncExitLedger.sol",
+      "bytes": 4537,
+      "sha256": "53489cf53778d015e83d9d69a9e6241cdc572f9bbe48ad7b94a1665f522e7f12"
+    },
+    "contracts/interfaces/IExternalVenue4626.sol": {
+      "origin": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/contracts/interfaces/IExternalVenue4626.sol",
+      "bytes": 1951,
+      "sha256": "b81372f34d827ec14c0130c24f2666489b15d035ca03ceb8cb821db69aa50343"
+    },
+    "contracts/interfaces/IKeeperWorkRootLedger.sol": {
+      "origin": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/contracts/interfaces/IKeeperWorkRootLedger.sol",
+      "bytes": 2630,
+      "sha256": "6f4e494c9c1ee24368d4811f004c24141dcdf6824c277c016a187a56ad9f8f50"
+    },
+    "contracts/interfaces/IScheduledOneShot4626.sol": {
+      "origin": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/contracts/interfaces/IScheduledOneShot4626.sol",
+      "bytes": 2952,
+      "sha256": "e1315c007ab389413523b05b5e51ff61736f6607a9ccb2c13ae3fc8eb2bb8546"
+    },
+    "contracts/interfaces/IScheduledOneShotVenue.sol": {
+      "origin": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/contracts/interfaces/IScheduledOneShotVenue.sol",
+      "bytes": 661,
+      "sha256": "0aea637154809fa2fbde9eca721c531c955610e6af91619b2577e54df274d309"
+    },
+    "contracts/lib/KeeperScheduledWorkBinding.sol": {
+      "origin": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/contracts/lib/KeeperScheduledWorkBinding.sol",
+      "bytes": 15936,
+      "sha256": "a09089f57eb734f11249a61d3166d3c58ce0ace01076e0a539f0c48f1b362cb3"
+    },
+    "contracts/vaults/AsyncExitLedger.sol": {
+      "origin": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/contracts/vaults/AsyncExitLedger.sol",
+      "bytes": 17917,
+      "sha256": "4e6bc0035a9dfda40480984642c7be0ec572d35401f60f6a1e60acee9c698018"
+    },
+    "contracts/vaults/KeeperWorkRootLedger.sol": {
+      "origin": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/contracts/vaults/KeeperWorkRootLedger.sol",
+      "bytes": 13757,
+      "sha256": "ebdfd9ff09d7e7dc5d0f765034cb6750dbf96c03b2ab9256ecbdccf0f1a7115a"
+    },
+    "contracts/vaults/ScheduledOneShot4626.sol": {
+      "origin": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/contracts/vaults/ScheduledOneShot4626.sol",
+      "bytes": 23961,
+      "sha256": "5ad3aa6bc5dcc53acf5abd655eb4e441aaa12bd779ac95ba10995bf2f60c081e"
+    },
+    "contracts/vaults/ScheduledOneShot4626Factory.sol": {
+      "origin": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/contracts/vaults/ScheduledOneShot4626Factory.sol",
+      "bytes": 4196,
+      "sha256": "5db0a9a1a4f24061f5010f0c55cc574e49ca2ec53959aa23514eba4c1b3a2d6e"
+    },
+    "lib/forge-std/src/Base.sol": {
+      "origin": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/lib/forge-std/src/Base.sol",
+      "bytes": 2248,
+      "sha256": "76b05dda37981797d3d403f29fc6cad79b46e2fc11da47d649ff13acb69158b2"
+    },
+    "lib/forge-std/src/StdAssertions.sol": {
+      "origin": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/lib/forge-std/src/StdAssertions.sol",
+      "bytes": 58826,
+      "sha256": "969d187807ab6efd54b3b5f255ff7b6f1b130797ddc54fefadc4e4dea9ee8d7b"
+    },
+    "lib/forge-std/src/StdChains.sol": {
+      "origin": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/lib/forge-std/src/StdChains.sol",
+      "bytes": 15470,
+      "sha256": "527455709ac3e7eaf762a86d472ab5081407c46846383e3a261df96b47ca0a4b"
+    },
+    "lib/forge-std/src/StdCheats.sol": {
+      "origin": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/lib/forge-std/src/StdCheats.sol",
+      "bytes": 33497,
+      "sha256": "ff084bfd87e63ea8a7e16875744d17b0fbbe14ad0cb2d52d787841c6b5c2f7df"
+    },
+    "lib/forge-std/src/StdConstants.sol": {
+      "origin": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/lib/forge-std/src/StdConstants.sol",
+      "bytes": 1882,
+      "sha256": "17dfd996881264de1e6af6697a3dc7a56ae8ff0717e4cb4f1685bd7fb3a45147"
+    },
+    "lib/forge-std/src/StdError.sol": {
+      "origin": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/lib/forge-std/src/StdError.sol",
+      "bytes": 1915,
+      "sha256": "c1f7271f11a44628810ef6beb2da0c43add131ff9cfcac4d7acd633c269ccf7d"
+    },
+    "lib/forge-std/src/StdInvariant.sol": {
+      "origin": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/lib/forge-std/src/StdInvariant.sol",
+      "bytes": 7264,
+      "sha256": "7d3a62087c7d06766e99f8e4f4e50997b0ff8730fb304986f2c4cd895a67fbbd"
+    },
+    "lib/forge-std/src/StdJson.sol": {
+      "origin": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/lib/forge-std/src/StdJson.sol",
+      "bytes": 9643,
+      "sha256": "95c69f1c24a366a2d90e7c301ed61d165ccc42f9ccd6c468e5ede2950712c9fb"
+    },
+    "lib/forge-std/src/StdMath.sol": {
+      "origin": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/lib/forge-std/src/StdMath.sol",
+      "bytes": 2928,
+      "sha256": "0fa4e264a66aa539aa11950aee295555bce491c4ee3dd18ba8a702828368c46d"
+    },
+    "lib/forge-std/src/StdStorage.sol": {
+      "origin": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/lib/forge-std/src/StdStorage.sol",
+      "bytes": 17995,
+      "sha256": "c3bdc55f5079ece5f4aaa5f6e2f4dc1c744eb17bbfdce18614e5787ee6ceff09"
+    },
+    "lib/forge-std/src/StdStyle.sol": {
+      "origin": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/lib/forge-std/src/StdStyle.sol",
+      "bytes": 10476,
+      "sha256": "3803f5f2ef9a9a7f07342ee3a0522a615834d13130aeeeb9c1ef0444520fbc17"
+    },
+    "lib/forge-std/src/StdToml.sol": {
+      "origin": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/lib/forge-std/src/StdToml.sol",
+      "bytes": 9643,
+      "sha256": "d3fc05f5edc6abc22084e84eda605f8de2e2a1bd4908df992b431e73f0690cdd"
+    },
+    "lib/forge-std/src/StdUtils.sol": {
+      "origin": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/lib/forge-std/src/StdUtils.sol",
+      "bytes": 9504,
+      "sha256": "5e40cd3d1bac6bb3268a28e9375a4c385a3b92aca109191173af0be9ec6c4de9"
+    },
+    "lib/forge-std/src/Test.sol": {
+      "origin": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/lib/forge-std/src/Test.sol",
+      "bytes": 1075,
+      "sha256": "2e69383110d088b4c413edf79bb71f9d05e4791625fb7fa53429d34440ea50dd"
+    },
+    "lib/forge-std/src/Vm.sol": {
+      "origin": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/lib/forge-std/src/Vm.sol",
+      "bytes": 134099,
+      "sha256": "d898c65c852bd546abf5447a21b64b3567260f1b71f0c31615f3625d9afeb6a9"
+    },
+    "lib/forge-std/src/console.sol": {
+      "origin": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/lib/forge-std/src/console.sol",
+      "bytes": 71039,
+      "sha256": "894dc6e40fe62d887df6243112d8c775df2db60babc3024ee04a5564b90af64d"
+    },
+    "lib/forge-std/src/console2.sol": {
+      "origin": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/lib/forge-std/src/console2.sol",
+      "bytes": 131,
+      "sha256": "62d8ccbd118fec4f99c5e847322d6ca0d7fbe6a0a16e5a26b0590869fcd69357"
+    },
+    "lib/forge-std/src/interfaces/IMulticall3.sol": {
+      "origin": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/lib/forge-std/src/interfaces/IMulticall3.sol",
+      "bytes": 2141,
+      "sha256": "890a5b361034daa6006b3ba2275e743cd6197c4d81e3df5732cdce731d3c0868"
+    },
+    "lib/forge-std/src/safeconsole.sol": {
+      "origin": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/lib/forge-std/src/safeconsole.sol",
+      "bytes": 408927,
+      "sha256": "fd74d8ed377e1470217cd6dce7699dcbc4e79b3893f17ae2a298c0e7e4418181"
+    },
+    "lib/openzeppelin-contracts/contracts/interfaces/IERC1363.sol": {
+      "origin": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/lib/openzeppelin-contracts/contracts/interfaces/IERC1363.sol",
+      "bytes": 4454,
+      "sha256": "9c3a75a925a6dac9e88b03cddc58d42fe3131b0aaaad84408521f3f7af2f991b"
+    },
+    "lib/openzeppelin-contracts/contracts/interfaces/IERC165.sol": {
+      "origin": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/lib/openzeppelin-contracts/contracts/interfaces/IERC165.sol",
+      "bytes": 193,
+      "sha256": "dfb3f56fa928a7c6cae41a7ce2c86b9210fa18d33fa26389099d66a0fa790368"
+    },
+    "lib/openzeppelin-contracts/contracts/interfaces/IERC20.sol": {
+      "origin": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/lib/openzeppelin-contracts/contracts/interfaces/IERC20.sol",
+      "bytes": 182,
+      "sha256": "0158e2d3e0e28bedd99eec13dcf1a8aa3a70a5b7e4bb2ad709609c95fcc740d1"
+    },
+    "lib/openzeppelin-contracts/contracts/interfaces/IERC20Metadata.sol": {
+      "origin": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/lib/openzeppelin-contracts/contracts/interfaces/IERC20Metadata.sol",
+      "bytes": 216,
+      "sha256": "0ef8d844d8e066abd5c0d8cc1c550c89f2628a4ea9c9bb16c7593d4207800ca8"
+    },
+    "lib/openzeppelin-contracts/contracts/interfaces/IERC4626.sol": {
+      "origin": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/lib/openzeppelin-contracts/contracts/interfaces/IERC4626.sol",
+      "bytes": 12210,
+      "sha256": "a43d346b74ce2cfa871ce3386aaaf6aec719e205e7c8148efc1c95612fc7b8eb"
+    },
+    "lib/openzeppelin-contracts/contracts/interfaces/draft-IERC6093.sol": {
+      "origin": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/lib/openzeppelin-contracts/contracts/interfaces/draft-IERC6093.sol",
+      "bytes": 6540,
+      "sha256": "fa7068f56bc180571a6095be6eaef06d51dbe81e30cb128397d993c9599ecc30"
+    },
+    "lib/openzeppelin-contracts/contracts/token/ERC20/ERC20.sol": {
+      "origin": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/lib/openzeppelin-contracts/contracts/token/ERC20/ERC20.sol",
+      "bytes": 10800,
+      "sha256": "50f34ae16a067a41c2c1091445d11d63788e54c717677cb6d6b0e4cdea2ad21d"
+    },
+    "lib/openzeppelin-contracts/contracts/token/ERC20/IERC20.sol": {
+      "origin": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/lib/openzeppelin-contracts/contracts/token/ERC20/IERC20.sol",
+      "bytes": 2781,
+      "sha256": "01b6f5c4fa45fd38822b286ecef6daf983d27306dd6362496fa71b3e4600b72c"
+    },
+    "lib/openzeppelin-contracts/contracts/token/ERC20/extensions/ERC4626.sol": {
+      "origin": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/lib/openzeppelin-contracts/contracts/token/ERC20/extensions/ERC4626.sol",
+      "bytes": 13125,
+      "sha256": "e4753424e90eaba391e8ba78bc86c32cf2a38497a2211061f017ae5e93abc08a"
+    },
+    "lib/openzeppelin-contracts/contracts/token/ERC20/extensions/IERC20Metadata.sol": {
+      "origin": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/lib/openzeppelin-contracts/contracts/token/ERC20/extensions/IERC20Metadata.sol",
+      "bytes": 684,
+      "sha256": "0b7132f17d14d1d84b41b0bb429be62dafdff00fd3470f68724d8018eb07f57a"
+    },
+    "lib/openzeppelin-contracts/contracts/token/ERC20/utils/SafeERC20.sol": {
+      "origin": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/lib/openzeppelin-contracts/contracts/token/ERC20/utils/SafeERC20.sol",
+      "bytes": 13963,
+      "sha256": "2a29d6f5e9789cd48c1630fa7fa9b870316bf88e53f0a5af7882fe09610ca1eb"
+    },
+    "lib/openzeppelin-contracts/contracts/utils/Context.sol": {
+      "origin": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/lib/openzeppelin-contracts/contracts/utils/Context.sol",
+      "bytes": 963,
+      "sha256": "847fda5460fee70f56f4200f59b82ae622bb03c79c77e67af010e31b7e2cc5b6"
+    },
+    "lib/openzeppelin-contracts/contracts/utils/LowLevelCall.sol": {
+      "origin": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/lib/openzeppelin-contracts/contracts/utils/LowLevelCall.sol",
+      "bytes": 5547,
+      "sha256": "e128cbe9c6c406d5a42c26e4079c0a95b369ce552f2d0c3dfd2fcb836c5708f2"
+    },
+    "lib/openzeppelin-contracts/contracts/utils/Memory.sol": {
+      "origin": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/lib/openzeppelin-contracts/contracts/utils/Memory.sol",
+      "bytes": 6094,
+      "sha256": "7163c8f867f59e7af3702695b3a4e54eb7564850ff4c80ac90065e406fe7fe83"
+    },
+    "lib/openzeppelin-contracts/contracts/utils/Panic.sol": {
+      "origin": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/lib/openzeppelin-contracts/contracts/utils/Panic.sol",
+      "bytes": 1973,
+      "sha256": "270fc8401c1a13fae6a7a4a2dd6e381b95d658896701e51f0d3e2688acab3dec"
+    },
+    "lib/openzeppelin-contracts/contracts/utils/ReentrancyGuard.sol": {
+      "origin": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/lib/openzeppelin-contracts/contracts/utils/ReentrancyGuard.sol",
+      "bytes": 4766,
+      "sha256": "94e409e8f6e3184236651a6cc2b1a6a3ea0f0a25eb85b71e524ad5791bb2fbc8"
+    },
+    "lib/openzeppelin-contracts/contracts/utils/StorageSlot.sol": {
+      "origin": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/lib/openzeppelin-contracts/contracts/utils/StorageSlot.sol",
+      "bytes": 4182,
+      "sha256": "75704538dcb223239280c6726d9a31cf769a7816718517c997fc7d63bdb70778"
+    },
+    "lib/openzeppelin-contracts/contracts/utils/introspection/IERC165.sol": {
+      "origin": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/lib/openzeppelin-contracts/contracts/utils/introspection/IERC165.sol",
+      "bytes": 871,
+      "sha256": "9055c2994b37dea1a41b7b7926dcb510f05dbe2540b0aafc5fbee9558fffd0ca"
+    },
+    "lib/openzeppelin-contracts/contracts/utils/math/Math.sol": {
+      "origin": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/lib/openzeppelin-contracts/contracts/utils/math/Math.sol",
+      "bytes": 32664,
+      "sha256": "bdfdbe133991c0c78042957ff5cd97167926fcaf6d15664f3835a076cb066457"
+    },
+    "lib/openzeppelin-contracts/contracts/utils/math/SafeCast.sol": {
+      "origin": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/lib/openzeppelin-contracts/contracts/utils/math/SafeCast.sol",
+      "bytes": 34940,
+      "sha256": "5779bc848bde39f1ad7bc02b4f708a0040888e0083b1a33f119cd94639350134"
+    },
+    "test/KeeperScheduledWorkBindingMultiDemand.t.sol": {
+      "origin": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/test/KeeperScheduledWorkBindingMultiDemand.t.sol",
+      "bytes": 15076,
+      "sha256": "0af662c850920c0151511b9f74860aabfd42c7c9d7b299023cb2a0faac031450"
+    },
+    "test/KeeperScheduledWorkBindingProperties.t.sol": {
+      "origin": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/test/KeeperScheduledWorkBindingProperties.t.sol",
+      "bytes": 23323,
+      "sha256": "2dff495d0f7ef1b68b92739b7b7e1f01b1ad521d9494b53c71139d0ca5669af3"
+    },
+    "test/helpers/KeeperScheduledWorkExecutionHarness.sol": {
+      "origin": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/test/helpers/KeeperScheduledWorkExecutionHarness.sol",
+      "bytes": 4869,
+      "sha256": "584e551feb75c9a6c54ea5ec6c0037e4a83155c85d37769ca92de53bf6216464"
+    }
+  },
+  "import_edges": [
+    {
+      "importer": "contracts/interfaces/IScheduledOneShot4626.sol",
+      "import": "@openzeppelin/contracts/interfaces/IERC4626.sol",
+      "resolved": "lib/openzeppelin-contracts/contracts/interfaces/IERC4626.sol",
+      "line": 4
+    },
+    {
+      "importer": "contracts/lib/KeeperScheduledWorkBinding.sol",
+      "import": "../interfaces/IScheduledOneShot4626.sol",
+      "resolved": "contracts/interfaces/IScheduledOneShot4626.sol",
+      "line": 4
+    },
+    {
+      "importer": "contracts/lib/KeeperScheduledWorkBinding.sol",
+      "import": "../interfaces/IAsyncExitLedger.sol",
+      "resolved": "contracts/interfaces/IAsyncExitLedger.sol",
+      "line": 5
+    },
+    {
+      "importer": "contracts/lib/KeeperScheduledWorkBinding.sol",
+      "import": "../interfaces/IKeeperWorkRootLedger.sol",
+      "resolved": "contracts/interfaces/IKeeperWorkRootLedger.sol",
+      "line": 6
+    },
+    {
+      "importer": "contracts/lib/KeeperScheduledWorkBinding.sol",
+      "import": "../vaults/ScheduledOneShot4626Factory.sol",
+      "resolved": "contracts/vaults/ScheduledOneShot4626Factory.sol",
+      "line": 7
+    },
+    {
+      "importer": "contracts/vaults/AsyncExitLedger.sol",
+      "import": "@openzeppelin/contracts/utils/math/Math.sol",
+      "resolved": "lib/openzeppelin-contracts/contracts/utils/math/Math.sol",
+      "line": 4
+    },
+    {
+      "importer": "contracts/vaults/AsyncExitLedger.sol",
+      "import": "../interfaces/IAsyncExitLedger.sol",
+      "resolved": "contracts/interfaces/IAsyncExitLedger.sol",
+      "line": 5
+    },
+    {
+      "importer": "contracts/vaults/KeeperWorkRootLedger.sol",
+      "import": "@openzeppelin/contracts/utils/math/Math.sol",
+      "resolved": "lib/openzeppelin-contracts/contracts/utils/math/Math.sol",
+      "line": 4
+    },
+    {
+      "importer": "contracts/vaults/KeeperWorkRootLedger.sol",
+      "import": "../interfaces/IKeeperWorkRootLedger.sol",
+      "resolved": "contracts/interfaces/IKeeperWorkRootLedger.sol",
+      "line": 5
+    },
+    {
+      "importer": "contracts/vaults/ScheduledOneShot4626.sol",
+      "import": "@openzeppelin/contracts/token/ERC20/IERC20.sol",
+      "resolved": "lib/openzeppelin-contracts/contracts/token/ERC20/IERC20.sol",
+      "line": 4
+    },
+    {
+      "importer": "contracts/vaults/ScheduledOneShot4626.sol",
+      "import": "@openzeppelin/contracts/interfaces/IERC4626.sol",
+      "resolved": "lib/openzeppelin-contracts/contracts/interfaces/IERC4626.sol",
+      "line": 5
+    },
+    {
+      "importer": "contracts/vaults/ScheduledOneShot4626.sol",
+      "import": "@openzeppelin/contracts/token/ERC20/ERC20.sol",
+      "resolved": "lib/openzeppelin-contracts/contracts/token/ERC20/ERC20.sol",
+      "line": 6
+    },
+    {
+      "importer": "contracts/vaults/ScheduledOneShot4626.sol",
+      "import": "@openzeppelin/contracts/token/ERC20/extensions/ERC4626.sol",
+      "resolved": "lib/openzeppelin-contracts/contracts/token/ERC20/extensions/ERC4626.sol",
+      "line": 7
+    },
+    {
+      "importer": "contracts/vaults/ScheduledOneShot4626.sol",
+      "import": "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol",
+      "resolved": "lib/openzeppelin-contracts/contracts/token/ERC20/utils/SafeERC20.sol",
+      "line": 8
+    },
+    {
+      "importer": "contracts/vaults/ScheduledOneShot4626.sol",
+      "import": "@openzeppelin/contracts/utils/ReentrancyGuard.sol",
+      "resolved": "lib/openzeppelin-contracts/contracts/utils/ReentrancyGuard.sol",
+      "line": 9
+    },
+    {
+      "importer": "contracts/vaults/ScheduledOneShot4626.sol",
+      "import": "../interfaces/IAsyncExitLedger.sol",
+      "resolved": "contracts/interfaces/IAsyncExitLedger.sol",
+      "line": 11
+    },
+    {
+      "importer": "contracts/vaults/ScheduledOneShot4626.sol",
+      "import": "../interfaces/IExternalVenue4626.sol",
+      "resolved": "contracts/interfaces/IExternalVenue4626.sol",
+      "line": 12
+    },
+    {
+      "importer": "contracts/vaults/ScheduledOneShot4626.sol",
+      "import": "../interfaces/IScheduledOneShotVenue.sol",
+      "resolved": "contracts/interfaces/IScheduledOneShotVenue.sol",
+      "line": 13
+    },
+    {
+      "importer": "contracts/vaults/ScheduledOneShot4626.sol",
+      "import": "../interfaces/IScheduledOneShot4626.sol",
+      "resolved": "contracts/interfaces/IScheduledOneShot4626.sol",
+      "line": 14
+    },
+    {
+      "importer": "contracts/vaults/ScheduledOneShot4626.sol",
+      "import": "./AsyncExitLedger.sol",
+      "resolved": "contracts/vaults/AsyncExitLedger.sol",
+      "line": 15
+    },
+    {
+      "importer": "contracts/vaults/ScheduledOneShot4626Factory.sol",
+      "import": "../interfaces/IScheduledOneShot4626.sol",
+      "resolved": "contracts/interfaces/IScheduledOneShot4626.sol",
+      "line": 4
+    },
+    {
+      "importer": "contracts/vaults/ScheduledOneShot4626Factory.sol",
+      "import": "./ScheduledOneShot4626.sol",
+      "resolved": "contracts/vaults/ScheduledOneShot4626.sol",
+      "line": 5
+    },
+    {
+      "importer": "lib/forge-std/src/Base.sol",
+      "import": "./StdStorage.sol",
+      "resolved": "lib/forge-std/src/StdStorage.sol",
+      "line": 4
+    },
+    {
+      "importer": "lib/forge-std/src/Base.sol",
+      "import": "./Vm.sol",
+      "resolved": "lib/forge-std/src/Vm.sol",
+      "line": 5
+    },
+    {
+      "importer": "lib/forge-std/src/StdAssertions.sol",
+      "import": "./Vm.sol",
+      "resolved": "lib/forge-std/src/Vm.sol",
+      "line": 4
+    },
+    {
+      "importer": "lib/forge-std/src/StdChains.sol",
+      "import": "./Vm.sol",
+      "resolved": "lib/forge-std/src/Vm.sol",
+      "line": 4
+    },
+    {
+      "importer": "lib/forge-std/src/StdCheats.sol",
+      "import": "./StdStorage.sol",
+      "resolved": "lib/forge-std/src/StdStorage.sol",
+      "line": 4
+    },
+    {
+      "importer": "lib/forge-std/src/StdCheats.sol",
+      "import": "./console2.sol",
+      "resolved": "lib/forge-std/src/console2.sol",
+      "line": 5
+    },
+    {
+      "importer": "lib/forge-std/src/StdCheats.sol",
+      "import": "./Vm.sol",
+      "resolved": "lib/forge-std/src/Vm.sol",
+      "line": 6
+    },
+    {
+      "importer": "lib/forge-std/src/StdConstants.sol",
+      "import": "./interfaces/IMulticall3.sol",
+      "resolved": "lib/forge-std/src/interfaces/IMulticall3.sol",
+      "line": 4
+    },
+    {
+      "importer": "lib/forge-std/src/StdConstants.sol",
+      "import": "./Vm.sol",
+      "resolved": "lib/forge-std/src/Vm.sol",
+      "line": 5
+    },
+    {
+      "importer": "lib/forge-std/src/StdJson.sol",
+      "import": "./Vm.sol",
+      "resolved": "lib/forge-std/src/Vm.sol",
+      "line": 4
+    },
+    {
+      "importer": "lib/forge-std/src/StdStorage.sol",
+      "import": "./Vm.sol",
+      "resolved": "lib/forge-std/src/Vm.sol",
+      "line": 4
+    },
+    {
+      "importer": "lib/forge-std/src/StdStyle.sol",
+      "import": "./Vm.sol",
+      "resolved": "lib/forge-std/src/Vm.sol",
+      "line": 4
+    },
+    {
+      "importer": "lib/forge-std/src/StdToml.sol",
+      "import": "./Vm.sol",
+      "resolved": "lib/forge-std/src/Vm.sol",
+      "line": 4
+    },
+    {
+      "importer": "lib/forge-std/src/StdUtils.sol",
+      "import": "./interfaces/IMulticall3.sol",
+      "resolved": "lib/forge-std/src/interfaces/IMulticall3.sol",
+      "line": 4
+    },
+    {
+      "importer": "lib/forge-std/src/StdUtils.sol",
+      "import": "./StdConstants.sol",
+      "resolved": "lib/forge-std/src/StdConstants.sol",
+      "line": 5
+    },
+    {
+      "importer": "lib/forge-std/src/StdUtils.sol",
+      "import": "./Vm.sol",
+      "resolved": "lib/forge-std/src/Vm.sol",
+      "line": 6
+    },
+    {
+      "importer": "lib/forge-std/src/Test.sol",
+      "import": "./console.sol",
+      "resolved": "lib/forge-std/src/console.sol",
+      "line": 8
+    },
+    {
+      "importer": "lib/forge-std/src/Test.sol",
+      "import": "./console2.sol",
+      "resolved": "lib/forge-std/src/console2.sol",
+      "line": 9
+    },
+    {
+      "importer": "lib/forge-std/src/Test.sol",
+      "import": "./safeconsole.sol",
+      "resolved": "lib/forge-std/src/safeconsole.sol",
+      "line": 10
+    },
+    {
+      "importer": "lib/forge-std/src/Test.sol",
+      "import": "./StdAssertions.sol",
+      "resolved": "lib/forge-std/src/StdAssertions.sol",
+      "line": 11
+    },
+    {
+      "importer": "lib/forge-std/src/Test.sol",
+      "import": "./StdChains.sol",
+      "resolved": "lib/forge-std/src/StdChains.sol",
+      "line": 12
+    },
+    {
+      "importer": "lib/forge-std/src/Test.sol",
+      "import": "./StdCheats.sol",
+      "resolved": "lib/forge-std/src/StdCheats.sol",
+      "line": 13
+    },
+    {
+      "importer": "lib/forge-std/src/Test.sol",
+      "import": "./StdConstants.sol",
+      "resolved": "lib/forge-std/src/StdConstants.sol",
+      "line": 14
+    },
+    {
+      "importer": "lib/forge-std/src/Test.sol",
+      "import": "./StdError.sol",
+      "resolved": "lib/forge-std/src/StdError.sol",
+      "line": 15
+    },
+    {
+      "importer": "lib/forge-std/src/Test.sol",
+      "import": "./StdInvariant.sol",
+      "resolved": "lib/forge-std/src/StdInvariant.sol",
+      "line": 16
+    },
+    {
+      "importer": "lib/forge-std/src/Test.sol",
+      "import": "./StdJson.sol",
+      "resolved": "lib/forge-std/src/StdJson.sol",
+      "line": 17
+    },
+    {
+      "importer": "lib/forge-std/src/Test.sol",
+      "import": "./StdMath.sol",
+      "resolved": "lib/forge-std/src/StdMath.sol",
+      "line": 18
+    },
+    {
+      "importer": "lib/forge-std/src/Test.sol",
+      "import": "./StdStorage.sol",
+      "resolved": "lib/forge-std/src/StdStorage.sol",
+      "line": 19
+    },
+    {
+      "importer": "lib/forge-std/src/Test.sol",
+      "import": "./StdStyle.sol",
+      "resolved": "lib/forge-std/src/StdStyle.sol",
+      "line": 20
+    },
+    {
+      "importer": "lib/forge-std/src/Test.sol",
+      "import": "./StdToml.sol",
+      "resolved": "lib/forge-std/src/StdToml.sol",
+      "line": 21
+    },
+    {
+      "importer": "lib/forge-std/src/Test.sol",
+      "import": "./StdUtils.sol",
+      "resolved": "lib/forge-std/src/StdUtils.sol",
+      "line": 22
+    },
+    {
+      "importer": "lib/forge-std/src/Test.sol",
+      "import": "./Vm.sol",
+      "resolved": "lib/forge-std/src/Vm.sol",
+      "line": 23
+    },
+    {
+      "importer": "lib/forge-std/src/Test.sol",
+      "import": "./Base.sol",
+      "resolved": "lib/forge-std/src/Base.sol",
+      "line": 26
+    },
+    {
+      "importer": "lib/forge-std/src/console2.sol",
+      "import": "./console.sol",
+      "resolved": "lib/forge-std/src/console.sol",
+      "line": 4
+    },
+    {
+      "importer": "lib/openzeppelin-contracts/contracts/interfaces/IERC1363.sol",
+      "import": "./IERC20.sol",
+      "resolved": "lib/openzeppelin-contracts/contracts/interfaces/IERC20.sol",
+      "line": 6
+    },
+    {
+      "importer": "lib/openzeppelin-contracts/contracts/interfaces/IERC1363.sol",
+      "import": "./IERC165.sol",
+      "resolved": "lib/openzeppelin-contracts/contracts/interfaces/IERC165.sol",
+      "line": 7
+    },
+    {
+      "importer": "lib/openzeppelin-contracts/contracts/interfaces/IERC165.sol",
+      "import": "../utils/introspection/IERC165.sol",
+      "resolved": "lib/openzeppelin-contracts/contracts/utils/introspection/IERC165.sol",
+      "line": 6
+    },
+    {
+      "importer": "lib/openzeppelin-contracts/contracts/interfaces/IERC20.sol",
+      "import": "../token/ERC20/IERC20.sol",
+      "resolved": "lib/openzeppelin-contracts/contracts/token/ERC20/IERC20.sol",
+      "line": 6
+    },
+    {
+      "importer": "lib/openzeppelin-contracts/contracts/interfaces/IERC20Metadata.sol",
+      "import": "../token/ERC20/extensions/IERC20Metadata.sol",
+      "resolved": "lib/openzeppelin-contracts/contracts/token/ERC20/extensions/IERC20Metadata.sol",
+      "line": 6
+    },
+    {
+      "importer": "lib/openzeppelin-contracts/contracts/interfaces/IERC4626.sol",
+      "import": "../token/ERC20/IERC20.sol",
+      "resolved": "lib/openzeppelin-contracts/contracts/token/ERC20/IERC20.sol",
+      "line": 6
+    },
+    {
+      "importer": "lib/openzeppelin-contracts/contracts/interfaces/IERC4626.sol",
+      "import": "../token/ERC20/extensions/IERC20Metadata.sol",
+      "resolved": "lib/openzeppelin-contracts/contracts/token/ERC20/extensions/IERC20Metadata.sol",
+      "line": 7
+    },
+    {
+      "importer": "lib/openzeppelin-contracts/contracts/token/ERC20/ERC20.sol",
+      "import": "./IERC20.sol",
+      "resolved": "lib/openzeppelin-contracts/contracts/token/ERC20/IERC20.sol",
+      "line": 6
+    },
+    {
+      "importer": "lib/openzeppelin-contracts/contracts/token/ERC20/ERC20.sol",
+      "import": "./extensions/IERC20Metadata.sol",
+      "resolved": "lib/openzeppelin-contracts/contracts/token/ERC20/extensions/IERC20Metadata.sol",
+      "line": 7
+    },
+    {
+      "importer": "lib/openzeppelin-contracts/contracts/token/ERC20/ERC20.sol",
+      "import": "../../utils/Context.sol",
+      "resolved": "lib/openzeppelin-contracts/contracts/utils/Context.sol",
+      "line": 8
+    },
+    {
+      "importer": "lib/openzeppelin-contracts/contracts/token/ERC20/ERC20.sol",
+      "import": "../../interfaces/draft-IERC6093.sol",
+      "resolved": "lib/openzeppelin-contracts/contracts/interfaces/draft-IERC6093.sol",
+      "line": 9
+    },
+    {
+      "importer": "lib/openzeppelin-contracts/contracts/token/ERC20/extensions/ERC4626.sol",
+      "import": "../ERC20.sol",
+      "resolved": "lib/openzeppelin-contracts/contracts/token/ERC20/ERC20.sol",
+      "line": 6
+    },
+    {
+      "importer": "lib/openzeppelin-contracts/contracts/token/ERC20/extensions/ERC4626.sol",
+      "import": "../utils/SafeERC20.sol",
+      "resolved": "lib/openzeppelin-contracts/contracts/token/ERC20/utils/SafeERC20.sol",
+      "line": 7
+    },
+    {
+      "importer": "lib/openzeppelin-contracts/contracts/token/ERC20/extensions/ERC4626.sol",
+      "import": "../../../interfaces/IERC4626.sol",
+      "resolved": "lib/openzeppelin-contracts/contracts/interfaces/IERC4626.sol",
+      "line": 8
+    },
+    {
+      "importer": "lib/openzeppelin-contracts/contracts/token/ERC20/extensions/ERC4626.sol",
+      "import": "../../../utils/LowLevelCall.sol",
+      "resolved": "lib/openzeppelin-contracts/contracts/utils/LowLevelCall.sol",
+      "line": 9
+    },
+    {
+      "importer": "lib/openzeppelin-contracts/contracts/token/ERC20/extensions/ERC4626.sol",
+      "import": "../../../utils/Memory.sol",
+      "resolved": "lib/openzeppelin-contracts/contracts/utils/Memory.sol",
+      "line": 10
+    },
+    {
+      "importer": "lib/openzeppelin-contracts/contracts/token/ERC20/extensions/ERC4626.sol",
+      "import": "../../../utils/math/Math.sol",
+      "resolved": "lib/openzeppelin-contracts/contracts/utils/math/Math.sol",
+      "line": 11
+    },
+    {
+      "importer": "lib/openzeppelin-contracts/contracts/token/ERC20/extensions/IERC20Metadata.sol",
+      "import": "../IERC20.sol",
+      "resolved": "lib/openzeppelin-contracts/contracts/token/ERC20/IERC20.sol",
+      "line": 6
+    },
+    {
+      "importer": "lib/openzeppelin-contracts/contracts/token/ERC20/utils/SafeERC20.sol",
+      "import": "../IERC20.sol",
+      "resolved": "lib/openzeppelin-contracts/contracts/token/ERC20/IERC20.sol",
+      "line": 6
+    },
+    {
+      "importer": "lib/openzeppelin-contracts/contracts/token/ERC20/utils/SafeERC20.sol",
+      "import": "../../../interfaces/IERC1363.sol",
+      "resolved": "lib/openzeppelin-contracts/contracts/interfaces/IERC1363.sol",
+      "line": 7
+    },
+    {
+      "importer": "lib/openzeppelin-contracts/contracts/token/ERC20/utils/SafeERC20.sol",
+      "import": "../../../interfaces/IERC20Metadata.sol",
+      "resolved": "lib/openzeppelin-contracts/contracts/interfaces/IERC20Metadata.sol",
+      "line": 8
+    },
+    {
+      "importer": "lib/openzeppelin-contracts/contracts/utils/Memory.sol",
+      "import": "./Panic.sol",
+      "resolved": "lib/openzeppelin-contracts/contracts/utils/Panic.sol",
+      "line": 6
+    },
+    {
+      "importer": "lib/openzeppelin-contracts/contracts/utils/Memory.sol",
+      "import": "./math/Math.sol",
+      "resolved": "lib/openzeppelin-contracts/contracts/utils/math/Math.sol",
+      "line": 7
+    },
+    {
+      "importer": "lib/openzeppelin-contracts/contracts/utils/ReentrancyGuard.sol",
+      "import": "./StorageSlot.sol",
+      "resolved": "lib/openzeppelin-contracts/contracts/utils/StorageSlot.sol",
+      "line": 6
+    },
+    {
+      "importer": "lib/openzeppelin-contracts/contracts/utils/math/Math.sol",
+      "import": "../Panic.sol",
+      "resolved": "lib/openzeppelin-contracts/contracts/utils/Panic.sol",
+      "line": 6
+    },
+    {
+      "importer": "lib/openzeppelin-contracts/contracts/utils/math/Math.sol",
+      "import": "./SafeCast.sol",
+      "resolved": "lib/openzeppelin-contracts/contracts/utils/math/SafeCast.sol",
+      "line": 7
+    },
+    {
+      "importer": "test/KeeperScheduledWorkBindingMultiDemand.t.sol",
+      "import": "./KeeperScheduledWorkBindingProperties.t.sol",
+      "resolved": "test/KeeperScheduledWorkBindingProperties.t.sol",
+      "line": 4
+    },
+    {
+      "importer": "test/KeeperScheduledWorkBindingMultiDemand.t.sol",
+      "import": "../contracts/lib/KeeperScheduledWorkBinding.sol",
+      "resolved": "contracts/lib/KeeperScheduledWorkBinding.sol",
+      "line": 5
+    },
+    {
+      "importer": "test/KeeperScheduledWorkBindingMultiDemand.t.sol",
+      "import": "../contracts/interfaces/IAsyncExitLedger.sol",
+      "resolved": "contracts/interfaces/IAsyncExitLedger.sol",
+      "line": 6
+    },
+    {
+      "importer": "test/KeeperScheduledWorkBindingMultiDemand.t.sol",
+      "import": "../contracts/interfaces/IKeeperWorkRootLedger.sol",
+      "resolved": "contracts/interfaces/IKeeperWorkRootLedger.sol",
+      "line": 7
+    },
+    {
+      "importer": "test/KeeperScheduledWorkBindingProperties.t.sol",
+      "import": "forge-std/Test.sol",
+      "resolved": "lib/forge-std/src/Test.sol",
+      "line": 4
+    },
+    {
+      "importer": "test/KeeperScheduledWorkBindingProperties.t.sol",
+      "import": "@openzeppelin/contracts/token/ERC20/ERC20.sol",
+      "resolved": "lib/openzeppelin-contracts/contracts/token/ERC20/ERC20.sol",
+      "line": 5
+    },
+    {
+      "importer": "test/KeeperScheduledWorkBindingProperties.t.sol",
+      "import": "@openzeppelin/contracts/token/ERC20/IERC20.sol",
+      "resolved": "lib/openzeppelin-contracts/contracts/token/ERC20/IERC20.sol",
+      "line": 6
+    },
+    {
+      "importer": "test/KeeperScheduledWorkBindingProperties.t.sol",
+      "import": "../contracts/lib/KeeperScheduledWorkBinding.sol",
+      "resolved": "contracts/lib/KeeperScheduledWorkBinding.sol",
+      "line": 7
+    },
+    {
+      "importer": "test/KeeperScheduledWorkBindingProperties.t.sol",
+      "import": "../contracts/interfaces/IAsyncExitLedger.sol",
+      "resolved": "contracts/interfaces/IAsyncExitLedger.sol",
+      "line": 8
+    },
+    {
+      "importer": "test/KeeperScheduledWorkBindingProperties.t.sol",
+      "import": "../contracts/interfaces/IKeeperWorkRootLedger.sol",
+      "resolved": "contracts/interfaces/IKeeperWorkRootLedger.sol",
+      "line": 9
+    },
+    {
+      "importer": "test/KeeperScheduledWorkBindingProperties.t.sol",
+      "import": "../contracts/vaults/ScheduledOneShot4626.sol",
+      "resolved": "contracts/vaults/ScheduledOneShot4626.sol",
+      "line": 10
+    },
+    {
+      "importer": "test/KeeperScheduledWorkBindingProperties.t.sol",
+      "import": "../contracts/vaults/ScheduledOneShot4626Factory.sol",
+      "resolved": "contracts/vaults/ScheduledOneShot4626Factory.sol",
+      "line": 11
+    },
+    {
+      "importer": "test/KeeperScheduledWorkBindingProperties.t.sol",
+      "import": "../contracts/vaults/KeeperWorkRootLedger.sol",
+      "resolved": "contracts/vaults/KeeperWorkRootLedger.sol",
+      "line": 12
+    },
+    {
+      "importer": "test/KeeperScheduledWorkBindingProperties.t.sol",
+      "import": "./helpers/KeeperScheduledWorkExecutionHarness.sol",
+      "resolved": "test/helpers/KeeperScheduledWorkExecutionHarness.sol",
+      "line": 13
+    },
+    {
+      "importer": "test/helpers/KeeperScheduledWorkExecutionHarness.sol",
+      "import": "@openzeppelin/contracts/token/ERC20/IERC20.sol",
+      "resolved": "lib/openzeppelin-contracts/contracts/token/ERC20/IERC20.sol",
+      "line": 4
+    },
+    {
+      "importer": "test/helpers/KeeperScheduledWorkExecutionHarness.sol",
+      "import": "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol",
+      "resolved": "lib/openzeppelin-contracts/contracts/token/ERC20/utils/SafeERC20.sol",
+      "line": 5
+    },
+    {
+      "importer": "test/helpers/KeeperScheduledWorkExecutionHarness.sol",
+      "import": "../../contracts/lib/KeeperScheduledWorkBinding.sol",
+      "resolved": "contracts/lib/KeeperScheduledWorkBinding.sol",
+      "line": 6
+    },
+    {
+      "importer": "test/helpers/KeeperScheduledWorkExecutionHarness.sol",
+      "import": "../../contracts/interfaces/IScheduledOneShot4626.sol",
+      "resolved": "contracts/interfaces/IScheduledOneShot4626.sol",
+      "line": 7
+    },
+    {
+      "importer": "test/helpers/KeeperScheduledWorkExecutionHarness.sol",
+      "import": "../../contracts/vaults/ScheduledOneShot4626Factory.sol",
+      "resolved": "contracts/vaults/ScheduledOneShot4626Factory.sol",
+      "line": 8
+    },
+    {
+      "importer": "test/helpers/KeeperScheduledWorkExecutionHarness.sol",
+      "import": "../../contracts/vaults/KeeperWorkRootLedger.sol",
+      "resolved": "contracts/vaults/KeeperWorkRootLedger.sol",
+      "line": 9
+    }
+  ],
+  "selected_contract": {
+    "name": "KeeperScheduledWorkBindingMultiDemandTest",
+    "source": "test/KeeperScheduledWorkBindingMultiDemand.t.sol",
+    "line": 15,
+    "kind": "contract",
+    "abstract": false,
+    "parents": [
+      "KeeperScheduledWorkBindingPropertyBase"
+    ],
+    "declared_tests": [
+      {
+        "name": "test_Order123_FirstObservedViaReconcile",
+        "line": 24
+      },
+      {
+        "name": "test_Order123_FirstObservedViaFinalize",
+        "line": 28
+      },
+      {
+        "name": "test_Order231_FirstObservedViaReconcile",
+        "line": 32
+      },
+      {
+        "name": "test_Order231_FirstObservedViaFinalize",
+        "line": 36
+      },
+      {
+        "name": "test_Order312_FirstObservedViaReconcile",
+        "line": 40
+      },
+      {
+        "name": "test_Order312_FirstObservedViaFinalize",
+        "line": 44
+      },
+      {
+        "name": "test_Order132_FirstObservedViaReconcile",
+        "line": 48
+      },
+      {
+        "name": "test_Order132_FirstObservedViaFinalize",
+        "line": 52
+      },
+      {
+        "name": "test_Order213_FirstObservedViaReconcile",
+        "line": 56
+      },
+      {
+        "name": "test_Order213_FirstObservedViaFinalize",
+        "line": 60
+      },
+      {
+        "name": "test_Order321_FirstObservedViaReconcile",
+        "line": 64
+      },
+      {
+        "name": "test_Order321_FirstObservedViaFinalize",
+        "line": 68
+      },
+      {
+        "name": "testFuzz_QueuedDemandOrderPreservesEveryCommitment",
+        "line": 72
+      }
+    ]
+  },
+  "declared_test_count": 13,
+  "inherited_test_entrypoints": [],
+  "effective_selected_test_count": 13,
+  "ancestor_classes": [
+    {
+      "name": "KeeperScheduledWorkBindingPropertyBase",
+      "source": "test/KeeperScheduledWorkBindingProperties.t.sol",
+      "line": 91,
+      "kind": "contract",
+      "abstract": true,
+      "parents": [
+        "Test"
+      ],
+      "declared_tests": []
+    },
+    {
+      "name": "Test",
+      "source": "lib/forge-std/src/Test.sol",
+      "line": 29,
+      "kind": "contract",
+      "abstract": true,
+      "parents": [
+        "TestBase",
+        "StdAssertions",
+        "StdChains",
+        "StdCheats",
+        "StdInvariant",
+        "StdUtils"
+      ],
+      "declared_tests": []
+    },
+    {
+      "name": "TestBase",
+      "source": "lib/forge-std/src/Base.sol",
+      "line": 44,
+      "kind": "contract",
+      "abstract": true,
+      "parents": [
+        "CommonBase"
+      ],
+      "declared_tests": []
+    },
+    {
+      "name": "StdAssertions",
+      "source": "lib/forge-std/src/StdAssertions.sol",
+      "line": 7,
+      "kind": "contract",
+      "abstract": true,
+      "parents": [],
+      "declared_tests": []
+    },
+    {
+      "name": "StdChains",
+      "source": "lib/forge-std/src/StdChains.sol",
+      "line": 34,
+      "kind": "contract",
+      "abstract": true,
+      "parents": [],
+      "declared_tests": []
+    },
+    {
+      "name": "StdCheats",
+      "source": "lib/forge-std/src/StdCheats.sol",
+      "line": 646,
+      "kind": "contract",
+      "abstract": true,
+      "parents": [
+        "StdCheatsSafe"
+      ],
+      "declared_tests": []
+    },
+    {
+      "name": "StdInvariant",
+      "source": "lib/forge-std/src/StdInvariant.sol",
+      "line": 5,
+      "kind": "contract",
+      "abstract": true,
+      "parents": [],
+      "declared_tests": []
+    },
+    {
+      "name": "StdUtils",
+      "source": "lib/forge-std/src/StdUtils.sol",
+      "line": 8,
+      "kind": "contract",
+      "abstract": true,
+      "parents": [],
+      "declared_tests": []
+    },
+    {
+      "name": "CommonBase",
+      "source": "lib/forge-std/src/Base.sol",
+      "line": 7,
+      "kind": "contract",
+      "abstract": true,
+      "parents": [],
+      "declared_tests": []
+    },
+    {
+      "name": "StdCheatsSafe",
+      "source": "lib/forge-std/src/StdCheats.sol",
+      "line": 8,
+      "kind": "contract",
+      "abstract": true,
+      "parents": [],
+      "declared_tests": []
+    }
+  ],
+  "other_imported_test_classes": [
+    {
+      "name": "KeeperScheduledWorkBindingProperties",
+      "source": "test/KeeperScheduledWorkBindingProperties.t.sol",
+      "line": 448,
+      "kind": "contract",
+      "abstract": false,
+      "parents": [
+        "KeeperScheduledWorkBindingPropertyBase"
+      ],
+      "declared_tests": [
+        {
+          "name": "testFuzz_AdmissionReplay",
+          "line": 449
+        },
+        {
+          "name": "testFuzz_ChangedCommitment",
+          "line": 453
+        },
+        {
+          "name": "testFuzz_UnknownCalls",
+          "line": 459
+        },
+        {
+          "name": "testFuzz_CommittedCalls",
+          "line": 463
+        },
+        {
+          "name": "testFuzz_StartedCalls",
+          "line": 467
+        },
+        {
+          "name": "testFuzz_ExecutedHistory",
+          "line": 471
+        },
+        {
+          "name": "testFuzz_ObservedHistory",
+          "line": 477
+        }
+      ]
+    }
+  ],
+  "historical_namespace": {
+    "manifest_path": "/private/tmp/carry-boundary-validation-prep-20261028-8489c14a48d544ffb22779f65b1b4e3d/INPUT_MANIFEST.json",
+    "sha256": "951e2d3d70efc32496f24c2122e4243af7a05fba9563d4b75e9f08f9034f6f33",
+    "pinned_lib_namespace_support_count": 1231,
+    "scope": "historical namespace support remains distinct from exact compilegraph;not all1231 physicalobjectbytes revalidated here"
+  },
+  "old_author_identity": {
+    "runner_path": "/private/tmp/carry-scheduled-binding-focused-validation.py",
+    "manifest_chain": [
+      {
+        "path": "/private/tmp/carry-scheduled-work-binding-preparation-20261029-692409d097604c2ea17be16798c6e5f4/PARENT_FORMATTED_FIXTURE_V2.json",
+        "bytes": 6252,
+        "sha256": "20da78563ced09cde97f285f6f05907146c963f0e103a39e39f715013f5303e1",
+        "expected_sha256": "20da78563ced09cde97f285f6f05907146c963f0e103a39e39f715013f5303e1",
+        "matches": true
+      },
+      {
+        "path": "/private/tmp/carry-scheduled-work-binding-preparation-20261029-692409d097604c2ea17be16798c6e5f4/IMPLEMENTATION.json",
+        "bytes": 4419,
+        "sha256": "8019b2c3a89718c87325f45f233ade477e3753fa0be2617d0c0877598c487afd",
+        "expected_sha256": "8019b2c3a89718c87325f45f233ade477e3753fa0be2617d0c0877598c487afd",
+        "matches": true
+      },
+      {
+        "path": "/private/tmp/carry-scheduled-work-binding-preparation-20261029-692409d097604c2ea17be16798c6e5f4/PARENT_FORMATTED_IMPLEMENTATION.json",
+        "bytes": 5521,
+        "sha256": "b1fc6ac75aad715bda0a2e78904f731619c31a9af61c13ca29700ed37d75f771",
+        "expected_sha256": "b1fc6ac75aad715bda0a2e78904f731619c31a9af61c13ca29700ed37d75f771",
+        "matches": true
+      }
+    ],
+    "current_four_file_comparison": [
+      {
+        "source": "contracts/lib/KeeperScheduledWorkBinding.sol",
+        "expected": {
+          "sha256": "a09089f57eb734f11249a61d3166d3c58ce0ace01076e0a539f0c48f1b362cb3",
+          "bytes": 15936,
+          "lines": 375
+        },
+        "actual": {
+          "bytes": 15936,
+          "sha256": "a09089f57eb734f11249a61d3166d3c58ce0ace01076e0a539f0c48f1b362cb3"
+        },
+        "matches": true
+      },
+      {
+        "source": "test/helpers/KeeperScheduledWorkExecutionHarness.sol",
+        "expected": {
+          "sha256": "584e551feb75c9a6c54ea5ec6c0037e4a83155c85d37769ca92de53bf6216464",
+          "bytes": 4869,
+          "lines": 121
+        },
+        "actual": {
+          "bytes": 4869,
+          "sha256": "584e551feb75c9a6c54ea5ec6c0037e4a83155c85d37769ca92de53bf6216464"
+        },
+        "matches": true
+      },
+      {
+        "source": "test/KeeperScheduledWorkBinding.t.sol",
+        "expected": {
+          "sha256": "145ff0bdc63148fa4a4916ff6e9daa2141c00ccc057d123db1e5a1ec2ea6eccc",
+          "bytes": 23904,
+          "lines": 488
+        },
+        "actual": {
+          "bytes": 23904,
+          "sha256": "145ff0bdc63148fa4a4916ff6e9daa2141c00ccc057d123db1e5a1ec2ea6eccc"
+        },
+        "matches": true
+      },
+      {
+        "source": "docs/CS3-KEEPER-SCHEDULED-WORK-BINDING.md",
+        "expected": {
+          "sha256": "416f08f39765decccc4c545660530dbcccd22ea7d1a990c8d7d4c04463e17b00",
+          "bytes": 10340,
+          "lines": 169
+        },
+        "actual": {
+          "bytes": 15749,
+          "sha256": "18e01c4141723af86e28855d21f7d7ab86f2e618b4ec74da1ce59e54a0594f54"
+        },
+        "matches": false
+      }
+    ],
+    "code_files_match": true,
+    "all_four_match": false,
+    "static_blocker": "unchanged author_identity checksallfour currentfiles at oldrunner65\u201366;currentdoc differs,so it blocks before compiling despite code3 unchanged;oldplan155 additionally hardcodes expectedold18testinventory key,requiring explicit selectedroot adaptation",
+    "not_checked": "no git branch/ancestor subprocess checks invoked;no oldrunner module imports/native jobs"
+  },
+  "limitations": [
+    "lexicalgraph not compiler AST;unsupported importsyntax would failclosed",
+    "selected root13tests inventory excludes separately imported sibling7test contract;select matchcontract/newroot explicitly",
+    "no native compile/test/format assertion;source snapshots verifiedunchangedduringread"
+  ]
+}

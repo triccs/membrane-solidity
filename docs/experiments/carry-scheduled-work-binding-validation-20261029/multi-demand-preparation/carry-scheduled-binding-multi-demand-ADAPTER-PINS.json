@@ -1,0 +1,47 @@
+{
+  "status": "PREPARED-NOT-MATERIALIZED-NOT-COMPILED-NOT-RUN;RESOURCE-BLOCKED",
+  "runner_sha256": "5e0222d69d3a1380f57b616fcf7810e0c0e8d7d3fe88b3273c5957dcedff64bf",
+  "plan_sha256": "ae16dcdc4e2ae75f7489414f96bacef1f8e25676505ce0fa27ff24a340c098d7",
+  "files": {
+    "/private/tmp/carry-scheduled-binding-multi-demand-validation.py": {
+      "bytes": 26546,
+      "sha256": "5e0222d69d3a1380f57b616fcf7810e0c0e8d7d3fe88b3273c5957dcedff64bf"
+    },
+    "/private/tmp/carry-scheduled-binding-multi-demand-validation-frozen-plan.json": {
+      "bytes": 872081,
+      "sha256": "ae16dcdc4e2ae75f7489414f96bacef1f8e25676505ce0fa27ff24a340c098d7"
+    },
+    "/private/tmp/carry-scheduled-binding-multi-demand-source-identity.json": {
+      "bytes": 1604,
+      "sha256": "b89d6c998b927d45afacd5c22acb0b2d1012bc150fd33cb3c5da14139ef62613"
+    },
+    "/private/tmp/carry-scheduled-binding-multi-demand-ADAPTER.diff": {
+      "bytes": 8068,
+      "sha256": "b36ae7db37d86f2698ee5da3732831b40ec9e1ad774b6c3d7d35f1e493bb14f4"
+    },
+    "/private/tmp/carry-scheduled-binding-multi-demand-UNCHANGED-CONTROLS.json": {
+      "bytes": 1457,
+      "sha256": "16a7354e9d5d41b01c80eee53bde7d4debff4349b6a86ec316d8edbb0745040d"
+    },
+    "/private/tmp/carry-scheduled-binding-multi-demand-CLOSURE-PREP.json": {
+      "bytes": 1972,
+      "sha256": "09c9beaaf6c228a001b45d9a50522763841a8df0c040352921b228b33908351e"
+    },
+    "/private/tmp/keeper-multi-demand-INDEPENDENT-CLOSURE.json": {
+      "bytes": 51111,
+      "sha256": "8024b207ba1cbbeca8cd6c239f9bd73b8dd3c39dbe63aeba5b279c5fbad315fa"
+    },
+    "/private/tmp/keeper-binding-multi-demand-FORMAT-ONLY.diff": {
+      "bytes": 5954,
+      "sha256": "e606434d2952c8886652b6e8fc7d4dade6141b6bb3b16a21e1329b5ad81941f5"
+    },
+    "/private/tmp/keeper-binding-multi-demand-FORMAT-ONLY.json": {
+      "bytes": 932,
+      "sha256": "e5fe198642d0b0d8772d78ad309b4053a21216c0610e6eaea2b6fbd5ea7e6ccc"
+    },
+    "/private/tmp/carry-scheduled-binding-multi-demand-ADAPTER-PREPARATION.md": {
+      "bytes": 3186,
+      "sha256": "c9b54afffbad204f4c74e4d17b660cd13c6835a98c466e08b5bc586a2f56bda2"
+    }
+  }
+}

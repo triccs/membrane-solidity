@@ -1,0 +1,43 @@
+{
+  "status": "exact-3-source-planning-cli-copy-complete",
+  "raw_files": [
+    {
+      "source": "/private/tmp/carry-multi-demand-plan-cli-675d1b9cc5504b568a0c3c4c3fc380cc/result.json",
+      "destination": "source-plan-cli/result.json",
+      "bytes": 655,
+      "sha256": "ef2e168d6c219ddb96782c24e6054912bdc5e694470b3f8b7d2396c32cfda9df",
+      "source_after_sha256": "ef2e168d6c219ddb96782c24e6054912bdc5e694470b3f8b7d2396c32cfda9df",
+      "destination_after_sha256": "ef2e168d6c219ddb96782c24e6054912bdc5e694470b3f8b7d2396c32cfda9df",
+      "regular_single_link": true,
+      "distinct_inode": true
+    },
+    {
+      "source": "/private/tmp/carry-multi-demand-plan-cli-675d1b9cc5504b568a0c3c4c3fc380cc/stdout.json",
+      "destination": "source-plan-cli/stdout.json",
+      "bytes": 890421,
+      "sha256": "d33d93826a10ad5e0351fb4e8ec80c9b1953483d4fc1ca13d4eda7885b046a9f",
+      "source_after_sha256": "d33d93826a10ad5e0351fb4e8ec80c9b1953483d4fc1ca13d4eda7885b046a9f",
+      "destination_after_sha256": "d33d93826a10ad5e0351fb4e8ec80c9b1953483d4fc1ca13d4eda7885b046a9f",
+      "regular_single_link": true,
+      "distinct_inode": true
+    },
+    {
+      "source": "/private/tmp/carry-multi-demand-plan-cli-675d1b9cc5504b568a0c3c4c3fc380cc/stderr.txt",
+      "destination": "source-plan-cli/stderr.txt",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "source_after_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "destination_after_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "regular_single_link": true,
+      "distinct_inode": true
+    }
+  ],
+  "raw_file_count": 3,
+  "raw_logical_bytes": 891076,
+  "free_budget_checked_before_copy": true,
+  "minimum_free_required_bytes": 1612552388,
+  "free_after_verification_bytes": 1743720448,
+  "scope": "Actual prior parent planning CLI exited0. Copy/identity only; no materialization/config/compiler/native work.",
+  "copy_check_qualification": "An initial ad hoc comparison treated stdout wrapper as the plan and failed. Corrected comparison uses stdout.plan and matches the historical plan. No CLI or raw evidence changed.",
+  "original13_copy_identity_unchanged": true
+}
