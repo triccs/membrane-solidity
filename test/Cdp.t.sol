@@ -699,6 +699,69 @@ contract CdpTest is Test {
     }
 
     // -----------------------------------------------------------------
+    // POC Q41-W2 (owner decision pending — docs/OWNER-DECISIONS-2026-10-29.md §1)
+    //
+    // These tests assert the CURRENT (defective) behaviour so the suite stays
+    // green. They WILL FLIP when the fix lands: whichever option the owner
+    // picks, the final `expectRevert(TooManyPositions)` must become a success
+    // (or the griefer's deposits must revert). Rewrite them as regressions then.
+    // -----------------------------------------------------------------
+
+    /// @notice Q41-W2: a third party opens 9 one-wei positions OWNED BY the
+    ///         victim; the victim can never open a position again.
+    ///         Attacker direction: the griefer wants `userPositionIds[victim]`
+    ///         to reach the cap at the lowest cost — 9 wei of any registered
+    ///         collateral plus gas.
+    function test_POC_Q41W2_ThirdPartyDustFillsVictimSlots() public {
+        uint256 bobBefore = atomToken.balanceOf(BOB);
+        for (uint256 i = 0; i < 9; ++i) {
+            vm.prank(BOB); // griefer, not the owner and not an operator
+            uint256 pid = cdp.deposit(0, ALICE, _funds(ATOM, 1));
+            (, address owner_,,,,) = cdp.position(pid);
+            assertEq(owner_, ALICE, "position is owned by the victim");
+        }
+        assertEq(bobBefore - atomToken.balanceOf(BOB), 9, "griefing cost is 9 wei of collateral");
+        assertEq(cdp.userPositionIds(ALICE, 8) != 0, true, "all 9 victim slots used");
+
+        // Victim is locked out — now and later.
+        vm.prank(ALICE);
+        vm.expectRevert(Cdp.TooManyPositions.selector);
+        cdp.deposit(0, ALICE, _funds(ATOM, 100e18));
+
+        vm.warp(block.timestamp + 365 days);
+        vm.prank(ALICE);
+        vm.expectRevert(Cdp.TooManyPositions.selector);
+        cdp.deposit(0, ALICE, _funds(ATOM, 100e18));
+    }
+
+    /// @notice Q41-W2: the victim cannot self-rescue. Withdrawing the dust to
+    ///         zero empties every position, but nothing on master pops
+    ///         `userPositionIds` (only write sites: `Cdp.sol` deposit push), so
+    ///         the slots stay used. Rust removes an emptied position from the
+    ///         owner's list (`positions.rs:519-532`, `:883-891`, new-age-cdp
+    ///         c87c2ff) — the Solidity port lacks that step.
+    function test_POC_Q41W2_EmptyingPositionsDoesNotFreeSlots() public {
+        uint256[] memory pids = new uint256[](9);
+        for (uint256 i = 0; i < 9; ++i) {
+            vm.prank(BOB);
+            pids[i] = cdp.deposit(0, ALICE, _funds(ATOM, 1));
+        }
+        uint256 aliceBefore = atomToken.balanceOf(ALICE);
+        for (uint256 i = 0; i < 9; ++i) {
+            vm.prank(ALICE);
+            cdp.withdraw(pids[i], _funds(ATOM, 1));
+            (,,,, uint256 collLen,) = cdp.position(pids[i]);
+            assertEq(collLen, 0, "position emptied");
+        }
+        assertEq(atomToken.balanceOf(ALICE) - aliceBefore, 9, "victim withdrew all dust");
+        assertEq(cdp.userPositionIds(ALICE, 8), pids[8], "slot still occupied after empty");
+
+        vm.prank(ALICE);
+        vm.expectRevert(Cdp.TooManyPositions.selector);
+        cdp.deposit(0, ALICE, _funds(ATOM, 100e18));
+    }
+
+    // -----------------------------------------------------------------
     // IncreaseDebt — happy path + onboarding-window enforcement
     // -----------------------------------------------------------------
 
