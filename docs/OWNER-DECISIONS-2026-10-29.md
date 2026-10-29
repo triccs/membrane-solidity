@@ -33,7 +33,7 @@ Any contract that opens positions for a user (CdpRouter `depositAndBorrow`, `Cdp
 | `test/Cdp.t.sol::test_POC_Q41W2_ThirdPartyDustFillsVictimSlots` | BOB opens 9 positions owned by ALICE for 9 wei total. ALICE's `deposit(0, …)` reverts `TooManyPositions`, still after 365 days. |
 | `test/Cdp.t.sol::test_POC_Q41W2_EmptyingPositionsDoesNotFreeSlots` | ALICE withdraws all 9 dust positions to zero collateral. The slots stay used and the next open still reverts. |
 
-Both run in every suite that inherits `CdpTest` (7 suites), like every other `CdpTest` test. **PR #22 dependency: none.** The PoCs deposit and withdraw with zero debt, so the new `max_borrow_LTV` gate on withdraw cannot fire.
+Both run in every suite that inherits `CdpTest` (8 suites), like every other `CdpTest` test. **PR #22 dependency: none.** The PoCs deposit and withdraw with zero debt, so the new `max_borrow_LTV` gate on withdraw cannot fire.
 
 ### Rust parity (membrane-core `new-age-cdp` c87c2ff)
 - Deposit to any owner is **intended in Rust**: "Anyone can deposit, to any position" (`contracts/cdp/src/positions.rs:59-60`); `validate_position_owner` accepts any address (`packages/membrane/src/helpers.rs:322-328`). Same 9 cap (`positions.rs:48`, check `:182`).
