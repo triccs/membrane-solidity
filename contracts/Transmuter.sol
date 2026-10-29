@@ -10,6 +10,7 @@ import {MembraneConstants} from "./lib/Constants.sol";
 import {Tokenfactory} from "./lib/Tokenfactory.sol";
 import {ICapController} from "./interfaces/ICapController.sol";
 import {ITransmuterDrawTracker} from "./interfaces/ITransmuterDrawTracker.sol";
+import {IOracleView} from "./interfaces/IOracleView.sol";
 import {MembraneMath} from "./lib/Math.sol";
 import {
     ITransmuterJuniorAbsorber,
@@ -453,6 +454,12 @@ contract Transmuter is
     ///         refuses mints. See `_creditTranche`.
     uint256 internal constant MIN_MINT_PRICE_INV = 1e9;
 
+    /// @notice T25 (owner ruling 2026-10-10): public USDC→CDT closes while
+    ///         the Oracle's paired-asset price is below this (1% under peg),
+    ///         unsafe, or unavailable. Code constant, no setter
+    ///         (CAPITAL_LOSS_SURFACE T25-A1).
+    uint256 public constant PAIRED_DEPEG_FLOOR_WAD = 99e16;
+
     /// @notice Per-user accumulator of refilled CDT per asset.
     mapping(address => mapping(bytes32 => uint256)) public claimRefilled;
 
@@ -634,6 +641,12 @@ contract Transmuter is
     ///         Auto-getter satisfies `ITransmuterDrawTracker.retiredOf`.
     mapping(address => uint256) public override retiredOf;
 
+    /// @notice T25 breaker price source. SET-ONCE via `setPairedPriceOracle`
+    ///         (owner-gated). The key is the address-cast of `pairedAsset`.
+    ///         While zero the breaker reads "no price", so public USDC→CDT
+    ///         stays CLOSED (fail-closed, CAPITAL_LOSS_SURFACE T25-A1).
+    address public pairedPriceOracle;
+
     // =================================================================
     // W6 Stage 2 — transmuter-as-liquidator (LQ virtual bids + draw path)
     // =================================================================
@@ -743,6 +756,9 @@ contract Transmuter is
     error RegistryAlreadyWired();
     error NotListedVault(address vault);
     error RetireExceedsBudget(uint256 retiredAfter, uint256 drawn);
+    /// @notice T25: the paired asset is below `PAIRED_DEPEG_FLOOR_WAD`, or its
+    ///         price is unsafe or unavailable (`price == 0`).
+    error PairedDepegBreaker(uint256 price);
     error InvariantViolation_RetireGtDraw(address vault);
     /// @notice W6 Stage 2a: retraction exceeds the caller's elected amount.
     error LqBidUnderflow(uint256 requested, uint256 elected);
@@ -846,6 +862,8 @@ contract Transmuter is
     event SacrificeLedgerSet(address indexed ledger);
     event VaultDrawn(address indexed vault, uint256 cdtIn, uint256 usdcOut, uint256 drawnCumulative);
     event VaultRetired(address indexed vault, uint256 usdcIn, uint256 cdtOut, uint256 retiredCumulative);
+    event CarryConverted(address indexed vault, uint256 usdcIn, uint256 cdtOut);
+    event PairedPriceOracleSet(address oracle);
     // W6 Stage 2
     event LqRegistrySet(address indexed lqRegistry);
     event LiquidationConsumerSet(address indexed consumer);
@@ -1871,6 +1889,16 @@ contract Transmuter is
                     // the pair does: all paired + the CDT remainder.
                     if (cdtFree >= stake) cdtOut = stake;
                     else if (pairedVal < stake) cdtOut = stake - pairedVal;
+                    // T25/T26: CDT above the proportional share is a USDC→CDT
+                    // swap (R32), so it passes the depeg breaker. While the
+                    // breaker is closed the exit settles PROPORTIONAL instead
+                    // of reverting: exits never halt (TrancheVault and
+                    // LqBidderVault exit with WithdrawAs.CDT).
+                    uint256 propCdt = (stake * cdtFree) / available;
+                    if (cdtOut > propCdt) {
+                        (bool pegged,) = _pairedPegged();
+                        if (!pegged) cdtOut = propCdt;
+                    }
                 } else {
                     // WithdrawAs.PAIRED: prefer paired; fallback to escrow-free
                     // CDT (C6); else all paired + the CDT remainder (F4).
@@ -1993,6 +2021,9 @@ contract Transmuter is
     {
         // Public path: STEP-1 gate ON, buy fee zero (Q26-FEE-ASYM), the
         // STEP-2b monotone floor + accumulator increment ON.
+        // T25: USDC→CDT also passes the depeg breaker. Carry flows never
+        // reach this selector (`convertForCarry`, `retireForVault`).
+        if (!cdtIn) _requirePairedPegged();
         return _transmuteCore(cdtIn, amount, recipient, true, false, true);
     }
 
@@ -2415,6 +2446,59 @@ contract Transmuter is
             revert InvariantViolation_RetireGtDraw(msg.sender);
         }
         emit VaultRetired(msg.sender, usdcIn, cdtOut, retiredAfter);
+    }
+
+    /// @notice T25 carry seam (board ruling 2026-09-11: carry and recall
+    ///         conversions are fee-free and must not use the public
+    ///         selector). USDC→CDT for a listed curator vault, CDT to the
+    ///         vault only. Fee-free and NOT gated by the T25 breaker, so a
+    ///         depeg never blocks a recall or a protocol payment. Unlike
+    ///         `retireForVault` it has no `drawnOf` budget (vault USDC also
+    ///         comes from deposits), so it keeps the STEP-2b LP floor and the
+    ///         accumulator (CAPITAL_LOSS_SURFACE T25-A2).
+    function convertForCarry(uint256 usdcIn)
+        external
+        nonReentrant
+        returns (uint256 cdtOut)
+    {
+        _requireListedVault();
+        // gated=false (CDT→paired gate is irrelevant), feeExempt=true,
+        // publicPath=true ⇒ LP floor + accumulator ON.
+        (cdtOut,) = _transmuteCore(false, usdcIn, msg.sender, false, true, true);
+        emit CarryConverted(msg.sender, usdcIn, cdtOut);
+    }
+
+    /// @notice SET-ONCE wiring of the T25 breaker's price source (house sink
+    ///         convention — re-pointing reverts `AlreadyWired`).
+    function setPairedPriceOracle(address oracle_) external onlyOwner {
+        if (oracle_ == address(0)) revert ZeroAddress();
+        if (pairedPriceOracle != address(0)) revert AlreadyWired();
+        pairedPriceOracle = oracle_;
+        emit PairedPriceOracleSet(oracle_);
+    }
+
+    /// @dev T25 breaker. Open only if the paired asset's Oracle price is safe
+    ///      and at least `PAIRED_DEPEG_FLOOR_WAD`. Unwired, reverting, unsafe
+    ///      or stale (the Oracle reverts on a stale fallback) ⇒ closed.
+    function _pairedPegged() internal view returns (bool pegged, uint256 price) {
+        address o = pairedPriceOracle;
+        if (o == address(0)) return (false, 0);
+        bytes32 key = bytes32(uint256(uint160(address(pairedAsset))));
+        try IOracleView(o).isPriceSafe(key) returns (bool safe) {
+            if (!safe) return (false, 0);
+        } catch {
+            return (false, 0);
+        }
+        try IOracleView(o).getPrice(key) returns (uint256 p, uint256) {
+            return (p >= PAIRED_DEPEG_FLOOR_WAD, p);
+        } catch {
+            return (false, 0);
+        }
+    }
+
+    function _requirePairedPegged() internal view {
+        (bool pegged, uint256 price) = _pairedPegged();
+        if (!pegged) revert PairedDepegBreaker(price);
     }
 
     /// @inheritdoc ITransmuterDrawTracker

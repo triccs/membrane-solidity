@@ -5,6 +5,7 @@ import {Test} from "forge-std/Test.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {ERC20} from "@openzeppelin/contracts/token/ERC20/ERC20.sol";
 import {Transmuter} from "../contracts/Transmuter.sol";
+import {PairedPegOracle} from "./PairedPegOracle.sol";
 import {MembraneToken} from "../contracts/lib/Tokenfactory.sol";
 import {MembraneConstants} from "../contracts/lib/Constants.sol";
 
@@ -80,6 +81,9 @@ contract TransmuterPairedDecimalsTest is Test {
         cdt = new MembraneToken("CDT", "CDT", OWNER);
         usdc = new Token6();
         tr = new Transmuter(OWNER, GOV, _cfg(), IERC20(address(cdt)), IERC20(address(usdc)));
+        PairedPegOracle pegOracle = new PairedPegOracle();
+        vm.prank(OWNER);
+        tr.setPairedPriceOracle(address(pegOracle)); // T25: pegged ⇒ public path open
         bytes32 minter = cdt.MINTER_ROLE();
         vm.prank(OWNER);
         cdt.grantRole(minter, OWNER);

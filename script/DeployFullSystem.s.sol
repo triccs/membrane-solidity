@@ -1454,6 +1454,12 @@ contract DeployFullSystem is Script {
 
         // W4: wire the draw tracker's vault-auth source (SET-ONCE, HP-23).
         s.transmuter.setCuratorRegistry(address(s.curatorRegistry));
+        // T25: the USDC depeg breaker reads the paired asset's price from the
+        // canonical Oracle (SET-ONCE). OPERATIONAL: public USDC→CDT stays
+        // CLOSED until the Oracle has a safe price for the paired asset's
+        // address-cast key, from a source NOT quoted in USDC (e.g. a Chainlink
+        // USDC/USD adapter) — board R54.
+        s.transmuter.setPairedPriceOracle(address(s.oracle));
 
         // W3: point the CDP adaptive-rate seam at the registry as the avoidance
         // rate source (SET-ONCE, owner). The registry implements
@@ -1812,6 +1818,10 @@ contract DeployFullSystem is Script {
         require(
             s.transmuter.curatorRegistry() == address(s.curatorRegistry),
             "DEPLOY: transmuter.curatorRegistry"
+        );
+        require(
+            s.transmuter.pairedPriceOracle() == address(s.oracle),
+            "DEPLOY: transmuter.pairedPriceOracle (T25 breaker) != oracle"
         );
         require(
             s.curatorRegistry.revenueDistributor() == address(s.revdist),

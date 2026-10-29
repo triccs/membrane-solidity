@@ -35,17 +35,15 @@ interface ICuratorAllocatorBurn {
         returns (uint256 principalDebited);
 }
 
-/// @dev Minimal seam to the Transmuter's PUBLIC transmute path (M2 residual,
-///      OWNER RULING 2026-07-21). The vault's `drawTracker` address IS the
-///      Transmuter (contracts/Transmuter.sol:1555). A non-CDT vault force-
-///      converts its deposit-asset protocol payment into CDT here before
-///      hand-off; `cdtIn=false` is the open (paired→CDT) direction and carries
-///      the HP-13 utilization fee, which reduces the received CDT — the
-///      intended "reduced margin" penalty for paying in a non-CDT asset.
+/// @dev Minimal seam to the Transmuter's authenticated carry conversion
+///      (T25, owner ruling 2026-10-10; carry fee-free ruling 2026-09-11). The
+///      vault's `drawTracker` address IS the Transmuter. A non-CDT vault
+///      converts deposit-asset → CDT here for the protocol payment and the LE
+///      recall: listed-vault-only, CDT to the vault, fee-free, and NOT gated by
+///      the T25 USDC depeg breaker that closes the public `transmute`. Still
+///      bounded by the Transmuter's STEP-2b LP floor.
 interface ITransmuteSwap {
-    function transmute(bool cdtIn, uint256 amount, address recipient)
-        external
-        returns (uint256 received, uint256 fee);
+    function convertForCarry(uint256 usdcIn) external returns (uint256 cdtOut);
 }
 
 /// @dev The redemption engine declares the asset the lane serves (USDC). The
@@ -874,11 +872,10 @@ contract CuratorVault is
     ///         - CDT-denominated instance (`asset()==cdt`): the gathered payment
     ///           IS CDT — transfer + `recordPayment` directly, no conversion.
     ///         - Non-CDT instance: force-convert the gathered deposit-asset
-    ///           payment → CDT via the Transmuter's PUBLIC `transmute` path
-    ///           (the vault's `drawTracker` address). The HP-13 utilization fee
-    ///           reduces the received CDT — INTENDED: a vault that pays in a
-    ///           non-CDT asset takes a reduced realized margin (moving it up the
-    ///           redemption queue). No try/catch: if the transmuter genuinely
+    ///           payment → CDT via the Transmuter's carry seam
+    ///           `convertForCarry` (the vault's `drawTracker` address):
+    ///           fee-free (2026-09-11 ruling) and not gated by the T25 depeg
+    ///           breaker. No try/catch: if the transmuter genuinely
     ///           cannot convert, this PERMISSIONLESS settle simply reverts and
     ///           is retried later; meanwhile the vault's realizedRate decays via
     ///           the trailing-30d window (redeemed first — the intended teeth).
@@ -949,11 +946,11 @@ contract CuratorVault is
                 registry.recordPayment(address(this), actual);
                 paidCdt = actual;
             } else {
-                // Force-convert deposit-asset → CDT (public transmute path).
+                // Force-convert deposit-asset → CDT (T25 carry seam).
                 IERC20 a = IERC20(asset());
                 a.forceApprove(address(drawTracker), actual);
-                (uint256 cdtReceived,) =
-                    ITransmuteSwap(address(drawTracker)).transmute(false, actual, address(this));
+                uint256 cdtReceived =
+                    ITransmuteSwap(address(drawTracker)).convertForCarry(actual);
                 a.forceApprove(address(drawTracker), 0);
                 cdt.safeTransfer(revenueDistributor, cdtReceived);
                 registry.recordPayment(address(this), cdtReceived);
@@ -964,7 +961,7 @@ contract CuratorVault is
         if (curatorActual > 0) {
             // Curator comp is paid in the DEPOSIT asset, un-converted and
             // un-ranked: only the protocol leg above touches the transmuter
-            // (HP-13 fee is the protocol leg's cost) and only the protocol
+            // and only the protocol
             // leg reaches the ranking ledger (HP-35b — ranking on money paid
             // to yourself is the exact hole this ordering closes).
             idleLedger -= curatorActual;
@@ -1635,15 +1632,15 @@ contract CuratorVault is
                 cdtFromConversion = gathered;
                 valueSpent += gathered;
             } else if (gathered > 0) {
-                // Transmuter conversion (permissionless paired→CDT direction),
-                // the SAME path `settleProtocolPayment` uses. The
+                // Transmuter conversion via the T25 carry seam (fee-free, not
+                // breaker-gated), the SAME path `settleProtocolPayment` uses. The
                 // `retrievableCdt` read in this same tx already reflected the
                 // live bound, but clamp defensively via try/catch.
                 idleLedger -= gathered;
                 uint256 preCdt = cdt.balanceOf(address(this));
                 IERC20 a = IERC20(asset());
                 a.forceApprove(address(drawTracker), gathered);
-                try ITransmuteSwap(address(drawTracker)).transmute(false, gathered, address(this)) {
+                try ITransmuteSwap(address(drawTracker)).convertForCarry(gathered) {
                     cdtFromConversion = cdt.balanceOf(address(this)) - preCdt;
                     valueSpent += gathered;
                     a.forceApprove(address(drawTracker), 0);

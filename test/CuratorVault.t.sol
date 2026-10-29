@@ -217,22 +217,12 @@ contract MockDrawTracker is ITransmuterDrawTracker {
         cdt.mint(msg.sender, cdtOut);
     }
 
-    /// @notice Public transmute path. `cdtIn=false` ⇒ USDC in / CDT out (the
-    ///         settle-payment conversion direction), fee applied to output.
-    function transmute(bool cdtIn, uint256 amount, address recipient)
-        external
-        returns (uint256 received, uint256 fee)
-    {
-        address rcpt = recipient == address(0) ? msg.sender : recipient;
-        fee = (amount * feeWad) / 1e18;
-        received = amount - fee;
-        if (cdtIn) {
-            cdt.transferFrom(msg.sender, address(this), amount);
-            usdc.mint(rcpt, received);
-        } else {
-            usdc.transferFrom(msg.sender, address(this), amount);
-            cdt.mint(rcpt, received);
-        }
+    /// @notice T25 carry seam: USDC in / CDT out to the caller, fee-free (the
+    ///         settle-payment and recall conversion direction).
+    function convertForCarry(uint256 amount) external returns (uint256 received) {
+        usdc.transferFrom(msg.sender, address(this), amount);
+        received = amount;
+        cdt.mint(msg.sender, received);
     }
 
     function drawnOf(address v) external view override returns (uint256) {return drawn[v];}
@@ -671,27 +661,27 @@ contract CuratorVaultTest is Test {
         assertEq(vault.settleProtocolPayment(), 0);
     }
 
-    /// @notice Non-CDT (USDC) vault: the deposit-asset payment is force-
-    ///         converted to CDT via the public transmute path, and the HP-13
-    ///         utilization fee reduces the CDT that is recorded (owner ruling
-    ///         2026-07-21). recordPayment must receive the CDT amount, NOT the
-    ///         raw USDC `actual`.
-    function test_SettleNonCdtConvertsToCdtNetOfFee() public {
+    /// @notice Non-CDT (USDC) vault: the deposit-asset payment is converted to
+    ///         CDT via the Transmuter's carry seam `convertForCarry`, which is
+    ///         FEE-FREE (owner ruling 2026-09-11, T25) even while the public
+    ///         utilization fee is set. recordPayment must receive the CDT
+    ///         amount.
+    function test_SettleNonCdtConvertsToCdtFeeFree() public {
         registry.setDeclaredRate(address(vault), 1e17); // 10%
         _deposit(ALICE, 1000e18);
         _accrueVenueYield(venueA, 100e18); // +100 gain
-        // Simulate a 10% HP-13 utilization fee on the USDC→CDT conversion.
+        // A 10% public utilization fee must NOT reach the carry seam.
         drawTracker.setFeeWad(1e17);
 
         uint256 rdCdtBefore = cdt.balanceOf(REVDIST);
         vm.prank(RANDO);
         uint256 paid = vault.settleProtocolPayment();
 
-        // pay = 10% of 100 = 10 USDC; converted at a 10% fee ⇒ 9 CDT.
-        assertEq(paid, 9e18, "CDT received net of the utilization fee");
-        assertEq(cdt.balanceOf(REVDIST) - rdCdtBefore, 9e18, "revdist funded in CDT net of fee");
+        // pay = 10% of 100 = 10 USDC; converted fee-free ⇒ 10 CDT.
+        assertEq(paid, 10e18, "CDT received with no usage fee");
+        assertEq(cdt.balanceOf(REVDIST) - rdCdtBefore, 10e18, "revdist funded in CDT, fee-free");
         assertEq(
-            registry.totalRecorded(address(vault)), 9e18, "recorded the CDT amount, not the 10 USDC"
+            registry.totalRecorded(address(vault)), 10e18, "recorded the CDT amount"
         );
         assertEq(usdc.balanceOf(REVDIST), 0, "no USDC handed to revdist");
         // The 10 USDC left idle (converted); totalAssets drops by the full 10.

@@ -57,18 +57,13 @@ contract CS3MockTransmuter {
         seniorRefillEscrow = e;
     }
 
-    // --- ITransmuteSwap ---
-    function transmute(bool cdtIn, uint256 amount, address recipient)
-        external
-        returns (uint256 received, uint256 fee)
-    {
-        require(!cdtIn, "CS3MockTransmuter: paired->cdt only");
+    // --- ITransmuteSwap (T25 carry seam: fee-free, CDT to the caller) ---
+    function convertForCarry(uint256 amount) external returns (uint256 received) {
         require(!refuse, "CS3MockTransmuter: refused");
         pairedAsset.transferFrom(msg.sender, address(this), amount);
-        fee = (amount * feeWad) / 1e18;
-        received = amount - fee;
+        received = amount;
         cumulativePairedSwappedIn += amount;
-        cdtToken.transfer(recipient, received);
+        cdtToken.transfer(msg.sender, received);
     }
 
     // --- ITransmuterDrawTracker (present for the seam; unused here) ---

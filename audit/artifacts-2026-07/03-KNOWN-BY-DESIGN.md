@@ -58,6 +58,20 @@ Each entry: **what looks wrong → why it's intentional → canonical source.**
   until the 180-day activation). → Source: owner ruling 2026-07-22; fix `13c33b7` revived
   the always-0 `elapsed` fail-open.
 
+## Transmuter USDC depeg breaker + carry seam (PORT-ONLY; owner ruling T25 2026-10-10, built 2026-10-28)
+
+- **`transmute(false, ...)` reverts `PairedDepegBreaker` while the Oracle reads the paired asset below
+  0.99, unsafe, or unavailable, and while `pairedPriceOracle` is unwired.** → Rust `execute_transmute`
+  has no price check. Fail-closed when unwired is intended (Q10: stale or unsafe ⇒ closed). Parity
+  audits must NOT flag it as drift. → Source: board T25; CAPITAL_LOSS_SURFACE T25-A1.
+- **`convertForCarry` is a listed-vault USDC→CDT selector that is fee-free and NOT breaker-gated.** →
+  The ruling keeps carry recalls and protocol payments open in a depeg. It keeps the STEP-2b LP floor.
+  DeploymentVaults deliberately stay on the public selector (permissionless, upgradeable). Do NOT flag
+  the missing breaker on this seam. → Source: board T25 and 2026-09-11; CAPITAL_LOSS_SURFACE T25-A2.
+- **`exitVault(..., WithdrawAs.CDT)` settles PROPORTIONAL while the breaker is closed.** → T26/R32: CDT
+  above the proportional share is a USDC→CDT swap. It degrades instead of reverting so wrapper-vault
+  exits never halt. The T26 fee and floor on that part are NOT built yet (open, not by design).
+
 ## Cdp supply-cap decimals normalization (PORT-ONLY; added 2026-08-14)
 
 - **Canonical-unit supply-cap enforcement** (`Cdp._enforceSupplyCap` + `_canonicalCapUnits` +
@@ -231,13 +245,16 @@ shape.
   donations and venue-deployed capital. A drain that bypasses the ledger trips these immediately. Do NOT
   flag the strict guards as over-restrictive. → Source: owner requirement (state-vs-balance).
 
-- **`CuratorVault.settleProtocolPayment` force-converts the deposit-asset payment to CDT through the public
-  `transmute()` path (this conversion is FREE since the 2026-10-28 owner ruling Q26-FEE-ASYM — so the July-21 conversion-cost penalty is currently zero; was the HP-13 utilization fee) rather than a fee-exempt vault rail.** → OWNER
-  RULING 2026-07-21: payment is not allowed in any asset but CDT; a vault must convert, and the conversion
-  cost reducing the recorded CDT IS the intended "reduced realized margin ⇒ moves up the redemption queue"
-  penalty. A CDT vault (`asset()==cdt`) records directly. Do NOT flag the fee as a leak, nor propose a
-  fee-exempt conversion rail (the fee is the mechanism). → Source: owner ruling; supersedes the M2 W4-defer
-  NatSpec note.
+- **`CuratorVault.settleProtocolPayment` converts the deposit-asset payment to CDT through the
+  fee-exempt carry seam `Transmuter.convertForCarry`, not the public `transmute()`.** → SUPERSEDED RULING
+  2026-07-21 made the public-path fee the "reduced realized margin" penalty. OWNER RULING 2026-09-11
+  ("carry and recall flows are fee-free"; board, membrane-board) lists "carry settlement or
+  protocol-payment conversion" as fee-free and says the public-selector call sites are open conformance
+  gaps. T25 (2026-10-10) then required those sites to leave the public selector before the USDC depeg
+  breaker ships, so a depeg cannot block them. Payment is still CDT-only (the 2026-07-21 part that
+  stands). Do NOT flag the missing fee as a leak, nor move this call back to `transmute()`: the public
+  selector is breaker-gated. The 2026-10-28 owner ruling (board Q26-CURATOR-FEE) confirms: no penalty for curators
+  swapping to CDT. → Source: owner rulings 2026-09-11, T25 and Q26-CURATOR-FEE; CAPITAL_LOSS_SURFACE T25-A2.
 
 - **`LqProfileRegistry` is a standalone, unconsumed contract with an `ILqPot` seam that may be
   `address(0)`.** → PORT-ONLY LQ cross-asset profile infrastructure (HP-50/51/52/52b/53), a faithful port

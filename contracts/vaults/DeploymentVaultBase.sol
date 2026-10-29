@@ -20,6 +20,11 @@ import {MembraneConstants} from "../lib/Constants.sol";
 /// @dev Minimal in-repo Transmuter surface (vendored contract — no L0 pin
 ///      needed). The vault only ever swaps paired→CDT (the permissionless
 ///      direction) and reads the live STEP-4 liquidity bound.
+///      T25: these swaps stay on the PUBLIC selector, so they pay the usage fee
+///      and close with the USDC depeg breaker. A DV is a permissionless,
+///      creator-upgradeable proxy, so it gets no carry seam (a curator-selected
+///      venue does not inherit the vault's exemption, ruling 2026-09-11), and
+///      its LE recall is dead surface under CS-3 (CAPITAL_LOSS_SURFACE T25-A2).
 interface ITransmuterVaultView {
     function transmute(bool cdtIn, uint256 amount, address recipient)
         external
