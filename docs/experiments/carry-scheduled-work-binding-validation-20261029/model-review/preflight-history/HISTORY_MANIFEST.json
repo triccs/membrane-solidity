@@ -1,0 +1,106 @@
+{
+  "files": [
+    {
+      "bytes": 14664,
+      "destination": "runner-V1.UNEXECUTED.py",
+      "sha256": "9c717a1e03fd8a4fff6c8b8c54017a7fd0c153c38d551e0c123a4dc7beb68797",
+      "source": "/private/tmp/run_pinned_machine_review.py.UNEXECUTED-V1",
+      "source_identity": [
+        16777234,
+        66584566,
+        14664,
+        1793256478937666271,
+        1793256478937666271,
+        1
+      ]
+    },
+    {
+      "bytes": 4424,
+      "destination": "PLAN-V1.UNEXECUTED.json",
+      "sha256": "803f2200e3f99e3d54e9c984d6dd42895ea6b6e0ddcc8fcadfd16f83b5f3b134",
+      "source": "/private/tmp/pinned-machine-review-PLAN.json.UNEXECUTED-V1",
+      "source_identity": [
+        16777234,
+        66584567,
+        4424,
+        1793256478938579510,
+        1793256478938579510,
+        1
+      ]
+    },
+    {
+      "bytes": 17143,
+      "destination": "runner-V2.PREFLIGHT-REFUSAL.py",
+      "sha256": "40dda5024fa566018512f13feaad4464f3dc4eb6d389fa14423bdf001011e837",
+      "source": "/private/tmp/run_pinned_machine_review_V2.py.EXECUTED-PREFLIGHT-REFUSAL-V2",
+      "source_identity": [
+        16777234,
+        66594418,
+        17143,
+        1793271287455488775,
+        1793271287455488775,
+        1
+      ]
+    },
+    {
+      "bytes": 23569,
+      "destination": "PLAN-V2.PREFLIGHT-REFUSAL.json",
+      "sha256": "a933b572fd02d631b3a5343a2ef594eeb4e6f95696a9f04143100ceb7413e7a3",
+      "source": "/private/tmp/pinned-machine-review-PLAN-V2.json.EXECUTED-PREFLIGHT-REFUSAL-V2",
+      "source_identity": [
+        16777234,
+        66594419,
+        23569,
+        1793271287455832173,
+        1793271287455832173,
+        1
+      ]
+    },
+    {
+      "bytes": 858,
+      "destination": "V2-parent-reproduction.log",
+      "sha256": "52b39df4ff4efc1a78971b3eb17cb77083330ba2bb87124b4277611fdaabe97c",
+      "source": "/private/tmp/carry-pinned-machine-V2-precheck-refusal-20261029.log",
+      "source_identity": [
+        16777234,
+        66594410,
+        858,
+        1793271271014534452,
+        1793271271014534452,
+        1
+      ]
+    },
+    {
+      "bytes": 2226,
+      "destination": "runner-V2-TO-V3.diff",
+      "sha256": "597197bb2c87878f0f0198052ed022672bd2dfb2451e546ff1e894904968e416",
+      "source": "/private/tmp/pinned-machine-review-V2-TO-V3.diff",
+      "source_identity": [
+        16777234,
+        66594422,
+        2226,
+        1793271287456772369,
+        1793271287456772369,
+        1
+      ]
+    },
+    {
+      "bytes": 990,
+      "destination": "PLAN-V2-TO-V3.diff",
+      "sha256": "4f074da1471510b67c66584a2801fbb6bac8a4a4a05ab7b0d3ee0221507ddd30",
+      "source": "/private/tmp/pinned-machine-review-PLAN-V2-TO-V3.diff",
+      "source_identity": [
+        16777234,
+        66594423,
+        990,
+        1793271287457362586,
+        1793271287457362586,
+        1
+      ]
+    }
+  ],
+  "source_conserved": true,
+  "v1_executed": false,
+  "v2": "preflight refusal only; no guard/snapshot/check phase",
+  "v3": "actual results retained separately"
+}

@@ -1,0 +1,376 @@
+{
+  "phases": [
+    {
+      "label": "measurement",
+      "command": [
+        "/opt/homebrew/Cellar/python@3.14/3.14.7/Frameworks/Python.framework/Versions/3.14/bin/python3.14",
+        "-I",
+        "-S",
+        "-B",
+        "/private/tmp/run_pinned_machine_review_V3.py",
+        "--measure",
+        "--owner",
+        "/private/tmp/pinned-machine-review-supervisor-6678c123c3d84ed781de96d5336c9460",
+        "--token",
+        "d663cf329f3240fd866490a06921b471"
+      ],
+      "cwd": "/private/tmp/pinned-machine-review-supervisor-6678c123c3d84ed781de96d5336c9460",
+      "started": true,
+      "process_group": 4329,
+      "exit_code": 0,
+      "stdout_sha256": "564a0de88c958d0f977958e847141d6552280fe2b2cb69dc69d6bcfaffc1548f",
+      "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    }
+  ],
+  "classification": "static-measurement-complete-conformance-status-recorded-separately",
+  "resource_abort": false,
+  "timed_out": false,
+  "deadline_seconds": 600,
+  "additional_output_reserve_bytes": 34603008,
+  "pins_before": {
+    "/opt/homebrew/Cellar/python@3.14/3.14.7/Frameworks/Python.framework/Versions/3.14/bin/python3.14": {
+      "bytes": 34640,
+      "sha256": "f245e89c269b4f4b92efced9c0ef59677a12467c62b9aa370151fdb12938adb6",
+      "identity": [
+        16777234,
+        52218828,
+        34640,
+        1788641281682588048,
+        1788641281682588048,
+        1
+      ]
+    },
+    "/private/tmp/carry-l6-replay-restore-20261028-d12e7e05b16645c9a9e88c4e1778215e/pins/guard.py": {
+      "bytes": 28947,
+      "sha256": "07915a155e307eb47fa796264f52ee8f35d490f156832fad150eeae293a37b89",
+      "identity": [
+        16777234,
+        66454203,
+        28947,
+        1793221446588254357,
+        1793221462070105666,
+        1
+      ]
+    },
+    "/private/tmp/carry-l6-replay-restore-20261028-d12e7e05b16645c9a9e88c4e1778215e/pins/helper.py": {
+      "bytes": 7526,
+      "sha256": "68dd3b6f654615563dc3c9c113ca6354340766ef1caf9192898e88bc6cc7a9de",
+      "identity": [
+        16777234,
+        66454204,
+        7526,
+        1793221446589865235,
+        1793221462070229371,
+        1
+      ]
+    },
+    "/private/tmp/carry-owned-archived-ir-cleanup.py": {
+      "bytes": 8615,
+      "sha256": "7b9001ef44a17fc489ebfb748ed907a3720030137702c3ccd239435ecf0ad364",
+      "identity": [
+        16777234,
+        66565805,
+        8615,
+        1793250031965716370,
+        1793250031965716370,
+        1
+      ]
+    },
+    "/bin/ps": {
+      "bytes": 170816,
+      "sha256": "5c4fc5869083424097c3593818d465f92eae080ea976acf026a30e7a960174cd",
+      "identity": [
+        16777234,
+        1152921500312525332,
+        170816,
+        1722767501000000000,
+        1722767501000000000,
+        1
+      ]
+    },
+    "/usr/bin/memory_pressure": {
+      "bytes": 135248,
+      "sha256": "802128d306c957a2ee2f9b87d33cd131162f82d7c7059fb809b7493c4d98fd0c",
+      "identity": [
+        16777234,
+        1152921500312526313,
+        135248,
+        1722767501000000000,
+        1722767501000000000,
+        1
+      ]
+    },
+    "/usr/sbin/sysctl": {
+      "bytes": 119280,
+      "sha256": "7c163310feced0fae2cc225e96cb98fb57528b62f5eeccbfde4100275b61baca",
+      "identity": [
+        16777234,
+        1152921500312529508,
+        119280,
+        1722767501000000000,
+        1722767501000000000,
+        1
+      ]
+    },
+    "/usr/bin/git": {
+      "bytes": 119008,
+      "sha256": "ff99dc588a41939618815b1c65ea0f3a95a22f1867e7c5d648c5e70ffa6036d1",
+      "identity": [
+        16777234,
+        1152921500312525479,
+        119008,
+        1722767501000000000,
+        1722767501000000000,
+        77
+      ]
+    },
+    "/private/tmp/pinned-machine-review-PLAN-V3.json": {
+      "bytes": 24198,
+      "sha256": "f8ff79cfb2a9d854e2fb8da4e50b97b4bf541c282dcd49709440dd37393c46ad",
+      "identity": [
+        16777234,
+        66594420,
+        24198,
+        1793271287456197985,
+        1793271287456197985,
+        1
+      ]
+    },
+    "/Users/EBmic/membrane-board/state-machines/machine.py": {
+      "bytes": 5758,
+      "sha256": "2dcb6c1fac2d6a5c2f77def024890fc6fb55eee97cc2cc93892e1369748682cc",
+      "identity": [
+        16777234,
+        63369810,
+        5758,
+        1792188405365384965,
+        1792188405365384965,
+        1
+      ]
+    },
+    "/Users/EBmic/membrane-board/state-machines/_engine.py": {
+      "bytes": 22597,
+      "sha256": "80e2b51946fa2380b65c7885ed3bd07c3b372439d49272c408c4853915ad8110",
+      "identity": [
+        16777234,
+        63369757,
+        22597,
+        1792188503509304528,
+        1792188503509304528,
+        1
+      ]
+    },
+    "/Users/EBmic/membrane-board/state-machines/machines.json": {
+      "bytes": 594158,
+      "sha256": "8154e264d6fee4734851772471de6c3bb39d36a768ab3b4a504d186a737f09e9",
+      "identity": [
+        16777234,
+        63461145,
+        594158,
+        1793255973645916581,
+        1793255973645916581,
+        1
+      ]
+    },
+    "/Users/EBmic/membrane-board/state-machines/STATE_MACHINE.md": {
+      "bytes": 29840,
+      "sha256": "e40ea13dede3967fa2e3b2b6723fa26679b0ca5ccf241191af2cf5b7b9f2b737",
+      "identity": [
+        16777234,
+        63455445,
+        29840,
+        1793255978836336796,
+        1793255978836336796,
+        1
+      ]
+    },
+    "/Users/EBmic/membrane-board/state-machines/core-cdp.md": {
+      "bytes": 122993,
+      "sha256": "d54b7b2f1362d6fa4a158079b936e474ac40e86bfdc60e0a055dc35dc271ff54",
+      "identity": [
+        16777234,
+        63455447,
+        122993,
+        1793255978842441894,
+        1793255978842441894,
+        1
+      ]
+    },
+    "/Users/EBmic/membrane-board/state-machines/peg-capital.md": {
+      "bytes": 152845,
+      "sha256": "d50fd724b0ca40f2734abc5cb5689ea01d04f00355f7a9376a7b55d9ea96d23c",
+      "identity": [
+        16777234,
+        63369754,
+        152845,
+        1793255978842779057,
+        1793255978842779057,
+        1
+      ]
+    },
+    "/Users/EBmic/membrane-board/state-machines/system-gov.md": {
+      "bytes": 164792,
+      "sha256": "f6e4abd9fb2c977f985e8aafd6f893a6435b8bc8f6d0b9b61b9302c9e314d1f6",
+      "identity": [
+        16777234,
+        63369755,
+        164792,
+        1793255978843110304,
+        1793255978843110304,
+        1
+      ]
+    },
+    "/Users/EBmic/membrane-board/state-machines/app.md": {
+      "bytes": 101176,
+      "sha256": "388067268fb116197ef42514b6ce45b7d160ec92d051497de78ad7835c4bdee5",
+      "identity": [
+        16777234,
+        63461144,
+        101176,
+        1793255978843358384,
+        1793255978843358384,
+        1
+      ]
+    },
+    "/Users/EBmic/membrane-board/state-machines/test_machine.py": {
+      "bytes": 4684,
+      "sha256": "2f17072f4df58c2957ebe4715d4c31fd773aee75b3e1afaa74252c443125ba39",
+      "identity": [
+        16777234,
+        63369844,
+        4684,
+        1792188503509470275,
+        1792188503509470275,
+        1
+      ]
+    },
+    "/private/tmp/carry-canonical-machine-check-20261029.log": {
+      "bytes": 17772,
+      "sha256": "302f510a11b76a18b1ed992869b10efbcf6da76dfe5f4b430072019004c9c6a2",
+      "identity": [
+        16777234,
+        66583612,
+        17772,
+        1793255993944453674,
+        1793255993944453674,
+        1
+      ]
+    },
+    "/private/tmp/carry-source-mirror-conformance-20261029.log": {
+      "bytes": 17774,
+      "sha256": "f8248034db086d35ba2813ebab7001f6710f50f889fc39a8227ae3e2240bc428",
+      "identity": [
+        16777234,
+        66583767,
+        17774,
+        1793256119336490737,
+        1793256119336490737,
+        1
+      ]
+    },
+    "/private/tmp/carry-canonical-machine-before-compare-20261029.log": {
+      "bytes": 271,
+      "sha256": "25f494fc39f95824f90f9b8ccc417444d1a329c9021e37fa0565d415dcbf8df1",
+      "identity": [
+        16777234,
+        66583613,
+        271,
+        1793255992355804976,
+        1793255992355804976,
+        1
+      ]
+    },
+    "/private/tmp/carry-canonical-machine-after-compare-20261029.log": {
+      "bytes": 42,
+      "sha256": "5914a71cbbd283a90d9e52c902dffa66bf2e03b56a1eb1782bded4f57c7e310b",
+      "identity": [
+        16777234,
+        66583768,
+        42,
+        1793256117756348042,
+        1793256117756348042,
+        1
+      ]
+    },
+    "/private/tmp/carry-canonical-machine-tests-20261029.log": {
+      "bytes": 105,
+      "sha256": "402fff8be274ea57b28f11f69c2d132eb743405c6edc3ef791cb9a7a231b62ad",
+      "identity": [
+        16777234,
+        66583617,
+        105,
+        1793255994473327419,
+        1793255994473327419,
+        1
+      ]
+    },
+    "/private/tmp/carry-restored-state-machine-controls-20261029.log": {
+      "bytes": 35,
+      "sha256": "7bb918fb7170ad2ffa2f99f6d0566336c56313b88da81f10a313ed583942526c",
+      "identity": [
+        16777234,
+        66583059,
+        35,
+        1793255768165298105,
+        1793255768165298105,
+        1
+      ]
+    },
+    "/private/tmp/run_pinned_machine_review_V3.py": {
+      "bytes": 17568,
+      "sha256": "fbf5f6a9457ce1ea74584c6794024b8468e02d96583d44fec6d477a2e6118052",
+      "identity": [
+        16777234,
+        66594421,
+        17568,
+        1793271287456394974,
+        1793271287456394974,
+        1
+      ]
+    }
+  },
+  "active_canonical_check_exit": 1,
+  "active_source_mirror_check_exit": 1,
+  "app_checked": false,
+  "runtime_proof": false,
+  "minimum_free_bytes": 1919238144,
+  "minimum_memory_free_percent": 46,
+  "peak_process_group_rss_bytes": 59523072,
+  "resource_samples": 13,
+  "maximum_sample_gap_seconds": 0.2262316250053118,
+  "last_resource_sample": {
+    "monotonic": 37669.739467541,
+    "free_bytes": 1919238144,
+    "memory_free_percent": 46,
+    "group_rss_bytes": 0
+  },
+  "command": [
+    "/opt/homebrew/Cellar/python@3.14/3.14.7/Frameworks/Python.framework/Versions/3.14/bin/python3.14",
+    "-I",
+    "-S",
+    "-B",
+    "/private/tmp/run_pinned_machine_review_V3.py",
+    "--measure",
+    "--owner",
+    "/private/tmp/pinned-machine-review-supervisor-6678c123c3d84ed781de96d5336c9460",
+    "--token",
+    "d663cf329f3240fd866490a06921b471"
+  ],
+  "measurement_exit_code": 0,
+  "measurement_result": {
+    "result": "/private/tmp/pinned-machine-review-84646bc36b694f6f8300a953d87337d3/result.json",
+    "result_sha256": "c66687a2d1aefcc0980b7a0623dd410f35ccab3bd347060b0d9aa7d0d397f035",
+    "destination": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/docs/experiments/carry-scheduled-work-binding-validation-20261029/model-review",
+    "pinned_source_check_exit": 0,
+    "app_checked": false,
+    "runtime_proof": false
+  },
+  "pinned_source_check_exit": 0,
+  "inputs_conserved": true,
+  "owned_groups_confirmed_gone": true,
+  "exit_code": 0,
+  "elapsed_seconds": 1.97370249999949,
+  "terminal_cancellation_cutoff_sealed": true,
+  "cancellation_signal_count": 0,
+  "cancellation_signals": []
+}

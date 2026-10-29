@@ -1,0 +1,21 @@
+test_api_metadata_positive_and_transport_only (__main__.CompileControls.test_api_metadata_positive_and_transport_only) ... ok
+test_api_readback_rejects_identity_and_overrides (__main__.CompileControls.test_api_readback_rejects_identity_and_overrides) ... ok
+test_classfile_reader_positive_and_truncation (__main__.CompileControls.test_classfile_reader_positive_and_truncation) ... ok
+test_exact_compiler_command_and_class_inventory (__main__.CompileControls.test_exact_compiler_command_and_class_inventory) ... ok
+test_helper_cap_and_no_implicit_enable (__main__.CompileControls.test_helper_cap_and_no_implicit_enable) ... ok
+test_instruction_reader_rejects_truncated_or_dynamic (__main__.CompileControls.test_instruction_reader_rejects_truncated_or_dynamic) ... ok
+test_actual_request_binding_and_goal (loopback_existing_pure_controls.Controls.test_actual_request_binding_and_goal) ... ok
+test_each_middle_edge_is_checked (loopback_existing_pure_controls.Controls.test_each_middle_edge_is_checked) ... ok
+test_expected_failure_is_not_any_nonzero_exit (loopback_existing_pure_controls.Controls.test_expected_failure_is_not_any_nonzero_exit) ... ok
+test_hook_static_offline_unchanged_return (loopback_existing_pure_controls.Controls.test_hook_static_offline_unchanged_return) ... ok
+test_listener_and_cleanup_only_registered_handle (loopback_existing_pure_controls.Controls.test_listener_and_cleanup_only_registered_handle) ... ok
+test_literal_positive_fourteen_edges (loopback_existing_pure_controls.Controls.test_literal_positive_fourteen_edges) ... ok
+test_loopback_helper_source_scope (loopback_existing_pure_controls.Controls.test_loopback_helper_source_scope) ... ok
+test_shared_clock_and_cap_math (loopback_existing_pure_controls.Controls.test_shared_clock_and_cap_math) ... ok
+test_trace_shapes_endpoint_counts_and_types (loopback_existing_pure_controls.Controls.test_trace_shapes_endpoint_counts_and_types) ... ok
+test_wildcard_entry_is_quarantined (loopback_existing_pure_controls.Controls.test_wildcard_entry_is_quarantined) ... ok
+
+----------------------------------------------------------------------
+Ran 16 tests in 0.277s
+
+OK

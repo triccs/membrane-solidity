@@ -1,0 +1,140 @@
+{
+  "phases": [
+    {
+      "label": "helper-javac",
+      "command": [
+        "/opt/homebrew/Cellar/openjdk@17/17.0.19/libexec/openjdk.jdk/Contents/Home/bin/javac",
+        "-J-Xmx256m",
+        "-J-Djava.io.tmpdir=/private/tmp/keeper-binding-loopback-compile-ab0dea9e31a54f439baf6247a6ab15f8/tmp",
+        "-J-Duser.home=/private/tmp/keeper-binding-loopback-compile-ab0dea9e31a54f439baf6247a6ab15f8/home",
+        "--release",
+        "17",
+        "-proc:none",
+        "-implicit:none",
+        "-encoding",
+        "UTF-8",
+        "-classpath",
+        "/Users/EBmic/.quint/apalache-dist-0.56.1/apalache/lib/apalache.jar",
+        "-d",
+        "/private/tmp/keeper-binding-loopback-compile-ab0dea9e31a54f439baf6247a6ab15f8/classes",
+        "/private/tmp/keeper-binding-loopback-compile-ab0dea9e31a54f439baf6247a6ab15f8/KeeperBindingLoopbackServer.java"
+      ],
+      "cwd": "/private/tmp/keeper-binding-loopback-compile-ab0dea9e31a54f439baf6247a6ab15f8",
+      "started": true,
+      "process_group": 5630,
+      "exit_code": 0,
+      "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    }
+  ],
+  "classification": "loopback-helper-compiled-api-checked-not-runtime-tested-parent-review-required",
+  "resource_abort": false,
+  "timed_out": false,
+  "plan_sha256": "618704b2ccb63c9fbffdc257b8f629ca8664caac29fd549785c7aa2b8063e46c",
+  "deadline_seconds": 600,
+  "approved_additional_reserve_bytes": 67108864,
+  "artifact_cap_bytes": 67108864,
+  "active_cap_bytes": 66060288,
+  "minimum_free_bytes": 1936044032,
+  "minimum_memory_free_percent": 49,
+  "peak_process_group_rss_bytes": 132628480,
+  "resource_samples": 9,
+  "maximum_sample_gap_seconds": 0.5568934580005589,
+  "last_resource_sample": {
+    "monotonic": 39096.317580583,
+    "free_bytes": 1938784256,
+    "memory_free_percent": 49,
+    "group_rss_bytes": 0
+  },
+  "peak_footprint_bytes": 24576,
+  "before_sha256": {
+    "javac": "ffb7e2e024261824e06f1e22704843d36d520125355426c637a19ec8984cbba7",
+    "java": "72302b3eea3b3eed386ab97ff4987156dbc7e3f1243d28a4cc7f4c5a948a9c3f",
+    "java_release": "2733cd698c75e9ef9323cd4666f117bd98aa3863a31000d3c335c2d68e86c554",
+    "java_modules": "e91f7571afeace0f635807be6e317c68daa069c959f510c565daa035366947c5",
+    "java_vm": "edf9ad27c42bb501fa17f4457533cd325ea12a352d27d17e9b91b3c26e2fcae7",
+    "apalache_jar": "4753c0ebb2cbb266e2c6ac19ab5ca3827d726cc80fd1fc5d7c1eeb64736cd60b",
+    "python": "f245e89c269b4f4b92efced9c0ef59677a12467c62b9aa370151fdb12938adb6",
+    "source": "6dc0ff85a707e322afc6feba0bb8620aaea3bda36268303b2d5216c35e26fec4",
+    "source_review_archive": "6dc0ff85a707e322afc6feba0bb8620aaea3bda36268303b2d5216c35e26fec4",
+    "guard": "07915a155e307eb47fa796264f52ee8f35d490f156832fad150eeae293a37b89",
+    "deadline": "68dd3b6f654615563dc3c9c113ca6354340766ef1caf9192898e88bc6cc7a9de",
+    "ps": "5c4fc5869083424097c3593818d465f92eae080ea976acf026a30e7a960174cd",
+    "memory_pressure": "802128d306c957a2ee2f9b87d33cd131162f82d7c7059fb809b7493c4d98fd0c",
+    "sysctl": "7c163310feced0fae2cc225e96cb98fb57528b62f5eeccbfde4100275b61baca",
+    "base_adapter": "c22da1decbf90609977d76640cf17d1cc60f53ce6d0a26ab6681272ead99a050",
+    "quint_cli": "ac12595b1cb7253feec93c79417615c6eb20fc3b6a3df35c5e3530b24e90a501",
+    "classcheck": "dddb87c107fd3dc849f738a761414f9038e56c322ad7a58f46444587a8faf282",
+    "driver": "b0bb2d6d67314082b95024706dfcb5bc8cd6cdd1dc8e9491e1c8694a43c5f847",
+    "controls": "7dc2b54ab360755dd04e278c7b94576ce6d864f3d8c3d8dca97b23e6df5eb490",
+    "b1_controls": "70196fe3ae22c776b46545db5d6f6112fc2278afb272f436f685db6de0b87159",
+    "b1_quarantine": "44ec6ec1bb812d007732155d24ea9d441abc529f886de9fc50daa15c1fd86518",
+    "b1_hold": "cfc1193b2d4d432981311e3381e7f4026e1d34517b76c4e139da94cfc42815a5",
+    "bind_finding": "02822f1558f95c92f35bb2e5cbe949ccdc29c6ae772aa1b8a4923f07a5f38b8a"
+  },
+  "compiled": {
+    "api": {
+      "major": 61,
+      "classes": [
+        "KeeperBindingLoopbackServer",
+        "KeeperBindingLoopbackServer$1"
+      ],
+      "binding": "literal127.0.0.1",
+      "inherited": [
+        "services",
+        "run",
+        "final main"
+      ],
+      "reflection": true,
+      "max_message_bytes": 1073741824,
+      "scope": "structural/API sanity under reviewed source and pinned javac;no argument-dataflow proof;no runtime binding proof;no server runtime assertion"
+    },
+    "class_sha256": {
+      "KeeperBindingLoopbackServer$1.class": "039848655f5203ab86a20b492ef6867adab9f1710868eff24844fef9ef763827",
+      "KeeperBindingLoopbackServer.class": "7babdf2a913d041575cca8982d7931aa3861e348fc8f8e29ea274006c7b74b70"
+    },
+    "class_bytes": {
+      "KeeperBindingLoopbackServer$1.class": 1099,
+      "KeeperBindingLoopbackServer.class": 1183
+    }
+  },
+  "after_sha256": {
+    "javac": "ffb7e2e024261824e06f1e22704843d36d520125355426c637a19ec8984cbba7",
+    "java": "72302b3eea3b3eed386ab97ff4987156dbc7e3f1243d28a4cc7f4c5a948a9c3f",
+    "java_release": "2733cd698c75e9ef9323cd4666f117bd98aa3863a31000d3c335c2d68e86c554",
+    "java_modules": "e91f7571afeace0f635807be6e317c68daa069c959f510c565daa035366947c5",
+    "java_vm": "edf9ad27c42bb501fa17f4457533cd325ea12a352d27d17e9b91b3c26e2fcae7",
+    "apalache_jar": "4753c0ebb2cbb266e2c6ac19ab5ca3827d726cc80fd1fc5d7c1eeb64736cd60b",
+    "python": "f245e89c269b4f4b92efced9c0ef59677a12467c62b9aa370151fdb12938adb6",
+    "source": "6dc0ff85a707e322afc6feba0bb8620aaea3bda36268303b2d5216c35e26fec4",
+    "source_review_archive": "6dc0ff85a707e322afc6feba0bb8620aaea3bda36268303b2d5216c35e26fec4",
+    "guard": "07915a155e307eb47fa796264f52ee8f35d490f156832fad150eeae293a37b89",
+    "deadline": "68dd3b6f654615563dc3c9c113ca6354340766ef1caf9192898e88bc6cc7a9de",
+    "ps": "5c4fc5869083424097c3593818d465f92eae080ea976acf026a30e7a960174cd",
+    "memory_pressure": "802128d306c957a2ee2f9b87d33cd131162f82d7c7059fb809b7493c4d98fd0c",
+    "sysctl": "7c163310feced0fae2cc225e96cb98fb57528b62f5eeccbfde4100275b61baca",
+    "base_adapter": "c22da1decbf90609977d76640cf17d1cc60f53ce6d0a26ab6681272ead99a050",
+    "quint_cli": "ac12595b1cb7253feec93c79417615c6eb20fc3b6a3df35c5e3530b24e90a501",
+    "classcheck": "dddb87c107fd3dc849f738a761414f9038e56c322ad7a58f46444587a8faf282",
+    "driver": "b0bb2d6d67314082b95024706dfcb5bc8cd6cdd1dc8e9491e1c8694a43c5f847",
+    "controls": "7dc2b54ab360755dd04e278c7b94576ce6d864f3d8c3d8dca97b23e6df5eb490",
+    "b1_controls": "70196fe3ae22c776b46545db5d6f6112fc2278afb272f436f685db6de0b87159",
+    "b1_quarantine": "44ec6ec1bb812d007732155d24ea9d441abc529f886de9fc50daa15c1fd86518",
+    "b1_hold": "cfc1193b2d4d432981311e3381e7f4026e1d34517b76c4e139da94cfc42815a5",
+    "bind_finding": "02822f1558f95c92f35bb2e5cbe949ccdc29c6ae772aa1b8a4923f07a5f38b8a"
+  },
+  "owned_groups_confirmed_gone": true,
+  "exit_code": 0,
+  "terminal_cancellation_cutoff_sealed": true,
+  "cancellation_signals": [],
+  "elapsed_seconds": 2.0603548750004848,
+  "evidence_sha256": {
+    "KeeperBindingLoopbackServer.java": "6dc0ff85a707e322afc6feba0bb8620aaea3bda36268303b2d5216c35e26fec4",
+    "helper-javac.stdout": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "helper-javac.stderr": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "launch.json": "54d72d22b34986269a1982f9c825331e46a955a4cda15b38a08636d93483e0ae",
+    "classes/KeeperBindingLoopbackServer$1.class": "039848655f5203ab86a20b492ef6867adab9f1710868eff24844fef9ef763827",
+    "classes/KeeperBindingLoopbackServer.class": "7babdf2a913d041575cca8982d7931aa3861e348fc8f8e29ea274006c7b74b70"
+  },
+  "final_footprint_bytes": 32768
+}

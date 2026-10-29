@@ -1,0 +1,14 @@
+Traceback (most recent call last):
+  File "/private/tmp/run_pinned_machine_review_V2.py", line 235, in <module>
+    if __name__=='__main__':sys.exit(main())
+                                     ~~~~^^
+  File "/private/tmp/run_pinned_machine_review_V2.py", line 186, in main
+    before,p=checks();guard=load(GUARD,TOOL_PINS[str(GUARD)],'machine_guard');original_write=guard.write_json
+             ~~~~~~^^
+  File "/private/tmp/run_pinned_machine_review_V2.py", line 165, in checks
+    m,_=inspect(name)
+        ~~~~~~~^^^^^^
+  File "/private/tmp/run_pinned_machine_review_V2.py", line 15, in inspect
+    if not stat.S_ISREG(s.st_mode) or s.st_nlink!=1:raise ValueError('regular single-link file required')
+                                                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+ValueError: regular single-link file required

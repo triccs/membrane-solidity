@@ -1,0 +1,11 @@
+# Loopback helper compilation evidence
+
+This directory retains one successful compilation and structural class/API inspection, plus its exact preparation and controls history. It is separate from the positive native packet and from the unexecuted B1 runtime plan.
+
+The root ran the 16 pure compile controls successfully, then the pinned javac compile-only driver: exit 0. The receipt conserves 23 named input pins before/after; the frozen compile plan is the separately checked 24th file. No installed JDK, JAR, Java module, VM, CLI or other toolchain bytes are copied here; their identities remain recorded in the original plan and receipt.
+
+`classes/` contains only the actual two compiled class files: `KeeperBindingLoopbackServer.class` (1,183 bytes) and `KeeperBindingLoopbackServer$1.class` (1,099 bytes). The structural checker reports class-major/API shape and reviewed-source literal bindings. This is not an argument-dataflow proof, runtime bind-address proof or server assertion. No B1 server/job has run. The old wildcard f1 launcher is unsafe and is not included.
+
+`run/` contains the original owned source, launch, result and empty javac stdout/stderr. `preparation/` holds current scripts, controls, pins, hold and preparation; `history/` preserves exactly eight `.UNEXECUTED-V1` artifacts. `prerequisites/` retains only small owned quarantined B1/core/control provenance. Their original absolute historical paths remain unchanged. These wrappers are retained evidence and require separately reviewed relocation and fresh tool/input validation before reuse; copying does not make them portable executables.
+
+The parent subsequently ran the separate compiled-byte supplement: all 18 cases passed, including authentic class acceptance and the expected changed-literal rejection. Its exact wrapper, pins, preparation, diff and raw log are retained under `supplement/`. The fixture path map binds both original read-only fixture files to the identical bytes already retained under `classes/`; no additional class files are copied. Historical absolute paths and original fixture permissions require separately reviewed relocation before reuse. This adds structural regression evidence, not argument-dataflow or runtime-bind proof. No B1 runtime result is claimed.

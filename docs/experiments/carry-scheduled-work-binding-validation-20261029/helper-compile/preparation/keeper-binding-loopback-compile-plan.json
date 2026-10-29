@@ -1,0 +1,194 @@
+{
+  "status": "PREPARED-NOT-RUN-COMPILE-ONLY",
+  "pins": {
+    "javac": {
+      "path": "/opt/homebrew/Cellar/openjdk@17/17.0.19/libexec/openjdk.jdk/Contents/Home/bin/javac",
+      "resolved": "/opt/homebrew/Cellar/openjdk@17/17.0.19/libexec/openjdk.jdk/Contents/Home/bin/javac",
+      "bytes": 69792,
+      "sha256": "ffb7e2e024261824e06f1e22704843d36d520125355426c637a19ec8984cbba7"
+    },
+    "java": {
+      "path": "/opt/homebrew/Cellar/openjdk@17/17.0.19/libexec/openjdk.jdk/Contents/Home/bin/java",
+      "resolved": "/opt/homebrew/Cellar/openjdk@17/17.0.19/libexec/openjdk.jdk/Contents/Home/bin/java",
+      "bytes": 69888,
+      "sha256": "72302b3eea3b3eed386ab97ff4987156dbc7e3f1243d28a4cc7f4c5a948a9c3f"
+    },
+    "java_release": {
+      "path": "/opt/homebrew/Cellar/openjdk@17/17.0.19/libexec/openjdk.jdk/Contents/Home/release",
+      "resolved": "/opt/homebrew/Cellar/openjdk@17/17.0.19/libexec/openjdk.jdk/Contents/Home/release",
+      "bytes": 1252,
+      "sha256": "2733cd698c75e9ef9323cd4666f117bd98aa3863a31000d3c335c2d68e86c554"
+    },
+    "java_modules": {
+      "path": "/opt/homebrew/Cellar/openjdk@17/17.0.19/libexec/openjdk.jdk/Contents/Home/lib/modules",
+      "resolved": "/opt/homebrew/Cellar/openjdk@17/17.0.19/libexec/openjdk.jdk/Contents/Home/lib/modules",
+      "bytes": 128729841,
+      "sha256": "e91f7571afeace0f635807be6e317c68daa069c959f510c565daa035366947c5"
+    },
+    "java_vm": {
+      "path": "/opt/homebrew/Cellar/openjdk@17/17.0.19/libexec/openjdk.jdk/Contents/Home/lib/server/libjvm.dylib",
+      "resolved": "/opt/homebrew/Cellar/openjdk@17/17.0.19/libexec/openjdk.jdk/Contents/Home/lib/server/libjvm.dylib",
+      "bytes": 14376896,
+      "sha256": "edf9ad27c42bb501fa17f4457533cd325ea12a352d27d17e9b91b3c26e2fcae7"
+    },
+    "apalache_jar": {
+      "path": "/Users/EBmic/.quint/apalache-dist-0.56.1/apalache/lib/apalache.jar",
+      "resolved": "/Users/EBmic/.quint/apalache-dist-0.56.1/apalache/lib/apalache.jar",
+      "bytes": 135998905,
+      "sha256": "4753c0ebb2cbb266e2c6ac19ab5ca3827d726cc80fd1fc5d7c1eeb64736cd60b"
+    },
+    "python": {
+      "path": "/opt/homebrew/opt/python@3.14/bin/python3.14",
+      "resolved": "/opt/homebrew/Cellar/python@3.14/3.14.7/Frameworks/Python.framework/Versions/3.14/bin/python3.14",
+      "bytes": 34640,
+      "sha256": "f245e89c269b4f4b92efced9c0ef59677a12467c62b9aa370151fdb12938adb6"
+    },
+    "source": {
+      "path": "/private/tmp/KeeperBindingLoopbackServer.java",
+      "resolved": "/private/tmp/KeeperBindingLoopbackServer.java",
+      "bytes": 1436,
+      "sha256": "6dc0ff85a707e322afc6feba0bb8620aaea3bda36268303b2d5216c35e26fec4"
+    },
+    "source_review_archive": {
+      "path": "/private/tmp/KeeperBindingLoopbackServer.java.SOURCE-REVIEWED-PRECOMPILE",
+      "resolved": "/private/tmp/KeeperBindingLoopbackServer.java.SOURCE-REVIEWED-PRECOMPILE",
+      "bytes": 1436,
+      "sha256": "6dc0ff85a707e322afc6feba0bb8620aaea3bda36268303b2d5216c35e26fec4"
+    },
+    "guard": {
+      "path": "/private/tmp/carry-l6-replay-restore-20261028-d12e7e05b16645c9a9e88c4e1778215e/pins/guard.py",
+      "resolved": "/private/tmp/carry-l6-replay-restore-20261028-d12e7e05b16645c9a9e88c4e1778215e/pins/guard.py",
+      "bytes": 28947,
+      "sha256": "07915a155e307eb47fa796264f52ee8f35d490f156832fad150eeae293a37b89"
+    },
+    "deadline": {
+      "path": "/private/tmp/carry-l6-replay-restore-20261028-d12e7e05b16645c9a9e88c4e1778215e/pins/helper.py",
+      "resolved": "/private/tmp/carry-l6-replay-restore-20261028-d12e7e05b16645c9a9e88c4e1778215e/pins/helper.py",
+      "bytes": 7526,
+      "sha256": "68dd3b6f654615563dc3c9c113ca6354340766ef1caf9192898e88bc6cc7a9de"
+    },
+    "ps": {
+      "path": "/bin/ps",
+      "resolved": "/bin/ps",
+      "bytes": 170816,
+      "sha256": "5c4fc5869083424097c3593818d465f92eae080ea976acf026a30e7a960174cd"
+    },
+    "memory_pressure": {
+      "path": "/usr/bin/memory_pressure",
+      "resolved": "/usr/bin/memory_pressure",
+      "bytes": 135248,
+      "sha256": "802128d306c957a2ee2f9b87d33cd131162f82d7c7059fb809b7493c4d98fd0c"
+    },
+    "sysctl": {
+      "path": "/usr/sbin/sysctl",
+      "resolved": "/usr/sbin/sysctl",
+      "bytes": 119280,
+      "sha256": "7c163310feced0fae2cc225e96cb98fb57528b62f5eeccbfde4100275b61baca"
+    },
+    "base_adapter": {
+      "path": "/private/tmp/keeper-binding-quint-stage-a.py",
+      "resolved": "/private/tmp/keeper-binding-quint-stage-a.py",
+      "bytes": 16556,
+      "sha256": "c22da1decbf90609977d76640cf17d1cc60f53ce6d0a26ab6681272ead99a050"
+    },
+    "quint_cli": {
+      "path": "/opt/homebrew/lib/node_modules/@informalsystems/quint/dist/src/cli.js",
+      "resolved": "/opt/homebrew/lib/node_modules/@informalsystems/quint/dist/src/cli.js",
+      "bytes": 16807,
+      "sha256": "ac12595b1cb7253feec93c79417615c6eb20fc3b6a3df35c5e3530b24e90a501"
+    },
+    "classcheck": {
+      "path": "/private/tmp/keeper-binding-loopback-classcheck.py",
+      "resolved": "/private/tmp/keeper-binding-loopback-classcheck.py",
+      "bytes": 8102,
+      "sha256": "dddb87c107fd3dc849f738a761414f9038e56c322ad7a58f46444587a8faf282"
+    },
+    "driver": {
+      "path": "/private/tmp/keeper-binding-loopback-compile.py",
+      "resolved": "/private/tmp/keeper-binding-loopback-compile.py",
+      "bytes": 9996,
+      "sha256": "b0bb2d6d67314082b95024706dfcb5bc8cd6cdd1dc8e9491e1c8694a43c5f847"
+    },
+    "controls": {
+      "path": "/private/tmp/test_keeper_binding_loopback_compile.py",
+      "resolved": "/private/tmp/test_keeper_binding_loopback_compile.py",
+      "bytes": 8040,
+      "sha256": "7dc2b54ab360755dd04e278c7b94576ce6d864f3d8c3d8dca97b23e6df5eb490"
+    },
+    "b1_controls": {
+      "path": "/private/tmp/test_keeper_binding_b1.py",
+      "resolved": "/private/tmp/test_keeper_binding_b1.py",
+      "bytes": 12479,
+      "sha256": "70196fe3ae22c776b46545db5d6f6112fc2278afb272f436f685db6de0b87159"
+    },
+    "b1_quarantine": {
+      "path": "/private/tmp/keeper-binding-b1.py",
+      "resolved": "/private/tmp/keeper-binding-b1.py",
+      "bytes": 17445,
+      "sha256": "44ec6ec1bb812d007732155d24ea9d441abc529f886de9fc50daa15c1fd86518"
+    },
+    "b1_hold": {
+      "path": "/private/tmp/keeper-binding-b1-HOLD.json",
+      "resolved": "/private/tmp/keeper-binding-b1-HOLD.json",
+      "bytes": 1617,
+      "sha256": "cfc1193b2d4d432981311e3381e7f4026e1d34517b76c4e139da94cfc42815a5"
+    },
+    "bind_finding": {
+      "path": "/private/tmp/keeper-binding-apalache-bind-finding.md",
+      "resolved": "/private/tmp/keeper-binding-apalache-bind-finding.md",
+      "bytes": 3233,
+      "sha256": "02822f1558f95c92f35bb2e5cbe949ccdc29c6ae772aa1b8a4923f07a5f38b8a"
+    }
+  },
+  "quint_package_root": "/opt/homebrew/lib/node_modules/@informalsystems/quint",
+  "scope": "one frozen .java source;only javac;structural/API sanity under reviewed source and pinned javac;no argument-dataflow or runtime binding proof;current B1 stays disabled",
+  "approval": "Root accepted64MiB helper-only profile;execution is root-only after actual-source/pure-control/fresh review",
+  "resources": {
+    "additional_total_bytes": 67108864,
+    "active_sampled_artifact_cap_bytes": 66060288,
+    "final_receipt_reserve_bytes": 1048576,
+    "max_receipt_bytes": 262144,
+    "max_files": 256,
+    "compiler_heap": "-J-Xmx256m",
+    "global_lock": "/private/tmp/carry-foundry-global.lock",
+    "global_group_rss_bytes": 2147483648,
+    "live_disk_floor_bytes": 1610612736,
+    "deadline_seconds": 600,
+    "sample_seconds": 0.2,
+    "prelaunch_memory_percent": 25,
+    "live_memory_percent": 15,
+    "other_profiles_unchanged": "Foundry/compiler512MiB;B1solver256MiB still quarantined;no global overrides"
+  },
+  "compiler": [
+    "pinned javac",
+    "-J-Xmx256m",
+    "-J-Djava.io.tmpdir=RUN/tmp",
+    "-J-Duser.home=RUN/home",
+    "--release",
+    "17",
+    "-proc:none",
+    "-implicit:none",
+    "-encoding",
+    "UTF-8",
+    "-classpath",
+    "pinned cached Apalache0.56.1jar",
+    "-d",
+    "RUN/classes",
+    "RUN/KeeperBindingLoopbackServer.java"
+  ],
+  "expected_classes": [
+    "KeeperBindingLoopbackServer.class",
+    "KeeperBindingLoopbackServer$1.class"
+  ],
+  "class_major": 61,
+  "api_gate": "exact helper identity/superclasses/fields/method sets;literal127/0/0/1 initializer;no wildcard API in constant pool;unchanged inherited services/run/finalmain;explicit forAddress(InetAddress,int),reflection and1GiB max-message calls;classes hashes retained after real successful compile",
+  "provenance": "input Java/JDK/JAR bytes pinned beforeafter;installed dependencies read in place;originalsource reviewed archive retained;unique0700 run retains exact source,command/env,raw javac logs/exits,class metadata/hashes and cancellation/cleanup receipt",
+  "controls": "6 compile-profile/parser methods plus10 prior pure validator/quarantine/listener/helper-source methods;all PREPARED NOT RUN by author;synthetic metadata controls do not claim JVM execution",
+  "limitations": [
+    "Classfile readback provides structural/API sanity under reviewed source and pinned javac;no argument-dataflow proof or runtime binding proof;no server runtime assertion",
+    "Unsupported actual javac class shape fails inconclusively;no class hash exists until root compiles",
+    "64MiB cap is sampled:63active+1receipt;observedovershoot aborts/inconclusive,not an instantaneous filesystem quota",
+    "Javac256MiBheap plus native/JVM overhead still shares original2GiB process-group RSS ceiling",
+    "No compiler/Java/server/PS/lsof/control job executed by author;no model/library/properties/docs/Board/packet edits"
+  ]
+}

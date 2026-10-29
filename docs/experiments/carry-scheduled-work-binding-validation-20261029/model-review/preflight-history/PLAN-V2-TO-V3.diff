@@ -1,0 +1,19 @@
+--- V2
++++ V3
+@@ -63,6 +63,16 @@
+   ],
+   "commit": "82d6ba697b3e505c8d71bd7d7fe7a665ffbacef1",
+   "destination": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/docs/experiments/carry-scheduled-work-binding-validation-20261029/model-review",
++  "installed_git_exception": {
++    "bytes": 119008,
++    "conservation": "same full before/after identity; no symlink ancestors; all owned files remain single-link",
++    "mode": "100755",
++    "nlink": 77,
++    "path": "/usr/bin/git",
++    "provenance": "Parent supplied exact stat/hash observation and authorized this narrow exception. V2 stopped during preflight before guard/snapshot/check; no receipt or runtime evidence claimed. New V3 reproduction log will be captured by parent.",
++    "role": "installed read-only macOS Git launcher only",
++    "sha256": "ff99dc588a41939618815b1c65ea0f3a95a22f1867e7c5d648c5e70ffa6036d1"
++  },
+   "listing_cap": 131072,
+   "logs_pending": false,
+   "member_cap": 4096,

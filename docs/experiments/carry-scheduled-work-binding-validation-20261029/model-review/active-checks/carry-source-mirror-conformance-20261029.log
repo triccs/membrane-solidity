@@ -1,0 +1,135 @@
+WARN cdp-router: OperatorNotApproved->OperatorApproved: ASSUMED trigger Cdp.permitPositionOperator now exists in source — promote to CURRENT
+WARN curator-vault: Owned->OwnerRenounced: ASSUMED trigger CuratorVault.renounceOwnership now exists in source — promote to CURRENT
+WARN curator-vault: CuratorSuccessionPending->CuratorAssigned: ASSUMED trigger CuratorVault.acceptCurator now exists in source — promote to CURRENT
+WARN exclusion 'Cdp.setDeploymentVaultFactory' matches no in-scope mutating function (stale?)
+WARN unmodeled: Cdp.bindCuratorAllocation (add a transition or an `exclusions` pattern)
+WARN unmodeled: Cdp.increaseDebtAndCarry (add a transition or an `exclusions` pattern)
+WARN unmodeled: Cdp.setCuratorAllocator (add a transition or an `exclusions` pattern)
+WARN unmodeled: Cdp.setCustodiedDenom (add a transition or an `exclusions` pattern)
+WARN unmodeled: Cdp.setStressController (add a transition or an `exclusions` pattern)
+WARN unmodeled: Cdp.syncCuratorPrincipal (add a transition or an `exclusions` pattern)
+WARN unmodeled: RedemptionEngine.routeRedemption (add a transition or an `exclusions` pattern)
+WARN unmodeled: CdpRouter.depositBorrowAndAllocate (add a transition or an `exclusions` pattern)
+WARN unmodeled: CdpRouter.depositBorrowAndCarry (add a transition or an `exclusions` pattern)
+WARN unmodeled: Transmuter.acceptPairedRevenue (add a transition or an `exclusions` pattern)
+WARN unmodeled: Transmuter.convertRecallForVault (add a transition or an `exclusions` pattern)
+WARN unmodeled: Transmuter.drawCarryForVault (add a transition or an `exclusions` pattern)
+WARN unmodeled: Transmuter.recordVaultRedemption (add a transition or an `exclusions` pattern)
+WARN unmodeled: Transmuter.redeemTrancheShares (add a transition or an `exclusions` pattern)
+WARN unmodeled: Transmuter.setStressController (add a transition or an `exclusions` pattern)
+WARN unmodeled: TrancheVault.redeemForPaired (add a transition or an `exclusions` pattern)
+WARN unmodeled: TrancheVault.setShareHistory (add a transition or an `exclusions` pattern)
+WARN unmodeled: RevenueDistributor.recordPairedRevenue (add a transition or an `exclusions` pattern)
+WARN unmodeled: RevenueDistributor.setTransmuterOnlyRevenueSource (add a transition or an `exclusions` pattern)
+WARN unmodeled: PointsSystem.awardCuratorAffiliateFee (add a transition or an `exclusions` pattern)
+WARN unmodeled: SacrificeLedger.consumePaidLenderYield (add a transition or an `exclusions` pattern)
+WARN unmodeled: SacrificeLedger.recordPaidLenderYield (add a transition or an `exclusions` pattern)
+WARN unmodeled: CuratorRegistry.applyPendingRate (add a transition or an `exclusions` pattern)
+WARN unmodeled: CuratorRegistry.beginRateRefresh (add a transition or an `exclusions` pattern)
+WARN unmodeled: CuratorRegistry.checkpointAprAllowance (add a transition or an `exclusions` pattern)
+WARN unmodeled: CuratorRegistry.checkpointPhi (add a transition or an `exclusions` pattern)
+WARN unmodeled: CuratorRegistry.checkpointVaultRate (add a transition or an `exclusions` pattern)
+WARN unmodeled: CuratorRegistry.consumeAprAllowance (add a transition or an `exclusions` pattern)
+WARN unmodeled: CuratorRegistry.continueRateRefresh (add a transition or an `exclusions` pattern)
+WARN unmodeled: CuratorRegistry.debitPairedBondForLoss (add a transition or an `exclusions` pattern)
+WARN unmodeled: CuratorRegistry.recordPhiBreach (add a transition or an `exclusions` pattern)
+WARN unmodeled: CuratorRegistry.repayPhi (add a transition or an `exclusions` pattern)
+WARN unmodeled: CuratorRegistry.setPhiSticky (add a transition or an `exclusions` pattern)
+WARN unmodeled: CuratorRegistry.setTransmuter (add a transition or an `exclusions` pattern)
+WARN unmodeled: CuratorRegistry.slashAmountOnLoss (add a transition or an `exclusions` pattern)
+WARN unmodeled: CuratorRegistry.syncRedemptionExposure (add a transition or an `exclusions` pattern)
+WARN unmodeled: CuratorAllocator.allocateFor (add a transition or an `exclusions` pattern)
+WARN unmodeled: CuratorAllocator.finalizeInitialCarryAllocation (add a transition or an `exclusions` pattern)
+WARN unmodeled: CuratorAllocator.setCdp (add a transition or an `exclusions` pattern)
+WARN unmodeled: CuratorVault.acceptCuratorAffiliate (add a transition or an `exclusions` pattern)
+WARN unmodeled: CuratorVault.allocatorRecognizeInitialCarry (add a transition or an `exclusions` pattern)
+WARN unmodeled: CuratorVault.applyBufferRebalanceState (add a transition or an `exclusions` pattern)
+WARN unmodeled: CuratorVault.applyInitialCarryState (add a transition or an `exclusions` pattern)
+WARN unmodeled: CuratorVault.applyRedemptionState (add a transition or an `exclusions` pattern)
+WARN unmodeled: CuratorVault.onCuratorBondRecapitalized (add a transition or an `exclusions` pattern)
+WARN unmodeled: CuratorVault.renounceCurator (add a transition or an `exclusions` pattern)
+WARN unmodeled: CuratorVault.renounceCuratorAffiliate (add a transition or an `exclusions` pattern)
+WARN unmodeled: CuratorVault.retryCuratorLoss (add a transition or an `exclusions` pattern)
+WARN unmodeled: CuratorVault.setCuratorAffiliate (add a transition or an `exclusions` pattern)
+WARN unmodeled: CuratorVault.withdrawBufferedFees (add a transition or an `exclusions` pattern)
+WARN unmodeled: RotationStrategist.acceptCuratorRole (add a transition or an `exclusions` pattern)
+FAIL position: transition AtRisk->Liquidatable: ref 'contracts/Collateral.sol#pokeLtv': symbol 'pokeLtv' not in contracts/Collateral.sol
+FAIL position: AtRisk->Liquidatable: CURRENT trigger Collateral.pokeLtv — function not found
+FAIL rate-segment: Open->CoveredZeroRated: CURRENT trigger Cdp.registerDeploymentVenue — function not found
+FAIL rate-segment: transition CoveredZeroRated->Open: ref 'contracts/Cdp.sol#deregisterDeploymentVenue': symbol 'deregisterDeploymentVenue' not in contracts/Cdp.sol
+FAIL rate-segment: CoveredZeroRated->Open: CURRENT trigger Cdp.deregisterDeploymentVenue — function not found
+FAIL position-denom-freeze: transition ObservedFrozen->Healthy: ref 'contracts/Cdp.sol#_removeFrozenCustodiedCollateral': symbol '_removeFrozenCustodiedCollateral' not in contracts/Cdp.sol
+FAIL blacklist-auction: state Live: ref 'contracts/Auction.sol#_effectiveFrozenFace': symbol '_effectiveFrozenFace' not in contracts/Auction.sol
+FAIL liq-queue-bid: state Retired: ref 'contracts/LiqQueue.sol#_recordDraw': symbol '_recordDraw' not in contracts/LiqQueue.sol
+FAIL liq-queue-bid: transition ActiveLive->PartiallyConsumed: ref 'contracts/LiqQueue.sol#_recordDraw': symbol '_recordDraw' not in contracts/LiqQueue.sol
+FAIL liq-queue-bid: transition ActiveLive->Retired: ref 'contracts/LiqQueue.sol#_recordDraw': symbol '_recordDraw' not in contracts/LiqQueue.sol
+FAIL redemption: state Filled: ref 'contracts/RedemptionEngine.sol#fulfillClaim': symbol 'fulfillClaim' not in contracts/RedemptionEngine.sol
+FAIL redemption: state Cancelled: ref 'contracts/RedemptionEngine.sol#cancelClaim': symbol 'cancelClaim' not in contracts/RedemptionEngine.sol
+FAIL redemption: [*]->ServedNoClaim: CURRENT trigger RedemptionEngine.redeem — function is internal or view/pure
+FAIL redemption: [*]->ActiveSenior: CURRENT trigger RedemptionEngine.redeem — function is internal or view/pure
+FAIL redemption: [*]->ActiveJunior: CURRENT trigger RedemptionEngine.redeem — function is internal or view/pure
+FAIL redemption: transition ActiveSenior->ActiveSenior: ref 'contracts/RedemptionEngine.sol#fulfillClaim': symbol 'fulfillClaim' not in contracts/RedemptionEngine.sol
+FAIL redemption: ActiveSenior->ActiveSenior: CURRENT trigger RedemptionEngine.fulfillClaim — function not found
+FAIL redemption: transition ActiveSenior->Filled: ref 'contracts/RedemptionEngine.sol#fulfillClaim': symbol 'fulfillClaim' not in contracts/RedemptionEngine.sol
+FAIL redemption: ActiveSenior->Filled: CURRENT trigger RedemptionEngine.fulfillClaim — function not found
+FAIL redemption: transition ActiveJunior->ActiveSenior: ref 'contracts/RedemptionEngine.sol#_advanceSenior': symbol '_advanceSenior' not in contracts/RedemptionEngine.sol
+FAIL redemption: transition ActiveSenior->Cancelled: ref 'contracts/RedemptionEngine.sol#cancelClaim': symbol 'cancelClaim' not in contracts/RedemptionEngine.sol
+FAIL redemption: ActiveSenior->Cancelled: CURRENT trigger RedemptionEngine.cancelClaim — function not found
+FAIL redemption: transition ActiveJunior->Cancelled: ref 'contracts/RedemptionEngine.sol#cancelClaim': symbol 'cancelClaim' not in contracts/RedemptionEngine.sol
+FAIL redemption: ActiveJunior->Cancelled: CURRENT trigger RedemptionEngine.cancelClaim — function not found
+FAIL collateral-asset: state RegisteredPostWindow: ref 'contracts/Collateral.sol#targetMaxLTV': symbol 'targetMaxLTV' not in contracts/Collateral.sol
+FAIL collateral-asset: state GlideStable: ref 'contracts/Collateral.sol#LtvGlide': symbol 'LtvGlide' not in contracts/Collateral.sol
+FAIL collateral-asset: state GlideUp: ref 'contracts/Collateral.sol#_ltvGlide': symbol '_ltvGlide' not in contracts/Collateral.sol
+FAIL collateral-asset: state GlideDown: ref 'contracts/Collateral.sol#_ltvGlide': symbol '_ltvGlide' not in contracts/Collateral.sol
+FAIL collateral-asset: transition GlideStable->GlideDown: ref 'contracts/Collateral.sol#pokeLtv': symbol 'pokeLtv' not in contracts/Collateral.sol
+FAIL collateral-asset: GlideStable->GlideDown: CURRENT trigger Collateral.pokeLtv — function not found
+FAIL collateral-asset: transition GlideStable->GlideUp: ref 'contracts/Collateral.sol#pokeLtv': symbol 'pokeLtv' not in contracts/Collateral.sol
+FAIL collateral-asset: GlideStable->GlideUp: CURRENT trigger Collateral.pokeLtv — function not found
+FAIL collateral-asset: transition GlideUp->GlideStable: ref 'contracts/Collateral.sol#_clampMove': symbol '_clampMove' not in contracts/Collateral.sol
+FAIL collateral-asset: GlideUp->GlideStable: CURRENT trigger Collateral.pokeLtv — function not found
+FAIL collateral-asset: transition GlideDown->GlideStable: ref 'contracts/Collateral.sol#_clampMove': symbol '_clampMove' not in contracts/Collateral.sol
+FAIL collateral-asset: GlideDown->GlideStable: CURRENT trigger Collateral.pokeLtv — function not found
+FAIL deployment-venue-pointer: state Registered: ref 'contracts/Cdp.sol#registerDeploymentVenue': symbol 'registerDeploymentVenue' not in contracts/Cdp.sol
+FAIL deployment-venue-pointer: transition Unregistered->Registered: ref 'contracts/Cdp.sol#registerDeploymentVenue': symbol 'registerDeploymentVenue' not in contracts/Cdp.sol
+FAIL deployment-venue-pointer: Unregistered->Registered: CURRENT trigger Cdp.registerDeploymentVenue — function not found
+FAIL deployment-venue-pointer: transition Registered->Unregistered: ref 'contracts/Cdp.sol#deregisterDeploymentVenue': symbol 'deregisterDeploymentVenue' not in contracts/Cdp.sol
+FAIL deployment-venue-pointer: Registered->Unregistered: CURRENT trigger Cdp.deregisterDeploymentVenue — function not found
+FAIL deployment-venue-pointer: transition BanExpired->Registered: ref 'contracts/Cdp.sol#registerDeploymentVenue': symbol 'registerDeploymentVenue' not in contracts/Cdp.sol
+FAIL deployment-venue-pointer: BanExpired->Registered: CURRENT trigger Cdp.registerDeploymentVenue — function not found
+FAIL debt-window: state Normal: ref 'contracts/Debt.sol#BasketStore': symbol 'BasketStore' not in contracts/Debt.sol
+FAIL tranche-deposit: state HaircutExposed: ref 'contracts/Transmuter.sol#_slash': symbol '_slash' not in contracts/Transmuter.sol
+FAIL tranche-deposit: state GsExposureDormant: ref 'contracts/Transmuter.sol#_gsExposure': symbol '_gsExposure' not in contracts/Transmuter.sol
+FAIL tranche-deposit: transition GsExposureDormant->SeniorLiquid: ref 'contracts/Transmuter.sol#_gsExposure': symbol '_gsExposure' not in contracts/Transmuter.sol
+FAIL tranche-deposit: transition MovePending->JuniorGated: ref 'contracts/Transmuter.sol#_applyTrancheMove': symbol '_applyTrancheMove' not in contracts/Transmuter.sol
+FAIL tranche-vault: state MoveToJuniorPending: ref 'contracts/vaults/TrancheVault.sol#_requestMove': symbol '_requestMove' not in contracts/vaults/TrancheVault.sol
+FAIL tranche-vault: state MoveToSeniorPending: ref 'contracts/vaults/TrancheVault.sol#_requestMove': symbol '_requestMove' not in contracts/vaults/TrancheVault.sol
+FAIL tranche-vault: transition MoveToJuniorPending->HeldJuniorExposed: ref 'contracts/vaults/TrancheVault.sol#executeMove': symbol 'executeMove' not in contracts/vaults/TrancheVault.sol
+FAIL tranche-vault: MoveToJuniorPending->HeldJuniorExposed: CURRENT trigger TrancheVault.executeMove — function not found
+FAIL tranche-vault: transition MoveToSeniorPending->HeldSeniorBacked: ref 'contracts/vaults/TrancheVault.sol#executeMove': symbol 'executeMove' not in contracts/vaults/TrancheVault.sol
+FAIL tranche-vault: MoveToSeniorPending->HeldSeniorBacked: CURRENT trigger TrancheVault.executeMove — function not found
+FAIL tranche-vault: transition MoveToJuniorPending->HeldSeniorBacked: ref 'contracts/vaults/TrancheVault.sol#cancelMove': symbol 'cancelMove' not in contracts/vaults/TrancheVault.sol
+FAIL tranche-vault: MoveToJuniorPending->HeldSeniorBacked: CURRENT trigger TrancheVault.cancelMove — function not found
+FAIL tranche-vault: transition MoveToSeniorPending->HeldJuniorExposed: ref 'contracts/vaults/TrancheVault.sol#cancelMove': symbol 'cancelMove' not in contracts/vaults/TrancheVault.sol
+FAIL tranche-vault: MoveToSeniorPending->HeldJuniorExposed: CURRENT trigger TrancheVault.cancelMove — function not found
+FAIL set-once-sink: transition Unset->Set: ref 'contracts/vaults/DeploymentVaultFactory.sol#setCuratorRegistry': symbol 'setCuratorRegistry' not in contracts/vaults/DeploymentVaultFactory.sol
+FAIL set-once-sink: Unset->Set: CURRENT trigger DeploymentVaultFactory.setCuratorRegistry — function not found
+FAIL curator-registration: state CoverageEligible: ref 'contracts/vaults/DeploymentVaultFactory.sol#canonicalVenue': symbol 'canonicalVenue' not in contracts/vaults/DeploymentVaultFactory.sol
+FAIL curator-registration: Bonded->Bonded: CURRENT trigger CuratorRegistry.slash — function not found
+FAIL curator-registration: transition Listed->CoverageEligible: ref 'contracts/vaults/DeploymentVaultFactory.sol#registerCanonicalCoverageVault': symbol 'registerCanonicalCoverageVault' not in contracts/vaults/DeploymentVaultFactory.sol
+FAIL curator-registration: Listed->CoverageEligible: CURRENT trigger DeploymentVaultFactory.registerCanonicalCoverageVault — function not found
+FAIL curator-registration: transition CoverageEligible->Listed: ref 'contracts/vaults/DeploymentVaultFactory.sol#unregisterCanonicalCoverageVault': symbol 'unregisterCanonicalCoverageVault' not in contracts/vaults/DeploymentVaultFactory.sol
+FAIL curator-registration: CoverageEligible->Listed: CURRENT trigger DeploymentVaultFactory.unregisterCanonicalCoverageVault — function not found
+FAIL deployment-vault-factory: state TargetUnregistered: ref 'contracts/vaults/DeploymentVaultFactory.sol#canonicalTarget': symbol 'canonicalTarget' not in contracts/vaults/DeploymentVaultFactory.sol
+FAIL deployment-vault-factory: state TargetRegistered: ref 'contracts/vaults/DeploymentVaultFactory.sol#canonicalTarget': symbol 'canonicalTarget' not in contracts/vaults/DeploymentVaultFactory.sol
+FAIL deployment-vault-factory: state CoverageUnregistered: ref 'contracts/vaults/DeploymentVaultFactory.sol#canonicalCoverageVault': symbol 'canonicalCoverageVault' not in contracts/vaults/DeploymentVaultFactory.sol
+FAIL deployment-vault-factory: state CoverageRegistered: ref 'contracts/vaults/DeploymentVaultFactory.sol#canonicalCoverageVault': symbol 'canonicalCoverageVault' not in contracts/vaults/DeploymentVaultFactory.sol
+FAIL deployment-vault-factory: transition TargetUnregistered->TargetRegistered: ref 'contracts/vaults/DeploymentVaultFactory.sol#registerCanonicalVenueTarget': symbol 'registerCanonicalVenueTarget' not in contracts/vaults/DeploymentVaultFactory.sol
+FAIL deployment-vault-factory: TargetUnregistered->TargetRegistered: CURRENT trigger DeploymentVaultFactory.registerCanonicalVenueTarget — function not found
+FAIL deployment-vault-factory: transition TargetRegistered->TargetUnregistered: ref 'contracts/vaults/DeploymentVaultFactory.sol#unregisterCanonicalVenueTarget': symbol 'unregisterCanonicalVenueTarget' not in contracts/vaults/DeploymentVaultFactory.sol
+FAIL deployment-vault-factory: TargetRegistered->TargetUnregistered: CURRENT trigger DeploymentVaultFactory.unregisterCanonicalVenueTarget — function not found
+FAIL deployment-vault-factory: transition CoverageUnregistered->CoverageRegistered: ref 'contracts/vaults/DeploymentVaultFactory.sol#registerCanonicalCoverageVault': symbol 'registerCanonicalCoverageVault' not in contracts/vaults/DeploymentVaultFactory.sol
+FAIL deployment-vault-factory: CoverageUnregistered->CoverageRegistered: CURRENT trigger DeploymentVaultFactory.registerCanonicalCoverageVault — function not found
+FAIL deployment-vault-factory: transition CoverageRegistered->CoverageUnregistered: ref 'contracts/vaults/DeploymentVaultFactory.sol#unregisterCanonicalCoverageVault': symbol 'unregisterCanonicalCoverageVault' not in contracts/vaults/DeploymentVaultFactory.sol
+FAIL deployment-vault-factory: CoverageRegistered->CoverageUnregistered: CURRENT trigger DeploymentVaultFactory.unregisterCanonicalCoverageVault — function not found
+state-machine: 78 error(s), 55 warning(s)
+How to fix: a renamed or removed function -> update its trigger/ref in specs/state-machine/machines.json (or mark the item ASSUMED with a basis, or delete it); then run `python3 scripts/state-machine.py render` and commit the regenerated pages. Details: specs/state-machine/STATE_MACHINE.md#how-to-use-it

@@ -1,0 +1,33 @@
+{
+  "status": "BLOCKED-UNEXECUTED-WILDCARD",
+  "safe_b1_plan_ready": false,
+  "old_f1_plan_sha256": "f1c96c7f3e7619592998c39236ee67c651670ddb4b3a893119fce8df03e6b009",
+  "original_plan": {
+    "path": "/private/tmp/keeper-binding-b1-plan.json.UNEXECUTED-WILDCARD-V1",
+    "resolved": "/private/tmp/keeper-binding-b1-plan.json.UNEXECUTED-WILDCARD-V1",
+    "bytes": 11205,
+    "sha256": "f1c96c7f3e7619592998c39236ee67c651670ddb4b3a893119fce8df03e6b009"
+  },
+  "quarantined_runner": {
+    "path": "/private/tmp/keeper-binding-b1.py",
+    "resolved": "/private/tmp/keeper-binding-b1.py",
+    "bytes": 17445,
+    "sha256": "44ec6ec1bb812d007732155d24ea9d441abc529f886de9fc50daa15c1fd86518"
+  },
+  "launch_gates": "main flags execute/supervise and direct outer/supervise all refuse before tool work",
+  "unchanged_core": {
+    "path": "/private/tmp/keeper-binding-b1-core.py",
+    "resolved": "/private/tmp/keeper-binding-b1-core.py",
+    "bytes": 11348,
+    "sha256": "0c53d7ec83f70a9c67e96d3882ee39c896a38e756aaffdc19d6c2836ed7aecd4"
+  },
+  "bind_finding": {
+    "path": "/private/tmp/keeper-binding-apalache-bind-finding.md",
+    "resolved": "/private/tmp/keeper-binding-apalache-bind-finding.md",
+    "bytes": 3233,
+    "sha256": "02822f1558f95c92f35bb2e5cbe949ccdc29c6ae772aa1b8a4923f07a5f38b8a"
+  },
+  "class_hashes": null,
+  "reason": "cached default server is wildcard;helper source accepted but not yet compiled/APIchecked/classhashed;no B1 server was launched",
+  "next_gate": "root-reviewed guarded helper compile+class metadata/class hashes,then separate safe B1 plan;compile alone must not alter this hold"
+}

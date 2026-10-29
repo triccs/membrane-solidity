@@ -1,0 +1,110 @@
+{
+  "active_check_exits": {
+    "carry-canonical-machine-after-compare-20261029.log": 0,
+    "carry-canonical-machine-before-compare-20261029.log": 1,
+    "carry-canonical-machine-check-20261029.log": 1,
+    "carry-canonical-machine-tests-20261029.log": 0,
+    "carry-restored-state-machine-controls-20261029.log": 0,
+    "carry-source-mirror-conformance-20261029.log": 1
+  },
+  "archive_cap": 41943040,
+  "archive_paths": [
+    "contracts",
+    "script/DeployFullSystem.s.sol",
+    "script/DeployLiquidationCore.s.sol",
+    "scripts/check-sizes.sh"
+  ],
+  "canonical_inputs": [
+    {
+      "bytes": 5758,
+      "path": "/Users/EBmic/membrane-board/state-machines/machine.py",
+      "sha256": "2dcb6c1fac2d6a5c2f77def024890fc6fb55eee97cc2cc93892e1369748682cc"
+    },
+    {
+      "bytes": 22597,
+      "path": "/Users/EBmic/membrane-board/state-machines/_engine.py",
+      "sha256": "80e2b51946fa2380b65c7885ed3bd07c3b372439d49272c408c4853915ad8110"
+    },
+    {
+      "bytes": 594158,
+      "path": "/Users/EBmic/membrane-board/state-machines/machines.json",
+      "sha256": "8154e264d6fee4734851772471de6c3bb39d36a768ab3b4a504d186a737f09e9"
+    },
+    {
+      "bytes": 29840,
+      "path": "/Users/EBmic/membrane-board/state-machines/STATE_MACHINE.md",
+      "sha256": "e40ea13dede3967fa2e3b2b6723fa26679b0ca5ccf241191af2cf5b7b9f2b737"
+    },
+    {
+      "bytes": 122993,
+      "path": "/Users/EBmic/membrane-board/state-machines/core-cdp.md",
+      "sha256": "d54b7b2f1362d6fa4a158079b936e474ac40e86bfdc60e0a055dc35dc271ff54"
+    },
+    {
+      "bytes": 152845,
+      "path": "/Users/EBmic/membrane-board/state-machines/peg-capital.md",
+      "sha256": "d50fd724b0ca40f2734abc5cb5689ea01d04f00355f7a9376a7b55d9ea96d23c"
+    },
+    {
+      "bytes": 164792,
+      "path": "/Users/EBmic/membrane-board/state-machines/system-gov.md",
+      "sha256": "f6e4abd9fb2c977f985e8aafd6f893a6435b8bc8f6d0b9b61b9302c9e314d1f6"
+    },
+    {
+      "bytes": 101176,
+      "path": "/Users/EBmic/membrane-board/state-machines/app.md",
+      "sha256": "388067268fb116197ef42514b6ce45b7d160ec92d051497de78ad7835c4bdee5"
+    },
+    {
+      "bytes": 4684,
+      "path": "/Users/EBmic/membrane-board/state-machines/test_machine.py",
+      "sha256": "2f17072f4df58c2957ebe4715d4c31fd773aee75b3e1afaa74252c443125ba39"
+    }
+  ],
+  "commit": "82d6ba697b3e505c8d71bd7d7fe7a665ffbacef1",
+  "destination": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/docs/experiments/carry-scheduled-work-binding-validation-20261029/model-review",
+  "logs_pending": false,
+  "member_cap": 4096,
+  "output_reserve_bytes": 34603008,
+  "repository": "/Users/EBmic/membrane-solidity",
+  "retained_logs": [
+    {
+      "bytes": 17772,
+      "destination": "active-checks/carry-canonical-machine-check-20261029.log",
+      "path": "/private/tmp/carry-canonical-machine-check-20261029.log",
+      "sha256": "302f510a11b76a18b1ed992869b10efbcf6da76dfe5f4b430072019004c9c6a2"
+    },
+    {
+      "bytes": 17774,
+      "destination": "active-checks/carry-source-mirror-conformance-20261029.log",
+      "path": "/private/tmp/carry-source-mirror-conformance-20261029.log",
+      "sha256": "f8248034db086d35ba2813ebab7001f6710f50f889fc39a8227ae3e2240bc428"
+    },
+    {
+      "bytes": 271,
+      "destination": "active-checks/carry-canonical-machine-before-compare-20261029.log",
+      "path": "/private/tmp/carry-canonical-machine-before-compare-20261029.log",
+      "sha256": "25f494fc39f95824f90f9b8ccc417444d1a329c9021e37fa0565d415dcbf8df1"
+    },
+    {
+      "bytes": 42,
+      "destination": "active-checks/carry-canonical-machine-after-compare-20261029.log",
+      "path": "/private/tmp/carry-canonical-machine-after-compare-20261029.log",
+      "sha256": "5914a71cbbd283a90d9e52c902dffa66bf2e03b56a1eb1782bded4f57c7e310b"
+    },
+    {
+      "bytes": 105,
+      "destination": "active-checks/carry-canonical-machine-tests-20261029.log",
+      "path": "/private/tmp/carry-canonical-machine-tests-20261029.log",
+      "sha256": "402fff8be274ea57b28f11f69c2d132eb743405c6edc3ef791cb9a7a231b62ad"
+    },
+    {
+      "bytes": 35,
+      "destination": "active-checks/carry-restored-state-machine-controls-20261029.log",
+      "path": "/private/tmp/carry-restored-state-machine-controls-20261029.log",
+      "sha256": "7bb918fb7170ad2ffa2f99f6d0566336c56313b88da81f10a313ed583942526c"
+    }
+  ],
+  "schema": 1,
+  "source_payload_cap": 33554432
+}

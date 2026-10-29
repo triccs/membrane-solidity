@@ -1,0 +1,66 @@
+{
+  "status": "PREPARED-NOT-RUN-COMPILE-ONLY;B1QUARANTINED",
+  "plan_sha256": "2c98fc4b6524548fa9ed9219b8e774255c8a73fc40649d3b74579529944fa64f",
+  "files": {
+    "/private/tmp/keeper-binding-loopback-compile.py": {
+      "path": "/private/tmp/keeper-binding-loopback-compile.py",
+      "resolved": "/private/tmp/keeper-binding-loopback-compile.py",
+      "bytes": 10019,
+      "sha256": "7fc385c1e1150d03d4fbdd63242168f49887391aee3dc645b446f592e84398f7"
+    },
+    "/private/tmp/keeper-binding-loopback-classcheck.py": {
+      "path": "/private/tmp/keeper-binding-loopback-classcheck.py",
+      "resolved": "/private/tmp/keeper-binding-loopback-classcheck.py",
+      "bytes": 8013,
+      "sha256": "75ae7809ecb89b2e24955e404de0953efd63d5a8877090dacabf001738048fce"
+    },
+    "/private/tmp/test_keeper_binding_loopback_compile.py": {
+      "path": "/private/tmp/test_keeper_binding_loopback_compile.py",
+      "resolved": "/private/tmp/test_keeper_binding_loopback_compile.py",
+      "bytes": 8040,
+      "sha256": "7dc2b54ab360755dd04e278c7b94576ce6d864f3d8c3d8dca97b23e6df5eb490"
+    },
+    "/private/tmp/KeeperBindingLoopbackServer.java": {
+      "path": "/private/tmp/KeeperBindingLoopbackServer.java",
+      "resolved": "/private/tmp/KeeperBindingLoopbackServer.java",
+      "bytes": 1436,
+      "sha256": "6dc0ff85a707e322afc6feba0bb8620aaea3bda36268303b2d5216c35e26fec4"
+    },
+    "/private/tmp/KeeperBindingLoopbackServer.java.SOURCE-REVIEWED-PRECOMPILE": {
+      "path": "/private/tmp/KeeperBindingLoopbackServer.java.SOURCE-REVIEWED-PRECOMPILE",
+      "resolved": "/private/tmp/KeeperBindingLoopbackServer.java.SOURCE-REVIEWED-PRECOMPILE",
+      "bytes": 1436,
+      "sha256": "6dc0ff85a707e322afc6feba0bb8620aaea3bda36268303b2d5216c35e26fec4"
+    },
+    "/private/tmp/keeper-binding-b1-HOLD.json": {
+      "path": "/private/tmp/keeper-binding-b1-HOLD.json",
+      "resolved": "/private/tmp/keeper-binding-b1-HOLD.json",
+      "bytes": 1617,
+      "sha256": "cfc1193b2d4d432981311e3381e7f4026e1d34517b76c4e139da94cfc42815a5"
+    },
+    "/private/tmp/keeper-binding-loopback-compile-plan.json": {
+      "path": "/private/tmp/keeper-binding-loopback-compile-plan.json",
+      "resolved": "/private/tmp/keeper-binding-loopback-compile-plan.json",
+      "bytes": 9447,
+      "sha256": "2c98fc4b6524548fa9ed9219b8e774255c8a73fc40649d3b74579529944fa64f"
+    },
+    "/private/tmp/keeper-binding-loopback-CONTROL-EXPECTATIONS.md": {
+      "path": "/private/tmp/keeper-binding-loopback-CONTROL-EXPECTATIONS.md",
+      "resolved": "/private/tmp/keeper-binding-loopback-CONTROL-EXPECTATIONS.md",
+      "bytes": 2807,
+      "sha256": "1cef98094c7fac5924332d084861de96e7aa45a801477ace1bf020120ed9fd34"
+    },
+    "/private/tmp/keeper-binding-loopback-compile-PREPARATION.md": {
+      "path": "/private/tmp/keeper-binding-loopback-compile-PREPARATION.md",
+      "resolved": "/private/tmp/keeper-binding-loopback-compile-PREPARATION.md",
+      "bytes": 3224,
+      "sha256": "27117a3ca527482cb4b165286823edf9b83f79a65c2b744b1b3f4c560ab8d3f7"
+    },
+    "/private/tmp/keeper-binding-loopback-compile-PREPARED.diff": {
+      "path": "/private/tmp/keeper-binding-loopback-compile-PREPARED.diff",
+      "resolved": "/private/tmp/keeper-binding-loopback-compile-PREPARED.diff",
+      "bytes": 26644,
+      "sha256": "66da48ad0bcce50e1685200968a9fd2dea018616dfec46cefeb28567c266910b"
+    }
+  }
+}

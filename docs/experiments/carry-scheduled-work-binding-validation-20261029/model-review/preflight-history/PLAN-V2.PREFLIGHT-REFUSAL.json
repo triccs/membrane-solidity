@@ -1,0 +1,727 @@
+{
+  "active_check_exits": {
+    "carry-canonical-machine-after-compare-20261029.log": 0,
+    "carry-canonical-machine-before-compare-20261029.log": 1,
+    "carry-canonical-machine-check-20261029.log": 1,
+    "carry-canonical-machine-tests-20261029.log": 0,
+    "carry-restored-state-machine-controls-20261029.log": 0,
+    "carry-source-mirror-conformance-20261029.log": 1
+  },
+  "archive_cap": 41943040,
+  "archive_paths": [
+    "contracts",
+    "script/DeployFullSystem.s.sol",
+    "script/DeployLiquidationCore.s.sol",
+    "scripts/check-sizes.sh"
+  ],
+  "canonical_inputs": [
+    {
+      "bytes": 5758,
+      "path": "/Users/EBmic/membrane-board/state-machines/machine.py",
+      "sha256": "2dcb6c1fac2d6a5c2f77def024890fc6fb55eee97cc2cc93892e1369748682cc"
+    },
+    {
+      "bytes": 22597,
+      "path": "/Users/EBmic/membrane-board/state-machines/_engine.py",
+      "sha256": "80e2b51946fa2380b65c7885ed3bd07c3b372439d49272c408c4853915ad8110"
+    },
+    {
+      "bytes": 594158,
+      "path": "/Users/EBmic/membrane-board/state-machines/machines.json",
+      "sha256": "8154e264d6fee4734851772471de6c3bb39d36a768ab3b4a504d186a737f09e9"
+    },
+    {
+      "bytes": 29840,
+      "path": "/Users/EBmic/membrane-board/state-machines/STATE_MACHINE.md",
+      "sha256": "e40ea13dede3967fa2e3b2b6723fa26679b0ca5ccf241191af2cf5b7b9f2b737"
+    },
+    {
+      "bytes": 122993,
+      "path": "/Users/EBmic/membrane-board/state-machines/core-cdp.md",
+      "sha256": "d54b7b2f1362d6fa4a158079b936e474ac40e86bfdc60e0a055dc35dc271ff54"
+    },
+    {
+      "bytes": 152845,
+      "path": "/Users/EBmic/membrane-board/state-machines/peg-capital.md",
+      "sha256": "d50fd724b0ca40f2734abc5cb5689ea01d04f00355f7a9376a7b55d9ea96d23c"
+    },
+    {
+      "bytes": 164792,
+      "path": "/Users/EBmic/membrane-board/state-machines/system-gov.md",
+      "sha256": "f6e4abd9fb2c977f985e8aafd6f893a6435b8bc8f6d0b9b61b9302c9e314d1f6"
+    },
+    {
+      "bytes": 101176,
+      "path": "/Users/EBmic/membrane-board/state-machines/app.md",
+      "sha256": "388067268fb116197ef42514b6ce45b7d160ec92d051497de78ad7835c4bdee5"
+    },
+    {
+      "bytes": 4684,
+      "path": "/Users/EBmic/membrane-board/state-machines/test_machine.py",
+      "sha256": "2f17072f4df58c2957ebe4715d4c31fd773aee75b3e1afaa74252c443125ba39"
+    }
+  ],
+  "commit": "82d6ba697b3e505c8d71bd7d7fe7a665ffbacef1",
+  "destination": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/docs/experiments/carry-scheduled-work-binding-validation-20261029/model-review",
+  "listing_cap": 131072,
+  "logs_pending": false,
+  "member_cap": 4096,
+  "output_reserve_bytes": 34603008,
+  "phase_stream_cap": 262144,
+  "repository": "/Users/EBmic/membrane-solidity",
+  "result_cap": 1048576,
+  "retained_logs": [
+    {
+      "bytes": 17772,
+      "destination": "active-checks/carry-canonical-machine-check-20261029.log",
+      "path": "/private/tmp/carry-canonical-machine-check-20261029.log",
+      "sha256": "302f510a11b76a18b1ed992869b10efbcf6da76dfe5f4b430072019004c9c6a2"
+    },
+    {
+      "bytes": 17774,
+      "destination": "active-checks/carry-source-mirror-conformance-20261029.log",
+      "path": "/private/tmp/carry-source-mirror-conformance-20261029.log",
+      "sha256": "f8248034db086d35ba2813ebab7001f6710f50f889fc39a8227ae3e2240bc428"
+    },
+    {
+      "bytes": 271,
+      "destination": "active-checks/carry-canonical-machine-before-compare-20261029.log",
+      "path": "/private/tmp/carry-canonical-machine-before-compare-20261029.log",
+      "sha256": "25f494fc39f95824f90f9b8ccc417444d1a329c9021e37fa0565d415dcbf8df1"
+    },
+    {
+      "bytes": 42,
+      "destination": "active-checks/carry-canonical-machine-after-compare-20261029.log",
+      "path": "/private/tmp/carry-canonical-machine-after-compare-20261029.log",
+      "sha256": "5914a71cbbd283a90d9e52c902dffa66bf2e03b56a1eb1782bded4f57c7e310b"
+    },
+    {
+      "bytes": 105,
+      "destination": "active-checks/carry-canonical-machine-tests-20261029.log",
+      "path": "/private/tmp/carry-canonical-machine-tests-20261029.log",
+      "sha256": "402fff8be274ea57b28f11f69c2d132eb743405c6edc3ef791cb9a7a231b62ad"
+    },
+    {
+      "bytes": 35,
+      "destination": "active-checks/carry-restored-state-machine-controls-20261029.log",
+      "path": "/private/tmp/carry-restored-state-machine-controls-20261029.log",
+      "sha256": "7bb918fb7170ad2ffa2f99f6d0566336c56313b88da81f10a313ed583942526c"
+    }
+  ],
+  "schema": 1,
+  "source_allocated_bytes": 3223552,
+  "source_payload_bytes": 2951276,
+  "source_payload_cap": 33554432,
+  "source_tree": {
+    "contracts/Acquisition.sol": {
+      "blob": "7738b1a76fe84200f1191f9b214c5ab6167bc9db",
+      "bytes": 35709,
+      "mode": "100644"
+    },
+    "contracts/Auction.sol": {
+      "blob": "3470615bdd9c6cf8c41e39958180446686cb01d2",
+      "bytes": 93147,
+      "mode": "100644"
+    },
+    "contracts/CapController.sol": {
+      "blob": "09ce9639766b31440d388d9404a4daf7a1a022c5",
+      "bytes": 12099,
+      "mode": "100644"
+    },
+    "contracts/Cdp.sol": {
+      "blob": "7f73ca710dcbeb95911bfa21fc56c7d4a779b374",
+      "bytes": 345245,
+      "mode": "100644"
+    },
+    "contracts/Collateral.sol": {
+      "blob": "72e64db0dcc52360b90da1ce1f8ddd75a2d3620e",
+      "bytes": 53258,
+      "mode": "100644"
+    },
+    "contracts/CuratorAllocator.sol": {
+      "blob": "770a0e0d398920c42f4c900ee7a27f533c0bf79b",
+      "bytes": 6936,
+      "mode": "100644"
+    },
+    "contracts/CuratorRegistry.sol": {
+      "blob": "427084a3c7b4d7b8cd6a205b5cf2c163539e61e9",
+      "bytes": 56171,
+      "mode": "100644"
+    },
+    "contracts/CuratorVaultFactory.sol": {
+      "blob": "9c93790cd18839f7d68a683b66f31fe7fe71496f",
+      "bytes": 6402,
+      "mode": "100644"
+    },
+    "contracts/Debt.sol": {
+      "blob": "d5fdaa077c26fe6cf65e48fed7bb22442c9703ec",
+      "bytes": 32918,
+      "mode": "100644"
+    },
+    "contracts/DiscoCapVoting.sol": {
+      "blob": "f626fb5420e3eb73ca8f99b54f5b969a918284ef",
+      "bytes": 20283,
+      "mode": "100644"
+    },
+    "contracts/DiscoVaultFactory.sol": {
+      "blob": "a09262597dad153cdd9f82d00345559fd8bd9ce8",
+      "bytes": 3024,
+      "mode": "100644"
+    },
+    "contracts/FounderRevenue.sol": {
+      "blob": "d2095008f3fc045d95bff119ff66ac9741c10763",
+      "bytes": 4090,
+      "mode": "100644"
+    },
+    "contracts/Governance.sol": {
+      "blob": "ff34666d2a083273c0da44d9826e2622be9ba672",
+      "bytes": 27035,
+      "mode": "100644"
+    },
+    "contracts/LiqQueue.sol": {
+      "blob": "3ce54ff98be96ff17996d0c55516340ba4f89ad2",
+      "bytes": 157280,
+      "mode": "100644"
+    },
+    "contracts/LiquidationEngine.sol": {
+      "blob": "2ca5ed4de6f19833bc0900419defade21c93d833",
+      "bytes": 147968,
+      "mode": "100644"
+    },
+    "contracts/LiquidationEscrow.sol": {
+      "blob": "a0b90ee1b5c4c6a19a6cd9f928547ee493bf982a",
+      "bytes": 14955,
+      "mode": "100644"
+    },
+    "contracts/LqProfileRegistry.sol": {
+      "blob": "6ea96d084cfb769cc828848c7bca8a1feb100753",
+      "bytes": 91883,
+      "mode": "100644"
+    },
+    "contracts/LtvDisco.sol": {
+      "blob": "9161d97d27fddfeb23841e19378572fd8c180938",
+      "bytes": 156417,
+      "mode": "100644"
+    },
+    "contracts/Oracle.sol": {
+      "blob": "4402684857f5baae634c0eddc42600d8c3e3b5dc",
+      "bytes": 57770,
+      "mode": "100644"
+    },
+    "contracts/PointsSystem.sol": {
+      "blob": "99f73e94a43d539843f748c0c1c1c1fd225e8b6b",
+      "bytes": 47265,
+      "mode": "100644"
+    },
+    "contracts/RedemptionEngine.sol": {
+      "blob": "92d07de17609e0f488e7532ffe86752d6ab073ae",
+      "bytes": 18498,
+      "mode": "100644"
+    },
+    "contracts/RevenueDistributor.sol": {
+      "blob": "e5cd6c54dabc8510e940b4fff1f684c58d1b268e",
+      "bytes": 68418,
+      "mode": "100644"
+    },
+    "contracts/SacrificeLedger.sol": {
+      "blob": "73ce5f650bd08e4053707744e20ff7664cb26c91",
+      "bytes": 19889,
+      "mode": "100644"
+    },
+    "contracts/Staking.sol": {
+      "blob": "cc53e0da1226a9cb1e16b86b44bf2a8b6df83243",
+      "bytes": 34881,
+      "mode": "100644"
+    },
+    "contracts/SystemDiscounts.sol": {
+      "blob": "4339bcf113af4e61f9de5fd90b59b033efe7b9ed",
+      "bytes": 7915,
+      "mode": "100644"
+    },
+    "contracts/TranchePotAdapter.sol": {
+      "blob": "7aaa31905a969ba0df28191261184ef81863b542",
+      "bytes": 4078,
+      "mode": "100644"
+    },
+    "contracts/TrancheVaultFactory.sol": {
+      "blob": "9b15661326351429a40b7235fae696abec38ce00",
+      "bytes": 3110,
+      "mode": "100644"
+    },
+    "contracts/Transmuter.sol": {
+      "blob": "72bd15c319d70acec481d2d85ba952b12d235e21",
+      "bytes": 205705,
+      "mode": "100644"
+    },
+    "contracts/TwalOracle.sol": {
+      "blob": "c172642bf5395af706b3ddb26d1c496fd0861d87",
+      "bytes": 17070,
+      "mode": "100644"
+    },
+    "contracts/UniswapV3SellWallRouter.sol": {
+      "blob": "9e0ae5cab5c8a64fd3f56e66e440731fb18de859",
+      "bytes": 17558,
+      "mode": "100644"
+    },
+    "contracts/Vesting.sol": {
+      "blob": "c555eadc959f42f47ac06e7c1b867f777429d0a9",
+      "bytes": 36084,
+      "mode": "100644"
+    },
+    "contracts/VolatilityTracker.sol": {
+      "blob": "cedf92a74a3fee30e4c96c015adce8b6bdbaf8e0",
+      "bytes": 23422,
+      "mode": "100644"
+    },
+    "contracts/interfaces/IAaveV3PoolMinimal.sol": {
+      "blob": "bc48c8b89880cb58d765b83b0d7eabe79f137d95",
+      "bytes": 1302,
+      "mode": "100644"
+    },
+    "contracts/interfaces/IAggregatorV3.sol": {
+      "blob": "ca63023133f205703634e574752efd55bdffac6b",
+      "bytes": 498,
+      "mode": "100644"
+    },
+    "contracts/interfaces/IAvoidanceRateSource.sol": {
+      "blob": "9fb334bf50f8311c6f935cd76c537f0aab074082",
+      "bytes": 1948,
+      "mode": "100644"
+    },
+    "contracts/interfaces/ICapController.sol": {
+      "blob": "ad0efa249b6c7ff5196c0e68ead95a0ac215fe6f",
+      "bytes": 1727,
+      "mode": "100644"
+    },
+    "contracts/interfaces/ICarryCoverage.sol": {
+      "blob": "6224587a0e2b8769fc78bd14c65acdcca1007152",
+      "bytes": 1880,
+      "mode": "100644"
+    },
+    "contracts/interfaces/ICuratorRegistry.sol": {
+      "blob": "7a1af0e26c74d5c11b3bc5f9bd3ca50b5ea45028",
+      "bytes": 8005,
+      "mode": "100644"
+    },
+    "contracts/interfaces/ICuratorVault.sol": {
+      "blob": "c5211c8330e23eef4734d3158b318b8f393b17c0",
+      "bytes": 4646,
+      "mode": "100644"
+    },
+    "contracts/interfaces/IDeployableVenue.sol": {
+      "blob": "359c4df15d5baeb195368fcb5733bf36e5088608",
+      "bytes": 2151,
+      "mode": "100644"
+    },
+    "contracts/interfaces/IDeploymentVault.sol": {
+      "blob": "195e415b6bb810446fb4dd9e5950d528fc8b261b",
+      "bytes": 5321,
+      "mode": "100644"
+    },
+    "contracts/interfaces/IERC4626Rate.sol": {
+      "blob": "88943a13c59ca44142748d6c94446a86d5d00976",
+      "bytes": 1715,
+      "mode": "100644"
+    },
+    "contracts/interfaces/IExternalVenue4626.sol": {
+      "blob": "ed18ebbdc0780ac268dd0d632831b1abe362db0d",
+      "bytes": 1737,
+      "mode": "100644"
+    },
+    "contracts/interfaces/IFiatTokenBlacklist.sol": {
+      "blob": "9228ab921ced85f260eec6ff8767b529b8d97757",
+      "bytes": 1480,
+      "mode": "100644"
+    },
+    "contracts/interfaces/IOracleSource.sol": {
+      "blob": "4eed19e17d3346fef892e10cf05cdb39ca4355eb",
+      "bytes": 1449,
+      "mode": "100644"
+    },
+    "contracts/interfaces/IOracleTemplateFactory.sol": {
+      "blob": "590a0d1119515d11746fb373dd5def58d888112a",
+      "bytes": 672,
+      "mode": "100644"
+    },
+    "contracts/interfaces/IOracleView.sol": {
+      "blob": "5ce62323b439c62301d3bdf61e904c7e669531eb",
+      "bytes": 1137,
+      "mode": "100644"
+    },
+    "contracts/interfaces/IPhaseD.sol": {
+      "blob": "16909cd68cc99b56df37543b3210b747e17ddeda",
+      "bytes": 17972,
+      "mode": "100644"
+    },
+    "contracts/interfaces/IPhaseO.sol": {
+      "blob": "2f52f8265a7ce2766b2291ed6d517637a71fb1af",
+      "bytes": 2065,
+      "mode": "100644"
+    },
+    "contracts/interfaces/ISellWallRouter.sol": {
+      "blob": "321377b5368b72521b5261e61d0c47af67699f44",
+      "bytes": 1590,
+      "mode": "100644"
+    },
+    "contracts/interfaces/IStakedUsdeMinimal.sol": {
+      "blob": "dfc857e26df7a1f2f543c3e58640751b264b486a",
+      "bytes": 1386,
+      "mode": "100644"
+    },
+    "contracts/interfaces/ITransmuterDrawTracker.sol": {
+      "blob": "2b1b1dded26d6878f0b2da5267ee082eccf1a8b9",
+      "bytes": 1953,
+      "mode": "100644"
+    },
+    "contracts/interfaces/IUniswapV3.sol": {
+      "blob": "c61941352cb61b014b07d371e372be08417a1aa9",
+      "bytes": 2001,
+      "mode": "100644"
+    },
+    "contracts/interfaces/IYearnV2VaultMinimal.sol": {
+      "blob": "3ea7a88a719a8d04c16ac88eb76c98f3ec4454b5",
+      "bytes": 1768,
+      "mode": "100644"
+    },
+    "contracts/interfaces/pendle/IPMarketMinimal.sol": {
+      "blob": "295cd1b7e30edc6a6afdd2b3841d066366f9298d",
+      "bytes": 957,
+      "mode": "100644"
+    },
+    "contracts/interfaces/pendle/IPPYLpOracle.sol": {
+      "blob": "95f24434fa489de1eb304168badd4873e333647b",
+      "bytes": 2305,
+      "mode": "100644"
+    },
+    "contracts/interfaces/pendle/IPPrincipalTokenMinimal.sol": {
+      "blob": "c7245c5b41c07418a7b813dd3e71a4cbcd6ecc4c",
+      "bytes": 1216,
+      "mode": "100644"
+    },
+    "contracts/interfaces/pendle/IPYieldContractFactoryMinimal.sol": {
+      "blob": "9c9f22a0ab7cb3f2e54be425b41e029e1eb3060d",
+      "bytes": 849,
+      "mode": "100644"
+    },
+    "contracts/invariants/AcquisitionInvariants.sol": {
+      "blob": "1f8e0cc9d575fed107151f7e6ff84b7f443d9df6",
+      "bytes": 6564,
+      "mode": "100644"
+    },
+    "contracts/invariants/AuctionInvariants.sol": {
+      "blob": "ec709aaf96fc0f44858e9e9de05fddc169326d8e",
+      "bytes": 6163,
+      "mode": "100644"
+    },
+    "contracts/invariants/CapControllerInvariants.sol": {
+      "blob": "c4ae2c518194a4f6ec22c6955872cd327388b23b",
+      "bytes": 4896,
+      "mode": "100644"
+    },
+    "contracts/invariants/CdpInvariants.sol": {
+      "blob": "b26137a1479ac38cd39463fb0731d04b38a7d608",
+      "bytes": 8755,
+      "mode": "100644"
+    },
+    "contracts/invariants/CollateralInvariants.sol": {
+      "blob": "11eb16d6e9be0c9540890227aefd0becccc3c2d7",
+      "bytes": 4050,
+      "mode": "100644"
+    },
+    "contracts/invariants/CuratorRegistryInvariants.sol": {
+      "blob": "2b546062cd78791361e6438de11d485535f38e61",
+      "bytes": 2501,
+      "mode": "100644"
+    },
+    "contracts/invariants/DebtInvariants.sol": {
+      "blob": "971496f9a572f4ee1e9bef8e4d153daa11cb5006",
+      "bytes": 2860,
+      "mode": "100644"
+    },
+    "contracts/invariants/GovernanceInvariants.sol": {
+      "blob": "be2cd4911ee756ed8ce802befbac85d32e574ff3",
+      "bytes": 8369,
+      "mode": "100644"
+    },
+    "contracts/invariants/Invariants.sol": {
+      "blob": "0ec825e13b8bad0810a170b298ab4069b69d8f63",
+      "bytes": 10361,
+      "mode": "100644"
+    },
+    "contracts/invariants/LiqQueueInvariants.sol": {
+      "blob": "25a3ae12f44cd88d57b113c18d904922669866da",
+      "bytes": 5140,
+      "mode": "100644"
+    },
+    "contracts/invariants/LiquidationEngineInvariants.sol": {
+      "blob": "d0cec256f3fe61ffd5b92d39cee67a55170cd756",
+      "bytes": 4120,
+      "mode": "100644"
+    },
+    "contracts/invariants/LtvDiscoInvariants.sol": {
+      "blob": "e7c3feaa4657c2d736626b885af78cccc5159cda",
+      "bytes": 8449,
+      "mode": "100644"
+    },
+    "contracts/invariants/OracleInvariants.sol": {
+      "blob": "4509d1716f3a4e91dab506a8dcc83f57964afa12",
+      "bytes": 2629,
+      "mode": "100644"
+    },
+    "contracts/invariants/PointsSystemInvariants.sol": {
+      "blob": "dacfa8c32ef74ce646d5286ec5083611aa54cd29",
+      "bytes": 4899,
+      "mode": "100644"
+    },
+    "contracts/invariants/RevenueDistributorInvariants.sol": {
+      "blob": "963a99c8dd9abc9bdb99bcbc413b46baf0ccf8c4",
+      "bytes": 6000,
+      "mode": "100644"
+    },
+    "contracts/invariants/StakingInvariants.sol": {
+      "blob": "23db88151e3d253a601be68e4de2c1ebc93d2f38",
+      "bytes": 5425,
+      "mode": "100644"
+    },
+    "contracts/invariants/TransmuterInvariants.sol": {
+      "blob": "c1f223506112e29241e120a992d2f7d7fea6de66",
+      "bytes": 9873,
+      "mode": "100644"
+    },
+    "contracts/invariants/VestingInvariants.sol": {
+      "blob": "520c926d7ae1b4610361ed74e562a0d16f8b892d",
+      "bytes": 5683,
+      "mode": "100644"
+    },
+    "contracts/lens/FrontendLens.sol": {
+      "blob": "e8a07da753fe4f54db5b2c9c62a1dfee3d09ab39",
+      "bytes": 37031,
+      "mode": "100644"
+    },
+    "contracts/lens/RuleVaultLens.sol": {
+      "blob": "6d1e4eef776bce74ec7245a80a5994ae1b37f3b3",
+      "bytes": 6439,
+      "mode": "100644"
+    },
+    "contracts/lens/VaultLens.sol": {
+      "blob": "bb344fd3376867a69ae1edb46e533c8ad447c69c",
+      "bytes": 11555,
+      "mode": "100644"
+    },
+    "contracts/lib/AccessControl.sol": {
+      "blob": "e35eb948685b1bd1f5b6ce2e192344645a36d32a",
+      "bytes": 15140,
+      "mode": "100644"
+    },
+    "contracts/lib/AssetFreezeList.sol": {
+      "blob": "5a08fda03f7681e5ee1c48d4367446954fc31757",
+      "bytes": 2583,
+      "mode": "100644"
+    },
+    "contracts/lib/CdpInternal.sol": {
+      "blob": "2f274a98f4947522c3eb9094fdaa21a92b7c2af5",
+      "bytes": 29185,
+      "mode": "100644"
+    },
+    "contracts/lib/Constants.sol": {
+      "blob": "b0ea3b2dab26fd7e37215ceb1788037af8987f50",
+      "bytes": 17877,
+      "mode": "100644"
+    },
+    "contracts/lib/DecimalNormalizer.sol": {
+      "blob": "3373740e0c5f167fea2bafa62f0d70e05d24a561",
+      "bytes": 2278,
+      "mode": "100644"
+    },
+    "contracts/lib/DeploymentDefaults.sol": {
+      "blob": "651e9d29e42fd4fc520536aa2f3378f7c4e4e363",
+      "bytes": 5011,
+      "mode": "100644"
+    },
+    "contracts/lib/Math.sol": {
+      "blob": "b3e108ec13bb57a78924ac46339e9efdb436fc1c",
+      "bytes": 10912,
+      "mode": "100644"
+    },
+    "contracts/lib/PositionCustody.sol": {
+      "blob": "8f3c58cf8094629c1a6f92ef23478a9ef4e7c776",
+      "bytes": 19553,
+      "mode": "100644"
+    },
+    "contracts/lib/SeizureTransfer.sol": {
+      "blob": "c2128913ec13f5b274cb37b29f7f403d1f1742e7",
+      "bytes": 12023,
+      "mode": "100644"
+    },
+    "contracts/lib/Tokenfactory.sol": {
+      "blob": "1ab03ac442a80736db4d672a97a84b857ff9d858",
+      "bytes": 4456,
+      "mode": "100644"
+    },
+    "contracts/lib/UpgradeDelay.sol": {
+      "blob": "d5b2f0bd00040c96a745044fd9c16a23066478e6",
+      "bytes": 3957,
+      "mode": "100644"
+    },
+    "contracts/lib/V3PoolSelector.sol": {
+      "blob": "1b106dc1a9463ec52cc7a8db5f11082ae19a5ea8",
+      "bytes": 32243,
+      "mode": "100644"
+    },
+    "contracts/oracle/Adapter4626Base.sol": {
+      "blob": "65363c86a1ea0df07d4a1ee07e3a659478c0cd23",
+      "bytes": 12182,
+      "mode": "100644"
+    },
+    "contracts/oracle/ChainlinkAdapter.sol": {
+      "blob": "ab004cf4d1cfcc68e1d0a41f5c99f53fc121dc73",
+      "bytes": 5291,
+      "mode": "100644"
+    },
+    "contracts/oracle/DenomResolver.sol": {
+      "blob": "59ec3cbd1b00b3d19f065a9d46fac08f2815d2d8",
+      "bytes": 1510,
+      "mode": "100644"
+    },
+    "contracts/oracle/Erc4626UnwrapAdapter.sol": {
+      "blob": "844849e40d1c8fff8d7d62b9b84d76502bc7745b",
+      "bytes": 3559,
+      "mode": "100644"
+    },
+    "contracts/oracle/ExpirySeriesAdapter.sol": {
+      "blob": "ea19d0da4d458f324e76d3d0f04024a9ddf0c158",
+      "bytes": 18374,
+      "mode": "100644"
+    },
+    "contracts/oracle/OracleTemplateFactory.sol": {
+      "blob": "de268a4f8c9fd5846f370111fdf0e6179e31da17",
+      "bytes": 17744,
+      "mode": "100644"
+    },
+    "contracts/oracle/UniswapV3Adapter.sol": {
+      "blob": "8f77cfec29618a3aaeac8cb77a0d824dda51436e",
+      "bytes": 2982,
+      "mode": "100644"
+    },
+    "contracts/periphery/CdpRouter.sol": {
+      "blob": "4a7aa8cb639208364882b85cfc36641daac617b6",
+      "bytes": 12958,
+      "mode": "100644"
+    },
+    "contracts/qracing/ByteToken.sol": {
+      "blob": "63431aa9e7269b8ae7be2af7855c1ac9e2a0bf7e",
+      "bytes": 1300,
+      "mode": "100644"
+    },
+    "contracts/qracing/MintClaim.sol": {
+      "blob": "3316a7772aedd523d33d4d9b9ed399d27ad0be36",
+      "bytes": 5239,
+      "mode": "100644"
+    },
+    "contracts/qracing/PetNFT.sol": {
+      "blob": "9c9afe4fdb8cb7b690aa5c8a2abe1debc1f88f0f",
+      "bytes": 2775,
+      "mode": "100644"
+    },
+    "contracts/qracing/mocks/MinimalV2Dex.sol": {
+      "blob": "b708b522377272224865894eb29dcd56b544028b",
+      "bytes": 13108,
+      "mode": "100644"
+    },
+    "contracts/test-harness/LiqQueueEagerReference.sol": {
+      "blob": "5d8b0fef1166f3723fec72c870a0bb5eadabc2c5",
+      "bytes": 135713,
+      "mode": "100644"
+    },
+    "contracts/test-harness/LqProfileRegistryHarness.sol": {
+      "blob": "7a51b7241149d4a25642011825dfcdced8192e57",
+      "bytes": 12436,
+      "mode": "100644"
+    },
+    "contracts/vaults/AlignedVaultBase.sol": {
+      "blob": "b144202c363bfbe4b859623de3f033d9b02c7555",
+      "bytes": 29236,
+      "mode": "100644"
+    },
+    "contracts/vaults/CuratorVault.sol": {
+      "blob": "5766194e12e2a0a4652c98b674dc8354242b0e8f",
+      "bytes": 98648,
+      "mode": "100644"
+    },
+    "contracts/vaults/DeploymentVault4626.sol": {
+      "blob": "a88bdc887a6dbf25b5bdfde960132373b9fc6c87",
+      "bytes": 2980,
+      "mode": "100644"
+    },
+    "contracts/vaults/DeploymentVaultAaveV3.sol": {
+      "blob": "302baf50d10ade3e4b84245ccaefd385d5e7873e",
+      "bytes": 2827,
+      "mode": "100644"
+    },
+    "contracts/vaults/DeploymentVaultBase.sol": {
+      "blob": "126034c613b50e85a4c7154b52264d114df2c4f7",
+      "bytes": 50826,
+      "mode": "100644"
+    },
+    "contracts/vaults/DeploymentVaultFactory.sol": {
+      "blob": "f9745e5927e6df70a308ab47a25347583918aa3b",
+      "bytes": 18916,
+      "mode": "100644"
+    },
+    "contracts/vaults/DeploymentVaultUSDe.sol": {
+      "blob": "b5e263b1155e46645c644b27e6377db05fc3b6cd",
+      "bytes": 8274,
+      "mode": "100644"
+    },
+    "contracts/vaults/DeploymentVaultYearnV2.sol": {
+      "blob": "5db5a2572eb957ffd3be50a1d4215f09e1a8ab9d",
+      "bytes": 4380,
+      "mode": "100644"
+    },
+    "contracts/vaults/DiscoVault.sol": {
+      "blob": "71943b918f96786c9376c74e4640f4b6ec7275cb",
+      "bytes": 37714,
+      "mode": "100644"
+    },
+    "contracts/vaults/TrancheVault.sol": {
+      "blob": "cc63357696f6efde08db1ba66746e62a33de15a0",
+      "bytes": 31314,
+      "mode": "100644"
+    },
+    "contracts/vaults/rulevaults/LqBidderVault.sol": {
+      "blob": "53f2d7c7dc5b839cadf446e1d9f1684df781b6e6",
+      "bytes": 53925,
+      "mode": "100644"
+    },
+    "contracts/vaults/rulevaults/PassiveVenue4626.sol": {
+      "blob": "345a43b113ebf8d316fed701ea52f1f503713dbd",
+      "bytes": 988,
+      "mode": "100644"
+    },
+    "contracts/vaults/rulevaults/RotationStrategist.sol": {
+      "blob": "8c03e800d00be3321e177cee4c2fb797621ad2a2",
+      "bytes": 13897,
+      "mode": "100644"
+    },
+    "contracts/vaults/rulevaults/RuleVaultFactory.sol": {
+      "blob": "62c5c5a5983698ff698b11b83d41d1918f1b6b20",
+      "bytes": 6490,
+      "mode": "100644"
+    },
+    "script/DeployFullSystem.s.sol": {
+      "blob": "dc5dec097d7c23f946e5964af2550573beb69945",
+      "bytes": 110351,
+      "mode": "100644"
+    },
+    "script/DeployLiquidationCore.s.sol": {
+      "blob": "c6f00c0b7c23a89a60bbe4d0afe1b2929faf372c",
+      "bytes": 17031,
+      "mode": "100644"
+    },
+    "scripts/check-sizes.sh": {
+      "blob": "2e86f4243c304b5c831cc887919e593d03b5e121",
+      "bytes": 5115,
+      "mode": "100755"
+    }
+  }
+}

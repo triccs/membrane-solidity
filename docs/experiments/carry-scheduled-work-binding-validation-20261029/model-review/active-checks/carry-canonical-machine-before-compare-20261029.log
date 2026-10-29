@@ -1,0 +1,7 @@
+DIFF specs/state-machine/machines.json
+DIFF specs/state-machine/STATE_MACHINE.md
+DIFF specs/state-machine/core-cdp.md
+DIFF specs/state-machine/peg-capital.md
+DIFF specs/state-machine/system-gov.md
+DIFF specs/state-machine/app.md
+state-machine mirror: 6 differing file(s)

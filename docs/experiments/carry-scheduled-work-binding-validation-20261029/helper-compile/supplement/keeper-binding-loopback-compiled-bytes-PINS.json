@@ -1,0 +1,53 @@
+{
+  "status": "PREPARED-NOT-RUN",
+  "expected_test_count": 18,
+  "compile_receipt": {
+    "path": "/private/tmp/keeper-binding-loopback-compile-ab0dea9e31a54f439baf6247a6ab15f8/result.json",
+    "resolved": "/private/tmp/keeper-binding-loopback-compile-ab0dea9e31a54f439baf6247a6ab15f8/result.json",
+    "bytes": 7702,
+    "sha256": "2cbf0c0ef7fe61f363fb988eba5cb996e84d3054ab7a410edd73571cf992727c"
+  },
+  "compile_launch": {
+    "path": "/private/tmp/keeper-binding-loopback-compile-ab0dea9e31a54f439baf6247a6ab15f8/launch.json",
+    "resolved": "/private/tmp/keeper-binding-loopback-compile-ab0dea9e31a54f439baf6247a6ab15f8/launch.json",
+    "bytes": 10986,
+    "sha256": "54d72d22b34986269a1982f9c825331e46a955a4cda15b38a08636d93483e0ae"
+  },
+  "files": {
+    "/private/tmp/test_keeper_binding_loopback_compiled_bytes.py": {
+      "path": "/private/tmp/test_keeper_binding_loopback_compiled_bytes.py",
+      "resolved": "/private/tmp/test_keeper_binding_loopback_compiled_bytes.py",
+      "bytes": 11970,
+      "sha256": "281334e26a91d3f04951b9638623042312f2b4fdfd14e3336549bdc00308fafb"
+    },
+    "/private/tmp/keeper-binding-loopback-compiled-bytes-PREPARATION.md": {
+      "path": "/private/tmp/keeper-binding-loopback-compiled-bytes-PREPARATION.md",
+      "resolved": "/private/tmp/keeper-binding-loopback-compiled-bytes-PREPARATION.md",
+      "bytes": 1373,
+      "sha256": "7e633b51a1cf1ec3b0ddd779cd70672f3539366f8e0f31d57ad08e8f8a451742"
+    },
+    "/private/tmp/keeper-binding-loopback-compiled-bytes-PREPARED.diff": {
+      "path": "/private/tmp/keeper-binding-loopback-compiled-bytes-PREPARED.diff",
+      "resolved": "/private/tmp/keeper-binding-loopback-compiled-bytes-PREPARED.diff",
+      "bytes": 12145,
+      "sha256": "75353b8def78146488ffa0fdfafcafb0373100b4d6a6d228a44d84f82397a658"
+    },
+    "/private/tmp/keeper-binding-loopback-compiled-fixtures/KeeperBindingLoopbackServer.class": {
+      "path": "/private/tmp/keeper-binding-loopback-compiled-fixtures/KeeperBindingLoopbackServer.class",
+      "resolved": "/private/tmp/keeper-binding-loopback-compiled-fixtures/KeeperBindingLoopbackServer.class",
+      "bytes": 1183,
+      "sha256": "7babdf2a913d041575cca8982d7931aa3861e348fc8f8e29ea274006c7b74b70"
+    },
+    "/private/tmp/keeper-binding-loopback-compiled-fixtures/KeeperBindingLoopbackServer$1.class": {
+      "path": "/private/tmp/keeper-binding-loopback-compiled-fixtures/KeeperBindingLoopbackServer$1.class",
+      "resolved": "/private/tmp/keeper-binding-loopback-compiled-fixtures/KeeperBindingLoopbackServer$1.class",
+      "bytes": 1099,
+      "sha256": "039848655f5203ab86a20b492ef6867adab9f1710868eff24844fef9ef763827"
+    }
+  },
+  "original16_sha256": "7dc2b54ab360755dd04e278c7b94576ce6d864f3d8c3d8dca97b23e6df5eb490",
+  "classcheck_sha256": "dddb87c107fd3dc849f738a761414f9038e56c322ad7a58f46444587a8faf282",
+  "fixture_directory_mode": "0555",
+  "fixture_file_mode": "0444",
+  "limitations": "Structural/API sanity only;no argument-dataflow/runtime-binding proof;no controls run by author"
+}

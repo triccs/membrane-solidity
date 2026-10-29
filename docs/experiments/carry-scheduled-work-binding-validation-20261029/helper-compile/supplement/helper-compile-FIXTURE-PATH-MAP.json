@@ -1,0 +1,22 @@
+{
+  "copied_class_permissions": "copy defaults; original readonly fixture permissions are not asserted for classes/",
+  "fixtures": [
+    {
+      "bytes": 1183,
+      "original_mode": "0444",
+      "original_readonly_path": "/private/tmp/keeper-binding-loopback-compiled-fixtures/KeeperBindingLoopbackServer.class",
+      "packet_path": "classes/KeeperBindingLoopbackServer.class",
+      "sha256": "7babdf2a913d041575cca8982d7931aa3861e348fc8f8e29ea274006c7b74b70"
+    },
+    {
+      "bytes": 1099,
+      "original_mode": "0444",
+      "original_readonly_path": "/private/tmp/keeper-binding-loopback-compiled-fixtures/KeeperBindingLoopbackServer$1.class",
+      "packet_path": "classes/KeeperBindingLoopbackServer$1.class",
+      "sha256": "039848655f5203ab86a20b492ef6867adab9f1710868eff24844fef9ef763827"
+    }
+  ],
+  "original_directory": "/private/tmp/keeper-binding-loopback-compiled-fixtures",
+  "original_directory_mode": "0555",
+  "relocation": "Historical wrapper absolute paths remain unchanged. Reuse requires separately reviewed path and permission relocation; no automatic relocation or execution."
+}

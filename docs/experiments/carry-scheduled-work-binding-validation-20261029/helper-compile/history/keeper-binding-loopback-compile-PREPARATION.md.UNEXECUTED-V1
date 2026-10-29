@@ -1,0 +1,50 @@
+# Guarded loopback helper compiler — PREPARED, NOT RUN
+
+Driver: /private/tmp/keeper-binding-loopback-compile.py
+SHA-256: 7fc385c1e1150d03d4fbdd63242168f49887391aee3dc645b446f592e84398f7
+Class parser/API checker: /private/tmp/keeper-binding-loopback-classcheck.py
+SHA-256: 75ae7809ecb89b2e24955e404de0953efd63d5a8877090dacabf001738048fce
+Pure controls: /private/tmp/test_keeper_binding_loopback_compile.py
+SHA-256: 7dc2b54ab360755dd04e278c7b94576ce6d864f3d8c3d8dca97b23e6df5eb490
+Frozen plan: /private/tmp/keeper-binding-loopback-compile-plan.json
+SHA-256: 2c98fc4b6524548fa9ed9219b8e774255c8a73fc40649d3b74579529944fa64f
+B1 hold: /private/tmp/keeper-binding-b1-HOLD.json
+SHA-256: cfc1193b2d4d432981311e3381e7f4026e1d34517b76c4e139da94cfc42815a5
+Expected outcomes: /private/tmp/keeper-binding-loopback-CONTROL-EXPECTATIONS.md
+SHA-256: 1cef98094c7fac5924332d084861de96e7aa45a801477ace1bf020120ed9fd34
+
+Root pure controls command AFTER actual-source review:
+
+    /opt/homebrew/opt/python@3.14/bin/python3.14 -B /private/tmp/test_keeper_binding_loopback_compile.py
+
+Root guarded compile command ONLY AFTER controls and freshreview:
+
+    /opt/homebrew/opt/python@3.14/bin/python3.14 -B /private/tmp/keeper-binding-loopback-compile.py --execute --plan-sha256 2c98fc4b6524548fa9ed9219b8e774255c8a73fc40649d3b74579529944fa64f
+
+Default without--execute printsPREPARED-NOT-RUN-COMPILE-ONLY. The driver can
+launch ONLY the pinned javac command under inheritedguard/globalmutex;it has
+no server/runtime helper invocation. One .java input emits exactly2class files,
+launcher and anonymous RpcServer subclass. Actual class hashes remain absent.
+
+Accepted helper-only64MiB=63MiB active sampled .java/.class/log/temp/home data
++1MiB finalreceipt reserve,INSIDE64MiB. Each receipt≤256KiB;max256files;maxclass2MiB.
+Profile monitorsmax(logical bytes,allocated file/directory blocks). Observed active
+cap breach aborts;final observed>64MiB is nonpositive86. It is a sampled cap,not
+an instantaneous writequota. No installedJDK/jar/package copies. Compiler256MiB
+heap/native overhead remains within originaltotal2GiBPGID guard;original1.5GiB
+livefree,25%/15%memory,600s deadline,0.2s sampling andglobalmutex unchanged.
+Foundry512MiB and B1solver256MiB profiles are not modified. B1 remains disabled.
+
+Artifacts retained in a new0700 keeper-binding-loopback-compile-UUID run:exact
+source copy,command/minimal environment,raw stdout/stderr/actual exit,validated
+class metadata and classSHA256s if compilerpositive,input hashes beforeafter,
+peak resources/cap observations,and groupgone/cancellationsealed finalreceipt.
+Strict class gate rejects wildcardAPI references,changed service/main overrides,
+nonliteral address/reflection/message limit,wrongversion/missing/extraclasses.
+Unknown actual class shapes remain inconclusive;no unsupported JVM API is guessed.
+
+Only preparation writes,primary metadata reading/hashing,and Python AST parsing
+were performed by author. Pure controls,compiler,Java/server,PS/lsof and allnative
+jobs remain NOT RUN. Cached RpcServer/JDK source evidence and original reviewed
+Java are retained;core B1 validator unchanged0c53d7ec... and model/protocol/
+properties/repo docs/Board/publicationpacket are untouched.

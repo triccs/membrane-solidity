@@ -1,0 +1,1124 @@
+{
+  "active_branch_check": "FAIL: existing 78 errors, not superseded by pinned-source result",
+  "active_check_exits": {
+    "carry-canonical-machine-after-compare-20261029.log": 0,
+    "carry-canonical-machine-before-compare-20261029.log": 1,
+    "carry-canonical-machine-check-20261029.log": 1,
+    "carry-canonical-machine-tests-20261029.log": 0,
+    "carry-restored-state-machine-controls-20261029.log": 0,
+    "carry-source-mirror-conformance-20261029.log": 1
+  },
+  "archive_sha256": "d66874fca29b154b8e9d1e83e303d23c0ddc844fd819153b5049071503920412",
+  "commands": [
+    {
+      "argv": [
+        "/usr/bin/git",
+        "--version"
+      ],
+      "cwd": "/Users/EBmic/membrane-solidity",
+      "exit": 0
+    },
+    {
+      "argv": [
+        "/opt/homebrew/Cellar/python@3.14/3.14.7/Frameworks/Python.framework/Versions/3.14/bin/python3.14",
+        "-I",
+        "-S",
+        "-B",
+        "--version"
+      ],
+      "cwd": "/Users/EBmic/membrane-solidity",
+      "exit": 0
+    },
+    {
+      "argv": [
+        "/usr/bin/git",
+        "-C",
+        "/Users/EBmic/membrane-solidity",
+        "ls-tree",
+        "-rz",
+        "82d6ba697b3e505c8d71bd7d7fe7a665ffbacef1",
+        "--",
+        "contracts",
+        "script/DeployFullSystem.s.sol",
+        "script/DeployLiquidationCore.s.sol",
+        "scripts/check-sizes.sh"
+      ],
+      "exit": 0
+    },
+    {
+      "argv": [
+        "/usr/bin/git",
+        "-C",
+        "/Users/EBmic/membrane-solidity",
+        "archive",
+        "--format=tar",
+        "82d6ba697b3e505c8d71bd7d7fe7a665ffbacef1",
+        "--",
+        "contracts",
+        "script/DeployFullSystem.s.sol",
+        "script/DeployLiquidationCore.s.sol",
+        "scripts/check-sizes.sh"
+      ],
+      "exit": 0
+    },
+    {
+      "argv": [
+        "/opt/homebrew/Cellar/python@3.14/3.14.7/Frameworks/Python.framework/Versions/3.14/bin/python3.14",
+        "-I",
+        "-S",
+        "-B",
+        "/Users/EBmic/membrane-board/state-machines/machine.py",
+        "check",
+        "--solidity",
+        "/private/tmp/pinned-machine-review-84646bc36b694f6f8300a953d87337d3/source"
+      ],
+      "cwd": "/Users/EBmic/membrane-solidity",
+      "exit": 0
+    }
+  ],
+  "commit": "82d6ba697b3e505c8d71bd7d7fe7a665ffbacef1",
+  "complete": true,
+  "inputs_before": {
+    "/Users/EBmic/membrane-board/state-machines/STATE_MACHINE.md": {
+      "bytes": 29840,
+      "identity": [
+        16777234,
+        63455445,
+        29840,
+        1793255978836336796,
+        1793255978836336796,
+        1
+      ],
+      "sha256": "e40ea13dede3967fa2e3b2b6723fa26679b0ca5ccf241191af2cf5b7b9f2b737"
+    },
+    "/Users/EBmic/membrane-board/state-machines/_engine.py": {
+      "bytes": 22597,
+      "identity": [
+        16777234,
+        63369757,
+        22597,
+        1792188503509304528,
+        1792188503509304528,
+        1
+      ],
+      "sha256": "80e2b51946fa2380b65c7885ed3bd07c3b372439d49272c408c4853915ad8110"
+    },
+    "/Users/EBmic/membrane-board/state-machines/app.md": {
+      "bytes": 101176,
+      "identity": [
+        16777234,
+        63461144,
+        101176,
+        1793255978843358384,
+        1793255978843358384,
+        1
+      ],
+      "sha256": "388067268fb116197ef42514b6ce45b7d160ec92d051497de78ad7835c4bdee5"
+    },
+    "/Users/EBmic/membrane-board/state-machines/core-cdp.md": {
+      "bytes": 122993,
+      "identity": [
+        16777234,
+        63455447,
+        122993,
+        1793255978842441894,
+        1793255978842441894,
+        1
+      ],
+      "sha256": "d54b7b2f1362d6fa4a158079b936e474ac40e86bfdc60e0a055dc35dc271ff54"
+    },
+    "/Users/EBmic/membrane-board/state-machines/machine.py": {
+      "bytes": 5758,
+      "identity": [
+        16777234,
+        63369810,
+        5758,
+        1792188405365384965,
+        1792188405365384965,
+        1
+      ],
+      "sha256": "2dcb6c1fac2d6a5c2f77def024890fc6fb55eee97cc2cc93892e1369748682cc"
+    },
+    "/Users/EBmic/membrane-board/state-machines/machines.json": {
+      "bytes": 594158,
+      "identity": [
+        16777234,
+        63461145,
+        594158,
+        1793255973645916581,
+        1793255973645916581,
+        1
+      ],
+      "sha256": "8154e264d6fee4734851772471de6c3bb39d36a768ab3b4a504d186a737f09e9"
+    },
+    "/Users/EBmic/membrane-board/state-machines/peg-capital.md": {
+      "bytes": 152845,
+      "identity": [
+        16777234,
+        63369754,
+        152845,
+        1793255978842779057,
+        1793255978842779057,
+        1
+      ],
+      "sha256": "d50fd724b0ca40f2734abc5cb5689ea01d04f00355f7a9376a7b55d9ea96d23c"
+    },
+    "/Users/EBmic/membrane-board/state-machines/system-gov.md": {
+      "bytes": 164792,
+      "identity": [
+        16777234,
+        63369755,
+        164792,
+        1793255978843110304,
+        1793255978843110304,
+        1
+      ],
+      "sha256": "f6e4abd9fb2c977f985e8aafd6f893a6435b8bc8f6d0b9b61b9302c9e314d1f6"
+    },
+    "/Users/EBmic/membrane-board/state-machines/test_machine.py": {
+      "bytes": 4684,
+      "identity": [
+        16777234,
+        63369844,
+        4684,
+        1792188503509470275,
+        1792188503509470275,
+        1
+      ],
+      "sha256": "2f17072f4df58c2957ebe4715d4c31fd773aee75b3e1afaa74252c443125ba39"
+    },
+    "/private/tmp/carry-canonical-machine-after-compare-20261029.log": {
+      "bytes": 42,
+      "identity": [
+        16777234,
+        66583768,
+        42,
+        1793256117756348042,
+        1793256117756348042,
+        1
+      ],
+      "sha256": "5914a71cbbd283a90d9e52c902dffa66bf2e03b56a1eb1782bded4f57c7e310b"
+    },
+    "/private/tmp/carry-canonical-machine-before-compare-20261029.log": {
+      "bytes": 271,
+      "identity": [
+        16777234,
+        66583613,
+        271,
+        1793255992355804976,
+        1793255992355804976,
+        1
+      ],
+      "sha256": "25f494fc39f95824f90f9b8ccc417444d1a329c9021e37fa0565d415dcbf8df1"
+    },
+    "/private/tmp/carry-canonical-machine-check-20261029.log": {
+      "bytes": 17772,
+      "identity": [
+        16777234,
+        66583612,
+        17772,
+        1793255993944453674,
+        1793255993944453674,
+        1
+      ],
+      "sha256": "302f510a11b76a18b1ed992869b10efbcf6da76dfe5f4b430072019004c9c6a2"
+    },
+    "/private/tmp/carry-canonical-machine-tests-20261029.log": {
+      "bytes": 105,
+      "identity": [
+        16777234,
+        66583617,
+        105,
+        1793255994473327419,
+        1793255994473327419,
+        1
+      ],
+      "sha256": "402fff8be274ea57b28f11f69c2d132eb743405c6edc3ef791cb9a7a231b62ad"
+    },
+    "/private/tmp/carry-restored-state-machine-controls-20261029.log": {
+      "bytes": 35,
+      "identity": [
+        16777234,
+        66583059,
+        35,
+        1793255768165298105,
+        1793255768165298105,
+        1
+      ],
+      "sha256": "7bb918fb7170ad2ffa2f99f6d0566336c56313b88da81f10a313ed583942526c"
+    },
+    "/private/tmp/carry-source-mirror-conformance-20261029.log": {
+      "bytes": 17774,
+      "identity": [
+        16777234,
+        66583767,
+        17774,
+        1793256119336490737,
+        1793256119336490737,
+        1
+      ],
+      "sha256": "f8248034db086d35ba2813ebab7001f6710f50f889fc39a8227ae3e2240bc428"
+    }
+  },
+  "inputs_conserved": true,
+  "pinned_source_check_exit": 0,
+  "plan_sha256": "f8ff79cfb2a9d854e2fb8da4e50b97b4bf541c282dcd49709440dd37393c46ad",
+  "scope": "static source conformance only; app unchecked; no runtime proof",
+  "source_blobs": [
+    {
+      "blob": "7738b1a76fe84200f1191f9b214c5ab6167bc9db",
+      "bytes": 35709,
+      "mode": "100644",
+      "path": "contracts/Acquisition.sol",
+      "sha256": "5526e8f01d045dd255879c186f93e0bb15d36630f1eea7b2605276a698bf334c"
+    },
+    {
+      "blob": "3470615bdd9c6cf8c41e39958180446686cb01d2",
+      "bytes": 93147,
+      "mode": "100644",
+      "path": "contracts/Auction.sol",
+      "sha256": "1e5f662e662ce7568ca8674fda55ac9ffb815de21f42390578deb5eced0a2fb2"
+    },
+    {
+      "blob": "09ce9639766b31440d388d9404a4daf7a1a022c5",
+      "bytes": 12099,
+      "mode": "100644",
+      "path": "contracts/CapController.sol",
+      "sha256": "68be4520d8d0f9bac1a97f19a305f491ca68257cf349cbee12fbaf8ec21e6c4e"
+    },
+    {
+      "blob": "7f73ca710dcbeb95911bfa21fc56c7d4a779b374",
+      "bytes": 345245,
+      "mode": "100644",
+      "path": "contracts/Cdp.sol",
+      "sha256": "356a23e7bad8c194aa791a43a3ef60b68b5688ad7f05d15e7ec7cf05df27d54a"
+    },
+    {
+      "blob": "72e64db0dcc52360b90da1ce1f8ddd75a2d3620e",
+      "bytes": 53258,
+      "mode": "100644",
+      "path": "contracts/Collateral.sol",
+      "sha256": "4e8e92fafece7c60f0a61df932871745d9a1e2fa309d0f33fd9b1328b8adbe26"
+    },
+    {
+      "blob": "770a0e0d398920c42f4c900ee7a27f533c0bf79b",
+      "bytes": 6936,
+      "mode": "100644",
+      "path": "contracts/CuratorAllocator.sol",
+      "sha256": "c91cfe4ecd6c2f53eabcb1a75377fd2d43b7f8d9ecd82a0d0264ad91d31f96b6"
+    },
+    {
+      "blob": "427084a3c7b4d7b8cd6a205b5cf2c163539e61e9",
+      "bytes": 56171,
+      "mode": "100644",
+      "path": "contracts/CuratorRegistry.sol",
+      "sha256": "075b388a1e9627b8d423755d62a579e33de8f55aa6d86e51bee5bf652d52d08f"
+    },
+    {
+      "blob": "9c93790cd18839f7d68a683b66f31fe7fe71496f",
+      "bytes": 6402,
+      "mode": "100644",
+      "path": "contracts/CuratorVaultFactory.sol",
+      "sha256": "e51f10b2a1da85f13dc03d5270ea0f58af038b380c59b0897376bddd7d5291c3"
+    },
+    {
+      "blob": "d5fdaa077c26fe6cf65e48fed7bb22442c9703ec",
+      "bytes": 32918,
+      "mode": "100644",
+      "path": "contracts/Debt.sol",
+      "sha256": "227b92790c2afa48fed260a52fb422509fd7afbe3d866cacb4fb2761ffc29e33"
+    },
+    {
+      "blob": "f626fb5420e3eb73ca8f99b54f5b969a918284ef",
+      "bytes": 20283,
+      "mode": "100644",
+      "path": "contracts/DiscoCapVoting.sol",
+      "sha256": "e0495ad6b5cb3ea2da87600449c612b2ca792ebdbeca3b5ec60a8d459801e353"
+    },
+    {
+      "blob": "a09262597dad153cdd9f82d00345559fd8bd9ce8",
+      "bytes": 3024,
+      "mode": "100644",
+      "path": "contracts/DiscoVaultFactory.sol",
+      "sha256": "69501faf04714608498e66588958b53b34a09ba33f6631658efda62cbb56b5f1"
+    },
+    {
+      "blob": "d2095008f3fc045d95bff119ff66ac9741c10763",
+      "bytes": 4090,
+      "mode": "100644",
+      "path": "contracts/FounderRevenue.sol",
+      "sha256": "d34bbd883d832cdd482a069091fc94865e4007dd5ab75fdd6f318d94fc29c19a"
+    },
+    {
+      "blob": "ff34666d2a083273c0da44d9826e2622be9ba672",
+      "bytes": 27035,
+      "mode": "100644",
+      "path": "contracts/Governance.sol",
+      "sha256": "8304c86176932510d34c7741444474d0f553a1af5ec22b926df5d27365a2f6a6"
+    },
+    {
+      "blob": "3ce54ff98be96ff17996d0c55516340ba4f89ad2",
+      "bytes": 157280,
+      "mode": "100644",
+      "path": "contracts/LiqQueue.sol",
+      "sha256": "8df165b41f72bc6da13484254ad5e2638af425e125172ddcf739a9c34ae3effb"
+    },
+    {
+      "blob": "2ca5ed4de6f19833bc0900419defade21c93d833",
+      "bytes": 147968,
+      "mode": "100644",
+      "path": "contracts/LiquidationEngine.sol",
+      "sha256": "ccac9d4842f3d3d3c05d9d6b3e2141c2b82162c1e943f35f0efa16c79681efd8"
+    },
+    {
+      "blob": "a0b90ee1b5c4c6a19a6cd9f928547ee493bf982a",
+      "bytes": 14955,
+      "mode": "100644",
+      "path": "contracts/LiquidationEscrow.sol",
+      "sha256": "1f2e218bfbbc0a3f01a9dd0a56ae37347967155d3ac67489731e36acd9c0c41f"
+    },
+    {
+      "blob": "6ea96d084cfb769cc828848c7bca8a1feb100753",
+      "bytes": 91883,
+      "mode": "100644",
+      "path": "contracts/LqProfileRegistry.sol",
+      "sha256": "0f34e8729768597407f93c1d93e8573683ffb3b959a84d62ce9bb4b895dda73e"
+    },
+    {
+      "blob": "9161d97d27fddfeb23841e19378572fd8c180938",
+      "bytes": 156417,
+      "mode": "100644",
+      "path": "contracts/LtvDisco.sol",
+      "sha256": "28ac68d8e3604f1ac3a06be4b5113f89d7b9e98bf439d7ac43dbbfc7c0a2c62a"
+    },
+    {
+      "blob": "4402684857f5baae634c0eddc42600d8c3e3b5dc",
+      "bytes": 57770,
+      "mode": "100644",
+      "path": "contracts/Oracle.sol",
+      "sha256": "6f389780da858d3bdf26213b7c1175230eeb0d79b34b3b2eec57417e2ac7eaeb"
+    },
+    {
+      "blob": "99f73e94a43d539843f748c0c1c1c1fd225e8b6b",
+      "bytes": 47265,
+      "mode": "100644",
+      "path": "contracts/PointsSystem.sol",
+      "sha256": "9ee98cffd45ff44d2e80b1b862ee259fa0855fb80b478b40645219588adc94a7"
+    },
+    {
+      "blob": "92d07de17609e0f488e7532ffe86752d6ab073ae",
+      "bytes": 18498,
+      "mode": "100644",
+      "path": "contracts/RedemptionEngine.sol",
+      "sha256": "0ba72c071012198d3382f9ab4da84e2288c4f2b238da2f098ddf05dfee52ea53"
+    },
+    {
+      "blob": "e5cd6c54dabc8510e940b4fff1f684c58d1b268e",
+      "bytes": 68418,
+      "mode": "100644",
+      "path": "contracts/RevenueDistributor.sol",
+      "sha256": "9e92d2b7ad0abfa19c5b578aa41ded54729d5c111230e671b5707d7b39712597"
+    },
+    {
+      "blob": "73ce5f650bd08e4053707744e20ff7664cb26c91",
+      "bytes": 19889,
+      "mode": "100644",
+      "path": "contracts/SacrificeLedger.sol",
+      "sha256": "6c925cf7f053402c5536f1f1c0a49bc3246ae6a730599f04bf202683ba833cb5"
+    },
+    {
+      "blob": "cc53e0da1226a9cb1e16b86b44bf2a8b6df83243",
+      "bytes": 34881,
+      "mode": "100644",
+      "path": "contracts/Staking.sol",
+      "sha256": "69ea1835d0b69881293d07de439fd13707bcdf7d3eee0d305771f7856ad6e271"
+    },
+    {
+      "blob": "4339bcf113af4e61f9de5fd90b59b033efe7b9ed",
+      "bytes": 7915,
+      "mode": "100644",
+      "path": "contracts/SystemDiscounts.sol",
+      "sha256": "96e2567bc1665331a29866beb0f2d46dd890a614ba13f3fd7c748e110c014ef2"
+    },
+    {
+      "blob": "7aaa31905a969ba0df28191261184ef81863b542",
+      "bytes": 4078,
+      "mode": "100644",
+      "path": "contracts/TranchePotAdapter.sol",
+      "sha256": "3ec60316d236d5d558f3a16429458cfb35af180238a83dcdabb99d3998f8c3ec"
+    },
+    {
+      "blob": "9b15661326351429a40b7235fae696abec38ce00",
+      "bytes": 3110,
+      "mode": "100644",
+      "path": "contracts/TrancheVaultFactory.sol",
+      "sha256": "5966143b852a4bfc4167d283066ec44d8a2d30c449889737bf9c5a2c99bdc383"
+    },
+    {
+      "blob": "72bd15c319d70acec481d2d85ba952b12d235e21",
+      "bytes": 205705,
+      "mode": "100644",
+      "path": "contracts/Transmuter.sol",
+      "sha256": "d18d9e24d18f72457e0a017016814f21dfb372664018a3d698b7826f063b88b2"
+    },
+    {
+      "blob": "c172642bf5395af706b3ddb26d1c496fd0861d87",
+      "bytes": 17070,
+      "mode": "100644",
+      "path": "contracts/TwalOracle.sol",
+      "sha256": "69aa1d15e7300ee8ec1daa652285cdff66e10c253ed6b3970e745780ab8525ab"
+    },
+    {
+      "blob": "9e0ae5cab5c8a64fd3f56e66e440731fb18de859",
+      "bytes": 17558,
+      "mode": "100644",
+      "path": "contracts/UniswapV3SellWallRouter.sol",
+      "sha256": "68e2d76d65bf3cccb0cd4784249790054ca6ddfbed7aba4bd0bdd01b25a678e4"
+    },
+    {
+      "blob": "c555eadc959f42f47ac06e7c1b867f777429d0a9",
+      "bytes": 36084,
+      "mode": "100644",
+      "path": "contracts/Vesting.sol",
+      "sha256": "be6c8c3085c9d4d7fd58380bf93b3232eb0b4880c8a52a6271afe0a92d5bc72e"
+    },
+    {
+      "blob": "cedf92a74a3fee30e4c96c015adce8b6bdbaf8e0",
+      "bytes": 23422,
+      "mode": "100644",
+      "path": "contracts/VolatilityTracker.sol",
+      "sha256": "b6fb0f412098c95dd1fb94d01a6088a084b668b542b53661ad41230136f75a17"
+    },
+    {
+      "blob": "bc48c8b89880cb58d765b83b0d7eabe79f137d95",
+      "bytes": 1302,
+      "mode": "100644",
+      "path": "contracts/interfaces/IAaveV3PoolMinimal.sol",
+      "sha256": "8070b3d7ec96d08ac48d658c5bc7d6e46c9226aac3b06e2b1977a101d0711107"
+    },
+    {
+      "blob": "ca63023133f205703634e574752efd55bdffac6b",
+      "bytes": 498,
+      "mode": "100644",
+      "path": "contracts/interfaces/IAggregatorV3.sol",
+      "sha256": "b9efc845cd7da87595404b76064001d0cd2e6fdf07ba8928ba18639853181f98"
+    },
+    {
+      "blob": "9fb334bf50f8311c6f935cd76c537f0aab074082",
+      "bytes": 1948,
+      "mode": "100644",
+      "path": "contracts/interfaces/IAvoidanceRateSource.sol",
+      "sha256": "021ceaf15145c9835714d949becf2da444842b4ebf8879aeb0cb021c3d348dc1"
+    },
+    {
+      "blob": "ad0efa249b6c7ff5196c0e68ead95a0ac215fe6f",
+      "bytes": 1727,
+      "mode": "100644",
+      "path": "contracts/interfaces/ICapController.sol",
+      "sha256": "1e7fb2aae60bc2dd286a8187039c6ecb4a20d475d7756fabb54a573e8e8a149f"
+    },
+    {
+      "blob": "6224587a0e2b8769fc78bd14c65acdcca1007152",
+      "bytes": 1880,
+      "mode": "100644",
+      "path": "contracts/interfaces/ICarryCoverage.sol",
+      "sha256": "d61f651ee5c1382971d4c264202cc039c3a96b0476bc4ae5a829fdfd2256f284"
+    },
+    {
+      "blob": "7a1af0e26c74d5c11b3bc5f9bd3ca50b5ea45028",
+      "bytes": 8005,
+      "mode": "100644",
+      "path": "contracts/interfaces/ICuratorRegistry.sol",
+      "sha256": "31b383dce5097f1f770e21b18e82aba1d5904c813479e1f3e2aa4f19a12c9e14"
+    },
+    {
+      "blob": "c5211c8330e23eef4734d3158b318b8f393b17c0",
+      "bytes": 4646,
+      "mode": "100644",
+      "path": "contracts/interfaces/ICuratorVault.sol",
+      "sha256": "1bf7c62337dbe13b60f78cc9cf4eda0833719f377f5810d57ebdc5b848a5a8af"
+    },
+    {
+      "blob": "359c4df15d5baeb195368fcb5733bf36e5088608",
+      "bytes": 2151,
+      "mode": "100644",
+      "path": "contracts/interfaces/IDeployableVenue.sol",
+      "sha256": "37a193e1240aaaed0d81e014cf0fc6c94f69fe1fc40a610f042713d7df2dce32"
+    },
+    {
+      "blob": "195e415b6bb810446fb4dd9e5950d528fc8b261b",
+      "bytes": 5321,
+      "mode": "100644",
+      "path": "contracts/interfaces/IDeploymentVault.sol",
+      "sha256": "c9875096bd08fb211d8e8437502e8f76d24aadd895de740d79569aab2f7203d4"
+    },
+    {
+      "blob": "88943a13c59ca44142748d6c94446a86d5d00976",
+      "bytes": 1715,
+      "mode": "100644",
+      "path": "contracts/interfaces/IERC4626Rate.sol",
+      "sha256": "63577654fe4d29a70174a34f04bad1b80f489777f5b62e990acf428378184096"
+    },
+    {
+      "blob": "ed18ebbdc0780ac268dd0d632831b1abe362db0d",
+      "bytes": 1737,
+      "mode": "100644",
+      "path": "contracts/interfaces/IExternalVenue4626.sol",
+      "sha256": "4cb8775c0b7e72369f569ed06e4717eae8d8b1cded58a62aa31fd58c986900b5"
+    },
+    {
+      "blob": "9228ab921ced85f260eec6ff8767b529b8d97757",
+      "bytes": 1480,
+      "mode": "100644",
+      "path": "contracts/interfaces/IFiatTokenBlacklist.sol",
+      "sha256": "0bb641aa1547a2c1eb1cb7a7791147b6b86bac3fc2c1e9f4780becceb2b9f98f"
+    },
+    {
+      "blob": "4eed19e17d3346fef892e10cf05cdb39ca4355eb",
+      "bytes": 1449,
+      "mode": "100644",
+      "path": "contracts/interfaces/IOracleSource.sol",
+      "sha256": "db85853fb3373ffc49cd5f0e6f29cc5293d1d9433b9919e26c4c5b49bb0240bd"
+    },
+    {
+      "blob": "590a0d1119515d11746fb373dd5def58d888112a",
+      "bytes": 672,
+      "mode": "100644",
+      "path": "contracts/interfaces/IOracleTemplateFactory.sol",
+      "sha256": "388e5d731eec67a7fe7e22ba8585a2d7e15488e0df275e86a122332bc9cc5080"
+    },
+    {
+      "blob": "5ce62323b439c62301d3bdf61e904c7e669531eb",
+      "bytes": 1137,
+      "mode": "100644",
+      "path": "contracts/interfaces/IOracleView.sol",
+      "sha256": "0e20649c91576cd301d240f4d5b9a234a957c9f2e926bc0b79f1c912ec205093"
+    },
+    {
+      "blob": "16909cd68cc99b56df37543b3210b747e17ddeda",
+      "bytes": 17972,
+      "mode": "100644",
+      "path": "contracts/interfaces/IPhaseD.sol",
+      "sha256": "b2516cfa92c95738c96ddd05e5f8e176775ebcacbf6f1a5bf24da6d00c6e6a13"
+    },
+    {
+      "blob": "2f52f8265a7ce2766b2291ed6d517637a71fb1af",
+      "bytes": 2065,
+      "mode": "100644",
+      "path": "contracts/interfaces/IPhaseO.sol",
+      "sha256": "ad58b4e2d0a851230f3bb2ab46c8abd16404d991f55d80b4b0af01373d25b3da"
+    },
+    {
+      "blob": "321377b5368b72521b5261e61d0c47af67699f44",
+      "bytes": 1590,
+      "mode": "100644",
+      "path": "contracts/interfaces/ISellWallRouter.sol",
+      "sha256": "95b6fe219de3561c280ed4a460cbe86d68077cf93e9bac1f7dc2871c46938ecc"
+    },
+    {
+      "blob": "dfc857e26df7a1f2f543c3e58640751b264b486a",
+      "bytes": 1386,
+      "mode": "100644",
+      "path": "contracts/interfaces/IStakedUsdeMinimal.sol",
+      "sha256": "26a9b23f289c07b5b6ce9e5656d334145c181a4268c0a0e92d7283b59d4e4d4e"
+    },
+    {
+      "blob": "2b1b1dded26d6878f0b2da5267ee082eccf1a8b9",
+      "bytes": 1953,
+      "mode": "100644",
+      "path": "contracts/interfaces/ITransmuterDrawTracker.sol",
+      "sha256": "76fb00deee41ce0fe070dd72e80817e9cd9b80bb600e5324a6252e0929f78009"
+    },
+    {
+      "blob": "c61941352cb61b014b07d371e372be08417a1aa9",
+      "bytes": 2001,
+      "mode": "100644",
+      "path": "contracts/interfaces/IUniswapV3.sol",
+      "sha256": "5253fe8fb86ea717bac8e203d7e9a0ad4b71ed08966fd9b32ffa39280c3db9f5"
+    },
+    {
+      "blob": "3ea7a88a719a8d04c16ac88eb76c98f3ec4454b5",
+      "bytes": 1768,
+      "mode": "100644",
+      "path": "contracts/interfaces/IYearnV2VaultMinimal.sol",
+      "sha256": "fe461cb8dcfbeb37b01959f3e36f4d58f6b98b099ee7aa63674e285d3f29eda5"
+    },
+    {
+      "blob": "295cd1b7e30edc6a6afdd2b3841d066366f9298d",
+      "bytes": 957,
+      "mode": "100644",
+      "path": "contracts/interfaces/pendle/IPMarketMinimal.sol",
+      "sha256": "12c5428671accc32e69274f2a2f91497cbef9da4ba0745117938cddaf7cec381"
+    },
+    {
+      "blob": "95f24434fa489de1eb304168badd4873e333647b",
+      "bytes": 2305,
+      "mode": "100644",
+      "path": "contracts/interfaces/pendle/IPPYLpOracle.sol",
+      "sha256": "6fc581c2e4a0e29cd1dccf853879d004f61de64fdba4bd0f2bf3309a79dee965"
+    },
+    {
+      "blob": "c7245c5b41c07418a7b813dd3e71a4cbcd6ecc4c",
+      "bytes": 1216,
+      "mode": "100644",
+      "path": "contracts/interfaces/pendle/IPPrincipalTokenMinimal.sol",
+      "sha256": "3e6a6c1d4b2811403945c533d1cc023971254de67211e17a92ddf78d8f40be5f"
+    },
+    {
+      "blob": "9c9f22a0ab7cb3f2e54be425b41e029e1eb3060d",
+      "bytes": 849,
+      "mode": "100644",
+      "path": "contracts/interfaces/pendle/IPYieldContractFactoryMinimal.sol",
+      "sha256": "5de10ecbc76ffe76275d01376d72b7d4ae77524c462d004ca046e064722aa0a1"
+    },
+    {
+      "blob": "1f8e0cc9d575fed107151f7e6ff84b7f443d9df6",
+      "bytes": 6564,
+      "mode": "100644",
+      "path": "contracts/invariants/AcquisitionInvariants.sol",
+      "sha256": "ad2b0448a6de59e3d7aa49fe82c2a0314c4aa76ca706759ff758231476694ffa"
+    },
+    {
+      "blob": "ec709aaf96fc0f44858e9e9de05fddc169326d8e",
+      "bytes": 6163,
+      "mode": "100644",
+      "path": "contracts/invariants/AuctionInvariants.sol",
+      "sha256": "acb0c64bdf2254f8ca34179c48e9a78a87733902871e7b3df0e94b2082c5479a"
+    },
+    {
+      "blob": "c4ae2c518194a4f6ec22c6955872cd327388b23b",
+      "bytes": 4896,
+      "mode": "100644",
+      "path": "contracts/invariants/CapControllerInvariants.sol",
+      "sha256": "0a806676be2342c084a537822e50385983610960b2c41ea0e047e283e47e62fe"
+    },
+    {
+      "blob": "b26137a1479ac38cd39463fb0731d04b38a7d608",
+      "bytes": 8755,
+      "mode": "100644",
+      "path": "contracts/invariants/CdpInvariants.sol",
+      "sha256": "f2d4e01b148bad9daca3b508756702e60660f5093ffbda04a2ec959ef0b1ff25"
+    },
+    {
+      "blob": "11eb16d6e9be0c9540890227aefd0becccc3c2d7",
+      "bytes": 4050,
+      "mode": "100644",
+      "path": "contracts/invariants/CollateralInvariants.sol",
+      "sha256": "2b1c014167a6068166bff595b761fb095c794862aa2b395ea310fe531eafd27a"
+    },
+    {
+      "blob": "2b546062cd78791361e6438de11d485535f38e61",
+      "bytes": 2501,
+      "mode": "100644",
+      "path": "contracts/invariants/CuratorRegistryInvariants.sol",
+      "sha256": "e36960ce94ff14f08a59ae5affd047d6d08b97b14e027cfbd21334556ea7d115"
+    },
+    {
+      "blob": "971496f9a572f4ee1e9bef8e4d153daa11cb5006",
+      "bytes": 2860,
+      "mode": "100644",
+      "path": "contracts/invariants/DebtInvariants.sol",
+      "sha256": "9c89670f2ce52c411d6b8bbe7e26b8955665fcfac725d24c961391d183965c51"
+    },
+    {
+      "blob": "be2cd4911ee756ed8ce802befbac85d32e574ff3",
+      "bytes": 8369,
+      "mode": "100644",
+      "path": "contracts/invariants/GovernanceInvariants.sol",
+      "sha256": "729008138adf6b5824fe5b7cd2d04a515f8512c454565520252765b9cf14ffcf"
+    },
+    {
+      "blob": "0ec825e13b8bad0810a170b298ab4069b69d8f63",
+      "bytes": 10361,
+      "mode": "100644",
+      "path": "contracts/invariants/Invariants.sol",
+      "sha256": "9bbf7bdab05c5421db5139cde2ee5d17f67784de29073c416d8e186d323ec5ab"
+    },
+    {
+      "blob": "25a3ae12f44cd88d57b113c18d904922669866da",
+      "bytes": 5140,
+      "mode": "100644",
+      "path": "contracts/invariants/LiqQueueInvariants.sol",
+      "sha256": "ad06ffdd561ac01d328ab56500f69404555f7ce258b6a5cc0af96f647c5eecef"
+    },
+    {
+      "blob": "d0cec256f3fe61ffd5b92d39cee67a55170cd756",
+      "bytes": 4120,
+      "mode": "100644",
+      "path": "contracts/invariants/LiquidationEngineInvariants.sol",
+      "sha256": "280d8075c2c09ceaacf08d9cb89d131678c48a053b5e0eedc9ed72a06823e8cf"
+    },
+    {
+      "blob": "e7c3feaa4657c2d736626b885af78cccc5159cda",
+      "bytes": 8449,
+      "mode": "100644",
+      "path": "contracts/invariants/LtvDiscoInvariants.sol",
+      "sha256": "4f29910c67c6cd88f5de64d37a97b02887a99ae29331cc89b7bb7df094150ba1"
+    },
+    {
+      "blob": "4509d1716f3a4e91dab506a8dcc83f57964afa12",
+      "bytes": 2629,
+      "mode": "100644",
+      "path": "contracts/invariants/OracleInvariants.sol",
+      "sha256": "7ae6b879560ed75866b525cf4d5ed2d725f05e320668aad3dea5758c3e3142ec"
+    },
+    {
+      "blob": "dacfa8c32ef74ce646d5286ec5083611aa54cd29",
+      "bytes": 4899,
+      "mode": "100644",
+      "path": "contracts/invariants/PointsSystemInvariants.sol",
+      "sha256": "20047ec83bc4058125670152c48c53895cd915ab72920cc0a93424ccb9f73996"
+    },
+    {
+      "blob": "963a99c8dd9abc9bdb99bcbc413b46baf0ccf8c4",
+      "bytes": 6000,
+      "mode": "100644",
+      "path": "contracts/invariants/RevenueDistributorInvariants.sol",
+      "sha256": "34bfb3d51edf227d0934f9ba869050c2d33c6686d7a703f27b68e549c241900b"
+    },
+    {
+      "blob": "23db88151e3d253a601be68e4de2c1ebc93d2f38",
+      "bytes": 5425,
+      "mode": "100644",
+      "path": "contracts/invariants/StakingInvariants.sol",
+      "sha256": "2819c8adaa73da3b859b246ba241ca1d4e93b0ea95f39f92dce7dc7d4efbdc00"
+    },
+    {
+      "blob": "c1f223506112e29241e120a992d2f7d7fea6de66",
+      "bytes": 9873,
+      "mode": "100644",
+      "path": "contracts/invariants/TransmuterInvariants.sol",
+      "sha256": "40f8a314ef2f7434a09ad3727e31add17cea5f9a0e0e78373cfae39f42f3ef18"
+    },
+    {
+      "blob": "520c926d7ae1b4610361ed74e562a0d16f8b892d",
+      "bytes": 5683,
+      "mode": "100644",
+      "path": "contracts/invariants/VestingInvariants.sol",
+      "sha256": "7c5e670ff5f0ceacb7d1ee63c9e83afe4ca193cf3860d436e00c84c14a554b84"
+    },
+    {
+      "blob": "e8a07da753fe4f54db5b2c9c62a1dfee3d09ab39",
+      "bytes": 37031,
+      "mode": "100644",
+      "path": "contracts/lens/FrontendLens.sol",
+      "sha256": "129f23858687dded1e27fcfc299e22816f89ce85c47f69953097f38473782689"
+    },
+    {
+      "blob": "6d1e4eef776bce74ec7245a80a5994ae1b37f3b3",
+      "bytes": 6439,
+      "mode": "100644",
+      "path": "contracts/lens/RuleVaultLens.sol",
+      "sha256": "514ac316bdfe14d9bed7ef951a522af84d5a9b59d417d222d53853da5d2912b7"
+    },
+    {
+      "blob": "bb344fd3376867a69ae1edb46e533c8ad447c69c",
+      "bytes": 11555,
+      "mode": "100644",
+      "path": "contracts/lens/VaultLens.sol",
+      "sha256": "6ce701368f5769fcaa293b6a6e43b64ebc4179eafc28106469771b17b188aaec"
+    },
+    {
+      "blob": "e35eb948685b1bd1f5b6ce2e192344645a36d32a",
+      "bytes": 15140,
+      "mode": "100644",
+      "path": "contracts/lib/AccessControl.sol",
+      "sha256": "a6e67ec0130b490ff005937f6b3a4e1e5ebb8f7ee67614316917b18f7c2759aa"
+    },
+    {
+      "blob": "5a08fda03f7681e5ee1c48d4367446954fc31757",
+      "bytes": 2583,
+      "mode": "100644",
+      "path": "contracts/lib/AssetFreezeList.sol",
+      "sha256": "2a41bdd4a5c0a59afbda8e2863f5a8f2a309ece6e432952010c16725eff7e077"
+    },
+    {
+      "blob": "2f274a98f4947522c3eb9094fdaa21a92b7c2af5",
+      "bytes": 29185,
+      "mode": "100644",
+      "path": "contracts/lib/CdpInternal.sol",
+      "sha256": "300ed8a7bde29d0cc92e0b5b5277fa1b79d93ecea528b4d963763f97aa5788fb"
+    },
+    {
+      "blob": "b0ea3b2dab26fd7e37215ceb1788037af8987f50",
+      "bytes": 17877,
+      "mode": "100644",
+      "path": "contracts/lib/Constants.sol",
+      "sha256": "cf7af6faeb5d24edef85fd7df20e32e79edbab2b30c1f83d4e4176fff3690c86"
+    },
+    {
+      "blob": "3373740e0c5f167fea2bafa62f0d70e05d24a561",
+      "bytes": 2278,
+      "mode": "100644",
+      "path": "contracts/lib/DecimalNormalizer.sol",
+      "sha256": "f0ef20b92c46b01030495147d10819c8b483b0dc24415dacf2f100510429f860"
+    },
+    {
+      "blob": "651e9d29e42fd4fc520536aa2f3378f7c4e4e363",
+      "bytes": 5011,
+      "mode": "100644",
+      "path": "contracts/lib/DeploymentDefaults.sol",
+      "sha256": "638fadac2551a7f35f9252d32a92d8e015047d394c5dc68f01e565e7f4269f7e"
+    },
+    {
+      "blob": "b3e108ec13bb57a78924ac46339e9efdb436fc1c",
+      "bytes": 10912,
+      "mode": "100644",
+      "path": "contracts/lib/Math.sol",
+      "sha256": "ae0679a28c64239c6f3df95af241e211917aa9f66476f19d4af071fcfcc09f81"
+    },
+    {
+      "blob": "8f3c58cf8094629c1a6f92ef23478a9ef4e7c776",
+      "bytes": 19553,
+      "mode": "100644",
+      "path": "contracts/lib/PositionCustody.sol",
+      "sha256": "f4b3d72eb95869353cd2fb17a15e22d6893b9063fa6d8aabe594b5a23f40b1f3"
+    },
+    {
+      "blob": "c2128913ec13f5b274cb37b29f7f403d1f1742e7",
+      "bytes": 12023,
+      "mode": "100644",
+      "path": "contracts/lib/SeizureTransfer.sol",
+      "sha256": "defa09f3e41c706b7d78a0a50e35e8a706c53f54f4085fe66d7131b88f52b4ea"
+    },
+    {
+      "blob": "1ab03ac442a80736db4d672a97a84b857ff9d858",
+      "bytes": 4456,
+      "mode": "100644",
+      "path": "contracts/lib/Tokenfactory.sol",
+      "sha256": "262849567071d093730af0c57175d7191bbdab70ee5685dc27a7d1f00093e1d6"
+    },
+    {
+      "blob": "d5b2f0bd00040c96a745044fd9c16a23066478e6",
+      "bytes": 3957,
+      "mode": "100644",
+      "path": "contracts/lib/UpgradeDelay.sol",
+      "sha256": "a20e0b9c21c188df8ade628e53463d2774c36387f9f5ed3a0698178b8b625a61"
+    },
+    {
+      "blob": "1b106dc1a9463ec52cc7a8db5f11082ae19a5ea8",
+      "bytes": 32243,
+      "mode": "100644",
+      "path": "contracts/lib/V3PoolSelector.sol",
+      "sha256": "252f7b647d9928ea30f9b3f2a6ab0d8714adca2296f0a39c671ef460a38c11ae"
+    },
+    {
+      "blob": "65363c86a1ea0df07d4a1ee07e3a659478c0cd23",
+      "bytes": 12182,
+      "mode": "100644",
+      "path": "contracts/oracle/Adapter4626Base.sol",
+      "sha256": "c0594339580b4e4a7bdc1ba4814de9740c66356daeaf4d45951993c936d03ad9"
+    },
+    {
+      "blob": "ab004cf4d1cfcc68e1d0a41f5c99f53fc121dc73",
+      "bytes": 5291,
+      "mode": "100644",
+      "path": "contracts/oracle/ChainlinkAdapter.sol",
+      "sha256": "d657224ed0d0a0776b47fbee89b0db86509a4267f8c09c49a1549863712fc7a8"
+    },
+    {
+      "blob": "59ec3cbd1b00b3d19f065a9d46fac08f2815d2d8",
+      "bytes": 1510,
+      "mode": "100644",
+      "path": "contracts/oracle/DenomResolver.sol",
+      "sha256": "70c2487a6ca2309d316d97703a1b4978279d4364d16b0bc08a7aa16a9fe8f81f"
+    },
+    {
+      "blob": "844849e40d1c8fff8d7d62b9b84d76502bc7745b",
+      "bytes": 3559,
+      "mode": "100644",
+      "path": "contracts/oracle/Erc4626UnwrapAdapter.sol",
+      "sha256": "601068c9c41c281ac4129afee734d63ed3dc463be6b174c82313fe6fcc7de611"
+    },
+    {
+      "blob": "ea19d0da4d458f324e76d3d0f04024a9ddf0c158",
+      "bytes": 18374,
+      "mode": "100644",
+      "path": "contracts/oracle/ExpirySeriesAdapter.sol",
+      "sha256": "895730cfa9ab32c57c823f0117e799ec14b7a8c159ccd31938d44b8a1e11e8ec"
+    },
+    {
+      "blob": "de268a4f8c9fd5846f370111fdf0e6179e31da17",
+      "bytes": 17744,
+      "mode": "100644",
+      "path": "contracts/oracle/OracleTemplateFactory.sol",
+      "sha256": "28903804f0bc446acd0c0e8bc606f1e95bdabd2f7ad06045207ed8f7a575bd67"
+    },
+    {
+      "blob": "8f77cfec29618a3aaeac8cb77a0d824dda51436e",
+      "bytes": 2982,
+      "mode": "100644",
+      "path": "contracts/oracle/UniswapV3Adapter.sol",
+      "sha256": "27683e7270fb97122878eebd9e240849971f34ddc55022674bdd74d4f84c62b2"
+    },
+    {
+      "blob": "4a7aa8cb639208364882b85cfc36641daac617b6",
+      "bytes": 12958,
+      "mode": "100644",
+      "path": "contracts/periphery/CdpRouter.sol",
+      "sha256": "451a5299a56bad5ce41c295919af588486443e6e272b716cbe75f5b3ec814043"
+    },
+    {
+      "blob": "63431aa9e7269b8ae7be2af7855c1ac9e2a0bf7e",
+      "bytes": 1300,
+      "mode": "100644",
+      "path": "contracts/qracing/ByteToken.sol",
+      "sha256": "edbbb0e4babc9690aedaab45ae20cc4735ff3216a2e15f79f04a13e4c53645cd"
+    },
+    {
+      "blob": "3316a7772aedd523d33d4d9b9ed399d27ad0be36",
+      "bytes": 5239,
+      "mode": "100644",
+      "path": "contracts/qracing/MintClaim.sol",
+      "sha256": "2633b0f41882ca765c162a01f9d62ab6b7e03a317eb6d122b1b20da83cd8fe66"
+    },
+    {
+      "blob": "9c9afe4fdb8cb7b690aa5c8a2abe1debc1f88f0f",
+      "bytes": 2775,
+      "mode": "100644",
+      "path": "contracts/qracing/PetNFT.sol",
+      "sha256": "3059863cb90bb3f3c28810fb621ca5a2adae065facb3135de7f9c18f41080c35"
+    },
+    {
+      "blob": "b708b522377272224865894eb29dcd56b544028b",
+      "bytes": 13108,
+      "mode": "100644",
+      "path": "contracts/qracing/mocks/MinimalV2Dex.sol",
+      "sha256": "1378cf7dbd7d6193fd93ab366b1f4bba7c67a7bfb9890054bc9297be27e463d5"
+    },
+    {
+      "blob": "5d8b0fef1166f3723fec72c870a0bb5eadabc2c5",
+      "bytes": 135713,
+      "mode": "100644",
+      "path": "contracts/test-harness/LiqQueueEagerReference.sol",
+      "sha256": "c3a7a6017c0450d3e332990a1f8ac69085079b140d60e404902df699b2eb4c52"
+    },
+    {
+      "blob": "7a51b7241149d4a25642011825dfcdced8192e57",
+      "bytes": 12436,
+      "mode": "100644",
+      "path": "contracts/test-harness/LqProfileRegistryHarness.sol",
+      "sha256": "2850e6a9ec44e439f85a4220f73e4257ed6fe5b0250a3e5d8dbb58ca021d3d6b"
+    },
+    {
+      "blob": "b144202c363bfbe4b859623de3f033d9b02c7555",
+      "bytes": 29236,
+      "mode": "100644",
+      "path": "contracts/vaults/AlignedVaultBase.sol",
+      "sha256": "af451e174a4b0c75df6b3c2d74d40a707991047a4dd7a6fee3a9db5ff9eeccff"
+    },
+    {
+      "blob": "5766194e12e2a0a4652c98b674dc8354242b0e8f",
+      "bytes": 98648,
+      "mode": "100644",
+      "path": "contracts/vaults/CuratorVault.sol",
+      "sha256": "96bd97c0c93425388dceeda6cd6efb5fd494d6cb91b0e728550236ce855eb01b"
+    },
+    {
+      "blob": "a88bdc887a6dbf25b5bdfde960132373b9fc6c87",
+      "bytes": 2980,
+      "mode": "100644",
+      "path": "contracts/vaults/DeploymentVault4626.sol",
+      "sha256": "631608141f0c12ec4d686e295acb18d9d319c03707fa50a0193f1ba416bac1b3"
+    },
+    {
+      "blob": "302baf50d10ade3e4b84245ccaefd385d5e7873e",
+      "bytes": 2827,
+      "mode": "100644",
+      "path": "contracts/vaults/DeploymentVaultAaveV3.sol",
+      "sha256": "caf925e2284ca6c126aa50f6745bcc658e266b773a598dc3460aa8a00e97d289"
+    },
+    {
+      "blob": "126034c613b50e85a4c7154b52264d114df2c4f7",
+      "bytes": 50826,
+      "mode": "100644",
+      "path": "contracts/vaults/DeploymentVaultBase.sol",
+      "sha256": "1e69630bf04bb5300e882e3a7418de8b7aa0db9bcc2b910dbf5a08d1e56e9e3e"
+    },
+    {
+      "blob": "f9745e5927e6df70a308ab47a25347583918aa3b",
+      "bytes": 18916,
+      "mode": "100644",
+      "path": "contracts/vaults/DeploymentVaultFactory.sol",
+      "sha256": "6e408b7a478f8d813b317b65312eea5882b80d25809aeda5ec73a7db3a5f33a8"
+    },
+    {
+      "blob": "b5e263b1155e46645c644b27e6377db05fc3b6cd",
+      "bytes": 8274,
+      "mode": "100644",
+      "path": "contracts/vaults/DeploymentVaultUSDe.sol",
+      "sha256": "35dbe3c10e0cf4a3b173525018f9ba1861154fd1d722aa9489c24a97b25886f6"
+    },
+    {
+      "blob": "5db5a2572eb957ffd3be50a1d4215f09e1a8ab9d",
+      "bytes": 4380,
+      "mode": "100644",
+      "path": "contracts/vaults/DeploymentVaultYearnV2.sol",
+      "sha256": "9f0f71976062926210c28541469b9a3fd86f3288b16f8cc3be3fbff63f995a76"
+    },
+    {
+      "blob": "71943b918f96786c9376c74e4640f4b6ec7275cb",
+      "bytes": 37714,
+      "mode": "100644",
+      "path": "contracts/vaults/DiscoVault.sol",
+      "sha256": "27ebdb7c397110f2bac503986145c61a2f6ce212949112be3315b6cc4e6f8332"
+    },
+    {
+      "blob": "cc63357696f6efde08db1ba66746e62a33de15a0",
+      "bytes": 31314,
+      "mode": "100644",
+      "path": "contracts/vaults/TrancheVault.sol",
+      "sha256": "879102184ab812b092b367e530dfd1db9fcbdd31c21b7b8e1c2a49cf39a97d4a"
+    },
+    {
+      "blob": "53f2d7c7dc5b839cadf446e1d9f1684df781b6e6",
+      "bytes": 53925,
+      "mode": "100644",
+      "path": "contracts/vaults/rulevaults/LqBidderVault.sol",
+      "sha256": "0e20564b9a38cbb676f368545f8b3008ce80515753e2305427108dbf20dc2319"
+    },
+    {
+      "blob": "345a43b113ebf8d316fed701ea52f1f503713dbd",
+      "bytes": 988,
+      "mode": "100644",
+      "path": "contracts/vaults/rulevaults/PassiveVenue4626.sol",
+      "sha256": "7b560f6d00b50239b0f4031e6344ae6aeaab8b12dd248fa6fa9c14dd9183ff40"
+    },
+    {
+      "blob": "8c03e800d00be3321e177cee4c2fb797621ad2a2",
+      "bytes": 13897,
+      "mode": "100644",
+      "path": "contracts/vaults/rulevaults/RotationStrategist.sol",
+      "sha256": "48ee0760e251d497d81ca420da4c57586df219655b47a74e42152a0abd2c9f29"
+    },
+    {
+      "blob": "62c5c5a5983698ff698b11b83d41d1918f1b6b20",
+      "bytes": 6490,
+      "mode": "100644",
+      "path": "contracts/vaults/rulevaults/RuleVaultFactory.sol",
+      "sha256": "6a848a0e2c34f359cca8e54735e0ed733b5027edc7f00f76f4539f8544b98605"
+    },
+    {
+      "blob": "dc5dec097d7c23f946e5964af2550573beb69945",
+      "bytes": 110351,
+      "mode": "100644",
+      "path": "script/DeployFullSystem.s.sol",
+      "sha256": "938e6f479fb57904873f9e0b2fd60aef1fb52445d0ac8887c53a53a8212bf4f8"
+    },
+    {
+      "blob": "c6f00c0b7c23a89a60bbe4d0afe1b2929faf372c",
+      "bytes": 17031,
+      "mode": "100644",
+      "path": "script/DeployLiquidationCore.s.sol",
+      "sha256": "1aa29761da62c2f76bff281b3f810fd08da7449bb6e0575ef1a5c3c643183b95"
+    },
+    {
+      "blob": "2e86f4243c304b5c831cc887919e593d03b5e121",
+      "bytes": 5115,
+      "mode": "100755",
+      "path": "scripts/check-sizes.sh",
+      "sha256": "e69df4f15e796ed8ef55cd35ad3628c5e56a1bbd4302e0cfbc633b4f4429b52b"
+    }
+  ],
+  "source_payload_bytes": 2951276
+}

@@ -1,0 +1,116 @@
+--- keeper-binding-loopback-compile.py.UNEXECUTED-V1
++++ keeper-binding-loopback-compile.py
+@@ -85,7 +85,7 @@
+             for folder in ('classes','tmp','home'):(run/folder).mkdir()
+             with Path(p['pins']['source']['path']).open('rb') as src,(run/'KeeperBindingLoopbackServer.java').open('xb') as dst:shutil.copyfileobj(src,dst)
+             need(sha(run/'KeeperBindingLoopbackServer.java')==p['pins']['source']['sha256'],'copied source mismatch')
+-            cmd=command(p,run);env={'HOME':str(run/'home'),'TMPDIR':str(run/'tmp'),'PATH':'/usr/bin:/bin'}
++            cmd=command(p,run);env={'TMPDIR':str(run/'tmp'),'PATH':'/usr/bin:/bin'}
+             write(run/'launch.json',{'command':cmd,'environment':env,'pins':p,'runner_sha256':sha(__file__)})
+             result=g.execute(cmd,run,env,run,'helper-javac',report,cancel)
+             need(type(result) is int and result==0,'javac nonzero/noninteger outcome')
+--- keeper-binding-loopback-classcheck.py.UNEXECUTED-V1
++++ keeper-binding-loopback-classcheck.py
+@@ -100,4 +100,4 @@
+     need([(op,v) for op,v in ins if op==0xb2]==[(0xb2,field)],'builder address not frozen LOOPBACK')
+     need([(op,v) for op,v in ins if op==0xbb]==[(0xbb,'java/net/InetSocketAddress')],'unexpected builder object')
+     need([v for op,v in ins if op in (0x12,0x13)]==[1<<30] and ins[-1]==(0xb0,None),'message limit/return differs')
+-    return {'major':61,'classes':[OUTER,INNER],'binding':'literal127.0.0.1','inherited':['services','run','final main'],'reflection':True,'max_message_bytes':1<<30,'scope':'class metadata accepted;no server runtime assertion'}
++    return {'major':61,'classes':[OUTER,INNER],'binding':'literal127.0.0.1','inherited':['services','run','final main'],'reflection':True,'max_message_bytes':1<<30,'scope':'structural/API sanity under reviewed source and pinned javac;no argument-dataflow proof;no runtime binding proof;no server runtime assertion'}
+--- keeper-binding-loopback-compile-plan.json.UNEXECUTED-V1
++++ keeper-binding-loopback-compile-plan.json
+@@ -100,14 +100,14 @@
+     "classcheck": {
+       "path": "/private/tmp/keeper-binding-loopback-classcheck.py",
+       "resolved": "/private/tmp/keeper-binding-loopback-classcheck.py",
+-      "bytes": 8013,
+-      "sha256": "75ae7809ecb89b2e24955e404de0953efd63d5a8877090dacabf001738048fce"
++      "bytes": 8102,
++      "sha256": "dddb87c107fd3dc849f738a761414f9038e56c322ad7a58f46444587a8faf282"
+     },
+     "driver": {
+       "path": "/private/tmp/keeper-binding-loopback-compile.py",
+       "resolved": "/private/tmp/keeper-binding-loopback-compile.py",
+-      "bytes": 10019,
+-      "sha256": "7fc385c1e1150d03d4fbdd63242168f49887391aee3dc645b446f592e84398f7"
++      "bytes": 9996,
++      "sha256": "b0bb2d6d67314082b95024706dfcb5bc8cd6cdd1dc8e9491e1c8694a43c5f847"
+     },
+     "controls": {
+       "path": "/private/tmp/test_keeper_binding_loopback_compile.py",
+@@ -141,7 +141,7 @@
+     }
+   },
+   "quint_package_root": "/opt/homebrew/lib/node_modules/@informalsystems/quint",
+-  "scope": "one frozen .java source;only javac;no helper/server/solver runtime;current B1 stays disabled",
++  "scope": "one frozen .java source;only javac;structural/API sanity under reviewed source and pinned javac;no argument-dataflow or runtime binding proof;current B1 stays disabled",
+   "approval": "Root accepted64MiB helper-only profile;execution is root-only after actual-source/pure-control/fresh review",
+   "resources": {
+     "additional_total_bytes": 67108864,
+@@ -185,7 +185,7 @@
+   "provenance": "input Java/JDK/JAR bytes pinned beforeafter;installed dependencies read in place;originalsource reviewed archive retained;unique0700 run retains exact source,command/env,raw javac logs/exits,class metadata/hashes and cancellation/cleanup receipt",
+   "controls": "6 compile-profile/parser methods plus10 prior pure validator/quarantine/listener/helper-source methods;all PREPARED NOT RUN by author;synthetic metadata controls do not claim JVM execution",
+   "limitations": [
+-    "Classfile readback and source compilation do not establish server runtime/listener behavior",
++    "Classfile readback provides structural/API sanity under reviewed source and pinned javac;no argument-dataflow proof or runtime binding proof;no server runtime assertion",
+     "Unsupported actual javac class shape fails inconclusively;no class hash exists until root compiles",
+     "64MiB cap is sampled:63active+1receipt;observedovershoot aborts/inconclusive,not an instantaneous filesystem quota",
+     "Javac256MiBheap plus native/JVM overhead still shares original2GiB process-group RSS ceiling",
+--- keeper-binding-loopback-compile-PREPARATION.md.UNEXECUTED-V1
++++ keeper-binding-loopback-compile-PREPARATION.md
+@@ -1,13 +1,13 @@
+ # Guarded loopback helper compiler — PREPARED, NOT RUN
+ 
+ Driver: /private/tmp/keeper-binding-loopback-compile.py
+-SHA-256: 7fc385c1e1150d03d4fbdd63242168f49887391aee3dc645b446f592e84398f7
++SHA-256: b0bb2d6d67314082b95024706dfcb5bc8cd6cdd1dc8e9491e1c8694a43c5f847
+ Class parser/API checker: /private/tmp/keeper-binding-loopback-classcheck.py
+-SHA-256: 75ae7809ecb89b2e24955e404de0953efd63d5a8877090dacabf001738048fce
++SHA-256: dddb87c107fd3dc849f738a761414f9038e56c322ad7a58f46444587a8faf282
+ Pure controls: /private/tmp/test_keeper_binding_loopback_compile.py
+ SHA-256: 7dc2b54ab360755dd04e278c7b94576ce6d864f3d8c3d8dca97b23e6df5eb490
+ Frozen plan: /private/tmp/keeper-binding-loopback-compile-plan.json
+-SHA-256: 2c98fc4b6524548fa9ed9219b8e774255c8a73fc40649d3b74579529944fa64f
++SHA-256: 618704b2ccb63c9fbffdc257b8f629ca8664caac29fd549785c7aa2b8063e46c
+ B1 hold: /private/tmp/keeper-binding-b1-HOLD.json
+ SHA-256: cfc1193b2d4d432981311e3381e7f4026e1d34517b76c4e139da94cfc42815a5
+ Expected outcomes: /private/tmp/keeper-binding-loopback-CONTROL-EXPECTATIONS.md
+@@ -19,12 +19,15 @@
+ 
+ Root guarded compile command ONLY AFTER controls and freshreview:
+ 
+-    /opt/homebrew/opt/python@3.14/bin/python3.14 -B /private/tmp/keeper-binding-loopback-compile.py --execute --plan-sha256 2c98fc4b6524548fa9ed9219b8e774255c8a73fc40649d3b74579529944fa64f
++    /opt/homebrew/opt/python@3.14/bin/python3.14 -B /private/tmp/keeper-binding-loopback-compile.py --execute --plan-sha256 618704b2ccb63c9fbffdc257b8f629ca8664caac29fd549785c7aa2b8063e46c
+ 
+ Default without--execute printsPREPARED-NOT-RUN-COMPILE-ONLY. The driver can
+ launch ONLY the pinned javac command under inheritedguard/globalmutex;it has
+ no server/runtime helper invocation. One .java input emits exactly2class files,
+ launcher and anonymous RpcServer subclass. Actual class hashes remain absent.
++The minimal child environment contains PATH/TMPDIR only;HOME is not assigned.
++JVM -J-Duser.home=RUN/home and -J-Djava.io.tmpdir=RUN/tmp remain explicit;
++the parent environment is unchanged.
+ 
+ Accepted helper-only64MiB=63MiB active sampled .java/.class/log/temp/home data
+ +1MiB finalreceipt reserve,INSIDE64MiB. Each receipt≤256KiB;max256files;maxclass2MiB.
+@@ -39,8 +42,11 @@
+ source copy,command/minimal environment,raw stdout/stderr/actual exit,validated
+ class metadata and classSHA256s if compilerpositive,input hashes beforeafter,
+ peak resources/cap observations,and groupgone/cancellationsealed finalreceipt.
+-Strict class gate rejects wildcardAPI references,changed service/main overrides,
+-nonliteral address/reflection/message limit,wrongversion/missing/extraclasses.
++The class gate provides structural/API sanity under the reviewed source and
++pinned javac, with literal checks/API predicates for wildcard references,
++service/main overrides,address/reflection/message limit and class identities.
++It provides no argument-dataflow proof or runtime binding proof;no server runtime
++assertion is made.
+ Unknown actual class shapes remain inconclusive;no unsupported JVM API is guessed.
+ 
+ Only preparation writes,primary metadata reading/hashing,and Python AST parsing
+@@ -48,3 +54,7 @@
+ jobs remain NOT RUN. Cached RpcServer/JDK source evidence and original reviewed
+ Java are retained;core B1 validator unchanged0c53d7ec... and model/protocol/
+ properties/repo docs/Board/publicationpacket are untouched.
++
++V1 unexecuted artifacts are preserved with .UNEXECUTED-V1 suffix. This V2
++correction removes only the child HOME assignment and clarifies structural scope;
++the Java source,guard,64MiB cap and all16 pure control methods are unchanged.
