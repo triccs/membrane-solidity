@@ -1,0 +1,8 @@
+{
+  "status": "PASS portable bindings only",
+  "members": 213,
+  "dependencies": 4,
+  "accepted_calibration_cases": 2,
+  "old_resource_refusal_unchanged": true,
+  "scope": "Distinct native epochs and pure controls; no campaign score/adoption/fuzz replay acceptance"
+}

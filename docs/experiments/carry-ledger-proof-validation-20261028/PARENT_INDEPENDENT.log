@@ -1,0 +1,8 @@
+{
+  "status": "PASS",
+  "member_count": 213,
+  "payload_bytes": 15887933,
+  "archive_sha256": "6c1975f96830b93d704520849fb0af3f2f78be809b3f4804663108e92c45b8d0",
+  "origins_checked": true,
+  "scope": "archive integrity only; no semantic gate or portable runtime claim"
+}

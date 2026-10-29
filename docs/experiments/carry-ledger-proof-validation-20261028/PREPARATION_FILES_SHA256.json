@@ -1,0 +1,37 @@
+{
+  "scope": "Preparation files only; no archive or author execution results; excludes itself",
+  "files": {
+    "prepare_packet.py": {
+      "bytes": 3822,
+      "sha256": "5522bfb20a50f5ccf75d446e3709ef510f67b313b6fe601d92d9da422fa61aa5"
+    },
+    "STORAGE_CLEANUP_SCRIPT.py": {
+      "bytes": 6976,
+      "sha256": "b831b3ccfe25a7875167a33c83b6dac514739add71007071287d40a330ff7d7a"
+    },
+    "verify_evidence.py": {
+      "bytes": 16569,
+      "sha256": "4dc91ed5249b8618ec56e662e3a00faec2f5a831133c660d2f60204db5e91713"
+    },
+    "replay_proof_controls.py": {
+      "bytes": 2061,
+      "sha256": "6f4c0d7b3abe14545e3270d43d420477ed232473c681103f2c7902b804dfa5fb"
+    },
+    "STORAGE_CLEANUP_RECEIPT.json": {
+      "bytes": 26562,
+      "sha256": "6c934f27e2f59ffd402e4bd1a56bde9eb91ad726ed0b1e2cf555a59a48490a3e"
+    },
+    "README.md": {
+      "bytes": 7554,
+      "sha256": "563adaa67a94e93411a8a04b6a0af27ecd3190442bb6b0f27ca420d21b3d6393"
+    },
+    "test_portable_controls.py": {
+      "bytes": 2985,
+      "sha256": "5522f4d4995ac391343a8872f5b8dc6e108b1f003e12673782f91e347d748feb"
+    },
+    "SOURCE_SELECTION.json": {
+      "bytes": 89267,
+      "sha256": "789c0c788ba64f8b1e3c3381e2885f57d14102944c9677751de2f36955c6cfac"
+    }
+  }
+}

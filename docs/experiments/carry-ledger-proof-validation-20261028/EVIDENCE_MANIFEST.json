@@ -1,0 +1,1319 @@
+{
+  "status": "PACKAGED parent strict review pending; distinct calibration epochs no score/adoption",
+  "archive": {
+    "file": "evidence.tar.gz",
+    "bytes": 6506659,
+    "sha256": "6c1975f96830b93d704520849fb0af3f2f78be809b3f4804663108e92c45b8d0",
+    "member_count": 213,
+    "payload_bytes": 15887933,
+    "cap_bytes": 67108864,
+    "minimum_free_Data_bytes": 2246594560,
+    "floor_bytes": 1073741824
+  },
+  "dependencies": {
+    "inventory": {
+      "commit": "036178e2",
+      "relative_archive": "../carry-ledger-corrected-inventory-20261028/evidence.tar.gz",
+      "archive_sha256": "83c64cec863accde60c1738ed660b647531e1dc0e4efc8b68a5dca281997faee",
+      "manifest_sha256": "d5cc32e024326522bd8f41d641af55d58e43827c9ef85fe57e14da4e1c692977"
+    },
+    "sources": {
+      "commit": "e040dc3d",
+      "relative_archive": "../carry-ledger-boundary-validation-20261028/evidence.tar.gz",
+      "archive_sha256": "d0385ce2a61d427e5b575359c94a8beeffd93882a47c4954d44e402cffcca95d",
+      "manifest_sha256": "524857b5d839bbaf3aa555f29341d34c9223acdc437de5b278f73163aa5857d1"
+    },
+    "calibration": {
+      "commit": "f5707a08",
+      "relative_archive": "../carry-ledger-calibration-20261028/evidence.tar.gz",
+      "archive_sha256": "7aa679d47b40983d0067b54581dc6610c393cb71aba1b865794c6f4f0bd05fdb",
+      "manifest_sha256": "01ea4c93123a487b42602c413d7b3ad5246e4f61c6d7686dbced4d54f639453e"
+    },
+    "strict-refusals": {
+      "commit": "bcb8691b",
+      "relative_archive": "../carry-ledger-refusal-cleanup-20261028/evidence.tar.gz",
+      "archive_sha256": "e9c271ba0ad16d17af63b2e8369ffec851ccdcf9cb19f02129b842dd6f8c7fc5",
+      "manifest_sha256": "d443ec08990408b4afb3a48b23f032ffcc432806ed0e63f19c84edcc4be25782"
+    }
+  },
+  "members": [
+    {
+      "member": "EPOCH_DESCRIPTOR.json",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/mutation/publication/proof-validation-final-plan-691b2ba8219e43bca59eacdf22c798e3/EPOCH_DESCRIPTOR.json",
+      "bytes": 2938,
+      "sha256": "7ee09a5557e25b6196ef15b3aa92eea11672eca99f685fba9114dd8d2d00a200"
+    },
+    {
+      "member": "beforeimages/before-fuzz-causality-d6e6a8cad0cc4bcbac30d754f4ed65e0/WITNESS_ORACLE.diff",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/mutation/before-fuzz-causality-d6e6a8cad0cc4bcbac30d754f4ed65e0/WITNESS_ORACLE.diff",
+      "bytes": 36416,
+      "sha256": "3e657662122055110803603177b627acdffb8ba4a09fae48fec214625bbb0329"
+    },
+    {
+      "member": "beforeimages/before-fuzz-causality-d6e6a8cad0cc4bcbac30d754f4ed65e0/WITNESS_ORACLE_PREPARATION.json",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/mutation/before-fuzz-causality-d6e6a8cad0cc4bcbac30d754f4ed65e0/WITNESS_ORACLE_PREPARATION.json",
+      "bytes": 3849,
+      "sha256": "4c1f97c6c62513fcf229217a2cc15f80b6e6c56fc83b1f02bb924f77fa274060"
+    },
+    {
+      "member": "beforeimages/before-fuzz-causality-d6e6a8cad0cc4bcbac30d754f4ed65e0/author-witness-combined-controls.stderr",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/mutation/before-fuzz-causality-d6e6a8cad0cc4bcbac30d754f4ed65e0/author-witness-combined-controls.stderr",
+      "bytes": 217,
+      "sha256": "15d626faf2b905c1dada1678cf2538d612ef0244c0113c4046dc7e593a7b374c"
+    },
+    {
+      "member": "beforeimages/before-fuzz-causality-d6e6a8cad0cc4bcbac30d754f4ed65e0/author-witness-combined-controls.stdout",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/mutation/before-fuzz-causality-d6e6a8cad0cc4bcbac30d754f4ed65e0/author-witness-combined-controls.stdout",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "member": "beforeimages/before-fuzz-causality-d6e6a8cad0cc4bcbac30d754f4ed65e0/run_one_mutant.py",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/mutation/before-fuzz-causality-d6e6a8cad0cc4bcbac30d754f4ed65e0/run_one_mutant.py",
+      "bytes": 41635,
+      "sha256": "41ee0aee7977edacd5a03ff2c7ac3453dc525d0e5f8418ffbf8871db6ca555af"
+    },
+    {
+      "member": "beforeimages/before-fuzz-causality-d6e6a8cad0cc4bcbac30d754f4ed65e0/test_witness_oracle_controls.py",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/mutation/before-fuzz-causality-d6e6a8cad0cc4bcbac30d754f4ed65e0/test_witness_oracle_controls.py",
+      "bytes": 11118,
+      "sha256": "fa65eb02b8e2ac22bde8e2a0ae5041c5172798a7e7e9301ba2ab2dcd3085acea"
+    },
+    {
+      "member": "beforeimages/before-fuzz-causality-d6e6a8cad0cc4bcbac30d754f4ed65e0/witness_oracle.py",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/mutation/before-fuzz-causality-d6e6a8cad0cc4bcbac30d754f4ed65e0/witness_oracle.py",
+      "bytes": 11736,
+      "sha256": "e4998b6fe19172060526ad858ecb9a33afb7dc6340ae683cd27364c8f4edaf22"
+    },
+    {
+      "member": "beforeimages/before-witness-gas-taxonomy-b7e04857fefd40ba8d3466acf4db0004/WITNESS_ORACLE.diff",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/mutation/before-witness-gas-taxonomy-b7e04857fefd40ba8d3466acf4db0004/WITNESS_ORACLE.diff",
+      "bytes": 35514,
+      "sha256": "dcc1989c6647b35e5731b5ea80c9c5179775772030d3211eca93383310a63ef9"
+    },
+    {
+      "member": "beforeimages/before-witness-gas-taxonomy-b7e04857fefd40ba8d3466acf4db0004/WITNESS_ORACLE_PREPARATION.json",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/mutation/before-witness-gas-taxonomy-b7e04857fefd40ba8d3466acf4db0004/WITNESS_ORACLE_PREPARATION.json",
+      "bytes": 3425,
+      "sha256": "c33aa2b6d23974a193525a8db3fa73a3d04a809be72ce44c7c5e6185aab7f186"
+    },
+    {
+      "member": "beforeimages/before-witness-gas-taxonomy-b7e04857fefd40ba8d3466acf4db0004/run_one_mutant.py",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/mutation/before-witness-gas-taxonomy-b7e04857fefd40ba8d3466acf4db0004/run_one_mutant.py",
+      "bytes": 41635,
+      "sha256": "41ee0aee7977edacd5a03ff2c7ac3453dc525d0e5f8418ffbf8871db6ca555af"
+    },
+    {
+      "member": "beforeimages/before-witness-gas-taxonomy-b7e04857fefd40ba8d3466acf4db0004/test_witness_oracle_controls.py",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/mutation/before-witness-gas-taxonomy-b7e04857fefd40ba8d3466acf4db0004/test_witness_oracle_controls.py",
+      "bytes": 10551,
+      "sha256": "81c8205caf3f11d6cb634612e7f0e07f21075b77544203a6c1e890823d4801a1"
+    },
+    {
+      "member": "beforeimages/before-witness-gas-taxonomy-b7e04857fefd40ba8d3466acf4db0004/witness_oracle.py",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/mutation/before-witness-gas-taxonomy-b7e04857fefd40ba8d3466acf4db0004/witness_oracle.py",
+      "bytes": 11406,
+      "sha256": "749f8032b53c25b96de6f8b024c9888f995802bb92a9bbe64287e1cfdd09e039"
+    },
+    {
+      "member": "beforeimages/before-witness-oracle-d608106ff9a8453f8e889fdd8e24de5c/AUTHENTICATED_OUT_PRUNING.diff",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/mutation/before-witness-oracle-d608106ff9a8453f8e889fdd8e24de5c/AUTHENTICATED_OUT_PRUNING.diff",
+      "bytes": 11194,
+      "sha256": "cc39a454831376f58c6315947f647cc707d61358c9cab1b8cdeb1f25ef124803"
+    },
+    {
+      "member": "beforeimages/before-witness-oracle-d608106ff9a8453f8e889fdd8e24de5c/AUTHENTICATED_OUT_PRUNING_PREPARATION.json",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/mutation/before-witness-oracle-d608106ff9a8453f8e889fdd8e24de5c/AUTHENTICATED_OUT_PRUNING_PREPARATION.json",
+      "bytes": 4912,
+      "sha256": "7d3fd52ef83e571e2c7739256ea6b00a5f718903fa47a07cdd2d74e5412443e8"
+    },
+    {
+      "member": "beforeimages/before-witness-oracle-d608106ff9a8453f8e889fdd8e24de5c/mutation_core.py",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/mutation/before-witness-oracle-d608106ff9a8453f8e889fdd8e24de5c/mutation_core.py",
+      "bytes": 11508,
+      "sha256": "5c42672a4f7e5062d8cabba10383f314b7431fe6fa790f947d993e61098cf29c"
+    },
+    {
+      "member": "beforeimages/before-witness-oracle-d608106ff9a8453f8e889fdd8e24de5c/run_one_mutant.py",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/mutation/before-witness-oracle-d608106ff9a8453f8e889fdd8e24de5c/run_one_mutant.py",
+      "bytes": 36245,
+      "sha256": "4569d3aec9d7ca7b3dc52fde5010aa0fe7261549c112beb23c03dd609dd56ed9"
+    },
+    {
+      "member": "bindings/NEW_LOR_PRISTINE_AFTER_BINDING.json",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/mutation/publication/proof-validation-final-plan-691b2ba8219e43bca59eacdf22c798e3/NEW_LOR_PRISTINE_AFTER_BINDING.json",
+      "bytes": 700,
+      "sha256": "ccd938cab72e57b1b921c41f75618f3c8ebdce9af960c7cba29e78463afb389b"
+    },
+    {
+      "member": "bindings/STOPPED_LOR_SHARED_COMPILER_STORAGE.json",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/mutation/publication/proof-validation-final-plan-691b2ba8219e43bca59eacdf22c798e3/STOPPED_LOR_SHARED_COMPILER_STORAGE.json",
+      "bytes": 1053,
+      "sha256": "b06293da2fbcc968049c88404f83ac6b79381a27ff242da3b42897cd6a1b4154"
+    },
+    {
+      "member": "calibrations/LOR1063-proof-hardened/PARENT_RUNTIME_REVIEW.json",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/mutation/runs/mutant-1063-4b74aff88bda463e8803638e09922244/PARENT_RUNTIME_REVIEW.json",
+      "bytes": 1941,
+      "sha256": "2ac59dae55e33d653acdcf5df63bf121ef1a9d029a96a74b6a6d6fce07d464d6"
+    },
+    {
+      "member": "calibrations/LOR1063-proof-hardened/config-native.stderr",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/mutation/runs/mutant-1063-4b74aff88bda463e8803638e09922244/config-native.stderr",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "member": "calibrations/LOR1063-proof-hardened/config-native.stdout",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/mutation/runs/mutant-1063-4b74aff88bda463e8803638e09922244/config-native.stdout",
+      "bytes": 6014,
+      "sha256": "b1d644f261018b2024441947632e9ffec73a318ef2fb8efa8d7ec4fcc9210862"
+    },
+    {
+      "member": "calibrations/LOR1063-proof-hardened/control-after-compiler-proof.json",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/mutation/runs/mutant-1063-4b74aff88bda463e8803638e09922244/control-after-compiler-proof.json",
+      "bytes": 28893,
+      "sha256": "0ff553a4f0c862f05e33dc23cf56b2d36bae40c211aad966163847674f7c6308"
+    },
+    {
+      "member": "calibrations/LOR1063-proof-hardened/control-after.stderr",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/mutation/runs/mutant-1063-4b74aff88bda463e8803638e09922244/control-after.stderr",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "member": "calibrations/LOR1063-proof-hardened/control-after.stdout",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/mutation/runs/mutant-1063-4b74aff88bda463e8803638e09922244/control-after.stdout",
+      "bytes": 7793,
+      "sha256": "cb8254eeb6f1b33fd806160a3ed4df324045c1fe00de8c45be15c0e755b82c2d"
+    },
+    {
+      "member": "calibrations/LOR1063-proof-hardened/control-before-compiler-proof.json",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/mutation/runs/mutant-1063-4b74aff88bda463e8803638e09922244/control-before-compiler-proof.json",
+      "bytes": 28893,
+      "sha256": "0ff553a4f0c862f05e33dc23cf56b2d36bae40c211aad966163847674f7c6308"
+    },
+    {
+      "member": "calibrations/LOR1063-proof-hardened/control-before.stderr",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/mutation/runs/mutant-1063-4b74aff88bda463e8803638e09922244/control-before.stderr",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "member": "calibrations/LOR1063-proof-hardened/control-before.stdout",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/mutation/runs/mutant-1063-4b74aff88bda463e8803638e09922244/control-before.stdout",
+      "bytes": 7793,
+      "sha256": "63a0256b293c6c05d6e7777d9c459e3ffe9f912ecb48ceed7986de1d3b50a693"
+    },
+    {
+      "member": "calibrations/LOR1063-proof-hardened/mutant-Ledger.json",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/mutation/runs/mutant-1063-4b74aff88bda463e8803638e09922244/mutant-Ledger.json",
+      "bytes": 1168119,
+      "sha256": "afc4c99e72b59ffb440f3349f44168e27c0db55255385f277117d02ff0882603"
+    },
+    {
+      "member": "calibrations/LOR1063-proof-hardened/mutant-compile.stderr",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/mutation/runs/mutant-1063-4b74aff88bda463e8803638e09922244/mutant-compile.stderr",
+      "bytes": 9912,
+      "sha256": "8abb86965f6eeee95ce7d3e2931540d9cc8dc532c4dda797f5b61e9e46945977"
+    },
+    {
+      "member": "calibrations/LOR1063-proof-hardened/mutant-compile.stdout",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/mutation/runs/mutant-1063-4b74aff88bda463e8803638e09922244/mutant-compile.stdout",
+      "bytes": 389,
+      "sha256": "86452aecbb2126509c5783a341c972360dc0b03f685ef94429529c15dba11e38"
+    },
+    {
+      "member": "calibrations/LOR1063-proof-hardened/mutant-compiler-proof.json",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/mutation/runs/mutant-1063-4b74aff88bda463e8803638e09922244/mutant-compiler-proof.json",
+      "bytes": 29198,
+      "sha256": "4048f31639e2ce93a3f4d293704bae1248e5c2ac170ac8de2acee0b03a25eaf9"
+    },
+    {
+      "member": "calibrations/LOR1063-proof-hardened/mutant-compiler-snapshot/07f763df0b08eac6.json.gz",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/mutation/runs/mutant-1063-4b74aff88bda463e8803638e09922244/mutant-compiler-snapshot/07f763df0b08eac6.json.gz",
+      "bytes": 2225373,
+      "sha256": "98ac6e36ae6c1bc460bfd0dbdf9fb09572be9c9c3aeea55a28f747d8c246b38c"
+    },
+    {
+      "member": "calibrations/LOR1063-proof-hardened/mutant-posttest-compiler-proof.json",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/mutation/runs/mutant-1063-4b74aff88bda463e8803638e09922244/mutant-posttest-compiler-proof.json",
+      "bytes": 28893,
+      "sha256": "be65389c466d8007f3eac496d4e11b12f828884a341c0994979b541e30c78107"
+    },
+    {
+      "member": "calibrations/LOR1063-proof-hardened/mutant-test.stderr",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/mutation/runs/mutant-1063-4b74aff88bda463e8803638e09922244/mutant-test.stderr",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "member": "calibrations/LOR1063-proof-hardened/mutant-test.stdout",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/mutation/runs/mutant-1063-4b74aff88bda463e8803638e09922244/mutant-test.stdout",
+      "bytes": 7974,
+      "sha256": "b3fa3189cd6da5b0ddda88f1b5f3d76633b7b399fc6d8d972d79ef16fd69f571"
+    },
+    {
+      "member": "calibrations/LOR1063-proof-hardened/result.json",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/mutation/runs/mutant-1063-4b74aff88bda463e8803638e09922244/result.json",
+      "bytes": 1937171,
+      "sha256": "fdc49728a47d6f9e1634b8f391f76c205173465686712a576194713fabf7fd88"
+    },
+    {
+      "member": "calibrations/ROR468-v2/PARENT_RUNTIME_REVIEW.json",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/mutation/runs/mutant-468-2100ccbd3f534f95b7d2b1a3c952e9ec/PARENT_RUNTIME_REVIEW.json",
+      "bytes": 5044,
+      "sha256": "a23b18835f6701dabe86fdb1ee868fc8bfce92980f47a387e97923757b941bde"
+    },
+    {
+      "member": "calibrations/ROR468-v2/config-native.stderr",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/mutation/runs/mutant-468-2100ccbd3f534f95b7d2b1a3c952e9ec/config-native.stderr",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "member": "calibrations/ROR468-v2/config-native.stdout",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/mutation/runs/mutant-468-2100ccbd3f534f95b7d2b1a3c952e9ec/config-native.stdout",
+      "bytes": 6014,
+      "sha256": "b1d644f261018b2024441947632e9ffec73a318ef2fb8efa8d7ec4fcc9210862"
+    },
+    {
+      "member": "calibrations/ROR468-v2/control-after-compiler-proof.json",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/mutation/runs/mutant-468-2100ccbd3f534f95b7d2b1a3c952e9ec/control-after-compiler-proof.json",
+      "bytes": 28739,
+      "sha256": "e3458bd1e4405e52198cdce0110c61cb1a1cad3ae2676dd45ca87592571f4ad3"
+    },
+    {
+      "member": "calibrations/ROR468-v2/control-after.stderr",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/mutation/runs/mutant-468-2100ccbd3f534f95b7d2b1a3c952e9ec/control-after.stderr",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "member": "calibrations/ROR468-v2/control-after.stdout",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/mutation/runs/mutant-468-2100ccbd3f534f95b7d2b1a3c952e9ec/control-after.stdout",
+      "bytes": 7786,
+      "sha256": "02996a41ea79ad1d84827a11208a5c85fd740a3c0d3e0c339629f7f9151a194e"
+    },
+    {
+      "member": "calibrations/ROR468-v2/control-before-compiler-proof.json",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/mutation/runs/mutant-468-2100ccbd3f534f95b7d2b1a3c952e9ec/control-before-compiler-proof.json",
+      "bytes": 28739,
+      "sha256": "e3458bd1e4405e52198cdce0110c61cb1a1cad3ae2676dd45ca87592571f4ad3"
+    },
+    {
+      "member": "calibrations/ROR468-v2/control-before.stderr",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/mutation/runs/mutant-468-2100ccbd3f534f95b7d2b1a3c952e9ec/control-before.stderr",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "member": "calibrations/ROR468-v2/control-before.stdout",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/mutation/runs/mutant-468-2100ccbd3f534f95b7d2b1a3c952e9ec/control-before.stdout",
+      "bytes": 7786,
+      "sha256": "b1c156b043886c911976738827484196787b06938451e8feb6e7c1d786aba2ca"
+    },
+    {
+      "member": "calibrations/ROR468-v2/mutant-Ledger.json",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/mutation/runs/mutant-468-2100ccbd3f534f95b7d2b1a3c952e9ec/mutant-Ledger.json",
+      "bytes": 1168119,
+      "sha256": "b461a70a2b6d354fac2b80c2a18afb6903e0e556becf51e673b2a9b4a7cf7f25"
+    },
+    {
+      "member": "calibrations/ROR468-v2/mutant-compile.stderr",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/mutation/runs/mutant-468-2100ccbd3f534f95b7d2b1a3c952e9ec/mutant-compile.stderr",
+      "bytes": 9912,
+      "sha256": "4a93049b1d44cf82b51e86fd5a516b15efb1ab8bb9e7547e72e8a0f441d4149d"
+    },
+    {
+      "member": "calibrations/ROR468-v2/mutant-compile.stdout",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/mutation/runs/mutant-468-2100ccbd3f534f95b7d2b1a3c952e9ec/mutant-compile.stdout",
+      "bytes": 389,
+      "sha256": "8f45ca3f5f09bf92dc1b8558c9a11873d38144423eccc64212ae5ef3ec451169"
+    },
+    {
+      "member": "calibrations/ROR468-v2/mutant-compiler-proof.json",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/mutation/runs/mutant-468-2100ccbd3f534f95b7d2b1a3c952e9ec/mutant-compiler-proof.json",
+      "bytes": 29043,
+      "sha256": "26d2a5dd61f597e2d475e0b8afa0628681c40ae465dbb32c4ba9cabf2864d824"
+    },
+    {
+      "member": "calibrations/ROR468-v2/mutant-compiler-snapshot/8f958681fb27665e.json.gz",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/mutation/runs/mutant-468-2100ccbd3f534f95b7d2b1a3c952e9ec/mutant-compiler-snapshot/8f958681fb27665e.json.gz",
+      "bytes": 2225611,
+      "sha256": "5f7170766ef12084833bfae1a251e6f25ee7722803aec1454a75720e832d77b8"
+    },
+    {
+      "member": "calibrations/ROR468-v2/mutant-posttest-compiler-proof.json",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/mutation/runs/mutant-468-2100ccbd3f534f95b7d2b1a3c952e9ec/mutant-posttest-compiler-proof.json",
+      "bytes": 28739,
+      "sha256": "04101ee3cd456c485e078f90d9a5a3c444623ecc7742a38e59b9ecafb847f845"
+    },
+    {
+      "member": "calibrations/ROR468-v2/mutant-test.stderr",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/mutation/runs/mutant-468-2100ccbd3f534f95b7d2b1a3c952e9ec/mutant-test.stderr",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "member": "calibrations/ROR468-v2/mutant-test.stdout",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/mutation/runs/mutant-468-2100ccbd3f534f95b7d2b1a3c952e9ec/mutant-test.stdout",
+      "bytes": 3764,
+      "sha256": "8b7195160e61b04567d3c1897177ccc3c0ffce9145439e1869338dd886439faf"
+    },
+    {
+      "member": "calibrations/ROR468-v2/result.json",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/mutation/runs/mutant-468-2100ccbd3f534f95b7d2b1a3c952e9ec/result.json",
+      "bytes": 1899764,
+      "sha256": "c39455d8fba0bb17866b2dcdb7160f153810dbb9f4b6b24dbf45280c8e0cf5d1"
+    },
+    {
+      "member": "dependencies/calibration-EVIDENCE_MANIFEST.json",
+      "origin": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/docs/experiments/carry-ledger-calibration-20261028/EVIDENCE_MANIFEST.json",
+      "bytes": 25630,
+      "sha256": "01ea4c93123a487b42602c413d7b3ad5246e4f61c6d7686dbced4d54f639453e"
+    },
+    {
+      "member": "dependencies/calibration-PARENT_REVIEW.json",
+      "origin": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/docs/experiments/carry-ledger-calibration-20261028/PARENT_REVIEW.json",
+      "bytes": 1114,
+      "sha256": "1510dbaa1fb63ac9228eaeb3152f0ed7baa83ba779bfa7ebcb76dd288127e8db"
+    },
+    {
+      "member": "dependencies/inventory-EVIDENCE_MANIFEST.json",
+      "origin": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/docs/experiments/carry-ledger-corrected-inventory-20261028/EVIDENCE_MANIFEST.json",
+      "bytes": 122213,
+      "sha256": "d5cc32e024326522bd8f41d641af55d58e43827c9ef85fe57e14da4e1c692977"
+    },
+    {
+      "member": "dependencies/inventory-PARENT_REVIEW.json",
+      "origin": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/docs/experiments/carry-ledger-corrected-inventory-20261028/PARENT_REVIEW.json",
+      "bytes": 1439,
+      "sha256": "099c7bc5a73faf56f3c7741521b236a18fc53f54727ed4fc932d48b26a7a145d"
+    },
+    {
+      "member": "dependencies/sources-EVIDENCE_MANIFEST.json",
+      "origin": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/docs/experiments/carry-ledger-boundary-validation-20261028/EVIDENCE_MANIFEST.json",
+      "bytes": 456836,
+      "sha256": "524857b5d839bbaf3aa555f29341d34c9223acdc437de5b278f73163aa5857d1"
+    },
+    {
+      "member": "dependencies/sources-PARENT_ARCHIVE_REVIEW.json",
+      "origin": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/docs/experiments/carry-ledger-boundary-validation-20261028/PARENT_ARCHIVE_REVIEW.json",
+      "bytes": 1422,
+      "sha256": "4268fe396513c6a08c1ae498a7380242cd941b98683ff2a4d5dc89d05d8eb9f9"
+    },
+    {
+      "member": "dependencies/strict-refusals-EVIDENCE_MANIFEST.json",
+      "origin": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/docs/experiments/carry-ledger-refusal-cleanup-20261028/EVIDENCE_MANIFEST.json",
+      "bytes": 78074,
+      "sha256": "d443ec08990408b4afb3a48b23f032ffcc432806ed0e63f19c84edcc4be25782"
+    },
+    {
+      "member": "dependencies/strict-refusals-PARENT_REVIEW.json",
+      "origin": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/docs/experiments/carry-ledger-refusal-cleanup-20261028/PARENT_REVIEW.json",
+      "bytes": 1806,
+      "sha256": "163b2a28af66f756ec05219d6555da30c21a26d61e2ae973ea2ab2c22fbe35a3"
+    },
+    {
+      "member": "negative-history/INITIAL_FIXTURE_SOURCE_RECOVERY.json",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/mutation/publication/witness-combined-packet-plan-9d300ed81f6f44729af2fbf5baa994d0/INITIAL_FIXTURE_SOURCE_RECOVERY.json",
+      "bytes": 766,
+      "sha256": "0f0be21e69afefd2a18beff9fcc2c65b9cf7a472f75b159422eb6f451c76eb52"
+    },
+    {
+      "member": "negative-history/test_compiler_evidence_controls_initial_fixture.py",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/mutation/publication/witness-combined-packet-plan-9d300ed81f6f44729af2fbf5baa994d0/test_compiler_evidence_controls_initial_fixture.py",
+      "bytes": 18991,
+      "sha256": "1f1791f8aa61da2b74c0325e3cae3dd1a5138c51f65826e4e1990d2f9fda2fe6"
+    },
+    {
+      "member": "parent-controls/capture-v2-6d30a14f26144bcaa829a80d43bee181/raw.log",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/mutation/parent-controls/capture-v2-6d30a14f26144bcaa829a80d43bee181/raw.log",
+      "bytes": 228,
+      "sha256": "af2d53ca9715747f2ab5bf56ae2f071f6919951fd9497973b3ed2e3fca6298b4"
+    },
+    {
+      "member": "parent-controls/capture-v2-6d30a14f26144bcaa829a80d43bee181/result.json",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/mutation/parent-controls/capture-v2-6d30a14f26144bcaa829a80d43bee181/result.json",
+      "bytes": 2439,
+      "sha256": "88f5b052cbc43926b62528e2ea75cb6e949d45aeba21468a66b4d5baab790a01"
+    },
+    {
+      "member": "parent-controls/compiler-proof-new-4bf4c1b4737f4554950d85e7adaccd7b/raw.log",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/mutation/parent-controls/compiler-proof-new-4bf4c1b4737f4554950d85e7adaccd7b/raw.log",
+      "bytes": 26307,
+      "sha256": "6c7261f7e96be82003711e01cfcb12b92ddca5700dbe1cb506d93410edb17731"
+    },
+    {
+      "member": "parent-controls/compiler-proof-new-4bf4c1b4737f4554950d85e7adaccd7b/result.json",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/mutation/parent-controls/compiler-proof-new-4bf4c1b4737f4554950d85e7adaccd7b/result.json",
+      "bytes": 1438,
+      "sha256": "46d6426d9d47355de4be25ccd37bfdb9f9d3b393095c3b72bebf79246c575208"
+    },
+    {
+      "member": "parent-controls/compiler-proof-old-83f32ad05bb94d7e89521c4e882586c6/raw.log",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/mutation/parent-controls/compiler-proof-old-83f32ad05bb94d7e89521c4e882586c6/raw.log",
+      "bytes": 62913,
+      "sha256": "d6cd2c4f77deea635c5125f70ad61d6923a518ba2bfa738446c07bade57f3006"
+    },
+    {
+      "member": "parent-controls/compiler-proof-old-83f32ad05bb94d7e89521c4e882586c6/result.json",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/mutation/parent-controls/compiler-proof-old-83f32ad05bb94d7e89521c4e882586c6/result.json",
+      "bytes": 42569,
+      "sha256": "4297c3cce85dc09695c20b837cbd14078713ce15e20c6e18b28be5274b2d547c"
+    },
+    {
+      "member": "parent-controls/compiler-proof-old-953b2f3b9036455b879505bae7229850/raw.log",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/mutation/parent-controls/compiler-proof-old-953b2f3b9036455b879505bae7229850/raw.log",
+      "bytes": 63959,
+      "sha256": "122fa9a3b6480dfdca70200438fc6cbeb74a64efa017133be3fbc7f594796019"
+    },
+    {
+      "member": "parent-controls/compiler-proof-old-953b2f3b9036455b879505bae7229850/result.json",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/mutation/parent-controls/compiler-proof-old-953b2f3b9036455b879505bae7229850/result.json",
+      "bytes": 43586,
+      "sha256": "7a9d455e2fce831975ba9000ca142af6cb4f890413fb0e54abab0a2c5d088396"
+    },
+    {
+      "member": "parent-controls/compiler-proof-real-f3bea52e66fc4f7d945ba441bc82cdce/result.json",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/mutation/parent-controls/compiler-proof-real-f3bea52e66fc4f7d945ba441bc82cdce/result.json",
+      "bytes": 8157,
+      "sha256": "7d0a87d791860946b9b43466799a39af873a5bbb254223adffbba9d8e30d1d5e"
+    },
+    {
+      "member": "parent-controls/witness-oracle-71e6b942d76b4ae28ec0c5edd5abbfa9/REAL_LOG_PARSER_CHECK.json",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/mutation/parent-controls/witness-oracle-71e6b942d76b4ae28ec0c5edd5abbfa9/REAL_LOG_PARSER_CHECK.json",
+      "bytes": 512,
+      "sha256": "db15116f799ab7afcdde98a752f6a3b4d255a8d761b8206f813867061c1999aa"
+    },
+    {
+      "member": "parent-controls/witness-oracle-71e6b942d76b4ae28ec0c5edd5abbfa9/raw.log",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/mutation/parent-controls/witness-oracle-71e6b942d76b4ae28ec0c5edd5abbfa9/raw.log",
+      "bytes": 217,
+      "sha256": "006861c900148e8f78561325c4c5f7c312737e86a3541810af9671f9626e5b27"
+    },
+    {
+      "member": "parent-controls/witness-oracle-71e6b942d76b4ae28ec0c5edd5abbfa9/result.json",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/mutation/parent-controls/witness-oracle-71e6b942d76b4ae28ec0c5edd5abbfa9/result.json",
+      "bytes": 1634,
+      "sha256": "32308b744b11d4402d65fc8bc62049804560e8639a4649e614818d7eaefb2d5e"
+    },
+    {
+      "member": "parent-review/FOUR_MALFORMED_PROOF_REVIEW.json",
+      "origin": "/private/tmp/carry-parent-validation-review-0b2254bafb074d089a1bad637613e804.json",
+      "bytes": 1048,
+      "sha256": "17d048ccf61922687c7ff6aac020bcef575d7c27044173cb12d8b3a3570bd1e7"
+    },
+    {
+      "member": "preserved-stopped-LOR1063/PRESERVATION.json",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/mutation/preserved-stopped-run/lor1063-bbb51de2dc7142e6b2c0c2c7a5437630/PRESERVATION.json",
+      "bytes": 1019,
+      "sha256": "a26c1f9a930b4e2abfb9ebd75ad31715c7b958cb2b6ef1f0ffcd636301de4d4c"
+    },
+    {
+      "member": "proof-hardening-beforeimages/before-core-proof-hardening-d91f10b064064900a64c5c59284652f8/BEFOREIMAGE.json",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/mutation/before-core-proof-hardening-d91f10b064064900a64c5c59284652f8/BEFOREIMAGE.json",
+      "bytes": 282,
+      "sha256": "bedc51fdc2e577d05912635aa688bed48219654d96d408a959672f3d3de4468a"
+    },
+    {
+      "member": "proof-hardening-beforeimages/before-core-proof-hardening-d91f10b064064900a64c5c59284652f8/mutation_core.py",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/mutation/before-core-proof-hardening-d91f10b064064900a64c5c59284652f8/mutation_core.py",
+      "bytes": 11508,
+      "sha256": "5c42672a4f7e5062d8cabba10383f314b7431fe6fa790f947d993e61098cf29c"
+    },
+    {
+      "member": "proof-hardening-beforeimages/before-core-proof-hardening-d91f10b064064900a64c5c59284652f8/run_one_mutant.py",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/mutation/before-core-proof-hardening-d91f10b064064900a64c5c59284652f8/run_one_mutant.py",
+      "bytes": 44406,
+      "sha256": "a2eca273787c312c76a97c0deeee953cba381b39750b94138943b36de9e0b236"
+    },
+    {
+      "member": "proof-hardening-beforeimages/before-final-proof-shape-closure-7f7c94edd2764759ab8a2ffc9750e440/CORE_PROOF_HARDENING.diff",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/mutation/before-final-proof-shape-closure-7f7c94edd2764759ab8a2ffc9750e440/CORE_PROOF_HARDENING.diff",
+      "bytes": 12042,
+      "sha256": "4758337d3cb300709b1ba1ad5f72e14ce87d2cfaf062c1340c8ef8be07105c38"
+    },
+    {
+      "member": "proof-hardening-beforeimages/before-final-proof-shape-closure-7f7c94edd2764759ab8a2ffc9750e440/CORE_PROOF_HARDENING_PREPARATION.json",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/mutation/before-final-proof-shape-closure-7f7c94edd2764759ab8a2ffc9750e440/CORE_PROOF_HARDENING_PREPARATION.json",
+      "bytes": 2754,
+      "sha256": "34b5020612f15fec28408742cb48d96cf448a8916ef857fcd2b843d122656ad3"
+    },
+    {
+      "member": "proof-hardening-beforeimages/before-final-proof-shape-closure-7f7c94edd2764759ab8a2ffc9750e440/mutation_core.py",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/mutation/before-final-proof-shape-closure-7f7c94edd2764759ab8a2ffc9750e440/mutation_core.py",
+      "bytes": 13263,
+      "sha256": "b9a0d177eab450c5f35017646602c595aef09b5302b8edea0748060b9066e14d"
+    },
+    {
+      "member": "proof-hardening-beforeimages/before-final-proof-shape-closure-7f7c94edd2764759ab8a2ffc9750e440/run_one_mutant.py",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/mutation/before-final-proof-shape-closure-7f7c94edd2764759ab8a2ffc9750e440/run_one_mutant.py",
+      "bytes": 45790,
+      "sha256": "2c07783fc4205d6b813649956538e376cd58071b79596a9702071d62430c739b"
+    },
+    {
+      "member": "proof-hardening-final/COMPILER_EVIDENCE_CONTROLS_PREPARATION.md",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/mutation/publication/proof-hardening-final-freeze-77657315625443b1a80a08b1d345a05c/COMPILER_EVIDENCE_CONTROLS_PREPARATION.md",
+      "bytes": 5740,
+      "sha256": "dd3d9344c0fed4a965e1a32caca166a61ee2724ed4d19d8d1527bee47caf2d3c"
+    },
+    {
+      "member": "proof-hardening-final/CORE_PROOF_HARDENING.diff",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/mutation/publication/proof-hardening-final-freeze-77657315625443b1a80a08b1d345a05c/CORE_PROOF_HARDENING.diff",
+      "bytes": 12857,
+      "sha256": "6e6de3b6e239793a0038647be2ae07b15b8f1b90f571ac78f45bac904cea148b"
+    },
+    {
+      "member": "proof-hardening-final/CORE_PROOF_HARDENING_PREPARATION.json",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/mutation/publication/proof-hardening-final-freeze-77657315625443b1a80a08b1d345a05c/CORE_PROOF_HARDENING_PREPARATION.json",
+      "bytes": 3560,
+      "sha256": "fc9132c00d539fb7689bb93e0ea63f32d2ff57a4d526ba22b7b917e913410fe6"
+    },
+    {
+      "member": "proof-hardening-final/SNAPSHOT_MANIFEST.json",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/mutation/publication/proof-hardening-final-freeze-77657315625443b1a80a08b1d345a05c/SNAPSHOT_MANIFEST.json",
+      "bytes": 2896,
+      "sha256": "6cf22000fef736601d91f9029da2e8baa274d9d02fd82b52d68b533e2ff6958a"
+    },
+    {
+      "member": "proof-hardening-final/mutation_core.py",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/mutation/publication/proof-hardening-final-freeze-77657315625443b1a80a08b1d345a05c/mutation_core.py",
+      "bytes": 13681,
+      "sha256": "aa1ee58a323e08c2e41b7946f79d973a0525188d932cae491268b5ecf20ead65"
+    },
+    {
+      "member": "proof-hardening-final/run_one_mutant.py",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/mutation/publication/proof-hardening-final-freeze-77657315625443b1a80a08b1d345a05c/run_one_mutant.py",
+      "bytes": 45933,
+      "sha256": "d5e7de734c82c8fd5f016e679aff94b28f8b432b0336253454884dcf1d985a6c"
+    },
+    {
+      "member": "proof-hardening-final/test_compiler_evidence_controls.py",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/mutation/publication/proof-hardening-final-freeze-77657315625443b1a80a08b1d345a05c/test_compiler_evidence_controls.py",
+      "bytes": 19009,
+      "sha256": "73d29a09cdd806a13a4a69d67464ebf6ed64623639c8fc264a7bfd059fcb3414"
+    },
+    {
+      "member": "publication/prepare_packet.py",
+      "origin": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/docs/experiments/carry-ledger-proof-validation-20261028/prepare_packet.py",
+      "bytes": 3822,
+      "sha256": "5522bfb20a50f5ccf75d446e3709ef510f67b313b6fe601d92d9da422fa61aa5"
+    },
+    {
+      "member": "publication/replay_proof_controls.py",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/mutation/publication/witness-combined-packet-plan-9d300ed81f6f44729af2fbf5baa994d0/replay_proof_controls.py",
+      "bytes": 2061,
+      "sha256": "6f4c0d7b3abe14545e3270d43d420477ed232473c681103f2c7902b804dfa5fb"
+    },
+    {
+      "member": "stopped-calibrations/LOR1063-v2-resource/config-native.stderr",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/mutation/runs/mutant-1063-b311dabce9024e6eadcbb01d4ed5e0b7/config-native.stderr",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "member": "stopped-calibrations/LOR1063-v2-resource/config-native.stdout",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/mutation/runs/mutant-1063-b311dabce9024e6eadcbb01d4ed5e0b7/config-native.stdout",
+      "bytes": 6014,
+      "sha256": "b1d644f261018b2024441947632e9ffec73a318ef2fb8efa8d7ec4fcc9210862"
+    },
+    {
+      "member": "stopped-calibrations/LOR1063-v2-resource/control-before-compiler-proof.json",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/mutation/runs/mutant-1063-b311dabce9024e6eadcbb01d4ed5e0b7/control-before-compiler-proof.json",
+      "bytes": 28739,
+      "sha256": "e3458bd1e4405e52198cdce0110c61cb1a1cad3ae2676dd45ca87592571f4ad3"
+    },
+    {
+      "member": "stopped-calibrations/LOR1063-v2-resource/control-before.stderr",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/mutation/runs/mutant-1063-b311dabce9024e6eadcbb01d4ed5e0b7/control-before.stderr",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "member": "stopped-calibrations/LOR1063-v2-resource/control-before.stdout",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/mutation/runs/mutant-1063-b311dabce9024e6eadcbb01d4ed5e0b7/control-before.stdout",
+      "bytes": 7786,
+      "sha256": "68b65983fc65ead938bb30e9e6f4c38a1d31765fc7c6809046ce5c9dd0e00ca2"
+    },
+    {
+      "member": "stopped-calibrations/LOR1063-v2-resource/mutant-Ledger.json",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/mutation/runs/mutant-1063-b311dabce9024e6eadcbb01d4ed5e0b7/mutant-Ledger.json",
+      "bytes": 1168119,
+      "sha256": "afc4c99e72b59ffb440f3349f44168e27c0db55255385f277117d02ff0882603"
+    },
+    {
+      "member": "stopped-calibrations/LOR1063-v2-resource/mutant-compile.stderr",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/mutation/runs/mutant-1063-b311dabce9024e6eadcbb01d4ed5e0b7/mutant-compile.stderr",
+      "bytes": 9912,
+      "sha256": "b200a32f1342317d149252001f396594a00cf17a91a31d6d1294c48c592cdca6"
+    },
+    {
+      "member": "stopped-calibrations/LOR1063-v2-resource/mutant-compile.stdout",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/mutation/runs/mutant-1063-b311dabce9024e6eadcbb01d4ed5e0b7/mutant-compile.stdout",
+      "bytes": 389,
+      "sha256": "b49927243faaddbd876121bff0fc478f702f0109ee463978561bcc55994e90bf"
+    },
+    {
+      "member": "stopped-calibrations/LOR1063-v2-resource/mutant-compiler-proof.json",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/mutation/runs/mutant-1063-b311dabce9024e6eadcbb01d4ed5e0b7/mutant-compiler-proof.json",
+      "bytes": 29044,
+      "sha256": "95be63fe98c46a2be8cb7b19d198eddc405bb01cce5f43432ac593696682ca38"
+    },
+    {
+      "member": "stopped-calibrations/LOR1063-v2-resource/mutant-posttest-compiler-proof.json",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/mutation/runs/mutant-1063-b311dabce9024e6eadcbb01d4ed5e0b7/mutant-posttest-compiler-proof.json",
+      "bytes": 28739,
+      "sha256": "d7613b8849252e364367198fa27cdc4deb462fc85e709565d76ed9cf3cfd359f"
+    },
+    {
+      "member": "stopped-calibrations/LOR1063-v2-resource/mutant-test.stderr",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/mutation/runs/mutant-1063-b311dabce9024e6eadcbb01d4ed5e0b7/mutant-test.stderr",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "member": "stopped-calibrations/LOR1063-v2-resource/mutant-test.stdout",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/mutation/runs/mutant-1063-b311dabce9024e6eadcbb01d4ed5e0b7/mutant-test.stdout",
+      "bytes": 7973,
+      "sha256": "f39d7e08991ba4731b0f83adb0613fb9eec4550f2c7c984c8713945f529904e9"
+    },
+    {
+      "member": "stopped-calibrations/LOR1063-v2-resource/result.json",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/mutation/runs/mutant-1063-b311dabce9024e6eadcbb01d4ed5e0b7/result.json",
+      "bytes": 1659897,
+      "sha256": "8493a652cbe17b3cc1f6984ddf3374eebfe4b17d4784efee246b820795eecfdf"
+    },
+    {
+      "member": "v2-frozen/ASTRA_REVIEW_NATIVE66_ORACLE.md",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/mutation/publication/witness-oracle-source-freeze-8719845fab9d4b6caeb0dbd10206c0b5/ASTRA_REVIEW_NATIVE66_ORACLE.md",
+      "bytes": 4467,
+      "sha256": "86cdaf3cc8732dd1f9de1783e1a758535695af25160f0eb456d86618b7bd9777"
+    },
+    {
+      "member": "v2-frozen/AUTHENTICATED_OUT_PRUNING.diff",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/mutation/publication/witness-oracle-source-freeze-8719845fab9d4b6caeb0dbd10206c0b5/AUTHENTICATED_OUT_PRUNING.diff",
+      "bytes": 11194,
+      "sha256": "cc39a454831376f58c6315947f647cc707d61358c9cab1b8cdeb1f25ef124803"
+    },
+    {
+      "member": "v2-frozen/AUTHENTICATED_OUT_PRUNING_FILES_SHA256.json",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/mutation/publication/witness-oracle-source-freeze-8719845fab9d4b6caeb0dbd10206c0b5/AUTHENTICATED_OUT_PRUNING_FILES_SHA256.json",
+      "bytes": 2189,
+      "sha256": "9d9975a11c3b51a95b31e683f5c63055ff86214b2b1b9605f7e57d537aa6823f"
+    },
+    {
+      "member": "v2-frozen/AUTHENTICATED_OUT_PRUNING_PREPARATION.json",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/mutation/publication/witness-oracle-source-freeze-8719845fab9d4b6caeb0dbd10206c0b5/AUTHENTICATED_OUT_PRUNING_PREPARATION.json",
+      "bytes": 4912,
+      "sha256": "7d3fd52ef83e571e2c7739256ea6b00a5f718903fa47a07cdd2d74e5412443e8"
+    },
+    {
+      "member": "v2-frozen/AUTHENTICATED_OUT_PRUNING_README.md",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/mutation/publication/witness-oracle-source-freeze-8719845fab9d4b6caeb0dbd10206c0b5/AUTHENTICATED_OUT_PRUNING_README.md",
+      "bytes": 5576,
+      "sha256": "a7e00ac6d483b9f9128d8f6fa0909591c494ab5f2b6ad1a16b01acaaaaf14ea6"
+    },
+    {
+      "member": "v2-frozen/EXPLICIT_COMPILE_TARGETS.diff",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/mutation/publication/witness-oracle-source-freeze-8719845fab9d4b6caeb0dbd10206c0b5/EXPLICIT_COMPILE_TARGETS.diff",
+      "bytes": 4273,
+      "sha256": "f07055fabbc09ef8237cace9811ccbd3b8be447430a2a6050893ae8f56e4353a"
+    },
+    {
+      "member": "v2-frozen/EXPLICIT_COMPILE_TARGETS_FILES_SHA256.json",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/mutation/publication/witness-oracle-source-freeze-8719845fab9d4b6caeb0dbd10206c0b5/EXPLICIT_COMPILE_TARGETS_FILES_SHA256.json",
+      "bytes": 1424,
+      "sha256": "1b9ac4f5f2c934b0a70a5ffddd8598e9b15cb98b986028d0b4ecd301283bf88c"
+    },
+    {
+      "member": "v2-frozen/EXPLICIT_COMPILE_TARGETS_PREPARATION.json",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/mutation/publication/witness-oracle-source-freeze-8719845fab9d4b6caeb0dbd10206c0b5/EXPLICIT_COMPILE_TARGETS_PREPARATION.json",
+      "bytes": 2845,
+      "sha256": "c2f739d799051df9dbe2ee6e8134f60f719bc973560e93c0d8981b56439421d7"
+    },
+    {
+      "member": "v2-frozen/EXPLICIT_COMPILE_TARGETS_README.md",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/mutation/publication/witness-oracle-source-freeze-8719845fab9d4b6caeb0dbd10206c0b5/EXPLICIT_COMPILE_TARGETS_README.md",
+      "bytes": 3056,
+      "sha256": "b72af20601d3f13ede37e92842723ca927bf331c6659b7b008eddaf0892f11ce"
+    },
+    {
+      "member": "v2-frozen/FUZZ_CAUSALITY_CAPTURE.diff",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/mutation/publication/witness-oracle-source-freeze-8719845fab9d4b6caeb0dbd10206c0b5/FUZZ_CAUSALITY_CAPTURE.diff",
+      "bytes": 30714,
+      "sha256": "89ace5df7cc54066cc26f65068df0004bfea548b4fa69beb25f27d509c970923"
+    },
+    {
+      "member": "v2-frozen/FUZZ_CAUSALITY_CAPTURE_README.md",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/mutation/publication/witness-oracle-source-freeze-8719845fab9d4b6caeb0dbd10206c0b5/FUZZ_CAUSALITY_CAPTURE_README.md",
+      "bytes": 2910,
+      "sha256": "c599b3e2f817e8ec1748eb92ee7dd6bcc199cb9f2f785d7acb286783db0ded75"
+    },
+    {
+      "member": "v2-frozen/GZIP_RETENTION_FILES_SHA256.json",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/mutation/publication/witness-oracle-source-freeze-8719845fab9d4b6caeb0dbd10206c0b5/GZIP_RETENTION_FILES_SHA256.json",
+      "bytes": 1832,
+      "sha256": "1549bbab0aeae46f7af5d6b3ff2c3a36f3078b3cdba8bab1255a6447d4049884"
+    },
+    {
+      "member": "v2-frozen/GZIP_RETENTION_PREPARATION.json",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/mutation/publication/witness-oracle-source-freeze-8719845fab9d4b6caeb0dbd10206c0b5/GZIP_RETENTION_PREPARATION.json",
+      "bytes": 1776,
+      "sha256": "35dd28ed1a66c1eced230b4d374391120e3f7e5b92b0e42e6267997726f1d97c"
+    },
+    {
+      "member": "v2-frozen/GZIP_RETENTION_README.md",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/mutation/publication/witness-oracle-source-freeze-8719845fab9d4b6caeb0dbd10206c0b5/GZIP_RETENTION_README.md",
+      "bytes": 3410,
+      "sha256": "ef33658b29a4a936ba887aa23eb7c7fa606c15a6ed077973e4e1959c2f7708dc"
+    },
+    {
+      "member": "v2-frozen/GZIP_RETENTION_SUCCESSOR.diff",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/mutation/publication/witness-oracle-source-freeze-8719845fab9d4b6caeb0dbd10206c0b5/GZIP_RETENTION_SUCCESSOR.diff",
+      "bytes": 6833,
+      "sha256": "584afebcc91f5544c5ca4bda08e201790d855045b67de57e5fca1f9280d5df62"
+    },
+    {
+      "member": "v2-frozen/NATIVE62_FILES_SHA256.json",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/mutation/publication/witness-oracle-source-freeze-8719845fab9d4b6caeb0dbd10206c0b5/NATIVE62_FILES_SHA256.json",
+      "bytes": 1425,
+      "sha256": "1f2887232d8fd5d5ecac0de867d53b8ad59632f0fb024810286b7a64e4ecfccb"
+    },
+    {
+      "member": "v2-frozen/NATIVE62_PREPARATION.json",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/mutation/publication/witness-oracle-source-freeze-8719845fab9d4b6caeb0dbd10206c0b5/NATIVE62_PREPARATION.json",
+      "bytes": 1440,
+      "sha256": "b313229c2484754694b0714d4cf91830eb577803e146a781a42a783db64d0166"
+    },
+    {
+      "member": "v2-frozen/NATIVE62_README.md",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/mutation/publication/witness-oracle-source-freeze-8719845fab9d4b6caeb0dbd10206c0b5/NATIVE62_README.md",
+      "bytes": 2360,
+      "sha256": "c2b4b8e75a817c52029eda298b12ac9f007075e7dc73b909e207f9572be8fa13"
+    },
+    {
+      "member": "v2-frozen/NATIVE62_UPGRADE.diff",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/mutation/publication/witness-oracle-source-freeze-8719845fab9d4b6caeb0dbd10206c0b5/NATIVE62_UPGRADE.diff",
+      "bytes": 14716,
+      "sha256": "f95a5ffb120988953bf21e561d7a305bd2a44afc3a8a882320b0237f305a5784"
+    },
+    {
+      "member": "v2-frozen/NATIVE66_COMPILE_TARGET_MANIFEST.json",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/mutation/publication/witness-oracle-source-freeze-8719845fab9d4b6caeb0dbd10206c0b5/NATIVE66_COMPILE_TARGET_MANIFEST.json",
+      "bytes": 6090,
+      "sha256": "b4193363d177d15cd370fc0c5b116aafe5b1d8222870d669690e40b53b38b8f0"
+    },
+    {
+      "member": "v2-frozen/NATIVE66_FILES_SHA256.json",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/mutation/publication/witness-oracle-source-freeze-8719845fab9d4b6caeb0dbd10206c0b5/NATIVE66_FILES_SHA256.json",
+      "bytes": 1133,
+      "sha256": "e00c562ccd795f7eb3972bf50c028ccb34c10608da8491cfedd4a52dccc04007"
+    },
+    {
+      "member": "v2-frozen/NATIVE66_PREPARATION.json",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/mutation/publication/witness-oracle-source-freeze-8719845fab9d4b6caeb0dbd10206c0b5/NATIVE66_PREPARATION.json",
+      "bytes": 2235,
+      "sha256": "9c76155c9525089433f17cd98abb1a048c762a99a6204964c954039cce69de61"
+    },
+    {
+      "member": "v2-frozen/NATIVE66_README.md",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/mutation/publication/witness-oracle-source-freeze-8719845fab9d4b6caeb0dbd10206c0b5/NATIVE66_README.md",
+      "bytes": 2867,
+      "sha256": "476ce1bfc9f57b816bfab6895264d504fa61f17d3bbf14091e4e1350b749f0c2"
+    },
+    {
+      "member": "v2-frozen/NATIVE66_UPGRADE.diff",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/mutation/publication/witness-oracle-source-freeze-8719845fab9d4b6caeb0dbd10206c0b5/NATIVE66_UPGRADE.diff",
+      "bytes": 13771,
+      "sha256": "5da6163c5418d58717f15b8fbe2d27634402f3d73b310499c43f7b50d68dac42"
+    },
+    {
+      "member": "v2-frozen/PREPARATION.json",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/mutation/publication/witness-oracle-source-freeze-8719845fab9d4b6caeb0dbd10206c0b5/PREPARATION.json",
+      "bytes": 7182,
+      "sha256": "de4f54ace54da1b2caad35dbcfb9a4c7f0d2ad015df2f47e5d01d6f769bb6c94"
+    },
+    {
+      "member": "v2-frozen/SAFE_POSTCONTROL_FILES_SHA256.json",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/mutation/publication/witness-oracle-source-freeze-8719845fab9d4b6caeb0dbd10206c0b5/SAFE_POSTCONTROL_FILES_SHA256.json",
+      "bytes": 1501,
+      "sha256": "55191829955bb7ee11a5caac6f15b0387283a2dd7197c0041dfd386c9dfe5cea"
+    },
+    {
+      "member": "v2-frozen/SAFE_POSTCONTROL_PREPARATION.json",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/mutation/publication/witness-oracle-source-freeze-8719845fab9d4b6caeb0dbd10206c0b5/SAFE_POSTCONTROL_PREPARATION.json",
+      "bytes": 1547,
+      "sha256": "9ecd0aa56b1a41850b6ce4fb5986bdd1735d70864f7a3a778906af0fbbef9ae7"
+    },
+    {
+      "member": "v2-frozen/SAFE_POSTCONTROL_README.md",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/mutation/publication/witness-oracle-source-freeze-8719845fab9d4b6caeb0dbd10206c0b5/SAFE_POSTCONTROL_README.md",
+      "bytes": 4210,
+      "sha256": "53456179a313408ec7f107d919c40383292f0939dc2810359ccb77c00d22dd8e"
+    },
+    {
+      "member": "v2-frozen/SAFE_POSTCONTROL_SUCCESSOR.diff",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/mutation/publication/witness-oracle-source-freeze-8719845fab9d4b6caeb0dbd10206c0b5/SAFE_POSTCONTROL_SUCCESSOR.diff",
+      "bytes": 6674,
+      "sha256": "6357b1ad942e4530105fd3ba19f80b1693e6149d195c0f4749fedadcceb3d253"
+    },
+    {
+      "member": "v2-frozen/SNAPSHOT_MANIFEST.json",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/mutation/publication/witness-oracle-source-freeze-8719845fab9d4b6caeb0dbd10206c0b5/SNAPSHOT_MANIFEST.json",
+      "bytes": 49601,
+      "sha256": "af1d903b46718902c5f3d66ef41e64ca29adb4ade93ac5be7442decf54b4d9c7"
+    },
+    {
+      "member": "v2-frozen/WITNESS_GAS_TAXONOMY.diff",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/mutation/publication/witness-oracle-source-freeze-8719845fab9d4b6caeb0dbd10206c0b5/WITNESS_GAS_TAXONOMY.diff",
+      "bytes": 3012,
+      "sha256": "789b83b68ccc291c2fb9ee315e4f8438aa294f1bf42987e9c1f9a62025f6379e"
+    },
+    {
+      "member": "v2-frozen/WITNESS_ORACLE.diff",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/mutation/publication/witness-oracle-source-freeze-8719845fab9d4b6caeb0dbd10206c0b5/WITNESS_ORACLE.diff",
+      "bytes": 36416,
+      "sha256": "3e657662122055110803603177b627acdffb8ba4a09fae48fec214625bbb0329"
+    },
+    {
+      "member": "v2-frozen/WITNESS_ORACLE_PREPARATION.json",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/mutation/publication/witness-oracle-source-freeze-8719845fab9d4b6caeb0dbd10206c0b5/WITNESS_ORACLE_PREPARATION.json",
+      "bytes": 5530,
+      "sha256": "e1bb8eda98d00b83cf073febbdb57ee9be0ca820a037656392fb21b6832a0482"
+    },
+    {
+      "member": "v2-frozen/WITNESS_ORACLE_README.md",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/mutation/publication/witness-oracle-source-freeze-8719845fab9d4b6caeb0dbd10206c0b5/WITNESS_ORACLE_README.md",
+      "bytes": 382,
+      "sha256": "526f96c7920f90f338755a512aab47ee96ab2cd0ff477f1d34a902153cab6c9f"
+    },
+    {
+      "member": "v2-frozen/author-authenticated-pruning-controls.stderr",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/mutation/publication/witness-oracle-source-freeze-8719845fab9d4b6caeb0dbd10206c0b5/author-authenticated-pruning-controls.stderr",
+      "bytes": 2411,
+      "sha256": "0df3b1f1f1348a5847079fb8ed86bc4e58fb215c42593b71598c94246a7af387"
+    },
+    {
+      "member": "v2-frozen/author-authenticated-pruning-controls.stdout",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/mutation/publication/witness-oracle-source-freeze-8719845fab9d4b6caeb0dbd10206c0b5/author-authenticated-pruning-controls.stdout",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "member": "v2-frozen/author-compile-graph-mutation-controls.stderr",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/mutation/publication/witness-oracle-source-freeze-8719845fab9d4b6caeb0dbd10206c0b5/author-compile-graph-mutation-controls.stderr",
+      "bytes": 4474,
+      "sha256": "7f10b2fb97173ceadb18cea005d948b6d3e263d1e311779531f2dac70c8b662c"
+    },
+    {
+      "member": "v2-frozen/author-compile-graph-mutation-controls.stdout",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/mutation/publication/witness-oracle-source-freeze-8719845fab9d4b6caeb0dbd10206c0b5/author-compile-graph-mutation-controls.stdout",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "member": "v2-frozen/author-compile-graph-native66-controls.stderr",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/mutation/publication/witness-oracle-source-freeze-8719845fab9d4b6caeb0dbd10206c0b5/author-compile-graph-native66-controls.stderr",
+      "bytes": 1911,
+      "sha256": "c2bc883a776d43b7940d40133035abb3e62517a00d44ac5b5c86d3743f0683f4"
+    },
+    {
+      "member": "v2-frozen/author-compile-graph-native66-controls.stdout",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/mutation/publication/witness-oracle-source-freeze-8719845fab9d4b6caeb0dbd10206c0b5/author-compile-graph-native66-controls.stdout",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "member": "v2-frozen/author-compile-target-controls.stderr",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/mutation/publication/witness-oracle-source-freeze-8719845fab9d4b6caeb0dbd10206c0b5/author-compile-target-controls.stderr",
+      "bytes": 1199,
+      "sha256": "74be9e57114bbe398e47527c075261a7e39b1fe95a5d746668c9fe0ae8e2d0c9"
+    },
+    {
+      "member": "v2-frozen/author-compile-target-controls.stdout",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/mutation/publication/witness-oracle-source-freeze-8719845fab9d4b6caeb0dbd10206c0b5/author-compile-target-controls.stdout",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "member": "v2-frozen/author-fuzz-causality-controls.stderr",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/mutation/publication/witness-oracle-source-freeze-8719845fab9d4b6caeb0dbd10206c0b5/author-fuzz-causality-controls.stderr",
+      "bytes": 228,
+      "sha256": "0c4aa7a09be7edab72c25873ed579aec027d2b89d27d9d6c8136bd9d8fb5b5e6"
+    },
+    {
+      "member": "v2-frozen/author-fuzz-causality-controls.stdout",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/mutation/publication/witness-oracle-source-freeze-8719845fab9d4b6caeb0dbd10206c0b5/author-fuzz-causality-controls.stdout",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "member": "v2-frozen/author-gzip-compile-target-controls.stderr",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/mutation/publication/witness-oracle-source-freeze-8719845fab9d4b6caeb0dbd10206c0b5/author-gzip-compile-target-controls.stderr",
+      "bytes": 1199,
+      "sha256": "a8cef0d2ffb5676392e74440d533b84d6e81641f3e46de1b433899b6b25a33f2"
+    },
+    {
+      "member": "v2-frozen/author-gzip-compile-target-controls.stdout",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/mutation/publication/witness-oracle-source-freeze-8719845fab9d4b6caeb0dbd10206c0b5/author-gzip-compile-target-controls.stdout",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "member": "v2-frozen/author-gzip-mutation-controls.stderr",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/mutation/publication/witness-oracle-source-freeze-8719845fab9d4b6caeb0dbd10206c0b5/author-gzip-mutation-controls.stderr",
+      "bytes": 4474,
+      "sha256": "470fe847baba429ce66b26e7ff0a0ebe727a6c70b0239c130dd64ab348690e94"
+    },
+    {
+      "member": "v2-frozen/author-gzip-mutation-controls.stdout",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/mutation/publication/witness-oracle-source-freeze-8719845fab9d4b6caeb0dbd10206c0b5/author-gzip-mutation-controls.stdout",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "member": "v2-frozen/author-gzip-native66-controls.stderr",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/mutation/publication/witness-oracle-source-freeze-8719845fab9d4b6caeb0dbd10206c0b5/author-gzip-native66-controls.stderr",
+      "bytes": 1911,
+      "sha256": "4837c0065180b3b97228e28a2abcfa702b00c65688719dbe4212b1eb71a6c486"
+    },
+    {
+      "member": "v2-frozen/author-gzip-native66-controls.stdout",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/mutation/publication/witness-oracle-source-freeze-8719845fab9d4b6caeb0dbd10206c0b5/author-gzip-native66-controls.stdout",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "member": "v2-frozen/author-gzip-retention-controls.stderr",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/mutation/publication/witness-oracle-source-freeze-8719845fab9d4b6caeb0dbd10206c0b5/author-gzip-retention-controls.stderr",
+      "bytes": 1264,
+      "sha256": "7f901394abe10f8ada8ad35ace187675a778a79de21048e53faa33a89384cf20"
+    },
+    {
+      "member": "v2-frozen/author-gzip-retention-controls.stdout",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/mutation/publication/witness-oracle-source-freeze-8719845fab9d4b6caeb0dbd10206c0b5/author-gzip-retention-controls.stdout",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "member": "v2-frozen/author-gzip-safe-postcontrol-controls.stderr",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/mutation/publication/witness-oracle-source-freeze-8719845fab9d4b6caeb0dbd10206c0b5/author-gzip-safe-postcontrol-controls.stderr",
+      "bytes": 1845,
+      "sha256": "7a55a0b32dad46390358d5d6f6a46ec402620ccbccdbdee2369ec13ab8889508"
+    },
+    {
+      "member": "v2-frozen/author-gzip-safe-postcontrol-controls.stdout",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/mutation/publication/witness-oracle-source-freeze-8719845fab9d4b6caeb0dbd10206c0b5/author-gzip-safe-postcontrol-controls.stdout",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "member": "v2-frozen/author-native62-existing-controls.stderr",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/mutation/publication/witness-oracle-source-freeze-8719845fab9d4b6caeb0dbd10206c0b5/author-native62-existing-controls.stderr",
+      "bytes": 4474,
+      "sha256": "1a2fb00c2e79210b14203189f6bc6c9e8c1519d551f8bc046e8f53517163b4e3"
+    },
+    {
+      "member": "v2-frozen/author-native62-existing-controls.stdout",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/mutation/publication/witness-oracle-source-freeze-8719845fab9d4b6caeb0dbd10206c0b5/author-native62-existing-controls.stdout",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "member": "v2-frozen/author-native62-expanded-controls.stderr",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/mutation/publication/witness-oracle-source-freeze-8719845fab9d4b6caeb0dbd10206c0b5/author-native62-expanded-controls.stderr",
+      "bytes": 1603,
+      "sha256": "16b2672a9ffb3eed8791cd0b315ebb1bdd4b8e2bb0ef53bab1bbbc015ed1a129"
+    },
+    {
+      "member": "v2-frozen/author-native62-expanded-controls.stdout",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/mutation/publication/witness-oracle-source-freeze-8719845fab9d4b6caeb0dbd10206c0b5/author-native62-expanded-controls.stdout",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "member": "v2-frozen/author-native66-existing-controls.stderr",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/mutation/publication/witness-oracle-source-freeze-8719845fab9d4b6caeb0dbd10206c0b5/author-native66-existing-controls.stderr",
+      "bytes": 4474,
+      "sha256": "7f10b2fb97173ceadb18cea005d948b6d3e263d1e311779531f2dac70c8b662c"
+    },
+    {
+      "member": "v2-frozen/author-native66-existing-controls.stdout",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/mutation/publication/witness-oracle-source-freeze-8719845fab9d4b6caeb0dbd10206c0b5/author-native66-existing-controls.stdout",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "member": "v2-frozen/author-native66-expanded-controls.stderr",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/mutation/publication/witness-oracle-source-freeze-8719845fab9d4b6caeb0dbd10206c0b5/author-native66-expanded-controls.stderr",
+      "bytes": 1911,
+      "sha256": "1932150cb953b35919c23bd78b2f3fbce1a67d5e4aebf94afcb6c5adc8e705c8"
+    },
+    {
+      "member": "v2-frozen/author-native66-expanded-controls.stdout",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/mutation/publication/witness-oracle-source-freeze-8719845fab9d4b6caeb0dbd10206c0b5/author-native66-expanded-controls.stdout",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "member": "v2-frozen/author-pruning-combined-controls.stderr",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/mutation/publication/witness-oracle-source-freeze-8719845fab9d4b6caeb0dbd10206c0b5/author-pruning-combined-controls.stderr",
+      "bytes": 194,
+      "sha256": "3ec98cb1fc4ecddebe9451ff0fdf5f21ffdf4dbad94600b98f1a498b551d7550"
+    },
+    {
+      "member": "v2-frozen/author-pruning-combined-controls.stdout",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/mutation/publication/witness-oracle-source-freeze-8719845fab9d4b6caeb0dbd10206c0b5/author-pruning-combined-controls.stdout",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "member": "v2-frozen/author-pruning-core-controls.stderr",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/mutation/publication/witness-oracle-source-freeze-8719845fab9d4b6caeb0dbd10206c0b5/author-pruning-core-controls.stderr",
+      "bytes": 4474,
+      "sha256": "6050b4eb614b503dd1624b3dc29b4cf7dd876f046b00393f71db217bbbfc42d9"
+    },
+    {
+      "member": "v2-frozen/author-pruning-core-controls.stdout",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/mutation/publication/witness-oracle-source-freeze-8719845fab9d4b6caeb0dbd10206c0b5/author-pruning-core-controls.stdout",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "member": "v2-frozen/author-pruning-gzip-controls.stderr",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/mutation/publication/witness-oracle-source-freeze-8719845fab9d4b6caeb0dbd10206c0b5/author-pruning-gzip-controls.stderr",
+      "bytes": 1264,
+      "sha256": "7f901394abe10f8ada8ad35ace187675a778a79de21048e53faa33a89384cf20"
+    },
+    {
+      "member": "v2-frozen/author-pruning-gzip-controls.stdout",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/mutation/publication/witness-oracle-source-freeze-8719845fab9d4b6caeb0dbd10206c0b5/author-pruning-gzip-controls.stdout",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "member": "v2-frozen/author-pruning-native66-controls.stderr",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/mutation/publication/witness-oracle-source-freeze-8719845fab9d4b6caeb0dbd10206c0b5/author-pruning-native66-controls.stderr",
+      "bytes": 1911,
+      "sha256": "829a4e83b811c43004056972980adf48a2a486ee2cde1f7b44ca2d5a6e9d0013"
+    },
+    {
+      "member": "v2-frozen/author-pruning-native66-controls.stdout",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/mutation/publication/witness-oracle-source-freeze-8719845fab9d4b6caeb0dbd10206c0b5/author-pruning-native66-controls.stdout",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "member": "v2-frozen/author-pruning-safe-controls.stderr",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/mutation/publication/witness-oracle-source-freeze-8719845fab9d4b6caeb0dbd10206c0b5/author-pruning-safe-controls.stderr",
+      "bytes": 1845,
+      "sha256": "7a55a0b32dad46390358d5d6f6a46ec402620ccbccdbdee2369ec13ab8889508"
+    },
+    {
+      "member": "v2-frozen/author-pruning-safe-controls.stdout",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/mutation/publication/witness-oracle-source-freeze-8719845fab9d4b6caeb0dbd10206c0b5/author-pruning-safe-controls.stdout",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "member": "v2-frozen/author-pruning-target-controls.stderr",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/mutation/publication/witness-oracle-source-freeze-8719845fab9d4b6caeb0dbd10206c0b5/author-pruning-target-controls.stderr",
+      "bytes": 1199,
+      "sha256": "61da336d73efeb69c3d8de4f564fd18e1b0219f637319861eb9d24f833db9cdb"
+    },
+    {
+      "member": "v2-frozen/author-pruning-target-controls.stdout",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/mutation/publication/witness-oracle-source-freeze-8719845fab9d4b6caeb0dbd10206c0b5/author-pruning-target-controls.stdout",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "member": "v2-frozen/author-pure-controls.stderr",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/mutation/publication/witness-oracle-source-freeze-8719845fab9d4b6caeb0dbd10206c0b5/author-pure-controls.stderr",
+      "bytes": 4474,
+      "sha256": "d8c0eda0dda88e8780a57396e2229534a49a687365927d71644dd45b3aa35198"
+    },
+    {
+      "member": "v2-frozen/author-pure-controls.stdout",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/mutation/publication/witness-oracle-source-freeze-8719845fab9d4b6caeb0dbd10206c0b5/author-pure-controls.stdout",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "member": "v2-frozen/author-safe-compile-target-controls.stderr",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/mutation/publication/witness-oracle-source-freeze-8719845fab9d4b6caeb0dbd10206c0b5/author-safe-compile-target-controls.stderr",
+      "bytes": 1199,
+      "sha256": "b44257db00326a07fbc235ed951775588f7aa38baadb673875cb1e67ecc3feaa"
+    },
+    {
+      "member": "v2-frozen/author-safe-compile-target-controls.stdout",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/mutation/publication/witness-oracle-source-freeze-8719845fab9d4b6caeb0dbd10206c0b5/author-safe-compile-target-controls.stdout",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "member": "v2-frozen/author-safe-mutation-controls.stderr",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/mutation/publication/witness-oracle-source-freeze-8719845fab9d4b6caeb0dbd10206c0b5/author-safe-mutation-controls.stderr",
+      "bytes": 4474,
+      "sha256": "7f10b2fb97173ceadb18cea005d948b6d3e263d1e311779531f2dac70c8b662c"
+    },
+    {
+      "member": "v2-frozen/author-safe-mutation-controls.stdout",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/mutation/publication/witness-oracle-source-freeze-8719845fab9d4b6caeb0dbd10206c0b5/author-safe-mutation-controls.stdout",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "member": "v2-frozen/author-safe-native66-controls.stderr",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/mutation/publication/witness-oracle-source-freeze-8719845fab9d4b6caeb0dbd10206c0b5/author-safe-native66-controls.stderr",
+      "bytes": 1911,
+      "sha256": "d764f8af5b33a614f7d6e2eaa504db78e5a61be41fcb48b086b22736f043ac63"
+    },
+    {
+      "member": "v2-frozen/author-safe-native66-controls.stdout",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/mutation/publication/witness-oracle-source-freeze-8719845fab9d4b6caeb0dbd10206c0b5/author-safe-native66-controls.stdout",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "member": "v2-frozen/author-safe-postcontrol-controls.stderr",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/mutation/publication/witness-oracle-source-freeze-8719845fab9d4b6caeb0dbd10206c0b5/author-safe-postcontrol-controls.stderr",
+      "bytes": 1845,
+      "sha256": "5900ab9c4060d43f92d5484bc3ad10db56c4d4969a18b56c9400898e14d676eb"
+    },
+    {
+      "member": "v2-frozen/author-safe-postcontrol-controls.stdout",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/mutation/publication/witness-oracle-source-freeze-8719845fab9d4b6caeb0dbd10206c0b5/author-safe-postcontrol-controls.stdout",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "member": "v2-frozen/author-witness-combined-controls.stderr",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/mutation/publication/witness-oracle-source-freeze-8719845fab9d4b6caeb0dbd10206c0b5/author-witness-combined-controls.stderr",
+      "bytes": 217,
+      "sha256": "15d626faf2b905c1dada1678cf2538d612ef0244c0113c4046dc7e593a7b374c"
+    },
+    {
+      "member": "v2-frozen/author-witness-combined-controls.stdout",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/mutation/publication/witness-oracle-source-freeze-8719845fab9d4b6caeb0dbd10206c0b5/author-witness-combined-controls.stdout",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "member": "v2-frozen/author-witness-oracle-controls.stderr",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/mutation/publication/witness-oracle-source-freeze-8719845fab9d4b6caeb0dbd10206c0b5/author-witness-oracle-controls.stderr",
+      "bytes": 2727,
+      "sha256": "f04077d44bb0c5ee2c0f1a5a586483bc9f9134a61df03ab989c0c80eccea0540"
+    },
+    {
+      "member": "v2-frozen/author-witness-oracle-controls.stdout",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/mutation/publication/witness-oracle-source-freeze-8719845fab9d4b6caeb0dbd10206c0b5/author-witness-oracle-controls.stdout",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "member": "v2-frozen/fuzz-replay-primary/LICENSE-MIT",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/mutation/publication/witness-oracle-source-freeze-8719845fab9d4b6caeb0dbd10206c0b5/fuzz-replay-primary/LICENSE-MIT",
+      "bytes": 1067,
+      "sha256": "a0ccf03ff91b5d7e23800026051ddc61fefdbd6a832b4ad253d2aa9d647c78e3"
+    },
+    {
+      "member": "v2-frozen/fuzz-replay-primary/LICENSE-PROVENANCE.json",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/mutation/publication/witness-oracle-source-freeze-8719845fab9d4b6caeb0dbd10206c0b5/fuzz-replay-primary/LICENSE-PROVENANCE.json",
+      "bytes": 1141,
+      "sha256": "7134fb7013ffaebff6dd154bf093e81375296de17e2f0f96a1a1cd266e98e992"
+    },
+    {
+      "member": "v2-frozen/fuzz-replay-primary/counterexample.rs",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/mutation/publication/witness-oracle-source-freeze-8719845fab9d4b6caeb0dbd10206c0b5/fuzz-replay-primary/counterexample.rs",
+      "bytes": 12618,
+      "sha256": "328c2fc0f2db66a4840e9dbd376c0916ea8047b17fb2fac931aae8b44b885080"
+    },
+    {
+      "member": "v2-frozen/fuzz-replay-primary/executor.rs",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/mutation/publication/witness-oracle-source-freeze-8719845fab9d4b6caeb0dbd10206c0b5/fuzz-replay-primary/executor.rs",
+      "bytes": 15619,
+      "sha256": "e19c715569c37f44aabb332b4e6013452a3d0cc604748754972999b65e0ff14d"
+    },
+    {
+      "member": "v2-frozen/fuzz-replay-primary/runner.rs",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/mutation/publication/witness-oracle-source-freeze-8719845fab9d4b6caeb0dbd10206c0b5/fuzz-replay-primary/runner.rs",
+      "bytes": 45598,
+      "sha256": "16aa06174dffb11941384d7a506534d3d653bc348385fade87968dcc08eaa27c"
+    },
+    {
+      "member": "v2-frozen/fuzz_replay.py",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/mutation/publication/witness-oracle-source-freeze-8719845fab9d4b6caeb0dbd10206c0b5/fuzz_replay.py",
+      "bytes": 6083,
+      "sha256": "a6f98654f2d22e0a2f5639438d735a08c66fe488f2326df15e6e2c0c1d615584"
+    },
+    {
+      "member": "v2-frozen/mutation_core.py",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/mutation/publication/witness-oracle-source-freeze-8719845fab9d4b6caeb0dbd10206c0b5/mutation_core.py",
+      "bytes": 11508,
+      "sha256": "5c42672a4f7e5062d8cabba10383f314b7431fe6fa790f947d993e61098cf29c"
+    },
+    {
+      "member": "v2-frozen/run_one_mutant.py",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/mutation/publication/witness-oracle-source-freeze-8719845fab9d4b6caeb0dbd10206c0b5/run_one_mutant.py",
+      "bytes": 44406,
+      "sha256": "a2eca273787c312c76a97c0deeee953cba381b39750b94138943b36de9e0b236"
+    },
+    {
+      "member": "v2-frozen/test_authenticated_pruning_controls.py",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/mutation/publication/witness-oracle-source-freeze-8719845fab9d4b6caeb0dbd10206c0b5/test_authenticated_pruning_controls.py",
+      "bytes": 9926,
+      "sha256": "116ddebc7897bb3a71e162de7be73c2214ecffeb2f1efa2a34734d753f546026"
+    },
+    {
+      "member": "v2-frozen/test_compile_target_controls.py",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/mutation/publication/witness-oracle-source-freeze-8719845fab9d4b6caeb0dbd10206c0b5/test_compile_target_controls.py",
+      "bytes": 4801,
+      "sha256": "5a446f05b03e8f9dce068d9f35ba40e3d4fc861d65dca3de5d5280bd9d60f75d"
+    },
+    {
+      "member": "v2-frozen/test_expanded_executor_controls.py",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/mutation/publication/witness-oracle-source-freeze-8719845fab9d4b6caeb0dbd10206c0b5/test_expanded_executor_controls.py",
+      "bytes": 5716,
+      "sha256": "6d42b03d8419ca50cd177f2c0b79641a6e02fd0acea2bf8c1bed8969df586e60"
+    },
+    {
+      "member": "v2-frozen/test_fuzz_replay_controls.py",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/mutation/publication/witness-oracle-source-freeze-8719845fab9d4b6caeb0dbd10206c0b5/test_fuzz_replay_controls.py",
+      "bytes": 5680,
+      "sha256": "8dcc306ae30e926da3e7259978c4430d7e97daf3b72ba989a0e5e200fdbb4a8a"
+    },
+    {
+      "member": "v2-frozen/test_gzip_retention_controls.py",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/mutation/publication/witness-oracle-source-freeze-8719845fab9d4b6caeb0dbd10206c0b5/test_gzip_retention_controls.py",
+      "bytes": 4916,
+      "sha256": "938eb63b222211b81de8701ced13f0f0e81d0c51f3a338403c9e448f4ed1ac12"
+    },
+    {
+      "member": "v2-frozen/test_mutation_controls.py",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/mutation/publication/witness-oracle-source-freeze-8719845fab9d4b6caeb0dbd10206c0b5/test_mutation_controls.py",
+      "bytes": 11450,
+      "sha256": "3d579149fbeb276d0abcea1a24ec8dd271ad9907b2e324ddf0760eb1894f38ed"
+    },
+    {
+      "member": "v2-frozen/test_safe_postcontrol_controls.py",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/mutation/publication/witness-oracle-source-freeze-8719845fab9d4b6caeb0dbd10206c0b5/test_safe_postcontrol_controls.py",
+      "bytes": 7449,
+      "sha256": "3ebb4e8a5c397063ca5b53d27b8fdec6acb02878bc922b1629cdabb684e435ec"
+    },
+    {
+      "member": "v2-frozen/test_witness_oracle_controls.py",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/mutation/publication/witness-oracle-source-freeze-8719845fab9d4b6caeb0dbd10206c0b5/test_witness_oracle_controls.py",
+      "bytes": 12532,
+      "sha256": "bf1cb1fe7a659832158cd5e90a994698cbd1f97f9cf8fca7daa3a341f4961777"
+    },
+    {
+      "member": "v2-frozen/witness_oracle.py",
+      "origin": "/private/tmp/carry-ledger-gates-prep-20261028-45521556ba7c424b8a5f77b53a1e69c3/mutation/publication/witness-oracle-source-freeze-8719845fab9d4b6caeb0dbd10206c0b5/witness_oracle.py",
+      "bytes": 12418,
+      "sha256": "4b8ff7cfb91141431abc49e4c780870378fed47cd13f335f3e909bbda1621d7f"
+    }
+  ]
+}

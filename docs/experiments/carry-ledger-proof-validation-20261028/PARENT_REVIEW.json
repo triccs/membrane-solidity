@@ -1,0 +1,121 @@
+{
+  "date": "2026-10-29",
+  "scope": "parent publication verification of distinct native calibration epochs and proof-checker correction; canonical contracts unchanged",
+  "source_repository": "triccs/membrane-solidity",
+  "source_head": "bcb8691b198ca49582f7174c9fa4083121c1e459",
+  "source_branch": "test/carry-native-maturity-validation",
+  "canonical_ledger_sha256": "fec1a31a6931c482f8c92aca32c366a65790624b949a8c1a4ce581c232b7cba8",
+  "checks": {
+    "selection_and_dependencies": {
+      "exit_code": 0,
+      "members": 213,
+      "direct_dependencies": 4
+    },
+    "portable_controls": {
+      "exit_code": 0,
+      "tests": 12
+    },
+    "same39_old_replay": {
+      "exit_code": 1,
+      "expected": "RED",
+      "methods": 39,
+      "assertion_failures": 45,
+      "errors": 13,
+      "limits": "API absence and malformed-shape exceptions are separate from acceptance assertion failures"
+    },
+    "same39_new_replay": {
+      "exit_code": 0,
+      "methods": 39,
+      "failures": 0,
+      "errors": 0
+    },
+    "prior_plus_new_controls": {
+      "exit_code": 0,
+      "methods": 167,
+      "retained_review_sha256": "46d6426d9d47355de4be25ccd37bfdb9f9d3b393095c3b72bebf79246c575208"
+    },
+    "real_compiler_compatibility": {
+      "sources": 42,
+      "contracts": 51,
+      "retained_review_sha256": "7d0a87d791860946b9b43466799a39af873a5bbb254223adffbba9d8e30d1d5e"
+    },
+    "archive_and_current_origins": {
+      "exit_code": 0,
+      "members": 213
+    },
+    "independent_strict_archive_verifier": {
+      "exit_code": 0,
+      "verifier_sha256": "c88f7754c0077e338c2819e70d6e61cb1fae782da28d5e55dea33734da9f0ddf",
+      "members": 213,
+      "current_origins": true
+    },
+    "archive_extracted_same39_replay": {
+      "old_exit_code": 1,
+      "old_methods": 39,
+      "old_assertion_failures": 45,
+      "old_errors": 13,
+      "new_exit_code": 0,
+      "new_methods": 39,
+      "new_failures": 0,
+      "new_errors": 0,
+      "historical_origins_required": false,
+      "evidence": "PARENT_ARCHIVE_REPLAY.json"
+    }
+  },
+  "native_cases": {
+    "ROR468": {
+      "receipt_sha256": "c39455d8fba0bb17866b2dcdb7160f153810dbb9f4b6b24dbf45280c8e0cf5d1",
+      "complete_execution": false,
+      "body_failures": 4,
+      "setup_failures": 6,
+      "not_run_bodies": 62,
+      "before_after_pristine": 66
+    },
+    "LOR1063": {
+      "receipt_sha256": "fdc49728a47d6f9e1634b8f391f76c205173465686712a576194713fabf7fd88",
+      "parent_runtime_review_sha256": "2ac59dae55e33d653acdcf5df63bf121ef1a9d029a96a74b6a6d6fce07d464d6",
+      "complete_execution": true,
+      "body_passes": 65,
+      "body_failures": 1,
+      "before_after_pristine": 66
+    }
+  },
+  "independent_review": "Separate nonauthor Sol reviewed scripts and both runtime cases. Final publication review confirmed all referenced file hashes, counts, epoch/status distinctions and limits with no actionable blocker. Review scope excluded a repeated native run.",
+  "files_sha256": {
+    "prepare_packet.py": "5522bfb20a50f5ccf75d446e3709ef510f67b313b6fe601d92d9da422fa61aa5",
+    "PARENT_REPLAY_NEW.log": "0e300baa2bc51e55b5c71e9e4d4426abeb47bdb96dc722d4afdc2ae8e74a985c",
+    "STORAGE_CLEANUP_SCRIPT.py": "b831b3ccfe25a7875167a33c83b6dac514739add71007071287d40a330ff7d7a",
+    "PARENT_INDEPENDENT.log": "f0370919773710b4682dddf4e113526e2caab35f17d3c18127879c70a8fc828a",
+    "verify_evidence.py": "4dc91ed5249b8618ec56e662e3a00faec2f5a831133c660d2f60204db5e91713",
+    "replay_proof_controls.py": "6f4c0d7b3abe14545e3270d43d420477ed232473c681103f2c7902b804dfa5fb",
+    "EVIDENCE_MANIFEST.json": "135dcbe46e179e8c638c3f6b9b2baacdba7548c150415546ee20eac1c31ea377",
+    "STORAGE_CLEANUP_RECEIPT.json": "6c934f27e2f59ffd402e4bd1a56bde9eb91ad726ed0b1e2cf555a59a48490a3e",
+    "PARENT_REPLAY_OLD.log.gz": "a673a631e27a486576f4f041c32c44a899fe88b1e09d6ec5c9f86de0ea277964",
+    "README.md": "a06e5863565e987ce23136243c031698bbc8f67cdcedd0c0d9e241127eb86b98",
+    "PARENT_CONTROLS.log": "a4c3352ba626bfd7c056ab4b7d7f35b98bd9ac851dad48df2cebe4c81fcab442",
+    "PARENT_SELECTION.log": "f1cc142398d1f49f40e568afa98d2d93bb0de2aeb2c8f8de5c931687667b34c4",
+    "PARENT_ARCHIVE.log": "f1cc142398d1f49f40e568afa98d2d93bb0de2aeb2c8f8de5c931687667b34c4",
+    "PARENT_ARCHIVE_REPLAY.json": "ffcb139ca42a4c3b57b229eb4147679cd481e271982a5465a7b63692d0fb5de7",
+    "test_portable_controls.py": "5522f4d4995ac391343a8872f5b8dc6e108b1f003e12673782f91e347d748feb",
+    "evidence.tar.gz": "6c1975f96830b93d704520849fb0af3f2f78be809b3f4804663108e92c45b8d0",
+    "SOURCE_SELECTION.json": "789c0c788ba64f8b1e3c3381e2885f57d14102944c9677751de2f36955c6cfac",
+    "PARENT_PACKING.log": "721a77ddbec17faf7d1328c8bc661efceb7a44a238916fdb841ede57b5783ea1",
+    "PREPARATION_FILES_SHA256.json": "385867f4b2c6986808918346e501b12cbec184e4644d3ca13d9aea62ccaf4cfb"
+  },
+  "limits": [
+    "No campaign denominator or score.",
+    "No exact accepted fuzz-input replay.",
+    "No complete AST semantic validation.",
+    "No adoption of the experimental Ledger shortcut.",
+    "No owner economic choice or production activation.",
+    "Old stopped and strict-refusal receipts stay unchanged."
+  ],
+  "supplemental_log_storage": {
+    "PARENT_REPLAY_OLD.log.gz": {
+      "encoding": "gzip",
+      "uncompressed_sha256": "4af5abd1af44e031f1b8d7059f7df788db42cb2f05b8b3a72869095dfb40ce87",
+      "uncompressed_bytes": 62341,
+      "reason": "Verbatim unittest failure output includes trailing whitespace. Preserve bytes losslessly without introducing whitespace errors."
+    }
+  }
+}
