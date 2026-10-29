@@ -1545,10 +1545,16 @@ contract CuratorVault is
         uint256 lpFloorRoom = lpDeposited > lpSwapped ? lpDeposited - lpSwapped : 0;
         uint256 convertible =
             depositTokenLiquid < lpFloorRoom ? depositTokenLiquid : lpFloorRoom;
+        // code.length guard: a high-level call to a code-less address reverts in
+        // this frame before `catch` can see it (scripts/trycatch-codesize.json).
         uint256 buyFee = MembraneConstants.MAX_USAGE_FEE;
-        try tr.currentUtilizationFeeWad() returns (uint256 f) {
-            if (f < buyFee) buyFee = f;
-        } catch {}
+        if (address(tr).code.length > 0) {
+            try tr.currentUtilizationFeeWad() returns (uint256 f) {
+                if (f < buyFee) buyFee = f;
+            } catch {
+                buyFee = MembraneConstants.MAX_USAGE_FEE; // failed quote: never over-promise
+            }
+        }
         uint256 netCdt = convertible
             - convertible.mulDiv(buyFee, MembraneConstants.DECIMAL_FRACTIONAL);
         uint256 trCdtBal = cdt.balanceOf(address(drawTracker));
