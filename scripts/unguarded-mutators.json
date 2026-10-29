@@ -252,6 +252,10 @@
       "rationale": "NatSpec: \"Execute a pending change once unlocked. Permissionless\" (contracts/lib/AccessControl.sol:255)",
       "preconditions": "stated in the cited NatSpec block, contracts/lib/AccessControl.sol:255-257"
     },
+    "Collateral.pokeLtv(bytes32)": {
+      "rationale": "NatSpec: \"PERMISSIONLESS. Advance `asset`'s glide.\" ... \"Anyone may poke; nobody can steer.\" (contracts/Collateral.sol:586, :605)",
+      "preconditions": "stated in the cited NatSpec block, contracts/Collateral.sol:586-607; reverts AssetNotRegistered for an unknown asset (PL-1, :609-611); only moves currentMaxLTV toward targetMaxLTV at the fixed glide rate"
+    },
     "CuratorAllocator.allocate(address,uint256)": {
       "rationale": "Self-keyed allocator action: operates on the caller's own `shareOf`/`principalOf` accounting (SCA-V4).",
       "preconditions": "own shareOf/principalOf accounting, contracts/CuratorAllocator.sol:77"
