@@ -1,0 +1,66 @@
+test_abi_and_layout_boolean_integer_rejected (__main__.PortableControls.test_abi_and_layout_boolean_integer_rejected) ... ok
+test_abi_null_shape_not_consistent_proof (__main__.PortableControls.test_abi_null_shape_not_consistent_proof) ... ok
+test_backend_actual_samples_typed_and_measured (__main__.PortableControls.test_backend_actual_samples_typed_and_measured) ... ok
+test_corrupt_member_content_rejected_even_with_correct_outer_hash (__main__.PortableControls.test_corrupt_member_content_rejected_even_with_correct_outer_hash) ... ok
+test_deployed_code_and_reference_presence_bound (__main__.PortableControls.test_deployed_code_and_reference_presence_bound) ... ok
+test_duplicate_member_rejected (__main__.PortableControls.test_duplicate_member_rejected) ... ok
+test_exact_REGTYPE_rejects_AREG_even_with_valid_outer_hash (__main__.PortableControls.test_exact_REGTYPE_rejects_AREG_even_with_valid_outer_hash) ... ok
+test_failed_native_outcome_not_positive (__main__.PortableControls.test_failed_native_outcome_not_positive) ... ok
+test_long_name_path_only_PAX_is_legitimate (__main__.PortableControls.test_long_name_path_only_PAX_is_legitimate) ... ERROR
+test_missing_raw_member_rejected (__main__.PortableControls.test_missing_raw_member_rejected) ... ok
+test_normalized_relative_name_required_even_with_valid_outer_hash (__main__.PortableControls.test_normalized_relative_name_required_even_with_valid_outer_hash) ... ok
+test_only_exact_two_uncompiled_test_roots_pruned (__main__.PortableControls.test_only_exact_two_uncompiled_test_roots_pruned) ... ok
+test_optimizer_bool_integer_and_ast_null_rejected (__main__.PortableControls.test_optimizer_bool_integer_and_ast_null_rejected) ... ok
+test_original_failed_wrapper_never_promoted (__main__.PortableControls.test_original_failed_wrapper_never_promoted) ... ok
+test_raw_metadata_string_not_normalized (__main__.PortableControls.test_raw_metadata_string_not_normalized) ... ok
+test_saved_state_trace_requires_31_shaped_states (__main__.PortableControls.test_saved_state_trace_requires_31_shaped_states) ... ok
+test_stateless_layout_requires_real_typed_state_declarations (__main__.PortableControls.test_stateless_layout_requires_real_typed_state_declarations) ... ok
+test_unknown_PAX_key_rejected_even_with_valid_outer_hash (__main__.PortableControls.test_unknown_PAX_key_rejected_even_with_valid_outer_hash) ... ok
+test_valid_regular_unique_archive (__main__.PortableControls.test_valid_regular_unique_archive) ... ERROR
+
+======================================================================
+ERROR: test_long_name_path_only_PAX_is_legitimate (__main__.PortableControls.test_long_name_path_only_PAX_is_legitimate)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/private/tmp/carry-scheduled-binding-review-packet-065ae882b6fd445a8e1c71c63dda1a08/test_verify_packet.py", line 99, in test_long_name_path_only_PAX_is_legitimate
+    name='long/'+('a'*110)+'.json';self.assertEqual(self.archive([(name,b'{}')],[{'member':name,'bytes':2,'sha256':V.digest(b'{}')}]),{name:b'{}'})
+                                                    ~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/private/tmp/carry-scheduled-binding-review-packet-065ae882b6fd445a8e1c71c63dda1a08/test_verify_packet.py", line 27, in archive
+    return V.read_archive(p,V.digest(p.read_bytes()),rows)
+           ~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/private/tmp/carry-scheduled-binding-review-packet-065ae882b6fd445a8e1c71c63dda1a08/verify_packet.py", line 55, in read_archive
+    physical(path);need(path.stat().st_size<=32*1024**2 and digest(path.read_bytes())==expected_sha,'archive hash/size mismatch')
+    ~~~~~~~~^^^^^^
+  File "/private/tmp/carry-scheduled-binding-review-packet-065ae882b6fd445a8e1c71c63dda1a08/verify_packet.py", line 25, in physical
+    def physical(path):need(path.is_file() and not any(p.is_symlink() for p in (path,*path.parents)),'nonphysical packet file')
+                       ~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/private/tmp/carry-scheduled-binding-review-packet-065ae882b6fd445a8e1c71c63dda1a08/verify_packet.py", line 15, in need
+    if not ok:raise ValueError(msg)
+              ^^^^^^^^^^^^^^^^^^^^^
+ValueError: nonphysical packet file
+
+======================================================================
+ERROR: test_valid_regular_unique_archive (__main__.PortableControls.test_valid_regular_unique_archive)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/private/tmp/carry-scheduled-binding-review-packet-065ae882b6fd445a8e1c71c63dda1a08/test_verify_packet.py", line 29, in test_valid_regular_unique_archive
+    rows=[{'member':'raw.json','bytes':2,'sha256':V.digest(b'{}')}];self.assertEqual(self.archive([('raw.json',b'{}')],rows),{'raw.json':b'{}'})
+                                                                                     ~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/private/tmp/carry-scheduled-binding-review-packet-065ae882b6fd445a8e1c71c63dda1a08/test_verify_packet.py", line 27, in archive
+    return V.read_archive(p,V.digest(p.read_bytes()),rows)
+           ~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/private/tmp/carry-scheduled-binding-review-packet-065ae882b6fd445a8e1c71c63dda1a08/verify_packet.py", line 55, in read_archive
+    physical(path);need(path.stat().st_size<=32*1024**2 and digest(path.read_bytes())==expected_sha,'archive hash/size mismatch')
+    ~~~~~~~~^^^^^^
+  File "/private/tmp/carry-scheduled-binding-review-packet-065ae882b6fd445a8e1c71c63dda1a08/verify_packet.py", line 25, in physical
+    def physical(path):need(path.is_file() and not any(p.is_symlink() for p in (path,*path.parents)),'nonphysical packet file')
+                       ~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/private/tmp/carry-scheduled-binding-review-packet-065ae882b6fd445a8e1c71c63dda1a08/verify_packet.py", line 15, in need
+    if not ok:raise ValueError(msg)
+              ^^^^^^^^^^^^^^^^^^^^^
+ValueError: nonphysical packet file
+
+----------------------------------------------------------------------
+Ran 19 tests in 0.584s
+
+FAILED (errors=2)

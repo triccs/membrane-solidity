@@ -1,0 +1,40 @@
+{
+  "controls_sha256": "ff353ad08a0759b309c925a605c4888d58eaacc1ca593af250c335d0d3cd7da4",
+  "expected_positive_method_names": [
+    "test_abi_and_layout_boolean_integer_rejected",
+    "test_abi_null_shape_not_consistent_proof",
+    "test_backend_actual_samples_typed_and_measured",
+    "test_corrupt_member_content_rejected_even_with_correct_outer_hash",
+    "test_deployed_code_and_reference_presence_bound",
+    "test_duplicate_member_rejected",
+    "test_exact_REGTYPE_rejects_AREG_even_with_valid_outer_hash",
+    "test_failed_native_outcome_not_positive",
+    "test_long_name_path_only_PAX_is_legitimate",
+    "test_missing_raw_member_rejected",
+    "test_normalized_relative_name_required_even_with_valid_outer_hash",
+    "test_only_exact_two_uncompiled_test_roots_pruned",
+    "test_optimizer_bool_integer_and_ast_null_rejected",
+    "test_original_failed_wrapper_never_promoted",
+    "test_raw_metadata_string_not_normalized",
+    "test_saved_state_trace_requires_31_shaped_states",
+    "test_stateless_layout_requires_real_typed_state_declarations",
+    "test_unknown_PAX_key_rejected_even_with_valid_outer_hash",
+    "test_valid_regular_unique_archive"
+  ],
+  "fixture_correction": "canonicalize only newly owned TemporaryDirectory via resolve(strict=True); verifier unchanged",
+  "method_count": 19,
+  "negative_archive_exact_reasons": {
+    "test_corrupt_member_content_rejected_even_with_correct_outer_hash": "member bytes/hash differ",
+    "test_duplicate_member_rejected": "unexpected/duplicate tar member",
+    "test_exact_REGTYPE_rejects_AREG_even_with_valid_outer_hash": "noncanonical regular tar metadata",
+    "test_missing_raw_member_rejected": "missing/unsorted members (and separately missing raw evidence: missing-stdout)",
+    "test_normalized_relative_name_required_even_with_valid_outer_hash": "noncanonical relative tar name",
+    "test_unknown_PAX_key_rejected_even_with_valid_outer_hash": "unapproved PAX metadata"
+  },
+  "positive_archive_cases": [
+    "test_valid_regular_unique_archive",
+    "test_long_name_path_only_PAX_is_legitimate"
+  ],
+  "required_actual_outcome": "19 individual named ok lines; Ran19; terminalOK; isolated childexit0; no generic unrelated fixture ValueError accepted",
+  "status": "EXPECTATIONS ONLY; NOT EXECUTED"
+}

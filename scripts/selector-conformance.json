@@ -27,6 +27,12 @@
     "IAsyncExitLedger": [
       "AsyncExitLedger"
     ],
+    "IKeeperWorkRootLedger": [
+      "KeeperWorkRootLedger"
+    ],
+    "IScheduledOneShot4626": [
+      "ScheduledOneShot4626"
+    ],
     "ICuratorBufferDrawTracker": [
       "Transmuter"
     ],

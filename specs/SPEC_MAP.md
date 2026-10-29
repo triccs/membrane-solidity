@@ -828,3 +828,13 @@ All seven `sorry` placeholders replaced with concrete proofs. Mathlib pin at `ma
 | Invariant ID | Quint location | Solidity source | Last synced commit | Notes |
 |---|---|---|---|---|
 | CV.port.points_followup | owner decision 2026-09-08; NON-BLOCKING | contracts/vaults/CuratorVault.sol; contracts/vaults/AlignedVaultBase.sol | `<pending-init-sync>` | Preserve one current CuratorVault external-venue pool. Its points/affiliate/sacrifice/skin/vesting/fee-buffer/loss integration is future work, fully enumerated on the canonical agent board; no duplicate VenueVault template is introduced. |
+
+## Scheduled-work binding (PORT-ONLY, dormant internal slice, 2026-10-29)
+
+The sync commit below is the reviewed branch base, not a claim that the new source/model exists at that commit. Source and measured evidence identities are recorded in `docs/CS3-KEEPER-SCHEDULED-WORK-BINDING.md`. No Rust analogue or new owner economic ruling is asserted.
+
+| Invariant ID | Quint location | Solidity source | Last synced commit | Notes |
+|---|---|---|---|---|
+| KSWB.identity | solidity_lift/keeper_scheduled_work_binding.qnt:inv_root_stability,inv_committed_facts_immutable | contracts/lib/KeeperScheduledWorkBinding.sol:117-145 | `bc256da0a6af2c25aee2015055ec3c2676e3ba0a` | Reviewed working-tree lift. Root excludes binding pins. The model permits root collisions and proves no uniqueness/global injectivity. Facts-hash collision resistance and authenticated demand/basis are separate assumptions, not proved authority. |
+| KSWB.lifecycle | solidity_lift/keeper_scheduled_work_binding.qnt:inv_phase_no_reopen,inv_one_active,inv_bound_ticket_epoch_amount_basis,inv_terminal_evidence,inv_older_receipt_preserved | contracts/lib/KeeperScheduledWorkBinding.sol:147-337 | `bc256da0a6af2c25aee2015055ec3c2676e3ba0a` | Two-demand bounded abstraction. Atomic trusted controller orchestration and external family behavior are assumptions. Native70, eight×10k properties and bounded StageA are measured checks only. Full formal/equivalence/integration obligations remain OPEN. |
+| KSWB.flight | solidity_lift/keeper_scheduled_work_binding.qnt:inv_flight,inv_recorded_share_conservation | contracts/lib/KeeperScheduledWorkBinding.sol:147-246,333-348 | `bc256da0a6af2c25aee2015055ec3c2676e3ba0a` | Library captures prestate across native calls in the test controller. No keeper snapshots. Registry and six-file mirror applied locally: eight ASSUMED states/fourteen transitions, compare0. Active-branch source conformance failed1:78 errors/55 warnings on14 preexisting machines, no new binding diagnostic. Source-version reconciliation and failed conformance remain OPEN. Cross-repository publication is tracked in O11. App unchecked. No CURRENT or production/payment completion claim. |

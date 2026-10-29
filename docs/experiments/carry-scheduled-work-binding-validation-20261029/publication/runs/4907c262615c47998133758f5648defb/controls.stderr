@@ -1,0 +1,24 @@
+test_abi_and_layout_boolean_integer_rejected (__main__.PortableControls.test_abi_and_layout_boolean_integer_rejected) ... ok
+test_abi_null_shape_not_consistent_proof (__main__.PortableControls.test_abi_null_shape_not_consistent_proof) ... ok
+test_backend_actual_samples_typed_and_measured (__main__.PortableControls.test_backend_actual_samples_typed_and_measured) ... ok
+test_corrupt_member_content_rejected_even_with_correct_outer_hash (__main__.PortableControls.test_corrupt_member_content_rejected_even_with_correct_outer_hash) ... ok
+test_deployed_code_and_reference_presence_bound (__main__.PortableControls.test_deployed_code_and_reference_presence_bound) ... ok
+test_duplicate_member_rejected (__main__.PortableControls.test_duplicate_member_rejected) ... ok
+test_exact_REGTYPE_rejects_AREG_even_with_valid_outer_hash (__main__.PortableControls.test_exact_REGTYPE_rejects_AREG_even_with_valid_outer_hash) ... ok
+test_failed_native_outcome_not_positive (__main__.PortableControls.test_failed_native_outcome_not_positive) ... ok
+test_long_name_path_only_PAX_is_legitimate (__main__.PortableControls.test_long_name_path_only_PAX_is_legitimate) ... ok
+test_missing_raw_member_rejected (__main__.PortableControls.test_missing_raw_member_rejected) ... ok
+test_normalized_relative_name_required_even_with_valid_outer_hash (__main__.PortableControls.test_normalized_relative_name_required_even_with_valid_outer_hash) ... ok
+test_only_exact_two_uncompiled_test_roots_pruned (__main__.PortableControls.test_only_exact_two_uncompiled_test_roots_pruned) ... ok
+test_optimizer_bool_integer_and_ast_null_rejected (__main__.PortableControls.test_optimizer_bool_integer_and_ast_null_rejected) ... ok
+test_original_failed_wrapper_never_promoted (__main__.PortableControls.test_original_failed_wrapper_never_promoted) ... ok
+test_raw_metadata_string_not_normalized (__main__.PortableControls.test_raw_metadata_string_not_normalized) ... ok
+test_saved_state_trace_requires_31_shaped_states (__main__.PortableControls.test_saved_state_trace_requires_31_shaped_states) ... ok
+test_stateless_layout_requires_real_typed_state_declarations (__main__.PortableControls.test_stateless_layout_requires_real_typed_state_declarations) ... ok
+test_unknown_PAX_key_rejected_even_with_valid_outer_hash (__main__.PortableControls.test_unknown_PAX_key_rejected_even_with_valid_outer_hash) ... ok
+test_valid_regular_unique_archive (__main__.PortableControls.test_valid_regular_unique_archive) ... ok
+
+----------------------------------------------------------------------
+Ran 19 tests in 0.606s
+
+OK

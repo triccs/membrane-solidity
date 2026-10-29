@@ -1,0 +1,606 @@
+{
+  "_README": [
+    "Classification map for scripts/check-selector-conformance.py.",
+    "",
+    "Every interface declared under contracts/ and used as a CALL TARGET TYPE must",
+    "appear in exactly one of `targets`, `external`, or `unimplemented`. The gate",
+    "fails on an unclassified interface -- that friction is the point. The three",
+    "production defects this gate exists to prevent all hid in the gap between 'an",
+    "interface was declared' and 'anything actually implements it'.",
+    "",
+    "  targets       -- backed by the named in-repo contract(s). Every selector the",
+    "                   interface declares MUST exist in each target's compiled ABI.",
+    "                   Source of truth for the wiring is script/DeployFullSystem.s.sol.",
+    "  external      -- backed by a third-party contract (Chainlink, Uniswap, Aave,",
+    "                   Yearn, Ethena, Circle USDC) or by a caller-supplied token.",
+    "                   Nothing in this repo implements it and nothing should.",
+    "  unimplemented -- deliberately has no implementer YET. Value states the reason",
+    "                   and the current deploy-time state. These are latent traps:",
+    "                   the day someone wires a real address in, the call breaks.",
+    "  waivers       -- keyed `IFace.signature(argtypes)`. A recorded, accepted",
+    "                   mismatch. This list is the DEFECT REGISTER: the gate is green",
+    "                   on merge and red on anything NEW, mirroring how",
+    "                   scripts/check-sizes.sh baselines the known-red EIP-170 trio.",
+    "                   Deleting an entry is how you close the defect."
+  ],
+  "targets": {
+    "IAsyncExitLedger": [
+      "AsyncExitLedger"
+    ],
+    "IKeeperWorkRootLedger": [
+      "KeeperWorkRootLedger"
+    ],
+    "IScheduledOneShot4626": [
+      "ScheduledOneShot4626"
+    ],
+    "ICuratorBufferDrawTracker": [
+      "Transmuter"
+    ],
+    "ICuratorRedemptionTrackedAum": [
+      "CuratorRegistry"
+    ],
+    "ICuratorRedemptionVaultState": [
+      "CuratorVault"
+    ],
+    "IPairedDecimalIdentity": [
+      "Transmuter",
+      "CuratorAllocator"
+    ],
+    "IRedemptionServedAssetFacet": [
+      "RedemptionEngine"
+    ],
+    "IReserveCuratorTenures": [
+      "CuratorCarryLedger"
+    ],
+    "IYieldLiabilitySourceIdentity": [
+      "CuratorCarryLedger"
+    ],
+    "IAllocatorTrackedAum": [
+      "CuratorRegistry"
+    ],
+    "IAllocatorCuratorVault": [
+      "CuratorVault"
+    ],
+    "IAllocatorRegistryOwner": [
+      "CuratorRegistry"
+    ],
+    "IAuctionForLtvDisco": [
+      "Auction"
+    ],
+    "IAuctionViews": [
+      "Auction"
+    ],
+    "IAvoidanceRateSource": [
+      "CuratorRegistry"
+    ],
+    "IBridgeRecoveryLedger": [
+      "BridgeRecoveryLedger"
+    ],
+    "ICapController": [
+      "CapController"
+    ],
+    "ICarryCoverage": [
+      "CuratorVault",
+      "DeploymentVault4626",
+      "DeploymentVaultAaveV3",
+      "DeploymentVaultUSDe",
+      "DeploymentVaultYearnV2"
+    ],
+    "ICarryLensAllocator": [
+      "CuratorAllocator"
+    ],
+    "ICarryLensCdp": [
+      "Cdp"
+    ],
+    "ICarryLensEscrow": [
+      "CuratorBondEscrow"
+    ],
+    "ICarryLensFactory": [
+      "CuratorVaultFactory"
+    ],
+    "ICarryLensLedger": [
+      "CuratorCarryLedger"
+    ],
+    "ICarryLensRateIndex": [
+      "CuratorRateIndex"
+    ],
+    "ICarryLensRegistry": [
+      "CuratorRegistry"
+    ],
+    "ICarryLensVault": [
+      "CuratorVault"
+    ],
+    "ICdpAccruePoke": [
+      "Cdp"
+    ],
+    "ICdpCuratorCoveragePoke": [
+      "Cdp"
+    ],
+    "ICdpCuratorAllocationBinding": [
+      "Cdp"
+    ],
+    "ICdpBadDebtSink": [
+      "Cdp"
+    ],
+    "ICdpSelfWire": [
+      "Cdp"
+    ],
+    "ICdpBlacklistExtraction": [
+      "Cdp"
+    ],
+    "ICdpCapSink": [
+      "Cdp"
+    ],
+    "ICdpDeploymentVenueView": [
+      "Cdp"
+    ],
+    "ICdpForRouter": [
+      "Cdp"
+    ],
+    "ICdpLiquidationController": [
+      "Cdp"
+    ],
+    "ICdpLiquidationEngine": [
+      "Cdp"
+    ],
+    "ICdpRepay": [
+      "Cdp"
+    ],
+    "ICdpRepayMin": [
+      "Cdp"
+    ],
+    "ICdpShortfallHandler": [
+      "Cdp"
+    ],
+    "ICdpView": [
+      "Cdp"
+    ],
+    "ICdpViews": [
+      "Cdp"
+    ],
+    "ICollateral": [
+      "Collateral"
+    ],
+    "ICollateralFeeExtractor": [
+      "Cdp"
+    ],
+    "ICollateralForDisco": [
+      "Collateral"
+    ],
+    "ICollateralPeerView": [
+      "Collateral"
+    ],
+    "ICollateralViews": [
+      "Collateral"
+    ],
+    "ICuratorAffiliatePoints": [
+      "PointsSystem"
+    ],
+    "ICuratorAllocatorCoverage": [
+      "CuratorAllocator"
+    ],
+    "ICuratorAllocatorForRouter": [
+      "CuratorAllocator"
+    ],
+    "ICuratorBondEscrow": [
+      "CuratorBondEscrow"
+    ],
+    "ICuratorBondRecapitalization": [
+      "CuratorVault"
+    ],
+    "ICuratorBondRegistryView": [
+      "CuratorRegistry"
+    ],
+    "ICuratorBondVaultView": [
+      "CuratorVault"
+    ],
+    "ICuratorCarryLedger": [
+      "CuratorCarryLedger"
+    ],
+    "ICuratorExactLossRegistry": [
+      "CuratorRegistry"
+    ],
+    "ICuratorIncentiveVaultView": [
+      "CuratorVault"
+    ],
+    "ICuratorIncentiveRegistryView": [
+      "CuratorRegistry"
+    ],
+    "ICuratorPairedBondRegistry": [
+      "CuratorRegistry"
+    ],
+    "ICuratorRegistry": [
+      "CuratorRegistry"
+    ],
+    "ICuratorRegistryLite": [
+      "CuratorRegistry"
+    ],
+    "ICuratorRegistryMin": [
+      "CuratorRegistry"
+    ],
+    "ICuratorRegistryRateViews": [
+      "CuratorRegistry"
+    ],
+    "ICuratorRegistryTransmuterView": [
+      "CuratorRegistry"
+    ],
+    "ICuratorAllocatorBurn": [
+      "CuratorAllocator"
+    ],
+    "ICuratorRegistryViews": [
+      "CuratorRegistry"
+    ],
+    "ICuratorTrackedAumView": [
+      "CuratorRegistry"
+    ],
+    "ICuratorSupplyTrackedAum": [
+      "CuratorRegistry"
+    ],
+    "ICuratorSupplyVaultState": [
+      "CuratorVault"
+    ],
+    "ICuratorVault": [
+      "CuratorVault"
+    ],
+    "ICuratorVaultCanonicalWiringView": [
+      "CuratorVault"
+    ],
+    "ICuratorVaultFactoryAdmissionView": [
+      "CuratorVaultFactory"
+    ],
+    "ICuratorVaultFactoryMin": [
+      "CuratorVaultFactory"
+    ],
+    "ICuratorVaultLensViews": [
+      "CuratorVault"
+    ],
+    "ICuratorVaultOwnerView": [
+      "CuratorVault"
+    ],
+    "ICuratorVenueCapView": [
+      "CuratorVault"
+    ],
+    "ICuratorVaultViews": [
+      "CuratorVault"
+    ],
+    "IPhiPairedRevenueRouter": [
+      "RevenueDistributor"
+    ],
+    "IPrimaryCuratorCarryView": [
+      "CuratorVaultFactory"
+    ],
+    "IDebtAuctionStarter": [
+      "Auction"
+    ],
+    "IDebtBurnAgainstBadDebt": [
+      "Debt"
+    ],
+    "IDebtBurnSite": [
+      "Debt"
+    ],
+    "IDeployableVenue": [
+      "DeploymentVault4626",
+      "DeploymentVaultAaveV3",
+      "DeploymentVaultUSDe",
+      "DeploymentVaultYearnV2"
+    ],
+    "IDeploymentVault": [
+      "DeploymentVault4626",
+      "DeploymentVaultAaveV3",
+      "DeploymentVaultUSDe",
+      "DeploymentVaultYearnV2"
+    ],
+    "IDeploymentVaultLensViews": [
+      "DeploymentVault4626",
+      "DeploymentVaultAaveV3",
+      "DeploymentVaultUSDe",
+      "DeploymentVaultYearnV2"
+    ],
+    "IDeploymentVaultProvenance": [
+      "DeploymentVaultFactory"
+    ],
+    "IDiscoExcessYield": [
+      "LtvDisco"
+    ],
+    "IDiscoOracle": [
+      "LtvDisco"
+    ],
+    "IEngineSelfWire": [
+      "LiquidationEngine"
+    ],
+    "IFactoryView": [
+      "CuratorVaultFactory",
+      "DiscoVaultFactory",
+      "RuleVaultFactory",
+      "TrancheVaultFactory"
+    ],
+    "ILiqQueueLiquidate": [
+      "LiqQueue"
+    ],
+    "ILiqQueueSelfWire": [
+      "LiqQueue"
+    ],
+    "ILiqQueueView": [
+      "LiqQueue"
+    ],
+    "ILiquidationEngine": [
+      "LiquidationEngine"
+    ],
+    "ILiquidationEngineLastLiq": [
+      "LiquidationEngine"
+    ],
+    "ILiquidationEngineResult": [
+      "LiquidationEngine"
+    ],
+    "ILiquidationEscrow": [
+      "LiquidationEscrow"
+    ],
+    "ILiquidationPositionView": [
+      "Cdp"
+    ],
+    "ILiquidityStressIndex": [
+      "LiquidityStressController"
+    ],
+    "ILqBidderVaultLensViews": [
+      "LqBidderVault"
+    ],
+    "ILqLegDraw": [
+      "LiqQueue"
+    ],
+    "ILqLegStake": [
+      "Transmuter"
+    ],
+    "ILqPot": [
+      "TranchePotAdapter"
+    ],
+    "ILqRegistryViewLite": [
+      "LqProfileRegistry"
+    ],
+    "ILqSeed": [
+      "LqProfileRegistry"
+    ],
+    "ILqTransmuterDraw": [
+      "Transmuter"
+    ],
+    "ILqVirtualBid": [
+      "LiqQueue"
+    ],
+    "ILqVirtualDepth": [
+      "LqProfileRegistry"
+    ],
+    "ILtvDiscoBootstrap": [
+      "LtvDisco"
+    ],
+    "ILtvDiscoCapViews": [
+      "LtvDisco"
+    ],
+    "ILtvDiscoForAcquisition": [
+      "LtvDisco"
+    ],
+    "ILtvDiscoMbrnSink": [
+      "LtvDisco"
+    ],
+    "ILtvDiscoMbrnYield": [
+      "LtvDisco"
+    ],
+    "ILtvDiscoQueueAuction": [
+      "LtvDisco"
+    ],
+    "ILtvDiscoRateView": [
+      "LtvDisco"
+    ],
+    "IOracleForDisco": [
+      "Oracle"
+    ],
+    "IOracleMin": [
+      "Oracle"
+    ],
+    "IOracleSource": [
+      "ChainlinkAdapter",
+      "Erc4626UnwrapAdapter",
+      "UniswapV3Adapter"
+    ],
+    "IOracleTemplateFactory": [
+      "OracleTemplateFactory"
+    ],
+    "IOracleView": [
+      "Oracle"
+    ],
+    "IPointsAwardable": [
+      "PointsSystem"
+    ],
+    "IPositionCustody": [
+      "PositionCustody"
+    ],
+    "IBlacklistAuctionStarter": [
+      "Auction"
+    ],
+    "IRedemptionEngine": [
+      "RedemptionEngine"
+    ],
+    "IRedemptionShortfallView": [
+      "RedemptionEngine"
+    ],
+    "IRevDistRecordRevenue": [
+      "RevenueDistributor"
+    ],
+    "IRevDistReserveAbsorber": [
+      "RevenueDistributor"
+    ],
+    "IRevDistRevenueRouter": [
+      "RevenueDistributor"
+    ],
+    "IRevenueDistributor": [
+      "RevenueDistributor"
+    ],
+    "IRotationStrategistLensViews": [
+      "RotationStrategist"
+    ],
+    "ISellRouterLite": [
+      "UniswapV3SellWallRouter"
+    ],
+    "ISellWallRouter": [
+      "UniswapV3SellWallRouter"
+    ],
+    "IStakingVotingPower": [
+      "Staking"
+    ],
+    "ITransmuteSwap": [
+      "Transmuter"
+    ],
+    "ITransmuterAcquisitionView": [
+      "Transmuter"
+    ],
+    "ITransmuterAddRevenue": [
+      "Transmuter"
+    ],
+    "ITransmuterAssignBadDebt": [
+      "Transmuter"
+    ],
+    "ITransmuterCarryDraw": [
+      "Transmuter"
+    ],
+    "ITransmuterDrawTracker": [
+      "Transmuter"
+    ],
+    "ITransmuterJuniorAbsorber": [
+      "Transmuter"
+    ],
+    "ITransmuterLiquidityView": [
+      "Transmuter"
+    ],
+    "ITransmuterPegSwap": [
+      "Transmuter"
+    ],
+    "ITransmuterRefill": [
+      "Transmuter"
+    ],
+    "ITransmuterRedemptionClose": [
+      "Transmuter"
+    ],
+    "ITransmuterReserved": [
+      "Transmuter"
+    ],
+    "ITransmuterSeniorAbsorber": [
+      "Transmuter"
+    ],
+    "ITransmuterTranche": [
+      "Transmuter"
+    ],
+    "ITransmuterPairedRedemption": [
+      "Transmuter"
+    ],
+    "ITransmuterPairedRevenue": [
+      "Transmuter"
+    ],
+    "ITransmuterTrancheLensViews": [
+      "Transmuter"
+    ],
+    "ITransmuterTrancheView": [
+      "Transmuter"
+    ],
+    "ITransmuterUtilizationView": [
+      "Transmuter"
+    ],
+    "ITransmuterVaultView": [
+      "Transmuter"
+    ],
+    "ITwalOracle": [
+      "TwalOracle"
+    ],
+    "IUsdeCoolingViews": [
+      "DeploymentVaultUSDe"
+    ],
+    "IVaultInit": [
+      "DeploymentVault4626",
+      "DeploymentVaultAaveV3",
+      "DeploymentVaultUSDe",
+      "DeploymentVaultYearnV2"
+    ],
+    "IVaultRegistryMin": [
+      "DeploymentVaultFactory"
+    ],
+    "ICdpPositionReader": [
+      "Cdp"
+    ],
+    "ICuratorRegistryIsListed": [
+      "CuratorRegistry"
+    ],
+    "ILtvDiscoClaimViews": [
+      "LtvDisco"
+    ],
+    "ILtvDiscoBacking": [
+      "LtvDisco"
+    ],
+    "IPointsDebtSource": [
+      "PointsSystem"
+    ],
+    "IPointsLossReport": [
+      "PointsSystem"
+    ],
+    "IPointsEpochClaim": [
+      "PointsSystem"
+    ],
+    "IPointsDepositor": [
+      "PointsSystem"
+    ],
+    "IVaultCurator": [
+      "CuratorVault"
+    ],
+    "IVolPriceSource": [
+      "Oracle"
+    ],
+    "IVolWindowSource": [
+      "VolatilityTracker"
+    ],
+    "IVaultRedemptionCapable": [
+      "DiscoVault",
+      "TrancheVault"
+    ],
+    "ISacrificeLedger": [
+      "SacrificeLedger"
+    ],
+    "IShareTimeLedger": [
+      "TrancheShareHistory"
+    ]
+  },
+  "external": {
+    "IAaveV3PoolMinimal": "Aave V3 Pool \u2014 third-party lending venue.",
+    "IAggregatorV3": "Chainlink AggregatorV3 price feed.",
+    "ICarryLensToken": "The paired ERC20 discovered from a canonically bound curator bond escrow.",
+    "IERC20Decimals": "Any ERC20. Read in Erc4626UnwrapAdapter's constructor off the vault's `asset()` — the underlying token is caller/venue-supplied, not an in-repo contract.",
+    "IERC20DecimalsLite": "Any ERC20. Deliberately duck-typed; the target is arbitrary collateral, not an in-repo contract.",
+    "IERC20DecimalsMin": "Any ERC20. Cdp supply-cap decimals probe (setAssetToken); same duck-typed shape as IERC20DecimalsLite, distinct name to avoid an import collision with LtvDisco's file-level declaration.",
+    "IERC20Permit": "EIP-2612 on arbitrary ERC20s (CdpRouter permit path). MembraneToken satisfies it, but the call target is user-supplied.",
+    "IERC4626Rate": "Any third-party ERC-4626 yield vault (sUSDS/syrupUSDC/scrvUSD/...) priced by Erc4626UnwrapAdapter; the vault address is constructor-supplied at adapter deployment, not an in-repo contract.",
+    "IExternalVenue4626": "Any third-party ERC-4626 venue a DeploymentVault deploys into.",
+    "IFiatTokenBlacklist": "Circle FiatTokenV2 (USDC) blacklist surface.",
+    "IMintableBurnableERC20": "Protocol-controlled ERC20s. MembraneToken implements it, but Tokenfactory casts arbitrary IERC20 handles.",
+    "IPMarketMinimal": "Pendle PMarket. readTokens() is read by ExpirySeriesAdapter (constructor + realizability probe); the market address is curated/deploy-supplied, not an in-repo contract.",
+    "IPPYLpOracle": "Pendle PendlePYLpOracle (template-fixed address). getPtToAssetRate/getOracleState read by ExpirySeriesAdapter; third-party infra, not an in-repo contract.",
+    "IPPrincipalTokenMinimal": "Pendle PrincipalToken. expiry()/isExpired() (and SY()/factory() via low-level staticcall) consumed by ExpirySeriesAdapter; the PT is a Pendle-minted token, not an in-repo contract.",
+    "IPYieldContractFactoryMinimal": "Pendle YieldContractFactory. isPT(address) checked by ExpirySeriesAdapter.isMember via low-level staticcall against a template-fixed allowlist; third-party contract, not in-repo.",
+    "IStakedUsdeMinimal": "Ethena sUSDe.",
+    "ISwapRouter": "Uniswap V3 SwapRouter.",
+    "IUniswapV3Factory": "Uniswap V3 factory.",
+    "IUniswapV3Pool": "Uniswap V3 pool.",
+    "IUniswapV3PoolMinimal": "Uniswap V3 pool (minimal read surface used by V3PoolSelector).",
+    "IVaultAsset": "Any ERC-4626-ish vault's asset() getter; the target is a registry-supplied address.",
+    "IYearnV2VaultMinimal": "Yearn V2 vault."
+  },
+  "unimplemented": {
+    "IAcquisitionCapView": "R16 seam, NO IMPLEMENTER YET. LiquidityStressController.leadEndsAt reads capReachedAt() through try/catch once the SET-ONCE acquisition address is wired; unwired (the deploy default) the points-first lead is the 2-day maximum. The demand-triggered acquisition contract implements it when built.",
+    "IEmissionsVoting": "NO IMPLEMENTER ANYWHERE. hasAnyVotes(address) is called at contracts/LtvDisco.sol:888, but script/DeployFullSystem.s.sol:569 wires emissionsVoting = address(0), so the guard at LtvDisco.sol:886 keeps it dormant. LATENT: wiring any real address makes that try/catch fail permanently and silently."
+  },
+  "waivers": {
+    "_README": [
+      "ACCEPTED-RED BASELINE / DEFECT REGISTER. Each entry is a verified selector",
+      "mismatch that predates this gate. The gate is green on merge and red on",
+      "anything NEW, exactly as scripts/check-sizes.sh baselines the known-red",
+      "EIP-170 trio. Removing an entry is how a defect gets closed."
+    ],
+    "IDebtAuctionStarter.startMBRNSale(bytes32,uint256)": "SC-6 \u2014 Auction implements startMBRNSale(uint256,bytes32,uint256) at Auction.sol:602; arity/order drift. Called LiquidationEngine.sol:1789 with no try/catch. Dormant today because both deploy scripts wire debtAuction = address(0) (DeployFullSystem.s.sol:548), so _step8_badDebtCheck early-returns. Wiring the real Auction would revert the whole liquidation.",
+    "IRevenueDistributor.notifyStakingFee(address,uint256)": "SC-7 \u2014 declared at Staking.sol:18; RevenueDistributor has no such function. No call site today, so inert. Kept mapped rather than deleted so the mismatch stays visible.",
+    "IStakingVotingPower.votingPowerOf(address)": "SC-7 \u2014 declared at Governance.sol:16; Staking has no votingPowerOf. No call site today."
+  }
+}

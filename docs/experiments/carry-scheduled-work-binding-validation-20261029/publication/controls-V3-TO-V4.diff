@@ -1,0 +1,44 @@
+--- /private/tmp/test_verify_binding_review_packet.py.publication-V3-fixture-history
++++ /private/tmp/test_verify_binding_review_packet.py
+@@ -16,7 +16,7 @@
+         cls.parser=cls.store.module('verifier-dependencies/selected-results-parser.py',V.PARSER_SHA,'parser_controls');cls.model=cls.store.module('formal-current/runner.py',V.MODEL_SHA,'model_controls');cls.model.read_json=lambda p:cls.model.strict_json(p.read_text())
+     def archive(self,entries,rows,mutation=None):
+         with tempfile.TemporaryDirectory() as folder:
+-            p=pathlib.Path(folder)/'test.tar.gz'
++            p=pathlib.Path(folder).resolve(strict=True)/'test.tar.gz'
+             with p.open('wb') as raw:
+                 with gzip.GzipFile(filename='',fileobj=raw,mode='wb',mtime=0) as gz:
+                     with tarfile.open(fileobj=gz,mode='w|',format=tarfile.PAX_FORMAT) as t:
+@@ -28,12 +28,12 @@
+     def test_valid_regular_unique_archive(self):
+         rows=[{'member':'raw.json','bytes':2,'sha256':V.digest(b'{}')}];self.assertEqual(self.archive([('raw.json',b'{}')],rows),{'raw.json':b'{}'})
+     def test_corrupt_member_content_rejected_even_with_correct_outer_hash(self):
+-        with self.assertRaises(ValueError):self.archive([('raw.json',b'[]')],[{'member':'raw.json','bytes':2,'sha256':V.digest(b'{}')}])
++        with self.assertRaisesRegex(ValueError,r'^member bytes/hash differ$'):self.archive([('raw.json',b'[]')],[{'member':'raw.json','bytes':2,'sha256':V.digest(b'{}')}])
+     def test_duplicate_member_rejected(self):
+-        with self.assertRaises(ValueError):self.archive([('raw.json',b'{}'),('raw.json',b'{}')],[{'member':'raw.json','bytes':2,'sha256':V.digest(b'{}')}])
++        with self.assertRaisesRegex(ValueError,r'^unexpected/duplicate tar member$'):self.archive([('raw.json',b'{}'),('raw.json',b'{}')],[{'member':'raw.json','bytes':2,'sha256':V.digest(b'{}')}])
+     def test_missing_raw_member_rejected(self):
+-        with self.assertRaises(ValueError):self.archive([], [{'member':'raw.json','bytes':2,'sha256':V.digest(b'{}')}])
+-        with self.assertRaises(ValueError):V.Store({}).get('missing-stdout')
++        with self.assertRaisesRegex(ValueError,r'^missing/unsorted members$'):self.archive([], [{'member':'raw.json','bytes':2,'sha256':V.digest(b'{}')}])
++        with self.assertRaisesRegex(ValueError,r'^missing raw evidence: missing-stdout$'):V.Store({}).get('missing-stdout')
+     def test_failed_native_outcome_not_positive(self):
+         text='Ran 1 test for test/X.t.sol:Suite\n[FAIL: reason] test_A() (gas: 1)\nSuite result: FAILED. 0 passed; 1 failed; 0 skipped\n'
+         with self.assertRaises(ValueError):self.parser.parse_selected(V.Text(text.encode()),{'Suite':['test_A']})
+@@ -89,12 +89,12 @@
+             with self.assertRaises(ValueError):V.trace_shape(bad)
+     def test_exact_REGTYPE_rejects_AREG_even_with_valid_outer_hash(self):
+         def mutate(info):info.type=tarfile.AREGTYPE
+-        with self.assertRaises(ValueError):self.archive([('raw.json',b'{}')],[{'member':'raw.json','bytes':2,'sha256':V.digest(b'{}')}],mutate)
++        with self.assertRaisesRegex(ValueError,r'^noncanonical regular tar metadata$'):self.archive([('raw.json',b'{}')],[{'member':'raw.json','bytes':2,'sha256':V.digest(b'{}')}],mutate)
+     def test_unknown_PAX_key_rejected_even_with_valid_outer_hash(self):
+         def mutate(info):info.pax_headers={'comment':'not-canonical'}
+-        with self.assertRaises(ValueError):self.archive([('raw.json',b'{}')],[{'member':'raw.json','bytes':2,'sha256':V.digest(b'{}')}],mutate)
++        with self.assertRaisesRegex(ValueError,r'^unapproved PAX metadata$'):self.archive([('raw.json',b'{}')],[{'member':'raw.json','bytes':2,'sha256':V.digest(b'{}')}],mutate)
+     def test_normalized_relative_name_required_even_with_valid_outer_hash(self):
+-        with self.assertRaises(ValueError):self.archive([('./raw.json',b'{}')],[{'member':'raw.json','bytes':2,'sha256':V.digest(b'{}')}])
++        with self.assertRaisesRegex(ValueError,r'^noncanonical relative tar name$'):self.archive([('./raw.json',b'{}')],[{'member':'raw.json','bytes':2,'sha256':V.digest(b'{}')}])
+     def test_long_name_path_only_PAX_is_legitimate(self):
+         name='long/'+('a'*110)+'.json';self.assertEqual(self.archive([(name,b'{}')],[{'member':name,'bytes':2,'sha256':V.digest(b'{}')}]),{name:b'{}'})
+ if __name__=='__main__':unittest.main()

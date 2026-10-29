@@ -1,0 +1,152 @@
+{
+  "phases": [
+    {
+      "label": "publication-worker",
+      "command": [
+        "/opt/homebrew/Cellar/python@3.14/3.14.7/Frameworks/Python.framework/Versions/3.14/bin/python3.14",
+        "-I",
+        "-S",
+        "-B",
+        "/private/tmp/run_binding_review_publication.py",
+        "--worker",
+        "/private/tmp/carry-binding-publication-driver-4907c262615c47998133758f5648defb",
+        "--token",
+        "bd6f5c4cf37a427cbc3ee87de63ce393"
+      ],
+      "cwd": "/private/tmp/carry-binding-publication-driver-4907c262615c47998133758f5648defb",
+      "started": true,
+      "process_group": 95224,
+      "exit_code": 0,
+      "stdout_sha256": "21907f87c91053e0e28265b7cb6b77c30ff90dce50b59c29c6dc92bf549e9ae7",
+      "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    }
+  ],
+  "classification": "packet-assembly-and-isolated-controls-complete-parent-review-required",
+  "resource_abort": false,
+  "timed_out": false,
+  "deadline_seconds": 600,
+  "additional_output_reserve_bytes": 67108864,
+  "pins_before_sha256": {
+    "/opt/homebrew/Cellar/python@3.14/3.14.7/Frameworks/Python.framework/Versions/3.14/bin/python3.14": "f245e89c269b4f4b92efced9c0ef59677a12467c62b9aa370151fdb12938adb6",
+    "/private/tmp/assemble_binding_review_packet.py": "77842cd657128a74bc59a8e712e65fa0134907f9b9e99d9346741bf219c5d35d",
+    "/private/tmp/carry-scheduled-binding-review-publication-FROZEN-PLAN-V4.json": "afd9a382675ce29ede70317fce09800691466d340a8214722b8d32fffab27fc6",
+    "/private/tmp/carry-l6-replay-restore-20261028-d12e7e05b16645c9a9e88c4e1778215e/pins/guard.py": "07915a155e307eb47fa796264f52ee8f35d490f156832fad150eeae293a37b89",
+    "/private/tmp/carry-l6-replay-restore-20261028-d12e7e05b16645c9a9e88c4e1778215e/pins/helper.py": "68dd3b6f654615563dc3c9c113ca6354340766ef1caf9192898e88bc6cc7a9de",
+    "/private/tmp/carry-owned-archived-ir-cleanup.py": "7b9001ef44a17fc489ebfb748ed907a3720030137702c3ccd239435ecf0ad364",
+    "/private/tmp/verify_binding_review_packet.py": "7e0e635507c9dcb669231266d8a18225534661e62127d28f11de3dc500b31efa",
+    "/private/tmp/test_verify_binding_review_packet.py": "ff353ad08a0759b309c925a605c4888d58eaacc1ca593af250c335d0d3cd7da4",
+    "/bin/ps": "5c4fc5869083424097c3593818d465f92eae080ea976acf026a30e7a960174cd",
+    "/usr/bin/memory_pressure": "802128d306c957a2ee2f9b87d33cd131162f82d7c7059fb809b7493c4d98fd0c",
+    "/usr/sbin/sysctl": "7c163310feced0fae2cc225e96cb98fb57528b62f5eeccbfde4100275b61baca",
+    "/private/tmp/run_binding_review_publication.py": "8af0bd3650f460028c21bb0a863b28ae1cb65ca1c4921842efffe859f1afe6f6"
+  },
+  "runner_sha256": "8af0bd3650f460028c21bb0a863b28ae1cb65ca1c4921842efffe859f1afe6f6",
+  "scope": "private packet assembly and isolated portable controls; no repository writes/native compiler/prover jobs",
+  "mutex_policy": "assembler CLI owns phase1; supervisor acquires nonblocking mutex before controls; stop if gap is won by another job",
+  "minimum_free_bytes": 1996439552,
+  "minimum_memory_free_percent": 42,
+  "peak_process_group_rss_bytes": 348749824,
+  "resource_samples": 263,
+  "maximum_sample_gap_seconds": 0.4713785830026609,
+  "last_resource_sample": {
+    "monotonic": 34506.797884208,
+    "free_bytes": 1996439552,
+    "memory_free_percent": 42,
+    "group_rss_bytes": 0
+  },
+  "package_input_files": 1435,
+  "command": [
+    "/opt/homebrew/Cellar/python@3.14/3.14.7/Frameworks/Python.framework/Versions/3.14/bin/python3.14",
+    "-I",
+    "-S",
+    "-B",
+    "/private/tmp/run_binding_review_publication.py",
+    "--worker",
+    "/private/tmp/carry-binding-publication-driver-4907c262615c47998133758f5648defb",
+    "--token",
+    "bd6f5c4cf37a427cbc3ee87de63ce393"
+  ],
+  "worker_exit_code": 0,
+  "portable_facts": {
+    "model": {
+      "directed_tests": 18,
+      "maximum_steps": 30,
+      "qualification": "bounded observations only; zero is not reachability evidence; no symbolic/Lean/Halmos/Apalache proof",
+      "reported_package_identity": {
+        "bytes": 28253057,
+        "files": 4664,
+        "root": "/opt/homebrew/lib/node_modules/@informalsystems/quint",
+        "sha256": "f874ae63b40ed6e64054a178589ba1f21124d5733d2b29706c73ae24dbbe8965"
+      },
+      "samples_each": 100,
+      "simulation_samples": 10000,
+      "trace_states": 31,
+      "witness_counts": [
+        1195,
+        435,
+        39,
+        0
+      ]
+    },
+    "native70": {
+      "artifacts": 9,
+      "executed_bodies": 70,
+      "original_wrapper_exit": 0,
+      "settings_sha256": "7d2ae9107c541b18b08384083d5ebc9bd0066406b311410a80648f7f98474109",
+      "sources": 54
+    },
+    "native80k": {
+      "artifacts": 8,
+      "executed_bodies": 8,
+      "original_wrapper_exit": 2,
+      "settings_sha256": "5fc5db1781ffba870b5ee8ffd904eb0f4405cf3bce7c8faefdf0ac95d7be6a84",
+      "sources": 53
+    },
+    "scope": "review evidence only; no merge/deploy/adoption/campaign/formal proof"
+  },
+  "packet_root": "/private/tmp/carry-scheduled-binding-review-packet-cbde900b656d463ca1daed2cf4c2cc04",
+  "manifest_sha256": "83a1bca7ad11a759571cde62504bb3b2b9e6f0c155934bcc8f1a616918d96a79",
+  "positive_control_methods": [
+    "test_abi_and_layout_boolean_integer_rejected",
+    "test_abi_null_shape_not_consistent_proof",
+    "test_backend_actual_samples_typed_and_measured",
+    "test_corrupt_member_content_rejected_even_with_correct_outer_hash",
+    "test_deployed_code_and_reference_presence_bound",
+    "test_duplicate_member_rejected",
+    "test_exact_REGTYPE_rejects_AREG_even_with_valid_outer_hash",
+    "test_failed_native_outcome_not_positive",
+    "test_long_name_path_only_PAX_is_legitimate",
+    "test_missing_raw_member_rejected",
+    "test_normalized_relative_name_required_even_with_valid_outer_hash",
+    "test_only_exact_two_uncompiled_test_roots_pruned",
+    "test_optimizer_bool_integer_and_ast_null_rejected",
+    "test_original_failed_wrapper_never_promoted",
+    "test_raw_metadata_string_not_normalized",
+    "test_saved_state_trace_requires_31_shaped_states",
+    "test_stateless_layout_requires_real_typed_state_declarations",
+    "test_unknown_PAX_key_rejected_even_with_valid_outer_hash",
+    "test_valid_regular_unique_archive"
+  ],
+  "worker_report_sha256": "87fd47f0bded4597cd48cca2cac225eb28d7a573d0b376ae13e213247a3fa0bf",
+  "package_inputs_conserved": true,
+  "pins_after_sha256": {
+    "/opt/homebrew/Cellar/python@3.14/3.14.7/Frameworks/Python.framework/Versions/3.14/bin/python3.14": "f245e89c269b4f4b92efced9c0ef59677a12467c62b9aa370151fdb12938adb6",
+    "/private/tmp/assemble_binding_review_packet.py": "77842cd657128a74bc59a8e712e65fa0134907f9b9e99d9346741bf219c5d35d",
+    "/private/tmp/carry-scheduled-binding-review-publication-FROZEN-PLAN-V4.json": "afd9a382675ce29ede70317fce09800691466d340a8214722b8d32fffab27fc6",
+    "/private/tmp/carry-l6-replay-restore-20261028-d12e7e05b16645c9a9e88c4e1778215e/pins/guard.py": "07915a155e307eb47fa796264f52ee8f35d490f156832fad150eeae293a37b89",
+    "/private/tmp/carry-l6-replay-restore-20261028-d12e7e05b16645c9a9e88c4e1778215e/pins/helper.py": "68dd3b6f654615563dc3c9c113ca6354340766ef1caf9192898e88bc6cc7a9de",
+    "/private/tmp/carry-owned-archived-ir-cleanup.py": "7b9001ef44a17fc489ebfb748ed907a3720030137702c3ccd239435ecf0ad364",
+    "/private/tmp/verify_binding_review_packet.py": "7e0e635507c9dcb669231266d8a18225534661e62127d28f11de3dc500b31efa",
+    "/private/tmp/test_verify_binding_review_packet.py": "ff353ad08a0759b309c925a605c4888d58eaacc1ca593af250c335d0d3cd7da4",
+    "/bin/ps": "5c4fc5869083424097c3593818d465f92eae080ea976acf026a30e7a960174cd",
+    "/usr/bin/memory_pressure": "802128d306c957a2ee2f9b87d33cd131162f82d7c7059fb809b7493c4d98fd0c",
+    "/usr/sbin/sysctl": "7c163310feced0fae2cc225e96cb98fb57528b62f5eeccbfde4100275b61baca",
+    "/private/tmp/run_binding_review_publication.py": "8af0bd3650f460028c21bb0a863b28ae1cb65ca1c4921842efffe859f1afe6f6"
+  },
+  "owned_groups_confirmed_gone": true,
+  "exit_code": 0,
+  "elapsed_seconds": 54.570681249999325,
+  "terminal_cancellation_cutoff_sealed": true,
+  "cancellation_signal_count": 0,
+  "cancellation_signals": []
+}

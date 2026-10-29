@@ -1,0 +1,92 @@
+{
+  "phases": [
+    {
+      "label": "publication-worker",
+      "command": [
+        "/opt/homebrew/Cellar/python@3.14/3.14.7/Frameworks/Python.framework/Versions/3.14/bin/python3.14",
+        "-I",
+        "-S",
+        "-B",
+        "/private/tmp/run_binding_review_publication.py",
+        "--worker",
+        "/private/tmp/carry-binding-publication-driver-309c34f157a54e549b0b88fcdcc94e4c",
+        "--token",
+        "731654edb89343c1be391935546883b0"
+      ],
+      "cwd": "/private/tmp/carry-binding-publication-driver-309c34f157a54e549b0b88fcdcc94e4c",
+      "started": true,
+      "process_group": 88823,
+      "exit_code": 2,
+      "stdout_sha256": "4e982118517d93386dbf5379015d49193cc308b2f80e60c7d876fbe913a6e3ff",
+      "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    }
+  ],
+  "classification": "inconclusive",
+  "resource_abort": false,
+  "timed_out": false,
+  "deadline_seconds": 600,
+  "additional_output_reserve_bytes": 67108864,
+  "pins_before_sha256": {
+    "/opt/homebrew/Cellar/python@3.14/3.14.7/Frameworks/Python.framework/Versions/3.14/bin/python3.14": "f245e89c269b4f4b92efced9c0ef59677a12467c62b9aa370151fdb12938adb6",
+    "/private/tmp/assemble_binding_review_packet.py": "77842cd657128a74bc59a8e712e65fa0134907f9b9e99d9346741bf219c5d35d",
+    "/private/tmp/carry-scheduled-binding-review-publication-FROZEN-PLAN-V3.json": "c5d498fff3c8d6872acbfc4d6437ecd2a52b5b62d45a67d2e802b7a0ed7abf04",
+    "/private/tmp/carry-l6-replay-restore-20261028-d12e7e05b16645c9a9e88c4e1778215e/pins/guard.py": "07915a155e307eb47fa796264f52ee8f35d490f156832fad150eeae293a37b89",
+    "/private/tmp/carry-l6-replay-restore-20261028-d12e7e05b16645c9a9e88c4e1778215e/pins/helper.py": "68dd3b6f654615563dc3c9c113ca6354340766ef1caf9192898e88bc6cc7a9de",
+    "/private/tmp/carry-owned-archived-ir-cleanup.py": "7b9001ef44a17fc489ebfb748ed907a3720030137702c3ccd239435ecf0ad364",
+    "/private/tmp/verify_binding_review_packet.py": "7e0e635507c9dcb669231266d8a18225534661e62127d28f11de3dc500b31efa",
+    "/private/tmp/test_verify_binding_review_packet.py": "7b542d50716355cabd009ad950dd3396595a04a1a3eed19e28e3ff0541eea757",
+    "/bin/ps": "5c4fc5869083424097c3593818d465f92eae080ea976acf026a30e7a960174cd",
+    "/usr/bin/memory_pressure": "802128d306c957a2ee2f9b87d33cd131162f82d7c7059fb809b7493c4d98fd0c",
+    "/usr/sbin/sysctl": "7c163310feced0fae2cc225e96cb98fb57528b62f5eeccbfde4100275b61baca",
+    "/private/tmp/run_binding_review_publication.py": "c9984d263700deb6a424978b61ebf9a3388af0cb8564e427c15df9d7e98e317a"
+  },
+  "runner_sha256": "c9984d263700deb6a424978b61ebf9a3388af0cb8564e427c15df9d7e98e317a",
+  "scope": "private packet assembly and isolated portable controls; no repository writes/native compiler/prover jobs",
+  "mutex_policy": "assembler CLI owns phase1; supervisor acquires nonblocking mutex before controls; stop if gap is won by another job",
+  "minimum_free_bytes": 2027151360,
+  "minimum_memory_free_percent": 43,
+  "peak_process_group_rss_bytes": 55099392,
+  "resource_samples": 105,
+  "maximum_sample_gap_seconds": 0.47705329099699156,
+  "last_resource_sample": {
+    "monotonic": 33971.475655,
+    "free_bytes": 2027151360,
+    "memory_free_percent": 47,
+    "group_rss_bytes": 0
+  },
+  "package_input_files": 1435,
+  "command": [
+    "/opt/homebrew/Cellar/python@3.14/3.14.7/Frameworks/Python.framework/Versions/3.14/bin/python3.14",
+    "-I",
+    "-S",
+    "-B",
+    "/private/tmp/run_binding_review_publication.py",
+    "--worker",
+    "/private/tmp/carry-binding-publication-driver-309c34f157a54e549b0b88fcdcc94e4c",
+    "--token",
+    "731654edb89343c1be391935546883b0"
+  ],
+  "worker_exit_code": 2,
+  "error": "ValueError: guarded publication worker failed",
+  "package_inputs_conserved": true,
+  "pins_after_sha256": {
+    "/opt/homebrew/Cellar/python@3.14/3.14.7/Frameworks/Python.framework/Versions/3.14/bin/python3.14": "f245e89c269b4f4b92efced9c0ef59677a12467c62b9aa370151fdb12938adb6",
+    "/private/tmp/assemble_binding_review_packet.py": "77842cd657128a74bc59a8e712e65fa0134907f9b9e99d9346741bf219c5d35d",
+    "/private/tmp/carry-scheduled-binding-review-publication-FROZEN-PLAN-V3.json": "c5d498fff3c8d6872acbfc4d6437ecd2a52b5b62d45a67d2e802b7a0ed7abf04",
+    "/private/tmp/carry-l6-replay-restore-20261028-d12e7e05b16645c9a9e88c4e1778215e/pins/guard.py": "07915a155e307eb47fa796264f52ee8f35d490f156832fad150eeae293a37b89",
+    "/private/tmp/carry-l6-replay-restore-20261028-d12e7e05b16645c9a9e88c4e1778215e/pins/helper.py": "68dd3b6f654615563dc3c9c113ca6354340766ef1caf9192898e88bc6cc7a9de",
+    "/private/tmp/carry-owned-archived-ir-cleanup.py": "7b9001ef44a17fc489ebfb748ed907a3720030137702c3ccd239435ecf0ad364",
+    "/private/tmp/verify_binding_review_packet.py": "7e0e635507c9dcb669231266d8a18225534661e62127d28f11de3dc500b31efa",
+    "/private/tmp/test_verify_binding_review_packet.py": "7b542d50716355cabd009ad950dd3396595a04a1a3eed19e28e3ff0541eea757",
+    "/bin/ps": "5c4fc5869083424097c3593818d465f92eae080ea976acf026a30e7a960174cd",
+    "/usr/bin/memory_pressure": "802128d306c957a2ee2f9b87d33cd131162f82d7c7059fb809b7493c4d98fd0c",
+    "/usr/sbin/sysctl": "7c163310feced0fae2cc225e96cb98fb57528b62f5eeccbfde4100275b61baca",
+    "/private/tmp/run_binding_review_publication.py": "c9984d263700deb6a424978b61ebf9a3388af0cb8564e427c15df9d7e98e317a"
+  },
+  "owned_groups_confirmed_gone": true,
+  "exit_code": 2,
+  "elapsed_seconds": 22.223264749998634,
+  "terminal_cancellation_cutoff_sealed": true,
+  "cancellation_signal_count": 0,
+  "cancellation_signals": []
+}

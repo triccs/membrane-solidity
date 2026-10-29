@@ -1,0 +1,14 @@
+Traceback (most recent call last):
+  File "/private/tmp/assemble_binding_review_packet.py", line 81, in <module>
+    if __name__=='__main__':main()
+                            ~~~~^^
+  File "/private/tmp/assemble_binding_review_packet.py", line 65, in main
+    helper.idle();need(helper.disk()['free_bytes']>=FLOOR,'Data floor during packaging');source=pathlib.Path(row['origin']);need(sha(source)==row['sha256'],'input changed before archive read')
+    ~~~~~~~~~~~^^
+  File "/private/tmp/carry-owned-archived-ir-cleanup.py", line 85, in idle
+    need(not(heavy or prover or PREFIX.lower() in command or any(run in command for run in RUNS)),'visible Forge/solc/prover/IR consumer pid '+str(pid))
+    ~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/private/tmp/carry-owned-archived-ir-cleanup.py", line 14, in need
+    if not ok:raise RuntimeError(msg)
+              ^^^^^^^^^^^^^^^^^^^^^^^
+RuntimeError: visible Forge/solc/prover/IR consumer pid 90449

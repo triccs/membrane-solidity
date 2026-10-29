@@ -2851,6 +2851,38 @@ proposal. Adapter source assignment retains its owner-only pre-renounce gate.
 
 ---
 
+### Scheduled-work demand/execution binding (dormant, PORT-ONLY)
+
+`KeeperScheduledWorkBinding` is an internal controller-context library, not a deployed controller or a funded economic root. It is presently orchestrated only by a test harness. Source: `contracts/lib/KeeperScheduledWorkBinding.sol:108-145`; `test/helpers/KeeperScheduledWorkExecutionHarness.sol:16-81`. Scope and retained measurements: `docs/CS3-KEEPER-SCHEDULED-WORK-BINDING.md`.
+
+| State | Meaning / source |
+|---|---|
+| `State.pins`, `bindingHash`, `configured` | One-time factory/child/work-ledger/venue/asset binding, rechecked on entry and completion (`KeeperScheduledWorkBinding.sol:31-37,83-91,108-115,350-374`). |
+| `demands[id]` | Permanent root/facts, shares, arbitrary producer-supplied basis, phase, ticket/epoch/key and start/terminal evidence (`KeeperScheduledWorkBinding.sol:58-70,122-145`). |
+| `entered`, `flight` | Storage-owned prestate and operation guard across the native call, cleared on completion (`KeeperScheduledWorkBinding.sol:72-91,147-164,333-348`). |
+| `hasActiveDemand`, `activeDemandId` | At most one admitted demand may be STARTED on the pinned child (`KeeperScheduledWorkBinding.sol:150-152,189-190,328-331`). |
+
+| Internal operation | Preconditions, actual calls and postconditions |
+|---|---|
+| `configure`, `admit` | Configure once with real factory provenance, child controller/ledger ownership and fixed venue/asset. Exact admission retries return the existing root. Altered facts conflict permanently. Root identity contains domain, chain, controller and opaque demandId only (`KeeperScheduledWorkBinding.sol:108-145,354-374`). |
+| `beginStart` → `completeStart` | COMMITTED, no active demand, idle child. Capture epoch, ticket count, controller balance and supply. The trusted atomic orchestrator calls the real child's request between helpers. Completion independently reads child/AsyncExitLedger, checks returned identifiers, exact share retirement and pending ticket facts, then records START evidence (`KeeperScheduledWorkBinding.sol:147-196`). |
+| `beginFinalize` → `completeFinalize` | Active STARTED demand with matching pending ticket and epoch. Capture actual receipts/count. The orchestrator calls real finalization only when requested. Completion verifies actual SETTLED state, receipt delta, unchanged count and idle child, then records execution (`KeeperScheduledWorkBinding.sol:198-246`). |
+| `reconcile` / already-settled branch | Direct permissionless finalization becomes observation, with zero executingCaller. Terminal retries preserve existing evidence. No observer execution/payment attribution (`KeeperScheduledWorkBinding.sol:198-208,248-278,286-309`). |
+
+The library performs read-only factory, child, AsyncExitLedger and WorkRootLedger calls. WorkRootLedger use is `actionKey(root, stage, 0)` only. It neither requests/finalizes exits itself nor creates/funds roots, pays fees or clears locks (`KeeperScheduledWorkBinding.sol:286-309,354-374`). The test controller owns typed native mutations. Atomic begin→native→complete wiring remains a trusted integration assumption, not production wiring validation.
+
+| Obligation | Statement | Class / status |
+|---|---|---|
+| KSWB-1 | Root/facts never change on retry, conflict or later lifecycle progress. Binding changes fail closed. | Structural / OPEN |
+| KSWB-2 | Storage prestate, entered guard and native child/ledger changes roll back together on any outer-call rejection. | Cross-organ / OPEN |
+| KSWB-3 | START evidence binds exact root, ticket, epoch, shares and reserved basis. Terminal evidence binds actual receipts/yield/loss, including zero receipt. | Cross-organ / OPEN |
+| KSWB-4 | Direct-finalize races yield observation only. Terminal replay never reopens work. Replacement/cross-family migration remain unsupported. | Structural / OPEN |
+| KSWB-5 | Production demand authority, one-time principal-basis consumption, controller forwarding and reward economics require separate implementation and verification. | Integration / OPEN |
+
+Measured evidence only: focused native70 passed with54 compiler sources/nine artifacts (receipt d36bfbda). Eight property bodies each passed10,000 cases, separately authenticated by receipt19aff3b5 with53 compiler sources/eight artifacts/1250 physical inputs. The original e60b wrapper remains INCONCLUSIVE for55/53 mismatch. Bounded Quint StageA passed typecheck,18 directed tests×100 and10,000 max30-step simulations (receipt553d3eeb). These are not formal completion, Solidity/model equivalence, coverage, mutation or gas acceptance. See the memo validation table for full identities and preserved failures.
+
+Canonical selected-demand registry entry and all six CI-mirror files are now applied locally: eight states and fourteen transitions, all ASSUMED. Official render produced87 machines and post-export comparison exited0. Active-branch source conformance failed1 with78 errors and55 warnings across14 preexisting machines, with no new binding diagnostic. Branch/global-pin version reconciliation remains open. App references were unchecked. Seven state-machine tests and restored-checker negative controls passed. Cross-repository publication is tracked in O11. Source-version reconciliation and failed conformance remain OPEN. No CURRENT promotion, full formal completion or merge readiness is claimed. Production demand/basis authority and reward-curve choices remain open.
+
 ## Appendix A — design rationale notes
 
 ### A.1 Why `constant` not `immutable` for hard caps

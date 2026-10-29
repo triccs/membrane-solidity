@@ -187,6 +187,21 @@ jobs:
       - name: Swallowed-catch gate
         run: scripts/check-swallowed-catch.sh
 
+  # Independent pure-Python checks: an earlier Solidity failure must not skip these.
+  state-machine:
+    name: state-machine conformance
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: State-machine checker negative controls
+        run: python3 scripts/test-state-machine.py
+
+      - name: State-machine conformance
+        run: python3 scripts/state-machine.py check
+
   # COLD MONOLITHIC BUILD GATE (2026-08-09).
   # out/ and cache/solidity-files-cache.json are partially TRACKED in this repo,
   # so every "fresh" checkout — CI runner or clone alike — actually starts WARM:

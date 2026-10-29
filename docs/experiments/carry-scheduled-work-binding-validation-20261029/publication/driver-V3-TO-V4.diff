@@ -1,0 +1,18 @@
+--- /private/tmp/run_binding_review_publication.py.publication-V3-fixture-history
++++ /private/tmp/run_binding_review_publication.py
+@@ -3,13 +3,13 @@
+ import argparse,ast,fcntl,hashlib,importlib.util,json,os,pathlib,re,subprocess,sys,time,uuid
+ PYTHON=pathlib.Path('/opt/homebrew/Cellar/python@3.14/3.14.7/Frameworks/Python.framework/Versions/3.14/bin/python3.14')
+ ASSEMBLER=pathlib.Path('/private/tmp/assemble_binding_review_packet.py')
+-PLAN=pathlib.Path('/private/tmp/carry-scheduled-binding-review-publication-FROZEN-PLAN-V3.json')
++PLAN=pathlib.Path('/private/tmp/carry-scheduled-binding-review-publication-FROZEN-PLAN-V4.json')
+ GUARD=pathlib.Path('/private/tmp/carry-l6-replay-restore-20261028-d12e7e05b16645c9a9e88c4e1778215e/pins/guard.py')
+ DEADLINE=GUARD.with_name('helper.py')
+ PHYSICAL=pathlib.Path('/private/tmp/carry-owned-archived-ir-cleanup.py')
+ VERIFIER=pathlib.Path('/private/tmp/verify_binding_review_packet.py')
+ CONTROLS=pathlib.Path('/private/tmp/test_verify_binding_review_packet.py')
+-PINS={PYTHON:'f245e89c269b4f4b92efced9c0ef59677a12467c62b9aa370151fdb12938adb6',ASSEMBLER:'77842cd657128a74bc59a8e712e65fa0134907f9b9e99d9346741bf219c5d35d',PLAN:'c5d498fff3c8d6872acbfc4d6437ecd2a52b5b62d45a67d2e802b7a0ed7abf04',GUARD:'07915a155e307eb47fa796264f52ee8f35d490f156832fad150eeae293a37b89',DEADLINE:'68dd3b6f654615563dc3c9c113ca6354340766ef1caf9192898e88bc6cc7a9de',PHYSICAL:'7b9001ef44a17fc489ebfb748ed907a3720030137702c3ccd239435ecf0ad364',VERIFIER:'7e0e635507c9dcb669231266d8a18225534661e62127d28f11de3dc500b31efa',CONTROLS:'7b542d50716355cabd009ad950dd3396595a04a1a3eed19e28e3ff0541eea757'}
++PINS={PYTHON:'f245e89c269b4f4b92efced9c0ef59677a12467c62b9aa370151fdb12938adb6',ASSEMBLER:'77842cd657128a74bc59a8e712e65fa0134907f9b9e99d9346741bf219c5d35d',PLAN:'afd9a382675ce29ede70317fce09800691466d340a8214722b8d32fffab27fc6',GUARD:'07915a155e307eb47fa796264f52ee8f35d490f156832fad150eeae293a37b89',DEADLINE:'68dd3b6f654615563dc3c9c113ca6354340766ef1caf9192898e88bc6cc7a9de',PHYSICAL:'7b9001ef44a17fc489ebfb748ed907a3720030137702c3ccd239435ecf0ad364',VERIFIER:'7e0e635507c9dcb669231266d8a18225534661e62127d28f11de3dc500b31efa',CONTROLS:'ff353ad08a0759b309c925a605c4888d58eaacc1ca593af250c335d0d3cd7da4'}
+ PINS.update({pathlib.Path('/bin/ps'):'5c4fc5869083424097c3593818d465f92eae080ea976acf026a30e7a960174cd',pathlib.Path('/usr/bin/memory_pressure'):'802128d306c957a2ee2f9b87d33cd131162f82d7c7059fb809b7493c4d98fd0c',pathlib.Path('/usr/sbin/sysctl'):'7c163310feced0fae2cc225e96cb98fb57528b62f5eeccbfde4100275b61baca'})
+ LOCK=pathlib.Path('/private/tmp/carry-foundry-global.lock');RESERVE=64*1024**2
+ SELF=pathlib.Path(__file__).resolve()
