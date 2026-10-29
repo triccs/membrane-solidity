@@ -1,0 +1,9 @@
+{
+  "status": "PASS",
+  "members": 186,
+  "direct_dependencies_verified": 3,
+  "strict_inconclusive_epochs": 3,
+  "semantic_credit": false,
+  "positive_after_control_tests": 66,
+  "scope": "Refusal cleanup validated; no score/new oracle/adoption"
+}

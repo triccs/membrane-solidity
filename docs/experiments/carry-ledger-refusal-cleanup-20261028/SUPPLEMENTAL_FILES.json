@@ -1,0 +1,61 @@
+{
+  "scope": "Files outside immutable186-member archive, excluding this manifest. Parent publication checks complete; no semanticcredit or futureoracle adoption.",
+  "files": {
+    "AUTHOR_CHECKS.json": {
+      "bytes": 1772,
+      "sha256": "700731cb32f19219330b37ef95c56d989da1de13776f7355ff35ecf8e55f4a17"
+    },
+    "AUTHOR_origins.stderr": {
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "AUTHOR_origins.stdout": {
+      "bytes": 249,
+      "sha256": "192599fc842cac414ca326ba6d6241352d5d78b8e7021d451a9d5d9bfb495aa7"
+    },
+    "AUTHOR_portable.stderr": {
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "AUTHOR_portable.stdout": {
+      "bytes": 249,
+      "sha256": "192599fc842cac414ca326ba6d6241352d5d78b8e7021d451a9d5d9bfb495aa7"
+    },
+    "AUTHOR_rejection-controls.stderr": {
+      "bytes": 114,
+      "sha256": "edecde55c6deed9a44f005853dbf1b80bb79f5daf63b49aa23fa401cf6e41cc0"
+    },
+    "AUTHOR_rejection-controls.stdout": {
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "EVIDENCE_MANIFEST.json": {
+      "bytes": 78074,
+      "sha256": "d443ec08990408b4afb3a48b23f032ffcc432806ed0e63f19c84edcc4be25782"
+    },
+    "PARENT_CONTROLS.log": {
+      "bytes": 114,
+      "sha256": "edecde55c6deed9a44f005853dbf1b80bb79f5daf63b49aa23fa401cf6e41cc0"
+    },
+    "PARENT_REVIEW.json": {
+      "bytes": 1806,
+      "sha256": "163b2a28af66f756ec05219d6555da30c21a26d61e2ae973ea2ab2c22fbe35a3"
+    },
+    "README.md": {
+      "bytes": 6522,
+      "sha256": "7cb1c2d76f6f723b455741b7a5fd3da1a52890c28ce29aa653fb60c71ffdaa12"
+    },
+    "evidence.tar.gz": {
+      "bytes": 6346871,
+      "sha256": "e9c271ba0ad16d17af63b2e8369ffec851ccdcf9cb19f02129b842dd6f8c7fc5"
+    },
+    "test_archive_controls.py": {
+      "bytes": 3721,
+      "sha256": "e4c2042fa9cd2b92d4be92dcd36ba072b195356bab14fbf9d445802380a7260f"
+    },
+    "verify_archive.py": {
+      "bytes": 13921,
+      "sha256": "fb151ac8317fa47dca36b172ccbeace29cfededf6ca4f4c58eab08f2fdec4e08"
+    }
+  }
+}

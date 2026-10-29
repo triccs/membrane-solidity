@@ -1,0 +1,31 @@
+{
+  "status": "APPROVED_REFUSAL_CLEANUP_PUBLICATION_ONLY",
+  "archive_sha256": "e9c271ba0ad16d17af63b2e8369ffec851ccdcf9cb19f02129b842dd6f8c7fc5",
+  "manifest_sha256": "d443ec08990408b4afb3a48b23f032ffcc432806ed0e63f19c84edcc4be25782",
+  "strict_verifier_sha256": "c88f7754c0077e338c2819e70d6e61cb1fae782da28d5e55dea33734da9f0ddf",
+  "checks": {
+    "strict_archive_and_current_origins": {
+      "status": "PASS",
+      "member_count": 186,
+      "payload_bytes": 14530742,
+      "archive_sha256": "e9c271ba0ad16d17af63b2e8369ffec851ccdcf9cb19f02129b842dd6f8c7fc5",
+      "origins_checked": true,
+      "scope": "archive integrity only; no semantic gate or portable runtime claim"
+    },
+    "portable_project_and_direct_dependencies": {
+      "status": "PASS",
+      "members": 186,
+      "direct_dependencies_verified": 3,
+      "strict_inconclusive_epochs": 3,
+      "semantic_credit": false,
+      "positive_after_control_tests": 66,
+      "scope": "Refusal cleanup validated; no score/new oracle/adoption"
+    },
+    "archive_refusal_reference_controls": {
+      "exit_code": 0,
+      "raw_log_sha256": "edecde55c6deed9a44f005853dbf1b80bb79f5daf63b49aa23fa401cf6e41cc0"
+    }
+  },
+  "review": "Root read actual README/verifier/control diffs, independently streamed all186/currentorigins, reconstructed defaultproject/direct3dependencies and ran15controls. Fresh nonauthor read-only review found no blocker after proof/reference binding hardening. Runtime0e7 independently authenticated in retained parentreviewf50f082d.",
+  "limits": "All three strict epochs remain INCONCLUSIVE/no semanticcredit. Pruning receipts bind actual checked execution; deleted unselected serialized artifacts are not independently revalidated. No futureoracle, campaign score, coverage gate, economic change or adoption."
+}

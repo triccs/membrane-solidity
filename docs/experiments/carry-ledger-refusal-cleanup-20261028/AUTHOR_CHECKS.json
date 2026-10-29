@@ -1,0 +1,39 @@
+{
+  "scope": "Hardened portable binding/current origins and15 pure controls; parent review pending",
+  "standalone_mutant_proof_equals_nested_receipt": true,
+  "standalone_after_proof_equals_nested_receipt": true,
+  "timing_difference": "NONE observed in exact typed canonical comparison",
+  "runs": [
+    {
+      "command": [
+        "/opt/homebrew/opt/python@3.14/bin/python3.14",
+        "-B",
+        "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/docs/experiments/carry-ledger-refusal-cleanup-20261028/verify_archive.py"
+      ],
+      "exit_code": 0,
+      "stdout_sha256": "192599fc842cac414ca326ba6d6241352d5d78b8e7021d451a9d5d9bfb495aa7",
+      "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "command": [
+        "/opt/homebrew/opt/python@3.14/bin/python3.14",
+        "-B",
+        "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/docs/experiments/carry-ledger-refusal-cleanup-20261028/verify_archive.py",
+        "--check-origins"
+      ],
+      "exit_code": 0,
+      "stdout_sha256": "192599fc842cac414ca326ba6d6241352d5d78b8e7021d451a9d5d9bfb495aa7",
+      "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "command": [
+        "/opt/homebrew/opt/python@3.14/bin/python3.14",
+        "-B",
+        "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/docs/experiments/carry-ledger-refusal-cleanup-20261028/test_archive_controls.py"
+      ],
+      "exit_code": 0,
+      "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stderr_sha256": "edecde55c6deed9a44f005853dbf1b80bb79f5daf63b49aa23fa401cf6e41cc0"
+    }
+  ]
+}
