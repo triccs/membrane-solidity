@@ -1,0 +1,89 @@
+--- keeper-binding-b1-loopback.py.UNEXECUTED-AUTHORDER-V1
++++ keeper-binding-b1-loopback.py
+@@ -69,6 +69,14 @@
+         f=Path(item['path']);need(f.is_file() and str(f.resolve())==item['resolved'] and f.stat().st_size==item['bytes'] and sha(f)==item['sha256'],'changed pin: '+name)
+     need(a.package_identity(p['package']['root'])==p['package'],'package tree changed')
+     return {k:v['sha256'] for k,v in p['pins'].items()}
++def authenticated_plan(expected_sha,supplied=None):
++    raw=PLAN.read_bytes()
++    need(type(expected_sha) is str and hashlib.sha256(raw).hexdigest()==expected_sha,'frozen plan SHA differs')
++    trusted=json.loads(raw)
++    need(type(trusted) is dict,'frozen plan must be an object')
++    if supplied is not None:
++        need(type(supplied) is dict and json.dumps(supplied,sort_keys=True,separators=(',',':'),allow_nan=False)==json.dumps(trusted,sort_keys=True,separators=(',',':'),allow_nan=False),'supplied plan differs from authenticated bytes')
++    return trusted
+ def transport_ready(p):
+     need(p.get('launch_state')=='ROOT-REVIEWED-READY','prospective B1 requires root review and durable class repin')
+     directory=p.get('durable_helper_classes_dir')
+@@ -94,7 +102,8 @@
+             i=words.index(flag)
+             return i+2<len(words) and words[i+2]=='KeeperBindingLoopbackServer' and p['pins']['apalache_jar']['path'] in words[i+1].split(os.pathsep)
+     return False
+-def supervise(p,run,deadline):
++def supervise(p,run,deadline,plan_sha=None):
++    p=authenticated_plan(plan_sha,p)
+     transport_ready(p)
+     need(os.getpgrp()==os.getpid() and os.getppid()==int(os.environ['B1_OUTER_PID']),'supervisor must be guarded group leader')
+     c=load(p['pins']['core']['path'],'b1_core_child');registry={};pending=[];report={'classification':'inconclusive','client_exit':None,'cleanup':{}}
+@@ -161,8 +170,8 @@
+         report['exit_code']=code;write_receipt(run/'supervisor.json',report)
+     return code
+ def outer(p,plan_sha):
++    p=authenticated_plan(plan_sha,p)
+     transport_ready(p)
+-    need(sha(PLAN)==plan_sha,'frozen plan SHA differs')
+     for name,want in [('guard',GUARD_SHA),('helper',HELPER_SHA)]:need(sha(p['pins'][name]['path'])==want,'guard/helper differs')
+     need(sha(p['pins']['stage_a_runner']['path'])==p['pins']['stage_a_runner']['sha256'],'base adapter changed')
+     a=load(p['pins']['stage_a_runner']['path'],'b1_base');g=load(p['pins']['guard']['path'],'b1_guard');h=load(p['pins']['helper']['path'],'b1_deadline')
+@@ -236,11 +245,11 @@
+     print(json.dumps({'result':str(run/'result.json'),'exit_code':code}));return code
+ def main():
+     ap=argparse.ArgumentParser();ap.add_argument('--execute',action='store_true');ap.add_argument('--supervise',action='store_true')
+-    ap.add_argument('--plan-sha256');ap.add_argument('--run',type=Path);ap.add_argument('--deadline',type=float);args=ap.parse_args();p=json.loads(PLAN.read_text())
+-    if args.execute or args.supervise:transport_ready(p)
++    ap.add_argument('--plan-sha256');ap.add_argument('--run',type=Path);ap.add_argument('--deadline',type=float);args=ap.parse_args()
++    if args.execute or args.supervise:p=authenticated_plan(args.plan_sha256)
+     if args.supervise:
+-        need(sha(PLAN)==args.plan_sha256 and args.run is not None and args.deadline is not None,'supervisor launch identity')
+-        return supervise(p,args.run,args.deadline)
++        need(args.run is not None and args.deadline is not None,'supervisor launch identity')
++        return supervise(p,args.run,args.deadline,args.plan_sha256)
+     if not args.execute:print(json.dumps({'status':'PROSPECTIVE-NOT-RUN-LOOPBACK-B1','plan':str(PLAN),'sha256':sha(PLAN)}));return 0
+     return outer(p,args.plan_sha256)
+ if __name__=='__main__':sys.exit(main())
+--- test_keeper_binding_b1_loopback_transport.py.UNEXECUTED-AUTHORDER-V1
++++ test_keeper_binding_b1_loopback_transport.py
+@@ -1,5 +1,6 @@
+ """Prospective transport-only controls; pure, no subprocess/server jobs."""
+-import importlib.util,json,sys,unittest
++import hashlib,importlib.util,json,sys,tempfile,unittest
++from unittest import mock
+ from pathlib import Path
+ sys.dont_write_bytecode=True
+ s=importlib.util.spec_from_file_location('b1_loopback_prospective','/private/tmp/keeper-binding-b1-loopback.py')
+@@ -22,4 +23,25 @@
+         self.assertFalse(R.owner_ok(R.listener_rows('p56\nn127.0.0.1:12345\n',12345),55,12345))
+         for address in ['*','0.0.0.0','[::]','192.0.2.1','127.0.0.2']:
+             with self.subTest(address=address),self.assertRaises(ValueError):R.listener_rows('p55\nn'+address+':12345\n',12345)
++    def test_bad_plan_sha_rejects_before_readiness_or_import(self):
++        with tempfile.TemporaryDirectory(dir='/private/tmp') as directory:
++            plan=Path(directory)/'plan.json';plan.write_bytes(b'{malformed-untrusted-json')
++            with mock.patch.object(R,'PLAN',plan),mock.patch.object(R,'transport_ready',side_effect=AssertionError('readiness reached')) as ready,mock.patch.object(R,'load',side_effect=AssertionError('checker import reached')) as imported:
++                calls=[lambda:R.outer({},'0'*64),lambda:R.supervise({},Path(directory),1,'0'*64)]
++                for call in calls:
++                    with self.subTest(entry=call),self.assertRaisesRegex(ValueError,'^frozen plan SHA differs$'):call()
++                for flag in ['--execute','--supervise']:
++                    with self.subTest(entry=flag),mock.patch.object(sys,'argv',['b1',flag,'--plan-sha256','0'*64,'--run',directory,'--deadline','1']),self.assertRaisesRegex(ValueError,'^frozen plan SHA differs$'):R.main()
++                ready.assert_not_called();imported.assert_not_called()
++    def test_mismatching_supplied_plan_rejects_before_readiness_or_import(self):
++        with tempfile.TemporaryDirectory(dir='/private/tmp') as directory:
++            plan=Path(directory)/'plan.json';raw=b'{"launch_state":"ROOT-REVIEWED-READY","pins":{"classcheck":{"path":"/untrusted-checker"}},"marker":1}'
++            plan.write_bytes(raw);expected=hashlib.sha256(raw).hexdigest();different=json.loads(raw);different['marker']=True
++            with mock.patch.object(R,'PLAN',plan),mock.patch.object(R,'transport_ready',side_effect=AssertionError('readiness reached')) as ready,mock.patch.object(R,'load',side_effect=AssertionError('checker import reached')) as imported:
++                for call in [lambda:R.outer(different,expected),lambda:R.supervise(different,Path(directory),1,expected)]:
++                    with self.subTest(entry=call),self.assertRaisesRegex(ValueError,'^supplied plan differs from authenticated bytes$'):call()
++                ready.assert_not_called();imported.assert_not_called()
++                supplied=json.loads(raw);trusted=R.authenticated_plan(expected,supplied)
++                self.assertEqual(trusted,supplied);self.assertIsNot(trusted,supplied)
++                supplied['marker']=2;self.assertEqual(trusted['marker'],1)
+ if __name__=='__main__':unittest.main(verbosity=2)

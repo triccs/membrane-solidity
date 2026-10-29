@@ -1,0 +1,289 @@
+{
+  "status": "DRAFT-TERMINAL-RUN-REVIEW-PENDING-NO-COPY",
+  "destination_root": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/docs/experiments/carry-scheduled-work-binding-validation-20261029/b1-loopback",
+  "base_file_count": 11,
+  "base_logical_bytes": 1044252,
+  "files": [
+    {
+      "source": "/private/tmp/keeper-binding-b1-165194be48c1439ba9d64f462f899c41/result.json",
+      "destination": "history/preflight-result.json",
+      "logical_bytes": 1061,
+      "sha256": "501a335a23ec3babb07379dd7cde87a4b51d4590271e4d69673f37226c4ba585"
+    },
+    {
+      "source": "/private/tmp/archived-fbdb-cleanup-270485b0897247b2bd946533a24fa08d/result.json",
+      "destination": "cleanup/result.json",
+      "logical_bytes": 1766,
+      "sha256": "5c1d0361eeb62c0f30c6e5214274df8b71ca337ec47a7af7aca383d3367bf173"
+    },
+    {
+      "source": "/private/tmp/archived-fbdb-cleanup-270485b0897247b2bd946533a24fa08d/deletion-receipt.json",
+      "destination": "cleanup/deletion-receipt.json",
+      "logical_bytes": 62512,
+      "sha256": "82295d57c2bd5a5ca137873b4906b575b37040af92ef103202c0e97ded20bc83"
+    },
+    {
+      "source": "/private/tmp/cleanup_fbdb_archived_outputs.py",
+      "destination": "cleanup/runner.py",
+      "logical_bytes": 14960,
+      "sha256": "4194ce0f14cb351459e0690f0986885204daa0ec802b762499fffed8093ef4bc"
+    },
+    {
+      "source": "/private/tmp/fbdb-archived-output-cleanup-PLAN.json",
+      "destination": "cleanup/PLAN.json",
+      "logical_bytes": 929145,
+      "sha256": "529d0d02e5c4e82ddf207bc6af40aec33ff65c203d284e9ecffb52e4698e800d"
+    },
+    {
+      "source": "/private/tmp/test_cleanup_fbdb_preparation.py",
+      "destination": "cleanup/controls.py",
+      "logical_bytes": 5510,
+      "sha256": "3e1a6bc4b499ac95fa2929d0da2545698abc9240e9872ac135b34f07007f1425"
+    },
+    {
+      "source": "/private/tmp/carry-archived-output-cleanup-controls-20261029.log",
+      "destination": "cleanup/controls.log",
+      "logical_bytes": 1459,
+      "sha256": "201715f024592de48decbeed319d481ef65b2223fc1a830a0202ff97b5911825"
+    },
+    {
+      "source": "/private/tmp/keeper-binding-b1-loopback-CONTROL-PIN-READY.json",
+      "destination": "preparation/READY.json",
+      "logical_bytes": 21001,
+      "sha256": "32a6769d4e236475602f6320ccdd02e4c5e763ec8720e3cf722ff393d7874481"
+    },
+    {
+      "source": "/private/tmp/keeper-binding-b1-loopback-CONTROL-PIN-READY.diff",
+      "destination": "preparation/READY.diff",
+      "logical_bytes": 3663,
+      "sha256": "51be55dd9153ec276b14a7cf437f77963e2b983cc3594c28180a9a6f9bfad064"
+    },
+    {
+      "source": "/private/tmp/keeper-binding-b1-loopback-CONTROL-PIN-READY-APPLY.txt",
+      "destination": "preparation/APPLY.txt",
+      "logical_bytes": 2264,
+      "sha256": "aae42af8fea94afa7f221f5a06e035fb580852a249ab70605ab15599e1c3ffe4"
+    },
+    {
+      "source": "/private/tmp/keeper-binding-b1-loopback-CONTROL-PIN-READY-PINS.json",
+      "destination": "preparation/PINS.json",
+      "logical_bytes": 911,
+      "sha256": "91dda442b85507a3c228492b8f928b26faaaea92d64d4a9c8dc05392e3ee0c71"
+    },
+    {
+      "source": "/private/tmp/keeper-binding-b1-ee7393b5983c42629b4b32217289de23/before-compile.jsonl",
+      "destination": "run/before-compile.jsonl",
+      "logical_bytes": 1790597,
+      "sha256": "7df5dfdd8e9799ad42d1a4dc7198ee2cbd6c3c3d461fd4ecd660f9a45515f672"
+    },
+    {
+      "source": "/private/tmp/keeper-binding-b1-ee7393b5983c42629b4b32217289de23/cex.itf.json",
+      "destination": "run/cex.itf.json",
+      "logical_bytes": 82466,
+      "sha256": "bfb1c03a37867d2e096b94597be87a2eb46b03ddf2244514cb81fcd8d5b788dc"
+    },
+    {
+      "source": "/private/tmp/keeper-binding-b1-ee7393b5983c42629b4b32217289de23/client.json",
+      "destination": "run/client.json",
+      "logical_bytes": 4397980,
+      "sha256": "b1772d25d378a761837deba21ad7761b5adffed8e8caf9c38d01c245aab37b0b"
+    },
+    {
+      "source": "/private/tmp/keeper-binding-b1-ee7393b5983c42629b4b32217289de23/client.stderr",
+      "destination": "run/client.stderr",
+      "logical_bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "source": "/private/tmp/keeper-binding-b1-ee7393b5983c42629b4b32217289de23/client.stdout",
+      "destination": "run/client.stdout",
+      "logical_bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "source": "/private/tmp/keeper-binding-b1-ee7393b5983c42629b4b32217289de23/compiled.jsonl",
+      "destination": "run/compiled.jsonl",
+      "logical_bytes": 5124529,
+      "sha256": "9ec0850715b27b83499d2b723b394b59ac2c35ca04feaad7d96dc571c754472f"
+    },
+    {
+      "source": "/private/tmp/keeper-binding-b1-ee7393b5983c42629b4b32217289de23/keeper_scheduled_work_binding.qnt",
+      "destination": "run/keeper_scheduled_work_binding.qnt",
+      "logical_bytes": 19781,
+      "sha256": "eeb5060fff21a8b9960bb13bf612d030792d3d323e4abe680021f61ae02612e3"
+    },
+    {
+      "source": "/private/tmp/keeper-binding-b1-ee7393b5983c42629b4b32217289de23/launch.json",
+      "destination": "run/launch.json",
+      "logical_bytes": 21853,
+      "sha256": "6241ecb153650a0986bf0d925b9f2f97c4382f22e7bfd5f015d0826407b1cb9d"
+    },
+    {
+      "source": "/private/tmp/keeper-binding-b1-ee7393b5983c42629b4b32217289de23/listener.jsonl",
+      "destination": "run/listener.jsonl",
+      "logical_bytes": 1140,
+      "sha256": "66dd3b17e13ac93190063fe32b8c7abaa79c766436f3963c573724e225316f35"
+    },
+    {
+      "source": "/private/tmp/keeper-binding-b1-ee7393b5983c42629b4b32217289de23/owned-supervisor.stderr",
+      "destination": "run/owned-supervisor.stderr",
+      "logical_bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "source": "/private/tmp/keeper-binding-b1-ee7393b5983c42629b4b32217289de23/owned-supervisor.stdout",
+      "destination": "run/owned-supervisor.stdout",
+      "logical_bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "source": "/private/tmp/keeper-binding-b1-ee7393b5983c42629b4b32217289de23/result.json",
+      "destination": "run/result.json",
+      "logical_bytes": 10066,
+      "sha256": "4f70a2d09462b4180b137682eb76a786618fb9ac43300ef3eb7d0d77fbc4fb00"
+    },
+    {
+      "source": "/private/tmp/keeper-binding-b1-ee7393b5983c42629b4b32217289de23/rpc.jsonl",
+      "destination": "run/rpc.jsonl",
+      "logical_bytes": 12122530,
+      "sha256": "5fd3046ea61eb84ccb99401ff4dcb2f0a815f7b877388ca034f6952e995ec2d0"
+    },
+    {
+      "source": "/private/tmp/keeper-binding-b1-ee7393b5983c42629b4b32217289de23/runtime.jsonl",
+      "destination": "run/runtime.jsonl",
+      "logical_bytes": 611,
+      "sha256": "90457ae8370f23d520d1c8f5843482ecef8ea3130bb6c125f24b82a6d363d23c"
+    },
+    {
+      "source": "/private/tmp/keeper-binding-b1-ee7393b5983c42629b4b32217289de23/server.stderr",
+      "destination": "run/server.stderr",
+      "logical_bytes": 899,
+      "sha256": "690cceb52431ea6ed70316b83bf8a85ea176a9ae4e5dae52592ecf0265355cb7"
+    },
+    {
+      "source": "/private/tmp/keeper-binding-b1-ee7393b5983c42629b4b32217289de23/server.stdout",
+      "destination": "run/server.stdout",
+      "logical_bytes": 304344,
+      "sha256": "f632343f9cbee1225cafad96932530b943c55a3a032a61cb8e37b8da78c41d29"
+    },
+    {
+      "source": "/private/tmp/keeper-binding-b1-ee7393b5983c42629b4b32217289de23/supervisor.json",
+      "destination": "run/supervisor.json",
+      "logical_bytes": 3267,
+      "sha256": "95216c1b1ba85f01e6205a36e90077183703b0fb98a3100dba0a7f3d28b72785"
+    },
+    {
+      "source": "/private/tmp/keeper-binding-b1-loopback.py",
+      "destination": "sources/runner.py",
+      "logical_bytes": 19475,
+      "sha256": "ff8de988057da0cd788a3bc7612cd6615988697270f79e1a5de0cb3b1c720900"
+    },
+    {
+      "source": "/private/tmp/keeper-binding-b1-hook.cjs",
+      "destination": "sources/hook.cjs",
+      "logical_bytes": 3363,
+      "sha256": "4703ba2b7c50ce084c9b234ed8c40c0f0f85abd9879d958f52058f8a286fea8f"
+    },
+    {
+      "source": "/private/tmp/test_keeper_binding_b1_loopback_transport.py",
+      "destination": "controls/auth-transport.py",
+      "logical_bytes": 4589,
+      "sha256": "0903690fff6b7d657cc0c8d4af4349624380c2daeb566729c6b32f00ff0b2b02"
+    },
+    {
+      "source": "/private/tmp/carry-b1-loopback-transport-controls-20261029.log",
+      "destination": "controls/auth-transport.log",
+      "logical_bytes": 786,
+      "sha256": "b07c4672d78ccde698825bc44512bf5f42a5c59a58843a12d2a85f9162c3135b"
+    },
+    {
+      "source": "/private/tmp/carry-b1-auth-order-parent-probes-20261029.json",
+      "destination": "controls/parent-auth-probes.json",
+      "logical_bytes": 1045,
+      "sha256": "6b6608dc1bc6ebea8e1f8788f942d89eb352601b40255804b9ff66669bf75655"
+    },
+    {
+      "source": "/private/tmp/keeper-binding-b1-loopback-AUTHORDER.diff",
+      "destination": "history/AUTHORDER.diff",
+      "logical_bytes": 7010,
+      "sha256": "23527d4dce1e4252c3d9a959b40c657c7b5c025606def8a1e6339df46154e7d1"
+    },
+    {
+      "source": "/private/tmp/keeper-binding-b1-loopback-plan.json.EXECUTED-PREFLIGHT-ONLY-92",
+      "destination": "history/PREFLIGHT-92.json",
+      "logical_bytes": 17610,
+      "sha256": "92b826b23cf903216c57cd0931203dc94e09f3bc5b8b3ed738db758460c5f647"
+    },
+    {
+      "source": "/private/tmp/keeper-binding-b1-loopback-CONTROL-PIN-CANDIDATE.json",
+      "destination": "history/CORRECTED-642.json",
+      "logical_bytes": 19025,
+      "sha256": "64273ff86bb03adc176681f2a61e2540ca5596adc359299a3e48526584dae691"
+    },
+    {
+      "source": "/private/tmp/keeper-binding-b1-loopback-CONTROL-PIN-CANDIDATE.diff",
+      "destination": "history/CORRECTED-642.diff",
+      "logical_bytes": 4599,
+      "sha256": "b4eee9a064db5df85da5cebeb323d4e106c9980b1f452e133c52838c12a7d513"
+    },
+    {
+      "source": "/private/tmp/keeper-binding-b1-loopback-CONTROL-PIN-PINS.json",
+      "destination": "history/CORRECTED-642-PINS.json",
+      "logical_bytes": 1465,
+      "sha256": "f95d163a7a58d255483c470d056ae13a48e89d0cb7918407fddf05a0b4aafe24"
+    },
+    {
+      "source": "/private/tmp/keeper-binding-b1-control-pin-SOURCE-PROOF.json",
+      "destination": "preparation/SOURCE-PROOF.json",
+      "logical_bytes": 5082,
+      "sha256": "31f0776b5feb4a871d221283e57624669498b01ce620d4650cf4daccd7a65612"
+    },
+    {
+      "source": "/private/tmp/keeper-binding-b1-loopback-LIVE-35-PINS.json",
+      "destination": "preparation/LIVE-35-PINS.json",
+      "logical_bytes": 24896,
+      "sha256": "4e744537277918e2326435377c8441912411729d631b4c761b6e99049b334697"
+    },
+    {
+      "source": "/private/tmp/carry-l6-replay-restore-20261028-d12e7e05b16645c9a9e88c4e1778215e/pins/guard.py",
+      "destination": "sources/guard.py",
+      "logical_bytes": 28947,
+      "sha256": "07915a155e307eb47fa796264f52ee8f35d490f156832fad150eeae293a37b89"
+    },
+    {
+      "source": "/private/tmp/carry-l6-replay-restore-20261028-d12e7e05b16645c9a9e88c4e1778215e/pins/helper.py",
+      "destination": "sources/helper.py",
+      "logical_bytes": 7526,
+      "sha256": "68dd3b6f654615563dc3c9c113ca6354340766ef1caf9192898e88bc6cc7a9de"
+    },
+    {
+      "source": "/private/tmp/keeper-binding-quint-stage-a.py",
+      "destination": "sources/stage_a_runner.py",
+      "logical_bytes": 16556,
+      "sha256": "c22da1decbf90609977d76640cf17d1cc60f53ce6d0a26ab6681272ead99a050"
+    }
+  ],
+  "pending": [
+    "root copy authorization and disk budget",
+    "independent review",
+    "next source publication commit",
+    "final README and manifest"
+  ],
+  "excluded": [
+    "large already-published archives",
+    "contract/spec edits",
+    "tracked cache/out deletions"
+  ],
+  "file_count": 43,
+  "logical_bytes": 25086289,
+  "run_file_count": 17,
+  "run_logical_bytes": 23880063,
+  "durable_references": {
+    "core": "../helper-compile/prerequisites/keeper-binding-b1-core.py",
+    "current_controls": "../helper-compile/prerequisites/test_keeper_binding_b1.py",
+    "helper_classes": "../helper-compile/classes/",
+    "class_checker": "../helper-compile/preparation/keeper-binding-loopback-classcheck.py",
+    "helper_source": "../helper-compile/run/KeeperBindingLoopbackServer.java",
+    "model": "../packet/sources/specs/quint/solidity_lift/keeper_scheduled_work_binding.qnt"
+  }
+}

@@ -1,0 +1,37 @@
+{
+  "scope": "ordering probes only; no native tools, imports of supplied checker, server or query",
+  "source_sha256": {
+    "old": "4b43a53d7a82cd277854c888ca9aa276709de99ce560d80999971edcf304fa5f",
+    "new": "ff8de988057da0cd788a3bc7612cd6615988697270f79e1a5de0cb3b1c720900"
+  },
+  "observations": [
+    {
+      "version": "old",
+      "case": "bad_sha",
+      "readiness_calls": 1,
+      "exception": "ReadinessReached",
+      "message": "review stop before tools"
+    },
+    {
+      "version": "old",
+      "case": "mismatching_supplied_plan",
+      "readiness_calls": 1,
+      "exception": "ReadinessReached",
+      "message": "review stop before tools"
+    },
+    {
+      "version": "new",
+      "case": "bad_sha",
+      "readiness_calls": 0,
+      "exception": "ValueError",
+      "message": "frozen plan SHA differs"
+    },
+    {
+      "version": "new",
+      "case": "mismatching_supplied_plan",
+      "readiness_calls": 0,
+      "exception": "ValueError",
+      "message": "supplied plan differs from authenticated bytes"
+    }
+  ]
+}

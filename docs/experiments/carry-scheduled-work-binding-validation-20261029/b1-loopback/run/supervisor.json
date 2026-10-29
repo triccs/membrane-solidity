@@ -1,0 +1,104 @@
+{
+  "classification": "B1-source-projection-reachability-witness-parent-review-required",
+  "client_exit": 1,
+  "cleanup": {
+    "client": {
+      "pid": 11420,
+      "exit": 1
+    },
+    "server": {
+      "pid": 11377,
+      "exit": 143
+    }
+  },
+  "server_command": [
+    "/opt/homebrew/Cellar/openjdk@17/17.0.19/libexec/openjdk.jdk/Contents/Home/bin/java",
+    "-Xmx1024m",
+    "-XX:+UseG1GC",
+    "-Djava.io.tmpdir=/private/tmp/keeper-binding-b1-ee7393b5983c42629b4b32217289de23/java-tmp",
+    "-Duser.home=/private/tmp/keeper-binding-b1-ee7393b5983c42629b4b32217289de23/java-home",
+    "-cp",
+    "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/docs/experiments/carry-scheduled-work-binding-validation-20261029/helper-compile/classes:/Users/EBmic/.quint/apalache-dist-0.56.1/apalache/lib/apalache.jar",
+    "KeeperBindingLoopbackServer",
+    "50042"
+  ],
+  "server_pid": 11377,
+  "owned_pgid": 11371,
+  "port": 50042,
+  "client_command": [
+    "/opt/homebrew/Cellar/node/23.5.0/bin/node",
+    "--max-old-space-size=256",
+    "--require",
+    "/private/tmp/keeper-binding-b1-hook.cjs",
+    "/opt/homebrew/lib/node_modules/@informalsystems/quint/dist/src/cli.js",
+    "verify",
+    "/private/tmp/keeper-binding-b1-ee7393b5983c42629b4b32217289de23/keeper_scheduled_work_binding.qnt",
+    "--backend=apalache",
+    "--apalache-version=0.56.1",
+    "--server-endpoint=127.0.0.1:50042",
+    "--max-steps=14",
+    "--invariant=not(s.ds[0].phase == 3 and s.ds[1].phase == 3)",
+    "--out=/private/tmp/keeper-binding-b1-ee7393b5983c42629b4b32217289de23/client.json",
+    "--out-itf=/private/tmp/keeper-binding-b1-ee7393b5983c42629b4b32217289de23/cex.itf.json"
+  ],
+  "client_pid": 11420,
+  "witness": {
+    "transitions": 14,
+    "actions": [
+      "Admit",
+      "BeginStart",
+      "NativeStart",
+      "CompleteStart",
+      "BeginFinalize",
+      "NativeFinalize",
+      "CompleteFinalize",
+      "Admit",
+      "BeginStart",
+      "NativeStart",
+      "CompleteStart",
+      "BeginFinalize",
+      "NativeFinalize",
+      "CompleteFinalize"
+    ],
+    "root_collision": true,
+    "target": "both-executed",
+    "scope": "source-projection reachability only; not safety",
+    "compiled_request_sha256": "43cdb33dba3bb25f02610c12e1004e2f08f431d5c33bfb16bcaed38c9e4f79e3"
+  },
+  "runtime": [
+    {
+      "execPath": "/opt/homebrew/Cellar/node/23.5.0/bin/node",
+      "versions": {
+        "node": "23.5.0",
+        "acorn": "8.14.0",
+        "ada": "2.9.2",
+        "amaro": "0.2.0",
+        "ares": "1.34.4",
+        "brotli": "1.1.0",
+        "cjs_module_lexer": "1.4.1",
+        "cldr": "46.0",
+        "icu": "76.1",
+        "llhttp": "9.2.1",
+        "modules": "131",
+        "napi": "9",
+        "nbytes": "0.1.1",
+        "ncrypto": "0.0.1",
+        "nghttp2": "1.64.0",
+        "openssl": "3.6.4",
+        "simdjson": "3.10.1",
+        "simdutf": "5.6.4",
+        "sqlite": "3.47.2",
+        "tz": "2024b",
+        "undici": "6.21.0",
+        "unicode": "16.0",
+        "uv": "1.49.2",
+        "uvwasi": "0.0.21",
+        "v8": "12.9.202.28-node.12",
+        "zlib": "1.2.12"
+      },
+      "quint": "0.32.0",
+      "sourceSha": "eeb5060fff21a8b9960bb13bf612d030792d3d323e4abe680021f61ae02612e3"
+    }
+  ],
+  "exit_code": 0
+}

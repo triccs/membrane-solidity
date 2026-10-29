@@ -1,0 +1,29 @@
+{
+  "status": "BLOCKED-PREPARED-NOT-APPLIED-NOT-RUN",
+  "files": {
+    "/private/tmp/keeper-binding-b1-loopback-CONTROL-PIN-CANDIDATE.json": {
+      "path": "/private/tmp/keeper-binding-b1-loopback-CONTROL-PIN-CANDIDATE.json",
+      "resolved": "/private/tmp/keeper-binding-b1-loopback-CONTROL-PIN-CANDIDATE.json",
+      "bytes": 19025,
+      "sha256": "64273ff86bb03adc176681f2a61e2540ca5596adc359299a3e48526584dae691"
+    },
+    "/private/tmp/keeper-binding-b1-loopback-CONTROL-PIN-CANDIDATE.diff": {
+      "path": "/private/tmp/keeper-binding-b1-loopback-CONTROL-PIN-CANDIDATE.diff",
+      "resolved": "/private/tmp/keeper-binding-b1-loopback-CONTROL-PIN-CANDIDATE.diff",
+      "bytes": 4599,
+      "sha256": "b4eee9a064db5df85da5cebeb323d4e106c9980b1f452e133c52838c12a7d513"
+    },
+    "/private/tmp/keeper-binding-b1-control-pin-SOURCE-PROOF.json": {
+      "path": "/private/tmp/keeper-binding-b1-control-pin-SOURCE-PROOF.json",
+      "resolved": "/private/tmp/keeper-binding-b1-control-pin-SOURCE-PROOF.json",
+      "bytes": 5082,
+      "sha256": "31f0776b5feb4a871d221283e57624669498b01ce620d4650cf4daccd7a65612"
+    },
+    "/private/tmp/keeper-binding-b1-loopback-LIVE-35-PINS.json": {
+      "path": "/private/tmp/keeper-binding-b1-loopback-LIVE-35-PINS.json",
+      "resolved": "/private/tmp/keeper-binding-b1-loopback-LIVE-35-PINS.json",
+      "bytes": 24896,
+      "sha256": "4e744537277918e2326435377c8441912411729d631b4c761b6e99049b334697"
+    }
+  }
+}

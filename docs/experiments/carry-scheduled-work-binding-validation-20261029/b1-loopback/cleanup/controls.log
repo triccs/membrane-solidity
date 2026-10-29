@@ -1,0 +1,14 @@
+test_atomic_replace_failure_preserves_previous_valid_receipt (__main__.CleanupPreparationControls.test_atomic_replace_failure_preserves_previous_valid_receipt) ... ok
+test_authenticated_plan_parses_one_authenticated_read (__main__.CleanupPreparationControls.test_authenticated_plan_parses_one_authenticated_read) ... ok
+test_both_owned_namespaces_and_tmp_aliases_refuse (__main__.CleanupPreparationControls.test_both_owned_namespaces_and_tmp_aliases_refuse) ... ok
+test_identity_failure_keeps_valid_pending_target (__main__.CleanupPreparationControls.test_identity_failure_keeps_valid_pending_target) ... ok
+test_interruption_after_unlink_retains_possible_pending_removal (__main__.CleanupPreparationControls.test_interruption_after_unlink_retains_possible_pending_removal) ... ok
+test_known_packet_reader_entrypoints_refuse (__main__.CleanupPreparationControls.test_known_packet_reader_entrypoints_refuse) ... ok
+test_pending_is_durable_before_unlink_and_completed_after (__main__.CleanupPreparationControls.test_pending_is_durable_before_unlink_and_completed_after) ... ok
+test_plan_hash_failure_precedes_json_parse (__main__.CleanupPreparationControls.test_plan_hash_failure_precedes_json_parse) ... ok
+test_unrelated_visible_command_is_not_a_consumer_claim (__main__.CleanupPreparationControls.test_unrelated_visible_command_is_not_a_consumer_claim) ... ok
+
+----------------------------------------------------------------------
+Ran 9 tests in 0.011s
+
+OK

@@ -1,0 +1,10 @@
+test_bad_plan_sha_rejects_before_readiness_or_import (__main__.TransportControls.test_bad_plan_sha_rejects_before_readiness_or_import) ... ok
+test_foreign_helper_and_explicit_owned_listener (__main__.TransportControls.test_foreign_helper_and_explicit_owned_listener) ... ok
+test_java_command_exact_loopback_classpath (__main__.TransportControls.test_java_command_exact_loopback_classpath) ... ok
+test_mismatching_supplied_plan_rejects_before_readiness_or_import (__main__.TransportControls.test_mismatching_supplied_plan_rejects_before_readiness_or_import) ... ok
+test_prospective_still_blocked_before_tools (__main__.TransportControls.test_prospective_still_blocked_before_tools) ... ok
+
+----------------------------------------------------------------------
+Ran 5 tests in 0.004s
+
+OK

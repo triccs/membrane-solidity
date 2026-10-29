@@ -1,0 +1,335 @@
+{
+  "plan": {
+    "status": "CORRECTED-ROOT-APPROVED-READY-CANDIDATE-NOT-RUN",
+    "profile": "B1-only both-executed14 reachability;one owned server/one CHECK;no automatic later cases",
+    "pins": {
+      "java": {
+        "path": "/opt/homebrew/Cellar/openjdk@17/17.0.19/libexec/openjdk.jdk/Contents/Home/bin/java",
+        "resolved": "/opt/homebrew/Cellar/openjdk@17/17.0.19/libexec/openjdk.jdk/Contents/Home/bin/java",
+        "bytes": 69888,
+        "sha256": "72302b3eea3b3eed386ab97ff4987156dbc7e3f1243d28a4cc7f4c5a948a9c3f"
+      },
+      "java_release": {
+        "path": "/opt/homebrew/Cellar/openjdk@17/17.0.19/libexec/openjdk.jdk/Contents/Home/release",
+        "resolved": "/opt/homebrew/Cellar/openjdk@17/17.0.19/libexec/openjdk.jdk/Contents/Home/release",
+        "bytes": 1252,
+        "sha256": "2733cd698c75e9ef9323cd4666f117bd98aa3863a31000d3c335c2d68e86c554"
+      },
+      "java_vm": {
+        "path": "/opt/homebrew/Cellar/openjdk@17/17.0.19/libexec/openjdk.jdk/Contents/Home/lib/server/libjvm.dylib",
+        "resolved": "/opt/homebrew/Cellar/openjdk@17/17.0.19/libexec/openjdk.jdk/Contents/Home/lib/server/libjvm.dylib",
+        "bytes": 14376896,
+        "sha256": "edf9ad27c42bb501fa17f4457533cd325ea12a352d27d17e9b91b3c26e2fcae7"
+      },
+      "java_modules": {
+        "path": "/opt/homebrew/Cellar/openjdk@17/17.0.19/libexec/openjdk.jdk/Contents/Home/lib/modules",
+        "resolved": "/opt/homebrew/Cellar/openjdk@17/17.0.19/libexec/openjdk.jdk/Contents/Home/lib/modules",
+        "bytes": 128729841,
+        "sha256": "e91f7571afeace0f635807be6e317c68daa069c959f510c565daa035366947c5"
+      },
+      "apalache_jar": {
+        "path": "/Users/EBmic/.quint/apalache-dist-0.56.1/apalache/lib/apalache.jar",
+        "resolved": "/Users/EBmic/.quint/apalache-dist-0.56.1/apalache/lib/apalache.jar",
+        "bytes": 135998905,
+        "sha256": "4753c0ebb2cbb266e2c6ac19ab5ca3827d726cc80fd1fc5d7c1eeb64736cd60b"
+      },
+      "lsof": {
+        "path": "/usr/sbin/lsof",
+        "resolved": "/usr/sbin/lsof",
+        "bytes": 307552,
+        "sha256": "f938e5149701ae4f590101146ebf6f71bbf44c03d4b68772b4fc575088e868ca"
+      },
+      "lsof_man": {
+        "path": "/usr/share/man/man8/lsof.8",
+        "resolved": "/usr/share/man/man8/lsof.8",
+        "bytes": 121953,
+        "sha256": "b3e81bbde414e488160ead258804afbb09438c49b3aaba2e59f185314cc8ac1e"
+      },
+      "model": {
+        "path": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/specs/quint/solidity_lift/keeper_scheduled_work_binding.qnt",
+        "resolved": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/specs/quint/solidity_lift/keeper_scheduled_work_binding.qnt",
+        "bytes": 19781,
+        "sha256": "eeb5060fff21a8b9960bb13bf612d030792d3d323e4abe680021f61ae02612e3"
+      },
+      "stage_a_receipt": {
+        "path": "/private/tmp/keeper-binding-quint-stage-a-459108216f6e411da9cde0632dd4e05e/result.json",
+        "resolved": "/private/tmp/keeper-binding-quint-stage-a-459108216f6e411da9cde0632dd4e05e/result.json",
+        "bytes": 36186,
+        "sha256": "553d3eebf6efee93bda504ab9a25fe1ba46c51c73198429f53c1197a2e8323ce"
+      },
+      "node": {
+        "path": "/opt/homebrew/Cellar/node/23.5.0/bin/node",
+        "resolved": "/opt/homebrew/Cellar/node/23.5.0/bin/node",
+        "bytes": 77560912,
+        "sha256": "9ccbdefcb644e0dff1872ee9ceb54dcadd26b78df6a3c23f04155d301047bcb1"
+      },
+      "cli": {
+        "path": "/opt/homebrew/lib/node_modules/@informalsystems/quint/dist/src/cli.js",
+        "resolved": "/opt/homebrew/lib/node_modules/@informalsystems/quint/dist/src/cli.js",
+        "bytes": 16807,
+        "sha256": "ac12595b1cb7253feec93c79417615c6eb20fc3b6a3df35c5e3530b24e90a501"
+      },
+      "package_json": {
+        "path": "/opt/homebrew/lib/node_modules/@informalsystems/quint/package.json",
+        "resolved": "/opt/homebrew/lib/node_modules/@informalsystems/quint/package.json",
+        "bytes": 4867,
+        "sha256": "08355263da6adb7d5578c2cddb9b0e9634d79cfb2f73e4679888031067c332a4"
+      },
+      "guard": {
+        "path": "/private/tmp/carry-l6-replay-restore-20261028-d12e7e05b16645c9a9e88c4e1778215e/pins/guard.py",
+        "resolved": "/private/tmp/carry-l6-replay-restore-20261028-d12e7e05b16645c9a9e88c4e1778215e/pins/guard.py",
+        "bytes": 28947,
+        "sha256": "07915a155e307eb47fa796264f52ee8f35d490f156832fad150eeae293a37b89"
+      },
+      "helper": {
+        "path": "/private/tmp/carry-l6-replay-restore-20261028-d12e7e05b16645c9a9e88c4e1778215e/pins/helper.py",
+        "resolved": "/private/tmp/carry-l6-replay-restore-20261028-d12e7e05b16645c9a9e88c4e1778215e/pins/helper.py",
+        "bytes": 7526,
+        "sha256": "68dd3b6f654615563dc3c9c113ca6354340766ef1caf9192898e88bc6cc7a9de"
+      },
+      "ps": {
+        "path": "/bin/ps",
+        "resolved": "/bin/ps",
+        "bytes": 170816,
+        "sha256": "5c4fc5869083424097c3593818d465f92eae080ea976acf026a30e7a960174cd"
+      },
+      "memory_pressure": {
+        "path": "/usr/bin/memory_pressure",
+        "resolved": "/usr/bin/memory_pressure",
+        "bytes": 135248,
+        "sha256": "802128d306c957a2ee2f9b87d33cd131162f82d7c7059fb809b7493c4d98fd0c"
+      },
+      "sysctl": {
+        "path": "/usr/sbin/sysctl",
+        "resolved": "/usr/sbin/sysctl",
+        "bytes": 119280,
+        "sha256": "7c163310feced0fae2cc225e96cb98fb57528b62f5eeccbfde4100275b61baca"
+      },
+      "runner": {
+        "path": "/private/tmp/keeper-binding-b1-loopback.py",
+        "resolved": "/private/tmp/keeper-binding-b1-loopback.py",
+        "bytes": 19475,
+        "sha256": "ff8de988057da0cd788a3bc7612cd6615988697270f79e1a5de0cb3b1c720900"
+      },
+      "core": {
+        "path": "/private/tmp/keeper-binding-b1-core.py",
+        "resolved": "/private/tmp/keeper-binding-b1-core.py",
+        "bytes": 11348,
+        "sha256": "0c53d7ec83f70a9c67e96d3882ee39c896a38e756aaffdc19d6c2836ed7aecd4"
+      },
+      "hook": {
+        "path": "/private/tmp/keeper-binding-b1-hook.cjs",
+        "resolved": "/private/tmp/keeper-binding-b1-hook.cjs",
+        "bytes": 3363,
+        "sha256": "4703ba2b7c50ce084c9b234ed8c40c0f0f85abd9879d958f52058f8a286fea8f"
+      },
+      "controls": {
+        "path": "/private/tmp/test_keeper_binding_b1.py",
+        "resolved": "/private/tmp/test_keeper_binding_b1.py",
+        "bytes": 12479,
+        "sha256": "70196fe3ae22c776b46545db5d6f6112fc2278afb272f436f685db6de0b87159"
+      },
+      "python": {
+        "path": "/opt/homebrew/opt/python@3.14/bin/python3.14",
+        "resolved": "/opt/homebrew/Cellar/python@3.14/3.14.7/Frameworks/Python.framework/Versions/3.14/bin/python3.14",
+        "bytes": 34640,
+        "sha256": "f245e89c269b4f4b92efced9c0ef59677a12467c62b9aa370151fdb12938adb6"
+      },
+      "stage_a_runner": {
+        "path": "/private/tmp/keeper-binding-quint-stage-a.py",
+        "resolved": "/private/tmp/keeper-binding-quint-stage-a.py",
+        "bytes": 16556,
+        "sha256": "c22da1decbf90609977d76640cf17d1cc60f53ce6d0a26ab6681272ead99a050"
+      },
+      "typecheck_baseline": {
+        "path": "/private/tmp/keeper-binding-quint-stage-a-459108216f6e411da9cde0632dd4e05e/typecheck.json",
+        "resolved": "/private/tmp/keeper-binding-quint-stage-a-459108216f6e411da9cde0632dd4e05e/typecheck.json",
+        "bytes": 1790596,
+        "sha256": "b7b0a6af16350e5ce83c9daf72cd86ddff51ff20291bc7774703b7655ec38e51"
+      },
+      "positive_model_copy": {
+        "path": "/private/tmp/keeper-binding-quint-stage-a-459108216f6e411da9cde0632dd4e05e/project/keeper_scheduled_work_binding.qnt",
+        "resolved": "/private/tmp/keeper-binding-quint-stage-a-459108216f6e411da9cde0632dd4e05e/project/keeper_scheduled_work_binding.qnt",
+        "bytes": 19781,
+        "sha256": "eeb5060fff21a8b9960bb13bf612d030792d3d323e4abe680021f61ae02612e3"
+      },
+      "helper_outer": {
+        "path": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/docs/experiments/carry-scheduled-work-binding-validation-20261029/helper-compile/classes/KeeperBindingLoopbackServer.class",
+        "resolved": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/docs/experiments/carry-scheduled-work-binding-validation-20261029/helper-compile/classes/KeeperBindingLoopbackServer.class",
+        "bytes": 1183,
+        "sha256": "7babdf2a913d041575cca8982d7931aa3861e348fc8f8e29ea274006c7b74b70"
+      },
+      "helper_inner": {
+        "path": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/docs/experiments/carry-scheduled-work-binding-validation-20261029/helper-compile/classes/KeeperBindingLoopbackServer$1.class",
+        "resolved": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/docs/experiments/carry-scheduled-work-binding-validation-20261029/helper-compile/classes/KeeperBindingLoopbackServer$1.class",
+        "bytes": 1099,
+        "sha256": "039848655f5203ab86a20b492ef6867adab9f1710868eff24844fef9ef763827"
+      },
+      "classcheck": {
+        "path": "/private/tmp/keeper-binding-loopback-classcheck.py",
+        "resolved": "/private/tmp/keeper-binding-loopback-classcheck.py",
+        "bytes": 8102,
+        "sha256": "dddb87c107fd3dc849f738a761414f9038e56c322ad7a58f46444587a8faf282"
+      },
+      "helper_source": {
+        "path": "/private/tmp/KeeperBindingLoopbackServer.java",
+        "resolved": "/private/tmp/KeeperBindingLoopbackServer.java",
+        "bytes": 1436,
+        "sha256": "6dc0ff85a707e322afc6feba0bb8620aaea3bda36268303b2d5216c35e26fec4"
+      },
+      "helper_compile_receipt": {
+        "path": "/private/tmp/keeper-binding-loopback-compile-ab0dea9e31a54f439baf6247a6ab15f8/result.json",
+        "resolved": "/private/tmp/keeper-binding-loopback-compile-ab0dea9e31a54f439baf6247a6ab15f8/result.json",
+        "bytes": 7702,
+        "sha256": "2cbf0c0ef7fe61f363fb988eba5cb996e84d3054ab7a410edd73571cf992727c"
+      },
+      "quarantined_runner": {
+        "path": "/private/tmp/keeper-binding-b1.py",
+        "resolved": "/private/tmp/keeper-binding-b1.py",
+        "bytes": 17445,
+        "sha256": "44ec6ec1bb812d007732155d24ea9d441abc529f886de9fc50daa15c1fd86518"
+      },
+      "b1_hold": {
+        "path": "/private/tmp/keeper-binding-b1-HOLD.json",
+        "resolved": "/private/tmp/keeper-binding-b1-HOLD.json",
+        "bytes": 1617,
+        "sha256": "cfc1193b2d4d432981311e3381e7f4026e1d34517b76c4e139da94cfc42815a5"
+      },
+      "original16_controls": {
+        "path": "/private/tmp/test_keeper_binding_loopback_compile.py",
+        "resolved": "/private/tmp/test_keeper_binding_loopback_compile.py",
+        "bytes": 8040,
+        "sha256": "7dc2b54ab360755dd04e278c7b94576ce6d864f3d8c3d8dca97b23e6df5eb490"
+      },
+      "compiled18_controls": {
+        "path": "/private/tmp/test_keeper_binding_loopback_compiled_bytes.py",
+        "resolved": "/private/tmp/test_keeper_binding_loopback_compiled_bytes.py",
+        "bytes": 11970,
+        "sha256": "281334e26a91d3f04951b9638623042312f2b4fdfd14e3336549bdc00308fafb"
+      },
+      "transport_controls": {
+        "path": "/private/tmp/test_keeper_binding_b1_loopback_transport.py",
+        "resolved": "/private/tmp/test_keeper_binding_b1_loopback_transport.py",
+        "bytes": 4589,
+        "sha256": "0903690fff6b7d657cc0c8d4af4349624380c2daeb566729c6b32f00ff0b2b02"
+      }
+    },
+    "package": {
+      "root": "/opt/homebrew/lib/node_modules/@informalsystems/quint",
+      "sha256": "f874ae63b40ed6e64054a178589ba1f21124d5733d2b29706c73ae24dbbe8965",
+      "files": 4664,
+      "bytes": 28253057
+    },
+    "source_model_sha256": "eeb5060fff21a8b9960bb13bf612d030792d3d323e4abe680021f61ae02612e3",
+    "source_model_bytes": 19781,
+    "goal": "not(s.ds[0].phase == 3 and s.ds[1].phase == 3)",
+    "depth": 14,
+    "resource_policy": {
+      "global_mutex": "/private/tmp/carry-foundry-global.lock",
+      "deadline_seconds": 600,
+      "sample_seconds": 0.2,
+      "total_process_group_rss_bytes": 2147483648,
+      "live_disk_floor_bytes": 1610612736,
+      "prelaunch_memory_percent": 25,
+      "live_memory_percent": 15,
+      "additional_B1_reserve_bytes": 268435456,
+      "total_sampled_run_cap_bytes": 268435456,
+      "active_run_cap_bytes": 267386880,
+      "final_receipt_reserve_bytes": 1048576,
+      "per_receipt_cap_bytes": 262144,
+      "max_run_files": 4096,
+      "java_heap": "-Xmx1024m",
+      "node_heap": "--max-old-space-size=256",
+      "approval": "Root explicitly approved B1-only256MiB reserve;other compiler profiles retain512MiB;live floors/RSS/mutex/deadline unchanged"
+    },
+    "provenance": {
+      "stage_a_receipt_sha256": "553d3eebf6efee93bda504ab9a25fe1ba46c51c73198429f53c1197a2e8323ce",
+      "baseline": "actual positive typed StageA model AST;compare before original compile;capture original compile return independently;require exact raw CHECK input equality",
+      "tool_chain": "exact cached Java17.0.19/Apalache0.56.1;Quint0.32.0/Node23.5.0 and package4664 files;tools read in place,no installed copies",
+      "scope_proposal_sha256": "a30e2d4ea55d0427f545e219804e8adf8f51c123909066c1c31884f16112bb17",
+      "helper_compile": "actual guarded javac exit0 and exact two class hashes;structural/API sanity only,no argument-dataflow or runtime binding proof;parent independently ran16controls",
+      "plan_authentication": "main,outer,supervise check supplied SHA before readiness/import;parse exactly those hashed bytes;direct supplied dictionaries require canonical typed-JSON equality;use independently parsed trusted data",
+      "durable_helper_publication": "parent published exact two class copies on source a10e9337508869e650b22220fa30a2665e613f13;actual local sizes/hashes/resolved paths checked during preparation;publication receipt parent reports5b5aec1b8e463eb970d22fbe9592a07687aecec7ff477d09fcf740949fed2065",
+      "reviewed_auth_order_evidence": {
+        "transport_controls": {
+          "path": "/private/tmp/carry-b1-loopback-transport-controls-20261029.log",
+          "bytes": 786,
+          "sha256": "b07c4672d78ccde698825bc44512bf5f42a5c59a58843a12d2a85f9162c3135b",
+          "observed": "5 tests,OK"
+        },
+        "isolated_parent_probes": {
+          "path": "/private/tmp/carry-b1-auth-order-parent-probes-20261029.json",
+          "bytes": 1045,
+          "sha256": "6b6608dc1bc6ebea8e1f8788f942d89eb352601b40255804b9ff66669bf75655",
+          "observed": "old4b43 readiness1/newff8 readiness0 for badSHA and typed supplieddict mismatch;corrected ValueError reasons exact;no native/checker/server jobs"
+        },
+        "scope": "metadata attribution to parent actual logs/probes;structural controls are not B1 runtime/listener/witness evidence"
+      },
+      "control_pin_correction": {
+        "prior_executed_plan_sha256": "92b826b23cf903216c57cd0931203dc94e09f3bc5b8b3ed738db758460c5f647",
+        "first_attempt_receipt": {
+          "path": "/private/tmp/keeper-binding-b1-165194be48c1439ba9d64f462f899c41/result.json",
+          "resolved": "/private/tmp/keeper-binding-b1-165194be48c1439ba9d64f462f899c41/result.json",
+          "bytes": 1061,
+          "sha256": "501a335a23ec3babb07379dd7cde87a4b51d4590271e4d69673f37226c4ba585"
+        },
+        "actual_failure": "identity preflight exit2 changed pin:controls;phases[];no server/listener/client/CHECK;no observed during-run mutation;resource admission not reached",
+        "correction": "repin only existing reviewed12479B control70196fe3;all other34leaf pins/sourceff8/tests0903/core/model/helperclasses/resources unchanged",
+        "proof": {
+          "path": "/private/tmp/keeper-binding-b1-control-pin-SOURCE-PROOF.json",
+          "resolved": "/private/tmp/keeper-binding-b1-control-pin-SOURCE-PROOF.json",
+          "bytes": 5082,
+          "sha256": "31f0776b5feb4a871d221283e57624669498b01ce620d4650cf4daccd7a65612"
+        },
+        "headroom": "parent reports54,796,288B below livefloor+256MiB;not measured by preparer;candidate blocked pending resource+metadata review;actual firstfailure is identity2,not resource86"
+      },
+      "corrected_ready_review": {
+        "blocked_candidate_sha256": "64273ff86bb03adc176681f2a61e2540ca5596adc359299a3e48526584dae691",
+        "root_metadata_review": "root independently read/hash-verified all35 corrected leaf path,size,SHA values;no code imports;controls7019 is the sole corrected leaf versus executed92",
+        "first_attempt": "receipt501a335a23ec3babb07379dd7cde87a4b51d4590271e4d69673f37226c4ba585:identity preflight exit2,phases[],no server/listener/client/CHECK;no completed before/after attestation;not a resource86 outcome",
+        "control_chronology": "12479B/70196fe3 controls predates firstattempt;published successful compile2cbf0c0ef7fe61f363fb988eba5cb996e84d3054ab7a410edd73571cf992727c independently records identical frozen control pin before/after and published copy;retained sourceproof31f0776b5feb4a871d221283e57624669498b01ce620d4650cf4daccd7a65612",
+        "resource_review": "root reports archive/Git-verified cleanup exit0,87 owned archived/duplicatefiles removed,1261otherfiles and published restorationcopies conserved;receipt82295d57.../supervisor5c1d036... are parent-supplied abbreviated identifiers only,not full verified hashes",
+        "resource_observation": {
+          "source": "parent-reported current Datafree;not remeasured by preparer",
+          "current_free_bytes": 1899839488,
+          "required_live_floor_plus_B1_reserve_bytes": 1879048192,
+          "headroom_bytes": 20791296,
+          "scope": "transient admission headroom only;original live checks reapply at launch;no resource-floor/reserve/RSS/deadline change"
+        },
+        "approval": "root authorizes only same ONE B1 bothEXECUTED14 reachability CHECK after final metadata/resource review;candidate alone does not apply/run;no othercases or economics;original44ec/HOLD stayblocked",
+        "runtime_limit": "no B1 server/client/CHECK or witness has run;ready metadata/control evidence is not runtimebinding proof;actualownedloopback listener/typed14edge witness remain required"
+      }
+    },
+    "lifecycle": {
+      "group": "existing guard creates supervisorPGID;Java/client/lsof inherit,never detached;assertJava/clientPGID",
+      "listener": "helper literal127.0.0.1 builder only;reserve127.0.0.1 then require capturedJavaPID AND explicit127.0.0.1/[::1] listener;wildcard/nonloopback refuses beforeclient;never signalforeignPID",
+      "cleanup": "only registered capturedPopen handles;never signalport-derived/foreignPID;outer original guard stops one owned group onabort;groupgone andcancellationseal required",
+      "autostart": "hook blocks child_process allspawn/exec/fork;fetch/http(s)downloads disabled;http2 onlyselectedowned loopbackendpoint",
+      "run_scope": "fresh0700 run;JVM home/tmp andTMPDIR inside run;explicitPATH;HOME never assigned;no inherited Java/Node overrides",
+      "java_command": "pinnedJava -Xmx1024m -XX:+UseG1GC -Djava.io.tmpdir=RUN/java-tmp -Duser.home=RUN/java-home -cp DURABLE_EXACT2CLASS_DIR:PINNED_JAR KeeperBindingLoopbackServer PORT;no -jar/defaultserver/source-launch/autostart"
+    },
+    "acceptance": {
+      "expected_cli_exit": 1,
+      "expected_cli_stage": "verifying",
+      "expected_cli_status": "violation",
+      "transport": "one CHECK,Left found a counterexample with emptyerrors;rawtrace equals ITF;deadlock not positive",
+      "trace": "15states/14edges,seven existing action forms exactlytwice,full state/saved/before/root comparison,typedinit andtarget,shareconservation;rootcollisions allowed",
+      "case_outcome": "B1-source-projection-reachability-witness-parent-review-required;not a failed safety check or economic/protocol closure",
+      "controls": "original16 and separate18 parentPASS;all5 transport/authentication methods parentPASS;isolated unchanged-API parent probes:old readiness1/new readiness0 for both badSHA and typed supplied-dict mismatch;no native/checker/server execution in controls/probes;B1 remains NOT RUN"
+    },
+    "limitations": [
+      "Corrected candidate remains blocked pending root resource/metadata review;only existing controls pin updated to proven7019;firstattempt had no phases/server/CHECK;old44ec/HOLD unchanged;root must explicitly refreeze ready plan before oneB1/14 retry",
+      "Positive compilation/class structural checks do not establish runtimebinding;actualownedloopback listener observation remains a prerequisite beforeclient",
+      "sampled limits can observe and abort after an inter-sample overshoot;any observed cap violation is nonpositive",
+      "JVM/nativeZ3/Node/Python overhead shares2GiB;heap sizes are not total RSS guarantees",
+      "unsupported actual ITF/IR/schema becomes inconclusive;no invented success fields",
+      "finite projection trusted producer/family/atomic wrapper/rejection/rollback assumptions unchanged",
+      "no safety7/safety14/other reachability cases or Lean execution authorized by this runner"
+    ],
+    "launch_state": "ROOT-REVIEWED-READY",
+    "durable_helper_classes_dir": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/docs/experiments/carry-scheduled-work-binding-validation-20261029/helper-compile/classes",
+    "root_authorization": "Root authorized exactly ONE B1 bothEXECUTED14 reachability CHECK using one owned Java/client supervisor group;parent reviewed full corrected runner/plan and fresh independent review resolved authentication-order finding;root alone applies/freezes/executes exact candidate;no other model cases or economic changes authorized"
+  },
+  "runner_sha256": "ff8de988057da0cd788a3bc7612cd6615988697270f79e1a5de0cb3b1c720900",
+  "environment_policy": "explicit minimal mappings;no inherited Java/Node/tool overrides"
+}

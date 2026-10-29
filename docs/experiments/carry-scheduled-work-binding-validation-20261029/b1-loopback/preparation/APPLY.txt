@@ -1,0 +1,32 @@
+ROOT ONLY after final metadata/resource review. PREPARER HAS NOT APPLIED OR RUN.
+Identity-only atomic apply guard;original runtime resource admission remains mandatory.
+
+/opt/homebrew/opt/python@3.14/bin/python3.14 -B - <<'PYAPPLY'
+from pathlib import Path
+import hashlib,json,os
+candidate=Path('/private/tmp/keeper-binding-b1-loopback-CONTROL-PIN-READY.json')
+default=Path('/private/tmp/keeper-binding-b1-loopback-plan.json')
+raw=candidate.read_bytes()
+expected='32a6769d4e236475602f6320ccdd02e4c5e763ec8720e3cf722ff393d7874481'
+if hashlib.sha256(raw).hexdigest()!=expected:raise SystemExit('candidate SHA changed')
+old=default.read_bytes()
+if hashlib.sha256(old).hexdigest()!='92b826b23cf903216c57cd0931203dc94e09f3bc5b8b3ed738db758460c5f647':raise SystemExit('executed92 default changed')
+if Path('/private/tmp/keeper-binding-b1-loopback-plan.json.EXECUTED-PREFLIGHT-ONLY-92').read_bytes()!=old:raise SystemExit('preserved executed92 differs')
+if hashlib.sha256(Path('/private/tmp/keeper-binding-b1-loopback-CONTROL-PIN-CANDIDATE.json').read_bytes()).hexdigest()!='64273ff86bb03adc176681f2a61e2540ca5596adc359299a3e48526584dae691':raise SystemExit('blocked642 changed')
+p=json.loads(raw)
+if len(p['pins'])!=35 or p['launch_state']!='ROOT-REVIEWED-READY':raise SystemExit('candidate shape/state changed')
+for name,item in p['pins'].items():
+    f=Path(item['path']);h=hashlib.sha256()
+    if not f.is_file() or str(f.resolve())!=item['resolved'] or f.stat().st_size!=item['bytes']:raise SystemExit('changed pin metadata:'+name)
+    with f.open('rb') as stream:
+        for block in iter(lambda:stream.read(65536),b''):h.update(block)
+    if h.hexdigest()!=item['sha256']:raise SystemExit('changed pin SHA:'+name)
+pending=default.with_name(default.name+'.root-corrected-apply-pending')
+with pending.open('xb') as stream:stream.write(raw);stream.flush();os.fsync(stream.fileno())
+os.replace(pending,default)
+print('Frozen corrected default plan SHA:',hashlib.sha256(default.read_bytes()).hexdigest())
+PYAPPLY
+
+Separate root execution ONLY after successful apply and resource review:
+
+/opt/homebrew/opt/python@3.14/bin/python3.14 -B /private/tmp/keeper-binding-b1-loopback.py --execute --plan-sha256 32a6769d4e236475602f6320ccdd02e4c5e763ec8720e3cf722ff393d7874481

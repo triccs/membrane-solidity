@@ -139,7 +139,8 @@ postcondition. No production fault or callback hook was added for it.
 | Eight selected native properties |8 PASS at10,000 cases each, seed0x5c3. Raw Forge0. | Original wrapper e60b0e75 remains INCONCLUSIVE2 for its55-versus53 source expectation. Separate receipt19aff authenticates exact53 sources, eight artifacts and1250 conserved inputs. |
 | Quint Stage A V4 | Typecheck0,18 distinct directed tests×100 PASS. Simulation10,000 samples, max30 steps, one thread. | Receipt553d3eeb binds model eeb5060f,19,781 bytes. Bounded execution, not symbolic proof. |
 | Lean | Pinned Lean v4.13.0 compiler and bundled Std are unavailable. | No installation or theorem-verification claim. |
-| Halmos/Stage B | NOT RUN. Solver planning only. | No symbolic rule or solver result. |
+| Halmos | NOT RUN. | No symbolic rule result. |
+| Stage B: loopback B1 | One server and one CHECK produced a fourteen-action both-EXECUTED witness. Wrapper exit 0. | Receipt `4f70a2d0`. Finite source-projection reachability only. Nonauthor Sol source review accepted this bounded result. |
 | Library mutation/coverage | NOT RUN for this slice. | Remaining library and acceptance gates stay open. |
 
 The53-source property run omitted only unselected `AsyncExitLedger.t.sol` and
@@ -160,12 +161,31 @@ Zero witnesses do not prove unreachability or branch coverage.
 Fifteen tool/model pins,4,664 package files,14 evidence hashes, copied/source
 identity and before/after hashes were checked by a separate Sol reviewer.
 
+Loopback B1 completed on 2026-10-29 with receipt
+`4f70a2d09462b4180b137682eb76a786618fb9ac43300ef3eb7d0d77fbc4fb00`.
+One owned server and one CHECK produced fourteen actions, comprising seven forms
+twice, reaching both demands EXECUTED. The finite projection permits the observed
+root collision. This is no cryptographic collision or safety claim.
+All 35 before/after pins match. Listener evidence captures owned PID 11377 at
+loopback. No abort or timeout occurred. Owned groups were gone and sealed.
+The 2,164 resource samples include a 2.186-second maximum gap. Resource bounds
+are sampled observations. Nonauthor Sol source review accepted the bounded
+reachability result by independently decoding all fifteen states and fourteen
+edges. See the parent-retained `b1-loopback/REVIEW.md` for scope and limits.
+First receipt `501a335a` remains an inconclusive identity refusal with empty
+phases, no server or CHECK, and no completed before/after control pair.
+Raw runtime and source evidence are retained at
+`docs/experiments/carry-scheduled-work-binding-validation-20261029/b1-loopback/`.
+This commit publishes the retained evidence. Broader acceptance gates remain open.
+Halmos, full formal completion and the remaining acceptance gates stay open.
+
 Evidence paths and full receipt hashes:
 
 - Focused70: `/private/tmp/carry-scheduled-binding-validation-85f5f6b504574524b8e4235b05781adf/result.json`, SHA `d36bfbda709f129e7d38708526f079e87df128c51b9109cea3f1413df4b34aab`.
 - Separate property identity: `/private/tmp/carry-scheduled-binding-fuzz10k-posthoc53-identity.json`, SHA `19aff3b5a3619d5877317c123f7751dbf8adcff90331e2bad284f77d241066de`.
 - Original property wrapper: `/private/tmp/carry-scheduled-binding-fuzz10k-validation-fbdbd32880f44fbe8b73ff084f633f9a/result.json`, SHA `e60b0e75cd5a182045d4f3563b2585b597532bdfe618f3da9bdadd1f3d6ae4b8`.
 - Stage A V4: `/private/tmp/keeper-binding-quint-stage-a-459108216f6e411da9cde0632dd4e05e/result.json`, SHA `553d3eebf6efee93bda504ab9a25fe1ba46c51c73198429f53c1197a2e8323ce`.
+- Loopback B1: `docs/experiments/carry-scheduled-work-binding-validation-20261029/b1-loopback/run/result.json`, SHA `4f70a2d09462b4180b137682eb76a786618fb9ac43300ef3eb7d0d77fbc4fb00`.
 - Executed model: `specs/quint/solidity_lift/keeper_scheduled_work_binding.qnt`, SHA `eeb5060fff21a8b9960bb13bf612d030792d3d323e4abe680021f61ae02612e3`.
 
 The historical native source-freeze memo416f is retained separately at

@@ -1,0 +1,48 @@
+{
+  "phases": [
+    {
+      "label": "cleanup-worker",
+      "command": [
+        "/opt/homebrew/Cellar/python@3.14/3.14.7/Frameworks/Python.framework/Versions/3.14/bin/python3.14",
+        "-I",
+        "-S",
+        "-B",
+        "/private/tmp/cleanup_fbdb_archived_outputs.py",
+        "--worker",
+        "/private/tmp/archived-fbdb-cleanup-270485b0897247b2bd946533a24fa08d",
+        "--token",
+        "6146fb8aaa604992a727cee58e9e9792",
+        "--include-temp-packet"
+      ],
+      "cwd": "/private/tmp/archived-fbdb-cleanup-270485b0897247b2bd946533a24fa08d",
+      "started": true,
+      "process_group": 10424,
+      "exit_code": 0,
+      "stdout_sha256": "bb90519ea7432529bd621d856864670c0745190b809aa389ff461707d49ba5f3",
+      "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    }
+  ],
+  "classification": "exact-archived-output-cleanup-complete",
+  "resource_abort": false,
+  "timed_out": false,
+  "deadline_seconds": 600,
+  "runner_sha256": "4194ce0f14cb351459e0690f0986885204daa0ec802b762499fffed8093ef4bc",
+  "plan_sha256": "529d0d02e5c4e82ddf207bc6af40aec33ff65c203d284e9ecffb52e4698e800d",
+  "minimum_free_bytes": 1817284608,
+  "minimum_memory_free_percent": 45,
+  "peak_process_group_rss_bytes": 388628480,
+  "resource_samples": 45,
+  "maximum_sample_gap_seconds": 0.3317113330049324,
+  "last_resource_sample": {
+    "monotonic": 44325.988806416,
+    "free_bytes": 1899941888,
+    "memory_free_percent": 47,
+    "group_rss_bytes": 0
+  },
+  "deletion_receipt_sha256": "82295d57c2bd5a5ca137873b4906b575b37040af92ef103202c0e97ded20bc83",
+  "owned_groups_confirmed_gone": true,
+  "exit_code": 0,
+  "elapsed_seconds": 8.819394875004946,
+  "terminal_cancellation_cutoff_sealed": true,
+  "cancellation_signals": []
+}

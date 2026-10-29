@@ -1,0 +1,572 @@
+{
+  "scope": "35leaf read/hash/metadata validation only;no imports/native jobs",
+  "executed_plan_sha256": "92b826b23cf903216c57cd0931203dc94e09f3bc5b8b3ed738db758460c5f647",
+  "executed_plan_live_matches": 34,
+  "executed_plan_live_mismatches": [
+    "controls"
+  ],
+  "corrected_candidate_sha256": "64273ff86bb03adc176681f2a61e2540ca5596adc359299a3e48526584dae691",
+  "corrected_candidate_live_matches": 35,
+  "rows": [
+    {
+      "name": "java",
+      "expected": {
+        "path": "/opt/homebrew/Cellar/openjdk@17/17.0.19/libexec/openjdk.jdk/Contents/Home/bin/java",
+        "resolved": "/opt/homebrew/Cellar/openjdk@17/17.0.19/libexec/openjdk.jdk/Contents/Home/bin/java",
+        "bytes": 69888,
+        "sha256": "72302b3eea3b3eed386ab97ff4987156dbc7e3f1243d28a4cc7f4c5a948a9c3f"
+      },
+      "actual": {
+        "path": "/opt/homebrew/Cellar/openjdk@17/17.0.19/libexec/openjdk.jdk/Contents/Home/bin/java",
+        "resolved": "/opt/homebrew/Cellar/openjdk@17/17.0.19/libexec/openjdk.jdk/Contents/Home/bin/java",
+        "bytes": 69888,
+        "sha256": "72302b3eea3b3eed386ab97ff4987156dbc7e3f1243d28a4cc7f4c5a948a9c3f"
+      },
+      "matches": true
+    },
+    {
+      "name": "java_release",
+      "expected": {
+        "path": "/opt/homebrew/Cellar/openjdk@17/17.0.19/libexec/openjdk.jdk/Contents/Home/release",
+        "resolved": "/opt/homebrew/Cellar/openjdk@17/17.0.19/libexec/openjdk.jdk/Contents/Home/release",
+        "bytes": 1252,
+        "sha256": "2733cd698c75e9ef9323cd4666f117bd98aa3863a31000d3c335c2d68e86c554"
+      },
+      "actual": {
+        "path": "/opt/homebrew/Cellar/openjdk@17/17.0.19/libexec/openjdk.jdk/Contents/Home/release",
+        "resolved": "/opt/homebrew/Cellar/openjdk@17/17.0.19/libexec/openjdk.jdk/Contents/Home/release",
+        "bytes": 1252,
+        "sha256": "2733cd698c75e9ef9323cd4666f117bd98aa3863a31000d3c335c2d68e86c554"
+      },
+      "matches": true
+    },
+    {
+      "name": "java_vm",
+      "expected": {
+        "path": "/opt/homebrew/Cellar/openjdk@17/17.0.19/libexec/openjdk.jdk/Contents/Home/lib/server/libjvm.dylib",
+        "resolved": "/opt/homebrew/Cellar/openjdk@17/17.0.19/libexec/openjdk.jdk/Contents/Home/lib/server/libjvm.dylib",
+        "bytes": 14376896,
+        "sha256": "edf9ad27c42bb501fa17f4457533cd325ea12a352d27d17e9b91b3c26e2fcae7"
+      },
+      "actual": {
+        "path": "/opt/homebrew/Cellar/openjdk@17/17.0.19/libexec/openjdk.jdk/Contents/Home/lib/server/libjvm.dylib",
+        "resolved": "/opt/homebrew/Cellar/openjdk@17/17.0.19/libexec/openjdk.jdk/Contents/Home/lib/server/libjvm.dylib",
+        "bytes": 14376896,
+        "sha256": "edf9ad27c42bb501fa17f4457533cd325ea12a352d27d17e9b91b3c26e2fcae7"
+      },
+      "matches": true
+    },
+    {
+      "name": "java_modules",
+      "expected": {
+        "path": "/opt/homebrew/Cellar/openjdk@17/17.0.19/libexec/openjdk.jdk/Contents/Home/lib/modules",
+        "resolved": "/opt/homebrew/Cellar/openjdk@17/17.0.19/libexec/openjdk.jdk/Contents/Home/lib/modules",
+        "bytes": 128729841,
+        "sha256": "e91f7571afeace0f635807be6e317c68daa069c959f510c565daa035366947c5"
+      },
+      "actual": {
+        "path": "/opt/homebrew/Cellar/openjdk@17/17.0.19/libexec/openjdk.jdk/Contents/Home/lib/modules",
+        "resolved": "/opt/homebrew/Cellar/openjdk@17/17.0.19/libexec/openjdk.jdk/Contents/Home/lib/modules",
+        "bytes": 128729841,
+        "sha256": "e91f7571afeace0f635807be6e317c68daa069c959f510c565daa035366947c5"
+      },
+      "matches": true
+    },
+    {
+      "name": "apalache_jar",
+      "expected": {
+        "path": "/Users/EBmic/.quint/apalache-dist-0.56.1/apalache/lib/apalache.jar",
+        "resolved": "/Users/EBmic/.quint/apalache-dist-0.56.1/apalache/lib/apalache.jar",
+        "bytes": 135998905,
+        "sha256": "4753c0ebb2cbb266e2c6ac19ab5ca3827d726cc80fd1fc5d7c1eeb64736cd60b"
+      },
+      "actual": {
+        "path": "/Users/EBmic/.quint/apalache-dist-0.56.1/apalache/lib/apalache.jar",
+        "resolved": "/Users/EBmic/.quint/apalache-dist-0.56.1/apalache/lib/apalache.jar",
+        "bytes": 135998905,
+        "sha256": "4753c0ebb2cbb266e2c6ac19ab5ca3827d726cc80fd1fc5d7c1eeb64736cd60b"
+      },
+      "matches": true
+    },
+    {
+      "name": "lsof",
+      "expected": {
+        "path": "/usr/sbin/lsof",
+        "resolved": "/usr/sbin/lsof",
+        "bytes": 307552,
+        "sha256": "f938e5149701ae4f590101146ebf6f71bbf44c03d4b68772b4fc575088e868ca"
+      },
+      "actual": {
+        "path": "/usr/sbin/lsof",
+        "resolved": "/usr/sbin/lsof",
+        "bytes": 307552,
+        "sha256": "f938e5149701ae4f590101146ebf6f71bbf44c03d4b68772b4fc575088e868ca"
+      },
+      "matches": true
+    },
+    {
+      "name": "lsof_man",
+      "expected": {
+        "path": "/usr/share/man/man8/lsof.8",
+        "resolved": "/usr/share/man/man8/lsof.8",
+        "bytes": 121953,
+        "sha256": "b3e81bbde414e488160ead258804afbb09438c49b3aaba2e59f185314cc8ac1e"
+      },
+      "actual": {
+        "path": "/usr/share/man/man8/lsof.8",
+        "resolved": "/usr/share/man/man8/lsof.8",
+        "bytes": 121953,
+        "sha256": "b3e81bbde414e488160ead258804afbb09438c49b3aaba2e59f185314cc8ac1e"
+      },
+      "matches": true
+    },
+    {
+      "name": "model",
+      "expected": {
+        "path": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/specs/quint/solidity_lift/keeper_scheduled_work_binding.qnt",
+        "resolved": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/specs/quint/solidity_lift/keeper_scheduled_work_binding.qnt",
+        "bytes": 19781,
+        "sha256": "eeb5060fff21a8b9960bb13bf612d030792d3d323e4abe680021f61ae02612e3"
+      },
+      "actual": {
+        "path": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/specs/quint/solidity_lift/keeper_scheduled_work_binding.qnt",
+        "resolved": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/specs/quint/solidity_lift/keeper_scheduled_work_binding.qnt",
+        "bytes": 19781,
+        "sha256": "eeb5060fff21a8b9960bb13bf612d030792d3d323e4abe680021f61ae02612e3"
+      },
+      "matches": true
+    },
+    {
+      "name": "stage_a_receipt",
+      "expected": {
+        "path": "/private/tmp/keeper-binding-quint-stage-a-459108216f6e411da9cde0632dd4e05e/result.json",
+        "resolved": "/private/tmp/keeper-binding-quint-stage-a-459108216f6e411da9cde0632dd4e05e/result.json",
+        "bytes": 36186,
+        "sha256": "553d3eebf6efee93bda504ab9a25fe1ba46c51c73198429f53c1197a2e8323ce"
+      },
+      "actual": {
+        "path": "/private/tmp/keeper-binding-quint-stage-a-459108216f6e411da9cde0632dd4e05e/result.json",
+        "resolved": "/private/tmp/keeper-binding-quint-stage-a-459108216f6e411da9cde0632dd4e05e/result.json",
+        "bytes": 36186,
+        "sha256": "553d3eebf6efee93bda504ab9a25fe1ba46c51c73198429f53c1197a2e8323ce"
+      },
+      "matches": true
+    },
+    {
+      "name": "node",
+      "expected": {
+        "path": "/opt/homebrew/Cellar/node/23.5.0/bin/node",
+        "resolved": "/opt/homebrew/Cellar/node/23.5.0/bin/node",
+        "bytes": 77560912,
+        "sha256": "9ccbdefcb644e0dff1872ee9ceb54dcadd26b78df6a3c23f04155d301047bcb1"
+      },
+      "actual": {
+        "path": "/opt/homebrew/Cellar/node/23.5.0/bin/node",
+        "resolved": "/opt/homebrew/Cellar/node/23.5.0/bin/node",
+        "bytes": 77560912,
+        "sha256": "9ccbdefcb644e0dff1872ee9ceb54dcadd26b78df6a3c23f04155d301047bcb1"
+      },
+      "matches": true
+    },
+    {
+      "name": "cli",
+      "expected": {
+        "path": "/opt/homebrew/lib/node_modules/@informalsystems/quint/dist/src/cli.js",
+        "resolved": "/opt/homebrew/lib/node_modules/@informalsystems/quint/dist/src/cli.js",
+        "bytes": 16807,
+        "sha256": "ac12595b1cb7253feec93c79417615c6eb20fc3b6a3df35c5e3530b24e90a501"
+      },
+      "actual": {
+        "path": "/opt/homebrew/lib/node_modules/@informalsystems/quint/dist/src/cli.js",
+        "resolved": "/opt/homebrew/lib/node_modules/@informalsystems/quint/dist/src/cli.js",
+        "bytes": 16807,
+        "sha256": "ac12595b1cb7253feec93c79417615c6eb20fc3b6a3df35c5e3530b24e90a501"
+      },
+      "matches": true
+    },
+    {
+      "name": "package_json",
+      "expected": {
+        "path": "/opt/homebrew/lib/node_modules/@informalsystems/quint/package.json",
+        "resolved": "/opt/homebrew/lib/node_modules/@informalsystems/quint/package.json",
+        "bytes": 4867,
+        "sha256": "08355263da6adb7d5578c2cddb9b0e9634d79cfb2f73e4679888031067c332a4"
+      },
+      "actual": {
+        "path": "/opt/homebrew/lib/node_modules/@informalsystems/quint/package.json",
+        "resolved": "/opt/homebrew/lib/node_modules/@informalsystems/quint/package.json",
+        "bytes": 4867,
+        "sha256": "08355263da6adb7d5578c2cddb9b0e9634d79cfb2f73e4679888031067c332a4"
+      },
+      "matches": true
+    },
+    {
+      "name": "guard",
+      "expected": {
+        "path": "/private/tmp/carry-l6-replay-restore-20261028-d12e7e05b16645c9a9e88c4e1778215e/pins/guard.py",
+        "resolved": "/private/tmp/carry-l6-replay-restore-20261028-d12e7e05b16645c9a9e88c4e1778215e/pins/guard.py",
+        "bytes": 28947,
+        "sha256": "07915a155e307eb47fa796264f52ee8f35d490f156832fad150eeae293a37b89"
+      },
+      "actual": {
+        "path": "/private/tmp/carry-l6-replay-restore-20261028-d12e7e05b16645c9a9e88c4e1778215e/pins/guard.py",
+        "resolved": "/private/tmp/carry-l6-replay-restore-20261028-d12e7e05b16645c9a9e88c4e1778215e/pins/guard.py",
+        "bytes": 28947,
+        "sha256": "07915a155e307eb47fa796264f52ee8f35d490f156832fad150eeae293a37b89"
+      },
+      "matches": true
+    },
+    {
+      "name": "helper",
+      "expected": {
+        "path": "/private/tmp/carry-l6-replay-restore-20261028-d12e7e05b16645c9a9e88c4e1778215e/pins/helper.py",
+        "resolved": "/private/tmp/carry-l6-replay-restore-20261028-d12e7e05b16645c9a9e88c4e1778215e/pins/helper.py",
+        "bytes": 7526,
+        "sha256": "68dd3b6f654615563dc3c9c113ca6354340766ef1caf9192898e88bc6cc7a9de"
+      },
+      "actual": {
+        "path": "/private/tmp/carry-l6-replay-restore-20261028-d12e7e05b16645c9a9e88c4e1778215e/pins/helper.py",
+        "resolved": "/private/tmp/carry-l6-replay-restore-20261028-d12e7e05b16645c9a9e88c4e1778215e/pins/helper.py",
+        "bytes": 7526,
+        "sha256": "68dd3b6f654615563dc3c9c113ca6354340766ef1caf9192898e88bc6cc7a9de"
+      },
+      "matches": true
+    },
+    {
+      "name": "ps",
+      "expected": {
+        "path": "/bin/ps",
+        "resolved": "/bin/ps",
+        "bytes": 170816,
+        "sha256": "5c4fc5869083424097c3593818d465f92eae080ea976acf026a30e7a960174cd"
+      },
+      "actual": {
+        "path": "/bin/ps",
+        "resolved": "/bin/ps",
+        "bytes": 170816,
+        "sha256": "5c4fc5869083424097c3593818d465f92eae080ea976acf026a30e7a960174cd"
+      },
+      "matches": true
+    },
+    {
+      "name": "memory_pressure",
+      "expected": {
+        "path": "/usr/bin/memory_pressure",
+        "resolved": "/usr/bin/memory_pressure",
+        "bytes": 135248,
+        "sha256": "802128d306c957a2ee2f9b87d33cd131162f82d7c7059fb809b7493c4d98fd0c"
+      },
+      "actual": {
+        "path": "/usr/bin/memory_pressure",
+        "resolved": "/usr/bin/memory_pressure",
+        "bytes": 135248,
+        "sha256": "802128d306c957a2ee2f9b87d33cd131162f82d7c7059fb809b7493c4d98fd0c"
+      },
+      "matches": true
+    },
+    {
+      "name": "sysctl",
+      "expected": {
+        "path": "/usr/sbin/sysctl",
+        "resolved": "/usr/sbin/sysctl",
+        "bytes": 119280,
+        "sha256": "7c163310feced0fae2cc225e96cb98fb57528b62f5eeccbfde4100275b61baca"
+      },
+      "actual": {
+        "path": "/usr/sbin/sysctl",
+        "resolved": "/usr/sbin/sysctl",
+        "bytes": 119280,
+        "sha256": "7c163310feced0fae2cc225e96cb98fb57528b62f5eeccbfde4100275b61baca"
+      },
+      "matches": true
+    },
+    {
+      "name": "runner",
+      "expected": {
+        "path": "/private/tmp/keeper-binding-b1-loopback.py",
+        "resolved": "/private/tmp/keeper-binding-b1-loopback.py",
+        "bytes": 19475,
+        "sha256": "ff8de988057da0cd788a3bc7612cd6615988697270f79e1a5de0cb3b1c720900"
+      },
+      "actual": {
+        "path": "/private/tmp/keeper-binding-b1-loopback.py",
+        "resolved": "/private/tmp/keeper-binding-b1-loopback.py",
+        "bytes": 19475,
+        "sha256": "ff8de988057da0cd788a3bc7612cd6615988697270f79e1a5de0cb3b1c720900"
+      },
+      "matches": true
+    },
+    {
+      "name": "core",
+      "expected": {
+        "path": "/private/tmp/keeper-binding-b1-core.py",
+        "resolved": "/private/tmp/keeper-binding-b1-core.py",
+        "bytes": 11348,
+        "sha256": "0c53d7ec83f70a9c67e96d3882ee39c896a38e756aaffdc19d6c2836ed7aecd4"
+      },
+      "actual": {
+        "path": "/private/tmp/keeper-binding-b1-core.py",
+        "resolved": "/private/tmp/keeper-binding-b1-core.py",
+        "bytes": 11348,
+        "sha256": "0c53d7ec83f70a9c67e96d3882ee39c896a38e756aaffdc19d6c2836ed7aecd4"
+      },
+      "matches": true
+    },
+    {
+      "name": "hook",
+      "expected": {
+        "path": "/private/tmp/keeper-binding-b1-hook.cjs",
+        "resolved": "/private/tmp/keeper-binding-b1-hook.cjs",
+        "bytes": 3363,
+        "sha256": "4703ba2b7c50ce084c9b234ed8c40c0f0f85abd9879d958f52058f8a286fea8f"
+      },
+      "actual": {
+        "path": "/private/tmp/keeper-binding-b1-hook.cjs",
+        "resolved": "/private/tmp/keeper-binding-b1-hook.cjs",
+        "bytes": 3363,
+        "sha256": "4703ba2b7c50ce084c9b234ed8c40c0f0f85abd9879d958f52058f8a286fea8f"
+      },
+      "matches": true
+    },
+    {
+      "name": "controls",
+      "expected": {
+        "path": "/private/tmp/test_keeper_binding_b1.py",
+        "resolved": "/private/tmp/test_keeper_binding_b1.py",
+        "bytes": 10427,
+        "sha256": "c9ca9c2486dc60fde1e5e61c8bc29afe553136a6e36c474aa43ef2a650238e85"
+      },
+      "actual": {
+        "path": "/private/tmp/test_keeper_binding_b1.py",
+        "resolved": "/private/tmp/test_keeper_binding_b1.py",
+        "bytes": 12479,
+        "sha256": "70196fe3ae22c776b46545db5d6f6112fc2278afb272f436f685db6de0b87159"
+      },
+      "matches": false
+    },
+    {
+      "name": "python",
+      "expected": {
+        "path": "/opt/homebrew/opt/python@3.14/bin/python3.14",
+        "resolved": "/opt/homebrew/Cellar/python@3.14/3.14.7/Frameworks/Python.framework/Versions/3.14/bin/python3.14",
+        "bytes": 34640,
+        "sha256": "f245e89c269b4f4b92efced9c0ef59677a12467c62b9aa370151fdb12938adb6"
+      },
+      "actual": {
+        "path": "/opt/homebrew/opt/python@3.14/bin/python3.14",
+        "resolved": "/opt/homebrew/Cellar/python@3.14/3.14.7/Frameworks/Python.framework/Versions/3.14/bin/python3.14",
+        "bytes": 34640,
+        "sha256": "f245e89c269b4f4b92efced9c0ef59677a12467c62b9aa370151fdb12938adb6"
+      },
+      "matches": true
+    },
+    {
+      "name": "stage_a_runner",
+      "expected": {
+        "path": "/private/tmp/keeper-binding-quint-stage-a.py",
+        "resolved": "/private/tmp/keeper-binding-quint-stage-a.py",
+        "bytes": 16556,
+        "sha256": "c22da1decbf90609977d76640cf17d1cc60f53ce6d0a26ab6681272ead99a050"
+      },
+      "actual": {
+        "path": "/private/tmp/keeper-binding-quint-stage-a.py",
+        "resolved": "/private/tmp/keeper-binding-quint-stage-a.py",
+        "bytes": 16556,
+        "sha256": "c22da1decbf90609977d76640cf17d1cc60f53ce6d0a26ab6681272ead99a050"
+      },
+      "matches": true
+    },
+    {
+      "name": "typecheck_baseline",
+      "expected": {
+        "path": "/private/tmp/keeper-binding-quint-stage-a-459108216f6e411da9cde0632dd4e05e/typecheck.json",
+        "resolved": "/private/tmp/keeper-binding-quint-stage-a-459108216f6e411da9cde0632dd4e05e/typecheck.json",
+        "bytes": 1790596,
+        "sha256": "b7b0a6af16350e5ce83c9daf72cd86ddff51ff20291bc7774703b7655ec38e51"
+      },
+      "actual": {
+        "path": "/private/tmp/keeper-binding-quint-stage-a-459108216f6e411da9cde0632dd4e05e/typecheck.json",
+        "resolved": "/private/tmp/keeper-binding-quint-stage-a-459108216f6e411da9cde0632dd4e05e/typecheck.json",
+        "bytes": 1790596,
+        "sha256": "b7b0a6af16350e5ce83c9daf72cd86ddff51ff20291bc7774703b7655ec38e51"
+      },
+      "matches": true
+    },
+    {
+      "name": "positive_model_copy",
+      "expected": {
+        "path": "/private/tmp/keeper-binding-quint-stage-a-459108216f6e411da9cde0632dd4e05e/project/keeper_scheduled_work_binding.qnt",
+        "resolved": "/private/tmp/keeper-binding-quint-stage-a-459108216f6e411da9cde0632dd4e05e/project/keeper_scheduled_work_binding.qnt",
+        "bytes": 19781,
+        "sha256": "eeb5060fff21a8b9960bb13bf612d030792d3d323e4abe680021f61ae02612e3"
+      },
+      "actual": {
+        "path": "/private/tmp/keeper-binding-quint-stage-a-459108216f6e411da9cde0632dd4e05e/project/keeper_scheduled_work_binding.qnt",
+        "resolved": "/private/tmp/keeper-binding-quint-stage-a-459108216f6e411da9cde0632dd4e05e/project/keeper_scheduled_work_binding.qnt",
+        "bytes": 19781,
+        "sha256": "eeb5060fff21a8b9960bb13bf612d030792d3d323e4abe680021f61ae02612e3"
+      },
+      "matches": true
+    },
+    {
+      "name": "helper_outer",
+      "expected": {
+        "path": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/docs/experiments/carry-scheduled-work-binding-validation-20261029/helper-compile/classes/KeeperBindingLoopbackServer.class",
+        "resolved": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/docs/experiments/carry-scheduled-work-binding-validation-20261029/helper-compile/classes/KeeperBindingLoopbackServer.class",
+        "bytes": 1183,
+        "sha256": "7babdf2a913d041575cca8982d7931aa3861e348fc8f8e29ea274006c7b74b70"
+      },
+      "actual": {
+        "path": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/docs/experiments/carry-scheduled-work-binding-validation-20261029/helper-compile/classes/KeeperBindingLoopbackServer.class",
+        "resolved": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/docs/experiments/carry-scheduled-work-binding-validation-20261029/helper-compile/classes/KeeperBindingLoopbackServer.class",
+        "bytes": 1183,
+        "sha256": "7babdf2a913d041575cca8982d7931aa3861e348fc8f8e29ea274006c7b74b70"
+      },
+      "matches": true
+    },
+    {
+      "name": "helper_inner",
+      "expected": {
+        "path": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/docs/experiments/carry-scheduled-work-binding-validation-20261029/helper-compile/classes/KeeperBindingLoopbackServer$1.class",
+        "resolved": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/docs/experiments/carry-scheduled-work-binding-validation-20261029/helper-compile/classes/KeeperBindingLoopbackServer$1.class",
+        "bytes": 1099,
+        "sha256": "039848655f5203ab86a20b492ef6867adab9f1710868eff24844fef9ef763827"
+      },
+      "actual": {
+        "path": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/docs/experiments/carry-scheduled-work-binding-validation-20261029/helper-compile/classes/KeeperBindingLoopbackServer$1.class",
+        "resolved": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/docs/experiments/carry-scheduled-work-binding-validation-20261029/helper-compile/classes/KeeperBindingLoopbackServer$1.class",
+        "bytes": 1099,
+        "sha256": "039848655f5203ab86a20b492ef6867adab9f1710868eff24844fef9ef763827"
+      },
+      "matches": true
+    },
+    {
+      "name": "classcheck",
+      "expected": {
+        "path": "/private/tmp/keeper-binding-loopback-classcheck.py",
+        "resolved": "/private/tmp/keeper-binding-loopback-classcheck.py",
+        "bytes": 8102,
+        "sha256": "dddb87c107fd3dc849f738a761414f9038e56c322ad7a58f46444587a8faf282"
+      },
+      "actual": {
+        "path": "/private/tmp/keeper-binding-loopback-classcheck.py",
+        "resolved": "/private/tmp/keeper-binding-loopback-classcheck.py",
+        "bytes": 8102,
+        "sha256": "dddb87c107fd3dc849f738a761414f9038e56c322ad7a58f46444587a8faf282"
+      },
+      "matches": true
+    },
+    {
+      "name": "helper_source",
+      "expected": {
+        "path": "/private/tmp/KeeperBindingLoopbackServer.java",
+        "resolved": "/private/tmp/KeeperBindingLoopbackServer.java",
+        "bytes": 1436,
+        "sha256": "6dc0ff85a707e322afc6feba0bb8620aaea3bda36268303b2d5216c35e26fec4"
+      },
+      "actual": {
+        "path": "/private/tmp/KeeperBindingLoopbackServer.java",
+        "resolved": "/private/tmp/KeeperBindingLoopbackServer.java",
+        "bytes": 1436,
+        "sha256": "6dc0ff85a707e322afc6feba0bb8620aaea3bda36268303b2d5216c35e26fec4"
+      },
+      "matches": true
+    },
+    {
+      "name": "helper_compile_receipt",
+      "expected": {
+        "path": "/private/tmp/keeper-binding-loopback-compile-ab0dea9e31a54f439baf6247a6ab15f8/result.json",
+        "resolved": "/private/tmp/keeper-binding-loopback-compile-ab0dea9e31a54f439baf6247a6ab15f8/result.json",
+        "bytes": 7702,
+        "sha256": "2cbf0c0ef7fe61f363fb988eba5cb996e84d3054ab7a410edd73571cf992727c"
+      },
+      "actual": {
+        "path": "/private/tmp/keeper-binding-loopback-compile-ab0dea9e31a54f439baf6247a6ab15f8/result.json",
+        "resolved": "/private/tmp/keeper-binding-loopback-compile-ab0dea9e31a54f439baf6247a6ab15f8/result.json",
+        "bytes": 7702,
+        "sha256": "2cbf0c0ef7fe61f363fb988eba5cb996e84d3054ab7a410edd73571cf992727c"
+      },
+      "matches": true
+    },
+    {
+      "name": "quarantined_runner",
+      "expected": {
+        "path": "/private/tmp/keeper-binding-b1.py",
+        "resolved": "/private/tmp/keeper-binding-b1.py",
+        "bytes": 17445,
+        "sha256": "44ec6ec1bb812d007732155d24ea9d441abc529f886de9fc50daa15c1fd86518"
+      },
+      "actual": {
+        "path": "/private/tmp/keeper-binding-b1.py",
+        "resolved": "/private/tmp/keeper-binding-b1.py",
+        "bytes": 17445,
+        "sha256": "44ec6ec1bb812d007732155d24ea9d441abc529f886de9fc50daa15c1fd86518"
+      },
+      "matches": true
+    },
+    {
+      "name": "b1_hold",
+      "expected": {
+        "path": "/private/tmp/keeper-binding-b1-HOLD.json",
+        "resolved": "/private/tmp/keeper-binding-b1-HOLD.json",
+        "bytes": 1617,
+        "sha256": "cfc1193b2d4d432981311e3381e7f4026e1d34517b76c4e139da94cfc42815a5"
+      },
+      "actual": {
+        "path": "/private/tmp/keeper-binding-b1-HOLD.json",
+        "resolved": "/private/tmp/keeper-binding-b1-HOLD.json",
+        "bytes": 1617,
+        "sha256": "cfc1193b2d4d432981311e3381e7f4026e1d34517b76c4e139da94cfc42815a5"
+      },
+      "matches": true
+    },
+    {
+      "name": "original16_controls",
+      "expected": {
+        "path": "/private/tmp/test_keeper_binding_loopback_compile.py",
+        "resolved": "/private/tmp/test_keeper_binding_loopback_compile.py",
+        "bytes": 8040,
+        "sha256": "7dc2b54ab360755dd04e278c7b94576ce6d864f3d8c3d8dca97b23e6df5eb490"
+      },
+      "actual": {
+        "path": "/private/tmp/test_keeper_binding_loopback_compile.py",
+        "resolved": "/private/tmp/test_keeper_binding_loopback_compile.py",
+        "bytes": 8040,
+        "sha256": "7dc2b54ab360755dd04e278c7b94576ce6d864f3d8c3d8dca97b23e6df5eb490"
+      },
+      "matches": true
+    },
+    {
+      "name": "compiled18_controls",
+      "expected": {
+        "path": "/private/tmp/test_keeper_binding_loopback_compiled_bytes.py",
+        "resolved": "/private/tmp/test_keeper_binding_loopback_compiled_bytes.py",
+        "bytes": 11970,
+        "sha256": "281334e26a91d3f04951b9638623042312f2b4fdfd14e3336549bdc00308fafb"
+      },
+      "actual": {
+        "path": "/private/tmp/test_keeper_binding_loopback_compiled_bytes.py",
+        "resolved": "/private/tmp/test_keeper_binding_loopback_compiled_bytes.py",
+        "bytes": 11970,
+        "sha256": "281334e26a91d3f04951b9638623042312f2b4fdfd14e3336549bdc00308fafb"
+      },
+      "matches": true
+    },
+    {
+      "name": "transport_controls",
+      "expected": {
+        "path": "/private/tmp/test_keeper_binding_b1_loopback_transport.py",
+        "resolved": "/private/tmp/test_keeper_binding_b1_loopback_transport.py",
+        "bytes": 4589,
+        "sha256": "0903690fff6b7d657cc0c8d4af4349624380c2daeb566729c6b32f00ff0b2b02"
+      },
+      "actual": {
+        "path": "/private/tmp/test_keeper_binding_b1_loopback_transport.py",
+        "resolved": "/private/tmp/test_keeper_binding_b1_loopback_transport.py",
+        "bytes": 4589,
+        "sha256": "0903690fff6b7d657cc0c8d4af4349624380c2daeb566729c6b32f00ff0b2b02"
+      },
+      "matches": true
+    }
+  ]
+}

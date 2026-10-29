@@ -1,0 +1,33 @@
+{
+  "phases": [],
+  "classification": "inconclusive",
+  "resource_abort": false,
+  "timed_out": false,
+  "plan_sha256": "92b826b23cf903216c57cd0931203dc94e09f3bc5b8b3ed738db758460c5f647",
+  "deadline_seconds": 600,
+  "output_cap_bytes": 268435456,
+  "active_output_cap_bytes": 267386880,
+  "approved_additional_reserve_bytes": 268435456,
+  "minimum_free_bytes": 1824251904,
+  "minimum_memory_free_percent": 47,
+  "peak_process_group_rss_bytes": 0,
+  "resource_samples": 1,
+  "maximum_sample_gap_seconds": 0,
+  "last_resource_sample": {
+    "monotonic": 42687.876482416,
+    "free_bytes": 1824251904,
+    "memory_free_percent": 47,
+    "group_rss_bytes": 0
+  },
+  "peak_run_footprint_bytes": 0,
+  "error": "ValueError: changed pin: controls",
+  "identity_error": "changed pin: controls",
+  "owned_groups_confirmed_gone": true,
+  "exit_code": 2,
+  "terminal_cancellation_cutoff_sealed": true,
+  "cancellation_signals": [],
+  "elapsed_seconds": 1.1733660829995642,
+  "evidence_sha256": {},
+  "pre_receipt_footprint_bytes": 0,
+  "final_run_footprint_bytes": 4096
+}

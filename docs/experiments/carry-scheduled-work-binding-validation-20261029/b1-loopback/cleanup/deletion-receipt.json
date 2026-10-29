@@ -1,0 +1,819 @@
+{
+  "complete": true,
+  "disk_free_after": {
+    "fragment_bytes": 4096,
+    "free_bytes": 1899954176
+  },
+  "disk_free_before": {
+    "fragment_bytes": 4096,
+    "free_bytes": 1817292800
+  },
+  "pending": null,
+  "plan_sha256": "529d0d02e5c4e82ddf207bc6af40aec33ff65c203d284e9ecffb52e4698e800d",
+  "preserved_before_count": 1261,
+  "preserved_conserved": true,
+  "published_restoration_conserved": true,
+  "removed": [
+    {
+      "allocated_bytes": 483328,
+      "archive": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/docs/experiments/carry-scheduled-work-binding-validation-20261029/packet/binding-review-content.tar.gz",
+      "archive_sha256": "04c51174e28979513491586c11a447e4f12480dee46722eb83689073b2a10c94",
+      "bytes": 482978,
+      "member": "epochs/native80k/compiler/artifacts/AsyncExitLedger.json",
+      "path": "/private/tmp/carry-scheduled-binding-fuzz10k-validation-fbdbd32880f44fbe8b73ff084f633f9a/project/out/AsyncExitLedger.sol/AsyncExitLedger.json",
+      "sha256": "40223221b90f0f71fce2f48ea854bf9cd8ae97559020b8c41c3afc5d5580bd05"
+    },
+    {
+      "allocated_bytes": 24576,
+      "archive": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/docs/experiments/carry-scheduled-work-binding-validation-20261029/packet/binding-review-content.tar.gz",
+      "archive_sha256": "04c51174e28979513491586c11a447e4f12480dee46722eb83689073b2a10c94",
+      "bytes": 24171,
+      "member": "epochs/native80k/compiler/retained-out/Base.sol/CommonBase.json",
+      "path": "/private/tmp/carry-scheduled-binding-fuzz10k-validation-fbdbd32880f44fbe8b73ff084f633f9a/project/out/Base.sol/CommonBase.json",
+      "sha256": "f29f4c2176caaa91e3f9318d32dbd51c6dcb89ad944921d3112b57da1435688f"
+    },
+    {
+      "allocated_bytes": 24576,
+      "archive": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/docs/experiments/carry-scheduled-work-binding-validation-20261029/packet/binding-review-content.tar.gz",
+      "archive_sha256": "04c51174e28979513491586c11a447e4f12480dee46722eb83689073b2a10c94",
+      "bytes": 23020,
+      "member": "epochs/native80k/compiler/retained-out/Base.sol/ScriptBase.json",
+      "path": "/private/tmp/carry-scheduled-binding-fuzz10k-validation-fbdbd32880f44fbe8b73ff084f633f9a/project/out/Base.sol/ScriptBase.json",
+      "sha256": "9f6400cd8dd7b45bf647894c2f290d679fae39e9b157dfe0785721007cdc3a35"
+    },
+    {
+      "allocated_bytes": 24576,
+      "archive": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/docs/experiments/carry-scheduled-work-binding-validation-20261029/packet/binding-review-content.tar.gz",
+      "archive_sha256": "04c51174e28979513491586c11a447e4f12480dee46722eb83689073b2a10c94",
+      "bytes": 22990,
+      "member": "epochs/native80k/compiler/retained-out/Base.sol/TestBase.json",
+      "path": "/private/tmp/carry-scheduled-binding-fuzz10k-validation-fbdbd32880f44fbe8b73ff084f633f9a/project/out/Base.sol/TestBase.json",
+      "sha256": "4b7c80ca6c63eac4ea9c5c4d5a2a597a864821e2123a6511664fd1842ce839f6"
+    },
+    {
+      "allocated_bytes": 12288,
+      "archive": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/docs/experiments/carry-scheduled-work-binding-validation-20261029/packet/binding-review-content.tar.gz",
+      "archive_sha256": "04c51174e28979513491586c11a447e4f12480dee46722eb83689073b2a10c94",
+      "bytes": 8987,
+      "member": "epochs/native80k/compiler/retained-out/Context.sol/Context.json",
+      "path": "/private/tmp/carry-scheduled-binding-fuzz10k-validation-fbdbd32880f44fbe8b73ff084f633f9a/project/out/Context.sol/Context.json",
+      "sha256": "9c018adecfbc4f043813d88176e0bf6a14f55927a4ded8f960e59210f62cbac7"
+    },
+    {
+      "allocated_bytes": 139264,
+      "archive": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/docs/experiments/carry-scheduled-work-binding-validation-20261029/packet/binding-review-content.tar.gz",
+      "archive_sha256": "04c51174e28979513491586c11a447e4f12480dee46722eb83689073b2a10c94",
+      "bytes": 137408,
+      "member": "epochs/native80k/compiler/retained-out/ERC20.sol/ERC20.json",
+      "path": "/private/tmp/carry-scheduled-binding-fuzz10k-validation-fbdbd32880f44fbe8b73ff084f633f9a/project/out/ERC20.sol/ERC20.json",
+      "sha256": "574799b4d04971742c99d8eb816e9fc2969172003fcb383c678bcc1b77799a9a"
+    },
+    {
+      "allocated_bytes": 225280,
+      "archive": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/docs/experiments/carry-scheduled-work-binding-validation-20261029/packet/binding-review-content.tar.gz",
+      "archive_sha256": "04c51174e28979513491586c11a447e4f12480dee46722eb83689073b2a10c94",
+      "bytes": 224094,
+      "member": "epochs/native80k/compiler/retained-out/ERC4626.sol/ERC4626.json",
+      "path": "/private/tmp/carry-scheduled-binding-fuzz10k-validation-fbdbd32880f44fbe8b73ff084f633f9a/project/out/ERC4626.sol/ERC4626.json",
+      "sha256": "f84acc758eb49cc75b4187e632ddec8d2467cf124a2b712808f21f1db27f0cb8"
+    },
+    {
+      "allocated_bytes": 81920,
+      "archive": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/docs/experiments/carry-scheduled-work-binding-validation-20261029/packet/binding-review-content.tar.gz",
+      "archive_sha256": "04c51174e28979513491586c11a447e4f12480dee46722eb83689073b2a10c94",
+      "bytes": 78578,
+      "member": "epochs/native80k/compiler/retained-out/IAsyncExitLedger.sol/IAsyncExitLedger.json",
+      "path": "/private/tmp/carry-scheduled-binding-fuzz10k-validation-fbdbd32880f44fbe8b73ff084f633f9a/project/out/IAsyncExitLedger.sol/IAsyncExitLedger.json",
+      "sha256": "30460d07156f31a325e989ae980ac530a64ba2a0efeab4b42ec218410bd64bbf"
+    },
+    {
+      "allocated_bytes": 49152,
+      "archive": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/docs/experiments/carry-scheduled-work-binding-validation-20261029/packet/binding-review-content.tar.gz",
+      "archive_sha256": "04c51174e28979513491586c11a447e4f12480dee46722eb83689073b2a10c94",
+      "bytes": 48419,
+      "member": "epochs/native80k/compiler/retained-out/IERC1363.sol/IERC1363.json",
+      "path": "/private/tmp/carry-scheduled-binding-fuzz10k-validation-fbdbd32880f44fbe8b73ff084f633f9a/project/out/IERC1363.sol/IERC1363.json",
+      "sha256": "15c987a31f3f76b5a3688b3787a27b489c7f7f04bb765bda5f786e434e32f2ea"
+    },
+    {
+      "allocated_bytes": 8192,
+      "archive": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/docs/experiments/carry-scheduled-work-binding-validation-20261029/packet/binding-review-content.tar.gz",
+      "archive_sha256": "04c51174e28979513491586c11a447e4f12480dee46722eb83689073b2a10c94",
+      "bytes": 7283,
+      "member": "epochs/native80k/compiler/retained-out/IERC165.sol/IERC165.json",
+      "path": "/private/tmp/carry-scheduled-binding-fuzz10k-validation-fbdbd32880f44fbe8b73ff084f633f9a/project/out/IERC165.sol/IERC165.json",
+      "sha256": "8525b5a0bf75f7692d9f752c57bf5c0e30ef80d56b304fe7d5711b7bff12ca89"
+    },
+    {
+      "allocated_bytes": 32768,
+      "archive": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/docs/experiments/carry-scheduled-work-binding-validation-20261029/packet/binding-review-content.tar.gz",
+      "archive_sha256": "04c51174e28979513491586c11a447e4f12480dee46722eb83689073b2a10c94",
+      "bytes": 30202,
+      "member": "epochs/native80k/compiler/retained-out/IERC20.sol/IERC20.json",
+      "path": "/private/tmp/carry-scheduled-binding-fuzz10k-validation-fbdbd32880f44fbe8b73ff084f633f9a/project/out/IERC20.sol/IERC20.json",
+      "sha256": "50933ae61dddfce749d25b7be70fbb4359f62385566c72bd136716ca0875a8e4"
+    },
+    {
+      "allocated_bytes": 20480,
+      "archive": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/docs/experiments/carry-scheduled-work-binding-validation-20261029/packet/binding-review-content.tar.gz",
+      "archive_sha256": "04c51174e28979513491586c11a447e4f12480dee46722eb83689073b2a10c94",
+      "bytes": 20196,
+      "member": "epochs/native80k/compiler/retained-out/IERC20Metadata.sol/IERC20Metadata.json",
+      "path": "/private/tmp/carry-scheduled-binding-fuzz10k-validation-fbdbd32880f44fbe8b73ff084f633f9a/project/out/IERC20Metadata.sol/IERC20Metadata.json",
+      "sha256": "9442eca5c5d37d014f73b76dfdf576015664074fd4517661a3091c2e3ce9a0df"
+    },
+    {
+      "allocated_bytes": 94208,
+      "archive": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/docs/experiments/carry-scheduled-work-binding-validation-20261029/packet/binding-review-content.tar.gz",
+      "archive_sha256": "04c51174e28979513491586c11a447e4f12480dee46722eb83689073b2a10c94",
+      "bytes": 92714,
+      "member": "epochs/native80k/compiler/retained-out/IERC4626.sol/IERC4626.json",
+      "path": "/private/tmp/carry-scheduled-binding-fuzz10k-validation-fbdbd32880f44fbe8b73ff084f633f9a/project/out/IERC4626.sol/IERC4626.json",
+      "sha256": "d9fee0fb063e4c647c28c201ccc4415b127183e8d0239c902d7ea819e810ece1"
+    },
+    {
+      "allocated_bytes": 32768,
+      "archive": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/docs/experiments/carry-scheduled-work-binding-validation-20261029/packet/binding-review-content.tar.gz",
+      "archive_sha256": "04c51174e28979513491586c11a447e4f12480dee46722eb83689073b2a10c94",
+      "bytes": 31031,
+      "member": "epochs/native80k/compiler/retained-out/IExternalVenue4626.sol/IExternalVenue4626.json",
+      "path": "/private/tmp/carry-scheduled-binding-fuzz10k-validation-fbdbd32880f44fbe8b73ff084f633f9a/project/out/IExternalVenue4626.sol/IExternalVenue4626.json",
+      "sha256": "786f172b21690eb5a8dfdafb4875594518e956179fac2592d547e78d683315c2"
+    },
+    {
+      "allocated_bytes": 57344,
+      "archive": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/docs/experiments/carry-scheduled-work-binding-validation-20261029/packet/binding-review-content.tar.gz",
+      "archive_sha256": "04c51174e28979513491586c11a447e4f12480dee46722eb83689073b2a10c94",
+      "bytes": 54970,
+      "member": "epochs/native80k/compiler/retained-out/IKeeperWorkRootLedger.sol/IKeeperWorkRootLedger.json",
+      "path": "/private/tmp/carry-scheduled-binding-fuzz10k-validation-fbdbd32880f44fbe8b73ff084f633f9a/project/out/IKeeperWorkRootLedger.sol/IKeeperWorkRootLedger.json",
+      "sha256": "8fe32c5f87c69288afdd06ad366cffd15ba5384e280cd4865b9836ac6aed2f5c"
+    },
+    {
+      "allocated_bytes": 57344,
+      "archive": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/docs/experiments/carry-scheduled-work-binding-validation-20261029/packet/binding-review-content.tar.gz",
+      "archive_sha256": "04c51174e28979513491586c11a447e4f12480dee46722eb83689073b2a10c94",
+      "bytes": 54905,
+      "member": "epochs/native80k/compiler/retained-out/IMulticall3.sol/IMulticall3.json",
+      "path": "/private/tmp/carry-scheduled-binding-fuzz10k-validation-fbdbd32880f44fbe8b73ff084f633f9a/project/out/IMulticall3.sol/IMulticall3.json",
+      "sha256": "f7c05cc56d3cc6596a78bd5ba3db9f724471b06091071f13e20e58114a9c1393"
+    },
+    {
+      "allocated_bytes": 110592,
+      "archive": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/docs/experiments/carry-scheduled-work-binding-validation-20261029/packet/binding-review-content.tar.gz",
+      "archive_sha256": "04c51174e28979513491586c11a447e4f12480dee46722eb83689073b2a10c94",
+      "bytes": 110261,
+      "member": "epochs/native80k/compiler/retained-out/IScheduledOneShot4626.sol/IScheduledOneShot4626.json",
+      "path": "/private/tmp/carry-scheduled-binding-fuzz10k-validation-fbdbd32880f44fbe8b73ff084f633f9a/project/out/IScheduledOneShot4626.sol/IScheduledOneShot4626.json",
+      "sha256": "a70c315a2bf11c3639449ba278c3d17bd85373f3e550a4b9d9a65f50f5bda934"
+    },
+    {
+      "allocated_bytes": 49152,
+      "archive": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/docs/experiments/carry-scheduled-work-binding-validation-20261029/packet/binding-review-content.tar.gz",
+      "archive_sha256": "04c51174e28979513491586c11a447e4f12480dee46722eb83689073b2a10c94",
+      "bytes": 47712,
+      "member": "epochs/native80k/compiler/retained-out/IScheduledOneShot4626.sol/ScheduledOneShot4626Hash.json",
+      "path": "/private/tmp/carry-scheduled-binding-fuzz10k-validation-fbdbd32880f44fbe8b73ff084f633f9a/project/out/IScheduledOneShot4626.sol/ScheduledOneShot4626Hash.json",
+      "sha256": "c28252c937ae20acfef0f9aed6b191e3fd3041d916a68e28938afc7646bbba26"
+    },
+    {
+      "allocated_bytes": 12288,
+      "archive": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/docs/experiments/carry-scheduled-work-binding-validation-20261029/packet/binding-review-content.tar.gz",
+      "archive_sha256": "04c51174e28979513491586c11a447e4f12480dee46722eb83689073b2a10c94",
+      "bytes": 10831,
+      "member": "epochs/native80k/compiler/retained-out/IScheduledOneShotVenue.sol/IScheduledOneShotVenue.json",
+      "path": "/private/tmp/carry-scheduled-binding-fuzz10k-validation-fbdbd32880f44fbe8b73ff084f633f9a/project/out/IScheduledOneShotVenue.sol/IScheduledOneShotVenue.json",
+      "sha256": "e38a881acec4b9f497c0c8ffb92e5735e7e9bcc452f178a8194e931f5fb691d5"
+    },
+    {
+      "allocated_bytes": 528384,
+      "archive": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/docs/experiments/carry-scheduled-work-binding-validation-20261029/packet/binding-review-content.tar.gz",
+      "archive_sha256": "04c51174e28979513491586c11a447e4f12480dee46722eb83689073b2a10c94",
+      "bytes": 526193,
+      "member": "epochs/native80k/compiler/artifacts/KeeperScheduledWorkBinding.json",
+      "path": "/private/tmp/carry-scheduled-binding-fuzz10k-validation-fbdbd32880f44fbe8b73ff084f633f9a/project/out/KeeperScheduledWorkBinding.sol/KeeperScheduledWorkBinding.json",
+      "sha256": "b8a0dda43039a6fbf1cf00cffbe0577474b0f77b5823f512c31c27776b39f808"
+    },
+    {
+      "allocated_bytes": 966656,
+      "archive": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/docs/experiments/carry-scheduled-work-binding-validation-20261029/packet/binding-review-content.tar.gz",
+      "archive_sha256": "04c51174e28979513491586c11a447e4f12480dee46722eb83689073b2a10c94",
+      "bytes": 964622,
+      "member": "epochs/native80k/compiler/retained-out/KeeperScheduledWorkBinding.t.sol/BindingCallbackAsset.json",
+      "path": "/private/tmp/carry-scheduled-binding-fuzz10k-validation-fbdbd32880f44fbe8b73ff084f633f9a/project/out/KeeperScheduledWorkBinding.t.sol/BindingCallbackAsset.json",
+      "sha256": "648cc4d31cfd1908d7a882a06d6d04dd131741fe142db8f8fb0970e8c28dad20"
+    },
+    {
+      "allocated_bytes": 1007616,
+      "archive": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/docs/experiments/carry-scheduled-work-binding-validation-20261029/packet/binding-review-content.tar.gz",
+      "archive_sha256": "04c51174e28979513491586c11a447e4f12480dee46722eb83689073b2a10c94",
+      "bytes": 1007461,
+      "member": "epochs/native80k/compiler/retained-out/KeeperScheduledWorkBinding.t.sol/BindingRequestCallbackVenue.json",
+      "path": "/private/tmp/carry-scheduled-binding-fuzz10k-validation-fbdbd32880f44fbe8b73ff084f633f9a/project/out/KeeperScheduledWorkBinding.t.sol/BindingRequestCallbackVenue.json",
+      "sha256": "7ba2738bbadfa40db24f3fd0bc570a516858d737babc571732361f1fc52fd4a7"
+    },
+    {
+      "allocated_bytes": 1511424,
+      "archive": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/docs/experiments/carry-scheduled-work-binding-validation-20261029/packet/binding-review-content.tar.gz",
+      "archive_sha256": "04c51174e28979513491586c11a447e4f12480dee46722eb83689073b2a10c94",
+      "bytes": 1509292,
+      "member": "epochs/native80k/compiler/artifacts/KeeperScheduledWorkBindingTest.json",
+      "path": "/private/tmp/carry-scheduled-binding-fuzz10k-validation-fbdbd32880f44fbe8b73ff084f633f9a/project/out/KeeperScheduledWorkBinding.t.sol/KeeperScheduledWorkBindingTest.json",
+      "sha256": "79701c5c37e0a8ed85ea911101dbb78fbf4ad1e06842e0906f0be2255132064e"
+    },
+    {
+      "allocated_bytes": 839680,
+      "archive": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/docs/experiments/carry-scheduled-work-binding-validation-20261029/packet/binding-review-content.tar.gz",
+      "archive_sha256": "04c51174e28979513491586c11a447e4f12480dee46722eb83689073b2a10c94",
+      "bytes": 838602,
+      "member": "epochs/native80k/compiler/retained-out/KeeperScheduledWorkBindingProperties.t.sol/BindingPropertyAsset.json",
+      "path": "/private/tmp/carry-scheduled-binding-fuzz10k-validation-fbdbd32880f44fbe8b73ff084f633f9a/project/out/KeeperScheduledWorkBindingProperties.t.sol/BindingPropertyAsset.json",
+      "sha256": "c82a6463339cb94de883f73dddca9432eeec3f9e352edf0373b6405653efaebc"
+    },
+    {
+      "allocated_bytes": 856064,
+      "archive": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/docs/experiments/carry-scheduled-work-binding-validation-20261029/packet/binding-review-content.tar.gz",
+      "archive_sha256": "04c51174e28979513491586c11a447e4f12480dee46722eb83689073b2a10c94",
+      "bytes": 853489,
+      "member": "epochs/native80k/compiler/retained-out/KeeperScheduledWorkBindingProperties.t.sol/BindingPropertyVenue.json",
+      "path": "/private/tmp/carry-scheduled-binding-fuzz10k-validation-fbdbd32880f44fbe8b73ff084f633f9a/project/out/KeeperScheduledWorkBindingProperties.t.sol/BindingPropertyVenue.json",
+      "sha256": "13c85054ee8310a3029d9c0d4e03e390b568e699cc37ebda8ed6b9f1ab314f6f"
+    },
+    {
+      "allocated_bytes": 1253376,
+      "archive": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/docs/experiments/carry-scheduled-work-binding-validation-20261029/packet/binding-review-content.tar.gz",
+      "archive_sha256": "04c51174e28979513491586c11a447e4f12480dee46722eb83689073b2a10c94",
+      "bytes": 1250013,
+      "member": "epochs/native80k/compiler/artifacts/KeeperScheduledWorkBindingProperties.json",
+      "path": "/private/tmp/carry-scheduled-binding-fuzz10k-validation-fbdbd32880f44fbe8b73ff084f633f9a/project/out/KeeperScheduledWorkBindingProperties.t.sol/KeeperScheduledWorkBindingProperties.json",
+      "sha256": "219ef4e87adb0c67d74561380956738536cce768f73ad0e23bce7b59e2859ce2"
+    },
+    {
+      "allocated_bytes": 847872,
+      "archive": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/docs/experiments/carry-scheduled-work-binding-validation-20261029/packet/binding-review-content.tar.gz",
+      "archive_sha256": "04c51174e28979513491586c11a447e4f12480dee46722eb83689073b2a10c94",
+      "bytes": 847429,
+      "member": "epochs/native80k/compiler/retained-out/KeeperScheduledWorkBindingProperties.t.sol/KeeperScheduledWorkBindingPropertyBase.json",
+      "path": "/private/tmp/carry-scheduled-binding-fuzz10k-validation-fbdbd32880f44fbe8b73ff084f633f9a/project/out/KeeperScheduledWorkBindingProperties.t.sol/KeeperScheduledWorkBindingPropertyBase.json",
+      "sha256": "5b6c75a143ea3d5cfc4b1e6a818f44a7e6c87dca47a716a5a7a262467666b1a2"
+    },
+    {
+      "allocated_bytes": 151552,
+      "archive": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/docs/experiments/carry-scheduled-work-binding-validation-20261029/packet/binding-review-content.tar.gz",
+      "archive_sha256": "04c51174e28979513491586c11a447e4f12480dee46722eb83689073b2a10c94",
+      "bytes": 149728,
+      "member": "epochs/native80k/compiler/retained-out/KeeperScheduledWorkExecutionHarness.sol/KeeperScheduledBindingProbe.json",
+      "path": "/private/tmp/carry-scheduled-binding-fuzz10k-validation-fbdbd32880f44fbe8b73ff084f633f9a/project/out/KeeperScheduledWorkExecutionHarness.sol/KeeperScheduledBindingProbe.json",
+      "sha256": "0721e1460524e2a4896bb97f2e6b5f776cce0602a248b722056058ebb8af815a"
+    },
+    {
+      "allocated_bytes": 290816,
+      "archive": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/docs/experiments/carry-scheduled-work-binding-validation-20261029/packet/binding-review-content.tar.gz",
+      "archive_sha256": "04c51174e28979513491586c11a447e4f12480dee46722eb83689073b2a10c94",
+      "bytes": 290415,
+      "member": "epochs/native80k/compiler/retained-out/KeeperScheduledWorkExecutionHarness.sol/KeeperScheduledWorkExecutionHarness.json",
+      "path": "/private/tmp/carry-scheduled-binding-fuzz10k-validation-fbdbd32880f44fbe8b73ff084f633f9a/project/out/KeeperScheduledWorkExecutionHarness.sol/KeeperScheduledWorkExecutionHarness.json",
+      "sha256": "c91137b5cd4e35a6e51adba7a2aa37e4dff97566912eb9f4cfe24478e06d63bb"
+    },
+    {
+      "allocated_bytes": 438272,
+      "archive": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/docs/experiments/carry-scheduled-work-binding-validation-20261029/packet/binding-review-content.tar.gz",
+      "archive_sha256": "04c51174e28979513491586c11a447e4f12480dee46722eb83689073b2a10c94",
+      "bytes": 437889,
+      "member": "epochs/native80k/compiler/artifacts/KeeperWorkRootLedger.json",
+      "path": "/private/tmp/carry-scheduled-binding-fuzz10k-validation-fbdbd32880f44fbe8b73ff084f633f9a/project/out/KeeperWorkRootLedger.sol/KeeperWorkRootLedger.json",
+      "sha256": "2cc8f3b235ecbf2019e9c6d454ecce44a46b55968fcb783cac1fed663f0b4059"
+    },
+    {
+      "allocated_bytes": 61440,
+      "archive": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/docs/experiments/carry-scheduled-work-binding-validation-20261029/packet/binding-review-content.tar.gz",
+      "archive_sha256": "04c51174e28979513491586c11a447e4f12480dee46722eb83689073b2a10c94",
+      "bytes": 58847,
+      "member": "epochs/native80k/compiler/retained-out/LowLevelCall.sol/LowLevelCall.json",
+      "path": "/private/tmp/carry-scheduled-binding-fuzz10k-validation-fbdbd32880f44fbe8b73ff084f633f9a/project/out/LowLevelCall.sol/LowLevelCall.json",
+      "sha256": "26dd02575c33c0cbc0bbd25f32f76cd0c2badaa01032cc5039f7d056777830e4"
+    },
+    {
+      "allocated_bytes": 409600,
+      "archive": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/docs/experiments/carry-scheduled-work-binding-validation-20261029/packet/binding-review-content.tar.gz",
+      "archive_sha256": "04c51174e28979513491586c11a447e4f12480dee46722eb83689073b2a10c94",
+      "bytes": 409208,
+      "member": "epochs/native80k/compiler/retained-out/Math.sol/Math.json",
+      "path": "/private/tmp/carry-scheduled-binding-fuzz10k-validation-fbdbd32880f44fbe8b73ff084f633f9a/project/out/Math.sol/Math.json",
+      "sha256": "ce12638f8b142aeb5960441699b3168bed9b069cafac15a67493935b40cd4968"
+    },
+    {
+      "allocated_bytes": 102400,
+      "archive": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/docs/experiments/carry-scheduled-work-binding-validation-20261029/packet/binding-review-content.tar.gz",
+      "archive_sha256": "04c51174e28979513491586c11a447e4f12480dee46722eb83689073b2a10c94",
+      "bytes": 99891,
+      "member": "epochs/native80k/compiler/retained-out/Memory.sol/Memory.json",
+      "path": "/private/tmp/carry-scheduled-binding-fuzz10k-validation-fbdbd32880f44fbe8b73ff084f633f9a/project/out/Memory.sol/Memory.json",
+      "sha256": "a4f24b74acd56635c56b94aa8a1fbab60b72535c7619f71e8f59d854eeb3facb"
+    },
+    {
+      "allocated_bytes": 20480,
+      "archive": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/docs/experiments/carry-scheduled-work-binding-validation-20261029/packet/binding-review-content.tar.gz",
+      "archive_sha256": "04c51174e28979513491586c11a447e4f12480dee46722eb83689073b2a10c94",
+      "bytes": 17421,
+      "member": "epochs/native80k/compiler/retained-out/Panic.sol/Panic.json",
+      "path": "/private/tmp/carry-scheduled-binding-fuzz10k-validation-fbdbd32880f44fbe8b73ff084f633f9a/project/out/Panic.sol/Panic.json",
+      "sha256": "26dc2d2c9371f24b73181fb03aae049803cb932bdb6ef5597739cf91e0c76bd9"
+    },
+    {
+      "allocated_bytes": 32768,
+      "archive": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/docs/experiments/carry-scheduled-work-binding-validation-20261029/packet/binding-review-content.tar.gz",
+      "archive_sha256": "04c51174e28979513491586c11a447e4f12480dee46722eb83689073b2a10c94",
+      "bytes": 30208,
+      "member": "epochs/native80k/compiler/retained-out/ReentrancyGuard.sol/ReentrancyGuard.json",
+      "path": "/private/tmp/carry-scheduled-binding-fuzz10k-validation-fbdbd32880f44fbe8b73ff084f633f9a/project/out/ReentrancyGuard.sol/ReentrancyGuard.json",
+      "sha256": "7779e5cc2fea2850f4059d4c807f5013008989ff6ff62c1956af6ab856e0f5f0"
+    },
+    {
+      "allocated_bytes": 380928,
+      "archive": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/docs/experiments/carry-scheduled-work-binding-validation-20261029/packet/binding-review-content.tar.gz",
+      "archive_sha256": "04c51174e28979513491586c11a447e4f12480dee46722eb83689073b2a10c94",
+      "bytes": 380138,
+      "member": "epochs/native80k/compiler/retained-out/SafeCast.sol/SafeCast.json",
+      "path": "/private/tmp/carry-scheduled-binding-fuzz10k-validation-fbdbd32880f44fbe8b73ff084f633f9a/project/out/SafeCast.sol/SafeCast.json",
+      "sha256": "33b41012d4f57bdac1d975bd50a573c21f7d2eece535fd6f8c267d0f1c2624ef"
+    },
+    {
+      "allocated_bytes": 159744,
+      "archive": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/docs/experiments/carry-scheduled-work-binding-validation-20261029/packet/binding-review-content.tar.gz",
+      "archive_sha256": "04c51174e28979513491586c11a447e4f12480dee46722eb83689073b2a10c94",
+      "bytes": 159430,
+      "member": "epochs/native80k/compiler/retained-out/SafeERC20.sol/SafeERC20.json",
+      "path": "/private/tmp/carry-scheduled-binding-fuzz10k-validation-fbdbd32880f44fbe8b73ff084f633f9a/project/out/SafeERC20.sol/SafeERC20.json",
+      "sha256": "058f4e9e650f1d5c08f080804362a83ec75f416fa0105e24afc322cdfcae60f9"
+    },
+    {
+      "allocated_bytes": 704512,
+      "archive": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/docs/experiments/carry-scheduled-work-binding-validation-20261029/packet/binding-review-content.tar.gz",
+      "archive_sha256": "04c51174e28979513491586c11a447e4f12480dee46722eb83689073b2a10c94",
+      "bytes": 703725,
+      "member": "epochs/native80k/compiler/artifacts/ScheduledOneShot4626.json",
+      "path": "/private/tmp/carry-scheduled-binding-fuzz10k-validation-fbdbd32880f44fbe8b73ff084f633f9a/project/out/ScheduledOneShot4626.sol/ScheduledOneShot4626.json",
+      "sha256": "ef58f7d0efab7982f663e1013e64f2db1f50b641952e9bd4e041f74aa645b84a"
+    },
+    {
+      "allocated_bytes": 217088,
+      "archive": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/docs/experiments/carry-scheduled-work-binding-validation-20261029/packet/binding-review-content.tar.gz",
+      "archive_sha256": "04c51174e28979513491586c11a447e4f12480dee46722eb83689073b2a10c94",
+      "bytes": 214072,
+      "member": "epochs/native80k/compiler/artifacts/ScheduledOneShot4626Factory.json",
+      "path": "/private/tmp/carry-scheduled-binding-fuzz10k-validation-fbdbd32880f44fbe8b73ff084f633f9a/project/out/ScheduledOneShot4626Factory.sol/ScheduledOneShot4626Factory.json",
+      "sha256": "0460283064d087c061c8286e76a7bb4a5fe94387336df7a2394a90ea937a1553"
+    },
+    {
+      "allocated_bytes": 888832,
+      "archive": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/docs/experiments/carry-scheduled-work-binding-validation-20261029/packet/binding-review-content.tar.gz",
+      "archive_sha256": "04c51174e28979513491586c11a447e4f12480dee46722eb83689073b2a10c94",
+      "bytes": 885905,
+      "member": "epochs/native80k/compiler/retained-out/ScheduledOneShot4626Family.t.sol/SOSRawDeployer.json",
+      "path": "/private/tmp/carry-scheduled-binding-fuzz10k-validation-fbdbd32880f44fbe8b73ff084f633f9a/project/out/ScheduledOneShot4626Family.t.sol/SOSRawDeployer.json",
+      "sha256": "2aa29a6d7ce1756ab634d99d8b04b014dcb54d8aca01a38e5acee78438965f2e"
+    },
+    {
+      "allocated_bytes": 839680,
+      "archive": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/docs/experiments/carry-scheduled-work-binding-validation-20261029/packet/binding-review-content.tar.gz",
+      "archive_sha256": "04c51174e28979513491586c11a447e4f12480dee46722eb83689073b2a10c94",
+      "bytes": 837032,
+      "member": "epochs/native80k/compiler/retained-out/ScheduledOneShot4626Family.t.sol/SOSToken.json",
+      "path": "/private/tmp/carry-scheduled-binding-fuzz10k-validation-fbdbd32880f44fbe8b73ff084f633f9a/project/out/ScheduledOneShot4626Family.t.sol/SOSToken.json",
+      "sha256": "7e068d7605c79157b1270d45e0b4414c4add4caa4c25992295c4a7256d513389"
+    },
+    {
+      "allocated_bytes": 876544,
+      "archive": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/docs/experiments/carry-scheduled-work-binding-validation-20261029/packet/binding-review-content.tar.gz",
+      "archive_sha256": "04c51174e28979513491586c11a447e4f12480dee46722eb83689073b2a10c94",
+      "bytes": 875768,
+      "member": "epochs/native80k/compiler/retained-out/ScheduledOneShot4626Family.t.sol/SOSVenue.json",
+      "path": "/private/tmp/carry-scheduled-binding-fuzz10k-validation-fbdbd32880f44fbe8b73ff084f633f9a/project/out/ScheduledOneShot4626Family.t.sol/SOSVenue.json",
+      "sha256": "31fbc01b681e9a714a0029aa73f540de499cbac8e3db673724ff19cd29814864"
+    },
+    {
+      "allocated_bytes": 1269760,
+      "archive": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/docs/experiments/carry-scheduled-work-binding-validation-20261029/packet/binding-review-content.tar.gz",
+      "archive_sha256": "04c51174e28979513491586c11a447e4f12480dee46722eb83689073b2a10c94",
+      "bytes": 1265824,
+      "member": "epochs/native80k/compiler/artifacts/ScheduledOneShot4626FamilyTest.json",
+      "path": "/private/tmp/carry-scheduled-binding-fuzz10k-validation-fbdbd32880f44fbe8b73ff084f633f9a/project/out/ScheduledOneShot4626Family.t.sol/ScheduledOneShot4626FamilyTest.json",
+      "sha256": "7c59f4ab507967b523e76105b6541cc80a34af6364bf65cd97db766225aab607"
+    },
+    {
+      "allocated_bytes": 667648,
+      "archive": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/docs/experiments/carry-scheduled-work-binding-validation-20261029/packet/binding-review-content.tar.gz",
+      "archive_sha256": "04c51174e28979513491586c11a447e4f12480dee46722eb83689073b2a10c94",
+      "bytes": 663943,
+      "member": "epochs/native80k/compiler/retained-out/StdAssertions.sol/StdAssertions.json",
+      "path": "/private/tmp/carry-scheduled-binding-fuzz10k-validation-fbdbd32880f44fbe8b73ff084f633f9a/project/out/StdAssertions.sol/StdAssertions.json",
+      "sha256": "982a1d1bc1744e4ea0fe12145501680d2e2d98696a7f61e2a8aefd786fcf7135"
+    },
+    {
+      "allocated_bytes": 344064,
+      "archive": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/docs/experiments/carry-scheduled-work-binding-validation-20261029/packet/binding-review-content.tar.gz",
+      "archive_sha256": "04c51174e28979513491586c11a447e4f12480dee46722eb83689073b2a10c94",
+      "bytes": 341520,
+      "member": "epochs/native80k/compiler/retained-out/StdChains.sol/StdChains.json",
+      "path": "/private/tmp/carry-scheduled-binding-fuzz10k-validation-fbdbd32880f44fbe8b73ff084f633f9a/project/out/StdChains.sol/StdChains.json",
+      "sha256": "3259900cbadd8a708af8422da6bb8f1fc49fdaf0484a927577c5f69d38a0472b"
+    },
+    {
+      "allocated_bytes": 761856,
+      "archive": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/docs/experiments/carry-scheduled-work-binding-validation-20261029/packet/binding-review-content.tar.gz",
+      "archive_sha256": "04c51174e28979513491586c11a447e4f12480dee46722eb83689073b2a10c94",
+      "bytes": 759126,
+      "member": "epochs/native80k/compiler/retained-out/StdCheats.sol/StdCheats.json",
+      "path": "/private/tmp/carry-scheduled-binding-fuzz10k-validation-fbdbd32880f44fbe8b73ff084f633f9a/project/out/StdCheats.sol/StdCheats.json",
+      "sha256": "2c44f3863cad79f627f838acc9f9c7c9615d7cfd0e44591966d3a45415bd8c11"
+    },
+    {
+      "allocated_bytes": 757760,
+      "archive": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/docs/experiments/carry-scheduled-work-binding-validation-20261029/packet/binding-review-content.tar.gz",
+      "archive_sha256": "04c51174e28979513491586c11a447e4f12480dee46722eb83689073b2a10c94",
+      "bytes": 755791,
+      "member": "epochs/native80k/compiler/retained-out/StdCheats.sol/StdCheatsSafe.json",
+      "path": "/private/tmp/carry-scheduled-binding-fuzz10k-validation-fbdbd32880f44fbe8b73ff084f633f9a/project/out/StdCheats.sol/StdCheatsSafe.json",
+      "sha256": "3e25c104d6d5aeea8ef1563ef693b0764764637263075032d9da3bf6891cb0d2"
+    },
+    {
+      "allocated_bytes": 20480,
+      "archive": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/docs/experiments/carry-scheduled-work-binding-validation-20261029/packet/binding-review-content.tar.gz",
+      "archive_sha256": "04c51174e28979513491586c11a447e4f12480dee46722eb83689073b2a10c94",
+      "bytes": 16723,
+      "member": "epochs/native80k/compiler/retained-out/StdConstants.sol/StdConstants.json",
+      "path": "/private/tmp/carry-scheduled-binding-fuzz10k-validation-fbdbd32880f44fbe8b73ff084f633f9a/project/out/StdConstants.sol/StdConstants.json",
+      "sha256": "7268ecaaf7e920e3b962eb654411f7f6623d8a2caa753c3edb5f8c5a1f374ac3"
+    },
+    {
+      "allocated_bytes": 40960,
+      "archive": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/docs/experiments/carry-scheduled-work-binding-validation-20261029/packet/binding-review-content.tar.gz",
+      "archive_sha256": "04c51174e28979513491586c11a447e4f12480dee46722eb83689073b2a10c94",
+      "bytes": 36895,
+      "member": "epochs/native80k/compiler/retained-out/StdError.sol/stdError.json",
+      "path": "/private/tmp/carry-scheduled-binding-fuzz10k-validation-fbdbd32880f44fbe8b73ff084f633f9a/project/out/StdError.sol/stdError.json",
+      "sha256": "c7f46c72492abffefa89844732e1d3a6bb49afbb89e8469086d60a8c17840e84"
+    },
+    {
+      "allocated_bytes": 90112,
+      "archive": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/docs/experiments/carry-scheduled-work-binding-validation-20261029/packet/binding-review-content.tar.gz",
+      "archive_sha256": "04c51174e28979513491586c11a447e4f12480dee46722eb83689073b2a10c94",
+      "bytes": 87718,
+      "member": "epochs/native80k/compiler/retained-out/StdInvariant.sol/StdInvariant.json",
+      "path": "/private/tmp/carry-scheduled-binding-fuzz10k-validation-fbdbd32880f44fbe8b73ff084f633f9a/project/out/StdInvariant.sol/StdInvariant.json",
+      "sha256": "c09907c97a3a7c998a76f5370989d2db3c50769783ecb586d193df081b231217"
+    },
+    {
+      "allocated_bytes": 225280,
+      "archive": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/docs/experiments/carry-scheduled-work-binding-validation-20261029/packet/binding-review-content.tar.gz",
+      "archive_sha256": "04c51174e28979513491586c11a447e4f12480dee46722eb83689073b2a10c94",
+      "bytes": 224778,
+      "member": "epochs/native80k/compiler/retained-out/StdJson.sol/stdJson.json",
+      "path": "/private/tmp/carry-scheduled-binding-fuzz10k-validation-fbdbd32880f44fbe8b73ff084f633f9a/project/out/StdJson.sol/stdJson.json",
+      "sha256": "543d03ff047d99d5e8c0f3d6a0b4aaf1d6ad2114730c07a782a3457d59e8636d"
+    },
+    {
+      "allocated_bytes": 45056,
+      "archive": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/docs/experiments/carry-scheduled-work-binding-validation-20261029/packet/binding-review-content.tar.gz",
+      "archive_sha256": "04c51174e28979513491586c11a447e4f12480dee46722eb83689073b2a10c94",
+      "bytes": 41494,
+      "member": "epochs/native80k/compiler/retained-out/StdMath.sol/stdMath.json",
+      "path": "/private/tmp/carry-scheduled-binding-fuzz10k-validation-fbdbd32880f44fbe8b73ff084f633f9a/project/out/StdMath.sol/stdMath.json",
+      "sha256": "134d1dd5609ba634ebb2e749080eeb1814797b5cff2375844bbdafb834a76d9d"
+    },
+    {
+      "allocated_bytes": 483328,
+      "archive": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/docs/experiments/carry-scheduled-work-binding-validation-20261029/packet/binding-review-content.tar.gz",
+      "archive_sha256": "04c51174e28979513491586c11a447e4f12480dee46722eb83689073b2a10c94",
+      "bytes": 481189,
+      "member": "epochs/native80k/compiler/retained-out/StdStorage.sol/stdStorage.json",
+      "path": "/private/tmp/carry-scheduled-binding-fuzz10k-validation-fbdbd32880f44fbe8b73ff084f633f9a/project/out/StdStorage.sol/stdStorage.json",
+      "sha256": "0d9c56bcf477dcffedc038d1e35e2b632893356561d1e5b90e83839833276f8c"
+    },
+    {
+      "allocated_bytes": 483328,
+      "archive": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/docs/experiments/carry-scheduled-work-binding-validation-20261029/packet/binding-review-content.tar.gz",
+      "archive_sha256": "04c51174e28979513491586c11a447e4f12480dee46722eb83689073b2a10c94",
+      "bytes": 483055,
+      "member": "epochs/native80k/compiler/retained-out/StdStorage.sol/stdStorageSafe.json",
+      "path": "/private/tmp/carry-scheduled-binding-fuzz10k-validation-fbdbd32880f44fbe8b73ff084f633f9a/project/out/StdStorage.sol/stdStorageSafe.json",
+      "sha256": "3e22ce400b39e852c941bb51787ae39a0c9e22211e186fcdfac0f56781f5cccb"
+    },
+    {
+      "allocated_bytes": 290816,
+      "archive": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/docs/experiments/carry-scheduled-work-binding-validation-20261029/packet/binding-review-content.tar.gz",
+      "archive_sha256": "04c51174e28979513491586c11a447e4f12480dee46722eb83689073b2a10c94",
+      "bytes": 289548,
+      "member": "epochs/native80k/compiler/retained-out/StdStyle.sol/StdStyle.json",
+      "path": "/private/tmp/carry-scheduled-binding-fuzz10k-validation-fbdbd32880f44fbe8b73ff084f633f9a/project/out/StdStyle.sol/StdStyle.json",
+      "sha256": "6715acfdcd5d5f9b01f1edd85d05a5db47f4713144a485dd7296f7fac05793b9"
+    },
+    {
+      "allocated_bytes": 225280,
+      "archive": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/docs/experiments/carry-scheduled-work-binding-validation-20261029/packet/binding-review-content.tar.gz",
+      "archive_sha256": "04c51174e28979513491586c11a447e4f12480dee46722eb83689073b2a10c94",
+      "bytes": 224778,
+      "member": "epochs/native80k/compiler/retained-out/StdToml.sol/stdToml.json",
+      "path": "/private/tmp/carry-scheduled-binding-fuzz10k-validation-fbdbd32880f44fbe8b73ff084f633f9a/project/out/StdToml.sol/stdToml.json",
+      "sha256": "96539d0b0967ab2cdf877a10651ada4b72ee3538013f60808cfb8c7aa181263f"
+    },
+    {
+      "allocated_bytes": 176128,
+      "archive": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/docs/experiments/carry-scheduled-work-binding-validation-20261029/packet/binding-review-content.tar.gz",
+      "archive_sha256": "04c51174e28979513491586c11a447e4f12480dee46722eb83689073b2a10c94",
+      "bytes": 175168,
+      "member": "epochs/native80k/compiler/retained-out/StdUtils.sol/StdUtils.json",
+      "path": "/private/tmp/carry-scheduled-binding-fuzz10k-validation-fbdbd32880f44fbe8b73ff084f633f9a/project/out/StdUtils.sol/StdUtils.json",
+      "sha256": "0dbb10faa9c3af564d3fa2ed69168ec8dd1f1dc389bb901424b3a223e390a61b"
+    },
+    {
+      "allocated_bytes": 36864,
+      "archive": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/docs/experiments/carry-scheduled-work-binding-validation-20261029/packet/binding-review-content.tar.gz",
+      "archive_sha256": "04c51174e28979513491586c11a447e4f12480dee46722eb83689073b2a10c94",
+      "bytes": 34284,
+      "member": "epochs/native80k/compiler/retained-out/StorageSlot.sol/StorageSlot.json",
+      "path": "/private/tmp/carry-scheduled-binding-fuzz10k-validation-fbdbd32880f44fbe8b73ff084f633f9a/project/out/StorageSlot.sol/StorageSlot.json",
+      "sha256": "011569f7683a1ce180447dc7c7ec21b4163ed1f5e5546ff5aeae2cf588a836d2"
+    },
+    {
+      "allocated_bytes": 61440,
+      "archive": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/docs/experiments/carry-scheduled-work-binding-validation-20261029/packet/binding-review-content.tar.gz",
+      "archive_sha256": "04c51174e28979513491586c11a447e4f12480dee46722eb83689073b2a10c94",
+      "bytes": 59943,
+      "member": "epochs/native80k/compiler/retained-out/Test.sol/Test.json",
+      "path": "/private/tmp/carry-scheduled-binding-fuzz10k-validation-fbdbd32880f44fbe8b73ff084f633f9a/project/out/Test.sol/Test.json",
+      "sha256": "ee23a231feb1e3f129efc505cc4ec327ce93f0da80162b66a5323187120bef9a"
+    },
+    {
+      "allocated_bytes": 1765376,
+      "archive": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/docs/experiments/carry-scheduled-work-binding-validation-20261029/packet/binding-review-content.tar.gz",
+      "archive_sha256": "04c51174e28979513491586c11a447e4f12480dee46722eb83689073b2a10c94",
+      "bytes": 1761849,
+      "member": "epochs/native80k/compiler/retained-out/Vm.sol/Vm.json",
+      "path": "/private/tmp/carry-scheduled-binding-fuzz10k-validation-fbdbd32880f44fbe8b73ff084f633f9a/project/out/Vm.sol/Vm.json",
+      "sha256": "6971e5fe52b7e9603bc8562d2ebe990e72f11120ea300671517c2c60c8057349"
+    },
+    {
+      "allocated_bytes": 1622016,
+      "archive": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/docs/experiments/carry-scheduled-work-binding-validation-20261029/packet/binding-review-content.tar.gz",
+      "archive_sha256": "04c51174e28979513491586c11a447e4f12480dee46722eb83689073b2a10c94",
+      "bytes": 1621023,
+      "member": "epochs/native80k/compiler/retained-out/Vm.sol/VmSafe.json",
+      "path": "/private/tmp/carry-scheduled-binding-fuzz10k-validation-fbdbd32880f44fbe8b73ff084f633f9a/project/out/Vm.sol/VmSafe.json",
+      "sha256": "0bd174b0a44fab72aa283085cfc6e2313c6c491d0a9e06c86cbaf0261fa1dbf2"
+    },
+    {
+      "allocated_bytes": 25280512,
+      "archive": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/docs/experiments/carry-scheduled-work-binding-validation-20261029/packet/binding-review-content.tar.gz",
+      "archive_sha256": "04c51174e28979513491586c11a447e4f12480dee46722eb83689073b2a10c94",
+      "bytes": 25279914,
+      "member": "epochs/native80k/compiler/build-info.json",
+      "path": "/private/tmp/carry-scheduled-binding-fuzz10k-validation-fbdbd32880f44fbe8b73ff084f633f9a/project/out/build-info/645fe3b9700097b8.json",
+      "sha256": "38cec6b688bcf6bce9b2563b32e7c76ad6d24a0db49ab823d8f3009a3cacb20f"
+    },
+    {
+      "allocated_bytes": 2093056,
+      "archive": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/docs/experiments/carry-scheduled-work-binding-validation-20261029/packet/binding-review-content.tar.gz",
+      "archive_sha256": "04c51174e28979513491586c11a447e4f12480dee46722eb83689073b2a10c94",
+      "bytes": 2089639,
+      "member": "epochs/native80k/compiler/retained-out/console.sol/console.json",
+      "path": "/private/tmp/carry-scheduled-binding-fuzz10k-validation-fbdbd32880f44fbe8b73ff084f633f9a/project/out/console.sol/console.json",
+      "sha256": "1313d032f0a93ec9949cc715e801431be1ec857a320aa24906e1fc8c4816f466"
+    },
+    {
+      "allocated_bytes": 4096,
+      "archive": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/docs/experiments/carry-scheduled-work-binding-validation-20261029/packet/binding-review-content.tar.gz",
+      "archive_sha256": "04c51174e28979513491586c11a447e4f12480dee46722eb83689073b2a10c94",
+      "bytes": 872,
+      "member": "epochs/native80k/compiler/retained-out/console2.sol/console2.json",
+      "path": "/private/tmp/carry-scheduled-binding-fuzz10k-validation-fbdbd32880f44fbe8b73ff084f633f9a/project/out/console2.sol/console2.json",
+      "sha256": "b8834d4cca749f05b6e36189db9619c1dcefcef7f4250dbe573e903d7bc0e767"
+    },
+    {
+      "allocated_bytes": 40960,
+      "archive": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/docs/experiments/carry-scheduled-work-binding-validation-20261029/packet/binding-review-content.tar.gz",
+      "archive_sha256": "04c51174e28979513491586c11a447e4f12480dee46722eb83689073b2a10c94",
+      "bytes": 38263,
+      "member": "epochs/native80k/compiler/retained-out/draft-IERC6093.sol/IERC1155Errors.json",
+      "path": "/private/tmp/carry-scheduled-binding-fuzz10k-validation-fbdbd32880f44fbe8b73ff084f633f9a/project/out/draft-IERC6093.sol/IERC1155Errors.json",
+      "sha256": "0489195fa9221673db8b1a4810a8f34f9b7776f5c619a5ec0d1a6ff47de68e38"
+    },
+    {
+      "allocated_bytes": 40960,
+      "archive": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/docs/experiments/carry-scheduled-work-binding-validation-20261029/packet/binding-review-content.tar.gz",
+      "archive_sha256": "04c51174e28979513491586c11a447e4f12480dee46722eb83689073b2a10c94",
+      "bytes": 37313,
+      "member": "epochs/native80k/compiler/retained-out/draft-IERC6093.sol/IERC20Errors.json",
+      "path": "/private/tmp/carry-scheduled-binding-fuzz10k-validation-fbdbd32880f44fbe8b73ff084f633f9a/project/out/draft-IERC6093.sol/IERC20Errors.json",
+      "sha256": "97ed755856ad9152d513230a030fc4caa583904393290a885f7696e55d914476"
+    },
+    {
+      "allocated_bytes": 40960,
+      "archive": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/docs/experiments/carry-scheduled-work-binding-validation-20261029/packet/binding-review-content.tar.gz",
+      "archive_sha256": "04c51174e28979513491586c11a447e4f12480dee46722eb83689073b2a10c94",
+      "bytes": 38181,
+      "member": "epochs/native80k/compiler/retained-out/draft-IERC6093.sol/IERC721Errors.json",
+      "path": "/private/tmp/carry-scheduled-binding-fuzz10k-validation-fbdbd32880f44fbe8b73ff084f633f9a/project/out/draft-IERC6093.sol/IERC721Errors.json",
+      "sha256": "1fddc6b624ac053e747b1208f9f43c66aeeb8c6d548a77e804df5636d49630a9"
+    },
+    {
+      "allocated_bytes": 4096,
+      "archive": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/docs/experiments/carry-scheduled-work-binding-validation-20261029/packet/binding-review-content.tar.gz",
+      "archive_sha256": "04c51174e28979513491586c11a447e4f12480dee46722eb83689073b2a10c94",
+      "bytes": 916,
+      "member": "epochs/native80k/compiler/retained-out/interfaces/IERC165.sol/IERC165.json",
+      "path": "/private/tmp/carry-scheduled-binding-fuzz10k-validation-fbdbd32880f44fbe8b73ff084f633f9a/project/out/interfaces/IERC165.sol/IERC165.json",
+      "sha256": "f699555bb3ed4cf5cd2259b83585331b60e95365c309f95497a660a1d7d09a03"
+    },
+    {
+      "allocated_bytes": 4096,
+      "archive": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/docs/experiments/carry-scheduled-work-binding-validation-20261029/packet/binding-review-content.tar.gz",
+      "archive_sha256": "04c51174e28979513491586c11a447e4f12480dee46722eb83689073b2a10c94",
+      "bytes": 895,
+      "member": "epochs/native80k/compiler/retained-out/interfaces/IERC20.sol/IERC20.json",
+      "path": "/private/tmp/carry-scheduled-binding-fuzz10k-validation-fbdbd32880f44fbe8b73ff084f633f9a/project/out/interfaces/IERC20.sol/IERC20.json",
+      "sha256": "5bee86ad23e35ceb20f76e629f9c2e01cec5c023624133c675688d1fccd49fa9"
+    },
+    {
+      "allocated_bytes": 4096,
+      "archive": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/docs/experiments/carry-scheduled-work-binding-validation-20261029/packet/binding-review-content.tar.gz",
+      "archive_sha256": "04c51174e28979513491586c11a447e4f12480dee46722eb83689073b2a10c94",
+      "bytes": 958,
+      "member": "epochs/native80k/compiler/retained-out/interfaces/IERC20Metadata.sol/IERC20Metadata.json",
+      "path": "/private/tmp/carry-scheduled-binding-fuzz10k-validation-fbdbd32880f44fbe8b73ff084f633f9a/project/out/interfaces/IERC20Metadata.sol/IERC20Metadata.json",
+      "sha256": "4d7d643af8ba5420a62b835947ec7f73a3b746361c63c15dc55357de643023b3"
+    },
+    {
+      "allocated_bytes": 7671808,
+      "archive": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/docs/experiments/carry-scheduled-work-binding-validation-20261029/packet/binding-review-content.tar.gz",
+      "archive_sha256": "04c51174e28979513491586c11a447e4f12480dee46722eb83689073b2a10c94",
+      "bytes": 7668831,
+      "member": "epochs/native80k/compiler/retained-out/safeconsole.sol/safeconsole.json",
+      "path": "/private/tmp/carry-scheduled-binding-fuzz10k-validation-fbdbd32880f44fbe8b73ff084f633f9a/project/out/safeconsole.sol/safeconsole.json",
+      "sha256": "0edb794377bf00fe2ed6745c7f39161419febdd1d46ce88ad0499c330ec91f17"
+    },
+    {
+      "allocated_bytes": 4096,
+      "bytes": 1501,
+      "git_blob": "add0a7d592dc825256cf7b12ed7765c670154c40",
+      "git_commit": "a10e9337508869e650b22220fa30a2665e613f13",
+      "git_path": "docs/experiments/carry-scheduled-work-binding-validation-20261029/packet/ASSEMBLY_RECEIPT.json",
+      "path": "/private/tmp/carry-scheduled-binding-review-packet-cbde900b656d463ca1daed2cf4c2cc04/ASSEMBLY_RECEIPT.json",
+      "restore_path": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/docs/experiments/carry-scheduled-work-binding-validation-20261029/packet/ASSEMBLY_RECEIPT.json",
+      "sha256": "16b797696eceee6aadb2040eb8431553230c80fdc295938cb8f49f15ab037062"
+    },
+    {
+      "allocated_bytes": 372736,
+      "bytes": 370315,
+      "git_blob": "aab705fe5d5207e128f9cb25c299eae3a0738632",
+      "git_commit": "a10e9337508869e650b22220fa30a2665e613f13",
+      "git_path": "docs/experiments/carry-scheduled-work-binding-validation-20261029/packet/MANIFEST.json",
+      "path": "/private/tmp/carry-scheduled-binding-review-packet-cbde900b656d463ca1daed2cf4c2cc04/MANIFEST.json",
+      "restore_path": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/docs/experiments/carry-scheduled-work-binding-validation-20261029/packet/MANIFEST.json",
+      "sha256": "83a1bca7ad11a759571cde62504bb3b2b9e6f0c155934bcc8f1a616918d96a79"
+    },
+    {
+      "allocated_bytes": 8192,
+      "bytes": 5876,
+      "git_blob": "36c5819fe043326b8058b838276bc5e8f690f479",
+      "git_commit": "a10e9337508869e650b22220fa30a2665e613f13",
+      "git_path": "docs/experiments/carry-scheduled-work-binding-validation-20261029/packet/README.md",
+      "path": "/private/tmp/carry-scheduled-binding-review-packet-cbde900b656d463ca1daed2cf4c2cc04/README.md",
+      "restore_path": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/docs/experiments/carry-scheduled-work-binding-validation-20261029/packet/README.md",
+      "sha256": "a56e6201dd5a6359aa61ffb4bf58c0c8c2d3864e15caffeac3fa4c2cf6b08cf0"
+    },
+    {
+      "allocated_bytes": 12197888,
+      "bytes": 12196497,
+      "git_blob": "2b4c4b6bcafd454fda978336531c8046c814717b",
+      "git_commit": "a10e9337508869e650b22220fa30a2665e613f13",
+      "git_path": "docs/experiments/carry-scheduled-work-binding-validation-20261029/packet/binding-review-content.tar.gz",
+      "path": "/private/tmp/carry-scheduled-binding-review-packet-cbde900b656d463ca1daed2cf4c2cc04/binding-review-content.tar.gz",
+      "restore_path": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/docs/experiments/carry-scheduled-work-binding-validation-20261029/packet/binding-review-content.tar.gz",
+      "sha256": "04c51174e28979513491586c11a447e4f12480dee46722eb83689073b2a10c94"
+    },
+    {
+      "allocated_bytes": 10379264,
+      "bytes": 10376872,
+      "git_blob": "e368c34e56b25754b6b5de908c514c868f961446",
+      "git_commit": "a10e9337508869e650b22220fa30a2665e613f13",
+      "git_path": "docs/experiments/carry-scheduled-work-binding-validation-20261029/packet/dependencies/focused70-and-failed227-outputs.tar.gz",
+      "path": "/private/tmp/carry-scheduled-binding-review-packet-cbde900b656d463ca1daed2cf4c2cc04/dependencies/focused70-and-failed227-outputs.tar.gz",
+      "restore_path": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/docs/experiments/carry-scheduled-work-binding-validation-20261029/packet/dependencies/focused70-and-failed227-outputs.tar.gz",
+      "sha256": "abf94be97890e136c49c5192519f0277db6d3b2d3ec931dd434082262f742000"
+    },
+    {
+      "allocated_bytes": 16384,
+      "bytes": 15936,
+      "git_blob": "dba9fee2d3af4d7b642bd7ad07264747d2714206",
+      "git_commit": "a10e9337508869e650b22220fa30a2665e613f13",
+      "git_path": "docs/experiments/carry-scheduled-work-binding-validation-20261029/packet/sources/contracts/lib/KeeperScheduledWorkBinding.sol",
+      "path": "/private/tmp/carry-scheduled-binding-review-packet-cbde900b656d463ca1daed2cf4c2cc04/sources/contracts/lib/KeeperScheduledWorkBinding.sol",
+      "restore_path": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/docs/experiments/carry-scheduled-work-binding-validation-20261029/packet/sources/contracts/lib/KeeperScheduledWorkBinding.sol",
+      "sha256": "a09089f57eb734f11249a61d3166d3c58ce0ace01076e0a539f0c48f1b362cb3"
+    },
+    {
+      "allocated_bytes": 16384,
+      "bytes": 14113,
+      "git_blob": "78ad19ee26a68de3ac4005889c3615df40cd73cb",
+      "git_commit": "a10e9337508869e650b22220fa30a2665e613f13",
+      "git_path": "docs/experiments/carry-scheduled-work-binding-validation-20261029/packet/sources/docs/CS3-KEEPER-SCHEDULED-WORK-BINDING.md",
+      "path": "/private/tmp/carry-scheduled-binding-review-packet-cbde900b656d463ca1daed2cf4c2cc04/sources/docs/CS3-KEEPER-SCHEDULED-WORK-BINDING.md",
+      "restore_path": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/docs/experiments/carry-scheduled-work-binding-validation-20261029/packet/sources/docs/CS3-KEEPER-SCHEDULED-WORK-BINDING.md",
+      "sha256": "83cd85c0e27a97bf5fa6f6eec9c3131a40d4f7c446c74bf93c8e93a8a6abdfce"
+    },
+    {
+      "allocated_bytes": 4096,
+      "bytes": 2251,
+      "git_blob": "bdc288e361bcd64fda1e444dcee67533b87d7228",
+      "git_commit": "a10e9337508869e650b22220fa30a2665e613f13",
+      "git_path": "docs/experiments/carry-scheduled-work-binding-validation-20261029/packet/sources/halmos/KeeperScheduledWorkBinding.t.sol",
+      "path": "/private/tmp/carry-scheduled-binding-review-packet-cbde900b656d463ca1daed2cf4c2cc04/sources/halmos/KeeperScheduledWorkBinding.t.sol",
+      "restore_path": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/docs/experiments/carry-scheduled-work-binding-validation-20261029/packet/sources/halmos/KeeperScheduledWorkBinding.t.sol",
+      "sha256": "ce8a62c94a390da4f3c28f27f9dfbdab6dc1de1aad190b1550c299c52d86be39"
+    },
+    {
+      "allocated_bytes": 20480,
+      "bytes": 16775,
+      "git_blob": "14360be3eb9da764559b88b5003e40d0e9e47a6a",
+      "git_commit": "a10e9337508869e650b22220fa30a2665e613f13",
+      "git_path": "docs/experiments/carry-scheduled-work-binding-validation-20261029/packet/sources/scripts/selector-conformance.json",
+      "path": "/private/tmp/carry-scheduled-binding-review-packet-cbde900b656d463ca1daed2cf4c2cc04/sources/scripts/selector-conformance.json",
+      "restore_path": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/docs/experiments/carry-scheduled-work-binding-validation-20261029/packet/sources/scripts/selector-conformance.json",
+      "sha256": "3539059f5eb7422e3b899cf6e2a97a2e0a8c66dae56ebef853f742844c19445d"
+    },
+    {
+      "allocated_bytes": 12288,
+      "bytes": 12021,
+      "git_blob": "794923553c3192eeefb6fdcecd89115514f03771",
+      "git_commit": "a10e9337508869e650b22220fa30a2665e613f13",
+      "git_path": "docs/experiments/carry-scheduled-work-binding-validation-20261029/packet/sources/specs/lean/MembraneSpec/Keeper/ScheduledWorkBinding.lean",
+      "path": "/private/tmp/carry-scheduled-binding-review-packet-cbde900b656d463ca1daed2cf4c2cc04/sources/specs/lean/MembraneSpec/Keeper/ScheduledWorkBinding.lean",
+      "restore_path": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/docs/experiments/carry-scheduled-work-binding-validation-20261029/packet/sources/specs/lean/MembraneSpec/Keeper/ScheduledWorkBinding.lean",
+      "sha256": "7e23792824cd9ee3977fba1b489594e00cdafa6ce8cc4fd46ca4d3bae8008f42"
+    },
+    {
+      "allocated_bytes": 20480,
+      "bytes": 19781,
+      "git_blob": "16ac2d82009bc9df50b67e2b9b9dfc6f46564f73",
+      "git_commit": "a10e9337508869e650b22220fa30a2665e613f13",
+      "git_path": "docs/experiments/carry-scheduled-work-binding-validation-20261029/packet/sources/specs/quint/solidity_lift/keeper_scheduled_work_binding.qnt",
+      "path": "/private/tmp/carry-scheduled-binding-review-packet-cbde900b656d463ca1daed2cf4c2cc04/sources/specs/quint/solidity_lift/keeper_scheduled_work_binding.qnt",
+      "restore_path": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/docs/experiments/carry-scheduled-work-binding-validation-20261029/packet/sources/specs/quint/solidity_lift/keeper_scheduled_work_binding.qnt",
+      "sha256": "eeb5060fff21a8b9960bb13bf612d030792d3d323e4abe680021f61ae02612e3"
+    },
+    {
+      "allocated_bytes": 24576,
+      "bytes": 23904,
+      "git_blob": "e726c6bac67742eba8be88325e07c4a0e3bf4632",
+      "git_commit": "a10e9337508869e650b22220fa30a2665e613f13",
+      "git_path": "docs/experiments/carry-scheduled-work-binding-validation-20261029/packet/sources/test/KeeperScheduledWorkBinding.t.sol",
+      "path": "/private/tmp/carry-scheduled-binding-review-packet-cbde900b656d463ca1daed2cf4c2cc04/sources/test/KeeperScheduledWorkBinding.t.sol",
+      "restore_path": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/docs/experiments/carry-scheduled-work-binding-validation-20261029/packet/sources/test/KeeperScheduledWorkBinding.t.sol",
+      "sha256": "145ff0bdc63148fa4a4916ff6e9daa2141c00ccc057d123db1e5a1ec2ea6eccc"
+    },
+    {
+      "allocated_bytes": 24576,
+      "bytes": 23323,
+      "git_blob": "a7461b4629ec961dcc2d0d29b81a826ba285d8fd",
+      "git_commit": "a10e9337508869e650b22220fa30a2665e613f13",
+      "git_path": "docs/experiments/carry-scheduled-work-binding-validation-20261029/packet/sources/test/KeeperScheduledWorkBindingProperties.t.sol",
+      "path": "/private/tmp/carry-scheduled-binding-review-packet-cbde900b656d463ca1daed2cf4c2cc04/sources/test/KeeperScheduledWorkBindingProperties.t.sol",
+      "restore_path": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/docs/experiments/carry-scheduled-work-binding-validation-20261029/packet/sources/test/KeeperScheduledWorkBindingProperties.t.sol",
+      "sha256": "2dff495d0f7ef1b68b92739b7b7e1f01b1ad521d9494b53c71139d0ca5669af3"
+    },
+    {
+      "allocated_bytes": 8192,
+      "bytes": 4869,
+      "git_blob": "fdb03c4f8d30fd25c896d2f3b76001c4faf68ff8",
+      "git_commit": "a10e9337508869e650b22220fa30a2665e613f13",
+      "git_path": "docs/experiments/carry-scheduled-work-binding-validation-20261029/packet/sources/test/helpers/KeeperScheduledWorkExecutionHarness.sol",
+      "path": "/private/tmp/carry-scheduled-binding-review-packet-cbde900b656d463ca1daed2cf4c2cc04/sources/test/helpers/KeeperScheduledWorkExecutionHarness.sol",
+      "restore_path": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/docs/experiments/carry-scheduled-work-binding-validation-20261029/packet/sources/test/helpers/KeeperScheduledWorkExecutionHarness.sol",
+      "sha256": "584e551feb75c9a6c54ea5ec6c0037e4a83155c85d37769ca92de53bf6216464"
+    },
+    {
+      "allocated_bytes": 12288,
+      "bytes": 9804,
+      "git_blob": "1a7ecf62a0be32fee1ccc9027f8de6d7d8843eab",
+      "git_commit": "a10e9337508869e650b22220fa30a2665e613f13",
+      "git_path": "docs/experiments/carry-scheduled-work-binding-validation-20261029/packet/test_verify_packet.py",
+      "path": "/private/tmp/carry-scheduled-binding-review-packet-cbde900b656d463ca1daed2cf4c2cc04/test_verify_packet.py",
+      "restore_path": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/docs/experiments/carry-scheduled-work-binding-validation-20261029/packet/test_verify_packet.py",
+      "sha256": "ff353ad08a0759b309c925a605c4888d58eaacc1ca593af250c335d0d3cd7da4"
+    },
+    {
+      "allocated_bytes": 28672,
+      "bytes": 27694,
+      "git_blob": "88ba6c01198545f5606ed54d27b338598f1355ea",
+      "git_commit": "a10e9337508869e650b22220fa30a2665e613f13",
+      "git_path": "docs/experiments/carry-scheduled-work-binding-validation-20261029/packet/verify_packet.py",
+      "path": "/private/tmp/carry-scheduled-binding-review-packet-cbde900b656d463ca1daed2cf4c2cc04/verify_packet.py",
+      "restore_path": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/docs/experiments/carry-scheduled-work-binding-validation-20261029/packet/verify_packet.py",
+      "sha256": "7e0e635507c9dcb669231266d8a18225534661e62127d28f11de3dc500b31efa"
+    }
+  ],
+  "restoration": "Each deleted compiler member is in published content archive; duplicate packet files restore from exact committed repo packet paths. No directories are removed.",
+  "selected_count": 87
+}

@@ -1,0 +1,63 @@
+--- keeper-binding-b1-loopback-plan.json (executed92,unchanged)
++++ keeper-binding-b1-loopback-CONTROL-PIN-CANDIDATE.json
+@@ -1,5 +1,5 @@
+ {
+-  "status": "ROOT-APPROVED-READY-CANDIDATE-NOT-RUN",
++  "status": "CORRECTED-CANDIDATE-BLOCKED-NOT-RUN",
+   "profile": "B1-only both-executed14 reachability;one owned server/one CHECK;no automatic later cases",
+   "pins": {
+     "java": {
+@@ -125,8 +125,8 @@
+     "controls": {
+       "path": "/private/tmp/test_keeper_binding_b1.py",
+       "resolved": "/private/tmp/test_keeper_binding_b1.py",
+-      "bytes": 10427,
+-      "sha256": "c9ca9c2486dc60fde1e5e61c8bc29afe553136a6e36c474aa43ef2a650238e85"
++      "bytes": 12479,
++      "sha256": "70196fe3ae22c776b46545db5d6f6112fc2278afb272f436f685db6de0b87159"
+     },
+     "python": {
+       "path": "/opt/homebrew/opt/python@3.14/bin/python3.14",
+@@ -263,6 +263,24 @@
+         "observed": "old4b43 readiness1/newff8 readiness0 for badSHA and typed supplieddict mismatch;corrected ValueError reasons exact;no native/checker/server jobs"
+       },
+       "scope": "metadata attribution to parent actual logs/probes;structural controls are not B1 runtime/listener/witness evidence"
++    },
++    "control_pin_correction": {
++      "prior_executed_plan_sha256": "92b826b23cf903216c57cd0931203dc94e09f3bc5b8b3ed738db758460c5f647",
++      "first_attempt_receipt": {
++        "path": "/private/tmp/keeper-binding-b1-165194be48c1439ba9d64f462f899c41/result.json",
++        "resolved": "/private/tmp/keeper-binding-b1-165194be48c1439ba9d64f462f899c41/result.json",
++        "bytes": 1061,
++        "sha256": "501a335a23ec3babb07379dd7cde87a4b51d4590271e4d69673f37226c4ba585"
++      },
++      "actual_failure": "identity preflight exit2 changed pin:controls;phases[];no server/listener/client/CHECK;no observed during-run mutation;resource admission not reached",
++      "correction": "repin only existing reviewed12479B control70196fe3;all other34leaf pins/sourceff8/tests0903/core/model/helperclasses/resources unchanged",
++      "proof": {
++        "path": "/private/tmp/keeper-binding-b1-control-pin-SOURCE-PROOF.json",
++        "resolved": "/private/tmp/keeper-binding-b1-control-pin-SOURCE-PROOF.json",
++        "bytes": 5082,
++        "sha256": "31f0776b5feb4a871d221283e57624669498b01ce620d4650cf4daccd7a65612"
++      },
++      "headroom": "parent reports54,796,288B below livefloor+256MiB;not measured by preparer;candidate blocked pending resource+metadata review;actual firstfailure is identity2,not resource86"
+     }
+   },
+   "lifecycle": {
+@@ -283,7 +301,7 @@
+     "controls": "original16 and separate18 parentPASS;all5 transport/authentication methods parentPASS;isolated unchanged-API parent probes:old readiness1/new readiness0 for both badSHA and typed supplied-dict mismatch;no native/checker/server execution in controls/probes;B1 remains NOT RUN"
+   },
+   "limitations": [
+-    "Ready candidate only:root must apply/freeze exact candidate after final metadata review;no server/query has run;old44ec quarantine/HOLD stay unchanged;only oneB1/14case authorized",
++    "Corrected candidate remains blocked pending root resource/metadata review;only existing controls pin updated to proven7019;firstattempt had no phases/server/CHECK;old44ec/HOLD unchanged;root must explicitly refreeze ready plan before oneB1/14 retry",
+     "Positive compilation/class structural checks do not establish runtimebinding;actualownedloopback listener observation remains a prerequisite beforeclient",
+     "sampled limits can observe and abort after an inter-sample overshoot;any observed cap violation is nonpositive",
+     "JVM/nativeZ3/Node/Python overhead shares2GiB;heap sizes are not total RSS guarantees",
+@@ -291,7 +309,7 @@
+     "finite projection trusted producer/family/atomic wrapper/rejection/rollback assumptions unchanged",
+     "no safety7/safety14/other reachability cases or Lean execution authorized by this runner"
+   ],
+-  "launch_state": "ROOT-REVIEWED-READY",
++  "launch_state": "PROSPECTIVE-BLOCKED-PENDING-RESOURCE-METADATA-REVIEW",
+   "durable_helper_classes_dir": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/docs/experiments/carry-scheduled-work-binding-validation-20261029/helper-compile/classes",
+   "root_authorization": "Root authorized exactly ONE B1 bothEXECUTED14 reachability CHECK using one owned Java/client supervisor group;parent reviewed full corrected runner/plan and fresh independent review resolved authentication-order finding;root alone applies/freezes/executes exact candidate;no other model cases or economic changes authorized"
+ }

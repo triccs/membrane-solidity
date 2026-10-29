@@ -1,0 +1,41 @@
+--- keeper-binding-b1-loopback-CONTROL-PIN-CANDIDATE.json (blocked642,unchanged)
++++ keeper-binding-b1-loopback-CONTROL-PIN-READY.json
+@@ -1,5 +1,5 @@
+ {
+-  "status": "CORRECTED-CANDIDATE-BLOCKED-NOT-RUN",
++  "status": "CORRECTED-ROOT-APPROVED-READY-CANDIDATE-NOT-RUN",
+   "profile": "B1-only both-executed14 reachability;one owned server/one CHECK;no automatic later cases",
+   "pins": {
+     "java": {
+@@ -281,6 +281,22 @@
+         "sha256": "31f0776b5feb4a871d221283e57624669498b01ce620d4650cf4daccd7a65612"
+       },
+       "headroom": "parent reports54,796,288B below livefloor+256MiB;not measured by preparer;candidate blocked pending resource+metadata review;actual firstfailure is identity2,not resource86"
++    },
++    "corrected_ready_review": {
++      "blocked_candidate_sha256": "64273ff86bb03adc176681f2a61e2540ca5596adc359299a3e48526584dae691",
++      "root_metadata_review": "root independently read/hash-verified all35 corrected leaf path,size,SHA values;no code imports;controls7019 is the sole corrected leaf versus executed92",
++      "first_attempt": "receipt501a335a23ec3babb07379dd7cde87a4b51d4590271e4d69673f37226c4ba585:identity preflight exit2,phases[],no server/listener/client/CHECK;no completed before/after attestation;not a resource86 outcome",
++      "control_chronology": "12479B/70196fe3 controls predates firstattempt;published successful compile2cbf0c0ef7fe61f363fb988eba5cb996e84d3054ab7a410edd73571cf992727c independently records identical frozen control pin before/after and published copy;retained sourceproof31f0776b5feb4a871d221283e57624669498b01ce620d4650cf4daccd7a65612",
++      "resource_review": "root reports archive/Git-verified cleanup exit0,87 owned archived/duplicatefiles removed,1261otherfiles and published restorationcopies conserved;receipt82295d57.../supervisor5c1d036... are parent-supplied abbreviated identifiers only,not full verified hashes",
++      "resource_observation": {
++        "source": "parent-reported current Datafree;not remeasured by preparer",
++        "current_free_bytes": 1899839488,
++        "required_live_floor_plus_B1_reserve_bytes": 1879048192,
++        "headroom_bytes": 20791296,
++        "scope": "transient admission headroom only;original live checks reapply at launch;no resource-floor/reserve/RSS/deadline change"
++      },
++      "approval": "root authorizes only same ONE B1 bothEXECUTED14 reachability CHECK after final metadata/resource review;candidate alone does not apply/run;no othercases or economics;original44ec/HOLD stayblocked",
++      "runtime_limit": "no B1 server/client/CHECK or witness has run;ready metadata/control evidence is not runtimebinding proof;actualownedloopback listener/typed14edge witness remain required"
+     }
+   },
+   "lifecycle": {
+@@ -309,7 +325,7 @@
+     "finite projection trusted producer/family/atomic wrapper/rejection/rollback assumptions unchanged",
+     "no safety7/safety14/other reachability cases or Lean execution authorized by this runner"
+   ],
+-  "launch_state": "PROSPECTIVE-BLOCKED-PENDING-RESOURCE-METADATA-REVIEW",
++  "launch_state": "ROOT-REVIEWED-READY",
+   "durable_helper_classes_dir": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/docs/experiments/carry-scheduled-work-binding-validation-20261029/helper-compile/classes",
+   "root_authorization": "Root authorized exactly ONE B1 bothEXECUTED14 reachability CHECK using one owned Java/client supervisor group;parent reviewed full corrected runner/plan and fresh independent review resolved authentication-order finding;root alone applies/freezes/executes exact candidate;no other model cases or economic changes authorized"
+ }

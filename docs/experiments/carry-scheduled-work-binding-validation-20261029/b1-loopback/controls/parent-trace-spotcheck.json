@@ -1,0 +1,159 @@
+{
+  "scope": "parent independent scalar spot-check only; does not replace core/full fresh review",
+  "receipt_sha256": "4f70a2d09462b4180b137682eb76a786618fb9ac43300ef3eb7d0d77fbc4fb00",
+  "itf_sha256": "bfb1c03a37867d2e096b94597be87a2eb46b03ddf2244514cb81fcd8d5b788dc",
+  "rows": [
+    {
+      "index": 0,
+      "phases": [
+        0,
+        0
+      ],
+      "balance": 4,
+      "supply": 4,
+      "native_ticket_retired": 0
+    },
+    {
+      "index": 1,
+      "phases": [
+        1,
+        0
+      ],
+      "balance": 4,
+      "supply": 4,
+      "native_ticket_retired": 0
+    },
+    {
+      "index": 2,
+      "phases": [
+        1,
+        0
+      ],
+      "balance": 4,
+      "supply": 4,
+      "native_ticket_retired": 0
+    },
+    {
+      "index": 3,
+      "phases": [
+        1,
+        0
+      ],
+      "balance": 2,
+      "supply": 2,
+      "native_ticket_retired": 2
+    },
+    {
+      "index": 4,
+      "phases": [
+        2,
+        0
+      ],
+      "balance": 2,
+      "supply": 2,
+      "native_ticket_retired": 2
+    },
+    {
+      "index": 5,
+      "phases": [
+        2,
+        0
+      ],
+      "balance": 2,
+      "supply": 2,
+      "native_ticket_retired": 2
+    },
+    {
+      "index": 6,
+      "phases": [
+        2,
+        0
+      ],
+      "balance": 2,
+      "supply": 2,
+      "native_ticket_retired": 2
+    },
+    {
+      "index": 7,
+      "phases": [
+        3,
+        0
+      ],
+      "balance": 2,
+      "supply": 2,
+      "native_ticket_retired": 2
+    },
+    {
+      "index": 8,
+      "phases": [
+        3,
+        1
+      ],
+      "balance": 2,
+      "supply": 2,
+      "native_ticket_retired": 2
+    },
+    {
+      "index": 9,
+      "phases": [
+        3,
+        1
+      ],
+      "balance": 2,
+      "supply": 2,
+      "native_ticket_retired": 2
+    },
+    {
+      "index": 10,
+      "phases": [
+        3,
+        1
+      ],
+      "balance": 0,
+      "supply": 0,
+      "native_ticket_retired": 4
+    },
+    {
+      "index": 11,
+      "phases": [
+        3,
+        2
+      ],
+      "balance": 0,
+      "supply": 0,
+      "native_ticket_retired": 4
+    },
+    {
+      "index": 12,
+      "phases": [
+        3,
+        2
+      ],
+      "balance": 0,
+      "supply": 0,
+      "native_ticket_retired": 4
+    },
+    {
+      "index": 13,
+      "phases": [
+        3,
+        2
+      ],
+      "balance": 0,
+      "supply": 0,
+      "native_ticket_retired": 4
+    },
+    {
+      "index": 14,
+      "phases": [
+        3,
+        3
+      ],
+      "balance": 0,
+      "supply": 0,
+      "native_ticket_retired": 4
+    }
+  ],
+  "pass": true,
+  "prior_probe": "Initial ad-hoc phase-based retirement assertion failed at native-start state3 because native burn precedes binding phase completion; corrected spot-check counts actual ticket shares. No model/result bytes changed or query rerun."
+}

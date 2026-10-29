@@ -1,0 +1,26 @@
+{
+  "status": "PREPARED-NOT-APPLIED-NOT-RUN",
+  "candidate_sha256": "32a6769d4e236475602f6320ccdd02e4c5e763ec8720e3cf722ff393d7874481",
+  "all35_corrected_pins_unchanged": true,
+  "changed_top_level_fields": [
+    "status",
+    "launch_state",
+    "provenance"
+  ],
+  "default_executed92_unchanged": true,
+  "blocked642_unchanged": true,
+  "files": {
+    "/private/tmp/keeper-binding-b1-loopback-CONTROL-PIN-READY.json": {
+      "bytes": 21001,
+      "sha256": "32a6769d4e236475602f6320ccdd02e4c5e763ec8720e3cf722ff393d7874481"
+    },
+    "/private/tmp/keeper-binding-b1-loopback-CONTROL-PIN-READY.diff": {
+      "bytes": 3663,
+      "sha256": "51be55dd9153ec276b14a7cf437f77963e2b983cc3594c28180a9a6f9bfad064"
+    },
+    "/private/tmp/keeper-binding-b1-loopback-CONTROL-PIN-READY-APPLY.txt": {
+      "bytes": 2264,
+      "sha256": "aae42af8fea94afa7f221f5a06e035fb580852a249ab70605ab15599e1c3ffe4"
+    }
+  }
+}

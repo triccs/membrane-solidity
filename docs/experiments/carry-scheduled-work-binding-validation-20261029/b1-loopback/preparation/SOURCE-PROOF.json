@@ -1,0 +1,69 @@
+{
+  "compile_receipt": {
+    "path": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/docs/experiments/carry-scheduled-work-binding-validation-20261029/helper-compile/run/result.json",
+    "resolved": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/docs/experiments/carry-scheduled-work-binding-validation-20261029/helper-compile/run/result.json",
+    "bytes": 7702,
+    "sha256": "2cbf0c0ef7fe61f363fb988eba5cb996e84d3054ab7a410edd73571cf992727c"
+  },
+  "compile_launch": {
+    "path": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/docs/experiments/carry-scheduled-work-binding-validation-20261029/helper-compile/run/launch.json",
+    "resolved": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/docs/experiments/carry-scheduled-work-binding-validation-20261029/helper-compile/run/launch.json",
+    "bytes": 10986,
+    "sha256": "54d72d22b34986269a1982f9c825331e46a955a4cda15b38a08636d93483e0ae"
+  },
+  "compile_frozen_b1_controls": {
+    "path": "/private/tmp/test_keeper_binding_b1.py",
+    "resolved": "/private/tmp/test_keeper_binding_b1.py",
+    "bytes": 12479,
+    "sha256": "70196fe3ae22c776b46545db5d6f6112fc2278afb272f436f685db6de0b87159"
+  },
+  "compile_before_after_control_sha256": "70196fe3ae22c776b46545db5d6f6112fc2278afb272f436f685db6de0b87159",
+  "published_control_copy": {
+    "path": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/docs/experiments/carry-scheduled-work-binding-validation-20261029/helper-compile/prerequisites/test_keeper_binding_b1.py",
+    "resolved": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/docs/experiments/carry-scheduled-work-binding-validation-20261029/helper-compile/prerequisites/test_keeper_binding_b1.py",
+    "bytes": 12479,
+    "sha256": "70196fe3ae22c776b46545db5d6f6112fc2278afb272f436f685db6de0b87159"
+  },
+  "original16_source": {
+    "path": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/docs/experiments/carry-scheduled-work-binding-validation-20261029/helper-compile/preparation/test_keeper_binding_loopback_compile.py",
+    "resolved": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/docs/experiments/carry-scheduled-work-binding-validation-20261029/helper-compile/preparation/test_keeper_binding_loopback_compile.py",
+    "bytes": 8040,
+    "sha256": "7dc2b54ab360755dd04e278c7b94576ce6d864f3d8c3d8dca97b23e6df5eb490"
+  },
+  "authentic18_wrapper_source": {
+    "path": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/docs/experiments/carry-scheduled-work-binding-validation-20261029/helper-compile/supplement/test_keeper_binding_loopback_compiled_bytes.py",
+    "resolved": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/docs/experiments/carry-scheduled-work-binding-validation-20261029/helper-compile/supplement/test_keeper_binding_loopback_compiled_bytes.py",
+    "bytes": 11970,
+    "sha256": "281334e26a91d3f04951b9638623042312f2b4fdfd14e3336549bdc00308fafb"
+  },
+  "wrapper_frozen_b1_controls": {
+    "path": "/private/tmp/test_keeper_binding_b1.py",
+    "resolved": "/private/tmp/test_keeper_binding_b1.py",
+    "bytes": 12479,
+    "sha256": "70196fe3ae22c776b46545db5d6f6112fc2278afb272f436f685db6de0b87159"
+  },
+  "actual_control_logs": [
+    {
+      "file": {
+        "path": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/docs/experiments/carry-scheduled-work-binding-validation-20261029/helper-compile/controls/pure-16.log",
+        "resolved": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/docs/experiments/carry-scheduled-work-binding-validation-20261029/helper-compile/controls/pure-16.log",
+        "bytes": 2141,
+        "sha256": "bc5cc9124b67d533db55b57cecf5dcd7d4cb1b5bf10884cc80ca09db227b691b"
+      },
+      "actual_count": 16,
+      "outcome": "OK"
+    },
+    {
+      "file": {
+        "path": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/docs/experiments/carry-scheduled-work-binding-validation-20261029/helper-compile/supplement/carry-loopback-compiled-byte-controls-20261029.log",
+        "resolved": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/docs/experiments/carry-scheduled-work-binding-validation-20261029/helper-compile/supplement/carry-loopback-compiled-byte-controls-20261029.log",
+        "bytes": 2577,
+        "sha256": "654090f2ceafe3046a89468541f0c604927895a54cc43232ad0c315c39dceb00"
+      },
+      "actual_count": 18,
+      "outcome": "OK"
+    }
+  ],
+  "link": "original16 statically loads previous.Controls from exact control path;authentic18 statically includes original16 and freezes b1_controls7019;parent logs actual16/18OK;successful compile independently retained identical control pin before/after",
+  "scope": "read/hash/AST data only;no code imports/native jobs;not a B1 runtime result"
+}

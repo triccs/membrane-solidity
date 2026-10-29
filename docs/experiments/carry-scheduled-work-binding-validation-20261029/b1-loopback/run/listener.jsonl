@@ -1,0 +1,10 @@
+{"command": ["/usr/sbin/lsof", "-nP", "-iTCP:50042", "-sTCP:LISTEN", "-Fpn"], "exit": 1, "rows": []}
+{"command": ["/usr/sbin/lsof", "-nP", "-iTCP:50042", "-sTCP:LISTEN", "-Fpn"], "exit": 1, "rows": []}
+{"command": ["/usr/sbin/lsof", "-nP", "-iTCP:50042", "-sTCP:LISTEN", "-Fpn"], "exit": 1, "rows": []}
+{"command": ["/usr/sbin/lsof", "-nP", "-iTCP:50042", "-sTCP:LISTEN", "-Fpn"], "exit": 1, "rows": []}
+{"command": ["/usr/sbin/lsof", "-nP", "-iTCP:50042", "-sTCP:LISTEN", "-Fpn"], "exit": 1, "rows": []}
+{"command": ["/usr/sbin/lsof", "-nP", "-iTCP:50042", "-sTCP:LISTEN", "-Fpn"], "exit": 1, "rows": []}
+{"command": ["/usr/sbin/lsof", "-nP", "-iTCP:50042", "-sTCP:LISTEN", "-Fpn"], "exit": 1, "rows": []}
+{"command": ["/usr/sbin/lsof", "-nP", "-iTCP:50042", "-sTCP:LISTEN", "-Fpn"], "exit": 1, "rows": []}
+{"command": ["/usr/sbin/lsof", "-nP", "-iTCP:50042", "-sTCP:LISTEN", "-Fpn"], "exit": 0, "rows": [{"pid": 11377, "name": "127.0.0.1:50042", "address": "127.0.0.1"}]}
+{"command": ["/usr/sbin/lsof", "-nP", "-iTCP:50042", "-sTCP:LISTEN", "-Fpn"], "exit": 0, "rows": [{"pid": 11377, "name": "127.0.0.1:50042", "address": "127.0.0.1"}]}
