@@ -236,3 +236,51 @@ relative Markdown target existence, unchanged library/harness/three-suite source
 against tested `f20dcaab`, and documentation whitespace validation. No compiler,
 native test, solver, coverage or archive job ran in this continuation.
 The new epoch-only sequence remains unexecuted. This is review evidence only.
+
+## Terminal-record preservation: paper review only — 2026-10-30
+
+A separate read-only review supports equality of an entire ABSTRACT settled
+record at every finite prefix of the existing Lean relation. This is a paper
+induction over the current definitions, not a written or compiler-accepted
+full-record `StoreStep`/`Run` theorem.
+
+Let key A hold settled record d. For an admitted abstract transition:
+
+```text
+same key A      -> terminal local step preserves exactly d
+other key B    -> pointwise put leaves A unchanged
+finite Run     -> induction composes these two cases
+```
+
+For the same key, an accepted admission retry returns exactly d
+(`specs/lean/MembraneSpec/Keeper/ScheduledWorkBinding.lean:136–138`). This also covers
+matching digests from different inputs. Stored-record preservation needs no
+hash-injectivity assumption. START requires
+COMMITTED, while FINALIZE and observation require STARTED (`:145–156`). Reconcile
+is identity (`:157–158`). The existing `terminal_phase_cannot_reopen` theorem
+actually concludes `after = some d` (`:214–223`), supporting full local abstract
+record preservation rather than phase preservation alone. For a different key,
+pointwise store update preserves the prior key (`:233–246`). Finite `Run`
+composition (`:263–266`) supplies the paper induction. The existing published
+run theorem is only `run_preserves_admission` (`:268–278`). The stronger
+full-record run theorem has NOT been written or checked.
+
+The concrete writer inventory independently supports preservation of prior
+stored terminal records under the exact atomic wrapper and normal storage
+isolation assumptions. Existing admission returns before new-demand writes
+(`contracts/lib/KeeperScheduledWorkBinding.sol:130–141`). START writes only its
+selected demand (`:185–192`). Terminal creation writes phase/evidence (`:241–242`,
+`:271–272`), and terminal reconcile returns stored evidence (`:248–252`).
+`completeStart` has no fresh phase check. Correct flight/controller sequencing
+is therefore essential. This is not a library-alone theorem or a guarantee
+about an arbitrary future controller.
+
+Abstract equality is not a full Solidity refinement proof. Lean `Evidence`
+(`specs/lean/MembraneSpec/Keeper/ScheduledWorkBinding.lean:88–94`) omits concrete
+`actionKey`, `beforeHash` and `afterHash`
+(`contracts/lib/KeeperScheduledWorkBinding.sol:39–55`). Concrete full-record
+preservation and abstract full-record equality remain separate source arguments.
+Lean compilation remains unverified. Failed-operation rollback, global
+active/entered/flight state, native checks, provenance and economic-job
+uniqueness remain outside this paper claim. No theorem, code, test or runtime
+job was added or executed. Formal and production acceptance remain OPEN.
