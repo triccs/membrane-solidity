@@ -1,7 +1,8 @@
 # Scheduled demand-to-execution binding: intermediate implementation
 
 Date: 2026-10-29. Branch: `feat/carry-scheduled-work-binding`, based on `bc256da0`.
-Status: focused native validation and bounded Quint Stage A executed locally.
+Status: focused native validation, including the 2026-10-30 thirteen-test
+queued-demand suite at source `5c8ea15a`, and bounded Quint Stage A executed locally.
 Production integration and remaining formal/acceptance gates remain open.
 This is a technical binding slice, not a new economic ruling or full KQ completion.
 
@@ -135,6 +136,7 @@ postcondition. No production fault or callback hook was added for it.
 
 | Check | Observed result | Identity and limit |
 | --- | --- | --- |
+| Queued-demand native13 (2026-10-30) |13 PASS,0 FAIL,0 SKIP; wrapper0/native0, fuzz256 seed0x5c3. | New current-Git-source epoch at `5c8ea15a`; receipt `86fa8d74`. Exact52 compiler sources, six selected artifacts,1248 conserved physical inputs and1231 unchanged library namespace entries backed by 733 unique objects. See `docs/experiments/carry-scheduled-work-binding-native13-20261030/README.md`. |
 | Focused native V2 |70 PASS,0 FAIL,0 SKIP across four suites. Wrapper0/native0. | Receipt d36bfbda.54 compiler sources, nine artifacts and1249 conserved physical inputs. |
 | Eight selected native properties |8 PASS at10,000 cases each, seed0x5c3. Raw Forge0. | Original wrapper e60b0e75 remains INCONCLUSIVE2 for its55-versus53 source expectation. Separate receipt19aff authenticates exact53 sources, eight artifacts and1250 conserved inputs. |
 | Quint Stage A V4 | Typecheck0,18 distinct directed tests×100 PASS. Simulation10,000 samples, max30 steps, one thread. | Receipt553d3eeb binds model eeb5060f,19,781 bytes. Bounded execution, not symbolic proof. |
@@ -232,3 +234,12 @@ and consumption, real controller forwarding/cutover, economic root terms, reward
 curve, funding, payout and `minReward` handling remain **OPEN**. The library does
 not create a satellite production controller or an additional custodian. No owner
 economic decision has been inferred from the test authorizer or its literal data.
+
+The queued-demand native13 publication retains the exact pre-run memo (SHA256
+`18e01c4141723af86e28855d21f7d7ab86f2e618b4ec74da1ce59e54a0594f54`)
+inside its archive, so this later status edit does not replace tested author
+identity. It is a new current-Git-source epoch, not historical replay equivalence.
+The untouched historical runner still refused the missing `FIX.diff` with exit2.
+The accepted result covers the named thirteen-test suite and exact compiler
+identity, ABI, storage layout and bytecode checks; it does not close full formal,
+production, gas or remaining acceptance gates.

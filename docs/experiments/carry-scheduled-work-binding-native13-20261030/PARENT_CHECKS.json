@@ -1,0 +1,125 @@
+{
+  "operations": [
+    {
+      "command": [
+        "/opt/homebrew/Cellar/python@3.14/3.14.7/Frameworks/Python.framework/Versions/3.14/bin/python3.14",
+        "-I",
+        "-S",
+        "-B",
+        "/private/tmp/carry-native13-publication-proposal-20261030/tree/docs/experiments/carry-scheduled-work-binding-native13-20261030/package_evidence.py",
+        "create",
+        "--plan",
+        "/private/tmp/carry-native13-publication-proposal-20261030/tree/docs/experiments/carry-scheduled-work-binding-native13-20261030/archive-plan.json",
+        "--archive",
+        "/private/tmp/carry-native13-publication-proposal-20261030/evidence.tar.gz"
+      ],
+      "exit_code": 0,
+      "elapsed_seconds": 1.2506708340006298,
+      "stdout_sha256": "b566fb0bde58dbf5f096558506fa5cdee3f806a58b3d27fdd69123363da10f71",
+      "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "command": [
+        "/opt/homebrew/Cellar/python@3.14/3.14.7/Frameworks/Python.framework/Versions/3.14/bin/python3.14",
+        "-I",
+        "-S",
+        "-B",
+        "/private/tmp/carry-native13-publication-proposal-20261030/tree/docs/experiments/carry-scheduled-work-binding-native13-20261030/package_evidence.py",
+        "verify",
+        "--plan",
+        "/private/tmp/carry-native13-publication-proposal-20261030/tree/docs/experiments/carry-scheduled-work-binding-native13-20261030/archive-plan.json",
+        "--archive",
+        "/private/tmp/carry-native13-publication-proposal-20261030/evidence.tar.gz"
+      ],
+      "exit_code": 0,
+      "elapsed_seconds": 0.15013524999994843,
+      "stdout_sha256": "ebb7bc266d8fa03f22fce8430c5d3e5e35c5b3df667182aa927280981b07e99e",
+      "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "command": [
+        "/opt/homebrew/Cellar/python@3.14/3.14.7/Frameworks/Python.framework/Versions/3.14/bin/python3.14",
+        "-I",
+        "-S",
+        "-B",
+        "/private/tmp/carry-native13-publication-proposal-20261030/tree/docs/experiments/carry-scheduled-work-binding-native13-20261030/package_evidence.py",
+        "verify",
+        "--check-origins",
+        "--plan",
+        "/private/tmp/carry-native13-publication-proposal-20261030/tree/docs/experiments/carry-scheduled-work-binding-native13-20261030/archive-plan.json",
+        "--archive",
+        "/private/tmp/carry-native13-publication-proposal-20261030/evidence.tar.gz"
+      ],
+      "exit_code": 0,
+      "elapsed_seconds": 0.43314024999926914,
+      "stdout_sha256": "ebb7bc266d8fa03f22fce8430c5d3e5e35c5b3df667182aa927280981b07e99e",
+      "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    }
+  ],
+  "portable_nonexistent_origins_control": {
+    "command": [
+      "/opt/homebrew/Cellar/python@3.14/3.14.7/Frameworks/Python.framework/Versions/3.14/bin/python3.14",
+      "-I",
+      "-S",
+      "-B",
+      "/private/tmp/carry-native13-publication-proposal-20261030/portable_origin_control.py",
+      "--packager",
+      "/private/tmp/carry-native13-publication-proposal-20261030/tree/docs/experiments/carry-scheduled-work-binding-native13-20261030/package_evidence.py",
+      "--plan",
+      "/private/tmp/carry-native13-publication-proposal-20261030/tree/docs/experiments/carry-scheduled-work-binding-native13-20261030/archive-plan.json",
+      "--archive",
+      "/private/tmp/carry-native13-publication-proposal-20261030/evidence.tar.gz"
+    ],
+    "exit_code": 0,
+    "stdout_sha256": "173152760e032a0883cd209ffe0d14b95436d28645a19583de9f724b61fcc455"
+  },
+  "archive": {
+    "path": "/private/tmp/carry-native13-publication-proposal-20261030/evidence.tar.gz",
+    "bytes": 5028464,
+    "sha256": "a62ecc6650cfa93e7fde1acdaaf7c6008f08df0e45062ded0a8ab6a7b9bbd6bd",
+    "members": 1290
+  },
+  "selected_native_inputs_independently_mapped": 1248,
+  "selected_artifacts": 6,
+  "full_build_info_retained": true,
+  "cleanup_performed": false,
+  "raw_operation_output": {
+    "0": {
+      "stdout": "{\"input_bytes\": 41204467, \"members\": 1290, \"operation\": \"create\", \"status\": \"PASS\"}\n",
+      "stderr": ""
+    },
+    "1": {
+      "stdout": "{\"input_bytes\": 41204467, \"members\": 1290, \"operation\": \"verify\", \"status\": \"PASS\"}\n",
+      "stderr": ""
+    },
+    "2": {
+      "stdout": "{\"input_bytes\": 41204467, \"members\": 1290, \"operation\": \"verify\", \"status\": \"PASS\"}\n",
+      "stderr": ""
+    }
+  },
+  "portable_control_stdout": "PASS: all members verified with nonexistent origins; no origin check attempted\n",
+  "prototype_prepublication_log": {
+    "path": "prototype/parent-tests.log inside evidence.tar.gz",
+    "exit_code": 0,
+    "test_methods": 10,
+    "seeded_steps": 240,
+    "source_oracle_sha256": "2181f0e19e78935254b742f64ad2116f6e73f5f0dfe1d5866c3098f249621fbc"
+  },
+  "canonical_prototype": {
+    "command": "python3.14 -E -S -B scripts/experiments/test_carry_bridge_composite_commitments.py --reference scripts/experiments/carry_bridge_recovery_transition.py -v",
+    "exit_code": 0,
+    "log_sha256": "37d67c13d15e8587c5fadc9372c4cf677128b00b632764e38480be5ce03236fa",
+    "raw_log": "test_complete_poststate_negative_controls (__main__.Commitments.test_complete_poststate_negative_controls) ... ok\ntest_cumulative_equal_owners_and_release_of_old_reserve (__main__.Commitments.test_cumulative_equal_owners_and_release_of_old_reserve) ... ok\ntest_exact_loss_rejections_and_snapshot_immutability (__main__.Commitments.test_exact_loss_rejections_and_snapshot_immutability) ... ok\ntest_historical_owner_and_repeated_loss_composition (__main__.Commitments.test_historical_owner_and_repeated_loss_composition) ... ok\ntest_reserve_movement_and_lot_merge_rejected (__main__.Commitments.test_reserve_movement_and_lot_merge_rejected) ... ok\ntest_same_funding_survives_loss_spend_and_total_depletion (__main__.Commitments.test_same_funding_survives_loss_spend_and_total_depletion) ... ok\ntest_seeded_short_differential_sequences (__main__.Commitments.test_seeded_short_differential_sequences) ... ok\ntest_snapshot_root_total_domain_and_canonicality_controls (__main__.Commitments.test_snapshot_root_total_domain_and_canonicality_controls) ... ok\ntest_sparse_tree_against_independent_single_leaf_construction (__main__.Commitments.test_sparse_tree_against_independent_single_leaf_construction) ... ok\ntest_terminal_dust_isolated_from_other_lots_and_spend (__main__.Commitments.test_terminal_dust_isolated_from_other_lots_and_spend) ... ok\n\n----------------------------------------------------------------------\nRan 10 tests in 0.519s\n\nOK\n"
+  },
+  "dormancy": {
+    "command": "python3 -B scripts/check-carry-dormant-boundaries.py",
+    "exit_code": 0,
+    "log_sha256": "46e36b3709de6a73acbf6931e971c2651891c56b26f89dc49a4083fb336a475b",
+    "raw_log": "CARRY DORMANT BOUNDARY: OK (9 named endpoints + 9 async + 4 liability + 5 pending + 9 keeper + 8 keeper-work-root + 3 paired-credit + 4 lender-allocation + 2 position-exposure + 1 direct-family-factory + 1 synchronous-terminal-factory + 1 scheduled-one-shot-factory + 2 scheduled-one-shot-terminal + 1 streaming-claim-factory + 2 streaming-claim-terminal + 1 auction-streaming-factory + 3 auction-streaming-terminal + 1 intermediate-settlement-factory + 3 intermediate-settlement-terminal + 1 cancellable-streaming-factory + 3 cancellable-streaming-terminal + 1 push-streaming-factory + 2 push-streaming-terminal + 1 descriptor consumers dormant)\n"
+  },
+  "parent_recording_qualification": "Initial evidence-composer assertion expected PASS instead of the dormancy checker actual OK marker. Composer exited1 before writing. Corrected exact OK signature; original checker exit0 unchanged; no native or unit gate rerun.",
+  "dynamic_loader_override_names_present": [],
+  "parent_ast_parse": "PASS",
+  "native13_accepted_result_sha256": "86fa8d742d4b7cb67311fe331035ab537b614adbe1bd289e9c4b05ffe9e6beab",
+  "canonical_ledger_sha256": "fec1a31a6931c482f8c92aca32c366a65790624b949a8c1a4ce581c232b7cba8"
+}

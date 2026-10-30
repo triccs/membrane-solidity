@@ -1,0 +1,38 @@
+{
+  "algorithm": "sha256",
+  "self_excluded": true,
+  "tested_source_commit": "5c8ea15a486731f42a0f0e91242f45dbc67c90d8",
+  "archive_members": 1290,
+  "files": [
+    {
+      "path": "PARENT_CHECKS.json",
+      "bytes": 8051,
+      "sha256": "d2ec3b33bc99134c6b2120cc38664bad46eefea79434de66fc8e16e3bcea3561"
+    },
+    {
+      "path": "README.md",
+      "bytes": 5644,
+      "sha256": "0c39326db204e78ec3753780024e0026a10fe52a10595b3be8bcc3d408794a66"
+    },
+    {
+      "path": "archive-plan.json",
+      "bytes": 783025,
+      "sha256": "9f835242592b1202b6482932a5d838b66342cfb9452aed5ed5ad25b6c9e9984c"
+    },
+    {
+      "path": "evidence.tar.gz",
+      "bytes": 5028464,
+      "sha256": "a62ecc6650cfa93e7fde1acdaaf7c6008f08df0e45062ded0a8ab6a7b9bbd6bd"
+    },
+    {
+      "path": "package_evidence.py",
+      "bytes": 9801,
+      "sha256": "84718ca2ac3201063ce233a55fac52ff385a797675e6272e2188af225a7bdd92"
+    },
+    {
+      "path": "portable_origin_control.py",
+      "bytes": 1032,
+      "sha256": "c2d87203f402d12029939e67fe58722fe1422fd2c1ae59c25fbb9d6f482ac75d"
+    }
+  ]
+}
