@@ -1,0 +1,12 @@
+test_exact_case_substitutions (__main__.Controls.test_exact_case_substitutions) ... ok
+test_recursive_closure_and_compiled_runtime_inventory (__main__.Controls.test_recursive_closure_and_compiled_runtime_inventory) ... ok
+test_simulated_live_ram_rss (__main__.Controls.test_simulated_live_ram_rss) ... ok
+test_simulated_live_two_gib_disk_floor (__main__.Controls.test_simulated_live_two_gib_disk_floor) ... ok
+test_simulated_parser_singleton_pass_and_partial_refusal (__main__.Controls.test_simulated_parser_singleton_pass_and_partial_refusal) ... ok
+test_simulated_shared_deadline (__main__.Controls.test_simulated_shared_deadline) ... ok
+test_terminal_reason_bounded_without_disk (__main__.Controls.test_terminal_reason_bounded_without_disk) ... ok
+
+----------------------------------------------------------------------
+Ran 7 tests in 0.762s
+
+OK

@@ -1,0 +1,23 @@
+{
+  "common_dir": "/Users/EBmic/membrane-solidity/.git",
+  "files": {
+    "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/.git": {
+      "bytes": 85,
+      "sha256": "ffd0783de427fbb17294c6f4c4f75c125aa306435479f03f5a129f0a3ecdf7a3"
+    },
+    "/Users/EBmic/membrane-solidity/.git/config": {
+      "bytes": 5407,
+      "sha256": "a4fb4ba5403712b2cbc464a134ca233894f3a3ec011b4e1f57e92ecc32a9bf77"
+    },
+    "/Users/EBmic/membrane-solidity/.git/worktrees/cs3-stage5-source-conservation/commondir": {
+      "bytes": 6,
+      "sha256": "340ddcb67a6204f742cd1e28e5b462622dde7daaa8ee36001897196aacdc6d47"
+    },
+    "/Users/EBmic/membrane-solidity/.git/worktrees/cs3-stage5-source-conservation/gitdir": {
+      "bytes": 85,
+      "sha256": "8b47a5dc5571adb352fd045292e9acc5250594fa4de51adb941a6de83733aa0c"
+    }
+  },
+  "git_dir": "/Users/EBmic/membrane-solidity/.git/worktrees/cs3-stage5-source-conservation",
+  "top_level": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation"
+}

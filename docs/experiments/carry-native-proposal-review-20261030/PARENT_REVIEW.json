@@ -1,0 +1,37 @@
+{
+  "canonical_contracts_and_tests_changed": false,
+  "control_evidence": "Pure/simulated only; no actual process-group or compiler result",
+  "controls_sha256": "312612a33820615f452db663f4d2fd7a50787486a39f98eeab93af434ff6023c",
+  "driver_sha256": "6fc72211445350fcf854075a4bd971de22b0db46aa2a1800776889f578bd169c",
+  "independent_source_reviews": [
+    "Resource/lifecycle bounded clear",
+    "Source/case/parser provenance bounded clear"
+  ],
+  "logs": {
+    "PARENT_CONTROLS.stderr": {
+      "bytes": 1932,
+      "sha256": "f409638f9917e89e5f41fface2c091b43734caa5540648e290fbe00210381470"
+    },
+    "PARENT_CONTROLS.stdout": {
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    }
+  },
+  "manifest_sha256": "30ca01db5b312e93989eda15099024533e7ebb9ee07325e83f5115e29c3a5e9c",
+  "native_cases_run": 0,
+  "native_execution_directory_exists": false,
+  "parent_actual_preflight": "PARENT_RESOURCE_PREFLIGHT.json: held below actual2GiB disk reserve",
+  "parent_control_command": [
+    "/opt/homebrew/Cellar/python@3.14/3.14.7/Frameworks/Python.framework/Versions/3.14/bin/python3.14",
+    "-I",
+    "-S",
+    "-B",
+    "/private/tmp/carry-proposal-native-review-20261030/preparation/controls.py"
+  ],
+  "parent_control_exit_code": 0,
+  "parent_control_tests": 17,
+  "resource_cleanup_performed": false,
+  "scope": "Prepared isolated review verification; no native test result",
+  "source_feature_epoch_must_remain_frozen": true,
+  "source_head": "cd819a791590801745df235bc2bb024d2e85f5df"
+}

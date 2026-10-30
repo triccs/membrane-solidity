@@ -1,0 +1,18 @@
+{
+  "abort_reason": "Data free bytes below 1.5 GiB",
+  "abort_type": "ResourceAbort",
+  "execution_directory_exists": false,
+  "last_resource_sample": {
+    "free_bytes": 1907175424,
+    "group_rss_bytes": 0,
+    "memory_free_percent": 47,
+    "monotonic": 26262.669953041
+  },
+  "native_jobs_started": 0,
+  "numeric_disk_floor_bytes": 2147483648,
+  "observation_record": "Exact values retained from the parent tool output; not a successful launch preflight.",
+  "observed_data_free_bytes": 1907175424,
+  "original_guard_message_note": "Inherited text names1.5GiB, but driver raised numeric DISK_FLOOR to2GiB. The observed free bytes are below the actual2GiB limit.",
+  "scope": "Parent actual OS resource preflight only; no driver execution or compiler/test job",
+  "status": "RESOURCE_PREFLIGHT_HELD"
+}

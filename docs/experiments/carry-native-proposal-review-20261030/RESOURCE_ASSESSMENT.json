@@ -1,0 +1,35 @@
+{
+  "chrome_cache_allocated_bytes": 840335360,
+  "chrome_cleanup_eligible": false,
+  "chrome_running_pid_reported": 50180,
+  "compiler_solver_archive_or_native_contract_jobs_run": false,
+  "current_execution_status": "HELD_BELOW_DISK_RESERVE",
+  "files_deleted": [],
+  "free_before_cleanup_bytes": 1953202176,
+  "limits": "Store size is an upper bound, not proven unused space. Measurements vary; fresh native preflight remains mandatory. Preserved build outputs and Carry evidence are excluded.",
+  "observation_source": "Independent Sol reader; parent separately rechecked Chrome activity and measured cache/Data paths",
+  "observed_free_kib": 1907424,
+  "parent_followup": {
+    "chrome_cache_allocated_kib": 820660,
+    "chrome_running_pid_confirmed": 50180,
+    "commands": [
+      "/bin/ps -p 50180 -o pid=,comm=",
+      "/usr/bin/du -sk Chrome-cache pnpm-store",
+      "/bin/df -k /System/Volumes/Data"
+    ],
+    "data_free_kib": 1878288,
+    "pnpm_store_allocated_kib": 15488,
+    "required_free_bytes": 2147483648,
+    "shortfall_bytes": 224116736
+  },
+  "pnpm_entire_store_upper_bound_bytes": 15859712,
+  "preferred_prelaunch_bytes": 4294967296,
+  "required_free_bytes": 2147483648,
+  "resource_question": "Asked whether user will free space or authorizes graceful Chrome quit and cache-only cleanup; no reply/approval yet",
+  "scope": "Read-only resource assessment for isolated unit-test review",
+  "scope_question": "User response pending; current work remains isolated review verification",
+  "shortfall_bytes": 194281472,
+  "shortfall_even_if_entire_store_reclaimed_bytes": 178421760,
+  "skill": "/Users/EBmic/.agents/skills/free-disk/SKILL.md",
+  "skill_condition": "Only if Chrome not running"
+}

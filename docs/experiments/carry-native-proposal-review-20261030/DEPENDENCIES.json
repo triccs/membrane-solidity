@@ -1,0 +1,38 @@
+[
+  {
+    "original_path": "/private/tmp/carry-fresh-solc-context-proposal-20261030/run_pair.py",
+    "retained_path": "dependencies/01-run_pair.py",
+    "bytes": 27239,
+    "sha256": "44e1c6cccc65605a75af2ae9f658beb1ebfd7390a5beac2640ba05ee74eae6ea"
+  },
+  {
+    "original_path": "/private/tmp/carry-kswb-coverage-prep-20261030-f20dcaab/coverage_profile.py",
+    "retained_path": "dependencies/02-coverage_profile.py",
+    "bytes": 38485,
+    "sha256": "e08811b574ec38e26ee067eb85e801ffa55a548a22a88e22ef9dce19a8dd1116"
+  },
+  {
+    "original_path": "/private/tmp/carry-kswb-semantic-adapter-prep-20261030-f20dcaab/native_pilot.py",
+    "retained_path": "dependencies/03-native_pilot.py",
+    "bytes": 21998,
+    "sha256": "5a44416d01433fd94b0786e31fda0396e258c586feefd2ff854a55de38633d88"
+  },
+  {
+    "original_path": "/private/tmp/carry-l6-replay-restore-20261028-d12e7e05b16645c9a9e88c4e1778215e/pins/extra_adapter.py",
+    "retained_path": "dependencies/04-extra_adapter.py",
+    "bytes": 15406,
+    "sha256": "eb7971f84d780fb06690e137d500018d38a81dd6c05a4c120427ac0d5a03d9d5"
+  },
+  {
+    "original_path": "/private/tmp/carry-l6-replay-restore-20261028-d12e7e05b16645c9a9e88c4e1778215e/pins/guard.py",
+    "retained_path": "dependencies/05-guard.py",
+    "bytes": 28947,
+    "sha256": "07915a155e307eb47fa796264f52ee8f35d490f156832fad150eeae293a37b89"
+  },
+  {
+    "original_path": "/private/tmp/carry-l6-replay-restore-20261028-d12e7e05b16645c9a9e88c4e1778215e/pins/helper.py",
+    "retained_path": "dependencies/06-helper.py",
+    "bytes": 7526,
+    "sha256": "68dd3b6f654615563dc3c9c113ca6354340766ef1caf9192898e88bc6cc7a9de"
+  }
+]
