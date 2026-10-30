@@ -1,0 +1,43 @@
+{
+  "aggregate_disk_floor_plus_reserve_bytes": 2147483648,
+  "archives_created": false,
+  "cases": {
+    "M02": 1336,
+    "M03": 1339,
+    "M04": 1339,
+    "cleanup": 1,
+    "coverage": 1270,
+    "pending-python13": 1,
+    "prior-packet-metadata": 6,
+    "recording-preparation": 27,
+    "recording-rejected-v1": 10,
+    "review": 1,
+    "semantic-preparation": 32,
+    "semantic-variants": 10,
+    "small-pinned-tools": 8,
+    "source-review": 1,
+    "unrun-solidity-draft": 2
+  },
+  "conservative_raw_plus_overhead_bound_bytes": 240841279,
+  "current_free_bytes": 3273519104,
+  "input_hashes_streamed": true,
+  "mapping_count": 5383,
+  "no_helper_or_archive_operation_executed": true,
+  "no_raw_payload_tree_materialized": true,
+  "parts": [
+    {
+      "archive": "binding-review-part1.tar.gz",
+      "input_bytes": 118323535,
+      "name": "part1"
+    },
+    {
+      "archive": "binding-review-part2.tar.gz",
+      "input_bytes": 118323440,
+      "name": "part2"
+    }
+  ],
+  "raw_cap_per_part_bytes": 134217728,
+  "remaining_free_if_bound_written_bytes": 3032677825,
+  "unique_objects": 1090,
+  "unique_raw_bytes": 236646975
+}

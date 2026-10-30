@@ -1,0 +1,20 @@
+--- proven-native38-M01/package_evidence.py
++++ binding-review/package_evidence.py
+@@ -75,7 +75,7 @@
+         plan = json.load(stream)
+         if identity(os.fstat(stream.fileno())) != identity(s):
+             raise ValueError('plan changed during read')
+-    if (plan['format'] != 'carry-native38-M01-publication-two-part-archive-v1'
++    if (plan['format'] != 'carry-binding-review-publication-two-part-archive-v1'
+             or plan['input_limit_bytes'] != LIMIT
+             or plan['creation_deadline_seconds'] != 60):
+         raise ValueError('unexpected plan policy')
+@@ -90,7 +90,7 @@
+     part_names, archive_names = set(), set()
+     for part in plan['parts']:
+         if (part['name'] in part_names or part['archive'] in archive_names
+-                or part['archive'] not in ('native38-M01-part1.tar.gz', 'native38-M01-part2.tar.gz')
++                or part['archive'] not in ('binding-review-part1.tar.gz', 'binding-review-part2.tar.gz')
+                 or part['members'] != sorted(set(part['members']))):
+             raise ValueError('invalid archive part identity')
+         part_names.add(part['name'])

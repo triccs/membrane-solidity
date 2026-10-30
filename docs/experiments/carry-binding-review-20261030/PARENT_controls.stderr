@@ -1,0 +1,2 @@
+usage: test_package_evidence.py [-h] --packager PACKAGER
+test_package_evidence.py: error: the following arguments are required: --packager

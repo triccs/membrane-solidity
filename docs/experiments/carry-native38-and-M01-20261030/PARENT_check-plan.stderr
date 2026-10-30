@@ -1,0 +1,11 @@
+Traceback (most recent call last):
+  File "/private/tmp/carry-native38-and-M01-publication-prep-20261030/package_evidence.py", line 348, in <module>
+    main()
+    ~~~~^^
+  File "/private/tmp/carry-native38-and-M01-publication-prep-20261030/package_evidence.py", line 331, in main
+    for e in origin_aliases(plan):
+             ~~~~~~~~~~~~~~^^^^^^
+  File "/private/tmp/carry-native38-and-M01-publication-prep-20261030/package_evidence.py", line 257, in origin_aliases
+    return [{'origin': e['origin'], 'member': e['object'],
+                       ~^^^^^^^^^^
+KeyError: 'origin'

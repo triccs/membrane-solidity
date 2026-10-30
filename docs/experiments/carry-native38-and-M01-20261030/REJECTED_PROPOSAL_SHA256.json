@@ -1,0 +1,9 @@
+{
+  "HELPER.diff": "1c30235578dd5610356d5663afe66bbd626d2c5c5df3feea579ece1c7b5bd2a9",
+  "MEASUREMENT.json": "8607f40b648fc79987d11a32af79775601f37b97e2694778ed4373cddb87576a",
+  "README.md": "ae3750ad8bdf24e35956072d0ca14097ab99d4c3ed31476a758df5a40300646b",
+  "archive-plan.json": "285cce811626d223da283ec23b718bce3e83beb8a4e7ea9270f29b469b25e2b7",
+  "package_evidence.py": "5ce4b271e3ceb099f2e153d2f0a6730a7bbb528676f72cf1d908309b14b38436",
+  "results.json": "8893d12715eba178ffbeecf42c1a2ee4f8da46b04ab2a239ef0da28b51d3ddef",
+  "test_package_evidence.py": "1558c51d58e94737131c849f1f63114a557d21853d5b09d3a895dbed7f37ab91"
+}

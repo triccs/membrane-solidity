@@ -1,0 +1,186 @@
+{
+  "files": {
+    "HELPER.diff": {
+      "bytes": 1108,
+      "sha256": "1c30235578dd5610356d5663afe66bbd626d2c5c5df3feea579ece1c7b5bd2a9"
+    },
+    "MEASUREMENT.json": {
+      "bytes": 1557,
+      "sha256": "8607f40b648fc79987d11a32af79775601f37b97e2694778ed4373cddb87576a"
+    },
+    "PARENT_FINAL_PORTABLE_REVIEW.json": {
+      "bytes": 1410,
+      "sha256": "bd7fc2cb385416d6f54dc45ad00b27bf4fbc6bc00a5ef3ebc4d4e1e1f536b6ee"
+    },
+    "PARENT_FINAL_part1_portable.stderr": {
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "PARENT_FINAL_part1_portable.stdout": {
+      "bytes": 83,
+      "sha256": "67225ca999f44ba5239f3836e737f87ccd7de2879869555d7df15009f5662649"
+    },
+    "PARENT_FINAL_part2_portable.stderr": {
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "PARENT_FINAL_part2_portable.stdout": {
+      "bytes": 83,
+      "sha256": "d0593fae622b209b2ab4927288bf1b70d8c2df00b3e60c47605a157958c2c320"
+    },
+    "PARENT_PREFLIGHT_V2.json": {
+      "bytes": 1309,
+      "sha256": "ba2d7bbcc75bc309698335f3952747fd907dd66887ad42041d34861920f3bbfe"
+    },
+    "PARENT_PUBLICATION_STATUS.json": {
+      "bytes": 773,
+      "sha256": "8598971d1290a1d0d2bb84bc90fd6abe3ece2c090a184bd495eab25cdfba449e"
+    },
+    "PARENT_check-plan-v2.stderr": {
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "PARENT_check-plan-v2.stdout": {
+      "bytes": 88,
+      "sha256": "d88ec0d60aa609ef0a218062abe2164c32beaa1148424e6683c6b6cb81b1efe2"
+    },
+    "PARENT_check-plan.stderr": {
+      "bytes": 583,
+      "sha256": "1ca759d4b7e5e07e394d98dbdd1587c051fe3a33805c41154251e407de80159e"
+    },
+    "PARENT_check-plan.stdout": {
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "PARENT_controls-v2.stderr": {
+      "bytes": 768,
+      "sha256": "9bcdc72bf765722709ea3568903202b8ce55c5a42848e2e52c9ff5b2e30ae4a1"
+    },
+    "PARENT_controls-v2.stdout": {
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "PARENT_controls.stderr": {
+      "bytes": 768,
+      "sha256": "9bcdc72bf765722709ea3568903202b8ce55c5a42848e2e52c9ff5b2e30ae4a1"
+    },
+    "PARENT_controls.stdout": {
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "PARENT_part1.json": {
+      "bytes": 2744,
+      "sha256": "e0cc9ae1d9ec36b05f04383a90394925e0e62d2825da709d821c613d34674060"
+    },
+    "PARENT_part1_create.stderr": {
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "PARENT_part1_create.stdout": {
+      "bytes": 83,
+      "sha256": "aa6a0f43e02229851dd64ae125016f763378ec8330e70aca2261aa6d46f2727b"
+    },
+    "PARENT_part1_origins.stderr": {
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "PARENT_part1_origins.stdout": {
+      "bytes": 83,
+      "sha256": "67225ca999f44ba5239f3836e737f87ccd7de2879869555d7df15009f5662649"
+    },
+    "PARENT_part1_portable.stderr": {
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "PARENT_part1_portable.stdout": {
+      "bytes": 83,
+      "sha256": "67225ca999f44ba5239f3836e737f87ccd7de2879869555d7df15009f5662649"
+    },
+    "PARENT_part2.json": {
+      "bytes": 2744,
+      "sha256": "b52415aefafb7b27d81851630d650200498242ea16fb1243201da8ce15d8e3db"
+    },
+    "PARENT_part2_create.stderr": {
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "PARENT_part2_create.stdout": {
+      "bytes": 83,
+      "sha256": "5403f65e9410ffd3c220a15ccc541d6c28000e823386be6aa7655345930097b4"
+    },
+    "PARENT_part2_origins.stderr": {
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "PARENT_part2_origins.stdout": {
+      "bytes": 83,
+      "sha256": "d0593fae622b209b2ab4927288bf1b70d8c2df00b3e60c47605a157958c2c320"
+    },
+    "PARENT_part2_portable.stderr": {
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "PARENT_part2_portable.stdout": {
+      "bytes": 83,
+      "sha256": "d0593fae622b209b2ab4927288bf1b70d8c2df00b3e60c47605a157958c2c320"
+    },
+    "PRE_PUBLICATION_README.md": {
+      "bytes": 2779,
+      "sha256": "92aeecd2b50f7a100e0bbde34c822fd9f49934b3aa5494c9685b6587bcb83ab7"
+    },
+    "PROPOSAL_SHA256.json": {
+      "bytes": 1571,
+      "sha256": "dbb2f48a40e70a875d478f3192a8707fb2aa63e77d188c63f6d0ddb1bcde9d62"
+    },
+    "PUBLICATION_STATUS.json": {
+      "bytes": 11587,
+      "sha256": "6d06d72658a0fcd9049d0652dd0215e37570af42a1f2c8d845936b25d26c9c92"
+    },
+    "README.md": {
+      "bytes": 4100,
+      "sha256": "39808bec8d5f8732ff8bdc171cd0b45124e8abf4b3951eacf943c901903d1f15"
+    },
+    "REJECTED_PROPOSAL_SHA256.json": {
+      "bytes": 629,
+      "sha256": "d5aea4602d8f55db6fa8392cb399c1580dc276d902d8deb9a111d8b4959bb183"
+    },
+    "REJECTED_archive-plan-285cce.json": {
+      "bytes": 1536756,
+      "sha256": "285cce811626d223da283ec23b718bce3e83beb8a4e7ea9270f29b469b25e2b7"
+    },
+    "archive-plan.json": {
+      "bytes": 2039631,
+      "sha256": "73fac098e90c6df386a9dfdabd2b065c517e6c888b4db502d4455cbdce3c5d77"
+    },
+    "native38-M01-part1.tar.gz": {
+      "bytes": 6772628,
+      "sha256": "37eab1e015ab753233573d4108f085117649f33fc48f13f15c3f3129e8079432"
+    },
+    "native38-M01-part2.tar.gz": {
+      "bytes": 6013708,
+      "sha256": "fdea0003c39d637e36edc70f65a28dd44ebc055515028b4cc046c6d787cdca73"
+    },
+    "outer-metadata-before-refresh-20261030/PROPOSAL_SHA256.json": {
+      "bytes": 839,
+      "sha256": "b31d51f76efa22e3ef6a2f5fba9c2f8813d1c3c75c6c93664059185ae3dc1adc"
+    },
+    "outer-metadata-before-refresh-20261030/README.md": {
+      "bytes": 7113,
+      "sha256": "5ebd94f7dc999ffe5b532482e3262f9e48a81442fd7b6a88b24d97fe20ed3920"
+    },
+    "package_evidence.py": {
+      "bytes": 14690,
+      "sha256": "5ce4b271e3ceb099f2e153d2f0a6730a7bbb528676f72cf1d908309b14b38436"
+    },
+    "results.json": {
+      "bytes": 1869,
+      "sha256": "8893d12715eba178ffbeecf42c1a2ee4f8da46b04ab2a239ef0da28b51d3ddef"
+    },
+    "test_package_evidence.py": {
+      "bytes": 4064,
+      "sha256": "1558c51d58e94737131c849f1f63114a557d21853d5b09d3a895dbed7f37ab91"
+    }
+  },
+  "format": "carry-review-publication-file-manifest-v1",
+  "scope": "All regular publication files except this manifest. Raw archive membership and source mapping remain in archive-plan.json."
+}

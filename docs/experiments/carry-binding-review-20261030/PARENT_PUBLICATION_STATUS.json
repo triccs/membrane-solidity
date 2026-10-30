@@ -1,0 +1,13 @@
+{
+  "canonical_python13_test_edit": "uncommitted and not staged",
+  "final_repository_directory": "docs/experiments/carry-binding-review-20261030",
+  "full_formal_acceptance": "OPEN",
+  "parent_verification_receipt": "PARENT_ARCHIVE_REVIEW.json",
+  "pre_publication_readme_sha256": "55d0b310cef5318a8c8016136bf7935a6aa093697690c29493e516faf01161cd",
+  "prior_temporary_directory": "/private/tmp/carry-binding-review-publication-prep-20261030",
+  "same_volume_rename_preserved_every_payload_hash": true,
+  "scope": "Published review-evidence directory only; no production or canonical-test edits",
+  "solidity_test_proposal": "retained draft only, unapplied and unrun",
+  "stage6": "inactive",
+  "tested_source_head": "f20dcaabeac2291bd98378c9a30a8ba859dd2221"
+}

@@ -1,0 +1,18 @@
+{
+  "HELPER.diff": "1c30235578dd5610356d5663afe66bbd626d2c5c5df3feea579ece1c7b5bd2a9",
+  "MEASUREMENT.json": "8607f40b648fc79987d11a32af79775601f37b97e2694778ed4373cddb87576a",
+  "PARENT_part1.json": "e0cc9ae1d9ec36b05f04383a90394925e0e62d2825da709d821c613d34674060",
+  "PARENT_part2.json": "b52415aefafb7b27d81851630d650200498242ea16fb1243201da8ce15d8e3db",
+  "PUBLICATION_STATUS.json": "6d06d72658a0fcd9049d0652dd0215e37570af42a1f2c8d845936b25d26c9c92",
+  "README.md": "92aeecd2b50f7a100e0bbde34c822fd9f49934b3aa5494c9685b6587bcb83ab7",
+  "REJECTED_PROPOSAL_SHA256.json": "d5aea4602d8f55db6fa8392cb399c1580dc276d902d8deb9a111d8b4959bb183",
+  "REJECTED_archive-plan-285cce.json": "285cce811626d223da283ec23b718bce3e83beb8a4e7ea9270f29b469b25e2b7",
+  "archive-plan.json": "73fac098e90c6df386a9dfdabd2b065c517e6c888b4db502d4455cbdce3c5d77",
+  "native38-M01-part1.tar.gz": "37eab1e015ab753233573d4108f085117649f33fc48f13f15c3f3129e8079432",
+  "native38-M01-part2.tar.gz": "fdea0003c39d637e36edc70f65a28dd44ebc055515028b4cc046c6d787cdca73",
+  "outer-metadata-before-refresh-20261030/PROPOSAL_SHA256.json": "b31d51f76efa22e3ef6a2f5fba9c2f8813d1c3c75c6c93664059185ae3dc1adc",
+  "outer-metadata-before-refresh-20261030/README.md": "5ebd94f7dc999ffe5b532482e3262f9e48a81442fd7b6a88b24d97fe20ed3920",
+  "package_evidence.py": "5ce4b271e3ceb099f2e153d2f0a6730a7bbb528676f72cf1d908309b14b38436",
+  "results.json": "8893d12715eba178ffbeecf42c1a2ee4f8da46b04ab2a239ef0da28b51d3ddef",
+  "test_package_evidence.py": "1558c51d58e94737131c849f1f63114a557d21853d5b09d3a895dbed7f37ab91"
+}

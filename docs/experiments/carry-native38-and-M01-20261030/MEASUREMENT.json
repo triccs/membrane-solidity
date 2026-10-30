@@ -1,0 +1,47 @@
+{
+  "unique_objects": 929,
+  "unique_raw_bytes": 112392759,
+  "mapping_count": 2763,
+  "cases": {
+    "carry-kswb-coverage-validation-505166c479e04ca592a0ab139199677e": 1335,
+    "carry-kswb-one-mutant-388280d06aac472ab50ec844caf1ff2a": 1337,
+    "carry-kswb-coverage-validation-5cc0aaea592348429397033e86c4cf8f": 1,
+    "carry-kswb-coverage-prep-20261030-f20dcaab": 31,
+    "carry-kswb-semantic-adapter-prep-20261030-f20dcaab": 15,
+    "carry-kswb-semantic-pilot-prep-20261030-f20dcaab": 10,
+    "carry-composite-property-hardening": 31,
+    "reclaim": 1,
+    "uncommitted-prototype-test": 1,
+    "native13-reclaim": 1
+  },
+  "parts": [
+    {
+      "name": "part1",
+      "archive": "native38-M01-part1.tar.gz",
+      "input_bytes": 56196326
+    },
+    {
+      "name": "part2",
+      "archive": "native38-M01-part2.tar.gz",
+      "input_bytes": 56196433
+    }
+  ],
+  "compression_predictions": [
+    {
+      "archive": "native38-M01-part1.tar.gz",
+      "payload_only_gzip_prediction_bytes": 6486014,
+      "tar_headers_and_padding_not_in_prediction": true
+    },
+    {
+      "archive": "native38-M01-part2.tar.gz",
+      "payload_only_gzip_prediction_bytes": 5707599,
+      "tar_headers_and_padding_not_in_prediction": true
+    }
+  ],
+  "available_disk_bytes": 2246713344,
+  "required_floor_plus_reserve_bytes": 2147483648,
+  "raw_cap_admitted": true,
+  "write_admission": "Refresh free space at each compressed write. Payload-only predictions are not actual archive bytes.",
+  "archives_created": false,
+  "all_snapshot_object_hashes_reverified": true
+}

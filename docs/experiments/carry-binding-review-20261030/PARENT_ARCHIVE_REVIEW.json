@@ -1,0 +1,138 @@
+{
+  "all_checks_passed": true,
+  "archives": [
+    {
+      "bytes": 13585795,
+      "name": "binding-review-part1.tar.gz",
+      "sha256": "bb3bee0c84f29a180c962bea925ec4028fd401cdb9dfe421384c641931fb829e"
+    },
+    {
+      "bytes": 12768468,
+      "name": "binding-review-part2.tar.gz",
+      "sha256": "8f019fb5a486e8e997b28ff4ba6118c5c23ff567970c407ff489f42296d768ca"
+    }
+  ],
+  "checks": [
+    {
+      "command": [
+        "/opt/homebrew/Cellar/python@3.14/3.14.7/Frameworks/Python.framework/Versions/3.14/bin/python3.14",
+        "-I",
+        "-S",
+        "-B",
+        "/private/tmp/carry-binding-review-publication-prep-20261030/package_evidence.py",
+        "create",
+        "--part",
+        "part1",
+        "--plan",
+        "/private/tmp/carry-binding-review-publication-prep-20261030/archive-plan.json",
+        "--archive",
+        "/private/tmp/carry-binding-review-publication-prep-20261030/binding-review-part1.tar.gz"
+      ],
+      "exit_code": 0,
+      "label": "part1_create",
+      "seconds": 3.2048166250024224
+    },
+    {
+      "command": [
+        "/opt/homebrew/Cellar/python@3.14/3.14.7/Frameworks/Python.framework/Versions/3.14/bin/python3.14",
+        "-I",
+        "-S",
+        "-B",
+        "/private/tmp/carry-binding-review-publication-prep-20261030/package_evidence.py",
+        "verify",
+        "--part",
+        "part1",
+        "--plan",
+        "/private/tmp/carry-binding-review-publication-prep-20261030/archive-plan.json",
+        "--archive",
+        "/private/tmp/carry-binding-review-publication-prep-20261030/binding-review-part1.tar.gz"
+      ],
+      "exit_code": 0,
+      "label": "part1_verify_portable",
+      "seconds": 0.27002258299762616
+    },
+    {
+      "command": [
+        "/opt/homebrew/Cellar/python@3.14/3.14.7/Frameworks/Python.framework/Versions/3.14/bin/python3.14",
+        "-I",
+        "-S",
+        "-B",
+        "/private/tmp/carry-binding-review-publication-prep-20261030/package_evidence.py",
+        "verify",
+        "--part",
+        "part1",
+        "--plan",
+        "/private/tmp/carry-binding-review-publication-prep-20261030/archive-plan.json",
+        "--archive",
+        "/private/tmp/carry-binding-review-publication-prep-20261030/binding-review-part1.tar.gz",
+        "--check-origins"
+      ],
+      "exit_code": 0,
+      "label": "part1_verify_origins",
+      "seconds": 0.9095280410001578
+    },
+    {
+      "command": [
+        "/opt/homebrew/Cellar/python@3.14/3.14.7/Frameworks/Python.framework/Versions/3.14/bin/python3.14",
+        "-I",
+        "-S",
+        "-B",
+        "/private/tmp/carry-binding-review-publication-prep-20261030/package_evidence.py",
+        "create",
+        "--part",
+        "part2",
+        "--plan",
+        "/private/tmp/carry-binding-review-publication-prep-20261030/archive-plan.json",
+        "--archive",
+        "/private/tmp/carry-binding-review-publication-prep-20261030/binding-review-part2.tar.gz"
+      ],
+      "exit_code": 0,
+      "label": "part2_create",
+      "seconds": 2.956639500000165
+    },
+    {
+      "command": [
+        "/opt/homebrew/Cellar/python@3.14/3.14.7/Frameworks/Python.framework/Versions/3.14/bin/python3.14",
+        "-I",
+        "-S",
+        "-B",
+        "/private/tmp/carry-binding-review-publication-prep-20261030/package_evidence.py",
+        "verify",
+        "--part",
+        "part2",
+        "--plan",
+        "/private/tmp/carry-binding-review-publication-prep-20261030/archive-plan.json",
+        "--archive",
+        "/private/tmp/carry-binding-review-publication-prep-20261030/binding-review-part2.tar.gz"
+      ],
+      "exit_code": 0,
+      "label": "part2_verify_portable",
+      "seconds": 0.27057479200084344
+    },
+    {
+      "command": [
+        "/opt/homebrew/Cellar/python@3.14/3.14.7/Frameworks/Python.framework/Versions/3.14/bin/python3.14",
+        "-I",
+        "-S",
+        "-B",
+        "/private/tmp/carry-binding-review-publication-prep-20261030/package_evidence.py",
+        "verify",
+        "--part",
+        "part2",
+        "--plan",
+        "/private/tmp/carry-binding-review-publication-prep-20261030/archive-plan.json",
+        "--archive",
+        "/private/tmp/carry-binding-review-publication-prep-20261030/binding-review-part2.tar.gz",
+        "--check-origins"
+      ],
+      "exit_code": 0,
+      "label": "part2_verify_origins",
+      "seconds": 0.910218207998696
+    }
+  ],
+  "free_bytes_after": 3254046720,
+  "free_bytes_before": 3280683008,
+  "helper_sha256": "c4ab90c892aab9ec41b28b48502e6c658f881d3c34121f4dfba97d23b4903e3a",
+  "plan_sha256": "aafa16327c56ddc2200fc0c282308f0e64ba4d5baa77f431f3ee7e06919f26c8",
+  "scope": "Parent built and verified completed review evidence only. No source/compiler/solver/native jobs. Separate source-selection review accepted frozen plan."
+}

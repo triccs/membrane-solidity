@@ -1,0 +1,49 @@
+{
+  "status": "proposal-only-no-archive-created",
+  "source_head": "f20dcaabeac2291bd98378c9a30a8ba859dd2221",
+  "baseline": {
+    "run": "505166c479e04ca592a0ab139199677e",
+    "receipt_sha256": "242b391ef9f7464c1eb04f72c6ea72d940e2fd320b701fd7661418398e2bd20c",
+    "native": [
+      38,
+      0,
+      0
+    ],
+    "original_wrapper_exit": 2,
+    "coverage_accepted": false,
+    "parent_phase_only_acceptance_sha256": "67b2cd3e57930f99cc528fa3256e4acd575afadde84b0f01ca93ef1d5e11e679"
+  },
+  "M01": {
+    "run": "388280d06aac472ab50ec844caf1ff2a",
+    "receipt_sha256": "55dc01b63be29b940d54f36cd8b4cad4e5a8e6c13169f9a8e7c2e09a519f2b57",
+    "pass": 22,
+    "expected_fail": 16,
+    "skip": 0,
+    "original_native_exit": 1,
+    "original_wrapper_exit": 0,
+    "parent_review_sha256": "408d26979f9aaa3bf84d58f8012ede19a40149b0eb30f4bd51c346de61db6523",
+    "independent_review": "Parent chat reports subsequent separate nonauthor actual-evidence acceptance; no review log invented."
+  },
+  "prototype": {
+    "methods": 13,
+    "original_seeded_steps": 240,
+    "adopted": false,
+    "modified_test_sha256": "edaaa9716b23d6b2162d05a5d347c29c980125e6688c5b3ad9cb4c175a11793f",
+    "parent_checks_sha256": "1078ba15cd9e578a94821a1181fd45adb785c57224603e1e1620b042eb011038"
+  },
+  "reclaim_receipt_sha256": "fd97fefb85dcec2b7e35bf3859820e56d0580df69a5e3dd9d4df09a8f6b4d8b8",
+  "full_L7": false,
+  "full_Carry_finished": false,
+  "native13_reclaim": {
+    "receipt_sha256": "3992cef68d3c0cf8c1e7914449868f6fba55c712501dca6c85482d4dbd5daff0",
+    "removed_regenerable_files": 66,
+    "logical_bytes": 51113795,
+    "archived_load_bearing_payloads": 7,
+    "unselected_output_artifacts": 58,
+    "cache_files": 1,
+    "free_before": 2195111936,
+    "free_after": 2246410240,
+    "portable_archive_unchanged": true,
+    "origin_check_missing_outputs_by_design": true
+  }
+}

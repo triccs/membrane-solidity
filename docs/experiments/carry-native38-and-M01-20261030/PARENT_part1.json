@@ -1,0 +1,73 @@
+{
+  "part": "part1",
+  "archive_bytes": 6772628,
+  "archive_sha256": "37eab1e015ab753233573d4108f085117649f33fc48f13f15c3f3129e8079432",
+  "free_before_bytes": 2235289600,
+  "free_after_bytes": 2228498432,
+  "rows": [
+    {
+      "label": "create",
+      "command": [
+        "/opt/homebrew/Cellar/python@3.14/3.14.7/Frameworks/Python.framework/Versions/3.14/bin/python3.14",
+        "-I",
+        "-S",
+        "-B",
+        "/private/tmp/carry-native38-and-M01-publication-prep-20261030/package_evidence.py",
+        "create",
+        "--part",
+        "part1",
+        "--plan",
+        "/private/tmp/carry-native38-and-M01-publication-prep-20261030/archive-plan.json",
+        "--archive",
+        "/private/tmp/carry-native38-and-M01-publication-prep-20261030/native38-M01-part1.tar.gz"
+      ],
+      "exit_code": 0,
+      "seconds": 1.5864784169989434,
+      "stdout_sha256": "aa6a0f43e02229851dd64ae125016f763378ec8330e70aca2261aa6d46f2727b",
+      "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "label": "portable",
+      "command": [
+        "/opt/homebrew/Cellar/python@3.14/3.14.7/Frameworks/Python.framework/Versions/3.14/bin/python3.14",
+        "-I",
+        "-S",
+        "-B",
+        "/private/tmp/carry-native38-and-M01-publication-prep-20261030/package_evidence.py",
+        "verify",
+        "--part",
+        "part1",
+        "--plan",
+        "/private/tmp/carry-native38-and-M01-publication-prep-20261030/archive-plan.json",
+        "--archive",
+        "/private/tmp/carry-native38-and-M01-publication-prep-20261030/native38-M01-part1.tar.gz"
+      ],
+      "exit_code": 0,
+      "seconds": 0.13943004199973075,
+      "stdout_sha256": "67225ca999f44ba5239f3836e737f87ccd7de2879869555d7df15009f5662649",
+      "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "label": "origins",
+      "command": [
+        "/opt/homebrew/Cellar/python@3.14/3.14.7/Frameworks/Python.framework/Versions/3.14/bin/python3.14",
+        "-I",
+        "-S",
+        "-B",
+        "/private/tmp/carry-native38-and-M01-publication-prep-20261030/package_evidence.py",
+        "verify",
+        "--part",
+        "part1",
+        "--plan",
+        "/private/tmp/carry-native38-and-M01-publication-prep-20261030/archive-plan.json",
+        "--archive",
+        "/private/tmp/carry-native38-and-M01-publication-prep-20261030/native38-M01-part1.tar.gz",
+        "--check-origins"
+      ],
+      "exit_code": 0,
+      "seconds": 0.4700647090012353,
+      "stdout_sha256": "67225ca999f44ba5239f3836e737f87ccd7de2879869555d7df15009f5662649",
+      "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    }
+  ]
+}

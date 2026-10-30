@@ -1,0 +1,85 @@
+{
+  "checks": [
+    {
+      "command": [
+        "/opt/homebrew/Cellar/python@3.14/3.14.7/Frameworks/Python.framework/Versions/3.14/bin/python3.14",
+        "-I",
+        "-S",
+        "-B",
+        "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/docs/experiments/carry-native38-and-M01-20261030/package_evidence.py",
+        "verify",
+        "--part",
+        "part1",
+        "--plan",
+        "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/docs/experiments/carry-native38-and-M01-20261030/archive-plan.json",
+        "--archive",
+        "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/docs/experiments/carry-native38-and-M01-20261030/native38-M01-part1.tar.gz"
+      ],
+      "exit_code": 0,
+      "seconds": 0.29258745800325414,
+      "stderr": "",
+      "stdout": "{\"input_bytes\": 56196326, \"members\": 466, \"operation\": \"verify\", \"status\": \"PASS\"}\n"
+    },
+    {
+      "command": [
+        "/opt/homebrew/Cellar/python@3.14/3.14.7/Frameworks/Python.framework/Versions/3.14/bin/python3.14",
+        "-I",
+        "-S",
+        "-B",
+        "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/docs/experiments/carry-native38-and-M01-20261030/package_evidence.py",
+        "verify",
+        "--part",
+        "part2",
+        "--plan",
+        "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/docs/experiments/carry-native38-and-M01-20261030/archive-plan.json",
+        "--archive",
+        "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/docs/experiments/carry-native38-and-M01-20261030/native38-M01-part2.tar.gz"
+      ],
+      "exit_code": 0,
+      "seconds": 0.167981458002032,
+      "stderr": "",
+      "stdout": "{\"input_bytes\": 56196433, \"members\": 463, \"operation\": \"verify\", \"status\": \"PASS\"}\n"
+    },
+    {
+      "command": [
+        "/opt/homebrew/Cellar/python@3.14/3.14.7/Frameworks/Python.framework/Versions/3.14/bin/python3.14",
+        "-I",
+        "-S",
+        "-B",
+        "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/docs/experiments/carry-binding-review-20261030/package_evidence.py",
+        "verify",
+        "--part",
+        "part1",
+        "--plan",
+        "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/docs/experiments/carry-binding-review-20261030/archive-plan.json",
+        "--archive",
+        "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/docs/experiments/carry-binding-review-20261030/binding-review-part1.tar.gz"
+      ],
+      "exit_code": 0,
+      "seconds": 0.24109804200270446,
+      "stderr": "",
+      "stdout": "{\"input_bytes\": 118323535, \"members\": 546, \"operation\": \"verify\", \"status\": \"PASS\"}\n"
+    },
+    {
+      "command": [
+        "/opt/homebrew/Cellar/python@3.14/3.14.7/Frameworks/Python.framework/Versions/3.14/bin/python3.14",
+        "-I",
+        "-S",
+        "-B",
+        "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/docs/experiments/carry-binding-review-20261030/package_evidence.py",
+        "verify",
+        "--part",
+        "part2",
+        "--plan",
+        "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/docs/experiments/carry-binding-review-20261030/archive-plan.json",
+        "--archive",
+        "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/docs/experiments/carry-binding-review-20261030/binding-review-part2.tar.gz"
+      ],
+      "exit_code": 0,
+      "seconds": 0.22538083299878053,
+      "stderr": "",
+      "stdout": "{\"input_bytes\": 118323440, \"members\": 544, \"operation\": \"verify\", \"status\": \"PASS\"}\n"
+    }
+  ],
+  "scope": "All four final repository archives pass default portable verification after relocation. No original source/output paths required by verifier. Optional origins NOT RUN after relocation. No compiler/solver/native run."
+}

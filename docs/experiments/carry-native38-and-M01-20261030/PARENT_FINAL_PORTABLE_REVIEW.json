@@ -1,0 +1,41 @@
+{
+  "checks": [
+    {
+      "command": [
+        "/opt/homebrew/Cellar/python@3.14/3.14.7/Frameworks/Python.framework/Versions/3.14/bin/python3.14",
+        "-I",
+        "-S",
+        "-B",
+        "/private/tmp/carry-native38-and-M01-publication-prep-20261030/package_evidence.py",
+        "verify",
+        "--part",
+        "part1",
+        "--plan",
+        "/private/tmp/carry-native38-and-M01-publication-prep-20261030/archive-plan.json",
+        "--archive",
+        "/private/tmp/carry-native38-and-M01-publication-prep-20261030/native38-M01-part1.tar.gz"
+      ],
+      "exit_code": 0,
+      "seconds": 0.25367970800289186
+    },
+    {
+      "command": [
+        "/opt/homebrew/Cellar/python@3.14/3.14.7/Frameworks/Python.framework/Versions/3.14/bin/python3.14",
+        "-I",
+        "-S",
+        "-B",
+        "/private/tmp/carry-native38-and-M01-publication-prep-20261030/package_evidence.py",
+        "verify",
+        "--part",
+        "part2",
+        "--plan",
+        "/private/tmp/carry-native38-and-M01-publication-prep-20261030/archive-plan.json",
+        "--archive",
+        "/private/tmp/carry-native38-and-M01-publication-prep-20261030/native38-M01-part2.tar.gz"
+      ],
+      "exit_code": 0,
+      "seconds": 0.20041691699952935
+    }
+  ],
+  "scope": "Current private archives portable-reverified. Optional removed-origin verification intentionally NOT RUN. No archives rebuilt."
+}

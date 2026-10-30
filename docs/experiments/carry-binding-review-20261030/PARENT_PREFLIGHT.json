@@ -1,0 +1,35 @@
+{
+  "scope": "parent controls and actual source-only check-plan; no archives built",
+  "prior_control_invocation": "Missing --packager argument exited2 before tests; raw PARENT_controls.stdout/stderr preserved. Correct invocation below. No code changed.",
+  "checks": [
+    {
+      "label": "controls-corrected",
+      "command": [
+        "/opt/homebrew/Cellar/python@3.14/3.14.7/Frameworks/Python.framework/Versions/3.14/bin/python3.14",
+        "-I",
+        "-S",
+        "-B",
+        "/private/tmp/carry-binding-review-publication-prep-20261030/test_package_evidence.py",
+        "--packager",
+        "/private/tmp/carry-binding-review-publication-prep-20261030/package_evidence.py"
+      ],
+      "exit_code": 0,
+      "seconds": 0.14275566700234776
+    },
+    {
+      "label": "check-plan",
+      "command": [
+        "/opt/homebrew/Cellar/python@3.14/3.14.7/Frameworks/Python.framework/Versions/3.14/bin/python3.14",
+        "-I",
+        "-S",
+        "-B",
+        "/private/tmp/carry-binding-review-publication-prep-20261030/package_evidence.py",
+        "check-plan",
+        "--plan",
+        "/private/tmp/carry-binding-review-publication-prep-20261030/archive-plan.json"
+      ],
+      "exit_code": 0,
+      "seconds": 1.654862374998629
+    }
+  ]
+}

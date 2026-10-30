@@ -1,0 +1,36 @@
+[
+  {
+    "label": "controls-v2",
+    "command": [
+      "/opt/homebrew/Cellar/python@3.14/3.14.7/Frameworks/Python.framework/Versions/3.14/bin/python3.14",
+      "-I",
+      "-S",
+      "-B",
+      "/private/tmp/carry-native38-and-M01-publication-prep-20261030/test_package_evidence.py",
+      "--packager",
+      "/private/tmp/carry-native38-and-M01-publication-prep-20261030/package_evidence.py",
+      "-v"
+    ],
+    "exit_code": 0,
+    "seconds": 0.11381637499835051,
+    "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "stderr_sha256": "9bcdc72bf765722709ea3568903202b8ce55c5a42848e2e52c9ff5b2e30ae4a1"
+  },
+  {
+    "label": "check-plan-v2",
+    "command": [
+      "/opt/homebrew/Cellar/python@3.14/3.14.7/Frameworks/Python.framework/Versions/3.14/bin/python3.14",
+      "-I",
+      "-S",
+      "-B",
+      "/private/tmp/carry-native38-and-M01-publication-prep-20261030/package_evidence.py",
+      "check-plan",
+      "--plan",
+      "/private/tmp/carry-native38-and-M01-publication-prep-20261030/archive-plan.json"
+    ],
+    "exit_code": 0,
+    "seconds": 0.8517349579997244,
+    "stdout_sha256": "d88ec0d60aa609ef0a218062abe2164c32beaa1148424e6683c6b6cb81b1efe2",
+    "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  }
+]

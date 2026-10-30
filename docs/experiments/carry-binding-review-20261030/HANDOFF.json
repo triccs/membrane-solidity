@@ -1,0 +1,218 @@
+{
+  "command_directory_note": "These exact commands build directly in the current owned TMP packet dir. If publishing first, substitute the final physical evidence dir consistently. Do not create duplicate archives in both places.",
+  "files": [
+    {
+      "bytes": 5219,
+      "name": "README.md",
+      "path": "/private/tmp/carry-binding-review-publication-prep-20261030/README.md",
+      "sha256": "55d0b310cef5318a8c8016136bf7935a6aa093697690c29493e516faf01161cd"
+    },
+    {
+      "bytes": 5346,
+      "name": "REVIEW.md",
+      "path": "/private/tmp/carry-binding-review-publication-prep-20261030/REVIEW.md",
+      "sha256": "8d6068b9ad427d0a3dea669978d13e582a8f00212cdebf077766e68253ccf731"
+    },
+    {
+      "bytes": 3668017,
+      "name": "archive-plan.json",
+      "path": "/private/tmp/carry-binding-review-publication-prep-20261030/archive-plan.json",
+      "sha256": "aafa16327c56ddc2200fc0c282308f0e64ba4d5baa77f431f3ee7e06919f26c8"
+    },
+    {
+      "bytes": 14696,
+      "name": "package_evidence.py",
+      "path": "/private/tmp/carry-binding-review-publication-prep-20261030/package_evidence.py",
+      "sha256": "c4ab90c892aab9ec41b28b48502e6c658f881d3c34121f4dfba97d23b4903e3a"
+    },
+    {
+      "bytes": 4064,
+      "name": "test_package_evidence.py",
+      "path": "/private/tmp/carry-binding-review-publication-prep-20261030/test_package_evidence.py",
+      "sha256": "1558c51d58e94737131c849f1f63114a557d21853d5b09d3a895dbed7f37ab91"
+    },
+    {
+      "bytes": 1131,
+      "name": "HELPER.diff",
+      "path": "/private/tmp/carry-binding-review-publication-prep-20261030/HELPER.diff",
+      "sha256": "0615bc2d22f318e7464630572c3331da00377bf8bf8d2e4edd5e93f56243d97f"
+    },
+    {
+      "bytes": 1132,
+      "name": "MEASUREMENT.json",
+      "path": "/private/tmp/carry-binding-review-publication-prep-20261030/MEASUREMENT.json",
+      "sha256": "eb4dc2b58b995a9cbfda2e6be93b63ed934a2859b2be8f716153317244456cb5"
+    },
+    {
+      "bytes": 719,
+      "name": "PROPOSAL_SHA256.json",
+      "path": "/private/tmp/carry-binding-review-publication-prep-20261030/PROPOSAL_SHA256.json",
+      "sha256": "099eb71cb65687ebd99d865280f8b5ff5bcc80fb69c577f9e16e9711b3613873"
+    },
+    {
+      "bytes": 9979,
+      "name": "PREDICATE_MATRIX.md",
+      "path": "/private/tmp/carry-binding-review-publication-prep-20261030/PREDICATE_MATRIX.md",
+      "sha256": "bddf923499a0b47b4c3ca05839584bd6b1f088d824f24f7b6b2910588e4ead47"
+    }
+  ],
+  "helper_changes": "packet format and archive basenames only, no logic change",
+  "mapping_count": 5383,
+  "no_compiler_solver_native_archive_or_control_execution_by_preparer": true,
+  "parent_build_verify_commands": [
+    [
+      "/opt/homebrew/Cellar/python@3.14/3.14.7/Frameworks/Python.framework/Versions/3.14/bin/python3.14",
+      "-I",
+      "-S",
+      "-B",
+      "/private/tmp/carry-binding-review-publication-prep-20261030/package_evidence.py",
+      "check-plan",
+      "--plan",
+      "/private/tmp/carry-binding-review-publication-prep-20261030/archive-plan.json"
+    ],
+    [
+      "/opt/homebrew/Cellar/python@3.14/3.14.7/Frameworks/Python.framework/Versions/3.14/bin/python3.14",
+      "-I",
+      "-S",
+      "-B",
+      "/private/tmp/carry-binding-review-publication-prep-20261030/package_evidence.py",
+      "create",
+      "--part",
+      "part1",
+      "--plan",
+      "/private/tmp/carry-binding-review-publication-prep-20261030/archive-plan.json",
+      "--archive",
+      "/private/tmp/carry-binding-review-publication-prep-20261030/binding-review-part1.tar.gz"
+    ],
+    [
+      "/opt/homebrew/Cellar/python@3.14/3.14.7/Frameworks/Python.framework/Versions/3.14/bin/python3.14",
+      "-I",
+      "-S",
+      "-B",
+      "/private/tmp/carry-binding-review-publication-prep-20261030/package_evidence.py",
+      "verify",
+      "--part",
+      "part1",
+      "--plan",
+      "/private/tmp/carry-binding-review-publication-prep-20261030/archive-plan.json",
+      "--archive",
+      "/private/tmp/carry-binding-review-publication-prep-20261030/binding-review-part1.tar.gz"
+    ],
+    [
+      "/opt/homebrew/Cellar/python@3.14/3.14.7/Frameworks/Python.framework/Versions/3.14/bin/python3.14",
+      "-I",
+      "-S",
+      "-B",
+      "/private/tmp/carry-binding-review-publication-prep-20261030/package_evidence.py",
+      "verify",
+      "--part",
+      "part1",
+      "--plan",
+      "/private/tmp/carry-binding-review-publication-prep-20261030/archive-plan.json",
+      "--archive",
+      "/private/tmp/carry-binding-review-publication-prep-20261030/binding-review-part1.tar.gz",
+      "--check-origins"
+    ],
+    [
+      "/opt/homebrew/Cellar/python@3.14/3.14.7/Frameworks/Python.framework/Versions/3.14/bin/python3.14",
+      "-I",
+      "-S",
+      "-B",
+      "/private/tmp/carry-binding-review-publication-prep-20261030/package_evidence.py",
+      "create",
+      "--part",
+      "part2",
+      "--plan",
+      "/private/tmp/carry-binding-review-publication-prep-20261030/archive-plan.json",
+      "--archive",
+      "/private/tmp/carry-binding-review-publication-prep-20261030/binding-review-part2.tar.gz"
+    ],
+    [
+      "/opt/homebrew/Cellar/python@3.14/3.14.7/Frameworks/Python.framework/Versions/3.14/bin/python3.14",
+      "-I",
+      "-S",
+      "-B",
+      "/private/tmp/carry-binding-review-publication-prep-20261030/package_evidence.py",
+      "verify",
+      "--part",
+      "part2",
+      "--plan",
+      "/private/tmp/carry-binding-review-publication-prep-20261030/archive-plan.json",
+      "--archive",
+      "/private/tmp/carry-binding-review-publication-prep-20261030/binding-review-part2.tar.gz"
+    ],
+    [
+      "/opt/homebrew/Cellar/python@3.14/3.14.7/Frameworks/Python.framework/Versions/3.14/bin/python3.14",
+      "-I",
+      "-S",
+      "-B",
+      "/private/tmp/carry-binding-review-publication-prep-20261030/package_evidence.py",
+      "verify",
+      "--part",
+      "part2",
+      "--plan",
+      "/private/tmp/carry-binding-review-publication-prep-20261030/archive-plan.json",
+      "--archive",
+      "/private/tmp/carry-binding-review-publication-prep-20261030/binding-review-part2.tar.gz",
+      "--check-origins"
+    ]
+  ],
+  "parts": [
+    {
+      "archive": "binding-review-part1.tar.gz",
+      "input_bytes": 118323535,
+      "name": "part1"
+    },
+    {
+      "archive": "binding-review-part2.tar.gz",
+      "input_bytes": 118323440,
+      "name": "part2"
+    }
+  ],
+  "prior_destination": "docs/experiments/carry-native38-and-M01-20261030/",
+  "prior_outer_metadata_refreshed": [
+    {
+      "bytes": 2779,
+      "path": "/private/tmp/carry-native38-and-M01-publication-prep-20261030/README.md",
+      "sha256": "92aeecd2b50f7a100e0bbde34c822fd9f49934b3aa5494c9685b6587bcb83ab7"
+    },
+    {
+      "bytes": 11587,
+      "path": "/private/tmp/carry-native38-and-M01-publication-prep-20261030/PUBLICATION_STATUS.json",
+      "sha256": "6d06d72658a0fcd9049d0652dd0215e37570af42a1f2c8d845936b25d26c9c92"
+    },
+    {
+      "bytes": 1571,
+      "path": "/private/tmp/carry-native38-and-M01-publication-prep-20261030/PROPOSAL_SHA256.json",
+      "sha256": "dbb2f48a40e70a875d478f3192a8707fb2aa63e77d188c63f6d0ddb1bcde9d62"
+    }
+  ],
+  "proposed_destination": "docs/experiments/carry-binding-review-20261030/",
+  "raw_review_note_sha256": "8d6068b9ad427d0a3dea669978d13e582a8f00212cdebf077766e68253ccf731",
+  "source_head": "f20dcaabeac2291bd98378c9a30a8ba859dd2221",
+  "status": "SOURCE-ONLY-RETENTION-PREPARED-NO-ARCHIVES-BUILT",
+  "unchanged_prior_payloads": [
+    {
+      "bytes": 2039631,
+      "path": "/private/tmp/carry-native38-and-M01-publication-prep-20261030/archive-plan.json",
+      "sha256": "73fac098e90c6df386a9dfdabd2b065c517e6c888b4db502d4455cbdce3c5d77"
+    },
+    {
+      "bytes": 1869,
+      "path": "/private/tmp/carry-native38-and-M01-publication-prep-20261030/results.json",
+      "sha256": "8893d12715eba178ffbeecf42c1a2ee4f8da46b04ab2a239ef0da28b51d3ddef"
+    },
+    {
+      "bytes": 6772628,
+      "path": "/private/tmp/carry-native38-and-M01-publication-prep-20261030/native38-M01-part1.tar.gz",
+      "sha256": "37eab1e015ab753233573d4108f085117649f33fc48f13f15c3f3129e8079432"
+    },
+    {
+      "bytes": 6013708,
+      "path": "/private/tmp/carry-native38-and-M01-publication-prep-20261030/native38-M01-part2.tar.gz",
+      "sha256": "fdea0003c39d637e36edc70f65a28dd44ebc055515028b4cc046c6d787cdca73"
+    }
+  ],
+  "unique_objects": 1090,
+  "unique_raw_bytes": 236646975
+}
