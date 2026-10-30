@@ -1,0 +1,31 @@
+test_cli_requires_manifest_sha256 (__main__.DiagnosticControls.test_cli_requires_manifest_sha256) ... ok
+test_complete_entry_order_is_not_abi_drift (__main__.DiagnosticControls.test_complete_entry_order_is_not_abi_drift) ... ok
+test_duplicate_entry_multiplicity_is_preserved (__main__.DiagnosticControls.test_duplicate_entry_multiplicity_is_preserved) ... ok
+test_event_indexing_change_invisible_to_selectors_is_detected (__main__.DiagnosticControls.test_event_indexing_change_invisible_to_selectors_is_detected) ... ok
+test_incomplete_push_is_explicitly_inconclusive (__main__.DiagnosticControls.test_incomplete_push_is_explicitly_inconclusive) ... ok
+test_instruction_alignment_respects_push_immediate (__main__.DiagnosticControls.test_instruction_alignment_respects_push_immediate) ... ok
+test_json_duplicate_nonfinite_refuse (__main__.DiagnosticControls.test_json_duplicate_nonfinite_refuse) ... ok
+test_known_abi_spec_selector (__main__.DiagnosticControls.test_known_abi_spec_selector) ... ok
+test_known_keccak_not_sha3 (__main__.DiagnosticControls.test_known_keccak_not_sha3) ... ok
+test_malformed_abi_refuses (__main__.DiagnosticControls.test_malformed_abi_refuses) ... ok
+test_malformed_cbor_refuses (__main__.DiagnosticControls.test_malformed_cbor_refuses) ... ok
+test_manifest_pin_mismatch_refuses_before_json_parse (__main__.DiagnosticControls.test_manifest_pin_mismatch_refuses_before_json_parse) ... ok
+test_missing_extra_signatures (__main__.DiagnosticControls.test_missing_extra_signatures) ... ok
+test_mutability_change_invisible_to_selectors_is_detected (__main__.DiagnosticControls.test_mutability_change_invisible_to_selectors_is_detected) ... ok
+test_nested_tuple_arrays_signature_and_overload (__main__.DiagnosticControls.test_nested_tuple_arrays_signature_and_overload) ... ok
+test_nonhex_unresolved_odd_bytecode_refuse (__main__.DiagnosticControls.test_nonhex_unresolved_odd_bytecode_refuse) ... ok
+test_output_change_invisible_to_selectors_is_detected (__main__.DiagnosticControls.test_output_change_invisible_to_selectors_is_detected) ... ok
+test_pin_mismatch_path_escape_and_symlink_refuse_before_json (__main__.DiagnosticControls.test_pin_mismatch_path_escape_and_symlink_refuse_before_json) ... ok
+test_reference_ranges_and_overlap_refusal (__main__.DiagnosticControls.test_reference_ranges_and_overlap_refusal) ... ok
+test_source_binding_detects_changed_bytes_and_wrong_digest (__main__.DiagnosticControls.test_source_binding_detects_changed_bytes_and_wrong_digest) ... ok
+test_symmetric_wrong_selectors_are_detected (__main__.DiagnosticControls.test_symmetric_wrong_selectors_are_detected) ... ok
+test_trailer_equality_does_not_mean_prefix_equality (__main__.DiagnosticControls.test_trailer_equality_does_not_mean_prefix_equality) ... ok
+test_unique_missing_and_duplicate_embeddings (__main__.DiagnosticControls.test_unique_missing_and_duplicate_embeddings) ... ok
+test_valid_cbor_offsets_and_schema (__main__.DiagnosticControls.test_valid_cbor_offsets_and_schema) ... ok
+test_valid_solc_only_cbor (__main__.DiagnosticControls.test_valid_solc_only_cbor) ... ok
+test_zero_padded_elementary_widths_and_array_lengths_refuse (__main__.DiagnosticControls.test_zero_padded_elementary_widths_and_array_lengths_refuse) ... ok
+
+----------------------------------------------------------------------
+Ran 26 tests in 0.034s
+
+OK

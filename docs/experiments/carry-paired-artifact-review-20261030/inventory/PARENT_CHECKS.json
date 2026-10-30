@@ -1,0 +1,52 @@
+{
+  "checks": [
+    {
+      "command": [
+        "/opt/homebrew/Cellar/python@3.14/3.14.7/Frameworks/Python.framework/Versions/3.14/bin/python3.14",
+        "-I",
+        "-S",
+        "-B",
+        "/private/tmp/carry-paired-inventory-review-proposal-20261030/test_source_inventory.py"
+      ],
+      "exit_code": 0,
+      "label": "controls",
+      "seconds": 0.14204954100205214
+    },
+    {
+      "command": [
+        "/opt/homebrew/Cellar/python@3.14/3.14.7/Frameworks/Python.framework/Versions/3.14/bin/python3.14",
+        "-I",
+        "-S",
+        "-B",
+        "/private/tmp/carry-paired-inventory-review-proposal-20261030/source_inventory.py",
+        "--preparation",
+        "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/docs/experiments/carry-maturity-acceptance-checks/extra-regressions/PREPARATION.json",
+        "--inventory",
+        "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/docs/experiments/carry-maturity-acceptance-checks/extra-regressions/ORIGINAL_ARTIFACT_INVENTORY.json",
+        "--source-root",
+        "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation"
+      ],
+      "exit_code": 0,
+      "label": "inventory",
+      "seconds": 0.2054544580023503
+    }
+  ],
+  "observed": {
+    "authenticated_production_sources": 45,
+    "closure_partition": {
+      "contracts": 45,
+      "lib": 73,
+      "test": 8
+    },
+    "declaration_count": 142,
+    "declaration_kinds": {
+      "abstract": 3,
+      "concrete": 21,
+      "interface": 110,
+      "library": 8
+    },
+    "exact_target_set_equal": true
+  },
+  "result_sha256": "6ccfd4c9a558a29a9e0631f0b156ceb580c09b0ce17829b43d769b5733a69c09",
+  "scope": "Parent executed11controls and independent frozen-source declaration checker. No compiler/AST/ABI/source generation or runtime authenticity claim."
+}

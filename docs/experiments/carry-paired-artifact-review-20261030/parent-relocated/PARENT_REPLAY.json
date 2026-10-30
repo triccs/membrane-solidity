@@ -1,0 +1,84 @@
+{
+  "checks": [
+    {
+      "command": [
+        "/opt/homebrew/Cellar/python@3.14/3.14.7/Frameworks/Python.framework/Versions/3.14/bin/python3.14",
+        "-I",
+        "-S",
+        "-B",
+        "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/docs/experiments/carry-paired-artifact-review-20261030/inventory/test_source_inventory.py"
+      ],
+      "exit_code": 0,
+      "expected_exit": 0,
+      "label": "inventory-controls",
+      "seconds": 0.14272683400122332,
+      "stderr_sha256": "1607edbfae007ff56d6138df5d24d28abfe4b1ef27902563e1bb9ad258e5c4ec",
+      "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "command": [
+        "/opt/homebrew/Cellar/python@3.14/3.14.7/Frameworks/Python.framework/Versions/3.14/bin/python3.14",
+        "-I",
+        "-S",
+        "-B",
+        "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/docs/experiments/carry-paired-artifact-review-20261030/inventory/source_inventory.py",
+        "--preparation",
+        "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/docs/experiments/carry-maturity-acceptance-checks/extra-regressions/PREPARATION.json",
+        "--inventory",
+        "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/docs/experiments/carry-maturity-acceptance-checks/extra-regressions/ORIGINAL_ARTIFACT_INVENTORY.json",
+        "--source-root",
+        "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation"
+      ],
+      "exit_code": 0,
+      "expected_exit": 0,
+      "label": "inventory",
+      "seconds": 0.19942629199795192,
+      "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stdout_sha256": "6ccfd4c9a558a29a9e0631f0b156ceb580c09b0ce17829b43d769b5733a69c09"
+    },
+    {
+      "command": [
+        "/opt/homebrew/Cellar/python@3.14/3.14.7/Frameworks/Python.framework/Versions/3.14/bin/python3.14",
+        "-E",
+        "-B",
+        "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/docs/experiments/carry-paired-artifact-review-20261030/diagnostics/test_selected_artifact_controls.py"
+      ],
+      "exit_code": 0,
+      "expected_exit": 0,
+      "label": "diagnostic-controls",
+      "seconds": 0.15005108400146128,
+      "stderr_sha256": "37dbe8994efde40ff6600ff59a2a19f31359a8b9ef4d537b0b4a36aa1eac203f",
+      "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "command": [
+        "/opt/homebrew/Cellar/python@3.14/3.14.7/Frameworks/Python.framework/Versions/3.14/bin/python3.14",
+        "-E",
+        "-B",
+        "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/docs/experiments/carry-paired-artifact-review-20261030/diagnostics/selected_artifact_diagnostics.py",
+        "--manifest",
+        "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/docs/experiments/carry-paired-artifact-review-20261030/inputs/manifest.json",
+        "--manifest-sha256",
+        "4d575a4030b9c86111e3114c5c16fc6053ac3c096da5f7adbbdcb999752325ad",
+        "--output",
+        "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/docs/experiments/carry-paired-artifact-review-20261030/parent-relocated/selected-diagnostics.json"
+      ],
+      "exit_code": 2,
+      "expected_exit": 2,
+      "label": "diagnostic",
+      "seconds": 0.14551783299975796,
+      "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    }
+  ],
+  "control_count": {
+    "diagnostic": 26,
+    "inventory": 11
+  },
+  "diagnostic_byte_equal_to_parent_component": true,
+  "diagnostic_sha256": "94f73dcfed04aca962cfe8a573a3ecec668b6b0d5d1ff0fab6cee27ee979ec07",
+  "diagnostic_status": "INCONCLUSIVE",
+  "inventory_result_byte_equal_to_parent_component": true,
+  "inventory_status": "PASS",
+  "scope": "Parent replay after same-volume relocation into final review directory. No compiler/native/solver or archive job; diagnostic INCONCLUSIVE preserved."
+}

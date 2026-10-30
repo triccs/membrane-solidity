@@ -1,0 +1,647 @@
+{
+  "scope": "six pinned saved files only; pre-CBOR prefix may contain data; no executed-instruction, optimizer-cause, source-map region, metadata CID, compiler, source closure, installed-runtime or whole-project authenticity claim",
+  "manifest_sha256": "4d575a4030b9c86111e3114c5c16fc6053ac3c096da5f7adbbdcb999752325ad",
+  "expected_manifest_sha256": "4d575a4030b9c86111e3114c5c16fc6053ac3c096da5f7adbbdcb999752325ad",
+  "manifest_pin_verified_before_parsing": true,
+  "keccak_provider": {
+    "name": "existing PyCryptodome Crypto.Hash.keccak",
+    "version": "3.23.0",
+    "python_module": "/opt/homebrew/lib/python3.14/site-packages/Crypto/Hash/keccak.py",
+    "python_module_sha256": "f798f27e64aa5bd3ebd9dbea293cba4930de3c26d6579a0e805b8c2abac6a244",
+    "qualification": "Python wrapper hash only; native implementation/build not independently authenticated",
+    "known_vectors": [
+      "empty Keccak-256",
+      "transfer(address,uint256)=a9059cbb"
+    ]
+  },
+  "python_version": "3.14.7 (main, Aug  5 2026, 10:29:49) [Clang 16.0.0 (clang-1600.0.26.6)]",
+  "input_authentication_limit": "manifest and six file hashes checked locally; manifest provenance relies on parent selection receipt",
+  "script_sha256": "a5a01d490281a5db25f66b6eb719680284d84031daca583afc0193166e63e9ff",
+  "artifacts": {
+    "original": {
+      "ledger_artifact": {
+        "artifact_sha256": "b8c015b0cad74c1912403e83a3cdb966016d29ca2e86c6902924a6bf75b770aa",
+        "raw_metadata_sha256": "1bf64b06b8a10e9a6421c30672a7dbbe3c557ab7e0bf91d4df902f85c8702da7",
+        "coherence": {
+          "ordered_abi_list_equal": false,
+          "exact_full_entry_multiset_equal": true,
+          "artifact_abi_entry_count": 84,
+          "metadata_abi_entry_count": 84,
+          "artifact_only_full_entry_count": 0,
+          "metadata_only_full_entry_count": 0,
+          "qualification": "entry order ignored only; every full ABI entry field and duplicate multiplicity retained",
+          "derived_function_count": 50,
+          "derived_selectors_equal_method_identifiers": true,
+          "metadata_derived_selectors_equal_method_identifiers": true,
+          "missing_signatures": [],
+          "extra_signatures": [],
+          "wrong_selectors": []
+        },
+        "bytecode": {
+          "bytes": 16646,
+          "sha256": "1c5c38c25a27a7cda7e321212d855dde0f0e00a0cf53c9ac619179c390c620db"
+        },
+        "deployedBytecode": {
+          "bytes": 16600,
+          "sha256": "02ebad7e65330bbf40c06507364b047b954a4105d781f371a2d036501add3f13"
+        },
+        "own_ledger_source": {
+          "source_sha256": "fec1a31a6931c482f8c92aca32c366a65790624b949a8c1a4ce581c232b7cba8",
+          "source_bytes": 43145,
+          "observed_keccak256": "0x71575aef717d520193ecd8e304cd168db47049aed5ae285935f02ce571e90366",
+          "metadata_keccak256": "0x71575aef717d520193ecd8e304cd168db47049aed5ae285935f02ce571e90366",
+          "matches": true,
+          "qualification": "one source file bytes only; remaining metadata sources unauthenticated"
+        }
+      },
+      "facet_artifact": {
+        "artifact_sha256": "51812479ef1c1aafb1e23267b1a20ba6065e456b2a57657767d1ec87fb8f0bd8",
+        "raw_metadata_sha256": "cf05e748598c54457a4d7955cfcedd6552af6b455105fab4ade077e4750473b9",
+        "coherence": {
+          "ordered_abi_list_equal": false,
+          "exact_full_entry_multiset_equal": true,
+          "artifact_abi_entry_count": 69,
+          "metadata_abi_entry_count": 69,
+          "artifact_only_full_entry_count": 0,
+          "metadata_only_full_entry_count": 0,
+          "qualification": "entry order ignored only; every full ABI entry field and duplicate multiplicity retained",
+          "derived_function_count": 39,
+          "derived_selectors_equal_method_identifiers": true,
+          "metadata_derived_selectors_equal_method_identifiers": true,
+          "missing_signatures": [],
+          "extra_signatures": [],
+          "wrong_selectors": []
+        },
+        "bytecode": {
+          "bytes": 37976,
+          "sha256": "8ed7c09a8c1208dd9f3bf93ab62aaf54f4668f67451fb19fb5d23305c9b5be6f"
+        },
+        "deployedBytecode": {
+          "bytes": 19750,
+          "sha256": "0f53861d72174b63ba2a34fd114c4018ba833ad767283babc6f3c753db47bc72"
+        }
+      }
+    },
+    "candidate": {
+      "ledger_artifact": {
+        "artifact_sha256": "2f29bb283cd6428f606c5198c06907e8c17f58738711c6346b1961592dd60faf",
+        "raw_metadata_sha256": "2a842a614c97bfd157880b690186779baeb3a66d4d23660327340eb3e6373e88",
+        "coherence": {
+          "ordered_abi_list_equal": false,
+          "exact_full_entry_multiset_equal": true,
+          "artifact_abi_entry_count": 84,
+          "metadata_abi_entry_count": 84,
+          "artifact_only_full_entry_count": 0,
+          "metadata_only_full_entry_count": 0,
+          "qualification": "entry order ignored only; every full ABI entry field and duplicate multiplicity retained",
+          "derived_function_count": 50,
+          "derived_selectors_equal_method_identifiers": true,
+          "metadata_derived_selectors_equal_method_identifiers": true,
+          "missing_signatures": [],
+          "extra_signatures": [],
+          "wrong_selectors": []
+        },
+        "bytecode": {
+          "bytes": 16703,
+          "sha256": "848ca3c5dc475d3e34df4652e78197a1126db02c0462f996336e337e19139d7d"
+        },
+        "deployedBytecode": {
+          "bytes": 16657,
+          "sha256": "bf982534c239e76f812a17df8f232fee5abd8b8ecd1f45b3c26d452512b808cb"
+        },
+        "own_ledger_source": {
+          "source_sha256": "49d785b0ec4081db10e018ccf6824dd8907dc0881e2b65c9cc135adf57cc0c13",
+          "source_bytes": 43330,
+          "observed_keccak256": "0x8de7b3f95e8bb2dfdf85ef74780f66b20fdbf25d3837acf8d4f258717ad45f80",
+          "metadata_keccak256": "0x8de7b3f95e8bb2dfdf85ef74780f66b20fdbf25d3837acf8d4f258717ad45f80",
+          "matches": true,
+          "qualification": "one source file bytes only; remaining metadata sources unauthenticated"
+        }
+      },
+      "facet_artifact": {
+        "artifact_sha256": "997fcccbbc8b004231eee1c6a441cc5cf7292399bd01d6b915dc2b18989bbc64",
+        "raw_metadata_sha256": "cf05e748598c54457a4d7955cfcedd6552af6b455105fab4ade077e4750473b9",
+        "coherence": {
+          "ordered_abi_list_equal": false,
+          "exact_full_entry_multiset_equal": true,
+          "artifact_abi_entry_count": 69,
+          "metadata_abi_entry_count": 69,
+          "artifact_only_full_entry_count": 0,
+          "metadata_only_full_entry_count": 0,
+          "qualification": "entry order ignored only; every full ABI entry field and duplicate multiplicity retained",
+          "derived_function_count": 39,
+          "derived_selectors_equal_method_identifiers": true,
+          "metadata_derived_selectors_equal_method_identifiers": true,
+          "missing_signatures": [],
+          "extra_signatures": [],
+          "wrong_selectors": []
+        },
+        "bytecode": {
+          "bytes": 38574,
+          "sha256": "8d30fffe4e3aee3b014ab0a2f6d6ec4ff606caf124a7f9c5e31b8e964f810ef4"
+        },
+        "deployedBytecode": {
+          "bytes": 20348,
+          "sha256": "0873705e2795c8f2c9a447caabf0a7d364dc7fcff89553dec649a94f1395cbe0"
+        }
+      }
+    }
+  },
+  "facet_pair": {
+    "raw_metadata_byte_equal": true,
+    "runtime_cbor_trailer_byte_equal": true,
+    "runtime_delta_bytes": 598,
+    "auxiliary_trailer_delta_bytes": 0,
+    "pre_cbor_prefix_delta_bytes": 598,
+    "pre_cbor_prefix_byte_equal": false,
+    "original": {
+      "runtime_cbor": {
+        "start": 19697,
+        "payload_bytes": 51,
+        "trailer_bytes": 53,
+        "trailer_sha256": "b5068d507606f8a3b9741ffd51431dce35be5d97114976e20d51a63888f1c2cc",
+        "keys": [
+          "ipfs",
+          "solc"
+        ],
+        "values": {
+          "ipfs": "1220b45c3014a1ff7f23e8957b73bacd828e06a52ca6ff690c1e6f13fb34f29589ef",
+          "solc": "00081c"
+        },
+        "binding": "parsed auxiliary bytes only; no IPFS/Swarm metadata binding authenticated"
+      },
+      "pre_cbor_prefix_bytes": 19697,
+      "pre_cbor_prefix_sha256": "708b42e96416a67c8e09ee1f465ef908b8980e515166c2667be03bb8cf8d8a26",
+      "creation_runtime_embedding": {
+        "status": "PASS",
+        "runtime_offset": 197,
+        "prefix_bytes": 197,
+        "runtime_bytes": 19750,
+        "suffix_bytes": 18029,
+        "prefix_sha256": "0fd5d8e7b83e7b6feee8f9c56095cca426787df836547a0e74aaa265d161aec6",
+        "suffix_sha256": "7fb85c86baa5de45c213cc2e659763b834b19d948449e495f5aa9c33b2d2049f",
+        "qualification": "suffix is uninterpreted; child-template identities not authenticated by these six inputs"
+      },
+      "creation_references": [],
+      "runtime_references": [
+        {
+          "kind": "immutableReferences",
+          "identity": "46424",
+          "start": 524,
+          "length": 32
+        },
+        {
+          "kind": "immutableReferences",
+          "identity": "46427",
+          "start": 3584,
+          "length": 32
+        },
+        {
+          "kind": "immutableReferences",
+          "identity": "46421",
+          "start": 10564,
+          "length": 32
+        },
+        {
+          "kind": "immutableReferences",
+          "identity": "46424",
+          "start": 10638,
+          "length": 32
+        },
+        {
+          "kind": "immutableReferences",
+          "identity": "46427",
+          "start": 14658,
+          "length": 32
+        }
+      ]
+    },
+    "candidate": {
+      "runtime_cbor": {
+        "start": 20295,
+        "payload_bytes": 51,
+        "trailer_bytes": 53,
+        "trailer_sha256": "b5068d507606f8a3b9741ffd51431dce35be5d97114976e20d51a63888f1c2cc",
+        "keys": [
+          "ipfs",
+          "solc"
+        ],
+        "values": {
+          "ipfs": "1220b45c3014a1ff7f23e8957b73bacd828e06a52ca6ff690c1e6f13fb34f29589ef",
+          "solc": "00081c"
+        },
+        "binding": "parsed auxiliary bytes only; no IPFS/Swarm metadata binding authenticated"
+      },
+      "pre_cbor_prefix_bytes": 20295,
+      "pre_cbor_prefix_sha256": "653b0b805055decb291e3737ae4314e97db049d6a6444b30222e22772d9dc301",
+      "creation_runtime_embedding": {
+        "status": "PASS",
+        "runtime_offset": 197,
+        "prefix_bytes": 197,
+        "runtime_bytes": 20348,
+        "suffix_bytes": 18029,
+        "prefix_sha256": "5dffce6289ae9a3220272043aecb8cc2e61e19b9ce1999ee251addb59e69cca0",
+        "suffix_sha256": "7fb85c86baa5de45c213cc2e659763b834b19d948449e495f5aa9c33b2d2049f",
+        "qualification": "suffix is uninterpreted; child-template identities not authenticated by these six inputs"
+      },
+      "creation_references": [],
+      "runtime_references": [
+        {
+          "kind": "immutableReferences",
+          "identity": "46444",
+          "start": 1361,
+          "length": 32
+        },
+        {
+          "kind": "immutableReferences",
+          "identity": "46447",
+          "start": 4418,
+          "length": 32
+        },
+        {
+          "kind": "immutableReferences",
+          "identity": "46441",
+          "start": 12073,
+          "length": 32
+        },
+        {
+          "kind": "immutableReferences",
+          "identity": "46444",
+          "start": 12147,
+          "length": 32
+        },
+        {
+          "kind": "immutableReferences",
+          "identity": "46447",
+          "start": 15096,
+          "length": 32
+        }
+      ]
+    },
+    "instruction_comparison": {
+      "status": "INCONCLUSIVE",
+      "method": "linear-time common lexical instruction prefix/suffix and middle opcode histograms",
+      "original_complete_instruction_count": 11984,
+      "candidate_complete_instruction_count": 12578,
+      "common_prefix_instruction_count": 21,
+      "common_suffix_instruction_count": 1,
+      "original_middle_byte_range": [
+        31,
+        19672
+      ],
+      "candidate_middle_byte_range": [
+        31,
+        20270
+      ],
+      "original_middle_instruction_count": 11962,
+      "candidate_middle_instruction_count": 12556,
+      "middle_opcode_count_differences": [
+        {
+          "opcode_hex": "01",
+          "original": 297,
+          "candidate": 304,
+          "delta": 7
+        },
+        {
+          "opcode_hex": "03",
+          "original": 242,
+          "candidate": 245,
+          "delta": 3
+        },
+        {
+          "opcode_hex": "04",
+          "original": 16,
+          "candidate": 17,
+          "delta": 1
+        },
+        {
+          "opcode_hex": "10",
+          "original": 53,
+          "candidate": 58,
+          "delta": 5
+        },
+        {
+          "opcode_hex": "11",
+          "original": 72,
+          "candidate": 73,
+          "delta": 1
+        },
+        {
+          "opcode_hex": "14",
+          "original": 73,
+          "candidate": 76,
+          "delta": 3
+        },
+        {
+          "opcode_hex": "15",
+          "original": 212,
+          "candidate": 221,
+          "delta": 9
+        },
+        {
+          "opcode_hex": "16",
+          "original": 197,
+          "candidate": 204,
+          "delta": 7
+        },
+        {
+          "opcode_hex": "1b",
+          "original": 254,
+          "candidate": 259,
+          "delta": 5
+        },
+        {
+          "opcode_hex": "20",
+          "original": 16,
+          "candidate": 21,
+          "delta": 5
+        },
+        {
+          "opcode_hex": "30",
+          "original": 17,
+          "candidate": 18,
+          "delta": 1
+        },
+        {
+          "opcode_hex": "33",
+          "original": 8,
+          "candidate": 19,
+          "delta": 11
+        },
+        {
+          "opcode_hex": "39",
+          "original": 132,
+          "candidate": 157,
+          "delta": 25
+        },
+        {
+          "opcode_hex": "3b",
+          "original": 17,
+          "candidate": 18,
+          "delta": 1
+        },
+        {
+          "opcode_hex": "3d",
+          "original": 53,
+          "candidate": 55,
+          "delta": 2
+        },
+        {
+          "opcode_hex": "42",
+          "original": 13,
+          "candidate": 14,
+          "delta": 1
+        },
+        {
+          "opcode_hex": "50",
+          "original": 384,
+          "candidate": 389,
+          "delta": 5
+        },
+        {
+          "opcode_hex": "51",
+          "original": 386,
+          "candidate": 441,
+          "delta": 55
+        },
+        {
+          "opcode_hex": "52",
+          "original": 374,
+          "candidate": 417,
+          "delta": 43
+        },
+        {
+          "opcode_hex": "54",
+          "original": 157,
+          "candidate": 168,
+          "delta": 11
+        },
+        {
+          "opcode_hex": "55",
+          "original": 129,
+          "candidate": 135,
+          "delta": 6
+        },
+        {
+          "opcode_hex": "56",
+          "original": 519,
+          "candidate": 531,
+          "delta": 12
+        },
+        {
+          "opcode_hex": "57",
+          "original": 481,
+          "candidate": 496,
+          "delta": 15
+        },
+        {
+          "opcode_hex": "5a",
+          "original": 39,
+          "candidate": 41,
+          "delta": 2
+        },
+        {
+          "opcode_hex": "5b",
+          "original": 740,
+          "candidate": 761,
+          "delta": 21
+        },
+        {
+          "opcode_hex": "5f",
+          "original": 770,
+          "candidate": 886,
+          "delta": 116
+        },
+        {
+          "opcode_hex": "60",
+          "original": 1407,
+          "candidate": 1478,
+          "delta": 71
+        },
+        {
+          "opcode_hex": "61",
+          "original": 1358,
+          "candidate": 1420,
+          "delta": 62
+        },
+        {
+          "opcode_hex": "62",
+          "original": 10,
+          "candidate": 11,
+          "delta": 1
+        },
+        {
+          "opcode_hex": "63",
+          "original": 108,
+          "candidate": 110,
+          "delta": 2
+        },
+        {
+          "opcode_hex": "7d",
+          "original": 16,
+          "candidate": 21,
+          "delta": 5
+        },
+        {
+          "opcode_hex": "7f",
+          "original": 72,
+          "candidate": 61,
+          "delta": -11
+        },
+        {
+          "opcode_hex": "80",
+          "original": 299,
+          "candidate": 308,
+          "delta": 9
+        },
+        {
+          "opcode_hex": "81",
+          "original": 388,
+          "candidate": 400,
+          "delta": 12
+        },
+        {
+          "opcode_hex": "82",
+          "original": 259,
+          "candidate": 282,
+          "delta": 23
+        },
+        {
+          "opcode_hex": "83",
+          "original": 161,
+          "candidate": 164,
+          "delta": 3
+        },
+        {
+          "opcode_hex": "85",
+          "original": 61,
+          "candidate": 59,
+          "delta": -2
+        },
+        {
+          "opcode_hex": "87",
+          "original": 28,
+          "candidate": 25,
+          "delta": -3
+        },
+        {
+          "opcode_hex": "89",
+          "original": 8,
+          "candidate": 9,
+          "delta": 1
+        },
+        {
+          "opcode_hex": "90",
+          "original": 614,
+          "candidate": 657,
+          "delta": 43
+        },
+        {
+          "opcode_hex": "91",
+          "original": 316,
+          "candidate": 314,
+          "delta": -2
+        },
+        {
+          "opcode_hex": "92",
+          "original": 152,
+          "candidate": 160,
+          "delta": 8
+        },
+        {
+          "opcode_hex": "93",
+          "original": 108,
+          "candidate": 103,
+          "delta": -5
+        },
+        {
+          "opcode_hex": "94",
+          "original": 71,
+          "candidate": 67,
+          "delta": -4
+        },
+        {
+          "opcode_hex": "95",
+          "original": 38,
+          "candidate": 36,
+          "delta": -2
+        },
+        {
+          "opcode_hex": "96",
+          "original": 23,
+          "candidate": 22,
+          "delta": -1
+        },
+        {
+          "opcode_hex": "97",
+          "original": 15,
+          "candidate": 16,
+          "delta": 1
+        },
+        {
+          "opcode_hex": "98",
+          "original": 10,
+          "candidate": 11,
+          "delta": 1
+        },
+        {
+          "opcode_hex": "a3",
+          "original": 1,
+          "candidate": 2,
+          "delta": 1
+        },
+        {
+          "opcode_hex": "e3",
+          "original": 16,
+          "candidate": 21,
+          "delta": 5
+        },
+        {
+          "opcode_hex": "f1",
+          "original": 11,
+          "candidate": 12,
+          "delta": 1
+        },
+        {
+          "opcode_hex": "f3",
+          "original": 21,
+          "candidate": 22,
+          "delta": 1
+        },
+        {
+          "opcode_hex": "fa",
+          "original": 27,
+          "candidate": 28,
+          "delta": 1
+        }
+      ],
+      "original_tail": {
+        "status": "INCONCLUSIVE",
+        "offset": 19673,
+        "remaining_bytes": 24,
+        "requested_instruction_bytes": 31,
+        "remaining_sha256": "62408767308b66d59cdd6725298ba625c36f5332b351e4c3ab43c04e622543a1",
+        "reason": "linear scan ends in incomplete PUSH; prefix may contain embedded data"
+      },
+      "candidate_tail": {
+        "status": "INCONCLUSIVE",
+        "offset": 20271,
+        "remaining_bytes": 24,
+        "requested_instruction_bytes": 31,
+        "remaining_sha256": "3f51ed0a558004dce2bac01cdfb713fc7027bb49618c0eeec69115549f5e9c44",
+        "reason": "linear scan ends in incomplete PUSH; prefix may contain embedded data"
+      },
+      "qualification": "PUSH-aligned lexical comparison only; middle can contain equal interior sequences; embedded data may decode as opcodes; no CFG/source-map attribution"
+    },
+    "embedding_pair": {
+      "prefix_delta_bytes": 0,
+      "suffix_delta_bytes": 0,
+      "creation_delta_bytes": 598,
+      "prefix_byte_equal": false,
+      "suffix_byte_equal": true
+    }
+  },
+  "strict_ordered_abi_comparison_status": "FAIL",
+  "full_entry_multiset_selectors_and_ledger_source_status": "PASS",
+  "status": "INCONCLUSIVE"
+}

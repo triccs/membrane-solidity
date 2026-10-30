@@ -1,0 +1,5 @@
+{
+  "status": "INCONCLUSIVE",
+  "reason": "truncated PUSH instruction in executable prefix",
+  "scope": "diagnostic refusal; no authenticity or equality success inferred"
+}

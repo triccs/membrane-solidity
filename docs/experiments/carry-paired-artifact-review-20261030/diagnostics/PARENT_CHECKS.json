@@ -1,0 +1,44 @@
+{
+  "checks": [
+    {
+      "command": [
+        "/opt/homebrew/Cellar/python@3.14/3.14.7/Frameworks/Python.framework/Versions/3.14/bin/python3.14",
+        "-E",
+        "-B",
+        "/private/tmp/carry-selected-artifact-diagnostics-proposal-20261030/test_selected_artifact_controls.py"
+      ],
+      "exit_code": 0,
+      "expected_exit": 0,
+      "label": "controls-scriptpath",
+      "seconds": 0.2026681670031394
+    },
+    {
+      "command": [
+        "/opt/homebrew/Cellar/python@3.14/3.14.7/Frameworks/Python.framework/Versions/3.14/bin/python3.14",
+        "-E",
+        "-B",
+        "/private/tmp/carry-selected-artifact-diagnostics-proposal-20261030/selected_artifact_diagnostics.py",
+        "--manifest",
+        "/private/tmp/carry-paired-selected-20261030-71735e7156eb4caf8aa4862d7ba93472/manifest.json",
+        "--manifest-sha256",
+        "4d575a4030b9c86111e3114c5c16fc6053ac3c096da5f7adbbdcb999752325ad",
+        "--output",
+        "/private/tmp/carry-selected-artifact-diagnostics-proposal-20261030/PARENT_SELECTED_ARTIFACT_DIAGNOSTICS.json"
+      ],
+      "exit_code": 2,
+      "expected_exit": 2,
+      "label": "diagnostic-scriptpath",
+      "seconds": 0.14460270799827413
+    }
+  ],
+  "diagnostic_result_sha256": "94f73dcfed04aca962cfe8a573a3ecec668b6b0d5d1ff0fab6cee27ee979ec07",
+  "instruction_decoding": "INCONCLUSIVE",
+  "manifest_sha256": "4d575a4030b9c86111e3114c5c16fc6053ac3c096da5f7adbbdcb999752325ad",
+  "ordered_abi_status": "FAIL",
+  "overall_status": "INCONCLUSIVE",
+  "pre_cbor_delta_bytes": 598,
+  "prior_invocation": "Using -I removed script directory; controls stopped before tests with ModuleNotFoundError. PARENT_controls logs retained. Corrected -E -B keeps script-local import and ignores PYTHON environment variables. No code changed.",
+  "scope": "Parent reproduced26syntheticcontrols and selected saved-artifact diagnostic; bounded component observations accepted, overall INCONCLUSIVE preserved. No compiler/native/solver job.",
+  "script_sha256": "a5a01d490281a5db25f66b6eb719680284d84031daca583afc0193166e63e9ff",
+  "separate_multiset_selector_source_status": "PASS"
+}

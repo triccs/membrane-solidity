@@ -1,0 +1,4 @@
+Traceback (most recent call last):
+  File "/private/tmp/carry-selected-artifact-diagnostics-proposal-20261030/test_selected_artifact_controls.py", line 12, in <module>
+    import selected_artifact_diagnostics as d
+ModuleNotFoundError: No module named 'selected_artifact_diagnostics'

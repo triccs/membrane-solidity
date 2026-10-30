@@ -1,0 +1,55 @@
+{
+  "archive": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/docs/experiments/carry-maturity-acceptance-checks/extra-regressions/evidence.tar.gz",
+  "archive_sha256": "ad54a4dfe17cdd6096c8e1882ceef8f75906650dc6f74d2711134cea86cb29f1",
+  "disk_free_bytes": 3119943680,
+  "elapsed_seconds": 0.06927362499845913,
+  "header_count": 572,
+  "header_raw_bytes": 23073766,
+  "limits": {
+    "aggregate_disk_reserve_bytes": 2147483648,
+    "deadline_seconds": 60,
+    "per_member_bytes": 1048576,
+    "raw_header_bytes": 134217728,
+    "selected_total_bytes": 2097152
+  },
+  "manifest_sha256": "64685dd221598dad9b2eebd558026c18c52ad15a97b63089f23aa48b9cc2b808",
+  "scope": "Bounded selected payload inspection only. Six payload hashes and572 regular header sizes validated; other payload hashes NOT reverified. No compiler/native/solver run or path extraction.",
+  "selected": [
+    {
+      "archive_member": "runs/candidate-8b6baf12e1d14e20a3f58d3d16000334/project/contracts/vaults/CuratorCarryLedger.sol",
+      "bytes": 43330,
+      "local_path": "/private/tmp/carry-paired-selected-20261030-71735e7156eb4caf8aa4862d7ba93472/candidate/CuratorCarryLedger.sol",
+      "sha256": "49d785b0ec4081db10e018ccf6824dd8907dc0881e2b65c9cc135adf57cc0c13"
+    },
+    {
+      "archive_member": "runs/candidate-8b6baf12e1d14e20a3f58d3d16000334/project/out/CuratorCarryLedger.sol/CuratorCarryLedger.json",
+      "bytes": 222550,
+      "local_path": "/private/tmp/carry-paired-selected-20261030-71735e7156eb4caf8aa4862d7ba93472/candidate/CuratorCarryLedger.json",
+      "sha256": "2f29bb283cd6428f606c5198c06907e8c17f58738711c6346b1961592dd60faf"
+    },
+    {
+      "archive_member": "runs/candidate-8b6baf12e1d14e20a3f58d3d16000334/project/out/CuratorIncentiveFacet.sol/CuratorIncentiveFacet.json",
+      "bytes": 245336,
+      "local_path": "/private/tmp/carry-paired-selected-20261030-71735e7156eb4caf8aa4862d7ba93472/candidate/CuratorIncentiveFacet.json",
+      "sha256": "997fcccbbc8b004231eee1c6a441cc5cf7292399bd01d6b915dc2b18989bbc64"
+    },
+    {
+      "archive_member": "runs/original-69a6943fd93c4f459647f10eab9227b8/project/contracts/vaults/CuratorCarryLedger.sol",
+      "bytes": 43145,
+      "local_path": "/private/tmp/carry-paired-selected-20261030-71735e7156eb4caf8aa4862d7ba93472/original/CuratorCarryLedger.sol",
+      "sha256": "fec1a31a6931c482f8c92aca32c366a65790624b949a8c1a4ce581c232b7cba8"
+    },
+    {
+      "archive_member": "runs/original-69a6943fd93c4f459647f10eab9227b8/project/out/CuratorCarryLedger.sol/CuratorCarryLedger.json",
+      "bytes": 221926,
+      "local_path": "/private/tmp/carry-paired-selected-20261030-71735e7156eb4caf8aa4862d7ba93472/original/CuratorCarryLedger.json",
+      "sha256": "b8c015b0cad74c1912403e83a3cdb966016d29ca2e86c6902924a6bf75b770aa"
+    },
+    {
+      "archive_member": "runs/original-69a6943fd93c4f459647f10eab9227b8/project/out/CuratorIncentiveFacet.sol/CuratorIncentiveFacet.json",
+      "bytes": 240812,
+      "local_path": "/private/tmp/carry-paired-selected-20261030-71735e7156eb4caf8aa4862d7ba93472/original/CuratorIncentiveFacet.json",
+      "sha256": "51812479ef1c1aafb1e23267b1a20ba6065e456b2a57657767d1ec87fb8f0bd8"
+    }
+  ]
+}

@@ -11,6 +11,16 @@ original: 197prefix +19750runtime +8704Redemption +9325Supply =37976creation
 candidate:197prefix +20348runtime +8704Redemption +9325Supply =38574creation
 ```
 
-Facet runtime begins at creation offset197 in both. Child creation offsets move19947→20545 and28651→29249. Thus the observed creation delta is wholly accounted for by the runtime-length delta; this arithmetic does not explain the compiler's differing runtime output. No optimizer mechanism is asserted. Neither selected facet artifact contains IR/optimized IR/assembly/legacyAssembly/opcode-string fields, including nested fields; no further compiler output was generated. The next evidence would require a separately approved compiler diagnostic experiment.
+Facet runtime begins at creation offset197 in both. Child creation offsets move19947→20545 and28651→29249. Thus the observed creation delta is wholly accounted for by the runtime-length delta; this arithmetic does not explain the compiler's differing runtime output. No optimizer mechanism is asserted. Neither selected facet artifact contains IR/optimized IR/assembly/legacyAssembly/opcode-string fields, including nested fields; no further compiler output was generated. This historical diagnosis did not perform the later retained-byte checks described below. Establishing compiler causality still requires further evidence; retained-byte comparisons can add observations without a new compiler invocation.
 
 Saved Ledger templates16657runtime/16703creation and facet20348runtime/38574creation remain below24576runtime/49152initcode bounds. Constructor arguments are excluded and installed runtime equality is not authenticated. Observed inventory includes CuratorRegistry24522runtime (54bytesheadroom),48283creation; Transmuter57752runtime/59904creation exceeds both template bounds. Cdp/LtvDisco are absent from this142-target inventory. These are scoped observations, not a completed size gate or deployment acceptance.
+
+## Later retained-byte review — 2026-10-30
+
+The [separate review packet](../../carry-paired-artifact-review-20261030/README.md) preserves this historical diagnosis and its JSON receipt. It examines six selected, parent-hash-verified historical payloads without compilation or EVM execution. This is selected-payload verification, not fresh authentication of all 572 historical archive members.
+
+Across all four selected artifacts, each artifact ABI differs in ordering from its own raw-metadata ABI, while complete-entry multisets match exactly. Function selectors are coherent for 50 Ledger and 39 facet functions per variant. Both selected Ledger sources match their respective metadata Keccak values. These are bounded consistency checks, not independent AST/ABI/source/compiler/runtime authentication.
+
+The facet pair has equal raw metadata and valid equal 53-byte final CBOR trailers. The +598-byte runtime-template delta occurs before the final trailer. Each runtime has one exact creation-template embedding at offset 197. The 197-byte creation prefixes differ, while the 18,029-byte suffixes match. This refines the retained-byte observations without explaining the delta's cause.
+
+Full lexical opcode decoding is INCONCLUSIVE because retained pre-CBOR bytes end in incomplete PUSH30 operands. Pre-CBOR bytes can contain data. No executable-instruction-growth, optimizer mechanism, source-region attribution or metadata-CID binding is established. The candidate remains UNADOPTED, six gas targets remain RED, Stage 6 remains inactive, and full formal and acceptance gates remain open.

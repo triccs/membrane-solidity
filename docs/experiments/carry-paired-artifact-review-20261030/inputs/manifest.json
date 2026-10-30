@@ -1,0 +1,30 @@
+{
+  "candidate": {
+    "facet_artifact": {
+      "path": "candidate/CuratorIncentiveFacet.json",
+      "sha256": "997fcccbbc8b004231eee1c6a441cc5cf7292399bd01d6b915dc2b18989bbc64"
+    },
+    "ledger_artifact": {
+      "path": "candidate/CuratorCarryLedger.json",
+      "sha256": "2f29bb283cd6428f606c5198c06907e8c17f58738711c6346b1961592dd60faf"
+    },
+    "ledger_source": {
+      "path": "candidate/CuratorCarryLedger.sol",
+      "sha256": "49d785b0ec4081db10e018ccf6824dd8907dc0881e2b65c9cc135adf57cc0c13"
+    }
+  },
+  "original": {
+    "facet_artifact": {
+      "path": "original/CuratorIncentiveFacet.json",
+      "sha256": "51812479ef1c1aafb1e23267b1a20ba6065e456b2a57657767d1ec87fb8f0bd8"
+    },
+    "ledger_artifact": {
+      "path": "original/CuratorCarryLedger.json",
+      "sha256": "b8c015b0cad74c1912403e83a3cdb966016d29ca2e86c6902924a6bf75b770aa"
+    },
+    "ledger_source": {
+      "path": "original/CuratorCarryLedger.sol",
+      "sha256": "fec1a31a6931c482f8c92aca32c366a65790624b949a8c1a4ce581c232b7cba8"
+    }
+  }
+}
