@@ -1,0 +1,42 @@
+{
+  "checks": [
+    {
+      "command": [
+        "/opt/homebrew/Cellar/python@3.14/3.14.7/Frameworks/Python.framework/Versions/3.14/bin/python3.14",
+        "-E",
+        "-B",
+        "/private/tmp/carry-metadata-binding-proposal-20261030/test_metadata_source_binding.py",
+        "--source-root",
+        "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation"
+      ],
+      "exit_code": 0,
+      "label": "controls",
+      "seconds": 0.14061579100234667
+    },
+    {
+      "command": [
+        "/opt/homebrew/Cellar/python@3.14/3.14.7/Frameworks/Python.framework/Versions/3.14/bin/python3.14",
+        "-E",
+        "-B",
+        "/private/tmp/carry-metadata-binding-proposal-20261030/metadata_source_binding.py",
+        "--source-root",
+        "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation"
+      ],
+      "exit_code": 0,
+      "label": "bindings",
+      "seconds": 0.15009145899966825
+    }
+  ],
+  "declared_closure_count": 126,
+  "entries": 100,
+  "per_artifact_counts": [
+    8,
+    42,
+    8,
+    42
+  ],
+  "result_sha256": "d31bd942ad2673c01c68dd8e01b548d6dab9d5fc2cb6c32c7ba66deb12c67165",
+  "scope": "Parent reran26controls and all100 selected metadata-source bindings. Source-byte/metadata digest consistency only; no compiler/bytecode/runtime authentication.",
+  "script_sha256": "ba1dc97b052888a7950ee908115c7a48950f40f2e8759cc316fe7d4ec129f190",
+  "unique_paths": 43
+}

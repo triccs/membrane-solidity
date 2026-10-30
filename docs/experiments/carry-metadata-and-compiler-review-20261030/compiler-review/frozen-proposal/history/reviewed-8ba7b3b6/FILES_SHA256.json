@@ -1,0 +1,12 @@
+{
+  "PLAN.json": "8ba7b3b651f3dba3825b25888d2b2f4bfd924abd10b45079a15f8280a27f23b1",
+  "HANDOFF.json": "ae75fcd46984bc56e66d29b24303d988d492aadf72c198ea7b51180955b654ac",
+  "run_pair.py": "9a2ae58ed79ebfff75f87d8a694eed2e1a221abbd5c7a81190b349c439b9e31b",
+  "build_inputs.py": "b0db83e7f47f945874dd6013a009eebf503cfe72f89c4cabdccc15980e0a49f2",
+  "test_controls.py": "7eb0c6d2a270aaab634eed58ea145ffc4b942ec2505788bce52b41a52d2e7ba7",
+  "README.md": "5113defd4685e31b97f8e64d08a9df8bbee7d1ca16b2c6ad32ee514ec8434be0",
+  "controls/review-fix-final42-synthetic.json": "a87655fc3f576da329a03779eee779bac47d92296391741e016fa19fa89c2184",
+  "controls/review-fix-final42-synthetic.log": "08b71dab18c40efd1efe3480bf36e918feab53f0218400e11a456766c16b5f51",
+  "controls/review-fix-final42-real-group-liveness-sandbox.json": "be860544f6e6d1167ba7491fc613c3ac979f48f958cb5726aac97d354098c355",
+  "controls/review-fix-final42-real-group-liveness-sandbox.log": "6abef9cc432a8a001781beeb0f36c7833b80f9859054e2378c544b81ed4d65ed"
+}

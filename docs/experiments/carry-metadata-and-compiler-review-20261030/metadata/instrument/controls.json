@@ -1,0 +1,138 @@
+{
+  "control_count": 26,
+  "controls": [
+    {
+      "control": "positive_source_binding",
+      "status": "PASS"
+    },
+    {
+      "control": "source_byte_length_mismatch",
+      "observed": "frozen source byte mismatch: contracts/DetectorControl.sol",
+      "status": "PASS"
+    },
+    {
+      "control": "same_length_source_sha_mismatch",
+      "observed": "frozen source SHA256 mismatch: contracts/DetectorControl.sol",
+      "status": "PASS"
+    },
+    {
+      "control": "wrong_metadata_digest",
+      "observed": "metadata Keccak mismatch: contracts/DetectorControl.sol",
+      "status": "PASS"
+    },
+    {
+      "control": "missing_closure_member",
+      "observed": "source missing from declared closure: contracts/DetectorControl.sol",
+      "status": "PASS"
+    },
+    {
+      "control": "missing_frozen_pin",
+      "observed": "missing frozen source pin: contracts/DetectorControl.sol",
+      "status": "PASS"
+    },
+    {
+      "control": "duplicate_json_key",
+      "observed": "duplicate JSON object key: a",
+      "status": "PASS"
+    },
+    {
+      "control": "nested_duplicate_json_path",
+      "observed": "duplicate JSON object key: a",
+      "status": "PASS"
+    },
+    {
+      "control": "nonfinite_NaN",
+      "observed": "nonfinite JSON",
+      "status": "PASS"
+    },
+    {
+      "control": "nonfinite_Infinity",
+      "observed": "nonfinite JSON",
+      "status": "PASS"
+    },
+    {
+      "control": "nonfinite_-Infinity",
+      "observed": "nonfinite JSON",
+      "status": "PASS"
+    },
+    {
+      "control": "nonfinite_1e999",
+      "observed": "nonfinite JSON float",
+      "status": "PASS"
+    },
+    {
+      "control": "invalid_path_../escape.sol",
+      "observed": "noncanonical/escaping path",
+      "status": "PASS"
+    },
+    {
+      "control": "invalid_path_/absolute.sol",
+      "observed": "noncanonical/escaping path",
+      "status": "PASS"
+    },
+    {
+      "control": "invalid_path_x/../../escape.sol",
+      "observed": "noncanonical/escaping path",
+      "status": "PASS"
+    },
+    {
+      "control": "invalid_path_x//file.sol",
+      "observed": "noncanonical/escaping path",
+      "status": "PASS"
+    },
+    {
+      "control": "invalid_path_x/./file.sol",
+      "observed": "noncanonical/escaping path",
+      "status": "PASS"
+    },
+    {
+      "control": "invalid_path_x\\file.sol",
+      "observed": "invalid path character",
+      "status": "PASS"
+    },
+    {
+      "control": "wrong_authentication_pin",
+      "observed": "SHA256 mismatch: source.sol",
+      "status": "PASS"
+    },
+    {
+      "control": "manifest_digest_before_parse",
+      "observed": "SHA256 mismatch: bad.json",
+      "status": "PASS"
+    },
+    {
+      "control": "missing_file",
+      "observed": "missing/unreadable source: /var/folders/32/md44c6mj4ml8px5chh1k_41h0000gn/T/binding-controls-77a6vgwf/absent.sol",
+      "status": "PASS"
+    },
+    {
+      "control": "symlink_file",
+      "observed": "symlink component: linked.sol",
+      "status": "PASS"
+    },
+    {
+      "control": "symlink_parent",
+      "observed": "symlink component: linked-dir/source.sol",
+      "status": "PASS"
+    },
+    {
+      "control": "stat_before_read_bound",
+      "observed": "stat byte bound exceeded",
+      "status": "PASS"
+    },
+    {
+      "control": "candidate_original_packet_selection",
+      "status": "PASS"
+    },
+    {
+      "control": "candidate_replaced_by_original",
+      "observed": "frozen source byte mismatch: contracts/vaults/CuratorCarryLedger.sol",
+      "status": "PASS"
+    }
+  ],
+  "limits": [
+    "Synthetic controls qualify detector only.",
+    "Variant selection control reads both authenticated real packet Ledger blobs."
+  ],
+  "status": "PASS"
+}

@@ -1,0 +1,72 @@
+test_aggregate_cap_stops_and_cleans (__main__.Controls.test_aggregate_cap_stops_and_cleans) ... ok
+test_atomic_rename_failure_invalidates_pending_pass (__main__.Controls.test_atomic_rename_failure_invalidates_pending_pass) ... /opt/homebrew/Cellar/python@3.14/3.14.7/Frameworks/Python.framework/Versions/3.14/lib/python3.14/unittest/mock.py:2259: ResourceWarning: unclosed file <_io.FileIO name=7 mode='rb' closefd=True>
+  def __init__(self, name, parent):
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/opt/homebrew/Cellar/python@3.14/3.14.7/Frameworks/Python.framework/Versions/3.14/lib/python3.14/unittest/mock.py:2259: ResourceWarning: unclosed file <_io.FileIO name=9 mode='rb' closefd=True>
+  def __init__(self, name, parent):
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+ok
+test_authenticated_import_refuses_tamper (__main__.Controls.test_authenticated_import_refuses_tamper) ... ok
+test_both_pipes_above_os_buffer_drained (__main__.Controls.test_both_pipes_above_os_buffer_drained) ... ok
+test_bounded_success_stdin_and_sanitized_environment (__main__.Controls.test_bounded_success_stdin_and_sanitized_environment) ... ok
+test_cancellation_during_serialization_cannot_publish_pass (__main__.Controls.test_cancellation_during_serialization_cannot_publish_pass) ... ok
+test_comparison_crossing_deadline_keeps_only_raw_observations (__main__.Controls.test_comparison_crossing_deadline_keeps_only_raw_observations) ... ok
+test_complete_fake_output_parser_positive (__main__.Controls.test_complete_fake_output_parser_positive) ... ok
+test_dead_leader_descendant_visible_to_real_group_inventory (__main__.Controls.test_dead_leader_descendant_visible_to_real_group_inventory) ... skipped 'real-ps descendant visibility is parent-only actual-OS control'
+test_delayed_pending_write_cannot_publish_pass (__main__.Controls.test_delayed_pending_write_cannot_publish_pass) ... ok
+test_delayed_receipt_serialization_cannot_publish_pass (__main__.Controls.test_delayed_receipt_serialization_cannot_publish_pass) ... ok
+test_disk_two_gib_floor_is_stronger_than_monitor (__main__.Controls.test_disk_two_gib_floor_is_stronger_than_monitor) ... ok
+test_duplicate_json_refused (__main__.Controls.test_duplicate_json_refused) ... ok
+test_foreign_compiler_refuses_before_launch (__main__.Controls.test_foreign_compiler_refuses_before_launch) ... ok
+test_global_lock_contention (__main__.Controls.test_global_lock_contention) ... ok
+test_group_rss_floor_cleans (__main__.Controls.test_group_rss_floor_cleans) ... ok
+test_incomplete_original_never_launches_candidate (__main__.Controls.test_incomplete_original_never_launches_candidate) ... ok
+test_incomplete_original_refuses (__main__.Controls.test_incomplete_original_refuses) ... ok
+test_incomplete_source_map_refused (__main__.Controls.test_incomplete_source_map_refused) ... ok
+test_json_error_prague_refused (__main__.Controls.test_json_error_prague_refused) ... ok
+test_keccak_known_answers_and_rate_boundary (__main__.Controls.test_keccak_known_answers_and_rate_boundary) ... ok
+test_live_memory_floor_cleans (__main__.Controls.test_live_memory_floor_cleans) ... ok
+test_metadata_source_tamper_refused (__main__.Controls.test_metadata_source_tamper_refused) ... ok
+test_missing_ir_field_refused (__main__.Controls.test_missing_ir_field_refused) ... ok
+test_no_fallible_checks_after_atomic_acceptance (__main__.Controls.test_no_fallible_checks_after_atomic_acceptance) ... ok
+test_non_json_numeric_constants_rejected (__main__.Controls.test_non_json_numeric_constants_rejected) ... /opt/homebrew/Cellar/python@3.14/3.14.7/Frameworks/Python.framework/Versions/3.14/lib/python3.14/unittest/mock.py:460: ResourceWarning: unclosed file <_io.BufferedReader name=7>
+  new = type(cls.__name__, bases, {'__doc__': cls.__doc__})
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/opt/homebrew/Cellar/python@3.14/3.14.7/Frameworks/Python.framework/Versions/3.14/lib/python3.14/unittest/mock.py:460: ResourceWarning: unclosed file <_io.BufferedReader name=9>
+  new = type(cls.__name__, bases, {'__doc__': cls.__doc__})
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/opt/homebrew/Cellar/python@3.14/3.14.7/Frameworks/Python.framework/Versions/3.14/lib/python3.14/unittest/mock.py:460: ResourceWarning: unclosed file <_io.BufferedReader name=8>
+  new = type(cls.__name__, bases, {'__doc__': cls.__doc__})
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/opt/homebrew/Cellar/python@3.14/3.14.7/Frameworks/Python.framework/Versions/3.14/lib/python3.14/unittest/mock.py:460: ResourceWarning: unclosed file <_io.BufferedReader name=11>
+  new = type(cls.__name__, bases, {'__doc__': cls.__doc__})
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+ok
+test_nonzero_exit_recorded (__main__.Controls.test_nonzero_exit_recorded) ... ok
+test_numeric_value_error_controlled (__main__.Controls.test_numeric_value_error_controlled) ... ok
+test_overflow_float_rejected (__main__.Controls.test_overflow_float_rejected) ... ok
+test_post_comparison_pin_drift_invalidates_pass (__main__.Controls.test_post_comparison_pin_drift_invalidates_pass) ... ok
+test_post_pin_validation_crossing_deadline_cannot_complete (__main__.Controls.test_post_pin_validation_crossing_deadline_cannot_complete) ... ok
+test_postwrite_disk_failure_cannot_leave_accepted_pass (__main__.Controls.test_postwrite_disk_failure_cannot_leave_accepted_pass) ... ok
+test_preexisting_cancellation_cannot_become_complete (__main__.Controls.test_preexisting_cancellation_cannot_become_complete) ... ok
+test_prelaunch_memory_floor_no_launch (__main__.Controls.test_prelaunch_memory_floor_no_launch) ... ok
+test_quiet_tmpdir_growth_sampled_and_cleans (__main__.Controls.test_quiet_tmpdir_growth_sampled_and_cleans) ... ok
+test_reference_bounds_refused (__main__.Controls.test_reference_bounds_refused) ... ok
+test_saved_mismatch_refutes_hypotheses (__main__.Controls.test_saved_mismatch_refutes_hypotheses) ... ok
+test_seal_crossing_deadline_cannot_complete (__main__.Controls.test_seal_crossing_deadline_cannot_complete) ... ok
+test_sigint_cleans (__main__.Controls.test_sigint_cleans) ... ok
+test_signal_cancellation_cleans (__main__.Controls.test_signal_cancellation_cleans) ... ok
+test_stderr_cap_stops_and_cleans (__main__.Controls.test_stderr_cap_stops_and_cleans) ... ok
+test_stdout_cap_stops_and_cleans (__main__.Controls.test_stdout_cap_stops_and_cleans) ... ok
+test_terminal_cancellation_invalidates_pass (__main__.Controls.test_terminal_cancellation_invalidates_pass) ... ok
+test_terminal_group_failure_invalidates_pass (__main__.Controls.test_terminal_group_failure_invalidates_pass) ... ok
+test_terminal_refuted_hypothesis_remains_valid_complete_evidence (__main__.Controls.test_terminal_refuted_hypothesis_remains_valid_complete_evidence) ... ok
+test_terminal_seal_failure_invalidates_pass (__main__.Controls.test_terminal_seal_failure_invalidates_pass) ... ok
+test_terminal_success_authenticates_hypotheses (__main__.Controls.test_terminal_success_authenticates_hypotheses) ... ok
+test_total_deadline_stops_and_cleans (__main__.Controls.test_total_deadline_stops_and_cleans) ... ok
+test_unparseable_monitor_refuses (__main__.Controls.test_unparseable_monitor_refuses) ... ok
+
+----------------------------------------------------------------------
+Ran 49 tests in 2.100s
+
+OK (skipped=1)

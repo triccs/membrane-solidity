@@ -1,0 +1,1113 @@
+{
+  "artifacts": [
+    {
+      "artifact": "CuratorCarryLedger",
+      "compilation_target": {
+        "contracts/vaults/CuratorCarryLedger.sol": "CuratorCarryLedger"
+      },
+      "entries": [
+        {
+          "bytes": 6527,
+          "declared_closure_member": true,
+          "frozen_bytes_sha256_match": true,
+          "metadata_keccak256": "0xaa76a230d9de61817c9cab68371a1f7955491f216e3d34f94adcb292707c14a0",
+          "metadata_keccak_match": true,
+          "sha256": "7614f6078eae0d35dfb89eb1de5f87402bafb2c1845291629ba49fe042e7dc23",
+          "source_path": "contracts/interfaces/ICuratorCarryLedger.sol",
+          "source_selection": "explicit_worktree:contracts/interfaces/ICuratorCarryLedger.sol"
+        },
+        {
+          "bytes": 4441,
+          "declared_closure_member": true,
+          "frozen_bytes_sha256_match": true,
+          "metadata_keccak256": "0x96ec08e3a3f817dd92b4aa7e6fcd8b50b560c2542298f5e7e827b74038081351",
+          "metadata_keccak_match": true,
+          "sha256": "c6b42246e77ada3a9d89a8c40a83a0f23868e707a0b8e063b03c43afdd9a051d",
+          "source_path": "contracts/lib/DecimalNormalizer.sol",
+          "source_selection": "explicit_worktree:contracts/lib/DecimalNormalizer.sol"
+        },
+        {
+          "bytes": 43145,
+          "declared_closure_member": true,
+          "frozen_bytes_sha256_match": true,
+          "metadata_keccak256": "0x71575aef717d520193ecd8e304cd168db47049aed5ae285935f02ce571e90366",
+          "metadata_keccak_match": true,
+          "sha256": "fec1a31a6931c482f8c92aca32c366a65790624b949a8c1a4ce581c232b7cba8",
+          "source_path": "contracts/vaults/CuratorCarryLedger.sol",
+          "source_selection": "selected_packet:original/CuratorCarryLedger.sol"
+        },
+        {
+          "bytes": 2781,
+          "declared_closure_member": true,
+          "frozen_bytes_sha256_match": true,
+          "metadata_keccak256": "0x74ed01eb66b923d0d0cfe3be84604ac04b76482a55f9dd655e1ef4d367f95bc2",
+          "metadata_keccak_match": true,
+          "sha256": "01b6f5c4fa45fd38822b286ecef6daf983d27306dd6362496fa71b3e4600b72c",
+          "source_path": "lib/openzeppelin-contracts/contracts/token/ERC20/IERC20.sol",
+          "source_selection": "explicit_worktree:lib/openzeppelin-contracts/contracts/token/ERC20/IERC20.sol"
+        },
+        {
+          "bytes": 684,
+          "declared_closure_member": true,
+          "frozen_bytes_sha256_match": true,
+          "metadata_keccak256": "0xd6fa4088198f04eef10c5bce8a2f4d60554b7ec4b987f684393c01bf79b94d9f",
+          "metadata_keccak_match": true,
+          "sha256": "0b7132f17d14d1d84b41b0bb429be62dafdff00fd3470f68724d8018eb07f57a",
+          "source_path": "lib/openzeppelin-contracts/contracts/token/ERC20/extensions/IERC20Metadata.sol",
+          "source_selection": "explicit_worktree:lib/openzeppelin-contracts/contracts/token/ERC20/extensions/IERC20Metadata.sol"
+        },
+        {
+          "bytes": 1973,
+          "declared_closure_member": true,
+          "frozen_bytes_sha256_match": true,
+          "metadata_keccak256": "0xf7fe324703a64fc51702311dc51562d5cb1497734f074e4f483bfb6717572d7a",
+          "metadata_keccak_match": true,
+          "sha256": "270fc8401c1a13fae6a7a4a2dd6e381b95d658896701e51f0d3e2688acab3dec",
+          "source_path": "lib/openzeppelin-contracts/contracts/utils/Panic.sol",
+          "source_selection": "explicit_worktree:lib/openzeppelin-contracts/contracts/utils/Panic.sol"
+        },
+        {
+          "bytes": 32664,
+          "declared_closure_member": true,
+          "frozen_bytes_sha256_match": true,
+          "metadata_keccak256": "0x59973a93b1f983f94e10529f46ca46544a9fec2b5f56fb1390bbe9e0dc79f857",
+          "metadata_keccak_match": true,
+          "sha256": "bdfdbe133991c0c78042957ff5cd97167926fcaf6d15664f3835a076cb066457",
+          "source_path": "lib/openzeppelin-contracts/contracts/utils/math/Math.sol",
+          "source_selection": "explicit_worktree:lib/openzeppelin-contracts/contracts/utils/math/Math.sol"
+        },
+        {
+          "bytes": 34940,
+          "declared_closure_member": true,
+          "frozen_bytes_sha256_match": true,
+          "metadata_keccak256": "0xc8cae21c9ae4a46e5162ff9bf5b351d6fa6a6eba72d515f3bc1bdfeda7fdf083",
+          "metadata_keccak_match": true,
+          "sha256": "5779bc848bde39f1ad7bc02b4f708a0040888e0083b1a33f119cd94639350134",
+          "source_path": "lib/openzeppelin-contracts/contracts/utils/math/SafeCast.sol",
+          "source_selection": "explicit_worktree:lib/openzeppelin-contracts/contracts/utils/math/SafeCast.sol"
+        }
+      ],
+      "variant": "original"
+    },
+    {
+      "artifact": "CuratorIncentiveFacet",
+      "compilation_target": {
+        "contracts/vaults/CuratorIncentiveFacet.sol": "CuratorIncentiveFacet"
+      },
+      "entries": [
+        {
+          "bytes": 49217,
+          "declared_closure_member": true,
+          "frozen_bytes_sha256_match": true,
+          "metadata_keccak256": "0x3d333fa9e8e3ede983213c8147e175353abfb16a569b78072ae796f61777809c",
+          "metadata_keccak_match": true,
+          "sha256": "4419ef69c4ad190c801845f94973bfd53ccf6fee9aa5e119187bbdd4f6792b93",
+          "source_path": "contracts/PointsSystem.sol",
+          "source_selection": "explicit_worktree:contracts/PointsSystem.sol"
+        },
+        {
+          "bytes": 6527,
+          "declared_closure_member": true,
+          "frozen_bytes_sha256_match": true,
+          "metadata_keccak256": "0xaa76a230d9de61817c9cab68371a1f7955491f216e3d34f94adcb292707c14a0",
+          "metadata_keccak_match": true,
+          "sha256": "7614f6078eae0d35dfb89eb1de5f87402bafb2c1845291629ba49fe042e7dc23",
+          "source_path": "contracts/interfaces/ICuratorCarryLedger.sol",
+          "source_selection": "explicit_worktree:contracts/interfaces/ICuratorCarryLedger.sol"
+        },
+        {
+          "bytes": 12476,
+          "declared_closure_member": true,
+          "frozen_bytes_sha256_match": true,
+          "metadata_keccak256": "0x52a75a0df58f1371d7dd4ac6fa774131ce658430e55e4819653c96e8576fa8aa",
+          "metadata_keccak_match": true,
+          "sha256": "48f483725ec372fb9a1191370095c049c92edc48160fa73b0264f08362faadf8",
+          "source_path": "contracts/interfaces/ICuratorRegistry.sol",
+          "source_selection": "explicit_worktree:contracts/interfaces/ICuratorRegistry.sol"
+        },
+        {
+          "bytes": 13029,
+          "declared_closure_member": true,
+          "frozen_bytes_sha256_match": true,
+          "metadata_keccak256": "0x3400d6d884549df3d377ea6c98a3c662567a4be0a833a70316416102e8e0beab",
+          "metadata_keccak_match": true,
+          "sha256": "633790f0dbe8c75a192d222e0cf28449e0c0f08caf2633dc7805737dc88472fd",
+          "source_path": "contracts/lib/Constants.sol",
+          "source_selection": "explicit_worktree:contracts/lib/Constants.sol"
+        },
+        {
+          "bytes": 4441,
+          "declared_closure_member": true,
+          "frozen_bytes_sha256_match": true,
+          "metadata_keccak256": "0x96ec08e3a3f817dd92b4aa7e6fcd8b50b560c2542298f5e7e827b74038081351",
+          "metadata_keccak_match": true,
+          "sha256": "c6b42246e77ada3a9d89a8c40a83a0f23868e707a0b8e063b03c43afdd9a051d",
+          "source_path": "contracts/lib/DecimalNormalizer.sol",
+          "source_selection": "explicit_worktree:contracts/lib/DecimalNormalizer.sol"
+        },
+        {
+          "bytes": 10912,
+          "declared_closure_member": true,
+          "frozen_bytes_sha256_match": true,
+          "metadata_keccak256": "0x62da39471c8283f4691993390e275b945f38c4353c054bf86543198c8a30f311",
+          "metadata_keccak_match": true,
+          "sha256": "ae0679a28c64239c6f3df95af241e211917aa9f66476f19d4af071fcfcc09f81",
+          "source_path": "contracts/lib/Math.sol",
+          "source_selection": "explicit_worktree:contracts/lib/Math.sol"
+        },
+        {
+          "bytes": 4456,
+          "declared_closure_member": true,
+          "frozen_bytes_sha256_match": true,
+          "metadata_keccak256": "0x83cc468233054bcea8ea3206294ff1202738f465393bb7af9006de3b859f4a54",
+          "metadata_keccak_match": true,
+          "sha256": "262849567071d093730af0c57175d7191bbdab70ee5685dc27a7d1f00093e1d6",
+          "source_path": "contracts/lib/Tokenfactory.sol",
+          "source_selection": "explicit_worktree:contracts/lib/Tokenfactory.sol"
+        },
+        {
+          "bytes": 37973,
+          "declared_closure_member": true,
+          "frozen_bytes_sha256_match": true,
+          "metadata_keccak256": "0x363034b2a02c720151d54b31dcb6d892f653d30de1f8fd88b500f835dd715316",
+          "metadata_keccak_match": true,
+          "sha256": "6f502f5c16fd94655c5177bb2fd0e6616e9ac26e95f49f157e1bef9106e35939",
+          "source_path": "contracts/vaults/CuratorIncentiveFacet.sol",
+          "source_selection": "explicit_worktree:contracts/vaults/CuratorIncentiveFacet.sol"
+        },
+        {
+          "bytes": 5363,
+          "declared_closure_member": true,
+          "frozen_bytes_sha256_match": true,
+          "metadata_keccak256": "0xbad046957dec72c9ff4a0bdbc18bfbbbce43bf33268ac8a1af217bfe2a245c58",
+          "metadata_keccak_match": true,
+          "sha256": "065ae84461c23f4f921a7507f6445446f1a735069323b784c40aa0e89feb3538",
+          "source_path": "contracts/vaults/CuratorIncentiveStorage.sol",
+          "source_selection": "explicit_worktree:contracts/vaults/CuratorIncentiveStorage.sol"
+        },
+        {
+          "bytes": 16385,
+          "declared_closure_member": true,
+          "frozen_bytes_sha256_match": true,
+          "metadata_keccak256": "0xa17e591a30a8db4830844e2b7430a9f0265303fde9260c6d01a5eac6e732d5cf",
+          "metadata_keccak_match": true,
+          "sha256": "d56dd5132002f308b71ae3fcd018c9321d8b712d122938df03ad956e7a23fc5a",
+          "source_path": "contracts/vaults/CuratorRedemptionFacet.sol",
+          "source_selection": "explicit_worktree:contracts/vaults/CuratorRedemptionFacet.sol"
+        },
+        {
+          "bytes": 14853,
+          "declared_closure_member": true,
+          "frozen_bytes_sha256_match": true,
+          "metadata_keccak256": "0xba0eee72dee34481201772807aed94dcf8a3e031bf8e8040c8a8fd284359d8f7",
+          "metadata_keccak_match": true,
+          "sha256": "298d599e8aeac4ba8d357d5e35bb1b8644ccf9bbe5f7e98592db1085e5c73e03",
+          "source_path": "contracts/vaults/CuratorSupplyFacet.sol",
+          "source_selection": "explicit_worktree:contracts/vaults/CuratorSupplyFacet.sol"
+        },
+        {
+          "bytes": 7018,
+          "declared_closure_member": true,
+          "frozen_bytes_sha256_match": true,
+          "metadata_keccak256": "0x4686ec784d75f95beaf2bf5b5f26e5f946d4c864aaee9c3c62bdc18381f5e017",
+          "metadata_keccak_match": true,
+          "sha256": "97abba9ae4ee97f16f17b7b688d90f6f1195b79edfba344eacc58406e088b51e",
+          "source_path": "lib/openzeppelin-contracts/contracts/access/AccessControl.sol",
+          "source_selection": "explicit_worktree:lib/openzeppelin-contracts/contracts/access/AccessControl.sol"
+        },
+        {
+          "bytes": 3343,
+          "declared_closure_member": true,
+          "frozen_bytes_sha256_match": true,
+          "metadata_keccak256": "0xbff9f59c84e5337689161ce7641c0ef8e872d6a7536fbc1f5133f128887aba3c",
+          "metadata_keccak_match": true,
+          "sha256": "140304b7e99d517c57a13f391dfd3b550ca633a507f7b2af130f391b6cd89cc5",
+          "source_path": "lib/openzeppelin-contracts/contracts/access/IAccessControl.sol",
+          "source_selection": "explicit_worktree:lib/openzeppelin-contracts/contracts/access/IAccessControl.sol"
+        },
+        {
+          "bytes": 4454,
+          "declared_closure_member": true,
+          "frozen_bytes_sha256_match": true,
+          "metadata_keccak256": "0xd5ea07362ab630a6a3dee4285a74cf2377044ca2e4be472755ad64d7c5d4b69d",
+          "metadata_keccak_match": true,
+          "sha256": "9c3a75a925a6dac9e88b03cddc58d42fe3131b0aaaad84408521f3f7af2f991b",
+          "source_path": "lib/openzeppelin-contracts/contracts/interfaces/IERC1363.sol",
+          "source_selection": "explicit_worktree:lib/openzeppelin-contracts/contracts/interfaces/IERC1363.sol"
+        },
+        {
+          "bytes": 193,
+          "declared_closure_member": true,
+          "frozen_bytes_sha256_match": true,
+          "metadata_keccak256": "0x0afcb7e740d1537b252cb2676f600465ce6938398569f09ba1b9ca240dde2dfc",
+          "metadata_keccak_match": true,
+          "sha256": "dfb3f56fa928a7c6cae41a7ce2c86b9210fa18d33fa26389099d66a0fa790368",
+          "source_path": "lib/openzeppelin-contracts/contracts/interfaces/IERC165.sol",
+          "source_selection": "explicit_worktree:lib/openzeppelin-contracts/contracts/interfaces/IERC165.sol"
+        },
+        {
+          "bytes": 182,
+          "declared_closure_member": true,
+          "frozen_bytes_sha256_match": true,
+          "metadata_keccak256": "0x1a6221315ce0307746c2c4827c125d821ee796c74a676787762f4778671d4f44",
+          "metadata_keccak_match": true,
+          "sha256": "0158e2d3e0e28bedd99eec13dcf1a8aa3a70a5b7e4bb2ad709609c95fcc740d1",
+          "source_path": "lib/openzeppelin-contracts/contracts/interfaces/IERC20.sol",
+          "source_selection": "explicit_worktree:lib/openzeppelin-contracts/contracts/interfaces/IERC20.sol"
+        },
+        {
+          "bytes": 216,
+          "declared_closure_member": true,
+          "frozen_bytes_sha256_match": true,
+          "metadata_keccak256": "0xd735962e3d6660884153ba8a972b5f100dde4c482f2ff1c525ba7fdefb154cbd",
+          "metadata_keccak_match": true,
+          "sha256": "0ef8d844d8e066abd5c0d8cc1c550c89f2628a4ea9c9bb16c7593d4207800ca8",
+          "source_path": "lib/openzeppelin-contracts/contracts/interfaces/IERC20Metadata.sol",
+          "source_selection": "explicit_worktree:lib/openzeppelin-contracts/contracts/interfaces/IERC20Metadata.sol"
+        },
+        {
+          "bytes": 12210,
+          "declared_closure_member": true,
+          "frozen_bytes_sha256_match": true,
+          "metadata_keccak256": "0xece5cbf726293ae6be1fbfade2936f052e1b399ed395ba1e221540ab82b62628",
+          "metadata_keccak_match": true,
+          "sha256": "a43d346b74ce2cfa871ce3386aaaf6aec719e205e7c8148efc1c95612fc7b8eb",
+          "source_path": "lib/openzeppelin-contracts/contracts/interfaces/IERC4626.sol",
+          "source_selection": "explicit_worktree:lib/openzeppelin-contracts/contracts/interfaces/IERC4626.sol"
+        },
+        {
+          "bytes": 740,
+          "declared_closure_member": true,
+          "frozen_bytes_sha256_match": true,
+          "metadata_keccak256": "0xfb223a85dd0b2175cfbbaa325a744e2cd74ecd17c3df2b77b0722f991d2725ee",
+          "metadata_keccak_match": true,
+          "sha256": "f89772d2d4fafcbef8b73bb10ee9a3373edec2eedb2f1b302320915b351dc3d1",
+          "source_path": "lib/openzeppelin-contracts/contracts/interfaces/IERC5267.sol",
+          "source_selection": "explicit_worktree:lib/openzeppelin-contracts/contracts/interfaces/IERC5267.sol"
+        },
+        {
+          "bytes": 6540,
+          "declared_closure_member": true,
+          "frozen_bytes_sha256_match": true,
+          "metadata_keccak256": "0x1b88b3fb3d85ba5496d7d5f396f83ee1fddcdd6762059ff65992655b67920998",
+          "metadata_keccak_match": true,
+          "sha256": "fa7068f56bc180571a6095be6eaef06d51dbe81e30cb128397d993c9599ecc30",
+          "source_path": "lib/openzeppelin-contracts/contracts/interfaces/draft-IERC6093.sol",
+          "source_selection": "explicit_worktree:lib/openzeppelin-contracts/contracts/interfaces/draft-IERC6093.sol"
+        },
+        {
+          "bytes": 10800,
+          "declared_closure_member": true,
+          "frozen_bytes_sha256_match": true,
+          "metadata_keccak256": "0x669464167428061ee0f8618b73b3ee90aff8405683e7ddde8cd77dadaa1afe29",
+          "metadata_keccak_match": true,
+          "sha256": "50f34ae16a067a41c2c1091445d11d63788e54c717677cb6d6b0e4cdea2ad21d",
+          "source_path": "lib/openzeppelin-contracts/contracts/token/ERC20/ERC20.sol",
+          "source_selection": "explicit_worktree:lib/openzeppelin-contracts/contracts/token/ERC20/ERC20.sol"
+        },
+        {
+          "bytes": 2781,
+          "declared_closure_member": true,
+          "frozen_bytes_sha256_match": true,
+          "metadata_keccak256": "0x74ed01eb66b923d0d0cfe3be84604ac04b76482a55f9dd655e1ef4d367f95bc2",
+          "metadata_keccak_match": true,
+          "sha256": "01b6f5c4fa45fd38822b286ecef6daf983d27306dd6362496fa71b3e4600b72c",
+          "source_path": "lib/openzeppelin-contracts/contracts/token/ERC20/IERC20.sol",
+          "source_selection": "explicit_worktree:lib/openzeppelin-contracts/contracts/token/ERC20/IERC20.sol"
+        },
+        {
+          "bytes": 2721,
+          "declared_closure_member": true,
+          "frozen_bytes_sha256_match": true,
+          "metadata_keccak256": "0x73d9dc25e0edb50767d29665bea0092e29b68776feb39c3f48781e4bab7cdda5",
+          "metadata_keccak_match": true,
+          "sha256": "53584e84cd4851447b3149219f8c1b41397f7c753f85da07eda7f17ac6846e47",
+          "source_path": "lib/openzeppelin-contracts/contracts/token/ERC20/extensions/ERC20Permit.sol",
+          "source_selection": "explicit_worktree:lib/openzeppelin-contracts/contracts/token/ERC20/extensions/ERC20Permit.sol"
+        },
+        {
+          "bytes": 684,
+          "declared_closure_member": true,
+          "frozen_bytes_sha256_match": true,
+          "metadata_keccak256": "0xd6fa4088198f04eef10c5bce8a2f4d60554b7ec4b987f684393c01bf79b94d9f",
+          "metadata_keccak_match": true,
+          "sha256": "0b7132f17d14d1d84b41b0bb429be62dafdff00fd3470f68724d8018eb07f57a",
+          "source_path": "lib/openzeppelin-contracts/contracts/token/ERC20/extensions/IERC20Metadata.sol",
+          "source_selection": "explicit_worktree:lib/openzeppelin-contracts/contracts/token/ERC20/extensions/IERC20Metadata.sol"
+        },
+        {
+          "bytes": 3808,
+          "declared_closure_member": true,
+          "frozen_bytes_sha256_match": true,
+          "metadata_keccak256": "0x53befc41288eaa87edcd3a7be7e8475a32e44c6a29f9bf52fae789781301d9ff",
+          "metadata_keccak_match": true,
+          "sha256": "c302edfbf7f396e1130be81278c5c994543868f0f5bf0c0fb3f557e166d8d3f2",
+          "source_path": "lib/openzeppelin-contracts/contracts/token/ERC20/extensions/IERC20Permit.sol",
+          "source_selection": "explicit_worktree:lib/openzeppelin-contracts/contracts/token/ERC20/extensions/IERC20Permit.sol"
+        },
+        {
+          "bytes": 13963,
+          "declared_closure_member": true,
+          "frozen_bytes_sha256_match": true,
+          "metadata_keccak256": "0x377051c0c17a28038c32f58d76a42817eb3b24f2b4c6a2e788a9544e856d738d",
+          "metadata_keccak_match": true,
+          "sha256": "2a29d6f5e9789cd48c1630fa7fa9b870316bf88e53f0a5af7882fe09610ca1eb",
+          "source_path": "lib/openzeppelin-contracts/contracts/token/ERC20/utils/SafeERC20.sol",
+          "source_selection": "explicit_worktree:lib/openzeppelin-contracts/contracts/token/ERC20/utils/SafeERC20.sol"
+        },
+        {
+          "bytes": 14701,
+          "declared_closure_member": true,
+          "frozen_bytes_sha256_match": true,
+          "metadata_keccak256": "0x22538095debfab5015da181dbd554af7f4400c4e49d3c32eb827273ac4b533a4",
+          "metadata_keccak_match": true,
+          "sha256": "12333e27166b8e48d2ff740edad32da64255de82db37305a17936486f6ac5a4f",
+          "source_path": "lib/openzeppelin-contracts/contracts/utils/Bytes.sol",
+          "source_selection": "explicit_worktree:lib/openzeppelin-contracts/contracts/utils/Bytes.sol"
+        },
+        {
+          "bytes": 963,
+          "declared_closure_member": true,
+          "frozen_bytes_sha256_match": true,
+          "metadata_keccak256": "0x493033a8d1b176a037b2cc6a04dad01a5c157722049bbecf632ca876224dd4b2",
+          "metadata_keccak_match": true,
+          "sha256": "847fda5460fee70f56f4200f59b82ae622bb03c79c77e67af010e31b7e2cc5b6",
+          "source_path": "lib/openzeppelin-contracts/contracts/utils/Context.sol",
+          "source_selection": "explicit_worktree:lib/openzeppelin-contracts/contracts/utils/Context.sol"
+        },
+        {
+          "bytes": 1490,
+          "declared_closure_member": true,
+          "frozen_bytes_sha256_match": true,
+          "metadata_keccak256": "0x0082767004fca261c332e9ad100868327a863a88ef724e844857128845ab350f",
+          "metadata_keccak_match": true,
+          "sha256": "9b4cbb85d1f5053c744e83302538eb643a713ffd14bc37665b224f1c66529339",
+          "source_path": "lib/openzeppelin-contracts/contracts/utils/Nonces.sol",
+          "source_selection": "explicit_worktree:lib/openzeppelin-contracts/contracts/utils/Nonces.sol"
+        },
+        {
+          "bytes": 1973,
+          "declared_closure_member": true,
+          "frozen_bytes_sha256_match": true,
+          "metadata_keccak256": "0xf7fe324703a64fc51702311dc51562d5cb1497734f074e4f483bfb6717572d7a",
+          "metadata_keccak_match": true,
+          "sha256": "270fc8401c1a13fae6a7a4a2dd6e381b95d658896701e51f0d3e2688acab3dec",
+          "source_path": "lib/openzeppelin-contracts/contracts/utils/Panic.sol",
+          "source_selection": "explicit_worktree:lib/openzeppelin-contracts/contracts/utils/Panic.sol"
+        },
+        {
+          "bytes": 4766,
+          "declared_closure_member": true,
+          "frozen_bytes_sha256_match": true,
+          "metadata_keccak256": "0xa516cbf1c7d15d3517c2d668601ce016c54395bf5171918a14e2686977465f53",
+          "metadata_keccak_match": true,
+          "sha256": "94e409e8f6e3184236651a6cc2b1a6a3ea0f0a25eb85b71e524ad5791bb2fbc8",
+          "source_path": "lib/openzeppelin-contracts/contracts/utils/ReentrancyGuard.sol",
+          "source_selection": "explicit_worktree:lib/openzeppelin-contracts/contracts/utils/ReentrancyGuard.sol"
+        },
+        {
+          "bytes": 4310,
+          "declared_closure_member": true,
+          "frozen_bytes_sha256_match": true,
+          "metadata_keccak256": "0x0768b3bdb701fe4994b3be932ca8635551dfebe04c645f77500322741bebf57c",
+          "metadata_keccak_match": true,
+          "sha256": "1cfa08d3c551e9ec0b9cd249b09987f04e7e90f352e1a5e3b0d6a3bc426b3de7",
+          "source_path": "lib/openzeppelin-contracts/contracts/utils/ShortStrings.sol",
+          "source_selection": "explicit_worktree:lib/openzeppelin-contracts/contracts/utils/ShortStrings.sol"
+        },
+        {
+          "bytes": 4182,
+          "declared_closure_member": true,
+          "frozen_bytes_sha256_match": true,
+          "metadata_keccak256": "0xcf74f855663ce2ae00ed8352666b7935f6cddea2932fdf2c3ecd30a9b1cd0e97",
+          "metadata_keccak_match": true,
+          "sha256": "75704538dcb223239280c6726d9a31cf769a7816718517c997fc7d63bdb70778",
+          "source_path": "lib/openzeppelin-contracts/contracts/utils/StorageSlot.sol",
+          "source_selection": "explicit_worktree:lib/openzeppelin-contracts/contracts/utils/StorageSlot.sol"
+        },
+        {
+          "bytes": 21538,
+          "declared_closure_member": true,
+          "frozen_bytes_sha256_match": true,
+          "metadata_keccak256": "0x1fdc2de9585ab0f1c417f02a873a2b6343cd64bb7ffec6b00ffa11a4a158d9e8",
+          "metadata_keccak_match": true,
+          "sha256": "e318709bbe73a7831d64c1351e8bdc43780b245f25191234e361e6ab9b98c67b",
+          "source_path": "lib/openzeppelin-contracts/contracts/utils/Strings.sol",
+          "source_selection": "explicit_worktree:lib/openzeppelin-contracts/contracts/utils/Strings.sol"
+        },
+        {
+          "bytes": 12152,
+          "declared_closure_member": true,
+          "frozen_bytes_sha256_match": true,
+          "metadata_keccak256": "0xbeb5cad8aaabe0d35d2ec1a8414d91e81e5a8ca679add4cf57e2f33476861f40",
+          "metadata_keccak_match": true,
+          "sha256": "ba7c2d314fcd61c9783e0b3f0c664d004b76b408fda6a84edc8267d17c5012d6",
+          "source_path": "lib/openzeppelin-contracts/contracts/utils/cryptography/ECDSA.sol",
+          "source_selection": "explicit_worktree:lib/openzeppelin-contracts/contracts/utils/cryptography/ECDSA.sol"
+        },
+        {
+          "bytes": 6695,
+          "declared_closure_member": true,
+          "frozen_bytes_sha256_match": true,
+          "metadata_keccak256": "0x8440117ea216b97a7bad690a67449fd372c840d073c8375822667e14702782b4",
+          "metadata_keccak_match": true,
+          "sha256": "2845caaaf70757b6cce612ae4ffbec2c382cb3d1cb9765c98fa649c0f5f1c794",
+          "source_path": "lib/openzeppelin-contracts/contracts/utils/cryptography/EIP712.sol",
+          "source_selection": "explicit_worktree:lib/openzeppelin-contracts/contracts/utils/cryptography/EIP712.sol"
+        },
+        {
+          "bytes": 8631,
+          "declared_closure_member": true,
+          "frozen_bytes_sha256_match": true,
+          "metadata_keccak256": "0x6d8579873b9650426bfbd2a754092d1725049ca05e4e3c8c2c82dd9f3453129d",
+          "metadata_keccak_match": true,
+          "sha256": "538a0d7c4f0ec5a8562f58561890f7b49d14580674ecf58bc5f505b45c73df65",
+          "source_path": "lib/openzeppelin-contracts/contracts/utils/cryptography/MessageHashUtils.sol",
+          "source_selection": "explicit_worktree:lib/openzeppelin-contracts/contracts/utils/cryptography/MessageHashUtils.sol"
+        },
+        {
+          "bytes": 879,
+          "declared_closure_member": true,
+          "frozen_bytes_sha256_match": true,
+          "metadata_keccak256": "0x2d9dc2fe26180f74c11c13663647d38e259e45f95eb88f57b61d2160b0109d3e",
+          "metadata_keccak_match": true,
+          "sha256": "61a2b12c96857aaa35f48aeda67a4281637a42494c0b3795be0ae976aa7b3793",
+          "source_path": "lib/openzeppelin-contracts/contracts/utils/introspection/ERC165.sol",
+          "source_selection": "explicit_worktree:lib/openzeppelin-contracts/contracts/utils/introspection/ERC165.sol"
+        },
+        {
+          "bytes": 871,
+          "declared_closure_member": true,
+          "frozen_bytes_sha256_match": true,
+          "metadata_keccak256": "0x8891738ffe910f0cf2da09566928589bf5d63f4524dd734fd9cedbac3274dd5c",
+          "metadata_keccak_match": true,
+          "sha256": "9055c2994b37dea1a41b7b7926dcb510f05dbe2540b0aafc5fbee9558fffd0ca",
+          "source_path": "lib/openzeppelin-contracts/contracts/utils/introspection/IERC165.sol",
+          "source_selection": "explicit_worktree:lib/openzeppelin-contracts/contracts/utils/introspection/IERC165.sol"
+        },
+        {
+          "bytes": 32664,
+          "declared_closure_member": true,
+          "frozen_bytes_sha256_match": true,
+          "metadata_keccak256": "0x59973a93b1f983f94e10529f46ca46544a9fec2b5f56fb1390bbe9e0dc79f857",
+          "metadata_keccak_match": true,
+          "sha256": "bdfdbe133991c0c78042957ff5cd97167926fcaf6d15664f3835a076cb066457",
+          "source_path": "lib/openzeppelin-contracts/contracts/utils/math/Math.sol",
+          "source_selection": "explicit_worktree:lib/openzeppelin-contracts/contracts/utils/math/Math.sol"
+        },
+        {
+          "bytes": 34940,
+          "declared_closure_member": true,
+          "frozen_bytes_sha256_match": true,
+          "metadata_keccak256": "0xc8cae21c9ae4a46e5162ff9bf5b351d6fa6a6eba72d515f3bc1bdfeda7fdf083",
+          "metadata_keccak_match": true,
+          "sha256": "5779bc848bde39f1ad7bc02b4f708a0040888e0083b1a33f119cd94639350134",
+          "source_path": "lib/openzeppelin-contracts/contracts/utils/math/SafeCast.sol",
+          "source_selection": "explicit_worktree:lib/openzeppelin-contracts/contracts/utils/math/SafeCast.sol"
+        },
+        {
+          "bytes": 2613,
+          "declared_closure_member": true,
+          "frozen_bytes_sha256_match": true,
+          "metadata_keccak256": "0xb1970fac7b64e6c09611e6691791e848d5e3fe410fa5899e7df2e0afd77a99e3",
+          "metadata_keccak_match": true,
+          "sha256": "1ed50b1056af886752f0fb48a0165d381e69bb4a4b18b893b066dc144a7e08d7",
+          "source_path": "lib/openzeppelin-contracts/contracts/utils/math/SignedMath.sol",
+          "source_selection": "explicit_worktree:lib/openzeppelin-contracts/contracts/utils/math/SignedMath.sol"
+        }
+      ],
+      "variant": "original"
+    },
+    {
+      "artifact": "CuratorCarryLedger",
+      "compilation_target": {
+        "contracts/vaults/CuratorCarryLedger.sol": "CuratorCarryLedger"
+      },
+      "entries": [
+        {
+          "bytes": 6527,
+          "declared_closure_member": true,
+          "frozen_bytes_sha256_match": true,
+          "metadata_keccak256": "0xaa76a230d9de61817c9cab68371a1f7955491f216e3d34f94adcb292707c14a0",
+          "metadata_keccak_match": true,
+          "sha256": "7614f6078eae0d35dfb89eb1de5f87402bafb2c1845291629ba49fe042e7dc23",
+          "source_path": "contracts/interfaces/ICuratorCarryLedger.sol",
+          "source_selection": "explicit_worktree:contracts/interfaces/ICuratorCarryLedger.sol"
+        },
+        {
+          "bytes": 4441,
+          "declared_closure_member": true,
+          "frozen_bytes_sha256_match": true,
+          "metadata_keccak256": "0x96ec08e3a3f817dd92b4aa7e6fcd8b50b560c2542298f5e7e827b74038081351",
+          "metadata_keccak_match": true,
+          "sha256": "c6b42246e77ada3a9d89a8c40a83a0f23868e707a0b8e063b03c43afdd9a051d",
+          "source_path": "contracts/lib/DecimalNormalizer.sol",
+          "source_selection": "explicit_worktree:contracts/lib/DecimalNormalizer.sol"
+        },
+        {
+          "bytes": 43330,
+          "declared_closure_member": true,
+          "frozen_bytes_sha256_match": true,
+          "metadata_keccak256": "0x8de7b3f95e8bb2dfdf85ef74780f66b20fdbf25d3837acf8d4f258717ad45f80",
+          "metadata_keccak_match": true,
+          "sha256": "49d785b0ec4081db10e018ccf6824dd8907dc0881e2b65c9cc135adf57cc0c13",
+          "source_path": "contracts/vaults/CuratorCarryLedger.sol",
+          "source_selection": "selected_packet:candidate/CuratorCarryLedger.sol"
+        },
+        {
+          "bytes": 2781,
+          "declared_closure_member": true,
+          "frozen_bytes_sha256_match": true,
+          "metadata_keccak256": "0x74ed01eb66b923d0d0cfe3be84604ac04b76482a55f9dd655e1ef4d367f95bc2",
+          "metadata_keccak_match": true,
+          "sha256": "01b6f5c4fa45fd38822b286ecef6daf983d27306dd6362496fa71b3e4600b72c",
+          "source_path": "lib/openzeppelin-contracts/contracts/token/ERC20/IERC20.sol",
+          "source_selection": "explicit_worktree:lib/openzeppelin-contracts/contracts/token/ERC20/IERC20.sol"
+        },
+        {
+          "bytes": 684,
+          "declared_closure_member": true,
+          "frozen_bytes_sha256_match": true,
+          "metadata_keccak256": "0xd6fa4088198f04eef10c5bce8a2f4d60554b7ec4b987f684393c01bf79b94d9f",
+          "metadata_keccak_match": true,
+          "sha256": "0b7132f17d14d1d84b41b0bb429be62dafdff00fd3470f68724d8018eb07f57a",
+          "source_path": "lib/openzeppelin-contracts/contracts/token/ERC20/extensions/IERC20Metadata.sol",
+          "source_selection": "explicit_worktree:lib/openzeppelin-contracts/contracts/token/ERC20/extensions/IERC20Metadata.sol"
+        },
+        {
+          "bytes": 1973,
+          "declared_closure_member": true,
+          "frozen_bytes_sha256_match": true,
+          "metadata_keccak256": "0xf7fe324703a64fc51702311dc51562d5cb1497734f074e4f483bfb6717572d7a",
+          "metadata_keccak_match": true,
+          "sha256": "270fc8401c1a13fae6a7a4a2dd6e381b95d658896701e51f0d3e2688acab3dec",
+          "source_path": "lib/openzeppelin-contracts/contracts/utils/Panic.sol",
+          "source_selection": "explicit_worktree:lib/openzeppelin-contracts/contracts/utils/Panic.sol"
+        },
+        {
+          "bytes": 32664,
+          "declared_closure_member": true,
+          "frozen_bytes_sha256_match": true,
+          "metadata_keccak256": "0x59973a93b1f983f94e10529f46ca46544a9fec2b5f56fb1390bbe9e0dc79f857",
+          "metadata_keccak_match": true,
+          "sha256": "bdfdbe133991c0c78042957ff5cd97167926fcaf6d15664f3835a076cb066457",
+          "source_path": "lib/openzeppelin-contracts/contracts/utils/math/Math.sol",
+          "source_selection": "explicit_worktree:lib/openzeppelin-contracts/contracts/utils/math/Math.sol"
+        },
+        {
+          "bytes": 34940,
+          "declared_closure_member": true,
+          "frozen_bytes_sha256_match": true,
+          "metadata_keccak256": "0xc8cae21c9ae4a46e5162ff9bf5b351d6fa6a6eba72d515f3bc1bdfeda7fdf083",
+          "metadata_keccak_match": true,
+          "sha256": "5779bc848bde39f1ad7bc02b4f708a0040888e0083b1a33f119cd94639350134",
+          "source_path": "lib/openzeppelin-contracts/contracts/utils/math/SafeCast.sol",
+          "source_selection": "explicit_worktree:lib/openzeppelin-contracts/contracts/utils/math/SafeCast.sol"
+        }
+      ],
+      "variant": "candidate"
+    },
+    {
+      "artifact": "CuratorIncentiveFacet",
+      "compilation_target": {
+        "contracts/vaults/CuratorIncentiveFacet.sol": "CuratorIncentiveFacet"
+      },
+      "entries": [
+        {
+          "bytes": 49217,
+          "declared_closure_member": true,
+          "frozen_bytes_sha256_match": true,
+          "metadata_keccak256": "0x3d333fa9e8e3ede983213c8147e175353abfb16a569b78072ae796f61777809c",
+          "metadata_keccak_match": true,
+          "sha256": "4419ef69c4ad190c801845f94973bfd53ccf6fee9aa5e119187bbdd4f6792b93",
+          "source_path": "contracts/PointsSystem.sol",
+          "source_selection": "explicit_worktree:contracts/PointsSystem.sol"
+        },
+        {
+          "bytes": 6527,
+          "declared_closure_member": true,
+          "frozen_bytes_sha256_match": true,
+          "metadata_keccak256": "0xaa76a230d9de61817c9cab68371a1f7955491f216e3d34f94adcb292707c14a0",
+          "metadata_keccak_match": true,
+          "sha256": "7614f6078eae0d35dfb89eb1de5f87402bafb2c1845291629ba49fe042e7dc23",
+          "source_path": "contracts/interfaces/ICuratorCarryLedger.sol",
+          "source_selection": "explicit_worktree:contracts/interfaces/ICuratorCarryLedger.sol"
+        },
+        {
+          "bytes": 12476,
+          "declared_closure_member": true,
+          "frozen_bytes_sha256_match": true,
+          "metadata_keccak256": "0x52a75a0df58f1371d7dd4ac6fa774131ce658430e55e4819653c96e8576fa8aa",
+          "metadata_keccak_match": true,
+          "sha256": "48f483725ec372fb9a1191370095c049c92edc48160fa73b0264f08362faadf8",
+          "source_path": "contracts/interfaces/ICuratorRegistry.sol",
+          "source_selection": "explicit_worktree:contracts/interfaces/ICuratorRegistry.sol"
+        },
+        {
+          "bytes": 13029,
+          "declared_closure_member": true,
+          "frozen_bytes_sha256_match": true,
+          "metadata_keccak256": "0x3400d6d884549df3d377ea6c98a3c662567a4be0a833a70316416102e8e0beab",
+          "metadata_keccak_match": true,
+          "sha256": "633790f0dbe8c75a192d222e0cf28449e0c0f08caf2633dc7805737dc88472fd",
+          "source_path": "contracts/lib/Constants.sol",
+          "source_selection": "explicit_worktree:contracts/lib/Constants.sol"
+        },
+        {
+          "bytes": 4441,
+          "declared_closure_member": true,
+          "frozen_bytes_sha256_match": true,
+          "metadata_keccak256": "0x96ec08e3a3f817dd92b4aa7e6fcd8b50b560c2542298f5e7e827b74038081351",
+          "metadata_keccak_match": true,
+          "sha256": "c6b42246e77ada3a9d89a8c40a83a0f23868e707a0b8e063b03c43afdd9a051d",
+          "source_path": "contracts/lib/DecimalNormalizer.sol",
+          "source_selection": "explicit_worktree:contracts/lib/DecimalNormalizer.sol"
+        },
+        {
+          "bytes": 10912,
+          "declared_closure_member": true,
+          "frozen_bytes_sha256_match": true,
+          "metadata_keccak256": "0x62da39471c8283f4691993390e275b945f38c4353c054bf86543198c8a30f311",
+          "metadata_keccak_match": true,
+          "sha256": "ae0679a28c64239c6f3df95af241e211917aa9f66476f19d4af071fcfcc09f81",
+          "source_path": "contracts/lib/Math.sol",
+          "source_selection": "explicit_worktree:contracts/lib/Math.sol"
+        },
+        {
+          "bytes": 4456,
+          "declared_closure_member": true,
+          "frozen_bytes_sha256_match": true,
+          "metadata_keccak256": "0x83cc468233054bcea8ea3206294ff1202738f465393bb7af9006de3b859f4a54",
+          "metadata_keccak_match": true,
+          "sha256": "262849567071d093730af0c57175d7191bbdab70ee5685dc27a7d1f00093e1d6",
+          "source_path": "contracts/lib/Tokenfactory.sol",
+          "source_selection": "explicit_worktree:contracts/lib/Tokenfactory.sol"
+        },
+        {
+          "bytes": 37973,
+          "declared_closure_member": true,
+          "frozen_bytes_sha256_match": true,
+          "metadata_keccak256": "0x363034b2a02c720151d54b31dcb6d892f653d30de1f8fd88b500f835dd715316",
+          "metadata_keccak_match": true,
+          "sha256": "6f502f5c16fd94655c5177bb2fd0e6616e9ac26e95f49f157e1bef9106e35939",
+          "source_path": "contracts/vaults/CuratorIncentiveFacet.sol",
+          "source_selection": "explicit_worktree:contracts/vaults/CuratorIncentiveFacet.sol"
+        },
+        {
+          "bytes": 5363,
+          "declared_closure_member": true,
+          "frozen_bytes_sha256_match": true,
+          "metadata_keccak256": "0xbad046957dec72c9ff4a0bdbc18bfbbbce43bf33268ac8a1af217bfe2a245c58",
+          "metadata_keccak_match": true,
+          "sha256": "065ae84461c23f4f921a7507f6445446f1a735069323b784c40aa0e89feb3538",
+          "source_path": "contracts/vaults/CuratorIncentiveStorage.sol",
+          "source_selection": "explicit_worktree:contracts/vaults/CuratorIncentiveStorage.sol"
+        },
+        {
+          "bytes": 16385,
+          "declared_closure_member": true,
+          "frozen_bytes_sha256_match": true,
+          "metadata_keccak256": "0xa17e591a30a8db4830844e2b7430a9f0265303fde9260c6d01a5eac6e732d5cf",
+          "metadata_keccak_match": true,
+          "sha256": "d56dd5132002f308b71ae3fcd018c9321d8b712d122938df03ad956e7a23fc5a",
+          "source_path": "contracts/vaults/CuratorRedemptionFacet.sol",
+          "source_selection": "explicit_worktree:contracts/vaults/CuratorRedemptionFacet.sol"
+        },
+        {
+          "bytes": 14853,
+          "declared_closure_member": true,
+          "frozen_bytes_sha256_match": true,
+          "metadata_keccak256": "0xba0eee72dee34481201772807aed94dcf8a3e031bf8e8040c8a8fd284359d8f7",
+          "metadata_keccak_match": true,
+          "sha256": "298d599e8aeac4ba8d357d5e35bb1b8644ccf9bbe5f7e98592db1085e5c73e03",
+          "source_path": "contracts/vaults/CuratorSupplyFacet.sol",
+          "source_selection": "explicit_worktree:contracts/vaults/CuratorSupplyFacet.sol"
+        },
+        {
+          "bytes": 7018,
+          "declared_closure_member": true,
+          "frozen_bytes_sha256_match": true,
+          "metadata_keccak256": "0x4686ec784d75f95beaf2bf5b5f26e5f946d4c864aaee9c3c62bdc18381f5e017",
+          "metadata_keccak_match": true,
+          "sha256": "97abba9ae4ee97f16f17b7b688d90f6f1195b79edfba344eacc58406e088b51e",
+          "source_path": "lib/openzeppelin-contracts/contracts/access/AccessControl.sol",
+          "source_selection": "explicit_worktree:lib/openzeppelin-contracts/contracts/access/AccessControl.sol"
+        },
+        {
+          "bytes": 3343,
+          "declared_closure_member": true,
+          "frozen_bytes_sha256_match": true,
+          "metadata_keccak256": "0xbff9f59c84e5337689161ce7641c0ef8e872d6a7536fbc1f5133f128887aba3c",
+          "metadata_keccak_match": true,
+          "sha256": "140304b7e99d517c57a13f391dfd3b550ca633a507f7b2af130f391b6cd89cc5",
+          "source_path": "lib/openzeppelin-contracts/contracts/access/IAccessControl.sol",
+          "source_selection": "explicit_worktree:lib/openzeppelin-contracts/contracts/access/IAccessControl.sol"
+        },
+        {
+          "bytes": 4454,
+          "declared_closure_member": true,
+          "frozen_bytes_sha256_match": true,
+          "metadata_keccak256": "0xd5ea07362ab630a6a3dee4285a74cf2377044ca2e4be472755ad64d7c5d4b69d",
+          "metadata_keccak_match": true,
+          "sha256": "9c3a75a925a6dac9e88b03cddc58d42fe3131b0aaaad84408521f3f7af2f991b",
+          "source_path": "lib/openzeppelin-contracts/contracts/interfaces/IERC1363.sol",
+          "source_selection": "explicit_worktree:lib/openzeppelin-contracts/contracts/interfaces/IERC1363.sol"
+        },
+        {
+          "bytes": 193,
+          "declared_closure_member": true,
+          "frozen_bytes_sha256_match": true,
+          "metadata_keccak256": "0x0afcb7e740d1537b252cb2676f600465ce6938398569f09ba1b9ca240dde2dfc",
+          "metadata_keccak_match": true,
+          "sha256": "dfb3f56fa928a7c6cae41a7ce2c86b9210fa18d33fa26389099d66a0fa790368",
+          "source_path": "lib/openzeppelin-contracts/contracts/interfaces/IERC165.sol",
+          "source_selection": "explicit_worktree:lib/openzeppelin-contracts/contracts/interfaces/IERC165.sol"
+        },
+        {
+          "bytes": 182,
+          "declared_closure_member": true,
+          "frozen_bytes_sha256_match": true,
+          "metadata_keccak256": "0x1a6221315ce0307746c2c4827c125d821ee796c74a676787762f4778671d4f44",
+          "metadata_keccak_match": true,
+          "sha256": "0158e2d3e0e28bedd99eec13dcf1a8aa3a70a5b7e4bb2ad709609c95fcc740d1",
+          "source_path": "lib/openzeppelin-contracts/contracts/interfaces/IERC20.sol",
+          "source_selection": "explicit_worktree:lib/openzeppelin-contracts/contracts/interfaces/IERC20.sol"
+        },
+        {
+          "bytes": 216,
+          "declared_closure_member": true,
+          "frozen_bytes_sha256_match": true,
+          "metadata_keccak256": "0xd735962e3d6660884153ba8a972b5f100dde4c482f2ff1c525ba7fdefb154cbd",
+          "metadata_keccak_match": true,
+          "sha256": "0ef8d844d8e066abd5c0d8cc1c550c89f2628a4ea9c9bb16c7593d4207800ca8",
+          "source_path": "lib/openzeppelin-contracts/contracts/interfaces/IERC20Metadata.sol",
+          "source_selection": "explicit_worktree:lib/openzeppelin-contracts/contracts/interfaces/IERC20Metadata.sol"
+        },
+        {
+          "bytes": 12210,
+          "declared_closure_member": true,
+          "frozen_bytes_sha256_match": true,
+          "metadata_keccak256": "0xece5cbf726293ae6be1fbfade2936f052e1b399ed395ba1e221540ab82b62628",
+          "metadata_keccak_match": true,
+          "sha256": "a43d346b74ce2cfa871ce3386aaaf6aec719e205e7c8148efc1c95612fc7b8eb",
+          "source_path": "lib/openzeppelin-contracts/contracts/interfaces/IERC4626.sol",
+          "source_selection": "explicit_worktree:lib/openzeppelin-contracts/contracts/interfaces/IERC4626.sol"
+        },
+        {
+          "bytes": 740,
+          "declared_closure_member": true,
+          "frozen_bytes_sha256_match": true,
+          "metadata_keccak256": "0xfb223a85dd0b2175cfbbaa325a744e2cd74ecd17c3df2b77b0722f991d2725ee",
+          "metadata_keccak_match": true,
+          "sha256": "f89772d2d4fafcbef8b73bb10ee9a3373edec2eedb2f1b302320915b351dc3d1",
+          "source_path": "lib/openzeppelin-contracts/contracts/interfaces/IERC5267.sol",
+          "source_selection": "explicit_worktree:lib/openzeppelin-contracts/contracts/interfaces/IERC5267.sol"
+        },
+        {
+          "bytes": 6540,
+          "declared_closure_member": true,
+          "frozen_bytes_sha256_match": true,
+          "metadata_keccak256": "0x1b88b3fb3d85ba5496d7d5f396f83ee1fddcdd6762059ff65992655b67920998",
+          "metadata_keccak_match": true,
+          "sha256": "fa7068f56bc180571a6095be6eaef06d51dbe81e30cb128397d993c9599ecc30",
+          "source_path": "lib/openzeppelin-contracts/contracts/interfaces/draft-IERC6093.sol",
+          "source_selection": "explicit_worktree:lib/openzeppelin-contracts/contracts/interfaces/draft-IERC6093.sol"
+        },
+        {
+          "bytes": 10800,
+          "declared_closure_member": true,
+          "frozen_bytes_sha256_match": true,
+          "metadata_keccak256": "0x669464167428061ee0f8618b73b3ee90aff8405683e7ddde8cd77dadaa1afe29",
+          "metadata_keccak_match": true,
+          "sha256": "50f34ae16a067a41c2c1091445d11d63788e54c717677cb6d6b0e4cdea2ad21d",
+          "source_path": "lib/openzeppelin-contracts/contracts/token/ERC20/ERC20.sol",
+          "source_selection": "explicit_worktree:lib/openzeppelin-contracts/contracts/token/ERC20/ERC20.sol"
+        },
+        {
+          "bytes": 2781,
+          "declared_closure_member": true,
+          "frozen_bytes_sha256_match": true,
+          "metadata_keccak256": "0x74ed01eb66b923d0d0cfe3be84604ac04b76482a55f9dd655e1ef4d367f95bc2",
+          "metadata_keccak_match": true,
+          "sha256": "01b6f5c4fa45fd38822b286ecef6daf983d27306dd6362496fa71b3e4600b72c",
+          "source_path": "lib/openzeppelin-contracts/contracts/token/ERC20/IERC20.sol",
+          "source_selection": "explicit_worktree:lib/openzeppelin-contracts/contracts/token/ERC20/IERC20.sol"
+        },
+        {
+          "bytes": 2721,
+          "declared_closure_member": true,
+          "frozen_bytes_sha256_match": true,
+          "metadata_keccak256": "0x73d9dc25e0edb50767d29665bea0092e29b68776feb39c3f48781e4bab7cdda5",
+          "metadata_keccak_match": true,
+          "sha256": "53584e84cd4851447b3149219f8c1b41397f7c753f85da07eda7f17ac6846e47",
+          "source_path": "lib/openzeppelin-contracts/contracts/token/ERC20/extensions/ERC20Permit.sol",
+          "source_selection": "explicit_worktree:lib/openzeppelin-contracts/contracts/token/ERC20/extensions/ERC20Permit.sol"
+        },
+        {
+          "bytes": 684,
+          "declared_closure_member": true,
+          "frozen_bytes_sha256_match": true,
+          "metadata_keccak256": "0xd6fa4088198f04eef10c5bce8a2f4d60554b7ec4b987f684393c01bf79b94d9f",
+          "metadata_keccak_match": true,
+          "sha256": "0b7132f17d14d1d84b41b0bb429be62dafdff00fd3470f68724d8018eb07f57a",
+          "source_path": "lib/openzeppelin-contracts/contracts/token/ERC20/extensions/IERC20Metadata.sol",
+          "source_selection": "explicit_worktree:lib/openzeppelin-contracts/contracts/token/ERC20/extensions/IERC20Metadata.sol"
+        },
+        {
+          "bytes": 3808,
+          "declared_closure_member": true,
+          "frozen_bytes_sha256_match": true,
+          "metadata_keccak256": "0x53befc41288eaa87edcd3a7be7e8475a32e44c6a29f9bf52fae789781301d9ff",
+          "metadata_keccak_match": true,
+          "sha256": "c302edfbf7f396e1130be81278c5c994543868f0f5bf0c0fb3f557e166d8d3f2",
+          "source_path": "lib/openzeppelin-contracts/contracts/token/ERC20/extensions/IERC20Permit.sol",
+          "source_selection": "explicit_worktree:lib/openzeppelin-contracts/contracts/token/ERC20/extensions/IERC20Permit.sol"
+        },
+        {
+          "bytes": 13963,
+          "declared_closure_member": true,
+          "frozen_bytes_sha256_match": true,
+          "metadata_keccak256": "0x377051c0c17a28038c32f58d76a42817eb3b24f2b4c6a2e788a9544e856d738d",
+          "metadata_keccak_match": true,
+          "sha256": "2a29d6f5e9789cd48c1630fa7fa9b870316bf88e53f0a5af7882fe09610ca1eb",
+          "source_path": "lib/openzeppelin-contracts/contracts/token/ERC20/utils/SafeERC20.sol",
+          "source_selection": "explicit_worktree:lib/openzeppelin-contracts/contracts/token/ERC20/utils/SafeERC20.sol"
+        },
+        {
+          "bytes": 14701,
+          "declared_closure_member": true,
+          "frozen_bytes_sha256_match": true,
+          "metadata_keccak256": "0x22538095debfab5015da181dbd554af7f4400c4e49d3c32eb827273ac4b533a4",
+          "metadata_keccak_match": true,
+          "sha256": "12333e27166b8e48d2ff740edad32da64255de82db37305a17936486f6ac5a4f",
+          "source_path": "lib/openzeppelin-contracts/contracts/utils/Bytes.sol",
+          "source_selection": "explicit_worktree:lib/openzeppelin-contracts/contracts/utils/Bytes.sol"
+        },
+        {
+          "bytes": 963,
+          "declared_closure_member": true,
+          "frozen_bytes_sha256_match": true,
+          "metadata_keccak256": "0x493033a8d1b176a037b2cc6a04dad01a5c157722049bbecf632ca876224dd4b2",
+          "metadata_keccak_match": true,
+          "sha256": "847fda5460fee70f56f4200f59b82ae622bb03c79c77e67af010e31b7e2cc5b6",
+          "source_path": "lib/openzeppelin-contracts/contracts/utils/Context.sol",
+          "source_selection": "explicit_worktree:lib/openzeppelin-contracts/contracts/utils/Context.sol"
+        },
+        {
+          "bytes": 1490,
+          "declared_closure_member": true,
+          "frozen_bytes_sha256_match": true,
+          "metadata_keccak256": "0x0082767004fca261c332e9ad100868327a863a88ef724e844857128845ab350f",
+          "metadata_keccak_match": true,
+          "sha256": "9b4cbb85d1f5053c744e83302538eb643a713ffd14bc37665b224f1c66529339",
+          "source_path": "lib/openzeppelin-contracts/contracts/utils/Nonces.sol",
+          "source_selection": "explicit_worktree:lib/openzeppelin-contracts/contracts/utils/Nonces.sol"
+        },
+        {
+          "bytes": 1973,
+          "declared_closure_member": true,
+          "frozen_bytes_sha256_match": true,
+          "metadata_keccak256": "0xf7fe324703a64fc51702311dc51562d5cb1497734f074e4f483bfb6717572d7a",
+          "metadata_keccak_match": true,
+          "sha256": "270fc8401c1a13fae6a7a4a2dd6e381b95d658896701e51f0d3e2688acab3dec",
+          "source_path": "lib/openzeppelin-contracts/contracts/utils/Panic.sol",
+          "source_selection": "explicit_worktree:lib/openzeppelin-contracts/contracts/utils/Panic.sol"
+        },
+        {
+          "bytes": 4766,
+          "declared_closure_member": true,
+          "frozen_bytes_sha256_match": true,
+          "metadata_keccak256": "0xa516cbf1c7d15d3517c2d668601ce016c54395bf5171918a14e2686977465f53",
+          "metadata_keccak_match": true,
+          "sha256": "94e409e8f6e3184236651a6cc2b1a6a3ea0f0a25eb85b71e524ad5791bb2fbc8",
+          "source_path": "lib/openzeppelin-contracts/contracts/utils/ReentrancyGuard.sol",
+          "source_selection": "explicit_worktree:lib/openzeppelin-contracts/contracts/utils/ReentrancyGuard.sol"
+        },
+        {
+          "bytes": 4310,
+          "declared_closure_member": true,
+          "frozen_bytes_sha256_match": true,
+          "metadata_keccak256": "0x0768b3bdb701fe4994b3be932ca8635551dfebe04c645f77500322741bebf57c",
+          "metadata_keccak_match": true,
+          "sha256": "1cfa08d3c551e9ec0b9cd249b09987f04e7e90f352e1a5e3b0d6a3bc426b3de7",
+          "source_path": "lib/openzeppelin-contracts/contracts/utils/ShortStrings.sol",
+          "source_selection": "explicit_worktree:lib/openzeppelin-contracts/contracts/utils/ShortStrings.sol"
+        },
+        {
+          "bytes": 4182,
+          "declared_closure_member": true,
+          "frozen_bytes_sha256_match": true,
+          "metadata_keccak256": "0xcf74f855663ce2ae00ed8352666b7935f6cddea2932fdf2c3ecd30a9b1cd0e97",
+          "metadata_keccak_match": true,
+          "sha256": "75704538dcb223239280c6726d9a31cf769a7816718517c997fc7d63bdb70778",
+          "source_path": "lib/openzeppelin-contracts/contracts/utils/StorageSlot.sol",
+          "source_selection": "explicit_worktree:lib/openzeppelin-contracts/contracts/utils/StorageSlot.sol"
+        },
+        {
+          "bytes": 21538,
+          "declared_closure_member": true,
+          "frozen_bytes_sha256_match": true,
+          "metadata_keccak256": "0x1fdc2de9585ab0f1c417f02a873a2b6343cd64bb7ffec6b00ffa11a4a158d9e8",
+          "metadata_keccak_match": true,
+          "sha256": "e318709bbe73a7831d64c1351e8bdc43780b245f25191234e361e6ab9b98c67b",
+          "source_path": "lib/openzeppelin-contracts/contracts/utils/Strings.sol",
+          "source_selection": "explicit_worktree:lib/openzeppelin-contracts/contracts/utils/Strings.sol"
+        },
+        {
+          "bytes": 12152,
+          "declared_closure_member": true,
+          "frozen_bytes_sha256_match": true,
+          "metadata_keccak256": "0xbeb5cad8aaabe0d35d2ec1a8414d91e81e5a8ca679add4cf57e2f33476861f40",
+          "metadata_keccak_match": true,
+          "sha256": "ba7c2d314fcd61c9783e0b3f0c664d004b76b408fda6a84edc8267d17c5012d6",
+          "source_path": "lib/openzeppelin-contracts/contracts/utils/cryptography/ECDSA.sol",
+          "source_selection": "explicit_worktree:lib/openzeppelin-contracts/contracts/utils/cryptography/ECDSA.sol"
+        },
+        {
+          "bytes": 6695,
+          "declared_closure_member": true,
+          "frozen_bytes_sha256_match": true,
+          "metadata_keccak256": "0x8440117ea216b97a7bad690a67449fd372c840d073c8375822667e14702782b4",
+          "metadata_keccak_match": true,
+          "sha256": "2845caaaf70757b6cce612ae4ffbec2c382cb3d1cb9765c98fa649c0f5f1c794",
+          "source_path": "lib/openzeppelin-contracts/contracts/utils/cryptography/EIP712.sol",
+          "source_selection": "explicit_worktree:lib/openzeppelin-contracts/contracts/utils/cryptography/EIP712.sol"
+        },
+        {
+          "bytes": 8631,
+          "declared_closure_member": true,
+          "frozen_bytes_sha256_match": true,
+          "metadata_keccak256": "0x6d8579873b9650426bfbd2a754092d1725049ca05e4e3c8c2c82dd9f3453129d",
+          "metadata_keccak_match": true,
+          "sha256": "538a0d7c4f0ec5a8562f58561890f7b49d14580674ecf58bc5f505b45c73df65",
+          "source_path": "lib/openzeppelin-contracts/contracts/utils/cryptography/MessageHashUtils.sol",
+          "source_selection": "explicit_worktree:lib/openzeppelin-contracts/contracts/utils/cryptography/MessageHashUtils.sol"
+        },
+        {
+          "bytes": 879,
+          "declared_closure_member": true,
+          "frozen_bytes_sha256_match": true,
+          "metadata_keccak256": "0x2d9dc2fe26180f74c11c13663647d38e259e45f95eb88f57b61d2160b0109d3e",
+          "metadata_keccak_match": true,
+          "sha256": "61a2b12c96857aaa35f48aeda67a4281637a42494c0b3795be0ae976aa7b3793",
+          "source_path": "lib/openzeppelin-contracts/contracts/utils/introspection/ERC165.sol",
+          "source_selection": "explicit_worktree:lib/openzeppelin-contracts/contracts/utils/introspection/ERC165.sol"
+        },
+        {
+          "bytes": 871,
+          "declared_closure_member": true,
+          "frozen_bytes_sha256_match": true,
+          "metadata_keccak256": "0x8891738ffe910f0cf2da09566928589bf5d63f4524dd734fd9cedbac3274dd5c",
+          "metadata_keccak_match": true,
+          "sha256": "9055c2994b37dea1a41b7b7926dcb510f05dbe2540b0aafc5fbee9558fffd0ca",
+          "source_path": "lib/openzeppelin-contracts/contracts/utils/introspection/IERC165.sol",
+          "source_selection": "explicit_worktree:lib/openzeppelin-contracts/contracts/utils/introspection/IERC165.sol"
+        },
+        {
+          "bytes": 32664,
+          "declared_closure_member": true,
+          "frozen_bytes_sha256_match": true,
+          "metadata_keccak256": "0x59973a93b1f983f94e10529f46ca46544a9fec2b5f56fb1390bbe9e0dc79f857",
+          "metadata_keccak_match": true,
+          "sha256": "bdfdbe133991c0c78042957ff5cd97167926fcaf6d15664f3835a076cb066457",
+          "source_path": "lib/openzeppelin-contracts/contracts/utils/math/Math.sol",
+          "source_selection": "explicit_worktree:lib/openzeppelin-contracts/contracts/utils/math/Math.sol"
+        },
+        {
+          "bytes": 34940,
+          "declared_closure_member": true,
+          "frozen_bytes_sha256_match": true,
+          "metadata_keccak256": "0xc8cae21c9ae4a46e5162ff9bf5b351d6fa6a6eba72d515f3bc1bdfeda7fdf083",
+          "metadata_keccak_match": true,
+          "sha256": "5779bc848bde39f1ad7bc02b4f708a0040888e0083b1a33f119cd94639350134",
+          "source_path": "lib/openzeppelin-contracts/contracts/utils/math/SafeCast.sol",
+          "source_selection": "explicit_worktree:lib/openzeppelin-contracts/contracts/utils/math/SafeCast.sol"
+        },
+        {
+          "bytes": 2613,
+          "declared_closure_member": true,
+          "frozen_bytes_sha256_match": true,
+          "metadata_keccak256": "0xb1970fac7b64e6c09611e6691791e848d5e3fe410fa5899e7df2e0afd77a99e3",
+          "metadata_keccak_match": true,
+          "sha256": "1ed50b1056af886752f0fb48a0165d381e69bb4a4b18b893b066dc144a7e08d7",
+          "source_path": "lib/openzeppelin-contracts/contracts/utils/math/SignedMath.sol",
+          "source_selection": "explicit_worktree:lib/openzeppelin-contracts/contracts/utils/math/SignedMath.sol"
+        }
+      ],
+      "variant": "candidate"
+    }
+  ],
+  "authenticated_selected_inputs": [
+    {
+      "bytes": 43145,
+      "kind": "ledger_source",
+      "path": "original/CuratorCarryLedger.sol",
+      "sha256": "fec1a31a6931c482f8c92aca32c366a65790624b949a8c1a4ce581c232b7cba8",
+      "variant": "original"
+    },
+    {
+      "bytes": 221926,
+      "kind": "ledger_artifact",
+      "path": "original/CuratorCarryLedger.json",
+      "sha256": "b8c015b0cad74c1912403e83a3cdb966016d29ca2e86c6902924a6bf75b770aa",
+      "variant": "original"
+    },
+    {
+      "bytes": 240812,
+      "kind": "facet_artifact",
+      "path": "original/CuratorIncentiveFacet.json",
+      "sha256": "51812479ef1c1aafb1e23267b1a20ba6065e456b2a57657767d1ec87fb8f0bd8",
+      "variant": "original"
+    },
+    {
+      "bytes": 43330,
+      "kind": "ledger_source",
+      "path": "candidate/CuratorCarryLedger.sol",
+      "sha256": "49d785b0ec4081db10e018ccf6824dd8907dc0881e2b65c9cc135adf57cc0c13",
+      "variant": "candidate"
+    },
+    {
+      "bytes": 222550,
+      "kind": "ledger_artifact",
+      "path": "candidate/CuratorCarryLedger.json",
+      "sha256": "2f29bb283cd6428f606c5198c06907e8c17f58738711c6346b1961592dd60faf",
+      "variant": "candidate"
+    },
+    {
+      "bytes": 245336,
+      "kind": "facet_artifact",
+      "path": "candidate/CuratorIncentiveFacet.json",
+      "sha256": "997fcccbbc8b004231eee1c6a441cc5cf7292399bd01d6b915dc2b18989bbc64",
+      "variant": "candidate"
+    }
+  ],
+  "checked_entries": 100,
+  "crypto_provider": {
+    "known_vectors": [
+      "empty Keccak-256",
+      "transfer(address,uint256)=a9059cbb"
+    ],
+    "name": "existing PyCryptodome Crypto.Hash.keccak",
+    "python_module": "/opt/homebrew/lib/python3.14/site-packages/Crypto/Hash/keccak.py",
+    "python_module_sha256": "f798f27e64aa5bd3ebd9dbea293cba4930de3c26d6579a0e805b8c2abac6a244",
+    "qualification": "Python wrapper hash only; native implementation/build not independently authenticated",
+    "version": "3.23.0"
+  },
+  "declared_closure_count": 126,
+  "explicit_worktree_root": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation",
+  "helper_sha256": "a5a01d490281a5db25f66b6eb719680284d84031daca583afc0193166e63e9ff",
+  "limits": [
+    "Metadata source consistency only.",
+    "Declared closure membership only; no complete compiler input or import-closure authentication.",
+    "No bytecode, metadata CID, compiler, runtime, deployed-state or native Keccak implementation authentication.",
+    "No Solidity parsing, compilation, solver, network or artifact execution."
+  ],
+  "manifest_sha256": "4d575a4030b9c86111e3114c5c16fc6053ac3c096da5f7adbbdcb999752325ad",
+  "preparation_sha256": "38d846129540c5cfe5cd2c36dfb1b3e0f861b3c2694818f5fa02ad120f7a6953",
+  "scope": "metadata source consistency only",
+  "status": "PASS",
+  "unique_source_paths": 43,
+  "variant_byte_sha_pin_differences": [
+    "contracts/vaults/CuratorCarryLedger.sol"
+  ]
+}

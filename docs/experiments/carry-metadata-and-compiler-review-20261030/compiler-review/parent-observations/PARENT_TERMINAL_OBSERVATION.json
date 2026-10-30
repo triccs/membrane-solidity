@@ -1,0 +1,55 @@
+{
+  "accepted_result_receipt_exists": false,
+  "candidate_output_files_exist": false,
+  "cleanup_scope": "Native supervisor session ended and named compiler/solver/archive scan empty. Exact owned PGIDs and formal cleanup flags were not retained. Do not promote this scan to accepted cleanup authentication.",
+  "cli_status": "INCONCLUSIVE",
+  "compiler_output_payload_observed": false,
+  "data_free_bytes_when_recorded": 2000171008,
+  "heavy_process_name_pattern": "/(forge|anvil|solc(?:-[0-9.]+)?|java|lean|lake|z3|cvc5|gzip|tar|xz|zstd|7z)$",
+  "matching_visible_heavy_processes_after_exit": [],
+  "native_exit_code": 2,
+  "native_session": 72573,
+  "observed_at_utc": "2026-10-30T16:43:00.221053+00:00",
+  "observed_run_files": {
+    "original.stderr": {
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "original.stdout": {
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    }
+  },
+  "plan_sha256": "79dd39819963d0e4330c0711b5d4c3763f7f36b516ae0686e1a876b3b156c7b5",
+  "previous_prelaunch_receipt": "PARENT_79dd_PRELAUNCH.json",
+  "required_disk_reserve_bytes": 2147483648,
+  "result_interpretation": "H1/H2/H3 remain INCONCLUSIVE or untested; no bytecode or598-byte delta conclusion. No retry in this review round.",
+  "result_receipt_expected": "/private/tmp/carry-fresh-solc-context-proposal-20261030/runs/fresh-pair-01/RESULT.json",
+  "retained_logs": {
+    "compiler-command.stderr": {
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "compiler-command.stdout": {
+      "bytes": 128,
+      "sha256": "22d60f038515cd908639ec1ff160635ad878ae874173ffe810ecfe679e02ce83"
+    },
+    "storage-triage.txt": {
+      "bytes": 1141,
+      "sha256": "136520d4decc150ff76d78fab41008a7f1e5416b89b46d03b68ee4efa374b568"
+    },
+    "terminal-disk.txt": {
+      "bytes": 186,
+      "sha256": "5f2cac68ba86886f8a1f0956c0af0a8a49f32a89afc083b8d5812b2063cadc46"
+    },
+    "terminal-heavy-processes.txt": {
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    }
+  },
+  "scope": "Parent terminal observations; not an accepted supervisor receipt",
+  "source_freeze": "The one attempted pair is terminal. Subsequent review documentation may advance source HEAD; source contract bytes remain unchanged.",
+  "source_head_at_terminal": "15e9203459bbe7ffb89d8c591ca1821abebac49a",
+  "terminal_resource_metrics": "UNAVAILABLE because supervisor receipt was not persisted",
+  "termination_trigger": "NOT_RETAINED; no assertion about which resource or other condition stopped execution"
+}

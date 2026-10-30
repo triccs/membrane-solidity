@@ -1,0 +1,10 @@
+{
+  "PLAN.json": "e96a6b7a034f8b07e0bcb29363dddf43faabee9ab763c058587981e474467897",
+  "HANDOFF.json": "9792345c306b4f427df23f53df71bfc9154c46a4e08d44b0bd5aec01f929c48a",
+  "run_pair.py": "44e1c6cccc65605a75af2ae9f658beb1ebfd7390a5beac2640ba05ee74eae6ea",
+  "build_inputs.py": "d2895ab90033bc415b52c51b0f2c91df965fc5a69a39c5ffc8e5f04ae7edb04a",
+  "test_controls.py": "c3cbd600696c82a78f8e859c7b9aec249f5b97813c3838a55909678dd24d7b2c",
+  "README.md": "abcf34dfa085f45f47ac9e8f73f54dd30b23e7e83a87c17683461fcc61ed875f",
+  "controls/atomic-publication-synthetic.json": "be5be5e20f6b75da83636ae8689a0c8b318d9d375ce365c0619b0dbe1c3b5c29",
+  "controls/atomic-publication-synthetic.log": "97bf317b7ae90687d9e91abf9592ce9bc20e58cfa426a27898be1f1f9412c130"
+}

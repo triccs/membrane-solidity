@@ -1,0 +1,9 @@
+{
+  "mode": "actual OS group-zero checks on fake single-process children",
+  "status": "PASS",
+  "tests": 25,
+  "errors": 0,
+  "failures": 0,
+  "compiler_run": false,
+  "log_sha256": "08ba81e87b970e9e22fda04c07c18df933ea39d0af90907da15c516a59bde1f4"
+}

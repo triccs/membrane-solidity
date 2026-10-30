@@ -1,0 +1,1066 @@
+{
+  "aggregate_byte_enforcement": "Parent writes and pipe retention bounded before each write; child TMPDIR/package growth sampled during execution, including quiet execution. Sampling can observe and abort an already-over-cap child write.",
+  "bounds": {
+    "aggregate_package_bytes": 268435456,
+    "disk_free_floor_bytes": 2147483648,
+    "input_bytes_each": 16777216,
+    "live_free_memory_percent": 15,
+    "owned_group_rss_bytes": 2147483648,
+    "paired_seconds": 600,
+    "prelaunch_free_memory_percent": 25,
+    "stderr_bytes_each": 8388608,
+    "stdout_bytes_each": 67108864
+  },
+  "compiler": "/Users/EBmic/Library/Application Support/svm/0.8.28/solc-0.8.28",
+  "compiler_version_expected": "0.8.28+commit.7893614a",
+  "executables": [
+    {
+      "bytes": 80560800,
+      "path": "/Users/EBmic/Library/Application Support/svm/0.8.28/solc-0.8.28",
+      "sha256": "81515b0e53deaa266d549545ccaac0a5a96e6d4e8201c77f673b2c710976d9ea"
+    },
+    {
+      "bytes": 170816,
+      "path": "/bin/ps",
+      "sha256": "5c4fc5869083424097c3593818d465f92eae080ea976acf026a30e7a960174cd"
+    },
+    {
+      "bytes": 135248,
+      "path": "/usr/bin/memory_pressure",
+      "sha256": "802128d306c957a2ee2f9b87d33cd131162f82d7c7059fb809b7493c4d98fd0c"
+    },
+    {
+      "bytes": 119280,
+      "path": "/usr/sbin/sysctl",
+      "sha256": "7c163310feced0fae2cc225e96cb98fb57528b62f5eeccbfde4100275b61baca"
+    },
+    {
+      "bytes": 34640,
+      "path": "/opt/homebrew/Cellar/python@3.14/3.14.7/Frameworks/Python.framework/Versions/3.14/bin/python3.14",
+      "sha256": "f245e89c269b4f4b92efced9c0ef59677a12467c62b9aa370151fdb12938adb6"
+    }
+  ],
+  "expected_contract_fields": [
+    "abi",
+    "metadata",
+    "storageLayout",
+    "ir",
+    "irOptimized",
+    "evm.bytecode.object",
+    "evm.bytecode.sourceMap",
+    "evm.bytecode.linkReferences",
+    "evm.deployedBytecode.object",
+    "evm.deployedBytecode.sourceMap",
+    "evm.deployedBytecode.linkReferences",
+    "evm.deployedBytecode.immutableReferences",
+    "evm.methodIdentifiers"
+  ],
+  "expected_source_fields": [
+    "id",
+    "ast"
+  ],
+  "historical_invocation_recovered": false,
+  "hypotheses": {
+    "H1": "Both fresh compiler outputs complete with exact126 AST/source provenance and declared contract fields",
+    "H2": "All four fresh creation/runtime objects match their independently saved original/candidate objects exactly",
+    "H3": "Fresh candidate facet deployed runtime template bytes minus fresh original equals +598"
+  },
+  "interpretation": "Settings/Prague rejection, incomplete output, cancellation, bound breach or pin drift => INCONCLUSIVE. Complete nonmatching saved objects or delta => hypothesis REFUTED. No silent fallback.",
+  "missing_historical_details": [
+    "outputSelection",
+    "debug",
+    "optimizer details expansion"
+  ],
+  "origin_pins": [
+    {
+      "bytes": 1242259,
+      "path": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/docs/experiments/carry-maturity-acceptance-checks/extra-regressions/PREPARATION.json",
+      "sha256": "38d846129540c5cfe5cd2c36dfb1b3e0f861b3c2694818f5fa02ad120f7a6953"
+    },
+    {
+      "bytes": 1035,
+      "path": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/docs/experiments/carry-paired-artifact-review-20261030/inputs/manifest.json",
+      "sha256": "4d575a4030b9c86111e3114c5c16fc6053ac3c096da5f7adbbdcb999752325ad"
+    },
+    {
+      "bytes": 14775,
+      "path": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/contracts/CuratorPhiFacet.sol",
+      "sha256": "105fb98ebad988cdf204661b92c2a9ce81fdec82c10312d19b116e7b423f41ae"
+    },
+    {
+      "bytes": 34630,
+      "path": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/contracts/CuratorRateIndex.sol",
+      "sha256": "8ca00f8e0c804e2aa3817ac47e2887992c990aab582e959cc6cf16bed87c2903"
+    },
+    {
+      "bytes": 74191,
+      "path": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/contracts/CuratorRegistry.sol",
+      "sha256": "7922920037a1387b6d510a69ef81d321a44dc1d3bfaf6307fadc4fc840b5cf0b"
+    },
+    {
+      "bytes": 3541,
+      "path": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/contracts/CuratorRegistryRateFacet.sol",
+      "sha256": "2aa1a80e54c5dcae8d80b372d07f046d5921f43bec99520ded34cef4ab7d2fd7"
+    },
+    {
+      "bytes": 20499,
+      "path": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/contracts/CuratorVaultFactory.sol",
+      "sha256": "44efde9a310982b4c48a1c9d93c338c5ae66dd209e2cd9fc06b9ef49c49e5ae5"
+    },
+    {
+      "bytes": 10546,
+      "path": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/contracts/LiquidityStressController.sol",
+      "sha256": "af07bcbd70967c484d95207625fb5ad464ec56da01757bd9b1e300279ef5858c"
+    },
+    {
+      "bytes": 49217,
+      "path": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/contracts/PointsSystem.sol",
+      "sha256": "4419ef69c4ad190c801845f94973bfd53ccf6fee9aa5e119187bbdd4f6792b93"
+    },
+    {
+      "bytes": 33956,
+      "path": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/contracts/SacrificeLedger.sol",
+      "sha256": "4c0499d3bf8cbef4f14ea95e9c7e583ca1141dc7848de2e2d3ea14ff5c52d560"
+    },
+    {
+      "bytes": 219942,
+      "path": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/contracts/Transmuter.sol",
+      "sha256": "6d92f6f6bf7616059f755133e02485700f0531e161ecd8c8c47cfcfea5a98d5e"
+    },
+    {
+      "bytes": 1934,
+      "path": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/contracts/interfaces/IAvoidanceRateSource.sol",
+      "sha256": "11572ab5f48befd701669023d1e4b1a7edbca43ac743d456460f7005711cce46"
+    },
+    {
+      "bytes": 6533,
+      "path": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/contracts/interfaces/IBridgeRecoveryLedger.sol",
+      "sha256": "cb5384568046b776af4d4442e1e0e92a8b4d6f93ece84ed8a5ab42dc476fd6b8"
+    },
+    {
+      "bytes": 1727,
+      "path": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/contracts/interfaces/ICapController.sol",
+      "sha256": "1e7fb2aae60bc2dd286a8187039c6ecb4a20d475d7756fabb54a573e8e8a149f"
+    },
+    {
+      "bytes": 1121,
+      "path": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/contracts/interfaces/ICarryCoverage.sol",
+      "sha256": "1b1006d49d68037b44361903cd5353986dc50e535a245999902a6f5904d4e75d"
+    },
+    {
+      "bytes": 10481,
+      "path": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/contracts/interfaces/ICuratorBondEscrow.sol",
+      "sha256": "403c750bb8d4d1c2427ec4a1f01d364d7ded81e69fcb411aad9eb812fc63e651"
+    },
+    {
+      "bytes": 6527,
+      "path": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/contracts/interfaces/ICuratorCarryLedger.sol",
+      "sha256": "7614f6078eae0d35dfb89eb1de5f87402bafb2c1845291629ba49fe042e7dc23"
+    },
+    {
+      "bytes": 12476,
+      "path": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/contracts/interfaces/ICuratorRegistry.sol",
+      "sha256": "48f483725ec372fb9a1191370095c049c92edc48160fa73b0264f08362faadf8"
+    },
+    {
+      "bytes": 5398,
+      "path": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/contracts/interfaces/ICuratorVault.sol",
+      "sha256": "c2ba255565ce9072ed66de1c677650e924531ea8bd648a3e66f6afbcc89e4903"
+    },
+    {
+      "bytes": 2151,
+      "path": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/contracts/interfaces/IDeployableVenue.sol",
+      "sha256": "37a193e1240aaaed0d81e014cf0fc6c94f69fe1fc40a610f042713d7df2dce32"
+    },
+    {
+      "bytes": 5321,
+      "path": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/contracts/interfaces/IDeploymentVault.sol",
+      "sha256": "c9875096bd08fb211d8e8437502e8f76d24aadd895de740d79569aab2f7203d4"
+    },
+    {
+      "bytes": 1951,
+      "path": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/contracts/interfaces/IExternalVenue4626.sol",
+      "sha256": "b81372f34d827ec14c0130c24f2666489b15d035ca03ceb8cb821db69aa50343"
+    },
+    {
+      "bytes": 17673,
+      "path": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/contracts/interfaces/IPhaseD.sol",
+      "sha256": "cced6cfd2093ae37f797f6691b81c306122edc473e9bbc289f9d88913d7adc15"
+    },
+    {
+      "bytes": 1734,
+      "path": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/contracts/interfaces/IRedemptionEngine.sol",
+      "sha256": "c76f83f8230fd918f858983de4c0678e566b4047c5b2696406f2157307eecaa6"
+    },
+    {
+      "bytes": 1590,
+      "path": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/contracts/interfaces/ISellWallRouter.sol",
+      "sha256": "95b6fe219de3561c280ed4a460cbe86d68077cf93e9bac1f7dc2871c46938ecc"
+    },
+    {
+      "bytes": 2351,
+      "path": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/contracts/interfaces/ITransmuterDrawTracker.sol",
+      "sha256": "5664227703bae4c6378e6db446f905029d602c497778c2f3058050f5051ad440"
+    },
+    {
+      "bytes": 2501,
+      "path": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/contracts/invariants/CuratorRegistryInvariants.sol",
+      "sha256": "e36960ce94ff14f08a59ae5affd047d6d08b97b14e027cfbd21334556ea7d115"
+    },
+    {
+      "bytes": 33211,
+      "path": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/contracts/lens/CarryLens.sol",
+      "sha256": "a836369751ec7b86983690df7098c5199992624d554ffabd8a3f65bdd39af056"
+    },
+    {
+      "bytes": 15140,
+      "path": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/contracts/lib/AccessControl.sol",
+      "sha256": "a6e67ec0130b490ff005937f6b3a4e1e5ebb8f7ee67614316917b18f7c2759aa"
+    },
+    {
+      "bytes": 6137,
+      "path": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/contracts/lib/CarryWithdrawalWindow.sol",
+      "sha256": "05a7384e255f9088658ebe46126a1e44e88c271961e6fdd5aac62d0a293ba5e6"
+    },
+    {
+      "bytes": 13029,
+      "path": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/contracts/lib/Constants.sol",
+      "sha256": "633790f0dbe8c75a192d222e0cf28449e0c0f08caf2633dc7805737dc88472fd"
+    },
+    {
+      "bytes": 1887,
+      "path": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/contracts/lib/CuratorPhiStorage.sol",
+      "sha256": "0266784fc2df79411004eec459b3493f62158161997e41f0f422d9da774695d1"
+    },
+    {
+      "bytes": 4441,
+      "path": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/contracts/lib/DecimalNormalizer.sol",
+      "sha256": "c6b42246e77ada3a9d89a8c40a83a0f23868e707a0b8e063b03c43afdd9a051d"
+    },
+    {
+      "bytes": 10912,
+      "path": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/contracts/lib/Math.sol",
+      "sha256": "ae0679a28c64239c6f3df95af241e211917aa9f66476f19d4af071fcfcc09f81"
+    },
+    {
+      "bytes": 4456,
+      "path": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/contracts/lib/Tokenfactory.sol",
+      "sha256": "262849567071d093730af0c57175d7191bbdab70ee5685dc27a7d1f00093e1d6"
+    },
+    {
+      "bytes": 3957,
+      "path": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/contracts/lib/UpgradeDelay.sol",
+      "sha256": "a20e0b9c21c188df8ade628e53463d2774c36387f9f5ed3a0698178b8b625a61"
+    },
+    {
+      "bytes": 15197,
+      "path": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/contracts/vaults/BridgeRecoveryLedger.sol",
+      "sha256": "845f5bcad08a3709b5da47577749b30c5501184e562f3ae5f36b9b19e52207ea"
+    },
+    {
+      "bytes": 31325,
+      "path": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/contracts/vaults/CuratorBondEscrow.sol",
+      "sha256": "c68ea8c4bed14a4eaeb55238441cc49abef57a4a25445ea44ea2245b7f1ff62c"
+    },
+    {
+      "bytes": 43145,
+      "path": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/contracts/vaults/CuratorCarryLedger.sol",
+      "sha256": "fec1a31a6931c482f8c92aca32c366a65790624b949a8c1a4ce581c232b7cba8"
+    },
+    {
+      "bytes": 37973,
+      "path": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/contracts/vaults/CuratorIncentiveFacet.sol",
+      "sha256": "6f502f5c16fd94655c5177bb2fd0e6616e9ac26e95f49f157e1bef9106e35939"
+    },
+    {
+      "bytes": 5363,
+      "path": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/contracts/vaults/CuratorIncentiveStorage.sol",
+      "sha256": "065ae84461c23f4f921a7507f6445446f1a735069323b784c40aa0e89feb3538"
+    },
+    {
+      "bytes": 16385,
+      "path": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/contracts/vaults/CuratorRedemptionFacet.sol",
+      "sha256": "d56dd5132002f308b71ae3fcd018c9321d8b712d122938df03ad956e7a23fc5a"
+    },
+    {
+      "bytes": 14853,
+      "path": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/contracts/vaults/CuratorSupplyFacet.sol",
+      "sha256": "298d599e8aeac4ba8d357d5e35bb1b8644ccf9bbe5f7e98592db1085e5c73e03"
+    },
+    {
+      "bytes": 105556,
+      "path": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/contracts/vaults/CuratorVault.sol",
+      "sha256": "112eed575d07e56c7b99011090c735d4116a71e72512eccd14b5b12de0b828a0"
+    },
+    {
+      "bytes": 2980,
+      "path": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/contracts/vaults/DeploymentVault4626.sol",
+      "sha256": "631608141f0c12ec4d686e295acb18d9d319c03707fa50a0193f1ba416bac1b3"
+    },
+    {
+      "bytes": 50643,
+      "path": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/contracts/vaults/DeploymentVaultBase.sol",
+      "sha256": "7fd614b90ed49b8cc69359f0538fbcc220c75c48911fca0f8bcc9f95703430bb"
+    },
+    {
+      "bytes": 10134,
+      "path": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/contracts/vaults/DeploymentVaultFactory.sol",
+      "sha256": "be3a43e91e3dd503b04efb519c3a3d0999a6837dda02cd79774ff1c98dd07f17"
+    },
+    {
+      "bytes": 2248,
+      "path": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/lib/forge-std/src/Base.sol",
+      "sha256": "76b05dda37981797d3d403f29fc6cad79b46e2fc11da47d649ff13acb69158b2"
+    },
+    {
+      "bytes": 58826,
+      "path": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/lib/forge-std/src/StdAssertions.sol",
+      "sha256": "969d187807ab6efd54b3b5f255ff7b6f1b130797ddc54fefadc4e4dea9ee8d7b"
+    },
+    {
+      "bytes": 15470,
+      "path": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/lib/forge-std/src/StdChains.sol",
+      "sha256": "527455709ac3e7eaf762a86d472ab5081407c46846383e3a261df96b47ca0a4b"
+    },
+    {
+      "bytes": 33497,
+      "path": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/lib/forge-std/src/StdCheats.sol",
+      "sha256": "ff084bfd87e63ea8a7e16875744d17b0fbbe14ad0cb2d52d787841c6b5c2f7df"
+    },
+    {
+      "bytes": 1882,
+      "path": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/lib/forge-std/src/StdConstants.sol",
+      "sha256": "17dfd996881264de1e6af6697a3dc7a56ae8ff0717e4cb4f1685bd7fb3a45147"
+    },
+    {
+      "bytes": 1915,
+      "path": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/lib/forge-std/src/StdError.sol",
+      "sha256": "c1f7271f11a44628810ef6beb2da0c43add131ff9cfcac4d7acd633c269ccf7d"
+    },
+    {
+      "bytes": 7264,
+      "path": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/lib/forge-std/src/StdInvariant.sol",
+      "sha256": "7d3a62087c7d06766e99f8e4f4e50997b0ff8730fb304986f2c4cd895a67fbbd"
+    },
+    {
+      "bytes": 9643,
+      "path": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/lib/forge-std/src/StdJson.sol",
+      "sha256": "95c69f1c24a366a2d90e7c301ed61d165ccc42f9ccd6c468e5ede2950712c9fb"
+    },
+    {
+      "bytes": 2928,
+      "path": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/lib/forge-std/src/StdMath.sol",
+      "sha256": "0fa4e264a66aa539aa11950aee295555bce491c4ee3dd18ba8a702828368c46d"
+    },
+    {
+      "bytes": 17995,
+      "path": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/lib/forge-std/src/StdStorage.sol",
+      "sha256": "c3bdc55f5079ece5f4aaa5f6e2f4dc1c744eb17bbfdce18614e5787ee6ceff09"
+    },
+    {
+      "bytes": 10476,
+      "path": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/lib/forge-std/src/StdStyle.sol",
+      "sha256": "3803f5f2ef9a9a7f07342ee3a0522a615834d13130aeeeb9c1ef0444520fbc17"
+    },
+    {
+      "bytes": 9643,
+      "path": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/lib/forge-std/src/StdToml.sol",
+      "sha256": "d3fc05f5edc6abc22084e84eda605f8de2e2a1bd4908df992b431e73f0690cdd"
+    },
+    {
+      "bytes": 9504,
+      "path": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/lib/forge-std/src/StdUtils.sol",
+      "sha256": "5e40cd3d1bac6bb3268a28e9375a4c385a3b92aca109191173af0be9ec6c4de9"
+    },
+    {
+      "bytes": 1075,
+      "path": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/lib/forge-std/src/Test.sol",
+      "sha256": "2e69383110d088b4c413edf79bb71f9d05e4791625fb7fa53429d34440ea50dd"
+    },
+    {
+      "bytes": 134099,
+      "path": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/lib/forge-std/src/Vm.sol",
+      "sha256": "d898c65c852bd546abf5447a21b64b3567260f1b71f0c31615f3625d9afeb6a9"
+    },
+    {
+      "bytes": 71039,
+      "path": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/lib/forge-std/src/console.sol",
+      "sha256": "894dc6e40fe62d887df6243112d8c775df2db60babc3024ee04a5564b90af64d"
+    },
+    {
+      "bytes": 131,
+      "path": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/lib/forge-std/src/console2.sol",
+      "sha256": "62d8ccbd118fec4f99c5e847322d6ca0d7fbe6a0a16e5a26b0590869fcd69357"
+    },
+    {
+      "bytes": 2141,
+      "path": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/lib/forge-std/src/interfaces/IMulticall3.sol",
+      "sha256": "890a5b361034daa6006b3ba2275e743cd6197c4d81e3df5732cdce731d3c0868"
+    },
+    {
+      "bytes": 408927,
+      "path": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/lib/forge-std/src/safeconsole.sol",
+      "sha256": "fd74d8ed377e1470217cd6dce7699dcbc4e79b3893f17ae2a298c0e7e4418181"
+    },
+    {
+      "bytes": 4046,
+      "path": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/lib/openzeppelin-contracts-upgradeable/contracts/access/OwnableUpgradeable.sol",
+      "sha256": "d20bb6bb32dd1fdb895914012ad08dc1e4bbd66df2e75a02c1ca97d884df70ed"
+    },
+    {
+      "bytes": 144,
+      "path": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/lib/openzeppelin-contracts-upgradeable/contracts/proxy/utils/Initializable.sol",
+      "sha256": "a8b2a4ade9afe90f8e5026906c69911489389f2a892c5e4fe3de5cb918869251"
+    },
+    {
+      "bytes": 148,
+      "path": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/lib/openzeppelin-contracts-upgradeable/contracts/proxy/utils/UUPSUpgradeable.sol",
+      "sha256": "18fd32f4ee1c70a19b089839935db44400e59c4724b7e02e430defd1eb670eb5"
+    },
+    {
+      "bytes": 12148,
+      "path": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/lib/openzeppelin-contracts-upgradeable/contracts/token/ERC20/ERC20Upgradeable.sol",
+      "sha256": "96832b6e848020275ca4f4ef1ba32b7d2b541dc0daf26bca19ea8d0b1b3df68e"
+    },
+    {
+      "bytes": 15092,
+      "path": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/lib/openzeppelin-contracts-upgradeable/contracts/token/ERC20/extensions/ERC4626Upgradeable.sol",
+      "sha256": "c960ee9924756616ae35391e67b4adbc95c59bee56e60d8b9c6150301f6594a7"
+    },
+    {
+      "bytes": 1215,
+      "path": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/lib/openzeppelin-contracts-upgradeable/contracts/utils/ContextUpgradeable.sol",
+      "sha256": "caf06b4c93bbc1d54eb772e76e949bd4a2520c535cc591d07e57cbafaf90b2fd"
+    },
+    {
+      "bytes": 7018,
+      "path": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/lib/openzeppelin-contracts/contracts/access/AccessControl.sol",
+      "sha256": "97abba9ae4ee97f16f17b7b688d90f6f1195b79edfba344eacc58406e088b51e"
+    },
+    {
+      "bytes": 3343,
+      "path": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/lib/openzeppelin-contracts/contracts/access/IAccessControl.sol",
+      "sha256": "140304b7e99d517c57a13f391dfd3b550ca633a507f7b2af130f391b6cd89cc5"
+    },
+    {
+      "bytes": 4454,
+      "path": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/lib/openzeppelin-contracts/contracts/interfaces/IERC1363.sol",
+      "sha256": "9c3a75a925a6dac9e88b03cddc58d42fe3131b0aaaad84408521f3f7af2f991b"
+    },
+    {
+      "bytes": 193,
+      "path": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/lib/openzeppelin-contracts/contracts/interfaces/IERC165.sol",
+      "sha256": "dfb3f56fa928a7c6cae41a7ce2c86b9210fa18d33fa26389099d66a0fa790368"
+    },
+    {
+      "bytes": 637,
+      "path": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/lib/openzeppelin-contracts/contracts/interfaces/IERC1967.sol",
+      "sha256": "c4e901318ab6d4963582c62c62ce988a34c68dbae71846b67decacde79e9a317"
+    },
+    {
+      "bytes": 182,
+      "path": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/lib/openzeppelin-contracts/contracts/interfaces/IERC20.sol",
+      "sha256": "0158e2d3e0e28bedd99eec13dcf1a8aa3a70a5b7e4bb2ad709609c95fcc740d1"
+    },
+    {
+      "bytes": 216,
+      "path": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/lib/openzeppelin-contracts/contracts/interfaces/IERC20Metadata.sol",
+      "sha256": "0ef8d844d8e066abd5c0d8cc1c550c89f2628a4ea9c9bb16c7593d4207800ca8"
+    },
+    {
+      "bytes": 12210,
+      "path": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/lib/openzeppelin-contracts/contracts/interfaces/IERC4626.sol",
+      "sha256": "a43d346b74ce2cfa871ce3386aaaf6aec719e205e7c8148efc1c95612fc7b8eb"
+    },
+    {
+      "bytes": 740,
+      "path": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/lib/openzeppelin-contracts/contracts/interfaces/IERC5267.sol",
+      "sha256": "f89772d2d4fafcbef8b73bb10ee9a3373edec2eedb2f1b302320915b351dc3d1"
+    },
+    {
+      "bytes": 882,
+      "path": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/lib/openzeppelin-contracts/contracts/interfaces/draft-IERC1822.sol",
+      "sha256": "73653312bc2eda0ec231553a5295242eaef2d4f46a023532d45fe76cbd0f565f"
+    },
+    {
+      "bytes": 6540,
+      "path": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/lib/openzeppelin-contracts/contracts/interfaces/draft-IERC6093.sol",
+      "sha256": "fa7068f56bc180571a6095be6eaef06d51dbe81e30cb128397d993c9599ecc30"
+    },
+    {
+      "bytes": 14522,
+      "path": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/lib/openzeppelin-contracts/contracts/proxy/Clones.sol",
+      "sha256": "06c768a2b794ea59dd6d6c1bfe33cf5098a4a8921aec14cf066576a2bffafce6"
+    },
+    {
+      "bytes": 2636,
+      "path": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/lib/openzeppelin-contracts/contracts/proxy/ERC1967/ERC1967Proxy.sol",
+      "sha256": "41a3040398d53999dea3251ff8906e11ec1a699362a1d8f4a55bfc7709cc00f3"
+    },
+    {
+      "bytes": 6260,
+      "path": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/lib/openzeppelin-contracts/contracts/proxy/ERC1967/ERC1967Utils.sol",
+      "sha256": "a89ba2032ab25959c6fde1e508ebf8f966ff632703d3ef79684f578a8fa8033f"
+    },
+    {
+      "bytes": 2697,
+      "path": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/lib/openzeppelin-contracts/contracts/proxy/Proxy.sol",
+      "sha256": "fa8aae37b2939371fcbce48b814c0d5c7e57e3e267f348459f29941937746c98"
+    },
+    {
+      "bytes": 473,
+      "path": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/lib/openzeppelin-contracts/contracts/proxy/beacon/IBeacon.sol",
+      "sha256": "c1c9726bbb0ec4c540c7c98059dcded69a8586b46c168036672381033ee76239"
+    },
+    {
+      "bytes": 9279,
+      "path": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/lib/openzeppelin-contracts/contracts/proxy/utils/Initializable.sol",
+      "sha256": "f527a063813c2bf60c153fb08e38539578935402894fcc36fac42324ca325d3b"
+    },
+    {
+      "bytes": 6323,
+      "path": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/lib/openzeppelin-contracts/contracts/proxy/utils/UUPSUpgradeable.sol",
+      "sha256": "b5af3bfd79a32c6da2d09b0be38d9b63dcd0d159a1a4a0198431fd00acc1fd52"
+    },
+    {
+      "bytes": 10800,
+      "path": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/lib/openzeppelin-contracts/contracts/token/ERC20/ERC20.sol",
+      "sha256": "50f34ae16a067a41c2c1091445d11d63788e54c717677cb6d6b0e4cdea2ad21d"
+    },
+    {
+      "bytes": 2781,
+      "path": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/lib/openzeppelin-contracts/contracts/token/ERC20/IERC20.sol",
+      "sha256": "01b6f5c4fa45fd38822b286ecef6daf983d27306dd6362496fa71b3e4600b72c"
+    },
+    {
+      "bytes": 2721,
+      "path": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/lib/openzeppelin-contracts/contracts/token/ERC20/extensions/ERC20Permit.sol",
+      "sha256": "53584e84cd4851447b3149219f8c1b41397f7c753f85da07eda7f17ac6846e47"
+    },
+    {
+      "bytes": 13125,
+      "path": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/lib/openzeppelin-contracts/contracts/token/ERC20/extensions/ERC4626.sol",
+      "sha256": "e4753424e90eaba391e8ba78bc86c32cf2a38497a2211061f017ae5e93abc08a"
+    },
+    {
+      "bytes": 684,
+      "path": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/lib/openzeppelin-contracts/contracts/token/ERC20/extensions/IERC20Metadata.sol",
+      "sha256": "0b7132f17d14d1d84b41b0bb429be62dafdff00fd3470f68724d8018eb07f57a"
+    },
+    {
+      "bytes": 3808,
+      "path": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/lib/openzeppelin-contracts/contracts/token/ERC20/extensions/IERC20Permit.sol",
+      "sha256": "c302edfbf7f396e1130be81278c5c994543868f0f5bf0c0fb3f557e166d8d3f2"
+    },
+    {
+      "bytes": 13963,
+      "path": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/lib/openzeppelin-contracts/contracts/token/ERC20/utils/SafeERC20.sol",
+      "sha256": "2a29d6f5e9789cd48c1630fa7fa9b870316bf88e53f0a5af7882fe09610ca1eb"
+    },
+    {
+      "bytes": 6803,
+      "path": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/lib/openzeppelin-contracts/contracts/utils/Address.sol",
+      "sha256": "73e54e15285455f0e01e136c3663732641537614723ae5dbd820eb3cb036b1fd"
+    },
+    {
+      "bytes": 14701,
+      "path": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/lib/openzeppelin-contracts/contracts/utils/Bytes.sol",
+      "sha256": "12333e27166b8e48d2ff740edad32da64255de82db37305a17936486f6ac5a4f"
+    },
+    {
+      "bytes": 963,
+      "path": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/lib/openzeppelin-contracts/contracts/utils/Context.sol",
+      "sha256": "847fda5460fee70f56f4200f59b82ae622bb03c79c77e67af010e31b7e2cc5b6"
+    },
+    {
+      "bytes": 4372,
+      "path": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/lib/openzeppelin-contracts/contracts/utils/Create2.sol",
+      "sha256": "9623aa59745a23a72f313adc5adbf583968bf366a7cbf3fc43c1148d7d2c3c86"
+    },
+    {
+      "bytes": 896,
+      "path": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/lib/openzeppelin-contracts/contracts/utils/Errors.sol",
+      "sha256": "0704b9d6c032cca8512a3bc3f30f49f86f1f03102d2896a3d23e794b82efea66"
+    },
+    {
+      "bytes": 5547,
+      "path": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/lib/openzeppelin-contracts/contracts/utils/LowLevelCall.sol",
+      "sha256": "e128cbe9c6c406d5a42c26e4079c0a95b369ce552f2d0c3dfd2fcb836c5708f2"
+    },
+    {
+      "bytes": 6094,
+      "path": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/lib/openzeppelin-contracts/contracts/utils/Memory.sol",
+      "sha256": "7163c8f867f59e7af3702695b3a4e54eb7564850ff4c80ac90065e406fe7fe83"
+    },
+    {
+      "bytes": 1490,
+      "path": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/lib/openzeppelin-contracts/contracts/utils/Nonces.sol",
+      "sha256": "9b4cbb85d1f5053c744e83302538eb643a713ffd14bc37665b224f1c66529339"
+    },
+    {
+      "bytes": 1973,
+      "path": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/lib/openzeppelin-contracts/contracts/utils/Panic.sol",
+      "sha256": "270fc8401c1a13fae6a7a4a2dd6e381b95d658896701e51f0d3e2688acab3dec"
+    },
+    {
+      "bytes": 4766,
+      "path": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/lib/openzeppelin-contracts/contracts/utils/ReentrancyGuard.sol",
+      "sha256": "94e409e8f6e3184236651a6cc2b1a6a3ea0f0a25eb85b71e524ad5791bb2fbc8"
+    },
+    {
+      "bytes": 2848,
+      "path": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/lib/openzeppelin-contracts/contracts/utils/ReentrancyGuardTransient.sol",
+      "sha256": "cff7c20aed945d939b764d876adbd42e1b7725d62d5b1f2bd303db237567b575"
+    },
+    {
+      "bytes": 4310,
+      "path": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/lib/openzeppelin-contracts/contracts/utils/ShortStrings.sol",
+      "sha256": "1cfa08d3c551e9ec0b9cd249b09987f04e7e90f352e1a5e3b0d6a3bc426b3de7"
+    },
+    {
+      "bytes": 4182,
+      "path": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/lib/openzeppelin-contracts/contracts/utils/StorageSlot.sol",
+      "sha256": "75704538dcb223239280c6726d9a31cf769a7816718517c997fc7d63bdb70778"
+    },
+    {
+      "bytes": 21538,
+      "path": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/lib/openzeppelin-contracts/contracts/utils/Strings.sol",
+      "sha256": "e318709bbe73a7831d64c1351e8bdc43780b245f25191234e361e6ab9b98c67b"
+    },
+    {
+      "bytes": 5075,
+      "path": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/lib/openzeppelin-contracts/contracts/utils/TransientSlot.sol",
+      "sha256": "ea92f361d697ba8b1fbd322b4d84b989998862c21fbebfa4b45289dc94a9eea2"
+    },
+    {
+      "bytes": 12152,
+      "path": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/lib/openzeppelin-contracts/contracts/utils/cryptography/ECDSA.sol",
+      "sha256": "ba7c2d314fcd61c9783e0b3f0c664d004b76b408fda6a84edc8267d17c5012d6"
+    },
+    {
+      "bytes": 6695,
+      "path": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/lib/openzeppelin-contracts/contracts/utils/cryptography/EIP712.sol",
+      "sha256": "2845caaaf70757b6cce612ae4ffbec2c382cb3d1cb9765c98fa649c0f5f1c794"
+    },
+    {
+      "bytes": 8631,
+      "path": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/lib/openzeppelin-contracts/contracts/utils/cryptography/MessageHashUtils.sol",
+      "sha256": "538a0d7c4f0ec5a8562f58561890f7b49d14580674ecf58bc5f505b45c73df65"
+    },
+    {
+      "bytes": 879,
+      "path": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/lib/openzeppelin-contracts/contracts/utils/introspection/ERC165.sol",
+      "sha256": "61a2b12c96857aaa35f48aeda67a4281637a42494c0b3795be0ae976aa7b3793"
+    },
+    {
+      "bytes": 871,
+      "path": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/lib/openzeppelin-contracts/contracts/utils/introspection/IERC165.sol",
+      "sha256": "9055c2994b37dea1a41b7b7926dcb510f05dbe2540b0aafc5fbee9558fffd0ca"
+    },
+    {
+      "bytes": 32664,
+      "path": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/lib/openzeppelin-contracts/contracts/utils/math/Math.sol",
+      "sha256": "bdfdbe133991c0c78042957ff5cd97167926fcaf6d15664f3835a076cb066457"
+    },
+    {
+      "bytes": 34940,
+      "path": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/lib/openzeppelin-contracts/contracts/utils/math/SafeCast.sol",
+      "sha256": "5779bc848bde39f1ad7bc02b4f708a0040888e0083b1a33f119cd94639350134"
+    },
+    {
+      "bytes": 2613,
+      "path": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/lib/openzeppelin-contracts/contracts/utils/math/SignedMath.sol",
+      "sha256": "1ed50b1056af886752f0fb48a0165d381e69bb4a4b18b893b066dc144a7e08d7"
+    },
+    {
+      "bytes": 15218,
+      "path": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/test/CarryCoverage.t.sol",
+      "sha256": "7d5a60cd83865b8362c31da2619362d5c174dfab69dcabb60fae0905d51f7db9"
+    },
+    {
+      "bytes": 34713,
+      "path": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/test/CarryLens.t.sol",
+      "sha256": "a4ae628ff02fb8bb468e623d8be5bced62b4575d0b0981f53e62978002b156bd"
+    },
+    {
+      "bytes": 26507,
+      "path": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/test/CuratorRateStage4.t.sol",
+      "sha256": "218acee0b6b4c221b21beb9d66ac027aef9d3859be09eb98dbed810d96251d7a"
+    },
+    {
+      "bytes": 36971,
+      "path": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/test/CuratorVaultFactory.t.sol",
+      "sha256": "c1c13e2006d0c164cb23eaa9f7afd91a8bdba444bca49a22ef2414867af6ff2c"
+    },
+    {
+      "bytes": 7106,
+      "path": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/test/DeploymentVault/DVFixture.sol",
+      "sha256": "8856eb0c91acea27769f2a7b7a1219ebeac573b85591521580a5fa30166a8ada"
+    },
+    {
+      "bytes": 5534,
+      "path": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/test/DeploymentVault/MockExternalVenue.sol",
+      "sha256": "0e099812b3b9f912b042a113d66f3910d8a9f80f3d6a42728894f1ddb01fcdf8"
+    },
+    {
+      "bytes": 189798,
+      "path": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/test/Transmuter.t.sol",
+      "sha256": "8159b176687a07a82a7b5292d0f1df6a139b8b5f27a143ae5703f7ca347eda01"
+    },
+    {
+      "bytes": 3110,
+      "path": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/test/mocks/MockDeploymentVaultProvenance.sol",
+      "sha256": "6694e203558c28539c20f2c5dd45b1cda315b5d8aa069195fd069df10e84eb2e"
+    },
+    {
+      "bytes": 1272,
+      "path": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/foundry.toml",
+      "sha256": "e9474316ed6eddeabef8c020b20a568237c6757913ff2da9ba4e095c1325818d"
+    },
+    {
+      "bytes": 180,
+      "path": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/remappings.txt",
+      "sha256": "2edab7ad60797238f449afe33573ab97b1c5baa288fca8cc81fc71e62d41be51"
+    },
+    {
+      "bytes": 278,
+      "path": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/foundry.lock",
+      "sha256": "0e5b7fec6b1590704f82b90ed84ea31620b37557a21775c31dc42df658d93b0f"
+    },
+    {
+      "bytes": 240812,
+      "path": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/docs/experiments/carry-paired-artifact-review-20261030/inputs/original/CuratorIncentiveFacet.json",
+      "sha256": "51812479ef1c1aafb1e23267b1a20ba6065e456b2a57657767d1ec87fb8f0bd8"
+    },
+    {
+      "bytes": 221926,
+      "path": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/docs/experiments/carry-paired-artifact-review-20261030/inputs/original/CuratorCarryLedger.json",
+      "sha256": "b8c015b0cad74c1912403e83a3cdb966016d29ca2e86c6902924a6bf75b770aa"
+    },
+    {
+      "bytes": 43145,
+      "path": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/docs/experiments/carry-paired-artifact-review-20261030/inputs/original/CuratorCarryLedger.sol",
+      "sha256": "fec1a31a6931c482f8c92aca32c366a65790624b949a8c1a4ce581c232b7cba8"
+    },
+    {
+      "bytes": 245336,
+      "path": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/docs/experiments/carry-paired-artifact-review-20261030/inputs/candidate/CuratorIncentiveFacet.json",
+      "sha256": "997fcccbbc8b004231eee1c6a441cc5cf7292399bd01d6b915dc2b18989bbc64"
+    },
+    {
+      "bytes": 222550,
+      "path": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/docs/experiments/carry-paired-artifact-review-20261030/inputs/candidate/CuratorCarryLedger.json",
+      "sha256": "2f29bb283cd6428f606c5198c06907e8c17f58738711c6346b1961592dd60faf"
+    },
+    {
+      "bytes": 43330,
+      "path": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/docs/experiments/carry-paired-artifact-review-20261030/inputs/candidate/CuratorCarryLedger.sol",
+      "sha256": "49d785b0ec4081db10e018ccf6824dd8907dc0881e2b65c9cc135adf57cc0c13"
+    }
+  ],
+  "original_source_bytes": 2431433,
+  "package_files": {
+    "README.md": {
+      "bytes": 9312,
+      "sha256": "5113defd4685e31b97f8e64d08a9df8bbee7d1ca16b2c6ad32ee514ec8434be0"
+    },
+    "build_inputs.py": {
+      "bytes": 9592,
+      "sha256": "b0db83e7f47f945874dd6013a009eebf503cfe72f89c4cabdccc15980e0a49f2"
+    },
+    "candidate.input.json": {
+      "bytes": 2511280,
+      "sha256": "919c6822af176cc874508dd25e5a2aeaf68b9e8773feebb34dd1fe2e402231be"
+    },
+    "configs/foundry.lock": {
+      "bytes": 278,
+      "sha256": "0e5b7fec6b1590704f82b90ed84ea31620b37557a21775c31dc42df658d93b0f"
+    },
+    "configs/foundry.toml": {
+      "bytes": 1272,
+      "sha256": "e9474316ed6eddeabef8c020b20a568237c6757913ff2da9ba4e095c1325818d"
+    },
+    "configs/remappings.txt": {
+      "bytes": 180,
+      "sha256": "2edab7ad60797238f449afe33573ab97b1c5baa288fca8cc81fc71e62d41be51"
+    },
+    "controls/final-real-group-liveness-sandbox.json": {
+      "bytes": 299,
+      "sha256": "575c55618725557f9d8900adb02d5c8e0767c708f63103fc7970425fc55c1d4e"
+    },
+    "controls/final-real-group-liveness-sandbox.log": {
+      "bytes": 4946,
+      "sha256": "cc3e932f8f2eb205cc0d6e66c855406e751783369b33bd19a2a04c399a48866c"
+    },
+    "controls/final-synthetic.json": {
+      "bytes": 269,
+      "sha256": "52c0c4ff28a46b4c4e7d390717b1583c63861573ed978b3b4d7647a99d61ccc1"
+    },
+    "controls/final-synthetic.log": {
+      "bytes": 2993,
+      "sha256": "c852b1309ebf30d2121fe3d003563764213653a09715b471ad19dbb5a671ede0"
+    },
+    "controls/real-group-liveness-sandbox.json": {
+      "bytes": 252,
+      "sha256": "f54964cfad5d0f6051eb1c2cb77fcee0c98a5633e64334043a6023c5d5094a2d"
+    },
+    "controls/real-group-liveness-sandbox.log": {
+      "bytes": 2663,
+      "sha256": "08ba81e87b970e9e22fda04c07c18df933ea39d0af90907da15c516a59bde1f4"
+    },
+    "controls/review-fix-final42-real-group-liveness-sandbox.json": {
+      "bytes": 299,
+      "sha256": "be860544f6e6d1167ba7491fc613c3ac979f48f958cb5726aac97d354098c355"
+    },
+    "controls/review-fix-final42-real-group-liveness-sandbox.log": {
+      "bytes": 12527,
+      "sha256": "6abef9cc432a8a001781beeb0f36c7833b80f9859054e2378c544b81ed4d65ed"
+    },
+    "controls/review-fix-final42-synthetic.json": {
+      "bytes": 269,
+      "sha256": "a87655fc3f576da329a03779eee779bac47d92296391741e016fa19fa89c2184"
+    },
+    "controls/review-fix-final42-synthetic.log": {
+      "bytes": 4763,
+      "sha256": "08b71dab18c40efd1efe3480bf36e918feab53f0218400e11a456766c16b5f51"
+    },
+    "controls/review-fix-real-group-liveness-sandbox.json": {
+      "bytes": 299,
+      "sha256": "0b512c8f8e2ffe2e9389430fe56ff54318e13554d6cc03398f1fe56dd70acfe1"
+    },
+    "controls/review-fix-real-group-liveness-sandbox.log": {
+      "bytes": 11600,
+      "sha256": "57091297d6ee977b21d7385a5ef378e9d7502c566a63fbceeebecb2b9c9e57a5"
+    },
+    "controls/review-fix-synthetic.json": {
+      "bytes": 269,
+      "sha256": "381c00614077561c5c89d83111b550fd9cdcef41ffabd9a6e861df2713259217"
+    },
+    "controls/review-fix-synthetic.log": {
+      "bytes": 4625,
+      "sha256": "73b827bde847c252dde48d18f9248707aaa7c28e631fff7214504164627c667e"
+    },
+    "controls/synthetic.json": {
+      "bytes": 269,
+      "sha256": "b7edae952df44dabfe41298672869b8d4895829da842b410c852e14615816ab7"
+    },
+    "controls/synthetic.log": {
+      "bytes": 2663,
+      "sha256": "6efa7f294c9b20001e830a4b8cb8dce915a581f5ea5ed00b5eb28a928a227ce2"
+    },
+    "historical-helper.py": {
+      "bytes": 7526,
+      "sha256": "68dd3b6f654615563dc3c9c113ca6354340766ef1caf9192898e88bc6cc7a9de"
+    },
+    "history/INITIAL_CONTROL_FAILURES.json": {
+      "bytes": 1488,
+      "sha256": "583933c891a994f24f659aa6901c4958c4a62ae183bb75436c567ff46524b32d"
+    },
+    "history/initial-actual-control-transcript-excerpt.txt": {
+      "bytes": 1116,
+      "sha256": "f59c4c8f406f265ab81bb6ba5b6f1123be990ab242ef7af88cd1891582e3f7c9"
+    },
+    "history/initial-superseded-plan.json": {
+      "bytes": 44435,
+      "sha256": "919eb9987de86fe4b4b37ba44429f76b99da7e34911b6ba7e3ef5abc6c25fe51"
+    },
+    "history/interim-653baf31/PLAN.json": {
+      "bytes": 49653,
+      "sha256": "653baf31517ce85b28cbaddefd5a573e051a174a31cb28828d4be874561ffc60"
+    },
+    "history/interim-653baf31/run_pair.py": {
+      "bytes": 24856,
+      "sha256": "57404a74e5a9666e18552082381d3ce3d3498d085344a76fc91b0a4406eaab7a"
+    },
+    "history/interim-653baf31/test_controls.py": {
+      "bytes": 19400,
+      "sha256": "e5a271dd604dea25b26719e058d6cf3226e94f59c6e15b018bc3c4f1521fb4df"
+    },
+    "history/reviewed-a424cfb1/FILES_SHA256.json": {
+      "bytes": 965,
+      "sha256": "5c5af8486963f05eb129308bfd27e6d43a885eeaaca812d13465ff7baaa4ecf1"
+    },
+    "history/reviewed-a424cfb1/HANDOFF.json": {
+      "bytes": 5046,
+      "sha256": "d6cc0d70c3cf20312dea7d670ac5d4f5aca56509c625d999a7d7f92999646a94"
+    },
+    "history/reviewed-a424cfb1/PLAN.json": {
+      "bytes": 46323,
+      "sha256": "a424cfb1a762ee7af2d0248a58f72f6225e0f235b27f7475f73d4dd3ffe20883"
+    },
+    "history/reviewed-a424cfb1/README.md": {
+      "bytes": 8284,
+      "sha256": "1dee4bc4aee2a2091376f9a01481b7560c1d1c434a9213ac2a548af120697bb4"
+    },
+    "history/reviewed-a424cfb1/build_inputs.py": {
+      "bytes": 8789,
+      "sha256": "8e3e269eef09a34e8a812d33dc86c18e03bc398795ad1489b9b32ae6bafde80c"
+    },
+    "history/reviewed-a424cfb1/controls/final-real-group-liveness-sandbox.json": {
+      "bytes": 299,
+      "sha256": "575c55618725557f9d8900adb02d5c8e0767c708f63103fc7970425fc55c1d4e"
+    },
+    "history/reviewed-a424cfb1/controls/final-real-group-liveness-sandbox.log": {
+      "bytes": 4946,
+      "sha256": "cc3e932f8f2eb205cc0d6e66c855406e751783369b33bd19a2a04c399a48866c"
+    },
+    "history/reviewed-a424cfb1/controls/final-synthetic.json": {
+      "bytes": 269,
+      "sha256": "52c0c4ff28a46b4c4e7d390717b1583c63861573ed978b3b4d7647a99d61ccc1"
+    },
+    "history/reviewed-a424cfb1/controls/final-synthetic.log": {
+      "bytes": 2993,
+      "sha256": "c852b1309ebf30d2121fe3d003563764213653a09715b471ad19dbb5a671ede0"
+    },
+    "history/reviewed-a424cfb1/run_pair.py": {
+      "bytes": 21458,
+      "sha256": "2c1ff91ee551c50ff091eb32e1d9dd047a6311c547f26fcf48d0319d115200e4"
+    },
+    "history/reviewed-a424cfb1/test_controls.py": {
+      "bytes": 13593,
+      "sha256": "a2e349a5c8fac3ce0c717857a576fdbb3196110cd4ffd72d33e352675f44e830"
+    },
+    "history/second-superseded-plan.json": {
+      "bytes": 46166,
+      "sha256": "2544a25d0e6a49f41f8561a965df8ac6c6d45702ecbb0de4b1265ef2fbb99347"
+    },
+    "keccak.py": {
+      "bytes": 1454,
+      "sha256": "0b4cd00d170aa486e9a6c4f8fd93dcd2b3538baa0baa02c361b2bf30d68c3771"
+    },
+    "monitor.py": {
+      "bytes": 28947,
+      "sha256": "07915a155e307eb47fa796264f52ee8f35d490f156832fad150eeae293a37b89"
+    },
+    "original.input.json": {
+      "bytes": 2511089,
+      "sha256": "b01b5e259e5b0431cb9b75daf3df58e312aaabd2e8e3a17986e6d32b827811ad"
+    },
+    "run_pair.py": {
+      "bytes": 24934,
+      "sha256": "9a2ae58ed79ebfff75f87d8a694eed2e1a221abbd5c7a81190b349c439b9e31b"
+    },
+    "saved/candidate/CuratorCarryLedger.json": {
+      "bytes": 222550,
+      "sha256": "2f29bb283cd6428f606c5198c06907e8c17f58738711c6346b1961592dd60faf"
+    },
+    "saved/candidate/CuratorCarryLedger.sol": {
+      "bytes": 43330,
+      "sha256": "49d785b0ec4081db10e018ccf6824dd8907dc0881e2b65c9cc135adf57cc0c13"
+    },
+    "saved/candidate/CuratorIncentiveFacet.json": {
+      "bytes": 245336,
+      "sha256": "997fcccbbc8b004231eee1c6a441cc5cf7292399bd01d6b915dc2b18989bbc64"
+    },
+    "saved/original/CuratorCarryLedger.json": {
+      "bytes": 221926,
+      "sha256": "b8c015b0cad74c1912403e83a3cdb966016d29ca2e86c6902924a6bf75b770aa"
+    },
+    "saved/original/CuratorCarryLedger.sol": {
+      "bytes": 43145,
+      "sha256": "fec1a31a6931c482f8c92aca32c366a65790624b949a8c1a4ce581c232b7cba8"
+    },
+    "saved/original/CuratorIncentiveFacet.json": {
+      "bytes": 240812,
+      "sha256": "51812479ef1c1aafb1e23267b1a20ba6065e456b2a57657767d1ec87fb8f0bd8"
+    },
+    "test_controls.py": {
+      "bytes": 19622,
+      "sha256": "7eb0c6d2a270aaab634eed58ea145ffc4b942ec2505788bce52b41a52d2e7ba7"
+    }
+  },
+  "paired_deadline_covers": [
+    "both compiler phases",
+    "output validation",
+    "comparison",
+    "post-pin verification",
+    "final group checks",
+    "cancellation seal",
+    "terminal acceptance"
+  ],
+  "primary_documentation": [
+    "https://docs.soliditylang.org/en/v0.8.28/using-the-compiler.html#input-description",
+    "https://docs.soliditylang.org/en/v0.8.28/using-the-compiler.html#output-description",
+    "https://docs.soliditylang.org/en/v0.8.28/metadata.html"
+  ],
+  "saved_artifacts": {
+    "candidate": {
+      "facet_artifact": "saved/candidate/CuratorIncentiveFacet.json",
+      "ledger_artifact": "saved/candidate/CuratorCarryLedger.json",
+      "ledger_source": "saved/candidate/CuratorCarryLedger.sol"
+    },
+    "original": {
+      "facet_artifact": "saved/original/CuratorIncentiveFacet.json",
+      "ledger_artifact": "saved/original/CuratorCarryLedger.json",
+      "ledger_source": "saved/original/CuratorCarryLedger.sol"
+    }
+  },
+  "settings": {
+    "evmVersion": "prague",
+    "libraries": {},
+    "metadata": {
+      "bytecodeHash": "ipfs"
+    },
+    "optimizer": {
+      "enabled": true,
+      "runs": 200
+    },
+    "outputSelection": {
+      "*": {
+        "": [
+          "ast"
+        ]
+      },
+      "contracts/vaults/CuratorCarryLedger.sol": {
+        "CuratorCarryLedger": [
+          "abi",
+          "metadata",
+          "storageLayout",
+          "ir",
+          "irOptimized",
+          "evm.bytecode.object",
+          "evm.bytecode.sourceMap",
+          "evm.bytecode.linkReferences",
+          "evm.deployedBytecode.object",
+          "evm.deployedBytecode.sourceMap",
+          "evm.deployedBytecode.linkReferences",
+          "evm.deployedBytecode.immutableReferences",
+          "evm.methodIdentifiers"
+        ]
+      },
+      "contracts/vaults/CuratorIncentiveFacet.sol": {
+        "CuratorIncentiveFacet": [
+          "abi",
+          "metadata",
+          "storageLayout",
+          "ir",
+          "irOptimized",
+          "evm.bytecode.object",
+          "evm.bytecode.sourceMap",
+          "evm.bytecode.linkReferences",
+          "evm.deployedBytecode.object",
+          "evm.deployedBytecode.sourceMap",
+          "evm.deployedBytecode.linkReferences",
+          "evm.deployedBytecode.immutableReferences",
+          "evm.methodIdentifiers"
+        ]
+      }
+    },
+    "remappings": [
+      ":@openzeppelin/contracts-upgradeable/=lib/openzeppelin-contracts-upgradeable/contracts/",
+      ":@openzeppelin/contracts/=lib/openzeppelin-contracts/contracts/",
+      ":erc4626-tests/=lib/openzeppelin-contracts-upgradeable/lib/erc4626-tests/",
+      ":forge-std/=lib/forge-std/src/",
+      ":halmos-cheatcodes/=lib/openzeppelin-contracts-upgradeable/lib/halmos-cheatcodes/src/",
+      ":openzeppelin-contracts-upgradeable/=lib/openzeppelin-contracts-upgradeable/",
+      ":openzeppelin-contracts/=lib/openzeppelin-contracts/"
+    ],
+    "viaIR": true
+  },
+  "source_count": 126,
+  "source_head": "15e9203459bbe7ffb89d8c591ca1821abebac49a",
+  "source_root": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation",
+  "status": "PREPARED_NOT_EXECUTED",
+  "strict_json": "Reject duplicate keys, NaN/Infinity/-Infinity, overflow floats and numeric-parser ValueError.",
+  "terminal_authentication": "Raw equality booleans/deltas remain observations. Publish hypothesis classifications only after post-pins, all-group cleanup, cancellation seal and shared deadline checks. Any terminal failure invalidates dependent labels."
+}

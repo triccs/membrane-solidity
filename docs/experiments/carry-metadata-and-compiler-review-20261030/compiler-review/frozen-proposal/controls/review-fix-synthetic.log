@@ -1,0 +1,46 @@
+test_aggregate_cap_stops_and_cleans (test_controls.Controls.test_aggregate_cap_stops_and_cleans) ... ok
+test_authenticated_import_refuses_tamper (test_controls.Controls.test_authenticated_import_refuses_tamper) ... ok
+test_both_pipes_above_os_buffer_drained (test_controls.Controls.test_both_pipes_above_os_buffer_drained) ... ok
+test_bounded_success_stdin_and_sanitized_environment (test_controls.Controls.test_bounded_success_stdin_and_sanitized_environment) ... ok
+test_comparison_crossing_deadline_keeps_only_raw_observations (test_controls.Controls.test_comparison_crossing_deadline_keeps_only_raw_observations) ... ok
+test_complete_fake_output_parser_positive (test_controls.Controls.test_complete_fake_output_parser_positive) ... ok
+test_disk_two_gib_floor_is_stronger_than_monitor (test_controls.Controls.test_disk_two_gib_floor_is_stronger_than_monitor) ... ok
+test_duplicate_json_refused (test_controls.Controls.test_duplicate_json_refused) ... ok
+test_foreign_compiler_refuses_before_launch (test_controls.Controls.test_foreign_compiler_refuses_before_launch) ... ok
+test_global_lock_contention (test_controls.Controls.test_global_lock_contention) ... ok
+test_group_rss_floor_cleans (test_controls.Controls.test_group_rss_floor_cleans) ... ok
+test_incomplete_original_never_launches_candidate (test_controls.Controls.test_incomplete_original_never_launches_candidate) ... ok
+test_incomplete_original_refuses (test_controls.Controls.test_incomplete_original_refuses) ... ok
+test_incomplete_source_map_refused (test_controls.Controls.test_incomplete_source_map_refused) ... ok
+test_json_error_prague_refused (test_controls.Controls.test_json_error_prague_refused) ... ok
+test_keccak_known_answers_and_rate_boundary (test_controls.Controls.test_keccak_known_answers_and_rate_boundary) ... ok
+test_live_memory_floor_cleans (test_controls.Controls.test_live_memory_floor_cleans) ... ok
+test_metadata_source_tamper_refused (test_controls.Controls.test_metadata_source_tamper_refused) ... ok
+test_missing_ir_field_refused (test_controls.Controls.test_missing_ir_field_refused) ... ok
+test_non_json_numeric_constants_rejected (test_controls.Controls.test_non_json_numeric_constants_rejected) ... ok
+test_nonzero_exit_recorded (test_controls.Controls.test_nonzero_exit_recorded) ... ok
+test_numeric_value_error_controlled (test_controls.Controls.test_numeric_value_error_controlled) ... ok
+test_overflow_float_rejected (test_controls.Controls.test_overflow_float_rejected) ... ok
+test_post_comparison_pin_drift_invalidates_pass (test_controls.Controls.test_post_comparison_pin_drift_invalidates_pass) ... ok
+test_post_pin_validation_crossing_deadline_cannot_complete (test_controls.Controls.test_post_pin_validation_crossing_deadline_cannot_complete) ... ok
+test_prelaunch_memory_floor_no_launch (test_controls.Controls.test_prelaunch_memory_floor_no_launch) ... ok
+test_quiet_tmpdir_growth_sampled_and_cleans (test_controls.Controls.test_quiet_tmpdir_growth_sampled_and_cleans) ... ok
+test_reference_bounds_refused (test_controls.Controls.test_reference_bounds_refused) ... ok
+test_saved_mismatch_refutes_hypotheses (test_controls.Controls.test_saved_mismatch_refutes_hypotheses) ... ok
+test_seal_crossing_deadline_cannot_complete (test_controls.Controls.test_seal_crossing_deadline_cannot_complete) ... ok
+test_sigint_cleans (test_controls.Controls.test_sigint_cleans) ... ok
+test_signal_cancellation_cleans (test_controls.Controls.test_signal_cancellation_cleans) ... ok
+test_stderr_cap_stops_and_cleans (test_controls.Controls.test_stderr_cap_stops_and_cleans) ... ok
+test_stdout_cap_stops_and_cleans (test_controls.Controls.test_stdout_cap_stops_and_cleans) ... ok
+test_terminal_cancellation_invalidates_pass (test_controls.Controls.test_terminal_cancellation_invalidates_pass) ... ok
+test_terminal_group_failure_invalidates_pass (test_controls.Controls.test_terminal_group_failure_invalidates_pass) ... ok
+test_terminal_refuted_hypothesis_remains_valid_complete_evidence (test_controls.Controls.test_terminal_refuted_hypothesis_remains_valid_complete_evidence) ... ok
+test_terminal_seal_failure_invalidates_pass (test_controls.Controls.test_terminal_seal_failure_invalidates_pass) ... ok
+test_terminal_success_authenticates_hypotheses (test_controls.Controls.test_terminal_success_authenticates_hypotheses) ... ok
+test_total_deadline_stops_and_cleans (test_controls.Controls.test_total_deadline_stops_and_cleans) ... ok
+test_unparseable_monitor_refuses (test_controls.Controls.test_unparseable_monitor_refuses) ... ok
+
+----------------------------------------------------------------------
+Ran 41 tests in 2.029s
+
+OK

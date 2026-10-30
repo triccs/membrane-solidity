@@ -1,0 +1,19 @@
+Quoted excerpt from initial actual-OS fake-process control tool output (not a complete raw log):
+ERROR: test_live_memory_floor_cleans (__main__.Controls.test_live_memory_floor_cleans)
+  File "/private/tmp/carry-fresh-solc-context-proposal-20261030/monitor.py", line 230, in snapshot
+    raise ResourceAbort('memory free percentage below ' + ('25 prelaunch' if prelaunch else '15 live'))
+frozen_monitor.ResourceAbort: memory free percentage below 15 live
+During handling of the above exception, another exception occurred:
+  File "/private/tmp/carry-fresh-solc-context-proposal-20261030/monitor.py", line 246, in stop_group
+    os.killpg(proc.pid, 0)
+PermissionError: [Errno 1] Operation not permitted
+
+ERROR: test_signal_cancellation_cleans (__main__.Controls.test_signal_cancellation_cleans)
+frozen_monitor.Cancelled: SIGTERM
+During handling of the above exception, another exception occurred:
+  File "/private/tmp/carry-fresh-solc-context-proposal-20261030/monitor.py", line 246, in stop_group
+    os.killpg(proc.pid, 0)
+PermissionError: [Errno 1] Operation not permitted
+
+Ran 21 tests in 1.058s
+FAILED (errors=2)

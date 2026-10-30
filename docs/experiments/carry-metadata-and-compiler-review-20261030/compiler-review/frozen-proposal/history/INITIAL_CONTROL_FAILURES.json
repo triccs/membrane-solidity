@@ -1,0 +1,33 @@
+{
+  "status": "historical preparation-only failures, never compiler execution",
+  "initial_plan_sha256": "919eb9987de86fe4b4b37ba44429f76b99da7e34911b6ba7e3ef5abc6c25fe51",
+  "attempts": [
+    {
+      "command": "python3 -B /private/tmp/carry-fresh-solc-context-proposal-20261030/test_controls.py",
+      "tests": 21,
+      "errors": 2,
+      "failed_tests": [
+        "test_live_memory_floor_cleans",
+        "test_signal_cancellation_cleans"
+      ],
+      "failure": "PermissionError [Errno 1] Operation not permitted at unchanged monitor.stop_group os.killpg(proc.pid,0)",
+      "instrument_scope": "original real OS single-process fake-child controls",
+      "raw_evidence": "original Codex tool transcript; excerpt retained separately"
+    },
+    {
+      "command": "same command, intermediate incomplete synthetic fixture implementation",
+      "tests": 21,
+      "errors": 5,
+      "failed_tests": [
+        "test_group_rss_floor_cleans",
+        "test_live_memory_floor_cleans",
+        "test_sigint_cleans",
+        "test_signal_cancellation_cleans",
+        "test_stderr_cap_stops_and_cleans"
+      ],
+      "failure": "same EPERM at real group-zero probe still reached by fixture",
+      "raw_evidence": "Codex tool transcript"
+    }
+  ],
+  "interpretation": "Do not relabel these PASS. Separate synthetic oracle mode does not prove real OS cleanup. Actual OS group mode remains independently runnable; latest real-mode record is controls/real-group-liveness-sandbox.json."
+}

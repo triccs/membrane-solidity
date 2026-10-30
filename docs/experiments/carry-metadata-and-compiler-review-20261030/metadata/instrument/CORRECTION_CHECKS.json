@@ -1,0 +1,14 @@
+{
+  "actual_result_byte_identical": true,
+  "before_evidence_sha256": "206b676ec46b0cbf43a2a313a0e6eab46e7cff250badf13aa20db293d4085b76",
+  "binding_exit_code": 0,
+  "bindings": 100,
+  "change_scope": "Numeric ValueError conversion; preserve existing Inconclusive messages; four new focused controls.",
+  "control_count": 30,
+  "controls_exit_code": 0,
+  "prior_parent_checks_sha256": "9c999b06d0a43a6c0217702c3a4ba1a665e0a973ec02c007f6c0e6ac9e2e8ece",
+  "python": "3.14.7 (main, Aug  5 2026, 10:29:49) [Clang 16.0.0 (clang-1600.0.26.6)]",
+  "results_sha256": "d31bd942ad2673c01c68dd8e01b548d6dab9d5fc2cb6c32c7ba66deb12c67165",
+  "status": "PASS",
+  "unique_paths": 43
+}

@@ -1,0 +1,24 @@
+Read-only targeted storage triage; no cleanup; no historical size comparison available.
+Bundled script inspected: /Users/EBmic/.agents/skills/free-disk/scripts/triage.sh
+Scope narrowed: omit Downloads, recent-file find, trash and deep walks.
+
+Data volume free KiB, before:
+Filesystem   1024-blocks      Used Available Capacity iused    ifree %iused  Mounted on
+/dev/disk3s1   112734208  87881408   1951624    98% 1050854 19516240    5%   /System/Volumes/Data
+
+Known cache consumers (KiB; absent targets omitted):
+4	/Users/EBmic/Library/Application Support/Google/GoogleUpdater/crx_cache
+78016	/Users/EBmic/Library/pnpm
+0	/Users/EBmic/Library/Caches/pnpm
+820416	/Users/EBmic/Library/Caches/Google
+44	/Users/EBmic/.npm
+
+Cursor DB files (bytes):
+
+Repo artifact/cache targets (KiB):
+8	/Users/EBmic/membrane-solidity/cache
+
+Data volume free KiB, after:
+Filesystem   1024-blocks      Used Available Capacity iused    ifree %iused  Mounted on
+/dev/disk3s1   112734208  87881408   1951624    98% 1050854 19516240    5%   /System/Volumes/Data
+No causal attribution: diagnostic termination reason not retained; no prior target sizes establish growth.

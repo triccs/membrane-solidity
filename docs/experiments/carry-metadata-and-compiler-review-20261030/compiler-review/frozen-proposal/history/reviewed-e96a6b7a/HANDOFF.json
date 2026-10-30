@@ -1,0 +1,93 @@
+{
+  "acceptance_cutoff": "Final deadline/cancellation eligibility checks immediately before atomic rename, after receipt processing. OS scheduling/rename return/exit may follow that sampled cutoff. No hard real-time or power-loss durability claim.",
+  "actual_os_group_liveness_fake_controls": {
+    "historical42_test_mode": "controls/review-fix-final42-real-group-liveness-sandbox.json",
+    "owner": "root",
+    "status": "NOT_RUN_FOR_THIS_REVISION_BY_PREPARATION_AUTHOR"
+  },
+  "commands": {
+    "input_preflight": "/opt/homebrew/Cellar/python@3.14/3.14.7/Frameworks/Python.framework/Versions/3.14/bin/python3.14 -B /private/tmp/carry-fresh-solc-context-proposal-20261030/run_pair.py --plan-sha256 e96a6b7a034f8b07e0bcb29363dddf43faabee9ab763c058587981e474467897",
+    "parent_actual_group_liveness_fake_controls": "/opt/homebrew/Cellar/python@3.14/3.14.7/Frameworks/Python.framework/Versions/3.14/bin/python3.14 -B /private/tmp/carry-fresh-solc-context-proposal-20261030/test_controls.py --real-group-liveness",
+    "parent_only_execute_after_review": "/opt/homebrew/Cellar/python@3.14/3.14.7/Frameworks/Python.framework/Versions/3.14/bin/python3.14 -B /private/tmp/carry-fresh-solc-context-proposal-20261030/run_pair.py --plan-sha256 e96a6b7a034f8b07e0bcb29363dddf43faabee9ab763c058587981e474467897 --execute --run-name fresh-pair-01",
+    "parent_real_resource_preflight": "/opt/homebrew/Cellar/python@3.14/3.14.7/Frameworks/Python.framework/Versions/3.14/bin/python3.14 -B /private/tmp/carry-fresh-solc-context-proposal-20261030/run_pair.py --plan-sha256 e96a6b7a034f8b07e0bcb29363dddf43faabee9ab763c058587981e474467897 --resource-preflight",
+    "synthetic_controls": "/opt/homebrew/Cellar/python@3.14/3.14.7/Frameworks/Python.framework/Versions/3.14/bin/python3.14 -B /private/tmp/carry-fresh-solc-context-proposal-20261030/test_controls.py"
+  },
+  "compiler_native_solver_archive_jobs_run": 0,
+  "frozen_file_bytes": 6646356,
+  "frozen_file_count": 65,
+  "input_only_preflight": {
+    "command": "/opt/homebrew/Cellar/python@3.14/3.14.7/Frameworks/Python.framework/Versions/3.14/bin/python3.14 -B /private/tmp/carry-fresh-solc-context-proposal-20261030/run_pair.py --plan-sha256 e96a6b7a034f8b07e0bcb29363dddf43faabee9ab763c058587981e474467897",
+    "exit_code": 0,
+    "status": "PREFLIGHT_INPUTS_VERIFIED_COMPILER_NOT_RUN"
+  },
+  "key_hashes": {
+    "README.md": {
+      "bytes": 11042,
+      "sha256": "abcf34dfa085f45f47ac9e8f73f54dd30b23e7e83a87c17683461fcc61ed875f"
+    },
+    "build_inputs.py": {
+      "bytes": 10228,
+      "sha256": "d2895ab90033bc415b52c51b0f2c91df965fc5a69a39c5ffc8e5f04ae7edb04a"
+    },
+    "candidate.input.json": {
+      "bytes": 2511280,
+      "sha256": "919c6822af176cc874508dd25e5a2aeaf68b9e8773feebb34dd1fe2e402231be"
+    },
+    "historical-helper.py": {
+      "bytes": 7526,
+      "sha256": "68dd3b6f654615563dc3c9c113ca6354340766ef1caf9192898e88bc6cc7a9de"
+    },
+    "keccak.py": {
+      "bytes": 1454,
+      "sha256": "0b4cd00d170aa486e9a6c4f8fd93dcd2b3538baa0baa02c361b2bf30d68c3771"
+    },
+    "monitor.py": {
+      "bytes": 28947,
+      "sha256": "07915a155e307eb47fa796264f52ee8f35d490f156832fad150eeae293a37b89"
+    },
+    "original.input.json": {
+      "bytes": 2511089,
+      "sha256": "b01b5e259e5b0431cb9b75daf3df58e312aaabd2e8e3a17986e6d32b827811ad"
+    },
+    "run_pair.py": {
+      "bytes": 27239,
+      "sha256": "44e1c6cccc65605a75af2ae9f658beb1ebfd7390a5beac2640ba05ee74eae6ea"
+    },
+    "test_controls.py": {
+      "bytes": 24724,
+      "sha256": "c3cbd600696c82a78f8e859c7b9aec249f5b97813c3838a55909678dd24d7b2c"
+    }
+  },
+  "limitations": [
+    "Pending success JSON is explicitly unaccepted; RESULT.json is the sole accepted result path.",
+    "Failure cleanup or failure-receipt persistence may fail under storage errors, reported without an accepted PASS receipt.",
+    "elapsed_seconds describes terminal preparation; receipt I/O is separately covered by shared deadline checks before commit.",
+    "Historical invocation details remain incomplete; controlled settings, compiler,126sources and Ledger-only substitution unchanged.",
+    "Actual OS48-test controls and real resource preflight remain root responsibilities before compiler launch.",
+    "No canonical edits, source HEAD change, board publication, policy/adoption change or production/compiler/archive/solver job."
+  ],
+  "original_source_bytes": 2431433,
+  "plan_sha256": "e96a6b7a034f8b07e0bcb29363dddf43faabee9ab763c058587981e474467897",
+  "real_resource_preflight": "NOT_RUN_BY_PREPARATION_AUTHOR",
+  "receipt_persistence_delta": [
+    "Terminal finalization leaves success READY_FOR_RECEIPT_PUBLICATION and hypothesis labels unaccepted.",
+    "Serialize and bounded-write provisional RESULT.pending.json while cancellation remains active.",
+    "After pending I/O/postwrite disk check: renew pins, groups, aggregate cap, disk, deadline and cancellation checks.",
+    "Seal cancellation, reject pending signal, check shared deadline, then atomically rename pending to RESULT.json. That rename is the acceptance commit.",
+    "On preparation/write/postwrite/cutoff/rename failure: delete pending, invalidate labels, retain only INCONCLUSIVE/CANCELLED failure receipt if writable.",
+    "No fallible resource/deadline checks after commit; accepted application result remains exit0 if later console/context cleanup errors.",
+    "Six new synthetic controls: delayed serialization, delayed write, postwrite disk failure, rename failure, cancellation during serialization, no postcommit checks."
+  ],
+  "source_count": 126,
+  "status": "PREPARED_NOT_EXECUTED_AWAITING_PARENT_REPLAY_AND_INDEPENDENT_REVIEW",
+  "supersedes": "history/reviewed-8ba7b3b6/PLAN.json",
+  "synthetic_controls": {
+    "compiler_run": false,
+    "errors": 0,
+    "failures": 0,
+    "log_sha256": "97bf317b7ae90687d9e91abf9592ce9bc20e58cfa426a27898be1f1f9412c130",
+    "mode": "synthetic single-leader group-liveness oracle; fake Python subprocesses only",
+    "status": "PASS",
+    "tests": 48
+  }
+}

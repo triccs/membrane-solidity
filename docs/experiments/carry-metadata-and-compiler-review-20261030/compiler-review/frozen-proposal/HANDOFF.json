@@ -1,0 +1,106 @@
+{
+  "acceptance_cutoff": "Final deadline/cancellation eligibility checks immediately before atomic rename, after receipt processing. OS scheduling/rename return/exit may follow that sampled cutoff. No hard real-time or power-loss durability claim.",
+  "actual_os_group_liveness_fake_controls": {
+    "descendant_fixture": "Actual-mode-only same-PGID child survives leader briefly; real inventory and runtime group_gone must detect it, followed by separate exact-PGID cleanup. Does not prove pinned monitor.stop_group handles dead-leader descendants.",
+    "expected_test_count": 49,
+    "oracle": "saved unmocked pinned monitor.probe PS command + parse_processes; exact launched PGIDs/all members; actual PID/PGID retained; RSS overridden only in explicit fixture",
+    "owner": "root",
+    "parent_prior48_error_log_preserved": "/private/tmp/carry-fresh-solc-parent-review-20261030/actual-os.stderr",
+    "signals": "actual TERM/KILL unchanged; all probe/parser/signalling errors fail closed",
+    "status": "NOT_RUN_FOR_THIS_REVISION_BY_PREPARATION_AUTHOR"
+  },
+  "commands": {
+    "input_preflight": "/opt/homebrew/Cellar/python@3.14/3.14.7/Frameworks/Python.framework/Versions/3.14/bin/python3.14 -B /private/tmp/carry-fresh-solc-context-proposal-20261030/run_pair.py --plan-sha256 79dd39819963d0e4330c0711b5d4c3763f7f36b516ae0686e1a876b3b156c7b5",
+    "parent_actual_group_liveness_fake_controls": "/opt/homebrew/Cellar/python@3.14/3.14.7/Frameworks/Python.framework/Versions/3.14/bin/python3.14 -B /private/tmp/carry-fresh-solc-context-proposal-20261030/test_controls.py --real-group-liveness",
+    "parent_only_execute_after_review": "/opt/homebrew/Cellar/python@3.14/3.14.7/Frameworks/Python.framework/Versions/3.14/bin/python3.14 -B /private/tmp/carry-fresh-solc-context-proposal-20261030/run_pair.py --plan-sha256 79dd39819963d0e4330c0711b5d4c3763f7f36b516ae0686e1a876b3b156c7b5 --execute --run-name fresh-pair-01",
+    "parent_real_resource_preflight": "/opt/homebrew/Cellar/python@3.14/3.14.7/Frameworks/Python.framework/Versions/3.14/bin/python3.14 -B /private/tmp/carry-fresh-solc-context-proposal-20261030/run_pair.py --plan-sha256 79dd39819963d0e4330c0711b5d4c3763f7f36b516ae0686e1a876b3b156c7b5 --resource-preflight",
+    "synthetic_controls": "/opt/homebrew/Cellar/python@3.14/3.14.7/Frameworks/Python.framework/Versions/3.14/bin/python3.14 -B /private/tmp/carry-fresh-solc-context-proposal-20261030/test_controls.py"
+  },
+  "compiler_native_solver_archive_jobs_run": 0,
+  "controls_only_delta": [
+    "Replace actual-mode fake_probe/gone group-zero existence oracle with saved real ps probe/parser.",
+    "Preserve every actual PID/PGID member for exact owned groups; retain real RSS except explicit RSS-limit fixture.",
+    "Add bounded actual-mode-only descendant-visibility/refusal/cleanup control; skip it in synthetic mode.",
+    "Runtime runner, pinned monitor/helper, source inputs/settings and source HEAD unchanged."
+  ],
+  "frozen_file_bytes": 6796317,
+  "frozen_file_count": 76,
+  "input_only_preflight": {
+    "command": "/opt/homebrew/Cellar/python@3.14/3.14.7/Frameworks/Python.framework/Versions/3.14/bin/python3.14 -B /private/tmp/carry-fresh-solc-context-proposal-20261030/run_pair.py --plan-sha256 79dd39819963d0e4330c0711b5d4c3763f7f36b516ae0686e1a876b3b156c7b5",
+    "exit_code": 0,
+    "status": "PREFLIGHT_INPUTS_VERIFIED_COMPILER_NOT_RUN"
+  },
+  "key_hashes": {
+    "README.md": {
+      "bytes": 11808,
+      "sha256": "25f11c0fd38c0027ee9f05f08e09a5135ec5d78c40529c31a0eb5b9f792eca02"
+    },
+    "build_inputs.py": {
+      "bytes": 10567,
+      "sha256": "fa3d0daf0ddf1ebc8aeb92deab26b77a21eddc3802ae31dca8fc65fe3f432df4"
+    },
+    "candidate.input.json": {
+      "bytes": 2511280,
+      "sha256": "919c6822af176cc874508dd25e5a2aeaf68b9e8773feebb34dd1fe2e402231be"
+    },
+    "historical-helper.py": {
+      "bytes": 7526,
+      "sha256": "68dd3b6f654615563dc3c9c113ca6354340766ef1caf9192898e88bc6cc7a9de"
+    },
+    "keccak.py": {
+      "bytes": 1454,
+      "sha256": "0b4cd00d170aa486e9a6c4f8fd93dcd2b3538baa0baa02c361b2bf30d68c3771"
+    },
+    "monitor.py": {
+      "bytes": 28947,
+      "sha256": "07915a155e307eb47fa796264f52ee8f35d490f156832fad150eeae293a37b89"
+    },
+    "original.input.json": {
+      "bytes": 2511089,
+      "sha256": "b01b5e259e5b0431cb9b75daf3df58e312aaabd2e8e3a17986e6d32b827811ad"
+    },
+    "run_pair.py": {
+      "bytes": 27239,
+      "sha256": "44e1c6cccc65605a75af2ae9f658beb1ebfd7390a5beac2640ba05ee74eae6ea"
+    },
+    "test_controls.py": {
+      "bytes": 27901,
+      "sha256": "8c42ac641784e04074d402a26f54b10412f167c23e18f270791b5d6808356d44"
+    }
+  },
+  "limitations": [
+    "Pending success JSON is explicitly unaccepted; RESULT.json is the sole accepted result path.",
+    "Failure cleanup or failure-receipt persistence may fail under storage errors, reported without an accepted PASS receipt.",
+    "elapsed_seconds describes terminal preparation; receipt I/O is separately covered by shared deadline checks before commit.",
+    "Historical invocation details remain incomplete; controlled settings, compiler,126sources and Ledger-only substitution unchanged.",
+    "Actual OS49-test controls and real resource preflight remain root responsibilities before compiler launch.",
+    "No canonical edits, source HEAD change, board publication, policy/adoption change or production/compiler/archive/solver job.",
+    "Unchanged monitor.stop_group retains its internal group-zero and leader-exit cleanup limitations. Separate descendant-fixture cleanup establishes only that fixture group absence."
+  ],
+  "original_source_bytes": 2431433,
+  "plan_sha256": "79dd39819963d0e4330c0711b5d4c3763f7f36b516ae0686e1a876b3b156c7b5",
+  "real_resource_preflight": "NOT_RUN_BY_PREPARATION_AUTHOR",
+  "receipt_persistence_delta": [
+    "Terminal finalization leaves success READY_FOR_RECEIPT_PUBLICATION and hypothesis labels unaccepted.",
+    "Serialize and bounded-write provisional RESULT.pending.json while cancellation remains active.",
+    "After pending I/O/postwrite disk check: renew pins, groups, aggregate cap, disk, deadline and cancellation checks.",
+    "Seal cancellation, reject pending signal, check shared deadline, then atomically rename pending to RESULT.json. That rename is the acceptance commit.",
+    "On preparation/write/postwrite/cutoff/rename failure: delete pending, invalidate labels, retain only INCONCLUSIVE/CANCELLED failure receipt if writable.",
+    "No fallible resource/deadline checks after commit; accepted application result remains exit0 if later console/context cleanup errors.",
+    "Six new synthetic controls: delayed serialization, delayed write, postwrite disk failure, rename failure, cancellation during serialization, no postcommit checks."
+  ],
+  "source_count": 126,
+  "status": "CONTROLS_FIXTURE_REVISED_AWAITING_PARENT_REPLAY_AND_INDEPENDENT_REVIEW",
+  "supersedes": "history/reviewed-e96a6b7a/PLAN.json",
+  "synthetic_controls": {
+    "compiler_run": false,
+    "errors": 0,
+    "failures": 0,
+    "log_sha256": "0ea0947363c85ad1a9fe73eed0d17d953664750d76b00b0f93ac9d8fcfb4450e",
+    "mode": "synthetic single-leader group-liveness oracle; fake Python subprocesses only; real-ps descendant case skipped",
+    "passed": 48,
+    "skipped": 1,
+    "status": "PASS",
+    "tests": 49
+  }
+}

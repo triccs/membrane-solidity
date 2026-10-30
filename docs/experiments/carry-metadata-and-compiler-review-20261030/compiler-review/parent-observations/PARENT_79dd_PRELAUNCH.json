@@ -1,0 +1,84 @@
+{
+  "actual_ps_group_observation": {
+    "exit_code": 0,
+    "passed": 49,
+    "resource_values": "Actual process inventory and group signals; explicitly synthetic memory/RSS-limit and disk controls",
+    "tests": 49
+  },
+  "compiler_launch": {
+    "run": "/private/tmp/carry-fresh-solc-context-proposal-20261030/runs/fresh-pair-01",
+    "session_id": 72573,
+    "status": "STARTED_RESULT_PENDING"
+  },
+  "controls_sha256": "8c42ac641784e04074d402a26f54b10412f167c23e18f270791b5d6808356d44",
+  "files": {
+    "ps-actual-os.stderr": {
+      "bytes": 7301,
+      "sha256": "f6065ac7a56a1a1c8ee2fefb94cc5fe3d7adc0fb77427c6e2515bfd5031e0fde"
+    },
+    "ps-actual-os.stdout": {
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "ps-input-preflight.stderr": {
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "ps-input-preflight.stdout": {
+      "bytes": 140,
+      "sha256": "83da54c13c380fa908a5e71671292262a2e1df6bc8d28b31f02c7589fd628fcf"
+    },
+    "ps-resource-preflight.stderr": {
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "ps-resource-preflight.stdout": {
+      "bytes": 506,
+      "sha256": "35c572c9aa48a73b911ea872d09533920f4fafeea92df5242a36ffc4d3e65945"
+    },
+    "ps-synthetic.stderr": {
+      "bytes": 7439,
+      "sha256": "150de6749fe8b1e7162f4d1dd3be1ca631a0a895c73fd64ded40115cceb4f51c"
+    },
+    "ps-synthetic.stdout": {
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    }
+  },
+  "input_preflight_exit": 0,
+  "limitations": "The separate descendant fixture proves actual visibility and refuses completion; it does not prove the unchanged monitor stop_group handles dead-leader descendants.",
+  "other_visible_heavy_jobs_at_prelaunch": [],
+  "plan_sha256": "79dd39819963d0e4330c0711b5d4c3763f7f36b516ae0686e1a876b3b156c7b5",
+  "previous_attempt": "PARENT_e96_REPLAY.json retained with original EPERM result",
+  "python_flags": [
+    "-E",
+    "-B"
+  ],
+  "resource_preflight": {
+    "last_package_bytes": 6859455,
+    "last_resource_sample": {
+      "free_bytes": 3053109248,
+      "group_rss_bytes": 0,
+      "memory_free_percent": 37,
+      "monotonic": 23024.75032675
+    },
+    "maximum_sample_gap_seconds": 0,
+    "minimum_free_bytes": 3053109248,
+    "minimum_memory_free_percent": 37,
+    "peak_package_bytes": 6859455,
+    "peak_process_group_rss_bytes": 0,
+    "plan_sha256": "79dd39819963d0e4330c0711b5d4c3763f7f36b516ae0686e1a876b3b156c7b5",
+    "resource_samples": 1,
+    "status": "PREFLIGHT_INPUTS_AND_RESOURCES_VERIFIED_COMPILER_NOT_RUN"
+  },
+  "resource_preflight_exit": 0,
+  "runner_sha256": "44e1c6cccc65605a75af2ae9f658beb1ebfd7390a5beac2640ba05ee74eae6ea",
+  "scope": "Parent replay before one fresh compiler pair; no production change",
+  "source_head": "15e9203459bbe7ffb89d8c591ca1821abebac49a",
+  "synthetic": {
+    "exit_code": 0,
+    "passed": 48,
+    "registered": 49,
+    "skipped_actual_only": 1
+  }
+}

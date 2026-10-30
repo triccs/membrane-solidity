@@ -1,0 +1,82 @@
+{
+  "actual_os_group_zero_fixture": {
+    "cause": "not established; no pipe-deadlock conclusion",
+    "errors": 1,
+    "exit_code": 1,
+    "failure": "test_both_pipes_above_os_buffer_drained: EPERM at group-zero observation and SIGTERM cleanup",
+    "failures": 0,
+    "status": "ENVIRONMENT_INCONCLUSIVE",
+    "tests": 48
+  },
+  "controls_sha256": "c3cbd600696c82a78f8e859c7b9aec249f5b97813c3838a55909678dd24d7b2c",
+  "files": {
+    "actual-os.stderr": {
+      "bytes": 10091,
+      "sha256": "c7dd370beedf4046117d1509bf4c43d66fa17436d854a6ca0f4ccbc175975f07"
+    },
+    "actual-os.stdout": {
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "input-preflight.stderr": {
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "input-preflight.stdout": {
+      "bytes": 140,
+      "sha256": "16d15ed6907c41aeeb69799ecee0a0bdfbaeb11d759ace9b3602af907f938b1a"
+    },
+    "resource-preflight.stderr": {
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "resource-preflight.stdout": {
+      "bytes": 507,
+      "sha256": "70ff09f6b7c24f50a3fb2100dc833a79054f5d95e24fdfae75659a132f62030f"
+    },
+    "synthetic.stderr": {
+      "bytes": 7118,
+      "sha256": "2a3935fd49213b4019a8b846f0021d4eca6f9efe58ab9d936e81ace748304081"
+    },
+    "synthetic.stdout": {
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    }
+  },
+  "input_preflight_exit": 0,
+  "interpreter": "/opt/homebrew/Cellar/python@3.14/3.14.7/Frameworks/Python.framework/Versions/3.14/bin/python3.14",
+  "next": "Review actual ps-based owned-group fixture without weakening production OS checks. Preserve this failed run.",
+  "plan_sha256": "e96a6b7a034f8b07e0bcb29363dddf43faabee9ab763c058587981e474467897",
+  "python_flags": [
+    "-E",
+    "-B"
+  ],
+  "resource_preflight": {
+    "last_package_bytes": 6706041,
+    "last_resource_sample": {
+      "free_bytes": 3088269312,
+      "group_rss_bytes": 0,
+      "memory_free_percent": 39,
+      "monotonic": 22732.324972875
+    },
+    "maximum_sample_gap_seconds": 0,
+    "minimum_free_bytes": 3088269312,
+    "minimum_memory_free_percent": 39,
+    "peak_package_bytes": 6706041,
+    "peak_process_group_rss_bytes": 0,
+    "plan_sha256": "e96a6b7a034f8b07e0bcb29363dddf43faabee9ab763c058587981e474467897",
+    "resource_samples": 1,
+    "status": "PREFLIGHT_INPUTS_AND_RESOURCES_VERIFIED_COMPILER_NOT_RUN"
+  },
+  "resource_preflight_exit": 0,
+  "runner_sha256": "44e1c6cccc65605a75af2ae9f658beb1ebfd7390a5beac2640ba05ee74eae6ea",
+  "scope": "Parent replay of frozen e96a preparation, compiler not run",
+  "source_head": "15e9203459bbe7ffb89d8c591ca1821abebac49a",
+  "synthetic": {
+    "errors": 0,
+    "exit_code": 0,
+    "failures": 0,
+    "status": "PASS",
+    "tests": 48
+  }
+}

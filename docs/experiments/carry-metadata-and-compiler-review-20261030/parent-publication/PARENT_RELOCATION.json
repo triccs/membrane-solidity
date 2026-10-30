@@ -1,0 +1,39 @@
+{
+  "bindings": {
+    "entries": 100,
+    "exit_code": 0,
+    "result_sha256": "d31bd942ad2673c01c68dd8e01b548d6dab9d5fc2cb6c32c7ba66deb12c67165",
+    "unique_paths": 43
+  },
+  "compiler_retry": false,
+  "controls": {
+    "exit_code": 0,
+    "passed": 30
+  },
+  "files": {
+    "relocated-metadata-bindings.stderr": {
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "relocated-metadata-bindings.stdout": {
+      "bytes": 59316,
+      "sha256": "d31bd942ad2673c01c68dd8e01b548d6dab9d5fc2cb6c32c7ba66deb12c67165"
+    },
+    "relocated-metadata-controls.stderr": {
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "relocated-metadata-controls.stdout": {
+      "bytes": 4274,
+      "sha256": "37f46c48fbd11fbcba624865217c410e6283f402227b5a4077bed845c99797cd"
+    }
+  },
+  "flags": [
+    "-E",
+    "-B"
+  ],
+  "interpreter": "/opt/homebrew/Cellar/python@3.14/3.14.7/Frameworks/Python.framework/Versions/3.14/bin/python3.14",
+  "scope": "Parent relocated metadata replay; no compiler or contract execution",
+  "source_head": "15e9203459bbe7ffb89d8c591ca1821abebac49a",
+  "source_root": "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation"
+}

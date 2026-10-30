@@ -1,0 +1,203 @@
+#!/usr/bin/env python3
+"""Synthetic controls only. Every launched child is Python fake output/sleep code."""
+import contextlib
+import json
+import os
+from pathlib import Path
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+from unittest import mock
+sys.dont_write_bytecode=True
+sys.path.insert(0,str(Path(__file__).resolve().parent))
+import run_pair as r
+from keccak import keccak256
+REAL_GROUP_LIVENESS='--real-group-liveness' in sys.argv
+if REAL_GROUP_LIVENESS:sys.argv.remove('--real-group-liveness')
+
+class Controls(unittest.TestCase):
+    def setUp(self):
+        self.temp=tempfile.TemporaryDirectory(prefix='carry-fresh-fake-',dir='/private/tmp')
+        self.path=Path(self.temp.name); self.input=self.path/'input.json';self.input.write_text('{}')
+        self.launched=[];self.real_popen=subprocess.Popen;self.real_killpg=os.killpg;self.memory=50;self.rss=1024;self.foreign=False
+        self.diskmock=mock.patch.object(r.shutil,'disk_usage',return_value=type('Disk',(),{'free':10*1024**3})())
+        self.diskmock.start()
+        self.probe=mock.patch.object(r.monitor,'probe',side_effect=self.fake_probe);self.probe.start()
+        self.popen=mock.patch.object(r.subprocess,'Popen',side_effect=self.fake_popen);self.popen.start()
+        # Fake fixtures launch no descendants. Their leader is the complete group.
+        # Deterministic liveness avoids sandbox EPERM after a just-reaped fake PID.
+        # This is a synthetic oracle, not a test of real-host process inventory.
+        self.killpg=None
+        if not REAL_GROUP_LIVENESS:
+            self.killpg=mock.patch.object(os,'killpg',side_effect=self.fake_killpg);self.killpg.start()
+    def tearDown(self):
+        self.popen.stop();self.probe.stop();self.diskmock.stop()
+        for child in self.launched:
+            if child.poll() is None:r.monitor.stop_group(child)
+        if self.killpg:self.killpg.stop()
+        self.temp.cleanup()
+    def fake_popen(self,*args,**kwargs):
+        self.assertEqual(args[0][0],sys.executable,'only fake Python subprocesses allowed')
+        child=self.real_popen(*args,**kwargs);self.launched.append(child);return child
+    def fake_killpg(self,pgid,sig):
+        known=[proc for proc in self.launched if proc.pid==pgid]
+        if known and known[0].poll() is not None:raise ProcessLookupError()
+        if known and sig==0:return None
+        return self.real_killpg(pgid,sig)
+    def fake_probe(self,command):
+        if str(r.monitor.MEMORY) in command:return 'System-wide memory free percentage: '+str(self.memory)+'%\n'
+        if str(r.monitor.PS) in command:
+            rows=[f'{os.getpid()} {os.getpgrp()} 100 python']
+            for proc in self.launched:
+                proc.poll()
+                try:os.killpg(proc.pid,0)
+                except ProcessLookupError:continue
+                rows.append(f'{proc.pid} {proc.pid} {self.rss} python-fake')
+            if self.foreign:rows.append('999999 999999 1 solc-0.8.28')
+            return '\n'.join(rows)
+        raise AssertionError('unexpected probe')
+    def run_fake(self,body,seconds=5):
+        report={'phases':[]};c=r.monitor.CancellationGuard(report);c.install();r.helper.install_interrupt(c)
+        try:
+            phase=r.execute_one([sys.executable,'-c',body],self.input,self.path,'fake',report,c,time.monotonic()+seconds)
+            return phase,report
+        finally:c.restore()
+    def gone(self):
+        for child in self.launched:
+            self.assertIsNotNone(child.poll())
+            with self.assertRaises(ProcessLookupError):os.killpg(child.pid,0)
+    def test_keccak_known_answers_and_rate_boundary(self):
+        self.assertEqual(keccak256(b''),'c5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470')
+        self.assertEqual(keccak256(b'abc'),'4e03657aea45a94fc7d47ba826c8d667c0d1e6e33a64a036ec44f58fa12d6c45')
+        # Fixed Keccak-256 known answer for 135 ASCII a bytes (padding byte 0x81).
+        self.assertEqual(keccak256(b'a'*135),'34367dc248bbd832f4e3e69dfaac2f92638bd0bbd18f2912ba4ef454919cf446')
+    def test_bounded_success_stdin_and_sanitized_environment(self):
+        body="import json,os,sys; print(json.dumps({'stdin':sys.stdin.read(),'env':sorted(os.environ)}))"
+        phase,_=self.run_fake(body);out=json.loads((self.path/'fake.stdout').read_text())
+        self.assertEqual(out['stdin'],'{}');self.assertNotIn('LD_PRELOAD',out['env'])
+        self.assertTrue(phase['owned_group_gone']);self.assertEqual(phase['exit_code'],0);self.gone()
+    def test_stdout_cap_stops_and_cleans(self):
+        with mock.patch.object(r,'STDOUT_CAP',1024):
+            with self.assertRaisesRegex(RuntimeError,'stdout byte cap'):self.run_fake("import os,time;os.write(1,b'x'*4096);time.sleep(10)")
+        self.assertLessEqual((self.path/'fake.stdout').stat().st_size,1024);self.gone()
+    def test_stderr_cap_stops_and_cleans(self):
+        with mock.patch.object(r,'STDERR_CAP',1024):
+            with self.assertRaisesRegex(RuntimeError,'stderr byte cap'):self.run_fake("import os,time;os.write(2,b'x'*4096);time.sleep(10)")
+        self.gone()
+    def test_both_pipes_above_os_buffer_drained(self):
+        phase,_=self.run_fake("import os;os.write(1,b'a'*262144);os.write(2,b'b'*262144)")
+        self.assertEqual(phase['stdout_bytes'],262144);self.assertEqual(phase['stderr_bytes'],262144);self.gone()
+    def test_aggregate_cap_stops_and_cleans(self):
+        with mock.patch.object(r,'package_bytes',return_value=r.TOTAL_CAP):
+            with self.assertRaisesRegex(RuntimeError,'aggregate byte cap'):self.run_fake("import os,time;os.write(1,b'x');time.sleep(10)")
+        self.gone()
+    def test_authenticated_import_refuses_tamper(self):
+        with self.assertRaisesRegex(RuntimeError,'SHA mismatch'):
+            r.authenticated_module('fake','keccak.py','0'*64)
+    def test_total_deadline_stops_and_cleans(self):
+        with self.assertRaisesRegex(RuntimeError,'wall deadline'):self.run_fake('import time;time.sleep(10)',.1)
+        self.gone()
+    def test_prelaunch_memory_floor_no_launch(self):
+        self.memory=24
+        with self.assertRaises(r.monitor.ResourceAbort):self.run_fake('pass')
+        self.assertEqual(self.launched,[])
+    def test_live_memory_floor_cleans(self):
+        real=self.fake_popen
+        def low(*a,**k):
+            child=real(*a,**k);self.memory=14;return child
+        with mock.patch.object(r.subprocess,'Popen',side_effect=low):
+            with self.assertRaises(r.monitor.ResourceAbort):self.run_fake('import time;time.sleep(10)')
+        self.gone()
+    def test_group_rss_floor_cleans(self):
+        self.rss=2*1024**2+1
+        with self.assertRaisesRegex(r.monitor.ResourceAbort,'RSS'):self.run_fake('import time;time.sleep(10)')
+        self.gone()
+    def test_foreign_compiler_refuses_before_launch(self):
+        self.foreign=True
+        with self.assertRaisesRegex(r.monitor.ResourceAbort,'competing'):self.run_fake('pass')
+        self.assertEqual(self.launched,[])
+    def test_disk_two_gib_floor_is_stronger_than_monitor(self):
+        with mock.patch.object(r.shutil,'disk_usage',return_value=type('Disk',(),{'free':1800*1024**2})()):
+            with self.assertRaisesRegex(RuntimeError,'2 GiB'):self.run_fake('pass')
+        self.assertEqual(self.launched,[])
+    def test_signal_cancellation_cleans(self):
+        with self.assertRaises(r.monitor.Cancelled):self.run_fake('import os,signal,time;os.kill(os.getppid(),signal.SIGTERM);time.sleep(10)')
+        self.gone()
+    def test_sigint_cleans(self):
+        with self.assertRaises(r.monitor.Cancelled):self.run_fake('import os,signal,time;os.kill(os.getppid(),signal.SIGINT);time.sleep(10)')
+        self.gone()
+    def test_nonzero_exit_recorded(self):
+        phase,_=self.run_fake('import sys;sys.exit(7)');self.assertEqual(phase['exit_code'],7);self.gone()
+    def test_unparseable_monitor_refuses(self):
+        with mock.patch.object(r.monitor,'probe',return_value='nonsense'):
+            with self.assertRaises(r.monitor.ResourceAbort):self.run_fake('pass')
+        self.assertEqual(self.launched,[])
+    def test_duplicate_json_refused(self):
+        with self.assertRaisesRegex(RuntimeError,'duplicate'):r.parse('{"x":1,"x":2}')
+    def test_json_error_prague_refused(self):
+        p=self.path/'out';p.write_text(json.dumps({'errors':[{'severity':'error','message':'Invalid EVM version requested.'}]}))
+        with self.assertRaisesRegex(RuntimeError,'compiler rejected input'):r.validate_output(p,self.input)
+    def test_incomplete_original_refuses(self):
+        p=self.path/'out';p.write_text('{}');self.input.write_text(json.dumps({'sources':{'x':{'content':'x'}}}))
+        with self.assertRaisesRegex(RuntimeError,'source ASTs'):r.validate_output(p,self.input)
+    def fixture_output(self):
+        settings={'optimizer':{'enabled':True,'runs':200},'metadata':{'bytecodeHash':'ipfs'},
+            'evmVersion':'prague','viaIR':True,'libraries':{},'remappings':[],'outputSelection':{}}
+        sources={key:{'content':'contract '+name+' {}\n'} for key,name in r.TARGETS.items()}
+        inp={'sources':sources,'settings':settings};out={'sources':{},'contracts':{}}
+        for i,(key,name) in enumerate(r.TARGETS.items()):
+            content=sources[key]['content'];out['sources'][key]={'id':i,'ast':{'nodeType':'SourceUnit','id':i+100,
+                'absolutePath':key,'src':f'0:{len(content.encode())}:{i}','nodes':[]}}
+            meta_settings={k:v for k,v in settings.items() if k!='outputSelection'}
+            meta_settings['compilationTarget']={key:name}
+            metadata={'compiler':{'version':'0.8.28+commit.7893614a'},'settings':meta_settings,'output':{'abi':[]},
+                'sources':{key:{'keccak256':'0x'+keccak256(content.encode())}}}
+            evm={field:{'object':'0000','sourceMap':f'0:1:{i}:-:0','linkReferences':{}} for field in ('bytecode','deployedBytecode')}
+            evm['deployedBytecode']['immutableReferences']={};evm['methodIdentifiers']={}
+            out['contracts'][key]={name:{'abi':[],'metadata':json.dumps(metadata),'storageLayout':{'storage':[],'types':{}},
+                'ir':'object "fake" {}','irOptimized':'object "fake" {}','evm':evm}}
+        return inp,out
+    def test_complete_fake_output_parser_positive(self):
+        inp,out=self.fixture_output();self.input.write_text(json.dumps(inp));p=self.path/'output';p.write_text(json.dumps(out))
+        result=r.validate_output(p,self.input);self.assertEqual(result['source_count'],2)
+        self.assertEqual(set(result['targets']),set(r.TARGETS.values()))
+    def test_metadata_source_tamper_refused(self):
+        inp,out=self.fixture_output();inp['sources'][r.LEDGER]['content']+='x';self.input.write_text(json.dumps(inp))
+        # Match AST span so the metadata binding, rather than byte span, is the failing boundary.
+        out['sources'][r.LEDGER]['ast']['src']='0:'+str(len(inp['sources'][r.LEDGER]['content']))+':0'
+        p=self.path/'output';p.write_text(json.dumps(out))
+        with self.assertRaisesRegex(RuntimeError,'keccak mismatch'):r.validate_output(p,self.input)
+    def test_missing_ir_field_refused(self):
+        inp,out=self.fixture_output();out['contracts'][r.LEDGER]['CuratorCarryLedger'].pop('irOptimized')
+        self.input.write_text(json.dumps(inp));p=self.path/'output';p.write_text(json.dumps(out))
+        with self.assertRaisesRegex(RuntimeError,'missing expected output'):r.validate_output(p,self.input)
+    def test_incomplete_original_never_launches_candidate(self):
+        report={'phases':[]};c=r.monitor.CancellationGuard(report)
+        with mock.patch.object(r,'verify',return_value={}),mock.patch.object(r,'execute_one',return_value={'exit_code':0}) as launch, mock.patch.object(r,'validate_output',side_effect=RuntimeError('incomplete original')):
+            with self.assertRaisesRegex(RuntimeError,'incomplete original'):
+                r.compile_pair({'compiler':'FAKE-NOT-LAUNCHED'},'fake',self.path,report,c,time.monotonic()+5)
+        self.assertEqual(launch.call_count,1);self.assertEqual(launch.call_args.args[3],'original')
+    def test_reference_bounds_refused(self):
+        with self.assertRaisesRegex(RuntimeError,'outside'):r.references_complete({'id':[{'start':1,'length':5}]},4)
+    def test_incomplete_source_map_refused(self):
+        with self.assertRaisesRegex(RuntimeError,'source map'):r.source_map_complete('0:1:0:BAD')
+    def test_global_lock_contention(self):
+        import fcntl
+        lock=self.path/'lock'
+        with lock.open('w') as a,lock.open('r') as b:
+            fcntl.flock(a,fcntl.LOCK_EX|fcntl.LOCK_NB)
+            with self.assertRaises(BlockingIOError):fcntl.flock(b,fcntl.LOCK_EX|fcntl.LOCK_NB)
+    def test_saved_mismatch_refutes_hypotheses(self):
+        saved={'bytecode':{'object':'0x00'},'deployedBytecode':{'object':'0x00'}}
+        p=self.path/'saved';p.write_text(json.dumps(saved));relative=str(p)
+        plan={'saved_artifacts':{label:{'ledger_artifact':relative,'facet_artifact':relative} for label in ('original','candidate')}}
+        results={label:{'targets':{name:{'objects':{field:{'object':'ab','template_bytes':1} for field in ('bytecode','deployedBytecode')}} for name in r.TARGETS.values()}} for label in ('original','candidate')}
+        comparison=r.compare_saved(results,plan)
+        self.assertEqual(comparison['fresh_pair_complete'],'PASS')
+        self.assertEqual(comparison['exact_saved_object_match'],'REFUTED')
+        self.assertEqual(comparison['facet_runtime_plus_598'],'REFUTED')
+
+if __name__=='__main__':unittest.main(verbosity=2)

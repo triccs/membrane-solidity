@@ -1,0 +1,63 @@
+test_aggregate_cap_stops_and_cleans (test_controls.Controls.test_aggregate_cap_stops_and_cleans) ... ok
+test_authenticated_import_refuses_tamper (test_controls.Controls.test_authenticated_import_refuses_tamper) ... ok
+test_both_pipes_above_os_buffer_drained (test_controls.Controls.test_both_pipes_above_os_buffer_drained) ... ok
+test_bounded_success_stdin_and_sanitized_environment (test_controls.Controls.test_bounded_success_stdin_and_sanitized_environment) ... ok
+test_complete_fake_output_parser_positive (test_controls.Controls.test_complete_fake_output_parser_positive) ... ok
+test_disk_two_gib_floor_is_stronger_than_monitor (test_controls.Controls.test_disk_two_gib_floor_is_stronger_than_monitor) ... ok
+test_duplicate_json_refused (test_controls.Controls.test_duplicate_json_refused) ... ok
+test_foreign_compiler_refuses_before_launch (test_controls.Controls.test_foreign_compiler_refuses_before_launch) ... ok
+test_global_lock_contention (test_controls.Controls.test_global_lock_contention) ... ok
+test_group_rss_floor_cleans (test_controls.Controls.test_group_rss_floor_cleans) ... ok
+test_incomplete_original_never_launches_candidate (test_controls.Controls.test_incomplete_original_never_launches_candidate) ... ok
+test_incomplete_original_refuses (test_controls.Controls.test_incomplete_original_refuses) ... ok
+test_incomplete_source_map_refused (test_controls.Controls.test_incomplete_source_map_refused) ... ok
+test_json_error_prague_refused (test_controls.Controls.test_json_error_prague_refused) ... ok
+test_keccak_known_answers_and_rate_boundary (test_controls.Controls.test_keccak_known_answers_and_rate_boundary) ... ok
+test_live_memory_floor_cleans (test_controls.Controls.test_live_memory_floor_cleans) ... ok
+test_metadata_source_tamper_refused (test_controls.Controls.test_metadata_source_tamper_refused) ... ok
+test_missing_ir_field_refused (test_controls.Controls.test_missing_ir_field_refused) ... ok
+test_nonzero_exit_recorded (test_controls.Controls.test_nonzero_exit_recorded) ... ok
+test_prelaunch_memory_floor_no_launch (test_controls.Controls.test_prelaunch_memory_floor_no_launch) ... ok
+test_reference_bounds_refused (test_controls.Controls.test_reference_bounds_refused) ... ok
+test_saved_mismatch_refutes_hypotheses (test_controls.Controls.test_saved_mismatch_refutes_hypotheses) ... ok
+test_sigint_cleans (test_controls.Controls.test_sigint_cleans) ... ERROR
+test_signal_cancellation_cleans (test_controls.Controls.test_signal_cancellation_cleans) ... ok
+test_stderr_cap_stops_and_cleans (test_controls.Controls.test_stderr_cap_stops_and_cleans) ... ok
+test_stdout_cap_stops_and_cleans (test_controls.Controls.test_stdout_cap_stops_and_cleans) ... ok
+test_total_deadline_stops_and_cleans (test_controls.Controls.test_total_deadline_stops_and_cleans) ... ok
+test_unparseable_monitor_refuses (test_controls.Controls.test_unparseable_monitor_refuses) ... ok
+
+======================================================================
+ERROR: test_sigint_cleans (test_controls.Controls.test_sigint_cleans)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/private/tmp/carry-fresh-solc-context-proposal-20261030/run_pair.py", line 169, in execute_one
+    resources(report,cancellation,deadline,pgid=proc.pid)
+    ~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/private/tmp/carry-fresh-solc-context-proposal-20261030/run_pair.py", line 140, in resources
+    cancellation.check(); deadline_check(deadline)
+    ~~~~~~~~~~~~~~~~~~^^
+  File "/private/tmp/carry-fresh-solc-context-proposal-20261030/monitor.py", line 98, in check
+    raise Cancelled(self.pending)
+frozen_monitor.Cancelled: SIGINT
+
+During handling of the above exception, another exception occurred:
+
+Traceback (most recent call last):
+  File "/private/tmp/carry-fresh-solc-context-proposal-20261030/test_controls.py", line 130, in test_sigint_cleans
+    with self.assertRaises(r.monitor.Cancelled):self.run_fake('import os,signal,time;os.kill(os.getppid(),signal.SIGINT);time.sleep(10)')
+                                                ~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/private/tmp/carry-fresh-solc-context-proposal-20261030/test_controls.py", line 65, in run_fake
+    phase=r.execute_one([sys.executable,'-c',body],self.input,self.path,'fake',report,c,time.monotonic()+seconds)
+  File "/private/tmp/carry-fresh-solc-context-proposal-20261030/run_pair.py", line 186, in execute_one
+    monitor.stop_group(proc);group_gone(proc);phase['owned_group_gone']=True
+    ~~~~~~~~~~~~~~~~~~^^^^^^
+  File "/private/tmp/carry-fresh-solc-context-proposal-20261030/monitor.py", line 246, in stop_group
+    os.killpg(proc.pid, 0)
+    ~~~~~~~~~^^^^^^^^^^^^^
+PermissionError: [Errno 1] Operation not permitted
+
+----------------------------------------------------------------------
+Ran 28 tests in 1.480s
+
+FAILED (errors=1)

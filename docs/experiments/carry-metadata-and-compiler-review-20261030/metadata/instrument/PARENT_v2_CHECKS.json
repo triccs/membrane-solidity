@@ -1,0 +1,41 @@
+{
+  "checks": [
+    {
+      "command": [
+        "/opt/homebrew/Cellar/python@3.14/3.14.7/Frameworks/Python.framework/Versions/3.14/bin/python3.14",
+        "-E",
+        "-B",
+        "/private/tmp/carry-metadata-binding-proposal-20261030/test_metadata_source_binding.py",
+        "--source-root",
+        "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation"
+      ],
+      "exit_code": 0,
+      "label": "controls",
+      "seconds": 0.13685195799916983
+    },
+    {
+      "command": [
+        "/opt/homebrew/Cellar/python@3.14/3.14.7/Frameworks/Python.framework/Versions/3.14/bin/python3.14",
+        "-E",
+        "-B",
+        "/private/tmp/carry-metadata-binding-proposal-20261030/metadata_source_binding.py",
+        "--source-root",
+        "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation"
+      ],
+      "exit_code": 0,
+      "label": "bindings",
+      "seconds": 0.15035316599824
+    }
+  ],
+  "entries": 100,
+  "per_artifact_counts": [
+    8,
+    42,
+    8,
+    42
+  ],
+  "result_sha256": "d31bd942ad2673c01c68dd8e01b548d6dab9d5fc2cb6c32c7ba66deb12c67165",
+  "scope": "Parent v2:30controls and100 metadata source-entry bindings; only parser diagnostic controls changed, valid binding result byte-identical. No compiler/native/solver job.",
+  "script_sha256": "5035c348caff658b65e096e8febc87ef8f706ef588e362d608baa545490f2a86",
+  "unique_paths": 43
+}

@@ -1,0 +1,9 @@
+{
+  "mode": "synthetic single-leader group-liveness oracle; fake Python subprocesses only",
+  "status": "PASS",
+  "tests": 41,
+  "errors": 0,
+  "failures": 0,
+  "compiler_run": false,
+  "log_sha256": "73b827bde847c252dde48d18f9248707aaa7c28e631fff7214504164627c667e"
+}

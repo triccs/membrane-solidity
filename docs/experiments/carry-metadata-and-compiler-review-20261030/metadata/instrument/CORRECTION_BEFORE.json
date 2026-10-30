@@ -1,0 +1,6 @@
+{
+  "python": "3.14.7 (main, Aug  5 2026, 10:29:49) [Clang 16.0.0 (clang-1600.0.26.6)]",
+  "input_digits": 5000,
+  "observed_exception": "ValueError",
+  "controlled_inconclusive": false
+}

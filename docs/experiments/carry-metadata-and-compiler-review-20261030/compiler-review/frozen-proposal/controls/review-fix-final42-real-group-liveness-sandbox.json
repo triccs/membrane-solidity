@@ -1,0 +1,9 @@
+{
+  "mode": "actual OS group-zero checks on fake single-process children; resource probes synthetic",
+  "status": "ENVIRONMENT_INCONCLUSIVE",
+  "tests": 42,
+  "errors": 4,
+  "failures": 0,
+  "compiler_run": false,
+  "log_sha256": "6abef9cc432a8a001781beeb0f36c7833b80f9859054e2378c544b81ed4d65ed"
+}
