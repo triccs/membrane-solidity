@@ -1,0 +1,24 @@
+{
+  "cache_exists": false,
+  "chrome_app_process_count": 0,
+  "copy_headroom_available": true,
+  "data_free_bytes": 3695042560,
+  "execution_directory_exists": false,
+  "last_resource_sample": {
+    "free_bytes": 3695046656,
+    "group_rss_bytes": 0,
+    "memory_free_percent": 50,
+    "monotonic": 47788.316932791
+  },
+  "maximum_sample_gap_seconds": 0,
+  "minimum_free_bytes": 3695046656,
+  "minimum_memory_free_percent": 50,
+  "native_cases_run": 0,
+  "numeric_disk_floor_bytes": 2147483648,
+  "peak_process_group_rss_bytes": 0,
+  "required_initial_copy_headroom_bytes": 2693062722,
+  "resource_preflight_status": "RESOURCE_SNAPSHOT_PASSED_ONLY",
+  "resource_samples": 1,
+  "scope": "Read-only parent verification after authorized Chrome cache cleanup",
+  "source_epoch_and_plan_preserved": true
+}

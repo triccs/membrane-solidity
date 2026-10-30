@@ -1,0 +1,43 @@
+test_total_deadline_stops_and_cleans (__main__.Controls.test_total_deadline_stops_and_cleans) ... ERROR
+test_signal_cancellation_cleans (__main__.Controls.test_signal_cancellation_cleans) ... ok
+test_sigint_cleans (__main__.Controls.test_sigint_cleans) ... ok
+test_dead_leader_descendant_visible_to_real_group_inventory (__main__.Controls.test_dead_leader_descendant_visible_to_real_group_inventory) ... ok
+
+======================================================================
+ERROR: test_total_deadline_stops_and_cleans (__main__.Controls.test_total_deadline_stops_and_cleans)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/private/tmp/carry-fresh-solc-context-proposal-20261030/run_pair.py", line 188, in execute_one
+    resources(report,cancellation,deadline,pgid=proc.pid)
+    ~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/private/tmp/carry-fresh-solc-context-proposal-20261030/run_pair.py", line 159, in resources
+    cancellation.check(); deadline_check(deadline)
+                          ~~~~~~~~~~~~~~^^^^^^^^^^
+  File "/private/tmp/carry-fresh-solc-context-proposal-20261030/run_pair.py", line 149, in deadline_check
+    need(sampled<deadline,'600-second paired wall deadline exceeded')
+    ~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/private/tmp/carry-fresh-solc-context-proposal-20261030/run_pair.py", line 50, in need
+    if not condition: raise RuntimeError(text)
+                      ^^^^^^^^^^^^^^^^^^^^^^^^
+RuntimeError: 600-second paired wall deadline exceeded
+
+During handling of the above exception, another exception occurred:
+
+Traceback (most recent call last):
+  File "/private/tmp/carry-fresh-solc-context-proposal-20261030/test_controls.py", line 129, in test_total_deadline_stops_and_cleans
+    with self.assertRaisesRegex(RuntimeError,'wall deadline'):self.run_fake('import time;time.sleep(10)',.1)
+                                                              ~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/private/tmp/carry-fresh-solc-context-proposal-20261030/test_controls.py", line 82, in run_fake
+    phase=r.execute_one([sys.executable,'-c',body],self.input,self.path,'fake',report,c,time.monotonic()+seconds)
+  File "/private/tmp/carry-fresh-solc-context-proposal-20261030/run_pair.py", line 205, in execute_one
+    monitor.stop_group(proc);group_gone(proc);phase['owned_group_gone']=True
+    ~~~~~~~~~~~~~~~~~~^^^^^^
+  File "/private/tmp/carry-fresh-solc-context-proposal-20261030/monitor.py", line 246, in stop_group
+    os.killpg(proc.pid, 0)
+    ~~~~~~~~~^^^^^^^^^^^^^
+PermissionError: [Errno 1] Operation not permitted
+
+----------------------------------------------------------------------
+Ran 4 tests in 0.749s
+
+FAILED (errors=1)

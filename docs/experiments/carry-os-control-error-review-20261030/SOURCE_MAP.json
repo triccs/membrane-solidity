@@ -1,0 +1,84 @@
+[
+  {
+    "original_path": "/private/tmp/carry-shared-os-controls-parent-cmz04qrm/PARENT_OS_GATE.json",
+    "retained_path": "evidence/PARENT_OS_GATE.json",
+    "bytes": 2336,
+    "sha256": "ac1f820904c987d212f821dbfca6e2b8d906815f5379cf36e73d54d25109291f"
+  },
+  {
+    "original_path": "/private/tmp/carry-shared-os-controls-parent-cmz04qrm/shared-os-controls.stdout",
+    "retained_path": "evidence/shared-os-controls.stdout",
+    "bytes": 0,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  {
+    "original_path": "/private/tmp/carry-shared-os-controls-parent-cmz04qrm/shared-os-controls.stderr",
+    "retained_path": "evidence/shared-os-controls.stderr",
+    "bytes": 2800,
+    "sha256": "06adb6e05756f9ef662144994279aeffd8c389a216b01fa74d1e5897986da51d"
+  },
+  {
+    "original_path": "/private/tmp/chrome-cache-cleanup-jbja0ouj.json",
+    "retained_path": "evidence/chrome-cache-cleanup-jbja0ouj.json",
+    "bytes": 570,
+    "sha256": "d2544121fe041d567ec070d88ae1f796d6e0c258a9a942ca4a14bdef9fa581dc"
+  },
+  {
+    "original_path": "/private/tmp/carry-chrome-cleanup-parent-preflight-9t6sxeui.json",
+    "retained_path": "evidence/carry-chrome-cleanup-parent-preflight-9t6sxeui.json",
+    "bytes": 801,
+    "sha256": "287865aaab3223a19bec57f8d02ba26a35b2851cbf518ba526b1f0cf5898178e"
+  },
+  {
+    "original_path": "/private/tmp/carry-fresh-solc-context-proposal-20261030/test_controls.py",
+    "retained_path": "sources/test_controls.py",
+    "bytes": 27901,
+    "sha256": "8c42ac641784e04074d402a26f54b10412f167c23e18f270791b5d6808356d44"
+  },
+  {
+    "original_path": "/private/tmp/carry-fresh-solc-context-proposal-20261030/run_pair.py",
+    "retained_path": "sources/run_pair.py",
+    "bytes": 27239,
+    "sha256": "44e1c6cccc65605a75af2ae9f658beb1ebfd7390a5beac2640ba05ee74eae6ea"
+  },
+  {
+    "original_path": "/private/tmp/carry-fresh-solc-context-proposal-20261030/keccak.py",
+    "retained_path": "sources/keccak.py",
+    "bytes": 1454,
+    "sha256": "0b4cd00d170aa486e9a6c4f8fd93dcd2b3538baa0baa02c361b2bf30d68c3771"
+  },
+  {
+    "original_path": "/private/tmp/carry-l6-replay-restore-20261028-d12e7e05b16645c9a9e88c4e1778215e/pins/guard.py",
+    "retained_path": "sources/guard.py",
+    "bytes": 28947,
+    "sha256": "07915a155e307eb47fa796264f52ee8f35d490f156832fad150eeae293a37b89"
+  },
+  {
+    "original_path": "/private/tmp/carry-l6-replay-restore-20261028-d12e7e05b16645c9a9e88c4e1778215e/pins/helper.py",
+    "retained_path": "sources/helper.py",
+    "bytes": 7526,
+    "sha256": "68dd3b6f654615563dc3c9c113ca6354340766ef1caf9192898e88bc6cc7a9de"
+  },
+  {
+    "original_path": "/private/tmp/carry-post-os-control-parent-qsv3te_h.json",
+    "retained_path": "evidence/carry-post-os-control-parent-qsv3te_h.json",
+    "bytes": 701,
+    "sha256": "20baab589fbe18439590ec8b9e241b66c27a613dc779913cb17ba2e9ab009ef6"
+  },
+  {
+    "original_path": "/private/tmp/carry-fresh-solc-context-proposal-20261030/monitor.py",
+    "retained_path": "sources/guard.py",
+    "relationship": "Exact byte alias of current TOOL_PINS original dependency, retained once",
+    "current_pin_original_path": "/private/tmp/carry-l6-replay-restore-20261028-d12e7e05b16645c9a9e88c4e1778215e/pins/guard.py",
+    "bytes": 28947,
+    "sha256": "07915a155e307eb47fa796264f52ee8f35d490f156832fad150eeae293a37b89"
+  },
+  {
+    "original_path": "/private/tmp/carry-fresh-solc-context-proposal-20261030/historical-helper.py",
+    "retained_path": "sources/helper.py",
+    "relationship": "Exact byte alias of current TOOL_PINS original dependency, retained once",
+    "current_pin_original_path": "/private/tmp/carry-l6-replay-restore-20261028-d12e7e05b16645c9a9e88c4e1778215e/pins/helper.py",
+    "bytes": 7526,
+    "sha256": "68dd3b6f654615563dc3c9c113ca6354340766ef1caf9192898e88bc6cc7a9de"
+  }
+]

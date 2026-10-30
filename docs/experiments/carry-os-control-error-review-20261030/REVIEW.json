@@ -1,0 +1,29 @@
+{
+  "reviewer": "/root/carry_solc_global_context_research",
+  "status": "bounded independent challenge complete",
+  "scope": "Source and retained evidence review only, not universal correctness or runtime containment proof",
+  "findings": [
+    "Wall deadline fires first; EPERM at killpg(proc.pid, 0) replaces the expected exception. Outer acceptance assertion occurs later.",
+    "Three controls PASS and deadline control ERROR. Child exit 1 is rejected by parent wrapper exit 2.",
+    "Inner fixtures exercise run_pair.execute_one, not a complete current native-driver/SampledDeadline timeout proof.",
+    "Fixture monitor and historical-helper bytes match current pinned guard/helper source exactly.",
+    "Cause, source regression and failed-fixture final cleanup remain unproven.",
+    "Selected native cases remain NOT RUN and held under recorded execution prerequisites.",
+    "The inner fixture requests 0.1 seconds at test_controls.py:129. Outer monitor uses 600 seconds. Recorded wrapper elapsed is 1.090999957996246 seconds; inherited 600-second error wording is not elapsed duration."
+  ],
+  "primary_references": [
+    "evidence/shared-os-controls.stderr:1-4",
+    "evidence/shared-os-controls.stderr:9-38",
+    "evidence/PARENT_OS_GATE.json:18-20",
+    "evidence/PARENT_OS_GATE.json:28-31",
+    "sources/run_pair.py:21-33",
+    "sources/test_controls.py:82",
+    "sources/test_controls.py:129",
+    "evidence/carry-post-os-control-parent-qsv3te_h.json:2-19"
+  ],
+  "parent_observation": {
+    "record": "evidence/carry-post-os-control-parent-qsv3te_h.json",
+    "observed": "Zero members of known outer PGID 86754; source epoch and plan preserved.",
+    "limit": "This parent observation does not authenticate failed-fixture cleanup and is separate from the earlier independent source review."
+  }
+}

@@ -1,0 +1,20 @@
+{
+  "execution_directory_exists": false,
+  "known_outer_group_member_count": 0,
+  "known_outer_pgid": 86754,
+  "last_resource_sample": {
+    "free_bytes": 3678560256,
+    "group_rss_bytes": 0,
+    "memory_free_percent": 53,
+    "monotonic": 48117.877729083
+  },
+  "maximum_sample_gap_seconds": 0,
+  "minimum_free_bytes": 3678560256,
+  "minimum_memory_free_percent": 53,
+  "native_cases_run": 0,
+  "peak_process_group_rss_bytes": 0,
+  "resource_samples": 1,
+  "resource_snapshot_status": "PASSED_RESOURCE_SNAPSHOT_ONLY",
+  "scope": "Read-only source/resource and known outer-group observation after failed OS control. Fixture cleanup is not authenticated.",
+  "source_epoch_and_plan_preserved": true
+}

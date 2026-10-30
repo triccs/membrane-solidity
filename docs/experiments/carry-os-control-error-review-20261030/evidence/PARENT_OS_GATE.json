@@ -1,0 +1,60 @@
+{
+  "classification": "inconclusive",
+  "command": [
+    "/opt/homebrew/opt/python@3.14/bin/python3.14",
+    "-I",
+    "-S",
+    "-B",
+    "/private/tmp/carry-fresh-solc-context-proposal-20261030/test_controls.py",
+    "--real-group-liveness",
+    "-v",
+    "Controls.test_total_deadline_stops_and_cleans",
+    "Controls.test_signal_cancellation_cleans",
+    "Controls.test_sigint_cleans",
+    "Controls.test_dead_leader_descendant_visible_to_real_group_inventory"
+  ],
+  "controls_sha256": "8c42ac641784e04074d402a26f54b10412f167c23e18f270791b5d6808356d44",
+  "elapsed_seconds": 1.090999957996246,
+  "error": "AssertionError: incomplete/failed OS controls",
+  "exit_code": 2,
+  "known_scope_limit": "Fixture groups have separate sessions and lie outside the outer group RSS/kill scope. Each selected fixture asserts its own real group absence.",
+  "last_resource_sample": {
+    "free_bytes": 3682222080,
+    "group_rss_bytes": 0,
+    "memory_free_percent": 54,
+    "monotonic": 47999.829341541
+  },
+  "maximum_sample_gap_seconds": 0.20733666599699063,
+  "minimum_free_bytes": 3682213888,
+  "minimum_memory_free_percent": 53,
+  "native_cases_run": 0,
+  "peak_process_group_rss_bytes": 36782080,
+  "phases": [
+    {
+      "command": [
+        "/opt/homebrew/opt/python@3.14/bin/python3.14",
+        "-I",
+        "-S",
+        "-B",
+        "/private/tmp/carry-fresh-solc-context-proposal-20261030/test_controls.py",
+        "--real-group-liveness",
+        "-v",
+        "Controls.test_total_deadline_stops_and_cleans",
+        "Controls.test_signal_cancellation_cleans",
+        "Controls.test_sigint_cleans",
+        "Controls.test_dead_leader_descendant_visible_to_real_group_inventory"
+      ],
+      "cwd": "/private/tmp/carry-fresh-solc-context-proposal-20261030",
+      "exit_code": 1,
+      "label": "shared-os-controls",
+      "process_group": 86754,
+      "started": true,
+      "stderr_sha256": "06adb6e05756f9ef662144994279aeffd8c389a216b01fa74d1e5897986da51d",
+      "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    }
+  ],
+  "resource_samples": 7,
+  "run_directory": "/private/tmp/carry-shared-os-controls-parent-cmz04qrm",
+  "scope": "Four existing shared-machinery actual-OS controls, not complete native-driver proof",
+  "source_head": "cd819a791590801745df235bc2bb024d2e85f5df"
+}

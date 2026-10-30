@@ -1,0 +1,15 @@
+{
+  "authorized_scope": "/Users/EBmic/Library/Caches/Google/Chrome",
+  "triage_log": "/private/tmp/chrome-cache-triage-20261030.log",
+  "data_free_before_bytes": 2833424384,
+  "cache_allocated_before_bytes": 850903040,
+  "chrome_process_count_before": 22,
+  "graceful_quit_returncode": 0,
+  "chrome_process_count_before_deletion": 0,
+  "deleted_path": "/Users/EBmic/Library/Caches/Google/Chrome",
+  "cache_exists_after": false,
+  "cache_allocated_after_bytes": 0,
+  "data_free_after_bytes": 3698413568,
+  "data_free_difference_bytes": 864989184,
+  "status": "complete"
+}
