@@ -1,8 +1,12 @@
 # Scheduled demand-to-execution binding: intermediate implementation
 
 Date: 2026-10-29. Branch: `feat/carry-scheduled-work-binding`, based on `bc256da0`.
-Status: focused native validation, including the 2026-10-30 thirteen-test
-queued-demand suite at source `5c8ea15a`, and bounded Quint Stage A executed locally.
+Status: current bounded evidence records native38, separate recorded coverage
+and four selected manual variations at tested source `f20dcaab`; see
+[current review status](#current-bounded-review-status--2026-10-30). The
+[static predicate review](experiments/carry-binding-predicate-review-20261030/REVIEW.md)
+uses documentation/evidence source `01d3d775`. Historical native13 and bounded
+Quint Stage A results remain below.
 Production integration and remaining formal/acceptance gates remain open.
 This is a technical binding slice, not a new economic ruling or full KQ completion.
 
@@ -143,7 +147,40 @@ postcondition. No production fault or callback hook was added for it.
 | Lean | Pinned Lean v4.13.0 compiler and bundled Std are unavailable. | No installation or theorem-verification claim. |
 | Halmos KSWB (2026-10-30) |7 existing checks PASS at source `9cd7adb`; all wrappers and all five phases0, zero models/blocked paths/bounded loops. | Eight emitted assertion-query files, seven unique payloads, actual UNSAT; zero-file cases include concrete simplification. Shared property bodies unchanged. See `docs/experiments/carry-scheduled-work-binding-symbolic7-20261030/README.md` for assumptions, raw evidence and remaining gates. |
 | Stage B: loopback B1 | One server and one CHECK produced a fourteen-action both-EXECUTED witness. Wrapper exit 0. | Receipt `4f70a2d0`. Finite source-projection reachability only. Nonauthor Sol source review accepted this bounded result. |
-| Library mutation/coverage | NOT RUN for this slice. | Remaining library and acceptance gates stay open. |
+| Library mutation/coverage (historical, before the published 2026-10-30 review packet) | NOT RUN at that stage. | See the current status below. Remaining library and acceptance gates stay open. |
+
+### Current bounded review status — 2026-10-30
+
+The published [review packet](experiments/carry-binding-review-20261030/REVIEW.md)
+records ordinary native38 and the separate recorded minimum-IR run, each with
+38 PASS, 0 FAIL and 0 SKIP. Diagnostic coverage reports 186/192 lines and 15/26
+branches. The actual same-invocation compiler input/output was retained.
+Minimum-IR warns that source maps may be inaccurate, and apparent line220 and
+branch251 gaps conflict with exercised paths. These counts do not close the
+library coverage gate or prove semantic reachability or universal unreachability.
+The coverage seed is Forge's fixed STATIC_FUZZ_SEED, separate from native seed0x5c3.
+
+Four selected manual variations produced M01:22 PASS/16 predicted FAIL,
+M02:23/15, M03:14/24 and M04:8/30. They are individual detector observations,
+not an L7 inventory or aggregate mutation denominator. The original wrapper2
+and first coverage-export failure remain historical, separately preserved.
+See the packet's [README](experiments/carry-binding-review-20261030/README.md)
+for retained evidence, archive verification and limits.
+
+Those executed results remain pinned to tested source
+`f20dcaabeac2291bd98378c9a30a8ba859dd2221`. The subsequent documentation/evidence
+source reviewed here is `01d3d775e756cf1eaf74e20ce64b3b3b72ca4b21`.
+This guide is an input in historical frozen validation plans. Their archives
+preserve its original bytes. The updated guide and current documentation HEAD
+must not replace those historical pins. Code/test identities remain unchanged;
+any new native epoch requires fresh source pins. This is documentation
+provenance, not a waiver or new runtime acceptance.
+
+The [predicate/writer review](experiments/carry-binding-predicate-review-20261030/REVIEW.md)
+is static review, not another native or coverage run. The partial-claim
+unqualified-revert precision gap and three source-reviewed, unrun guard-test
+proposals remain open. No test proposal is adopted by this status correction.
+Full formal/production acceptance and owner decisions remain open. Stage6 remains inactive.
 
 The53-source property run omitted only unselected `AsyncExitLedger.t.sol` and
 `KeeperWorkRootLedger.t.sol`. Three compiled test AST classes contain18,7 and22
