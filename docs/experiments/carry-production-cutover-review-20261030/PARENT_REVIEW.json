@@ -1,0 +1,29 @@
+{
+  "closed_implementation_or_acceptance_gates": [],
+  "current_scope": "Review only. This artifact does not authorize implementation or activation.",
+  "independent_reviews": [
+    "E1 borrower exit continuity",
+    "Bridge physical recovery composition",
+    "Keeper old-demand epoch boundary"
+  ],
+  "parent_corrections": [
+    "Exact fixture boundaries and primary source citations",
+    "Deficit cap and only-excess refund wording",
+    "Half-open two-day window after a fourteen-day cooldown",
+    "Initial ordering citation includes actual decision body"
+  ],
+  "parent_read_primary_sources": true,
+  "parked_policy_preserved": [
+    "Historical attribution",
+    "Installment aggregation and fragmentation",
+    "Lifetime totals and reset",
+    "Historical restitution destination",
+    "Neutral residue floor and spending treatment"
+  ],
+  "runtime_test_compiler_solver_or_deployment_jobs": false,
+  "scope": "Partial source and requirement review only",
+  "source_pin_check_command": "The inline Python command in docs/CS3-CARRY-PRODUCTION-CUTOVER-REVIEW.md, Parent static validation.",
+  "source_pin_check_expected_stdout": "18 source pins match",
+  "source_pins_verified": 18,
+  "source_revision": "ab82ca2f38c8584b1620364f9c7c93bad65be248"
+}

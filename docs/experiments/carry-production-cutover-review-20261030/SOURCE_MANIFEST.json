@@ -1,0 +1,99 @@
+{
+  "board_evidence": "Dated stable tags/context cited in review; Board is not copied or hashed as portable proof.",
+  "evidence_type": "repository source/document byte pins; no runtime execution",
+  "files": [
+    {
+      "bytes": 283226,
+      "path": "contracts/Cdp.sol",
+      "sha256": "d828c865c731488e33a3e360508ce14defc931890892826d96429c3e12110d92"
+    },
+    {
+      "bytes": 16748,
+      "path": "contracts/CuratorAllocator.sol",
+      "sha256": "596cd0b4fc21ce885c06d8f3f188b4c509d35cae3d4aecd2266cbfc8caa98b4f"
+    },
+    {
+      "bytes": 20499,
+      "path": "contracts/CuratorVaultFactory.sol",
+      "sha256": "44efde9a310982b4c48a1c9d93c338c5ae66dd209e2cd9fc06b9ef49c49e5ae5"
+    },
+    {
+      "bytes": 219942,
+      "path": "contracts/Transmuter.sol",
+      "sha256": "6d92f6f6bf7616059f755133e02485700f0531e161ecd8c8c47cfcfea5a98d5e"
+    },
+    {
+      "bytes": 6137,
+      "path": "contracts/lib/CarryWithdrawalWindow.sol",
+      "sha256": "05a7384e255f9088658ebe46126a1e44e88c271961e6fdd5aac62d0a293ba5e6"
+    },
+    {
+      "bytes": 15936,
+      "path": "contracts/lib/KeeperScheduledWorkBinding.sol",
+      "sha256": "a09089f57eb734f11249a61d3166d3c58ce0ace01076e0a539f0c48f1b362cb3"
+    },
+    {
+      "bytes": 15197,
+      "path": "contracts/vaults/BridgeRecoveryLedger.sol",
+      "sha256": "845f5bcad08a3709b5da47577749b30c5501184e562f3ae5f36b9b19e52207ea"
+    },
+    {
+      "bytes": 31325,
+      "path": "contracts/vaults/CuratorBondEscrow.sol",
+      "sha256": "c68ea8c4bed14a4eaeb55238441cc49abef57a4a25445ea44ea2245b7f1ff62c"
+    },
+    {
+      "bytes": 37973,
+      "path": "contracts/vaults/CuratorIncentiveFacet.sol",
+      "sha256": "6f502f5c16fd94655c5177bb2fd0e6616e9ac26e95f49f157e1bef9106e35939"
+    },
+    {
+      "bytes": 105556,
+      "path": "contracts/vaults/CuratorVault.sol",
+      "sha256": "112eed575d07e56c7b99011090c735d4116a71e72512eccd14b5b12de0b828a0"
+    },
+    {
+      "bytes": 7988,
+      "path": "docs/CS3-BRIDGE-RECOVERY-LEDGER.md",
+      "sha256": "8ca8653387fc11ab5a9e6507cfdd90dc02501eaf8e3a4f55e7b5812ae3a22755"
+    },
+    {
+      "bytes": 78375,
+      "path": "docs/CS3-CARRY-STAGE4-DECISION-PACKET.md",
+      "sha256": "44146291a47340d78d2a4392d6892fd047aebb08ea614c850cac65b79d15c7a5"
+    },
+    {
+      "bytes": 22754,
+      "path": "docs/experiments/carry-binding-predicate-review-20261030/REVIEW.md",
+      "sha256": "6072a4f0b4694f330a3997285f102ab38582e774df199b440f9c9728312d6769"
+    },
+    {
+      "bytes": 28513,
+      "path": "test/CarryE1RealCdpExitGap.t.sol",
+      "sha256": "fc770c43e5b1818eb71febc1e7843654197c2edbd82720d09c779cac6a93e30a"
+    },
+    {
+      "bytes": 23904,
+      "path": "test/KeeperScheduledWorkBinding.t.sol",
+      "sha256": "145ff0bdc63148fa4a4916ff6e9daa2141c00ccc057d123db1e5a1ec2ea6eccc"
+    },
+    {
+      "bytes": 15076,
+      "path": "test/KeeperScheduledWorkBindingMultiDemand.t.sol",
+      "sha256": "0af662c850920c0151511b9f74860aabfd42c7c9d7b299023cb2a0faac031450"
+    },
+    {
+      "bytes": 21302,
+      "path": "test/RealWiringFixture.sol",
+      "sha256": "1b549d373feabbec6a0eee9fc8da8010df06f015babd6e2ec06a2610349072d8"
+    },
+    {
+      "bytes": 3110,
+      "path": "test/mocks/MockDeploymentVaultProvenance.sol",
+      "sha256": "6694e203558c28539c20f2c5dd45b1cda315b5d8aa069195fd069df10e84eb2e"
+    }
+  ],
+  "review_date": "2026-10-30",
+  "schema_version": 1,
+  "source_revision": "ab82ca2f38c8584b1620364f9c7c93bad65be248"
+}
