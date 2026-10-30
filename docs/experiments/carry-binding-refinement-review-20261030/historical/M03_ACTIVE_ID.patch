@@ -1,0 +1,11 @@
+--- a/contracts/lib/KeeperScheduledWorkBinding.sol
++++ b/contracts/lib/KeeperScheduledWorkBinding.sol
+@@ -187,7 +187,7 @@
+         d.requestEpoch = child.requestEpoch();
+         d.phase = Phase.STARTED;
+         s.hasActiveDemand = true;
+-        s.activeDemandId = demandId;
++        s.activeDemandId = d.rootId;
+         e = _evidence(s, d, demandId, t, Kind.START_EXECUTED);
+         d.startEvidence = e;
+         emit ExecutionRecorded(e.actionKey, d.rootId, e.kind, ticketId);

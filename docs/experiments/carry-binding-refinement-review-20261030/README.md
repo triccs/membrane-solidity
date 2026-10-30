@@ -1,0 +1,39 @@
+# Carry binding refinement review — 2026-10-30
+
+Review only. Source pin: membrane-solidity `8f91805ea34a31f12922739272089bc6c88b05f1`; file bytes and SHA-256 are in `SOURCE_MANIFEST.json`. No protocol choice, adoption, production-defect finding, runtime closure or proof closure is made. `PROPOSED_TEST.patch` is UNAPPLIED, uncompiled and unrun; canonical tests and Lean are unchanged.
+
+## Wrapper test blind spot
+
+Source reasoning: `membrane-solidity:test/KeeperScheduledWorkBinding.t.sol:316–327` uses a generic revert expectation at line 320. The partial fixture leaves the unlock unchanged and reduces a 700e18 pending request to 350e18 (`test/ScheduledOneShot4626Family.t.sol:116–124`). The native post-claim guard requires both unlock and pending to be zero (`contracts/vaults/ScheduledOneShot4626.sol:362–366`). Thus the proposed assertion is the full encoded `NativeRequestNotTerminal(unlockAt, 350e18)`, followed by existing rollback checks and a fault-clear/retry with actual balances, ledger settlement, demand phase and returned evidence checked. Neighboring success expectations are `test/KeeperScheduledWorkBinding.t.sol:200–249`.
+
+Retained historical evidence, not a rerun: the [copied full M03 log](historical/M03_forge-test.stdout) comes from `/private/tmp/carry-kswb-one-mutant-c6213faebfa647e28e28a6e250873bff/forge-test.stdout`. Its line 23 records this partial test PASS for M03; line 17 records a neighboring exact-error test failing with `InvalidPhase` instead of `RequestNotMature`. Published `docs/experiments/carry-binding-review-20261030/PARENT_M02_M04_REVIEW.json:27–42` records 14 passes/24 failures at historical source `f20dcaabeac2291bd98378c9a30a8ba859dd2221`. The retained [M03 patch](historical/M03_ACTIVE_ID.patch) assigns `d.rootId` instead of `demandId` to the active-demand identity: source ordering `beginFinalize → _active` permits rejection before the native claim (`contracts/lib/KeeperScheduledWorkBinding.sol:198–201,328–330`). There is no retained nested trace establishing that path for this test, and this review did not execute or reauthenticate the full historical run or archives. The copied log and patch bytes were independently hashed and match their local origins. A passing generic-revert test therefore does not establish that the intended native guard was exercised. Exact-error tests in `test/ScheduledOneShot4626Family.t.sol:429–440` and `test/ScheduledAuthenticatedSharesDerivationEquivalence.t.sol:531–536` do not close this wrapper-specific blind spot. Three earlier proposed guards also remain unrun/unapplied.
+
+## Paper transition correspondence
+
+This is a source-level simulation obligation table, not a checked refinement proof. `B` denotes `contracts/lib/KeeperScheduledWorkBinding.sol`, `H` denotes `test/helpers/KeeperScheduledWorkExecutionHarness.sol`, and `L` denotes `specs/lean/MembraneSpec/Keeper/ScheduledWorkBinding.lean`, all in membrane-solidity at the source pin above. Reverting executions have no successful `LocalStep` in this table.
+
+| Successful concrete operation | Abstract `LocalStep` / frame obligation |
+|---|---|
+| Admit new demand: H:47–54 → B:122–145; exact-hash retry returns unchanged existing demand | `admit` / `Admission.first` or `.retry` (L:133–144). Authenticate input and positive shares; map concrete fact digest and root to abstract parameters. Existing demand full record is unchanged on retry. |
+| Start: H:63–68 sequences `beginStart → requestExit → completeStart`; B:148–195 | `.start` (L:145–148). Committed source phase, atomic-controller premise, accepted native ticket; update phase/ticket/startEvidence while preserving admitted fields. Intermediate flight states are hidden. |
+| Finalize pending ticket: H:71–79, B:198–245; native call precedes completion | `.finalize` (L:149–152). Started phase and matching ticket; accepted terminal receipt; set executed phase/evidence, preserve ticket/start evidence/admission. Global active/flight updates need a concrete state relation. |
+| Observe independently settled ticket through finalize or reconcile: B:203–207,248–274 | `.observe` (L:153–156). Started matching ticket and accepted terminal state; set observed phase/evidence with caller zero; preserve admission/ticket/start evidence. |
+| Reconcile an already terminal demand: H:81–83, B:248–263 | `.reconcile` (L:157–158). Full demand is unchanged; concrete entered/flight cleanup is outside the abstract record. |
+
+```text
+Concrete atomic wrapper                 Abstract completed step
+beginStart → native request → complete  committed → started
+beginFinalize → native claim → complete started   → settledExecuted
+beginFinalize/reconcile → observe       started   → settledObserved
+terminal reconcile                     terminal  → identical record
+```
+
+The missing refinement invariant is: a live START flight arose from a successful `beginStart` for the same demand, with no intervening demand mutation. Its concrete frame also needs unchanged pins/snapshots, the correct paired native call and single consumption of the flight; atomicity alone does not establish these facts. `beginStart` checks COMMITTED (B:151); `completeStart` checks flight and native state but does not renew the phase check before writing STARTED (B:170–188). An arbitrary-state predicate containing only `_flight` conditions is too weak to supply `LocalStep.start`'s committed-phase premise. Actual harness sequencing uses private binding state (H:23,63–68), `_enter` blocks binding callbacks (B:333–338), and `_leave` deletes flight (B:345–348). No current reachable wrapper path overwriting a terminal demand was found by this source review; arbitrary fabricated storage is not such a path.
+
+The Lean model explicitly omits global active/entered/flight state (L:34–35). `bindingHash` **is represented**, nested in `Evidence.input` through `Input` (L:45–51,89–95); it is not an omission. The projection maps concrete `{bindingHash, rootId, demandId, shares, principalBasis}` to nested `Input`, `{ticketId, externalKey, requestEpoch}` to `Ticket`, and `{terminalReceipt, realizedYield, realizedLoss}` to `Receipt`; kind and executingCaller map directly (B:40–57; L:45–95). Concrete `actionKey`, `beforeHash` and `afterHash` (B:40–57) are unrepresented and need a separate concrete frame obligation. The action key is derived through the pinned WorkRootLedger (B:293), but no reconstruction theorem is supplied. `beforeHash` comes from flight (B:308); `afterHash` hashes the full ledger ticket and child state (B:309), exceeding the abstract three-field Ticket. A full refinement also needs explicit map-key/frozen-binding context and encoding of concrete `exists`, phase, ticket and zero-initialized evidence into abstract optional records. Full-record terminal preservation through `StoreStep` and `Run` remains unwritten and compiler-unverified; existing `run_preserves_admission` preserves admission only (L:268–278). No new verifier or model was implemented.
+
+The PORT-ONLY register records absent production controller wiring, not a waiver (`audit/artifacts-2026-07/03-KNOWN-BY-DESIGN.md:959–965`). The abstraction gap and test assertion gap are review obligations; they do not establish a production behavior failure.
+
+## Validation boundary
+
+Performed: bounded source inspection, proposal generation as a standalone unified diff, source-file byte/SHA-256 manifest creation, and patch syntax/applicability check without applying it. No compiler, solver, Forge test, archive job, or proof check was run. Two independent source reviews examined the table and proposal. The parent corrected transition line references, corrected the M03 identity-substitution description against the retained patch, verified all listed source hashes, and repeated the patch applicability check. No runtime or proof result is implied. Future adoption still requires actual checks.

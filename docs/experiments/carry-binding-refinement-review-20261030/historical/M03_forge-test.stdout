@@ -1,0 +1,93 @@
+Compiling 54 files with Solc 0.8.28
+Solc 0.8.28 finished in 25.06s
+Compiler run successful with warnings:
+Warning (5740): Unreachable code.
+  --> lib/openzeppelin-contracts/contracts/utils/ReentrancyGuard.sol:72:9:
+   |
+72 |         _nonReentrantAfter();
+   |         ^^^^^^^^^^^^^^^^^^^^
+
+
+Ran 18 tests for test/KeeperScheduledWorkBinding.t.sol:KeeperScheduledWorkBindingTest
+[FAIL: InvalidPhase(); counterexample: calldata=0x73639f55000000000000000000000000000000000000000000000000000000000001a75c0000000000000000000000000000000000000000000000000000000000000b0b0000000000000000000000000000000000000000000000000000000000000000 args=[108380 [1.083e5], 2827, false]] testFuzz_RealLifecyclePreservesDemandBasisAndClassifiesFinalReceipt(uint256,uint256,bool) (runs: 0, μ: 0, ~: 0)
+[PASS] test_AdmissionExactOnceConflictsAndKeeperCannotChooseBasis() (gas: 377361)
+[PASS] test_ConstructorPinsActivationAndStableRootExcludeBindings() (gas: 245346)
+[FAIL: InvalidPhase()] test_DirectFinalizeRaceIsObservationNeverKeeperExecutionAttribution() (gas: 1399563)
+[PASS] test_DuplicateUnknownAndCompetingStartCannotCreateAnotherTicket() (gas: 1443595)
+[FAIL: Error != expected error: InvalidPhase() != RequestNotMature(1086400 [1.086e6], 1000000 [1e6])] test_EarlyFinalizeRetryUsesSameRootThenRecordsActualSettlement() (gas: 1270103)
+[FAIL: Error != expected error: InvalidPhase() != InstrumentedPostCheck()] test_InstrumentedOuterPostCheckRollbackIsNotHonestFamilyMismatch() (gas: 2369553)
+[FAIL: InvalidPhase()] test_LaterDemandHasNewTicketWithoutResettingEarlierIdentity() (gas: 1270431)
+[PASS] test_MalformedNativeRequestRollsBackBindingChildAndLedger() (gas: 1440398)
+[FAIL: InvalidPhase()] test_ObjectivelyFinalZeroReceiptBindsExecutionAndEntireBasisLoss() (gas: 1294947)
+[PASS] test_OpaqueZeroDemandIdentityAndZeroBasisAreNotNewPolicy() (gas: 1068036)
+[PASS] test_PartialNativeClaimRollsBackReceiptsAndProgress() (gas: 1253050)
+[FAIL: Error != expected error: InvalidPhase() != InvalidTransition()] test_PendingObservationAndExternallyReopenedTicketFailClosed() (gas: 1265677)
+[PASS] test_RealForeignControllerAndLedgerBindingsAreRejected() (gas: 5895731)
+[PASS] test_StartBindsRealTicketSharesBasisAndActualActionKey() (gas: 1174545)
+[FAIL: InvalidPhase()] test_TokenCallbackCannotReenterAtomicBindingWindow() (gas: 11997232)
+[PASS] test_UnboundNativeRequestCannotBeAdoptedAsDemandStart() (gas: 794051)
+[PASS] test_VenueRequestBurnCallbackCannotReenterStartWindow() (gas: 11244737)
+Suite result: FAILED. 10 passed; 8 failed; 0 skipped; finished in 22.18ms (19.53ms CPU time)
+
+Ran 13 tests for test/KeeperScheduledWorkBindingMultiDemand.t.sol:KeeperScheduledWorkBindingMultiDemandTest
+[FAIL: InvalidPhase(); counterexample: calldata=0x57ed236700000000000000000000000000000000000000000000000000000000535bb29a00000000000000000000000000000000000000000000000000000000000036dd00000000000000000000000000000000000000000000000000000000000000c80000000000000000000000000000000000000000000000000000000000000001 args=[1398518426 [1.398e9], 14045 [1.404e4], 200, true]] testFuzz_QueuedDemandOrderPreservesEveryCommitment(uint64,uint96,uint8,bool) (runs: 0, μ: 0, ~: 0)
+[FAIL: InvalidPhase()] test_Order123_FirstObservedViaFinalize() (gas: 4144556)
+[FAIL: InvalidPhase()] test_Order123_FirstObservedViaReconcile() (gas: 4145868)
+[FAIL: InvalidPhase()] test_Order132_FirstObservedViaFinalize() (gas: 4144776)
+[FAIL: InvalidPhase()] test_Order132_FirstObservedViaReconcile() (gas: 4146022)
+[FAIL: InvalidPhase()] test_Order213_FirstObservedViaFinalize() (gas: 4144974)
+[FAIL: InvalidPhase()] test_Order213_FirstObservedViaReconcile() (gas: 4146039)
+[FAIL: InvalidPhase()] test_Order231_FirstObservedViaFinalize() (gas: 4144666)
+[FAIL: InvalidPhase()] test_Order231_FirstObservedViaReconcile() (gas: 4145692)
+[FAIL: InvalidPhase()] test_Order312_FirstObservedViaFinalize() (gas: 4144754)
+[FAIL: InvalidPhase()] test_Order312_FirstObservedViaReconcile() (gas: 4145780)
+[FAIL: InvalidPhase()] test_Order321_FirstObservedViaFinalize() (gas: 4144864)
+[FAIL: InvalidPhase()] test_Order321_FirstObservedViaReconcile() (gas: 4145626)
+Suite result: FAILED. 0 passed; 13 failed; 0 skipped; finished in 61.12ms (91.56ms CPU time)
+
+Ran 7 tests for test/KeeperScheduledWorkBindingProperties.t.sol:KeeperScheduledWorkBindingProperties
+[PASS] testFuzz_AdmissionReplay(bytes32,uint96,uint96) (runs: 256, μ: 381999, ~: 382155)
+[PASS] testFuzz_ChangedCommitment(bytes32,uint96,uint96,uint96,uint96) (runs: 256, μ: 388346, ~: 388813)
+[PASS] testFuzz_CommittedCalls(bytes32,uint64,uint96) (runs: 256, μ: 408049, ~: 408205)
+[FAIL: InvalidPhase(); counterexample: calldata=0xaf9a244600000000000000000000000000000000000000000000000000000000000024cf00000000000000000000000000000000000000000000000000000000000000200000000000000000000000000000000000000000000000000000000042d21ef800000000000000000000000000000000000000000000000000000000000052560000000000000000000000000000000000000000000000000000000000002ebf args=[0x00000000000000000000000000000000000000000000000000000000000024cf, 32, 1121066744 [1.121e9], 0x0000000000000000000000000000000000005256, 0x0000000000000000000000000000000000002Ebf]] testFuzz_ExecutedHistory(bytes32,uint64,uint96,address,address) (runs: 0, μ: 0, ~: 0)
+[FAIL: InvalidPhase(); counterexample: calldata=0x9e5b1bb600000000000000000000000000000000000000000000000000000000000024cf00000000000000000000000000000000000000000000000000000000000000200000000000000000000000000000000000000000000000000000000042d21ef800000000000000000000000000000000000000000000000000000000000052560000000000000000000000000000000000000000000000000000000000000001 args=[0x00000000000000000000000000000000000000000000000000000000000024cf, 32, 1121066744 [1.121e9], 0x0000000000000000000000000000000000005256, true]] testFuzz_ObservedHistory(bytes32,uint64,uint96,address,bool) (runs: 0, μ: 0, ~: 0)
+[FAIL: assertion failed: 0x9a36fd9c00000000000000000000000000000000000000000000000000000000 != 0xa6532e5d00000000000000000000000000000000000000000000000000000000; counterexample: calldata=0x664871fe00000000000000000000000000000000000000000000000000000000000024cf00000000000000000000000000000000000000000000000000000000000000200000000000000000000000000000000000000000000000000000000042d21ef8 args=[0x00000000000000000000000000000000000000000000000000000000000024cf, 32, 1121066744 [1.121e9]]] testFuzz_StartedCalls(bytes32,uint64,uint96) (runs: 0, μ: 0, ~: 0)
+[PASS] testFuzz_UnknownCalls(bytes32) (runs: 256, μ: 334703, ~: 334703)
+Suite result: FAILED. 4 passed; 3 failed; 0 skipped; finished in 224.74ms (291.19ms CPU time)
+
+Ran 3 test suites in 316.30ms (308.04ms CPU time): 14 tests passed, 24 failed, 0 skipped (38 total tests)
+
+Failing tests:
+Encountered 8 failing tests in test/KeeperScheduledWorkBinding.t.sol:KeeperScheduledWorkBindingTest
+[FAIL: InvalidPhase(); counterexample: calldata=0x73639f55000000000000000000000000000000000000000000000000000000000001a75c0000000000000000000000000000000000000000000000000000000000000b0b0000000000000000000000000000000000000000000000000000000000000000 args=[108380 [1.083e5], 2827, false]] testFuzz_RealLifecyclePreservesDemandBasisAndClassifiesFinalReceipt(uint256,uint256,bool) (runs: 0, μ: 0, ~: 0)
+[FAIL: InvalidPhase()] test_DirectFinalizeRaceIsObservationNeverKeeperExecutionAttribution() (gas: 1399563)
+[FAIL: Error != expected error: InvalidPhase() != RequestNotMature(1086400 [1.086e6], 1000000 [1e6])] test_EarlyFinalizeRetryUsesSameRootThenRecordsActualSettlement() (gas: 1270103)
+[FAIL: Error != expected error: InvalidPhase() != InstrumentedPostCheck()] test_InstrumentedOuterPostCheckRollbackIsNotHonestFamilyMismatch() (gas: 2369553)
+[FAIL: InvalidPhase()] test_LaterDemandHasNewTicketWithoutResettingEarlierIdentity() (gas: 1270431)
+[FAIL: InvalidPhase()] test_ObjectivelyFinalZeroReceiptBindsExecutionAndEntireBasisLoss() (gas: 1294947)
+[FAIL: Error != expected error: InvalidPhase() != InvalidTransition()] test_PendingObservationAndExternallyReopenedTicketFailClosed() (gas: 1265677)
+[FAIL: InvalidPhase()] test_TokenCallbackCannotReenterAtomicBindingWindow() (gas: 11997232)
+
+Encountered 13 failing tests in test/KeeperScheduledWorkBindingMultiDemand.t.sol:KeeperScheduledWorkBindingMultiDemandTest
+[FAIL: InvalidPhase(); counterexample: calldata=0x57ed236700000000000000000000000000000000000000000000000000000000535bb29a00000000000000000000000000000000000000000000000000000000000036dd00000000000000000000000000000000000000000000000000000000000000c80000000000000000000000000000000000000000000000000000000000000001 args=[1398518426 [1.398e9], 14045 [1.404e4], 200, true]] testFuzz_QueuedDemandOrderPreservesEveryCommitment(uint64,uint96,uint8,bool) (runs: 0, μ: 0, ~: 0)
+[FAIL: InvalidPhase()] test_Order123_FirstObservedViaFinalize() (gas: 4144556)
+[FAIL: InvalidPhase()] test_Order123_FirstObservedViaReconcile() (gas: 4145868)
+[FAIL: InvalidPhase()] test_Order132_FirstObservedViaFinalize() (gas: 4144776)
+[FAIL: InvalidPhase()] test_Order132_FirstObservedViaReconcile() (gas: 4146022)
+[FAIL: InvalidPhase()] test_Order213_FirstObservedViaFinalize() (gas: 4144974)
+[FAIL: InvalidPhase()] test_Order213_FirstObservedViaReconcile() (gas: 4146039)
+[FAIL: InvalidPhase()] test_Order231_FirstObservedViaFinalize() (gas: 4144666)
+[FAIL: InvalidPhase()] test_Order231_FirstObservedViaReconcile() (gas: 4145692)
+[FAIL: InvalidPhase()] test_Order312_FirstObservedViaFinalize() (gas: 4144754)
+[FAIL: InvalidPhase()] test_Order312_FirstObservedViaReconcile() (gas: 4145780)
+[FAIL: InvalidPhase()] test_Order321_FirstObservedViaFinalize() (gas: 4144864)
+[FAIL: InvalidPhase()] test_Order321_FirstObservedViaReconcile() (gas: 4145626)
+
+Encountered 3 failing tests in test/KeeperScheduledWorkBindingProperties.t.sol:KeeperScheduledWorkBindingProperties
+[FAIL: InvalidPhase(); counterexample: calldata=0xaf9a244600000000000000000000000000000000000000000000000000000000000024cf00000000000000000000000000000000000000000000000000000000000000200000000000000000000000000000000000000000000000000000000042d21ef800000000000000000000000000000000000000000000000000000000000052560000000000000000000000000000000000000000000000000000000000002ebf args=[0x00000000000000000000000000000000000000000000000000000000000024cf, 32, 1121066744 [1.121e9], 0x0000000000000000000000000000000000005256, 0x0000000000000000000000000000000000002Ebf]] testFuzz_ExecutedHistory(bytes32,uint64,uint96,address,address) (runs: 0, μ: 0, ~: 0)
+[FAIL: InvalidPhase(); counterexample: calldata=0x9e5b1bb600000000000000000000000000000000000000000000000000000000000024cf00000000000000000000000000000000000000000000000000000000000000200000000000000000000000000000000000000000000000000000000042d21ef800000000000000000000000000000000000000000000000000000000000052560000000000000000000000000000000000000000000000000000000000000001 args=[0x00000000000000000000000000000000000000000000000000000000000024cf, 32, 1121066744 [1.121e9], 0x0000000000000000000000000000000000005256, true]] testFuzz_ObservedHistory(bytes32,uint64,uint96,address,bool) (runs: 0, μ: 0, ~: 0)
+[FAIL: assertion failed: 0x9a36fd9c00000000000000000000000000000000000000000000000000000000 != 0xa6532e5d00000000000000000000000000000000000000000000000000000000; counterexample: calldata=0x664871fe00000000000000000000000000000000000000000000000000000000000024cf00000000000000000000000000000000000000000000000000000000000000200000000000000000000000000000000000000000000000000000000042d21ef8 args=[0x00000000000000000000000000000000000000000000000000000000000024cf, 32, 1121066744 [1.121e9]]] testFuzz_StartedCalls(bytes32,uint64,uint96) (runs: 0, μ: 0, ~: 0)
+
+Encountered a total of 24 failing tests, 14 tests succeeded
+
+Tip: Run `forge test --rerun` to retry only the 24 failed tests

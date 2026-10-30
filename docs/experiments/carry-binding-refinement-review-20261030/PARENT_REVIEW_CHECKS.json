@@ -1,0 +1,29 @@
+{
+  "canonical_patch_applied": false,
+  "canonical_source_unchanged_from_historical_f20_for": [
+    "contracts/lib/KeeperScheduledWorkBinding.sol",
+    "contracts/vaults/ScheduledOneShot4626.sol",
+    "test/KeeperScheduledWorkBinding.t.sol",
+    "test/ScheduledOneShot4626Family.t.sol",
+    "test/helpers/KeeperScheduledWorkExecutionHarness.sol"
+  ],
+  "compiler_tests_solver_or_proof_checks_run": false,
+  "historical_file_copies_verified": 2,
+  "historical_source_comparison_exit": 0,
+  "independent_review_corrections": [
+    "bindingHash represented in nested Input",
+    "LocalStep source line references",
+    "M03 assigns root identity rather than omitting assignment"
+  ],
+  "proposal_apply_check_exit": 0,
+  "proposal_formatting": "Trimmed outer blank context lines from the unapplied unified patch to satisfy repository whitespace checks; proposed test code unchanged.",
+  "remaining": [
+    "Proposed test uncompiled/unrun",
+    "No full-record terminal StoreStep/Run theorem",
+    "No concrete orchestration refinement or frame proof",
+    "Production wiring and full formal acceptance remain open"
+  ],
+  "scope": "Parent static review and applicability checks only",
+  "source_head": "8f91805ea34a31f12922739272089bc6c88b05f1",
+  "source_manifest_entries_verified": 9
+}

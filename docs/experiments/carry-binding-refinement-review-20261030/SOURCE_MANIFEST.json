@@ -1,0 +1,67 @@
+{
+  "files": [
+    {
+      "bytes": 15936,
+      "path": "contracts/lib/KeeperScheduledWorkBinding.sol",
+      "sha256": "a09089f57eb734f11249a61d3166d3c58ce0ace01076e0a539f0c48f1b362cb3"
+    },
+    {
+      "bytes": 23961,
+      "path": "contracts/vaults/ScheduledOneShot4626.sol",
+      "sha256": "5ad3aa6bc5dcc53acf5abd655eb4e441aaa12bd779ac95ba10995bf2f60c081e"
+    },
+    {
+      "bytes": 23904,
+      "path": "test/KeeperScheduledWorkBinding.t.sol",
+      "sha256": "145ff0bdc63148fa4a4916ff6e9daa2141c00ccc057d123db1e5a1ec2ea6eccc"
+    },
+    {
+      "bytes": 24648,
+      "path": "test/ScheduledOneShot4626Family.t.sol",
+      "sha256": "3c512e04064f77f27b2ec0a4fb3326f37dbf7573a157d29b55af14a50bc95184"
+    },
+    {
+      "bytes": 39616,
+      "path": "test/ScheduledAuthenticatedSharesDerivationEquivalence.t.sol",
+      "sha256": "58235f0fee61dd6ee199b4d3e41382af99fa213732900ebe3b2a85b55bbbd206"
+    },
+    {
+      "bytes": 4869,
+      "path": "test/helpers/KeeperScheduledWorkExecutionHarness.sol",
+      "sha256": "584e551feb75c9a6c54ea5ec6c0037e4a83155c85d37769ca92de53bf6216464"
+    },
+    {
+      "bytes": 12021,
+      "path": "specs/lean/MembraneSpec/Keeper/ScheduledWorkBinding.lean",
+      "sha256": "7e23792824cd9ee3977fba1b489594e00cdafa6ce8cc4fd46ca4d3bae8008f42"
+    },
+    {
+      "bytes": 81131,
+      "path": "audit/artifacts-2026-07/03-KNOWN-BY-DESIGN.md",
+      "sha256": "50098c82bf8b7b5931cd3dfcc304ee2e5b64877b87560ede541d3d009aca89b1"
+    },
+    {
+      "bytes": 2726,
+      "path": "docs/experiments/carry-binding-review-20261030/PARENT_M02_M04_REVIEW.json",
+      "sha256": "91de5243afd3b3e26467d40de722ee354c01ffcffbcbe16fe0df1c427ae17d8c"
+    }
+  ],
+  "historical_files": [
+    {
+      "bytes": 483,
+      "origin": "/private/tmp/carry-kswb-semantic-pilot-prep-20261030-f20dcaab/M03-active-root-instead-of-demand/mutation.patch",
+      "retained": "historical/M03_ACTIVE_ID.patch",
+      "scope": "Current retained file bytes; no archive or full experiment reauthentication performed.",
+      "sha256": "ffab4da5f9a9c84a8ff71ab80b790b717e346368d9cb76bbc759f53942ffe50a"
+    },
+    {
+      "bytes": 11721,
+      "origin": "/private/tmp/carry-kswb-one-mutant-c6213faebfa647e28e28a6e250873bff/forge-test.stdout",
+      "retained": "historical/M03_forge-test.stdout",
+      "scope": "Current retained file bytes; no archive or full experiment reauthentication performed.",
+      "sha256": "33022469de67541a0541cc8615d2b36b58aa7979b009645b8b8af307a7c70501"
+    }
+  ],
+  "repository": "membrane-solidity",
+  "source_head": "8f91805ea34a31f12922739272089bc6c88b05f1"
+}
