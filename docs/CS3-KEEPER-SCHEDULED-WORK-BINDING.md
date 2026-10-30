@@ -141,7 +141,7 @@ postcondition. No production fault or callback hook was added for it.
 | Eight selected native properties |8 PASS at10,000 cases each, seed0x5c3. Raw Forge0. | Original wrapper e60b0e75 remains INCONCLUSIVE2 for its55-versus53 source expectation. Separate receipt19aff authenticates exact53 sources, eight artifacts and1250 conserved inputs. |
 | Quint Stage A V4 | Typecheck0,18 distinct directed tests×100 PASS. Simulation10,000 samples, max30 steps, one thread. | Receipt553d3eeb binds model eeb5060f,19,781 bytes. Bounded execution, not symbolic proof. |
 | Lean | Pinned Lean v4.13.0 compiler and bundled Std are unavailable. | No installation or theorem-verification claim. |
-| Halmos | NOT RUN. | No symbolic rule result. |
+| Halmos KSWB (2026-10-30) |7 existing checks PASS at source `9cd7adb`; all wrappers and all five phases0, zero models/blocked paths/bounded loops. | Eight emitted assertion-query files, seven unique payloads, actual UNSAT; zero-file cases include concrete simplification. Shared property bodies unchanged. See `docs/experiments/carry-scheduled-work-binding-symbolic7-20261030/README.md` for assumptions, raw evidence and remaining gates. |
 | Stage B: loopback B1 | One server and one CHECK produced a fourteen-action both-EXECUTED witness. Wrapper exit 0. | Receipt `4f70a2d0`. Finite source-projection reachability only. Nonauthor Sol source review accepted this bounded result. |
 | Library mutation/coverage | NOT RUN for this slice. | Remaining library and acceptance gates stay open. |
 
@@ -179,7 +179,8 @@ phases, no server or CHECK, and no completed before/after control pair.
 Raw runtime and source evidence are retained at
 `docs/experiments/carry-scheduled-work-binding-validation-20261029/b1-loopback/`.
 This commit publishes the retained evidence. Broader acceptance gates remain open.
-Halmos, full formal completion and the remaining acceptance gates stay open.
+The seven bounded Halmos checks are complete within their stated scope. Full
+formal completion and the remaining acceptance gates stay open.
 
 Evidence paths and full receipt hashes:
 
@@ -243,3 +244,11 @@ The untouched historical runner still refused the missing `FIX.diff` with exit2.
 The accepted result covers the named thirteen-test suite and exact compiler
 identity, ABI, storage layout and bytecode checks; it does not close full formal,
 production, gas or remaining acceptance gates.
+
+The 2026-10-30 symbolic7 publication records a new bounded execution at source
+`9cd7adbcd054ea3b9fb04d2b2c346005a36c7e5c`, retaining the exact copied pre-status
+memo. `check_ChangedCommitment` assumes explicit digest separation in
+`test/KeeperScheduledWorkBindingProperties.t.sol:143`; it does not prove Keccak
+injectivity. Halmos success closes these seven named checks only. Lean, Apalache,
+coverage/mutation and production/full-formal acceptance remain open for this
+slice. No owner choice, canonical Ledger, economic candidate or gas gate changes.

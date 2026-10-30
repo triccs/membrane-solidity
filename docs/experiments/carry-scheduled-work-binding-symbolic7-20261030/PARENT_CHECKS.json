@@ -1,0 +1,40 @@
+{
+  "scope": "Review and independent verification only; production Solidity unchanged",
+  "source_tested": "9cd7adbcd054ea3b9fb04d2b2c346005a36c7e5c",
+  "checks": 7,
+  "total_successful_blocked_paths": [
+    84,
+    17,
+    0
+  ],
+  "emitted_query_files": 8,
+  "unique_query_payloads": 7,
+  "all_emitted_queries": "UNSAT",
+  "zero_query_cases": "No external Z3 invocation claim",
+  "controls": "6/6 parent PASS; old verifier reproduces trailing-data gap; separate nonauthor checks confirmed fixed hidden-member rejection",
+  "archive_plan_sha256": "4720816f8d29afc15e143690a8c2e75cfef0bed00bf5fade1af840d19e37893a",
+  "publication_parts": [
+    {
+      "part": "part1",
+      "archive_bytes": 11371987,
+      "archive_sha256": "e988a54ac799ee1ebb7d7a8643ec61667ac8a46b7015d563bb1b340840b723fa",
+      "free_before_bytes": 2204467200,
+      "free_after_bytes": 2192326656
+    },
+    {
+      "part": "part2",
+      "archive_bytes": 11533913,
+      "archive_sha256": "13ddecd45fb158db34c65ab52f01d1862f3d41ff3bf4cd69aa76dc78f0762a3e",
+      "free_before_bytes": 2191904768,
+      "free_after_bytes": 2180313088
+    }
+  ],
+  "independent_reviews": "First3 and last3 raw-evidence reviews plus pilot, profile review and publication checker review in coordinating chat; no material remaining issue in these bounded checks",
+  "open_gates": [
+    "R45/R46 and accounting owner decisions",
+    "Lean/Apalache and full formal acceptance",
+    "coverage/mutation",
+    "production/economics",
+    "six gas targets red; canonical Ledger unchanged; candidate unadopted"
+  ]
+}

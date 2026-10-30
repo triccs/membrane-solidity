@@ -1,0 +1,73 @@
+{
+  "part": "part1",
+  "archive_bytes": 11371987,
+  "archive_sha256": "e988a54ac799ee1ebb7d7a8643ec61667ac8a46b7015d563bb1b340840b723fa",
+  "free_before_bytes": 2204467200,
+  "free_after_bytes": 2192326656,
+  "rows": [
+    {
+      "operation": "create",
+      "command": [
+        "/opt/homebrew/Cellar/python@3.14/3.14.7/Frameworks/Python.framework/Versions/3.14/bin/python3.14",
+        "-I",
+        "-S",
+        "-B",
+        "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/docs/experiments/carry-scheduled-work-binding-symbolic7-20261030/package_evidence.py",
+        "create",
+        "--part",
+        "part1",
+        "--plan",
+        "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/docs/experiments/carry-scheduled-work-binding-symbolic7-20261030/archive-plan.json",
+        "--archive",
+        "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/docs/experiments/carry-scheduled-work-binding-symbolic7-20261030/evidence-part1.tar.gz"
+      ],
+      "exit_code": 0,
+      "seconds": 3.719686750000619,
+      "stdout_sha256": "41389a843c156d610aad5ddef65cf4e9fc0523b25017846331f5306bdf13b9ae",
+      "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "operation": "verify",
+      "command": [
+        "/opt/homebrew/Cellar/python@3.14/3.14.7/Frameworks/Python.framework/Versions/3.14/bin/python3.14",
+        "-I",
+        "-S",
+        "-B",
+        "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/docs/experiments/carry-scheduled-work-binding-symbolic7-20261030/package_evidence.py",
+        "verify",
+        "--part",
+        "part1",
+        "--plan",
+        "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/docs/experiments/carry-scheduled-work-binding-symbolic7-20261030/archive-plan.json",
+        "--archive",
+        "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/docs/experiments/carry-scheduled-work-binding-symbolic7-20261030/evidence-part1.tar.gz"
+      ],
+      "exit_code": 0,
+      "seconds": 0.22199441699922318,
+      "stdout_sha256": "a92dc520de4116e0eee8c15a51653d6ad6852cf2a998a3e9f098d6787e6a31ac",
+      "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "operation": "verify-origins",
+      "command": [
+        "/opt/homebrew/Cellar/python@3.14/3.14.7/Frameworks/Python.framework/Versions/3.14/bin/python3.14",
+        "-I",
+        "-S",
+        "-B",
+        "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/docs/experiments/carry-scheduled-work-binding-symbolic7-20261030/package_evidence.py",
+        "verify",
+        "--part",
+        "part1",
+        "--plan",
+        "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/docs/experiments/carry-scheduled-work-binding-symbolic7-20261030/archive-plan.json",
+        "--archive",
+        "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/docs/experiments/carry-scheduled-work-binding-symbolic7-20261030/evidence-part1.tar.gz",
+        "--check-origins"
+      ],
+      "exit_code": 0,
+      "seconds": 1.6825379999991128,
+      "stdout_sha256": "a92dc520de4116e0eee8c15a51653d6ad6852cf2a998a3e9f098d6787e6a31ac",
+      "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    }
+  ]
+}

@@ -1,0 +1,36 @@
+[
+  {
+    "label": "package-controls",
+    "command": [
+      "/opt/homebrew/Cellar/python@3.14/3.14.7/Frameworks/Python.framework/Versions/3.14/bin/python3.14",
+      "-I",
+      "-S",
+      "-B",
+      "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/docs/experiments/carry-scheduled-work-binding-symbolic7-20261030/test_package_evidence.py",
+      "--packager",
+      "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/docs/experiments/carry-scheduled-work-binding-symbolic7-20261030/package_evidence.py",
+      "-v"
+    ],
+    "exit_code": 0,
+    "seconds": 0.11129620799874829,
+    "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "stderr_sha256": "feeb9d723962106266863230cf6e5442ca5791d22c418971b0dee9bbccad3734"
+  },
+  {
+    "label": "check-plan",
+    "command": [
+      "/opt/homebrew/Cellar/python@3.14/3.14.7/Frameworks/Python.framework/Versions/3.14/bin/python3.14",
+      "-I",
+      "-S",
+      "-B",
+      "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/docs/experiments/carry-scheduled-work-binding-symbolic7-20261030/package_evidence.py",
+      "check-plan",
+      "--plan",
+      "/Users/EBmic/membrane-solidity/.claude/worktrees/cs3-stage5-source-conservation/docs/experiments/carry-scheduled-work-binding-symbolic7-20261030/archive-plan.json"
+    ],
+    "exit_code": 0,
+    "seconds": 2.8928487920002226,
+    "stdout_sha256": "9c8fcdc969233952ac2425aeface00ada6779d93a48c15dcaf5ff9a0ab166b3c",
+    "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  }
+]

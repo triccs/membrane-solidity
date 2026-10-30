@@ -1,0 +1,10 @@
+{
+  "fixture": "Published packager with only the new open-tar-buffer drain removed; original evidence untouched",
+  "expected_exit": 1,
+  "actual_exit": 1,
+  "stdout": "",
+  "stderr": "======================================================================\nFAIL: test_nonzero_trailer_inside_tar_prefetch_is_rejected (__main__.Controls.test_nonzero_trailer_inside_tar_prefetch_is_rejected)\n----------------------------------------------------------------------\nTraceback (most recent call last):\n  File \"/private/tmp/carry-symbolic7-publication-proposal-20261030/tree/docs/experiments/carry-scheduled-work-binding-symbolic7-20261030/test_package_evidence.py\", line 65, in test_nonzero_trailer_inside_tar_prefetch_is_rejected\n    with self.assertRaisesRegex(ValueError, 'nonzero trailing archive data'):\n         ~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nAssertionError: ValueError not raised\n\n----------------------------------------------------------------------\nRan 6 tests in 0.004s\n\nFAILED (failures=1)\n",
+  "fixed_packager_sha256": "e7005e9c73c2412810f6c2068cea83e93a2048ba7a325bfb844563d8bbce0843",
+  "before_fixture_sha256": "68452d6921b0db1e6a736b63023efc576e1fe898f9fd5b9996b789d86abc8302",
+  "fixed_parent_controls": "6/6PASS in separate actual root invocation,0.005s"
+}

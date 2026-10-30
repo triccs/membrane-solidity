@@ -1,0 +1,11 @@
+test_bad_gzip_crc_is_rejected (__main__.Controls.test_bad_gzip_crc_is_rejected) ... ok
+test_disk_floor_refuses_before_any_compressed_write (__main__.Controls.test_disk_floor_refuses_before_any_compressed_write) ... ok
+test_extra_member_is_rejected (__main__.Controls.test_extra_member_is_rejected) ... ok
+test_nonzero_trailer_inside_tar_prefetch_is_rejected (__main__.Controls.test_nonzero_trailer_inside_tar_prefetch_is_rejected) ... ok
+test_truncated_gzip_trailer_is_rejected (__main__.Controls.test_truncated_gzip_trailer_is_rejected) ... ok
+test_valid_portable_archive_with_missing_origins (__main__.Controls.test_valid_portable_archive_with_missing_origins) ... ok
+
+----------------------------------------------------------------------
+Ran 6 tests in 0.004s
+
+OK

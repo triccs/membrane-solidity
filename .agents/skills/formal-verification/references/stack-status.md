@@ -53,6 +53,10 @@ FORK_URL=$ETH_RPC forge test --match-test "_ForkConformance"
 
 ## L3 — Halmos / Certora
 
+| Dated target result | Scope and remaining gates |
+| --- | --- |
+| 2026-10-30 KSWB, source `9cd7adb`:7 existing Halmos checks PASS;8 assertion-query files/7 unique payloads, actual UNSAT; no blocked paths or bounded loops | `docs/experiments/carry-scheduled-work-binding-symbolic7-20261030/README.md`; bounded shared-property checks only, explicit digest-separation assumption; Lean/Apalache, coverage/mutation, production and full-formal acceptance remain OPEN. This dated row does not refresh the older general stack snapshots below. |
+
 - Certora specs: 7 files under `certora/` covering the math primitives (`Fee`, `Interest`, `Isqrt`, `LiqFeeCap`, `MulRatio`, `VaultRate`, `Waterfall`).
 - Halmos: per-target tests under `halmos/` (currently `CdpFixedRate.t.sol`). The same properties are mirrored as Foundry fuzz under `test/Stream3/CdpFixedRateSymbolic.t.sol` so they run in CI even when halmos isn't installed locally.
 

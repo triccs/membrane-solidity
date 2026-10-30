@@ -1,0 +1,295 @@
+{
+  "publication_packet": {
+    "mapped_records": 9383,
+    "parent_reviewed_results_sha256": "4fdfc85d40b2f8bea422ec6d6203b480c73d01b9c35e2c86eddb32d33175f21e",
+    "parts": [
+      {
+        "archive": "evidence-part1.tar.gz",
+        "input_bytes": 106536137,
+        "objects": 475
+      },
+      {
+        "archive": "evidence-part2.tar.gz",
+        "input_bytes": 106536145,
+        "objects": 483
+      }
+    ],
+    "review_reports": "Independent reviewer text was delivered in coordinating chat; no separate physical reviewer reports asserted.",
+    "single_archive_refusal_retained": true,
+    "unique_objects": 958,
+    "unique_payload_bytes": 213072282
+  },
+  "rows": [
+    {
+      "accepted": true,
+      "all_emitted_queries_actual_unsat": true,
+      "bounded_loops": 0,
+      "cancellation_signal_count": 0,
+      "elapsed_seconds": 30.88597108400063,
+      "emitted_assertion_query_files": 0,
+      "maximum_sample_gap_seconds": 3.3620460830006778,
+      "minimum_free_bytes": 2792488960,
+      "minimum_free_memory_percent": 37,
+      "models": 0,
+      "name": "check_UnknownCalls",
+      "owned_groups_confirmed_gone_receipt": true,
+      "paths_total_success_blocked": [
+        1,
+        1,
+        0
+      ],
+      "peak_sampled_rss_bytes": 571080704,
+      "phase_exit_codes": [
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "plan_canonical_sha256": "63a972106cf2bfacd885f9d97145974e9d8e81bad9c3738759e0fa861dab68a5",
+      "plan_raw_sha256": "6de027fbc2410e582ba09d745bb54b559352dc5d7d34b9dab95aa91e919d897f",
+      "query_payload_sha256": [],
+      "resource_samples": 185,
+      "result_sha256": "3fc94b236c1f12866f8d1a1260670b26db75a20bf376b218cb94e625e9e860b5",
+      "review_basis": "parent acceptance plus fresh independent receipt/code/log/compiler/tool review; raw receipt classification retained unchanged",
+      "sealed": true,
+      "source_head": "9cd7adbcd054ea3b9fb04d2b2c346005a36c7e5c",
+      "unique_query_payloads": 0,
+      "wrapper_exit": 0
+    },
+    {
+      "accepted": true,
+      "all_emitted_queries_actual_unsat": true,
+      "bounded_loops": 0,
+      "cancellation_signal_count": 0,
+      "elapsed_seconds": 28.042737916000988,
+      "emitted_assertion_query_files": 0,
+      "maximum_sample_gap_seconds": 2.126118457999837,
+      "minimum_free_bytes": 2652008448,
+      "minimum_free_memory_percent": 40,
+      "models": 0,
+      "name": "check_AdmissionReplay",
+      "owned_groups_confirmed_gone_receipt": true,
+      "paths_total_success_blocked": [
+        4,
+        1,
+        0
+      ],
+      "peak_sampled_rss_bytes": 584007680,
+      "phase_exit_codes": [
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "plan_canonical_sha256": "0856e2f4c6b25994b0fe46c44c5f9fc951d1b0ffcf330d3c99dce1d3503804b7",
+      "plan_raw_sha256": "00a4ee7f85009629a7a8eca198b90e41d4c7aaf3f880ccb6af22a8010e6a2abf",
+      "query_payload_sha256": [],
+      "resource_samples": 184,
+      "result_sha256": "95aa2db390d8f866301fa9facec955d8b09bbc8ef9522250131b68e6b78536e9",
+      "review_basis": "parent acceptance plus fresh independent receipt/code/log/compiler/tool review; raw receipt classification retained unchanged",
+      "sealed": true,
+      "source_head": "9cd7adbcd054ea3b9fb04d2b2c346005a36c7e5c",
+      "unique_query_payloads": 0,
+      "wrapper_exit": 0
+    },
+    {
+      "accepted": true,
+      "all_emitted_queries_actual_unsat": true,
+      "bounded_loops": 0,
+      "cancellation_signal_count": 0,
+      "elapsed_seconds": 28.234352916000717,
+      "emitted_assertion_query_files": 2,
+      "maximum_sample_gap_seconds": 2.2302011669999047,
+      "minimum_free_bytes": 2584293376,
+      "minimum_free_memory_percent": 40,
+      "models": 0,
+      "name": "check_ChangedCommitment",
+      "owned_groups_confirmed_gone_receipt": true,
+      "paths_total_success_blocked": [
+        9,
+        1,
+        0
+      ],
+      "peak_sampled_rss_bytes": 575143936,
+      "phase_exit_codes": [
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "plan_canonical_sha256": "90a8d033b26eb6a8e3f0a606c879dd647f670aab1b51db725600c8920b1f1b4f",
+      "plan_raw_sha256": "a89f84a7e1b61f5c9ede10286a12b58cf15ea033a24c661581d2defec122e0fe",
+      "query_payload_sha256": [
+        "03bafeabb8a4b73267dfb7acf839579a2538f940310426caa5f71930078c06ce"
+      ],
+      "resource_samples": 184,
+      "result_sha256": "d885c240c337902098a9f02c39f36bba66ef04b4a73bfe9387c8d2781bffe185",
+      "review_basis": "parent acceptance plus fresh independent receipt/code/log/compiler/tool review; raw receipt classification retained unchanged",
+      "sealed": true,
+      "source_head": "9cd7adbcd054ea3b9fb04d2b2c346005a36c7e5c",
+      "unique_query_payloads": 1,
+      "wrapper_exit": 0
+    },
+    {
+      "accepted": true,
+      "all_emitted_queries_actual_unsat": true,
+      "bounded_loops": 0,
+      "cancellation_signal_count": 0,
+      "elapsed_seconds": 33.71034029099974,
+      "emitted_assertion_query_files": 0,
+      "maximum_sample_gap_seconds": 4.427431124999202,
+      "minimum_free_bytes": 2420244480,
+      "minimum_free_memory_percent": 36,
+      "models": 0,
+      "name": "check_CommittedCalls",
+      "owned_groups_confirmed_gone_receipt": true,
+      "paths_total_success_blocked": [
+        4,
+        1,
+        0
+      ],
+      "peak_sampled_rss_bytes": 549109760,
+      "phase_exit_codes": [
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "plan_canonical_sha256": "47d8491064dd891a8c0602bfc951e3464d69ce752326d33882b8135a33420a9a",
+      "plan_raw_sha256": "9dbcae9b54fe619c694cf2f0f1a7e0ea231adc18a05a6db12aa32a634dac9ce7",
+      "query_payload_sha256": [],
+      "resource_samples": 189,
+      "result_sha256": "7fd860986bbb3212eb20afdff12b831cbdb4765b93a9f8250e7f8881eb36c2e7",
+      "review_basis": "parent acceptance plus fresh independent receipt/code/log/compiler/tool review; raw receipt classification retained unchanged",
+      "sealed": true,
+      "source_head": "9cd7adbcd054ea3b9fb04d2b2c346005a36c7e5c",
+      "unique_query_payloads": 0,
+      "wrapper_exit": 0
+    },
+    {
+      "accepted": true,
+      "all_emitted_queries_actual_unsat": true,
+      "bounded_loops": 0,
+      "cancellation_signal_count": 0,
+      "elapsed_seconds": 32.27261225000075,
+      "emitted_assertion_query_files": 0,
+      "maximum_sample_gap_seconds": 2.44241837500158,
+      "minimum_free_bytes": 2309140480,
+      "minimum_free_memory_percent": 37,
+      "models": 0,
+      "name": "check_StartedCalls",
+      "owned_groups_confirmed_gone_receipt": true,
+      "paths_total_success_blocked": [
+        9,
+        1,
+        0
+      ],
+      "peak_sampled_rss_bytes": 590430208,
+      "phase_exit_codes": [
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "plan_canonical_sha256": "1ecae9eedf5629999e33230f7d3465705ad4f0161fa403ba75d059deb791acec",
+      "plan_raw_sha256": "b0baa5ec7a9cb98e7bafd9df9aca44df2a34fb97b29ed77c1ad3181c087851fb",
+      "query_payload_sha256": [],
+      "resource_samples": 197,
+      "result_sha256": "704158ed9c32c8b103871198c96feb1edb671b83d844f659eefe95c67d964d66",
+      "review_basis": "parent acceptance plus fresh independent receipt/code/log/compiler/tool review; raw receipt classification retained unchanged",
+      "sealed": true,
+      "source_head": "9cd7adbcd054ea3b9fb04d2b2c346005a36c7e5c",
+      "unique_query_payloads": 0,
+      "wrapper_exit": 0
+    },
+    {
+      "accepted": true,
+      "all_emitted_queries_actual_unsat": true,
+      "bounded_loops": 0,
+      "cancellation_signal_count": 0,
+      "elapsed_seconds": 40.83995766699991,
+      "emitted_assertion_query_files": 2,
+      "maximum_sample_gap_seconds": 2.4562906669998483,
+      "minimum_free_bytes": 2278768640,
+      "minimum_free_memory_percent": 39,
+      "models": 0,
+      "name": "check_ExecutedHistory",
+      "owned_groups_confirmed_gone_receipt": true,
+      "paths_total_success_blocked": [
+        23,
+        4,
+        0
+      ],
+      "peak_sampled_rss_bytes": 600752128,
+      "phase_exit_codes": [
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "plan_canonical_sha256": "b582fb23623050cb776ea1980588461f9691f55f7d9db5b47af0ecff679cc9fd",
+      "plan_raw_sha256": "5f4da4ecddddd97e472a8504bb21eae7c6f79ee5b034a722eac55a11f5eaabba",
+      "query_payload_sha256": [
+        "2e8022bf2710ae06a649692e7c2fd160a9f05ac56d584b42a836c41095ca23d6",
+        "b84b0b7f328eaf40e9f99343e0043746077bb20032a6f45a0bc73d482ea27847"
+      ],
+      "resource_samples": 240,
+      "result_sha256": "1e9a5d52e64a481fcb05c6f8bdc29a5eacb3bc0d58201fb844eff0949e1d6142",
+      "review_basis": "parent acceptance plus fresh independent receipt/code/log/compiler/tool review; raw receipt classification retained unchanged",
+      "sealed": true,
+      "source_head": "9cd7adbcd054ea3b9fb04d2b2c346005a36c7e5c",
+      "unique_query_payloads": 2,
+      "wrapper_exit": 0
+    },
+    {
+      "accepted": true,
+      "all_emitted_queries_actual_unsat": true,
+      "bounded_loops": 0,
+      "cancellation_signal_count": 0,
+      "elapsed_seconds": 48.14939966700149,
+      "emitted_assertion_query_files": 4,
+      "maximum_sample_gap_seconds": 2.359492625000712,
+      "minimum_free_bytes": 2209415168,
+      "minimum_free_memory_percent": 37,
+      "models": 0,
+      "name": "check_ObservedHistory",
+      "owned_groups_confirmed_gone_receipt": true,
+      "paths_total_success_blocked": [
+        34,
+        8,
+        0
+      ],
+      "peak_sampled_rss_bytes": 573833216,
+      "phase_exit_codes": [
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "plan_canonical_sha256": "263c8d4dbbaddc7879dce676da20a7b4be73669ae95a2d0d8c6c40e8660a231a",
+      "plan_raw_sha256": "2299d39bb953be1b04786e68d80e5ec2dc1c64fd7ff783170e4d74437850a523",
+      "query_payload_sha256": [
+        "1fe504d47435afb9ed05e94aaf2ce15e811717c4585302896579798096b8c679",
+        "6d080b4d1c0dedebfb8d022b83ed61d6b64c295981b74a6c966520ed4f5ef209",
+        "760e2a650317ae9d2febbc0eac444e45a33e1da44ac18853ca541c10ab2f4285",
+        "77bf8c41ecd568f29a6e6a08d744eb5aee29dc3f04c4999ade24d39329b187a6"
+      ],
+      "resource_samples": 275,
+      "result_sha256": "283dd494871640f4112a3ef050235385fb59b3dfe4c96cbb9007bea701868895",
+      "review_basis": "parent acceptance plus fresh independent receipt/code/log/compiler/tool review; raw receipt classification retained unchanged",
+      "sealed": true,
+      "source_head": "9cd7adbcd054ea3b9fb04d2b2c346005a36c7e5c",
+      "unique_query_payloads": 4,
+      "wrapper_exit": 0
+    }
+  ],
+  "source_head": "9cd7adbcd054ea3b9fb04d2b2c346005a36c7e5c",
+  "status": "parent-accepted-seven-bounded-checks"
+}
